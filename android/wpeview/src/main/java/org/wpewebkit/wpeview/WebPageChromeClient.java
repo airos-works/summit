@@ -319,4 +319,10 @@ public class WebPageChromeClient {
         /** Whether the field takes a color with an alpha, for its alpha attribute. If not, its colors are opaque. */
         public boolean supportsAlpha() { return supportsAlpha; }
     }
+
+    /**
+     * The page's context menu: a long press, or a secondary click, the page did not prevent. The app shows its own,
+     * for what {@code menu} says is under it (a link, an image...); WebKit shows none on Android.
+     */
+    public void onContextMenu(@NonNull WebPage page, @NonNull WPEContextMenu menu) {}
 }

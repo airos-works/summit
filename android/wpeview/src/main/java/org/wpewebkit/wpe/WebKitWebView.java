@@ -417,6 +417,12 @@ public final class WebKitWebView {
          * icons of the old one, or the page got the icons that WebKit keeps for its address or loaded its own.
          */
         void onPageIconsChanged();
+        /**
+         * The page's context menu, for what is under it (empty strings for what is not): a link and its text, an
+         * image, a video or audio element, an editable field, a selection. The page did not prevent it.
+         */
+        default void onContextMenu(@NonNull String linkUrl, @NonNull String linkText, @NonNull String imageUrl,
+                                   @NonNull String mediaUrl, boolean editable, boolean selection) {}
     }
 
     private @Nullable Listener listener;
@@ -696,6 +702,15 @@ public final class WebKitWebView {
     private boolean onQueryPermissionState(long queryId, int resource, String origin) {
         Listener currentListener = listener;
         return currentListener != null && currentListener.onQueryPermissionState(queryId, resource, origin);
+    }
+
+    @Keep
+    private void onContextMenu(String linkUrl, String linkText, String imageUrl, String mediaUrl, boolean editable,
+                               boolean selection) {
+        Listener currentListener = listener;
+        if (currentListener != null)
+            MainLooperDispatcher.post(() -> currentListener.onContextMenu(linkUrl, linkText, imageUrl, mediaUrl, editable,
+                                                                          selection));
     }
 
     @Keep

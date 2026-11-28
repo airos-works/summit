@@ -8,6 +8,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -154,6 +155,7 @@ fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) 
           }
         }
         browser.permissionPrompt?.let { PermissionDialog(browser, it) }
+        browser.contextMenu?.let { PageContextMenu(browser, it) }
         ExtensionApprovalDialog(browser.extensions)
         ExtensionPopupSheet(browser.extensions)
         if (menuOpen && tab != null) {
@@ -604,6 +606,65 @@ private fun PermissionDialog(browser: Browser, prompt: Browser.PermissionPrompt)
     } else null,
     confirmButton = { TextButton(onClick = { browser.answerPermission(true, canRemember && remember) }) { Text("Allow") } },
     dismissButton = { TextButton(onClick = { browser.answerPermission(false, canRemember && remember) }) { Text("Block") } },
+  )
+}
+
+/**
+ * A long press on a link, an image or a video: what to do with it. Links open in a new tab behind this one (a private
+ * tab's in a private tab), as in Safari and Chrome for Android.
+ */
+@Composable
+private fun PageContextMenu(browser: Browser, request: Browser.ContextMenu) {
+  val context = LocalContext.current
+  val menu = request.menu
+  val tab = request.tab
+  val done = { browser.contextMenu = null }
+  fun copy(label: String, text: String) {
+    val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
+    clipboard?.setPrimaryClip(android.content.ClipData.newPlainText(label, text))
+  }
+  fun share(text: String) {
+    val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
+    context.startActivity(Intent.createChooser(send, null))
+  }
+  val actions = buildList<Pair<String, () -> Unit>> {
+    if (menu.linkUrl.isNotEmpty()) {
+      val url = menu.linkUrl
+      add("Open in new tab" to { browser.newTab(url, private = tab.private, select = false, after = tab); Unit })
+      if (!tab.private) add("Open in private tab" to { browser.newTab(url, private = true, select = true); Unit })
+      add("Copy link" to { copy("Link", url) })
+      if (menu.linkText.isNotBlank()) add("Copy link text" to { copy("Link text", menu.linkText.trim()) })
+      add("Share link" to { share(url) })
+      add("Download link" to { browser.downloadFromPage(tab, url) })
+    }
+    if (menu.imageUrl.isNotEmpty()) {
+      val url = menu.imageUrl
+      add("Open image in new tab" to { browser.newTab(url, private = tab.private, select = false, after = tab); Unit })
+      add("Copy image address" to { copy("Image", url) })
+      add("Share image" to { share(url) })
+      add("Download image" to { browser.downloadFromPage(tab, url) })
+    }
+    if (menu.mediaUrl.isNotEmpty() && !menu.mediaUrl.startsWith("blob:")) {
+      val url = menu.mediaUrl
+      add("Copy video address" to { copy("Video", url) })
+      add("Download video" to { browser.downloadFromPage(tab, url) })
+    }
+  }
+  val subject = menu.linkUrl.ifEmpty { menu.imageUrl.ifEmpty { menu.mediaUrl } }
+  androidx.compose.material3.AlertDialog(
+    onDismissRequest = done,
+    title = { Text(subject, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+      style = MaterialTheme.typography.titleSmall) },
+    text = {
+      Column(Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState())) {
+        for ((label, action) in actions) {
+          Text(label, Modifier.fillMaxWidth().clickable { done(); action() }.padding(vertical = 14.dp),
+            style = MaterialTheme.typography.bodyLarge)
+        }
+      }
+    },
+    confirmButton = {},
+    dismissButton = { TextButton(onClick = done) { Text("Cancel") } },
   )
 }
 

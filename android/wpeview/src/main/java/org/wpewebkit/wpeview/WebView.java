@@ -58,6 +58,7 @@ import androidx.annotation.UiThread;
 import org.wpewebkit.R;
 import org.wpewebkit.wpe.WPEDisplay;
 import org.wpewebkit.wpe.WPEEventType;
+import org.wpewebkit.wpe.WPEInputSource;
 import org.wpewebkit.wpe.WPEInputHints;
 import org.wpewebkit.wpe.WPEInputMethodContext;
 import org.wpewebkit.wpe.WPEInputPurpose;
@@ -1626,6 +1627,24 @@ public class WebView extends FrameLayout {
                 public boolean onSingleTapUp(@NonNull MotionEvent event) {
                     onTap(event.getDownTime());
                     return true;
+                }
+
+                // A long press opens the page's context menu, as a secondary click does: the page gets its
+                // contextmenu event, and the app its WebPageChromeClient.onContextMenu unless the page prevents it.
+                @Override
+                public void onLongPress(@NonNull MotionEvent event) {
+                    if (platformView == null || wpeToplevel == null)
+                        return;
+                    float density = wpeToplevel.getScale();
+                    float x = event.getX() / density;
+                    float y = event.getY() / density;
+                    long time = event.getEventTime();
+                    platformView.dispatchPointerButtonEvent(time, WPEEventType.POINTER_DOWN, WPEInputSource.MOUSE, 0,
+                                                            MotionEvent.BUTTON_SECONDARY, MotionEvent.BUTTON_SECONDARY,
+                                                            x, y);
+                    platformView.dispatchPointerButtonEvent(time, WPEEventType.POINTER_UP, WPEInputSource.MOUSE, 0, 0,
+                                                            MotionEvent.BUTTON_SECONDARY, x, y);
+                    performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);
                 }
             });
             // The second tap of a double tap is a tap too.

@@ -361,6 +361,7 @@ public:
         , m_onShowNotification(getMethod<void(jlong, jstring, jstring, jstring, jstring)>("onShowNotification"))
         , m_onNotificationClosed(getMethod<void(jlong)>("onNotificationClosed"))
         , m_onPageIconsChanged(getMethod<void()>("onPageIconsChanged"))
+        , m_onContextMenu(getMethod<void(jstring, jstring, jstring, jstring, jboolean, jboolean)>("onContextMenu"))
     {
         registerNativeMethods(JNI::NativeMethod<jlong(jlong, jlong, jlong, jlong, jlong)>("nativeInit", nativeInit),
             JNI::NativeMethod<jlong(jlong, jlong)>("nativeInitRelated", nativeInitRelated),
@@ -441,6 +442,7 @@ public:
     const JNI::Method<void(jlong, jstring, jstring, jstring, jstring)> m_onShowNotification;
     const JNI::Method<void(jlong)> m_onNotificationClosed;
     const JNI::Method<void()> m_onPageIconsChanged;
+    const JNI::Method<void(jstring, jstring, jstring, jstring, jboolean, jboolean)> m_onContextMenu;
 
 private:
     static void onClose(WebKitWebView*, WebKitWebViewBridge* bridge);
@@ -505,6 +507,7 @@ private:
     static bool startPageIcons(WebKitWebViewBridge* bridge);
     static void onStoredPageIconsReady(GObject* object, GAsyncResult* result, gpointer userData);
     static void onPageIconsChanged(GObject* obj, GParamSpec*, WebKitWebViewBridge* bridge);
+    static gboolean onContextMenu(WebKitWebView*, WebKitContextMenu*, WebKitHitTestResult*, WebKitWebViewBridge*);
     static bool setPageIcons(WebKitWebViewBridge* bridge, WebKitImageList* icons);
 
     static WebKitWebViewBridge* createBridge(JNIEnv* env, jobject jniWebView, WebKitWebView* webView);
@@ -911,6 +914,30 @@ void JNIWebKitWebViewCache::onStoredPageIconsReady(GObject* object, GAsyncResult
 // list without images. WebKit sets none for a page that declares no icon and is not http or https, as about:blank, nor
 // for navigations within a page, which keeps its icons. It files them under the address of the load that is starting,
 // if any, so those that come then are not the icons of the page shown, which keeps its own.
+// The page's context menu (a long press, see WebView.PageSurfaceView, or a secondary click; the page did not
+// prevent it): what is under it, for the app's own menu. WebKit's default menu has no UI on WPE.
+gboolean JNIWebKitWebViewCache::onContextMenu(
+    WebKitWebView*, WebKitContextMenu*, WebKitHitTestResult* hitTest, WebKitWebViewBridge* bridge)
+{
+    auto text = [](const char* value) { return JNI::String(value ? value : ""); };
+    bool isLink = webkit_hit_test_result_context_is_link(hitTest);
+    auto jLink = text(isLink ? webkit_hit_test_result_get_link_uri(hitTest) : nullptr);
+    const char* label = isLink ? webkit_hit_test_result_get_link_label(hitTest) : nullptr;
+    if (isLink && (!label || !*label))
+        label = webkit_hit_test_result_get_link_title(hitTest);
+    auto jLabel = text(label);
+    auto jImage = text(webkit_hit_test_result_context_is_image(hitTest) ? webkit_hit_test_result_get_image_uri(hitTest)
+                                                                       : nullptr);
+    auto jMedia = text(webkit_hit_test_result_context_is_media(hitTest) ? webkit_hit_test_result_get_media_uri(hitTest)
+                                                                       : nullptr);
+    if (!getJNIWebKitWebViewCache().m_onContextMenu.invoke(bridge->m_javaRef.get(), jLink, jLabel,
+                                                          jImage, jMedia,
+                                                          static_cast<jboolean>(webkit_hit_test_result_context_is_editable(hitTest)),
+                                                          static_cast<jboolean>(webkit_hit_test_result_context_is_selection(hitTest))))
+        Logging::logError("cannot deliver WebKitWebView onContextMenu callback");
+    return TRUE;
+}
+
 void JNIWebKitWebViewCache::onPageIconsChanged(GObject* obj, GParamSpec*, WebKitWebViewBridge* bridge)
 {
     // FIXME: WebKit looks the icons up for the address that is active when it starts, and sets them whenever the lookup
@@ -1950,6 +1977,7 @@ WebKitWebViewBridge* JNIWebKitWebViewCache::createBridge(JNIEnv* env, jobject jn
         g_signal_connect(webView, "query-permission-state", G_CALLBACK(onQueryPermissionState), bridge),
         g_signal_connect(webView, "show-notification", G_CALLBACK(onShowNotification), bridge),
         g_signal_connect(webView, "notify::page-icons", G_CALLBACK(onPageIconsChanged), bridge),
+        g_signal_connect(webView, "context-menu", G_CALLBACK(onContextMenu), bridge),
     };
     bridge->m_backForwardListChangedId = g_signal_connect(
         webkit_web_view_get_back_forward_list(webView), "changed", G_CALLBACK(onBackForwardListChanged), bridge);

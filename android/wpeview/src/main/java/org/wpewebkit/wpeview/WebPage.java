@@ -1264,6 +1264,14 @@ public final class WebPage {
             if (!destroyed)
                 chromeClient.onFaviconChanged(WebPage.this);
         }
+
+        @Override
+        public void onContextMenu(@NonNull String linkUrl, @NonNull String linkText, @NonNull String imageUrl,
+                                  @NonNull String mediaUrl, boolean editable, boolean selection) {
+            if (!destroyed)
+                chromeClient.onContextMenu(WebPage.this,
+                                           new WPEContextMenu(linkUrl, linkText, imageUrl, mediaUrl, editable, selection));
+        }
     }
 
     // WebKit closed a notification. The chrome client hears of it once WebKit returns, as WebKit may close it while it

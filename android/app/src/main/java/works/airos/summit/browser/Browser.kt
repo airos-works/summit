@@ -373,6 +373,11 @@ class Browser private constructor(private val appContext: Context) {
       }
     })
     page.setChromeClient(object : WebPageChromeClient() {
+      override fun onContextMenu(page: WebPage, menu: org.wpewebkit.wpeview.WPEContextMenu) {
+        if (menu.linkUrl.isNotEmpty() || menu.imageUrl.isNotEmpty() || menu.mediaUrl.isNotEmpty())
+          contextMenu = ContextMenu(tab, menu)
+      }
+
       override fun onProgressChanged(page: WebPage, newProgress: Int) {
         tab.progress = newProgress
         tab.loading = newProgress in 0..99
@@ -587,6 +592,18 @@ class Browser private constructor(private val appContext: Context) {
     fun pick(mimeTypes: List<String>, multiple: Boolean, done: (List<android.net.Uri>?) -> Unit)
   }
   var filePicker: FilePicker? = null
+
+  // ---------------------------------------------------------------- context menus
+
+  /** A long press on a link, an image or a video (WebPageChromeClient.onContextMenu), shown by the interface. */
+  class ContextMenu(val tab: Tab, val menu: org.wpewebkit.wpeview.WPEContextMenu)
+
+  var contextMenu by mutableStateOf<ContextMenu?>(null)
+
+  /** Downloads an address from the context menu, as the page would (its cookies, its referrer). */
+  fun downloadFromPage(tab: Tab, url: String) {
+    tab.page?.downloadUrl(url)
+  }
 
   // ---------------------------------------------------------------- permissions
 
