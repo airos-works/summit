@@ -163355,14 +163355,17 @@ index 0000000000000000000000000000000000000000..57ade24fb0bd03238eb4dd2bb9e31050
 +#endif // ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
 diff --git a/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextAPIDownloadsHaiku.cpp b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextAPIDownloadsHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..3ae185169d87e44ebdd0be5f8366298d5b336bf1
+index 0000000000000000000000000000000000000000..e3fb2f89e614254332faf7aad60984c5d1aff377
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextAPIDownloadsHaiku.cpp
-@@ -0,0 +1,486 @@
+@@ -0,0 +1,499 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +#include "config.h"
 +#include "WebExtensionContext.h"
 +#if ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
++#if !PLATFORM(HAIKU)
++#include "ExtensionActionPopupWPE.h"
++#endif
 +#include "DownloadRegistryHaiku.h"
 +#include "WebExtensionContextProxyMessages.h"
 +#include "WebExtensionController.h"
@@ -163410,13 +163413,23 @@ index 0000000000000000000000000000000000000000..3ae185169d87e44ebdd0be5f8366298d
 +    return value ? value->asObject() : nullptr;
 +}
 +
-+// FIXME (Summit, Android): opening a downloaded file or its folder is the
-+// browser's to do; ask it with a browser command instead.
++#if !PLATFORM(HAIKU)
++// The app opens a downloaded file, or shows the downloads (Android has no
++// folders to show): summitDownloadOpenWPE.
++static std::expected<void, String> askEmbedderToOpen(const String& operation, const String& path)
++{
++    NativeBrowserCommand message(summitDownloadOpenWPE);
++    if (message.AddString("operation", operation) != B_OK || message.AddString("path", path) != B_OK
++        || NativeBrowserTarget { downloadsTargetWPE }.SendMessage(&message) != B_OK)
++        return makeUnexpected("The browser could not open it"_s);
++    return { };
++}
++#endif
++
 +static std::expected<void, String> openFolder(const String& path)
 +{
 +#if !PLATFORM(HAIKU)
-+    UNUSED_PARAM(path);
-+    return makeUnexpected("Opening folders is not supported"_s);
++    return askEmbedderToOpen("show"_s, path);
 +#else
 +    BEntry entry(path.utf8().legacyCStringPointer(), true);
 +    entry_ref reference;
@@ -163789,7 +163802,9 @@ index 0000000000000000000000000000000000000000..3ae185169d87e44ebdd0be5f8366298d
 +            completionHandler(toWebExtensionError(apiName, nullString(), path.error()));
 +            return;
 +        }
-+#if PLATFORM(HAIKU)
++#if !PLATFORM(HAIKU)
++        if (auto result = askEmbedderToOpen("open"_s, *path); !result) {
++#else
 +        // The file opens in its preferred application, as from Tracker.
 +        BEntry entry(path->utf8().legacyCStringPointer());
 +        entry_ref reference;
@@ -163797,8 +163812,6 @@ index 0000000000000000000000000000000000000000..3ae185169d87e44ebdd0be5f8366298d
 +        if (status == B_OK)
 +            status = be_roster->Launch(&reference);
 +        if (status != B_OK && status != B_ALREADY_RUNNING) {
-+#else
-+        if (true) {
 +#endif
 +            completionHandler(toWebExtensionError(apiName, nullString(), "the file could not be opened"_s));
 +            return;
@@ -173512,10 +173525,10 @@ index 0000000000000000000000000000000000000000..271b3a38b4570d6f84669706d5c1beb8
 +#endif
 diff --git a/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionDownloadsHaiku.cpp b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionDownloadsHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..c1df4004f2e7f7571aeca829225161bbd5bc7274
+index 0000000000000000000000000000000000000000..9f404d75ffa12516c65579040676ac41a9405afb
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionDownloadsHaiku.cpp
-@@ -0,0 +1,939 @@
+@@ -0,0 +1,947 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +#include "config.h"
 +#include "WebExtensionDownloadsHaiku.h"
@@ -173523,6 +173536,9 @@ index 0000000000000000000000000000000000000000..c1df4004f2e7f7571aeca829225161bb
 +#include "APIPageConfiguration.h"
 +#include "DownloadProxy.h"
 +#include "DownloadRegistryHaiku.h"
++#if !PLATFORM(HAIKU)
++#include "APIDownloadClient.h"
++#endif
 +#include "WebExtension.h"
 +#include "WebExtensionContext.h"
 +#include "WebExtensionController.h"
@@ -173790,6 +173806,11 @@ index 0000000000000000000000000000000000000000..c1df4004f2e7f7571aeca829225161bb
 +    // a blob created by the calling page remains readable by the transfer.
 +    Ref pool = page.configuration().processPool();
 +    Ref download = pool->download(page.websiteDataStore(), &page, request, std::nullopt, filename);
++#if !PLATFORM(HAIKU)
++    // The process pool's download client is the embedder's (the app's page
++    // downloads); this one is the registry's. Its events come later, over IPC.
++    download->setClient(registry->createClient());
++#endif
 +    auto engine = download->downloadID().toUInt64();
 +    Ref extension = context.extension();
 +    m_initiators.set(engine, Initiator { context.uniqueIdentifier(), extension->displayName() });
@@ -178277,10 +178298,10 @@ index 0000000000000000000000000000000000000000..a2fa2bf55c107a9e7681e2af7cec0e36
 +#endif
 diff --git a/Source/WebKit/UIProcess/Extensions/wpe/ExtensionActionPopupWPE.h b/Source/WebKit/UIProcess/Extensions/wpe/ExtensionActionPopupWPE.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..6cad01e1ef37977a4e834e22d24fc019f78c6909
+index 0000000000000000000000000000000000000000..e3beb81ed07b30e74f4763db32e2c5e9a46f3b26
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/Extensions/wpe/ExtensionActionPopupWPE.h
-@@ -0,0 +1,67 @@
+@@ -0,0 +1,72 @@
 +/*
 + * Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause
 + */
@@ -178314,6 +178335,11 @@ index 0000000000000000000000000000000000000000..6cad01e1ef37977a4e834e22d24fc019
 +// chrome.notifications for the app to show or take away (operation "present"
 +// or "clear"); a click comes back as the "notificationClicked" request.
 +static constexpr uint32_t summitNotificationWPE = 'wxno';
++// Extensions' downloads (chrome.downloads): the registry's events
++// (B_WEBKIT_DOWNLOAD_*) go to this target, and so does summitDownloadOpenWPE,
++// a file to open or the downloads to show ("operation" "open" or "show").
++static constexpr uint64_t downloadsTargetWPE = 4;
++static constexpr uint32_t summitDownloadOpenWPE = 'wxdo';
 +
 +class ExtensionActionPopupHaiku final : public RefCountedAndCanMakeWeakPtr<ExtensionActionPopupHaiku> {
 +public:
@@ -178768,10 +178794,10 @@ index 0000000000000000000000000000000000000000..714e6e4bde757d6847d3835a65165ae6
 +#endif
 diff --git a/Source/WebKit/UIProcess/Extensions/wpe/SummitExtensionsWPE.cpp b/Source/WebKit/UIProcess/Extensions/wpe/SummitExtensionsWPE.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..fa2d873f7f8537dc6645bb92380f7df29804af96
+index 0000000000000000000000000000000000000000..9d5f55e0dd15d2854706e205a23311fa421cc64f
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/Extensions/wpe/SummitExtensionsWPE.cpp
-@@ -0,0 +1,393 @@
+@@ -0,0 +1,412 @@
 +/*
 + * Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause
 + */
@@ -178784,7 +178810,9 @@ index 0000000000000000000000000000000000000000..fa2d873f7f8537dc6645bb92380f7df2
 +#include "BrowserCommandBrokerHaiku.h"
 +#include "ExtensionActionPopupWPE.h"
 +#include "BrowserTabRegistryHaiku.h"
++#include "DownloadRegistryHaiku.h"
 +#include "ExtensionPackageRegistryHaiku.h"
++#include "WebExtensionDownloadsHaiku.h"
 +#include "WebExtensionStagingDirectoryHaiku.h"
 +#include "APINavigationAction.h"
 +#include "APIPageConfiguration.h"
@@ -178830,6 +178858,8 @@ index 0000000000000000000000000000000000000000..fa2d873f7f8537dc6645bb92380f7df2
 +    RefPtr<WebsiteDataStore> dataStore;
 +    RefPtr<WebExtensionController> controller;
 +    std::shared_ptr<ExtensionPackageRegistryHaiku> packages;
++    // Extensions' downloads (the app handles the pages' own).
++    std::shared_ptr<DownloadRegistryHaiku> downloads;
 +    // The extension whose page the embedder makes next ("pageFor").
 +    RefPtr<WebExtensionContext> nextPageExtension;
 +    bool nextPageIsPopup { false };
@@ -178942,6 +178972,21 @@ index 0000000000000000000000000000000000000000..fa2d873f7f8537dc6645bb92380f7df2
 +    h.controller = WebExtensionController::create(WTF::move(configuration));
 +    h.controller->nativeBrowserCommands()->setListener(NativeBrowserTarget { browserTarget });
 +    h.packages = ExtensionPackageRegistryHaiku::create(*h.controller, !store.isPersistent());
++    // chrome.downloads: what extensions download goes beside their storage,
++    // and the app hears of it (downloadsTargetWPE) to put the finished file in
++    // the shared Downloads. Pages' own downloads stay the app's (wpeview).
++    if (store.isPersistent() && !storageDirectory.isEmpty()) {
++        auto directory = FileSystem::pathByAppendingComponent(FileSystem::parentPath(storageDirectory), "downloads"_s);
++        if (FileSystem::makeAllDirectories(directory)) {
++            h.downloads = DownloadRegistryHaiku::create();
++            h.downloads->setDirectory(directory.utf8().legacyCStringPointer());
++            h.downloads->setListener(NativeBrowserTarget { downloadsTargetWPE });
++            h.controller->nativeDownloads().attach(h.downloads, false,
++                [](const String&, const String&, const String&, int64_t, uint64_t, uint64_t&) -> status_t {
++                    return B_NOT_SUPPORTED;
++                });
++        }
++    }
 +    h.packages->setActionListener(NativeBrowserTarget { actionTarget });
 +}
 +

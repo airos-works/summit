@@ -55,7 +55,47 @@ class Downloads(private val context: Context) {
     })
   }
 
-  private fun publish(file: File, name: String, mimeType: String): Boolean = runCatching {
+  /** Files extensions downloaded (chrome.downloads), by path, as published to the shared Downloads. */
+  private val published = HashMap<String, android.net.Uri>()
+
+  /**
+   * A file an extension downloaded (into the engine's extension downloads directory): also put in the shared
+   * Downloads, as pages' downloads are, and listed here. Its URI, or null if it could not be saved.
+   */
+  fun publishExtensionDownload(file: File): android.net.Uri? {
+    published[file.path]?.let { return it }
+    if (!file.isFile) return null
+    val uri = publishUri(file, file.name, mimeTypeOf(file)) ?: return null
+    published[file.path] = uri
+    items.add(0, Item(file.name, "").apply { received = file.length(); total = received; state = "done" })
+    Toast.makeText(context, "Downloaded ${file.name}", Toast.LENGTH_SHORT).show()
+    return uri
+  }
+
+  /** downloads.open(): the file in the app that handles its type. */
+  fun open(file: File) {
+    val uri = publishExtensionDownload(file) ?: return
+    val intent = android.content.Intent(android.content.Intent.ACTION_VIEW).setDataAndType(uri, mimeTypeOf(file))
+      .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+    runCatching { context.startActivity(intent) }.onFailure {
+      Toast.makeText(context, "No app opens ${file.name}", Toast.LENGTH_SHORT).show()
+    }
+  }
+
+  /** downloads.show() and showDefaultFolder(): Android has no folders to show; the system's Downloads instead. */
+  fun showAll() {
+    runCatching {
+      context.startActivity(android.content.Intent(android.app.DownloadManager.ACTION_VIEW_DOWNLOADS)
+        .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+  }
+
+  private fun mimeTypeOf(file: File) =
+    java.net.URLConnection.guessContentTypeFromName(file.name) ?: "application/octet-stream"
+
+  private fun publish(file: File, name: String, mimeType: String): Boolean = publishUri(file, name, mimeType) != null
+
+  private fun publishUri(file: File, name: String, mimeType: String): android.net.Uri? = runCatching {
     val values = ContentValues().apply {
       put(MediaStore.Downloads.DISPLAY_NAME, name)
       put(MediaStore.Downloads.MIME_TYPE, mimeType.ifBlank { "application/octet-stream" })
@@ -63,15 +103,15 @@ class Downloads(private val context: Context) {
       put(MediaStore.Downloads.IS_PENDING, 1)
     }
     val resolver = context.contentResolver
-    val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: return false
-    resolver.openOutputStream(uri)?.use { out -> file.inputStream().use { it.copyTo(out) } } ?: return false
+    val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: return null
+    resolver.openOutputStream(uri)?.use { out -> file.inputStream().use { it.copyTo(out) } } ?: return null
     values.clear()
     values.put(MediaStore.Downloads.IS_PENDING, 0)
     resolver.update(uri, values, null, null)
-    true
+    uri
   }.getOrElse {
     Log.w("Summit", "saving download $name: $it")
-    false
+    null
   }
 
   private fun safeName(name: String) = name.replace(Regex("[/\\\\:*?\"<>|\\u0000-\\u001f]"), "_").take(200)

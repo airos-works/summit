@@ -68,6 +68,9 @@ class Extensions(private val context: Context, private val browser: Browser) {
     private val NOTIFICATION = fourCharCode("wxno")
     private fun fourCharCode(code: String): Long = code.fold(0L) { value, c -> (value shl 8) or c.code.toLong() }
     private const val REPLY_TARGET = "3"
+    // Extensions' downloads (ExtensionActionPopupWPE.h: downloadsTargetWPE, summitDownloadOpenWPE 'wxdo').
+    private const val DOWNLOADS_TARGET = "4"
+    private val DOWNLOAD_OPEN = fourCharCode("wxdo")
     private const val STARTUP_LOADS_AT_ONCE = 4
     // The app has one browser window.
     const val WINDOW = 1L
@@ -585,6 +588,17 @@ class Extensions(private val context: Context, private val browser: Browser) {
         POPUP_CLOSE -> handler.post { if (popup?.extension == fields.string("extension_identifier")) destroyPopup() }
         NOTIFICATION -> handler.post { notifications.handle(fields) { fields.string(it) } }
         else -> handler.post { refreshActions() }
+      }
+      DOWNLOADS_TARGET -> {
+        val path = fields.string("path")
+        when (event.optLong("what")) {
+          BrowserCodes.DOWNLOAD_FINISHED.toLong() ->
+            if (fields.optJSONArray("result")?.optLong(0) == BrowserCodes.DOWNLOAD_SUCCEEDED.toLong() && path.isNotEmpty())
+              handler.post { browser.downloads.publishExtensionDownload(File(path)) }
+          DOWNLOAD_OPEN -> handler.post {
+            if (fields.string("operation") == "open") browser.downloads.open(File(path)) else browser.downloads.showAll()
+          }
+        }
       }
       BROWSER_TARGET -> when (event.optLong("what")) {
         BrowserCodes.BROWSER_COMMAND.toLong() -> browserCommand(fields)

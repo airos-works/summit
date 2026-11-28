@@ -235,8 +235,12 @@ Working on the emulator with uBlock Origin 1.77.4: installing from its XPI
 cosmetic filtering), the badge count, the popup in a sheet with its mobile
 layout, and its dashboard in a tab. Still to do:
 
-1. The Haiku-only parts, each marked `FIXME (Summit, Android)`: opening
-   downloads. Native messaging has no Android counterpart.
+1. Native messaging has no Android counterpart (as Safari extensions' native
+   parts have none). `chrome.downloads` works: extensions' downloads go to
+   `extensions/downloads` beside their storage (the engine's download registry,
+   as on air/OS; pages' own downloads stay the app's), and the finished file
+   is also put in the shared Downloads; `open` opens it in the app for its
+   type, `show` opens the system's Downloads.
    `cookies.onChanged` works on libsoup (`USE(SUMMIT_COOKIE_CHANGES)`: the
    jar's changes with their causes, as on air/OS's curl), and the cookies
    API finds soup's cookies (their unpartitioned key is null, not empty).
@@ -316,6 +320,10 @@ Done:
       on the emulator.
 - [x] Release builds (R8) and WebDriver/WPT runs in debug builds; a first
       Interop sample against air/OS (#306): 98.5 against air/OS's 99.7.
+- [x] Long-press menus for links, images and videos (a secondary click
+      where the finger is, so pages get their contextmenu event; wpeview's
+      `WebPageChromeClient.onContextMenu`). Extensions' menu items are not in
+      it yet (air/OS builds them in its `WebView.cpp`).
 - [x] Summit's engine work shared through `USE(SUMMIT)` (above), including
       the disk cache of compiled scripts
       (`CachedScriptSourceProviderHaiku.cpp`, in the app's cache directory
