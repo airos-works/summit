@@ -104,7 +104,22 @@ backend read `x y z` (mg, as the driver gives them) from a text file, read
 again at every poll. Writing `0 1000 0` into it is a screen standing upright,
 `0 0 1000` one lying face up.
 
-## Adding the other sensors (Android)
+## Android
+
+`UIProcess/Sensors/android/SensorBackendAndroid.cpp` reads every sensor type
+from the NDK's `ASensorManager`, on a thread with an `ALooper` of its own
+(registered at the frequency asked for, no batching), and `OptionsWPE.cmake`
+turns `GENERIC_SENSORS` and `DEVICE_ORIENTATION` on for Android. Android has
+its own linear acceleration, gravity, gyroscope, magnetometer, rotation
+vectors and light sensor, so nothing is made from the accelerometer there,
+and `devicemotion` has `rotationRate`. Checked on the emulator
+(`adb emu sensor set acceleration x:y:z`) with `tests/fixtures/sensors.html`:
+the three sensors, 60 Hz motion and orientation events, beta/gamma for
+tilted poses, and the sensors unregistered when the page goes away. The DOM
+interfaces for the gyroscope, magnetometer, orientation and light sensors
+are still to come (below).
+
+## Adding the other sensors
 
 1. A `SensorBackend` for the port: `platformHasSensor()`, `platformStart()`
    and `platformStop()`, with readings handed to

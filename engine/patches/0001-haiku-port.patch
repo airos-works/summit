@@ -20803,10 +20803,10 @@ index 0000000000000000000000000000000000000000..3f206d4acaf9220d8212cacd311e16f1
 +};
 diff --git a/Source/WebCore/Modules/sensors/Sensor.cpp b/Source/WebCore/Modules/sensors/Sensor.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..71c91d58718daba4652694fce32803e6df1a8e22
+index 0000000000000000000000000000000000000000..29787bc6f9d70548fb2619832f4b0023e5b373b4
 --- /dev/null
 +++ b/Source/WebCore/Modules/sensors/Sensor.cpp
-@@ -0,0 +1,216 @@
+@@ -0,0 +1,217 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#include "config.h"
@@ -20824,6 +20824,7 @@ index 0000000000000000000000000000000000000000..71c91d58718daba4652694fce32803e6
 +#include "FocusController.h"
 +#include "LocalDOMWindow.h"
 +#include "LocalFrame.h"
++#include "LocalFrameInlines.h"
 +#include "Page.h"
 +#include "Performance.h"
 +#include "SecurityOrigin.h"
@@ -130806,7 +130807,7 @@ index 0000000000000000000000000000000000000000..eb120d887aafbb1bffa12614df778d72
 +    set_source_files_properties(NetworkProcess/webtransport/haiku/WebTransportQuicConnectionHaiku.cpp PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
 +endif ()
 diff --git a/Source/WebKit/PlatformWPE.cmake b/Source/WebKit/PlatformWPE.cmake
-index d7af1df57c6a15668529d012456a8e550015697f..12d3d90330dc5716c327542faf42be20c76ed7da 100644
+index d7af1df57c6a15668529d012456a8e550015697f..f90ffa2ba3f35990a9678bba7db8f466f6d6cbd7 100644
 --- a/Source/WebKit/PlatformWPE.cmake
 +++ b/Source/WebKit/PlatformWPE.cmake
 @@ -8,6 +8,11 @@ include(InspectorGResources.cmake)
@@ -130829,13 +130830,19 @@ index d7af1df57c6a15668529d012456a8e550015697f..12d3d90330dc5716c327542faf42be20
      ${WEBKIT_DIR}/UIProcess/API/glib/WebKitGeolocationManager.h.in
      ${WEBKIT_DIR}/UIProcess/API/glib/WebKitGeolocationPermissionRequest.h.in
      ${WEBKIT_DIR}/UIProcess/API/glib/WebKitHitTestResult.h.in
-@@ -488,6 +494,9 @@ endif ()
+@@ -488,6 +494,15 @@ endif ()
  
  if (ANDROID)
      list(APPEND WebKit_PRIVATE_LIBRARIES intl)
 +    # Summit for Android: the preferences Summit gives web pages, as on air/OS.
 +    list(APPEND WebKit_SOURCES Platform/summit/SummitWebPagePreferences.cpp)
 +    list(APPEND WebKit_PRIVATE_INCLUDE_DIRECTORIES "${WEBKIT_DIR}/Platform/summit")
++    # Summit's sensors (Generic Sensor API, device motion and orientation) on
++    # the NDK's ASensorManager, as air/OS reads its accelerometer.
++    if (ENABLE_GENERIC_SENSORS)
++        list(APPEND WebKit_SOURCES UIProcess/Sensors/android/SensorBackendAndroid.cpp)
++        list(APPEND WebKit_PRIVATE_LIBRARIES android)
++    endif ()
  endif ()
  
  if (USE_ATK)
@@ -178581,7 +178588,7 @@ index 69bcb99cf5da330d75b81fe8f53dec86a972175e..cc78d6df89bc455e16533047e36c85a5
      virtual WebFullScreenManagerProxyClient& fullScreenManagerProxyClient() = 0;
 diff --git a/Source/WebKit/UIProcess/Sensors/SensorBackend.cpp b/Source/WebKit/UIProcess/Sensors/SensorBackend.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..745342913b6ef150d07032078eb9391d156fbde5
+index 0000000000000000000000000000000000000000..e8130f7885148c7cd717516bda59b82b1771fe59
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/Sensors/SensorBackend.cpp
 @@ -0,0 +1,191 @@
@@ -178620,7 +178627,7 @@ index 0000000000000000000000000000000000000000..745342913b6ef150d07032078eb9391d
 +SensorBackend::SensorBackend() = default;
 +SensorBackend::~SensorBackend() = default;
 +
-+#if !PLATFORM(HAIKU)
++#if !PLATFORM(HAIKU) && !OS(ANDROID)
 +namespace {
 +// Ports that read no sensors: everything fails, and pages see no sensor.
 +class NullSensorBackend final : public SensorBackend {
@@ -179012,6 +179019,248 @@ index 0000000000000000000000000000000000000000..eefaeaf8ebacbdfcc00e955ebaecc3f8
 +    StopSensor(uint8_t type)
 +}
 +#endif
+diff --git a/Source/WebKit/UIProcess/Sensors/android/SensorBackendAndroid.cpp b/Source/WebKit/UIProcess/Sensors/android/SensorBackendAndroid.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..b94232654b90d60c24235f6320af228f24184f0d
+--- /dev/null
++++ b/Source/WebKit/UIProcess/Sensors/android/SensorBackendAndroid.cpp
+@@ -0,0 +1,236 @@
++/*
++ * Copyright (C) 2026 air/OS Works
++ *
++ * Redistribution and use in source and binary forms, with or without
++ * modification, are permitted provided that the following conditions
++ * are met:
++ * 1. Redistributions of source code must retain the above copyright
++ *    notice, this list of conditions and the following disclaimer.
++ * 2. Redistributions in binary form must reproduce the above copyright
++ *    notice, this list of conditions and the following disclaimer in the
++ *    documentation and/or other materials provided with the distribution.
++ *
++ * THIS SOFTWARE IS PROVIDED BY THE AUTHOR ``AS IS'' AND ANY
++ * EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
++ * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR
++ * PURPOSE ARE DISCLAIMED.  IN NO EVENT SHALL THE AUTHOR OR
++ * CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL,
++ * EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO,
++ * PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR
++ * PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY
++ * OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
++ * (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
++ * OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
++ */
++
++#include "config.h"
++#include "SensorBackend.h"
++
++#if ENABLE(GENERIC_SENSORS) && OS(ANDROID)
++
++#include <android/looper.h>
++#include <android/sensor.h>
++#include <cmath>
++#include <wtf/Condition.h>
++#include <wtf/Lock.h>
++#include <wtf/RunLoop.h>
++#include <wtf/TZoneMallocInlines.h>
++#include <wtf/Threading.h>
++#include <wtf/Vector.h>
++
++namespace WebKit {
++using namespace WebCore;
++
++namespace {
++
++// The Android sensor each of Summit's sensor types reads. Android's device
++// coordinates and units are those of the Generic Sensor specifications (x to
++// the right of the screen in its natural orientation, y to its top, z out of
++// it; m/s² with gravity in the accelerometer, rad/s, µT, lux), and its
++// rotation vectors are quaternions against east-north-up (absolute) or an
++// arbitrary start (game rotation vector: relative).
++int androidSensorType(SensorType type)
++{
++    switch (type) {
++    case SensorType::Accelerometer: return ASENSOR_TYPE_ACCELEROMETER;
++    case SensorType::LinearAcceleration: return ASENSOR_TYPE_LINEAR_ACCELERATION;
++    case SensorType::Gravity: return ASENSOR_TYPE_GRAVITY;
++    case SensorType::Gyroscope: return ASENSOR_TYPE_GYROSCOPE;
++    case SensorType::Magnetometer: return ASENSOR_TYPE_MAGNETIC_FIELD;
++    case SensorType::AbsoluteOrientation: return ASENSOR_TYPE_ROTATION_VECTOR;
++    case SensorType::RelativeOrientation: return ASENSOR_TYPE_GAME_ROTATION_VECTOR;
++    case SensorType::AmbientLight: return ASENSOR_TYPE_LIGHT;
++    }
++    return -1;
++}
++
++std::optional<SensorType> sensorTypeForAndroid(int type)
++{
++    for (uint8_t i = 0; i < sensorTypeCount; ++i) {
++        if (androidSensorType(static_cast<SensorType>(i)) == type)
++            return static_cast<SensorType>(i);
++    }
++    return std::nullopt;
++}
++
++// The sensors run on a thread of their own with an ALooper (the UI process's
++// main thread is a GLib loop, not Android's); readings go to the main thread.
++// The main thread asks for changes through m_wanted and wakes the looper,
++// which registers and unregisters sensors there (event queues are not to be
++// used from two threads).
++class SensorBackendAndroid final : public SensorBackend {
++    WTF_MAKE_TZONE_ALLOCATED_INLINE(SensorBackendAndroid);
++public:
++    SensorBackendAndroid()
++    {
++        m_manager = ASensorManager_getInstanceForPackage(nullptr);
++    }
++
++private:
++    bool platformHasSensor(SensorType type) const final
++    {
++        return m_manager && ASensorManager_getDefaultSensor(m_manager, androidSensorType(type));
++    }
++
++    bool platformStart(SensorType, double frequency) final;
++    void platformStop(SensorType) final;
++
++    void ensureThread();
++    void run();
++    void applyWanted(ASensorEventQueue*, std::array<double, sensorTypeCount>& registered);
++
++    ASensorManager* m_manager { nullptr };
++
++    Lock m_lock;
++    Condition m_condition;
++    // Per sensor type: the frequency wanted, 0 for off.
++    std::array<double, sensorTypeCount> m_wanted WTF_GUARDED_BY_LOCK(m_lock) { };
++    ALooper* m_looper WTF_GUARDED_BY_LOCK(m_lock) { nullptr };
++    bool m_threadReady WTF_GUARDED_BY_LOCK(m_lock) { false };
++
++    // Main thread.
++    RefPtr<Thread> m_thread;
++};
++
++bool SensorBackendAndroid::platformStart(SensorType type, double frequency)
++{
++    if (!platformHasSensor(type) || frequency <= 0)
++        return false;
++    ensureThread();
++    Locker locker { m_lock };
++    m_wanted[static_cast<size_t>(type)] = frequency;
++    if (m_looper)
++        ALooper_wake(m_looper);
++    return true;
++}
++
++void SensorBackendAndroid::platformStop(SensorType type)
++{
++    Locker locker { m_lock };
++    m_wanted[static_cast<size_t>(type)] = 0;
++    if (m_looper)
++        ALooper_wake(m_looper);
++}
++
++// The thread stays once started (it sleeps in the looper while no sensor is
++// on): stopping it would only make the next start slower.
++void SensorBackendAndroid::ensureThread()
++{
++    if (m_thread)
++        return;
++    m_thread = Thread::create("Sensors"_s, [this] {
++        run();
++    });
++    Locker locker { m_lock };
++    m_condition.wait(m_lock, [this] {
++        assertIsHeld(m_lock);
++        return m_threadReady;
++    });
++}
++
++void SensorBackendAndroid::applyWanted(ASensorEventQueue* queue, std::array<double, sensorTypeCount>& registered)
++{
++    std::array<double, sensorTypeCount> wanted;
++    {
++        Locker locker { m_lock };
++        wanted = m_wanted;
++    }
++    for (size_t i = 0; i < sensorTypeCount; ++i) {
++        if (wanted[i] == registered[i])
++            continue;
++        auto type = static_cast<SensorType>(i);
++        const ASensor* sensor = ASensorManager_getDefaultSensor(m_manager, androidSensorType(type));
++        if (!sensor)
++            continue;
++        if (registered[i])
++            ASensorEventQueue_disableSensor(queue, sensor);
++        registered[i] = 0;
++        if (!wanted[i])
++            continue;
++        // No batching: a page wants readings as they come.
++        int32_t periodMicroseconds = std::max<int32_t>(std::lround(1000000 / wanted[i]), ASensor_getMinDelay(sensor));
++        if (ASensorEventQueue_registerSensor(queue, sensor, periodMicroseconds, 0) < 0) {
++            RunLoop::mainSingleton().dispatch([this, type] {
++                didFailPlatform(type);
++            });
++            continue;
++        }
++        registered[i] = wanted[i];
++    }
++}
++
++void SensorBackendAndroid::run()
++{
++    // Non-callback mode: the queue's events come back from ALooper_pollOnce()
++    // under its identifier (without it the queue is never polled).
++    ALooper* looper = ALooper_prepare(ALOOPER_PREPARE_ALLOW_NON_CALLBACKS);
++    ASensorEventQueue* queue = ASensorManager_createEventQueue(m_manager, looper, 1, nullptr, nullptr);
++    {
++        Locker locker { m_lock };
++        m_looper = looper;
++        m_threadReady = true;
++        m_condition.notifyAll();
++    }
++    std::array<double, sensorTypeCount> registered { };
++    for (;;) {
++        applyWanted(queue, registered);
++        int identifier = ALooper_pollOnce(-1, nullptr, nullptr, nullptr);
++        if (identifier != 1)
++            continue; // Woken to change what runs.
++        ASensorEvent events[16];
++        ssize_t count;
++        while ((count = ASensorEventQueue_getEvents(queue, events, std::size(events))) > 0) {
++            for (ssize_t i = 0; i < count; ++i) {
++                auto& event = events[i];
++                auto type = sensorTypeForAndroid(event.type);
++                if (!type)
++                    continue;
++                SensorReading reading { MonotonicTime::now(), { event.data[0], event.data[1], event.data[2], 0 } };
++                if (*type == SensorType::AbsoluteOrientation || *type == SensorType::RelativeOrientation) {
++                    // The rotation vector's w may be left out (data[3] 0 on
++                    // old drivers): the quaternion is a unit one.
++                    double w = event.data[3];
++                    if (!w) {
++                        double rest = 1 - event.data[0] * event.data[0] - event.data[1] * event.data[1] - event.data[2] * event.data[2];
++                        w = rest > 0 ? std::sqrt(rest) : 0;
++                    }
++                    reading.values[3] = w;
++                }
++                RunLoop::mainSingleton().dispatch([this, type = *type, reading] {
++                    didReceivePlatformReading(type, reading);
++                });
++            }
++        }
++    }
++}
++
++} // namespace
++
++std::unique_ptr<SensorBackend> SensorBackend::create()
++{
++    return makeUnique<SensorBackendAndroid>();
++}
++
++} // namespace WebKit
++
++#endif // ENABLE(GENERIC_SENSORS) && OS(ANDROID)
 diff --git a/Source/WebKit/UIProcess/Sensors/haiku/SensorBackendHaiku.cpp b/Source/WebKit/UIProcess/Sensors/haiku/SensorBackendHaiku.cpp
 new file mode 100644
 index 0000000000000000000000000000000000000000..d621e0c9c46350a2c701eba5673a6f708e48ace9
@@ -255861,11 +256110,20 @@ index 0000000000000000000000000000000000000000..e305b16e23335a0604dfd568802fe3b3
 +    SET_AND_EXPOSE_TO_BUILD(USE_SUMMIT_EXTENSIONS ON)
 +endif ()
 diff --git a/Source/cmake/OptionsWPE.cmake b/Source/cmake/OptionsWPE.cmake
-index 4e3043d6e2a063a9d12bb4865efeb5e523839414..bd796024a96a3ef0b0fbab459ef14c74fb7ce63c 100644
+index 4e3043d6e2a063a9d12bb4865efeb5e523839414..3ac1d64035f23c8cbbac8ce82adab86bf8ff02be 100644
 --- a/Source/cmake/OptionsWPE.cmake
 +++ b/Source/cmake/OptionsWPE.cmake
-@@ -160,6 +160,19 @@ include(GStreamerDependencies)
+@@ -158,8 +158,28 @@ WEBKIT_OPTION_DEPEND(ENABLE_WEBXR ENABLE_GAMEPAD)
  
+ include(GStreamerDependencies)
+ 
++# Summit for Android: the device's motion sensors, as on air/OS
++# (Source/WebKit/UIProcess/Sensors/android).
++if (ANDROID)
++    WEBKIT_OPTION_DEFAULT_PORT_VALUE(ENABLE_DEVICE_ORIENTATION PRIVATE ON)
++    WEBKIT_OPTION_DEFAULT_PORT_VALUE(ENABLE_GENERIC_SENSORS PRIVATE ON)
++endif ()
++
  WEBKIT_OPTION_END()
  
 +# Summit's engine (#if USE(SUMMIT)): on Android, WPE is Summit, with the web
