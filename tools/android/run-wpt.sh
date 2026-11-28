@@ -27,6 +27,11 @@ on_devices() {
 }
 on_devices shell wm size 800x600
 on_devices shell wm density 160
+# The settings every run gets, as tools/interop2026's summitdriver-shim gives
+# air/OS (SUMMIT_TEST_ENV, default classic scroll bars: reftests expect their
+# layout space). Debug builds read them from files/summit.env in every process.
+TEST_ENV=${SUMMIT_TEST_ENV-SUMMIT_OVERLAY_SCROLLBARS=0}
+on_devices shell "run-as works.airos.summit sh -c 'printf \"%s\\n\" $TEST_ENV > files/summit.env'"
 proxy=
 # SUMMIT_ANDROID_PROXY=none: devices with hosts entries for wpt's names.
 if [ "${SUMMIT_ANDROID_PROXY:-}" != none ]; then
@@ -38,6 +43,7 @@ cleanup() {
     on_devices shell am force-stop works.airos.summit
     on_devices shell wm size reset
     on_devices shell wm density reset
+    on_devices shell "run-as works.airos.summit rm -f files/summit.env"
 }
 trap cleanup EXIT
 PROCESSES=$(echo ${SUMMIT_ANDROID_SERIALS:-x} | wc -w)

@@ -55,6 +55,14 @@ public class WebSettings {
     private boolean javaScriptCanOpenWindowsAutomatically;
     private boolean disableWebSecurity;
     private boolean audiblePlaybackRequiresPageVisibility;
+    private int autoplayPolicy = AUTOPLAY_DEFAULT;
+
+    // Autoplay policies for setAutoplayPolicy(): WebKit's own (GLib's: without sound), media start by themselves,
+    // muted media do, or none do.
+    public static final int AUTOPLAY_DEFAULT = -1;
+    public static final int AUTOPLAY_ALLOW = 0;
+    public static final int AUTOPLAY_ALLOW_WITHOUT_SOUND = 1;
+    public static final int AUTOPLAY_DENY = 2;
     // Not a WebKit setting: the WebView reads it for the input method.
     private boolean personalizedLearningEnabled = true;
     // Kept here also while the page lives. It is the zoom level of the web view, whose settings have zoom text only
@@ -137,6 +145,14 @@ public class WebSettings {
             settings.setUserAgentString(userAgent);
         else
             this.userAgent = userAgent;
+    }
+
+    // Kept here: the view applies it to each page it loads from now on.
+    public int getAutoplayPolicy() { return autoplayPolicy; }
+    public void setAutoplayPolicy(int policy) {
+        autoplayPolicy = policy;
+        if (webView != null)
+            webView.setAutoplayPolicy(policy);
     }
 
     public boolean getMediaPlaybackRequiresUserGesture() {

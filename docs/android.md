@@ -296,6 +296,12 @@ tools/android/wpt-emulators.sh stop
 Four emulators (3 GB and 4 cores each) run the 2025 and 2026 lists (4,622
 URLs) at once.
 
+WebDriver sessions run on a persistent test profile of their own, fresh each
+time (`files/automation-profile`), as air/OS's runs do: WPE makes them
+ephemeral, which keeps no Blobs in IndexedDB. Its pages autoplay (the profile's
+autoplay "allow", as air/OS's test profile) and capture from WebKit's mock
+camera and microphone without a prompt (`markPageAutomatedHaiku` on air/OS).
+
 ## Status and plan
 
 Done:
@@ -333,6 +339,20 @@ Done:
 - [x] Sensors: the Generic Sensor API and device motion and orientation
       from Android's sensors (`docs/sensors.md`).
 - [x] The arm64 APK builds (not yet run on a device).
+- [x] WebRTC with libwebrtc, as on air/OS (`USE_LIBWEBRTC`; the libwebrtc
+      CMake builds Android as air/OS's POSIX branch). Host candidates are
+      mDNS names, which the network process answers for itself
+      (`NetworkProcess/webrtc/MDNSResponderSummit.cpp`, as air/OS's
+      mdns_server; Wi-Fi multicast is held only while it has names) and
+      resolves for peers. Data channels, VP8 and H.264 calls play; the 37
+      Interop 2025/2026 WebRTC tests score as air/OS. Video goes through
+      WebKit's GStreamer encoders and decoders (openh264 and libvpx now;
+      MediaCodec encoding is next). Two GStreamer bugs fixed on the way: the
+      encoder stopped at the first frame-rate change of a call, and a muted
+      remote `<video>` never played (suspended before it knew it plays a
+      MediaStream).
+- [x] Autoplay follows Summit's setting as on air/OS (allow, block audio,
+      block: WebKit's autoplay policy, applied per page by wpeview).
 - [x] Fetch upload streams (a `ReadableStream` request body) on libsoup, as
       air/OS's curl sends them: HTTP/2 data frames or HTTP/1.1 chunks, no
       resending on 401 or 421 (`tools/android/cerbero-recipes/libsoup`
@@ -347,9 +367,10 @@ Next, in order:
    provider never gave a page, is unverified).
 2. Interop parity (#306): WebDriver input on WPE views (scroll-snap input
    tests), HTTP/2 in the soup backend, the full Interop 2024-2026 lists.
-3. The FIXMEs of the extension implementation on Android (captureVisibleTab, debugger input, cookies.onChanged, idle, opening
-   downloads).
-4. Media: MSE playback on YouTube; WebRTC capture.
+3. The FIXMEs of the extension implementation on Android: extension items
+   in the long-press menu.
+4. Media: MSE playback on YouTube; WebRTC camera capture and MediaCodec
+   encoding (a phone to verify them on).
 5. Performance: browserbench.org (Speedometer 3.1, JetStream, MotionMark)
    on a phone against Chrome and Firefox, with the same harness as air/OS
    (`tools/bench`); PGO and LTO for the engine; battery and CPU use when

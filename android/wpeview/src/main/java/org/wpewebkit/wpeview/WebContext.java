@@ -99,15 +99,28 @@ public class WebContext {
     }
 
     public WebContext(@NonNull android.content.Context context, boolean automationMode, boolean ephemeralSession) {
+        this(context, automationMode, ephemeralSession, null, null);
+    }
+
+    /**
+     * Makes a context whose website data (when not ephemeral) is kept in {@code dataDirectory} and whose cache is in
+     * {@code cacheDirectory}, by default the app's files and cache directories: for example a test profile of its own.
+     * With automation mode, a data directory gives WebDriver sessions that persistent profile; without one, they are
+     * ephemeral.
+     */
+    public WebContext(@NonNull android.content.Context context, boolean automationMode, boolean ephemeralSession,
+                      @Nullable String dataDirectory, @Nullable String cacheDirectory) {
         this.appContext = context.getApplicationContext();
         WPERuntime.getInstance().initialize(appContext);
 
         this.display = WPERuntime.getInstance().getDisplay();
         this.webContext = new WebKitWebContext(automationMode);
 
-        this.networkSession = new WebKitNetworkSession(webContext, automationMode, ephemeralSession,
-                                                       appContext.getFilesDir().getAbsolutePath(),
-                                                       appContext.getCacheDir().getAbsolutePath());
+        // WebDriver sessions are ephemeral, as WebKit makes them, unless they get a profile directory of their own.
+        this.networkSession = new WebKitNetworkSession(
+            webContext, automationMode, ephemeralSession || (automationMode && dataDirectory == null),
+            dataDirectory != null ? dataDirectory : appContext.getFilesDir().getAbsolutePath(),
+            cacheDirectory != null ? cacheDirectory : appContext.getCacheDir().getAbsolutePath());
         this.webKitCookieManager = new WebKitCookieManager(networkSession);
         this.websiteDataManager = networkSession.getWebsiteDataManager();
         this.webKitCookieManager.setAcceptPolicy(WebKitCookieManager.WEBKIT_COOKIE_POLICY_ACCEPT_NO_THIRD_PARTY);

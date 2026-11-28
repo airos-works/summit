@@ -241,6 +241,9 @@ struct WebKitWebViewBridge {
     // until WebKit decides on the first main frame navigation of the view. It does so without that gesture.
     std::string m_windowLoadUri;
     bool m_windowLoadGesture {false};
+    // The autoplay policy of the pages this view loads (WebKitAutoplayPolicy), or -1 for WebKit's default, which
+    // the app overrides with its autoplay setting (air/OS: allow, block-audio, block).
+    int m_autoplayPolicy {-1};
     // The icons of the page shown, or null while it has none. WebKit keeps the icons of a page until the next page that
     // loads icons has its own, so the bridge keeps those of the page shown itself (clearPageIcons, startPageIcons).
     WebKitImageList* m_pageIcons {nullptr};
@@ -379,6 +382,7 @@ public:
             JNI::NativeMethod<jlong(jlong)>("nativeGetWebKitWebViewPtr", nativeGetWebKitWebViewPtr),
             JNI::NativeMethod<jlong(jlong)>("nativeGetWPEView", nativeGetWPEView),
             JNI::NativeMethod<void(jlong, jdouble)>("nativeSetZoomLevel", nativeSetZoomLevel),
+            JNI::NativeMethod<void(jlong, jint)>("nativeSetAutoplayPolicy", nativeSetAutoplayPolicy),
             JNI::NativeMethod<void(jlong, jfloat, jfloat, jfloat, jfloat)>(
                 "nativeSetBackgroundColor", nativeSetBackgroundColor),
             JNI::NativeMethod<void(jlong, jstring, jstring, JNIWebKitWebViewEvalCallbackHolder)>(
@@ -528,6 +532,7 @@ private:
     static jlong nativeGetWebKitWebViewPtr(JNIEnv*, jobject, jlong nativePtr);
     static jlong nativeGetWPEView(JNIEnv*, jobject, jlong nativePtr);
     static void nativeSetZoomLevel(JNIEnv*, jobject, jlong nativePtr, jdouble zoomLevel);
+    static void nativeSetAutoplayPolicy(JNIEnv*, jobject, jlong nativePtr, jint policy);
     static void nativeSetBackgroundColor(
         JNIEnv*, jobject, jlong nativePtr, jfloat red, jfloat green, jfloat blue, jfloat alpha);
     static void nativeEvaluateJavascript(JNIEnv* env, jobject, jlong nativePtr, jstring script, jstring worldName,
@@ -1094,6 +1099,14 @@ gboolean JNIWebKitWebViewCache::onDecidePolicy(WebKitWebView* webView, WebKitPol
             bridge->m_navigationPending = true;
         }
         countNavigation(bridge, action, isMainFrame, isAppLoad || isOpenedByUser);
+        // The page's autoplay policy goes with the navigation of its main frame (as GNOME Web gives its per-site
+        // choice); its frames have the page's.
+        if (isMainFrame && bridge->m_autoplayPolicy >= WEBKIT_AUTOPLAY_ALLOW && bridge->m_autoplayPolicy <= WEBKIT_AUTOPLAY_DENY) {
+            g_autoptr(WebKitWebsitePolicies) policies
+                = webkit_website_policies_new_with_policies("autoplay", bridge->m_autoplayPolicy, nullptr);
+            webkit_policy_decision_use_with_policies(decision, policies);
+            return TRUE;
+        }
         return FALSE;
     }
 
@@ -2111,6 +2124,11 @@ void JNIWebKitWebViewCache::nativeSetBackgroundColor(
 void JNIWebKitWebViewCache::nativeSetZoomLevel(JNIEnv*, jobject, jlong nativePtr, jdouble zoomLevel)
 {
     webkit_web_view_set_zoom_level(JNI::from_jlong<WebKitWebViewBridge>(nativePtr)->m_webView, zoomLevel);
+}
+
+void JNIWebKitWebViewCache::nativeSetAutoplayPolicy(JNIEnv*, jobject, jlong nativePtr, jint policy)
+{
+    JNI::from_jlong<WebKitWebViewBridge>(nativePtr)->m_autoplayPolicy = policy;
 }
 
 // A script with a world name runs in that isolated world, apart from the scripts of the page.

@@ -26,6 +26,11 @@
 #include <string>
 #include <wpe/webkit.h>
 
+// Summit's engine (WebKitWebContext.cpp): the network session of the context's WebDriver sessions. Weak: an engine
+// without it keeps WebKit's ephemeral one.
+extern "C" __attribute__((weak)) void webkit_web_context_set_network_session_for_automation(
+    WebKitWebContext*, WebKitNetworkSession*);
+
 DECLARE_JNI_CLASS_SIGNATURE(JNIWebKitNetworkSession, "org/wpewebkit/wpe/WebKitNetworkSession");
 DECLARE_JNI_CLASS_SIGNATURE(
     JNIWebKitNetworkSessionITPSummaryCallbackHolder, "org/wpewebkit/wpe/WebKitNetworkSession$ITPSummaryCallbackHolder");
@@ -163,7 +168,7 @@ private:
         jstring dataDir, jstring cacheDir)
     {
         WebKitNetworkSession* session = nullptr;
-        if (automationMode) {
+        if (automationMode && ephemeral) {
             auto* context = JNI::from_jlong<WebKitWebContext>(contextPtr);
             if (!context) {
                 Logging::logError("WebKitNetworkSession: automation mode requires a WebKitWebContext");
@@ -181,6 +186,12 @@ private:
             g_autofree char* cookieFile = g_build_filename(dataDirectoryContent.get(), "cookies.sqlite", nullptr);
             webkit_cookie_manager_set_persistent_storage(webkit_network_session_get_cookie_manager(session), cookieFile,
                 WEBKIT_COOKIE_PERSISTENT_STORAGE_SQLITE);
+            // A persistent WebDriver profile (Summit's test runs, as air/OS's): the context's WebDriver sessions use
+            // this session instead of WebKit's ephemeral one.
+            if (automationMode && webkit_web_context_set_network_session_for_automation) {
+                if (auto* context = JNI::from_jlong<WebKitWebContext>(contextPtr))
+                    webkit_web_context_set_network_session_for_automation(context, session);
+            }
         }
         // The icons of the pages, which WebKit keeps in its icon database, in the folder icondatabase of the cache
         // folder, or in memory only for an ephemeral session. Those of a WebDriver session stay off, as WebKit has

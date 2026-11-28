@@ -25,6 +25,7 @@ import org.wpewebkit.wpeview.WebContext
 import org.wpewebkit.wpeview.WebPage
 import org.wpewebkit.wpeview.WebPageChromeClient
 import org.wpewebkit.wpeview.WebPageClient
+import org.wpewebkit.wpeview.WebSettings
 import org.wpewebkit.wpeview.WebView
 import works.airos.summit.core.SummitCore
 
@@ -463,7 +464,14 @@ class Browser private constructor(private val appContext: Context) {
       else -> null
     } ?: SummitCore.mobileUserAgent()
     page.settings.userAgentString = agent
-    page.settings.mediaPlaybackRequiresUserGesture = SummitCore.setting("autoplay") != "allow"
+    // As air/OS (main.cpp AutoplayValue): the autoplay setting is the engine's autoplay policy, for every
+    // site; WebKit's gesture preference stays off, as there.
+    page.settings.mediaPlaybackRequiresUserGesture = false
+    page.settings.autoplayPolicy = when (SummitCore.setting("autoplay")) {
+      "allow" -> WebSettings.AUTOPLAY_ALLOW
+      "block" -> WebSettings.AUTOPLAY_DENY
+      else -> WebSettings.AUTOPLAY_ALLOW_WITHOUT_SOUND
+    }
   }
 
   private fun presetAgent(id: String): String? {

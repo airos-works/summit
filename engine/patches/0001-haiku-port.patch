@@ -2370,21 +2370,27 @@ index ce91885218c699a478549014bc68ed5366d9c8e5..16e66019522af1043aac1703d066ed0c
                                  functions->hasGLESExtension("GL_EXT_texture_norm16"));
  
 diff --git a/Source/ThirdParty/libwebrtc/CMakeLists.txt b/Source/ThirdParty/libwebrtc/CMakeLists.txt
-index 92c68d0bfdd0c7b3e652445c96c53745195325b9..69a517e236e2b4118678cb48e229602cc5efa8d2 100644
+index 92c68d0bfdd0c7b3e652445c96c53745195325b9..30dbd765449bbc4643b8277b84196f524827c7d5 100644
 --- a/Source/ThirdParty/libwebrtc/CMakeLists.txt
 +++ b/Source/ThirdParty/libwebrtc/CMakeLists.txt
-@@ -34,7 +34,9 @@ endif ()
+@@ -34,7 +34,15 @@ endif ()
  # use-after-free of the GPU-process encoder callback blocks.
  add_compile_options("$<$<COMPILE_LANGUAGE:OBJC,OBJCXX>:-fobjc-arc>")
  
 -if (NOT APPLE)
-+# Haiku: no ALSA (WebKit's LibWebRTCAudioModule drives audio), no libevent
-+# (the stdlib task queue is used), and the bundled Opus is built below.
-+if (NOT APPLE AND NOT HAIKU)
++# Summit (air/OS and Android): libwebrtc as a POSIX library without audio
++# devices of its own, as on Apple.
++if (HAIKU OR ANDROID)
++    set(SUMMIT_WEBRTC_POSIX ON)
++endif ()
++
++# Haiku and Android: no ALSA (WebKit's LibWebRTCAudioModule drives audio), no
++# libevent (the stdlib task queue is used), and the bundled Opus is built below.
++if (NOT APPLE AND NOT SUMMIT_WEBRTC_POSIX)
      find_package(LibEvent)
      if (NOT LIBEVENT_FOUND)
          message(FATAL_ERROR "libevent is needed for USE_LIBWEBRTC.")
-@@ -2523,27 +2525,81 @@ else ()
+@@ -2523,27 +2531,81 @@ else ()
          Source/third_party/libyuv/source/scale.cc
          Source/third_party/libyuv/source/scale_neon.cc
          Source/third_party/libyuv/source/scale_neon64.cc
@@ -2399,7 +2405,7 @@ index 92c68d0bfdd0c7b3e652445c96c53745195325b9..69a517e236e2b4118678cb48e229602c
 -    if (NOT LIBPULSE_FOUND)
 -        message(STATUS "libpulse is not found, not building support.")
 -    else()
-+    if (NOT HAIKU)
++    if (NOT SUMMIT_WEBRTC_POSIX)
          list(APPEND webrtc_SOURCES
 -            Source/webrtc/modules/audio_device/linux/audio_device_pulse_linux.cc
 -            Source/webrtc/modules/audio_device/linux/audio_mixer_manager_pulse_linux.cc
@@ -2424,8 +2430,8 @@ index 92c68d0bfdd0c7b3e652445c96c53745195325b9..69a517e236e2b4118678cb48e229602c
  endif ()
  
 -if (APPLE)
-+# Haiku, like Apple, leaves out the tests, tools and fuzzers.
-+if (APPLE OR HAIKU)
++# Haiku and Android, like Apple, leave out the tests, tools and fuzzers.
++if (APPLE OR SUMMIT_WEBRTC_POSIX)
      list(REMOVE_ITEM webrtc_SOURCES ${webrtc_SOURCES_NOT_IN_XCODE})
 +endif ()
 +
@@ -2479,10 +2485,18 @@ index 92c68d0bfdd0c7b3e652445c96c53745195325b9..69a517e236e2b4118678cb48e229602c
      add_library(webrtc SHARED ${webrtc_SOURCES})
  else ()
      add_library(webrtc STATIC ${webrtc_SOURCES})
-@@ -2649,6 +2705,29 @@ if (APPLE)
+@@ -2649,6 +2711,37 @@ if (APPLE)
      else ()
          target_compile_definitions(webrtc PRIVATE WEBRTC_IOS)
      endif ()
++elseif (ANDROID)
++    # As on Haiku (below): POSIX without WEBRTC_LINUX or WEBRTC_ANDROID (whose
++    # audio and video capture are Java's; WebKit's own drive them here), and
++    # BoringSSL's symbols prefixed, as the engine also loads OpenSSL.
++    target_compile_definitions(webrtc PRIVATE
++        BORINGSSL_PREFIX=webrtc_bssl
++        WEBRTC_ARCH_LITTLE_ENDIAN
++    )
 +elseif (HAIKU)
 +    # POSIX without WEBRTC_LINUX: select() socket server, no prctl, epoll or
 +    # /proc. BoringSSL's symbols get a prefix: the same images load the
@@ -2509,34 +2523,36 @@ index 92c68d0bfdd0c7b3e652445c96c53745195325b9..69a517e236e2b4118678cb48e229602c
  else ()
      target_compile_definitions(webrtc PRIVATE
          SCTP_PROCESS_LEVEL_LOCKS
-@@ -2725,6 +2804,8 @@ if (APPLE)
+@@ -2725,6 +2818,10 @@ if (APPLE)
      if (ENABLE_AV1)
          target_link_libraries(webrtc aom dav1d)
      endif ()
 +elseif (HAIKU)
 +    target_link_libraries(webrtc opus bsd network)
++elseif (ANDROID)
++    target_link_libraries(webrtc opus log)
  else ()
      target_link_libraries(webrtc ${LIBEVENT_LIBRARY})
      target_link_libraries(webrtc ${LIBOPUS_LIBRARY})
-@@ -2824,7 +2905,12 @@ target_include_directories(libsrtp PRIVATE
+@@ -2824,7 +2921,12 @@ target_include_directories(libsrtp PRIVATE
      Source/third_party/libsrtp/include
  )
  
 -if (APPLE)
-+if (HAIKU)
++if (SUMMIT_WEBRTC_POSIX)
 +    target_compile_definitions(libsrtp PRIVATE BORINGSSL_PREFIX=webrtc_bssl)
 +endif ()
 +
-+# Opus is built from the bundled sources on Apple and Haiku.
-+if (APPLE OR HAIKU)
++# Opus is built from the bundled sources on Apple, Haiku and Android.
++if (APPLE OR SUMMIT_WEBRTC_POSIX)
      set(opus_SOURCES
          Source/third_party/opus/src/celt/kiss_fft.c
          Source/third_party/opus/src/celt/rate.c
-@@ -3041,7 +3127,19 @@ if (APPLE)
+@@ -3041,7 +3143,19 @@ if (APPLE)
              OPUS_ARM_PRESUME_NEON_INTR
          )
      endif ()
-+    if (HAIKU AND WTF_CPU_X86_64)
++    if (SUMMIT_WEBRTC_POSIX AND WTF_CPU_X86_64)
 +        # SSE and SSE2 are part of x86_64; the SSE4.1 file is left to its
 +        # run-time check, which this build does not do.
 +        target_compile_definitions(opus PRIVATE
@@ -2552,22 +2568,24 @@ index 92c68d0bfdd0c7b3e652445c96c53745195325b9..69a517e236e2b4118678cb48e229602c
      add_library(yuv STATIC
          Source/third_party/libvpx/source/libvpx/third_party/libyuv/source/scale.cc
          Source/third_party/libvpx/source/libvpx/third_party/libyuv/source/compare.cc
-@@ -3656,7 +3754,32 @@ if (APPLE)
+@@ -3656,7 +3770,34 @@ if (APPLE)
      )
  endif ()
  
 -if (WTF_CPU_X86_64)
-+if (HAIKU)
++if (SUMMIT_WEBRTC_POSIX)
 +    # Each SIMD file gets its own instruction set, as in libvpx's own build:
 +    # the run-time dispatch (vpx_dsp_rtcd) chooses what the CPU has, so the
 +    # rest of the library stays baseline x86_64 or ARMv8.0 (the Raspberry Pi
 +    # 4's Cortex-A72 has no dot product instructions; vpx_config.h turns that
-+    # code off on Haiku).
-+    if (WTF_CPU_ARM64)
++    # code off on Haiku; Android, whose phones mostly have it, builds it).
++    if (WTF_CPU_ARM64 AND NOT ANDROID)
 +        list(FILTER vpx_SOURCES EXCLUDE REGEX "_neon_dotprod\\.c$")
 +    endif ()
 +    foreach (_vpx_source IN LISTS vpx_SOURCES)
-+        if (_vpx_source MATCHES "_avx2\\.c$")
++        if (_vpx_source MATCHES "_neon_dotprod\\.c$")
++            set_source_files_properties(${_vpx_source} PROPERTIES COMPILE_OPTIONS "-march=armv8.2-a+dotprod")
++        elseif (_vpx_source MATCHES "_avx2\\.c$")
 +            set_source_files_properties(${_vpx_source} PROPERTIES COMPILE_OPTIONS "-mavx2;-mfma")
 +        elseif (_vpx_source MATCHES "_avx\\.c$")
 +            set_source_files_properties(${_vpx_source} PROPERTIES COMPILE_OPTIONS "-mavx")
@@ -2586,12 +2604,12 @@ index 92c68d0bfdd0c7b3e652445c96c53745195325b9..69a517e236e2b4118678cb48e229602c
      if (APPLE)
          # Assemble the .asm sources with the in-tree yasm, matching the Xcode
          # build. Other ports assemble them as ASM_NASM sources of the vpx
-@@ -3702,6 +3825,16 @@ elseif (WTF_CPU_ARM64)
+@@ -3702,6 +3843,16 @@ elseif (WTF_CPU_ARM64)
  endif ()
  
  target_include_directories(vpx PRIVATE ${vpx_INCLUDE_DIRECTORIES})
 +
-+if (HAIKU)
++if (SUMMIT_WEBRTC_POSIX)
 +    # Kept inside the engine: the processes also load the system's libvpx,
 +    # libopus and libsrtp users (FFmpeg through the Media Kit), which must not
 +    # bind to these copies.
@@ -2632,10 +2650,10 @@ index 1f380bcc60b8c621f4474305ba5df9da990dff03..4f2653591cffe8634e8cb56ded2eb5c0
  
  // Fallback implementation of `GetTID` using `pthread_self`.
 diff --git a/Source/ThirdParty/libwebrtc/Source/third_party/libvpx/source/config/linux/arm64-highbd/vpx_config.h b/Source/ThirdParty/libwebrtc/Source/third_party/libvpx/source/config/linux/arm64-highbd/vpx_config.h
-index 5a7b11cee21c235d30273da601949ad732f388a3..689530c11db759fb0842242dcc12dba761d9ee7b 100644
+index 5a7b11cee21c235d30273da601949ad732f388a3..390c756dbdc3eb76b6eb581bc1218935ee12eb7d 100644
 --- a/Source/ThirdParty/libwebrtc/Source/third_party/libvpx/source/config/linux/arm64-highbd/vpx_config.h
 +++ b/Source/ThirdParty/libwebrtc/Source/third_party/libvpx/source/config/linux/arm64-highbd/vpx_config.h
-@@ -31,7 +31,7 @@
+@@ -31,11 +31,19 @@
  #define ARCH_LOONGARCH 0
  #define HAVE_NEON_ASM 0
  #define HAVE_NEON 1
@@ -2644,6 +2662,18 @@ index 5a7b11cee21c235d30273da601949ad732f388a3..689530c11db759fb0842242dcc12dba7
  #define HAVE_NEON_DOTPROD 0
  #define HAVE_NEON_I8MM 0
  #define HAVE_SVE 0
+ #define HAVE_SVE2 0
++#elif defined(__ANDROID__)
++/* Summit on Android: the dot product code, which most phones since 2018
++   have, is chosen at run time (vpx_dsp_rtcd); WebKit's CMake builds no I8MM
++   or SVE sources. */
++#define HAVE_NEON_DOTPROD 1
++#define HAVE_NEON_I8MM 0
++#define HAVE_SVE 0
++#define HAVE_SVE2 0
+ #else
+ #define HAVE_NEON_DOTPROD 1
+ #define HAVE_NEON_I8MM 1
 diff --git a/Source/ThirdParty/libwebrtc/Source/third_party/libvpx/source/libvpx/vpx_ports/aarch64_cpudetect.c b/Source/ThirdParty/libwebrtc/Source/third_party/libvpx/source/libvpx/vpx_ports/aarch64_cpudetect.c
 index fb4ae707892251e7570edca046a2b2ba1f5ac9a7..d480f29d4deb4d9d4cc6f643aabe87f51fcc48f6 100644
 --- a/Source/ThirdParty/libwebrtc/Source/third_party/libvpx/source/libvpx/vpx_ports/aarch64_cpudetect.c
@@ -4767,7 +4797,7 @@ index fa17252c7f15385798c8977757b2f669f232eb79..0d598f8ed19c60f48afdb8c505c963d8
    if (number_of_cores <= 0) {
      RTC_LOG(LS_ERROR) << "Failed to get number of cores";
 diff --git a/Source/ThirdParty/libwebrtc/Source/webrtc/rtc_base/cpu_time.cc b/Source/ThirdParty/libwebrtc/Source/webrtc/rtc_base/cpu_time.cc
-index 0efadd31d6f9644ef046fa71bd82e3da43f5160c..93a347e3aa2e7d19a84cd7f65b92c4b4c5ebe3ee 100644
+index 0efadd31d6f9644ef046fa71bd82e3da43f5160c..136d60c918bb2fc2574c276b6807bb0caa7d3d0a 100644
 --- a/Source/ThirdParty/libwebrtc/Source/webrtc/rtc_base/cpu_time.cc
 +++ b/Source/ThirdParty/libwebrtc/Source/webrtc/rtc_base/cpu_time.cc
 @@ -17,7 +17,7 @@
@@ -4775,7 +4805,7 @@ index 0efadd31d6f9644ef046fa71bd82e3da43f5160c..93a347e3aa2e7d19a84cd7f65b92c4b4
  #include "rtc_base/time_utils.h"
  
 -#if defined(WEBRTC_LINUX)
-+#if defined(WEBRTC_LINUX) || defined(__HAIKU__)
++#if defined(WEBRTC_LINUX) || defined(__HAIKU__) || defined(__ANDROID__)
  #include <ctime>
  #elif defined(WEBRTC_MAC)
  #include <mach/mach_init.h>
@@ -4784,7 +4814,7 @@ index 0efadd31d6f9644ef046fa71bd82e3da43f5160c..93a347e3aa2e7d19a84cd7f65b92c4b4
                            << zx_status_get_string(status);
    }
 -#elif defined(WEBRTC_LINUX)
-+#elif defined(WEBRTC_LINUX) || defined(__HAIKU__)
++#elif defined(WEBRTC_LINUX) || defined(__HAIKU__) || defined(__ANDROID__)
    struct timespec ts;
    if (clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &ts) == 0) {
      return ts.tv_sec * kNumNanosecsPerSec + ts.tv_nsec;
@@ -4793,14 +4823,23 @@ index 0efadd31d6f9644ef046fa71bd82e3da43f5160c..93a347e3aa2e7d19a84cd7f65b92c4b4
                            << zx_status_get_string(status);
    }
 -#elif defined(WEBRTC_LINUX)
-+#elif defined(WEBRTC_LINUX) || defined(__HAIKU__)
++#elif defined(WEBRTC_LINUX) || defined(__HAIKU__) || defined(__ANDROID__)
    struct timespec ts;
    if (clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts) == 0) {
      return ts.tv_sec * kNumNanosecsPerSec + ts.tv_nsec;
 diff --git a/Source/ThirdParty/libwebrtc/Source/webrtc/rtc_base/memory_usage.cc b/Source/ThirdParty/libwebrtc/Source/webrtc/rtc_base/memory_usage.cc
-index 0adb56ed093f9cf804716f180828cbb67f6f1ddf..c713e06002c31420298ddc6b3a47fba74655a56b 100644
+index 0adb56ed093f9cf804716f180828cbb67f6f1ddf..559a3b8ee58cce5a6696098ac0a55871bdd1ac08 100644
 --- a/Source/ThirdParty/libwebrtc/Source/webrtc/rtc_base/memory_usage.cc
 +++ b/Source/ThirdParty/libwebrtc/Source/webrtc/rtc_base/memory_usage.cc
+@@ -12,7 +12,7 @@
+ 
+ #include <cstdint>
+ 
+-#if defined(WEBRTC_LINUX)
++#if defined(WEBRTC_LINUX) || defined(__ANDROID__)
+ #include <unistd.h>
+ 
+ #include <cstdio>
 @@ -24,6 +24,8 @@
  #include <windows.h>
  #include <psapi.h>  // must come after windows.h
@@ -4810,6 +4849,15 @@ index 0adb56ed093f9cf804716f180828cbb67f6f1ddf..c713e06002c31420298ddc6b3a47fba7
  #elif defined(WEBRTC_FUCHSIA)
  #include <lib/zx/process.h>
  #include <zircon/status.h>
+@@ -34,7 +36,7 @@
+ namespace webrtc {
+ 
+ int64_t GetProcessResidentSizeBytes() {
+-#if defined(WEBRTC_LINUX)
++#if defined(WEBRTC_LINUX) || defined(__ANDROID__)
+   FILE* file = fopen("/proc/self/statm", "r");
+   if (file == nullptr) {
+     RTC_LOG(LS_ERROR) << "Failed to open /proc/self/statm";
 @@ -76,6 +78,14 @@ int64_t GetProcessResidentSizeBytes() {
                            << zx_status_get_string(status);
      return -1;
@@ -4937,7 +4985,7 @@ index cc36d62c6ff00c8cf6774867d98e8e636fc5e29f..2a27f8ef21b454bb342c6a1a1ca103ca
  // is faster than select.
  #include <poll.h>
 diff --git a/Source/ThirdParty/libwebrtc/Source/webrtc/rtc_base/platform_thread_types.cc b/Source/ThirdParty/libwebrtc/Source/webrtc/rtc_base/platform_thread_types.cc
-index 20bf4afc44c82cfa659ee14666984f92f9c713ed..aa12afb027199ee11fce7cae96a0d17becde1263 100644
+index 20bf4afc44c82cfa659ee14666984f92f9c713ed..4b39e704c79a278be0fb145f40b05bc0853539de 100644
 --- a/Source/ThirdParty/libwebrtc/Source/webrtc/rtc_base/platform_thread_types.cc
 +++ b/Source/ThirdParty/libwebrtc/Source/webrtc/rtc_base/platform_thread_types.cc
 @@ -31,6 +31,10 @@ typedef HRESULT(WINAPI* RTC_SetThreadDescription)(HANDLE hThread,
@@ -4951,6 +4999,15 @@ index 20bf4afc44c82cfa659ee14666984f92f9c713ed..aa12afb027199ee11fce7cae96a0d17b
  #if defined(WEBRTC_FUCHSIA)
  #include <zircon/syscalls.h>
  
+@@ -46,7 +50,7 @@ PlatformThreadId CurrentThreadId() {
+ #elif defined(WEBRTC_POSIX)
+ #if defined(WEBRTC_MAC) || defined(WEBRTC_IOS)
+   return pthread_mach_thread_np(pthread_self());
+-#elif defined(WEBRTC_ANDROID)
++#elif defined(WEBRTC_ANDROID) || defined(__ANDROID__)
+   return gettid();
+ #elif defined(WEBRTC_FUCHSIA)
+   return zx_thread_self();
 @@ -54,6 +58,9 @@ PlatformThreadId CurrentThreadId() {
    return syscall(__NR_gettid);
  #elif defined(__EMSCRIPTEN__)
@@ -57480,6 +57537,46 @@ index 24ac596ad8c9275e9018b351ec61b5fd5037e5ba..21daaffe22c98411e8367ec2b267f6e2
      return !!EGL_MakeCurrent(m_displayObj, m_surfaceObj, m_surfaceObj, m_contextObj);
  }
  
+diff --git a/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp b/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp
+index 6e47edaaf1254b58ecef5803cef71d2ea030ffef..1637bb67903c04fe8b8a197391e57763b1ef63ea 100644
+--- a/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp
++++ b/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp
+@@ -4220,8 +4220,25 @@ void MediaPlayerPrivateGStreamer::setViewportVisibility(ViewportVisibility visib
+ 
+ void MediaPlayerPrivateGStreamer::managePlayerSuspend()
+ {
++#if USE(SUMMIT)
++    // createGSTPlayBin() comes here before the player has its mediastream://
++    // URL or source, when it cannot tell it plays a MediaStream yet: a muted
++    // remote video, which has no size and so is not visible before its first
++    // frame, was suspended then and never resumed, as MediaStream players
++    // returned early below. They are never suspended (as before), and resume
++    // if they were.
++    if (!m_pipeline)
++        return;
++    bool isMediaStream = isMediaStreamPlayer();
++#if ENABLE(MEDIA_STREAM)
++    isMediaStream |= !!m_streamPrivate;
++#endif
++    if (isMediaStream && !isSuspended())
++        return;
++#else
+     if (!m_pipeline || isMediaStreamPlayer())
+         return;
++#endif
+ 
+     RefPtr player = m_player.get();
+ 
+@@ -4235,6 +4252,9 @@ void MediaPlayerPrivateGStreamer::managePlayerSuspend()
+ 
+     bool muted = isMuted();
+     bool shouldBeSuspended = (player && player->isVideoPlayer()) && muted && !m_isVisibleInViewport && !allowPlaybackOfInvisibleVideos;
++#if USE(SUMMIT)
++    shouldBeSuspended &= !isMediaStream;
++#endif
+     GST_INFO_OBJECT(m_pipeline.get(), "%s %s player %svisible in viewport", muted ? "Muted" : "Un-muted", (player && player->isVideoPlayer()) ? "video" : "audio", m_isVisibleInViewport ? "" : "not ");
+ 
+     if (shouldBeSuspended && !isSuspended()) {
 diff --git a/Source/WebCore/platform/graphics/gstreamer/PlatformDisplayGStreamer.cpp b/Source/WebCore/platform/graphics/gstreamer/PlatformDisplayGStreamer.cpp
 index ae40ebcff2d00f0f1e88e4a029d9c5738f32f4a6..ed0504152b2e0c9855bf955fd73b5407441640f5 100644
 --- a/Source/WebCore/platform/graphics/gstreamer/PlatformDisplayGStreamer.cpp
@@ -86957,6 +87054,53 @@ index 5c751b419de38faee281800c7fedb35a5859ff6a..8c0aad5cc7fe52ddf5e1c9742a6996d6
          GLContext::ScopedGLContextCurrent scopedContext(*context);
          RELEASE_LOG_DEBUG(Vulkan, "deviceForDisplay: GL_EXT_memory_object = %s", context->glExtensions().EXT_memory_object ? "yes" : "no");
          if (context->glExtensions().EXT_memory_object) {
+diff --git a/Source/WebCore/platform/gstreamer/VideoEncoderPrivateGStreamer.cpp b/Source/WebCore/platform/gstreamer/VideoEncoderPrivateGStreamer.cpp
+index 9c4616c4afa4466381fe288a3510dd24cadf51b6..ea58d6fa248c0804349c5835607fe59c087f0fe6 100644
+--- a/Source/WebCore/platform/gstreamer/VideoEncoderPrivateGStreamer.cpp
++++ b/Source/WebCore/platform/gstreamer/VideoEncoderPrivateGStreamer.cpp
+@@ -481,6 +481,34 @@ void videoEncoderSetFrameRate(WebKitVideoEncoder* self, double frameRate)
+     auto priv = self->priv;
+ 
+     GST_DEBUG_OBJECT(self, "Setting framerate to %f FPS", frameRate);
++#if USE(SUMMIT)
++    // The callers (VideoEncoderGStreamer, GStreamerVideoEncoderFactory) put
++    // the frame rate in the caps of every frame they push, which the encoder
++    // takes it from. Pinning it in the capsfilters too raced with the frames
++    // on their way: these calls come from another thread, so a frame still
++    // carrying the previous rate met a filter that already wanted the new one,
++    // which videoconvertscale cannot convert to, and the encoder stopped for
++    // good (not-negotiated) at the first rate change of a WebRTC call.
++    auto unpinFrameRate = [](GstElement* capsFilter) {
++        GRefPtr<GstCaps> caps;
++        g_object_get(capsFilter, "caps", &caps.outPtr(), nullptr);
++        if (!caps || gst_caps_is_any(caps.get()))
++            return;
++        bool pinned = false;
++        for (unsigned i = 0; i < gst_caps_get_size(caps.get()); i++)
++            pinned |= gst_structure_has_field(gst_caps_get_structure(caps.get(), i), "framerate");
++        if (!pinned)
++            return;
++        GRefPtr writableCaps = adoptGRef(gst_caps_make_writable(caps.leakRef()));
++        for (unsigned i = 0; i < gst_caps_get_size(writableCaps.get()); i++)
++            gst_structure_remove_field(gst_caps_get_structure(writableCaps.get(), i), "framerate");
++        g_object_set(capsFilter, "caps", writableCaps.get(), nullptr);
++    };
++    if (GRefPtr inputCapsfilter = adoptGRef(gst_bin_get_by_name(GST_BIN_CAST(self), "input-capsfilter")))
++        unpinFrameRate(inputCapsfilter.get());
++    if (priv->outputCapsFilter)
++        unpinFrameRate(priv->outputCapsFilter.get());
++#else
+     int framerateNumerator, framerateDenominator;
+     gst_util_double_to_fraction(frameRate, &framerateNumerator, &framerateDenominator);
+ 
+@@ -502,6 +530,7 @@ void videoEncoderSetFrameRate(WebKitVideoEncoder* self, double frameRate)
+     writableCaps = adoptGRef(gst_caps_make_writable(caps.leakRef()));
+     gst_caps_set_simple(writableCaps.get(), "framerate", GST_TYPE_FRACTION, framerateNumerator, framerateDenominator, nullptr);
+     g_object_set(priv->outputCapsFilter.get(), "caps", writableCaps.get(), nullptr);
++#endif
+ }
+ 
+ static void videoEncoderSetProperty(GObject* object, guint propertyId, const GValue* value, GParamSpec* pspec)
 diff --git a/Source/WebCore/platform/haiku/CursorHaiku.cpp b/Source/WebCore/platform/haiku/CursorHaiku.cpp
 new file mode 100644
 index 0000000000000000000000000000000000000000..9a4f164ae35746049273719ea57e35a57808f8ba
@@ -123141,14 +123285,14 @@ index 5ec7b559c5758579d151310b77ec28d3504e4ad5..d70f490b973ff42382db8c5b5eceb3bd
  
      completionHandler(std::optional<PushSubscriptionData>(std::nullopt));
 diff --git a/Source/WebKit/NetworkProcess/cache/NetworkCacheBlobStorage.cpp b/Source/WebKit/NetworkProcess/cache/NetworkCacheBlobStorage.cpp
-index 40c68f3934366f90ef413c29f6ef4bc425385a41..f384637d976b04475ea8e34591f3ba1edbda16a5 100644
+index 40c68f3934366f90ef413c29f6ef4bc425385a41..aefcba2452faa4dd99092df3c1431d46ca37348b 100644
 --- a/Source/WebKit/NetworkProcess/cache/NetworkCacheBlobStorage.cpp
 +++ b/Source/WebKit/NetworkProcess/cache/NetworkCacheBlobStorage.cpp
-@@ -148,14 +148,30 @@ BlobStorage::Blob BlobStorage::add(const String& path, const Data& data, bool ad
+@@ -148,14 +148,31 @@ BlobStorage::Blob BlobStorage::add(const String& path, const Data& data, bool ad
      if (data.isEmpty())
          return { data, hash };
  
-+#if !OS(HAIKU)
++#if !OS(HAIKU) && !OS(ANDROID)
      String blobPath = blobPathForHash(hash);
 -    
 +#endif
@@ -123159,9 +123303,10 @@ index 40c68f3934366f90ef413c29f6ef4bc425385a41..f384637d976b04475ea8e34591f3ba1e
          m_memoryCache->remove(path);
  #endif
  
-+#if OS(HAIKU)
-+    // Without hard links a shared blob cannot be referenced from the record, which
-+    // would silently drop every large response body. Store the body with its record.
++#if OS(HAIKU) || OS(ANDROID)
++    // Without hard links (BFS has none; Android's SELinux refuses them in app
++    // data) a shared blob cannot be referenced from the record, which would
++    // silently drop every large response body. Store the body with its record.
 +    auto unsharedData = data.mapToFile(path);
 +    if (unsharedData.isNull())
 +        return { };
@@ -123176,23 +123321,23 @@ index 40c68f3934366f90ef413c29f6ef4bc425385a41..f384637d976b04475ea8e34591f3ba1e
      bool blobExists = FileSystem::fileExists(blobPath);
      if (blobExists) {
          if (FileSystem::makeSafeToUseMemoryMapForPath(blobPath)) {
-@@ -189,6 +205,7 @@ BlobStorage::Blob BlobStorage::add(const String& path, const Data& data, bool ad
+@@ -189,6 +206,7 @@ BlobStorage::Blob BlobStorage::add(const String& path, const Data& data, bool ad
          m_memoryCache->add(path, result);
  #endif
      return result;
-+#endif // OS(HAIKU)
++#endif // OS(HAIKU) || OS(ANDROID)
  }
  
  BlobStorage::Blob BlobStorage::get(const String& path)
 diff --git a/Source/WebKit/NetworkProcess/cache/NetworkCacheBlobStorage.h b/Source/WebKit/NetworkProcess/cache/NetworkCacheBlobStorage.h
-index 1a77292fa9b83ddd1bad5a6685091914cff26c56..b8cfe4ef1c0f0577cd2219b7c0baeed1c78d5852 100644
+index 1a77292fa9b83ddd1bad5a6685091914cff26c56..7ba683505756064e62e18b377bd6631c04153ca8 100644
 --- a/Source/WebKit/NetworkProcess/cache/NetworkCacheBlobStorage.h
 +++ b/Source/WebKit/NetworkProcess/cache/NetworkCacheBlobStorage.h
 @@ -55,6 +55,11 @@ public:
      unsigned shareCount(const String& path);
  
      size_t approximateSize() const { return m_approximateSize; }
-+#if OS(HAIKU)
++#if OS(HAIKU) || OS(ANDROID)
 +    // BFS has no hard links, so every record owns its body file and the cache
 +    // storage reports their combined size after walking the record directories.
 +    void setUnsharedBlobsSize(size_t size) { m_approximateSize = size; }
@@ -123433,14 +123578,14 @@ index 0000000000000000000000000000000000000000..7e7d181400f7ed3017fd602d5339a209
 +} // namespace NetworkCache
 +} // namespace WebKit
 diff --git a/Source/WebKit/NetworkProcess/cache/NetworkCacheStorage.cpp b/Source/WebKit/NetworkProcess/cache/NetworkCacheStorage.cpp
-index be40151510176ea4e881fd41af8f79ab6ab6a306..b5fdd6e41375e8108fb406089992f8e52ecdd662 100644
+index be40151510176ea4e881fd41af8f79ab6ab6a306..4614da771ac9c14a06f73449663f71ea95626249 100644
 --- a/Source/WebKit/NetworkProcess/cache/NetworkCacheStorage.cpp
 +++ b/Source/WebKit/NetworkProcess/cache/NetworkCacheStorage.cpp
 @@ -506,6 +506,9 @@ void Storage::synchronize()
          size_t recordsSize = 0;
          unsigned recordCount = 0;
          unsigned blobCount = 0;
-+#if OS(HAIKU)
++#if OS(HAIKU) || OS(ANDROID)
 +        size_t unsharedBlobsSize = 0;
 +#endif
  
@@ -123450,7 +123595,7 @@ index be40151510176ea4e881fd41af8f79ab6ab6a306..b5fdd6e41375e8108fb406089992f8e5
              if (isBlob) {
                  ++blobCount;
                  blobFilter->add(hash);
-+#if OS(HAIKU)
++#if OS(HAIKU) || OS(ANDROID)
 +                unsharedBlobsSize += FileSystem::fileSize(filePath).value_or(0);
 +#endif
                  return;
@@ -123460,7 +123605,7 @@ index be40151510176ea4e881fd41af8f79ab6ab6a306..b5fdd6e41375e8108fb406089992f8e5
          recordsSize = estimateRecordsSize(recordCount, blobCount);
  
          m_blobStorage.synchronize();
-+#if OS(HAIKU)
++#if OS(HAIKU) || OS(ANDROID)
 +        m_blobStorage.setUnsharedBlobsSize(unsharedBlobsSize);
 +#endif
  
@@ -124754,6 +124899,76 @@ index ed515ef168044269fe14d343e628f57246ebec6e..310f480149d6401eaebd88aac0173976
      WebCore::ResourceRequest m_request;
      String m_protocol;
      WebCore::SecurityOriginData m_topOrigin;
+diff --git a/Source/WebKit/NetworkProcess/glib/NetworkMDNSRegisterGLib.cpp b/Source/WebKit/NetworkProcess/glib/NetworkMDNSRegisterGLib.cpp
+index e188778fdd4304a60f3309a8f7bb7446dde7ade1..e0b2ebd8d83c243ddf2a3c871ff6044d766bad73 100644
+--- a/Source/WebKit/NetworkProcess/glib/NetworkMDNSRegisterGLib.cpp
++++ b/Source/WebKit/NetworkProcess/glib/NetworkMDNSRegisterGLib.cpp
+@@ -30,6 +30,10 @@
+ #if ENABLE(WEB_RTC) && USE(GLIB)
+ 
+ #include "NetworkConnectionToWebProcess.h"
++#if USE(SUMMIT) && OS(ANDROID)
++#include "MDNSResponderSummit.h"
++#include <arpa/inet.h>
++#endif
+ #include <WebCore/MDNSRegisterError.h>
+ #include <gio/gio.h>
+ #include <wtf/Markable.h>
+@@ -41,6 +45,46 @@
+ 
+ namespace WebKit {
+ 
++#if USE(SUMMIT) && OS(ANDROID)
++// Android has no Avahi, nor a D-Bus system bus: the network process answers
++// for the names itself (MDNSResponderSummit.h), as air/OS's mdns_server does.
++NetworkMDNSRegister::NetworkMDNSRegister(NetworkConnectionToWebProcess& connection)
++    : m_connection(connection)
++{
++}
++
++NetworkMDNSRegister::~NetworkMDNSRegister()
++{
++    for (auto& name : m_registeredNames)
++        MDNSResponderSummit::unregisterName(name);
++}
++
++void NetworkMDNSRegister::registerMDNSName(WebCore::ScriptExecutionContextIdentifier documentIdentifier, const String& ipAddress, CompletionHandler<void(const String&, std::optional<WebCore::MDNSRegisterError>)>&& completionHandler)
++{
++    auto name = makeString(WTF::UUID::createVersion4(), ".local"_s);
++
++    // Like Cocoa and air/OS, an IPv6 host candidate gets a name that is not
++    // answered for (libwebrtc still needs one to finish gathering).
++    in_addr address;
++    if (inet_pton(AF_INET, ipAddress.utf8().legacyCStringPointer(), &address) != 1 || !address.s_addr) {
++        completionHandler(name, WebCore::MDNSRegisterError::BadParameter);
++        return;
++    }
++
++    m_registeredNames.add(name);
++    m_perDocumentRegisteredNames.ensure(documentIdentifier, [] {
++        return Vector<String>();
++    }).iterator->value.append(name);
++
++    if (!MDNSResponderSummit::registerName(name, address)) {
++        // Peers on the network cannot resolve the name, but this process
++        // still does (NetworkRTCProvider::createResolver).
++        completionHandler(name, WebCore::MDNSRegisterError::DNSSD);
++        return;
++    }
++    completionHandler(name, { });
++}
++#else
+ NetworkMDNSRegister::NetworkMDNSRegister(NetworkConnectionToWebProcess& connection)
+     : m_connection(connection)
+ {
+@@ -168,6 +212,7 @@ void NetworkMDNSRegister::registerMDNSName(WebCore::ScriptExecutionContextIdenti
+         }, request.release());
+     }, request.release());
+ }
++#endif // USE(SUMMIT) && OS(ANDROID)
+ 
+ } // namespace WebKit
+ 
 diff --git a/Source/WebKit/NetworkProcess/haiku/NetworkProcessHaiku.cpp b/Source/WebKit/NetworkProcess/haiku/NetworkProcessHaiku.cpp
 new file mode 100644
 index 0000000000000000000000000000000000000000..4c21c1bdf92f8107cf0f7452833e81b170b26c85
@@ -126266,14 +126481,614 @@ index a970e757e8feb31ba7c213cb6564b356a9573401..30cad189d55ba46018437cfd4a519916
          }
      }
      completionHandler();
+diff --git a/Source/WebKit/NetworkProcess/webrtc/MDNSResponderSummit.cpp b/Source/WebKit/NetworkProcess/webrtc/MDNSResponderSummit.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..dce916c8bb1f5a3c6037f2c247db1b7c0d673cdb
+--- /dev/null
++++ b/Source/WebKit/NetworkProcess/webrtc/MDNSResponderSummit.cpp
+@@ -0,0 +1,543 @@
++/*
++ * Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause
++ */
++
++#include "config.h"
++#include "MDNSResponderSummit.h"
++
++#if ENABLE(WEB_RTC) && USE(SUMMIT) && OS(ANDROID)
++
++#include "Logging.h"
++#include <arpa/inet.h>
++#include <glib-unix.h>
++#include <ifaddrs.h>
++#include <net/if.h>
++#include <sys/socket.h>
++#include <unistd.h>
++#include <wtf/HashMap.h>
++#include <wtf/MainThread.h>
++#include <wtf/NeverDestroyed.h>
++#include <wtf/RunLoop.h>
++#include <wtf/Vector.h>
++#include <wtf/text/CString.h>
++#include <wtf/text/StringBuilder.h>
++#include <wtf/text/WTFString.h>
++
++// The app (wpeview's service library) gives the engine a function that holds
++// or releases Android's Wi-Fi multicast lock: without it, many Wi-Fi drivers
++// drop the multicast questions this responder answers.
++using SummitMulticastHandler = void (*)(bool wanted);
++static SummitMulticastHandler s_multicastHandler;
++
++extern "C" __attribute__((visibility("default"))) void webkit_summit_set_multicast_handler(SummitMulticastHandler handler)
++{
++    s_multicastHandler = handler;
++}
++
++namespace WebKit::MDNSResponderSummit {
++
++static constexpr uint16_t mdnsPort = 5353;
++static constexpr const char* mdnsGroup = "224.0.0.251";
++static constexpr uint32_t answerTTL = 120;
++// RFC 6762 6.7: answers to legacy unicast questions have a short TTL.
++static constexpr uint32_t legacyUnicastTTL = 10;
++static constexpr uint16_t typeA = 1;
++static constexpr uint16_t typeAny = 255;
++static constexpr uint16_t classIN = 1;
++static constexpr uint16_t classCacheFlush = 0x8000;
++static constexpr uint16_t questionUnicast = 0x8000;
++static constexpr uint16_t flagResponse = 0x8000;
++static constexpr uint16_t flagAuthoritative = 0x0400;
++static constexpr uint16_t opcodeMask = 0x7800;
++static constexpr Seconds questionInterval = 1_s;
++static constexpr unsigned questionsPerResolve = 3;
++
++struct PendingResolve {
++    unsigned generation { 0 };
++    unsigned questionsSent { 0 };
++    Vector<CompletionHandler<void(std::optional<in_addr>)>> handlers;
++};
++
++class Responder {
++public:
++    bool registerName(const String&, const in_addr&);
++    void unregisterName(const String&);
++    std::optional<in_addr> registeredAddress(const String&) const;
++    void resolve(const String&, CompletionHandler<void(std::optional<in_addr>)>&&);
++
++private:
++    bool open();
++    void closeIfIdle();
++    void joinGroups();
++    void receive();
++    void handleQuestions(std::span<const uint8_t>, uint16_t identifier, uint16_t questionCount, const sockaddr_in& from);
++    void handleAnswers(std::span<const uint8_t>, uint16_t questionCount, uint16_t recordCount);
++    void sendMulticast(const Vector<uint8_t>&);
++    void sendTo(const Vector<uint8_t>&, const sockaddr_in&);
++    void announce(const UTF8CString& name, const in_addr&, uint32_t ttl);
++    void ask(const String& name);
++    void finishResolve(const String& name, std::optional<in_addr>);
++    void sendQuestion(const String& name, unsigned generation);
++
++    HashMap<String, in_addr> m_names;
++    HashMap<String, PendingResolve> m_resolves;
++    unsigned m_nextGeneration { 1 };
++    int m_socket { -1 };
++    bool m_boundToMDNSPort { false };
++    guint m_source { 0 };
++};
++
++static Responder& responder()
++{
++    static NeverDestroyed<Responder> responder;
++    return responder.get();
++}
++
++// DNS names are compared without case (RFC 6762 16).
++static String key(const String& name)
++{
++    auto lowercase = name.convertToASCIILowercase();
++    if (lowercase.endsWith('.'))
++        return lowercase.left(lowercase.length() - 1);
++    return lowercase;
++}
++
++static void append16(Vector<uint8_t>& packet, uint16_t value)
++{
++    packet.append(value >> 8);
++    packet.append(value & 0xff);
++}
++
++static void append32(Vector<uint8_t>& packet, uint32_t value)
++{
++    append16(packet, value >> 16);
++    append16(packet, value & 0xffff);
++}
++
++static bool appendName(Vector<uint8_t>& packet, const UTF8CString& name)
++{
++    auto bytes = byteCast<uint8_t>(name.span());
++    size_t start = 0;
++    while (start < bytes.size()) {
++        size_t end = start;
++        while (end < bytes.size() && bytes[end] != '.')
++            ++end;
++        size_t length = end - start;
++        if (!length || length > 63)
++            return false;
++        packet.append(static_cast<uint8_t>(length));
++        packet.append(bytes.subspan(start, length));
++        start = end + 1;
++    }
++    packet.append(0);
++    return true;
++}
++
++// A name at offset, following compression pointers (RFC 1035 4.1.4);
++// offset moves past the name where it is in the packet.
++static std::optional<String> readName(std::span<const uint8_t> packet, size_t& offset)
++{
++    StringBuilder name;
++    size_t position = offset;
++    bool jumped = false;
++    for (unsigned steps = 0; steps < 128; ++steps) {
++        if (position >= packet.size())
++            return std::nullopt;
++        uint8_t length = packet[position];
++        if (!length) {
++            if (!jumped)
++                offset = position + 1;
++            return key(name.toString());
++        }
++        if ((length & 0xc0) == 0xc0) {
++            if (position + 1 >= packet.size())
++                return std::nullopt;
++            size_t target = ((length & 0x3f) << 8) | packet[position + 1];
++            if (!jumped)
++                offset = position + 2;
++            jumped = true;
++            position = target;
++            continue;
++        }
++        if (length & 0xc0 || position + 1 + length > packet.size())
++            return std::nullopt;
++        if (!name.isEmpty())
++            name.append('.');
++        name.append(String(packet.subspan(position + 1, length)));
++        position += 1 + length;
++    }
++    return std::nullopt;
++}
++
++static std::optional<uint16_t> read16(std::span<const uint8_t> packet, size_t& offset)
++{
++    if (offset + 2 > packet.size())
++        return std::nullopt;
++    uint16_t value = (packet[offset] << 8) | packet[offset + 1];
++    offset += 2;
++    return value;
++}
++
++static Vector<in_addr> multicastInterfaces()
++{
++    Vector<in_addr> interfaces;
++    struct ifaddrs* list = nullptr;
++    if (getifaddrs(&list))
++        return interfaces;
++    for (auto* entry = list; entry; entry = entry->ifa_next) {
++        if (!entry->ifa_addr || entry->ifa_addr->sa_family != AF_INET)
++            continue;
++        if (!(entry->ifa_flags & IFF_UP) || !(entry->ifa_flags & IFF_MULTICAST) || entry->ifa_flags & IFF_LOOPBACK)
++            continue;
++        interfaces.append(reinterpret_cast<const sockaddr_in*>(entry->ifa_addr)->sin_addr);
++    }
++    freeifaddrs(list);
++    return interfaces;
++}
++
++bool Responder::open()
++{
++    if (m_socket >= 0) {
++        // The device may have joined another network since.
++        joinGroups();
++        return true;
++    }
++
++    m_socket = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
++    if (m_socket < 0) {
++        RELEASE_LOG_ERROR(Network, "MDNSResponderSummit: no socket: %s", strerror(errno));
++        return false;
++    }
++    int one = 1;
++    setsockopt(m_socket, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
++    setsockopt(m_socket, SOL_SOCKET, SO_REUSEPORT, &one, sizeof(one));
++
++    sockaddr_in address { };
++    address.sin_family = AF_INET;
++    address.sin_port = htons(mdnsPort);
++    address.sin_addr.s_addr = htonl(INADDR_ANY);
++    m_boundToMDNSPort = !bind(m_socket, reinterpret_cast<sockaddr*>(&address), sizeof(address));
++    if (!m_boundToMDNSPort) {
++        // Another responder holds the port without sharing it: questions
++        // then go out as legacy unicast ones (RFC 6762 6.7), whose answers
++        // come to this socket's own port, but no names can be answered.
++        RELEASE_LOG_ERROR(Network, "MDNSResponderSummit: cannot bind port 5353: %s", strerror(errno));
++        address.sin_port = 0;
++        if (bind(m_socket, reinterpret_cast<sockaddr*>(&address), sizeof(address))) {
++            ::close(m_socket);
++            m_socket = -1;
++            return false;
++        }
++    }
++
++    unsigned char ttl = 255;
++    setsockopt(m_socket, IPPROTO_IP, IP_MULTICAST_TTL, &ttl, sizeof(ttl));
++    unsigned char loop = 1;
++    setsockopt(m_socket, IPPROTO_IP, IP_MULTICAST_LOOP, &loop, sizeof(loop));
++    joinGroups();
++
++    m_source = g_unix_fd_add(m_socket, G_IO_IN, [](int, GIOCondition, gpointer) -> gboolean {
++        responder().receive();
++        return G_SOURCE_CONTINUE;
++    }, nullptr);
++
++    if (s_multicastHandler)
++        s_multicastHandler(true);
++    return true;
++}
++
++void Responder::joinGroups()
++{
++    if (!m_boundToMDNSPort)
++        return;
++    for (auto& interfaceAddress : multicastInterfaces()) {
++        ip_mreq membership { };
++        inet_pton(AF_INET, mdnsGroup, &membership.imr_multiaddr);
++        membership.imr_interface = interfaceAddress;
++        // EADDRINUSE: joined already.
++        setsockopt(m_socket, IPPROTO_IP, IP_ADD_MEMBERSHIP, &membership, sizeof(membership));
++    }
++}
++
++void Responder::closeIfIdle()
++{
++    if (m_socket < 0 || !m_names.isEmpty() || !m_resolves.isEmpty())
++        return;
++    if (m_source)
++        g_source_remove(m_source);
++    m_source = 0;
++    ::close(m_socket);
++    m_socket = -1;
++    if (s_multicastHandler)
++        s_multicastHandler(false);
++}
++
++void Responder::sendTo(const Vector<uint8_t>& packet, const sockaddr_in& destination)
++{
++    sendto(m_socket, packet.span().data(), packet.size(), 0, reinterpret_cast<const sockaddr*>(&destination), sizeof(destination));
++}
++
++void Responder::sendMulticast(const Vector<uint8_t>& packet)
++{
++    sockaddr_in destination { };
++    destination.sin_family = AF_INET;
++    destination.sin_port = htons(mdnsPort);
++    inet_pton(AF_INET, mdnsGroup, &destination.sin_addr);
++    // On every network: a peer may be on any of them.
++    auto interfaces = multicastInterfaces();
++    if (interfaces.isEmpty()) {
++        sendTo(packet, destination);
++        return;
++    }
++    for (auto& interfaceAddress : interfaces) {
++        setsockopt(m_socket, IPPROTO_IP, IP_MULTICAST_IF, &interfaceAddress, sizeof(interfaceAddress));
++        sendTo(packet, destination);
++    }
++}
++
++static Vector<uint8_t> responseHeader(uint16_t identifier, uint16_t questions, uint16_t answers)
++{
++    Vector<uint8_t> packet;
++    append16(packet, identifier);
++    append16(packet, flagResponse | flagAuthoritative);
++    append16(packet, questions);
++    append16(packet, answers);
++    append16(packet, 0);
++    append16(packet, 0);
++    return packet;
++}
++
++static void appendAnswer(Vector<uint8_t>& packet, const UTF8CString& name, const in_addr& address, uint16_t recordClass, uint32_t ttl)
++{
++    appendName(packet, name);
++    append16(packet, typeA);
++    append16(packet, recordClass);
++    append32(packet, ttl);
++    append16(packet, 4);
++    packet.append(std::span { reinterpret_cast<const uint8_t*>(&address.s_addr), 4 });
++}
++
++void Responder::announce(const UTF8CString& name, const in_addr& address, uint32_t ttl)
++{
++    if (!m_boundToMDNSPort)
++        return;
++    auto packet = responseHeader(0, 0, 1);
++    appendAnswer(packet, name, address, classIN | classCacheFlush, ttl);
++    sendMulticast(packet);
++}
++
++bool Responder::registerName(const String& name, const in_addr& address)
++{
++    if (!open())
++        return false;
++    auto nameKey = key(name);
++    m_names.set(nameKey, address);
++    // RFC 6762 8.3: announced twice, a second apart. The names are random
++    // UUIDs, so they are not probed for first.
++    auto utf8 = nameKey.utf8();
++    announce(utf8, address, answerTTL);
++    RunLoop::mainSingleton().dispatchAfter(1_s, [nameKey = WTF::move(nameKey), utf8] {
++        auto& self = responder();
++        auto iterator = self.m_names.find(nameKey);
++        if (iterator != self.m_names.end())
++            self.announce(utf8, iterator->value, answerTTL);
++    });
++    return m_boundToMDNSPort;
++}
++
++void Responder::unregisterName(const String& name)
++{
++    auto address = m_names.takeOptional(key(name));
++    if (!address)
++        return;
++    // RFC 6762 10.1: a goodbye, so that peers forget the address at once.
++    announce(key(name).utf8(), *address, 0);
++    closeIfIdle();
++}
++
++std::optional<in_addr> Responder::registeredAddress(const String& name) const
++{
++    auto iterator = m_names.find(key(name));
++    if (iterator == m_names.end())
++        return std::nullopt;
++    return iterator->value;
++}
++
++void Responder::ask(const String& name)
++{
++    Vector<uint8_t> packet;
++    append16(packet, 0);
++    append16(packet, 0);
++    append16(packet, 1);
++    append16(packet, 0);
++    append16(packet, 0);
++    append16(packet, 0);
++    if (!appendName(packet, name.utf8()))
++        return;
++    append16(packet, typeA);
++    // The first question asks for a unicast answer (RFC 6762 5.4).
++    auto iterator = m_resolves.find(name);
++    bool first = iterator != m_resolves.end() && !iterator->value.questionsSent;
++    append16(packet, classIN | (first && m_boundToMDNSPort ? questionUnicast : 0));
++    sendMulticast(packet);
++}
++
++void Responder::resolve(const String& name, CompletionHandler<void(std::optional<in_addr>)>&& completionHandler)
++{
++    auto nameKey = key(name);
++    if (auto address = registeredAddress(nameKey))
++        return completionHandler(address);
++    if (!nameKey.endsWith(".local"_s) || !open())
++        return completionHandler(std::nullopt);
++
++    auto result = m_resolves.add(nameKey, PendingResolve { });
++    result.iterator->value.handlers.append(WTF::move(completionHandler));
++    if (!result.isNewEntry)
++        return;
++
++    auto generation = m_nextGeneration++;
++    result.iterator->value.generation = generation;
++    sendQuestion(nameKey, generation);
++}
++
++void Responder::sendQuestion(const String& name, unsigned generation)
++{
++    auto iterator = m_resolves.find(name);
++    if (iterator == m_resolves.end() || iterator->value.generation != generation)
++        return;
++    if (iterator->value.questionsSent == questionsPerResolve) {
++        finishResolve(name, std::nullopt);
++        return;
++    }
++    ask(name);
++    ++iterator->value.questionsSent;
++    RunLoop::mainSingleton().dispatchAfter(questionInterval, [name, generation] {
++        responder().sendQuestion(name, generation);
++    });
++}
++
++void Responder::finishResolve(const String& name, std::optional<in_addr> address)
++{
++    auto pending = m_resolves.take(name);
++    for (auto& handler : pending.handlers)
++        handler(address);
++    closeIfIdle();
++}
++
++void Responder::receive()
++{
++    for (;;) {
++        std::array<uint8_t, 9000> buffer;
++        sockaddr_in from { };
++        socklen_t fromLength = sizeof(from);
++        auto received = recvfrom(m_socket, buffer.data(), buffer.size(), 0, reinterpret_cast<sockaddr*>(&from), &fromLength);
++        if (received < 12)
++            return;
++        std::span<const uint8_t> packet { buffer.data(), static_cast<size_t>(received) };
++        uint16_t identifier = (packet[0] << 8) | packet[1];
++        uint16_t flags = (packet[2] << 8) | packet[3];
++        uint16_t questions = (packet[4] << 8) | packet[5];
++        uint16_t records = ((packet[6] << 8) | packet[7]) + ((packet[8] << 8) | packet[9]) + ((packet[10] << 8) | packet[11]);
++        if (flags & opcodeMask)
++            continue;
++        if (flags & flagResponse)
++            handleAnswers(packet, questions, records);
++        else if (!m_names.isEmpty())
++            handleQuestions(packet, identifier, questions, from);
++    }
++}
++
++void Responder::handleQuestions(std::span<const uint8_t> packet, uint16_t identifier, uint16_t questionCount, const sockaddr_in& from)
++{
++    // RFC 6762 6.7: a question from a port other than 5353 comes from a
++    // simple resolver, which wants a plain DNS answer back to it.
++    bool legacyUnicast = ntohs(from.sin_port) != mdnsPort;
++    size_t offset = 12;
++    for (uint16_t i = 0; i < questionCount; ++i) {
++        auto name = readName(packet, offset);
++        auto type = read16(packet, offset);
++        auto questionClass = read16(packet, offset);
++        if (!name || !type || !questionClass)
++            return;
++        if ((*type != typeA && *type != typeAny) || (*questionClass & ~questionUnicast) != classIN)
++            continue;
++        auto iterator = m_names.find(*name);
++        if (iterator == m_names.end())
++            continue;
++
++        auto utf8 = name->utf8();
++        if (legacyUnicast) {
++            auto answer = responseHeader(identifier, 1, 1);
++            appendName(answer, utf8);
++            append16(answer, typeA);
++            append16(answer, classIN);
++            appendAnswer(answer, utf8, iterator->value, classIN, legacyUnicastTTL);
++            sendTo(answer, from);
++            continue;
++        }
++        auto answer = responseHeader(0, 0, 1);
++        appendAnswer(answer, utf8, iterator->value, classIN | classCacheFlush, answerTTL);
++        if (*questionClass & questionUnicast)
++            sendTo(answer, from);
++        else
++            sendMulticast(answer);
++    }
++}
++
++void Responder::handleAnswers(std::span<const uint8_t> packet, uint16_t questionCount, uint16_t recordCount)
++{
++    if (m_resolves.isEmpty())
++        return;
++    size_t offset = 12;
++    for (uint16_t i = 0; i < questionCount; ++i) {
++        if (!readName(packet, offset) || !read16(packet, offset) || !read16(packet, offset))
++            return;
++    }
++    for (uint16_t i = 0; i < recordCount; ++i) {
++        auto name = readName(packet, offset);
++        auto type = read16(packet, offset);
++        auto recordClass = read16(packet, offset);
++        auto ttlHigh = read16(packet, offset);
++        auto ttlLow = read16(packet, offset);
++        auto length = read16(packet, offset);
++        if (!name || !type || !recordClass || !ttlHigh || !ttlLow || !length || offset + *length > packet.size())
++            return;
++        size_t data = offset;
++        offset += *length;
++        if (*type != typeA || *length != 4 || (*recordClass & ~classCacheFlush) != classIN || (!*ttlHigh && !*ttlLow))
++            continue;
++        if (!m_resolves.contains(*name))
++            continue;
++        in_addr address;
++        memcpy(&address.s_addr, packet.data() + data, 4);
++        finishResolve(*name, address);
++    }
++}
++
++bool registerName(const String& name, const in_addr& address)
++{
++    ASSERT(isMainRunLoop());
++    return responder().registerName(name, address);
++}
++
++void unregisterName(const String& name)
++{
++    ASSERT(isMainRunLoop());
++    responder().unregisterName(name);
++}
++
++std::optional<in_addr> registeredAddress(const String& name)
++{
++    ASSERT(isMainRunLoop());
++    return responder().registeredAddress(name);
++}
++
++void resolve(const String& name, CompletionHandler<void(std::optional<in_addr>)>&& completionHandler)
++{
++    ASSERT(isMainRunLoop());
++    responder().resolve(name, WTF::move(completionHandler));
++}
++
++} // namespace WebKit::MDNSResponderSummit
++
++#endif
+diff --git a/Source/WebKit/NetworkProcess/webrtc/MDNSResponderSummit.h b/Source/WebKit/NetworkProcess/webrtc/MDNSResponderSummit.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..4aa2934a71c2730e955d5e2bd68b3ad9a228f6ed
+--- /dev/null
++++ b/Source/WebKit/NetworkProcess/webrtc/MDNSResponderSummit.h
+@@ -0,0 +1,41 @@
++/*
++ * Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause
++ */
++
++#pragma once
++
++#if ENABLE(WEB_RTC) && USE(SUMMIT) && OS(ANDROID)
++
++#include <netinet/in.h>
++#include <optional>
++#include <wtf/CompletionHandler.h>
++#include <wtf/Forward.h>
++
++// The mDNS names of WebRTC host candidates on Android. GTK and WPE register
++// them with Avahi over D-Bus, Cocoa with Bonjour and air/OS with mdns_server
++// (Shared/haiku/MDNSResponderHaiku.h); an Android app has none of these, so
++// the network process answers for its names itself, as Chrome's network
++// service does: a multicast DNS responder (RFC 6762) for the A records of the
++// names it was given, and a resolver for the names of other peers, which
++// Android's resolver does not ask for on every version.
++//
++// It runs on the main run loop, and only while it has names or questions:
++// the socket is closed and Wi-Fi multicast reception (a battery cost on
++// Android, which filters multicast by default) is released when it has none.
++namespace WebKit::MDNSResponderSummit {
++
++// Answers for name (a "<UUID>.local" name) with address until it is
++// unregistered. False when the responder cannot run.
++bool registerName(const String& name, const in_addr& address);
++void unregisterName(const String& name);
++
++// The address of a name registered in this process.
++std::optional<in_addr> registeredAddress(const String& name);
++
++// Resolves a ".local" name with mDNS questions; nullopt when nothing answers
++// within a few seconds.
++void resolve(const String& name, CompletionHandler<void(std::optional<in_addr>)>&&);
++
++} // namespace WebKit::MDNSResponderSummit
++
++#endif
 diff --git a/Source/WebKit/NetworkProcess/webrtc/NetworkMDNSRegister.cpp b/Source/WebKit/NetworkProcess/webrtc/NetworkMDNSRegister.cpp
-index d963b6ef923b25b89841a5b4c067af8f0784d50a..74f9779818ce96535c1ec9cb628828c8669cef2e 100644
+index d963b6ef923b25b89841a5b4c067af8f0784d50a..0b4da1d2621bff49bbed6402391813712b31a569 100644
 --- a/Source/WebKit/NetworkProcess/webrtc/NetworkMDNSRegister.cpp
 +++ b/Source/WebKit/NetworkProcess/webrtc/NetworkMDNSRegister.cpp
-@@ -37,6 +37,16 @@
+@@ -37,6 +37,20 @@
  #include <wtf/darwin/DispatchExtras.h>
  #endif
  
++#if USE(SUMMIT) && OS(ANDROID)
++#include "MDNSResponderSummit.h"
++#endif
++
 +#if PLATFORM(HAIKU)
 +#include "MDNSResponderHaiku.h"
 +#include <Message.h>
@@ -126287,7 +127102,7 @@ index d963b6ef923b25b89841a5b4c067af8f0784d50a..74f9779818ce96535c1ec9cb628828c8
  namespace WebKit {
  
  #define MDNS_RELEASE_LOG(fmt, ...) RELEASE_LOG(Network, "%p - NetworkMDNSRegister::" fmt, this, ##__VA_ARGS__)
-@@ -58,9 +68,54 @@ NetworkMDNSRegister::NetworkMDNSRegister(NetworkConnectionToWebProcess& connecti
+@@ -58,9 +72,54 @@ NetworkMDNSRegister::NetworkMDNSRegister(NetworkConnectionToWebProcess& connecti
  }
  #endif
  
@@ -126342,7 +127157,7 @@ index d963b6ef923b25b89841a5b4c067af8f0784d50a..74f9779818ce96535c1ec9cb628828c8
  
  void NetworkMDNSRegister::ref() const
  {
-@@ -187,11 +242,48 @@ void NetworkMDNSRegister::registerMDNSName(WebCore::ScriptExecutionContextIdenti
+@@ -187,11 +246,50 @@ void NetworkMDNSRegister::registerMDNSName(WebCore::ScriptExecutionContextIdenti
  
  void NetworkMDNSRegister::unregisterMDNSNames(WebCore::ScriptExecutionContextIdentifier documentIdentifier)
  {
@@ -126350,6 +127165,8 @@ index d963b6ef923b25b89841a5b4c067af8f0784d50a..74f9779818ce96535c1ec9cb628828c8
 +    for (auto& name : m_perDocumentRegisteredNames.take(documentIdentifier)) {
 +#if PLATFORM(HAIKU)
 +        unregisterFromMDNSServer(name);
++#elif USE(SUMMIT) && OS(ANDROID)
++        MDNSResponderSummit::unregisterName(name);
 +#endif
          m_registeredNames.remove(name);
 +    }
@@ -126413,10 +127230,45 @@ index 9ed75e084a5668ead299e603a7dae3381df77eff..2db9ebb436670df1b2ee7cb6ad313193
          auto address = addressFromInterface(*iterator);
          if (!address)
 diff --git a/Source/WebKit/NetworkProcess/webrtc/NetworkRTCProvider.cpp b/Source/WebKit/NetworkProcess/webrtc/NetworkRTCProvider.cpp
-index cd9a3c646e7a418562830f66d1c5117190fa29a1..9d9492e6a7aabbd85c7aa01abc9096a3d343f8ab 100644
+index cd9a3c646e7a418562830f66d1c5117190fa29a1..e3420d8bc712d706d37e62a6e0812937fe46f249 100644
 --- a/Source/WebKit/NetworkProcess/webrtc/NetworkRTCProvider.cpp
 +++ b/Source/WebKit/NetworkProcess/webrtc/NetworkRTCProvider.cpp
-@@ -211,9 +211,21 @@ void NetworkRTCProvider::createResolver(LibWebRTCResolverIdentifier identifier,
+@@ -32,6 +32,9 @@
+ #include "LibWebRTCSocketClient.h"
+ #include "Logging.h"
+ #include "NetworkConnectionToWebProcess.h"
++#if USE(SUMMIT) && OS(ANDROID)
++#include "MDNSResponderSummit.h"
++#endif
+ #include "NetworkProcess.h"
+ #include "NetworkRTCProviderMessages.h"
+ #include "NetworkSession.h"
+@@ -207,18 +210,52 @@ void NetworkRTCProvider::createResolver(LibWebRTCResolverIdentifier identifier,
+         return;
+     }
+ 
++#if USE(SUMMIT) && OS(ANDROID)
++    // A host candidate's name: Android's resolver asks mDNS for ".local"
++    // names only on some versions, so the network process asks itself. A
++    // name this process registered (for any web process) resolves to the
++    // very address it was registered for, not the default one below.
++    if (address.endsWithIgnoringASCIICase(".local"_s) || address.endsWithIgnoringASCIICase(".local."_s)) {
++        MDNSResponderSummit::resolve(address, [connection = m_connection, identifier](std::optional<in_addr> result) {
++            RefPtr protectedConnection = connection.get();
++            if (!protectedConnection)
++                return;
++            if (!result) {
++                protectedConnection->connection().send(Messages::WebRTCResolver::ResolvedAddressError(1), identifier);
++                return;
++            }
++            Vector<RTCNetwork::IPAddress> ipAddresses { RTCNetwork::IPAddress { webrtc::IPAddress { *result } } };
++            protectedConnection->connection().send(Messages::WebRTCResolver::SetResolvedAddress(ipAddresses), identifier);
++        });
++        return;
++    }
++#endif
++
+     RefPtr connection = m_connection.get();
      if (connection && protect(connection->mdnsRegister())->hasRegisteredName(address)) {
          Vector<WebKit::WebRTCNetwork::IPAddress> ipAddresses;
          Ref rtcMonitor = m_rtcMonitor;
@@ -126440,6 +127292,12 @@ index cd9a3c646e7a418562830f66d1c5117190fa29a1..9d9492e6a7aabbd85c7aa01abc9096a3
              ipAddresses.append(rtcMonitor->ipv6());
          protect(this->connection())->send(Messages::WebRTCResolver::SetResolvedAddress(ipAddresses), identifier);
          return;
+     }
+ 
++
+     WebCore::DNSCompletionHandler completionHandler = [connection = m_connection, identifier](auto&& result) {
+         ASSERT(isMainRunLoop());
+         if (!connection)
 diff --git a/Source/WebKit/NetworkProcess/webtransport/NetworkTransportSession.cpp b/Source/WebKit/NetworkProcess/webtransport/NetworkTransportSession.cpp
 index 7561cff6b58a8ca4bd2bfab302b5c66617b4f216..7bb570fe69f5cb1ccdf6fc7f0e376b864fd6757e 100644
 --- a/Source/WebKit/NetworkProcess/webtransport/NetworkTransportSession.cpp
@@ -139689,10 +140547,18 @@ index 398e6df2fc438d44e94f3b7d08b5c92f9f838ec7..fd4dc5c9c5c20b7c293048a4517a6bd6
  UIProcess/API/glib/WebKitGeolocationPermissionRequest.cpp @no-unify
  UIProcess/API/glib/WebKitIconLoadingClient.cpp @no-unify
 diff --git a/Source/WebKit/SourcesWPE.txt b/Source/WebKit/SourcesWPE.txt
-index db779aefcd6fa39e1b544159d7f0780b583445b6..78e1ce4036e2a889ca25f9f3ffed2420b99a0a7e 100644
+index db779aefcd6fa39e1b544159d7f0780b583445b6..d9629504c56b3a00c7667942d0712bddff19ca16 100644
 --- a/Source/WebKit/SourcesWPE.txt
 +++ b/Source/WebKit/SourcesWPE.txt
-@@ -158,6 +158,7 @@ UIProcess/API/glib/WebKitFileChooserRequest.cpp @no-unify
+@@ -42,6 +42,7 @@ NetworkProcess/cache/NetworkCacheIOChannelGLib.cpp
+ 
+ NetworkProcess/glib/DNSCache.cpp
+ NetworkProcess/glib/NetworkMDNSRegisterGLib.cpp
++NetworkProcess/webrtc/MDNSResponderSummit.cpp @no-unify
+ NetworkProcess/glib/WebKitCachedResolver.cpp
+ NetworkProcess/glib/WebKitOverridingResolver.cpp
+ 
+@@ -158,6 +159,7 @@ UIProcess/API/glib/WebKitFileChooserRequest.cpp @no-unify
  UIProcess/API/glib/WebKitFindController.cpp @no-unify
  UIProcess/API/glib/WebKitFormClient.cpp @no-unify
  UIProcess/API/glib/WebKitFormSubmissionRequest.cpp @no-unify
@@ -140889,6 +141755,33 @@ index 760f1c793394ed84889ad8683f8e47df792658e2..bcbb7588fca54b63711ed0e40bd74d62
  #if ENABLE(2022_GLIB_API)
  unsigned toWebKitWebExtensionError(unsigned apiError);
  unsigned toWebKitWebExtensionContextError(unsigned apiError);
+diff --git a/Source/WebKit/UIProcess/API/glib/WebKitWebContext.cpp b/Source/WebKit/UIProcess/API/glib/WebKitWebContext.cpp
+index 3e519be445a4025b400242c572d35c6653ee4b94..bfed9fbc84a64f093545f87af25ea50b87783df8 100644
+--- a/Source/WebKit/UIProcess/API/glib/WebKitWebContext.cpp
++++ b/Source/WebKit/UIProcess/API/glib/WebKitWebContext.cpp
+@@ -948,6 +948,22 @@ WebKitNetworkSession* webkit_web_context_get_network_session_for_automation(WebK
+ #endif
+ }
+ #endif
++#if ENABLE(2022_GLIB_API) && USE(SUMMIT)
++// Summit: the network session of the WebDriver sessions started in context,
++// instead of an ephemeral one, so that tests run on a persistent profile, as
++// air/OS's WPT runs do (an ephemeral session keeps no Blobs in IndexedDB).
++// Set before automation starts. wpeview declares it (WebKitNetworkSession.cpp).
++extern "C" WEBKIT_API void webkit_web_context_set_network_session_for_automation(WebKitWebContext*, WebKitNetworkSession*);
++void webkit_web_context_set_network_session_for_automation(WebKitWebContext* context, WebKitNetworkSession* session)
++{
++    g_return_if_fail(WEBKIT_IS_WEB_CONTEXT(context));
++    g_return_if_fail(!session || WEBKIT_IS_NETWORK_SESSION(session));
++#if ENABLE(REMOTE_INSPECTOR)
++    context->priv->automationNetworkSession = session;
++#endif
++}
++#endif
++
+ /**
+  * webkit_web_context_set_cache_model:
+  * @context: the #WebKitWebContext
 diff --git a/Source/WebKit/UIProcess/API/glib/WebKitWebExtension.cpp b/Source/WebKit/UIProcess/API/glib/WebKitWebExtension.cpp
 index 7639e575ad2a4c9e38745717b75266cb87108edd..65ed0fc6ff5206fe28753d8d3bac5779211c0639 100644
 --- a/Source/WebKit/UIProcess/API/glib/WebKitWebExtension.cpp
@@ -141035,7 +141928,7 @@ index c31803950d4d66cc02796e2cd192d50bb31994e5..640849f11ec62305d51527982cce3b9f
  RefPtr<WebKit::WebExtension> webkitWebExtensionToImpl(WebKitWebExtension*);
  
 diff --git a/Source/WebKit/UIProcess/API/glib/WebKitWebView.cpp b/Source/WebKit/UIProcess/API/glib/WebKitWebView.cpp
-index 997b8ca09f58c40ae9180136cbd2e9cdcc669d2c..a427d3b70be75ed5f606468071d43d7871c28d77 100644
+index 997b8ca09f58c40ae9180136cbd2e9cdcc669d2c..5a01cb85f94b8265dc05e07ed7dddb0be0c85c30 100644
 --- a/Source/WebKit/UIProcess/API/glib/WebKitWebView.cpp
 +++ b/Source/WebKit/UIProcess/API/glib/WebKitWebView.cpp
 @@ -71,6 +71,9 @@
@@ -141090,7 +141983,7 @@ index 997b8ca09f58c40ae9180136cbd2e9cdcc669d2c..a427d3b70be75ed5f606468071d43d78
  WebKitWebExtensionContext* webkitWebViewGetWebExtensionContext(WebKitWebView *webView)
  {
      return webView->priv->webExtensionContext.get();
-@@ -839,6 +846,22 @@ static bool webkitWebViewIsConstructed(WebKitWebView* webView)
+@@ -839,6 +846,41 @@ static bool webkitWebViewIsConstructed(WebKitWebView* webView)
      return !!webView->priv->loadObserver;
  }
  
@@ -141110,31 +142003,52 @@ index 997b8ca09f58c40ae9180136cbd2e9cdcc669d2c..a427d3b70be75ed5f606468071d43d78
 +}
 +#endif
 +
++#if PLATFORM(WPE) && OS(ANDROID)
++static void applySummitAutomationPreferences(WebKitWebView* webView, WebKitSettings* settings)
++{
++#if ENABLE(MEDIA_STREAM)
++    // WebDriver sessions capture from WebKit's mock camera and microphone
++    // without asking, as on air/OS (markPageAutomatedHaiku) and in Safari, so
++    // capture tests do not depend on the device or a prompt.
++    if (!webView->priv->isControlledByAutomation)
++        return;
++    Ref preferences = *webkitSettingsGetPreferences(settings);
++    preferences->setMockCaptureDevicesEnabled(true);
++    preferences->setMockCaptureDevicesPromptEnabled(false);
++#else
++    UNUSED_PARAM(webView);
++    UNUSED_PARAM(settings);
++#endif
++}
++#endif
++
  static void webkitWebViewUpdateSettings(WebKitWebView* webView)
  {
      // The "settings" property is set on construction, and in that
-@@ -849,6 +872,9 @@ static void webkitWebViewUpdateSettings(WebKitWebView* webView)
+@@ -849,6 +891,10 @@ static void webkitWebViewUpdateSettings(WebKitWebView* webView)
  
      Ref page = getPage(webView);
      WebKitSettings* settings = webView->priv->settings.get();
 +#if PLATFORM(WPE) && OS(ANDROID)
 +    applySummitWebPagePreferencesOnce(settings);
++    applySummitAutomationPreferences(webView, settings);
 +#endif
      page->setPreferences(*webkitSettingsGetPreferences(settings));
      page->setCanRunModal(webkit_settings_get_allow_modal_dialogs(settings));
      page->setCustomUserAgent(String::fromUTF8(webkit_settings_get_user_agent(settings)));
-@@ -899,6 +925,10 @@ static Ref<API::PageConfiguration> webkitWebViewCreatePageConfiguration(WebKitWe
+@@ -899,6 +945,11 @@ static Ref<API::PageConfiguration> webkitWebViewCreatePageConfiguration(WebKitWe
      auto pageConfiguration = API::PageConfiguration::create();
      pageConfiguration->setProcessPool(&webkitWebContextGetProcessPool(priv->context.get()));
      pageConfiguration->setPreferences(webkitSettingsGetPreferences(priv->settings.get()));
 +#if PLATFORM(WPE) && OS(ANDROID)
 +    // Summit for Android: the web features Summit's pages have on air/OS.
 +    applySummitWebPagePreferencesOnce(priv->settings.get());
++    applySummitAutomationPreferences(webView, priv->settings.get());
 +#endif
      pageConfiguration->preferences().setAllowTestOnlyIPC(pageConfiguration->allowTestOnlyIPC());
      pageConfiguration->preferences().setUsesSingleWebProcess(pageConfiguration->processPool().usesSingleWebProcess());
      pageConfiguration->setRelatedPage(priv->relatedView ? &webkitWebViewGetPage(priv->relatedView) : nullptr);
-@@ -916,7 +946,7 @@ static Ref<API::PageConfiguration> webkitWebViewCreatePageConfiguration(WebKitWe
+@@ -916,7 +967,7 @@ static Ref<API::PageConfiguration> webkitWebViewCreatePageConfiguration(WebKitWe
          break;
      }
  
@@ -141143,7 +142057,7 @@ index 997b8ca09f58c40ae9180136cbd2e9cdcc669d2c..a427d3b70be75ed5f606468071d43d78
      if (WebKitWebExtensionContext *ctx = webkitWebViewGetWebExtensionContext(webView); priv->webExtensionMode != WEBKIT_WEB_EXTENSION_MODE_NONE && ctx) {
          RefPtr<WebExtensionContext> context = webkitWebExtensionContextToImpl(ctx);
          pageConfiguration->setCrossOriginAccessControlCheckEnabled(false);
-@@ -942,6 +972,14 @@ static Ref<API::PageConfiguration> webkitWebViewCreatePageConfiguration(WebKitWe
+@@ -942,6 +993,14 @@ static Ref<API::PageConfiguration> webkitWebViewCreatePageConfiguration(WebKitWe
  
      pageConfiguration->setDefaultWebsitePolicies(webkitWebsitePoliciesGetWebsitePolicies(priv->websitePolicies.get()));
  
@@ -141158,7 +142072,7 @@ index 997b8ca09f58c40ae9180136cbd2e9cdcc669d2c..a427d3b70be75ed5f606468071d43d78
      return pageConfiguration;
  }
  
-@@ -1051,7 +1089,7 @@ static void webkitWebViewConstructed(GObject* object)
+@@ -1051,7 +1110,7 @@ static void webkitWebViewConstructed(GObject* object)
      }
  #endif
  
@@ -141167,7 +142081,7 @@ index 997b8ca09f58c40ae9180136cbd2e9cdcc669d2c..a427d3b70be75ed5f606468071d43d78
      if (!priv->websitePolicies && priv->webExtensionMode != WEBKIT_WEB_EXTENSION_MODE_NONE)
          priv->websitePolicies = adoptGRef(webkit_website_policies_new_with_policies("autoplay", WEBKIT_AUTOPLAY_ALLOW, nullptr));
  #endif
-@@ -1195,7 +1233,7 @@ static void webkitWebViewSetProperty(GObject* object, guint propId, const GValue
+@@ -1195,7 +1254,7 @@ static void webkitWebViewSetProperty(GObject* object, guint propId, const GValue
      case PROP_DEFAULT_CONTENT_SECURITY_POLICY:
          webView->priv->defaultContentSecurityPolicy = UTF8CString::unsafeFromUTF8(g_value_get_string(value));
          break;
@@ -141176,7 +142090,7 @@ index 997b8ca09f58c40ae9180136cbd2e9cdcc669d2c..a427d3b70be75ed5f606468071d43d78
      case PROP_WEB_EXTENSION_CONTEXT:
          webView->priv->webExtensionContext.reset(static_cast<WebKitWebExtensionContext*>(g_value_get_object(value)));
          break;
-@@ -1327,7 +1365,7 @@ static void webkitWebViewGetProperty(GObject* object, guint propId, GValue* valu
+@@ -1327,7 +1386,7 @@ static void webkitWebViewGetProperty(GObject* object, guint propId, GValue* valu
          g_value_set_boxed(value, webkit_web_view_get_page_icons(webView));
          break;
  #endif
@@ -141185,7 +142099,7 @@ index 997b8ca09f58c40ae9180136cbd2e9cdcc669d2c..a427d3b70be75ed5f606468071d43d78
      case PROP_WEB_EXTENSION_CONTEXT:
          g_value_set_object(value, webkitWebViewGetWebExtensionContext(webView));
          break;
-@@ -1926,7 +1964,7 @@ static void webkit_web_view_class_init(WebKitWebViewClass* webViewClass)
+@@ -1926,7 +1985,7 @@ static void webkit_web_view_class_init(WebKitWebViewClass* webViewClass)
          FALSE,
          WEBKIT_PARAM_READABLE);
  
@@ -258097,16 +259011,19 @@ index 0000000000000000000000000000000000000000..e305b16e23335a0604dfd568802fe3b3
 +    SET_AND_EXPOSE_TO_BUILD(USE_SUMMIT_EXTENSIONS ON)
 +endif ()
 diff --git a/Source/cmake/OptionsWPE.cmake b/Source/cmake/OptionsWPE.cmake
-index 4e3043d6e2a063a9d12bb4865efeb5e523839414..3ac1d64035f23c8cbbac8ce82adab86bf8ff02be 100644
+index 4e3043d6e2a063a9d12bb4865efeb5e523839414..0a5a918a3e196b4e77c2239cf78f9d529511ce9b 100644
 --- a/Source/cmake/OptionsWPE.cmake
 +++ b/Source/cmake/OptionsWPE.cmake
-@@ -158,8 +158,28 @@ WEBKIT_OPTION_DEPEND(ENABLE_WEBXR ENABLE_GAMEPAD)
+@@ -158,8 +158,31 @@ WEBKIT_OPTION_DEPEND(ENABLE_WEBXR ENABLE_GAMEPAD)
  
  include(GStreamerDependencies)
  
 +# Summit for Android: the device's motion sensors, as on air/OS
 +# (Source/WebKit/UIProcess/Sensors/android).
 +if (ANDROID)
++    # WebRTC through libwebrtc, as on air/OS (Source/ThirdParty/libwebrtc:
++    # SUMMIT_WEBRTC_POSIX).
++    WEBKIT_OPTION_DEFAULT_PORT_VALUE(ENABLE_WEB_RTC PRIVATE ON)
 +    WEBKIT_OPTION_DEFAULT_PORT_VALUE(ENABLE_DEVICE_ORIENTATION PRIVATE ON)
 +    WEBKIT_OPTION_DEFAULT_PORT_VALUE(ENABLE_GENERIC_SENSORS PRIVATE ON)
 +endif ()

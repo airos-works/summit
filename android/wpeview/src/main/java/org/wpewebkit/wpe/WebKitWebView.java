@@ -257,6 +257,13 @@ public final class WebKitWebView {
             nativeSetZoomLevel(mNativePtr, zoomLevel);
     }
 
+    // WebKitAutoplayPolicy: 0 allow, 1 allow without sound, 2 deny; -1 for WebKit's default. Pages loaded from now on
+    // get it.
+    public void setAutoplayPolicy(int policy) {
+        if (mNativePtr != 0)
+            nativeSetAutoplayPolicy(mNativePtr, policy);
+    }
+
     public void setBackgroundColor(@ColorInt int color) {
         if (mNativePtr != 0) {
             Color rgba = Color.valueOf(color);
@@ -846,6 +853,7 @@ public final class WebKitWebView {
     private native long nativeGetWPEView(long nativePtr);
     private native long nativeGetWebKitWebViewPtr(long nativePtr);
     private native void nativeSetZoomLevel(long nativePtr, double zoomLevel);
+    private native void nativeSetAutoplayPolicy(long nativePtr, int policy);
     private native void nativeSetBackgroundColor(long nativePtr, float red, float green, float blue, float alpha);
     private native void nativeCaptureSnapshot(long nativePtr, int region, int maxWidth, int maxHeight,
                                               @NonNull SnapshotCallbackHolder callbackHolder);

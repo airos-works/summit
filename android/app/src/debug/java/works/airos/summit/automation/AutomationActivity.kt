@@ -12,6 +12,7 @@ import org.wpewebkit.wpe.services.WPEServiceConnection
 import org.wpewebkit.wpe.services.WPEServiceConnectionListener
 import org.wpewebkit.wpeview.WebChromeClient
 import org.wpewebkit.wpeview.WebContext
+import org.wpewebkit.wpeview.WebSettings
 import org.wpewebkit.wpeview.WebView
 import java.net.ServerSocket
 import kotlin.system.exitProcess
@@ -48,6 +49,8 @@ class AutomationActivity : Activity() {
       val window = WebView(this@AutomationActivity, view).apply {
         setWebChromeClient(client)
         settings.javaScriptCanOpenWindowsAutomatically = true
+        settings.mediaPlaybackRequiresUserGesture = false
+        settings.autoplayPolicy = WebSettings.AUTOPLAY_ALLOW
       }
       windows += window
       show(window)
@@ -68,6 +71,11 @@ class AutomationActivity : Activity() {
         // As air/OS's test profile, which allows pop-ups on the test origins
         // (tools/interop2026/make-profile.py): tests call window.open() unprompted.
         settings.javaScriptCanOpenWindowsAutomatically = true
+        // Media and Web Audio start without a click, as with air/OS's test
+        // profile (autoplay "allow"): WebRTC tests send audio from an
+        // AudioContext oscillator.
+        settings.mediaPlaybackRequiresUserGesture = false
+        settings.autoplayPolicy = WebSettings.AUTOPLAY_ALLOW
         show(this)
         loadUrl("about:blank")
       }
@@ -102,7 +110,11 @@ class AutomationActivity : Activity() {
     // off): tests load http:// pages on purpose.
     android.system.Os.setenv("SUMMIT_HTTPS_FIRST", "0", true)
     WebContext.enableRemoteInspector(inspectorPort, false)
-    context = WebContext(applicationContext, true)
+    // A persistent test profile of its own, fresh each time, as air/OS's: an
+    // ephemeral one (WebContext's default on emulators) keeps no IndexedDB blobs.
+    val profile = java.io.File(filesDir, "automation-profile").apply { deleteRecursively(); mkdirs() }
+    val profileCache = java.io.File(cacheDir, "automation-profile").apply { deleteRecursively(); mkdirs() }
+    context = WebContext(applicationContext, true, false, profile.absolutePath, profileCache.absolutePath)
     context.setClient(automationClient)
   }
 

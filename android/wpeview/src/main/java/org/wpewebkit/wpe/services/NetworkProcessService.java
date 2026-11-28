@@ -22,10 +22,13 @@
 package org.wpewebkit.wpe.services;
 
 import android.content.Context;
+import android.net.wifi.WifiManager;
 import android.os.ParcelFileDescriptor;
 import android.util.Log;
 
+import androidx.annotation.Keep;
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 
 import org.wpewebkit.wpe.WPEProcessType;
 
@@ -33,6 +36,10 @@ import java.io.File;
 
 public class NetworkProcessService extends WPEService {
     private static final String LOGTAG = "WPENetworkProcess";
+
+    // Held while the engine's mDNS responder runs (WebRTC host candidates): Wi-Fi drops multicast packets for apps
+    // without it. Each process runs one service.
+    private static volatile @Nullable WifiManager.MulticastLock multicastLock = null;
 
     @Override
     protected void setupServiceEnvironment() {
@@ -45,10 +52,35 @@ public class NetworkProcessService extends WPEService {
         // android.os.Debug.waitForDebugger();
 
         Context context = getApplicationContext();
-        String[] envStringsArray = {"XDG_RUNTIME_DIR", context.getCacheDir().getAbsolutePath(), "GIO_EXTRA_MODULES",
-                                    new File(context.getFilesDir(), "gio").getAbsolutePath()};
+        // TMPDIR: Android has no /tmp, GLib's default; Blobs stored in IndexedDB go through a temporary file.
+        String cachePath = context.getCacheDir().getAbsolutePath();
+        String[] envStringsArray = {"XDG_RUNTIME_DIR", cachePath, "GIO_EXTRA_MODULES",
+                                    new File(context.getFilesDir(), "gio").getAbsolutePath(),
+                                    "TMPDIR", cachePath, "TMP", cachePath, "TEMP", cachePath};
 
         setupNativeEnvironment(envStringsArray);
+
+        WifiManager wifi = (WifiManager)context.getSystemService(Context.WIFI_SERVICE);
+        if (wifi != null) {
+            multicastLock = wifi.createMulticastLock("Summit mDNS");
+            multicastLock.setReferenceCounted(false);
+        }
+    }
+
+    // Called from native code (Multicast.cpp) when the engine's mDNS responder starts and stops.
+    @Keep
+    private static void setMulticastWanted(boolean wanted) {
+        WifiManager.MulticastLock lock = multicastLock;
+        if (lock == null)
+            return;
+        try {
+            if (wanted)
+                lock.acquire();
+            else
+                lock.release();
+        } catch (RuntimeException e) {
+            Log.e(LOGTAG, "Cannot change the multicast lock", e);
+        }
     }
 
     @Override
