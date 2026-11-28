@@ -17,24 +17,39 @@ shift 2
 [ -f ~/android/env.sh ] && . ~/android/env.sh
 ADB=${ADB:-adb}
 
-"$ADB" shell wm size 800x600
-"$ADB" shell wm density 160
-python3 "$KIT/wpt-proxy.py" --port 8899 > "$OUT.proxy.log" 2>&1 &
-proxy=$!
+# SUMMIT_ANDROID_SERIALS: several devices (tools/android/wpt-emulators.sh),
+# one wptrunner process each (summit-webdriver takes a free one); otherwise
+# the one device adb picks (ANDROID_SERIAL).
+SERIALS=${SUMMIT_ANDROID_SERIALS:-${ANDROID_SERIAL:-}}
+on_devices() {
+    if [ -z "$SERIALS" ]; then "$ADB" "$@"; return; fi
+    for serial in $SERIALS; do "$ADB" -s "$serial" "$@"; done
+}
+on_devices shell wm size 800x600
+on_devices shell wm density 160
+proxy=
+# SUMMIT_ANDROID_PROXY=none: devices with hosts entries for wpt's names.
+if [ "${SUMMIT_ANDROID_PROXY:-}" != none ]; then
+    python3 "$KIT/wpt-proxy.py" --port 8899 > "$OUT.proxy.log" 2>&1 &
+    proxy=$!
+fi
 cleanup() {
-    kill "$proxy" 2>/dev/null
-    "$ADB" shell am force-stop works.airos.summit
-    "$ADB" shell wm size reset
-    "$ADB" shell wm density reset
+    [ -n "$proxy" ] && kill "$proxy" 2>/dev/null
+    on_devices shell am force-stop works.airos.summit
+    on_devices shell wm size reset
+    on_devices shell wm density reset
 }
 trap cleanup EXIT
+PROCESSES=$(echo ${SUMMIT_ANDROID_SERIALS:-x} | wc -w)
+# Each summit-webdriver takes its own device of the fleet.
+[ -n "${SUMMIT_ANDROID_SERIALS:-}" ] && unset ANDROID_SERIAL
 
 cd "$WPT" || exit 1
 # wptserve binds to an address: this host has no hosts entries for
 # web-platform.test, and the device reaches it through the proxy anyway.
 WPT_SERVER_HOST=127.0.0.1 ./wpt run webkit --webkit-port=summit-android \
     --binary="$KIT/summit-webdriver" --webdriver-binary="$KIT/summit-webdriver" \
-    --processes=1 --no-fail-on-unexpected --no-pause-after-test \
+    --processes="$PROCESSES" --no-fail-on-unexpected --no-pause-after-test \
     --test-types testharness reftest print-reftest crashtest \
     --log-wptreport="$OUT.json" --log-mach="$OUT.log" --log-mach-level=info \
     "$@"

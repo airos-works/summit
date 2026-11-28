@@ -9,9 +9,16 @@ port, forwards the host's --port to it with adb, and stops the app again when
 it is terminated.
 
   tools/android/summit-webdriver --port=4444 [-s SERIAL]
+
+With SUMMIT_ANDROID_SERIALS (space-separated serials) and no -s, it takes the
+first of those devices no other summit-webdriver holds (a lock file each, in
+SUMMIT_ANDROID_LOCK_DIR, held while it runs), so wptrunner's --processes=N
+spreads over N emulators (tools/android/wpt-emulators.sh), as air/OS's VM
+fleet does.
 """
 
 import argparse
+import fcntl
 import os
 import signal
 import subprocess
@@ -53,12 +60,35 @@ def listening(serial, port):
     return False
 
 
+def claim_device(serials):
+    """The first free device of serials and its lock (kept open while it is used)."""
+    lock_dir = os.environ.get("SUMMIT_ANDROID_LOCK_DIR", "/tmp/summit-android-wpt-locks")
+    os.makedirs(lock_dir, exist_ok=True)
+    deadline = time.monotonic() + 300
+    while time.monotonic() < deadline:
+        for serial in serials:
+            lock = open(os.path.join(lock_dir, serial + ".lock"), "w")
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                return serial, lock
+            except OSError:
+                lock.close()
+        time.sleep(1)
+    return None, None
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--port", type=int, default=4444, help="host port for WebDriver clients")
     parser.add_argument("-s", "--serial", default=os.environ.get("ANDROID_SERIAL"), help="adb device serial")
     # Runners pass options of their own (--host, log levels): ignored.
     args, _ = parser.parse_known_args()
+    lock = None
+    if not args.serial and os.environ.get("SUMMIT_ANDROID_SERIALS"):
+        args.serial, lock = claim_device(os.environ["SUMMIT_ANDROID_SERIALS"].split())
+        if not args.serial:
+            print("summit-webdriver: no free device in SUMMIT_ANDROID_SERIALS", file=sys.stderr)
+            return 1
 
     stopping = False
 

@@ -276,20 +276,21 @@ through the proxy. WebDriver screenshots are painted in the web process on
 Android (the view has no snapshot there).
 
 HTTP/2 tests (`*.h2.*`) need the device to reach the wpt server directly:
-libsoup speaks HTTP/1.1 through a proxy. They run on a second emulator whose
-`/system/etc/hosts` has wpt's names (`./wpt make-hosts-file`, with 10.0.2.2,
-the host, for 127.0.0.1), with `SUMMIT_ANDROID_PROXY=none`:
+libsoup speaks HTTP/1.1 through a proxy. `tools/android/wpt-emulators.sh`
+boots emulators for that, as air/OS's VM fleet: each with wpt's names in
+`/system/etc/hosts` (`./wpt make-hosts-file`, at 10.0.2.2, the host) and the
+debug app. With `SUMMIT_ANDROID_SERIALS` the run spreads over them, one
+wptrunner process each (`summit-webdriver` takes a free one):
 
 ```
-avdmanager create avd -n api36_wpt -k "system-images;android-36;google_apis;x86_64" -d pixel_8
-emulator -avd api36_wpt -port 5556 -writable-system -no-window -no-audio -no-boot-anim \
-  -gpu swiftshader_indirect -no-snapshot-save &
-export ANDROID_SERIAL=emulator-5556
-adb root && adb remount && adb reboot     # once; then adb root && adb remount
-adb shell cat /system/etc/hosts > hosts; ./wpt make-hosts-file | sed 's/127.0.0.1/10.0.2.2/' >> hosts
-adb push hosts /system/etc/hosts
-SUMMIT_ANDROID_PROXY=none tools/android/run-wpt.sh WPT_DIR OUT fetch/api/basic/request-upload.h2.any.html
+tools/android/wpt-emulators.sh start 4          # api36_wpt1..4 on ports 5556..5562
+SUMMIT_ANDROID_SERIALS="$(tools/android/wpt-emulators.sh serials)" SUMMIT_ANDROID_PROXY=none \
+  tools/android/run-wpt.sh WPT_DIR OUT --include-file=LIST
+tools/android/wpt-emulators.sh stop
 ```
+
+Four emulators (3 GB and 4 cores each) run the 2025 and 2026 lists (4,622
+URLs) at once.
 
 ## Status and plan
 
