@@ -209,61 +209,112 @@ bool ReadAt(std::ifstream& file, uint64_t offset, size_t size, std::vector<unsig
     return file && file.read(reinterpret_cast<char*>(bytes.data()), std::streamsize(size)) && size_t(file.gcount()) == size;
 }
 
-// A member of a ZIP archive, which may follow a CRX3 header: offsets in the
-// central directory are then counted from the archive's own start.
-std::optional<std::string> ReadArchiveMember(const fs::path& path, const std::string& name, size_t limit)
+// A ZIP archive's central directory, which may follow a CRX3 header: offsets
+// in it are then counted from the archive's own start (base).
+struct ArchiveMember {
+    std::string name;
+    uint32_t method = 0, crc = 0, compressedSize = 0, size = 0, localOffset = 0;
+    // Unix mode in the upper half when made on Unix (versionMadeBy >> 8 == 3).
+    uint32_t versionMadeBy = 0, externalAttributes = 0;
+};
+struct Archive {
+    std::ifstream file;
+    uint64_t fileSize = 0, base = 0;
+    std::vector<ArchiveMember> members;
+};
+
+bool OpenArchive(const fs::path& path, Archive& archive)
 {
-    std::ifstream file(path, std::ios::binary);
-    if (!file) return std::nullopt;
+    auto& file = archive.file;
+    file.open(path, std::ios::binary);
+    if (!file) return false;
     file.seekg(0, std::ios::end);
     const uint64_t fileSize = uint64_t(file.tellg());
-    if (fileSize < 22) return std::nullopt;
+    archive.fileSize = fileSize;
+    if (fileSize < 22) return false;
     // The end of central directory record, with a comment of up to 64 KiB.
     const size_t tailSize = size_t(std::min<uint64_t>(fileSize, 22 + 65535));
     std::vector<unsigned char> tail;
-    if (!ReadAt(file, fileSize - tailSize, tailSize, tail)) return std::nullopt;
+    if (!ReadAt(file, fileSize - tailSize, tailSize, tail)) return false;
     size_t end = std::string::npos;
     for (size_t i = tailSize - 22 + 1; i-- > 0;)
         if (Little32(&tail[i]) == 0x06054b50) { end = i; break; }
-    if (end == std::string::npos) return std::nullopt;
+    if (end == std::string::npos) return false;
     const uint64_t endOffset = fileSize - tailSize + end;
     const uint32_t directorySize = Little32(&tail[end + 12]), directoryOffset = Little32(&tail[end + 16]);
     if (directoryOffset == 0xffffffffu || directorySize > endOffset || directoryOffset > endOffset - directorySize)
-        return std::nullopt;
-    const uint64_t base = endOffset - directorySize - directoryOffset;
+        return false;
+    archive.base = endOffset - directorySize - directoryOffset;
     std::vector<unsigned char> directory;
     if (directorySize > 64 * 1024 * 1024 || !ReadAt(file, endOffset - directorySize, directorySize, directory))
-        return std::nullopt;
+        return false;
     for (size_t at = 0; at + 46 <= directory.size();) {
-        if (Little32(&directory[at]) != 0x02014b50) return std::nullopt;
-        const uint32_t method = Little16(&directory[at + 10]), crc = Little32(&directory[at + 16]);
-        const uint32_t compressedSize = Little32(&directory[at + 20]), size = Little32(&directory[at + 24]);
+        if (Little32(&directory[at]) != 0x02014b50) return false;
+        ArchiveMember member;
+        member.versionMadeBy = Little16(&directory[at + 4]);
+        member.method = Little16(&directory[at + 10]);
+        member.crc = Little32(&directory[at + 16]);
+        member.compressedSize = Little32(&directory[at + 20]);
+        member.size = Little32(&directory[at + 24]);
         const uint32_t nameLength = Little16(&directory[at + 28]);
         const uint32_t extraLength = Little16(&directory[at + 30]), commentLength = Little16(&directory[at + 32]);
-        const uint32_t localOffset = Little32(&directory[at + 42]);
-        if (at + 46 + nameLength > directory.size()) return std::nullopt;
-        const std::string entryName(reinterpret_cast<const char*>(&directory[at + 46]), nameLength);
+        member.externalAttributes = Little32(&directory[at + 38]);
+        member.localOffset = Little32(&directory[at + 42]);
+        if (at + 46 + nameLength > directory.size()) return false;
+        member.name.assign(reinterpret_cast<const char*>(&directory[at + 46]), nameLength);
         at += 46 + nameLength + extraLength + commentLength;
-        if (entryName != name) continue;
-        if (size > limit || (method != 0 && method != 8) || compressedSize == 0xffffffffu) return std::nullopt;
-        std::vector<unsigned char> local;
-        if (!ReadAt(file, base + localOffset, 30, local) || Little32(local.data()) != 0x04034b50) return std::nullopt;
-        const uint64_t dataOffset = base + localOffset + 30 + Little16(&local[26]) + Little16(&local[28]);
-        std::vector<unsigned char> data;
-        if (compressedSize > 128 * 1024 * 1024 || dataOffset + compressedSize > fileSize
-            || !ReadAt(file, dataOffset, compressedSize, data))
-            return std::nullopt;
-        std::string contents;
-        try {
-            contents = method == 0 ? std::string(data.begin(), data.end())
-                : Inflater(data.data(), data.size(), limit).Run();
-        } catch (const std::exception&) {
-            return std::nullopt;
-        }
-        if (contents.size() != size || CRC32(contents) != crc) return std::nullopt;
-        return contents;
+        archive.members.push_back(std::move(member));
     }
+    return true;
+}
+
+std::optional<std::string> ReadMember(Archive& archive, const ArchiveMember& member, size_t limit)
+{
+    if (member.size > limit || (member.method != 0 && member.method != 8) || member.compressedSize == 0xffffffffu)
+        return std::nullopt;
+    std::vector<unsigned char> local;
+    if (!ReadAt(archive.file, archive.base + member.localOffset, 30, local) || Little32(local.data()) != 0x04034b50)
+        return std::nullopt;
+    const uint64_t dataOffset = archive.base + member.localOffset + 30 + Little16(&local[26]) + Little16(&local[28]);
+    std::vector<unsigned char> data;
+    if (member.compressedSize > 128 * 1024 * 1024 || dataOffset + member.compressedSize > archive.fileSize
+        || !ReadAt(archive.file, dataOffset, member.compressedSize, data))
+        return std::nullopt;
+    std::string contents;
+    try {
+        contents = member.method == 0 ? std::string(data.begin(), data.end())
+            : Inflater(data.data(), data.size(), limit).Run();
+    } catch (const std::exception&) {
+        return std::nullopt;
+    }
+    if (contents.size() != member.size || CRC32(contents) != member.crc) return std::nullopt;
+    return contents;
+}
+
+std::optional<std::string> ReadArchiveMember(const fs::path& path, const std::string& name, size_t limit)
+{
+    Archive archive;
+    if (!OpenArchive(path, archive)) return std::nullopt;
+    for (const auto& member : archive.members)
+        if (member.name == name) return ReadMember(archive, member, limit);
     return std::nullopt;
+}
+
+std::vector<std::string> SplitPath(const std::string& path)
+{
+    std::vector<std::string> parts;
+    size_t begin = 0;
+    for (;;) {
+        const auto slash = path.find('/', begin);
+        parts.push_back(path.substr(begin, slash == std::string::npos ? std::string::npos : slash - begin));
+        if (slash == std::string::npos) return parts;
+        begin = slash + 1;
+    }
+}
+
+bool EndsWith(const std::string& text, const std::string& suffix)
+{
+    return text.size() >= suffix.size() && text.compare(text.size() - suffix.size(), suffix.size(), suffix) == 0;
 }
 
 int IconSize(const std::string& key)
@@ -349,6 +400,80 @@ std::optional<fs::path> SafariWebExtensionResources(const fs::path& bundle)
     for (const auto& appex : extensions)
         if (auto found = resources(appex)) return found;
     return std::nullopt;
+}
+
+std::optional<std::string> SafariWebExtensionArchiveFolder(const fs::path& path)
+{
+    Archive archive;
+    if (!OpenArchive(path, archive)) return std::nullopt;
+    std::vector<std::string> folders;
+    for (const auto& member : archive.members) {
+        // An extension of its own, and macOS's resource forks.
+        if (member.name == "manifest.json") return std::nullopt;
+        if (member.name.compare(0, 9, "__MACOSX/") == 0 || !EndsWith(member.name, "/manifest.json")) continue;
+        const auto parts = SplitPath(member.name);
+        // [..., App.app, Contents, PlugIns,] Name.appex, [Contents, Resources,] manifest.json
+        size_t appex = parts.size();
+        for (size_t i = 0; i + 1 < parts.size(); ++i)
+            if (EndsWith(parts[i], ".appex") && parts[i].size() > 6) appex = i;
+        if (appex == parts.size()) continue;
+        const size_t rest = parts.size() - appex - 1;
+        const bool mac = rest == 3 && parts[appex + 1] == "Contents" && parts[appex + 2] == "Resources";
+        if (!mac && rest != 1) continue;
+        // Inside an app: Contents/PlugIns (macOS) or PlugIns (iOS, flat).
+        if (appex >= 2 && parts[appex - 1] == "PlugIns") {
+            const size_t app = parts[appex - 2] == "Contents" ? appex - 3 : appex - 2;
+            if (app >= parts.size() || !EndsWith(parts[app], ".app")) continue;
+        }
+        folders.push_back(member.name.substr(0, member.name.size() - std::string("manifest.json").size()));
+    }
+    if (folders.empty()) return std::nullopt;
+    // In name order, as SafariWebExtensionResources() picks.
+    std::sort(folders.begin(), folders.end());
+    return folders.front();
+}
+
+void ExtractArchiveFolder(const fs::path& path, const std::string& folder, const fs::path& destination, uint64_t limit)
+{
+    Archive archive;
+    if (!OpenArchive(path, archive)) throw std::runtime_error("The archive cannot be read");
+    std::error_code error;
+    fs::create_directory(destination, error);
+    if (error) throw std::runtime_error(error.message());
+    uint64_t total = 0;
+    unsigned entries = 0;
+    for (const auto& member : archive.members) {
+        if (member.name.size() <= folder.size() || member.name.compare(0, folder.size(), folder) != 0) continue;
+        if (++entries > 10000) throw std::runtime_error("Extension contains too many files");
+        const std::string relative = member.name.substr(folder.size());
+        const bool directory = relative.back() == '/';
+        const auto parts = SplitPath(directory ? relative.substr(0, relative.size() - 1) : relative);
+        if (parts.size() > 32) throw std::runtime_error("Extension directory nesting is too deep");
+        for (const auto& part : parts)
+            if (part.empty() || part == "." || part == ".." || part.find('\\') != std::string::npos)
+                throw std::runtime_error("Extension archive has an unsafe path");
+        const uint32_t mode = (member.versionMadeBy >> 8) == 3 ? member.externalAttributes >> 16 : 0;
+        if ((mode & 0170000) == 0120000) throw std::runtime_error("Extension archive has a symbolic link");
+        fs::path target = destination;
+        for (const auto& part : parts) target /= part;
+        if (directory) {
+            fs::create_directories(target, error);
+            if (error) throw std::runtime_error(error.message());
+            continue;
+        }
+        fs::create_directories(target.parent_path(), error);
+        if (error) throw std::runtime_error(error.message());
+        if (member.size > 64 * 1024 * 1024 || member.size > limit - total)
+            throw std::runtime_error("Extension import exceeds its size limit");
+        auto contents = ReadMember(archive, member, member.size);
+        if (!contents) throw std::runtime_error("Extension archive member is damaged: " + relative);
+        total += contents->size();
+        std::ofstream output(target, std::ios::binary | std::ios::trunc);
+        if (!output.write(contents->data(), std::streamsize(contents->size())) || !output.flush())
+            throw std::runtime_error("Extension file cannot be written: " + relative);
+    }
+    if (!fs::is_regular_file(destination / "manifest.json", error))
+        throw std::runtime_error("The Safari extension has no manifest.json");
 }
 
 std::string ExtensionIconData(const fs::path& package, int size)

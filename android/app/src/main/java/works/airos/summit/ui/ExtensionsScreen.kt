@@ -30,8 +30,9 @@ import works.airos.summit.extensions.Extensions
 
 /**
  * Installed extensions: Firefox (.xpi), Chrome (.crx) and unpacked (.zip)
- * packages, run by the same engine code as on air/OS. Packages come from a
- * file for now; the stores' "Add to Summit" comes next.
+ * packages, and Safari web extensions in their apps (an iOS .ipa, a zipped
+ * macOS .app), run by the same engine code as on air/OS. They come from a
+ * file or the stores' "Add to Summit".
  */
 @Composable
 fun ExtensionsScreen(extensions: Extensions, onAddFromFile: () -> Unit, onDone: () -> Unit) {
@@ -48,7 +49,7 @@ fun ExtensionsScreen(extensions: Extensions, onAddFromFile: () -> Unit, onDone: 
     LazyColumn(Modifier.weight(1f)) {
       if (extensions.installed.isEmpty()) {
         item {
-          Text("No extensions yet. Add a Firefox (.xpi) or Chrome (.crx) package.",
+          Text("No extensions yet. Add a Firefox (.xpi), Chrome (.crx) or Safari (.ipa, or a zipped app) package.",
             color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(24.dp))
         }
       }

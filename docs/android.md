@@ -233,7 +233,10 @@ layout, and its dashboard in a tab. Still to do:
    `tabs.captureVisibleTab`, debugger input, `cookies.onChanged` on libsoup,
    idle state, opening downloads. Native messaging has
    no Android counterpart.
-2. Safari web extensions (`.appex` bundles) as on air/OS.
+2. Native messaging (`runtime.sendNativeMessage`) for Safari extensions,
+   whose native part is macOS or iOS code, has no Android counterpart, as
+   on air/OS. Safari web extensions themselves install from an `.ipa` or a
+   zipped `.app` (`docs/extension-crx.md`).
 
 ## Automated tests (WebDriver)
 
@@ -300,7 +303,7 @@ Next, in order:
 2. Interop parity (#306): WebDriver input on WPE views (scroll-snap input
    tests), HTTP/2 in the soup backend, the full Interop 2024-2026 lists.
 3. The FIXMEs of the extension implementation on Android (captureVisibleTab, debugger input, cookies.onChanged, idle, opening
-   downloads); Safari web extensions.
+   downloads).
 4. Media: MSE playback on YouTube; WebRTC capture.
 5. Performance: browserbench.org (Speedometer 3.1, JetStream, MotionMark)
    on a phone against Chrome and Firefox, with the same harness as air/OS

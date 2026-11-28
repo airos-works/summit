@@ -133,6 +133,21 @@ Haiku. The browser's user agent stays Summit's. Checked by the package tests
 (`tests/ExtensionPackageTests.cpp`: an app, its `.appex`, a share extension
 before it, an unpacked folder and an archive).
 
+An archive with no `manifest.json` of its own is searched for the same
+thing (`SafariWebExtensionArchiveFolder`, also from `ExtensionCatalog::Stage`):
+a zipped app or `.appex` as macOS's Finder makes it (inside a folder or not;
+`__MACOSX/` resource forks are passed over), and an iOS app (`.ipa`:
+`Payload/Name.app/PlugIns/Name Extension.appex/`, whose bundles are flat, so
+the web extension is the `.appex` folder itself). The first web extension
+folder in name order is unpacked (`ExtractArchiveFolder`: at most 10,000
+files, 64 MiB a file, 256 MiB in all, each checked against its CRC; paths
+that leave the folder and symbolic links refuse the package). This is how a
+Safari extension reaches Summit on Android, where a file chooser gives one
+file and not a bundle folder: an `.ipa` test extension installed there and
+its content script ran. Checked by the package tests (zipped app,
+`.ipa`, zipped `.appex`, extension archives that are not apps, a parent
+path, a link, the size limit).
+
 ## Native results
 
 The verified engine patch is

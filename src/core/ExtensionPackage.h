@@ -1,5 +1,6 @@
 #pragma once
 #include <cstddef>
+#include <cstdint>
 #include <filesystem>
 #include <optional>
 #include <string>
@@ -25,4 +26,20 @@ std::string ExtensionIconData(const std::filesystem::path& package, int size);
 // .appex itself. The Resources folder of the first such extension, to import
 // unpacked; nothing for anything else.
 std::optional<std::filesystem::path> SafariWebExtensionResources(const std::filesystem::path& bundle);
+
+// A Safari web extension in a ZIP archive with no manifest.json of its own:
+// a macOS app or .appex zipped (Example.app/Contents/PlugIns/Example
+// Extension.appex/Contents/Resources/, also inside a folder) or an iOS app
+// (.ipa: Payload/Example.app/PlugIns/Example Extension.appex/, flat). The
+// archive path of the first such web extension folder, ending in "/", in name
+// order; nothing for anything else (an extension archive, a damaged one).
+std::optional<std::string> SafariWebExtensionArchiveFolder(const std::filesystem::path& archive);
+
+// Writes the members of archive under folder (as SafariWebExtensionArchiveFolder
+// gives it) into destination, a new directory: at most 10,000 entries, 64 MiB
+// a file and limit bytes in all, each checked against its CRC. Paths that
+// leave the folder, and symbolic links, are refused. Throws
+// std::runtime_error with the reason.
+void ExtractArchiveFolder(const std::filesystem::path& archive, const std::string& folder,
+    const std::filesystem::path& destination, uint64_t limit);
 }

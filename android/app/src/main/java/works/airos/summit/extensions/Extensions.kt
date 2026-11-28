@@ -145,7 +145,10 @@ class Extensions(private val context: Context, private val browser: Browser) {
 
   // ---------------------------------------------------------------- installing
 
-  /** Installs a package (.xpi, .crx or .zip): prepared first, then the person approves its permissions. */
+  /**
+   * Installs a package (.xpi, .crx or .zip, or a Safari extension's app as an .ipa or a zipped .app): prepared first,
+   * then the person approves its permissions.
+   */
   fun install(source: File) {
     if (!ready) {
       status = "Extensions are not available in this build"

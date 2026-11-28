@@ -84,5 +84,46 @@ int main(int argc, char** argv)
         check(ReadExtensionPackageFile(*SafariWebExtensionResources(app), "manifest.json").has_value(), "Safari manifest readable");
         fs::remove_all(root);
     }
+    // The same in archives (a zipped app in a folder, with macOS's resource
+    // forks; an iOS .ipa; a zipped .appex), extracted; extension archives are
+    // not Safari apps; unsafe paths and links are refused.
+    {
+        namespace fs = std::filesystem;
+        const auto root = fs::temp_directory_path() / ("summit-safari-archive-" + std::to_string(::getpid()));
+        fs::remove_all(root);
+        fs::create_directories(root);
+        check(SafariWebExtensionArchiveFolder(fixtures / "safari-app.zip")
+                == "Example/Example.app/Contents/PlugIns/Example Extension.appex/Contents/Resources/", "zipped Safari app");
+        check(SafariWebExtensionArchiveFolder(fixtures / "safari.ipa") == "Payload/Example.app/PlugIns/Example Extension.appex/",
+            "iOS app");
+        check(SafariWebExtensionArchiveFolder(fixtures / "safari-appex.zip") == "Example Extension.appex/Contents/Resources/",
+            "zipped appex");
+        for (const char* package : { "package.zip", "package.crx", "stored.xpi" })
+            check(!SafariWebExtensionArchiveFolder(fixtures / package), std::string(package) + " is not a Safari app");
+        check(!SafariWebExtensionArchiveFolder(fixtures / "unpacked"), "directory is not an archive");
+        for (const char* package : { "safari-app.zip", "safari.ipa" }) {
+            const auto out = root / package;
+            ExtractArchiveFolder(fixtures / package, *SafariWebExtensionArchiveFolder(fixtures / package), out, 1 << 20);
+            check(ReadExtensionPackageFile(out, "manifest.json") == file("manifest.json"), std::string(package) + " manifest");
+            check(ReadExtensionPackageFile(out, "background.js") == file("background.js"), std::string(package) + " deflated script");
+            check(ExtensionIconData(out, 48) == file("icons/48.png"), std::string(package) + " icon");
+            // (An iOS .appex is flat: its Info.plist sits beside the extension.)
+            check(!fs::exists(out / "Contents") && !fs::exists(out / "MacOS") && !fs::exists(out / "._manifest.json"),
+                std::string(package) + " only the extension");
+        }
+        auto refused = [&](const char* package, uint64_t limit) {
+            try {
+                ExtractArchiveFolder(fixtures / package, *SafariWebExtensionArchiveFolder(fixtures / package), root / package, limit);
+            } catch (const std::runtime_error&) {
+                return true;
+            }
+            return false;
+        };
+        check(refused("safari-unsafe.zip", 1 << 20) && !fs::exists(root / "escape.txt") && !fs::exists(fixtures / "escape.txt"),
+            "parent paths refused");
+        check(refused("safari-link.zip", 1 << 20) && !fs::exists(root / "safari-link.zip/link"), "links refused");
+        check(refused("safari-appex.zip", 100), "size limit");
+        fs::remove_all(root);
+    }
     std::cout << checks << " extension package checks passed\n";
 }

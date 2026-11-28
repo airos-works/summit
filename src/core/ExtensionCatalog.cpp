@@ -294,8 +294,14 @@ std::unique_ptr<StagedExtensionPackage> ExtensionCatalog::Stage(const fs::path& 
         if (!::mkdtemp(directory.data())) throw std::runtime_error(std::strerror(errno));
         auto staged = std::unique_ptr<StagedExtensionPackage>(new StagedExtensionPackage(directory));
         uint64_t total = 0;
-        if (type == fs::file_type::regular)
-            copyFile(source, staged->Path(), archiveLimit, total);
+        // A Safari extension's app as an archive (a zipped .app, an .ipa):
+        // its web extension, unpacked.
+        if (type == fs::file_type::regular) {
+            if (auto folder = SafariWebExtensionArchiveFolder(source))
+                ExtractArchiveFolder(source, *folder, staged->Path(), expandedLimit);
+            else
+                copyFile(source, staged->Path(), archiveLimit, total);
+        }
         else {
             unsigned entries = 0;
             copyDirectory(source, staged->Path(), 0, entries, total);
