@@ -30,7 +30,11 @@ on_devices shell wm density 160
 # The settings every run gets, as tools/interop2026's summitdriver-shim gives
 # air/OS (SUMMIT_TEST_ENV, default classic scroll bars: reftests expect their
 # layout space). Debug builds read them from files/summit.env in every process.
-TEST_ENV=${SUMMIT_TEST_ENV-SUMMIT_OVERLAY_SCROLLBARS=0}
+# Pages paint on the CPU, as in air/OS's reference runs (QEMU VMs without a
+# GPU): the emulator's GPU antialiases an edge one level differently when
+# only part of a tile is repainted, which reftests count (range inputs after
+# a style change: css-ui/compute-kind-widget, flexitem-stretch-range).
+TEST_ENV=${SUMMIT_TEST_ENV-SUMMIT_OVERLAY_SCROLLBARS=0 WEBKIT_SKIA_ENABLE_CPU_RENDERING=1}
 on_devices shell "run-as works.airos.summit sh -c 'printf \"%s\\n\" $TEST_ENV > files/summit.env'"
 proxy=
 # SUMMIT_ANDROID_PROXY=none: devices with hosts entries for wpt's names.

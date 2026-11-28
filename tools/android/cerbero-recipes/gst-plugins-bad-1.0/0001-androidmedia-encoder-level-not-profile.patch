@@ -1,0 +1,70 @@
+From e2ae34aca92f22ce0a243dc58901174ef4cbfa09 Mon Sep 17 00:00:00 2001
+From: Summit <summit@localhost>
+Date: Sun, 29 Nov 2026 10:39:28 +1100
+Subject: [PATCH] androidmedia: map an encoder's level, not its profile, to the
+ caps' level
+
+caps_from_amc_format() looked the AVC level and the HEVC tier and level up
+with the profile id, so encoders whose profile id is not also a level id
+(constrained baseline, 0x10000) failed with 'Unsupported amc level id'
+and no output caps. Also maps AVC levels 5.2 to 6.2.
+---
+ sys/androidmedia/gstamc-constants.h | 1 +
+ sys/androidmedia/gstamc.c           | 6 +++++-
+ sys/androidmedia/gstamcvideoenc.c   | 4 ++--
+ 3 files changed, 8 insertions(+), 3 deletions(-)
+
+diff --git a/sys/androidmedia/gstamc-constants.h b/sys/androidmedia/gstamc-constants.h
+index a37b991..8a8b3ba 100644
+--- a/sys/androidmedia/gstamc-constants.h
++++ b/sys/androidmedia/gstamc-constants.h
+@@ -203,6 +203,7 @@ enum
+   AVCLevel42 = 0x2000,
+   AVCLevel5 = 0x4000,
+   AVCLevel51 = 0x8000,
++  AVCLevel52 = 0x10000,
+   AVCLevel6 = 0x20000,
+   AVCLevel61 = 0x40000,
+   AVCLevel62 = 0x80000
+diff --git a/sys/androidmedia/gstamc.c b/sys/androidmedia/gstamc.c
+index 6f00c70..28fdd65 100644
+--- a/sys/androidmedia/gstamc.c
++++ b/sys/androidmedia/gstamc.c
+@@ -1354,7 +1354,11 @@ static const struct
+       AVCLevel41, "4.1"}, {
+       AVCLevel42, "4.2"}, {
+       AVCLevel5, "5"}, {
+-      AVCLevel51, "5.1"}
++      AVCLevel51, "5.1"}, {
++      AVCLevel52, "5.2"}, {
++      AVCLevel6, "6"}, {
++      AVCLevel61, "6.1"}, {
++      AVCLevel62, "6.2"}
+ };
+ 
+ const gchar *
+diff --git a/sys/androidmedia/gstamcvideoenc.c b/sys/androidmedia/gstamcvideoenc.c
+index 016ad8c..b80d45b 100644
+--- a/sys/androidmedia/gstamcvideoenc.c
++++ b/sys/androidmedia/gstamcvideoenc.c
+@@ -429,7 +429,7 @@ caps_from_amc_format (GstAmcFormat * amc_format)
+     }
+ 
+     if (gst_amc_format_get_int (amc_format, "level", &amc_level, NULL)) {
+-      level_string = gst_amc_avc_level_to_string (amc_profile);
++      level_string = gst_amc_avc_level_to_string (amc_level);
+       if (!level_string)
+         goto unsupported_level;
+ 
+@@ -453,7 +453,7 @@ caps_from_amc_format (GstAmcFormat * amc_format)
+ 
+     if (gst_amc_format_get_int (amc_format, "level", &amc_level, NULL)) {
+       level_string =
+-          gst_amc_hevc_tier_level_to_string (amc_profile, &tier_string);
++          gst_amc_hevc_tier_level_to_string (amc_level, &tier_string);
+       if (!level_string || !tier_string)
+         goto unsupported_level;
+ 
+-- 
+2.53.0
+

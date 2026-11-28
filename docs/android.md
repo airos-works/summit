@@ -296,6 +296,10 @@ tools/android/wpt-emulators.sh stop
 Four emulators (3 GB and 4 cores each) run the 2025 and 2026 lists (4,622
 URLs) at once.
 
+Pages paint on the CPU in these runs (`SUMMIT_TEST_ENV` default), as in
+air/OS's reference runs on VMs without a GPU: the emulator's GPU antialiases an
+edge one level differently in a partial repaint, which reftests count.
+
 WebDriver sessions run on a persistent test profile of their own, fresh each
 time (`files/automation-profile`), as air/OS's runs do: WPE makes them
 ephemeral, which keeps no Blobs in IndexedDB. Its pages autoplay (the profile's
@@ -346,8 +350,13 @@ Done:
       mdns_server; Wi-Fi multicast is held only while it has names) and
       resolves for peers. Data channels, VP8 and H.264 calls play; the 37
       Interop 2025/2026 WebRTC tests score as air/OS. Video goes through
-      WebKit's GStreamer encoders and decoders (openh264 and libvpx now;
-      MediaCodec encoding is next). Two GStreamer bugs fixed on the way: the
+      WebKit's GStreamer encoders and decoders: the device's hardware
+      MediaCodec encoders (androidmedia's `amcvidenc-*`, found at run time,
+      ahead of openh264 and libvpx) and decoders. androidmedia is patched
+      (`tools/android/cerbero-recipes/gst-plugins-bad-1.0`): it looked an
+      encoder's level up by its profile and gave no output caps.
+      `SUMMIT_ANDROID_SOFTWARE_ENCODERS=1` also takes MediaCodec's software
+      encoders, to try the path on an emulator (H.264 and VP8 calls pass). Two GStreamer bugs fixed on the way: the
       encoder stopped at the first frame-rate change of a call, and a muted
       remote `<video>` never played (suspended before it knew it plays a
       MediaStream).
