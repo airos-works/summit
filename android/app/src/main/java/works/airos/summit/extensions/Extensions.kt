@@ -112,6 +112,11 @@ class Extensions(private val context: Context, private val browser: Browser) {
     val catalog = File(context.filesDir, "extensions/catalog").apply { mkdirs() }
     ready = ExtensionsNative.initialize(sessionHandle, storage.absolutePath, catalog.absolutePath)
     if (!ready) return
+    // Package copies that builds before November 29, 2026 staged in the cache directory, one per extension per
+    // run, never removed: the engine stages under extensions/ExtensionStaging now and removes what earlier runs left.
+    Thread {
+      context.cacheDir.listFiles { file -> file.name.startsWith("WebKitPackage-") }?.forEach { it.deleteRecursively() }
+    }.apply { priority = Thread.MIN_PRIORITY }.start()
     reloadCatalog()
     // The bookmarks as they are now; their later changes are reported.
     SummitCore.bookmarkChanges()

@@ -178063,10 +178063,10 @@ index 0000000000000000000000000000000000000000..714e6e4bde757d6847d3835a65165ae6
 +#endif
 diff --git a/Source/WebKit/UIProcess/Extensions/wpe/SummitExtensionsWPE.cpp b/Source/WebKit/UIProcess/Extensions/wpe/SummitExtensionsWPE.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..cb0e959b20876929e23be34a4d7565ce1dcc9e27
+index 0000000000000000000000000000000000000000..7af06a53756241be71ee63d758b3e29c1b72d118
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/Extensions/wpe/SummitExtensionsWPE.cpp
-@@ -0,0 +1,362 @@
+@@ -0,0 +1,371 @@
 +/*
 + * Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause
 + */
@@ -178080,6 +178080,7 @@ index 0000000000000000000000000000000000000000..cb0e959b20876929e23be34a4d7565ce
 +#include "ExtensionActionPopupWPE.h"
 +#include "BrowserTabRegistryHaiku.h"
 +#include "ExtensionPackageRegistryHaiku.h"
++#include "WebExtensionStagingDirectoryHaiku.h"
 +#include "APINavigationAction.h"
 +#include "APIPageConfiguration.h"
 +#include "APIWebsitePolicies.h"
@@ -178093,6 +178094,7 @@ index 0000000000000000000000000000000000000000..cb0e959b20876929e23be34a4d7565ce
 +#include "WebPageProxy.h"
 +#include "WebKitWebsiteDataManagerPrivate.h"
 +#include "WebsiteDataStore.h"
++#include <wtf/FileSystem.h>
 +#include <wtf/JSONValues.h>
 +#include <wtf/NeverDestroyed.h>
 +#include <wtf/glib/GUniquePtr.h>
@@ -178204,8 +178206,15 @@ index 0000000000000000000000000000000000000000..cb0e959b20876929e23be34a4d7565ce
 +    if (h.controller)
 +        return;
 +    auto configuration = store.isPersistent() ? WebExtensionControllerConfiguration::createDefault() : WebExtensionControllerConfiguration::createNonPersistent();
-+    if (store.isPersistent() && !storageDirectory.isEmpty())
++    if (store.isPersistent() && !storageDirectory.isEmpty()) {
 +        configuration->setStorageDirectory(storageDirectory);
++        // Packages are staged and their unpacked archives cached beside the
++        // storage, as in air/OS's profile (WebViewContextHaiku.cpp): the
++        // system temporary directory kept a copy of every extension from
++        // every run (the process is killed, not quit, so nothing removed
++        // them), and each start unpacked every archive again.
++        setWebExtensionStagingDirectoryHaiku(FileSystem::parentPath(storageDirectory));
++    }
 +    configuration->setDefaultWebsiteDataStore(&store);
 +    h.dataStore = &store;
 +    h.controller = WebExtensionController::create(WTF::move(configuration));
