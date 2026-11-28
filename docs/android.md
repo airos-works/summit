@@ -32,9 +32,17 @@ The rule that keeps the two in step:
   behind them (Safari's page step, focus scrolling, grid and layout
   fixes). `tools/summit-guards.py` turns guards in given directories into
   `USE(SUMMIT)` in the patch, leaving blocks that use Haiku interfaces alone.
-  WebCore's behaviour directories are done; the graphics and compositor
-  directories (`platform/graphics`, `page/scrolling`, `WebKit/WebProcess`)
-  mix Haiku plumbing with shared fixes and still need it.
+  Done for WebCore's behaviour directories and for the graphics,
+  scrolling and web-page directories (`platform/graphics`, `page/scrolling`,
+  `WebKit/WebProcess/WebPage`, `CoordinatedGraphics`): 856 guards, with
+  `tools/summit-guards-exclude.txt` listing what stays Haiku-only and why.
+- **The compositors differ.** air/OS composites with TextureMapper
+  (`USE(TEXTURE_MAPPER)`); WPE on Android composites with Skia, as upstream
+  WPE does. Summit's TextureMapper work (`platform/graphics/texmap`, the
+  `egl/BitmapTexture` pool, the tile painting pool and paint-ahead in
+  `SkiaPaintingEngine`, `LayerTreeHost`, `ThreadedCompositor`,
+  `AcceleratedSurface` with direct present) does not reach Android by
+  guards; bringing any of it over means porting it to the Skia compositor.
 - **Browser logic goes into `src/core`**. The Android build compiles every
   file in `src/core` (a glob, like air/OS's Makefile), so new core code is
   built for Android automatically. Only its JNI surface

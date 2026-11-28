@@ -17,7 +17,11 @@ directory does), "@MARKER" (a block containing MARKER stays Haiku), or
 Phase 1 (November 2026) used these prefixes, under Source/WebCore/: rendering,
 dom, layout, css, style, html, Modules, loader, bindings, svg, workers,
 history, editing, animation, accessibility, xml, inspector, page,
-platform/adwaita."""
+platform/adwaita. Phase 2: Source/WebCore/platform/graphics/,
+Source/WebCore/page/scrolling/, Source/WebKit/WebProcess/WebPage/,
+Source/WebKit/Shared/CoordinatedGraphics/,
+Source/WebKit/UIProcess/CoordinatedGraphics/ (air/OS's TextureMapper
+compositor files stay Haiku-only: WPE on Android composites with Skia)."""
 import re, sys
 prefixes = [p for p in sys.argv[1].split(",") if p]
 exclude_files, markers, file_markers = set(), [], {}

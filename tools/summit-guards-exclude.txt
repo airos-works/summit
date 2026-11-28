@@ -15,9 +15,7 @@
 @loadPDFJSResourceHaiku
 @pasteboard.documentFragment
 Source/WebCore/loader/MediaResourceLoader.h@crossOriginMode
-# graphics helpers still Haiku-only (graphics phase)
-@paintsTilesOnGPUHaiku
-@setStaysInViewportHaiku
+# graphics: Summit's tile painting pool and GPU paths
 @snooze(
 @HaikuSpeech
 # Haiku lacks USE(FONT_VARIANT_VIA_FEATURES); WPE measures kerned text simply already
@@ -31,5 +29,56 @@ Source/WebCore/Modules/speech/SpeechRecognizer.cpp
 Source/WebCore/Modules/speech/SpeechRecognizer.h
 Source/WebCore/Modules/speech/SpeechRecognitionCaptureSource.cpp
 Source/WebCore/Modules/speech/SpeechRecognitionCaptureSourceImpl.cpp
-# graphics phase: async scrolling mixes Haiku compositor plumbing with fixes
-Source/WebCore/page/scrolling/
+# graphics phase: Haiku types and calls
+@BPoint
+@BRect
+@<interface/
+@BFont
+@be_plain_font
+@B_CURRENT_TEAM
+@B_SYMBOL_TYPE_TEXT
+@<AffineTransform.h>
+@BAffineTransform
+@<Gradient.h>
+@MediaPlayerPrivateHaiku
+@haikuMatchFamilyStyle
+@forgetMissingFamiliesHaiku
+@on_exit_thread
+# TextureMapper compositing: air/OS only (WPE on Android composites with Skia)
+@CoordinatedPlatformLayerBufferNativeImage
+# Summit's tile painting pool rests on TextureMapper fences: air/OS's compositor
+Source/WebCore/platform/graphics/skia/SkiaPaintingEngine.cpp
+Source/WebCore/platform/graphics/skia/SkiaPaintingEngine.h
+@paintsTilesOnGPUHaiku
+@numberOfGPUPaintingThreads
+@SkiaTileJobsHaiku
+@releaseSkiaGLContextBeforeThreadTeardownHaiku
+@paintingAheadHaiku
+@isStillPaintingAhead
+@holdsRenderingUpdate
+@tilesWaitForPainting
+# air/OS's presentation (Mesa shared targets, direct present to app_server)
+Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/AcceleratedSurface.cpp
+Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/AcceleratedSurface.h
+@DidFallBackToSoftwareRenderingHaiku
+@RenderingStallHaiku
+@ProcessDiagnosticsHaiku
+@hasCustomUserAgent
+@SUMMIT_QUIT_TRACE
+# air/OS's TextureMapper compositor (WPE on Android composites with Skia)
+Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/LayerTreeHost.cpp
+Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/LayerTreeHost.h
+Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/ThreadedCompositor.cpp
+Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/ThreadedCompositor.h
+Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/AcceleratedSurface.messages.in
+# implemented in WebPageHaiku.cpp
+Source/WebKit/WebProcess/WebPage/WebPage.messages.in
+@belongsToCurrentContextHaiku
+@hasLostContextHaiku
+# TextureMapper textures: air/OS's compositor
+Source/WebCore/platform/graphics/egl/BitmapTexture.cpp
+Source/WebCore/platform/graphics/egl/BitmapTexture.h
+Source/WebCore/platform/graphics/egl/BitmapTexturePool.cpp
+Source/WebCore/platform/graphics/egl/BitmapTexturePool.h
+@accessibilityAfterInspectorHaiku
+@accessibilityChangedHaiku
