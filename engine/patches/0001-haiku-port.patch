@@ -167175,10 +167175,10 @@ index 0000000000000000000000000000000000000000..c034595d6ed3a30297c2fbb58e3890a3
 +#endif
 diff --git a/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextAPITabsHaiku.cpp b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextAPITabsHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..994c279fccc2c76545b5722365a116dae0eac7eb
+index 0000000000000000000000000000000000000000..82c5c2f4387aeedd3b726045a6abbd3b03ca38cf
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextAPITabsHaiku.cpp
-@@ -0,0 +1,817 @@
+@@ -0,0 +1,818 @@
 +/*
 + * Copyright (C) 2023-2024 Apple Inc. All rights reserved.
 + *
@@ -167840,12 +167840,13 @@ index 0000000000000000000000000000000000000000..994c279fccc2c76545b5722365a116da
 +
 +// The picture as a data URL, encoded off the main thread: encoding several
 +// megapixels takes long enough to stall the browser.
-+static void encodeCapturedTabHaiku(Vector<uint8_t>&& pixels, const SkImageInfo& info, size_t rowBytes, WebExtensionTab::ImageFormat imageFormat, uint8_t imageQuality, CompletionHandler<void(std::expected<URL, WebExtensionError>&&)>&& completionHandler)
++// pixels: premultiplied, 32 bits, BGRA in memory (rgba: RGBA).
++static void encodeCapturedTabHaiku(Vector<uint8_t>&& pixels, int width, int height, size_t rowBytes, bool rgba, WebExtensionTab::ImageFormat imageFormat, uint8_t imageQuality, CompletionHandler<void(std::expected<URL, WebExtensionError>&&)>&& completionHandler)
 +{
 +    static constexpr auto apiName = "tabs.captureVisibleTab()"_s;
 +    static NeverDestroyed<Ref<WorkQueue>> queue { WorkQueue::create("org.webkit.haiku.tabsCaptureVisibleTab"_s) };
-+    queue.get()->dispatch([pixels = WTF::move(pixels), info, rowBytes, imageFormat, imageQuality, completionHandler = WTF::move(completionHandler)]() mutable {
-+        SkPixmap pixmap(info, pixels.span().data(), rowBytes);
++    queue.get()->dispatch([pixels = WTF::move(pixels), width, height, rowBytes, rgba, imageFormat, imageQuality, completionHandler = WTF::move(completionHandler)]() mutable {
++        SkPixmap pixmap(SkImageInfo::Make(width, height, rgba ? kRGBA_8888_SkColorType : kBGRA_8888_SkColorType, kPremul_SkAlphaType), pixels.span().data(), rowBytes);
 +        SkDynamicMemoryWStream stream;
 +        bool encoded = false;
 +        if (imageFormat == WebExtensionTab::ImageFormat::JPEG) {
@@ -167906,7 +167907,7 @@ index 0000000000000000000000000000000000000000..994c279fccc2c76545b5722365a116da
 +    Vector<uint8_t> pixels(rowBytes * height);
 +    std::memcpy(pixels.mutableSpan().data(), frame->image->Bits(), pixels.size());
 +    frame = nullptr;
-+    encodeCapturedTabHaiku(WTF::move(pixels), SkImageInfo::Make(width, height, kBGRA_8888_SkColorType, kPremul_SkAlphaType), rowBytes, imageFormat, imageQuality, WTF::move(completionHandler));
++    encodeCapturedTabHaiku(WTF::move(pixels), width, height, rowBytes, false, imageFormat, imageQuality, WTF::move(completionHandler));
 +#else
 +    // WPE (Android): the visible part of the page painted again into a bitmap
 +    // by its web process, in device pixels. (What the GPU composited is not
@@ -167919,13 +167920,13 @@ index 0000000000000000000000000000000000000000..994c279fccc2c76545b5722365a116da
 +        RefPtr bitmap = handle ? WebCore::ShareableBitmap::create(WTF::move(*handle), WebCore::SharedMemory::Protection::ReadOnly) : nullptr;
 +        auto image = bitmap ? bitmap->createPlatformImage(WebCore::BackingStoreCopy::DontCopyBackingStore) : nullptr;
 +        SkPixmap pixmap;
-+        if (!image || !image->peekPixels(&pixmap)) {
++        if (!image || !image->peekPixels(&pixmap) || (pixmap.colorType() != kRGBA_8888_SkColorType && pixmap.colorType() != kBGRA_8888_SkColorType)) {
 +            completionHandler(URL { });
 +            return;
 +        }
 +        Vector<uint8_t> pixels(pixmap.computeByteSize());
 +        std::memcpy(pixels.mutableSpan().data(), pixmap.addr(), pixels.size());
-+        encodeCapturedTabHaiku(WTF::move(pixels), pixmap.info(), pixmap.rowBytes(), imageFormat, imageQuality, WTF::move(completionHandler));
++        encodeCapturedTabHaiku(WTF::move(pixels), pixmap.width(), pixmap.height(), pixmap.rowBytes(), pixmap.colorType() == kRGBA_8888_SkColorType, imageFormat, imageQuality, WTF::move(completionHandler));
 +    });
 +#endif
 +}

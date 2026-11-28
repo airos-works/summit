@@ -1,8 +1,8 @@
 diff --git a/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextAPITabsHaiku.cpp b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextAPITabsHaiku.cpp
-index 2e6da8abcf..febd7f15d0 100644
+index 82c5c2f..04da815 100644
 --- a/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextAPITabsHaiku.cpp
 +++ b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextAPITabsHaiku.cpp
-@@ -49,12 +49,19 @@
+@@ -60,12 +60,19 @@
  #include <cstring>
  #include <limits>
  
@@ -22,23 +22,24 @@ index 2e6da8abcf..febd7f15d0 100644
  
  namespace WebKit {
  void WebExtensionContext::tabsSendMessage(WebExtensionTabIdentifier identifier, const String& messageJSON, const WebExtensionMessageTargetParameters& target, const WebExtensionMessageSenderParameters& sender, bool userGesture, CompletionHandler<void(std::expected<String, WebExtensionError>&&)>&& completion)
-@@ -241,6 +248,7 @@ void WebExtensionContext::tabsCaptureVisibleTab(WebPageProxyIdentifier webPagePr
-     // Encoding several megapixels takes long enough to stall the browser.
+@@ -665,6 +672,7 @@ static void encodeCapturedTabHaiku(Vector<uint8_t>&& pixels, int width, int heig
+     static constexpr auto apiName = "tabs.captureVisibleTab()"_s;
      static NeverDestroyed<Ref<WorkQueue>> queue { WorkQueue::create("org.webkit.haiku.tabsCaptureVisibleTab"_s) };
-     queue.get()->dispatch([pixels = WTF::move(pixels), width, height, rowBytes, imageFormat, imageQuality, completionHandler = WTF::move(completionHandler)]() mutable {
+     queue.get()->dispatch([pixels = WTF::move(pixels), width, height, rowBytes, rgba, imageFormat, imageQuality, completionHandler = WTF::move(completionHandler)]() mutable {
 +#if USE(SKIA)
-         SkPixmap pixmap(SkImageInfo::Make(width, height, kBGRA_8888_SkColorType, kPremul_SkAlphaType), pixels.span().data(), rowBytes);
+         SkPixmap pixmap(SkImageInfo::Make(width, height, rgba ? kRGBA_8888_SkColorType : kBGRA_8888_SkColorType, kPremul_SkAlphaType), pixels.span().data(), rowBytes);
          SkDynamicMemoryWStream stream;
          bool encoded = false;
-@@ -256,6 +264,25 @@ void WebExtensionContext::tabsCaptureVisibleTab(WebPageProxyIdentifier webPagePr
+@@ -680,6 +688,26 @@ static void encodeCapturedTabHaiku(Vector<uint8_t>&& pixels, int width, int heig
              auto base64 = base64EncodeToString(std::span { static_cast<const uint8_t*>(data->data()), data->size() });
              dataURL = makeString("data:"_s, imageFormat == WebExtensionTab::ImageFormat::JPEG ? "image/jpeg"_s : "image/png"_s, ";base64,"_s, base64);
          }
 +#else
 +        // Without Skia (the app_server backend) the Translation Kit encodes, as
 +        // ImageBufferHaiku's platformEncodeData does; its JPEG translator keeps
-+        // its own quality setting.
++        // its own quality setting. Haiku's frames are BGRA.
 +        UNUSED_PARAM(imageQuality);
++        UNUSED_PARAM(rgba);
 +        auto* bitmap = new BBitmap(BRect(0, 0, width - 1, height - 1), B_RGB32);
 +        size_t copyBytes = std::min<size_t>(rowBytes, bitmap->BytesPerRow());
 +        for (int row = 0; row < height; ++row)
