@@ -82,3 +82,5 @@ Source/WebCore/platform/graphics/egl/BitmapTexturePool.cpp
 Source/WebCore/platform/graphics/egl/BitmapTexturePool.h
 @accessibilityAfterInspectorHaiku
 @accessibilityChangedHaiku
+# ICU cannot find Haiku's time zone (Haiku-only workaround)
+Source/JavaScriptCore/runtime/JSDateMath.cpp

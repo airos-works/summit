@@ -34,7 +34,9 @@ The rule that keeps the two in step:
   `USE(SUMMIT)` in the patch, leaving blocks that use Haiku interfaces alone.
   Done for WebCore's behaviour directories and for the graphics,
   scrolling and web-page directories (`platform/graphics`, `page/scrolling`,
-  `WebKit/WebProcess/WebPage`, `CoordinatedGraphics`): 856 guards, with
+  `WebKit/WebProcess/WebPage`, `CoordinatedGraphics`) and JavaScriptCore's
+  runtime and interpreter (exception traces, JSLock re-entry, vector
+  growth, ProxyObject atoms): 864 guards, with
   `tools/summit-guards-exclude.txt` listing what stays Haiku-only and why.
 - **The compositors differ.** air/OS composites with TextureMapper
   (`USE(TEXTURE_MAPPER)`); WPE on Android composites with Skia, as upstream

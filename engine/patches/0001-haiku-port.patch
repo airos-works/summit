@@ -425,14 +425,14 @@ index 630f6c989889b00e6c8817a819df1d9eed083d95..90dfd0dbc79faf617f61332f5248966a
      }
  }
 diff --git a/Source/JavaScriptCore/interpreter/Interpreter.cpp b/Source/JavaScriptCore/interpreter/Interpreter.cpp
-index 0c61f573f90d0021fa23f0c092ac2e67deb960da..e732cadbfc392cdcda6fbd4c98b3e2d62d0d6427 100644
+index 0c61f573f90d0021fa23f0c092ac2e67deb960da..8d718f9d4ed70a82ba3dff1c59f69b41b8a588cc 100644
 --- a/Source/JavaScriptCore/interpreter/Interpreter.cpp
 +++ b/Source/JavaScriptCore/interpreter/Interpreter.cpp
 @@ -574,6 +574,19 @@ void Interpreter::getStackTrace(JSCell* owner, Vector<StackFrame>& results, size
          return;
  
      size_t skippedFrames = 0;
-+#if PLATFORM(HAIKU)
++#if USE(SUMMIT)
 +    // Grown by a quarter at a time, the vector was reallocated six times for
 +    // a stack 60 calls deep, each time copying every frame (a Variant): a
 +    // third of the cost of a thrown error. Doubling copies twice; a shallow
@@ -789,7 +789,7 @@ index c6839ef2e993472601ed03c8a3dc2e5a4a92ba8b..2e9c6a417739353f4604a00f80910f99
          int64_t age = m_age - findResult->value.age;
          if (age > m_capacity) {
 diff --git a/Source/JavaScriptCore/runtime/Exception.cpp b/Source/JavaScriptCore/runtime/Exception.cpp
-index dcb5b60fde3d0c9fa524712c5b6b3e68ccc8064a..260e6c459b7fe0a5ddbf289b27fdf3fc8241b296 100644
+index dcb5b60fde3d0c9fa524712c5b6b3e68ccc8064a..f247aaf67b89862d95c37c90afb3721635749aff 100644
 --- a/Source/JavaScriptCore/runtime/Exception.cpp
 +++ b/Source/JavaScriptCore/runtime/Exception.cpp
 @@ -26,12 +26,19 @@
@@ -804,7 +804,7 @@ index dcb5b60fde3d0c9fa524712c5b6b3e68ccc8064a..260e6c459b7fe0a5ddbf289b27fdf3fc
  #include "StructureCreateInlines.h"
  #include "JSWebAssemblyException.h"
  #include "WasmTag.h"
-+#if PLATFORM(HAIKU)
++#if USE(SUMMIT)
 +#include "JSString.h"
 +#include <cstdio>
 +#include <cstdlib>
@@ -818,7 +818,7 @@ index dcb5b60fde3d0c9fa524712c5b6b3e68ccc8064a..260e6c459b7fe0a5ddbf289b27fdf3fc
      Vector<StackFrame> stackTrace;
 -    if (action == StackCaptureAction::CaptureStack)
 +    if (action == StackCaptureAction::CaptureStack) {
-+#if PLATFORM(HAIKU)
++#if USE(SUMMIT)
 +        // A thrown Error has just walked the stack for its own trace (a
 +        // SyntaxError from JSON.parse, `throw new Error`): its frames serve
 +        // the exception too, as Chrome reports an uncaught error with the
@@ -841,7 +841,7 @@ index dcb5b60fde3d0c9fa524712c5b6b3e68ccc8064a..260e6c459b7fe0a5ddbf289b27fdf3fc
 +    }
      m_stack = WTF::move(stackTrace);
      vm.heap.reportExtraMemoryAllocated(this, m_stack.sizeInBytes());
-+#if PLATFORM(HAIKU)
++#if USE(SUMMIT)
 +    // SUMMIT_JS_THROW_TRACE=N: every Nth exception thrown in this process,
 +    // with its value and where it was thrown (pages that throw thousands).
 +    static const unsigned traceEvery = [] {
@@ -899,14 +899,14 @@ index 91c28b033f0e6ef3cdb03e24d6ff4626b960f988..5c7f32ee3c1c5a191c6b61b1c46dc27f
          }
          if (U_SUCCESS(status)) {
 diff --git a/Source/JavaScriptCore/runtime/JSLock.cpp b/Source/JavaScriptCore/runtime/JSLock.cpp
-index 0fa9323dc1a1120032e11b1cf525fbbbc2172e77..a9dc31f1b60525a627602c1e2600cd96e4f77a85 100644
+index 0fa9323dc1a1120032e11b1cf525fbbbc2172e77..c96ad236a656697c64f7bd578720ca70257c989b 100644
 --- a/Source/JavaScriptCore/runtime/JSLock.cpp
 +++ b/Source/JavaScriptCore/runtime/JSLock.cpp
 @@ -55,11 +55,35 @@ JSLockHolder::JSLockHolder(VM* vm)
  JSLockHolder::JSLockHolder(VM& vm)
      : m_vm(&vm)
  {
-+#if PLATFORM(HAIKU)
++#if USE(SUMMIT)
 +    // Nearly every holder is taken by a thread that holds the lock already:
 +    // a DOM callback (TreeWalker's NodeFilter, an event listener) takes one
 +    // in its binding and one in JSExecState. Count the re-entry, as lock()
@@ -924,7 +924,7 @@ index 0fa9323dc1a1120032e11b1cf525fbbbc2172e77..a9dc31f1b60525a627602c1e2600cd96
  
  JSLockHolder::~JSLockHolder()
  {
-+#if PLATFORM(HAIKU)
++#if USE(SUMMIT)
 +    // Leaving a re-entry: unlock(1) would only decrement as well. Decrement
 +    // before letting go of the VM; whoever else holds the lock keeps it.
 +    JSLock& lock = m_vm->apiLock();
@@ -939,14 +939,14 @@ index 0fa9323dc1a1120032e11b1cf525fbbbc2172e77..a9dc31f1b60525a627602c1e2600cd96
      m_vm = nullptr;
      apiLock->unlock();
 diff --git a/Source/JavaScriptCore/runtime/JSLock.h b/Source/JavaScriptCore/runtime/JSLock.h
-index d4da331171e72e67ad2fcd9ac347652b6f9c75e2..1568a04e7b9c4a883d45d4cc20833be90ac01912 100644
+index d4da331171e72e67ad2fcd9ac347652b6f9c75e2..4effaa1e263900eb9cbeb81e304956bf21765955 100644
 --- a/Source/JavaScriptCore/runtime/JSLock.h
 +++ b/Source/JavaScriptCore/runtime/JSLock.h
 @@ -131,6 +131,9 @@ public:
      bool isWebThreadAware() const { return m_isWebThreadAware; }
  
  private:
-+#if PLATFORM(HAIKU)
++#if USE(SUMMIT)
 +    friend class JSLockHolder;
 +#endif
      void lock(intptr_t lockCount);
@@ -1918,14 +1918,14 @@ index 3cac4bd5a63c9b917e80e7e1c39f717e4d7aaddb..156e8daae0088e423653f2bd22918309
  
      if ((radix == 10 || !radix) && length && length <= numberOfDigitsForSafeInt32) {
 diff --git a/Source/JavaScriptCore/runtime/ProxyObject.cpp b/Source/JavaScriptCore/runtime/ProxyObject.cpp
-index 22302e4f55593a311a60a15f80f7d75ade40db76..6f0938043e9cc7eb5202df3d189d587d935d04bf 100644
+index 22302e4f55593a311a60a15f80f7d75ade40db76..768cca4fff97655cc0f49ac7a54d7cb32260189a 100644
 --- a/Source/JavaScriptCore/runtime/ProxyObject.cpp
 +++ b/Source/JavaScriptCore/runtime/ProxyObject.cpp
 @@ -618,7 +618,18 @@ JSC_DEFINE_HOST_FUNCTION(performProxyCall, (JSGlobalObject* globalObject, CallFr
  
      JSObject* handler = uncheckedDowncast<JSObject>(handlerValue);
      CallData callData;
-+#if PLATFORM(HAIKU)
++#if USE(SUMMIT)
 +    // The name was made an atom string again on every call: a quarter of a
 +    // call through a Proxy, which content blockers put around JSON.parse,
 +    // fetch and the like (issue #22). Atoms belong to their thread's table,

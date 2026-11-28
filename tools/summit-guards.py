@@ -21,7 +21,9 @@ platform/adwaita. Phase 2: Source/WebCore/platform/graphics/,
 Source/WebCore/page/scrolling/, Source/WebKit/WebProcess/WebPage/,
 Source/WebKit/Shared/CoordinatedGraphics/,
 Source/WebKit/UIProcess/CoordinatedGraphics/ (air/OS's TextureMapper
-compositor files stay Haiku-only: WPE on Android composites with Skia)."""
+compositor files stay Haiku-only: WPE on Android composites with Skia).
+Phase 3: Source/JavaScriptCore/interpreter/, Source/JavaScriptCore/runtime/
+(JSDateMath.cpp's time-zone workaround stays Haiku-only)."""
 import re, sys
 prefixes = [p for p in sys.argv[1].split(",") if p]
 exclude_files, markers, file_markers = set(), [], {}
