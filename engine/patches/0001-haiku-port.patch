@@ -9270,7 +9270,7 @@ index 97b0e3decfaf601184dba32757da5920b15de47f..dd1c786f89eb48ced0a19056cdad22a6
  
  std::optional<MemoryPressureHandler::ReliefLogger::MemoryUsage> MemoryPressureHandler::ReliefLogger::platformMemoryUsage()
 diff --git a/Source/WebCore/CMakeLists.txt b/Source/WebCore/CMakeLists.txt
-index 68eeee74effd53dd2134f8dd2f34a03e78c0eb46..8bb1a524941eba64c4d093b639a03755337cc8e8 100644
+index 68eeee74effd53dd2134f8dd2f34a03e78c0eb46..b7d8e0f695bcf2642dc699b2bd205ce86f874e09 100644
 --- a/Source/WebCore/CMakeLists.txt
 +++ b/Source/WebCore/CMakeLists.txt
 @@ -67,6 +67,7 @@ set(WebCore_PRIVATE_INCLUDE_DIRECTORIES
@@ -9390,14 +9390,23 @@ index 68eeee74effd53dd2134f8dd2f34a03e78c0eb46..8bb1a524941eba64c4d093b639a03755
      Modules/reporting/Report.idl
      Modules/reporting/ReportBody.idl
      Modules/reporting/ReportingObserver.idl
-@@ -695,6 +704,14 @@ set(WebCore_NON_SVG_IDL_FILES
+@@ -695,6 +704,23 @@ set(WebCore_NON_SVG_IDL_FILES
      Modules/screen-wake-lock/WakeLockSentinel.idl
      Modules/screen-wake-lock/WakeLockType.idl
  
++    Modules/sensors/AbsoluteOrientationSensor.idl
 +    Modules/sensors/Accelerometer.idl
 +    Modules/sensors/AccelerometerSensorOptions.idl
++    Modules/sensors/AmbientLightSensor.idl
 +    Modules/sensors/GravitySensor.idl
++    Modules/sensors/Gyroscope.idl
++    Modules/sensors/GyroscopeSensorOptions.idl
 +    Modules/sensors/LinearAccelerationSensor.idl
++    Modules/sensors/Magnetometer.idl
++    Modules/sensors/MagnetometerSensorOptions.idl
++    Modules/sensors/OrientationSensor.idl
++    Modules/sensors/OrientationSensorOptions.idl
++    Modules/sensors/RelativeOrientationSensor.idl
 +    Modules/sensors/Sensor.idl
 +    Modules/sensors/SensorErrorEvent.idl
 +    Modules/sensors/SensorOptions.idl
@@ -9405,7 +9414,7 @@ index 68eeee74effd53dd2134f8dd2f34a03e78c0eb46..8bb1a524941eba64c4d093b639a03755
      Modules/speech/SpeechRecognitionErrorEvent.idl
      Modules/speech/SpeechRecognition.idl
      Modules/speech/SpeechRecognitionAlternative.idl
-@@ -2112,6 +2129,7 @@ set(WebCore_SUPPLEMENTAL_IDL_FILES
+@@ -2112,6 +2138,7 @@ set(WebCore_SUPPLEMENTAL_IDL_FILES
  
      html/canvas/CanvasCompositing.idl
      html/canvas/CanvasDrawElementImage.idl
@@ -9413,7 +9422,7 @@ index 68eeee74effd53dd2134f8dd2f34a03e78c0eb46..8bb1a524941eba64c4d093b639a03755
      html/canvas/CanvasDrawElementImageOptions.idl
      html/canvas/CanvasDrawImage.idl
      html/canvas/CanvasDrawPath.idl
-@@ -2141,6 +2159,7 @@ set(WebCore_SUPPLEMENTAL_IDL_FILES
+@@ -2141,6 +2168,7 @@ set(WebCore_SUPPLEMENTAL_IDL_FILES
      page/DOMWindow+VisualViewport.idl
      page/Navigator+LoginStatus.idl
      page/Navigator+UserActivation.idl
@@ -9421,7 +9430,7 @@ index 68eeee74effd53dd2134f8dd2f34a03e78c0eb46..8bb1a524941eba64c4d093b639a03755
      page/NavigatorCookies.idl
      page/NavigatorGlobalPrivacyControl.idl
      page/NavigatorID.idl
-@@ -2206,6 +2225,61 @@ if (USE_APPLE_INTERNAL_SDK)
+@@ -2206,6 +2234,61 @@ if (USE_APPLE_INTERNAL_SDK)
      )
  endif ()
  
@@ -9483,7 +9492,7 @@ index 68eeee74effd53dd2134f8dd2f34a03e78c0eb46..8bb1a524941eba64c4d093b639a03755
  set(WebCore_IDL_FILES
      ${WebCore_NON_SVG_IDL_FILES}
      ${WebCore_SVG_IDL_FILES}
-@@ -3269,6 +3343,19 @@ list(APPEND WebCore_SOURCES ${WebCore_DERIVED_SOURCES_DIR}/Namespace.cpp)
+@@ -3269,6 +3352,19 @@ list(APPEND WebCore_SOURCES ${WebCore_DERIVED_SOURCES_DIR}/Namespace.cpp)
  
  WEBKIT_COMPUTE_SOURCES(WebCore)
  
@@ -9503,7 +9512,7 @@ index 68eeee74effd53dd2134f8dd2f34a03e78c0eb46..8bb1a524941eba64c4d093b639a03755
  WEBKIT_DEFINE_SUBTARGET_WITH_PREFIX(WebCore WebCoreJSBindings
      PREFIX WebCoreJSBindingsPrefix.h
      PREFIX_LANGUAGES CXX
-@@ -3299,6 +3386,7 @@ WEBKIT_DEFINE_SUBTARGET_WITH_PREFIX(WebCore WebCoreAVFoundation
+@@ -3299,6 +3395,7 @@ WEBKIT_DEFINE_SUBTARGET_WITH_PREFIX(WebCore WebCoreAVFoundation
  WEBKIT_ADD_PREFIX_HEADER(WebCore WebCorePrefix.h PREFIX_LANGUAGES CXX OBJCXX)
  
  list(APPEND WebCore_PRIVATE_FRAMEWORK_HEADERS
@@ -20474,12 +20483,42 @@ index 5b9626762cfaab44c439d060e2c5e1b0931b8032..0e461e222cf6ec0f3ef34648ad3a5996
      });
      return visibleTypes->contains(type);
  }
+diff --git a/Source/WebCore/Modules/sensors/AbsoluteOrientationSensor.h b/Source/WebCore/Modules/sensors/AbsoluteOrientationSensor.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..e2796ff673271daf8b6cb261373379e9bf0547af
+--- /dev/null
++++ b/Source/WebCore/Modules/sensors/AbsoluteOrientationSensor.h
+@@ -0,0 +1,6 @@
++/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
++
++#pragma once
++
++// Declared with the sensor it derives from.
++#include "OrientationSensor.h"
+diff --git a/Source/WebCore/Modules/sensors/AbsoluteOrientationSensor.idl b/Source/WebCore/Modules/sensors/AbsoluteOrientationSensor.idl
+new file mode 100644
+index 0000000000000000000000000000000000000000..d27945a2631ddfd400d17df3a6e588d4ef720425
+--- /dev/null
++++ b/Source/WebCore/Modules/sensors/AbsoluteOrientationSensor.idl
+@@ -0,0 +1,12 @@
++/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
++
++// https://w3c.github.io/orientation-sensor/#absoluteorientationsensor-interface
++[
++    ActiveDOMObject,
++    Conditional=GENERIC_SENSORS,
++    EnabledBySetting=GenericSensorAPIEnabled,
++    Exposed=Window,
++    SecureContext
++] interface AbsoluteOrientationSensor : OrientationSensor {
++    [CallWith=CurrentScriptExecutionContext] constructor(optional OrientationSensorOptions sensorOptions = {});
++};
 diff --git a/Source/WebCore/Modules/sensors/Accelerometer.cpp b/Source/WebCore/Modules/sensors/Accelerometer.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..7ac9dc42d3beda0920b8ac7c4c6db0f3bb2007ff
+index 0000000000000000000000000000000000000000..92c94ef6b4694996b14a3c07fc2b24a73b0490b6
 --- /dev/null
 +++ b/Source/WebCore/Modules/sensors/Accelerometer.cpp
-@@ -0,0 +1,107 @@
+@@ -0,0 +1,49 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#include "config.h"
@@ -20487,11 +20526,6 @@ index 0000000000000000000000000000000000000000..7ac9dc42d3beda0920b8ac7c4c6db0f3
 +
 +#if ENABLE(GENERIC_SENSORS)
 +
-+#include "Document.h"
-+#include "Page.h"
-+#include "PermissionsPolicy.h"
-+#include "PlatformScreen.h"
-+#include "ScreenOrientationManager.h"
 +#include <wtf/TZoneMallocInlines.h>
 +
 +namespace WebCore {
@@ -20502,7 +20536,7 @@ index 0000000000000000000000000000000000000000..7ac9dc42d3beda0920b8ac7c4c6db0f3
 +
 +Accelerometer::Accelerometer(ScriptExecutionContext& context, SensorType type, const AccelerometerSensorOptions& options)
 +    : Sensor(context, type, options.frequency)
-+    , m_referenceFrame(options.referenceFrame)
++    , m_frame(options.referenceFrame == AccelerometerLocalCoordinateSystem::Screen ? Frame::Screen : Frame::Device)
 +{
 +}
 +
@@ -20510,17 +20544,10 @@ index 0000000000000000000000000000000000000000..7ac9dc42d3beda0920b8ac7c4c6db0f3
 +template<typename SensorClass>
 +ExceptionOr<Ref<SensorClass>> Accelerometer::create(ScriptExecutionContext& context, SensorType type, AccelerometerSensorOptions&& options)
 +{
-+    RefPtr document = dynamicDowncast<Document>(context);
-+    if (!document)
-+        return Exception { ExceptionCode::NotSupportedError };
-+    if (!PermissionsPolicy::isFeatureEnabled(PermissionsPolicy::Feature::Accelerometer, *document, PermissionsPolicy::ShouldReportViolation::Yes))
-+        return Exception { ExceptionCode::SecurityError, "Access to accelerometer features is disallowed by permissions policy"_s };
-+    if (options.frequency && *options.frequency <= 0)
-+        return Exception { ExceptionCode::TypeError, "Frequency must be positive"_s };
-+
-+    Ref sensor = adoptRef(*new SensorClass(context, type, options));
-+    sensor->suspendIfNeeded();
-+    return sensor;
++    auto check = checkConstruction(context, { PermissionsPolicy::Feature::Accelerometer }, "accelerometer"_s, options.frequency);
++    if (check.hasException())
++        return check.releaseException();
++    return createSuspendable<SensorClass>(context, type, options);
 +}
 +
 +ExceptionOr<Ref<Accelerometer>> Accelerometer::create(ScriptExecutionContext& context, AccelerometerSensorOptions&& options)
@@ -20538,61 +20565,15 @@ index 0000000000000000000000000000000000000000..7ac9dc42d3beda0920b8ac7c4c6db0f3
 +    return Accelerometer::create<GravitySensor>(context, SensorType::Gravity, WTF::move(options));
 +}
 +
-+// The screen's angle from its natural orientation, counter-clockwise, as
-+// screen.orientation.angle has it.
-+unsigned Accelerometer::screenAngle() const
-+{
-+    RefPtr document = this->document();
-+    RefPtr page = document ? document->page() : nullptr;
-+    RefPtr manager = page ? page->screenOrientationManager() : nullptr;
-+    if (!manager)
-+        return 0;
-+    bool naturalIsPortrait = isPortrait(naturalScreenOrientationType());
-+    switch (manager->currentOrientation()) {
-+    case ScreenOrientationType::PortraitPrimary:
-+        return naturalIsPortrait ? 0 : 90;
-+    case ScreenOrientationType::PortraitSecondary:
-+        return naturalIsPortrait ? 180 : 270;
-+    case ScreenOrientationType::LandscapePrimary:
-+        return naturalIsPortrait ? 90 : 0;
-+    case ScreenOrientationType::LandscapeSecondary:
-+        return naturalIsPortrait ? 270 : 180;
-+    }
-+    return 0;
-+}
-+
-+// https://w3c.github.io/accelerometer/#accelerometer-local-coordinate-system:
-+// the "screen" frame turns x and y with the screen.
-+std::optional<double> Accelerometer::axis(size_t index) const
-+{
-+    auto x = value(0);
-+    if (!x)
-+        return std::nullopt;
-+    if (m_referenceFrame == AccelerometerLocalCoordinateSystem::Device || index == 2)
-+        return value(index);
-+
-+    double y = *value(1);
-+    switch (screenAngle()) {
-+    case 90:
-+        return index ? *x : -y;
-+    case 180:
-+        return index ? -y : -*x;
-+    case 270:
-+        return index ? -*x : y;
-+    default:
-+        return index ? y : *x;
-+    }
-+}
-+
 +} // namespace WebCore
 +
 +#endif // ENABLE(GENERIC_SENSORS)
 diff --git a/Source/WebCore/Modules/sensors/Accelerometer.h b/Source/WebCore/Modules/sensors/Accelerometer.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..e02b5d9d6d8d72ccbf715ba559d295c3b0ced6bc
+index 0000000000000000000000000000000000000000..ef3eb2e983c98e20ecfd0713c938089670871fa5
 --- /dev/null
 +++ b/Source/WebCore/Modules/sensors/Accelerometer.h
-@@ -0,0 +1,83 @@
+@@ -0,0 +1,80 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#pragma once
@@ -20600,7 +20581,6 @@ index 0000000000000000000000000000000000000000..e02b5d9d6d8d72ccbf715ba559d295c3
 +#if ENABLE(GENERIC_SENSORS)
 +
 +#include "AccelerometerSensorOptions.h"
-+#include "ExceptionOr.h"
 +#include "Sensor.h"
 +
 +namespace WebCore {
@@ -20612,9 +20592,9 @@ index 0000000000000000000000000000000000000000..e02b5d9d6d8d72ccbf715ba559d295c3
 +public:
 +    static ExceptionOr<Ref<Accelerometer>> create(ScriptExecutionContext&, AccelerometerSensorOptions&&);
 +
-+    std::optional<double> x() const { return axis(0); }
-+    std::optional<double> y() const { return axis(1); }
-+    std::optional<double> z() const { return axis(2); }
++    std::optional<double> x() const { return axis(0, m_frame); }
++    std::optional<double> y() const { return axis(1, m_frame); }
++    std::optional<double> z() const { return axis(2, m_frame); }
 +
 +protected:
 +    Accelerometer(ScriptExecutionContext&, SensorType, const AccelerometerSensorOptions&);
@@ -20623,12 +20603,10 @@ index 0000000000000000000000000000000000000000..e02b5d9d6d8d72ccbf715ba559d295c3
 +    static ExceptionOr<Ref<SensorClass>> create(ScriptExecutionContext&, SensorType, AccelerometerSensorOptions&&);
 +
 +private:
-+    std::optional<double> axis(size_t) const;
-+    unsigned screenAngle() const;
-+
++    friend class Sensor;
 +    enum EventTargetInterfaceType eventTargetInterface() const override { return EventTargetInterfaceType::Accelerometer; }
 +
-+    const AccelerometerLocalCoordinateSystem m_referenceFrame;
++    const Frame m_frame;
 +};
 +
 +class LinearAccelerationSensor final : public Accelerometer {
@@ -20637,7 +20615,7 @@ index 0000000000000000000000000000000000000000..e02b5d9d6d8d72ccbf715ba559d295c3
 +    static ExceptionOr<Ref<LinearAccelerationSensor>> create(ScriptExecutionContext&, AccelerometerSensorOptions&&);
 +
 +private:
-+    friend class Accelerometer;
++    friend class Sensor;
 +    LinearAccelerationSensor(ScriptExecutionContext& context, SensorType type, const AccelerometerSensorOptions& options)
 +        : Accelerometer(context, type, options) { }
 +    enum EventTargetInterfaceType eventTargetInterface() const final { return EventTargetInterfaceType::LinearAccelerationSensor; }
@@ -20649,7 +20627,7 @@ index 0000000000000000000000000000000000000000..e02b5d9d6d8d72ccbf715ba559d295c3
 +    static ExceptionOr<Ref<GravitySensor>> create(ScriptExecutionContext&, AccelerometerSensorOptions&&);
 +
 +private:
-+    friend class Accelerometer;
++    friend class Sensor;
 +    GravitySensor(ScriptExecutionContext& context, SensorType type, const AccelerometerSensorOptions& options)
 +        : Accelerometer(context, type, options) { }
 +    enum EventTargetInterfaceType eventTargetInterface() const final { return EventTargetInterfaceType::GravitySensor; }
@@ -20741,6 +20719,128 @@ index 0000000000000000000000000000000000000000..df6ad011ff0ad927418a0bd98d9d80da
 +] dictionary AccelerometerSensorOptions : SensorOptions {
 +    AccelerometerLocalCoordinateSystem referenceFrame = "device";
 +};
+diff --git a/Source/WebCore/Modules/sensors/AmbientLightSensor.cpp b/Source/WebCore/Modules/sensors/AmbientLightSensor.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..ee73ad6b3e17c90a9fb06f33f1766be9b31aad22
+--- /dev/null
++++ b/Source/WebCore/Modules/sensors/AmbientLightSensor.cpp
+@@ -0,0 +1,55 @@
++/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
++
++#include "config.h"
++#include "AmbientLightSensor.h"
++
++#if ENABLE(GENERIC_SENSORS)
++
++#include <cmath>
++#include <wtf/TZoneMallocInlines.h>
++
++namespace WebCore {
++
++WTF_MAKE_TZONE_ALLOCATED_IMPL(AmbientLightSensor);
++
++// https://w3c.github.io/ambient-light/#reduce-sensor-accuracy
++static constexpr double illuminanceRoundingMultiple = 50;
++static constexpr double illuminanceThreshold = 25;
++
++static double roundIlluminance(double lux)
++{
++    return std::round(lux / illuminanceRoundingMultiple) * illuminanceRoundingMultiple;
++}
++
++AmbientLightSensor::AmbientLightSensor(ScriptExecutionContext& context, const SensorOptions& options)
++    : Sensor(context, SensorType::AmbientLight, options.frequency)
++{
++}
++
++ExceptionOr<Ref<AmbientLightSensor>> AmbientLightSensor::create(ScriptExecutionContext& context, SensorOptions&& options)
++{
++    auto check = checkConstruction(context, { PermissionsPolicy::Feature::AmbientLightSensor }, "ambient light sensor"_s, options.frequency);
++    if (check.hasException())
++        return check.releaseException();
++    return createSuspendable<AmbientLightSensor>(context, options);
++}
++
++std::optional<double> AmbientLightSensor::illuminance() const
++{
++    auto lux = value(0);
++    if (!lux)
++        return std::nullopt;
++    return roundIlluminance(*lux);
++}
++
++// https://w3c.github.io/ambient-light/#ambient-light-threshold-check-algorithm
++bool AmbientLightSensor::isSignificantChange(const SensorReading& latest, const SensorReading& reading) const
++{
++    if (std::abs(reading.values[0] - latest.values[0]) < illuminanceThreshold)
++        return false;
++    return roundIlluminance(reading.values[0]) != roundIlluminance(latest.values[0]);
++}
++
++} // namespace WebCore
++
++#endif // ENABLE(GENERIC_SENSORS)
+diff --git a/Source/WebCore/Modules/sensors/AmbientLightSensor.h b/Source/WebCore/Modules/sensors/AmbientLightSensor.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..c97560d04e9b41a8afddb69a8b5d46dce1337c5c
+--- /dev/null
++++ b/Source/WebCore/Modules/sensors/AmbientLightSensor.h
+@@ -0,0 +1,36 @@
++/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
++
++#pragma once
++
++#if ENABLE(GENERIC_SENSORS)
++
++#include "Sensor.h"
++#include "SensorOptions.h"
++
++namespace WebCore {
++
++// https://w3c.github.io/ambient-light/: the light falling on the device, in
++// lux, rounded to 50 lux and changed only by 25 lux or more, as the
++// specification asks (so that light can't be used to read the screen).
++class AmbientLightSensor final : public Sensor {
++    WTF_MAKE_TZONE_ALLOCATED(AmbientLightSensor);
++public:
++    static ExceptionOr<Ref<AmbientLightSensor>> create(ScriptExecutionContext&, SensorOptions&&);
++
++    std::optional<double> illuminance() const;
++
++private:
++    friend class Sensor;
++    AmbientLightSensor(ScriptExecutionContext&, const SensorOptions&);
++
++    bool isSignificantChange(const SensorReading&, const SensorReading&) const final;
++    enum EventTargetInterfaceType eventTargetInterface() const final { return EventTargetInterfaceType::AmbientLightSensor; }
++};
++
++} // namespace WebCore
++
++SPECIALIZE_TYPE_TRAITS_BEGIN(WebCore::AmbientLightSensor)
++    static bool isType(const WebCore::EventTarget& target) { return target.eventTargetInterface() == WebCore::EventTargetInterfaceType::AmbientLightSensor; }
++SPECIALIZE_TYPE_TRAITS_END()
++
++#endif // ENABLE(GENERIC_SENSORS)
+diff --git a/Source/WebCore/Modules/sensors/AmbientLightSensor.idl b/Source/WebCore/Modules/sensors/AmbientLightSensor.idl
+new file mode 100644
+index 0000000000000000000000000000000000000000..0c420c64958e027ff45237f99a5a77dccb92ec07
+--- /dev/null
++++ b/Source/WebCore/Modules/sensors/AmbientLightSensor.idl
+@@ -0,0 +1,13 @@
++/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
++
++// https://w3c.github.io/ambient-light/#ambient-light-sensor-interface
++[
++    ActiveDOMObject,
++    Conditional=GENERIC_SENSORS,
++    EnabledBySetting=GenericSensorAPIEnabled,
++    Exposed=Window,
++    SecureContext
++] interface AmbientLightSensor : Sensor {
++    [CallWith=CurrentScriptExecutionContext] constructor(optional SensorOptions sensorOptions = {});
++    readonly attribute double? illuminance;
++};
 diff --git a/Source/WebCore/Modules/sensors/GravitySensor.h b/Source/WebCore/Modules/sensors/GravitySensor.h
 new file mode 100644
 index 0000000000000000000000000000000000000000..bd606b0f2b83ef2748c5d052efa17421ee387562
@@ -20770,6 +20870,150 @@ index 0000000000000000000000000000000000000000..355b0694bafb09a8cb8741283a713e12
 +    SecureContext
 +] interface GravitySensor : Accelerometer {
 +    [CallWith=CurrentScriptExecutionContext] constructor(optional AccelerometerSensorOptions options = {});
++};
+diff --git a/Source/WebCore/Modules/sensors/Gyroscope.cpp b/Source/WebCore/Modules/sensors/Gyroscope.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..9d3908c23ce6d777015de351ae7f29226565da7b
+--- /dev/null
++++ b/Source/WebCore/Modules/sensors/Gyroscope.cpp
+@@ -0,0 +1,30 @@
++/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
++
++#include "config.h"
++#include "Gyroscope.h"
++
++#if ENABLE(GENERIC_SENSORS)
++
++#include <wtf/TZoneMallocInlines.h>
++
++namespace WebCore {
++
++WTF_MAKE_TZONE_ALLOCATED_IMPL(Gyroscope);
++
++Gyroscope::Gyroscope(ScriptExecutionContext& context, const GyroscopeSensorOptions& options)
++    : Sensor(context, SensorType::Gyroscope, options.frequency)
++    , m_frame(options.referenceFrame == GyroscopeLocalCoordinateSystem::Screen ? Frame::Screen : Frame::Device)
++{
++}
++
++ExceptionOr<Ref<Gyroscope>> Gyroscope::create(ScriptExecutionContext& context, GyroscopeSensorOptions&& options)
++{
++    auto check = checkConstruction(context, { PermissionsPolicy::Feature::Gyroscope }, "gyroscope"_s, options.frequency);
++    if (check.hasException())
++        return check.releaseException();
++    return createSuspendable<Gyroscope>(context, options);
++}
++
++} // namespace WebCore
++
++#endif // ENABLE(GENERIC_SENSORS)
+diff --git a/Source/WebCore/Modules/sensors/Gyroscope.h b/Source/WebCore/Modules/sensors/Gyroscope.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..abd5ba48fdf44e0f0b380c64b0366d603ff59f11
+--- /dev/null
++++ b/Source/WebCore/Modules/sensors/Gyroscope.h
+@@ -0,0 +1,37 @@
++/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
++
++#pragma once
++
++#if ENABLE(GENERIC_SENSORS)
++
++#include "GyroscopeSensorOptions.h"
++#include "Sensor.h"
++
++namespace WebCore {
++
++// https://w3c.github.io/gyroscope/#gyroscope-interface: rad/s about each axis.
++class Gyroscope final : public Sensor {
++    WTF_MAKE_TZONE_ALLOCATED(Gyroscope);
++public:
++    static ExceptionOr<Ref<Gyroscope>> create(ScriptExecutionContext&, GyroscopeSensorOptions&&);
++
++    std::optional<double> x() const { return axis(0, m_frame); }
++    std::optional<double> y() const { return axis(1, m_frame); }
++    std::optional<double> z() const { return axis(2, m_frame); }
++
++private:
++    friend class Sensor;
++    Gyroscope(ScriptExecutionContext&, const GyroscopeSensorOptions&);
++
++    enum EventTargetInterfaceType eventTargetInterface() const final { return EventTargetInterfaceType::Gyroscope; }
++
++    const Frame m_frame;
++};
++
++} // namespace WebCore
++
++SPECIALIZE_TYPE_TRAITS_BEGIN(WebCore::Gyroscope)
++    static bool isType(const WebCore::EventTarget& target) { return target.eventTargetInterface() == WebCore::EventTargetInterfaceType::Gyroscope; }
++SPECIALIZE_TYPE_TRAITS_END()
++
++#endif // ENABLE(GENERIC_SENSORS)
+diff --git a/Source/WebCore/Modules/sensors/Gyroscope.idl b/Source/WebCore/Modules/sensors/Gyroscope.idl
+new file mode 100644
+index 0000000000000000000000000000000000000000..003c4cc77ec2ed7cd1319e61b1957e75486d9a76
+--- /dev/null
++++ b/Source/WebCore/Modules/sensors/Gyroscope.idl
+@@ -0,0 +1,15 @@
++/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
++
++// https://w3c.github.io/gyroscope/#gyroscope-interface
++[
++    ActiveDOMObject,
++    Conditional=GENERIC_SENSORS,
++    EnabledBySetting=GenericSensorAPIEnabled,
++    Exposed=Window,
++    SecureContext
++] interface Gyroscope : Sensor {
++    [CallWith=CurrentScriptExecutionContext] constructor(optional GyroscopeSensorOptions sensorOptions = {});
++    readonly attribute double? x;
++    readonly attribute double? y;
++    readonly attribute double? z;
++};
+diff --git a/Source/WebCore/Modules/sensors/GyroscopeSensorOptions.h b/Source/WebCore/Modules/sensors/GyroscopeSensorOptions.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..83020e6606b040fe966e3860d4f4317fc5ff4add
+--- /dev/null
++++ b/Source/WebCore/Modules/sensors/GyroscopeSensorOptions.h
+@@ -0,0 +1,20 @@
++/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
++
++#pragma once
++
++#if ENABLE(GENERIC_SENSORS)
++
++#include "SensorOptions.h"
++
++namespace WebCore {
++
++enum class GyroscopeLocalCoordinateSystem : bool { Device, Screen };
++
++struct GyroscopeSensorOptions : SensorOptions {
++    using LocalCoordinateSystem = GyroscopeLocalCoordinateSystem;
++    GyroscopeLocalCoordinateSystem referenceFrame { GyroscopeLocalCoordinateSystem::Device };
++};
++
++} // namespace WebCore
++
++#endif // ENABLE(GENERIC_SENSORS)
+diff --git a/Source/WebCore/Modules/sensors/GyroscopeSensorOptions.idl b/Source/WebCore/Modules/sensors/GyroscopeSensorOptions.idl
+new file mode 100644
+index 0000000000000000000000000000000000000000..3f172e11069f00ffaf9aedf1225c5349286269fb
+--- /dev/null
++++ b/Source/WebCore/Modules/sensors/GyroscopeSensorOptions.idl
+@@ -0,0 +1,12 @@
++/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
++
++// https://w3c.github.io/gyroscope/#dictdef-gyroscopesensoroptions
++[
++    Conditional=GENERIC_SENSORS
++] enum GyroscopeLocalCoordinateSystem { "device", "screen" };
++
++[
++    Conditional=GENERIC_SENSORS
++] dictionary GyroscopeSensorOptions : SensorOptions {
++    GyroscopeLocalCoordinateSystem referenceFrame = "device";
 +};
 diff --git a/Source/WebCore/Modules/sensors/LinearAccelerationSensor.h b/Source/WebCore/Modules/sensors/LinearAccelerationSensor.h
 new file mode 100644
@@ -20801,12 +21045,496 @@ index 0000000000000000000000000000000000000000..3f206d4acaf9220d8212cacd311e16f1
 +] interface LinearAccelerationSensor : Accelerometer {
 +    [CallWith=CurrentScriptExecutionContext] constructor(optional AccelerometerSensorOptions options = {});
 +};
+diff --git a/Source/WebCore/Modules/sensors/Magnetometer.cpp b/Source/WebCore/Modules/sensors/Magnetometer.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..3ead93752d110d1b5d0c0afda017406442d108bb
+--- /dev/null
++++ b/Source/WebCore/Modules/sensors/Magnetometer.cpp
+@@ -0,0 +1,30 @@
++/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
++
++#include "config.h"
++#include "Magnetometer.h"
++
++#if ENABLE(GENERIC_SENSORS)
++
++#include <wtf/TZoneMallocInlines.h>
++
++namespace WebCore {
++
++WTF_MAKE_TZONE_ALLOCATED_IMPL(Magnetometer);
++
++Magnetometer::Magnetometer(ScriptExecutionContext& context, const MagnetometerSensorOptions& options)
++    : Sensor(context, SensorType::Magnetometer, options.frequency)
++    , m_frame(options.referenceFrame == MagnetometerLocalCoordinateSystem::Screen ? Frame::Screen : Frame::Device)
++{
++}
++
++ExceptionOr<Ref<Magnetometer>> Magnetometer::create(ScriptExecutionContext& context, MagnetometerSensorOptions&& options)
++{
++    auto check = checkConstruction(context, { PermissionsPolicy::Feature::Magnetometer }, "magnetometer"_s, options.frequency);
++    if (check.hasException())
++        return check.releaseException();
++    return createSuspendable<Magnetometer>(context, options);
++}
++
++} // namespace WebCore
++
++#endif // ENABLE(GENERIC_SENSORS)
+diff --git a/Source/WebCore/Modules/sensors/Magnetometer.h b/Source/WebCore/Modules/sensors/Magnetometer.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..7630968a27db6fd21f4fc6c9b66dfbcf816f69bc
+--- /dev/null
++++ b/Source/WebCore/Modules/sensors/Magnetometer.h
+@@ -0,0 +1,37 @@
++/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
++
++#pragma once
++
++#if ENABLE(GENERIC_SENSORS)
++
++#include "MagnetometerSensorOptions.h"
++#include "Sensor.h"
++
++namespace WebCore {
++
++// https://w3c.github.io/magnetometer/#magnetometer-interface: the magnetic field in µT.
++class Magnetometer final : public Sensor {
++    WTF_MAKE_TZONE_ALLOCATED(Magnetometer);
++public:
++    static ExceptionOr<Ref<Magnetometer>> create(ScriptExecutionContext&, MagnetometerSensorOptions&&);
++
++    std::optional<double> x() const { return axis(0, m_frame); }
++    std::optional<double> y() const { return axis(1, m_frame); }
++    std::optional<double> z() const { return axis(2, m_frame); }
++
++private:
++    friend class Sensor;
++    Magnetometer(ScriptExecutionContext&, const MagnetometerSensorOptions&);
++
++    enum EventTargetInterfaceType eventTargetInterface() const final { return EventTargetInterfaceType::Magnetometer; }
++
++    const Frame m_frame;
++};
++
++} // namespace WebCore
++
++SPECIALIZE_TYPE_TRAITS_BEGIN(WebCore::Magnetometer)
++    static bool isType(const WebCore::EventTarget& target) { return target.eventTargetInterface() == WebCore::EventTargetInterfaceType::Magnetometer; }
++SPECIALIZE_TYPE_TRAITS_END()
++
++#endif // ENABLE(GENERIC_SENSORS)
+diff --git a/Source/WebCore/Modules/sensors/Magnetometer.idl b/Source/WebCore/Modules/sensors/Magnetometer.idl
+new file mode 100644
+index 0000000000000000000000000000000000000000..043d8e6b95843e26ed9c5a385c069e2fda51aea0
+--- /dev/null
++++ b/Source/WebCore/Modules/sensors/Magnetometer.idl
+@@ -0,0 +1,15 @@
++/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
++
++// https://w3c.github.io/magnetometer/#magnetometer-interface
++[
++    ActiveDOMObject,
++    Conditional=GENERIC_SENSORS,
++    EnabledBySetting=GenericSensorAPIEnabled,
++    Exposed=Window,
++    SecureContext
++] interface Magnetometer : Sensor {
++    [CallWith=CurrentScriptExecutionContext] constructor(optional MagnetometerSensorOptions sensorOptions = {});
++    readonly attribute double? x;
++    readonly attribute double? y;
++    readonly attribute double? z;
++};
+diff --git a/Source/WebCore/Modules/sensors/MagnetometerSensorOptions.h b/Source/WebCore/Modules/sensors/MagnetometerSensorOptions.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..2247762ae1bbbddf3d367e1b5ed0964e34c758cd
+--- /dev/null
++++ b/Source/WebCore/Modules/sensors/MagnetometerSensorOptions.h
+@@ -0,0 +1,20 @@
++/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
++
++#pragma once
++
++#if ENABLE(GENERIC_SENSORS)
++
++#include "SensorOptions.h"
++
++namespace WebCore {
++
++enum class MagnetometerLocalCoordinateSystem : bool { Device, Screen };
++
++struct MagnetometerSensorOptions : SensorOptions {
++    using LocalCoordinateSystem = MagnetometerLocalCoordinateSystem;
++    MagnetometerLocalCoordinateSystem referenceFrame { MagnetometerLocalCoordinateSystem::Device };
++};
++
++} // namespace WebCore
++
++#endif // ENABLE(GENERIC_SENSORS)
+diff --git a/Source/WebCore/Modules/sensors/MagnetometerSensorOptions.idl b/Source/WebCore/Modules/sensors/MagnetometerSensorOptions.idl
+new file mode 100644
+index 0000000000000000000000000000000000000000..f88bdd30d7ad8635b4130faf7f034ea055f359ab
+--- /dev/null
++++ b/Source/WebCore/Modules/sensors/MagnetometerSensorOptions.idl
+@@ -0,0 +1,12 @@
++/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
++
++// https://w3c.github.io/magnetometer/#dictdef-magnetometersensoroptions
++[
++    Conditional=GENERIC_SENSORS
++] enum MagnetometerLocalCoordinateSystem { "device", "screen" };
++
++[
++    Conditional=GENERIC_SENSORS
++] dictionary MagnetometerSensorOptions : SensorOptions {
++    MagnetometerLocalCoordinateSystem referenceFrame = "device";
++};
+diff --git a/Source/WebCore/Modules/sensors/OrientationSensor.cpp b/Source/WebCore/Modules/sensors/OrientationSensor.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..0618d2c7d0ac85eeb23d82d7fade2e1e340ad9ae
+--- /dev/null
++++ b/Source/WebCore/Modules/sensors/OrientationSensor.cpp
+@@ -0,0 +1,146 @@
++/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
++
++#include "config.h"
++#include "OrientationSensor.h"
++
++#if ENABLE(GENERIC_SENSORS)
++
++#include "DOMMatrix.h"
++#include <cmath>
++#include <wtf/MathExtras.h>
++#include <wtf/TZoneMallocInlines.h>
++
++namespace WebCore {
++
++WTF_MAKE_TZONE_ALLOCATED_IMPL(OrientationSensor);
++WTF_MAKE_TZONE_ALLOCATED_IMPL(AbsoluteOrientationSensor);
++WTF_MAKE_TZONE_ALLOCATED_IMPL(RelativeOrientationSensor);
++
++OrientationSensor::OrientationSensor(ScriptExecutionContext& context, SensorType type, const OrientationSensorOptions& options)
++    : Sensor(context, type, options.frequency)
++    , m_frame(options.referenceFrame == OrientationSensorLocalCoordinateSystem::Screen ? Frame::Screen : Frame::Device)
++{
++}
++
++// https://w3c.github.io/orientation-sensor/#construct-an-orientation-sensor-object
++template<typename SensorClass>
++ExceptionOr<Ref<SensorClass>> OrientationSensor::create(ScriptExecutionContext& context, SensorType type, std::initializer_list<PermissionsPolicy::Feature> features, OrientationSensorOptions&& options)
++{
++    auto check = checkConstruction(context, features, "orientation sensor"_s, options.frequency);
++    if (check.hasException())
++        return check.releaseException();
++    return createSuspendable<SensorClass>(context, type, options);
++}
++
++// The absolute orientation is fused from the accelerometer, gyroscope and
++// magnetometer; the relative one from the first two.
++ExceptionOr<Ref<AbsoluteOrientationSensor>> AbsoluteOrientationSensor::create(ScriptExecutionContext& context, OrientationSensorOptions&& options)
++{
++    return OrientationSensor::create<AbsoluteOrientationSensor>(context, SensorType::AbsoluteOrientation,
++        { PermissionsPolicy::Feature::Accelerometer, PermissionsPolicy::Feature::Gyroscope, PermissionsPolicy::Feature::Magnetometer }, WTF::move(options));
++}
++
++ExceptionOr<Ref<RelativeOrientationSensor>> RelativeOrientationSensor::create(ScriptExecutionContext& context, OrientationSensorOptions&& options)
++{
++    return OrientationSensor::create<RelativeOrientationSensor>(context, SensorType::RelativeOrientation,
++        { PermissionsPolicy::Feature::Accelerometer, PermissionsPolicy::Feature::Gyroscope }, WTF::move(options));
++}
++
++// https://w3c.github.io/orientation-sensor/#orientationsensor-local-coordinate-system:
++// in the screen's coordinates, which are the device's turned by the screen's
++// angle about z, a vector of the screen reads in the device's as turned by
++// minus that angle: q_screen = q * (rotation by -angle about z).
++std::optional<std::array<double, 4>> OrientationSensor::screenQuaternion() const
++{
++    auto x = value(0);
++    if (!x)
++        return std::nullopt;
++    std::array<double, 4> q { *x, *value(1), *value(2), *value(3) };
++    unsigned angle = m_frame == Frame::Screen ? screenAngle() : 0;
++    if (!angle)
++        return q;
++    double half = -deg2rad(static_cast<double>(angle)) / 2;
++    double s = std::sin(half);
++    double c = std::cos(half);
++    return std::array<double, 4> {
++        q[0] * c + q[1] * s,
++        q[1] * c - q[0] * s,
++        q[3] * s + q[2] * c,
++        q[3] * c - q[2] * s,
++    };
++}
++
++std::optional<Vector<double>> OrientationSensor::quaternion() const
++{
++    auto q = screenQuaternion();
++    if (!q)
++        return std::nullopt;
++    return Vector<double> { (*q)[0], (*q)[1], (*q)[2], (*q)[3] };
++}
++
++std::array<double, 16> OrientationSensor::rotationMatrix(double x, double y, double z, double w)
++{
++    return {
++        1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w), 0,
++        2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w), 0,
++        2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y), 0,
++        0, 0, 0, 1,
++    };
++}
++
++// https://w3c.github.io/orientation-sensor/#orientationsensor-populatematrix
++ExceptionOr<void> OrientationSensor::populateMatrix(RotationMatrixType&& target)
++{
++    auto checkLength = [](auto& array) -> ExceptionOr<void> {
++        if (array->length() < 16)
++            return Exception { ExceptionCode::TypeError, "Target buffer must have at least 16 elements."_s };
++        return { };
++    };
++    auto check = WTF::switchOn(target,
++        [&](Ref<Float32Array>& array) { return checkLength(array); },
++        [&](Ref<Float64Array>& array) { return checkLength(array); },
++        [](Ref<DOMMatrix>&) -> ExceptionOr<void> { return { }; });
++    if (check.hasException())
++        return check.releaseException();
++
++    auto q = screenQuaternion();
++    if (!q)
++        return Exception { ExceptionCode::NotReadableError, "Sensor data is not available."_s };
++    auto matrix = rotationMatrix((*q)[0], (*q)[1], (*q)[2], (*q)[3]);
++
++    WTF::switchOn(target,
++        [&](Ref<Float32Array>& array) {
++            auto span = array->typedMutableSpan();
++            for (size_t i = 0; i < 16; ++i)
++                span[i] = matrix[i];
++        },
++        [&](Ref<Float64Array>& array) {
++            auto span = array->typedMutableSpan();
++            for (size_t i = 0; i < 16; ++i)
++                span[i] = matrix[i];
++        },
++        [&](Ref<DOMMatrix>& domMatrix) {
++            // DOMMatrix's m<row><column>, as the specification sets them.
++            domMatrix->setM11(matrix[0]);
++            domMatrix->setM12(matrix[1]);
++            domMatrix->setM13(matrix[2]);
++            domMatrix->setM14(matrix[3]);
++            domMatrix->setM21(matrix[4]);
++            domMatrix->setM22(matrix[5]);
++            domMatrix->setM23(matrix[6]);
++            domMatrix->setM24(matrix[7]);
++            domMatrix->setM31(matrix[8]);
++            domMatrix->setM32(matrix[9]);
++            domMatrix->setM33(matrix[10]);
++            domMatrix->setM34(matrix[11]);
++            domMatrix->setM41(matrix[12]);
++            domMatrix->setM42(matrix[13]);
++            domMatrix->setM43(matrix[14]);
++            domMatrix->setM44(matrix[15]);
++        });
++    return { };
++}
++
++} // namespace WebCore
++
++#endif // ENABLE(GENERIC_SENSORS)
+diff --git a/Source/WebCore/Modules/sensors/OrientationSensor.h b/Source/WebCore/Modules/sensors/OrientationSensor.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..3ad0b658107b31a537fefba21d6ee6929732b0bb
+--- /dev/null
++++ b/Source/WebCore/Modules/sensors/OrientationSensor.h
+@@ -0,0 +1,87 @@
++/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
++
++#pragma once
++
++#if ENABLE(GENERIC_SENSORS)
++
++#include "OrientationSensorOptions.h"
++#include "Sensor.h"
++#include <JavaScriptCore/Float32Array.h>
++#include <JavaScriptCore/Float64Array.h>
++#include <wtf/Variant.h>
++
++namespace WebCore {
++
++class DOMMatrix;
++
++// https://w3c.github.io/orientation-sensor/: the device's orientation as a
++// unit quaternion (x, y, z, w) turning the device's coordinates into the
++// Earth's (east, north, up) for AbsoluteOrientationSensor, or into those of a
++// fixed start for RelativeOrientationSensor.
++class OrientationSensor : public Sensor {
++    WTF_MAKE_TZONE_ALLOCATED(OrientationSensor);
++public:
++    using RotationMatrixType = Variant<Ref<Float32Array>, Ref<Float64Array>, Ref<DOMMatrix>>;
++
++    std::optional<Vector<double>> quaternion() const;
++    ExceptionOr<void> populateMatrix(RotationMatrixType&&);
++
++    // The rotation matrix of a unit quaternion (x, y, z, w), row by row.
++    static std::array<double, 16> rotationMatrix(double x, double y, double z, double w);
++
++protected:
++    OrientationSensor(ScriptExecutionContext&, SensorType, const OrientationSensorOptions&);
++
++    template<typename SensorClass>
++    static ExceptionOr<Ref<SensorClass>> create(ScriptExecutionContext&, SensorType, std::initializer_list<PermissionsPolicy::Feature>, OrientationSensorOptions&&);
++
++private:
++    std::optional<std::array<double, 4>> screenQuaternion() const;
++
++    const Frame m_frame;
++};
++
++class AbsoluteOrientationSensor final : public OrientationSensor {
++    WTF_MAKE_TZONE_ALLOCATED(AbsoluteOrientationSensor);
++public:
++    static ExceptionOr<Ref<AbsoluteOrientationSensor>> create(ScriptExecutionContext&, OrientationSensorOptions&&);
++
++private:
++    friend class Sensor;
++    AbsoluteOrientationSensor(ScriptExecutionContext& context, SensorType type, const OrientationSensorOptions& options)
++        : OrientationSensor(context, type, options) { }
++    enum EventTargetInterfaceType eventTargetInterface() const final { return EventTargetInterfaceType::AbsoluteOrientationSensor; }
++};
++
++class RelativeOrientationSensor final : public OrientationSensor {
++    WTF_MAKE_TZONE_ALLOCATED(RelativeOrientationSensor);
++public:
++    static ExceptionOr<Ref<RelativeOrientationSensor>> create(ScriptExecutionContext&, OrientationSensorOptions&&);
++
++private:
++    friend class Sensor;
++    RelativeOrientationSensor(ScriptExecutionContext& context, SensorType type, const OrientationSensorOptions& options)
++        : OrientationSensor(context, type, options) { }
++    enum EventTargetInterfaceType eventTargetInterface() const final { return EventTargetInterfaceType::RelativeOrientationSensor; }
++};
++
++} // namespace WebCore
++
++SPECIALIZE_TYPE_TRAITS_BEGIN(WebCore::OrientationSensor)
++    static bool isType(const WebCore::EventTarget& target)
++    {
++        auto type = target.eventTargetInterface();
++        return type == WebCore::EventTargetInterfaceType::AbsoluteOrientationSensor
++            || type == WebCore::EventTargetInterfaceType::RelativeOrientationSensor;
++    }
++SPECIALIZE_TYPE_TRAITS_END()
++
++SPECIALIZE_TYPE_TRAITS_BEGIN(WebCore::AbsoluteOrientationSensor)
++    static bool isType(const WebCore::EventTarget& target) { return target.eventTargetInterface() == WebCore::EventTargetInterfaceType::AbsoluteOrientationSensor; }
++SPECIALIZE_TYPE_TRAITS_END()
++
++SPECIALIZE_TYPE_TRAITS_BEGIN(WebCore::RelativeOrientationSensor)
++    static bool isType(const WebCore::EventTarget& target) { return target.eventTargetInterface() == WebCore::EventTargetInterfaceType::RelativeOrientationSensor; }
++SPECIALIZE_TYPE_TRAITS_END()
++
++#endif // ENABLE(GENERIC_SENSORS)
+diff --git a/Source/WebCore/Modules/sensors/OrientationSensor.idl b/Source/WebCore/Modules/sensors/OrientationSensor.idl
+new file mode 100644
+index 0000000000000000000000000000000000000000..216b6655292e2a758595be799832a4f52ded6946
+--- /dev/null
++++ b/Source/WebCore/Modules/sensors/OrientationSensor.idl
+@@ -0,0 +1,15 @@
++/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
++
++typedef (Float32Array or Float64Array or DOMMatrix) RotationMatrixType;
++
++// https://w3c.github.io/orientation-sensor/#orientationsensor-interface
++[
++    ActiveDOMObject,
++    Conditional=GENERIC_SENSORS,
++    EnabledBySetting=GenericSensorAPIEnabled,
++    Exposed=Window,
++    SecureContext
++] interface OrientationSensor : Sensor {
++    readonly attribute FrozenArray<double>? quaternion;
++    undefined populateMatrix(RotationMatrixType targetMatrix);
++};
+diff --git a/Source/WebCore/Modules/sensors/OrientationSensorOptions.h b/Source/WebCore/Modules/sensors/OrientationSensorOptions.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..01a58eb902a3b32a8035c0485bbc5c643cf1c58e
+--- /dev/null
++++ b/Source/WebCore/Modules/sensors/OrientationSensorOptions.h
+@@ -0,0 +1,20 @@
++/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
++
++#pragma once
++
++#if ENABLE(GENERIC_SENSORS)
++
++#include "SensorOptions.h"
++
++namespace WebCore {
++
++enum class OrientationSensorLocalCoordinateSystem : bool { Device, Screen };
++
++struct OrientationSensorOptions : SensorOptions {
++    using LocalCoordinateSystem = OrientationSensorLocalCoordinateSystem;
++    OrientationSensorLocalCoordinateSystem referenceFrame { OrientationSensorLocalCoordinateSystem::Device };
++};
++
++} // namespace WebCore
++
++#endif // ENABLE(GENERIC_SENSORS)
+diff --git a/Source/WebCore/Modules/sensors/OrientationSensorOptions.idl b/Source/WebCore/Modules/sensors/OrientationSensorOptions.idl
+new file mode 100644
+index 0000000000000000000000000000000000000000..758cee30619d2604fa25381dc9506fa978aaed61
+--- /dev/null
++++ b/Source/WebCore/Modules/sensors/OrientationSensorOptions.idl
+@@ -0,0 +1,12 @@
++/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
++
++// https://w3c.github.io/orientation-sensor/#dictdef-orientationsensoroptions
++[
++    Conditional=GENERIC_SENSORS
++] enum OrientationSensorLocalCoordinateSystem { "device", "screen" };
++
++[
++    Conditional=GENERIC_SENSORS
++] dictionary OrientationSensorOptions : SensorOptions {
++    OrientationSensorLocalCoordinateSystem referenceFrame = "device";
++};
+diff --git a/Source/WebCore/Modules/sensors/RelativeOrientationSensor.h b/Source/WebCore/Modules/sensors/RelativeOrientationSensor.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..e2796ff673271daf8b6cb261373379e9bf0547af
+--- /dev/null
++++ b/Source/WebCore/Modules/sensors/RelativeOrientationSensor.h
+@@ -0,0 +1,6 @@
++/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
++
++#pragma once
++
++// Declared with the sensor it derives from.
++#include "OrientationSensor.h"
+diff --git a/Source/WebCore/Modules/sensors/RelativeOrientationSensor.idl b/Source/WebCore/Modules/sensors/RelativeOrientationSensor.idl
+new file mode 100644
+index 0000000000000000000000000000000000000000..153f74f867dc911e279b04f62da56e657a549a87
+--- /dev/null
++++ b/Source/WebCore/Modules/sensors/RelativeOrientationSensor.idl
+@@ -0,0 +1,12 @@
++/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
++
++// https://w3c.github.io/orientation-sensor/#relativeorientationsensor-interface
++[
++    ActiveDOMObject,
++    Conditional=GENERIC_SENSORS,
++    EnabledBySetting=GenericSensorAPIEnabled,
++    Exposed=Window,
++    SecureContext
++] interface RelativeOrientationSensor : OrientationSensor {
++    [CallWith=CurrentScriptExecutionContext] constructor(optional OrientationSensorOptions sensorOptions = {});
++};
 diff --git a/Source/WebCore/Modules/sensors/Sensor.cpp b/Source/WebCore/Modules/sensors/Sensor.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..29787bc6f9d70548fb2619832f4b0023e5b373b4
+index 0000000000000000000000000000000000000000..cd3ac61800574815809d7309ae40fb14dae790f0
 --- /dev/null
 +++ b/Source/WebCore/Modules/sensors/Sensor.cpp
-@@ -0,0 +1,217 @@
+@@ -0,0 +1,285 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#include "config.h"
@@ -20818,6 +21546,7 @@ index 0000000000000000000000000000000000000000..29787bc6f9d70548fb2619832f4b0023
 +#include "DOMException.h"
 +#include "Document.h"
 +#include "DocumentInlines.h"
++#include "DocumentPage.h"
 +#include "Event.h"
 +#include "EventNames.h"
 +#include "EventTargetInlines.h"
@@ -20827,9 +21556,12 @@ index 0000000000000000000000000000000000000000..29787bc6f9d70548fb2619832f4b0023
 +#include "LocalFrameInlines.h"
 +#include "Page.h"
 +#include "Performance.h"
++#include "PlatformScreen.h"
++#include "ScreenOrientationManager.h"
 +#include "SecurityOrigin.h"
 +#include "SensorErrorEvent.h"
 +#include <wtf/TZoneMallocInlines.h>
++#include <wtf/text/MakeString.h>
 +
 +namespace WebCore {
 +
@@ -20873,6 +21605,68 @@ index 0000000000000000000000000000000000000000..29787bc6f9d70548fb2619832f4b0023
 +    if (!hasReading())
 +        return std::nullopt;
 +    return m_reading->values[index];
++}
++
++// https://w3c.github.io/sensors/#construct-sensor-object (with the checks of
++// each sensor's specification: permissions policy, then a positive frequency)
++ExceptionOr<void> Sensor::checkConstruction(ScriptExecutionContext& context, std::initializer_list<PermissionsPolicy::Feature> features, ASCIILiteral featureName, std::optional<double> frequency)
++{
++    RefPtr document = dynamicDowncast<Document>(context);
++    if (!document)
++        return Exception { ExceptionCode::NotSupportedError };
++    for (auto feature : features) {
++        if (!PermissionsPolicy::isFeatureEnabled(feature, *document, PermissionsPolicy::ShouldReportViolation::Yes))
++            return Exception { ExceptionCode::SecurityError, makeString("Access to "_s, featureName, " features is disallowed by permissions policy"_s) };
++    }
++    if (frequency && !(*frequency > 0))
++        return Exception { ExceptionCode::TypeError, "Frequency must be positive"_s };
++    return { };
++}
++
++unsigned Sensor::screenAngle() const
++{
++    RefPtr document = this->document();
++    RefPtr page = document ? document->page() : nullptr;
++    RefPtr manager = page ? page->screenOrientationManager() : nullptr;
++    if (!manager)
++        return 0;
++    bool naturalIsPortrait = isPortrait(naturalScreenOrientationType());
++    switch (manager->currentOrientation()) {
++    case ScreenOrientationType::PortraitPrimary:
++        return naturalIsPortrait ? 0 : 90;
++    case ScreenOrientationType::PortraitSecondary:
++        return naturalIsPortrait ? 180 : 270;
++    case ScreenOrientationType::LandscapePrimary:
++        return naturalIsPortrait ? 90 : 0;
++    case ScreenOrientationType::LandscapeSecondary:
++        return naturalIsPortrait ? 270 : 180;
++    }
++    return 0;
++}
++
++// https://w3c.github.io/accelerometer/#accelerometer-local-coordinate-system
++// (and the gyroscope's and magnetometer's): the "screen" frame turns x and y
++// with the screen. A device turned 90° counter-clockwise has its x axis up,
++// where the screen's y is.
++std::optional<double> Sensor::axis(size_t index, Frame frame) const
++{
++    auto x = value(0);
++    if (!x)
++        return std::nullopt;
++    if (frame == Frame::Device || index == 2)
++        return value(index);
++
++    double y = *value(1);
++    switch (screenAngle()) {
++    case 90:
++        return index ? *x : -y;
++    case 180:
++        return index ? -y : -*x;
++    case 270:
++        return index ? -*x : y;
++    default:
++        return index ? y : *x;
++    }
 +}
 +
 +// https://w3c.github.io/sensors/#sensor-start
@@ -20956,6 +21750,8 @@ index 0000000000000000000000000000000000000000..29787bc6f9d70548fb2619832f4b0023
 +        return;
 +    }
 +
++    if (m_reading && !isSignificantChange(*m_reading, reading))
++        return;
 +    m_reading = reading;
 +    // Reading events come at the frequency asked for, at most.
 +    if (m_lastEventTime && reading.timestamp - *m_lastEventTime < Seconds(0.9 / m_frequency))
@@ -21026,10 +21822,10 @@ index 0000000000000000000000000000000000000000..29787bc6f9d70548fb2619832f4b0023
 +#endif // ENABLE(GENERIC_SENSORS)
 diff --git a/Source/WebCore/Modules/sensors/Sensor.h b/Source/WebCore/Modules/sensors/Sensor.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..27cfcfbe6ef803d2aafad6f96d22a544a70b6c53
+index 0000000000000000000000000000000000000000..fa112b7619fbfd6a4688f3d1d7350ee5e93005ea
 --- /dev/null
 +++ b/Source/WebCore/Modules/sensors/Sensor.h
-@@ -0,0 +1,80 @@
+@@ -0,0 +1,104 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#pragma once
@@ -21041,6 +21837,8 @@ index 0000000000000000000000000000000000000000..27cfcfbe6ef803d2aafad6f96d22a544
 +#include "EventTarget.h"
 +#include "EventTargetInterfaces.h"
 +#include "ExceptionCode.h"
++#include "ExceptionOr.h"
++#include "PermissionsPolicy.h"
 +#include "SensorController.h"
 +#include <wtf/RefCounted.h>
 +
@@ -21071,7 +21869,29 @@ index 0000000000000000000000000000000000000000..27cfcfbe6ef803d2aafad6f96d22a544
 +
 +    // A value of the latest reading, or null while there is none to expose.
 +    std::optional<double> value(size_t index) const;
++    // A value of a reading that is a vector (x, y, z), with x and y turned
++    // with the screen when it is to be read in the screen's coordinates.
++    enum class Frame : bool { Device, Screen };
++    std::optional<double> axis(size_t index, Frame) const;
++    // The screen's angle from its natural orientation, counter-clockwise, as
++    // screen.orientation.angle has it.
++    unsigned screenAngle() const;
 +    Document* document() const;
++
++    // What the constructors of every sensor check: the permissions policy
++    // features the sensor needs, and the frequency.
++    static ExceptionOr<void> checkConstruction(ScriptExecutionContext&, std::initializer_list<PermissionsPolicy::Feature>, ASCIILiteral featureName, std::optional<double> frequency);
++    template<typename SensorClass, typename... Arguments>
++    static Ref<SensorClass> createSuspendable(Arguments&&... arguments)
++    {
++        Ref sensor = adoptRef(*new SensorClass(std::forward<Arguments>(arguments)...));
++        sensor->suspendIfNeeded();
++        return sensor;
++    }
++
++    // Whether a reading differs enough from the last one exposed to be a new
++    // reading (the ambient light sensor ignores small changes).
++    virtual bool isSignificantChange(const SensorReading&, const SensorReading&) const { return true; }
 +
 +private:
 +    enum class State : uint8_t { Idle, Activating, Activated };
@@ -21391,10 +22211,10 @@ index 0000000000000000000000000000000000000000..545b058522dc38a35e38934b29c5f6d3
 +#endif // ENABLE(GENERIC_SENSORS)
 diff --git a/Source/WebCore/Modules/sensors/SensorDeviceClients.cpp b/Source/WebCore/Modules/sensors/SensorDeviceClients.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..74274ea59a9449b56b9f6c125d8368b01a525c49
+index 0000000000000000000000000000000000000000..dedda4e4d1707cbd925bcc43311603827514592d
 --- /dev/null
 +++ b/Source/WebCore/Modules/sensors/SensorDeviceClients.cpp
-@@ -0,0 +1,197 @@
+@@ -0,0 +1,265 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#include "config.h"
@@ -21405,6 +22225,7 @@ index 0000000000000000000000000000000000000000..74274ea59a9449b56b9f6c125d8368b0
 +#include "DeviceMotionController.h"
 +#include "DeviceOrientationController.h"
 +#include "Page.h"
++#include <algorithm>
 +#include <cmath>
 +#include <wtf/MathExtras.h>
 +#include <wtf/TZoneMallocInlines.h>
@@ -21544,13 +22365,64 @@ index 0000000000000000000000000000000000000000..74274ea59a9449b56b9f6c125d8368b0
 +    return { beta, gamma };
 +}
 +
++std::array<double, 3> SensorDeviceOrientationClient::anglesFromQuaternion(double x, double y, double z, double w)
++{
++    // The rotation matrix R = Rz(alpha) Rx(beta) Ry(gamma) of the
++    // specification, row by row (r[0..8]), read back into the angles as
++    // Chromium does: beta in [-180, 180), gamma in [-90, 90), alpha in [0, 360).
++    double r1 = 2 * (x * y - z * w);
++    double r3 = 2 * (x * y + z * w);
++    double r0 = 1 - 2 * (y * y + z * z);
++    double r4 = 1 - 2 * (x * x + z * z);
++    double r6 = 2 * (x * z - y * w);
++    double r7 = std::clamp(2 * (y * z + x * w), -1.0, 1.0);
++    double r8 = 1 - 2 * (x * x + y * y);
++
++    double alpha, beta, gamma;
++    auto backFacing = [&] {
++        // cos(beta) < 0: beta beyond ±90°.
++        alpha = std::atan2(r1, -r4);
++        beta = -std::asin(r7);
++        beta += beta >= 0 ? -std::numbers::pi : std::numbers::pi;
++    };
++    if (r8 > 0) {
++        alpha = std::atan2(-r1, r4);
++        beta = std::asin(r7);
++        gamma = std::atan2(-r6, r8);
++    } else if (r8 < 0) {
++        backFacing();
++        gamma = std::atan2(r6, -r8);
++    } else if (r6 > 0) {
++        alpha = std::atan2(-r1, r4);
++        beta = std::asin(r7);
++        gamma = -piOverTwoDouble;
++    } else if (r6 < 0) {
++        backFacing();
++        gamma = -piOverTwoDouble;
++    } else {
++        // Gimbal lock: the device stands on its bottom or top edge.
++        alpha = std::atan2(r3, r0);
++        beta = r7 > 0 ? piOverTwoDouble : -piOverTwoDouble;
++        gamma = 0;
++    }
++    if (alpha < 0)
++        alpha += 2 * std::numbers::pi;
++    return { rad2deg(alpha), rad2deg(beta), rad2deg(gamma) };
++}
++
++void SensorDeviceOrientationClient::observe(SensorType type)
++{
++    m_source = type;
++    if (CheckedPtr controller = SensorController::from(m_page.get()))
++        controller->addObserver(type, *this, deviceEventFrequency);
++}
++
 +void SensorDeviceOrientationClient::startUpdating()
 +{
-+    CheckedPtr controller = SensorController::from(m_page.get());
-+    if (!controller || m_updating)
++    if (!SensorController::from(m_page.get()) || m_updating)
 +        return;
 +    m_updating = true;
-+    controller->addObserver(SensorType::Gravity, *this, deviceEventFrequency);
++    observe(SensorType::RelativeOrientation);
 +}
 +
 +void SensorDeviceOrientationClient::stopUpdating()
@@ -21559,24 +22431,40 @@ index 0000000000000000000000000000000000000000..74274ea59a9449b56b9f6c125d8368b0
 +        return;
 +    m_updating = false;
 +    if (CheckedPtr controller = SensorController::from(m_page.get()))
-+        controller->removeObserver(SensorType::Gravity, *this);
++        controller->removeObserver(m_source, *this);
 +}
 +
 +void SensorDeviceOrientationClient::sensorReadingChanged(SensorType type, const SensorReading& reading)
 +{
-+    if (type != SensorType::Gravity)
++    if (type != m_source)
 +        return;
-+    auto [beta, gamma] = tiltFromGravity(reading.values[0], reading.values[1], reading.values[2]);
-+    dispatch(DeviceOrientationData::create(std::nullopt, beta, gamma, false));
++    auto& values = reading.values;
++    if (type == SensorType::Gravity) {
++        auto [beta, gamma] = tiltFromGravity(values[0], values[1], values[2]);
++        dispatch(DeviceOrientationData::create(std::nullopt, beta, gamma, false));
++        return;
++    }
++    auto [alpha, beta, gamma] = anglesFromQuaternion(values[0], values[1], values[2], values[3]);
++    dispatch(DeviceOrientationData::create(alpha, beta, gamma, type == SensorType::AbsoluteOrientation));
 +}
 +
 +void SensorDeviceOrientationClient::sensorFailed(SensorType type)
 +{
-+    if (type != SensorType::Gravity)
++    if (type != m_source || !m_updating)
 +        return;
-+    // "If an implementation can never provide orientation information, the
-+    // event should be fired with the alpha, beta and gamma attributes set to null."
-+    dispatch(DeviceOrientationData::create());
++    switch (type) {
++    case SensorType::RelativeOrientation:
++        observe(SensorType::AbsoluteOrientation);
++        return;
++    case SensorType::AbsoluteOrientation:
++        observe(SensorType::Gravity);
++        return;
++    default:
++        // "If an implementation can never provide orientation information, the
++        // event should be fired with the alpha, beta and gamma attributes set to null."
++        dispatch(DeviceOrientationData::create());
++        return;
++    }
 +}
 +
 +void SensorDeviceOrientationClient::dispatch(Ref<DeviceOrientationData>&& data)
@@ -21594,10 +22482,10 @@ index 0000000000000000000000000000000000000000..74274ea59a9449b56b9f6c125d8368b0
 +#endif // ENABLE(GENERIC_SENSORS) && ENABLE(DEVICE_ORIENTATION) && !PLATFORM(IOS_FAMILY)
 diff --git a/Source/WebCore/Modules/sensors/SensorDeviceClients.h b/Source/WebCore/Modules/sensors/SensorDeviceClients.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..d1be972a9cb2350bbd22d46dadf0877994d6e3fc
+index 0000000000000000000000000000000000000000..d03f6fa623e0f0d0e4ee459b6a18efa4e3baa392
 --- /dev/null
 +++ b/Source/WebCore/Modules/sensors/SensorDeviceClients.h
-@@ -0,0 +1,105 @@
+@@ -0,0 +1,113 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#pragma once
@@ -21657,10 +22545,11 @@ index 0000000000000000000000000000000000000000..d1be972a9cb2350bbd22d46dadf08779
 +    RefPtr<DeviceMotionData> m_lastMotion;
 +};
 +
-+// DeviceOrientationEvent from the page's sensors. Without a magnetometer or a
-+// gyroscope only beta and gamma are known, from which way gravity pulls;
-+// alpha is null and absolute false. A device without an accelerometer gets
-+// one event with every angle null.
++// DeviceOrientationEvent from the page's sensors: the relative orientation
++// sensor (absolute false), else the absolute one (absolute true), as
++// Chromium. Without either (no gyroscope) only beta and gamma are known, from
++// which way gravity pulls; alpha is null and absolute false. A device without
++// an accelerometer gets one event with every angle null.
 +class SensorDeviceOrientationClient final : public DeviceOrientationClient, public SensorObserver, public CanMakeCheckedPtr<SensorDeviceOrientationClient>, public RefCounted<SensorDeviceOrientationClient> {
 +    WTF_MAKE_TZONE_ALLOCATED(SensorDeviceOrientationClient);
 +    WTF_OVERRIDE_DELETE_FOR_CHECKED_PTR(SensorDeviceOrientationClient);
@@ -21680,6 +22569,9 @@ index 0000000000000000000000000000000000000000..d1be972a9cb2350bbd22d46dadf08779
 +    // The tilt (beta, gamma) of a device on which gravity pulls this way, in
 +    // degrees, as the DeviceOrientation Event specification defines them.
 +    static std::pair<double, double> tiltFromGravity(double x, double y, double z);
++    // Alpha, beta and gamma (degrees) of the orientation a unit quaternion
++    // (x, y, z, w) turns the device by.
++    static std::array<double, 3> anglesFromQuaternion(double x, double y, double z, double w);
 +
 +private:
 +    // DeviceOrientationClient
@@ -21695,8 +22587,12 @@ index 0000000000000000000000000000000000000000..d1be972a9cb2350bbd22d46dadf08779
 +
 +    void dispatch(Ref<DeviceOrientationData>&&);
 +
++    void observe(SensorType);
++
 +    WeakPtr<Page> m_page;
 +    bool m_updating { false };
++    // The sensor the events are made from now.
++    SensorType m_source { SensorType::RelativeOrientation };
 +    RefPtr<DeviceOrientationData> m_lastOrientation;
 +};
 +
@@ -29170,7 +30066,7 @@ index 16a88804a1baa39ccdd9fc2870b6e2524d941298..1a86420e98d4a2aa3bf4b158279ec690
 +    )
 +endif ()
 diff --git a/Source/WebCore/Sources.txt b/Source/WebCore/Sources.txt
-index 7dba487e979fa82a190a72ba7961e05dfefa20ce..fe5333f5bc5da328e9709f89f9a4839670ba6461 100644
+index 7dba487e979fa82a190a72ba7961e05dfefa20ce..637679905bbf1e5405ffb330a90a8b9fef248ed8 100644
 --- a/Source/WebCore/Sources.txt
 +++ b/Source/WebCore/Sources.txt
 @@ -404,6 +404,7 @@ Modules/push-api/ServiceWorkerRegistrationPushAPI.cpp
@@ -29181,11 +30077,15 @@ index 7dba487e979fa82a190a72ba7961e05dfefa20ce..fe5333f5bc5da328e9709f89f9a48396
  Modules/reporting/Report.cpp
  Modules/reporting/ReportBody.cpp
  Modules/reporting/ReportingObserver.cpp
-@@ -413,6 +414,11 @@ Modules/screen-wake-lock/NavigatorScreenWakeLock.cpp
+@@ -413,6 +414,15 @@ Modules/screen-wake-lock/NavigatorScreenWakeLock.cpp
  Modules/screen-wake-lock/WakeLock.cpp
  Modules/screen-wake-lock/WakeLockManager.cpp
  Modules/screen-wake-lock/WakeLockSentinel.cpp
 +Modules/sensors/Accelerometer.cpp
++Modules/sensors/AmbientLightSensor.cpp
++Modules/sensors/Gyroscope.cpp
++Modules/sensors/Magnetometer.cpp
++Modules/sensors/OrientationSensor.cpp
 +Modules/sensors/Sensor.cpp
 +Modules/sensors/SensorController.cpp
 +Modules/sensors/SensorDeviceClients.cpp
@@ -29193,7 +30093,7 @@ index 7dba487e979fa82a190a72ba7961e05dfefa20ce..fe5333f5bc5da328e9709f89f9a48396
  Modules/speech/LocalDOMWindowSpeechSynthesis.cpp
  Modules/speech/SpeechRecognition.cpp
  Modules/speech/SpeechRecognitionAlternative.cpp
-@@ -911,6 +917,7 @@ contentextensions/ContentExtensionParser.cpp
+@@ -911,6 +921,7 @@ contentextensions/ContentExtensionParser.cpp
  contentextensions/ContentExtensionRule.cpp
  contentextensions/ContentExtensionStringSerialization.cpp
  contentextensions/ContentExtensionStyleSheet.cpp
@@ -29201,7 +30101,16 @@ index 7dba487e979fa82a190a72ba7961e05dfefa20ce..fe5333f5bc5da328e9709f89f9a48396
  contentextensions/ContentExtensionsBackend.cpp
  contentextensions/DFA.cpp
  contentextensions/DFABytecodeCompiler.cpp
-@@ -3955,6 +3962,8 @@ JSAbortController.cpp
+@@ -3948,6 +3959,8 @@ WebCoreJSBuiltins.cpp @cost:4
+ // IDL bindings
+ // FIXME: We should probably move these into ${DerivedSources}/bindings/js/ so they get bundled with the custom bindings.
+ 
++JSAbsoluteOrientationSensor.cpp
++JSAmbientLightSensor.cpp
+ JSANGLEInstancedArrays.cpp
+ JSAacEncoderConfig.cpp
+ JSAbortAlgorithm.cpp
+@@ -3955,6 +3968,8 @@ JSAbortController.cpp
  JSAbortSignal.cpp
  JSAbstractRange.cpp
  JSAbstractWorker.cpp
@@ -29210,7 +30119,7 @@ index 7dba487e979fa82a190a72ba7961e05dfefa20ce..fe5333f5bc5da328e9709f89f9a48396
  JSAddEventListenerOptions.cpp
  JSAddressErrors.cpp
  JSAesCbcCfbParams.cpp
-@@ -4141,6 +4150,7 @@ JSCanvasFillRule.cpp
+@@ -4141,6 +4156,7 @@ JSCanvasFillRule.cpp
  JSCanvasFillStrokeStyles.cpp
  JSCanvasFilters.cpp
  JSCanvasGradient.cpp
@@ -29218,17 +30127,23 @@ index 7dba487e979fa82a190a72ba7961e05dfefa20ce..fe5333f5bc5da328e9709f89f9a48396
  JSCanvasImageData.cpp
  JSCanvasImageSmoothing.cpp
  JSCanvasLineCap.cpp
-@@ -4215,7 +4225,9 @@ JSCredentialPropertiesOutput.cpp
+@@ -4215,7 +4231,15 @@ JSCredentialPropertiesOutput.cpp
  JSCredentialRequestOptions.cpp
  JSCredentialsContainer.cpp
  JSFederatedCredentialRequestOptions.cpp
 +JSGravitySensor.cpp
++JSGyroscope.cpp
++JSGyroscopeSensorOptions.cpp
  JSIdentityCredentialRequestOptions.cpp
 +JSLinearAccelerationSensor.cpp
++JSMagnetometer.cpp
++JSMagnetometerSensorOptions.cpp
++JSOrientationSensor.cpp
++JSOrientationSensorOptions.cpp
  JSOTPCredentialRequestOptions.cpp
  JSCrypto.cpp
  JSCryptoAesKeyAlgorithm.cpp
-@@ -4914,6 +4926,7 @@ JSPermissionName.cpp
+@@ -4914,6 +4938,7 @@ JSPermissionName.cpp
  JSPermissionState.cpp
  JSPermissionStatus.cpp
  JSPermissions.cpp
@@ -29236,7 +30151,15 @@ index 7dba487e979fa82a190a72ba7961e05dfefa20ce..fe5333f5bc5da328e9709f89f9a48396
  JSPhotoCapabilities.cpp
  JSPhotoSettings.cpp
  JSPictureInPictureEvent.cpp
-@@ -4978,6 +4991,7 @@ JSRTCErrorDetailType.cpp
+@@ -4961,6 +4986,7 @@ JSQueuingStrategy.cpp
+ JSQueuingStrategySize.cpp
+ JSQuotaExceededError.cpp
+ JSQuotaExceededErrorOptions.cpp
++JSRelativeOrientationSensor.cpp
+ JSRTCAnswerOptions.cpp
+ JSRTCCertificate.cpp
+ JSRTCConfiguration.cpp
+@@ -4978,6 +5004,7 @@ JSRTCErrorDetailType.cpp
  JSRTCErrorEvent.cpp
  JSRTCIceCandidate.cpp
  JSRTCIceCandidateInit.cpp
@@ -29244,7 +30167,7 @@ index 7dba487e979fa82a190a72ba7961e05dfefa20ce..fe5333f5bc5da328e9709f89f9a48396
  JSRTCIceCandidateType.cpp
  JSRTCIceComponent.cpp
  JSRTCIceConnectionState.cpp
-@@ -5005,6 +5019,7 @@ JSRTCRtpCodec.cpp
+@@ -5005,6 +5032,7 @@ JSRTCRtpCodec.cpp
  JSRTCRtpCodecParameters.cpp
  JSRTCRtpContributingSource.cpp
  JSRTCRtpEncodingParameters.cpp
@@ -29252,7 +30175,7 @@ index 7dba487e979fa82a190a72ba7961e05dfefa20ce..fe5333f5bc5da328e9709f89f9a48396
  JSRTCRtpHeaderExtensionParameters.cpp
  JSRTCRtpParameters.cpp
  JSRTCRtpReceiver.cpp
-@@ -5191,6 +5206,9 @@ JSScrollTimelineOptions.cpp
+@@ -5191,6 +5219,9 @@ JSScrollTimelineOptions.cpp
  JSScrollToOptions.cpp
  JSSecurityPolicyViolationEvent.cpp
  JSSecurityPolicyViolationEventDisposition.cpp
@@ -31230,34 +32153,57 @@ index 9fd7993f8e74f3869dba244117d7f5ba1d3f2656..d9d3ca59e05764d28bbf9c735a21cb4f
      for (auto& readableStream : readableStreams) {
          auto detachedOrException = readableStream->runTransferSteps(downcast<JSDOMGlobalObject>(lexicalGlobalObject));
 diff --git a/Source/WebCore/bindings/js/WebCoreBuiltinNames.h b/Source/WebCore/bindings/js/WebCoreBuiltinNames.h
-index 6d3962f03ae12aa4f41c8cba628877c5efa76bba..62f0af5f26f8cad0c37a14a0f61d43e287263bab 100644
+index 6d3962f03ae12aa4f41c8cba628877c5efa76bba..5d8d02ed753376a8cc620afcf089ced6f74d8596 100644
 --- a/Source/WebCore/bindings/js/WebCoreBuiltinNames.h
 +++ b/Source/WebCore/bindings/js/WebCoreBuiltinNames.h
-@@ -63,6 +63,7 @@ namespace WebCore {
+@@ -62,7 +62,10 @@ namespace WebCore {
+ 
  #define WEBCORE_COMMON_PRIVATE_IDENTIFIERS_EACH_PROPERTY_NAME(macro) \
      macro(AbortSignal) \
++    macro(AbsoluteOrientationSensor) \
      macro(AbstractRange) \
 +    macro(Accelerometer) \
++    macro(AmbientLightSensor) \
      macro(AnalyserNode) \
      macro(Animation) \
      macro(AnimationEffect) \
-@@ -271,6 +272,7 @@ namespace WebCore {
+@@ -271,6 +274,8 @@ namespace WebCore {
      macro(GeolocationCoordinates) \
      macro(GeolocationPosition) \
      macro(GeolocationPositionError) \
 +    macro(GravitySensor) \
++    macro(Gyroscope) \
      macro(HighlightRegistry) \
      macro(Highlight) \
      macro(HTMLAttachmentElement) \
-@@ -308,6 +310,7 @@ namespace WebCore {
+@@ -308,8 +313,10 @@ namespace WebCore {
      macro(IntersectionObserverEntry) \
      macro(LargestContentfulPaint) \
      macro(KeyframeEffect) \
 +    macro(LinearAccelerationSensor) \
      macro(Lock) \
      macro(LockManager) \
++    macro(Magnetometer) \
      macro(ManagedMediaSource) \
-@@ -414,6 +417,7 @@ namespace WebCore {
+     macro(ManagedSourceBuffer) \
+     macro(MathMLAnchorElement) \
+@@ -362,6 +369,7 @@ namespace WebCore {
+     macro(OfflineAudioContext) \
+     macro(OffscreenCanvas) \
+     macro(OffscreenCanvasRenderingContext2D) \
++    macro(OrientationSensor) \
+     macro(Origin) \
+     macro(OscillatorNode) \
+     macro(PaintEvent) \
+@@ -398,6 +406,7 @@ namespace WebCore {
+     macro(PushSubscription) \
+     macro(PushSubscriptionChangeEvent) \
+     macro(PushSubscriptionOptions) \
++    macro(RelativeOrientationSensor) \
+     macro(Report) \
+     macro(ReportBody) \
+     macro(ReportingObserver) \
+@@ -414,6 +423,7 @@ namespace WebCore {
      macro(RTCError) \
      macro(RTCErrorEvent) \
      macro(RTCIceCandidate) \
@@ -31265,7 +32211,7 @@ index 6d3962f03ae12aa4f41c8cba628877c5efa76bba..62f0af5f26f8cad0c37a14a0f61d43e2
      macro(RTCIceTransport) \
      macro(RTCPeerConnection) \
      macro(RTCPeerConnectionIceEvent) \
-@@ -439,6 +443,8 @@ namespace WebCore {
+@@ -439,6 +449,8 @@ namespace WebCore {
      macro(RemotePlayback) \
      macro(Request) \
      macro(Response) \
@@ -31274,7 +32220,7 @@ index 6d3962f03ae12aa4f41c8cba628877c5efa76bba..62f0af5f26f8cad0c37a14a0f61d43e2
      macro(SFrameTransformErrorEvent) \
      macro(SQLError) \
      macro(SQLResultSet) \
-@@ -488,6 +494,32 @@ namespace WebCore {
+@@ -488,6 +500,32 @@ namespace WebCore {
      macro(TrustedTypePolicyFactory) \
      macro(TrustedTypePolicyOptions) \
      macro(URLPattern) \
@@ -31307,7 +32253,7 @@ index 6d3962f03ae12aa4f41c8cba628877c5efa76bba..62f0af5f26f8cad0c37a14a0f61d43e2
      macro(UndoItem) \
      macro(UndoManager) \
      macro(VideoDecoder) \
-@@ -692,6 +724,7 @@ namespace WebCore {
+@@ -692,6 +730,7 @@ namespace WebCore {
      macro(ondeviceorientation) \
      macro(onnotificationclick) \
      macro(onnotificationclose) \
@@ -34878,31 +35824,43 @@ index 508b64bf39d2074357445b343e1056b1c3212411..b79af945ecdb1cf4eca1d8cec0fbd91c
  
          if (registeredListener->isPassive())
 diff --git a/Source/WebCore/dom/EventTargetFactory.in b/Source/WebCore/dom/EventTargetFactory.in
-index ec7469a0b5888a4dd43f47151aac29b04c467e61..67b805ab9b0c1f9154677f7beee4146065dd44aa 100644
+index ec7469a0b5888a4dd43f47151aac29b04c467e61..99ec7b52a3782bb6c98f07d5ee558e01b0db3cc9 100644
 --- a/Source/WebCore/dom/EventTargetFactory.in
 +++ b/Source/WebCore/dom/EventTargetFactory.in
-@@ -4,6 +4,7 @@ useNamespaceAsSuffix=true
+@@ -4,6 +4,9 @@ useNamespaceAsSuffix=true
  
  
  AbortSignal
++AbsoluteOrientationSensor conditional=GENERIC_SENSORS
 +Accelerometer conditional=GENERIC_SENSORS
++AmbientLightSensor conditional=GENERIC_SENSORS
  ApplePaySession conditional=APPLE_PAY
  AudioNode conditional=WEB_AUDIO
  AudioTrackList conditional=VIDEO
-@@ -21,10 +22,12 @@ EventSource
+@@ -21,10 +24,14 @@ EventSource
  FileReader
  FontFaceSet
  GPUDevice
 +GravitySensor conditional=GENERIC_SENSORS
++Gyroscope conditional=GENERIC_SENSORS
  IDBDatabase
  IDBOpenDBRequest
  IDBRequest
  IDBTransaction
 +LinearAccelerationSensor conditional=GENERIC_SENSORS
++Magnetometer conditional=GENERIC_SENSORS
  ManagedMediaSource conditional=MEDIA_SOURCE
  ManagedSourceBuffer conditional=MEDIA_SOURCE
  MediaController conditional=VIDEO
-@@ -88,3 +91,11 @@ WebXRLayer conditional=WEBXR
+@@ -47,6 +54,7 @@ PaymentResponse conditional=PAYMENT_REQUEST
+ Performance
+ PermissionStatus
+ PictureInPictureWindow conditional=PICTURE_IN_PICTURE_API
++RelativeOrientationSensor conditional=GENERIC_SENSORS
+ RemotePlayback conditional=WIRELESS_PLAYBACK_TARGET
+ RTCDataChannel conditional=WEB_RTC
+ RTCDtlsTransport conditional=WEB_RTC
+@@ -88,3 +96,11 @@ WebXRLayer conditional=WEBXR
  WebXRSession conditional=WEBXR
  WebXRSpace conditional=WEBXR
  WebXRSystem conditional=WEBXR
@@ -36681,7 +37639,7 @@ index a9fbbce2092bc854d3dd72e278353e3b7ca93530..377e5f695860354e908b89fbd6f458ae
  private:
      PDFJSDocument(LocalFrame&, const URL&);
 diff --git a/Source/WebCore/html/PermissionsPolicy.cpp b/Source/WebCore/html/PermissionsPolicy.cpp
-index 5d09d06405a00f502001362cffe9cae2d699b212..7294f0d6a24b9afc103e79b3d1c209062468fb98 100644
+index 5d09d06405a00f502001362cffe9cae2d699b212..f9a297ab3416c0da216d794da0ff6007ce28025f 100644
 --- a/Source/WebCore/html/PermissionsPolicy.cpp
 +++ b/Source/WebCore/html/PermissionsPolicy.cpp
 @@ -28,13 +28,24 @@
@@ -36722,7 +37680,18 @@ index 5d09d06405a00f502001362cffe9cae2d699b212..7294f0d6a24b9afc103e79b3d1c20906
  #if ENABLE(DEVICE_ORIENTATION)
      case PermissionsPolicy::Feature::Gyroscope:
          return "Gyroscope"_s;
-@@ -104,6 +121,72 @@ static ASCIILiteral toFeatureNameForLogging(PermissionsPolicy::Feature feature)
+@@ -77,6 +94,10 @@ static ASCIILiteral toFeatureNameForLogging(PermissionsPolicy::Feature feature)
+     case PermissionsPolicy::Feature::Magnetometer:
+         return "Magnetometer"_s;
+ #endif
++#if ENABLE(GENERIC_SENSORS)
++    case PermissionsPolicy::Feature::AmbientLightSensor:
++        return "AmbientLightSensor"_s;
++#endif
+ #if ENABLE(WEB_AUTHN)
+     case PermissionsPolicy::Feature::PublickeyCredentialsGetRule:
+         return "PublickeyCredentialsGet"_s;
+@@ -104,6 +125,76 @@ static ASCIILiteral toFeatureNameForLogging(PermissionsPolicy::Feature feature)
      return ""_s;
  }
  
@@ -36766,6 +37735,10 @@ index 5d09d06405a00f502001362cffe9cae2d699b212..7294f0d6a24b9afc103e79b3d1c20906
 +    case PermissionsPolicy::Feature::Magnetometer:
 +        return "magnetometer"_s;
 +#endif
++#if ENABLE(GENERIC_SENSORS)
++    case PermissionsPolicy::Feature::AmbientLightSensor:
++        return "ambient-light-sensor"_s;
++#endif
 +#if ENABLE(WEB_AUTHN)
 +    case PermissionsPolicy::Feature::PublickeyCredentialsGetRule:
 +        return "publickey-credentials-get"_s;
@@ -36795,7 +37768,17 @@ index 5d09d06405a00f502001362cffe9cae2d699b212..7294f0d6a24b9afc103e79b3d1c20906
  // https://w3c.github.io/webappsec-permissions-policy/#serialized-policy-directive
  static std::pair<PermissionsPolicy::Feature, StringView> readFeatureIdentifier(StringView value)
  {
-@@ -135,13 +218,27 @@ static std::pair<PermissionsPolicy::Feature, StringView> readFeatureIdentifier(S
+@@ -128,6 +219,9 @@ static std::pair<PermissionsPolicy::Feature, StringView> readFeatureIdentifier(S
+     constexpr auto accelerometerToken { "accelerometer"_s };
+     constexpr auto magnetometerToken { "magnetometer"_s };
+ #endif
++#if ENABLE(GENERIC_SENSORS)
++    constexpr auto ambientLightSensorToken { "ambient-light-sensor"_s };
++#endif
+ #if ENABLE(WEB_AUTHN)
+     constexpr auto publickeyCredentialsGetRuleToken { "publickey-credentials-get"_s };
+     constexpr auto digitalCredentialsGetRuleToken { "digital-credentials-get"_s };
+@@ -135,13 +229,27 @@ static std::pair<PermissionsPolicy::Feature, StringView> readFeatureIdentifier(S
  #if ENABLE(WEBXR)
      constexpr auto xrSpatialTrackingToken { "xr-spatial-tracking"_s };
  #endif
@@ -36824,7 +37807,19 @@ index 5d09d06405a00f502001362cffe9cae2d699b212..7294f0d6a24b9afc103e79b3d1c20906
          feature = PermissionsPolicy::Feature::Camera;
          remainingValue = value.substring(cameraToken.length());
      } else if (value.startsWith(microphoneToken)) {
-@@ -240,6 +337,9 @@ static ASCIILiteral defaultAllowlistValue(PermissionsPolicy::Feature feature)
+@@ -185,6 +293,11 @@ static std::pair<PermissionsPolicy::Feature, StringView> readFeatureIdentifier(S
+         feature = PermissionsPolicy::Feature::Magnetometer;
+         remainingValue = value.substring(magnetometerToken.length());
+ #endif
++#if ENABLE(GENERIC_SENSORS)
++    } else if (value.startsWith(ambientLightSensorToken)) {
++        feature = PermissionsPolicy::Feature::AmbientLightSensor;
++        remainingValue = value.substring(ambientLightSensorToken.length());
++#endif
+ #if ENABLE(WEB_AUTHN)
+     } else if (value.startsWith(publickeyCredentialsGetRuleToken)) {
+         feature = PermissionsPolicy::Feature::PublickeyCredentialsGetRule;
+@@ -240,11 +353,17 @@ static ASCIILiteral defaultAllowlistValue(PermissionsPolicy::Feature feature)
      case PermissionsPolicy::Feature::ScreenWakeLock:
      case PermissionsPolicy::Feature::Fullscreen:
      case PermissionsPolicy::Feature::WebShare:
@@ -36834,7 +37829,15 @@ index 5d09d06405a00f502001362cffe9cae2d699b212..7294f0d6a24b9afc103e79b3d1c20906
  #if ENABLE(DEVICE_ORIENTATION)
      case PermissionsPolicy::Feature::Gyroscope:
      case PermissionsPolicy::Feature::Accelerometer:
-@@ -283,12 +383,47 @@ static bool isFeatureAllowedByDefaultAllowlist(PermissionsPolicy::Feature featur
+     case PermissionsPolicy::Feature::Magnetometer:
+ #endif
++#if ENABLE(GENERIC_SENSORS)
++    case PermissionsPolicy::Feature::AmbientLightSensor:
++#endif
+ #if ENABLE(WEB_AUTHN)
+     case PermissionsPolicy::Feature::PublickeyCredentialsGetRule:
+     case PermissionsPolicy::Feature::DigitalCredentialsGetRule:
+@@ -283,12 +402,47 @@ static bool isFeatureAllowedByDefaultAllowlist(PermissionsPolicy::Feature featur
      return false;
  }
  
@@ -36882,7 +37885,7 @@ index 5d09d06405a00f502001362cffe9cae2d699b212..7294f0d6a24b9afc103e79b3d1c20906
      return isFeatureAllowedByDefaultAllowlist(feature, origin, documentOrigin);
  }
  
-@@ -326,14 +461,74 @@ static Ref<SecurityOrigin> declaredOrigin(const HTMLIFrameElement& iframe)
+@@ -326,14 +480,74 @@ static Ref<SecurityOrigin> declaredOrigin(const HTMLIFrameElement& iframe)
      return document->securityOrigin();
  }
  
@@ -36958,7 +37961,7 @@ index 5d09d06405a00f502001362cffe9cae2d699b212..7294f0d6a24b9afc103e79b3d1c20906
      }
  
      return enabled;
-@@ -401,10 +596,13 @@ PermissionsPolicy::PolicyDirective PermissionsPolicy::processPermissionsPolicyAt
+@@ -401,10 +615,13 @@ PermissionsPolicy::PolicyDirective PermissionsPolicy::processPermissionsPolicyAt
  }
  
  // https://w3c.github.io/webappsec-permissions-policy/#algo-get-feature-value-for-origin
@@ -36975,7 +37978,7 @@ index 5d09d06405a00f502001362cffe9cae2d699b212..7294f0d6a24b9afc103e79b3d1c20906
  }
  
  // https://w3c.github.io/webappsec-permissions-policy/#algo-define-inherited-policy-in-container
-@@ -423,7 +621,7 @@ bool PermissionsPolicy::computeInheritedPolicyValueInContainer(Feature feature,
+@@ -423,7 +640,7 @@ bool PermissionsPolicy::computeInheritedPolicyValueInContainer(Feature feature,
  
      auto containerPolicy = ownerPermissionsPolicy->containerPolicy;
      if (auto iterator = containerPolicy.find(feature); iterator != containerPolicy.end())
@@ -36984,7 +37987,7 @@ index 5d09d06405a00f502001362cffe9cae2d699b212..7294f0d6a24b9afc103e79b3d1c20906
  
      return isFeatureAllowedByDefaultAllowlist(feature, origin, documentOrigin);
  }
-@@ -435,8 +633,63 @@ bool PermissionsPolicy::inheritedPolicyValueForFeature(Feature feature) const
+@@ -435,8 +652,63 @@ bool PermissionsPolicy::inheritedPolicyValueForFeature(Feature feature) const
      return m_inheritedPolicy.contains(feature);
  }
  
@@ -37049,10 +38052,10 @@ index 5d09d06405a00f502001362cffe9cae2d699b212..7294f0d6a24b9afc103e79b3d1c20906
      auto ownerPermissionsPolicy = document.ownerPermissionsPolicy();
      forEachFeature([&](auto feature) {
 diff --git a/Source/WebCore/html/PermissionsPolicy.h b/Source/WebCore/html/PermissionsPolicy.h
-index d83c028012f23ae242df57e0038dda65df1a3aef..086fd42fe4f252786edf99662c66bc68a7092ab0 100644
+index d83c028012f23ae242df57e0038dda65df1a3aef..7dc66f5c6c79183146a430112f80aeae5346944d 100644
 --- a/Source/WebCore/html/PermissionsPolicy.h
 +++ b/Source/WebCore/html/PermissionsPolicy.h
-@@ -57,6 +57,9 @@ public:
+@@ -57,11 +57,17 @@ public:
          SyncXHR,
          Fullscreen,
          WebShare,
@@ -37062,7 +38065,15 @@ index d83c028012f23ae242df57e0038dda65df1a3aef..086fd42fe4f252786edf99662c66bc68
  #if ENABLE(DEVICE_ORIENTATION)
          Gyroscope,
          Accelerometer,
-@@ -82,20 +85,23 @@ public:
+         Magnetometer,
+ #endif
++#if ENABLE(GENERIC_SENSORS)
++        AmbientLightSensor,
++#endif
+ #if ENABLE(WEB_AUTHN)
+         PublickeyCredentialsGetRule,
+         DigitalCredentialsGetRule,
+@@ -82,20 +88,23 @@ public:
  
      // InheritedPolicy contains enabled features.
      using InheritedPolicy = HashSet<Feature, IntHash<Feature>, WTF::StrongEnumHashTraits<Feature>>;
@@ -136114,7 +137125,7 @@ index 890f42a669ecff3e7dfcfcd0cff1184e03f5d289..9b189d6e07187fc6185cabb95fcf234b
  
  struct WebKit::ResourceLoadInfo {
 diff --git a/Source/WebKit/Shared/WebCoreArgumentCoders.serialization.in b/Source/WebKit/Shared/WebCoreArgumentCoders.serialization.in
-index 1592d815c2ff85825a27006ec9fc7d559abde82c..ff324b9ee6613fa0fccd923e1cbf760cbd7a7541 100644
+index 1592d815c2ff85825a27006ec9fc7d559abde82c..07bee552cd43973bd4d5811354a94da79deaa473 100644
 --- a/Source/WebKit/Shared/WebCoreArgumentCoders.serialization.in
 +++ b/Source/WebKit/Shared/WebCoreArgumentCoders.serialization.in
 @@ -1700,7 +1700,7 @@ header: <wtf/MachSendRight.h>
@@ -136163,7 +137174,7 @@ index 1592d815c2ff85825a27006ec9fc7d559abde82c..ff324b9ee6613fa0fccd923e1cbf760c
  
  enum class WebCore::ContentExtensionDefaultEnablement : bool
  using WebCore::ContentExtensionEnablement = std::pair<WebCore::ContentExtensionDefaultEnablement, HashSet<String>>;
-@@ -6912,6 +6924,9 @@ struct WebCore::OwnerPermissionsPolicyData {
+@@ -6912,11 +6924,17 @@ struct WebCore::OwnerPermissionsPolicyData {
      SyncXHR,
      Fullscreen,
      WebShare,
@@ -136173,7 +137184,15 @@ index 1592d815c2ff85825a27006ec9fc7d559abde82c..ff324b9ee6613fa0fccd923e1cbf760c
  #if ENABLE(DEVICE_ORIENTATION)
      Gyroscope,
      Accelerometer,
-@@ -6934,7 +6949,9 @@ struct WebCore::OwnerPermissionsPolicyData {
+     Magnetometer,
+ #endif
++#if ENABLE(GENERIC_SENSORS)
++    AmbientLightSensor,
++#endif
+ #if ENABLE(WEB_AUTHN)
+     PublickeyCredentialsGetRule,
+     DigitalCredentialsGetRule,
+@@ -6934,7 +6952,9 @@ struct WebCore::OwnerPermissionsPolicyData {
  
  class WebCore::PermissionsPolicy {
      WebCore::PermissionsPolicy::InheritedPolicy inheritedPolicy()
