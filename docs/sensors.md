@@ -137,7 +137,14 @@ vectors and light sensor, so nothing is made from the accelerometer there,
 and `devicemotion` has `rotationRate`. Checked on the emulator
 (`adb emu sensor set acceleration x:y:z`) with `tests/fixtures/sensors.html`:
 the three sensors, 60 Hz motion and orientation events, beta/gamma for
-tilted poses, and the sensors unregistered when the page goes away.
+tilted poses, and the sensors unregistered when the page goes away. The
+other interfaces were checked the same way on 29 November (`adb emu sensor set
+gyroscope 0.1:0.2:0.3`, `magnetic-field 22:5:-40`, `light 321`, acceleration
+tilted 45°): Gyroscope and Magnetometer read the values given, both
+orientation sensors a unit quaternion whose matrix has the 45° tilt,
+AmbientLightSensor 300 lux (321 rounded), `rotationRate` the gyroscope in
+degrees per second, `deviceorientation` alpha, beta 45 and gamma 0 from the
+relative orientation sensor, and `Sensor` readings at the 10 Hz asked for.
 
 ## Adding a sensor or a port
 
