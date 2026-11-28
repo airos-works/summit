@@ -18,6 +18,11 @@ summit_android_arch "$1"
 CERBERO_URL=https://github.com/Igalia/wpe-android-cerbero.git
 CERBERO_REV=ded35792
 
+# cerbero commits each extracted source and applies recipe patches with git am,
+# which needs an identity.
+export GIT_AUTHOR_NAME=cerbero GIT_AUTHOR_EMAIL=cerbero@localhost
+export GIT_COMMITTER_NAME=cerbero GIT_COMMITTER_EMAIL=cerbero@localhost
+
 mkdir -p "$SUMMIT_ANDROID_ROOT"
 if [ ! -d "$SUMMIT_CERBERO_DIR/.git" ]; then
     git clone "$CERBERO_URL" "$SUMMIT_CERBERO_DIR"
@@ -32,8 +37,12 @@ num_of_cpus = $SUMMIT_ANDROID_JOBS
 CBC
 fi
 
-# Summit's own recipes (libraries the engine needs that cerbero does not build).
+# Summit's own recipes (libraries the engine needs that cerbero does not build,
+# and cerbero's recipes with Summit's patches), with their patch directories.
 cp "$(dirname "$0")"/cerbero-recipes/*.recipe "$SUMMIT_CERBERO_DIR/recipes/"
+for patches in "$(dirname "$0")"/cerbero-recipes/*/; do
+    cp -r "$patches" "$SUMMIT_CERBERO_DIR/recipes/"
+done
 
 if [ ! -d "$SUMMIT_CERBERO_HOME/build-tools/bin" ] || [ ! -d "$SUMMIT_CERBERO_HOME/android-ndk-29" ]; then
     summit_cerbero bootstrap --system=no -j "$SUMMIT_ANDROID_JOBS"

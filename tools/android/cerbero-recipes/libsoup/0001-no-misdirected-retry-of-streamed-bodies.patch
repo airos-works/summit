@@ -1,0 +1,47 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Summit <summit@localhost>
+Date: Sun, 29 Nov 2026 00:00:00 +0000
+Subject: [PATCH] Do not resend a streamed request body on a 421
+
+A request body of unknown length (Fetch streaming uploads) has gone once
+sent; libsoup retried a Misdirected Request on a new connection with an
+empty body. Return the 421 instead, as browsers do
+(fetch/api/basic/request-upload.h2.any.js).
+---
+--- a/libsoup/soup-session.c
++++ b/libsoup/soup-session.c
+@@ -1311,6 +1311,16 @@
+ 	soup_session_redirect_message (session, msg, &item->error);
+ }
+ 
++/* A request body of unknown length (a stream the application writes as it
++ * goes, sent chunked or as HTTP/2 data frames) has gone once sent: the
++ * message cannot be sent again, so its response is the answer (Fetch's
++ * streaming uploads: a 421 is returned, not retried). */
++static gboolean
++request_body_can_be_resent (SoupMessage *msg)
++{
++        return soup_message_headers_get_encoding (soup_message_get_request_headers (msg)) != SOUP_ENCODING_CHUNKED;
++}
++
+ static void
+ misdirected_handler (SoupMessage *msg,
+ 		     gpointer     user_data)
+@@ -1320,7 +1330,7 @@
+ 
+         /* HTTP/2 messages may get the misdirected request status and MAY
+          * try a new connection */
+-        if (!soup_message_is_misdirected_retry (msg)) {
++        if (!soup_message_is_misdirected_retry (msg) && request_body_can_be_resent (msg)) {
+                 soup_message_set_is_misdirected_retry (msg, TRUE);
+                 soup_session_requeue_item (session,
+                                            item,
+@@ -2709,7 +2719,7 @@
+ 	}
+ 
+         if (soup_message_get_status (msg) == SOUP_STATUS_MISDIRECTED_REQUEST)
+-                return TRUE;
++                return request_body_can_be_resent (msg);
+ 
+ 	if (!soup_message_query_flags (msg, SOUP_MESSAGE_NO_REDIRECT)) {
+ 		return SOUP_SESSION_WOULD_REDIRECT_AS_GET (session, msg) ||
