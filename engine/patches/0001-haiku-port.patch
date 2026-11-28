@@ -159937,10 +159937,10 @@ index 0000000000000000000000000000000000000000..32afac36afaba708ccc9e96ffed25c5d
 +#endif
 diff --git a/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextAPIDebuggerHaiku.cpp b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextAPIDebuggerHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..8d855a10167a58df08bd297d04f14aee4bb7ef33
+index 0000000000000000000000000000000000000000..8dd707a45ad6b790776ca2a3d96b015496f7c166
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextAPIDebuggerHaiku.cpp
-@@ -0,0 +1,1942 @@
+@@ -0,0 +1,2119 @@
 +/* Copyright (C) 2026 Summit contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +// chrome.debugger and runtime.getContexts.
@@ -160004,6 +160004,11 @@ index 0000000000000000000000000000000000000000..8d855a10167a58df08bd297d04f14aee
 +#include <wtf/text/MakeString.h>
 +#include <wtf/text/StringBuilder.h>
 +#include <wtf/text/StringToIntegerConversion.h>
++#if ENABLE(WPE_PLATFORM)
++#include <wpe/GRefPtrWPE.h>
++#include <wpe/wpe-platform.h>
++#include <wtf/glib/GUniquePtr.h>
++#endif
 +#include <skia/codec/SkCodec.h>
 +#include <skia/codec/SkPngDecoder.h>
 +#include <skia/core/SkData.h>
@@ -161154,6 +161159,96 @@ index 0000000000000000000000000000000000000000..8d855a10167a58df08bd297d04f14aee
 +}
 +#endif
 +
++#if ENABLE(WPE_PLATFORM) && !PLATFORM(HAIKU)
++// CDP's buttons: left 1, right 2, middle 4, back 8, forward 16.
++static uint32_t cdpButtonMaskHaiku(const String& button)
++{
++    if (button == "left"_s)
++        return 1;
++    if (button == "right"_s)
++        return 2;
++    if (button == "middle"_s)
++        return 4;
++    if (button == "back"_s)
++        return 8;
++    if (button == "forward"_s)
++        return 16;
++    return 0;
++}
++
++// CDP's modifiers (Alt 1, Control 2, Meta 4, Shift 8) and held buttons, as WPE's.
++static WPEModifiers wpeModifiersHaiku(int modifiers, uint32_t buttons)
++{
++    unsigned result = 0;
++    if (modifiers & 1)
++        result |= WPE_MODIFIER_KEYBOARD_ALT;
++    if (modifiers & 2)
++        result |= WPE_MODIFIER_KEYBOARD_CONTROL;
++    if (modifiers & 4)
++        result |= WPE_MODIFIER_KEYBOARD_META;
++    if (modifiers & 8)
++        result |= WPE_MODIFIER_KEYBOARD_SHIFT;
++    if (buttons & 1)
++        result |= WPE_MODIFIER_POINTER_BUTTON1;
++    if (buttons & 2)
++        result |= WPE_MODIFIER_POINTER_BUTTON3;
++    if (buttons & 4)
++        result |= WPE_MODIFIER_POINTER_BUTTON2;
++    if (buttons & 8)
++        result |= WPE_MODIFIER_POINTER_BUTTON4;
++    if (buttons & 16)
++        result |= WPE_MODIFIER_POINTER_BUTTON5;
++    return static_cast<WPEModifiers>(result);
++}
++
++// WPE numbers buttons as X11 does: back and forward are 8 and 9.
++static unsigned wpeButtonHaiku(const String& button)
++{
++    if (button == "left"_s)
++        return WPE_BUTTON_PRIMARY;
++    if (button == "middle"_s)
++        return WPE_BUTTON_MIDDLE;
++    if (button == "right"_s)
++        return WPE_BUTTON_SECONDARY;
++    if (button == "back"_s)
++        return 8;
++    if (button == "forward"_s)
++        return 9;
++    return 0;
++}
++
++// The keyval of a key CDP names (KeyboardEvent.key): a named key, or the
++// character it types.
++static uint32_t wpeKeyValHaiku(const String& key)
++{
++    static constexpr std::pair<ASCIILiteral, uint32_t> named[] = {
++        { "Backspace"_s, WPE_KEY_BackSpace }, { "Tab"_s, WPE_KEY_Tab }, { "Enter"_s, WPE_KEY_Return }, { "Shift"_s, WPE_KEY_Shift_L },
++        { "Control"_s, WPE_KEY_Control_L }, { "Alt"_s, WPE_KEY_Alt_L }, { "Pause"_s, WPE_KEY_Pause }, { "CapsLock"_s, WPE_KEY_Caps_Lock },
++        { "Escape"_s, WPE_KEY_Escape }, { "PageUp"_s, WPE_KEY_Page_Up }, { "PageDown"_s, WPE_KEY_Page_Down }, { "End"_s, WPE_KEY_End },
++        { "Home"_s, WPE_KEY_Home }, { "ArrowLeft"_s, WPE_KEY_Left }, { "ArrowUp"_s, WPE_KEY_Up }, { "ArrowRight"_s, WPE_KEY_Right },
++        { "ArrowDown"_s, WPE_KEY_Down }, { "Insert"_s, WPE_KEY_Insert }, { "Delete"_s, WPE_KEY_Delete }, { "Meta"_s, WPE_KEY_Meta_L },
++        { "ContextMenu"_s, WPE_KEY_Menu },
++    };
++    for (auto& [name, value] : named) {
++        if (key == name)
++            return value;
++    }
++    if (key.length() >= 2 && key[0] == 'F' && isASCIIDigit(key[1])) {
++        if (auto number = parseInteger<int>(StringView { key }.substring(1)); number && *number >= 1 && *number <= 24)
++            return WPE_KEY_F1 + *number - 1;
++    }
++    // One character (a code point, perhaps two UTF-16 units).
++    if (key.isEmpty())
++        return 0;
++    auto codePoints = StringView { key }.codePoints();
++    auto iterator = codePoints.begin();
++    char32_t character = *iterator;
++    if (++iterator != codePoints.end())
++        return 0;
++    return wpe_unicode_to_keyval(character);
++}
++#endif
++
 +// A wheel notch's pixels, as NativeWebWheelEvent scales them.
 +static float wheelPixelsPerNotchHaiku()
 +{
@@ -161179,8 +161274,66 @@ index 0000000000000000000000000000000000000000..8d855a10167a58df08bd297d04f14aee
 +
 +static void dispatchMouseEventHaiku(WebExtensionDebuggerSessionHaiku& session, WebPageProxy& page, JSON::Object& parameters, DebuggerCompletionHaiku&& completion)
 +{
-+#if !PLATFORM(HAIKU)
-+    // FIXME (Summit, Android): simulated mouse events for WPE views.
++#if ENABLE(WPE_PLATFORM) && !PLATFORM(HAIKU)
++    // WPE (Android): the events a mouse gives the page's view, as WebDriver
++    // makes them (WebAutomationSessionWPE.cpp).
++    auto* view = page.wpeView();
++    auto type = parameters.getString("type"_s);
++    auto x = parameters.getDouble("x"_s);
++    auto y = parameters.getDouble("y"_s);
++    if (!view) {
++        completion(makeUnexpected(protocolErrorHaiku("The page has no view"_s, -32000)));
++        return;
++    }
++    if (!x || !y || !std::isfinite(*x) || !std::isfinite(*y)) {
++        completion(makeUnexpected(protocolErrorHaiku("Invalid parameters"_s, -32602)));
++        return;
++    }
++    double zoom = page.pageZoomFactor() > 0 ? page.pageZoomFactor() : 1;
++    double viewX = *x * zoom;
++    double viewY = *y * zoom;
++    int modifiers = parameters.getInteger("modifiers"_s).value_or(0);
++    GRefPtr<WPEEvent> event;
++    if (type == "mouseWheel"_s) {
++        // Notches, as WPE's wheel events come: it scrolls a line step for each.
++        auto notches = [](double pixels, int viewSize) {
++            return pixels ? -pixels / WebCore::Scrollbar::pixelsPerLineStep(viewSize) : 0.;
++        };
++        event = adoptGRef(wpe_event_scroll_new(view, WPE_INPUT_SOURCE_MOUSE, 0, wpeModifiersHaiku(modifiers, session.buttons),
++            notches(parameters.getDouble("deltaX"_s).value_or(0), wpe_view_get_width(view)), notches(parameters.getDouble("deltaY"_s).value_or(0), wpe_view_get_height(view)),
++            false, false, viewX, viewY));
++        wpe_view_event(view, event.get());
++        whenInputHandledHaiku(Ref { page }, WTF::move(completion));
++        return;
++    }
++    uint32_t previous = session.buttons;
++    auto buttonName = parameters.getString("button"_s);
++    uint32_t button = cdpButtonMaskHaiku(buttonName);
++    std::optional<int> given = parameters.getInteger("buttons"_s);
++    uint32_t buttons;
++    unsigned clicks = std::max(1, parameters.getInteger("clickCount"_s).value_or(1));
++    if (type == "mousePressed"_s || type == "mouseReleased"_s) {
++        bool pressed = type == "mousePressed"_s;
++        buttons = pressed ? (given ? static_cast<uint32_t>(*given) : previous) | button : (given ? static_cast<uint32_t>(*given) : previous) & ~button;
++        buttons &= 31;
++        unsigned wpeButton = wpeButtonHaiku(buttonName);
++        if (!wpeButton) {
++            completion(makeUnexpected(protocolErrorHaiku("Invalid parameters"_s, -32602)));
++            return;
++        }
++        event = adoptGRef(wpe_event_pointer_button_new(pressed ? WPE_EVENT_POINTER_DOWN : WPE_EVENT_POINTER_UP, view, WPE_INPUT_SOURCE_MOUSE, 0,
++            wpeModifiersHaiku(modifiers, buttons), wpeButton, viewX, viewY, pressed ? clicks : 0));
++    } else if (type == "mouseMoved"_s) {
++        buttons = (given ? static_cast<uint32_t>(*given) : previous) & 31;
++        event = adoptGRef(wpe_event_pointer_move_new(WPE_EVENT_POINTER_MOVE, view, WPE_INPUT_SOURCE_MOUSE, 0, wpeModifiersHaiku(modifiers, buttons), viewX, viewY, 0, 0));
++    } else {
++        completion(makeUnexpected(protocolErrorHaiku("Invalid parameters"_s, -32602)));
++        return;
++    }
++    session.buttons = buttons;
++    wpe_view_event(view, event.get());
++    whenInputHandledHaiku(Ref { page }, WTF::move(completion));
++#elif !PLATFORM(HAIKU)
 +    UNUSED_PARAM(session);
 +    UNUSED_PARAM(page);
 +    UNUSED_PARAM(parameters);
@@ -161267,12 +161420,6 @@ index 0000000000000000000000000000000000000000..8d855a10167a58df08bd297d04f14aee
 +
 +static void dispatchKeyEventHaiku(WebPageProxy& page, JSON::Object& parameters, DebuggerCompletionHaiku&& completion)
 +{
-+#if !PLATFORM(HAIKU)
-+    // FIXME (Summit, Android): simulated key events for WPE views.
-+    UNUSED_PARAM(page);
-+    UNUSED_PARAM(parameters);
-+    completion(makeUnexpected(protocolErrorHaiku("Input.dispatchKeyEvent is not supported here"_s, -32000)));
-+#else
 +    auto type = parameters.getString("type"_s);
 +    auto text = parameters.getString("text"_s);
 +    if (type == "char"_s) {
@@ -161287,6 +161434,36 @@ index 0000000000000000000000000000000000000000..8d855a10167a58df08bd297d04f14aee
 +        return;
 +    }
 +    bool down = type != "keyUp"_s;
++#if ENABLE(WPE_PLATFORM) && !PLATFORM(HAIKU)
++    // WPE (Android): the key's events as a keyboard gives them to the view
++    // (WebAutomationSessionWPE.cpp): its keyval, and the key code the
++    // display's keymap has for it.
++    auto* view = page.wpeView();
++    if (!view) {
++        completion(makeUnexpected(protocolErrorHaiku("The page has no view"_s, -32000)));
++        return;
++    }
++    auto key = parameters.getString("key"_s);
++    if (key.isEmpty())
++        key = text;
++    uint32_t keyVal = wpeKeyValHaiku(key);
++    if (!keyVal) {
++        completion(makeUnexpected(protocolErrorHaiku("Invalid parameters"_s, -32602)));
++        return;
++    }
++    auto modifiers = static_cast<WPEModifiers>(wpeModifiersHaiku(parameters.getInteger("modifiers"_s).value_or(0), 0));
++    unsigned keyCode = 0;
++    GUniqueOutPtr<WPEKeymapEntry> entries;
++    guint entriesCount = 0;
++    if (auto* keymap = wpe_display_get_keymap(wpe_view_get_display(view)); keymap && wpe_keymap_get_entries_for_keyval(keymap, keyVal, &entries.outPtr(), &entriesCount) && entriesCount)
++        keyCode = entries.get()[0].keycode;
++    GRefPtr<WPEEvent> event = adoptGRef(wpe_event_keyboard_new(down ? WPE_EVENT_KEYBOARD_KEY_DOWN : WPE_EVENT_KEYBOARD_KEY_UP, view, WPE_INPUT_SOURCE_KEYBOARD, 0, modifiers, keyCode, keyVal));
++    wpe_view_event(view, event.get());
++#elif !PLATFORM(HAIKU)
++    UNUSED_PARAM(down);
++    completion(makeUnexpected(protocolErrorHaiku("Input.dispatchKeyEvent is not supported here"_s, -32000)));
++    return;
++#else
 +    WebKeyboardEventData keyboard;
 +    keyboard.key = parameters.getString("key"_s);
 +    keyboard.code = parameters.getString("code"_s);
@@ -161308,6 +161485,7 @@ index 0000000000000000000000000000000000000000..8d855a10167a58df08bd297d04f14aee
 +    keyboard.isKeypad = parameters.getBoolean("isKeypad"_s).value_or(false) || parameters.getInteger("location"_s).value_or(0) == 3;
 +    WebEventData event { down ? WebEventType::KeyDown : WebEventType::KeyUp, webModifiersHaiku(parameters.getInteger("modifiers"_s).value_or(0)), MonotonicTime::now() };
 +    page.handleKeyboardEvent(NativeWebKeyboardEvent::createSynthesizedHaiku({ WTF::move(event), WTF::move(keyboard) }));
++#endif
 +    // Editing commands the key stands for (selectAll, deleteWordBackward...).
 +    if (down) {
 +        if (RefPtr commands = parameters.getArray("commands"_s)) {
@@ -161319,7 +161497,6 @@ index 0000000000000000000000000000000000000000..8d855a10167a58df08bd297d04f14aee
 +        }
 +    }
 +    whenInputHandledHaiku(Ref { page }, WTF::move(completion));
-+#endif
 +}
 +
 +// ---- Page.captureScreenshot ----
@@ -166496,10 +166673,10 @@ index 0000000000000000000000000000000000000000..c034595d6ed3a30297c2fbb58e3890a3
 +#endif
 diff --git a/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextAPITabsHaiku.cpp b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextAPITabsHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..ae75d39b10b002b6ed725e67e955c84d3b335101
+index 0000000000000000000000000000000000000000..994c279fccc2c76545b5722365a116dae0eac7eb
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextAPITabsHaiku.cpp
-@@ -0,0 +1,792 @@
+@@ -0,0 +1,817 @@
 +/*
 + * Copyright (C) 2023-2024 Apple Inc. All rights reserved.
 + *
@@ -166544,6 +166721,10 @@ index 0000000000000000000000000000000000000000..ae75d39b10b002b6ed725e67e955c84d
 +#include "WebPageProxy.h"
 +#include "WebProcessProxy.h"
 +#include "WebViewPrivate.h"
++#if !PLATFORM(HAIKU)
++#include "ImageOptions.h"
++#include <WebCore/ShareableBitmap.h>
++#endif
 +#if PLATFORM(HAIKU)
 +#include <Bitmap.h>
 +#endif
@@ -167155,52 +167336,14 @@ index 0000000000000000000000000000000000000000..ae75d39b10b002b6ed725e67e955c84d
 +    }
 +}
 +
-+// The picture is the frame the tab's view is showing: the page as composited,
-+// in device pixels (twice the CSS size on a 200% screen, as in other browsers).
-+void WebExtensionContext::tabsCaptureVisibleTab(WebPageProxyIdentifier webPageProxyIdentifier, std::optional<WebExtensionWindowIdentifier> windowIdentifier, WebExtensionTab::ImageFormat imageFormat, uint8_t imageQuality, CompletionHandler<void(std::expected<URL, WebExtensionError>&&)>&& completionHandler)
++// The picture as a data URL, encoded off the main thread: encoding several
++// megapixels takes long enough to stall the browser.
++static void encodeCapturedTabHaiku(Vector<uint8_t>&& pixels, const SkImageInfo& info, size_t rowBytes, WebExtensionTab::ImageFormat imageFormat, uint8_t imageQuality, CompletionHandler<void(std::expected<URL, WebExtensionError>&&)>&& completionHandler)
 +{
 +    static constexpr auto apiName = "tabs.captureVisibleTab()"_s;
-+    RefPtr window = getWindow(windowIdentifier.value_or(WebExtensionWindowConstants::CurrentIdentifier), webPageProxyIdentifier);
-+    if (!window) {
-+        completionHandler(toWebExtensionError(apiName, nullString(), "window not found"_s));
-+        return;
-+    }
-+    RefPtr activeTab = window->activeTab();
-+    if (!activeTab) {
-+        completionHandler(toWebExtensionError(apiName, nullString(), "active tab not found"_s));
-+        return;
-+    }
-+    if (!activeTab->extensionHasPermission()) {
-+        completionHandler(toWebExtensionError(apiName, nullString(), "either the 'activeTab' permission or granted host permissions for the current website are required"_s));
-+        return;
-+    }
-+#if !PLATFORM(HAIKU)
-+    // FIXME (Summit, Android): capture with the page's snapshot.
-+    UNUSED_PARAM(imageFormat);
-+    UNUSED_PARAM(imageQuality);
-+    completionHandler(toWebExtensionError(apiName, nullString(), "capturing tabs is not supported here yet"_s));
-+#else
-+    RefPtr page = activeTab->nativePage();
-+    RefPtr client = page ? page->pageClient() : nullptr;
-+    auto frame = client ? static_cast<WebView&>(*client).presentedFrameHaiku() : nullptr;
-+    if (!frame || !frame->image) {
-+        completionHandler(URL { });
-+        return;
-+    }
-+    // Copy the pixels now: the frame's buffer belongs to the web process's
-+    // swap chain and goes back to it once a newer frame replaces this one.
-+    auto bounds = frame->image->Bounds();
-+    int width = bounds.IntegerWidth() + 1;
-+    int height = bounds.IntegerHeight() + 1;
-+    size_t rowBytes = frame->image->BytesPerRow();
-+    Vector<uint8_t> pixels(rowBytes * height);
-+    std::memcpy(pixels.mutableSpan().data(), frame->image->Bits(), pixels.size());
-+    frame = nullptr;
-+
-+    // Encoding several megapixels takes long enough to stall the browser.
 +    static NeverDestroyed<Ref<WorkQueue>> queue { WorkQueue::create("org.webkit.haiku.tabsCaptureVisibleTab"_s) };
-+    queue.get()->dispatch([pixels = WTF::move(pixels), width, height, rowBytes, imageFormat, imageQuality, completionHandler = WTF::move(completionHandler)]() mutable {
-+        SkPixmap pixmap(SkImageInfo::Make(width, height, kBGRA_8888_SkColorType, kPremul_SkAlphaType), pixels.span().data(), rowBytes);
++    queue.get()->dispatch([pixels = WTF::move(pixels), info, rowBytes, imageFormat, imageQuality, completionHandler = WTF::move(completionHandler)]() mutable {
++        SkPixmap pixmap(info, pixels.span().data(), rowBytes);
 +        SkDynamicMemoryWStream stream;
 +        bool encoded = false;
 +        if (imageFormat == WebExtensionTab::ImageFormat::JPEG) {
@@ -167222,6 +167365,65 @@ index 0000000000000000000000000000000000000000..ae75d39b10b002b6ed725e67e955c84d
 +            }
 +            completionHandler(URL { dataURL });
 +        });
++    });
++}
++
++// The picture is the frame the tab's view is showing: the page as composited,
++// in device pixels (twice the CSS size on a 200% screen, as in other browsers).
++void WebExtensionContext::tabsCaptureVisibleTab(WebPageProxyIdentifier webPageProxyIdentifier, std::optional<WebExtensionWindowIdentifier> windowIdentifier, WebExtensionTab::ImageFormat imageFormat, uint8_t imageQuality, CompletionHandler<void(std::expected<URL, WebExtensionError>&&)>&& completionHandler)
++{
++    static constexpr auto apiName = "tabs.captureVisibleTab()"_s;
++    RefPtr window = getWindow(windowIdentifier.value_or(WebExtensionWindowConstants::CurrentIdentifier), webPageProxyIdentifier);
++    if (!window) {
++        completionHandler(toWebExtensionError(apiName, nullString(), "window not found"_s));
++        return;
++    }
++    RefPtr activeTab = window->activeTab();
++    if (!activeTab) {
++        completionHandler(toWebExtensionError(apiName, nullString(), "active tab not found"_s));
++        return;
++    }
++    if (!activeTab->extensionHasPermission()) {
++        completionHandler(toWebExtensionError(apiName, nullString(), "either the 'activeTab' permission or granted host permissions for the current website are required"_s));
++        return;
++    }
++    RefPtr page = activeTab->nativePage();
++#if PLATFORM(HAIKU)
++    RefPtr client = page ? page->pageClient() : nullptr;
++    auto frame = client ? static_cast<WebView&>(*client).presentedFrameHaiku() : nullptr;
++    if (!frame || !frame->image) {
++        completionHandler(URL { });
++        return;
++    }
++    // Copy the pixels now: the frame's buffer belongs to the web process's
++    // swap chain and goes back to it once a newer frame replaces this one.
++    auto bounds = frame->image->Bounds();
++    int width = bounds.IntegerWidth() + 1;
++    int height = bounds.IntegerHeight() + 1;
++    size_t rowBytes = frame->image->BytesPerRow();
++    Vector<uint8_t> pixels(rowBytes * height);
++    std::memcpy(pixels.mutableSpan().data(), frame->image->Bits(), pixels.size());
++    frame = nullptr;
++    encodeCapturedTabHaiku(WTF::move(pixels), SkImageInfo::Make(width, height, kBGRA_8888_SkColorType, kPremul_SkAlphaType), rowBytes, imageFormat, imageQuality, WTF::move(completionHandler));
++#else
++    // WPE (Android): the visible part of the page painted again into a bitmap
++    // by its web process, in device pixels. (What the GPU composited is not
++    // read back.)
++    if (!page) {
++        completionHandler(URL { });
++        return;
++    }
++    page->takeSnapshotLegacy({ }, { }, { SnapshotOption::VisibleContentRect, SnapshotOption::ExcludeSelectionHighlighting }, [imageFormat, imageQuality, completionHandler = WTF::move(completionHandler)](std::optional<WebCore::ShareableBitmap::Handle>&& handle) mutable {
++        RefPtr bitmap = handle ? WebCore::ShareableBitmap::create(WTF::move(*handle), WebCore::SharedMemory::Protection::ReadOnly) : nullptr;
++        auto image = bitmap ? bitmap->createPlatformImage(WebCore::BackingStoreCopy::DontCopyBackingStore) : nullptr;
++        SkPixmap pixmap;
++        if (!image || !image->peekPixels(&pixmap)) {
++            completionHandler(URL { });
++            return;
++        }
++        Vector<uint8_t> pixels(pixmap.computeByteSize());
++        std::memcpy(pixels.mutableSpan().data(), pixmap.addr(), pixels.size());
++        encodeCapturedTabHaiku(WTF::move(pixels), pixmap.info(), pixmap.rowBytes(), imageFormat, imageQuality, WTF::move(completionHandler));
 +    });
 +#endif
 +}

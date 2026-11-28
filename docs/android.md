@@ -230,9 +230,12 @@ cosmetic filtering), the badge count, the popup in a sheet with its mobile
 layout, and its dashboard in a tab. Still to do:
 
 1. The Haiku-only parts, each marked `FIXME (Summit, Android)`:
-   `tabs.captureVisibleTab`, debugger input, `cookies.onChanged` on libsoup,
-   idle state, opening downloads. Native messaging has
-   no Android counterpart.
+   `cookies.onChanged` on libsoup, idle state, opening downloads. Native
+   messaging has no Android counterpart. `tabs.captureVisibleTab` (the
+   page's snapshot) and `chrome.debugger`'s `Input.dispatchMouseEvent` and
+   `Input.dispatchKeyEvent` (WPE events, as WebDriver's) work: a test
+   extension's click focused an input, its keys typed into it and its
+   wheel scrolled 300 px.
 2. Native messaging (`runtime.sendNativeMessage`) for Safari extensions,
    whose native part is macOS or iOS code, has no Android counterpart, as
    on air/OS. Safari web extensions themselves install from an `.ipa` or a
