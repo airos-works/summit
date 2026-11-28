@@ -99,6 +99,46 @@ class Extensions(private val context: Context, private val browser: Browser) {
   private var nextRequest = 1L
   private val replies = HashMap<Long, (JSONObject) -> Unit>()
   private val handler = Handler(Looper.getMainLooper())
+  // ---------------------------------------------------------------- chrome.idle
+
+  private var lastActivityReport = 0L
+
+  /**
+   * The person touched the app or pressed a key: chrome.idle's "active". Reported at most every 5 s (the shortest
+   * interval an extension can ask about is 15 s). Summit sees only its own input: while another app is used, Summit's
+   * extensions see "idle", as they would on a computer whose browser is not used.
+   */
+  fun noteUserActivity() {
+    if (!ready) return
+    val now = android.os.SystemClock.uptimeMillis()
+    if (now - lastActivityReport < 5000) return
+    lastActivityReport = now
+    call(JSONObject().put("op", "userActivity"))
+  }
+
+  /** chrome.idle's "locked": the screen goes off; unlocking (or a screen without a lock coming on) is activity. */
+  private fun watchScreenLock() {
+    val receiver = object : android.content.BroadcastReceiver() {
+      override fun onReceive(receiverContext: Context, intent: android.content.Intent) {
+        val keyguard = receiverContext.getSystemService(android.app.KeyguardManager::class.java)
+        val locked = when (intent.action) {
+          android.content.Intent.ACTION_SCREEN_OFF -> true
+          android.content.Intent.ACTION_SCREEN_ON -> keyguard?.isKeyguardLocked ?: false
+          else -> false // ACTION_USER_PRESENT: unlocked
+        }
+        lastActivityReport = 0
+        call(JSONObject().put("op", "userActivity").put("locked", locked))
+      }
+    }
+    val filter = android.content.IntentFilter().apply {
+      addAction(android.content.Intent.ACTION_SCREEN_OFF)
+      addAction(android.content.Intent.ACTION_SCREEN_ON)
+      addAction(android.content.Intent.ACTION_USER_PRESENT)
+    }
+    androidx.core.content.ContextCompat.registerReceiver(context.applicationContext, receiver, filter,
+      androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED)
+  }
+
   private val notifications = ExtensionNotifications(context) { extension, notification, button ->
     val request = JSONObject().put("op", "notificationClicked").put("extension", extension).put("notification", notification)
     if (button != null) request.put("button", button)
@@ -113,6 +153,7 @@ class Extensions(private val context: Context, private val browser: Browser) {
     val catalog = File(context.filesDir, "extensions/catalog").apply { mkdirs() }
     ready = ExtensionsNative.initialize(sessionHandle, storage.absolutePath, catalog.absolutePath)
     if (!ready) return
+    watchScreenLock()
     // Package copies that builds before November 29, 2026 staged in the cache directory, one per extension per
     // run, never removed: the engine stages under extensions/ExtensionStaging now and removes what earlier runs left.
     Thread {

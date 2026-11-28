@@ -224,14 +224,24 @@ How it fits together on WPE:
   `SetBrowserTabDiscarded` does. The page budget leaves a page made in the
   last 30 s alone.
 
+Installed extensions load four at a time at startup (the engine holds at
+most eight packages being prepared; loading all at once left the ninth and
+later unloaded). Packages are staged under `extensions/ExtensionStaging`
+and unpacked archives kept in `extensions/ExtensionPackageCache`, as in
+air/OS's profile.
+
 Working on the emulator with uBlock Origin 1.77.4: installing from its XPI
 (approval dialog), loading at startup, blocking (webRequest, surrogates,
 cosmetic filtering), the badge count, the popup in a sheet with its mobile
 layout, and its dashboard in a tab. Still to do:
 
-1. The Haiku-only parts, each marked `FIXME (Summit, Android)`:
-   `cookies.onChanged` on libsoup, idle state, opening downloads. Native
-   messaging has no Android counterpart. `tabs.captureVisibleTab` (the
+1. The Haiku-only parts, each marked `FIXME (Summit, Android)`: opening
+   downloads. Native messaging has no Android counterpart.
+   `cookies.onChanged` works on libsoup (`USE(SUMMIT_COOKIE_CHANGES)`: the
+   jar's changes with their causes, as on air/OS's curl), and the cookies
+   API finds soup's cookies (their unpartitioned key is null, not empty).
+   `idle` reports what the app sees: its own touches and keys (an idle
+   state while another app is used) and the screen lock. `tabs.captureVisibleTab` (the
    page's snapshot) and `chrome.debugger`'s `Input.dispatchMouseEvent` and
    `Input.dispatchKeyEvent` (WPE events, as WebDriver's) work: a test
    extension's click focused an input, its keys typed into it and its
@@ -264,6 +274,22 @@ subdomains go to the host (the device has no hosts entries), passed to Summit
 as WebDriver's proxy capability. WebTransport (HTTP/3 over UDP) does not go
 through the proxy. WebDriver screenshots are painted in the web process on
 Android (the view has no snapshot there).
+
+HTTP/2 tests (`*.h2.*`) need the device to reach the wpt server directly:
+libsoup speaks HTTP/1.1 through a proxy. They run on a second emulator whose
+`/system/etc/hosts` has wpt's names (`./wpt make-hosts-file`, with 10.0.2.2,
+the host, for 127.0.0.1), with `SUMMIT_ANDROID_PROXY=none`:
+
+```
+avdmanager create avd -n api36_wpt -k "system-images;android-36;google_apis;x86_64" -d pixel_8
+emulator -avd api36_wpt -port 5556 -writable-system -no-window -no-audio -no-boot-anim \
+  -gpu swiftshader_indirect -no-snapshot-save &
+export ANDROID_SERIAL=emulator-5556
+adb root && adb remount && adb reboot     # once; then adb root && adb remount
+adb shell cat /system/etc/hosts > hosts; ./wpt make-hosts-file | sed 's/127.0.0.1/10.0.2.2/' >> hosts
+adb push hosts /system/etc/hosts
+SUMMIT_ANDROID_PROXY=none tools/android/run-wpt.sh WPT_DIR OUT fetch/api/basic/request-upload.h2.any.html
+```
 
 ## Status and plan
 
@@ -298,6 +324,13 @@ Done:
 - [x] Sensors: the Generic Sensor API and device motion and orientation
       from Android's sensors (`docs/sensors.md`).
 - [x] The arm64 APK builds (not yet run on a device).
+- [x] Fetch upload streams (a `ReadableStream` request body) on libsoup, as
+      air/OS's curl sends them: HTTP/2 data frames or HTTP/1.1 chunks, no
+      resending on 401 or 421 (`tools/android/cerbero-recipes/libsoup`
+      patches libsoup's 421 retry). On the Interop sample (333 tests) Android
+      now scores as air/OS does: the two h2 upload tests, its last
+      differences, pass on the hosts-file emulator above. Popups get Summit's web features too (they were
+      missing from pages made by `window.open()`).
 
 Next, in order:
 

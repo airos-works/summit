@@ -7209,15 +7209,22 @@ index 37efb86df101ead42bb909421bfce1c9a47e683a..b3df25d8c5dcaa68426dd7122657c0e0
  #include <ucontext.h>
  #else
 diff --git a/Source/WTF/wtf/PlatformUse.h b/Source/WTF/wtf/PlatformUse.h
-index a49b2f86ed54af526692b47ef4ba02887f403e69..640966d9312e7eb0b0b7139b595145b86be05578 100644
+index a49b2f86ed54af526692b47ef4ba02887f403e69..652ed1e7efa9bcd69a4380e7fb46b3ce53d1a700 100644
 --- a/Source/WTF/wtf/PlatformUse.h
 +++ b/Source/WTF/wtf/PlatformUse.h
-@@ -83,6 +83,19 @@
+@@ -83,6 +83,26 @@
  #define USE_SOUP 1
  #endif
  
 +#if PLATFORM(HAIKU)
 +#define USE_HAIKU 1
++#endif
++
++/* Summit: the network process reports each cookie change, with the cookie
++   and its cause (air/OS's curl cookie database; libsoup's cookie jar on
++   Android), for the cookieStore API's and extensions' change events. */
++#if (PLATFORM(HAIKU) && USE(CURL)) || (USE(SOUP) && USE(SUMMIT))
++#define USE_SUMMIT_COOKIE_CHANGES 1
 +#endif
 +
 +/* The Haiku port draws through app_server, with BView as the drawing target and
@@ -7232,7 +7239,7 @@ index a49b2f86ed54af526692b47ef4ba02887f403e69..640966d9312e7eb0b0b7139b595145b8
  #if USE(COORDINATED_GRAPHICS) && USE(THEME_ADWAITA) && USE(SKIA)
  #define USE_COORDINATED_GRAPHICS_ASYNC_SCROLLBAR 1
  #endif
-@@ -119,7 +132,7 @@
+@@ -119,7 +139,7 @@
  #define USE_WEB_THREAD 1
  #endif
  
@@ -7241,7 +7248,7 @@ index a49b2f86ed54af526692b47ef4ba02887f403e69..640966d9312e7eb0b0b7139b595145b8
  #define USE_PTHREADS 1
  #endif
  
-@@ -224,6 +237,8 @@
+@@ -224,6 +244,8 @@
  #elif PLATFORM(COCOA)
  /* OS X and IOS. Use CoreFoundation & GCD abstraction. */
  #define USE_COCOA_EVENT_LOOP 1
@@ -7250,7 +7257,7 @@ index a49b2f86ed54af526692b47ef4ba02887f403e69..640966d9312e7eb0b0b7139b595145b8
  #else
  #define USE_GENERIC_EVENT_LOOP 1
  #endif
-@@ -348,7 +363,7 @@
+@@ -348,7 +370,7 @@
  #define USE_GRAPHICS_CONTEXT_FILTERS 1
  #endif
  
@@ -111636,7 +111643,7 @@ index 0000000000000000000000000000000000000000..6a79d54fd0febf4af25bfce60575b20d
 +
 +#endif
 diff --git a/Source/WebCore/platform/network/soup/ResourceRequestSoup.cpp b/Source/WebCore/platform/network/soup/ResourceRequestSoup.cpp
-index 41c26aae596e6539f12ce415aa5f2a416c1158ff..c26271793ab272a9f3e35be2e384492d58a786a4 100644
+index 41c26aae596e6539f12ce415aa5f2a416c1158ff..cc596cc8a8b3b60c48dcb0c107bcf83195774c53 100644
 --- a/Source/WebCore/platform/network/soup/ResourceRequestSoup.cpp
 +++ b/Source/WebCore/platform/network/soup/ResourceRequestSoup.cpp
 @@ -84,8 +84,15 @@ GRefPtr<SoupMessage> ResourceRequest::createSoupMessage(BlobRegistryImpl& blobRe
@@ -111656,6 +111663,23 @@ index 41c26aae596e6539f12ce415aa5f2a416c1158ff..c26271793ab272a9f3e35be2e384492d
      if (!allowCookies())
          soup_message_disable_feature(soupMessage.get(), SOUP_TYPE_COOKIE_JAR);
  
+@@ -110,6 +117,16 @@ void ResourceRequest::updateSoupMessageBody(SoupMessage* soupMessage, BlobRegist
+         }
+     }
+ 
++#if USE(SUMMIT)
++    // A ReadableStream body: its length is unknown (HTTP/2 data frames,
++    // HTTP/1.1 chunks).
++    if (formData->isPendingStream()) {
++        GRefPtr<GInputStream> stream = webkitFormDataInputStreamNew(formData.releaseNonNull());
++        soup_message_set_request_body(soupMessage, nullptr, stream.get(), -1);
++        return;
++    }
++#endif
++
+     // Precompute the content length.
+     auto resolvedFormData = formData->resolveBlobReferences();
+     uint64_t length = 0;
 diff --git a/Source/WebCore/platform/network/soup/SynchronousLoaderClientSoup.cpp b/Source/WebCore/platform/network/soup/SynchronousLoaderClientSoup.cpp
 new file mode 100644
 index 0000000000000000000000000000000000000000..09e42d8e9a598aa58a68373c51c4d590e45a4466
@@ -111714,6 +111738,228 @@ index 0000000000000000000000000000000000000000..09e42d8e9a598aa58a68373c51c4d590
 +
 +#endif
 +
+diff --git a/Source/WebCore/platform/network/soup/WebKitFormDataInputStream.cpp b/Source/WebCore/platform/network/soup/WebKitFormDataInputStream.cpp
+index 368841a7cf92af747d499d7786260dbac6c48ce2..384a2d51f397a727f83ce196864cec015a855722 100644
+--- a/Source/WebCore/platform/network/soup/WebKitFormDataInputStream.cpp
++++ b/Source/WebCore/platform/network/soup/WebKitFormDataInputStream.cpp
+@@ -27,18 +27,46 @@
+ #include "WebKitFormDataInputStream.h"
+ 
+ #include "BlobData.h"
++#if USE(SUMMIT)
++#include "PendingStreamState.h"
++#include <wtf/Lock.h>
++#include <wtf/ThreadSafeRefCounted.h>
++#endif
+ #include <wtf/FileSystem.h>
+ #include <wtf/glib/GLibExtras.h>
+ #include <wtf/glib/WTFGType.h>
+ 
+ using namespace WebCore;
+ 
++#if USE(SUMMIT)
++// A body that is a ReadableStream (fetch upload streaming): the page's chunks
++// as they come, read without blocking; a read finds none yet until the page
++// sends more, and the source libsoup waits on wakes when it does. (As air/OS's
++// CurlFormDataStream: the length is unknown, so HTTP/2 data frames or HTTP/1.1
++// chunks.)
++struct PendingStreamWaiter : ThreadSafeRefCounted<PendingStreamWaiter> {
++    Lock lock;
++    GRefPtr<GSource> source WTF_GUARDED_BY_LOCK(lock);
++    void wake()
++    {
++        Locker locker { lock };
++        if (source)
++            g_source_set_ready_time(source.get(), 0);
++    }
++};
++#endif
++
+ struct _WebKitFormDataInputStreamPrivate {
+     RefPtr<FormData> formData;
+     GRefPtr<GInputStream> currentStream;
+     unsigned nextIndex;
+     long long currentStreamRangeLength;
+     bool canPoll;
++#if USE(SUMMIT)
++    // The pending stream is the current element.
++    RefPtr<PendingStreamState> pendingStream;
++    RefPtr<PendingStreamWaiter> pendingWaiter;
++#endif
+ };
+ 
+ static void webkitFormDataInputStreamPollableInterfaceInit(GPollableInputStreamInterface*);
+@@ -54,6 +82,10 @@ static bool webkitFormDataInputStreamCreateNextStream(WebKitFormDataInputStream*
+         priv->currentStream = nullptr;
+         priv->currentStreamRangeLength = BlobDataItem::toEndOfFile;
+     }
++#if USE(SUMMIT)
++    if (RefPtr pending = std::exchange(priv->pendingStream, nullptr))
++        pending->clearDataAvailableHandler();
++#endif
+ 
+     const auto& elements = priv->formData->elements();
+     if (elements.size() == priv->nextIndex)
+@@ -75,22 +107,71 @@ static bool webkitFormDataInputStreamCreateNextStream(WebKitFormDataInputStream*
+             }
+         }, [] (const FormDataElement::EncodedBlobData&) {
+             ASSERT_NOT_REACHED();
+-        }, [] (const FormDataElement::PendingStreamData&) {
++        }, [priv] (const FormDataElement::PendingStreamData&) {
++#if USE(SUMMIT)
++            priv->pendingStream = priv->formData->pendingStreamState();
++            if (RefPtr pending = priv->pendingStream) {
++                priv->pendingWaiter = adoptRef(*new PendingStreamWaiter);
++                pending->setDataAvailableHandler([waiter = Ref { *priv->pendingWaiter }] {
++                    waiter->wake();
++                });
++            }
++#else
+             ASSERT_NOT_REACHED();
++#endif
+         }
+     );
+ 
++#if USE(SUMMIT)
++    if (priv->pendingStream)
++        return true;
++#endif
+     return !!priv->currentStream;
+ }
+ 
++#if USE(SUMMIT)
++// Reads the page's stream: bytes, 0 at its end (the next element follows), or
++// -1 with G_IO_ERROR_WOULD_BLOCK until the page sends more.
++static gssize webkitFormDataInputStreamReadPending(WebKitFormDataInputStream* stream, void* buffer, gsize count, GError** error)
++{
++    RefPtr pending = stream->priv->pendingStream;
++    auto result = pending->readInto(std::span { static_cast<uint8_t*>(buffer), count });
++    if (!result) {
++        // The page's stream errored (a chunk that is not a Uint8Array).
++        g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_FAILED, "The request body stream failed");
++        return -1;
++    }
++    auto [bytes, ended] = *result;
++    if (bytes || ended)
++        return bytes;
++    g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_WOULD_BLOCK, "Waiting for the request body stream");
++    return -1;
++}
++#endif
++
+ static gssize webkitFormDataInputStreamRead(GInputStream* input, void* buffer, gsize count, GCancellable* cancellable, GError** error)
+ {
+     auto* stream = WEBKIT_FORM_DATA_INPUT_STREAM(input);
+     auto* priv = stream->priv;
++#if USE(SUMMIT)
++    if (!priv->currentStream && !priv->pendingStream)
++#else
+     if (!priv->currentStream)
++#endif
+         while (!webkitFormDataInputStreamCreateNextStream(stream, cancellable)) { }
+ 
++#if USE(SUMMIT)
++    while (priv->currentStream || priv->pendingStream) {
++        if (priv->pendingStream) {
++            auto bytesRead = webkitFormDataInputStreamReadPending(stream, buffer, count, error);
++            if (bytesRead)
++                return bytesRead;
++            while (!webkitFormDataInputStreamCreateNextStream(stream, cancellable)) { }
++            continue;
++        }
++#else
+     while (priv->currentStream) {
++#endif
+         auto bytesToRead = count;
+         if (priv->currentStreamRangeLength != BlobDataItem::toEndOfFile && static_cast<unsigned long long>(priv->currentStreamRangeLength) < count)
+             bytesToRead = priv->currentStreamRangeLength;
+@@ -120,6 +201,10 @@ static gboolean webkitFormDataInputStreamClose(GInputStream* input, GCancellable
+         priv->currentStreamRangeLength = BlobDataItem::toEndOfFile;
+     }
+     priv->nextIndex = priv->formData->elements().size();
++#if USE(SUMMIT)
++    if (RefPtr pending = std::exchange(priv->pendingStream, nullptr))
++        pending->clearDataAvailableHandler();
++#endif
+ 
+     return TRUE;
+ }
+@@ -171,18 +256,75 @@ static gboolean webkitFormDataInputStreamCanPoll(GPollableInputStream* stream)
+ static gboolean webkitFormDataInputStreamIsReadable(GPollableInputStream* stream)
+ {
+     auto* priv = WEBKIT_FORM_DATA_INPUT_STREAM(stream)->priv;
++#if USE(SUMMIT)
++    if (RefPtr pending = priv->pendingStream)
++        return pending->hasReadyData();
++    // The next element may be the page's stream, with nothing in it yet.
++    if (!priv->currentStream && priv->nextIndex < priv->formData->elements().size()
++        && std::holds_alternative<FormDataElement::PendingStreamData>(priv->formData->elements()[priv->nextIndex].data)) {
++        if (RefPtr pending = priv->formData->pendingStreamState())
++            return pending->hasReadyData();
++    }
++#endif
+     return priv->currentStream || priv->nextIndex < priv->formData->elements().size();
+ }
+ 
++#if USE(SUMMIT)
++static gboolean pendingStreamSourceDispatch(GSource* source, GSourceFunc callback, gpointer userData)
++{
++    g_source_set_ready_time(source, -1);
++    return callback ? callback(userData) : G_SOURCE_CONTINUE;
++}
++
++static GSourceFuncs pendingStreamSourceFuncs = {
++    nullptr, // prepare
++    nullptr, // check
++    pendingStreamSourceDispatch,
++    nullptr, // finalize
++    nullptr, // closure_callback
++    nullptr, // closure_marshal
++};
++#endif
++
+ static GSource* webkitFormDataInputStreamCreateSource(GPollableInputStream* stream, GCancellable* cancellable)
+ {
++#if USE(SUMMIT)
++    // Waiting on the page's stream: ready when it sends more (or ends).
++    auto* priv = WEBKIT_FORM_DATA_INPUT_STREAM(stream)->priv;
++    if (!priv->currentStream && !priv->pendingStream && priv->nextIndex < priv->formData->elements().size()
++        && std::holds_alternative<FormDataElement::PendingStreamData>(priv->formData->elements()[priv->nextIndex].data))
++        webkitFormDataInputStreamCreateNextStream(WEBKIT_FORM_DATA_INPUT_STREAM(stream), nullptr);
++    if (RefPtr waiter = priv->pendingStream ? priv->pendingWaiter : nullptr) {
++        GRefPtr<GSource> base = adoptGRef(g_source_new(&pendingStreamSourceFuncs, sizeof(GSource)));
++        {
++            Locker locker { waiter->lock };
++            waiter->source = base;
++        }
++        if (priv->pendingStream->hasReadyData())
++            g_source_set_ready_time(base.get(), 0);
++        return g_pollable_source_new_full(stream, base.get(), cancellable);
++    }
++#endif
+     GRefPtr<GSource> base = adoptGRef(g_timeout_source_new(0));
+     return g_pollable_source_new_full(stream, base.get(), cancellable);
+ }
+ 
++#if USE(SUMMIT)
++static gssize webkitFormDataInputStreamReadNonblocking(GPollableInputStream* pollable, void* buffer, gsize count, GError** error)
++{
++    auto* stream = WEBKIT_FORM_DATA_INPUT_STREAM(pollable);
++    // Files are not pollable (canPoll), so no element here blocks but the
++    // page's stream, which says so.
++    return webkitFormDataInputStreamRead(G_INPUT_STREAM(stream), buffer, count, nullptr, error);
++}
++#endif
++
+ static void webkitFormDataInputStreamPollableInterfaceInit(GPollableInputStreamInterface* iface)
+ {
+     iface->can_poll = webkitFormDataInputStreamCanPoll;
+     iface->is_readable = webkitFormDataInputStreamIsReadable;
+     iface->create_source = webkitFormDataInputStreamCreateSource;
++#if USE(SUMMIT)
++    iface->read_nonblocking = webkitFormDataInputStreamReadNonblocking;
++#endif
+ }
 diff --git a/Source/WebCore/platform/skia/DragImageSkia.cpp b/Source/WebCore/platform/skia/DragImageSkia.cpp
 index 5454f8c1c7b31abfb48d8d05bd1b08f04ec90ac4..7dbf2646fd6fd7b11a76dde28e4eea3bf649e811 100644
 --- a/Source/WebCore/platform/skia/DragImageSkia.cpp
@@ -121609,7 +121855,7 @@ index 328df5b3b8c51e3c68ebe75ff11556bede0d7e7c..8aff59754b58527f8ca1a27c0224fd56
      if (thirdPartyCookieBlockingMode() == ThirdPartyCookieBlockingMode::All || thirdPartyCookieBlockingMode() == ThirdPartyCookieBlockingMode::AllExceptPartitioned)
  #else
 diff --git a/Source/WebKit/NetworkProcess/Cookies/CookieStorage.h b/Source/WebKit/NetworkProcess/Cookies/CookieStorage.h
-index 3498558f5a876ac4be33c33cc434d1cac17f8f71..86b79f1bf4491ad67cff700c55c7168bbc2c620e 100644
+index 3498558f5a876ac4be33c33cc434d1cac17f8f71..1ae56f8bd4856a70b10481560015c61651c8d378 100644
 --- a/Source/WebKit/NetworkProcess/Cookies/CookieStorage.h
 +++ b/Source/WebKit/NetworkProcess/Cookies/CookieStorage.h
 @@ -26,6 +26,10 @@
@@ -121627,21 +121873,21 @@ index 3498558f5a876ac4be33c33cc434d1cac17f8f71..86b79f1bf4491ad67cff700c55c7168b
  
  void startObservingCookieChanges(NetworkStorageSession&, Function<void()>&&);
  void stopObservingCookieChanges(NetworkStorageSession&);
-+#if USE(CURL)
++#if USE(CURL) || USE(SUMMIT_COOKIE_CHANGES)
 +void startObservingCookieChangesWithDetails(NetworkStorageSession&, Function<void(Vector<WebCore::CookieChange>&&)>&&);
 +#endif
  
  }
  
 diff --git a/Source/WebKit/NetworkProcess/Cookies/WebCookieManager.cpp b/Source/WebKit/NetworkProcess/Cookies/WebCookieManager.cpp
-index 76b6404c6bc5b528955987a8d5d79afddc9e9158..4904495da6309b7971f001d11608508a742b7281 100644
+index 76b6404c6bc5b528955987a8d5d79afddc9e9158..87ec93ce9ee0a09ed36775a02a9b670c257f5318 100644
 --- a/Source/WebKit/NetworkProcess/Cookies/WebCookieManager.cpp
 +++ b/Source/WebKit/NetworkProcess/Cookies/WebCookieManager.cpp
 @@ -149,13 +149,29 @@ void WebCookieManager::notifyCookiesDidChange(PAL::SessionID sessionID)
      protect(m_process)->send(Messages::NetworkProcessProxy::CookiesDidChange(sessionID), 0);
  }
  
-+#if PLATFORM(HAIKU) && USE(CURL)
++#if USE(SUMMIT_COOKIE_CHANGES)
 +void WebCookieManager::notifyCookiesDidChange(PAL::SessionID sessionID, Vector<CookieChange>&& changes)
 +{
 +    ASSERT(RunLoop::isMain());
@@ -121653,7 +121899,7 @@ index 76b6404c6bc5b528955987a8d5d79afddc9e9158..4904495da6309b7971f001d11608508a
  void WebCookieManager::startObservingCookieChanges(PAL::SessionID sessionID)
  {
      if (CheckedPtr storageSession = m_process->storageSession(sessionID)) {
-+#if PLATFORM(HAIKU) && USE(CURL)
++#if USE(SUMMIT_COOKIE_CHANGES)
 +        WebKit::startObservingCookieChangesWithDetails(*storageSession, [weakThis = WeakPtr { *this }, sessionID](Vector<CookieChange>&& changes) {
 +            if (RefPtr protectedThis = weakThis.get())
 +                protectedThis->notifyCookiesDidChange(sessionID, WTF::move(changes));
@@ -121668,7 +121914,7 @@ index 76b6404c6bc5b528955987a8d5d79afddc9e9158..4904495da6309b7971f001d11608508a
  }
  
 diff --git a/Source/WebKit/NetworkProcess/Cookies/WebCookieManager.h b/Source/WebKit/NetworkProcess/Cookies/WebCookieManager.h
-index aae7c64b12a52b95b2b29cd27e26a62c3bff2587..33cce98eada3c5ad6297c08d4f298aca6433933c 100644
+index aae7c64b12a52b95b2b29cd27e26a62c3bff2587..ff8fd75747b5a4cc40106021bb3c1d9e9e45671d 100644
 --- a/Source/WebKit/NetworkProcess/Cookies/WebCookieManager.h
 +++ b/Source/WebKit/NetworkProcess/Cookies/WebCookieManager.h
 @@ -43,6 +43,7 @@ OBJC_CLASS NSHTTPCookieStorage;
@@ -121683,7 +121929,7 @@ index aae7c64b12a52b95b2b29cd27e26a62c3bff2587..33cce98eada3c5ad6297c08d4f298aca
  #endif
  
      void notifyCookiesDidChange(PAL::SessionID);
-+#if PLATFORM(HAIKU) && USE(CURL)
++#if USE(SUMMIT_COOKIE_CHANGES)
 +    void notifyCookiesDidChange(PAL::SessionID, Vector<WebCore::CookieChange>&&);
 +#endif
  
@@ -121804,6 +122050,30 @@ index b02792fe46e6dcf5849043e487a9596fc30d3d01..01cd68d2ffffbdfd17625d991a5337f3
 +}
 +#endif
 +
+ } // namespace WebKit
+diff --git a/Source/WebKit/NetworkProcess/Cookies/soup/CookieStorageSoup.cpp b/Source/WebKit/NetworkProcess/Cookies/soup/CookieStorageSoup.cpp
+index be2cb0af1a848dc5be4b412dacb0a22533da318e..a78dcb7808edce40d10c2125848afc465b69a513 100644
+--- a/Source/WebKit/NetworkProcess/Cookies/soup/CookieStorageSoup.cpp
++++ b/Source/WebKit/NetworkProcess/Cookies/soup/CookieStorageSoup.cpp
+@@ -29,9 +29,19 @@ void startObservingCookieChanges(NetworkStorageSession& storageSession, Function
+     storageSession.setCookieObserverHandler(WTF::move(callback));
+ }
+ 
++#if USE(SUMMIT_COOKIE_CHANGES)
++void startObservingCookieChangesWithDetails(NetworkStorageSession& storageSession, Function<void(Vector<WebCore::CookieChange>&&)>&& callback)
++{
++    storageSession.setCookieChangesHandler(WTF::move(callback));
++}
++#endif
++
+ void stopObservingCookieChanges(NetworkStorageSession& storageSession)
+ {
+     storageSession.setCookieObserverHandler(nullptr);
++#if USE(SUMMIT_COOKIE_CHANGES)
++    storageSession.setCookieChangesHandler(nullptr);
++#endif
+ }
+ 
  } // namespace WebKit
 diff --git a/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.cpp b/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.cpp
 index 48bd4d372724d10de347c001b8fde0ce7779c0c2..8edd076109d0def48469f196cde502ab1afcf026 100644
@@ -125822,6 +126092,56 @@ index 0000000000000000000000000000000000000000..c154227bed99ae57e87030293a24fd75
 +};
 +
 +} // namespace WebKit
+diff --git a/Source/WebKit/NetworkProcess/soup/NetworkDataTaskSoup.cpp b/Source/WebKit/NetworkProcess/soup/NetworkDataTaskSoup.cpp
+index c757917109d1bd73eac5e1321937ffda1597b714..e79aa63cb34527c64d8c4e49fb642780362b7cb7 100644
+--- a/Source/WebKit/NetworkProcess/soup/NetworkDataTaskSoup.cpp
++++ b/Source/WebKit/NetworkProcess/soup/NetworkDataTaskSoup.cpp
+@@ -167,11 +167,13 @@ void NetworkDataTaskSoup::createRequest(ResourceRequest&& request, WasBlockingCo
+         return;
+     }
+ 
++#if !USE(SUMMIT)
+     if (hasPendingStreamBody()) {
+         // Fetch upload streams are not yet supported by the Soup backend.
+         scheduleFailure(FailureType::InvalidURL);
+         return;
+     }
++#endif
+ 
+     restrictRequestReferrerToOriginIfNeeded(m_currentRequest);
+ 
+@@ -609,6 +611,16 @@ gboolean NetworkDataTaskSoup::authenticateCallback(SoupMessage* soupMessage, Sou
+     }
+     ASSERT(task->m_soupMessage.get() == soupMessage);
+ 
++#if USE(SUMMIT)
++    // A streamed request body (fetch with a ReadableStream) has gone and
++    // cannot be sent again with credentials: fail, as the Cocoa port and
++    // air/OS's curl backend do.
++    if (task->hasPendingStreamBody()) {
++        task->didFail(ResourceError { errorDomainWebKitInternal, 0, task->firstRequest().url(), "Fetch upload streams cannot handle 401"_s, ResourceError::Type::Cancellation });
++        return FALSE;
++    }
++#endif
++
+     task->authenticate(AuthenticationChallenge(soupMessage, soupAuth, retrying));
+     return TRUE;
+ }
+@@ -1510,6 +1522,14 @@ void NetworkDataTaskSoup::restartedCallback(SoupMessage* soupMessage, NetworkDat
+ 
+ void NetworkDataTaskSoup::didRestart()
+ {
++#if USE(SUMMIT)
++    // libsoup sends the message again (a 421 on a coalesced HTTP/2
++    // connection): a streamed body cannot be.
++    if (hasPendingStreamBody()) {
++        didFail(ResourceError { errorDomainWebKitInternal, 0, firstRequest().url(), "Fetch upload streams cannot be sent again"_s, ResourceError::Type::Cancellation });
++        return;
++    }
++#endif
+     m_networkLoadMetrics = NetworkLoadMetrics::emptyMetrics();
+     auto* metrics = soup_message_get_metrics(m_soupMessage.get());
+     m_networkLoadMetrics.fetchStart = MonotonicTime::fromRawSeconds(Seconds::fromMicroseconds(soup_message_metrics_get_fetch_start(metrics)).seconds());
 diff --git a/Source/WebKit/NetworkProcess/soup/NetworkProcessSoup.cpp b/Source/WebKit/NetworkProcess/soup/NetworkProcessSoup.cpp
 index a21e976b65cc326f4ca8dbddb68d0998f8c898d4..6a102059df71b585e9441e28708f55e91f0036bf 100644
 --- a/Source/WebKit/NetworkProcess/soup/NetworkProcessSoup.cpp
@@ -125834,6 +126154,118 @@ index a21e976b65cc326f4ca8dbddb68d0998f8c898d4..6a102059df71b585e9441e28708f55e9
  #include <WebCore/SoupNetworkSession.h>
  #include <libsoup/soup.h>
  #include <wtf/CallbackAggregator.h>
+diff --git a/Source/WebKit/NetworkProcess/soup/NetworkStorageSessionSoup.cpp b/Source/WebKit/NetworkProcess/soup/NetworkStorageSessionSoup.cpp
+index a970e757e8feb31ba7c213cb6564b356a9573401..30cad189d55ba46018437cfd4a519916d9bd2b24 100644
+--- a/Source/WebKit/NetworkProcess/soup/NetworkStorageSessionSoup.cpp
++++ b/Source/WebKit/NetworkProcess/soup/NetworkStorageSessionSoup.cpp
+@@ -44,6 +44,7 @@
+ #include <wtf/DateMath.h>
+ #include <wtf/MainThread.h>
+ #include <wtf/NeverDestroyed.h>
++#include <wtf/SetForScope.h>
+ #include <wtf/Vector.h>
+ #include <wtf/glib/GLibExtras.h>
+ #include <wtf/glib/GUniquePtr.h>
+@@ -126,6 +127,39 @@ void NetworkStorageSession::cookiesDidChange(NetworkStorageSession* session, Sou
+ {
+     if (session->m_cookieObserverHandler)
+         session->m_cookieObserverHandler();
++#if USE(SUMMIT_COOKIE_CHANGES)
++    // As cookies.onChanged tells them: a replaced cookie goes ("overwrite")
++    // before its successor comes; one deleted through this session (the
++    // cookie APIs, clearing data) is "explicit"; one that went past its
++    // expiry date is "expired"; any other removal is an already expired
++    // cookie written over it (Set-Cookie or document.cookie with a past
++    // date): "expired_overwrite".
++    if (session->m_cookieChangesHandler) {
++        auto hasExpired = [](SoupCookie* cookie) {
++            auto* expires = soup_cookie_get_expires(cookie);
++            if (!expires)
++                return false;
++            GDateTime* now = g_date_time_new_now_utc();
++            bool expired = g_date_time_compare(expires, now) <= 0;
++            g_date_time_unref(now);
++            return expired;
++        };
++        Vector<CookieChange> changes;
++        auto removal = [&] {
++            if (newCookie)
++                return CookieChangeCause::Overwrite;
++            if (session->m_deletingCookieExplicitlySummit)
++                return CookieChangeCause::Explicit;
++            return hasExpired(oldCookie) ? CookieChangeCause::Expired : CookieChangeCause::ExpiredOverwrite;
++        };
++        if (oldCookie)
++            changes.append({ Cookie(oldCookie), true, removal() });
++        if (newCookie)
++            changes.append({ Cookie(newCookie), false, CookieChangeCause::Explicit });
++        if (!changes.isEmpty())
++            session->m_cookieChangesHandler(WTF::move(changes));
++    }
++#endif
+ 
+ #if HAVE(COOKIE_CHANGE_LISTENER_API)
+     if (session->m_cookieChangeObservers.isEmpty())
+@@ -174,6 +208,23 @@ void NetworkStorageSession::setCookieStorage(GRefPtr<SoupCookieJar>&& jar)
+ #endif
+ }
+ 
++// Deletions this session makes, which its jar's "changed" signal reports
++// while they are made.
++void NetworkStorageSession::deleteCookieExplicitlySummit(SoupCookieJar* jar, SoupCookie* cookie) const
++{
++#if USE(SUMMIT_COOKIE_CHANGES)
++    SetForScope deleting { m_deletingCookieExplicitlySummit, true };
++#endif
++    soup_cookie_jar_delete_cookie(jar, cookie);
++}
++
++#if USE(SUMMIT_COOKIE_CHANGES)
++void NetworkStorageSession::setCookieChangesHandler(Function<void(Vector<CookieChange>&&)>&& handler)
++{
++    m_cookieChangesHandler = WTF::move(handler);
++}
++#endif
++
+ void NetworkStorageSession::setCookieObserverHandler(Function<void ()>&& handler)
+ {
+     m_cookieObserverHandler = WTF::move(handler);
+@@ -542,7 +593,7 @@ void NetworkStorageSession::replaceCookies(const Vector<Cookie>& cookies)
+ void NetworkStorageSession::deleteCookie(const Cookie& cookie, CompletionHandler<void()>&& completionHandler)
+ {
+     GUniquePtr<SoupCookie> targetCookie(cookie.toSoupCookie());
+-    soup_cookie_jar_delete_cookie(cookieStorage(), targetCookie.get());
++    deleteCookieExplicitlySummit(cookieStorage(), targetCookie.get());
+     completionHandler();
+ }
+ 
+@@ -562,7 +613,7 @@ void NetworkStorageSession::deleteCookie(const URL&, const URL& url, const Strin
+     for (GSList* iter = cookies.get(); iter; iter = g_slist_next(iter)) {
+         SoupCookie* cookie = static_cast<SoupCookie*>(iter->data);
+         if (!wasDeleted && cookieName == UTF8CStringView::unsafeFromUTF8(soup_cookie_get_name(cookie))) {
+-            soup_cookie_jar_delete_cookie(jar, cookie);
++            deleteCookieExplicitlySummit(jar, cookie);
+             wasDeleted = true;
+         }
+     }
+@@ -575,7 +626,7 @@ void NetworkStorageSession::deleteAllCookies(CompletionHandler<void()>&& complet
+     CookieList cookies(soup_cookie_jar_all_cookies(cookieJar));
+     for (GSList* item = cookies.get(); item; item = g_slist_next(item)) {
+         auto* cookie = static_cast<SoupCookie*>(item->data);
+-        soup_cookie_jar_delete_cookie(cookieJar, cookie);
++        deleteCookieExplicitlySummit(cookieJar, cookie);
+     }
+ 
+ #if HAVE(COOKIE_CHANGE_LISTENER_API)
+@@ -612,7 +663,7 @@ void NetworkStorageSession::deleteCookiesForHostnames(std::span<const String> ho
+                 continue;
+ 
+             if (soup_cookie_domain_matches(cookie, hostNameString.legacyCStringPointer()))
+-                soup_cookie_jar_delete_cookie(cookieJar, cookie);
++                deleteCookieExplicitlySummit(cookieJar, cookie);
+         }
+     }
+     completionHandler();
 diff --git a/Source/WebKit/NetworkProcess/webrtc/NetworkMDNSRegister.cpp b/Source/WebKit/NetworkProcess/webrtc/NetworkMDNSRegister.cpp
 index d963b6ef923b25b89841a5b4c067af8f0784d50a..74f9779818ce96535c1ec9cb628828c8669cef2e 100644
 --- a/Source/WebKit/NetworkProcess/webrtc/NetworkMDNSRegister.cpp
@@ -137082,10 +137514,31 @@ index 93795a9a7c59feb8b5fcccdbb0f79c4f722057fc..de6d22bf219eba873e69c2c524e9e5f0
      const auto decideThirdPartyCookieBlocking = [isOptInCookiePartitioningEnabled = isOptInCookiePartitioningEnabled()] (bool shouldAllowUnpartitionedCookies) {
          if (shouldAllowUnpartitionedCookies)
 diff --git a/Source/WebKit/Shared/NetworkStorageSession.h b/Source/WebKit/Shared/NetworkStorageSession.h
-index 04bfb854a2dae611ac4afa90715c69dafcea9def..910a59257c6867b235e36676033d28aaae85bf29 100644
+index 04bfb854a2dae611ac4afa90715c69dafcea9def..8d023a842a29cf27e57adc010ad5f0516856e4cf 100644
 --- a/Source/WebKit/Shared/NetworkStorageSession.h
 +++ b/Source/WebKit/Shared/NetworkStorageSession.h
-@@ -135,6 +135,7 @@ public:
+@@ -26,6 +26,9 @@
+ #pragma once
+ 
+ #include "WebPageProxyIdentifier.h"
++#if USE(SUMMIT_COOKIE_CHANGES)
++#include <WebCore/CookieChange.h>
++#endif
+ #include <WebCore/CookieChangeObserver.h>
+ #include <WebCore/CookieStorageSession.h>
+ #include <WebCore/FrameIdentifier.h>
+@@ -126,6 +129,10 @@ public:
+     void setCookieStorage(GRefPtr<SoupCookieJar>&&);
+     void setCookieAcceptPolicy(WebCore::HTTPCookieAcceptPolicy);
+     void setCookieObserverHandler(Function<void ()>&&);
++#if USE(SUMMIT_COOKIE_CHANGES)
++    // Each change of the jar, with its cookie and cause.
++    void setCookieChangesHandler(Function<void(Vector<WebCore::CookieChange>&&)>&&);
++#endif
+     void getCredentialFromPersistentStorage(const WebCore::ProtectionSpace&, GCancellable*, Function<void (WebCore::Credential&&)>&& completionHandler);
+     void saveCredentialToPersistentStorage(const WebCore::ProtectionSpace&, const WebCore::Credential&);
+     void replaceCookies(const Vector<WebCore::Cookie>&);
+@@ -135,6 +142,7 @@ public:
  
      WebCore::CookieJarDB& cookieDatabase() const;
      void setCookieDatabase(UniqueRef<WebCore::CookieJarDB>&&);
@@ -137093,9 +137546,19 @@ index 04bfb854a2dae611ac4afa90715c69dafcea9def..910a59257c6867b235e36676033d28aa
      void setCookiesFromHTTPResponse(const URL& firstParty, const URL&, const String&) const;
      void setCookieAcceptPolicy(WebCore::CookieAcceptPolicy) const;
      void setProxySettings(const WebCore::CurlProxySettings&);
-@@ -267,7 +268,14 @@ private:
+@@ -262,12 +270,24 @@ private:
+ 
+ #if USE(SOUP)
+     static void cookiesDidChange(NetworkStorageSession*, SoupCookie* oldCookie, SoupCookie* newCookie, SoupCookieJar*);
++    void deleteCookieExplicitlySummit(SoupCookieJar*, SoupCookie*) const;
+ 
+     WebCore::HTTPCookieAcceptPolicy m_cookieAcceptPolicy;
      GRefPtr<SoupCookieJar> m_cookieStorage;
      Function<void ()> m_cookieObserverHandler;
++#if USE(SUMMIT_COOKIE_CHANGES)
++    Function<void(Vector<WebCore::CookieChange>&&)> m_cookieChangesHandler;
++    mutable bool m_deletingCookieExplicitlySummit { false };
++#endif
  #elif USE(CURL)
 +    // The jar has one change handler: it serves both the cookie observer
 +    // (setCookieChangeHandler) and the cookieStore change listeners.
@@ -137220,14 +137683,14 @@ index 1592d815c2ff85825a27006ec9fc7d559abde82c..07bee552cd43973bd4d5811354a94da7
  using WebCore::OwnerPermissionsPolicyData::PolicyDirective = HashMap<WebCore::PermissionsPolicy::Feature, WebCore::Allowlist, IntHash<WebCore::PermissionsPolicy::Feature>, WTF::StrongEnumHashTraits<WebCore::PermissionsPolicy::Feature>>;
  
 diff --git a/Source/WebKit/Shared/WebCoreArgumentCodersNetwork.serialization.in b/Source/WebKit/Shared/WebCoreArgumentCodersNetwork.serialization.in
-index 219204814dae3776eaa86c1e91724afc8e57f886..a07920c19c053450070e8ee201e36ed4d97c6a16 100644
+index 219204814dae3776eaa86c1e91724afc8e57f886..dbe037019c0545b678cc6f70ab41e17d291da72c 100644
 --- a/Source/WebKit/Shared/WebCoreArgumentCodersNetwork.serialization.in
 +++ b/Source/WebKit/Shared/WebCoreArgumentCodersNetwork.serialization.in
 @@ -76,6 +76,23 @@ struct WebCore::Cookie {
      WebCore::Cookie::SameSitePolicy sameSite;
  };
  
-+#if PLATFORM(HAIKU) && USE(CURL)
++#if USE(SUMMIT_COOKIE_CHANGES)
 +headers: <WebCore/CookieChange.h>
 +
 +[CustomHeader] enum class WebCore::CookieChangeCause : uint8_t {
@@ -139551,7 +140014,7 @@ index d4d415b3d8dfa723539f4f93c8c08972048d7a05..71e5c7982f118a2d571275b815abedc1
      static ContentRuleListStore& defaultStoreSingleton();
      static Ref<ContentRuleListStore> storeWithPath(const WTF::String& storePath);
 diff --git a/Source/WebKit/UIProcess/API/APIHTTPCookieStore.cpp b/Source/WebKit/UIProcess/API/APIHTTPCookieStore.cpp
-index 232e124c97dd5eb474644203a2231e92eba77e65..ecb9600f37b14f7147930185193b104b2d540dfe 100644
+index 232e124c97dd5eb474644203a2231e92eba77e65..b9c02ea720d63a397fa1e8d219ce3b4138ca3834 100644
 --- a/Source/WebKit/UIProcess/API/APIHTTPCookieStore.cpp
 +++ b/Source/WebKit/UIProcess/API/APIHTTPCookieStore.cpp
 @@ -35,6 +35,7 @@
@@ -139661,7 +140124,7 @@ index 232e124c97dd5eb474644203a2231e92eba77e65..ecb9600f37b14f7147930185193b104b
          observer->cookiesDidChange(*this);
  }
  
-+#if PLATFORM(HAIKU) && USE(CURL)
++#if USE(SUMMIT_COOKIE_CHANGES)
 +void HTTPCookieStore::cookiesDidChange(const Vector<WebCore::CookieChange>& changes)
 +{
 +    Ref protectedThis { *this };
@@ -139681,14 +140144,14 @@ index 232e124c97dd5eb474644203a2231e92eba77e65..ecb9600f37b14f7147930185193b104b
  {
      if (auto* dataStore = m_owningDataStore.get())
 diff --git a/Source/WebKit/UIProcess/API/APIHTTPCookieStore.h b/Source/WebKit/UIProcess/API/APIHTTPCookieStore.h
-index fd697cbee3dcc5567ee77f1f47ac8cbf9df8d857..050c866809c93e4352dc23fa1b4d632bec22abe4 100644
+index fd697cbee3dcc5567ee77f1f47ac8cbf9df8d857..879a0b221992b87bb5c93860788d90e3c96d6856 100644
 --- a/Source/WebKit/UIProcess/API/APIHTTPCookieStore.h
 +++ b/Source/WebKit/UIProcess/API/APIHTTPCookieStore.h
 @@ -27,6 +27,9 @@
  
  #include "APIObject.h"
  #include <WebCore/Cookie.h>
-+#if PLATFORM(HAIKU) && USE(CURL)
++#if USE(SUMMIT_COOKIE_CHANGES)
 +#include <WebCore/CookieChange.h>
 +#endif
  #include <pal/SessionID.h>
@@ -139698,7 +140161,7 @@ index fd697cbee3dcc5567ee77f1f47ac8cbf9df8d857..050c866809c93e4352dc23fa1b4d632b
  public:
      virtual ~HTTPCookieStoreObserver() { }
      virtual void cookiesDidChange(HTTPCookieStore&) = 0;
-+#if PLATFORM(HAIKU) && USE(CURL)
++#if USE(SUMMIT_COOKIE_CHANGES)
 +    virtual void cookiesDidChange(HTTPCookieStore& store, const Vector<WebCore::CookieChange>&) { cookiesDidChange(store); }
 +#endif
  };
@@ -139720,7 +140183,7 @@ index fd697cbee3dcc5567ee77f1f47ac8cbf9df8d857..050c866809c93e4352dc23fa1b4d632b
      void unregisterObserver(HTTPCookieStoreObserver&);
  
      void cookiesDidChange();
-+#if PLATFORM(HAIKU) && USE(CURL)
++#if USE(SUMMIT_COOKIE_CHANGES)
 +    void cookiesDidChange(const Vector<WebCore::CookieChange>&);
 +#endif
 +#if (PLATFORM(HAIKU) && USE(CURL)) || USE(SUMMIT_EXTENSIONS)
@@ -140572,7 +141035,7 @@ index c31803950d4d66cc02796e2cd192d50bb31994e5..640849f11ec62305d51527982cce3b9f
  RefPtr<WebKit::WebExtension> webkitWebExtensionToImpl(WebKitWebExtension*);
  
 diff --git a/Source/WebKit/UIProcess/API/glib/WebKitWebView.cpp b/Source/WebKit/UIProcess/API/glib/WebKitWebView.cpp
-index 997b8ca09f58c40ae9180136cbd2e9cdcc669d2c..d8f9791e83135d3446e2d996a9102d7f61662adb 100644
+index 997b8ca09f58c40ae9180136cbd2e9cdcc669d2c..a427d3b70be75ed5f606468071d43d7871c28d77 100644
 --- a/Source/WebKit/UIProcess/API/glib/WebKitWebView.cpp
 +++ b/Source/WebKit/UIProcess/API/glib/WebKitWebView.cpp
 @@ -71,6 +71,9 @@
@@ -140627,18 +141090,51 @@ index 997b8ca09f58c40ae9180136cbd2e9cdcc669d2c..d8f9791e83135d3446e2d996a9102d7f
  WebKitWebExtensionContext* webkitWebViewGetWebExtensionContext(WebKitWebView *webView)
  {
      return webView->priv->webExtensionContext.get();
-@@ -899,6 +906,10 @@ static Ref<API::PageConfiguration> webkitWebViewCreatePageConfiguration(WebKitWe
+@@ -839,6 +846,22 @@ static bool webkitWebViewIsConstructed(WebKitWebView* webView)
+     return !!webView->priv->loadObserver;
+ }
+ 
++#if PLATFORM(WPE) && OS(ANDROID)
++// Summit for Android: the web features Summit's pages have on air/OS, put on
++// each settings object's preferences once, before the app changes any of
++// them. A page made by window.open() takes its view's own settings, which
++// webkitWebViewCreatePageConfiguration() never saw: without this, popups
++// lacked them (scoped custom element registries, the Navigation API...).
++static void applySummitWebPagePreferencesOnce(WebKitSettings* settings)
++{
++    static const char* key = "summit-web-page-preferences";
++    if (g_object_get_data(G_OBJECT(settings), key))
++        return;
++    g_object_set_data(G_OBJECT(settings), key, GINT_TO_POINTER(1));
++    applySummitWebPagePreferences(*webkitSettingsGetPreferences(settings));
++}
++#endif
++
+ static void webkitWebViewUpdateSettings(WebKitWebView* webView)
+ {
+     // The "settings" property is set on construction, and in that
+@@ -849,6 +872,9 @@ static void webkitWebViewUpdateSettings(WebKitWebView* webView)
+ 
+     Ref page = getPage(webView);
+     WebKitSettings* settings = webView->priv->settings.get();
++#if PLATFORM(WPE) && OS(ANDROID)
++    applySummitWebPagePreferencesOnce(settings);
++#endif
+     page->setPreferences(*webkitSettingsGetPreferences(settings));
+     page->setCanRunModal(webkit_settings_get_allow_modal_dialogs(settings));
+     page->setCustomUserAgent(String::fromUTF8(webkit_settings_get_user_agent(settings)));
+@@ -899,6 +925,10 @@ static Ref<API::PageConfiguration> webkitWebViewCreatePageConfiguration(WebKitWe
      auto pageConfiguration = API::PageConfiguration::create();
      pageConfiguration->setProcessPool(&webkitWebContextGetProcessPool(priv->context.get()));
      pageConfiguration->setPreferences(webkitSettingsGetPreferences(priv->settings.get()));
 +#if PLATFORM(WPE) && OS(ANDROID)
 +    // Summit for Android: the web features Summit's pages have on air/OS.
-+    applySummitWebPagePreferences(pageConfiguration->preferences());
++    applySummitWebPagePreferencesOnce(priv->settings.get());
 +#endif
      pageConfiguration->preferences().setAllowTestOnlyIPC(pageConfiguration->allowTestOnlyIPC());
      pageConfiguration->preferences().setUsesSingleWebProcess(pageConfiguration->processPool().usesSingleWebProcess());
      pageConfiguration->setRelatedPage(priv->relatedView ? &webkitWebViewGetPage(priv->relatedView) : nullptr);
-@@ -916,7 +927,7 @@ static Ref<API::PageConfiguration> webkitWebViewCreatePageConfiguration(WebKitWe
+@@ -916,7 +946,7 @@ static Ref<API::PageConfiguration> webkitWebViewCreatePageConfiguration(WebKitWe
          break;
      }
  
@@ -140647,7 +141143,7 @@ index 997b8ca09f58c40ae9180136cbd2e9cdcc669d2c..d8f9791e83135d3446e2d996a9102d7f
      if (WebKitWebExtensionContext *ctx = webkitWebViewGetWebExtensionContext(webView); priv->webExtensionMode != WEBKIT_WEB_EXTENSION_MODE_NONE && ctx) {
          RefPtr<WebExtensionContext> context = webkitWebExtensionContextToImpl(ctx);
          pageConfiguration->setCrossOriginAccessControlCheckEnabled(false);
-@@ -942,6 +953,14 @@ static Ref<API::PageConfiguration> webkitWebViewCreatePageConfiguration(WebKitWe
+@@ -942,6 +972,14 @@ static Ref<API::PageConfiguration> webkitWebViewCreatePageConfiguration(WebKitWe
  
      pageConfiguration->setDefaultWebsitePolicies(webkitWebsitePoliciesGetWebsitePolicies(priv->websitePolicies.get()));
  
@@ -140662,7 +141158,7 @@ index 997b8ca09f58c40ae9180136cbd2e9cdcc669d2c..d8f9791e83135d3446e2d996a9102d7f
      return pageConfiguration;
  }
  
-@@ -1051,7 +1070,7 @@ static void webkitWebViewConstructed(GObject* object)
+@@ -1051,7 +1089,7 @@ static void webkitWebViewConstructed(GObject* object)
      }
  #endif
  
@@ -140671,7 +141167,7 @@ index 997b8ca09f58c40ae9180136cbd2e9cdcc669d2c..d8f9791e83135d3446e2d996a9102d7f
      if (!priv->websitePolicies && priv->webExtensionMode != WEBKIT_WEB_EXTENSION_MODE_NONE)
          priv->websitePolicies = adoptGRef(webkit_website_policies_new_with_policies("autoplay", WEBKIT_AUTOPLAY_ALLOW, nullptr));
  #endif
-@@ -1195,7 +1214,7 @@ static void webkitWebViewSetProperty(GObject* object, guint propId, const GValue
+@@ -1195,7 +1233,7 @@ static void webkitWebViewSetProperty(GObject* object, guint propId, const GValue
      case PROP_DEFAULT_CONTENT_SECURITY_POLICY:
          webView->priv->defaultContentSecurityPolicy = UTF8CString::unsafeFromUTF8(g_value_get_string(value));
          break;
@@ -140680,7 +141176,7 @@ index 997b8ca09f58c40ae9180136cbd2e9cdcc669d2c..d8f9791e83135d3446e2d996a9102d7f
      case PROP_WEB_EXTENSION_CONTEXT:
          webView->priv->webExtensionContext.reset(static_cast<WebKitWebExtensionContext*>(g_value_get_object(value)));
          break;
-@@ -1327,7 +1346,7 @@ static void webkitWebViewGetProperty(GObject* object, guint propId, GValue* valu
+@@ -1327,7 +1365,7 @@ static void webkitWebViewGetProperty(GObject* object, guint propId, GValue* valu
          g_value_set_boxed(value, webkit_web_view_get_page_icons(webView));
          break;
  #endif
@@ -140689,7 +141185,7 @@ index 997b8ca09f58c40ae9180136cbd2e9cdcc669d2c..d8f9791e83135d3446e2d996a9102d7f
      case PROP_WEB_EXTENSION_CONTEXT:
          g_value_set_object(value, webkitWebViewGetWebExtensionContext(webView));
          break;
-@@ -1926,7 +1945,7 @@ static void webkit_web_view_class_init(WebKitWebViewClass* webViewClass)
+@@ -1926,7 +1964,7 @@ static void webkit_web_view_class_init(WebKitWebViewClass* webViewClass)
          FALSE,
          WEBKIT_PARAM_READABLE);
  
@@ -153571,7 +154067,7 @@ index 8947f24ec9866c39f206aab464ec21c5d4213b95..6e50b8ce0b0c3af593163b89100f0b13
  
  #endif // ENABLE(WK_WEB_EXTENSIONS)
 diff --git a/Source/WebKit/UIProcess/Extensions/WebExtensionContext.h b/Source/WebKit/UIProcess/Extensions/WebExtensionContext.h
-index 5f8454dd5897a49ffba794e50fb04b7257ad2291..b081599067c5452f9d1f256d2b03a214297650d6 100644
+index 5f8454dd5897a49ffba794e50fb04b7257ad2291..52f7fd24270c264b2512d52f1c7d321fc66762fe 100644
 --- a/Source/WebKit/UIProcess/Extensions/WebExtensionContext.h
 +++ b/Source/WebKit/UIProcess/Extensions/WebExtensionContext.h
 @@ -40,6 +40,9 @@
@@ -153784,7 +154280,7 @@ index 5f8454dd5897a49ffba794e50fb04b7257ad2291..b081599067c5452f9d1f256d2b03a214
  
      RefPtr<WebExtensionLocalization> localization();
  
-@@ -505,6 +595,110 @@ public:
+@@ -505,6 +595,112 @@ public:
  
      void removePage(WebPageProxy&);
  
@@ -153818,6 +154314,8 @@ index 5f8454dd5897a49ffba794e50fb04b7257ad2291..b081599067c5452f9d1f256d2b03a214
 +#if !PLATFORM(HAIKU)
 +    // chrome.notifications shown by the embedder (ExtensionActionPopupWPE.cpp).
 +    void notificationsEmbedderHaiku(const String& operation, const String& identifier, const String& optionsJSON);
++    // chrome.idle from what the embedder reports (SummitExtensionsWPE.cpp).
++    void idleQueryStateHaiku(double detectionIntervalInSeconds, CompletionHandler<void(String&&)>&&);
 +#endif
 +    // chrome.bookmarks: one BOOKMARKS browser command per call.
 +    void bookmarksQueryHaiku(const String& method, const String& argumentsJSON, CompletionHandler<void(std::expected<String, WebExtensionError>&&)>&&);
@@ -153895,7 +154393,7 @@ index 5f8454dd5897a49ffba794e50fb04b7257ad2291..b081599067c5452f9d1f256d2b03a214
      Ref<WebExtensionWindow> getOrCreateWindow(WKWebExtensionWindow *) const;
      RefPtr<WebExtensionWindow> getWindow(WebExtensionWindowIdentifier, std::optional<WebPageProxyIdentifier> = std::nullopt, IgnoreExtensionAccess = IgnoreExtensionAccess::No) const;
      void forgetWindow(WebExtensionWindowIdentifier) const;
-@@ -546,6 +740,10 @@ public:
+@@ -546,6 +742,10 @@ public:
      void didCommitLoadForFrame(WebPageProxyIdentifier, const WebExtensionFrameParameters&, WallTime);
      void didFinishLoadForFrame(WebPageProxyIdentifier, const WebExtensionFrameParameters&, WallTime);
      void didFailLoadForFrame(WebPageProxyIdentifier, const WebExtensionFrameParameters&, WallTime);
@@ -153906,7 +154404,7 @@ index 5f8454dd5897a49ffba794e50fb04b7257ad2291..b081599067c5452f9d1f256d2b03a214
  
      void resourceLoadDidSendRequest(WebPageProxyIdentifier, const ResourceLoadInfo&, const WebCore::ResourceRequest&);
      void resourceLoadDidPerformHTTPRedirection(WebPageProxyIdentifier, const ResourceLoadInfo&, const WebCore::ResourceResponse&, const WebCore::ResourceRequest&);
-@@ -597,6 +795,12 @@ public:
+@@ -597,6 +797,12 @@ public:
      const CommandsVector& commands();
      WebExtensionCommand* command(const String& identifier);
      void performCommand(WebExtensionCommand&, UserTriggered = UserTriggered::No);
@@ -153919,7 +154417,7 @@ index 5f8454dd5897a49ffba794e50fb04b7257ad2291..b081599067c5452f9d1f256d2b03a214
      void resetCommands();
  
  #if TARGET_OS_IPHONE
-@@ -611,6 +815,11 @@ public:
+@@ -611,6 +817,11 @@ public:
      NSArray *platformMenuItems(const WebExtensionTab&) const;
  
      const MenuItemVector& mainMenuItems() const LIFETIME_BOUND { return m_mainMenuItems; }
@@ -153931,7 +154429,7 @@ index 5f8454dd5897a49ffba794e50fb04b7257ad2291..b081599067c5452f9d1f256d2b03a214
      WebExtensionMenuItem* menuItem(const String& identifier) const;
      void performMenuItem(WebExtensionMenuItem&, const WebExtensionMenuItemContextParameters&, UserTriggered = UserTriggered::No);
  
-@@ -638,6 +847,10 @@ public:
+@@ -638,6 +849,10 @@ public:
      void sendTestFinished(id argument);
      void reloadBackgroundContentForTesting();
      void unloadBackgroundContentForTesting();
@@ -153942,7 +154440,7 @@ index 5f8454dd5897a49ffba794e50fb04b7257ad2291..b081599067c5452f9d1f256d2b03a214
  #endif
  
      URL backgroundContentURL();
-@@ -646,6 +859,11 @@ public:
+@@ -646,6 +861,11 @@ public:
  #if ENABLE(WK_WEB_EXTENSIONS_OFFSCREEN) && PLATFORM(COCOA)
      WKWebView *offscreenWebView() const { return m_offscreenWebView.get(); }
      bool isOffscreenWebView(WKWebView *webView) const { return webView == m_offscreenWebView; }
@@ -153954,7 +154452,7 @@ index 5f8454dd5897a49ffba794e50fb04b7257ad2291..b081599067c5452f9d1f256d2b03a214
  #endif
      bool safeToLoadBackgroundContent() const { return m_safeToLoadBackgroundContent; }
  
-@@ -664,6 +882,7 @@ public:
+@@ -664,6 +884,7 @@ public:
      void runOpenPanel(WKWebView *, WKOpenPanelParameters *, void (^)(NSArray *));
  #endif
  
@@ -153962,7 +154460,7 @@ index 5f8454dd5897a49ffba794e50fb04b7257ad2291..b081599067c5452f9d1f256d2b03a214
  #if PLATFORM(COCOA)
      void sendNativeMessage(const String& applicationID, id message, CompletionHandler<void(std::expected<RetainPtr<id>, WebExtensionError>&&)>&&);
  #endif
-@@ -674,6 +893,10 @@ public:
+@@ -674,6 +895,10 @@ public:
      void addDeclarativeNetRequestRules(WebUserContentControllerProxy&);
  
      bool handleContentRuleListNotificationForTab(WebExtensionTab&, const URL&, WebCore::ContentRuleListResults::Result);
@@ -153973,7 +154471,7 @@ index 5f8454dd5897a49ffba794e50fb04b7257ad2291..b081599067c5452f9d1f256d2b03a214
      void incrementActionCountForTab(WebExtensionTab&, ssize_t incrementAmount);
  
  #if ENABLE(DNR_ON_RULE_MATCHED_DEBUG)
-@@ -689,7 +912,7 @@ public:
+@@ -689,7 +914,7 @@ public:
      std::optional<WebCore::PageIdentifier> backgroundPageIdentifier(WebProcessProxy& destinationProcess) const;
      std::optional<WebCore::PageIdentifier> backgroundPageIdentifierInOwnProcess() const;
  
@@ -153982,7 +154480,7 @@ index 5f8454dd5897a49ffba794e50fb04b7257ad2291..b081599067c5452f9d1f256d2b03a214
      Vector<PageIdentifierTuple> inspectorBackgroundPageIdentifiers() const;
      Vector<PageIdentifierTuple> inspectorPageIdentifiers() const;
  #endif
-@@ -708,8 +931,18 @@ public:
+@@ -708,8 +933,18 @@ public:
      WebViewConfiguration webViewConfiguration(WebViewPurpose = WebViewPurpose::Any);
  
      WebsiteDataStore* websiteDataStore(std::optional<PAL::SessionID> = std::nullopt) const;
@@ -153993,7 +154491,7 @@ index 5f8454dd5897a49ffba794e50fb04b7257ad2291..b081599067c5452f9d1f256d2b03a214
 +    PAL::SessionID cookieStoreSessionHaiku(const WebsiteDataStore&) const;
 +#endif
  
-+#if USE(SUMMIT_EXTENSIONS) && USE(CURL)
++#if USE(SUMMIT_EXTENSIONS) && USE(SUMMIT_COOKIE_CHANGES)
 +    void cookiesDidChange(API::HTTPCookieStore&, const Vector<WebCore::CookieChange>&);
 +#else
      void cookiesDidChange(API::HTTPCookieStore&);
@@ -154001,7 +154499,7 @@ index 5f8454dd5897a49ffba794e50fb04b7257ad2291..b081599067c5452f9d1f256d2b03a214
  
      void loadBackgroundContent(CompletionHandler<void(RefPtr<API::Error>)>&&);
  
-@@ -758,11 +991,18 @@ private:
+@@ -758,11 +993,18 @@ private:
  #if PLATFORM(COCOA)
      NSDictionary *currentState() const;
      NSDictionary *readStateFromStorage();
@@ -154021,7 +154519,7 @@ index 5f8454dd5897a49ffba794e50fb04b7257ad2291..b081599067c5452f9d1f256d2b03a214
  
      void loadStorageAccessLevelsFromStorage();
      void saveStorageAccessLevelsToStorage();
-@@ -771,6 +1011,10 @@ private:
+@@ -771,6 +1013,10 @@ private:
      void moveLocalStorageIfNeeded(const URL& previousBaseURL, CompletionHandler<void()>&&);
      void removeStaleExtensionWebsiteData();
  
@@ -154032,7 +154530,7 @@ index 5f8454dd5897a49ffba794e50fb04b7257ad2291..b081599067c5452f9d1f256d2b03a214
      void permissionsDidChange(PermissionNotification, const PermissionsSet&);
      void permissionsDidChange(PermissionNotification, const MatchPatternSet&);
  
-@@ -806,6 +1050,7 @@ private:
+@@ -806,6 +1052,7 @@ private:
      void saveBackgroundPageListenersToStorage();
  
      void performTasksAfterBackgroundContentLoads();
@@ -154040,7 +154538,7 @@ index 5f8454dd5897a49ffba794e50fb04b7257ad2291..b081599067c5452f9d1f256d2b03a214
  
  #ifdef NDEBUG
      // This is method is a no-op in release builds since it has a performance impact with little benefit to release builds.
-@@ -854,6 +1099,18 @@ private:
+@@ -854,6 +1101,18 @@ private:
      void loadDeclarativeNetRequestRules(CompletionHandler<void(bool)>&&);
      void compileDeclarativeNetRequestRules(NSDictionary *, CompletionHandler<void(bool)>&&);
      void unloadDeclarativeNetRequestState();
@@ -154059,7 +154557,7 @@ index 5f8454dd5897a49ffba794e50fb04b7257ad2291..b081599067c5452f9d1f256d2b03a214
      String declarativeNetRequestContentRuleListFilePath();
  
      // Updating user content controllers with new rules.
-@@ -892,6 +1149,15 @@ private:
+@@ -892,6 +1151,15 @@ private:
      Ref<WebExtensionStorageSQLiteStore> syncStorageStore();
  
      void fetchCookies(WebsiteDataStore&, const URL&, const WebExtensionCookieFilterParameters&, CompletionHandler<void(std::expected<Vector<WebExtensionCookieParameters>, WebExtensionError>&&)>&&);
@@ -154075,7 +154573,7 @@ index 5f8454dd5897a49ffba794e50fb04b7257ad2291..b081599067c5452f9d1f256d2b03a214
  
      // Action APIs
      bool isActionMessageAllowed(IPC::Decoder&);
-@@ -903,6 +1169,10 @@ private:
+@@ -903,6 +1171,10 @@ private:
      void actionOpenPopup(WebPageProxyIdentifier, std::optional<WebExtensionWindowIdentifier>, std::optional<WebExtensionTabIdentifier>, CompletionHandler<void(std::expected<void, WebExtensionError>&&)>&&);
      void actionGetBadgeText(std::optional<WebExtensionWindowIdentifier>, std::optional<WebExtensionTabIdentifier>, CompletionHandler<void(std::expected<String, WebExtensionError>&&)>&&);
      void actionSetBadgeText(std::optional<WebExtensionWindowIdentifier>, std::optional<WebExtensionTabIdentifier>, const String& text, CompletionHandler<void(std::expected<void, WebExtensionError>&&)>&&);
@@ -154086,7 +154584,7 @@ index 5f8454dd5897a49ffba794e50fb04b7257ad2291..b081599067c5452f9d1f256d2b03a214
      void actionGetEnabled(std::optional<WebExtensionWindowIdentifier>, std::optional<WebExtensionTabIdentifier>, CompletionHandler<void(std::expected<bool, WebExtensionError>&&)>&&);
      void actionSetEnabled(std::optional<WebExtensionTabIdentifier>, bool enabled, CompletionHandler<void(std::expected<void, WebExtensionError>&&)>&&);
      void fireActionClickedEventIfNeeded(WebExtensionTab*);
-@@ -934,6 +1204,11 @@ private:
+@@ -934,6 +1206,11 @@ private:
      // Commands APIs
      bool isCommandsMessageAllowed(IPC::Decoder&);
      void commandsGetAll(CompletionHandler<void(Vector<WebExtensionCommandParameters>)>&&);
@@ -154098,7 +154596,7 @@ index 5f8454dd5897a49ffba794e50fb04b7257ad2291..b081599067c5452f9d1f256d2b03a214
      void fireCommandEventIfNeeded(const WebExtensionCommand&, WebExtensionTab*);
      void fireCommandChangedEventIfNeeded(const WebExtensionCommand&, const String& oldShortcut);
  
-@@ -944,7 +1219,9 @@ private:
+@@ -944,7 +1221,9 @@ private:
      void cookiesSet(std::optional<PAL::SessionID>, const WebExtensionCookieParameters&, CompletionHandler<void(std::expected<std::optional<WebExtensionCookieParameters>, WebExtensionError>&&)>&&);
      void cookiesRemove(std::optional<PAL::SessionID>, const String& name, const URL&, CompletionHandler<void(std::expected<std::optional<WebExtensionCookieParameters>, WebExtensionError>&&)>&&);
      void cookiesGetAllCookieStores(CompletionHandler<void(std::expected<HashMap<PAL::SessionID, Vector<WebExtensionTabIdentifier>>, WebExtensionError>&&)>&&);
@@ -154108,7 +154606,7 @@ index 5f8454dd5897a49ffba794e50fb04b7257ad2291..b081599067c5452f9d1f256d2b03a214
  
      // DeclarativeNetRequest APIs
      bool isDeclarativeNetRequestMessageAllowed(IPC::Decoder&);
-@@ -960,6 +1237,33 @@ private:
+@@ -960,6 +1239,33 @@ private:
      void declarativeNetRequestUpdateDynamicRules(String&& rulesToAddJSON, Vector<double>&& ruleIDsToDelete, CompletionHandler<void(std::expected<void, WebExtensionError>&&)>&&);
      void declarativeNetRequestGetSessionRules(Vector<double>&& filter, CompletionHandler<void(std::expected<String, WebExtensionError>&&)>&&);
      void declarativeNetRequestUpdateSessionRules(String&& rulesToAddJSON, Vector<double>&& ruleIDsToDelete, CompletionHandler<void(std::expected<void, WebExtensionError>&&)>&&);
@@ -154142,7 +154640,7 @@ index 5f8454dd5897a49ffba794e50fb04b7257ad2291..b081599067c5452f9d1f256d2b03a214
  
  #if ENABLE(INSPECTOR_EXTENSIONS)
      // DevTools APIs
-@@ -975,12 +1279,22 @@ private:
+@@ -975,12 +1281,22 @@ private:
  
      // Extension APIs
      void extensionIsAllowedIncognitoAccess(CompletionHandler<void(bool)>&&);
@@ -154165,7 +154663,7 @@ index 5f8454dd5897a49ffba794e50fb04b7257ad2291..b081599067c5452f9d1f256d2b03a214
      void menusCreate(const WebExtensionMenuItemParameters&, CompletionHandler<void(std::expected<void, WebExtensionError>&&)>&&);
      void menusUpdate(const String& identifier, const WebExtensionMenuItemParameters&, CompletionHandler<void(std::expected<void, WebExtensionError>&&)>&&);
      void menusRemove(const String& identifier, CompletionHandler<void(std::expected<void, WebExtensionError>&&)>&&);
-@@ -1009,9 +1323,18 @@ private:
+@@ -1009,9 +1325,18 @@ private:
  
      // Permissions APIs
      void permissionsGetAll(CompletionHandler<void(Vector<String>&& permissions, Vector<String>&& origins)>&&);
@@ -154184,7 +154682,7 @@ index 5f8454dd5897a49ffba794e50fb04b7257ad2291..b081599067c5452f9d1f256d2b03a214
      void firePermissionsEventListenerIfNecessary(WebExtensionEventListenerType, const PermissionsSet&, const MatchPatternSet&);
  
      // Port APIs
-@@ -1021,7 +1344,7 @@ private:
+@@ -1021,7 +1346,7 @@ private:
      void disconnectPortsForPage(WebPageProxy&);
      void addPorts(WebExtensionContentWorldType sourceContentWorldType, WebExtensionContentWorldType targetContentWorldType, WebExtensionPortChannelIdentifier, HashCountedSet<WebPageProxyIdentifier>&&);
      void removePort(WebExtensionContentWorldType sourceContentWorldType, WebExtensionContentWorldType targetContentWorldType, WebExtensionPortChannelIdentifier, WebPageProxyIdentifier);
@@ -154193,7 +154691,7 @@ index 5f8454dd5897a49ffba794e50fb04b7257ad2291..b081599067c5452f9d1f256d2b03a214
      void removeNativePort(WebExtensionMessagePort&);
      unsigned openPortCount(WebExtensionContentWorldType, WebExtensionPortChannelIdentifier);
      bool isPortConnected(WebExtensionContentWorldType sourceContentWorldType, WebExtensionContentWorldType targetContentWorldType, WebExtensionPortChannelIdentifier);
-@@ -1030,13 +1353,27 @@ private:
+@@ -1030,13 +1355,27 @@ private:
      void firePortMessageEventsIfNeeded(WebExtensionContentWorldType, std::optional<WebPageProxyIdentifier>, WebExtensionPortChannelIdentifier, const String& messageJSON, bool userGesture);
      void fireQueuedPortMessageEventsIfNeeded(WebExtensionContentWorldType, WebExtensionPortChannelIdentifier);
      void sendQueuedNativePortMessagesIfNeeded(WebExtensionPortChannelIdentifier);
@@ -154222,7 +154720,7 @@ index 5f8454dd5897a49ffba794e50fb04b7257ad2291..b081599067c5452f9d1f256d2b03a214
      void runtimeConnect(const String& extensionID, WebExtensionPortChannelIdentifier, const String& name, const WebExtensionMessageSenderParameters&, bool userGesture, CompletionHandler<void(std::expected<void, WebExtensionError>&&)>&&);
      void runtimeSendNativeMessage(const String& applicationID, const String& messageJSON, CompletionHandler<void(std::expected<String, WebExtensionError>&&)>&&);
      void runtimeConnectNative(const String& applicationID, WebExtensionPortChannelIdentifier, WebPageProxyIdentifier, CompletionHandler<void(std::expected<void, WebExtensionError>&&)>&&);
-@@ -1055,6 +1392,18 @@ private:
+@@ -1055,6 +1394,18 @@ private:
      void scriptingGetRegisteredScripts(const Vector<String>&, CompletionHandler<void(std::expected<Vector<WebExtensionRegisteredScriptParameters>, WebExtensionError>&&)>&&);
      void scriptingUnregisterContentScripts(const Vector<String>&, CompletionHandler<void(std::expected<void, WebExtensionError>&&)>&&);
      bool createInjectedContentForScripts(const Vector<WebExtensionRegisteredScriptParameters>&, WebExtensionDynamicScripts::WebExtensionRegisteredScript::FirstTimeRegistration, DynamicInjectedContentsMap&, NSString *callingAPIName, NSString **errorMessage);
@@ -154241,7 +154739,7 @@ index 5f8454dd5897a49ffba794e50fb04b7257ad2291..b081599067c5452f9d1f256d2b03a214
  
      // Sidebar APIs
  #if ENABLE(WK_WEB_EXTENSIONS_SIDEBAR)
-@@ -1088,6 +1437,9 @@ private:
+@@ -1088,6 +1439,9 @@ private:
      void tabsCreate(std::optional<WebPageProxyIdentifier>, const WebExtensionTabParameters&, CompletionHandler<void(std::expected<std::optional<WebExtensionTabParameters>, WebExtensionError>&&)>&&);
      void tabsUpdate(WebPageProxyIdentifier, std::optional<WebExtensionTabIdentifier>, const WebExtensionTabParameters&, CompletionHandler<void(std::expected<std::optional<WebExtensionTabParameters>, WebExtensionError>&&)>&&);
      void tabsDuplicate(WebExtensionTabIdentifier, const WebExtensionTabParameters&, CompletionHandler<void(std::expected<std::optional<WebExtensionTabParameters>, WebExtensionError>&&)>&&);
@@ -154251,7 +154749,7 @@ index 5f8454dd5897a49ffba794e50fb04b7257ad2291..b081599067c5452f9d1f256d2b03a214
      void tabsGet(WebExtensionTabIdentifier, CompletionHandler<void(std::expected<std::optional<WebExtensionTabParameters>, WebExtensionError>&&)>&&);
      void tabsGetCurrent(WebPageProxyIdentifier, CompletionHandler<void(std::expected<std::optional<WebExtensionTabParameters>, WebExtensionError>&&)>&&);
      void tabsQuery(WebPageProxyIdentifier, const WebExtensionTabQueryParameters&, CompletionHandler<void(std::expected<Vector<WebExtensionTabParameters>, WebExtensionError>&&)>&&);
-@@ -1103,6 +1455,9 @@ private:
+@@ -1103,6 +1457,9 @@ private:
      void tabsSetZoom(WebPageProxyIdentifier, std::optional<WebExtensionTabIdentifier>, double, CompletionHandler<void(std::expected<void, WebExtensionError>&&)>&&);
      void tabsMove(Vector<WebExtensionTabIdentifier>, std::optional<WebExtensionWindowIdentifier>, double, CompletionHandler<void(std::expected<Vector<WebExtensionTabParameters>, WebExtensionError>&&)>&&);
      void tabsRemove(Vector<WebExtensionTabIdentifier>, CompletionHandler<void(std::expected<void, WebExtensionError>&&)>&&);
@@ -154261,7 +154759,7 @@ index 5f8454dd5897a49ffba794e50fb04b7257ad2291..b081599067c5452f9d1f256d2b03a214
      void tabsExecuteScript(WebPageProxyIdentifier, std::optional<WebExtensionTabIdentifier>, const WebExtensionScriptInjectionParameters&, bool userGesture, CompletionHandler<void(std::expected<Vector<WebExtensionScriptInjectionResultParameters>, WebExtensionError>&&)>&&);
      void tabsInsertCSS(WebPageProxyIdentifier, std::optional<WebExtensionTabIdentifier>, const WebExtensionScriptInjectionParameters&, CompletionHandler<void(std::expected<void, WebExtensionError>&&)>&&);
      void tabsRemoveCSS(WebPageProxyIdentifier, std::optional<WebExtensionTabIdentifier>, const WebExtensionScriptInjectionParameters&, CompletionHandler<void(std::expected<void, WebExtensionError>&&)>&&);
-@@ -1133,8 +1488,20 @@ private:
+@@ -1133,8 +1490,20 @@ private:
      void fireWindowsEventIfNeeded(WebExtensionEventListenerType, std::optional<WebExtensionWindowParameters>);
  
      // webRequest support.
@@ -154284,7 +154782,7 @@ index 5f8454dd5897a49ffba794e50fb04b7257ad2291..b081599067c5452f9d1f256d2b03a214
  
      // IPC::MessageReceiver.
      void didReceiveMessage(IPC::Connection&, IPC::Decoder&) override;
-@@ -1145,12 +1512,31 @@ private:
+@@ -1145,12 +1514,31 @@ private:
  
      mutable Markable<WebExtensionContextIdentifier> m_privilegedIdentifier;
  
@@ -154317,7 +154815,7 @@ index 5f8454dd5897a49ffba794e50fb04b7257ad2291..b081599067c5452f9d1f256d2b03a214
  #endif
      Vector<Ref<API::Error>> m_errors;
  
-@@ -1169,6 +1555,15 @@ private:
+@@ -1169,6 +1557,15 @@ private:
  
      RefPtr<API::ContentWorld> m_contentScriptWorld;
  
@@ -154333,7 +154831,7 @@ index 5f8454dd5897a49ffba794e50fb04b7257ad2291..b081599067c5452f9d1f256d2b03a214
      PermissionsMap m_grantedPermissions;
      PermissionsMap m_deniedPermissions;
  
-@@ -1194,6 +1589,14 @@ private:
+@@ -1194,6 +1591,14 @@ private:
      EventListenerTypeCountedSet m_backgroundContentEventListeners;
      EventListenerTypeFrameMap m_eventListenerFrames;
  
@@ -154348,7 +154846,7 @@ index 5f8454dd5897a49ffba794e50fb04b7257ad2291..b081599067c5452f9d1f256d2b03a214
      bool m_shouldFireStartupEvent { false };
      InstallReason m_installReason { InstallReason::None };
      String m_previousVersion;
-@@ -1213,9 +1616,19 @@ private:
+@@ -1213,9 +1618,19 @@ private:
  #endif
  
      const RetainPtr<_WKWebExtensionContextDelegate> m_delegate;
@@ -154369,7 +154867,7 @@ index 5f8454dd5897a49ffba794e50fb04b7257ad2291..b081599067c5452f9d1f256d2b03a214
  #endif
      Variant<std::monostate, Ref<ProcessThrottlerActivity>, Ref<ProcessActivityGroup>> m_backgroundWebViewActivity;
      RefPtr<API::Error> m_backgroundContentLoadError;
-@@ -1237,6 +1650,7 @@ private:
+@@ -1237,6 +1652,7 @@ private:
      HashMap<Ref<WebExtensionMatchPattern>, UserScriptVector> m_injectedScriptsPerPatternMap;
      HashMap<Ref<WebExtensionMatchPattern>, UserStyleSheetVector> m_injectedStyleSheetsPerPatternMap;
  
@@ -154377,7 +154875,7 @@ index 5f8454dd5897a49ffba794e50fb04b7257ad2291..b081599067c5452f9d1f256d2b03a214
      HashMap<String, Ref<WebExtensionDynamicScripts::WebExtensionRegisteredScript>> m_registeredScriptsMap;
      RefPtr<WebExtensionRegisteredScriptsSQLiteStore> m_registeredContentScriptsStorage;
  
-@@ -1251,16 +1665,34 @@ private:
+@@ -1251,16 +1667,34 @@ private:
      WeakHashMap<WebExtensionWindow, Ref<WebExtensionSidebar>> m_sidebarWindowMap;
      WeakHashMap<WebExtensionTab, Ref<WebExtensionSidebar>> m_sidebarTabMap;
      WeakHashMap<WebPageProxy, WeakPtr<WebExtensionSidebar>> m_sidebarPageMap;
@@ -154413,7 +154911,7 @@ index 5f8454dd5897a49ffba794e50fb04b7257ad2291..b081599067c5452f9d1f256d2b03a214
      mutable WindowIdentifierVector m_windowOrderVector;
      mutable std::optional<WebExtensionWindowIdentifier> m_focusedWindowIdentifier;
  
-@@ -1276,6 +1708,30 @@ private:
+@@ -1276,6 +1710,30 @@ private:
      bool m_populatedCommands { false };
  
      String m_declarativeNetRequestContentRuleListFilePath;
@@ -154444,7 +154942,7 @@ index 5f8454dd5897a49ffba794e50fb04b7257ad2291..b081599067c5452f9d1f256d2b03a214
      DeclarativeNetRequestMatchedRuleVector m_matchedRules;
      RefPtr<WebExtensionDeclarativeNetRequestSQLiteStore> m_declarativeNetRequestDynamicRulesStore;
      RefPtr<WebExtensionDeclarativeNetRequestSQLiteStore> m_declarativeNetRequestSessionRulesStore;
-@@ -1283,6 +1739,9 @@ private:
+@@ -1283,6 +1741,9 @@ private:
      HashSet<double> m_sessionRulesIDs;
      HashSet<double> m_dynamicRulesIDs;
  
@@ -154454,7 +154952,7 @@ index 5f8454dd5897a49ffba794e50fb04b7257ad2291..b081599067c5452f9d1f256d2b03a214
      MenuItemMap m_menuItems;
      MenuItemVector m_mainMenuItems;
  
-@@ -1300,12 +1759,16 @@ private:
+@@ -1300,12 +1761,16 @@ private:
          String message;
  #if PLATFORM(COCOA)
          RetainPtr<id> argument;
@@ -154471,7 +154969,7 @@ index 5f8454dd5897a49ffba794e50fb04b7257ad2291..b081599067c5452f9d1f256d2b03a214
  
      Deque<TestMessage> m_testMessageQueue;
      Deque<TestMessage> m_testStartedQueue;
-@@ -1315,6 +1778,8 @@ private:
+@@ -1315,6 +1780,8 @@ private:
      void sendQueuedTestMessagesIfNeeded(WebExtensionEventListenerType);
  #if PLATFORM(COCOA)
      void addTestMessageToQueue(const String& message, id argument, WebExtensionEventListenerType);
@@ -154481,10 +154979,10 @@ index 5f8454dd5897a49ffba794e50fb04b7257ad2291..b081599067c5452f9d1f256d2b03a214
  };
  
 diff --git a/Source/WebKit/UIProcess/Extensions/WebExtensionContext.messages.in b/Source/WebKit/UIProcess/Extensions/WebExtensionContext.messages.in
-index 6581f34180846663e2a8be51064e43c2d8173b64..b8837fe32a73b7a99c9be5c47da4e49b44e8c62e 100644
+index 6581f34180846663e2a8be51064e43c2d8173b64..fb94280c1b5c751c504874d9888831b8f2069220 100644
 --- a/Source/WebKit/UIProcess/Extensions/WebExtensionContext.messages.in
 +++ b/Source/WebKit/UIProcess/Extensions/WebExtensionContext.messages.in
-@@ -31,10 +31,153 @@
+@@ -31,10 +31,156 @@
      DispatchedTo=UI
  ]
  messages -> WebExtensionContext {
@@ -154524,6 +155022,9 @@ index 6581f34180846663e2a8be51064e43c2d8173b64..b8837fe32a73b7a99c9be5c47da4e49b
 +    // chrome.notifications where the web process cannot show them (Android):
 +    // the embedder shows them ("present", "clear").
 +    [Validator=isLoadedAndPrivilegedMessage] NotificationsEmbedderHaiku(String operation, String identifier, String optionsJSON)
++    // chrome.idle where the web process cannot see the device's input
++    // (Android): the state the embedder reports.
++    [Validator=isLoadedAndPrivilegedMessage] IdleQueryStateHaiku(double detectionIntervalInSeconds) -> (String state)
 +#endif
 +    [Validator=isLoadedAndPrivilegedMessage] BookmarksQueryHaiku(String method, String argumentsJSON) -> (std::expected<String, WebKit::WebExtensionError> result)
 +    [Validator=isLoadedAndPrivilegedMessage] IdentityLaunchWebAuthFlowHaiku(URL url, bool interactive) -> (std::expected<String, WebKit::WebExtensionError> result)
@@ -154639,7 +155140,7 @@ index 6581f34180846663e2a8be51064e43c2d8173b64..b8837fe32a73b7a99c9be5c47da4e49b
      // Action APIs
      [Validator=isActionMessageAllowed] ActionGetTitle(std::optional<WebKit::WebExtensionWindowIdentifier> windowIdentifier, std::optional<WebKit::WebExtensionTabIdentifier> tabIdentifier) -> (std::expected<String, WebKit::WebExtensionError> result)
      [Validator=isActionMessageAllowed] ActionSetTitle(std::optional<WebKit::WebExtensionWindowIdentifier> windowIdentifier, std::optional<WebKit::WebExtensionTabIdentifier> tabIdentifier, String title) -> (std::expected<void, WebKit::WebExtensionError> result)
-@@ -48,6 +191,37 @@ messages -> WebExtensionContext {
+@@ -48,6 +194,37 @@ messages -> WebExtensionContext {
      [Validator=isActionMessageAllowed] ActionSetEnabled(std::optional<WebKit::WebExtensionTabIdentifier> tabIdentifier, bool enabled) -> (std::expected<void, WebKit::WebExtensionError> result)
  #endif
  
@@ -154677,7 +155178,7 @@ index 6581f34180846663e2a8be51064e43c2d8173b64..b8837fe32a73b7a99c9be5c47da4e49b
      // Alarms APIs
      [Validator=isAlarmsMessageAllowed] AlarmsCreate(String name, Seconds initialInterval, Seconds repeatInterval) -> ()
      [Validator=isAlarmsMessageAllowed] AlarmsGet(String name) -> (struct std::optional<WebKit::WebExtensionAlarmParameters> alarmInfo)
-@@ -71,9 +245,6 @@ messages -> WebExtensionContext {
+@@ -71,9 +248,6 @@ messages -> WebExtensionContext {
      [Validator=isBookmarksMessageAllowed] BookmarksRemoveTree(String bookmarkId) -> (std::expected<void, WebKit::WebExtensionError> result)
  #endif // ENABLE(WK_WEB_EXTENSIONS_BOOKMARKS)
  
@@ -154687,7 +155188,7 @@ index 6581f34180846663e2a8be51064e43c2d8173b64..b8837fe32a73b7a99c9be5c47da4e49b
      // Cookies APIs
      [Validator=isCookiesMessageAllowed] CookiesGet(std::optional<PAL::SessionID> sessionID, String name, URL url) -> (std::expected<std::optional<WebKit::WebExtensionCookieParameters>, WebKit::WebExtensionError> result)
      [Validator=isCookiesMessageAllowed] CookiesGetAll(std::optional<PAL::SessionID> sessionID, URL url, struct WebKit::WebExtensionCookieFilterParameters filterParameters) -> (std::expected<Vector<WebKit::WebExtensionCookieParameters>, WebKit::WebExtensionError> result)
-@@ -100,8 +271,6 @@ messages -> WebExtensionContext {
+@@ -100,8 +274,6 @@ messages -> WebExtensionContext {
  #endif
  
      // Event APIs
@@ -154696,7 +155197,7 @@ index 6581f34180846663e2a8be51064e43c2d8173b64..b8837fe32a73b7a99c9be5c47da4e49b
  
      // Extensions APIs
      [Validator=isLoaded] ExtensionIsAllowedIncognitoAccess() -> (bool result)
-@@ -134,20 +303,10 @@ messages -> WebExtensionContext {
+@@ -134,20 +306,10 @@ messages -> WebExtensionContext {
      [Validator=isLoaded] PermissionsRequest(HashSet<String> permissions, HashSet<String> origins) -> (bool success)
      [Validator=isLoaded] PermissionsRemove(HashSet<String> permissions, HashSet<String> origins) -> (bool success)
  
@@ -154717,7 +155218,7 @@ index 6581f34180846663e2a8be51064e43c2d8173b64..b8837fe32a73b7a99c9be5c47da4e49b
  
      // Scripting APIs
      [Validator=isScriptingMessageAllowed] ScriptingExecuteScript(WebKit::WebExtensionScriptInjectionParameters parameters, bool userGesture) -> (std::expected<Vector<WebKit::WebExtensionScriptInjectionResultParameters>, WebKit::WebExtensionError> result)
-@@ -174,15 +333,6 @@ messages -> WebExtensionContext {
+@@ -174,15 +336,6 @@ messages -> WebExtensionContext {
      [Validator=isSidebarMessageAllowed] SidebarGetActionClickBehavior() -> (std::expected<WebKit::WebExtensionActionClickBehavior, WebKit::WebExtensionError> result)
  #endif // ENABLE(WK_WEB_EXTENSIONS_SIDEBAR)
  
@@ -154733,7 +155234,7 @@ index 6581f34180846663e2a8be51064e43c2d8173b64..b8837fe32a73b7a99c9be5c47da4e49b
      // Tabs APIs
      [Validator=isLoadedAndPrivilegedMessage] TabsCreate(std::optional<WebKit::WebPageProxyIdentifier> webPageProxyIdentifier, WebKit::WebExtensionTabParameters creationParameters) -> (std::expected<std::optional<WebKit::WebExtensionTabParameters>, WebKit::WebExtensionError> result)
      [Validator=isLoadedAndPrivilegedMessage] TabsUpdate(WebKit::WebPageProxyIdentifier webPageProxyIdentifier, std::optional<WebKit::WebExtensionTabIdentifier> tabIdentifier, WebKit::WebExtensionTabParameters updateParameters) -> (std::expected<std::optional<WebKit::WebExtensionTabParameters>, WebKit::WebExtensionError> result)
-@@ -207,8 +357,6 @@ messages -> WebExtensionContext {
+@@ -207,8 +360,6 @@ messages -> WebExtensionContext {
      [Validator=isLoadedAndPrivilegedMessage] TabsRemoveCSS(WebKit::WebPageProxyIdentifier webPageProxyIdentifier, std::optional<WebKit::WebExtensionTabIdentifier> tabIdentifier, WebKit::WebExtensionScriptInjectionParameters parameters) -> (std::expected<void, WebKit::WebExtensionError> result)
  
      // WebNavigation APIs
@@ -155021,7 +155522,7 @@ index 0000000000000000000000000000000000000000..b5a17393623897b91dee01412b7ae904
 +
 +#endif // ENABLE(WK_WEB_EXTENSIONS)
 diff --git a/Source/WebKit/UIProcess/Extensions/WebExtensionController.cpp b/Source/WebKit/UIProcess/Extensions/WebExtensionController.cpp
-index 2072e4a99372133e90eda56b3ba1bcc496705af0..2868cc47a2020912173ab6c8278b5962efd2a21e 100644
+index 2072e4a99372133e90eda56b3ba1bcc496705af0..9d7e1acc705601ca6a59dc55a7d33419b02dfa68 100644
 --- a/Source/WebKit/UIProcess/Extensions/WebExtensionController.cpp
 +++ b/Source/WebKit/UIProcess/Extensions/WebExtensionController.cpp
 @@ -25,11 +25,18 @@
@@ -155334,7 +155835,7 @@ index 2072e4a99372133e90eda56b3ba1bcc496705af0..2868cc47a2020912173ab6c8278b5962
 +#endif
  }
  
-+#if USE(SUMMIT_EXTENSIONS) && USE(CURL)
++#if USE(SUMMIT_EXTENSIONS) && USE(SUMMIT_COOKIE_CHANGES)
 +void WebExtensionController::cookiesDidChange(API::HTTPCookieStore& cookieStore, const Vector<WebCore::CookieChange>& changes)
 +{
 +    for (Ref context : m_extensionContexts)
@@ -155389,7 +155890,7 @@ index 2072e4a99372133e90eda56b3ba1bcc496705af0..2868cc47a2020912173ab6c8278b5962
  {
      HashSet<String> origins;
 diff --git a/Source/WebKit/UIProcess/Extensions/WebExtensionController.h b/Source/WebKit/UIProcess/Extensions/WebExtensionController.h
-index 7ec330ea503fa362051ba6c5f8fe4c263ffe2390..828b42cac525aa9f0c4fee1792e04a0f269724a1 100644
+index 7ec330ea503fa362051ba6c5f8fe4c263ffe2390..9ad6c8b443e779b57959eba18234f0c847a72bf2 100644
 --- a/Source/WebKit/UIProcess/Extensions/WebExtensionController.h
 +++ b/Source/WebKit/UIProcess/Extensions/WebExtensionController.h
 @@ -45,6 +45,7 @@
@@ -155467,7 +155968,7 @@ index 7ec330ea503fa362051ba6c5f8fe4c263ffe2390..828b42cac525aa9f0c4fee1792e04a0f
      WebExtensionSet extensions() const;
  
      void cookiesDidChange(API::HTTPCookieStore&);
-+#if USE(SUMMIT_EXTENSIONS) && USE(CURL)
++#if USE(SUMMIT_EXTENSIONS) && USE(SUMMIT_COOKIE_CHANGES)
 +    void cookiesDidChange(API::HTTPCookieStore&, const Vector<WebCore::CookieChange>&);
 +#endif
  
@@ -155532,7 +156033,7 @@ index 7ec330ea503fa362051ba6c5f8fe4c263ffe2390..828b42cac525aa9f0c4fee1792e04a0f
 -#endif
          }
  
-+#if USE(SUMMIT_EXTENSIONS) && USE(CURL)
++#if USE(SUMMIT_EXTENSIONS) && USE(SUMMIT_COOKIE_CHANGES)
 +        void cookiesDidChange(API::HTTPCookieStore& cookieStore, const Vector<WebCore::CookieChange>& changes) final
 +        {
 +            if (RefPtr extensionController = m_extensionController)
@@ -159507,10 +160008,10 @@ index 0000000000000000000000000000000000000000..94432b90ebf90223c5c4a082e495ee9e
 +#endif // ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
 diff --git a/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextAPICookiesHaiku.cpp b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextAPICookiesHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..32afac36afaba708ccc9e96ffed25c5da3b05489
+index 0000000000000000000000000000000000000000..15b2373172dd4fe461c430ca5d8afffb937d7b10
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextAPICookiesHaiku.cpp
-@@ -0,0 +1,424 @@
+@@ -0,0 +1,425 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +#include "config.h"
 +#include "WebExtensionContext.h"
@@ -159597,7 +160098,7 @@ index 0000000000000000000000000000000000000000..32afac36afaba708ccc9e96ffed25c5d
 +        domain = makeString('[', domain, ']');
 +    return URL { makeString(cookie.secure ? "https://"_s : "http://"_s, domain, '/') };
 +}
-+#if USE(CURL)
++#if USE(SUMMIT_COOKIE_CHANGES)
 +void WebExtensionContext::cookiesDidChange(API::HTTPCookieStore& cookieStore, const Vector<WebCore::CookieChange>& changes)
 +{
 +    if (!isLoaded() || !hasPermission(WebExtensionPermission::cookies()))
@@ -159627,7 +160128,7 @@ index 0000000000000000000000000000000000000000..32afac36afaba708ccc9e96ffed25c5d
 +#else
 +void WebExtensionContext::cookiesDidChange(API::HTTPCookieStore&)
 +{
-+    // FIXME (Summit, WPE): cookies.onChanged needs the changes from the soup network process.
++    // Changes come with their cookies (USE(SUMMIT_COOKIE_CHANGES)) or not at all.
 +}
 +#endif
 +
@@ -159680,7 +160181,8 @@ index 0000000000000000000000000000000000000000..32afac36afaba708ccc9e96ffed25c5d
 +        Vector<WebExtensionCookieParameters> result;
 +        auto now = WallTime::now().secondsSinceEpoch().milliseconds();
 +        for (auto& cookie : cookies) {
-+            if ((filter.partitionKey && cookie.partitionKey != *filter.partitionKey)
++            // An unpartitioned cookie's key is empty (curl) or null (soup).
++            if ((filter.partitionKey && !(cookie.partitionKey.isEmpty() && filter.partitionKey->isEmpty()) && cookie.partitionKey != *filter.partitionKey)
 +                || (!cookie.session && (!cookie.expires || !std::isfinite(*cookie.expires) || *cookie.expires <= now)))
 +                continue;
 +            if (!url.isEmpty()) {
@@ -178265,10 +178767,10 @@ index 0000000000000000000000000000000000000000..714e6e4bde757d6847d3835a65165ae6
 +#endif
 diff --git a/Source/WebKit/UIProcess/Extensions/wpe/SummitExtensionsWPE.cpp b/Source/WebKit/UIProcess/Extensions/wpe/SummitExtensionsWPE.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..7af06a53756241be71ee63d758b3e29c1b72d118
+index 0000000000000000000000000000000000000000..fa2d873f7f8537dc6645bb92380f7df29804af96
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/Extensions/wpe/SummitExtensionsWPE.cpp
-@@ -0,0 +1,371 @@
+@@ -0,0 +1,393 @@
 +/*
 + * Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause
 + */
@@ -178402,6 +178904,23 @@ index 0000000000000000000000000000000000000000..7af06a53756241be71ee63d758b3e29c
 +    return true;
 +}
 +
++// chrome.idle: the embedder reports the person's input and the screen lock
++// (the "userActivity" request); extensions ask (idleQueryStateHaiku).
++static MonotonicTime& lastUserActivity()
++{
++    static MonotonicTime time = MonotonicTime::now();
++    return time;
++}
++static bool screenLocked;
++
++void WebExtensionContext::idleQueryStateHaiku(double detectionIntervalInSeconds, CompletionHandler<void(String&&)>&& completion)
++{
++    if (screenLocked)
++        completion("locked"_s);
++    else
++        completion(MonotonicTime::now() - lastUserActivity() >= Seconds { detectionIntervalInSeconds } ? "idle"_s : "active"_s);
++}
++
 +static void initialize(WebsiteDataStore& store, const String& storageDirectory)
 +{
 +    auto& h = host();
@@ -178508,7 +179027,12 @@ index 0000000000000000000000000000000000000000..7af06a53756241be71ee63d758b3e29c
 +        h.packages->performCommand(request.getString("extension"_s), request.getString("command"_s), NativeBrowserTarget { numberFrom(request, "window"_s) });
 +    else if (op == "setPrivateAccess"_s)
 +        h.packages->setPrivateAccess(request.getString("extension"_s), request.getBoolean("allowed"_s).value_or(false));
-+    else if (op == "notificationClicked"_s) {
++    else if (op == "userActivity"_s) {
++        // {"locked": true} when the screen locks; input, or unlocking, is activity.
++        screenLocked = request.getBoolean("locked"_s).value_or(false);
++        if (!screenLocked)
++            lastUserActivity() = MonotonicTime::now();
++    } else if (op == "notificationClicked"_s) {
 +        // The notification, or one of its buttons ("button": its index).
 +        std::optional<uint64_t> button;
 +        if (auto index = request.getDouble("button"_s); index && *index >= 0)
@@ -179648,7 +180172,7 @@ index 0000000000000000000000000000000000000000..b4499b6c2b0516b29186c4eabea737cc
 +
 +} // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/Network/NetworkProcessProxy.cpp b/Source/WebKit/UIProcess/Network/NetworkProcessProxy.cpp
-index 059004a544e1f65a3930b8d253f297a0e8e6c043..5bc60d73b8c9887e6e5d242d32c8509041a6a385 100644
+index 059004a544e1f65a3930b8d253f297a0e8e6c043..14ac84ecdfb8636ae0e13e00e0a2a26155bed2bd 100644
 --- a/Source/WebKit/UIProcess/Network/NetworkProcessProxy.cpp
 +++ b/Source/WebKit/UIProcess/Network/NetworkProcessProxy.cpp
 @@ -31,6 +31,9 @@
@@ -179698,7 +180222,7 @@ index 059004a544e1f65a3930b8d253f297a0e8e6c043..5bc60d73b8c9887e6e5d242d32c85090
          protect(websiteDataStore->cookieStore())->cookiesDidChange();
  }
  
-+#if PLATFORM(HAIKU) && USE(CURL)
++#if USE(SUMMIT_COOKIE_CHANGES)
 +void NetworkProcessProxy::cookiesDidChangeWithDetails(PAL::SessionID sessionID, const Vector<WebCore::CookieChange>& changes)
 +{
 +    if (changes.isEmpty())
@@ -179716,7 +180240,7 @@ index 059004a544e1f65a3930b8d253f297a0e8e6c043..5bc60d73b8c9887e6e5d242d32c85090
  {
      if (!canSendMessage())
 diff --git a/Source/WebKit/UIProcess/Network/NetworkProcessProxy.h b/Source/WebKit/UIProcess/Network/NetworkProcessProxy.h
-index 2ea568fff3e6393a325ffe5f5e59ea5fb281729c..659b93e6c65ae627c71e3101224cc5b205fa2f4e 100644
+index 2ea568fff3e6393a325ffe5f5e59ea5fb281729c..193fb9f99084828fc1654fb6268000525d6ba82a 100644
 --- a/Source/WebKit/UIProcess/Network/NetworkProcessProxy.h
 +++ b/Source/WebKit/UIProcess/Network/NetworkProcessProxy.h
 @@ -79,6 +79,7 @@ class SessionID;
@@ -179755,21 +180279,21 @@ index 2ea568fff3e6393a325ffe5f5e59ea5fb281729c..659b93e6c65ae627c71e3101224cc5b2
      void navigateServiceWorkerClient(WebCore::FrameIdentifier, WebCore::ScriptExecutionContextIdentifier, const URL&, CompletionHandler<void(std::optional<WebCore::PageIdentifier>, std::optional<WebCore::FrameIdentifier>)>&&);
  
      void cookiesDidChange(PAL::SessionID);
-+#if PLATFORM(HAIKU) && USE(CURL)
++#if USE(SUMMIT_COOKIE_CHANGES)
 +    void cookiesDidChangeWithDetails(PAL::SessionID, const Vector<WebCore::CookieChange>&);
 +#endif
  
  #if ENABLE(INSPECTOR_NETWORK_THROTTLING)
      void setEmulatedConditions(PAL::SessionID, std::optional<uint64_t> bandwidthBytesPerSecond, Seconds latency);
 diff --git a/Source/WebKit/UIProcess/Network/NetworkProcessProxy.messages.in b/Source/WebKit/UIProcess/Network/NetworkProcessProxy.messages.in
-index 3f32fc7518d0318997e6bfc56b4440e834e0a31e..70c2c8a805af73e63f7b7487988a123b592f2db6 100644
+index 3f32fc7518d0318997e6bfc56b4440e834e0a31e..aa5b5fbe97c8478bf5350eed633afcd930735e01 100644
 --- a/Source/WebKit/UIProcess/Network/NetworkProcessProxy.messages.in
 +++ b/Source/WebKit/UIProcess/Network/NetworkProcessProxy.messages.in
 @@ -107,6 +107,12 @@ messages -> NetworkProcessProxy WantsDispatchMessage {
      ReportConsoleMessage(PAL::SessionID sessionID, URL scriptURL, WebCore::SecurityOriginData serviceWorkerOrigin, enum:uint8_t JSC::MessageSource messageSource, enum:uint8_t JSC::MessageLevel messageLevel, String message, uint64_t requestIdentifier)
  
      CookiesDidChange(PAL::SessionID sessionID)
-+#if PLATFORM(HAIKU) && USE(CURL)
++#if USE(SUMMIT_COOKIE_CHANGES)
 +    CookiesDidChangeWithDetails(PAL::SessionID sessionID, Vector<WebCore::CookieChange> changes)
 +#endif
 +#if ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
@@ -211223,7 +211747,7 @@ index 0000000000000000000000000000000000000000..401fd26e95458184155a9a4091a38378
 +#endif // ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
 diff --git a/Source/WebKit/WebProcess/Extensions/API/WebExtensionAPICookies.cpp b/Source/WebKit/WebProcess/Extensions/API/WebExtensionAPICookies.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..5200ba4ee231ef7c956d01003bdca17c8390dd60
+index 0000000000000000000000000000000000000000..d3b82808b135e528d0f4ad80a8bbe307282ef976
 --- /dev/null
 +++ b/Source/WebKit/WebProcess/Extensions/API/WebExtensionAPICookies.cpp
 @@ -0,0 +1,154 @@
@@ -211356,7 +211880,7 @@ index 0000000000000000000000000000000000000000..5200ba4ee231ef7c956d01003bdca17c
 +        m_onChanged = WebExtensionAPIEvent::create(*this, WebExtensionEventListenerType::CookiesOnChanged);
 +    return *m_onChanged;
 +}
-+#if USE(CURL)
++#if USE(SUMMIT_COOKIE_CHANGES)
 +void WebExtensionContextProxy::dispatchCookiesChangedEvent(PAL::SessionID sessionID, const Vector<WebCore::CookieChange>& changes)
 +{
 +    if (!sessionID.isValid() || !hasPermission(WebExtensionPermission::cookies()))
@@ -213859,10 +214383,10 @@ index 0000000000000000000000000000000000000000..3da7931fb5f0a98f7f575adb5c756207
 +#endif // ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
 diff --git a/Source/WebKit/WebProcess/Extensions/API/WebExtensionAPIIdle.cpp b/Source/WebKit/WebProcess/Extensions/API/WebExtensionAPIIdle.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..9939d3dece9b7877ec5fbd36e9b086c3439c2f37
+index 0000000000000000000000000000000000000000..8a86e9bf34926821bc597bdcab74b9ffc45beef1
 --- /dev/null
 +++ b/Source/WebKit/WebProcess/Extensions/API/WebExtensionAPIIdle.cpp
-@@ -0,0 +1,67 @@
+@@ -0,0 +1,83 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +#include "config.h"
 +#include "WebExtensionAPIIdle.h"
@@ -213870,6 +214394,11 @@ index 0000000000000000000000000000000000000000..9939d3dece9b7877ec5fbd36e9b086c3
 +#include "WebExtensionUtilities.h"
 +#if PLATFORM(HAIKU)
 +#include <InterfaceDefs.h>
++#else
++#include "MessageSenderInlines.h"
++#include "WebExtensionContextMessages.h"
++#include "WebExtensionContextProxy.h"
++#include "WebProcess.h"
 +#endif
 +#include <wtf/JSONValues.h>
 +
@@ -213878,16 +214407,22 @@ index 0000000000000000000000000000000000000000..9939d3dece9b7877ec5fbd36e9b086c3
 +static constexpr double minimumDetectionInterval = 15;
 +static constexpr Seconds pollInterval { 5_s };
 +
++#if PLATFORM(HAIKU)
 +static String stateForInterval(Seconds interval)
 +{
-+#if PLATFORM(HAIKU)
 +    // The native input server reports the time since the last keyboard or pointer event.
 +    return Seconds::fromMicroseconds(idle_time()) >= interval ? "idle"_s : "active"_s;
++}
++#endif
++
++// The state for the interval: from the input server (Haiku), or as the
++// embedder reports it to the UI process (Android: input, the screen lock).
++void WebExtensionAPIIdle::queryStateForInterval(Seconds interval, CompletionHandler<void(String&&)>&& completion)
++{
++#if PLATFORM(HAIKU)
++    completion(stateForInterval(interval));
 +#else
-+    // FIXME (Summit, Android): the web process cannot see the device's input;
-+    // the UI process should report when the screen is off or the app hidden.
-+    UNUSED_PARAM(interval);
-+    return "active"_s;
++    WebProcess::singleton().sendWithAsyncReply(Messages::WebExtensionContext::IdleQueryStateHaiku(interval.seconds()), WTF::move(completion), extensionContext().identifier());
 +#endif
 +}
 +void WebExtensionAPIIdle::queryState(double detectionIntervalInSeconds, Ref<WebExtensionCallbackHandler>&& callback, String& outExceptionString)
@@ -213896,7 +214431,9 @@ index 0000000000000000000000000000000000000000..9939d3dece9b7877ec5fbd36e9b086c3
 +        outExceptionString = toErrorString(nullString(), "detectionIntervalInSeconds"_s, "it must be at least 15 seconds"_s);
 +        return;
 +    }
-+    callback->call(toJSValueRef(callback->globalContext(), stateForInterval(Seconds { detectionIntervalInSeconds })));
++    queryStateForInterval(Seconds { detectionIntervalInSeconds }, [callback = WTF::move(callback)](String&& state) {
++        callback->call(toJSValueRef(callback->globalContext(), state));
++    });
 +}
 +void WebExtensionAPIIdle::setDetectionInterval(double intervalInSeconds, String& outExceptionString)
 +{
@@ -213910,7 +214447,9 @@ index 0000000000000000000000000000000000000000..9939d3dece9b7877ec5fbd36e9b086c3
 +{
 +    if (!m_onStateChanged) {
 +        m_onStateChanged = WebExtensionAPIEvent::create(*this, WebExtensionEventListenerType::IdleOnStateChanged);
-+        m_lastState = stateForInterval(m_detectionInterval);
++        queryStateForInterval(m_detectionInterval, [protectedThis = Ref { *this }](String&& state) {
++            protectedThis->m_lastState = WTF::move(state);
++        });
 +        // The timer is owned by this object and cannot outlive it.
 +        m_timer = makeUnique<RunLoop::Timer>(RunLoop::currentSingleton(), "WebExtensionAPIIdle::poll"_s, [this] {
 +            poll();
@@ -213921,27 +214460,29 @@ index 0000000000000000000000000000000000000000..9939d3dece9b7877ec5fbd36e9b086c3
 +}
 +void WebExtensionAPIIdle::poll()
 +{
-+    auto state = stateForInterval(m_detectionInterval);
-+    if (state == m_lastState)
-+        return;
-+    m_lastState = state;
-+    if (m_onStateChanged)
-+        m_onStateChanged->invokeListenersWithJSONArgument(JSON::Value::create(state)->toJSONString());
++    queryStateForInterval(m_detectionInterval, [protectedThis = Ref { *this }](String&& state) {
++        if (state == protectedThis->m_lastState)
++            return;
++        protectedThis->m_lastState = state;
++        if (RefPtr event = protectedThis->m_onStateChanged)
++            event->invokeListenersWithJSONArgument(JSON::Value::create(state)->toJSONString());
++    });
 +}
 +}
 +#endif
 diff --git a/Source/WebKit/WebProcess/Extensions/API/WebExtensionAPIIdle.h b/Source/WebKit/WebProcess/Extensions/API/WebExtensionAPIIdle.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..eb105df59f234668eee8ad94b7ef90831088dd80
+index 0000000000000000000000000000000000000000..df43870749454c7955b062a9b2f52cf3bf4d1757
 --- /dev/null
 +++ b/Source/WebKit/WebProcess/Extensions/API/WebExtensionAPIIdle.h
-@@ -0,0 +1,25 @@
+@@ -0,0 +1,27 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +#pragma once
 +#if ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
 +#include "JSWebExtensionAPIIdle.h"
 +#include "WebExtensionAPIEvent.h"
 +#include "WebExtensionAPIObject.h"
++#include <wtf/CompletionHandler.h>
 +#include <wtf/RunLoop.h>
 +
 +namespace WebKit {
@@ -213953,6 +214494,7 @@ index 0000000000000000000000000000000000000000..eb105df59f234668eee8ad94b7ef9083
 +    WebExtensionAPIEvent& onStateChanged();
 +private:
 +    void poll();
++    void queryStateForInterval(Seconds, CompletionHandler<void(String&&)>&&);
 +    std::unique_ptr<RunLoop::Timer> m_timer;
 +    RefPtr<WebExtensionAPIEvent> m_onStateChanged;
 +    Seconds m_detectionInterval { 60_s };
@@ -226954,7 +227496,7 @@ index 2b2ff5395e73b7978dc8b610d62ffe835fc1a886..f6fb475048e126d8941513f07c8ff86e
  
  #endif // ENABLE(WK_WEB_EXTENSIONS)
 diff --git a/Source/WebKit/WebProcess/Extensions/WebExtensionContextProxy.h b/Source/WebKit/WebProcess/Extensions/WebExtensionContextProxy.h
-index d6d7467a810b4fa585e99e9ad58711f17a7084bf..5cce4419f01cd600364301a98418573c5cd8be9a 100644
+index d6d7467a810b4fa585e99e9ad58711f17a7084bf..76f79f8141725bd82b4677e2774112549e3b8407 100644
 --- a/Source/WebKit/WebProcess/Extensions/WebExtensionContextProxy.h
 +++ b/Source/WebKit/WebProcess/Extensions/WebExtensionContextProxy.h
 @@ -41,9 +41,12 @@
@@ -227036,7 +227578,7 @@ index d6d7467a810b4fa585e99e9ad58711f17a7084bf..5cce4419f01cd600364301a98418573c
      void dispatchCommandsChangedEvent(const String& identifier, const String& oldShortcut, const String& newShortcut);
  
      // Cookies
-+#if USE(SUMMIT_EXTENSIONS) && USE(CURL)
++#if USE(SUMMIT_EXTENSIONS) && USE(SUMMIT_COOKIE_CHANGES)
 +    void dispatchCookiesChangedEvent(PAL::SessionID, const Vector<WebCore::CookieChange>&);
 +#else
      void dispatchCookiesChangedEvent();
@@ -227182,17 +227724,17 @@ index d6d7467a810b4fa585e99e9ad58711f17a7084bf..5cce4419f01cd600364301a98418573c
  #endif
      WeakPageTabWindowMap m_popupPageMap;
 diff --git a/Source/WebKit/WebProcess/Extensions/WebExtensionContextProxy.messages.in b/Source/WebKit/WebProcess/Extensions/WebExtensionContextProxy.messages.in
-index 6ffe6eabe189601f01839e2fe9d4ae0e2850b0b3..4eff772905c858f47c490f54ca7acd3581a88c31 100644
+index 6ffe6eabe189601f01839e2fe9d4ae0e2850b0b3..d31d0922b62f28787c47a84513713566846961e9 100644
 --- a/Source/WebKit/WebProcess/Extensions/WebExtensionContextProxy.messages.in
 +++ b/Source/WebKit/WebProcess/Extensions/WebExtensionContextProxy.messages.in
 @@ -41,17 +41,30 @@ messages -> WebExtensionContextProxy {
      DispatchCommandsChangedEvent(String identifier, String oldShortcut, String newShortcut)
  
      // Cookies
-+#if USE(SUMMIT_EXTENSIONS) && USE(CURL)
++#if USE(SUMMIT_EXTENSIONS) && USE(SUMMIT_COOKIE_CHANGES)
 +    DispatchCookiesChangedEvent(PAL::SessionID sessionID, Vector<WebCore::CookieChange> changes)
 +#endif
-+#if !(USE(SUMMIT_EXTENSIONS) && USE(CURL))
++#if !(USE(SUMMIT_EXTENSIONS) && USE(SUMMIT_COOKIE_CHANGES))
      DispatchCookiesChangedEvent()
 +#endif
  

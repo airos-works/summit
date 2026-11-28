@@ -42,6 +42,17 @@ class MainActivity : ComponentActivity() {
     override fun onStart(owner: LifecycleOwner) = browser.onForeground()
   }
 
+  // chrome.idle: the person's touches and keys (Extensions.noteUserActivity).
+  override fun dispatchTouchEvent(event: android.view.MotionEvent): Boolean {
+    if (::browser.isInitialized) browser.extensions.noteUserActivity()
+    return super.dispatchTouchEvent(event)
+  }
+
+  override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+    if (::browser.isInitialized) browser.extensions.noteUserActivity()
+    return super.dispatchKeyEvent(event)
+  }
+
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
     enableEdgeToEdge()
