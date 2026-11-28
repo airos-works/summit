@@ -68,6 +68,7 @@ class Extensions(private val context: Context, private val browser: Browser) {
     private val NOTIFICATION = fourCharCode("wxno")
     private fun fourCharCode(code: String): Long = code.fold(0L) { value, c -> (value shl 8) or c.code.toLong() }
     private const val REPLY_TARGET = "3"
+    private const val STARTUP_LOADS_AT_ONCE = 4
     // The app has one browser window.
     const val WINDOW = 1L
 
@@ -120,7 +121,8 @@ class Extensions(private val context: Context, private val browser: Browser) {
     reloadCatalog()
     // The bookmarks as they are now; their later changes are reported.
     SummitCore.bookmarkChanges()
-    for (extension in installed.toList()) loadInstalled(extension)
+    startupQueue.addAll(installed)
+    loadNextAtStartup()
   }
 
   private fun reloadCatalog() {
@@ -248,16 +250,37 @@ class Extensions(private val context: Context, private val browser: Browser) {
   // An installed extension, as air/OS's ExtensionController loads one: its saved
   // state brings back the origins granted; the permissions are the package's
   // current ones, covered by the consent recorded for this fingerprint.
-  private fun loadInstalled(extension: Installed) {
+  /**
+   * The installed extensions load a few at a time: the engine holds at most 8 packages being prepared or
+   * prepared, and answers any more with an error (B_BUSY), so loading them all at once left the ninth and later
+   * unloaded, "The package could not be read". air/OS's ExtensionController loads one at a time.
+   */
+  private val startupQueue = ArrayDeque<Installed>()
+  private var startupLoading = 0
+
+  private fun loadNextAtStartup() {
+    while (startupLoading < STARTUP_LOADS_AT_ONCE && startupQueue.isNotEmpty()) {
+      val extension = startupQueue.removeFirst()
+      startupLoading++
+      loadInstalled(extension) {
+        startupLoading--
+        loadNextAtStartup()
+      }
+    }
+  }
+
+  private fun loadInstalled(extension: Installed, done: () -> Unit) {
     call(JSONObject().put("op", "prepare").put("path", extension.path)) { prepared ->
       val e = extension.entry
       if (prepared.error() != 0) {
         extension.error = "The package could not be read"
+        done()
         return@call
       }
       if (prepared.string("fingerprint") != e.optString("fingerprint")) {
         call(JSONObject().put("op", "discard").put("token", prepared.string("token")))
         extension.error = "The installed package has changed and requires new approval."
+        done()
         return@call
       }
       val load = JSONObject().put("op", "load").put("token", prepared.string("token"))
@@ -273,6 +296,7 @@ class Extensions(private val context: Context, private val browser: Browser) {
         extension.error = if (extension.loaded) null
           else "Could not be loaded: ${reply.string("description").ifEmpty { "error ${reply.error()}" }}"
         refreshActions()
+        done()
       }
     }
   }

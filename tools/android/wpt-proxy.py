@@ -16,7 +16,7 @@ import argparse
 import asyncio
 import sys
 
-WPT_SUFFIXES = ("web-platform.test",)
+WPT_SUFFIXES = ("web-platform.test", "not-web-platform.test")
 VERBOSE = False
 
 
