@@ -42,6 +42,12 @@ import java.util.Properties;
 public class WebProcessService extends WPEService {
     private static final String LOGTAG = "WPEWebProcess";
 
+    /** Where web processes keep the compiled code of the scripts that pages load (WebContext clears it). */
+    @NonNull
+    public static File bytecodeCacheDirectory(@NonNull Context context) {
+        return new File(context.getCacheDir(), "JavaScript");
+    }
+
     @Override
     protected void setupServiceEnvironment() {
         // To debug the sub-process with Android Studio (Java and native code), you must:
@@ -95,6 +101,11 @@ public class WebProcessService extends WPEService {
         envStrings.add(cachePath);
         envStrings.add("XDG_RUNTIME_DIR");
         envStrings.add(cachePath);
+
+        // Summit: compiled scripts kept between visits (CachedScriptSourceProviderHaiku.cpp in the engine, shared
+        // with air/OS, whose variable this is). Private sessions keep none.
+        envStrings.add("WEBKIT_HAIKU_BYTECODE_CACHE");
+        envStrings.add(bytecodeCacheDirectory(context).getAbsolutePath());
 
         envStrings.add("GST_REGISTRY");
         envStrings.add(gstreamerRegistry.getAbsolutePath());

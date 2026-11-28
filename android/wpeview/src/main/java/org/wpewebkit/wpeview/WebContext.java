@@ -32,7 +32,9 @@ import org.wpewebkit.wpe.WebKitNetworkSession;
 import org.wpewebkit.wpe.WebKitWebContext;
 import org.wpewebkit.wpe.WebKitWebView;
 import org.wpewebkit.wpe.WebKitWebsiteDataManager;
+import org.wpewebkit.wpe.services.WebProcessService;
 
+import java.io.File;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.EnumSet;
@@ -231,7 +233,21 @@ public class WebContext {
      */
     public void clearWebsiteData(@NonNull Set<WebsiteDataType> types, @Nullable WPECallback<Boolean> callback) {
         checkUsable();
+        if (types.contains(WebsiteDataType.Cache) && !networkSession.isEphemeral()) {
+            // The compiled code of the scripts that pages loaded, which web processes keep beside WebKit's cache.
+            File bytecode = WebProcessService.bytecodeCacheDirectory(appContext);
+            new Thread(() -> deleteRecursively(bytecode), "Bytecode cache removal").start();
+        }
         websiteDataManager.clear(WebsiteDataType.toWebKit(types), whileAlive(callback));
+    }
+
+    private static void deleteRecursively(@NonNull File file) {
+        File[] children = file.listFiles();
+        if (children != null) {
+            for (File child : children)
+                deleteRecursively(child);
+        }
+        file.delete();
     }
 
     /**

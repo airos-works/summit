@@ -698,7 +698,7 @@ index 3523abbd5568813fb7319e8d23dfdd2d8830856b..5dec8f7945b7ae700cf2d647cf8b6928
      static void* nullBasePointer();
  
 diff --git a/Source/JavaScriptCore/runtime/CachedTypes.cpp b/Source/JavaScriptCore/runtime/CachedTypes.cpp
-index 4568d4def1a18aa09d89e0aaec72a60e41567adc..8dfb5b54bbdba5d6961ab927831ac50fd9b32623 100644
+index 4568d4def1a18aa09d89e0aaec72a60e41567adc..3af8e9c5c7179f94efc0d76bdf11ae61cb5980da 100644
 --- a/Source/JavaScriptCore/runtime/CachedTypes.cpp
 +++ b/Source/JavaScriptCore/runtime/CachedTypes.cpp
 @@ -44,6 +44,7 @@
@@ -713,7 +713,7 @@ index 4568d4def1a18aa09d89e0aaec72a60e41567adc..8dfb5b54bbdba5d6961ab927831ac50f
      ptrdiff_t offsetOf(const void* address)
      {
          ptrdiff_t offset;
-+#if OS(HAIKU)
++#if USE(SUMMIT)
 +        // The encoder asks for the offset of nearly every pointer it writes,
 +        // and a page is pageSize() long: searching every page from the first
 +        // made encoding a big script's bytecode quadratic (GitHub's: 60 % of
@@ -744,7 +744,7 @@ index 4568d4def1a18aa09d89e0aaec72a60e41567adc..8dfb5b54bbdba5d6961ab927831ac50f
              size = roundUpToMultipleOf(minPageSize, size);
          m_pages.append(Page { size });
          m_currentPage = &m_pages.last();
-+#if OS(HAIKU)
++#if USE(SUMMIT)
 +        m_pageBaseOffsetsHaiku.append(m_baseOffset);
 +        m_pageByStartHaiku.emplace(m_currentPage->buffer(), m_pages.size() - 1);
 +#endif
@@ -755,7 +755,7 @@ index 4568d4def1a18aa09d89e0aaec72a60e41567adc..8dfb5b54bbdba5d6961ab927831ac50f
      ptrdiff_t m_baseOffset;
      Page* m_currentPage;
      Vector<Page> m_pages;
-+#if OS(HAIKU)
++#if USE(SUMMIT)
 +    Vector<ptrdiff_t> m_pageBaseOffsetsHaiku;
 +    std::map<const uint8_t*, size_t> m_pageByStartHaiku;
 +#endif
@@ -763,7 +763,7 @@ index 4568d4def1a18aa09d89e0aaec72a60e41567adc..8dfb5b54bbdba5d6961ab927831ac50f
      LeafExecutableMap m_leafExecutables;
  };
 diff --git a/Source/JavaScriptCore/runtime/CodeCache.h b/Source/JavaScriptCore/runtime/CodeCache.h
-index c6839ef2e993472601ed03c8a3dc2e5a4a92ba8b..2e9c6a417739353f4604a00f80910f99a1580509 100644
+index c6839ef2e993472601ed03c8a3dc2e5a4a92ba8b..178cfa13f32d82250ce09ca44163767d227c7b89 100644
 --- a/Source/JavaScriptCore/runtime/CodeCache.h
 +++ b/Source/JavaScriptCore/runtime/CodeCache.h
 @@ -100,8 +100,20 @@ public:
@@ -772,8 +772,8 @@ index c6839ef2e993472601ed03c8a3dc2e5a4a92ba8b..2e9c6a417739353f4604a00f80910f99
          iterator findResult = m_map.find(key);
 -        if (findResult == m_map.end())
 +        if (findResult == m_map.end()) {
-+#if OS(HAIKU)
-+            // Haiku feeds web content through the disk cache (CachedScriptSourceProviderHaiku).
++#if USE(SUMMIT)
++            // Summit feeds web content through the disk cache (CachedScriptSourceProviderHaiku).
 +            // Keep what it decoded in memory like a freshly generated block: otherwise every
 +            // later load of the same script (reloads, same-site navigations, other tabs)
 +            // decodes the program and each function it calls again (Speedometer -6 %).
@@ -953,14 +953,14 @@ index d4da331171e72e67ad2fcd9ac347652b6f9c75e2..4effaa1e263900eb9cbeb81e304956bf
      void unlock(intptr_t unlockCount);
  
 diff --git a/Source/JavaScriptCore/runtime/JSModuleLoader.cpp b/Source/JavaScriptCore/runtime/JSModuleLoader.cpp
-index d28d762587ad6b3fd4985365905b87cb781917e4..1517de71a7f7f659b3166e26f290f8980ba280e4 100644
+index d28d762587ad6b3fd4985365905b87cb781917e4..1292849ede88587eaeb6733bf2c3bb9d85b38d15 100644
 --- a/Source/JavaScriptCore/runtime/JSModuleLoader.cpp
 +++ b/Source/JavaScriptCore/runtime/JSModuleLoader.cpp
 @@ -50,6 +50,12 @@
  #include "TopExceptionScope.h"
  #include "VMTrapsInlines.h"
  #include <wtf/text/MakeString.h>
-+#if OS(HAIKU)
++#if USE(SUMMIT)
 +#include <cstdlib>
 +#include <cstring>
 +#include <wtf/MainThread.h>
@@ -973,7 +973,7 @@ index d28d762587ad6b3fd4985365905b87cb781917e4..1517de71a7f7f659b3166e26f290f898
      return std::get<JSGlobalObject*>(*this);
  }
  
-+#if OS(HAIKU)
++#if USE(SUMMIT)
 +// A module's record (what it imports and exports) comes from parsing its
 +// whole source, again for every document that imports it. Extensions' content
 +// scripts import the same large module into every frame of every page:
@@ -1079,7 +1079,7 @@ index d28d762587ad6b3fd4985365905b87cb781917e4..1517de71a7f7f659b3166e26f290f898
          break;
      }
  
-+#if OS(HAIKU)
++#if USE(SUMMIT)
 +    bool cacheAnalysis = moduleAnalysisCacheEnabledHaiku(vm, sourceCode);
 +    if (cacheAnalysis) {
 +        if (auto* moduleRecord = cachedModuleRecordHaiku(globalObject, moduleKey, sourceCode)) {
@@ -1097,7 +1097,7 @@ index d28d762587ad6b3fd4985365905b87cb781917e4..1517de71a7f7f659b3166e26f290f898
          promise->reject(vm, errorInstance);
          RELEASE_AND_RETURN(scope, promise);
      }
-+#if OS(HAIKU)
++#if USE(SUMMIT)
 +    if (cacheAnalysis)
 +        rememberModuleRecordHaiku(vm, sourceCode, moduleProgramNode->features(), *result.value());
 +#endif
@@ -2033,14 +2033,14 @@ index d2312fb4d921f9ae0532ed47be74f4b1c58fb183..8c4b728f19b6453121d70df873b8830e
          Ref handle = adoptRef(*new BufferMemoryHandle(slowMemory, initialBytes, reservedMaximumBytes, initial, maximum, MemorySharingMode::Shared, MemoryMode::BoundsChecking));
          auto span = handle->mutableSpan();
 diff --git a/Source/JavaScriptCore/wasm/WasmStreamingCompiler.cpp b/Source/JavaScriptCore/wasm/WasmStreamingCompiler.cpp
-index 8db75df81e3b7bd105ab26e86cc3a7ba253d1d64..86888fa9c8854e6145265832b9e15f50f7fb38f3 100644
+index 8db75df81e3b7bd105ab26e86cc3a7ba253d1d64..2cfe3c6bae91a5bed8ea273b77d76ec92e2553ea 100644
 --- a/Source/JavaScriptCore/wasm/WasmStreamingCompiler.cpp
 +++ b/Source/JavaScriptCore/wasm/WasmStreamingCompiler.cpp
 @@ -37,6 +37,10 @@
  #include "WasmStreamingPlan.h"
  #include "WasmWorklist.h"
  #include "WebAssemblyCompileOptions.h"
-+#if OS(HAIKU)
++#if USE(SUMMIT)
 +#include <cstdlib>
 +#include <cstring>
 +#endif
@@ -2060,7 +2060,7 @@ index 8db75df81e3b7bd105ab26e86cc3a7ba253d1d64..86888fa9c8854e6145265832b9e15f50
      }
  
      if (m_threadedCompilationStarted) {
-+#if OS(HAIKU)
++#if USE(SUMMIT)
 +        // A plan per function wakes a worklist thread per function: on Haiku
 +        // each wake-up is a system call, and the threads then contend with
 +        // this thread for the worklist's lock. 1Password's 16 MB module (tens
@@ -2093,7 +2093,7 @@ index 8db75df81e3b7bd105ab26e86cc3a7ba253d1d64..86888fa9c8854e6145265832b9e15f50
      return true;
  }
  
-+#if OS(HAIKU)
++#if USE(SUMMIT)
 +void StreamingCompiler::enqueuePendingFunctionsHaiku()
 +{
 +    if (!m_pendingFunctionCountHaiku)
@@ -2123,7 +2123,7 @@ index 8db75df81e3b7bd105ab26e86cc3a7ba253d1d64..86888fa9c8854e6145265832b9e15f50
  
  void StreamingCompiler::didFinishParsing()
  {
-+#if OS(HAIKU)
++#if USE(SUMMIT)
 +    // The last functions of the module, held back for a batch.
 +    enqueuePendingFunctionsHaiku();
 +#endif
@@ -2131,14 +2131,14 @@ index 8db75df81e3b7bd105ab26e86cc3a7ba253d1d64..86888fa9c8854e6145265832b9e15f50
          // Reaching here means that this WebAssembly module has no functions.
          ASSERT(!m_info->functions.size());
 diff --git a/Source/JavaScriptCore/wasm/WasmStreamingCompiler.h b/Source/JavaScriptCore/wasm/WasmStreamingCompiler.h
-index 636b86f12d89008653d07bb49e5dc9c515c3d18c..bbde5f761ac61ee4accfaeb9b276ca0a0c44c62c 100644
+index 636b86f12d89008653d07bb49e5dc9c515c3d18c..c06082cc9c3bb711906f3ce1eff909b9e722c367 100644
 --- a/Source/JavaScriptCore/wasm/WasmStreamingCompiler.h
 +++ b/Source/JavaScriptCore/wasm/WasmStreamingCompiler.h
 @@ -75,6 +75,9 @@ private:
  
      bool didReceiveFunctionData(FunctionCodeIndex, const FunctionData&) final;
      void didFinishParsing() final;
-+#if OS(HAIKU)
++#if USE(SUMMIT)
 +    void enqueuePendingFunctionsHaiku();
 +#endif
      void didComplete() WTF_REQUIRES_LOCK(m_lock);
@@ -2148,7 +2148,7 @@ index 636b86f12d89008653d07bb49e5dc9c515c3d18c..bbde5f761ac61ee4accfaeb9b276ca0a
      std::optional<WebAssemblyCompileOptions> m_compileOptions WTF_GUARDED_BY_LOCK(m_lock);
      Lock m_lock;
      unsigned m_remainingCompilationRequests { 0 };
-+#if OS(HAIKU)
++#if USE(SUMMIT)
 +    // Functions received but not yet given to the worklist (see didReceiveFunctionData).
 +    uint32_t m_pendingFunctionStartHaiku { 0 };
 +    unsigned m_pendingFunctionCountHaiku { 0 };
@@ -30065,6 +30065,22 @@ index 16a88804a1baa39ccdd9fc2870b6e2524d941298..1a86420e98d4a2aa3bf4b158279ec690
 +        platform/bluetooth/haiku/BluetoothGATTHaiku.cpp
 +    )
 +endif ()
+diff --git a/Source/WebCore/PlatformWPE.cmake b/Source/WebCore/PlatformWPE.cmake
+index a4040989f63b9c83ce2654c7681d8d65d5355993..86a299e8cf9728eb1e7f3871e964ad3ed28e34de 100644
+--- a/Source/WebCore/PlatformWPE.cmake
++++ b/Source/WebCore/PlatformWPE.cmake
+@@ -18,6 +18,11 @@ if (USE_EXTERNAL_HOLEPUNCH)
+     include(platform/HolePunch.cmake)
+ endif ()
+ 
++# Summit: compiled scripts kept on disk between visits, as on air/OS.
++if (USE_SUMMIT)
++    list(APPEND WebCore_SOURCES bindings/js/CachedScriptSourceProviderHaiku.cpp)
++endif ()
++
+ if (USE_TEXTURE_MAPPER)
+     include(platform/TextureMapper.cmake)
+ endif ()
 diff --git a/Source/WebCore/Sources.txt b/Source/WebCore/Sources.txt
 index 7dba487e979fa82a190a72ba7961e05dfefa20ce..637679905bbf1e5405ffb330a90a8b9fef248ed8 100644
 --- a/Source/WebCore/Sources.txt
@@ -31245,14 +31261,14 @@ index 2c5123cbfb5f932a5841ee92f0f2a89b8eb54ef6..8b201c974cd199b78db66ad6478ea831
      request.setCharset(m_charset);
      request.setPriority(WTF::move(resourceLoadPriority));
 diff --git a/Source/WebCore/bindings/js/CachedScriptSourceProvider.h b/Source/WebCore/bindings/js/CachedScriptSourceProvider.h
-index 6b884b257953dc67da8f86ca346e3b761200754c..f2f875e633370bc3adb81e3e1b51468a5f202381 100644
+index 6b884b257953dc67da8f86ca346e3b761200754c..d762cb1a4b87fff95283c99296d34539b50b275c 100644
 --- a/Source/WebCore/bindings/js/CachedScriptSourceProvider.h
 +++ b/Source/WebCore/bindings/js/CachedScriptSourceProvider.h
 @@ -40,6 +40,9 @@ public:
  
      virtual ~CachedScriptSourceProvider()
      {
-+#if PLATFORM(HAIKU)
++#if USE(SUMMIT)
 +        discardPendingBytecodeHaiku();
 +#endif
          protect(m_cachedScript)->removeClient(*this);
@@ -31262,7 +31278,7 @@ index 6b884b257953dc67da8f86ca346e3b761200754c..f2f875e633370bc3adb81e3e1b51468a
          SUPPRESS_UNCOUNTED_ARG m_cachedScript->withScriptConcurrently(isModuleType() ? CachedScript::ShouldDecodeAsUTF8Only::Yes : CachedScript::ShouldDecodeAsUTF8Only::No, function);
      }
  
-+#if PLATFORM(HAIKU)
++#if USE(SUMMIT)
 +    // Compiled code kept on disk between visits (CachedScriptSourceProviderHaiku.cpp).
 +    RefPtr<JSC::CachedBytecode> cachedBytecode() const final;
 +    void cacheBytecode(const JSC::BytecodeCacheGenerator&) const final;
@@ -31271,7 +31287,7 @@ index 6b884b257953dc67da8f86ca346e3b761200754c..f2f875e633370bc3adb81e3e1b51468a
 +#endif
 +
  private:
-+#if PLATFORM(HAIKU)
++#if USE(SUMMIT)
 +    struct PendingFunctionsHaiku;
 +    String bytecodeCachePathHaiku() const;
 +    void scheduleBytecodeCommitHaiku() const;
@@ -31293,7 +31309,7 @@ index 6b884b257953dc67da8f86ca346e3b761200754c..f2f875e633370bc3adb81e3e1b51468a
          , m_cachedScript(cachedScript)
 diff --git a/Source/WebCore/bindings/js/CachedScriptSourceProviderHaiku.cpp b/Source/WebCore/bindings/js/CachedScriptSourceProviderHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..2c20205753574d55df3541bf009349686ca16c4f
+index 0000000000000000000000000000000000000000..31f95a4bc02af38d4ed79c998c75313585ca48ab
 --- /dev/null
 +++ b/Source/WebCore/bindings/js/CachedScriptSourceProviderHaiku.cpp
 @@ -0,0 +1,434 @@
@@ -31301,7 +31317,7 @@ index 0000000000000000000000000000000000000000..2c20205753574d55df3541bf00934968
 +#include "config.h"
 +#include "CachedScriptSourceProvider.h"
 +
-+#if PLATFORM(HAIKU)
++#if USE(SUMMIT)
 +
 +#include "CommonVM.h"
 +#include <JavaScriptCore/BytecodeCacheError.h>
@@ -31730,7 +31746,7 @@ index 0000000000000000000000000000000000000000..2c20205753574d55df3541bf00934968
 +
 +} // namespace WebCore
 +
-+#endif // PLATFORM(HAIKU)
++#endif // USE(SUMMIT)
 diff --git a/Source/WebCore/bindings/js/JSCallbackData.cpp b/Source/WebCore/bindings/js/JSCallbackData.cpp
 index 8b1e5ec03b22a5cbdfd3890ad2d5f7abc9965cda..022779faa7afcbab3c93b7d49f578f0eb9c043a4 100644
 --- a/Source/WebCore/bindings/js/JSCallbackData.cpp

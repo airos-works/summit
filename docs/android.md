@@ -282,16 +282,25 @@ Done:
       (MediaCodec, to a surface): H.264 plays on `c2.goldfish.h264.decoder`
       on the emulator.
 - [x] Release builds (R8) and WebDriver/WPT runs in debug builds; a first
-      Interop sample against air/OS (#306).
+      Interop sample against air/OS (#306): 98.5 against air/OS's 99.7.
+- [x] Summit's engine work shared through `USE(SUMMIT)` (above), including
+      the disk cache of compiled scripts
+      (`CachedScriptSourceProviderHaiku.cpp`, in the app's cache directory
+      under `JavaScript`, cleared with `WebsiteDataType.Cache`): a 310 KB
+      script ran in 54-65 ms instead of 175-186 ms on its second visit
+      (x86_64 emulator).
+- [x] Sensors: the Generic Sensor API and device motion and orientation
+      from Android's sensors (`docs/sensors.md`).
+- [x] The arm64 APK builds (not yet run on a device).
 
 Next, in order:
 
-1. arm64 engine build and a run on a phone (location delivery, which the
-   emulator's provider never gave a page, is unverified).
+1. A run on an arm64 phone (location delivery, which the emulator's
+   provider never gave a page, is unverified).
 2. Interop parity (#306): WebDriver input on WPE views (scroll-snap input
    tests), HTTP/2 in the soup backend, the full Interop 2024-2026 lists.
 3. The FIXMEs of the extension implementation on Android (captureVisibleTab, debugger input, cookies.onChanged, idle, opening
-   downloads); Safari web extensions; sensors (`docs/sensors.md`).
+   downloads); Safari web extensions.
 4. Media: MSE playback on YouTube; WebRTC capture.
 5. Performance: browserbench.org (Speedometer 3.1, JetStream, MotionMark)
    on a phone against Chrome and Firefox, with the same harness as air/OS
