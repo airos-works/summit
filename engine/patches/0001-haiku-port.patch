@@ -30422,7 +30422,7 @@ index 16b44a101984111d6919b93109d6f62fa4c282c3..6e54b7919a26d5cd321fb938392ede9a
      }
  
 diff --git a/Source/WebCore/accessibility/AccessibilityNodeObject.cpp b/Source/WebCore/accessibility/AccessibilityNodeObject.cpp
-index 391c278d56c55ea9a48b2e8c6d9b5251fcbe63ec..7f59151b3a038ee11c3dcd5eeda164ec46d5f058 100644
+index 391c278d56c55ea9a48b2e8c6d9b5251fcbe63ec..c3c7105b870de76e6c18112b1d09acc1992c53d3 100644
 --- a/Source/WebCore/accessibility/AccessibilityNodeObject.cpp
 +++ b/Source/WebCore/accessibility/AccessibilityNodeObject.cpp
 @@ -920,6 +920,10 @@ bool AccessibilityNodeObject::canHaveChildren() const
@@ -30445,7 +30445,7 @@ index 391c278d56c55ea9a48b2e8c6d9b5251fcbe63ec..7f59151b3a038ee11c3dcd5eeda164ec
      if (!labelAttribute.isEmpty())
          return labelAttribute;
  
-@@ -3293,6 +3297,11 @@ String AccessibilityNodeObject::textAsLabelFor(const AccessibilityObject& labele
+@@ -3293,9 +3297,31 @@ String AccessibilityNodeObject::textAsLabelFor(const AccessibilityObject& labele
      if (!labelAttribute.isEmpty())
          return labelAttribute;
  
@@ -30456,8 +30456,28 @@ index 391c278d56c55ea9a48b2e8c6d9b5251fcbe63ec..7f59151b3a038ee11c3dcd5eeda164ec
 +
      if (isNativeLabel()) {
          StringBuilder builder;
++#if USE(SUMMIT) && USE(ATSPI)
++        // AT-SPI ignores static text (its parent exposes it as its own text), so the
++        // label's unignored children are only its controls and the label would be
++        // named by their values alone: take its rendered DOM children instead, as
++        // the platforms that keep text objects (air/OS) see them.
++        AccessibilityChildrenVector labelChildren;
++        if (CheckedPtr cache = axObjectCache(); cache && node()) {
++            for (RefPtr childNode = node()->firstChild(); childNode; childNode = childNode->nextSibling()) {
++                if (!childNode->renderer())
++                    continue;
++                if (RefPtr child = cache->getOrCreate(*childNode))
++                    labelChildren.append(child.releaseNonNull());
++            }
++        }
++        for (const auto& child : labelChildren) {
++#else
          for (const auto& child : const_cast<AccessibilityNodeObject*>(this)->unignoredChildren()) {
-@@ -3364,6 +3373,12 @@ String AccessibilityNodeObject::textForLabelElements(Vector<Ref<HTMLElement>>&&
++#endif
+             if (child.ptr() == &labeledObject)
+                 continue;
+ 
+@@ -3364,6 +3390,12 @@ String AccessibilityNodeObject::textForLabelElements(Vector<Ref<HTMLElement>>&&
  #if PLATFORM(COCOA)
          else if (RefPtr axLabel = dynamicDowncast<AccessibilityNodeObject>(*label); axLabel && axLabel->isNativeLabel())
              appendNameToStringBuilder(result, axLabel->textAsLabelFor(*this));
@@ -30470,7 +30490,7 @@ index 391c278d56c55ea9a48b2e8c6d9b5251fcbe63ec..7f59151b3a038ee11c3dcd5eeda164ec
  #endif
          else
              appendNameToStringBuilder(result, accessibleNameForNode(labelElement.get(), /* labelledByNode */ protect(node()), descendIntoContainers));
-@@ -3401,6 +3416,14 @@ void AccessibilityNodeObject::labelText(Vector<AccessibilityText>& textOrder) co
+@@ -3401,6 +3433,14 @@ void AccessibilityNodeObject::labelText(Vector<AccessibilityText>& textOrder) co
          elementLabels.appendVector(WTF::compactMap(axLabels, [] (auto& axLabel) {
              return RefPtr { dynamicDowncast<HTMLElement>(axLabel->element()) };
          }));
@@ -30485,7 +30505,7 @@ index 391c278d56c55ea9a48b2e8c6d9b5251fcbe63ec..7f59151b3a038ee11c3dcd5eeda164ec
      }
      // Labels sourced from aria-labelledby are an accname relation traversal, so the text of the
      // whole referenced subtree counts, containers included. Native <label> elements keep the
-@@ -3462,7 +3485,7 @@ void AccessibilityNodeObject::alternativeText(Vector<AccessibilityText>& textOrd
+@@ -3462,7 +3502,7 @@ void AccessibilityNodeObject::alternativeText(Vector<AccessibilityText>& textOrd
          }
          // Images should use alt as long as the attribute is present, even if empty.
          // Otherwise, it should fallback to other methods, like the title attribute.
@@ -30494,7 +30514,7 @@ index 391c278d56c55ea9a48b2e8c6d9b5251fcbe63ec..7f59151b3a038ee11c3dcd5eeda164ec
              textOrder.append(AccessibilityText(WTF::move(alt), AccessibilityTextSource::Alternative));
      }
  
-@@ -3538,9 +3561,9 @@ void AccessibilityNodeObject::alternativeText(Vector<AccessibilityText>& textOrd
+@@ -3538,9 +3578,9 @@ void AccessibilityNodeObject::alternativeText(Vector<AccessibilityText>& textOrd
          textOrder.append(AccessibilityText(getAttribute(MathMLNames::alttextAttr), AccessibilityTextSource::Alternative));
  #endif
  
@@ -30507,7 +30527,7 @@ index 391c278d56c55ea9a48b2e8c6d9b5251fcbe63ec..7f59151b3a038ee11c3dcd5eeda164ec
              textOrder.append(AccessibilityText(WTF::move(altText), AccessibilityTextSource::Alternative));
      }
  }
-@@ -3708,7 +3731,7 @@ String AccessibilityNodeObject::description() const
+@@ -3708,7 +3748,7 @@ String AccessibilityNodeObject::description() const
      if (usesAltForTextComputation()) {
          // Images should use alt as long as the attribute is present, even if empty.
          // Otherwise, it should fallback to other methods, like the title attribute.
@@ -30516,7 +30536,7 @@ index 391c278d56c55ea9a48b2e8c6d9b5251fcbe63ec..7f59151b3a038ee11c3dcd5eeda164ec
              return alt;
          // Image map elements shouldn't fallback.
          if (isImageMapLink())
-@@ -3987,7 +4010,13 @@ String AccessibilityNodeObject::textUnderElement(TextUnderElementMode mode) cons
+@@ -3987,7 +4027,13 @@ String AccessibilityNodeObject::textUnderElement(TextUnderElementMode mode) cons
  
          auto childText = object.textUnderElement(mode);
          if (childText.length()) {
@@ -57627,11 +57647,35 @@ index 24ac596ad8c9275e9018b351ec61b5fd5037e5ba..21daaffe22c98411e8367ec2b267f6e2
  }
  
 diff --git a/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp b/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp
-index 6e47edaaf1254b58ecef5803cef71d2ea030ffef..1637bb67903c04fe8b8a197391e57763b1ef63ea 100644
+index 6e47edaaf1254b58ecef5803cef71d2ea030ffef..dbd46e30dfa2206fc3b6b274a3ad37134f8190dc 100644
 --- a/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp
 +++ b/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp
-@@ -4220,8 +4220,25 @@ void MediaPlayerPrivateGStreamer::setViewportVisibility(ViewportVisibility visib
+@@ -4218,10 +4218,49 @@ void MediaPlayerPrivateGStreamer::setViewportVisibility(ViewportVisibility visib
+     managePlayerSuspend();
+ }
  
++#if USE(SUMMIT)
++// A page waiting for requestVideoFrameCallback() watches the frames even when the
++// video is not on screen (display:none, scrolled away): it keeps playing while
++// frames are asked for, as on air/OS, and goes back to the power-saving
++// suspension once the page stops asking.
++void MediaPlayerPrivateGStreamer::startVideoFrameMetadataGathering()
++{
++    if (m_isGatheringVideoFrameMetadata)
++        return;
++    m_isGatheringVideoFrameMetadata = true;
++    managePlayerSuspend();
++}
++
++void MediaPlayerPrivateGStreamer::stopVideoFrameMetadataGathering()
++{
++    if (!m_isGatheringVideoFrameMetadata)
++        return;
++    m_isGatheringVideoFrameMetadata = false;
++    managePlayerSuspend();
++}
++#endif
++
  void MediaPlayerPrivateGStreamer::managePlayerSuspend()
  {
 +#if USE(SUMMIT)
@@ -57656,16 +57700,41 @@ index 6e47edaaf1254b58ecef5803cef71d2ea030ffef..1637bb67903c04fe8b8a197391e57763
  
      RefPtr player = m_player.get();
  
-@@ -4235,6 +4252,9 @@ void MediaPlayerPrivateGStreamer::managePlayerSuspend()
+@@ -4235,6 +4274,9 @@ void MediaPlayerPrivateGStreamer::managePlayerSuspend()
  
      bool muted = isMuted();
      bool shouldBeSuspended = (player && player->isVideoPlayer()) && muted && !m_isVisibleInViewport && !allowPlaybackOfInvisibleVideos;
 +#if USE(SUMMIT)
-+    shouldBeSuspended &= !isMediaStream;
++    shouldBeSuspended &= !isMediaStream && !m_isGatheringVideoFrameMetadata;
 +#endif
      GST_INFO_OBJECT(m_pipeline.get(), "%s %s player %svisible in viewport", muted ? "Muted" : "Un-muted", (player && player->isVideoPlayer()) ? "video" : "audio", m_isVisibleInViewport ? "" : "not ");
  
      if (shouldBeSuspended && !isSuspended()) {
+diff --git a/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.h b/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.h
+index ab89ad367a4ec99611218d1d6e5144124c1924c7..d43fc843753373e1f9b0b16c1f3a19127438df69 100644
+--- a/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.h
++++ b/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.h
+@@ -160,6 +160,10 @@ public:
+     MediaPlayer::ReadyState readyState() const final;
+     void setPageIsVisible(bool visible) final { m_pageIsVisible = visible; }
+     void setViewportVisibility(ViewportVisibility) final;
++#if USE(SUMMIT)
++    void startVideoFrameMetadataGathering() final;
++    void stopVideoFrameMetadataGathering() final;
++#endif
+     void setPresentationSize(const IntSize&) final;
+     MediaTime duration() const override;
+     MediaTime currentTime() const override;
+@@ -622,6 +626,9 @@ private:
+     bool m_isMuted { false };
+ 
+     bool m_isVisibleInViewport { true };
++#if USE(SUMMIT)
++    bool m_isGatheringVideoFrameMetadata { false };
++#endif
+ 
+     // Whether the page containing the HTMLMediaElement is visible, reflects: setPageIsVisible()
+     bool m_pageIsVisible { false };
 diff --git a/Source/WebCore/platform/graphics/gstreamer/PlatformDisplayGStreamer.cpp b/Source/WebCore/platform/graphics/gstreamer/PlatformDisplayGStreamer.cpp
 index ae40ebcff2d00f0f1e88e4a029d9c5738f32f4a6..ed0504152b2e0c9855bf955fd73b5407441640f5 100644
 --- a/Source/WebCore/platform/graphics/gstreamer/PlatformDisplayGStreamer.cpp
@@ -149661,6 +149730,38 @@ index 0000000000000000000000000000000000000000..76c801492fff9daa106e386dcfeb1ae1
 +        WKRetainPtr<WKViewRef> fWebView;
 +};
 +
+diff --git a/Source/WebKit/UIProcess/API/wpe/PageClientImpl.cpp b/Source/WebKit/UIProcess/API/wpe/PageClientImpl.cpp
+index 4dcd450d60d9569e0ce97a783ca2ff0623f8d99c..af61b976e37ee79844aa7f9887cce7a7b8e9f2a6 100644
+--- a/Source/WebKit/UIProcess/API/wpe/PageClientImpl.cpp
++++ b/Source/WebKit/UIProcess/API/wpe/PageClientImpl.cpp
+@@ -477,6 +477,13 @@ bool PageClientImpl::isFullScreen()
+ 
+ void PageClientImpl::enterFullScreen(WebCore::FloatSize, CompletionHandler<void(bool)>&& completionHandler)
+ {
++#if USE(SUMMIT)
++    // Another element going fullscreen while the view already is (the document's
++    // fullscreen stack): the view stays fullscreen and the page swaps elements, as
++    // on air/OS. Refused only while an enter or exit is still in progress.
++    if (m_view.isInFullScreen())
++        return completionHandler(true);
++#endif
+     if (isFullScreen())
+         return completionHandler(false);
+ 
+diff --git a/Source/WebKit/UIProcess/API/wpe/WPEWebView.h b/Source/WebKit/UIProcess/API/wpe/WPEWebView.h
+index 4a2a4de7deb7917f02e76a6af2f723dee5f23a13..30eeaf851901b4627b9558ce294878b822a20ccc 100644
+--- a/Source/WebKit/UIProcess/API/wpe/WPEWebView.h
++++ b/Source/WebKit/UIProcess/API/wpe/WPEWebView.h
+@@ -80,6 +80,9 @@ public:
+ 
+ #if ENABLE(FULLSCREEN_API)
+     bool isFullScreen() const;
++#if USE(SUMMIT)
++    bool isInFullScreen() const { return m_fullscreenState == WebKit::WebFullScreenManagerProxy::FullscreenState::InFullscreen; }
++#endif
+     void willEnterFullScreen(CompletionHandler<void(bool)>&&);
+     void willExitFullScreen(CompletionHandler<void()>&&);
+ #endif
 diff --git a/Source/WebKit/UIProcess/API/wpe/WebKitWebViewWPE.cpp b/Source/WebKit/UIProcess/API/wpe/WebKitWebViewWPE.cpp
 index 59b312635aada6a34e5f065cd24020d633fa2742..3d5136ff231ff7115bec22cb38c2e51bb43e1f03 100644
 --- a/Source/WebKit/UIProcess/API/wpe/WebKitWebViewWPE.cpp

@@ -1,6 +1,7 @@
 .cache/
 .vm/
 build*/
+!tools/android/cerbero-recipes/build-tools/
 artifacts/*
 !artifacts/.gitkeep
 __pycache__/
