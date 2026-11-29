@@ -1,0 +1,22 @@
+# -*- Mode: Python -*- vi:si:et:sw=4:sts=4:ts=4:syntax=python
+# Summit: Little CMS, which WebCore colour-manages images with (USE_LCMS: ICC
+# profiles in JPEG, PNG, WebP and AVIF), as on air/OS.
+# tools/android/build-deps.sh copies this into cerbero's recipes.
+
+class Recipe(recipe.Recipe):
+    name = 'lcms2'
+    version = '2.17'
+    licenses = [{License.MIT: ['LICENSE']}]
+    stype = SourceType.TARBALL
+    btype = BuildType.MESON
+    url = 'https://github.com/mm2/Little-CMS/releases/download/lcms%(version)s/lcms2-%(version)s.tar.gz'
+    tarball_checksum = 'd11af569e42a1baa1650d20ad61d12e41af4fead4aa7964a01f93b08b53ab074'
+    meson_options = {
+        'utils': 'false',
+        'tests': 'disabled',
+        'jpeg': 'disabled',
+        'tiff': 'disabled',
+    }
+
+    files_libs = ['liblcms2']
+    files_devel = ['include/lcms2.h', 'include/lcms2_plugin.h', '%(libdir)s/pkgconfig/lcms2.pc']

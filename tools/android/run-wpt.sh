@@ -27,6 +27,24 @@ on_devices() {
 }
 on_devices shell wm size 800x600
 on_devices shell wm density 160
+# A window over the test activity takes its focus, and pages then have no
+# focus (document.hasFocus(), :focus, Tab navigation and focus-reset tests
+# fail): Android's "Viewing full screen" confirmation, shown when the activity
+# hides the system bars until someone taps "Got it", and error dialogs (a
+# fresh emulator's "System UI isn't responding"). Confirm the first for every
+# app, close the second and keep new ones from showing.
+close_error_dialogs() {
+    local serial=$1 bounds
+    "$ADB" -s "$serial" shell settings put secure immersive_mode_confirmations confirmed
+    "$ADB" -s "$serial" shell settings put global hide_error_dialogs 1
+    "$ADB" -s "$serial" shell dumpsys window | grep -q "mCurrentFocus=.*Not Responding" || return 0
+    "$ADB" -s "$serial" shell uiautomator dump /data/local/tmp/ui.xml > /dev/null 2>&1
+    bounds=$("$ADB" -s "$serial" shell cat /data/local/tmp/ui.xml | grep -o 'text="Close app"[^>]*bounds="[^"]*"' | grep -o '\[[0-9]*,[0-9]*\]\[[0-9]*,[0-9]*\]' | tr '[],' '   ')
+    # shellcheck disable=SC2086
+    [ -n "$bounds" ] && set -- $bounds && "$ADB" -s "$serial" shell input tap $(( ($1 + $3) / 2 )) $(( ($2 + $4) / 2 ))
+    return 0
+}
+for serial in ${SERIALS:-$("$ADB" get-serialno)}; do close_error_dialogs "$serial"; done
 # The settings every run gets, as tools/interop2026's summitdriver-shim gives
 # air/OS (SUMMIT_TEST_ENV, default classic scroll bars: reftests expect their
 # layout space). Debug builds read them from files/summit.env in every process.

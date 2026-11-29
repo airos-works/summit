@@ -1,0 +1,25 @@
+# -*- Mode: Python -*- vi:si:et:sw=4:sts=4:ts=4:syntax=python
+# Summit: brotli, which woff2 (WOFF2 web fonts) and libjxl decode with; the
+# revision air/OS pins (engine/image-codecs.lock.json).
+# tools/android/build-deps.sh copies this into cerbero's recipes.
+
+class Recipe(recipe.Recipe):
+    name = 'brotli'
+    version = '028fb5a23661f123017c060daa546b55cf4bde29'
+    licenses = [{License.MIT: ['LICENSE']}]
+    stype = SourceType.TARBALL
+    btype = BuildType.CMAKE
+    cmake_generator = 'ninja'
+    url = 'https://github.com/google/brotli/archive/%(version)s.tar.gz'
+    tarball_name = 'brotli-%(version)s.tar.gz'
+    tarball_dirname = 'brotli-%(version)s'
+    tarball_checksum = '0afe09a53c8bad9861c8dd1fc1284308d54f19d2979ba3541cfdcc9b05fe360f'
+    configure_options = [
+        '-DBROTLI_DISABLE_TESTS=ON',
+        '-DBROTLI_BUILD_TOOLS=OFF',
+        '-DBUILD_SHARED_LIBS=ON',
+    ]
+
+    files_libs = ['libbrotlicommon', 'libbrotlidec', 'libbrotlienc']
+    files_devel = ['include/brotli', '%(libdir)s/pkgconfig/libbrotlicommon.pc',
+                   '%(libdir)s/pkgconfig/libbrotlidec.pc', '%(libdir)s/pkgconfig/libbrotlienc.pc']

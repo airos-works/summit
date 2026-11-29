@@ -49,9 +49,10 @@ if [ ! -d "$SUMMIT_CERBERO_HOME/build-tools/bin" ] || [ ! -d "$SUMMIT_CERBERO_HO
 fi
 
 # What the engine links (cerbero's wpewebkit recipe deps, less OpenXR, which
-# Summit does not enable) plus curl for the network process and libzip for
-# WebExtension archives.
+# Summit does not enable) plus curl for the network process, libzip for
+# WebExtension archives, and libavif, lcms2 and woff2 (with brotli) for AVIF
+# images, colour management and WOFF2 web fonts (as air/OS has them).
 summit_cerbero build -j "$SUMMIT_ANDROID_JOBS" \
     icu freetype gettext gstreamer-1.0 gst-plugins-base-1.0 gst-plugins-good-1.0 gst-plugins-bad-1.0 \
     harfbuzz libepoxy libjpeg-turbo libpng libsoup libxslt libwebp openjpeg openssl xkbcommon \
-    curl nghttp2 nghttp3 ngtcp2 sqlite3 libzip
+    curl nghttp2 nghttp3 ngtcp2 sqlite3 libzip libavif lcms2 brotli woff2

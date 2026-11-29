@@ -1,0 +1,82 @@
+# Summit for Android: tests that need a person
+
+What the automated runs (WPT over WebDriver, Speedometer, CPU sampling, screenshots
+over adb) cannot check: touch, the keyboard, folding, sound, permission prompts and
+how things feel. Run them on a real phone (the OPPO Find N2 is the reference: foldable,
+Snapdragon 8+ Gen 1) with the latest debug APK
+(`android/app/build/outputs/apk/debug/app-arm64-v8a-debug.apk`).
+
+Note the result next to each item (pass, fail and what happened), with the date.
+
+## 1. Page layout and zoom
+
+1. Open a desktop site without a viewport tag (e.g. `https://info.cern.ch/`, an old
+   forum). It is shown whole, fitted to the width, readable after zooming in.
+2. Pinch to zoom in and out on a heavy page (a news site). Zoom follows the fingers,
+   stops at the fitted width and at 5x. Note whether it stutters.
+3. Rotate the phone with a zoomed page. The page refits to the new width.
+4. Mobile sites (`width=device-width`): no horizontal scrolling, text not tiny.
+5. Not done yet, note how much it is missed: double-tap to zoom, keeping the zoom
+   when rotating or folding.
+
+## 2. Foldable and tablet
+
+1. Fold and unfold with a page open, several times, also while it loads and while a
+   video plays. The page refits each time, nothing is lost, the tab strip appears on
+   the inner screen and goes on the outer one.
+2. Inner screen: split screen with another app, then resize the split. Summit relays
+   out without blank areas.
+3. Inner screen, landscape: tabs strip, new tab, closing tabs, switching tabs.
+
+## 3. Keyboard and text input
+
+1. Tap a text field: the keyboard comes up, with the right layout for e-mail,
+   number, URL and password fields.
+2. A page that focuses a field by itself (a search page, Speedometer's TodoMVC): no
+   keyboard until the field is tapped.
+3. Tap outside the field: the keyboard goes away. Back hides the keyboard first,
+   then navigates back.
+4. Type, use autocorrect and suggestions, delete words, paste. Text in the field is
+   what was typed (no doubled words).
+5. Hardware keyboard if available: typing, Tab between fields, shortcuts.
+
+## 4. Fonts and images (fixed on 29 Nov: WOFF2 and AVIF did not load)
+
+1. Sites with Google Fonts or other web fonts (most news and product sites): the
+   site's own fonts, not a fallback.
+2. A page with AVIF images (e.g. `https://jakearchibald.com/2020/avif-has-landed/`):
+   the images show.
+
+## 5. Video and audio
+
+1. YouTube (mobile site): plays, seeks, fullscreen, rotate in fullscreen, exit
+   fullscreen. Sound on the speaker and on Bluetooth headphones.
+2. Lock the screen while audio plays: note what happens (no lock-screen controls
+   yet; Media Session is not on Android yet).
+3. A video call (meet.jit.si or a WebRTC test page): the camera and microphone
+   prompts appear, both directions work, the other side hears no echo.
+
+## 6. Extensions
+
+1. Install uBlock Origin (Firefox add-ons site) and a Chrome Web Store extension;
+   open each one's popup from the toolbar; ads are blocked.
+2. 1Password: sign in, fill a login form.
+3. Long-press a link: the extensions' menu items are there and work.
+4. Restart Summit: extensions and their menu items are still there.
+
+## 7. Battery and heat
+
+1. Browse normally for 30 minutes on battery (not charging), then note the battery
+   drop and Settings > Battery's share for Summit. Repeat with Chrome for the same
+   sites if there is time.
+2. Leave Summit in the background with several tabs for an hour: battery share
+   near zero, the phone does not warm up.
+
+## 8. Other
+
+1. Downloads: download a file, open it from the downloads list.
+2. File upload: choose a photo; take one with the camera from a file field.
+3. Permissions: location, notifications (a site that sends one; tap it).
+4. Private tab: nothing kept after closing it.
+5. Passkeys / Web Authentication: not available on Android yet; note sites that
+   need them.

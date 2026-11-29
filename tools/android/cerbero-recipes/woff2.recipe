@@ -1,0 +1,27 @@
+# -*- Mode: Python -*- vi:si:et:sw=4:sts=4:ts=4:syntax=python
+# Summit: woff2, which WebCore turns WOFF2 web fonts into TrueType with
+# (USE_WOFF2), as on air/OS. Without it a WOFF2 font (most sites' web fonts)
+# fails to load and the page falls back to another font.
+# tools/android/build-deps.sh copies this into cerbero's recipes.
+
+class Recipe(recipe.Recipe):
+    name = 'woff2'
+    version = '1.0.2'
+    licenses = [{License.MIT: ['LICENSE']}]
+    stype = SourceType.TARBALL
+    btype = BuildType.CMAKE
+    cmake_generator = 'ninja'
+    url = 'https://github.com/google/woff2/archive/refs/tags/v%(version)s.tar.gz'
+    tarball_name = 'woff2-%(version)s.tar.gz'
+    tarball_checksum = 'add272bb09e6384a4833ffca4896350fdb16e0ca22df68c0384773c67a175594'
+    deps = ['brotli']
+    configure_options = [
+        '-DNOISY_LOGGING=OFF',
+        '-DBUILD_SHARED_LIBS=ON',
+        # woff2 1.0.2 asks for CMake 2.8.6, which CMake 4 no longer emulates.
+        '-DCMAKE_POLICY_VERSION_MINIMUM=3.5',
+    ]
+
+    files_libs = ['libwoff2common', 'libwoff2dec', 'libwoff2enc']
+    files_devel = ['include/woff2', '%(libdir)s/pkgconfig/libwoff2common.pc',
+                   '%(libdir)s/pkgconfig/libwoff2dec.pc', '%(libdir)s/pkgconfig/libwoff2enc.pc']

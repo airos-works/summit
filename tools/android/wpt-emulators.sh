@@ -60,6 +60,10 @@ start_one() {
         cat "$STATE/wpt-hosts" >> "$STATE/hosts.$i"
         adb -s "$serial" push "$STATE/hosts.$i" /system/etc/hosts > /dev/null
     fi
+    # No window over the test activity to take its focus: crash and ANR dialogs,
+    # and the confirmation shown when an app first hides the system bars.
+    adb -s "$serial" shell settings put global hide_error_dialogs 1
+    adb -s "$serial" shell settings put secure immersive_mode_confirmations confirmed
     adb -s "$serial" install -r "$apk" > /dev/null && echo "$serial ready"
 }
 
