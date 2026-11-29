@@ -22,6 +22,8 @@
 
 #include <android/looper.h>
 #include <glib.h>
+#include <cstdint>
+#include <utility>
 #include <vector>
 
 class MessagePump final {
@@ -56,6 +58,11 @@ private:
     gint m_pollFdsSize = 0;
     gint m_pollFdsCapacity = 0;
 
-    std::vector<int> m_looperFds {}; // The file descriptors registered with the looper, sorted
-    std::vector<int> m_polledFds {}; // Reused by prepare() to avoid allocating on every iteration
+    // GLib's file descriptors are watched by an epoll set of the pump's own, which is the one
+    // file descriptor the looper watches for them: prepare() updates the set with one epoll_ctl()
+    // per descriptor instead of re-adding each to the looper (its bookkeeping, a callback object
+    // per call, and one looper callback per ready descriptor), and a ready set dispatches at once.
+    int m_epollFd = -1;
+    std::vector<std::pair<int, uint32_t>> m_epollFds {}; // Registered (fd, epoll events), sorted by fd
+    std::vector<std::pair<int, uint32_t>> m_polledFds {}; // Reused by prepare() to avoid allocating on every iteration
 };

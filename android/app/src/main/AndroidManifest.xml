@@ -38,6 +38,9 @@
       android:supportsRtl="true"
       android:theme="@style/Theme.Summit"
       tools:replace="android:name,android:extractNativeLibs">
+    <!-- Profilers (simpleperf, Perfetto) may attach to release builds from the
+         shell, as to Chrome's: CPU and battery are measured on release builds. -->
+    <profileable android:shell="true" tools:targetApi="29" />
 
     <!-- One activity for every window size. It handles size, density and
          posture changes itself, so folding, unfolding, rotating and

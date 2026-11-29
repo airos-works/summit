@@ -27,25 +27,23 @@
 #include <cstdlib>
 #include <cstring>
 #include <thread>
+#include <sys/epoll.h>
 #include <sys/eventfd.h>
 #include <sys/timerfd.h>
 #include <unistd.h>
 
 namespace {
-uint glibEventsToLooperEvents(gushort events) noexcept
+uint32_t glibEventsToEpollEvents(gushort events) noexcept
 {
-    uint looperEvents = 0;
+    // Errors and hang-ups are always reported by epoll.
+    uint32_t epollEvents = 0;
     if ((events & G_IO_IN) != 0)
-        looperEvents |= ALOOPER_EVENT_INPUT;
+        epollEvents |= EPOLLIN;
     if ((events & G_IO_OUT) != 0)
-        looperEvents |= ALOOPER_EVENT_OUTPUT;
-    if ((events & G_IO_ERR) != 0)
-        looperEvents |= ALOOPER_EVENT_ERROR;
-    if ((events & G_IO_HUP) != 0)
-        looperEvents |= ALOOPER_EVENT_HANGUP;
-    if ((events & G_IO_NVAL) != 0)
-        looperEvents |= ALOOPER_EVENT_INVALID;
-    return looperEvents;
+        epollEvents |= EPOLLOUT;
+    if ((events & G_IO_PRI) != 0)
+        epollEvents |= EPOLLPRI;
+    return epollEvents;
 }
 } // namespace
 
@@ -111,6 +109,22 @@ MessagePump::MessagePump()
             reinterpret_cast<void*>(this));
     }
 
+    m_epollFd = epoll_create1(EPOLL_CLOEXEC);
+    if (m_epollFd < 0)
+        Logging::logError("MessagePump: cannot create the epoll set (errno %d)", errno);
+    else {
+        ALooper_addFd(
+            m_looper, m_epollFd, ALOOPER_POLL_CALLBACK, ALOOPER_EVENT_INPUT,
+            +[](int /*fileDesc*/, int /*events*/, void* userData) -> int {
+                // A GLib descriptor is ready: dispatch now, no round trip through the dispatch eventfd.
+                auto* pump = reinterpret_cast<MessagePump*>(userData);
+                pump->dispatch();
+                pump->prepare();
+                return 1; // Continue listening for events
+            },
+            reinterpret_cast<void*>(this));
+    }
+
     m_context = g_main_context_ref(g_main_context_default());
     g_main_context_acquire(m_context);
     prepare();
@@ -147,9 +161,12 @@ MessagePump::~MessagePump()
 {
     flush();
 
-    for (const int fileDesc : m_looperFds)
-        ALooper_removeFd(m_looper, fileDesc);
-    m_looperFds.clear();
+    if (m_epollFd >= 0) {
+        ALooper_removeFd(m_looper, m_epollFd);
+        close(m_epollFd);
+        m_epollFd = -1;
+    }
+    m_epollFds.clear();
 
     m_pollFdsSize = 0;
     m_pollFdsCapacity = 0;
@@ -200,28 +217,37 @@ void MessagePump::prepare() noexcept
         m_pollFds = g_new(GPollFD, m_pollFdsCapacity);
     }
 
-    // Register them all again: epoll forgets a closed file, and a new one can reuse its number.
+    // GLib can list a descriptor twice (two sources on it): watch it once for both.
     m_polledFds.clear();
-    for (int i = 0; i < m_pollFdsSize; ++i) {
-        ALooper_addFd(
-            m_looper, m_pollFds[i].fd, ALOOPER_POLL_CALLBACK,
-            static_cast<int>(glibEventsToLooperEvents(m_pollFds[i].events)),
-            +[](int fileDesc, int events, void* userData) -> int {
-                UNUSED_PARAM(fileDesc);
-                UNUSED_PARAM(events);
-                reinterpret_cast<MessagePump*>(userData)->scheduleDispatch();
-                return 1; // Continue listening for events
-            },
-            reinterpret_cast<void*>(this));
-        m_polledFds.push_back(m_pollFds[i].fd);
-    }
+    for (int i = 0; i < m_pollFdsSize; ++i)
+        m_polledFds.emplace_back(m_pollFds[i].fd, glibEventsToEpollEvents(m_pollFds[i].events));
     std::sort(m_polledFds.begin(), m_polledFds.end());
-
-    for (const int fileDesc : m_looperFds) {
-        if (!std::binary_search(m_polledFds.begin(), m_polledFds.end(), fileDesc))
-            ALooper_removeFd(m_looper, fileDesc);
+    size_t merged = 0;
+    for (size_t i = 0; i < m_polledFds.size(); ++i) {
+        if (merged && m_polledFds[merged - 1].first == m_polledFds[i].first)
+            m_polledFds[merged - 1].second |= m_polledFds[i].second;
+        else
+            m_polledFds[merged++] = m_polledFds[i];
     }
-    std::swap(m_looperFds, m_polledFds);
+    m_polledFds.resize(merged);
+
+    // Each one is modified even when unchanged: epoll forgets a closed file, and a new one can
+    // reuse its number (ENOENT then, and it is added).
+    for (const auto& [fileDesc, events] : m_polledFds) {
+        struct epoll_event event {};
+        event.events = events;
+        event.data.fd = fileDesc;
+        if (epoll_ctl(m_epollFd, EPOLL_CTL_MOD, fileDesc, &event) == -1 && errno == ENOENT)
+            epoll_ctl(m_epollFd, EPOLL_CTL_ADD, fileDesc, &event);
+    }
+    auto wanted = m_polledFds.begin();
+    for (const auto& [fileDesc, events] : m_epollFds) {
+        while (wanted != m_polledFds.end() && wanted->first < fileDesc)
+            ++wanted;
+        if (wanted == m_polledFds.end() || wanted->first != fileDesc)
+            epoll_ctl(m_epollFd, EPOLL_CTL_DEL, fileDesc, nullptr);
+    }
+    std::swap(m_epollFds, m_polledFds);
 
     // The timeout is 0 when a source is ready already.
     if (timeout == 0)
