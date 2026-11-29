@@ -8,10 +8,16 @@
 # the dependencies and engines (hours); later ones are incremental. The runner's
 # user must be able to run the SDK's tools: the NDK installer leaves its
 # executables without o+x (`find SDK -type f -perm -u+x ! -perm -o+x -exec chmod go+x {} +`).
-# Release APKs are unsigned until the store key is in the repository's secrets.
+# Release APKs and the app bundle are signed with Summit's upload key from the
+# repository's secrets (tools/android/ci-sign.sh; Play App Signing re-signs them).
+#
+# Nightly, after air/OS's scheduled build (13:17 UTC), since both share the runner
+# and an engine-patch change makes this build take over an hour; or by hand.
 name: Android build
 
 on:
+  schedule:
+    - cron: '30 18 * * *'
   workflow_dispatch:
     inputs:
       abis:
@@ -36,6 +42,15 @@ jobs:
       - uses: actions/checkout@v4
       - name: Build
         run: tools/android/ci-build-apk.sh "$RUNNER_TEMP/apk" ${{ inputs.abis || 'arm64 x86_64' }}
+      - name: Sign
+        env:
+          SUMMIT_UPLOAD_KEYSTORE: ${{ secrets.SUMMIT_UPLOAD_KEYSTORE }}
+          SUMMIT_UPLOAD_KEYSTORE_PASSWORD: ${{ secrets.SUMMIT_UPLOAD_KEYSTORE_PASSWORD }}
+          SUMMIT_UPLOAD_KEY_ALIAS: ${{ secrets.SUMMIT_UPLOAD_KEY_ALIAS }}
+          SUMMIT_UPLOAD_KEY_PASSWORD: ${{ secrets.SUMMIT_UPLOAD_KEY_PASSWORD }}
+        run: |
+          export ANDROID_HOME="$SUMMIT_ANDROID_SDK_DIR/sdk" PATH="$SUMMIT_ANDROID_SDK_DIR/jdk/bin:$PATH"
+          tools/android/ci-sign.sh "$RUNNER_TEMP/apk"
       - uses: actions/upload-artifact@v4
         with:
           name: summit-android-apks

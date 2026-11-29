@@ -19,9 +19,10 @@
 #   SUMMIT_ANDROID_ROOT         where dependencies and engine builds go (tools/android/env.sh)
 #   SUMMIT_ANDROID_SDK_DIR      the SDK directory to use when there is no ~/android/env.sh
 #
-# Output: OUT_DIR (default build/android-apk) gets summit-<abi>-debug.apk and
-# summit-<abi>-release-unsigned.apk, and build-info.txt (commit, engine patch hash).
-# Release APKs are unsigned: CI signs them with the store key from its secrets.
+# Output: OUT_DIR (default build/android-apk) gets summit-<abi>-debug.apk,
+# summit-<abi>-release-unsigned.apk, summit-release-unsigned.aab (the app bundle the
+# Play store takes, with every ABI staged) and build-info.txt (commit, engine patch
+# hash). tools/android/ci-sign.sh signs the release files with the upload key.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -80,7 +81,8 @@ for abi in "${ABIS[@]}"; do
 done
 
 echo "== APKs"
-(cd "$ROOT/android" && ./gradlew --no-daemon -q :app:assembleDebug :app:assembleRelease)
+(cd "$ROOT/android" && ./gradlew --no-daemon -q :app:assembleDebug :app:assembleRelease :app:bundleRelease)
+cp "$ROOT/android/app/build/outputs/bundle/release/app-release.aab" "$OUT/summit-release-unsigned.aab"
 
 for abi in "${ABIS[@]}"; do
     case "$abi" in arm64) apkabi=arm64-v8a ;; *) apkabi=$abi ;; esac

@@ -114,10 +114,23 @@ by hand (workflow_dispatch) on the self-hosted runner labelled `airos-android`
 from `SUMMIT_ANDROID_SDK_DIR` (`/data2/android`, readable by everyone) and a
 build root of its own (`/data3/airos/summit-android-ci`) so CI never shares
 cerbero prefixes with a developer's tree. First green run: 30 Nov 2026
-(46291963341; dependencies 12 min, then both engines and the four APKs). The
-release APKs still need a signing step with the store key, and the workflow
-still runs by hand only: push and schedule triggers would share the runner
-with air/OS's pool job.
+(46291963341; dependencies 12 min, then both engines and the four APKs). It
+runs nightly at 18:30 UTC, after air/OS's scheduled build (they share the
+runner, and an engine-patch change makes this one take over an hour), and by
+hand.
+
+The release APKs and the app bundle (`summit-release.aab`, what the Play store
+takes: new apps upload bundles) are signed by `tools/android/ci-sign.sh` with
+Summit's upload key, from the repository's secrets `SUMMIT_UPLOAD_KEYSTORE`
+(PKCS12, base64), `SUMMIT_UPLOAD_KEYSTORE_PASSWORD`, `SUMMIT_UPLOAD_KEY_ALIAS`
+and `SUMMIT_UPLOAD_KEY_PASSWORD`: APKs zipaligned for 16 KB pages (`-P 16`,
+which Play requires of apps for Android 15 and later) and signed with
+apksigner, the bundle with jarsigner. Enroll the app in Play App Signing: Google
+keeps the app signing key, and this key only proves an upload is ours (a lost
+upload key can be reset). The key was made on 30 Nov 2026 (CN=Summit Browser,
+O=air/OS, RSA 4096, valid to 2054, certificate SHA-256
+`f363ff5b…79a009`); the keystore and its passwords are on the build server in
+`/data3/airos/summit-android/signing/` (mode 700, never in the repository).
 
 ### Release builds
 
