@@ -432,20 +432,36 @@ Done:
       differences, pass on the hosts-file emulator above. Popups get Summit's web features too (they were
       missing from pages made by `window.open()`).
 
+Measured on 30 November 2026:
+
+- Interop against air/OS's runs (same WPT revision, x86_64 emulator):
+  2024: 99.66 % against 99.83 % (2,625 tests); 2025+2026: 99.59 % against
+  99.61 % (3,365 tests), before the fixes below. Every 2024 difference with an
+  Android cause is fixed (ICU 78.3, nested fullscreen, label names on AT-SPI,
+  `requestVideoFrameCallback` on hidden videos); `font-size-adjust-014` is
+  flaky (a web-font race, 1 pass in 5). Of the ten 2025+2026 differences:
+  three pass with the current build; four reftests (two view transitions, two
+  backdrop filters) differ only on the emulator's GL renderer and pass on
+  the phone (Adreno); `anchor-scroll-position-try-014` expects classic scroll
+  bars (Android's are overlay, as mobile Chrome's); two
+  (`largest-contentful-paint/video-play-after-poster`,
+  `navigate-initial-about-blank`) time out only under wptrunner and pass in
+  the same WebDriver flow driven by hand.
+- WebExtension API surface (`tools/android/extension-surface/run.sh`, a
+  probe that lists what `browser` and `chrome` hold at run time, against the
+  IDL air/OS builds): Manifest V2, 38 of 41 namespaces and all 402 of their
+  members (the other three exist only in devtools pages, test mode or MV3);
+  Manifest V3, all members but the four MV3 removes. Pages and the MV3
+  service worker report the store browser's mobile user agent.
+
 Next, in order:
 
-1. A run on an arm64 phone (location delivery, which the emulator's
-   provider never gave a page, is unverified).
-2. Interop parity (#306): the remaining differences of the full 2025/2026
-   run (about 30, mostly timing of event-timing, pointer and navigation
-   tests) and of Interop 2024 (font-size-adjust: no Times New Roman).
+1. Speed and power on the phone, release builds: Speedometer 3.1 against
+   Chrome (#307 canvas flush, #308 the remaining gap), browsing CPU against
+   Firefox (#311), the video overlay (#309), the portrait stall's cause (#310).
+2. Interop: the two wptrunner-only timeouts; WPT on the phone (its harness
+   loses `__wptrunner_process_next_event`).
 3. Extensions: menu item icons are not kept across restarts (the items
    are).
-4. Media: MSE playback on YouTube; WebRTC camera capture and MediaCodec
-   encoding (a phone to verify them on).
-5. Performance: browserbench.org (Speedometer 3.1, JetStream, MotionMark)
-   on a phone against Chrome and Firefox, with the same harness as air/OS
-   (`tools/bench`); PGO and LTO for the engine; battery and CPU use when
-   idle and while scrolling.
-6. CI: build the APK in airos-ci next to the air/OS packages, with a release
-   signing key kept outside the repository.
+4. CI: push and schedule triggers once the manual runs pass, and a signing
+   step with the store key from the repository's secrets.

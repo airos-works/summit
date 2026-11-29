@@ -1,0 +1,68 @@
+{
+  "manifest_version": 3,
+  "name": "Summit API surface probe MV3",
+  "version": "1.0",
+  "background": {
+    "service_worker": "bg.js"
+  },
+  "permissions": [
+    "activeTab",
+    "alarms",
+    "bookmarks",
+    "browsingData",
+    "contextMenus",
+    "cookies",
+    "declarativeNetRequest",
+    "declarativeNetRequestFeedback",
+    "devtools",
+    "dns",
+    "downloads",
+    "find",
+    "history",
+    "identity",
+    "idle",
+    "management",
+    "nativeMessaging",
+    "notifications",
+    "pageCapture",
+    "permissions",
+    "privacy",
+    "proxy",
+    "scripting",
+    "search",
+    "sessions",
+    "sidePanel",
+    "storage",
+    "tabGroups",
+    "tabs",
+    "topSites",
+    "unlimitedStorage",
+    "webNavigation",
+    "webRequest",
+    "debugger",
+    "offscreen",
+    "contentSettings",
+    "fontSettings",
+    "power",
+    "system.display",
+    "tts",
+    "userScripts"
+  ],
+  "host_permissions": [
+    "<all_urls>"
+  ],
+  "action": {
+    "default_title": "probe"
+  },
+  "side_panel": {
+    "default_path": "bg.html"
+  },
+  "commands": {
+    "x": {
+      "description": "x"
+    }
+  },
+  "omnibox": {
+    "keyword": "probe"
+  }
+}
