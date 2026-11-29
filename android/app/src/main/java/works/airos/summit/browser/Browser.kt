@@ -375,8 +375,12 @@ class Browser private constructor(private val appContext: Context) {
     })
     page.setChromeClient(object : WebPageChromeClient() {
       override fun onContextMenu(page: WebPage, menu: org.wpewebkit.wpeview.WPEContextMenu) {
-        if (menu.linkUrl.isNotEmpty() || menu.imageUrl.isNotEmpty() || menu.mediaUrl.isNotEmpty())
-          contextMenu = ContextMenu(tab, menu)
+        // Extensions' items (menus / contextMenus) for what was pressed, as air/OS's context menu has them.
+        val extensionMenus = extensions.contextMenuItems()
+        if (menu.linkUrl.isNotEmpty() || menu.imageUrl.isNotEmpty() || menu.mediaUrl.isNotEmpty() || extensionMenus.isNotEmpty())
+          contextMenu = ContextMenu(tab, menu, extensionMenus)
+        else
+          extensions.contextMenuClosed()
       }
 
       override fun onProgressChanged(page: WebPage, newProgress: Int) {
@@ -604,7 +608,8 @@ class Browser private constructor(private val appContext: Context) {
   // ---------------------------------------------------------------- context menus
 
   /** A long press on a link, an image or a video (WebPageChromeClient.onContextMenu), shown by the interface. */
-  class ContextMenu(val tab: Tab, val menu: org.wpewebkit.wpeview.WPEContextMenu)
+  class ContextMenu(val tab: Tab, val menu: org.wpewebkit.wpeview.WPEContextMenu,
+    val extensionMenus: List<works.airos.summit.extensions.Extensions.ExtensionMenu> = emptyList())
 
   var contextMenu by mutableStateOf<ContextMenu?>(null)
 

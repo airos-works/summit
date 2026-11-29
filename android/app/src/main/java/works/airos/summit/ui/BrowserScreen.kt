@@ -618,7 +618,10 @@ private fun PageContextMenu(browser: Browser, request: Browser.ContextMenu) {
   val context = LocalContext.current
   val menu = request.menu
   val tab = request.tab
-  val done = { browser.contextMenu = null }
+  val done = {
+    browser.contextMenu = null
+    browser.extensions.contextMenuClosed()
+  }
   fun copy(label: String, text: String) {
     val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
     clipboard?.setPrimaryClip(android.content.ClipData.newPlainText(label, text))
@@ -650,7 +653,7 @@ private fun PageContextMenu(browser: Browser, request: Browser.ContextMenu) {
       add("Download video" to { browser.downloadFromPage(tab, url) })
     }
   }
-  val subject = menu.linkUrl.ifEmpty { menu.imageUrl.ifEmpty { menu.mediaUrl } }
+  val subject = menu.linkUrl.ifEmpty { menu.imageUrl.ifEmpty { menu.mediaUrl.ifEmpty { tab.title } } }
   androidx.compose.material3.AlertDialog(
     onDismissRequest = done,
     title = { Text(subject, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
@@ -661,11 +664,47 @@ private fun PageContextMenu(browser: Browser, request: Browser.ContextMenu) {
           Text(label, Modifier.fillMaxWidth().clickable { done(); action() }.padding(vertical = 14.dp),
             style = MaterialTheme.typography.bodyLarge)
         }
+        // Extensions' items, under each extension's name, as in air/OS's context menu.
+        for (extensionMenu in request.extensionMenus) {
+          HorizontalDivider(Modifier.padding(vertical = 4.dp), color = MaterialTheme.colorScheme.outlineVariant)
+          Text(extensionMenu.name, Modifier.padding(top = 8.dp), style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.primary)
+          ExtensionMenuItems(extensionMenu.items, depth = 0) { token ->
+            // As air/OS: the item is performed (menus.onClicked), then the menu closes (menus.onHidden).
+            browser.extensions.performContextMenuItem(token)
+            done()
+          }
+        }
       }
     },
     confirmButton = {},
     dismissButton = { TextButton(onClick = done) { Text("Cancel") } },
   )
+}
+
+/** An extension's items of the long-press menu; a submenu's items follow its title, indented. */
+@Composable
+private fun ExtensionMenuItems(items: List<works.airos.summit.extensions.Extensions.MenuItem>, depth: Int,
+  choose: (Long) -> Unit) {
+  for (item in items) {
+    val indent = Modifier.padding(start = (depth * 16).dp)
+    when {
+      item.separator -> HorizontalDivider(indent.padding(vertical = 4.dp), color = MaterialTheme.colorScheme.outlineVariant)
+      item.items.isNotEmpty() -> {
+        Text(item.title, indent.padding(vertical = 10.dp), style = MaterialTheme.typography.bodyMedium,
+          color = MaterialTheme.colorScheme.onSurfaceVariant)
+        ExtensionMenuItems(item.items, depth + 1, choose)
+      }
+      else -> {
+        val label = if (item.checkable && item.checked) "\u2713 ${item.title}" else item.title
+        Text(label, indent.fillMaxWidth()
+          .then(if (item.enabled) Modifier.clickable { choose(item.token) } else Modifier)
+          .padding(vertical = 14.dp),
+          style = MaterialTheme.typography.bodyLarge,
+          color = if (item.enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f))
+      }
+    }
+  }
 }
 
 /** Find on Page: the text, how many matches, previous/next and Done (in place of the bottom bar). */

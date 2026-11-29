@@ -66,6 +66,7 @@ class Extensions(private val context: Context, private val browser: Browser) {
     private val POPUP_CLOSE = fourCharCode("wxpc")
     // ExtensionActionPopupWPE.h: summitNotificationWPE ('wxno').
     private val NOTIFICATION = fourCharCode("wxno")
+    private val CONTEXT_MENU_REFRESH = fourCharCode("wxcm")
     private fun fourCharCode(code: String): Long = code.fold(0L) { value, c -> (value shl 8) or c.code.toLong() }
     private const val REPLY_TARGET = "3"
     // Extensions' downloads (ExtensionActionPopupWPE.h: downloadsTargetWPE, summitDownloadOpenWPE 'wxdo').
@@ -111,6 +112,46 @@ class Extensions(private val context: Context, private val browser: Browser) {
    * interval an extension can ask about is 15 s). Summit sees only its own input: while another app is used, Summit's
    * extensions see "idle", as they would on a computer whose browser is not used.
    */
+  /** An extension's item of a long-press menu: a separator, a submenu (items) or an item to perform (token). */
+  class MenuItem(val title: String, val separator: Boolean, val enabled: Boolean, val checkable: Boolean,
+    val checked: Boolean, val token: Long, val items: List<MenuItem>)
+
+  /** The items of one extension in the long-press menu (menus / contextMenus). */
+  class ExtensionMenu(val name: String, val items: List<MenuItem>)
+
+  private fun parseMenuItems(array: org.json.JSONArray?): List<MenuItem> = buildList {
+    if (array == null) return@buildList
+    for (i in 0 until array.length()) {
+      val o = array.optJSONObject(i) ?: continue
+      add(MenuItem(o.optString("title"), o.optBoolean("separator"), o.optBoolean("enabled", true),
+        o.optBoolean("checkable"), o.optBoolean("checked"), o.optLong("token"), parseMenuItems(o.optJSONArray("items"))))
+    }
+  }
+
+  private fun parseMenus(array: org.json.JSONArray?): List<ExtensionMenu> = buildList {
+    if (array == null) return@buildList
+    for (i in 0 until array.length()) {
+      val o = array.optJSONObject(i) ?: continue
+      add(ExtensionMenu(o.optString("name"), parseMenuItems(o.optJSONArray("items"))))
+    }
+  }
+
+  /** The extensions' items of the long-press menu that just opened (the engine made them as it opened). */
+  fun contextMenuItems(): List<ExtensionMenu> {
+    if (!ready) return emptyList()
+    return parseMenus(call(JSONObject().put("op", "contextMenuItems")).optJSONArray("menus"))
+  }
+
+  /** The person chose an extension's item (menus.onClicked). */
+  fun performContextMenuItem(token: Long) {
+    if (ready && token > 0) call(JSONObject().put("op", "performContextMenuItem").put("token", token))
+  }
+
+  /** The long-press menu closed (menus.onHidden). */
+  fun contextMenuClosed() {
+    if (ready) call(JSONObject().put("op", "contextMenuClosed"))
+  }
+
   fun noteUserActivity() {
     if (!ready) return
     val now = android.os.SystemClock.uptimeMillis()
@@ -587,6 +628,10 @@ class Extensions(private val context: Context, private val browser: Browser) {
         POPUP_SHOW -> handler.post { showPopup(fields) }
         POPUP_CLOSE -> handler.post { if (popup?.extension == fields.string("extension_identifier")) destroyPopup() }
         NOTIFICATION -> handler.post { notifications.handle(fields) { fields.string(it) } }
+        CONTEXT_MENU_REFRESH -> handler.post {
+          val items = runCatching { parseMenus(org.json.JSONArray(fields.string("items"))) }.getOrDefault(emptyList())
+          browser.contextMenu?.let { browser.contextMenu = Browser.ContextMenu(it.tab, it.menu, items) }
+        }
         else -> handler.post { refreshActions() }
       }
       DOWNLOADS_TARGET -> {

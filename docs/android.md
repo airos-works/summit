@@ -333,8 +333,10 @@ Done:
       Interop sample against air/OS (#306): 98.5 against air/OS's 99.7.
 - [x] Long-press menus for links, images and videos (a secondary click
       where the finger is, so pages get their contextmenu event; wpeview's
-      `WebPageChromeClient.onContextMenu`). Extensions' menu items are not in
-      it yet (air/OS builds them in its `WebView.cpp`).
+      `WebPageChromeClient.onContextMenu`; the touch then ends cancelled, not
+      as a click), with extensions' items (menus / contextMenus: submenus,
+      checkboxes, menus.onShown/onHidden/refresh), from the code air/OS's
+      menu uses (`Extensions/haiku/WebExtensionContextMenusHaiku.cpp`).
 - [x] Summit's engine work shared through `USE(SUMMIT)` (above), including
       the disk cache of compiled scripts
       (`CachedScriptSourceProviderHaiku.cpp`, in the app's cache directory
@@ -384,8 +386,9 @@ Next, in order:
 2. Interop parity (#306): the remaining differences of the full 2025/2026
    run (about 30, mostly timing of event-timing, pointer and navigation
    tests) and of Interop 2024 (font-size-adjust: no Times New Roman).
-3. The FIXMEs of the extension implementation on Android: extension items
-   in the long-press menu.
+3. Extensions: menu items created only in `runtime.onInstalled` are gone
+   after a restart (WebKit does not keep them; Chrome does for event pages
+   and service workers), on air/OS too.
 4. Media: MSE playback on YouTube; WebRTC camera capture and MediaCodec
    encoding (a phone to verify them on).
 5. Performance: browserbench.org (Speedometer 3.1, JetStream, MotionMark)

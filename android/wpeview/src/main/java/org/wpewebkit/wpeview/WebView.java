@@ -1618,6 +1618,9 @@ public class WebView extends FrameLayout {
         // within the touch slop and is lifted before a long press. A scroll, a pinch or a long press does not. A field
         // that WebKit keeps the keyboard down for gets it from WebKit, once a tap lands on that field, see onTap().
         private final GestureDetector tapDetector;
+        // A long press opened the context menu: the touch ends as cancelled, not as a tap (a click, which would follow
+        // the link the menu is for), as in Chrome and Safari.
+        private boolean longPressed;
 
         public PageSurfaceView(android.content.Context context) {
             super(context);
@@ -1645,6 +1648,7 @@ public class WebView extends FrameLayout {
                     platformView.dispatchPointerButtonEvent(time, WPEEventType.POINTER_UP, WPEInputSource.MOUSE, 0, 0,
                                                             MotionEvent.BUTTON_SECONDARY, x, y);
                     performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);
+                    longPressed = true;
                 }
             });
             // The second tap of a double tap is a tap too.
@@ -1680,6 +1684,8 @@ public class WebView extends FrameLayout {
             switch (action) {
             case MotionEvent.ACTION_DOWN:
             case MotionEvent.ACTION_POINTER_DOWN:
+                if (action == MotionEvent.ACTION_DOWN)
+                    longPressed = false;
                 WebView.this.requestFocus();
                 type = WPEEventType.TOUCH_DOWN;
                 actionIndex = event.getActionIndex();
@@ -1689,7 +1695,7 @@ public class WebView extends FrameLayout {
                 return true;
             case MotionEvent.ACTION_UP:
             case MotionEvent.ACTION_POINTER_UP:
-                type = WPEEventType.TOUCH_UP;
+                type = longPressed ? WPEEventType.TOUCH_CANCEL : WPEEventType.TOUCH_UP;
                 actionIndex = event.getActionIndex();
                 platformView.dispatchTouchEvent(
                     event.getEventTime(), type, 1, new int[] {event.getPointerId(actionIndex)},

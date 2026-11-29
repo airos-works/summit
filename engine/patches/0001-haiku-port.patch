@@ -140882,10 +140882,10 @@ index db779aefcd6fa39e1b544159d7f0780b583445b6..d9629504c56b3a00c7667942d0712bdd
  UIProcess/API/glib/WebKitImage.cpp @no-unify
 diff --git a/Source/WebKit/SummitExtensions.cmake b/Source/WebKit/SummitExtensions.cmake
 new file mode 100644
-index 0000000000000000000000000000000000000000..5f192774d9f0db6b53ad1a95e026ee1c73161c3b
+index 0000000000000000000000000000000000000000..ab38b28afe30795bfed290584aca9544c7a0f2cb
 --- /dev/null
 +++ b/Source/WebKit/SummitExtensions.cmake
-@@ -0,0 +1,243 @@
+@@ -0,0 +1,244 @@
 +# Summit's WebExtensions implementation (Firefox, Chrome and Safari web
 +# extensions), shared by the Haiku port (air/OS) and the WPE port on Android.
 +# The code lives mostly in */Extensions/haiku and is compiled where
@@ -140942,6 +140942,7 @@ index 0000000000000000000000000000000000000000..5f192774d9f0db6b53ad1a95e026ee1c
 +    UIProcess/Extensions/WebExtensionMenuItem.cpp
 +    UIProcess/Extensions/haiku/WebExtensionMenuItemHaiku.cpp
 +    UIProcess/Extensions/haiku/WebExtensionContextAPIMenusHaiku.cpp
++    UIProcess/Extensions/haiku/WebExtensionContextMenusHaiku.cpp
 +    WebProcess/Extensions/Bindings/JSWebExtensionMenuItemParameters.cpp
 +    WebProcess/Extensions/API/WebExtensionAPIMenus.cpp
 +    WebProcess/Extensions/API/WebExtensionMenuClickHandlerStore.cpp
@@ -142242,10 +142243,10 @@ index c31803950d4d66cc02796e2cd192d50bb31994e5..640849f11ec62305d51527982cce3b9f
  RefPtr<WebKit::WebExtension> webkitWebExtensionToImpl(WebKitWebExtension*);
  
 diff --git a/Source/WebKit/UIProcess/API/glib/WebKitWebView.cpp b/Source/WebKit/UIProcess/API/glib/WebKitWebView.cpp
-index 997b8ca09f58c40ae9180136cbd2e9cdcc669d2c..5a01cb85f94b8265dc05e07ed7dddb0be0c85c30 100644
+index 997b8ca09f58c40ae9180136cbd2e9cdcc669d2c..5aec47dbef1cdbad31dd2bea14660516977500f7 100644
 --- a/Source/WebKit/UIProcess/API/glib/WebKitWebView.cpp
 +++ b/Source/WebKit/UIProcess/API/glib/WebKitWebView.cpp
-@@ -71,6 +71,9 @@
+@@ -71,9 +71,15 @@
  #include "WebKitWebResourcePrivate.h"
  #include "WebKitWebViewInternal.h"
  #include "WebKitWebViewPrivate.h"
@@ -142255,7 +142256,13 @@ index 997b8ca09f58c40ae9180136cbd2e9cdcc669d2c..5a01cb85f94b8265dc05e07ed7dddb0b
  #include "WebKitWebViewSessionStatePrivate.h"
  #include "WebKitWebsiteDataManagerPrivate.h"
  #include "WebKitWebsitePoliciesPrivate.h"
-@@ -139,9 +142,13 @@
++#if USE(SUMMIT_EXTENSIONS) && PLATFORM(WPE)
++#include "ExtensionWebViewWPE.h"
++#endif
+ #include "WebKitWindowPropertiesPrivate.h"
+ #include "WebPageMessages.h"
+ #include <JavaScriptCore/APICast.h>
+@@ -139,9 +145,13 @@
  #include "WebKitJavascriptResultPrivate.h"
  #endif
  
@@ -142270,7 +142277,7 @@ index 997b8ca09f58c40ae9180136cbd2e9cdcc669d2c..5a01cb85f94b8265dc05e07ed7dddb0b
  
  using namespace WebKit;
  using namespace WebCore;
-@@ -271,7 +278,7 @@ enum {
+@@ -271,7 +281,7 @@ enum {
      PROP_PAGE_ICONS,
  #endif
  
@@ -142279,7 +142286,7 @@ index 997b8ca09f58c40ae9180136cbd2e9cdcc669d2c..5a01cb85f94b8265dc05e07ed7dddb0b
      PROP_WEB_EXTENSION_CONTEXT,
  #endif
  
-@@ -464,7 +471,7 @@ struct _WebKitWebViewPrivate {
+@@ -464,7 +474,7 @@ struct _WebKitWebViewPrivate {
  #if ENABLE(WEBXR) && USE(OPENXR)
      bool isImmersiveModeEnabled;
  #endif
@@ -142288,7 +142295,7 @@ index 997b8ca09f58c40ae9180136cbd2e9cdcc669d2c..5a01cb85f94b8265dc05e07ed7dddb0b
      GWeakPtr<WebKitWebExtensionContext> webExtensionContext;
  #endif
  };
-@@ -736,7 +743,7 @@ static WebKitFaviconDatabase* webkitWebViewGetFaviconDatabase(WebKitWebView* web
+@@ -736,7 +746,7 @@ static WebKitFaviconDatabase* webkitWebViewGetFaviconDatabase(WebKitWebView* web
  }
  #endif // PLATFORM(GTK) || ENABLE(2021_GLIB_API)
  
@@ -142297,7 +142304,7 @@ index 997b8ca09f58c40ae9180136cbd2e9cdcc669d2c..5a01cb85f94b8265dc05e07ed7dddb0b
  WebKitWebExtensionContext* webkitWebViewGetWebExtensionContext(WebKitWebView *webView)
  {
      return webView->priv->webExtensionContext.get();
-@@ -839,6 +846,41 @@ static bool webkitWebViewIsConstructed(WebKitWebView* webView)
+@@ -839,6 +849,41 @@ static bool webkitWebViewIsConstructed(WebKitWebView* webView)
      return !!webView->priv->loadObserver;
  }
  
@@ -142339,7 +142346,7 @@ index 997b8ca09f58c40ae9180136cbd2e9cdcc669d2c..5a01cb85f94b8265dc05e07ed7dddb0b
  static void webkitWebViewUpdateSettings(WebKitWebView* webView)
  {
      // The "settings" property is set on construction, and in that
-@@ -849,6 +891,10 @@ static void webkitWebViewUpdateSettings(WebKitWebView* webView)
+@@ -849,6 +894,10 @@ static void webkitWebViewUpdateSettings(WebKitWebView* webView)
  
      Ref page = getPage(webView);
      WebKitSettings* settings = webView->priv->settings.get();
@@ -142350,7 +142357,7 @@ index 997b8ca09f58c40ae9180136cbd2e9cdcc669d2c..5a01cb85f94b8265dc05e07ed7dddb0b
      page->setPreferences(*webkitSettingsGetPreferences(settings));
      page->setCanRunModal(webkit_settings_get_allow_modal_dialogs(settings));
      page->setCustomUserAgent(String::fromUTF8(webkit_settings_get_user_agent(settings)));
-@@ -899,6 +945,11 @@ static Ref<API::PageConfiguration> webkitWebViewCreatePageConfiguration(WebKitWe
+@@ -899,6 +948,11 @@ static Ref<API::PageConfiguration> webkitWebViewCreatePageConfiguration(WebKitWe
      auto pageConfiguration = API::PageConfiguration::create();
      pageConfiguration->setProcessPool(&webkitWebContextGetProcessPool(priv->context.get()));
      pageConfiguration->setPreferences(webkitSettingsGetPreferences(priv->settings.get()));
@@ -142362,7 +142369,7 @@ index 997b8ca09f58c40ae9180136cbd2e9cdcc669d2c..5a01cb85f94b8265dc05e07ed7dddb0b
      pageConfiguration->preferences().setAllowTestOnlyIPC(pageConfiguration->allowTestOnlyIPC());
      pageConfiguration->preferences().setUsesSingleWebProcess(pageConfiguration->processPool().usesSingleWebProcess());
      pageConfiguration->setRelatedPage(priv->relatedView ? &webkitWebViewGetPage(priv->relatedView) : nullptr);
-@@ -916,7 +967,7 @@ static Ref<API::PageConfiguration> webkitWebViewCreatePageConfiguration(WebKitWe
+@@ -916,7 +970,7 @@ static Ref<API::PageConfiguration> webkitWebViewCreatePageConfiguration(WebKitWe
          break;
      }
  
@@ -142371,7 +142378,7 @@ index 997b8ca09f58c40ae9180136cbd2e9cdcc669d2c..5a01cb85f94b8265dc05e07ed7dddb0b
      if (WebKitWebExtensionContext *ctx = webkitWebViewGetWebExtensionContext(webView); priv->webExtensionMode != WEBKIT_WEB_EXTENSION_MODE_NONE && ctx) {
          RefPtr<WebExtensionContext> context = webkitWebExtensionContextToImpl(ctx);
          pageConfiguration->setCrossOriginAccessControlCheckEnabled(false);
-@@ -942,6 +993,14 @@ static Ref<API::PageConfiguration> webkitWebViewCreatePageConfiguration(WebKitWe
+@@ -942,6 +996,14 @@ static Ref<API::PageConfiguration> webkitWebViewCreatePageConfiguration(WebKitWe
  
      pageConfiguration->setDefaultWebsitePolicies(webkitWebsitePoliciesGetWebsitePolicies(priv->websitePolicies.get()));
  
@@ -142386,7 +142393,7 @@ index 997b8ca09f58c40ae9180136cbd2e9cdcc669d2c..5a01cb85f94b8265dc05e07ed7dddb0b
      return pageConfiguration;
  }
  
-@@ -1051,7 +1110,7 @@ static void webkitWebViewConstructed(GObject* object)
+@@ -1051,7 +1113,7 @@ static void webkitWebViewConstructed(GObject* object)
      }
  #endif
  
@@ -142395,7 +142402,7 @@ index 997b8ca09f58c40ae9180136cbd2e9cdcc669d2c..5a01cb85f94b8265dc05e07ed7dddb0b
      if (!priv->websitePolicies && priv->webExtensionMode != WEBKIT_WEB_EXTENSION_MODE_NONE)
          priv->websitePolicies = adoptGRef(webkit_website_policies_new_with_policies("autoplay", WEBKIT_AUTOPLAY_ALLOW, nullptr));
  #endif
-@@ -1195,7 +1254,7 @@ static void webkitWebViewSetProperty(GObject* object, guint propId, const GValue
+@@ -1195,7 +1257,7 @@ static void webkitWebViewSetProperty(GObject* object, guint propId, const GValue
      case PROP_DEFAULT_CONTENT_SECURITY_POLICY:
          webView->priv->defaultContentSecurityPolicy = UTF8CString::unsafeFromUTF8(g_value_get_string(value));
          break;
@@ -142404,7 +142411,7 @@ index 997b8ca09f58c40ae9180136cbd2e9cdcc669d2c..5a01cb85f94b8265dc05e07ed7dddb0b
      case PROP_WEB_EXTENSION_CONTEXT:
          webView->priv->webExtensionContext.reset(static_cast<WebKitWebExtensionContext*>(g_value_get_object(value)));
          break;
-@@ -1327,7 +1386,7 @@ static void webkitWebViewGetProperty(GObject* object, guint propId, GValue* valu
+@@ -1327,7 +1389,7 @@ static void webkitWebViewGetProperty(GObject* object, guint propId, GValue* valu
          g_value_set_boxed(value, webkit_web_view_get_page_icons(webView));
          break;
  #endif
@@ -142413,7 +142420,7 @@ index 997b8ca09f58c40ae9180136cbd2e9cdcc669d2c..5a01cb85f94b8265dc05e07ed7dddb0b
      case PROP_WEB_EXTENSION_CONTEXT:
          g_value_set_object(value, webkitWebViewGetWebExtensionContext(webView));
          break;
-@@ -1926,7 +1985,7 @@ static void webkit_web_view_class_init(WebKitWebViewClass* webViewClass)
+@@ -1926,7 +1988,7 @@ static void webkit_web_view_class_init(WebKitWebViewClass* webViewClass)
          FALSE,
          WEBKIT_PARAM_READABLE);
  
@@ -142422,6 +142429,19 @@ index 997b8ca09f58c40ae9180136cbd2e9cdcc669d2c..5a01cb85f94b8265dc05e07ed7dddb0b
      /**
       * WebKitWebView:web-extension-context:
       *
+@@ -3201,6 +3263,12 @@ void webkitWebViewPopulateContextMenu(WebKitWebView* webView, const Vector<WebCo
+         webkit_context_menu_set_user_data(WEBKIT_CONTEXT_MENU(contextMenu.get()), userData);
+     if (auto* contextMenuProxy = getPage(webView).activeContextMenu())
+         webkitContextMenuSetPosition(contextMenu.get(), contextMenuProxy->menuLocation());
++#if USE(SUMMIT_EXTENSIONS) && ENABLE(WK_WEB_EXTENSIONS)
++    // Summit for Android: extensions' items for this menu (menus.onShown),
++    // which the app asks for when it shows its long-press menu.
++    if (auto* contextMenuProxy = getPage(webView).activeContextMenu())
++        extensionContextMenuShownWPE(getPage(webView), contextMenuProxy->contextMenuContextData(), contextMenuProxy->frameInfo());
++#endif
+ 
+     GRefPtr<WebKitHitTestResult> hitTestResult = adoptGRef(webkitHitTestResultCreate(hitTestResultData));
+     gboolean returnValue;
 diff --git a/Source/WebKit/UIProcess/API/glib/WebKitWebViewPrivate.h b/Source/WebKit/UIProcess/API/glib/WebKitWebViewPrivate.h
 index 8290b71c2b9826d8aa10eaff0449e05f814fbbf4..a7652831ac02c2e905f0b0ba7480909162c2c740 100644
 --- a/Source/WebKit/UIProcess/API/glib/WebKitWebViewPrivate.h
@@ -171845,6 +171865,285 @@ index 0000000000000000000000000000000000000000..6770a58f66b8024f1326f40c067ed6c8
 +} // namespace WebKit
 +
 +#endif // ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
+diff --git a/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextMenusHaiku.cpp b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextMenusHaiku.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..c881afe6ec01372aa65301d7033847568770216e
+--- /dev/null
++++ b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextMenusHaiku.cpp
+@@ -0,0 +1,209 @@
++/*
++ * Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause
++ */
++
++#include "config.h"
++#include "WebExtensionContextMenusHaiku.h"
++
++#if ENABLE(WK_WEB_EXTENSIONS) && ENABLE(CONTEXT_MENUS)
++
++#include "ContextMenuContextData.h"
++#include "PageLoadState.h"
++#include "FrameInfoData.h"
++#include "FrameInfoHaiku.h"
++#include "WebExtension.h"
++#include "WebExtensionContext.h"
++#include "WebExtensionController.h"
++#include "WebExtensionMenuItem.h"
++#include "WebExtensionMenuItemContextParameters.h"
++#include "WebExtensionMenuItemParser.h"
++#include "WebExtensionPermission.h"
++#include "WebExtensionTab.h"
++#include "WebHitTestResultData.h"
++#include "WebPageProxy.h"
++#include <wtf/JSONValues.h>
++#include <wtf/MainThread.h>
++#include <wtf/NeverDestroyed.h>
++#include <wtf/RunLoop.h>
++#include <wtf/text/MakeString.h>
++#include <wtf/text/StringToIntegerConversion.h>
++#include <unordered_map>
++
++namespace WebKit {
++
++// The extension items of the context menu on screen, named by the tokens the
++// browser received. Main thread only; a new menu replaces them.
++struct ExtensionMenuChoiceHaiku {
++    RefPtr<WebExtensionContext> context;
++    Ref<WebExtensionMenuItem> item;
++    WebExtensionMenuItemContextParameters parameters;
++};
++
++static std::unordered_map<uint64_t, ExtensionMenuChoiceHaiku>& extensionMenuChoicesHaiku()
++{
++    static NeverDestroyed<std::unordered_map<uint64_t, ExtensionMenuChoiceHaiku>> choices;
++    return choices.get();
++}
++
++static Vector<ExtensionMenuEntryHaiku> extensionMenuEntriesHaiku(WebExtensionContext& context, const WebExtensionMenuItem::MenuItemVector& items,
++    const WebExtensionMenuItemContextParameters& parameters, Ref<JSON::Array>& shownIdentifiers)
++{
++    static uint64_t lastToken;
++    Vector<ExtensionMenuEntryHaiku> entries;
++    for (const auto& item : items) {
++        if (!item->isVisible() || !item->matches(parameters))
++            continue;
++        // As the extension gave it: a string or an integer.
++        if (auto decoded = decodeWebExtensionMenuIdentifier(item->identifier())) {
++            if (auto* string = std::get_if<String>(&*decoded))
++                shownIdentifiers->pushString(*string);
++            else
++                shownIdentifiers->pushDouble(static_cast<double>(std::get<int64_t>(*decoded)));
++        }
++        ExtensionMenuEntryHaiku entry;
++        if (item->type() == WebExtensionMenuItemType::Separator) {
++            entry.separator = true;
++            entries.append(WTF::move(entry));
++            continue;
++        }
++        // Chrome and Firefox show the selection in place of %s.
++        entry.title = makeStringByReplacingAll(item->title(), "%s"_s, parameters.selectionString);
++        entry.enabled = item->isEnabled();
++        entry.checkable = isCheckedType(item->type());
++        entry.checked = item->isChecked();
++        if (!item->submenuItems().isEmpty())
++            entry.children = extensionMenuEntriesHaiku(context, item->submenuItems(), parameters, shownIdentifiers);
++        else {
++            entry.token = ++lastToken;
++            extensionMenuChoicesHaiku().emplace(entry.token, ExtensionMenuChoiceHaiku { &context, item, parameters });
++        }
++        entries.append(WTF::move(entry));
++    }
++    return entries;
++}
++
++// menus.onShown's info: what the menu was opened on (Firefox's OnShowData).
++static String extensionMenuShownInfoHaiku(WebPageProxy& page, const WebExtensionMenuItemContextParameters& parameters, Ref<JSON::Array>&& menuIdentifiers)
++{
++    Ref info = JSON::Object::create();
++    info->setArray("menuIds"_s, WTF::move(menuIdentifiers));
++    Ref contexts = JSON::Array::create();
++    contexts->pushString("all"_s);
++    static constexpr std::array<std::pair<WebExtensionMenuItemContextType, ASCIILiteral>, 8> names { {
++        { WebExtensionMenuItemContextType::Page, "page"_s }, { WebExtensionMenuItemContextType::Frame, "frame"_s },
++        { WebExtensionMenuItemContextType::Selection, "selection"_s }, { WebExtensionMenuItemContextType::Link, "link"_s },
++        { WebExtensionMenuItemContextType::Editable, "editable"_s }, { WebExtensionMenuItemContextType::Image, "image"_s },
++        { WebExtensionMenuItemContextType::Video, "video"_s }, { WebExtensionMenuItemContextType::Audio, "audio"_s },
++    } };
++    for (auto& [type, name] : names) {
++        if (parameters.types.contains(type))
++            contexts->pushString(name);
++    }
++    info->setArray("contexts"_s, WTF::move(contexts));
++    info->setBoolean("editable"_s, parameters.editable);
++    if (parameters.frameIdentifier)
++        info->setDouble("frameId"_s, toWebAPI(*parameters.frameIdentifier));
++    info->setString("pageUrl"_s, page.pageLoadState().activeURL().string());
++    if (!parameters.frameURL.isEmpty())
++        info->setString("frameUrl"_s, parameters.frameURL.string());
++    if (!parameters.linkURL.isEmpty()) {
++        info->setString("linkUrl"_s, parameters.linkURL.string());
++        info->setString("linkText"_s, parameters.linkText);
++    }
++    if (!parameters.sourceURL.isEmpty()) {
++        info->setString("srcUrl"_s, parameters.sourceURL.string());
++        info->setString("mediaType"_s, parameters.types.contains(WebExtensionMenuItemContextType::Image) ? "image"_s
++            : parameters.types.contains(WebExtensionMenuItemContextType::Audio) ? "audio"_s : "video"_s);
++    }
++    if (!parameters.selectionString.isEmpty())
++        info->setString("selectionText"_s, parameters.selectionString);
++    info->setString("viewType"_s, "tab"_s);
++    return info->toJSONString();
++}
++
++Vector<ExtensionMenuHaiku> extensionMenusForContextHaiku(WebPageProxy& page, const ContextMenuContextData& contextData, const FrameInfoData& fallbackFrame,
++    Vector<WeakPtr<WebExtensionContext>>* shown)
++{
++    ASSERT(RunLoop::isMain());
++    Vector<ExtensionMenuHaiku> menus;
++    extensionMenuChoicesHaiku().clear();
++    RefPtr controller = page.webExtensionController();
++    if (!controller)
++        return menus;
++    const auto& hitTest = contextData.webHitTestResultData();
++    const FrameInfoData& frame = hitTest && hitTest->frameInfo ? *hitTest->frameInfo : fallbackFrame;
++    for (Ref context : controller->extensionContexts()) {
++        if (!context->isLoaded()
++            || !(context->hasPermission(WebExtensionPermission::menus()) || context->hasPermission(WebExtensionPermission::contextMenus())))
++            continue;
++        WebExtensionMenuItemContextParameters parameters;
++        parameters.frameIdentifier = isMainFrameHaiku(frame, &page) ? WebExtensionFrameConstants::MainFrameIdentifier : toWebExtensionFrameIdentifier(std::optional { frame.frameID });
++        parameters.frameURL = frame.request.url();
++        RefPtr tab = context->getTab(page.identifier());
++        if (tab)
++            parameters.tabIdentifier = tab->identifier();
++        if (!context->hasPermission(frame.request.url(), tab.get()) && (!tab || !isMainFrameHaiku(frame, &page) || !context->hasPermission(WebExtensionPermission::activeTab())))
++            continue;
++        if (hitTest) {
++            if (!hitTest->absoluteImageURL.isEmpty()) {
++                parameters.types.add(WebExtensionMenuItemContextType::Image);
++                parameters.sourceURL = URL { hitTest->absoluteImageURL };
++            }
++            if (!hitTest->absoluteMediaURL.isEmpty() && hitTest->elementType != WebHitTestResultData::ElementType::None) {
++                parameters.sourceURL = URL { hitTest->absoluteMediaURL };
++                parameters.types.add(hitTest->elementType == WebHitTestResultData::ElementType::Audio
++                    ? WebExtensionMenuItemContextType::Audio : WebExtensionMenuItemContextType::Video);
++            }
++            if (hitTest->isContentEditable) {
++                parameters.types.add(WebExtensionMenuItemContextType::Editable);
++                parameters.editable = true;
++            }
++            if (hitTest->isSelected && !contextData.selectedText().isEmpty()) {
++                parameters.types.add(WebExtensionMenuItemContextType::Selection);
++                parameters.selectionString = contextData.selectedText();
++            }
++            if (!hitTest->absoluteLinkURL.isEmpty()) {
++                parameters.types.remove(WebExtensionMenuItemContextType::Selection);
++                parameters.types.add(WebExtensionMenuItemContextType::Link);
++                parameters.linkURL = URL { hitTest->absoluteLinkURL };
++                parameters.linkText = hitTest->linkLabel;
++            }
++        }
++        if (parameters.types.isEmpty())
++            parameters.types.add(isMainFrameHaiku(frame, &page) ? WebExtensionMenuItemContextType::Page : WebExtensionMenuItemContextType::Frame);
++        Ref shownIdentifiers = JSON::Array::create();
++        auto entries = extensionMenuEntriesHaiku(context, context->mainMenuItems(), parameters, shownIdentifiers);
++        if (!entries.isEmpty())
++            menus.append({ protect(context->extension())->displayShortName(), WTF::move(entries) });
++        if (shown && context->hasPermission(WebExtensionPermission::menus())) {
++            shown->append(context.get());
++            context->fireMenusShownEventHaiku(extensionMenuShownInfoHaiku(page, parameters, WTF::move(shownIdentifiers)), tab ? std::optional { tab->parameters() } : std::nullopt);
++        }
++    }
++    return menus;
++}
++
++void performExtensionMenuItemHaiku(uint64_t token)
++{
++    ASSERT(RunLoop::isMain());
++    auto found = extensionMenuChoicesHaiku().find(token);
++    if (found == extensionMenuChoicesHaiku().end())
++        return;
++    auto choice = std::move(found->second);
++    extensionMenuChoicesHaiku().clear();
++    if (RefPtr context = choice.context; context && context->isLoaded())
++        context->performMenuItem(choice.item, choice.parameters, WebExtensionContext::UserTriggered::Yes);
++}
++
++void fireExtensionMenusHiddenHaiku(Vector<WeakPtr<WebExtensionContext>>&& shown)
++{
++    ASSERT(RunLoop::isMain());
++    for (auto& weakContext : shown) {
++        if (RefPtr context = weakContext.get(); context && context->isLoaded())
++            context->fireMenusHiddenEventHaiku();
++    }
++}
++
++} // namespace WebKit
++
++#endif
+diff --git a/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextMenusHaiku.h b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextMenusHaiku.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..f20b79ba61c08d4f1b1d294985d823b11fde9d90
+--- /dev/null
++++ b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextMenusHaiku.h
+@@ -0,0 +1,58 @@
++/*
++ * Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause
++ */
++
++#pragma once
++
++#if ENABLE(WK_WEB_EXTENSIONS) && ENABLE(CONTEXT_MENUS)
++
++#include <wtf/Forward.h>
++#include <wtf/Vector.h>
++#include <wtf/WeakPtr.h>
++#include <wtf/text/WTFString.h>
++
++namespace WebKit {
++
++class ContextMenuContextData;
++class WebExtensionContext;
++class WebPageProxy;
++struct FrameInfoData;
++
++// Extensions' items (menus / contextMenus) of a context menu, which each
++// platform shows in its own menu: air/OS in its native menu
++// (UIProcess/haiku/WebView.cpp), Android in the app's long-press menu
++// (UIProcess/Extensions/wpe/ExtensionWebViewWPE.cpp).
++struct ExtensionMenuEntryHaiku {
++    String title;
++    bool separator { false };
++    bool enabled { true };
++    bool checkable { false };
++    bool checked { false };
++    // What performExtensionMenuItemHaiku() takes when chosen; 0 for a submenu.
++    uint64_t token { 0 };
++    Vector<ExtensionMenuEntryHaiku> children;
++};
++
++struct ExtensionMenuHaiku {
++    String extensionName;
++    Vector<ExtensionMenuEntryHaiku> entries;
++};
++
++// As WebExtensionContext::addItemsToContextMenu on macOS: for every loaded
++// extension allowed on this page, its items for the clicked element (the
++// extensions that have some). The tokens of the last menu built replace those
++// of the one before. With shown (the menu opens), each extension with the
++// menus permission is told with menus.onShown, items or not, as Firefox does
++// so that it can add some, and is added to shown for menus.onHidden.
++Vector<ExtensionMenuHaiku> extensionMenusForContextHaiku(WebPageProxy&, const ContextMenuContextData&, const FrameInfoData& fallbackFrame,
++    Vector<WeakPtr<WebExtensionContext>>* shown = nullptr);
++
++// The item behind a token of the last menu built, chosen by the user.
++void performExtensionMenuItemHaiku(uint64_t token);
++
++// menus.onHidden for the extensions told the menu was shown.
++void fireExtensionMenusHiddenHaiku(Vector<WeakPtr<WebExtensionContext>>&&);
++
++} // namespace WebKit
++
++#endif
 diff --git a/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextPermissionsHaiku.cpp b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextPermissionsHaiku.cpp
 new file mode 100644
 index 0000000000000000000000000000000000000000..f9b191dc34371b00e10c729271e67ec9edda3f18
@@ -179542,10 +179841,10 @@ index 0000000000000000000000000000000000000000..a2fa2bf55c107a9e7681e2af7cec0e36
 +#endif
 diff --git a/Source/WebKit/UIProcess/Extensions/wpe/ExtensionActionPopupWPE.h b/Source/WebKit/UIProcess/Extensions/wpe/ExtensionActionPopupWPE.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..e3beb81ed07b30e74f4763db32e2c5e9a46f3b26
+index 0000000000000000000000000000000000000000..546a1d057f85da80ff8aa3382ccfc23c5f6ccec8
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/Extensions/wpe/ExtensionActionPopupWPE.h
-@@ -0,0 +1,72 @@
+@@ -0,0 +1,75 @@
 +/*
 + * Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause
 + */
@@ -179584,6 +179883,9 @@ index 0000000000000000000000000000000000000000..e3beb81ed07b30e74f4763db32e2c5e9
 +// a file to open or the downloads to show ("operation" "open" or "show").
 +static constexpr uint64_t downloadsTargetWPE = 4;
 +static constexpr uint32_t summitDownloadOpenWPE = 'wxdo';
++// The extensions' items of the open long-press menu changed (menus.refresh):
++// "items", as the "contextMenuItems" request answers, to the action listener.
++static constexpr uint32_t summitContextMenuRefreshWPE = 'wxcm';
 +
 +class ExtensionActionPopupHaiku final : public RefCountedAndCanMakeWeakPtr<ExtensionActionPopupHaiku> {
 +public:
@@ -179620,10 +179922,10 @@ index 0000000000000000000000000000000000000000..e3beb81ed07b30e74f4763db32e2c5e9
 +#endif
 diff --git a/Source/WebKit/UIProcess/Extensions/wpe/ExtensionWebViewWPE.cpp b/Source/WebKit/UIProcess/Extensions/wpe/ExtensionWebViewWPE.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..5ee6e3aae469db846a0d87c54cb5b8a5b0cd0d87
+index 0000000000000000000000000000000000000000..d93911e6db7c57db08b94819f4bb87086026352f
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/Extensions/wpe/ExtensionWebViewWPE.cpp
-@@ -0,0 +1,67 @@
+@@ -0,0 +1,178 @@
 +/*
 + * Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause
 + */
@@ -179633,7 +179935,15 @@ index 0000000000000000000000000000000000000000..5ee6e3aae469db846a0d87c54cb5b8a5
 +
 +#if USE(SUMMIT_EXTENSIONS) && !PLATFORM(HAIKU)
 +
++#include "ContextMenuContextData.h"
++#include "ExtensionActionPopupWPE.h"
++#include "FrameInfoData.h"
++#include "NativeBrowserCommandWPE.h"
 +#include "WPEWebViewPlatform.h"
++#include "WebExtensionContext.h"
++#include "haiku/WebExtensionContextMenusHaiku.h"
++#include <wtf/JSONValues.h>
++#include <wtf/NeverDestroyed.h>
 +#include "wpe/headless/WPEDisplayHeadless.h"
 +#include <wtf/glib/GRefPtr.h>
 +
@@ -179684,19 +179994,122 @@ index 0000000000000000000000000000000000000000..5ee6e3aae469db846a0d87c54cb5b8a5
 +    m_view->page().close();
 +}
 +
++#if ENABLE(WK_WEB_EXTENSIONS) && ENABLE(CONTEXT_MENUS)
++// The open context menu, for menus.refresh and menus.onHidden: what it was
++// made for, the extensions told of it (menus.onShown) and its items.
++struct ShownExtensionMenuWPE {
++    WeakPtr<WebPageProxy> page;
++    ContextMenuContextData context;
++    FrameInfoData frame;
++    Vector<WeakPtr<WebExtensionContext>> shown;
++    String itemsJSON;
++};
++
++static std::optional<ShownExtensionMenuWPE>& shownExtensionMenuWPE()
++{
++    static NeverDestroyed<std::optional<ShownExtensionMenuWPE>> menu;
++    return menu.get();
++}
++
++static Ref<JSON::Array> extensionMenuEntriesJSON(const Vector<ExtensionMenuEntryHaiku>& entries)
++{
++    Ref array = JSON::Array::create();
++    for (auto& entry : entries) {
++        Ref item = JSON::Object::create();
++        if (entry.separator)
++            item->setBoolean("separator"_s, true);
++        else {
++            item->setString("title"_s, entry.title);
++            item->setBoolean("enabled"_s, entry.enabled);
++            item->setBoolean("checkable"_s, entry.checkable);
++            item->setBoolean("checked"_s, entry.checked);
++            if (!entry.children.isEmpty())
++                item->setArray("items"_s, extensionMenuEntriesJSON(entry.children));
++            else
++                item->setDouble("token"_s, static_cast<double>(entry.token));
++        }
++        array->pushObject(WTF::move(item));
++    }
++    return array;
++}
++
++// [{"name": <extension>, "items": [{"title", "enabled", "checkable",
++// "checked", "token" or "items"} or {"separator": true}]}]
++static String extensionMenusJSON(const Vector<ExtensionMenuHaiku>& menus)
++{
++    Ref array = JSON::Array::create();
++    for (auto& menu : menus) {
++        Ref object = JSON::Object::create();
++        object->setString("name"_s, menu.extensionName);
++        object->setArray("items"_s, extensionMenuEntriesJSON(menu.entries));
++        array->pushObject(WTF::move(object));
++    }
++    return array->toJSONString();
++}
++
++void extensionContextMenuShownWPE(WebPageProxy& page, const ContextMenuContextData& context, const FrameInfoData& frame)
++{
++    // A menu replaces the last one, which closed first.
++    extensionContextMenuClosedWPE();
++    ShownExtensionMenuWPE shown { page, context, frame, { }, { } };
++    shown.itemsJSON = extensionMenusJSON(extensionMenusForContextHaiku(page, context, frame, &shown.shown));
++    shownExtensionMenuWPE() = WTF::move(shown);
++}
++
++String extensionContextMenuItemsWPE()
++{
++    auto& menu = shownExtensionMenuWPE();
++    return menu ? menu->itemsJSON : "[]"_s;
++}
++
++void extensionContextMenuClosedWPE()
++{
++    auto& menu = shownExtensionMenuWPE();
++    if (!menu)
++        return;
++    auto shown = WTF::move(menu->shown);
++    menu.reset();
++    fireExtensionMenusHiddenHaiku(WTF::move(shown));
++}
++
++void refreshExtensionMenusHaiku(WebExtensionContext& context)
++{
++    auto& menu = shownExtensionMenuWPE();
++    if (!menu || !menu->shown.containsIf([&](auto& item) { return item.get() == &context; }))
++        return;
++    RefPtr page = menu->page.get();
++    if (!page || page->isClosed())
++        return;
++    menu->itemsJSON = extensionMenusJSON(extensionMenusForContextHaiku(*page, menu->context, menu->frame));
++    NativeBrowserCommand message(summitContextMenuRefreshWPE);
++    if (message.AddString("items", menu->itemsJSON) == B_OK)
++        NativeBrowserTarget { 2 }.SendMessage(&message); // The action listener (ExtensionActionPopupWPE.cpp).
++}
++#else
 +void refreshExtensionMenusHaiku(WebExtensionContext&)
 +{
 +}
++void extensionContextMenuShownWPE(WebPageProxy&, const ContextMenuContextData&, const FrameInfoData&)
++{
++}
++String extensionContextMenuItemsWPE()
++{
++    return "[]"_s;
++}
++void extensionContextMenuClosedWPE()
++{
++}
++#endif
 +
 +} // namespace WebKit
 +
 +#endif
 diff --git a/Source/WebKit/UIProcess/Extensions/wpe/ExtensionWebViewWPE.h b/Source/WebKit/UIProcess/Extensions/wpe/ExtensionWebViewWPE.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..f09f93ff184d0096720a65f79d19fc4081b6be97
+index 0000000000000000000000000000000000000000..2815ade31fcecd3280d29e3bb84aa5d130bf25f1
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/Extensions/wpe/ExtensionWebViewWPE.h
-@@ -0,0 +1,60 @@
+@@ -0,0 +1,70 @@
 +/*
 + * Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause
 + */
@@ -179749,10 +180162,20 @@ index 0000000000000000000000000000000000000000..f09f93ff184d0096720a65f79d19fc40
 +};
 +
 +class WebExtensionContext;
++class ContextMenuContextData;
++struct FrameInfoData;
 +// The browser shows the extension's menu items afresh (the Haiku port's views
-+// do in UIProcess/haiku/WebView.cpp).
-+// FIXME (Summit, Android): tell the app, when it shows extension menu items.
++// do in UIProcess/haiku/WebView.cpp): the app hears of it (summitContextMenuRefreshWPE).
 +void refreshExtensionMenusHaiku(WebExtensionContext&);
++
++// Extensions' items in the app's long-press menu (the shared part is
++// Extensions/haiku/WebExtensionContextMenusHaiku.cpp): a context menu opens
++// (WebKitWebView's context-menu signal), the app asks for its items (the
++// "contextMenuItems" request), a chosen one is performed
++// ("performContextMenuItem") and the menu closes ("contextMenuClosed").
++void extensionContextMenuShownWPE(WebPageProxy&, const ContextMenuContextData&, const FrameInfoData&);
++String extensionContextMenuItemsWPE();
++void extensionContextMenuClosedWPE();
 +
 +} // namespace WebKit
 +
@@ -180038,16 +180461,18 @@ index 0000000000000000000000000000000000000000..714e6e4bde757d6847d3835a65165ae6
 +#endif
 diff --git a/Source/WebKit/UIProcess/Extensions/wpe/SummitExtensionsWPE.cpp b/Source/WebKit/UIProcess/Extensions/wpe/SummitExtensionsWPE.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..9d5f55e0dd15d2854706e205a23311fa421cc64f
+index 0000000000000000000000000000000000000000..b8bc60aee1b7c95b9a0d7666c17bf356ab4f1ba9
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/Extensions/wpe/SummitExtensionsWPE.cpp
-@@ -0,0 +1,412 @@
+@@ -0,0 +1,422 @@
 +/*
 + * Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause
 + */
 +
 +#include "config.h"
 +#include "SummitExtensionsWPE.h"
++#include "haiku/WebExtensionContextMenusHaiku.h"
++#include "ExtensionWebViewWPE.h"
 +
 +#if ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS) && !PLATFORM(HAIKU)
 +
@@ -180322,7 +180747,15 @@ index 0000000000000000000000000000000000000000..9d5f55e0dd15d2854706e205a23311fa
 +        screenLocked = request.getBoolean("locked"_s).value_or(false);
 +        if (!screenLocked)
 +            lastUserActivity() = MonotonicTime::now();
-+    } else if (op == "notificationClicked"_s) {
++    } else if (op == "contextMenuItems"_s) {
++        // The extensions' items of the open context menu (ExtensionWebViewWPE.h).
++        return makeString("{\"menus\":"_s, extensionContextMenuItemsWPE(), '}');
++    } else if (op == "performContextMenuItem"_s) {
++        if (auto token = request.getDouble("token"_s); token && *token > 0)
++            performExtensionMenuItemHaiku(static_cast<uint64_t>(*token));
++    } else if (op == "contextMenuClosed"_s)
++        extensionContextMenuClosedWPE();
++    else if (op == "notificationClicked"_s) {
 +        // The notification, or one of its buttons ("button": its index).
 +        std::optional<uint64_t> button;
 +        if (auto index = request.getDouble("button"_s); index && *index >= 0)
@@ -186480,6 +186913,20 @@ index 0000000000000000000000000000000000000000..aaa31f30369a8638f1f2ab853f973625
 +#pragma once
 +
 +#include "../../../../../../WebCore/crypto/openssl/OpenSSLCryptoUniquePtr.h"
+diff --git a/Source/WebKit/UIProcess/WebContextMenuProxy.h b/Source/WebKit/UIProcess/WebContextMenuProxy.h
+index 3c6cf3e052218d7cf7efeb9337927620238cf0ff..a2754f0bf3fba79fd330788034be7bd459f12191 100644
+--- a/Source/WebKit/UIProcess/WebContextMenuProxy.h
++++ b/Source/WebKit/UIProcess/WebContextMenuProxy.h
+@@ -55,6 +55,9 @@ public:
+ 
+     WebPageProxy* page() const { return m_page.get(); }
+     const FrameInfoData& frameInfo() const LIFETIME_BOUND { return m_frameInfo; }
++#if USE(SUMMIT)
++    const ContextMenuContextData& contextMenuContextData() const LIFETIME_BOUND { return m_context; }
++#endif
+     const WebCore::IntPoint& menuLocation() const LIFETIME_BOUND { return m_context.menuLocation(); }
+ 
+ #if PLATFORM(COCOA)
 diff --git a/Source/WebKit/UIProcess/WebFrameProxy.cpp b/Source/WebKit/UIProcess/WebFrameProxy.cpp
 index f0a894576a62be24a8e7e5b8009d63128b210aa7..85264fa2c360e44d115c8604754c9e0c3f3cbe91 100644
 --- a/Source/WebKit/UIProcess/WebFrameProxy.cpp
@@ -198171,10 +198618,10 @@ index 0000000000000000000000000000000000000000..c9a119d02f85b7c5ad8fe9153bfc9604
 +} // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/haiku/WebView.cpp b/Source/WebKit/UIProcess/haiku/WebView.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..6a9a7b6c3b8c4226ed4a5983b85cf720143b6ce8
+index 0000000000000000000000000000000000000000..527f39b87a15029f985c3d52af14d5db12c86ec7
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/haiku/WebView.cpp
-@@ -0,0 +1,3784 @@
+@@ -0,0 +1,3650 @@
 +/*
 + * Copyright (C) 2013 Intel Corporation. All rights reserved.
 + *
@@ -198297,6 +198744,7 @@ index 0000000000000000000000000000000000000000..6a9a7b6c3b8c4226ed4a5983b85cf720
 +#include "WebExtensionMenuItem.h"
 +#include "WebExtensionMenuItemContextParameters.h"
 +#include "WebExtensionMenuItemParser.h"
++#include "haiku/WebExtensionContextMenusHaiku.h"
 +#include "WebExtensionPermission.h"
 +#endif
 +#include <WebCore/Cursor.h>
@@ -201486,53 +201934,27 @@ index 0000000000000000000000000000000000000000..6a9a7b6c3b8c4226ed4a5983b85cf720
 +
 +#if ENABLE(CONTEXT_MENUS)
 +#if ENABLE(WK_WEB_EXTENSIONS)
-+// Extension items (menus/contextMenus) of the context menu on screen, named by
-+// the tokens the host received. Main thread only; a new menu replaces them.
-+struct ExtensionMenuChoiceHaiku {
-+    RefPtr<WebExtensionContext> context;
-+    Ref<WebExtensionMenuItem> item;
-+    WebExtensionMenuItemContextParameters parameters;
-+};
-+
-+static std::unordered_map<uint64_t, ExtensionMenuChoiceHaiku>& extensionMenuChoicesHaiku()
++// Extension items: the shared part (which items, their tokens, menus.onShown)
++// is Extensions/haiku/WebExtensionContextMenusHaiku.cpp, which Android uses
++// too; this puts them in the host's menu message.
++static void addExtensionMenuEntriesHaiku(BMessage& into, const Vector<ExtensionMenuEntryHaiku>& entries)
 +{
-+    static NeverDestroyed<std::unordered_map<uint64_t, ExtensionMenuChoiceHaiku>> choices;
-+    return choices.get();
-+}
-+
-+static void addExtensionMenuItemsHaiku(BMessage& into, WebExtensionContext& context, const WebExtensionMenuItem::MenuItemVector& items,
-+    const WebExtensionMenuItemContextParameters& parameters, Ref<JSON::Array>& shownIdentifiers)
-+{
-+    static uint64_t lastToken;
-+    for (const auto& item : items) {
-+        if (!item->isVisible() || !item->matches(parameters))
-+            continue;
-+        // As the extension gave it: a string or an integer.
-+        if (auto decoded = decodeWebExtensionMenuIdentifier(item->identifier())) {
-+            if (auto* string = std::get_if<String>(&*decoded))
-+                shownIdentifiers->pushString(*string);
-+            else
-+                shownIdentifiers->pushDouble(static_cast<double>(std::get<int64_t>(*decoded)));
-+        }
-+        BMessage entry;
-+        if (item->type() == WebExtensionMenuItemType::Separator) {
-+            entry.AddBool("separator", true);
-+            into.AddMessage("item", &entry);
++    for (const auto& entry : entries) {
++        BMessage item;
++        if (entry.separator) {
++            item.AddBool("separator", true);
++            into.AddMessage("item", &item);
 +            continue;
 +        }
-+        // Chrome and Firefox show the selection in place of %s.
-+        addTextHaiku(entry, "title", makeStringByReplacingAll(item->title(), "%s"_s, parameters.selectionString));
-+        entry.AddBool("enabled", item->isEnabled());
-+        entry.AddBool("checkable", isCheckedType(item->type()));
-+        entry.AddBool("checked", item->isChecked());
-+        if (!item->submenuItems().isEmpty())
-+            addExtensionMenuItemsHaiku(entry, context, item->submenuItems(), parameters, shownIdentifiers);
-+        else {
-+            const uint64_t token = ++lastToken;
-+            extensionMenuChoicesHaiku().emplace(token, ExtensionMenuChoiceHaiku { &context, item, parameters });
-+            entry.AddUInt64("token", token);
-+        }
-+        into.AddMessage("item", &entry);
++        addTextHaiku(item, "title", entry.title);
++        item.AddBool("enabled", entry.enabled);
++        item.AddBool("checkable", entry.checkable);
++        item.AddBool("checked", entry.checked);
++        if (!entry.children.isEmpty())
++            addExtensionMenuEntriesHaiku(item, entry.children);
++        else
++            item.AddUInt64("token", entry.token);
++        into.AddMessage("item", &item);
 +    }
 +}
 +
@@ -201552,108 +201974,14 @@ index 0000000000000000000000000000000000000000..6a9a7b6c3b8c4226ed4a5983b85cf720
 +    return menu.get();
 +}
 +
-+// menus.onShown's info: what the menu was opened on (Firefox's OnShowData).
-+static String extensionMenuShownInfoHaiku(WebPageProxy& page, const WebExtensionMenuItemContextParameters& parameters, Ref<JSON::Array>&& menuIdentifiers)
-+{
-+    Ref info = JSON::Object::create();
-+    info->setArray("menuIds"_s, WTF::move(menuIdentifiers));
-+    Ref contexts = JSON::Array::create();
-+    contexts->pushString("all"_s);
-+    static constexpr std::array<std::pair<WebExtensionMenuItemContextType, ASCIILiteral>, 8> names { {
-+        { WebExtensionMenuItemContextType::Page, "page"_s }, { WebExtensionMenuItemContextType::Frame, "frame"_s },
-+        { WebExtensionMenuItemContextType::Selection, "selection"_s }, { WebExtensionMenuItemContextType::Link, "link"_s },
-+        { WebExtensionMenuItemContextType::Editable, "editable"_s }, { WebExtensionMenuItemContextType::Image, "image"_s },
-+        { WebExtensionMenuItemContextType::Video, "video"_s }, { WebExtensionMenuItemContextType::Audio, "audio"_s },
-+    } };
-+    for (auto& [type, name] : names) {
-+        if (parameters.types.contains(type))
-+            contexts->pushString(name);
-+    }
-+    info->setArray("contexts"_s, WTF::move(contexts));
-+    info->setBoolean("editable"_s, parameters.editable);
-+    if (parameters.frameIdentifier)
-+        info->setDouble("frameId"_s, toWebAPI(*parameters.frameIdentifier));
-+    info->setString("pageUrl"_s, page.pageLoadState().activeURL().string());
-+    if (!parameters.frameURL.isEmpty())
-+        info->setString("frameUrl"_s, parameters.frameURL.string());
-+    if (!parameters.linkURL.isEmpty()) {
-+        info->setString("linkUrl"_s, parameters.linkURL.string());
-+        info->setString("linkText"_s, parameters.linkText);
-+    }
-+    if (!parameters.sourceURL.isEmpty()) {
-+        info->setString("srcUrl"_s, parameters.sourceURL.string());
-+        info->setString("mediaType"_s, parameters.types.contains(WebExtensionMenuItemContextType::Image) ? "image"_s
-+            : parameters.types.contains(WebExtensionMenuItemContextType::Audio) ? "audio"_s : "video"_s);
-+    }
-+    if (!parameters.selectionString.isEmpty())
-+        info->setString("selectionText"_s, parameters.selectionString);
-+    info->setString("viewType"_s, "tab"_s);
-+    return info->toJSONString();
-+}
-+
-+// As WebExtensionContext::addItemsToContextMenu on macOS: the clicked
-+// element's contexts, for every loaded extension allowed on this page. When
-+// shown (the menu opens), each is told with menus.onShown, items or not, as
-+// Firefox does so that it can add some.
 +static void addExtensionMenusHaiku(BMessage& message, WebPageProxy& page, const ContextMenuContextData& contextData, const FrameInfoData& fallbackFrame,
 +    Vector<WeakPtr<WebExtensionContext>>* shown = nullptr)
 +{
-+    extensionMenuChoicesHaiku().clear();
-+    RefPtr controller = page.webExtensionController();
-+    if (!controller)
-+        return;
-+    const auto& hitTest = contextData.webHitTestResultData();
-+    const FrameInfoData& frame = hitTest && hitTest->frameInfo ? *hitTest->frameInfo : fallbackFrame;
-+    for (Ref context : controller->extensionContexts()) {
-+        if (!context->isLoaded()
-+            || !(context->hasPermission(WebExtensionPermission::menus()) || context->hasPermission(WebExtensionPermission::contextMenus())))
-+            continue;
-+        WebExtensionMenuItemContextParameters parameters;
-+        parameters.frameIdentifier = isMainFrameHaiku(frame, &page) ? WebExtensionFrameConstants::MainFrameIdentifier : toWebExtensionFrameIdentifier(std::optional { frame.frameID });
-+        parameters.frameURL = frame.request.url();
-+        RefPtr tab = context->getTab(page.identifier());
-+        if (tab)
-+            parameters.tabIdentifier = tab->identifier();
-+        if (!context->hasPermission(frame.request.url(), tab.get()) && (!tab || !isMainFrameHaiku(frame, &page) || !context->hasPermission(WebExtensionPermission::activeTab())))
-+            continue;
-+        if (hitTest) {
-+            if (!hitTest->absoluteImageURL.isEmpty()) {
-+                parameters.types.add(WebExtensionMenuItemContextType::Image);
-+                parameters.sourceURL = URL { hitTest->absoluteImageURL };
-+            }
-+            if (!hitTest->absoluteMediaURL.isEmpty() && hitTest->elementType != WebHitTestResultData::ElementType::None) {
-+                parameters.sourceURL = URL { hitTest->absoluteMediaURL };
-+                parameters.types.add(hitTest->elementType == WebHitTestResultData::ElementType::Audio
-+                    ? WebExtensionMenuItemContextType::Audio : WebExtensionMenuItemContextType::Video);
-+            }
-+            if (hitTest->isContentEditable) {
-+                parameters.types.add(WebExtensionMenuItemContextType::Editable);
-+                parameters.editable = true;
-+            }
-+            if (hitTest->isSelected && !contextData.selectedText().isEmpty()) {
-+                parameters.types.add(WebExtensionMenuItemContextType::Selection);
-+                parameters.selectionString = contextData.selectedText();
-+            }
-+            if (!hitTest->absoluteLinkURL.isEmpty()) {
-+                parameters.types.remove(WebExtensionMenuItemContextType::Selection);
-+                parameters.types.add(WebExtensionMenuItemContextType::Link);
-+                parameters.linkURL = URL { hitTest->absoluteLinkURL };
-+                parameters.linkText = hitTest->linkLabel;
-+            }
-+        }
-+        if (parameters.types.isEmpty())
-+            parameters.types.add(isMainFrameHaiku(frame, &page) ? WebExtensionMenuItemContextType::Page : WebExtensionMenuItemContextType::Frame);
++    for (auto& menu : extensionMenusForContextHaiku(page, contextData, fallbackFrame, shown)) {
 +        BMessage extension;
-+        Ref shownIdentifiers = JSON::Array::create();
-+        addExtensionMenuItemsHaiku(extension, context, context->mainMenuItems(), parameters, shownIdentifiers);
-+        if (extension.HasMessage("item")) {
-+            addTextHaiku(extension, "name", protect(context->extension())->displayShortName());
-+            message.AddMessage("extension", &extension);
-+        }
-+        if (shown && context->hasPermission(WebExtensionPermission::menus())) {
-+            shown->append(context.get());
-+            context->fireMenusShownEventHaiku(extensionMenuShownInfoHaiku(page, parameters, WTF::move(shownIdentifiers)), tab ? std::optional { tab->parameters() } : std::nullopt);
-+        }
++        addExtensionMenuEntriesHaiku(extension, menu.entries);
++        addTextHaiku(extension, "name", menu.extensionName);
++        message.AddMessage("extension", &extension);
 +    }
 +}
 +
@@ -201680,22 +202008,7 @@ index 0000000000000000000000000000000000000000..6a9a7b6c3b8c4226ed4a5983b85cf720
 +        return;
 +    auto shown = WTF::move(menu->shown);
 +    menu.reset();
-+    for (auto& weakContext : shown) {
-+        if (RefPtr context = weakContext.get(); context && context->isLoaded())
-+            context->fireMenusHiddenEventHaiku();
-+    }
-+}
-+
-+void performExtensionMenuItemHaiku(uint64_t token)
-+{
-+    ASSERT(RunLoop::isMain());
-+    auto found = extensionMenuChoicesHaiku().find(token);
-+    if (found == extensionMenuChoicesHaiku().end())
-+        return;
-+    auto choice = std::move(found->second);
-+    extensionMenuChoicesHaiku().clear();
-+    if (RefPtr context = choice.context; context && context->isLoaded())
-+        context->performMenuItem(choice.item, choice.parameters, WebExtensionContext::UserTriggered::Yes);
++    fireExtensionMenusHiddenHaiku(WTF::move(shown));
 +}
 +#else
 +void performExtensionMenuItemHaiku(uint64_t) { }
