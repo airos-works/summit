@@ -491,7 +491,11 @@ Measured on 30 November 2026:
   WebDriver command per subtest over wireless adb, ~180 ms each, against
   their 10 s (they pass on the emulator, with TalkBack on too); phone runs
   now get 3x the time (`run-wpt.sh`). Differences seen only on the phone
-  and still to explain: eight reftests fail
+  and still to explain (re-run on 30 Nov with screenshots: they fail every
+  run, by 1 px text positions; the phone's system Roboto has other advances
+  than the emulator's, 161.125 against 161.703 px for the same string, so
+  sub-pixel text layout lands differently, as in air/OS's #260): eight
+  reftests fail
   (`flexbox-order-only-flexitems`, `multi-line-wrap-with-column-reverse`,
   `highlight-text-decorations`, `custom-highlight-painting-003` and
   `-below-target-text`, `textarea-scrollbar-width-none`,
