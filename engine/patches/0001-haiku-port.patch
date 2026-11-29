@@ -56703,7 +56703,7 @@ index 04c7f35b45eb11fc3e87bd16b5aa657e46501001..4d67ac10581dc3ca0eab05da79de8d2d
      bool m_onLimitExceededMode WTF_GUARDED_BY_LOCK(m_lock) { false };
      Seconds m_releaseUnusedSecondsTolerance WTF_GUARDED_BY_LOCK(m_lock);
 diff --git a/Source/WebCore/platform/graphics/egl/GLContext.cpp b/Source/WebCore/platform/graphics/egl/GLContext.cpp
-index 6b748ca4023885f7ffb540f02da458ed39476ba7..c76cc8179a2d94f3534a60b7a14f604136763015 100644
+index 6b748ca4023885f7ffb540f02da458ed39476ba7..01346899bfe77f58f7415f5289449bb1921e0349 100644
 --- a/Source/WebCore/platform/graphics/egl/GLContext.cpp
 +++ b/Source/WebCore/platform/graphics/egl/GLContext.cpp
 @@ -45,6 +45,9 @@ WTF_MAKE_TZONE_ALLOCATED_IMPL(GLContext);
@@ -56799,16 +56799,21 @@ index 6b748ca4023885f7ffb540f02da458ed39476ba7..c76cc8179a2d94f3534a60b7a14f6041
                  eglDestroyContext(eglDisplay, m_context);
              }
  
-@@ -487,6 +525,20 @@ EGLContext GLContext::createEGLContext(GLDisplay& display, EGLConfig config, EGL
+@@ -487,6 +525,25 @@ EGLContext GLContext::createEGLContext(GLDisplay& display, EGLConfig config, EGL
          EGL_CONTEXT_CLIENT_VERSION, 2,
      };
  
-+#if USE(SUMMIT)
++#if USE(SUMMIT) && !OS(ANDROID)
 +    // Use the GLES EXT attributes, including for the sharing and Skia
 +    // contexts. Mesa may terminate a process whose ordinary context loses
 +    // the device; loss-reporting contexts let the renderer retire it instead.
 +    // Do not retry without these attributes if an advertised implementation
 +    // rejects them: that would silently restore the abort-on-reset behavior.
++    // Not on Android: its vendor drivers do not abort on a reset, and
++    // GStreamer's GL contexts, which share with these (video upload and
++    // conversion), have the default strategy: a context must share with one
++    // of the same reset notification strategy, and Adreno refuses it
++    // (EGL_BAD_MATCH: no video played on an Adreno 730).
 +    if (isExtensionSupported(eglQueryString(display.eglDisplay(), EGL_EXTENSIONS), "EGL_EXT_create_context_robustness")) {
 +        contextAttributes.append(EGL_CONTEXT_OPENGL_RESET_NOTIFICATION_STRATEGY_EXT);
 +        contextAttributes.append(EGL_LOSE_CONTEXT_ON_RESET_EXT);
@@ -56820,7 +56825,7 @@ index 6b748ca4023885f7ffb540f02da458ed39476ba7..c76cc8179a2d94f3534a60b7a14f6041
  #if !RELEASE_LOG_DISABLED
      if (shouldEnableDebugLogging()) {
          if (display.checkVersion(1, 5)) {
-@@ -506,8 +558,20 @@ EGLContext GLContext::createEGLContext(GLDisplay& display, EGLConfig config, EGL
+@@ -506,8 +563,20 @@ EGLContext GLContext::createEGLContext(GLDisplay& display, EGLConfig config, EGL
  bool GLContext::makeCurrentImpl()
  {
      ASSERT(m_context);
@@ -56841,7 +56846,7 @@ index 6b748ca4023885f7ffb540f02da458ed39476ba7..c76cc8179a2d94f3534a60b7a14f6041
  }
  
  bool GLContext::unmakeCurrentImpl()
-@@ -523,8 +587,15 @@ unsigned GLContext::glVersion() const
+@@ -523,8 +592,15 @@ unsigned GLContext::glVersion() const
  
  bool GLContext::makeContextCurrent()
  {
@@ -56857,7 +56862,7 @@ index 6b748ca4023885f7ffb540f02da458ed39476ba7..c76cc8179a2d94f3534a60b7a14f6041
  
      // ANGLE doesn't know anything about non-ANGLE contexts, and does
      // nothing in MakeCurrent if what it thinks is current hasn't changed.
-@@ -538,9 +609,20 @@ bool GLContext::makeContextCurrent()
+@@ -538,9 +614,20 @@ bool GLContext::makeContextCurrent()
      auto display = m_display.get();
      if (display && eglMakeCurrent(display->eglDisplay(), m_surface, m_surface, m_context)) {
          didMakeContextCurrent();
@@ -56878,7 +56883,7 @@ index 6b748ca4023885f7ffb540f02da458ed39476ba7..c76cc8179a2d94f3534a60b7a14f6041
      // If we failed to make the native context current, restore the previous ANGLE one.
      if (isSwitchingFromANGLE)
          context->makeCurrentImpl();
-@@ -572,13 +654,93 @@ GLContext* GLContext::current()
+@@ -572,13 +659,93 @@ GLContext* GLContext::current()
  
  void GLContext::swapBuffers()
  {
@@ -56973,7 +56978,7 @@ index 6b748ca4023885f7ffb540f02da458ed39476ba7..c76cc8179a2d94f3534a60b7a14f6041
  GCGLContext GLContext::platformContext() const
  {
      return m_context;
-@@ -636,8 +798,7 @@ unsigned GLContext::version() const
+@@ -636,8 +803,7 @@ unsigned GLContext::version() const
  
  const GLContext::GLExtensions& GLContext::glExtensions() const
  {
@@ -81862,7 +81867,7 @@ index ec1913422db0d8b09376627bf859ea6a40c13ebb..fa587741e5f81f8b82324b414c1be134
      computeHeadroom();
  }
 diff --git a/Source/WebCore/platform/graphics/skia/PlatformDisplaySkia.cpp b/Source/WebCore/platform/graphics/skia/PlatformDisplaySkia.cpp
-index 776466ea87d3d721d32ac4e52db702bb2b544e46..78d63c86c8498b92ded7ca226f3aa78be2934393 100644
+index 776466ea87d3d721d32ac4e52db702bb2b544e46..ca288c7960ba2be6fe4ce058b6664e6e2d8624d5 100644
 --- a/Source/WebCore/platform/graphics/skia/PlatformDisplaySkia.cpp
 +++ b/Source/WebCore/platform/graphics/skia/PlatformDisplaySkia.cpp
 @@ -29,6 +29,9 @@
@@ -81956,7 +81961,7 @@ index 776466ea87d3d721d32ac4e52db702bb2b544e46..78d63c86c8498b92ded7ca226f3aa78b
          switch (critical) {
          case Critical::No:
              m_skiaGrContext->purgeUnlockedResources(GrPurgeResourceOptions::kScratchResourcesOnly);
-@@ -369,10 +414,75 @@ private:
+@@ -369,10 +414,79 @@ private:
  
  GLContext* PlatformDisplay::skiaGLContext()
  {
@@ -82007,7 +82012,11 @@ index 776466ea87d3d721d32ac4e52db702bb2b544e46..78d63c86c8498b92ded7ca226f3aa78b
 +                s_skiaGLContext = nullptr;
 +                return nullptr;
 +            }
-+#if !CPU(X86_64)
++#if !CPU(X86_64) && !OS(ANDROID)
++            // Android is not limited: its GPU drivers (Adreno, Mali, PowerVR,
++            // Xclipse) are the vendors' own, which every app draws with, and
++            // WPE's compositor paints through this context (without it the
++            // web process crashed at its first frame on an Adreno 730).
 +            // The Raspberry Pi 4's V3D: a canvas of 400 shapes, sprites and
 +            // texts a frame went from 3.6 to 10.9 frames a second (1600x900,
 +            // 3840x2160 desktop), and drew the same pixels. The ROCK 5's
@@ -82033,7 +82042,7 @@ index 776466ea87d3d721d32ac4e52db702bb2b544e46..78d63c86c8498b92ded7ca226f3aa78b
      }
      return s_skiaGLContext->skiaGLContext();
  #else
-@@ -389,6 +499,9 @@ void PlatformDisplay::setSkiaGLContextForCurrentThread(std::unique_ptr<GLContext
+@@ -389,6 +503,9 @@ void PlatformDisplay::setSkiaGLContextForCurrentThread(std::unique_ptr<GLContext
          return;
      }
      ASSERT(!s_skiaGLContext);
