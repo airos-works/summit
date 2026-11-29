@@ -1,0 +1,139 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Summit <summit@localhost>
+Date: Mon, 30 Nov 2026 00:00:00 +0000
+Subject: [PATCH] openssl: keep chain verification results a few minutes
+
+A page opens many connections to the same hosts; each handshake checked the
+chain's signatures again. Results are kept per chain (SHA-256 of its
+certificates, the database, purpose and flags) for ten minutes; the identity
+check still runs every time.
+---
+--- a/tls/openssl/gtlsdatabase-openssl.c
++++ b/tls/openssl/gtlsdatabase-openssl.c
+@@ -27,6 +27,8 @@
+ 
+ #include "gtlsdatabase-openssl.h"
+ 
++#include <string.h>
++
+ #include <gio/gio.h>
+ #include <glib/gi18n-lib.h>
+ #include "openssl-include.h"
+@@ -104,6 +106,83 @@
+   return openssl_chain;
+ }
+ 
++/* A chain's verification result, kept a few minutes (as browsers' certificate
++ * verifiers do): a page opens many connections to the same hosts, and checking
++ * the chain's signatures again for each handshake was most of the network
++ * process's certificate work. The identity check is not cached. */
++#define VERIFY_CACHE_SIZE 128
++#define VERIFY_CACHE_LIFETIME (10 * G_TIME_SPAN_MINUTE)
++
++typedef struct {
++  guint8 key[32];
++  GTlsCertificateFlags result;
++  gint64 expires;
++} VerifyCacheEntry;
++
++static VerifyCacheEntry verify_cache[VERIFY_CACHE_SIZE];
++static guint verify_cache_next;
++static GMutex verify_cache_mutex;
++
++static gboolean
++verify_cache_key (GTlsDatabaseOpenssl     *self,
++                  STACK_OF(X509)          *certs,
++                  const gchar             *purpose,
++                  GTlsDatabaseVerifyFlags  flags,
++                  guint8                   key[32])
++{
++  EVP_MD_CTX *context = EVP_MD_CTX_new ();
++  unsigned int length = 0;
++  gboolean ok = context && EVP_DigestInit_ex (context, EVP_sha256 (), NULL);
++  int i;
++
++  ok = ok && EVP_DigestUpdate (context, &self, sizeof (self));
++  ok = ok && EVP_DigestUpdate (context, &flags, sizeof (flags));
++  if (purpose)
++    ok = ok && EVP_DigestUpdate (context, purpose, strlen (purpose) + 1);
++  for (i = 0; ok && i < sk_X509_num (certs); i++)
++    {
++      unsigned char digest[EVP_MAX_MD_SIZE];
++      unsigned int digest_length = 0;
++
++      ok = X509_digest (sk_X509_value (certs, i), EVP_sha256 (), digest, &digest_length)
++           && EVP_DigestUpdate (context, digest, digest_length);
++    }
++  ok = ok && EVP_DigestFinal_ex (context, key, &length) && length == 32;
++  EVP_MD_CTX_free (context);
++  return ok;
++}
++
++static gboolean
++verify_cache_lookup (const guint8 key[32], GTlsCertificateFlags *result)
++{
++  gint64 now = g_get_monotonic_time ();
++  gboolean found = FALSE;
++  guint i;
++
++  g_mutex_lock (&verify_cache_mutex);
++  for (i = 0; i < VERIFY_CACHE_SIZE && !found; i++)
++    {
++      if (verify_cache[i].expires > now && !memcmp (verify_cache[i].key, key, 32))
++        {
++          *result = verify_cache[i].result;
++          found = TRUE;
++        }
++    }
++  g_mutex_unlock (&verify_cache_mutex);
++  return found;
++}
++
++static void
++verify_cache_store (const guint8 key[32], GTlsCertificateFlags result)
++{
++  g_mutex_lock (&verify_cache_mutex);
++  memcpy (verify_cache[verify_cache_next].key, key, 32);
++  verify_cache[verify_cache_next].result = result;
++  verify_cache[verify_cache_next].expires = g_get_monotonic_time () + VERIFY_CACHE_LIFETIME;
++  verify_cache_next = (verify_cache_next + 1) % VERIFY_CACHE_SIZE;
++  g_mutex_unlock (&verify_cache_mutex);
++}
++
+ static GTlsCertificateFlags
+ g_tls_database_openssl_verify_chain (GTlsDatabase             *database,
+                                      GTlsCertificate          *chain,
+@@ -120,6 +199,8 @@
+   X509_STORE_CTX *csc;
+   X509 *x;
+   GTlsCertificateFlags result = 0;
++  guint8 key[32];
++  gboolean cached_key;
+ 
+   g_return_val_if_fail (G_IS_TLS_CERTIFICATE_OPENSSL (chain),
+                         G_TLS_CERTIFICATE_GENERIC_ERROR);
+@@ -131,6 +212,13 @@
+ 
+   certs = convert_certificate_chain_to_openssl (G_TLS_CERTIFICATE_OPENSSL (chain));
+ 
++  cached_key = verify_cache_key (self, certs, purpose, flags, key);
++  if (cached_key && verify_cache_lookup (key, &result))
++    {
++      sk_X509_free (certs);
++      goto identity;
++    }
++
+   csc = X509_STORE_CTX_new ();
+ 
+   x = g_tls_certificate_openssl_get_cert (G_TLS_CERTIFICATE_OPENSSL (chain));
+@@ -150,6 +238,10 @@
+   if (g_cancellable_set_error_if_cancelled (cancellable, error))
+     return G_TLS_CERTIFICATE_GENERIC_ERROR;
+ 
++  if (cached_key)
++    verify_cache_store (key, result);
++
++identity:
+   if (identity)
+     result |= g_tls_certificate_openssl_verify_identity (G_TLS_CERTIFICATE_OPENSSL (chain),
+                                                          identity);
