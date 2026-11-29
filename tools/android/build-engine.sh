@@ -31,6 +31,24 @@ case "$SUMMIT_ARCH" in
     x86_64) PROC=x86_64 ;;
 esac
 
+# Profile-guided optimization (see the configure step below): the mode asked for, and a configure
+# whenever it is not the build directory's (also when it is turned off again).
+PGO_GENERATE=OFF
+PGO_USE=
+case "${SUMMIT_ANDROID_PGO:-}" in
+    "") ;;
+    generate) PGO_GENERATE=ON ;;
+    use:*)
+        PGO_USE="$(realpath "${SUMMIT_ANDROID_PGO#use:}")"
+        [ -f "$PGO_USE" ] || { echo "no profile ${SUMMIT_ANDROID_PGO#use:}" >&2; exit 1; } ;;
+    *) echo "SUMMIT_ANDROID_PGO: generate or use:FILE.profdata" >&2; exit 1 ;;
+esac
+if [ -f "$SUMMIT_ENGINE_BUILD/CMakeCache.txt" ] &&
+    { ! grep -qx "SUMMIT_ANDROID_PGO_GENERATE:BOOL=$PGO_GENERATE" "$SUMMIT_ENGINE_BUILD/CMakeCache.txt" ||
+      ! grep -qx "SUMMIT_ANDROID_PGO_USE:FILEPATH=$PGO_USE" "$SUMMIT_ENGINE_BUILD/CMakeCache.txt"; }; then
+    RECONFIGURE=1
+fi
+
 if [ $RECONFIGURE = 1 ] || [ ! -f "$SUMMIT_ENGINE_BUILD/build.ninja" ]; then
     mkdir -p "$SUMMIT_ENGINE_BUILD"
     OPTIONS=(
@@ -99,16 +117,8 @@ if [ $RECONFIGURE = 1 ] || [ ! -f "$SUMMIT_ENGINE_BUILD/build.ninja" ]; then
     # Profile-guided optimization (Clang), as Chrome's Android builds and air/OS's engine (GCC) have:
     # SUMMIT_ANDROID_PGO=generate builds an instrumented engine whose processes write their counters
     # to the app's files/pgo every 10 seconds (WTF::initialize); SUMMIT_ANDROID_PGO=use:FILE.profdata
-    # optimizes with the counters merged by `llvm-profdata merge`. Use a build directory of its own.
-    case "${SUMMIT_ANDROID_PGO:-}" in
-        "") ;;
-        generate) OPTIONS+=(-DSUMMIT_ANDROID_PGO_GENERATE=ON) ;;
-        use:*)
-            profile="${SUMMIT_ANDROID_PGO#use:}"
-            [ -f "$profile" ] || { echo "no profile $profile" >&2; exit 1; }
-            OPTIONS+=(-DSUMMIT_ANDROID_PGO_USE="$profile") ;;
-        *) echo "SUMMIT_ANDROID_PGO: generate or use:FILE.profdata" >&2; exit 1 ;;
-    esac
+    # optimizes with the counters merged by `llvm-profdata merge`.
+    OPTIONS+=(-DSUMMIT_ANDROID_PGO_GENERATE="$PGO_GENERATE" -DSUMMIT_ANDROID_PGO_USE="$PGO_USE")
     # Extra options for experiments, e.g. SUMMIT_ENGINE_CMAKE_EXTRA="-DENABLE_WK_WEB_EXTENSIONS=ON".
     # shellcheck disable=SC2206
     OPTIONS+=(${SUMMIT_ENGINE_CMAKE_EXTRA:-})

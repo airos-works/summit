@@ -96,6 +96,29 @@ build produces one APK per staged ABI.
   `lib*.so` files. `--sysroot` stages from a WPE Android prebuilt package
   instead, which helps when working on the app without an engine build.
 
+### Profile-guided optimization (arm64)
+
+Like air/OS's engine (GCC PGO), the phone engine is built from a profile of
+Speedometer 3.1 and everyday pages:
+
+```sh
+SUMMIT_ANDROID_PGO=generate SUMMIT_ENGINE_BUILD_DIR=$SUMMIT_ANDROID_ROOT/build/engine-arm64-pgogen \
+    tools/android/build-engine.sh arm64 install          # instrumented engine
+tools/android/stage-engine.py arm64 && (cd android && ./gradlew :app:assembleDebug)
+# install it, run https://browserbench.org/Speedometer3.1/?startAutomatically=true and some sites, then:
+adb exec-out "run-as works.airos.summit tar cf - files/pgo" | tar xf - -C /tmp/pgo
+$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-profdata merge -o summit.profdata /tmp/pgo/files/pgo/*.profraw
+SUMMIT_ANDROID_PGO=use:summit.profdata tools/android/build-engine.sh arm64 install
+```
+
+Android ends app processes without running exit handlers, so each process of
+the instrumented engine writes its counters itself every 10 seconds
+(`files/pgo/<pid>.profraw`, `WTF::initialize`). Value profiling is off: its
+runtime is not safe across threads and JSC's GC helpers hung in it. A change
+of `SUMMIT_ANDROID_PGO` (including leaving it out) reconfigures the build
+directory. Use the NDK's `llvm-profdata` (cerbero's `android-ndk-29`), whose
+profile format matches the compiler's.
+
 ## The app
 
 - **Package** `works.airos.summit`, minSdk 33 (Android 13), targetSdk 36
