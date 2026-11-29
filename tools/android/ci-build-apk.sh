@@ -16,6 +16,8 @@
 #                               (tools/prepare-webkit.py into $SUMMIT_ANDROID_ROOT/webkit-ci)
 #   SUMMIT_ANDROID_PGO_PROFILE  a .profdata for the arm64 engine (docs/android.md, PGO)
 #   SUMMIT_ANDROID_JOBS         parallel jobs (default: the build scripts' own)
+#   SUMMIT_ANDROID_ROOT         where dependencies and engine builds go (tools/android/env.sh)
+#   SUMMIT_ANDROID_SDK_DIR      the SDK directory to use when there is no ~/android/env.sh
 #
 # Output: OUT_DIR (default build/android-apk) gets summit-<abi>-debug.apk and
 # summit-<abi>-release-unsigned.apk, and build-info.txt (commit, engine patch hash).
@@ -28,7 +30,17 @@ shift || true
 ABIS=("$@")
 [ ${#ABIS[@]} -gt 0 ] || ABIS=(arm64 x86_64)
 
-[ -n "${ANDROID_HOME:-}" ] || . ~/android/env.sh
+# The SDK, NDK tools, JDK and Gradle: ~/android/env.sh, or SUMMIT_ANDROID_SDK_DIR
+# (the same layout, ~/android/README.md) for a CI user without its own copy.
+if [ -z "${ANDROID_HOME:-}" ]; then
+    if [ -n "${SUMMIT_ANDROID_SDK_DIR:-}" ]; then
+        export JAVA_HOME="$SUMMIT_ANDROID_SDK_DIR/jdk" ANDROID_HOME="$SUMMIT_ANDROID_SDK_DIR/sdk"
+        export ANDROID_SDK_ROOT="$ANDROID_HOME"
+        export PATH="$JAVA_HOME/bin:$ANDROID_HOME/platform-tools:$SUMMIT_ANDROID_SDK_DIR/gradle/bin:$PATH"
+    else
+        . ~/android/env.sh
+    fi
+fi
 . "$ROOT/tools/android/env.sh"
 mkdir -p "$OUT"
 

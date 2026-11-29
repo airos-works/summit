@@ -1,13 +1,12 @@
 # Builds Summit's Android APKs (debug, and release unsigned) with
 # tools/android/ci-build-apk.sh and keeps them as the run's artifacts.
 #
-# Manual for now: it needs a self-hosted runner labelled airos-android on a machine
-# with the Android SDK and NDK (~/android/README.md) and room for cerbero's
-# prefixes and the engine builds (SUMMIT_ANDROID_ROOT, ~100 GB). The first run
-# builds the dependencies and engines (hours); later ones are incremental. Once
-# such a runner exists, add the push and schedule triggers of airos.yml, and a
-# signing step for the release APKs with the store key from the repository's
-# secrets.
+# Runs on a self-hosted runner labelled airos-android: a machine with the Android
+# SDK and NDK (~/android/README.md, shared at SUMMIT_ANDROID_SDK_DIR) and room for
+# cerbero's prefixes and the engine builds (SUMMIT_ANDROID_ROOT, ~100 GB, the CI's
+# own so it never shares prefixes with a developer's tree). The first run builds
+# the dependencies and engines (hours); later ones are incremental.
+# Release APKs are unsigned until the store key is in the repository's secrets.
 name: Android build
 
 on:
@@ -17,6 +16,16 @@ on:
         description: 'ABIs to build (arm64 x86_64)'
         default: 'arm64 x86_64'
 
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  SUMMIT_ANDROID_ROOT: /data3/airos/summit-android-ci
+  SUMMIT_ANDROID_SDK_DIR: /data2/android
+  SUMMIT_ANDROID_JOBS: '16'
+  SUMMIT_ANDROID_PGO_PROFILE: /data3/airos/summit-android/pgo/summit-android-arm64.profdata
+
 jobs:
   apk:
     runs-on: [self-hosted, airos-android]
@@ -24,7 +33,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Build
-        run: tools/android/ci-build-apk.sh "$RUNNER_TEMP/apk" ${{ inputs.abis }}
+        run: tools/android/ci-build-apk.sh "$RUNNER_TEMP/apk" ${{ inputs.abis || 'arm64 x86_64' }}
       - uses: actions/upload-artifact@v4
         with:
           name: summit-android-apks

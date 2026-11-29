@@ -83,7 +83,13 @@ Use `arm64` for phones and tablets and `x86_64` for the emulator. The Gradle
 build produces one APK per staged ABI.
 
 - `build-deps.sh` uses [wpe-android-cerbero](https://github.com/Igalia/wpe-android-cerbero)
-  at a pinned revision. The dependencies are built with cerbero's NDK (r29)
+  at a pinned revision. `tools/android/cerbero-recipes` adds recipes cerbero lacks
+  (WOFF2, AVIF, LCMS) and overrides some of its own: ICU is air/OS's version
+  (`engine/icu.lock.json`, 78.3, not cerbero's 70.1), so Unicode data, IDNA,
+  `Intl` and text breaking match. An existing prefix that had ICU 70 must have
+  the old `libicu*` moved out of `build-tools/lib/x86_64-linux-gnu` and
+  `dist/android_<arch>/lib` first (ICU's own build links against them), then
+  `cerbero buildone` ICU, harfbuzz and libpsl, and rebuild the engine. The dependencies are built with cerbero's NDK (r29)
   for API 31; the engine and the app target API 33 (minSdk).
 - `build-engine.sh` builds `SUMMIT_ENGINE_SOURCE` (default `.cache/WebKit`)
   out of tree, with ccache. Options follow cerbero's `wpewebkit` recipe, with
@@ -103,9 +109,12 @@ checkout: the engine tree (`tools/prepare-webkit.py`, unless
 `SUMMIT_ENGINE_SOURCE` names one), the dependencies, the engine per ABI (PGO
 with `SUMMIT_ANDROID_PGO_PROFILE`), staging, and the debug and unsigned release
 APKs into OUT_DIR with `build-info.txt`. `.github/workflows/android.yml` runs it
-by hand (workflow_dispatch) on a self-hosted runner labelled `airos-android`;
-none is registered yet, and the release APKs still need a signing step with the
-store key.
+by hand (workflow_dispatch) on the self-hosted runner labelled `airos-android`
+(`airos-build-summit`, on the build server, as the `ghrunner` user): the SDK
+from `SUMMIT_ANDROID_SDK_DIR` (`/data2/android`, readable by everyone) and a
+build root of its own (`/data3/airos/summit-android-ci`) so CI never shares
+cerbero prefixes with a developer's tree. The release APKs still need a signing
+step with the store key.
 
 ### Release builds
 
