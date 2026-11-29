@@ -260105,10 +260105,10 @@ index 0000000000000000000000000000000000000000..e305b16e23335a0604dfd568802fe3b3
 +    SET_AND_EXPOSE_TO_BUILD(USE_SUMMIT_EXTENSIONS ON)
 +endif ()
 diff --git a/Source/cmake/OptionsWPE.cmake b/Source/cmake/OptionsWPE.cmake
-index 4e3043d6e2a063a9d12bb4865efeb5e523839414..e8dcbef164e712c683c1bfde09297d18b663a7fc 100644
+index 4e3043d6e2a063a9d12bb4865efeb5e523839414..9744ea9fabf69e27eec04150842046052a3305f6 100644
 --- a/Source/cmake/OptionsWPE.cmake
 +++ b/Source/cmake/OptionsWPE.cmake
-@@ -29,6 +29,23 @@ if (NOT TARGET SQLite3::SQLite3) # CMake < 4.3
+@@ -29,6 +29,26 @@ if (NOT TARGET SQLite3::SQLite3) # CMake < 4.3
      add_library(SQLite3::SQLite3 ALIAS SQLite::SQLite3)
  endif ()
  
@@ -260121,7 +260121,10 @@ index 4e3043d6e2a063a9d12bb4865efeb5e523839414..e8dcbef164e712c683c1bfde09297d18
 +    option(SUMMIT_ANDROID_PGO_GENERATE "Instrument the engine for profile-guided optimization" OFF)
 +    set(SUMMIT_ANDROID_PGO_USE "" CACHE FILEPATH "Optimize with this .profdata")
 +    if (SUMMIT_ANDROID_PGO_GENERATE)
-+        add_compile_options(-fprofile-generate)
++        # Without value profiling: its runtime's per-site lists are not safe
++        # across threads, and JSC's GC helpers and the main thread looped
++        # forever in __llvm_profile_instrument_target during Speedometer.
++        add_compile_options(-fprofile-generate "SHELL:-mllvm -disable-vp=true")
 +        add_compile_definitions(SUMMIT_PGO_GENERATE)
 +        add_link_options(-fprofile-generate)
 +    elseif (SUMMIT_ANDROID_PGO_USE)
@@ -260132,7 +260135,7 @@ index 4e3043d6e2a063a9d12bb4865efeb5e523839414..e8dcbef164e712c683c1bfde09297d18
  if (ANDROID)
      find_package(Android REQUIRED COMPONENTS Android Log)
  
-@@ -158,8 +175,31 @@ WEBKIT_OPTION_DEPEND(ENABLE_WEBXR ENABLE_GAMEPAD)
+@@ -158,8 +178,31 @@ WEBKIT_OPTION_DEPEND(ENABLE_WEBXR ENABLE_GAMEPAD)
  
  include(GStreamerDependencies)
  
