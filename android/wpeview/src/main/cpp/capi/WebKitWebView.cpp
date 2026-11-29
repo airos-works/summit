@@ -383,6 +383,9 @@ public:
             JNI::NativeMethod<jlong(jlong)>("nativeGetWPEView", nativeGetWPEView),
             JNI::NativeMethod<void(jlong, jdouble)>("nativeSetZoomLevel", nativeSetZoomLevel),
             JNI::NativeMethod<void(jlong, jint)>("nativeSetAutoplayPolicy", nativeSetAutoplayPolicy),
+            JNI::NativeMethod<jdouble(jlong)>("nativeGetPageScale", nativeGetPageScale),
+            JNI::NativeMethod<jdouble(jlong)>("nativeGetMinimumPageScale", nativeGetMinimumPageScale),
+            JNI::NativeMethod<void(jlong, jdouble, jint, jint)>("nativeScalePage", nativeScalePage),
             JNI::NativeMethod<void(jlong, jfloat, jfloat, jfloat, jfloat)>(
                 "nativeSetBackgroundColor", nativeSetBackgroundColor),
             JNI::NativeMethod<void(jlong, jstring, jstring, JNIWebKitWebViewEvalCallbackHolder)>(
@@ -533,6 +536,9 @@ private:
     static jlong nativeGetWPEView(JNIEnv*, jobject, jlong nativePtr);
     static void nativeSetZoomLevel(JNIEnv*, jobject, jlong nativePtr, jdouble zoomLevel);
     static void nativeSetAutoplayPolicy(JNIEnv*, jobject, jlong nativePtr, jint policy);
+    static jdouble nativeGetPageScale(JNIEnv*, jobject, jlong nativePtr);
+    static jdouble nativeGetMinimumPageScale(JNIEnv*, jobject, jlong nativePtr);
+    static void nativeScalePage(JNIEnv*, jobject, jlong nativePtr, jdouble scale, jint centerX, jint centerY);
     static void nativeSetBackgroundColor(
         JNIEnv*, jobject, jlong nativePtr, jfloat red, jfloat green, jfloat blue, jfloat alpha);
     static void nativeEvaluateJavascript(JNIEnv* env, jobject, jlong nativePtr, jstring script, jstring worldName,
@@ -2129,6 +2135,31 @@ void JNIWebKitWebViewCache::nativeSetZoomLevel(JNIEnv*, jobject, jlong nativePtr
 void JNIWebKitWebViewCache::nativeSetAutoplayPolicy(JNIEnv*, jobject, jlong nativePtr, jint policy)
 {
     JNI::from_jlong<WebKitWebViewBridge>(nativePtr)->m_autoplayPolicy = policy;
+}
+
+// Pinch zoom: the page's scale (Summit's engine, WebKitWebView.cpp). Weak: an engine without them has no pinch zoom.
+extern "C" __attribute__((weak)) double webkit_summit_web_view_get_page_scale(WebKitWebView*);
+extern "C" __attribute__((weak)) double webkit_summit_web_view_get_minimum_page_scale(WebKitWebView*);
+extern "C" __attribute__((weak)) void webkit_summit_web_view_scale_page(WebKitWebView*, double, int, int);
+
+jdouble JNIWebKitWebViewCache::nativeGetPageScale(JNIEnv*, jobject, jlong nativePtr)
+{
+    if (!webkit_summit_web_view_get_page_scale)
+        return 1;
+    return webkit_summit_web_view_get_page_scale(JNI::from_jlong<WebKitWebViewBridge>(nativePtr)->m_webView);
+}
+
+jdouble JNIWebKitWebViewCache::nativeGetMinimumPageScale(JNIEnv*, jobject, jlong nativePtr)
+{
+    if (!webkit_summit_web_view_get_minimum_page_scale)
+        return 1;
+    return webkit_summit_web_view_get_minimum_page_scale(JNI::from_jlong<WebKitWebViewBridge>(nativePtr)->m_webView);
+}
+
+void JNIWebKitWebViewCache::nativeScalePage(JNIEnv*, jobject, jlong nativePtr, jdouble scale, jint centerX, jint centerY)
+{
+    if (webkit_summit_web_view_scale_page)
+        webkit_summit_web_view_scale_page(JNI::from_jlong<WebKitWebViewBridge>(nativePtr)->m_webView, scale, centerX, centerY);
 }
 
 // A script with a world name runs in that isolated world, apart from the scripts of the page.

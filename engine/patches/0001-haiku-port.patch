@@ -7724,6 +7724,68 @@ index cd2186c7e61118e7eb6da2ea24d9c501700bb0d7..346d7f8cd24069833fe0fa7a4cf3b14d
      GTKWPEPortRange = 20000,
  
      LayerTreeHostRenderingUpdateStart,
+diff --git a/Source/WTF/wtf/Threading.cpp b/Source/WTF/wtf/Threading.cpp
+index 2b12ec1c17ceea8f50918e32cf3da3ec2ff821d5..06b1cfb2d945debd6ce80641fab74a817e2980eb 100644
+--- a/Source/WTF/wtf/Threading.cpp
++++ b/Source/WTF/wtf/Threading.cpp
+@@ -25,6 +25,14 @@
+  */
+ 
+ #include "config.h"
++#if defined(SUMMIT_PGO_GENERATE)
++#include <chrono>
++#include <string>
++#include <cstdio>
++#include <sys/stat.h>
++#include <thread>
++#include <unistd.h>
++#endif
+ #include <wtf/Threading.h>
+ 
+ #include <bmalloc/BPlatform.h>
+@@ -472,10 +480,42 @@ void Thread::dump(PrintStream& out) const
+ ThreadSpecificKey Thread::s_key = InvalidThreadSpecificKey;
+ #endif
+ 
++#if defined(SUMMIT_PGO_GENERATE)
++// Summit's instrumented Android engine (profile-guided optimization): Android
++// ends app processes without exit(), when LLVM's runtime would write the
++// counters, so every process writes them itself every 10 seconds, to
++// $HOME/pgo/<pid>.profraw (HOME is the app's files directory), cumulatively.
++// LLVM's runtime appends a whole profile at each write, so each goes to a new
++// file that then replaces the last.
++extern "C" int __llvm_profile_write_file(void);
++extern "C" void __llvm_profile_set_filename(const char*);
++
++static void startWritingProfileCountersSummit()
++{
++    std::thread([] {
++        const char* home = getenv("HOME");
++        std::string directory = std::string(home ? home : "/data/local/tmp") + "/pgo";
++        mkdir(directory.c_str(), 0700);
++        std::string path = directory + "/" + std::to_string(getpid()) + ".profraw";
++        std::string writing = path + ".writing";
++        for (;;) {
++            std::this_thread::sleep_for(std::chrono::seconds(10));
++            unlink(writing.c_str());
++            __llvm_profile_set_filename(writing.c_str());
++            if (!__llvm_profile_write_file())
++                rename(writing.c_str(), path.c_str());
++        }
++    }).detach();
++}
++#endif
++
+ void initialize()
+ {
+     static std::once_flag onceKey;
+     std::call_once(onceKey, [] {
++#if defined(SUMMIT_PGO_GENERATE)
++        startWritingProfileCountersSummit();
++#endif
+ #if ENABLE(CONJECTURE_ASSERT)
+         wtfConjectureAssertIsEnabled = !!getenv("ENABLE_WEBKIT_CONJECTURE_ASSERT");
+ #endif
 diff --git a/Source/WTF/wtf/Threading.h b/Source/WTF/wtf/Threading.h
 index 94d2c4b11dcf5ad50ddb06306ce1fa29fbbc858e..309caeb5c59cc18bff6aa2377f8e701f1db9b5e7 100644
 --- a/Source/WTF/wtf/Threading.h
@@ -42642,7 +42704,7 @@ index bbb54b89194cc6399eba94d1f9ea11ad625d5285..42399bdcf8f5532eb9552cb8d4c8a526
      scheduleRenderingUpdateIfNecessary(*element);
  }
 diff --git a/Source/WebCore/page/LocalDOMWindow.cpp b/Source/WebCore/page/LocalDOMWindow.cpp
-index f3af2c99162d2f25d3aa42786ddc24d827230428..e7ef9ced38f85259a1007c47b421f3ab018f4569 100644
+index f3af2c99162d2f25d3aa42786ddc24d827230428..da401f0695f9e4634a72fdd147b68d32c324435b 100644
 --- a/Source/WebCore/page/LocalDOMWindow.cpp
 +++ b/Source/WebCore/page/LocalDOMWindow.cpp
 @@ -30,6 +30,7 @@
@@ -42720,7 +42782,22 @@ index f3af2c99162d2f25d3aa42786ddc24d827230428..e7ef9ced38f85259a1007c47b421f3ab
      if (!pseudoElt.startsWith(':'))
          return CSSComputedStyleDeclaration::create(element, std::nullopt);
  
-@@ -2799,15 +2837,42 @@ PerformanceEventTimingCandidate LocalDOMWindow::initializeEventTiming(Event& eve
+@@ -1864,6 +1902,14 @@ double LocalDOMWindow::devicePixelRatio() const
+     // for both main frame and iframes. frameScaleFactor() doesn't include page zoom
+     // since page zoom is applied globally for rendering.
+     auto frameScaleRatio = frame->frameScaleFactor() * frame->pageZoomFactor();
++#if OS(ANDROID) && USE(SUMMIT)
++    // A phone's page scale (a desktop page shown whole, pinch zoom) is not a
++    // change of the device's pixels, as in Chrome and Safari: images srcset
++    // picks and canvases keep the screen's resolution. WPE scales the page in
++    // WebCore, not in the compositor, so frameScaleFactor() has it.
++    if (!page->delegatesScaling() && page->pageScaleFactor() > 0)
++        frameScaleRatio /= page->pageScaleFactor();
++#endif
+     return page->deviceScaleFactor() * frameScaleRatio;
+ }
+ 
+@@ -2799,15 +2845,42 @@ PerformanceEventTimingCandidate LocalDOMWindow::initializeEventTiming(Event& eve
      return PerformanceEventTimingCandidate {
          .type = type,
          .cancelable = event.cancelable(),
@@ -42763,7 +42840,7 @@ index f3af2c99162d2f25d3aa42786ddc24d827230428..e7ef9ced38f85259a1007c47b421f3ab
  void LocalDOMWindow::markEndOfProcessingForEventTiming(PerformanceEventTimingCandidate& entry, const Event& event, EventType type)
  {
      // Maps to "Finalize event timing" in the spec.
-@@ -2817,9 +2882,11 @@ void LocalDOMWindow::markEndOfProcessingForEventTiming(PerformanceEventTimingCan
+@@ -2817,9 +2890,11 @@ void LocalDOMWindow::markEndOfProcessingForEventTiming(PerformanceEventTimingCan
      // Without this, when no event listeners are registered for a given event type,
      // the event target may be an un-retargeted node inside a user-agent shadow tree
      // (e.g., an internal node of <input>), leaking shadow DOM internals.
@@ -42778,7 +42855,7 @@ index f3af2c99162d2f25d3aa42786ddc24d827230428..e7ef9ced38f85259a1007c47b421f3ab
          entry.target = event.target();
  
      switch (type) {
-@@ -2889,15 +2956,27 @@ void LocalDOMWindow::finalizeAndQueueEventTimingEntries()
+@@ -2889,15 +2964,27 @@ void LocalDOMWindow::finalizeAndQueueEventTimingEntries()
  {
      // Maps to "Dispatch pending Event Timing entries" in the spec.
      auto renderingTime = protect(performance())->nowInReducedResolutionSeconds();
@@ -142246,7 +142323,7 @@ index c31803950d4d66cc02796e2cd192d50bb31994e5..640849f11ec62305d51527982cce3b9f
  RefPtr<WebKit::WebExtension> webkitWebExtensionToImpl(WebKitWebExtension*);
  
 diff --git a/Source/WebKit/UIProcess/API/glib/WebKitWebView.cpp b/Source/WebKit/UIProcess/API/glib/WebKitWebView.cpp
-index 997b8ca09f58c40ae9180136cbd2e9cdcc669d2c..5aec47dbef1cdbad31dd2bea14660516977500f7 100644
+index 997b8ca09f58c40ae9180136cbd2e9cdcc669d2c..3da66e9718695beda950343a422fff295b23a6ec 100644
 --- a/Source/WebKit/UIProcess/API/glib/WebKitWebView.cpp
 +++ b/Source/WebKit/UIProcess/API/glib/WebKitWebView.cpp
 @@ -71,9 +71,15 @@
@@ -142396,7 +142473,22 @@ index 997b8ca09f58c40ae9180136cbd2e9cdcc669d2c..5aec47dbef1cdbad31dd2bea14660516
      return pageConfiguration;
  }
  
-@@ -1051,7 +1113,7 @@ static void webkitWebViewConstructed(GObject* object)
+@@ -957,6 +1019,14 @@ static void webkitWebViewCreatePage(WebKitWebView* webView, Ref<API::PageConfigu
+         webView->priv->view = WKWPE::ViewPlatform::create(webkit_web_view_get_display(webView), configuration.get());
+         if (auto* wpeView = webView->priv->view->wpeView())
+             g_signal_connect_object(wpeView, "closed", G_CALLBACK(webkitWebViewClosePage), webView, G_CONNECT_SWAPPED);
++#if OS(ANDROID) && USE(SUMMIT)
++        // A phone's layout, as Chrome's and Safari's: a page without a viewport
++        // tag is laid out at the desktop width (Settings' layoutFallbackWidth,
++        // 980) and shown whole; width=device-width pages at the screen's. Not
++        // under WebDriver, whose tests expect a desktop's window, as air/OS's.
++        if (!webView->priv->isControlledByAutomation)
++            webView->priv->view->page().setUseFixedLayout(true);
++#endif
+         return;
+ #if USE(LIBWPE)
+     }
+@@ -1051,7 +1121,7 @@ static void webkitWebViewConstructed(GObject* object)
      }
  #endif
  
@@ -142405,7 +142497,7 @@ index 997b8ca09f58c40ae9180136cbd2e9cdcc669d2c..5aec47dbef1cdbad31dd2bea14660516
      if (!priv->websitePolicies && priv->webExtensionMode != WEBKIT_WEB_EXTENSION_MODE_NONE)
          priv->websitePolicies = adoptGRef(webkit_website_policies_new_with_policies("autoplay", WEBKIT_AUTOPLAY_ALLOW, nullptr));
  #endif
-@@ -1195,7 +1257,7 @@ static void webkitWebViewSetProperty(GObject* object, guint propId, const GValue
+@@ -1195,7 +1265,7 @@ static void webkitWebViewSetProperty(GObject* object, guint propId, const GValue
      case PROP_DEFAULT_CONTENT_SECURITY_POLICY:
          webView->priv->defaultContentSecurityPolicy = UTF8CString::unsafeFromUTF8(g_value_get_string(value));
          break;
@@ -142414,7 +142506,7 @@ index 997b8ca09f58c40ae9180136cbd2e9cdcc669d2c..5aec47dbef1cdbad31dd2bea14660516
      case PROP_WEB_EXTENSION_CONTEXT:
          webView->priv->webExtensionContext.reset(static_cast<WebKitWebExtensionContext*>(g_value_get_object(value)));
          break;
-@@ -1327,7 +1389,7 @@ static void webkitWebViewGetProperty(GObject* object, guint propId, GValue* valu
+@@ -1327,7 +1397,7 @@ static void webkitWebViewGetProperty(GObject* object, guint propId, GValue* valu
          g_value_set_boxed(value, webkit_web_view_get_page_icons(webView));
          break;
  #endif
@@ -142423,7 +142515,7 @@ index 997b8ca09f58c40ae9180136cbd2e9cdcc669d2c..5aec47dbef1cdbad31dd2bea14660516
      case PROP_WEB_EXTENSION_CONTEXT:
          g_value_set_object(value, webkitWebViewGetWebExtensionContext(webView));
          break;
-@@ -1926,7 +1988,7 @@ static void webkit_web_view_class_init(WebKitWebViewClass* webViewClass)
+@@ -1926,7 +1996,7 @@ static void webkit_web_view_class_init(WebKitWebViewClass* webViewClass)
          FALSE,
          WEBKIT_PARAM_READABLE);
  
@@ -142432,7 +142524,7 @@ index 997b8ca09f58c40ae9180136cbd2e9cdcc669d2c..5aec47dbef1cdbad31dd2bea14660516
      /**
       * WebKitWebView:web-extension-context:
       *
-@@ -3201,6 +3263,12 @@ void webkitWebViewPopulateContextMenu(WebKitWebView* webView, const Vector<WebCo
+@@ -3201,6 +3271,12 @@ void webkitWebViewPopulateContextMenu(WebKitWebView* webView, const Vector<WebCo
          webkit_context_menu_set_user_data(WEBKIT_CONTEXT_MENU(contextMenu.get()), userData);
      if (auto* contextMenuProxy = getPage(webView).activeContextMenu())
          webkitContextMenuSetPosition(contextMenu.get(), contextMenuProxy->menuLocation());
@@ -142445,6 +142537,46 @@ index 997b8ca09f58c40ae9180136cbd2e9cdcc669d2c..5aec47dbef1cdbad31dd2bea14660516
  
      GRefPtr<WebKitHitTestResult> hitTestResult = adoptGRef(webkitHitTestResultCreate(hitTestResultData));
      gboolean returnValue;
+@@ -3743,6 +3819,39 @@ void webkit_web_view_load_request(WebKitWebView* webView, WebKitURIRequest* requ
+     getPage(webView).loadRequest(WTF::move(resourceRequest));
+ }
+ 
++#if OS(ANDROID) && USE(SUMMIT)
++// Pinch zoom on Android (wpeview's PageSurfaceView): the page's scale (not a
++// zoom that lays the page out again), about a point of the view.
++extern "C" WEBKIT_API double webkit_summit_web_view_get_page_scale(WebKitWebView*);
++extern "C" WEBKIT_API double webkit_summit_web_view_get_minimum_page_scale(WebKitWebView*);
++extern "C" WEBKIT_API void webkit_summit_web_view_scale_page(WebKitWebView*, double scale, int centerX, int centerY);
++
++double webkit_summit_web_view_get_page_scale(WebKitWebView* webView)
++{
++    g_return_val_if_fail(WEBKIT_IS_WEB_VIEW(webView), 1);
++    return getPage(webView).pageScaleFactor();
++}
++
++// The scale at which the page's layout width fills the view: a desktop page
++// shown whole (fixed layout) is smaller than 1; it is not zoomed out further.
++double webkit_summit_web_view_get_minimum_page_scale(WebKitWebView* webView)
++{
++    g_return_val_if_fail(WEBKIT_IS_WEB_VIEW(webView), 1);
++    auto& page = getPage(webView);
++    auto layoutWidth = page.fixedLayoutSize().width();
++    auto viewWidth = page.viewSize().width();
++    if (layoutWidth <= 0 || viewWidth <= 0)
++        return 1;
++    return std::min(1.0, static_cast<double>(viewWidth) / layoutWidth);
++}
++
++void webkit_summit_web_view_scale_page(WebKitWebView* webView, double scale, int centerX, int centerY)
++{
++    g_return_if_fail(WEBKIT_IS_WEB_VIEW(webView));
++    getPage(webView).scalePageInViewCoordinates(scale, WebCore::IntPoint(centerX, centerY));
++}
++#endif
++
+ /**
+  * webkit_web_view_get_page_id:
+  * @web_view: a #WebKitWebView
 diff --git a/Source/WebKit/UIProcess/API/glib/WebKitWebViewPrivate.h b/Source/WebKit/UIProcess/API/glib/WebKitWebViewPrivate.h
 index 8290b71c2b9826d8aa10eaff0449e05f814fbbf4..a7652831ac02c2e905f0b0ba7480909162c2c740 100644
 --- a/Source/WebKit/UIProcess/API/glib/WebKitWebViewPrivate.h
@@ -238895,7 +239027,7 @@ index 79d0d01bad64d238a36b8159489bb510891fc025..be99300ede0e9bd3930d353a5752e959
  
  bool WebCookieJar::isEligibleForCache(WebFrame& frame, const URL& firstPartyForCookies, const URL& resourceURL) const
 diff --git a/Source/WebKit/WebProcess/WebPage/WebPage.cpp b/Source/WebKit/WebProcess/WebPage/WebPage.cpp
-index 11766a98414863026a09ccea0dbbdd432db4444f..f6be949a89b119f35665811a6d3f5ed670311058 100644
+index 11766a98414863026a09ccea0dbbdd432db4444f..5b8360ab19fccc9b357fe88ef9d86edcb1ec52b7 100644
 --- a/Source/WebKit/WebProcess/WebPage/WebPage.cpp
 +++ b/Source/WebKit/WebProcess/WebPage/WebPage.cpp
 @@ -162,6 +162,7 @@
@@ -239002,7 +239134,21 @@ index 11766a98414863026a09ccea0dbbdd432db4444f..f6be949a89b119f35665811a6d3f5ed6
      completionHandler(coreFrame->loader().shouldClose());
  }
  
-@@ -2937,6 +2970,15 @@ void WebPage::drawRect(GraphicsContext& graphicsContext, const IntRect& rect)
+@@ -2917,6 +2950,13 @@ void WebPage::setSize(const WebCore::IntSize& viewSize)
+     view->resize(viewSize);
+     protect(drawingArea())->setNeedsDisplay();
+ 
++#if OS(ANDROID) && USE(SUMMIT)
++    // A phone turned or a foldable opened: the page's layout width and scale
++    // follow its viewport tag again (viewportPropertiesDidChange).
++    if (m_useFixedLayout)
++        viewportPropertiesDidChange(m_page->viewportArguments());
++#endif
++
+ #if ENABLE(ACCESSIBILITY_ISOLATED_TREE)
+     cacheAXSize(m_viewSize);
+ #endif
+@@ -2937,6 +2977,15 @@ void WebPage::drawRect(GraphicsContext& graphicsContext, const IntRect& rect)
  
      protect(m_mainFrame->coreLocalFrame()->view())->paint(graphicsContext, rect);
  
@@ -239018,7 +239164,51 @@ index 11766a98414863026a09ccea0dbbdd432db4444f..f6be949a89b119f35665811a6d3f5ed6
  #if PLATFORM(GTK) || PLATFORM(WIN) || PLATFORM(PLAYSTATION) || PLATFORM(WPE)
      if (!m_page->settings().acceleratedCompositingEnabled() && m_page->inspectorController().enabled() && m_page->inspectorController().shouldShowOverlay()) {
          graphicsContext.beginTransparencyLayer(1);
-@@ -4707,6 +4749,9 @@ void WebPage::connectInspector(Inspector::FrontendChannel::ConnectionType connec
+@@ -3132,9 +3181,17 @@ void WebPage::didScalePageInViewCoordinates(double scale, const IntPoint& origin
+     RefPtr frameView = localMainFrameView();
+     if (!frameView)
+         return;
++#if OS(ANDROID) && USE(SUMMIT)
++    // Pinch zoom: the page's point under the fingers stays under them. The
++    // scroll position is in the scaled page's pixels, as the view's point.
++    double scaleRatio = scale / pageScaleFactor();
++    auto anchor = frameView->scrollPosition() + toIntSize(origin);
++    IntPoint adjustedOrigin(std::lround(anchor.x() * scaleRatio) - origin.x(), std::lround(anchor.y() * scaleRatio) - origin.y());
++#else
+     auto adjustedOrigin = frameView->rootViewToContents(-origin);
+     double scaleRatio = scale / pageScaleFactor();
+     adjustedOrigin.scale(scaleRatio);
++#endif
+ 
+     didScalePage(scale, adjustedOrigin);
+ }
+@@ -3271,6 +3328,10 @@ void WebPage::setUseFixedLayout(bool fixed)
+     view->setUseFixedLayout(fixed);
+     if (!fixed)
+         setFixedLayoutSize(IntSize());
++#if OS(ANDROID) && USE(SUMMIT)
++    else
++        viewportPropertiesDidChange(m_page->viewportArguments());
++#endif
+ 
+     send(Messages::WebPageProxy::UseFixedLayoutDidChange(fixed));
+ }
+@@ -3397,7 +3458,14 @@ void WebPage::viewportPropertiesDidChange(const ViewportArguments& viewportArgum
+         int minimumLayoutFallbackWidth = std::max<int>(settings.layoutFallbackWidth(), m_viewSize.width());
+         ViewportAttributes attr = computeViewportAttributes(viewportArguments, minimumLayoutFallbackWidth, deviceWidth, deviceHeight, 1, m_viewSize);
+         setFixedLayoutSize(roundedIntSize(attr.layoutSize));
++#if OS(ANDROID) && USE(SUMMIT)
++        // With the page's scale, as pinch zoom, rather than the view's, which
++        // would lower devicePixelRatio (and with it the images srcset picks
++        // and canvases' resolution), as Chrome and Safari do not.
++        scalePage(deviceWidth / attr.layoutSize.width(), IntPoint());
++#else
+         scaleView(deviceWidth / attr.layoutSize.width());
++#endif
+     }
+ #else
+     UNUSED_PARAM(viewportArguments);
+@@ -4707,6 +4775,9 @@ void WebPage::connectInspector(Inspector::FrontendChannel::ConnectionType connec
  void WebPage::disconnectInspector()
  {
      ensureInspectorTarget()->disconnect();
@@ -239028,7 +239218,7 @@ index 11766a98414863026a09ccea0dbbdd432db4444f..f6be949a89b119f35665811a6d3f5ed6
  }
  
  void WebPage::sendMessageToTargetBackend(const String& message)
-@@ -4997,7 +5042,17 @@ void WebPage::setUserAgent(String&& userAgent)
+@@ -4997,7 +5068,17 @@ void WebPage::setUserAgent(String&& userAgent)
  
  void WebPage::setHasCustomUserAgent(bool hasCustomUserAgent)
  {
@@ -239046,7 +239236,7 @@ index 11766a98414863026a09ccea0dbbdd432db4444f..f6be949a89b119f35665811a6d3f5ed6
  }
  
  void WebPage::suspendActiveDOMObjectsAndAnimations()
-@@ -5461,7 +5516,7 @@ void WebPage::updatePreferences(const WebPreferencesStore& store)
+@@ -5461,7 +5542,7 @@ void WebPage::updatePreferences(const WebPreferencesStore& store)
  
      updateSettingsGenerated(store, settings);
  
@@ -239055,7 +239245,7 @@ index 11766a98414863026a09ccea0dbbdd432db4444f..f6be949a89b119f35665811a6d3f5ed6
      if (!settings.acceleratedCompositingEnabled()) {
          WEBPAGE_RELEASE_LOG(Layers, "updatePreferences: acceleratedCompositingEnabled setting was false. WebKit cannot function in this mode; changing setting to true");
          settings.setAcceleratedCompositingEnabled(true);
-@@ -5719,10 +5774,11 @@ void WebPage::didUpdateRendering(OptionSet<DidUpdateRenderingFlags> flags)
+@@ -5719,10 +5800,11 @@ void WebPage::didUpdateRendering(OptionSet<DidUpdateRenderingFlags> flags)
  #endif
      }
  
@@ -239071,7 +239261,7 @@ index 11766a98414863026a09ccea0dbbdd432db4444f..f6be949a89b119f35665811a6d3f5ed6
          m_didUpdateRenderingAfterCommittingLoad = true;
          send(Messages::WebPageProxy::DidUpdateRenderingAfterCommittingLoad());
      }
-@@ -7847,6 +7903,13 @@ void WebPage::didChangeSelection(LocalFrame& frame)
+@@ -7847,6 +7929,13 @@ void WebPage::didChangeSelection(LocalFrame& frame)
  {
      didChangeSelectionOrOverflowScrollPosition();
  
@@ -239085,7 +239275,7 @@ index 11766a98414863026a09ccea0dbbdd432db4444f..f6be949a89b119f35665811a6d3f5ed6
      if (m_userIsInteracting && frame.selection().isRange())
          m_userInteractionsSincePageTransition.add(UserInteractionFlag::SelectedRange);
  
-@@ -8450,6 +8513,13 @@ void WebPage::didCommitLoad(WebFrame* frame)
+@@ -8450,6 +8539,13 @@ void WebPage::didCommitLoad(WebFrame* frame)
      dismissVolumetricScenesForDetachedElements();
  #endif
  
@@ -239099,6 +239289,22 @@ index 11766a98414863026a09ccea0dbbdd432db4444f..f6be949a89b119f35665811a6d3f5ed6
      if (frame->isMainFrame())
          m_textManipulationIncludesSubframes = false;
      else if (m_textManipulationIncludesSubframes)
+@@ -8503,6 +8599,15 @@ void WebPage::didCommitLoad(WebFrame* frame)
+             scalePage(1, IntPoint());
+     }
+ 
++#if OS(ANDROID) && USE(SUMMIT)
++    // WebCore tells of a page's viewport only when it differs from the last
++    // one: a page without a viewport tag in a new web page would keep the
++    // view's width. Each main frame load lays out afresh, after
++    // the page's scale went back to 1 above.
++    if (frame->isMainFrame() && m_useFixedLayout)
++        viewportPropertiesDidChange(m_page->viewportArguments());
++#endif
++
+     // This timer can race with loading and clobber the scroll position saved on the current history item.
+     m_pageScrolledHysteresis.cancel();
+ 
 diff --git a/Source/WebKit/WebProcess/WebPage/WebPage.h b/Source/WebKit/WebProcess/WebPage/WebPage.h
 index 5dfb080fb516a2c8bd2ec72245babd8c28d926bf..05715246bd6e17526eda63d894ca6d7b0e293691 100644
 --- a/Source/WebKit/WebProcess/WebPage/WebPage.h
@@ -259899,10 +260105,34 @@ index 0000000000000000000000000000000000000000..e305b16e23335a0604dfd568802fe3b3
 +    SET_AND_EXPOSE_TO_BUILD(USE_SUMMIT_EXTENSIONS ON)
 +endif ()
 diff --git a/Source/cmake/OptionsWPE.cmake b/Source/cmake/OptionsWPE.cmake
-index 4e3043d6e2a063a9d12bb4865efeb5e523839414..0a5a918a3e196b4e77c2239cf78f9d529511ce9b 100644
+index 4e3043d6e2a063a9d12bb4865efeb5e523839414..e8dcbef164e712c683c1bfde09297d18b663a7fc 100644
 --- a/Source/cmake/OptionsWPE.cmake
 +++ b/Source/cmake/OptionsWPE.cmake
-@@ -158,8 +158,31 @@ WEBKIT_OPTION_DEPEND(ENABLE_WEBXR ENABLE_GAMEPAD)
+@@ -29,6 +29,23 @@ if (NOT TARGET SQLite3::SQLite3) # CMake < 4.3
+     add_library(SQLite3::SQLite3 ALIAS SQLite::SQLite3)
+ endif ()
+ 
++# Summit for Android: profile-guided optimization with Clang (as air/OS's
++# engine has with GCC, SUMMIT_PROFILE_USE in OptionsHaiku.cmake).
++# SUMMIT_ANDROID_PGO_GENERATE builds an instrumented engine whose processes
++# write their counters every 10 seconds (WTF::initialize); SUMMIT_ANDROID_PGO_USE
++# is the .profdata `llvm-profdata merge` made of them.
++if (ANDROID)
++    option(SUMMIT_ANDROID_PGO_GENERATE "Instrument the engine for profile-guided optimization" OFF)
++    set(SUMMIT_ANDROID_PGO_USE "" CACHE FILEPATH "Optimize with this .profdata")
++    if (SUMMIT_ANDROID_PGO_GENERATE)
++        add_compile_options(-fprofile-generate)
++        add_compile_definitions(SUMMIT_PGO_GENERATE)
++        add_link_options(-fprofile-generate)
++    elseif (SUMMIT_ANDROID_PGO_USE)
++        add_compile_options(-fprofile-use=${SUMMIT_ANDROID_PGO_USE} -Wno-profile-instr-unprofiled -Wno-profile-instr-out-of-date -Wno-backend-plugin)
++    endif ()
++endif ()
++
+ if (ANDROID)
+     find_package(Android REQUIRED COMPONENTS Android Log)
+ 
+@@ -158,8 +175,31 @@ WEBKIT_OPTION_DEPEND(ENABLE_WEBXR ENABLE_GAMEPAD)
  
  include(GStreamerDependencies)
  

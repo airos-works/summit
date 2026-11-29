@@ -96,6 +96,19 @@ if [ $RECONFIGURE = 1 ] || [ ! -f "$SUMMIT_ENGINE_BUILD/build.ninja" ]; then
         -DPNG_LIBRARY="$SUMMIT_DIST/lib/libpng.so"
         -DPNG_INCLUDE_DIR="$SUMMIT_DIST/include"
     )
+    # Profile-guided optimization (Clang), as Chrome's Android builds and air/OS's engine (GCC) have:
+    # SUMMIT_ANDROID_PGO=generate builds an instrumented engine whose processes write their counters
+    # to the app's files/pgo every 10 seconds (WTF::initialize); SUMMIT_ANDROID_PGO=use:FILE.profdata
+    # optimizes with the counters merged by `llvm-profdata merge`. Use a build directory of its own.
+    case "${SUMMIT_ANDROID_PGO:-}" in
+        "") ;;
+        generate) OPTIONS+=(-DSUMMIT_ANDROID_PGO_GENERATE=ON) ;;
+        use:*)
+            profile="${SUMMIT_ANDROID_PGO#use:}"
+            [ -f "$profile" ] || { echo "no profile $profile" >&2; exit 1; }
+            OPTIONS+=(-DSUMMIT_ANDROID_PGO_USE="$profile") ;;
+        *) echo "SUMMIT_ANDROID_PGO: generate or use:FILE.profdata" >&2; exit 1 ;;
+    esac
     # Extra options for experiments, e.g. SUMMIT_ENGINE_CMAKE_EXTRA="-DENABLE_WK_WEB_EXTENSIONS=ON".
     # shellcheck disable=SC2206
     OPTIONS+=(${SUMMIT_ENGINE_CMAKE_EXTRA:-})

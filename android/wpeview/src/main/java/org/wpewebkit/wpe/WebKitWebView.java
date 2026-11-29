@@ -264,6 +264,15 @@ public final class WebKitWebView {
             nativeSetAutoplayPolicy(mNativePtr, policy);
     }
 
+    // Pinch zoom: the page's scale, its smallest (a desktop page shown whole), and scaling about a point of the view
+    // (logical pixels).
+    public double getPageScale() { return mNativePtr != 0 ? nativeGetPageScale(mNativePtr) : 1; }
+    public double getMinimumPageScale() { return mNativePtr != 0 ? nativeGetMinimumPageScale(mNativePtr) : 1; }
+    public void scalePage(double scale, int centerX, int centerY) {
+        if (mNativePtr != 0)
+            nativeScalePage(mNativePtr, scale, centerX, centerY);
+    }
+
     public void setBackgroundColor(@ColorInt int color) {
         if (mNativePtr != 0) {
             Color rgba = Color.valueOf(color);
@@ -854,6 +863,9 @@ public final class WebKitWebView {
     private native long nativeGetWebKitWebViewPtr(long nativePtr);
     private native void nativeSetZoomLevel(long nativePtr, double zoomLevel);
     private native void nativeSetAutoplayPolicy(long nativePtr, int policy);
+    private native double nativeGetPageScale(long nativePtr);
+    private native double nativeGetMinimumPageScale(long nativePtr);
+    private native void nativeScalePage(long nativePtr, double scale, int centerX, int centerY);
     private native void nativeSetBackgroundColor(long nativePtr, float red, float green, float blue, float alpha);
     private native void nativeCaptureSnapshot(long nativePtr, int region, int maxWidth, int maxHeight,
                                               @NonNull SnapshotCallbackHolder callbackHolder);

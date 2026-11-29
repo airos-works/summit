@@ -1618,6 +1618,12 @@ public class WebView extends FrameLayout {
         // within the touch slop and is lifted before a long press. A scroll, a pinch or a long press does not. A field
         // that WebKit keeps the keyboard down for gets it from WebKit, once a tap lands on that field, see onTap().
         private final GestureDetector tapDetector;
+        // Pinch zoom: the page's scale (not a zoom that lays it out again), between the scale that shows a desktop
+        // page whole and 5, about the fingers' focus.
+        private final android.view.ScaleGestureDetector pinchDetector;
+        private double pinchScale = 1;
+        private double pinchMinimum = 1;
+        private static final double MAXIMUM_PAGE_SCALE = 5;
         // A long press opened the context menu: the touch ends as cancelled, not as a tap (a click, which would follow
         // the link the menu is for), as in Chrome and Safari.
         private boolean longPressed;
@@ -1653,6 +1659,35 @@ public class WebView extends FrameLayout {
             });
             // The second tap of a double tap is a tap too.
             tapDetector.setOnDoubleTapListener(null);
+            pinchDetector = new android.view.ScaleGestureDetector(
+                context, new android.view.ScaleGestureDetector.SimpleOnScaleGestureListener() {
+                    @Override
+                    public boolean onScaleBegin(@NonNull android.view.ScaleGestureDetector detector) {
+                        WebKitWebView webView = getInternalWebKitWebView();
+                        if (webView == null)
+                            return false;
+                        pinchScale = webView.getPageScale();
+                        pinchMinimum = webView.getMinimumPageScale();
+                        return true;
+                    }
+
+                    @Override
+                    public boolean onScale(@NonNull android.view.ScaleGestureDetector detector) {
+                        WebKitWebView webView = getInternalWebKitWebView();
+                        if (webView == null || wpeToplevel == null)
+                            return false;
+                        double scale = Math.max(pinchMinimum,
+                                                Math.min(MAXIMUM_PAGE_SCALE, pinchScale * detector.getScaleFactor()));
+                        if (Math.abs(scale - pinchScale) < 0.01)
+                            return false;
+                        pinchScale = scale;
+                        float density = wpeToplevel.getScale();
+                        webView.scalePage(scale, Math.round(detector.getFocusX() / density),
+                                          Math.round(detector.getFocusY() / density));
+                        return true;
+                    }
+                });
+            pinchDetector.setQuickScaleEnabled(false);
         }
 
         @Override
@@ -1672,6 +1707,7 @@ public class WebView extends FrameLayout {
                 return false;
             if (mouse.onTouchEvent(event))
                 return true;
+            pinchDetector.onTouchEvent(event);
             tapDetector.onTouchEvent(event);
 
             // MotionEvent coords are in physical pixels; WPE expects logical pixels, at the scale of the screen the
