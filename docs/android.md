@@ -96,6 +96,16 @@ build produces one APK per staged ABI.
   `lib*.so` files. `--sysroot` stages from a WPE Android prebuilt package
   instead, which helps when working on the app without an engine build.
 
+### Release builds
+
+`./gradlew :app:assembleRelease` makes `app-<abi>-release-unsigned.apk` (R8,
+not debuggable). For tests, sign it with the debug key so that it replaces a
+debug install: `zipalign -p 4` then `apksigner sign --ks ~/.android/debug.keystore
+--ks-pass pass:android`. Measure CPU, battery and speed with release builds: a
+debug APK runs the Compose UI largely in ART's interpreter (a browsing session
+took about 10 % more CPU). Debug builds are needed for WebDriver
+(`AutomationActivity`) and `files/summit.env`.
+
 ### Profile-guided optimization (arm64)
 
 Like air/OS's engine (GCC PGO), the phone engine is built from a profile of

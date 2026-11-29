@@ -6,6 +6,9 @@ how things feel. Run them on a real phone (the OPPO Find N2 is the reference: fo
 Snapdragon 8+ Gen 1) with the latest debug APK
 (`android/app/build/outputs/apk/debug/app-arm64-v8a-debug.apk`).
 
+Use a release build for section 7 (battery and heat): a debug build runs the UI
+partly interpreted (docs/android.md, Release builds).
+
 Note the result next to each item (pass, fail and what happened), with the date.
 
 ## 1. Page layout and zoom
