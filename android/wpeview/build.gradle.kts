@@ -61,4 +61,6 @@ dependencies {
   androidTestImplementation(libs.androidx.test.runner)
   androidTestImplementation(libs.androidx.test.rules)
   androidTestImplementation(libs.androidx.test.ext.junit)
+  // WebViewSetPageTest shows views in fragments (WebViewFragmentTestActivity).
+  androidTestImplementation(libs.androidx.fragment)
 }

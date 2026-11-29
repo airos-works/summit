@@ -146,6 +146,14 @@ public class WebView extends FrameLayout {
     private int imeOptions;
     // Whether WebKit asked to keep the keyboard down for the focused field, when the view last heard of the field.
     private boolean imeKeyboardKeptDown;
+    // A field that a script focused with the keyboard kept down: the input method is restarted for it only when its
+    // keyboard is brought up (a tap), as Chrome does. A page that moves the focus between fields many times a second
+    // (Speedometer's TodoMVC: hundreds a run) would otherwise make the input method bind again each time.
+    private boolean imeRestartPending;
+    // Whether the view asked for the keyboard since it last hid it. A field losing the focus hides the keyboard only
+    // when it may be up: a page that removes focused fields (Speedometer's suites, a closing frame) otherwise sent the
+    // input method a hide for each.
+    private boolean keyboardRequested;
     // Whether the keyboard of the focused field was up when the window lost the focus, to a dialog, the notification
     // shade or another app. It comes back with the window, as for a text field of Android. WebKit sends the field
     // again when the page gets the focus back, asking to keep the keyboard down.
@@ -450,6 +458,7 @@ public class WebView extends FrameLayout {
         imeInputType = 0;
         imeOptions = 0;
         imeKeyboardKeptDown = false;
+        imeRestartPending = false;
         keyboardUpWhenWindowLeft = false;
         applyBackgroundColor();
         // A page that is not in the window yet still takes the size of the view, to lay out once.
@@ -1809,14 +1818,22 @@ public class WebView extends FrameLayout {
         if (focused) {
             // restartInput refreshes EditorInfo (and re-invokes onCreateInputConnection) for the new field.
             updateImeContentType();
-            inputMethodManager.restartInput(this);
             imeKeyboardKeptDown = fieldKeepsKeyboardDown();
             boolean backWithWindow = keyboardUpWhenWindowLeft && hasWindowFocus();
             if (hasWindowFocus())
                 keyboardUpWhenWindowLeft = false;
-            if (!imeKeyboardKeptDown || backWithWindow)
-                showSoftInput();
-        } else if (getWindowToken() != null) {
+            if (!imeKeyboardKeptDown || backWithWindow || isKeyboardShown()) {
+                imeRestartPending = false;
+                inputMethodManager.restartInput(this);
+                if (!imeKeyboardKeptDown || backWithWindow)
+                    showSoftInput();
+            } else
+                imeRestartPending = true;
+        } else if (imeRestartPending) {
+            // The input method never had the field, and no keyboard came up for it.
+            imeRestartPending = false;
+        } else if (getWindowToken() != null && (keyboardRequested || isKeyboardShown())) {
+            keyboardRequested = false;
             inputMethodManager.hideSoftInputFromWindow(getWindowToken(), 0);
         }
     }
@@ -1829,15 +1846,21 @@ public class WebView extends FrameLayout {
 
     // Asks the input method to show its keyboard for the focused field.
     void showSoftInput() {
-        if (inputMethodManager != null)
-            inputMethodManager.showSoftInput(this, InputMethodManager.SHOW_IMPLICIT);
+        if (inputMethodManager == null)
+            return;
+        if (imeRestartPending) {
+            imeRestartPending = false;
+            inputMethodManager.restartInput(this);
+        }
+        keyboardRequested = true;
+        inputMethodManager.showSoftInput(this, InputMethodManager.SHOW_IMPLICIT);
     }
 
     // WebKit ended the composition (a tap in the page, for instance) and kept its text. The input method still
     // thinks it is composing and would send the whole word again with its next key, so restart it. Package-private:
     // called by the page.
     void onImePreeditReset() {
-        if (!isInputFieldFocused() || inputMethodManager == null)
+        if (!isInputFieldFocused() || inputMethodManager == null || imeRestartPending)
             return;
         inputMethodManager.restartInput(this);
     }
@@ -1850,7 +1873,7 @@ public class WebView extends FrameLayout {
     void onImeContentTypeChanged() {
         if (!isInputFieldFocused() || inputMethodManager == null)
             return;
-        if (updateImeContentType())
+        if (updateImeContentType() && !imeRestartPending)
             inputMethodManager.restartInput(this);
         boolean keptDown = fieldKeepsKeyboardDown();
         if (imeKeyboardKeptDown && !keptDown)

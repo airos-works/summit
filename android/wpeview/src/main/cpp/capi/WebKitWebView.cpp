@@ -943,8 +943,8 @@ gboolean JNIWebKitWebViewCache::onContextMenu(
                                                                        : nullptr);
     if (!getJNIWebKitWebViewCache().m_onContextMenu.invoke(bridge->m_javaRef.get(), jLink, jLabel,
                                                           jImage, jMedia,
-                                                          static_cast<jboolean>(webkit_hit_test_result_context_is_editable(hitTest)),
-                                                          static_cast<jboolean>(webkit_hit_test_result_context_is_selection(hitTest))))
+                                                          static_cast<jboolean>(!!webkit_hit_test_result_context_is_editable(hitTest)),
+                                                          static_cast<jboolean>(!!webkit_hit_test_result_context_is_selection(hitTest))))
         Logging::logError("cannot deliver WebKitWebView onContextMenu callback");
     return TRUE;
 }
