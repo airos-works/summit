@@ -5,7 +5,9 @@
 # SDK and NDK (~/android/README.md, shared at SUMMIT_ANDROID_SDK_DIR) and room for
 # cerbero's prefixes and the engine builds (SUMMIT_ANDROID_ROOT, ~100 GB, the CI's
 # own so it never shares prefixes with a developer's tree). The first run builds
-# the dependencies and engines (hours); later ones are incremental.
+# the dependencies and engines (hours); later ones are incremental. The runner's
+# user must be able to run the SDK's tools: the NDK installer leaves its
+# executables without o+x (`find SDK -type f -perm -u+x ! -perm -o+x -exec chmod go+x {} +`).
 # Release APKs are unsigned until the store key is in the repository's secrets.
 name: Android build
 
