@@ -41,13 +41,29 @@ if [ -z "${ANDROID_HOME:-}" ]; then
         . ~/android/env.sh
     fi
 fi
+# Whether an engine tree was given (tools/android/env.sh defaults it to .cache/WebKit).
+ENGINE_SOURCE_GIVEN="${SUMMIT_ENGINE_SOURCE:-}"
 . "$ROOT/tools/android/env.sh"
 mkdir -p "$OUT"
 
-if [ -z "${SUMMIT_ENGINE_SOURCE:-}" ]; then
+if [ -z "$ENGINE_SOURCE_GIVEN" ]; then
     export SUMMIT_ENGINE_SOURCE="$SUMMIT_ANDROID_ROOT/webkit-ci"
     echo "== engine source: $SUMMIT_ENGINE_SOURCE"
-    python3 "$ROOT/tools/prepare-webkit.py" --destination "$SUMMIT_ENGINE_SOURCE"
+    # The tree is CI's own: when the engine patch (or the upstream pin) changed
+    # since the last run, put it back to the pinned revision and apply the
+    # current patch (or clone the new pin).
+    if ! python3 "$ROOT/tools/prepare-webkit.py" --destination "$SUMMIT_ENGINE_SOURCE"; then
+        pin="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["upstream"]["commit"])' "$ROOT/engine/sources.lock.json")"
+        if [ "$(git -C "$SUMMIT_ENGINE_SOURCE" rev-parse HEAD 2>/dev/null)" = "$pin" ]; then
+            echo "== engine source: reapplying the engine patch"
+            git -C "$SUMMIT_ENGINE_SOURCE" reset -q --hard
+            git -C "$SUMMIT_ENGINE_SOURCE" clean -qfd
+        else
+            echo "== engine source: new upstream pin, cloning again"
+            rm -rf "$SUMMIT_ENGINE_SOURCE"
+        fi
+        python3 "$ROOT/tools/prepare-webkit.py" --destination "$SUMMIT_ENGINE_SOURCE"
+    fi
 fi
 
 for abi in "${ABIS[@]}"; do
