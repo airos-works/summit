@@ -10,7 +10,7 @@ diff --git a/tools/wptrunner/wptrunner/browsers/webkit.py b/tools/wptrunner/wptr
 +        # reaches this host's wpt server through tools/android/wpt-proxy.py,
 +        # which maps web-platform.test and its subdomains here.
 +        # SUMMIT_ANDROID_PROXY=none: a device with hosts entries for them
-+        # instead (HTTP/2 tests: libsoup speaks HTTP/1.1 through a proxy).
++        # instead (WebTransport: HTTP/3 is UDP, which the proxy cannot carry).
 +        import os
 +        proxy = os.environ.get("SUMMIT_ANDROID_PROXY", "10.0.2.2:8899")
 +        if proxy == "none":

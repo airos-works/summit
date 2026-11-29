@@ -336,8 +336,9 @@ through the proxy (runs start wpt's HTTP/3 server, `--enable-webtransport-h3`,
 which the hosts-file emulators below reach). WebDriver screenshots are painted
 in the web process on Android (the view has no snapshot there).
 
-HTTP/2 tests (`*.h2.*`) need the device to reach the wpt server directly:
-libsoup speaks HTTP/1.1 through a proxy. `tools/android/wpt-emulators.sh`
+WebTransport tests need the device to reach the wpt server directly: HTTP/3
+runs over UDP, which neither the proxy nor adb reverse carries (HTTP/2 goes
+through the proxy since libsoup's patch 0002). `tools/android/wpt-emulators.sh`
 boots emulators for that, as air/OS's VM fleet: each with wpt's names in
 `/system/etc/hosts` (`./wpt make-hosts-file`, at 10.0.2.2, the host) and the
 debug app. With `SUMMIT_ANDROID_SERIALS` the run spreads over them, one
@@ -454,9 +455,11 @@ Measured on 30 November 2026:
   adb reverse): 2025+2026 98.54 % against air/OS's 99.45 % (4,602 tests);
   without the 51 tests the phone cannot reach, 99.64 % against 99.35 %
   (4,540 tests, 23 better on Android). The 47 WebTransport tests need UDP
-  to this host's HTTP/3 server, which adb reverse does not carry, and the
-  four `request-upload.h2` tests never load their page through the proxy;
-  all 51 pass on the emulators, which have hosts entries. 2024: 99.54 %
+  to this host's HTTP/3 server, which adb reverse does not carry (they pass
+  on the emulators, which have hosts entries); the four `request-upload.h2`
+  tests failed because libsoup spoke only HTTP/1.1 through a proxy, fixed
+  since (libsoup patch 0002: they pass through the proxy, and the 490
+  fetch, WebSocket, storage-access and navigation tests show no change). 2024: 99.54 %
   against 99.85 % (2,897 tests). Differences seen only on the phone and
   still to explain: the four accessibility-name/role tests time out
   (`accname/name/comp_name_from_content`, `html-aam/names`,
