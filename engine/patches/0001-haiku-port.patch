@@ -121383,14 +121383,14 @@ index 0000000000000000000000000000000000000000..f32a1c303300b70614a2b227d27dc96e
 +    network
 +)
 diff --git a/Source/WebDriver/Session.cpp b/Source/WebDriver/Session.cpp
-index 950353c0d08c2b76cd70b754e719d8c4b8009d28..30a754b435b0705f7355b35d6d73e63a6e72680b 100644
+index 950353c0d08c2b76cd70b754e719d8c4b8009d28..981f160bf544607ab9daa9326008e314d1b0cc7a 100644
 --- a/Source/WebDriver/Session.cpp
 +++ b/Source/WebDriver/Session.cpp
 @@ -2400,6 +2400,15 @@ void Session::elementSendKeys(const String& elementID, const String& text, Funct
                      "function focus(element) {"
                      "    let doc = element.ownerDocument || element;"
                      "    let prevActiveElement = doc.activeElement;"
-+#if PLATFORM(HAIKU)
++#if PLATFORM(HAIKU) || USE(SUMMIT)
 +                    // Keys sent to the body go to the element that has focus,
 +                    // as in Safari: test_driver.send_keys(document.body, Tab)
 +                    // tabs on from the focused button (Summit #187). Keys sent
