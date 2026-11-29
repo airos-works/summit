@@ -20,7 +20,6 @@ Note the result next to each item (pass, fail and what happened), with the date.
 4. Mobile sites (`width=device-width`): no horizontal scrolling, text not tiny.
 5. Not done yet, note how much it is missed: double-tap to zoom, keeping the zoom
    when rotating or folding.
-
 6. Leave a busy page (a news site, a chart page) open in portrait for a few minutes,
    scroll and tap around: note any page that stops updating (frozen content, buttons
    that do nothing) and whether rotating or switching tabs brings it back (summit#310).
