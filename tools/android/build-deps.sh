@@ -54,4 +54,4 @@ fi
 summit_cerbero build -j "$SUMMIT_ANDROID_JOBS" \
     icu freetype gettext gstreamer-1.0 gst-plugins-base-1.0 gst-plugins-good-1.0 gst-plugins-bad-1.0 \
     harfbuzz libepoxy libjpeg-turbo libpng libsoup libxslt libwebp openjpeg openssl xkbcommon \
-    curl nghttp2 sqlite3 libzip
+    curl nghttp2 nghttp3 ngtcp2 sqlite3 libzip

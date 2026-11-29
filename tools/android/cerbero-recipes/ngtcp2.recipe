@@ -1,0 +1,27 @@
+# -*- Mode: Python -*- vi:si:et:sw=4:sts=4:ts=4:syntax=python
+
+# Summit (tools/android/cerbero-recipes): QUIC for WebTransport over HTTP/3,
+# on OpenSSL 3.5's QUIC TLS interface (ngtcp2_crypto_ossl), as air/OS builds
+# it (WebKit's NetworkProcess/webtransport/haiku). The version air/OS ships.
+class Recipe(recipe.Recipe):
+    name = 'ngtcp2'
+    version = '1.25.0'
+    licenses = [{License.MIT: ['COPYING']}]
+    stype = SourceType.TARBALL
+    btype = BuildType.CMAKE
+    url = 'https://github.com/ngtcp2/ngtcp2/releases/download/v%(version)s/%(name)s-%(version)s.tar.xz'
+    tarball_checksum = '2a34d2484ba17847a5d11965704e9dd0fac4c6d8efc75ffe1ec7de66d8c6b6fb'
+    cmake_generator = 'ninja'
+    configure_options = [
+        '-DENABLE_LIB_ONLY=ON',
+        '-DENABLE_STATIC_LIB=ON',
+        '-DENABLE_SHARED_LIB=OFF',
+        '-DENABLE_OPENSSL=ON',
+        '-DBUILD_TESTING=OFF',
+    ]
+    library_type = LibraryType.STATIC
+    deps = ['openssl']
+
+    files_libs = ['libngtcp2', 'libngtcp2_crypto_ossl']
+    files_devel = ['include/ngtcp2', '%(libdir)s/pkgconfig/libngtcp2.pc',
+                   '%(libdir)s/pkgconfig/libngtcp2_crypto_ossl.pc']

@@ -60,6 +60,6 @@ cd "$WPT" || exit 1
 WPT_SERVER_HOST=127.0.0.1 ./wpt run webkit --webkit-port=summit-android \
     --binary="$KIT/summit-webdriver" --webdriver-binary="$KIT/summit-webdriver" \
     --processes="$PROCESSES" --no-fail-on-unexpected --no-pause-after-test \
-    --test-types testharness reftest print-reftest crashtest \
+    --test-types testharness reftest print-reftest crashtest --enable-webtransport-h3 \
     --log-wptreport="$OUT.json" --log-mach="$OUT.log" --log-mach-level=info \
     "$@"

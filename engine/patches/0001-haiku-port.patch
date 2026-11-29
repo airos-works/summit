@@ -7266,10 +7266,10 @@ index 37efb86df101ead42bb909421bfce1c9a47e683a..b3df25d8c5dcaa68426dd7122657c0e0
  #include <ucontext.h>
  #else
 diff --git a/Source/WTF/wtf/PlatformUse.h b/Source/WTF/wtf/PlatformUse.h
-index a49b2f86ed54af526692b47ef4ba02887f403e69..652ed1e7efa9bcd69a4380e7fb46b3ce53d1a700 100644
+index a49b2f86ed54af526692b47ef4ba02887f403e69..b7b78868798c233fc89954105eb992b9ca08ec38 100644
 --- a/Source/WTF/wtf/PlatformUse.h
 +++ b/Source/WTF/wtf/PlatformUse.h
-@@ -83,6 +83,26 @@
+@@ -83,6 +83,33 @@
  #define USE_SOUP 1
  #endif
  
@@ -7284,6 +7284,13 @@ index a49b2f86ed54af526692b47ef4ba02887f403e69..652ed1e7efa9bcd69a4380e7fb46b3ce
 +#define USE_SUMMIT_COOKIE_CHANGES 1
 +#endif
 +
++/* WebTransport over HTTP/3 on ngtcp2 and nghttp3, the Haiku port's own
++   (WebKit/NetworkProcess/webtransport/haiku), which Summit's Android build
++   shares (its WPE port has none). */
++#if PLATFORM(HAIKU) || (OS(ANDROID) && USE(SUMMIT))
++#define USE_SUMMIT_WEBTRANSPORT 1
++#endif
++
 +/* The Haiku port draws through app_server, with BView as the drawing target and
 +   BFont, BBitmap, BGradient and BShape as its platform types. USE(SKIA) selects
 +   Skia instead, which rasterises in process and can paint on a worker pool. Use
@@ -7296,7 +7303,7 @@ index a49b2f86ed54af526692b47ef4ba02887f403e69..652ed1e7efa9bcd69a4380e7fb46b3ce
  #if USE(COORDINATED_GRAPHICS) && USE(THEME_ADWAITA) && USE(SKIA)
  #define USE_COORDINATED_GRAPHICS_ASYNC_SCROLLBAR 1
  #endif
-@@ -119,7 +139,7 @@
+@@ -119,7 +146,7 @@
  #define USE_WEB_THREAD 1
  #endif
  
@@ -7305,7 +7312,7 @@ index a49b2f86ed54af526692b47ef4ba02887f403e69..652ed1e7efa9bcd69a4380e7fb46b3ce
  #define USE_PTHREADS 1
  #endif
  
-@@ -224,6 +244,8 @@
+@@ -224,6 +251,8 @@
  #elif PLATFORM(COCOA)
  /* OS X and IOS. Use CoreFoundation & GCD abstraction. */
  #define USE_COCOA_EVENT_LOOP 1
@@ -7314,7 +7321,7 @@ index a49b2f86ed54af526692b47ef4ba02887f403e69..652ed1e7efa9bcd69a4380e7fb46b3ce
  #else
  #define USE_GENERIC_EVENT_LOOP 1
  #endif
-@@ -348,7 +370,7 @@
+@@ -348,7 +377,7 @@
  #define USE_GRAPHICS_CONTEXT_FILTERS 1
  #endif
  
@@ -127474,14 +127481,14 @@ index cd9a3c646e7a418562830f66d1c5117190fa29a1..e3420d8bc712d706d37e62a6e0812937
          ASSERT(isMainRunLoop());
          if (!connection)
 diff --git a/Source/WebKit/NetworkProcess/webtransport/NetworkTransportSession.cpp b/Source/WebKit/NetworkProcess/webtransport/NetworkTransportSession.cpp
-index 7561cff6b58a8ca4bd2bfab302b5c66617b4f216..7bb570fe69f5cb1ccdf6fc7f0e376b864fd6757e 100644
+index 7561cff6b58a8ca4bd2bfab302b5c66617b4f216..26c861c9e8a26de3954099c2d5161de820eccd86 100644
 --- a/Source/WebKit/NetworkProcess/webtransport/NetworkTransportSession.cpp
 +++ b/Source/WebKit/NetworkProcess/webtransport/NetworkTransportSession.cpp
 @@ -29,6 +29,9 @@
  #include "MessageSenderInlines.h"
  #include "NetworkConnectionToWebProcess.h"
  #include "NetworkTransportStream.h"
-+#if PLATFORM(HAIKU)
++#if USE(SUMMIT_WEBTRANSPORT)
 +#include "haiku/WebTransportQuicConnectionHaiku.h"
 +#endif
  #include "WebTransportSessionMessages.h"
@@ -127491,7 +127498,7 @@ index 7561cff6b58a8ca4bd2bfab302b5c66617b4f216..7bb570fe69f5cb1ccdf6fc7f0e376b86
  
  NetworkTransportSession::~NetworkTransportSession()
  {
-+#if PLATFORM(HAIKU)
++#if USE(SUMMIT_WEBTRANSPORT)
 +    if (m_quicConnection)
 +        m_quicConnection->shutdown();
 +#endif
@@ -127503,19 +127510,19 @@ index 7561cff6b58a8ca4bd2bfab302b5c66617b4f216..7bb570fe69f5cb1ccdf6fc7f0e376b86
  }
  
 -#if !HAVE(WEBTRANSPORT)
-+#if !HAVE(WEBTRANSPORT) && !PLATFORM(HAIKU)
++#if !HAVE(WEBTRANSPORT) && !USE(SUMMIT_WEBTRANSPORT)
  RefPtr<NetworkTransportSession> NetworkTransportSession::create(NetworkConnectionToWebProcess&, WebTransportSessionIdentifier, URL&&, WebCore::WebTransportOptions&&, Vector<KeyValuePair<String, String>>&&, WebKit::WebPageProxyIdentifier&&, WebCore::ClientOrigin&&)
  {
      return nullptr;
 diff --git a/Source/WebKit/NetworkProcess/webtransport/NetworkTransportSession.h b/Source/WebKit/NetworkProcess/webtransport/NetworkTransportSession.h
-index 29518e800d9ab2f356c148bcbb8e5ba61169476a..57e70ecae6b87e5de153dbdc146e8570045989fa 100644
+index 29518e800d9ab2f356c148bcbb8e5ba61169476a..2da4e097a7eed9e6496ca2ae644e3e7918789c2b 100644
 --- a/Source/WebKit/NetworkProcess/webtransport/NetworkTransportSession.h
 +++ b/Source/WebKit/NetworkProcess/webtransport/NetworkTransportSession.h
 @@ -40,7 +40,14 @@
  #include <wtf/RetainPtr.h>
  #endif
  
-+#if PLATFORM(HAIKU)
++#if USE(SUMMIT_WEBTRANSPORT)
 +#include <WebCore/ClientOrigin.h>
 +#include <wtf/MonotonicTime.h>
 +#include <wtf/URL.h>
@@ -127539,7 +127546,7 @@ index 29518e800d9ab2f356c148bcbb8e5ba61169476a..57e70ecae6b87e5de153dbdc146e8570
      std::optional<SharedPreferencesForWebProcess> NODELETE sharedPreferencesForWebProcess() const;
      bool isSessionClosed() const;
 +
-+#if PLATFORM(HAIKU)
++#if USE(SUMMIT_WEBTRANSPORT)
 +    // Events of the QUIC connection (WebTransportQuicConnectionHaiku), on the main thread.
 +    void quicDidConnectHaiku(Vector<KeyValuePair<String, String>>&& responseHeaders);
 +    void quicDidFailToConnectHaiku();
@@ -127558,7 +127565,7 @@ index 29518e800d9ab2f356c148bcbb8e5ba61169476a..57e70ecae6b87e5de153dbdc146e8570
      static Ref<NetworkTransportSession> create(NetworkConnectionToWebProcess&, WebTransportSessionIdentifier, WebCore::WebTransportOptions&&, nw_connection_group_t, nw_endpoint_t);
      NetworkTransportSession(NetworkConnectionToWebProcess&, WebTransportSessionIdentifier, WebCore::WebTransportOptions&&, nw_connection_group_t, nw_endpoint_t);
      RetainPtr<sec_protocol_metadata_t> securityMetadata() const;
-+#elif PLATFORM(HAIKU)
++#elif USE(SUMMIT_WEBTRANSPORT)
 +    NetworkTransportSession(NetworkConnectionToWebProcess&, WebTransportSessionIdentifier, WebCore::WebTransportOptions&&, Ref<WebTransportQuicConnectionHaiku>&&, URL&&, WebKit::WebPageProxyIdentifier, WebCore::ClientOrigin&&);
  #else
      NetworkTransportSession();
@@ -127567,7 +127574,7 @@ index 29518e800d9ab2f356c148bcbb8e5ba61169476a..57e70ecae6b87e5de153dbdc146e8570
          Failed
      } m_initializationState { InitializationState::Waiting };
  
-+#if PLATFORM(HAIKU)
++#if USE(SUMMIT_WEBTRANSPORT)
 +    RefPtr<WebTransportQuicConnectionHaiku> m_quicConnection;
 +    HashMap<int64_t, WebCore::WebTransportStreamIdentifier> m_streamsByQuicID;
 +    CompletionHandler<void(std::optional<WebCore::WebTransportConnectionInfo>&&)> m_initializationCompletion;
@@ -127582,7 +127589,7 @@ index 29518e800d9ab2f356c148bcbb8e5ba61169476a..57e70ecae6b87e5de153dbdc146e8570
      const RetainPtr<nw_connection_group_t> m_connectionGroup;
      const RetainPtr<nw_endpoint_t> m_endpoint;
 diff --git a/Source/WebKit/NetworkProcess/webtransport/NetworkTransportStream.cpp b/Source/WebKit/NetworkProcess/webtransport/NetworkTransportStream.cpp
-index 0aed16603e2cc54fadbed161b64942a2400928c9..1a8199ea084425b9403faea24303023d4a3ca4ca 100644
+index 0aed16603e2cc54fadbed161b64942a2400928c9..03e3474b19e6084d8ddcad63f669ca1e328b7e4f 100644
 --- a/Source/WebKit/NetworkProcess/webtransport/NetworkTransportStream.cpp
 +++ b/Source/WebKit/NetworkProcess/webtransport/NetworkTransportStream.cpp
 @@ -36,7 +36,7 @@ namespace WebKit {
@@ -127590,12 +127597,12 @@ index 0aed16603e2cc54fadbed161b64942a2400928c9..1a8199ea084425b9403faea24303023d
  WTF_MAKE_TZONE_ALLOCATED_IMPL(NetworkTransportStream);
  
 -#if !HAVE(WEBTRANSPORT)
-+#if !HAVE(WEBTRANSPORT) && !PLATFORM(HAIKU)
++#if !HAVE(WEBTRANSPORT) && !USE(SUMMIT_WEBTRANSPORT)
  NetworkTransportStream::NetworkTransportStream()
      : m_identifier(WebCore::WebTransportStreamIdentifier::generate())
      , m_streamType(NetworkTransportStreamType::Bidirectional)
 diff --git a/Source/WebKit/NetworkProcess/webtransport/NetworkTransportStream.h b/Source/WebKit/NetworkProcess/webtransport/NetworkTransportStream.h
-index 0e23d58911ee6928aec25357dae022a60835c7fb..65466e2d79d3ec3684dff4e2966ade06a79065b3 100644
+index 0e23d58911ee6928aec25357dae022a60835c7fb..eaaaa791581b5a06b8b22b2e3896e4c03fbf251e 100644
 --- a/Source/WebKit/NetworkProcess/webtransport/NetworkTransportStream.h
 +++ b/Source/WebKit/NetworkProcess/webtransport/NetworkTransportStream.h
 @@ -30,6 +30,7 @@
@@ -127610,7 +127617,7 @@ index 0e23d58911ee6928aec25357dae022a60835c7fb..65466e2d79d3ec3684dff4e2966ade06
  #if PLATFORM(COCOA) && HAVE(WEBTRANSPORT)
      NetworkTransportStream(NetworkTransportSession&, nw_connection_t);
      void initializeReadyConnection();
-+#elif PLATFORM(HAIKU)
++#elif USE(SUMMIT_WEBTRANSPORT)
 +    NetworkTransportStream(NetworkTransportSession&, int64_t quicStreamID, NetworkTransportStreamType);
 +public:
 +    int64_t quicStreamIDHaiku() const { return m_quicStreamID; }
@@ -127624,10 +127631,10 @@ index 0e23d58911ee6928aec25357dae022a60835c7fb..65466e2d79d3ec3684dff4e2966ade06
  #endif
 diff --git a/Source/WebKit/NetworkProcess/webtransport/haiku/NetworkTransportSessionHaiku.cpp b/Source/WebKit/NetworkProcess/webtransport/haiku/NetworkTransportSessionHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..27fc1472929d8924aba5cd02c9c2ced818f495f0
+index 0000000000000000000000000000000000000000..b5e2d3b4d00eb5c5defb5908cba9fbfc63c13ed1
 --- /dev/null
 +++ b/Source/WebKit/NetworkProcess/webtransport/haiku/NetworkTransportSessionHaiku.cpp
-@@ -0,0 +1,282 @@
+@@ -0,0 +1,298 @@
 +/*
 + * Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause
 + */
@@ -127653,7 +127660,12 @@ index 0000000000000000000000000000000000000000..27fc1472929d8924aba5cd02c9c2ced8
 +#include <WebCore/RFC8941.h>
 +#include <WebCore/ResourceError.h>
 +#include <WebCore/WebTransportConnectionInfo.h>
++#if PLATFORM(HAIKU)
 +#include <curl/curl.h>
++#else
++#include "NetworkSessionSoup.h"
++#include <WebCore/SoupNetworkSession.h>
++#endif
 +
 +namespace WebKit {
 +
@@ -127763,11 +127775,22 @@ index 0000000000000000000000000000000000000000..27fc1472929d8924aba5cd02c9c2ced8
 +    RefPtr connection = m_connectionToWebProcess.get();
 +    if (!connection)
 +        return completionHandler(false);
++#if !PLATFORM(HAIKU)
++    // Android (soup): as its page loads, which do not ask: trusted when the
++    // session ignores TLS errors (WebDriver's acceptInsecureCerts) or allows
++    // this certificate for the host.
++    CheckedPtr session = connection->networkSession();
++    if (!session)
++        return completionHandler(false);
++    auto& soupSession = static_cast<NetworkSessionSoup&>(*session).soupNetworkSession();
++    completionHandler(!soupSession.checkTLSErrors(m_url, certificateInfo.certificate().get(), certificateInfo.tlsErrors()));
++#else
 +    WebCore::ResourceError error(CURLE_PEER_FAILED_VERIFICATION, m_url);
 +    WebCore::AuthenticationChallenge challenge(m_url, certificateInfo, error);
 +    protect(connection->networkProcess().authenticationManager())->didReceiveAuthenticationChallenge(connection->sessionID(), m_pageID, &m_clientOrigin.topOrigin, challenge, NegotiatedLegacyTLS::No, [completionHandler = WTF::move(completionHandler)](AuthenticationChallengeDisposition disposition, const WebCore::Credential& credential) mutable {
 +        completionHandler(disposition == AuthenticationChallengeDisposition::UseCredential && !credential.isEmpty());
 +    });
++#endif
 +}
 +
 +void NetworkTransportSession::quicDidReceiveDatagramHaiku(Vector<uint8_t>&& datagram)
@@ -128125,10 +128148,10 @@ index 0000000000000000000000000000000000000000..0ffc6490863eae088199d9c0467b1182
 +} // namespace WebKit
 diff --git a/Source/WebKit/NetworkProcess/webtransport/haiku/WebTransportQuicConnectionHaiku.cpp b/Source/WebKit/NetworkProcess/webtransport/haiku/WebTransportQuicConnectionHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..8a8e06deb818f2573048ccebce9719e971ee5d73
+index 0000000000000000000000000000000000000000..959d78b888cdb6171b17fd9cfe5bf8e50533e95e
 --- /dev/null
 +++ b/Source/WebKit/NetworkProcess/webtransport/haiku/WebTransportQuicConnectionHaiku.cpp
-@@ -0,0 +1,1764 @@
+@@ -0,0 +1,1842 @@
 +/*
 + * Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause
 + */
@@ -128146,7 +128169,16 @@ index 0000000000000000000000000000000000000000..8a8e06deb818f2573048ccebce9719e9
 +#if HAVE_HAIKU_WEBTRANSPORT_QUIC
 +
 +#include <WebCore/CertificateInfo.h>
++#if PLATFORM(HAIKU)
 +#include <WebCore/OpenSSLHelper.h>
++#else
++#include <gio/gio.h>
++#include <openssl/pem.h>
++#include <openssl/x509_vfy.h>
++#include <wtf/NeverDestroyed.h>
++#include <wtf/glib/GRefPtr.h>
++#include <wtf/glib/GUniquePtr.h>
++#endif
 +#include <algorithm>
 +#include <cerrno>
 +#include <cstdarg>
@@ -128373,9 +128405,74 @@ index 0000000000000000000000000000000000000000..8a8e06deb818f2573048ccebce9719e9
 +
 +const char* caBundlePath()
 +{
++#if PLATFORM(HAIKU)
 +    // OpenSSL's own OPENSSLDIR has no cert.pem on Haiku; libcurl uses this.
 +    return "/boot/system/data/ssl/CARootCertificates.pem";
++#else
++    // Android: the bundle the app ships for GStreamer and glib-networking
++    // (wpeview's GStreamer.copyCaCertificates), in the files directory, which
++    // is HOME in the app's processes.
++    static NeverDestroyed<UTF8CString> path = [] {
++        const char* home = g_getenv("HOME");
++        GUniquePtr<char> bundle(g_build_filename(home ? home : ".", "ssl", "certs", "ca-certificates.crt", nullptr));
++        return UTF8CString(bundle.get());
++    }();
++    return path.get().legacyCStringPointer();
++#endif
 +}
++
++#if !PLATFORM(HAIKU)
++// The server's chain and OpenSSL's verdict as soup's CertificateInfo (a
++// GTlsCertificate and its GTlsCertificateFlags), which the session's TLS
++// policy judges as for page loads (NetworkTransportSessionHaiku.cpp).
++std::unique_ptr<WebCore::CertificateInfo> createCertificateInfo(long result, SSL* ssl)
++{
++    STACK_OF(X509)* chain = SSL_get_peer_cert_chain(ssl);
++    if (!chain || !sk_X509_num(chain))
++        return nullptr;
++    BIO* bio = BIO_new(BIO_s_mem());
++    for (int i = 0; i < sk_X509_num(chain); ++i)
++        PEM_write_bio_X509(bio, sk_X509_value(chain, i));
++    char* data = nullptr;
++    long length = BIO_get_mem_data(bio, &data);
++    GUniqueOutPtr<GError> error;
++    GRefPtr<GTlsCertificate> certificate = adoptGRef(g_tls_certificate_new_from_pem(data, length, &error.outPtr()));
++    BIO_free(bio);
++    if (!certificate)
++        return nullptr;
++
++    unsigned flags = 0;
++    switch (result) {
++    case X509_V_OK:
++        break;
++    case X509_V_ERR_CERT_HAS_EXPIRED:
++        flags = G_TLS_CERTIFICATE_EXPIRED;
++        break;
++    case X509_V_ERR_CERT_NOT_YET_VALID:
++        flags = G_TLS_CERTIFICATE_NOT_ACTIVATED;
++        break;
++    case X509_V_ERR_HOSTNAME_MISMATCH:
++    case X509_V_ERR_IP_ADDRESS_MISMATCH:
++        flags = G_TLS_CERTIFICATE_BAD_IDENTITY;
++        break;
++    case X509_V_ERR_CERT_REVOKED:
++        flags = G_TLS_CERTIFICATE_REVOKED;
++        break;
++    case X509_V_ERR_DEPTH_ZERO_SELF_SIGNED_CERT:
++    case X509_V_ERR_SELF_SIGNED_CERT_IN_CHAIN:
++    case X509_V_ERR_UNABLE_TO_GET_ISSUER_CERT:
++    case X509_V_ERR_UNABLE_TO_GET_ISSUER_CERT_LOCALLY:
++    case X509_V_ERR_UNABLE_TO_VERIFY_LEAF_SIGNATURE:
++    case X509_V_ERR_CERT_UNTRUSTED:
++        flags = G_TLS_CERTIFICATE_UNKNOWN_CA;
++        break;
++    default:
++        flags = G_TLS_CERTIFICATE_GENERIC_ERROR;
++        break;
++    }
++    return std::make_unique<WebCore::CertificateInfo>(WTF::move(certificate), static_cast<GTlsCertificateFlags>(flags));
++}
++#endif
 +
 +} // namespace
 +
@@ -129369,7 +129466,11 @@ index 0000000000000000000000000000000000000000..8a8e06deb818f2573048ccebce9719e9
 +            return;
 +        }
 +        WT_TRACE("certificate of %s not verified (%s): asking", configuration.host.legacyCStringPointer(), X509_verify_cert_error_string(result));
++#if PLATFORM(HAIKU)
 +        auto certificateInfo = OpenSSL::createCertificateInfo(result, ssl);
++#else
++        auto certificateInfo = createCertificateInfo(result, ssl);
++#endif
 +        if (!certificateInfo) {
 +            fail("no server certificate");
 +            return;
@@ -133300,7 +133401,7 @@ index 0000000000000000000000000000000000000000..eb120d887aafbb1bffa12614df778d72
 +    set_source_files_properties(NetworkProcess/webtransport/haiku/WebTransportQuicConnectionHaiku.cpp PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
 +endif ()
 diff --git a/Source/WebKit/PlatformWPE.cmake b/Source/WebKit/PlatformWPE.cmake
-index d7af1df57c6a15668529d012456a8e550015697f..f90ffa2ba3f35990a9678bba7db8f466f6d6cbd7 100644
+index d7af1df57c6a15668529d012456a8e550015697f..7ac08c14bf6489590dbe429b6b875a9638de3c60 100644
 --- a/Source/WebKit/PlatformWPE.cmake
 +++ b/Source/WebKit/PlatformWPE.cmake
 @@ -8,6 +8,11 @@ include(InspectorGResources.cmake)
@@ -133323,7 +133424,7 @@ index d7af1df57c6a15668529d012456a8e550015697f..f90ffa2ba3f35990a9678bba7db8f466
      ${WEBKIT_DIR}/UIProcess/API/glib/WebKitGeolocationManager.h.in
      ${WEBKIT_DIR}/UIProcess/API/glib/WebKitGeolocationPermissionRequest.h.in
      ${WEBKIT_DIR}/UIProcess/API/glib/WebKitHitTestResult.h.in
-@@ -488,6 +494,15 @@ endif ()
+@@ -488,6 +494,44 @@ endif ()
  
  if (ANDROID)
      list(APPEND WebKit_PRIVATE_LIBRARIES intl)
@@ -133335,6 +133436,35 @@ index d7af1df57c6a15668529d012456a8e550015697f..f90ffa2ba3f35990a9678bba7db8f466
 +    if (ENABLE_GENERIC_SENSORS)
 +        list(APPEND WebKit_SOURCES UIProcess/Sensors/android/SensorBackendAndroid.cpp)
 +        list(APPEND WebKit_PRIVATE_LIBRARIES android)
++    endif ()
++    # WebTransport over HTTP/3, air/OS's (PlatformHaiku.cmake): QUIC from
++    # ngtcp2 on OpenSSL's QUIC TLS interface, QPACK from nghttp3, both built
++    # by cerbero (tools/android/cerbero-recipes). Without them WebTransport
++    # stays off.
++    if (USE_SUMMIT)
++        list(APPEND WebKit_SOURCES
++            NetworkProcess/webtransport/haiku/NetworkTransportSessionHaiku.cpp
++            NetworkProcess/webtransport/haiku/NetworkTransportStreamHaiku.cpp
++            NetworkProcess/webtransport/haiku/WebTransportQuicConnectionHaiku.cpp
++        )
++        find_path(SUMMIT_NGTCP2_INCLUDE_DIR ngtcp2/ngtcp2_crypto_ossl.h)
++        find_path(SUMMIT_NGHTTP3_INCLUDE_DIR nghttp3/nghttp3.h)
++        find_library(SUMMIT_NGTCP2_LIBRARY NAMES libngtcp2.a ngtcp2)
++        find_library(SUMMIT_NGTCP2_CRYPTO_OSSL_LIBRARY NAMES libngtcp2_crypto_ossl.a ngtcp2_crypto_ossl)
++        find_library(SUMMIT_NGHTTP3_LIBRARY NAMES libnghttp3.a nghttp3)
++        if (SUMMIT_NGTCP2_INCLUDE_DIR AND SUMMIT_NGHTTP3_INCLUDE_DIR AND SUMMIT_NGTCP2_LIBRARY AND SUMMIT_NGTCP2_CRYPTO_OSSL_LIBRARY AND SUMMIT_NGHTTP3_LIBRARY)
++            message(STATUS "WebTransport: ngtcp2 ${SUMMIT_NGTCP2_LIBRARY}, nghttp3 ${SUMMIT_NGHTTP3_LIBRARY}")
++            set_source_files_properties(NetworkProcess/webtransport/haiku/WebTransportQuicConnectionHaiku.cpp PROPERTIES
++                SKIP_PRECOMPILE_HEADERS ON
++                COMPILE_DEFINITIONS "HAVE_HAIKU_WEBTRANSPORT_QUIC=1;NGTCP2_STATICLIB;NGHTTP3_STATICLIB"
++                INCLUDE_DIRECTORIES "${SUMMIT_NGTCP2_INCLUDE_DIR};${SUMMIT_NGHTTP3_INCLUDE_DIR}"
++            )
++            target_link_options(WebKit PRIVATE "LINKER:--exclude-libs,libngtcp2_crypto_ossl.a:libngtcp2.a:libnghttp3.a")
++            list(APPEND WebKit_PRIVATE_LIBRARIES ${SUMMIT_NGTCP2_CRYPTO_OSSL_LIBRARY} ${SUMMIT_NGTCP2_LIBRARY} ${SUMMIT_NGHTTP3_LIBRARY} OpenSSL::SSL OpenSSL::Crypto)
++        else ()
++            message(STATUS "WebTransport: off (ngtcp2, ngtcp2_crypto_ossl or nghttp3 not found)")
++            set_source_files_properties(NetworkProcess/webtransport/haiku/WebTransportQuicConnectionHaiku.cpp PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
++        endif ()
 +    endif ()
  endif ()
  
@@ -138851,7 +138981,7 @@ index 63aa4825aacb23bcb61131e3081df19200c63c10..04ce0baa5449834fd58e85c2d8bb4399
      WebKit::VisitedLinkTableIdentifier visitedLinkTableID;
      bool canRunBeforeUnloadConfirmPanel;
 diff --git a/Source/WebKit/Shared/WebPreferencesDefaultValues.cpp b/Source/WebKit/Shared/WebPreferencesDefaultValues.cpp
-index dd691ecc11afdf832b4771945c0a2ca533dac351..4d5f6d57c994dcb72e8c0d1e19ca067ab4e57075 100644
+index dd691ecc11afdf832b4771945c0a2ca533dac351..88da414b047467cc0658fd6b6a235fb5accbdc7e 100644
 --- a/Source/WebKit/Shared/WebPreferencesDefaultValues.cpp
 +++ b/Source/WebKit/Shared/WebPreferencesDefaultValues.cpp
 @@ -279,6 +279,10 @@ SUPPRESS_NODELETE bool defaultShouldEnableScreenOrientationAPI()
@@ -138869,7 +138999,7 @@ index dd691ecc11afdf832b4771945c0a2ca533dac351..4d5f6d57c994dcb72e8c0d1e19ca067a
  }
  #endif
  
-+#if PLATFORM(HAIKU)
++#if USE(SUMMIT_WEBTRANSPORT)
 +bool webTransportAvailableHaiku();
 +#endif
 +
@@ -138880,9 +139010,9 @@ index dd691ecc11afdf832b4771945c0a2ca533dac351..4d5f6d57c994dcb72e8c0d1e19ca067a
          && canLoad_Network_nw_connection_abort_writes()
          && canLoad_Network_nw_http_fields_access_value_by_name();
      return hasEverythingNeeded;
-+#elif PLATFORM(HAIKU)
++#elif USE(SUMMIT_WEBTRANSPORT)
 +    // WebTransport over HTTP/3 on ngtcp2 (NetworkProcess/webtransport/haiku),
-+    // when the engine was built with it (Summit #176).
++    // when the engine was built with it (Summit #176), also on Android.
 +    return webTransportAvailableHaiku();
  #else
      return false;

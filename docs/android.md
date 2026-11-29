@@ -276,8 +276,9 @@ window hides the system bars), and runs `tools/android/wpt-proxy.py`, through
 which the device reaches the host's wpt server: web-platform.test and its
 subdomains go to the host (the device has no hosts entries), passed to Summit
 as WebDriver's proxy capability. WebTransport (HTTP/3 over UDP) does not go
-through the proxy. WebDriver screenshots are painted in the web process on
-Android (the view has no snapshot there).
+through the proxy (runs start wpt's HTTP/3 server, `--enable-webtransport-h3`,
+which the hosts-file emulators below reach). WebDriver screenshots are painted
+in the web process on Android (the view has no snapshot there).
 
 HTTP/2 tests (`*.h2.*`) need the device to reach the wpt server directly:
 libsoup speaks HTTP/1.1 through a proxy. `tools/android/wpt-emulators.sh`
@@ -360,6 +361,12 @@ Done:
       encoder stopped at the first frame-rate change of a call, and a muted
       remote `<video>` never played (suspended before it knew it plays a
       MediaStream).
+- [x] WebTransport over HTTP/3, air/OS's implementation
+      (`NetworkProcess/webtransport/haiku`, `USE(SUMMIT_WEBTRANSPORT)`):
+      ngtcp2 on OpenSSL 3.5's QUIC TLS interface and nghttp3, built by
+      cerbero (`tools/android/cerbero-recipes`). Certificates are judged by
+      the session's TLS policy, as page loads on soup are. The 50 Interop
+      WebTransport tests score as air/OS.
 - [x] Autoplay follows Summit's setting as on air/OS (allow, block audio,
       block: WebKit's autoplay policy, applied per page by wpeview).
 - [x] Fetch upload streams (a `ReadableStream` request body) on libsoup, as
@@ -374,8 +381,9 @@ Next, in order:
 
 1. A run on an arm64 phone (location delivery, which the emulator's
    provider never gave a page, is unverified).
-2. Interop parity (#306): WebDriver input on WPE views (scroll-snap input
-   tests), HTTP/2 in the soup backend, the full Interop 2024-2026 lists.
+2. Interop parity (#306): the remaining differences of the full 2025/2026
+   run (about 30, mostly timing of event-timing, pointer and navigation
+   tests) and of Interop 2024 (font-size-adjust: no Times New Roman).
 3. The FIXMEs of the extension implementation on Android: extension items
    in the long-press menu.
 4. Media: MSE playback on YouTube; WebRTC camera capture and MediaCodec

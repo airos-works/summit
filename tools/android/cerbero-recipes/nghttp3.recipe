@@ -1,0 +1,24 @@
+# -*- Mode: Python -*- vi:si:et:sw=4:sts=4:ts=4:syntax=python
+
+# Summit (tools/android/cerbero-recipes): HTTP/3 framing and QPACK for
+# WebTransport over HTTP/3, as air/OS builds it (WebKit's
+# NetworkProcess/webtransport/haiku). The version air/OS ships.
+class Recipe(recipe.Recipe):
+    name = 'nghttp3'
+    version = '1.18.0'
+    licenses = [{License.MIT: ['COPYING']}]
+    stype = SourceType.TARBALL
+    btype = BuildType.CMAKE
+    url = 'https://github.com/ngtcp2/nghttp3/releases/download/v%(version)s/%(name)s-%(version)s.tar.xz'
+    tarball_checksum = 'aad782c23d3f01bd4bb52c8bac7a553b631ef8115fd1612703df6183449fef19'
+    cmake_generator = 'ninja'
+    configure_options = [
+        '-DENABLE_LIB_ONLY=ON',
+        '-DENABLE_STATIC_LIB=ON',
+        '-DENABLE_SHARED_LIB=OFF',
+        '-DBUILD_TESTING=OFF',
+    ]
+    library_type = LibraryType.STATIC
+
+    files_libs = ['libnghttp3']
+    files_devel = ['include/nghttp3', '%(libdir)s/pkgconfig/libnghttp3.pc']
