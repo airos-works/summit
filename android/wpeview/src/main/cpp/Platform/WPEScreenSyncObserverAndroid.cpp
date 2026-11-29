@@ -19,6 +19,7 @@
 #include "WPEScreenSyncObserverAndroid.h"
 
 #include "Logging.h"
+#include <cstring>
 
 #include <android/choreographer.h>
 #include <android/looper.h>
@@ -38,6 +39,15 @@ struct _WPEScreenSyncObserverAndroid {
 G_DEFINE_FINAL_TYPE(WPEScreenSyncObserverAndroid, wpe_screen_sync_observer_android, WPE_TYPE_SCREEN_SYNC_OBSERVER)
 
 namespace {
+
+bool traceFrames()
+{
+    static const bool enabled = [] {
+        const char* value = getenv("SUMMIT_TRACE_FRAMES");
+        return value && !strcmp(value, "1");
+    }();
+    return enabled;
+}
 
 // Runs the frame callbacks of all the observers. It never exits: the looper and AChoreographer of a thread are
 // not freed when the thread exits.
@@ -71,6 +81,8 @@ void frameCallback(int64_t frameTimeNanos, void* data)
         return;
 
     // Without the mutex: the sync callbacks can stop or start the observer.
+    if (traceFrames())
+        Logging::logDebug("frame: sync %p", self);
     WPE_SCREEN_SYNC_OBSERVER_CLASS(wpe_screen_sync_observer_android_parent_class)->sync(WPE_SCREEN_SYNC_OBSERVER(self));
 
     if (continueFrameCallbacksOrRelease(self))
@@ -152,6 +164,8 @@ static void wpeScreenSyncObserverAndroidStart(WPEScreenSyncObserver* observer)
         if (self->active)
             return;
         self->active = true;
+        if (traceFrames())
+            Logging::logDebug("frame: sync start %p pending %d", self, self->callbackPending);
         // A callback still pending from before the last stop() carries on.
         if (self->callbackPending)
             return;
@@ -165,6 +179,8 @@ static void wpeScreenSyncObserverAndroidStop(WPEScreenSyncObserver* observer)
     auto* self = WPE_SCREEN_SYNC_OBSERVER_ANDROID(observer);
     // This runs from the frame callback too: the pending callback finds the observer stopped and releases it.
     g_autoptr(GMutexLocker) locker = g_mutex_locker_new(&self->mutex);
+    if (traceFrames())
+        Logging::logDebug("frame: sync stop %p", self);
     self->active = false;
 }
 

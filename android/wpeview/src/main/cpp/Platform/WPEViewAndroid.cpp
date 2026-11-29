@@ -105,14 +105,28 @@ struct BufferReleasedCallbackData {
     BufferReleasedCallbackData& operator=(const BufferReleasedCallbackData&) = delete;
 };
 
+// SUMMIT_TRACE_FRAMES=1: each frame's way through SurfaceFlinger, to find where a stalled page waits.
+static bool traceFrames()
+{
+    static const bool enabled = [] {
+        const char* value = getenv("SUMMIT_TRACE_FRAMES");
+        return value && !strcmp(value, "1");
+    }();
+    return enabled;
+}
+
 static void wpeViewAndroidOnTransactionCommitted(void* context, ASurfaceTransactionStats* stats)
 {
+    if (traceFrames())
+        Logging::logDebug("frame: committed %p", static_cast<BufferRenderedCallbackData*>(context)->buffer);
     UNUSED_PARAM(stats);
     g_main_context_invoke_full(
         nullptr, G_PRIORITY_DEFAULT,
         +[](gpointer userData) -> gboolean {
             auto* data = static_cast<BufferRenderedCallbackData*>(userData);
             g_autoptr(GObject) view = static_cast<GObject*>(g_weak_ref_get(&data->view));
+            if (traceFrames())
+                Logging::logDebug("frame: rendered %p (view %p)", data->buffer, view);
             if (view)
                 wpe_view_buffer_rendered(WPE_VIEW(view), data->buffer);
             return G_SOURCE_REMOVE;
@@ -345,6 +359,8 @@ static gboolean wpeViewAndroidRenderBuffer(
     UNUSED_PARAM(nDamageRects);
 
     auto* viewAndroid = WPE_VIEW_ANDROID(view);
+    if (traceFrames())
+        Logging::logDebug("frame: render %p awaitsFirstPage %d layer %p", buffer, viewAndroid->awaitsFirstPage, viewAndroid->surfaceControl);
     if (viewAndroid->awaitsFirstPage) {
         wpeViewAndroidDropFrame(view, buffer);
         return TRUE;
@@ -399,6 +415,8 @@ static gboolean wpeViewAndroidRenderBuffer(
     if (root && viewAndroid->layerToplevel == toplevel)
         wpe_toplevel_android_remove_leaving_layer(toplevel, transaction);
 
+    if (traceFrames())
+        Logging::logDebug("frame: apply %p previous %s", buffer, previousFrontBuffer ? "yes" : "no");
     ASurfaceTransaction_apply(transaction);
     ASurfaceTransaction_delete(transaction);
 
