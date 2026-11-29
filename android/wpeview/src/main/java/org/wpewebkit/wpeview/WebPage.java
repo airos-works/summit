@@ -1047,6 +1047,8 @@ public final class WebPage {
 
         @Override
         public void onPageFinished(@NonNull String finishedUrl) {
+            if (view != null)
+                view.pageLoadedForAccessibility();
             client.onPageFinished(WebPage.this, finishedUrl);
         }
 

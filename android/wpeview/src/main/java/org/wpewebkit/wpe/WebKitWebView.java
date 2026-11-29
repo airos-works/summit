@@ -273,6 +273,48 @@ public final class WebKitWebView {
             nativeScalePage(mNativePtr, scale, centerX, centerY);
     }
 
+    // Android's screen readers (summit#315): the page's accessibility tree as JSON, as air/OS's screen reader gets it
+    // (WebPageAccessibilityHaiku.cpp), actions on its nodes, and what changed while a screen reader listens.
+    public interface AccessibilityListener {
+        // The tree asked for, or an empty string: none (no page yet), or accessibility was turned off.
+        void onAccessibilityTree(@NonNull String json);
+        // The node that took the focus (or 0), what the page's live regions say, the nodes that changed by
+        // themselves ({"nodes": [...]}, or empty) and whether anything else changed (ask for the tree again).
+        void onAccessibilityChanged(long focusedNode, @NonNull String announcement, boolean assertive,
+                                    @NonNull String nodes, boolean treeChanged);
+    }
+
+    private volatile AccessibilityListener accessibilityListener = null;
+
+    public void setAccessibilityListener(@Nullable AccessibilityListener listener) { accessibilityListener = listener; }
+
+    // Asks for the tree (enabled false: no more of it, accessibility goes off in the page). False without an engine
+    // that has it.
+    public boolean requestAccessibilityTree(boolean enabled) {
+        return mNativePtr != 0 && nativeRequestAccessibilityTree(mNativePtr, enabled);
+    }
+
+    public void performAccessibilityAction(long node, int action) {
+        if (mNativePtr != 0)
+            nativeAccessibilityAction(mNativePtr, node, action);
+    }
+
+    @Keep
+    private void onAccessibilityTree(String json) {
+        AccessibilityListener currentListener = accessibilityListener;
+        if (currentListener != null)
+            MainLooperDispatcher.post(() -> currentListener.onAccessibilityTree(json));
+    }
+
+    @Keep
+    private void onAccessibilityChanged(long focusedNode, String announcement, boolean assertive, String nodes,
+                                        boolean treeChanged) {
+        AccessibilityListener currentListener = accessibilityListener;
+        if (currentListener != null)
+            MainLooperDispatcher.post(() -> currentListener.onAccessibilityChanged(focusedNode, announcement,
+                                                                                    assertive, nodes, treeChanged));
+    }
+
     public void setBackgroundColor(@ColorInt int color) {
         if (mNativePtr != 0) {
             Color rgba = Color.valueOf(color);
@@ -866,6 +908,8 @@ public final class WebKitWebView {
     private native double nativeGetPageScale(long nativePtr);
     private native double nativeGetMinimumPageScale(long nativePtr);
     private native void nativeScalePage(long nativePtr, double scale, int centerX, int centerY);
+    private native boolean nativeRequestAccessibilityTree(long nativePtr, boolean enabled);
+    private native void nativeAccessibilityAction(long nativePtr, long node, int action);
     private native void nativeSetBackgroundColor(long nativePtr, float red, float green, float blue, float alpha);
     private native void nativeCaptureSnapshot(long nativePtr, int region, int maxWidth, int maxHeight,
                                               @NonNull SnapshotCallbackHolder callbackHolder);

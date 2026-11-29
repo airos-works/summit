@@ -82,6 +82,18 @@ namespace WebKit {
 
 // The bridge of a web view, which callbacks that call the app find it by again: the app may destroy the WebView
 // meanwhile. Downloads find it by too: a download outlives its web view, which may outlive its bridge.
+// Android's screen readers (summit#315): the page's accessibility tree from Summit's engine (WebKitWebView.cpp), as
+// air/OS's screen reader gets it. Weak: an engine without them has no screen reader support.
+typedef void (*SummitAccessibilityTreeFunc)(const char* json, gpointer userData);
+typedef void (*SummitAccessibilityChangedFunc)(
+    guint64 focusedNode, const char* announcement, gboolean assertive, const char* nodes, gboolean treeChanged,
+    gpointer userData);
+extern "C" __attribute__((weak)) void webkit_summit_web_view_get_accessibility_tree(
+    WebKitWebView*, gboolean, SummitAccessibilityTreeFunc, gpointer);
+extern "C" __attribute__((weak)) void webkit_summit_web_view_accessibility_action(WebKitWebView*, guint64, guint32);
+extern "C" __attribute__((weak)) void webkit_summit_web_view_set_accessibility_handler(
+    WebKitWebView*, SummitAccessibilityChangedFunc, gpointer);
+
 static GQuark webViewBridgeQuark()
 {
     static GQuark quark = g_quark_from_static_string("wpe-android-web-view-bridge");
@@ -99,6 +111,8 @@ struct WebKitWebViewBridge {
     ~WebKitWebViewBridge()
     {
         g_object_set_qdata(G_OBJECT(m_webView), webViewBridgeQuark(), nullptr);
+        if (webkit_summit_web_view_set_accessibility_handler)
+            webkit_summit_web_view_set_accessibility_handler(m_webView, nullptr, nullptr);
         for (gulong id : m_signalIds)
             g_signal_handler_disconnect(m_webView, id);
         m_signalIds.clear();
@@ -365,6 +379,8 @@ public:
         , m_onNotificationClosed(getMethod<void(jlong)>("onNotificationClosed"))
         , m_onPageIconsChanged(getMethod<void()>("onPageIconsChanged"))
         , m_onContextMenu(getMethod<void(jstring, jstring, jstring, jstring, jboolean, jboolean)>("onContextMenu"))
+        , m_onAccessibilityTree(getMethod<void(jstring)>("onAccessibilityTree"))
+        , m_onAccessibilityChanged(getMethod<void(jlong, jstring, jboolean, jstring, jboolean)>("onAccessibilityChanged"))
     {
         registerNativeMethods(JNI::NativeMethod<jlong(jlong, jlong, jlong, jlong, jlong)>("nativeInit", nativeInit),
             JNI::NativeMethod<jlong(jlong, jlong)>("nativeInitRelated", nativeInitRelated),
@@ -386,6 +402,8 @@ public:
             JNI::NativeMethod<jdouble(jlong)>("nativeGetPageScale", nativeGetPageScale),
             JNI::NativeMethod<jdouble(jlong)>("nativeGetMinimumPageScale", nativeGetMinimumPageScale),
             JNI::NativeMethod<void(jlong, jdouble, jint, jint)>("nativeScalePage", nativeScalePage),
+            JNI::NativeMethod<jboolean(jlong, jboolean)>("nativeRequestAccessibilityTree", nativeRequestAccessibilityTree),
+            JNI::NativeMethod<void(jlong, jlong, jint)>("nativeAccessibilityAction", nativeAccessibilityAction),
             JNI::NativeMethod<void(jlong, jfloat, jfloat, jfloat, jfloat)>(
                 "nativeSetBackgroundColor", nativeSetBackgroundColor),
             JNI::NativeMethod<void(jlong, jstring, jstring, JNIWebKitWebViewEvalCallbackHolder)>(
@@ -450,6 +468,8 @@ public:
     const JNI::Method<void(jlong)> m_onNotificationClosed;
     const JNI::Method<void()> m_onPageIconsChanged;
     const JNI::Method<void(jstring, jstring, jstring, jstring, jboolean, jboolean)> m_onContextMenu;
+    const JNI::Method<void(jstring)> m_onAccessibilityTree;
+    const JNI::Method<void(jlong, jstring, jboolean, jstring, jboolean)> m_onAccessibilityChanged;
 
 private:
     static void onClose(WebKitWebView*, WebKitWebViewBridge* bridge);
@@ -539,6 +559,11 @@ private:
     static jdouble nativeGetPageScale(JNIEnv*, jobject, jlong nativePtr);
     static jdouble nativeGetMinimumPageScale(JNIEnv*, jobject, jlong nativePtr);
     static void nativeScalePage(JNIEnv*, jobject, jlong nativePtr, jdouble scale, jint centerX, jint centerY);
+    static jboolean nativeRequestAccessibilityTree(JNIEnv*, jobject, jlong nativePtr, jboolean enabled);
+    static void nativeAccessibilityAction(JNIEnv*, jobject, jlong nativePtr, jlong node, jint action);
+    static void onAccessibilityTree(const char* json, gpointer userData);
+    static void onAccessibilityChanged(guint64 focusedNode, const char* announcement, gboolean assertive,
+        const char* nodes, gboolean treeChanged, gpointer userData);
     static void nativeSetBackgroundColor(
         JNIEnv*, jobject, jlong nativePtr, jfloat red, jfloat green, jfloat blue, jfloat alpha);
     static void nativeEvaluateJavascript(JNIEnv* env, jobject, jlong nativePtr, jstring script, jstring worldName,
@@ -2160,6 +2185,58 @@ void JNIWebKitWebViewCache::nativeScalePage(JNIEnv*, jobject, jlong nativePtr, j
 {
     if (webkit_summit_web_view_scale_page)
         webkit_summit_web_view_scale_page(JNI::from_jlong<WebKitWebViewBridge>(nativePtr)->m_webView, scale, centerX, centerY);
+}
+
+// Android's screen readers (summit#315). The tree comes back to Java's onAccessibilityTree (an empty string: none,
+// or turned off), and while it is on, what changed goes to onAccessibilityChanged. Returns false without an engine
+// that has them.
+jboolean JNIWebKitWebViewCache::nativeRequestAccessibilityTree(JNIEnv*, jobject, jlong nativePtr, jboolean enabled)
+{
+    if (!webkit_summit_web_view_get_accessibility_tree || !webkit_summit_web_view_set_accessibility_handler)
+        return JNI_FALSE;
+    auto* bridge = JNI::from_jlong<WebKitWebViewBridge>(nativePtr);
+    // The view may be gone when the answer comes.
+    auto* weakView = g_new0(GWeakRef, 1);
+    g_weak_ref_init(weakView, bridge->m_webView);
+    webkit_summit_web_view_set_accessibility_handler(
+        bridge->m_webView, enabled ? onAccessibilityChanged : nullptr, enabled ? bridge : nullptr);
+    webkit_summit_web_view_get_accessibility_tree(bridge->m_webView, enabled, onAccessibilityTree, weakView);
+    return JNI_TRUE;
+}
+
+void JNIWebKitWebViewCache::onAccessibilityTree(const char* json, gpointer userData)
+{
+    auto* weakView = static_cast<GWeakRef*>(userData);
+    auto* webView = static_cast<WebKitWebView*>(g_weak_ref_get(weakView));
+    g_weak_ref_clear(weakView);
+    g_free(weakView);
+    if (!webView)
+        return;
+    auto* bridge = static_cast<WebKitWebViewBridge*>(g_object_get_qdata(G_OBJECT(webView), webViewBridgeQuark()));
+    g_object_unref(webView);
+    if (!bridge)
+        return;
+    if (!getJNIWebKitWebViewCache().m_onAccessibilityTree.invoke(
+            bridge->m_javaRef.get(), static_cast<jstring>(JNI::String(json ? json : ""))))
+        Logging::logError("cannot deliver WebKitWebView onAccessibilityTree callback");
+}
+
+void JNIWebKitWebViewCache::onAccessibilityChanged(guint64 focusedNode, const char* announcement, gboolean assertive,
+    const char* nodes, gboolean treeChanged, gpointer userData)
+{
+    auto* bridge = static_cast<WebKitWebViewBridge*>(userData);
+    if (!getJNIWebKitWebViewCache().m_onAccessibilityChanged.invoke(bridge->m_javaRef.get(),
+            static_cast<jlong>(focusedNode), static_cast<jstring>(JNI::String(announcement ? announcement : "")),
+            static_cast<jboolean>(assertive), static_cast<jstring>(JNI::String(nodes ? nodes : "")),
+            static_cast<jboolean>(treeChanged)))
+        Logging::logError("cannot deliver WebKitWebView onAccessibilityChanged callback");
+}
+
+void JNIWebKitWebViewCache::nativeAccessibilityAction(JNIEnv*, jobject, jlong nativePtr, jlong node, jint action)
+{
+    if (webkit_summit_web_view_accessibility_action)
+        webkit_summit_web_view_accessibility_action(
+            JNI::from_jlong<WebKitWebViewBridge>(nativePtr)->m_webView, static_cast<guint64>(node), action);
 }
 
 // A script with a world name runs in that isolated world, apart from the scripts of the page.

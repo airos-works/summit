@@ -30780,6 +30780,113 @@ index 05e420fb9bbd505f0804f8113f9c21750a4c31d1..eff62da69bd17118faf84ccfb83c3ed5
  #if !PLATFORM(COCOA)
      // This block should be deleted for all platforms, but doing so causes a lot of test failures that need to be sorted out.
      if (CheckedPtr blockRenderer = dynamicDowncast<RenderBlockFlow>(m_renderer.get()))
+diff --git a/Source/WebCore/accessibility/atspi/AXObjectCacheAtspi.cpp b/Source/WebCore/accessibility/atspi/AXObjectCacheAtspi.cpp
+index 2cc176672f25768f84331b5969325be6206a853e..008965878e7864a00546f1dd17df2d1c80c77260 100644
+--- a/Source/WebCore/accessibility/atspi/AXObjectCacheAtspi.cpp
++++ b/Source/WebCore/accessibility/atspi/AXObjectCacheAtspi.cpp
+@@ -27,16 +27,31 @@
+ #include "AccessibilityObject.h"
+ #include "AccessibilityObjectAtspi.h"
+ #include "AccessibilityRenderObject.h"
++#include "Chrome.h"
++#include "ChromeClient.h"
+ #include "DocumentPage.h"
+ #include "DocumentView.h"
+ #include "Element.h"
+ #include "HTMLSelectElement.h"
++#include "Page.h"
+ #include "Range.h"
+ #include "RenderView.h"
+ #include "TextIterator.h"
+ 
+ namespace WebCore {
+ 
++#if USE(SUMMIT)
++// Summit's screen-reader bridge (WebPageAccessibilityHaiku.cpp, summit#315)
++// hears what AT-SPI hears, through the ChromeClient, as air/OS's port does
++// (AXObjectCachePlayStation.cpp). It does nothing unless a screen reader
++// asked for the page's tree.
++static ChromeClient* summitAccessibilityClient(Document* document)
++{
++    RefPtr page = document ? document->page() : nullptr;
++    return page ? &page->chrome().client() : nullptr;
++}
++#endif
++
+ void AXObjectCache::attachWrapper(AccessibilityObject& axObject)
+ {
+     auto wrapper = AccessibilityObjectAtspi::create(&axObject, document()->page()->accessibilityRootObject());
+@@ -71,6 +86,11 @@ void AXObjectCache::platformPerformDeferredCacheUpdate()
+ 
+ void AXObjectCache::postPlatformNotification(AccessibilityObject& coreObject, AXNotification notification)
+ {
++#if USE(SUMMIT)
++    if (auto* client = summitAccessibilityClient(document()))
++        client->postAccessibilityNotification(coreObject, notification);
++#endif
++
+     auto* wrapper = coreObject.wrapper();
+     if (!wrapper)
+         return;
+@@ -170,6 +190,11 @@ void AXObjectCache::postTextStateChangePlatformNotification(AccessibilityObject*
+     if (text.isEmpty())
+         return;
+ 
++#if USE(SUMMIT)
++    if (auto* client = summitAccessibilityClient(document()))
++        client->postAccessibilityNodeTextChangeNotification(coreObject, AXTextChange::Inserted, 0, text);
++#endif
++
+     auto* wrapper = coreObject->wrapper();
+     if (!wrapper)
+         return;
+@@ -208,6 +233,11 @@ void AXObjectCache::postTextReplacementPlatformNotificationForTextControl(Access
+     if (deletedText.isEmpty() && insertedText.isEmpty())
+         return;
+ 
++#if USE(SUMMIT)
++    if (auto* client = summitAccessibilityClient(document()))
++        client->postAccessibilityNodeTextChangeNotification(coreObject, AXTextChange::Replaced, 0, insertedText);
++#endif
++
+     auto* wrapper = coreObject->wrapper();
+     if (!wrapper)
+         return;
+@@ -229,6 +259,11 @@ void AXObjectCache::postTextReplacementPlatformNotification(AccessibilityObject*
+     if (deletedText.isEmpty() && insertedText.isEmpty())
+         return;
+ 
++#if USE(SUMMIT)
++    if (auto* client = summitAccessibilityClient(document()))
++        client->postAccessibilityNodeTextChangeNotification(coreObject, AXTextChange::Replaced, 0, insertedText);
++#endif
++
+     auto* wrapper = coreObject->wrapper();
+     if (!wrapper)
+         return;
+@@ -248,6 +283,11 @@ void AXObjectCache::frameLoadingEventPlatformNotification(RenderView* renderView
+     if (!object || object->role() != AccessibilityRole::WebArea)
+         return;
+ 
++#if USE(SUMMIT)
++    if (auto* client = summitAccessibilityClient(document()))
++        client->postAccessibilityFrameLoadingEventNotification(object.get(), loadingEvent);
++#endif
++
+     auto* wrapper = object->wrapper();
+     if (!wrapper)
+         return;
+@@ -273,6 +313,10 @@ void AXObjectCache::frameLoadingEventPlatformNotification(RenderView* renderView
+ 
+ void AXObjectCache::platformHandleFocusedUIElementChanged(AccessibilityObject* oldFocus, AccessibilityObject* newFocus)
+ {
++#if USE(SUMMIT)
++    if (auto* client = newFocus ? summitAccessibilityClient(document()) : nullptr)
++        client->postAccessibilityNotification(*newFocus, AXNotification::FocusedUIElementChanged);
++#endif
+     if (oldFocus) {
+         if (auto* wrapper = oldFocus->wrapper())
+             wrapper->stateChanged("focused", false);
 diff --git a/Source/WebCore/accessibility/playstation/AXObjectCachePlayStation.cpp b/Source/WebCore/accessibility/playstation/AXObjectCachePlayStation.cpp
 index 27ff2f14f28c9e87747ac02ddde34549545c9aa1..c607bc579540d29182581cb0f050d174631699f2 100644
 --- a/Source/WebCore/accessibility/playstation/AXObjectCachePlayStation.cpp
@@ -42069,7 +42176,7 @@ index 0000000000000000000000000000000000000000..d0291650380038f8c810316011430ff9
 +}
 +#endif
 diff --git a/Source/WebCore/page/ChromeClient.h b/Source/WebCore/page/ChromeClient.h
-index 20fa89dbac43fca28edabb48235e4a35ac61b8f2..cd496d93ef4b8d43710345541e0cbd1ec2c7b9c8 100644
+index 20fa89dbac43fca28edabb48235e4a35ac61b8f2..7a152d23f445b89bb18fe31c5222e7a20e6e6861 100644
 --- a/Source/WebCore/page/ChromeClient.h
 +++ b/Source/WebCore/page/ChromeClient.h
 @@ -447,6 +447,17 @@ public:
@@ -42103,6 +42210,19 @@ index 20fa89dbac43fca28edabb48235e4a35ac61b8f2..cd496d93ef4b8d43710345541e0cbd1e
  
      virtual unsigned remoteImagesCountForTesting() const { return 0; }
  
+@@ -631,6 +648,12 @@ public:
+     virtual void postAccessibilityNotification(AccessibilityObject&, AXNotification) = 0;
+     virtual void postAccessibilityNodeTextChangeNotification(AccessibilityObject*, AXTextChange, unsigned, const String&) = 0;
+     virtual void postAccessibilityFrameLoadingEventNotification(AccessibilityObject*, AXLoadingEvent) = 0;
++#elif USE(SUMMIT) && USE(ATSPI)
++    // Summit for Android's screen-reader bridge (summit#315) hears what
++    // AXObjectCacheAtspi does, as air/OS's port hears its own notifications.
++    virtual void postAccessibilityNotification(AccessibilityObject&, AXNotification) { }
++    virtual void postAccessibilityNodeTextChangeNotification(AccessibilityObject*, AXTextChange, unsigned, const String&) { }
++    virtual void postAccessibilityFrameLoadingEventNotification(AccessibilityObject*, AXLoadingEvent) { }
+ #endif
+ 
+     // Checks if there is an opened popup, called by RenderMenuList::showPopup().
 diff --git a/Source/WebCore/page/EventHandler.cpp b/Source/WebCore/page/EventHandler.cpp
 index 4555034d8312449920f8f16e8a9c252277d25003..a55507262e87b17a2e978ddde69e4ddc54bb1782 100644
 --- a/Source/WebCore/page/EventHandler.cpp
@@ -133556,7 +133676,7 @@ index 0000000000000000000000000000000000000000..eb120d887aafbb1bffa12614df778d72
 +    set_source_files_properties(NetworkProcess/webtransport/haiku/WebTransportQuicConnectionHaiku.cpp PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
 +endif ()
 diff --git a/Source/WebKit/PlatformWPE.cmake b/Source/WebKit/PlatformWPE.cmake
-index d7af1df57c6a15668529d012456a8e550015697f..fe3dd32942cb4f7ef8ef56cc890d3b1392015a7a 100644
+index d7af1df57c6a15668529d012456a8e550015697f..46034a657c528b58578d44cb44dbc4acd02b0f4c 100644
 --- a/Source/WebKit/PlatformWPE.cmake
 +++ b/Source/WebKit/PlatformWPE.cmake
 @@ -8,6 +8,11 @@ include(InspectorGResources.cmake)
@@ -133579,7 +133699,7 @@ index d7af1df57c6a15668529d012456a8e550015697f..fe3dd32942cb4f7ef8ef56cc890d3b13
      ${WEBKIT_DIR}/UIProcess/API/glib/WebKitGeolocationManager.h.in
      ${WEBKIT_DIR}/UIProcess/API/glib/WebKitGeolocationPermissionRequest.h.in
      ${WEBKIT_DIR}/UIProcess/API/glib/WebKitHitTestResult.h.in
-@@ -488,6 +494,47 @@ endif ()
+@@ -488,6 +494,52 @@ endif ()
  
  if (ANDROID)
      list(APPEND WebKit_PRIVATE_LIBRARIES intl)
@@ -133599,6 +133719,11 @@ index d7af1df57c6a15668529d012456a8e550015697f..fe3dd32942cb4f7ef8ef56cc890d3b13
 +    if (USE_SUMMIT)
 +        # ADPF performance hints for the web process's main thread.
 +        list(APPEND WebKit_SOURCES WebProcess/glib/WebProcessPerformanceHintAndroid.cpp)
++        # The page's accessibility tree for Android's screen readers, as
++        # air/OS's gets it (summit#315).
++        if (USE_ATSPI)
++            list(APPEND WebKit_SOURCES WebProcess/WebPage/haiku/WebPageAccessibilityHaiku.cpp)
++        endif ()
 +        list(APPEND WebKit_PRIVATE_LIBRARIES android)
 +        list(APPEND WebKit_SOURCES
 +            NetworkProcess/webtransport/haiku/NetworkTransportSessionHaiku.cpp
@@ -142423,7 +142548,7 @@ index c31803950d4d66cc02796e2cd192d50bb31994e5..640849f11ec62305d51527982cce3b9f
  RefPtr<WebKit::WebExtension> webkitWebExtensionToImpl(WebKitWebExtension*);
  
 diff --git a/Source/WebKit/UIProcess/API/glib/WebKitWebView.cpp b/Source/WebKit/UIProcess/API/glib/WebKitWebView.cpp
-index 997b8ca09f58c40ae9180136cbd2e9cdcc669d2c..3da66e9718695beda950343a422fff295b23a6ec 100644
+index 997b8ca09f58c40ae9180136cbd2e9cdcc669d2c..725f91a0738623fa66bf994f93ca323b5f288b20 100644
 --- a/Source/WebKit/UIProcess/API/glib/WebKitWebView.cpp
 +++ b/Source/WebKit/UIProcess/API/glib/WebKitWebView.cpp
 @@ -71,9 +71,15 @@
@@ -142637,7 +142762,7 @@ index 997b8ca09f58c40ae9180136cbd2e9cdcc669d2c..3da66e9718695beda950343a422fff29
  
      GRefPtr<WebKitHitTestResult> hitTestResult = adoptGRef(webkitHitTestResultCreate(hitTestResultData));
      gboolean returnValue;
-@@ -3743,6 +3819,39 @@ void webkit_web_view_load_request(WebKitWebView* webView, WebKitURIRequest* requ
+@@ -3743,6 +3819,83 @@ void webkit_web_view_load_request(WebKitWebView* webView, WebKitURIRequest* requ
      getPage(webView).loadRequest(WTF::move(resourceRequest));
  }
  
@@ -142672,6 +142797,50 @@ index 997b8ca09f58c40ae9180136cbd2e9cdcc669d2c..3da66e9718695beda950343a422fff29
 +    g_return_if_fail(WEBKIT_IS_WEB_VIEW(webView));
 +    getPage(webView).scalePageInViewCoordinates(scale, WebCore::IntPoint(centerX, centerY));
 +}
++
++#if USE(ATSPI)
++// Android's screen readers (wpeview's AccessibilityNodeProvider, summit#315):
++// the page's accessibility tree as air/OS's screen reader gets it
++// (WebPageAccessibilityHaiku.cpp: JSON; enabled false turns it off), an
++// action on one of its nodes, and what changed while it listens.
++typedef void (*WebKitSummitAccessibilityTreeFunc)(const char* json, gpointer userData);
++typedef void (*WebKitSummitAccessibilityChangedFunc)(guint64 focusedNode, const char* announcement, gboolean assertive, const char* nodes, gboolean treeChanged, gpointer userData);
++extern "C" WEBKIT_API void webkit_summit_web_view_get_accessibility_tree(WebKitWebView*, gboolean enabled, WebKitSummitAccessibilityTreeFunc, gpointer userData);
++extern "C" WEBKIT_API void webkit_summit_web_view_accessibility_action(WebKitWebView*, guint64 node, guint32 action);
++extern "C" WEBKIT_API void webkit_summit_web_view_set_accessibility_handler(WebKitWebView*, WebKitSummitAccessibilityChangedFunc, gpointer userData);
++
++void webkit_summit_web_view_get_accessibility_tree(WebKitWebView* webView, gboolean enabled, WebKitSummitAccessibilityTreeFunc callback, gpointer userData)
++{
++    g_return_if_fail(WEBKIT_IS_WEB_VIEW(webView));
++    auto& page = getPage(webView);
++    // Also without a tree (or a web process): the caller waits for an answer
++    // before it asks again.
++    page.legacyMainFrameProcess().sendWithAsyncReply(Messages::WebPage::AccessibilityTreeHaiku(enabled),
++        [callback, userData](String&& json) {
++            if (callback)
++                callback(json.isNull() ? "" : json.utf8().legacyCStringPointer(), userData);
++        }, page.webPageIDInMainFrameProcess());
++}
++
++void webkit_summit_web_view_accessibility_action(WebKitWebView* webView, guint64 node, guint32 action)
++{
++    g_return_if_fail(WEBKIT_IS_WEB_VIEW(webView));
++    auto& page = getPage(webView);
++    page.legacyMainFrameProcess().send(Messages::WebPage::AccessibilityActionHaiku(node, action), page.webPageIDInMainFrameProcess());
++}
++
++void webkit_summit_web_view_set_accessibility_handler(WebKitWebView* webView, WebKitSummitAccessibilityChangedFunc handler, gpointer userData)
++{
++    g_return_if_fail(WEBKIT_IS_WEB_VIEW(webView));
++    if (!handler) {
++        webView->priv->view->setSummitAccessibilityHandler(nullptr);
++        return;
++    }
++    webView->priv->view->setSummitAccessibilityHandler([handler, userData](uint64_t focusedNode, const String& announcement, bool assertive, const String& nodes, bool treeChanged) {
++        handler(focusedNode, announcement.utf8().legacyCStringPointer(), assertive, nodes.utf8().legacyCStringPointer(), treeChanged, userData);
++    });
++}
++#endif
 +#endif
 +
  /**
@@ -149731,10 +149900,24 @@ index 0000000000000000000000000000000000000000..76c801492fff9daa106e386dcfeb1ae1
 +};
 +
 diff --git a/Source/WebKit/UIProcess/API/wpe/PageClientImpl.cpp b/Source/WebKit/UIProcess/API/wpe/PageClientImpl.cpp
-index 4dcd450d60d9569e0ce97a783ca2ff0623f8d99c..af61b976e37ee79844aa7f9887cce7a7b8e9f2a6 100644
+index 4dcd450d60d9569e0ce97a783ca2ff0623f8d99c..f0eadbd5797f193ec8f21eef848511ccd24a0414 100644
 --- a/Source/WebKit/UIProcess/API/wpe/PageClientImpl.cpp
 +++ b/Source/WebKit/UIProcess/API/wpe/PageClientImpl.cpp
-@@ -477,6 +477,13 @@ bool PageClientImpl::isFullScreen()
+@@ -173,6 +173,13 @@ void PageClientImpl::didCommitLoadForMainFrame(const String&, bool)
+ {
+ }
+ 
++#if USE(SUMMIT) && USE(ATSPI)
++void PageClientImpl::accessibilityChangedHaiku(uint64_t focusedNode, const String& announcement, bool assertive, const String& nodes, bool treeChanged)
++{
++    m_view.summitAccessibilityChanged(focusedNode, announcement, assertive, nodes, treeChanged);
++}
++#endif
++
+ void PageClientImpl::didChangeContentSize(const WebCore::IntSize&)
+ {
+ }
+@@ -477,6 +484,13 @@ bool PageClientImpl::isFullScreen()
  
  void PageClientImpl::enterFullScreen(WebCore::FloatSize, CompletionHandler<void(bool)>&& completionHandler)
  {
@@ -149748,8 +149931,22 @@ index 4dcd450d60d9569e0ce97a783ca2ff0623f8d99c..af61b976e37ee79844aa7f9887cce7a7
      if (isFullScreen())
          return completionHandler(false);
  
+diff --git a/Source/WebKit/UIProcess/API/wpe/PageClientImpl.h b/Source/WebKit/UIProcess/API/wpe/PageClientImpl.h
+index c4287bf0f5589e927853d6d9ca4c7d2b91f97061..14dcc22fdbc4f55137c012fb0c64772adb4bb1c6 100644
+--- a/Source/WebKit/UIProcess/API/wpe/PageClientImpl.h
++++ b/Source/WebKit/UIProcess/API/wpe/PageClientImpl.h
+@@ -194,6 +194,9 @@ private:
+     void didChangeWebPageID() const override;
+ 
+     void selectionDidChange() override;
++#if USE(SUMMIT) && USE(ATSPI)
++    void accessibilityChangedHaiku(uint64_t focusedNode, const String& announcement, bool assertive, const String& nodes, bool treeChanged) override;
++#endif
+ 
+     WebKitWebResourceLoadManager* webResourceLoadManager() override;
+ 
 diff --git a/Source/WebKit/UIProcess/API/wpe/WPEWebView.h b/Source/WebKit/UIProcess/API/wpe/WPEWebView.h
-index 4a2a4de7deb7917f02e76a6af2f723dee5f23a13..30eeaf851901b4627b9558ce294878b822a20ccc 100644
+index 4a2a4de7deb7917f02e76a6af2f723dee5f23a13..4f6ddd31459dd4e84ced67af564bb914903fb626 100644
 --- a/Source/WebKit/UIProcess/API/wpe/WPEWebView.h
 +++ b/Source/WebKit/UIProcess/API/wpe/WPEWebView.h
 @@ -80,6 +80,9 @@ public:
@@ -149762,6 +149959,36 @@ index 4a2a4de7deb7917f02e76a6af2f723dee5f23a13..30eeaf851901b4627b9558ce294878b8
      void willEnterFullScreen(CompletionHandler<void(bool)>&&);
      void willExitFullScreen(CompletionHandler<void()>&&);
  #endif
+@@ -87,6 +90,19 @@ public:
+     void selectionDidChange();
+     void close();
+ 
++#if USE(SUMMIT) && USE(ATSPI)
++    // Summit for Android's screen-reader bridge (summit#315): what the web
++    // process says changed in the page's accessibility tree while a screen
++    // reader listens (WebPageAccessibilityHaiku.cpp, as on air/OS).
++    using SummitAccessibilityHandler = Function<void(uint64_t focusedNode, const String& announcement, bool assertive, const String& nodes, bool treeChanged)>;
++    void setSummitAccessibilityHandler(SummitAccessibilityHandler&& handler) { m_summitAccessibilityHandler = WTF::move(handler); }
++    void summitAccessibilityChanged(uint64_t focusedNode, const String& announcement, bool assertive, const String& nodes, bool treeChanged)
++    {
++        if (m_summitAccessibilityHandler)
++            m_summitAccessibilityHandler(focusedNode, announcement, assertive, nodes, treeChanged);
++    }
++#endif
++
+     WebKit::WebPageProxy& page() { return *m_pageProxy; }
+ 
+ #if ENABLE(DRAG_SUPPORT)
+@@ -130,6 +146,9 @@ protected:
+ #endif
+     WebKit::InputMethodFilter m_inputMethodFilter;
+     WebKit::KeyAutoRepeatHandler m_keyAutoRepeatHandler;
++#if USE(SUMMIT) && USE(ATSPI)
++    SummitAccessibilityHandler m_summitAccessibilityHandler;
++#endif
+ };
+ 
+ } // namespace WKWPE
 diff --git a/Source/WebKit/UIProcess/API/wpe/WebKitWebViewWPE.cpp b/Source/WebKit/UIProcess/API/wpe/WebKitWebViewWPE.cpp
 index 59b312635aada6a34e5f065cd24020d633fa2742..3d5136ff231ff7115bec22cb38c2e51bb43e1f03 100644
 --- a/Source/WebKit/UIProcess/API/wpe/WebKitWebViewWPE.cpp
@@ -182485,7 +182712,7 @@ index 3f32fc7518d0318997e6bfc56b4440e834e0a31e..aa5b5fbe97c8478bf5350eed633afcd9
      DeleteWebsiteDataInWebProcessesForOrigin(OptionSet<WebKit::WebsiteDataType> websiteDataTypes, struct WebCore::ClientOrigin origin, PAL::SessionID sessionID, WebKit::WebPageProxyIdentifier webPageProxyID) -> ()
      ReloadExecutionContextsForOrigin(struct WebCore::ClientOrigin origin, PAL::SessionID sessionID, std::optional<WebCore::FrameIdentifier> triggeringFrame) -> ()
 diff --git a/Source/WebKit/UIProcess/PageClient.h b/Source/WebKit/UIProcess/PageClient.h
-index 69bcb99cf5da330d75b81fe8f53dec86a972175e..cc78d6df89bc455e16533047e36c85a59be7e574 100644
+index 69bcb99cf5da330d75b81fe8f53dec86a972175e..d35ceefef200d63a404d11ce1da5178496c74246 100644
 --- a/Source/WebKit/UIProcess/PageClient.h
 +++ b/Source/WebKit/UIProcess/PageClient.h
 @@ -153,6 +153,7 @@ template <typename> class RectEdges;
@@ -182496,13 +182723,15 @@ index 69bcb99cf5da330d75b81fe8f53dec86a972175e..cc78d6df89bc455e16533047e36c85a5
  #endif
  
  #if ENABLE(ATTACHMENT_ELEMENT)
-@@ -263,6 +264,13 @@ public:
+@@ -263,6 +264,15 @@ public:
      // Tell the view to invalidate the given region. The region is in view coordinates.
      virtual void setViewNeedsDisplay(const WebCore::Region&) = 0;
  
++#if PLATFORM(HAIKU) || (USE(SUMMIT) && USE(ATSPI))
++    virtual void accessibilityChangedHaiku(uint64_t /* focusedNode */, const String& /* announcement */, bool /* assertive */, const String& /* nodes */, bool /* treeChanged */) { }
++#endif
 +#if PLATFORM(HAIKU)
 +    virtual void didFallBackToSoftwareRenderingHaiku() { }
-+    virtual void accessibilityChangedHaiku(uint64_t /* focusedNode */, const String& /* announcement */, bool /* assertive */, const String& /* nodes */, bool /* treeChanged */) { }
 +    // Complete on the WebKit main thread after presentation or view teardown.
 +    virtual void presentBitmapHaiku(Ref<WebCore::ShareableBitmap>&&, const WebCore::IntSize&, float, CompletionHandler<void()>&& completionHandler) { completionHandler(); }
 +#endif
@@ -182510,7 +182739,7 @@ index 69bcb99cf5da330d75b81fe8f53dec86a972175e..cc78d6df89bc455e16533047e36c85a5
      // Tell the view to scroll to the given position, and whether this was a programmatic scroll.
      virtual void requestScroll(const WebCore::FloatPoint& scrollPosition, const WebCore::IntPoint& scrollOrigin, WebCore::ScrollIsAnimated, WebCore::InterruptScrollAnimation) = 0;
  
-@@ -373,6 +381,9 @@ public:
+@@ -373,6 +383,9 @@ public:
      virtual void startDrag(WebCore::SelectionData&&, OptionSet<WebCore::DragOperation>, RefPtr<WebCore::ShareableBitmap>&& dragImage, WebCore::IntPoint&& dragImageHotspot) = 0;
  #else
      virtual void startDrag(const WebCore::DragItem&, WebCore::ShareableBitmap::Handle&&, const std::optional<WebCore::NodeIdentifier>&, const std::optional<WebCore::FrameIdentifier>&) { }
@@ -182520,7 +182749,7 @@ index 69bcb99cf5da330d75b81fe8f53dec86a972175e..cc78d6df89bc455e16533047e36c85a5
  #endif
      virtual void didPerformDragOperation(bool) { }
      virtual void didPerformDragControllerAction() { }
-@@ -672,6 +683,18 @@ public:
+@@ -672,6 +685,18 @@ public:
      virtual void cancelTextRecognitionForVideoInElementFullscreen() { }
  #endif
  
@@ -188101,7 +188330,7 @@ index abc66b25d5be6d2b961364268f19eb3762ab2c3a..2466753723d47cca5840e967a49c68bc
  #endif
  
 diff --git a/Source/WebKit/UIProcess/WebPageProxy.h b/Source/WebKit/UIProcess/WebPageProxy.h
-index 30bfad6de4894bb5b8aeaf5d1d31cf4df4091e3a..f8f241f52dd0b6d79ed52b1718398950bb61bdaa 100644
+index 30bfad6de4894bb5b8aeaf5d1d31cf4df4091e3a..b82b79f744ba4690de38e97b4d292cba242f56c1 100644
 --- a/Source/WebKit/UIProcess/WebPageProxy.h
 +++ b/Source/WebKit/UIProcess/WebPageProxy.h
 @@ -152,6 +152,7 @@ class Cursor;
@@ -188120,12 +188349,14 @@ index 30bfad6de4894bb5b8aeaf5d1d31cf4df4091e3a..f8f241f52dd0b6d79ed52b1718398950
  class WebTouchEvent;
  class WebURLSchemeHandler;
  class WebUserContentControllerProxy;
-@@ -1138,6 +1140,19 @@ public:
+@@ -1138,6 +1140,21 @@ public:
      void clearSelection(std::optional<WebCore::FrameIdentifier> = std::nullopt);
      void restoreSelectionInFocusedEditableElement();
  
 +#if PLATFORM(HAIKU)
 +    void didFallBackToSoftwareRenderingHaiku();
++#endif
++#if PLATFORM(HAIKU) || (USE(SUMMIT) && USE(ATSPI))
 +    void accessibilityChangedHaiku(uint64_t focusedNode, String&& announcement, bool assertive, String&& nodes, bool treeChanged);
 +#endif
 +#if ENABLE(CUSTOM_PROTOCOL_HANDLERS)
@@ -188140,7 +188371,7 @@ index 30bfad6de4894bb5b8aeaf5d1d31cf4df4091e3a..f8f241f52dd0b6d79ed52b1718398950
      PageClient* NODELETE pageClient() const;
  
      void setViewNeedsDisplay(const WebCore::Region&);
-@@ -1878,6 +1893,9 @@ public:
+@@ -1878,6 +1895,9 @@ public:
  #if PLATFORM(GTK) || PLATFORM(WPE)
      void startDrag(WebCore::SelectionData&&, OptionSet<WebCore::DragOperation>, std::optional<WebCore::ShareableBitmapHandle>&& dragImage, WebCore::IntPoint&& dragImageHotspot);
  #endif
@@ -188150,7 +188381,7 @@ index 30bfad6de4894bb5b8aeaf5d1d31cf4df4091e3a..f8f241f52dd0b6d79ed52b1718398950
  #if ENABLE(MODEL_PROCESS)
      void modelDragEnded(const WebCore::NodeIdentifier);
  #endif
-@@ -1985,6 +2003,9 @@ public:
+@@ -1985,6 +2005,9 @@ public:
  #endif
  
      void preferencesDidChange();
@@ -188160,7 +188391,7 @@ index 30bfad6de4894bb5b8aeaf5d1d31cf4df4091e3a..f8f241f52dd0b6d79ed52b1718398950
  
  #if ENABLE(CONTEXT_MENUS)
      // Called by the WebContextMenuProxy.
-@@ -3499,6 +3520,10 @@ private:
+@@ -3499,6 +3522,10 @@ private:
  
      // Spelling and grammar.
      void checkSpellingOfString(const String& text, CompletionHandler<void(int32_t misspellingLocation, int32_t misspellingLength)>&&);
@@ -188171,7 +188402,7 @@ index 30bfad6de4894bb5b8aeaf5d1d31cf4df4091e3a..f8f241f52dd0b6d79ed52b1718398950
      void checkGrammarOfString(const String& text, CompletionHandler<void(Vector<WebCore::GrammarDetail>&&, int32_t badGrammarLocation, int32_t badGrammarLength)>&&);
      void spellingUIIsShowing(CompletionHandler<void(bool)>&&);
      void updateSpellingUIWithMisspelledWord(const String& misspelledWord);
-@@ -3948,6 +3973,13 @@ private:
+@@ -3948,6 +3975,13 @@ private:
      Ref<WebProcessProxy> m_legacyMainFrameProcess;
      const Ref<WebPageGroup> m_pageGroup;
      Ref<WebPreferences> m_preferences;
@@ -188185,7 +188416,7 @@ index 30bfad6de4894bb5b8aeaf5d1d31cf4df4091e3a..f8f241f52dd0b6d79ed52b1718398950
  
      const Ref<WebUserContentControllerProxy> m_userContentController;
  
-@@ -4384,6 +4416,10 @@ private:
+@@ -4384,6 +4418,10 @@ private:
      RefPtr<WebDeviceOrientationUpdateProviderProxy> m_webDeviceOrientationUpdateProviderProxy;
  #endif
  
@@ -188197,15 +188428,17 @@ index 30bfad6de4894bb5b8aeaf5d1d31cf4df4091e3a..f8f241f52dd0b6d79ed52b1718398950
  
  #if ENABLE(APP_BOUND_DOMAINS)
 diff --git a/Source/WebKit/UIProcess/WebPageProxy.messages.in b/Source/WebKit/UIProcess/WebPageProxy.messages.in
-index e546b9c0d5424549b7c9ba06641850c46571f772..8a22191955f253e73bc2d005bff383854f70aef7 100644
+index e546b9c0d5424549b7c9ba06641850c46571f772..1f18b2d98afd154b79488274a912107b2a19b3eb 100644
 --- a/Source/WebKit/UIProcess/WebPageProxy.messages.in
 +++ b/Source/WebKit/UIProcess/WebPageProxy.messages.in
-@@ -27,8 +27,21 @@ Copyright (C) 2010-2024 Apple Inc. All rights reserved.
+@@ -27,8 +27,23 @@ Copyright (C) 2010-2024 Apple Inc. All rights reserved.
      SharedPreferencesNeedsConnection
  ]
  messages -> WebPageProxy {
 +#if PLATFORM(HAIKU)
 +    DidFallBackToSoftwareRenderingHaiku()
++#endif
++#if PLATFORM(HAIKU) || (USE(SUMMIT) && USE(ATSPI))
 +    AccessibilityChangedHaiku(uint64_t focusedNode, String announcement, bool assertive, String nodes, bool treeChanged)
 +#endif
 +#if ENABLE(WEBUSB)
@@ -188222,7 +188455,7 @@ index e546b9c0d5424549b7c9ba06641850c46571f772..8a22191955f253e73bc2d005bff38385
      ShowPage()
      ClosePage()
      RunJavaScriptAlert(WebCore::FrameIdentifier frameID, struct WebKit::FrameInfoData frameInfo, String message) -> () Synchronous
-@@ -339,6 +352,10 @@ messages -> WebPageProxy {
+@@ -339,6 +354,10 @@ messages -> WebPageProxy {
      CheckTextOfParagraph(String text, OptionSet<WebCore::TextCheckingType> checkingTypes, int32_t insertionPoint) -> (Vector<WebCore::TextCheckingResult> results) Synchronous
  #endif
      CheckSpellingOfString(String text) -> (int32_t misspellingLocation, int32_t misspellingLength) Synchronous
@@ -188233,7 +188466,7 @@ index e546b9c0d5424549b7c9ba06641850c46571f772..8a22191955f253e73bc2d005bff38385
      CheckGrammarOfString(String text) -> (Vector<WebCore::GrammarDetail> results, int32_t badGrammarLocation, int32_t badGrammarLength) Synchronous
      SpellingUIIsShowing() -> (bool isShowing) Synchronous
      UpdateSpellingUIWithMisspelledWord(String misspelledWord)
-@@ -359,6 +376,10 @@ messages -> WebPageProxy {
+@@ -359,6 +378,10 @@ messages -> WebPageProxy {
      StartDrag(WebCore::SelectionData selectionData, OptionSet<WebCore::DragOperation> dragOperationMask, std::optional<WebCore::ShareableBitmapHandle> dragImage, WebCore::IntPoint dragImageHotspot)
  #endif
  
@@ -208189,6 +208422,27 @@ index fd9ca6e5b7513a5b9abd78e9fae142ed1af1891c..14d5da999151bef16a6193bd69ef89aa
      return makeUnexpected("Failed to extract snapshot pixel information"_s);
  }
  
+diff --git a/Source/WebKit/UIProcess/wpe/WebPageProxyWPE.cpp b/Source/WebKit/UIProcess/wpe/WebPageProxyWPE.cpp
+index baa5e7fb607972768b847b6f40b56e7bab94a048..c43cbb4b375fc99df2a01936db99a46b227a837c 100644
+--- a/Source/WebKit/UIProcess/wpe/WebPageProxyWPE.cpp
++++ b/Source/WebKit/UIProcess/wpe/WebPageProxyWPE.cpp
+@@ -99,6 +99,16 @@ void WebPageProxy::bindAccessibilityTree(const String& plugID)
+ #endif
+ }
+ 
++#if USE(SUMMIT) && USE(ATSPI)
++// The page's accessibility tree changed while Android's screen reader
++// listens (summit#315), as WebPageProxyHaiku.cpp passes it on for air/OS's.
++void WebPageProxy::accessibilityChangedHaiku(uint64_t focusedNode, String&& announcement, bool assertive, String&& nodes, bool treeChanged)
++{
++    if (RefPtr client = pageClient())
++        client->accessibilityChangedHaiku(focusedNode, announcement, assertive, nodes, treeChanged);
++}
++#endif
++
+ void WebPageProxy::didUpdateEditorState(const EditorState&, const EditorState& newEditorState)
+ {
+     if (!newEditorState.shouldIgnoreSelectionChanges) {
 diff --git a/Source/WebKit/WPEPlatform/wpe/WPEBufferAndroid.cpp b/Source/WebKit/WPEPlatform/wpe/WPEBufferAndroid.cpp
 index 815c718c3b29680e11d35b141e370dbcc71628ae..42c9202d3effacb6809ed165d61d01941645e6a1 100644
 --- a/Source/WebKit/WPEPlatform/wpe/WPEBufferAndroid.cpp
@@ -232266,14 +232520,14 @@ index 8677b9d9f5c1e61cbe8b0a184b669022d8db3eed..3ef5c5295f89885202331129b3eb86ac
  #include "MessageSenderInlines.h"
  #include "WebAuthenticatorCoordinatorProxyMessages.h"
 diff --git a/Source/WebKit/WebProcess/WebCoreSupport/WebChromeClient.cpp b/Source/WebKit/WebProcess/WebCoreSupport/WebChromeClient.cpp
-index 5d337c36f13b7536068905f99d062affc54900c0..b0507aab37d0ee79535dab9d3973aa47b8b99b1e 100644
+index 5d337c36f13b7536068905f99d062affc54900c0..304557060a3e51f3676eac17207c2d76f0f78b76 100644
 --- a/Source/WebKit/WebProcess/WebCoreSupport/WebChromeClient.cpp
 +++ b/Source/WebKit/WebProcess/WebCoreSupport/WebChromeClient.cpp
 @@ -80,6 +80,10 @@
  #include "WebSearchPopupMenu.h"
  #include "WebWorkerClient.h"
  #include <WebCore/AXObjectCache.h>
-+#if PLATFORM(HAIKU)
++#if PLATFORM(HAIKU) || (USE(SUMMIT) && USE(ATSPI))
 +#include <WebCore/AXNotifications.h>
 +#include <WebCore/AccessibilityObject.h>
 +#endif
@@ -232397,13 +232651,14 @@ index 5d337c36f13b7536068905f99d062affc54900c0..b0507aab37d0ee79535dab9d3973aa47
  unsigned WebChromeClient::remoteImagesCountForTesting() const
  {
      RefPtr page = m_page.get();
-@@ -2351,20 +2421,77 @@ void WebChromeClient::setMockWebAuthenticationConfiguration(const MockWebAuthent
+@@ -2351,20 +2421,78 @@ void WebChromeClient::setMockWebAuthenticationConfiguration(const MockWebAuthent
  }
  #endif
  
 -#if PLATFORM(PLAYSTATION)
-+#if PLATFORM(HAIKU)
-+// While air/OS's screen reader listens (WebPageAccessibilityHaiku.cpp).
++#if PLATFORM(HAIKU) || (USE(SUMMIT) && USE(ATSPI))
++// While a screen reader listens (WebPageAccessibilityHaiku.cpp): air/OS's,
++// or Android's through Summit's AccessibilityNodeProvider (summit#315).
 +void WebChromeClient::postAccessibilityNotification(WebCore::AccessibilityObject& object, WebCore::AXNotification notification)
 +{
 +    using enum WebCore::AXNotification;
@@ -232450,12 +232705,12 @@ index 5d337c36f13b7536068905f99d062affc54900c0..b0507aab37d0ee79535dab9d3973aa47
      notImplemented();
  }
 +#endif
-+#if PLATFORM(PLAYSTATION) || PLATFORM(HAIKU)
++#if PLATFORM(PLAYSTATION) || PLATFORM(HAIKU) || (USE(SUMMIT) && USE(ATSPI))
  
 -void WebChromeClient::postAccessibilityNodeTextChangeNotification(WebCore::AccessibilityObject*, WebCore::AXTextChange, unsigned, const String&)
 +void WebChromeClient::postAccessibilityNodeTextChangeNotification(WebCore::AccessibilityObject* object, WebCore::AXTextChange, unsigned, const String&)
  {
-+#if PLATFORM(HAIKU)
++#if PLATFORM(HAIKU) || (USE(SUMMIT) && USE(ATSPI))
 +    // Typing: the screen reader echoes it.
 +    if (RefPtr page = m_page.get(); page && object)
 +        page->accessibilityChangedHaiku(object->objectID().toUInt64(), WebPage::AccessibilityChangeHaiku::Node);
@@ -232468,7 +232723,7 @@ index 5d337c36f13b7536068905f99d062affc54900c0..b0507aab37d0ee79535dab9d3973aa47
 -void WebChromeClient::postAccessibilityFrameLoadingEventNotification(WebCore::AccessibilityObject*, WebCore::AXLoadingEvent)
 +void WebChromeClient::postAccessibilityFrameLoadingEventNotification(WebCore::AccessibilityObject* object, WebCore::AXLoadingEvent)
  {
-+#if PLATFORM(HAIKU)
++#if PLATFORM(HAIKU) || (USE(SUMMIT) && USE(ATSPI))
 +    if (RefPtr page = m_page.get(); page && object)
 +        page->accessibilityChangedHaiku(object->objectID().toUInt64(), WebPage::AccessibilityChangeHaiku::Tree);
 +#else
@@ -232479,7 +232734,7 @@ index 5d337c36f13b7536068905f99d062affc54900c0..b0507aab37d0ee79535dab9d3973aa47
  #endif
  
 diff --git a/Source/WebKit/WebProcess/WebCoreSupport/WebChromeClient.h b/Source/WebKit/WebProcess/WebCoreSupport/WebChromeClient.h
-index b9dbf9818f1d6bff413fdd81160d6c7b794f7a77..a562f874e2d8dd6cb4cc026f035904cff47344e9 100644
+index b9dbf9818f1d6bff413fdd81160d6c7b794f7a77..147e41ff267958742c02041ca68c60629a3a7fcf 100644
 --- a/Source/WebKit/WebProcess/WebCoreSupport/WebChromeClient.h
 +++ b/Source/WebKit/WebProcess/WebCoreSupport/WebChromeClient.h
 @@ -231,6 +231,15 @@ private:
@@ -232513,7 +232768,7 @@ index b9dbf9818f1d6bff413fdd81160d6c7b794f7a77..a562f874e2d8dd6cb4cc026f035904cf
  #endif
  
 -#if PLATFORM(PLAYSTATION)
-+#if PLATFORM(PLAYSTATION) || PLATFORM(HAIKU)
++#if PLATFORM(PLAYSTATION) || PLATFORM(HAIKU) || (USE(SUMMIT) && USE(ATSPI))
      void postAccessibilityNotification(WebCore::AccessibilityObject&, WebCore::AXNotification) final;
      void postAccessibilityNodeTextChangeNotification(WebCore::AccessibilityObject*, WebCore::AXTextChange, unsigned, const String&) final;
      void postAccessibilityFrameLoadingEventNotification(WebCore::AccessibilityObject*, WebCore::AXLoadingEvent) final;
@@ -239280,7 +239535,7 @@ index 79d0d01bad64d238a36b8159489bb510891fc025..be99300ede0e9bd3930d353a5752e959
  
  bool WebCookieJar::isEligibleForCache(WebFrame& frame, const URL& firstPartyForCookies, const URL& resourceURL) const
 diff --git a/Source/WebKit/WebProcess/WebPage/WebPage.cpp b/Source/WebKit/WebProcess/WebPage/WebPage.cpp
-index 11766a98414863026a09ccea0dbbdd432db4444f..b62420b2361264859880de7e8aedd009473026e2 100644
+index 11766a98414863026a09ccea0dbbdd432db4444f..f3f193c58590bd4d0a0b32d397d4eb3c10b41314 100644
 --- a/Source/WebKit/WebProcess/WebPage/WebPage.cpp
 +++ b/Source/WebKit/WebProcess/WebPage/WebPage.cpp
 @@ -162,6 +162,7 @@
@@ -239488,17 +239743,30 @@ index 11766a98414863026a09ccea0dbbdd432db4444f..b62420b2361264859880de7e8aedd009
      }
  #else
      UNUSED_PARAM(viewportArguments);
-@@ -4707,6 +4795,9 @@ void WebPage::connectInspector(Inspector::FrontendChannel::ConnectionType connec
+@@ -3913,6 +4001,12 @@ void WebPage::pageDidScroll()
+ 
+ void WebPage::pageStoppedScrolling()
+ {
++#if PLATFORM(HAIKU) || (USE(SUMMIT) && USE(ATSPI))
++    // Where a screen reader's nodes are on the screen changed (summit#315:
++    // Android's touch exploration finds them by their bounds).
++    if (m_accessibilityBridgeHaiku)
++        accessibilityChangedHaiku(0, AccessibilityChangeHaiku::Tree);
++#endif
+     // Maintain the current history item's scroll position up-to-date.
+     if (RefPtr frame = m_mainFrame->coreLocalFrame())
+         frame->loader().history().saveScrollPositionAndViewStateToItem(protect(frame->loader().history().currentItem()).get());
+@@ -4707,6 +4801,9 @@ void WebPage::connectInspector(Inspector::FrontendChannel::ConnectionType connec
  void WebPage::disconnectInspector()
  {
      ensureInspectorTarget()->disconnect();
-+#if PLATFORM(HAIKU)
++#if PLATFORM(HAIKU) || (USE(SUMMIT) && USE(ATSPI))
 +    accessibilityAfterInspectorHaiku();
 +#endif
  }
  
  void WebPage::sendMessageToTargetBackend(const String& message)
-@@ -4997,7 +5088,17 @@ void WebPage::setUserAgent(String&& userAgent)
+@@ -4997,7 +5094,17 @@ void WebPage::setUserAgent(String&& userAgent)
  
  void WebPage::setHasCustomUserAgent(bool hasCustomUserAgent)
  {
@@ -239516,7 +239784,7 @@ index 11766a98414863026a09ccea0dbbdd432db4444f..b62420b2361264859880de7e8aedd009
  }
  
  void WebPage::suspendActiveDOMObjectsAndAnimations()
-@@ -5461,7 +5562,7 @@ void WebPage::updatePreferences(const WebPreferencesStore& store)
+@@ -5461,7 +5568,7 @@ void WebPage::updatePreferences(const WebPreferencesStore& store)
  
      updateSettingsGenerated(store, settings);
  
@@ -239525,7 +239793,7 @@ index 11766a98414863026a09ccea0dbbdd432db4444f..b62420b2361264859880de7e8aedd009
      if (!settings.acceleratedCompositingEnabled()) {
          WEBPAGE_RELEASE_LOG(Layers, "updatePreferences: acceleratedCompositingEnabled setting was false. WebKit cannot function in this mode; changing setting to true");
          settings.setAcceleratedCompositingEnabled(true);
-@@ -5719,10 +5820,11 @@ void WebPage::didUpdateRendering(OptionSet<DidUpdateRenderingFlags> flags)
+@@ -5719,10 +5826,11 @@ void WebPage::didUpdateRendering(OptionSet<DidUpdateRenderingFlags> flags)
  #endif
      }
  
@@ -239541,11 +239809,11 @@ index 11766a98414863026a09ccea0dbbdd432db4444f..b62420b2361264859880de7e8aedd009
          m_didUpdateRenderingAfterCommittingLoad = true;
          send(Messages::WebPageProxy::DidUpdateRenderingAfterCommittingLoad());
      }
-@@ -7847,6 +7949,13 @@ void WebPage::didChangeSelection(LocalFrame& frame)
+@@ -7847,6 +7955,13 @@ void WebPage::didChangeSelection(LocalFrame& frame)
  {
      didChangeSelectionOrOverflowScrollPosition();
  
-+#if PLATFORM(HAIKU)
++#if PLATFORM(HAIKU) || (USE(SUMMIT) && USE(ATSPI))
 +    // air/OS's screen reader follows the caret (summit#226); WebCore tells
 +    // only the Cocoa and ATSPI ports' accessibility when it moves.
 +    if (m_accessibilityBridgeHaiku)
@@ -239555,7 +239823,7 @@ index 11766a98414863026a09ccea0dbbdd432db4444f..b62420b2361264859880de7e8aedd009
      if (m_userIsInteracting && frame.selection().isRange())
          m_userInteractionsSincePageTransition.add(UserInteractionFlag::SelectedRange);
  
-@@ -8450,6 +8559,13 @@ void WebPage::didCommitLoad(WebFrame* frame)
+@@ -8450,6 +8565,13 @@ void WebPage::didCommitLoad(WebFrame* frame)
      dismissVolumetricScenesForDetachedElements();
  #endif
  
@@ -239569,7 +239837,7 @@ index 11766a98414863026a09ccea0dbbdd432db4444f..b62420b2361264859880de7e8aedd009
      if (frame->isMainFrame())
          m_textManipulationIncludesSubframes = false;
      else if (m_textManipulationIncludesSubframes)
-@@ -8503,6 +8619,15 @@ void WebPage::didCommitLoad(WebFrame* frame)
+@@ -8503,6 +8625,15 @@ void WebPage::didCommitLoad(WebFrame* frame)
              scalePage(1, IntPoint());
      }
  
@@ -239586,7 +239854,7 @@ index 11766a98414863026a09ccea0dbbdd432db4444f..b62420b2361264859880de7e8aedd009
      m_pageScrolledHysteresis.cancel();
  
 diff --git a/Source/WebKit/WebProcess/WebPage/WebPage.h b/Source/WebKit/WebProcess/WebPage/WebPage.h
-index 5dfb080fb516a2c8bd2ec72245babd8c28d926bf..05715246bd6e17526eda63d894ca6d7b0e293691 100644
+index 5dfb080fb516a2c8bd2ec72245babd8c28d926bf..81d9c619ba2bec36016489fb86ef701314164518 100644
 --- a/Source/WebKit/WebProcess/WebPage/WebPage.h
 +++ b/Source/WebKit/WebProcess/WebPage/WebPage.h
 @@ -25,6 +25,10 @@
@@ -239608,7 +239876,7 @@ index 5dfb080fb516a2c8bd2ec72245babd8c28d926bf..05715246bd6e17526eda63d894ca6d7b
  class CachedPage;
  class CaptureDevice;
  class DocumentLoader;
-@@ -925,6 +930,37 @@ public:
+@@ -925,6 +930,39 @@ public:
      bool suspendForProcessSwap();
  
      void sendSetWindowFrame(const WebCore::FloatRect&);
@@ -239630,7 +239898,9 @@ index 5dfb080fb516a2c8bd2ec72245babd8c28d926bf..05715246bd6e17526eda63d894ca6d7b
 +    void mediaRemoteCommandHaiku(String&& command);
 +    void exitPictureInPictureHaiku();
 +    void runBookmarkletHaiku(URL&&, WebCore::ScriptExecutionContextIdentifier, CompletionHandler<void(String&&)>&&);
-+    // air/OS's screen reader (WebPageAccessibilityHaiku.cpp, summit#226):
++#endif
++#if PLATFORM(HAIKU) || (USE(SUMMIT) && USE(ATSPI))
++    // air/OS's screen reader, and Android's (summit#315) (WebPageAccessibilityHaiku.cpp, summit#226):
 +    // the page's accessibility tree as JSON (enabled false turns it off),
 +    // an action on one of its nodes, and a change WebCore reported.
 +    void accessibilityTreeHaiku(bool enabled, CompletionHandler<void(String&&)>&&);
@@ -239646,7 +239916,7 @@ index 5dfb080fb516a2c8bd2ec72245babd8c28d926bf..05715246bd6e17526eda63d894ca6d7b
  
      double textZoomFactor() const;
      void didSetTextZoomFactor(double);
-@@ -1906,7 +1942,7 @@ public:
+@@ -1906,7 +1944,7 @@ public:
  #if ENABLE(WK_WEB_EXTENSIONS)
      WebExtensionControllerProxy* webExtensionControllerProxy() const
      {
@@ -239655,7 +239925,7 @@ index 5dfb080fb516a2c8bd2ec72245babd8c28d926bf..05715246bd6e17526eda63d894ca6d7b
          return m_webExtensionController.get();
  #else
          return nullptr;
-@@ -2534,6 +2570,13 @@ private:
+@@ -2534,6 +2572,13 @@ private:
      void runJavaScript(WebFrame*, RunJavaScriptParameters&&, ContentWorldIdentifier, bool, CompletionHandler<void(RunJavaScriptResult&&)>&&);
      void runJavaScriptInFrameInScriptWorld(RunJavaScriptParameters&&, std::optional<WebCore::FrameIdentifier>, const ContentWorldData&, bool, CompletionHandler<void(RunJavaScriptResult&&)>&&);
      void clearContentWorld(ContentWorldIdentifier, CompletionHandler<void()>&&);
@@ -239669,7 +239939,7 @@ index 5dfb080fb516a2c8bd2ec72245babd8c28d926bf..05715246bd6e17526eda63d894ca6d7b
      void getAccessibilityTreeData(CompletionHandler<void(const std::optional<IPC::SharedBufferReference>&)>&&);
      void updateRenderingWithForcedRepaint(CompletionHandler<void()>&&);
      void takeSnapshot(WebCore::IntRect snapshotRect, WebCore::IntSize bitmapSize, SnapshotOptions, CompletionHandler<void(std::optional<ImageBufferBackendHandle>&&, WebCore::Headroom)>&&);
-@@ -3087,8 +3130,28 @@ private:
+@@ -3087,8 +3132,28 @@ private:
  
      const Ref<WebUserContentController> m_userContentController;
  
@@ -239701,7 +239971,7 @@ index 5dfb080fb516a2c8bd2ec72245babd8c28d926bf..05715246bd6e17526eda63d894ca6d7b
  
      const UniqueRef<WebScreenOrientationManager> m_screenOrientationManager;
 diff --git a/Source/WebKit/WebProcess/WebPage/WebPage.messages.in b/Source/WebKit/WebProcess/WebPage/WebPage.messages.in
-index 483df2ae00809b454f95152d8d8bb462a150fe22..edd77e77f33fb7387b291fe80dee88e41764b150 100644
+index 483df2ae00809b454f95152d8d8bb462a150fe22..aa1a61fd66b75651912e3cf29f28cbc20f290be2 100644
 --- a/Source/WebKit/WebProcess/WebPage/WebPage.messages.in
 +++ b/Source/WebKit/WebProcess/WebPage/WebPage.messages.in
 @@ -288,6 +288,11 @@ messages -> WebPage WantsAsyncDispatchMessage {
@@ -239716,10 +239986,14 @@ index 483df2ae00809b454f95152d8d8bb462a150fe22..edd77e77f33fb7387b291fe80dee88e4
  
      ClearContentWorld(WebKit::ContentWorldIdentifier worldIdentifier) -> ()
  
-@@ -549,6 +554,17 @@ messages -> WebPage WantsAsyncDispatchMessage {
+@@ -549,6 +554,19 @@ messages -> WebPage WantsAsyncDispatchMessage {
  #endif
      DrawToPDF(std::optional<WebCore::FloatRect> rect, bool allowTransparentBackground) -> (RefPtr<WebCore::SharedBuffer> data)
  #endif
++#if PLATFORM(HAIKU) || (USE(SUMMIT) && USE(ATSPI))
++    AccessibilityTreeHaiku(bool enabled) -> (String json)
++    AccessibilityActionHaiku(uint64_t node, uint32_t action)
++#endif
 +#if PLATFORM(HAIKU)
 +    RunBookmarkletHaiku(URL url, WebCore::ScriptExecutionContextIdentifier documentIdentifier) -> (String error)
 +    EnterPictureInPictureHaiku(String token, String target, WebCore::IntSize size)
@@ -239727,14 +240001,12 @@ index 483df2ae00809b454f95152d8d8bb462a150fe22..edd77e77f33fb7387b291fe80dee88e4
 +    PictureInPictureCommandHaiku(String command)
 +    MediaRemoteCommandHaiku(String command)
 +    ExitPictureInPictureHaiku()
-+    AccessibilityTreeHaiku(bool enabled) -> (String json)
-+    AccessibilityActionHaiku(uint64_t node, uint32_t action)
 +    DrawPagesForPrintingHaiku(WebCore::FrameIdentifier frameID, struct WebKit::PrintInfo printInfo, uint32_t first, uint32_t count, float rasterScale, bool printBackgrounds) -> (std::optional<WebCore::SharedMemory::Handle> data, uint32_t pageCount, WebCore::IntSize pageSize)
 +#endif
  #if PLATFORM(GTK)
      DrawPagesForPrinting(WebCore::FrameIdentifier frameID, struct WebKit::PrintInfo printInfo) -> (std::optional<WebCore::SharedMemory::Handle> data, WebCore::ResourceError error)
      DrawPagesForPrintingDuringDOMPrintOperation(WebCore::FrameIdentifier frameID, struct WebKit::PrintInfo printInfo) -> (std::optional<WebCore::SharedMemory::Handle> data, WebCore::ResourceError error) AllowedWhenWaitingForSyncReplyDuringUnboundedIPC
-@@ -631,6 +647,9 @@ messages -> WebPage WantsAsyncDispatchMessage {
+@@ -631,6 +649,9 @@ messages -> WebPage WantsAsyncDispatchMessage {
      SetWritingSuggestion(String text, struct WebKit::EditingRange selectionRange)
      ConfirmCompositionAsync()
  #endif

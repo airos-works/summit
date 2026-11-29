@@ -42,6 +42,7 @@ import android.view.SurfaceView;
 import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowManager;
+import android.view.accessibility.AccessibilityNodeProvider;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
 import android.view.inputmethod.InputMethodManager;
@@ -164,6 +165,8 @@ public class WebView extends FrameLayout {
     // Counts the pages that come and go, so that the input connection made for one page ignores the next.
     private int pageGeneration;
     private PageSurfaceView surfaceView;
+    // What screen readers see of the page (summit#315): made when one first asks for the nodes of the surface.
+    private @Nullable PageAccessibility accessibility;
     // Gives the page the mouse over the view as a mouse, not as touches. Package-private: used by the surface inner
     // class (avoids a synthetic accessor).
     final MouseInput mouse = new MouseInput(this);
@@ -466,6 +469,8 @@ public class WebView extends FrameLayout {
         newPage.resize(size[0], size[1]);
         if (attachedSurface != null)
             showPage();
+        if (accessibility != null)
+            accessibility.pageChanged();
     }
 
     // Takes the page out of the view, and returns it. The order matters: the page is hidden and loses the focus while
@@ -500,7 +505,15 @@ public class WebView extends FrameLayout {
         pageGeneration++;
         if (inputMethodConnected)
             releaseInputMethod();
+        if (accessibility != null)
+            accessibility.pageChanged();
         return oldPage;
+    }
+
+    // The page loaded a document, which may be in another web process: screen readers get its tree.
+    void pageLoadedForAccessibility() {
+        if (accessibility != null)
+            accessibility.pageChanged();
     }
 
     // The page leaves the view before it is destroyed. The view keeps the page it made, as WebView.destroy() does, so
@@ -624,6 +637,10 @@ public class WebView extends FrameLayout {
         boolean destroyPage = ownsPage;
         WebPage oldPage = detachPage();
         ownsPage = false;
+        if (accessibility != null) {
+            accessibility.destroy();
+            accessibility = null;
+        }
         wpeToplevel.destroy();
         wpeToplevel = null;
         if (oldPage != null && destroyPage) {
@@ -1712,6 +1729,37 @@ public class WebView extends FrameLayout {
         @Override
         public boolean onHoverEvent(MotionEvent event) {
             return mouse.onHoverEvent(event) || super.onHoverEvent(event);
+        }
+
+        // Screen readers see the page's accessibility tree as virtual views of the surface (summit#315).
+        @Override
+        public AccessibilityNodeProvider getAccessibilityNodeProvider() {
+            if (wpeToplevel == null)
+                return super.getAccessibilityNodeProvider();
+            if (accessibility == null) {
+                accessibility = new PageAccessibility(this, new PageAccessibility.Host() {
+                    @Override
+                    public WebKitWebView webView() {
+                        return getInternalWebKitWebView();
+                    }
+
+                    @Override
+                    public float scale() {
+                        return wpeToplevel != null ? wpeToplevel.getScale()
+                                                   : getResources().getDisplayMetrics().density;
+                    }
+                });
+            }
+            accessibility.start();
+            return accessibility;
+        }
+
+        // Touch exploration finds the node under the finger.
+        @Override
+        public boolean dispatchHoverEvent(MotionEvent event) {
+            if (accessibility != null && accessibility.dispatchHoverEvent(event))
+                return true;
+            return super.dispatchHoverEvent(event);
         }
 
         @Override

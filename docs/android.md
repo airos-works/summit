@@ -426,6 +426,18 @@ Done:
       cerbero (`tools/android/cerbero-recipes`). Certificates are judged by
       the session's TLS policy, as page loads on soup are. The 50 Interop
       WebTransport tests score as air/OS.
+- [x] Screen readers (TalkBack, Switch Access, Voice Access; #315): pages
+      are read as on air/OS, from the same web-process code
+      (`WebPageAccessibilityHaiku.cpp`: the accessibility tree as JSON, node
+      updates, live regions, actions), which WPE's AT-SPI notifications feed
+      too. wpeview's `PageAccessibility` gives the tree to Android as virtual
+      views of the page's surface: roles as widget classes, names, values,
+      states, bounds (fetched again when scrolling stops), touch
+      exploration, click, focus, increment/decrement, expand/collapse and
+      live-region announcements. Nothing runs until a screen reader asks,
+      and the page drops its tree when accessibility is turned off.
+      `adb shell setprop log.tag.WPEAccessibility DEBUG` logs the nodes it
+      gives and the actions it gets.
 - [x] Autoplay follows Summit's setting as on air/OS (allow, block audio,
       block: WebKit's autoplay policy, applied per page by wpeview).
 - [x] Fetch upload streams (a `ReadableStream` request body) on libsoup, as

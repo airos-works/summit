@@ -72,6 +72,21 @@ Note the result next to each item (pass, fail and what happened), with the date.
 3. Long-press a link: the extensions' menu items are there and work.
 4. Restart Summit: extensions and their menu items are still there.
 
+## 6b. Screen reader (TalkBack)
+
+Settings > Accessibility > TalkBack on. On a page with headings, links, a
+form and a list (Wikipedia is good):
+
+1. Swipe right through the page: each heading, link, button and field is read
+   with its role ("heading", "link", "button", "edit box"), in reading order.
+2. Touch and drag over the page: what is under the finger is read and boxed.
+3. Double-tap a link (it opens), a check box (its state is read), a text
+   field (the keyboard opens; type, and what is typed is echoed).
+4. Scroll with two fingers, then touch the page again: the box is on what is
+   under the finger, not where it was before scrolling.
+5. A page that updates itself (a chat, a live score): the update is read.
+6. TalkBack off: the page is as fast as before.
+
 ## 7. Battery and heat
 
 1. Browse normally for 30 minutes on battery (not charging), then note the battery
