@@ -96,6 +96,17 @@ build produces one APK per staged ABI.
   `lib*.so` files. `--sysroot` stages from a WPE Android prebuilt package
   instead, which helps when working on the app without an engine build.
 
+### One command, and CI
+
+`tools/android/ci-build-apk.sh [OUT_DIR] [ABI...]` does all of the above from a
+checkout: the engine tree (`tools/prepare-webkit.py`, unless
+`SUMMIT_ENGINE_SOURCE` names one), the dependencies, the engine per ABI (PGO
+with `SUMMIT_ANDROID_PGO_PROFILE`), staging, and the debug and unsigned release
+APKs into OUT_DIR with `build-info.txt`. `.github/workflows/android.yml` runs it
+by hand (workflow_dispatch) on a self-hosted runner labelled `airos-android`;
+none is registered yet, and the release APKs still need a signing step with the
+store key.
+
 ### Release builds
 
 `./gradlew :app:assembleRelease` makes `app-<abi>-release-unsigned.apk` (R8,

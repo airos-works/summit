@@ -1,0 +1,31 @@
+# Builds Summit's Android APKs (debug, and release unsigned) with
+# tools/android/ci-build-apk.sh and keeps them as the run's artifacts.
+#
+# Manual for now: it needs a self-hosted runner labelled airos-android on a machine
+# with the Android SDK and NDK (~/android/README.md) and room for cerbero's
+# prefixes and the engine builds (SUMMIT_ANDROID_ROOT, ~100 GB). The first run
+# builds the dependencies and engines (hours); later ones are incremental. Once
+# such a runner exists, add the push and schedule triggers of airos.yml, and a
+# signing step for the release APKs with the store key from the repository's
+# secrets.
+name: Android build
+
+on:
+  workflow_dispatch:
+    inputs:
+      abis:
+        description: 'ABIs to build (arm64 x86_64)'
+        default: 'arm64 x86_64'
+
+jobs:
+  apk:
+    runs-on: [self-hosted, airos-android]
+    timeout-minutes: 720
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: tools/android/ci-build-apk.sh "$RUNNER_TEMP/apk" ${{ inputs.abis }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: summit-android-apks
+          path: ${{ runner.temp }}/apk

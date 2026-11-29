@@ -1,0 +1,67 @@
+#!/bin/bash
+# Builds Summit's Android APKs from a checkout, start to end, for CI (and by hand):
+# the engine tree from the pinned WebKit revision and engine/patches, the cerbero
+# dependencies, the engine for each ABI, the staged libraries, then the debug and
+# release APKs.
+#
+#   tools/android/ci-build-apk.sh [OUT_DIR] [ABI...]        (ABIs: arm64 x86_64; default both)
+#
+# Needs the Android SDK and NDK as ~/android/README.md sets them up (. ~/android/env.sh),
+# and room under SUMMIT_ANDROID_ROOT (cerbero's prefixes and the engine builds: ~100 GB).
+# Everything is incremental: a first run takes hours (dependencies and engines), later
+# ones minutes plus whatever the engine patch changed.
+#
+# Environment:
+#   SUMMIT_ENGINE_SOURCE        an engine tree to build instead of materializing one
+#                               (tools/prepare-webkit.py into $SUMMIT_ANDROID_ROOT/webkit-ci)
+#   SUMMIT_ANDROID_PGO_PROFILE  a .profdata for the arm64 engine (docs/android.md, PGO)
+#   SUMMIT_ANDROID_JOBS         parallel jobs (default: the build scripts' own)
+#
+# Output: OUT_DIR (default build/android-apk) gets summit-<abi>-debug.apk and
+# summit-<abi>-release-unsigned.apk, and build-info.txt (commit, engine patch hash).
+# Release APKs are unsigned: CI signs them with the store key from its secrets.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+OUT="${1:-$ROOT/build/android-apk}"
+shift || true
+ABIS=("$@")
+[ ${#ABIS[@]} -gt 0 ] || ABIS=(arm64 x86_64)
+
+[ -n "${ANDROID_HOME:-}" ] || . ~/android/env.sh
+. "$ROOT/tools/android/env.sh"
+mkdir -p "$OUT"
+
+if [ -z "${SUMMIT_ENGINE_SOURCE:-}" ]; then
+    export SUMMIT_ENGINE_SOURCE="$SUMMIT_ANDROID_ROOT/webkit-ci"
+    echo "== engine source: $SUMMIT_ENGINE_SOURCE"
+    python3 "$ROOT/tools/prepare-webkit.py" --destination "$SUMMIT_ENGINE_SOURCE"
+fi
+
+for abi in "${ABIS[@]}"; do
+    echo "== $abi: dependencies"
+    "$ROOT/tools/android/build-deps.sh" "$abi"
+    echo "== $abi: engine"
+    if [ "$abi" = arm64 ] && [ -n "${SUMMIT_ANDROID_PGO_PROFILE:-}" ]; then
+        SUMMIT_ANDROID_PGO="use:$SUMMIT_ANDROID_PGO_PROFILE" "$ROOT/tools/android/build-engine.sh" "$abi" install
+    else
+        SUMMIT_ANDROID_PGO= "$ROOT/tools/android/build-engine.sh" "$abi" install
+    fi
+    echo "== $abi: staging"
+    python3 "$ROOT/tools/android/stage-engine.py" "$abi"
+done
+
+echo "== APKs"
+(cd "$ROOT/android" && ./gradlew --no-daemon -q :app:assembleDebug :app:assembleRelease)
+
+for abi in "${ABIS[@]}"; do
+    case "$abi" in arm64) apkabi=arm64-v8a ;; *) apkabi=$abi ;; esac
+    cp "$ROOT/android/app/build/outputs/apk/debug/app-$apkabi-debug.apk" "$OUT/summit-$apkabi-debug.apk"
+    cp "$ROOT/android/app/build/outputs/apk/release/app-$apkabi-release-unsigned.apk" "$OUT/summit-$apkabi-release-unsigned.apk"
+done
+{
+    echo "commit $(git -C "$ROOT" rev-parse HEAD)"
+    echo "engine patch $(sha256sum "$ROOT/engine/patches/0001-haiku-port.patch" | cut -d' ' -f1)"
+    echo "pgo ${SUMMIT_ANDROID_PGO_PROFILE:-none}"
+} > "$OUT/build-info.txt"
+ls -la "$OUT"
