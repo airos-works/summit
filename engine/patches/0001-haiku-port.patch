@@ -150680,7 +150680,7 @@ index 0000000000000000000000000000000000000000..d8db971013dac85e18ac70577aaa3042
 +
 +} // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/Automation/libwpe/WebAutomationSessionWPE.cpp b/Source/WebKit/UIProcess/Automation/libwpe/WebAutomationSessionWPE.cpp
-index 0be3cf86b341c59f365d44be8e01772153d4b720..f470f0fadce90ab84179a65681a6a7ac84e784cb 100644
+index 0be3cf86b341c59f365d44be8e01772153d4b720..a2620f66e692f458b3f71057517c945f8071bc5b 100644
 --- a/Source/WebKit/UIProcess/Automation/libwpe/WebAutomationSessionWPE.cpp
 +++ b/Source/WebKit/UIProcess/Automation/libwpe/WebAutomationSessionWPE.cpp
 @@ -32,6 +32,7 @@
@@ -150691,7 +150691,51 @@ index 0be3cf86b341c59f365d44be8e01772153d4b720..f470f0fadce90ab84179a65681a6a7ac
  #include <optional>
  #include <wtf/glib/GRefPtr.h>
  #include <wtf/glib/GUniquePtr.h>
-@@ -488,7 +489,18 @@ void WebAutomationSession::platformSimulateWheelInteraction(WebPageProxy& page,
+@@ -132,7 +133,21 @@ static void doMouseEvent(WebPageProxy& page, const WebCore::IntPoint& location,
+ static void doMotionEvent(WebPageProxy& page, const WebCore::IntPoint& location, uint32_t modifiers)
+ {
+     auto* view = page.wpeView();
+-    GRefPtr<WPEEvent> event = adoptGRef(wpe_event_pointer_move_new(WPE_EVENT_POINTER_MOVE, view, WPE_INPUT_SOURCE_MOUSE, 0, static_cast<WPEModifiers>(modifiers), location.x(), location.y(), 0, 0));
++    double deltaX = 0;
++    double deltaY = 0;
++#if USE(SUMMIT)
++    // A mouse's moves carry how far it moved (movementX and movementY), as
++    // real ones do: from the last place WebDriver put the pointer in the view.
++    static GQuark lastLocationQuark = g_quark_from_static_string("summit-automation-pointer-location");
++    if (auto* last = static_cast<WebCore::IntPoint*>(g_object_get_qdata(G_OBJECT(view), lastLocationQuark))) {
++        deltaX = location.x() - last->x();
++        deltaY = location.y() - last->y();
++    }
++    g_object_set_qdata_full(G_OBJECT(view), lastLocationQuark, new WebCore::IntPoint(location), [](gpointer data) {
++        delete static_cast<WebCore::IntPoint*>(data);
++    });
++#endif
++    GRefPtr<WPEEvent> event = adoptGRef(wpe_event_pointer_move_new(WPE_EVENT_POINTER_MOVE, view, WPE_INPUT_SOURCE_MOUSE, 0, static_cast<WPEModifiers>(modifiers), location.x(), location.y(), deltaX, deltaY));
+     wpe_view_event(view, event.get());
+ }
+ 
+@@ -160,10 +175,20 @@ static unsigned libWPEMouseButtonToWPEButton(MouseButton button)
+     case MouseButton::None:
+     case MouseButton::Left:
+         return 1;
++#if USE(SUMMIT)
++    // The WPE platform's numbering (WebEventFactoryWPE: 2 is the middle
++    // button, 3 the right one), not libwpe's: a right click arrived as a
++    // middle one, so no contextmenu, and a chorded middle press as a right one.
++    case MouseButton::Middle:
++        return 2;
++    case MouseButton::Right:
++        return 3;
++#else
+     case MouseButton::Middle:
+         return 3;
+     case MouseButton::Right:
+         return 2;
++#endif
+     default:
+         return 1;
+     }
+@@ -488,7 +513,18 @@ void WebAutomationSession::platformSimulateWheelInteraction(WebPageProxy& page,
  
  #if ENABLE(WPE_PLATFORM)
      auto* view = page.wpeView();
