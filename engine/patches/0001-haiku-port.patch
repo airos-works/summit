@@ -260105,10 +260105,10 @@ index 0000000000000000000000000000000000000000..e305b16e23335a0604dfd568802fe3b3
 +    SET_AND_EXPOSE_TO_BUILD(USE_SUMMIT_EXTENSIONS ON)
 +endif ()
 diff --git a/Source/cmake/OptionsWPE.cmake b/Source/cmake/OptionsWPE.cmake
-index 4e3043d6e2a063a9d12bb4865efeb5e523839414..9744ea9fabf69e27eec04150842046052a3305f6 100644
+index 4e3043d6e2a063a9d12bb4865efeb5e523839414..7294984ef99a140bc51dd4d1a3958b51a039dbe6 100644
 --- a/Source/cmake/OptionsWPE.cmake
 +++ b/Source/cmake/OptionsWPE.cmake
-@@ -29,6 +29,26 @@ if (NOT TARGET SQLite3::SQLite3) # CMake < 4.3
+@@ -29,6 +29,31 @@ if (NOT TARGET SQLite3::SQLite3) # CMake < 4.3
      add_library(SQLite3::SQLite3 ALIAS SQLite::SQLite3)
  endif ()
  
@@ -260130,12 +260130,17 @@ index 4e3043d6e2a063a9d12bb4865efeb5e523839414..9744ea9fabf69e27eec0415084204605
 +    elseif (SUMMIT_ANDROID_PGO_USE)
 +        add_compile_options(-fprofile-use=${SUMMIT_ANDROID_PGO_USE} -Wno-profile-instr-unprofiled -Wno-profile-instr-out-of-date -Wno-backend-plugin)
 +    endif ()
++    # Calls inside libWPEWebKit (WTF, JavaScriptCore and WebCore in one
++    # library) to its exported functions go straight to them, not through
++    # the PLT, as air/OS's engine links (OptionsHaiku.cmake: Speedometer +40%
++    # there). Nothing interposes the engine's functions on Android.
++    add_link_options(-Wl,-Bsymbolic-functions)
 +endif ()
 +
  if (ANDROID)
      find_package(Android REQUIRED COMPONENTS Android Log)
  
-@@ -158,8 +178,31 @@ WEBKIT_OPTION_DEPEND(ENABLE_WEBXR ENABLE_GAMEPAD)
+@@ -158,8 +183,31 @@ WEBKIT_OPTION_DEPEND(ENABLE_WEBXR ENABLE_GAMEPAD)
  
  include(GStreamerDependencies)
  
