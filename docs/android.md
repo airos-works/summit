@@ -440,13 +440,13 @@ Measured on 30 November 2026:
   Android cause is fixed (ICU 78.3, nested fullscreen, label names on AT-SPI,
   `requestVideoFrameCallback` on hidden videos); `font-size-adjust-014` is
   flaky (a web-font race, 1 pass in 5). Of the ten 2025+2026 differences:
-  three pass with the current build; four reftests (two view transitions, two
-  backdrop filters) differ only on the emulator's GL renderer and pass on
-  the phone (Adreno); `anchor-scroll-position-try-014` expects classic scroll
-  bars (Android's are overlay, as mobile Chrome's); two
-  (`largest-contentful-paint/video-play-after-poster`,
-  `navigate-initial-about-blank`) time out only under wptrunner and pass in
-  the same WebDriver flow driven by hand.
+  three pass with the current build; the two backdrop-filter reftests differ
+  only on the emulator's GL renderer (unantialiased rounded clip) and pass on
+  the phone (Adreno); `largest-contentful-paint/video-play-after-poster` and
+  `navigate-initial-about-blank` time out only on the emulator and pass on
+  the phone; the two view-transition reftests pass on the phone in one run
+  of two; `anchor-scroll-position-try-014` expects classic scroll bars
+  (Android's are overlay, as mobile Chrome's).
 - WebExtension API surface (`tools/android/extension-surface/run.sh`, a
   probe that lists what `browser` and `chrome` hold at run time, against the
   IDL air/OS builds): Manifest V2, 38 of 41 namespaces and all 402 of their
@@ -459,8 +459,8 @@ Next, in order:
 1. Speed and power on the phone, release builds: Speedometer 3.1 against
    Chrome (#307 canvas flush, #308 the remaining gap), browsing CPU against
    Firefox (#311), the video overlay (#309), the portrait stall's cause (#310).
-2. Interop: the two wptrunner-only timeouts; WPT on the phone (its harness
-   loses `__wptrunner_process_next_event`).
+2. Interop: the view-transition reftests' variance on the phone; a full run
+   on the phone (`run-wpt.sh` reaches a phone's proxy through adb reverse).
 3. Extensions: menu item icons are not kept across restarts (the items
    are).
 4. CI: push and schedule triggers once the manual runs pass, and a signing

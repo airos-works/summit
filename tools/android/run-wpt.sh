@@ -55,6 +55,14 @@ for serial in ${SERIALS:-$("$ADB" get-serialno)}; do close_error_dialogs "$seria
 TEST_ENV=${SUMMIT_TEST_ENV-SUMMIT_OVERLAY_SCROLLBARS=0 WEBKIT_SKIA_ENABLE_CPU_RENDERING=1}
 on_devices shell "run-as works.airos.summit sh -c 'printf \"%s\\n\" $TEST_ENV > files/summit.env'"
 proxy=
+# A phone or tablet reaches this host's proxy through adb reverse: 10.0.2.2 (the
+# default) is only the emulator's alias for its host.
+if [ -z "${SUMMIT_ANDROID_PROXY:-}" ]; then
+    for serial in ${SERIALS:-$("$ADB" get-serialno)}; do
+        case "$serial" in emulator-*) ;; *) export SUMMIT_ANDROID_PROXY=127.0.0.1:8899 ;; esac
+    done
+    [ -n "${SUMMIT_ANDROID_PROXY:-}" ] && on_devices reverse tcp:8899 tcp:8899 > /dev/null
+fi
 # SUMMIT_ANDROID_PROXY=none: devices with hosts entries for wpt's names.
 if [ "${SUMMIT_ANDROID_PROXY:-}" != none ]; then
     python3 "$KIT/wpt-proxy.py" --port 8899 > "$OUT.proxy.log" 2>&1 &
