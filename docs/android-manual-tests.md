@@ -93,7 +93,8 @@ Note the result next to each item (pass, fail and what happened), with the date.
 
 The full runs on 30 Nov left some tests failing only on the phone (see
 docs/android.md). Re-run them with screenshots kept, phone unlocked and
-folded:
+folded (the four accessibility tests should now pass: phone runs get 3x
+the time):
 
     . ~/android/env.sh
     ANDROID_SERIAL=<phone> tools/android/run-wpt.sh \

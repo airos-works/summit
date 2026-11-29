@@ -77,6 +77,16 @@ cleanup() {
 }
 trap cleanup EXIT
 PROCESSES=$(echo ${SUMMIT_ANDROID_SERIALS:-x} | wc -w)
+# A phone answers WebDriver over (often wireless) adb, ~150 ms a command:
+# tests that ask for many computed roles or labels (html-aam/names: 128) ran
+# out of their 10 s half-way on the OPPO. Phones get 3x the time, unless the
+# arguments say otherwise (SUMMIT_ANDROID_TIMEOUT_MULTIPLIER).
+MULTIPLIER=()
+case " $* " in *" --timeout-multiplier"*) ;; *)
+    for serial in ${SERIALS:-$("$ADB" get-serialno)}; do
+        case "$serial" in emulator-*) ;; *) MULTIPLIER=(--timeout-multiplier="${SUMMIT_ANDROID_TIMEOUT_MULTIPLIER:-3}") ;; esac
+    done ;;
+esac
 # Each summit-webdriver takes its own device of the fleet.
 [ -n "${SUMMIT_ANDROID_SERIALS:-}" ] && unset ANDROID_SERIAL
 
@@ -88,4 +98,4 @@ WPT_SERVER_HOST=127.0.0.1 ./wpt run webkit --webkit-port=summit-android \
     --processes="$PROCESSES" --no-fail-on-unexpected --no-pause-after-test \
     --test-types testharness reftest print-reftest crashtest --enable-webtransport-h3 \
     --log-wptreport="$OUT.json" --log-mach="$OUT.log" --log-mach-level=info \
-    "$@"
+    "${MULTIPLIER[@]}" "$@"

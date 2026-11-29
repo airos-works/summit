@@ -460,10 +460,13 @@ Measured on 30 November 2026:
   tests failed because libsoup spoke only HTTP/1.1 through a proxy, fixed
   since (libsoup patch 0002: they pass through the proxy, and the 490
   fetch, WebSocket, storage-access and navigation tests show no change). 2024: 99.54 %
-  against 99.85 % (2,897 tests). Differences seen only on the phone and
-  still to explain: the four accessibility-name/role tests time out
+  against 99.85 % (2,897 tests). The four accessibility-name/role tests
   (`accname/name/comp_name_from_content`, `html-aam/names`,
-  `html-aam/roles`, `wai-aria/role/roles`); eight reftests fail
+  `html-aam/roles`, `wai-aria/role/roles`) ran out of time half-way: one
+  WebDriver command per subtest over wireless adb, ~180 ms each, against
+  their 10 s (they pass on the emulator, with TalkBack on too); phone runs
+  now get 3x the time (`run-wpt.sh`). Differences seen only on the phone
+  and still to explain: eight reftests fail
   (`flexbox-order-only-flexitems`, `multi-line-wrap-with-column-reverse`,
   `highlight-text-decorations`, `custom-highlight-painting-003` and
   `-below-target-text`, `textarea-scrollbar-width-none`,
