@@ -94,6 +94,7 @@ public:
             JNI::NativeMethod<jfloat(jlong)>("nativeGetScale", nativeGetScale),
             JNI::NativeMethod<void(jlong, JNISurface)>("nativeSetSurface", nativeSetSurface),
             JNI::NativeMethod<void(jlong, jboolean)>("nativeSetWindowFocused", nativeSetWindowFocused),
+            JNI::NativeMethod<void(jlong, jboolean)>("nativeSetHonorsResizeRequests", nativeSetHonorsResizeRequests),
             JNI::NativeMethod<void(jlong, jlong)>("nativeSetScreen", nativeSetScreen),
             JNI::NativeMethod<void(jlong, jboolean)>("nativeSetFullscreen", nativeSetFullscreen),
             JNI::NativeMethod<jboolean(jlong)>("nativeIsFullscreen", nativeIsFullscreen),
@@ -154,6 +155,12 @@ private:
     {
         wpe_toplevel_android_set_background_color(
             WPE_TOPLEVEL_ANDROID(JNI::from_jlong<WPEToplevel>(nativePtr)), red, green, blue);
+    }
+
+    static void nativeSetHonorsResizeRequests(JNIEnv*, jobject, jlong nativePtr, jboolean honors)
+    {
+        wpe_toplevel_android_set_honors_resize_requests(
+            WPE_TOPLEVEL_ANDROID(JNI::from_jlong<WPEToplevel>(nativePtr)), honors ? TRUE : FALSE);
     }
 
     static void nativeSetWindowFocused(JNIEnv*, jobject, jlong nativePtr, jboolean focused)

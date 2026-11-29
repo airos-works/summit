@@ -587,6 +587,16 @@ public class WebView extends FrameLayout {
         }
     }
 
+    /**
+     * Lets the page's window.resizeTo() and WebDriver's Set Window Rect make the page's view smaller than the WebView,
+     * as a desktop window would get smaller. Off by default, as in Chrome for Android: for test windows, whose tests
+     * resize them.
+     */
+    public void setHonorsWindowResizeRequests(boolean honors) {
+        if (wpeToplevel != null)
+            wpeToplevel.setHonorsResizeRequests(honors);
+    }
+
     // Null while the view shows no page, and once it is destroyed. An automation client that returns a view with no
     // page opens no browsing context.
     @Nullable

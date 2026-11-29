@@ -51,6 +51,8 @@ class AutomationActivity : Activity() {
         settings.javaScriptCanOpenWindowsAutomatically = true
         settings.mediaPlaybackRequiresUserGesture = false
         settings.autoplayPolicy = WebSettings.AUTOPLAY_ALLOW
+        // Tests resize their windows (window.resizeTo(), Set Window Rect), as air/OS's windows allow.
+        setHonorsWindowResizeRequests(true)
       }
       windows += window
       show(window)
@@ -76,6 +78,8 @@ class AutomationActivity : Activity() {
         // AudioContext oscillator.
         settings.mediaPlaybackRequiresUserGesture = false
         settings.autoplayPolicy = WebSettings.AUTOPLAY_ALLOW
+        // Tests resize their windows (window.resizeTo(), Set Window Rect), as air/OS's windows allow.
+        setHonorsWindowResizeRequests(true)
         show(this)
         loadUrl("about:blank")
       }

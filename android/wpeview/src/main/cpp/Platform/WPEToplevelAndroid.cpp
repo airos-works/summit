@@ -21,6 +21,8 @@
 #include "Logging.h"
 #include "WPEViewAndroid.h"
 
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <utility>
 
@@ -44,6 +46,7 @@ struct _WPEToplevelAndroid {
     gpointer fullscreenCallbackUserData;
     int physicalWidth;
     int physicalHeight;
+    gboolean honorsResizeRequests;
     float backgroundRed;
     float backgroundGreen;
     float backgroundBlue;
@@ -51,10 +54,32 @@ struct _WPEToplevelAndroid {
 
 G_DEFINE_FINAL_TYPE(WPEToplevelAndroid, wpe_toplevel_android, WPE_TYPE_TOPLEVEL)
 
+static float wpeToplevelAndroidGetScreenScale(WPEToplevelAndroid* toplevel);
+static int wpeToplevelAndroidLogicalDimension(int physicalDimension, float scale);
+
 static gboolean wpeToplevelAndroidResize(WPEToplevel* toplevel, int width, int height)
 {
-    wpe_toplevel_resized(toplevel, width, height);
-    return TRUE;
+    // A page's window.resizeTo() and WebDriver's Set Window Rect. An Android window has the size of its activity,
+    // so the toplevel ignores them, as Chrome for Android does, unless its view lets them shrink the page's view
+    // within the window (WebDriver's windows: air/OS's tests resize them).
+    auto* androidToplevel = WPE_TOPLEVEL_ANDROID(toplevel);
+    if (androidToplevel->honorsResizeRequests && width > 0 && height > 0) {
+        float scale = wpeToplevelAndroidGetScreenScale(androidToplevel);
+        int maxWidth = wpeToplevelAndroidLogicalDimension(androidToplevel->physicalWidth, scale);
+        int maxHeight = wpeToplevelAndroidLogicalDimension(androidToplevel->physicalHeight, scale);
+        if (maxWidth > 0 && maxHeight > 0) {
+            width = std::min(width, maxWidth);
+            height = std::min(height, maxHeight);
+        }
+        wpe_toplevel_resized(toplevel, width, height);
+        wpe_toplevel_foreach_view(toplevel, [](WPEToplevel*, WPEView* view, gpointer userData) {
+            auto* size = static_cast<int*>(userData);
+            wpe_view_resized(view, size[0], size[1]);
+            return FALSE;
+        }, std::array<int, 2> { width, height }.data());
+        return TRUE;
+    }
+    return FALSE;
 }
 
 static WPEScreen* wpeToplevelAndroidGetScreen(WPEToplevel* toplevel)
@@ -355,6 +380,12 @@ void wpe_toplevel_android_set_window(WPEToplevelAndroid* toplevel, ANativeWindow
     ASurfaceTransaction_delete(transaction);
     if (oldRoot)
         ASurfaceControl_release(oldRoot);
+}
+
+void wpe_toplevel_android_set_honors_resize_requests(WPEToplevelAndroid* toplevel, gboolean honors)
+{
+    g_return_if_fail(WPE_IS_TOPLEVEL_ANDROID(toplevel));
+    toplevel->honorsResizeRequests = honors;
 }
 
 void wpe_toplevel_android_set_window_focused(WPEToplevelAndroid* toplevel, gboolean focused)

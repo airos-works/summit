@@ -67,6 +67,12 @@ public final class WPEToplevel {
             nativeSetSurface(mNativePtr, surface);
     }
 
+    /** Lets window.resizeTo() and WebDriver's Set Window Rect shrink the views within the window (test windows). */
+    public void setHonorsResizeRequests(boolean honors) {
+        if (mNativePtr != 0)
+            nativeSetHonorsResizeRequests(mNativePtr, honors);
+    }
+
     public void setWindowFocused(boolean focused) {
         if (mNativePtr != 0)
             nativeSetWindowFocused(mNativePtr, focused);
@@ -138,6 +144,7 @@ public final class WPEToplevel {
     private native float nativeGetScale(long nativePtr);
     private native void nativeSetSurface(long nativePtr, Surface surface);
     private native void nativeSetWindowFocused(long nativePtr, boolean focused);
+    private native void nativeSetHonorsResizeRequests(long nativePtr, boolean honors);
     private native void nativeSetScreen(long nativePtr, long screenPtr);
     private native void nativeSetFullscreen(long nativePtr, boolean fullscreen);
     private native boolean nativeIsFullscreen(long nativePtr);

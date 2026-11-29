@@ -142150,6 +142150,37 @@ index 760f1c793394ed84889ad8683f8e47df792658e2..bcbb7588fca54b63711ed0e40bd74d62
  #if ENABLE(2022_GLIB_API)
  unsigned toWebKitWebExtensionError(unsigned apiError);
  unsigned toWebKitWebExtensionContextError(unsigned apiError);
+diff --git a/Source/WebKit/UIProcess/API/glib/WebKitUIClient.cpp b/Source/WebKit/UIProcess/API/glib/WebKitUIClient.cpp
+index 84756f8c832d911cb63ee782232f63e67d67a40d..1152e75b052b2027a99d68458dd9e7dbbff7e743 100644
+--- a/Source/WebKit/UIProcess/API/glib/WebKitUIClient.cpp
++++ b/Source/WebKit/UIProcess/API/glib/WebKitUIClient.cpp
+@@ -46,6 +46,10 @@
+ #include <wtf/glib/GWeakPtr.h>
+ #include <wtf/glib/RunLoopSourcePriority.h>
+ 
++#if PLATFORM(WPE) && ENABLE(WPE_PLATFORM)
++#include <wpe/wpe-platform.h>
++#endif
++
+ #if PLATFORM(GTK)
+ #include "Display.h"
+ #include "GtkUtilities.h"
+@@ -232,6 +236,15 @@ private:
+ #endif
+         } else
+             webkitWindowPropertiesSetGeometry(webkit_web_view_get_window_properties(m_webView), &geometry);
++#elif PLATFORM(WPE) && ENABLE(WPE_PLATFORM) && USE(SUMMIT)
++        // window.resizeTo() and WebDriver's Set Window Rect: the toplevel decides
++        // (Summit for Android: only test windows take them, as air/OS's windows).
++        if (frame.width() > 0 && frame.height() > 0) {
++            if (auto* view = webkit_web_view_get_wpe_view(m_webView)) {
++                if (auto* toplevel = wpe_view_get_toplevel(view))
++                    wpe_toplevel_resize(toplevel, frame.width(), frame.height());
++            }
++        }
+ #endif // PLATFORM(GTK)
+     }
+ 
 diff --git a/Source/WebKit/UIProcess/API/glib/WebKitWebContext.cpp b/Source/WebKit/UIProcess/API/glib/WebKitWebContext.cpp
 index 3e519be445a4025b400242c572d35c6653ee4b94..bfed9fbc84a64f093545f87af25ea50b87783df8 100644
 --- a/Source/WebKit/UIProcess/API/glib/WebKitWebContext.cpp
@@ -149630,6 +149661,43 @@ index 0000000000000000000000000000000000000000..76c801492fff9daa106e386dcfeb1ae1
 +        WKRetainPtr<WKViewRef> fWebView;
 +};
 +
+diff --git a/Source/WebKit/UIProcess/API/wpe/WebKitWebViewWPE.cpp b/Source/WebKit/UIProcess/API/wpe/WebKitWebViewWPE.cpp
+index 59b312635aada6a34e5f065cd24020d633fa2742..3d5136ff231ff7115bec22cb38c2e51bb43e1f03 100644
+--- a/Source/WebKit/UIProcess/API/wpe/WebKitWebViewWPE.cpp
++++ b/Source/WebKit/UIProcess/API/wpe/WebKitWebViewWPE.cpp
+@@ -56,6 +56,24 @@ void webkitWebViewMaximizeWindow(WebKitWebView*, CompletionHandler<void()>&& com
+     completionHandler();
+ }
+ 
++#if ENABLE(WPE_PLATFORM) && USE(SUMMIT)
++// WebDriver's Minimize Window and Restore (Summit for Android, as air/OS's
++// windows): the page is hidden while its window is minimized, so
++// document.hidden and visibilitychange follow, as tests expect.
++void webkitWebViewMinimizeWindow(WebKitWebView* webView, CompletionHandler<void()>&& completionHandler)
++{
++    if (auto* view = webkit_web_view_get_wpe_view(webView))
++        wpe_view_set_visible(view, FALSE);
++    completionHandler();
++}
++
++void webkitWebViewRestoreWindow(WebKitWebView* webView, CompletionHandler<void()>&& completionHandler)
++{
++    if (auto* view = webkit_web_view_get_wpe_view(webView))
++        wpe_view_set_visible(view, TRUE);
++    completionHandler();
++}
++#else
+ void webkitWebViewMinimizeWindow(WebKitWebView*, CompletionHandler<void()>&& completionHandler)
+ {
+     completionHandler();
+@@ -65,6 +83,7 @@ void webkitWebViewRestoreWindow(WebKitWebView*, CompletionHandler<void()>&& comp
+ {
+     completionHandler();
+ }
++#endif
+ 
+ #if USE(LIBWPE)
+ /**
 diff --git a/Source/WebKit/UIProcess/Automation/Automation.json b/Source/WebKit/UIProcess/Automation/Automation.json
 index db6d0394a966500ac2d23b700d99342a8feb6f06..84371629a731a9702abb8d40eece76b80403840b 100644
 --- a/Source/WebKit/UIProcess/Automation/Automation.json
