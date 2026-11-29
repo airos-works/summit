@@ -450,6 +450,26 @@ Measured on 30 November 2026:
   the phone; the two view-transition reftests pass on the phone in one run
   of two; `anchor-scroll-position-try-014` expects classic scroll bars
   (Android's are overlay, as mobile Chrome's).
+- Interop on the phone (OPPO Find N2, arm64 debug build, full runs through
+  adb reverse): 2025+2026 98.54 % against air/OS's 99.45 % (4,602 tests);
+  without the 51 tests the phone cannot reach, 99.64 % against 99.35 %
+  (4,540 tests, 23 better on Android). The 47 WebTransport tests need UDP
+  to this host's HTTP/3 server, which adb reverse does not carry, and the
+  four `request-upload.h2` tests never load their page through the proxy;
+  all 51 pass on the emulators, which have hosts entries. 2024: 99.54 %
+  against 99.85 % (2,897 tests). Differences seen only on the phone and
+  still to explain: the four accessibility-name/role tests time out
+  (`accname/name/comp_name_from_content`, `html-aam/names`,
+  `html-aam/roles`, `wai-aria/role/roles`); eight reftests fail
+  (`flexbox-order-only-flexitems`, `multi-line-wrap-with-column-reverse`,
+  `highlight-text-decorations`, `custom-highlight-painting-003` and
+  `-below-target-text`, `textarea-scrollbar-width-none`,
+  `bdi-auto-dir-default`, and the known-flaky `font-size-adjust-014`); and
+  the hardware H.264 encoder fails `webrtc/simulcast/h264` and
+  `script-transform-generateKeyFrame`, which pass with the emulator's
+  software encoder. The run kept only hashes of the failing screenshots;
+  re-running those tests with `--reftest-screenshot=fail --log-raw=FILE`
+  keeps the images.
 - WebExtension API surface (`tools/android/extension-surface/run.sh`, a
   probe that lists what `browser` and `chrome` hold at run time, against the
   IDL air/OS builds): Manifest V2, 38 of 41 namespaces and all 402 of their
@@ -462,8 +482,10 @@ Next, in order:
 1. Speed and power on the phone, release builds: Speedometer 3.1 against
    Chrome (#307 canvas flush, #308 the remaining gap), browsing CPU against
    Firefox (#311), the video overlay (#309), the portrait stall's cause (#310).
-2. Interop: the view-transition reftests' variance on the phone; a full run
-   on the phone (`run-wpt.sh` reaches a phone's proxy through adb reverse).
+2. Interop on the phone: the accessibility timeouts, the eight reftests and
+   the hardware-encoder WebRTC tests above, and the view-transition
+   reftests' variance; WebTransport needs a UDP path to the host (a phone
+   on the same network with a DNS answer for wpt's names).
 3. Extensions: menu item icons are not kept across restarts (the items
    are).
 4. CI: push and schedule triggers once the manual runs pass, and a signing

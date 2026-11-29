@@ -88,3 +88,29 @@ Note the result next to each item (pass, fail and what happened), with the date.
 4. Private tab: nothing kept after closing it.
 5. Passkeys / Web Authentication: not available on Android yet; note sites that
    need them.
+
+## 9. Interop on the phone (needs the phone for ~10 minutes, no input)
+
+The full runs on 30 Nov left some tests failing only on the phone (see
+docs/android.md). Re-run them with screenshots kept, phone unlocked and
+folded:
+
+    . ~/android/env.sh
+    ANDROID_SERIAL=<phone> tools/android/run-wpt.sh \
+        /data3/airos/summit-android/wpt-android-n24 OUT \
+        /accname/name/comp_name_from_content.html /html-aam/names.html \
+        /html-aam/roles.html /wai-aria/role/roles.html \
+        /css/css-flexbox/flexbox-order-only-flexitems.html \
+        /css/css-flexbox/flex-lines/multi-line-wrap-with-column-reverse.html \
+        /css/css-scrollbars/textarea-scrollbar-width-none.html \
+        /html/semantics/text-level-semantics/the-bdi-element/bdi-auto-dir-default.html \
+        --reftest-screenshot=fail --log-raw=OUT.raw
+
+and, on `wpt-android`, the highlight tests
+(`/css/css-highlight-api/highlight-text-decorations.html`,
+`/css/css-highlight-api/painting/custom-highlight-painting-003.html`,
+`/css/css-highlight-api/painting/custom-highlight-painting-below-target-text.html`)
+with `webrtc/simulcast/h264.https.html` and
+`webrtc-encoded-transform/script-transform-generateKeyFrame.https.html`.
+Afterwards: `adb shell settings put system accelerometer_rotation 1`.
+
