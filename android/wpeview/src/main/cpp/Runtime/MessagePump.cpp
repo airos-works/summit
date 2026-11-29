@@ -24,6 +24,9 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <cstdlib>
+#include <cstring>
+#include <thread>
 #include <sys/eventfd.h>
 #include <sys/timerfd.h>
 #include <unistd.h>
@@ -111,6 +114,33 @@ MessagePump::MessagePump()
     m_context = g_main_context_ref(g_main_context_default());
     g_main_context_acquire(m_context);
     prepare();
+
+    if (const char* trace = getenv("SUMMIT_TRACE_FRAMES"); trace && !strcmp(trace, "1")) {
+        m_watchdogFd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
+        ALooper_addFd(
+            m_looper, m_watchdogFd, ALOOPER_POLL_CALLBACK, ALOOPER_EVENT_INPUT,
+            +[](int fileDesc, int /*events*/, void* userData) -> int {
+                uint64_t value = 0;
+                read(fileDesc, &value, sizeof(value));
+                auto* pump = reinterpret_cast<MessagePump*>(userData);
+                if (g_main_context_pending(pump->m_context)) {
+                    Logging::logDebug("MessagePump: GLib had work ready that no wake-up dispatched (pending dispatch %d)",
+                        pump->m_pendingDispatch);
+                    pump->dispatch();
+                    pump->prepare();
+                }
+                return 1;
+            },
+            reinterpret_cast<void*>(this));
+        int fd = m_watchdogFd;
+        std::thread([fd] {
+            for (;;) {
+                std::this_thread::sleep_for(std::chrono::seconds(1));
+                uint64_t value = 1;
+                write(fd, &value, sizeof(value));
+            }
+        }).detach();
+    }
 }
 
 MessagePump::~MessagePump()

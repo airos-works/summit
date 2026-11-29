@@ -44,6 +44,9 @@ private:
 
     int m_dispatchFd = -1;
     int m_timerFd = -1;
+    // SUMMIT_TRACE_FRAMES=1: an eventfd a helper thread writes once a second, to find GLib work that no wake-up
+    // made the looper dispatch (summit#310).
+    int m_watchdogFd = -1;
     bool m_pendingDispatch = false;
     ALooper* m_looper = nullptr;
 
