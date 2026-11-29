@@ -113,8 +113,11 @@ by hand (workflow_dispatch) on the self-hosted runner labelled `airos-android`
 (`airos-build-summit`, on the build server, as the `ghrunner` user): the SDK
 from `SUMMIT_ANDROID_SDK_DIR` (`/data2/android`, readable by everyone) and a
 build root of its own (`/data3/airos/summit-android-ci`) so CI never shares
-cerbero prefixes with a developer's tree. The release APKs still need a signing
-step with the store key.
+cerbero prefixes with a developer's tree. First green run: 30 Nov 2026
+(46291963341; dependencies 12 min, then both engines and the four APKs). The
+release APKs still need a signing step with the store key, and the workflow
+still runs by hand only: push and schedule triggers would share the runner
+with air/OS's pool job.
 
 ### Release builds
 
