@@ -460,6 +460,11 @@ class Browser private constructor(private val appContext: Context) {
   }
 
   fun applySettings(tab: Tab) {
+    // "Prevent cross-site tracking" (as air/OS: WebKit's tracking prevention and third-party cookie blocking)
+    // for both kinds of tabs, also when the setting changes.
+    val preventTracking = SummitCore.flag("preventCrossSiteTracking")
+    normalContext?.let { if (it.isTrackingPreventionEnabled != preventTracking) it.isTrackingPreventionEnabled = preventTracking }
+    privateContext?.let { if (it.isTrackingPreventionEnabled != preventTracking) it.isTrackingPreventionEnabled = preventTracking }
     val page = tab.page ?: return
     val preset = SummitCore.setting("userAgent")
     val agent = when {
@@ -491,7 +496,11 @@ class Browser private constructor(private val appContext: Context) {
     ?: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15"
 
   private fun contextFor(private: Boolean): WebContext {
-    if (private) return privateContext ?: WebContext(appContext, false, true).also { privateContext = it }
+    if (private) return privateContext ?: WebContext(appContext, false, true).also {
+      privateContext = it
+      // Private tabs get tracking prevention as normal ones do (they had none).
+      it.isTrackingPreventionEnabled = SummitCore.flag("preventCrossSiteTracking")
+    }
     // Normal tabs keep their cookies and storage (wpeview would make an
     // emulator's session ephemeral by default).
     return normalContext ?: WebContext(appContext, false, false).also {

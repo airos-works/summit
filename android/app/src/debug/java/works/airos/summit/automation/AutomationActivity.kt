@@ -119,6 +119,10 @@ class AutomationActivity : Activity() {
     val profile = java.io.File(filesDir, "automation-profile").apply { deleteRecursively(); mkdirs() }
     val profileCache = java.io.File(cacheDir, "automation-profile").apply { deleteRecursively(); mkdirs() }
     context = WebContext(applicationContext, true, false, profile.absolutePath, profileCache.absolutePath)
+    // Tracking prevention and third-party cookie blocking are on, as in air/OS's test runs and in the browser
+    // (storage-access tests expect cross-site frames without their cookies); SUMMIT_TRACKING_PREVENTION=0 turns
+    // them off, as on air/OS.
+    context.isTrackingPreventionEnabled = System.getenv("SUMMIT_TRACKING_PREVENTION") != "0"
     context.setClient(automationClient)
   }
 
