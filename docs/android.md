@@ -386,9 +386,8 @@ Next, in order:
 2. Interop parity (#306): the remaining differences of the full 2025/2026
    run (about 30, mostly timing of event-timing, pointer and navigation
    tests) and of Interop 2024 (font-size-adjust: no Times New Roman).
-3. Extensions: menu items created only in `runtime.onInstalled` are gone
-   after a restart (WebKit does not keep them; Chrome does for event pages
-   and service workers), on air/OS too.
+3. Extensions: menu item icons are not kept across restarts (the items
+   are).
 4. Media: MSE playback on YouTube; WebRTC camera capture and MediaCodec
    encoding (a phone to verify them on).
 5. Performance: browserbench.org (Speedometer 3.1, JetStream, MotionMark)
