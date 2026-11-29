@@ -25,6 +25,7 @@ package org.wpewebkit.wpe.services;
 import android.content.Context;
 import android.content.pm.ApplicationInfo;
 import android.os.Environment;
+import android.os.PowerManager;
 import android.os.ParcelFileDescriptor;
 import android.util.Log;
 
@@ -106,6 +107,22 @@ public class WebProcessService extends WPEService {
         // with air/OS, whose variable this is). Private sessions keep none.
         envStrings.add("WEBKIT_HAIKU_BYTECODE_CACHE");
         envStrings.add(bytecodeCacheDirectory(context).getAbsolutePath());
+
+        // Battery Saver: the page's scripts are optimized later (JavaScriptCore's DFG and FTL tiers), which on the
+        // OPPO Find N2 took a third off the JIT's work and 8 % off the CPU of a six-site browsing session, for 3 %
+        // on Speedometer (summit#311). A web process takes it when it starts: new tabs follow the setting.
+        PowerManager powerManager = context.getSystemService(PowerManager.class);
+        if (powerManager != null && powerManager.isPowerSaveMode() &&
+            System.getenv("JSC_thresholdForOptimizeAfterWarmUp") == null) {
+            envStrings.add("JSC_thresholdForOptimizeAfterWarmUp");
+            envStrings.add("3000");
+            envStrings.add("JSC_thresholdForOptimizeAfterLongWarmUp");
+            envStrings.add("3000");
+            envStrings.add("JSC_thresholdForOptimizeSoon");
+            envStrings.add("3000");
+            envStrings.add("JSC_thresholdForFTLOptimizeAfterWarmUp");
+            envStrings.add("128000");
+        }
 
         envStrings.add("GST_REGISTRY");
         envStrings.add(gstreamerRegistry.getAbsolutePath());

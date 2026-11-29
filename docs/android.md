@@ -207,6 +207,13 @@ timers and animation frames are throttled. Android's memory pressure
 in the background, Summit discards that one too, so an idle Summit holds no
 page processes.
 
+With Android's Battery Saver on, web processes start with lazier JavaScript
+optimization (JavaScriptCore's DFG and FTL thresholds 3 and 2 times the
+defaults; `WebProcessService`). On the Find N2 (30 Nov 2026, two rounds each)
+that took the JIT thread from 12.0 to 8.2 CPU s and the six-site browsing
+session from 122.9 to 113.0 CPU s, for 3 % on a Speedometer subset (score
+10.55 to 10.25); since it costs speed, it is not the default.
+
 ## WebExtensions on Android
 
 Summit's WebExtensions implementation (Firefox, Chrome and Safari web
