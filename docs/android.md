@@ -562,9 +562,16 @@ Measured on 30 November 2026:
 - High refresh rates: the page's layer asks SurfaceFlinger for the
   display's highest rate at its size (`Display.getSupportedModes()`), not
   its current one, which kept a display that was at 60 or 90 Hz there. On
-  the Find N2 (60/90/120 Hz on both screens) the layer votes 120 Hz and the
-  outer screen runs at 120; SurfaceFlinger lowers the display again when
-  nothing changes. Folding recomputes it for the other screen.
+  the Find N2 (60/90/120 Hz on both screens) the layer votes 120 Hz;
+  SurfaceFlinger lowers the display again when nothing changes, and folding
+  recomputes the vote for the other screen. The system has the last word:
+  in ColorOS's automatic refresh mode (the default) the Find N2 holds
+  Summit's window at a 60 Hz base on the outer screen, vote or not, while
+  Chrome and Firefox get 90 (1 Dec 2026: `mAppRequestBaseModeRefreshRate`
+  in `dumpsys display`). WebKit also runs rendering updates near 60 fps on
+  faster displays (`PreferPageRenderingUpdatesNear60FPSEnabled`, as Safari
+  on ProMotion); branch `android-display-rate-rendering` turns that off,
+  still to check on the inner 120 Hz screen.
 - Touch scrolling glides on after a flick as in Chrome and Firefox on
   Android (30 Nov 2026): kinetic scrolling follows Android's fling physics
   (OverScroller's spline: distance and duration from the velocity) and
@@ -574,6 +581,23 @@ Measured on 30 November 2026:
   2,856), two to 5,896 (Chrome 5,766). Before, the speed came from the
   times the events were processed, and WebKit's own glide went about a
   quarter as far.
+- Speed and CPU on the Find N2, 1 Dec 2026 (#308, #311). Speedometer 3.1
+  in the browser: Summit 6.0-6.1, Chrome 14.3, Firefox 10.7. The web
+  process's main thread is as busy as Chrome's renderer (75 against 76.5 %),
+  so Summit does about twice the work per step: script 2.1x Chrome's,
+  rendering 2.5x, every suite slower (1.3x to 5.7x). Its main-thread time is
+  WebCore C++ 45 %, JIT code 23 %, JSC runtime 21 %, with no hotspot.
+  Painting tiles now goes through air/OS's tile-job runners and libpas skips
+  its core-dump `madvise` calls on Android (9516bbda): fewer main-thread
+  waits, the same score. Inline atomics (`-mno-outline-atomics`) gained
+  nothing. Browsing CPU like for like, five saved pages (Wikipedia, BBC
+  News, GitHub, MDN, The Guardian) served from this host to all three
+  browsers, each loaded and scrolled, release builds, two alternating
+  rounds: Summit 82.7 / 78.4 CPU s, Firefox 98.9 / 83.7, Chrome 76.4 / 74.1;
+  Summit uses 12 % less than Firefox and 7 % more than Chrome. Summit's UI
+  thread spends ~12 % of its time handing each frame to SurfaceFlinger
+  (`ASurfaceTransaction` apply, ~0.4 ms a frame), which Chrome does in its
+  GPU process.
 - WebExtension API surface (`tools/android/extension-surface/run.sh`, a
   probe that lists what `browser` and `chrome` hold at run time, against the
   IDL air/OS builds): Manifest V2, 38 of 41 namespaces and all 402 of their
@@ -584,13 +608,14 @@ Measured on 30 November 2026:
 Next, in order:
 
 1. Speed and power on the phone, release builds: Speedometer 3.1 against
-   Chrome (#307 canvas flush, #308 the remaining gap), browsing CPU against
-   Firefox (#311), the video overlay (#309).
+   Chrome (#308: broad engine throughput; next a PGO profile retrained on
+   today's engine and layout), presenting frames off the UI thread, the
+   video overlay (#309).
 2. Interop on the phone: `wai-aria/role/roles` timing out, the reftests and
    the hardware-encoder WebRTC tests above, and the view-transition
    reftests' variance; WebTransport needs a UDP path to the host (a phone
    on the same network with a DNS answer for wpt's names).
 3. Extensions: menu item icons are not kept across restarts (the items
    are).
-4. CI: push and schedule triggers once the manual runs pass, and a signing
-   step with the store key from the repository's secrets.
+4. CI: the nightly APK and AAB build signs with the upload key once its
+   four secrets are in the repository (`tools/android/ci-sign.sh`).
