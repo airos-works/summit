@@ -81963,7 +81963,7 @@ index 7d7af08f80f3e7d1db03ba61f39ab4efa335e49d..ce8aa9fe86814499bb0584394b529666
  #if USE(TEXTURE_MAPPER)
      SkiaImageToFenceMap m_imageToFenceMap;
 diff --git a/Source/WebCore/platform/graphics/skia/ImageBufferSkiaAcceleratedBackend.cpp b/Source/WebCore/platform/graphics/skia/ImageBufferSkiaAcceleratedBackend.cpp
-index 5dcd4c4cf71a233f2b4700549d9fe16d640c1605..8e19d06e49aff8d548fe1e28bd8315e679b96398 100644
+index 5dcd4c4cf71a233f2b4700549d9fe16d640c1605..833b8502c0f5121d6d58f649de043a3baf6db3ca 100644
 --- a/Source/WebCore/platform/graphics/skia/ImageBufferSkiaAcceleratedBackend.cpp
 +++ b/Source/WebCore/platform/graphics/skia/ImageBufferSkiaAcceleratedBackend.cpp
 @@ -38,15 +38,26 @@
@@ -81997,7 +81997,7 @@ index 5dcd4c4cf71a233f2b4700549d9fe16d640c1605..8e19d06e49aff8d548fe1e28bd8315e6
          return nullptr;
  #endif
  
-+#if USE(SUMMIT) && !USE(TEXTURE_MAPPER)
++#if USE(SUMMIT)
 +    // The canvas raster thread (summit#307): the surface is made, and only
 +    // ever drawn, there. A thread without a GPU context falls back to this
 +    // one's.
@@ -82055,25 +82055,23 @@ index 5dcd4c4cf71a233f2b4700549d9fe16d640c1605..8e19d06e49aff8d548fe1e28bd8315e6
  {
  #if USE(COORDINATED_GRAPHICS)
      // Use a content layer for canvas.
-@@ -157,10 +209,64 @@ ImageBufferSkiaAcceleratedBackend::~ImageBufferSkiaAcceleratedBackend()
+@@ -157,10 +209,62 @@ ImageBufferSkiaAcceleratedBackend::~ImageBufferSkiaAcceleratedBackend()
      // Unwind the surface context's save/restore stack before destruction
      if (m_canvasRecordingContext)
          m_canvasRecordingContext->unwindStateStack();
-+#if USE(SUMMIT) && !USE(TEXTURE_MAPPER)
++#if USE(SUMMIT)
 +    // The surface dies on the raster thread, after what was posted for it.
 +    if (m_rasterThreadHaiku)
 +        SkiaCanvasRasterQueue::release(WTF::move(m_surface));
 +#endif
-+}
-+
+ }
+ 
 +#if USE(SUMMIT)
 +bool ImageBufferSkiaAcceleratedBackend::ensureSurfaceAfterContextLossHaiku()
 +{
-+#if !USE(TEXTURE_MAPPER)
 +    // The raster thread's surface is not this thread's to check.
 +    if (m_rasterThreadHaiku)
 +        return true;
-+#endif
 +    if (m_surfaceStateHaiku && !m_surfaceStateHaiku->isLost() && m_surfaceContextHaiku && !m_surfaceContextHaiku->abandoned())
 +        return true;
 +    auto& display = PlatformDisplay::sharedDisplay();
@@ -82109,9 +82107,9 @@ index 5dcd4c4cf71a233f2b4700549d9fe16d640c1605..8e19d06e49aff8d548fe1e28bd8315e6
 +    m_context = makeUnique<GraphicsContextSkia>(*m_surface->getCanvas(), RenderingMode::Accelerated, purpose());
 +    m_context->applyDeviceScaleFactor(resolutionScale());
 +    return true;
- }
++}
 +#endif
- 
++
  GraphicsContext& ImageBufferSkiaAcceleratedBackend::context()
  {
 +#if USE(SUMMIT)
@@ -82120,7 +82118,7 @@ index 5dcd4c4cf71a233f2b4700549d9fe16d640c1605..8e19d06e49aff8d548fe1e28bd8315e6
      if (purpose() != RenderingPurpose::Canvas)
          return ImageBufferSkiaSurfaceBackend::context();
  
-@@ -193,17 +299,61 @@ void ImageBufferSkiaAcceleratedBackend::ensureCanvasRecordingContext()
+@@ -193,17 +297,61 @@ void ImageBufferSkiaAcceleratedBackend::ensureCanvasRecordingContext()
      m_hasActiveRecording = true;
  }
  
@@ -82162,11 +82160,11 @@ index 5dcd4c4cf71a233f2b4700549d9fe16d640c1605..8e19d06e49aff8d548fe1e28bd8315e6
 -    if (!m_canvasRecordingContext || !m_hasActiveRecording)
 +#if USE(SUMMIT)
 +    if (!ensureSurfaceAfterContextLossHaiku())
-         return;
++        return;
 +#endif
 +    if (!m_canvasRecordingContext || !m_hasActiveRecording) {
 +        COUNT_CANVAS_EVENT_HAIKU(NoRecording);
-+        return;
+         return;
 +    }
  
      auto* grContext = this->grContext();
@@ -82185,7 +82183,7 @@ index 5dcd4c4cf71a233f2b4700549d9fe16d640c1605..8e19d06e49aff8d548fe1e28bd8315e6
  
      ASSERT(grContext == PlatformDisplay::sharedDisplay().skiaGrContext());
  
-@@ -220,8 +370,20 @@ void ImageBufferSkiaAcceleratedBackend::replayCanvasRecordingContextIfNeeded()
+@@ -220,8 +368,20 @@ void ImageBufferSkiaAcceleratedBackend::replayCanvasRecordingContextIfNeeded()
  
  #if USE(TEXTURE_MAPPER)
      ASSERT(!recording->hasFences());
@@ -82206,11 +82204,11 @@ index 5dcd4c4cf71a233f2b4700549d9fe16d640c1605..8e19d06e49aff8d548fe1e28bd8315e6
  
      // Undo unbalanced saves from the picture playback on the surface canvas.
      surfaceCanvas->restoreToCount(surfaceSaveCount);
-@@ -236,7 +398,22 @@ void ImageBufferSkiaAcceleratedBackend::replayCanvasRecordingContextIfNeeded()
+@@ -236,7 +396,22 @@ void ImageBufferSkiaAcceleratedBackend::replayCanvasRecordingContextIfNeeded()
  
  void ImageBufferSkiaAcceleratedBackend::flushContext()
  {
-+#if USE(SUMMIT) && !USE(TEXTURE_MAPPER)
++#if USE(SUMMIT)
 +    if (m_rasterThreadHaiku)
 +        return flushContextOnRasterThreadHaiku();
 +#endif
@@ -82229,7 +82227,7 @@ index 5dcd4c4cf71a233f2b4700549d9fe16d640c1605..8e19d06e49aff8d548fe1e28bd8315e6
  
      auto* grContext = this->grContext();
      if (!grContext)
-@@ -247,17 +424,39 @@ void ImageBufferSkiaAcceleratedBackend::flushContext()
+@@ -247,17 +422,39 @@ void ImageBufferSkiaAcceleratedBackend::flushContext()
  
      ASSERT(grContext == PlatformDisplay::sharedDisplay().skiaGrContext());
      grContext->flushAndSubmit(m_surface.get(), GrSyncCpu::kNo);
@@ -82246,7 +82244,7 @@ index 5dcd4c4cf71a233f2b4700549d9fe16d640c1605..8e19d06e49aff8d548fe1e28bd8315e6
 +
  void ImageBufferSkiaAcceleratedBackend::prepareForDisplay()
  {
-+#if USE(SUMMIT) && !USE(TEXTURE_MAPPER)
++#if USE(SUMMIT)
 +    if (m_rasterThreadHaiku)
 +        return prepareForDisplayOnRasterThreadHaiku();
 +#endif
@@ -82271,11 +82269,11 @@ index 5dcd4c4cf71a233f2b4700549d9fe16d640c1605..8e19d06e49aff8d548fe1e28bd8315e6
  
      auto* grContext = this->grContext();
      if (!grContext)
-@@ -302,6 +501,14 @@ RefPtr<NativeImage> ImageBufferSkiaAcceleratedBackend::copyNativeImage()
+@@ -302,6 +499,14 @@ RefPtr<NativeImage> ImageBufferSkiaAcceleratedBackend::copyNativeImage()
  
  RefPtr<NativeImage> ImageBufferSkiaAcceleratedBackend::createNativeImageReference()
  {
-+#if USE(SUMMIT) && !USE(TEXTURE_MAPPER)
++#if USE(SUMMIT)
 +    if (m_rasterThreadHaiku)
 +        return createNativeImageReferenceOnRasterThreadHaiku();
 +#endif
@@ -82286,11 +82284,11 @@ index 5dcd4c4cf71a233f2b4700549d9fe16d640c1605..8e19d06e49aff8d548fe1e28bd8315e6
      replayCanvasRecordingContextIfNeeded();
  
      auto* grContext = this->grContext();
-@@ -320,6 +527,20 @@ RefPtr<NativeImage> ImageBufferSkiaAcceleratedBackend::createNativeImageReferenc
+@@ -320,6 +525,20 @@ RefPtr<NativeImage> ImageBufferSkiaAcceleratedBackend::createNativeImageReferenc
  
  void ImageBufferSkiaAcceleratedBackend::getPixelBuffer(const IntRect& srcRect, PixelBuffer& destination)
  {
-+#if USE(SUMMIT) && !USE(TEXTURE_MAPPER)
++#if USE(SUMMIT)
 +    if (m_rasterThreadHaiku) {
 +        SkiaCanvasRasterQueue::dispatchSync([&, recording = takeRasterRecordingHaiku()](GrDirectContext* grContext) mutable {
 +            replayOnRasterThreadHaiku(*m_surface, grContext, WTF::move(recording));
@@ -82307,11 +82305,11 @@ index 5dcd4c4cf71a233f2b4700549d9fe16d640c1605..8e19d06e49aff8d548fe1e28bd8315e6
      if (!PlatformDisplay::sharedDisplay().skiaGLContext()->makeContextCurrent())
          return;
  
-@@ -331,6 +552,20 @@ void ImageBufferSkiaAcceleratedBackend::getPixelBuffer(const IntRect& srcRect, P
+@@ -331,6 +550,20 @@ void ImageBufferSkiaAcceleratedBackend::getPixelBuffer(const IntRect& srcRect, P
  
  void ImageBufferSkiaAcceleratedBackend::putPixelBuffer(const PixelBufferSourceView& pixelBuffer, const IntRect& srcRect, const IntPoint& destPoint, AlphaPremultiplication destFormat)
  {
-+#if USE(SUMMIT) && !USE(TEXTURE_MAPPER)
++#if USE(SUMMIT)
 +    if (m_rasterThreadHaiku) {
 +        SkiaCanvasRasterQueue::dispatchSync([&, recording = takeRasterRecordingHaiku()](GrDirectContext* grContext) mutable {
 +            replayOnRasterThreadHaiku(*m_surface, grContext, WTF::move(recording));
@@ -82328,11 +82326,11 @@ index 5dcd4c4cf71a233f2b4700549d9fe16d640c1605..8e19d06e49aff8d548fe1e28bd8315e6
      if (!PlatformDisplay::sharedDisplay().skiaGLContext()->makeContextCurrent())
          return;
  
-@@ -340,6 +575,132 @@ void ImageBufferSkiaAcceleratedBackend::putPixelBuffer(const PixelBufferSourceVi
+@@ -340,6 +573,139 @@ void ImageBufferSkiaAcceleratedBackend::putPixelBuffer(const PixelBufferSourceVi
      ImageBufferSkiaSurfaceBackend::putPixelBuffer(pixelBuffer, srcRect, destPoint, destFormat);
  }
  
-+#if USE(SUMMIT) && !USE(TEXTURE_MAPPER)
++#if USE(SUMMIT)
 +// What was drawn since the last recording went to the raster thread; the
 +// next recording starts in the same state (saves, clip, transform).
 +ImageBufferSkiaAcceleratedBackend::RasterRecordingHaiku ImageBufferSkiaAcceleratedBackend::takeRasterRecordingHaiku()
@@ -82400,14 +82398,17 @@ index 5dcd4c4cf71a233f2b4700549d9fe16d640c1605..8e19d06e49aff8d548fe1e28bd8315e6
 +        COUNT_CANVAS_EVENT_HAIKU(PrepareNoDelegate);
 +        return;
 +    }
-+    auto threadSafeGrContext = m_layerContentsDisplayDelegate->threadSafeGrContext();
-+    if (!threadSafeGrContext)
-+        return;
-+
 +    // The compositor gets the frame now and waits for it only when it draws
 +    // it; this thread goes on.
 +    auto frame = SkiaCanvasRasterFrame::create();
++#if USE(TEXTURE_MAPPER)
++    auto displayBuffer = createSkiaCanvasRasterLayerBuffer(frame.copyRef(), size(), !m_surface->imageInfo().isOpaque());
++#else
++    auto threadSafeGrContext = m_layerContentsDisplayDelegate->threadSafeGrContext();
++    if (!threadSafeGrContext)
++        return;
 +    auto image = createSkiaCanvasRasterPromiseImage(frame.copyRef(), m_surface->imageInfo(), threadSafeGrContext);
++#endif
 +    SkiaCanvasRasterQueue::dispatch([surface = m_surface, recording = takeRasterRecordingHaiku(), frame = WTF::move(frame)](GrDirectContext* grContext) mutable {
 +        replayOnRasterThreadHaiku(*surface, grContext, WTF::move(recording));
 +        if (!grContext) {
@@ -82422,10 +82423,14 @@ index 5dcd4c4cf71a233f2b4700549d9fe16d640c1605..8e19d06e49aff8d548fe1e28bd8315e6
 +        frame->complete(WTF::move(snapshot), WTF::move(fence));
 +        surface = nullptr;
 +    });
++#if USE(TEXTURE_MAPPER)
++    m_layerContentsDisplayDelegate->setDisplayBuffer(WTF::move(displayBuffer));
++#else
 +    if (image) {
 +        auto alphaMode = m_surface->imageInfo().isOpaque() ? CoordinatedPlatformLayerBuffer::AlphaMode::Opaque : CoordinatedPlatformLayerBuffer::AlphaMode::Premultiplied;
 +        m_layerContentsDisplayDelegate->setDisplayBuffer(makeUnique<CoordinatedPlatformLayerBufferSkiaImage>(WTF::move(image), alphaMode, CoordinatedPlatformLayerBuffer::Rotation::None));
 +    }
++#endif
 +}
 +
 +RefPtr<NativeImage> ImageBufferSkiaAcceleratedBackend::createNativeImageReferenceOnRasterThreadHaiku()
@@ -82462,7 +82467,7 @@ index 5dcd4c4cf71a233f2b4700549d9fe16d640c1605..8e19d06e49aff8d548fe1e28bd8315e6
  RefPtr<GraphicsLayerContentsDisplayDelegate> ImageBufferSkiaAcceleratedBackend::layerContentsDisplayDelegate() const
  {
 diff --git a/Source/WebCore/platform/graphics/skia/ImageBufferSkiaAcceleratedBackend.h b/Source/WebCore/platform/graphics/skia/ImageBufferSkiaAcceleratedBackend.h
-index 7b5ab7b97a145a58f99873e6f4095a9a3d74599a..0633ba823b0a50aafba8a5ec1c0a5773e3dcb5ac 100644
+index 7b5ab7b97a145a58f99873e6f4095a9a3d74599a..c0a53daba616dcdd60234271b1b43099ca1707ef 100644
 --- a/Source/WebCore/platform/graphics/skia/ImageBufferSkiaAcceleratedBackend.h
 +++ b/Source/WebCore/platform/graphics/skia/ImageBufferSkiaAcceleratedBackend.h
 @@ -38,6 +38,10 @@ WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_END
@@ -82488,7 +82493,7 @@ index 7b5ab7b97a145a58f99873e6f4095a9a3d74599a..0633ba823b0a50aafba8a5ec1c0a5773
      void replayCanvasRecordingContextIfNeeded();
      void ensureCanvasRecordingContext();
  
-+#if USE(SUMMIT) && !USE(TEXTURE_MAPPER)
++#if USE(SUMMIT)
 +    // The canvas raster thread (summit#307, SkiaCanvasRasterQueue): the
 +    // surface lives there; this thread only records, and hands each
 +    // recording over with a fence when it drew GPU images of its context.
@@ -82793,10 +82798,10 @@ index 776466ea87d3d721d32ac4e52db702bb2b544e46..ca288c7960ba2be6fe4ce058b6664e6e
  }
 diff --git a/Source/WebCore/platform/graphics/skia/SkiaCanvasRasterQueue.cpp b/Source/WebCore/platform/graphics/skia/SkiaCanvasRasterQueue.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..489945f1c691cd7ff18ada11269a97319de66a88
+index 0000000000000000000000000000000000000000..615e9f90e047628d8e6b471b5058a64b6d09b41a
 --- /dev/null
 +++ b/Source/WebCore/platform/graphics/skia/SkiaCanvasRasterQueue.cpp
-@@ -0,0 +1,293 @@
+@@ -0,0 +1,357 @@
 +/*
 + * Copyright (C) 2026 air/OS contributors.
 + *
@@ -82823,6 +82828,11 @@ index 0000000000000000000000000000000000000000..489945f1c691cd7ff18ada11269a9731
 +#include "GLFence.h"
 +#include "PlatformDisplay.h"
 +#include "SkiaUtilities.h"
++#if USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER)
++#include "CoordinatedPlatformLayerBuffer.h"
++#include "CoordinatedPlatformLayerBufferRGB.h"
++#include "IntSize.h"
++#endif
 +#include <cstdlib>
 +#include <array>
 +#include <cstring>
@@ -82839,6 +82849,7 @@ index 0000000000000000000000000000000000000000..489945f1c691cd7ff18ada11269a9731
 +#include <skia/gpu/ganesh/GrContextThreadSafeProxy.h>
 +#include <skia/gpu/ganesh/GrDirectContext.h>
 +#include <skia/gpu/ganesh/SkImageGanesh.h>
++#include <skia/gpu/ganesh/gl/GrGLBackendSurface.h>
 +#include <skia/private/chromium/GrPromiseImageTexture.h>
 +#include <skia/private/chromium/SkImageChromium.h>
 +WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_END
@@ -82849,17 +82860,14 @@ index 0000000000000000000000000000000000000000..489945f1c691cd7ff18ada11269a9731
 +bool isEnabled()
 +{
 +    static const bool enabled = [] {
-+        // On for Android, measured on the Find N2 (Speedometer's chart suites
-+        // 12-17 % faster, Chart.js 25-35 %, the whole benchmark ~4 %);
-+        // air/OS's drivers are still to be tried. SUMMIT_CANVAS_RASTER_THREAD
-+        // =0 or =1 decides either way.
++        // On by default. Speedometer's chart suites: Find N2 12-17 % faster
++        // (Chart.js 25-35 %, the whole benchmark ~4 %); X399 (NVK through
++        // zink, TextureMapper) 8.47 -> 10.85 (Chart.js -24 %, Perf-Dashboard
++        // -38 %). A thread without a GPU context falls back to the main
++        // thread's. SUMMIT_CANVAS_RASTER_THREAD=0 turns it off.
 +        if (const char* value = std::getenv("SUMMIT_CANVAS_RASTER_THREAD"))
 +            return !std::strcmp(value, "1");
-+#if OS(ANDROID)
 +        return true;
-+#else
-+        return false;
-+#endif
 +    }();
 +    return enabled;
 +}
@@ -83067,6 +83075,67 @@ index 0000000000000000000000000000000000000000..489945f1c691cd7ff18ada11269a9731
 +        }, promise);
 +}
 +
++#if USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER)
++namespace {
++
++class CanvasRasterLayerBuffer final : public CoordinatedPlatformLayerBuffer {
++public:
++    CanvasRasterLayerBuffer(Ref<SkiaCanvasRasterFrame>&& frame, const IntSize& size, OptionSet<TextureMapperFlags> flags)
++        : CoordinatedPlatformLayerBuffer(Type::RGB, size, flags, nullptr)
++        , m_frame(WTF::move(frame))
++    {
++    }
++
++private:
++    // Compositor thread: the raster thread's texture, once it drew the frame.
++    bool ensureBuffer()
++    {
++        if (m_buffer)
++            return true;
++        if (m_failed)
++            return false;
++        std::unique_ptr<GLFence> fence;
++        auto texture = m_frame->waitForTexture(fence);
++        GrGLTextureInfo textureInfo;
++        if (!texture.isValid() || !GrBackendTextures::GetGLTextureInfo(texture, &textureInfo)) {
++            m_failed = true;
++            return false;
++        }
++        m_buffer = CoordinatedPlatformLayerBufferRGB::create(textureInfo.fID, m_size, m_flags, WTF::move(fence));
++        return !!m_buffer;
++    }
++
++    void paintToTextureMapper(TextureMapper& textureMapper, const FloatRect& targetRect, const TransformationMatrix& modelViewMatrix, float opacity) override
++    {
++        if (ensureBuffer())
++            m_buffer->paintToTextureMapper(textureMapper, targetRect, modelViewMatrix, opacity);
++    }
++
++#if USE(SUMMIT)
++    bool coversTargetOpaquelyHaiku() override
++    {
++        return !m_flags.contains(TextureMapperFlags::ShouldBlend) && ensureBuffer() && m_buffer->coversTargetOpaquelyHaiku();
++    }
++    void prepareForPaintingHaiku() override { ensureBuffer(); }
++    bool isImmutableHaiku() const override { return true; }
++#endif
++
++    Ref<SkiaCanvasRasterFrame> m_frame;
++    std::unique_ptr<CoordinatedPlatformLayerBuffer> m_buffer;
++    bool m_failed { false };
++};
++
++} // namespace
++
++std::unique_ptr<CoordinatedPlatformLayerBuffer> createSkiaCanvasRasterLayerBuffer(Ref<SkiaCanvasRasterFrame>&& frame, const IntSize& size, bool hasAlpha)
++{
++    OptionSet<TextureMapperFlags> flags;
++    if (hasAlpha)
++        flags.add(TextureMapperFlags::ShouldBlend);
++    return makeUnique<CanvasRasterLayerBuffer>(WTF::move(frame), size, flags);
++}
++#endif
++
 +sk_sp<SkImage> borrowSkiaCanvasRasterImage(sk_sp<SkImage>&& rasterImage, const GrBackendTexture& texture, GrDirectContext* mainThreadContext)
 +{
 +    if (!rasterImage)
@@ -83092,10 +83161,10 @@ index 0000000000000000000000000000000000000000..489945f1c691cd7ff18ada11269a9731
 +#endif // USE(SKIA) && USE(SUMMIT)
 diff --git a/Source/WebCore/platform/graphics/skia/SkiaCanvasRasterQueue.h b/Source/WebCore/platform/graphics/skia/SkiaCanvasRasterQueue.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..d241f23615be04c19802b7e3509adba7f8ad167a
+index 0000000000000000000000000000000000000000..9d1a9014b2a70914b50b2f9c646633a4d24c5a7d
 --- /dev/null
 +++ b/Source/WebCore/platform/graphics/skia/SkiaCanvasRasterQueue.h
-@@ -0,0 +1,112 @@
+@@ -0,0 +1,122 @@
 +/*
 + * Copyright (C) 2026 air/OS contributors.
 + *
@@ -83137,6 +83206,10 @@ index 0000000000000000000000000000000000000000..d241f23615be04c19802b7e3509adba7
 +namespace WebCore {
 +
 +class GLFence;
++class IntSize;
++#if USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER)
++class CoordinatedPlatformLayerBuffer;
++#endif
 +
 +// The canvas raster thread (summit#307): accelerated 2D canvases are drawn
 +// there, in a Skia GL context of its own, as Chrome draws them in its GPU
@@ -83146,7 +83219,7 @@ index 0000000000000000000000000000000000000000..d241f23615be04c19802b7e3509adba7
 +// happen here while the main thread goes on.
 +namespace SkiaCanvasRasterQueue {
 +
-+// On for Android; SUMMIT_CANVAS_RASTER_THREAD=0/1 overrides.
++// On by default; SUMMIT_CANVAS_RASTER_THREAD=0 turns it off.
 +bool isEnabled();
 +
 +// The function runs on the raster thread with its Skia GL context current;
@@ -83199,6 +83272,12 @@ index 0000000000000000000000000000000000000000..d241f23615be04c19802b7e3509adba7
 +// The compositor's image of a frame that the raster thread may still be
 +// drawing: Skia asks for its texture only when the compositor draws it.
 +sk_sp<SkImage> createSkiaCanvasRasterPromiseImage(Ref<SkiaCanvasRasterFrame>&&, const SkImageInfo&, const sk_sp<GrContextThreadSafeProxy>&);
++
++#if USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER)
++// The same for TextureMapper (air/OS): a layer buffer that waits for the
++// frame when the compositor first paints it, then paints its texture.
++std::unique_ptr<CoordinatedPlatformLayerBuffer> createSkiaCanvasRasterLayerBuffer(Ref<SkiaCanvasRasterFrame>&&, const IntSize&, bool hasAlpha);
++#endif
 +
 +// The main thread's image of the raster thread's image (already finished on
 +// the GPU): the same texture, borrowed in the main thread's context; the
