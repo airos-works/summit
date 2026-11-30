@@ -209446,6 +209446,70 @@ index fd9ca6e5b7513a5b9abd78e9fae142ed1af1891c..14d5da999151bef16a6193bd69ef89aa
      return makeUnexpected("Failed to extract snapshot pixel information"_s);
  }
  
+diff --git a/Source/WebKit/UIProcess/wpe/ScreenManagerWPE.cpp b/Source/WebKit/UIProcess/wpe/ScreenManagerWPE.cpp
+index d220cf0f19fa739bf269ba427411214f3188defa..8ded85400e1303f55cc9c01f69481d0d7677c38e 100644
+--- a/Source/WebKit/UIProcess/wpe/ScreenManagerWPE.cpp
++++ b/Source/WebKit/UIProcess/wpe/ScreenManagerWPE.cpp
+@@ -30,6 +30,7 @@
+ #include <WebCore/PlatformScreen.h>
+ #include <cmath>
+ #include <wpe/wpe-platform.h>
++#include <wtf/RunLoop.h>
+ 
+ namespace WebKit {
+ using namespace WebCore;
+@@ -42,18 +43,45 @@ PlatformDisplayID ScreenManager::generatePlatformDisplayID(WPEScreen* screen)
+ ScreenManager::ScreenManager()
+ {
+     auto* display = wpe_display_get_primary();
++
++    // A screen can change after it was added: a foldable's display gets the
++    // other panel's size when it folds or unfolds, a display its new scale.
++    // The web processes get the new properties once the changes of one main
++    // loop iteration are in (pages kept the previous screen's size).
++    auto watchScreen = [this](WPEScreen* screen) {
++        g_signal_connect(screen, "notify", G_CALLBACK(+[](WPEScreen*, GParamSpec*, ScreenManager* manager) {
++            static bool updatePending = false;
++            if (updatePending)
++                return;
++            updatePending = true;
++            RunLoop::mainSingleton().dispatch([manager] {
++                updatePending = false;
++                manager->propertiesDidChange();
++            });
++        }), this);
++    };
++
+     auto screensCount = wpe_display_get_n_screens(display);
+     for (unsigned i = 0; i < screensCount; ++i) {
+-        if (auto* screen = wpe_display_get_screen(display, i))
++        if (auto* screen = wpe_display_get_screen(display, i)) {
+             addScreen(screen);
++            watchScreen(screen);
++        }
+     }
+ 
+-    g_signal_connect(display, "screen-added", G_CALLBACK(+[](WPEDisplay*, WPEScreen* screen, ScreenManager* manager) {
+-        manager->addScreen(screen);
+-        manager->updatePrimaryDisplayID();
+-        manager->propertiesDidChange();
+-    }), this);
++    struct Handlers {
++        ScreenManager* manager;
++        Function<void(WPEScreen*)> watchScreen;
++    };
++    auto* handlers = new Handlers { this, WTF::move(watchScreen) }; // As long as the ScreenManager singleton.
++    g_signal_connect(display, "screen-added", G_CALLBACK(+[](WPEDisplay*, WPEScreen* screen, Handlers* handlers) {
++        handlers->manager->addScreen(screen);
++        handlers->watchScreen(screen);
++        handlers->manager->updatePrimaryDisplayID();
++        handlers->manager->propertiesDidChange();
++    }), handlers);
+     g_signal_connect(display, "screen-removed", G_CALLBACK(+[](WPEDisplay*, WPEScreen* screen, ScreenManager* manager) {
++        g_signal_handlers_disconnect_by_data(screen, manager);
+         manager->removeScreen(screen);
+         manager->updatePrimaryDisplayID();
+         manager->propertiesDidChange();
 diff --git a/Source/WebKit/UIProcess/wpe/WebPageProxyWPE.cpp b/Source/WebKit/UIProcess/wpe/WebPageProxyWPE.cpp
 index baa5e7fb607972768b847b6f40b56e7bab94a048..c43cbb4b375fc99df2a01936db99a46b227a837c 100644
 --- a/Source/WebKit/UIProcess/wpe/WebPageProxyWPE.cpp
@@ -240559,7 +240623,7 @@ index 79d0d01bad64d238a36b8159489bb510891fc025..be99300ede0e9bd3930d353a5752e959
  
  bool WebCookieJar::isEligibleForCache(WebFrame& frame, const URL& firstPartyForCookies, const URL& resourceURL) const
 diff --git a/Source/WebKit/WebProcess/WebPage/WebPage.cpp b/Source/WebKit/WebProcess/WebPage/WebPage.cpp
-index 11766a98414863026a09ccea0dbbdd432db4444f..a018e007861131d86fdb570e2ab4fd7380533494 100644
+index 11766a98414863026a09ccea0dbbdd432db4444f..0a82334fb8f1090d3c2fbb69f6b837cfb95fac63 100644
 --- a/Source/WebKit/WebProcess/WebPage/WebPage.cpp
 +++ b/Source/WebKit/WebProcess/WebPage/WebPage.cpp
 @@ -162,6 +162,7 @@
@@ -240666,21 +240730,103 @@ index 11766a98414863026a09ccea0dbbdd432db4444f..a018e007861131d86fdb570e2ab4fd73
      completionHandler(coreFrame->loader().shouldClose());
  }
  
-@@ -2917,6 +2950,13 @@ void WebPage::setSize(const WebCore::IntSize& viewSize)
+@@ -2902,11 +2935,78 @@ WebPage* WebPage::fromCorePage(Page& page)
+     return client.isEmptyChromeClient() ? nullptr : downcast<WebChromeClient>(client).page();
+ }
+ 
++#if OS(ANDROID) && USE(SUMMIT)
++// Folding or unfolding, turning the phone and resizing the window lay the page
++// out at another width and fit it again (viewportPropertiesDidChange, which
++// puts the view at the top of the page). As in Chrome, the reader stays where
++// they were: the element at the top of the view, and how far into it the view
++// started, are where the view starts after the relayout. Elements out of the
++// flow (fixed headers) are passed over for one lower down.
++struct ResizeAnchorHaiku {
++    RefPtr<Element> element;
++    float fraction { 0 };
++};
++
++static ResizeAnchorHaiku captureResizeAnchorHaiku(LocalFrame& frame, const IntSize& viewSize)
++{
++    RefPtr frameView = frame.view();
++    if (!frameView || viewSize.isEmpty() || frameView->scrollPosition().y() <= 0)
++        return { };
++    for (float heightFraction : { 0.02f, 0.25f, 0.5f }) {
++        IntPoint point(viewSize.width() / 2, std::lround(viewSize.height() * heightFraction));
++        auto result = frame.eventHandler().hitTestResultAtPoint(frameView->rootViewToContents(point), {
++            HitTestRequest::Type::ReadOnly,
++            HitTestRequest::Type::Active,
++            HitTestRequest::Type::DisallowUserAgentShadowContent,
++        });
++        RefPtr element = result.innerNonSharedElement();
++        bool outOfFlow = false;
++        for (RefPtr ancestor = element; ancestor; ancestor = ancestor->parentElement()) {
++            if (auto* renderer = ancestor->renderer(); renderer && (renderer->isOutOfFlowPositioned() || renderer->isStickilyPositioned())) {
++                outOfFlow = true;
++                break;
++            }
++        }
++        while (element && (!element->renderer() || element->boundingBoxInRootViewCoordinates().height() <= 0))
++            element = element->parentElement();
++        if (!element || outOfFlow)
++            continue;
++        // The view's top is this far into the element, in its heights
++        // (negative when the element starts below the top).
++        auto box = element->boundingBoxInRootViewCoordinates();
++        return { WTF::move(element), static_cast<float>(-box.y()) / box.height() };
++    }
++    return { };
++}
++
++static void restoreResizeAnchorHaiku(LocalFrame& frame, const ResizeAnchorHaiku& anchor)
++{
++    RefPtr frameView = frame.view();
++    if (!frameView || !anchor.element || !anchor.element->isConnected())
++        return;
++    if (RefPtr document = frame.document())
++        document->updateLayoutIgnorePendingStylesheets();
++    // In the view's pixels: where the element is now, plus the part of it
++    // that was above the view's top, from the current scroll position.
++    auto box = anchor.element->boundingBoxInRootViewCoordinates();
++    int top = frameView->scrollPosition().y() + box.y() + std::lround(anchor.fraction * box.height());
++    frameView->setScrollPosition(IntPoint(frameView->scrollPosition().x(), std::max(0, top)));
++}
++#endif
++
+ void WebPage::setSize(const WebCore::IntSize& viewSize)
+ {
+     if (m_viewSize == viewSize)
+         return;
+ 
++#if OS(ANDROID) && USE(SUMMIT)
++    ResizeAnchorHaiku resizeAnchor;
++    if (m_useFixedLayout) {
++        if (RefPtr frame = localMainFrame())
++            resizeAnchor = captureResizeAnchorHaiku(*frame, m_viewSize);
++    }
++#endif
++
+     m_viewSize = viewSize;
+     RefPtr view = protect(protect(corePage())->mainFrame())->virtualView();
+     if (!view) {
+@@ -2917,6 +3017,16 @@ void WebPage::setSize(const WebCore::IntSize& viewSize)
      view->resize(viewSize);
      protect(drawingArea())->setNeedsDisplay();
  
 +#if OS(ANDROID) && USE(SUMMIT)
 +    // A phone turned or a foldable opened: the page's layout width and scale
 +    // follow its viewport tag again (viewportPropertiesDidChange).
-+    if (m_useFixedLayout)
++    if (m_useFixedLayout) {
 +        viewportPropertiesDidChange(m_page->viewportArguments());
++        if (RefPtr frame = localMainFrame())
++            restoreResizeAnchorHaiku(*frame, resizeAnchor);
++    }
 +#endif
 +
  #if ENABLE(ACCESSIBILITY_ISOLATED_TREE)
      cacheAXSize(m_viewSize);
  #endif
-@@ -2937,6 +2977,15 @@ void WebPage::drawRect(GraphicsContext& graphicsContext, const IntRect& rect)
+@@ -2937,6 +3047,15 @@ void WebPage::drawRect(GraphicsContext& graphicsContext, const IntRect& rect)
  
      protect(m_mainFrame->coreLocalFrame()->view())->paint(graphicsContext, rect);
  
@@ -240696,7 +240842,7 @@ index 11766a98414863026a09ccea0dbbdd432db4444f..a018e007861131d86fdb570e2ab4fd73
  #if PLATFORM(GTK) || PLATFORM(WIN) || PLATFORM(PLAYSTATION) || PLATFORM(WPE)
      if (!m_page->settings().acceleratedCompositingEnabled() && m_page->inspectorController().enabled() && m_page->inspectorController().shouldShowOverlay()) {
          graphicsContext.beginTransparencyLayer(1);
-@@ -3132,9 +3181,17 @@ void WebPage::didScalePageInViewCoordinates(double scale, const IntPoint& origin
+@@ -3132,9 +3251,17 @@ void WebPage::didScalePageInViewCoordinates(double scale, const IntPoint& origin
      RefPtr frameView = localMainFrameView();
      if (!frameView)
          return;
@@ -240714,7 +240860,7 @@ index 11766a98414863026a09ccea0dbbdd432db4444f..a018e007861131d86fdb570e2ab4fd73
  
      didScalePage(scale, adjustedOrigin);
  }
-@@ -3271,6 +3328,10 @@ void WebPage::setUseFixedLayout(bool fixed)
+@@ -3271,6 +3398,10 @@ void WebPage::setUseFixedLayout(bool fixed)
      view->setUseFixedLayout(fixed);
      if (!fixed)
          setFixedLayoutSize(IntSize());
@@ -240725,7 +240871,7 @@ index 11766a98414863026a09ccea0dbbdd432db4444f..a018e007861131d86fdb570e2ab4fd73
  
      send(Messages::WebPageProxy::UseFixedLayoutDidChange(fixed));
  }
-@@ -3397,7 +3458,14 @@ void WebPage::viewportPropertiesDidChange(const ViewportArguments& viewportArgum
+@@ -3397,7 +3528,14 @@ void WebPage::viewportPropertiesDidChange(const ViewportArguments& viewportArgum
          int minimumLayoutFallbackWidth = std::max<int>(settings.layoutFallbackWidth(), m_viewSize.width());
          ViewportAttributes attr = computeViewportAttributes(viewportArguments, minimumLayoutFallbackWidth, deviceWidth, deviceHeight, 1, m_viewSize);
          setFixedLayoutSize(roundedIntSize(attr.layoutSize));
@@ -240740,7 +240886,7 @@ index 11766a98414863026a09ccea0dbbdd432db4444f..a018e007861131d86fdb570e2ab4fd73
      }
  #else
      UNUSED_PARAM(viewportArguments);
-@@ -3913,6 +3981,12 @@ void WebPage::pageDidScroll()
+@@ -3913,6 +4051,12 @@ void WebPage::pageDidScroll()
  
  void WebPage::pageStoppedScrolling()
  {
@@ -240753,7 +240899,7 @@ index 11766a98414863026a09ccea0dbbdd432db4444f..a018e007861131d86fdb570e2ab4fd73
      // Maintain the current history item's scroll position up-to-date.
      if (RefPtr frame = m_mainFrame->coreLocalFrame())
          frame->loader().history().saveScrollPositionAndViewStateToItem(protect(frame->loader().history().currentItem()).get());
-@@ -4707,6 +4781,9 @@ void WebPage::connectInspector(Inspector::FrontendChannel::ConnectionType connec
+@@ -4707,6 +4851,9 @@ void WebPage::connectInspector(Inspector::FrontendChannel::ConnectionType connec
  void WebPage::disconnectInspector()
  {
      ensureInspectorTarget()->disconnect();
@@ -240763,7 +240909,7 @@ index 11766a98414863026a09ccea0dbbdd432db4444f..a018e007861131d86fdb570e2ab4fd73
  }
  
  void WebPage::sendMessageToTargetBackend(const String& message)
-@@ -4997,7 +5074,17 @@ void WebPage::setUserAgent(String&& userAgent)
+@@ -4997,7 +5144,17 @@ void WebPage::setUserAgent(String&& userAgent)
  
  void WebPage::setHasCustomUserAgent(bool hasCustomUserAgent)
  {
@@ -240781,7 +240927,7 @@ index 11766a98414863026a09ccea0dbbdd432db4444f..a018e007861131d86fdb570e2ab4fd73
  }
  
  void WebPage::suspendActiveDOMObjectsAndAnimations()
-@@ -5461,7 +5548,7 @@ void WebPage::updatePreferences(const WebPreferencesStore& store)
+@@ -5461,7 +5618,7 @@ void WebPage::updatePreferences(const WebPreferencesStore& store)
  
      updateSettingsGenerated(store, settings);
  
@@ -240790,7 +240936,7 @@ index 11766a98414863026a09ccea0dbbdd432db4444f..a018e007861131d86fdb570e2ab4fd73
      if (!settings.acceleratedCompositingEnabled()) {
          WEBPAGE_RELEASE_LOG(Layers, "updatePreferences: acceleratedCompositingEnabled setting was false. WebKit cannot function in this mode; changing setting to true");
          settings.setAcceleratedCompositingEnabled(true);
-@@ -5719,10 +5806,11 @@ void WebPage::didUpdateRendering(OptionSet<DidUpdateRenderingFlags> flags)
+@@ -5719,10 +5876,11 @@ void WebPage::didUpdateRendering(OptionSet<DidUpdateRenderingFlags> flags)
  #endif
      }
  
@@ -240806,7 +240952,7 @@ index 11766a98414863026a09ccea0dbbdd432db4444f..a018e007861131d86fdb570e2ab4fd73
          m_didUpdateRenderingAfterCommittingLoad = true;
          send(Messages::WebPageProxy::DidUpdateRenderingAfterCommittingLoad());
      }
-@@ -7847,6 +7935,13 @@ void WebPage::didChangeSelection(LocalFrame& frame)
+@@ -7847,6 +8005,13 @@ void WebPage::didChangeSelection(LocalFrame& frame)
  {
      didChangeSelectionOrOverflowScrollPosition();
  
@@ -240820,7 +240966,7 @@ index 11766a98414863026a09ccea0dbbdd432db4444f..a018e007861131d86fdb570e2ab4fd73
      if (m_userIsInteracting && frame.selection().isRange())
          m_userInteractionsSincePageTransition.add(UserInteractionFlag::SelectedRange);
  
-@@ -8450,6 +8545,13 @@ void WebPage::didCommitLoad(WebFrame* frame)
+@@ -8450,6 +8615,13 @@ void WebPage::didCommitLoad(WebFrame* frame)
      dismissVolumetricScenesForDetachedElements();
  #endif
  
@@ -240834,7 +240980,7 @@ index 11766a98414863026a09ccea0dbbdd432db4444f..a018e007861131d86fdb570e2ab4fd73
      if (frame->isMainFrame())
          m_textManipulationIncludesSubframes = false;
      else if (m_textManipulationIncludesSubframes)
-@@ -8503,6 +8605,15 @@ void WebPage::didCommitLoad(WebFrame* frame)
+@@ -8503,6 +8675,15 @@ void WebPage::didCommitLoad(WebFrame* frame)
              scalePage(1, IntPoint());
      }
  

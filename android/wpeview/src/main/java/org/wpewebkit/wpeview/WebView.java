@@ -2049,6 +2049,9 @@ public class WebView extends FrameLayout {
     protected void onConfigurationChanged(Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
         updateScreen();
+        // When the window moves to another display (folding or unfolding a foldable), getDisplay() can still be the
+        // previous one here: pages kept the other screen's size until the next change. Again once the move is done.
+        post(this::updateScreen);
     }
 
     @Override
@@ -2148,6 +2151,8 @@ public class WebView extends FrameLayout {
         super.onSizeChanged(w, h, oldw, oldh);
         if (wpeToplevel == null)
             return;
+        // The page's screen first, so that the relayout at the new size sees the display the view is now on.
+        updateScreen();
         wpeToplevel.setPhysicalSize(w, h);
         int[] size = toplevelSize();
         if (platformView == null || size[0] <= 0 || size[1] <= 0)
