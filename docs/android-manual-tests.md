@@ -15,8 +15,8 @@ Note the result next to each item (pass, fail and what happened), with the date.
 
 1. Open a desktop site without a viewport tag (e.g. `https://info.cern.ch/`, an old
    forum). It is shown whole, fitted to the width, readable after zooming in.
-   Pages with a viewport tag lay out at the screen's width for now (summit#310): note
-   any site that looks too narrow or cut off because of that.
+   A page with `width=N` in its viewport tag (Speedometer: 850) is laid out at N and
+   fitted too, as in Chrome.
 2. Pinch to zoom in and out on a heavy page (a news site). Zoom follows the fingers,
    stops at the fitted width and at 5x. Note whether it stutters.
 3. Rotate the phone with a zoomed page. The page refits to the new width.
@@ -25,7 +25,9 @@ Note the result next to each item (pass, fail and what happened), with the date.
    when rotating or folding.
 6. Leave a busy page (a news site, a chart page) open in portrait for a few minutes,
    scroll and tap around: note any page that stops updating (frozen content, buttons
-   that do nothing) and whether rotating or switching tabs brings it back (summit#310).
+   that do nothing) and whether rotating or switching tabs brings it back. (summit#310
+   was this: fixed on 30 Nov, an iframe's canvases were drawn at 2.2x too many pixels
+   on zoomed-out pages and Adreno's MSAA faulted on them.)
 
 ## 2. Foldable and tablet
 

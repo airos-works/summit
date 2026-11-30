@@ -106,6 +106,13 @@ class MainActivity : ComponentActivity() {
 
   override fun onNewIntent(intent: Intent) {
     super.onNewIntent(intent)
+    // Debug builds: run a script in the shown page and log its result (tag SummitEval), to look into a page
+    // without WebDriver or the inspector, which change how it runs:
+    // am start -n works.airos.summit/.ui.MainActivity --es summit.evaluateJavascript 'document.title'
+    if (works.airos.summit.BuildConfig.DEBUG) intent.getStringExtra("summit.evaluateJavascript")?.let { script ->
+      browser.selected?.page?.evaluateJavascript(script) { result -> android.util.Log.i("SummitEval", result) }
+      return
+    }
     handleIntent(intent)
   }
 

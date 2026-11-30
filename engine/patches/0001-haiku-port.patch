@@ -42844,7 +42844,7 @@ index bbb54b89194cc6399eba94d1f9ea11ad625d5285..42399bdcf8f5532eb9552cb8d4c8a526
      scheduleRenderingUpdateIfNecessary(*element);
  }
 diff --git a/Source/WebCore/page/LocalDOMWindow.cpp b/Source/WebCore/page/LocalDOMWindow.cpp
-index f3af2c99162d2f25d3aa42786ddc24d827230428..da401f0695f9e4634a72fdd147b68d32c324435b 100644
+index f3af2c99162d2f25d3aa42786ddc24d827230428..33d42a2e17727514a0cb645a3f1e8143ad02b958 100644
 --- a/Source/WebCore/page/LocalDOMWindow.cpp
 +++ b/Source/WebCore/page/LocalDOMWindow.cpp
 @@ -30,6 +30,7 @@
@@ -42922,7 +42922,7 @@ index f3af2c99162d2f25d3aa42786ddc24d827230428..da401f0695f9e4634a72fdd147b68d32
      if (!pseudoElt.startsWith(':'))
          return CSSComputedStyleDeclaration::create(element, std::nullopt);
  
-@@ -1864,6 +1902,14 @@ double LocalDOMWindow::devicePixelRatio() const
+@@ -1864,6 +1902,18 @@ double LocalDOMWindow::devicePixelRatio() const
      // for both main frame and iframes. frameScaleFactor() doesn't include page zoom
      // since page zoom is applied globally for rendering.
      auto frameScaleRatio = frame->frameScaleFactor() * frame->pageZoomFactor();
@@ -42930,14 +42930,18 @@ index f3af2c99162d2f25d3aa42786ddc24d827230428..da401f0695f9e4634a72fdd147b68d32
 +    // A phone's page scale (a desktop page shown whole, pinch zoom) is not a
 +    // change of the device's pixels, as in Chrome and Safari: images srcset
 +    // picks and canvases keep the screen's resolution. WPE scales the page in
-+    // WebCore, not in the compositor, so frameScaleFactor() has it.
-+    if (!page->delegatesScaling() && page->pageScaleFactor() > 0)
++    // WebCore, not in the compositor, so the main frame's frameScaleFactor()
++    // has it. A subframe's is only its CSS zoom: dividing it too gave an
++    // iframe of a page shown at 0.45 a devicePixelRatio of 6.2 for 2.8, and
++    // Chart.js canvases of 12 megapixels that Adreno's MSAA faulted on
++    // (summit#310).
++    if (frame->isMainFrame() && !page->delegatesScaling() && page->pageScaleFactor() > 0)
 +        frameScaleRatio /= page->pageScaleFactor();
 +#endif
      return page->deviceScaleFactor() * frameScaleRatio;
  }
  
-@@ -2799,15 +2845,42 @@ PerformanceEventTimingCandidate LocalDOMWindow::initializeEventTiming(Event& eve
+@@ -2799,15 +2849,42 @@ PerformanceEventTimingCandidate LocalDOMWindow::initializeEventTiming(Event& eve
      return PerformanceEventTimingCandidate {
          .type = type,
          .cancelable = event.cancelable(),
@@ -42980,7 +42984,7 @@ index f3af2c99162d2f25d3aa42786ddc24d827230428..da401f0695f9e4634a72fdd147b68d32
  void LocalDOMWindow::markEndOfProcessingForEventTiming(PerformanceEventTimingCandidate& entry, const Event& event, EventType type)
  {
      // Maps to "Finalize event timing" in the spec.
-@@ -2817,9 +2890,11 @@ void LocalDOMWindow::markEndOfProcessingForEventTiming(PerformanceEventTimingCan
+@@ -2817,9 +2894,11 @@ void LocalDOMWindow::markEndOfProcessingForEventTiming(PerformanceEventTimingCan
      // Without this, when no event listeners are registered for a given event type,
      // the event target may be an un-retargeted node inside a user-agent shadow tree
      // (e.g., an internal node of <input>), leaking shadow DOM internals.
@@ -42995,7 +42999,7 @@ index f3af2c99162d2f25d3aa42786ddc24d827230428..da401f0695f9e4634a72fdd147b68d32
          entry.target = event.target();
  
      switch (type) {
-@@ -2889,15 +2964,27 @@ void LocalDOMWindow::finalizeAndQueueEventTimingEntries()
+@@ -2889,15 +2968,27 @@ void LocalDOMWindow::finalizeAndQueueEventTimingEntries()
  {
      // Maps to "Dispatch pending Event Timing entries" in the spec.
      auto renderingTime = protect(performance())->nowInReducedResolutionSeconds();
@@ -239535,7 +239539,7 @@ index 79d0d01bad64d238a36b8159489bb510891fc025..be99300ede0e9bd3930d353a5752e959
  
  bool WebCookieJar::isEligibleForCache(WebFrame& frame, const URL& firstPartyForCookies, const URL& resourceURL) const
 diff --git a/Source/WebKit/WebProcess/WebPage/WebPage.cpp b/Source/WebKit/WebProcess/WebPage/WebPage.cpp
-index 11766a98414863026a09ccea0dbbdd432db4444f..f3f193c58590bd4d0a0b32d397d4eb3c10b41314 100644
+index 11766a98414863026a09ccea0dbbdd432db4444f..a018e007861131d86fdb570e2ab4fd7380533494 100644
 --- a/Source/WebKit/WebProcess/WebPage/WebPage.cpp
 +++ b/Source/WebKit/WebProcess/WebPage/WebPage.cpp
 @@ -162,6 +162,7 @@
@@ -239701,34 +239705,7 @@ index 11766a98414863026a09ccea0dbbdd432db4444f..f3f193c58590bd4d0a0b32d397d4eb3c
  
      send(Messages::WebPageProxy::UseFixedLayoutDidChange(fixed));
  }
-@@ -3390,6 +3451,26 @@ void WebPage::viewportPropertiesDidChange(const ViewportArguments& viewportArgum
-     // Adjust view dimensions when using fixed layout.
-     RefPtr localMainFrame = this->localMainFrame();
-     RefPtr view = localMainFrame ? localMainFrame->view() : nullptr;
-+#if OS(ANDROID) && USE(SUMMIT)
-+    // For now only a page without a viewport tag (a desktop site) gets the
-+    // desktop width shown whole; a page with one lays out at the view's
-+    // width, as before. Speedometer (width=850) laid out at 850 in a portrait
-+    // phone stalled for good in its React-Stockcharts suite after Chart.js,
-+    // in the browser only (not under WebDriver or with the remote inspector
-+    // on): summit#310.
-+    if (view && m_useFixedLayout) {
-+        bool pageSizesItsViewport = viewportArguments.type == ViewportArguments::Type::ViewportMeta;
-+        if (pageSizesItsViewport && view->useFixedLayout()) {
-+            view->setUseFixedLayout(false);
-+            setFixedLayoutSize({ });
-+            if (m_page->pageScaleFactor() != 1)
-+                scalePage(1, IntPoint());
-+            return;
-+        }
-+        if (!pageSizesItsViewport && !view->useFixedLayout())
-+            view->setUseFixedLayout(true);
-+    }
-+#endif
-     if (view && view->useFixedLayout() && !m_viewSize.isEmpty()) {
-         Settings& settings = m_page->settings();
-         int deviceWidth = (settings.deviceWidth() > 0) ? settings.deviceWidth() : m_viewSize.width();
-@@ -3397,7 +3478,14 @@ void WebPage::viewportPropertiesDidChange(const ViewportArguments& viewportArgum
+@@ -3397,7 +3458,14 @@ void WebPage::viewportPropertiesDidChange(const ViewportArguments& viewportArgum
          int minimumLayoutFallbackWidth = std::max<int>(settings.layoutFallbackWidth(), m_viewSize.width());
          ViewportAttributes attr = computeViewportAttributes(viewportArguments, minimumLayoutFallbackWidth, deviceWidth, deviceHeight, 1, m_viewSize);
          setFixedLayoutSize(roundedIntSize(attr.layoutSize));
@@ -239743,7 +239720,7 @@ index 11766a98414863026a09ccea0dbbdd432db4444f..f3f193c58590bd4d0a0b32d397d4eb3c
      }
  #else
      UNUSED_PARAM(viewportArguments);
-@@ -3913,6 +4001,12 @@ void WebPage::pageDidScroll()
+@@ -3913,6 +3981,12 @@ void WebPage::pageDidScroll()
  
  void WebPage::pageStoppedScrolling()
  {
@@ -239756,7 +239733,7 @@ index 11766a98414863026a09ccea0dbbdd432db4444f..f3f193c58590bd4d0a0b32d397d4eb3c
      // Maintain the current history item's scroll position up-to-date.
      if (RefPtr frame = m_mainFrame->coreLocalFrame())
          frame->loader().history().saveScrollPositionAndViewStateToItem(protect(frame->loader().history().currentItem()).get());
-@@ -4707,6 +4801,9 @@ void WebPage::connectInspector(Inspector::FrontendChannel::ConnectionType connec
+@@ -4707,6 +4781,9 @@ void WebPage::connectInspector(Inspector::FrontendChannel::ConnectionType connec
  void WebPage::disconnectInspector()
  {
      ensureInspectorTarget()->disconnect();
@@ -239766,7 +239743,7 @@ index 11766a98414863026a09ccea0dbbdd432db4444f..f3f193c58590bd4d0a0b32d397d4eb3c
  }
  
  void WebPage::sendMessageToTargetBackend(const String& message)
-@@ -4997,7 +5094,17 @@ void WebPage::setUserAgent(String&& userAgent)
+@@ -4997,7 +5074,17 @@ void WebPage::setUserAgent(String&& userAgent)
  
  void WebPage::setHasCustomUserAgent(bool hasCustomUserAgent)
  {
@@ -239784,7 +239761,7 @@ index 11766a98414863026a09ccea0dbbdd432db4444f..f3f193c58590bd4d0a0b32d397d4eb3c
  }
  
  void WebPage::suspendActiveDOMObjectsAndAnimations()
-@@ -5461,7 +5568,7 @@ void WebPage::updatePreferences(const WebPreferencesStore& store)
+@@ -5461,7 +5548,7 @@ void WebPage::updatePreferences(const WebPreferencesStore& store)
  
      updateSettingsGenerated(store, settings);
  
@@ -239793,7 +239770,7 @@ index 11766a98414863026a09ccea0dbbdd432db4444f..f3f193c58590bd4d0a0b32d397d4eb3c
      if (!settings.acceleratedCompositingEnabled()) {
          WEBPAGE_RELEASE_LOG(Layers, "updatePreferences: acceleratedCompositingEnabled setting was false. WebKit cannot function in this mode; changing setting to true");
          settings.setAcceleratedCompositingEnabled(true);
-@@ -5719,10 +5826,11 @@ void WebPage::didUpdateRendering(OptionSet<DidUpdateRenderingFlags> flags)
+@@ -5719,10 +5806,11 @@ void WebPage::didUpdateRendering(OptionSet<DidUpdateRenderingFlags> flags)
  #endif
      }
  
@@ -239809,7 +239786,7 @@ index 11766a98414863026a09ccea0dbbdd432db4444f..f3f193c58590bd4d0a0b32d397d4eb3c
          m_didUpdateRenderingAfterCommittingLoad = true;
          send(Messages::WebPageProxy::DidUpdateRenderingAfterCommittingLoad());
      }
-@@ -7847,6 +7955,13 @@ void WebPage::didChangeSelection(LocalFrame& frame)
+@@ -7847,6 +7935,13 @@ void WebPage::didChangeSelection(LocalFrame& frame)
  {
      didChangeSelectionOrOverflowScrollPosition();
  
@@ -239823,7 +239800,7 @@ index 11766a98414863026a09ccea0dbbdd432db4444f..f3f193c58590bd4d0a0b32d397d4eb3c
      if (m_userIsInteracting && frame.selection().isRange())
          m_userInteractionsSincePageTransition.add(UserInteractionFlag::SelectedRange);
  
-@@ -8450,6 +8565,13 @@ void WebPage::didCommitLoad(WebFrame* frame)
+@@ -8450,6 +8545,13 @@ void WebPage::didCommitLoad(WebFrame* frame)
      dismissVolumetricScenesForDetachedElements();
  #endif
  
@@ -239837,7 +239814,7 @@ index 11766a98414863026a09ccea0dbbdd432db4444f..f3f193c58590bd4d0a0b32d397d4eb3c
      if (frame->isMainFrame())
          m_textManipulationIncludesSubframes = false;
      else if (m_textManipulationIncludesSubframes)
-@@ -8503,6 +8625,15 @@ void WebPage::didCommitLoad(WebFrame* frame)
+@@ -8503,6 +8605,15 @@ void WebPage::didCommitLoad(WebFrame* frame)
              scalePage(1, IntPoint());
      }
  

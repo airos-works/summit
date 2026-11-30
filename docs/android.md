@@ -512,6 +512,19 @@ Measured on 30 November 2026:
   software encoder. The run kept only hashes of the failing screenshots;
   re-running those tests with `--reftest-screenshot=fail --log-raw=FILE`
   keeps the images.
+- The portrait "stall" (#310) was a frozen screen, not a stopped page: in an
+  iframe of a page shown below scale 1 (fixed layout), `devicePixelRatio`
+  was divided by the page scale (6.2 for 2.8 at 0.45), so Chart.js drew
+  12-megapixel canvases, and the GPU faulted on their 4x MSAA targets
+  (`IOCTL_KGSL_GPU_COMMAND ... errno 35`); the web process's GL contexts
+  were dead from then on while the page ran to its end. Fixed (only the
+  main frame's scale is divided out), and pages with `width=N` viewports get
+  fixed layout again: Speedometer 3.1 in portrait in the browser completes
+  (6.00, 6.13). MSAA stays on: without it Speedometer drops from 8.1 to 5.9
+  (Perf-Dashboard 238 to 879 ms). The debug app's
+  `--es summit.evaluateJavascript SCRIPT` intent runs a script in the shown
+  page and logs the result (tag `SummitEval`), without WebDriver or the
+  inspector, which change how a page runs.
 - WebExtension API surface (`tools/android/extension-surface/run.sh`, a
   probe that lists what `browser` and `chrome` hold at run time, against the
   IDL air/OS builds): Manifest V2, 38 of 41 namespaces and all 402 of their
@@ -523,7 +536,7 @@ Next, in order:
 
 1. Speed and power on the phone, release builds: Speedometer 3.1 against
    Chrome (#307 canvas flush, #308 the remaining gap), browsing CPU against
-   Firefox (#311), the video overlay (#309), the portrait stall's cause (#310).
+   Firefox (#311), the video overlay (#309).
 2. Interop on the phone: the accessibility timeouts, the eight reftests and
    the hardware-encoder WebRTC tests above, and the view-transition
    reftests' variance; WebTransport needs a UDP path to the host (a phone
