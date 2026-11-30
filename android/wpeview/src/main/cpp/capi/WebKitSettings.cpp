@@ -74,7 +74,27 @@ private:
         auto* settings = webkit_settings_new();
         if (WebKitFeature* feature = notificationEvent())
             webkit_settings_set_feature_enabled(settings, feature, FALSE);
+        // Rendering updates (requestAnimationFrame, animations, scrolling a page draws itself) at the display's
+        // refresh rate, as Chrome for Android runs them, not near 60 fps, WebKit's default (Safari's on ProMotion):
+        // on the Find N2's 120 Hz screens pages animated at 60 fps, and a frame asked for after a pause came up to a
+        // 60 Hz frame later. Android lowers the rate itself when nothing draws.
+        if (WebKitFeature* feature = preferRenderingUpdatesNear60FPS())
+            webkit_settings_set_feature_enabled(settings, feature, FALSE);
         return reinterpret_cast<jlong>(settings);
+    }
+
+    static WebKitFeature* preferRenderingUpdatesNear60FPS()
+    {
+        static WebKitFeature* const feature = [] {
+            g_autoptr(WebKitFeatureList) features = webkit_settings_get_all_features();
+            WebKitFeature* found = webkit_feature_list_find(features, "PreferPageRenderingUpdatesNear60FPSEnabled");
+            if (!found) {
+                Logging::logError("WebKitSettings: WebKit has no PreferPageRenderingUpdatesNear60FPSEnabled feature");
+                return static_cast<WebKitFeature*>(nullptr);
+            }
+            return webkit_feature_ref(found);
+        }();
+        return feature;
     }
 
     // The WebKit preference for ServiceWorkerRegistration.showNotification() and the notification events of service
