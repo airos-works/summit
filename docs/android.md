@@ -527,6 +527,15 @@ Measured on 30 November 2026:
   `--es summit.evaluateJavascript SCRIPT` intent runs a script in the shown
   page and logs the result (tag `SummitEval`), without WebDriver or the
   inspector, which change how a page runs.
+- Touch scrolling glides on after a flick as in Chrome and Firefox on
+  Android (30 Nov 2026): kinetic scrolling follows Android's fling physics
+  (OverScroller's spline: distance and duration from the velocity) and
+  Android's VelocityTracker rules (the last 100 ms of movement; no glide
+  after 40 ms at rest), and a touch drag's scroll events carry the touch
+  events' times. A fast flick on the Find N2 glides to 2,954 px (Chrome
+  2,856), two to 5,896 (Chrome 5,766). Before, the speed came from the
+  times the events were processed, and WebKit's own glide went about a
+  quarter as far.
 - WebExtension API surface (`tools/android/extension-surface/run.sh`, a
   probe that lists what `browser` and `chrome` hold at run time, against the
   IDL air/OS builds): Manifest V2, 38 of 41 namespaces and all 402 of their
