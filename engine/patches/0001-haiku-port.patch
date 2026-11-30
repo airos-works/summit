@@ -83439,7 +83439,7 @@ index c2d6ac748ed19ad7daf8887b9678a32eef10e3f5..fe37d9cd2eb6e86e800aa4a139872616
  
  } // namespace WebCore
 diff --git a/Source/WebCore/platform/graphics/skia/SkiaPaintingEngine.cpp b/Source/WebCore/platform/graphics/skia/SkiaPaintingEngine.cpp
-index ffcff7e0b02bdf8599d7b8f245f3323f2f2743cd..9208f8e3bcdb30ad816fc6c5c3c8eddad6f9bbc0 100644
+index ffcff7e0b02bdf8599d7b8f245f3323f2f2743cd..1190d404eae47ddd9fa5d3c81fce49768f7314d6 100644
 --- a/Source/WebCore/platform/graphics/skia/SkiaPaintingEngine.cpp
 +++ b/Source/WebCore/platform/graphics/skia/SkiaPaintingEngine.cpp
 @@ -33,6 +33,9 @@
@@ -83479,7 +83479,7 @@ index ffcff7e0b02bdf8599d7b8f245f3323f2f2743cd..9208f8e3bcdb30ad816fc6c5c3c8edda
  #include <wtf/SystemTracing.h>
  #include <wtf/text/StringToIntegerConversion.h>
  
-@@ -67,16 +87,247 @@ WTF_MAKE_TZONE_ALLOCATED_IMPL(SkiaPaintingEngine);
+@@ -67,16 +87,253 @@ WTF_MAKE_TZONE_ALLOCATED_IMPL(SkiaPaintingEngine);
  
  static bool canPerformAcceleratedRendering()
  {
@@ -83637,7 +83637,7 @@ index ffcff7e0b02bdf8599d7b8f245f3323f2f2743cd..9208f8e3bcdb30ad816fc6c5c3c8edda
 +#endif
 +#endif
 +
-+#if PLATFORM(HAIKU)
++#if PLATFORM(HAIKU) || USE(SUMMIT)
 +// The painting threads take tiles in view first. After a jump (a page that
 +// scrolls itself, a fling) the tiles of the new view were queued behind 50
 +// that the previous updates had asked for ahead of the scroll, and the page's
@@ -83713,6 +83713,12 @@ index ffcff7e0b02bdf8599d7b8f245f3323f2f2743cd..9208f8e3bcdb30ad816fc6c5c3c8edda
      : m_threadSafeGrContext(WTF::move(threadSafeGrContext))
 +#if PLATFORM(HAIKU)
 +    , m_tileJobsHaiku(SkiaTileJobsHaiku::create(canPerformAcceleratedRendering() ? numberOfGPUPaintingThreads() : numberOfCPUPaintingThreads()))
++#elif USE(SUMMIT)
++    // Android's Skia compositor paints every layer with the CPU-sized pool
++    // below (recording into the GPU tiles' display lists). One pool task per
++    // tile had the web process's main thread waiting on the pool's lock
++    // against the waking workers in Speedometer on the Find N2.
++    , m_tileJobsHaiku(SkiaTileJobsHaiku::create(numberOfCPUPaintingThreads()))
 +#endif
  {
  #if USE(TEXTURE_MAPPER)
@@ -83727,7 +83733,7 @@ index ffcff7e0b02bdf8599d7b8f245f3323f2f2743cd..9208f8e3bcdb30ad816fc6c5c3c8edda
  
          return;
      }
-@@ -109,7 +360,18 @@ void SkiaPaintingEngine::paintIntoGraphicsContext(const GraphicsLayer& layer, Gr
+@@ -109,7 +366,18 @@ void SkiaPaintingEngine::paintIntoGraphicsContext(const GraphicsLayer& layer, Gr
  
      context.translate(-dirtyRect.x(), -dirtyRect.y());
      context.scale(contentsScale);
@@ -83746,7 +83752,7 @@ index ffcff7e0b02bdf8599d7b8f245f3323f2f2743cd..9208f8e3bcdb30ad816fc6c5c3c8edda
  }
  
  Ref<CoordinatedTileBuffer> SkiaPaintingEngine::createBuffer(RenderingMode renderingMode, const IntSize& size, bool contentsOpaque) const
-@@ -247,11 +509,20 @@ Ref<SkiaRecordingResult> SkiaPaintingEngine::record(const GraphicsLayerCoordinat
+@@ -247,11 +515,20 @@ Ref<SkiaRecordingResult> SkiaPaintingEngine::record(const GraphicsLayerCoordinat
      return result;
  }
  
@@ -83767,7 +83773,7 @@ index ffcff7e0b02bdf8599d7b8f245f3323f2f2743cd..9208f8e3bcdb30ad816fc6c5c3c8edda
  
      auto renderingMode = recording->renderingMode();
  #if USE(TEXTURE_MAPPER)
-@@ -259,10 +530,38 @@ Ref<CoordinatedTileBuffer> SkiaPaintingEngine::replay(const GraphicsLayerCoordin
+@@ -259,10 +536,38 @@ Ref<CoordinatedTileBuffer> SkiaPaintingEngine::replay(const GraphicsLayerCoordin
  #else
      auto bufferSize = renderingMode == RenderingMode::Accelerated ? tileRect.size() : dirtyRect.size();
  #endif
@@ -83807,7 +83813,7 @@ index ffcff7e0b02bdf8599d7b8f245f3323f2f2743cd..9208f8e3bcdb30ad816fc6c5c3c8edda
          if (auto* canvas = buffer->canvas()) {
              auto replayPicture = [](const sk_sp<SkPicture>& picture, SkCanvas* canvas, const IntRect& recordRect, const IntRect& tileRect, const IntRect& dirtyRect, bool isDDLBuffer) {
                  canvas->save();
-@@ -297,9 +596,41 @@ Ref<CoordinatedTileBuffer> SkiaPaintingEngine::replay(const GraphicsLayerCoordin
+@@ -297,9 +602,43 @@ Ref<CoordinatedTileBuffer> SkiaPaintingEngine::replay(const GraphicsLayerCoordin
              WTFEndSignpost(canvas, PaintTile);
          }
  
@@ -83844,13 +83850,15 @@ index ffcff7e0b02bdf8599d7b8f245f3323f2f2743cd..9208f8e3bcdb30ad816fc6c5c3c8edda
 +    };
 +#if PLATFORM(HAIKU)
 +    m_tileJobsHaiku->post(*m_paintingWorkerPool, WTF::move(task), holdsRenderingUpdate);
++#elif USE(SUMMIT)
++    m_tileJobsHaiku->post(*m_paintingWorkerPool, WTF::move(task), true);
 +#else
 +    m_paintingWorkerPool->postTask(WTF::move(task));
 +#endif
  
      return buffer;
  }
-@@ -310,7 +641,20 @@ unsigned SkiaPaintingEngine::numberOfCPUPaintingThreads()
+@@ -310,7 +649,20 @@ unsigned SkiaPaintingEngine::numberOfCPUPaintingThreads()
      static unsigned numberOfThreads = 0;
  
      std::call_once(onceFlag, [] {
@@ -83872,7 +83880,7 @@ index ffcff7e0b02bdf8599d7b8f245f3323f2f2743cd..9208f8e3bcdb30ad816fc6c5c3c8edda
          if (const char* envString = getenv("WEBKIT_SKIA_CPU_PAINTING_THREADS")) {
              auto newValue = parseInteger<unsigned>(StringView::fromLatin1(envString));
 diff --git a/Source/WebCore/platform/graphics/skia/SkiaPaintingEngine.h b/Source/WebCore/platform/graphics/skia/SkiaPaintingEngine.h
-index 6600c24f0265dfae370e5c195967424f74f1ceae..b9317dff67c4aeaf4c782c8a14da06737ed48c70 100644
+index 6600c24f0265dfae370e5c195967424f74f1ceae..6ee1786c22b0c242564777411584538ffd13df7f 100644
 --- a/Source/WebCore/platform/graphics/skia/SkiaPaintingEngine.h
 +++ b/Source/WebCore/platform/graphics/skia/SkiaPaintingEngine.h
 @@ -34,6 +34,8 @@ WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_END
@@ -83888,7 +83896,7 @@ index 6600c24f0265dfae370e5c195967424f74f1ceae..b9317dff67c4aeaf4c782c8a14da0673
  class SkiaRecordingResult;
  enum class RenderingMode : uint8_t;
  
-+#if PLATFORM(HAIKU)
++#if PLATFORM(HAIKU) || USE(SUMMIT)
 +class SkiaTileJobsHaiku;
 +#endif
 +
@@ -83926,7 +83934,7 @@ index 6600c24f0265dfae370e5c195967424f74f1ceae..b9317dff67c4aeaf4c782c8a14da0673
      bool tryReuseCachedAtlases(SkiaRecordingResult&, unsigned fingerprint);
  
      sk_sp<GrContextThreadSafeProxy> m_threadSafeGrContext;
-+#if PLATFORM(HAIKU)
++#if PLATFORM(HAIKU) || USE(SUMMIT)
 +    // Tiles in view are painted before the ones painted ahead of the scroll.
 +    const Ref<SkiaTileJobsHaiku> m_tileJobsHaiku;
 +#endif
@@ -260935,6 +260943,35 @@ index 5499c71f949145c7744caa18336ecba6c62b10d2..3cefee25a6bda88418d1bbedeea4888b
  
  PAS_BEGIN_EXTERN_C;
  
+diff --git a/Source/bmalloc/libpas/src/libpas/pas_page_malloc.c b/Source/bmalloc/libpas/src/libpas/pas_page_malloc.c
+index b3ee10e7518a92a626f6995e8474e0a4f6684902..aa7146a4125b6c2add4e211fe1a9562efe1934eb 100644
+--- a/Source/bmalloc/libpas/src/libpas/pas_page_malloc.c
++++ b/Source/bmalloc/libpas/src/libpas/pas_page_malloc.c
+@@ -397,7 +397,14 @@ static void commit_impl(void* ptr, size_t size, bool do_mprotect, bool is_symmet
+ 
+ #if PAS_OS(LINUX)
+     PAS_ASSERT(!is_symmetric);
++#if !PAS_OS(ANDROID)
++    /* Android: no core dumps to keep freed pages out of (debuggerd reads a
++       crashed process through ptrace), and each MADV_DODUMP/MADV_DONTDUMP
++       changes the mapping's flags under the process's mmap lock taken for
++       writing, splitting and merging VMAs: the web process's main thread
++       slept on it against the other threads' page faults in Speedometer. */
+     PAS_SYSCALL(madvise(ptr, size, MADV_DODUMP));
++#endif
+ #elif PAS_OS(WINDOWS)
+     if (is_symmetric) {
+         /*
+@@ -486,7 +493,9 @@ static void decommit_impl(void* ptr, size_t size,
+ #elif PAS_OS(LINUX)
+     PAS_ASSERT(!is_symmetric);
+     PAS_SYSCALL(madvise(ptr, size, MADV_DONTNEED));
++#if !PAS_OS(ANDROID)
+     PAS_SYSCALL(madvise(ptr, size, MADV_DONTDUMP));
++#endif
+ #elif PAS_OS(WINDOWS)
+     if (is_symmetric) {
+         /*
 diff --git a/Source/bmalloc/libpas/src/libpas/pas_platform.h b/Source/bmalloc/libpas/src/libpas/pas_platform.h
 index 0a99eb4ac05004698fa43605451a5304bf532f1d..33d84023c478b984904989feaf19db5a12b1d3ba 100644
 --- a/Source/bmalloc/libpas/src/libpas/pas_platform.h
