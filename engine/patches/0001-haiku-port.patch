@@ -47614,6 +47614,18 @@ index 68f798ab3b4a968c6dba787ac524e4c39e326bd2..20f3145e8d62462c19fbe78fdf228dfc
  #endif
  };
  
+diff --git a/Source/WebCore/platform/SourcesSkia.txt b/Source/WebCore/platform/SourcesSkia.txt
+index 9de63367cd0dde36a36be8191e95d59a93b04678..35f3745ffaf63067fc1ff659f9baef9716495dab 100644
+--- a/Source/WebCore/platform/SourcesSkia.txt
++++ b/Source/WebCore/platform/SourcesSkia.txt
+@@ -49,6 +49,7 @@ platform/graphics/skia/GraphicsContextGLSkia.cpp
+ platform/graphics/skia/GraphicsContextSkia.cpp
+ platform/graphics/skia/ImageBufferSkiaBackend.cpp
+ platform/graphics/skia/ImageBufferSkiaAcceleratedBackend.cpp
++platform/graphics/skia/SkiaCanvasRasterQueue.cpp
+ platform/graphics/skia/ImageBufferSkiaSurfaceBackend.cpp
+ platform/graphics/skia/ImageBufferSkiaUnacceleratedBackend.cpp
+ platform/graphics/skia/ImageUtilitiesSkia.cpp
 diff --git a/Source/WebCore/platform/ThreadTimers.cpp b/Source/WebCore/platform/ThreadTimers.cpp
 index 08ef6a3e6069a8b6e04415fb6aff9c0ac913edad..6a8c253bb948c09de8cc32dd21748dde8c86e361 100644
 --- a/Source/WebCore/platform/ThreadTimers.cpp
@@ -81401,7 +81413,7 @@ index a322e5f3f28177dbb62613a726a819d673e0927f..85a4013c3d862452d1737a91f324f147
  
      return builder.make();
 diff --git a/Source/WebCore/platform/graphics/skia/GraphicsContextSkia.cpp b/Source/WebCore/platform/graphics/skia/GraphicsContextSkia.cpp
-index a3cb981bd76fc7f7946862f8f7be53fe133bae79..ab9bd622c88aac734dd56b2e7c2cf4d92e2a3c7d 100644
+index a3cb981bd76fc7f7946862f8f7be53fe133bae79..d05b2f8e61ad66cc9d510c3f956f7b028dd94fce 100644
 --- a/Source/WebCore/platform/graphics/skia/GraphicsContextSkia.cpp
 +++ b/Source/WebCore/platform/graphics/skia/GraphicsContextSkia.cpp
 @@ -47,9 +47,20 @@
@@ -81425,7 +81437,18 @@ index a3cb981bd76fc7f7946862f8f7be53fe133bae79..ab9bd622c88aac734dd56b2e7c2cf4d9
  #include <skia/core/SkPathBuilder.h>
  #include <skia/core/SkPathEffect.h>
  #include <skia/core/SkPathTypes.h>
-@@ -421,7 +432,7 @@ void GraphicsContextSkia::drawSkiaPath(const SkPath& path, SkPaint& paint)
+@@ -261,6 +272,10 @@ sk_sp<SkImage> GraphicsContextSkia::imageForCurrentThread(const sk_sp<SkImage>&
+     // Check if the GPU texture is valid for the current context.
+     // If the image was created in a different thread/context, we need to rewrap it.
+     sk_sp<SkImage> imageInThisThread = image->isValid(grContext->asRecorder()) ? image : SkiaUtilities::rewrapImageForContext(grContext, *image);
++#if USE(SUMMIT)
++    if (m_contextMode == ContextMode::CanvasRecordingMode && imageInThisThread)
++        m_recordedTextureImages = true;
++#endif
+     if (renderingMode() == RenderingMode::Accelerated)
+         return imageInThisThread;
+ 
+@@ -421,7 +436,7 @@ void GraphicsContextSkia::drawSkiaPath(const SkPath& path, SkPaint& paint)
      if (hasDropShadow()) {
          inExtraTransparencyLayer = drawOutsetShadow(paint, [&](const SkPaint& paint) {
              m_canvas.drawPath(path, paint);
@@ -81434,7 +81457,7 @@ index a3cb981bd76fc7f7946862f8f7be53fe133bae79..ab9bd622c88aac734dd56b2e7c2cf4d9
      }
      m_canvas.drawPath(path, paint);
      if (inExtraTransparencyLayer)
-@@ -456,7 +467,11 @@ bool GraphicsContextSkia::drawPathAsSingleElement(const Path& path, SkPaint& pai
+@@ -456,7 +471,11 @@ bool GraphicsContextSkia::drawPathAsSingleElement(const Path& path, SkPaint& pai
              return false;
  
          SkRect oval = { arc.center.x() - arc.radius, arc.center.y() - arc.radius, arc.center.x() + arc.radius, arc.center.y() + arc.radius };
@@ -81447,7 +81470,7 @@ index a3cb981bd76fc7f7946862f8f7be53fe133bae79..ab9bd622c88aac734dd56b2e7c2cf4d9
              m_canvas.drawOval(oval, paint);
          else
              m_canvas.drawArc(oval, startDegrees, sweepDegrees, false, paint);
-@@ -496,8 +511,7 @@ void GraphicsContextSkia::fillPath(const Path& path)
+@@ -496,8 +515,7 @@ void GraphicsContextSkia::fillPath(const Path& path)
      if (!makeGLContextCurrentIfNeeded())
          return;
  
@@ -81457,7 +81480,7 @@ index a3cb981bd76fc7f7946862f8f7be53fe133bae79..ab9bd622c88aac734dd56b2e7c2cf4d9
  
      if (drawPathAsSingleElement(path, paint))
          return;
-@@ -522,8 +536,7 @@ void GraphicsContextSkia::strokePath(const Path& path)
+@@ -522,8 +540,7 @@ void GraphicsContextSkia::strokePath(const Path& path)
      if (!makeGLContextCurrentIfNeeded())
          return;
  
@@ -81467,7 +81490,7 @@ index a3cb981bd76fc7f7946862f8f7be53fe133bae79..ab9bd622c88aac734dd56b2e7c2cf4d9
  
      if (drawPathAsSingleElement(path, strokePaint))
          return;
-@@ -575,15 +588,63 @@ sk_sp<SkImageFilter> GraphicsContextSkia::createDropShadowFilterIfNeeded(ShadowS
+@@ -575,15 +592,63 @@ sk_sp<SkImageFilter> GraphicsContextSkia::createDropShadowFilterIfNeeded(ShadowS
      return nullptr;
  }
  
@@ -81536,7 +81559,7 @@ index a3cb981bd76fc7f7946862f8f7be53fe133bae79..ab9bd622c88aac734dd56b2e7c2cf4d9
  
      auto reversed = m_skiaStateStack | std::views::reverse;
      auto it = std::ranges::find(reversed, true, &SkiaState::isLayer);
-@@ -644,13 +705,71 @@ void GraphicsContextSkia::setupStrokeSource(SkPaint& paint)
+@@ -644,13 +709,71 @@ void GraphicsContextSkia::setupStrokeSource(SkPaint& paint)
          setPaintColor(paint, strokeBrush().color().colorWithAlphaMultipliedBy(alpha()));
  }
  
@@ -81609,7 +81632,7 @@ index a3cb981bd76fc7f7946862f8f7be53fe133bae79..ab9bd622c88aac734dd56b2e7c2cf4d9
      }
      m_canvas.drawRect(boundaries, paint);
      if (inExtraTransparencyLayer)
-@@ -662,8 +781,7 @@ void GraphicsContextSkia::fillRect(const FloatRect& boundaries, RequiresClipToRe
+@@ -662,8 +785,7 @@ void GraphicsContextSkia::fillRect(const FloatRect& boundaries, RequiresClipToRe
      if (!makeGLContextCurrentIfNeeded())
          return;
  
@@ -81619,7 +81642,7 @@ index a3cb981bd76fc7f7946862f8f7be53fe133bae79..ab9bd622c88aac734dd56b2e7c2cf4d9
      drawSkiaRect(boundaries, paint);
  }
  
-@@ -1092,7 +1210,7 @@ void GraphicsContextSkia::fillRoundedRectImpl(const FloatRoundedRect& rect, cons
+@@ -1092,7 +1214,7 @@ void GraphicsContextSkia::fillRoundedRectImpl(const FloatRoundedRect& rect, cons
      if (hasDropShadow()) {
          inExtraTransparencyLayer = drawOutsetShadow(paint, [&](const SkPaint& paint) {
              m_canvas.drawRRect(rect, paint);
@@ -81628,7 +81651,7 @@ index a3cb981bd76fc7f7946862f8f7be53fe133bae79..ab9bd622c88aac734dd56b2e7c2cf4d9
      }
      m_canvas.drawRRect(rect, paint);
      if (inExtraTransparencyLayer)
-@@ -1132,6 +1250,121 @@ static sk_sp<SkSurface> createAcceleratedSurface(const IntSize& size)
+@@ -1132,6 +1254,121 @@ static sk_sp<SkSurface> createAcceleratedSurface(const IntSize& size)
      return surface;
  }
  
@@ -81750,7 +81773,7 @@ index a3cb981bd76fc7f7946862f8f7be53fe133bae79..ab9bd622c88aac734dd56b2e7c2cf4d9
  void GraphicsContextSkia::drawPattern(const NativeImage& nativeImage, const FloatRect& destRect, const FloatRect& tileRect, const AffineTransform& patternTransform, const FloatPoint& phase, const FloatSize& spacing, ImagePaintingOptions options)
  {
      if (!patternTransform.isInvertible())
-@@ -1180,6 +1413,51 @@ void GraphicsContextSkia::drawPattern(const NativeImage& nativeImage, const Floa
+@@ -1180,6 +1417,51 @@ void GraphicsContextSkia::drawPattern(const NativeImage& nativeImage, const Floa
  #endif
          paint.setShader(image->makeShader(repeatX ? SkTileMode::kRepeat : SkTileMode::kClamp, repeatY ? SkTileMode::kRepeat : SkTileMode::kClamp, samplingOptions, &shaderMatrix));
      } else {
@@ -81802,7 +81825,7 @@ index a3cb981bd76fc7f7946862f8f7be53fe133bae79..ab9bd622c88aac734dd56b2e7c2cf4d9
          auto tileFloatRectWithSpacing = FloatRect(0, 0, tileRect.width() + spacing.width() / patternTransform.a(), tileRect.height() + spacing.height() / patternTransform.d());
          if (image->isTextureBacked()) {
              auto enclosingTileIntRect = enclosingIntRect(tileRect);
-@@ -1199,14 +1477,23 @@ void GraphicsContextSkia::drawPattern(const NativeImage& nativeImage, const Floa
+@@ -1199,14 +1481,23 @@ void GraphicsContextSkia::drawPattern(const NativeImage& nativeImage, const Floa
                  paint.setShader(tileImage->makeShader(SkTileMode::kRepeat, SkTileMode::kRepeat, samplingOptions, &shaderMatrix));
              }
          } else {
@@ -81834,7 +81857,7 @@ index a3cb981bd76fc7f7946862f8f7be53fe133bae79..ab9bd622c88aac734dd56b2e7c2cf4d9
              paint.setShader(picture->makeShader(SkTileMode::kRepeat, SkTileMode::kRepeat, samplingOptions.filter, &shaderMatrix, nullptr));
          }
      }
-@@ -1322,8 +1609,18 @@ void GraphicsContextSkia::trackAcceleratedRenderingFenceIfNeeded(const sk_sp<SkI
+@@ -1322,8 +1613,18 @@ void GraphicsContextSkia::trackAcceleratedRenderingFenceIfNeeded(const sk_sp<SkI
      if (!image || !image->isTextureBacked())
          return;
  
@@ -81853,7 +81876,7 @@ index a3cb981bd76fc7f7946862f8f7be53fe133bae79..ab9bd622c88aac734dd56b2e7c2cf4d9
  }
  
  void GraphicsContextSkia::trackAcceleratedRenderingFenceIfNeeded(Pattern& pattern)
-@@ -1359,7 +1656,7 @@ void GraphicsContextSkia::drawSkiaText(const sk_sp<SkTextBlob>& blob, SkScalar x
+@@ -1359,7 +1660,7 @@ void GraphicsContextSkia::drawSkiaText(const sk_sp<SkTextBlob>& blob, SkScalar x
          if (hasDropShadow()) {
              inExtraTransparencyLayer = drawOutsetShadow(paint, [&](const SkPaint& paint) {
                  m_canvas.drawTextBlob(blob, x, y, paint);
@@ -81863,10 +81886,22 @@ index a3cb981bd76fc7f7946862f8f7be53fe133bae79..ab9bd622c88aac734dd56b2e7c2cf4d9
          m_canvas.drawTextBlob(blob, x, y, paint);
          if (inExtraTransparencyLayer)
 diff --git a/Source/WebCore/platform/graphics/skia/GraphicsContextSkia.h b/Source/WebCore/platform/graphics/skia/GraphicsContextSkia.h
-index 7d7af08f80f3e7d1db03ba61f39ab4efa335e49d..fb9dec19309ce4ca74e0c2cbd39c6cd628d9a2b1 100644
+index 7d7af08f80f3e7d1db03ba61f39ab4efa335e49d..ce8aa9fe86814499bb0584394b529666bc8b6bb2 100644
 --- a/Source/WebCore/platform/graphics/skia/GraphicsContextSkia.h
 +++ b/Source/WebCore/platform/graphics/skia/GraphicsContextSkia.h
-@@ -146,11 +146,23 @@ private:
+@@ -63,6 +63,11 @@ public:
+     SkiaRecordingData endRecording();
+ 
+     void replayStateOnCanvas(SkCanvas&) const;
++#if USE(SUMMIT)
++    // Whether the recording since the last call drew GPU images of this
++    // thread's context (summit#307).
++    bool takeRecordedTextureImages() { return std::exchange(m_recordedTextureImages, false); }
++#endif
+ 
+     void didUpdateState(GraphicsContextState&) final;
+ 
+@@ -146,11 +151,23 @@ private:
  
      enum class ShadowStyle : uint8_t { Outset, Inset };
      sk_sp<SkImageFilter> createDropShadowFilterIfNeeded(ShadowStyle) const;
@@ -81891,7 +81926,19 @@ index 7d7af08f80f3e7d1db03ba61f39ab4efa335e49d..fb9dec19309ce4ca74e0c2cbd39c6cd6
      void drawSkiaRect(const SkRect&, SkPaint&);
      void drawSkiaPath(const SkPath&, SkPaint&);
      bool drawPathAsSingleElement(const Path&, SkPaint&);
-@@ -201,6 +213,23 @@ private:
+@@ -194,6 +211,11 @@ private:
+ 
+     void recordClipIfNeeded(ClipRecord&&);
+ 
++#if USE(SUMMIT)
++    // A canvas recording drew a GPU image of this thread's context: the canvas
++    // raster thread (summit#307) must wait for this context's drawing of it.
++    mutable bool m_recordedTextureImages { false };
++#endif
+     SkCanvas& m_canvas;
+     ContextMode m_contextMode { ContextMode::PaintingMode };
+     RenderingMode m_renderingMode { RenderingMode::Accelerated };
+@@ -201,6 +223,23 @@ private:
      CompletionHandler<void()> m_destroyNotify;
      SkiaState m_skiaState;
      Vector<SkiaState, 1> m_skiaStateStack;
@@ -81916,10 +81963,23 @@ index 7d7af08f80f3e7d1db03ba61f39ab4efa335e49d..fb9dec19309ce4ca74e0c2cbd39c6cd6
  #if USE(TEXTURE_MAPPER)
      SkiaImageToFenceMap m_imageToFenceMap;
 diff --git a/Source/WebCore/platform/graphics/skia/ImageBufferSkiaAcceleratedBackend.cpp b/Source/WebCore/platform/graphics/skia/ImageBufferSkiaAcceleratedBackend.cpp
-index 5dcd4c4cf71a233f2b4700549d9fe16d640c1605..2e15773ca9047496641899628119c3ec48a57716 100644
+index 5dcd4c4cf71a233f2b4700549d9fe16d640c1605..8e19d06e49aff8d548fe1e28bd8315e679b96398 100644
 --- a/Source/WebCore/platform/graphics/skia/ImageBufferSkiaAcceleratedBackend.cpp
 +++ b/Source/WebCore/platform/graphics/skia/ImageBufferSkiaAcceleratedBackend.cpp
-@@ -47,6 +47,13 @@ WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_BEGIN
+@@ -38,15 +38,26 @@
+ #include "PlatformDisplay.h"
+ #include "ProcessCapabilities.h"
+ #include "SkiaRecordingResult.h"
++#if USE(SUMMIT)
++#include "SkiaCanvasRasterQueue.h"
++#endif
+ #include "SkiaUtilities.h"
+ WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_BEGIN
+ #include <skia/core/SkPixmap.h>
+ #include <skia/gpu/ganesh/GrBackendSurface.h>
+ #include <skia/gpu/ganesh/SkSurfaceGanesh.h>
++#include <skia/gpu/ganesh/SkImageGanesh.h>
+ #include <skia/utils/SkNWayCanvas.h>
  WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_END
  #include <wtf/TZoneMallocInlines.h>
  
@@ -81933,7 +81993,45 @@ index 5dcd4c4cf71a233f2b4700549d9fe16d640c1605..2e15773ca9047496641899628119c3ec
  #if USE(COORDINATED_GRAPHICS)
  #if USE(TEXTURE_MAPPER)
  #include "CoordinatedPlatformLayerBufferNativeImage.h"
-@@ -131,6 +138,12 @@ std::unique_ptr<ImageBufferSkiaAcceleratedBackend> ImageBufferSkiaAcceleratedBac
+@@ -113,6 +124,37 @@ std::unique_ptr<ImageBufferSkiaAcceleratedBackend> ImageBufferSkiaAcceleratedBac
+         return nullptr;
+ #endif
+ 
++#if USE(SUMMIT) && !USE(TEXTURE_MAPPER)
++    // The canvas raster thread (summit#307): the surface is made, and only
++    // ever drawn, there. A thread without a GPU context falls back to this
++    // one's.
++    if (parameters.purpose == RenderingPurpose::Canvas && SkiaCanvasRasterQueue::isEnabled()) {
++        sk_sp<SkSurface> rasterSurface;
++        SkiaCanvasRasterQueue::dispatchSync([&](GrDirectContext* rasterContext) {
++            if (!rasterContext)
++                return;
++            auto imageInfo = SkImageInfo::Make(backendSize.width(), backendSize.height(), kRGBA_8888_SkColorType, kPremul_SkAlphaType, parameters.colorSpace.platformColorSpace());
++            auto sampleCount = PlatformDisplay::sharedDisplay().msaaSampleCount();
++            uint32_t flags = 0;
++            if (sampleCount && shouldEnableDynamicMSAA()) {
++                flags |= SkSurfaceProps::kDynamicMSAA_Flag;
++                sampleCount = 1;
++            }
++            SkSurfaceProps properties = FontRenderOptions::singleton().createSurfaceProps(flags);
++            rasterSurface = SkSurfaces::RenderTarget(rasterContext, skgpu::Budgeted::kYes, imageInfo, sampleCount, kTopLeft_GrSurfaceOrigin, &properties);
++            if (rasterSurface && rasterSurface->getCanvas())
++                rasterSurface->getCanvas()->clear(SkColors::kTransparent);
++            else
++                rasterSurface = nullptr;
++        });
++        if (rasterSurface) {
++            auto backend = create(parameters, creationContext, WTF::move(rasterSurface));
++            backend->m_rasterThreadHaiku = true;
++            return backend;
++        }
++    }
++#endif
++
+     auto* glContext = PlatformDisplay::sharedDisplay().skiaGLContext();
+     if (!glContext || !glContext->makeContextCurrent())
+         return nullptr;
+@@ -131,6 +173,12 @@ std::unique_ptr<ImageBufferSkiaAcceleratedBackend> ImageBufferSkiaAcceleratedBac
      auto surface = SkSurfaces::RenderTarget(grContext, skgpu::Budgeted::kYes, imageInfo, msaaSampleCount, kTopLeft_GrSurfaceOrigin, &properties);
      if (!surface || !surface->getCanvas())
          return nullptr;
@@ -81946,7 +82044,7 @@ index 5dcd4c4cf71a233f2b4700549d9fe16d640c1605..2e15773ca9047496641899628119c3ec
  
      return create(parameters, creationContext, WTF::move(surface));
  }
-@@ -144,6 +157,10 @@ std::unique_ptr<ImageBufferSkiaAcceleratedBackend> ImageBufferSkiaAcceleratedBac
+@@ -144,6 +192,10 @@ std::unique_ptr<ImageBufferSkiaAcceleratedBackend> ImageBufferSkiaAcceleratedBac
  
  ImageBufferSkiaAcceleratedBackend::ImageBufferSkiaAcceleratedBackend(const ImageBufferParameters& parameters, sk_sp<SkSurface>&& surface)
      : ImageBufferSkiaSurfaceBackend(parameters, WTF::move(surface), RenderingMode::Accelerated)
@@ -81957,13 +82055,25 @@ index 5dcd4c4cf71a233f2b4700549d9fe16d640c1605..2e15773ca9047496641899628119c3ec
  {
  #if USE(COORDINATED_GRAPHICS)
      // Use a content layer for canvas.
-@@ -159,8 +176,52 @@ ImageBufferSkiaAcceleratedBackend::~ImageBufferSkiaAcceleratedBackend()
+@@ -157,10 +209,64 @@ ImageBufferSkiaAcceleratedBackend::~ImageBufferSkiaAcceleratedBackend()
+     // Unwind the surface context's save/restore stack before destruction
+     if (m_canvasRecordingContext)
          m_canvasRecordingContext->unwindStateStack();
- }
- 
++#if USE(SUMMIT) && !USE(TEXTURE_MAPPER)
++    // The surface dies on the raster thread, after what was posted for it.
++    if (m_rasterThreadHaiku)
++        SkiaCanvasRasterQueue::release(WTF::move(m_surface));
++#endif
++}
++
 +#if USE(SUMMIT)
 +bool ImageBufferSkiaAcceleratedBackend::ensureSurfaceAfterContextLossHaiku()
 +{
++#if !USE(TEXTURE_MAPPER)
++    // The raster thread's surface is not this thread's to check.
++    if (m_rasterThreadHaiku)
++        return true;
++#endif
 +    if (m_surfaceStateHaiku && !m_surfaceStateHaiku->isLost() && m_surfaceContextHaiku && !m_surfaceContextHaiku->abandoned())
 +        return true;
 +    auto& display = PlatformDisplay::sharedDisplay();
@@ -81999,9 +82109,9 @@ index 5dcd4c4cf71a233f2b4700549d9fe16d640c1605..2e15773ca9047496641899628119c3ec
 +    m_context = makeUnique<GraphicsContextSkia>(*m_surface->getCanvas(), RenderingMode::Accelerated, purpose());
 +    m_context->applyDeviceScaleFactor(resolutionScale());
 +    return true;
-+}
+ }
 +#endif
-+
+ 
  GraphicsContext& ImageBufferSkiaAcceleratedBackend::context()
  {
 +#if USE(SUMMIT)
@@ -82010,7 +82120,7 @@ index 5dcd4c4cf71a233f2b4700549d9fe16d640c1605..2e15773ca9047496641899628119c3ec
      if (purpose() != RenderingPurpose::Canvas)
          return ImageBufferSkiaSurfaceBackend::context();
  
-@@ -193,17 +254,61 @@ void ImageBufferSkiaAcceleratedBackend::ensureCanvasRecordingContext()
+@@ -193,17 +299,61 @@ void ImageBufferSkiaAcceleratedBackend::ensureCanvasRecordingContext()
      m_hasActiveRecording = true;
  }
  
@@ -82052,11 +82162,11 @@ index 5dcd4c4cf71a233f2b4700549d9fe16d640c1605..2e15773ca9047496641899628119c3ec
 -    if (!m_canvasRecordingContext || !m_hasActiveRecording)
 +#if USE(SUMMIT)
 +    if (!ensureSurfaceAfterContextLossHaiku())
-+        return;
+         return;
 +#endif
 +    if (!m_canvasRecordingContext || !m_hasActiveRecording) {
 +        COUNT_CANVAS_EVENT_HAIKU(NoRecording);
-         return;
++        return;
 +    }
  
      auto* grContext = this->grContext();
@@ -82075,7 +82185,7 @@ index 5dcd4c4cf71a233f2b4700549d9fe16d640c1605..2e15773ca9047496641899628119c3ec
  
      ASSERT(grContext == PlatformDisplay::sharedDisplay().skiaGrContext());
  
-@@ -220,8 +325,20 @@ void ImageBufferSkiaAcceleratedBackend::replayCanvasRecordingContextIfNeeded()
+@@ -220,8 +370,20 @@ void ImageBufferSkiaAcceleratedBackend::replayCanvasRecordingContextIfNeeded()
  
  #if USE(TEXTURE_MAPPER)
      ASSERT(!recording->hasFences());
@@ -82096,10 +82206,14 @@ index 5dcd4c4cf71a233f2b4700549d9fe16d640c1605..2e15773ca9047496641899628119c3ec
  
      // Undo unbalanced saves from the picture playback on the surface canvas.
      surfaceCanvas->restoreToCount(surfaceSaveCount);
-@@ -236,7 +353,18 @@ void ImageBufferSkiaAcceleratedBackend::replayCanvasRecordingContextIfNeeded()
+@@ -236,7 +398,22 @@ void ImageBufferSkiaAcceleratedBackend::replayCanvasRecordingContextIfNeeded()
  
  void ImageBufferSkiaAcceleratedBackend::flushContext()
  {
++#if USE(SUMMIT) && !USE(TEXTURE_MAPPER)
++    if (m_rasterThreadHaiku)
++        return flushContextOnRasterThreadHaiku();
++#endif
 +#if USE(SUMMIT)
 +    if (!ensureSurfaceAfterContextLossHaiku())
 +        return;
@@ -82115,7 +82229,7 @@ index 5dcd4c4cf71a233f2b4700549d9fe16d640c1605..2e15773ca9047496641899628119c3ec
  
      auto* grContext = this->grContext();
      if (!grContext)
-@@ -247,17 +375,35 @@ void ImageBufferSkiaAcceleratedBackend::flushContext()
+@@ -247,17 +424,39 @@ void ImageBufferSkiaAcceleratedBackend::flushContext()
  
      ASSERT(grContext == PlatformDisplay::sharedDisplay().skiaGrContext());
      grContext->flushAndSubmit(m_surface.get(), GrSyncCpu::kNo);
@@ -82132,6 +82246,10 @@ index 5dcd4c4cf71a233f2b4700549d9fe16d640c1605..2e15773ca9047496641899628119c3ec
 +
  void ImageBufferSkiaAcceleratedBackend::prepareForDisplay()
  {
++#if USE(SUMMIT) && !USE(TEXTURE_MAPPER)
++    if (m_rasterThreadHaiku)
++        return prepareForDisplayOnRasterThreadHaiku();
++#endif
 +#if USE(SUMMIT)
 +    if (!ensureSurfaceAfterContextLossHaiku())
 +        return;
@@ -82153,10 +82271,14 @@ index 5dcd4c4cf71a233f2b4700549d9fe16d640c1605..2e15773ca9047496641899628119c3ec
  
      auto* grContext = this->grContext();
      if (!grContext)
-@@ -302,6 +448,10 @@ RefPtr<NativeImage> ImageBufferSkiaAcceleratedBackend::copyNativeImage()
+@@ -302,6 +501,14 @@ RefPtr<NativeImage> ImageBufferSkiaAcceleratedBackend::copyNativeImage()
  
  RefPtr<NativeImage> ImageBufferSkiaAcceleratedBackend::createNativeImageReference()
  {
++#if USE(SUMMIT) && !USE(TEXTURE_MAPPER)
++    if (m_rasterThreadHaiku)
++        return createNativeImageReferenceOnRasterThreadHaiku();
++#endif
 +#if USE(SUMMIT)
 +    if (!ensureSurfaceAfterContextLossHaiku())
 +        return nullptr;
@@ -82164,10 +82286,20 @@ index 5dcd4c4cf71a233f2b4700549d9fe16d640c1605..2e15773ca9047496641899628119c3ec
      replayCanvasRecordingContextIfNeeded();
  
      auto* grContext = this->grContext();
-@@ -320,6 +470,10 @@ RefPtr<NativeImage> ImageBufferSkiaAcceleratedBackend::createNativeImageReferenc
+@@ -320,6 +527,20 @@ RefPtr<NativeImage> ImageBufferSkiaAcceleratedBackend::createNativeImageReferenc
  
  void ImageBufferSkiaAcceleratedBackend::getPixelBuffer(const IntRect& srcRect, PixelBuffer& destination)
  {
++#if USE(SUMMIT) && !USE(TEXTURE_MAPPER)
++    if (m_rasterThreadHaiku) {
++        SkiaCanvasRasterQueue::dispatchSync([&, recording = takeRasterRecordingHaiku()](GrDirectContext* grContext) mutable {
++            replayOnRasterThreadHaiku(*m_surface, grContext, WTF::move(recording));
++            if (grContext)
++                ImageBufferSkiaSurfaceBackend::getPixelBuffer(srcRect, destination);
++        });
++        return;
++    }
++#endif
 +#if USE(SUMMIT)
 +    if (!ensureSurfaceAfterContextLossHaiku())
 +        return;
@@ -82175,10 +82307,20 @@ index 5dcd4c4cf71a233f2b4700549d9fe16d640c1605..2e15773ca9047496641899628119c3ec
      if (!PlatformDisplay::sharedDisplay().skiaGLContext()->makeContextCurrent())
          return;
  
-@@ -331,6 +485,10 @@ void ImageBufferSkiaAcceleratedBackend::getPixelBuffer(const IntRect& srcRect, P
+@@ -331,6 +552,20 @@ void ImageBufferSkiaAcceleratedBackend::getPixelBuffer(const IntRect& srcRect, P
  
  void ImageBufferSkiaAcceleratedBackend::putPixelBuffer(const PixelBufferSourceView& pixelBuffer, const IntRect& srcRect, const IntPoint& destPoint, AlphaPremultiplication destFormat)
  {
++#if USE(SUMMIT) && !USE(TEXTURE_MAPPER)
++    if (m_rasterThreadHaiku) {
++        SkiaCanvasRasterQueue::dispatchSync([&, recording = takeRasterRecordingHaiku()](GrDirectContext* grContext) mutable {
++            replayOnRasterThreadHaiku(*m_surface, grContext, WTF::move(recording));
++            if (grContext)
++                ImageBufferSkiaSurfaceBackend::putPixelBuffer(pixelBuffer, srcRect, destPoint, destFormat);
++        });
++        return;
++    }
++#endif
 +#if USE(SUMMIT)
 +    if (!ensureSurfaceAfterContextLossHaiku())
 +        return;
@@ -82186,21 +82328,155 @@ index 5dcd4c4cf71a233f2b4700549d9fe16d640c1605..2e15773ca9047496641899628119c3ec
      if (!PlatformDisplay::sharedDisplay().skiaGLContext()->makeContextCurrent())
          return;
  
+@@ -340,6 +575,132 @@ void ImageBufferSkiaAcceleratedBackend::putPixelBuffer(const PixelBufferSourceVi
+     ImageBufferSkiaSurfaceBackend::putPixelBuffer(pixelBuffer, srcRect, destPoint, destFormat);
+ }
+ 
++#if USE(SUMMIT) && !USE(TEXTURE_MAPPER)
++// What was drawn since the last recording went to the raster thread; the
++// next recording starts in the same state (saves, clip, transform).
++ImageBufferSkiaAcceleratedBackend::RasterRecordingHaiku ImageBufferSkiaAcceleratedBackend::takeRasterRecordingHaiku()
++{
++    RasterRecordingHaiku recording;
++    if (!m_canvasRecordingContext || !m_hasActiveRecording)
++        return recording;
++
++    m_canvasRecordingContext->endRecording();
++    recording.picture = m_pictureRecorder.finishRecordingAsPicture();
++    if (m_canvasRecordingContext->takeRecordedTextureImages()) {
++        // GPU images of this thread's context in the recording: the raster
++        // thread waits on the GPU for this context's drawing of them.
++        auto& display = PlatformDisplay::sharedDisplay();
++        auto* glContext = display.skiaGLContext();
++        if (auto* grContext = glContext && glContext->makeContextCurrent() ? display.skiaGrContext() : nullptr) {
++            if (GLFence::isSupported(display.glDisplay())) {
++                grContext->flushAndSubmit(GrSyncCpu::kNo);
++                recording.fence = GLFence::create(display.glDisplay());
++            }
++            if (!recording.fence)
++                grContext->flushAndSubmit(GrSyncCpu::kYes);
++        }
++    }
++
++    auto* recordingCanvas = m_pictureRecorder.beginRecording(size().width(), size().height());
++    m_switchableCanvas->switchToCanvas(recordingCanvas);
++    m_canvasRecordingContext->replayStateOnCanvas(*recordingCanvas);
++    m_canvasRecordingContext->beginRecording(GraphicsContextSkia::RecordingMode::Canvas);
++    m_hasActiveRecording = true;
++    return recording;
++}
++
++void ImageBufferSkiaAcceleratedBackend::replayOnRasterThreadHaiku(SkSurface& surface, GrDirectContext* grContext, RasterRecordingHaiku&& recording)
++{
++    if (!grContext || !recording.picture)
++        return;
++    if (recording.fence)
++        recording.fence->serverWait();
++    COUNT_CANVAS_EVENT_HAIKU(Replay);
++    auto* canvas = surface.getCanvas();
++    auto saveCount = canvas->getSaveCount();
++    replaySkiaCanvasPicture(*recording.picture, *canvas, grContext);
++    canvas->restoreToCount(saveCount);
++}
++
++void ImageBufferSkiaAcceleratedBackend::flushContextOnRasterThreadHaiku()
++{
++    COUNT_CANVAS_EVENT_HAIKU(Flush);
++    auto recording = takeRasterRecordingHaiku();
++    if (!recording.picture)
++        return;
++    SkiaCanvasRasterQueue::dispatch([surface = m_surface, recording = WTF::move(recording)](GrDirectContext* grContext) mutable {
++        replayOnRasterThreadHaiku(*surface, grContext, WTF::move(recording));
++        if (grContext)
++            grContext->flushAndSubmit(surface.get(), GrSyncCpu::kNo);
++        surface = nullptr;
++    });
++}
++
++void ImageBufferSkiaAcceleratedBackend::prepareForDisplayOnRasterThreadHaiku()
++{
++    COUNT_CANVAS_EVENT_HAIKU(Prepare);
++    if (!m_layerContentsDisplayDelegate) {
++        COUNT_CANVAS_EVENT_HAIKU(PrepareNoDelegate);
++        return;
++    }
++    auto threadSafeGrContext = m_layerContentsDisplayDelegate->threadSafeGrContext();
++    if (!threadSafeGrContext)
++        return;
++
++    // The compositor gets the frame now and waits for it only when it draws
++    // it; this thread goes on.
++    auto frame = SkiaCanvasRasterFrame::create();
++    auto image = createSkiaCanvasRasterPromiseImage(frame.copyRef(), m_surface->imageInfo(), threadSafeGrContext);
++    SkiaCanvasRasterQueue::dispatch([surface = m_surface, recording = takeRasterRecordingHaiku(), frame = WTF::move(frame)](GrDirectContext* grContext) mutable {
++        replayOnRasterThreadHaiku(*surface, grContext, WTF::move(recording));
++        if (!grContext) {
++            frame->complete(nullptr, nullptr);
++            surface = nullptr;
++            return;
++        }
++        // An MSAA surface is resolved by a flush, not by a snapshot.
++        grContext->flush(surface.get());
++        auto snapshot = surface->makeImageSnapshot();
++        auto fence = SkiaUtilities::flushAndSubmitImageWithFence(grContext, snapshot);
++        frame->complete(WTF::move(snapshot), WTF::move(fence));
++        surface = nullptr;
++    });
++    if (image) {
++        auto alphaMode = m_surface->imageInfo().isOpaque() ? CoordinatedPlatformLayerBuffer::AlphaMode::Opaque : CoordinatedPlatformLayerBuffer::AlphaMode::Premultiplied;
++        m_layerContentsDisplayDelegate->setDisplayBuffer(makeUnique<CoordinatedPlatformLayerBufferSkiaImage>(WTF::move(image), alphaMode, CoordinatedPlatformLayerBuffer::Rotation::None));
++    }
++}
++
++RefPtr<NativeImage> ImageBufferSkiaAcceleratedBackend::createNativeImageReferenceOnRasterThreadHaiku()
++{
++    // This thread uses the image now: the raster thread draws what is
++    // pending and waits for the GPU, and this thread borrows the texture.
++    sk_sp<SkImage> rasterImage;
++    GrBackendTexture texture;
++    SkiaCanvasRasterQueue::dispatchSync([&, recording = takeRasterRecordingHaiku()](GrDirectContext* grContext) mutable {
++        replayOnRasterThreadHaiku(*m_surface, grContext, WTF::move(recording));
++        if (!grContext)
++            return;
++        grContext->flush(m_surface.get());
++        rasterImage = m_surface->makeImageSnapshot();
++        grContext->flush(rasterImage);
++        grContext->submit(GrSyncCpu::kYes);
++        if (!rasterImage || !SkImages::GetBackendTextureFromImage(rasterImage.get(), &texture, false))
++            rasterImage = nullptr;
++    });
++    if (!rasterImage)
++        return nullptr;
++
++    auto& display = PlatformDisplay::sharedDisplay();
++    auto* glContext = display.skiaGLContext();
++    auto* grContext = glContext && glContext->makeContextCurrent() ? display.skiaGrContext() : nullptr;
++    auto image = borrowSkiaCanvasRasterImage(WTF::move(rasterImage), texture, grContext);
++    if (!image)
++        return nullptr;
++    return NativeImage::create(WTF::move(image), grContext);
++}
++#endif
++
+ #if USE(COORDINATED_GRAPHICS)
+ RefPtr<GraphicsLayerContentsDisplayDelegate> ImageBufferSkiaAcceleratedBackend::layerContentsDisplayDelegate() const
+ {
 diff --git a/Source/WebCore/platform/graphics/skia/ImageBufferSkiaAcceleratedBackend.h b/Source/WebCore/platform/graphics/skia/ImageBufferSkiaAcceleratedBackend.h
-index 7b5ab7b97a145a58f99873e6f4095a9a3d74599a..541a0c8dd9e27c114342ce147412189d6624beae 100644
+index 7b5ab7b97a145a58f99873e6f4095a9a3d74599a..0633ba823b0a50aafba8a5ec1c0a5773e3dcb5ac 100644
 --- a/Source/WebCore/platform/graphics/skia/ImageBufferSkiaAcceleratedBackend.h
 +++ b/Source/WebCore/platform/graphics/skia/ImageBufferSkiaAcceleratedBackend.h
-@@ -38,6 +38,9 @@ WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_END
+@@ -38,6 +38,10 @@ WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_END
  class GrDirectContext;
  
  namespace WebCore {
 +#if USE(SUMMIT)
 +class GLContextState;
++class GLFence;
 +#endif
  
  class GraphicsContextSkia;
  class SkiaSwitchableCanvas;
-@@ -66,6 +69,11 @@ private:
+@@ -66,9 +70,30 @@ private:
      void putPixelBuffer(const PixelBufferSourceView&, const IntRect& srcRect, const IntPoint& destPoint, AlphaPremultiplication destFormat) final;
  
      GrDirectContext* grContext() const;
@@ -82211,6 +82487,25 @@ index 7b5ab7b97a145a58f99873e6f4095a9a3d74599a..541a0c8dd9e27c114342ce147412189d
 +#endif
      void replayCanvasRecordingContextIfNeeded();
      void ensureCanvasRecordingContext();
+ 
++#if USE(SUMMIT) && !USE(TEXTURE_MAPPER)
++    // The canvas raster thread (summit#307, SkiaCanvasRasterQueue): the
++    // surface lives there; this thread only records, and hands each
++    // recording over with a fence when it drew GPU images of its context.
++    struct RasterRecordingHaiku {
++        sk_sp<SkPicture> picture;
++        std::unique_ptr<GLFence> fence;
++    };
++    RasterRecordingHaiku takeRasterRecordingHaiku();
++    static void replayOnRasterThreadHaiku(SkSurface&, GrDirectContext*, RasterRecordingHaiku&&);
++    void flushContextOnRasterThreadHaiku();
++    void prepareForDisplayOnRasterThreadHaiku();
++    RefPtr<NativeImage> createNativeImageReferenceOnRasterThreadHaiku();
++    bool m_rasterThreadHaiku { false };
++#endif
++
+ #if USE(COORDINATED_GRAPHICS)
+     RefPtr<GraphicsLayerContentsDisplayDelegate> layerContentsDisplayDelegate() const final;
  
 diff --git a/Source/WebCore/platform/graphics/skia/ImageBufferSkiaSurfaceBackend.cpp b/Source/WebCore/platform/graphics/skia/ImageBufferSkiaSurfaceBackend.cpp
 index 4e112c5eb2e94b9be34f8a6da3d6e6014be73bb1..703c4241558e4c752f58de8957d56e6a32c17f9a 100644
@@ -82496,6 +82791,423 @@ index 776466ea87d3d721d32ac4e52db702bb2b544e46..ca288c7960ba2be6fe4ce058b6664e6e
      s_skiaGLContext = SkiaGLContext::create(WTF::move(glContext));
      m_skiaGLContexts.add(*s_skiaGLContext);
  }
+diff --git a/Source/WebCore/platform/graphics/skia/SkiaCanvasRasterQueue.cpp b/Source/WebCore/platform/graphics/skia/SkiaCanvasRasterQueue.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..489945f1c691cd7ff18ada11269a97319de66a88
+--- /dev/null
++++ b/Source/WebCore/platform/graphics/skia/SkiaCanvasRasterQueue.cpp
+@@ -0,0 +1,293 @@
++/*
++ * Copyright (C) 2026 air/OS contributors.
++ *
++ * Redistribution and use in source and binary forms, with or without
++ * modification, are permitted provided that the following conditions
++ * are met:
++ * 1. Redistributions of source code must retain the above copyright
++ *    notice, this list of conditions and the following disclaimer.
++ * 2. Redistributions in binary form must reproduce the above copyright
++ *    notice, this list of conditions and the following disclaimer in the
++ *    documentation and/or other materials provided with the distribution.
++ *
++ * THIS SOFTWARE IS PROVIDED BY THE AUTHORS ``AS IS'' AND ANY EXPRESS OR
++ * IMPLIED WARRANTIES ARE DISCLAIMED. IN NO EVENT SHALL THE AUTHORS BE LIABLE
++ * FOR ANY DAMAGES ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE.
++ */
++
++#include "config.h"
++#include "SkiaCanvasRasterQueue.h"
++
++#if USE(SKIA) && USE(SUMMIT)
++
++#include "GLContext.h"
++#include "GLFence.h"
++#include "PlatformDisplay.h"
++#include "SkiaUtilities.h"
++#include <cstdlib>
++#include <array>
++#include <cstring>
++#include <wtf/NeverDestroyed.h>
++#include <wtf/Vector.h>
++#include <wtf/WorkQueue.h>
++
++WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_BEGIN
++#include <skia/core/SkColorSpace.h>
++#include <skia/core/SkImageInfo.h>
++#include <skia/core/SkPicture.h>
++#include <skia/core/SkShader.h>
++#include <skia/utils/SkNWayCanvas.h>
++#include <skia/gpu/ganesh/GrContextThreadSafeProxy.h>
++#include <skia/gpu/ganesh/GrDirectContext.h>
++#include <skia/gpu/ganesh/SkImageGanesh.h>
++#include <skia/private/chromium/GrPromiseImageTexture.h>
++#include <skia/private/chromium/SkImageChromium.h>
++WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_END
++
++namespace WebCore {
++namespace SkiaCanvasRasterQueue {
++
++bool isEnabled()
++{
++    static const bool enabled = [] {
++        // On for Android, measured on the Find N2 (Speedometer's chart suites
++        // 12-17 % faster, Chart.js 25-35 %, the whole benchmark ~4 %);
++        // air/OS's drivers are still to be tried. SUMMIT_CANVAS_RASTER_THREAD
++        // =0 or =1 decides either way.
++        if (const char* value = std::getenv("SUMMIT_CANVAS_RASTER_THREAD"))
++            return !std::strcmp(value, "1");
++#if OS(ANDROID)
++        return true;
++#else
++        return false;
++#endif
++    }();
++    return enabled;
++}
++
++static WorkQueue& queue()
++{
++    static NeverDestroyed<Ref<WorkQueue>> queue = WorkQueue::create("CanvasRaster"_s, WorkQueue::QOS::UserInteractive);
++    return queue.get();
++}
++
++static GrDirectContext* currentContext()
++{
++    auto& display = PlatformDisplay::sharedDisplay();
++    auto* glContext = display.skiaGLContext();
++    if (!glContext || !glContext->makeContextCurrent())
++        return nullptr;
++    return display.skiaGrContext();
++}
++
++void dispatch(Function<void(GrDirectContext*)>&& function)
++{
++    queue().dispatch([function = WTF::move(function)]() mutable {
++        function(currentContext());
++    });
++}
++
++void dispatchSync(Function<void(GrDirectContext*)>&& function)
++{
++    queue().dispatchSync([&function] {
++        function(currentContext());
++    });
++}
++
++} // namespace SkiaCanvasRasterQueue
++
++SkiaCanvasRasterFrame::~SkiaCanvasRasterFrame()
++{
++    Locker locker { m_lock };
++    if (m_image)
++        SkiaCanvasRasterQueue::release(WTF::move(m_image));
++}
++
++void SkiaCanvasRasterFrame::complete(sk_sp<SkImage>&& image, std::unique_ptr<GLFence>&& fence)
++{
++    GrBackendTexture texture;
++    if (image && !SkImages::GetBackendTextureFromImage(image.get(), &texture, false))
++        image = nullptr;
++
++    Locker locker { m_lock };
++    m_image = WTF::move(image);
++    m_texture = m_image ? texture : GrBackendTexture();
++    m_fence = WTF::move(fence);
++    m_completed = true;
++    m_condition.notifyAll();
++}
++
++GrBackendTexture SkiaCanvasRasterFrame::waitForTexture(std::unique_ptr<GLFence>& fence)
++{
++    Locker locker { m_lock };
++    // A frame is drawn within milliseconds of being posted; a raster thread
++    // that does not answer in two seconds gets the frame left out rather
++    // than the compositor stopped.
++    m_condition.waitFor(m_lock, 2_s, [this]() WTF_REQUIRES_LOCK(m_lock) {
++        return m_completed;
++    });
++    if (!m_completed)
++        return { };
++    fence = WTF::move(m_fence);
++    return m_texture;
++}
++
++namespace {
++
++class RasterReplayCanvas final : public SkNWayCanvas {
++public:
++    RasterReplayCanvas(SkCanvas& target, GrDirectContext* grContext)
++        : SkNWayCanvas(target.imageInfo().width(), target.imageInfo().height())
++        , m_grContext(grContext)
++    {
++        addCanvas(&target);
++    }
++
++private:
++    // Null when the image can be drawn as it is.
++    sk_sp<SkImage> borrowed(const SkImage* image)
++    {
++        if (!image || !image->isTextureBacked() || !m_grContext || image->isValid(m_grContext->asRecorder()))
++            return nullptr;
++        return SkiaUtilities::rewrapImageForContext(m_grContext, *image);
++    }
++
++    void onDrawImage2(const SkImage* image, SkScalar x, SkScalar y, const SkSamplingOptions& sampling, const SkPaint* paint) override
++    {
++        auto image2 = borrowed(image);
++        SkNWayCanvas::onDrawImage2(image2 ? image2.get() : image, x, y, sampling, paint);
++    }
++
++    void onDrawImageRect2(const SkImage* image, const SkRect& src, const SkRect& dst, const SkSamplingOptions& sampling, const SkPaint* paint, SrcRectConstraint constraint) override
++    {
++        auto image2 = borrowed(image);
++        SkNWayCanvas::onDrawImageRect2(image2 ? image2.get() : image, src, dst, sampling, paint, constraint);
++    }
++
++    void onDrawImageLattice2(const SkImage* image, const Lattice& lattice, const SkRect& dst, SkFilterMode filter, const SkPaint* paint) override
++    {
++        auto image2 = borrowed(image);
++        SkNWayCanvas::onDrawImageLattice2(image2 ? image2.get() : image, lattice, dst, filter, paint);
++    }
++
++    void onDrawAtlas2(const SkImage* image, const SkRSXform xform[], const SkRect src[], const SkColor colors[], int count, SkBlendMode mode, const SkSamplingOptions& sampling, const SkRect* cull, const SkPaint* paint) override
++    {
++        auto image2 = borrowed(image);
++        SkNWayCanvas::onDrawAtlas2(image2 ? image2.get() : image, xform, src, colors, count, mode, sampling, cull, paint);
++    }
++
++    void onDrawEdgeAAImageSet2(const ImageSetEntry set[], int count, const SkPoint dstClips[], const SkMatrix preViewMatrices[], const SkSamplingOptions& sampling, const SkPaint* paint, SrcRectConstraint constraint) override
++    {
++        Vector<ImageSetEntry> entries(std::span { set, static_cast<size_t>(count) });
++        for (auto& entry : entries) {
++            if (auto image2 = borrowed(entry.fImage.get()))
++                entry.fImage = WTF::move(image2);
++        }
++        SkNWayCanvas::onDrawEdgeAAImageSet2(entries.span().data(), count, dstClips, preViewMatrices, sampling, paint, constraint);
++    }
++
++    // A pattern of a GPU image (createPattern() of another canvas). As in
++    // SkiaReplayCanvas, the shader's sampling options are not recoverable.
++    sk_sp<SkShader> borrowedShader(const SkShader* shader)
++    {
++        SkMatrix localMatrix;
++        std::array<SkTileMode, 2> modes;
++        auto* image = shader ? shader->isAImage(&localMatrix, modes.data()) : nullptr;
++        auto image2 = borrowed(image);
++        return image2 ? image2->makeShader(modes[0], modes[1], SkSamplingOptions(SkFilterMode::kLinear), &localMatrix) : nullptr;
++    }
++
++    const SkPaint& paintFor(const SkPaint& paint, SkPaint& storage)
++    {
++        auto shader = borrowedShader(paint.getShader());
++        if (!shader)
++            return paint;
++        storage = paint;
++        storage.setShader(WTF::move(shader));
++        return storage;
++    }
++
++    void onDrawPaint(const SkPaint& paint) override { SkPaint storage; SkNWayCanvas::onDrawPaint(paintFor(paint, storage)); }
++    void onDrawBehind(const SkPaint& paint) override { SkPaint storage; SkNWayCanvas::onDrawBehind(paintFor(paint, storage)); }
++    void onDrawRect(const SkRect& rect, const SkPaint& paint) override { SkPaint storage; SkNWayCanvas::onDrawRect(rect, paintFor(paint, storage)); }
++    void onDrawRRect(const SkRRect& rrect, const SkPaint& paint) override { SkPaint storage; SkNWayCanvas::onDrawRRect(rrect, paintFor(paint, storage)); }
++    void onDrawDRRect(const SkRRect& outer, const SkRRect& inner, const SkPaint& paint) override { SkPaint storage; SkNWayCanvas::onDrawDRRect(outer, inner, paintFor(paint, storage)); }
++    void onDrawOval(const SkRect& rect, const SkPaint& paint) override { SkPaint storage; SkNWayCanvas::onDrawOval(rect, paintFor(paint, storage)); }
++    void onDrawArc(const SkRect& rect, SkScalar start, SkScalar sweep, bool useCenter, const SkPaint& paint) override { SkPaint storage; SkNWayCanvas::onDrawArc(rect, start, sweep, useCenter, paintFor(paint, storage)); }
++    void onDrawPath(const SkPath& path, const SkPaint& paint) override { SkPaint storage; SkNWayCanvas::onDrawPath(path, paintFor(paint, storage)); }
++    void onDrawRegion(const SkRegion& region, const SkPaint& paint) override { SkPaint storage; SkNWayCanvas::onDrawRegion(region, paintFor(paint, storage)); }
++    void onDrawPoints(PointMode mode, size_t count, const SkPoint points[], const SkPaint& paint) override { SkPaint storage; SkNWayCanvas::onDrawPoints(mode, count, points, paintFor(paint, storage)); }
++    void onDrawTextBlob(const SkTextBlob* blob, SkScalar x, SkScalar y, const SkPaint& paint) override { SkPaint storage; SkNWayCanvas::onDrawTextBlob(blob, x, y, paintFor(paint, storage)); }
++    void onClipShader(sk_sp<SkShader> shader, SkClipOp op) override
++    {
++        auto shader2 = borrowedShader(shader.get());
++        SkNWayCanvas::onClipShader(shader2 ? WTF::move(shader2) : WTF::move(shader), op);
++    }
++
++    GrDirectContext* m_grContext;
++};
++
++} // namespace
++
++void replaySkiaCanvasPicture(const SkPicture& picture, SkCanvas& surfaceCanvas, GrDirectContext* grContext)
++{
++    RasterReplayCanvas canvas(surfaceCanvas, grContext);
++    picture.playback(&canvas);
++}
++
++struct SkiaCanvasRasterPromise {
++    Ref<SkiaCanvasRasterFrame> frame;
++};
++
++sk_sp<SkImage> createSkiaCanvasRasterPromiseImage(Ref<SkiaCanvasRasterFrame>&& frame, const SkImageInfo& imageInfo, const sk_sp<GrContextThreadSafeProxy>& threadSafeGrContext)
++{
++    if (!threadSafeGrContext)
++        return nullptr;
++
++    auto backendFormat = threadSafeGrContext->defaultBackendFormat(imageInfo.colorType(), GrRenderable::kYes);
++    if (!backendFormat.isValid())
++        return nullptr;
++
++    auto* promise = new SkiaCanvasRasterPromise { WTF::move(frame) };
++    return SkImages::PromiseTextureFrom(threadSafeGrContext, backendFormat, imageInfo.dimensions(), skgpu::Mipmapped::kNo,
++        kTopLeft_GrSurfaceOrigin, imageInfo.colorType(), imageInfo.alphaType(), imageInfo.refColorSpace(),
++        +[](void* userData) -> sk_sp<GrPromiseImageTexture> {
++            auto& promise = *static_cast<SkiaCanvasRasterPromise*>(userData);
++            std::unique_ptr<GLFence> fence;
++            auto texture = promise.frame->waitForTexture(fence);
++            if (!texture.isValid())
++                return nullptr;
++            // The compositor's context is current: it waits on the GPU for
++            // the raster thread's drawing, not on the CPU.
++            if (fence)
++                fence->serverWait();
++            return GrPromiseImageTexture::Make(texture);
++        },
++        +[](void* userData) {
++            delete static_cast<SkiaCanvasRasterPromise*>(userData);
++        }, promise);
++}
++
++sk_sp<SkImage> borrowSkiaCanvasRasterImage(sk_sp<SkImage>&& rasterImage, const GrBackendTexture& texture, GrDirectContext* mainThreadContext)
++{
++    if (!rasterImage)
++        return nullptr;
++    if (!texture.isValid() || !mainThreadContext) {
++        SkiaCanvasRasterQueue::release(WTF::move(rasterImage));
++        return nullptr;
++    }
++
++    auto colorType = rasterImage->colorType();
++    auto alphaType = rasterImage->alphaType();
++    auto colorSpace = rasterImage->refColorSpace();
++    auto* keep = new sk_sp<SkImage>(WTF::move(rasterImage));
++    return SkImages::BorrowTextureFrom(mainThreadContext, texture, kTopLeft_GrSurfaceOrigin, colorType, alphaType, WTF::move(colorSpace),
++        +[](void* userData) {
++            std::unique_ptr<sk_sp<SkImage>> kept(static_cast<sk_sp<SkImage>*>(userData));
++            SkiaCanvasRasterQueue::release(WTF::move(*kept));
++        }, keep);
++}
++
++} // namespace WebCore
++
++#endif // USE(SKIA) && USE(SUMMIT)
+diff --git a/Source/WebCore/platform/graphics/skia/SkiaCanvasRasterQueue.h b/Source/WebCore/platform/graphics/skia/SkiaCanvasRasterQueue.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..d241f23615be04c19802b7e3509adba7f8ad167a
+--- /dev/null
++++ b/Source/WebCore/platform/graphics/skia/SkiaCanvasRasterQueue.h
+@@ -0,0 +1,112 @@
++/*
++ * Copyright (C) 2026 air/OS contributors.
++ *
++ * Redistribution and use in source and binary forms, with or without
++ * modification, are permitted provided that the following conditions
++ * are met:
++ * 1. Redistributions of source code must retain the above copyright
++ *    notice, this list of conditions and the following disclaimer.
++ * 2. Redistributions in binary form must reproduce the above copyright
++ *    notice, this list of conditions and the following disclaimer in the
++ *    documentation and/or other materials provided with the distribution.
++ *
++ * THIS SOFTWARE IS PROVIDED BY THE AUTHORS ``AS IS'' AND ANY EXPRESS OR
++ * IMPLIED WARRANTIES ARE DISCLAIMED. IN NO EVENT SHALL THE AUTHORS BE LIABLE
++ * FOR ANY DAMAGES ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE.
++ */
++
++#pragma once
++
++#if USE(SKIA) && USE(SUMMIT)
++
++#include <memory>
++#include <wtf/Condition.h>
++#include <wtf/Function.h>
++#include <wtf/Lock.h>
++#include <wtf/ThreadSafeRefCounted.h>
++
++WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_BEGIN
++#include <skia/core/SkImage.h>
++#include <skia/gpu/ganesh/GrBackendSurface.h>
++WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_END
++
++class GrContextThreadSafeProxy;
++class GrDirectContext;
++class SkCanvas;
++class SkPicture;
++struct SkImageInfo;
++
++namespace WebCore {
++
++class GLFence;
++
++// The canvas raster thread (summit#307): accelerated 2D canvases are drawn
++// there, in a Skia GL context of its own, as Chrome draws them in its GPU
++// process. The web process's main thread only records what a script draws;
++// replaying the recording into the canvas's GPU surface and submitting it,
++// which took 15 to 40 % of the main thread in Speedometer's chart suites,
++// happen here while the main thread goes on.
++namespace SkiaCanvasRasterQueue {
++
++// On for Android; SUMMIT_CANVAS_RASTER_THREAD=0/1 overrides.
++bool isEnabled();
++
++// The function runs on the raster thread with its Skia GL context current;
++// it gets that context's GrDirectContext, or null when there is none.
++void dispatch(Function<void(GrDirectContext*)>&&);
++void dispatchSync(Function<void(GrDirectContext*)>&&);
++
++// Lets go of GPU objects of the raster thread's context on that thread (a
++// Ganesh object may only die on the thread of its context).
++template<typename T> void release(T&& object)
++{
++    dispatch([object = std::forward<T>(object)](GrDirectContext*) mutable {
++        object = { };
++    });
++}
++
++} // namespace SkiaCanvasRasterQueue
++
++// One frame of a canvas for the compositor: the raster thread completes it
++// with an image of the canvas (in the raster thread's context) and a fence
++// for its drawing; the compositor waits for it when it draws the frame.
++class SkiaCanvasRasterFrame final : public ThreadSafeRefCounted<SkiaCanvasRasterFrame> {
++public:
++    static Ref<SkiaCanvasRasterFrame> create() { return adoptRef(*new SkiaCanvasRasterFrame); }
++    ~SkiaCanvasRasterFrame();
++
++    // Raster thread. A null image: the frame could not be drawn.
++    void complete(sk_sp<SkImage>&&, std::unique_ptr<GLFence>&&);
++
++    // Any thread: waits for complete(), then gives the texture (invalid when
++    // the frame failed) and, the first time, the fence to wait for.
++    GrBackendTexture waitForTexture(std::unique_ptr<GLFence>&);
++
++private:
++    SkiaCanvasRasterFrame() = default;
++
++    Lock m_lock;
++    Condition m_condition;
++    bool m_completed WTF_GUARDED_BY_LOCK(m_lock) { false };
++    sk_sp<SkImage> m_image WTF_GUARDED_BY_LOCK(m_lock);
++    GrBackendTexture m_texture WTF_GUARDED_BY_LOCK(m_lock);
++    std::unique_ptr<GLFence> m_fence WTF_GUARDED_BY_LOCK(m_lock);
++};
++
++// Plays a canvas's recording into its surface on the raster thread. GPU
++// images that the main thread recorded (another canvas, a video frame) are
++// textures of its context: they are borrowed in the raster thread's.
++void replaySkiaCanvasPicture(const SkPicture&, SkCanvas& surfaceCanvas, GrDirectContext*);
++
++// The compositor's image of a frame that the raster thread may still be
++// drawing: Skia asks for its texture only when the compositor draws it.
++sk_sp<SkImage> createSkiaCanvasRasterPromiseImage(Ref<SkiaCanvasRasterFrame>&&, const SkImageInfo&, const sk_sp<GrContextThreadSafeProxy>&);
++
++// The main thread's image of the raster thread's image (already finished on
++// the GPU): the same texture, borrowed in the main thread's context; the
++// raster thread's image is let go of on its thread when this one goes.
++sk_sp<SkImage> borrowSkiaCanvasRasterImage(sk_sp<SkImage>&& rasterImage, const GrBackendTexture&, GrDirectContext* mainThreadContext);
++
++} // namespace WebCore
++
++#endif // USE(SKIA) && USE(SUMMIT)
 diff --git a/Source/WebCore/platform/graphics/skia/SkiaHarfBuzzFont.cpp b/Source/WebCore/platform/graphics/skia/SkiaHarfBuzzFont.cpp
 index daeed3e5dc0bf77c433fb0df23a09ecf4a677d10..103c3785f0d39aa9fc35f1457af68056aa4865e4 100644
 --- a/Source/WebCore/platform/graphics/skia/SkiaHarfBuzzFont.cpp

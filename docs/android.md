@@ -527,6 +527,18 @@ Measured on 30 November 2026:
   `--es summit.evaluateJavascript SCRIPT` intent runs a script in the shown
   page and logs the result (tag `SummitEval`), without WebDriver or the
   inspector, which change how a page runs.
+- Canvas raster thread (#307, on by default on Android since 30 Nov 2026;
+  `SUMMIT_CANVAS_RASTER_THREAD=0` turns it off, `=1` on elsewhere): the
+  web process's main thread only records what a script draws on an
+  accelerated 2D canvas; a CanvasRaster thread with a Skia GL context of
+  its own replays it into the canvas's GPU surface and submits it, as
+  Chrome's GPU process does (`SkiaCanvasRasterQueue`). The compositor gets
+  a promise image that waits for the frame and its fence; pixel reads and
+  canvas-to-canvas draws wait for the raster thread and borrow its texture.
+  Find N2, Speedometer's chart suites: 4.11/4.18 off, 4.59/4.90 on (6.04
+  with the default build), Chart.js 250-260 -> 150-200 ms, the whole
+  benchmark ~4 %. Canvas WPT on the emulators (750 + 1,937 tests): no test
+  worse. air/OS keeps it off until it is tried on its GPUs.
 - Touch scrolling glides on after a flick as in Chrome and Firefox on
   Android (30 Nov 2026): kinetic scrolling follows Android's fling physics
   (OverScroller's spline: distance and duration from the velocity) and
