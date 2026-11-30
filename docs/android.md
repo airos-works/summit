@@ -617,5 +617,6 @@ Next, in order:
    on the same network with a DNS answer for wpt's names).
 3. Extensions: menu item icons are not kept across restarts (the items
    are).
-4. CI: the nightly APK and AAB build signs with the upload key once its
-   four secrets are in the repository (`tools/android/ci-sign.sh`).
+4. CI: the Android workflow builds and signs the APKs and the AAB with the
+   upload key (secrets in place, signed run 29 Nov 2026) on demand and
+   nightly; watch the first scheduled runs.
