@@ -42224,7 +42224,7 @@ index 20fa89dbac43fca28edabb48235e4a35ac61b8f2..7a152d23f445b89bb18fe31c5222e7a2
  
      // Checks if there is an opened popup, called by RenderMenuList::showPopup().
 diff --git a/Source/WebCore/page/EventHandler.cpp b/Source/WebCore/page/EventHandler.cpp
-index 4555034d8312449920f8f16e8a9c252277d25003..a55507262e87b17a2e978ddde69e4ddc54bb1782 100644
+index 4555034d8312449920f8f16e8a9c252277d25003..abe51555e82ff08b61d32bd8c5664fe2cfb81e67 100644
 --- a/Source/WebCore/page/EventHandler.cpp
 +++ b/Source/WebCore/page/EventHandler.cpp
 @@ -2568,10 +2568,9 @@ bool EventHandler::swallowAnyClickEvent(const PlatformMouseEvent& platformMouseE
@@ -42378,6 +42378,51 @@ index 4555034d8312449920f8f16e8a9c252277d25003..a55507262e87b17a2e978ddde69e4ddc
      ASSERT(event.type() == eventNames().keydownEvent);
  
      if (event.ctrlKey() || event.metaKey() || event.altKey() || event.shiftKey())
+@@ -5688,8 +5724,13 @@ std::expected<bool, RemoteFrameGeometryTransformer> EventHandler::handleTouchEve
+                 m_originatingTouchPointDocument = doc.ptr();
+                 freshTouchEvents = false;
+             }
++#if PLATFORM(WPE) && USE(SUMMIT)
++            // Without touch or pointer listeners, the touch still gets a
++            // target: its pointerdown and pointerup are dispatched below.
++#else
+             if (!doc->hasTouchEventHandlers())
+                 continue;
++#endif
+             m_originatingTouchPointTargets.set(touchPointTargetKey, element);
+             touchTarget = element;
+         } else if (pointState == PlatformTouchPoint::TouchReleased || pointState == PlatformTouchPoint::TouchCancelled) {
+@@ -5711,8 +5752,19 @@ std::expected<bool, RemoteFrameGeometryTransformer> EventHandler::handleTouchEve
+         if (!touchTargetNode)
+             continue;
+         Ref document = touchTargetNode->document();
++#if PLATFORM(WPE) && USE(SUMMIT)
++        // A tap is an interaction for Event Timing (performance.interactionCount,
++        // INP) whether or not the page listens: as in Chrome and Safari, touches
++        // fire pointerdown, pointerup and pointercancel without listeners too.
++        // Moves need a listener (one makes hasTouchEventHandlers() true), so
++        // scrolling does not hit-test every touch move for nobody.
++        bool pointerEventsOnly = !document->hasTouchEventHandlers();
++        if (pointerEventsOnly && pointState != PlatformTouchPoint::TouchPressed && pointState != PlatformTouchPoint::TouchReleased && pointState != PlatformTouchPoint::TouchCancelled)
++            continue;
++#else
+         if (!document->hasTouchEventHandlers())
+             continue;
++#endif
+         RefPtr targetFrame = document->frame();
+         if (!targetFrame)
+             continue;
+@@ -5745,6 +5797,10 @@ std::expected<bool, RemoteFrameGeometryTransformer> EventHandler::handleTouchEve
+         if (page->pointerCaptureController().preventsCompatibilityMouseEventsForIdentifier(PointerEvent::pointerIdForTouchPoint(point)))
+             swallowedEvent = true;
+ #endif
++#if PLATFORM(WPE) && USE(SUMMIT)
++        if (pointerEventsOnly)
++            continue;
++#endif
+ 
+         // pagePoint should always be relative to the target elements containing frame.
+         pagePoint = LayoutPoint(targetFrame->view()->windowToContents(flooredIntPoint(point.pos())));
 diff --git a/Source/WebCore/page/EventHandler.h b/Source/WebCore/page/EventHandler.h
 index bafc23400a98ca60ce8060ca826f0a0ac956724c..53c0773c272b7948da706eacabe399292cd5afd1 100644
 --- a/Source/WebCore/page/EventHandler.h
@@ -240064,7 +240109,7 @@ index 6110b083aca77c118adca1f9e5e222165a1b2531..9ed5ca1f5024fd2f1412c36ac3788a02
      UpdateGeometry(WebCore::IntSize size) -> ()
  #endif
 diff --git a/Source/WebKit/WebProcess/WebPage/EventDispatcher.cpp b/Source/WebKit/WebProcess/WebPage/EventDispatcher.cpp
-index af1613ebb1b7b0ed2623ee9ad17eb274c17aa05b..065a70e70997be115662f598de9d2d02208fdbed 100644
+index af1613ebb1b7b0ed2623ee9ad17eb274c17aa05b..968e87e76bf7e1788fcb478e9c1e4cefe7ff6747 100644
 --- a/Source/WebKit/WebProcess/WebPage/EventDispatcher.cpp
 +++ b/Source/WebKit/WebProcess/WebPage/EventDispatcher.cpp
 @@ -36,15 +36,28 @@
@@ -240461,7 +240506,23 @@ index af1613ebb1b7b0ed2623ee9ad17eb274c17aa05b..065a70e70997be115662f598de9d2d02
  #if ENABLE(MAC_GESTURE_EVENTS)
  void EventDispatcher::gestureEvent(FrameIdentifier frameID, PageIdentifier pageID, Ref<WebGestureEvent>&& gestureEvent, CompletionHandler<void(std::optional<WebEventType>, bool, std::optional<RemoteUserInputEventData>)>&& completionHandler)
  {
-@@ -357,8 +682,26 @@ void EventDispatcher::dispatchWheelEvent(PageIdentifier pageID, const WebWheelEv
+@@ -330,6 +655,15 @@ void EventDispatcher::touchEvent(PageIdentifier pageID, FrameIdentifier frameID,
+ 
+     if (trackingType == TrackingType::NotTracking) {
+         completionHandler(touchEvent->type(), false);
++#if USE(SUMMIT)
++        // Where the page has no touch or pointer listeners, a touch's start,
++        // end and cancel still go to the page, without holding up scrolling:
++        // they fire pointerdown and pointerup, which make a tap an interaction
++        // for Event Timing (performance.interactionCount, INP), as in Chrome
++        // and Safari (EventHandler::handleTouchEvent). Moves stay here.
++        if (touchEvent->type() != WebEventType::TouchMove)
++            dispatchTouchEventViaMainThread(pageID, WTF::move(touchEvent), nullptr);
++#endif
+         return;
+     }
+     if (trackingType == TrackingType::Asynchronous) {
+@@ -357,8 +691,26 @@ void EventDispatcher::dispatchWheelEvent(PageIdentifier pageID, const WebWheelEv
  
      bool handled = false;
      if (webPage && webPage->mainFrame()) {
