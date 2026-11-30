@@ -169,7 +169,9 @@ profile format matches the compiler's.
 
 - **Package** `works.airos.summit`, minSdk 33 (Android 13), targetSdk 36
   (Google Play's requirement since 31 August 2026), compileSdk 37.1. Native
-  code is built for 16 KB pages, which Google Play requires.
+  code is built for 16 KB pages, which Google Play requires. Checked on the
+  release APK of 30 Nov 2026: `aapt2 dump badging` gives targetSdkVersion 36,
+  and all 77 native libraries have 16 KB-aligned LOAD segments (`llvm-readelf -lW`).
 - **Processes**: the engine's web content and network processes are services
   of the app (`:WPEWebProcessN`, `:WPENetworkProcessN`), started by
   wpeview's process manager. Android ranks and ends them like the app's own
