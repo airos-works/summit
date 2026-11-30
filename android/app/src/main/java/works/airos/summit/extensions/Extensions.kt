@@ -31,6 +31,8 @@ object ExtensionsNative {
   @JvmStatic external fun installStaged(entry: String): String
   @JvmStatic external fun discardStaged()
   @JvmStatic external fun forget(identifier: String): String
+  @JvmStatic external fun packageOf(identifier: String): String
+  @JvmStatic external fun removePackage(pkg: String): String
   @JvmStatic external fun identity(manifest: String, localIdentity: String, verifiedCRX: String): String
   @JvmStatic external fun storeItem(url: String): String
   @JvmStatic external fun storeItemName(title: String): String
@@ -386,11 +388,33 @@ class Extensions(private val context: Context, private val browser: Browser) {
     }
   }
 
+  /**
+   * Removes an extension as air/OS's ExtensionController does: unloaded, forgotten by the catalog, then what it kept
+   * (its storage, its website data and its unpacked package), and last its package.
+   */
   fun remove(extension: Installed) {
     call(JSONObject().put("op", "unload").put("extension", extension.identifier)) {
-      ExtensionsNative.forget(extension.identifier)
+      val pkg = JSONObject(ExtensionsNative.packageOf(extension.identifier))
+      val forgotten = ExtensionsNative.forget(extension.identifier)
       reloadCatalog()
       refreshActions()
+      if (forgotten.isNotEmpty()) {
+        status = "${extension.name} could not be removed: $forgotten"
+        return@call
+      }
+      call(JSONObject().put("op", "removeData").put("extension", extension.identifier).put("package", pkg.optString("path"))) { removed ->
+        val error = when {
+          removed.error() != 0 -> "Some of the saved data of ${extension.name} could not be deleted (error ${removed.error()})"
+          pkg.optString("package").isEmpty() -> ""
+          else -> ExtensionsNative.removePackage(pkg.optString("package")).let {
+            if (it.isEmpty()) "" else "The package of ${extension.name} could not be deleted: $it"
+          }
+        }
+        if (error.isNotEmpty()) {
+          Log.w(TAG, error)
+          status = error
+        } else status = "${extension.name} was removed"
+      }
     }
   }
 

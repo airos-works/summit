@@ -182272,10 +182272,10 @@ index 0000000000000000000000000000000000000000..714e6e4bde757d6847d3835a65165ae6
 +#endif
 diff --git a/Source/WebKit/UIProcess/Extensions/wpe/SummitExtensionsWPE.cpp b/Source/WebKit/UIProcess/Extensions/wpe/SummitExtensionsWPE.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..b8bc60aee1b7c95b9a0d7666c17bf356ab4f1ba9
+index 0000000000000000000000000000000000000000..be00f63e2bbbb344466f5ec3f8103a47efe7607a
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/Extensions/wpe/SummitExtensionsWPE.cpp
-@@ -0,0 +1,422 @@
+@@ -0,0 +1,426 @@
 +/*
 + * Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause
 + */
@@ -182542,7 +182542,11 @@ index 0000000000000000000000000000000000000000..b8bc60aee1b7c95b9a0d7666c17bf356
 +        h.packages->load(request.getString("token"_s), options, installation, reply, identifier);
 +    } else if (op == "unload"_s)
 +        h.packages->unload(request.getString("extension"_s), reply, identifier);
-+    else if (op == "actions"_s)
++    else if (op == "removeData"_s) {
++        // BWebKitContext::RemoveExtensionData: a removed extension's storage, its website data and its unpacked
++        // package ("package": the package's path), once it is unloaded.
++        h.packages->removeData(request.getString("extension"_s), request.getString("package"_s), reply, identifier);
++    } else if (op == "actions"_s)
 +        h.packages->actions(NativeBrowserTarget { numberFrom(request, "window"_s) }, reply, identifier);
 +    else if (op == "activateAction"_s) {
 +        h.packages->activateAction(request.getString("extension"_s), NativeBrowserTarget { numberFrom(request, "window"_s) },

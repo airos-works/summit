@@ -248,6 +248,33 @@ SUMMIT_EXT_JNI(jstring, forget)(JNIEnv* env, jclass, jstring identifier)
     return ToJava(env, "");
 }
 
+// An installed extension's package: {"package": its name in the catalog, "path": the file the engine unpacked}, or
+// {"error"}. What the engine needs to remove the extension's data (removeData) once it is forgotten.
+SUMMIT_EXT_JNI(jstring, packageOf)(JNIEnv* env, jclass, jstring identifier)
+{
+    std::lock_guard lock(gCatalogLock);
+    std::vector<summit::InstalledExtension> entries;
+    std::string error;
+    if (!gCatalog || !gCatalog->Load(entries, error))
+        return ToJava(env, json { { "error", error.empty() ? "no catalog" : error } }.dump());
+    auto wanted = ToString(env, identifier);
+    for (auto& entry : entries) {
+        if (entry.identifier == wanted)
+            return ToJava(env, json { { "package", entry.package }, { "path", gCatalog->PackagePath(entry).string() } }.dump());
+    }
+    return ToJava(env, json { { "error", "Extension is not installed" } }.dump());
+}
+
+// Deletes a package no installed extension uses (ExtensionCatalog::RemovePackage); "" or the error.
+SUMMIT_EXT_JNI(jstring, removePackage)(JNIEnv* env, jclass, jstring package)
+{
+    std::lock_guard lock(gCatalogLock);
+    std::string error;
+    if (!gCatalog || !gCatalog->RemovePackage(ToString(env, package), error))
+        return ToJava(env, error.empty() ? "no catalog" : error);
+    return ToJava(env, "");
+}
+
 // The identity the engine loads an extension under (core/ExtensionIdentity):
 // Firefox's add-on ID, the verified Chrome ID, else the local one.
 SUMMIT_EXT_JNI(jstring, identity)(JNIEnv* env, jclass, jstring manifestJson, jstring localIdentity, jstring verifiedCRX)

@@ -311,7 +311,19 @@ air/OS's profile.
 Working on the emulator with uBlock Origin 1.77.4: installing from its XPI
 (approval dialog), loading at startup, blocking (webRequest, surrogates,
 cosmetic filtering), the badge count, the popup in a sheet with its mobile
-layout, and its dashboard in a tab. Still to do:
+layout, and its dashboard in a tab.
+
+On the OPPO Find N2 (1 Dec 2026), from the stores' pages through the app's
+card: uBlock Origin from Firefox Add-ons' Android page (ad requests blocked,
+its popup with the page's counts), Dark Reader from the Chrome Web Store
+(its styles on Wikipedia), and a Safari web extension from an `.ipa` added
+from a file (its content script ran), all three at once and again after
+the app was stopped and started. Removing an extension removes what it
+kept, as on air/OS's `ExtensionController`: the engine deletes its storage,
+its website data and its unpacked package (`removeData`, air/OS's
+`RemoveExtensionData`), then the app deletes its package from the catalog.
+Before, removing only forgot the catalog entry and left the files (77 MB
+for those three). Still to do:
 
 1. Native messaging has no Android counterpart (as Safari extensions' native
    parts have none). `chrome.downloads` works: extensions' downloads go to
