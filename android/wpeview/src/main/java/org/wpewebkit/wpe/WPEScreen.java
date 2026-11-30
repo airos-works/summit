@@ -61,6 +61,12 @@ public final class WPEScreen {
             nativeSetRefreshRateHz(mNativePtr, refreshRateHz);
     }
 
+    // The frame rate that pages on the screen ask for while they animate: the display's highest.
+    void setPreferredFrameRateHz(float frameRateHz) {
+        if (mNativePtr != 0)
+            nativeSetPreferredFrameRateHz(mNativePtr, frameRateHz);
+    }
+
     void destroy() {
         if (mNativePtr != 0) {
             nativeDestroy(mNativePtr);
@@ -78,4 +84,5 @@ public final class WPEScreen {
     private native void nativeSetScale(long nativePtr, float scale);
     private native float nativeGetRefreshRateHz(long nativePtr);
     private native void nativeSetRefreshRateHz(long nativePtr, float refreshRateHz);
+    private native void nativeSetPreferredFrameRateHz(long nativePtr, float frameRateHz);
 }

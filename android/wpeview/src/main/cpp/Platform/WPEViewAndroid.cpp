@@ -20,6 +20,7 @@
 
 #include "Logging.h"
 #include "WPEGestureControllerAndroid.h"
+#include "WPEScreenAndroid.h"
 
 #include <algorithm>
 #include <android/native_window.h>
@@ -308,7 +309,10 @@ static void wpeViewAndroidUpdateFrameRate(WPEViewAndroid* view, ASurfaceTransact
     if (!screen || !view->frameRateDirty)
         return;
 
-    float refreshRateHz = wpe_screen_get_refresh_rate(screen) / 1000.0F;
+    // The display's highest rate while the page animates (WPEDisplay.java); SurfaceFlinger lowers the display again
+    // when nothing changes.
+    guint32 preferred = WPE_IS_SCREEN_ANDROID(screen) ? wpe_screen_android_get_preferred_frame_rate(screen) : 0;
+    float refreshRateHz = (preferred ? preferred : wpe_screen_get_refresh_rate(screen)) / 1000.0F;
     if (refreshRateHz <= 0.0F)
         return;
 

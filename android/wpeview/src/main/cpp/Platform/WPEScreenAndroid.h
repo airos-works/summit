@@ -28,4 +28,9 @@ G_DECLARE_FINAL_TYPE(WPEScreenAndroid, wpe_screen_android, WPE, SCREEN_ANDROID, 
 
 WPEScreen* wpe_screen_android_new(guint32 id);
 
+// The frame rate that the views on the screen ask for while they animate (millihertz; 0: the refresh rate): the
+// display's highest at its size, so that a display that runs at 60 Hz when nothing moves goes to 90 or 120 Hz.
+void wpe_screen_android_set_preferred_frame_rate(WPEScreen*, guint32 frameRateMilliHz);
+guint32 wpe_screen_android_get_preferred_frame_rate(WPEScreen*);
+
 G_END_DECLS

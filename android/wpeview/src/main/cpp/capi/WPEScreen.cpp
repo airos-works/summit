@@ -41,7 +41,8 @@ public:
             JNI::NativeMethod<jfloat(jlong)>("nativeGetScale", nativeGetScale),
             JNI::NativeMethod<void(jlong, jfloat)>("nativeSetScale", nativeSetScale),
             JNI::NativeMethod<jfloat(jlong)>("nativeGetRefreshRateHz", nativeGetRefreshRateHz),
-            JNI::NativeMethod<void(jlong, jfloat)>("nativeSetRefreshRateHz", nativeSetRefreshRateHz));
+            JNI::NativeMethod<void(jlong, jfloat)>("nativeSetRefreshRateHz", nativeSetRefreshRateHz),
+            JNI::NativeMethod<void(jlong, jfloat)>("nativeSetPreferredFrameRateHz", nativeSetPreferredFrameRateHz));
     }
 
 private:
@@ -88,6 +89,12 @@ private:
     static jfloat nativeGetRefreshRateHz(JNIEnv*, jobject, jlong nativePtr)
     {
         return static_cast<jfloat>(wpe_screen_get_refresh_rate(JNI::from_jlong<WPEScreen>(nativePtr)) / 1000.0);
+    }
+
+    static void nativeSetPreferredFrameRateHz(JNIEnv*, jobject, jlong nativePtr, jfloat frameRateHz)
+    {
+        auto frameRateMilliHz = static_cast<guint32>(std::lround(std::max(frameRateHz, 0.0F) * 1000.0F));
+        wpe_screen_android_set_preferred_frame_rate(JNI::from_jlong<WPEScreen>(nativePtr), frameRateMilliHz);
     }
 
     static void nativeSetRefreshRateHz(JNIEnv*, jobject, jlong nativePtr, jfloat refreshRateHz)

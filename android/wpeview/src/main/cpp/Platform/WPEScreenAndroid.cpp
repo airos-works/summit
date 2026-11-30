@@ -24,6 +24,7 @@
 struct _WPEScreenAndroid {
     WPEScreen parent;
     WPEScreenSyncObserver* syncObserver;
+    guint32 preferredFrameRate;
 };
 
 G_DEFINE_FINAL_TYPE(WPEScreenAndroid, wpe_screen_android, WPE_TYPE_SCREEN)
@@ -61,6 +62,23 @@ static void wpe_screen_android_class_init(WPEScreenAndroidClass* klass)
 static void wpe_screen_android_init(WPEScreenAndroid* screen)
 {
     UNUSED_PARAM(screen);
+}
+
+void wpe_screen_android_set_preferred_frame_rate(WPEScreen* screen, guint32 frameRateMilliHz)
+{
+    g_return_if_fail(WPE_IS_SCREEN_ANDROID(screen));
+    auto* screenAndroid = WPE_SCREEN_ANDROID(screen);
+    if (screenAndroid->preferredFrameRate == frameRateMilliHz)
+        return;
+    screenAndroid->preferredFrameRate = frameRateMilliHz;
+    // The views vote again, as for a change of the refresh rate.
+    g_object_notify(G_OBJECT(screen), "refresh-rate");
+}
+
+guint32 wpe_screen_android_get_preferred_frame_rate(WPEScreen* screen)
+{
+    g_return_val_if_fail(WPE_IS_SCREEN_ANDROID(screen), 0);
+    return WPE_SCREEN_ANDROID(screen)->preferredFrameRate;
 }
 
 // The screen of an Android display. Its size, scale and refresh rate come from the display, through WPEScreen.java.

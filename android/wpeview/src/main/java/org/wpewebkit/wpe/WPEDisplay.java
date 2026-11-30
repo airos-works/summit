@@ -196,7 +196,22 @@ public final class WPEDisplay {
             screen.setPhysicalSize(Math.round(size.x / metrics.xdpi * MILLIMETERS_PER_INCH),
                                    Math.round(size.y / metrics.ydpi * MILLIMETERS_PER_INCH));
         }
+        screen.setPreferredFrameRateHz(highestRefreshRate(display));
         screen.setRefreshRateHz(display.getRefreshRate());
+    }
+
+    // The display's highest refresh rate at its current size. A display with several (90 and 120 Hz panels, and the
+    // LTPO ones that idle at low rates) runs at the rate its windows ask for: asking for the current one kept a
+    // display that was at 60 Hz when the page started at 60 Hz, where Chrome scrolls at 120.
+    private static float highestRefreshRate(@NonNull Display display) {
+        Display.Mode current = display.getMode();
+        float highest = display.getRefreshRate();
+        for (Display.Mode mode : display.getSupportedModes()) {
+            if (mode.getPhysicalWidth() == current.getPhysicalWidth()
+                && mode.getPhysicalHeight() == current.getPhysicalHeight())
+                highest = Math.max(highest, mode.getRefreshRate());
+        }
+        return highest;
     }
 
     // Pages learn from the kinds of input devices whether the primary pointer is coarse or fine and whether it can

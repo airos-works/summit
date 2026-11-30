@@ -542,6 +542,12 @@ Measured on 30 November 2026:
   waits for the frame when it first paints it: X399 chart suites 8.47 ->
   10.85 (Chart.js -24 %, Perf-Dashboard -38 %), canvases drawn and read back
   correctly on NVK through zink.
+- High refresh rates: the page's layer asks SurfaceFlinger for the
+  display's highest rate at its size (`Display.getSupportedModes()`), not
+  its current one, which kept a display that was at 60 or 90 Hz there. On
+  the Find N2 (60/90/120 Hz on both screens) the layer votes 120 Hz and the
+  outer screen runs at 120; SurfaceFlinger lowers the display again when
+  nothing changes. Folding recomputes it for the other screen.
 - Touch scrolling glides on after a flick as in Chrome and Firefox on
   Android (30 Nov 2026): kinetic scrolling follows Android's fling physics
   (OverScroller's spline: distance and duration from the velocity) and
