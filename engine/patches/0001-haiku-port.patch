@@ -58002,10 +58002,54 @@ index 24ac596ad8c9275e9018b351ec61b5fd5037e5ba..21daaffe22c98411e8367ec2b267f6e2
  }
  
 diff --git a/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp b/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp
-index 6e47edaaf1254b58ecef5803cef71d2ea030ffef..dbd46e30dfa2206fc3b6b274a3ad37134f8190dc 100644
+index 6e47edaaf1254b58ecef5803cef71d2ea030ffef..c78da6bb1bc72364e84bec29e920caa0e4344c35 100644
 --- a/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp
 +++ b/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp
-@@ -4218,10 +4218,49 @@ void MediaPlayerPrivateGStreamer::setViewportVisibility(ViewportVisibility visib
+@@ -475,6 +475,14 @@ void MediaPlayerPrivateGStreamer::play()
+     GST_DEBUG_OBJECT(pipeline(), "Processing playback request");
+     if (isMediaStreamPlayer()) {
+         m_pausedTime.reset();
++#if USE(SUMMIT)
++        // https://w3c.github.io/mediacapture-main/#mediastreams-in-media-elements: the timeline increments while
++        // the element is potentially playing, which needs media: before the first frame of a remote track arrives
++        // the time stays at 0 (Chrome and Safari; WebRTC's remote-track-currentTime test).
++        if (m_startTime.isInvalid() && m_currentState != GST_STATE_PLAYING)
++            m_mediaStreamClockWaitsForMedia = true;
++        else
++#endif
+         if (m_startTime.isInvalid())
+             m_startTime = MediaTime::createWithDouble(MonotonicTime::now().secondsSinceEpoch().value());
+     }
+@@ -849,6 +857,10 @@ MediaTime MediaPlayerPrivateGStreamer::currentTime() const
+     if (isMediaStreamPlayer()) {
+         if (m_pausedTime)
+             return *m_pausedTime;
++#if USE(SUMMIT)
++        if (m_startTime.isInvalid())
++            return MediaTime::zeroTime();
++#endif
+ 
+         return MediaTime::createWithDouble(MonotonicTime::now().secondsSinceEpoch().value()) - m_startTime;
+     }
+@@ -3042,6 +3054,17 @@ void MediaPlayerPrivateGStreamer::updateStates()
+             } else if (m_didDownloadFinish || isLooping) {
+                 m_readyState = MediaPlayer::ReadyState::HaveEnoughData;
+                 m_networkState = MediaPlayer::NetworkState::Loaded;
++#if USE(SUMMIT)
++            } else if (isMediaStreamPlayer() && m_currentState == GST_STATE_PLAYING) {
++                // A live MediaStream that plays has all the data it will have: HAVE_ENOUGH_DATA, as in Chrome and
++                // Safari (it stayed at HAVE_FUTURE_DATA). Its timeline starts now if play() came first.
++                m_readyState = MediaPlayer::ReadyState::HaveEnoughData;
++                m_networkState = MediaPlayer::NetworkState::Loading;
++                if (m_mediaStreamClockWaitsForMedia) {
++                    m_mediaStreamClockWaitsForMedia = false;
++                    m_startTime = MediaTime::createWithDouble(MonotonicTime::now().secondsSinceEpoch().value());
++                }
++#endif
+             } else {
+                 m_readyState = MediaPlayer::ReadyState::HaveFutureData;
+                 m_networkState = MediaPlayer::NetworkState::Loading;
+@@ -4218,10 +4241,49 @@ void MediaPlayerPrivateGStreamer::setViewportVisibility(ViewportVisibility visib
      managePlayerSuspend();
  }
  
@@ -58055,7 +58099,7 @@ index 6e47edaaf1254b58ecef5803cef71d2ea030ffef..dbd46e30dfa2206fc3b6b274a3ad3713
  
      RefPtr player = m_player.get();
  
-@@ -4235,6 +4274,9 @@ void MediaPlayerPrivateGStreamer::managePlayerSuspend()
+@@ -4235,6 +4297,9 @@ void MediaPlayerPrivateGStreamer::managePlayerSuspend()
  
      bool muted = isMuted();
      bool shouldBeSuspended = (player && player->isVideoPlayer()) && muted && !m_isVisibleInViewport && !allowPlaybackOfInvisibleVideos;
@@ -58066,7 +58110,7 @@ index 6e47edaaf1254b58ecef5803cef71d2ea030ffef..dbd46e30dfa2206fc3b6b274a3ad3713
  
      if (shouldBeSuspended && !isSuspended()) {
 diff --git a/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.h b/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.h
-index ab89ad367a4ec99611218d1d6e5144124c1924c7..d43fc843753373e1f9b0b16c1f3a19127438df69 100644
+index ab89ad367a4ec99611218d1d6e5144124c1924c7..47eb8897834e2b8f32c57da0f1d8cd821e55478e 100644
 --- a/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.h
 +++ b/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.h
 @@ -160,6 +160,10 @@ public:
@@ -58090,6 +58134,18 @@ index ab89ad367a4ec99611218d1d6e5144124c1924c7..d43fc843753373e1f9b0b16c1f3a1912
  
      // Whether the page containing the HTMLMediaElement is visible, reflects: setPageIsVisible()
      bool m_pageIsVisible { false };
+@@ -689,6 +696,11 @@ private:
+     // Specific to MediaStream playback.
+     MediaTime m_startTime;
+     std::optional<MediaTime> m_pausedTime;
++#if USE(SUMMIT)
++    // A MediaStream's timeline starts when its media flows (the pipeline
++    // reaches PLAYING), not at play().
++    bool m_mediaStreamClockWaitsForMedia { false };
++#endif
+ 
+     void setupCodecProbe(GstElement*);
+     Lock m_decoderConfigurationLock;
 diff --git a/Source/WebCore/platform/graphics/gstreamer/PlatformDisplayGStreamer.cpp b/Source/WebCore/platform/graphics/gstreamer/PlatformDisplayGStreamer.cpp
 index ae40ebcff2d00f0f1e88e4a029d9c5738f32f4a6..ed0504152b2e0c9855bf955fd73b5407441640f5 100644
 --- a/Source/WebCore/platform/graphics/gstreamer/PlatformDisplayGStreamer.cpp

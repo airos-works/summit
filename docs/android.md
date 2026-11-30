@@ -527,8 +527,9 @@ Measured on 30 November 2026:
   `highlight-text-decorations`, `textarea-scrollbar-width-none`,
   `bdi-auto-dir-default`), the view-transition reftests `rotated-cat-off-top-edge`
   and `table-caption`, `webrtc/simulcast/h264` (hardware encoder),
-  `RTCPeerConnection-remote-track-currentTime`, `event-timing/interaction-count-tap`
-  (time-out), `color-computed-relative-color` (one subtest) and
+  `RTCPeerConnection-remote-track-currentTime` and
+  `event-timing/interaction-count-tap` (both fixed since, below),
+  `color-computed-relative-color` (one subtest) and
   `anchor-scroll-position-try-014` (overlay scroll bars). Results in
   `/data3/airos/summit-android/interop/phone-{2526,2024}-ov*`.
 - The portrait "stall" (#310) was a frozen screen, not a stopped page: in an
@@ -581,6 +582,29 @@ Measured on 30 November 2026:
   2,856), two to 5,896 (Chrome 5,766). Before, the speed came from the
   times the events were processed, and WebKit's own glide went about a
   quarter as far.
+- Foldables and tablets (1 Dec 2026, API 36 Pixel 9 Pro Fold and
+  2560x1600 tablet emulators, daaaf5a6): unfolding switches to the tab
+  strip and back, and the pages stay. The page keeps the paragraph being
+  read when the width changes: `WebPage::setSize` notes the element under
+  the top of the view and how far into it the view starts, and scrolls
+  back to it after the relayout (before, folding a long article jumped
+  pages). `screen.width`/`height` and `devicePixelRatio` follow the
+  display the window is on now (the WPE screen's properties are watched,
+  and the view refreshes them on configuration changes). A tablet rotated
+  to portrait and back returns to the same line. Split screen and freeform
+  windows are still to try on hardware.
+- Taps fire `pointerdown`/`pointerup` on pages with no touch listeners
+  (180fc801): a touch the scrolling thread was not tracking was dropped
+  before WebCore, so Event Timing saw no interaction
+  (`event-timing/interaction-count-tap` timed out). Input Interop on the
+  emulator (102 tests): none worse than air/OS.
+- Media streams (WebRTC remote tracks, `getUserMedia` previews) in a media
+  element reach `HAVE_ENOUGH_DATA` when the pipeline plays, and the
+  element's clock starts with the first media instead of at `play()`, so
+  `currentTime` no longer runs ahead of the stream
+  (`RTCPeerConnection-remote-track-currentTime` passes; WebRTC,
+  mediacapture and encoded-transform Interop, 100 tests: none newly worse).
+  air/OS plays streams with its own player and is unchanged.
 - Speed and CPU on the Find N2, 1 Dec 2026 (#308, #311). Speedometer 3.1
   in the browser: Summit 6.0-6.1, Chrome 14.3, Firefox 10.7. The web
   process's main thread is as busy as Chrome's renderer (75 against 76.5 %),
