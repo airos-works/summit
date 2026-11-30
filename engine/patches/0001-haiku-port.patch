@@ -122375,10 +122375,39 @@ index 66be84dff1715112b8ab0b6eacb4bf78592bb26c..537f0f8a6ed405a0b490218e9495acec
  }
  
 diff --git a/Source/WebCore/workers/WorkerOrWorkletThread.cpp b/Source/WebCore/workers/WorkerOrWorkletThread.cpp
-index 1bfded838be2c26dec022354aa7f9ccb7b4292db..c1631ccaf570ce26a508df2d38505dd2a1a53f93 100644
+index 1bfded838be2c26dec022354aa7f9ccb7b4292db..67c7acfce05dfc756431ea67a9f7c8d1e6305709 100644
 --- a/Source/WebCore/workers/WorkerOrWorkletThread.cpp
 +++ b/Source/WebCore/workers/WorkerOrWorkletThread.cpp
-@@ -317,7 +317,13 @@ void WorkerOrWorkletThread::suspend()
+@@ -26,6 +26,11 @@
+ #include "config.h"
+ #include "WorkerOrWorkletThread.h"
+ 
++#if USE(SKIA) && USE(SUMMIT)
++#include "GLContext.h"
++#include "PlatformDisplay.h"
++#endif
++
+ #include "ThreadGlobalData.h"
+ #include "WorkerEventLoop.h"
+ #include "WorkerLoaderProxy.h"
+@@ -229,6 +234,16 @@ void WorkerOrWorkletThread::destroyWorkerGlobalScope(Ref<WorkerOrWorkletThread>&
+     // Clean up WebCore::ThreadGlobalData before WTF::Thread goes away!
+     threadGlobalDataSingleton().destroy();
+ 
++#if USE(SKIA) && USE(SUMMIT)
++    // A canvas of the worker (OffscreenCanvas) gave this thread a Skia GL
++    // context: release it now, while the thread is whole. Released by its
++    // thread_local destructor as the thread exits, it made GL calls after the
++    // GL driver's own thread state was gone (the Android emulator's driver
++    // crashed in glGetGraphicsResetStatusEXT: summit#316).
++    if (auto* display = PlatformDisplay::sharedDisplayIfExists())
++        display->setSkiaGLContextForCurrentThread(nullptr);
++#endif
++
+     // Send the last WorkerThread Ref to be Deref'ed on the main thread.
+     callOnMainThread([protectedThis = WTF::move(protectedThis)] { });
+ 
+@@ -317,7 +332,13 @@ void WorkerOrWorkletThread::suspend()
      if (is<WorkerMainRunLoop>(m_runLoop.get()))
          return;
  
