@@ -514,6 +514,23 @@ Measured on 30 November 2026:
   software encoder. The run kept only hashes of the failing screenshots;
   re-running those tests with `--reftest-screenshot=fail --log-raw=FILE`
   keeps the images.
+- Phone re-run on 1 December 2026 (debug build with #307, #310, #316, the
+  fling and refresh-rate changes and libsoup patch 0002; 3x timeouts):
+  2025+2026 98.67 % against air/OS's 99.45 % (4,602 tests); without the
+  WebTransport tests (UDP, above) 99.69 % against 99.44 % (4,544 tests, 11
+  worse and 23 better on Android, the better ones mostly fixed on air/OS
+  since its 21 November run). 2024: 99.68 % against 99.85 % (2,897 tests,
+  6 worse, none better). The 3x timeouts fixed three of the four
+  accessibility-name/role tests; `wai-aria/role/roles` still times out.
+  Still worse on the phone: the reftests above (`flexbox-order-only-flexitems`,
+  `multi-line-wrap-with-column-reverse`, the two highlight paintings and
+  `highlight-text-decorations`, `textarea-scrollbar-width-none`,
+  `bdi-auto-dir-default`), the view-transition reftests `rotated-cat-off-top-edge`
+  and `table-caption`, `webrtc/simulcast/h264` (hardware encoder),
+  `RTCPeerConnection-remote-track-currentTime`, `event-timing/interaction-count-tap`
+  (time-out), `color-computed-relative-color` (one subtest) and
+  `anchor-scroll-position-try-014` (overlay scroll bars). Results in
+  `/data3/airos/summit-android/interop/phone-{2526,2024}-ov*`.
 - The portrait "stall" (#310) was a frozen screen, not a stopped page: in an
   iframe of a page shown below scale 1 (fixed layout), `devicePixelRatio`
   was divided by the page scale (6.2 for 2.8 at 0.45), so Chart.js drew
@@ -569,7 +586,7 @@ Next, in order:
 1. Speed and power on the phone, release builds: Speedometer 3.1 against
    Chrome (#307 canvas flush, #308 the remaining gap), browsing CPU against
    Firefox (#311), the video overlay (#309).
-2. Interop on the phone: the accessibility timeouts, the eight reftests and
+2. Interop on the phone: `wai-aria/role/roles` timing out, the reftests and
    the hardware-encoder WebRTC tests above, and the view-transition
    reftests' variance; WebTransport needs a UDP path to the host (a phone
    on the same network with a DNS answer for wpt's names).
