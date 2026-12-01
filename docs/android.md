@@ -733,7 +733,10 @@ Measured on 30 November 2026:
      `GPU_SAMPLED_IMAGE | COMPOSER_OVERLAY`), buffers out as
      `AHardwareBuffer`-backed GstMemory; the GL path imports them
      (`EGLImage`) so nothing else changes, and the copy-free overlay
-     becomes possible.
+     becomes possible. Done on branch `android-imagereader-decoder`
+     (recipe patch 0002; `GST_AMC_SURFACE=jni` for the old way): on the
+     Find N2 it plays the same as the SurfaceTexture (106 % against 106 %,
+     same frames, 20 teardowns), untested on other decoders.
   2. A video layer in the coordinated graph that, when the video is a
      plain rectangle (no transform but translation and scale, no filter,
      opacity 1), sends its current buffer, rectangle and clip with the
