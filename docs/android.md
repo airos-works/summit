@@ -653,6 +653,14 @@ Measured on 30 November 2026:
   with nothing of the browser's over it, now go to the view directly
   (`MainActivity.dispatchTouchEvent`): 40 swipes on a saved Wikipedia
   page, UI thread 1,019 -> 912 ticks, UI process -5 % (two rounds).
+  The same five-site session again with that build (two rounds): Summit
+  79.9 / 77.5 CPU s, Firefox 94.8 / 89.8, Chrome 73.2 / 71.0. What is
+  left in the UI process: its IPC threads (4.7 s) are nearly all system
+  calls, about four per message (`sendmsg`, `recvmsg`, the `write` that
+  wakes the connection's queue and the `ppoll` that wakes it), because
+  WebKit sends every message from the connection's queue, not the thread
+  that sends it; the messages themselves are few (per frame `FrameDone`
+  and `ReleaseBuffer`, per refresh one `DisplayDidRefresh`).
 - WebExtension API surface (`tools/android/extension-surface/run.sh`, a
   probe that lists what `browser` and `chrome` hold at run time, against the
   IDL air/OS builds): Manifest V2, 38 of 41 namespaces and all 402 of their
