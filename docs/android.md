@@ -771,6 +771,18 @@ Measured on 30 November 2026:
   / 8.63 against 8.51 / 8.66 over WebDriver), so it was not kept. Pages
   `jsbench.html`, `dombench.html`, `layoutloop.html` and the result
   logger `kit/logserver.py` are in `/data3/airos/summit-android`.
+  Where the main thread runs: under sustained load both browsers' page
+  threads stay on the prime core (CPU 7) and Chrome still does 1.57x the
+  layout iterations a second. During Speedometer, which is bursty,
+  Chrome's `CrRendererMain` ran on the prime core in 71 % of its running
+  samples and Summit's main thread in 21 % (70 % on the mid cores). The
+  Find N2's ColorOS has no ADPF ("Hint Session Support: false" in
+  `dumpsys performance_hint`), so Summit's hint session is never made, and
+  the kernel refuses the uclamp floor WTF asks for user-interactive
+  threads (effective `uclamp.min` 0). Chrome runs its renderer's main,
+  compositor and IPC threads at nice -4; user-interactive threads at -4
+  (WTF's mapping) left the placement unchanged (21 %) and Speedometer
+  within noise (8.79 against 8.72 over three pairs), so it was not kept.
 - Frames that change nothing are not presented (Android's Skia
   compositor). SurfaceFlinger's frame counts (`dumpsys SurfaceFlinger
   --timestats`) over the same session: Summit presented 4,791 frames,
