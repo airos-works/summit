@@ -661,6 +661,24 @@ Measured on 30 November 2026:
   WebKit sends every message from the connection's queue, not the thread
   that sends it; the messages themselves are few (per frame `FrameDone`
   and `ReleaseBuffer`, per refresh one `DisplayDidRefresh`).
+- Frames that change nothing are not presented (Android's Skia
+  compositor). SurfaceFlinger's frame counts (`dumpsys SurfaceFlinger
+  --timestats`) over the same session: Summit presented 4,791 frames,
+  Chrome 3,695 at a higher refresh rate. A still page could cost 60
+  frames a second: GitHub's loading shimmer, an accelerated animation far
+  below the fold, kept the compositor painting and the UI process and
+  SurfaceFlinger presenting frames with no damage (Chrome presents none).
+  A composition that only an animation asked for and whose damage is
+  empty now gives its target back to the swap chain, marked current,
+  sends nothing to the UI process, and the next one comes a refresh
+  later. Idle on that page: 605 -> 0 frames in 10 s, 56 -> 16 % of a core
+  (the rest is the compositor ticking the hidden animation). The shimmer
+  scrolled into view is presented again; visible animations keep 60 fps.
+  The browsing session: Summit 70.9 / 67.7 CPU s, Chrome 72.1 / 70.9 (was
+  79.9 / 77.5 against 73.2 / 71.0). Interop's view-transition and
+  scroll-animation tests (488) on the emulator: none worse than before
+  (`scroll-timelines/custom-property` passes 3-4 times in 6 with or
+  without it). air/OS composites with the TextureMapper and is unchanged.
 - WebExtension API surface (`tools/android/extension-surface/run.sh`, a
   probe that lists what `browser` and `chrome` hold at run time, against the
   IDL air/OS builds): Manifest V2, 38 of 41 namespaces and all 402 of their

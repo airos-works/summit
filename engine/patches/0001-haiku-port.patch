@@ -234597,7 +234597,7 @@ index 0000000000000000000000000000000000000000..abc82f6d26d2b1374740dc304282ae75
 +
 +}
 diff --git a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/AcceleratedSurface.cpp b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/AcceleratedSurface.cpp
-index 8177756a0e14111347846c912b8e3851f2559b4a..e4f0b58148fc3a2e9d27b32d69326a28322c16fe 100644
+index 8177756a0e14111347846c912b8e3851f2559b4a..07f4b0d00bc1be33db9d5af14a8deaf13e2aa42b 100644
 --- a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/AcceleratedSurface.cpp
 +++ b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/AcceleratedSurface.cpp
 @@ -26,6 +26,30 @@
@@ -234680,7 +234680,7 @@ index 8177756a0e14111347846c912b8e3851f2559b4a..e4f0b58148fc3a2e9d27b32d69326a28
      , m_hardwareAccelerationEnabled(webPage.corePage()->settings().hardwareAccelerationEnabled())
  #endif
      , m_backgroundColor(webPage.backgroundColor())
-@@ -130,11 +173,1040 @@ AcceleratedSurface::AcceleratedSurface(WebPage& webPage, Function<void()>&& fram
+@@ -130,10 +173,1039 @@ AcceleratedSurface::AcceleratedSurface(WebPage& webPage, Function<void()>&& fram
      , m_isVisible(webPage.activityState().contains(ActivityState::IsVisible))
      , m_useExplicitSync(usesGL() && useExplicitSync())
  #if ENABLE(DAMAGE_TRACKING)
@@ -235690,17 +235690,17 @@ index 8177756a0e14111347846c912b8e3851f2559b4a..e4f0b58148fc3a2e9d27b32d69326a28
 +}
 +
 +void AcceleratedSurface::redisplayDirect()
- {
++{
 +    if (m_redisplayHandlerHaiku)
 +        m_redisplayHandlerHaiku();
- }
- 
++}
++
 +// A page that stops changing gets its last frame through app_server
 +// (didRenderFrame()). Where every direct present writes app_server's copy
 +// too, that waits until the page has really stopped: it is looked at again
 +// while the page goes on changing.
 +void AcceleratedSurface::scheduleLastFrameThroughAppServerHaiku(Seconds delay)
-+{
+ {
 +    if (!m_compositingRunLoop)
 +        return;
 +    m_compositingRunLoop->dispatchAfter(delay, [weakThis = ThreadSafeWeakPtr { *this }] {
@@ -235715,12 +235715,11 @@ index 8177756a0e14111347846c912b8e3851f2559b4a..e4f0b58148fc3a2e9d27b32d69326a28
 +        protectedThis->m_lastFrameThroughAppServerRequestedHaiku = true;
 +        protectedThis->m_redisplayHandlerHaiku();
 +    });
-+}
+ }
 +#endif
-+
+ 
  AcceleratedSurface::~AcceleratedSurface() = default;
  
- WTF_MAKE_TZONE_ALLOCATED_IMPL(AcceleratedSurface::RenderTarget);
 @@ -150,6 +1222,10 @@ AcceleratedSurface::RenderTarget::RenderTarget(AcceleratedSurface& surface, cons
      , m_surface(surface)
      , m_size(size)
@@ -236581,7 +236580,7 @@ index 8177756a0e14111347846c912b8e3851f2559b4a..e4f0b58148fc3a2e9d27b32d69326a28
  
  #if ENABLE(WPE_PLATFORM)
          if (m_freeTargets.size() != targetsToCreate)
-@@ -841,6 +2602,12 @@ void AcceleratedSurface::SwapChain::releaseTarget(uint64_t targetID, UnixFileDes
+@@ -841,8 +2602,28 @@ void AcceleratedSurface::SwapChain::releaseTarget(uint64_t targetID, UnixFileDes
          m_freeTargets.insert(0, WTF::move(m_lockedTargets[index]));
          m_lockedTargets.removeAt(index);
      }
@@ -236593,8 +236592,24 @@ index 8177756a0e14111347846c912b8e3851f2559b4a..e4f0b58148fc3a2e9d27b32d69326a28
 +#endif
  }
  
++#if USE(SUMMIT)
++void AcceleratedSurface::SwapChain::returnUnpresentedTargetSummit(RenderTarget& target)
++{
++    auto index = m_lockedTargets.findIf([&target](const auto& item) {
++        return item.get() == &target;
++    });
++    if (index == notFound)
++        return;
++    // Last: nextTarget() takes the last free one, so this target, which has the newest frame, is used next.
++    m_freeTargets.append(WTF::move(m_lockedTargets[index]));
++    m_lockedTargets.removeAt(index);
++}
++#endif
++
  void AcceleratedSurface::SwapChain::reset()
-@@ -859,6 +2626,11 @@ void AcceleratedSurface::SwapChain::releaseUnusedBuffers()
+ {
+ #if ENABLE(WPE_PLATFORM)
+@@ -859,6 +2640,11 @@ void AcceleratedSurface::SwapChain::releaseUnusedBuffers()
  #if USE(WPE_RENDERER)
      ASSERT(m_type != Type::WPEBackend);
  #endif
@@ -236606,7 +236621,7 @@ index 8177756a0e14111347846c912b8e3851f2559b4a..e4f0b58148fc3a2e9d27b32d69326a28
  
  #if ENABLE(WPE_PLATFORM)
      WebProcess::singleton().parentProcessConnection()->send(Messages::AcceleratedBackingStore::DidChangeBufferConfiguration(m_lockedTargets.size()), m_surface->surfaceID());
-@@ -901,6 +2673,17 @@ Vector<IntRect, 1> AcceleratedSurface::SwapChainDamageTracker::takeFrameDamageRe
+@@ -901,6 +2687,17 @@ Vector<IntRect, 1> AcceleratedSurface::SwapChainDamageTracker::takeFrameDamageRe
      if (frameDamage.mode() != Damage::Mode::Rectangles || m_swapChain.size().isEmpty())
          return frameDamage.rects();
  
@@ -236624,7 +236639,7 @@ index 8177756a0e14111347846c912b8e3851f2559b4a..e4f0b58148fc3a2e9d27b32d69326a28
      // The frame damage is fine-grained, because the compositing restriction needs it that way, but the
      // platform only wants a bounded number of rects. Merge it down to the threshold here, which is the
      // only thing the threshold bounds.
-@@ -929,7 +2712,7 @@ bool AcceleratedSurface::shouldPaintMirrored() const
+@@ -929,7 +2726,7 @@ bool AcceleratedSurface::shouldPaintMirrored() const
      switch (m_swapChain.type()) {
      case SwapChain::Type::Invalid:
          return false;
@@ -236633,7 +236648,7 @@ index 8177756a0e14111347846c912b8e3851f2559b4a..e4f0b58148fc3a2e9d27b32d69326a28
      case SwapChain::Type::Texture:
  #if USE(GBM) || OS(ANDROID)
      case SwapChain::Type::EGLImage:
-@@ -960,6 +2743,10 @@ void AcceleratedSurface::preferredBufferFormatsDidChange()
+@@ -960,6 +2757,10 @@ void AcceleratedSurface::preferredBufferFormatsDidChange()
  
  void AcceleratedSurface::visibilityDidChange(bool isVisible)
  {
@@ -236644,7 +236659,7 @@ index 8177756a0e14111347846c912b8e3851f2559b4a..e4f0b58148fc3a2e9d27b32d69326a28
      if (m_isVisible == isVisible)
          return;
  
-@@ -1000,7 +2787,7 @@ void AcceleratedSurface::backgroundColorDidChange()
+@@ -1000,7 +2801,7 @@ void AcceleratedSurface::backgroundColorDidChange()
      if (isOpaque == wasOpaque)
          return;
  
@@ -236653,7 +236668,7 @@ index 8177756a0e14111347846c912b8e3851f2559b4a..e4f0b58148fc3a2e9d27b32d69326a28
      m_swapChain.setupBufferFormat();
  #endif
  }
-@@ -1022,7 +2809,7 @@ void AcceleratedSurface::didCreateCompositingRunLoop(RunLoop& runLoop)
+@@ -1022,7 +2823,7 @@ void AcceleratedSurface::didCreateCompositingRunLoop(RunLoop& runLoop)
  #if USE(GLIB_EVENT_LOOP)
      m_releaseUnusedBuffersTimer->setPriority(RunLoopSourcePriority::ReleaseUnusedResourcesTimer);
  #endif
@@ -236662,7 +236677,7 @@ index 8177756a0e14111347846c912b8e3851f2559b4a..e4f0b58148fc3a2e9d27b32d69326a28
      WebProcess::singleton().parentProcessConnection()->addMessageReceiver(runLoop, *this, Messages::AcceleratedSurface::messageReceiverName(), m_id);
  #endif
  }
-@@ -1030,6 +2817,10 @@ void AcceleratedSurface::didCreateCompositingRunLoop(RunLoop& runLoop)
+@@ -1030,6 +2831,10 @@ void AcceleratedSurface::didCreateCompositingRunLoop(RunLoop& runLoop)
  void AcceleratedSurface::willDestroyCompositingRunLoop()
  {
      m_frameCompleteHandler = nullptr;
@@ -236673,7 +236688,7 @@ index 8177756a0e14111347846c912b8e3851f2559b4a..e4f0b58148fc3a2e9d27b32d69326a28
  
  #if USE(WPE_RENDERER)
      if (m_swapChain.type() == SwapChain::Type::WPEBackend)
-@@ -1043,7 +2834,7 @@ void AcceleratedSurface::willDestroyCompositingRunLoop()
+@@ -1043,7 +2848,7 @@ void AcceleratedSurface::willDestroyCompositingRunLoop()
              protectedThis->m_releaseUnusedBuffersTimer = nullptr;
          });
      }
@@ -236682,7 +236697,7 @@ index 8177756a0e14111347846c912b8e3851f2559b4a..e4f0b58148fc3a2e9d27b32d69326a28
      WebProcess::singleton().parentProcessConnection()->removeMessageReceiver(Messages::AcceleratedSurface::messageReceiverName(), m_id);
  #endif
  }
-@@ -1053,6 +2844,14 @@ void AcceleratedSurface::willDestroyGLContext()
+@@ -1053,6 +2858,14 @@ void AcceleratedSurface::willDestroyGLContext()
      m_pendingFrameNotifyTargets.clear();
      m_target = nullptr;
      m_swapChain.reset();
@@ -236697,7 +236712,7 @@ index 8177756a0e14111347846c912b8e3851f2559b4a..e4f0b58148fc3a2e9d27b32d69326a28
  }
  
  uint64_t AcceleratedSurface::window()
-@@ -1116,6 +2915,16 @@ std::optional<SkColor> AcceleratedSurface::skiaClearColor(const OptionSet<WebCor
+@@ -1116,6 +2929,16 @@ std::optional<SkColor> AcceleratedSurface::skiaClearColor(const OptionSet<WebCor
      if (reasons.contains(CompositionReason::AsyncScrolling))
          return backgroundColor ? SkColor(*backgroundColor) : SK_ColorWHITE;
  
@@ -236714,7 +236729,7 @@ index 8177756a0e14111347846c912b8e3851f2559b4a..e4f0b58148fc3a2e9d27b32d69326a28
      return std::nullopt;
  }
  
-@@ -1129,7 +2938,12 @@ void AcceleratedSurface::clear(const OptionSet<WebCore::CompositionReason>& reas
+@@ -1129,7 +2952,12 @@ void AcceleratedSurface::clear(const OptionSet<WebCore::CompositionReason>& reas
          return;
      }
  
@@ -236728,7 +236743,7 @@ index 8177756a0e14111347846c912b8e3851f2559b4a..e4f0b58148fc3a2e9d27b32d69326a28
          if (backgroundColor) {
              auto [r, g, b, a] = backgroundColor->toResolvedColorComponentsInColorSpace(WebCore::ColorSpaceName::SRGB);
              glClearColor(r, g, b, a);
-@@ -1149,18 +2963,155 @@ void AcceleratedSurface::didRenderFrame(TargetContents targetContents)
+@@ -1149,22 +2977,180 @@ void AcceleratedSurface::didRenderFrame(TargetContents targetContents)
      if (!m_target)
          return;
  
@@ -236881,10 +236896,35 @@ index 8177756a0e14111347846c912b8e3851f2559b4a..e4f0b58148fc3a2e9d27b32d69326a28
 +        readback.get().add(now - readbackStart, megapixels);
 +    }
 +#endif
++#if USE(SUMMIT)
++    m_target->setWasPresentedSummit();
++#endif
      m_pendingFrameNotifyTargets.insert(0, { m_target, WTF::move(damageRects) });
      m_target = nullptr;
  }
-@@ -1182,13 +3133,17 @@ const std::optional<Damage>& AcceleratedSurface::renderTargetDamage()
+ 
++#if USE(SUMMIT) && !USE(TEXTURE_MAPPER)
++bool AcceleratedSurface::discardUnchangedFrameSummit(TargetContents targetContents)
++{
++    // A target that never showed a frame has none of the page's pixels yet.
++    if (!m_target || !m_target->wasPresentedSummit() || targetContents != TargetContents::Valid)
++        return false;
++#if ENABLE(DAMAGE_TRACKING)
++    // The target has the newest frame now (it repainted what it lacked), so it is current: a fresh record, or
++    // every frame after it would repaint what the target lacked again (the whole target at worst), which kept
++    // the compositor of a page that looked still at half a core.
++    m_damageTracker.didPresent(*m_target, targetContents);
++#endif
++    m_swapChain.returnUnpresentedTargetSummit(*m_target);
++    m_target = nullptr;
++    return true;
++}
++#endif
++
+ void AcceleratedSurface::sendFrame()
+ {
+     if (m_pendingFrameNotifyTargets.isEmpty())
+@@ -1182,13 +3168,17 @@ const std::optional<Damage>& AcceleratedSurface::renderTargetDamage()
  }
  #endif
  
@@ -236904,7 +236944,7 @@ index 8177756a0e14111347846c912b8e3851f2559b4a..e4f0b58148fc3a2e9d27b32d69326a28
  #endif
  
 diff --git a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/AcceleratedSurface.h b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/AcceleratedSurface.h
-index 9c24ddab5df0f74f95b87ad7ac594ed2a9c237ab..9ec8b5a1efa5c7ca49ef24bd206ed55a4c996e1a 100644
+index 9c24ddab5df0f74f95b87ad7ac594ed2a9c237ab..acb3dd9a8c879e9050713f43d609ca87ff59c70c 100644
 --- a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/AcceleratedSurface.h
 +++ b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/AcceleratedSurface.h
 @@ -27,10 +27,15 @@
@@ -236976,7 +237016,19 @@ index 9c24ddab5df0f74f95b87ad7ac594ed2a9c237ab..9ec8b5a1efa5c7ca49ef24bd206ed55a
      SkCanvas* canvas();
  
      void willDestroyGLContext();
-@@ -146,6 +158,12 @@ public:
+@@ -131,6 +143,11 @@ public:
+ 
+     void didRenderFrame(TargetContents = TargetContents::Valid);
+     void sendFrame();
++#if USE(SUMMIT) && !USE(TEXTURE_MAPPER)
++    // A frame that changed nothing on screen is not presented: its target goes back to the swap chain and nothing
++    // is sent to the UI process. False when the frame has to go anyway (its target never showed a frame).
++    bool discardUnchangedFrameSummit(TargetContents);
++#endif
+ 
+ #if USE(TEXTURE_MAPPER)
+     void clear(const OptionSet<WebCore::CompositionReason>&);
+@@ -146,6 +163,12 @@ public:
      void setFrameDamageRectangleThreshold(unsigned threshold) { m_damageTracker.setRectangleThreshold(threshold); }
      const std::optional<WebCore::Damage>& frameDamage() const LIFETIME_BOUND { return m_damageTracker.frameDamage(); }
      const std::optional<WebCore::Damage>& renderTargetDamage();
@@ -236989,7 +237041,7 @@ index 9c24ddab5df0f74f95b87ad7ac594ed2a9c237ab..9ec8b5a1efa5c7ca49ef24bd206ed55a
  #endif
  
      void didCreateCompositingRunLoop(WTF::RunLoop&);
-@@ -158,22 +176,44 @@ public:
+@@ -158,22 +181,44 @@ public:
      void visibilityDidChange(bool);
      void backgroundColorDidChange();
  
@@ -237036,7 +237088,7 @@ index 9c24ddab5df0f74f95b87ad7ac594ed2a9c237ab..9ec8b5a1efa5c7ca49ef24bd206ed55a
  #endif
      void frameDone();
      void releaseUnusedBuffersTimerFired();
-@@ -195,6 +235,23 @@ private:
+@@ -195,6 +240,23 @@ private:
  
          virtual void sync(bool) { }
          virtual void setReleaseFenceFD(UnixFileDescriptor&&) { }
@@ -237060,13 +237112,21 @@ index 9c24ddab5df0f74f95b87ad7ac594ed2a9c237ab..9ec8b5a1efa5c7ca49ef24bd206ed55a
  
          SkSurface* skiaSurface() const { return m_skiaSurface.get(); }
  
-@@ -224,9 +281,13 @@ private:
+@@ -224,9 +286,21 @@ private:
          const CheckedRef<AcceleratedSurface> m_surface;
          WebCore::IntSize m_size;
          sk_sp<SkSurface> m_skiaSurface;
 +#if PLATFORM(HAIKU)
 +        RefPtr<WebCore::GLContextState> m_contextState;
 +        bool m_hasContentsHaiku { false };
++#endif
++#if USE(SUMMIT)
++    public:
++        // The target has been presented since the swap chain made it.
++        bool wasPresentedSummit() const { return m_wasPresentedSummit; }
++        void setWasPresentedSummit() { m_wasPresentedSummit = true; }
++    private:
++        bool m_wasPresentedSummit { false };
 +#endif
      };
  
@@ -237075,7 +237135,7 @@ index 9c24ddab5df0f74f95b87ad7ac594ed2a9c237ab..9ec8b5a1efa5c7ca49ef24bd206ed55a
      class RenderTargetShareableBuffer : public RenderTarget {
          WTF_MAKE_TZONE_ALLOCATED(RenderTargetShareableBuffer);
      public:
-@@ -317,15 +378,54 @@ private:
+@@ -317,15 +391,54 @@ private:
      public:
          static std::unique_ptr<RenderTarget> create(AcceleratedSurface&, const WebCore::IntSize&);
          RenderTargetSHMImage(AcceleratedSurface&, const WebCore::IntSize&, Ref<WebCore::ShareableBitmap>&&, WebCore::ShareableBitmapHandle&&);
@@ -237131,7 +237191,7 @@ index 9c24ddab5df0f74f95b87ad7ac594ed2a9c237ab..9ec8b5a1efa5c7ca49ef24bd206ed55a
      class RenderTargetTexture final : public RenderTargetShareableBuffer {
      public:
          static std::unique_ptr<RenderTarget> create(AcceleratedSurface&, const WebCore::IntSize&);
-@@ -337,7 +437,8 @@ private:
+@@ -337,7 +450,8 @@ private:
  
          const Ref<WebCore::BitmapTexture> m_texture;
      };
@@ -237141,7 +237201,7 @@ index 9c24ddab5df0f74f95b87ad7ac594ed2a9c237ab..9ec8b5a1efa5c7ca49ef24bd206ed55a
  
  #if USE(WPE_RENDERER)
      class RenderTargetWPEBackend final : public RenderTarget {
-@@ -364,7 +465,7 @@ private:
+@@ -364,7 +478,7 @@ private:
  
          enum class Type {
              Invalid,
@@ -237150,10 +237210,14 @@ index 9c24ddab5df0f74f95b87ad7ac594ed2a9c237ab..9ec8b5a1efa5c7ca49ef24bd206ed55a
  #if USE(GBM) || OS(ANDROID)
              EGLImage,
  #endif
-@@ -382,6 +483,10 @@ private:
+@@ -382,6 +496,14 @@ private:
          const WebCore::IntSize& size() const LIFETIME_BOUND { return m_size; }
          RenderTarget* nextTarget();
          void releaseTarget(uint64_t, UnixFileDescriptor&& releaseFence);
++#if USE(SUMMIT)
++        // Gives back the target nextTarget() just handed out, unpresented, to be handed out next.
++        void returnUnpresentedTargetSummit(RenderTarget&);
++#endif
 +#if PLATFORM(HAIKU)
 +        // A new size resets the chain; otherwise a target is free or may still be made.
 +        bool canProvideTarget(const WebCore::IntSize& size) const { return size != m_size || !m_freeTargets.isEmpty() || m_lockedTargets.size() < s_maximumBuffers; }
@@ -237161,7 +237225,7 @@ index 9c24ddab5df0f74f95b87ad7ac594ed2a9c237ab..9ec8b5a1efa5c7ca49ef24bd206ed55a
          void reset();
          void releaseUnusedBuffers();
  
-@@ -395,7 +500,7 @@ private:
+@@ -395,7 +517,7 @@ private:
          }
  #endif
  
@@ -237170,7 +237234,7 @@ index 9c24ddab5df0f74f95b87ad7ac594ed2a9c237ab..9ec8b5a1efa5c7ca49ef24bd206ed55a
          void setupBufferFormat();
  #endif
  
-@@ -416,7 +521,7 @@ private:
+@@ -416,7 +538,7 @@ private:
          Vector<std::unique_ptr<RenderTarget>, s_maximumBuffers> m_freeTargets;
          Vector<std::unique_ptr<RenderTarget>, s_maximumBuffers> m_lockedTargets;
          bool m_initialTargetsCreated { false };
@@ -237179,7 +237243,7 @@ index 9c24ddab5df0f74f95b87ad7ac594ed2a9c237ab..9ec8b5a1efa5c7ca49ef24bd206ed55a
          mutable Lock m_bufferFormatLock;
          BufferFormat m_bufferFormat WTF_GUARDED_BY_LOCK(m_bufferFormatLock);
          bool m_bufferFormatChanged WTF_GUARDED_BY_LOCK(m_bufferFormatLock) { false };
-@@ -478,10 +583,36 @@ private:
+@@ -478,10 +600,36 @@ private:
  
      const WeakRef<WebPage> m_webPage;
      Function<void()> m_frameCompleteHandler;
@@ -238583,7 +238647,7 @@ index eb5f426f394dfc94dc2a52d37a497b69e05e6b58..ede17d8125284af909ac9867041f293a
      const Ref<AcceleratedSurface> m_surface;
      std::unique_ptr<WebCore::GLContext> m_context;
 diff --git a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/ThreadedCompositor.cpp b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/ThreadedCompositor.cpp
-index c238029ad9c99c5028ea7e456520af85d1d85532..95d9a74d4de253b02af865111f9d56b9f78c6679 100644
+index c238029ad9c99c5028ea7e456520af85d1d85532..dbd2a986f588a573538492c63d429ecdea9c2cd3 100644
 --- a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/ThreadedCompositor.cpp
 +++ b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/ThreadedCompositor.cpp
 @@ -26,6 +26,11 @@
@@ -238871,9 +238935,9 @@ index c238029ad9c99c5028ea7e456520af85d1d85532..95d9a74d4de253b02af865111f9d56b9
 +    RunLoop::mainSingleton().dispatch([this, protectedThis = Ref { *this }] {
 +        if (m_layerTreeHost)
 +            m_layerTreeHost->recoverFromContextLossHaiku();
-     });
- }
- 
++    });
++}
++
 +bool ThreadedCompositor::recreateContextHaiku()
 +{
 +    ASSERT(RunLoop::isMain());
@@ -239121,10 +239185,10 @@ index c238029ad9c99c5028ea7e456520af85d1d85532..95d9a74d4de253b02af865111f9d56b9
 +    m_textureMapper->warmShaderProgramsHaiku();
 +    m_workQueue->dispatch([this, protectedThis = Ref { *this }, remaining, waitsForQuiet] {
 +        warmShaderProgramsHaiku(remaining - 1, waitsForQuiet);
-+    });
-+}
+     });
+ }
 +#endif
-+
+ 
 +#if PLATFORM(HAIKU)
 +ThreadedCompositor::~ThreadedCompositor()
 +{
@@ -239418,7 +239482,18 @@ index c238029ad9c99c5028ea7e456520af85d1d85532..95d9a74d4de253b02af865111f9d56b9
  
      if (sceneHasRunningAnimations)
          requestComposition(CompositionReason::Animation);
-@@ -525,8 +1184,17 @@ void ThreadedCompositor::recordFrameDamage(Damage&& damage)
+@@ -482,6 +1141,10 @@ TargetContents ThreadedCompositor::paintToSkiaCanvas(const TransformationMatrix&
+     canvas->save();
+     const bool hasRunningAnimations = rootLayer.paint(*canvas, frameDamage, priorTargetDamage, clearColor);
+     canvas->restore();
++#if USE(SUMMIT) && ENABLE(DAMAGE_TRACKING)
++    m_frameChangedNothingSummit = frameDamage && frameDamage->isEmpty() && !m_damage.showAccumulatedDamageOverlay
++        && !drawsOverlay() && !m_fpsCounter.drawsFPS;
++#endif
+ 
+ #if ENABLE(DAMAGE_TRACKING)
+     // Record into every target, so each one repaints this frame's damage the next time it is used.
+@@ -525,8 +1188,17 @@ void ThreadedCompositor::recordFrameDamage(Damage&& damage)
  
      // Nothing changed this frame: an empty damage contributes nothing to the targets, since Damage::add()
      // ignores empty damage. Skip it rather than replace the recorded frame damage with an empty one.
@@ -239437,7 +239512,7 @@ index c238029ad9c99c5028ea7e456520af85d1d85532..95d9a74d4de253b02af865111f9d56b9
  
      m_surface->setFrameDamage(WTF::move(damage));
  }
-@@ -555,6 +1223,53 @@ void ThreadedCompositor::renderLayerTree()
+@@ -555,6 +1227,53 @@ void ThreadedCompositor::renderLayerTree()
  
      if (m_suspendedCount > 0)
          return;
@@ -239491,7 +239566,7 @@ index c238029ad9c99c5028ea7e456520af85d1d85532..95d9a74d4de253b02af865111f9d56b9
  
      OptionSet<CompositionReason> reasons;
      bool shouldNotifiyDidComposite = false;
-@@ -580,11 +1295,36 @@ void ThreadedCompositor::renderLayerTree()
+@@ -580,11 +1299,36 @@ void ThreadedCompositor::renderLayerTree()
  
          ASSERT(m_state.state == State::Scheduled);
          m_state.state = State::InProgress;
@@ -239529,7 +239604,7 @@ index c238029ad9c99c5028ea7e456520af85d1d85532..95d9a74d4de253b02af865111f9d56b9
  #endif
  
      // Retrieve the scene attributes in a thread-safe manner.
-@@ -599,29 +1339,119 @@ void ThreadedCompositor::renderLayerTree()
+@@ -599,29 +1343,139 @@ void ThreadedCompositor::renderLayerTree()
      if (viewportSize.isEmpty())
          return;
  
@@ -239632,8 +239707,28 @@ index c238029ad9c99c5028ea7e456520af85d1d85532..95d9a74d4de253b02af865111f9d56b9
 +#endif
  
      WTFBeginSignpost(this, PaintToGLContext);
++#if USE(SUMMIT) && !USE(TEXTURE_MAPPER)
++    m_frameChangedNothingSummit = false;
++#endif
      const auto targetContents = paintToCurrentGLContext(viewportTransform, viewportSize, reasons);
      WTFEndSignpost(this, PaintToGLContext);
++#if USE(SUMMIT) && !USE(TEXTURE_MAPPER)
++    // A frame that only an animation asked for, whose damage is empty, changed nothing on screen: the animation
++    // runs on a layer out of sight (GitHub's loading shimmer far below the fold kept a page that looked still at
++    // 60 frames a second, Chrome at none). It is not presented, which spares the UI process's transaction and
++    // SurfaceFlinger's composition, and the next frame comes a refresh later, as one presented would.
++    if (reasons.containsOnly({ CompositionReason::Animation }) && m_frameChangedNothingSummit
++        && m_surface->discardUnchangedFrameSummit(targetContents)) {
++        m_workQueue->dispatchAfter(1_s / 60, [this, protectedThis = Ref { *this }] {
++            frameComplete();
++        });
++        RunLoop::mainSingleton().dispatch([this, protectedThis = Ref { *this }] {
++            if (m_layerTreeHost)
++                m_layerTreeHost->didRenderFrame();
++        });
++        return;
++    }
++#endif
 +#if PLATFORM(HAIKU)
 +    const auto paintedAtHaiku = traceUpdateWait ? MonotonicTime::now() : MonotonicTime { };
 +    const bigtime_t paintedAt = traceTiming ? system_time() : 0;
@@ -239652,7 +239747,7 @@ index c238029ad9c99c5028ea7e456520af85d1d85532..95d9a74d4de253b02af865111f9d56b9
      WTFEmitSignpost(this, DidRenderFrame, "reasons: %s", reasonsToString(reasons).utf8());
  
  #if USE(TEXTURE_MAPPER)
-@@ -631,8 +1461,84 @@ void ThreadedCompositor::renderLayerTree()
+@@ -631,8 +1485,84 @@ void ThreadedCompositor::renderLayerTree()
      PlatformDisplay::sharedDisplay().skiaGLContext()->swapBuffers();
  #endif
  
@@ -239737,7 +239832,7 @@ index c238029ad9c99c5028ea7e456520af85d1d85532..95d9a74d4de253b02af865111f9d56b9
  
      RunLoop::mainSingleton().dispatch([this, protectedThis = Ref { *this }] {
          if (m_layerTreeHost)
-@@ -649,6 +1555,13 @@ void ThreadedCompositor::requestCompositionForRenderingUpdate(Function<void()>&&
+@@ -649,6 +1579,13 @@ void ThreadedCompositor::requestCompositionForRenderingUpdate(Function<void()>&&
      m_state.didCompositeRenderingUpdateFunction = WTF::move(didCompositeFunction);
      if (m_sceneState->pendingTiles())
          m_state.isWaitingForTiles = true;
@@ -239751,7 +239846,7 @@ index c238029ad9c99c5028ea7e456520af85d1d85532..95d9a74d4de253b02af865111f9d56b9
      scheduleUpdateLocked();
  }
  
-@@ -656,6 +1569,13 @@ void ThreadedCompositor::requestComposition(CompositionReason reason)
+@@ -656,6 +1593,13 @@ void ThreadedCompositor::requestComposition(CompositionReason reason)
  {
      Locker locker { m_state.lock };
      m_state.reasons.add(reason);
@@ -239765,7 +239860,7 @@ index c238029ad9c99c5028ea7e456520af85d1d85532..95d9a74d4de253b02af865111f9d56b9
      scheduleUpdateLocked();
  }
  
-@@ -679,6 +1599,10 @@ ASCIILiteral ThreadedCompositor::stateToString(ThreadedCompositor::State state)
+@@ -679,6 +1623,10 @@ ASCIILiteral ThreadedCompositor::stateToString(ThreadedCompositor::State state)
  void ThreadedCompositor::scheduleUpdateLocked()
  {
      assertIsHeld(m_state.lock);
@@ -239776,7 +239871,7 @@ index c238029ad9c99c5028ea7e456520af85d1d85532..95d9a74d4de253b02af865111f9d56b9
      WTFEmitSignpost(this, ScheduleComposition, "reasons: %s, state: %s, waiting for tiles: %s, render timer active: %s", reasonsToString(m_state.reasons).utf8(), stateToString(m_state.state).characters(), m_state.isWaitingForTiles ? "yes" : "no", m_state.isRenderTimerActive ? "yes" : "no");
  
      switch (m_state.state) {
-@@ -703,6 +1627,10 @@ void ThreadedCompositor::scheduleUpdateLocked()
+@@ -703,6 +1651,10 @@ void ThreadedCompositor::scheduleUpdateLocked()
  void ThreadedCompositor::frameComplete()
  {
      ASSERT(m_workQueue->runLoop().isCurrent());
@@ -239787,7 +239882,7 @@ index c238029ad9c99c5028ea7e456520af85d1d85532..95d9a74d4de253b02af865111f9d56b9
  
      Locker locker { m_state.lock };
      WTFEmitSignpost(this, FrameComplete, "reasons: %s, state: %s, waiting for tiles: %s", reasonsToString(m_state.reasons).utf8(), stateToString(m_state.state).characters(), m_state.isWaitingForTiles ? "yes" : "no");
-@@ -726,6 +1654,112 @@ void ThreadedCompositor::frameComplete()
+@@ -726,6 +1678,112 @@ void ThreadedCompositor::frameComplete()
      }
  }
  
@@ -239900,7 +239995,7 @@ index c238029ad9c99c5028ea7e456520af85d1d85532..95d9a74d4de253b02af865111f9d56b9
  RunLoop* ThreadedCompositor::runLoop()
  {
      return m_surface ? &m_workQueue->runLoop() : nullptr;
-@@ -747,7 +1781,15 @@ void ThreadedCompositor::updateSceneAttributes(const IntSize& size, float device
+@@ -747,7 +1805,15 @@ void ThreadedCompositor::updateSceneAttributes(const IntSize& size, float device
  {
      m_attributes.viewportSize = size;
      m_attributes.deviceScaleFactor = deviceScaleFactor;
@@ -239917,7 +240012,7 @@ index c238029ad9c99c5028ea7e456520af85d1d85532..95d9a74d4de253b02af865111f9d56b9
  
  void ThreadedCompositor::initializeFPSCounter()
 diff --git a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/ThreadedCompositor.h b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/ThreadedCompositor.h
-index 350699338bff55157709efd32e703513e9ce6486..e4b93cb444be4dbeaaa8d954346a8f584cfc8b89 100644
+index 350699338bff55157709efd32e703513e9ce6486..8f5191df57b0d24ffa7dc3d8f1b40eaabc3ee5d3 100644
 --- a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/ThreadedCompositor.h
 +++ b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/ThreadedCompositor.h
 @@ -57,6 +57,7 @@ class SkCanvas;
@@ -240009,10 +240104,14 @@ index 350699338bff55157709efd32e703513e9ce6486..e4b93cb444be4dbeaaa8d954346a8f58
      std::atomic<unsigned> m_suspendedCount { 0 };
  
      enum class State {
-@@ -194,6 +248,48 @@ private:
+@@ -194,6 +248,52 @@ private:
      } m_attributes;
  
      RunLoop::Timer m_renderTimer;
++#if USE(SUMMIT) && !USE(TEXTURE_MAPPER)
++    // The last frame painted collected its damage and has none: nothing on screen changed.
++    bool m_frameChangedNothingSummit { false };
++#endif
 +#if PLATFORM(HAIKU)
 +    Seconds m_minimumFrameInterval;
 +    MonotonicTime m_lastRenderTimestamp;
@@ -240058,7 +240157,7 @@ index 350699338bff55157709efd32e703513e9ce6486..e4b93cb444be4dbeaaa8d954346a8f58
  #if USE(TEXTURE_MAPPER)
      std::unique_ptr<WebCore::TextureMapper> m_textureMapper;
  #endif
-@@ -234,4 +330,3 @@ private:
+@@ -234,4 +334,3 @@ private:
  } // namespace WebKit
  
  #endif // USE(COORDINATED_GRAPHICS)
