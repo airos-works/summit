@@ -55824,6 +55824,25 @@ index f3b9edf26fec8bc41686618262ca30910866499f..5f9b5478658aed7235c9cf608057ed93
      std::unique_ptr<CoordinatedPlatformLayerBuffer> m_pendingBuffer WTF_GUARDED_BY_CAPABILITY(mainThread);
  #if ENABLE(VIDEO) && USE(GSTREAMER)
      RefPtr<RunLoop> m_compositingRunLoop;
+diff --git a/Source/WebCore/platform/graphics/coordinated/CoordinatedPlatformLayerBufferVideo.cpp b/Source/WebCore/platform/graphics/coordinated/CoordinatedPlatformLayerBufferVideo.cpp
+index 6f9ead7c6a8f31202087bf020b0015fdcb292a3e..a8f9396fb67e88f39c288099bf371b631b935a90 100644
+--- a/Source/WebCore/platform/graphics/coordinated/CoordinatedPlatformLayerBufferVideo.cpp
++++ b/Source/WebCore/platform/graphics/coordinated/CoordinatedPlatformLayerBufferVideo.cpp
+@@ -293,6 +293,14 @@ void CoordinatedPlatformLayerBufferVideo::createSkiaImageForSinglePlaneGLMemory(
+         toSkiaOrigin(origin), kRGBA_8888_SkColorType, toSkiaAlphaType(m_alphaMode), SkColorSpace::MakeSRGB(),
+         +[](void* userData) -> sk_sp<GrPromiseImageTexture> {
+             auto& mappedFrame = *static_cast<GstMappedFrame*>(userData);
++#if OS(ANDROID) && USE(SUMMIT)
++            // The compositor's GL context shares GStreamer's, so it waits for the frame on the GPU (glWaitSync)
++            // instead of on its thread: the CPU wait held the compositor ~4 ms a frame on the Find N2 (Skia's flush
++            // of a 1080p video 4.4 ms against 0.65 for a CSS animation), and late frames missed their refresh.
++            if (auto* meta = gst_buffer_get_gl_sync_meta(mappedFrame.get()->buffer); meta && meta->data)
++                glWaitSync(static_cast<GLsync>(meta->data), 0, GL_TIMEOUT_IGNORED);
++            else
++#endif
+             mappedFrame.waitForCPUSyncIfNeeded();
+ 
+             auto* memory = GST_GL_MEMORY_CAST(gst_buffer_peek_memory(mappedFrame.get()->buffer, 0));
 diff --git a/Source/WebCore/platform/graphics/coordinated/CoordinatedTileBuffer.cpp b/Source/WebCore/platform/graphics/coordinated/CoordinatedTileBuffer.cpp
 index 97343135c0044a99532b9f29b2928c98b0e0cd7c..fb55a1643ec2e0bf2c30fc515bf41e19a0359137 100644
 --- a/Source/WebCore/platform/graphics/coordinated/CoordinatedTileBuffer.cpp
@@ -238697,7 +238716,7 @@ index eb5f426f394dfc94dc2a52d37a497b69e05e6b58..ede17d8125284af909ac9867041f293a
      const Ref<AcceleratedSurface> m_surface;
      std::unique_ptr<WebCore::GLContext> m_context;
 diff --git a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/ThreadedCompositor.cpp b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/ThreadedCompositor.cpp
-index c238029ad9c99c5028ea7e456520af85d1d85532..dbd2a986f588a573538492c63d429ecdea9c2cd3 100644
+index c238029ad9c99c5028ea7e456520af85d1d85532..dfa97628c06e1780c77ce1e36fd61fedc23afc0f 100644
 --- a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/ThreadedCompositor.cpp
 +++ b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/ThreadedCompositor.cpp
 @@ -26,6 +26,11 @@
@@ -238985,9 +239004,9 @@ index c238029ad9c99c5028ea7e456520af85d1d85532..dbd2a986f588a573538492c63d429ecd
 +    RunLoop::mainSingleton().dispatch([this, protectedThis = Ref { *this }] {
 +        if (m_layerTreeHost)
 +            m_layerTreeHost->recoverFromContextLossHaiku();
-+    });
-+}
-+
+     });
+ }
+ 
 +bool ThreadedCompositor::recreateContextHaiku()
 +{
 +    ASSERT(RunLoop::isMain());
@@ -239235,10 +239254,10 @@ index c238029ad9c99c5028ea7e456520af85d1d85532..dbd2a986f588a573538492c63d429ecd
 +    m_textureMapper->warmShaderProgramsHaiku();
 +    m_workQueue->dispatch([this, protectedThis = Ref { *this }, remaining, waitsForQuiet] {
 +        warmShaderProgramsHaiku(remaining - 1, waitsForQuiet);
-     });
- }
++    });
++}
 +#endif
- 
++
 +#if PLATFORM(HAIKU)
 +ThreadedCompositor::~ThreadedCompositor()
 +{
@@ -239532,10 +239551,40 @@ index c238029ad9c99c5028ea7e456520af85d1d85532..dbd2a986f588a573538492c63d429ecd
  
      if (sceneHasRunningAnimations)
          requestComposition(CompositionReason::Animation);
-@@ -482,6 +1141,10 @@ TargetContents ThreadedCompositor::paintToSkiaCanvas(const TransformationMatrix&
+@@ -449,6 +1108,20 @@ static void drawDamageOverlay(SkCanvas& canvas, const Damage& damage, const IntS
+ }
+ #endif
+ 
++#if USE(SUMMIT) && OS(ANDROID)
++// SUMMIT_COMPOSITOR_TRACE=1: each composition on the compositor thread (stderr, logcat's WPEAndroid): why it ran, how
++// long after the last frame was confirmed shown, and how long painting and handing the frame over took.
++static bool traceCompositionsAndroid()
++{
++    static const bool enabled = [] {
++        const char* value = std::getenv("SUMMIT_COMPOSITOR_TRACE");
++        return value && value[0] == '1' && !value[1];
++    }();
++    return enabled;
++}
++static MonotonicTime s_lastFrameCompleteAndroid;
++#endif
++
+ TargetContents ThreadedCompositor::paintToSkiaCanvas(const TransformationMatrix& matrix, const IntSize& size, const OptionSet<CompositionReason>& reasons)
+ {
+     auto* canvas = m_surface->canvas();
+@@ -479,9 +1152,19 @@ TargetContents ThreadedCompositor::paintToSkiaCanvas(const TransformationMatrix&
+         priorTargetDamage = m_surface->renderTargetDamage();
+ #endif
+ 
++#if USE(SUMMIT) && OS(ANDROID)
++    const auto layersStartAndroid = traceCompositionsAndroid() ? MonotonicTime::now() : MonotonicTime { };
++#endif
      canvas->save();
      const bool hasRunningAnimations = rootLayer.paint(*canvas, frameDamage, priorTargetDamage, clearColor);
      canvas->restore();
++#if USE(SUMMIT) && OS(ANDROID)
++    const auto layersEndAndroid = traceCompositionsAndroid() ? MonotonicTime::now() : MonotonicTime { };
++#endif
 +#if USE(SUMMIT) && ENABLE(DAMAGE_TRACKING)
 +    m_frameChangedNothingSummit = frameDamage && frameDamage->isEmpty() && !m_damage.showAccumulatedDamageOverlay
 +        && !drawsOverlay() && !m_fpsCounter.drawsFPS;
@@ -239543,7 +239592,21 @@ index c238029ad9c99c5028ea7e456520af85d1d85532..dbd2a986f588a573538492c63d429ecd
  
  #if ENABLE(DAMAGE_TRACKING)
      // Record into every target, so each one repaints this frame's damage the next time it is used.
-@@ -525,8 +1188,17 @@ void ThreadedCompositor::recordFrameDamage(Damage&& damage)
+@@ -509,6 +1192,13 @@ TargetContents ThreadedCompositor::paintToSkiaCanvas(const TransformationMatrix&
+ 
+     if (auto* surface = canvas->getSurface())
+         PlatformDisplay::sharedDisplay().skiaGrContext()->flushAndSubmit(surface, GrSyncCpu::kNo);
++#if USE(SUMMIT) && OS(ANDROID)
++    if (traceCompositionsAndroid()) {
++        auto now = MonotonicTime::now();
++        std::fprintf(stderr, "Summit composition paint: layers=%.2f flush=%.2f damage=%s\n", (layersEndAndroid - layersStartAndroid).milliseconds(),
++            (now - layersEndAndroid).milliseconds(), frameDamage ? (frameDamage->isEmpty() ? "empty" : "some") : "none");
++    }
++#endif
+ 
+     if (hasRunningAnimations)
+         requestComposition(CompositionReason::Animation);
+@@ -525,8 +1215,17 @@ void ThreadedCompositor::recordFrameDamage(Damage&& damage)
  
      // Nothing changed this frame: an empty damage contributes nothing to the targets, since Damage::add()
      // ignores empty damage. Skip it rather than replace the recorded frame damage with an empty one.
@@ -239562,7 +239625,15 @@ index c238029ad9c99c5028ea7e456520af85d1d85532..dbd2a986f588a573538492c63d429ecd
  
      m_surface->setFrameDamage(WTF::move(damage));
  }
-@@ -555,6 +1227,53 @@ void ThreadedCompositor::renderLayerTree()
+@@ -545,6 +1244,7 @@ static String reasonsToString(const OptionSet<CompositionReason>& reasons)
+ }
+ #endif
+ 
++
+ void ThreadedCompositor::renderLayerTree()
+ {
+     ASSERT(m_sceneState);
+@@ -555,6 +1255,53 @@ void ThreadedCompositor::renderLayerTree()
  
      if (m_suspendedCount > 0)
          return;
@@ -239616,7 +239687,7 @@ index c238029ad9c99c5028ea7e456520af85d1d85532..dbd2a986f588a573538492c63d429ecd
  
      OptionSet<CompositionReason> reasons;
      bool shouldNotifiyDidComposite = false;
-@@ -580,11 +1299,36 @@ void ThreadedCompositor::renderLayerTree()
+@@ -580,11 +1327,36 @@ void ThreadedCompositor::renderLayerTree()
  
          ASSERT(m_state.state == State::Scheduled);
          m_state.state = State::InProgress;
@@ -239654,7 +239725,7 @@ index c238029ad9c99c5028ea7e456520af85d1d85532..dbd2a986f588a573538492c63d429ecd
  #endif
  
      // Retrieve the scene attributes in a thread-safe manner.
-@@ -599,29 +1343,139 @@ void ThreadedCompositor::renderLayerTree()
+@@ -599,29 +1371,142 @@ void ThreadedCompositor::renderLayerTree()
      if (viewportSize.isEmpty())
          return;
  
@@ -239756,6 +239827,9 @@ index c238029ad9c99c5028ea7e456520af85d1d85532..dbd2a986f588a573538492c63d429ecd
 +    const bool deferredUploads = CoordinatedBackingStore::takeHasDeferredUploadsHaiku();
 +#endif
  
++#if USE(SUMMIT) && OS(ANDROID)
++    const auto paintStartAndroid = traceCompositionsAndroid() ? MonotonicTime::now() : MonotonicTime { };
++#endif
      WTFBeginSignpost(this, PaintToGLContext);
 +#if USE(SUMMIT) && !USE(TEXTURE_MAPPER)
 +    m_frameChangedNothingSummit = false;
@@ -239797,7 +239871,7 @@ index c238029ad9c99c5028ea7e456520af85d1d85532..dbd2a986f588a573538492c63d429ecd
      WTFEmitSignpost(this, DidRenderFrame, "reasons: %s", reasonsToString(reasons).utf8());
  
  #if USE(TEXTURE_MAPPER)
-@@ -631,8 +1485,84 @@ void ThreadedCompositor::renderLayerTree()
+@@ -631,8 +1516,96 @@ void ThreadedCompositor::renderLayerTree()
      PlatformDisplay::sharedDisplay().skiaGLContext()->swapBuffers();
  #endif
  
@@ -239833,10 +239907,22 @@ index c238029ad9c99c5028ea7e456520af85d1d85532..dbd2a986f588a573538492c63d429ecd
 +#endif
 +    if (shouldNotifiyDidComposite)
 +        m_didCompositeRunLoopObserver->schedule(&RunLoop::mainSingleton());
++#if USE(SUMMIT) && OS(ANDROID)
++    const auto beforeSendAndroid = traceCompositionsAndroid() ? MonotonicTime::now() : MonotonicTime { };
++#endif
 +#if PLATFORM(HAIKU)
 +    const bigtime_t readAt = traceTiming ? system_time() : 0;
 +#endif
      m_surface->sendFrame();
++#if USE(SUMMIT) && OS(ANDROID)
++    if (traceCompositionsAndroid()) {
++        auto now = MonotonicTime::now();
++        std::fprintf(stderr, "Summit composition: at=%.3f reasons=0x%x sinceShown=%.2f paint=%.2f swap=%.2f send=%.2f\n",
++            now.secondsSinceEpoch().milliseconds(), static_cast<unsigned>(reasons.toRaw()),
++            s_lastFrameCompleteAndroid ? (paintStartAndroid - s_lastFrameCompleteAndroid).milliseconds() : -1.0,
++            (beforeSendAndroid - paintStartAndroid).milliseconds(), 0.0, (now - beforeSendAndroid).milliseconds());
++    }
++#endif
 +#if PLATFORM(HAIKU) && USE(TEXTURE_MAPPER)
 +    m_lastFrameSentHaiku = MonotonicTime::now();
 +    if (m_contextRecoveryStartedHaiku) {
@@ -239882,7 +239968,7 @@ index c238029ad9c99c5028ea7e456520af85d1d85532..dbd2a986f588a573538492c63d429ecd
  
      RunLoop::mainSingleton().dispatch([this, protectedThis = Ref { *this }] {
          if (m_layerTreeHost)
-@@ -649,6 +1579,13 @@ void ThreadedCompositor::requestCompositionForRenderingUpdate(Function<void()>&&
+@@ -649,13 +1622,32 @@ void ThreadedCompositor::requestCompositionForRenderingUpdate(Function<void()>&&
      m_state.didCompositeRenderingUpdateFunction = WTF::move(didCompositeFunction);
      if (m_sceneState->pendingTiles())
          m_state.isWaitingForTiles = true;
@@ -239896,9 +239982,14 @@ index c238029ad9c99c5028ea7e456520af85d1d85532..dbd2a986f588a573538492c63d429ecd
      scheduleUpdateLocked();
  }
  
-@@ -656,6 +1593,13 @@ void ThreadedCompositor::requestComposition(CompositionReason reason)
+ void ThreadedCompositor::requestComposition(CompositionReason reason)
  {
      Locker locker { m_state.lock };
++#if USE(SUMMIT) && OS(ANDROID)
++    if (traceCompositionsAndroid())
++        std::fprintf(stderr, "Summit composition request: at=%.3f reason=0x%x state=%d\n", MonotonicTime::now().secondsSinceEpoch().milliseconds(),
++            static_cast<unsigned>(OptionSet<CompositionReason> { reason }.toRaw()), static_cast<int>(m_state.state));
++#endif
      m_state.reasons.add(reason);
 +#if PLATFORM(HAIKU)
 +    if (traceCompositorTiming())
@@ -239910,7 +240001,7 @@ index c238029ad9c99c5028ea7e456520af85d1d85532..dbd2a986f588a573538492c63d429ecd
      scheduleUpdateLocked();
  }
  
-@@ -679,6 +1623,10 @@ ASCIILiteral ThreadedCompositor::stateToString(ThreadedCompositor::State state)
+@@ -679,6 +1671,10 @@ ASCIILiteral ThreadedCompositor::stateToString(ThreadedCompositor::State state)
  void ThreadedCompositor::scheduleUpdateLocked()
  {
      assertIsHeld(m_state.lock);
@@ -239921,7 +240012,7 @@ index c238029ad9c99c5028ea7e456520af85d1d85532..dbd2a986f588a573538492c63d429ecd
      WTFEmitSignpost(this, ScheduleComposition, "reasons: %s, state: %s, waiting for tiles: %s, render timer active: %s", reasonsToString(m_state.reasons).utf8(), stateToString(m_state.state).characters(), m_state.isWaitingForTiles ? "yes" : "no", m_state.isRenderTimerActive ? "yes" : "no");
  
      switch (m_state.state) {
-@@ -703,6 +1651,10 @@ void ThreadedCompositor::scheduleUpdateLocked()
+@@ -703,7 +1699,17 @@ void ThreadedCompositor::scheduleUpdateLocked()
  void ThreadedCompositor::frameComplete()
  {
      ASSERT(m_workQueue->runLoop().isCurrent());
@@ -239930,9 +240021,16 @@ index c238029ad9c99c5028ea7e456520af85d1d85532..dbd2a986f588a573538492c63d429ecd
 +        return;
 +#endif
  
++#if USE(SUMMIT) && OS(ANDROID)
++    if (traceCompositionsAndroid()) {
++        s_lastFrameCompleteAndroid = MonotonicTime::now();
++        std::fprintf(stderr, "Summit frame complete: at=%.3f\n", s_lastFrameCompleteAndroid.secondsSinceEpoch().milliseconds());
++    }
++#endif
      Locker locker { m_state.lock };
      WTFEmitSignpost(this, FrameComplete, "reasons: %s, state: %s, waiting for tiles: %s", reasonsToString(m_state.reasons).utf8(), stateToString(m_state.state).characters(), m_state.isWaitingForTiles ? "yes" : "no");
-@@ -726,6 +1678,112 @@ void ThreadedCompositor::frameComplete()
+ 
+@@ -726,6 +1732,112 @@ void ThreadedCompositor::frameComplete()
      }
  }
  
@@ -240045,7 +240143,7 @@ index c238029ad9c99c5028ea7e456520af85d1d85532..dbd2a986f588a573538492c63d429ecd
  RunLoop* ThreadedCompositor::runLoop()
  {
      return m_surface ? &m_workQueue->runLoop() : nullptr;
-@@ -747,7 +1805,15 @@ void ThreadedCompositor::updateSceneAttributes(const IntSize& size, float device
+@@ -747,7 +1859,15 @@ void ThreadedCompositor::updateSceneAttributes(const IntSize& size, float device
  {
      m_attributes.viewportSize = size;
      m_attributes.deviceScaleFactor = deviceScaleFactor;

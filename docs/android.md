@@ -653,6 +653,19 @@ Measured on 30 November 2026:
   CPU. Where Summit's CPU goes while playing: the compositor 24 %, the UI
   thread 18 % (presenting frames), MediaCodec's callback and binder
   threads ~33 %, GStreamer's queue and streaming threads ~32 %.
+  Frames went missing in the web process: after SurfaceFlinger took a
+  frame, the compositor needed 4-9 ms to paint the next, most of it Skia's
+  flush (4.4 ms with the video, 0.65 with a CSS animation), which waited on
+  the CPU for GStreamer's GL fence on the decoded frame
+  (`gst_gl_sync_meta_wait_cpu`). The compositor's context shares
+  GStreamer's, so on Android it waits on the GPU now (`glWaitSync` on the
+  frame's sync object): flush 2.3 ms, Summit 103 % of a core (was 112-113)
+  and 56-57 frames a second presented (was 53-54); Chrome 96-97 % and 61.
+  Two frames in flight with desired present times
+  (`ASurfaceTransaction_setDesiredPresentTime`) was tried and made it worse
+  (47 latched a second). `SUMMIT_COMPOSITOR_TRACE=1` logs each composition
+  (why, how long after the last frame was shown, paint and flush times),
+  `SUMMIT_TRACE_FRAMES=1` when SurfaceFlinger latched each frame.
 - Debug builds: `SUMMIT_ANDROID_FONTS_XML=/dir/fonts.xml` puts the
   families of another device's `fonts.xml` (font files beside it) before
   the system's, to see pages with that device's fonts.

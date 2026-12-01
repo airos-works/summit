@@ -147,8 +147,12 @@ static void wpeViewAndroidOnTransactionCompleted(void* context, ASurfaceTransact
     ASurfaceTransactionStats_getASurfaceControls(stats, &surfaceControls, &surfaceControlsSize);
     if (std::find(surfaceControls, surfaceControls + surfaceControlsSize, data->surfaceControl)
         != surfaceControls + surfaceControlsSize)
+    {
         data->releaseFence = ASurfaceTransactionStats_getPreviousReleaseFenceFd(stats, data->surfaceControl);
-    else
+        // When SurfaceFlinger latched the frame: frames shown per second, and the refreshes a frame missed.
+        if (traceFrames())
+            Logging::logDebug("frame: latched %lld", static_cast<long long>(ASurfaceTransactionStats_getLatchTime(stats)));
+    } else
         data->releaseFence = ASurfaceTransactionStats_getPresentFenceFd(stats);
     ASurfaceTransactionStats_releaseASurfaceControls(surfaceControls);
 
