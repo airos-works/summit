@@ -689,9 +689,10 @@ Measured on 30 November 2026:
 Next, in order:
 
 1. Speed and power on the phone, release builds: Speedometer 3.1 against
-   Chrome (#308: broad engine throughput; next a PGO profile retrained on
-   today's engine and layout), presenting frames off the UI thread, the
-   video overlay (#309).
+   Chrome (#308: broad engine throughput; a PGO profile retrained on 1 Dec
+   and rendering updates at the display's rate gained nothing measurable),
+   the UI process's IPC hops (every message is sent from the connection's
+   queue), the video overlay (#309). Browsing CPU is at Chrome's (#311).
 2. Interop on the phone: `wai-aria/role/roles` timing out, the reftests and
    the hardware-encoder WebRTC tests above, and the view-transition
    reftests' variance; WebTransport needs a UDP path to the host (a phone
