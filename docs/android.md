@@ -544,6 +544,17 @@ Measured on 30 November 2026:
   `color-computed-relative-color` (one subtest) and
   `anchor-scroll-position-try-014` (overlay scroll bars). Results in
   `/data3/airos/summit-android/interop/phone-{2526,2024}-ov*`.
+  What those reftests are (1 Dec 2026, screenshots of each against its
+  reference): the two flexbox and three highlight tests pass on the
+  emulator and fail only on the phone, where the same text lands a
+  fraction of a pixel apart in test and reference with ColorOS's system
+  font (`SysFont-Regular.ttf`, the phone's sans-serif; the emulator's
+  Roboto passes). The two view-transition tests fail on the emulator too, by
+  rounding: in `table-caption` 252 pixels differ by one level (the
+  snapshot, drawn on a transparent layer, is blended over the pink
+  background; 5 are allowed), and in `rotated-cat-off-top-edge` the
+  snapshot's resampling differs slightly over the whole image (19 pixels
+  more than 70 levels apart, none allowed).
 - The portrait "stall" (#310) was a frozen screen, not a stopped page: in an
   iframe of a page shown below scale 1 (fixed layout), `devicePixelRatio`
   was divided by the page scale (6.2 for 2.8 at 0.45), so Chart.js drew
