@@ -753,6 +753,24 @@ Measured on 30 November 2026:
   WebKit sends every message from the connection's queue, not the thread
   that sends it; the messages themselves are few (per frame `FrameDone`
   and `ReleaseBuffer`, per refresh one `DisplayDidRefresh`).
+- Where Speedometer's gap is, 2 Dec 2026 (#308), kernels served from this
+  host, median ms, Summit / Chrome / Firefox on the Find N2. Pure
+  JavaScript is not it: numeric loop 33 / 39 / 60, class instances 73 /
+  108 / 60, JSON 75 / 134 / 84, sort 235 / 245 / 95; Chrome is faster at
+  closures (10 / 5 / 78), string building (183 / 102 / 86) and regex (47 /
+  33 / 53). DOM building is even (createElement 18 / 18 / 22, innerHTML
+  12 / 16 / 31); `querySelectorAll` 15 / 6.5 / 37, click events 152 / 94
+  / 86, and a class toggled on one of 1,000 flex rows then a forced layout
+  100 / 35 / 24. That one is WebKit's block layout walking all 1,000 rows
+  (`layoutBlockChild`, `collapseMargins`, the padding and border
+  accessors) plus a style pass over the tree, with no hotspot: upstream
+  WebKit's own algorithm, the same on air/OS. All processes are in the
+  `top-app` cpuset and scheduling group. Each main-frame layout sends
+  `SetRenderTreeSize` to the UI process (2.4 % of the main thread in that
+  loop); sending it only when it changed gave no Speedometer change (8.62
+  / 8.63 against 8.51 / 8.66 over WebDriver), so it was not kept. Pages
+  `jsbench.html`, `dombench.html`, `layoutloop.html` and the result
+  logger `kit/logserver.py` are in `/data3/airos/summit-android`.
 - Frames that change nothing are not presented (Android's Skia
   compositor). SurfaceFlinger's frame counts (`dumpsys SurfaceFlinger
   --timestats`) over the same session: Summit presented 4,791 frames,
