@@ -52758,7 +52758,7 @@ index 55268404e5cf55f6e69fe7846d941cbef72b5e04..d7d4f2ef1805f1c2a293dd1b9098e216
  #if !OS(ANDROID) && !PLATFORM(WIN)
      SkiaSystemFallbackFontCache m_skiaSystemFallbackFontCache;
 diff --git a/Source/WebCore/platform/graphics/FontCascade.cpp b/Source/WebCore/platform/graphics/FontCascade.cpp
-index 64e2cacf589b2e8b204980d6569a32a6ba9c5fb8..9c8f524f1343dce7ccac19ab57edcf9202578060 100644
+index 64e2cacf589b2e8b204980d6569a32a6ba9c5fb8..5fc34b2ddba31cd6550e0ff1bf49f762939022c8 100644
 --- a/Source/WebCore/platform/graphics/FontCascade.cpp
 +++ b/Source/WebCore/platform/graphics/FontCascade.cpp
 @@ -48,6 +48,11 @@
@@ -52838,6 +52838,20 @@ index 64e2cacf589b2e8b204980d6569a32a6ba9c5fb8..9c8f524f1343dce7ccac19ab57edcf92
      GlyphBuffer glyphBuffer;
      Ref font = primaryFont();
  
+@@ -474,6 +531,13 @@ GlyphData FontCascade::glyphDataForCharacter(char32_t c, bool mirror, FontVarian
+ 
+     auto emojiPolicy = resolvedEmojiPolicy.value_or(resolveEmojiPolicy(m_fontDescription.variantEmoji(), c));
+ 
++#if USE(SUMMIT)
++    // font-size-adjust: from-font takes its value from the primary font, which resolves it into the description the
++    // first time it is asked for (primaryFont()). A fallback font realized before that was made with no value and
++    // kept unscaled (css-fonts/font-size-adjust-014 on Android: the serif after a unicode-range web font).
++    if (m_fontDescription.fontSizeAdjust().shouldResolveFromFont())
++        primaryFont();
++#endif
+     SUPPRESS_UNCOUNTED_ARG return fonts()->glyphDataForCharacter(c, m_fontDescription, fontSelector(), variant, emojiPolicy);
+ }
+ 
 diff --git a/Source/WebCore/platform/graphics/FontCascadeCache.cpp b/Source/WebCore/platform/graphics/FontCascadeCache.cpp
 index 51bffcdd7b6ef0b36e466f0dbbe35344306b2d0f..6a9d3940fdd696b3c5b3d3811cfedf7cce9b14df 100644
 --- a/Source/WebCore/platform/graphics/FontCascadeCache.cpp
@@ -52868,10 +52882,22 @@ index 51bffcdd7b6ef0b36e466f0dbbe35344306b2d0f..6a9d3940fdd696b3c5b3d3811cfedf7c
      };
  }
 diff --git a/Source/WebCore/platform/graphics/FontCascadeInlines.h b/Source/WebCore/platform/graphics/FontCascadeInlines.h
-index 0e2555c44f4e1a6b3fecdd4bbf921d00c39b0899..7b0967e418d2d4ce3260e22bfd82ba3bedc4878e 100644
+index 0e2555c44f4e1a6b3fecdd4bbf921d00c39b0899..bd124649abd4c1367057a3a5634f791c2bf422ca 100644
 --- a/Source/WebCore/platform/graphics/FontCascadeInlines.h
 +++ b/Source/WebCore/platform/graphics/FontCascadeInlines.h
-@@ -207,5 +207,9 @@ inline float FontCascade::widthOfSpaceString() const
+@@ -52,6 +52,11 @@ inline const Font& FontCascade::primaryFont() const
+ 
+ inline const FontRanges& FontCascade::fallbackRangesAt(unsigned index) const
+ {
++#if USE(SUMMIT)
++    // See FontCascade::glyphDataForCharacter(): fallback fonts take a resolved from-font value.
++    if (index && m_fontDescription.fontSizeAdjust().shouldResolveFromFont())
++        primaryFont();
++#endif
+     return protect(m_fonts)->realizeFallbackRangesAt(m_fontDescription, protect(fontSelector()).get(), index);
+ }
+ 
+@@ -207,5 +212,9 @@ inline float FontCascade::widthOfSpaceString() const
  
  #include <WebCore/FontCascadeWinInlines.h>
  
