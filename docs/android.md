@@ -554,7 +554,16 @@ Measured on 30 November 2026:
   snapshot, drawn on a transparent layer, is blended over the pink
   background; 5 are allowed), and in `rotated-cat-off-top-edge` the
   snapshot's resampling differs slightly over the whole image (19 pixels
-  more than 70 levels apart, none allowed).
+  more than 70 levels apart, none allowed). The five phone-only failures
+  reproduce on the emulator with the phone's font (`SUMMIT_ANDROID_FONTS_XML`
+  with OPPO Sans): the tests split a sentence into inline elements
+  ("First," " " "Second," " " "Third") and compare it with the sentence in
+  one text node. OPPO Sans narrows a space after a comma by context (0.8 px
+  at 32 px; not its kerning: `font-kerning: none` changes nothing), and
+  WebKit shapes each inline element's text on its own, so the split sentence
+  is 1.6 px wider; Roboto has no such context and passes. Chrome shapes a
+  paragraph's text across inline elements. An engine-wide difference
+  (Safari's too), not one of Summit on Android.
 - The portrait "stall" (#310) was a frozen screen, not a stopped page: in an
   iframe of a page shown below scale 1 (fixed layout), `devicePixelRatio`
   was divided by the page scale (6.2 for 2.8 at 0.45), so Chart.js drew
