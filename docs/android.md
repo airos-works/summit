@@ -546,13 +546,15 @@ Measured on 30 November 2026:
   147.9 px), the same after a re-layout and a reload: the fallback font is
   made while the description's value is still unresolved, so
   `FontPlatformData::updateSizeWithFontSizeAdjust` leaves it as it is.
-  `from-font` is resolved only when the primary font is first asked for,
-  and text measurement can realize a fallback font before that; the
-  glyph and fallback lookups now resolve the primary font first (shared
-  with air/OS): the page is right on screen, `font-size-adjust-ic-height`
-  passes as well (font-size-adjust tests 18 of 19, font tests of the
-  Interop lists unchanged). The reftest itself can still fail: its
-  screenshot is taken before the space-only web font has loaded.
+  `from-font` is resolved into a cascade's font description when its
+  primary font is asked for, but copies of a cascade share its fonts and
+  not its description: a copy that found the primary font cached never
+  resolved it, and the fallback fonts it made stayed unscaled. It is now
+  resolved on the cached path too, before glyph and fallback lookups,
+  and again when the fonts are rebuilt (shared with air/OS). Every
+  font-size-adjust test passes on the emulators (19 of 19, twice), and
+  the Interop lists' font tests go from 34 to 35 of 35. It showed only at
+  1x (the WPT window); at the phone's density the measurement order hid it.
 - Phone re-run on 1 December 2026 (debug build with #307, #310, #316, the
   fling and refresh-rate changes and libsoup patch 0002; 3x timeouts):
   2025+2026 98.67 % against air/OS's 99.45 % (4,602 tests); without the
