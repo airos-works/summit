@@ -555,6 +555,9 @@ Measured on 30 November 2026:
   font-size-adjust test passes on the emulators (19 of 19, twice), and
   the Interop lists' font tests go from 34 to 35 of 35. It showed only at
   1x (the WPT window); at the phone's density the measurement order hid it.
+  Full 2024 run on the fleet after the fix (f621b2aa): 99.87 % against
+  air/OS's 99.85 % (2,897 tests, none worse, 1 better;
+  `IndexedDB/database-names-by-origin` passed 3 of 3 on its own).
 - Phone re-run on 1 December 2026 (debug build with #307, #310, #316, the
   fling and refresh-rate changes and libsoup patch 0002; 3x timeouts):
   2025+2026 98.67 % against air/OS's 99.45 % (4,602 tests); without the
