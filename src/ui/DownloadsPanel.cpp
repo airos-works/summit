@@ -296,11 +296,9 @@ private:
                 c + BPoint(r + 1, -r + 3 * s), c + BPoint(r + 1, r), c + BPoint(-r - 1, r) };
             StrokePolygon(folder, 6);
         } else {
-            // Retry: an open circle with an arrow head.
-            StrokeArc(c, r, r, 60, 270);
-            const BPoint tip = c + BPoint(r * std::cos(M_PI / 3), -r * std::sin(M_PI / 3));
-            StrokeLine(tip, tip + BPoint(-3.5f * s, -0.5f * s));
-            StrokeLine(tip, tip + BPoint(0.5f * s, 3.5f * s));
+            // The upper end of the arc meets the middle of the solid arrowhead.
+            StrokeArc(c, r, r, 45, 270);
+            FillTriangle(c + BPoint(6 * s, -7 * s), c + BPoint(6 * s, -s), c + BPoint(0, -s));
         }
         SetPenSize(1);
         SetDrawingMode(B_OP_COPY);
