@@ -678,6 +678,14 @@ Measured on 30 November 2026:
   (47 latched a second). `SUMMIT_COMPOSITOR_TRACE=1` logs each composition
   (why, how long after the last frame was shown, paint and flush times),
   `SUMMIT_TRACE_FRAMES=1` when SurfaceFlinger latched each frame.
+  A frame's "shown" message now goes to the web process from
+  SurfaceFlinger's callback thread (the sender each frame's buffer carries,
+  `summit-frame-done`), not after a hop to the UI main loop: 1 ms after the
+  commit instead of 2-4, so the next frame of any animation or scroll
+  starts sooner. The rest of a video's missed refreshes are frames decoded
+  late in a refresh whose painting then ends after SurfaceFlinger's
+  deadline (about 8-10 ms after the previous latch); asking for the fast
+  cores (UserInteractive) changed nothing.
 - Debug builds: `SUMMIT_ANDROID_FONTS_XML=/dir/fonts.xml` puts the
   families of another device's `fonts.xml` (font files beside it) before
   the system's, to see pages with that device's fonts.

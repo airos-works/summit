@@ -58,9 +58,20 @@ namespace {
 
 // The callbacks of a transaction hold the view weakly: the view owns the layer that the transaction holds until it
 // completes, and a view that WebKit let go has nobody to tell anymore.
+// What WebKit's AcceleratedBackingStore puts on a frame's buffer as "summit-frame-done": a sender of the frame's
+// "shown" message that works from any thread (the same layout as there).
+struct SummitFrameDone {
+    void (*ref)(void*);
+    void (*unref)(void*);
+    void (*send)(void*);
+    void* data;
+};
+
 struct BufferRenderedCallbackData {
     GWeakRef view;
     WPEBuffer* buffer;
+    // Sent from SurfaceFlinger's callback thread when the transaction commits, before the main loop hears of it.
+    SummitFrameDone frameDone {};
 
     BufferRenderedCallbackData(WPEView* view, WPEBuffer* buffer)
         : buffer(static_cast<WPEBuffer*>(g_object_ref(buffer)))
@@ -70,6 +81,8 @@ struct BufferRenderedCallbackData {
 
     ~BufferRenderedCallbackData()
     {
+        if (frameDone.data)
+            frameDone.unref(frameDone.data);
         g_weak_ref_clear(&view);
         g_object_unref(buffer);
     }
@@ -121,6 +134,8 @@ static void wpeViewAndroidOnTransactionCommitted(void* context, ASurfaceTransact
     if (traceFrames())
         Logging::logDebug("frame: committed %p", static_cast<BufferRenderedCallbackData*>(context)->buffer);
     UNUSED_PARAM(stats);
+    if (auto& frameDone = static_cast<BufferRenderedCallbackData*>(context)->frameDone; frameDone.data)
+        frameDone.send(frameDone.data);
     g_main_context_invoke_full(
         nullptr, G_PRIORITY_DEFAULT,
         +[](gpointer userData) -> gboolean {
@@ -404,8 +419,12 @@ static gboolean wpeViewAndroidRenderBuffer(
     ASurfaceTransaction_setBuffer(transaction, viewAndroid->surfaceControl, hardwareBuffer, fenceFD);
     wpeViewAndroidUpdateFrameRate(viewAndroid, transaction, screen);
 
-    ASurfaceTransaction_setOnCommit(
-        transaction, new BufferRenderedCallbackData {view, buffer}, wpeViewAndroidOnTransactionCommitted);
+    auto* renderedData = new BufferRenderedCallbackData {view, buffer};
+    if (auto* frameDone = static_cast<SummitFrameDone*>(g_object_get_data(G_OBJECT(buffer), "summit-frame-done"))) {
+        frameDone->ref(frameDone->data);
+        renderedData->frameDone = *frameDone;
+    }
+    ASurfaceTransaction_setOnCommit(transaction, renderedData, wpeViewAndroidOnTransactionCommitted);
 
     if (previousFrontBuffer) {
         ASurfaceTransaction_setOnComplete(transaction,
