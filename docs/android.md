@@ -736,7 +736,9 @@ Measured on 30 November 2026:
      becomes possible. Done on branch `android-imagereader-decoder`
      (recipe patch 0002; `GST_AMC_SURFACE=jni` for the old way): on the
      Find N2 it plays the same as the SurfaceTexture (106 % against 106 %,
-     same frames, 20 teardowns), untested on other decoders.
+     same frames, 20 teardowns), and on an API 36 emulator's software
+     decoder the picture matches the SurfaceTexture's; untested with
+     10-bit/HDR and protected content.
   2. A video layer in the coordinated graph that, when the video is a
      plain rectangle (no transform but translation and scale, no filter,
      opacity 1), sends its current buffer, rectangle and clip with the
