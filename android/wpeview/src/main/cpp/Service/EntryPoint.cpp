@@ -20,8 +20,9 @@
 #include "Environment.h"
 #include "Init.h"
 #include "LocalNetwork.h"
-#include "Multicast.h"
 #include "Logging.h"
+#include "MainThreadPlacement.h"
+#include "Multicast.h"
 
 #include <cassert>
 #include <cinttypes>
@@ -69,6 +70,8 @@ void initializeNativeMain(JNIEnv* /*env*/, jclass /*klass*/, jlong pid, jint typ
         LocalNetwork::watchConnections();
         Multicast::installHandler();
     }
+    if (processType == ProcessType::WebProcess)
+        MainThreadPlacement::start();
 
     static constexpr size_t NUMBER_BUFFER_SIZE = 32;
     char arg1String[NUMBER_BUFFER_SIZE];

@@ -821,6 +821,42 @@ Measured on 30 November 2026:
   compositor and IPC threads at nice -4; user-interactive threads at -4
   (WTF's mapping) left the placement unchanged (21 %) and Speedometer
   within noise (8.79 against 8.72 over three pairs), so it was not kept.
+- The prime core, 2 Dec 2026 (#308). The 29 Nov test that pinned the web
+  process's main thread to the X2 ("+2 %") never pinned anything:
+  `run-as ... taskset` is refused ("Permission denied"), and the script
+  hid the error. A process may set its own threads' affinity, so the shell
+  now does it from inside (`android/wpeview` `Service/MainThreadPlacement.cpp`).
+  In-browser Speedometer 3.1 on the Find N2, alternating with two-minute
+  cool-downs: main thread free 6.61 / 6.60 / 6.57 / 6.61; on the X2
+  (CPU 7) 8.57 / 8.81 / 8.79 / 8.32 (+31 %); on the X2 and the three A710s
+  (Firefox's rule for one prime core, bug 1850573) 6.90 / 6.90, because
+  given the choice the scheduler keeps it on an A710. Script time over all
+  suites 2,304 -> 1,782 ms, rendering 1,061 -> 846 ms (Chrome 1,192 and
+  436); the small bursty suites gain most (Preact, Svelte, Lit 50-60 %),
+  more than the X2's speed over an A710 (1.2-1.8x in the DOM kernels), so
+  short bursts had also been landing on the A510s. The phone's WALT
+  core control parks the X2 when idle (`min_cpus` 0) and narrows every
+  thread's affinity to the cores active at that moment, system-wide.
+  The main thread of a web process that shows a page (the engine's
+  `webkit_summit_web_process_has_visible_page`; every web process is bound
+  important, so all are `top-app` while Summit is in front) is kept on the
+  cores with the highest `cpuinfo_max_freq` while the process is in the
+  `top-app` cpuset; a helper thread checks twice a second (Android resets
+  affinity when it moves a process between cpusets) and gives threads that
+  inherited the mask every core again; while core control parks an idle
+  X2 the kernel breaks the pin, and it is back within half a second of the
+  core's return. Hidden tabs and Summit in the background are left to
+  Android. Debug builds: `SUMMIT_WEB_MAIN_CPUS`
+  (`off`, `prime`, `big` or a CPU list) in `files/summit.env`.
+  Estimated CPU energy for a whole Speedometer run (batterystats with
+  the phone treated as unplugged): 4.30 / 4.32 mAh free, 4.85 / 4.89 mAh
+  on the X2 (+13 %), for a run 30 % faster.
+  `window.screenX`, `screenY`, `outerWidth` and `outerHeight` no longer
+  ask the UI process synchronously: WPE's answer is the drawing area's
+  size, which the page has. A `screenX` + `screenY` pair took 910 us
+  (each a round trip to the UI process), now 6 us; `outerWidth` 154 us,
+  now under 1 us. Perf-Dashboard reads them 46 times an iteration
+  (`www/syncapis.html` in `/data3/airos/summit-android` times these).
 - Frames that change nothing are not presented (Android's Skia
   compositor). SurfaceFlinger's frame counts (`dumpsys SurfaceFlinger
   --timestats`) over the same session: Summit presented 4,791 frames,
@@ -849,8 +885,11 @@ Measured on 30 November 2026:
 Next, in order:
 
 1. Speed and power on the phone, release builds: Speedometer 3.1 against
-   Chrome (#308: broad engine throughput; a PGO profile retrained on 1 Dec
-   and rendering updates at the display's rate gained nothing measurable),
+   Chrome (#308: ~8.6 with the main thread on the prime core against
+   Chrome's ~14; the rest is broad engine throughput, WebCore's DOM,
+   layout and event paths 1.6-2.9x Chrome's on the same core; a PGO
+   profile retrained on 1 Dec and rendering updates at the display's rate
+   gained nothing measurable),
    the UI process's IPC hops (every message is sent from the connection's
    queue), the video overlay (#309). Browsing CPU is at Chrome's (#311).
 2. Interop on the phone: `wai-aria/role/roles` timing out, the reftests and

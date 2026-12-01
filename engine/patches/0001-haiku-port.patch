@@ -234001,7 +234001,7 @@ index 8677b9d9f5c1e61cbe8b0a184b669022d8db3eed..3ef5c5295f89885202331129b3eb86ac
  #include "MessageSenderInlines.h"
  #include "WebAuthenticatorCoordinatorProxyMessages.h"
 diff --git a/Source/WebKit/WebProcess/WebCoreSupport/WebChromeClient.cpp b/Source/WebKit/WebProcess/WebCoreSupport/WebChromeClient.cpp
-index 5d337c36f13b7536068905f99d062affc54900c0..304557060a3e51f3676eac17207c2d76f0f78b76 100644
+index 5d337c36f13b7536068905f99d062affc54900c0..a286eb8cd0ac09570fde9414bf2e3442d478eef6 100644
 --- a/Source/WebKit/WebProcess/WebCoreSupport/WebChromeClient.cpp
 +++ b/Source/WebKit/WebProcess/WebCoreSupport/WebChromeClient.cpp
 @@ -80,6 +80,10 @@
@@ -234037,16 +234037,22 @@ index 5d337c36f13b7536068905f99d062affc54900c0..304557060a3e51f3676eac17207c2d76
  using namespace WebCore;
  using namespace HTMLNames;
  
-@@ -271,6 +283,8 @@ FloatRect WebChromeClient::windowRect() const
+@@ -271,6 +283,14 @@ FloatRect WebChromeClient::windowRect() const
  #if PLATFORM(MAC)
      if (page->hasCachedWindowFrame())
          return page->windowFrameInUnflippedScreenCoordinates();
 +#elif PLATFORM(HAIKU)
 +    return page->windowFrameHaiku();
++#elif PLATFORM(WPE)
++    // The UI process answers GetWindowFrame with the drawing area's size at the
++    // origin (WebKitUIClient::windowFrame), which the page already has from
++    // UpdateGeometry: no synchronous round trip for every window.screenX,
++    // screenY, outerWidth or outerHeight read (summit#308).
++    return FloatRect({ }, page->size());
  #endif
  
      auto sendResult = protect(WebProcess::singleton().parentProcessConnection())->sendSync(Messages::WebPageProxy::GetWindowFrame(), page->identifier());
-@@ -1063,7 +1077,7 @@ RefPtr<DataListSuggestionPicker> WebChromeClient::createDataListSuggestionPicker
+@@ -1063,7 +1083,7 @@ RefPtr<DataListSuggestionPicker> WebChromeClient::createDataListSuggestionPicker
  
  bool WebChromeClient::canShowDataListSuggestionLabels() const
  {
@@ -234055,7 +234061,7 @@ index 5d337c36f13b7536068905f99d062affc54900c0..304557060a3e51f3676eac17207c2d76
      return true;
  #else
      return false;
-@@ -1103,6 +1117,43 @@ void WebChromeClient::transcodeChosenFiles(Vector<String>&& transcodingPaths, St
+@@ -1103,6 +1123,43 @@ void WebChromeClient::transcodeChosenFiles(Vector<String>&& transcodingPaths, St
      page->sendWithAsyncReply(Messages::WebPageProxy::TranscodeChosenFiles(transcodingPaths, destinationUTI, destinationExtension), WTF::move(completion));
  }
      
@@ -234099,7 +234105,7 @@ index 5d337c36f13b7536068905f99d062affc54900c0..304557060a3e51f3676eac17207c2d76
  void WebChromeClient::showShareSheet(ShareDataWithParsedURL&& shareData, CompletionHandler<void(bool)>&& callback)
  {
      if (RefPtr page = m_page.get())
-@@ -1275,6 +1326,13 @@ RefPtr<GraphicsContextGL> WebChromeClient::createGraphicsContextGL(const Graphic
+@@ -1275,6 +1332,13 @@ RefPtr<GraphicsContextGL> WebChromeClient::createGraphicsContextGL(const Graphic
      WebProcess::singleton().initializePlatformDisplayIfNeeded();
      WebProcess::singleton().initializeVulkanIfNeeded();
  #endif
@@ -234113,7 +234119,7 @@ index 5d337c36f13b7536068905f99d062affc54900c0..304557060a3e51f3676eac17207c2d76
  #if ENABLE(GPU_PROCESS)
      if (WebProcess::singleton().shouldUseRemoteRenderingForWebGL()) {
          RefPtr page = m_page.get();
-@@ -1433,6 +1491,18 @@ void WebChromeClient::renderingUpdateFramesPerSecondChanged()
+@@ -1433,6 +1497,18 @@ void WebChromeClient::renderingUpdateFramesPerSecondChanged()
          drawingArea->renderingUpdateFramesPerSecondChanged();
  }
  
@@ -234132,7 +234138,7 @@ index 5d337c36f13b7536068905f99d062affc54900c0..304557060a3e51f3676eac17207c2d76
  unsigned WebChromeClient::remoteImagesCountForTesting() const
  {
      RefPtr page = m_page.get();
-@@ -2351,20 +2421,78 @@ void WebChromeClient::setMockWebAuthenticationConfiguration(const MockWebAuthent
+@@ -2351,20 +2427,78 @@ void WebChromeClient::setMockWebAuthenticationConfiguration(const MockWebAuthent
  }
  #endif
  
@@ -244688,7 +244694,7 @@ index 0000000000000000000000000000000000000000..21f278735563ccf7fba622283107cf94
 +
 +} // namespace WebKit
 diff --git a/Source/WebKit/WebProcess/WebProcess.cpp b/Source/WebKit/WebProcess/WebProcess.cpp
-index 413f8bc09ce0a2d3591b203f12addc32584b9f6e..be170c856261aa2bd5705c3c734451129da8e4aa 100644
+index 413f8bc09ce0a2d3591b203f12addc32584b9f6e..df6dcbbc7e9a19545e8be917e1e3df8a0b9181b2 100644
 --- a/Source/WebKit/WebProcess/WebProcess.cpp
 +++ b/Source/WebKit/WebProcess/WebProcess.cpp
 @@ -177,6 +177,9 @@
@@ -244701,7 +244707,7 @@ index 413f8bc09ce0a2d3591b203f12addc32584b9f6e..be170c856261aa2bd5705c3c73445112
  #endif
  
  #if ENABLE(MEDIA_STREAM)
-@@ -300,6 +303,37 @@ static const Seconds nonVisibleProcessEarlyMemoryCleanupDelay { 10_s };
+@@ -300,6 +303,50 @@ static const Seconds nonVisibleProcessEarlyMemoryCleanupDelay { 10_s };
  static const Seconds nonVisibleProcessMemoryCleanupDelay { 120_s };
  #endif
  
@@ -244736,10 +244742,23 @@ index 413f8bc09ce0a2d3591b203f12addc32584b9f6e..be170c856261aa2bd5705c3c73445112
 +}
 +#endif
 +
++#if OS(ANDROID)
++// Summit's Android shell keeps the main thread of a web process that shows a
++// page on the SoC's fastest cores (android/wpeview Service/
++// MainThreadPlacement.cpp, summit#308) and asks here which processes do.
++static std::atomic<bool> s_hasVisibleWebPageAndroid;
++
++extern "C" __attribute__((visibility("default"))) bool webkit_summit_web_process_has_visible_page();
++extern "C" __attribute__((visibility("default"))) bool webkit_summit_web_process_has_visible_page()
++{
++    return s_hasVisibleWebPageAndroid.load(std::memory_order_relaxed);
++}
++#endif
++
  namespace WebKit {
  using namespace WebCore;
  
-@@ -308,10 +342,130 @@ WTF_MAKE_TZONE_ALLOCATED_IMPL(WebProcess);
+@@ -308,10 +355,130 @@ WTF_MAKE_TZONE_ALLOCATED_IMPL(WebProcess);
  #if !PLATFORM(GTK) && !PLATFORM(WPE)
  [[noreturn]] static void callExit(IPC::Connection*)
  {
@@ -244870,7 +244889,7 @@ index 413f8bc09ce0a2d3591b203f12addc32584b9f6e..be170c856261aa2bd5705c3c73445112
  #if PLATFORM(GTK) || PLATFORM(WPE)
  static void crashAfter10Seconds(IPC::Connection*)
  {
-@@ -397,7 +551,7 @@ WebProcess::WebProcess()
+@@ -397,7 +564,7 @@ WebProcess::WebProcess()
      addSupplement<WebMediaKeyStorageManager>();
  #endif
  
@@ -244879,7 +244898,7 @@ index 413f8bc09ce0a2d3591b203f12addc32584b9f6e..be170c856261aa2bd5705c3c73445112
      addSupplementWithoutRefCountedCheck<UserMediaCaptureManager>();
  #endif
  
-@@ -523,6 +677,12 @@ void WebProcess::initializeWebProcess(WebProcessCreationParameters&& parameters,
+@@ -523,6 +690,12 @@ void WebProcess::initializeWebProcess(WebProcessCreationParameters&& parameters,
      // Match the QoS of the UIProcess and the scrolling thread but use a slightly lower priority.
      WTF::Thread::setCurrentThreadIsUserInteractive(-1);
  
@@ -244892,7 +244911,7 @@ index 413f8bc09ce0a2d3591b203f12addc32584b9f6e..be170c856261aa2bd5705c3c73445112
      m_suppressMemoryPressureHandler = parameters.shouldSuppressMemoryPressureHandler;
      if (!m_suppressMemoryPressureHandler) {
          auto& memoryPressureHandler = MemoryPressureHandler::singleton();
-@@ -530,7 +690,12 @@ void WebProcess::initializeWebProcess(WebProcessCreationParameters&& parameters,
+@@ -530,7 +703,12 @@ void WebProcess::initializeWebProcess(WebProcessCreationParameters&& parameters,
              // If this process contains only non-visible content (e.g. only contains background
              // tabs), then treat the memory warning as if it was a critical warning to maximize the
              // amount of memory released for foreground apps to use.
@@ -244905,7 +244924,7 @@ index 413f8bc09ce0a2d3591b203f12addc32584b9f6e..be170c856261aa2bd5705c3c73445112
                  critical = Critical::Yes;
  
              if (JSC::Options::dumpHeapOnLowMemory()) [[unlikely]]
-@@ -732,7 +897,8 @@ void WebProcess::initializeWebProcess(WebProcessCreationParameters&& parameters,
+@@ -732,7 +910,8 @@ void WebProcess::initializeWebProcess(WebProcessCreationParameters&& parameters,
  #define WEBKIT_APPLY_JSC_OPTION_FROM_SHARED_PREFERENCE(jscOption, preferenceField) JSC::Options::jscOption() = jscOptions.preferenceField;
          FOR_EACH_JSC_OPTION_SHARED_PREFERENCE(WEBKIT_APPLY_JSC_OPTION_FROM_SHARED_PREFERENCE)
  #undef WEBKIT_APPLY_JSC_OPTION_FROM_SHARED_PREFERENCE
@@ -244915,7 +244934,7 @@ index 413f8bc09ce0a2d3591b203f12addc32584b9f6e..be170c856261aa2bd5705c3c73445112
          if (parameters.crossOriginMode == WebCore::CrossOriginMode::Isolated)
              JSC::Options::useSharedArrayBuffer() = true;
  #endif
-@@ -1085,6 +1251,12 @@ WebPage* WebProcess::webPage(PageIdentifier pageID) const
+@@ -1085,6 +1264,12 @@ WebPage* WebProcess::webPage(PageIdentifier pageID) const
  
  void WebProcess::createWebPage(PageIdentifier pageID, WebPageCreationParameters&& parameters)
  {
@@ -244928,28 +244947,39 @@ index 413f8bc09ce0a2d3591b203f12addc32584b9f6e..be170c856261aa2bd5705c3c73445112
      m_hasEverHadAnyWebPages = true;
  
      // Read before the parameters are moved from.
-@@ -1112,6 +1284,9 @@ void WebProcess::createWebPage(PageIdentifier pageID, WebPageCreationParameters&
+@@ -1112,6 +1297,12 @@ void WebProcess::createWebPage(PageIdentifier pageID, WebPageCreationParameters&
  
  #if OS(LINUX)
          HighPriorityThreads::singleton().setEnabled(hasVisibleWebPage());
 +#elif OS(HAIKU)
 +        updateProcessPriorityHaiku(m_pageMap);
 +        updateHiddenProcessReleaseHaiku(!hasVisibleWebPage());
++#endif
++#if OS(ANDROID)
++        s_hasVisibleWebPageAndroid.store(hasVisibleWebPage(), std::memory_order_relaxed);
  #endif
      } else
          page->reinitializeWebPage(WTF::move(parameters));
-@@ -1145,6 +1320,9 @@ void WebProcess::removeWebPage(PageIdentifier pageID)
+@@ -1145,6 +1336,12 @@ void WebProcess::removeWebPage(PageIdentifier pageID)
  
  #if OS(LINUX)
      HighPriorityThreads::singleton().setEnabled(hasVisibleWebPage());
 +#elif OS(HAIKU)
 +    updateProcessPriorityHaiku(m_pageMap);
 +    updateHiddenProcessReleaseHaiku(!hasVisibleWebPage());
++#endif
++#if OS(ANDROID)
++    s_hasVisibleWebPageAndroid.store(hasVisibleWebPage(), std::memory_order_relaxed);
  #endif
  }
  
-@@ -1861,6 +2039,13 @@ void WebProcess::pageActivityStateDidChange(PageIdentifier, OptionSet<WebCore::A
+@@ -1859,8 +2056,18 @@ void WebProcess::pageActivityStateDidChange(PageIdentifier, OptionSet<WebCore::A
+         updateCPUMonitorState(CPUMonitorUpdateReason::VisibilityHasChanged);
+ #if OS(LINUX)
          HighPriorityThreads::singleton().setEnabled(hasVisibleWebPage());
++#endif
++#if OS(ANDROID)
++        s_hasVisibleWebPageAndroid.store(hasVisibleWebPage(), std::memory_order_relaxed);
  #endif
      }
 +#if OS(HAIKU)
