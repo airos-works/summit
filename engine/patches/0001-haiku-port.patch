@@ -55901,10 +55901,40 @@ index f3b9edf26fec8bc41686618262ca30910866499f..5f9b5478658aed7235c9cf608057ed93
  #if ENABLE(VIDEO) && USE(GSTREAMER)
      RefPtr<RunLoop> m_compositingRunLoop;
 diff --git a/Source/WebCore/platform/graphics/coordinated/CoordinatedPlatformLayerBufferVideo.cpp b/Source/WebCore/platform/graphics/coordinated/CoordinatedPlatformLayerBufferVideo.cpp
-index 6f9ead7c6a8f31202087bf020b0015fdcb292a3e..a8f9396fb67e88f39c288099bf371b631b935a90 100644
+index 6f9ead7c6a8f31202087bf020b0015fdcb292a3e..7ae635cb850cae49d2fc7a07cd73fb31fa90dfdd 100644
 --- a/Source/WebCore/platform/graphics/coordinated/CoordinatedPlatformLayerBufferVideo.cpp
 +++ b/Source/WebCore/platform/graphics/coordinated/CoordinatedPlatformLayerBufferVideo.cpp
-@@ -293,6 +293,14 @@ void CoordinatedPlatformLayerBufferVideo::createSkiaImageForSinglePlaneGLMemory(
+@@ -282,6 +282,29 @@ void CoordinatedPlatformLayerBufferVideo::createSkiaImageForGLMemory(GstGLMemory
+         createSkiaImageForYUVGLMemory(WTF::move(mappedFrame), threadSafeGrContext, origin);
+ }
+ 
++#if OS(ANDROID) && USE(SUMMIT)
++static bool releaseVideoFrameOnGLThreadAndroid(GstMappedFrame* frame)
++{
++    static const bool enabled = [] {
++        const char* value = getenv("SUMMIT_VIDEO_ONE_TRIP_RELEASE");
++        return !value || strcmp(value, "0");
++    }();
++    if (!enabled)
++        return false;
++    auto* memory = gst_buffer_peek_memory(frame->get()->buffer, 0);
++    if (!memory || !gst_is_gl_base_memory(memory))
++        return false;
++    // Synchronous, not posted: the compositor's context shares GL objects with GStreamer's, and the Adreno driver
++    // crashed drawing while the GL thread freed a frame at the same time.
++    GstGLContext* context = GST_GL_CONTEXT(gst_object_ref(GST_GL_BASE_MEMORY_CAST(memory)->context));
++    gst_gl_context_thread_add(context, +[](GstGLContext*, gpointer data) {
++        delete static_cast<GstMappedFrame*>(data);
++    }, frame);
++    gst_object_unref(context);
++    return true;
++}
++#endif
++
+ void CoordinatedPlatformLayerBufferVideo::createSkiaImageForSinglePlaneGLMemory(GstGLMemory* glMemory, std::unique_ptr<GstMappedFrame>&& mappedFrame, const sk_sp<GrContextThreadSafeProxy>& threadSafeGrContext, Origin origin)
+ {
+     const bool isExternal = gst_gl_memory_get_texture_target(glMemory) == GST_GL_TEXTURE_TARGET_EXTERNAL_OES;
+@@ -293,6 +316,14 @@ void CoordinatedPlatformLayerBufferVideo::createSkiaImageForSinglePlaneGLMemory(
          toSkiaOrigin(origin), kRGBA_8888_SkColorType, toSkiaAlphaType(m_alphaMode), SkColorSpace::MakeSRGB(),
          +[](void* userData) -> sk_sp<GrPromiseImageTexture> {
              auto& mappedFrame = *static_cast<GstMappedFrame*>(userData);
@@ -55919,6 +55949,20 @@ index 6f9ead7c6a8f31202087bf020b0015fdcb292a3e..a8f9396fb67e88f39c288099bf371b63
              mappedFrame.waitForCPUSyncIfNeeded();
  
              auto* memory = GST_GL_MEMORY_CAST(gst_buffer_peek_memory(mappedFrame.get()->buffer, 0));
+@@ -303,6 +334,13 @@ void CoordinatedPlatformLayerBufferVideo::createSkiaImageForSinglePlaneGLMemory(
+             return GrPromiseImageTexture::Make(GrBackendTextures::MakeGL(mappedFrame.width(), mappedFrame.height(), skgpu::Mipmapped::kNo, externalTexture));
+         },
+         +[](void* userData) {
++#if OS(ANDROID) && USE(SUMMIT)
++            // Unmapping the frame and freeing its buffer (which hands the MediaCodec buffer back) each run on
++            // GStreamer's GL thread, and from here each was a round trip the compositor waited for, twice a video
++            // frame: one round trip now runs both there.
++            if (releaseVideoFrameOnGLThreadAndroid(static_cast<GstMappedFrame*>(userData)))
++                return;
++#endif
+             std::unique_ptr<GstMappedFrame> mappedFrame(static_cast<GstMappedFrame*>(userData));
+         }, mappedFrame.release());
+ }
 diff --git a/Source/WebCore/platform/graphics/coordinated/CoordinatedTileBuffer.cpp b/Source/WebCore/platform/graphics/coordinated/CoordinatedTileBuffer.cpp
 index 97343135c0044a99532b9f29b2928c98b0e0cd7c..fb55a1643ec2e0bf2c30fc515bf41e19a0359137 100644
 --- a/Source/WebCore/platform/graphics/coordinated/CoordinatedTileBuffer.cpp

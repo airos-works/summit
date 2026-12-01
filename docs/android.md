@@ -703,6 +703,20 @@ Measured on 30 November 2026:
   late in a refresh whose painting then ends after SurfaceFlinger's
   deadline (about 8-10 ms after the previous latch); asking for the fast
   cores (UserInteractive) changed nothing.
+  Profile of 2 Dec (simpleperf on a debuggable build works with `-f 1000`;
+  the default rate fails setting `debug.perf_event_max_sample_rate`):
+  releasing a drawn frame cost the compositor two synchronous round trips
+  to GStreamer's GL thread (unmapping the GL memory, then freeing the
+  buffer, which hands the MediaCodec buffer back), 6 % of the thread. One
+  round trip now does both there (`SUMMIT_VIDEO_ONE_TRIP_RELEASE=0` for
+  the old way): 58.1 frames a second presented against 57.2, and
+  104-106 % of a core against 106-108 % (3 pairs; 45 page teardowns
+  without a crash). Posting it to that thread without waiting gave 59 a
+  second but crashed the Adreno driver drawing while the GL thread freed a
+  frame: the wait also keeps the two contexts' GL calls apart. The UI
+  thread's GLib pump wakes about 220 times a second during 60 fps video;
+  re-arming its timer only when GLib's deadline moves cut timer calls from
+  225 to 30 a second with no CPU change, so it was not kept.
 - Debug builds: `SUMMIT_ANDROID_FONTS_XML=/dir/fonts.xml` puts the
   families of another device's `fonts.xml` (font files beside it) before
   the system's, to see pages with that device's fonts.
