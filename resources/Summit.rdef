@@ -70,3 +70,10 @@ resource(904, "translation-worker") #'RAWT' import "translation/bergamot/transla
 resource(905, "translation-glue") #'RAWT' import "translation/bergamot/bergamot-translator-worker.js";
 resource(906, "translation-wasm") #'RAWT' import "translation/bergamot/bergamot-translator-worker.wasm";
 resource(907, "translation-models") #'RAWT' import "translation/models.json";
+
+// The built-in ad and tracker blocker's filter lists (#318;
+// resources/content-blocker/README.md has their sources and licences): used
+// until the first update, so that blocking works offline from the first start.
+resource(1001, "blocker-easylist") #'RAWT' import "content-blocker/easylist.txt";
+resource(1002, "blocker-easyprivacy") #'RAWT' import "content-blocker/easyprivacy.txt";
+resource(1003, "blocker-ublock-unbreak") #'RAWT' import "content-blocker/ublock-unbreak.txt";

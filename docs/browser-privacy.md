@@ -247,3 +247,9 @@ rather than a mechanism of Summit's.
   (`WebPage::applyLinkDecorationFilteringWithResult`, a no-op off Cocoa):
   for ephemeral sessions it removes the listed parameters from main-resource
   requests of navigations (typed, clicked, scripted).
+
+## Ad and tracker blocking (#318, 2 December 2026)
+
+Summit's own blocker (EasyList, EasyPrivacy) and its settings in
+Preferences › Privacy › Trackers and ads are described in
+[content-blocker.md](content-blocker.md).

@@ -138,6 +138,14 @@ struct Profile {
     // HTTPS-First (#160): http:// pages are tried over https first.
     bool httpsFirst = true;
     std::set<std::string> crossSiteCookieSites;
+    // Preferences › Privacy › Block trackers and ads (#318): "off",
+    // "standard" or "aggressive" (contentblocker::Level), and the sites it
+    // is turned off for (host names, CrossSiteCookieSite(); a site covers
+    // its subdomains).
+    std::string contentBlocking = "standard";
+    std::set<std::string> contentBlockingOff;
+    // Summit said once that its blocker and uBlock Origin were both on.
+    bool contentBlockingNoticeShown = false;
     std::map<std::string, ProtocolHandler> protocolHandlers;
     // A declined site registration is not prompted again until removed in Preferences.
     std::map<std::string, std::set<std::string>> declinedProtocolHandlers;

@@ -135025,10 +135025,10 @@ index ba7f7450916014f7347c014f758e529a160703f3..67793de0a3d349cd7333f12397e3348e
      ${WEBKIT_DIR}/UIProcess/API/glib/WebKitHitTestResult.h.in
 diff --git a/Source/WebKit/PlatformHaiku.cmake b/Source/WebKit/PlatformHaiku.cmake
 new file mode 100644
-index 0000000000000000000000000000000000000000..eb120d887aafbb1bffa12614df778d7200c45796
+index 0000000000000000000000000000000000000000..4d49fef9bcd1e03926a8bfcec2f1708fcd65a3c5
 --- /dev/null
 +++ b/Source/WebKit/PlatformHaiku.cmake
-@@ -0,0 +1,475 @@
+@@ -0,0 +1,477 @@
 +include(Headers.cmake)
 +include(Platform/Curl.cmake)
 +
@@ -135108,6 +135108,8 @@ index 0000000000000000000000000000000000000000..eb120d887aafbb1bffa12614df778d72
 +    UIProcess/Automation/haiku/WebAutomationSessionHaiku.cpp
 +    UIProcess/haiku/WebViewContextHaiku.cpp
 +    UIProcess/haiku/SitePermissionsHaiku.cpp
++    # Summit's built-in ad and tracker blocker (#318).
++    UIProcess/haiku/ContentBlockerHaiku.cpp
 +    # Accelerometers (Generic Sensor API, device motion and orientation).
 +    UIProcess/Sensors/haiku/SensorBackendHaiku.cpp
 +
@@ -144898,10 +144900,10 @@ index 0000000000000000000000000000000000000000..574ed16658f0c14b1aa2e63208e990b8
 +#define WEBKIT_ENGINE_VERSION_HAIKU "@WebKit_HAIKU_MAJOR_VERSION@.@WebKit_HAIKU_MINOR_VERSION@.@WebKit_HAIKU_TINY_VERSION@"
 diff --git a/Source/WebKit/UIProcess/API/haiku/WebKitContext.cpp b/Source/WebKit/UIProcess/API/haiku/WebKitContext.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..d39ae74acfadd72b9517497ffdaa16af9fa33512
+index 0000000000000000000000000000000000000000..a5616273a3d5758bbe39f310eba1c746cc79b390
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/API/haiku/WebKitContext.cpp
-@@ -0,0 +1,1512 @@
+@@ -0,0 +1,1513 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#include "config.h"
@@ -146037,7 +146039,8 @@ index 0000000000000000000000000000000000000000..d39ae74acfadd72b9517497ffdaa16af
 +    if (m_status != B_OK || !permission || !origin || !*origin)
 +        return;
 +    if (!std::strcmp(permission, "autoplay") || !std::strcmp(permission, "popups")
-+        || !std::strcmp(permission, "cross-site-tracking") || !std::strcmp(permission, "cross-site-cookies")) {
++        || !std::strcmp(permission, "cross-site-tracking") || !std::strcmp(permission, "cross-site-cookies")
++        || !std::strcmp(permission, "content-blocker")) {
 +        auto operation = [context = m_context, policy = String::fromUTF8(permission).isolatedCopy(),
 +            origin = String::fromUTF8(origin).isolatedCopy(), state] {
 +            context->setSitePolicy(policy, origin, state);
@@ -146416,10 +146419,10 @@ index 0000000000000000000000000000000000000000..d39ae74acfadd72b9517497ffdaa16af
 +}
 diff --git a/Source/WebKit/UIProcess/API/haiku/WebKitContext.h b/Source/WebKit/UIProcess/API/haiku/WebKitContext.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..e58b3d37b4f4db8a48da92a05573f845e39c7a6a
+index 0000000000000000000000000000000000000000..ca6aaa3a0f8ab0df5966caa467655411cf8f86b6
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/API/haiku/WebKitContext.h
-@@ -0,0 +1,764 @@
+@@ -0,0 +1,768 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#pragma once
@@ -147152,6 +147155,10 @@ index 0000000000000000000000000000000000000000..e58b3d37b4f4db8a48da92a05573f845
 +    //               for a sign-in that needs them), -1 removes it.
 +    //   "storage-access" for a site pair, origin as in its request: a saved
 +    //               answer to that question (1 allow, 0 deny, -1 ask again).
++    // Summit's content blocker (BWebKitSetContentRuleLists) for a site, a
++    // host name that covers its subdomains ("example.com"): 0 off on its
++    // pages (from their next navigation), -1 removes the exception:
++    //   "content-blocker"
 +    void SetSitePermission(const char* permission, const char* origin, int32 state);
 +    void NotificationClicked(uint64 identifier);
 +    void NotificationClosed(uint64 identifier);
@@ -147186,14 +147193,17 @@ index 0000000000000000000000000000000000000000..e58b3d37b4f4db8a48da92a05573f845
 +};
 diff --git a/Source/WebKit/UIProcess/API/haiku/WebKitDiagnostics.cpp b/Source/WebKit/UIProcess/API/haiku/WebKitDiagnostics.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..4155355766961a58d7b6f419c51813602414926c
+index 0000000000000000000000000000000000000000..f39395881ac4636b959990c55f0e97ef4436731e
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/API/haiku/WebKitDiagnostics.cpp
-@@ -0,0 +1,222 @@
+@@ -0,0 +1,232 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#include "config.h"
 +#include "WebKitDiagnostics.h"
++
++#include "APIPageConfiguration.h"
++#include "WebUserContentControllerProxy.h"
 +
 +#include "DirectPresentTargetHaiku.h"
 +#include "NetworkProcessProxy.h"
@@ -147359,6 +147369,7 @@ index 0000000000000000000000000000000000000000..4155355766961a58d7b6f419c5181360
 +    }
 +    local->setBoolean("presentedDirectly"_s, state->presentedDirectly.load());
 +    local->setDouble("directFrames"_s, state->directFrames.load());
++    local->setInteger("blockedRequests"_s, state->blockedRequests.load());
 +    local->setBoolean("closed"_s, state->closed.load());
 +    if (auto frame = state->presenter.snapshot()) {
 +        auto last = JSON::Object::create();
@@ -147391,6 +147402,12 @@ index 0000000000000000000000000000000000000000..4155355766961a58d7b6f419c5181360
 +        report->setBoolean("closed"_s, page->isClosed());
 +        report->setBoolean("loading"_s, page->pageLoadState().isLoading());
 +        report->setString("loadOutcome"_s, String::fromLatin1(state->load.outcome));
++#if ENABLE(CONTENT_EXTENSIONS)
++        auto lists = JSON::Array::create();
++        for (auto& entry : page->configuration().userContentController().contentExtensionRules())
++            lists->pushString(entry.key);
++        report->setArray("contentRuleLists"_s, WTF::move(lists));
++#endif
 +        return report;
 +    }, timeout, responsive, queueDelayMs);
 +    std::string answer = "{\"view\":" + utf8(local->toJSONString());
@@ -149649,10 +149666,10 @@ index 0000000000000000000000000000000000000000..a010e93316b2dcb08ddf33171b65d712
 +}
 diff --git a/Source/WebKit/UIProcess/API/haiku/WebKitView.h b/Source/WebKit/UIProcess/API/haiku/WebKitView.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..aee77f2c6658840c248fbbb7023d4dcafb1e1ac9
+index 0000000000000000000000000000000000000000..b9ccb9a4ed76fd754e43dc46023512c542af4221
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/API/haiku/WebKitView.h
-@@ -0,0 +1,593 @@
+@@ -0,0 +1,626 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#pragma once
@@ -149719,6 +149736,39 @@ index 0000000000000000000000000000000000000000..aee77f2c6658840c248fbbb7023d4dca
 +    // there).
 +    B_WEBKIT_NAVIGATION_BLOCKED = 'wnbk'
 +};
++
++// Summit's built-in ad and tracker blocker (#318): the browser's own WebKit
++// content rule lists (the JSON of Safari's content blockers). The active
++// ones apply to every page of every context (normal and private windows,
++// containers, web apps) and to their service workers, ahead of the lists of
++// extensions, and before a request leaves the web process. A list is
++// compiled once into storePath, a folder of the browser's, and looked up
++// there at later starts; pages map the compiled file. A context's
++// SetSitePermission("content-blocker", site, 0) turns them off for a site.
++// All of these may be called from any thread.
++#define B_WEBKIT_HAS_CONTENT_BLOCKER 1
++enum : uint32 {
++    // The answer to BWebKitCompileContentRuleList and
++    // BWebKitLookUpContentRuleList: "identifier", "request" (uint64),
++    // "seconds" (double: how long it took), and "size" (int64: bytes of
++    // compiled rules) when the list is ready, "error" when it is not (the
++    // compiler's reason, or that the store has no such list).
++    B_WEBKIT_CONTENT_RULE_LIST_READY = 'wcrl'
++};
++// Compiles the UTF-8 JSON file at sourcePath into the store as identifier,
++// replacing a list compiled before (pages that use it get the new one). The
++// rules are parsed and compiled off the engine's main thread unless they
++// hide elements (css-display-none), whose selectors are checked there.
++WK_EXPORT void BWebKitCompileContentRuleList(const char* storePath, const char* identifier, const char* sourcePath,
++    const BMessenger& reply, uint64 request);
++// A list compiled into the store at an earlier start.
++WK_EXPORT void BWebKitLookUpContentRuleList(const char* storePath, const char* identifier, const BMessenger& reply, uint64 request);
++// Deletes a list from the store; pages stop using it.
++WK_EXPORT void BWebKitRemoveContentRuleList(const char* storePath, const char* identifier);
++// The lists pages use, in order, by identifier: compiled or looked up since
++// the start (others are left out). Replaces the lists set before; an empty
++// set turns the blocker off. Pages shown apply them from their next request.
++WK_EXPORT void BWebKitSetContentRuleLists(const std::vector<std::string>& identifiers);
 +
 +enum : uint32 {
 +    B_WEBKIT_SPELLING_REPLACE = 0,
@@ -193394,6 +193444,326 @@ index 0000000000000000000000000000000000000000..f5805a08e1dc6a86eccc720a1f4920f4
 +};
 +
 +} // namespace WebKit
+diff --git a/Source/WebKit/UIProcess/haiku/ContentBlockerHaiku.cpp b/Source/WebKit/UIProcess/haiku/ContentBlockerHaiku.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..06c96f05cd59b799b6ddbb0c1d915e9f2eb3c8fd
+--- /dev/null
++++ b/Source/WebKit/UIProcess/haiku/ContentBlockerHaiku.cpp
+@@ -0,0 +1,242 @@
++/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
++
++#include "config.h"
++#include "ContentBlockerHaiku.h"
++
++#include "WebKitView.h"
++
++#if ENABLE(CONTENT_EXTENSIONS)
++
++#include "APIContentRuleList.h"
++#include "APIContentRuleListStore.h"
++#include "APIPageConfiguration.h"
++#include "WebCompiledContentRuleList.h"
++#include "WebPageProxy.h"
++#include "WebProcessPool.h"
++#include "WebUserContentControllerProxy.h"
++#include "WebViewPrivate.h"
++#include <WebCore/ContentExtensionError.h>
++#include <wtf/FileSystem.h>
++#include <wtf/MonotonicTime.h>
++#include <wtf/NeverDestroyed.h>
++#include <wtf/RunLoop.h>
++#include <wtf/text/MakeString.h>
++
++namespace WebKit {
++
++ContentBlockerHaiku& ContentBlockerHaiku::singleton()
++{
++    ASSERT(RunLoop::isMain());
++    static NeverDestroyed<ContentBlockerHaiku> blocker;
++    return blocker.get();
++}
++
++Ref<API::ContentRuleListStore> ContentBlockerHaiku::store(const String& path)
++{
++    return m_stores.ensure(path, [&] {
++        return API::ContentRuleListStore::storeWithPath(path);
++    }).iterator->value;
++}
++
++void ContentBlockerHaiku::ready(const String& identifier, RefPtr<API::ContentRuleList>&& list, std::error_code error, BMessenger reply, uint64_t request, double seconds)
++{
++    BMessage message(B_WEBKIT_CONTENT_RULE_LIST_READY);
++    message.AddString("identifier", identifier.utf8().legacyCStringPointer());
++    message.AddUInt64("request", request);
++    message.AddDouble("seconds", seconds);
++    if (list && !error) {
++        const auto& data = list->compiledRuleList().data();
++        message.AddInt64("size", static_cast<int64>(data.actionsSize + data.urlFiltersBytecodeSize + data.topURLFiltersBytecodeSize + data.frameURLFiltersBytecodeSize));
++        m_lists.set(identifier, list.releaseNonNull());
++        // A list compiled again replaces the one pages have.
++        if (m_active.contains(identifier))
++            applyEverywhere();
++    } else
++        message.AddString("error", error ? error.message().c_str() : "not compiled");
++    if (reply.IsValid())
++        reply.SendMessage(&message, static_cast<BHandler*>(nullptr), 0);
++}
++
++void ContentBlockerHaiku::compile(const String& storePath, const String& identifier, String&& json, BMessenger reply, uint64_t request)
++{
++    ASSERT(RunLoop::isMain());
++    if (json.isEmpty() || storePath.isEmpty() || identifier.isEmpty()) {
++        ready(identifier, nullptr, WebCore::ContentExtensions::ContentExtensionError::JSONInvalid, reply, request, 0);
++        return;
++    }
++    // Lists without element hiding are parsed off this thread: WebKit only
++    // parses on the main thread to check CSS selectors, and a list of a
++    // hundred thousand rules takes seconds.
++    auto selectors = json.contains("\"css-display-none\""_s) ? WebCore::ContentExtensions::CSSSelectorsAllowed::Yes : WebCore::ContentExtensions::CSSSelectorsAllowed::No;
++    auto path = FileSystem::pathByAppendingComponent(storePath, makeString("ContentRuleList-"_s, FileSystem::encodeForFileName(identifier)));
++    auto start = MonotonicTime::now();
++    store(storePath)->compileContentRuleListFile(WTF::move(path), String { identifier }, WTF::move(json), selectors,
++        [this, identifier, reply, request, start](RefPtr<API::ContentRuleList> list, std::error_code error) mutable {
++            ready(identifier, WTF::move(list), error, reply, request, (MonotonicTime::now() - start).seconds());
++        });
++}
++
++void ContentBlockerHaiku::lookUp(const String& storePath, const String& identifier, BMessenger reply, uint64_t request)
++{
++    ASSERT(RunLoop::isMain());
++    if (storePath.isEmpty() || identifier.isEmpty()) {
++        ready(identifier, nullptr, API::ContentRuleListStore::Error::LookupFailed, reply, request, 0);
++        return;
++    }
++    auto start = MonotonicTime::now();
++    store(storePath)->lookupContentRuleList(String { identifier },
++        [this, identifier, reply, request, start](RefPtr<API::ContentRuleList> list, std::error_code error) mutable {
++            ready(identifier, WTF::move(list), error, reply, request, (MonotonicTime::now() - start).seconds());
++        });
++}
++
++void ContentBlockerHaiku::remove(const String& storePath, const String& identifier)
++{
++    ASSERT(RunLoop::isMain());
++    if (storePath.isEmpty() || identifier.isEmpty())
++        return;
++    if (m_active.contains(identifier)) {
++        m_active.removeAll(identifier);
++        applyEverywhere();
++    }
++    m_lists.remove(identifier);
++    store(storePath)->removeContentRuleList(String { identifier }, [](std::error_code) { });
++}
++
++void ContentBlockerHaiku::setActive(Vector<String>&& identifiers)
++{
++    ASSERT(RunLoop::isMain());
++    Vector<String> active;
++    for (auto& identifier : identifiers) {
++        if (m_lists.contains(identifier) && !active.contains(identifier))
++            active.append(identifier);
++    }
++    if (active == m_active)
++        return;
++    m_active = WTF::move(active);
++    applyEverywhere();
++}
++
++bool ContentBlockerHaiku::isBrowserList(const String& identifier)
++{
++    return singleton().m_lists.contains(identifier);
++}
++
++void ContentBlockerHaiku::apply(WebUserContentControllerProxy& controller)
++{
++    Vector<String> stale;
++    for (auto& entry : controller.contentExtensionRules()) {
++        auto* list = m_lists.get(entry.key);
++        if (list && (!m_active.contains(entry.key) || list != entry.value.first.ptr()))
++            stale.append(entry.key);
++    }
++    for (auto& name : stale)
++        controller.removeContentRuleList(name);
++    for (auto& name : m_active) {
++        if (controller.contentExtensionRules().contains(name))
++            continue;
++        if (RefPtr list = m_lists.get(name))
++            controller.addContentRuleList(*list);
++    }
++}
++
++static bool isExtensionPageHaiku(WebPageProxy& page)
++{
++#if ENABLE(WK_WEB_EXTENSIONS)
++    return !page.configuration().requiredWebExtensionBaseURL().isEmpty();
++#else
++    UNUSED_PARAM(page);
++    return false;
++#endif
++}
++
++void ContentBlockerHaiku::addPage(WebPageProxy& page)
++{
++    ASSERT(RunLoop::isMain());
++    if (m_active.isEmpty() || isExtensionPageHaiku(page))
++        return;
++    apply(page.configuration().userContentController());
++    // Its service workers.
++    apply(page.configuration().processPool().userContentControllerForRemoteWorkers());
++}
++
++void ContentBlockerHaiku::applyEverywhere()
++{
++    forEachLiveWebPageHaiku([this](WebPageProxy& page) {
++        if (!isExtensionPageHaiku(page))
++            apply(page.configuration().userContentController());
++    });
++    for (auto& pool : WebProcessPool::allProcessPools())
++        apply(pool->userContentControllerForRemoteWorkers());
++}
++
++} // namespace WebKit
++
++using WebKit::ContentBlockerHaiku;
++
++static void onMainThreadHaiku(Function<void()>&& operation)
++{
++    if (RunLoop::isMain())
++        operation();
++    else
++        RunLoop::mainSingleton().dispatch(WTF::move(operation));
++}
++
++void BWebKitCompileContentRuleList(const char* storePath, const char* identifier, const char* sourcePath, const BMessenger& reply, uint64 request)
++{
++    // A list of a hundred thousand rules is some 25 MB: read here, on the
++    // caller's thread, not on the engine's.
++    String json;
++    if (auto contents = FileSystem::readEntireFile(String::fromUTF8(sourcePath ? sourcePath : "")))
++        json = String::fromUTF8(contents->span());
++    onMainThreadHaiku([store = String::fromUTF8(storePath ? storePath : "").isolatedCopy(), identifier = String::fromUTF8(identifier ? identifier : "").isolatedCopy(),
++        json = WTF::move(json), reply, request]() mutable {
++        ContentBlockerHaiku::singleton().compile(store, identifier, WTF::move(json), reply, request);
++    });
++}
++
++void BWebKitLookUpContentRuleList(const char* storePath, const char* identifier, const BMessenger& reply, uint64 request)
++{
++    onMainThreadHaiku([store = String::fromUTF8(storePath ? storePath : "").isolatedCopy(), identifier = String::fromUTF8(identifier ? identifier : "").isolatedCopy(), reply, request] {
++        ContentBlockerHaiku::singleton().lookUp(store, identifier, reply, request);
++    });
++}
++
++void BWebKitRemoveContentRuleList(const char* storePath, const char* identifier)
++{
++    onMainThreadHaiku([store = String::fromUTF8(storePath ? storePath : "").isolatedCopy(), identifier = String::fromUTF8(identifier ? identifier : "").isolatedCopy()] {
++        ContentBlockerHaiku::singleton().remove(store, identifier);
++    });
++}
++
++void BWebKitSetContentRuleLists(const std::vector<std::string>& identifiers)
++{
++    Vector<String> names;
++    for (auto& identifier : identifiers)
++        names.append(String::fromUTF8(identifier.c_str()).isolatedCopy());
++    onMainThreadHaiku([names = WTF::move(names)]() mutable {
++        ContentBlockerHaiku::singleton().setActive(WTF::move(names));
++    });
++}
++
++#else
++
++void BWebKitCompileContentRuleList(const char*, const char* identifier, const char*, const BMessenger& reply, uint64 request)
++{
++    BMessage message(B_WEBKIT_CONTENT_RULE_LIST_READY);
++    message.AddString("identifier", identifier ? identifier : "");
++    message.AddUInt64("request", request);
++    message.AddString("error", "not supported");
++    if (reply.IsValid())
++        reply.SendMessage(&message, static_cast<BHandler*>(nullptr), 0);
++}
++
++void BWebKitLookUpContentRuleList(const char* storePath, const char* identifier, const BMessenger& reply, uint64 request)
++{
++    BWebKitCompileContentRuleList(storePath, identifier, nullptr, reply, request);
++}
++
++void BWebKitRemoveContentRuleList(const char*, const char*) { }
++void BWebKitSetContentRuleLists(const std::vector<std::string>&) { }
++
++#endif // ENABLE(CONTENT_EXTENSIONS)
+diff --git a/Source/WebKit/UIProcess/haiku/ContentBlockerHaiku.h b/Source/WebKit/UIProcess/haiku/ContentBlockerHaiku.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..20d4289eb0daccab88fd96c657e211f6d26abe45
+--- /dev/null
++++ b/Source/WebKit/UIProcess/haiku/ContentBlockerHaiku.h
+@@ -0,0 +1,66 @@
++/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
++
++#pragma once
++
++#if ENABLE(CONTENT_EXTENSIONS)
++
++#include <Messenger.h>
++#include <SupportDefs.h>
++#include <wtf/Forward.h>
++#include <wtf/HashMap.h>
++#include <wtf/Ref.h>
++#include <wtf/Vector.h>
++#include <wtf/text/StringHash.h>
++#include <wtf/text/WTFString.h>
++
++namespace API {
++class ContentRuleList;
++class ContentRuleListStore;
++}
++
++namespace WebKit {
++
++class WebPageProxy;
++class WebUserContentControllerProxy;
++
++// Summit's built-in ad and tracker blocker (#318): the browser's own WebKit
++// content rule lists (BWebKitCompileContentRuleList and the others in
++// WebKitView.h). The active ones apply to every page of every context
++// (normal, private, containers, web apps) and to the service workers of
++// every process pool, ahead of any extension's lists, which are kept apart.
++// Pages of an extension (popups, options, background) are left alone. Main
++// thread only; the BWebKit* entry points dispatch there.
++class ContentBlockerHaiku final {
++public:
++    static ContentBlockerHaiku& singleton();
++
++    // json: the list's source, read by the caller (on its own thread).
++    void compile(const String& storePath, const String& identifier, String&& json, BMessenger reply, uint64_t request);
++    void lookUp(const String& storePath, const String& identifier, BMessenger reply, uint64_t request);
++    void remove(const String& storePath, const String& identifier);
++    void setActive(Vector<String>&&);
++
++    // A new page: gets the active lists before it loads anything.
++    void addPage(WebPageProxy&);
++    // The active lists, for a navigation to a site the user excepted.
++    const Vector<String>& activeIdentifiers() const { return m_active; }
++    // Whether identifier names one of the browser's lists (not an
++    // extension's): the page counts the requests these blocked.
++    static bool isBrowserList(const String& identifier);
++
++private:
++    friend class NeverDestroyed<ContentBlockerHaiku>;
++    ContentBlockerHaiku() = default;
++    Ref<API::ContentRuleListStore> store(const String& path);
++    void ready(const String& identifier, RefPtr<API::ContentRuleList>&&, std::error_code, BMessenger reply, uint64_t request, double seconds);
++    void apply(WebUserContentControllerProxy&);
++    void applyEverywhere();
++
++    HashMap<String, Ref<API::ContentRuleListStore>> m_stores;
++    HashMap<String, Ref<API::ContentRuleList>> m_lists;
++    Vector<String> m_active;
++};
++
++} // namespace WebKit
++
++#endif // ENABLE(CONTENT_EXTENSIONS)
 diff --git a/Source/WebKit/UIProcess/haiku/ContextualIdentitiesHaiku.cpp b/Source/WebKit/UIProcess/haiku/ContextualIdentitiesHaiku.cpp
 new file mode 100644
 index 0000000000000000000000000000000000000000..b503babfe6cf0c4d19d1c88a6fcaa3e2bcb3ae05
@@ -201161,10 +201531,10 @@ index 0000000000000000000000000000000000000000..c9a119d02f85b7c5ad8fe9153bfc9604
 +} // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/haiku/WebView.cpp b/Source/WebKit/UIProcess/haiku/WebView.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..527f39b87a15029f985c3d52af14d5db12c86ec7
+index 0000000000000000000000000000000000000000..3ae383a4c170d202d1b59a8a0dbee4490ebe1673
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/haiku/WebView.cpp
-@@ -0,0 +1,3650 @@
+@@ -0,0 +1,3698 @@
 +/*
 + * Copyright (C) 2013 Intel Corporation. All rights reserved.
 + *
@@ -201267,6 +201637,10 @@ index 0000000000000000000000000000000000000000..527f39b87a15029f985c3d52af14d5db
 +#endif
 +#include "SitePermissionsHaiku.h"
 +#include "StartupTraceHaiku.h"
++#include "ContentBlockerHaiku.h"
++#if ENABLE(CONTENT_EXTENSIONS)
++#include <WebCore/ContentRuleListResults.h>
++#endif
 +#include "APISecurityOrigin.h"
 +#if ENABLE(MEDIA_STREAM)
 +#include "UserMediaPermissionRequestProxy.h"
@@ -202153,6 +202527,9 @@ index 0000000000000000000000000000000000000000..527f39b87a15029f985c3d52af14d5db
 +        // (BWebKitContext::SetSitePermission "autoplay" and "popups").
 +        std::optional<WebsiteAutoplayPolicy> autoplay;
 +        std::optional<WebsitePopUpPolicy> popUps;
++        // Summit's content blocker is off for a site the user excepted
++        // ("content-blocker"): the page and its frames load everything.
++        bool contentBlockerOff = false;
 +        if (auto state = m_state.lock(); state && state->context && action->targetFrame() && action->targetFrame()->isMainFrame()
 +            && action->request().url().protocolIsInHTTPFamily()) {
 +            const auto origin = SecurityOrigin::create(action->request().url())->toString();
@@ -202160,6 +202537,7 @@ index 0000000000000000000000000000000000000000..527f39b87a15029f985c3d52af14d5db
 +                autoplay = *value >= 2 ? WebsiteAutoplayPolicy::Deny : *value == 1 ? WebsiteAutoplayPolicy::AllowWithoutSound : WebsiteAutoplayPolicy::Allow;
 +            if (auto value = state->context->sitePolicy("popups"_s, origin))
 +                popUps = *value > 0 ? WebsitePopUpPolicy::Allow : WebsitePopUpPolicy::Default;
++            contentBlockerOff = state->context->contentBlockerOffFor(action->request().url().host().toString());
 +        }
 +        // WebDriver sessions' pages open pop-ups without a click, as Safari's
 +        // do, so harnesses and tests that open windows do not stall (#187);
@@ -202176,6 +202554,16 @@ index 0000000000000000000000000000000000000000..527f39b87a15029f985c3d52af14d5db
 +            if (popUps)
 +                policies->setPopUpPolicy(*popUps);
 +        }
++#if ENABLE(CONTENT_EXTENSIONS)
++        if (contentBlockerOff && !ContentBlockerHaiku::singleton().activeIdentifiers().isEmpty()) {
++            if (!policies)
++                policies = page.configuration().defaultWebsitePolicies().copy();
++            HashSet<String> off;
++            for (auto& identifier : ContentBlockerHaiku::singleton().activeIdentifiers())
++                off.add(identifier);
++            policies->setContentExtensionEnablement({ ContentExtensionDefaultEnablement::Enabled, WTF::move(off) });
++        }
++#endif
 +#if ENABLE(WK_WEB_EXTENSIONS)
 +        // Tell the loads of this navigation where each extension may redirect
 +        // or modify requests (its host permissions), as Cocoa does.
@@ -202308,7 +202696,24 @@ index 0000000000000000000000000000000000000000..527f39b87a15029f985c3d52af14d5db
 +        }
 +        if (auto state = m_state.lock(); state && matchesLoadHaiku(*state, navigation))
 +            state->load.committed = true;
++        if (auto state = m_state.lock())
++            state->blockedRequests = 0;
 +    }
++
++#if ENABLE(CONTENT_EXTENSIONS)
++    // A request Summit's content blocker stopped (extensions' lists are not
++    // counted): the page's count for the host's diagnostics.
++    void contentRuleListNotification(WebPageProxy&, URL&&, ContentRuleListResults&& results) override
++    {
++        for (auto& result : results.results) {
++            if (result.second.blockedLoad && ContentBlockerHaiku::isBrowserList(result.first)) {
++                if (auto state = m_state.lock())
++                    ++state->blockedRequests;
++                return;
++            }
++        }
++    }
++#endif
 +
 +    void didCommitLoadForFrame(WebPageProxy& page, ResourceRequest&&, FrameInfoData&& frame) override
 +    {
@@ -203184,6 +203589,15 @@ index 0000000000000000000000000000000000000000..527f39b87a15029f985c3d52af14d5db
 +    return views;
 +}
 +
++void forEachLiveWebPageHaiku(const Function<void(WebPageProxy&)>& apply)
++{
++    ASSERT(RunLoop::isMain());
++    for (auto* view : liveWebViewsHaiku()) {
++        if (RefPtr page = view->page())
++            apply(*page);
++    }
++}
++
 +WebPageProxy* focusedWebPageForInputHaiku()
 +{
 +    ASSERT(RunLoop::isMain());
@@ -203369,6 +203783,10 @@ index 0000000000000000000000000000000000000000..527f39b87a15029f985c3d52af14d5db
 +    const auto& features = configuration->windowFeatures();
 +    m_state->scriptSizedWindow = features && features->wantsPopup();
 +    m_page = pool.createWebPage(*this, configuration.releaseNonNull());
++#if ENABLE(CONTENT_EXTENSIONS)
++    // Summit's content blocker, before the page loads anything (#318).
++    ContentBlockerHaiku::singleton().addPage(*m_page);
++#endif
 +    // A WebDriver session's pop-up (createNewPage): automated from the start.
 +    if (m_page->isControlledByAutomation()) {
 +        m_state->automated = true;
@@ -204817,10 +205235,10 @@ index 0000000000000000000000000000000000000000..527f39b87a15029f985c3d52af14d5db
 +}
 diff --git a/Source/WebKit/UIProcess/haiku/WebViewContextHaiku.cpp b/Source/WebKit/UIProcess/haiku/WebViewContextHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..f6e28d7cb6371c547f702b27926afbd3af379243
+index 0000000000000000000000000000000000000000..a86bae83c528ec894ba4b6cd49a7a9d7660e0a33
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/haiku/WebViewContextHaiku.cpp
-@@ -0,0 +1,656 @@
+@@ -0,0 +1,676 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#include "config.h"
@@ -205191,6 +205609,26 @@ index 0000000000000000000000000000000000000000..f6e28d7cb6371c547f702b27926afbd3
 +    return std::nullopt;
 +}
 +
++bool WebViewContextHaiku::contentBlockerOffFor(const String& host) const
++{
++    ASSERT(RunLoop::isMain());
++    if (m_container)
++        return m_extensionOwner->contentBlockerOffFor(host);
++    auto sites = m_sitePolicies.find("content-blocker"_s);
++    if (sites == m_sitePolicies.end() || sites->value.isEmpty() || host.isEmpty())
++        return false;
++    // example.com covers www.example.com and its other subdomains.
++    String name = host.convertToASCIILowercase();
++    while (true) {
++        if (auto found = sites->value.find(name); found != sites->value.end())
++            return !found->value;
++        auto dot = name.find('.');
++        if (dot == notFound)
++            return false;
++        name = name.substring(dot + 1);
++    }
++}
++
 +WebsiteDataStore& WebViewContextHaiku::dataStore() const
 +{
 +    return m_dataStore.get();
@@ -205479,10 +205917,10 @@ index 0000000000000000000000000000000000000000..f6e28d7cb6371c547f702b27926afbd3
 +} // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/haiku/WebViewContextHaiku.h b/Source/WebKit/UIProcess/haiku/WebViewContextHaiku.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..f712608b72b963631ade0ec62755598af7ff5d91
+index 0000000000000000000000000000000000000000..88dd5e1d8011f0a788158dca28bcd5c7fbff6f09
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/haiku/WebViewContextHaiku.h
-@@ -0,0 +1,133 @@
+@@ -0,0 +1,136 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#pragma once
@@ -205582,6 +206020,9 @@ index 0000000000000000000000000000000000000000..f712608b72b963631ade0ec62755598a
 +    // navigations from then on. Application thread only.
 +    void setSitePolicy(const String& policy, const String& origin, int32_t value);
 +    std::optional<int32_t> sitePolicy(const String& policy, const String& origin) const;
++    // Whether the user turned Summit's content blocker off for host's site
++    // ("content-blocker" 0 for the host or a domain it is under, #318).
++    bool contentBlockerOffFor(const String& host) const;
 +    // BWebKitContext::EnableRemoteAutomation. Application thread.
 +    status_t enableRemoteAutomation(const String& address, uint16_t port, const String& browserName, const String& browserVersion);
 +
@@ -205618,10 +206059,10 @@ index 0000000000000000000000000000000000000000..f712608b72b963631ade0ec62755598a
 +} // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/haiku/WebViewPrivate.h b/Source/WebKit/UIProcess/haiku/WebViewPrivate.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..6c02bf29a0e5ffad09a9201552ee9e987b0aa205
+index 0000000000000000000000000000000000000000..c2bfeac3ed6cc301758b3d6146f86575ccf91ec7
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/haiku/WebViewPrivate.h
-@@ -0,0 +1,266 @@
+@@ -0,0 +1,268 @@
 +/*
 +   Copyright (C) 2014 Haiku, inc.
 +
@@ -205875,6 +206316,8 @@ index 0000000000000000000000000000000000000000..6c02bf29a0e5ffad09a9201552ee9e98
 +// The page of the focused view in the active window, if any (gamepad
 +// input goes there). Main thread.
 +WebPageProxy* focusedWebPageForInputHaiku();
++// Every live WebView's page (main thread only).
++void forEachLiveWebPageHaiku(const Function<void(WebPageProxy&)>&);
 +
 +// The last frame presented to the page's view (device pixels, composited
 +// layers included), or null. Main thread.
@@ -205890,10 +206333,10 @@ index 0000000000000000000000000000000000000000..6c02bf29a0e5ffad09a9201552ee9e98
 +} // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/haiku/WebViewStateHaiku.h b/Source/WebKit/UIProcess/haiku/WebViewStateHaiku.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..745bc526a8088d8be24c2eeac3cda2737ee0d296
+index 0000000000000000000000000000000000000000..f4a7643ebdde2a2bb1190640d469d403ba6c87a7
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/haiku/WebViewStateHaiku.h
-@@ -0,0 +1,290 @@
+@@ -0,0 +1,293 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#pragma once
@@ -206067,6 +206510,9 @@ index 0000000000000000000000000000000000000000..745bc526a8088d8be24c2eeac3cda273
 +    // Frames presented directly so far: a frame app_server draws while one
 +    // goes into the screen may land on top of it.
 +    std::atomic<uint32_t> directFrames { 0 };
++    // Requests of the page shown that Summit's own content blocker stopped
++    // (ContentBlockerHaiku, #318); back to 0 when another page commits.
++    std::atomic<uint32_t> blockedRequests { 0 };
 +    // A viewDirectExposedHaiku is on its way to the view.
 +    std::atomic<bool> directExposurePending { false };
 +    // This reference is read, assigned and released only on the WebKit main

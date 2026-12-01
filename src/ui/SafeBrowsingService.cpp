@@ -167,6 +167,13 @@ std::string When(int64 when)
 constexpr uint32 kToggled = 'sbtg', kUpdate = 'sbup', kRefresh = 'sbrf';
 }
 
+BlockListDownload DownloadBlockList(const std::string& url, const std::string& etag, const std::string& lastModified,
+    bool plainHTTP, const std::atomic<bool>& stopping, std::string& error)
+{
+    Download download = Fetch(url, etag, lastModified, plainHTTP, stopping, error);
+    return { download.status, std::move(download.body), std::move(download.etag), std::move(download.lastModified) };
+}
+
 SafeBrowsingService& SafeBrowsingService::Shared()
 {
     // Never destroyed: the engine and the updater thread may ask until the

@@ -31,6 +31,7 @@
 #include "ui/UpdateChecker.h"
 #include "ui/PageTranslation.h"
 #include "ui/SafeBrowsingService.h"
+#include "ui/ContentBlockerService.h"
 // Browser profiles (#157).
 #include "ui/Profiles.h"
 #include <Mime.h>
@@ -352,6 +353,18 @@ public:
         // Fraudulent and malicious website warnings (#150): the block lists
         // check navigations from the first page on.
         summit::SafeBrowsingService::Shared().Start(fProfile / "SafeBrowsing");
+        // Trackers and ads (#318): the lists compiled at an earlier start
+        // apply from the first page; the sites the user excepted are given
+        // to each context with its other site settings.
+        {
+            auto [level, sitesOff] = fShared->Read([](const summit::Profile& profile) {
+                return std::make_pair(profile.contentBlocking, profile.contentBlockingOff);
+            });
+            auto& blocker = summit::ContentBlockerService::Shared();
+            blocker.SetSitesOff(sitesOff);
+            blocker.Start(fProfile / "ContentBlocker",
+                summit::contentblocker::ParseLevel(level).value_or(summit::contentblocker::Level::Standard));
+        }
         initialization = ListenForDownloads(fWebKitContext, false);
         if (initialization != B_OK) {
             StartupError("Could not initialize downloads: " + std::string(std::strerror(initialization)));
@@ -714,6 +727,18 @@ public:
             // of a download. Untagged application messages have neither.
             return;
         }
+        if (message->what == 'cbnr') {
+            // CheckBlockerNotice's answer: 0 turns Summit's blocker off.
+            if (message->GetInt32("which", 1) == 0) {
+                fShared->Change([](summit::Profile& profile) -> uint32 {
+                    if (profile.contentBlocking == "off") return 0;
+                    profile.contentBlocking = "off";
+                    return summit::SharedProfile::kSettingsChanged;
+                });
+                summit::ContentBlockerService::Shared().SetLevel(summit::contentblocker::Level::Off);
+            }
+            return;
+        }
         if (message->what == summit::kDownloadQuitReply) {
             fDownloadPromptPending = false;
             if (message->GetInt32("which", 0) == 1) {
@@ -888,6 +913,9 @@ public:
             const bool hasPreventTracking = message->FindBool("prevent_cross_site_tracking", &preventTracking) == B_OK;
             bool httpsFirst = true;
             const bool hasHttpsFirst = message->FindBool("https_first", &httpsFirst) == B_OK;
+            const char* contentBlocking = nullptr;
+            const bool hasContentBlocking = message->FindString("content_blocking", &contentBlocking) == B_OK && contentBlocking
+                && summit::contentblocker::ParseLevel(contentBlocking);
             bool checkForUpdates = true;
             const bool hasCheckForUpdates = message->FindBool("check_for_updates", &checkForUpdates) == B_OK;
             // Preferences › Browsing › Accessibility (#118) and Memory (#116).
@@ -945,6 +973,10 @@ public:
                     changed = true;
                 }
                 if (hasHttpsFirst && profile.httpsFirst != httpsFirst) { profile.httpsFirst = httpsFirst; changed = true; }
+                if (hasContentBlocking && profile.contentBlocking != contentBlocking) {
+                    profile.contentBlocking = contentBlocking;
+                    changed = true;
+                }
                 if (hasEngine && profile.searchEngine != engine) {
                     // Set before windows hear of the change, so they see the new engine.
                     summit::SetSearchEngine(engine);
@@ -963,6 +995,10 @@ public:
             if (hasPreventTracking)
                 for (const auto& context : {fWebKitContext, fPrivateContext})
                     if (context) context->SetSitePermission("cross-site-tracking", "*", preventTracking ? 1 : 0);
+            if (hasContentBlocking) {
+                summit::ContentBlockerService::Shared().SetLevel(*summit::contentblocker::ParseLevel(contentBlocking));
+                CheckBlockerNotice();
+            }
 #endif
             return;
         }
@@ -1000,6 +1036,23 @@ public:
             // From Preferences › Site Permissions: "state" 1 allows, 0 blocks, -1 forgets.
             const std::string permission = message->GetString("permission", ""), origin = message->GetString("origin", "");
             const int32 state = message->GetInt32("state", -1);
+            if (permission == "content-blocker") {
+                // Preferences › Privacy: the content blocker off for a site
+                // (0) or on again (-1).
+                const std::string site = summit::CrossSiteCookieSite(origin);
+                if (site.empty()) return;
+                std::set<std::string> sites;
+                fShared->Change([&](summit::Profile& profile) -> uint32 {
+                    const bool changed = state == 0 ? profile.contentBlockingOff.insert(site).second
+                        : profile.contentBlockingOff.erase(site) > 0;
+                    sites = profile.contentBlockingOff;
+                    return changed ? summit::SharedProfile::kSettingsChanged : 0;
+                });
+                summit::ContentBlockerService::Shared().SetSitesOff(sites);
+                for (const auto& context : {fWebKitContext, fPrivateContext})
+                    if (context) context->SetSitePermission("content-blocker", site.c_str(), state == 0 ? 0 : -1);
+                return;
+            }
             if (permission == "cross-site-cookies") {
                 // Preferences › Privacy: a site whose third parties keep their
                 // cookies (1) or no longer (-1).
@@ -1364,6 +1417,7 @@ public:
                 return false;
             }
             summit::SafeBrowsingService::Shared().Stop();
+            summit::ContentBlockerService::Shared().Stop();
             SUMMIT_QUIT_TRACE("releasing the engine");
             fWebKitContext->SetContainerListener({});
             summit::Containers::Shared().Sync(nullptr);
@@ -1781,6 +1835,9 @@ private:
         context.SetSitePermission("cross-site-tracking", "*", profile.preventCrossSiteTracking ? 1 : 0);
         for (const auto& site : profile.crossSiteCookieSites)
             context.SetSitePermission("cross-site-cookies", site.c_str(), 1);
+        // The sites Summit's content blocker is off for (#318).
+        for (const auto& site : profile.contentBlockingOff)
+            context.SetSitePermission("content-blocker", site.c_str(), 0);
     }
     // A decision from a prompt or from Preferences: saved, and given to the
     // normal and private contexts (a private window's own answers are not).
@@ -2542,6 +2599,36 @@ private:
         }
         RefreshExtensions();
     }
+    // uBlock Origin and Summit's own blocker (#318) both on: said once, with
+    // a choice to keep both (each page's requests are then checked twice) or
+    // to leave blocking to uBlock Origin.
+    void CheckBlockerNotice()
+    {
+        if (!fExtensions || !fShared) return;
+        const bool due = fShared->Read([](const summit::Profile& profile) {
+            return profile.contentBlocking != "off" && !profile.contentBlockingNoticeShown;
+        });
+        if (!due) return;
+        std::string name;
+        for (const auto& entry : fExtensions->Entries()) {
+            const auto& id = entry.installation.identifier;
+            const bool ublock = entry.installation.name.find("uBlock Origin") != std::string::npos
+                || id == "uBlock0@raymondhill.net" || id == "cjpalhdlnbpafiamejdnhcphjbkeiagm";
+            if (ublock && entry.loaded && entry.installation.enabled) name = entry.installation.name;
+        }
+        if (name.empty()) return;
+        fShared->Change([](summit::Profile& profile) -> uint32 {
+            profile.contentBlockingNoticeShown = true;
+            return summit::SharedProfile::kSettingsChanged;
+        });
+        const std::string text = name + " and Summit's own tracker and ad blocker are both on. They work together, "
+            "but every request is then checked twice. uBlock Origin does more (scripts, element picking); Summit's "
+            "blocker is faster. You can change this later in Preferences › Privacy.";
+        auto* alert = new BAlert("Blocking", text.c_str(), "Turn Off Summit's Blocker", "Keep Both");
+        alert->SetShortcut(1, B_ESCAPE);
+        alert->Go(new BInvoker(new BMessage('cbnr'), this));
+    }
+
     void RefreshExtensions()
     {
         if (fExtensions && fExtensions->IsReady())
@@ -2572,6 +2659,7 @@ private:
             for (const auto& entry : fExtensions->Entries())
                 installed[entry.installation.identifier] = {entry.installation.name, entry.loaded || entry.installation.enabled};
             fShared->SetInstalledExtensions(std::move(installed));
+            CheckBlockerNotice();
         }
         if (!fExtensionWindow.IsValid() || !fExtensions || !fInstaller) return;
         BMessage state = fInstaller->Snapshot();

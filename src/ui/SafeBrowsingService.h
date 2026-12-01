@@ -18,6 +18,17 @@ class BMessageRunner;
 class BStringView;
 
 namespace summit {
+// A GET of a block list without cookies, conditional on the copy kept
+// (If-None-Match / If-Modified-Since; status 304: unchanged): Safe
+// Browsing's lists and the content blocker's filter lists (#318). error says
+// why there was no answer; plainHTTP allows http:// (a test server's list).
+struct BlockListDownload {
+    long status = 0;
+    std::string body, etag, lastModified;
+};
+BlockListDownload DownloadBlockList(const std::string& url, const std::string& etag, const std::string& lastModified,
+    bool plainHTTP, const std::atomic<bool>& stopping, std::string& error);
+
 // Fraudulent and malicious website warnings (#150). Two free block lists are
 // downloaded in the background every few hours and kept in the profile's
 // SafeBrowsing folder; every main-frame navigation is checked against them on

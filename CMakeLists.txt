@@ -11,7 +11,7 @@ add_library(summit_core src/core/Address.cpp src/core/Protocol.cpp src/core/Hist
     src/core/ExtensionShortcut.cpp src/core/ExtensionUpdate.cpp src/core/UserAgent.cpp
     src/core/ExtensionPackage.cpp src/core/StoreOffer.cpp src/core/DownloadText.cpp src/core/DownloadHistory.cpp src/core/FormHistory.cpp src/core/Favicon.cpp src/core/InternalPages.cpp src/core/Zoom.cpp src/core/Suggest.cpp src/core/DevTools.cpp src/core/DevToolsFormat.cpp src/core/DevToolsElements.cpp src/core/PageSource.cpp
     src/core/Mcp.cpp src/core/McpHttp.cpp src/core/McpInspector.cpp src/core/WebAppManifest.cpp src/core/UpdateCheck.cpp src/core/Spelling.cpp src/core/PageLanguage.cpp src/core/TranslationModels.cpp src/core/LoadError.cpp src/core/ProfileLock.cpp src/core/BrowserProfiles.cpp
-    src/core/SafeBrowsing.cpp src/core/ReadingList.cpp)
+    src/core/SafeBrowsing.cpp src/core/ReadingList.cpp src/core/ContentBlocker.cpp)
 target_compile_features(summit_core PUBLIC cxx_std_20)
 target_link_libraries(summit_core PUBLIC OpenSSL::Crypto ${CMAKE_DL_LIBS})
 target_link_libraries(summit_core PRIVATE summit_cld2)
@@ -79,6 +79,9 @@ add_test(NAME summit_mcp COMMAND summit_mcp_tests)
 add_executable(summit_safe_browsing_tests tests/SafeBrowsingTests.cpp)
 target_link_libraries(summit_safe_browsing_tests PRIVATE summit_core)
 add_test(NAME summit_safe_browsing COMMAND summit_safe_browsing_tests)
+add_executable(summit_content_blocker_tests tests/ContentBlockerTests.cpp)
+target_link_libraries(summit_content_blocker_tests PRIVATE summit_core)
+add_test(NAME summit_content_blocker COMMAND summit_content_blocker_tests ${CMAKE_SOURCE_DIR}/resources/content-blocker)
 add_executable(summit_update_tests tests/UpdateCheckTests.cpp)
 target_link_libraries(summit_update_tests PRIVATE summit_core)
 add_test(NAME summit_update COMMAND summit_update_tests)

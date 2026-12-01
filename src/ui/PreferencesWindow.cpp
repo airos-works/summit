@@ -10,6 +10,7 @@
 #include "Messages.h"
 #include "McpService.h"
 #include "SafeBrowsingService.h"
+#include "ContentBlockerService.h"
 #include "core/Address.h"
 #include "core/Profile.h"
 #include "core/UserAgent.h"
@@ -414,6 +415,12 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
     sitesHint->SetHighUIColor(B_PANEL_TEXT_COLOR, B_DARKEN_2_TINT);
     auto* privacy = new BGroupView("Privacy", B_VERTICAL, 8);
     BLayoutBuilder::Group<>(privacy).SetInsets(18)
+        // The built-in ad and tracker blocker (#318).
+        .Add(SectionTitle("content-blocking-title", "Trackers and ads"))
+        .AddGroup(B_VERTICAL, 6).SetInsets(12, 0, 0, 0)
+            .Add(new ContentBlockerPreferences(fOwner))
+        .End()
+        .AddStrut(6)
         .Add(SectionTitle("privacy-title", "Privacy"))
         .AddGroup(B_VERTICAL, 6).SetInsets(12, 0, 0, 0)
             .Add(fPreventTracking)

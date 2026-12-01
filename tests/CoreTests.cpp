@@ -518,6 +518,10 @@ int main()
     CHECK(profile.preventCrossSiteTracking);
     profile.preventCrossSiteTracking = false;
     profile.crossSiteCookieSites.insert("teams.microsoft.com");
+    CHECK(profile.contentBlocking == "standard" && profile.contentBlockingOff.empty() && !profile.contentBlockingNoticeShown);
+    profile.contentBlocking = "aggressive";
+    profile.contentBlockingOff.insert("news.example");
+    profile.contentBlockingNoticeShown = true;
     CHECK(profile.SetProtocolHandler("mailto", mail));
     CHECK(!profile.SetProtocolHandler("mailto", mail));
     CHECK(profile.SetProtocolHandler("irc", {"app", "/boot/apps/Vision/Vision", ""}));
@@ -546,6 +550,8 @@ int main()
     CHECK(loaded.bookmarks.Count() == 2 && loaded.bookmarks.Pages()[0].bar && loaded.bookmarks.Pages()[0].url == "https://bar.example/");
     CHECK(loaded.homeURL == "https://home.example/" && !loaded.showBookmarksBar && !loaded.restoreSession);
     CHECK(!loaded.caretBrowsing && loaded.reduceMotion && loaded.increaseContrast && loaded.minimumFontSize == 14 && !loaded.unloadWhenMemoryIsLow);
+    CHECK(loaded.contentBlocking == "aggressive" && loaded.contentBlockingOff == std::set<std::string>({"news.example"})
+        && loaded.contentBlockingNoticeShown);
     CHECK(!loaded.preventCrossSiteTracking && loaded.crossSiteCookieSites == std::set<std::string>({"teams.microsoft.com"})
         && loaded.sitePermissions.at("storage-access").at("news.example comments.example"));
     CHECK(loaded.sitePermissions.size() == 5 && loaded.sitePermissions["notifications"].size() == 1

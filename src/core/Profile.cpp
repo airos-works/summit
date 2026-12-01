@@ -298,6 +298,15 @@ Profile Profile::Load(const std::filesystem::path& path, std::string& error)
             for (const auto& site : *sites)
                 if (site.is_string())
                     if (auto host = CrossSiteCookieSite(site.get<std::string>()); !host.empty()) profile.crossSiteCookieSites.insert(host);
+        if (auto blocking = j.find("contentBlocking"); blocking != j.end() && blocking->is_string()
+            && (*blocking == "off" || *blocking == "standard" || *blocking == "aggressive"))
+            profile.contentBlocking = *blocking;
+        if (auto sites = j.find("contentBlockingOff"); sites != j.end() && sites->is_array() && sites->size() <= 10000)
+            for (const auto& site : *sites)
+                if (site.is_string())
+                    if (auto host = CrossSiteCookieSite(site.get<std::string>()); !host.empty()) profile.contentBlockingOff.insert(host);
+        if (auto shown = j.find("contentBlockingNoticeShown"); shown != j.end() && shown->is_boolean())
+            profile.contentBlockingNoticeShown = *shown;
         if (auto apps = j.find("webApps"); apps != j.end() && apps->is_array() && apps->size() <= 500) {
             for (const auto& item : *apps) {
                 if (!item.is_object()) continue;
@@ -652,6 +661,8 @@ bool Profile::Save(const std::filesystem::path& path, std::string& error, int64_
             {"savePasswords", savePasswords}, {"passwordNever", passwordNever}, {"spellChecking", spellChecking},
             {"preventCrossSiteTracking", preventCrossSiteTracking}, {"crossSiteCookieSites", crossSiteCookieSites},
             {"httpsFirst", httpsFirst},
+            {"contentBlocking", contentBlocking}, {"contentBlockingOff", contentBlockingOff},
+            {"contentBlockingNoticeShown", contentBlockingNoticeShown},
             {"autoFill", autoFill}, {"formHistory", formHistory}, {"autoFillAddresses", [&] {
                 json addresses = json::array();
                 for (const auto& address : autoFillAddresses) {

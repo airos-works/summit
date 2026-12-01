@@ -116,6 +116,10 @@ desktops and laptops) and arm64 boards (ROCK 5, Raspberry Pi 4, Cubie A7S).
 
 **Privacy and security**
 
+- A [built-in ad and tracker blocker](docs/content-blocker.md) (EasyList,
+  EasyPrivacy) that works without an extension, from the first start and in
+  every window: Standard or Aggressive in Preferences › Privacy, with sites
+  it is off for.
 - [Private windows and browsing-data controls](docs/browser-privacy.md), and
   [cross-site tracking prevention](docs/browser-privacy.md#cross-site-tracking-prevention-141-1-november-2026)
   with storage-access prompts and exceptions.
