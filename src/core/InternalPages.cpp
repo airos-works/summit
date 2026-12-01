@@ -850,9 +850,7 @@ std::string RenderPrivateStartPage(const std::string& searchEngineName, const st
 *{box-sizing:border-box}html{background:#2a1a45}body{margin:0;color:#f1ebfb;font:16px/1.55 system-ui,sans-serif;
 background:linear-gradient(160deg,#3b2566 0%,#2a1a45 55%,#20133a 100%);min-height:100vh}
 main{max-width:720px;margin:auto;padding:64px 40px 40px}
-.mask{width:72px;height:36px;border-radius:18px;background:#fff;position:relative;margin-bottom:26px}
-.mask:before,.mask:after{content:"";position:absolute;top:11px;width:18px;height:13px;border-radius:50%;background:#3b2566}
-.mask:before{left:13px}.mask:after{right:13px}
+.mask{display:block;margin-bottom:26px}
 h1{font-size:38px;line-height:1.15;margin:0 0 14px;letter-spacing:-.5px}
 p{margin:0 0 12px;color:#d6caec}
 form{display:flex;margin:30px 0 34px;background:#fff;border-radius:10px;overflow:hidden;box-shadow:0 6px 24px rgba(0,0,0,.28)}
@@ -862,11 +860,17 @@ button:hover{background:#9670d6}
 .cards{display:grid;grid-template-columns:1fr 1fr;gap:16px}
 .card{background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.12);border-radius:10px;padding:16px 18px}
 .card h2{font-size:14px;margin:0 0 6px;color:#fff;letter-spacing:.3px}.card p{font-size:14px;margin:0}
-.note{margin-top:26px;font-size:13px;color:#b7a8d4}
 @media(max-width:620px){main{padding:40px 22px}.cards{grid-template-columns:1fr}h1{font-size:30px}}
 </style>
 <main>
-<div class="mask" aria-hidden="true"></div>
+<svg class="mask" width="80" height="44" viewBox="0 0 80 44" aria-hidden="true" focusable="false">
+  <path fill="#eee5ff" fill-rule="evenodd" d="M2 5 Q12 5 24 9 Q34 13 40 12 Q46 13 56 9 Q68 5 78 5
+    C76 24 70 38 57 38 C48 38 45 29 40 29 C35 29 32 38 23 38 C10 38 4 24 2 5 Z
+    M12 16 Q22 15 32 22 Q28 28 21 26 Q15 25 12 16 Z
+    M68 16 Q58 15 48 22 Q52 28 59 26 Q65 25 68 16 Z"/>
+  <path fill="#bfa1ee" d="M2 5 Q12 5 24 9 Q34 13 40 12 Q46 13 56 9 Q68 5 78 5
+    Q60 10 49 16 L40 22 L31 16 Q20 10 2 5 Z"/>
+</svg>
 <h1>Private Browsing</h1>
 <p>Pages you open in private windows are not added to your history. Their cookies, site data and cache
 are kept apart from your other windows and forgotten when you close the last private window.</p>
@@ -876,9 +880,8 @@ are kept apart from your other windows and forgotten when you close the last pri
 </form>
 <div class="cards">
 <div class="card"><h2>SUMMIT FORGETS</h2><p>The pages you visit, what you search for, cookies, site data, cached files and zoom levels you set here.</p></div>
-<div class="card"><h2>SUMMIT KEEPS</h2><p>Files you download and bookmarks you create. Extensions do not run in private windows.</p></div>
+<div class="card"><h2>SUMMIT KEEPS</h2><p>Files you download and bookmarks you create. An extension can run here if you turn on “Allow in private windows” for it.</p></div>
 </div>
-<p class="note">Private browsing does not hide you from the websites you visit, your employer or school, or your internet provider.</p>
 </main>
 </html>
 )";
