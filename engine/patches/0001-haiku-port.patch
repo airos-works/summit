@@ -58002,7 +58002,7 @@ index 24ac596ad8c9275e9018b351ec61b5fd5037e5ba..21daaffe22c98411e8367ec2b267f6e2
  }
  
 diff --git a/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp b/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp
-index 6e47edaaf1254b58ecef5803cef71d2ea030ffef..c78da6bb1bc72364e84bec29e920caa0e4344c35 100644
+index 6e47edaaf1254b58ecef5803cef71d2ea030ffef..f13b1bb3ddb0d553783f8ef42f50135b3415a41c 100644
 --- a/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp
 +++ b/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp
 @@ -475,6 +475,14 @@ void MediaPlayerPrivateGStreamer::play()
@@ -58049,7 +58049,26 @@ index 6e47edaaf1254b58ecef5803cef71d2ea030ffef..c78da6bb1bc72364e84bec29e920caa0
              } else {
                  m_readyState = MediaPlayer::ReadyState::HaveFutureData;
                  m_networkState = MediaPlayer::NetworkState::Loading;
-@@ -4218,10 +4241,49 @@ void MediaPlayerPrivateGStreamer::setViewportVisibility(ViewportVisibility visib
+@@ -3483,7 +3506,18 @@ void MediaPlayerPrivateGStreamer::updateDownloadBufferingFlag()
+     };
+ 
+     RefPtr player = m_player.get();
++#if USE(SUMMIT)
++    // Summit keeps the download of a looping file: without it every loop fetched the whole file again (a 20 MB
++    // ten-second clip, 2 MB/s for as long as it played; Chrome loops from its media cache).
++    // SUMMIT_MEDIA_LOOP_DOWNLOAD=0 goes back to upstream's choice below.
++    static const bool loopDownload = [] {
++        const char* value = std::getenv("SUMMIT_MEDIA_LOOP_DOWNLOAD");
++        return !value || std::strcmp(value, "0");
++    }();
++    if (player && player->isLooping() && !loopDownload) {
++#else
+     if (player && player->isLooping()) {
++#endif
+         // See also: https://gitlab.freedesktop.org/gstreamer/gstreamer/-/issues/3129
+         GST_DEBUG_OBJECT(pipeline(), "Media is looping. Disabling deadlock-prone on-disk buffering");
+         disableDownloading();
+@@ -4218,10 +4252,49 @@ void MediaPlayerPrivateGStreamer::setViewportVisibility(ViewportVisibility visib
      managePlayerSuspend();
  }
  
@@ -58099,7 +58118,7 @@ index 6e47edaaf1254b58ecef5803cef71d2ea030ffef..c78da6bb1bc72364e84bec29e920caa0
  
      RefPtr player = m_player.get();
  
-@@ -4235,6 +4297,9 @@ void MediaPlayerPrivateGStreamer::managePlayerSuspend()
+@@ -4235,6 +4308,9 @@ void MediaPlayerPrivateGStreamer::managePlayerSuspend()
  
      bool muted = isMuted();
      bool shouldBeSuspended = (player && player->isVideoPlayer()) && muted && !m_isVisibleInViewport && !allowPlaybackOfInvisibleVideos;
@@ -81142,7 +81161,7 @@ index 34d8abe7e20ce6253a0b968d52c127c65871f37d..bb00556fd75e5953568a5eee7c897cd6
      auto shapeFunction = [&](const HBRun& run) {
          hb_buffer_set_cluster_level(buffer.get(), HB_BUFFER_CLUSTER_LEVEL_CHARACTERS);
 diff --git a/Source/WebCore/platform/graphics/skia/FontCacheSkia.cpp b/Source/WebCore/platform/graphics/skia/FontCacheSkia.cpp
-index 74cfeb60ac3daa537785693be3917358aa26a2b5..d005bdf6ff68547836eff575d58dc7299cb7716d 100644
+index 74cfeb60ac3daa537785693be3917358aa26a2b5..8d653ca5554b974045a7e52fc444e30db7388976 100644
 --- a/Source/WebCore/platform/graphics/skia/FontCacheSkia.cpp
 +++ b/Source/WebCore/platform/graphics/skia/FontCacheSkia.cpp
 @@ -30,7 +30,16 @@
@@ -81174,7 +81193,38 @@ index 74cfeb60ac3daa537785693be3917358aa26a2b5..d005bdf6ff68547836eff575d58dc729
  WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_BEGIN
  #include <skia/ports/SkFontScanner_FreeType.h>
  
-@@ -111,6 +125,13 @@ static SkFontStyle skiaFontStyle(const FontDescription& fontDescription)
+@@ -52,6 +66,11 @@ WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_BEGIN
+ #endif
+ WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_END
+ 
++#if OS(ANDROID) && USE(SUMMIT)
++#include <cstdlib>
++#include <string>
++#endif
++
+ namespace WebCore {
+ 
+ void FontCache::platformInit()
+@@ -62,6 +81,18 @@ SkFontMgr& FontCache::fontManager() const
+ {
+     if (!m_fontManager) {
+ #if OS(ANDROID)
++#if USE(SUMMIT)
++        // SUMMIT_ANDROID_FONTS_XML=/dir/fonts.xml: families (fonts.xml's format, font files beside it) used before
++        // the system's, to see a page with another device's fonts (an OPPO phone's sans-serif on the emulator).
++        if (const char* fontsXml = std::getenv("SUMMIT_ANDROID_FONTS_XML"); fontsXml && *fontsXml) {
++            static std::string basePath;
++            basePath = std::string(fontsXml);
++            basePath.erase(basePath.rfind('/') + 1);
++            SkFontMgr_Android_CustomFonts custom { SkFontMgr_Android_CustomFonts::kPreferCustom, basePath.c_str(), fontsXml, nullptr, false };
++            m_fontManager = SkFontMgr_New_Android(&custom, SkFontScanner_Make_FreeType());
++        }
++        if (!m_fontManager)
++#endif
+         m_fontManager = SkFontMgr_New_Android(nullptr, SkFontScanner_Make_FreeType());
+ #elif OS(WINDOWS)
+         auto result = createDWriteFactory();
+@@ -111,6 +142,13 @@ static SkFontStyle skiaFontStyle(const FontDescription& fontDescription)
      return SkFontStyle(skWeight, skWidth, skSlant);
  }
  
@@ -81188,7 +81238,7 @@ index 74cfeb60ac3daa537785693be3917358aa26a2b5..d005bdf6ff68547836eff575d58dc729
  static std::pair<bool, bool> computeSynthesisProperties(const SkTypeface& typeface, const FontDescription& fontDescription, OptionSet<FontLookupOptions> synthesisOptions)
  {
      if (FontPlatformData::skiaTypefaceHasAnySupportedColorTable(typeface))
-@@ -181,6 +202,10 @@ Ref<Font> FontCache::lastResortFallbackFont(const FontDescription& fontDescripti
+@@ -181,6 +219,10 @@ Ref<Font> FontCache::lastResortFallbackFont(const FontDescription& fontDescripti
  {
  #if PLATFORM(WIN)
      const auto defaultFontName = "Times New Roman"_s;
@@ -81199,7 +81249,7 @@ index 74cfeb60ac3daa537785693be3917358aa26a2b5..d005bdf6ff68547836eff575d58dc729
  #else
      const auto defaultFontName = "serif"_s;
  #endif
-@@ -189,13 +214,29 @@ Ref<Font> FontCache::lastResortFallbackFont(const FontDescription& fontDescripti
+@@ -189,13 +231,29 @@ Ref<Font> FontCache::lastResortFallbackFont(const FontDescription& fontDescripti
  
      // Passing nullptr as family name makes Skia use a weak match.
      auto typeface = fontManager().matchFamilyStyle(nullptr, skiaFontStyle(fontDescription));
@@ -81230,7 +81280,7 @@ index 74cfeb60ac3daa537785693be3917358aa26a2b5..d005bdf6ff68547836eff575d58dc729
          fontDescription.orientation(), fontDescription.widthVariant(), fontDescription.textRenderingMode(), computeFeatures(fontDescription, { }));
      return fontForPlatformData(platformData);
  }
-@@ -411,13 +452,196 @@ static bool isUnsupportedFamilyFont(const AtomString& family)
+@@ -411,13 +469,196 @@ static bool isUnsupportedFamilyFont(const AtomString& family)
          || family == "-apple-system-font";
  }
  
@@ -81428,7 +81478,7 @@ index 74cfeb60ac3daa537785693be3917358aa26a2b5..d005bdf6ff68547836eff575d58dc729
      if (!typeface)
          return nullptr;
  
-@@ -449,6 +673,10 @@ void FontCache::platformReleaseNoncriticalMemory()
+@@ -449,6 +690,10 @@ void FontCache::platformReleaseNoncriticalMemory()
  
  void FontCache::platformInvalidate()
  {

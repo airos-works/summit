@@ -628,6 +628,22 @@ Measured on 30 November 2026:
   (`RTCPeerConnection-remote-track-currentTime` passes; WebRTC,
   mediacapture and encoded-transform Interop, 100 tests: none newly worse).
   air/OS plays streams with its own player and is unchanged.
+- Video, 1 Dec 2026 (#309), a 1080p H.264 clip looping on the Find N2,
+  decoded by `c2.qti.avc.decoder` in both browsers: Summit 111-118 % of a
+  core and ~55 frames a second presented, Chrome 96-97 % and 61 (the codec
+  processes 23 % in both). Summit fetched the whole file again on every
+  loop (upstream WebKit turns GStreamer's download buffering off for
+  looping media, citing a deadlock, gstreamer#3129); Chrome fetched it
+  once. Summit keeps the download for looping media now
+  (`SUMMIT_MEDIA_LOOP_DOWNLOAD=0` restores upstream's choice): one request
+  for the whole session, 21 loops of a 20 MB clip and 28 of a clip with
+  audio without a stall. It saves the network (2 MB/s for that clip), not
+  CPU. Where Summit's CPU goes while playing: the compositor 24 %, the UI
+  thread 18 % (presenting frames), MediaCodec's callback and binder
+  threads ~33 %, GStreamer's queue and streaming threads ~32 %.
+- Debug builds: `SUMMIT_ANDROID_FONTS_XML=/dir/fonts.xml` puts the
+  families of another device's `fonts.xml` (font files beside it) before
+  the system's, to see pages with that device's fonts.
 - Speed and CPU on the Find N2, 1 Dec 2026 (#308, #311). Speedometer 3.1
   in the browser: Summit 6.0-6.1, Chrome 14.3, Firefox 10.7. The web
   process's main thread is as busy as Chrome's renderer (75 against 76.5 %),
