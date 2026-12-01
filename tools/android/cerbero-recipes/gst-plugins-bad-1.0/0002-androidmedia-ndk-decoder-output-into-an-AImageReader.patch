@@ -1,0 +1,475 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Summit <summit@localhost>
+Date: Wed, 2 Dec 2026 05:30:00 +1100
+Subject: [PATCH] androidmedia: NDK decoder output into an AImageReader
+
+The NDK MediaCodec backend still rendered into a Java SurfaceTexture
+("TODO: support NDK-based ASurfaceTexture"). GstAmcSurfaceTextureNDK gives
+the codec an AImageReader's window instead: each frame is an
+AHardwareBuffer that update_tex_image() binds to the decoder's OES
+texture through an EGLImage (in order, like updateTexImage), released to
+the codec with a fence of the GL thread's work. The transform matrix is
+GLConsumer's (crop inset, vertical flip). GST_AMC_SURFACE=jni restores
+the SurfaceTexture. Step 1 of Summit's video-layer plan (#309): frames as
+buffers SurfaceFlinger could show directly.
+---
+--- a/sys/androidmedia/meson.build
++++ b/sys/androidmedia/meson.build
+@@ -24,6 +24,7 @@
+ ndk_sources = [
+   'ndk/gstamc-codec-ndk.c',
+   'ndk/gstamc-format-ndk.c',
++  'ndk/gstamcsurfacetexture-ndk.c',
+ ]
+ 
+ androidmedia_headers = [
+@@ -89,6 +90,8 @@
+   androidmedia_sources += ndk_sources
+   extra_cargs += [ '-DHAVE_NDKMEDIA' ]
+   extra_deps += [ cc.find_library('android', required : true) ]
++  # Summit: AImageReader for the decoder's output (gstamcsurfacetexture-ndk.c).
++  extra_deps += [ cc.find_library('mediandk', required : true), cc.find_library('EGL', required : true), cc.find_library('GLESv2', required : true) ]
+ endif
+ 
+ gstandroidmedia = library('gstandroidmedia',
+--- a/sys/androidmedia/ndk/gstamc-codec-ndk.c
++++ b/sys/androidmedia/ndk/gstamc-codec-ndk.c
+@@ -31,6 +31,7 @@
+ 
+ #include "gstjniutils.h"
+ #include "../jni/gstamcsurface.h"
++#include "gstamcsurfacetexture-ndk.h"
+ 
+ #include <android/native_window.h>
+ #include <android/native_window_jni.h>
+@@ -217,7 +218,8 @@
+   g_return_val_if_fail (codec != NULL, FALSE);
+   g_return_val_if_fail (format != NULL, FALSE);
+   g_return_val_if_fail (surface_texture == NULL
+-      || GST_IS_AMC_SURFACE_TEXTURE_JNI (surface_texture), FALSE);
++      || GST_IS_AMC_SURFACE_TEXTURE_JNI (surface_texture)
++      || GST_IS_AMC_SURFACE_TEXTURE_NDK (surface_texture), FALSE);
+ 
+   if (surface_texture) {
+     if (codec->surface)
+@@ -237,6 +239,13 @@
+       if (!native_window)
+         return FALSE;
+       /* TODO: support NDK-based ASurfaceTexture. */
++    } else if (GST_IS_AMC_SURFACE_TEXTURE_NDK (surface_texture)) {
++      /* The image reader's window; a reference of our own, released below like ANativeWindow_fromSurface's. */
++      native_window = gst_amc_surface_texture_ndk_get_native_window (
++          (GstAmcSurfaceTextureNDK *) surface_texture);
++      if (!native_window)
++        return FALSE;
++      ANativeWindow_acquire (native_window);
+     } else {
+       g_assert_not_reached ();
+     }
+@@ -547,7 +556,14 @@
+ static GstAmcSurfaceTexture *
+ gst_amc_codec_ndk_new_surface_texture (GError ** err)
+ {
+-  /* TODO: support NDK-based ASurfaceTexture. */
++  /* Summit: the decoder's frames as AHardwareBuffers from an AImageReader; GST_AMC_SURFACE=jni for the Java
++   * SurfaceTexture. */
++  const gchar *surface = g_getenv ("GST_AMC_SURFACE");
++  if (!surface || g_strcmp0 (surface, "jni")) {
++    GstAmcSurfaceTextureNDK *texture = gst_amc_surface_texture_ndk_new (NULL);
++    if (texture)
++      return (GstAmcSurfaceTexture *) texture;
++  }
+   return (GstAmcSurfaceTexture *) gst_amc_surface_texture_jni_new (err);
+ }
+ 
+--- /dev/null
++++ b/sys/androidmedia/ndk/gstamcsurfacetexture-ndk.h
+@@ -0,0 +1,21 @@
++/* MediaCodec output into an AImageReader: the frames are AHardwareBuffers, bound to the decoder's OES texture
++ * through EGLImages, instead of a Java SurfaceTexture. */
++#ifndef __GST_AMC_SURFACE_TEXTURE_NDK_H__
++#define __GST_AMC_SURFACE_TEXTURE_NDK_H__
++
++#include "../gstamcsurfacetexture.h"
++#include <android/native_window.h>
++
++G_BEGIN_DECLS
++
++#define GST_TYPE_AMC_SURFACE_TEXTURE_NDK gst_amc_surface_texture_ndk_get_type ()
++G_DECLARE_FINAL_TYPE (GstAmcSurfaceTextureNDK, gst_amc_surface_texture_ndk, GST, AMC_SURFACE_TEXTURE_NDK, GstAmcSurfaceTexture)
++
++GstAmcSurfaceTextureNDK * gst_amc_surface_texture_ndk_new (GError ** err);
++
++/* Owned by the surface texture. */
++ANativeWindow * gst_amc_surface_texture_ndk_get_native_window (GstAmcSurfaceTextureNDK * self);
++
++G_END_DECLS
++
++#endif
+--- /dev/null
++++ b/sys/androidmedia/ndk/gstamcsurfacetexture-ndk.c
+@@ -0,0 +1,364 @@
++/* MediaCodec output into an AImageReader (Summit): each decoded frame is an AHardwareBuffer that update_tex_image()
++ * binds to the decoder's OES texture through an EGLImage, which needs no Java (SurfaceTexture.updateTexImage() went
++ * through JNI on GStreamer's GL thread for every frame), and gives the frames as buffers a compositor could hand
++ * to SurfaceFlinger directly. The transform matrix is SurfaceTexture's (GLConsumer::computeTransformMatrix). */
++#ifdef HAVE_CONFIG_H
++#include "config.h"
++#endif
++
++#include "gstamcsurfacetexture-ndk.h"
++
++#include <gst/gst.h>
++
++#include <android/hardware_buffer.h>
++#include <media/NdkImageReader.h>
++#include <EGL/egl.h>
++#include <EGL/eglext.h>
++#include <GLES2/gl2.h>
++#include <GLES2/gl2ext.h>
++#include <string.h>
++
++struct _GstAmcSurfaceTextureNDK
++{
++  GstAmcSurfaceTexture parent_instance;
++
++  AImageReader *reader;
++  ANativeWindow *window;
++  guint texture_id;
++
++  AImage *current;
++  EGLImageKHR egl_image;
++  EGLDisplay egl_display;
++  gint64 timestamp;
++  gfloat matrix[16];
++
++  GstAmcSurfaceTextureOnFrameAvailableCallback callback;
++  gpointer user_data;
++};
++
++G_DEFINE_TYPE (GstAmcSurfaceTextureNDK, gst_amc_surface_texture_ndk,
++    GST_TYPE_AMC_SURFACE_TEXTURE);
++
++static PFNEGLGETNATIVECLIENTBUFFERANDROIDPROC get_native_client_buffer;
++static PFNEGLCREATEIMAGEKHRPROC create_image;
++static PFNEGLDESTROYIMAGEKHRPROC destroy_image;
++static PFNEGLCREATESYNCKHRPROC create_sync;
++static PFNEGLDESTROYSYNCKHRPROC destroy_sync;
++static PFNEGLDUPNATIVEFENCEFDANDROIDPROC dup_native_fence;
++static PFNGLEGLIMAGETARGETTEXTURE2DOESPROC image_target_texture;
++
++static gboolean
++load_egl_functions (void)
++{
++  static gsize loaded = 0;
++  static gboolean ok = FALSE;
++
++  if (g_once_init_enter (&loaded)) {
++    get_native_client_buffer = (PFNEGLGETNATIVECLIENTBUFFERANDROIDPROC)
++        eglGetProcAddress ("eglGetNativeClientBufferANDROID");
++    create_image = (PFNEGLCREATEIMAGEKHRPROC) eglGetProcAddress ("eglCreateImageKHR");
++    destroy_image = (PFNEGLDESTROYIMAGEKHRPROC) eglGetProcAddress ("eglDestroyImageKHR");
++    create_sync = (PFNEGLCREATESYNCKHRPROC) eglGetProcAddress ("eglCreateSyncKHR");
++    destroy_sync = (PFNEGLDESTROYSYNCKHRPROC) eglGetProcAddress ("eglDestroySyncKHR");
++    dup_native_fence = (PFNEGLDUPNATIVEFENCEFDANDROIDPROC)
++        eglGetProcAddress ("eglDupNativeFenceFDANDROID");
++    image_target_texture = (PFNGLEGLIMAGETARGETTEXTURE2DOESPROC)
++        eglGetProcAddress ("glEGLImageTargetTexture2DOES");
++    ok = get_native_client_buffer && create_image && destroy_image && image_target_texture;
++    g_once_init_leave (&loaded, 1);
++  }
++  return ok;
++}
++
++/* Gives the image back to MediaCodec once the GPU work submitted so far on this context is done. */
++static void
++release_image (GstAmcSurfaceTextureNDK * self, AImage * image)
++{
++  int fence = -1;
++
++  if (!image)
++    return;
++  if (self->egl_display != EGL_NO_DISPLAY && create_sync && destroy_sync && dup_native_fence) {
++    EGLSyncKHR sync = create_sync (self->egl_display, EGL_SYNC_NATIVE_FENCE_ANDROID, NULL);
++    if (sync != EGL_NO_SYNC_KHR) {
++      glFlush ();
++      fence = dup_native_fence (self->egl_display, sync);
++      destroy_sync (self->egl_display, sync);
++    }
++  }
++  AImage_deleteAsync (image, fence);
++}
++
++static void
++mat4_multiply (gfloat * out, const gfloat * a, const gfloat * b)
++{
++  gfloat r[16];
++  gint i, j, k;
++
++  /* Column-major, out = a * b. */
++  for (i = 0; i < 4; i++)
++    for (j = 0; j < 4; j++) {
++      gfloat s = 0;
++      for (k = 0; k < 4; k++)
++        s += a[k * 4 + j] * b[i * 4 + k];
++      r[i * 4 + j] = s;
++    }
++  memcpy (out, r, sizeof (r));
++}
++
++static void
++compute_transform_matrix (GstAmcSurfaceTextureNDK * self, AImage * image,
++    AHardwareBuffer * buffer)
++{
++  static const gfloat flip_v[16] = { 1, 0, 0, 0, 0, -1, 0, 0, 0, 0, 1, 0, 0, 1, 0, 1 };
++  AHardwareBuffer_Desc desc;
++  AImageCropRect crop;
++  gfloat tx = 0, ty = 0, sx = 1, sy = 1;
++  gfloat crop_matrix[16];
++
++  AHardwareBuffer_describe (buffer, &desc);
++  if (AImage_getCropRect (image, &crop) == AMEDIA_OK && desc.width && desc.height
++      && crop.right > crop.left && crop.bottom > crop.top) {
++    /* GLConsumer's: inset by a texel where the picture is cropped, so that filtering does not reach outside it. */
++    const gfloat shrink = 1.0f;
++    const gfloat w = desc.width, h = desc.height;
++    if (crop.right - crop.left < (gint32) desc.width) {
++      tx = (crop.left + shrink) / w;
++      sx = (crop.right - crop.left - 2 * shrink) / w;
++    }
++    if (crop.bottom - crop.top < (gint32) desc.height) {
++      ty = (h - crop.bottom + shrink) / h;
++      sy = (crop.bottom - crop.top - 2 * shrink) / h;
++    }
++  }
++  memset (crop_matrix, 0, sizeof (crop_matrix));
++  crop_matrix[0] = sx;
++  crop_matrix[5] = sy;
++  crop_matrix[10] = 1;
++  crop_matrix[12] = tx;
++  crop_matrix[13] = ty;
++  crop_matrix[15] = 1;
++  mat4_multiply (self->matrix, flip_v, crop_matrix);
++}
++
++static gboolean
++gst_amc_surface_texture_ndk_update_tex_image (GstAmcSurfaceTexture * base,
++    GError ** err)
++{
++  GstAmcSurfaceTextureNDK *self = GST_AMC_SURFACE_TEXTURE_NDK (base);
++  AImage *image = NULL;
++  AHardwareBuffer *buffer = NULL;
++  media_status_t status;
++  EGLDisplay display;
++  EGLImageKHR egl_image;
++  static const EGLint attributes[] = { EGL_IMAGE_PRESERVED_KHR, EGL_TRUE, EGL_NONE };
++
++  /* As SurfaceTexture.updateTexImage(): the next frame in order, and the texture unchanged if there is none. */
++  status = AImageReader_acquireNextImage (self->reader, &image);
++  if (status == AMEDIA_IMGREADER_NO_BUFFER_AVAILABLE)
++    return TRUE;
++  if (status != AMEDIA_OK || !image) {
++    g_set_error (err, GST_LIBRARY_ERROR, GST_LIBRARY_ERROR_FAILED,
++        "AImageReader_acquireNextImage failed: %d", status);
++    return FALSE;
++  }
++  if (AImage_getHardwareBuffer (image, &buffer) != AMEDIA_OK || !buffer) {
++    AImage_delete (image);
++    g_set_error (err, GST_LIBRARY_ERROR, GST_LIBRARY_ERROR_FAILED,
++        "The decoded image has no hardware buffer");
++    return FALSE;
++  }
++
++  display = eglGetCurrentDisplay ();
++  egl_image = create_image (display, EGL_NO_CONTEXT, EGL_NATIVE_BUFFER_ANDROID,
++      get_native_client_buffer (buffer), attributes);
++  if (egl_image == EGL_NO_IMAGE_KHR) {
++    AImage_delete (image);
++    g_set_error (err, GST_LIBRARY_ERROR, GST_LIBRARY_ERROR_FAILED,
++        "eglCreateImageKHR failed: 0x%x", eglGetError ());
++    return FALSE;
++  }
++  glBindTexture (GL_TEXTURE_EXTERNAL_OES, self->texture_id);
++  image_target_texture (GL_TEXTURE_EXTERNAL_OES, (GLeglImageOES) egl_image);
++
++  if (self->egl_image != EGL_NO_IMAGE_KHR)
++    destroy_image (self->egl_display, self->egl_image);
++  self->egl_display = display;
++  release_image (self, self->current);
++  self->current = image;
++  self->egl_image = egl_image;
++
++  if (AImage_getTimestamp (image, &self->timestamp) != AMEDIA_OK)
++    self->timestamp = 0;
++  compute_transform_matrix (self, image, buffer);
++  return TRUE;
++}
++
++static gboolean
++gst_amc_surface_texture_ndk_detach_from_gl_context (GstAmcSurfaceTexture * base,
++    GError ** err)
++{
++  GstAmcSurfaceTextureNDK *self = GST_AMC_SURFACE_TEXTURE_NDK (base);
++
++  if (self->egl_image != EGL_NO_IMAGE_KHR) {
++    destroy_image (self->egl_display, self->egl_image);
++    self->egl_image = EGL_NO_IMAGE_KHR;
++  }
++  release_image (self, self->current);
++  self->current = NULL;
++  self->texture_id = 0;
++  return TRUE;
++}
++
++static gboolean
++gst_amc_surface_texture_ndk_attach_to_gl_context (GstAmcSurfaceTexture * base,
++    gint texture_id, GError ** err)
++{
++  GstAmcSurfaceTextureNDK *self = GST_AMC_SURFACE_TEXTURE_NDK (base);
++
++  self->texture_id = texture_id;
++  return TRUE;
++}
++
++static gboolean
++gst_amc_surface_texture_ndk_get_transform_matrix (GstAmcSurfaceTexture * base,
++    gfloat * matrix, GError ** err)
++{
++  GstAmcSurfaceTextureNDK *self = GST_AMC_SURFACE_TEXTURE_NDK (base);
++
++  memcpy (matrix, self->matrix, sizeof (self->matrix));
++  return TRUE;
++}
++
++static gboolean
++gst_amc_surface_texture_ndk_get_timestamp (GstAmcSurfaceTexture * base,
++    gint64 * result, GError ** err)
++{
++  GstAmcSurfaceTextureNDK *self = GST_AMC_SURFACE_TEXTURE_NDK (base);
++
++  *result = self->timestamp;
++  return TRUE;
++}
++
++static gboolean
++gst_amc_surface_texture_ndk_release (GstAmcSurfaceTexture * base, GError ** err)
++{
++  GstAmcSurfaceTextureNDK *self = GST_AMC_SURFACE_TEXTURE_NDK (base);
++
++  if (self->egl_image != EGL_NO_IMAGE_KHR) {
++    destroy_image (self->egl_display, self->egl_image);
++    self->egl_image = EGL_NO_IMAGE_KHR;
++  }
++  if (self->current) {
++    AImage_delete (self->current);
++    self->current = NULL;
++  }
++  return TRUE;
++}
++
++static void
++on_image_available (void *context, AImageReader * reader)
++{
++  GstAmcSurfaceTextureNDK *self = context;
++
++  if (self->callback)
++    self->callback (GST_AMC_SURFACE_TEXTURE (self), self->user_data);
++}
++
++static gboolean
++gst_amc_surface_texture_ndk_set_on_frame_available_callback (GstAmcSurfaceTexture
++    * base, GstAmcSurfaceTextureOnFrameAvailableCallback callback,
++    gpointer user_data, GError ** err)
++{
++  GstAmcSurfaceTextureNDK *self = GST_AMC_SURFACE_TEXTURE_NDK (base);
++  AImageReader_ImageListener listener = { self, on_image_available };
++
++  self->callback = callback;
++  self->user_data = user_data;
++  if (AImageReader_setImageListener (self->reader, callback ? &listener : NULL) != AMEDIA_OK) {
++    g_set_error (err, GST_LIBRARY_ERROR, GST_LIBRARY_ERROR_FAILED,
++        "AImageReader_setImageListener failed");
++    return FALSE;
++  }
++  return TRUE;
++}
++
++static void
++gst_amc_surface_texture_ndk_finalize (GObject * object)
++{
++  GstAmcSurfaceTextureNDK *self = GST_AMC_SURFACE_TEXTURE_NDK (object);
++
++  gst_amc_surface_texture_ndk_release (GST_AMC_SURFACE_TEXTURE (self), NULL);
++  if (self->reader) {
++    AImageReader_setImageListener (self->reader, NULL);
++    AImageReader_delete (self->reader);
++    self->reader = NULL;
++  }
++  G_OBJECT_CLASS (gst_amc_surface_texture_ndk_parent_class)->finalize (object);
++}
++
++static void
++gst_amc_surface_texture_ndk_class_init (GstAmcSurfaceTextureNDKClass * klass)
++{
++  GObjectClass *gobject_class = G_OBJECT_CLASS (klass);
++  GstAmcSurfaceTextureClass *surface_texture_class =
++      GST_AMC_SURFACE_TEXTURE_CLASS (klass);
++
++  gobject_class->finalize = gst_amc_surface_texture_ndk_finalize;
++  surface_texture_class->update_tex_image = gst_amc_surface_texture_ndk_update_tex_image;
++  surface_texture_class->detach_from_gl_context = gst_amc_surface_texture_ndk_detach_from_gl_context;
++  surface_texture_class->attach_to_gl_context = gst_amc_surface_texture_ndk_attach_to_gl_context;
++  surface_texture_class->get_transform_matrix = gst_amc_surface_texture_ndk_get_transform_matrix;
++  surface_texture_class->get_timestamp = gst_amc_surface_texture_ndk_get_timestamp;
++  surface_texture_class->release = gst_amc_surface_texture_ndk_release;
++  surface_texture_class->set_on_frame_available_callback =
++      gst_amc_surface_texture_ndk_set_on_frame_available_callback;
++}
++
++static void
++gst_amc_surface_texture_ndk_init (GstAmcSurfaceTextureNDK * self)
++{
++  static const gfloat flip_v[16] = { 1, 0, 0, 0, 0, -1, 0, 0, 0, 0, 1, 0, 0, 1, 0, 1 };
++
++  self->egl_image = EGL_NO_IMAGE_KHR;
++  self->egl_display = EGL_NO_DISPLAY;
++  memcpy (self->matrix, flip_v, sizeof (flip_v));
++}
++
++GstAmcSurfaceTextureNDK *
++gst_amc_surface_texture_ndk_new (GError ** err)
++{
++  GstAmcSurfaceTextureNDK *self;
++  media_status_t status;
++
++  if (!load_egl_functions ()) {
++    g_set_error (err, GST_LIBRARY_ERROR, GST_LIBRARY_ERROR_FAILED,
++        "The EGL functions for AHardwareBuffer images are missing");
++    return NULL;
++  }
++
++  self = g_object_new (GST_TYPE_AMC_SURFACE_TEXTURE_NDK, NULL);
++  /* The decoder sets the buffers' real size; this is only the default. Up to 4 images out at once: the one bound
++   * to the texture, one being acquired, and room for the decoder to run ahead. */
++  status = AImageReader_newWithUsage (1920, 1080, AIMAGE_FORMAT_PRIVATE,
++      AHARDWAREBUFFER_USAGE_GPU_SAMPLED_IMAGE, 4, &self->reader);
++  if (status != AMEDIA_OK || !self->reader) {
++    g_set_error (err, GST_LIBRARY_ERROR, GST_LIBRARY_ERROR_FAILED,
++        "AImageReader_newWithUsage failed: %d", status);
++    g_object_unref (self);
++    return NULL;
++  }
++  if (AImageReader_getWindow (self->reader, &self->window) != AMEDIA_OK || !self->window) {
++    g_set_error (err, GST_LIBRARY_ERROR, GST_LIBRARY_ERROR_FAILED,
++        "AImageReader_getWindow failed");
++    g_object_unref (self);
++    return NULL;
++  }
++  return self;
++}
++
++ANativeWindow *
++gst_amc_surface_texture_ndk_get_native_window (GstAmcSurfaceTextureNDK * self)
++{
++  return self->window;
++}
