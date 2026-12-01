@@ -44,8 +44,38 @@ class MainActivity : ComponentActivity() {
 
   // chrome.idle: the person's touches and keys (Extensions.noteUserActivity).
   override fun dispatchTouchEvent(event: android.view.MotionEvent): Boolean {
-    if (::browser.isInitialized) browser.extensions.noteUserActivity()
-    return super.dispatchTouchEvent(event)
+    if (!::browser.isInitialized) return super.dispatchTouchEvent(event)
+    browser.extensions.noteUserActivity()
+    // A touch that starts on the page, with nothing of the browser's over it, goes to the page's view directly:
+    // through Compose's pointer input and its interop with the view, each move of a scroll cost about as much as
+    // the page's own handling and presenting a frame together (a third of the UI thread while scrolling).
+    if (event.actionMasked == android.view.MotionEvent.ACTION_DOWN) {
+      touchToPage = pageUnder(event)
+      if (touchToPage != null) onUserInteraction()
+    }
+    val page = touchToPage ?: return super.dispatchTouchEvent(event)
+    if (event.actionMasked == android.view.MotionEvent.ACTION_UP || event.actionMasked == android.view.MotionEvent.ACTION_CANCEL)
+      touchToPage = null
+    if (!page.isAttachedToWindow) return super.dispatchTouchEvent(event)
+    page.getLocationInWindow(pageLocation)
+    event.offsetLocation(-pageLocation[0].toFloat(), -pageLocation[1].toFloat())
+    try {
+      return page.dispatchTouchEvent(event)
+    } finally {
+      event.offsetLocation(pageLocation[0].toFloat(), pageLocation[1].toFloat())
+    }
+  }
+
+  private var touchToPage: android.view.View? = null
+  private val pageLocation = IntArray(2)
+
+  private fun pageUnder(event: android.view.MotionEvent): android.view.View? {
+    val page = browser.view ?: return null
+    if (!browser.pageUncovered || !page.isAttachedToWindow || !page.isShown) return null
+    page.getLocationInWindow(pageLocation)
+    val x = event.x - pageLocation[0]
+    val y = event.y - pageLocation[1]
+    return if (x >= 0 && y >= 0 && x < page.width && y < page.height) page else null
   }
 
   override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {

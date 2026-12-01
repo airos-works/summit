@@ -84,6 +84,12 @@ class Browser private constructor(private val appContext: Context) {
   /** The view of the activity's window, which shows the selected tab's page. */
   var view: WebView? = null
     private set
+
+  /**
+   * Nothing the browser draws covers the page (no panel, menu sheet, address editing, context menu or prompt over it),
+   * so touches that start on the page can go to it directly (MainActivity.dispatchTouchEvent). Set by BrowserScreen.
+   */
+  var pageUncovered = false
   private var host: Activity? = null
   private var normalContext: WebContext? = null
   private var privateContext: WebContext? = null

@@ -644,7 +644,15 @@ Measured on 30 November 2026:
   Summit uses 12 % less than Firefox and 7 % more than Chrome. Summit's UI
   thread spends ~12 % of its time handing each frame to SurfaceFlinger
   (`ASurfaceTransaction` apply, ~0.4 ms a frame), which Chrome does in its
-  GPU process.
+  GPU process. By thread, the difference is the UI process: its main
+  thread used 14.0 s against Chrome's browser main thread's 2.9 s, while
+  the web process's main thread and compositor (16.5 + 19.3 s) used less
+  than Chrome's renderer, compositor and GPU threads (24.6 + 11.1 + 18.8 s).
+  A third of the UI thread while scrolling went to Compose's pointer input
+  passing each touch to the page's view; touches that start on the page,
+  with nothing of the browser's over it, now go to the view directly
+  (`MainActivity.dispatchTouchEvent`): 40 swipes on a saved Wikipedia
+  page, UI thread 1,019 -> 912 ticks, UI process -5 % (two rounds).
 - WebExtension API surface (`tools/android/extension-surface/run.sh`, a
   probe that lists what `browser` and `chrome` hold at run time, against the
   IDL air/OS builds): Manifest V2, 38 of 41 namespaces and all 402 of their

@@ -45,6 +45,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -92,6 +93,10 @@ fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) 
   LaunchedEffect(browser) { browser.extensions.showExtensions = { panel = Panel.Extensions } }
   var menuOpen by remember { mutableStateOf(false) }
   var editing by remember { mutableStateOf(false) }
+  // What can cover the page in this composition; dialogs and the popup sheet are windows of their own.
+  val uncovered = panel == Panel.Page && !menuOpen && !editing && tab != null && !tab.crashed &&
+    browser.contextMenu == null && browser.permissionPrompt == null
+  SideEffect { browser.pageUncovered = uncovered }
 
   BackHandler(enabled = panel != Panel.Page || menuOpen || editing || tab?.canGoBack == true || tab != null) {
     when {
