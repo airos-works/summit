@@ -11,8 +11,8 @@
 # Release APKs and the app bundle are signed with Summit's upload key from the
 # repository's secrets (tools/android/ci-sign.sh; Play App Signing re-signs them).
 #
-# Nightly, after air/OS's scheduled build (13:17 UTC), since both share the runner
-# and an engine-patch change makes this build take over an hour; or by hand.
+# Nightly, or by hand. The runner is the build server at 192.168.1.97 (56 cores),
+# not the machine air/OS's builds use, so the two never compete for memory.
 name: Android build
 
 on:
@@ -31,7 +31,7 @@ concurrency:
 env:
   SUMMIT_ANDROID_ROOT: /data3/airos/summit-android-ci
   SUMMIT_ANDROID_SDK_DIR: /data2/android
-  SUMMIT_ANDROID_JOBS: '16'
+  SUMMIT_ANDROID_JOBS: '32'
   SUMMIT_ANDROID_PGO_PROFILE: /data3/airos/summit-android/pgo/summit-android-arm64.profdata
 
 jobs:

@@ -110,14 +110,17 @@ checkout: the engine tree (`tools/prepare-webkit.py`, unless
 with `SUMMIT_ANDROID_PGO_PROFILE`), staging, and the debug and unsigned release
 APKs into OUT_DIR with `build-info.txt`. `.github/workflows/android.yml` runs it
 by hand (workflow_dispatch) on the self-hosted runner labelled `airos-android`
-(`airos-build-summit`, on the build server, as the `ghrunner` user): the SDK
-from `SUMMIT_ANDROID_SDK_DIR` (`/data2/android`, readable by everyone) and a
-build root of its own (`/data3/airos/summit-android-ci`) so CI never shares
-cerbero prefixes with a developer's tree. First green run: 30 Nov 2026
-(46291963341; dependencies 12 min, then both engines and the four APKs). It
-runs nightly at 18:30 UTC, after air/OS's scheduled build (they share the
-runner, and an engine-patch change makes this one take over an hour), and by
-hand.
+(`airos-summit-summit`, on the build server at 192.168.1.97, as the
+`ghrunner` user; until 1 Dec 2026 `airos-build-summit` on the main server,
+which ran short of memory): the SDK from `SUMMIT_ANDROID_SDK_DIR`
+(`/data2/android`, group `airos`) and a build root of its own
+(`/data3/airos/summit-android-ci`) so CI never shares cerbero prefixes with a
+developer's tree. First green run: 30 Nov 2026 (46291963341; dependencies
+12 min, then both engines and the four APKs). It runs nightly at 18:30 UTC
+and by hand. Developers' engine builds also run on .97
+(`/data3/airos/summit-android/kit/remote-engine.sh ARCH`: the same paths
+there, the installed engine copied back for staging), and so do the
+emulators for WPT runs.
 
 The release APKs and the app bundle (`summit-release.aab`, what the Play store
 takes: new apps upload bundles) are signed by `tools/android/ci-sign.sh` with
