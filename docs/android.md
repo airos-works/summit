@@ -655,8 +655,12 @@ Measured on 30 November 2026:
   pages). `screen.width`/`height` and `devicePixelRatio` follow the
   display the window is on now (the WPE screen's properties are watched,
   and the view refreshes them on configuration changes). A tablet rotated
-  to portrait and back returns to the same line. Split screen and freeform
-  windows are still to try on hardware.
+  to portrait and back returns to the same line. On the Find N2 (2 Dec),
+  Summit started in multi-window mode (`am start --windowingMode 6`) and
+  resized to split-screen sizes (`am task resize`, 1080x1060 and
+  700x1500) lays out again at each size: toolbars on the window's edges,
+  the page reflowed to the width. ColorOS ignores freeform
+  (`--windowingMode 5`) from adb, which opens it full screen.
 - Taps fire `pointerdown`/`pointerup` on pages with no touch listeners
   (180fc801): a touch the scrolling thread was not tracking was dropped
   before WebCore, so Event Timing saw no interaction
