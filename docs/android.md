@@ -536,7 +536,11 @@ Measured on 30 November 2026:
   Android run 4 tests differ, each failing the same way with that morning's
   build too (flaky or environment). A single emulator through the proxy
   (`SUMMIT_ANDROID_PROXY` default) loses WebTransport and the
-  network-error tests (98.46 %): use the fleet for parity runs.
+  network-error tests (98.46 %): use the fleet for parity runs. 2024, same
+  build and fleet: 99.80 % against air/OS's 99.85 % (2,897 tests, 2 worse:
+  `IndexedDB/database-names-by-origin` flaky in the harness,
+  `font-size-adjust-014` passing in some earlier Android runs and failing in
+  others, a web font with a `unicode-range` for the space; 1 better).
 - Phone re-run on 1 December 2026 (debug build with #307, #310, #316, the
   fling and refresh-rate changes and libsoup patch 0002; 3x timeouts):
   2025+2026 98.67 % against air/OS's 99.45 % (4,602 tests); without the
