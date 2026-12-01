@@ -717,6 +717,35 @@ Measured on 30 November 2026:
   thread's GLib pump wakes about 220 times a second during 60 fps video;
   re-arming its timer only when GLib's deadline moves cut timer calls from
   225 to 30 a second with no CPU change, so it was not kept.
+- Video on its own layer, the plan (#309). The rest of the gap to Chrome
+  (61 frames a second, 97 % of a core) is the compositor re-drawing the
+  page for every video frame: the frame is sampled as a GL texture,
+  composited into the page's buffer, which goes to the UI process and on
+  to SurfaceFlinger. Chrome hands SurfaceFlinger the decoder's buffers on
+  a layer of their own. What Summit has for that: the UI process composes
+  with `ASurfaceControl` children of the window's root (`WPEToplevelRoot`,
+  page frames on `WPEWebLayer`, `WPEViewAndroid.cpp`), and WebKit's IPC
+  already carries `AHardwareBuffer` handles (`ConnectionUnix.cpp`,
+  `WPEBufferAndroid.cpp`). What it lacks: GStreamer's `amcvideodec`
+  decodes into a `SurfaceTexture` (`gst_amc_codec_new_surface_texture`),
+  which only GL can read. Steps, each measurable on its own:
+  1. `amcvideodec` with an `AImageReader` output surface (usage
+     `GPU_SAMPLED_IMAGE | COMPOSER_OVERLAY`), buffers out as
+     `AHardwareBuffer`-backed GstMemory; the GL path imports them
+     (`EGLImage`) so nothing else changes, and the copy-free overlay
+     becomes possible.
+  2. A video layer in the coordinated graph that, when the video is a
+     plain rectangle (no transform but translation and scale, no filter,
+     opacity 1), sends its current buffer, rectangle and clip with the
+     frame, and draws a transparent hole instead of the picture.
+  3. The UI process puts those buffers on a `WPEVideoLayer` child below
+     `WPEWebLayer` in the same `ASurfaceTransaction` as the page frame
+     (geometry moves with scrolling in step), and new video frames alone
+     in transactions of their own, with the decoder's fence.
+  4. Fallback to today's path for anything else (transforms, filters,
+     canvas or WebGL drawing the video, fullscreen with page content over
+     it is fine: holes compose).
+  The page's buffer needs alpha where the hole is (it is opaque today).
 - Debug builds: `SUMMIT_ANDROID_FONTS_XML=/dir/fonts.xml` puts the
   families of another device's `fonts.xml` (font files beside it) before
   the system's, to see pages with that device's fonts.
