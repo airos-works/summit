@@ -7330,6 +7330,18 @@ index a49b2f86ed54af526692b47ef4ba02887f403e69..b7b78868798c233fc89954105eb992b9
  #define USE_CONCATENATED_IMPULSE_RESPONSES 1
  #endif
  
+diff --git a/Source/WTF/wtf/PlatformWPE.cmake b/Source/WTF/wtf/PlatformWPE.cmake
+index ebc66aa1f9de426a08c8808e2455fb7fdeebd871..1c45e830c04aedf56af35efd156e093901ca8c13 100644
+--- a/Source/WTF/wtf/PlatformWPE.cmake
++++ b/Source/WTF/wtf/PlatformWPE.cmake
+@@ -1,6 +1,7 @@
+ list(APPEND WTF_SOURCES
+     android/LoggingAndroid.cpp
+     android/RefPtrAndroid.cpp
++    android/SystemTracingAndroid.cpp
+ 
+     generic/MainThreadGeneric.cpp
+     generic/WorkQueueGeneric.cpp
 diff --git a/Source/WTF/wtf/RobinHoodHashTable.h b/Source/WTF/wtf/RobinHoodHashTable.h
 index a8d6df55c198f8e529a1845ac617b182c0c8e8ab..eb412bc08c1c19fdc76be1df4e8e980eeaa528a0 100644
 --- a/Source/WTF/wtf/RobinHoodHashTable.h
@@ -7710,7 +7722,7 @@ index 262cde39ce3f202a7f861a9fc6d4133786d6fb14..a1569862cf3259717c405a8989bd25c7
              if (pair->key == key)
                  return std::addressof(pair->value);
 diff --git a/Source/WTF/wtf/SystemTracing.h b/Source/WTF/wtf/SystemTracing.h
-index cd2186c7e61118e7eb6da2ea24d9c501700bb0d7..346d7f8cd24069833fe0fa7a4cf3b14de669e657 100644
+index cd2186c7e61118e7eb6da2ea24d9c501700bb0d7..37a36ab0c6109f04a47c2476404ab81a865af7de 100644
 --- a/Source/WTF/wtf/SystemTracing.h
 +++ b/Source/WTF/wtf/SystemTracing.h
 @@ -195,7 +195,9 @@ enum TracePointCode {
@@ -7724,6 +7736,57 @@ index cd2186c7e61118e7eb6da2ea24d9c501700bb0d7..346d7f8cd24069833fe0fa7a4cf3b14d
      GTKWPEPortRange = 20000,
  
      LayerTreeHostRenderingUpdateStart,
+@@ -219,6 +221,11 @@ enum TracePointCode {
+ 
+ namespace WTF {
+ 
++#if OS(ANDROID)
++// Android trace sections (wtf/android/SystemTracingAndroid.cpp).
++WTF_EXPORT_PRIVATE void androidTracePoint(TracePointCode, uint64_t data1);
++#endif
++
+ inline void tracePoint(TracePointCode code, uint64_t data1 = 0, uint64_t data2 = 0, uint64_t data3 = 0, uint64_t data4 = 0)
+ {
+ #if HAVE(KDEBUG_H)
+@@ -229,6 +236,11 @@ inline void tracePoint(TracePointCode code, uint64_t data1 = 0, uint64_t data2 =
+     UNUSED_PARAM(data2);
+     UNUSED_PARAM(data3);
+     UNUSED_PARAM(data4);
++#elif OS(ANDROID)
++    androidTracePoint(code, data1);
++    UNUSED_PARAM(data2);
++    UNUSED_PARAM(data3);
++    UNUSED_PARAM(data4);
+ #else
+     UNUSED_PARAM(code);
+     UNUSED_PARAM(data1);
+@@ -244,7 +256,7 @@ public:
+ 
+     TraceScope(TracePointCode entryCode, TracePointCode exitCode, uint64_t data1 = 0, uint64_t data2 = 0, uint64_t data3 = 0, uint64_t data4 = 0)
+         : m_exitCode(exitCode)
+-#if !HAVE(KDEBUG_H) && USE(SYSPROF_CAPTURE)
++#if !HAVE(KDEBUG_H) && (USE(SYSPROF_CAPTURE) || OS(ANDROID))
+         , m_data1(data1)
+ #endif
+     {
+@@ -253,7 +265,7 @@ public:
+ 
+     ~TraceScope()
+     {
+-#if !HAVE(KDEBUG_H) && USE(SYSPROF_CAPTURE)
++#if !HAVE(KDEBUG_H) && (USE(SYSPROF_CAPTURE) || OS(ANDROID))
+         // Sysprof pairs some trace points by their data, which the end has to carry as the begin did.
+         tracePoint(m_exitCode, m_data1);
+ #else
+@@ -263,7 +275,7 @@ public:
+ 
+ private:
+     TracePointCode m_exitCode;
+-#if !HAVE(KDEBUG_H) && USE(SYSPROF_CAPTURE)
++#if !HAVE(KDEBUG_H) && (USE(SYSPROF_CAPTURE) || OS(ANDROID))
+     uint64_t m_data1;
+ #endif
+ };
 diff --git a/Source/WTF/wtf/Threading.cpp b/Source/WTF/wtf/Threading.cpp
 index 2b12ec1c17ceea8f50918e32cf3da3ec2ff821d5..06b1cfb2d945debd6ce80641fab74a817e2980eb 100644
 --- a/Source/WTF/wtf/Threading.cpp
@@ -8012,6 +8075,476 @@ index 7d01fe9cd0574de69acfa8356e11f20fe557afc0..0b8adce8aeb7e68827a8c10455eef2d2
  #else
      _exit(status);
  #endif
+diff --git a/Source/WTF/wtf/android/SystemTracingAndroid.cpp b/Source/WTF/wtf/android/SystemTracingAndroid.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..63e02037c214bf1ae8dc9019316246e42db83cb3
+--- /dev/null
++++ b/Source/WTF/wtf/android/SystemTracingAndroid.cpp
+@@ -0,0 +1,464 @@
++/*
++ * Copyright (C) 2026 Summit contributors
++ *
++ * Redistribution and use in source and binary forms, with or without
++ * modification, are permitted provided that the following conditions
++ * are met:
++ * 1. Redistributions of source code must retain the above copyright
++ *    notice, this list of conditions and the following disclaimer.
++ * 2. Redistributions in binary form must reproduce the above copyright
++ *    notice, this list of conditions and the following disclaimer in the
++ *    documentation and/or other materials provided with the distribution.
++ *
++ * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS ``AS IS''
++ * AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO,
++ * THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR
++ * PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDERS OR CONTRIBUTORS
++ * BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
++ * CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
++ * SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
++ * INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
++ * CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
++ * ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF
++ * THE POSSIBILITY OF SUCH DAMAGE.
++ */
++
++#include "config.h"
++#include <wtf/SystemTracing.h>
++
++#if OS(ANDROID)
++
++#include <android/trace.h>
++
++// WebKit's trace points as Android trace sections (summit#308): with app
++// tracing on (perfetto's atrace_apps, or `atrace --app=works.airos.summit`),
++// rendering updates, style, layout, painting, layer flushes, timers and sync
++// messages show in the web process's threads beside the scheduler's view of
++// them. Pairing follows SysprofAnnotator: most begin and end on one thread;
++// those that carry what they trace in their data are async sections keyed by it.
++
++namespace WTF {
++
++static const char* tracePointCodeName(TracePointCode code)
++{
++    switch (code) {
++    case VMEntryScopeStart:
++    case VMEntryScopeEnd:
++        return "VMEntryScope";
++    case WebAssemblyCompileStart:
++    case WebAssemblyCompileEnd:
++        return "WebAssemblyCompile";
++    case WebAssemblyExecuteStart:
++    case WebAssemblyExecuteEnd:
++        return "WebAssemblyExecute";
++    case DumpJITMemoryStart:
++    case DumpJITMemoryStop:
++        return "DumpJITMemory";
++    case FromJSStart:
++    case FromJSStop:
++        return "FromJS";
++    case IncrementalSweepStart:
++    case IncrementalSweepEnd:
++        return "IncrementalSweep";
++
++    case MainResourceLoadDidStartProvisional:
++    case MainResourceLoadDidEnd:
++        return "MainResourceLoad";
++    case SubresourceLoadWillStart:
++    case SubresourceLoadDidEnd:
++        return "SubresourceLoad";
++    case FetchCookiesStart:
++    case FetchCookiesEnd:
++        return "FetchCookies";
++    case StyleRecalcStart:
++    case StyleRecalcEnd:
++        return "StyleRecalc";
++    case RenderTreeBuildStart:
++    case RenderTreeBuildEnd:
++        return "RenderTreeBuild";
++    case PerformLayoutStart:
++    case PerformLayoutEnd:
++        return "PerformLayout";
++    case PaintLayerStart:
++    case PaintLayerEnd:
++        return "PaintLayer";
++    case AsyncImageDecodeStart:
++    case AsyncImageDecodeEnd:
++        return "AsyncImageDecode";
++    case RAFCallbackStart:
++    case RAFCallbackEnd:
++        return "RAFCallback";
++    case MemoryPressureHandlerStart:
++    case MemoryPressureHandlerEnd:
++        return "MemoryPressureHandler";
++    case UpdateTouchRegionsStart:
++    case UpdateTouchRegionsEnd:
++        return "UpdateTouchRegions";
++    case DisplayListRecordStart:
++    case DisplayListRecordEnd:
++        return "DisplayListRecord";
++    case DisplayRefreshDispatchingToMainThread:
++        return "DisplayRefreshDispatchingToMainThread";
++    case ComputeEventRegionsStart:
++    case ComputeEventRegionsEnd:
++        return "ComputeEventRegions";
++    case ScheduleRenderingUpdate:
++        return "ScheduleRenderingUpdate";
++    case TriggerRenderingUpdate:
++        return "TriggerRenderingUpdate";
++    case RenderingUpdateStart:
++    case RenderingUpdateEnd:
++        return "RenderingUpdate";
++    case CompositingUpdateStart:
++    case CompositingUpdateEnd:
++        return "CompositingUpdate";
++    case DispatchTouchEventsStart:
++    case DispatchTouchEventsEnd:
++        return "DispatchTouchEvents";
++    case ParseHTMLStart:
++    case ParseHTMLEnd:
++        return "ParseHTML";
++    case DisplayListReplayStart:
++    case DisplayListReplayEnd:
++        return "DisplayListReplay";
++    case ScrollingThreadRenderUpdateSyncStart:
++    case ScrollingThreadRenderUpdateSyncEnd:
++        return "ScrollingThreadRenderUpdateSync";
++    case ScrollingThreadDisplayDidRefreshStart:
++    case ScrollingThreadDisplayDidRefreshEnd:
++        return "ScrollingThreadDisplayDidRefresh";
++    case ScrollingTreeDisplayDidRefresh:
++        return "ScrollingTreeDisplayDidRefresh";
++    case RenderTreeLayoutStart:
++    case RenderTreeLayoutEnd:
++        return "RenderTreeLayout";
++    case PerformOpportunisticallyScheduledTasksStart:
++    case PerformOpportunisticallyScheduledTasksEnd:
++        return "PerformOpportunisticallyScheduledTasks";
++    case WebXRLayerStartFrameStart:
++    case WebXRLayerStartFrameEnd:
++        return "WebXRLayerStartFrame";
++    case WebXRLayerEndFrameStart:
++    case WebXRLayerEndFrameEnd:
++        return "WebXRLayerEndFrame";
++    case WebXRSessionFrameCallbacksStart:
++    case WebXRSessionFrameCallbacksEnd:
++        return "WebXRSessionFrameCallbacks";
++    case ProgrammaticScroll:
++        return "ProgrammaticScroll";
++    case FixedContainerEdgeSamplingStart:
++    case FixedContainerEdgeSamplingEnd:
++        return "FixedContainerEdgeSampling";
++    case ThreadTimersStart:
++    case ThreadTimersEnd:
++        return "WebCoreThreadTimers";
++    case TimerFiredStart:
++    case TimerFiredEnd:
++        return "WebCoreTimerExecution";
++    case CoreImageRenderStart:
++    case CoreImageRenderEnd:
++        return "CoreImageRender";
++
++    case WebHTMLViewPaintStart:
++    case WebHTMLViewPaintEnd:
++        return "WebHTMLViewPaint";
++
++    case BackingStoreFlushStart:
++    case BackingStoreFlushEnd:
++        return "BackingStoreFlush";
++    case BuildTransactionStart:
++    case BuildTransactionEnd:
++        return "BuildTransaction";
++    case SyncMessageStart:
++    case SyncMessageEnd:
++        return "SyncMessage";
++    case SyncTouchEventStart:
++    case SyncTouchEventEnd:
++        return "SyncTouchEvent";
++    case InitializeWebProcessStart:
++    case InitializeWebProcessEnd:
++        return "InitializeWebProcess";
++    case RenderingUpdateRunLoopObserverStart:
++    case RenderingUpdateRunLoopObserverEnd:
++        return "RenderingUpdateRunLoopObserver";
++    case LayerTreeFreezeStart:
++    case LayerTreeFreezeEnd:
++        return "LayerTreeFreeze";
++    case FlushRemoteImageBufferStart:
++    case FlushRemoteImageBufferEnd:
++        return "FlushRemoteImageBuffer";
++    case CreateInjectedBundleStart:
++    case CreateInjectedBundleEnd:
++        return "CreateInjectedBundle";
++    case PaintSnapshotStart:
++    case PaintSnapshotEnd:
++        return "PaintSnapshot";
++    case RenderServerSnapshotStart:
++    case RenderServerSnapshotEnd:
++        return "RenderServerSnapshot";
++    case TakeSnapshotStart:
++    case TakeSnapshotEnd:
++        return "TakeSnapshot";
++    case SyntheticMomentumStart:
++    case SyntheticMomentumEnd:
++        return "SyntheticMomentum";
++    case SyntheticMomentumEvent:
++        return "SyntheticMomentumEvent";
++    case RemoteLayerTreeScheduleRenderingUpdate:
++        return "RemoteLayerTreeScheduleRenderingUpdate";
++    case DisplayLinkUpdate:
++        return "DisplayLinkUpdate";
++    case ProcessInitializeStart:
++    case ProcessInitializeEnd:
++        return "ProcessInitialize";
++    case UpdateLayerContentBuffersStart:
++    case UpdateLayerContentBuffersEnd:
++        return "UpdateLayerContentBuffers";
++
++    case CommitLayerTreeStart:
++    case CommitLayerTreeEnd:
++        return "CommitLayerTree";
++    case ProcessLaunchStart:
++    case ProcessLaunchEnd:
++        return "ProcessLaunch";
++    case InitializeSandboxStart:
++    case InitializeSandboxEnd:
++        return "InitializeSandbox";
++    case WebXRCPFrameWaitStart:
++    case WebXRCPFrameWaitEnd:
++        return "WebXRCPFrameWait";
++    case WebXRCPFrameStartSubmissionStart:
++    case WebXRCPFrameStartSubmissionEnd:
++        return "WebXRCPFrameStartSubmission";
++    case WebXRCPFrameEndSubmissionStart:
++    case WebXRCPFrameEndSubmissionEnd:
++        return "WebXRCPFrameEndSubmission";
++
++    case WakeUpAndApplyDisplayListStart:
++    case WakeUpAndApplyDisplayListEnd:
++        return "WakeUpAndApplyDisplayList";
++
++    case LayerTreeHostRenderingUpdateStart:
++    case LayerTreeHostRenderingUpdateEnd:
++        return "LayerTreeHostRenderingUpdate";
++    case WaitForCompositionCompletionStart:
++    case WaitForCompositionCompletionEnd:
++        return "WaitForCompositionCompletion";
++
++    case TextExtractionStart:
++    case TextExtractionEnd:
++        return "TextExtraction";
++
++    case RenderLayerTreeStart:
++    case RenderLayerTreeEnd:
++        return "RenderLayerTree";
++
++    case RemoteLayerTreeAnimationsUpdateStart:
++    case RemoteLayerTreeAnimationsUpdateEnd:
++        return "RemoteLayerTreeAnimationsUpdate";
++
++    case WTFRange:
++    case JavaScriptRange:
++    case WebCoreRange:
++    case WebKitRange:
++    case WebKit2Range:
++    case UIProcessRange:
++    case GPUProcessRange:
++    case GTKWPEPortRange:
++        return nullptr;
++    }
++
++    RELEASE_ASSERT_NOT_REACHED();
++}
++
++static int32_t cookie(uint64_t data)
++{
++    return static_cast<int32_t>(data ^ (data >> 32));
++}
++
++void androidTracePoint(TracePointCode code, uint64_t data1)
++{
++    if (!ATrace_isEnabled())
++        return;
++    auto name = [code] {
++        const char* name = tracePointCodeName(code);
++        return name ? name : "WebKit";
++    };
++    switch (code) {
++    // These pass the same data at their begin and their end, which tells apart what they trace: the load, the page of
++    // a main resource load, the launched process, the flush, or the number a script picked. Pair them by that data,
++    // so they pair even when they end on another thread.
++    case SubresourceLoadWillStart:
++        // A redirect begins the load again without having ended it, and the load is timed from its first begin.
++        ATrace_beginAsyncSection(name(), cookie(data1));
++        break;
++    case MainResourceLoadDidStartProvisional:
++    case FlushRemoteImageBufferStart:
++    case ProcessLaunchStart:
++    case FromJSStart:
++        ATrace_beginAsyncSection(name(), cookie(data1));
++        break;
++    case MainResourceLoadDidEnd:
++    case SubresourceLoadDidEnd:
++    case FlushRemoteImageBufferEnd:
++    case ProcessLaunchEnd:
++    case FromJSStop:
++        ATrace_endAsyncSection(name(), cookie(data1));
++        break;
++
++    // This begins on the main thread and ends on the scrolling thread, and its data is a flag at the end only.
++    case ScrollingThreadRenderUpdateSyncStart:
++        ATrace_beginAsyncSection(name(), 0);
++        break;
++    case ScrollingThreadRenderUpdateSyncEnd:
++        ATrace_endAsyncSection(name(), 0);
++        break;
++
++    // The rest begin and end on one thread, and carry a measurement or a flag rather than what they trace.
++    case VMEntryScopeStart:
++    case WebAssemblyCompileStart:
++    case WebAssemblyExecuteStart:
++    case DumpJITMemoryStart:
++    case IncrementalSweepStart:
++    case FetchCookiesStart:
++    case StyleRecalcStart:
++    case RenderTreeBuildStart:
++    case PerformLayoutStart:
++    case PaintLayerStart:
++    case AsyncImageDecodeStart:
++    case RAFCallbackStart:
++    case MemoryPressureHandlerStart:
++    case UpdateTouchRegionsStart:
++    case DisplayListRecordStart:
++    case ComputeEventRegionsStart:
++    case RenderingUpdateStart:
++    case CompositingUpdateStart:
++    case DispatchTouchEventsStart:
++    case ParseHTMLStart:
++    case DisplayListReplayStart:
++    case ScrollingThreadDisplayDidRefreshStart:
++    case RenderTreeLayoutStart:
++    case PerformOpportunisticallyScheduledTasksStart:
++    case WebXRLayerStartFrameStart:
++    case WebXRLayerEndFrameStart:
++    case WebXRSessionFrameCallbacksStart:
++    case WebHTMLViewPaintStart:
++    case BackingStoreFlushStart:
++    case BuildTransactionStart:
++    case WaitForCompositionCompletionStart:
++    case RenderLayerTreeStart:
++    case LayerTreeHostRenderingUpdateStart:
++    case SyncMessageStart:
++    case SyncTouchEventStart:
++    case InitializeWebProcessStart:
++    case RenderingUpdateRunLoopObserverStart:
++    case LayerTreeFreezeStart:
++    case CreateInjectedBundleStart:
++    case PaintSnapshotStart:
++    case RenderServerSnapshotStart:
++    case TakeSnapshotStart:
++    case SyntheticMomentumStart:
++    case ProcessInitializeStart:
++    case UpdateLayerContentBuffersStart:
++    case CommitLayerTreeStart:
++    case InitializeSandboxStart:
++    case WebXRCPFrameWaitStart:
++    case WebXRCPFrameStartSubmissionStart:
++    case WebXRCPFrameEndSubmissionStart:
++    case WakeUpAndApplyDisplayListStart:
++    case ThreadTimersStart:
++    case TimerFiredStart:
++    case CoreImageRenderStart:
++    case TextExtractionStart:
++    case RemoteLayerTreeAnimationsUpdateStart:
++        ATrace_beginSection(name());
++        break;
++
++    case VMEntryScopeEnd:
++    case WebAssemblyCompileEnd:
++    case WebAssemblyExecuteEnd:
++    case DumpJITMemoryStop:
++    case IncrementalSweepEnd:
++    case FetchCookiesEnd:
++    case StyleRecalcEnd:
++    case RenderTreeBuildEnd:
++    case PerformLayoutEnd:
++    case PaintLayerEnd:
++    case AsyncImageDecodeEnd:
++    case RAFCallbackEnd:
++    case MemoryPressureHandlerEnd:
++    case UpdateTouchRegionsEnd:
++    case DisplayListRecordEnd:
++    case ComputeEventRegionsEnd:
++    case RenderingUpdateEnd:
++    case CompositingUpdateEnd:
++    case DispatchTouchEventsEnd:
++    case ParseHTMLEnd:
++    case DisplayListReplayEnd:
++    case ScrollingThreadDisplayDidRefreshEnd:
++    case RenderTreeLayoutEnd:
++    case PerformOpportunisticallyScheduledTasksEnd:
++    case WebXRLayerStartFrameEnd:
++    case WebXRLayerEndFrameEnd:
++    case WebXRSessionFrameCallbacksEnd:
++    case ProgrammaticScroll:
++    case FixedContainerEdgeSamplingStart:
++    case FixedContainerEdgeSamplingEnd:
++    case WebHTMLViewPaintEnd:
++    case BackingStoreFlushEnd:
++    case WaitForCompositionCompletionEnd:
++    case RenderLayerTreeEnd:
++    case LayerTreeHostRenderingUpdateEnd:
++    case BuildTransactionEnd:
++    case SyncMessageEnd:
++    case SyncTouchEventEnd:
++    case InitializeWebProcessEnd:
++    case RenderingUpdateRunLoopObserverEnd:
++    case LayerTreeFreezeEnd:
++    case CreateInjectedBundleEnd:
++    case PaintSnapshotEnd:
++    case RenderServerSnapshotEnd:
++    case TakeSnapshotEnd:
++    case SyntheticMomentumEnd:
++    case ProcessInitializeEnd:
++    case UpdateLayerContentBuffersEnd:
++    case CommitLayerTreeEnd:
++    case InitializeSandboxEnd:
++    case WebXRCPFrameWaitEnd:
++    case WebXRCPFrameStartSubmissionEnd:
++    case WebXRCPFrameEndSubmissionEnd:
++    case WakeUpAndApplyDisplayListEnd:
++    case ThreadTimersEnd:
++    case TimerFiredEnd:
++    case CoreImageRenderEnd:
++    case TextExtractionEnd:
++    case RemoteLayerTreeAnimationsUpdateEnd:
++        ATrace_endSection();
++        break;
++
++    case DisplayRefreshDispatchingToMainThread:
++    case ScheduleRenderingUpdate:
++    case TriggerRenderingUpdate:
++    case ScrollingTreeDisplayDidRefresh:
++    case SyntheticMomentumEvent:
++    case RemoteLayerTreeScheduleRenderingUpdate:
++    case DisplayLinkUpdate:
++        ATrace_beginSection(name());
++        ATrace_endSection();
++        break;
++
++    case WTFRange:
++    case JavaScriptRange:
++    case WebCoreRange:
++    case WebKitRange:
++    case WebKit2Range:
++    case UIProcessRange:
++    case GPUProcessRange:
++    case GTKWPEPortRange:
++        break;
++    }
++}
++
++} // namespace WTF
++
++#endif // OS(ANDROID)
 diff --git a/Source/WTF/wtf/generic/MainThreadGeneric.cpp b/Source/WTF/wtf/generic/MainThreadGeneric.cpp
 index 6f873d07712d59da0b72512bf2fa433a67adc5d5..5d2e121d96e2b5c97ee58e4202b29846f6abf0d3 100644
 --- a/Source/WTF/wtf/generic/MainThreadGeneric.cpp

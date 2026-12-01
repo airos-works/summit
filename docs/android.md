@@ -843,11 +843,28 @@ Measured on 30 November 2026:
   cores with the highest `cpuinfo_max_freq` while the process is in the
   `top-app` cpuset; a helper thread checks twice a second (Android resets
   affinity when it moves a process between cpusets) and gives threads that
-  inherited the mask every core again; while core control parks an idle
-  X2 the kernel breaks the pin, and it is back within half a second of the
-  core's return. Hidden tabs and Summit in the background are left to
-  Android. Debug builds: `SUMMIT_WEB_MAIN_CPUS`
-  (`off`, `prime`, `big` or a CPU list) in `files/summit.env`.
+  inherited the mask every core again. Under light load core control
+  parks the X2, the kernel breaks the pin and refuses a mask of parked
+  cores only, and the thread ran on the A510s: a Speedometer-style step
+  that toggles one class (rAF, then `setTimeout(0)`; `www/asyncgap2.html`)
+  took 2.7 ms of "async" against 1.5 ms when it may use the A710s, so
+  while the X2 is parked the thread may use the next class of cores too
+  (Speedometer 8.78 / 8.81 with that against 8.97 / 8.88 X2-only).
+  Hidden tabs and Summit in the background are left to Android. Debug
+  builds: `SUMMIT_WEB_MAIN_CPUS` (`off`, `prime`, `big` or a CPU list) in
+  `files/summit.env`.
+- WebKit's trace points are Android trace sections
+  (`wtf/android/SystemTracingAndroid.cpp`): with app tracing on, perfetto
+  shows the web process's rendering updates, style, layout, painting,
+  timers and sync messages beside the scheduler's view of the threads.
+  `kit/atrace-cap.sh PAGE LABEL [SECS]` records one (scheduling, wakeups,
+  CPU frequency and `atrace_apps: "*"`) while Summit shows a page served
+  from this host; `kit/pfslices.py TRACE` (Python venv
+  `/data3/airos/summit-android/pfv`) sums the sections of the web main
+  thread and its states inside rendering updates. A trivial step's
+  rendering update on the A510s: 2.16 ms, of which style 0.60, `rAF` 0.28,
+  the layer flush and painting ~1.1; 93 % running, so it is work, not
+  waiting.
   Estimated CPU energy for a whole Speedometer run (batterystats with
   the phone treated as unplugged): 4.30 / 4.32 mAh free, 4.85 / 4.89 mAh
   on the X2 (+13 %), for a run 30 % faster.

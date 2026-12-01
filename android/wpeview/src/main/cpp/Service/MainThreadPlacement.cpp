@@ -23,6 +23,12 @@
 // every thread's affinity when it moves a process between cpusets, so a
 // helper thread checks twice a second and pins again. Threads the main
 // thread starts inherit its mask; the helper gives those every core again.
+//
+// Under light load the phone parks the prime core (WALT core control); the
+// kernel then refuses a mask of only parked cores and breaks the pin, and the
+// thread ran on the A510s: a Speedometer-style step that toggles one class
+// took 2.7 ms against 1.5 ms on the middle cores. While the prime core is
+// parked, the thread may use the next class too.
 
 #include "MainThreadPlacement.h"
 
@@ -30,6 +36,7 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -69,10 +76,13 @@ long readNumber(const char* path)
     return length > 0 ? strtol(buffer, nullptr, 10) : -1;
 }
 
-// The cores with the highest maximum frequency ("prime"), or with the two
-// highest when there is only one of the fastest kind ("big", Firefox's rule).
-// Empty when every core is alike or the frequencies cannot be read.
-bool fastestCores(bool includeNextClass, cpu_set_t& set)
+enum class NextClass : uint8_t { Never, IfSingle, Always };
+
+// The cores with the highest maximum frequency, with those of the second
+// highest too always or when there is only one of the fastest kind ("big",
+// Firefox's rule). False when every core is alike or the frequencies cannot be
+// read.
+bool fastestCores(NextClass nextClass, cpu_set_t& set)
 {
     std::vector<long> frequencies;
     for (int cpu = 0; cpu < cpuCount(); ++cpu) {
@@ -89,7 +99,8 @@ bool fastestCores(bool includeNextClass, cpu_set_t& set)
     if (distinct.size() < 2)
         return false;
     long threshold = distinct.back();
-    if (includeNextClass && std::count(frequencies.begin(), frequencies.end(), threshold) < 2)
+    if (nextClass == NextClass::Always
+        || (nextClass == NextClass::IfSingle && std::count(frequencies.begin(), frequencies.end(), threshold) < 2))
         threshold = distinct[distinct.size() - 2];
     CPU_ZERO(&set);
     for (int cpu = 0; cpu < cpuCount(); ++cpu) {
@@ -126,18 +137,30 @@ bool parseCpuList(const char* spec, cpu_set_t& set)
     return any;
 }
 
-// SUMMIT_WEB_MAIN_CPUS (debug builds read files/summit.env): "off", "prime",
-// "big", or a CPU list such as "4-7".
-bool placementCores(cpu_set_t& set)
+// SUMMIT_WEB_MAIN_CPUS (debug builds read files/summit.env): "off", "prime"
+// (the default: the fastest cores, and the next class while those are
+// parked), "big" (Firefox's rule), or a CPU list such as "4-7".
+bool placementCores(cpu_set_t& set, cpu_set_t& whileParked)
 {
     const char* spec = getenv("SUMMIT_WEB_MAIN_CPUS");
     if (!spec || !*spec)
         spec = "prime";
     if (!strcmp(spec, "off"))
         return false;
-    if (!strcmp(spec, "prime") || !strcmp(spec, "big"))
-        return fastestCores(!strcmp(spec, "big"), set);
-    return parseCpuList(spec, set);
+    bool found;
+    if (!strcmp(spec, "prime"))
+        found = fastestCores(NextClass::Never, set) && fastestCores(NextClass::Always, whileParked);
+    else if (!strcmp(spec, "big"))
+        found = fastestCores(NextClass::IfSingle, set);
+    else
+        found = parseCpuList(spec, set);
+    // Only a third class makes a fallback: with two, the next one is the
+    // little cores.
+    cpu_set_t all;
+    setAll(all);
+    if (found && (strcmp(spec, "prime") || CPU_EQUAL(&whileParked, &all)))
+        whileParked = set;
+    return found;
 }
 
 // Without the cpuset file (a kernel without CONFIG_PROC_PID_CPUSET) the
@@ -187,7 +210,8 @@ void releaseInheritedPins(pid_t mainTid, const cpu_set_t& pinned, const cpu_set_
 void start()
 {
     cpu_set_t pinned;
-    if (!placementCores(pinned))
+    cpu_set_t whileParked;
+    if (!placementCores(pinned, whileParked))
         return;
     cpu_set_t all;
     setAll(all);
@@ -195,9 +219,9 @@ void start()
         return;
 
     pid_t mainTid = gettid();
-    Logging::logDebug("MainThreadPlacement: main thread %d on %d fastest cores while on screen", mainTid,
-        CPU_COUNT(&pinned));
-    std::thread([mainTid, pinned, all] {
+    Logging::logDebug("MainThreadPlacement: main thread %d on %d fastest cores (%d while parked) while on screen",
+        mainTid, CPU_COUNT(&pinned), CPU_COUNT(&whileParked));
+    std::thread([mainTid, pinned, whileParked, all] {
         sched_setaffinity(0, sizeof(all), &all);
         // The engine is loaded by now: this thread starts with WebProcessMain.
         using HasVisiblePage = bool();
@@ -208,14 +232,16 @@ void start()
             bool onScreen = inTopApp(mainTid) && (!hasVisiblePage || hasVisiblePage());
             if (onScreen) {
                 cpu_set_t current;
-                // The kernel narrows masks to the cores that are not paused at
-                // the moment; asking again restores the rest.
-                if (sched_getaffinity(mainTid, sizeof(current), &current) || !CPU_EQUAL(&current, &pinned))
-                    sched_setaffinity(mainTid, sizeof(pinned), &pinned);
-                releaseInheritedPins(mainTid, pinned, all);
+                // The kernel narrows masks to the cores that are not parked at
+                // the moment and refuses one of parked cores only.
+                if (sched_getaffinity(mainTid, sizeof(current), &current) || !CPU_EQUAL(&current, &pinned)) {
+                    if (sched_setaffinity(mainTid, sizeof(pinned), &pinned))
+                        sched_setaffinity(mainTid, sizeof(whileParked), &whileParked);
+                }
+                releaseInheritedPins(mainTid, whileParked, all);
             } else if (wasOnScreen) {
                 sched_setaffinity(mainTid, sizeof(all), &all);
-                releaseInheritedPins(mainTid, pinned, all);
+                releaseInheritedPins(mainTid, whileParked, all);
             }
             wasOnScreen = onScreen;
             usleep(onScreen ? 500000 : 2000000);
