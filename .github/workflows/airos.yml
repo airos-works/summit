@@ -5,6 +5,11 @@
 # already released only refreshes the package pool). The engine build is
 # incremental; the first one takes hours. The pipeline itself lives in
 # airos-works/airos-ci (summit/, .github/workflows/summit.yml).
+#
+# Publishing recreates the release, so the links summitbrowser.works had to
+# the build before stop working: the build then pushes the new ones to
+# airos-works/summit-website (data/releases.json), which deploys the site.
+# SUMMIT_WEBSITE_DEPLOY_KEY is a deploy key of that repository.
 name: air/OS build
 
 on:
@@ -22,3 +27,7 @@ jobs:
     uses: airos-works/airos-ci/.github/workflows/summit.yml@main
     permissions:
       contents: write
+    with:
+      website: airos-works/summit-website
+    secrets:
+      website-deploy-key: ${{ secrets.SUMMIT_WEBSITE_DEPLOY_KEY }}
