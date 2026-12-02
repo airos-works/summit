@@ -173769,10 +173769,10 @@ index 0000000000000000000000000000000000000000..369006fd93a6a0de8fa0bd1926b7e254
 +#endif // ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
 diff --git a/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextBackgroundHaiku.cpp b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextBackgroundHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..29fd85b2ecf90d82a6d88640a20f272b2b2dd59e
+index 0000000000000000000000000000000000000000..86cd8b4f498f8586f1fddadbc49e4a82087a1377
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextBackgroundHaiku.cpp
-@@ -0,0 +1,468 @@
+@@ -0,0 +1,483 @@
 +/*
 + * Copyright (C) 2022-2025 Apple Inc. All rights reserved.
 + * Copyright (C) 2026 KunanyiOS contributors.
@@ -173812,6 +173812,7 @@ index 0000000000000000000000000000000000000000..29fd85b2ecf90d82a6d88640a20f272b
 +#include "Logging.h"
 +#include "MessageSenderInlines.h"
 +#include "ProcessActivityGroup.h"
++#include "SummitWebPagePreferences.h"
 +#include "WebExtensionContextProxyMessages.h"
 +#include "WebExtensionBackgroundListenersHaiku.h"
 +#include "WebExtensionPermission.h"
@@ -174003,6 +174004,20 @@ index 0000000000000000000000000000000000000000..29fd85b2ecf90d82a6d88640a20f272b
 +        configuration->defaultWebsitePolicies().setCustomUserAgent(WTF::move(userAgent));
 +
 +    Ref preferences = configuration->preferences();
++    // Extension pages are web pages and get what Summit gives every web page
++    // (cookieStore, Permissions, WebAuthn and the rest), as Chrome gives them;
++    // the extension's own settings below come after. An extension's pages
++    // share one web process, and the network process checks that process's
++    // messages against the preferences of the first page in it. The
++    // background page had none of these while a side panel or a tab of the
++    // extension (WebView::initialize) had them, so the side panel's first
++    // cookieStore call made the network process end the whole process
++    // (Claude in Chrome's side panel stayed blank, #305).
++#if PLATFORM(HAIKU)
++    applyHaikuWebPagePreferences(preferences);
++#else
++    applySummitWebPagePreferences(preferences);
++#endif
 +    // Opt-in diagnostics for extension-owned pages; package scripts remain unchanged.
 +    if (const char* trace = std::getenv("SUMMIT_TRACE_EXTENSION_CONSOLE"); trace && !std::strcmp(trace, "1"))
 +        preferences->setLogsPageMessagesToSystemConsoleEnabled(true);
@@ -186421,7 +186436,7 @@ index 0000000000000000000000000000000000000000..b4499b6c2b0516b29186c4eabea737cc
 +
 +} // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/Network/NetworkProcessProxy.cpp b/Source/WebKit/UIProcess/Network/NetworkProcessProxy.cpp
-index 059004a544e1f65a3930b8d253f297a0e8e6c043..14ac84ecdfb8636ae0e13e00e0a2a26155bed2bd 100644
+index 059004a544e1f65a3930b8d253f297a0e8e6c043..2f1d4c87dde33de288a494235811023a2ebd9cec 100644
 --- a/Source/WebKit/UIProcess/Network/NetworkProcessProxy.cpp
 +++ b/Source/WebKit/UIProcess/Network/NetworkProcessProxy.cpp
 @@ -31,6 +31,9 @@
@@ -186454,7 +186469,24 @@ index 059004a544e1f65a3930b8d253f297a0e8e6c043..14ac84ecdfb8636ae0e13e00e0a2a261
  #if PLATFORM(IOS_FAMILY)
      addBackgroundStateObservers();
  #endif
-@@ -1508,6 +1515,12 @@ void NetworkProcessProxy::addSession(WebsiteDataStore& store, SendParametersToNe
+@@ -693,8 +700,15 @@ void NetworkProcessProxy::logDiagnosticMessage(WebPageProxyIdentifier pageID, co
+ 
+ void NetworkProcessProxy::terminateWebProcess(WebCore::ProcessIdentifier webProcessIdentifier, IPC::MessageName invalidMessageName)
+ {
+-    if (auto process = WebProcessProxy::processForIdentifier(webProcessIdentifier))
++    if (auto process = WebProcessProxy::processForIdentifier(webProcessIdentifier)) {
++#if USE(SUMMIT)
++        // Nothing else shows why the process ended (release logging is off):
++        // a message the process's shared preferences do not allow, as a page
++        // with other preferences than the first one in it sends (#305).
++        WTFLogAlways("Summit: the network process refused a message of web process %d (%s); it is ended", process->processID(), description(invalidMessageName).characters());
++#endif
+         process->requestTermination(ProcessTerminationReason::RequestedByNetworkProcess, invalidMessageName);
++    }
+ }
+ 
+ void NetworkProcessProxy::processHasUnresponseServiceWorker(WebCore::ProcessIdentifier processIdentifier)
+@@ -1508,6 +1522,12 @@ void NetworkProcessProxy::addSession(WebsiteDataStore& store, SendParametersToNe
      // DispatchMessageEvenWhenWaitingForSyncReply flag.
      if (canSendMessage() && sendParametersToNetworkProcess == SendParametersToNetworkProcess::Yes)
          send(Messages::NetworkProcess::AddWebsiteDataStore { store.parameters() }, 0, IPC::SendOption::DispatchMessageEvenWhenWaitingForSyncReply);
@@ -186467,7 +186499,7 @@ index 059004a544e1f65a3930b8d253f297a0e8e6c043..14ac84ecdfb8636ae0e13e00e0a2a261
  }
  
  void NetworkProcessProxy::removeSession(WebsiteDataStore& websiteDataStore, CompletionHandler<void(String&&)>&& completionHandler)
-@@ -2062,6 +2075,20 @@ void NetworkProcessProxy::cookiesDidChange(PAL::SessionID sessionID)
+@@ -2062,6 +2082,20 @@ void NetworkProcessProxy::cookiesDidChange(PAL::SessionID sessionID)
          protect(websiteDataStore->cookieStore())->cookiesDidChange();
  }
  
@@ -192678,7 +192710,7 @@ index d4afb10866fa73ce4047d470aba3e73b7e4e35e2..b48831fab560fb51546c7fe9c6300eb8
  #endif
      void textCheckerStateChanged();
 diff --git a/Source/WebKit/UIProcess/WebProcessProxy.cpp b/Source/WebKit/UIProcess/WebProcessProxy.cpp
-index b05ced366d5d95cbe1f5f4f8df032cfc32c62295..1f9ede4c2ec223f7593d4ad9e09576c3b79c97b8 100644
+index b05ced366d5d95cbe1f5f4f8df032cfc32c62295..f0d7c2eb2bb9cd15decf4360dc5f97028efd01c1 100644
 --- a/Source/WebKit/UIProcess/WebProcessProxy.cpp
 +++ b/Source/WebKit/UIProcess/WebProcessProxy.cpp
 @@ -30,7 +30,10 @@
@@ -192707,7 +192739,18 @@ index b05ced366d5d95cbe1f5f4f8df032cfc32c62295..1f9ede4c2ec223f7593d4ad9e09576c3
      shutDownProcess();
  
  #if ENABLE(LOGD_BLOCKING_IN_WEBCONTENT)
-@@ -2134,6 +2145,12 @@ bool WebProcessProxy::canBeAddedToWebProcessCache() const
+@@ -1864,6 +1875,10 @@ void WebProcessProxy::processDidTerminateOrFailedToLaunch(ProcessTerminationReas
+ void WebProcessProxy::didReceiveInvalidMessage(IPC::Connection& connection, IPC::MessageName messageName, const Vector<uint32_t>& indexOfObjectFailingDecoding)
+ {
+     logInvalidMessage(connection, messageName);
++#if USE(SUMMIT)
++    // Nothing else shows why the process ended (release logging is off).
++    WTFLogAlways("Summit: web process %d sent an invalid message (%s) and is ended", processID(), description(messageName).characters());
++#endif
+ 
+     WebProcessPool::didReceiveInvalidMessage(messageName);
+ 
+@@ -2134,6 +2149,12 @@ bool WebProcessProxy::canBeAddedToWebProcessCache() const
      if (WebKit::isInspectorProcessPool(processPool()))
          return false;
  
@@ -192720,7 +192763,7 @@ index b05ced366d5d95cbe1f5f4f8df032cfc32c62295..1f9ede4c2ec223f7593d4ad9e09576c3
      return true;
  }
  
-@@ -2156,6 +2173,20 @@ void WebProcessProxy::maybeShutDown()
+@@ -2156,6 +2177,20 @@ void WebProcessProxy::maybeShutDown()
          return;
      }
  
@@ -203509,10 +203552,10 @@ index 0000000000000000000000000000000000000000..638c14c0e12f050e1731766bb41fb0f6
 +} // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/haiku/WebView.cpp b/Source/WebKit/UIProcess/haiku/WebView.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..e388ccc188860b347b785403d9385d1f7848fb1b
+index 0000000000000000000000000000000000000000..81677868dc072d6cc2d6bfa4d494a0703ab6f539
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/haiku/WebView.cpp
-@@ -0,0 +1,3717 @@
+@@ -0,0 +1,3724 @@
 +/*
 + * Copyright (C) 2013 Intel Corporation. All rights reserved.
 + *
@@ -205687,6 +205730,39 @@ index 0000000000000000000000000000000000000000..e388ccc188860b347b785403d9385d1f
 +    ScreenAwakeRequestsHaiku::singleton();
 +}
 +
++// The preferences Summit gives web pages on every system
++// (Platform/summit/SummitWebPagePreferences.cpp), then the ones that depend on
++// this one. Extension pages get them too (WebExtensionContext::
++// webViewConfiguration), so that all the pages in an extension's process
++// agree on the ones the network process checks (#305).
++void applyHaikuWebPagePreferences(WebPreferences& preferences)
++{
++    applySummitWebPagePreferences(preferences);
++#if ENABLE(MEDIA_STREAM)
++#if USE(LIBWEBRTC)
++    // Host candidates hidden behind random .local names need an mDNS
++    // responder to answer for them. air/OS has one (mdns_server); stock Haiku
++    // has none, so neither this machine nor the other peer could resolve
++    // them: there the default route's address is given instead, as browsers
++    // did before mDNS candidates. SUMMIT_WEBRTC_MDNS=0 does the same on air/OS.
++    if (!isMDNSResponderAvailable())
++        preferences.setICECandidateFilteringEnabled(false);
++#endif
++    // SpeechRecognition (Summit #159) on the system's recogniser, a Whisper
++    // model the Neural Kit runs on this machine, through the microphone
++    // permission (WebCore/Modules/speech/haiku). The interface is there
++    // where the system has the recogniser, so that pages do not offer
++    // dictation that cannot work (stock Haiku, air/OS before the kit).
++    // SUMMIT_RECOGNITION=1 shows it anyway (start() then fails with
++    // service-not-allowed), SUMMIT_RECOGNITION=0 never.
++    {
++        const char* recognition = std::getenv("SUMMIT_RECOGNITION");
++        bool enabled = recognition && *recognition ? !!std::strcmp(recognition, "0") : WebCore::SpeechRecognizer::platformRecognizerAvailable();
++        preferences.setSpeechRecognitionEnabled(enabled && !summitPreferenceOff("recognition"));
++    }
++#endif
++}
++
 +void WebView::initialize(RefPtr<API::PageConfiguration> configuration, const BMessage* initialSettings)
 +{
 +    ASSERT(RunLoop::isMain());
@@ -205749,33 +205825,7 @@ index 0000000000000000000000000000000000000000..e388ccc188860b347b785403d9385d1f
 +    configuration->preferences().setForceCompositingMode(false);
 +    configuration->preferences().setThreadedScrollingEnabled(false);
 +#endif
-+    // The preferences Summit gives web pages on every system
-+    // (Platform/summit/SummitWebPagePreferences.cpp), then the ones that
-+    // depend on this one.
-+    applySummitWebPagePreferences(configuration->preferences());
-+#if ENABLE(MEDIA_STREAM)
-+#if USE(LIBWEBRTC)
-+    // Host candidates hidden behind random .local names need an mDNS
-+    // responder to answer for them. air/OS has one (mdns_server); stock Haiku
-+    // has none, so neither this machine nor the other peer could resolve
-+    // them: there the default route's address is given instead, as browsers
-+    // did before mDNS candidates. SUMMIT_WEBRTC_MDNS=0 does the same on air/OS.
-+    if (!isMDNSResponderAvailable())
-+        configuration->preferences().setICECandidateFilteringEnabled(false);
-+#endif
-+    // SpeechRecognition (Summit #159) on the system's recogniser, a Whisper
-+    // model the Neural Kit runs on this machine, through the microphone
-+    // permission (WebCore/Modules/speech/haiku). The interface is there
-+    // where the system has the recogniser, so that pages do not offer
-+    // dictation that cannot work (stock Haiku, air/OS before the kit).
-+    // SUMMIT_RECOGNITION=1 shows it anyway (start() then fails with
-+    // service-not-allowed), SUMMIT_RECOGNITION=0 never.
-+    {
-+        const char* recognition = std::getenv("SUMMIT_RECOGNITION");
-+        bool enabled = recognition && *recognition ? !!std::strcmp(recognition, "0") : WebCore::SpeechRecognizer::platformRecognizerAvailable();
-+        configuration->preferences().setSpeechRecognitionEnabled(enabled && !summitPreferenceOff("recognition"));
-+    }
-+#endif
++    applyHaikuWebPagePreferences(configuration->preferences());
 +    auto& pool = configuration->processPool();
 +    const auto& features = configuration->windowFeatures();
 +    m_state->scriptSizedWindow = features && features->wantsPopup();
@@ -208186,10 +208236,10 @@ index 0000000000000000000000000000000000000000..635b8b6e0497ffb5ca5d77cfc0ce1cd3
 +} // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/haiku/WebViewPrivate.h b/Source/WebKit/UIProcess/haiku/WebViewPrivate.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..c2bfeac3ed6cc301758b3d6146f86575ccf91ec7
+index 0000000000000000000000000000000000000000..47303eb75aab621131d285212bba0a6eef4abd71
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/haiku/WebViewPrivate.h
-@@ -0,0 +1,268 @@
+@@ -0,0 +1,272 @@
 +/*
 +   Copyright (C) 2014 Haiku, inc.
 +
@@ -208224,6 +208274,7 @@ index 0000000000000000000000000000000000000000..c2bfeac3ed6cc301758b3d6146f86575
 +
 +namespace WebKit {
 +
++class WebPreferences;
 +#if USE(COORDINATED_GRAPHICS)
 +class AcceleratedBackingStore;
 +#endif
@@ -208456,6 +208507,9 @@ index 0000000000000000000000000000000000000000..c2bfeac3ed6cc301758b3d6146f86575
 +// The WebDriver session asked for acceptInsecureCerts: its pages load from
 +// servers whose certificates fail verification (#187). Main thread.
 +bool automationAcceptsInsecureCertsHaiku();
++// The preferences every web page gets on Haiku: Summit's
++// (applySummitWebPagePreferences), then the ones that depend on this system.
++void applyHaikuWebPagePreferences(WebPreferences&);
 +
 +} // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/haiku/WebViewStateHaiku.h b/Source/WebKit/UIProcess/haiku/WebViewStateHaiku.h

@@ -299,3 +299,55 @@ While testing, the Framework Desktop ran out of kernel ports about 100 s after
 a first test copy started there, and app_server could not start again. The
 cause is not known (#347). The rest of the testing was done in the VM.
 
+## On public sites, and a blank first side panel (2 Dec 2026, later)
+
+Checked in the same VM with CI's packages of 6d0c0697 (20261202.0817), the
+profile as above. The extension signed itself in at start with no window
+(`Summit sign-in page: loaded claude.ai`, then `got to the redirect
+address`; both tokens back in `storage.session`), and its agent worked on
+public sites:
+
+- On `en.wikipedia.org`, "Use the Wikipedia search box on this page to
+  search for WebKit, open the WebKit article, and tell me its first
+  sentence": `find` (the search input), a click, typing, Return, then a read
+  of the article, and the article's first sentence as the answer. Run again
+  from a fresh VM, it used five actions, all of them successful.
+- Its JavaScript tool ("Ran page script") answered with the article's
+  `document.title`, "Haiku (operating system) - Wikipedia". The script goes
+  through `chrome.debugger` as `Runtime.evaluate` with `replMode`,
+  `awaitPromise`, `returnByValue` and a timeout, wrapped in the labelled
+  block that checks `location.origin`. The debugger fixture's
+  `Runtime.evaluate` with the same options gave the same answer on the page.
+- `navigate` took the tab to `https://example.com/`.
+
+One bug showed up there: **the side panel stayed blank the first time it
+was opened after a start**. Closing and opening it again, or opening it
+after the extension had gone idle, worked. About a second after the click,
+the extension's web process ended, with no crash report and nothing in
+the log, taking its background page and offscreen document with it. It
+was not a crash. The network process had asked the UI process to end the
+web process for an invalid `CookiesForDOMAsync`: the claude.ai frame in the
+panel had called `cookieStore`.
+
+The preferences that the network process checks a web process's messages
+against (WebKit's shared preferences for a web process, here the Cookie
+Store API's `[EnabledBy]`) are those of the first page in the process. An
+extension's pages share one process, through their browsing context group.
+Its background page was made without Summit's web page preferences, while
+the side panel and the extension's other pages in views got them in
+`WebView::initialize`. They differed in 20 of these preferences: the Cookie
+Store API, Permissions, Push, WebAuthn, WebGPU, PeerConnection, MediaRecorder,
+the file system and more. So the panel's first `cookieStore` call ended
+the whole process. (Why a later open worked, in a process started again,
+was not looked into further.)
+
+Every page of an extension now gets the preferences Summit gives web pages
+(`applyHaikuWebPagePreferences` on Haiku, `applySummitWebPagePreferences` on
+Android, in `WebExtensionContext::webViewConfiguration`), as Chrome gives
+its extension pages the same web platform. The extension's own settings
+still come after them. The UI process now prints `Summit: the network
+process refused a message of web process N (...); it is ended` or `Summit:
+web process N sent an invalid message (...)` when it ends a process for
+this, which nothing showed before. Checked twice from a fresh start: the
+panel showed its chat on the first open, the process kept all three pages,
+and the agent answered a question about example.com (three actions).
