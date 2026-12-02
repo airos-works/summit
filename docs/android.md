@@ -93,8 +93,12 @@ build produces one APK per staged ABI.
   for API 31; the engine and the app target API 33 (minSdk).
 - `build-engine.sh` builds `SUMMIT_ENGINE_SOURCE` (default `.cache/WebKit`)
   out of tree, with ccache. Options follow cerbero's `wpewebkit` recipe, with
-  OpenSSL as the crypto backend (as on air/OS) and WebXR off.
-  `SUMMIT_ENGINE_CMAKE_EXTRA` adds CMake options.
+  OpenSSL as the crypto backend (as on air/OS) and WebXR off. arm64 builds
+  with ThinLTO (the link generates the code: ~6 minutes and ~30 GB for
+  libWPEWebKit from scratch, less with `thinlto-cache`) except for
+  instrumented PGO builds; x86_64 without. `SUMMIT_ENGINE_CMAKE_EXTRA`
+  adds CMake options; cerbero re-splits arguments at spaces, so a value
+  must not hold one.
 - `stage-engine.py` copies only the libraries the engine needs (the NEEDED
   closure of the engine, the injected bundle, the GIO TLS module and the
   GStreamer plugins Summit uses), not everything cerbero built. It renames
@@ -910,6 +914,17 @@ Measured on 30 November 2026:
   ones together (13 MB of libWPEWebKit's ~100 MB of code) instead of in link
   order. Speedometer 10.67 against 10.50, five alternating rounds (script
   -1 %, rendering -2 %); only the link changes.
+  The engine is also built with ThinLTO (`LTO_MODE=thin`): Clang writes
+  bitcode and lld inlines and optimizes across WebKit's translation units
+  before it generates the code. Speedometer 11.12 against 10.54 (+5.5 %),
+  five alternating rounds, every ThinLTO run ahead of every run without;
+  only `libWPEWebKit` differs between the two APKs. libWPEWebKit's link
+  takes ~6 minutes with 16 jobs and ~30 GB from scratch; `thinlto-cache`
+  in the build directory (pruned at 20 GB) keeps the code of unchanged
+  modules, so after a one-file change it relinks in 1.7 minutes. A ThinLTO
+  trial on 29 Nov had shown nothing, but over WebDriver, two pairs, before
+  the thread placement and page-fault work. Instrumented builds
+  (`SUMMIT_ANDROID_PGO=generate`) and x86_64 (not measured) stay without.
   Also measured: Chrome's renderer main thread runs at a higher clock on the
   same pages (2.57 against 2.46 GHz on the X2, time-weighted), and an app
   cannot ask for more here: this phone has no ADPF hint sessions and a
@@ -942,9 +957,9 @@ Measured on 30 November 2026:
 Next, in order:
 
 1. Speed and power on the phone, release builds: Speedometer 3.1 against
-   Chrome (#308: ~10.7 with the page's threads placed by core class,
-   libpas keeping empty pages 10 s and hot code linked together, against
-   Chrome's ~15; the rest is broad
+   Chrome (#308: ~11.1 with the page's threads placed by core class,
+   libpas keeping empty pages 10 s, hot code linked together and ThinLTO,
+   against Chrome's ~15; the rest is broad
    engine throughput, WebCore's DOM,
    layout and event paths 1.6-2.9x Chrome's on the same core; a PGO
    profile retrained on 1 Dec and rendering updates at the display's rate

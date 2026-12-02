@@ -48,9 +48,24 @@ esac
 # through ~100 MB of code (Speedometer 3.1 10.67 against 10.50, five alternating rounds,
 # summit#308). Android's own libraries link so.
 LINK_RELEASE="-Wl,-z,keep-text-section-prefix"
+# ThinLTO: the compiler writes bitcode and the linker optimizes across translation units (inlining
+# small functions from other files, dropping unused code) before it generates the code, in
+# parallel. Speedometer 3.1 11.12 against 10.54 with PGO, five alternating rounds, every ThinLTO
+# run ahead (summit#308). libWPEWebKit's link takes ~6 minutes and ~30 GB from scratch; the cache
+# keeps the code of unchanged modules, so after a one-file change it takes under 2. Not for
+# instrumented builds: their profile only needs to match the source, and they build faster without.
+# x86_64 (emulators) has not been measured with it.
+# (One -Wl with commas: cerbero-uninstalled re-splits its arguments at spaces, values included.)
+LTO_MODE=
+if [ "$SUMMIT_ARCH" = arm64 ] && [ "$PGO_GENERATE" = OFF ]; then
+    LTO_MODE=thin
+    LINK_RELEASE+=",--thinlto-jobs=16,--thinlto-cache-dir=$SUMMIT_ENGINE_BUILD/thinlto-cache"
+    LINK_RELEASE+=",--thinlto-cache-policy=prune_after=168h:cache_size_bytes=20g"
+fi
 if [ -f "$SUMMIT_ENGINE_BUILD/CMakeCache.txt" ] &&
     { ! grep -qx "SUMMIT_ANDROID_PGO_GENERATE:BOOL=$PGO_GENERATE" "$SUMMIT_ENGINE_BUILD/CMakeCache.txt" ||
       ! grep -qx "SUMMIT_ANDROID_PGO_USE:FILEPATH=$PGO_USE" "$SUMMIT_ENGINE_BUILD/CMakeCache.txt" ||
+      [ "$(sed -n 's/^LTO_MODE:[A-Z]*=//p' "$SUMMIT_ENGINE_BUILD/CMakeCache.txt")" != "$LTO_MODE" ] ||
       ! grep -qx "CMAKE_SHARED_LINKER_FLAGS_RELEASE:STRING=$LINK_RELEASE" "$SUMMIT_ENGINE_BUILD/CMakeCache.txt"; }; then
     RECONFIGURE=1
 fi
@@ -128,6 +143,7 @@ if [ $RECONFIGURE = 1 ] || [ ! -f "$SUMMIT_ENGINE_BUILD/build.ninja" ]; then
     # to the app's files/pgo every 10 seconds (WTF::initialize); SUMMIT_ANDROID_PGO=use:FILE.profdata
     # optimizes with the counters merged by `llvm-profdata merge`.
     OPTIONS+=(-DSUMMIT_ANDROID_PGO_GENERATE="$PGO_GENERATE" -DSUMMIT_ANDROID_PGO_USE="$PGO_USE")
+    OPTIONS+=(-DLTO_MODE="$LTO_MODE")
     # Extra options for experiments, e.g. SUMMIT_ENGINE_CMAKE_EXTRA="-DENABLE_WK_WEB_EXTENSIONS=ON".
     # shellcheck disable=SC2206
     OPTIONS+=(${SUMMIT_ENGINE_CMAKE_EXTRA:-})
