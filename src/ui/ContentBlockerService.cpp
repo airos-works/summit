@@ -36,7 +36,8 @@ namespace summit {
 namespace {
 using contentblocker::Level;
 
-constexpr const char* kNetworkList = "summit-network";
+// summit-network-1, -2...: the network rules in parts (Options::partBlocks).
+constexpr std::string_view kNetworkList = "summit-network";
 constexpr const char* kHidingList = "summit-hiding";
 // A list that does not say when it expires is checked every 4 days, as
 // EasyList asks; none more often than daily or less than fortnightly.
@@ -273,7 +274,8 @@ void ContentBlockerService::LoadSettings()
         fCompiledLevel = contentblocker::ParseLevel(compiled->value("level", std::string())).value_or(Level::Off);
         if (const auto identifiers = compiled->find("identifiers"); identifiers != compiled->end() && identifiers->is_array())
             for (const auto& identifier : *identifiers)
-                if (identifier == kNetworkList || identifier == kHidingList) fCompiled.push_back(identifier);
+                if (identifier.is_string() && (identifier.get<std::string>().starts_with(kNetworkList) || identifier == kHidingList))
+                    fCompiled.push_back(identifier);
         fNetworkRules = compiled->value("networkRules", size_t(0));
         fHidingRules = compiled->value("hidingRules", size_t(0));
         fCompiledBytes = compiled->value("bytes", int64(0));
@@ -405,14 +407,17 @@ bool ContentBlockerService::Rebuild(std::unique_lock<std::mutex>& lock)
     views.clear();
     const double convertSeconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
     std::fprintf(stderr, "Summit: content blocker (%s): %zu network rules, %zu hiding rules, %zu left out, converted in %.2f s\n",
-        contentblocker::LevelName(level), converted.network.rules, converted.hiding.rules, converted.stats.unsupported, convertSeconds);
+        contentblocker::LevelName(level), converted.NetworkRules(), converted.hiding.rules, converted.stats.unsupported, convertSeconds);
     struct Part {
-        const char* identifier;
+        std::string identifier;
         contentblocker::RuleList* list;
         std::filesystem::path path;
     };
     std::vector<Part> parts;
-    if (converted.network.rules) parts.push_back({ kNetworkList, &converted.network, fDirectory / "network.json" });
+    for (size_t i = 0; i < converted.network.size(); ++i) {
+        const std::string name = std::string(kNetworkList) + "-" + std::to_string(i + 1);
+        if (converted.network[i].rules) parts.push_back({ name, &converted.network[i], fDirectory / (name + ".json") });
+    }
     if (converted.hiding.rules) parts.push_back({ kHidingList, &converted.hiding, fDirectory / "hiding.json" });
     std::string error = parts.empty() ? "the lists have no rules" : "";
     for (auto& part : parts) {
@@ -432,7 +437,7 @@ bool ContentBlockerService::Rebuild(std::unique_lock<std::mutex>& lock)
     for (auto& part : parts) {
         const uint64 request = fNextRequest++;
         lock.unlock();
-        BWebKitCompileContentRuleList((fDirectory / "Store").c_str(), part.identifier, part.path.c_str(), BMessenger(fReplies), request);
+        BWebKitCompileContentRuleList((fDirectory / "Store").c_str(), part.identifier.c_str(), part.path.c_str(), BMessenger(fReplies), request);
         lock.lock();
         int64 size = 0;
         double seconds = 0;
@@ -444,7 +449,7 @@ bool ContentBlockerService::Rebuild(std::unique_lock<std::mutex>& lock)
             error = std::string("the engine could not compile ") + part.identifier + ": " + failure;
             break;
         }
-        std::fprintf(stderr, "Summit: content blocker: %s compiled in %.2f s, %lld bytes\n", part.identifier, seconds, (long long)size);
+        std::fprintf(stderr, "Summit: content blocker: %s compiled in %.2f s, %lld bytes\n", part.identifier.c_str(), seconds, (long long)size);
         compiled.push_back(part.identifier);
         bytes += size;
         compileSeconds += seconds;
@@ -458,10 +463,11 @@ bool ContentBlockerService::Rebuild(std::unique_lock<std::mutex>& lock)
         return false;
     }
     fError.clear();
+    const std::vector<std::string> previous = fCompiled;
     fCompiledKey = key;
     fCompiledLevel = level;
     fCompiled = compiled;
-    fNetworkRules = converted.network.rules;
+    fNetworkRules = converted.NetworkRules();
     fHidingRules = converted.hiding.rules;
     fCompiledBytes = bytes;
     fConvertSeconds = convertSeconds;
@@ -471,6 +477,11 @@ bool ContentBlockerService::Rebuild(std::unique_lock<std::mutex>& lock)
     if (fLevel.load() == level) {
         Apply(compiled);
         fActive = true;
+    }
+    // Then the lists of an earlier version or with more parts go.
+    for (const auto& old : previous) {
+        if (std::find(compiled.begin(), compiled.end(), old) == compiled.end())
+            BWebKitRemoveContentRuleList((fDirectory / "Store").c_str(), old.c_str());
     }
     return true;
 #else

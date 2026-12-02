@@ -47,9 +47,11 @@ Summit's Blocker" / "Keep Both"). Both work together: a request either blocks.
 
 ### Conversion
 
-`contentblocker::Convert()` reads the lists and writes two content rule lists:
+`contentblocker::Convert()` reads the lists and writes content rule lists:
 
-- **summit-network**: blocks for any site, then `$genericblock` page
+- **summit-network-1, -2** (parts of at most 60 000 blocks, each with every
+  exception, since an exception only cancels rules of its own list; the
+  `$important` blocks are in the last part): blocks for any site, then `$genericblock` page
   exceptions, then blocks for some sites (`$domain=`), then exceptions
   (`ignore-previous-rules`), then `$important` blocks, then page exceptions
   (`@@||site^$document`). Order matters: an `ignore-previous-rules` cancels
@@ -101,6 +103,16 @@ converter version) changed. The network list has no CSS selectors, so the
 engine parses it off its main thread (`CSSSelectorsAllowed::No`); only the
 hiding list's selectors are checked on the main thread, as WebKit requires.
 
+WebKit parses and compiles a list whole in the browser's process. The
+default lists as one network list took 380 MB more at the peak (X399), as
+two parts 230 MB, for 11 % more compiled rules. The memory freed after a
+compile stays with mimalloc (WebKit's allocator) until something asks it
+again, and the compiling thread is idle by then: 240 MB stayed in the
+browser's process (300 MB on the Pi). `ContentBlockerHaiku` does not keep
+the store between operations (its work queue's thread ends) and calls
+`WTF::releaseFastMallocFreeMemory()` three seconds after a compile, which
+brings the browser's process back to where it started (+7 MB).
+
 `ContentBlockerHaiku` adds the active lists to every page's
 `WebUserContentControllerProxy` when the page is created (before it loads)
 and to every live page when they change, and to each process pool's
@@ -136,11 +148,16 @@ fresh profile copy per run), `pageload.py`, `memtest.py`, `abptest.py`,
 
 | | Standard | Aggressive |
 | --- | --- | --- |
-| Network rules / hiding rules | 111 790 / 10 253 | 111 871 / 23 889 |
+| Blocks / exceptions / hiding rules | 109 185 / 2 594 / 10 253 | 109 266 / 2 594 / 23 889 |
 | Converting the three lists | 0.9-1.1 s | 0.9-1.0 s |
-| Compiling network / hiding | 6.8-10.7 s / 1.3-1.4 s | 6.8-8.0 s / 1.5-1.7 s |
-| Compiled rules (actions and bytecode) | 32.8 MB + 5.3 MB | 33.1 MB + 5.7 MB |
+| Compiling network (one list) / hiding | 6.8-10.7 s / 1.3-1.4 s | 6.8-8.0 s / 1.5-1.7 s |
+| Compiled rules (actions and bytecode), one network list | 32.8 MB + 5.3 MB | 33.1 MB + 5.7 MB |
 | Files in the store (with WebKit's copy of the JSON) | 60 MB + 7 MB | 58 MB + 9 MB |
+
+As two network parts (what Summit does): 4.0 + 4.2 s and 36.4 MB of
+compiled network rules at Standard; the browser's process during the first
+compile: 51 MB at the start, 277 MB at the peak, 57 MB afterwards (one list:
+22, 405, 56 MB; before the memory was released: 286 MB afterwards).
 
 At later starts the compiled lists are looked up in milliseconds and the
 first page is already blocked (CNN restored at start: 32 requests blocked).
@@ -190,6 +207,12 @@ CSS, remove, rewrite, `$csp` and `$header` fail, as expected (#321).
 (nothing blocked), Microsoft (2 blocked) and Proton (nothing blocked) work;
 YouTube plays (5 requests blocked). CNN's and Vimeo's video players did not
 start in these runs with the blocker off too: not the blocker.
+
+**Raspberry Pi 4** (4 GB, air/OS hrev60207+2968, CI packages of 1a39a84f,
+one network list): converting 2.8 s, compiling 21.9 s + 3.8 s; the browser's
+process went from 80 MB to 410 MB during the first compile (and kept it, since
+fixed). Ten Wikipedia tabs: used memory 2787 MiB off, 2825 MiB Standard;
+browser process 47 MiB either way. Page loads: see below.
 
 ## Licences
 

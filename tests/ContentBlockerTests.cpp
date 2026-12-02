@@ -244,7 +244,8 @@ int main(int argc, char** argv)
         const std::string list = "/generic.png\n/specific.png$domain=example.com\n@@||example.com^$genericblock\n"
             "##.generic\nexample.com##.specific\n@@||example.com^$generichide\n";
         Converted converted = Convert({ list }, Aggressive());
-        const std::string& network = converted.network.json;
+        Expect(converted.network.size() == 1, "one part");
+        const std::string& network = converted.network.at(0).json;
         const size_t generic = network.find("/generic"), exception = network.find("ignore-previous-rules"), specific = network.find("/specific");
         Expect(generic < exception && exception < specific && specific != std::string::npos, "genericblock order: " + network);
         const std::string& hiding = converted.hiding.json;
@@ -274,8 +275,9 @@ int main(int argc, char** argv)
         const ListInfo info = ParseListInfo(list);
         Expect(info.title == "Test list" && info.expires == 2 * 86400 && info.license == "https://example/licence", "list info");
         Converted converted = Convert({ list }, Aggressive());
-        const json network = json::parse(converted.network.json);
-        std::string text = converted.network.json;
+        Expect(converted.network.size() == 1, "one network part");
+        std::string text = converted.network.at(0).json;
+        const json network = json::parse(text);
         Expect(text.find("ads\\\\.example") != std::string::npos, "the block is there");
         Expect(text.find("bad\\\\.example") == std::string::npos, "badfilter removes a rule");
         Expect(text.find("firefox") == std::string::npos, "!#if env_firefox is false");
@@ -286,7 +288,23 @@ int main(int argc, char** argv)
         Expect(hidingText.find("\"unless-domain\":[\"*example.com\"]") != std::string::npos, "generic exception becomes unless-domain: " + hidingText);
         Expect(hidingText.find(".promo") == std::string::npos, "#@# without sites removes a selector");
         Expect(hidingText.find("\"if-domain\":[\"*example.net\"]") != std::string::npos, "site exception removes the site: " + hidingText);
-        Expect(Convert({ list }, OptionsForLevel(Level::Off)).network.json.empty(), "off converts nothing");
+        Expect(Convert({ list }, OptionsForLevel(Level::Off)).network.empty(), "off converts nothing");
+        // Parts: each has its share of the blocks and every exception; $important blocks are in the last.
+        std::string many = "@@||ok.example^\n||important.example^$important\n";
+        for (int i = 0; i < 10; ++i) many += "||ads" + std::to_string(i) + ".example^\n";
+        Options small = Aggressive();
+        small.partBlocks = 4;
+        const Converted parts = Convert({ many }, small);
+        Expect(parts.network.size() == 3, "three parts of at most four blocks: " + std::to_string(parts.network.size()));
+        size_t blocks = 0;
+        for (size_t i = 0; i < parts.network.size(); ++i) {
+            const json part = json::parse(parts.network[i].json);
+            const std::string dump = part.dump();
+            Expect(dump.find("ok\\\\.example") != std::string::npos, "every part has the exceptions: " + dump);
+            Expect((dump.find("important") != std::string::npos) == (i + 1 == parts.network.size()), "important blocks in the last part");
+            for (const auto& rule : part) blocks += rule["action"]["type"] == "block";
+        }
+        Expect(blocks == 11 && parts.NetworkRules() == 11 + 3, "every block once: " + std::to_string(blocks));
         Expect(Convert({ list }, Standard()).hiding.json.find(".ad\"") == std::string::npos, "standard has no generic hiding");
     }
     // Downloads that are not filter lists, and the cache key.
@@ -316,9 +334,14 @@ int main(int argc, char** argv)
         std::vector<std::string_view> views(texts.begin(), texts.end());
         for (Level level : { Level::Standard, Level::Aggressive }) {
             const Converted converted = Convert(views, OptionsForLevel(level));
-            const size_t network = CheckList(converted.network, std::string(LevelName(level)) + " network");
+            size_t network = 0, networkBytes = 0;
+            for (const auto& part : converted.network) {
+                network += CheckList(part, std::string(LevelName(level)) + " network");
+                networkBytes += part.json.size();
+                Expect(part.rules < 70000, "a part's size");
+            }
             const size_t hiding = CheckList(converted.hiding, std::string(LevelName(level)) + " hiding");
-            std::cout << LevelName(level) << ": " << network << " network rules (" << converted.network.json.size() / 1024
+            std::cout << LevelName(level) << ": " << network << " network rules in " << converted.network.size() << " parts (" << networkBytes / 1024
                       << " KiB), " << hiding << " hiding rules (" << converted.hiding.json.size() / 1024 << " KiB); "
                       << converted.stats.blocks << " blocks, " << converted.stats.exceptions << " exceptions, "
                       << converted.stats.pageExceptions << " page exceptions, " << converted.stats.unsupported << " unsupported, "

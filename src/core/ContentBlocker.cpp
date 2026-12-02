@@ -590,7 +590,8 @@ private:
 
     Options fOptions;
     std::unordered_set<std::string> fBadfilters;
-    std::unordered_set<std::string> fSeen;
+    // The rules written so far, by hash: a list repeats rules of another.
+    std::unordered_set<size_t> fSeen;
     // Element hiding, in the order the lists first name each selector.
     std::vector<std::string> fSelectors;
     std::unordered_map<std::string, HidingRule> fHiding;
@@ -952,7 +953,7 @@ void Converter::AddNetwork(std::string_view line)
         std::string json = "{\"trigger\":" + trigger + ",\"action\":{\"type\":\"ignore-previous-rules\"}}";
         const std::string kinds = std::string(rule.page ? "d" : "") + (rule.hidePage ? "e" : "") + (rule.genericHidePage ? "h" : "")
             + (rule.genericBlockPage ? "b" : "");
-        if (!fSeen.insert(kinds + json).second) {
+        if (!fSeen.insert(std::hash<std::string> { }(kinds + json)).second) {
             ++fStats.duplicates;
             return;
         }
@@ -970,7 +971,7 @@ void Converter::AddNetwork(std::string_view line)
 
     std::string json = "{\"trigger\":" + Trigger(rule, block) + ",\"action\":{\"type\":\""
         + (block ? "block" : "ignore-previous-rules") + "\"}}";
-    if (!fSeen.insert(json).second) {
+    if (!fSeen.insert(std::hash<std::string> { }(json)).second) {
         ++fStats.duplicates;
         return;
     }
@@ -1099,21 +1100,26 @@ Converted Converter::Finish(bool keepAlone)
         ++fStats.hiding;
     }
 
-    auto assemble = [](RuleList& list, std::initializer_list<const std::vector<std::string>*> parts) {
+    // A run of rules of one kind: rules[begin, end).
+    struct Run {
+        const std::vector<std::string>* rules;
+        size_t begin = 0, end = std::string::npos;
+    };
+    auto assemble = [](RuleList& list, std::initializer_list<Run> runs) {
         size_t size = 2;
-        for (auto* part : parts) {
-            for (const auto& rule : *part)
-                size += rule.size() + 1;
+        for (const auto& run : runs) {
+            for (size_t i = run.begin; i < std::min(run.end, run.rules->size()); ++i)
+                size += (*run.rules)[i].size() + 2;
         }
         list.json.reserve(size);
         list.json = "[";
-        for (auto* part : parts) {
-            for (const auto& rule : *part) {
+        for (const auto& run : runs) {
+            for (size_t i = run.begin; i < std::min(run.end, run.rules->size()); ++i) {
                 if (list.rules == kMaxRules)
                     break;
                 if (list.rules)
                     list.json += ",\n";
-                list.json += rule;
+                list.json += (*run.rules)[i];
                 ++list.rules;
             }
         }
@@ -1121,13 +1127,27 @@ Converted Converter::Finish(bool keepAlone)
     };
     // Page exceptions come last so that they also stop $important blocks.
     // $genericblock exceptions cancel the blocks for any site before them,
-    // not those for the site after them; $generichide ones likewise.
+    // not those for the site after them; $generichide ones likewise. An
+    // exception only cancels rules of its own list: each part has them all.
     const bool anyNetwork = !fExceptions.empty() || !fPageExceptions.empty() || !fGenericBlockPageExceptions.empty();
-    if (!fGenericBlocks.empty() || !fSiteBlocks.empty() || !fImportant.empty() || (keepAlone && anyNetwork))
-        assemble(result.network, { &fGenericBlocks, &fGenericBlockPageExceptions, &fSiteBlocks, &fExceptions, &fImportant, &fPageExceptions });
+    const size_t blocks = fGenericBlocks.size() + fSiteBlocks.size();
+    if (blocks || !fImportant.empty() || (keepAlone && anyNetwork)) {
+        const size_t perPart = std::max<size_t>(fOptions.partBlocks, 1);
+        const size_t parts = std::max<size_t>((blocks + perPart - 1) / perPart, 1);
+        const size_t generic = fGenericBlocks.size();
+        for (size_t part = 0; part < parts; ++part) {
+            // This part's share of the blocks, generic ones first.
+            const size_t first = part * blocks / parts, last = (part + 1) * blocks / parts;
+            RuleList list;
+            assemble(list, { { &fGenericBlocks, std::min(first, generic), std::min(last, generic) }, { &fGenericBlockPageExceptions },
+                { &fSiteBlocks, first > generic ? first - generic : 0, last > generic ? last - generic : 0 }, { &fExceptions },
+                { &fImportant, 0, part + 1 == parts ? std::string::npos : 0 }, { &fPageExceptions } });
+            result.network.push_back(std::move(list));
+        }
+    }
     const bool anyHiding = !fHidePageExceptions.empty() || !fGenericHidePageExceptions.empty();
     if (!universal.empty() || !genericExcept.empty() || !specific.empty() || (keepAlone && anyHiding))
-        assemble(result.hiding, { &universal, &genericExcept, &fGenericHidePageExceptions, &specific, &fHidePageExceptions });
+        assemble(result.hiding, { { &universal }, { &genericExcept }, { &fGenericHidePageExceptions }, { &specific }, { &fHidePageExceptions } });
     result.stats = fStats;
     return result;
 }
@@ -1227,7 +1247,7 @@ bool LooksLikeFilterList(std::string_view text)
 std::string ConversionKey(Level level, const std::vector<std::string_view>& lists)
 {
     // Bump when the converter's output changes for the same input.
-    constexpr std::string_view converterVersion = "summit-content-blocker-1";
+    constexpr std::string_view converterVersion = "summit-content-blocker-2";
     std::unique_ptr<EVP_MD_CTX, decltype(&EVP_MD_CTX_free)> context(EVP_MD_CTX_new(), EVP_MD_CTX_free);
     if (!context || !EVP_DigestInit_ex(context.get(), EVP_sha256(), nullptr))
         return { };
@@ -1251,6 +1271,14 @@ std::string ConversionKey(Level level, const std::vector<std::string_view>& list
         key += hex[digest[i] & 15];
     }
     return key;
+}
+
+size_t Converted::NetworkRules() const
+{
+    size_t rules = 0;
+    for (const auto& part : network)
+        rules += part.rules;
+    return rules;
 }
 
 Options OptionsForLevel(Level level)
@@ -1279,7 +1307,11 @@ std::vector<std::string> ConvertRule(std::string_view line, const Options& optio
     converter.AddLine(line);
     Converted converted = converter.Finish(true);
     std::vector<std::string> rules;
-    for (const auto* list : { &converted.network, &converted.hiding }) {
+    std::vector<const RuleList*> lists;
+    for (const auto& part : converted.network)
+        lists.push_back(&part);
+    lists.push_back(&converted.hiding);
+    for (const auto* list : lists) {
         if (list->json.size() <= 2)
             continue;
         std::string_view json(list->json);

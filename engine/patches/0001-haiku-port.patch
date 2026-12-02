@@ -193473,10 +193473,10 @@ index 0000000000000000000000000000000000000000..f5805a08e1dc6a86eccc720a1f4920f4
 +} // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/haiku/ContentBlockerHaiku.cpp b/Source/WebKit/UIProcess/haiku/ContentBlockerHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..06c96f05cd59b799b6ddbb0c1d915e9f2eb3c8fd
+index 0000000000000000000000000000000000000000..edc7377a8ef6bd1f1f7b7908f240c6d7ab3ed9e5
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/haiku/ContentBlockerHaiku.cpp
-@@ -0,0 +1,242 @@
+@@ -0,0 +1,251 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#include "config.h"
@@ -193495,6 +193495,7 @@ index 0000000000000000000000000000000000000000..06c96f05cd59b799b6ddbb0c1d915e9f
 +#include "WebUserContentControllerProxy.h"
 +#include "WebViewPrivate.h"
 +#include <WebCore/ContentExtensionError.h>
++#include <wtf/FastMalloc.h>
 +#include <wtf/FileSystem.h>
 +#include <wtf/MonotonicTime.h>
 +#include <wtf/NeverDestroyed.h>
@@ -193512,9 +193513,16 @@ index 0000000000000000000000000000000000000000..06c96f05cd59b799b6ddbb0c1d915e9f
 +
 +Ref<API::ContentRuleListStore> ContentBlockerHaiku::store(const String& path)
 +{
-+    return m_stores.ensure(path, [&] {
-+        return API::ContentRuleListStore::storeWithPath(path);
-+    }).iterator->value;
++    return API::ContentRuleListStore::storeWithPath(path);
++}
++
++void ContentBlockerHaiku::releaseCompileMemory()
++{
++    // Freed memory is returned to the system after a delay, and only when
++    // the allocator is asked again; the compiling thread is idle by then.
++    RunLoop::mainSingleton().dispatchAfter(3_s, [] {
++        WTF::releaseFastMallocFreeMemory();
++    });
 +}
 +
 +void ContentBlockerHaiku::ready(const String& identifier, RefPtr<API::ContentRuleList>&& list, std::error_code error, BMessenger reply, uint64_t request, double seconds)
@@ -193552,6 +193560,7 @@ index 0000000000000000000000000000000000000000..06c96f05cd59b799b6ddbb0c1d915e9f
 +    store(storePath)->compileContentRuleListFile(WTF::move(path), String { identifier }, WTF::move(json), selectors,
 +        [this, identifier, reply, request, start](RefPtr<API::ContentRuleList> list, std::error_code error) mutable {
 +            ready(identifier, WTF::move(list), error, reply, request, (MonotonicTime::now() - start).seconds());
++            releaseCompileMemory();
 +        });
 +}
 +
@@ -193721,10 +193730,10 @@ index 0000000000000000000000000000000000000000..06c96f05cd59b799b6ddbb0c1d915e9f
 +#endif // ENABLE(CONTENT_EXTENSIONS)
 diff --git a/Source/WebKit/UIProcess/haiku/ContentBlockerHaiku.h b/Source/WebKit/UIProcess/haiku/ContentBlockerHaiku.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..20d4289eb0daccab88fd96c657e211f6d26abe45
+index 0000000000000000000000000000000000000000..eec115cd5ad6f4681941fc86fe4ac09b1482b49c
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/haiku/ContentBlockerHaiku.h
-@@ -0,0 +1,66 @@
+@@ -0,0 +1,70 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#pragma once
@@ -193778,12 +193787,16 @@ index 0000000000000000000000000000000000000000..20d4289eb0daccab88fd96c657e211f6
 +private:
 +    friend class NeverDestroyed<ContentBlockerHaiku>;
 +    ContentBlockerHaiku() = default;
++    // A store for one operation: not kept, so that its work queue's thread,
++    // which parsed and compiled, ends and leaves its memory to be reclaimed.
 +    Ref<API::ContentRuleListStore> store(const String& path);
++    // After a compile: what it took (hundreds of megabytes for a list of a
++    // hundred thousand rules) goes back to the system.
++    void releaseCompileMemory();
 +    void ready(const String& identifier, RefPtr<API::ContentRuleList>&&, std::error_code, BMessenger reply, uint64_t request, double seconds);
 +    void apply(WebUserContentControllerProxy&);
 +    void applyEverywhere();
 +
-+    HashMap<String, Ref<API::ContentRuleListStore>> m_stores;
 +    HashMap<String, Ref<API::ContentRuleList>> m_lists;
 +    Vector<String> m_active;
 +};

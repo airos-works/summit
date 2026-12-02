@@ -61,6 +61,11 @@ ListInfo ParseListInfo(std::string_view text);
 
 struct Options {
     Level level = Level::Standard;
+    // Blocks per network rule list. WebKit parses and compiles a list whole
+    // in the browser's process: the default lists as one list took 380 MB
+    // more at the peak (X399), as two parts 230 MB, for 11 % more compiled
+    // rules (each part has every exception) and a second more.
+    size_t partBlocks = 60000;
     // Element hiding rules without a site ("##.ad-banner") on every page.
     // Off at Standard: each page then carries a style sheet of some
     // fifteen thousand selectors.
@@ -87,13 +92,14 @@ struct RuleList {
     size_t rules = 0;
 };
 
-// The lists of one level: network rules (blocks and their exceptions) and
-// element hiding, kept apart because WebKit compiles element hiding into
-// style sheets and a list holds at most 150 000 rules.
+// The lists of one level: network rules (blocks and their exceptions), in
+// parts of at most Options::partBlocks blocks, and element hiding, kept apart
+// because WebKit compiles element hiding into style sheets.
 struct Converted {
-    RuleList network;
+    std::vector<RuleList> network;
     RuleList hiding;
     Stats stats;
+    size_t NetworkRules() const;
 };
 
 // Converts the filter lists (their text, in order) for options.level;
