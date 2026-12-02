@@ -118515,7 +118515,7 @@ index d4011dc069a914499be7b756d26e1fc39e5d1905..bbe83c2eabad72d0887e8381a7c27350
      LayoutUnit translateRTLCoordinate(LayoutUnit) const;
  
 diff --git a/Source/WebCore/rendering/RenderLayer.cpp b/Source/WebCore/rendering/RenderLayer.cpp
-index 4bd303aa17e5da8a780da294d7a1337b8978d6ea..6692bcb627e9d94c33be33405fb574cdde560f94 100644
+index 4bd303aa17e5da8a780da294d7a1337b8978d6ea..a499bc4ef895cc54c74b79ab5e1d55de815b0dea 100644
 --- a/Source/WebCore/rendering/RenderLayer.cpp
 +++ b/Source/WebCore/rendering/RenderLayer.cpp
 @@ -173,6 +173,9 @@
@@ -118699,7 +118699,7 @@ index 4bd303aa17e5da8a780da294d7a1337b8978d6ea..6692bcb627e9d94c33be33405fb574cd
  void RenderLayer::clipToRect(GraphicsContext& context, GraphicsContextStateSaver& stateSaver, RegionContextStateSaver& regionContextStateSaver, const LayerPaintingInfo& paintingInfo, OptionSet<PaintBehavior> paintBehavior, const ClipRect& clipRect, BorderRadiusClippingRule rule)
  {
      bool needsClipping = !clipRect.isInfinite() && clipRect.rect() != paintingInfo.paintDirtyRect;
-@@ -3570,6 +3662,20 @@ RenderLayerFilters* RenderLayer::filtersForPainting(GraphicsContext& context, Op
+@@ -3570,6 +3662,37 @@ RenderLayerFilters* RenderLayer::filtersForPainting(GraphicsContext& context, Op
      return &ensureLayerFilters();
  }
  
@@ -118714,13 +118714,30 @@ index 4bd303aa17e5da8a780da294d7a1337b8978d6ea..6692bcb627e9d94c33be33405fb574cd
 +// load). Clips are taken from the filtered layer down instead, which bounds a
 +// descendant only by what the filtered element itself clips.
 +// SUMMIT_FILTER_BOUNDS_FROM_LAYER=0 turns this off.
++//
++// Those clips are computed as temporary clip rects, not through the clip rects
++// cache: a layer's cached PaintingClipRects keep no root, they are relative to
++// whichever root computed them first, and on a logged-in Instagram profile that was
++// the painting root. Read through the cache, the icon's region "relative to the
++// filtered layer" was the grid again (1824x1200 to 1824x3875 instead of 42x42),
++// and each paint blurred for 0.3-1.3 s as before the fix (2 Dec 2026).
++// SUMMIT_FILTER_BOUNDS_CACHED_CLIPS=1 reads the cache as before.
 +static thread_local const RenderLayer* filterBoundsRootHaiku;
++
++static bool filterBoundsUseCachedClipsHaiku()
++{
++    static const bool cached = [] {
++        const char* value = getenv("SUMMIT_FILTER_BOUNDS_CACHED_CLIPS");
++        return value && !strcmp(value, "1");
++    }();
++    return cached;
++}
 +#endif
 +
  GraphicsContext* RenderLayer::setupFilters(GraphicsContext& destinationContext, LayerPaintingInfo& paintingInfo, OptionSet<PaintLayerFlag>& paintFlags, const LayoutSize& offsetFromRoot, const ClipRect& backgroundRect)
  {
      auto* paintingFilters = filtersForPainting(destinationContext, paintFlags, paintingInfo.paintBehavior);
-@@ -3579,6 +3685,13 @@ GraphicsContext* RenderLayer::setupFilters(GraphicsContext& destinationContext,
+@@ -3579,6 +3702,13 @@ GraphicsContext* RenderLayer::setupFilters(GraphicsContext& destinationContext,
      LayoutRect filterRepaintRect = paintingFilters->dirtySourceRect();
      filterRepaintRect.move(offsetFromRoot);
  
@@ -118734,7 +118751,7 @@ index 4bd303aa17e5da8a780da294d7a1337b8978d6ea..6692bcb627e9d94c33be33405fb574cd
      auto rootRelativeBounds = calculateLayerBounds(paintingInfo.rootLayer, offsetFromRoot, { });
  
      // When the filter is applied via a transparency layer directly on the destination context (e.g. CG drop-shadow),
-@@ -3999,8 +4112,12 @@ void RenderLayer::paintLayerContents(GraphicsContext& context, const LayerPainti
+@@ -3999,8 +4129,12 @@ void RenderLayer::paintLayerContents(GraphicsContext& context, const LayerPainti
          }
  
          if (applySVGClippingMask || (!(paintFlags & PaintLayerFlag::PaintingCompositingMaskPhase) && (paintFlags & PaintLayerFlag::PaintingCompositingClipPathPhase))) {
@@ -118749,7 +118766,7 @@ index 4bd303aa17e5da8a780da294d7a1337b8978d6ea..6692bcb627e9d94c33be33405fb574cd
          }
  
          if (localPaintFlags & PaintLayerFlag::PaintingChildClippingMaskPhase) {
-@@ -5752,6 +5869,14 @@ LayoutRect RenderLayer::calculateLayerBounds(const RenderLayer* ancestorLayer, c
+@@ -5752,8 +5886,24 @@ LayoutRect RenderLayer::calculateLayerBounds(const RenderLayer* ancestorLayer, c
          // FIXME: border-radius not accounted for.
          // FIXME: Regions not accounted for.
          const RenderLayer* clippingRootLayer = flags & UseLocalClipRectExcludingCompositingIfPossible ? this : clippingRootForPainting();
@@ -118757,14 +118774,24 @@ index 4bd303aa17e5da8a780da294d7a1337b8978d6ea..6692bcb627e9d94c33be33405fb574cd
 +        // While setupFilters() measures a filtered layer, its descendants take
 +        // their clips from that layer, not from the painting root above it:
 +        // see filterBoundsRootHaiku.
++        bool clipsFromFilterRoot = false;
 +        if (auto* filterRoot = filterBoundsRootHaiku; filterRoot && clippingRootLayer && filterRoot != this && isDescendantOf(*filterRoot)
-+            && (clippingRootLayer == filterRoot || filterRoot->isDescendantOf(*clippingRootLayer)))
++            && (clippingRootLayer == filterRoot || filterRoot->isDescendantOf(*clippingRootLayer))) {
 +            clippingRootLayer = filterRoot;
-+#endif
++            // Not through the clip rects cache, which may hold rects relative to
++            // the painting root: see filterBoundsRootHaiku.
++            clipsFromFilterRoot = !filterBoundsUseCachedClipsHaiku();
++        }
++        LayoutSize offsetFromRoot = offsetFromAncestor(clippingRootLayer);
++        LayoutRect clipRect = clipRectRelativeToAncestor(clippingRootLayer, offsetFromRoot, infiniteRect, clipsFromFilterRoot);
++#else
          LayoutSize offsetFromRoot = offsetFromAncestor(clippingRootLayer);
          LayoutRect clipRect = clipRectRelativeToAncestor(clippingRootLayer, offsetFromRoot, infiniteRect);
++#endif
          if (clipRect.isInfinite())
-@@ -6299,7 +6424,10 @@ bool RenderLayer::isVisuallyNonEmpty(PaintedContentRequest* request) const
+             return infiniteRect;
+ 
+@@ -6299,7 +6449,10 @@ bool RenderLayer::isVisuallyNonEmpty(PaintedContentRequest* request) const
  void RenderLayer::styleChanged(Style::Difference diff, const Style::ComputedStyle* oldStyle)
  {
      setIsNormalFlowOnly(shouldBeNormalFlowOnly());

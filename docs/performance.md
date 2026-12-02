@@ -1,5 +1,50 @@
 # Summit performance: Speedometer 3.1 baseline, where the time goes, stress test
 
+## 2 December 2026: Instagram's grid icons again (filter bounds through the clip rects cache)
+
+A logged-in Instagram profile (https://www.instagram.com/tenlives.com.au/) held
+a core on the owner's Framework Desktop (175%) with the 30 November release. The
+profile was the 3 November one: 65-70% of the web process in
+`FEDropShadowSkiaApplier`, blurring the 36x36 grid icons' `drop-shadow`, with
+paints of 0.4-1.3 s on the main thread.
+
+The 3 November change (below) was in the build but did not take effect. It
+asks `clipRectRelativeToAncestor()` for a descendant layer's clip relative to
+the filtered icon instead of the painting root, and that read the cached
+`PaintingClipRects` of the layers in between. The cache keeps no root: its
+rects are relative to whichever root computed them first, and on this page that
+was the painting root, so the clip "relative to the icon" was Instagram's
+`overflow: hidden` grid again. A trace of both bounds per filtered paint: 42x42
+with the clip computed afresh, 1824 wide and 1200-3875 tall through the cache
+(about 3200x2100 to 3200x6800 device pixels at 175%) for every icon. The clip
+is now computed as temporary clip rects, which neither read nor fill the cache
+(`SUMMIT_FILTER_BOUNDS_CACHED_CLIPS=1` reads the cache as before). Which pass
+fills the cache first on Instagram was not identified. A page copying the grid's
+structure (an `overflow: hidden` grid, absolutely positioned overlays, the icon
+with a positioned `<div>` and `<svg>`) painted in 6.6 ms with the old code, and
+the logged-out page has no `overflow: hidden` grid: again only the logged-in
+page shows it. On the logged-in page, with the old code, `overflow: visible` on
+the grid or static positioning of the icon's children each took the longest
+paint from about 800 ms to 5-7 ms.
+
+A test copy on the desktop: CI's build of de9657d (app and engine), the same
+with the fixed libWebKit (built in CI's tree on airos-summit), a profile with
+only the owner's Instagram and Facebook cookies, the window at the owner's
+2185x1201. Same binary, with and without `SUMMIT_FILTER_BOUNDS_CACHED_CLIPS=1`:
+
+| | through the cache (as released) | fixed |
+|---|---|---|
+| reload, Paint records in a 12 s timeline | 9.4-9.8 s (11.5 s as built), longest 1.30 s | 67-79 ms, longest 5.4 ms |
+| reload, main thread busy | 84-87% (112% as built) | 6.6-7.3% |
+| 180 wheel notches at 60/s, main thread | 0.99 cores | 0.22-0.27 cores |
+| frames during it, longest gap | 33 fps, 1.27-1.30 s | 50 fps, 33 ms (220 ms once) |
+| scroll position reached | y=1009 (stuck) | y=3597-4243 |
+
+A reload now costs about 2.1 s of CPU over all threads (0.9 s main thread),
+mostly progressive JPEG decoding and JIT. The icons on screen are
+pixel-identical before and after; in `page_render` two icons differ by at most
+1/255.
+
 ## 11 November 2026: Alt-Svc file, cookie lookups, document.cookie, JPEG colour transforms (#205, #206, #207, #211)
 
 From a code review of the network stack and image decoders (issues
