@@ -212,7 +212,17 @@ start in these runs with the blocker off too: not the blocker.
 one network list): converting 2.8 s, compiling 21.9 s + 3.8 s; the browser's
 process went from 80 MB to 410 MB during the first compile (and kept it, since
 fixed). Ten Wikipedia tabs: used memory 2787 MiB off, 2825 MiB Standard;
-browser process 47 MiB either way. Page loads: see below.
+browser process 47 MiB either way. Page loads, one tab, load event of two
+runs (— no load event within 60 s):
+
+| Site | Off | Standard (requests blocked) |
+| --- | --- | --- |
+| edition.cnn.com | — / — | 19.3 / 19.5 s (29-30) |
+| dailymail.co.uk | 33.7 / 31.0 s | 15.1 / 16.6 s (65) |
+| reuters.com | 5.5 / 5.1 s | 2.6 / 3.1 s (0) |
+| bbc.com/news | 2.0 / 4.2 s | 2.6 / 2.8 s (9-16) |
+| speedtest.net | 4.2 / 4.8 s | 4.1 / 4.8 s (8-10) |
+| theguardian.com | — / 4.0 s | 4.9 / 4.7 s (12) |
 
 ## Licences
 
