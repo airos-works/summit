@@ -857,7 +857,10 @@ Measured on 30 November 2026:
   (+2 %, script time -3.5 %). The canvas raster thread (#307) takes them
   too: it ran on the X2 47 % of the time in Charts-chartjs, taking turns
   with the main thread; the three canvas suites scored 9.55 against 9.09
-  (four alternating rounds, rendering -7 %). Hidden tabs and Summit in the
+  (four alternating rounds, rendering -7 %). So do the collector's marking
+  helpers (`HeapHelper`, on the A510s 64 % of the time; the main thread
+  waits for them in each collection): Speedometer 9.16 / 9.29 / 9.26 / 9.18
+  against 8.76 / 8.76 / 8.93 / 8.92 (+4 %). Hidden tabs and Summit in the
   background are left to Android. Debug builds: `SUMMIT_WEB_MAIN_CPUS`
   (`off`, `prime`, `big` or a CPU list), `SUMMIT_WEB_JIT_CPUS` (`off` or a
   CPU list for the middle-core threads) and `SUMMIT_WEB_MID_THREADS`
