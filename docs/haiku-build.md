@@ -6,6 +6,7 @@ Summit is built twice from the same source:
 |---|---|---|
 | **air/OS** | air/OS images (x86_64 and arm64), Summit's main platform | the `latest` release |
 | **Haiku R1/beta6** | a stock Haiku R1/beta6 installation, x86_64, without air/OS's changes | the `latest-haiku` release |
+| **Haiku arm64** | a stock Haiku arm64 nightly, hrev60523 or later ([below](#haiku-on-arm64)): Haiku has no arm64 release | the `latest-haiku` release |
 
 Both builds have the same browser: tabs, sessions, bookmarks, private
 windows, extensions, developer tools, the PDF viewer, reader mode, site
@@ -26,7 +27,7 @@ them.
 | Video decoding | hardware decoders where the machine has them: NVDEC (NVIDIA), UVD (AMD Radeon Pro WX 5100), Rockchip MPP (ROCK 5), MMAL (Raspberry Pi 4) | software decoding through the Media Kit's FFmpeg add-on |
 | Web Bluetooth | the air/OS Bluetooth LE stack ([bluetooth-transport.md](bluetooth-transport.md)) | not available: Haiku's Bluetooth stack has no LE connections |
 | Default browser | set when the package is installed | your choice: Preferences → *Make Summit the Default Browser* |
-| arm64 | ROCK 5 and Raspberry Pi 4 images | x86_64 only (Haiku has no arm64 release) |
+| arm64 | ROCK 5 and Raspberry Pi 4 images | Haiku's arm64 nightly, a minimal system: no audio or video ([below](#haiku-on-arm64)) |
 
 Everything else is the same code in both builds. Pages, scripts and media
 were checked on R1/beta6 ([below](#what-was-checked-on-stock-r1beta6));
@@ -101,6 +102,84 @@ the air/OS build.
 
 The engine needs no switch for the platform: each air/OS feature is looked
 up when it is used, and is skipped when it is missing.
+
+## Haiku on arm64
+
+Haiku has no arm64 release. Its arm64 nightly images (`haiku-master-hrevN-arm64-mmc.zip`
+from [download.haiku-os.org](https://download.haiku-os.org/nightly-images/arm64/))
+are the only stock Haiku for arm64, and CI builds Summit against the nightly of
+hrev60523 (1 December 2026). The packages are in the same `latest-haiku`
+release, named `…-arm64.hpkg`, and need hrev60523 or a later nightly:
+
+```sh
+pkgman install ./summit_webkit-*-arm64.hpkg ./summit-*-arm64.hpkg
+```
+
+They need nothing else: there is no HaikuPorts repository for arm64. The About
+box says *Built for Haiku hrev60523*, and Summit updates itself from the same
+release, as on x86_64.
+
+The arm64 nightly is Haiku's *minimum* image: Haiku and a few bootstrap
+packages (bash, coreutils, FreeType, ICU, zlib, Noto). It has no Media Kit or
+Game Kit, no OpenSSL, curl, Fontconfig or Mesa, and no CA certificates. The
+arm64 `summit_webkit` therefore carries more than the x86_64 one:
+
+- OpenSSL 3.5.9 (as air/OS's `airos_openssl`), curl, nghttp2, libpsl, SQLite,
+  libxml2, libxslt, FreeType, Fontconfig, HarfBuzz, the image libraries, ICU
+  78 and the rest, built from the airos-works forks as for air/OS arm64;
+- the Mozilla CA roots (curl's extract of 5 November 2026) in
+  `lib/summit-webkit/etc/ssl`, which its curl uses;
+- Scintilla and Lexilla, for the developer tools;
+- a private Mesa with softpipe only (no LLVM for arm64 Haiku), so pages are
+  painted on the CPU without compositing, and WebGL draws on softpipe;
+- `libmedia.so` and `libgame.so`, built from the nightly's own commit, in
+  `lib/summit-webkit/lib/compat`. Every library looks there only after
+  `/boot/system/lib`, so a Haiku that has the kits uses its own.
+
+Without media_server and the Media Kit's decoders, Summit plays **no audio or
+video** on the arm64 nightly; pages, scripts, WebAssembly, WebGL and the
+rest of the browser work. The CI side is airos-ci's
+`sdk/build-release-sdk.sh arm64 r1beta6`, `deps/build-gl-private.sh arm64` and
+`summit/build-deps.sh` (`AIROS_TARGET=r1beta6`).
+
+Three things about the nightly shaped the build:
+
+- **Its kernel panics when a program runs an instruction the CPU lacks**
+  ("PANIC: unhandled exception: 0") instead of sending SIGILL. OpenSSL finds
+  the CPU's features that way on Haiku, from a library constructor, so the
+  first start of Summit took the machine down. The engine's OpenSSL there
+  takes NEON, which every ARMv8-A CPU has, and does not probe
+  (`OPENSSL_armcap` can still say otherwise).
+- **Its `recvmsg()` reports `MSG_CTRUNC` for every message without
+  descriptors** (Haiku commit aa07448701, 9 November 2026, "unix: support for
+  MSG_CTRUNC"), and the engine's IPC took each such packet for a broken one:
+  the web and network processes ended a second after they started, and every
+  tab showed *This page crashed*. The engine now ignores the flag when no
+  control data came back; a packet that really lost descriptors still fails,
+  because the descriptors that arrived are counted. Every Haiku nightly since
+  9 November, x86_64 included, has the same kernel; air/OS's kernel does not.
+- **It has no zstd**: the packages for it are zlib-compressed.
+
+### What was checked on the arm64 nightly
+
+The CI packages of Summit cc0e3fbb with these changes
+(`summit_webkit-1.10.1~git20261202.0059` and `summit-0.1.0~git20261202.0059`)
+were checked on 2 December 2026 on the unmodified hrev60523 image in QEMU 10.2
+(`-M virt -cpu cortex-a76`, 4 cores, 4 GB, ramfb, virtio disk and network,
+emulated, no KVM), with only a larger boot partition and a telnet login added
+for the test:
+
+- `pkgman install` of the two files installed them and nothing else;
+- every library of the browser and the engine's processes resolves: the
+  runtime loader logged only the optional ones (FFmpeg, Hunspell, speech)
+  and libnetwork's usual NSS lookups;
+- pages over HTTPS (example.com, Wikipedia), with the bundled CA roots;
+- text in Noto Sans, Noto Mono and the bundled emoji fonts, through the
+  engine's own Fontconfig configuration (Summit uses it when the system has
+  none);
+- WebGL drawing on softpipe, WebAssembly, and `navigator.bluetooth`
+  reporting itself unavailable;
+- quitting ends every Summit process.
 
 ## What was checked on stock R1/beta6
 

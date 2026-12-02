@@ -133037,10 +133037,10 @@ index 0000000000000000000000000000000000000000..f8ac1cf7a24ba5194e4c6660c48c3cba
 +} // namespace IPC
 diff --git a/Source/WebKit/Platform/IPC/haiku/MessagePacketHaiku.cpp b/Source/WebKit/Platform/IPC/haiku/MessagePacketHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..53c4aacc103248f7ab0b1cb310ed3c634a9adc11
+index 0000000000000000000000000000000000000000..e0e6ff1474401c5c0ce0715a4a752a76cc76a49b
 --- /dev/null
 +++ b/Source/WebKit/Platform/IPC/haiku/MessagePacketHaiku.cpp
-@@ -0,0 +1,187 @@
+@@ -0,0 +1,193 @@
 +/*
 + * Copyright (C) 2026 KunanyiOS contributors.
 + *
@@ -133158,7 +133158,13 @@ index 0000000000000000000000000000000000000000..53c4aacc103248f7ab0b1cb310ed3c63
 +            descriptors.append(UnixFileDescriptor { descriptor, UnixFileDescriptor::Adopt });
 +        }
 +    }
-+    if (invalidControl || (message.msg_flags & (MSG_TRUNC | MSG_CTRUNC))
++    // Haiku's newer kernels (the arm64 nightly of hrev60523, Summit #314)
++    // report MSG_CTRUNC for every packet without descriptors: net_socket.cpp's
++    // process_ancillary_data() sets it when there is no ancillary data at all.
++    // Only control data that came back counts. A packet that really lost
++    // descriptors still fails decode(), which counts what arrived.
++    bool controlTruncated = (message.msg_flags & MSG_CTRUNC) && (message.msg_controllen || !descriptors.isEmpty());
++    if (invalidControl || (message.msg_flags & MSG_TRUNC) || controlTruncated
 +        || static_cast<size_t>(bytes) > m_bytes.size() || descriptors.size() > attachmentMaxAmountHaiku)
 +        return Result::Error;
 +    if (!bytes)

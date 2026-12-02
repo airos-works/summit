@@ -19,10 +19,13 @@ There are two builds of every version:
 - **air/OS** (x86_64 and arm64): [the latest release](https://github.com/airos-works/summit/releases/tag/latest).
   It uses air/OS's GPU drivers, app_server and video decoders where the
   machine has them.
-- **Haiku R1/beta6** (x86_64): [the latest Haiku release](https://github.com/airos-works/summit/releases/tag/latest-haiku),
+- **Haiku R1/beta6** (x86_64) and **Haiku arm64** (a stock arm64 nightly,
+  hrev60523 or later; Haiku has no arm64 release): [the latest Haiku release](https://github.com/airos-works/summit/releases/tag/latest-haiku),
   for a stock Haiku installation without air/OS's changes. It has the same
   browser, but some features are better on air/OS: rendering and WebGL on
   the GPU, high-density screens, hardware video decoding and Web Bluetooth.
+  Haiku's arm64 nightly is a minimal system without the Media Kit, so the
+  arm64 build plays no audio or video there.
   See [Summit for air/OS and for Haiku](docs/haiku-build.md).
 
 Choose the Summit and Summit WebKit packages for your system from the build
@@ -210,7 +213,8 @@ engine builds need the air/OS/Haiku toolchain and private dependencies described
 in the [engine notes](engine/README.md). air/OS CI
 ([airos-works/airos-ci](https://github.com/airos-works/airos-ci)) makes both
 builds: the air/OS one against the air/OS SDK, and the Haiku one against an SDK
-made from the R1/beta6 release itself (`AIROS_TARGET=r1beta6`). CI builds the
+made from the R1/beta6 release itself (`AIROS_TARGET=r1beta6`; for arm64, from
+Haiku's arm64 nightly of hrev60523). CI builds the
 engine with a profile-guided optimization profile (`engine/pgo.json`) that is
 retrained from time to time.
 

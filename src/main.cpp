@@ -1741,8 +1741,31 @@ private:
         // profile's generated file (or recursively include itself).
         const char* inherited = std::getenv("SUMMIT_BASE_FONTCONFIG_FILE");
         if (!inherited) inherited = std::getenv("FONTCONFIG_FILE");
-        const std::string base = inherited && *inherited ? inherited
-            : std::string(system.Path()) + "/fonts/fonts.conf";
+        // Else the system's configuration (HaikuPorts' Fontconfig, on R1/beta6
+        // and air/OS), and without one the configuration the engine's own
+        // Fontconfig carries (lib/summit-webkit/etc/fonts, beside the
+        // libWebKit loaded here). Haiku's minimum images (the arm64 nightly,
+        // #314) have no Fontconfig: only Summit's emoji fonts were found, so
+        // pages showed digits and no letters.
+        std::string base = inherited && *inherited ? inherited : std::string(system.Path()) + "/fonts/fonts.conf";
+        // Those images' only monospaced font is Noto Mono, which Fontconfig's
+        // own aliases do not name (preferred, a strong binding: Skia takes
+        // nothing weaker for a generic family).
+        std::string extra;
+        if (!(inherited && *inherited) && access(base.c_str(), R_OK)) {
+            image_info image;
+            int32 cookie = 0;
+            while (get_next_image_info(B_CURRENT_TEAM, &cookie, &image) == B_OK) {
+                const std::filesystem::path library(image.name);
+                if (library.filename() != "libWebKit.so.1") continue;
+                const auto engine = library.parent_path().parent_path() / "etc/fonts/fonts.conf";
+                if (!access(engine.c_str(), R_OK)) {
+                    base = engine.string();
+                    extra = "<alias><family>monospace</family><prefer><family>Noto Mono</family></prefer></alias>\n";
+                }
+                break;
+            }
+        }
         auto xml = [](const std::string& value) {
             std::string escaped;
             for (char c : value) {
@@ -1758,7 +1781,7 @@ private:
             "<include ignore_missing=\"yes\">" + xml(base) + "</include>\n"
             "<dir>" + xml(directory.string()) + "</dir>\n"
             "<alias><family>emoji</family><prefer><family>Noto Color Emoji</family></prefer></alias>\n"
-            "</fontconfig>\n";
+            + extra + "</fontconfig>\n";
         const auto configPath = directory / "fonts.conf";
         if (!store(configPath, configuration.data(), configuration.size())) return false;
         return !setenv("SUMMIT_BASE_FONTCONFIG_FILE", base.c_str(), 1)
