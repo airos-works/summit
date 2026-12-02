@@ -34761,10 +34761,10 @@ index 9a18b47188ed5a3d391a6a390f9add3f5c9e1009..89ecf4ca19e9e7c29579e701dab3f50f
  
 diff --git a/Source/WebCore/contentextensions/SummitContentBlocker.cpp b/Source/WebCore/contentextensions/SummitContentBlocker.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..3b763836ef1e9c4688acdb08ec30a8228c68d63c
+index 0000000000000000000000000000000000000000..d477ec7e75619c84c7a8ab78225b4f708244bed7
 --- /dev/null
 +++ b/Source/WebCore/contentextensions/SummitContentBlocker.cpp
-@@ -0,0 +1,575 @@
+@@ -0,0 +1,576 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#include "config.h"
@@ -34787,6 +34787,7 @@ index 0000000000000000000000000000000000000000..3b763836ef1e9c4688acdb08ec30a822
 +#include "Document.h"
 +#include "DocumentInlines.h"
 +#include "DocumentLoader.h"
++#include "DocumentPage.h"
 +#include "Element.h"
 +#include "ExtensionStyleSheets.h"
 +#include "FrameLoader.h"
