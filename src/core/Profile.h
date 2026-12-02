@@ -70,6 +70,49 @@ struct AutoFillAddress {
 // Its fields with their names in profile.json (and in the AutoFill page
 // script's messages), in the order forms usually have them.
 const std::vector<std::pair<const char*, std::string AutoFillAddress::*>>& AutoFillAddressFields();
+// The shield panel's choices for a site (#319), by registrable domain
+// (CrossSiteCookieSite()).
+struct SiteShields {
+    // "Shields down": every protection off (blocker, cross-site cookies,
+    // fingerprinting, parameter stripping when #324 lands).
+    bool off = false;
+    // "" the default level, "standard", "aggressive" ("off" stays in
+    // Profile::contentBlockingOff).
+    std::string blocking;
+    // Block scripts: no JavaScript on the site's pages.
+    bool scriptsOff = false;
+    bool httpsOnly = false;
+    // #337: cookie notices are not hidden on the site.
+    bool cookieNoticesShown = false;
+    bool empty() const { return !off && blocking.empty() && !scriptsOff && !httpsOnly && !cookieNoticesShown; }
+    bool operator==(const SiteShields&) const = default;
+};
+// Everything the shield panel shows for a site: its SiteShields and its
+// entries in the profile's other per-site lists.
+struct SiteShieldChoices {
+    SiteShields shields;
+    // Profile::contentBlockingOff, crossSiteCookieSites (its third parties
+    // keep their cookies) and fingerprintingOff (#322).
+    bool blockerOff = false, crossSiteCookies = false, fingerprintingOff = false;
+    bool empty() const { return shields.empty() && !blockerOff && !crossSiteCookies && !fingerprintingOff; }
+    bool operator==(const SiteShieldChoices&) const = default;
+};
+// Applies a change from the shield panel or Preferences (kSitePermissionChange's
+// permission and state) to a site's choices: "shields" 0 down, -1 up;
+// "content-blocker" 0 off, 1 Standard, 2 Aggressive, -1 the default level;
+// "cross-site-cookies" 1 kept, -1 withheld; "fingerprinting" 0 off, -1 on;
+// "javascript" 0 off, -1 on; "https-only" 1, -1; "cookie-notices" 0 shown,
+// -1 hidden; "forget" every choice gone. False for other permissions.
+bool ApplyShieldChange(SiteShieldChoices&, const std::string& permission, int32_t state);
+// What the engine's contexts are told for a site with these choices: each
+// policy (BWebKitContext::SetSitePermission's permission) and its state, -1
+// for none of the site's own. Shields down turn the blocker, cross-site
+// cookie blocking, fingerprinting protection, cookie notice and annoyance
+// hiding off; scripts and HTTPS-only keep the site's choice.
+std::vector<std::pair<std::string, int32_t>> ShieldSitePolicies(const SiteShieldChoices&);
+// Whether Profile keeps fingerprinting protection's sites (#322,
+// fingerprintingOff): until it does, the shield panel offers no switch for it.
+bool SiteFingerprintingChoices();
 struct ProfileLoad;
 struct Profile {
     // Open windows, front to back as they were created. Older builds only
@@ -144,6 +187,17 @@ struct Profile {
     // its subdomains).
     std::string contentBlocking = "standard";
     std::set<std::string> contentBlockingOff;
+    // The shield panel's other choices per site (#319), in profile.json as
+    // "siteShields": {"example.com": {"off": true, ...}}; sites without
+    // any are not listed.
+    std::map<std::string, SiteShields> siteShields;
+    // A site's choices from here and the lists above, and setting them
+    // (false when nothing changed or site is not a usable host name).
+    SiteShieldChoices ShieldChoices(const std::string& site) const;
+    bool SetShieldChoices(const std::string& site, const SiteShieldChoices&);
+    // Every site with a choice of its own: those of siteShields and of the
+    // lists above.
+    std::set<std::string> ShieldSites() const;
     // Summit said once that its blocker and uBlock Origin were both on.
     bool contentBlockingNoticeShown = false;
     // Preferences › Privacy › Fingerprinting protection (#322, #323): pages
@@ -152,6 +206,10 @@ struct Profile {
     // (host names, CrossSiteCookieSite(); a site covers its subdomains).
     bool fingerprintingProtection = true;
     std::set<std::string> fingerprintingOff;
+    // The start page shows what the protections blocked in the last 30 days
+    // (#342; the counts are in privacy-stats.json, PrivacyStats.h). Its Hide
+    // link and Preferences › Privacy turn it off.
+    bool showPrivacyStats = true;
     std::map<std::string, ProtocolHandler> protocolHandlers;
     // A declined site registration is not prompted again until removed in Preferences.
     std::map<std::string, std::set<std::string>> declinedProtocolHandlers;

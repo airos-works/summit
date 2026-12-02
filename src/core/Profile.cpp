@@ -313,6 +313,24 @@ Profile Profile::Load(const std::filesystem::path& path, std::string& error)
             for (const auto& site : *sites)
                 if (site.is_string())
                     if (auto host = CrossSiteCookieSite(site.get<std::string>()); !host.empty()) profile.fingerprintingOff.insert(host);
+        if (auto shown = j.find("showPrivacyStats"); shown != j.end() && shown->is_boolean())
+            profile.showPrivacyStats = *shown;
+        // The shield panel's choices (#319). Unusable sites and values, and
+        // fields a newer Summit may add, are left out rather than failing
+        // the profile.
+        if (auto shields = j.find("siteShields"); shields != j.end() && shields->is_object() && shields->size() <= 10000)
+            for (const auto& [name, item] : shields->items()) {
+                const auto site = CrossSiteCookieSite(name);
+                if (site.empty() || !item.is_object()) continue;
+                SiteShields entry;
+                for (auto [key, field] : { std::pair { "off", &entry.off }, std::pair { "scriptsOff", &entry.scriptsOff },
+                        std::pair { "httpsOnly", &entry.httpsOnly }, std::pair { "cookieNoticesShown", &entry.cookieNoticesShown } })
+                    if (auto value = item.find(key); value != item.end() && value->is_boolean()) *field = value->get<bool>();
+                if (auto blocking = item.find("blocking"); blocking != item.end() && blocking->is_string()
+                    && (*blocking == "standard" || *blocking == "aggressive"))
+                    entry.blocking = *blocking;
+                if (!entry.empty()) profile.siteShields[site] = std::move(entry);
+            }
         if (auto apps = j.find("webApps"); apps != j.end() && apps->is_array() && apps->size() <= 500) {
             for (const auto& item : *apps) {
                 if (!item.is_object()) continue;
@@ -473,6 +491,106 @@ bool StorageAccessPair(const std::string& text)
     const size_t space = text.find(' ');
     return space != std::string::npos && text.size() <= 300
         && HostName(std::string_view(text).substr(0, space)) && HostName(std::string_view(text).substr(space + 1));
+}
+
+bool ApplyShieldChange(SiteShieldChoices& choices, const std::string& permission, int32_t state)
+{
+    auto& shields = choices.shields;
+    if (permission == "shields") shields.off = state == 0;
+    else if (permission == "content-blocker") {
+        // Off is a level too: a site has one of them.
+        choices.blockerOff = state == 0;
+        shields.blocking = state == 1 ? "standard" : state == 2 ? "aggressive" : "";
+    } else if (permission == "cross-site-cookies") choices.crossSiteCookies = state > 0;
+    else if (permission == "fingerprinting") choices.fingerprintingOff = state == 0;
+    else if (permission == "javascript") shields.scriptsOff = state == 0;
+    else if (permission == "https-only") shields.httpsOnly = state > 0;
+    else if (permission == "cookie-notices") shields.cookieNoticesShown = state == 0;
+    else if (permission == "forget") choices = { };
+    else return false;
+    return true;
+}
+
+std::vector<std::pair<std::string, int32_t>> ShieldSitePolicies(const SiteShieldChoices& choices)
+{
+    const auto& shields = choices.shields;
+    const bool down = shields.off;
+    const int32_t level = down || choices.blockerOff ? 0 : shields.blocking == "standard" ? 1
+        : shields.blocking == "aggressive" ? 2 : -1;
+    return {{"content-blocker", level}, {"cross-site-cookies", down || choices.crossSiteCookies ? 1 : -1},
+        {"fingerprinting", down || choices.fingerprintingOff ? 0 : -1},
+        {"cookie-notices", down || shields.cookieNoticesShown ? 0 : -1}, {"annoyances", down ? 0 : -1},
+        {"javascript", shields.scriptsOff ? 0 : -1}, {"https-only", shields.httpsOnly ? 1 : -1}};
+}
+
+namespace {
+// The sites fingerprinting protection is off for are kept by #322's
+// Profile::fingerprintingOff. Read and written through these, the shield
+// choices work with a profile that has it and one that does not yet.
+template<typename P> bool FingerprintingOff(const P& profile, const std::string& site)
+{
+    if constexpr (requires { profile.fingerprintingOff.count(site); }) return profile.fingerprintingOff.count(site) > 0;
+    else return false;
+}
+template<typename P> bool SetFingerprintingOff(P& profile, const std::string& site, bool off)
+{
+    if constexpr (requires { profile.fingerprintingOff.insert(site); })
+        return off ? profile.fingerprintingOff.insert(site).second : profile.fingerprintingOff.erase(site) > 0;
+    else return false;
+}
+template<typename P> void AddFingerprintingSites(const P& profile, std::set<std::string>& sites)
+{
+    if constexpr (requires { profile.fingerprintingOff.begin(); })
+        sites.insert(profile.fingerprintingOff.begin(), profile.fingerprintingOff.end());
+}
+template<typename P> constexpr bool HasFingerprintingSites()
+{
+    return requires(const P& profile) { profile.fingerprintingOff.begin(); };
+}
+}
+
+bool SiteFingerprintingChoices()
+{
+    return HasFingerprintingSites<Profile>();
+}
+
+SiteShieldChoices Profile::ShieldChoices(const std::string& site) const
+{
+    SiteShieldChoices choices;
+    if (auto found = siteShields.find(site); found != siteShields.end()) choices.shields = found->second;
+    choices.blockerOff = contentBlockingOff.count(site) > 0;
+    choices.crossSiteCookies = crossSiteCookieSites.count(site) > 0;
+    choices.fingerprintingOff = FingerprintingOff(*this, site);
+    return choices;
+}
+
+bool Profile::SetShieldChoices(const std::string& input, const SiteShieldChoices& choices)
+{
+    const std::string site = CrossSiteCookieSite(input);
+    if (site.empty()) return false;
+    bool changed = false;
+    auto keep = [&](std::set<std::string>& sites, bool listed) {
+        changed |= listed ? sites.insert(site).second : sites.erase(site) > 0;
+    };
+    keep(contentBlockingOff, choices.blockerOff);
+    keep(crossSiteCookieSites, choices.crossSiteCookies);
+    changed |= SetFingerprintingOff(*this, site, choices.fingerprintingOff);
+    if (choices.shields.empty()) changed |= siteShields.erase(site) > 0;
+    else if (auto& entry = siteShields[site]; !(entry == choices.shields)) {
+        entry = choices.shields;
+        changed = true;
+    }
+    return changed;
+}
+
+std::set<std::string> Profile::ShieldSites() const
+{
+    std::set<std::string> sites(contentBlockingOff.begin(), contentBlockingOff.end());
+    sites.insert(crossSiteCookieSites.begin(), crossSiteCookieSites.end());
+    for (const auto& [site, entry] : siteShields)
+        if (!entry.empty()) sites.insert(site);
+    AddFingerprintingSites(*this, sites);
+    return sites;
 }
 
 bool Profile::SetSitePermission(const std::string& permission, const std::string& origin, std::optional<bool> allowed)
@@ -670,6 +788,22 @@ bool Profile::Save(const std::filesystem::path& path, std::string& error, int64_
             {"contentBlocking", contentBlocking}, {"contentBlockingOff", contentBlockingOff},
             {"contentBlockingNoticeShown", contentBlockingNoticeShown},
             {"fingerprintingProtection", fingerprintingProtection}, {"fingerprintingOff", fingerprintingOff},
+            {"showPrivacyStats", showPrivacyStats},
+            // Only what a site has chosen: a site without choices is not listed.
+            {"siteShields", [&] {
+                json sites = json::object();
+                for (const auto& [site, entry] : siteShields) {
+                    if (entry.empty()) continue;
+                    json item = json::object();
+                    if (entry.off) item["off"] = true;
+                    if (!entry.blocking.empty()) item["blocking"] = entry.blocking;
+                    if (entry.scriptsOff) item["scriptsOff"] = true;
+                    if (entry.httpsOnly) item["httpsOnly"] = true;
+                    if (entry.cookieNoticesShown) item["cookieNoticesShown"] = true;
+                    sites[site] = std::move(item);
+                }
+                return sites;
+            }()},
             {"autoFill", autoFill}, {"formHistory", formHistory}, {"autoFillAddresses", [&] {
                 json addresses = json::array();
                 for (const auto& address : autoFillAddresses) {

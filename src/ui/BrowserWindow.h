@@ -1,4 +1,5 @@
 #pragma once
+#include "core/PageProtections.h"
 #include "core/Profile.h"
 #include "core/Suggest.h"
 #if SUMMIT_MODERN_WEBKIT
@@ -58,6 +59,7 @@ class ExtensionActionButton;
 class TabStrip;
 class ProgressLine;
 class DownloadsButton;
+class ShieldButton;
 class ZoomButton;
 class BookmarksBar;
 class AddressSuggestions;
@@ -376,6 +378,12 @@ private:
         // user agent it last gave the page (empty: the normal one).
         ResponsiveState responsive;
         std::string responsiveAgent;
+        // What Summit's protections did on the page (#319): the shield
+        // button's count and its panel. From a new page's load on; the
+        // events of the page it left (protectionsLeft, until the load
+        // finishes) are not counted.
+        PageProtections protections;
+        std::string protectionsLeft;
 #endif
     };
 #if SUMMIT_MODERN_WEBKIT
@@ -405,6 +413,26 @@ private:
     std::unique_ptr<PageTranslator> fTranslator;
     std::unique_ptr<BMessageRunner> fTranslationTimer;
     int64 fTranslationTab = 0;
+    // Block Element… (#320, BrowserWindowElementPicker.cpp): the picker in
+    // a tab's page, looked at until an element is picked, then the
+    // BlockElementWindow that makes the rule.
+    struct ElementPicker {
+        int64 tab = 0;
+        uint64 generation = 0, session = 0;
+        // The evaluation on its way ("start", "state", "preview").
+        uint64 request = 0;
+        std::string action, previewing;
+        uint32 ticks = 0;
+        BMessenger window;
+    };
+    ElementPicker fPicker;
+    std::unique_ptr<BMessageRunner> fPickerTimer;
+    void StartElementPicker(Tab&, BPoint where);
+    void PickerScript(Tab&, const char* action, const std::string& source);
+    // keep: a selector whose elements stay hidden on the page (Create).
+    void StopElementPicker(bool finishInPage, const std::string& keep = { });
+    void ElementPickerCommand(const BMessage&);
+    bool ElementPickerResult(const BMessage&);
     void WebKitFindResult(const BMessage& message);
     void WebKitCloseResult(const BMessage& message);
     void WebKitClosePrompt(const BMessage& message);
@@ -447,6 +475,32 @@ private:
     // When the panel closed because the button was clicked: that click
     // closes it, and does not open it again.
     bigtime_t fDownloadsPanelClosedAt = 0;
+    // The shield button in the address field and its panel (#319,
+    // BrowserWindowShields.cpp, ShieldPanel.h). ShieldMessage takes the
+    // engine's protection events and the panel's messages (false for
+    // others); RefreshShield shows the active tab's count and choices.
+    bool ShieldMessage(BMessage& message);
+    void ProtectionsNewPage(Tab& tab, const std::string& left, const std::string& next);
+    void RefreshShield();
+    void SetAddressShield(bool visible, size_t count, bool down);
+    // Where the panel goes: under the button, or in the mobile view under
+    // the top bar as wide as the window (width).
+    BRect ShieldPanelAnchor(float& width);
+    void ToggleShieldPanel();
+    void CloseShieldPanel(bool wait = false);
+    void SendShieldPanelState();
+    // The site of a tab's page whose protections the panel changes (empty
+    // for pages that are not on the web), its choices there, and what the
+    // panel and the debugging server (page_protections) show.
+    std::string ShieldSite(const Tab& tab) const;
+    SiteShieldChoices ShieldChoicesFor(const std::string& site) const;
+    BMessage ShieldState(const Tab& tab) const;
+    std::string ProtectionsJSON(const Tab& tab) const;
+    ShieldButton* fShieldButton = nullptr;
+    BMessenger fShieldPanel;
+    int64 fShieldPanelTab = 0;
+    bigtime_t fShieldPanelClosedAt = 0;
+    bool fShieldPanelUpdatePending = false;
     // The card Summit puts on extension store pages (core/StoreOffer.h):
     // Install Extension, or Manage Extension when it is installed.
     void UpdateStoreOffer(Tab&);
@@ -907,8 +961,10 @@ private:
     ResponsiveState fResponsiveLast;
     std::optional<rgb_color> fPagesColor;
     // A notice for the whole window (a damaged profile was restored, #93),
-    // shown in the notice bar until dismissed.
+    // shown in the notice bar until dismissed, and its buttons when it has
+    // its own (labels and the messages they send the application).
     std::string fWindowNotice;
+    std::vector<std::pair<std::string, BMessage>> fWindowNoticeButtons;
     bool fSoftwareRenderingNoticeShown = false;
     bool fSoftwareRenderingNoticePending = false;
     // A pop-up window (BrowserWindowOptions::popup).
@@ -1087,6 +1143,16 @@ private:
     void ShowBookmarkQuery(int64 id, unsigned section = 0);
     void ShowInternalPage(const std::string& url);
     void RefreshInternalPage(Tab& tab, bool force = false, bool navigate = false);
+    // Privacy statistics (#342, BrowserWindowPrivacy.cpp): the start page
+    // with its card, written into the profile's Pages folder (fStartURL when
+    // it cannot be); the Privacy Report's text; their summit-privacy: links
+    // (true when url was one); and their counts brought up to date before a
+    // reload.
+    std::filesystem::path GeneratedStartPagePath() const;
+    std::string StartPageURL();
+    std::string PrivacyReportPageHTML();
+    bool PrivacyPageRequest(Tab& tab, const std::string& source, const std::string& url);
+    void PrepareGeneratedPageReload(const Tab& tab);
     void PagesChanged();
     void BookmarksChanged();
     void RefreshBookmarks();

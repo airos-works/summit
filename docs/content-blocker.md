@@ -1,34 +1,81 @@
-# Built-in ad and tracker blocker (#318)
+# Built-in ad and tracker blocker (#318; #319-#321, #337, #341, #342)
 
 Summit blocks trackers and ads by itself, without an extension, from the
 first start, in normal and private windows, containers and web apps. It reads
-the same filter lists as uBlock Origin and Brave (EasyList, EasyPrivacy and
-uBlock Origin's Unbreak list), turns them into WebKit content rule lists (the
-format of Safari's content blockers) and has the engine compile them once into
-a bytecode file that every web process maps. Requests are matched in the web
-process before they leave it: there is no extension and no round trip per
-request.
+the same filter lists as uBlock Origin and Brave (EasyList, EasyPrivacy,
+uBlock Origin's own lists, Brave's list of CNAME trackers), turns them into
+WebKit content rule lists (the format of Safari's content blockers) and has
+the engine compile them once into a bytecode file that every web process
+maps. Requests are matched in the web process before they leave it: there is
+no extension and no round trip per request. What WebKit's format cannot say
+(scriptlets, stand-ins, procedural and generic cosmetic filters, `$csp`)
+rides in the compiled lists as notifications that Summit's engine acts on
+(below, "In the engine").
 
 ## What the user sees
 
-Preferences › Privacy › **Trackers and ads**:
+### The shield (#319)
+
+A shield button in the address field, before the lock, shows how many of
+the page's requests were stopped (blocked, served a harmless stand-in, or
+stopped as cloaked trackers); a hollow shield when the site's shields are
+down. Its panel shows:
+
+- the site and **Shields for this site** (down: the blocker, cross-site
+  cookie blocking, fingerprinting protection and cookie notice hiding are off
+  for the site);
+- what was stopped on the page, by site (registrable domain, most first) and
+  why: the filter list ("Blocked by EasyPrivacy"), "Stand-in served", or
+  "Cloaked tracker (alias of shop.tracker.example)"; cross-site cookies
+  refused, HTTPS upgrades;
+- "Cookie notice hidden" with **Show it on this site** (#337);
+- under Advanced: the site's blocking level (default, Standard, Aggressive),
+  cross-site cookies (withheld or kept), **Block scripts**, fingerprinting
+  protection, **HTTPS only**, and **Forget this site's choices**.
+
+Each change reloads the page. The choices are kept in `profile.json`
+(`siteShields`, with `contentBlockingOff`, `crossSiteCookieSites` and
+`fingerprintingOff`), and Preferences › Privacy lists the sites that have
+any. A private window's choices last for its session only. The MCP tool
+`page_protections` and `summitctl protections` give what the panel shows.
+
+### Preferences › Privacy › Trackers and ads (#318, #320, #337)
 
 - **Block trackers and ads**: Off, **Standard** (the default) or Aggressive.
   - *Standard*: the lists' network rules apply to third-party requests only
     (another site's scripts, images, frames, XHR/fetch, WebSockets, pings,
-    media, fonts), so a site's own content is never blocked, as in Brave's
-    Standard Shields. Element hiding is limited to the rules written for the
-    site shown.
-  - *Aggressive*: the network rules apply to first-party requests too, and the
-    lists' generic element hiding (some 13 600 selectors such as
-    `.ad-banner`) applies on every site.
+    media, fonts), so a site's own content is not blocked, as in Brave's
+    Standard Shields; the exception is Brave's list of trackers behind the
+    site's own names (#341), which applies to first-party requests too.
+    Element hiding: the rules written for the site, and the lists' generic
+    rules by Brave's first-party rule (an element a generic selector matches
+    is hidden only if it loads or links to another site, or is empty).
+  - *Aggressive*: the network rules apply to first-party requests too, and
+    the generic hiding rules hide what they match on every site.
   - *Off*: nothing is blocked; extensions are not affected.
-- How many rules are in use, the lists and when they were updated, and
-  **Update Now**.
-- **Sites where blocking is off**: a list with Add and Remove. A site covers
-  its subdomains (`example.com` covers `www.example.com`); pages of these
-  sites load everything from their next navigation. The shield button of #319
-  will be the quick way to add one.
+- **Hide cookie notices** (on by default, EasyList – Cookie Notices: notices
+  are hidden, never answered), and the optional **Hide social media buttons
+  and sign-in prompts**, **Hide newsletter and open-in-app pop-ups** and
+  **Hide chat widgets** (#337).
+- A status line (rules in use, when the lists were checked, what is being
+  done), **Filter Lists…** and **Update Now**.
+- **Filter Lists…** (#320): the lists with their rule counts, when each was
+  updated, its version and licence, and a switch each; the catalogue (ads,
+  privacy, security, cookie notices and annoyances, and some 40 regional
+  lists); an address field with **Add**, and **Add from File…** (filter
+  lists and hosts files); **My filters**, the user's own rules, with each line Summit does
+  not apply and why ("procedural filter of an unknown kind", "regular
+  expression WebKit cannot match"...). At the first start Summit offers the
+  regional list for the system's language once.
+- **Block Element…** (the page's context menu, #320): pick
+  an element on the page, see the candidate selectors from the most specific
+  to the most general with how many elements each matches, preview, and add
+  the rule to My filters.
+- Sites with choices of their own (from the shield panel), with Remove.
+- About Summit names the lists' licences.
+
+The privacy statistics on the start page and the Privacy Report (#342) are
+described in [browser-privacy.md](browser-privacy.md).
 
 When uBlock Origin is installed and enabled while the blocker is on, Summit
 says once that both are on and offers to turn its own blocker off ("Turn Off
@@ -38,52 +85,78 @@ Summit's Blocker" / "Keep Both"). Both work together: a request either blocks.
 
 | Part | Where |
 | --- | --- |
-| Filter list conversion (ABP/uBO syntax to content rule JSON), list catalogue, cache key | `src/core/ContentBlocker.{h,cpp}` (shared with Android) |
-| Lists built into Summit | `resources/content-blocker/*.txt`, resources 1001-1003 in `Summit.rdef` |
-| Updater, compile/apply, Preferences view | `src/ui/ContentBlockerService.{h,cpp}` |
-| Settings | `profile.json`: `contentBlocking` (`off`/`standard`/`aggressive`), `contentBlockingOff` (sites), `contentBlockingNoticeShown` |
-| Engine API | `WebKitView.h`: `BWebKitCompileContentRuleList`, `BWebKitLookUpContentRuleList`, `BWebKitSetContentRuleLists`, `BWebKitRemoveContentRuleList`, `B_WEBKIT_CONTENT_RULE_LIST_READY`; site exceptions are `BWebKitContext::SetSitePermission("content-blocker", site, 0)` |
-| Engine side | `UIProcess/haiku/ContentBlockerHaiku.{h,cpp}`, hooks in `UIProcess/haiku/WebView.cpp` |
+| Filter list conversion (ABP/uBO syntax to content rule JSON), list catalogue, cache key, diff updates, the host index for "why" | `src/core/ContentBlocker.{h,cpp}` (shared with Android) |
+| A page's protections (the shield's counts) | `src/core/PageProtections.{h,cpp}` (shared) |
+| Lists built into Summit, scriptlets, stand-ins, Summit's scripts | `resources/content-blocker/` (README.md there), resources 1001-1014 in `Summit.rdef` |
+| Updater, compile/apply, lists, My filters, switches | `src/ui/ContentBlockerService.{h,cpp}` |
+| Preferences, Filter Lists window, licences | `src/ui/ContentBlockerPreferences.{h,cpp}` |
+| Shield button and panel | `src/ui/ShieldPanel.{h,cpp}`, `src/ui/BrowserWindowShields.cpp` |
+| Block Element… | `src/ui/BlockElementWindow.{h,cpp}`, `src/ui/BrowserWindowElementPicker.cpp`, `resources/content-blocker/picker.js` |
+| Engine events | `src/ui/ProtectionEvents.{h,cpp}` |
+| Settings | `profile.json`: `contentBlocking` (`off`/`standard`/`aggressive`), `contentBlockingOff` (sites), `siteShields`, `contentBlockingNoticeShown`; the profile's `ContentBlocker/settings.json` (lists on and off, lists added, switches, validators) and `my-filters.txt` |
+| Engine API | `WebKitView.h`: `BWebKitCompileContentRuleList`, `BWebKitLookUpContentRuleList`, `BWebKitSetContentRuleLists`, `BWebKitRemoveContentRuleList`, `B_WEBKIT_CONTENT_RULE_LIST_READY`, `BWebKitSetCloakedTrackerHosts`, `B_WEBKIT_PROTECTION_EVENT`; per-site choices are `BWebKitContext::SetSitePermission` (`content-blocker` 0/1/2, `cookie-notices` 0, `annoyances` 0, `javascript` 0, `https-only` 1, `cross-site-cookies`, `fingerprinting`) |
+| Engine side | `UIProcess/haiku/ContentBlockerHaiku.{h,cpp}` and `WebView.cpp`; `WebCore/contentextensions/SummitContentBlocker.{h,cpp}` and its hooks (`ContentExtensionsBackend.cpp`, `DocumentLoader`, `LocalFrame::injectUserScripts`, `ImageLoader`); `WebCore/platform/network/curl/CurlCloakedTrackersHaiku.{h,cpp}` |
 
 ### Conversion
 
-`contentblocker::Convert()` reads the lists and writes content rule lists:
+`contentblocker::Convert()` reads the lists and writes content rule lists in
+four groups, each a set of compiled lists that the engine turns on and off
+per page: **summit** (ads, privacy, security, regional, added lists and My
+filters), **summit-cname** (Brave's first-party CNAME trackers, #341),
+**summit-cookies** (Hide cookie notices) and **summit-annoyances** (the other
+switches). Each group `P` has:
 
-- **summit-network-1, -2** (parts of at most 60 000 blocks, each with every
+- **P-network-1, -2...** (parts of at most 60 000 blocks, each with every
   exception, since an exception only cancels rules of its own list; the
-  `$important` blocks are in the last part): blocks for any site, then `$genericblock` page
-  exceptions, then blocks for some sites (`$domain=`), then exceptions
-  (`ignore-previous-rules`), then `$important` blocks, then page exceptions
-  (`@@||site^$document`). Order matters: an `ignore-previous-rules` cancels
-  the rules before it that match the same load, so a `$genericblock`
-  exception spares the site's own rules.
-- **summit-hiding**: element hiding (`css-display-none`), generic rules first
-  so that WebKit compiles those without conditions into one style sheet shared
-  by every page, then `$generichide` page exceptions (which also keep that
-  style sheet off the page), then rules with sites (`if-domain`), then
-  `$elemhide` and `$document` page exceptions.
+  `$important` blocks are in the last part): blocks for any site, then
+  `$genericblock` page exceptions, then blocks for some sites (`$domain=`),
+  then exceptions (`ignore-previous-rules`), then `$important` blocks, then
+  page exceptions (`@@||site^$document`). Order matters: an
+  `ignore-previous-rules` cancels the rules before it that match the same
+  load, so a `$genericblock` exception spares the site's own rules.
+  `$redirect=` and `$redirect-rule=` become `redirect` actions to the
+  stand-in as a `data:` address (`$redirect-rule` marked
+  `#summit-redirect-rule`, which the engine strips).
+- **P-hiding**: element hiding (`css-display-none`) for sites, `$generichide`
+  and `$elemhide` page exceptions; and as `notify` actions on document loads:
+  scriptlets (`##+js(...)`), procedural filters (`:has-text()`, `:upward()`,
+  `:matches-css()`, `:remove()`, `:style()`...), `:style()` rules and the
+  marker of Standard's generic hiding. Its first rule, which matches
+  nothing, carries the group's library: the scriptlets its rules use, the
+  procedural engine, `generic.js` and the generic selectors by class and id.
+- **P-aggressive**: the generic hiding rules as plain `css-display-none`,
+  compiled into one style sheet shared by every page; off at Standard.
+- **P-csp**: `$csp=` rules as `modify-headers` actions (a response's
+  Content-Security-Policy), which the engine adds to the document's policy.
+
+An exception only cancels rules of its own content rule list, but in uBlock
+Origin and Brave, which make one engine of all their lists, a page-wide
+exception of one list applies to every list. So the main group's page
+exceptions (`$document`, `$elemhide`, `$generichide`, `$genericblock`, My
+filters' among them; `contentblocker::PageExceptions()`) are converted with
+each other group as one more list of its own: EasyList's
+`@@||browserbench.org^$generichide` turns the cookie notice list's generic
+hiding off there too.
 
 What is converted: `||host^`, `|`, `^`, `*` and plain patterns; the regular
 expressions WebKit's URL filter parser accepts (no alternation, counted
-repetition, lookaround or `\b`; `\d` and `\w` become classes); `$third-party`,
-`$first-party` and their aliases, every request type (a rule without types
-applies to every request but the page itself and pop-ups, as in Adblock Plus;
-`resource-type` is always listed, because a rule without it would also block
-top-level pages); `$domain=` (`if-domain`/`unless-domain`; entities such as
-`google.*` and non-ASCII names cannot be expressed and are dropped);
-`$match-case`, `$important`, `$badfilter`, `@@` exceptions; `##`/`#@#` element
-hiding with plain CSS selectors (`:has()` is native in WebKit); uBlock
-Origin's `!#if` blocks (Summit is none of the environments they name);
+repetition, lookaround or `\b`; `\d` and `\w` become classes);
+`$third-party`, `$first-party` and their aliases, every request type (a rule
+without types applies to every request but the page itself and pop-ups, as in
+Adblock Plus); `$domain=` (`if-domain`/`unless-domain`; entities such as
+`google.*` are written out for network rules and become per-document rules
+for hiding); `$match-case`, `$important`, `$badfilter`, `@@` exceptions;
+`$redirect`, `$redirect-rule`, `$csp`; `##`/`#@#` element hiding, `##+js`
+scriptlets (uBlock Origin's trusted ones only from uBlock Origin's own lists
+and My filters), procedural filters; uBlock Origin's `!#if` blocks;
 hosts-file lines.
 
-What is left out and counted (`content_blocker` MCP tool, log): scriptlets
-(`##+js`), procedural selectors (`:has-text()`, `:upward()`...), HTML filters,
-`$redirect`/`$redirect-rule` (their point is the stand-in script; blocking
-alone breaks what they fix), `$removeparam`, `$csp`, `$header`, `$replace`,
-`$denyallow`, `$to`, `$method`, `$specifichide`, `$document` blocks and a
-block of everything (`*$third-party`). With the default lists that is
-about 2 000 of 220 000 lines. Cosmetic filtering beyond plain selectors,
-scriptlets and stand-ins are #321.
+What is left out and counted (`content_blocker` MCP tool, log, and per line
+for My filters): HTML filters (`##^`), `$removeparam` (#324), `$header`,
+`$replace`, `$urlskip`, `$denyallow`, `$to`, `$method`, `$document` blocks,
+`$popunder`, regular expressions WebKit cannot match, and a block of
+everything (`*$third-party`). With the default lists that is about 5 300 of
+230 000 lines, mostly `$document` blocks (badware) and `$removeparam`.
 
 One rule WebKit cannot parse fails the whole list, so the converter only
 writes regular expressions it built itself or checked against WebKit's
@@ -91,17 +164,120 @@ subset; `tests/ContentBlockerTests.cpp` compiles every generated expression of
 the real lists and checks the JSON shape. A list that fails to compile all the
 same leaves the lists compiled before in use.
 
+### In the engine (#321, #337)
+
+WebKit's content rule lists only block, hide with CSS, upgrade, redirect and
+modify headers. `SummitContentBlocker.cpp` adds the rest for lists whose
+identifier starts with `summit-` (other lists, such as extensions'
+declarativeNetRequest, are untouched):
+
+- **Standard or Aggressive per page.** The main frame's navigation leaves the
+  `-aggressive` lists off at Standard and adds the marker
+  `summit-level-standard` to the lists it leaves off; WebCore then spares
+  first-party requests (same registrable domain as the page) from every
+  Summit list but `summit-cname-*`, and requests to the page's own host
+  from those too. It does not even run the spared lists for them (their
+  automata for every image of a page were 15 % of Speedometer's NewsSite
+  suites); document loads still run them, for their `notify` actions.
+  Levels and sites change per page with no recompiling.
+- **Document start.** On a document load the lists' `notify` actions are
+  collected on its `DocumentLoader` and run when the document starts, before
+  any of the page's scripts: scriptlets in the page's world (or Summit's
+  isolated world, as each asks), procedural filters and generic hiding in
+  the isolated world, `:style()` rules as user style sheets. Site-specific
+  hiding comes from WebKit's own sheets, applied before the first paint.
+- **Generic hiding at Standard** (`generic.js`): the classes and ids on the
+  page are looked up in the library's map, so only selectors that can match
+  are tried; a match is hidden if it (or what it contains) loads or links to
+  another site, kept if it loads the page's own site, otherwise hidden unless
+  it has real text (shown again if it fills with the page's own content).
+  New elements are looked at once per frame (a `MutationObserver`).
+- **Generic cookie notice and annoyance hiding** (lists whose point it is,
+  at every level): their selectors that start with a class or id are looked
+  up by the same `generic.js` and hidden whoever's content they match.
+  `generic.js` hands those the page's classes and ids call for to the
+  engine, which adds them to a style sheet of the document
+  (`summit-cookies-generic`, `summit-annoyances-generic`) and restyles only
+  the elements they match. As plain style rules for every page, the cookie
+  list's 15 000 such selectors made every style resolver of a page a few
+  milliseconds slower to build (Speedometer's charts and dashboard suites
+  build many: +20 %).
+- **What generic hiding costs.** `generic.js`'s `MutationObserver` over the
+  whole document makes every DOM change dearer: WebCore keeps mutation
+  records and transient registrations for it, and the isolated world wraps
+  every added node. Forced on for Speedometer's TodoMVC suites (which only
+  change the DOM) it costs 40-60 % there, as Brave's cosmetic filtering
+  script (the same kind of observer) would. EasyList excepts
+  browserbench.org from generic hiding (`$generichide`), as uBlock Origin
+  and Brave honour; a native watch of class and id tokens would take the
+  observer away (#351).
+- **Stand-ins.** A Summit `$redirect` wins over blocking (as in uBlock
+  Origin); a `$redirect-rule` only replaces a request something blocks.
+- **$csp.** The policies are added to the document's response as
+  Content-Security-Policy headers.
+- **Collapsing.** A frame or image Summit's lists blocked is given
+  `display: none`, so no empty box is left.
+- **Events.** Each blocked, redirected or cloaked request, refused cross-site
+  cookies, an HTTPS upgrade and a hidden cookie notice reach the
+  application as `B_WEBKIT_PROTECTION_EVENT` (from
+  `contentRuleListNotification`, which the web process sends for every
+  request a list acted on, with the request's type added as a
+  `summit:type:` notification; cloaked requests and refused cookies come
+  from the network process, `NetworkProcessProxy::ProtectionEventHaiku`).
+- **Cookie notices.** Two seconds after the main frame's load, when the
+  cookie notice lists are on, the engine looks whether their rules hide an
+  element of the page (by the classes and ids of the page's elements); if so
+  the panel says "Cookie notice hidden". It says so too when a cookie notice
+  list blocked a request of the page (most notices come from a consent
+  platform's script, cookielaw.org, privacy-center.org, ketchcdn.com: blocked,
+  the notice never shows).
+
+### CNAME uncloaking (#341)
+
+Some trackers hide behind a name of the site: `metrics.shop.example` is an
+alias (CNAME) of `shop.tracker.example`, so lists that block the tracker's
+host miss it and cookie rules take it for the site. Summit's network process
+looks up each request's host with its canonical name (`getaddrinfo` with
+`AI_CANONNAME`: the end of the alias chain) on a small pool of threads,
+started with the request, beside libcurl's own lookup, and keeps the answer
+ten minutes (failures 30 s, at most 4096 hosts). A request whose canonical
+name is one of the tracker hosts the application gave
+(`BWebKitSetCloakedTrackerHosts`: the hosts of the blocker's `||host^` rules,
+about 98 000 with the default lists), or under one, on another site than the
+host, is taken (as in Brave) for a request to the tracker from another site
+and stopped before it is sent: at once when the answer is known, otherwise
+when libcurl has connected (for https, after the TLS handshake) and is about
+to send it (a prerequest callback, which waits up to 150 ms for the lookup;
+it is almost always done by then, since it started first). That includes
+aliases the lists name themselves (EasyPrivacy names many, such as
+`ea.greenweez.com`, an alias of `et1.eulerian.net`): Standard spares them in
+the web process as the site's own requests, and only the canonical name
+shows them for a third party's. The panel shows it as a cloaked tracker with
+both names. Top documents and
+preconnects are not checked; nor are pages whose blocker is off (the UI
+process tells the network process per page), nor any request when a proxy
+resolves names (#330).
+
+Cookies set by a response from a name of the page's site that is an alias
+of another site's host last at most 7 days (`Max-Age=604800` added when they
+would last longer), as Safari's ITP caps them.
+
+Brave's own list of known cloaked first-party names
+(`brave-firstparty-cname.txt`) is a default list: those names are blocked
+by the lists at once, at Standard too.
+
 ### Compiling and applying
 
 `ContentBlockerService` keeps its state in the profile's `ContentBlocker`
-folder: `settings.json` (what was compiled from what, list validators),
-`Lists/` (downloaded lists) and `Store/` (the compiled lists,
-`API::ContentRuleListStore`). At start it looks the compiled lists up
-(milliseconds) and applies them before the first page loads; it converts
-and compiles again only when the key (`ConversionKey`: level, list texts,
-converter version) changed. The network list has no CSS selectors, so the
-engine parses it off its main thread (`CSSSelectorsAllowed::No`); only the
-hiding list's selectors are checked on the main thread, as WebKit requires.
+folder: `settings.json` (what was compiled from what, list validators, the
+user's list choices), `Lists/` (downloaded lists), `my-filters.txt` and
+`Store/` (the compiled lists, `API::ContentRuleListStore`). At start it looks
+the compiled lists up (milliseconds) and applies them before the first page
+loads; it converts and compiles a group again only when its key
+(`ConversionKey`: list texts, resources, converter version) changed. The
+network lists have no CSS selectors, so the engine parses them off its main
+thread (`CSSSelectorsAllowed::No`); only the hiding lists' selectors are
+checked on the main thread, as WebKit requires.
 
 WebKit parses and compiles a list whole in the browser's process. The
 default lists as one network list took 380 MB more at the peak (X399), as
@@ -119,22 +295,23 @@ and to every live page when they change, and to each process pool's
 controller for service workers. Pages of extensions are left alone. The lists
 reach the network process too, which applies them to pings and beacons.
 
-A site the user excepted: the main-frame navigation's website policies
-disable Summit's lists by identifier (`ContentExtensionEnablement`), which
-leaves extensions' lists (declarativeNetRequest) alone.
-
-Each page counts the requests Summit's lists blocked
-(`contentRuleListNotification`), reset when a page commits: view diagnostics
-`blockedRequests`, MCP `content_blocker` with a tab.
+A site's choices: the main-frame navigation's website policies disable
+Summit's lists by identifier (`ContentExtensionEnablement`): all of them when
+the blocker is off for the site, the `-aggressive` ones at Standard, the
+cookie notice and annoyance groups where the user shows them. Extensions'
+lists are left alone.
 
 ### Updates
 
 Each list is checked when its `! Expires:` says (EasyList: 4 days; at least
-daily, at most fortnightly), not before ten minutes after start, with
-`If-None-Match`/`If-Modified-Since`, without cookies (curl, outside any page).
-A download that does not look like a filter list (an error page, a truncated
-file) or fails is not used; the list Summit has stays. Update Now checks all
-of them.
+every 4 hours, at most fortnightly), never on the start's path (the first
+check waits ten minutes; the compiled lists apply meanwhile), with
+`If-None-Match`/`If-Modified-Since`, without cookies (curl, outside any
+page). uBlock Origin's lists are fetched as differential updates when they
+offer them (`! Diff-Path:`, RCS patches checked against the patch's SHA-1),
+falling back to the whole list. A download that does not look like a filter
+list (an error page, a truncated file) or fails is not used; the list Summit
+has stays, and Filter Lists shows the error. Update Now checks all of them.
 
 ## Measurements (2 December 2026)
 
@@ -226,8 +403,73 @@ runs (— no load event within 60 s):
 | speedtest.net | 4.2 / 4.8 s | 4.1 / 4.8 s (8-10) |
 | theguardian.com | — / 4.0 s | 4.9 / 4.7 s (12) |
 
+### Shields, cosmetic filtering, cookie notices, uncloaking (#319-#342)
+
+X399, air/OS hrev60207+2966, Summit main bdf4ce96 with this change, engine
+without PGO, lists of 1-2 December 2026. Kit in the session's
+`/data3/airos/summit-shield/kit` (`ab.py`, `notices.py`, `cname/` test zone
+and server, `ubo-my-filters.txt`).
+
+**Conversion** of the default lists (EasyList, EasyPrivacy, the five uBlock
+lists, Brave's first-party CNAME list, EasyList Cookie Notices), Standard:
+122 721 network rules in two parts (30 MB), 28 612 hiding rules (8 MB),
+10 269 scriptlet calls, 957 procedural filters, 1 308 stand-ins, 76 `$csp`;
+3.4 s on airos-summit's host build. Preferences shows 209 940 rules in use.
+
+**uBlock Origin's test pages** (gorhill.github.io/uBlock/tests, with the
+filters of `ubo-my-filters.txt` in My filters): procedural filters 24/24,
+site-specific CSS with `:style()` and pseudo-elements, scriptlets in the page
+world at document start. The generic cosmetic tests are excepted on
+github.io by EasyList's own `$generichide`, as in uBlock Origin.
+
+**Standard's generic hiding** (test page `/generic`, elements with classes
+of generic rules): those holding the page's own link or text, also text
+filled in after load, stay; those holding a third-party link, image or frame
+(also one added later) are hidden. Aggressive hides all of them.
+
+**Cookie notices** (Hide cookie notices on, first visit, fresh profile):
+none shown on elpais.com, zalando.de, decathlon.fr, ikea.com, otto.de,
+ryanair.com, vinted.fr, zara.com (the first five checked again, hidden and
+reported, after the class and id selectors moved to the lookup);
+mediamarkt.de's is not in the list yet.
+Consent-or-pay walls (lemonde.fr, spiegel.de, corriere.it) are not cookie
+notices and stay, as in Brave; fnac.com, hm.com and idealista.com showed bot
+checks to the test machine.
+
+**CNAME uncloaking**: in the test zone (hosts-file aliases of
+`test-target.2o7.net`), the cloaked image is blocked from another site and
+reported with both names, unlisted aliases load, and the cloaked tracker's
+first-party cookie expires after 7 days where the site's own lasts 365. On
+greenweez.com, `ea.greenweez.com` (an alias of `et1.eulerian.net`) is blocked
+by Brave's first-party CNAME list; with that list off, by uncloaking (its
+canonical name known in 2 ms). With the cache cold, a request to a cloaked
+https host does its TLS handshake before the check, but never sends the
+request.
+
+**YouTube** plays without ads; three doubleclick.net requests get stand-ins
+(`$redirect`), two are blocked.
+
+**Speedometer 3.1** (4 runs each, ABBA, fresh copies of a warmed profile,
+main 68cb75b0 with this change): Standard 12.23 (sd 0.33), blocker off 12.10
+(sd 0.37); every suite within noise. Before the fixes, Standard was 6 %
+behind (11.43 against 12.15): the NewsSite suites +42-53 %, every Summit
+list run for each of their first-party images (now skipped before running
+them); observable-plot +26 % and Perf-Dashboard +14 %, the cookie notice
+list's 15 000 class and id selectors rebuilt into the user rule set for
+each new style resolver (now looked up, and hidden through a sheet of the
+document). With the cookie notice list's generic hiding not yet under
+EasyList's `$generichide` for browserbench.org, `generic.js` ran on the
+benchmark and the TodoMVC suites were 37-58 % slower (#351).
+
+**Sign-in** (Hide cookie notices on): the Google, Microsoft and Proton
+sign-in forms show and take an address to their next step; Google asks an
+automated, unknown address for a CAPTCHA with the blocker off too.
+
 ## Licences
 
-EasyList and EasyPrivacy are GPL-3.0-or-later or CC BY-SA 3.0; uBlock
-Origin's Unbreak list is GPL-3.0. They are data Summit reads, kept in
-`resources/content-blocker` with their sources (README.md there).
+EasyList, EasyPrivacy and EasyList – Cookie Notices are GPL-3.0-or-later or
+CC BY-SA 3.0; uBlock Origin's lists, scriptlets and stand-ins are GPL-3.0;
+Brave's CNAME list is MPL-2.0. They are data Summit reads and injects, kept
+in `resources/content-blocker` with their sources (README.md there), not
+compiled into Summit's MIT-licensed code. Each catalogue list's licence is in
+Filter Lists and in About Summit.

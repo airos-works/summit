@@ -188,6 +188,12 @@ std::string BrowserWindow::McpRequest(const std::string& text)
     if (!tab) return fail(tabID ? "This window has no tab " + std::to_string(tabID) : "This window has no tab");
     if (action == "frames") return json{{"tab", tabName(*tab)}, {"frames", FrameReport(tab->frames,
         std::clamp(request.value("seconds", 5.0), 0.1, 60.0))}}.dump();
+    if (action == "protections") {
+        // What the shield panel shows for the page (#319).
+        json report = json::parse(ProtectionsJSON(*tab), nullptr, false);
+        report["tab"] = tabName(*tab);
+        return report.dump();
+    }
     if (action == "geometry") {
         BRect bounds = tab->view->Bounds();
         BRect screen = tab->view->ConvertToScreen(bounds);

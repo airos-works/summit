@@ -128,6 +128,9 @@ constexpr uint32 kRetryFailedLoad = 'lerr';
 constexpr uint32 kCheckNetwork = 'lenc';
 // The application to a window: show "text" in the notice bar until the user
 // dismisses it (kDismissWindowNotice). A damaged profile was restored (#93).
+// Instead of OK, up to three "button" labels with their "reply" messages: a
+// button dismisses the notice and sends its reply to the application (the
+// regional filter list offer, #320).
 constexpr uint32 kWindowNotice = 'wntc';
 constexpr uint32 kDismissWindowNotice = 'wntd';
 constexpr uint32 kDismissSoftwareRenderingNotice = 'srnd';

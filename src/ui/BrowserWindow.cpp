@@ -37,6 +37,7 @@
 #include "core/BuildTarget.h"
 #include "core/BookmarkIO.h"
 #include "core/InternalPages.h"
+#include "core/PrivacyStats.h"
 #include "core/Suggest.h"
 #include "core/Zoom.h"
 #include "core/PageLanguage.h"
@@ -85,6 +86,9 @@
 #include "CertificateInfoWindow.h"
 #include "ReaderMode.h"
 #include "PageTranslation.h"
+#include "ContentBlockerPreferences.h"
+#include "ShieldPanel.h"
+#include "BlockElementWindow.h"
 #include <WebKit/WebKitInfo.h>
 #include <WebKit/WebKitEmbedding.h>
 #include <nlohmann/json.hpp>
@@ -397,6 +401,10 @@ public:
         TextView()->AddFilter(fFilter);
         SetModificationMessage(new BMessage(kAddressModified));
 #if SUMMIT_MODERN_WEBKIT
+        // The shield (#319) before the lock, as in Firefox.
+        fShield = new ShieldButton;
+        AddChild(fShield);
+        fShield->Hide();
         fCertificate = new ToolButton("connection-certificate", "View connection certificate", Icon::Lock, kShowCertificate);
         AddChild(fCertificate);
         fCertificate->Hide();
@@ -410,6 +418,24 @@ public:
 
 #if SUMMIT_MODERN_WEBKIT
     ToolButton* CertificateButton() const { return fCertificate; }
+    ShieldButton* Shield() const { return fShield; }
+    // Web pages have the shield: count is the page's requests stopped,
+    // down that the site's shields are down.
+    void SetShield(bool visible, size_t count, bool down)
+    {
+        fShield->SetState(count, down);
+        if (fMobile && visible != fShieldShown) {
+            fShieldShown = visible;
+            InvalidateLayout();
+            Layout(true);
+            Invalidate();
+        } else if (fMobile && visible && (count != fShieldCount || down != fShieldDown))
+            Invalidate(MobileShieldRect().InsetByCopy(-14, -4));
+        fShieldShown = visible;
+        fShieldCount = count;
+        fShieldDown = down;
+        SetButtonVisible(fShield, visible && !fMobile);
+    }
     void SetCertificate(bool visible, bool verified)
     {
         fCertificate->SetIcon(verified ? Icon::Lock : Icon::LockWarning);
@@ -443,12 +469,23 @@ public:
         fReaderEnabled = enabled;
         SetButtonVisible(fReader, visible && !fMobile);
     }
-    // The mobile field's lock (left) and Reader pill (right), inside the plate.
-    BRect MobileLockRect() const
+    // The mobile field's shield and lock (left) and Reader pill (right),
+    // inside the plate.
+    BRect MobileShieldRect() const
     {
         const BRect plate = MobilePlate();
         const float size = floorf(plate.Height() * 0.5f);
         const float left = plate.left + ceilf(plate.Height() * 0.25f);
+        const float top = floorf((plate.top + plate.bottom - size) / 2);
+        return BRect(left, top, left + size, top + size);
+    }
+    BRect MobileLockRect() const
+    {
+        const BRect plate = MobilePlate();
+        const float size = floorf(plate.Height() * 0.5f);
+        float left = plate.left + ceilf(plate.Height() * 0.25f);
+        // After the shield and its count.
+        if (fShieldShown) left = MobileShieldRect().right + ceilf(plate.Height() * 0.4f);
         const float top = floorf((plate.top + plate.bottom - size) / 2);
         return BRect(left, top, left + size, top + size);
     }
@@ -463,6 +500,10 @@ public:
     }
     void MouseDown(BPoint where) override
     {
+        if (fMobile && fShieldShown && MobileShieldRect().InsetByCopy(-6, -8).Contains(where)) {
+            Window()->PostMessage(kToggleShieldPanel);
+            return;
+        }
         if (fMobile && fCertificateShown && MobileLockRect().InsetByCopy(-8, -8).Contains(where)) {
             Window()->PostMessage(kShowCertificate);
             return;
@@ -477,7 +518,7 @@ public:
         }
         BTextControl::MouseDown(where);
     }
-    void SetButtonVisible(ToolButton* button, bool visible)
+    void SetButtonVisible(BButton* button, bool visible)
     {
         if (visible == !button->IsHidden(button)) return;
         if (visible) button->Show(); else button->Hide();
@@ -490,6 +531,7 @@ public:
     {
         if (fMobile == mobile) return;
         fMobile = mobile;
+        SetButtonVisible(fShield, fShieldShown && !mobile);
         SetButtonVisible(fCertificate, fCertificateShown && !mobile);
         SetButtonVisible(fReader, fReaderShown && !mobile);
         ApplyMobileColors();
@@ -542,6 +584,14 @@ public:
                 StrokeRoundRect(plate.InsetByCopy(1, 1), radius, radius);
             }
             PopState();
+            if (fShieldShown) {
+                const BRect shield = MobileShieldRect();
+                PushState();
+                SetLowColor(skin.fieldBackground);
+                DrawShield(this, shield, fShieldDown ? skin.fieldPlaceholder : skin.fieldText, fShieldDown);
+                DrawShieldBadge(this, BRect(shield.left, shield.top - 5, shield.right + 10, shield.bottom), fShieldCount, fShieldDown);
+                PopState();
+            }
             if (fCertificateShown)
                 BMobileKit::DrawGlyph(this, BMobileKit::B_GLYPH_LOCK, MobileLockRect(),
                     fCertificateVerified ? skin.fieldPlaceholder : rgb_color{214, 128, 0, 255});
@@ -563,7 +613,7 @@ public:
             }
             return;
         }
-        if (!HasButton(fCertificate) && !HasButton(fReader)) { BTextControl::Draw(update); return; }
+        if (!HasButton(fShield) && !HasButton(fCertificate) && !HasButton(fReader)) { BTextControl::Draw(update); return; }
         // BTextControl normally outlines only its text view. Keep the outline
         // around the text view and both embedded buttons.
         BRect frame = fFullTextFrame.InsetByCopy(-2, -2);
@@ -585,6 +635,7 @@ public:
             const float line = ceilf(height.ascent + height.descent + height.leading) + 4;
             BRect text(plate.left + ceilf(plate.Height() / 4), floorf((plate.top + plate.bottom - line) / 2),
                 plate.right - ceilf(plate.Height() / 4), floorf((plate.top + plate.bottom + line) / 2));
+            if (fShieldShown) text.left = MobileShieldRect().right + 12;
             if (fCertificateShown) text.left = MobileLockRect().right + 6;
             if (fReaderShown) text.right = MobileReaderRect().left - 6;
             TextView()->MoveTo(text.LeftTop());
@@ -594,8 +645,13 @@ public:
         } else fFullTextFrame = TextView()->Frame();
         constexpr float width = 28;
         BRect text = fFullTextFrame;
+        if (HasButton(fShield)) {
+            fShield->MoveTo(text.LeftTop());
+            fShield->ResizeTo(width, fFullTextFrame.Height());
+            text.left += width + 2;
+        }
         if (HasButton(fCertificate)) {
-            fCertificate->MoveTo(fFullTextFrame.LeftTop());
+            fCertificate->MoveTo(text.LeftTop());
             fCertificate->ResizeTo(width, fFullTextFrame.Height());
             text.left += width + 4;
         }
@@ -621,13 +677,16 @@ public:
 private:
     AddressEnterFilter* fFilter;
 #if SUMMIT_MODERN_WEBKIT
-    static bool HasButton(ToolButton* button) { return button && !button->IsHidden(button); }
+    static bool HasButton(BButton* button) { return button && !button->IsHidden(button); }
+    ShieldButton* fShield = nullptr;
     ToolButton* fCertificate = nullptr;
     ToolButton* fReader = nullptr;
     BRect fFullTextFrame;
     bool fMobile = false;
     bool fCertificateShown = false, fCertificateVerified = false;
     bool fReaderShown = false, fReaderActive = false, fReaderEnabled = false;
+    bool fShieldShown = false, fShieldDown = false;
+    size_t fShieldCount = 0;
 #endif
 };
 
@@ -774,6 +833,26 @@ std::atomic<int32> sOpenWindows { 0 };
 }
 int32 BrowserWindow::CountOpenWindows() { return sOpenWindows.load(); }
 void BrowserWindow::SetAddressMobile(bool mobile) { static_cast<AddressControl*>(fAddress)->SetMobile(mobile); }
+#if SUMMIT_MODERN_WEBKIT
+void BrowserWindow::SetAddressShield(bool visible, size_t count, bool down)
+{
+    static_cast<AddressControl*>(fAddress)->SetShield(visible, count, down);
+}
+BRect BrowserWindow::ShieldPanelAnchor(float& width)
+{
+    width = 0;
+    if (fMobile && fMobileUI.top) {
+        const BRect frame = Frame();
+        const float top = fMobileUI.top->ConvertToScreen(fMobileUI.top->Bounds()).bottom;
+        width = frame.Width();
+        return BRect(frame.left, top, frame.right, top);
+    }
+    if (fShieldButton && !fShieldButton->IsHidden(fShieldButton)) return fShieldButton->ConvertToScreen(fShieldButton->Bounds());
+    BRect field = fAddress->ConvertToScreen(fAddress->Bounds());
+    field.top = field.bottom;
+    return field;
+}
+#endif
 BMessenger BrowserWindow::OtherWindow(bool privateBrowsing) const
 {
     std::lock_guard lock(sWindowListLock);
@@ -1098,6 +1177,7 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
     AddItem(fHistoryMenu, "Home", kHome);
     fHistoryMenu->AddSeparatorItem();
     AddItem(fHistoryMenu, "Show History", kShowHistory, 'Y');
+    AddItem(fHistoryMenu, "Show Privacy Report", kShowPrivacyReport);
     AddItem(fHistoryMenu, "Clear History…", kClearHistory);
     fHistoryMenuFixed = fHistoryMenu->CountItems();
     menu->AddItem(fHistoryMenu);
@@ -1169,6 +1249,7 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
 #if SUMMIT_MODERN_WEBKIT
     fExtensionActions = new BGroupView("extension-actions", B_HORIZONTAL, 2);
     fCertificateButton = static_cast<AddressControl*>(fAddress)->CertificateButton();
+    fShieldButton = static_cast<AddressControl*>(fAddress)->Shield();
 #endif
     fTabStrip = new TabStrip();
     fProgress = new ProgressLine();
@@ -1464,6 +1545,7 @@ BrowserWindow::~BrowserWindow()
     if (fCertificateWindow.IsValid()) fCertificateWindow.SendMessage(B_QUIT_REQUESTED);
     DownloadList::Default().RemoveListener(BMessenger(this));
     CloseDownloadsPanel(true);
+    CloseShieldPanel(true);
     fWebKitContext->SetBrowserWindowTabs(BMessenger(this), { }, nullptr, false);
     SaveSession();
     fSaveTimer.reset();
@@ -1671,7 +1753,8 @@ std::string BrowserWindow::StoredURL(const BString& url) const
     };
     if (matches(fStartURL)) return "summit:home";
     if (fPrivate && matches(FileURL((fShared->Path().parent_path() / "Pages" / "private.html").string()))) return "summit:home";
-    for (const char* page : {kHistoryPage, kBookmarksPage, kReadingListPage})
+    if (matches(FileURL(GeneratedStartPagePath().string()))) return "summit:home";
+    for (const char* page : {kHistoryPage, kBookmarksPage, kReadingListPage, kPrivacyReportPage})
         if (matches(FileURL(InternalPagePath(page).string()))) return page;
     if (BookmarkQueryForURL(url)) return kBookmarksPage;
     return value;
@@ -1783,7 +1866,8 @@ void BrowserWindow::CreateTab(const std::string& input, bool select, BWebView* a
     created.view = webView;
     created.url = address.url;
     created.title = address.url == "summit:home" ? "Start Page" : address.url == kHistoryPage ? "History"
-        : address.url == kBookmarksPage ? "Bookmarks" : address.url == kReadingListPage ? "Reading List" : "Loading…";
+        : address.url == kBookmarksPage ? "Bookmarks" : address.url == kReadingListPage ? "Reading List"
+        : address.url == kPrivacyReportPage ? "Privacy Report" : "Loading…";
     created.pageRevision = fPagesRevision;
     created.lastSelected = system_time();
     created.container = container;
@@ -3663,6 +3747,7 @@ void BrowserWindow::RefreshChrome()
     static_cast<AddressControl*>(fAddress)->SetCertificate(hasCertificate, hasCertificate
         && active->connectionCertificate.GetBool("verified", false)
         && !active->connectionCertificate.GetBool("mixedContent", false));
+    RefreshShield();
     if (fCertificateWindow.IsValid() && (!hasCertificate || fCertificateTab != active->id
         || fCertificateGeneration != active->loadGeneration
         || fCertificateVerified != active->connectionCertificate.GetBool("verified", false)
@@ -3764,7 +3849,8 @@ void BrowserWindow::ProfileChanged(const BMessage& message)
     if (changes & SharedProfile::kHistoryCleared) {
         // Recently closed tabs are history too.
         fClosedTabs.clear();
-        if (auto* tab = ActiveTab(); tab && tab->url == kHistoryPage) RefreshInternalPage(*tab);
+        // So are the privacy statistics of the time cleared (#342).
+        if (auto* tab = ActiveTab(); tab && (tab->url == kHistoryPage || tab->url == kPrivacyReportPage)) RefreshInternalPage(*tab);
     }
     if (changes & SharedProfile::kZoomChanged && message.GetBool("private", false) == fPrivate) {
         // The same site in other tabs and windows follows, as in Firefox.
@@ -4425,6 +4511,7 @@ std::filesystem::path BrowserWindow::InternalPagePath(const std::string& url, in
 {
     return fShared->Path().parent_path() / "Pages" / (url == kHistoryPage ? "history.html"
         : url == kReadingListPage ? "reading-list.html"
+        : url == kPrivacyReportPage ? "privacy-report.html"
         : bookmarkQuery ? BookmarkQueryPageName(bookmarkQuery, section) : "bookmarks.html");
 }
 bool BrowserWindow::WriteInternalPage(const std::string& url, int64 bookmarkQuery, unsigned section)
@@ -4434,6 +4521,8 @@ bool BrowserWindow::WriteInternalPage(const std::string& url, int64 bookmarkQuer
     if (url == kHistoryPage) {
         const auto pages = fShared->Read([](const Profile& profile) { return profile.history; });
         html = RenderHistoryPage(pages, std::time(nullptr), icons);
+    } else if (url == kPrivacyReportPage) {
+        html = PrivacyReportPageHTML();
 #if SUMMIT_MODERN_WEBKIT
     } else if (url == kReadingListPage) {
         html = ReadingListPageHTML();
@@ -4455,7 +4544,8 @@ bool BrowserWindow::WriteInternalPage(const std::string& url, int64 bookmarkQuer
     if (error || std::rename(temporary.c_str(), path.c_str()) != 0) {
         std::remove(temporary.c_str());
         fStatus->SetText(url == kHistoryPage ? "Could not write the History page."
-            : url == kReadingListPage ? "Could not write the Reading List page." : "Could not write the Bookmarks page.");
+            : url == kReadingListPage ? "Could not write the Reading List page."
+            : url == kPrivacyReportPage ? "Could not write the Privacy Report." : "Could not write the Bookmarks page.");
         return false;
     }
     return true;
@@ -4477,8 +4567,9 @@ std::string BrowserWindow::LoadableURL(const std::string& url)
         if (!error && std::rename(temporary.c_str(), path.c_str()) == 0) return FileURL(path.string());
         std::remove(temporary.c_str());
     }
-    if (url == "summit:home") return fStartURL;
-    if (url == kHistoryPage || url == kBookmarksPage || url == kReadingListPage) {
+    // With the privacy statistics' card (#342), written for each load.
+    if (url == "summit:home") return StartPageURL();
+    if (url == kHistoryPage || url == kBookmarksPage || url == kReadingListPage || url == kPrivacyReportPage) {
         WriteInternalPage(url);
         return FileURL(InternalPagePath(url).string());
     }
@@ -4489,6 +4580,8 @@ void BrowserWindow::ShowInternalPage(const std::string& url)
     // One History tab and one Bookmarks tab: show the open one, brought up to date.
     for (auto& tab : fTabs) {
         if (tab.url != url) continue;
+        // The privacy statistics change without the profile changing (#342).
+        if (url == kPrivacyReportPage) tab.pageRevision = 0;
         if (tab.id == fSelected) RefreshInternalPage(tab);
         else SelectTab(tab.id);
         return;
@@ -4506,7 +4599,7 @@ void BrowserWindow::ShowBookmarkQuery(int64 id, unsigned section)
 }
 void BrowserWindow::RefreshInternalPage(Tab& tab, bool force, bool navigate)
 {
-    if (tab.url != kHistoryPage && tab.url != kBookmarksPage && tab.url != kReadingListPage) return;
+    if (tab.url != kHistoryPage && tab.url != kBookmarksPage && tab.url != kReadingListPage && tab.url != kPrivacyReportPage) return;
     if (!force && tab.pageRevision == fPagesRevision) return;
 #if SUMMIT_MODERN_WEBKIT
     if (!PrepareTabNavigation(tab)) return;
@@ -5180,6 +5273,8 @@ void BrowserWindow::MessageReceived(BMessage* message)
     // Fraudulent and malicious website warnings (#150).
     if (SafeBrowsingMessage(*message)) return;
     if (ResponsiveMessage(*message)) return;
+    // The shield button, its panel and the page's protections (#319).
+    if (ShieldMessage(*message)) return;
 #endif
     if (MobileMessage(*message)) return;
 #if SUMMIT_MODERN_WEBKIT
@@ -5388,6 +5483,7 @@ void BrowserWindow::MessageReceived(BMessage* message)
                     break;
                 }
 #endif
+                PrepareGeneratedPageReload(*target);
                 target->view->Reload();
             } else if (message->what == kDuplicateTab) {
                 int32 index = 0;
@@ -5449,6 +5545,7 @@ void BrowserWindow::MessageReceived(BMessage* message)
 #endif
             } else {
                 tab->nextTransition = 9;
+                PrepareGeneratedPageReload(*tab);
                 tab->view->Reload();
             }
         } break;
@@ -5467,6 +5564,7 @@ void BrowserWindow::MessageReceived(BMessage* message)
 #endif
         case kShowBookmarks: ShowBookmarkQuery(0); break;
         case kShowHistory: ShowInternalPage(kHistoryPage); break;
+        case kShowPrivacyReport: ShowInternalPage(kPrivacyReportPage); break;
         case kShowExtensions: be_app->PostMessage(kShowExtensions); break;
 #if SUMMIT_MODERN_WEBKIT
         case kShowCertificate: ShowCertificate(); break;
@@ -5491,6 +5589,10 @@ void BrowserWindow::MessageReceived(BMessage* message)
         }
         case kTranslationStatus: TranslationStatus(*message); break;
         case kTranslationTick: TranslationTick(); break;
+        // Block Element… (#320).
+        case kBlockElement: case kElementPickerTick: case kElementPickerPreview: case kElementPickerFinish:
+            ElementPickerCommand(*message);
+            break;
         case B_WEBKIT_JAVASCRIPT_RESULT:
             if (message->GetUInt64("identifier", 0) == kBookmarkletQuery) {
                 BMessenger view;
@@ -5500,6 +5602,7 @@ void BrowserWindow::MessageReceived(BMessage* message)
                 break;
             }
             if (TranslationResult(*message)) break;
+            if (ElementPickerResult(*message)) break;
             if (message->GetUInt64("identifier", 0) == kWebAppQuery) {
                 InstallWebAppResult(*message);
                 break;
@@ -5749,10 +5852,18 @@ void BrowserWindow::MessageReceived(BMessage* message)
             if (auto* target = FindTabByID(message->GetInt64("tab", 0))) RetryFailedLoad(*target);
             break;
         case kCheckNetwork: CheckNetworkForErrorPages(); break;
-        case kWindowNotice: case kDismissWindowNotice:
+        case kWindowNotice: case kDismissWindowNotice: {
+            // A button of the notice's own answers the application.
+            if (BMessage reply; message->what == kDismissWindowNotice && message->FindMessage("reply", &reply) == B_OK)
+                be_app->PostMessage(&reply);
             fWindowNotice = message->what == kWindowNotice ? message->GetString("text", "") : "";
+            fWindowNoticeButtons.clear();
+            BMessage reply;
+            for (int32 i = 0; message->what == kWindowNotice && i < 3 && message->FindMessage("reply", i, &reply) == B_OK; ++i)
+                fWindowNoticeButtons.emplace_back(message->GetString("button", i, "OK"), reply);
             RefreshNoticeBar();
             break;
+        }
         case kDismissSoftwareRenderingNotice:
             fSoftwareRenderingNoticePending = false;
             RefreshNoticeBar();
@@ -6003,7 +6114,8 @@ void BrowserWindow::MessageReceived(BMessage* message)
         case kExportBookmarks: ExportBookmarks(); break;
         case kExportBookmarksChosen: ExportBookmarksTo(*message); break;
         case kClearHistory: {
-            auto* alert = new BAlert("Clear History", "Remove every page from your history, and what you typed in forms?\n\n"
+            auto* alert = new BAlert("Clear History", "Remove every page from your history, what you typed in forms and "
+                "the privacy statistics?\n\n"
                 "Bookmarks and open tabs are kept.",
                 "Cancel", "Clear History", nullptr, B_WIDTH_AS_USUAL, B_WARNING_ALERT);
             alert->SetShortcut(0, B_ESCAPE);
@@ -6236,6 +6348,9 @@ void BrowserWindow::MessageReceived(BMessage* message)
             if (message->what == B_WEBKIT_SCHEME_OPEN_REQUESTED && message->GetBool("main_frame", true)
                 && ReadingListPageRequest(*tab, source, message->GetString("url", "")))
                 break;
+            if (message->what == B_WEBKIT_SCHEME_OPEN_REQUESTED && message->GetBool("main_frame", true)
+                && PrivacyPageRequest(*tab, source, message->GetString("url", "")))
+                break;
             // An app link's own checks are in SchemeOpenRequested: a redirect
             // reports the page it left as committed_url.
             if (source != tab->url && message->what != B_WEBKIT_SCHEME_OPEN_REQUESTED) break;
@@ -6383,7 +6498,9 @@ void BrowserWindow::MessageReceived(BMessage* message)
             // The packages (and commit) say which build this is.
             std::string info = "Summit — a web browser for air/OS and Haiku\nBuilt for " SUMMIT_TARGET_NAME " ("
                 + std::string(PackageArchitecture()) + ")\n\n" + BuildDescription()
-                + "\n\nWebKit " + std::string(BWebKitVersion()) + "\nHaiku port " + BWebKitPortVersion();
+                + "\n\nWebKit " + std::string(BWebKitVersion()) + "\nHaiku port " + BWebKitPortVersion()
+                // The licences of the blocking lists Summit carries (#320).
+                + "\n\n" + ContentBlockerLicences();
 #else
             std::string info = "Summit — a web browser for air/OS and Haiku\nBuilt for " SUMMIT_TARGET_NAME
                 "\nDevelopment build\n\nWebKit "
@@ -6498,6 +6615,9 @@ void BrowserWindow::MessageReceived(BMessage* message)
 #if SUMMIT_MODERN_WEBKIT
                 item.AddDouble("pageZoom", page.pageZoom);
                 item.AddString("zoomKey", page.zoomKey.c_str());
+                // What the shield panel shows (#319), as JSON, when asked
+                // for ("protections": it names every blocked request's list).
+                if (message->GetBool("protections", false)) item.AddString("protections", ProtectionsJSON(page).c_str());
                 if (page.devTools.IsValid()) item.AddMessenger("devtools", page.devTools);
                 item.AddDouble("textZoom", page.textZoom);
                 item.AddBool("loadError", !page.loadError.empty());
@@ -6746,6 +6866,13 @@ void BrowserWindow::ShowPageContextMenu(const BMessage& message)
     inspect->AddString("panel", "elements");
     inspect->AddPoint("inspect", where);
     menu->AddItem(new BMenuItem("Inspect Element", inspect));
+    // A rule of My filters that hides the element under the pointer (#320).
+    if (tab->url.starts_with("https://") || tab->url.starts_with("http://")) {
+        auto* block = new BMessage(kBlockElement);
+        block->AddInt64("tab", tab->id);
+        block->AddPoint("where", where);
+        menu->AddItem(new BMenuItem("Block Element…", block));
+    }
     // Extensions' items come last, so menus.refresh can replace them in the
     // menu's own thread (the window learns its messenger when it opens).
     const int32 extensionsStart = menu->CountItems();
@@ -7313,7 +7440,8 @@ void BrowserWindow::WebKitStateChanged(const BMessage& message)
             const uint32 transition = std::exchange(tab->nextTransition, 0);
             if (!fPrivate && tab->readerURL != successURL)
                 RecordVisit(visit, transition ? transition : 1);
-            internalPageLoaded = stored == kHistoryPage || stored == kBookmarksPage || stored == kReadingListPage;
+            internalPageLoaded = stored == kHistoryPage || stored == kBookmarksPage || stored == kReadingListPage
+                || stored == kPrivacyReportPage;
         }
     }
     const char* successfulURL = nullptr;

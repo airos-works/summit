@@ -1,4 +1,5 @@
 #include "ContentBlocker.h"
+#include <nlohmann/json.hpp>
 #include <openssl/evp.h>
 #include <algorithm>
 #include <cctype>
@@ -463,7 +464,7 @@ struct CosmeticKind {
 };
 constexpr CosmeticKind kCosmeticKinds[] = {
     { "#@$?#", CosmeticKind::Unsupported },
-    { "#@?#", CosmeticKind::Unsupported },
+    { "#@?#", CosmeticKind::Unhide },
     { "#@$#", CosmeticKind::Unsupported },
     { "#@%#", CosmeticKind::Unsupported },
     { "#$?#", CosmeticKind::Unsupported },
@@ -532,6 +533,22 @@ bool ProceduralSelector(std::string_view selector)
         if (selector.find(marker) != std::string_view::npos)
             return true;
     }
+    // :has() inside :has() is not CSS, and :scope there is the element
+    // tested to uBlock Origin but the root to CSS.
+    for (size_t at = selector.find(":has("); at != std::string_view::npos; at = selector.find(":has(", at + 5)) {
+        size_t end = at + 5;
+        for (int depth = 1; end < selector.size(); ++end) {
+            if (selector[end] == '\\')
+                ++end;
+            else if (selector[end] == '(')
+                ++depth;
+            else if (selector[end] == ')' && --depth == 0)
+                break;
+        }
+        const std::string_view argument = selector.substr(at + 5, end - std::min(end, at + 5));
+        if (argument.find(":has(") != std::string_view::npos || argument.find(":scope") != std::string_view::npos)
+            return true;
+    }
     return false;
 }
 
@@ -544,9 +561,18 @@ struct NetworkRule {
     bool genericHidePage = false; // @@...$generichide: only the hiding rules for the site
     bool genericBlockPage = false; // @@...$genericblock: only the blocks for the site
     uint32_t types = 0;
+    bool explicitTypes = false;
     std::optional<bool> thirdParty;
     Domains domains;
     Filter filter;
+    // $redirect=NAME (block and answer with the stand-in), $redirect-rule=NAME
+    // (the stand-in only when another rule blocks the request).
+    std::string redirect;
+    bool redirectRule = false;
+    // @@...$redirect-rule: no stand-in for these requests; blocked plainly.
+    bool noRedirect = false;
+    // $csp=VALUE (an empty value with @@: every header of the list).
+    std::optional<std::string> csp;
 };
 
 struct HidingRule {
@@ -554,7 +580,172 @@ struct HidingRule {
     // every site at all when one of the lists has it without exclusions.
     bool generic = false, everywhere = false;
     std::set<std::string> include, exclude;
+    // Entities ("google": google.com, google.de...), which if-domain cannot
+    // name: matched by the document's address instead.
+    std::set<std::string> entities;
 };
+
+// A host of a cosmetic filter, as uBlock Origin takes it: a host name
+// ("example.com", its subdomains too) or an entity ("google.*": any
+// public suffix).
+struct Host {
+    std::string name;
+    bool entity = false;
+};
+
+// The sites of a scriptlet, procedural filter or style change.
+struct Hosts {
+    std::vector<Host> include;
+    std::set<std::string> exclude;
+    bool lostInclude = false;
+};
+
+Hosts ParseHosts(std::string_view text)
+{
+    Hosts hosts;
+    while (!text.empty()) {
+        const size_t end = text.find(',');
+        std::string_view item = Trim(text.substr(0, end));
+        text = end == std::string_view::npos ? std::string_view() : text.substr(end + 1);
+        if (item.empty())
+            continue;
+        const bool negated = item.front() == '~';
+        if (negated)
+            item.remove_prefix(1);
+        Host host;
+        if (EndsWith(item, ".*")) {
+            host.entity = true;
+            item.remove_suffix(2);
+        }
+        bool usable = !item.empty() && item.size() <= 253 && item.front() != '.' && item.back() != '.';
+        for (unsigned char c : item) {
+            if (!(std::isalnum(c) || c == '.' || c == '-' || c == '_'))
+                usable = false;
+        }
+        if (!usable) {
+            if (!negated)
+                hosts.lostInclude = true;
+            continue;
+        }
+        host.name = Lower(item);
+        if (negated)
+            hosts.exclude.insert(host.name + (host.entity ? ".*" : ""));
+        else
+            hosts.include.push_back(std::move(host));
+    }
+    return hosts;
+}
+
+// The URL filter of documents of a host and its subdomains.
+std::string HostFilter(const Host& host)
+{
+    std::string out(kHostAnchor);
+    for (char c : host.name) {
+        if (c == '.')
+            out += "\\.";
+        else
+            out += c;
+    }
+    if (host.entity)
+        out += "\\.[^/:]+";
+    out += "[/:]";
+    return out;
+}
+
+// Summit's notify payloads (ContentExtensionsBackend, USE(SUMMIT)): the
+// excluded hosts, a record separator, then the body, whose fields are
+// separated by a unit separator.
+constexpr char kRecord = '\x1e';
+constexpr char kUnit = '\x1f';
+
+// A scriptlet call, procedural filter or style change waiting for the
+// exceptions of all lists.
+struct Injection {
+    enum Kind : uint8_t { Scriptlet, Procedural, Style } kind;
+    // What #@# exceptions name: "name\x1fargs..." for scriptlets (the
+    // canonical name), the selector text otherwise.
+    std::string key;
+    std::string body;
+    Hosts hosts;
+};
+
+// Splits a scriptlet's arguments as uBlock Origin does: at commas not
+// escaped by a backslash, each argument trimmed; an argument in matching
+// quotes (', " or `) loses them and its escaped quotes.
+std::vector<std::string> ScriptletArguments(std::string_view text)
+{
+    std::vector<std::string> arguments;
+    size_t at = 0;
+    while (true) {
+        while (at < text.size() && (text[at] == ' ' || text[at] == '\t'))
+            ++at;
+        std::string argument;
+        if (at < text.size() && (text[at] == '"' || text[at] == '\'' || text[at] == '`')) {
+            const char quote = text[at];
+            size_t end = at + 1;
+            while (end < text.size() && !(text[end] == quote && text[end - 1] != '\\'))
+                ++end;
+            size_t after = end + 1;
+            while (after < text.size() && (text[after] == ' ' || text[after] == '\t'))
+                ++after;
+            if (end < text.size() && (after >= text.size() || text[after] == ',')) {
+                for (size_t i = at + 1; i < end; ++i) {
+                    if (text[i] == '\\' && i + 1 < end && text[i + 1] == quote)
+                        continue;
+                    argument += text[i];
+                }
+                arguments.push_back(std::move(argument));
+                if (after >= text.size())
+                    break;
+                at = after + 1;
+                continue;
+            }
+        }
+        size_t end = at;
+        while (end < text.size() && !(text[end] == ',' && (end == 0 || text[end - 1] != '\\')))
+            ++end;
+        std::string_view raw = Trim(text.substr(at, end - at));
+        for (size_t i = 0; i < raw.size(); ++i) {
+            if (raw[i] == '\\' && i + 1 < raw.size() && raw[i + 1] == ',')
+                continue;
+            argument += raw[i];
+        }
+        arguments.push_back(std::move(argument));
+        if (end >= text.size())
+            break;
+        at = end + 1;
+    }
+    return arguments;
+}
+
+// :style() declarations a page cannot use to load anything.
+bool SafeDeclarations(std::string_view declarations)
+{
+    if (declarations.empty() || declarations.size() > 1024)
+        return false;
+    const std::string lower = Lower(declarations);
+    for (std::string_view bad : { "url(", "expression(", "image-set(", "\\", "{", "}", "/*", "<" }) {
+        if (lower.find(bad) != std::string::npos)
+            return false;
+    }
+    return true;
+}
+
+// The procedural operators of a selector, when it has none but a final
+// :style(): the plain selector and the declarations.
+std::optional<std::pair<std::string, std::string>> PlainStyle(std::string_view selector)
+{
+    if (!EndsWith(selector, ")"))
+        return std::nullopt;
+    const size_t at = selector.rfind(":style(");
+    if (at == std::string_view::npos || at == 0)
+        return std::nullopt;
+    std::string_view plain = Trim(selector.substr(0, at));
+    std::string_view declarations = Trim(selector.substr(at + 7, selector.size() - at - 8));
+    if (plain.empty() || ProceduralSelector(plain) || BraceOutsideQuotes(plain) || !SafeDeclarations(declarations))
+        return std::nullopt;
+    return std::make_pair(std::string(plain), std::string(declarations));
+}
 
 class Converter {
 public:
@@ -563,32 +754,45 @@ public:
     {
     }
     void CollectBadfilters(std::string_view text);
-    void AddList(std::string_view text);
+    void AddList(std::string_view text, bool trusted);
     // Converts one rule; false when it was not a rule (comment, directive).
     void AddLine(std::string_view line);
     // keepAlone: write out exceptions even without blocks (for ConvertRule).
     Converted Finish(bool keepAlone = false);
 
     Stats fStats;
-    // Blocks for any site and those for some sites ($domain=), kept apart so
-    // that $genericblock exceptions can come between them; likewise
-    // $generichide exceptions between generic and site-specific hiding.
-    std::vector<std::string> fGenericBlocks, fSiteBlocks, fExceptions, fImportant, fPageExceptions;
-    std::vector<std::string> fGenericBlockPageExceptions, fGenericHidePageExceptions, fHidePageExceptions;
+    // The kind of the last rule left out ("scriptlet-trust", "regex"...),
+    // for WhyNotApplied().
+    std::string fLastUnsupported;
+    bool fLastInvalid = false, fLastOtherLevel = false;
 
 private:
     void Unsupported(const std::string& kind)
     {
         ++fStats.unsupported;
         ++fStats.unsupportedKinds[kind];
+        fLastUnsupported = kind;
+    }
+    void Invalid()
+    {
+        ++fStats.invalid;
+        fLastInvalid = true;
     }
     void AddNetwork(std::string_view line);
     void AddCosmetic(std::string_view line, size_t at, const CosmeticKind&);
+    void AddScriptlet(std::string_view domains, std::string_view call, bool exception);
+    void AddProcedural(std::string_view domains, std::string_view selector, bool exception);
     bool ParseOptions(std::string_view options, NetworkRule&);
-    std::string Trigger(const NetworkRule&, bool block) const;
+    std::string Trigger(const NetworkRule&) const;
     static std::string BadfilterKey(std::string_view line);
+    // The rules a list of injections becomes, exceptions applied.
+    void Emit(std::vector<Injection>&, std::vector<std::string>& specific, std::vector<std::string>& generic);
+    // genericMap: Standard's generic selectors by leading class or id
+    // ("token\x1fselector\x1fexcluded hosts" lines), empty when none.
+    std::string Library(const std::string& genericMap) const;
 
     Options fOptions;
+    bool fTrusted = false;
     std::unordered_set<std::string> fBadfilters;
     // The rules written so far, by hash: a list repeats rules of another.
     std::unordered_set<size_t> fSeen;
@@ -597,6 +801,24 @@ private:
     std::unordered_map<std::string, HidingRule> fHiding;
     // #@# exceptions: selector -> sites ("" for every site).
     std::unordered_map<std::string, std::set<std::string>> fUnhide;
+    // #@#+js(...) exceptions: "name\x1fargs" -> sites ("" for every
+    // site); #@#+js() turns all of them off for its sites.
+    std::unordered_map<std::string, std::set<std::string>> fScriptletUnhide;
+    std::set<std::string> fNoScriptlets;
+    bool fNoScriptletsAnywhere = false;
+    std::vector<Injection> fInjections;
+    std::set<std::string> fUsedScriptlets;
+    bool fUsesProcedural = false;
+
+    // Blocks for any site and those for some sites ($domain=), kept apart so
+    // that $genericblock exceptions can come between them; likewise
+    // $generichide exceptions between generic and site-specific hiding.
+    struct Blocks {
+        std::vector<std::string> generic, site, important, redirects;
+    } fBlocks;
+    std::vector<std::string> fExceptions, fPageExceptions, fNoRedirects;
+    std::vector<std::string> fGenericBlockPageExceptions, fGenericHidePageExceptions, fHidePageExceptions;
+    std::vector<std::string> fCsp, fCspExceptions;
 };
 
 // The rule text a $badfilter rule names: the same rule without that option.
@@ -636,8 +858,9 @@ void Converter::CollectBadfilters(std::string_view text)
     }
 }
 
-void Converter::AddList(std::string_view text)
+void Converter::AddList(std::string_view text, bool trusted)
 {
+    fTrusted = trusted;
     // !#if nesting: each level is whether its lines apply.
     std::vector<bool> active;
     auto applies = [&] {
@@ -665,6 +888,7 @@ void Converter::AddList(std::string_view text)
             continue;
         AddLine(line);
     }
+    fTrusted = false;
 }
 
 void Converter::AddLine(std::string_view line)
@@ -700,6 +924,12 @@ void Converter::AddLine(std::string_view line)
         --fStats.lines;
         return;
     }
+    if (line.front() == '/' && (line.find("##") != std::string_view::npos || line.find("#@#") != std::string_view::npos
+        || line.find("#?#") != std::string_view::npos)) {
+        // Cosmetic filters for sites named by a regular expression.
+        Unsupported("domain-regex");
+        return;
+    }
     AddNetwork(line);
 }
 
@@ -707,6 +937,8 @@ bool Converter::ParseOptions(std::string_view options, NetworkRule& rule)
 {
     uint32_t include = 0, exclude = 0;
     while (!options.empty()) {
+        // $csp's value may hold commas? It does not in the lists; a
+        // directive list is separated by semicolons.
         const size_t comma = options.find(',');
         std::string_view option = Trim(options.substr(0, comma));
         options = comma == std::string_view::npos ? std::string_view() : options.substr(comma + 1);
@@ -716,9 +948,11 @@ bool Converter::ParseOptions(std::string_view options, NetworkRule& rule)
         if (negated)
             option.remove_prefix(1);
         std::string_view value;
+        bool hasValue = false;
         if (const size_t equals = option.find('='); equals != std::string_view::npos) {
             value = option.substr(equals + 1);
             option = option.substr(0, equals);
+            hasValue = true;
         }
         const std::string name = Lower(option);
         uint32_t type = 0;
@@ -800,21 +1034,65 @@ bool Converter::ParseOptions(std::string_view options, NetworkRule& rule)
         }
         if (name == "badfilter")
             continue;
-        if (name == "redirect" || name == "rewrite" || name == "empty" || name == "mp4") {
+        if (name == "redirect" || name == "rewrite" || name == "redirect-rule" || name == "empty" || name == "mp4") {
             // The point of these rules is the harmless stand-in they answer
             // with (#321): uBlock Origin's lists use them to keep a site's
-            // video player working. Blocking alone breaks what they fix.
-            Unsupported("redirect");
-            return false;
+            // video player working. Without the stand-in they are left out:
+            // blocking alone breaks what they fix.
+            if (rule.exception) {
+                // uBlock Origin's lists use these where a stand-in breaks a
+                // site: the request stays blocked, without it.
+                rule.noRedirect = true;
+                continue;
+            }
+            if (!fOptions.resources || fOptions.resources->redirects.empty()) {
+                Unsupported(name == "redirect-rule" ? "redirect-rule" : "redirect");
+                return false;
+            }
+            std::string resource = name == "empty" ? "empty" : name == "mp4" ? "noopmp4-1s" : std::string(value);
+            if (const size_t colon = resource.find(':'); colon != std::string::npos)
+                resource.resize(colon); // the priority
+            if (StartsWith(resource, "abp-resource:"))
+                resource = resource.substr(13);
+            if (StartsWith(resource, "%"))
+                resource = resource.substr(1); // "as a data: address", which all are
+            const std::string canonical = fOptions.resources->RedirectName(resource);
+            if (canonical.empty() || resource == "none") {
+                Unsupported("redirect-resource");
+                return false;
+            }
+            if (fOptions.resources->redirects.at(canonical).trusted && !fTrusted) {
+                Unsupported("redirect-trust");
+                return false;
+            }
+            rule.redirect = canonical;
+            rule.redirectRule = name == "redirect-rule";
+            continue;
+        }
+        if (name == "csp") {
+            if (!rule.exception && (!hasValue || value.empty())) {
+                Invalid();
+                return false;
+            }
+            const std::string lower = Lower(value);
+            if (lower.find("report-uri") != std::string::npos || lower.find("report-to") != std::string::npos
+                || value.find_first_of("\"\\\r\n") != std::string_view::npos) {
+                Unsupported("csp");
+                return false;
+            }
+            rule.csp = std::string(value);
+            continue;
         }
         if (name == "webrtc" || name == "object-subrequest") {
             // Request kinds that do not exist (any more).
             exclude |= kDefaultTypes | Popup;
             continue;
         }
-        Unsupported(name.empty() ? std::string("invalid") : name);
+        const bool word = !name.empty() && std::all_of(name.begin(), name.end(), [](unsigned char c) { return std::isalnum(c) || c == '-' || c == '_'; });
+        Unsupported(word ? name : std::string("invalid-option"));
         return false;
     }
+    rule.explicitTypes = include || exclude;
     if (include)
         rule.types = include & ~exclude;
     else
@@ -826,7 +1104,7 @@ bool Converter::ParseOptions(std::string_view options, NetworkRule& rule)
     return true;
 }
 
-std::string Converter::Trigger(const NetworkRule& rule, bool block) const
+std::string Converter::Trigger(const NetworkRule& rule) const
 {
     std::string out = "{\"url-filter\":";
     AppendJSONString(out, rule.filter.urlFilter);
@@ -854,11 +1132,8 @@ std::string Converter::Trigger(const NetworkRule& rule, bool block) const
     }
     out += ",\"resource-type\":";
     AppendJSONList(out, types);
-    std::optional<bool> thirdParty = rule.thirdParty;
-    if (block && fOptions.level == Level::Standard)
-        thirdParty = true;
-    if (thirdParty)
-        out += *thirdParty ? ",\"load-type\":[\"third-party\"]" : ",\"load-type\":[\"first-party\"]";
+    if (rule.thirdParty)
+        out += *rule.thirdParty ? ",\"load-type\":[\"third-party\"]" : ",\"load-type\":[\"first-party\"]";
     if (!rule.domains.include.empty()) {
         out += ",\"if-domain\":";
         AppendJSONList(out, rule.domains.include);
@@ -868,6 +1143,23 @@ std::string Converter::Trigger(const NetworkRule& rule, bool block) const
     }
     out += '}';
     return out;
+}
+
+// The request types a stand-in can answer: a rule without types gets
+// those of its resource.
+uint32_t TypesForMime(std::string_view mime)
+{
+    if (StartsWith(mime, "application/javascript") || StartsWith(mime, "text/javascript"))
+        return Script;
+    if (StartsWith(mime, "image/"))
+        return Image;
+    if (StartsWith(mime, "audio/") || StartsWith(mime, "video/"))
+        return Media;
+    if (StartsWith(mime, "text/html"))
+        return ChildDocument;
+    if (StartsWith(mime, "text/css"))
+        return StyleSheet;
+    return Fetch | Other;
 }
 
 void Converter::AddNetwork(std::string_view line)
@@ -903,7 +1195,7 @@ void Converter::AddNetwork(std::string_view line)
     std::string kind;
     if (!PatternToFilter(pattern, rule.filter, kind)) {
         if (kind == "invalid")
-            ++fStats.invalid;
+            Invalid();
         else
             Unsupported(kind);
         return;
@@ -913,12 +1205,40 @@ void Converter::AddNetwork(std::string_view line)
     if (!rule.domains.include.empty() && !rule.domains.exclude.empty())
         ++fStats.unsupportedKinds["domain-exclusion"];
 
-    const bool block = !rule.exception;
-    if (block && fOptions.level == Level::Standard && rule.thirdParty == false) {
-        // A rule for the site's own requests: Standard spares them.
-        ++fStats.otherLevel;
+    if (rule.csp) {
+        // A Content-Security-Policy header for the documents it matches,
+        // in a list of its own (summit-csp).
+        if (rule.page || rule.hidePage || rule.genericHidePage || rule.genericBlockPage || !rule.redirect.empty()) {
+            Unsupported("csp");
+            return;
+        }
+        rule.types = ChildDocument | TopDocument;
+        std::string trigger = Trigger(rule);
+        // WebKit's "document": the page and its frames.
+        if (const size_t at = trigger.find("\"resource-type\":"); at != std::string::npos) {
+            const size_t end = trigger.find(']', at);
+            trigger.replace(at, end + 1 - at, "\"resource-type\":[\"document\"]");
+        }
+        std::string json = "{\"trigger\":" + trigger + ",\"action\":";
+        if (rule.exception)
+            json += "{\"type\":\"ignore-previous-rules\"}}";
+        else {
+            json += "{\"type\":\"modify-headers\",\"priority\":1,\"response-headers\":[{\"operation\":\"append\",\"header\":\"Content-Security-Policy\",\"value\":";
+            AppendJSONString(json, *rule.csp);
+            json += "}]}}";
+        }
+        if (!fSeen.insert(std::hash<std::string> { }(json)).second) {
+            ++fStats.duplicates;
+            return;
+        }
+        ++fStats.csp;
+        (rule.exception ? fCspExceptions : fCsp).push_back(std::move(json));
         return;
     }
+
+    const bool block = !rule.exception;
+    if (block && rule.thirdParty == false)
+        fLastOtherLevel = true; // for WhyNotApplied(): Standard spares them
     // A block of the whole address space (*, $third-party and no site) would
     // block every third-party request of every page.
     if (block && rule.filter.urlFilter == ".*" && rule.domains.include.empty() && rule.types != Popup) {
@@ -969,60 +1289,241 @@ void Converter::AddNetwork(std::string_view line)
         return;
     }
 
-    std::string json = "{\"trigger\":" + Trigger(rule, block) + ",\"action\":{\"type\":\""
-        + (block ? "block" : "ignore-previous-rules") + "\"}}";
-    if (!fSeen.insert(std::hash<std::string> { }(json)).second) {
-        ++fStats.duplicates;
+    if (rule.noRedirect) {
+        // Cancels what came before (stand-ins and blocks) for these
+        // requests, then blocks them again: after the stand-ins.
+        const std::string trigger = Trigger(rule);
+        if (!fSeen.insert(std::hash<std::string> { }("no-redirect" + trigger)).second) {
+            ++fStats.duplicates;
+            return;
+        }
+        ++fStats.exceptions;
+        fNoRedirects.push_back("{\"trigger\":" + trigger + ",\"action\":{\"type\":\"ignore-previous-rules\"}}");
+        fNoRedirects.push_back("{\"trigger\":" + trigger + ",\"action\":{\"type\":\"block\"}}");
         return;
     }
     if (rule.exception) {
+        std::string json = "{\"trigger\":" + Trigger(rule) + ",\"action\":{\"type\":\"ignore-previous-rules\"}}";
+        if (!fSeen.insert(std::hash<std::string> { }(json)).second) {
+            ++fStats.duplicates;
+            return;
+        }
         ++fStats.exceptions;
         fExceptions.push_back(std::move(json));
-    } else {
-        ++fStats.blocks;
-        (rule.important ? fImportant : rule.domains.include.empty() ? fGenericBlocks : fSiteBlocks).push_back(std::move(json));
+        return;
     }
+
+    std::vector<std::pair<uint32_t, std::string>> actions;
+    if (rule.redirect.empty())
+        actions.emplace_back(rule.types, "{\"type\":\"block\"}");
+    else {
+        const auto& stand = fOptions.resources->redirects.at(rule.redirect);
+        if (!rule.explicitTypes)
+            rule.types = stand.mime.empty() ? (Script | StyleSheet | Fetch | Other | ChildDocument) : TypesForMime(stand.mime);
+        auto redirect = [&](uint32_t types, std::string_view mime) {
+            std::string action = "{\"type\":\"redirect\",\"redirect\":{\"url\":";
+            AppendJSONString(action, "data:" + std::string(mime) + ";base64," + stand.base64 + (rule.redirectRule ? "#summit-redirect-rule" : ""));
+            action += "}}";
+            actions.emplace_back(types, std::move(action));
+        };
+        if (!stand.mime.empty())
+            redirect(rule.types, stand.mime);
+        else {
+            // An empty stand-in has the type of what it stands in for: a
+            // script that loads, an empty frame (emptyMimeByType).
+            static constexpr std::pair<uint32_t, std::string_view> mimes[] = {
+                { Script, "text/javascript" }, { StyleSheet, "text/css" }, { ChildDocument, "text/html" },
+            };
+            uint32_t rest = rule.types;
+            for (auto [type, mime] : mimes) {
+                if (rest & type)
+                    redirect(type, mime);
+                rest &= ~type;
+            }
+            if (rest)
+                redirect(rest, "text/plain");
+        }
+    }
+    bool any = false;
+    const uint32_t types = rule.types;
+    for (auto& [actionTypes, action] : actions) {
+        rule.types = actionTypes;
+        std::string json = "{\"trigger\":" + Trigger(rule) + ",\"action\":" + action + "}";
+        if (!fSeen.insert(std::hash<std::string> { }(json)).second)
+            continue;
+        any = true;
+        (!rule.redirect.empty() ? fBlocks.redirects : rule.important ? fBlocks.important : rule.domains.include.empty() ? fBlocks.generic : fBlocks.site)
+            .push_back(std::move(json));
+    }
+    rule.types = types;
+    if (!any) {
+        ++fStats.duplicates;
+        return;
+    }
+    ++(rule.redirect.empty() ? fStats.blocks : fStats.redirects);
+}
+
+void Converter::AddScriptlet(std::string_view domains, std::string_view call, bool exception)
+{
+    // "name, arg1, arg2" (without the +js( and the closing parenthesis).
+    const Resources* resources = fOptions.resources;
+    std::vector<std::string> arguments = ScriptletArguments(call);
+    const Hosts hosts = ParseHosts(domains);
+    if (exception) {
+        if (arguments.empty() || (arguments.size() == 1 && arguments[0].empty())) {
+            // #@#+js(): no scriptlets on these sites.
+            if (hosts.include.empty())
+                fNoScriptletsAnywhere = true;
+            for (const auto& host : hosts.include)
+                fNoScriptlets.insert(host.name + (host.entity ? ".*" : ""));
+            return;
+        }
+        const std::string name = resources ? resources->ScriptletName(arguments[0]) : arguments[0];
+        std::string key = name.empty() ? arguments[0] : name;
+        for (size_t i = 1; i < arguments.size(); ++i)
+            key += kUnit + arguments[i];
+        auto& sites = fScriptletUnhide[key];
+        if (hosts.include.empty())
+            sites.insert("");
+        for (const auto& host : hosts.include)
+            sites.insert(host.name + (host.entity ? ".*" : ""));
+        return;
+    }
+    if (!resources || resources->scriptlets.empty()) {
+        Unsupported("scriptlet");
+        return;
+    }
+    if (arguments.empty() || arguments[0].empty()) {
+        Invalid();
+        return;
+    }
+    const std::string name = resources->ScriptletName(arguments[0]);
+    if (name.empty()) {
+        Unsupported("scriptlet-unknown");
+        return;
+    }
+    const auto& scriptlet = resources->scriptlets.at(name);
+    if (scriptlet.trusted && !fTrusted) {
+        // uBlock Origin keeps these for its own lists.
+        Unsupported("scriptlet-trust");
+        return;
+    }
+    if (hosts.lostInclude && hosts.include.empty()) {
+        Unsupported("domain-entity");
+        return;
+    }
+    if (hosts.include.empty()) {
+        // Generic scriptlets are not allowed by uBlock Origin either.
+        Unsupported("scriptlet-generic");
+        return;
+    }
+    Injection injection { Injection::Scriptlet, name, name, hosts };
+    for (size_t i = 1; i < arguments.size(); ++i) {
+        injection.key += kUnit + arguments[i];
+        injection.body += kUnit + arguments[i];
+    }
+    fInjections.push_back(std::move(injection));
+}
+
+void Converter::AddProcedural(std::string_view domains, std::string_view selector, bool exception)
+{
+    const Hosts hosts = ParseHosts(domains);
+    if (exception) {
+        auto& sites = fUnhide[std::string(selector)];
+        if (hosts.include.empty())
+            sites.insert("");
+        for (const auto& host : hosts.include)
+            sites.insert("*" + host.name);
+        return;
+    }
+    if (hosts.lostInclude && hosts.include.empty()) {
+        Unsupported("domain-entity");
+        return;
+    }
+    if (selector.size() > kMaxSelector) {
+        Invalid();
+        return;
+    }
+    if (auto style = PlainStyle(selector)) {
+        fInjections.push_back({ Injection::Style, std::string(selector), style->first + kUnit + style->second, hosts });
+        return;
+    }
+    if (!fOptions.resources || fOptions.resources->procedural.empty()) {
+        Unsupported("procedural");
+        return;
+    }
+    if (selector.find_first_of("\r\n") != std::string_view::npos) {
+        Invalid();
+        return;
+    }
+    if (const size_t style = selector.rfind(":style("); style != std::string_view::npos) {
+        // The same check as for plain :style(): nothing that loads.
+        if (!EndsWith(selector, ")") || !SafeDeclarations(Trim(selector.substr(style + 7, selector.size() - style - 8)))) {
+            Invalid();
+            return;
+        }
+    }
+    fInjections.push_back({ Injection::Procedural, std::string(selector), std::string(selector), hosts });
 }
 
 void Converter::AddCosmetic(std::string_view line, size_t at, const CosmeticKind& kind)
 {
+    const std::string_view domains = line.substr(0, at);
     switch (kind.kind) {
-    case CosmeticKind::Scriptlet:
-        Unsupported("scriptlet");
+    case CosmeticKind::Scriptlet: {
+        const bool exception = kind.separator == "#@#+js(";
+        std::string_view call = line.substr(at + kind.separator.size());
+        if (!EndsWith(call, ")")) {
+            Invalid();
+            return;
+        }
+        call.remove_suffix(1);
+        AddScriptlet(domains, call, exception);
         return;
+    }
     case CosmeticKind::Html:
         Unsupported("html");
         return;
-    case CosmeticKind::Procedural:
     case CosmeticKind::Unsupported:
         Unsupported("procedural");
         return;
+    case CosmeticKind::Procedural: // #?#: procedural or not, as ##
     case CosmeticKind::Hide:
     case CosmeticKind::Unhide:
         break;
     }
     const std::string_view selector = Trim(line.substr(at + kind.separator.size()));
-    if (selector.empty() || selector.size() > kMaxSelector || BraceOutsideQuotes(selector)
-        || selector.front() == '+' || selector.front() == '^') {
-        ++fStats.invalid;
+    if (selector.empty() || selector.size() > kMaxSelector || selector.front() == '+' || selector.front() == '^') {
+        Invalid();
         return;
     }
     if (ProceduralSelector(selector)) {
-        Unsupported("procedural");
+        AddProcedural(domains, selector, kind.kind == CosmeticKind::Unhide);
         return;
     }
-    const Domains domains = ParseDomains(line.substr(0, at), ',');
+    if (BraceOutsideQuotes(selector)) {
+        Invalid();
+        return;
+    }
+    const Domains parsed = ParseDomains(domains, ',');
     std::string key(selector);
     if (kind.kind == CosmeticKind::Unhide) {
         auto& sites = fUnhide[key];
-        if (domains.include.empty() && !domains.lostInclude)
+        if (parsed.include.empty() && !parsed.lostInclude)
             sites.insert("");
-        sites.insert(domains.include.begin(), domains.include.end());
+        sites.insert(parsed.include.begin(), parsed.include.end());
         return;
     }
-    if (domains.lostInclude && domains.include.empty()) {
-        Unsupported("domain-entity");
-        return;
+    std::set<std::string> entities;
+    if (parsed.lostInclude) {
+        for (const auto& host : ParseHosts(domains).include) {
+            if (host.entity)
+                entities.insert(host.name);
+        }
+        if (parsed.include.empty() && entities.empty()) {
+            Unsupported("domain-entity");
+            return;
+        }
     }
     auto [entry, inserted] = fHiding.try_emplace(key);
     if (inserted)
@@ -1030,26 +1531,195 @@ void Converter::AddCosmetic(std::string_view line, size_t at, const CosmeticKind
     else
         ++fStats.duplicates;
     HidingRule& rule = entry->second;
-    if (domains.include.empty()) {
+    rule.entities.insert(entities.begin(), entities.end());
+    if (parsed.include.empty() && !entities.empty())
+        return;
+    if (parsed.include.empty()) {
         // Generic, maybe with sites it is not for ("~example.com##.ad").
         rule.generic = true;
-        if (domains.exclude.empty())
+        if (parsed.exclude.empty())
             rule.everywhere = true;
-        rule.exclude.insert(domains.exclude.begin(), domains.exclude.end());
+        rule.exclude.insert(parsed.exclude.begin(), parsed.exclude.end());
         return;
     }
-    rule.include.insert(domains.include.begin(), domains.include.end());
-    if (!domains.exclude.empty())
+    rule.include.insert(parsed.include.begin(), parsed.include.end());
+    if (!parsed.exclude.empty())
         ++fStats.unsupportedKinds["domain-exclusion"];
+}
+
+void Converter::Emit(std::vector<Injection>& injections, std::vector<std::string>& specific, std::vector<std::string>& generic)
+{
+    for (auto& injection : injections) {
+        std::set<std::string> exclude = injection.hosts.exclude;
+        if (injection.kind == Injection::Scriptlet) {
+            if (fNoScriptletsAnywhere)
+                continue;
+            exclude.insert(fNoScriptlets.begin(), fNoScriptlets.end());
+            if (auto found = fScriptletUnhide.find(injection.key); found != fScriptletUnhide.end()) {
+                if (found->second.count(""))
+                    continue;
+                exclude.insert(found->second.begin(), found->second.end());
+            }
+        } else if (auto found = fUnhide.find(injection.key); found != fUnhide.end()) {
+            if (found->second.count(""))
+                continue;
+            for (const auto& site : found->second)
+                exclude.insert(site.substr(1));
+        }
+        std::vector<std::string> filters;
+        for (const auto& host : injection.hosts.include) {
+            if (!exclude.count(host.name + (host.entity ? ".*" : "")))
+                filters.push_back(HostFilter(host));
+        }
+        // Only the exclusions inside the sites it is for matter.
+        if (!injection.hosts.include.empty()) {
+            for (auto it = exclude.begin(); it != exclude.end();) {
+                const std::string_view excluded = *it;
+                const bool inside = std::any_of(injection.hosts.include.begin(), injection.hosts.include.end(), [&](const Host& host) {
+                    if (host.entity)
+                        return StartsWith(excluded, host.name + ".") || excluded.find("." + host.name + ".") != std::string_view::npos;
+                    return HostInSite(excluded, host.name);
+                });
+                it = inside ? std::next(it) : exclude.erase(it);
+            }
+        }
+        if (filters.empty() && !injection.hosts.include.empty())
+            continue;
+        std::string payload = injection.kind == Injection::Scriptlet ? "summit:js:" : injection.kind == Injection::Style ? "summit:css:" : "summit:proc:";
+        bool first = true;
+        for (const auto& host : exclude) {
+            payload += first ? "" : ",";
+            payload += host;
+            first = false;
+        }
+        payload += kRecord;
+        payload += injection.body;
+        std::string json = "{\"trigger\":{\"url-filter\":";
+        AppendJSONString(json, filters.empty() ? std::string(".*") : filters.front());
+        if (filters.size() > 1) {
+            json += ",\"url-filter-alternatives\":";
+            AppendJSONList(json, std::vector<std::string>(filters.begin() + 1, filters.end()));
+        }
+        json += ",\"resource-type\":[\"document\"]},\"action\":{\"type\":\"notify\",\"notification\":";
+        AppendJSONString(json, payload);
+        json += "}}";
+        if (!fSeen.insert(std::hash<std::string> { }(json)).second) {
+            ++fStats.duplicates;
+            continue;
+        }
+        switch (injection.kind) {
+        case Injection::Scriptlet:
+            ++fStats.scriptlets;
+            fUsedScriptlets.insert(injection.body.substr(0, injection.body.find(kUnit)));
+            break;
+        case Injection::Procedural:
+            ++fStats.procedural;
+            fUsesProcedural = true;
+            break;
+        case Injection::Style:
+            ++fStats.styles;
+            break;
+        }
+        (filters.empty() ? generic : specific).push_back(std::move(json));
+    }
+    injections.clear();
+}
+
+// The scriptlets the rules use (with what they need) and the procedural
+// engine, as the payload of the list's "summit:library:" rule.
+std::string Converter::Library(const std::string& genericMap) const
+{
+    if (!fOptions.resources)
+        return { };
+    const bool generic = !genericMap.empty() && !fOptions.resources->generic.empty();
+    if (fUsedScriptlets.empty() && !fUsesProcedural && !generic)
+        return { };
+    const Resources& resources = *fOptions.resources;
+    std::string json = "{\"prelude\":";
+    AppendJSONString(json, fUsedScriptlets.empty() ? std::string() : resources.prelude);
+    json += ",\"scriptlets\":{";
+    std::set<std::string> names;
+    for (const auto& name : fUsedScriptlets) {
+        names.insert(name);
+        if (auto found = resources.scriptlets.find(name); found != resources.scriptlets.end())
+            names.insert(found->second.deps.begin(), found->second.deps.end());
+    }
+    bool first = true;
+    for (const auto& name : names) {
+        const auto found = resources.scriptlets.find(name);
+        if (found == resources.scriptlets.end())
+            continue;
+        const auto& scriptlet = found->second;
+        if (!first)
+            json += ',';
+        first = false;
+        AppendJSONString(json, name);
+        json += ":{\"fn\":";
+        AppendJSONString(json, scriptlet.fn);
+        json += ",\"world\":";
+        AppendJSONString(json, scriptlet.world.empty() ? std::string("MAIN") : scriptlet.world);
+        json += ",\"deps\":";
+        AppendJSONList(json, scriptlet.deps);
+        if (scriptlet.priority)
+            json += ",\"priority\":" + std::to_string(scriptlet.priority);
+        json += ",\"source\":";
+        AppendJSONString(json, scriptlet.source);
+        json += '}';
+    }
+    json += "},\"procedural\":";
+    AppendJSONString(json, fUsesProcedural ? resources.procedural : std::string());
+    json += ",\"generic\":";
+    AppendJSONString(json, generic ? resources.generic : std::string());
+    json += ",\"genericMap\":";
+    AppendJSONString(json, generic ? genericMap : std::string());
+    json += '}';
+    // The list's first rule, which matches nothing: the engine reads its
+    // action (the first one compiled) once per compiled list, instead of
+    // copying a large text for every load it would match.
+    std::string rule = "{\"trigger\":{\"url-filter\":\"^summit-library:\"},\"action\":{\"type\":\"notify\",\"notification\":";
+    AppendJSONString(rule, "summit:library:" + json);
+    rule += "}}";
+    return rule;
+}
+
+// The class or id a generic selector starts with (".ad-banner" in
+// ".ad-banner > iframe"), with its dot or hash; empty when it starts
+// otherwise or with an escape. Standard looks generic selectors up by the
+// classes and ids a page has, as Brave does.
+std::string_view LeadingToken(std::string_view selector)
+{
+    if (selector.size() < 2 || (selector[0] != '.' && selector[0] != '#'))
+        return { };
+    size_t end = 1;
+    while (end < selector.size()) {
+        const unsigned char c = selector[end];
+        if (!(std::isalnum(c) || c == '_' || c == '-'))
+            break;
+        ++end;
+    }
+    if (end == 1 || (end < selector.size() && (selector[end] == '\\' || static_cast<unsigned char>(selector[end]) >= 0x80)))
+        return { };
+    if (std::isdigit(static_cast<unsigned char>(selector[1])) || (selector[1] == '-' && end > 2 && std::isdigit(static_cast<unsigned char>(selector[2]))))
+        return { };
+    return selector.substr(0, end);
 }
 
 Converted Converter::Finish(bool keepAlone)
 {
     Converted result;
-    // Element hiding: generic rules first (WebKit compiles those that apply
-    // on every site into one style sheet shared by every page), then those
-    // with sites, then the page exceptions, which stop all of them.
-    std::vector<std::string> universal, genericExcept, specific;
+    // Element hiding. Generic rules on every site come first: WebKit
+    // compiles those that apply on every site into one style sheet shared
+    // by every page. Then those with sites, then the page exceptions, which
+    // stop all of them.
+    //
+    // Generic rules that start with a class or an id are Brave's "first-
+    // party element rule" at Standard: a "summit:generic:" payload the web
+    // process looks the page's classes and ids up in, hiding what they match
+    // only when it is another site's content (resources/content-blocker/
+    // generic.js). The aggressive list hides them by rule alone.
+    std::vector<std::string> universal, genericExcept, specific, keyedUniversal, keyedExcept;
+    std::string keyed;
+    size_t keyedCount = 0;
     for (const auto& selector : fSelectors) {
         const HidingRule& rule = fHiding[selector];
         std::set<std::string> unhidden;
@@ -1071,21 +1741,59 @@ Converted Converter::Finish(bool keepAlone)
         AppendJSONString(action, selector);
         action += "}}";
         if (rule.generic) {
-            if (!fOptions.genericHiding)
-                continue;
             std::set<std::string> exclude;
             if (!rule.everywhere)
                 exclude = rule.exclude;
             exclude.insert(unhidden.begin(), unhidden.end());
-            if (exclude.empty())
-                universal.push_back("{\"trigger\":{\"url-filter\":\".*\"}" + action);
-            else {
-                std::string trigger = "{\"trigger\":{\"url-filter\":\".*\",\"unless-domain\":";
-                AppendJSONList(trigger, std::vector<std::string>(exclude.begin(), exclude.end()));
-                genericExcept.push_back(trigger + "}" + action);
+            const std::string_view token = LeadingToken(selector);
+            auto& sameEverywhere = token.empty() ? universal : keyedUniversal;
+            auto& someSites = token.empty() ? genericExcept : keyedExcept;
+            // A list whose point is generic hiding has its class and id
+            // selectors looked up too, and hidden whoever's content they
+            // are: as style rules, the cookie notice list's 15 000 made
+            // every new style resolver of a page (a style sheet added or
+            // removed) a few milliseconds slower (#337).
+            if (token.empty() || !fOptions.genericHiding) {
+                if (exclude.empty())
+                    sameEverywhere.push_back("{\"trigger\":{\"url-filter\":\".*\"}" + action);
+                else {
+                    std::string trigger = "{\"trigger\":{\"url-filter\":\".*\",\"unless-domain\":";
+                    AppendJSONList(trigger, std::vector<std::string>(exclude.begin(), exclude.end()));
+                    someSites.push_back(trigger + "}" + action);
+                }
+            }
+            if (!token.empty()) {
+                if (!keyed.empty())
+                    keyed += '\n';
+                keyed += token;
+                keyed += kUnit;
+                keyed += selector;
+                keyed += kUnit;
+                bool first = true;
+                for (const auto& site : exclude) {
+                    keyed += first ? "" : ",";
+                    keyed += std::string_view(site).substr(1);
+                    first = false;
+                }
+                ++keyedCount;
             }
             ++fStats.hiding;
-            continue;
+            if (rule.include.empty())
+                continue;
+        }
+        if (!rule.entities.empty()) {
+            std::vector<std::string> filters;
+            for (const auto& entity : rule.entities)
+                filters.push_back(HostFilter({ entity, true }));
+            std::string trigger = "{\"trigger\":{\"url-filter\":";
+            AppendJSONString(trigger, filters.front());
+            if (filters.size() > 1) {
+                trigger += ",\"url-filter-alternatives\":";
+                AppendJSONList(trigger, std::vector<std::string>(filters.begin() + 1, filters.end()));
+            }
+            trigger += ",\"resource-type\":[\"document\"]}";
+            specific.push_back(trigger + action);
+            ++fStats.hiding;
         }
         std::vector<std::string> include;
         for (const auto& entry : rule.include) {
@@ -1099,6 +1807,19 @@ Converted Converter::Finish(bool keepAlone)
         specific.push_back(trigger + "}" + action);
         ++fStats.hiding;
     }
+    std::vector<std::string> injections, genericInjections;
+    Emit(fInjections, injections, genericInjections);
+    std::vector<std::string> library;
+    if (std::string rule = Library(keyed); !rule.empty())
+        library.push_back(std::move(rule));
+    // Where the lookup runs: every document but those of $generichide and
+    // other page exceptions, which cancel this rule. Standard's (first-
+    // party rule) at Standard only; that of a list whose point is generic
+    // hiding at every level ("summit:generic-always").
+    std::vector<std::string> generic;
+    if (!keyed.empty())
+        generic.push_back(std::string("{\"trigger\":{\"url-filter\":\".*\",\"resource-type\":[\"document\"]},\"action\":{\"type\":\"notify\",\"notification\":\"")
+            + (fOptions.genericHiding ? "summit:generic-always" : "summit:generic") + "\"}}");
 
     // A run of rules of one kind: rules[begin, end).
     struct Run {
@@ -1129,27 +1850,131 @@ Converted Converter::Finish(bool keepAlone)
     // $genericblock exceptions cancel the blocks for any site before them,
     // not those for the site after them; $generichide ones likewise. An
     // exception only cancels rules of its own list: each part has them all.
-    const bool anyNetwork = !fExceptions.empty() || !fPageExceptions.empty() || !fGenericBlockPageExceptions.empty();
-    const size_t blocks = fGenericBlocks.size() + fSiteBlocks.size();
-    if (blocks || !fImportant.empty() || (keepAlone && anyNetwork)) {
+    // Stand-ins and $important blocks are in the last part. Whether a
+    // site's own requests are blocked (Aggressive) is the engine's choice
+    // per page, not the list's.
+    const bool anyNetwork = !fExceptions.empty() || !fPageExceptions.empty() || !fGenericBlockPageExceptions.empty() || !fNoRedirects.empty();
+    const size_t count = fBlocks.generic.size() + fBlocks.site.size();
+    if (count || !fBlocks.important.empty() || !fBlocks.redirects.empty() || (keepAlone && anyNetwork)) {
         const size_t perPart = std::max<size_t>(fOptions.partBlocks, 1);
-        const size_t parts = std::max<size_t>((blocks + perPart - 1) / perPart, 1);
-        const size_t generic = fGenericBlocks.size();
-        for (size_t part = 0; part < parts; ++part) {
+        const size_t partCount = std::max<size_t>((count + perPart - 1) / perPart, 1);
+        const size_t genericCount = fBlocks.generic.size();
+        for (size_t part = 0; part < partCount; ++part) {
             // This part's share of the blocks, generic ones first.
-            const size_t first = part * blocks / parts, last = (part + 1) * blocks / parts;
+            const size_t first = part * count / partCount, last = (part + 1) * count / partCount;
+            const bool final = part + 1 == partCount;
             RuleList list;
-            assemble(list, { { &fGenericBlocks, std::min(first, generic), std::min(last, generic) }, { &fGenericBlockPageExceptions },
-                { &fSiteBlocks, first > generic ? first - generic : 0, last > generic ? last - generic : 0 }, { &fExceptions },
-                { &fImportant, 0, part + 1 == parts ? std::string::npos : 0 }, { &fPageExceptions } });
+            assemble(list, { { &fBlocks.generic, std::min(first, genericCount), std::min(last, genericCount) }, { &fGenericBlockPageExceptions },
+                { &fBlocks.site, first > genericCount ? first - genericCount : 0, last > genericCount ? last - genericCount : 0 },
+                { &fBlocks.redirects, 0, final ? std::string::npos : 0 }, { &fNoRedirects, 0, final ? std::string::npos : 0 }, { &fExceptions },
+                { &fBlocks.important, 0, final ? std::string::npos : 0 }, { &fPageExceptions } });
             result.network.push_back(std::move(list));
         }
     }
+
     const bool anyHiding = !fHidePageExceptions.empty() || !fGenericHidePageExceptions.empty();
-    if (!universal.empty() || !genericExcept.empty() || !specific.empty() || (keepAlone && anyHiding))
-        assemble(result.hiding, { { &universal }, { &genericExcept }, { &fGenericHidePageExceptions }, { &specific }, { &fHidePageExceptions } });
+    if (fOptions.genericHiding) {
+        // Lists whose point is generic hiding: all of it, by rule alone.
+        injections.insert(injections.end(), genericInjections.begin(), genericInjections.end());
+        genericInjections.clear();
+    }
+    if (!library.empty() || !generic.empty() || !universal.empty() || !genericExcept.empty() || !specific.empty() || !injections.empty()
+        || (keepAlone && anyHiding)) {
+        assemble(result.hiding, { { &library }, { &generic }, { &universal }, { &genericExcept }, { &fGenericHidePageExceptions }, { &specific },
+            { &injections }, { &fHidePageExceptions } });
+    }
+    if (!keyedUniversal.empty() || !keyedExcept.empty() || !genericInjections.empty()) {
+        // Generic procedural filters use the library too.
+        std::vector<std::string> genericLibrary;
+        if (std::string rule = genericInjections.empty() ? std::string() : Library({ }); !rule.empty())
+            genericLibrary.push_back(std::move(rule));
+        assemble(result.aggressive, { { &genericLibrary }, { &keyedUniversal }, { &keyedExcept }, { &genericInjections },
+            { &fGenericHidePageExceptions }, { &fHidePageExceptions } });
+    }
+    if (!fCsp.empty() || (keepAlone && !fCspExceptions.empty()))
+        assemble(result.csp, { { &fCsp }, { &fCspExceptions }, { &fPageExceptions } });
+    fStats.genericKeyed = keyedCount;
     result.stats = fStats;
     return result;
+}
+
+uint64_t HostDigest(std::string_view host)
+{
+    // FNV-1a.
+    uint64_t hash = 1469598103934665603ull;
+    for (unsigned char c : host) {
+        hash ^= static_cast<unsigned char>(std::tolower(c));
+        hash *= 1099511628211ull;
+    }
+    return hash;
+}
+
+// Matches an Adblock Plus pattern (*, ^, | and || anchors) against url.
+bool GlobMatch(std::string_view pattern, std::string_view url, size_t p, size_t u, bool endAnchor)
+{
+    while (p < pattern.size()) {
+        const char c = pattern[p];
+        if (c == '*') {
+            while (p < pattern.size() && pattern[p] == '*')
+                ++p;
+            if (p == pattern.size())
+                return true;
+            for (size_t at = u; at <= url.size(); ++at) {
+                if (GlobMatch(pattern, url, p, at, endAnchor))
+                    return true;
+            }
+            return false;
+        }
+        if (c == '^') {
+            if (u == url.size()) {
+                ++p;
+                continue;
+            }
+            const unsigned char x = url[u];
+            if (std::isalnum(x) || x == '_' || x == '-' || x == '.' || x == '%')
+                return false;
+            ++p;
+            ++u;
+            continue;
+        }
+        if (u == url.size() || std::tolower(static_cast<unsigned char>(c)) != std::tolower(static_cast<unsigned char>(url[u])))
+            return false;
+        ++p;
+        ++u;
+    }
+    return !endAnchor || u == url.size();
+}
+
+bool PatternMatches(std::string_view pattern, std::string_view url)
+{
+    bool endAnchor = false;
+    if (EndsWith(pattern, "|")) {
+        endAnchor = true;
+        pattern.remove_suffix(1);
+    }
+    if (StartsWith(pattern, "||")) {
+        pattern.remove_prefix(2);
+        const size_t scheme = url.find("://");
+        if (scheme == std::string_view::npos)
+            return false;
+        const size_t hostStart = scheme + 3;
+        const size_t hostEnd = std::min(url.find_first_of("/:?#", hostStart), url.size());
+        // At the host's start or after one of its dots.
+        for (size_t at = hostStart; at < hostEnd; ++at) {
+            if ((at == hostStart || url[at - 1] == '.') && GlobMatch(pattern, url, 0, at, endAnchor))
+                return true;
+        }
+        return false;
+    }
+    if (StartsWith(pattern, "|")) {
+        pattern.remove_prefix(1);
+        return GlobMatch(pattern, url, 0, 0, endAnchor);
+    }
+    for (size_t at = 0; at <= url.size(); ++at) {
+        if (GlobMatch(pattern, url, 0, at, endAnchor))
+            return true;
+    }
+    return false;
 }
 
 } // namespace
@@ -1198,56 +2023,414 @@ ListInfo ParseListInfo(std::string_view text)
         field("Homepage", info.homepage);
         field("Licence", info.license);
         field("License", info.license);
-        if (!info.expires && StartsWith(line, "Expires:")) {
-            std::string_view value = Trim(line.substr(8));
+        field("Diff-Path", info.diffPath);
+        if (info.version.empty())
+            field("Last modified", info.version);
+        auto duration = [](std::string_view value) -> int64_t {
+            value = Trim(value);
             int64_t number = 0;
             size_t i = 0;
             while (i < value.size() && std::isdigit(static_cast<unsigned char>(value[i])))
                 number = number * 10 + (value[i++] - '0');
             const std::string_view unit = Trim(value.substr(i));
-            if (number > 0 && number < 1000)
-                info.expires = number * (StartsWith(unit, "h") ? 3600 : 86400);
-        }
+            if (number <= 0 || number >= 100000)
+                return 0;
+            if (StartsWith(unit, "m"))
+                return number * 60;
+            return number * (StartsWith(unit, "h") ? 3600 : 86400);
+        };
+        if (!info.expires && StartsWith(line, "Expires:"))
+            info.expires = std::min<int64_t>(duration(line.substr(8)), 1000 * 86400);
+        if (!info.diffExpires && StartsWith(line, "Diff-Expires:"))
+            info.diffExpires = duration(line.substr(13));
     }
+    if (info.diffPath.find('%') != std::string::npos)
+        info.diffPath.clear(); // a template, not a patch
     return info;
 }
 
-const std::vector<FilterList>& DefaultLists()
+std::string Resources::ScriptletName(std::string_view name) const
 {
-    static const std::vector<FilterList> lists {
-        { "easylist", "EasyList", { "https://easylist.to/easylist/easylist.txt", "https://easylist-downloads.adblockplus.org/easylist.txt" },
-            "GPL-3.0-or-later or CC BY-SA 3.0 (easylist.to/pages/licence.html)" },
-        { "easyprivacy", "EasyPrivacy", { "https://easylist.to/easylist/easyprivacy.txt", "https://easylist-downloads.adblockplus.org/easyprivacy.txt" },
-            "GPL-3.0-or-later or CC BY-SA 3.0 (easylist.to/pages/licence.html)" },
-        // uBlock Origin's exceptions for what the lists above break.
-        { "ublock-unbreak", "uBlock filters – Unbreak", { "https://ublockorigin.github.io/uAssets/filters/unbreak.txt",
-            "https://ublockorigin.pages.dev/filters/unbreak.txt" }, "GPL-3.0 (github.com/uBlockOrigin/uAssets)" },
-    };
+    std::string key(Trim(name));
+    if (auto found = scriptletAliases.find(key); found != scriptletAliases.end())
+        return found->second;
+    if (!EndsWith(key, ".js")) {
+        if (auto found = scriptletAliases.find(key + ".js"); found != scriptletAliases.end())
+            return found->second;
+    }
+    if (scriptlets.count(key))
+        return key;
+    return { };
+}
+
+std::string Resources::RedirectName(std::string_view name) const
+{
+    std::string key(Trim(name));
+    if (auto found = redirectAliases.find(key); found != redirectAliases.end())
+        return found->second;
+    if (redirects.count(key))
+        return key;
+    return { };
+}
+
+std::string Resources::RedirectURL(const std::string& canonical) const
+{
+    const auto found = redirects.find(canonical);
+    if (found == redirects.end())
+        return { };
+    return "data:" + found->second.mime + ";base64," + found->second.base64;
+}
+
+Resources ParseResources(std::string_view scriptletsJSON, std::string_view redirectsJSON, std::string_view proceduralJS, std::string_view genericJS)
+{
+    Resources resources;
+    resources.procedural = std::string(Trim(proceduralJS));
+    resources.generic = std::string(Trim(genericJS));
+    try {
+        if (!scriptletsJSON.empty()) {
+            const auto data = nlohmann::json::parse(scriptletsJSON);
+            resources.prelude = data.value("prelude", "");
+            for (const auto& [name, entry] : data.at("scriptlets").items()) {
+                Resources::Scriptlet scriptlet;
+                scriptlet.fn = entry.at("fn").get<std::string>();
+                scriptlet.source = entry.at("source").get<std::string>();
+                scriptlet.world = entry.value("world", "MAIN");
+                scriptlet.trusted = entry.value("trusted", false);
+                scriptlet.priority = entry.value("priority", 0);
+                for (const auto& dep : entry.value("deps", nlohmann::json::array()))
+                    scriptlet.deps.push_back(dep.get<std::string>());
+                resources.scriptlets.emplace(name, std::move(scriptlet));
+            }
+            const auto aliases = data.value("aliases", nlohmann::json::object());
+            for (const auto& [alias, name] : aliases.items()) {
+                if (name.is_string() && resources.scriptlets.count(name.get<std::string>()))
+                    resources.scriptletAliases.emplace(alias, name.get<std::string>());
+            }
+        }
+    } catch (const std::exception&) {
+        resources.prelude.clear();
+        resources.scriptlets.clear();
+        resources.scriptletAliases.clear();
+    }
+    try {
+        if (!redirectsJSON.empty()) {
+            const auto data = nlohmann::json::parse(redirectsJSON);
+            for (const auto& [name, entry] : data.at("resources").items()) {
+                Resources::Stand stand;
+                stand.mime = entry.value("mime", "");
+                stand.base64 = entry.value("base64", "");
+                stand.trusted = entry.value("trusted", false);
+                resources.redirects.emplace(name, std::move(stand));
+            }
+            const auto aliases = data.value("aliases", nlohmann::json::object());
+            for (const auto& [alias, name] : aliases.items()) {
+                if (name.is_string() && resources.redirects.count(name.get<std::string>()))
+                    resources.redirectAliases.emplace(alias, name.get<std::string>());
+            }
+        }
+    } catch (const std::exception&) {
+        resources.redirects.clear();
+        resources.redirectAliases.clear();
+    }
+    return resources;
+}
+
+const std::vector<FilterList>& Catalogue()
+{
+    using C = Category;
+    static const std::vector<FilterList> lists = [] {
+        const std::string easylistLicence = "GPL-3.0-or-later or CC BY-SA 3.0 (easylist.to/pages/licence.html)";
+        const std::string uboLicence = "GPL-3.0 (github.com/uBlockOrigin/uAssets)";
+        const std::string adguardLicence = "GPL-3.0 (github.com/AdguardTeam/AdguardFilters)";
+        auto make = [](std::string name, std::string title, std::vector<std::string> urls, std::string licence, Category category,
+                        std::string homepage, bool on = false, bool trusted = false, std::vector<std::string> languages = { }) {
+            FilterList list;
+            list.name = std::move(name);
+            list.title = std::move(title);
+            list.urls = std::move(urls);
+            list.licence = std::move(licence);
+            list.category = category;
+            list.homepage = std::move(homepage);
+            list.defaultOn = on;
+            list.bundled = on;
+            list.trusted = trusted;
+            list.languages = std::move(languages);
+            return list;
+        };
+        const std::string uAssets = "https://github.com/uBlockOrigin/uAssets";
+        // uBlock Origin's own copies (uAssetsCDN): its lists with their
+        // !#include parts in place, and EasyList's, all with Diff-Path for
+        // differential updates; the publishers' addresses after them.
+        const std::string cdn = "https://ublockorigin.github.io/uAssetsCDN/";
+        const std::string pages = "https://ublockorigin.pages.dev/";
+        const std::string jsdelivr = "https://cdn.jsdelivr.net/gh/uBlockOrigin/uAssetsCDN@main/";
+        auto ublock = [&](const std::string& file) {
+            return std::vector<std::string> { cdn + "filters/" + file + ".min.txt", pages + "filters/" + file + ".min.txt", jsdelivr + "filters/" + file + ".min.txt" };
+        };
+        auto thirdParty = [&](const std::string& file, std::vector<std::string> more) {
+            std::vector<std::string> urls { cdn + "thirdparties/" + file + ".txt", jsdelivr + "thirdparties/" + file + ".txt" };
+            urls.insert(urls.end(), more.begin(), more.end());
+            return urls;
+        };
+        std::vector<FilterList> all {
+            make("easylist", "EasyList", thirdParty("easylist", { "https://easylist.to/easylist/easylist.txt" }), easylistLicence, C::Ads,
+                "https://easylist.to/", true),
+            make("easyprivacy", "EasyPrivacy", thirdParty("easyprivacy", { "https://easylist.to/easylist/easyprivacy.txt" }), easylistLicence,
+                C::Privacy, "https://easylist.to/", true),
+            make("ublock-filters", "uBlock filters – Ads", ublock("filters"), uboLicence, C::Ads, uAssets, true, true),
+            make("ublock-privacy", "uBlock filters – Privacy", ublock("privacy"), uboLicence, C::Privacy, uAssets, true, true),
+            make("ublock-badware", "uBlock filters – Badware risks", ublock("badware"), uboLicence, C::Security, uAssets, true, true),
+            make("ublock-quick-fixes", "uBlock filters – Quick fixes", ublock("quick-fixes"), uboLicence, C::Ads, uAssets, true, true),
+            // uBlock Origin's exceptions for what the lists above break.
+            make("ublock-unbreak", "uBlock filters – Unbreak", ublock("unbreak"), uboLicence, C::Unbreak, uAssets, true, true),
+            // Trackers behind first-party aliases (#341), for when the
+            // canonical name is not known (a proxy resolves names).
+            make("brave-firstparty-cname", "Brave – First-party CNAME trackers",
+                { "https://raw.githubusercontent.com/brave/adblock-lists/master/brave-lists/brave-firstparty-cname.txt" },
+                "MPL-2.0 (github.com/brave/adblock-lists)", C::CloakedTrackers, "https://github.com/brave/adblock-lists", true),
+            // Hide cookie notices (#337), as Brave does: hidden, never answered.
+            make("easylist-cookies", "EasyList – Cookie Notices",
+                thirdParty("easylist-cookies", { "https://secure.fanboy.co.nz/fanboy-cookiemonster_ubo.txt" }), easylistLicence, C::CookieNotices,
+                "https://easylist.to/", true),
+            // Optional.
+            make("peter-lowe", "Peter Lowe’s Ad and tracking server list",
+                { "https://pgl.yoyo.org/adservers/serverlist.php?hostformat=hosts&showintro=1&mimetype=plaintext" },
+                "No licence stated (pgl.yoyo.org/adservers)", C::Multipurpose, "https://pgl.yoyo.org/adservers/"),
+            make("adguard-ads", "AdGuard – Ads", { "https://filters.adtidy.org/extension/ublock/filters/2_without_easylist.txt" }, adguardLicence, C::Ads,
+                "https://github.com/AdguardTeam/AdguardFilters"),
+            make("adguard-tracking", "AdGuard – Tracking Protection", { "https://filters.adtidy.org/extension/ublock/filters/3.txt" }, adguardLicence,
+                C::Privacy, "https://github.com/AdguardTeam/AdguardFilters"),
+            make("urlhaus", "Online Malicious URL Blocklist", { "https://malware-filter.gitlab.io/urlhaus-filter/urlhaus-filter-online.txt",
+                "https://curbengh.github.io/malware-filter/urlhaus-filter-online.txt" }, "CC0 and MIT (gitlab.com/malware-filter)", C::Security,
+                "https://gitlab.com/malware-filter/urlhaus-filter"),
+            make("phishing-filter", "Phishing URL Blocklist", { "https://malware-filter.gitlab.io/phishing-filter/phishing-filter.txt",
+                "https://curbengh.github.io/phishing-filter/phishing-filter.txt" }, "CC0 and MIT (gitlab.com/malware-filter)", C::Security,
+                "https://gitlab.com/malware-filter/phishing-filter"),
+            make("ublock-cookies", "uBlock filters – Cookie Notices", { cdn + "filters/annoyances-cookies.txt", jsdelivr + "filters/annoyances-cookies.txt" },
+                uboLicence, C::CookieNotices, uAssets, false, true),
+            make("easylist-social", "EasyList – Social Widgets", thirdParty("easylist-social", { "https://secure.fanboy.co.nz/fanboy-social_ubo.txt" }),
+                easylistLicence, C::Social, "https://easylist.to/"),
+            make("easylist-newsletters", "EasyList – Newsletter Notices", thirdParty("easylist-newsletters", { }), easylistLicence, C::Notices,
+                "https://easylist.to/"),
+            make("easylist-notifications", "EasyList – Notifications", thirdParty("easylist-notifications", { }), easylistLicence, C::Notices,
+                "https://easylist.to/"),
+            make("adguard-app-banners", "AdGuard – Mobile App Banners", { "https://filters.adtidy.org/extension/ublock/filters/20.txt" }, adguardLicence,
+                C::Notices, "https://github.com/AdguardTeam/AdguardFilters"),
+            make("easylist-chat", "EasyList – Chat Widgets", thirdParty("easylist-chat", { }), easylistLicence, C::Chat, "https://easylist.to/"),
+            make("easylist-annoyances", "EasyList – Other Annoyances", thirdParty("easylist-annoyances", { }), easylistLicence, C::Annoyances,
+                "https://easylist.to/"),
+            make("ublock-annoyances", "uBlock filters – Annoyances", ublock("annoyances"), uboLicence, C::Annoyances, uAssets, false, true),
+        };
+        // Regional lists, as uBlock Origin offers them (assets.json).
+        struct Regional {
+            const char* name;
+            const char* title;
+            const char* url;
+            const char* homepage;
+            std::vector<std::string> languages;
+            const char* licence;
+        };
+        const Regional regional[] = {
+            { "liste-ar", "Liste AR (Arabic)", "https://easylist-downloads.adblockplus.org/Liste_AR.txt", "https://forums.lanik.us/", { "ar" }, "GPL-3.0 (EasyList)" },
+            { "bulgarian", "Bulgarian Adblock list", "https://stanev.org/abp/adblock_bg.txt", "https://stanev.org/abp/", { "bg", "mk" }, "See the homepage" },
+            { "adguard-chinese", "AdGuard Chinese (中文)", "https://filters.adtidy.org/extension/ublock/filters/224.txt", "https://github.com/AdguardTeam/AdguardFilters", { "zh", "ug" }, "GPL-3.0" },
+            { "easylist-czech-slovak", "EasyList Czech and Slovak", "https://raw.githubusercontent.com/tomasko126/easylistczechandslovak/master/filters.txt",
+                "https://github.com/tomasko126/easylistczechandslovak", { "cs", "sk" }, "CC BY-SA 4.0" },
+            { "easylist-germany", "EasyList Germany", "https://easylist.to/easylistgermany/easylistgermany.txt", "https://easylist.to/", { "de", "lb", "rm" }, "GPL-3.0 or CC BY-SA 3.0" },
+            { "estonian", "Eesti saitidele kohandatud filter", "https://ubo-et.lepik.io/list.txt", "https://github.com/sander85/uBO-et", { "et" }, "See the homepage" },
+            { "finnish", "Adblock List for Finland", "https://raw.githubusercontent.com/finnish-easylist-addition/finnish-easylist-addition/gh-pages/Finland_adb.txt",
+                "https://github.com/finnish-easylist-addition/finnish-easylist-addition", { "fi" }, "See the homepage" },
+            { "adguard-french", "AdGuard Français", "https://filters.adtidy.org/extension/ublock/filters/16.txt", "https://github.com/AdguardTeam/AdguardFilters",
+                { "fr", "br", "oc" }, "GPL-3.0" },
+            { "greek", "Greek AdBlock Filter", "https://www.void.gr/kargig/void-gr-filters.txt", "https://github.com/kargig/greek-adblockplus-filter", { "el" }, "See the homepage" },
+            { "serbo-croatian", "Dandelion Sprout's Serbo-Croatian filters", "https://raw.githubusercontent.com/DandelionSprout/adfilt/master/SerboCroatianList.txt",
+                "https://github.com/DandelionSprout/adfilt", { "bs", "hr", "sr" }, "Dandelicence" },
+            { "hufilter", "hufilter (Hungarian)", "https://cdn.jsdelivr.net/gh/hufilter/hufilter@gh-pages/hufilter-ublock.txt", "https://github.com/hufilter/hufilter", { "hu" }, "See the homepage" },
+            { "abpindo", "ABPindo (Indonesian)", "https://raw.githubusercontent.com/ABPindo/indonesianadblockrules/master/subscriptions/abpindo.txt",
+                "https://github.com/ABPindo/indonesianadblockrules", { "id", "ms" }, "GPL-3.0" },
+            { "indianlist", "IndianList", "https://easylist-downloads.adblockplus.org/indianlist.txt", "https://github.com/mediumkreation/IndianList",
+                { "hi", "bn", "gu", "kn", "ml", "mr", "ne", "pa", "ta", "te", "si" }, "See the homepage" },
+            { "persian", "PersianBlocker", "https://raw.githubusercontent.com/PersianBlocker/PersianBlocker/main/PersianBlocker.txt",
+                "https://github.com/PersianBlocker/PersianBlocker", { "fa", "ps", "tg" }, "AGPL-3.0" },
+            { "icelandic", "Icelandic ABP List", "https://raw.githubusercontent.com/brave/adblock-lists/master/custom/is.txt", "https://github.com/brave/adblock-lists", { "is" }, "MPL-2.0" },
+            { "easylist-hebrew", "EasyList Hebrew", "https://raw.githubusercontent.com/easylist/EasyListHebrew/master/EasyListHebrew.txt",
+                "https://github.com/easylist/EasyListHebrew", { "he" }, "GPL-3.0 or CC BY-SA 3.0" },
+            { "easylist-italy", "EasyList Italy", "https://easylist-downloads.adblockplus.org/easylistitaly.txt", "https://easylist.to/", { "it", "fur", "sc" }, "GPL-3.0 or CC BY-SA 3.0" },
+            { "adguard-japanese", "AdGuard Japanese", "https://filters.adtidy.org/extension/ublock/filters/7.txt", "https://github.com/AdguardTeam/AdguardFilters", { "ja" }, "GPL-3.0" },
+            { "korean", "List-KR (한국어)", "https://cdn.jsdelivr.net/npm/@filteringdev/filterslists-ko@latest/dist/filterslist-uBlockOrigin-classic.txt",
+                "https://github.com/FilteringDev/filterslists-KO", { "ko" }, "See the homepage" },
+            { "easylist-lithuania", "EasyList Lithuania", "https://raw.githubusercontent.com/EasyList-Lithuania/easylist_lithuania/master/easylistlithuania.txt",
+                "https://github.com/EasyList-Lithuania/easylist_lithuania", { "lt" }, "See the homepage" },
+            { "latvian", "Latvian List", "https://raw.githubusercontent.com/Latvian-List/adblock-latvian/master/lists/latvian-list.txt",
+                "https://github.com/Latvian-List/adblock-latvian", { "lv" }, "CC BY-SA 4.0" },
+            { "adguard-dutch", "AdGuard Dutch", "https://filters.adtidy.org/extension/ublock/filters/8.txt", "https://github.com/AdguardTeam/AdguardFilters",
+                { "nl", "af", "fy" }, "GPL-3.0" },
+            { "nordic", "Dandelion Sprouts nordiske filtre", "https://raw.githubusercontent.com/DandelionSprout/adfilt/master/NorwegianList.txt",
+                "https://github.com/DandelionSprout/adfilt", { "nb", "nn", "no", "da" }, "Dandelicence" },
+            { "polish", "Oficjalne Polskie Filtry", "https://raw.githubusercontent.com/MajkiIT/polish-ads-filter/master/polish-adblock-filters/adblock.txt",
+                "https://github.com/MajkiIT/polish-ads-filter", { "pl" }, "CC BY-SA 4.0" },
+            { "romanian", "ROad-Block Light (Romanian)", "https://raw.githubusercontent.com/tcptomato/ROad-Block/master/road-block-filters-light.txt",
+                "https://github.com/tcptomato/ROad-Block", { "ro" }, "GPL-3.0" },
+            { "ru-adlist", "RU AdList", "https://raw.githubusercontent.com/easylist/ruadlist/master/RuAdList-uBO.txt", "https://github.com/easylist/ruadlist",
+                { "ru", "be", "kk", "tt", "uz" }, "CC BY-SA 3.0" },
+            { "easylist-spanish", "EasyList Spanish", "https://easylist-downloads.adblockplus.org/easylistspanish.txt", "https://easylist.to/",
+                { "es", "ca", "eu", "gl", "ast" }, "GPL-3.0 or CC BY-SA 3.0" },
+            { "adguard-spanish-portuguese", "AdGuard Spanish/Portuguese", "https://filters.adtidy.org/extension/ublock/filters/9.txt",
+                "https://github.com/AdguardTeam/AdguardFilters", { "pt", "es" }, "GPL-3.0" },
+            { "slovenian", "Slovenian List", "https://raw.githubusercontent.com/betterwebleon/slovenian-list/master/filters.txt",
+                "https://github.com/betterwebleon/slovenian-list", { "sl" }, "See the homepage" },
+            { "swedish", "Frellwit's Swedish Filter", "https://raw.githubusercontent.com/lassekongo83/Frellwits-filter-lists/master/Frellwits-Swedish-Filter.txt",
+                "https://github.com/lassekongo83/Frellwits-filter-lists", { "sv" }, "GPL-3.0" },
+            { "easylist-thailand", "EasyList Thailand", "https://raw.githubusercontent.com/easylist-thailand/easylist-thailand/master/subscription/easylist-thailand.txt",
+                "https://github.com/easylist-thailand/easylist-thailand", { "th" }, "See the homepage" },
+            { "adguard-turkish", "AdGuard Turkish", "https://filters.adtidy.org/extension/ublock/filters/13.txt", "https://github.com/AdguardTeam/AdguardFilters", { "tr" }, "GPL-3.0" },
+            { "adguard-ukrainian", "AdGuard Ukrainian", "https://filters.adtidy.org/extension/ublock/filters/23.txt", "https://github.com/AdguardTeam/AdguardFilters", { "uk" }, "GPL-3.0" },
+            { "abpvn", "ABPVN List (Vietnamese)", "https://raw.githubusercontent.com/abpvn/abpvn/master/filter/abpvn_ublock.txt", "https://abpvn.com/", { "vi" }, "See the homepage" },
+        };
+        for (const auto& list : regional)
+            all.push_back(make(list.name, list.title, { list.url }, list.licence, C::Regional, list.homepage, false, false, list.languages));
+        return all;
+    }();
     return lists;
 }
 
-bool LooksLikeFilterList(std::string_view text)
+std::vector<FilterList> DefaultLists()
 {
-    if (text.size() < 1024 || text.find('\0') != std::string_view::npos)
+    std::vector<FilterList> lists;
+    for (const auto& list : Catalogue()) {
+        if (list.defaultOn)
+            lists.push_back(list);
+    }
+    return lists;
+}
+
+const FilterList* FindList(std::string_view name)
+{
+    for (const auto& list : Catalogue()) {
+        if (list.name == name)
+            return &list;
+    }
+    return nullptr;
+}
+
+std::vector<const FilterList*> RegionalListsFor(std::string_view language)
+{
+    std::string code = Lower(language.substr(0, std::min(language.find_first_of("-_"), language.size())));
+    std::vector<const FilterList*> lists;
+    if (code.empty() || code == "en")
+        return lists;
+    for (const auto& list : Catalogue()) {
+        if (list.category == Category::Regional && std::find(list.languages.begin(), list.languages.end(), code) != list.languages.end())
+            lists.push_back(&list);
+    }
+    return lists;
+}
+
+std::vector<const FilterList*> ListsForSwitch(std::string_view name)
+{
+    std::vector<const FilterList*> lists;
+    auto add = [&](std::string_view list) {
+        if (const FilterList* found = FindList(list))
+            lists.push_back(found);
+    };
+    if (name == "cookie-notices")
+        add("easylist-cookies");
+    else if (name == "social")
+        add("easylist-social");
+    else if (name == "notices") {
+        add("easylist-newsletters");
+        add("easylist-notifications");
+        add("adguard-app-banners");
+    } else if (name == "chat")
+        add("easylist-chat");
+    return lists;
+}
+
+const char* CategoryName(Category category)
+{
+    switch (category) {
+    case Category::Ads: return "Ads";
+    case Category::Privacy: return "Privacy";
+    case Category::Unbreak: return "Unbreak";
+    case Category::Security: return "Security";
+    case Category::Multipurpose: return "Multipurpose";
+    case Category::Regional: return "Regional";
+    case Category::CookieNotices: return "Cookie notices";
+    case Category::Social: return "Social";
+    case Category::Notices: return "Pop-ups";
+    case Category::Chat: return "Chat";
+    case Category::Annoyances: return "Annoyances";
+    case Category::Custom: return "Custom";
+    case Category::CloakedTrackers: return "Cloaked trackers";
+    }
+    return "Custom";
+}
+
+Group GroupOf(Category category)
+{
+    switch (category) {
+    case Category::CookieNotices:
+        return Group::CookieNotices;
+    case Category::CloakedTrackers:
+        return Group::Cname;
+    case Category::Social:
+    case Category::Notices:
+    case Category::Chat:
+    case Category::Annoyances:
+        return Group::Annoyances;
+    default:
+        return Group::Main;
+    }
+}
+
+const char* GroupPrefix(Group group)
+{
+    switch (group) {
+    case Group::Main: return "summit";
+    case Group::Cname: return "summit-cname";
+    case Group::CookieNotices: return "summit-cookies";
+    case Group::Annoyances: return "summit-annoyances";
+    }
+    return "summit";
+}
+
+std::string CustomListName(std::string_view url)
+{
+    return "custom-" + std::to_string(HostDigest(Trim(url)) % 1000000007ull);
+}
+
+bool LooksLikeFilterList(std::string_view text, bool small)
+{
+    if (text.size() < (small ? 8u : 1024u) || text.find('\0') != std::string_view::npos)
         return false;
-    const std::string_view head = Trim(text.substr(0, 256));
-    if (!StartsWith(head, "[Adblock") && !StartsWith(head, "!"))
+    const std::string_view head = Trim(text.substr(0, 512));
+    const std::string lowerHead = Lower(head.substr(0, 64));
+    if (lowerHead.find("<html") != std::string::npos || lowerHead.find("<!doctype") != std::string::npos)
         return false;
-    size_t rules = 0;
+    const bool header = StartsWith(head, "[Adblock") || StartsWith(head, "[uBlock") || StartsWith(head, "!") || StartsWith(head, "#")
+        || StartsWith(head, "0.0.0.0") || StartsWith(head, "127.0.0.1");
+    if (!header && !small)
+        return false;
+    size_t rules = 0, html = 0;
     while (!text.empty() && rules < 200) {
         const size_t end = text.find('\n');
         const std::string_view line = Trim(text.substr(0, end));
         text = end == std::string_view::npos ? std::string_view() : text.substr(end + 1);
-        if (!line.empty() && line.front() != '!' && line.front() != '[' && line.find_first_of(" \t<") == std::string_view::npos)
+        if (line.empty() || line.front() == '!' || line.front() == '[' || line.front() == '#')
+            continue;
+        if (line.front() == '<')
+            ++html;
+        else if (line.find_first_of(" \t<") == std::string_view::npos || StartsWith(line, "0.0.0.0 ") || StartsWith(line, "127.0.0.1 ")
+            || line.find("##") != std::string_view::npos || line.find("#@#") != std::string_view::npos)
             ++rules;
     }
-    return rules >= 200;
+    return small ? rules >= 1 && html <= rules / 4 : rules >= 200;
 }
 
-std::string ConversionKey(Level level, const std::vector<std::string_view>& lists)
+std::string ConversionKey(const std::vector<std::string_view>& lists)
 {
     // Bump when the converter's output changes for the same input.
-    constexpr std::string_view converterVersion = "summit-content-blocker-2";
+    constexpr std::string_view converterVersion = "summit-content-blocker-3";
     std::unique_ptr<EVP_MD_CTX, decltype(&EVP_MD_CTX_free)> context(EVP_MD_CTX_new(), EVP_MD_CTX_free);
     if (!context || !EVP_DigestInit_ex(context.get(), EVP_sha256(), nullptr))
         return { };
@@ -1257,7 +2440,6 @@ std::string ConversionKey(Level level, const std::vector<std::string_view>& list
         EVP_DigestUpdate(context.get(), text.data(), text.size());
     };
     add(converterVersion);
-    add(LevelName(level));
     for (auto text : lists)
         add(text);
     unsigned char digest[EVP_MAX_MD_SIZE];
@@ -1273,44 +2455,278 @@ std::string ConversionKey(Level level, const std::vector<std::string_view>& list
     return key;
 }
 
+std::optional<std::string> ApplyDiffPatch(std::string_view text, std::string_view patch, std::string_view name)
+{
+    // Find the part for name.
+    std::string_view diff, checksum;
+    while (!patch.empty()) {
+        const size_t end = patch.find('\n');
+        std::string_view line = patch.substr(0, end);
+        patch = end == std::string_view::npos ? std::string_view() : patch.substr(end + 1);
+        if (!StartsWith(line, "diff "))
+            continue;
+        std::string_view partName, partChecksum;
+        size_t lines = 0;
+        size_t at = 5;
+        while (at < line.size()) {
+            const size_t stop = std::min(line.find_first_of(" \t", at), line.size());
+            const std::string_view field = line.substr(at, stop - at);
+            at = stop + 1;
+            const size_t colon = field.find(':');
+            if (colon == std::string_view::npos)
+                continue;
+            const std::string_view key = field.substr(0, colon), value = field.substr(colon + 1);
+            if (key == "name")
+                partName = value;
+            else if (key == "checksum")
+                partChecksum = value;
+            else if (key == "lines") {
+                lines = 0;
+                for (char c : value) {
+                    if (!std::isdigit(static_cast<unsigned char>(c)))
+                        return std::nullopt;
+                    lines = lines * 10 + size_t(c - '0');
+                }
+            }
+        }
+        if (!lines || partChecksum.size() < 10)
+            return std::nullopt;
+        // The part's lines.
+        size_t length = 0;
+        for (size_t i = 0; i < lines; ++i) {
+            const size_t next = patch.find('\n', length);
+            length = next == std::string_view::npos ? patch.size() : next + 1;
+        }
+        if (partName == name) {
+            diff = patch.substr(0, length);
+            checksum = partChecksum;
+            break;
+        }
+        patch.remove_prefix(std::min(length, patch.size()));
+    }
+    if (checksum.empty())
+        return std::nullopt;
+    // The text's lines, then the edits: "dN M" deletes M lines from line N
+    // of the original numbering, "aN M" adds the M lines that follow after
+    // line N.
+    std::vector<std::string_view> lines;
+    for (size_t at = 0;;) {
+        const size_t end = text.find('\n', at);
+        lines.push_back(text.substr(at, end == std::string_view::npos ? std::string_view::npos : end - at));
+        if (end == std::string_view::npos)
+            break;
+        at = end + 1;
+    }
+    std::vector<std::string_view> edits;
+    for (size_t at = 0; at < diff.size();) {
+        const size_t end = diff.find('\n', at);
+        edits.push_back(diff.substr(at, end == std::string_view::npos ? std::string_view::npos : end - at));
+        at = end == std::string_view::npos ? diff.size() : end + 1;
+    }
+    std::vector<std::string_view> result;
+    result.reserve(lines.size() + edits.size());
+    size_t copied = 0; // original lines [0, copied) are done
+    for (size_t i = 0; i < edits.size(); ++i) {
+        const std::string_view edit = edits[i];
+        if (edit.empty())
+            break;
+        if (edit.size() < 4 || (edit[0] != 'a' && edit[0] != 'd'))
+            return std::nullopt;
+        const size_t space = edit.find(' ');
+        if (space == std::string_view::npos)
+            return std::nullopt;
+        size_t position = 0, count = 0;
+        for (char c : edit.substr(1, space - 1)) {
+            if (!std::isdigit(static_cast<unsigned char>(c)))
+                return std::nullopt;
+            position = position * 10 + size_t(c - '0');
+        }
+        for (char c : edit.substr(space + 1)) {
+            if (!std::isdigit(static_cast<unsigned char>(c)))
+                return std::nullopt;
+            count = count * 10 + size_t(c - '0');
+        }
+        if (edit[0] == 'd') {
+            if (!position || position - 1 < copied || position - 1 + count > lines.size())
+                return std::nullopt;
+            result.insert(result.end(), lines.begin() + copied, lines.begin() + (position - 1));
+            copied = position - 1 + count;
+        } else {
+            if (position < copied || position > lines.size() || i + count >= edits.size())
+                return std::nullopt;
+            result.insert(result.end(), lines.begin() + copied, lines.begin() + position);
+            copied = position;
+            result.insert(result.end(), edits.begin() + i + 1, edits.begin() + i + 1 + count);
+            i += count;
+        }
+    }
+    result.insert(result.end(), lines.begin() + copied, lines.end());
+    std::string patched;
+    size_t size = 0;
+    for (const auto& line : result)
+        size += line.size() + 1;
+    patched.reserve(size);
+    for (size_t i = 0; i < result.size(); ++i) {
+        if (i)
+            patched += '\n';
+        patched += result[i];
+    }
+    unsigned char digest[EVP_MAX_MD_SIZE];
+    unsigned int length = 0;
+    if (!EVP_Digest(patched.data(), patched.size(), digest, &length, EVP_sha1(), nullptr))
+        return std::nullopt;
+    static const char hex[] = "0123456789abcdef";
+    std::string sha1;
+    for (unsigned int i = 0; i < length; ++i) {
+        sha1 += hex[digest[i] >> 4];
+        sha1 += hex[digest[i] & 15];
+    }
+    if (!StartsWith(sha1, Lower(checksum)))
+        return std::nullopt;
+    return patched;
+}
+
+int64_t DiffPatchTime(std::string_view diffPath, int64_t diffExpires)
+{
+    // "../patches/2026.12.1.644.patch#name": year, month, day, minute.
+    const size_t slash = diffPath.rfind('/');
+    std::string_view name = diffPath.substr(slash == std::string_view::npos ? 0 : slash + 1);
+    int64_t numbers[4] = { };
+    for (int i = 0; i < 4; ++i) {
+        size_t digits = 0;
+        while (digits < name.size() && std::isdigit(static_cast<unsigned char>(name[digits])))
+            numbers[i] = numbers[i] * 10 + (name[digits++] - '0');
+        if (!digits || (i < 3 && (digits >= name.size() || name[digits] != '.')))
+            return 0;
+        name.remove_prefix(digits + (i < 3 ? 1 : 0));
+    }
+    const int64_t year = numbers[0], month = numbers[1], day = numbers[2];
+    if (year < 1970 || month < 1 || month > 12 || day < 1 || day > 31)
+        return 0;
+    // Days since 1970-01-01 (proleptic Gregorian).
+    const int64_t y = year - (month <= 2), era = y / 400, yoe = y - era * 400;
+    const int64_t doy = (153 * (month + (month > 2 ? -3 : 9)) + 2) / 5 + day - 1;
+    const int64_t days = era * 146097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719468;
+    return days * 86400 + numbers[3] * 60 + diffExpires;
+}
+
+std::string ResolveURL(std::string_view base, std::string_view relative)
+{
+    if (const size_t hash = relative.find('#'); hash != std::string_view::npos)
+        relative = relative.substr(0, hash);
+    if (relative.empty())
+        return { };
+    if (relative.find("://") != std::string_view::npos)
+        return std::string(relative);
+    const size_t scheme = base.find("://");
+    if (scheme == std::string_view::npos)
+        return { };
+    const size_t pathStart = base.find('/', scheme + 3);
+    if (pathStart == std::string_view::npos)
+        return { };
+    const std::string origin(base.substr(0, pathStart));
+    std::vector<std::string> parts;
+    if (relative.front() != '/') {
+        std::string_view path = base.substr(pathStart, base.find_first_of("?#", pathStart) - pathStart);
+        path = path.substr(0, path.rfind('/'));
+        for (size_t at = 1; at <= path.size();) {
+            const size_t end = std::min(path.find('/', at), path.size());
+            if (end > at)
+                parts.emplace_back(path.substr(at, end - at));
+            at = end + 1;
+        }
+    }
+    for (size_t at = relative.front() == '/' ? 1 : 0; at <= relative.size();) {
+        const size_t end = std::min(relative.find('/', at), relative.size());
+        const std::string_view part = relative.substr(at, end - at);
+        if (part == "..") {
+            if (parts.empty())
+                return { };
+            parts.pop_back();
+        } else if (!part.empty() && part != ".")
+            parts.emplace_back(part);
+        at = end + 1;
+    }
+    std::string out = origin;
+    for (const auto& part : parts)
+        out += "/" + part;
+    return out;
+}
+
 size_t Converted::NetworkRules() const
 {
     size_t rules = 0;
     for (const auto& part : network)
         rules += part.rules;
-    return rules;
+    return rules + csp.rules;
 }
 
 Options OptionsForLevel(Level level)
 {
     Options options;
     options.level = level;
-    options.genericHiding = level == Level::Aggressive;
     return options;
 }
 
-Converted Convert(const std::vector<std::string_view>& lists, const Options& options)
+Converted Convert(const std::vector<std::string_view>& lists, const Options& options, const std::vector<bool>& trusted)
 {
     if (options.level == Level::Off)
         return { };
     Converter converter(options);
     for (auto text : lists)
         converter.CollectBadfilters(text);
-    for (auto text : lists)
-        converter.AddList(text);
+    for (size_t i = 0; i < lists.size(); ++i)
+        converter.AddList(lists[i], i < trusted.size() && trusted[i]);
     return converter.Finish();
 }
 
-std::vector<std::string> ConvertRule(std::string_view line, const Options& options)
+std::string PageExceptions(std::string_view list)
+{
+    std::string out;
+    while (!list.empty()) {
+        const size_t end = list.find('\n');
+        std::string_view line = Trim(list.substr(0, end));
+        list = end == std::string_view::npos ? std::string_view() : list.substr(end + 1);
+        if (!StartsWith(line, "@@"))
+            continue;
+        // The options, as Converter::AddNetwork finds them.
+        std::string_view pattern = line.substr(2), options;
+        const size_t regexEnd = pattern.size() > 1 && pattern.front() == '/' ? pattern.rfind("/$") : std::string_view::npos;
+        if (pattern.size() > 2 && pattern.front() == '/' && pattern.back() == '/')
+            continue;
+        if (regexEnd != std::string_view::npos && regexEnd > 0)
+            options = pattern.substr(regexEnd + 2);
+        else if (const size_t dollar = pattern.rfind('$'); dollar != std::string_view::npos)
+            options = pattern.substr(dollar + 1);
+        bool page = false;
+        while (!options.empty() && !page) {
+            const size_t comma = options.find(',');
+            std::string_view option = Trim(options.substr(0, comma));
+            options = comma == std::string_view::npos ? std::string_view() : options.substr(comma + 1);
+            option = option.substr(0, option.find('='));
+            for (std::string_view name : { "document", "doc", "elemhide", "ehide", "generichide", "ghide", "genericblock" })
+                page = page || option == name;
+        }
+        if (page) {
+            out.append(line);
+            out.push_back('\n');
+        }
+    }
+    return out;
+}
+
+std::vector<std::string> ConvertRule(std::string_view line, const Options& options, bool trusted)
 {
     Converter converter(options);
-    converter.AddLine(line);
+    converter.AddList(line, trusted);
     Converted converted = converter.Finish(true);
     std::vector<std::string> rules;
     std::vector<const RuleList*> lists;
     for (const auto& part : converted.network)
         lists.push_back(&part);
     lists.push_back(&converted.hiding);
+    lists.push_back(&converted.aggressive);
+    lists.push_back(&converted.csp);
     for (const auto* list : lists) {
         if (list->json.size() <= 2)
             continue;
@@ -1318,11 +2734,71 @@ std::vector<std::string> ConvertRule(std::string_view line, const Options& optio
         json = json.substr(1, json.size() - 2);
         while (!json.empty()) {
             const size_t end = json.find(",\n");
-            rules.emplace_back(json.substr(0, end));
+            std::string_view rule = json.substr(0, end);
             json = end == std::string_view::npos ? std::string_view() : json.substr(end + 2);
+            // The library rides along with what uses it.
+            if (rule.find("\"summit:library:") == std::string_view::npos)
+                rules.emplace_back(rule);
         }
     }
     return rules;
+}
+
+std::string WhyNotApplied(std::string_view line, const Options& options)
+{
+    line = Trim(line);
+    if (line.empty() || line.front() == '!' || line.front() == '[' || (line.front() == '#' && !FindCosmetic(line)))
+        return { };
+    Converter converter(options);
+    converter.AddList(line, false);
+    Converted converted = converter.Finish(true);
+    if (converted.stats.blocks || converted.stats.exceptions || converted.stats.hiding || converted.stats.pageExceptions
+        || converted.stats.scriptlets || converted.stats.procedural || converted.stats.styles || converted.stats.redirects
+        || converted.stats.csp) {
+        if (converter.fLastOtherLevel)
+            return "applies to a site's own requests, which only Aggressive blocks";
+        return { };
+    }
+    if (converted.stats.duplicates || converted.stats.badfiltered)
+        return { };
+    // Exceptions (#@#, #@#+js) apply to the other rules; they convert to
+    // nothing on their own.
+    if (line.find("#@#") != std::string_view::npos)
+        return { };
+    if (converter.fLastInvalid || converter.fLastUnsupported.empty())
+        return "not a filter Summit understands";
+    const std::string& kind = converter.fLastUnsupported;
+    static const std::map<std::string, std::string> reasons {
+        { "scriptlet-trust", "this scriptlet is only allowed in uBlock Origin's own lists" },
+        { "scriptlet-unknown", "no scriptlet of this name" },
+        { "scriptlet-generic", "scriptlets need a site" },
+        { "scriptlet", "scriptlets are not available" },
+        { "procedural", "procedural filters are not available" },
+        { "html", "HTML filters (##^) are not supported" },
+        { "redirect", "stand-ins are not available" },
+        { "redirect-resource", "no stand-in of this name" },
+        { "redirect-trust", "this stand-in is only allowed in uBlock Origin's own lists" },
+        { "redirect-rule", "stand-ins are not available" },
+        { "regex-alternation", "regular expressions with | are not supported" },
+        { "regex-repetition", "regular expressions with {n} are not supported" },
+        { "regex-group", "regular expressions with (?...) are not supported" },
+        { "regex-escape", "this regular expression escape is not supported" },
+        { "regex-anchor", "regular expressions with ^ or $ inside are not supported" },
+        { "regex-non-ascii", "non-ASCII regular expressions are not supported" },
+        { "regex", "this regular expression is not supported" },
+        { "non-ascii", "non-ASCII addresses must be written in Punycode" },
+        { "long", "the pattern is too long" },
+        { "domain-entity", "sites such as google.* are not supported here" },
+        { "everything", "it would block every request" },
+        { "document", "$document blocks are not supported" },
+        { "removeparam", "$removeparam is not supported yet" },
+        { "csp", "this $csp value is not supported" },
+        { "type", "no request type is left" },
+        { "page-exception", "this page exception is not supported" },
+    };
+    if (auto found = reasons.find(kind); found != reasons.end())
+        return found->second;
+    return "$" + kind + " is not supported";
 }
 
 bool HostInSite(std::string_view host, std::string_view site)
@@ -1332,6 +2808,172 @@ bool HostInSite(std::string_view host, std::string_view site)
     if (host.size() == site.size())
         return host == site;
     return EndsWith(host, site) && host[host.size() - site.size() - 1] == '.';
+}
+
+void HostIndex::Build(const std::vector<std::pair<std::string, std::string_view>>& lists)
+{
+    clear();
+    for (size_t index = 0; index < lists.size() && index < 65535; ++index) {
+        fNames.push_back(lists[index].first);
+        std::string_view text = lists[index].second;
+        while (!text.empty()) {
+            const size_t end = text.find('\n');
+            std::string_view line = Trim(text.substr(0, end));
+            text = end == std::string_view::npos ? std::string_view() : text.substr(end + 1);
+            std::string_view host;
+            if (StartsWith(line, "||")) {
+                line.remove_prefix(2);
+                const size_t stop = line.find_first_of("^/$*:|?");
+                if (stop == std::string_view::npos || line[stop] != '^')
+                    continue;
+                // ||host^ alone or with options (types, parties, sites).
+                if (stop + 1 < line.size() && line[stop + 1] != '$')
+                    continue;
+                if (line.find("$", stop) != std::string_view::npos
+                    && (line.find("redirect", stop) != std::string_view::npos || line.find("badfilter", stop) != std::string_view::npos))
+                    continue;
+                host = line.substr(0, stop);
+            } else if (StartsWith(line, "0.0.0.0 ") || StartsWith(line, "127.0.0.1 ")) {
+                host = Trim(line.substr(line.find(' ') + 1));
+                host = host.substr(0, std::min(host.find_first_of(" \t#"), host.size()));
+            } else
+                continue;
+            if (host.empty() || host.find('.') == std::string_view::npos)
+                continue;
+            fEntries.emplace_back(HostDigest(host), uint16_t(index));
+        }
+    }
+    // Every list naming a host, in conversion order.
+    std::sort(fEntries.begin(), fEntries.end());
+    fEntries.erase(std::unique(fEntries.begin(), fEntries.end()), fEntries.end());
+    fEntries.shrink_to_fit();
+}
+
+std::string HostIndex::ListFor(std::string_view host, const std::function<bool(const std::string&)>& accept) const
+{
+    while (!host.empty()) {
+        const uint64_t digest = HostDigest(host);
+        auto found = std::lower_bound(fEntries.begin(), fEntries.end(), digest, [](const auto& entry, uint64_t value) { return entry.first < value; });
+        for (; found != fEntries.end() && found->first == digest; ++found) {
+            if (!accept || accept(fNames[found->second]))
+                return fNames[found->second];
+        }
+        const size_t dot = host.find('.');
+        if (dot == std::string_view::npos)
+            break;
+        host.remove_prefix(dot + 1);
+    }
+    return { };
+}
+
+std::vector<std::string> BlockedHosts(const std::vector<std::string_view>& lists)
+{
+    std::vector<std::string> hosts;
+    std::unordered_set<std::string> excepted;
+    for (std::string_view text : lists) {
+        while (!text.empty()) {
+            const size_t end = text.find('\n');
+            std::string_view line = Trim(text.substr(0, end));
+            text = end == std::string_view::npos ? std::string_view() : text.substr(end + 1);
+            bool exception = StartsWith(line, "@@||");
+            std::string_view host;
+            if (StartsWith(line, "||") || exception) {
+                line.remove_prefix(exception ? 4 : 2);
+                const size_t stop = line.find_first_of("^/$*:|?");
+                if (stop == std::string_view::npos || line[stop] != '^')
+                    continue;
+                std::string_view options = line.substr(stop + 1);
+                // ||host^$badfilter cancels ||host^.
+                if (!exception && options == "$badfilter") {
+                    exception = true;
+                    options = { };
+                }
+                if (!options.empty()) {
+                    if (options.front() != '$')
+                        continue;
+                    // Only options that keep it a block of the whole host.
+                    bool whole = true;
+                    for (options.remove_prefix(1); !options.empty() && whole;) {
+                        const size_t comma = options.find(',');
+                        const std::string_view option = options.substr(0, comma);
+                        options = comma == std::string_view::npos ? std::string_view() : options.substr(comma + 1);
+                        static constexpr std::string_view allowed[] = { "third-party", "3p", "all", "script", "image", "xhr",
+                            "xmlhttprequest", "subdocument", "ping", "other", "important" };
+                        whole = std::find(std::begin(allowed), std::end(allowed), option) != std::end(allowed);
+                    }
+                    if (!whole)
+                        continue;
+                }
+                host = line.substr(0, stop);
+            } else if (StartsWith(line, "0.0.0.0 ") || StartsWith(line, "127.0.0.1 ")) {
+                host = Trim(line.substr(line.find(' ') + 1));
+                host = host.substr(0, std::min(host.find_first_of(" \t#"), host.size()));
+            } else
+                continue;
+            if (host.empty() || host.find('.') == std::string_view::npos || host.size() > 253)
+                continue;
+            std::string name = Lower(host);
+            if (exception)
+                excepted.insert(std::move(name));
+            else
+                hosts.push_back(std::move(name));
+        }
+    }
+    std::sort(hosts.begin(), hosts.end());
+    hosts.erase(std::unique(hosts.begin(), hosts.end()), hosts.end());
+    hosts.erase(std::remove_if(hosts.begin(), hosts.end(), [&](const std::string& host) { return excepted.count(host); }), hosts.end());
+    return hosts;
+}
+
+void HostIndex::clear()
+{
+    fEntries.clear();
+    fNames.clear();
+}
+
+std::string MatchingRule(std::string_view text, std::string_view url)
+{
+    while (!text.empty()) {
+        const size_t end = text.find('\n');
+        std::string_view line = Trim(text.substr(0, end));
+        text = end == std::string_view::npos ? std::string_view() : text.substr(end + 1);
+        if (line.empty() || line.front() == '!' || line.front() == '[' || StartsWith(line, "@@") || FindCosmetic(line))
+            continue;
+        std::string_view pattern = line;
+        if (const size_t dollar = pattern.rfind('$'); dollar != std::string_view::npos)
+            pattern = pattern.substr(0, dollar);
+        if (pattern.size() > 2 && pattern.front() == '/' && pattern.back() == '/')
+            continue; // regular expressions are not checked
+        if (StartsWith(line, "0.0.0.0 ") || StartsWith(line, "127.0.0.1 ")) {
+            std::string_view host = Trim(line.substr(line.find(' ') + 1));
+            host = host.substr(0, std::min(host.find_first_of(" \t#"), host.size()));
+            if (host.empty() || host == "localhost" || host == "0.0.0.0")
+                continue;
+            if (PatternMatches("||" + std::string(host) + "^", url))
+                return std::string(line);
+            continue;
+        }
+        if (pattern.empty() || pattern == "*" || pattern == "|" || pattern == "||")
+            continue;
+        // The longest literal piece must be in the address: most rules
+        // fail here.
+        std::string_view literal;
+        for (size_t at = 0; at < pattern.size();) {
+            const size_t stop = std::min(pattern.find_first_of("*^|", at), pattern.size());
+            if (stop - at > literal.size())
+                literal = pattern.substr(at, stop - at);
+            at = stop + 1;
+        }
+        if (!literal.empty()) {
+            const auto found = std::search(url.begin(), url.end(), literal.begin(), literal.end(),
+                [](char a, char b) { return std::tolower(static_cast<unsigned char>(a)) == std::tolower(static_cast<unsigned char>(b)); });
+            if (found == url.end())
+                continue;
+        }
+        if (PatternMatches(pattern, url))
+            return std::string(line);
+    }
+    return { };
 }
 
 } // namespace summit::contentblocker

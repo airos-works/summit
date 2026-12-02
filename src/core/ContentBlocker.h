@@ -1,6 +1,7 @@
 #pragma once
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <optional>
 #include <string>
@@ -26,23 +27,32 @@
 //   names or, when asked for, on every site;
 // - $document, $elemhide, $generichide and $genericblock exceptions, for
 //   whole pages.
-// What is left for #321 and counted as unsupported: scriptlets (##+js),
-// procedural selectors (:has-text and the like), HTML filters (##^),
-// $redirect and $redirect-rule (their point is the stand-in script they
-// answer with; blocking alone breaks what they fix), $removeparam, $csp,
-// $header, $replace and the other request modifiers, $denyallow, $to,
-// $method, $specifichide, regular expressions beyond WebKit's subset
-// (alternation, counted repetition, \b, lookaround) and non-ASCII patterns.
+// Summit's engine adds (#321), through actions WebKit already has:
+// - scriptlets (##+js) and procedural selectors (:has-text(), :upward(),
+//   :remove(), :style()...) as "notify" actions with a "summit:" payload,
+//   which the web process injects into the frames of the sites they name
+//   instead of reporting them; the scriptlet library and the procedural
+//   engine travel in the same list (a "summit:library:" rule);
+// - $redirect and $redirect-rule as redirects to data: stand-ins;
+// - $csp as a Content-Security-Policy response header of documents.
+// What is still left out and counted as unsupported: HTML filters (##^),
+// $removeparam (#324), $header, $replace and the other request modifiers,
+// $denyallow, $to, $method, $specifichide, regular expressions beyond
+// WebKit's subset (alternation, counted repetition, \b, lookaround) and
+// non-ASCII patterns.
 namespace summit::contentblocker {
 
-// Preferences › Privacy › Block trackers and ads.
+// Preferences › Privacy › Block trackers and ads, and a site's own choice
+// in the shield panel (#319).
 // - Off: nothing is blocked.
 // - Standard: the lists' network rules apply to third-party requests only
 //   (another site's scripts, images, frames...), so a site's own resources
-//   are never blocked; element hiding is limited to rules written for the
-//   site shown.
-// - Aggressive: network rules apply to first-party requests too, and the
-//   lists' generic element hiding applies on every site.
+//   are never blocked; generic element hiding follows Brave's first-party
+//   rule: an element is hidden only when it holds another site's content.
+// - Aggressive: network rules apply to first-party requests too, and
+//   generic element hiding hides what it matches.
+// The lists are the same for both: the engine applies one or the other per
+// page ("content-blocker" site policy, the "summit-aggressive" list).
 enum class Level : uint8_t { Off = 0, Standard = 1, Aggressive = 2 };
 // "off", "standard", "aggressive".
 const char* LevelName(Level);
@@ -56,33 +66,84 @@ struct ListInfo {
     std::string license;
     // "! Expires:" in seconds; 0 when the list does not say.
     int64_t expires = 0;
+    // "! Diff-Path:" (uBlock Origin's differential updates): the patch's
+    // address relative to the list's, "#name" the list's part of it.
+    std::string diffPath;
+    int64_t diffExpires = 0;
 };
 ListInfo ParseListInfo(std::string_view text);
 
+// What scriptlets and redirects (#321) are made of: uBlock Origin's
+// scriptlet library and stand-in resources
+// (resources/content-blocker/scriptlets.json and redirects.json) and
+// Summit's procedural filter engine (procedural.js). Parsed once.
+struct Resources {
+    struct Scriptlet {
+        std::string fn, source, world;
+        std::vector<std::string> deps;
+        bool trusted = false;
+        // Called before the others (proxy-apply-config.js).
+        int priority = 0;
+    };
+    std::string prelude;
+    std::map<std::string, std::string> scriptletAliases;
+    std::map<std::string, Scriptlet> scriptlets;
+    struct Stand {
+        // An empty mime: the type of the request (an empty script...).
+        std::string mime, base64;
+        bool trusted = false;
+    };
+    std::map<std::string, std::string> redirectAliases;
+    std::map<std::string, Stand> redirects;
+    std::string procedural;
+    // Standard's generic element hiding (generic.js, #321).
+    std::string generic;
+    // The canonical scriptlet or resource a filter's name means; empty
+    // when it has none.
+    std::string ScriptletName(std::string_view) const;
+    std::string RedirectName(std::string_view) const;
+    // A stand-in as a data: address.
+    std::string RedirectURL(const std::string& canonical) const;
+    bool empty() const { return scriptlets.empty() && redirects.empty() && procedural.empty(); }
+};
+// From the files' texts; missing or malformed parts stay empty (their rules
+// are then counted as unsupported; without generic.js, generic hiding that
+// starts with a class or an id is Aggressive's only).
+Resources ParseResources(std::string_view scriptletsJSON, std::string_view redirectsJSON, std::string_view proceduralJS,
+    std::string_view genericJS = { });
+
 struct Options {
+    // Off converts nothing; Standard and Aggressive convert the same (the
+    // engine chooses per page).
     Level level = Level::Standard;
     // Blocks per network rule list. WebKit parses and compiles a list whole
     // in the browser's process: the default lists as one list took 380 MB
     // more at the peak (X399), as two parts 230 MB, for 11 % more compiled
     // rules (each part has every exception) and a second more.
     size_t partBlocks = 60000;
-    // Element hiding rules without a site ("##.ad-banner") on every page.
-    // Off at Standard: each page then carries a style sheet of some
-    // fifteen thousand selectors.
+    // Generic element hiding ("##.ad-banner") on every site at every level,
+    // for lists whose point it is (cookie notices, annoyances): selectors
+    // that start with a class or id looked up by the page's classes and ids
+    // and always hidden ("summit:generic-always"), the others by rule.
     bool genericHiding = false;
+    // Scriptlets, stand-ins and the procedural engine; without them those
+    // rules are unsupported.
+    const Resources* resources = nullptr;
 };
-// Options for a level as Summit uses them.
+// Options for a level as Summit uses them for its main lists.
 Options OptionsForLevel(Level);
 
 struct Stats {
     size_t lines = 0;
     // Rules written out, by kind.
     size_t blocks = 0, exceptions = 0, hiding = 0, pageExceptions = 0;
+    size_t scriptlets = 0, procedural = 0, styles = 0, redirects = 0, csp = 0;
+    // Of hiding: generic rules Standard looks up by class or id.
+    size_t genericKeyed = 0;
     // Rules of the lists that were left out: what content rule lists
     // cannot express (by option or kind, "scriptlet", "procedural",
-    // "regex"...), rules for other levels ("first-party" at Standard),
-    // and rules that were malformed.
-    size_t unsupported = 0, otherLevel = 0, invalid = 0, duplicates = 0, badfiltered = 0;
+    // "regex"...) and rules that were malformed.
+    size_t unsupported = 0, invalid = 0, duplicates = 0, badfiltered = 0;
     std::map<std::string, size_t> unsupportedKinds;
 };
 
@@ -92,46 +153,195 @@ struct RuleList {
     size_t rules = 0;
 };
 
-// The lists of one level: network rules (blocks and their exceptions), in
-// parts of at most Options::partBlocks blocks, and element hiding, kept apart
-// because WebKit compiles element hiding into style sheets.
+// The lists of one conversion: network rules (blocks and their
+// exceptions), in parts of at most Options::partBlocks blocks, and element
+// hiding with the rest of the cosmetic filtering, kept apart because WebKit
+// compiles element hiding into style sheets.
 struct Converted {
+    // Blocks and stand-ins, with every exception. At Standard the engine
+    // skips those of a page's own requests (Brave's rule).
     std::vector<RuleList> network;
+    // Element hiding for the sites rules name, generic hiding of selectors
+    // that do not start with a class or id, scriptlets, procedural filters,
+    // style changes, the "summit:library:" rule and Standard's generic
+    // lookup ("summit:generic"). With Options::genericHiding, the lookup of
+    // selectors always hidden ("summit:generic-always") and the others by
+    // rule.
     RuleList hiding;
+    // Aggressive: generic hiding of the class and id selectors by rule
+    // alone, and generic procedural filters ("summit-aggressive", on for
+    // the pages at Aggressive).
+    RuleList aggressive;
+    // $csp: Content-Security-Policy headers added to documents, with their
+    // exceptions (a list of its own, so that an exception to a header
+    // cancels no block).
+    RuleList csp;
     Stats stats;
     size_t NetworkRules() const;
 };
 
 // Converts the filter lists (their text, in order) for options.level;
-// nothing for Off.
-Converted Convert(const std::vector<std::string_view>& lists, const Options&);
+// nothing for Off. trusted: whether each list may use the scriptlets
+// uBlock Origin keeps for trusted lists (empty: none may).
+Converted Convert(const std::vector<std::string_view>& lists, const Options&, const std::vector<bool>& trusted = { });
+// A list's page-wide exceptions ("@@" rules with $document, $elemhide,
+// $generichide or $genericblock, also $badfilter ones), one per line. In
+// uBlock Origin and Brave every list's apply to every other list (they are
+// one engine): Summit gives those of its main lists, My filters among them,
+// to its other groups as one more list ("@@||browserbench.org^$generichide"
+// in EasyList keeps the cookie notice list's generic hiding off the
+// benchmark too).
+std::string PageExceptions(std::string_view list);
 
 // What a list's rule becomes, for tests and the developer tools: the JSON
 // of the rules it adds (none for a comment or an unsupported rule), at
 // options' level. Rules that need the whole list (exceptions to element
 // hiding, $badfilter) are not resolved.
-std::vector<std::string> ConvertRule(std::string_view line, const Options&);
+std::vector<std::string> ConvertRule(std::string_view line, const Options&, bool trusted = false);
 
-// The filter lists Summit uses, in the order they are converted. Copies come
-// with Summit (resources/content-blocker/NAME.txt), so that blocking works
-// offline from the first start; the updater downloads newer ones.
-struct FilterList {
-    const char* name;  // file and resource name: "easylist"
-    const char* title; // "EasyList"
-    std::vector<const char*> urls; // the list's own address first, then mirrors
-    const char* licence;
+// Why a rule of My filters (#320) does nothing; empty when Summit applies
+// it (or the line is a comment). "scriptlet requires a trusted list",
+// "regular expression with alternation"...
+std::string WhyNotApplied(std::string_view line, const Options&);
+
+// The kinds of filter list in the catalogue (#320, #337).
+enum class Category : uint8_t {
+    Ads,
+    Privacy,
+    Unbreak,
+    Security,
+    Multipurpose,
+    Regional,
+    CookieNotices,
+    Social,
+    Notices, // newsletter and "open in app" pop-ups, notification prompts
+    Chat,
+    Annoyances,
+    Custom, // added by the user by address or file
+    // First-party hosts that are aliases (CNAME) of trackers' (#341):
+    // blocked at Standard too.
+    CloakedTrackers,
 };
-const std::vector<FilterList>& DefaultLists();
-// Whether text, downloaded as list, is a filter list and not an error page
-// or a truncated file: a list header and enough rules.
-bool LooksLikeFilterList(std::string_view text);
+const char* CategoryName(Category);
 
-// Changes whenever converting again would give other rule lists: another
-// level, another list text, another version of the converter. The key the
+// Which compiled lists a filter list's rules go into. Lists of one group
+// are converted together (an exception only cancels rules of its own
+// list); groups are switched per site apart from each other.
+enum class Group : uint8_t {
+    // Ads, privacy, unbreak, security, regional and custom lists and the
+    // user's own filters: "summit-network-N", "summit-hiding",
+    // "summit-aggressive", "summit-csp".
+    Main,
+    // Cloaked first-party trackers (#341): "summit-cname-...", which the
+    // engine applies to a site's own requests at Standard too.
+    Cname,
+    // Preferences › Privacy › Hide cookie notices: "summit-cookies-...".
+    CookieNotices,
+    // The other annoyance switches: "summit-annoyances-...".
+    Annoyances,
+};
+Group GroupOf(Category);
+// "summit", "summit-cname", "summit-cookies", "summit-annoyances": the
+// prefix of the group's list identifiers.
+const char* GroupPrefix(Group);
+
+// A filter list Summit knows. Copies of the lists that are on by default
+// come with Summit (resources/content-blocker/NAME.txt), so that blocking
+// works offline from the first start; the updater downloads newer ones.
+struct FilterList {
+    std::string name;  // file and resource name: "easylist"
+    std::string title; // "EasyList"
+    std::vector<std::string> urls; // the list's own address first, then mirrors
+    std::string licence;
+    Category category = Category::Custom;
+    // On unless the user turns it off (the cookie notice list: while Hide
+    // cookie notices is on).
+    bool defaultOn = false;
+    // A copy is built into Summit.
+    bool bundled = false;
+    // May use uBlock Origin's trusted scriptlets (uBlock Origin's own lists).
+    bool trusted = false;
+    std::string homepage;
+    // Regional lists: the languages (ISO 639-1) it is for.
+    std::vector<std::string> languages;
+};
+// Every list Summit offers, the defaults first, in the order they are
+// converted.
+const std::vector<FilterList>& Catalogue();
+// The lists on by default (and bundled): EasyList, EasyPrivacy, uBlock
+// Origin's Ads, Privacy, Badware, Quick fixes and Unbreak lists, Brave's
+// first-party CNAME list, and EasyList's cookie notice list for Hide cookie
+// notices.
+std::vector<FilterList> DefaultLists();
+const FilterList* FindList(std::string_view name);
+// The regional lists for a language ("de", "pt-BR": the part before '-').
+std::vector<const FilterList*> RegionalListsFor(std::string_view language);
+// The lists behind Preferences › Privacy's annoyance switches (#337):
+// "cookie-notices", "social", "notices", "chat".
+std::vector<const FilterList*> ListsForSwitch(std::string_view name);
+// A list added by the user by address: its name ("custom-" and a digest of
+// the address).
+std::string CustomListName(std::string_view url);
+
+// Whether text, downloaded as list, is a filter list and not an error page
+// or a truncated file: a list header (or a hosts file) and enough rules.
+// small: lists the user adds may have few rules.
+bool LooksLikeFilterList(std::string_view text, bool small = false);
+
+// uBlock Origin's differential updates (#320): a list whose header says
+// "! Diff-Path: ../patches/2026.12.1.644.patch#ublock-filters" is brought up
+// to date by that patch, which is published when the list next changes: an
+// RCS "diff -n" per list ("diff name:NAME lines:N checksum:SHA1-PREFIX"),
+// whose result names the next patch. The patched text, or nothing when the
+// patch has no part for name, does not apply or gives another checksum.
+std::optional<std::string> ApplyDiffPatch(std::string_view text, std::string_view patch, std::string_view name);
+// When the patch a Diff-Path names can exist (seconds since 1970): the date
+// and minute (UTC) in its name plus diffExpires; 0 when the name has none.
+int64_t DiffPatchTime(std::string_view diffPath, int64_t diffExpires);
+// A relative address ("../patches/x.patch#name", the fragment dropped)
+// resolved against an absolute one; empty when either is not usable.
+std::string ResolveURL(std::string_view base, std::string_view relative);
+
+// Changes whenever converting again would give other rule lists: other
+// list texts, another version of the converter (the level only matters
+// for Off). The key the
 // compiled lists were made from is kept beside them.
-std::string ConversionKey(Level, const std::vector<std::string_view>& lists);
+// texts: everything the conversion depends on (the group, the lists, the
+// resources' versions), in order.
+std::string ConversionKey(const std::vector<std::string_view>& texts);
 
 // Whether host is site or one of its subdomains (sites the blocker is off
 // for are kept as CrossSiteCookieSite() makes them, Profile.h).
 bool HostInSite(std::string_view host, std::string_view site);
+
+// Which list a blocked request's rule most likely came from (#319, #342),
+// from the host-name rules of the lists (||host^ and hosts files): the
+// shield panel says why, the privacy statistics tell ads from trackers.
+// Built from the lists' texts; holds digests of host names only.
+class HostIndex {
+public:
+    // lists: (name, text) in conversion order.
+    void Build(const std::vector<std::pair<std::string, std::string_view>>& lists);
+    // The first list (its name) with a block rule for host or one of its
+    // parent domains that accept takes (any when none); empty when none (a
+    // rule by path or pattern blocked it).
+    std::string ListFor(std::string_view host, const std::function<bool(const std::string&)>& accept = { }) const;
+    size_t size() const { return fEntries.size(); }
+    void clear();
+
+private:
+    std::vector<std::pair<uint64_t, uint16_t>> fEntries;
+    std::vector<std::string> fNames;
+};
+
+// The hosts the lists block whole (||host^ rules without options other than
+// types and parties, hosts files), less those an exception (@@||host^)
+// lets through, sorted: what the network process checks a request's
+// canonical name against (#341).
+std::vector<std::string> BlockedHosts(const std::vector<std::string_view>& lists);
+
+// The rule of a list's text that blocks url, for the shield panel's "why";
+// empty when none of the plain rules does (rules with regular expressions
+// and options other than types and domains are not checked).
+std::string MatchingRule(std::string_view listText, std::string_view url);
 } // namespace summit::contentblocker

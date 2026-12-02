@@ -82,6 +82,7 @@ private:
     void AddCrossSiteCookieSite();
     BCheckBox* fPreventTracking = nullptr;
     BCheckBox* fHttpsFirst = nullptr;
+    BCheckBox* fShowPrivacyStats = nullptr;
     BColumnListView* fCookieSites = nullptr;
     FingerprintingPreferences* fFingerprinting = nullptr;
     BTextControl* fCookieSiteInput = nullptr;

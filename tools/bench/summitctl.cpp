@@ -6,6 +6,9 @@
 //
 //   summitctl --team ID activate|escape     activate the browser window, or send Escape
 //   summitctl --team ID state                 one JSON line with window/tab state
+//   summitctl --team ID protections [TABID]   what the shield panel shows for the tab (default the
+//                                             selected one) as JSON: blocked, redirected, cloaked,
+//                                             cookies, https, hidden, by_site and the site's choices
 //   summitctl --team ID navigate URL
 //   summitctl --team ID newtab URL
 //   summitctl --team ID closetab [TABID]
@@ -498,6 +501,24 @@ int main(int argc, char** argv)
         }
         std::puts("]}");
         return 0;
+    }
+    if (command == "protections") {
+        // The shield panel's view of a tab's page (#319).
+        BMessage ask(summit::kBrowserState), state, tab;
+        ask.AddBool("protections", true);
+        status = window.SendMessage(&ask, &state, timeout, timeout);
+        if (status == B_TIMED_OUT || status == B_WOULD_BLOCK) { std::fputs("window did not reply\n", stderr); return 4; }
+        if (status != B_OK) return 5;
+        const int64 wanted = argument ? std::strtoll(argument, nullptr, 10) : state.GetInt64("selected", -1);
+        for (int32 i = 0; state.FindMessage("tab", i, &tab) == B_OK; ++i) {
+            if (tab.GetInt64("id", -2) != wanted) continue;
+            const char* json = nullptr;
+            if (tab.FindString("protections", &json) != B_OK || !json) { std::fputs("this build reports no protections\n", stderr); return 5; }
+            std::puts(json);
+            return 0;
+        }
+        std::fprintf(stderr, "no tab %lld\n", static_cast<long long>(wanted));
+        return 5;
     }
     if (command == "devtools") {
         BMessage show(summit::kShowDeveloperTools);

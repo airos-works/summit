@@ -32,6 +32,8 @@
 #include "ui/PageTranslation.h"
 #include "ui/SafeBrowsingService.h"
 #include "ui/ContentBlockerService.h"
+#include "ui/PrivacyStatsService.h"
+#include "ui/ContentBlockerPreferences.h"
 // Browser profiles (#157).
 #include "ui/Profiles.h"
 #include <Mime.h>
@@ -367,6 +369,8 @@ public:
             blocker.Start(fProfile / "ContentBlocker",
                 summit::contentblocker::ParseLevel(level).value_or(summit::contentblocker::Level::Standard));
         }
+        // What the protections did (#342), counted for normal windows only.
+        summit::PrivacyStatsService::Shared().Start(fProfile / "privacy-stats.json");
         initialization = ListenForDownloads(fWebKitContext, false);
         if (initialization != B_OK) {
             StartupError("Could not initialize downloads: " + std::string(std::strerror(initialization)));
@@ -477,6 +481,11 @@ public:
             else if (auto front = FrontWindow(); front.IsValid()) front.SendMessage(&show);
         }
 #if SUMMIT_MODERN_WEBKIT
+        // Trackers and ads (#320): the regional list for the system's
+        // language is offered in the first window until the user answers
+        // (not over a damaged profile's notice: at the next start).
+        if (BMessage offer; ProfileNotice().empty() && summit::RegionalOfferNotice(offer))
+            if (auto window = FrontNormalWindow(); window.IsValid()) window.SendMessage(&offer);
         if (fPermissionPrompts) {
             fExtensions = std::make_unique<summit::ExtensionController>(fWebKitContext, fProfile / "Extensions",
                 [this] { RefreshExtensions(); });
@@ -730,6 +739,11 @@ public:
             // of a download. Untagged application messages have neither.
             return;
         }
+        if (message->what == summit::kRegionalListsAnswer) {
+            // The regional list offer's Turn On or No Thanks (#320).
+            summit::ContentBlockerService::Shared().AnswerRegionalOffer(message->GetBool("accept", false));
+            return;
+        }
         if (message->what == 'cbnr') {
             // CheckBlockerNotice's answer: 0 turns Summit's blocker off.
             if (message->GetInt32("which", 1) == 0) {
@@ -739,6 +753,7 @@ public:
                     return summit::SharedProfile::kSettingsChanged;
                 });
                 summit::ContentBlockerService::Shared().SetLevel(summit::contentblocker::Level::Off);
+                GiveBlockerLevel(summit::contentblocker::Level::Off);
             }
             return;
         }
@@ -928,7 +943,9 @@ public:
                 { "caret_browsing", &summit::Profile::caretBrowsing }, { "reduce_motion", &summit::Profile::reduceMotion },
                 { "increase_contrast", &summit::Profile::increaseContrast }, { "unload_when_memory_is_low", &summit::Profile::unloadWhenMemoryIsLow },
                 { "override_colors", &summit::Profile::overrideColors },
-                { "background_notifications", &summit::Profile::backgroundNotifications } };
+                { "background_notifications", &summit::Profile::backgroundNotifications },
+                // Preferences › Privacy: the start page's privacy statistics (#342).
+                { "show_privacy_stats", &summit::Profile::showPrivacyStats } };
             int32 minimumFontSize = 0;
             const bool hasMinimumFontSize = message->FindInt32("minimum_font_size", &minimumFontSize) == B_OK
                 && minimumFontSize >= 0 && minimumFontSize <= 72;
@@ -1010,6 +1027,7 @@ public:
                     if (context) context->SetSitePermission("fingerprinting", "*", fingerprinting ? 1 : 0);
             if (hasContentBlocking) {
                 summit::ContentBlockerService::Shared().SetLevel(*summit::contentblocker::ParseLevel(contentBlocking));
+                GiveBlockerLevel(*summit::contentblocker::ParseLevel(contentBlocking));
                 CheckBlockerNotice();
             }
 #endif
@@ -1045,38 +1063,37 @@ public:
             SendPreferencesState();
             return;
         }
+        if (message->what == summit::kShieldsApplied) {
+            // The shield panel's change came before this and is handled: the
+            // window reloads its tab now that the contexts have the choices.
+            BMessenger window;
+            if (message->FindMessenger("reply_to", &window) == B_OK) window.SendMessage(message);
+            return;
+        }
         if (message->what == summit::kSitePermissionChange) {
             // From Preferences › Site Permissions: "state" 1 allows, 0 blocks, -1 forgets.
             const std::string permission = message->GetString("permission", ""), origin = message->GetString("origin", "");
             const int32 state = message->GetInt32("state", -1);
-            if (permission == "content-blocker") {
-                // Preferences › Privacy: the content blocker off for a site
-                // (0) or on again (-1).
-                const std::string site = summit::CrossSiteCookieSite(origin);
-                if (site.empty()) return;
-                std::set<std::string> sites;
-                fShared->Change([&](summit::Profile& profile) -> uint32 {
-                    const bool changed = state == 0 ? profile.contentBlockingOff.insert(site).second
-                        : profile.contentBlockingOff.erase(site) > 0;
-                    sites = profile.contentBlockingOff;
-                    return changed ? summit::SharedProfile::kSettingsChanged : 0;
-                });
-                summit::ContentBlockerService::Shared().SetSitesOff(sites);
-                for (const auto& context : {fWebKitContext, fPrivateContext})
-                    if (context) context->SetSitePermission("content-blocker", site.c_str(), state == 0 ? 0 : -1);
+            // A site's protections, from the shield panel (#319) and
+            // Preferences › Privacy: "shields", "content-blocker" (0 off, 1
+            // Standard, 2 Aggressive), "cross-site-cookies", "cookie-notices",
+            // "javascript", "https-only", and "forget" for all of them. A
+            // private window's choices ("private") are its session's alone,
+            // also fingerprinting protection's (a normal window's is below).
+            const bool privateWindow = message->GetBool("private", false);
+            if (permission == "shields" || permission == "content-blocker" || permission == "cross-site-cookies"
+                || permission == "cookie-notices" || permission == "javascript" || permission == "https-only"
+                || permission == "forget" || (permission == "fingerprinting" && privateWindow)) {
+                ChangeShieldChoice(*message, permission, origin, state);
                 return;
             }
             if (permission == "fingerprinting") {
                 // Preferences › Privacy and the shield panel (#319):
                 // fingerprinting protection off for a site (0) or on again
-                // (-1), from the site's next load. From a private window
-                // ("private"): for private windows only, nothing saved.
+                // (-1), from the site's next load. A private window's choice
+                // is ChangeShieldChoice's, above.
                 const std::string site = summit::CrossSiteCookieSite(origin);
                 if (site.empty()) return;
-                if (message->GetBool("private", false)) {
-                    if (fPrivateContext) fPrivateContext->SetSitePermission("fingerprinting", site.c_str(), state == 0 ? 0 : -1);
-                    return;
-                }
                 fShared->Change([&](summit::Profile& profile) -> uint32 {
                     const bool changed = state == 0 ? profile.fingerprintingOff.insert(site).second
                         : profile.fingerprintingOff.erase(site) > 0;
@@ -1084,21 +1101,6 @@ public:
                 });
                 for (const auto& context : {fWebKitContext, fPrivateContext})
                     if (context) context->SetSitePermission("fingerprinting", site.c_str(), state == 0 ? 0 : -1);
-                SendPreferencesState();
-                return;
-            }
-            if (permission == "cross-site-cookies") {
-                // Preferences › Privacy: a site whose third parties keep their
-                // cookies (1) or no longer (-1).
-                const std::string site = summit::CrossSiteCookieSite(origin);
-                if (site.empty()) return;
-                fShared->Change([&](summit::Profile& profile) -> uint32 {
-                    const bool changed = state > 0 ? profile.crossSiteCookieSites.insert(site).second
-                        : profile.crossSiteCookieSites.erase(site) > 0;
-                    return changed ? summit::SharedProfile::kSettingsChanged : 0;
-                });
-                for (const auto& context : {fWebKitContext, fPrivateContext})
-                    if (context) context->SetSitePermission("cross-site-cookies", site.c_str(), state > 0 ? 1 : -1);
                 SendPreferencesState();
                 return;
             }
@@ -1453,6 +1455,7 @@ public:
             }
             summit::SafeBrowsingService::Shared().Stop();
             summit::ContentBlockerService::Shared().Stop();
+            summit::PrivacyStatsService::Shared().Stop();
             SUMMIT_QUIT_TRACE("releasing the engine");
             fWebKitContext->SetContainerListener({});
             summit::Containers::Shared().Sync(nullptr);
@@ -1896,6 +1899,12 @@ private:
         // The sites Summit's content blocker is off for (#318).
         for (const auto& site : profile.contentBlockingOff)
             context.SetSitePermission("content-blocker", site.c_str(), 0);
+        // The blocker's level for sites without their own, and every site's
+        // shield choices (#319).
+        context.SetSitePermission("content-blocker", "*", BlockerLevelValue(profile.contentBlocking));
+        for (const auto& site : profile.ShieldSites())
+            for (const auto& [policy, state] : summit::ShieldSitePolicies(profile.ShieldChoices(site)))
+                if (state >= 0) context.SetSitePermission(policy.c_str(), site.c_str(), state);
         // Fingerprinting protection and the sites it is off for (#322, #323).
         context.SetSitePermission("fingerprinting", "*", profile.fingerprintingProtection ? 1 : 0);
         for (const auto& site : profile.fingerprintingOff)
@@ -1913,6 +1922,55 @@ private:
         const auto* text = static_cast<const char*>(resources.LoadResource('RAWT', "fingerprinting-script-sites", &size));
         if (!text || !size) return;
         context.SetFingerprintingScriptHosts(summit::fingerprinting::ParseScriptSites(std::string_view(text, size)));
+    }
+    // The engine's value of a blocker level ("content-blocker" "*").
+    static int32 BlockerLevelValue(const std::string& level)
+    {
+        return static_cast<int32>(summit::contentblocker::ParseLevel(level).value_or(summit::contentblocker::Level::Standard));
+    }
+    // The blocker's level changed: the contexts block by it on sites
+    // without their own (#319).
+    void GiveBlockerLevel(summit::contentblocker::Level level)
+    {
+        for (const auto& context : {fWebKitContext, fPrivateContext})
+            if (context) context->SetSitePermission("content-blocker", "*", static_cast<int32>(level));
+    }
+    // A site's protections changed in a shield panel or in Preferences ›
+    // Privacy (#319): the choices after the change are saved and given to
+    // both contexts. A private window's ("private") are kept for the private
+    // session only and given to the private context; a change in a normal
+    // window applies there too, also to private choices of the site.
+    void ChangeShieldChoice(const BMessage& message, const std::string& permission, const std::string& origin, int32 state)
+    {
+        const std::string site = summit::CrossSiteCookieSite(origin);
+        if (site.empty() || !fShared) return;
+        const auto change = [&](summit::SiteShieldChoices& choices) { summit::ApplyShieldChange(choices, permission, state); };
+        if (message.GetBool("private", false)) {
+            const auto choices = fShared->ChangePrivateShieldChoices(site, change, true);
+            if (choices && fPrivateContext) GiveShieldPolicies(*fPrivateContext, site, *choices);
+            return;
+        }
+        summit::SiteShieldChoices choices;
+        std::set<std::string> sitesOff;
+        fShared->Change([&](summit::Profile& profile) -> uint32 {
+            choices = profile.ShieldChoices(site);
+            change(choices);
+            const bool changed = profile.SetShieldChoices(site, choices);
+            sitesOff = profile.contentBlockingOff;
+            // Settings: Preferences › Privacy lists the sites.
+            return changed ? summit::SharedProfile::kSettingsChanged | summit::SharedProfile::kShieldsChanged : 0;
+        });
+        summit::ContentBlockerService::Shared().SetSitesOff(sitesOff);
+        if (fWebKitContext) GiveShieldPolicies(*fWebKitContext, site, choices);
+        const auto privateChoices = fShared->ChangePrivateShieldChoices(site, change, false);
+        if (fPrivateContext) GiveShieldPolicies(*fPrivateContext, site, privateChoices ? *privateChoices : choices);
+    }
+    // Every policy of a site's choices, -1 for those it has none of, so that
+    // a change back to the default reaches the engine too.
+    static void GiveShieldPolicies(BWebKitContext& context, const std::string& site, const summit::SiteShieldChoices& choices)
+    {
+        for (const auto& [policy, state] : summit::ShieldSitePolicies(choices))
+            context.SetSitePermission(policy.c_str(), site.c_str(), state);
     }
     // A decision from a prompt or from Preferences: saved, and given to the
     // normal and private contexts (a private window's own answers are not).
@@ -2305,11 +2363,29 @@ private:
             AddSitePermissions(state, profile);
             state.AddBool("prevent_cross_site_tracking", profile.preventCrossSiteTracking);
             state.AddBool("https_first", profile.httpsFirst);
+            state.AddBool("show_privacy_stats", profile.showPrivacyStats);
             state.AddBool("has_cross_site_cookie_sites", true);
             for (const auto& site : profile.crossSiteCookieSites) state.AddString("cross_site_cookie_site", site.c_str());
             state.AddBool("fingerprinting_protection", profile.fingerprintingProtection);
             state.AddBool("has_fingerprinting_off", true);
             for (const auto& site : profile.fingerprintingOff) state.AddString("fingerprinting_off", site.c_str());
+            // The sites with protection choices of their own (#319), one
+            // message each, for Preferences › Privacy.
+            state.AddBool("has_site_shields", true);
+            for (const auto& site : profile.ShieldSites()) {
+                const auto choices = profile.ShieldChoices(site);
+                BMessage entry;
+                entry.AddString("site", site.c_str());
+                entry.AddBool("off", choices.shields.off);
+                entry.AddString("blocking", choices.blockerOff ? "off" : choices.shields.blocking.c_str());
+                entry.AddBool("scripts_off", choices.shields.scriptsOff);
+                entry.AddBool("https_only", choices.shields.httpsOnly);
+                entry.AddBool("cookie_notices_shown", choices.shields.cookieNoticesShown);
+                entry.AddBool("cross_site_cookies", choices.crossSiteCookies);
+                entry.AddBool("blocker_off", choices.blockerOff);
+                entry.AddBool("fingerprinting_off", choices.fingerprintingOff);
+                state.AddMessage("site_shields", &entry);
+            }
             state.AddBool("has_protocol_handlers", true);
             for (const auto& [scheme, handler] : profile.protocolHandlers) {
                 state.AddString("protocol_scheme", scheme.c_str());

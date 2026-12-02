@@ -32,6 +32,8 @@ constexpr uint32 kTypeInAddress = 'tyad';
 constexpr uint32 kBookmark = 'bkmk';
 constexpr uint32 kShowBookmarks = 'sbkm';
 constexpr uint32 kShowHistory = 'shis';
+// History › Show Privacy Report (#342).
+constexpr uint32 kShowPrivacyReport = 'sprv';
 constexpr uint32 kOpenBookmark = 'obkm';
 constexpr uint32 kAddToBookmarksBar = 'abkb';
 constexpr uint32 kRemoveFromBookmarksBar = 'rbkb';
@@ -96,6 +98,10 @@ constexpr uint32 kForgetCertificatesRequest = 'pclt';
 // "state" (1 allow, 0 block, -1 forget). Preferences › Privacy adds and
 // removes cross-site cookie sites with "cross-site-cookies" (1 or -1).
 constexpr uint32 kSitePermissionChange = 'pspc';
+// The shield panel (#319), after its kSitePermissionChange to the application:
+// "reply_to" (the window) and "tab" (its id). Handled after the change, it
+// comes back to the window as it is, which then reloads the tab.
+constexpr uint32 kShieldsApplied = 'sdap';
 // Preferences › Link Handlers: forget the choice and denials for this scheme.
 constexpr uint32 kProtocolHandlerRemove = 'pphr';
 // To a browser window: select the tab showing "view" (a BWebKitView messenger)

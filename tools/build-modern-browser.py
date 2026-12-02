@@ -429,7 +429,13 @@ def main():
                    'src/core/BrowserProfiles.cpp', 'src/ui/Profiles.cpp', 'src/ui/BrowserWindowProfiles.cpp',
                    'src/core/ReadingList.cpp', 'src/ui/BrowserWindowReadingList.cpp',
                    # The built-in ad and tracker blocker (#318).
-                   'src/core/ContentBlocker.cpp', 'src/ui/ContentBlockerService.cpp',
+                   'src/core/ContentBlocker.cpp', 'src/ui/ContentBlockerService.cpp', 'src/ui/ContentBlockerPreferences.cpp', 'src/ui/ProtectionEvents.cpp',
+                   # Block Element… (#320).
+                   'src/ui/BlockElementWindow.cpp', 'src/ui/BrowserWindowElementPicker.cpp',
+                   # Privacy statistics and the Privacy Report (#342).
+                   'src/core/PrivacyStats.cpp', 'src/ui/PrivacyStatsService.cpp', 'src/ui/BrowserWindowPrivacy.cpp',
+                   # The shield button and its panel (#319).
+                   'src/core/PageProtections.cpp', 'src/ui/ShieldPanel.cpp', 'src/ui/BrowserWindowShields.cpp',
                    # Fingerprinting protection (#322, #323).
                    'src/core/Fingerprinting.cpp', 'src/ui/FingerprintingPreferences.cpp', 'src/ui/ScrollingPanel.cpp',
                    # Keep these entries equal to vendor/cld2/sources.list.

@@ -77,6 +77,19 @@ resource(907, "translation-models") #'RAWT' import "translation/models.json";
 resource(1001, "blocker-easylist") #'RAWT' import "content-blocker/easylist.txt";
 resource(1002, "blocker-easyprivacy") #'RAWT' import "content-blocker/easyprivacy.txt";
 resource(1003, "blocker-ublock-unbreak") #'RAWT' import "content-blocker/ublock-unbreak.txt";
+resource(1004, "blocker-ublock-filters") #'RAWT' import "content-blocker/ublock-filters.txt";
+resource(1005, "blocker-ublock-privacy") #'RAWT' import "content-blocker/ublock-privacy.txt";
+resource(1006, "blocker-ublock-badware") #'RAWT' import "content-blocker/ublock-badware.txt";
+resource(1007, "blocker-ublock-quick-fixes") #'RAWT' import "content-blocker/ublock-quick-fixes.txt";
+resource(1008, "blocker-brave-firstparty-cname") #'RAWT' import "content-blocker/brave-firstparty-cname.txt";
+resource(1009, "blocker-easylist-cookies") #'RAWT' import "content-blocker/easylist-cookies.txt";
+// Scriptlets and stand-ins (uBlock Origin's, GPL-3.0-or-later), Summit's
+// procedural filter engine and Block Element's picker (#321, #320).
+resource(1010, "blocker-scriptlets") #'RAWT' import "content-blocker/scriptlets.json";
+resource(1011, "blocker-redirects") #'RAWT' import "content-blocker/redirects.json";
+resource(1012, "blocker-procedural") #'RAWT' import "content-blocker/procedural.js";
+resource(1013, "blocker-picker") #'RAWT' import "content-blocker/picker.js";
+resource(1014, "blocker-generic") #'RAWT' import "content-blocker/generic.js";
 
 // Known fingerprinting scripts (#323; resources/fingerprinting/README.md).
 resource(1101, "fingerprinting-script-sites") #'RAWT' import "fingerprinting/script-sites.txt";

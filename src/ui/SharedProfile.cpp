@@ -1,4 +1,5 @@
 #include "SharedProfile.h"
+#include "PrivacyStatsService.h"
 #include "StallTrace.h"
 #include "Messages.h"
 #include "core/Favicon.h"
@@ -171,10 +172,44 @@ void SharedProfile::ClearPrivateSession()
 {
     std::lock_guard lock(fMutex);
     fPrivateZoom.clear();
+    fPrivateShields.clear();
+}
+
+SiteShieldChoices SharedProfile::ShieldChoices(const std::string& site, bool privateBrowsing) const
+{
+    std::lock_guard lock(fMutex);
+    if (privateBrowsing)
+        if (auto found = fPrivateShields.find(site); found != fPrivateShields.end()) return found->second;
+    return fProfile.ShieldChoices(site);
+}
+
+std::optional<SiteShieldChoices> SharedProfile::ChangePrivateShieldChoices(const std::string& site,
+    const std::function<void(SiteShieldChoices&)>& change, bool create)
+{
+    if (site.empty()) return std::nullopt;
+    SiteShieldChoices choices;
+    {
+        std::lock_guard lock(fMutex);
+        auto found = fPrivateShields.find(site);
+        if (found == fPrivateShields.end()) {
+            if (!create) return std::nullopt;
+            found = fPrivateShields.emplace(site, fProfile.ShieldChoices(site)).first;
+        }
+        change(found->second);
+        choices = found->second;
+    }
+    BMessage details;
+    details.AddString("site", site.c_str());
+    details.AddBool("private", true);
+    Announce(kShieldsChanged, BMessenger(), std::string(), &details);
+    return choices;
 }
 
 void SharedProfile::ClearHistory(const BMessenger& sender)
 {
+    // The privacy statistics (#342) say which sites were visited: they go
+    // with the history, before the windows hear of it.
+    PrivacyStatsService::Shared().ForgetSince(0);
     std::set<std::string> keep;
     {
         std::lock_guard lock(fMutex);
@@ -191,9 +226,10 @@ void SharedProfile::ClearHistory(const BMessenger& sender)
     Save(error);
     const auto directory = fPath.parent_path();
     std::error_code ignored;
-    // The History page is rewritten whenever it is opened; until then it
-    // would still list what was just cleared.
+    // The History page and the Privacy Report are rewritten whenever they
+    // are opened; until then they would still list what was just cleared.
     std::filesystem::remove(directory / "Pages" / "history.html", ignored);
+    std::filesystem::remove(directory / "Pages" / "privacy-report.html", ignored);
     for (auto entry = std::filesystem::directory_iterator(directory / "Favicons", ignored);
         !ignored && entry != std::filesystem::directory_iterator(); entry.increment(ignored)) {
         const auto name = entry->path().filename().string();
@@ -205,6 +241,7 @@ void SharedProfile::ClearHistory(const BMessenger& sender)
 
 void SharedProfile::ForgetHistorySince(int64_t since, const BMessenger& sender)
 {
+    PrivacyStatsService::Shared().ForgetSince(since);
     {
         std::lock_guard lock(fMutex);
         fProfile.ForgetVisitsSince(since);
@@ -215,6 +252,7 @@ void SharedProfile::ForgetHistorySince(int64_t since, const BMessenger& sender)
     Save(error);
     std::error_code ignored;
     std::filesystem::remove(fPath.parent_path() / "Pages" / "history.html", ignored);
+    std::filesystem::remove(fPath.parent_path() / "Pages" / "privacy-report.html", ignored);
     Announce(kHistoryChanged | kHistoryCleared, sender);
 }
 

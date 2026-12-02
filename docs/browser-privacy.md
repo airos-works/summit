@@ -262,3 +262,85 @@ and WebGL/WebGPU strings are reduced to values every Summit shares; and known
 fingerprinting scripts lose those APIs entirely. The switch and the per-site
 list are in Preferences › Privacy › Fingerprinting. Details, coverage and
 limits: [fingerprinting.md](fingerprinting.md).
+
+## Privacy statistics and the Privacy Report (#342, 2 December 2026)
+
+As Brave's new-tab page and Safari's and Vivaldi's Privacy Report do, Summit
+shows what its protections did in the last 30 days.
+
+### What the user sees
+
+- The start page has a card under its picture: "In the last 30 days Summit
+  blocked N trackers and M ads, saving about X MB", with links to the
+  **Privacy Report** and to **Hide** the card. Preferences › Privacy › "Show
+  privacy statistics on the start page" hides or shows it again (profile.json
+  `showPrivacyStats`, on by default). Until something is blocked the card
+  says that the counts will show there.
+- **History › Show Privacy Report** opens `summit:privacy-report`, a built-in
+  page like History and Bookmarks (one tab, brought up to date when shown or
+  reloaded): trackers and ads blocked (a request blocked by a list of
+  EasyPrivacy's kind, or an uncloaked alias, is a tracker; by another, an ad;
+  the cookie notice and annoyance lists' blocks are neither and are left
+  out), the data saved (an estimate),
+  cross-site cookies refused by cross-site tracking prevention, tracking
+  parameters removed (only once link tracking protection, #324, has removed
+  some), pages upgraded to HTTPS; then the 25 most-seen trackers (on how many
+  sites each was blocked, how many requests) and the 25 sites with the most
+  trackers.
+- Clear History (History menu, Preferences › History and Data with a time
+  range, an extension's `history`/`browsingData` removal) removes the counts
+  too: a range removes every day it touches, since counts are kept per day.
+
+### What is kept, and where
+
+- Only in the profile, in `privacy-stats.json` beside `profile.json`
+  (`core/PrivacyStats.h`, shared with Android). Nothing is sent anywhere.
+- Only registrable domains ("google-analytics.com", "bbc.co.uk"): never a
+  page's or a request's address, path or query. The application has no public
+  suffix list, so `RegistrableDomain()` knows the common two-label suffixes
+  (second-level names of country domains such as co.uk, com.au, ne.jp, and
+  hosting suffixes such as github.io, cloudfront.net); IP addresses are kept
+  whole.
+- Not for private windows: only normal windows pass the engine's protection
+  events (`B_WEBKIT_PROTECTION_EVENT`) to `RecordForStatistics()`
+  (`ui/ProtectionEvents.h`, `ui/PrivacyStatsService.cpp`).
+- Per UTC day, for the last 30 days (older days are dropped): trackers and
+  ads blocked, the data saved estimate, cross-site cookies refused,
+  parameters stripped, HTTPS upgrades; per blocked registrable domain its
+  tracker and ad counts and the sites it was seen on; per site its tracker
+  and ad counts. A day keeps at most 5000 domains and 5000 sites (and 2000
+  sites per domain); its totals count everything.
+
+```json
+{"version": 1, "days": [
+  {"day": 20789, "trackers": 41, "ads": 12, "bytesSaved": 1323008,
+   "cookiesRefused": 9, "parametersStripped": 0, "httpsUpgrades": 2,
+   "blocked": {"doubleclick.net": {"ads": 7, "sites": ["example.com"]},
+               "google-analytics.com": {"trackers": 30, "sites": ["example.com", "news.org"]}},
+   "sites": {"example.com": {"trackers": 25, "ads": 7}, "news.org": {"trackers": 16, "ads": 5}}}]}
+```
+
+`day` is days since 1 January 1970 (UTC). The file is written by a
+background thread half a minute after a change, at quit, and at once when
+Clear History removes counts (a new file renamed over the old one).
+
+### How events are counted
+
+- `blocked` and `redirected` (a `$redirect` stand-in) count as a tracker or
+  an ad as `ContentBlockerService::WhyBlocked(url, list).tracker` says (the
+  list that most likely blocked it: privacy lists are trackers, ad lists
+  ads); `cloaked` (an alias of a tracker's host, #341) is a tracker, named
+  by its CNAME's registrable domain rather than the site's subdomain.
+- `cookies` counts a cross-site cookie refused, `https` an HTTPS upgrade,
+  `stripped` (once #324 reports it) a parameter removal; `hidden` (cosmetic
+  hiding) is not counted.
+- The data saved is estimated per blocked request from its type, since a
+  blocked response's size is never known: script 30 KB, image 15 KB, media
+  300 KB, document and child-document 60 KB, style-sheet 10 KB, font 25 KB,
+  anything else (fetch, ping, websocket, other) 2 KB.
+
+### Tests
+
+`tests/PrivacyStatsTests.cpp` (`summit_privacy_stats_tests`): registrable
+domains, estimates and formatting, counting, the 30-day window, Clear
+History's ranges, the file (and names it drops), the report and the card.

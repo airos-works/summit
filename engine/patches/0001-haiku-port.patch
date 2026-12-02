@@ -31289,7 +31289,7 @@ index a4040989f63b9c83ce2654c7681d8d65d5355993..86a299e8cf9728eb1e7f3871e964ad3e
      include(platform/TextureMapper.cmake)
  endif ()
 diff --git a/Source/WebCore/Sources.txt b/Source/WebCore/Sources.txt
-index 7dba487e979fa82a190a72ba7961e05dfefa20ce..637679905bbf1e5405ffb330a90a8b9fef248ed8 100644
+index 7dba487e979fa82a190a72ba7961e05dfefa20ce..9243c99f965c0cef8ebe52a1263cb1fa55dbcd7a 100644
 --- a/Source/WebCore/Sources.txt
 +++ b/Source/WebCore/Sources.txt
 @@ -404,6 +404,7 @@ Modules/push-api/ServiceWorkerRegistrationPushAPI.cpp
@@ -31324,7 +31324,15 @@ index 7dba487e979fa82a190a72ba7961e05dfefa20ce..637679905bbf1e5405ffb330a90a8b9f
  contentextensions/ContentExtensionsBackend.cpp
  contentextensions/DFA.cpp
  contentextensions/DFABytecodeCompiler.cpp
-@@ -3948,6 +3959,8 @@ WebCoreJSBuiltins.cpp @cost:4
+@@ -921,6 +932,7 @@ contentextensions/DFANode.cpp
+ contentextensions/NFA.cpp
+ contentextensions/NFAToDFA.cpp
+ contentextensions/SerializedNFA.cpp
++contentextensions/SummitContentBlocker.cpp
+ contentextensions/URLFilterParser.cpp
+ crypto/CryptoAlgorithm.cpp
+ crypto/CryptoAlgorithmRegistry.cpp
+@@ -3948,6 +3960,8 @@ WebCoreJSBuiltins.cpp @cost:4
  // IDL bindings
  // FIXME: We should probably move these into ${DerivedSources}/bindings/js/ so they get bundled with the custom bindings.
  
@@ -31333,7 +31341,7 @@ index 7dba487e979fa82a190a72ba7961e05dfefa20ce..637679905bbf1e5405ffb330a90a8b9f
  JSANGLEInstancedArrays.cpp
  JSAacEncoderConfig.cpp
  JSAbortAlgorithm.cpp
-@@ -3955,6 +3968,8 @@ JSAbortController.cpp
+@@ -3955,6 +3969,8 @@ JSAbortController.cpp
  JSAbortSignal.cpp
  JSAbstractRange.cpp
  JSAbstractWorker.cpp
@@ -31342,7 +31350,7 @@ index 7dba487e979fa82a190a72ba7961e05dfefa20ce..637679905bbf1e5405ffb330a90a8b9f
  JSAddEventListenerOptions.cpp
  JSAddressErrors.cpp
  JSAesCbcCfbParams.cpp
-@@ -4141,6 +4156,7 @@ JSCanvasFillRule.cpp
+@@ -4141,6 +4157,7 @@ JSCanvasFillRule.cpp
  JSCanvasFillStrokeStyles.cpp
  JSCanvasFilters.cpp
  JSCanvasGradient.cpp
@@ -31350,7 +31358,7 @@ index 7dba487e979fa82a190a72ba7961e05dfefa20ce..637679905bbf1e5405ffb330a90a8b9f
  JSCanvasImageData.cpp
  JSCanvasImageSmoothing.cpp
  JSCanvasLineCap.cpp
-@@ -4215,7 +4231,15 @@ JSCredentialPropertiesOutput.cpp
+@@ -4215,7 +4232,15 @@ JSCredentialPropertiesOutput.cpp
  JSCredentialRequestOptions.cpp
  JSCredentialsContainer.cpp
  JSFederatedCredentialRequestOptions.cpp
@@ -31366,7 +31374,7 @@ index 7dba487e979fa82a190a72ba7961e05dfefa20ce..637679905bbf1e5405ffb330a90a8b9f
  JSOTPCredentialRequestOptions.cpp
  JSCrypto.cpp
  JSCryptoAesKeyAlgorithm.cpp
-@@ -4914,6 +4938,7 @@ JSPermissionName.cpp
+@@ -4914,6 +4939,7 @@ JSPermissionName.cpp
  JSPermissionState.cpp
  JSPermissionStatus.cpp
  JSPermissions.cpp
@@ -31374,7 +31382,7 @@ index 7dba487e979fa82a190a72ba7961e05dfefa20ce..637679905bbf1e5405ffb330a90a8b9f
  JSPhotoCapabilities.cpp
  JSPhotoSettings.cpp
  JSPictureInPictureEvent.cpp
-@@ -4961,6 +4986,7 @@ JSQueuingStrategy.cpp
+@@ -4961,6 +4987,7 @@ JSQueuingStrategy.cpp
  JSQueuingStrategySize.cpp
  JSQuotaExceededError.cpp
  JSQuotaExceededErrorOptions.cpp
@@ -31382,7 +31390,7 @@ index 7dba487e979fa82a190a72ba7961e05dfefa20ce..637679905bbf1e5405ffb330a90a8b9f
  JSRTCAnswerOptions.cpp
  JSRTCCertificate.cpp
  JSRTCConfiguration.cpp
-@@ -4978,6 +5004,7 @@ JSRTCErrorDetailType.cpp
+@@ -4978,6 +5005,7 @@ JSRTCErrorDetailType.cpp
  JSRTCErrorEvent.cpp
  JSRTCIceCandidate.cpp
  JSRTCIceCandidateInit.cpp
@@ -31390,7 +31398,7 @@ index 7dba487e979fa82a190a72ba7961e05dfefa20ce..637679905bbf1e5405ffb330a90a8b9f
  JSRTCIceCandidateType.cpp
  JSRTCIceComponent.cpp
  JSRTCIceConnectionState.cpp
-@@ -5005,6 +5032,7 @@ JSRTCRtpCodec.cpp
+@@ -5005,6 +5033,7 @@ JSRTCRtpCodec.cpp
  JSRTCRtpCodecParameters.cpp
  JSRTCRtpContributingSource.cpp
  JSRTCRtpEncodingParameters.cpp
@@ -31398,7 +31406,7 @@ index 7dba487e979fa82a190a72ba7961e05dfefa20ce..637679905bbf1e5405ffb330a90a8b9f
  JSRTCRtpHeaderExtensionParameters.cpp
  JSRTCRtpParameters.cpp
  JSRTCRtpReceiver.cpp
-@@ -5191,6 +5219,9 @@ JSScrollTimelineOptions.cpp
+@@ -5191,6 +5220,9 @@ JSScrollTimelineOptions.cpp
  JSScrollToOptions.cpp
  JSSecurityPolicyViolationEvent.cpp
  JSSecurityPolicyViolationEventDisposition.cpp
@@ -33817,10 +33825,30 @@ index 82fcda51522536c2c2a1b2340a358147e3f829a0..3583e7c1dc8c6ea7eac09ecced3a0ed1
      }
  };
 diff --git a/Source/WebCore/contentextensions/ContentExtension.cpp b/Source/WebCore/contentextensions/ContentExtension.cpp
-index 369fb6f3979e2f42a0a84bb659f3c30789084568..1edc19de057fe7e9a35a498a087377fa8c82f767 100644
+index 369fb6f3979e2f42a0a84bb659f3c30789084568..9de37354280f224328d89e0d743c648907a69635 100644
 --- a/Source/WebCore/contentextensions/ContentExtension.cpp
 +++ b/Source/WebCore/contentextensions/ContentExtension.cpp
-@@ -121,7 +121,7 @@ void ContentExtension::compileGlobalDisplayNoneStyleSheet()
+@@ -32,12 +32,19 @@
+ #include "ContentExtensionsBackend.h"
+ #include "ProcessWarming.h"
+ #include "StyleSheetContents.h"
++#if USE(SUMMIT)
++#include "SummitContentBlocker.h"
++#endif
+ #include <wtf/text/StringBuilder.h>
+ 
+ #if ENABLE(CONTENT_EXTENSIONS)
+ 
+ namespace WebCore::ContentExtensions {
+ 
++#if USE(SUMMIT)
++ContentExtension::~ContentExtension() = default;
++#endif
++
+ Ref<ContentExtension> ContentExtension::create(const String& identifier, Ref<CompiledContentExtension>&& compiledExtension, URL&& extensionBaseURL, ShouldCompileCSS shouldCompileCSS)
+ {
+     return adoptRef(*new ContentExtension(identifier, WTF::move(compiledExtension), WTF::move(extensionBaseURL), shouldCompileCSS));
+@@ -121,7 +128,7 @@ void ContentExtension::compileGlobalDisplayNoneStyleSheet()
  
  void ContentExtension::populateTopURLActionCacheIfNeeded(const URL& topURL) const
  {
@@ -33829,7 +33857,7 @@ index 369fb6f3979e2f42a0a84bb659f3c30789084568..1edc19de057fe7e9a35a498a087377fa
          return;
  
      DFABytecodeInterpreter interpreter(m_compiledExtension->topURLFiltersBytecode());
-@@ -138,7 +138,7 @@ void ContentExtension::populateTopURLActionCacheIfNeeded(const URL& topURL) cons
+@@ -138,7 +145,7 @@ void ContentExtension::populateTopURLActionCacheIfNeeded(const URL& topURL) cons
  
  void ContentExtension::populateFrameURLActionCacheIfNeeded(const URL& frameURL) const
  {
@@ -33839,10 +33867,10 @@ index 369fb6f3979e2f42a0a84bb659f3c30789084568..1edc19de057fe7e9a35a498a087377fa
  
      DFABytecodeInterpreter interpreter(m_compiledExtension->frameURLFiltersBytecode());
 diff --git a/Source/WebCore/contentextensions/ContentExtension.h b/Source/WebCore/contentextensions/ContentExtension.h
-index 859675692c5509380db2e4cf10fb91d5f10be9e7..f257e6a89ec3a2916327335e8b57c34d2607ac53 100644
+index 859675692c5509380db2e4cf10fb91d5f10be9e7..5530391e321074a8d1fbd32be5e75c905eae17b5 100644
 --- a/Source/WebCore/contentextensions/ContentExtension.h
 +++ b/Source/WebCore/contentextensions/ContentExtension.h
-@@ -32,6 +32,7 @@
+@@ -32,17 +32,24 @@
  #include <wtf/Ref.h>
  #include <wtf/RefCounted.h>
  #include <wtf/RefPtr.h>
@@ -33850,7 +33878,24 @@ index 859675692c5509380db2e4cf10fb91d5f10be9e7..f257e6a89ec3a2916327335e8b57c34d
  
  namespace WebCore {
  
-@@ -65,11 +66,11 @@ private:
+ namespace ContentExtensions {
+ 
+ class CompiledContentExtension;
++#if USE(SUMMIT)
++class SummitLibrary;
++#endif
+ 
+ class ContentExtension : public RefCounted<ContentExtension> {
+ public:
+     enum class ShouldCompileCSS : bool { No, Yes };
+     static Ref<ContentExtension> create(const String& identifier, Ref<CompiledContentExtension>&&, URL&&, ShouldCompileCSS);
++#if USE(SUMMIT)
++    ~ContentExtension();
++#endif
+ 
+     const String& identifier() const LIFETIME_BOUND { return m_identifier; }
+     const URL& extensionBaseURL() const LIFETIME_BOUND { return m_extensionBaseURL; }
+@@ -65,15 +72,20 @@ private:
      void compileGlobalDisplayNoneStyleSheet();
  
      void populateTopURLActionCacheIfNeeded(const URL& topURL) const;
@@ -33864,6 +33909,15 @@ index 859675692c5509380db2e4cf10fb91d5f10be9e7..f257e6a89ec3a2916327335e8b57c34d
      mutable DFABytecodeInterpreter::Actions m_cachedFrameURLActions;
  
      Vector<uint64_t> m_universalActions;
+     mutable DFABytecodeInterpreter m_urlFiltersInterpreter;
++#if USE(SUMMIT)
++    // Summit's lists: the library of their first rule (SummitContentBlocker.h), read once.
++    friend RefPtr<SummitLibrary> summitLibrary(const ContentExtension&);
++    mutable std::optional<RefPtr<SummitLibrary>> m_summitLibrary;
++#endif
+ };
+ 
+ } // namespace ContentExtensions
 diff --git a/Source/WebCore/contentextensions/ContentExtensionActions.cpp b/Source/WebCore/contentextensions/ContentExtensionActions.cpp
 index 28e1ca585c4d5343f7b3407397752fbfd048ebde..f65d6cdd97b4b77e399145bda86818104cc740f5 100644
 --- a/Source/WebCore/contentextensions/ContentExtensionActions.cpp
@@ -34368,10 +34422,24 @@ index 0000000000000000000000000000000000000000..59a1fedb56e6e60d28660832a403705c
 +
 +#endif
 diff --git a/Source/WebCore/contentextensions/ContentExtensionsBackend.cpp b/Source/WebCore/contentextensions/ContentExtensionsBackend.cpp
-index 710ea57f59a3a918ffffd8934bbbd89663e56e52..58c02c2f9810102695cb89b8da7643cd073f3a33 100644
+index 710ea57f59a3a918ffffd8934bbbd89663e56e52..0612057563087f3eed4f7c540f35da2f1a748a9a 100644
 --- a/Source/WebCore/contentextensions/ContentExtensionsBackend.cpp
 +++ b/Source/WebCore/contentextensions/ContentExtensionsBackend.cpp
-@@ -113,25 +113,7 @@ auto ContentExtensionsBackend::actionsFromContentRuleList(const ContentExtension
+@@ -49,6 +49,13 @@
+ #include "ScriptSourceCode.h"
+ #include "Settings.h"
+ #include "UserContentController.h"
++#if USE(SUMMIT)
++#include "CSSPropertyNames.h"
++#include "CSSValueKeywords.h"
++#include "FrameInlines.h"
++#include "HTMLFrameOwnerElement.h"
++#include "SummitContentBlocker.h"
++#endif
+ #include <ranges>
+ #include <wtf/NeverDestroyed.h>
+ #include <wtf/TZoneMallocInlines.h>
+@@ -113,25 +120,7 @@ auto ContentExtensionsBackend::actionsFromContentRuleList(const ContentExtension
      auto actionLocations = contentExtension.interpretURLFilters(urlString, flags);
      auto& topURLActions = contentExtension.topURLActions(resourceLoadInfo.mainDocumentURL);
      auto& frameURLActions = contentExtension.frameURLActions(resourceLoadInfo.frameURL);
@@ -34398,7 +34466,7 @@ index 710ea57f59a3a918ffffd8934bbbd89663e56e52..58c02c2f9810102695cb89b8da7643cd
  
      auto serializedActions = compiledExtension.serializedActions();
  
-@@ -146,6 +128,10 @@ auto ContentExtensionsBackend::actionsFromContentRuleList(const ContentExtension
+@@ -146,6 +135,10 @@ auto ContentExtensionsBackend::actionsFromContentRuleList(const ContentExtension
              return static_cast<uint32_t>(actionLocation);
          });
          std::ranges::sort(vector);
@@ -34409,6 +34477,225 @@ index 710ea57f59a3a918ffffd8934bbbd89663e56e52..58c02c2f9810102695cb89b8da7643cd
  
          // We need to handle IgnoreFollowingRules...
          for (size_t i = 0; i < vector.size(); i++) {
+@@ -239,6 +232,34 @@ std::optional<String> customTrackerBlockingMessageForConsole(const ContentRuleLi
+ #endif
+ }
+ 
++#if USE(SUMMIT)
++// The names B_WEBKIT_PROTECTION_EVENT gives the application.
++static ASCIILiteral summitResourceTypeName(OptionSet<ResourceType> type)
++{
++    if (type.contains(ResourceType::TopDocument))
++        return "document"_s;
++    if (type.contains(ResourceType::ChildDocument))
++        return "child-document"_s;
++    if (type.contains(ResourceType::Script))
++        return "script"_s;
++    if (type.contains(ResourceType::Image))
++        return "image"_s;
++    if (type.contains(ResourceType::StyleSheet))
++        return "style-sheet"_s;
++    if (type.contains(ResourceType::Font))
++        return "font"_s;
++    if (type.contains(ResourceType::Media))
++        return "media"_s;
++    if (type.contains(ResourceType::Fetch))
++        return "fetch"_s;
++    if (type.contains(ResourceType::WebSocket))
++        return "websocket"_s;
++    if (type.contains(ResourceType::Ping))
++        return "ping"_s;
++    return "other"_s;
++}
++#endif
++
+ ContentRuleListResults ContentExtensionsBackend::processContentRuleListsForLoad(Page& page, const URL& url, OptionSet<ResourceType> resourceType, DocumentLoader& initiatingDocumentLoader, const URL& redirectFrom, NOESCAPE const RuleListFilter& ruleListFilter) const
+ {
+     RefPtr<Document> currentDocument;
+@@ -270,16 +291,125 @@ ContentRuleListResults ContentExtensionsBackend::processContentRuleListsForLoad(
+         frameURL = url;
+ 
+     ResourceLoadInfo resourceLoadInfo { url, mainDocumentURL, frameURL, resourceType, mainFrameContext, requestMethod };
++#if USE(SUMMIT)
++    // Summit's own lists ("summit-*", SummitContentBlocker.h; #319 #321).
++    // At Standard (the main frame's navigation left a marker list off) a
++    // site's own requests are not blocked, except by the lists of trackers
++    // behind its own names ("summit-cname-", #341).
++    const bool summitStandard = ruleListFilter("summit-level-standard"_s) == ShouldSkipRuleList::Yes;
++    const bool firstParty = !mainDocumentURL.isEmpty() && RegistrableDomain { url } == RegistrableDomain { mainDocumentURL };
++    auto summitSpares = [&](const String& identifier) {
++        return summitStandard && firstParty && isSummitContentRuleList(identifier) && !identifier.startsWith("summit-cname-"_s);
++    };
++    // So a site's own subresources are not run through the lists that spare
++    // them (what those ask of a document, styles, scripts and policies, is
++    // for document loads), nor through the CNAME ones when they are on the
++    // page's own host, which those never name: every list for every image
++    // was 15% of Speedometer's NewsSite suites.
++    const bool summitSkipsOwn = summitStandard && firstParty && !resourceType.containsAny({ ResourceType::TopDocument, ResourceType::ChildDocument });
++    const bool ownHost = summitSkipsOwn && url.host() == mainDocumentURL.host();
++    auto actions = actionsForResourceLoad(resourceLoadInfo, [&](const String& identifier) {
++        if (summitSkipsOwn && (summitSpares(identifier) || (ownHost && isSummitContentRuleList(identifier))))
++            return ShouldSkipRuleList::Yes;
++        return ruleListFilter(identifier);
++    });
++#else
+     auto actions = actionsForResourceLoad(resourceLoadInfo, ruleListFilter);
++#endif
+ 
+     ContentRuleListResults results;
+     if (page.httpsUpgradeEnabled())
+         makeSecureIfNecessary(results, url, redirectFrom);
++#if USE(SUMMIT)
++    // The request of the document a loader is loading (not a navigation
++    // policy check on the loader of the document that is there).
++    const bool isDocumentLoad = resourceType.containsAny({ ResourceType::TopDocument, ResourceType::ChildDocument })
++        && initiatingDocumentLoader.isLoadingMainResource() && !initiatingDocumentLoader.isCommitted();
++    if (isDocumentLoad)
++        initiatingDocumentLoader.summitRequests().reset();
++    // A stand-in of Summit's lists ($redirect) wins over blocking, as in
++    // uBlock Origin, whatever list blocks; one marked "#summit-redirect-rule"
++    // ($redirect-rule) only replaces what something blocks.
++    std::optional<std::pair<RedirectAction, String>> summitRedirect;
++    {
++        static constexpr auto marker = "#summit-redirect-rule"_s;
++        bool blocked = false;
++        std::optional<std::pair<RedirectAction, String>> plain, ifBlocked;
++        for (const auto& list : actions) {
++            if (summitSpares(list.contentRuleListIdentifier))
++                continue;
++            for (const auto& action : list.actions) {
++                if (std::holds_alternative<BlockLoadAction>(action.data()))
++                    blocked = true;
++                auto* redirect = std::get_if<RedirectAction>(&action.data());
++                if (!redirect || !isSummitContentRuleList(list.contentRuleListIdentifier))
++                    continue;
++                auto* target = std::get_if<RedirectAction::URLAction>(&redirect->action);
++                if (!target)
++                    continue;
++                if (target->url.endsWith(marker)) {
++                    if (!ifBlocked)
++                        ifBlocked = { RedirectAction { RedirectAction::URLAction { target->url.left(target->url.length() - marker.length()) } }, list.contentRuleListIdentifier };
++                } else if (!plain)
++                    plain = { *redirect, list.contentRuleListIdentifier };
++            }
++        }
++        if (plain)
++            summitRedirect = WTF::move(plain);
++        else if (ifBlocked && blocked)
++            summitRedirect = WTF::move(ifBlocked);
++    }
++    if (summitRedirect) {
++        results.summary.redirected = true;
++        results.summary.redirectActions.append({ summitRedirect->first, URL { } });
++    }
++    bool blockedBySummit = false;
++#endif
+     results.results.reserveInitialCapacity(actions.size());
+     for (const auto& actionsFromContentRuleList : actions) {
+         const String& contentRuleListIdentifier = actionsFromContentRuleList.contentRuleListIdentifier;
+         ContentRuleListResults::Result result;
++#if USE(SUMMIT)
++        const bool summitList = isSummitContentRuleList(contentRuleListIdentifier);
++        RefPtr summitExtension = summitList ? m_contentExtensions.get(contentRuleListIdentifier) : nullptr;
++        if (summitRedirect && summitRedirect->second == contentRuleListIdentifier)
++            result.redirected = true;
++#endif
+         for (const auto& action : actionsFromContentRuleList.actions) {
++#if USE(SUMMIT)
++            if (summitList) {
++                bool handled = false;
++                WTF::switchOn(action.data(), [&](const BlockLoadAction&) {
++                    handled = summitSpares(contentRuleListIdentifier);
++                    if (!handled && !results.summary.redirected)
++                        blockedBySummit = true;
++                }, [&](const RedirectAction&) {
++                    // Chosen above.
++                    handled = true;
++                }, [&](const NotifyAction& notify) {
++                    if (isDocumentLoad && summitExtension)
++                        handled = initiatingDocumentLoader.summitRequests().add(*summitExtension, notify.string, url, summitStandard);
++                    else
++                        handled = notify.string.startsWith("summit:"_s);
++                }, [&](const ModifyHeadersAction& modify) {
++                    // $csp: the document's response gets the policy.
++                    handled = true;
++                    if (!isDocumentLoad)
++                        return;
++                    for (auto& header : modify.responseHeaders) {
++                        WTF::switchOn(header.operation, [&](const ModifyHeadersAction::ModifyHeaderInfo::AppendOperation& operation) {
++                            if (equalLettersIgnoringASCIICase(operation.header, "content-security-policy"_s))
++                                initiatingDocumentLoader.summitRequests().addContentSecurityPolicy(operation.value);
++                        }, [&](const ModifyHeadersAction::ModifyHeaderInfo::SetOperation& operation) {
++                            if (equalLettersIgnoringASCIICase(operation.header, "content-security-policy"_s))
++                                initiatingDocumentLoader.summitRequests().addContentSecurityPolicy(operation.value);
++                        }, [&](const ModifyHeadersAction::ModifyHeaderInfo::RemoveOperation&) { });
++                    }
++                }, [&](const auto&) { });
++                if (handled)
++                    continue;
++            }
++#endif
+             WTF::switchOn(action.data(), [&](const BlockLoadAction&) {
+                 if (results.summary.redirected)
+                     return;
+@@ -361,9 +491,33 @@ ContentRuleListResults ContentExtensionsBackend::processContentRuleListsForLoad(
+             }
+         }
+ 
++#if USE(SUMMIT)
++        if (summitList) {
++            // The cookie notice lists hide something on the main frame's
++            // document: look whether they did (#337).
++            if (isDocumentLoad && mainFrameContext && contentRuleListIdentifier.startsWith("summit-cookies-"_s))
++                initiatingDocumentLoader.summitRequests().setChecksHiddenNotices();
++            // What the request was, for the shield panel (#319).
++            if (result.blockedLoad || result.redirected) {
++                result.notifications.append(makeString("summit:type:"_s, summitResourceTypeName(resourceType)));
++                results.summary.hasNotifications = true;
++            }
++        }
++#endif
+         results.results.append({ contentRuleListIdentifier, WTF::move(result) });
+     }
+ 
++#if USE(SUMMIT)
++    // A frame Summit's lists blocked leaves no empty box, as with uBlock
++    // Origin (#321).
++    if (blockedBySummit && resourceType.contains(ResourceType::ChildDocument)) {
++        if (RefPtr frame = initiatingDocumentLoader.frame(); frame && !frame->isMainFrame()) {
++            if (RefPtr owner = frame->ownerElement())
++                owner->setInlineStyleProperty(CSSPropertyDisplay, CSSValueNone, IsImportant::Yes);
++        }
++    }
++#endif
++
+     if (currentDocument) {
+         if (results.summary.madeHTTPS) {
+             ASSERT(url.protocolIs("http"_s) || url.protocolIs("ws"_s));
+@@ -475,6 +629,11 @@ void applyResultsToRequestIfCrossOriginRedirect(ContentRuleListResults&& results
+ 
+ void applyResultsToRequest(ContentRuleListResults&& results, Page* page, ResourceRequest& request, const URL& redirectURL)
+ {
++#if USE(SUMMIT)
++    // The application is told of the request asked for, not of its
++    // stand-in (a data: URL of $redirect).
++    URL requestedURL = request.url();
++#endif
+     if (results.summary.blockedCookies)
+         request.setAllowCookies(false);
+ 
+@@ -499,7 +658,11 @@ void applyResultsToRequest(ContentRuleListResults&& results, Page* page, Resourc
+         results.results.removeAllMatching([](const auto& pair) {
+             return !pair.second.shouldNotifyApplication();
+         });
++#if USE(SUMMIT)
++        page->chrome().client().contentRuleListNotification(requestedURL, results);
++#else
+         page->chrome().client().contentRuleListNotification(request.url(), results);
++#endif
+     }
+ }
+     
 diff --git a/Source/WebCore/contentextensions/DFABytecodeInterpreter.cpp b/Source/WebCore/contentextensions/DFABytecodeInterpreter.cpp
 index 90ad426a607a855616114ccfce4227dee3a4594e..995b2c41d93c4d2c7a565bccec7183fea8085599 100644
 --- a/Source/WebCore/contentextensions/DFABytecodeInterpreter.cpp
@@ -34472,6 +34759,716 @@ index 9a18b47188ed5a3d391a6a390f9add3f5c9e1009..89ecf4ca19e9e7c29579e701dab3f50f
      }
  };
  
+diff --git a/Source/WebCore/contentextensions/SummitContentBlocker.cpp b/Source/WebCore/contentextensions/SummitContentBlocker.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..3b763836ef1e9c4688acdb08ec30a8228c68d63c
+--- /dev/null
++++ b/Source/WebCore/contentextensions/SummitContentBlocker.cpp
+@@ -0,0 +1,575 @@
++/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
++
++#include "config.h"
++#include "SummitContentBlocker.h"
++
++#if ENABLE(CONTENT_EXTENSIONS) && USE(SUMMIT)
++
++#include "CSSParserContext.h"
++#include "CSSSelector.h"
++#include "CSSSelectorList.h"
++#include "CSSStyleSheet.h"
++#include "Chrome.h"
++#include "ChromeClient.h"
++#include "CompiledContentExtension.h"
++#include "ContentExtension.h"
++#include "ContentExtensionActions.h"
++#include "ContentExtensionRule.h"
++#include "ContentRuleListResults.h"
++#include "DOMWrapperWorld.h"
++#include "Document.h"
++#include "DocumentInlines.h"
++#include "DocumentLoader.h"
++#include "Element.h"
++#include "ExtensionStyleSheets.h"
++#include "FrameLoader.h"
++#include "JSDOMGlobalObject.h"
++#include "LocalFrame.h"
++#include "LocalFrameInlines.h"
++#include "Page.h"
++#include "RegistrableDomain.h"
++#include "ScriptController.h"
++#include "ScriptSourceCode.h"
++#include "SpaceSplitString.h"
++#include "StyleRule.h"
++#include "StyleSheetContents.h"
++#include "TypedElementDescendantIteratorInlines.h"
++#include <JavaScriptCore/JSArray.h>
++#include <JavaScriptCore/JSFunction.h>
++#include <JavaScriptCore/JSGlobalObjectInlines.h>
++#include <JavaScriptCore/JSLock.h>
++#include <JavaScriptCore/ObjectConstructor.h>
++#include <wtf/JSONValues.h>
++#include <wtf/ListHashSet.h>
++#include <wtf/NeverDestroyed.h>
++#include <wtf/TZoneMallocInlines.h>
++#include <wtf/text/MakeString.h>
++#include <wtf/text/StringBuilder.h>
++
++namespace WebCore::ContentExtensions {
++
++WTF_MAKE_TZONE_ALLOCATED_IMPL(SummitDocumentRequests);
++
++static constexpr char16_t recordSeparator = 0x1E;
++static constexpr char16_t unitSeparator = 0x1F;
++
++bool isSummitContentRuleList(StringView identifier)
++{
++    return identifier.startsWith("summit-"_s);
++}
++
++Ref<SummitLibrary> SummitLibrary::create(StringView text)
++{
++    Ref library = adoptRef(*new SummitLibrary);
++    auto value = JSON::Value::parseJSON(text);
++    RefPtr object = value ? value->asObject() : nullptr;
++    if (!object)
++        return library;
++    library->prelude = object->getString("prelude"_s);
++    library->procedural = object->getString("procedural"_s);
++    library->generic = object->getString("generic"_s);
++    if (RefPtr scriptlets = object->getObject("scriptlets"_s)) {
++        for (auto& [name, entryValue] : *scriptlets) {
++            RefPtr entry = entryValue->asObject();
++            if (!entry)
++                continue;
++            Scriptlet scriptlet;
++            scriptlet.functionName = entry->getString("fn"_s);
++            scriptlet.source = entry->getString("source"_s);
++            scriptlet.isolated = entry->getString("world"_s) == "ISOLATED"_s;
++            scriptlet.priority = entry->getInteger("priority"_s).value_or(0);
++            if (RefPtr dependencies = entry->getArray("deps"_s)) {
++                for (auto& dependency : *dependencies) {
++                    if (auto name = dependency->asString(); !name.isNull())
++                        scriptlet.dependencies.append(name);
++                }
++            }
++            if (!scriptlet.functionName.isEmpty() && !scriptlet.source.isEmpty())
++                library->scriptlets.set(name, WTF::move(scriptlet));
++        }
++    }
++    // "token\x1Fselector\x1Fexcluded,hosts" lines.
++    auto map = object->getString("genericMap"_s);
++    if (!library->generic.isEmpty() && !map.isEmpty()) {
++        for (auto line : StringView(map).split('\n')) {
++            auto first = line.find(unitSeparator);
++            if (first == notFound)
++                continue;
++            auto second = line.find(unitSeparator, first + 1);
++            auto token = line.left(first).toString();
++            GenericSelector entry;
++            entry.selector = (second == notFound ? line.substring(first + 1) : line.substring(first + 1, second - first - 1)).toString();
++            if (second != notFound) {
++                for (auto host : line.substring(second + 1).split(','))
++                    entry.excludedHosts.append(host.toString());
++            }
++            if (token.isEmpty() || entry.selector.isEmpty())
++                continue;
++            library->genericSelectors.ensure(token, [] { return Vector<GenericSelector> { }; }).iterator->value.append(WTF::move(entry));
++        }
++    }
++    return library;
++}
++
++RefPtr<SummitLibrary> summitLibrary(const ContentExtension& list)
++{
++    if (list.m_summitLibrary)
++        return *list.m_summitLibrary;
++    RefPtr<SummitLibrary> library;
++    // The list's first rule, so its first action.
++    auto actions = list.compiledExtension().serializedActions();
++    if (!actions.empty()) {
++        auto action = DeserializedAction::deserialize(actions, 0);
++        if (auto* notify = std::get_if<NotifyAction>(&action.data()); notify && notify->string.startsWith("summit:library:"_s))
++            library = SummitLibrary::create(StringView(notify->string).substring(15));
++    }
++    list.m_summitLibrary = library;
++    return library;
++}
++
++// host is one of hosts, or under one of them.
++static bool hostIsAmong(StringView host, StringView hosts)
++{
++    if (hosts.isEmpty() || host.isEmpty())
++        return false;
++    for (auto entry : hosts.split(',')) {
++        if (host == entry)
++            return true;
++        if (host.length() > entry.length() && host.endsWith(entry) && host[host.length() - entry.length() - 1] == '.')
++            return true;
++    }
++    return false;
++}
++
++static bool hostIsAmong(StringView host, const Vector<String>& hosts)
++{
++    for (auto& entry : hosts) {
++        if (hostIsAmong(host, StringView(entry)))
++            return true;
++    }
++    return false;
++}
++
++void SummitDocumentRequests::reset()
++{
++    m_scriptlets.clear();
++    m_procedural.clear();
++    m_styles.clear();
++    m_generic.clear();
++    m_genericAlways.clear();
++    m_contentSecurityPolicies.clear();
++    m_checksHiddenNotices = false;
++}
++
++bool SummitDocumentRequests::add(const ContentExtension& list, const String& notification, const URL& url, bool standardLevel)
++{
++    if (!notification.startsWith("summit:"_s))
++        return false;
++    if (notification == "summit:generic"_s) {
++        // Aggressive hides these by rule ("-aggressive" lists).
++        if (!standardLevel)
++            return true;
++        if (RefPtr library = summitLibrary(list); library && !library->genericSelectors.isEmpty() && !m_generic.contains(library))
++            m_generic.append(WTF::move(library));
++        return true;
++    }
++    if (notification == "summit:generic-always"_s) {
++        RefPtr library = summitLibrary(list);
++        if (library && !library->genericSelectors.isEmpty() && !m_genericAlways.containsIf([&](auto& entry) { return entry.first == library; }))
++            m_genericAlways.append({ WTF::move(library), list.identifier().startsWith("summit-cookies-"_s) });
++        return true;
++    }
++    auto kindEnd = notification.find(':', 7);
++    if (kindEnd == notFound)
++        return true;
++    auto kind = StringView(notification).substring(7, kindEnd - 7);
++    auto rest = StringView(notification).substring(kindEnd + 1);
++    auto record = rest.find(recordSeparator);
++    if (record == notFound)
++        return true;
++    if (hostIsAmong(url.host(), rest.left(record)))
++        return true;
++    auto body = rest.substring(record + 1);
++    if (kind == "js"_s) {
++        RefPtr library = summitLibrary(list);
++        if (!library)
++            return true;
++        auto units = body.toString().splitAllowingEmptyEntries(unitSeparator);
++        if (units.isEmpty() || !library->scriptlets.contains(units[0]))
++            return true;
++        ScriptletCall call { library, units[0], { } };
++        for (size_t i = 1; i < units.size(); ++i)
++            call.arguments.append(units[i]);
++        m_scriptlets.append(WTF::move(call));
++    } else if (kind == "proc"_s) {
++        if (RefPtr library = summitLibrary(list); library && !library->procedural.isEmpty())
++            m_procedural.append({ WTF::move(library), body.toString() });
++    } else if (kind == "css"_s) {
++        auto unit = body.find(unitSeparator);
++        if (unit != notFound)
++            m_styles.append({ body.left(unit).toString(), body.substring(unit + 1).toString() });
++    }
++    return true;
++}
++
++static DOMWrapperWorld& summitWorld()
++{
++    static NeverDestroyed<Ref<DOMWrapperWorld>> world = ScriptController::createWorld("Summit content blocker"_s, ScriptController::WorldType::User);
++    return world.get();
++}
++
++static void installFunction(LocalFrame& frame, ASCIILiteral name, JSC::NativeFunction function)
++{
++    auto* globalObject = frame.script().globalObject(summitWorld());
++    if (!globalObject)
++        return;
++    auto& vm = globalObject->vm();
++    JSC::JSLockHolder lock(vm);
++    auto* jsFunction = JSC::JSFunction::create(vm, globalObject, 1, String(name), function, JSC::ImplementationVisibility::Public);
++    globalObject->putDirect(vm, JSC::Identifier::fromString(vm, String(name)), jsFunction);
++}
++
++static RefPtr<Document> documentOf(JSC::JSGlobalObject* globalObject)
++{
++    auto* domGlobalObject = dynamicDowncast<JSDOMGlobalObject>(globalObject);
++    if (!domGlobalObject)
++        return nullptr;
++    return dynamicDowncast<Document>(domGlobalObject->scriptExecutionContext());
++}
++
++static JSC_DECLARE_HOST_FUNCTION(summitGenericLookup);
++static JSC_DECLARE_HOST_FUNCTION(summitGenericHide);
++static JSC_DECLARE_HOST_FUNCTION(summitNoticeCheck);
++
++JSC_DEFINE_HOST_FUNCTION(summitGenericLookup, (JSC::JSGlobalObject* globalObject, JSC::CallFrame* callFrame))
++{
++    auto& vm = globalObject->vm();
++    auto scope = DECLARE_THROW_SCOPE(vm);
++    Vector<String> tokens;
++    if (auto* array = dynamicDowncast<JSC::JSArray>(callFrame->argument(0))) {
++        unsigned length = std::min<unsigned>(array->length(), 100000);
++        for (unsigned i = 0; i < length; ++i) {
++            auto value = array->getIndex(globalObject, i);
++            RETURN_IF_EXCEPTION(scope, { });
++            if (!value.isString())
++                continue;
++            auto token = value.toWTFString(globalObject);
++            RETURN_IF_EXCEPTION(scope, { });
++            tokens.append(WTF::move(token));
++        }
++    }
++    Vector<String> selectors;
++    if (RefPtr document = documentOf(globalObject)) {
++        if (RefPtr loader = document->loader())
++            selectors = loader->summitRequests().genericSelectors(tokens, document->url().host().toString());
++    }
++    JSC::MarkedArgumentBuffer values;
++    for (auto& selector : selectors)
++        values.append(JSC::jsString(vm, selector));
++    RELEASE_AND_RETURN(scope, JSC::JSValue::encode(JSC::constructArray(globalObject, static_cast<JSC::ArrayAllocationProfile*>(nullptr), values)));
++}
++
++// generic.js's always-hidden selectors ("!c<selector>" of a cookie notice
++// list, "!a<selector>" of another annoyance list), as genericSelectors()
++// gave them: to the document's sheets, where the cookie notice check finds
++// them too.
++JSC_DEFINE_HOST_FUNCTION(summitGenericHide, (JSC::JSGlobalObject* globalObject, JSC::CallFrame* callFrame))
++{
++    auto& vm = globalObject->vm();
++    auto scope = DECLARE_THROW_SCOPE(vm);
++    Vector<String> cookieNotices, annoyances;
++    if (auto* array = dynamicDowncast<JSC::JSArray>(callFrame->argument(0))) {
++        unsigned length = std::min<unsigned>(array->length(), 10000);
++        for (unsigned i = 0; i < length; ++i) {
++            auto value = array->getIndex(globalObject, i);
++            RETURN_IF_EXCEPTION(scope, { });
++            if (!value.isString())
++                continue;
++            auto text = value.toWTFString(globalObject);
++            RETURN_IF_EXCEPTION(scope, { });
++            // A selector, never a rule's end or another rule.
++            if (text.length() < 3 || text.length() > 4096 || text[0] != '!' || text.contains('{') || text.contains('}'))
++                continue;
++            if (text[1] == 'c')
++                cookieNotices.append(text.substring(2));
++            else if (text[1] == 'a')
++                annoyances.append(text.substring(2));
++        }
++    }
++    if (RefPtr document = documentOf(globalObject)) {
++        if (!cookieNotices.isEmpty())
++            protect(document->extensionStyleSheets())->summitAddDisplayNoneSelectors("summit-cookies-generic"_s, cookieNotices);
++        if (!annoyances.isEmpty())
++            protect(document->extensionStyleSheets())->summitAddDisplayNoneSelectors("summit-annoyances-generic"_s, annoyances);
++    }
++    return JSC::JSValue::encode(JSC::jsUndefined());
++}
++
++JSC_DEFINE_HOST_FUNCTION(summitNoticeCheck, (JSC::JSGlobalObject* globalObject, JSC::CallFrame*))
++{
++    RefPtr document = documentOf(globalObject);
++    if (!document || !summitDocumentHidesCookieNotice(*document))
++        return JSC::JSValue::encode(JSC::jsBoolean(false));
++    if (RefPtr page = document->page()) {
++        // To the application as a notification of the cookie notice list.
++        ContentRuleListResults results;
++        results.summary.hasNotifications = true;
++        ContentRuleListResults::Result result;
++        result.notifications.append("summit:hidden"_s);
++        results.results.append({ "summit-cookies-hiding"_s, WTF::move(result) });
++        page->chrome().client().contentRuleListNotification(document->url(), results);
++    }
++    return JSC::JSValue::encode(JSC::jsBoolean(true));
++}
++
++static String quoted(const String& text)
++{
++    StringBuilder builder;
++    builder.appendQuotedJSONString(text);
++    return builder.toString();
++}
++
++// uBlock Origin's :style() declarations, each !important so that the page's
++// own styles do not win.
++static String importantDeclarations(StringView declarations)
++{
++    StringBuilder builder;
++    for (auto declaration : declarations.split(';')) {
++        auto trimmed = declaration.trim(isASCIIWhitespace<char16_t>);
++        if (trimmed.isEmpty())
++            continue;
++        builder.append(trimmed);
++        if (!trimmed.endsWithIgnoringASCIICase("!important"_s))
++            builder.append(" !important"_s);
++        builder.append("; "_s);
++    }
++    return builder.toString();
++}
++
++void SummitDocumentRequests::injectAtDocumentStart(LocalFrame& frame)
++{
++    RefPtr document = frame.document();
++    if (!document)
++        return;
++    auto sourceURL = [](ASCIILiteral name) {
++        return URL { makeString("summit-content-blocker://"_s, name) };
++    };
++
++    // Styles, before the first layout.
++    if (!m_styles.isEmpty()) {
++        StringBuilder css;
++        for (auto& [selector, declarations] : m_styles)
++            css.append(selector, " { "_s, importantDeclarations(declarations), "}\n"_s);
++        auto contents = StyleSheetContents::create(CSSParserContext(*document));
++        contents->setIsUserStyleSheet(true);
++        contents->parseString(css.toString());
++        protect(document->extensionStyleSheets())->addUserStyleSheet(WTF::move(contents));
++    }
++
++    // Scriptlets: one function per world, the prelude, each needed source
++    // once (dependencies first), then each call, the highest priority first.
++    for (bool isolated : { false, true }) {
++        Vector<const ScriptletCall*> calls;
++        HashMap<String, const SummitLibrary::Scriptlet*> scriptlets;
++        String prelude;
++        for (auto& call : m_scriptlets) {
++            auto found = call.library->scriptlets.find(call.name);
++            if (found == call.library->scriptlets.end() || found->value.isolated != isolated)
++                continue;
++            calls.append(&call);
++            if (prelude.isEmpty())
++                prelude = call.library->prelude;
++        }
++        if (calls.isEmpty())
++            continue;
++        auto priority = [](const ScriptletCall* call) {
++            return call->library->scriptlets.find(call->name)->value.priority;
++        };
++        std::ranges::stable_sort(calls, [&](auto* a, auto* b) {
++            return priority(a) > priority(b);
++        });
++        ListHashSet<String> needed;
++        StringBuilder script;
++        script.append("(function() {\n"_s, prelude, '\n');
++        for (auto* call : calls) {
++            const auto& scriptlet = call->library->scriptlets.find(call->name)->value;
++            for (auto& dependency : scriptlet.dependencies) {
++                if (needed.add(dependency).isNewEntry) {
++                    if (auto found = call->library->scriptlets.find(dependency); found != call->library->scriptlets.end())
++                        script.append(found->value.source, '\n');
++                }
++            }
++            if (needed.add(call->name).isNewEntry)
++                script.append(scriptlet.source, '\n');
++        }
++        for (auto* call : calls) {
++            const auto& scriptlet = call->library->scriptlets.find(call->name)->value;
++            script.append("try { "_s, scriptlet.functionName, '(');
++            for (size_t i = 0; i < call->arguments.size(); ++i)
++                script.append(i ? ", "_s : ""_s, quoted(call->arguments[i]));
++            script.append("); } catch (e) { }\n"_s);
++        }
++        script.append("})();"_s);
++        protect(frame.script())->evaluateInWorldIgnoringException(ScriptSourceCode(script.toString(), JSC::SourceTaintedOrigin::Untainted,
++            sourceURL(isolated ? "scriptlets-isolated.js"_s : "scriptlets.js"_s)), isolated ? summitWorld() : mainThreadNormalWorldSingleton());
++    }
++
++    // Procedural filters.
++    if (!m_procedural.isEmpty()) {
++        StringBuilder script;
++        script.append('(', m_procedural[0].first->procedural, ")(["_s);
++        for (size_t i = 0; i < m_procedural.size(); ++i)
++            script.append(i ? ","_s : ""_s, quoted(m_procedural[i].second));
++        script.append("]);"_s);
++        protect(frame.script())->evaluateInWorldIgnoringException(ScriptSourceCode(script.toString(), JSC::SourceTaintedOrigin::Untainted,
++            sourceURL("procedural.js"_s)), summitWorld());
++    }
++
++    // Standard's generic hiding (#321) and that of cookie notices (#337),
++    // with the top document's site.
++    if ((!m_generic.isEmpty() || !m_genericAlways.isEmpty()) && document->url().protocolIsInHTTPFamily()) {
++        installFunction(frame, "summitGenericLookup"_s, summitGenericLookup);
++        installFunction(frame, "summitGenericHide"_s, summitGenericHide);
++        auto site = RegistrableDomain { document->firstPartyForCookies() }.string();
++        auto& source = m_generic.isEmpty() ? m_genericAlways[0].first->generic : m_generic[0]->generic;
++        protect(frame.script())->evaluateInWorldIgnoringException(ScriptSourceCode(makeString('(', source,
++            ")(globalThis.summitGenericLookup, "_s, quoted(site), ", globalThis.summitGenericHide);"_s), JSC::SourceTaintedOrigin::Untainted, sourceURL("generic.js"_s)), summitWorld());
++    }
++
++    // Cookie notices hidden (#337): looked for once, two seconds after the
++    // page loaded.
++    if (m_checksHiddenNotices && frame.isMainFrame()) {
++        installFunction(frame, "summitNoticeCheck"_s, summitNoticeCheck);
++        protect(frame.script())->evaluateInWorldIgnoringException(ScriptSourceCode(
++            "(function(check) { const later = () => setTimeout(check, 2000); "
++            "if (document.readyState === 'complete') later(); else addEventListener('load', later, { once: true }); })(globalThis.summitNoticeCheck);"_s,
++            JSC::SourceTaintedOrigin::Untainted, sourceURL("notices.js"_s)), summitWorld());
++    }
++
++    m_scriptlets.clear();
++    m_procedural.clear();
++    m_styles.clear();
++    m_checksHiddenNotices = false;
++}
++
++Vector<String> SummitDocumentRequests::genericSelectors(const Vector<String>& tokens, const String& host) const
++{
++    ListHashSet<String> selectors;
++    auto look = [&](const SummitLibrary& library, ASCIILiteral mark) {
++        for (auto& token : tokens) {
++            for (auto prefix : { "."_s, "#"_s }) {
++                auto found = library.genericSelectors.find(makeString(prefix, token));
++                if (found == library.genericSelectors.end())
++                    continue;
++                for (auto& entry : found->value) {
++                    if (!hostIsAmong(host, entry.excludedHosts))
++                        selectors.add(makeString(mark, entry.selector));
++                }
++            }
++        }
++    };
++    for (auto& library : m_generic)
++        look(*library, ""_s);
++    for (auto& [library, cookieNotices] : m_genericAlways)
++        look(*library, cookieNotices ? "!c"_s : "!a"_s);
++    return copyToVector(selectors);
++}
++
++// A cookie notice list's selectors by the id or class their subject
++// element must have ("#cookie-banner", ".cc-window"); those without one in
++// "".
++using NoticeIndex = HashMap<String, Vector<String>>;
++
++static void indexSelectors(const StyleSheetContents& contents, NoticeIndex& index)
++{
++    for (auto& rule : contents.childRules()) {
++        auto* styleRule = dynamicDowncast<StyleRule>(rule.get());
++        if (!styleRule)
++            continue;
++        for (auto& complexSelector : styleRule->selectorList()) {
++            String key = emptyString();
++            for (auto* simple = &complexSelector; simple; simple = simple->followingInCompound()) {
++                if (simple->match() == CSSSelector::Match::Id) {
++                    key = makeString('#', simple->value());
++                    break;
++                }
++                if (simple->match() == CSSSelector::Match::Class && key.isEmpty())
++                    key = makeString('.', simple->value());
++            }
++            index.ensure(key, [] { return Vector<String> { }; }).iterator->value.append(complexSelector.selectorText());
++        }
++    }
++}
++
++bool summitDocumentHidesCookieNotice(Document& document)
++{
++    // The shared sheets of the lists' generic rules are indexed once each.
++    static NeverDestroyed<Vector<std::pair<Ref<StyleSheetContents>, NoticeIndex>>> cache;
++    NoticeIndex documentIndex;
++    Vector<const NoticeIndex*> indexes;
++    Vector<Ref<StyleSheetContents>> shared, own;
++    protect(document.extensionStyleSheets())->summitContentExtensionSheets("summit-cookies-"_s, shared, own);
++    // The sheets of selectors for this document's site.
++    for (auto& contents : own)
++        indexSelectors(contents, documentIndex);
++    for (auto& contents : shared) {
++        auto found = cache->findIf([&](auto& entry) { return entry.first.ptr() == contents.ptr(); });
++        if (found == notFound) {
++            NoticeIndex index;
++            indexSelectors(contents, index);
++            if (cache->size() >= 4)
++                cache->removeAt(0);
++            cache->append({ contents, WTF::move(index) });
++            found = cache->size() - 1;
++        }
++        indexes.append(&cache.get()[found].second);
++    }
++    indexes.append(&documentIndex);
++
++    auto matches = [](Element& element, const Vector<String>& selectors) {
++        for (auto& selector : selectors) {
++            auto result = element.matches(selector);
++            if (!result.hasException() && result.returnValue())
++                return true;
++        }
++        return false;
++    };
++    for (Ref element : descendantsOfType<Element>(document)) {
++        if (element->hasID()) {
++            auto key = makeString('#', element->getIdAttribute());
++            for (auto* index : indexes) {
++                if (auto found = index->find(key); found != index->end() && matches(element, found->value))
++                    return true;
++            }
++        }
++        if (element->hasClass()) {
++            const auto& classes = element->classNames();
++            for (unsigned i = 0; i < classes.size(); ++i) {
++                auto key = makeString('.', classes[i]);
++                for (auto* index : indexes) {
++                    if (auto found = index->find(key); found != index->end() && matches(element, found->value))
++                        return true;
++                }
++            }
++        }
++    }
++    // Selectors without an id or class: a few, over the whole document.
++    unsigned tried = 0;
++    for (auto* index : indexes) {
++        auto found = index->find(emptyString());
++        if (found == index->end())
++            continue;
++        for (auto& selector : found->value) {
++            if (++tried > 200)
++                return false;
++            auto result = document.querySelector(selector);
++            if (!result.hasException() && result.returnValue())
++                return true;
++        }
++    }
++    return false;
++}
++
++} // namespace WebCore::ContentExtensions
++
++#endif // ENABLE(CONTENT_EXTENSIONS) && USE(SUMMIT)
+diff --git a/Source/WebCore/contentextensions/SummitContentBlocker.h b/Source/WebCore/contentextensions/SummitContentBlocker.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..3de4ca45860d1a4b43003d57ba1b7a104f6f9a2f
+--- /dev/null
++++ b/Source/WebCore/contentextensions/SummitContentBlocker.h
+@@ -0,0 +1,123 @@
++/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
++
++#pragma once
++
++#if ENABLE(CONTENT_EXTENSIONS) && USE(SUMMIT)
++
++#include <wtf/HashMap.h>
++#include <wtf/RefCounted.h>
++#include <wtf/RefPtr.h>
++#include <wtf/Vector.h>
++#include <wtf/text/StringHash.h>
++#include <wtf/text/WTFString.h>
++
++namespace WebCore {
++
++class Document;
++class LocalFrame;
++
++namespace ContentExtensions {
++
++class ContentExtension;
++
++// Summit's own content rule lists ("summit-*", the application's
++// core/ContentBlocker.cpp makes them from filter lists, #318 #321) carry,
++// besides WebKit's actions, notifications WebKit does not pass on:
++// - the list's first rule, which matches nothing, "summit:library:<json>":
++//   the scriptlets its rules call, the procedural filter engine, Standard's
++//   generic element hiding and its selectors by class and id;
++// - on document loads of the frames they apply to:
++//   "summit:js:<hosts>\x1E<scriptlet>\x1F<argument>..." a scriptlet,
++//   "summit:proc:<hosts>\x1E<selector>" a procedural filter,
++//   "summit:css:<hosts>\x1E<selector>\x1F<declarations>" a style,
++//   "summit:generic" Standard's generic hiding (cancelled by $generichide),
++//   "summit:generic-always" the same lookup for a list whose generic
++//   selectors are hidden whoever's content they are (cookie notices),
++//   where <hosts> are those (and their subdomains) it does not apply on.
++// They are run at the start of the document (its first element), before
++// any of the page's scripts: scriptlets in the page's world or Summit's
++// isolated one, as each asks; procedural filters and generic hiding in the
++// isolated one; styles as user style sheets.
++class SummitLibrary : public RefCounted<SummitLibrary> {
++public:
++    static Ref<SummitLibrary> create(StringView json);
++
++    struct Scriptlet {
++        String functionName;
++        String source;
++        Vector<String> dependencies;
++        bool isolated { false };
++        int priority { 0 };
++    };
++    String prelude;
++    HashMap<String, Scriptlet> scriptlets;
++    String procedural;
++    String generic;
++    // ".ad-banner" -> the generic selectors that start with it.
++    struct GenericSelector {
++        String selector;
++        Vector<String> excludedHosts;
++    };
++    HashMap<String, Vector<GenericSelector>> genericSelectors;
++
++private:
++    SummitLibrary() = default;
++};
++
++// The library of one of Summit's compiled lists, read once (null when it has
++// none).
++RefPtr<SummitLibrary> summitLibrary(const ContentExtension&);
++
++// Whether identifier names one of Summit's lists.
++bool isSummitContentRuleList(StringView identifier);
++
++// What Summit's lists asked for a document being loaded: its DocumentLoader
++// keeps it from the request of the document to its start.
++class SummitDocumentRequests {
++    WTF_MAKE_TZONE_ALLOCATED(SummitDocumentRequests);
++public:
++    // A new request of the document (a redirect asks again).
++    void reset();
++    // A notification of list on the document's load at url; true when it
++    // was Summit's (it is not passed to the application). Standard's
++    // generic hiding is only taken at Standard (standardLevel).
++    bool add(const ContentExtension& list, const String& notification, const URL& url, bool standardLevel);
++    // A Content-Security-Policy $csp rules add to the document's response.
++    void addContentSecurityPolicy(const String& policy) { m_contentSecurityPolicies.append(policy); }
++    const Vector<String>& contentSecurityPolicies() const { return m_contentSecurityPolicies; }
++    // Cookie notices are hidden on the page: look whether one was, a while
++    // after it loaded (#337).
++    void setChecksHiddenNotices() { m_checksHiddenNotices = true; }
++
++    // At the start of the frame's document (LocalFrame::injectUserScripts).
++    void injectAtDocumentStart(LocalFrame&);
++    // generic.js's lookup: the selectors that start with ".token" or
++    // "#token" for each token and apply on host; those always hidden as
++    // "!c<selector>" (a cookie notice list's) or "!a<selector>" (another).
++    Vector<String> genericSelectors(const Vector<String>& tokens, const String& host) const;
++
++private:
++    struct ScriptletCall {
++        RefPtr<SummitLibrary> library;
++        String name;
++        Vector<String> arguments;
++    };
++    Vector<ScriptletCall> m_scriptlets;
++    Vector<std::pair<RefPtr<SummitLibrary>, String>> m_procedural;
++    Vector<std::pair<String, String>> m_styles;
++    Vector<RefPtr<SummitLibrary>> m_generic;
++    // Libraries whose generic selectors are always hidden, and whether they
++    // are a cookie notice list's.
++    Vector<std::pair<RefPtr<SummitLibrary>, bool>> m_genericAlways;
++    Vector<String> m_contentSecurityPolicies;
++    bool m_checksHiddenNotices { false };
++};
++
++// Summit's notice check: whether hiding rules of a "summit-cookies-" list
++// hide an element of document (#337).
++bool summitDocumentHidesCookieNotice(Document&);
++
++} // namespace ContentExtensions
++} // namespace WebCore
++
++#endif // ENABLE(CONTENT_EXTENSIONS) && USE(SUMMIT)
 diff --git a/Source/WebCore/contentextensions/URLFilterParser.cpp b/Source/WebCore/contentextensions/URLFilterParser.cpp
 index 19bcf443fcb0f6c51227361c38ba4255bc255806..9b60ff67bd4ab3a6f3574dfe712ea29f42e77466 100644
 --- a/Source/WebCore/contentextensions/URLFilterParser.cpp
@@ -37313,10 +38310,18 @@ index ec7469a0b5888a4dd43f47151aac29b04c467e61..99ec7b52a3782bb6c98f07d5ee558e01
 +BluetoothRemoteGATTService conditional=WEB_BLUETOOTH
 +BluetoothRemoteGATTCharacteristic conditional=WEB_BLUETOOTH
 diff --git a/Source/WebCore/dom/ExtensionStyleSheets.cpp b/Source/WebCore/dom/ExtensionStyleSheets.cpp
-index a503201bfcf8a65e2591c30245a88c6c5b8d31f3..202cfb0b6647cf1ac36129bec4e12f7683bbb605 100644
+index a503201bfcf8a65e2591c30245a88c6c5b8d31f3..4db7c1e4fb87fcba4c82c0d94f45f988be31d4cc 100644
 --- a/Source/WebCore/dom/ExtensionStyleSheets.cpp
 +++ b/Source/WebCore/dom/ExtensionStyleSheets.cpp
-@@ -184,10 +184,38 @@ void ExtensionStyleSheets::updateInjectedStyleSheetCache() const
+@@ -46,6 +46,7 @@
+ #include "UserContentURLPattern.h"
+ #include "UserStyleSheet.h"
+ #include <wtf/TZoneMallocInlines.h>
++#include <wtf/text/StringHash.h>
+ 
+ namespace WebCore {
+ 
+@@ -184,10 +185,38 @@ void ExtensionStyleSheets::updateInjectedStyleSheetCache() const
      });
  }
  
@@ -37355,6 +38360,68 @@ index a503201bfcf8a65e2591c30245a88c6c5b8d31f3..202cfb0b6647cf1ac36129bec4e12f76
  }
  
  void ExtensionStyleSheets::removePageSpecificUserStyleSheet(const UserStyleSheet& userStyleSheet)
+@@ -257,6 +286,38 @@ void ExtensionStyleSheets::maybeAddContentExtensionSheet(const String& identifie
+     document->styleScope().didChangeExtensionStyleSheets();
+ 
+ }
++
++#if USE(SUMMIT)
++void ExtensionStyleSheets::summitContentExtensionSheets(StringView prefix, Vector<Ref<StyleSheetContents>>& shared, Vector<Ref<StyleSheetContents>>& own) const
++{
++    for (auto& entry : m_contentExtensionSheets) {
++        if (entry.key.startsWith(prefix))
++            shared.append(entry.value->contents());
++    }
++    for (auto& entry : m_contentExtensionSelectorSheets) {
++        if (entry.key.startsWith(prefix))
++            own.append(entry.value->styleSheet().contents());
++    }
++}
++
++void ExtensionStyleSheets::summitAddDisplayNoneSelectors(const String& identifier, const Vector<String>& selectors)
++{
++    Ref document = m_document;
++    auto result = m_contentExtensionSelectorSheets.ensure(identifier, [&] {
++        return ContentExtensionStyleSheet::create(protect(document));
++    });
++    if (result.isNewEntry)
++        m_userStyleSheets.append(result.iterator->value->styleSheet());
++    Ref sheet = protect(result.iterator->value);
++    bool added = false;
++    for (auto& selector : selectors) {
++        // Each selector once, by its hash as its ID (ever below the "none" ID).
++        added |= sheet->addDisplayNoneSelector(selector, StringHash::hash(selector) & 0x7fffffff);
++    }
++    if (added && !summitAddExtensionStyleSheetIncrementally(document, sheet->styleSheet()))
++        document->styleScope().didChangeExtensionStyleSheets();
++}
++#endif
+ #endif // ENABLE(CONTENT_EXTENSIONS)
+ 
+ String ExtensionStyleSheets::contentForInjectedStyleSheet(CSSStyleSheet& styleSheet) const
+diff --git a/Source/WebCore/dom/ExtensionStyleSheets.h b/Source/WebCore/dom/ExtensionStyleSheets.h
+index fa1b32bc2dd6b8ea94cd36536dc87562308cd64d..589370bb14a43af2e9d9a4bfbb11516d34569363 100644
+--- a/Source/WebCore/dom/ExtensionStyleSheets.h
++++ b/Source/WebCore/dom/ExtensionStyleSheets.h
+@@ -78,6 +78,18 @@ public:
+ #if ENABLE(CONTENT_EXTENSIONS)
+     void addDisplayNoneSelector(const String& identifier, const String& selector, uint32_t selectorID);
+     void maybeAddContentExtensionSheet(const String& identifier, StyleSheetContents&);
++#if USE(SUMMIT)
++    // Summit's cookie notice check (#337): the sheets of the content rule
++    // lists whose identifiers start with prefix, shared (their rules for
++    // every site, the same contents in every document) or this document's
++    // own (rules for its site).
++    void summitContentExtensionSheets(StringView prefix, Vector<Ref<StyleSheetContents>>& shared, Vector<Ref<StyleSheetContents>>& own) const;
++    // Hides what the selectors match, with the document's sheet of the
++    // identifier: Summit's generic cookie notice and annoyance selectors
++    // that the page's classes and ids call for (#337). Only the elements
++    // they match are restyled where that can be done.
++    void summitAddDisplayNoneSelectors(const String& identifier, const Vector<String>& selectors);
++#endif
+ #endif
+ 
+     void injectPageSpecificUserStyleSheet(const UserStyleSheet&);
 diff --git a/Source/WebCore/dom/GlobalEventHandlers+PointerEvents.idl b/Source/WebCore/dom/GlobalEventHandlers+PointerEvents.idl
 index 4957a02fc53a6aa471f5256f14ea50036e37933c..393225e059bdb0fe940043e74c36655cc2a4a355 100644
 --- a/Source/WebCore/dom/GlobalEventHandlers+PointerEvents.idl
@@ -43222,10 +44289,20 @@ index 7a100df953c393486f1ca28b3da8507ab505cf08..cfbcd70e89d2aef717b0d40a46a2038b
  String CookieJar::cookies(Document& document, const URL& url) const
  {
 diff --git a/Source/WebCore/loader/DocumentLoader.cpp b/Source/WebCore/loader/DocumentLoader.cpp
-index 50f8f610e6235a2a32433752e016f06b904a86e6..ec873b095f8502ec8d5ac6a1794fee96757cc71f 100644
+index 50f8f610e6235a2a32433752e016f06b904a86e6..be53b0eadfe742fed60de0f4cb36fed621a69384 100644
 --- a/Source/WebCore/loader/DocumentLoader.cpp
 +++ b/Source/WebCore/loader/DocumentLoader.cpp
-@@ -689,6 +689,15 @@ void DocumentLoader::willSendRequest(ResourceRequest&& newRequest, const Resourc
+@@ -29,6 +29,9 @@
+ 
+ #include "config.h"
+ #include "DocumentLoader.h"
++#if ENABLE(CONTENT_EXTENSIONS) && USE(SUMMIT)
++#include "SummitContentBlocker.h"
++#endif
+ 
+ #include "Archive.h"
+ #include "ArchiveResourceCollection.h"
+@@ -689,6 +692,15 @@ void DocumentLoader::willSendRequest(ResourceRequest&& newRequest, const Resourc
          DOCUMENTLOADER_RELEASE_LOG("willSendRequest: With no provisional document loader");
  
      bool didReceiveRedirectResponse = !redirectResponse.isNull();
@@ -43241,7 +44318,22 @@ index 50f8f610e6235a2a32433752e016f06b904a86e6..ec873b095f8502ec8d5ac6a1794fee96
      if (!protect(frameLoader())->checkIfFormActionAllowedByCSP(newRequest.url(), didReceiveRedirectResponse, redirectResponse.url())) {
          DOCUMENTLOADER_RELEASE_LOG("willSendRequest: canceling - form action not allowed by CSP");
          cancelMainResourceLoad(protect(frameLoader())->cancelledError(newRequest));
-@@ -2362,6 +2371,18 @@ void DocumentLoader::loadMainResource(ResourceRequest&& request)
+@@ -958,6 +970,14 @@ void DocumentLoader::responseReceived(const CachedResource& resource, const Reso
+         if (!m_contentSecurityPolicy)
+             m_contentSecurityPolicy = makeUnique<ContentSecurityPolicy>(URL { response.url() }, nullptr, reportingClient);
+         protect(contentSecurityPolicy())->didReceiveHeaders(ContentSecurityPolicyResponseHeaders { response }, m_request.httpReferrer(), ContentSecurityPolicy::ReportParsingErrors::No);
++#if ENABLE(CONTENT_EXTENSIONS) && USE(SUMMIT)
++        // The policies of Summit's $csp rules (#321), as if the response had
++        // them too.
++        if (m_summitRequests) {
++            for (auto& policy : m_summitRequests->contentSecurityPolicies())
++                protect(contentSecurityPolicy())->didReceiveHeader(policy, ContentSecurityPolicyHeaderType::Enforce, ContentSecurityPolicy::PolicyFrom::HTTPHeader, String { m_request.httpReferrer() }, response.httpStatusCode());
++        }
++#endif
+     }
+     if (frame && frame->document() && frame->document()->settings().crossOriginOpenerPolicyEnabled())
+         m_responseCOOP = obtainCrossOriginOpenerPolicy(response);
+@@ -2362,6 +2382,18 @@ void DocumentLoader::loadMainResource(ResourceRequest&& request)
      else
          mainResourceRequest.resourceRequest().setShouldBlockThirdPartyStorage(frameLoader()->frame().settings().storageBlockingPolicy() == StorageBlockingPolicy::BlockThirdParty);
  
@@ -43260,11 +44352,51 @@ index 50f8f610e6235a2a32433752e016f06b904a86e6..ec873b095f8502ec8d5ac6a1794fee96
      auto mainResourceOrError = m_cachedResourceLoader->requestMainResource(WTF::move(mainResourceRequest));
  
      if (!mainResourceOrError) {
+@@ -2661,6 +2693,15 @@ void DocumentLoader::addPendingContentExtensionSheet(const String& identifier, S
+     m_pendingNamedContentExtensionStyleSheets.set(identifier, sheet);
+ }
+ 
++#if USE(SUMMIT)
++ContentExtensions::SummitDocumentRequests& DocumentLoader::summitRequests()
++{
++    if (!m_summitRequests)
++        m_summitRequests = makeUnique<ContentExtensions::SummitDocumentRequests>();
++    return *m_summitRequests;
++}
++#endif
++
+ void DocumentLoader::addPendingContentExtensionDisplayNoneSelector(const String& identifier, const String& selector, uint32_t selectorID)
+ {
+     ASSERT(!m_gotFirstByte);
 diff --git a/Source/WebCore/loader/DocumentLoader.h b/Source/WebCore/loader/DocumentLoader.h
-index d2ecadf7238ffa9d095ed6d4ea31b184d9ce196b..3daea82a8f7a85310ff2353838f6777481ff9f07 100644
+index d2ecadf7238ffa9d095ed6d4ea31b184d9ce196b..36552424d1780603991a66a1f7afecb2ad00b418 100644
 --- a/Source/WebCore/loader/DocumentLoader.h
 +++ b/Source/WebCore/loader/DocumentLoader.h
-@@ -482,6 +482,12 @@ public:
+@@ -100,6 +100,11 @@ class SubresourceLoader;
+ class SubstituteResource;
+ class UserContentProvider;
+ class UserContentURLPattern;
++#if ENABLE(CONTENT_EXTENSIONS) && USE(SUMMIT)
++namespace ContentExtensions {
++class SummitDocumentRequests;
++}
++#endif
+ 
+ struct IntegrityPolicy;
+ 
+@@ -437,6 +442,11 @@ public:
+ #if ENABLE(CONTENT_EXTENSIONS)
+     void addPendingContentExtensionSheet(const String& identifier, StyleSheetContents&);
+     void addPendingContentExtensionDisplayNoneSelector(const String& identifier, const String& selector, uint32_t selectorID);
++#if USE(SUMMIT)
++    // What Summit's content rule lists asked for this document
++    // (SummitContentBlocker.h).
++    ContentExtensions::SummitDocumentRequests& summitRequests();
++#endif
+ #endif
+ 
+     void setShouldOpenExternalURLsPolicy(ShouldOpenExternalURLsPolicy shouldOpenExternalURLsPolicy) { m_shouldOpenExternalURLsPolicy = shouldOpenExternalURLsPolicy; }
+@@ -482,6 +492,12 @@ public:
  
      void setGlobalPrivacyControlEnabled(std::optional<bool> enabled) { m_globalPrivacyControlEnabled = enabled; }
      std::optional<bool> globalPrivacyControlEnabled() const { return m_globalPrivacyControlEnabled; }
@@ -43277,7 +44409,17 @@ index d2ecadf7238ffa9d095ed6d4ea31b184d9ce196b..3daea82a8f7a85310ff2353838f67774
  
      void setIdempotentModeAutosizingOnlyHonorsPercentages(bool idempotentModeAutosizingOnlyHonorsPercentages) { m_idempotentModeAutosizingOnlyHonorsPercentages = idempotentModeAutosizingOnlyHonorsPercentages; }
      bool idempotentModeAutosizingOnlyHonorsPercentages() const { return m_idempotentModeAutosizingOnlyHonorsPercentages; }
-@@ -768,6 +774,9 @@ private:
+@@ -748,6 +764,9 @@ private:
+ #if ENABLE(CONTENT_EXTENSIONS)
+     MemoryCompactRobinHoodHashMap<String, Ref<StyleSheetContents>> m_pendingNamedContentExtensionStyleSheets;
+     MemoryCompactRobinHoodHashMap<String, Vector<std::pair<String, uint32_t>>> m_pendingContentExtensionDisplayNoneSelectors;
++#if USE(SUMMIT)
++    std::unique_ptr<ContentExtensions::SummitDocumentRequests> m_summitRequests;
++#endif
+ #endif
+     String m_customUserAgent;
+     String m_customUserAgentAsSiteSpecificQuirks;
+@@ -768,6 +787,9 @@ private:
      OptionSet<AdvancedPrivacyProtections> m_advancedPrivacyProtections;
      std::optional<OptionSet<AdvancedPrivacyProtections>> m_originatorAdvancedPrivacyProtections;
      std::optional<bool> m_globalPrivacyControlEnabled;
@@ -43436,10 +44578,21 @@ index ec1359b858b9ef76a4fe13140ee42d9b30234a0b..e44f80a3bb2f41df9581a6f40bf5153d
      virtual void updateOpener(std::optional<FrameIdentifier>) = 0;
      virtual void setPrinting(bool printing, FloatSize pageSize, FloatSize originalPageSize, float maximumShrinkRatio, AdjustViewSize) = 0;
 diff --git a/Source/WebCore/loader/ImageLoader.cpp b/Source/WebCore/loader/ImageLoader.cpp
-index f3b3bec602b4042b1062e51ae41f638fa912107f..67c14e0a0bc637620119d7a104b5bbb6bc3f81d4 100644
+index f3b3bec602b4042b1062e51ae41f638fa912107f..b58804872a397d454ad658da97e5805752b6886d 100644
 --- a/Source/WebCore/loader/ImageLoader.cpp
 +++ b/Source/WebCore/loader/ImageLoader.cpp
-@@ -61,6 +61,7 @@
+@@ -24,6 +24,10 @@
+ 
+ #include "ArchiveResource.h"
+ #include "BitmapImage.h"
++#if USE(SUMMIT) && ENABLE(CONTENT_EXTENSIONS)
++#include "CSSPropertyNames.h"
++#include "CSSValueKeywords.h"
++#endif
+ #include "CachedImage.h"
+ #include "CachedResourceRequest.h"
+ #include "Chrome.h"
+@@ -61,6 +65,7 @@
  #include "RenderSVGImage.h"
  #include "Settings.h"
  #include <JavaScriptCore/HeapCellInlines.h>
@@ -43447,7 +44600,7 @@ index f3b3bec602b4042b1062e51ae41f638fa912107f..67c14e0a0bc637620119d7a104b5bbb6
  #include <wtf/NeverDestroyed.h>
  #include <wtf/Scope.h>
  #include <wtf/text/MakeString.h>
-@@ -123,6 +124,28 @@ static ImageEventSender& loadEventSenderSingleton()
+@@ -123,6 +128,28 @@ static ImageEventSender& loadEventSenderSingleton()
      return sender;
  }
  
@@ -43476,7 +44629,7 @@ index f3b3bec602b4042b1062e51ae41f638fa912107f..67c14e0a0bc637620119d7a104b5bbb6
  static inline bool NODELETE pageIsBeingDismissed(Document& document)
  {
      auto* frame = document.frame();
-@@ -159,6 +182,9 @@ ImageLoader::ImageLoader(Element& element)
+@@ -159,6 +186,9 @@ ImageLoader::ImageLoader(Element& element)
  
  ImageLoader::~ImageLoader()
  {
@@ -43486,7 +44639,24 @@ index f3b3bec602b4042b1062e51ae41f638fa912107f..67c14e0a0bc637620119d7a104b5bbb6
      if (RefPtr image = m_image)
          image->removeClient(*this);
  
-@@ -724,6 +750,39 @@ void ImageLoader::dispatchPendingLoadEvent()
+@@ -314,7 +344,16 @@ void ImageLoader::updateFromElement(RelevantMutation relevantMutation)
+             }
+         }
+         auto imageLoading = (m_lazyImageLoadState == LazyImageLoadState::Deferred) ? ImageLoading::DeferredUntilVisible : ImageLoading::Immediate;
++#if USE(SUMMIT) && ENABLE(CONTENT_EXTENSIONS)
++        auto requested = protect(document->cachedResourceLoader())->requestImage(WTF::move(request), imageLoading);
++        // An image a content blocker stopped leaves no empty box, as with
++        // uBlock Origin (#321).
++        if (!requested && imageElement && requested.error().localizedDescription() == "Resource blocked by content blocker"_s)
++            imageElement->setInlineStyleProperty(CSSPropertyDisplay, CSSValueNone, IsImportant::Yes);
++        newImage = WTF::move(requested).value_or(nullptr);
++#else
+         newImage = protect(document->cachedResourceLoader())->requestImage(WTF::move(request), imageLoading).value_or(nullptr);
++#endif
+         LOG_WITH_STREAM(LazyLoading, stream << "ImageLoader " << this << " updateFromElement " << element.get() << " - state changed from " << oldState << " to " << m_lazyImageLoadState << ", loading is " << imageLoading << " new image " << newImage.get());
+     }
+ 
+@@ -724,6 +763,39 @@ void ImageLoader::dispatchPendingLoadEvent()
          return;
      if (!m_image)
          return;
@@ -44754,6 +45924,36 @@ index f3af2c99162d2f25d3aa42786ddc24d827230428..33d42a2e17727514a0cb645a3f1e8143
      }
  
      if (m_performanceEventTimingCandidates.isEmpty())
+diff --git a/Source/WebCore/page/LocalFrame.cpp b/Source/WebCore/page/LocalFrame.cpp
+index a3b93900bac5d3454911b82ee9bcf3106cfca429..d04fefa7d4bc90c9c3adcc059dee7dd1f11bb887 100644
+--- a/Source/WebCore/page/LocalFrame.cpp
++++ b/Source/WebCore/page/LocalFrame.cpp
+@@ -111,6 +111,9 @@
+ #include "SVGDocumentExtensions.h"
+ #include "SVGElementTypeHelpers.h"
+ #include "ScriptController.h"
++#if ENABLE(CONTENT_EXTENSIONS) && USE(SUMMIT)
++#include "SummitContentBlocker.h"
++#endif
+ #include "ScriptSourceCode.h"
+ #include "ScrollingCoordinator.h"
+ #include "SecurityOrigin.h"
+@@ -798,6 +801,15 @@ void LocalFrame::injectUserScripts(UserScriptInjectionTime injectionTime)
+     if (loader().stateMachine().creatingInitialEmptyDocument() && !settings().shouldInjectUserScriptsInInitialEmptyDocument())
+         return;
+ 
++#if ENABLE(CONTENT_EXTENSIONS) && USE(SUMMIT)
++    // Summit's content blocker (#321): scriptlets, procedural filters, styles
++    // and generic hiding its lists asked for on this document's load.
++    if (injectionTime == UserScriptInjectionTime::DocumentStart) {
++        if (RefPtr documentLoader = loader().documentLoader())
++            documentLoader->summitRequests().injectAtDocumentStart(*this);
++    }
++#endif
++
+     RefPtr userContentProvider = this->userContentProvider();
+     if (!userContentProvider)
+         return;
 diff --git a/Source/WebCore/page/LocalFrameView.cpp b/Source/WebCore/page/LocalFrameView.cpp
 index 2132dee6a2c27be522007bb4df5bc1f5940c1c06..bf89c70cfafe82a9222a9785071ee05134606f67 100644
 --- a/Source/WebCore/page/LocalFrameView.cpp
@@ -47905,12 +49105,14 @@ index 0000000000000000000000000000000000000000..a20566ed620a8f242de49978ae98d3ae
 +
 +} // namespace WebCore
 diff --git a/Source/WebCore/platform/Curl.cmake b/Source/WebCore/platform/Curl.cmake
-index 6f41d983e804e857f5a4359c695301cc7f4b39bc..7e46183534090790690feacdceddb96d4614db7a 100644
+index 6f41d983e804e857f5a4359c695301cc7f4b39bc..e7192cc9b6d3c5f7e370f5cfe757b9c1cd9f11f2 100644
 --- a/Source/WebCore/platform/Curl.cmake
 +++ b/Source/WebCore/platform/Curl.cmake
-@@ -8,11 +8,13 @@ list(APPEND WebCore_SOURCES
+@@ -7,12 +7,15 @@ list(APPEND WebCore_SOURCES
+     platform/network/curl/CertificateInfoCurl.cpp
      platform/network/curl/CookieJarDB.cpp
      platform/network/curl/CookieUtil.cpp
++    platform/network/curl/CurlCloakedTrackersHaiku.cpp
      platform/network/curl/CurlContext.cpp
 +    platform/network/curl/CurlDownload.cpp
      platform/network/curl/CurlFormDataStream.cpp
@@ -47922,7 +49124,7 @@ index 6f41d983e804e857f5a4359c695301cc7f4b39bc..7e46183534090790690feacdceddb96d
      platform/network/curl/CurlSSLHandle.cpp
      platform/network/curl/CurlSSLVerifier.cpp
      platform/network/curl/CurlStream.cpp
-@@ -22,8 +24,10 @@ list(APPEND WebCore_SOURCES
+@@ -22,8 +25,10 @@ list(APPEND WebCore_SOURCES
      platform/network/curl/ProtectionSpaceCurl.cpp
      platform/network/curl/PublicSuffixStoreCurl.cpp
      platform/network/curl/ResourceErrorCurl.cpp
@@ -47933,18 +49135,19 @@ index 6f41d983e804e857f5a4359c695301cc7f4b39bc..7e46183534090790690feacdceddb96d
  )
  
  list(APPEND WebCore_PRIVATE_FRAMEWORK_HEADERS
-@@ -31,7 +35,10 @@ list(APPEND WebCore_PRIVATE_FRAMEWORK_HEADERS
+@@ -31,7 +36,11 @@ list(APPEND WebCore_PRIVATE_FRAMEWORK_HEADERS
      platform/network/curl/CertificateInfo.h
      platform/network/curl/CookieJarDB.h
      platform/network/curl/CookieUtil.h
 +    platform/network/curl/CurlCacheEntry.h
 +    platform/network/curl/CurlCacheManager.h
++    platform/network/curl/CurlCloakedTrackersHaiku.h
      platform/network/curl/CurlContext.h
 +    platform/network/curl/CurlDownload.h
      platform/network/curl/CurlFormDataStream.h
      platform/network/curl/CurlMultipartHandle.h
      platform/network/curl/CurlMultipartHandleClient.h
-@@ -40,6 +47,7 @@ list(APPEND WebCore_PRIVATE_FRAMEWORK_HEADERS
+@@ -40,6 +49,7 @@ list(APPEND WebCore_PRIVATE_FRAMEWORK_HEADERS
      platform/network/curl/CurlRequestClient.h
      platform/network/curl/CurlRequestScheduler.h
      platform/network/curl/CurlRequestSchedulerClient.h
@@ -47952,7 +49155,7 @@ index 6f41d983e804e857f5a4359c695301cc7f4b39bc..7e46183534090790690feacdceddb96d
      platform/network/curl/CurlResponse.h
      platform/network/curl/CurlSSLHandle.h
      platform/network/curl/CurlSSLVerifier.h
-@@ -56,5 +64,5 @@ list(APPEND WebCore_PRIVATE_FRAMEWORK_HEADERS
+@@ -56,5 +66,5 @@ list(APPEND WebCore_PRIVATE_FRAMEWORK_HEADERS
  list(APPEND WebCore_LIBRARIES
      CURL::libcurl
      LibPSL::LibPSL
@@ -108567,6 +109770,332 @@ index 0000000000000000000000000000000000000000..6b5fc0f78f205ca35494521f2ebefe65
 +};
 +
 +} // namespace WebCore
+diff --git a/Source/WebCore/platform/network/curl/CurlCloakedTrackersHaiku.cpp b/Source/WebCore/platform/network/curl/CurlCloakedTrackersHaiku.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..87b5af6ebb9439517faf7b5a9d7f1b5a16251b77
+--- /dev/null
++++ b/Source/WebCore/platform/network/curl/CurlCloakedTrackersHaiku.cpp
+@@ -0,0 +1,260 @@
++/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
++
++#include "config.h"
++#include "CurlCloakedTrackersHaiku.h"
++
++#if PLATFORM(HAIKU) && USE(SUMMIT)
++
++#include "CurlContext.h"
++#include "PublicSuffixStore.h"
++#include "ResourceError.h"
++#include <netdb.h>
++#include <stdlib.h>
++#include <sys/socket.h>
++#include <wtf/Condition.h>
++#include <wtf/Deque.h>
++#include <wtf/HashMap.h>
++#include <wtf/HashSet.h>
++#include <wtf/Lock.h>
++#include <wtf/MonotonicTime.h>
++#include <wtf/NeverDestroyed.h>
++#include <wtf/Threading.h>
++#include <wtf/URL.h>
++#include <wtf/text/StringHash.h>
++
++namespace WebCore {
++
++namespace {
++
++// As uBlock Origin keeps canonical names (cnameMaxTTL), shorter: a site may
++// move a name to a tracker.
++constexpr Seconds answerLifetime = 10_min;
++constexpr Seconds failureLifetime = 30_s;
++constexpr unsigned maximumEntries = 4096;
++constexpr unsigned maximumThreads = 4;
++
++struct Entry {
++    bool done { false };
++    bool cloaked { false };
++    bool otherSite { false };
++    String canonicalName;
++    MonotonicTime expires;
++};
++
++struct Cache {
++    Lock lock;
++    Condition answered;
++    HashSet<String> hosts WTF_GUARDED_BY_LOCK(lock);
++    HashMap<String, Entry> entries WTF_GUARDED_BY_LOCK(lock);
++    Deque<String> queue WTF_GUARDED_BY_LOCK(lock);
++    unsigned threads WTF_GUARDED_BY_LOCK(lock) { 0 };
++};
++
++Cache& cache()
++{
++    static NeverDestroyed<Cache> cache;
++    return cache;
++}
++
++// name, or a domain it is in, is one of hosts.
++bool listed(const HashSet<String>& hosts, StringView name)
++{
++    while (!name.isEmpty()) {
++        if (hosts.contains<StringViewHashTranslator>(name))
++            return true;
++        size_t dot = name.find('.');
++        if (dot == notFound)
++            return false;
++        name = name.substring(dot + 1);
++    }
++    return false;
++}
++
++String siteOf(const String& host)
++{
++    auto domain = PublicSuffixStore::singleton().topPrivatelyControlledDomain(host);
++    return domain.isEmpty() ? host : domain;
++}
++
++bool proxyResolvesNames()
++{
++    auto& settings = CurlContext::singleton().proxySettings();
++    switch (settings.mode()) {
++    case CurlProxySettings::Mode::NoProxy:
++        return false;
++    case CurlProxySettings::Mode::Custom:
++        return !settings.url().isEmpty();
++    case CurlProxySettings::Mode::Default:
++        break;
++    }
++    // libcurl takes the proxy from the environment.
++    static const bool fromEnvironment = [] {
++        for (auto* name : { "http_proxy", "https_proxy", "HTTPS_PROXY", "all_proxy", "ALL_PROXY" }) {
++            if (const char* value = getenv(name); value && *value)
++                return true;
++        }
++        return false;
++    }();
++    return fromEnvironment;
++}
++
++void lookUp(const String& host)
++{
++    auto name = host.utf8();
++    addrinfo hints { };
++    hints.ai_flags = AI_CANONNAME;
++    hints.ai_family = AF_UNSPEC;
++    hints.ai_socktype = SOCK_STREAM;
++    addrinfo* result = nullptr;
++    String canonicalName;
++    bool answered = !getaddrinfo(name.legacyCStringPointer(), nullptr, &hints, &result) && result;
++    if (answered) {
++        if (result->ai_canonname)
++            canonicalName = String::fromLatin1(result->ai_canonname).convertToASCIILowercase();
++        freeaddrinfo(result);
++    }
++    if (canonicalName.endsWith('.'))
++        canonicalName = canonicalName.left(canonicalName.length() - 1);
++    bool alias = !canonicalName.isEmpty() && canonicalName != host;
++    bool otherSite = alias && siteOf(canonicalName) != siteOf(host);
++
++    auto& cache = WebCore::cache();
++    Locker locker { cache.lock };
++    auto it = cache.entries.find(host);
++    if (it == cache.entries.end())
++        return;
++    auto& entry = it->value;
++    entry.done = true;
++    entry.otherSite = otherSite;
++    // As Brave: the request is taken for one to its canonical name, from
++    // another site. A request that reached the network although the lists
++    // name its host too was spared as the site's own (Standard).
++    entry.cloaked = otherSite && listed(cache.hosts, canonicalName);
++    entry.canonicalName = alias ? canonicalName.isolatedCopy() : String();
++    entry.expires = MonotonicTime::now() + (answered ? answerLifetime : failureLifetime);
++    if (entry.cloaked)
++        fprintf(stderr, "Summit net: %s is an alias of the tracker %s\n", name.legacyCStringPointer(), canonicalName.utf8().legacyCStringPointer());
++    cache.answered.notifyAll();
++}
++
++void startLookUp(Cache& cache, const String& host) WTF_REQUIRES_LOCK(cache.lock)
++{
++    cache.queue.append(host.isolatedCopy());
++    if (cache.threads >= maximumThreads)
++        return;
++    ++cache.threads;
++    Thread::create("Summit CNAME lookups"_s, [] {
++        auto& cache = WebCore::cache();
++        while (true) {
++            String host;
++            {
++                Locker locker { cache.lock };
++                if (cache.queue.isEmpty()) {
++                    --cache.threads;
++                    return;
++                }
++                host = cache.queue.takeFirst();
++            }
++            lookUp(host);
++        }
++    })->detach();
++}
++
++CloakedTrackersHaiku::State stateOf(const Entry& entry, String& canonicalName)
++{
++    if (!entry.done)
++        return CloakedTrackersHaiku::State::Unknown;
++    if (!entry.cloaked)
++        return CloakedTrackersHaiku::State::Clean;
++    canonicalName = entry.canonicalName.isolatedCopy();
++    return CloakedTrackersHaiku::State::Cloaked;
++}
++
++} // namespace
++
++void CloakedTrackersHaiku::setHosts(Vector<String>&& hosts)
++{
++    auto& cache = WebCore::cache();
++    Locker locker { cache.lock };
++    cache.hosts.clear();
++    for (auto& host : hosts)
++        cache.hosts.add(host.convertToASCIILowercase().isolatedCopy());
++    // The verdicts were against the old hosts.
++    cache.entries.removeIf([](auto& entry) { return entry.value.done; });
++}
++
++bool CloakedTrackersHaiku::enabled()
++{
++    {
++        auto& cache = WebCore::cache();
++        Locker locker { cache.lock };
++        if (cache.hosts.isEmpty())
++            return false;
++    }
++    return !proxyResolvesNames();
++}
++
++auto CloakedTrackersHaiku::check(const String& host, String& canonicalName) -> State
++{
++    if (host.isEmpty() || URL::hostIsIPAddress(host) || host == "localhost"_s || !host.contains('.'))
++        return State::Clean;
++    auto& cache = WebCore::cache();
++    auto key = host.convertToASCIILowercase();
++    Locker locker { cache.lock };
++    auto now = MonotonicTime::now();
++    auto it = cache.entries.find(key);
++    if (it != cache.entries.end() && (!it->value.done || it->value.expires > now))
++        return stateOf(it->value, canonicalName);
++    if (cache.entries.size() >= maximumEntries)
++        cache.entries.removeIf([&](auto& entry) { return entry.value.done && entry.value.expires <= now; });
++    if (cache.entries.size() >= maximumEntries)
++        cache.entries.removeIf([](auto& entry) { return entry.value.done; });
++    cache.entries.set(key.isolatedCopy(), Entry { });
++    startLookUp(cache, key);
++    return State::Unknown;
++}
++
++auto CloakedTrackersHaiku::wait(const String& host, Seconds timeout, String& canonicalName) -> State
++{
++    auto& cache = WebCore::cache();
++    auto key = host.convertToASCIILowercase();
++    auto deadline = MonotonicTime::now() + timeout;
++    Locker locker { cache.lock };
++    while (true) {
++        auto it = cache.entries.find(key);
++        if (it == cache.entries.end())
++            return State::Unknown;
++        if (it->value.done)
++            return stateOf(it->value, canonicalName);
++        if (!cache.answered.waitUntil(cache.lock, deadline))
++            return State::Unknown;
++    }
++}
++
++String CloakedTrackersHaiku::otherSiteCanonicalName(const String& host)
++{
++    auto& cache = WebCore::cache();
++    Locker locker { cache.lock };
++    auto it = cache.entries.find(host.convertToASCIILowercase());
++    if (it == cache.entries.end() || !it->value.done || !it->value.otherSite)
++        return { };
++    return it->value.canonicalName.isolatedCopy();
++}
++
++static constexpr auto errorDomain = "SummitCloakedTracker"_s;
++
++ResourceError CloakedTrackersHaiku::error(const URL& url)
++{
++    // As WebKit's content blocker words it: the image loader collapses
++    // images that fail so.
++    return ResourceError { String { errorDomain }, 1, url, "Resource blocked by content blocker"_s, ResourceError::Type::General };
++}
++
++bool CloakedTrackersHaiku::isCloakedError(const ResourceError& error)
++{
++    return error.domain() == errorDomain;
++}
++
++} // namespace WebCore
++
++#endif // PLATFORM(HAIKU) && USE(SUMMIT)
+diff --git a/Source/WebCore/platform/network/curl/CurlCloakedTrackersHaiku.h b/Source/WebCore/platform/network/curl/CurlCloakedTrackersHaiku.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..16df2c2dc368d1fb68fba79765f3434cc6459673
+--- /dev/null
++++ b/Source/WebCore/platform/network/curl/CurlCloakedTrackersHaiku.h
+@@ -0,0 +1,54 @@
++/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
++
++#pragma once
++
++#if PLATFORM(HAIKU) && USE(SUMMIT)
++
++#include <wtf/Forward.h>
++#include <wtf/Seconds.h>
++#include <wtf/text/WTFString.h>
++
++namespace WebCore {
++
++class ResourceError;
++
++// CNAME uncloaking (#341). Some trackers hide behind a name of the site
++// ("metrics.shop.example" is an alias, CNAME, of "shop.tracker.example"):
++// lists that block the tracker's host miss them, and cookie rules take them
++// for the site. A request's host is looked up with its canonical name (the
++// end of the alias chain) beside libcurl's own resolution, and the answer is
++// kept a while: a request whose canonical name is a tracker host the
++// application named (setHosts, the hosts of the blocker's ||host^ rules), or
++// a subdomain of one, on another site than the host, is taken for a request
++// to the tracker from another site and stopped before it is sent
++// ("cloaked"; as Brave, also when the lists name the host itself and
++// Standard spared it as the site's own). The first request to a host waits
++// for the lookup only if libcurl connected (and for https, shook hands)
++// first: the request itself is not sent.
++//
++// Not when a proxy resolves names (it would not be the name the proxy
++// connects to, and the lookup would go around the proxy).
++class CloakedTrackersHaiku {
++public:
++    WEBCORE_EXPORT static void setHosts(Vector<String>&&);
++    // Requests are checked: there are hosts and no proxy.
++    static bool enabled();
++
++    enum class State : uint8_t { Clean, Cloaked, Unknown };
++    // A request to host is about to start: what the cache knows (and its
++    // canonical name when cloaked); Unknown starts a lookup.
++    static State check(const String& host, String& canonicalName);
++    // Waits up to timeout for the lookup check() started.
++    static State wait(const String& host, Seconds timeout, String& canonicalName);
++    // The canonical name of host when it is on another site than host (the
++    // cookie cap), from the cache; null otherwise.
++    WEBCORE_EXPORT static String otherSiteCanonicalName(const String& host);
++
++    // The error a cloaked request fails with.
++    static ResourceError error(const URL&);
++    WEBCORE_EXPORT static bool isCloakedError(const ResourceError&);
++};
++
++} // namespace WebCore
++
++#endif // PLATFORM(HAIKU) && USE(SUMMIT)
 diff --git a/Source/WebCore/platform/network/curl/CurlContext.cpp b/Source/WebCore/platform/network/curl/CurlContext.cpp
 index 2e6a2537f3e283d7cb7f2081c8549f0256ee4e71..6b68b24c4b798397d210fcd8de545d1e60f58162 100644
 --- a/Source/WebCore/platform/network/curl/CurlContext.cpp
@@ -109400,10 +110929,10 @@ index 2290fd7b85a5bdb4e711c36dc8a61d5f55073f75..25dc3eab1d1e74ef42a7b35bdfb8b27d
  
  } // namespace WebCore
 diff --git a/Source/WebCore/platform/network/curl/CurlRequest.cpp b/Source/WebCore/platform/network/curl/CurlRequest.cpp
-index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..736701dba0cbf857de5a143dd3ae1ce3b9367146 100644
+index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..6b6914051cf3899c330127cb10037bf78e781759 100644
 --- a/Source/WebCore/platform/network/curl/CurlRequest.cpp
 +++ b/Source/WebCore/platform/network/curl/CurlRequest.cpp
-@@ -25,6 +25,7 @@
+@@ -25,30 +25,446 @@
  
  #include "config.h"
  #include "CurlRequest.h"
@@ -109411,7 +110940,14 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..736701dba0cbf857de5a143dd3ae1ce3
  
  #if USE(CURL)
  
-@@ -36,19 +37,415 @@
+ #include "CertificateInfo.h"
+ #include "CurlRequestClient.h"
++#if PLATFORM(HAIKU) && USE(SUMMIT)
++#include "CurlCloakedTrackersHaiku.h"
++#endif
+ #include "CurlRequestScheduler.h"
+ #include "HTTPParsers.h"
+ #include "MIMETypeRegistry.h"
  #include "NetworkLoadMetrics.h"
  #include "ResourceError.h"
  #include "SharedBuffer.h"
@@ -109814,6 +111350,22 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..736701dba0cbf857de5a143dd3ae1ce3
 +    // share).
 +    return CURL_PREREQFUNC_ABORT;
 +}
++
++#if USE(SUMMIT)
++// The connection is up and the request about to be sent: the lookup of the
++// host's canonical name (started with the request, before libcurl's own) has
++// almost always answered by now.
++int CurlRequest::cloakCheckCallbackHaiku(void* userData, char*, char*, int, int)
++{
++    auto& request = *static_cast<CurlRequest*>(userData);
++    String canonicalName;
++    if (CloakedTrackersHaiku::wait(request.m_request.url().host().toString(), 150_ms, canonicalName) == CloakedTrackersHaiku::State::Cloaked) {
++        request.m_cloakedByHaiku = WTF::move(canonicalName);
++        return CURL_PREREQFUNC_ABORT;
++    }
++    return CURL_PREREQFUNC_OK;
++}
++#endif
 +#endif
 +
  WTF_MAKE_TZONE_ALLOCATED_IMPL(CurlRequest);
@@ -109827,7 +111379,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..736701dba0cbf857de5a143dd3ae1ce3
      , m_formDataStream(m_request.httpBody())
      , m_captureExtraMetrics(captureExtraMetrics == CaptureNetworkLoadMetrics::Extended)
  {
-@@ -95,7 +492,7 @@ void CurlRequest::setUserPass(const String& user, const String& password)
+@@ -95,7 +511,7 @@ void CurlRequest::setUserPass(const String& user, const String& password)
      m_password = password.isolatedCopy();
  }
  
@@ -109836,7 +111388,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..736701dba0cbf857de5a143dd3ae1ce3
  {
      // The pausing of transfer does not work with protocols, like file://.
      // Therefore, PAUSE can not be done in didReceiveData().
-@@ -108,10 +505,26 @@ void CurlRequest::resume()
+@@ -108,10 +524,26 @@ void CurlRequest::resume()
  
      ASSERT(isMainThread());
  
@@ -109865,7 +111417,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..736701dba0cbf857de5a143dd3ae1ce3
  
      if (m_request.url().protocolIsFile())
          invokeDidReceiveResponseForFile(m_request.url());
-@@ -119,11 +532,35 @@ void CurlRequest::resume()
+@@ -119,11 +551,35 @@ void CurlRequest::resume()
          startWithJobManager();
  }
  
@@ -109902,7 +111454,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..736701dba0cbf857de5a143dd3ae1ce3
  }
  
  void CurlRequest::cancel()
-@@ -137,6 +574,11 @@ void CurlRequest::cancel()
+@@ -137,6 +593,11 @@ void CurlRequest::cancel()
  
          m_cancelled = true;
      }
@@ -109914,7 +111466,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..736701dba0cbf857de5a143dd3ae1ce3
  
      auto& scheduler = CurlContext::singleton().scheduler();
  
-@@ -144,7 +586,7 @@ void CurlRequest::cancel()
+@@ -144,7 +605,7 @@ void CurlRequest::cancel()
          runOnWorkerThreadIfRequired([this, protectedThis = Ref { *this }]() {
              didCancelTransfer();
          });
@@ -109923,7 +111475,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..736701dba0cbf857de5a143dd3ae1ce3
          scheduler.cancel(this);
  
      invalidateClient();
-@@ -162,6 +604,41 @@ bool CurlRequest::isCompletedOrCancelled()
+@@ -162,6 +623,41 @@ bool CurlRequest::isCompletedOrCancelled()
      return m_completed || m_cancelled;
  }
  
@@ -109965,7 +111517,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..736701dba0cbf857de5a143dd3ae1ce3
  /* `this` is protected inside this method. */
  void CurlRequest::callClient(Function<void(CurlRequest&, CurlRequestClient&)>&& task)
  {
-@@ -173,13 +650,28 @@ void CurlRequest::callClient(Function<void(CurlRequest&, CurlRequestClient&)>&&
+@@ -173,26 +669,105 @@ void CurlRequest::callClient(Function<void(CurlRequest&, CurlRequestClient&)>&&
  
  void CurlRequest::runOnMainThread(Function<void()>&& task)
  {
@@ -109996,7 +111548,33 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..736701dba0cbf857de5a143dd3ae1ce3
      else
          task();
  }
-@@ -190,9 +682,50 @@ CURL* CurlRequest::setupTransfer()
+ 
+ CURL* CurlRequest::setupTransfer()
+ {
++#if PLATFORM(HAIKU) && USE(SUMMIT)
++    // A tracker behind an alias of the host (#341): not top documents (as
++    // uBlock Origin), nor preconnects (nothing is sent).
++    bool checksCloakAtConnection = false;
++    if (m_checksCloakedTrackersHaiku && !m_preconnectOnlyHaiku && !m_request.isTopSite() && m_request.url().protocolIsInHTTPFamily()
++        && CloakedTrackersHaiku::enabled()) {
++        String canonicalName;
++        auto state = CloakedTrackersHaiku::check(m_request.url().host().toString(), canonicalName);
++        if (netTraceHaiku() && state != CloakedTrackersHaiku::State::Clean)
++            fprintf(stderr, "Summit net: canonical name id=%p %s %s\n", this, state == CloakedTrackersHaiku::State::Cloaked ? "of a tracker" : "not known yet", canonicalName.utf8().legacyCStringPointer());
++        switch (state) {
++        case CloakedTrackersHaiku::State::Cloaked:
++            // Fails at once (didCompleteTransfer), connecting to nobody.
++            m_cloakedByHaiku = WTF::move(canonicalName);
++            return nullptr;
++        case CloakedTrackersHaiku::State::Unknown:
++            checksCloakAtConnection = true;
++            break;
++        case CloakedTrackersHaiku::State::Clean:
++            break;
++        }
++    }
++#endif
+     auto httpHeaderFields = m_request.httpHeaderFields();
      appendAcceptLanguageHeaderIfNeeded(httpHeaderFields);
  
      m_curlHandle = makeUnique<CurlHandle>();
@@ -110047,7 +111625,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..736701dba0cbf857de5a143dd3ae1ce3
      m_curlHandle->appendRequestHeaders(httpHeaderFields);
  
      const auto& method = m_request.httpMethod();
-@@ -209,8 +742,9 @@ CURL* CurlRequest::setupTransfer()
+@@ -209,8 +784,9 @@ CURL* CurlRequest::setupTransfer()
          setupPUT();
      }
  
@@ -110058,7 +111636,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..736701dba0cbf857de5a143dd3ae1ce3
  
      if (m_shouldDisableServerTrustEvaluation)
          m_curlHandle->disableServerTrustEvaluation();
-@@ -218,9 +752,52 @@ CURL* CurlRequest::setupTransfer()
+@@ -218,9 +794,58 @@ CURL* CurlRequest::setupTransfer()
      m_curlHandle->setHeaderCallbackFunction(didReceiveHeaderCallback, this);
      m_curlHandle->setWriteCallbackFunction(didReceiveDataCallback, this);
      m_curlHandle->setDebugCallbackFunction(didReceiveDebugInfoCallback, this);
@@ -110067,6 +111645,12 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..736701dba0cbf857de5a143dd3ae1ce3
 +        curl_easy_setopt(m_curlHandle->handle(), CURLOPT_PREREQFUNCTION, willSendRequestCallbackHaiku);
 +        curl_easy_setopt(m_curlHandle->handle(), CURLOPT_PREREQDATA, this);
 +    }
++#if USE(SUMMIT)
++    if (checksCloakAtConnection) {
++        curl_easy_setopt(m_curlHandle->handle(), CURLOPT_PREREQFUNCTION, cloakCheckCallbackHaiku);
++        curl_easy_setopt(m_curlHandle->handle(), CURLOPT_PREREQDATA, this);
++    }
++#endif
 +    if (m_http2RetriesHaiku || m_deadConnectionRetriedHaiku) {
 +        curl_easy_setopt(m_curlHandle->handle(), CURLOPT_FRESH_CONNECT, 1L);
 +        if (m_http2RetriesHaiku > 1)
@@ -110111,7 +111695,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..736701dba0cbf857de5a143dd3ae1ce3
      m_performStartTime = MonotonicTime::now();
  
      return m_curlHandle->handle();
-@@ -262,6 +839,10 @@ size_t CurlRequest::willSendData(char* buffer, size_t blockSize, size_t numberOf
+@@ -262,6 +887,10 @@ size_t CurlRequest::willSendData(char* buffer, size_t blockSize, size_t numberOf
          // Something went wrong so error the job.
          return CURL_READFUNC_ABORT;
      }
@@ -110122,7 +111706,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..736701dba0cbf857de5a143dd3ae1ce3
  
      callClient([totalReadSize = m_formDataStream.totalReadSize(), totalSize = m_formDataStream.totalSize()](CurlRequest& request, CurlRequestClient& client) {
          client.curlDidSendData(request, totalReadSize, totalSize);
-@@ -270,6 +851,27 @@ size_t CurlRequest::willSendData(char* buffer, size_t blockSize, size_t numberOf
+@@ -270,6 +899,27 @@ size_t CurlRequest::willSendData(char* buffer, size_t blockSize, size_t numberOf
      return *sendBytes;
  }
  
@@ -110150,7 +111734,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..736701dba0cbf857de5a143dd3ae1ce3
  // This is being called for each HTTP header in the response. This includes '\r\n'
  // for the last line of the header.
  
-@@ -294,12 +896,19 @@ size_t CurlRequest::didReceiveHeader(String&& header)
+@@ -294,12 +944,19 @@ size_t CurlRequest::didReceiveHeader(String&& header)
          m_didReceiveResponse = false;
          m_response = CurlResponse { };
          m_multipartHandle = nullptr;
@@ -110170,7 +111754,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..736701dba0cbf857de5a143dd3ae1ce3
          m_response.headers.append(WTF::move(header));
          return receiveBytes;
      }
-@@ -343,6 +952,40 @@ size_t CurlRequest::didReceiveHeader(String&& header)
+@@ -343,6 +1000,40 @@ size_t CurlRequest::didReceiveHeader(String&& header)
  
      m_multipartHandle = CurlMultipartHandle::createIfNeeded(*this, m_response);
  
@@ -110211,7 +111795,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..736701dba0cbf857de5a143dd3ae1ce3
      // Response will send at didReceiveData() or didCompleteTransfer()
      // to receive continueDidRceiveResponse() for asynchronously.
  
-@@ -368,15 +1011,33 @@ size_t CurlRequest::didReceiveData(std::span<const uint8_t> receivedData)
+@@ -368,15 +1059,33 @@ size_t CurlRequest::didReceiveData(std::span<const uint8_t> receivedData)
                      return;
  
                  // Unpause a connection
@@ -110245,7 +111829,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..736701dba0cbf857de5a143dd3ae1ce3
      if (receivedData.size()) {
          if (m_multipartHandle) {
              m_multipartHandle->didReceiveMessage(receivedData);
-@@ -393,7 +1054,7 @@ size_t CurlRequest::didReceiveData(std::span<const uint8_t> receivedData)
+@@ -393,7 +1102,7 @@ size_t CurlRequest::didReceiveData(std::span<const uint8_t> receivedData)
          }
      }
  
@@ -110254,10 +111838,24 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..736701dba0cbf857de5a143dd3ae1ce3
  }
  
  void CurlRequest::didReceiveHeaderFromMultipart(Vector<String>&& headers)
-@@ -446,6 +1107,31 @@ void CurlRequest::didCompleteTransfer(CURLcode result)
+@@ -446,6 +1155,45 @@ void CurlRequest::didCompleteTransfer(CURLcode result)
          return;
      }
  
++#if PLATFORM(HAIKU) && USE(SUMMIT)
++    if (!m_cloakedByHaiku.isEmpty()) {
++        // Stopped as a cloaked tracker (setupTransfer, cloakCheckCallbackHaiku).
++        if (netTraceHaiku())
++            fprintf(stderr, "Summit net: cloaked tracker (%s) id=%p %s\n", m_cloakedByHaiku.utf8().legacyCStringPointer(), this, netTraceURLHaiku(m_request.url()).legacyCStringPointer());
++        finalizeTransfer();
++        callClient([error = CloakedTrackersHaiku::error(m_request.url())](CurlRequest& request, CurlRequestClient& client) mutable {
++            client.curlDidFailWithError(request, WTF::move(error), CertificateInfo { });
++        });
++        Locker locker { m_statusMutex };
++        m_completed = true;
++        return;
++    }
++#endif
 +#if PLATFORM(HAIKU)
 +    if (m_preconnectOnlyHaiku && result == CURLE_ABORTED_BY_CALLBACK && m_preconnectedHaiku) {
 +        // Connected, and stopped there on purpose.
@@ -110286,7 +111884,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..736701dba0cbf857de5a143dd3ae1ce3
      // Newer versions of curl/OpenSSL report CURLE_RECV_ERROR or CURLE_PARTIAL_FILE
      // when a server closes the connection to signal end-of-body on responses with
      // no Content-Length and no chunked encoding. This is valid HTTP/1.1 behavior,
-@@ -475,6 +1161,19 @@ void CurlRequest::didCompleteTransfer(CURLcode result)
+@@ -475,6 +1223,19 @@ void CurlRequest::didCompleteTransfer(CURLcode result)
          }
  
          auto metrics = networkLoadMetrics();
@@ -110306,7 +111904,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..736701dba0cbf857de5a143dd3ae1ce3
  
          finalizeTransfer();
          callClient([networkLoadMetrics = WTF::move(metrics)](CurlRequest& request, CurlRequestClient& client) mutable {
-@@ -484,8 +1183,28 @@ void CurlRequest::didCompleteTransfer(CURLcode result)
+@@ -484,8 +1245,28 @@ void CurlRequest::didCompleteTransfer(CURLcode result)
              client.curlDidComplete(request, WTF::move(networkLoadMetrics));
          });
      } else {
@@ -110335,7 +111933,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..736701dba0cbf857de5a143dd3ae1ce3
  
          CertificateInfo certificateInfo;
          if (auto info = m_curlHandle->certificateInfo())
-@@ -503,13 +1222,84 @@ void CurlRequest::didCompleteTransfer(CURLcode result)
+@@ -503,13 +1284,84 @@ void CurlRequest::didCompleteTransfer(CURLcode result)
      }
  }
  
@@ -110420,7 +112018,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..736701dba0cbf857de5a143dd3ae1ce3
      m_formDataStream.clean();
      m_multipartHandle = nullptr;
      m_curlHandle = nullptr;
-@@ -553,10 +1343,13 @@ void CurlRequest::appendAcceptLanguageHeaderIfNeeded(HTTPHeaderMap& header)
+@@ -553,10 +1405,13 @@ void CurlRequest::appendAcceptLanguageHeaderIfNeeded(HTTPHeaderMap& header)
  
  void CurlRequest::setupPUT()
  {
@@ -110435,7 +112033,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..736701dba0cbf857de5a143dd3ae1ce3
  
      // Disable a "Expect: 100-continue" header
      m_curlHandle->removeRequestHeader("Expect"_s);
-@@ -564,10 +1357,11 @@ void CurlRequest::setupPUT()
+@@ -564,10 +1419,11 @@ void CurlRequest::setupPUT()
  
  void CurlRequest::setupPOST()
  {
@@ -110448,7 +112046,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..736701dba0cbf857de5a143dd3ae1ce3
  
      // Override the default POST Content-Type: header
      if (!m_request.hasHTTPHeader(HTTPHeaderName::ContentType) && !totalSize)
-@@ -632,6 +1426,88 @@ void CurlRequest::completeDidReceiveResponse()
+@@ -632,6 +1488,88 @@ void CurlRequest::completeDidReceiveResponse()
          responseCompletionHandler();
  }
  
@@ -110537,7 +112135,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..736701dba0cbf857de5a143dd3ae1ce3
  NetworkLoadMetrics CurlRequest::networkLoadMetrics()
  {
      ASSERT(m_curlHandle);
-@@ -653,6 +1529,57 @@ NetworkLoadMetrics CurlRequest::networkLoadMetrics()
+@@ -653,6 +1591,57 @@ NetworkLoadMetrics CurlRequest::networkLoadMetrics()
      return WTF::move(*networkLoadMetrics);
  }
  
@@ -110595,7 +112193,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..736701dba0cbf857de5a143dd3ae1ce3
  std::optional<long long> CurlRequest::getContentLength()
  {
      for (const auto& header : m_response.headers) {
-@@ -668,6 +1595,17 @@ std::optional<long long> CurlRequest::getContentLength()
+@@ -668,6 +1657,17 @@ std::optional<long long> CurlRequest::getContentLength()
      return std::nullopt;
  }
  
@@ -110614,7 +112212,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..736701dba0cbf857de5a143dd3ae1ce3
  {
      return static_cast<CurlRequest*>(userData)->willSendData(ptr, blockSize, numberOfBlocks);
 diff --git a/Source/WebCore/platform/network/curl/CurlRequest.h b/Source/WebCore/platform/network/curl/CurlRequest.h
-index 3b060605bbff32f845804a848610eca23dea834c..309cdec4d74fe3dd5f329077f7221e9b408c1d32 100644
+index 3b060605bbff32f845804a848610eca23dea834c..2ca2f3df8d3a9b262def00999fa13e94255cb4a6 100644
 --- a/Source/WebCore/platform/network/curl/CurlRequest.h
 +++ b/Source/WebCore/platform/network/curl/CurlRequest.h
 @@ -32,16 +32,24 @@
@@ -110664,7 +112262,7 @@ index 3b060605bbff32f845804a848610eca23dea834c..309cdec4d74fe3dd5f329077f7221e9b
  
      const ResourceRequest& resourceRequest() const LIFETIME_BOUND { return m_request; }
      bool isCancelled();
-@@ -81,6 +91,30 @@ public:
+@@ -81,6 +91,37 @@ public:
      // Processing for DidReceiveResponse
      WEBCORE_EXPORT void completeDidReceiveResponse();
  
@@ -110673,6 +112271,13 @@ index 3b060605bbff32f845804a848610eca23dea834c..309cdec4d74fe3dd5f329077f7221e9b
 +    // keeps an HTTP/2 connection stopped that way in its pool for the loads
 +    // that follow. Completes without a response.
 +    void setPreconnectOnly() { m_preconnectOnlyHaiku = true; }
++#if USE(SUMMIT)
++    // The request is checked for a tracker behind an alias of its host
++    // (CurlCloakedTrackersHaiku, #341); the page's blocker is on.
++    void setChecksCloakedTrackersHaiku(bool checks) { m_checksCloakedTrackersHaiku = checks; }
++    // The canonical name of the tracker the request was stopped for.
++    const String& cloakedByHaiku() const LIFETIME_BOUND { return m_cloakedByHaiku; }
++#endif
 +    // Whether connecting ahead of a load to this URL's server can help: it
 +    // uses https, and its connections have not been seen to be HTTP/1.1 (a
 +    // transfer that stops before its request leaves libcurl no choice but to
@@ -110695,7 +112300,7 @@ index 3b060605bbff32f845804a848610eca23dea834c..309cdec4d74fe3dd5f329077f7221e9b
  private:
      WEBCORE_EXPORT CurlRequest(const ResourceRequest&, CurlRequestClient*, CaptureNetworkLoadMetrics);
  
-@@ -113,6 +147,7 @@ private:
+@@ -113,6 +154,7 @@ private:
      void didCompleteTransfer(CURLcode) override;
      void didCancelTransfer() override;
      void finalizeTransfer();
@@ -110703,7 +112308,7 @@ index 3b060605bbff32f845804a848610eca23dea834c..309cdec4d74fe3dd5f329077f7221e9b
  
      int didReceiveDebugInfo(curl_infotype, std::span<const char>);
  
-@@ -126,15 +161,34 @@ private:
+@@ -126,15 +168,37 @@ private:
      bool needToInvokeDidCancelTransfer() const { return m_didNotifyResponse && !m_didReturnFromNotify && m_mustInvokeCancelTransfer; }
      void invokeDidReceiveResponseForFile(const URL&);
      void invokeDidReceiveResponse(const CurlResponse&, Function<void()>&& completionHandler = { });
@@ -110732,13 +112337,16 @@ index 3b060605bbff32f845804a848610eca23dea834c..309cdec4d74fe3dd5f329077f7221e9b
      static int didReceiveDebugInfoCallback(CURL*, curl_infotype, char*, size_t, void*);
 +#if PLATFORM(HAIKU)
 +    static int willSendRequestCallbackHaiku(void*, char*, char*, int, int);
++#if USE(SUMMIT)
++    static int cloakCheckCallbackHaiku(void*, char*, char*, int, int);
++#endif
 +    static int progressCallbackHaiku(void*, curl_off_t, curl_off_t, curl_off_t, curl_off_t);
 +    bool retryOnFreshConnectionHaiku(CURLcode);
 +#endif
  
  
      CurlRequestClient* m_client { };
-@@ -149,23 +203,71 @@ private:
+@@ -149,23 +213,75 @@ private:
      bool m_shouldDisableServerTrustEvaluation { false };
      CurlHandle::LocalhostAlias m_localhostAlias { CurlHandle::LocalhostAlias::Disable };
  
@@ -110787,6 +112395,10 @@ index 3b060605bbff32f845804a848610eca23dea834c..309cdec4d74fe3dd5f329077f7221e9b
 +#if PLATFORM(HAIKU)
 +    MonotonicTime m_netTraceQueuedAtHaiku;
 +    bool m_preconnectOnlyHaiku { false };
++#if USE(SUMMIT)
++    bool m_checksCloakedTrackersHaiku { false };
++    String m_cloakedByHaiku;
++#endif
 +    // The response's Content-Encoding, undone here: libcurl decodes only
 +    // gzip and deflate, and the system's libcurl has no brotli or zstd.
 +    bool m_decodesContentHaiku { false };
@@ -110827,7 +112439,7 @@ index 64dbc254d60ad4fb87da4d1c829e1d5ae7146544..9e5b8a12357ab534c66e33e17116db5d
  
  } // namespace WebCore
 diff --git a/Source/WebCore/platform/network/curl/CurlRequestScheduler.cpp b/Source/WebCore/platform/network/curl/CurlRequestScheduler.cpp
-index 393535b29c7ea90e6c7cb83d261a93963e09b5d7..2d1c70b84f09928aa12c8f26b5cfe70d9662bf3d 100644
+index 393535b29c7ea90e6c7cb83d261a93963e09b5d7..46d03930ac5cfb183b0efb186b3de9a4bc4c7bae 100644
 --- a/Source/WebCore/platform/network/curl/CurlRequestScheduler.cpp
 +++ b/Source/WebCore/platform/network/curl/CurlRequestScheduler.cpp
 @@ -27,8 +27,13 @@
@@ -110874,9 +112486,8 @@ index 393535b29c7ea90e6c7cb83d261a93963e09b5d7..2d1c70b84f09928aa12c8f26b5cfe70d
  {
 -    stopThread();
 +    m_workers.clear();
- }
- 
--bool CurlRequestScheduler::add(CurlRequestSchedulerClient* client)
++}
++
 +#if PLATFORM(HAIKU)
 +Vector<CurlRequestScheduler::WorkerStateHaiku> CurlRequestScheduler::workerStatesHaiku()
 +{
@@ -110908,8 +112519,9 @@ index 393535b29c7ea90e6c7cb83d261a93963e09b5d7..2d1c70b84f09928aa12c8f26b5cfe70d
 +{
 +    Locker locker { m_assignmentLock };
 +    return m_assignments.get(client);
-+}
-+
+ }
+ 
+-bool CurlRequestScheduler::add(CurlRequestSchedulerClient* client)
 +void CurlRequestScheduler::unassign(CurlRequestSchedulerClient* client)
 +{
 +    Locker locker { m_assignmentLock };
@@ -111110,7 +112722,17 @@ index 393535b29c7ea90e6c7cb83d261a93963e09b5d7..2d1c70b84f09928aa12c8f26b5cfe70d
  {
      client->retain();
  
-@@ -228,44 +352,48 @@ void CurlRequestScheduler::startTransfer(CurlRequestSchedulerClient* client)
+@@ -214,6 +338,9 @@ void CurlRequestScheduler::startTransfer(CurlRequestSchedulerClient* client)
+         CURL* handle = client->setupTransfer();
+         if (!handle) {
+             completeTransfer(client, CURLE_FAILED_INIT);
++            // The completion is a task of its own: run it now, not when
++            // another transfer next wakes the poll.
++            wakeUpThreadIfPossible();
+             return;
+         }
+ 
+@@ -228,44 +355,48 @@ void CurlRequestScheduler::startTransfer(CurlRequestSchedulerClient* client)
      m_taskQueue.append(WTF::move(task));
  }
  
@@ -126342,10 +127964,10 @@ index ebe242f01a72f820b093eed6e630d041f21e2657..ab3aa8a6675adf6ee764193d3e1a272c
      callback(0);
  }
 diff --git a/Source/WebKit/NetworkProcess/NetworkProcess.h b/Source/WebKit/NetworkProcess/NetworkProcess.h
-index 94308215424329b5c30c041b99aa1993b6d09628..9388c8322322bd493950c058767ec28ea820e5e4 100644
+index 94308215424329b5c30c041b99aa1993b6d09628..a400132f4070eec45c37153c9211e389e28557ed 100644
 --- a/Source/WebKit/NetworkProcess/NetworkProcess.h
 +++ b/Source/WebKit/NetworkProcess/NetworkProcess.h
-@@ -522,6 +522,13 @@ public:
+@@ -522,6 +522,24 @@ public:
      void isEnhancedSecurityLink(const URL&, CompletionHandler<void(bool)>&&);
  #endif
  
@@ -126355,25 +127977,39 @@ index 94308215424329b5c30c041b99aa1993b6d09628..9388c8322322bd493950c058767ec28e
 +    void setWebRequestBlockingPhasesHaiku(uint8_t phases) { m_webRequestBlockingPhasesHaiku = phases; }
 +    uint8_t webRequestBlockingPhasesHaiku() const { return m_webRequestBlockingPhasesHaiku; }
 +#endif
++#if PLATFORM(HAIKU) && USE(SUMMIT)
++    void setCloakedTrackerHostsHaiku(Vector<String>&&);
++    void setCloakedTrackerCheckHaiku(WebPageProxyIdentifier page, bool checks)
++    {
++        if (checks)
++            m_cloakCheckOffPagesHaiku.remove(page);
++        else
++            m_cloakCheckOffPagesHaiku.add(page);
++    }
++    bool checksCloakedTrackersHaiku(std::optional<WebPageProxyIdentifier> page) const { return !page || !m_cloakCheckOffPagesHaiku.contains(*page); }
++#endif
 +
  private:
      NetworkProcess();
  
-@@ -725,6 +732,9 @@ private:
+@@ -725,6 +743,12 @@ private:
  #if HAVE(ENHANCED_SECURITY_LINKS)
      bool m_isEnhancedSecurityLinksEnabled { false };
  #endif
 +#if ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
 +    uint8_t m_webRequestBlockingPhasesHaiku { 0 };
 +#endif
++#if PLATFORM(HAIKU) && USE(SUMMIT)
++    HashSet<WebPageProxyIdentifier> m_cloakCheckOffPagesHaiku;
++#endif
  
      struct DeleteWebsiteDataTask {
          std::optional<PAL::SessionID> sessionID;
 diff --git a/Source/WebKit/NetworkProcess/NetworkProcess.messages.in b/Source/WebKit/NetworkProcess/NetworkProcess.messages.in
-index 5a8bebfa4fb03b8ed66afe52ec6ea95d97a987ac..63faae935040128a19c5753066e22d7b31213aea 100644
+index 5a8bebfa4fb03b8ed66afe52ec6ea95d97a987ac..28d710990accfa12648c267c5a1503cf64268cfa 100644
 --- a/Source/WebKit/NetworkProcess/NetworkProcess.messages.in
 +++ b/Source/WebKit/NetworkProcess/NetworkProcess.messages.in
-@@ -314,4 +314,9 @@ messages -> NetworkProcess : AuxiliaryProcess WantsAsyncDispatchMessage {
+@@ -314,4 +314,15 @@ messages -> NetworkProcess : AuxiliaryProcess WantsAsyncDispatchMessage {
  #if HAVE(ENHANCED_SECURITY_LINKS)
      IsEnhancedSecurityLink(URL url) -> (bool isEnhancedSecurityLink)
  #endif
@@ -126381,6 +128017,12 @@ index 5a8bebfa4fb03b8ed66afe52ec6ea95d97a987ac..63faae935040128a19c5753066e22d7b
 +#if ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
 +    // Phases (bit per WebExtensionWebRequestPhaseHaiku) with at least one live blocking webRequest listener.
 +    SetWebRequestBlockingPhasesHaiku(uint8_t phases)
++#endif
++#if PLATFORM(HAIKU) && USE(SUMMIT)
++    // Summit's CNAME uncloaking (#341): the tracker hosts, and the pages
++    // whose blocker is off.
++    SetCloakedTrackerHostsHaiku(Vector<String> hosts)
++    SetCloakedTrackerCheckHaiku(WebKit::WebPageProxyIdentifier pageIdentifier, bool checks)
 +#endif
  }
 diff --git a/Source/WebKit/NetworkProcess/NetworkResourceLoader.cpp b/Source/WebKit/NetworkProcess/NetworkResourceLoader.cpp
@@ -127416,10 +129058,10 @@ index be40151510176ea4e881fd41af8f79ab6ab6a306..4614da771ac9c14a06f73449663f71ea
      if (metaData.headerHash != computeSHA1(headerData, salt)) {
          LOG(NetworkCacheStorage, "(NetworkProcess) header checksum mismatch");
 diff --git a/Source/WebKit/NetworkProcess/curl/NetworkDataTaskCurl.cpp b/Source/WebKit/NetworkProcess/curl/NetworkDataTaskCurl.cpp
-index 8cb1be45a09b8bc4566940e0fabca10cb03bbd7f..ff196bc638222b7dfa8e988a6d3ada7f1aec3d40 100644
+index 8cb1be45a09b8bc4566940e0fabca10cb03bbd7f..86401421dca7a4651ffa6467e8bba02c454dccdb 100644
 --- a/Source/WebKit/NetworkProcess/curl/NetworkDataTaskCurl.cpp
 +++ b/Source/WebKit/NetworkProcess/curl/NetworkDataTaskCurl.cpp
-@@ -36,11 +36,17 @@
+@@ -36,11 +36,23 @@
  #include "PrivateRelayed.h"
  #include "WebErrors.h"
  #include <WebCore/AuthenticationChallenge.h>
@@ -127427,6 +129069,12 @@ index 8cb1be45a09b8bc4566940e0fabca10cb03bbd7f..ff196bc638222b7dfa8e988a6d3ada7f
  #include <WebCore/CookieJar.h>
 +#include <WebCore/CookieUtil.h>
  #include <WebCore/CurlRequest.h>
++#if PLATFORM(HAIKU) && USE(SUMMIT)
++#include "MessageSenderInlines.h"
++#include "NetworkProcessProxyMessages.h"
++#include <WebCore/CurlCloakedTrackersHaiku.h>
++#include <WebCore/RegistrableDomain.h>
++#endif
 +#if PLATFORM(HAIKU)
 +#include <WebCore/MIMESniffer.h>
 +#endif
@@ -127437,7 +129085,7 @@ index 8cb1be45a09b8bc4566940e0fabca10cb03bbd7f..ff196bc638222b7dfa8e988a6d3ada7f
  #include <WebCore/ResourceError.h>
  #include <WebCore/SameSiteInfo.h>
  #include <WebCore/SharedBuffer.h>
-@@ -48,15 +54,30 @@
+@@ -48,15 +60,30 @@
  #include <WebCore/TimingAllowOrigin.h>
  #include <pal/text/TextEncoding.h>
  #include <wtf/FileSystem.h>
@@ -127468,7 +129116,7 @@ index 8cb1be45a09b8bc4566940e0fabca10cb03bbd7f..ff196bc638222b7dfa8e988a6d3ada7f
      , m_sourceOrigin(parameters.sourceOrigin)
  {
      auto request = parameters.request;
-@@ -79,11 +100,26 @@ NetworkDataTaskCurl::NetworkDataTaskCurl(NetworkSession& session, NetworkDataTas
+@@ -79,11 +106,26 @@ NetworkDataTaskCurl::NetworkDataTaskCurl(NetworkSession& session, NetworkDataTas
          blockCookies();
      restrictRequestReferrerToOriginIfNeeded(request);
  
@@ -127495,7 +129143,7 @@ index 8cb1be45a09b8bc4566940e0fabca10cb03bbd7f..ff196bc638222b7dfa8e988a6d3ada7f
  }
  
  NetworkDataTaskCurl::~NetworkDataTaskCurl()
-@@ -101,6 +137,15 @@ void NetworkDataTaskCurl::resume()
+@@ -101,6 +143,15 @@ void NetworkDataTaskCurl::resume()
  
      if (m_curlRequest)
          m_curlRequest->resume();
@@ -127511,7 +129159,7 @@ index 8cb1be45a09b8bc4566940e0fabca10cb03bbd7f..ff196bc638222b7dfa8e988a6d3ada7f
  }
  
  void NetworkDataTaskCurl::cancel()
-@@ -113,8 +158,15 @@ void NetworkDataTaskCurl::cancel()
+@@ -113,8 +164,15 @@ void NetworkDataTaskCurl::cancel()
      if (m_curlRequest)
          m_curlRequest->cancel();
  
@@ -127528,7 +129176,7 @@ index 8cb1be45a09b8bc4566940e0fabca10cb03bbd7f..ff196bc638222b7dfa8e988a6d3ada7f
  }
  
  void NetworkDataTaskCurl::invalidateAndCancel()
-@@ -132,7 +184,18 @@ NetworkDataTask::State NetworkDataTaskCurl::state() const
+@@ -132,7 +190,18 @@ NetworkDataTask::State NetworkDataTaskCurl::state() const
  
  Ref<CurlRequest> NetworkDataTaskCurl::createCurlRequest(ResourceRequest&& request, RequestStatus status)
  {
@@ -127548,7 +129196,7 @@ index 8cb1be45a09b8bc4566940e0fabca10cb03bbd7f..ff196bc638222b7dfa8e988a6d3ada7f
          appendCookieHeader(request);
  
      // Creates a CurlRequest in suspended state.
-@@ -142,6 +205,10 @@ Ref<CurlRequest> NetworkDataTaskCurl::createCurlRequest(ResourceRequest&& reques
+@@ -142,10 +211,58 @@ Ref<CurlRequest> NetworkDataTaskCurl::createCurlRequest(ResourceRequest&& reques
  
      if (m_session->networkProcess().localhostAliasesForTesting().contains<StringViewHashTranslator>(curlRequest->resourceRequest().url().host()))
          curlRequest->enableLocalhostAlias();
@@ -127556,10 +129204,58 @@ index 8cb1be45a09b8bc4566940e0fabca10cb03bbd7f..ff196bc638222b7dfa8e988a6d3ada7f
 +    if (preconnectOnly)
 +        curlRequest->setPreconnectOnly();
 +#endif
++#if PLATFORM(HAIKU) && USE(SUMMIT)
++    curlRequest->setChecksCloakedTrackersHaiku(m_session->networkProcess().checksCloakedTrackersHaiku(m_webPageProxyID.asOptional()));
++#endif
  
      return curlRequest;
  }
-@@ -155,6 +222,16 @@ void NetworkDataTaskCurl::curlDidSendData(CurlRequest&, unsigned long long total
+ 
++#if PLATFORM(HAIKU) && USE(SUMMIT)
++// The type B_WEBKIT_PROTECTION_EVENT gives a request the network process
++// stopped or whose cookies it refused (the web process knows it; this is
++// the request's own say).
++static ASCIILiteral protectionTypeHaiku(const ResourceRequest& request)
++{
++    switch (request.requester()) {
++    case ResourceRequestRequester::XHR:
++    case ResourceRequestRequester::Fetch:
++    case ResourceRequestRequester::EventSource:
++        return "fetch"_s;
++    case ResourceRequestRequester::Media:
++        return "media"_s;
++    case ResourceRequestRequester::Ping:
++    case ResourceRequestRequester::Beacon:
++        return "ping"_s;
++    case ResourceRequestRequester::ImportScripts:
++        return "script"_s;
++    default:
++        break;
++    }
++    auto accept = request.httpHeaderField(HTTPHeaderName::Accept);
++    if (accept.startsWith("image/"_s))
++        return "image"_s;
++    if (accept.startsWith("text/css"_s))
++        return "style-sheet"_s;
++    if (accept.startsWith("text/html"_s))
++        return "child-document"_s;
++    return "other"_s;
++}
++
++void NetworkDataTaskCurl::sendProtectionEventHaiku(ASCIILiteral kind, const ResourceRequest& request, const String& canonicalName)
++{
++    if (!m_webPageProxyID)
++        return;
++    URL url = request.url();
++    url.removeCredentials();
++    m_session->networkProcess().send(Messages::NetworkProcessProxy::ProtectionEventHaiku(*m_webPageProxyID, kind, url, canonicalName, protectionTypeHaiku(request)), 0);
++}
++#endif
++
+ void NetworkDataTaskCurl::curlDidSendData(CurlRequest&, unsigned long long totalBytesSent, unsigned long long totalBytesExpectedToSend)
+ {
+     Ref protectedThis { *this };
+@@ -155,6 +272,16 @@ void NetworkDataTaskCurl::curlDidSendData(CurlRequest&, unsigned long long total
      m_client->didSendData(totalBytesSent, totalBytesExpectedToSend);
  }
  
@@ -127576,7 +129272,7 @@ index 8cb1be45a09b8bc4566940e0fabca10cb03bbd7f..ff196bc638222b7dfa8e988a6d3ada7f
  void NetworkDataTaskCurl::curlDidReceiveResponse(CurlRequest& request, CurlResponse&& receivedResponse)
  {
      Ref protectedThis { *this };
-@@ -168,11 +245,20 @@ void NetworkDataTaskCurl::curlDidReceiveResponse(CurlRequest& request, CurlRespo
+@@ -168,11 +295,20 @@ void NetworkDataTaskCurl::curlDidReceiveResponse(CurlRequest& request, CurlRespo
  
      handleCookieHeaders(request.resourceRequest(), receivedResponse);
  
@@ -127598,7 +129294,7 @@ index 8cb1be45a09b8bc4566940e0fabca10cb03bbd7f..ff196bc638222b7dfa8e988a6d3ada7f
      if (m_response.isUnauthorized() && receivedResponse.availableHttpAuth) {
          tryHttpAuthentication(AuthenticationChallenge(receivedResponse, m_authFailureCount, m_response));
          m_authFailureCount++;
-@@ -184,6 +270,15 @@ void NetworkDataTaskCurl::curlDidReceiveResponse(CurlRequest& request, CurlRespo
+@@ -184,6 +320,15 @@ void NetworkDataTaskCurl::curlDidReceiveResponse(CurlRequest& request, CurlRespo
          return;
      }
  
@@ -127614,7 +129310,7 @@ index 8cb1be45a09b8bc4566940e0fabca10cb03bbd7f..ff196bc638222b7dfa8e988a6d3ada7f
      invokeDidReceiveResponse();
  }
  
-@@ -193,6 +288,15 @@ void NetworkDataTaskCurl::curlDidReceiveData(CurlRequest&, Ref<SharedBuffer>&& b
+@@ -193,6 +338,15 @@ void NetworkDataTaskCurl::curlDidReceiveData(CurlRequest&, Ref<SharedBuffer>&& b
      if (state() == State::Canceling || state() == State::Completed || (!m_client && !isDownload()))
          return;
  
@@ -127630,7 +129326,7 @@ index 8cb1be45a09b8bc4566940e0fabca10cb03bbd7f..ff196bc638222b7dfa8e988a6d3ada7f
      if (isDownload()) {
          auto* download = m_session->networkProcess().downloadManager().download(*m_pendingDownloadID);
          RELEASE_ASSERT(download);
-@@ -218,6 +322,15 @@ void NetworkDataTaskCurl::curlDidComplete(CurlRequest&, NetworkLoadMetrics&& net
+@@ -218,6 +372,15 @@ void NetworkDataTaskCurl::curlDidComplete(CurlRequest&, NetworkLoadMetrics&& net
      if (state() == State::Canceling || state() == State::Completed || (!m_client && !isDownload()))
          return;
  
@@ -127646,7 +129342,7 @@ index 8cb1be45a09b8bc4566940e0fabca10cb03bbd7f..ff196bc638222b7dfa8e988a6d3ada7f
      if (isDownload()) {
          auto* download = m_session->networkProcess().downloadManager().download(*m_pendingDownloadID);
          RELEASE_ASSERT(download);
-@@ -236,13 +349,32 @@ void NetworkDataTaskCurl::curlDidFailWithError(CurlRequest& request, ResourceErr
+@@ -236,13 +399,38 @@ void NetworkDataTaskCurl::curlDidFailWithError(CurlRequest& request, ResourceErr
      if (state() == State::Canceling || state() == State::Completed || (!m_client && !isDownload()))
          return;
  
@@ -127654,6 +129350,12 @@ index 8cb1be45a09b8bc4566940e0fabca10cb03bbd7f..ff196bc638222b7dfa8e988a6d3ada7f
 +    bool preconnectOnly = false;
 +#if PLATFORM(HAIKU)
 +    preconnectOnly = m_preconnectOnlyHaiku;
++#endif
++#if PLATFORM(HAIKU) && USE(SUMMIT)
++    // A tracker behind an alias of the host, stopped (#341): the shield
++    // panel shows both names.
++    if (!request.cloakedByHaiku().isEmpty())
++        sendProtectionEventHaiku("cloaked"_s, request.resourceRequest(), request.cloakedByHaiku());
 +#endif
 +    // A preconnect asks nobody about a certificate: the load that follows will.
 +#if PLATFORM(HAIKU)
@@ -127680,7 +129382,7 @@ index 8cb1be45a09b8bc4566940e0fabca10cb03bbd7f..ff196bc638222b7dfa8e988a6d3ada7f
          if (m_client)
              m_client->didCompleteWithError(resourceError);
          else {
-@@ -256,22 +388,6 @@ void NetworkDataTaskCurl::curlDidFailWithError(CurlRequest& request, ResourceErr
+@@ -256,22 +444,6 @@ void NetworkDataTaskCurl::curlDidFailWithError(CurlRequest& request, ResourceErr
      m_client->didCompleteWithError(resourceError);
  }
  
@@ -127703,7 +129405,7 @@ index 8cb1be45a09b8bc4566940e0fabca10cb03bbd7f..ff196bc638222b7dfa8e988a6d3ada7f
  bool NetworkDataTaskCurl::shouldRedirectAsGET(const ResourceRequest& request, bool crossOrigin)
  {
      if (request.httpMethod() == "GET"_s || request.httpMethod() == "HEAD"_s)
-@@ -300,6 +416,12 @@ void NetworkDataTaskCurl::invokeDidReceiveResponse()
+@@ -300,6 +472,12 @@ void NetworkDataTaskCurl::invokeDidReceiveResponse()
  
          switch (policyAction) {
          case PolicyAction::Use:
@@ -127716,7 +129418,7 @@ index 8cb1be45a09b8bc4566940e0fabca10cb03bbd7f..ff196bc638222b7dfa8e988a6d3ada7f
              if (m_curlRequest)
                  m_curlRequest->completeDidReceiveResponse();
              break;
-@@ -307,6 +429,30 @@ void NetworkDataTaskCurl::invokeDidReceiveResponse()
+@@ -307,6 +485,30 @@ void NetworkDataTaskCurl::invokeDidReceiveResponse()
              invalidateAndCancel();
              break;
          case PolicyAction::Download: {
@@ -127747,7 +129449,7 @@ index 8cb1be45a09b8bc4566940e0fabca10cb03bbd7f..ff196bc638222b7dfa8e988a6d3ada7f
              m_downloadDestinationFile = FileSystem::openFile(m_pendingDownloadLocation, FileSystem::FileOpenMode::Truncate, FileSystem::FileAccessPermission::All, { }, !m_allowOverwriteDownload);
              if (!m_downloadDestinationFile) {
                  if (m_client)
-@@ -319,6 +465,23 @@ void NetworkDataTaskCurl::invokeDidReceiveResponse()
+@@ -319,6 +521,23 @@ void NetworkDataTaskCurl::invokeDidReceiveResponse()
              Ref download = Download::create(downloadManager, *m_pendingDownloadID, *this, *m_session, suggestedFilename());
              downloadManager.dataTaskBecameDownloadTask(*m_pendingDownloadID, download.copyRef());
              download->didCreateDestination(m_pendingDownloadLocation);
@@ -127771,7 +129473,7 @@ index 8cb1be45a09b8bc4566940e0fabca10cb03bbd7f..ff196bc638222b7dfa8e988a6d3ada7f
              if (m_curlRequest)
                  m_curlRequest->completeDidReceiveResponse();
              break;
-@@ -330,6 +493,118 @@ void NetworkDataTaskCurl::invokeDidReceiveResponse()
+@@ -330,6 +549,118 @@ void NetworkDataTaskCurl::invokeDidReceiveResponse()
      });
  }
  
@@ -127890,7 +129592,7 @@ index 8cb1be45a09b8bc4566940e0fabca10cb03bbd7f..ff196bc638222b7dfa8e988a6d3ada7f
  void NetworkDataTaskCurl::willPerformHTTPRedirection()
  {
      static const int maxRedirects = 20;
-@@ -409,6 +684,7 @@ void NetworkDataTaskCurl::willPerformHTTPRedirection()
+@@ -409,6 +740,7 @@ void NetworkDataTaskCurl::willPerformHTTPRedirection()
              m_curlRequest->setUserPass(m_initialCredential.user(), m_initialCredential.password());
              m_curlRequest->setAuthenticationScheme(ProtectionSpace::AuthenticationScheme::HTTPBasic);
          }
@@ -127898,7 +129600,7 @@ index 8cb1be45a09b8bc4566940e0fabca10cb03bbd7f..ff196bc638222b7dfa8e988a6d3ada7f
  
          if (m_state != State::Suspended) {
              m_state = State::Suspended;
-@@ -531,6 +807,7 @@ void NetworkDataTaskCurl::restartWithCredential(const ProtectionSpace& protectio
+@@ -531,6 +863,7 @@ void NetworkDataTaskCurl::restartWithCredential(const ProtectionSpace& protectio
      m_curlRequest->setUserPass(credential.user(), credential.password());
      if (shouldDisableServerTrustEvaluation)
          m_curlRequest->disableServerTrustEvaluation();
@@ -127906,7 +129608,7 @@ index 8cb1be45a09b8bc4566940e0fabca10cb03bbd7f..ff196bc638222b7dfa8e988a6d3ada7f
  
      if (m_state != State::Suspended) {
          m_state = State::Suspended;
-@@ -538,11 +815,37 @@ void NetworkDataTaskCurl::restartWithCredential(const ProtectionSpace& protectio
+@@ -538,11 +871,37 @@ void NetworkDataTaskCurl::restartWithCredential(const ProtectionSpace& protectio
      }
  }
  
@@ -127945,7 +129647,7 @@ index 8cb1be45a09b8bc4566940e0fabca10cb03bbd7f..ff196bc638222b7dfa8e988a6d3ada7f
          if (!cookieHeaderField.isEmpty())
              request.addHTTPHeaderField(HTTPHeaderName::Cookie, cookieHeaderField);
      }
-@@ -552,10 +855,33 @@ void NetworkDataTaskCurl::handleCookieHeaders(const WebCore::ResourceRequest& re
+@@ -552,14 +911,66 @@ void NetworkDataTaskCurl::handleCookieHeaders(const WebCore::ResourceRequest& re
  {
      static constexpr auto setCookieHeader = "set-cookie: "_s;
  
@@ -127960,6 +129662,13 @@ index 8cb1be45a09b8bc4566940e0fabca10cb03bbd7f..ff196bc638222b7dfa8e988a6d3ada7f
 +    if (!request.allowCookies() || m_storedCredentialsPolicy != WebCore::StoredCredentialsPolicy::Use)
 +        return;
 +#endif
++#if PLATFORM(HAIKU) && USE(SUMMIT)
++    // ITP's CNAME cloaking defence (#341): cookies set by a name of the site
++    // that is an alias of another site's host last 7 days at most.
++    String cloakedCanonicalName;
++    bool refusedCookies = false;
++    bool checkedAlias = false;
++#endif
      if (auto* storageSession = m_session->networkStorageSession()) {
          for (auto header : response.headers) {
              if (header.startsWithIgnoringASCIICase(setCookieHeader)) {
@@ -127972,14 +129681,40 @@ index 8cb1be45a09b8bc4566940e0fabca10cb03bbd7f..ff196bc638222b7dfa8e988a6d3ada7f
 +                }
 +                if (m_blockingCookies) {
 +                    bool partitioned = false;
-+                    if (!CookieUtil::parseCookieHeader(setCookieString, &partitioned) || !partitioned)
++                    if (!CookieUtil::parseCookieHeader(setCookieString, &partitioned) || !partitioned) {
++#if USE(SUMMIT)
++                        refusedCookies = true;
++#endif
 +                        continue;
++                    }
++                }
++#endif
++#if PLATFORM(HAIKU) && USE(SUMMIT)
++                if (!checkedAlias) {
++                    checkedAlias = true;
++                    if (RegistrableDomain { response.url } == RegistrableDomain { request.firstPartyForCookies() })
++                        cloakedCanonicalName = CloakedTrackersHaiku::otherSiteCanonicalName(response.url.host().toString());
++                }
++                if (!cloakedCanonicalName.isNull()) {
++                    static constexpr double sevenDaysMS = 7 * 24 * 3600 * 1000.0;
++                    auto cookie = CookieUtil::parseCookieHeader(setCookieString);
++                    if (cookie && !cookie->session && cookie->expires && *cookie->expires > WallTime::now().secondsSinceEpoch().milliseconds() + sevenDaysMS)
++                        setCookieString = makeString(setCookieString, "; Max-Age=604800"_s);
 +                }
 +#endif
                  storageSession->setCookiesFromHTTPResponse(request.firstPartyForCookies(), response.url, setCookieString);
              }
          }
-@@ -572,12 +898,22 @@ void NetworkDataTaskCurl::unblockCookies()
+     }
++#if PLATFORM(HAIKU) && USE(SUMMIT)
++    // Tracking prevention refused a cross-site response's cookies (#342).
++    if (refusedCookies)
++        sendProtectionEventHaiku("cookies"_s, request, { });
++#endif
+ }
+ 
+ void NetworkDataTaskCurl::blockCookies()
+@@ -572,12 +983,22 @@ void NetworkDataTaskCurl::unblockCookies()
      m_blockingCookies = false;
  }
  
@@ -128004,7 +129739,7 @@ index 8cb1be45a09b8bc4566940e0fabca10cb03bbd7f..ff196bc638222b7dfa8e988a6d3ada7f
      if (shouldBlockCookies)
          return true;
 diff --git a/Source/WebKit/NetworkProcess/curl/NetworkDataTaskCurl.h b/Source/WebKit/NetworkProcess/curl/NetworkDataTaskCurl.h
-index 34a4d1cd69624e0f86025f8ee86667dffd0646dc..7329b41f2b5e9028adb5a5db0d3ac4f93658562d 100644
+index 34a4d1cd69624e0f86025f8ee86667dffd0646dc..1018fdf9927220bf17b6ce8204ab401e02fc4189 100644
 --- a/Source/WebKit/NetworkProcess/curl/NetworkDataTaskCurl.h
 +++ b/Source/WebKit/NetworkProcess/curl/NetworkDataTaskCurl.h
 @@ -32,6 +32,10 @@
@@ -128043,15 +129778,18 @@ index 34a4d1cd69624e0f86025f8ee86667dffd0646dc..7329b41f2b5e9028adb5a5db0d3ac4f9
      void blockCookies();
      void unblockCookies();
  
-@@ -102,6 +109,7 @@ private:
+@@ -102,6 +109,10 @@ private:
  
      Markable<WebCore::FrameIdentifier> m_frameID;
      Markable<WebPageProxyIdentifier> m_webPageProxyID;
++#if PLATFORM(HAIKU) && USE(SUMMIT)
++    void sendProtectionEventHaiku(ASCIILiteral kind, const WebCore::ResourceRequest&, const String& canonicalName);
++#endif
 +    bool m_navigationLosesFrameSpecificStorageAccess { false };
      const RefPtr<WebCore::SecurityOrigin> m_sourceOrigin;
  
      State m_state { State::Suspended };
-@@ -115,6 +123,22 @@ private:
+@@ -115,6 +126,22 @@ private:
      FileSystem::FileHandle m_downloadDestinationFile;
  
      bool m_blockingCookies { false };
@@ -128074,6 +129812,32 @@ index 34a4d1cd69624e0f86025f8ee86667dffd0646dc..7329b41f2b5e9028adb5a5db0d3ac4f9
  
      MonotonicTime m_startTime;
      bool m_failsTAOCheck { false };
+diff --git a/Source/WebKit/NetworkProcess/curl/NetworkProcessCurl.cpp b/Source/WebKit/NetworkProcess/curl/NetworkProcessCurl.cpp
+index f26cceb7f62501e8e1f3a81b6a2ce2d3cb1eace9..54d20b1f63cd7534540ee1a7c01a4f2c0b6dad4f 100644
+--- a/Source/WebKit/NetworkProcess/curl/NetworkProcessCurl.cpp
++++ b/Source/WebKit/NetworkProcess/curl/NetworkProcessCurl.cpp
+@@ -31,6 +31,9 @@
+ #include "NetworkSessionCurl.h"
+ #include "NetworkStorageSession.h"
+ #include <WebCore/CurlContext.h>
++#if PLATFORM(HAIKU) && USE(SUMMIT)
++#include <WebCore/CurlCloakedTrackersHaiku.h>
++#endif
+ #include <WebCore/NotImplemented.h>
+ #include <wtf/CallbackAggregator.h>
+ 
+@@ -69,4 +72,11 @@ void NetworkProcess::setNetworkProxySettings(PAL::SessionID sessionID, WebCore::
+         ASSERT_NOT_REACHED();
+ }
+ 
++#if PLATFORM(HAIKU) && USE(SUMMIT)
++void NetworkProcess::setCloakedTrackerHostsHaiku(Vector<String>&& hosts)
++{
++    WebCore::CloakedTrackersHaiku::setHosts(WTF::move(hosts));
++}
++#endif
++
+ } // namespace WebKit
 diff --git a/Source/WebKit/NetworkProcess/curl/NetworkProcessMainCurl.cpp b/Source/WebKit/NetworkProcess/curl/NetworkProcessMainCurl.cpp
 index 7c9075474552a6beaffbeffe6838dd4e5b24b0d0..74fe55e1e669a9abf183be97b68e71ef71200aba 100644
 --- a/Source/WebKit/NetworkProcess/curl/NetworkProcessMainCurl.cpp
@@ -146471,10 +148235,10 @@ index 0000000000000000000000000000000000000000..574ed16658f0c14b1aa2e63208e990b8
 +#define WEBKIT_ENGINE_VERSION_HAIKU "@WebKit_HAIKU_MAJOR_VERSION@.@WebKit_HAIKU_MINOR_VERSION@.@WebKit_HAIKU_TINY_VERSION@"
 diff --git a/Source/WebKit/UIProcess/API/haiku/WebKitContext.cpp b/Source/WebKit/UIProcess/API/haiku/WebKitContext.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..4d743265e1db69bfc12378286f68eb85d67006dc
+index 0000000000000000000000000000000000000000..948dbebf62889d8d31b6cd1c7e0f0399b0021586
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/API/haiku/WebKitContext.cpp
-@@ -0,0 +1,1529 @@
+@@ -0,0 +1,1535 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#include "config.h"
@@ -147611,7 +149375,13 @@ index 0000000000000000000000000000000000000000..4d743265e1db69bfc12378286f68eb85
 +        return;
 +    if (!std::strcmp(permission, "autoplay") || !std::strcmp(permission, "popups")
 +        || !std::strcmp(permission, "cross-site-tracking") || !std::strcmp(permission, "cross-site-cookies")
-+        || !std::strcmp(permission, "content-blocker") || !std::strcmp(permission, "fingerprinting")) {
++        || !std::strcmp(permission, "content-blocker") || !std::strcmp(permission, "fingerprinting")
++#if USE(SUMMIT)
++        // Summit's shields (#319, #337).
++        || !std::strcmp(permission, "cookie-notices") || !std::strcmp(permission, "annoyances")
++        || !std::strcmp(permission, "javascript") || !std::strcmp(permission, "https-only")
++#endif
++        ) {
 +        auto operation = [context = m_context, policy = String::fromUTF8(permission).isolatedCopy(),
 +            origin = String::fromUTF8(origin).isolatedCopy(), state] {
 +            context->setSitePolicy(policy, origin, state);
@@ -151270,10 +153040,10 @@ index 0000000000000000000000000000000000000000..a010e93316b2dcb08ddf33171b65d712
 +}
 diff --git a/Source/WebKit/UIProcess/API/haiku/WebKitView.h b/Source/WebKit/UIProcess/API/haiku/WebKitView.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..b9ccb9a4ed76fd754e43dc46023512c542af4221
+index 0000000000000000000000000000000000000000..d600f6334f698db082fba5afb9744a0126b42d78
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/API/haiku/WebKitView.h
-@@ -0,0 +1,626 @@
+@@ -0,0 +1,663 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#pragma once
@@ -151373,6 +153143,43 @@ index 0000000000000000000000000000000000000000..b9ccb9a4ed76fd754e43dc46023512c5
 +// the start (others are left out). Replaces the lists set before; an empty
 +// set turns the blocker off. Pages shown apply them from their next request.
 +WK_EXPORT void BWebKitSetContentRuleLists(const std::vector<std::string>& identifiers);
++
++// What Summit's protections did on a page (#319, #342) and how they are
++// chosen per site. The browser's lists are named by group ("summit-...",
++// "summit-cname-...", "summit-cookies-...", "summit-annoyances-..."), each in
++// network parts ("-network-N"), element hiding ("-hiding"), Aggressive's
++// generic hiding ("-aggressive") and headers ("-csp"). A context's
++// SetSitePermission takes, per site (a registrable domain, or "*" for every
++// site without a choice of its own; -1 forgets it):
++//   "content-blocker"  0 off, 1 Standard (a page's own requests are not
++//                      blocked, except by "summit-cname-" lists; generic
++//                      hiding only of other sites' content), 2 Aggressive
++//   "cookie-notices"   0: "summit-cookies-" lists off
++//   "annoyances"       0: "summit-annoyances-" lists off
++//   "javascript"       0: the site's pages run no scripts
++//   "https-only"       1: the site's pages load over HTTPS only
++// Each applies from the site's next navigation.
++#define B_WEBKIT_HAS_SHIELDS 1
++enum : uint32 {
++    // To a view's target, one per event on its page (and the page's frames):
++    // "kind": "blocked" (a browser list stopped a request), "redirected"
++    // (answered with a stand-in), "cloaked" (stopped because the host is an
++    // alias, "cname", of a host BWebKitSetCloakedTrackerHosts names),
++    // "cookies" (a cross-site request's cookies were withheld), "https" (the
++    // page's address was upgraded), "hidden" (hiding rules of "list" hid
++    // something on the page; once per document and list); "url" (without
++    // credentials), "list" (the browser list's identifier, or empty), "type"
++    // ("document", "script", "image", "style-sheet", "font", "media",
++    // "fetch", "child-document", "websocket", "ping", "other"), "cname",
++    // "page_url" (the top document's address).
++    B_WEBKIT_PROTECTION_EVENT = 'wpev'
++};
++// The hosts of tracker rules (#341): a request whose host's canonical name
++// (the end of its CNAME chain) is one of these or a subdomain of one, while
++// the host itself is not, is stopped in the network process ("cloaked"), and
++// cookies set by first-party aliases of other sites last 7 days at most.
++// Not when a proxy resolves names. Replaces the hosts given before.
++WK_EXPORT void BWebKitSetCloakedTrackerHosts(const std::vector<std::string>& hosts);
 +
 +enum : uint32 {
 +    B_WEBKIT_SPELLING_REPLACE = 0,
@@ -186436,7 +188243,7 @@ index 0000000000000000000000000000000000000000..b4499b6c2b0516b29186c4eabea737cc
 +
 +} // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/Network/NetworkProcessProxy.cpp b/Source/WebKit/UIProcess/Network/NetworkProcessProxy.cpp
-index 059004a544e1f65a3930b8d253f297a0e8e6c043..2f1d4c87dde33de288a494235811023a2ebd9cec 100644
+index 059004a544e1f65a3930b8d253f297a0e8e6c043..33358aed290edae9b343318e91ce0f2797b0754f 100644
 --- a/Source/WebKit/UIProcess/Network/NetworkProcessProxy.cpp
 +++ b/Source/WebKit/UIProcess/Network/NetworkProcessProxy.cpp
 @@ -31,6 +31,9 @@
@@ -186449,7 +188256,19 @@ index 059004a544e1f65a3930b8d253f297a0e8e6c043..2f1d4c87dde33de288a494235811023a
  #include "APINavigation.h"
  #include "APIPageConfiguration.h"
  #include "APIURLRequest.h"
-@@ -218,7 +221,7 @@ void NetworkProcessProxy::sendCreationParametersToNewProcess()
+@@ -145,6 +148,11 @@ static WeakHashSet<NetworkProcessProxy>& NODELETE networkProcessesSet()
+ 
+ WTF_MAKE_TZONE_ALLOCATED_IMPL(NetworkProcessProxy);
+ 
++#if PLATFORM(HAIKU) && USE(SUMMIT)
++static Vector<String>& cloakedTrackerHostsHaiku();
++static HashSet<WebPageProxyIdentifier>& cloakCheckOffPagesHaiku();
++#endif
++
+ Vector<Ref<NetworkProcessProxy>> NetworkProcessProxy::allNetworkProcesses()
+ {
+     return WTF::map(networkProcessesSet(), [](auto& networkProcess) {
+@@ -218,7 +226,7 @@ void NetworkProcessProxy::sendCreationParametersToNewProcess()
      parameters.urlSchemesRegisteredForCustomProtocols = WebProcessPool::urlSchemesWithCustomProtocolHandlers();
      parameters.localhostAliasesForTesting = LegacyGlobalSettings::singleton().hostnamesToRegisterAsLocal();
  
@@ -186458,7 +188277,7 @@ index 059004a544e1f65a3930b8d253f297a0e8e6c043..2f1d4c87dde33de288a494235811023a
      parameters.websiteDataStoreParameters = WebsiteDataStore::parametersFromEachWebsiteDataStore();
      WebsiteDataStore::forEachWebsiteDataStore([&](auto& websiteDataStore) {
          addSession(websiteDataStore, SendParametersToNetworkProcess::No);
-@@ -297,6 +300,10 @@ NetworkProcessProxy::NetworkProcessProxy()
+@@ -297,6 +305,16 @@ NetworkProcessProxy::NetworkProcessProxy()
      sendCreationParametersToNewProcess();
      updateProcessAssertion();
      networkProcessesSet().add(*this);
@@ -186466,10 +188285,16 @@ index 059004a544e1f65a3930b8d253f297a0e8e6c043..2f1d4c87dde33de288a494235811023a
 +    if (auto phases = webRequestBlockingPhasesHaiku())
 +        send(Messages::NetworkProcess::SetWebRequestBlockingPhasesHaiku(phases), 0);
 +#endif
++#if PLATFORM(HAIKU) && USE(SUMMIT)
++    if (!cloakedTrackerHostsHaiku().isEmpty())
++        send(Messages::NetworkProcess::SetCloakedTrackerHostsHaiku(cloakedTrackerHostsHaiku()), 0);
++    for (auto page : cloakCheckOffPagesHaiku())
++        send(Messages::NetworkProcess::SetCloakedTrackerCheckHaiku(page, false), 0);
++#endif
  #if PLATFORM(IOS_FAMILY)
      addBackgroundStateObservers();
  #endif
-@@ -693,8 +700,15 @@ void NetworkProcessProxy::logDiagnosticMessage(WebPageProxyIdentifier pageID, co
+@@ -693,8 +711,15 @@ void NetworkProcessProxy::logDiagnosticMessage(WebPageProxyIdentifier pageID, co
  
  void NetworkProcessProxy::terminateWebProcess(WebCore::ProcessIdentifier webProcessIdentifier, IPC::MessageName invalidMessageName)
  {
@@ -186486,7 +188311,7 @@ index 059004a544e1f65a3930b8d253f297a0e8e6c043..2f1d4c87dde33de288a494235811023a
  }
  
  void NetworkProcessProxy::processHasUnresponseServiceWorker(WebCore::ProcessIdentifier processIdentifier)
-@@ -1508,6 +1522,12 @@ void NetworkProcessProxy::addSession(WebsiteDataStore& store, SendParametersToNe
+@@ -1508,6 +1533,12 @@ void NetworkProcessProxy::addSession(WebsiteDataStore& store, SendParametersToNe
      // DispatchMessageEvenWhenWaitingForSyncReply flag.
      if (canSendMessage() && sendParametersToNetworkProcess == SendParametersToNetworkProcess::Yes)
          send(Messages::NetworkProcess::AddWebsiteDataStore { store.parameters() }, 0, IPC::SendOption::DispatchMessageEvenWhenWaitingForSyncReply);
@@ -186499,10 +188324,46 @@ index 059004a544e1f65a3930b8d253f297a0e8e6c043..2f1d4c87dde33de288a494235811023a
  }
  
  void NetworkProcessProxy::removeSession(WebsiteDataStore& websiteDataStore, CompletionHandler<void(String&&)>&& completionHandler)
-@@ -2062,6 +2082,20 @@ void NetworkProcessProxy::cookiesDidChange(PAL::SessionID sessionID)
+@@ -2062,6 +2093,56 @@ void NetworkProcessProxy::cookiesDidChange(PAL::SessionID sessionID)
          protect(websiteDataStore->cookieStore())->cookiesDidChange();
  }
  
++#if PLATFORM(HAIKU) && USE(SUMMIT)
++static Vector<String>& cloakedTrackerHostsHaiku()
++{
++    static NeverDestroyed<Vector<String>> hosts;
++    return hosts;
++}
++
++static HashSet<WebPageProxyIdentifier>& cloakCheckOffPagesHaiku()
++{
++    static NeverDestroyed<HashSet<WebPageProxyIdentifier>> pages;
++    return pages;
++}
++
++void NetworkProcessProxy::setCloakedTrackerHostsHaiku(Vector<String>&& hosts)
++{
++    cloakedTrackerHostsHaiku() = WTF::move(hosts);
++    for (Ref networkProcess : allNetworkProcesses())
++        networkProcess->send(Messages::NetworkProcess::SetCloakedTrackerHostsHaiku(cloakedTrackerHostsHaiku()), 0);
++}
++
++void NetworkProcessProxy::setCloakedTrackerCheckHaiku(WebPageProxyIdentifier page, bool checks)
++{
++    bool changed = checks ? cloakCheckOffPagesHaiku().remove(page) : cloakCheckOffPagesHaiku().add(page).isNewEntry;
++    if (!changed)
++        return;
++    for (Ref networkProcess : allNetworkProcesses())
++        networkProcess->send(Messages::NetworkProcess::SetCloakedTrackerCheckHaiku(page, checks), 0);
++}
++
++void NetworkProcessProxy::protectionEventHaiku(WebPageProxyIdentifier pageIdentifier, String&& kind, URL&& url, String&& canonicalName, String&& type)
++{
++    if (RefPtr page = WebProcessProxy::webPage(pageIdentifier))
++        page->summitProtectionEventHaiku(kind, WTF::move(url), canonicalName, type);
++}
++#endif
++
 +#if USE(SUMMIT_COOKIE_CHANGES)
 +void NetworkProcessProxy::cookiesDidChangeWithDetails(PAL::SessionID sessionID, const Vector<WebCore::CookieChange>& changes)
 +{
@@ -186521,7 +188382,7 @@ index 059004a544e1f65a3930b8d253f297a0e8e6c043..2f1d4c87dde33de288a494235811023a
  {
      if (!canSendMessage())
 diff --git a/Source/WebKit/UIProcess/Network/NetworkProcessProxy.h b/Source/WebKit/UIProcess/Network/NetworkProcessProxy.h
-index 2ea568fff3e6393a325ffe5f5e59ea5fb281729c..193fb9f99084828fc1654fb6268000525d6ba82a 100644
+index 2ea568fff3e6393a325ffe5f5e59ea5fb281729c..27ae4b8e3eb4256e850771b54103db0ebbfbe206 100644
 --- a/Source/WebKit/UIProcess/Network/NetworkProcessProxy.h
 +++ b/Source/WebKit/UIProcess/Network/NetworkProcessProxy.h
 @@ -79,6 +79,7 @@ class SessionID;
@@ -186556,10 +188417,18 @@ index 2ea568fff3e6393a325ffe5f5e59ea5fb281729c..193fb9f99084828fc1654fb626800052
  
      void didAllowPrivateTokenUsageByThirdPartyForTesting(PAL::SessionID, bool wasAllowed, URL&&);
  
-@@ -369,6 +380,9 @@ public:
+@@ -369,6 +380,17 @@ public:
      void navigateServiceWorkerClient(WebCore::FrameIdentifier, WebCore::ScriptExecutionContextIdentifier, const URL&, CompletionHandler<void(std::optional<WebCore::PageIdentifier>, std::optional<WebCore::FrameIdentifier>)>&&);
  
      void cookiesDidChange(PAL::SessionID);
++#if PLATFORM(HAIKU) && USE(SUMMIT)
++    // Summit's blocker (#341): the hosts of tracker rules, for CNAME
++    // uncloaking in every network process (BWebKitSetCloakedTrackerHosts);
++    // whether a page's requests are checked (its blocker is on).
++    static void setCloakedTrackerHostsHaiku(Vector<String>&&);
++    static void setCloakedTrackerCheckHaiku(WebPageProxyIdentifier, bool checks);
++    void protectionEventHaiku(WebPageProxyIdentifier, String&& kind, URL&&, String&& canonicalName, String&& type);
++#endif
 +#if USE(SUMMIT_COOKIE_CHANGES)
 +    void cookiesDidChangeWithDetails(PAL::SessionID, const Vector<WebCore::CookieChange>&);
 +#endif
@@ -186567,15 +188436,18 @@ index 2ea568fff3e6393a325ffe5f5e59ea5fb281729c..193fb9f99084828fc1654fb626800052
  #if ENABLE(INSPECTOR_NETWORK_THROTTLING)
      void setEmulatedConditions(PAL::SessionID, std::optional<uint64_t> bandwidthBytesPerSecond, Seconds latency);
 diff --git a/Source/WebKit/UIProcess/Network/NetworkProcessProxy.messages.in b/Source/WebKit/UIProcess/Network/NetworkProcessProxy.messages.in
-index 3f32fc7518d0318997e6bfc56b4440e834e0a31e..aa5b5fbe97c8478bf5350eed633afcd930735e01 100644
+index 3f32fc7518d0318997e6bfc56b4440e834e0a31e..73511c2599bc7e46c71d5059abf3fcf7bdeddb48 100644
 --- a/Source/WebKit/UIProcess/Network/NetworkProcessProxy.messages.in
 +++ b/Source/WebKit/UIProcess/Network/NetworkProcessProxy.messages.in
-@@ -107,6 +107,12 @@ messages -> NetworkProcessProxy WantsDispatchMessage {
+@@ -107,6 +107,15 @@ messages -> NetworkProcessProxy WantsDispatchMessage {
      ReportConsoleMessage(PAL::SessionID sessionID, URL scriptURL, WebCore::SecurityOriginData serviceWorkerOrigin, enum:uint8_t JSC::MessageSource messageSource, enum:uint8_t JSC::MessageLevel messageLevel, String message, uint64_t requestIdentifier)
  
      CookiesDidChange(PAL::SessionID sessionID)
 +#if USE(SUMMIT_COOKIE_CHANGES)
 +    CookiesDidChangeWithDetails(PAL::SessionID sessionID, Vector<WebCore::CookieChange> changes)
++#endif
++#if PLATFORM(HAIKU) && USE(SUMMIT)
++    ProtectionEventHaiku(WebKit::WebPageProxyIdentifier pageIdentifier, String kind, URL url, String canonicalName, String type)
 +#endif
 +#if ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
 +    ResourceLoadWebRequestDecisionHaiku(WebKit::WebPageProxyIdentifier pageIdentifier, uint8_t phase, struct WebKit::ResourceLoadInfo resourceLoadInfo, WebCore::ResourceRequest request, std::optional<IPC::FormDataReference> httpBody, std::optional<WebCore::ResourceResponse> response, std::optional<WebCore::AuthenticationChallenge> challenge) -> (struct WebKit::WebExtensionWebRequestGateResultHaiku result)
@@ -191515,7 +193387,7 @@ index f0a894576a62be24a8e7e5b8009d63128b210aa7..85264fa2c360e44d115c8604754c9e0c
  #if ENABLE(WEBDRIVER_BIDI)
          if (RefPtr page = m_page.get()) {
 diff --git a/Source/WebKit/UIProcess/WebPageProxy.cpp b/Source/WebKit/UIProcess/WebPageProxy.cpp
-index abc66b25d5be6d2b961364268f19eb3762ab2c3a..848a57553716a009937cf42ec3289cc694bdc4d5 100644
+index abc66b25d5be6d2b961364268f19eb3762ab2c3a..48fd487f11f0917a09f4a718382ccc7256548743 100644
 --- a/Source/WebKit/UIProcess/WebPageProxy.cpp
 +++ b/Source/WebKit/UIProcess/WebPageProxy.cpp
 @@ -65,7 +65,9 @@
@@ -191983,8 +193855,33 @@ index abc66b25d5be6d2b961364268f19eb3762ab2c3a..848a57553716a009937cf42ec3289cc6
      if (!protect(websiteDataStore())->trackingPreventionEnabled())
          return;
  
-@@ -11301,6 +11510,10 @@ void WebPageProxy::contentRuleListNotification(URL&& url, ContentRuleListResults
+@@ -11299,8 +11508,35 @@ void WebPageProxy::contentRuleListNotification(URL&& url, ContentRuleListResults
+     m_navigationClient->contentRuleListNotification(*this, WTF::move(url), WTF::move(results));
+ }
  
++#if PLATFORM(HAIKU) && USE(SUMMIT)
++void WebPageProxy::summitProtectionEventHaiku(const String& kind, URL&& url, const String& canonicalName, const String& type)
++{
++    ContentRuleListResults::Result result;
++    if (kind == "cloaked"_s) {
++        result.blockedLoad = true;
++        result.notifications.append(makeString("summit:cloaked:"_s, canonicalName));
++    } else if (kind == "cookies"_s) {
++        result.blockedCookies = true;
++        result.notifications.append("summit:cookies"_s);
++    } else
++        return;
++    if (!type.isEmpty())
++        result.notifications.append(makeString("summit:type:"_s, type));
++    ContentRuleListResults results;
++    results.summary.blockedLoad = result.blockedLoad;
++    results.summary.blockedCookies = result.blockedCookies;
++    results.summary.hasNotifications = true;
++    results.results.append({ makeString("summit-network-"_s, kind), WTF::move(result) });
++    m_navigationClient->contentRuleListNotification(*this, WTF::move(url), WTF::move(results));
++}
++#endif
++
  void WebPageProxy::contentRuleListMatchedRule(WebCore::ContentRuleListMatchedRule&& matchedRule)
  {
 +#if ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
@@ -191994,7 +193891,7 @@ index abc66b25d5be6d2b961364268f19eb3762ab2c3a..848a57553716a009937cf42ec3289cc6
      m_navigationClient->contentRuleListMatchedRule(*this, WTF::move(matchedRule));
  }
  #endif
-@@ -11308,7 +11521,7 @@ void WebPageProxy::contentRuleListMatchedRule(WebCore::ContentRuleListMatchedRul
+@@ -11308,7 +11544,7 @@ void WebPageProxy::contentRuleListMatchedRule(WebCore::ContentRuleListMatchedRul
  #if ENABLE(WK_WEB_EXTENSIONS) && ENABLE(CONTENT_EXTENSIONS)
  void WebPageProxy::contentRuleListDidBlockLoad(WebExtensionContentRuleListBlockedLoadInfo&& info)
  {
@@ -192003,7 +193900,7 @@ index abc66b25d5be6d2b961364268f19eb3762ab2c3a..848a57553716a009937cf42ec3289cc6
      if (RefPtr webExtensionController = this->webExtensionController())
          webExtensionController->resourceLoadWasBlockedByContentRuleList(identifier(), WTF::move(info));
  #endif
-@@ -11497,6 +11710,9 @@ void WebPageProxy::createNewPage(IPC::Connection& connection, WindowFeatures&& w
+@@ -11497,6 +11733,9 @@ void WebPageProxy::createNewPage(IPC::Connection& connection, WindowFeatures&& w
          shouldOpenExternalURLsPolicy = navigationActionData.shouldOpenExternalURLsPolicy,
          openedBlobURL,
          wantsNoOpener = windowFeatures.wantsNoOpener()
@@ -192013,7 +193910,7 @@ index abc66b25d5be6d2b961364268f19eb3762ab2c3a..848a57553716a009937cf42ec3289cc6
      ] (RefPtr<WebPageProxy> newPage) mutable {
  
  #if PLATFORM(MAC)
-@@ -11515,6 +11731,17 @@ void WebPageProxy::createNewPage(IPC::Connection& connection, WindowFeatures&& w
+@@ -11515,6 +11754,17 @@ void WebPageProxy::createNewPage(IPC::Connection& connection, WindowFeatures&& w
              pageClient->dismissAnyOpenPicker();
  
          newPage->setOpenedByDOM();
@@ -192031,7 +193928,7 @@ index abc66b25d5be6d2b961364268f19eb3762ab2c3a..848a57553716a009937cf42ec3289cc6
  
          if (openerAppInitiatedState)
              newPage->m_lastNavigationWasAppInitiated = *openerAppInitiatedState;
-@@ -11757,8 +11984,12 @@ void WebPageProxy::closePage()
+@@ -11757,8 +12007,12 @@ void WebPageProxy::closePage()
          return;
  
      WEBPAGEPROXY_RELEASE_LOG(Process, "closePage:");
@@ -192044,7 +193941,7 @@ index abc66b25d5be6d2b961364268f19eb3762ab2c3a..848a57553716a009937cf42ec3289cc6
      m_uiClient->close(this);
  }
  
-@@ -12762,6 +12993,9 @@ void WebPageProxy::didChangeIntrinsicContentSize(const IntSize& intrinsicContent
+@@ -12762,6 +13016,9 @@ void WebPageProxy::didChangeIntrinsicContentSize(const IntSize& intrinsicContent
  #if USE(APPKIT)
      if (RefPtr pageClient = this->pageClient())
          pageClient->intrinsicContentSizeDidChange(intrinsicContentSize);
@@ -192054,7 +193951,7 @@ index abc66b25d5be6d2b961364268f19eb3762ab2c3a..848a57553716a009937cf42ec3289cc6
  #endif
  }
  
-@@ -12936,7 +13170,7 @@ WebInspectorUIProxy* WebPageProxy::inspector() const
+@@ -12936,7 +13193,7 @@ WebInspectorUIProxy* WebPageProxy::inspector() const
      return m_inspector.get();
  }
  
@@ -192063,7 +193960,7 @@ index abc66b25d5be6d2b961364268f19eb3762ab2c3a..848a57553716a009937cf42ec3289cc6
  static bool isParentFrameMainFrame(const ResourceLoadInfo& loadInfo, WebFrameProxy* mainFrame)
  {
      return loadInfo.parentFrameID && mainFrame && *loadInfo.parentFrameID == mainFrame->frameID();
-@@ -12945,7 +13179,7 @@ static bool isParentFrameMainFrame(const ResourceLoadInfo& loadInfo, WebFramePro
+@@ -12945,7 +13202,7 @@ static bool isParentFrameMainFrame(const ResourceLoadInfo& loadInfo, WebFramePro
  
  void WebPageProxy::resourceLoadDidSendRequest(ResourceLoadInfo&& loadInfo, WebCore::ResourceRequest&& request)
  {
@@ -192072,7 +193969,7 @@ index abc66b25d5be6d2b961364268f19eb3762ab2c3a..848a57553716a009937cf42ec3289cc6
      if (RefPtr webExtensionController = this->webExtensionController()) {
          loadInfo.parentFrameIsMainFrame = isParentFrameMainFrame(loadInfo, mainFrame());
          webExtensionController->resourceLoadDidSendRequest(identifier(), loadInfo, request);
-@@ -12958,7 +13192,7 @@ void WebPageProxy::resourceLoadDidSendRequest(ResourceLoadInfo&& loadInfo, WebCo
+@@ -12958,7 +13215,7 @@ void WebPageProxy::resourceLoadDidSendRequest(ResourceLoadInfo&& loadInfo, WebCo
  
  void WebPageProxy::resourceLoadDidPerformHTTPRedirection(ResourceLoadInfo&& loadInfo, WebCore::ResourceResponse&& response, WebCore::ResourceRequest&& request)
  {
@@ -192081,7 +193978,7 @@ index abc66b25d5be6d2b961364268f19eb3762ab2c3a..848a57553716a009937cf42ec3289cc6
      if (RefPtr webExtensionController = this->webExtensionController()) {
          loadInfo.parentFrameIsMainFrame = isParentFrameMainFrame(loadInfo, mainFrame());
          webExtensionController->resourceLoadDidPerformHTTPRedirection(identifier(), loadInfo, response, request);
-@@ -12971,7 +13205,7 @@ void WebPageProxy::resourceLoadDidPerformHTTPRedirection(ResourceLoadInfo&& load
+@@ -12971,7 +13228,7 @@ void WebPageProxy::resourceLoadDidPerformHTTPRedirection(ResourceLoadInfo&& load
  
  void WebPageProxy::resourceLoadDidReceiveChallenge(ResourceLoadInfo&& loadInfo, WebCore::AuthenticationChallenge&& challenge)
  {
@@ -192090,7 +193987,7 @@ index abc66b25d5be6d2b961364268f19eb3762ab2c3a..848a57553716a009937cf42ec3289cc6
      if (RefPtr webExtensionController = this->webExtensionController()) {
          loadInfo.parentFrameIsMainFrame = isParentFrameMainFrame(loadInfo, mainFrame());
          webExtensionController->resourceLoadDidReceiveChallenge(identifier(), loadInfo, challenge);
-@@ -12984,7 +13218,7 @@ void WebPageProxy::resourceLoadDidReceiveChallenge(ResourceLoadInfo&& loadInfo,
+@@ -12984,7 +13241,7 @@ void WebPageProxy::resourceLoadDidReceiveChallenge(ResourceLoadInfo&& loadInfo,
  
  void WebPageProxy::resourceLoadDidReceiveResponse(ResourceLoadInfo&& loadInfo, WebCore::ResourceResponse&& response)
  {
@@ -192099,7 +193996,7 @@ index abc66b25d5be6d2b961364268f19eb3762ab2c3a..848a57553716a009937cf42ec3289cc6
      if (RefPtr webExtensionController = this->webExtensionController()) {
          loadInfo.parentFrameIsMainFrame = isParentFrameMainFrame(loadInfo, mainFrame());
          webExtensionController->resourceLoadDidReceiveResponse(identifier(), loadInfo, response);
-@@ -12997,7 +13231,7 @@ void WebPageProxy::resourceLoadDidReceiveResponse(ResourceLoadInfo&& loadInfo, W
+@@ -12997,7 +13254,7 @@ void WebPageProxy::resourceLoadDidReceiveResponse(ResourceLoadInfo&& loadInfo, W
  
  void WebPageProxy::resourceLoadDidCompleteWithError(ResourceLoadInfo&& loadInfo, WebCore::ResourceResponse&& response, WebCore::ResourceError&& error)
  {
@@ -192108,7 +194005,7 @@ index abc66b25d5be6d2b961364268f19eb3762ab2c3a..848a57553716a009937cf42ec3289cc6
      if (RefPtr webExtensionController = this->webExtensionController()) {
          loadInfo.parentFrameIsMainFrame = isParentFrameMainFrame(loadInfo, mainFrame());
          webExtensionController->resourceLoadDidCompleteWithError(identifier(), loadInfo, response, error);
-@@ -13976,6 +14210,20 @@ void WebPageProxy::checkSpellingOfString(const String& text, CompletionHandler<v
+@@ -13976,6 +14233,20 @@ void WebPageProxy::checkSpellingOfString(const String& text, CompletionHandler<v
      completionHandler(misspellingLocation, misspellingLength);
  }
  
@@ -192129,7 +194026,7 @@ index abc66b25d5be6d2b961364268f19eb3762ab2c3a..848a57553716a009937cf42ec3289cc6
  void WebPageProxy::checkGrammarOfString(const String& text, CompletionHandler<void(Vector<WebCore::GrammarDetail>&&, int32_t badGrammarLocation, int32_t badGrammarLength)>&& completionHandler)
  {
      Vector<GrammarDetail> grammarDetails;
-@@ -14792,6 +15040,10 @@ void WebPageProxy::resetState(ResetStateReason resetStateReason)
+@@ -14792,6 +15063,10 @@ void WebPageProxy::resetState(ResetStateReason resetStateReason)
      m_webDeviceOrientationUpdateProviderProxy = nullptr;
  #endif
  
@@ -192140,7 +194037,7 @@ index abc66b25d5be6d2b961364268f19eb3762ab2c3a..848a57553716a009937cf42ec3289cc6
      for (Ref editCommand : std::exchange(m_editCommandSet, { }))
          editCommand->invalidate();
  
-@@ -14815,7 +15067,7 @@ void WebPageProxy::resetState(ResetStateReason resetStateReason)
+@@ -14815,7 +15090,7 @@ void WebPageProxy::resetState(ResetStateReason resetStateReason)
      resetSpeechSynthesizer();
  #endif
  
@@ -192149,7 +194046,7 @@ index abc66b25d5be6d2b961364268f19eb3762ab2c3a..848a57553716a009937cf42ec3289cc6
      protect(protect(websiteDataStore())->authenticatorManager())->cancelRequest(m_webPageID, std::nullopt);
  #endif
  
-@@ -14868,6 +15120,13 @@ void WebPageProxy::resetStateAfterProcessExited(ProcessTerminationReason termina
+@@ -14868,6 +15143,13 @@ void WebPageProxy::resetStateAfterProcessExited(ProcessTerminationReason termina
  {
      RefPtr protectedPageClient { pageClient() };
  
@@ -192163,7 +194060,7 @@ index abc66b25d5be6d2b961364268f19eb3762ab2c3a..848a57553716a009937cf42ec3289cc6
  #if ASSERT_ENABLED
      // FIXME: It's weird that resetStateAfterProcessExited() is called even though the process is launching.
      if (terminationReason != ProcessTerminationReason::NavigationSwap)
-@@ -15092,6 +15351,9 @@ WebPageCreationParameters WebPageProxy::creationParameters(WebProcessProxy& proc
+@@ -15092,6 +15374,9 @@ WebPageCreationParameters WebPageProxy::creationParameters(WebProcessProxy& proc
      parameters.pageLength = m_pageLength;
      parameters.gapBetweenPages = m_gapBetweenPages;
      parameters.userAgent = userAgent();
@@ -192173,7 +194070,7 @@ index abc66b25d5be6d2b961364268f19eb3762ab2c3a..848a57553716a009937cf42ec3289cc6
      parameters.canRunBeforeUnloadConfirmPanel = m_uiClient->canRunBeforeUnloadConfirmPanel();
      parameters.canRunModal = m_canRunModal;
      parameters.deviceScaleFactor = deviceScaleFactor();
-@@ -15270,9 +15532,9 @@ WebPageCreationParameters WebPageProxy::creationParameters(WebProcessProxy& proc
+@@ -15270,9 +15555,9 @@ WebPageCreationParameters WebPageProxy::creationParameters(WebProcessProxy& proc
      parameters.hasResourceLoadClient = !!m_resourceLoadClient;
      parameters.portsForUpgradingInsecureSchemeForTesting = m_configuration->portsForUpgradingInsecureSchemeForTesting();
  
@@ -192186,7 +194083,7 @@ index abc66b25d5be6d2b961364268f19eb3762ab2c3a..848a57553716a009937cf42ec3289cc6
  
      if (RefPtr weakWebExtensionController = m_weakWebExtensionController.get())
          parameters.webExtensionControllerParameters = weakWebExtensionController->parameters(m_configuration, process);
-@@ -15779,6 +16041,16 @@ void WebPageProxy::queryPermission(const ClientOrigin& clientOrigin, const Permi
+@@ -15779,6 +16064,16 @@ void WebPageProxy::queryPermission(const ClientOrigin& clientOrigin, const Permi
          name = "screen-wake-lock"_s;
          shouldChangeDeniedToPrompt = false;
      }
@@ -192203,7 +194100,7 @@ index abc66b25d5be6d2b961364268f19eb3762ab2c3a..848a57553716a009937cf42ec3289cc6
  
      if (name.isNull()) {
          completionHandler({ });
-@@ -19004,7 +19276,13 @@ void WebPageProxy::decidePolicyForSOAuthorizationLoad(const String& extension, C
+@@ -19004,7 +19299,13 @@ void WebPageProxy::decidePolicyForSOAuthorizationLoad(const String& extension, C
  #if ENABLE(WEB_AUTHN)
  void WebPageProxy::setMockWebAuthenticationConfiguration(MockWebAuthenticationConfiguration&& configuration)
  {
@@ -192218,7 +194115,7 @@ index abc66b25d5be6d2b961364268f19eb3762ab2c3a..848a57553716a009937cf42ec3289cc6
  #endif
  
 diff --git a/Source/WebKit/UIProcess/WebPageProxy.h b/Source/WebKit/UIProcess/WebPageProxy.h
-index 30bfad6de4894bb5b8aeaf5d1d31cf4df4091e3a..b82b79f744ba4690de38e97b4d292cba242f56c1 100644
+index 30bfad6de4894bb5b8aeaf5d1d31cf4df4091e3a..03e48a286dc8c1680bb482a3e2a2396ea4efdcad 100644
 --- a/Source/WebKit/UIProcess/WebPageProxy.h
 +++ b/Source/WebKit/UIProcess/WebPageProxy.h
 @@ -152,6 +152,7 @@ class Cursor;
@@ -192237,12 +194134,18 @@ index 30bfad6de4894bb5b8aeaf5d1d31cf4df4091e3a..b82b79f744ba4690de38e97b4d292cba
  class WebTouchEvent;
  class WebURLSchemeHandler;
  class WebUserContentControllerProxy;
-@@ -1138,6 +1140,21 @@ public:
+@@ -1138,6 +1140,27 @@ public:
      void clearSelection(std::optional<WebCore::FrameIdentifier> = std::nullopt);
      void restoreSelectionInFocusedEditableElement();
  
 +#if PLATFORM(HAIKU)
 +    void didFallBackToSoftwareRenderingHaiku();
++#endif
++#if PLATFORM(HAIKU) && USE(SUMMIT) && ENABLE(CONTENT_EXTENSIONS)
++    // What the network process did for Summit's blocker on the page (a
++    // cloaked tracker stopped, cookies refused, #341 #342): to the
++    // navigation client, as the web process's content rule list results.
++    void summitProtectionEventHaiku(const String& kind, URL&&, const String& canonicalName, const String& type);
 +#endif
 +#if PLATFORM(HAIKU) || (USE(SUMMIT) && USE(ATSPI))
 +    void accessibilityChangedHaiku(uint64_t focusedNode, String&& announcement, bool assertive, String&& nodes, bool treeChanged);
@@ -192259,7 +194162,7 @@ index 30bfad6de4894bb5b8aeaf5d1d31cf4df4091e3a..b82b79f744ba4690de38e97b4d292cba
      PageClient* NODELETE pageClient() const;
  
      void setViewNeedsDisplay(const WebCore::Region&);
-@@ -1878,6 +1895,9 @@ public:
+@@ -1878,6 +1901,9 @@ public:
  #if PLATFORM(GTK) || PLATFORM(WPE)
      void startDrag(WebCore::SelectionData&&, OptionSet<WebCore::DragOperation>, std::optional<WebCore::ShareableBitmapHandle>&& dragImage, WebCore::IntPoint&& dragImageHotspot);
  #endif
@@ -192269,7 +194172,7 @@ index 30bfad6de4894bb5b8aeaf5d1d31cf4df4091e3a..b82b79f744ba4690de38e97b4d292cba
  #if ENABLE(MODEL_PROCESS)
      void modelDragEnded(const WebCore::NodeIdentifier);
  #endif
-@@ -1985,6 +2005,9 @@ public:
+@@ -1985,6 +2011,9 @@ public:
  #endif
  
      void preferencesDidChange();
@@ -192279,7 +194182,7 @@ index 30bfad6de4894bb5b8aeaf5d1d31cf4df4091e3a..b82b79f744ba4690de38e97b4d292cba
  
  #if ENABLE(CONTEXT_MENUS)
      // Called by the WebContextMenuProxy.
-@@ -3499,6 +3522,10 @@ private:
+@@ -3499,6 +3528,10 @@ private:
  
      // Spelling and grammar.
      void checkSpellingOfString(const String& text, CompletionHandler<void(int32_t misspellingLocation, int32_t misspellingLength)>&&);
@@ -192290,7 +194193,7 @@ index 30bfad6de4894bb5b8aeaf5d1d31cf4df4091e3a..b82b79f744ba4690de38e97b4d292cba
      void checkGrammarOfString(const String& text, CompletionHandler<void(Vector<WebCore::GrammarDetail>&&, int32_t badGrammarLocation, int32_t badGrammarLength)>&&);
      void spellingUIIsShowing(CompletionHandler<void(bool)>&&);
      void updateSpellingUIWithMisspelledWord(const String& misspelledWord);
-@@ -3948,6 +3975,13 @@ private:
+@@ -3948,6 +3981,13 @@ private:
      Ref<WebProcessProxy> m_legacyMainFrameProcess;
      const Ref<WebPageGroup> m_pageGroup;
      Ref<WebPreferences> m_preferences;
@@ -192304,7 +194207,7 @@ index 30bfad6de4894bb5b8aeaf5d1d31cf4df4091e3a..b82b79f744ba4690de38e97b4d292cba
  
      const Ref<WebUserContentControllerProxy> m_userContentController;
  
-@@ -4384,6 +4418,10 @@ private:
+@@ -4384,6 +4424,10 @@ private:
      RefPtr<WebDeviceOrientationUpdateProviderProxy> m_webDeviceOrientationUpdateProviderProxy;
  #endif
  
@@ -195444,10 +197347,10 @@ index 0000000000000000000000000000000000000000..f5805a08e1dc6a86eccc720a1f4920f4
 +} // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/haiku/ContentBlockerHaiku.cpp b/Source/WebKit/UIProcess/haiku/ContentBlockerHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..edc7377a8ef6bd1f1f7b7908f240c6d7ab3ed9e5
+index 0000000000000000000000000000000000000000..53ec93815ffa1a427cf9c5f180d03ef09644dd79
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/haiku/ContentBlockerHaiku.cpp
-@@ -0,0 +1,251 @@
+@@ -0,0 +1,268 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#include "config.h"
@@ -195460,6 +197363,7 @@ index 0000000000000000000000000000000000000000..edc7377a8ef6bd1f1f7b7908f240c6d7
 +#include "APIContentRuleList.h"
 +#include "APIContentRuleListStore.h"
 +#include "APIPageConfiguration.h"
++#include "NetworkProcessProxy.h"
 +#include "WebCompiledContentRuleList.h"
 +#include "WebPageProxy.h"
 +#include "WebProcessPool.h"
@@ -195678,6 +197582,21 @@ index 0000000000000000000000000000000000000000..edc7377a8ef6bd1f1f7b7908f240c6d7
 +    });
 +}
 +
++void BWebKitSetCloakedTrackerHosts(const std::vector<std::string>& hosts)
++{
++#if USE(SUMMIT)
++    Vector<String> names;
++    names.reserveInitialCapacity(hosts.size());
++    for (auto& host : hosts)
++        names.append(String::fromUTF8(host.c_str()).isolatedCopy());
++    onMainThreadHaiku([names = WTF::move(names)]() mutable {
++        WebKit::NetworkProcessProxy::setCloakedTrackerHostsHaiku(WTF::move(names));
++    });
++#else
++    UNUSED_PARAM(hosts);
++#endif
++}
++
 +#else
 +
 +void BWebKitCompileContentRuleList(const char*, const char* identifier, const char*, const BMessenger& reply, uint64 request)
@@ -195697,14 +197616,15 @@ index 0000000000000000000000000000000000000000..edc7377a8ef6bd1f1f7b7908f240c6d7
 +
 +void BWebKitRemoveContentRuleList(const char*, const char*) { }
 +void BWebKitSetContentRuleLists(const std::vector<std::string>&) { }
++void BWebKitSetCloakedTrackerHosts(const std::vector<std::string>&) { }
 +
 +#endif // ENABLE(CONTENT_EXTENSIONS)
 diff --git a/Source/WebKit/UIProcess/haiku/ContentBlockerHaiku.h b/Source/WebKit/UIProcess/haiku/ContentBlockerHaiku.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..eec115cd5ad6f4681941fc86fe4ac09b1482b49c
+index 0000000000000000000000000000000000000000..7bc47af203f541687e38336b73417e31813e3ef9
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/haiku/ContentBlockerHaiku.h
-@@ -0,0 +1,70 @@
+@@ -0,0 +1,75 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#pragma once
@@ -195754,6 +197674,11 @@ index 0000000000000000000000000000000000000000..eec115cd5ad6f4681941fc86fe4ac09b
 +    // Whether identifier names one of the browser's lists (not an
 +    // extension's): the page counts the requests these blocked.
 +    static bool isBrowserList(const String& identifier);
++#if USE(SUMMIT)
++    // Not a list: in a navigation's disabled lists it tells WebCore the site
++    // is at Standard (its own requests are not blocked, #319).
++    static String standardLevelMarker() { return "summit-level-standard"_s; }
++#endif
 +
 +private:
 +    friend class NeverDestroyed<ContentBlockerHaiku>;
@@ -203552,10 +205477,10 @@ index 0000000000000000000000000000000000000000..638c14c0e12f050e1731766bb41fb0f6
 +} // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/haiku/WebView.cpp b/Source/WebKit/UIProcess/haiku/WebView.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..81677868dc072d6cc2d6bfa4d494a0703ab6f539
+index 0000000000000000000000000000000000000000..20c5743cd95800750ec77c408c477278d0884a01
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/haiku/WebView.cpp
-@@ -0,0 +1,3724 @@
+@@ -0,0 +1,3864 @@
 +/*
 + * Copyright (C) 2013 Intel Corporation. All rights reserved.
 + *
@@ -203659,6 +205584,7 @@ index 0000000000000000000000000000000000000000..81677868dc072d6cc2d6bfa4d494a070
 +#include "SitePermissionsHaiku.h"
 +#include "StartupTraceHaiku.h"
 +#include "ContentBlockerHaiku.h"
++#include "NetworkProcessProxy.h"
 +#if ENABLE(CONTENT_EXTENSIONS)
 +#include <WebCore/ContentRuleListResults.h>
 +#endif
@@ -204078,6 +206004,32 @@ index 0000000000000000000000000000000000000000..81677868dc072d6cc2d6bfa4d494a070
 +    notifyLoadStateHaiku(state);
 +    return true;
 +}
++
++#if USE(SUMMIT)
++// One of B_WEBKIT_PROTECTION_EVENT's events (#319, #342) to the view's target.
++static void sendProtectionEventHaiku(WebViewStateHaiku& state, const String& kind, const URL& url, const String& list, const String& type,
++    const String& cname, const URL& pageURL)
++{
++    if (state.closed)
++        return;
++    BMessage message(B_WEBKIT_PROTECTION_EVENT);
++    {
++        std::lock_guard guard(state.mutex);
++        message.AddMessenger("view", state.view);
++    }
++    URL plain = url;
++    plain.removeCredentials();
++    URL plainPage = pageURL;
++    plainPage.removeCredentials();
++    message.AddString("kind", kind.utf8().legacyCStringPointer());
++    message.AddString("url", plain.string().utf8().legacyCStringPointer());
++    message.AddString("list", list.utf8().legacyCStringPointer());
++    message.AddString("type", type.utf8().legacyCStringPointer());
++    message.AddString("cname", cname.utf8().legacyCStringPointer());
++    message.AddString("page_url", plainPage.string().utf8().legacyCStringPointer());
++    state.target.SendMessage(&message, static_cast<BHandler*>(nullptr), 0);
++}
++#endif
 +
 +static bool matchesLoadHaiku(const WebViewStateHaiku& state, API::Navigation* navigation)
 +{
@@ -204551,6 +206503,15 @@ index 0000000000000000000000000000000000000000..81677868dc072d6cc2d6bfa4d494a070
 +        // Summit's content blocker is off for a site the user excepted
 +        // ("content-blocker"): the page and its frames load everything.
 +        bool contentBlockerOff = false;
++#if USE(SUMMIT)
++        // Summit's shields for the site (#319, #337): the blocking level
++        // ("content-blocker" 1 Standard, 2 Aggressive; "*" the default),
++        // cookie notices and the other annoyances shown ("cookie-notices",
++        // "annoyances" 0), scripts off ("javascript" 0), HTTPS only
++        // ("https-only" 1).
++        int32_t blockingLevel = 1;
++        bool cookieNoticesShown = false, annoyancesShown = false, scriptsOff = false, httpsOnly = false;
++#endif
 +        // Fingerprinting protection ("fingerprinting", #322, #323): WebKit's
 +        // fingerprinting protections for the page, with the noise salt of
 +        // its site in this context. Never for WebDriver sessions, whose
@@ -204566,6 +206527,21 @@ index 0000000000000000000000000000000000000000..81677868dc072d6cc2d6bfa4d494a070
 +            if (auto value = state->context->sitePolicy("popups"_s, origin))
 +                popUps = *value > 0 ? WebsitePopUpPolicy::Allow : WebsitePopUpPolicy::Default;
 +            contentBlockerOff = state->context->contentBlockerOffFor(action->request().url().host().toString());
++#if USE(SUMMIT)
++            const auto host = action->request().url().host().toString();
++            auto policyFor = [&](ASCIILiteral name) -> std::optional<int32_t> {
++                if (auto value = state->context->sitePolicyForHost(name, host))
++                    return value;
++                return state->context->sitePolicy(name, "*"_s);
++            };
++            if (auto value = policyFor("content-blocker"_s))
++                blockingLevel = *value;
++            contentBlockerOff = !blockingLevel;
++            cookieNoticesShown = policyFor("cookie-notices"_s) == 0;
++            annoyancesShown = policyFor("annoyances"_s) == 0;
++            scriptsOff = state->context->sitePolicyForHost("javascript"_s, host) == 0;
++            httpsOnly = state->context->sitePolicyForHost("https-only"_s, host) == 1;
++#endif
 +        }
 +        // WebDriver sessions' pages open pop-ups without a click, as Safari's
 +        // do, so harnesses and tests that open windows do not stall (#187);
@@ -204583,6 +206559,32 @@ index 0000000000000000000000000000000000000000..81677868dc072d6cc2d6bfa4d494a070
 +                policies->setPopUpPolicy(*popUps);
 +        }
 +#if ENABLE(CONTENT_EXTENSIONS)
++#if USE(SUMMIT)
++        // The lists a main-frame navigation leaves off: every one when the
++        // blocker is off for the site; at Standard the "-aggressive" ones
++        // and the marker that tells WebCore to spare the site's own
++        // requests (ContentExtensionsBackend's Summit pass); the cookie
++        // notice and annoyance groups where the user shows them. Frames and
++        // subresources follow the main frame's choice.
++        if (action->targetFrame() && action->targetFrame()->isMainFrame() && action->request().url().protocolIsInHTTPFamily()
++            && !ContentBlockerHaiku::singleton().activeIdentifiers().isEmpty()) {
++            HashSet<String> off;
++            for (auto& identifier : ContentBlockerHaiku::singleton().activeIdentifiers()) {
++                if (contentBlockerOff || (blockingLevel < 2 && identifier.endsWith("-aggressive"_s))
++                    || (cookieNoticesShown && identifier.startsWith("summit-cookies-"_s))
++                    || (annoyancesShown && identifier.startsWith("summit-annoyances-"_s)))
++                    off.add(identifier);
++            }
++            if (!contentBlockerOff && blockingLevel < 2)
++                off.add(ContentBlockerHaiku::standardLevelMarker());
++            if (!policies)
++                policies = page.configuration().defaultWebsitePolicies().copy();
++            policies->setContentExtensionEnablement({ ContentExtensionDefaultEnablement::Enabled, WTF::move(off) });
++        }
++        // CNAME uncloaking in the network process follows the blocker (#341).
++        if (action->targetFrame() && action->targetFrame()->isMainFrame() && action->request().url().protocolIsInHTTPFamily())
++            NetworkProcessProxy::setCloakedTrackerCheckHaiku(page.identifier(), !contentBlockerOff);
++#else
 +        if (contentBlockerOff && !ContentBlockerHaiku::singleton().activeIdentifiers().isEmpty()) {
 +            if (!policies)
 +                policies = page.configuration().defaultWebsitePolicies().copy();
@@ -204592,7 +206594,18 @@ index 0000000000000000000000000000000000000000..81677868dc072d6cc2d6bfa4d494a070
 +            policies->setContentExtensionEnablement({ ContentExtensionDefaultEnablement::Enabled, WTF::move(off) });
 +        }
 +#endif
++#endif
 +#if USE(SUMMIT)
++        if (scriptsOff || httpsOnly) {
++            if (!policies)
++                policies = page.configuration().defaultWebsitePolicies().copy();
++            if (scriptsOff)
++                policies->setAllowsContentJavaScript(AllowsContentJavaScript::No);
++            if (httpsOnly) {
++                policies->setAdvancedPrivacyProtections(policies->advancedPrivacyProtections() | AdvancedPrivacyProtections::HTTPSOnly);
++                policies->setHTTPSByDefault(HTTPSByDefaultMode::UpgradeWithUserMediatedFallback);
++            }
++        }
 +        if (fingerprintingSalt) {
 +            if (!policies)
 +                policies = page.configuration().defaultWebsitePolicies().copy();
@@ -204738,9 +206751,60 @@ index 0000000000000000000000000000000000000000..81677868dc072d6cc2d6bfa4d494a070
 +            state->load.committed = true;
 +        if (auto state = m_state.lock())
 +            state->blockedRequests = 0;
++#if USE(SUMMIT)
++        // The page's address was upgraded to HTTPS (HTTPS-first or the
++        // site's HTTPS-only choice, #342).
++        if (auto state = m_state.lock(); state && navigation) {
++            const auto& original = navigation->originalRequest().url();
++            const auto& current = navigation->currentRequest().url();
++            if (original.protocolIs("http"_s) && current.protocolIs("https"_s) && original.host() == current.host())
++                sendProtectionEventHaiku(*state, "https"_s, current, { }, "document"_s, { }, current);
++        }
++#endif
 +    }
 +
 +#if ENABLE(CONTENT_EXTENSIONS)
++#if USE(SUMMIT)
++    // What Summit's lists did on the page (#319): to the view's target, one
++    // B_WEBKIT_PROTECTION_EVENT each; WebCore's Summit pass adds the
++    // request's type ("summit:type:"), a cookie notice hidden
++    // ("summit:hidden") and a cloaked tracker ("summit:cloaked:<cname>").
++    void contentRuleListNotification(WebPageProxy& page, URL&& url, ContentRuleListResults&& results) override
++    {
++        auto state = m_state.lock();
++        if (!state)
++            return;
++        bool counted = false;
++        for (auto& [identifier, result] : results.results) {
++            if (!identifier.startsWith("summit-"_s))
++                continue;
++            String kind, type, cname;
++            for (auto& notification : result.notifications) {
++                if (notification.startsWith("summit:type:"_s))
++                    type = notification.substring(12);
++                else if (notification == "summit:hidden"_s)
++                    kind = "hidden"_s;
++                else if (notification == "summit:cookies"_s)
++                    kind = "cookies"_s;
++                else if (notification.startsWith("summit:cloaked:"_s)) {
++                    kind = "cloaked"_s;
++                    cname = notification.substring(15);
++                }
++            }
++            if (kind.isEmpty())
++                kind = result.redirected ? "redirected"_s : result.blockedLoad ? "blocked"_s : String();
++            if (kind.isEmpty())
++                continue;
++            if (kind != "hidden"_s && kind != "cookies"_s && !counted) {
++                ++state->blockedRequests;
++                counted = true;
++            }
++            // The network process's events name no list.
++            bool fromNetworkProcess = identifier.startsWith("summit-network-"_s) && (kind == "cloaked"_s || kind == "cookies"_s);
++            sendProtectionEventHaiku(*state, kind, url, fromNetworkProcess ? String() : identifier, type, cname, URL { page.currentURL() });
++        }
++    }
++#else
 +    // A request Summit's content blocker stopped (extensions' lists are not
 +    // counted): the page's count for the host's diagnostics.
 +    void contentRuleListNotification(WebPageProxy&, URL&&, ContentRuleListResults&& results) override
@@ -204753,6 +206817,7 @@ index 0000000000000000000000000000000000000000..81677868dc072d6cc2d6bfa4d494a070
 +            }
 +        }
 +    }
++#endif
 +#endif
 +
 +    void didCommitLoadForFrame(WebPageProxy& page, ResourceRequest&&, FrameInfoData&& frame) override

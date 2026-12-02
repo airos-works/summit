@@ -1,9 +1,12 @@
 #include "core/ContentBlocker.h"
+#include <openssl/evp.h>
 #include <nlohmann/json.hpp>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <regex>
+#include <set>
 #include <sstream>
 
 using namespace summit::contentblocker;
@@ -21,6 +24,45 @@ void Expect(bool condition, const std::string& what)
 
 Options Standard() { return OptionsForLevel(Level::Standard); }
 Options Aggressive() { return OptionsForLevel(Level::Aggressive); }
+
+// A small set of scriptlets and stand-ins, as ParseResources() makes them.
+const Resources& TestResources()
+{
+    static const Resources resources = ParseResources(R"({
+        "prelude": "const scriptletGlobals = {};",
+        "aliases": { "set-constant": "set-constant.js", "set": "set-constant.js", "set-constant.js": "set-constant.js",
+                     "trusted-set": "trusted-set-constant.js", "proxy-apply-config.js": "proxy-apply-config.js" },
+        "scriptlets": {
+            "safe-self.fn": { "fn": "safeSelf", "source": "function safeSelf() {}", "deps": [], "world": "MAIN", "trusted": false },
+            "set-constant.js": { "fn": "setConstant", "source": "function setConstant(a, b) {}", "deps": ["safe-self.fn"], "world": "MAIN", "trusted": false },
+            "trusted-set-constant.js": { "fn": "trustedSetConstant", "source": "function trustedSetConstant() {}", "deps": [], "world": "MAIN", "trusted": true },
+            "proxy-apply-config.js": { "fn": "proxyApplyConfig", "source": "function proxyApplyConfig() {}", "deps": [], "world": "MAIN", "trusted": false, "priority": 100 }
+        } })",
+        R"({ "aliases": { "noopjs": "noop.js", "noop.js": "noop.js", "googletagmanager_gtm.js": "googletagmanager_gtm.js", "empty": "empty",
+                          "google-ima3-dai": "google-ima-dai.js" },
+             "resources": { "noop.js": { "mime": "text/javascript", "base64": "KGZ1bmN0aW9uKCkge30pKCk7" },
+                            "googletagmanager_gtm.js": { "mime": "text/javascript", "base64": "Ow==" },
+                            "empty": { "mime": "", "base64": "" },
+                            "google-ima-dai.js": { "mime": "text/javascript", "base64": "Ow==", "trusted": true } } })",
+        "(function summitProcedural(filters) {})", "(function summitGeneric(lookup, site) {})");
+    return resources;
+}
+
+// Standard's generic map of a converted list's library ("" when none).
+std::string GenericMap(const Converted& converted)
+{
+    if (converted.hiding.json.size() <= 2) return { };
+    const json hiding = json::parse(converted.hiding.json);
+    const std::string library = hiding.at(0)["action"].value("notification", "");
+    if (library.rfind("summit:library:", 0) != 0) return { };
+    return json::parse(library.substr(15)).value("genericMap", "");
+}
+
+Options WithResources(Options options = OptionsForLevel(Level::Standard))
+{
+    options.resources = &TestResources();
+    return options;
+}
 
 // The one rule a line becomes, as JSON (an empty object when none or several).
 json One(const std::string& line, const Options& options = Standard())
@@ -122,7 +164,13 @@ size_t CheckList(const RuleList& list, const std::string& name)
         }
         Expect(!(trigger.contains("if-domain") && trigger.contains("unless-domain")), name + ": both domain conditions");
         const std::string type = rule["action"]["type"];
-        Expect(type == "block" || type == "ignore-previous-rules" || type == "css-display-none", name + ": action " + type);
+        Expect(type == "block" || type == "ignore-previous-rules" || type == "css-display-none" || type == "notify" || type == "redirect"
+                || type == "modify-headers",
+            name + ": action " + type);
+        if (type == "notify") {
+            const std::string notification = rule["action"]["notification"];
+            Expect(notification.rfind("summit:", 0) == 0, name + ": notify without a summit payload");
+        }
         if (type == "block") {
             Expect(trigger.contains("resource-type"), name + ": a block without resource types");
             for (const auto& resource : trigger["resource-type"])
@@ -131,6 +179,20 @@ size_t CheckList(const RuleList& list, const std::string& name)
     }
     return rules.size();
 }
+}
+
+std::string Sha1Hex(const std::string& text)
+{
+    unsigned char digest[EVP_MAX_MD_SIZE];
+    unsigned int length = 0;
+    EVP_Digest(text.data(), text.size(), digest, &length, EVP_sha1(), nullptr);
+    std::string out;
+    static const char hex[] = "0123456789abcdef";
+    for (unsigned int i = 0; i < length; ++i) {
+        out += hex[digest[i] >> 4];
+        out += hex[digest[i] & 15];
+    }
+    return out;
 }
 
 int main(int argc, char** argv)
@@ -170,17 +232,17 @@ int main(int argc, char** argv)
     ExpectNone("/*ads/");
     ExpectMatch("/\\/ad[0-9]+x\\d+\\./", "https://x.com/ad300x250.png", true);
 
-    // Standard: block rules spare first-party requests; Aggressive does not.
+    // Standard and Aggressive convert the same: the engine spares a page's
+    // own requests at Standard. $third-party and $first-party stay.
     {
-        const json standard = One("||tracker.example^");
-        Expect(standard["trigger"]["load-type"] == json::array({ "third-party" }), "standard is third-party: " + standard.dump());
-        Expect(standard["action"]["type"] == "block", "a block");
-        const json aggressive = One("||tracker.example^", Aggressive());
-        Expect(!aggressive["trigger"].contains("load-type"), "aggressive has no load type: " + aggressive.dump());
-        ExpectNone("||example.com/ads/$~third-party");
-        ExpectNone("||example.com/ads/$1p");
-        const json firstParty = One("||example.com/ads/$1p", Aggressive());
-        Expect(firstParty["trigger"]["load-type"] == json::array({ "first-party" }), "first-party at aggressive");
+        const json rule = One("||tracker.example^");
+        Expect(!rule["trigger"].contains("load-type"), "no load type: " + rule.dump());
+        Expect(rule["action"]["type"] == "block", "a block");
+        Expect(rule == One("||tracker.example^", Aggressive()), "levels convert the same");
+        Expect(One("||t.example^$3p")["trigger"]["load-type"] == json::array({ "third-party" }), "$3p");
+        Expect(One("||example.com/ads/$~third-party")["trigger"]["load-type"] == json::array({ "first-party" }), "$~third-party");
+        Expect(One("||example.com/ads/$1p")["trigger"]["load-type"] == json::array({ "first-party" }), "$1p");
+        Expect(WhyNotApplied("||example.com/ads/$1p", Standard()).find("Aggressive") != std::string::npos, "why: first party");
     }
     // Types: without options every request but the page and pop-ups.
     {
@@ -212,15 +274,16 @@ int main(int argc, char** argv)
         const json exception = One("@@||example.com/ads.js$script");
         Expect(exception["action"]["type"] == "ignore-previous-rules", "exception");
         Expect(!exception["trigger"].contains("load-type"), "exceptions keep both parties");
+        // Without the resources, what needs them is left out.
         ExpectNone("||example.com/gtm.js$script,redirect=googletagmanager_gtm.js");
         ExpectNone("||example.com^$redirect-rule=noopjs");
         ExpectNone("||example.com^$removeparam=utm_source");
-        ExpectNone("||example.com^$csp=script-src 'none'");
-        ExpectNone("@@||example.com^$redirect=noopjs");
+
         ExpectNone("example.com##+js(set-constant, x, true)");
         ExpectNone("example.com##.ad:has-text(Sponsored)");
         ExpectNone("example.com#?#.ad:-abp-has(.x)");
         ExpectNone("example.com##^script:has-text(ads)");
+        Expect(WhyNotApplied("example.com##^script:has-text(ads)", Standard()).find("HTML") != std::string::npos, "why: HTML filter");
         ExpectNone("*$third-party");
         ExpectNone("! a comment");
         ExpectNone("[Adblock Plus 2.0]");
@@ -239,28 +302,63 @@ int main(int argc, char** argv)
         const json page = json::parse(rules[0]);
         Expect(page["trigger"]["if-domain"] == json::array({ "*example.com" }) && page["action"]["type"] == "ignore-previous-rules", "page exception " + rules[0]);
         Expect(ConvertRule("@@||example.com^$generichide", Standard()).size() == 1, "hiding exception goes to the hiding list");
+        Expect(ConvertRule("@@||example.com^$document", WithResources()).size() == 2, "and not to the csp list without headers");
         // $genericblock and $generichide come between the generic rules and
         // those for sites, so they cancel only the generic ones.
         const std::string list = "/generic.png\n/specific.png$domain=example.com\n@@||example.com^$genericblock\n"
             "##.generic\nexample.com##.specific\n@@||example.com^$generichide\n";
-        Converted converted = Convert({ list }, Aggressive());
+        Converted converted = Convert({ list }, WithResources(Aggressive()));
         Expect(converted.network.size() == 1, "one part");
         const std::string& network = converted.network.at(0).json;
         const size_t generic = network.find("/generic"), exception = network.find("ignore-previous-rules"), specific = network.find("/specific");
         Expect(generic < exception && exception < specific && specific != std::string::npos, "genericblock order: " + network);
         const std::string& hiding = converted.hiding.json;
-        Expect(hiding.find(".generic") < hiding.find("ignore-previous-rules") && hiding.find("ignore-previous-rules") < hiding.find(".specific"),
+        Expect(hiding.find("\"summit:generic\"") < hiding.find("ignore-previous-rules") && hiding.find("ignore-previous-rules") < hiding.find(".specific"),
             "generichide order: " + hiding);
+        Expect(GenericMap(converted) == ".generic\x1f.generic\x1f", "generic map " + GenericMap(converted));
+        const std::string& aggressive = converted.aggressive.json;
+        Expect(aggressive.find(".generic") < aggressive.find("ignore-previous-rules") && aggressive.find(".specific") == std::string::npos,
+            "generichide in the aggressive list: " + aggressive);
     }
     // Element hiding.
     {
         const json specific = One("example.com,news.example.org##.ad-banner");
         Expect(specific["action"]["type"] == "css-display-none" && specific["action"]["selector"] == ".ad-banner", "hiding " + specific.dump());
         Expect(specific["trigger"]["if-domain"] == json::array({ "*example.com", "*news.example.org" }), "hiding domains");
-        ExpectNone("##.ad-banner");
-        const json generic = One("##.ad-banner", Aggressive());
-        Expect(generic["trigger"] == json({ { "url-filter", ".*" } }), "generic hiding is universal " + generic.dump());
+        // Generic selectors that start with a class or an id: Standard looks
+        // them up by the page's classes and ids, Aggressive hides by rule.
+        const auto generic = ConvertRule("##.ad-banner > iframe", Standard());
+        Expect(generic.size() == 2 && generic == ConvertRule("##.ad-banner > iframe", Aggressive()), "generic hiding: two rules");
+        if (generic.size() == 2) {
+            const json lookup = json::parse(generic[0]), css = json::parse(generic[1]);
+            Expect(lookup["action"]["type"] == "notify" && lookup["action"]["notification"] == "summit:generic"
+                    && lookup["trigger"]["resource-type"] == json::array({ "document" }),
+                "lookup marker " + lookup.dump());
+            const Converted withLibrary = Convert({ "##.ad-banner > iframe\n" }, WithResources());
+            Expect(GenericMap(withLibrary) == ".ad-banner\x1f.ad-banner > iframe\x1f", "lookup map " + GenericMap(withLibrary));
+            const json library = json::parse(withLibrary.hiding.json).at(0);
+            Expect(library["trigger"] == json({ { "url-filter", "^summit-library:" } }) && !Matches(library, "https://example.com/"),
+                "the library matches nothing " + library["trigger"].dump());
+            Expect(json::parse(library["action"]["notification"].get<std::string>().substr(15))["generic"] == "(function summitGeneric(lookup, site) {})",
+                "generic.js in the library");
+            Expect(css["trigger"] == json({ { "url-filter", ".*" } }) && css["action"]["type"] == "css-display-none", "aggressive css " + css.dump());
+        }
+        // Other generic selectors are hidden at both levels.
+        const json attribute = One("##a[href^=\"https://ads.\"]");
+        Expect(attribute["trigger"] == json({ { "url-filter", ".*" } }) && attribute["action"]["type"] == "css-display-none", "attribute selector");
+        Expect(One("##.\\31 23")["action"]["type"] == "css-display-none", "escaped class: by rule");
+        // Exceptions travel with the lookup.
+        {
+            Converted converted = Convert({ "##.promo\nexample.com#@#.promo\n~example.org##.side\n" }, WithResources());
+            const std::string text = GenericMap(converted);
+            Expect(text.find("\x1f" "example.com") != std::string::npos && text.find(".side\x1f.side\x1f" "example.org") != std::string::npos,
+                "lookup exclusions: " + text);
+            Expect(converted.stats.genericKeyed == 2, "two keyed selectors");
+        }
         ExpectNone("example.com##div{color:red}");
+        const json entity = One("google.*##.ad-box");
+        Expect(entity["action"]["type"] == "css-display-none" && Matches(entity, "https://www.google.de/search")
+                && !Matches(entity, "https://notgoogle.de/"), "entity hiding " + entity.dump());
         Expect(One("example.com##div[id='{{eh-id}}']")["action"]["selector"] == "div[id='{{eh-id}}']", "braces in quotes");
         const json quote = One("example.com##a[href^=\"https://ads.\"]");
         Expect(quote["action"]["selector"] == "a[href^=\"https://ads.\"]", "selector quoting");
@@ -274,7 +372,7 @@ int main(int argc, char** argv)
             "!#if env_firefox\n||firefox-only.example^\n!#endif\n!#if !env_mobile\n||desktop.example^\n!#else\n||mobile.example^\n!#endif\n";
         const ListInfo info = ParseListInfo(list);
         Expect(info.title == "Test list" && info.expires == 2 * 86400 && info.license == "https://example/licence", "list info");
-        Converted converted = Convert({ list }, Aggressive());
+        Converted converted = Convert({ list }, WithResources(Aggressive()));
         Expect(converted.network.size() == 1, "one network part");
         std::string text = converted.network.at(0).json;
         const json network = json::parse(text);
@@ -285,7 +383,9 @@ int main(int argc, char** argv)
         Expect(converted.stats.duplicates >= 1 && converted.stats.badfiltered == 2, "duplicates and badfilters counted");
         const json hiding = json::parse(converted.hiding.json);
         std::string hidingText = hiding.dump();
-        Expect(hidingText.find("\"unless-domain\":[\"*example.com\"]") != std::string::npos, "generic exception becomes unless-domain: " + hidingText);
+        const std::string aggressiveText = json::parse(converted.aggressive.json).dump();
+        Expect(aggressiveText.find("\"unless-domain\":[\"*example.com\"]") != std::string::npos, "generic exception becomes unless-domain: " + aggressiveText);
+        Expect(GenericMap(converted) == ".ad\x1f.ad\x1f" "example.com", "and an exclusion of the lookup: " + GenericMap(converted));
         Expect(hidingText.find(".promo") == std::string::npos, "#@# without sites removes a selector");
         Expect(hidingText.find("\"if-domain\":[\"*example.net\"]") != std::string::npos, "site exception removes the site: " + hidingText);
         Expect(Convert({ list }, OptionsForLevel(Level::Off)).network.empty(), "off converts nothing");
@@ -305,7 +405,31 @@ int main(int argc, char** argv)
             for (const auto& rule : part) blocks += rule["action"]["type"] == "block";
         }
         Expect(blocks == 11 && parts.NetworkRules() == 11 + 3, "every block once: " + std::to_string(blocks));
-        Expect(Convert({ list }, Standard()).hiding.json.find(".ad\"") == std::string::npos, "standard has no generic hiding");
+        Expect(Convert({ list }, Standard()).hiding.json.find("css-display-none\",\"selector\":\".ad\"") == std::string::npos,
+            "the hiding list has no class rule by rule alone");
+        // Lists whose point is generic hiding (cookie notices): class and
+        // id selectors looked up and always hidden, at every level; the
+        // others by rule.
+        Options cookies = WithResources();
+        cookies.genericHiding = true;
+        const Converted notices = Convert({ "##.cookie-banner\n##div[id^=\"consent\"]\n##body:style(overflow: auto !important)\n" }, cookies);
+        Expect(notices.hiding.json.find("css-display-none\",\"selector\":\".cookie-banner\"") == std::string::npos
+                && notices.hiding.json.find("css-display-none\",\"selector\":\"div[id^=\\\"consent\\\"]\"") != std::string::npos
+                && notices.hiding.json.find("\"summit:generic-always\"") != std::string::npos
+                && notices.hiding.json.find("\"summit:generic\"") == std::string::npos && notices.aggressive.json.empty(),
+            "cookie notices: " + notices.hiding.json);
+        Expect(GenericMap(notices) == ".cookie-banner\x1f.cookie-banner\x1f", "cookie notice map " + GenericMap(notices));
+        // The main lists' page exceptions apply to the other groups too.
+        const std::string exceptions = PageExceptions("||ads.example^\n@@||bench.example^$generichide\n@@||a.example/x.js$script\n"
+            "@@||b.example^$document\n@@||c.example^$elemhide,domain=d.example\n@@||e.example^$ghide,badfilter\n"
+            "example.com#@#.ad\n@@/doc$/\n  @@||f.example^$genericblock  \n");
+        Expect(exceptions == "@@||bench.example^$generichide\n@@||b.example^$document\n@@||c.example^$elemhide,domain=d.example\n"
+            "@@||e.example^$ghide,badfilter\n@@||f.example^$genericblock\n", "page exceptions: " + exceptions);
+        const Converted excepted = Convert({ "##.cookie-banner\n##div[id^=\"consent\"]\n", PageExceptions("@@||bench.example^$generichide\n") }, cookies);
+        const size_t always = excepted.hiding.json.find("\"summit:generic-always\"");
+        const size_t cancel = excepted.hiding.json.find("\"if-domain\":[\"*bench.example\"]},\"action\":{\"type\":\"ignore-previous-rules\"");
+        Expect(always != std::string::npos && cancel != std::string::npos && cancel > always,
+            "the main lists' $generichide cancels the cookie notice lookup: " + excepted.hiding.json);
     }
     // Downloads that are not filter lists, and the cache key.
     {
@@ -314,10 +438,161 @@ int main(int argc, char** argv)
         Expect(LooksLikeFilterList(list), "a filter list");
         Expect(!LooksLikeFilterList("<html><body>Sign in to the Wi-Fi</body></html>" + std::string(2000, ' ')), "a portal page");
         Expect(!LooksLikeFilterList(list.substr(0, 600)), "a truncated list");
-        const std::string a = ConversionKey(Level::Standard, { list });
-        Expect(a.size() == 64 && a == ConversionKey(Level::Standard, { list }), "key is stable");
-        Expect(a != ConversionKey(Level::Aggressive, { list }) && a != ConversionKey(Level::Standard, { list + "||x.example^\n" }), "key changes");
-        Expect(DefaultLists().size() == 3 && std::string(DefaultLists()[0].name) == "easylist", "list catalogue");
+        const std::string a = ConversionKey({ list });
+        Expect(a.size() == 64 && a == ConversionKey({ list }), "key is stable");
+        Expect(a != ConversionKey({ list + "||x.example^\n" }) && a != ConversionKey({ "summit", list }), "key changes");
+        Expect(LooksLikeFilterList("||ads.example^\n##.ad\n", true), "a small list of one's own");
+        Expect(!LooksLikeFilterList("<!DOCTYPE html><html>", true), "not an HTML page");
+    }
+    // The catalogue.
+    {
+        const auto defaults = DefaultLists();
+        Expect(defaults.size() >= 8 && defaults[0].name == "easylist", "default lists");
+        for (const auto& list : defaults)
+            Expect(list.bundled && !list.licence.empty() && !list.urls.empty(), "default list " + list.name + " is bundled with a licence");
+        Expect(FindList("ublock-unbreak") && FindList("ublock-unbreak")->trusted && !FindList("easylist")->trusted, "trusted lists");
+        Expect(FindList("easylist-cookies") && GroupOf(FindList("easylist-cookies")->category) == Group::CookieNotices, "cookie list group");
+        Expect(GroupOf(Category::Chat) == Group::Annoyances && GroupOf(Category::Regional) == Group::Main, "groups");
+        const auto german = RegionalListsFor("de-AT");
+        Expect(german.size() == 1 && german[0]->name == "easylist-germany", "regional list for German");
+        Expect(RegionalListsFor("en-US").empty() && RegionalListsFor("").empty(), "no regional list for English");
+        Expect(ListsForSwitch("chat").size() == 1 && ListsForSwitch("notices").size() >= 2 && ListsForSwitch("x").empty(), "switch lists");
+        Expect(CustomListName("https://example.com/list.txt") == CustomListName(" https://example.com/list.txt ")
+                && CustomListName("https://example.com/list.txt") != CustomListName("https://example.com/other.txt")
+                && CustomListName("https://example.com/list.txt").rfind("custom-", 0) == 0,
+            "custom list names");
+        std::set<std::string> names;
+        for (const auto& list : Catalogue())
+            Expect(names.insert(list.name).second, "unique list name " + list.name);
+    }
+    // Scriptlets, procedural filters, style changes, stand-ins, $csp (#321).
+    {
+        Expect(TestResources().scriptlets.size() == 4 && TestResources().scriptletAliases.size() == 5 && TestResources().redirects.size() == 4
+                && TestResources().ScriptletName("set") == "set-constant.js" && TestResources().RedirectName("noopjs") == "noop.js",
+            "resources parsed");
+        const auto rules = ConvertRule("example.com,~sub.example.com,google.*##+js(set, ads.enabled, false)", WithResources());
+        Expect(rules.size() == 1, "one scriptlet rule");
+        if (rules.size() == 1) {
+            const json rule = json::parse(rules[0]);
+            Expect(rule["action"]["type"] == "notify", "scriptlet notify");
+            Expect(rule["action"]["notification"] == std::string("summit:js:sub.example.com\x1eset-constant.js\x1f" "ads.enabled\x1f" "false"),
+                "scriptlet payload " + rule.dump());
+            Expect(Matches(rule, "https://www.example.com/watch") && Matches(rule, "https://google.de/") && !Matches(rule, "https://notexample.com/"),
+                "scriptlet sites " + rule.dump());
+            Expect(rule["trigger"]["resource-type"] == json::array({ "document" }), "on document loads");
+        }
+        // The library rides in the hiding list, first, with what the rules use.
+        const Converted converted = Convert({ "example.com##+js(set-constant, a, 1)\n" }, WithResources());
+        const json hiding = json::parse(converted.hiding.json);
+        const std::string library = hiding.at(0)["action"]["notification"];
+        Expect(library.rfind("summit:library:", 0) == 0, "library first");
+        const json payload = json::parse(library.substr(15));
+        Expect(payload["scriptlets"].contains("set-constant.js") && payload["scriptlets"].contains("safe-self.fn")
+                && !payload["scriptlets"].contains("trusted-set-constant.js") && payload["prelude"] == "const scriptletGlobals = {};"
+                && payload["procedural"] == "",
+            "library " + payload.dump());
+        // Arguments: quotes, escaped commas.
+        const json quoted = One("example.com##+js(set, 'a, b', \"c\\\"d\", e\\,f)", WithResources());
+        Expect(quoted["action"]["notification"] == std::string("summit:js:\x1eset-constant.js\x1f" "a, b\x1f" "c\"d\x1f" "e,f"), "arguments " + quoted.dump());
+        // Trusted scriptlets only from trusted lists; generic ones never.
+        ExpectNone("example.com##+js(trusted-set, a, 1)", WithResources());
+        Expect(WhyNotApplied("example.com##+js(trusted-set, a, 1)", WithResources()).find("own lists") != std::string::npos, "why: trusted");
+        Expect(ConvertRule("example.com##+js(trusted-set, a, 1)", WithResources(), true).size() == 1, "trusted list");
+        ExpectNone("##+js(set, a, 1)", WithResources());
+        ExpectNone("example.com##+js(nonexistent, a)", WithResources());
+        // Exceptions: one call, every call on a site, every site.
+        {
+            const std::string list = "example.com,example.org##+js(set, a, 1)\nexample.org#@#+js(set, a, 1)\n"
+                                     "example.com,example.net##+js(set, b, 2)\nexample.net#@#+js()\n"
+                                     "example.com##+js(set, c, 3)\n#@#+js(set, c, 3)\n";
+            const std::string text = Convert({ list }, WithResources()).hiding.json;
+            Expect(text.find("summit:js:example.org\\u001eset-constant.js\\u001fa") != std::string::npos, "exception for one site: " + text);
+            Expect(text.find("summit:js:example.net\\u001eset-constant.js\\u001fb") != std::string::npos, "#@#+js() for a site: " + text);
+            Expect(text.find("\\u001fc\\u001f3") == std::string::npos, "#@#+js(...) everywhere: " + text);
+        }
+        // Procedural filters and :style().
+        const json procedural = One("example.com##div.post:has-text(/promoted/i):upward(2)", WithResources());
+        Expect(procedural["action"]["notification"] == std::string("summit:proc:\x1e" "div.post:has-text(/promoted/i):upward(2)"), "procedural " + procedural.dump());
+        Expect(One("example.com#?#.ad:-abp-has(.x)", WithResources())["action"]["notification"] == std::string("summit:proc:\x1e.ad:-abp-has(.x)"), "#?#");
+        // :has() in :has() and :scope in :has() are not CSS (uBlock Origin's
+        // procedural-cosmetic-filters.html #a4, #a20); a plain :has() is.
+        Expect(One("example.com#?#.x:has(~ a:has(b))", WithResources())["action"]["notification"] == std::string("summit:proc:\x1e.x:has(~ a:has(b))"), "nested :has");
+        Expect(One("example.com#?#.x:has(:scope + a > b)", WithResources())["action"]["notification"] == std::string("summit:proc:\x1e.x:has(:scope + a > b)"), ":scope in :has");
+        Expect(One("example.com#?#.x:has(+ a > b)", WithResources())["action"]["type"] == "css-display-none", "plain :has");
+        const json style = One("example.com##body:style(overflow: auto !important)", WithResources());
+        Expect(style["action"]["notification"] == std::string("summit:css:\x1e" "body\x1f" "overflow: auto !important"), "style " + style.dump());
+        ExpectNone("example.com##body:style(background: url(https://x))", WithResources());
+        Expect(Convert({ "example.com##.ad:has-text(x)\nexample.com#@#.ad:has-text(x)\n" }, WithResources()).hiding.json.find("summit:proc") == std::string::npos,
+            "procedural exception");
+        // A generic procedural filter only at Aggressive.
+        const Converted genericProcedural = Convert({ "##.ad:has-text(Sponsored)\n" }, WithResources());
+        Expect(genericProcedural.hiding.json.find("summit:proc") == std::string::npos && genericProcedural.aggressive.json.find("summit:proc") != std::string::npos
+                && genericProcedural.aggressive.json.find("summit:library:") != std::string::npos,
+            "generic procedural in the aggressive list");
+        // Stand-ins.
+        const json redirect = One("||example.com/gtm.js$script,redirect=googletagmanager_gtm.js", WithResources());
+        Expect(redirect["action"]["type"] == "redirect" && redirect["action"]["redirect"]["url"] == "data:text/javascript;base64,Ow==", "redirect " + redirect.dump());
+        const json noop = One("||example.com/ads.js$redirect-rule=noopjs:5", WithResources());
+        Expect(noop["action"]["redirect"]["url"] == "data:text/javascript;base64,KGZ1bmN0aW9uKCkge30pKCk7#summit-redirect-rule", "redirect-rule " + noop.dump());
+        Expect(noop["trigger"]["resource-type"] == json::array({ "script" }), "types of the stand-in");
+        const auto empty = ConvertRule("||example.com/x$xhr,script,redirect=empty", WithResources());
+        Expect(empty.size() == 2, "an empty stand-in per type");
+        ExpectNone("||example.com/x$redirect=nonexistent", WithResources());
+        ExpectNone("||example.com/ima.js$script,redirect=google-ima3-dai", WithResources());
+        {
+            const auto rules = ConvertRule("@@||example.com/gtm.js$script,redirect-rule,domain=x.example", WithResources());
+            Expect(rules.size() == 2 && json::parse(rules[0])["action"]["type"] == "ignore-previous-rules" && json::parse(rules[1])["action"]["type"] == "block",
+                "no stand-in: blocked plainly");
+        }
+        // $csp.
+        const json csp = One("||example.com^$csp=script-src 'self'");
+        Expect(csp["action"]["type"] == "modify-headers" && csp["trigger"]["resource-type"] == json::array({ "document" }), "csp " + csp.dump());
+        Expect(csp["action"]["response-headers"][0]["value"] == "script-src 'self'", "csp value");
+        ExpectNone("||example.com^$csp=report-uri https://x");
+        Expect(One("@@||example.com^$csp")["action"]["type"] == "ignore-previous-rules", "csp exception");
+    }
+    // Which list blocked a host, and which rule blocked an address (#319).
+    {
+        HostIndex index;
+        index.Build({ { "easylist", "||ads.example^\n||cdn.example/ads/\n||thirdparty.example^$third-party\n" },
+            { "easyprivacy", "||tracker.example^\n||ads.example^\n0.0.0.0 hosts.example\n" } });
+        Expect(index.ListFor("a.ads.example") == "easylist" && index.ListFor("tracker.example") == "easyprivacy", "host index");
+        Expect(index.ListFor("thirdparty.example") == "easylist" && index.ListFor("hosts.example") == "easyprivacy", "options and hosts files");
+        Expect(index.ListFor("cdn.example").empty() && index.ListFor("example").empty(), "paths are not hosts");
+        Expect(index.ListFor("ads.example", [](const std::string& name) { return name == "easyprivacy"; }) == "easyprivacy", "host index by group");
+        HostIndex bad;
+        bad.Build({ { "unbreak", "||cdn.cookielaw.org^$badfilter\n" }, { "cookies", "||cookielaw.org^\n" } });
+        Expect(bad.ListFor("cdn.cookielaw.org") == "cookies", "badfilter is not a block");
+        Expect(MatchingRule("! c\n/banner/*/img^\n||ads.example^$script\n", "https://x.ads.example/a.js") == "||ads.example^$script", "matching rule");
+        Expect(MatchingRule("/banner/*/img^\n", "https://x.com/banner/a/img?x") == "/banner/*/img^", "matching wildcard");
+        Expect(MatchingRule("||ads.example^\n", "https://notads.example/").empty(), "no match");
+        const auto blocked = BlockedHosts({ "||a.example^\n||b.example^$3p\n||c.example^$domain=x.com\n||d.example/path\n@@||b.example^\n0.0.0.0 e.example\n||A.example^\n||f.example^\n||f.example^$badfilter\n" });
+        Expect(blocked == std::vector<std::string>({ "a.example", "e.example" }), "blocked hosts");
+    }
+    // Differential updates.
+    {
+        const std::string text = "! Title: T\n! Diff-Path: ../patches/2026.12.1.644.patch#t\n||a.example^\n||b.example^\n||c.example^";
+        const std::string expected = "! Title: T\n! Diff-Path: ../patches/2026.12.1.900.patch#t\n||a.example^\n||c.example^\n||d.example^";
+        std::string patch = "diff name:other lines:1 checksum:0000000000\nd1 1\n"
+                            "diff name:t lines:6 checksum:CHECKSUM\nd2 1\na2 1\n! Diff-Path: ../patches/2026.12.1.900.patch#t\nd4 1\na5 1\n||d.example^\n";
+        Expect(!ApplyDiffPatch(text, patch, "t"), "a short checksum fails");
+        std::string withChecksum = patch;
+        withChecksum.replace(withChecksum.find("CHECKSUM"), 8, "4f0a3e3a1f");
+        const auto wrong = ApplyDiffPatch(text, withChecksum, "t");
+        Expect(!wrong, "a wrong checksum fails");
+        Expect(!ApplyDiffPatch(text, patch, "missing"), "no part for the list");
+        Expect(DiffPatchTime("../patches/2026.12.1.644.patch#t", 60) == 1796083200 + 644 * 60 + 60, "patch time "
+            + std::to_string(DiffPatchTime("../patches/2026.12.1.644.patch#t", 60)));
+        Expect(DiffPatchTime("x.patch", 0) == 0, "no time");
+        Expect(ResolveURL("https://ublockorigin.github.io/uAssetsCDN/filters/filters.min.txt", "../patches/2026.12.1.644.patch#ublock-filters")
+                == "https://ublockorigin.github.io/uAssetsCDN/patches/2026.12.1.644.patch",
+            "resolve " + ResolveURL("https://ublockorigin.github.io/uAssetsCDN/filters/filters.min.txt", "../patches/2026.12.1.644.patch#x"));
+        Expect(ResolveURL("https://x.example/a/b.txt", "/c.patch") == "https://x.example/c.patch", "absolute path");
+        // The right checksum: the SHA-1 of the expected text (EVP below).
+        withChecksum = patch;
+        withChecksum.replace(withChecksum.find("CHECKSUM"), 8, Sha1Hex(expected).substr(0, 10));
+        const auto patched = ApplyDiffPatch(text, withChecksum, "t");
+        Expect(patched && *patched == expected, "patched: " + patched.value_or("(nothing)"));
     }
     // Sites the blocker is off for.
     Expect(HostInSite("a.example.com", "example.com") && HostInSite("example.com", "example.com"), "host in site");
@@ -326,14 +601,46 @@ int main(int argc, char** argv)
     // The bundled lists (argument: resources/content-blocker), as Summit
     // converts them: every rule valid, a sane number of them.
     if (argc > 1) {
+        // The main group of the default lists, as the service converts it.
         std::vector<std::string> texts;
-        for (const char* name : { "easylist.txt", "easyprivacy.txt", "ublock-unbreak.txt" }) {
-            const auto path = std::filesystem::path(argv[1]) / name;
-            if (std::filesystem::exists(path)) texts.push_back(Read(path));
+        std::vector<bool> trusted;
+        for (const auto& list : DefaultLists()) {
+            if (GroupOf(list.category) != Group::Main) continue;
+            const auto path = std::filesystem::path(argv[1]) / (list.name + ".txt");
+            Expect(std::filesystem::exists(path), "bundled " + list.name);
+            if (!std::filesystem::exists(path)) continue;
+            texts.push_back(Read(path));
+            trusted.push_back(list.trusted);
+            Expect(LooksLikeFilterList(texts.back()), list.name + " looks like a list");
         }
         std::vector<std::string_view> views(texts.begin(), texts.end());
+        const Resources resources = ParseResources(Read(std::filesystem::path(argv[1]) / "scriptlets.json"),
+            Read(std::filesystem::path(argv[1]) / "redirects.json"), Read(std::filesystem::path(argv[1]) / "procedural.js"),
+            Read(std::filesystem::path(argv[1]) / "generic.js"));
+        std::cout << "resources: " << resources.scriptlets.size() << " scriptlets, " << resources.redirects.size() << " stand-ins, procedural "
+                  << resources.procedural.size() << " bytes\n";
+        Expect(resources.scriptlets.size() > 100 && resources.redirects.size() > 40, "bundled resources parse");
+        // The other groups convert too.
+        for (const char* name : { "brave-firstparty-cname", "easylist-cookies" }) {
+            Options options = Standard();
+            options.resources = &resources;
+            options.genericHiding = std::string(name) == "easylist-cookies";
+            const std::string text = Read(std::filesystem::path(argv[1]) / (std::string(name) + ".txt"));
+            const auto start = std::chrono::steady_clock::now();
+            const Converted converted = Convert({ text }, options);
+            size_t rules = 0;
+            for (const auto& part : converted.network) rules += CheckList(part, name);
+            rules += CheckList(converted.hiding, name);
+            std::cout << name << ": " << rules << " rules (" << converted.stats.hiding << " hiding), " << converted.stats.unsupported << " unsupported, "
+                      << std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count() << " s\n";
+            Expect(rules > 1000, std::string(name) + " converts");
+        }
         for (Level level : { Level::Standard, Level::Aggressive }) {
-            const Converted converted = Convert(views, OptionsForLevel(level));
+            Options options = OptionsForLevel(level);
+            options.resources = &resources;
+            const auto start = std::chrono::steady_clock::now();
+            const Converted converted = Convert(views, options, trusted);
+            std::cout << "converted in " << std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count() << " s\n";
             size_t network = 0, networkBytes = 0;
             for (const auto& part : converted.network) {
                 network += CheckList(part, std::string(LevelName(level)) + " network");
@@ -341,17 +648,20 @@ int main(int argc, char** argv)
                 Expect(part.rules < 70000, "a part's size");
             }
             const size_t hiding = CheckList(converted.hiding, std::string(LevelName(level)) + " hiding");
+            CheckList(converted.aggressive, std::string(LevelName(level)) + " aggressive");
+            CheckList(converted.csp, std::string(LevelName(level)) + " csp");
             std::cout << LevelName(level) << ": " << network << " network rules in " << converted.network.size() << " parts (" << networkBytes / 1024
                       << " KiB), " << hiding << " hiding rules (" << converted.hiding.json.size() / 1024 << " KiB); "
                       << converted.stats.blocks << " blocks, " << converted.stats.exceptions << " exceptions, "
                       << converted.stats.pageExceptions << " page exceptions, " << converted.stats.unsupported << " unsupported, "
-                      << converted.stats.otherLevel << " other level, " << converted.stats.invalid << " invalid\n";
+                      << converted.stats.scriptlets << " scriptlets, " << converted.stats.procedural << " procedural, "
+                      << converted.stats.redirects << " redirects, " << converted.stats.csp << " csp, " << converted.stats.invalid << " invalid\n";
             if (level == Level::Aggressive) {
                 std::cout << "unsupported:";
                 for (const auto& [kind, count] : converted.stats.unsupportedKinds) std::cout << ' ' << kind << '=' << count;
                 std::cout << '\n';
             }
-            if (!texts.empty()) Expect(network > 50000 && network < 150000, "network rule count");
+            if (!texts.empty()) Expect(network > 50000 && network < 300000, "network rule count");
         }
     }
 

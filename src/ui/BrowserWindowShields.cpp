@@ -1,0 +1,291 @@
+// The shield button and its panel (#319): what Summit's protections did on
+// the page, kept per tab from the engine's protection events, and the site's
+// choices, changed through the application (kSitePermissionChange) and
+// applied by reloading the page.
+#include "BrowserWindow.h"
+#if SUMMIT_MODERN_WEBKIT
+#include "ContentBlockerService.h"
+#include "Messages.h"
+#include "ProtectionEvents.h"
+#include "SharedProfile.h"
+#include "ShieldPanel.h"
+#include "core/ContentBlocker.h"
+#include "core/Profile.h"
+#include <Application.h>
+#include <MessageRunner.h>
+#include <nlohmann/json.hpp>
+
+namespace summit {
+namespace {
+// The panel's state is sent again a moment after the page changes it, once
+// for a burst of events.
+constexpr uint32 kShieldPanelRefresh = 'sdpr';
+constexpr bigtime_t kShieldPanelRefreshDelay = 200000;
+
+// What the panel says about a reason.
+std::string ReasonText(const PageProtections::Reason& reason)
+{
+    if (reason.kind == "cookies") return "Cross-site cookies withheld";
+    if (reason.kind == "https") return "Upgraded to HTTPS";
+    if (reason.kind == "cloaked")
+        return reason.cname.empty() ? "Cloaked tracker" : "Cloaked tracker (alias of " + reason.cname + ")";
+    const std::string title = ContentBlockerService::Shared().WhyBlocked(reason.sampleURL, reason.list).title;
+    if (reason.kind == "redirected") return title.empty() ? "Stand-in served" : "Stand-in served (" + title + ")";
+    return title.empty() ? "Blocked" : "Blocked by " + title;
+}
+
+const char* LevelLabel(const std::string& level)
+{
+    return level == "off" ? "Off" : level == "aggressive" ? "Aggressive" : "Standard";
+}
+}
+
+bool BrowserWindow::ShieldMessage(BMessage& message)
+{
+    switch (message.what) {
+#ifdef B_WEBKIT_HAS_SHIELDS
+    case B_WEBKIT_PROTECTION_EVENT: {
+        BMessenger sender;
+        ProtectionEvent event;
+        if (message.FindMessenger("view", &sender) != B_OK || !ProtectionEventFrom(message, event)) return true;
+        Tab* tab = FindTab(sender);
+        if (!tab) return true;
+        // The privacy statistics (#342) count normal windows' pages only.
+        if (!fPrivate) RecordForStatistics(event);
+        // Late requests of the page the tab is leaving are not the new one's.
+        if (!tab->protectionsLeft.empty() && event.pageURL == tab->protectionsLeft && event.kind != "https") return true;
+        if (tab->protections.Add(event.kind, event.url, event.list, event.cname) && tab->id == fSelected) RefreshShield();
+        return true;
+    }
+#endif
+    case B_WEBKIT_STATE_CHANGED: {
+        // Seen before WebKitStateChanged takes it (the tab still has the
+        // page it leaves); not consumed.
+        BMessenger sender;
+        Tab* tab = message.FindMessenger("view", &sender) == B_OK ? FindTab(sender) : nullptr;
+        if (!tab) return false;
+        uint64 generation = 0;
+        const bool loading = message.GetBool("loading", false);
+        // A navigation within the page (loading false) keeps its count.
+        if (message.FindUInt64("loadGeneration", &generation) == B_OK && generation > tab->loadGeneration && loading)
+            ProtectionsNewPage(*tab, tab->url, message.GetString("url", ""));
+        else if (!loading && !tab->protectionsLeft.empty())
+            tab->protectionsLeft.clear();
+        return false;
+    }
+    case kProfileChanged: {
+        // A site's choices changed, here or in another window (a private
+        // session's only for private windows), or the blocker's level the
+        // panel names; not consumed.
+        const uint32 changes = message.GetUInt32("changes", 0);
+        if ((changes & SharedProfile::kSettingsChanged)
+            || ((changes & SharedProfile::kShieldsChanged) && (fPrivate || !message.GetBool("private", false))))
+            RefreshShield();
+        return false;
+    }
+    case kToggleShieldPanel:
+        ToggleShieldPanel();
+        return true;
+    case kShieldPanelClosed: {
+        BMessenger panel;
+        if (message.FindMessenger("panel", &panel) != B_OK || panel != fShieldPanel) return true;
+        fShieldPanel = {};
+        if (message.GetBool("deactivated", false)) fShieldPanelClosedAt = system_time();
+        return true;
+    }
+    case kShieldPanelRefresh: {
+        fShieldPanelUpdatePending = false;
+        const Tab* tab = FindTabByID(fShieldPanelTab);
+        if (!fShieldPanel.IsValid() || !tab) return true;
+        BMessage state = ShieldState(*tab);
+        fShieldPanel.SendMessage(&state);
+        return true;
+    }
+    case kShieldChange: {
+        const Tab* tab = FindTabByID(fShieldPanelTab);
+        const std::string site = tab ? ShieldSite(*tab) : std::string();
+        if (site.empty()) return true;
+        BMessage change(kSitePermissionChange);
+        change.AddString("permission", message.GetString("permission", ""));
+        change.AddString("origin", site.c_str());
+        change.AddInt32("state", message.GetInt32("state", -1));
+        // A private window's choices last for its session only.
+        if (fPrivate) change.AddBool("private", true);
+        be_app->PostMessage(&change);
+        // Comes back once the application has given the change to the
+        // engine: the page is then loaded again with it.
+        BMessage applied(kShieldsApplied);
+        applied.AddMessenger("reply_to", BMessenger(this));
+        applied.AddInt64("tab", tab->id);
+        be_app->PostMessage(&applied);
+        return true;
+    }
+    case kShieldsApplied: {
+        BMessage reload(kReloadTab);
+        reload.AddInt64("id", message.GetInt64("tab", 0));
+        PostMessage(&reload);
+        return true;
+    }
+    default:
+        return false;
+    }
+}
+
+void BrowserWindow::ProtectionsNewPage(Tab& tab, const std::string& left, const std::string& next)
+{
+    tab.protections.Clear();
+    // Reloading the same address, its new requests cannot be told from the
+    // old page's: all count.
+    tab.protectionsLeft = next == left ? std::string() : left;
+    if (tab.id == fSelected) RefreshShield();
+}
+
+std::string BrowserWindow::ShieldSite(const Tab& tab) const
+{
+    // Only web pages: the start page, internal pages and files have no
+    // protections to choose.
+    if (tab.url.rfind("http://", 0) != 0 && tab.url.rfind("https://", 0) != 0) return {};
+    return CrossSiteCookieSite(tab.url);
+}
+
+SiteShieldChoices BrowserWindow::ShieldChoicesFor(const std::string& site) const
+{
+    return site.empty() ? SiteShieldChoices() : fShared->ShieldChoices(site, fPrivate);
+}
+
+void BrowserWindow::RefreshShield()
+{
+    Tab* tab = ActiveTab();
+    const std::string site = tab && !tab->processExited ? ShieldSite(*tab) : std::string();
+    const bool down = !site.empty() && ShieldChoicesFor(site).shields.off;
+    SetAddressShield(!site.empty(), tab ? tab->protections.Stopped() : 0, down);
+    if (!fShieldPanel.IsValid()) return;
+    // The panel is about one page: another tab, or a page off the web, closes it.
+    if (site.empty() || tab->id != fShieldPanelTab) CloseShieldPanel();
+    else SendShieldPanelState();
+}
+
+void BrowserWindow::SendShieldPanelState()
+{
+    if (!fShieldPanel.IsValid() || fShieldPanelUpdatePending) return;
+    fShieldPanelUpdatePending = true;
+    BMessage refresh(kShieldPanelRefresh);
+    BMessageRunner::StartSending(BMessenger(this), &refresh, kShieldPanelRefreshDelay, 1);
+}
+
+void BrowserWindow::ToggleShieldPanel()
+{
+    if (fShieldPanel.IsValid()) {
+        CloseShieldPanel();
+        return;
+    }
+    // A click on the button while the panel was open took the focus from the
+    // panel, which closed; the click is done with.
+    if (fShieldPanelClosedAt && system_time() - fShieldPanelClosedAt < 500000) {
+        fShieldPanelClosedAt = 0;
+        return;
+    }
+    const Tab* tab = ActiveTab();
+    if (!tab || ShieldSite(*tab).empty()) return;
+    float width = 0;
+    const BRect anchor = ShieldPanelAnchor(width);
+    fShieldPanelTab = tab->id;
+    fShieldPanelUpdatePending = false;
+    auto* panel = new ShieldPanel(this, anchor, ShieldState(*tab), width);
+    fShieldPanel = BMessenger(panel);
+    panel->Show();
+}
+
+void BrowserWindow::CloseShieldPanel(bool wait)
+{
+    if (wait) {
+        if (fShieldPanel.LockTarget()) {
+            BLooper* looper = nullptr;
+            fShieldPanel.Target(&looper);
+            looper->Quit();
+        }
+    } else if (fShieldPanel.IsValid()) fShieldPanel.SendMessage(B_QUIT_REQUESTED);
+    fShieldPanel = {};
+}
+
+BMessage BrowserWindow::ShieldState(const Tab& tab) const
+{
+    BMessage state(kShieldPanelState);
+    const std::string site = ShieldSite(tab);
+    const auto choices = ShieldChoicesFor(site);
+    const std::string level = fShared->Read([](const Profile& profile) { return profile.contentBlocking; });
+    const auto& page = tab.protections;
+    state.AddString("site", site.c_str());
+    state.AddBool("private", fPrivate);
+    state.AddBool("down", choices.shields.off);
+    state.AddInt32("blocking", choices.blockerOff ? 0 : choices.shields.blocking == "standard" ? 1
+        : choices.shields.blocking == "aggressive" ? 2 : -1);
+    state.AddString("default_level", LevelLabel(level));
+    state.AddBool("level_off", level == "off");
+    state.AddBool("cross_site_cookies", choices.crossSiteCookies);
+    state.AddBool("scripts_off", choices.shields.scriptsOff);
+    state.AddBool("fingerprinting_off", choices.fingerprintingOff);
+    state.AddBool("fingerprinting_choices", SiteFingerprintingChoices());
+    state.AddBool("https_only", choices.shields.httpsOnly);
+    state.AddBool("cookie_notices_shown", choices.shields.cookieNoticesShown);
+    state.AddInt32("stopped", int32(page.Stopped()));
+    state.AddInt32("cookies", int32(page.cookies));
+    state.AddInt32("https", int32(page.https));
+    state.AddInt32("hidden", int32(page.hidden));
+    state.AddBool("cookie_notice_hidden", page.cookieNoticeHidden);
+    for (const auto& entry : page.sites) {
+        BMessage row;
+        row.AddString("site", entry.site.c_str());
+        row.AddInt32("count", int32(entry.count));
+        for (const auto& reason : entry.reasons) {
+            row.AddString("reason", ReasonText(reason).c_str());
+            row.AddInt32("reason_count", int32(reason.count));
+        }
+        state.AddMessage("row", &row);
+    }
+    // Hiding rules other than cookie notices': the lists that hid part of
+    // the page (once per page each, so without a count).
+    if (!page.hidingLists.empty()) {
+        BMessage row;
+        row.AddString("site", "Hidden on this page");
+        for (const auto& list : page.hidingLists) {
+            const std::string title = ContentBlockerService::Shared().WhyBlocked(std::string(), list).title;
+            row.AddString("reason", (title.empty() ? list : title).c_str());
+            row.AddInt32("reason_count", 0);
+        }
+        state.AddMessage("row", &row);
+    }
+    return state;
+}
+
+std::string BrowserWindow::ProtectionsJSON(const Tab& tab) const
+{
+    using json = nlohmann::json;
+    const std::string site = ShieldSite(tab);
+    const auto choices = ShieldChoicesFor(site);
+    const auto& page = tab.protections;
+    json bySite = json::array();
+    for (const auto& entry : page.sites) {
+        json reasons = json::array();
+        for (const auto& reason : entry.reasons) {
+            json item = {{"kind", reason.kind}, {"why", ReasonText(reason)}, {"count", reason.count}};
+            if (!reason.list.empty()) item["list"] = reason.list;
+            if (!reason.cname.empty()) item["cname"] = reason.cname;
+            reasons.push_back(item);
+        }
+        bySite.push_back({{"site", entry.site}, {"count", entry.count}, {"reasons", reasons}});
+    }
+    json report = {{"url", tab.url}, {"site", site}, {"private", fPrivate}, {"blocked", page.blocked},
+        {"redirected", page.redirected}, {"cloaked", page.cloaked}, {"cookies", page.cookies}, {"https", page.https},
+        {"hidden", page.hidden}, {"badge", page.Stopped()}, {"cookieNoticeHidden", page.cookieNoticeHidden},
+        {"hidingLists", page.hidingLists}, {"by_site", bySite}};
+    if (!site.empty())
+        report["choices"] = {{"shieldsDown", choices.shields.off},
+            {"blocking", choices.blockerOff ? "off" : choices.shields.blocking.empty() ? "default" : choices.shields.blocking},
+            {"crossSiteCookies", choices.crossSiteCookies}, {"scriptsOff", choices.shields.scriptsOff},
+            {"fingerprintingOff", choices.fingerprintingOff}, {"httpsOnly", choices.shields.httpsOnly},
+            {"cookieNoticesShown", choices.shields.cookieNoticesShown}};
+    return report.dump();
+}
+}
+#endif

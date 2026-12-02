@@ -11,7 +11,8 @@ add_library(summit_core src/core/Address.cpp src/core/Protocol.cpp src/core/Hist
     src/core/ExtensionShortcut.cpp src/core/ExtensionUpdate.cpp src/core/UserAgent.cpp
     src/core/ExtensionPackage.cpp src/core/StoreOffer.cpp src/core/DownloadText.cpp src/core/DownloadHistory.cpp src/core/FormHistory.cpp src/core/Favicon.cpp src/core/InternalPages.cpp src/core/Zoom.cpp src/core/Suggest.cpp src/core/DevTools.cpp src/core/DevToolsFormat.cpp src/core/DevToolsElements.cpp src/core/PageSource.cpp
     src/core/Mcp.cpp src/core/McpHttp.cpp src/core/McpInspector.cpp src/core/WebAppManifest.cpp src/core/UpdateCheck.cpp src/core/Spelling.cpp src/core/PageLanguage.cpp src/core/TranslationModels.cpp src/core/LoadError.cpp src/core/ProfileLock.cpp src/core/BrowserProfiles.cpp
-    src/core/SafeBrowsing.cpp src/core/ReadingList.cpp src/core/ContentBlocker.cpp src/core/Fingerprinting.cpp)
+    src/core/SafeBrowsing.cpp src/core/ReadingList.cpp src/core/ContentBlocker.cpp src/core/Fingerprinting.cpp src/core/PrivacyStats.cpp
+    src/core/PageProtections.cpp)
 target_compile_features(summit_core PUBLIC cxx_std_20)
 target_link_libraries(summit_core PUBLIC OpenSSL::Crypto ${CMAKE_DL_LIBS})
 target_link_libraries(summit_core PRIVATE summit_cld2)
@@ -85,6 +86,9 @@ add_test(NAME summit_content_blocker COMMAND summit_content_blocker_tests ${CMAK
 add_executable(summit_fingerprinting_tests tests/FingerprintingTests.cpp)
 target_link_libraries(summit_fingerprinting_tests PRIVATE summit_core)
 add_test(NAME summit_fingerprinting COMMAND summit_fingerprinting_tests ${CMAKE_SOURCE_DIR}/resources/fingerprinting)
+add_executable(summit_privacy_stats_tests tests/PrivacyStatsTests.cpp)
+target_link_libraries(summit_privacy_stats_tests PRIVATE summit_core)
+add_test(NAME summit_privacy_stats COMMAND summit_privacy_stats_tests)
 add_executable(summit_update_tests tests/UpdateCheckTests.cpp)
 target_link_libraries(summit_update_tests PRIVATE summit_core)
 add_test(NAME summit_update COMMAND summit_update_tests)
@@ -151,7 +155,9 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Haiku")
         src/ui/SafeBrowsingService.cpp src/ui/BrowserWindowSafeBrowsing.cpp
         src/ui/ResponsiveDesign.cpp src/ui/BrowserWindowResponsive.cpp src/ui/BrowserWindowMobile.cpp
         src/ui/Profiles.cpp src/ui/BrowserWindowProfiles.cpp src/ui/BrowserWindowReadingList.cpp
-        src/ui/FingerprintingPreferences.cpp src/ui/ScrollingPanel.cpp)
+        src/ui/FingerprintingPreferences.cpp src/ui/ScrollingPanel.cpp
+        src/ui/PrivacyStatsService.cpp src/ui/BrowserWindowPrivacy.cpp src/ui/ShieldPanel.cpp src/ui/BrowserWindowShields.cpp src/ui/ProtectionEvents.cpp
+        src/ui/ContentBlockerPreferences.cpp src/ui/BlockElementWindow.cpp src/ui/BrowserWindowElementPicker.cpp)
     target_include_directories(Summit PRIVATE ${SUMMIT_WEBKIT_INCLUDE_DIR} /boot/system/develop/headers/private/netservices)
     target_compile_options(Summit PRIVATE -Wno-multichar)
     target_compile_definitions(Summit PRIVATE SUMMIT_MODERN_WEBKIT=$<BOOL:${SUMMIT_MODERN_WEBKIT}>)

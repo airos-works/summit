@@ -12,6 +12,10 @@
 #include "core/LoadError.h"
 #include "core/ProfileLock.h"
 #include "core/BrowserProfiles.h"
+#include "core/PageProtections.h"
+#include <algorithm>
+#include <iterator>
+#include <map>
 #include <set>
 #include <cstdlib>
 #include <ctime>
@@ -623,6 +627,97 @@ int main()
     CHECK(std::filesystem::file_size(path) == 7);
     CHECK(!profile.Save(path / "impossible.json", error) && !error.empty());
     CHECK(std::filesystem::file_size(path) == 7);
+
+    // The shield panel's choices per site (#319): "siteShields" keeps only
+    // what a site chose and is read back tolerantly; the blocker's and
+    // cross-site cookies' sites stay in their own lists.
+    {
+        Profile shields;
+        SiteShieldChoices choices;
+        CHECK(ApplyShieldChange(choices, "shields", 0) && choices.shields.off);
+        CHECK(ApplyShieldChange(choices, "content-blocker", 2) && choices.shields.blocking == "aggressive" && !choices.blockerOff);
+        CHECK(ApplyShieldChange(choices, "javascript", 0) && ApplyShieldChange(choices, "https-only", 1)
+            && ApplyShieldChange(choices, "cookie-notices", 0) && ApplyShieldChange(choices, "cross-site-cookies", 1));
+        CHECK(choices.shields.scriptsOff && choices.shields.httpsOnly && choices.shields.cookieNoticesShown && choices.crossSiteCookies);
+        CHECK(!ApplyShieldChange(choices, "notifications", 1));
+        CHECK(shields.SetShieldChoices("https://www.News.example/article", choices));
+        CHECK(!shields.SetShieldChoices("news.example", choices));
+        CHECK(!shields.SetShieldChoices("bad host", choices));
+        CHECK(shields.crossSiteCookieSites.count("news.example") && shields.siteShields.size() == 1);
+        SiteShieldChoices off;
+        CHECK(ApplyShieldChange(off, "content-blocker", 0) && off.blockerOff && off.shields.blocking.empty());
+        CHECK(shields.SetShieldChoices("tracker-heavy.example", off) && shields.contentBlockingOff.count("tracker-heavy.example")
+            && !shields.siteShields.count("tracker-heavy.example"));
+        CHECK(shields.ShieldSites() == std::set<std::string>({"news.example", "tracker-heavy.example"}));
+        // Shields down turn the protections off whatever else the site
+        // chose; scripts and HTTPS-only keep their choice.
+        auto policies = ShieldSitePolicies(choices);
+        std::map<std::string, int32_t> policy(policies.begin(), policies.end());
+        CHECK(policy.size() == 7 && policy["content-blocker"] == 0 && policy["cross-site-cookies"] == 1 && policy["fingerprinting"] == 0
+            && policy["cookie-notices"] == 0 && policy["annoyances"] == 0 && policy["javascript"] == 0 && policy["https-only"] == 1);
+        CHECK(ApplyShieldChange(choices, "shields", -1) && !choices.shields.off);
+        policies = ShieldSitePolicies(choices);
+        policy = std::map<std::string, int32_t>(policies.begin(), policies.end());
+        CHECK(policy["content-blocker"] == 2 && policy["annoyances"] == -1 && policy["fingerprinting"] == -1 && policy["cookie-notices"] == 0);
+        for (const auto& item : ShieldSitePolicies(SiteShieldChoices())) CHECK(item.second == -1);
+        CHECK(shields.Save(path, error));
+        auto read = Profile::Load(path, error);
+        CHECK(error.empty() && read.siteShields == shields.siteShields
+            && read.ShieldChoices("news.example") == shields.ShieldChoices("news.example"));
+        CHECK(read.ShieldChoices("news.example").shields.off && read.ShieldChoices("tracker-heavy.example").blockerOff
+            && read.ShieldChoices("other.example").empty());
+        // Forgetting a site takes every choice of it.
+        SiteShieldChoices forgotten = read.ShieldChoices("news.example");
+        CHECK(ApplyShieldChange(forgotten, "forget", -1) && forgotten.empty());
+        CHECK(read.SetShieldChoices("news.example", forgotten) && read.ShieldSites() == std::set<std::string>({"tracker-heavy.example"})
+            && read.crossSiteCookieSites.empty());
+        // Unusable sites and values, and fields a newer Summit may add, do
+        // not fail the profile.
+        { std::ofstream out(path); out << R"({"version":1,"tabs":[],"selected":0,"bookmarks":[],"history":[],"siteShields":{)"
+            R"("WWW.Example.com":{"blocking":"aggressive","future":{"x":1},"off":"yes"},"bad host":{"off":true},)"
+            R"("empty.example":{},"scripts.example":{"scriptsOff":true,"blocking":"off"},"list.example":[1]}})"; }
+        read = Profile::Load(path, error);
+        CHECK(error.empty() && read.siteShields.size() == 2 && read.siteShields.count("example.com")
+            && read.siteShields["example.com"].blocking == "aggressive" && !read.siteShields["example.com"].off
+            && read.siteShields["scripts.example"].scriptsOff && read.siteShields["scripts.example"].blocking.empty());
+        // A site without choices is not written.
+        read.siteShields["quiet.example"] = SiteShields();
+        CHECK(read.Save(path, error));
+        std::ifstream written(path);
+        const std::string text((std::istreambuf_iterator<char>(written)), std::istreambuf_iterator<char>());
+        CHECK(text.find("quiet.example") == std::string::npos && text.find("\"siteShields\"") != std::string::npos);
+    }
+    // What a page's shield panel lists (#319): counts by kind, requests by site.
+    {
+        PageProtections page;
+        CHECK(page.Empty() && page.Stopped() == 0);
+        CHECK(page.Add("blocked", "https://ads.tracker.example/a.js", "summit-network-1", ""));
+        CHECK(page.Add("blocked", "https://cdn.tracker.example/b.js", "summit-network-1", ""));
+        CHECK(page.Add("redirected", "https://www.analytics.example/ga.js", "summit-network-2", ""));
+        CHECK(page.Add("cloaked", "https://metrics.news.example/c", "", "news.tracker.example"));
+        CHECK(page.Add("cookies", "https://www.social.example/like", "", ""));
+        CHECK(page.Add("https", "https://news.example/", "", ""));
+        CHECK(page.Add("hidden", "https://news.example/", "summit-cookies-hiding", ""));
+        CHECK(page.Add("hidden", "https://news.example/", "summit-hiding", ""));
+        CHECK(page.Add("hidden", "https://news.example/", "summit-hiding", ""));
+        CHECK(!page.Add("unknown", "https://x.example/", "", ""));
+        CHECK(page.Stopped() == 4 && page.blocked == 2 && page.redirected == 1 && page.cloaked == 1 && page.cookies == 1
+            && page.https == 1 && page.hidden == 3 && page.cookieNoticeHidden
+            && page.hidingLists == std::vector<std::string>({"summit-hiding"}));
+        // A tracker's hosts are one site, the busiest first.
+        CHECK(page.sites.size() == 4 && page.sites[0].site == "tracker.example" && page.sites[0].count == 2
+            && page.sites[0].reasons.size() == 1 && page.sites[0].reasons[0].count == 2
+            && page.sites[0].reasons[0].list == "summit-network-1");
+        const auto news = std::find_if(page.sites.begin(), page.sites.end(), [](const auto& site) { return site.site == "news.example"; });
+        CHECK(news != page.sites.end() && news->count == 2 && news->reasons.size() == 2 && news->reasons[0].kind == "cloaked"
+            && news->reasons[0].cname == "news.tracker.example" && news->reasons[1].kind == "https");
+        page.Clear();
+        CHECK(page.Empty() && page.sites.empty() && !page.cookieNoticeHidden);
+        // A consent platform stopped by a cookie notice list: no notice shows.
+        CHECK(page.Add("blocked", "https://cdn.cookielaw.org/otSDKStub.js", "summit-cookies-network-1", "") && page.cookieNoticeHidden);
+        page.Clear();
+        CHECK(page.Add("blocked", "https://ads.example/a.js", "summit-network-1", "") && !page.cookieNoticeHidden);
+    }
 
     // #93: every save keeps the file it replaces, and the day's first save a
     // dated copy; a damaged profile loads from the newest readable copy.

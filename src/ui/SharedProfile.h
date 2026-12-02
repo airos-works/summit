@@ -9,6 +9,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <set>
 #include <string>
 #include <thread>
@@ -42,6 +43,9 @@ public:
         kUpdateCheckChanged = 1 << 9,
         // Reading List (#156): an item added, removed, read or saved offline.
         kReadingListChanged = 1 << 10,
+        // A site's shield choices changed (#319): saved ones, or a private
+        // window's for the private session ("site", "private").
+        kShieldsChanged = 1 << 11,
     };
     // An extension in the Extensions window, for the cards on store pages.
     struct InstalledExtensionInfo {
@@ -89,6 +93,16 @@ public:
     double SiteZoom(const std::string& key, bool privateBrowsing) const;
     void SetSiteZoom(const std::string& key, double zoom, bool privateBrowsing, const BMessenger& sender);
     void ClearPrivateSession();
+    // A site's shield choices (#319, site as CrossSiteCookieSite() gives it):
+    // the saved ones, or in private windows the private session's when it
+    // changed them (ChangePrivateShieldChoices).
+    SiteShieldChoices ShieldChoices(const std::string& site, bool privateBrowsing) const;
+    // Changes the private session's choices for site (made from the saved
+    // ones on its first change, or nothing when create is false and it has
+    // none) and announces kShieldsChanged; the choices after the change.
+    // Nothing is saved: they are forgotten with the private session.
+    std::optional<SiteShieldChoices> ChangePrivateShieldChoices(const std::string& site,
+        const std::function<void(SiteShieldChoices&)>& change, bool create);
     // Forgets every visited page: the history list, the History page written
     // from it and the icons of sites that are not bookmarked.
     void ClearHistory(const BMessenger& sender);
@@ -200,6 +214,7 @@ private:
     std::set<std::string> fDownloadUIHiddenBy;
     std::map<std::string, InstalledExtensionInfo> fInstalledExtensions;
     std::map<std::string, double> fPrivateZoom;
+    std::map<std::string, SiteShieldChoices> fPrivateShields;
     bool fWritable = true;
     std::unique_ptr<FormHistory> fForms;
     std::map<uint64, WindowSession> fSessions;

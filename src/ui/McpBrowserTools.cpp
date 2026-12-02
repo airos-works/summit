@@ -236,6 +236,16 @@ void RegisterMcpBrowserTools(mcp::Server& server, const std::shared_ptr<McpConte
         Schema(),
         [](const Json&) { return ToolResult::Data({{"windows", AllTabs()}}); }});
 
+    server.Add({"page_protections",
+        "What Summit's protections did on a tab's page (#319), as its shield panel shows it: requests blocked, served "
+        "a stand-in (redirected) and stopped as cloaked trackers (CNAME aliases) - the shield's badge is their sum -, "
+        "cross-site cookies withheld, HTTPS upgrades, hiding lists that hid something (and whether a cookie notice was "
+        "hidden); by_site groups the requests by site with why (the filter list), most first; choices are the "
+        "site's own (shields down, blocking level, cross-site cookies, scripts, fingerprinting, HTTPS only). Counts "
+        "start with each page load.",
+        Schema().String("tab", kTabArgument),
+        [](const Json& arguments) { return ToolResult::Data(AskTab(McpResolveTab(arguments), {{"action", "protections"}})); }});
+
     server.Add({"open_tab",
         "Opens a tab (in the front window, or the given window) with an address or search text.",
         Schema().String("url", "Address (or text to search for); omitted: the new tab page", false)

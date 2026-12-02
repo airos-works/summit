@@ -10,6 +10,7 @@
 #include "Messages.h"
 #include "McpService.h"
 #include "SafeBrowsingService.h"
+#include "ContentBlockerPreferences.h"
 #include "ContentBlockerService.h"
 #include "FingerprintingPreferences.h"
 #include "ScrollingPanel.h"
@@ -55,7 +56,7 @@ constexpr uint32 homeEdited = 'phed', useStartPage = 'phsp', bookmarksBarToggled
     mcpCopy = 'pmcc', mcpNewToken = 'pmnt', mcpNewTokenConfirmed = 'pmnc', checkForUpdatesToggled = 'pupd',
     siteBlock = 'pssb', siteRemove = 'pssr', protocolSelected = 'ppse', protocolRemove = 'pprm',
     preventTrackingToggled = 'pptr', httpsFirstToggled = 'phtf', cookieSiteSelected = 'pcss', cookieSiteAdd = 'pcsa', cookieSiteRemove = 'pcsr',
-    cookieSiteEdited = 'pcse';
+    cookieSiteEdited = 'pcse', privacyStatsToggled = 'ppst';
 enum SiteColumn { kSiteColumn, kPermissionColumn, kSettingColumn };
 
 std::string SizeLabel(uintmax_t bytes)
@@ -397,6 +398,13 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
     auto* httpsHint = new BStringView("https-first-hint", "http:// addresses are tried over https first; a site without "
         "HTTPS loads as before (#160).");
     httpsHint->SetHighUIColor(B_PANEL_TEXT_COLOR, B_DARKEN_2_TINT);
+    // The start page's privacy statistics (#342); its Hide link turns this off.
+    fShowPrivacyStats = new BCheckBox("show-privacy-stats", "Show privacy statistics on the start page",
+        new BMessage(privacyStatsToggled));
+    fShowPrivacyStats->SetValue(B_CONTROL_ON);
+    auto* statsHint = new BStringView("show-privacy-stats-hint", "Trackers and ads blocked in the last 30 days; "
+        "History › Show Privacy Report has the details.");
+    statsHint->SetHighUIColor(B_PANEL_TEXT_COLOR, B_DARKEN_2_TINT);
     auto* linkHint = new BStringView("link-tracking-hint", "Private windows also remove click-tracking parameters "
         "(fbclid, gclid, …) from the addresses they open.");
     linkHint->SetHighUIColor(B_PANEL_TEXT_COLOR, B_DARKEN_2_TINT);
@@ -432,6 +440,8 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
             .Add(linkHint)
             .Add(fHttpsFirst)
             .Add(httpsHint)
+            .Add(fShowPrivacyStats)
+            .Add(statsHint)
         .End()
         .AddStrut(6)
         // Fingerprinting protection (#322, #323).
@@ -691,6 +701,12 @@ void PreferencesWindow::MessageReceived(BMessage* message)
             fOwner.SendMessage(&changed);
             break;
         }
+        case privacyStatsToggled: {
+            BMessage changed(kPreferencesChanged);
+            changed.AddBool("show_privacy_stats", fShowPrivacyStats->Value() == B_CONTROL_ON);
+            fOwner.SendMessage(&changed);
+            break;
+        }
         case preventTrackingToggled: {
             BMessage changed(kPreferencesChanged);
             changed.AddBool("prevent_cross_site_tracking", fPreventTracking->Value() == B_CONTROL_ON);
@@ -838,9 +854,10 @@ void PreferencesWindow::MessageReceived(BMessage* message)
             break;
         case clearHistory: {
             const std::string text = ClearSince() ? "Clear your history of " + ClearRangeText() + "?\n\nThe pages you visited "
-                "then are forgotten, and what you typed in forms then. Bookmarks and open tabs are kept." : std::string("Clear your "
-                "history?\n\nEvery page you have visited is forgotten, with the icons of sites you have not bookmarked and what "
-                "you typed in forms. Bookmarks and open tabs are kept.");
+                "then are forgotten, what you typed in forms then and the privacy statistics of those days. Bookmarks and open "
+                "tabs are kept." : std::string("Clear your history?\n\nEvery page you have visited is forgotten, with the icons "
+                "of sites you have not bookmarked, what you typed in forms and the privacy statistics. Bookmarks and open tabs "
+                "are kept.");
             auto* alert = new BAlert("Clear History", text.c_str(),
                 "Cancel", "Clear History", nullptr, B_WIDTH_AS_USUAL, B_WARNING_ALERT);
             alert->SetShortcut(0, B_ESCAPE);
@@ -925,6 +942,8 @@ void PreferencesWindow::MessageReceived(BMessage* message)
             }
 #if SUMMIT_MODERN_WEBKIT
             if (auto* browsing = dynamic_cast<BrowsingPreferences*>(FindView("Browsing"))) browsing->ShowState(*message);
+            // The sites with their own protection choices (#319).
+            if (auto* blocker = dynamic_cast<ContentBlockerPreferences*>(FindView("content-blocker"))) blocker->ShowState(*message);
 #endif
             // The browser changed a setting (the current page, or View › Bookmarks Bar).
             const char* home = nullptr;
@@ -979,6 +998,8 @@ void PreferencesWindow::MessageReceived(BMessage* message)
             if (bool prevent = true; fPreventTracking && message->FindBool("prevent_cross_site_tracking", &prevent) == B_OK)
                 fPreventTracking->SetValue(prevent ? B_CONTROL_ON : B_CONTROL_OFF);
             if (fFingerprinting) fFingerprinting->ShowState(*message);
+            if (bool show = true; fShowPrivacyStats && message->FindBool("show_privacy_stats", &show) == B_OK)
+                fShowPrivacyStats->SetValue(show ? B_CONTROL_ON : B_CONTROL_OFF);
             if (fCookieSites && message->GetBool("has_cross_site_cookie_sites", false)) {
                 std::vector<std::string> sites;
                 const char* site = nullptr;

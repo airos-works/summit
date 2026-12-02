@@ -669,7 +669,14 @@ void BrowserWindow::RefreshNoticeBar()
     // A notice for the whole window (#93), when its tab has none.
     if (TranslationNotice(*tab)) return;
     if (!fWindowNotice.empty()) {
-        fNoticeBar->SetNotice(fWindowNotice, {{"OK", new BMessage(kDismissWindowNotice)}});
+        std::vector<std::pair<std::string, BMessage*>> buttons;
+        for (const auto& [label, reply] : fWindowNoticeButtons) {
+            auto* dismiss = new BMessage(kDismissWindowNotice);
+            dismiss->AddMessage("reply", &reply);
+            buttons.emplace_back(label, dismiss);
+        }
+        if (buttons.empty()) buttons.emplace_back("OK", new BMessage(kDismissWindowNotice));
+        fNoticeBar->SetNotice(fWindowNotice, std::move(buttons));
         return;
     }
     if (fSoftwareRenderingNoticePending) {
