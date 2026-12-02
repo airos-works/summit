@@ -61,6 +61,11 @@ if [ "$SUMMIT_ARCH" = arm64 ] && [ "$PGO_GENERATE" = OFF ]; then
     LTO_MODE=thin
     LINK_RELEASE+=",--thinlto-jobs=16,--thinlto-cache-dir=$SUMMIT_ENGINE_BUILD/thinlto-cache"
     LINK_RELEASE+=",--thinlto-cache-policy=prune_after=168h:cache_size_bytes=20g"
+    # With a profile, the code generation also splits the never-run blocks of hot functions out
+    # (.text.split): libWPEWebKit's hot code 20 -> 12 MB, Speedometer 11.39 against 11.05, five
+    # alternating rounds (summit#308).
+    # Identical code folding (--icf=safe) stalled Speedometer's TodoMVC-WebComponents.
+    [ -z "$PGO_USE" ] || LINK_RELEASE+=",-mllvm,-split-machine-functions"
 fi
 if [ -f "$SUMMIT_ENGINE_BUILD/CMakeCache.txt" ] &&
     { ! grep -qx "SUMMIT_ANDROID_PGO_GENERATE:BOOL=$PGO_GENERATE" "$SUMMIT_ENGINE_BUILD/CMakeCache.txt" ||

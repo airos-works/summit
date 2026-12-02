@@ -96,7 +96,8 @@ build produces one APK per staged ABI.
   OpenSSL as the crypto backend (as on air/OS) and WebXR off. arm64 builds
   with ThinLTO (the link generates the code: ~6 minutes and ~30 GB for
   libWPEWebKit from scratch, less with `thinlto-cache`) except for
-  instrumented PGO builds; x86_64 without. `SUMMIT_ENGINE_CMAKE_EXTRA`
+  instrumented PGO builds, and with a profile splits hot functions' cold
+  blocks out; x86_64 without. `SUMMIT_ENGINE_CMAKE_EXTRA`
   adds CMake options; cerbero re-splits arguments at spaces, so a value
   must not hold one.
 - `stage-engine.py` copies only the libraries the engine needs (the NEEDED
@@ -925,6 +926,13 @@ Measured on 30 November 2026:
   trial on 29 Nov had shown nothing, but over WebDriver, two pairs, before
   the thread placement and page-fault work. Instrumented builds
   (`SUMMIT_ANDROID_PGO=generate`) and x86_64 (not measured) stay without.
+  With the profile, the ThinLTO code generation also splits the never-run
+  blocks of hot functions out to `.text.split` (`-split-machine-functions`):
+  libWPEWebKit's hot code shrinks from 20 to 12 MB, Speedometer 11.39
+  against 11.05 (+3.1 %), five alternating rounds, every run ahead.
+  Identical code folding (`--icf=safe`, 5.6 MB less code) stalled
+  Speedometer at step 8 of 580 (TodoMVC-WebComponents, an empty list, no
+  crash) and is not used.
   Also measured: Chrome's renderer main thread runs at a higher clock on the
   same pages (2.57 against 2.46 GHz on the X2, time-weighted), and an app
   cannot ask for more here: this phone has no ADPF hint sessions and a
@@ -957,8 +965,9 @@ Measured on 30 November 2026:
 Next, in order:
 
 1. Speed and power on the phone, release builds: Speedometer 3.1 against
-   Chrome (#308: ~11.1 with the page's threads placed by core class,
-   libpas keeping empty pages 10 s, hot code linked together and ThinLTO,
+   Chrome (#308: ~11.4 with the page's threads placed by core class,
+   libpas keeping empty pages 10 s, hot code linked together, ThinLTO and
+   cold blocks split out,
    against Chrome's ~15; the rest is broad
    engine throughput, WebCore's DOM,
    layout and event paths 1.6-2.9x Chrome's on the same core; a PGO
