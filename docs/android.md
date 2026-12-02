@@ -871,10 +871,18 @@ Measured on 30 November 2026:
   rendering time -11 % each; the compositor alone 10.32 / 10.32, the
   painters alone nothing), and Summit's estimated CPU energy for a run 4.58
   against 4.80 mAh. Hidden tabs and Summit in the
-  background are left to Android. Debug builds: `SUMMIT_WEB_MAIN_CPUS`
+  background are left to Android. The scheduler keeps the main thread on an
+  A710 for as long as the fallback mask allows, also after the X2 is back:
+  in TodoMVC-Preact-Complex-DOM it ran on the X2 48 % of its time
+  (`kit/pfcpu.py`). While the page is busy (the thread used over 10 % of a
+  core in the last half second) and on the fallback, the helper now tries
+  to pin it every 50 ms, not every half second (3 Dec 2026): Speedometer
+  11.49 against 11.39, five alternating rounds, every run ahead; the X2
+  alone, without the fallback, 9.22. Debug builds: `SUMMIT_WEB_MAIN_CPUS`
   (`off`, `prime`, `big` or a CPU list), `SUMMIT_WEB_JIT_CPUS` (`off` or a
-  CPU list for the middle-core threads) and `SUMMIT_WEB_MID_THREADS`
-  (thread name prefixes) in `files/summit.env`.
+  CPU list for the middle-core threads), `SUMMIT_WEB_MID_THREADS`
+  (thread name prefixes) and `SUMMIT_WEB_FAST_REPIN=0` (only the
+  half-second check) in `files/summit.env`.
 - WebKit's trace points are Android trace sections
   (`wtf/android/SystemTracingAndroid.cpp`): with app tracing on, perfetto
   shows the web process's rendering updates, style, layout, painting,
@@ -939,7 +947,11 @@ Measured on 30 November 2026:
   `--lto-cs-profile-file`: with the cache, that relink gave a library
   byte-identical to the one without the profile. The instrumented relink
   also needs `-z keep-text-section-prefix` and function splitting off
-  (`thunk creation not converged`).
+  (`thunk creation not converged`). JavaScriptCore's own options
+  (`JSC_*` in `files/summit.env`, which it reads on Android too) gained
+  nothing either: two FTL compiler threads or four GC markers instead of
+  seven and eight (11.56 and 11.55 against 11.50), tier-up thresholds
+  halved or doubled (`jitPolicyScale` 0.5: 11.35, 2: 11.47, against 11.48).
   Also measured: Chrome's renderer main thread runs at a higher clock on the
   same pages (2.57 against 2.46 GHz on the X2, time-weighted), and an app
   cannot ask for more here: this phone has no ADPF hint sessions and a
@@ -972,7 +984,7 @@ Measured on 30 November 2026:
 Next, in order:
 
 1. Speed and power on the phone, release builds: Speedometer 3.1 against
-   Chrome (#308: ~11.4 with the page's threads placed by core class,
+   Chrome (#308: ~11.5 with the page's threads placed by core class,
    libpas keeping empty pages 10 s, hot code linked together, ThinLTO and
    cold blocks split out,
    against Chrome's ~15; the rest is broad

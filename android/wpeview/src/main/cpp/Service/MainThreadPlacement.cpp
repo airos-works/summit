@@ -28,7 +28,12 @@
 // kernel then refuses a mask of only parked cores and breaks the pin, and the
 // thread ran on the A510s: a Speedometer-style step that toggles one class
 // took 2.7 ms against 1.5 ms on the middle cores. While the prime core is
-// parked, the thread may use the next class too. JavaScriptCore's compiler
+// parked, the thread may use the next class too. The scheduler keeps it on a
+// middle core for as long as that mask allows (half of its time in
+// Speedometer's TodoMVC-Preact-Complex-DOM), so while the page is busy the
+// helper tries to pin it again every 50 ms, not every half second:
+// Speedometer 11.49 against 11.39, five alternating rounds, every run ahead
+// (only the prime core, without the fallback: 9.22). JavaScriptCore's compiler
 // and collector helper threads, the canvas raster thread, the compositor and
 // the tile painters get that class while the page is on screen (see
 // jitCores() and isMiddleCoreThread()).
@@ -286,6 +291,33 @@ void releaseInheritedPins(pid_t mainTid, const cpu_set_t& pinned, const cpu_set_
     closedir(directory);
 }
 
+// The thread's time on a CPU so far (ns), from schedstat.
+long long threadRunTime(pid_t tid)
+{
+    char path[64];
+    snprintf(path, sizeof(path), "/proc/self/task/%d/schedstat", tid);
+    int fd = open(path, O_RDONLY | O_CLOEXEC);
+    if (fd < 0)
+        return -1;
+    char buffer[64] = {};
+    ssize_t length = read(fd, buffer, sizeof(buffer) - 1);
+    close(fd);
+    return length > 0 ? strtoll(buffer, nullptr, 10) : -1;
+}
+
+// Pins the main thread to the fastest cores; while those are parked (the
+// kernel refuses the mask), to the next class too. True when pinned.
+bool pinMainThread(pid_t tid, const cpu_set_t& pinned, const cpu_set_t& whileParked)
+{
+    cpu_set_t current;
+    if (!sched_getaffinity(tid, sizeof(current), &current) && CPU_EQUAL(&current, &pinned))
+        return true;
+    if (!sched_setaffinity(tid, sizeof(pinned), &pinned))
+        return true;
+    sched_setaffinity(tid, sizeof(whileParked), &whileParked);
+    return false;
+}
+
 } // namespace
 
 void start()
@@ -311,23 +343,41 @@ void start()
         auto* hasVisiblePage = reinterpret_cast<HasVisiblePage*>(
             dlsym(RTLD_DEFAULT, "webkit_summit_web_process_has_visible_page"));
         bool wasOnScreen = false;
+        long long lastRunTime = threadRunTime(mainTid);
+        // SUMMIT_WEB_FAST_REPIN=0 (debug builds): only the half-second check.
+        static const bool fastRepin = [] {
+            const char* spec = getenv("SUMMIT_WEB_FAST_REPIN");
+            return !spec || strcmp(spec, "0");
+        }();
         for (;;) {
             bool onScreen = inTopApp(mainTid) && (!hasVisiblePage || hasVisiblePage());
+            bool pinnedNow = true;
             if (onScreen) {
-                cpu_set_t current;
                 // The kernel narrows masks to the cores that are not parked at
                 // the moment and refuses one of parked cores only.
-                if (sched_getaffinity(mainTid, sizeof(current), &current) || !CPU_EQUAL(&current, &pinned)) {
-                    if (sched_setaffinity(mainTid, sizeof(pinned), &pinned))
-                        sched_setaffinity(mainTid, sizeof(whileParked), &whileParked);
-                }
+                pinnedNow = pinMainThread(mainTid, pinned, whileParked);
                 releaseInheritedPins(mainTid, whileParked, all, placeJIT ? &jit : nullptr);
             } else if (wasOnScreen) {
                 sched_setaffinity(mainTid, sizeof(all), &all);
                 releaseInheritedPins(mainTid, whileParked, all, nullptr);
             }
             wasOnScreen = onScreen;
-            usleep(onScreen ? 500000 : 2000000);
+            long long runTime = threadRunTime(mainTid);
+            bool busy = runTime - lastRunTime > 50'000'000; // over 10 % of the last half second
+            lastRunTime = runTime;
+            if (!onScreen || pinnedNow || !busy || !fastRepin) {
+                usleep(onScreen ? 500000 : 2000000);
+                continue;
+            }
+            // On the fallback cores while the page is busy: the scheduler
+            // keeps the thread on a middle core for as long as the mask allows
+            // it, also once the prime core is back, so try to pin again every
+            // 50 ms until the kernel takes the mask (the next check measures
+            // the work over these 500 ms).
+            for (int i = 0; i < 10 && !pinnedNow; ++i) {
+                usleep(50000);
+                pinnedNow = pinMainThread(mainTid, pinned, whileParked);
+            }
         }
     }).detach();
 }
