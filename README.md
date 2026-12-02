@@ -39,18 +39,18 @@ runs WebPositive and other `BWebView` programs on Summit's engine
 <!-- airos-ci:latest-builds:start -->
 ## Latest builds
 
-Built automatically by air/OS CI from commit `d288a5a` on 2026-12-02 ([all files](https://github.com/airos-works/summit/releases/tag/latest)).
+Built automatically by air/OS CI from commit `9fe219b` on 2026-12-02 ([all files](https://github.com/airos-works/summit/releases/tag/latest)).
 
 | Architecture | Package |
 |---|---|
-| arm64 | [summit-0.1.0.git20261202.0243-1-arm64.hpkg](https://github.com/airos-works/summit/releases/download/latest/summit-0.1.0.git20261202.0243-1-arm64.hpkg) |
-| arm64 | [summit_webkit-1.10.1.git20261202.0243-1-arm64.hpkg](https://github.com/airos-works/summit/releases/download/latest/summit_webkit-1.10.1.git20261202.0243-1-arm64.hpkg) |
-| arm64 | [summit_webkitlegacy-1.10.1.git20261202.0243-1-arm64.hpkg](https://github.com/airos-works/summit/releases/download/latest/summit_webkitlegacy-1.10.1.git20261202.0243-1-arm64.hpkg) |
-| x86_64 | [summit-0.1.0.git20261202.0243-1-x86_64.hpkg](https://github.com/airos-works/summit/releases/download/latest/summit-0.1.0.git20261202.0243-1-x86_64.hpkg) |
-| x86_64 | [summit_webkit-1.10.1.git20261202.0243-1-x86_64.hpkg](https://github.com/airos-works/summit/releases/download/latest/summit_webkit-1.10.1.git20261202.0243-1-x86_64.hpkg) |
-| x86_64 | [summit_webkitlegacy-1.10.1.git20261202.0243-1-x86_64.hpkg](https://github.com/airos-works/summit/releases/download/latest/summit_webkitlegacy-1.10.1.git20261202.0243-1-x86_64.hpkg) |
+| arm64 | [summit-0.1.0.git20261202.0603-1-arm64.hpkg](https://github.com/airos-works/summit/releases/download/latest/summit-0.1.0.git20261202.0603-1-arm64.hpkg) |
+| arm64 | [summit_webkit-1.10.1.git20261202.0603-1-arm64.hpkg](https://github.com/airos-works/summit/releases/download/latest/summit_webkit-1.10.1.git20261202.0603-1-arm64.hpkg) |
+| arm64 | [summit_webkitlegacy-1.10.1.git20261202.0603-1-arm64.hpkg](https://github.com/airos-works/summit/releases/download/latest/summit_webkitlegacy-1.10.1.git20261202.0603-1-arm64.hpkg) |
+| x86_64 | [summit-0.1.0.git20261202.0603-1-x86_64.hpkg](https://github.com/airos-works/summit/releases/download/latest/summit-0.1.0.git20261202.0603-1-x86_64.hpkg) |
+| x86_64 | [summit_webkit-1.10.1.git20261202.0603-1-x86_64.hpkg](https://github.com/airos-works/summit/releases/download/latest/summit_webkit-1.10.1.git20261202.0603-1-x86_64.hpkg) |
+| x86_64 | [summit_webkitlegacy-1.10.1.git20261202.0603-1-x86_64.hpkg](https://github.com/airos-works/summit/releases/download/latest/summit_webkitlegacy-1.10.1.git20261202.0603-1-x86_64.hpkg) |
 
-Install with `pkgman install <file>`, or copy the file into `/boot/system/packages`. Haiku SDK: x86_64 hrev60207-3128-gea8cfba2e4, arm64 hrev60207-3052-gc09dbbe980.
+Install with `pkgman install <file>`, or copy the file into `/boot/system/packages`. Haiku SDK: x86_64 hrev60207-3156-g919fb01868, arm64 hrev60207-3156-g919fb01868.
 <!-- airos-ci:latest-builds:end -->
 
 <!-- airos-ci:haiku-builds:start -->
