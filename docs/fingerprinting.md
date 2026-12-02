@@ -164,9 +164,12 @@ unrestricted on a protected one.
 - A page's own cookies, the IP address and server-side signals are not
   fingerprinting. fingerprint.com's demo still recognises the X399 in a new
   session and in a private window: same IP, and a user agent only Haiku sends.
-- The screen as the window (Safari's choice) is a rare value in itself (Cover
-  Your Tracks: 18 bits for 1121x538), but it changes with the window and says
-  nothing about the display.
+- The screen as the window (Safari's choice) is a rare value in itself. Cover
+  Your Tracks counts the X399's real 1920x1080 at 9.75 bits and its 1121x538
+  window at 18.38. Any page can read the window's size from `innerWidth` and
+  `innerHeight` anyway, so reporting it as the screen tells a script nothing
+  new. It also hides the display and changes when the window does. A test
+  that scores only the screen still rates it worse.
 - `document.fonts.check()` answers true for any installed family on every
   WebKit, protected or not: it only checks `@font-face` loads.
 
@@ -223,12 +226,61 @@ WebGL strings were the same either way, because Summit already reduced them.
   in both sessions.
 - **CreepJS:** reports "rgba noise" on canvas, the window as the screen and
   "Apple GPU".
-- **Cover Your Tracks:**
-  - canvas, WebGL and AudioContext show as "randomized by first party
-    domain";
-  - the browser is still "unique" because of the Haiku user agent (18.4
-    bits) and platform; the Limits section above explains why;
-  - fingerprint.com's ID comes from the server side, also explained there.
+- **Cover Your Tracks:** see the next table.
+- **fingerprint.com:** its ID comes from the server side; the Limits section
+  explains why protection cannot change it.
+- **browserleaks** no longer has an audio test (December 2026). Cover Your
+  Tracks, CreepJS and the fixture check Web Audio instead.
+
+**Cover Your Tracks, bits of identifying information, protection off and
+on.** The Pi 4 runs CI's arm64 packages of 2d79b5bb.
+
+| | X399 off | X399 on | Pi 4 off | Pi 4 on |
+|---|---|---|---|---|
+| canvas hash | 18.39 | 0.92 (randomized) | 18.39 | 0.92 (randomized) |
+| WebGL hash | 18.39 | 0.99 (randomized) | 18.39 | 0.99 (randomized) |
+| AudioContext | 18.39 | 1.4 (randomized) | 18.39 | 1.4 (randomized) |
+| screen | 9.75 (1920x1080) | 18.38 (the window) | 18.39 (640x480) | 18.39 (the window) |
+| platform "Haiku" | 16.07 | 17.38 | 16.39 | 16.81 |
+| hardware concurrency | 2.02 (8) | 2.02 (8) | 2.01 (4) | 2.02 (8) |
+| fonts, WebGL vendor, language, Accept, device memory | 3.73, 3.05, 6.25, 7.97, 0.98 | same | same | same |
+| verdict | unique | unique | unique | unique |
+
+- 18.39 bits is the most the test can give: it means no other browser in its
+  sample matched.
+- Without protection, three values each identify the machine on every site:
+  the canvas, WebGL and audio hashes.
+- With protection, those three become per site and per session.
+- The browser stays "unique" because of the Haiku platform, which only a user
+  agent preset (#123) hides, and the window size.
+- The platform's bits change between runs because the test's sample grows.
+
+**arm64** (Raspberry Pi 4, V3D, CI packages of 2d79b5bb, 3 December 2026, the
+same profile set-up as on the X399):
+
+- The fixture agrees with the X399 table above:
+  - the same values on reload;
+  - every hash and measureText value different on the excepted site;
+  - the excepted site gets the unprotected values exactly.
+- Values that change:
+  - hardwareConcurrency 4 becomes 8;
+  - the 640 x 480 screen becomes the window;
+  - WebGL extensions go from 29 to 21, without WEBGL_debug_shaders;
+  - the worker's values follow the page's.
+- V3D has no WebGPU adapter.
+- With protection off, both sites read the same values.
+- CreepJS: FP ID 78ac951c…, "13% rgba noise", the window as the screen,
+  8 cores.
+
+**Pages, protection on** (X399):
+
+- Google Maps draws its WebGL vector map.
+- A public Google Doc ("How Blink works") lays out and draws its canvas text.
+- Figma: the community pages load, and two public prototypes draw in Figma's
+  WebGL viewer. The editor needs a sign-in, so it was not tried.
+- Excalidraw: a rectangle drawn with the pointer shows on screen, is kept in
+  the scene and reads back from the canvas.
+- slither.io connects, plays and draws.
 
 **Performance** (protection on vs off, same build, ABBA):
 
