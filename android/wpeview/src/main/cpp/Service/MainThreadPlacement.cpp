@@ -29,7 +29,8 @@
 // thread ran on the A510s: a Speedometer-style step that toggles one class
 // took 2.7 ms against 1.5 ms on the middle cores. While the prime core is
 // parked, the thread may use the next class too. JavaScriptCore's compiler
-// threads get that class while the page is on screen (see jitCores()).
+// threads and the canvas raster thread get that class while the page is on
+// screen (see jitCores() and isMiddleCoreThread()).
 
 #include "MainThreadPlacement.h"
 
@@ -45,6 +46,7 @@
 #include <dlfcn.h>
 #include <fcntl.h>
 #include <sched.h>
+#include <string>
 #include <thread>
 #include <unistd.h>
 #include <vector>
@@ -219,6 +221,37 @@ bool jitCores(const cpu_set_t& pinned, const cpu_set_t& whileParked, cpu_set_t& 
     return CPU_COUNT(&set);
 }
 
+// Which threads get the middle cores: the JIT's and the canvas raster thread
+// (summit#307), which ran on the X2 47 % of the time in Speedometer's
+// Charts-chartjs, taking turns with the main thread pinned there; on the
+// A710s the three canvas suites scored 9.55 against 9.09 (four alternating
+// rounds). SUMMIT_WEB_MID_THREADS (debug builds): comma-separated thread
+// name prefixes.
+bool isMiddleCoreThread(pid_t tid)
+{
+    static const std::vector<std::string> prefixes = [] {
+        std::vector<std::string> result;
+        const char* spec = getenv("SUMMIT_WEB_MID_THREADS");
+        std::string list = spec && *spec ? spec : "JITWorker,CanvasRaster";
+        size_t start = 0;
+        while (start <= list.size()) {
+            size_t comma = list.find(',', start);
+            std::string item = list.substr(start, comma == std::string::npos ? std::string::npos : comma - start);
+            if (!item.empty())
+                result.push_back(item);
+            if (comma == std::string::npos)
+                break;
+            start = comma + 1;
+        }
+        return result;
+    }();
+    for (auto& prefix : prefixes) {
+        if (threadNameStartsWith(tid, prefix.c_str()))
+            return true;
+    }
+    return false;
+}
+
 // Threads other than the main thread whose mask is within the pinned cores
 // inherited it: they get every core again (the kernel keeps them within the
 // process's cpuset). With jit set, JITWorker threads get those cores instead.
@@ -234,7 +267,7 @@ void releaseInheritedPins(pid_t mainTid, const cpu_set_t& pinned, const cpu_set_
         cpu_set_t current;
         if (sched_getaffinity(tid, sizeof(current), &current))
             continue;
-        if (jit && threadNameStartsWith(tid, "JITWorker")) {
+        if (jit && isMiddleCoreThread(tid)) {
             if (!CPU_EQUAL(&current, jit))
                 sched_setaffinity(tid, sizeof(*jit), jit);
             continue;

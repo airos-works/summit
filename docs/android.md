@@ -854,10 +854,14 @@ Measured on 30 November 2026:
   the time in Speedometer; while the page is on screen they now take the
   middle class of cores (the A710s here, none on SoCs with two classes):
   Speedometer 8.79 / 8.80 / 8.75 / 8.89 against 8.49 / 8.81 / 8.55 / 8.65
-  (+2 %, script time -3.5 %). Hidden tabs and Summit in the background are
-  left to Android. Debug builds: `SUMMIT_WEB_MAIN_CPUS` (`off`, `prime`,
-  `big` or a CPU list) and `SUMMIT_WEB_JIT_CPUS` (`off` or a CPU list) in
-  `files/summit.env`.
+  (+2 %, script time -3.5 %). The canvas raster thread (#307) takes them
+  too: it ran on the X2 47 % of the time in Charts-chartjs, taking turns
+  with the main thread; the three canvas suites scored 9.55 against 9.09
+  (four alternating rounds, rendering -7 %). Hidden tabs and Summit in the
+  background are left to Android. Debug builds: `SUMMIT_WEB_MAIN_CPUS`
+  (`off`, `prime`, `big` or a CPU list), `SUMMIT_WEB_JIT_CPUS` (`off` or a
+  CPU list for the middle-core threads) and `SUMMIT_WEB_MID_THREADS`
+  (thread name prefixes) in `files/summit.env`.
 - WebKit's trace points are Android trace sections
   (`wtf/android/SystemTracingAndroid.cpp`): with app tracing on, perfetto
   shows the web process's rendering updates, style, layout, painting,
