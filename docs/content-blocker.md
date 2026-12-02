@@ -210,8 +210,10 @@ start in these runs with the blocker off too: not the blocker.
 
 **Raspberry Pi 4** (4 GB, air/OS hrev60207+2968, CI packages of 1a39a84f,
 one network list): converting 2.8 s, compiling 21.9 s + 3.8 s; the browser's
-process went from 80 MB to 410 MB during the first compile (and kept it, since
-fixed). Ten Wikipedia tabs: used memory 2787 MiB off, 2825 MiB Standard;
+process went from 80 MB to 410 MB during the first compile and kept it. With
+the memory given back and two network parts (7affdc77; CI packages of
+d288a5ab): 18 MB at the start, 275 MB at the peak, 59 MB afterwards;
+converting 2.7 s, compiling 12.5 + 13.1 s (network) and 4.0 s (hiding). Ten Wikipedia tabs: used memory 2787 MiB off, 2825 MiB Standard;
 browser process 47 MiB either way. Page loads, one tab, load event of two
 runs (— no load event within 60 s):
 
