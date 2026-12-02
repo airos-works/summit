@@ -860,7 +860,12 @@ Measured on 30 November 2026:
   (four alternating rounds, rendering -7 %). So do the collector's marking
   helpers (`HeapHelper`, on the A510s 64 % of the time; the main thread
   waits for them in each collection): Speedometer 9.16 / 9.29 / 9.26 / 9.18
-  against 8.76 / 8.76 / 8.93 / 8.92 (+4 %). Hidden tabs and Summit in the
+  against 8.76 / 8.76 / 8.93 / 8.92 (+4 %). And so do the compositor and
+  the tile painters (`SkiaCPUWorker`), on the A510s 64 % of the time:
+  Speedometer 10.60 / 10.58 against 9.13 / 9.15 (+16 %; script and
+  rendering time -11 % each; the compositor alone 10.32 / 10.32, the
+  painters alone nothing), and Summit's estimated CPU energy for a run 4.58
+  against 4.80 mAh. Hidden tabs and Summit in the
   background are left to Android. Debug builds: `SUMMIT_WEB_MAIN_CPUS`
   (`off`, `prime`, `big` or a CPU list), `SUMMIT_WEB_JIT_CPUS` (`off` or a
   CPU list for the middle-core threads) and `SUMMIT_WEB_MID_THREADS`
@@ -914,8 +919,8 @@ Measured on 30 November 2026:
 Next, in order:
 
 1. Speed and power on the phone, release builds: Speedometer 3.1 against
-   Chrome (#308: ~8.6 with the main thread on the prime core against
-   Chrome's ~14; the rest is broad engine throughput, WebCore's DOM,
+   Chrome (#308: ~10.5 with the page's threads placed by core class
+   against Chrome's ~15; the rest is broad engine throughput, WebCore's DOM,
    layout and event paths 1.6-2.9x Chrome's on the same core; a PGO
    profile retrained on 1 Dec and rendering updates at the display's rate
    gained nothing measurable),

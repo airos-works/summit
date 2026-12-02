@@ -29,8 +29,9 @@
 // thread ran on the A510s: a Speedometer-style step that toggles one class
 // took 2.7 ms against 1.5 ms on the middle cores. While the prime core is
 // parked, the thread may use the next class too. JavaScriptCore's compiler
-// and collector helper threads and the canvas raster thread get that class
-// while the page is on screen (see jitCores() and isMiddleCoreThread()).
+// and collector helper threads, the canvas raster thread, the compositor and
+// the tile painters get that class while the page is on screen (see
+// jitCores() and isMiddleCoreThread()).
 
 #include "MainThreadPlacement.h"
 
@@ -227,14 +228,19 @@ bool jitCores(const cpu_set_t& pinned, const cpu_set_t& whileParked, cpu_set_t& 
 // A710s the three canvas suites scored 9.55 against 9.09); and the
 // collector's marking helpers (HeapHelper), on the A510s 64 % of the time,
 // which the main thread waits for in each collection (Speedometer 9.22
-// against 8.84). Four alternating rounds each. SUMMIT_WEB_MID_THREADS (debug
-// builds): comma-separated thread name prefixes.
+// against 8.84). Four alternating rounds each. Then the compositor
+// ("ThreadedCompositor", whose 15-character thread name keeps the end) and
+// the tile painters (SkiaCPUWorker), on the A510s 64 % of the time: with
+// both, Speedometer 10.60 / 10.58 against 9.13 / 9.15, script and rendering
+// time each -11 %, the compositor alone 10.32 / 10.32, the painters alone
+// none; Summit's CPU energy for a run 4.58 against 4.80 mAh (batterystats).
+// SUMMIT_WEB_MID_THREADS (debug builds): comma-separated thread name prefixes.
 bool isMiddleCoreThread(pid_t tid)
 {
     static const std::vector<std::string> prefixes = [] {
         std::vector<std::string> result;
         const char* spec = getenv("SUMMIT_WEB_MID_THREADS");
-        std::string list = spec && *spec ? spec : "JITWorker,CanvasRaster,HeapHelper";
+        std::string list = spec && *spec ? spec : "JITWorker,CanvasRaster,HeapHelper,eadedCompositor,SkiaCPUWorker";
         size_t start = 0;
         while (start <= list.size()) {
             size_t comma = list.find(',', start);
