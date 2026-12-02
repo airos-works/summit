@@ -1,0 +1,29 @@
+<!doctype html>
+<title>Silent sign-in fixture</title>
+<script>
+// identity.launchWebAuthFlow without interaction (bg.js checks.silentSignIn).
+// Goes to ?redirect= with ?code=7: at once, while the page is still loading,
+// from its load event with ?onload=1, or ?delay= ms after its load event, as
+// claude.ai's prompt=none page does. With ?cookie=1 only when the cookie
+// summitauth=1 is there, as a provider needs its own session; never with
+// ?stay=1, and with ?hash=1 it only changes its #fragment after loading.
+// Opened in a tab with ?setcookie=1 (or ?clearcookie=1) it sets (or removes)
+// that cookie.
+const query = new URLSearchParams(location.search);
+const go = () => location.href = query.get("redirect") + "?code=7";
+if (query.has("setcookie"))
+    document.cookie = "summitauth=1; path=/; max-age=600";
+else if (query.has("clearcookie"))
+    document.cookie = "summitauth=; path=/; max-age=0";
+else if (query.has("hash"))
+    addEventListener("load", () => setTimeout(() => location.hash = "signed-out", 50));
+else if (!query.has("stay") && (!query.has("cookie") || document.cookie.includes("summitauth=1"))) {
+    if (query.has("delay"))
+        addEventListener("load", () => setTimeout(go, Number(query.get("delay"))));
+    else if (query.has("onload"))
+        addEventListener("load", go);
+    else
+        go();
+}
+</script>
+<p>Silent sign-in fixture.</p>

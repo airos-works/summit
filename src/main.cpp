@@ -41,6 +41,7 @@
 #include "core/BuildTarget.h"
 #include "core/UserAgent.h"
 #include "core/ProfileLock.h"
+#include "core/Protocol.h"
 #include "core/Spelling.h"
 #include <Accelerant.h>
 #include <Alert.h>
@@ -1269,9 +1270,10 @@ public:
         if (message->what == summit::kCreateTabOnApp) {
 #if SUMMIT_MODERN_WEBKIT
             // A restored session asks for its extension pages before their
-            // extensions have loaded; they are created once loading ends.
+            // extensions have loaded; they are created once loading ends. A
+            // Chrome extension's pages are chrome-extension: addresses.
             if (fExtensions && !fExtensions->IsReady() && fExtensions->CatalogError().empty()
-                && std::string_view(message->GetString("url", "")).starts_with("webkit-extension:")
+                && summit::IsExtensionPageURL(message->GetString("url", ""))
                 && fPendingExtensionTabs.size() < 64) {
                 fPendingExtensionTabs.push_back(*message);
                 return;

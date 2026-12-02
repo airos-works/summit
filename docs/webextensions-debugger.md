@@ -21,6 +21,9 @@ came the rest of what the extension uses and Summit lacked:
 | `dom.openOrClosedShadowRoot` | reading pages with closed shadow roots | implemented for content scripts |
 | `chrome` on claude.ai | claude.ai hands the extension its sign-in with `chrome.runtime.sendMessage(id, {type: "oauth_redirect"})` | `chrome` = `browser` on pages an extension lists in `externally_connectable` |
 | `identity.launchWebAuthFlow` ending at `chrome-extension://ID/...` | its silent re-sign-in redirects to `chrome-extension://ID/oauth_callback.html` | accepted as Chrome accepts it, beside `https://ID.chromiumapp.org/` |
+| `identity.launchWebAuthFlow({interactive: false, abortOnLoadForNonInteractive: false, timeoutMsForNonInteractive})` | signing in again by itself after every start of the browser | the page loads unseen with the browser's cookies (below) |
+| `WebSocket` in its service worker | its connection once signed in | the worker no longer waits on itself for the main thread (below) |
+| `chrome.runtime.sendMessage(ID)` / `connect(ID)` from claude.ai in its side panel | its chat talks to the extension | accepted from pages in the extension's own views, not only from tabs (below) |
 | `favicon` permission (`/_favicon/?pageUrl=`) | icons in its tab list | the icon the browser shows (FAVICON browser command) |
 | `Page.handleJavaScriptDialog` | answering alert/confirm/prompt/beforeunload while it drives a page | implemented (below) |
 
@@ -195,3 +198,104 @@ Two causes, both fixed:
   stream failed"). `CurlRequest` now rewinds its form data
   (`CurlFormDataStream::rewind`, CURLOPT_SEEKFUNCTION); a streamed body still
   cannot be.
+
+## Signed out after every restart (2 Dec 2026, #305)
+
+On the Framework Desktop, Claude in Chrome had been signed in, and after
+Summit restarted it showed its sign-in page again: its stored state had
+`lastAuthFailureReason: "session_expired"`, its account and organization, and
+no tokens. The extension keeps its access and refresh tokens in
+`chrome.storage.session`, which a browser empties when it quits (a copy of
+the refresh token on disk is behind a server-side flag and
+`storage.local.setAccessLevel`). When it needs a token and has none, it signs
+in again by itself: `identity.launchWebAuthFlow` with `interactive: false`,
+`abortOnLoadForNonInteractive: false` and `timeoutMsForNonInteractive` (up to
+30 s) on claude.ai's authorize page with `prompt=none` and the account as
+`login_hint`, which, with claude.ai's session cookie, sends a script on the
+page to `https://ID.chromiumapp.org/?code=...`. Summit refused every flow
+without interaction at once ("User interaction required."), so the extension
+stopped with `session_expired` and asked for a sign-in again.
+
+Summit now loads such a page unseen, as Chrome does
+(docs/webextensions-identity.md): a page of the profile with its cookies,
+not a tab and never shown, that ends the flow when it gets to the redirect
+address, and fails with Chrome's messages, word for word, when it does not
+(Claude in Chrome tells "the page loaded and nothing happened" from "the page
+never loaded" by them).
+
+Checked in a local x86_64 VM (QEMU, CI 20261202.0603 with the new engine) with
+a test profile holding Claude in Chrome 1.0.109, its stored state and the
+claude.ai cookies. Started without tokens, the extension signed itself in
+again within seconds of the start (`Summit sign-in page: loaded claude.ai`,
+then `got to the redirect address`): `storage.session` held an access and a
+refresh token again, and `lastAuthFailureReason` was cleared.
+
+Two more bugs then kept the side panel from working. Both are fixed:
+
+- **The service worker froze on its first WebSocket.** Once it has tokens,
+  the worker opens a WebSocket, and its web process stopped answering.
+  `WorkerThreadableWebSocketChannel::Bridge::initialize` posts the creation
+  of its main-thread peer to the loader and waits on a semaphore for it. An
+  extension's service worker runs on the main thread itself
+  (`WorkerMainRunLoop`), so that task could never run. On the main thread
+  the bridge now creates the peer at once
+  (`ScriptExecutionContext::ensureOnContextThread`). The code it replaces is
+  upstream WebKit's.
+- **The panel's claude.ai frame could not reach the extension.** The side
+  panel shows claude.ai in a frame that talks to the extension with
+  `chrome.runtime.sendMessage(ID, ...)` and `connect` (claude.ai is in its
+  `externally_connectable`). WebKit took those only from pages in tabs and
+  dropped the frame's messages, so the panel said "Can't reach Claude in
+  Chrome. Claude in Chrome didn't respond." A page shown in one of the
+  extension's own views that is not a tab (its side panel, popup or another
+  of its pages) may now message it, without `sender.tab`, as in Chrome
+  (`isInViewOfExtensionHaiku` in `WebExtensionContextAPIRuntime.cpp`).
+
+With both fixed, its agent ran end to end on the fixture page. Asked in the
+side panel to "Click the Click me button on this page, then tell me what the
+page says", Claude used three actions: `find` ("Click me" button), a click
+(the page logged `click 120,50 trusted=true`) and a read of the page, then
+answered with the page's text. A second request typed "hello" into the text
+box and sent the tab to another address with `navigate`. `find` and
+`navigate` are the tools that needed the Anthropic API, so they need the
+sign-in. In the VM the panel takes about 20 s to show its chat each time it
+opens, because it loads the whole claude.ai app and the VM draws in software.
+
+A tab showing one of a Chrome extension's pages (`chrome-extension://`, such
+as Claude's `blocked.html`) now comes back with the session. Before, the app
+held only `webkit-extension:` tabs until extensions had loaded, so such a tab
+failed with "This extension is not available." at start (`src/main.cpp`, now
+`IsExtensionPageURL`).
+
+`launchWebAuthFlow` without interaction, with the debugger fixture's
+`checks.silentSignIn(page, query, flow, ownPage)` and its `silent.html` (same
+VM, final engine; no tab was opened or closed in any of them):
+
+| Page | Options | Answer | Time |
+| --- | --- | --- | --- |
+| script redirect while loading | defaults | `…chromiumapp.org/cb?code=7` | 53 ms |
+| script redirect from the load event | defaults | `…/cb?code=7` | 22 ms |
+| script redirect at once, to the extension's own page | defaults | `…/oauth_callback.html?code=7` | 20 ms |
+| server redirect (302) | defaults | `…/cb?code=9` | 9 ms |
+| server redirect to the extension's own page | defaults | `…/oauth_callback.html?code=9` | 24 ms |
+| redirect only with a cookie, cookie set in a tab first | defaults | `…/cb?code=7` | 17 ms |
+| same, no cookie | defaults | User interaction required. | 703 ms |
+| redirect 500 ms after the load event | defaults | User interaction required. | 267 ms |
+| same | `abortOnLoad…: false`, `timeoutMs…: 5000` | `…/cb?code=7` | 1822 ms |
+| changes only its `#fragment` after loading | defaults | User interaction required. | 516 ms |
+| stays | `abortOnLoad…: false`, `timeoutMs…: 2000` | User interaction required. | 2002 ms |
+| HTTP 404 | defaults | Authorization page could not be loaded. | 12 ms |
+| refused port | defaults | Authorization page could not be loaded. | 9 ms |
+| unknown host | defaults | Authorization page could not be loaded. | 481 ms |
+| HTTP 204 | defaults | User interaction required. | 990 ms |
+| answers after 10 s | `timeoutMs…: 2000` | Authorization page load timed out. | 2002 ms |
+
+The interactive flow (`checks.signIn`) still answered
+`…/oauth_callback.html?code=42`. httpbin.org now answers 403 to
+`/redirect-to` with a `chromiumapp.org` address, so the server redirects came
+from a small local server that answers 302 to its `?url=`.
+
+While testing, the Framework Desktop ran out of kernel ports about 100 s after
+a first test copy started there, and app_server could not start again. The
+cause is not known (#347). The rest of the testing was done in the VM.
+

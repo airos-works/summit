@@ -54,6 +54,19 @@ globalThis.checks = {
     // to its ?redirect= with ?code=42.
     signIn: (authPage) => call(chrome.identity.launchWebAuthFlow({
         url: `${authPage}?redirect=${encodeURIComponent(chrome.runtime.getURL("oauth_callback.html"))}`, interactive: true })),
+    // A sign-in without interaction, as Claude in Chrome's after a restart
+    // (silent.html loaded unseen; query as silent.html reads it). Ends at
+    // identity.getRedirectURL("cb"), or at a page of the extension with
+    // ownPage. Reports the answer, the time it took and whether the browser's
+    // tabs changed (they must not).
+    silentSignIn: async (silentPage, query = "", flow = {}, ownPage = false) => {
+        const redirect = ownPage ? chrome.runtime.getURL("oauth_callback.html") : chrome.identity.getRedirectURL("cb");
+        const tabsBefore = (await chrome.tabs.query({})).length;
+        const started = Date.now();
+        const result = await call(chrome.identity.launchWebAuthFlow({
+            url: `${silentPage}?redirect=${encodeURIComponent(redirect)}&${query}`, interactive: false, ...flow }));
+        return { result, ms: Date.now() - started, tabsChanged: (await chrome.tabs.query({})).length - tabsBefore };
+    },
     // Chrome's favicon permission: the icon the browser shows for a page.
     favicon: async (pageUrl) => {
         const response = await fetch(chrome.runtime.getURL(`/_favicon/?pageUrl=${encodeURIComponent(pageUrl)}&size=32`)).catch((error) => error);
