@@ -253,3 +253,12 @@ rather than a mechanism of Summit's.
 Summit's own blocker (EasyList, EasyPrivacy) and its settings in
 Preferences › Privacy › Trackers and ads are described in
 [content-blocker.md](content-blocker.md).
+
+## Fingerprinting protection (#322, #323, 2 December 2026)
+
+Canvas, WebGL, WebGPU and Web Audio read-back carry a little noise of the
+site and session; fonts, processor count, screen, languages, voices, sensors
+and WebGL/WebGPU strings are reduced to values every Summit shares; and known
+fingerprinting scripts lose those APIs entirely. The switch and the per-site
+list are in Preferences › Privacy › Fingerprinting. Details, coverage and
+limits: [fingerprinting.md](fingerprinting.md).

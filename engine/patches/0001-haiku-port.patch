@@ -18019,6 +18019,219 @@ index 0000000000000000000000000000000000000000..1dc0672f491fb10a1b1d4e908bf706be
 +SPECIALIZE_TYPE_TRAITS_END()
 +
 +#endif // USE(DAWN)
+diff --git a/Source/WebCore/Modules/WebGPU/GPU.cpp b/Source/WebCore/Modules/WebGPU/GPU.cpp
+index a33d541d13d63745291a3ff531a8f374902b7182..df047c9b0d5ad10226a6f4891a005b625e79a8d4 100644
+--- a/Source/WebCore/Modules/WebGPU/GPU.cpp
++++ b/Source/WebCore/Modules/WebGPU/GPU.cpp
+@@ -69,12 +69,20 @@ void GPU::requestAdapter(const std::optional<GPURequestAdapterOptions>& options,
+         return;
+     }
+ 
+-    m_backing->requestAdapter(convertToBacking(options), [promise = WTF::move(promise)](RefPtr<WebGPU::Adapter>&& adapter) mutable {
++    m_backing->requestAdapter(convertToBacking(options), [promise = WTF::move(promise)
++#if USE(SUMMIT)
++        , hidesInfo = m_hidesAdapterInfo
++#endif
++        ](RefPtr<WebGPU::Adapter>&& adapter) mutable {
+         if (!adapter) {
+             promise.resolve(nullptr);
+             return;
+         }
++#if USE(SUMMIT)
++        promise.resolve(GPUAdapter::create(adapter.releaseNonNull(), hidesInfo).ptr());
++#else
+         promise.resolve(GPUAdapter::create(adapter.releaseNonNull()).ptr());
++#endif
+     });
+ }
+ 
+diff --git a/Source/WebCore/Modules/WebGPU/GPU.h b/Source/WebCore/Modules/WebGPU/GPU.h
+index dd17e7e2ba6856095ace0c246c9decf15c70adf0..92c855b7c5ffcd90197df4bbfb77eadee544afa3 100644
+--- a/Source/WebCore/Modules/WebGPU/GPU.h
++++ b/Source/WebCore/Modules/WebGPU/GPU.h
+@@ -67,6 +67,10 @@ public:
+     void paintToCanvas(NativeImage&, const IntSize&, GraphicsContext&);
+     const WebGPU::GPU& backing() const { return m_backing; }
+     WebGPU::GPU& backing() { return m_backing; }
++#if USE(SUMMIT)
++    // Fingerprinting protection (Summit #323): adapters with empty info.
++    void setHidesAdapterInfo(bool hides) { m_hidesAdapterInfo = hides; }
++#endif
+ 
+ private:
+     GPU(Ref<WebGPU::GPU>&&);
+@@ -74,6 +78,9 @@ private:
+     struct PendingRequestAdapterArguments;
+     const Ref<WebGPU::GPU> m_backing;
+     const Ref<WGSLLanguageFeatures> m_wgslLanguageFeatures;
++#if USE(SUMMIT)
++    bool m_hidesAdapterInfo { false };
++#endif
+ };
+ 
+ }
+diff --git a/Source/WebCore/Modules/WebGPU/GPUAdapter.cpp b/Source/WebCore/Modules/WebGPU/GPUAdapter.cpp
+index cdbce0ab407879b71bba9c98494958b148b750f1..9daabe95cd591fbf17d53cc8cf0440eafe8fbe4c 100644
+--- a/Source/WebCore/Modules/WebGPU/GPUAdapter.cpp
++++ b/Source/WebCore/Modules/WebGPU/GPUAdapter.cpp
+@@ -50,6 +50,17 @@ GPUAdapter::GPUAdapter(Ref<WebGPU::Adapter>&& backing)
+ {
+ }
+ 
++#if USE(SUMMIT)
++GPUAdapter::GPUAdapter(Ref<WebGPU::Adapter>&& backing, bool hidesInfo)
++    : m_hidesInfo(hidesInfo)
++    , m_backing(WTF::move(backing))
++    , m_features(GPUSupportedFeatures::create(WebGPU::SupportedFeatures::clone(m_backing->features())))
++    , m_limits(GPUSupportedLimits::create(WebGPU::SupportedLimits::clone(m_backing->limits())))
++    , m_info(GPUAdapterInfo::create(infoName(), m_backing->subgroupMinSize(), m_backing->subgroupMaxSize()))
++{
++}
++#endif
++
+ Ref<GPUSupportedFeatures> GPUAdapter::features() const
+ {
+     return m_features;
+@@ -133,7 +144,13 @@ void GPUAdapter::requestDevice(ScriptExecutionContext& scriptExecutionContext, c
+             promise.reject(Exception(ExceptionCode::OperationError));
+         else {
+             auto queueLabel = deviceDescriptor->defaultQueue.label;
+-            Ref<GPUDevice> gpuDevice = GPUDevice::create(scriptExecutionContextRef.ptr(), device.releaseNonNull(), deviceDescriptor ? WTF::move(queueLabel) : ""_s, GPUAdapterInfo::create(protectedThis->name(), protectedThis->m_info->subgroupMinSize(), protectedThis->m_info->subgroupMaxSize()));
++            Ref<GPUDevice> gpuDevice = GPUDevice::create(scriptExecutionContextRef.ptr(), device.releaseNonNull(), deviceDescriptor ? WTF::move(queueLabel) : ""_s, GPUAdapterInfo::create(
++#if USE(SUMMIT)
++                protectedThis->infoName(),
++#else
++                protectedThis->name(),
++#endif
++                protectedThis->m_info->subgroupMinSize(), protectedThis->m_info->subgroupMaxSize()));
+             gpuDevice->suspendIfNeeded();
+             promise.resolve(WTF::move(gpuDevice));
+         }
+diff --git a/Source/WebCore/Modules/WebGPU/GPUAdapter.h b/Source/WebCore/Modules/WebGPU/GPUAdapter.h
+index a6a1effb821c54670988b0d8eda67dba6d3e0ac0..d280eca42a7ec6ccfed567cc6d77f251d848bf0e 100644
+--- a/Source/WebCore/Modules/WebGPU/GPUAdapter.h
++++ b/Source/WebCore/Modules/WebGPU/GPUAdapter.h
+@@ -46,6 +46,14 @@ public:
+     {
+         return adoptRef(*new GPUAdapter(WTF::move(backing)));
+     }
++#if USE(SUMMIT)
++    // hidesInfo: fingerprinting protection (Summit #323) leaves the adapter
++    // info's vendor, architecture, device and description empty.
++    static Ref<GPUAdapter> create(Ref<WebGPU::Adapter>&& backing, bool hidesInfo)
++    {
++        return adoptRef(*new GPUAdapter(WTF::move(backing), hidesInfo));
++    }
++#endif
+ 
+     String NODELETE name() const;
+     Ref<GPUSupportedFeatures> NODELETE features() const;
+@@ -62,6 +70,11 @@ public:
+ 
+ private:
+     GPUAdapter(Ref<WebGPU::Adapter>&& backing);
++#if USE(SUMMIT)
++    GPUAdapter(Ref<WebGPU::Adapter>&& backing, bool hidesInfo);
++    String infoName() const { return m_hidesInfo ? String { emptyString() } : name(); }
++    bool m_hidesInfo { false };
++#endif
+ 
+     const Ref<WebGPU::Adapter> m_backing;
+     const Ref<GPUSupportedFeatures> m_features;
+diff --git a/Source/WebCore/Modules/WebGPU/GPUBuffer.cpp b/Source/WebCore/Modules/WebGPU/GPUBuffer.cpp
+index 3333bc5a29d76ef23135d25f6b2ad62b0bed7cc7..74e154f71df62e083342a92e820478cce4b05d7e 100644
+--- a/Source/WebCore/Modules/WebGPU/GPUBuffer.cpp
++++ b/Source/WebCore/Modules/WebGPU/GPUBuffer.cpp
+@@ -27,6 +27,11 @@
+ #include "GPUBuffer.h"
+ 
+ #include "GPUDevice.h"
++#if USE(SUMMIT)
++#include "CanvasNoiseInjection.h"
++#include "NoiseInjectionPolicy.h"
++#include "ScriptExecutionContext.h"
++#endif
+ #include "JSDOMConvertNull.h"
+ #include "JSDOMPromiseDeferred.h"
+ #include "JSGPUBufferMapState.h"
+@@ -204,6 +209,20 @@ ExceptionOr<Ref<JSC::ArrayBuffer>> GPUBuffer::getMappedRange(GPUSize64 offset, s
+     if (!result)
+         return Exception { ExceptionCode::OperationError, "getMappedRange failed"_s };
+ 
++#if USE(SUMMIT)
++    // Fingerprinting protection (Summit #322): pixels of a rendered texture
++    // read back through a buffer come with the page's noise, as WebGL's
++    // readPixels does.
++    if (m_holdsTexturePixels && result->byteLength()) {
++        if (RefPtr device = m_device.get()) {
++            if (RefPtr context = device->scriptExecutionContext(); context && context->noiseInjectionPolicies().contains(NoiseInjectionPolicy::Minimal)) {
++                if (auto salt = context->noiseInjectionHashSalt())
++                    CanvasNoiseInjection::addReadbackNoise(result->mutableSpan(), *salt);
++            }
++        }
++    }
++#endif
++
+     return result.releaseNonNull();
+ }
+ 
+diff --git a/Source/WebCore/Modules/WebGPU/GPUBuffer.h b/Source/WebCore/Modules/WebGPU/GPUBuffer.h
+index a87e87b8998a6c00f19dc9fdbcd3bd732aa97450..cb708a8e2e41d5daa2dbdd55e66f37fdac2c4822 100644
+--- a/Source/WebCore/Modules/WebGPU/GPUBuffer.h
++++ b/Source/WebCore/Modules/WebGPU/GPUBuffer.h
+@@ -50,6 +50,11 @@ template<typename> class ExceptionOr;
+ 
+ class GPUBuffer : public RefCountedAndCanMakeWeakPtr<GPUBuffer> {
+ public:
++#if USE(SUMMIT)
++    // Fingerprinting protection (Summit #322): an 8-bit RGBA or BGRA
++    // texture was copied into this buffer, so its mapped reads get noise.
++    void setHoldsTexturePixels() { m_holdsTexturePixels = true; }
++#endif
+     static Ref<GPUBuffer> create(Ref<WebGPU::Buffer>&& backing, size_t bufferSize, GPUBufferUsageFlags usage, bool mappedAtCreation, GPUDevice& device)
+     {
+         return adoptRef(*new GPUBuffer(WTF::move(backing), bufferSize, usage, mappedAtCreation, device));
+@@ -101,6 +106,9 @@ private:
+     HashSet<size_t, DefaultHash<size_t>, WTF::UnsignedWithZeroKeyHashTraits<size_t>> m_mappedPoints;
+     bool m_destroyed { false };
+     bool m_mappedAtCreation { false };
++#if USE(SUMMIT)
++    bool m_holdsTexturePixels { false };
++#endif
+ };
+ 
+ }
+diff --git a/Source/WebCore/Modules/WebGPU/GPUCommandEncoder.cpp b/Source/WebCore/Modules/WebGPU/GPUCommandEncoder.cpp
+index 405e2e5e0ef775466b30dd7f17517676da8e2617..a6dcf7fe1f79567c523366b80a55d0d617880773 100644
+--- a/Source/WebCore/Modules/WebGPU/GPUCommandEncoder.cpp
++++ b/Source/WebCore/Modules/WebGPU/GPUCommandEncoder.cpp
+@@ -31,6 +31,7 @@
+ #include "GPUCommandBuffer.h"
+ #include "GPUDevice.h"
+ #include "GPUQuerySet.h"
++#include "GPUTexture.h"
+ 
+ namespace WebCore {
+ 
+@@ -133,6 +134,18 @@ void GPUCommandEncoder::copyTextureToBuffer(
+     const GPUExtent3D& copySize)
+ {
+     protect(backing())->copyTextureToBuffer(source.convertToBacking(), destination.convertToBacking(), convertToBacking(copySize));
++#if USE(SUMMIT)
++    switch (source.texture->format()) {
++    case GPUTextureFormat::Rgba8unorm:
++    case GPUTextureFormat::Rgba8unormSRGB:
++    case GPUTextureFormat::Bgra8unorm:
++    case GPUTextureFormat::Bgra8unormSRGB:
++        destination.buffer->setHoldsTexturePixels();
++        break;
++    default:
++        break;
++    }
++#endif
+ }
+ 
+ void GPUCommandEncoder::copyTextureToTexture(
 diff --git a/Source/WebCore/Modules/WebGPU/GPUDevice.cpp b/Source/WebCore/Modules/WebGPU/GPUDevice.cpp
 index 6e94a7b14350193a822825e79d422efa458fa86b..b25eb0105b84cc44d532aaf5abe6b2cacbda2a5e 100644
 --- a/Source/WebCore/Modules/WebGPU/GPUDevice.cpp
@@ -22657,10 +22870,10 @@ index 0000000000000000000000000000000000000000..8d15d3b8362c2de8393ee96766858965
 +#endif // ENABLE(GENERIC_SENSORS)
 diff --git a/Source/WebCore/Modules/sensors/SensorController.cpp b/Source/WebCore/Modules/sensors/SensorController.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..5e4213db6d43a8d232e1175f4546b418fb56f157
+index 0000000000000000000000000000000000000000..7571d8eafc1ed14ebd73dc78bf08b5307a9398d2
 --- /dev/null
 +++ b/Source/WebCore/Modules/sensors/SensorController.cpp
-@@ -0,0 +1,132 @@
+@@ -0,0 +1,178 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#include "config.h"
@@ -22668,7 +22881,9 @@ index 0000000000000000000000000000000000000000..5e4213db6d43a8d232e1175f4546b418
 +
 +#if ENABLE(GENERIC_SENSORS)
 +
++#include "AdvancedPrivacyProtections.h"
 +#include "Page.h"
++#include <numbers>
 +#include <wtf/TZoneMallocInlines.h>
 +
 +#if ENABLE(DEVICE_ORIENTATION) && !PLATFORM(IOS_FAMILY)
@@ -22683,6 +22898,9 @@ index 0000000000000000000000000000000000000000..5e4213db6d43a8d232e1175f4546b418
 +
 +SensorController::SensorController(Page& page, Ref<SensorClient>&& client)
 +    : m_client(WTF::move(client))
++#if USE(SUMMIT)
++    , m_page(page)
++#endif
 +{
 +#if ENABLE(DEVICE_ORIENTATION) && !PLATFORM(IOS_FAMILY)
 +    m_deviceMotionClient = adoptRef(*new SensorDeviceMotionClient(page));
@@ -22757,13 +22975,54 @@ index 0000000000000000000000000000000000000000..5e4213db6d43a8d232e1175f4546b418
 +    }
 +}
 +
-+void SensorController::didReceiveReading(SensorType type, const SensorReading& reading)
++#if USE(SUMMIT)
++// Fingerprinting protection (Summit #323): readings rounded as Chromium
++// rounds them (0.1 m/s², 0.1 °/s), so a sensor's calibration error does not
++// tell one device from another; magnetic field to 1 µT and orientation to
++// 0.001 of the quaternion.
++static SensorReading roundedReading(SensorType type, const SensorReading& reading)
++{
++    double step = 0;
++    switch (type) {
++    case SensorType::Accelerometer:
++    case SensorType::LinearAcceleration:
++    case SensorType::Gravity:
++        step = 0.1;
++        break;
++    case SensorType::Gyroscope:
++        step = 0.1 * std::numbers::pi / 180;
++        break;
++    case SensorType::Magnetometer:
++        step = 1;
++        break;
++    case SensorType::AbsoluteOrientation:
++    case SensorType::RelativeOrientation:
++        step = 0.001;
++        break;
++    case SensorType::AmbientLight:
++        return reading;
++    }
++    auto rounded = reading;
++    for (auto& value : rounded.values)
++        value = std::round(value / step) * step;
++    return rounded;
++}
++#endif
++
++void SensorController::didReceiveReading(SensorType type, const SensorReading& sensorReading)
 +{
 +    auto& entry = this->entry(type);
 +    // A reading sent before the sensor was stopped.
 +    if (!entry.frequency)
 +        return;
 +
++#if USE(SUMMIT)
++    RefPtr page = m_page.get();
++    auto reading = page && page->advancedPrivacyProtections().contains(AdvancedPrivacyProtections::FingerprintingProtections)
++        ? roundedReading(type, sensorReading) : sensorReading;
++#else
++    auto& reading = sensorReading;
++#endif
 +    entry.lastReading = reading;
 +    Vector<WeakPtr<SensorObserver>> observers;
 +    for (auto observer : entry.observers)
@@ -22795,10 +23054,10 @@ index 0000000000000000000000000000000000000000..5e4213db6d43a8d232e1175f4546b418
 +#endif // ENABLE(GENERIC_SENSORS)
 diff --git a/Source/WebCore/Modules/sensors/SensorController.h b/Source/WebCore/Modules/sensors/SensorController.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..545b058522dc38a35e38934b29c5f6d3fca6b42b
+index 0000000000000000000000000000000000000000..f26589f1ddecd2ff77b8db2b524186acd1b959be
 --- /dev/null
 +++ b/Source/WebCore/Modules/sensors/SensorController.h
-@@ -0,0 +1,76 @@
+@@ -0,0 +1,79 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#pragma once
@@ -22865,6 +23124,9 @@ index 0000000000000000000000000000000000000000..545b058522dc38a35e38934b29c5f6d3
 +    const Entry& entry(SensorType type) const { return m_entries[static_cast<size_t>(type)]; }
 +
 +    const Ref<SensorClient> m_client;
++#if USE(SUMMIT)
++    WeakPtr<Page> m_page;
++#endif
 +    std::array<Entry, sensorTypeCount> m_entries;
 +#if ENABLE(DEVICE_ORIENTATION) && !PLATFORM(IOS_FAMILY)
 +    RefPtr<SensorDeviceMotionClient> m_deviceMotionClient;
@@ -23662,6 +23924,58 @@ index 53fa7791a0bb4d463616114abbfc5b51d4809f68..6131526a56721f529ccaa34b71a46e1e
  };
  
  } // namespace WebCore
+diff --git a/Source/WebCore/Modules/speech/SpeechSynthesis.cpp b/Source/WebCore/Modules/speech/SpeechSynthesis.cpp
+index d837adadd2debf0a6ea71163abb4f4e7f5ef47e2..42da20f4b0aba604d660f25b652f0af7aa916254 100644
+--- a/Source/WebCore/Modules/speech/SpeechSynthesis.cpp
++++ b/Source/WebCore/Modules/speech/SpeechSynthesis.cpp
+@@ -28,6 +28,7 @@
+ 
+ #if ENABLE(SPEECH_SYNTHESIS)
+ 
++#include "AdvancedPrivacyProtections.h"
+ #include "ContextDestructionObserverInlines.h"
+ #include "DocumentPage.h"
+ #include "EventNames.h"
+@@ -42,6 +43,7 @@
+ #include "SpeechSynthesisEvent.h"
+ #include "SpeechSynthesisUtterance.h"
+ #include "UserGestureIndicator.h"
++#include <wtf/Language.h>
+ #include <wtf/NeverDestroyed.h>
+ #include <wtf/TZoneMallocInlines.h>
+ 
+@@ -124,6 +126,31 @@ const Vector<Ref<SpeechSynthesisVoice>>& SpeechSynthesis::getVoices()
+     m_voiceList = voiceList.map([](const Ref<PlatformSpeechSynthesisVoice>& voice) {
+         return SpeechSynthesisVoice::create(voice);
+     });
++#if USE(SUMMIT)
++    // Fingerprinting protection (Summit #323): only the voices of the
++    // user's language (else the default voice), not every voice installed.
++    if (RefPtr context = scriptExecutionContext(); context && context->advancedPrivacyProtections().contains(AdvancedPrivacyProtections::FingerprintingProtections)) {
++        auto primarySubtag = [](const String& language) {
++            auto end = language.find([](char16_t character) { return character == '-' || character == '_'; });
++            return end == notFound ? language : language.left(end);
++        };
++        auto language = primarySubtag(defaultLanguage());
++        Vector<Ref<SpeechSynthesisVoice>> reduced;
++        for (auto& voice : *m_voiceList) {
++            if (equalIgnoringASCIICase(primarySubtag(voice->lang()), language))
++                reduced.append(voice);
++        }
++        if (reduced.isEmpty()) {
++            for (auto& voice : *m_voiceList) {
++                if (voice->isDefault()) {
++                    reduced.append(voice);
++                    break;
++                }
++            }
++        }
++        m_voiceList = WTF::move(reduced);
++    }
++#endif
+ 
+     return *m_voiceList;
+ }
 diff --git a/Source/WebCore/Modules/speech/haiku/SpeechEndpointerHaiku.h b/Source/WebCore/Modules/speech/haiku/SpeechEndpointerHaiku.h
 new file mode 100644
 index 0000000000000000000000000000000000000000..9070d2e03aee699d22f6951de04213b47358245c
@@ -26031,6 +26345,132 @@ index 25851ad8c4fa3e72ef708266fe0a2b68bf22f095..ae976c94aa2a37d64d4cee8be72580a9
      }
  
      genericRelease(globalObject);
+diff --git a/Source/WebCore/Modules/webaudio/AnalyserNode.cpp b/Source/WebCore/Modules/webaudio/AnalyserNode.cpp
+index ecdb76296b573034a268823f5ffbad84b82df9de..6760acda28a492ca5a36caa5b904633480da7446 100644
+--- a/Source/WebCore/Modules/webaudio/AnalyserNode.cpp
++++ b/Source/WebCore/Modules/webaudio/AnalyserNode.cpp
+@@ -62,7 +62,11 @@ ExceptionOr<Ref<AnalyserNode>> AnalyserNode::create(BaseAudioContext& context, c
+ 
+ AnalyserNode::AnalyserNode(BaseAudioContext& context)
+     : AudioBasicInspectorNode(context, NodeTypeAnalyser)
++#if USE(SUMMIT)
++    , m_analyser { context.noiseInjectionPolicies(), context.noiseInjectionSalt() }
++#else
+     , m_analyser { context.noiseInjectionPolicies() }
++#endif
+ {
+     addOutput(1);
+     
+diff --git a/Source/WebCore/Modules/webaudio/AudioBuffer.cpp b/Source/WebCore/Modules/webaudio/AudioBuffer.cpp
+index 6116248b172d3c7fd6e717cae5cdacbcf23fc313..9b384ffbe0aebb1c727b3bb3a859502f338547db 100644
+--- a/Source/WebCore/Modules/webaudio/AudioBuffer.cpp
++++ b/Source/WebCore/Modules/webaudio/AudioBuffer.cpp
+@@ -335,6 +335,9 @@ bool AudioBuffer::copyTo(AudioBuffer& other) const
+         memcpySpan(other.rawChannelData(channelIndex), m_channels[channelIndex]->typedSpan().first(length()));
+ 
+     other.m_noiseInjectionMultiplier = m_noiseInjectionMultiplier;
++#if USE(SUMMIT)
++    other.m_noiseInjectionSalt = m_noiseInjectionSalt;
++#endif
+     return true;
+ }
+ 
+@@ -357,8 +360,13 @@ void AudioBuffer::applyNoiseIfNeeded()
+     if (!m_noiseInjectionMultiplier)
+         return;
+ 
+-    for (auto& channel : m_channels)
++    for (auto& channel : m_channels) {
++#if USE(SUMMIT)
++        AudioUtilities::applyNoise(channel->typedMutableSpan(), m_noiseInjectionMultiplier, m_noiseInjectionSalt);
++#else
+         AudioUtilities::applyNoise(channel->typedMutableSpan(), m_noiseInjectionMultiplier);
++#endif
++    }
+ 
+     m_noiseInjectionMultiplier = 0;
+ }
+diff --git a/Source/WebCore/Modules/webaudio/AudioBuffer.h b/Source/WebCore/Modules/webaudio/AudioBuffer.h
+index 81f13b575a2b6ef0c3978c0491f46b98161ba8d7..6e32fcfc87fbadf6ab8f22193220c71ac26f9fb8 100644
+--- a/Source/WebCore/Modules/webaudio/AudioBuffer.h
++++ b/Source/WebCore/Modules/webaudio/AudioBuffer.h
+@@ -98,6 +98,11 @@ public:
+ 
+     void increaseNoiseInjectionMultiplier(float amount = 0.001) { m_noiseInjectionMultiplier += amount; }
+     float noiseInjectionMultiplier() const { return m_noiseInjectionMultiplier; }
++#if USE(SUMMIT)
++    // Fingerprinting protection's salt (Summit #322), from the context that
++    // renders into the buffer.
++    void setNoiseInjectionSalt(std::optional<uint64_t> salt) { m_noiseInjectionSalt = salt; }
++#endif
+ 
+ private:
+     AudioBuffer(unsigned numberOfChannels, size_t length, float sampleRate, LegacyPreventDetaching = LegacyPreventDetaching::No);
+@@ -121,6 +126,9 @@ private:
+     bool m_isDetachable { true };
+     mutable Lock m_channelsLock;
+     float m_noiseInjectionMultiplier { 0 };
++#if USE(SUMMIT)
++    std::optional<uint64_t> m_noiseInjectionSalt;
++#endif
+ };
+ 
+ WebCoreOpaqueRoot NODELETE root(AudioBuffer*);
+diff --git a/Source/WebCore/Modules/webaudio/AudioWorkletNode.cpp b/Source/WebCore/Modules/webaudio/AudioWorkletNode.cpp
+index d09ebc0612ea1d406b732b67932c88b2908c9e10..702f0244baa41cd2974225dc6fe9787bd97b3d09 100644
+--- a/Source/WebCore/Modules/webaudio/AudioWorkletNode.cpp
++++ b/Source/WebCore/Modules/webaudio/AudioWorkletNode.cpp
+@@ -254,7 +254,11 @@ void AudioWorkletNode::process(size_t framesToProcess)
+             if (auto& input = m_inputs[inputIndex]) {
+                 for (unsigned channelIndex = 0; channelIndex < input->numberOfChannels(); ++channelIndex) {
+                     auto* channel = input->channel(channelIndex);
++#if USE(SUMMIT)
++                    AudioUtilities::applyNoise(channel->mutableSpan(), 0.01, context().noiseInjectionSalt());
++#else
+                     AudioUtilities::applyNoise(channel->mutableSpan(), 0.01);
++#endif
+                 }
+             }
+         }
+diff --git a/Source/WebCore/Modules/webaudio/BaseAudioContext.cpp b/Source/WebCore/Modules/webaudio/BaseAudioContext.cpp
+index 7a128ced2498542623d2f89018d8bd1b565859f1..0df65b827118b31481ff81628b3250ab05dcc48c 100644
+--- a/Source/WebCore/Modules/webaudio/BaseAudioContext.cpp
++++ b/Source/WebCore/Modules/webaudio/BaseAudioContext.cpp
+@@ -149,6 +149,9 @@ BaseAudioContext::BaseAudioContext(Document& document)
+     , m_worklet(AudioWorklet::create(*this))
+     , m_listener(AudioListener::create(*this))
+     , m_noiseInjectionPolicies(effectiveNoiseInjectionPolicies(document))
++#if USE(SUMMIT)
++    , m_noiseInjectionSalt(m_noiseInjectionPolicies ? document.noiseInjectionHashSalt() : std::nullopt)
++#endif
+ {
+     liveAudioContexts().add(m_contextID);
+ 
+diff --git a/Source/WebCore/Modules/webaudio/BaseAudioContext.h b/Source/WebCore/Modules/webaudio/BaseAudioContext.h
+index 52923d9cdeb1622fc8f68f35bc5ab310b02f4c4c..f1ea432cfcf03c157e341ea78dff2f7254a3ed87 100644
+--- a/Source/WebCore/Modules/webaudio/BaseAudioContext.h
++++ b/Source/WebCore/Modules/webaudio/BaseAudioContext.h
+@@ -247,6 +247,10 @@ public:
+     const MemoryCompactRobinHoodHashMap<String, Vector<AudioParamDescriptor>>& parameterDescriptorMap() const LIFETIME_BOUND { return m_parameterDescriptorMap; }
+ 
+     OptionSet<NoiseInjectionPolicy> noiseInjectionPolicies() const { return m_noiseInjectionPolicies; }
++#if USE(SUMMIT)
++    // Fingerprinting protection's salt for the document (Summit #322).
++    std::optional<uint64_t> noiseInjectionSalt() const { return m_noiseInjectionSalt; }
++#endif
+ 
+ protected:
+     explicit BaseAudioContext(Document&);
+@@ -396,6 +400,9 @@ private:
+     bool m_automaticPullNodesNeedUpdating { false };
+     bool m_hasFinishedAudioSourceNodes { false };
+     OptionSet<NoiseInjectionPolicy> m_noiseInjectionPolicies;
++#if USE(SUMMIT)
++    std::optional<uint64_t> m_noiseInjectionSalt;
++#endif
+ };
+ 
+ } // WebCore
 diff --git a/Source/WebCore/Modules/webaudio/MediaStreamAudioSource.cpp b/Source/WebCore/Modules/webaudio/MediaStreamAudioSource.cpp
 index 75c1c3a44c13404d144e2e1ef184529b2ed77939..678f80ebb34ec5e16c8e69db8293f5526ddaea54 100644
 --- a/Source/WebCore/Modules/webaudio/MediaStreamAudioSource.cpp
@@ -26099,6 +26539,82 @@ index 93ee9f9f73596ae2d177c5571b8227acfb2d75d9..6937fb8b927207a46f5ee0cba7069aec
  #endif
 +#if USE(SUMMIT)
 +    Vector<float> m_interleaved;
++#endif
+ };
+ 
+ } // namespace WebCore
+diff --git a/Source/WebCore/Modules/webaudio/OfflineAudioContext.cpp b/Source/WebCore/Modules/webaudio/OfflineAudioContext.cpp
+index 3f5983dd345b8e8a650e61ac69afaad8db2663d3..9744a36f01a617c6682d38191feff43b553cc6f5 100644
+--- a/Source/WebCore/Modules/webaudio/OfflineAudioContext.cpp
++++ b/Source/WebCore/Modules/webaudio/OfflineAudioContext.cpp
+@@ -54,8 +54,12 @@ OfflineAudioContext::OfflineAudioContext(Document& document, const OfflineAudioC
+ {
+     if (!renderTarget())
+         document.addConsoleMessage(MessageSource::JS, MessageLevel::Warning, makeString("Failed to construct internal AudioBuffer with "_s, options.numberOfChannels, " channel(s), a sample rate of "_s, options.sampleRate, " and a length of "_s, options.length, '.'));
+-    else if (noiseInjectionPolicies().contains(NoiseInjectionPolicy::Minimal))
++    else if (noiseInjectionPolicies().contains(NoiseInjectionPolicy::Minimal)) {
+         renderTarget()->increaseNoiseInjectionMultiplier();
++#if USE(SUMMIT)
++        renderTarget()->setNoiseInjectionSalt(noiseInjectionSalt());
++#endif
++    }
+ }
+ 
+ ExceptionOr<Ref<OfflineAudioContext>> OfflineAudioContext::create(ScriptExecutionContext& context, const OfflineAudioContextOptions& options)
+diff --git a/Source/WebCore/Modules/webaudio/RealtimeAnalyser.cpp b/Source/WebCore/Modules/webaudio/RealtimeAnalyser.cpp
+index 6d2625fb7e343aa76bacaeffc04f56e08b66e495..6c49a2cc48481ecb72f4c12005a871670a19c187 100644
+--- a/Source/WebCore/Modules/webaudio/RealtimeAnalyser.cpp
++++ b/Source/WebCore/Modules/webaudio/RealtimeAnalyser.cpp
+@@ -54,6 +54,14 @@ RealtimeAnalyser::RealtimeAnalyser(OptionSet<NoiseInjectionPolicy> policies)
+     m_analysisFrame = makeUnique<FFTFrame>(DefaultFFTSize);
+ }
+ 
++#if USE(SUMMIT)
++RealtimeAnalyser::RealtimeAnalyser(OptionSet<NoiseInjectionPolicy> policies, std::optional<uint64_t> noiseInjectionSalt)
++    : RealtimeAnalyser(policies)
++{
++    m_noiseInjectionSalt = noiseInjectionSalt;
++}
++#endif
++
+ RealtimeAnalyser::~RealtimeAnalyser() = default;
+ 
+ bool RealtimeAnalyser::setFftSize(size_t size)
+@@ -180,8 +188,13 @@ void RealtimeAnalyser::doFFTAnalysisIfNecessary()
+         destination[i] = static_cast<float>(k * destination[i] + (1 - k) * scalarMagnitude);
+     }
+ 
+-    if (m_noiseInjectionPolicies)
++    if (m_noiseInjectionPolicies) {
++#if USE(SUMMIT)
++        AudioUtilities::applyNoise(destination, 0.25, m_noiseInjectionSalt);
++#else
+         AudioUtilities::applyNoise(destination, 0.25);
++#endif
++    }
+ }
+ 
+ void RealtimeAnalyser::getFloatFrequencyData(Float32Array& destinationArray)
+diff --git a/Source/WebCore/Modules/webaudio/RealtimeAnalyser.h b/Source/WebCore/Modules/webaudio/RealtimeAnalyser.h
+index dcaacb2c3fa0c0808b95843d291120da00048dd2..dd0ed2e62a50d62568c517290aa1061c6cb6d0b9 100644
+--- a/Source/WebCore/Modules/webaudio/RealtimeAnalyser.h
++++ b/Source/WebCore/Modules/webaudio/RealtimeAnalyser.h
+@@ -42,6 +42,9 @@ class RealtimeAnalyser {
+     WTF_MAKE_NONCOPYABLE(RealtimeAnalyser);
+ public:
+     explicit RealtimeAnalyser(OptionSet<NoiseInjectionPolicy>);
++#if USE(SUMMIT)
++    RealtimeAnalyser(OptionSet<NoiseInjectionPolicy>, std::optional<uint64_t> noiseInjectionSalt);
++#endif
+     virtual ~RealtimeAnalyser();
+ 
+     size_t fftSize() const { return m_fftSize; }
+@@ -107,6 +110,9 @@ private:
+     // We should only do the FFT analysis once per render quantum.
+     bool m_shouldDoFFTAnalysis { true };
+     OptionSet<NoiseInjectionPolicy> m_noiseInjectionPolicies;
++#if USE(SUMMIT)
++    std::optional<uint64_t> m_noiseInjectionSalt;
 +#endif
  };
  
@@ -34559,11 +35075,50 @@ index 0000000000000000000000000000000000000000..b6065c4fc8c51c594bde92ba41dd7146
 +}
 +
 +} // namespace WebCore
+diff --git a/Source/WebCore/css/CSSFontFace.cpp b/Source/WebCore/css/CSSFontFace.cpp
+index 27e5316e457d7bb6d8caa5829915c3bcb238d5fc..fd67fe556ab8afd504b49fa3d7c49795163511a9 100644
+--- a/Source/WebCore/css/CSSFontFace.cpp
++++ b/Source/WebCore/css/CSSFontFace.cpp
+@@ -26,6 +26,8 @@
+ #include "config.h"
+ #include "CSSFontFace.h"
+ 
++#include "AdvancedPrivacyProtections.h"
++
+ #include "CSSFontFaceSource.h"
+ #include "CSSFontFaceSrcValue.h"
+ #include "CSSFontFamilyNameValue.h"
+@@ -96,6 +98,16 @@ Ref<CSSFontFace> CSSFontFace::create(CSSFontSelector& fontSelector, StyleRuleFon
+     RefPtr context = fontSelector.scriptExecutionContext();
+     const auto* settings = context ? &context->settingsValues() : nullptr;
+     auto result = adoptRef(*new CSSFontFace(settings, cssConnection, wrapper, isLocalFallback));
++#if USE(SUMMIT)
++    // Fingerprinting protection (Summit #323): local() finds only the
++    // fonts every Summit has.
++    if (context && context->advancedPrivacyProtections().contains(AdvancedPrivacyProtections::FingerprintingProtections))
++        result->m_allowUserInstalledFonts = AllowUserInstalledFonts::No;
++#if PLATFORM(HAIKU)
++    else
++        result->m_allowUserInstalledFonts = AllowUserInstalledFonts::Yes;
++#endif
++#endif
+     result->addClient(fontSelector);
+     return result;
+ }
 diff --git a/Source/WebCore/css/CSSFontFaceSet.cpp b/Source/WebCore/css/CSSFontFaceSet.cpp
-index c8beb723de96daab7179cd34b3a122c185c48625..c2c5cfe16f6f926068353be1b83b8516dc0b948a 100644
+index c8beb723de96daab7179cd34b3a122c185c48625..33864a49f33d6c56bce9aa25517121a26faf5929 100644
 --- a/Source/WebCore/css/CSSFontFaceSet.cpp
 +++ b/Source/WebCore/css/CSSFontFaceSet.cpp
-@@ -46,6 +46,13 @@
+@@ -27,6 +27,8 @@
+ #include "config.h"
+ #include "CSSFontFaceSet.h"
+ 
++#include "AdvancedPrivacyProtections.h"
++
+ #include "CSSFontFaceSource.h"
+ #include "CSSFontFamilyNameValue.h"
+ #include "CSSFontSelector.h"
+@@ -46,6 +48,13 @@
  
  namespace WebCore {
  
@@ -34577,7 +35132,24 @@ index c8beb723de96daab7179cd34b3a122c185c48625..c2c5cfe16f6f926068353be1b83b8516
  CSSFontFaceSet::CSSFontFaceSet(CSSFontSelector* owningFontSelector)
      : m_owningFontSelector(owningFontSelector)
  {
-@@ -204,9 +211,16 @@ void CSSFontFaceSet::add(CSSFontFace& face)
+@@ -123,6 +132,16 @@ void CSSFontFaceSet::ensureLocalFontFacesForFamilyRegistered(const AtomString& f
+     if (!owningFontSelector->scriptExecutionContext())
+         return;
+     auto allowUserInstalledFonts = protect(owningFontSelector->scriptExecutionContext())->settingsValues().shouldAllowUserInstalledFonts ? AllowUserInstalledFonts::Yes : AllowUserInstalledFonts::No;
++#if USE(SUMMIT)
++    // Fingerprinting protection (Summit #323): document.fonts.check() and
++    // friends see only the fonts every Summit has.
++    if (protect(owningFontSelector->scriptExecutionContext())->advancedPrivacyProtections().contains(AdvancedPrivacyProtections::FingerprintingProtections))
++        allowUserInstalledFonts = AllowUserInstalledFonts::No;
++#if PLATFORM(HAIKU)
++    else
++        allowUserInstalledFonts = AllowUserInstalledFonts::Yes;
++#endif
++#endif
+     auto capabilities = protect(FontCache::forCurrentThread())->getFontSelectionCapabilitiesInFamily(familyName, allowUserInstalledFonts);
+     if (capabilities.isEmpty())
+         return;
+@@ -204,9 +223,16 @@ void CSSFontFaceSet::add(CSSFontFace& face)
  {
      ASSERT(!hasFace(face));
  
@@ -34594,7 +35166,7 @@ index c8beb723de96daab7179cd34b3a122c185c48625..c2c5cfe16f6f926068353be1b83b8516
  
      face.addClient(*this);
      m_cache.clear();
-@@ -259,9 +273,16 @@ void CSSFontFaceSet::remove(const CSSFontFace& face)
+@@ -259,9 +285,16 @@ void CSSFontFaceSet::remove(const CSSFontFace& face)
  
      m_cache.clear();
  
@@ -35721,7 +36293,7 @@ index 59878d7cfaa99666672e3053bf15d691a5ca4ca9..8287bd0a44872a9d8c3f2f7bb28d7b5c
  
  private:
 diff --git a/Source/WebCore/dom/Document.cpp b/Source/WebCore/dom/Document.cpp
-index 79f2bcbc106c7c43e8a971816c183dcc00610b83..5b58f80d3d5f2d3754de18095786cb4ce2b37bb9 100644
+index 79f2bcbc106c7c43e8a971816c183dcc00610b83..b29a109ce0f79f7343af279fa7d0114c09d6de93 100644
 --- a/Source/WebCore/dom/Document.cpp
 +++ b/Source/WebCore/dom/Document.cpp
 @@ -384,6 +384,7 @@
@@ -36273,7 +36845,41 @@ index 79f2bcbc106c7c43e8a971816c183dcc00610b83..5b58f80d3d5f2d3754de18095786cb4c
  }
  
  void Document::updateRemoteIntersectionObservers()
-@@ -12463,6 +12747,16 @@ RefPtr<ViewTransition> Document::startViewTransition(StartViewTransitionCallback
+@@ -11822,6 +12106,16 @@ const Style::ComputedStyle& Document::initialStyle() const
+         auto initialComputedFontSize = Style::fontSizeForKeyword(CSSValueMedium, false, settingsValues(), inQuirksMode());
+         auto initialUsedFontSize = Style::usedFontSizeFromComputedSize(initialComputedFontSize, false, zoomForFontDescription, Style::MinimumFontSizeRule::AbsoluteAndRelative, settingsValues());
+         auto allowUserInstalledFonts = settings().shouldAllowUserInstalledFonts() ? AllowUserInstalledFonts::Yes : AllowUserInstalledFonts::No;
++#if USE(SUMMIT)
++        // Fingerprinting protection (Summit #323): only fonts every Summit
++        // has. On Haiku nothing else limits the fonts.
++        if (advancedPrivacyProtections().contains(AdvancedPrivacyProtections::FingerprintingProtections))
++            allowUserInstalledFonts = AllowUserInstalledFonts::No;
++#if PLATFORM(HAIKU)
++        else
++            allowUserInstalledFonts = AllowUserInstalledFonts::Yes;
++#endif
++#endif
+ 
+         FontCascadeDescription fontDescription;
+         fontDescription.setComputedLocale(contentLanguage());
+@@ -12330,6 +12624,16 @@ std::optional<uint64_t> Document::noiseInjectionHashSalt() const
+ {
+     if (!page() || !noiseInjectionPolicies())
+         return std::nullopt;
++#if USE(SUMMIT)
++    // Fingerprinting protection (Summit #322): the salt of the page's site
++    // and browsing session, which the embedder gives with the main frame's
++    // navigation. Every frame of the page reads with the top-level site's
++    // salt, as in Brave: a third party's canvas differs between the sites
++    // that embed it, and a site reads the same values in all its tabs.
++    RefPtr mainDocument = mainFrameDocument();
++    if (RefPtr loader = mainDocument ? mainDocument->loader() : nullptr; loader && loader->noiseInjectionHashSalt())
++        return loader->noiseInjectionHashSalt();
++#endif
+     return protect(page())->noiseInjectionHashSaltForDomain(RegistrableDomain { m_url });
+ }
+ 
+@@ -12463,6 +12767,16 @@ RefPtr<ViewTransition> Document::startViewTransition(StartViewTransitionCallback
          return viewTransition;
      }
  
@@ -36290,7 +36896,7 @@ index 79f2bcbc106c7c43e8a971816c183dcc00610b83..5b58f80d3d5f2d3754de18095786cb4c
      if (RefPtr activeViewTransition = m_activeViewTransition)
          activeViewTransition->skipViewTransition(Exception { ExceptionCode::AbortError, "Old view transition aborted by new view transition."_s });
  
-@@ -12487,7 +12781,7 @@ void Document::performPendingViewTransitions()
+@@ -12487,7 +12801,7 @@ void Document::performPendingViewTransitions()
      else if (activeViewTransition->phase() == ViewTransitionPhase::Animating)
          activeViewTransition->handleTransitionFrame();
  
@@ -36299,7 +36905,7 @@ index 79f2bcbc106c7c43e8a971816c183dcc00610b83..5b58f80d3d5f2d3754de18095786cb4c
          scheduleRenderingUpdate(RenderingUpdateStep::PerformPendingViewTransitions);
  }
  
-@@ -12670,7 +12964,10 @@ void Document::updateCachedSetInnerHTML(const String& sourceString, ContainerNod
+@@ -12670,7 +12984,10 @@ void Document::updateCachedSetInnerHTML(const String& sourceString, ContainerNod
  {
      auto& cache = cachedSetInnerHTML();
  
@@ -37186,6 +37792,34 @@ index e343208784deb6f61239269327b86d4ead4ce1ec..3cf5658e0ef7e7cddefda52e797acf7a
      }
  };
  
+diff --git a/Source/WebCore/dom/ScriptExecutionContext.cpp b/Source/WebCore/dom/ScriptExecutionContext.cpp
+index c259d7e6ea729f4908df79e913185877028edc32..2db3a37ee20b94e8e9f95652ad84062404cf5fa2 100644
+--- a/Source/WebCore/dom/ScriptExecutionContext.cpp
++++ b/Source/WebCore/dom/ScriptExecutionContext.cpp
+@@ -28,6 +28,8 @@
+ #include "config.h"
+ #include "ScriptExecutionContext.h"
+ 
++#include "AdvancedPrivacyProtections.h"
++
+ #include "CSSValuePool.h"
+ #include "CachedScript.h"
+ #include "CommonVM.h"
+@@ -1078,6 +1080,14 @@ bool ScriptExecutionContext::requiresScriptTrackingPrivacyProtection(ScriptTrack
+         break;
+     }
+ 
++#if USE(SUMMIT)
++    // Summit (#323): known fingerprinting scripts lose access only where the
++    // page is under fingerprinting protection, so its switch and a site's
++    // exception cover them too (Safari restricts them in all browsing).
++    if (!advancedPrivacyProtections().contains(AdvancedPrivacyProtections::ScriptTrackingPrivacy))
++        return false;
++#endif
++
+     auto* document = dynamicDowncast<Document>(*this);
+     if (!document)
+         return true;
 diff --git a/Source/WebCore/dom/ScriptedAnimationController.cpp b/Source/WebCore/dom/ScriptedAnimationController.cpp
 index fe92fc6370b31f2f826b8762171186c54700be76..5706e7a7727b4e26a95ee61a6f9496a6776ff62a 100644
 --- a/Source/WebCore/dom/ScriptedAnimationController.cpp
@@ -37962,6 +38596,176 @@ index 205fd8d4e80e6c9bfe0e2374676062012d50281c..cd54a55bceec6500995c3b0df688f2bf
      using CachedFrameBase::view;
      using CachedFrameBase::url;
      DocumentLoader* documentLoader() const { return m_documentLoader.get(); }
+diff --git a/Source/WebCore/html/CanvasBase.h b/Source/WebCore/html/CanvasBase.h
+index 24918c0d81639a9f8b0ad53b249bb4bbdadedd7e..5088efe8e7cac4f63b8d9a64420f9ec73884703e 100644
+--- a/Source/WebCore/html/CanvasBase.h
++++ b/Source/WebCore/html/CanvasBase.h
+@@ -124,6 +124,15 @@ public:
+     void recordLastFillText(const String&);
+ 
+     void setNoiseInjectionSalt(NoiseInjectionHashSalt salt) { m_canvasNoiseHashSalt = salt; }
++#if USE(SUMMIT)
++    // Fingerprinting protection's salt for this canvas (Summit #322).
++    std::optional<NoiseInjectionHashSalt> noiseInjectionSalt() const
++    {
++        if (!m_canvasNoiseHashSalt)
++            return std::nullopt;
++        return *m_canvasNoiseHashSalt;
++    }
++#endif
+     bool havePendingCanvasNoiseInjection() const { return m_canvasNoiseInjection.haveDirtyRects(); }
+ 
+     RefPtr<ImageBuffer> createImageForNoiseInjection() const;
+diff --git a/Source/WebCore/html/CanvasNoiseInjection.cpp b/Source/WebCore/html/CanvasNoiseInjection.cpp
+index 966a96c96f2bdd15afc745706a5a275fb8e6ba77..6fc1df7ea572b56635112adbc05e966f65592dbd 100644
+--- a/Source/WebCore/html/CanvasNoiseInjection.cpp
++++ b/Source/WebCore/html/CanvasNoiseInjection.cpp
+@@ -247,6 +247,43 @@ static void NODELETE adjustNeighborColorBounds(std::array<int, 4>& neighborColor
+     neighborColor2[3] = alphaUpperBound;
+ }
+ 
++#if USE(SUMMIT)
++static inline bool NODELETE isWithinOne(std::span<uint8_t> bytes, size_t index1, size_t index2)
++{
++    for (size_t channel = 0; channel < 4; ++channel) {
++        if (std::abs(static_cast<int>(bytes[index1 + channel]) - static_cast<int>(bytes[index2 + channel])) > 1)
++            return false;
++    }
++    return true;
++}
++
++// Summit (#322): whether the noise leaves the pixel at index as it is. That is
++// so when a pair of its bounding neighbours that boundingNeighbors() compares
++// (left and right, or above and below; only the first in the first and last
++// rows and columns) is within 1 of it and of each other in every channel:
++// both bounds are then the pixel's own colour, whatever the other pairs are,
++// and the noise is clamped to 0. Flat areas are made of such pixels, and
++// skipping the neighbour search and the hash for them makes getImageData()
++// much cheaper (MotionMark's Images) with the same result.
++static bool NODELETE keepsColorUnderNoise(std::span<uint8_t> bytes, size_t index, size_t x, size_t y, size_t width, size_t height)
++{
++    constexpr size_t bytesPerPixel = 4;
++    const bool inFirstOrLastRow = !y || y == height - 1;
++    const bool inFirstOrLastColumn = !x || x == width - 1;
++    if (inFirstOrLastRow && inFirstOrLastColumn)
++        return false;
++    const auto isFlatPair = [&](size_t offset) {
++        return isWithinOne(bytes, index - offset, index) && isWithinOne(bytes, index, index + offset) && isWithinOne(bytes, index - offset, index + offset);
++    };
++    const size_t rowBytes = width * bytesPerPixel;
++    if (inFirstOrLastRow)
++        return isFlatPair(bytesPerPixel);
++    if (inFirstOrLastColumn)
++        return isFlatPair(rowBytes);
++    return isFlatPair(bytesPerPixel) || isFlatPair(rowBytes);
++}
++#endif
++
+ bool CanvasNoiseInjection::postProcessPixelBufferResults(PixelBuffer& pixelBuffer, NoiseInjectionHashSalt salt) const
+ {
+     ASSERT(pixelBuffer.format().pixelFormat == PixelFormat::RGBA8);
+@@ -259,7 +296,22 @@ bool CanvasNoiseInjection::postProcessPixelBufferResults(PixelBuffer& pixelBuffe
+     if (!salt)
+         return true;
+ 
++#if USE(SUMMIT)
++    const size_t width = pixelBuffer.size().width();
++    const size_t height = pixelBuffer.size().height();
++    const bool canSkipFlatPixels = width && height && bytes.size_bytes() == width * height * bytesPerPixel;
++    size_t column = 0;
++    size_t row = 0;
++#endif
+     for (size_t i = 0; i < bytes.size_bytes(); i += bytesPerPixel) {
++#if USE(SUMMIT)
++        const size_t x = column;
++        const size_t y = row;
++        if (++column == width) {
++            column = 0;
++            ++row;
++        }
++#endif
+         auto& redChannel = bytes[i];
+         auto& greenChannel = bytes[i + 1];
+         auto& blueChannel = bytes[i + 2];
+@@ -269,6 +321,13 @@ bool CanvasNoiseInjection::postProcessPixelBufferResults(PixelBuffer& pixelBuffe
+         if (!alphaChannel)
+             continue;
+ 
++#if USE(SUMMIT)
++        if (canSkipFlatPixels && keepsColorUnderNoise(bytes, i, x, y, width, height)) {
++            wasPixelBufferModified = true;
++            continue;
++        }
++#endif
++
+         const auto clampedColorComponentOffset = [](int colorComponentOffset, int originalComponentValue, int minValue, int maxValue) {
+             if (originalComponentValue > maxValue)
+                 maxValue = 255;
+@@ -314,4 +373,34 @@ bool CanvasNoiseInjection::postProcessPixelBufferResults(PixelBuffer& pixelBuffe
+     return wasPixelBufferModified;
+ }
+ 
++#if USE(SUMMIT)
++void CanvasNoiseInjection::addReadbackNoise(std::span<uint8_t> bytes, NoiseInjectionHashSalt salt)
++{
++    if (!salt)
++        return;
++    constexpr size_t bytesPerPixel = 4;
++    for (size_t i = 0; i + bytesPerPixel <= bytes.size(); i += bytesPerPixel) {
++        if (!bytes[i + 3])
++            continue;
++        unsigned hash = computeHash(salt, static_cast<uint64_t>(i), bytes[i], bytes[i + 1], bytes[i + 2], bytes[i + 3]);
++        if (hash & 3)
++            continue;
++        auto& channel = bytes[i + (hash >> 2) % 3];
++        if (channel == 255 || (channel && (hash & 0x100)))
++            --channel;
++        else
++            ++channel;
++    }
++}
++
++float CanvasNoiseInjection::measurementNoiseFactor(NoiseInjectionHashSalt salt)
++{
++    if (!salt)
++        return 1;
++    // 1 +/- 3e-5, never exactly 1.
++    int step = static_cast<int>(computeHash(salt, 0x6d656173u) % 2000) - 1000;
++    return 1 + (step >= 0 ? step + 1 : step) * 3e-8f;
++}
++#endif
++
+ } // namespace WebCore
+diff --git a/Source/WebCore/html/CanvasNoiseInjection.h b/Source/WebCore/html/CanvasNoiseInjection.h
+index 7907c794e093a42e69f9779aef96fa3d11e68739..fe78e1d0d136d7cdebbb7e13d2597afe1d6f5313 100644
+--- a/Source/WebCore/html/CanvasNoiseInjection.h
++++ b/Source/WebCore/html/CanvasNoiseInjection.h
+@@ -26,6 +26,7 @@
+ #pragma once
+ 
+ #include <WebCore/IntRect.h>
++#include <span>
+ 
+ namespace WebCore {
+ 
+@@ -43,6 +44,17 @@ public:
+     void updateDirtyRect(const IntRect&);
+     void NODELETE clearDirtyRect();
+     bool haveDirtyRects() const { return !m_postProcessDirtyRect.isEmpty(); }
++#if USE(SUMMIT)
++    // Fingerprinting protection (Summit #322) for pixels read back from a
++    // WebGL or WebGPU canvas, 8-bit RGBA: about one opaque pixel in four
++    // changes one colour channel by one, chosen by a hash of the salt, the
++    // pixel's place and its colour. The same read of the same picture gives
++    // the same result for a salt; transparent pixels never change. Cheap
++    // enough for large reads (a hash a pixel), unlike the 2D canvas noise.
++    static void addReadbackNoise(std::span<uint8_t> rgba, NoiseInjectionHashSalt);
++    // A factor near 1 (within 0.003 %) for text measurements of a salt.
++    static float measurementNoiseFactor(NoiseInjectionHashSalt);
++#endif
+ 
+ private:
+     IntRect m_postProcessDirtyRect;
 diff --git a/Source/WebCore/html/CollectionTraversalInlines.h b/Source/WebCore/html/CollectionTraversalInlines.h
 index 255315c77fabe5cbcbd35cdefcb130c74c65846a..79fb9421773fd8c163a6837fdef182d054f799dd 100644
 --- a/Source/WebCore/html/CollectionTraversalInlines.h
@@ -39077,22 +39881,24 @@ index 0000000000000000000000000000000000000000..a58d126041309ec9ef4d8cceefad4482
 +    CanvasFillRule fillRule = "nonzero";
 +};
 diff --git a/Source/WebCore/html/canvas/CanvasRenderingContext2D.cpp b/Source/WebCore/html/canvas/CanvasRenderingContext2D.cpp
-index 3c471f4eff31e109372e568f02d0a371522cc6fe..392856e432187a6e6262c868684ee130a1bfbb60 100644
+index 3c471f4eff31e109372e568f02d0a371522cc6fe..64ee65589796d4a47e9102b5f578d8b51c1b4705 100644
 --- a/Source/WebCore/html/canvas/CanvasRenderingContext2D.cpp
 +++ b/Source/WebCore/html/canvas/CanvasRenderingContext2D.cpp
-@@ -32,6 +32,11 @@
- 
+@@ -33,6 +33,13 @@
  #include "config.h"
  #include "CanvasRenderingContext2D.h"
+ 
++#include "AdvancedPrivacyProtections.h"
 +#if ENABLE(CANVAS_HIT_REGIONS)
 +#include "CanvasHitRegionOptions.h"
 +#include "PathSkia.h"
 +#include <skia/pathops/SkPathOps.h>
 +#endif
- 
++
  #include "AXObjectCache.h"
  #include "CSSFilterRenderer.h"
-@@ -154,6 +159,100 @@ IntOutsets CanvasRenderingContext2D::calculateFilterOutsets(const FloatRect& bou
+ #include "CSSFontSelector.h"
+@@ -154,6 +161,100 @@ IntOutsets CanvasRenderingContext2D::calculateFilterOutsets(const FloatRect& bou
      return CSSFilterRenderer::calculateOutsets(*renderer, state().filter, bounds);
  }
  
@@ -39193,6 +39999,19 @@ index 3c471f4eff31e109372e568f02d0a371522cc6fe..392856e432187a6e6262c868684ee130
  void CanvasRenderingContext2D::drawFocusIfNeeded(Element& element)
  {
      drawFocusIfNeededInternal(m_path, element);
+@@ -238,6 +339,12 @@ void CanvasRenderingContext2D::setFontWithoutUpdatingStyle(const String& newFont
+         fontDescription.setOneFamily(family.get());
+         fontDescription.setComputedSize(DefaultFontSize);
+         fontDescription.setUsedSize(DefaultFontSize);
++#if USE(SUMMIT)
++        // Fingerprinting protection (Summit #323): a canvas outside the
++        // document measures with the fonts every Summit has, too.
++        if (document->advancedPrivacyProtections().contains(AdvancedPrivacyProtections::FingerprintingProtections))
++            fontDescription.setShouldAllowUserInstalledFonts(AllowUserInstalledFonts::No);
++#endif
+     }
+ 
+     if (newFont == state().unparsedFont && state().font.realized() && fontDescription == state().fontResolutionBase)
 diff --git a/Source/WebCore/html/canvas/CanvasRenderingContext2D.h b/Source/WebCore/html/canvas/CanvasRenderingContext2D.h
 index d0582c92021378066cd898548464ff6bcf7b9057..1eec1491514db8039ff5a6e0d4bf32e1aa19722d 100644
 --- a/Source/WebCore/html/canvas/CanvasRenderingContext2D.h
@@ -39259,7 +40078,7 @@ index 42d20ed46b377304c49a3981cfc65ab40fcb8a5e..6737763acbc004d3f0edf74b750a97c8
      // Non-standard legacy aliases (CanvasFillStrokeStyles).
      undefined setStrokeColor(DOMString color, optional unrestricted float alpha);
 diff --git a/Source/WebCore/html/canvas/CanvasRenderingContext2DBase.cpp b/Source/WebCore/html/canvas/CanvasRenderingContext2DBase.cpp
-index eaad38378a1ab2fdeb798d2a7d86325254400472..65763de90aa28263bfba835cb1c6289aa8ca7625 100644
+index eaad38378a1ab2fdeb798d2a7d86325254400472..9e8ac5775ed53a561c61327f88aaebe187b1486e 100644
 --- a/Source/WebCore/html/canvas/CanvasRenderingContext2DBase.cpp
 +++ b/Source/WebCore/html/canvas/CanvasRenderingContext2DBase.cpp
 @@ -32,6 +32,10 @@
@@ -39409,6 +40228,26 @@ index eaad38378a1ab2fdeb798d2a7d86325254400472..65763de90aa28263bfba835cb1c6289a
  #else
          m_dirtyRect.unite(dirtyRect);
  #endif
+@@ -3318,6 +3422,19 @@ Ref<TextMetrics> CanvasRenderingContext2DBase::measureTextInternal(const TextRun
+     metrics->setActualBoundingBoxLeft(glyphOverflow.left - offset.x());
+     metrics->setActualBoundingBoxRight(fontWidth + glyphOverflow.right + offset.x());
+ 
++#if USE(SUMMIT)
++    // Fingerprinting protection (Summit #322): text widths and glyph boxes
++    // a few hundred-thousandths off, by the page's salt (as Brave does).
++    if (auto salt = canvasBase().noiseInjectionSalt()) {
++        float factor = CanvasNoiseInjection::measurementNoiseFactor(*salt);
++        metrics->setWidth(metrics->width() * factor);
++        metrics->setActualBoundingBoxLeft(metrics->actualBoundingBoxLeft() * factor);
++        metrics->setActualBoundingBoxRight(metrics->actualBoundingBoxRight() * factor);
++        metrics->setActualBoundingBoxAscent(metrics->actualBoundingBoxAscent() * factor);
++        metrics->setActualBoundingBoxDescent(metrics->actualBoundingBoxDescent() * factor);
++    }
++#endif
++
+     return metrics;
+ }
+ 
 diff --git a/Source/WebCore/html/canvas/CanvasRenderingContext2DBase.h b/Source/WebCore/html/canvas/CanvasRenderingContext2DBase.h
 index 2607faee32402d89b9d9ec461b55d70ad2291ce1..b62e3ea0437528d549401e706acf31abf96f81b1 100644
 --- a/Source/WebCore/html/canvas/CanvasRenderingContext2DBase.h
@@ -39929,11 +40768,95 @@ index 0000000000000000000000000000000000000000..6da4f4a6646930ee60f737661f5a7eb3
 +} // namespace WebCore
 +
 +#endif // USE(DAWN)
+diff --git a/Source/WebCore/html/canvas/OffscreenCanvasRenderingContext2D.cpp b/Source/WebCore/html/canvas/OffscreenCanvasRenderingContext2D.cpp
+index 6cb864520b67074d35182b6a8bde9b43780dfe98..13729389f1e93c73ec4f4930e8f47d1bafcece63 100644
+--- a/Source/WebCore/html/canvas/OffscreenCanvasRenderingContext2D.cpp
++++ b/Source/WebCore/html/canvas/OffscreenCanvasRenderingContext2D.cpp
+@@ -33,6 +33,7 @@
+ #include "config.h"
+ #include "OffscreenCanvasRenderingContext2D.h"
+ 
++#include "AdvancedPrivacyProtections.h"
+ #if ENABLE(OFFSCREEN_CANVAS)
+ 
+ #include "CSSFontSelector.h"
+@@ -117,6 +118,12 @@ void OffscreenCanvasRenderingContext2D::setFont(const String& newFont)
+     fontDescription.setOneFamily(DefaultFontFamily);
+     fontDescription.setComputedSize(DefaultFontSize);
+     fontDescription.setUsedSize(DefaultFontSize);
++#if USE(SUMMIT)
++    // Fingerprinting protection (Summit #323): only the fonts every Summit
++    // has, in workers too.
++    if (context->advancedPrivacyProtections().contains(AdvancedPrivacyProtections::FingerprintingProtections))
++        fontDescription.setShouldAllowUserInstalledFonts(AllowUserInstalledFonts::No);
++#endif
+ 
+     if (auto fontCascade = Style::resolveForUnresolvedFont(*unresolvedFont, WTF::move(fontDescription), context)) {
+         ASSERT(context->cssFontSelector());
+diff --git a/Source/WebCore/html/canvas/WebGL2RenderingContext.cpp b/Source/WebCore/html/canvas/WebGL2RenderingContext.cpp
+index 2fd46139bec22f7ed9c84e7c6b8fde9d1845aafa..1406c6a7997400208350f9b438da598615bfda60 100644
+--- a/Source/WebCore/html/canvas/WebGL2RenderingContext.cpp
++++ b/Source/WebCore/html/canvas/WebGL2RenderingContext.cpp
+@@ -2621,6 +2621,10 @@ std::optional<WebGLExtensionAny> WebGL2RenderingContext::getExtension(const Stri
+ {
+     if (isContextLost())
+         return std::nullopt;
++#if USE(SUMMIT)
++    if (hidesExtensionForFingerprintingProtection(name))
++        return std::nullopt;
++#endif
+ 
+     RefPtr executionContext = scriptExecutionContext();
+     // When adding extensions that use enableDraftExtensions, add them to the webgl-draft-extensions-flag.js test.
+@@ -2735,6 +2739,9 @@ std::optional<Vector<String>> WebGL2RenderingContext::getSupportedExtensions()
+     APPEND_IF_SUPPORTED("WEBGL_render_shared_exponent", WebGLRenderSharedExponent::supported(*context))
+     APPEND_IF_SUPPORTED("WEBGL_stencil_texturing", WebGLStencilTexturing::supported(*context))
+ 
++#if USE(SUMMIT)
++    removeHiddenExtensions(result);
++#endif
+     return result;
+ }
+ 
+diff --git a/Source/WebCore/html/canvas/WebGLRenderingContext.cpp b/Source/WebCore/html/canvas/WebGLRenderingContext.cpp
+index 02b7e08be26021d346c42ff30292e1c29f587dc3..2dcee2f3143d237de0aeca8d20dcbc9072217e18 100644
+--- a/Source/WebCore/html/canvas/WebGLRenderingContext.cpp
++++ b/Source/WebCore/html/canvas/WebGLRenderingContext.cpp
+@@ -143,6 +143,10 @@ std::optional<WebGLExtensionAny> WebGLRenderingContext::getExtension(const Strin
+ {
+     if (isContextLost())
+         return std::nullopt;
++#if USE(SUMMIT)
++    if (hidesExtensionForFingerprintingProtection(name))
++        return std::nullopt;
++#endif
+ 
+     // When adding extensions that use enableDraftExtensions, add them to the webgl-draft-extensions-flag.js test.
+     RefPtr executionContext = scriptExecutionContext();
+@@ -259,6 +263,9 @@ std::optional<Vector<String>> WebGLRenderingContext::getSupportedExtensions()
+     APPEND_IF_SUPPORTED("WEBGL_multi_draw", WebGLMultiDraw::supported(*graphicsContext))
+     APPEND_IF_SUPPORTED("WEBGL_polygon_mode", WebGLPolygonMode::supported(*graphicsContext))
+ 
++#if USE(SUMMIT)
++    removeHiddenExtensions(result);
++#endif
+     return result;
+ }
+ 
 diff --git a/Source/WebCore/html/canvas/WebGLRenderingContextBase.cpp b/Source/WebCore/html/canvas/WebGLRenderingContextBase.cpp
-index b97bb426b97dd304a71a440a86935cebec723ec1..7534e28bfaf89771c9cf301c41947418c722b817 100644
+index b97bb426b97dd304a71a440a86935cebec723ec1..e8552332374aefb5f495ee24a80c52aa4d001fe1 100644
 --- a/Source/WebCore/html/canvas/WebGLRenderingContextBase.cpp
 +++ b/Source/WebCore/html/canvas/WebGLRenderingContextBase.cpp
-@@ -552,6 +552,7 @@ void WebGLRenderingContextBase::initializeContextState()
+@@ -29,6 +29,8 @@
+ #if ENABLE(WEBGL)
+ 
+ #include "ANGLEInstancedArrays.h"
++#include "AdvancedPrivacyProtections.h"
++#include "CanvasNoiseInjection.h"
+ #include "BitmapImage.h"
+ #include "BufferSource.h"
+ #include "CachedImage.h"
+@@ -552,6 +554,7 @@ void WebGLRenderingContextBase::initializeContextState()
      m_readDisplayBuffer.clear();
      m_readDrawingBuffer.clear();
      m_compositingResultsNeedUpdating = false;
@@ -39941,7 +40864,7 @@ index b97bb426b97dd304a71a440a86935cebec723ec1..7534e28bfaf89771c9cf301c41947418
      m_activeTextureUnit = 0;
      m_packParameters = { };
      m_unpackParameters = { };
-@@ -725,11 +726,14 @@ void WebGLRenderingContextBase::willUpdateDrawingBufferContents(WebGLRenderingCo
+@@ -725,11 +728,14 @@ void WebGLRenderingContextBase::willUpdateDrawingBufferContents(WebGLRenderingCo
      if (m_framebufferBinding)
          return;
  
@@ -39957,7 +40880,69 @@ index b97bb426b97dd304a71a440a86935cebec723ec1..7534e28bfaf89771c9cf301c41947418
      willUpdateCanvasContents();
  }
  
-@@ -4364,6 +4368,16 @@ RefPtr<NativeImage> WebGLRenderingContextBase::drawImageIntoBuffer(const SizedIm
+@@ -3104,6 +3110,36 @@ void WebGLRenderingContextBase::polygonOffset(GCGLfloat factor, GCGLfloat units)
+     protect(graphicsContextGL())->polygonOffset(factor, units);
+ }
+ 
++#if USE(SUMMIT)
++bool WebGLRenderingContextBase::hidesExtensionForFingerprintingProtection(const String& name) const
++{
++    RefPtr context = scriptExecutionContext();
++    if (!context || !context->advancedPrivacyProtections().contains(AdvancedPrivacyProtections::FingerprintingProtections))
++        return false;
++    static constexpr ASCIILiteral commonExtensions[] = {
++        "ANGLE_instanced_arrays"_s, "EXT_blend_minmax"_s, "EXT_color_buffer_float"_s, "EXT_color_buffer_half_float"_s,
++        "EXT_float_blend"_s, "EXT_frag_depth"_s, "EXT_sRGB"_s, "EXT_shader_texture_lod"_s, "EXT_texture_filter_anisotropic"_s,
++        "KHR_parallel_shader_compile"_s, "OES_element_index_uint"_s, "OES_fbo_render_mipmap"_s, "OES_standard_derivatives"_s,
++        "OES_texture_float"_s, "OES_texture_float_linear"_s, "OES_texture_half_float"_s, "OES_texture_half_float_linear"_s,
++        "OES_vertex_array_object"_s, "WEBGL_color_buffer_float"_s, "WEBGL_compressed_texture_s3tc"_s,
++        "WEBGL_debug_renderer_info"_s, "WEBGL_depth_texture"_s, "WEBGL_draw_buffers"_s, "WEBGL_lose_context"_s,
++        "WEBGL_multi_draw"_s,
++    };
++    for (auto common : commonExtensions) {
++        if (equalIgnoringASCIICase(name, common))
++            return false;
++    }
++    return true;
++}
++
++void WebGLRenderingContextBase::removeHiddenExtensions(Vector<String>& names) const
++{
++    names.removeAllMatching([&](auto& name) {
++        return hidesExtensionForFingerprintingProtection(name);
++    });
++}
++#endif
++
+ void WebGLRenderingContextBase::readPixels(GCGLint x, GCGLint y, GCGLsizei width, GCGLsizei height, GCGLenum format, GCGLenum type, RefPtr<ArrayBufferView>&& maybePixels)
+ {
+     if (isContextLost())
+@@ -3142,10 +3178,24 @@ void WebGLRenderingContextBase::readPixels(GCGLint x, GCGLint y, GCGLsizei width
+     if (!validateDefaultFramebufferRead("readPixels"_s))
+         return;
+     clearIfComposited(CallerTypeOther);
++#if USE(SUMMIT)
++    const bool readsCanvas = isDefaultFramebufferBoundForRead();
++#endif
+     auto restoreReadBinding = prepareDefaultFramebufferForReadIfBound(rect);
+     auto data = pixels.mutableSpan().subspan(packSizes->initialSkipBytes, packSizes->imageBytes);
+     const bool packReverseRowOrder = false;
+     protect(graphicsContextGL())->readPixels(rect, format, type, data, m_packParameters.alignment, m_packParameters.rowLength, packReverseRowOrder);
++#if USE(SUMMIT)
++    // Fingerprinting protection (Summit #322): the usual read of a rendered
++    // test image (the canvas's own pixels, RGBA, unsigned bytes, rows packed)
++    // comes back with the page's noise. Reads of a framebuffer the page made
++    // (GPU picking, results of a computation) and other formats come back exact.
++    if (readsCanvas && format == GraphicsContextGL::RGBA && type == GraphicsContextGL::UNSIGNED_BYTE
++        && (!m_packParameters.rowLength || m_packParameters.rowLength == width)) {
++        if (auto salt = canvasBase().noiseInjectionSalt())
++            CanvasNoiseInjection::addReadbackNoise(data, *salt);
++    }
++#endif
+ }
+ 
+ void WebGLRenderingContextBase::renderbufferStorage(GCGLenum target, GCGLenum internalformat, GCGLsizei width, GCGLsizei height)
+@@ -4364,6 +4414,16 @@ RefPtr<NativeImage> WebGLRenderingContextBase::drawImageIntoBuffer(const SizedIm
  
  RefPtr<NativeImage> WebGLRenderingContextBase::videoFrameToNativeImage(HTMLVideoElement& video, ASCIILiteral functionName)
  {
@@ -39974,7 +40959,7 @@ index b97bb426b97dd304a71a440a86935cebec723ec1..7534e28bfaf89771c9cf301c41947418
      RefPtr<ImageBuffer> imageBuffer;
      // FIXME: When texImage2D is passed an HTMLVideoElement, implementations
      // interoperably use the native RGB color values of the video frame (e.g.
-@@ -5896,6 +5910,7 @@ void WebGLRenderingContextBase::prepareForDisplay()
+@@ -5896,6 +5956,7 @@ void WebGLRenderingContextBase::prepareForDisplay()
      m_defaultFramebuffer->markAllUnpreservedBuffersDirty();
  
      m_compositingResultsNeedUpdating = false;
@@ -39983,10 +40968,23 @@ index b97bb426b97dd304a71a440a86935cebec723ec1..7534e28bfaf89771c9cf301c41947418
      m_readDrawingBuffer.clear();
      updateMemoryCost();
 diff --git a/Source/WebCore/html/canvas/WebGLRenderingContextBase.h b/Source/WebCore/html/canvas/WebGLRenderingContextBase.h
-index f3dc9ebcfcff29852bb63e4283c9eace10927b9d..d8d781392155f4490d66444fa2a5f0af62ec8ede 100644
+index f3dc9ebcfcff29852bb63e4283c9eace10927b9d..01962a97e39a220b5c40f8737087fdee876ca456 100644
 --- a/Source/WebCore/html/canvas/WebGLRenderingContextBase.h
 +++ b/Source/WebCore/html/canvas/WebGLRenderingContextBase.h
-@@ -736,6 +736,11 @@ protected:
+@@ -274,6 +274,12 @@ public:
+     RefPtr<WebGLShaderPrecisionFormat> getShaderPrecisionFormat(GCGLenum shaderType, GCGLenum precisionType);
+     String getShaderSource(WebGLShader&);
+     virtual std::optional<Vector<String>> getSupportedExtensions() = 0;
++#if USE(SUMMIT)
++    // Fingerprinting protection (Summit #323): pages see only extensions
++    // that nearly every WebGL implementation has, not the GPU's own list.
++    bool hidesExtensionForFingerprintingProtection(const String& name) const;
++    void removeHiddenExtensions(Vector<String>&) const;
++#endif
+     virtual WebGLAny getTexParameter(GCGLenum target, GCGLenum pname);
+     WebGLAny getUniform(WebGLProgram&, WebGLUniformLocation&);
+     RefPtr<WebGLUniformLocation> getUniformLocation(WebGLProgram&, const String&);
+@@ -736,6 +742,11 @@ protected:
      int m_numGLErrorsToConsoleAllowed;
  
      bool m_compositingResultsNeedUpdating { false };
@@ -42224,7 +43222,7 @@ index 7a100df953c393486f1ca28b3da8507ab505cf08..cfbcd70e89d2aef717b0d40a46a2038b
  String CookieJar::cookies(Document& document, const URL& url) const
  {
 diff --git a/Source/WebCore/loader/DocumentLoader.cpp b/Source/WebCore/loader/DocumentLoader.cpp
-index 50f8f610e6235a2a32433752e016f06b904a86e6..b8d1d51eca8461eef5c31f6a8e35833dc1baad1d 100644
+index 50f8f610e6235a2a32433752e016f06b904a86e6..ec873b095f8502ec8d5ac6a1794fee96757cc71f 100644
 --- a/Source/WebCore/loader/DocumentLoader.cpp
 +++ b/Source/WebCore/loader/DocumentLoader.cpp
 @@ -689,6 +689,15 @@ void DocumentLoader::willSendRequest(ResourceRequest&& newRequest, const Resourc
@@ -42243,6 +43241,52 @@ index 50f8f610e6235a2a32433752e016f06b904a86e6..b8d1d51eca8461eef5c31f6a8e35833d
      if (!protect(frameLoader())->checkIfFormActionAllowedByCSP(newRequest.url(), didReceiveRedirectResponse, redirectResponse.url())) {
          DOCUMENTLOADER_RELEASE_LOG("willSendRequest: canceling - form action not allowed by CSP");
          cancelMainResourceLoad(protect(frameLoader())->cancelledError(newRequest));
+@@ -2362,6 +2371,18 @@ void DocumentLoader::loadMainResource(ResourceRequest&& request)
+     else
+         mainResourceRequest.resourceRequest().setShouldBlockThirdPartyStorage(frameLoader()->frame().settings().storageBlockingPolicy() == StorageBlockingPolicy::BlockThirdParty);
+ 
++#if USE(SUMMIT)
++    // Fingerprinting protection (Summit #323): the page's first language
++    // only. A main frame's protection is this loader's (from the website
++    // policies just decided); a subframe's is its page's.
++    if (mainResourceRequest.resourceRequest().url().protocolIsInHTTPFamily()) {
++        RefPtr page = frame->page();
++        auto protections = frame->isMainFrame() || !page ? m_advancedPrivacyProtections : page->advancedPrivacyProtections();
++        if (protections.contains(AdvancedPrivacyProtections::FingerprintingProtections))
++            mainResourceRequest.resourceRequest().setHTTPHeaderField(HTTPHeaderName::AcceptLanguage, FrameLoader::fingerprintingProtectionAcceptLanguage());
++    }
++#endif
++
+     auto mainResourceOrError = m_cachedResourceLoader->requestMainResource(WTF::move(mainResourceRequest));
+ 
+     if (!mainResourceOrError) {
+diff --git a/Source/WebCore/loader/DocumentLoader.h b/Source/WebCore/loader/DocumentLoader.h
+index d2ecadf7238ffa9d095ed6d4ea31b184d9ce196b..3daea82a8f7a85310ff2353838f6777481ff9f07 100644
+--- a/Source/WebCore/loader/DocumentLoader.h
++++ b/Source/WebCore/loader/DocumentLoader.h
+@@ -482,6 +482,12 @@ public:
+ 
+     void setGlobalPrivacyControlEnabled(std::optional<bool> enabled) { m_globalPrivacyControlEnabled = enabled; }
+     std::optional<bool> globalPrivacyControlEnabled() const { return m_globalPrivacyControlEnabled; }
++#if USE(SUMMIT)
++    // Fingerprinting protection's noise salt for the page (Summit #322),
++    // from the embedder's website policies; frames use the main frame's.
++    void setNoiseInjectionHashSalt(std::optional<uint64_t> salt) { m_noiseInjectionHashSalt = salt; }
++    std::optional<uint64_t> noiseInjectionHashSalt() const { return m_noiseInjectionHashSalt; }
++#endif
+ 
+     void setIdempotentModeAutosizingOnlyHonorsPercentages(bool idempotentModeAutosizingOnlyHonorsPercentages) { m_idempotentModeAutosizingOnlyHonorsPercentages = idempotentModeAutosizingOnlyHonorsPercentages; }
+     bool idempotentModeAutosizingOnlyHonorsPercentages() const { return m_idempotentModeAutosizingOnlyHonorsPercentages; }
+@@ -768,6 +774,9 @@ private:
+     OptionSet<AdvancedPrivacyProtections> m_advancedPrivacyProtections;
+     std::optional<OptionSet<AdvancedPrivacyProtections>> m_originatorAdvancedPrivacyProtections;
+     std::optional<bool> m_globalPrivacyControlEnabled;
++#if USE(SUMMIT)
++    std::optional<uint64_t> m_noiseInjectionHashSalt;
++#endif
+     AutoplayPolicy m_autoplayPolicy { AutoplayPolicy::Default };
+     OptionSet<AutoplayQuirk> m_allowedAutoplayQuirks;
+     PopUpPolicy m_popUpPolicy { PopUpPolicy::Default };
 diff --git a/Source/WebCore/loader/DocumentPrefetcher.cpp b/Source/WebCore/loader/DocumentPrefetcher.cpp
 index 3027c7ce0a06c8fe0d068392b52c16900e0e8d38..cbab75a06194251308afa5aab5cd21693a1ec132 100644
 --- a/Source/WebCore/loader/DocumentPrefetcher.cpp
@@ -42267,10 +43311,68 @@ index 3027c7ce0a06c8fe0d068392b52c16900e0e8d38..cbab75a06194251308afa5aab5cd2169
  
      if (!url.isValid())
 diff --git a/Source/WebCore/loader/FrameLoader.cpp b/Source/WebCore/loader/FrameLoader.cpp
-index 42a7f00120c30c5cce73f62511a5cd1ce5c3df27..ee470ad26b8109d5206b389bb58a2b12c7f3fac6 100644
+index 42a7f00120c30c5cce73f62511a5cd1ce5c3df27..2edfa84a92cf6d49a83bce9c5a947a94e1e24a3c 100644
 --- a/Source/WebCore/loader/FrameLoader.cpp
 +++ b/Source/WebCore/loader/FrameLoader.cpp
-@@ -4383,8 +4383,17 @@ void FrameLoader::continueLoadAfterNavigationPolicy(const ResourceRequest& reque
+@@ -36,6 +36,7 @@
+ #include "FrameLoader.h"
+ 
+ #include "AXObjectCache.h"
++#include "AdvancedPrivacyProtections.h"
+ #include "BackForwardCache.h"
+ #include "BackForwardController.h"
+ #include "BeforeUnloadEvent.h"
+@@ -154,6 +155,8 @@
+ #include <ranges>
+ #include <wtf/CheckedPtr.h>
+ #include <wtf/CompletionHandler.h>
++#include <wtf/Language.h>
++#include <wtf/NeverDestroyed.h>
+ #include <wtf/Ref.h>
+ #include <wtf/SetForScope.h>
+ #include <wtf/StdLibExtras.h>
+@@ -3600,6 +3603,24 @@ URL FrameLoader::partitionedFirstPartyForCookiesForSubframeNavigation(const Docu
+     return document.firstPartyForCookies();
+ }
+ 
++#if USE(SUMMIT)
++const String& FrameLoader::fingerprintingProtectionAcceptLanguage()
++{
++    // The first of the user's languages and its base language, as
++    // navigator.languages has it: "en-AU,en;q=0.9", not the whole list.
++    static NeverDestroyed<String> value = [] {
++        auto language = defaultLanguage();
++        if (language.isEmpty())
++            return "en"_str;
++        auto dash = language.find('-');
++        if (dash == notFound || !dash)
++            return language;
++        return makeString(language, ","_s, language.left(dash), ";q=0.9"_s);
++    }();
++    return value.get();
++}
++#endif
++
+ void FrameLoader::updateRequestAndAddExtraFields(Frame& targetFrame, ResourceRequest& request, IsMainResource mainResource, FrameLoadType loadType, ShouldUpdateAppInitiatedValue shouldUpdate, IsServiceWorkerNavigationLoad isServiceWorkerNavigationLoad, WillOpenInNewWindow willOpenInNewWindow, Document* initiator)
+ {
+     ASSERT(isServiceWorkerNavigationLoad == IsServiceWorkerNavigationLoad::No || mainResource != IsMainResource::Yes);
+@@ -3680,6 +3701,15 @@ void FrameLoader::updateRequestAndAddExtraFields(Frame& targetFrame, ResourceReq
+ 
+     applyUserAgentIfNeeded(request);
+ 
++#if USE(SUMMIT)
++    // Fingerprinting protection (Summit #323): subresources ask for the
++    // first of the user's languages only. A navigation's own request gets
++    // it in DocumentLoader::loadMainResource, once its protection is known.
++    if (!isMainResource && page && page->advancedPrivacyProtections().contains(AdvancedPrivacyProtections::FingerprintingProtections)
++        && !request.hasHTTPHeaderField(HTTPHeaderName::AcceptLanguage))
++        request.setHTTPHeaderField(HTTPHeaderName::AcceptLanguage, fingerprintingProtectionAcceptLanguage());
++#endif
++
+     if (isMainResource)
+         request.setHTTPHeaderField(HTTPHeaderName::Accept, CachedResourceRequest::acceptHeaderValueFromType(CachedResource::Type::MainResource, request.url().protocolIsSecure()));
+ 
+@@ -4383,8 +4413,17 @@ void FrameLoader::continueLoadAfterNavigationPolicy(const ResourceRequest& reque
      }
  
      if (auto pendingDispatchNavigateEvent = m_policyDocumentLoader ? m_policyDocumentLoader->triggeringAction().takePendingDispatchNavigateEvent() : NavigationAction::DispatchNavigateEventFunction { }) {
@@ -42289,6 +43391,21 @@ index 42a7f00120c30c5cce73f62511a5cd1ce5c3df27..ee470ad26b8109d5206b389bb58a2b12
      }
  
      FrameLoadType type = policyChecker().loadType();
+diff --git a/Source/WebCore/loader/FrameLoader.h b/Source/WebCore/loader/FrameLoader.h
+index 67eddd67a87459c98caf67b949aa7598d56e8ca8..b424de31a5930a3ffe0f93cfc8fcbe2d9037c7e6 100644
+--- a/Source/WebCore/loader/FrameLoader.h
++++ b/Source/WebCore/loader/FrameLoader.h
+@@ -358,6 +358,10 @@ public:
+     enum class IsServiceWorkerNavigationLoad : bool { No, Yes };
+     enum class WillOpenInNewWindow : bool { No, Yes };
+     // For subresource requests the FrameLoadType parameter has no effect and can be skipped.
++#if USE(SUMMIT)
++    // Accept-Language under fingerprinting protection (Summit #323).
++    static const String& fingerprintingProtectionAcceptLanguage();
++#endif
+     void updateRequestAndAddExtraFields(ResourceRequest&, IsMainResource, FrameLoadType = FrameLoadType::Standard, ShouldUpdateAppInitiatedValue = ShouldUpdateAppInitiatedValue::Yes, IsServiceWorkerNavigationLoad = IsServiceWorkerNavigationLoad::No, WillOpenInNewWindow = WillOpenInNewWindow::No, Document* = nullptr);
+ 
+     void scheduleRefreshIfNeeded(Document&, const String& content, IsMetaRefresh);
 diff --git a/Source/WebCore/loader/FrameLoaderClient.h b/Source/WebCore/loader/FrameLoaderClient.h
 index ec1359b858b9ef76a4fe13140ee42d9b30234a0b..e44f80a3bb2f41df9581a6f40bf5153d8ff79f0e 100644
 --- a/Source/WebCore/loader/FrameLoaderClient.h
@@ -44138,10 +45255,10 @@ index db1d2f70cc288d3aeb23ed983ef66d1e40bd7925..4f08515103a9e6be2bf3790a55d6424c
  
  void LocalFrameViewLayoutContext::runOrScheduleAsynchronousTasks(bool canDeferUpdateLayerPositions)
 diff --git a/Source/WebCore/page/Navigator.cpp b/Source/WebCore/page/Navigator.cpp
-index 580290f2eb014b56a3c58a86b56ac06b260ec644..862706e8d29a409891c0a3efe5d776c9f3349f8e 100644
+index 580290f2eb014b56a3c58a86b56ac06b260ec644..0addc4c6968908dd614574301bf155047bb32d9b 100644
 --- a/Source/WebCore/page/Navigator.cpp
 +++ b/Source/WebCore/page/Navigator.cpp
-@@ -23,8 +23,21 @@
+@@ -23,8 +23,22 @@
  #include "config.h"
  #include "Navigator.h"
  
@@ -44156,6 +45273,7 @@ index 580290f2eb014b56a3c58a86b56ac06b260ec644..862706e8d29a409891c0a3efe5d776c9
 +#include "Bluetooth.h"
 +#endif
 +
++#include "AdvancedPrivacyProtections.h"
  #include "BadgeClient.h"
  #include "Chrome.h"
 +#include "ChromeClient.h"
@@ -44163,7 +45281,7 @@ index 580290f2eb014b56a3c58a86b56ac06b260ec644..862706e8d29a409891c0a3efe5d776c9
  #include "CookieJar.h"
  #include "DOMMimeType.h"
  #include "DOMMimeTypeArray.h"
-@@ -65,6 +78,29 @@
+@@ -65,6 +79,29 @@
  #include <wtf/WeakPtr.h>
  
  namespace WebCore {
@@ -44193,7 +45311,7 @@ index 580290f2eb014b56a3c58a86b56ac06b260ec644..862706e8d29a409891c0a3efe5d776c9
  
  WTF_MAKE_TZONE_ALLOCATED_IMPL(Navigator);
  
-@@ -130,6 +166,52 @@ bool Navigator::onLine() const
+@@ -130,6 +167,52 @@ bool Navigator::onLine() const
      return platformStrategies()->loaderStrategy()->isOnLine();
  }
  
@@ -44246,7 +45364,7 @@ index 580290f2eb014b56a3c58a86b56ac06b260ec644..862706e8d29a409891c0a3efe5d776c9
  static std::optional<URL> shareableURLForShareData(ScriptExecutionContext& context, const ShareData& data)
  {
      if (data.url.isNull())
-@@ -373,7 +455,7 @@ bool Navigator::standalone() const
+@@ -373,7 +456,7 @@ bool Navigator::standalone() const
  
  GPU* Navigator::gpu()
  {
@@ -44255,7 +45373,7 @@ index 580290f2eb014b56a3c58a86b56ac06b260ec644..862706e8d29a409891c0a3efe5d776c9
      if (!m_gpuForWebGPU) {
          RefPtr frame = this->frame();
          if (!frame)
-@@ -383,7 +465,13 @@ GPU* Navigator::gpu()
+@@ -383,11 +466,22 @@ GPU* Navigator::gpu()
          RefPtr page = frame->page();
          if (!page)
              return nullptr;
@@ -44268,6 +45386,15 @@ index 580290f2eb014b56a3c58a86b56ac06b260ec644..862706e8d29a409891c0a3efe5d776c9
 +#endif
          if (!gpu)
              return nullptr;
+ 
+         lazyInitialize(m_gpuForWebGPU, GPU::create(*gpu));
++#if USE(SUMMIT)
++        // Fingerprinting protection (Summit #323): no GPU names.
++        if (page->advancedPrivacyProtections().contains(AdvancedPrivacyProtections::FingerprintingProtections))
++            m_gpuForWebGPU->setHidesAdapterInfo(true);
++#endif
+     }
+ #endif
  
 diff --git a/Source/WebCore/page/Navigator.h b/Source/WebCore/page/Navigator.h
 index 2bc6da74d65fd64bd3439c4abde54d71542c73fc..f41d66544ad58635a32341b5bd66cbee130c34ce 100644
@@ -44341,6 +45468,107 @@ index 7284c98993dc0ab8f282118aed38bd8b8a159132..13899aefde160d01d2e3c24780b0fb8f
  Navigator includes NavigatorPlugins;
  Navigator includes NavigatorServiceWorker;
  Navigator includes NavigatorShare;
+diff --git a/Source/WebCore/page/NavigatorBase.cpp b/Source/WebCore/page/NavigatorBase.cpp
+index 68a2e9109c61e40fc4831e4823d882bc883f6db1..d16983848c70e9cf85135dd715c7ce08ff2b7550 100644
+--- a/Source/WebCore/page/NavigatorBase.cpp
++++ b/Source/WebCore/page/NavigatorBase.cpp
+@@ -94,8 +94,38 @@ String NavigatorBase::appVersion() const
+     return agent.substring(agent.find('/') + 1);
+ }
+ 
++#if USE(SUMMIT) && OS(HAIKU)
++// The platform a user agent string names, for a user agent of another
++// system (Summit's user agent presets, #123, and its mobile agent): the
++// value that browser reports, so navigator.platform agrees with
++// navigator.userAgent in pages and workers (#323). Null for Summit's own
++// agent and anything unrecognised.
++static String platformForUserAgent(const String& agent)
++{
++    if (agent.isEmpty() || agent.contains("Haiku"_s))
++        return { };
++    if (agent.contains("iPhone"_s))
++        return "iPhone"_s;
++    if (agent.contains("iPad"_s))
++        return "iPad"_s;
++    if (agent.contains("Windows"_s))
++        return "Win32"_s;
++    if (agent.contains("Macintosh"_s))
++        return "MacIntel"_s;
++    if (agent.contains("Android"_s))
++        return "Linux armv8l"_s;
++    if (agent.contains("Linux"_s))
++        return agent.contains("aarch64"_s) ? "Linux aarch64"_s : "Linux x86_64"_s;
++    return { };
++}
++#endif
++
+ String NavigatorBase::platform() const
+ {
++#if USE(SUMMIT) && OS(HAIKU)
++    if (auto platform = platformForUserAgent(userAgent()); !platform.isNull())
++        return platform;
++#endif
+ #if OS(LINUX)
+     static NeverDestroyed<String> platformName = [] {
+         struct utsname osname;
+@@ -130,10 +160,26 @@ String NavigatorBase::productSub()
+     return WEBCORE_NAVIGATOR_PRODUCT_SUB;
+ }
+ 
++#if USE(SUMMIT) && OS(HAIKU)
++String NavigatorBase::vendor() const
++{
++    // A user agent preset of another browser (#123) reports its vendor, so
++    // navigator.vendor agrees with navigator.userAgent (#323).
++    auto& agent = userAgent();
++    if (!agent.contains("Haiku"_s)) {
++        if (agent.contains("Firefox/"_s))
++            return emptyString();
++        if (agent.contains("Chrome/"_s) || agent.contains("CriOS/"_s))
++            return "Google Inc."_s;
++    }
++    return WEBCORE_NAVIGATOR_VENDOR;
++}
++#else
+ String NavigatorBase::vendor()
+ {
+     return WEBCORE_NAVIGATOR_VENDOR;
+ }
++#endif
+ 
+ String NavigatorBase::vendorSub()
+ {
+@@ -187,6 +233,13 @@ int NavigatorBase::hardwareConcurrency(ScriptExecutionContext& context)
+     if (context.requiresScriptTrackingPrivacyProtection(ScriptTrackingPrivacyCategory::HardwareConcurrency))
+         return context.advancedPrivacyProtections().contains(AdvancedPrivacyProtections::OverrideHardwareConcurrency) ? 8 : 4;
+ 
++#if USE(SUMMIT)
++    // Fingerprinting protection (Summit #323): one value for every machine,
++    // the most common one, instead of 4 or 8 by the processor count.
++    if (context.advancedPrivacyProtections().contains(AdvancedPrivacyProtections::FingerprintingProtections))
++        return 8;
++#endif
++
+     // Enforce a maximum for the number of cores reported to mitigate
+     // fingerprinting for the minority of machines with large numbers of cores.
+     // If machines with more than 8 cores become commonplace, we should bump this number.
+diff --git a/Source/WebCore/page/NavigatorBase.h b/Source/WebCore/page/NavigatorBase.h
+index 4fe544a2f3c48a5c397de587b5873c218287a7cf..85b7662bfd4f43462e36362bb98b5598456a57cc 100644
+--- a/Source/WebCore/page/NavigatorBase.h
++++ b/Source/WebCore/page/NavigatorBase.h
+@@ -62,7 +62,12 @@ public:
+     static String appCodeName();
+     static String product();
+     static String productSub();
++#if USE(SUMMIT) && OS(HAIKU)
++    // The vendor the user agent's browser reports (Summit #323).
++    String vendor() const;
++#else
+     static String vendor();
++#endif
+     static String NODELETE vendorSub();
+ 
+     virtual bool onLine() const = 0;
 diff --git a/Source/WebCore/page/NavigatorContentUtils.idl b/Source/WebCore/page/NavigatorContentUtils.idl
 new file mode 100644
 index 0000000000000000000000000000000000000000..029cc6d2189f48e938cedd6235ae43a441637567
@@ -44354,7 +45582,7 @@ index 0000000000000000000000000000000000000000..029cc6d2189f48e938cedd6235ae43a4
 +    [SecureContext] undefined unregisterProtocolHandler(DOMString scheme, USVString url);
 +};
 diff --git a/Source/WebCore/page/Page.cpp b/Source/WebCore/page/Page.cpp
-index 12c38036f87636c92b0cdde24c1ee546f36ac008..0fcf74dda234f346223f18666b2f578ab2720d72 100644
+index 12c38036f87636c92b0cdde24c1ee546f36ac008..a8a7012f570bdc4b7f337a5e906a88cbba3f4d09 100644
 --- a/Source/WebCore/page/Page.cpp
 +++ b/Source/WebCore/page/Page.cpp
 @@ -91,6 +91,10 @@
@@ -44729,6 +45957,22 @@ index 12c38036f87636c92b0cdde24c1ee546f36ac008..0fcf74dda234f346223f18666b2f578a
      UNUSED_PARAM(context);
  
  #if USE(GRAPHICS_CONTEXT_FILTERS)
+@@ -6192,8 +6372,15 @@ bool Page::requiresScriptTrackingPrivacyProtections(const URL& scriptURL) const
+         if (document->quirks().needsConsistentQueryParameterFilteringQuirk(scriptURL))
+             return true;
+     }
++#if !USE(SUMMIT)
++    // Summit (#323): a script from a listed site is marked whatever the
++    // page's protections, because the mark stays with the script in the
++    // memory cache while a site's exception differs from the next page's;
++    // ScriptExecutionContext::requiresScriptTrackingPrivacyProtection checks
++    // the page that runs it.
+     if (!advancedPrivacyProtections().contains(AdvancedPrivacyProtections::ScriptTrackingPrivacy))
+         return false;
++#endif
+ 
+     return chrome().client().requiresScriptTrackingPrivacyProtections(scriptURL, protect(mainFrameOrigin()));
+ }
 diff --git a/Source/WebCore/page/Performance.cpp b/Source/WebCore/page/Performance.cpp
 index 0ece9c2b811cda279910dfd5b6c5cd2c09e2ebb7..303cc99c247e4edad1e3d1acb7eb88ade92f7d7d 100644
 --- a/Source/WebCore/page/Performance.cpp
@@ -48651,6 +49895,65 @@ index 42b0060c8d236db653290378a12633923b3315a8..2d78b7da58d4443ca52d4e9c04a3eb8c
      } type { None };
      Variant<std::nullptr_t, const AudioStreamBasicDescription*> description;
  };
+diff --git a/Source/WebCore/platform/audio/AudioUtilities.cpp b/Source/WebCore/platform/audio/AudioUtilities.cpp
+index 2bd622e45019ea937b9a92aa95dfd41bf90e6d1e..2f232021bd40d80e3c06a826a1aa34de91141f61 100644
+--- a/Source/WebCore/platform/audio/AudioUtilities.cpp
++++ b/Source/WebCore/platform/audio/AudioUtilities.cpp
+@@ -80,14 +80,28 @@ size_t timeToSampleFrame(double time, double sampleRate, SampleFrameRounding rou
+ 
+ void applyNoise(std::span<float> values, float standardDeviation)
+ {
++#if USE(SUMMIT)
++    applyNoise(values, standardDeviation, std::nullopt);
++}
++
++void applyNoise(std::span<float> values, float standardDeviation, std::optional<uint64_t> salt)
++{
++    std::random_device device;
++    std::mt19937 generator(salt ? static_cast<std::mt19937::result_type>(*salt ^ (*salt >> 32)) : device());
++#else
+     std::random_device device;
+     std::mt19937 generator(device());
++#endif
+     std::normal_distribution<float> distribution(1, standardDeviation);
+ 
+     constexpr auto maximumTableSize = 2048;
+     constexpr auto minimumTableSize = 1024;
+ 
++#if USE(SUMMIT)
++    size_t unusedCellCount = (salt ? static_cast<uint32_t>(*salt >> 17) : weakRandomNumber<uint32_t>()) % (maximumTableSize - minimumTableSize);
++#else
+     size_t unusedCellCount = weakRandomNumber<uint32_t>() % (maximumTableSize - minimumTableSize);
++#endif
+     size_t tableSize = maximumTableSize - unusedCellCount;
+ 
+     // Avoid heap allocations on the rendering thread.
+diff --git a/Source/WebCore/platform/audio/AudioUtilities.h b/Source/WebCore/platform/audio/AudioUtilities.h
+index a09f2e918099b0f8bbf9fe664c99f71155ac7beb..56d8af09f101a13fd8d2c75add71cb925b168996 100644
+--- a/Source/WebCore/platform/audio/AudioUtilities.h
++++ b/Source/WebCore/platform/audio/AudioUtilities.h
+@@ -26,6 +26,9 @@
+ #define AudioUtilities_h
+ 
+ #include <cmath>
++#include <cstdint>
++#include <optional>
++#include <span>
+ 
+ namespace WebCore {
+ 
+@@ -65,6 +68,11 @@ inline float decibelsToLinear(float decibels)
+ }
+ 
+ void applyNoise(std::span<float> values, float standardDeviation);
++#if USE(SUMMIT)
++// The same noise, chosen by a salt (Summit #322): the same values get the
++// same multipliers for a salt, so a page reads the same result each time.
++void applyNoise(std::span<float> values, float standardDeviation, std::optional<uint64_t> salt);
++#endif
+ 
+ } // AudioUtilites
+ 
 diff --git a/Source/WebCore/platform/audio/FFTFrame.h b/Source/WebCore/platform/audio/FFTFrame.h
 index 39fea4e498e7af8f38b9ffb0ebd96ab723381cb8..2afb9bcb56341a19850af07acd58564671682094 100644
 --- a/Source/WebCore/platform/audio/FFTFrame.h
@@ -53553,6 +54856,24 @@ index 57de5441202769d918eec1c450ece114435d9bd8..5ff757b07b9a1a3eef5caced7fdefb37
  #elif USE(CAIRO)
      const RefPtr<cairo_font_face_t> m_fontFace;
  #elif USE(SKIA)
+diff --git a/Source/WebCore/platform/graphics/FontDescription.cpp b/Source/WebCore/platform/graphics/FontDescription.cpp
+index a221b6418717c1027ccda7a8ccffe6725cb5d46e..c1ff02f56cdc831f26e59dafab30703b809d62a6 100644
+--- a/Source/WebCore/platform/graphics/FontDescription.cpp
++++ b/Source/WebCore/platform/graphics/FontDescription.cpp
+@@ -65,7 +65,13 @@ FontDescription::FontDescription()
+     , m_variantEastAsianRuby(std::to_underlying(FontVariantEastAsianRuby::Normal))
+     , m_variantEmoji(std::to_underlying(FontVariantEmoji::Normal))
+     , m_opticalSizing(std::to_underlying(FontOpticalSizing::Auto))
++#if USE(SUMMIT) && PLATFORM(HAIKU)
++    // On Haiku the flag is fingerprinting protection's (Summit #323): No
++    // limits a page to the fonts every Summit has. Nothing else sets it.
++    , m_shouldAllowUserInstalledFonts(std::to_underlying(AllowUserInstalledFonts::Yes))
++#else
+     , m_shouldAllowUserInstalledFonts(std::to_underlying(AllowUserInstalledFonts::No))
++#endif
+     , m_shouldDisableLigaturesForSpacing(false)
+ {
+ }
 diff --git a/Source/WebCore/platform/graphics/FontPlatformData.cpp b/Source/WebCore/platform/graphics/FontPlatformData.cpp
 index 9ff17f4c5813fcd673c7a3ac627ee2b3f5e73420..5d2008de54938c678d4b426199b447a74de90d7b 100644
 --- a/Source/WebCore/platform/graphics/FontPlatformData.cpp
@@ -81858,7 +83179,7 @@ index 34d8abe7e20ce6253a0b968d52c127c65871f37d..bb00556fd75e5953568a5eee7c897cd6
      auto shapeFunction = [&](const HBRun& run) {
          hb_buffer_set_cluster_level(buffer.get(), HB_BUFFER_CLUSTER_LEVEL_CHARACTERS);
 diff --git a/Source/WebCore/platform/graphics/skia/FontCacheSkia.cpp b/Source/WebCore/platform/graphics/skia/FontCacheSkia.cpp
-index 74cfeb60ac3daa537785693be3917358aa26a2b5..8d653ca5554b974045a7e52fc444e30db7388976 100644
+index 74cfeb60ac3daa537785693be3917358aa26a2b5..b6e11b3ffa915af9de0f65eade824d1b393fa29d 100644
 --- a/Source/WebCore/platform/graphics/skia/FontCacheSkia.cpp
 +++ b/Source/WebCore/platform/graphics/skia/FontCacheSkia.cpp
 @@ -30,7 +30,16 @@
@@ -81878,19 +83199,20 @@ index 74cfeb60ac3daa537785693be3917358aa26a2b5..8d653ca5554b974045a7e52fc444e30d
  #include <wtf/text/CString.h>
  #include <wtf/text/CharacterProperties.h>
  #include <wtf/unicode/CharacterNames.h>
-@@ -39,6 +48,11 @@
+@@ -39,6 +48,12 @@
  #include "SystemSettings.h"
  #endif
  
 +#if PLATFORM(HAIKU)
 +#include <fontconfig/fontconfig.h>
 +#include <interface/Font.h>
++#include <string>
 +#endif
 +
  WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_BEGIN
  #include <skia/ports/SkFontScanner_FreeType.h>
  
-@@ -52,6 +66,11 @@ WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_BEGIN
+@@ -52,6 +67,11 @@ WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_BEGIN
  #endif
  WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_END
  
@@ -81902,7 +83224,7 @@ index 74cfeb60ac3daa537785693be3917358aa26a2b5..8d653ca5554b974045a7e52fc444e30d
  namespace WebCore {
  
  void FontCache::platformInit()
-@@ -62,6 +81,18 @@ SkFontMgr& FontCache::fontManager() const
+@@ -62,6 +82,18 @@ SkFontMgr& FontCache::fontManager() const
  {
      if (!m_fontManager) {
  #if OS(ANDROID)
@@ -81921,7 +83243,7 @@ index 74cfeb60ac3daa537785693be3917358aa26a2b5..8d653ca5554b974045a7e52fc444e30d
          m_fontManager = SkFontMgr_New_Android(nullptr, SkFontScanner_Make_FreeType());
  #elif OS(WINDOWS)
          auto result = createDWriteFactory();
-@@ -111,6 +142,13 @@ static SkFontStyle skiaFontStyle(const FontDescription& fontDescription)
+@@ -111,6 +143,13 @@ static SkFontStyle skiaFontStyle(const FontDescription& fontDescription)
      return SkFontStyle(skWeight, skWidth, skSlant);
  }
  
@@ -81935,7 +83257,7 @@ index 74cfeb60ac3daa537785693be3917358aa26a2b5..8d653ca5554b974045a7e52fc444e30d
  static std::pair<bool, bool> computeSynthesisProperties(const SkTypeface& typeface, const FontDescription& fontDescription, OptionSet<FontLookupOptions> synthesisOptions)
  {
      if (FontPlatformData::skiaTypefaceHasAnySupportedColorTable(typeface))
-@@ -181,6 +219,10 @@ Ref<Font> FontCache::lastResortFallbackFont(const FontDescription& fontDescripti
+@@ -181,6 +220,10 @@ Ref<Font> FontCache::lastResortFallbackFont(const FontDescription& fontDescripti
  {
  #if PLATFORM(WIN)
      const auto defaultFontName = "Times New Roman"_s;
@@ -81946,7 +83268,7 @@ index 74cfeb60ac3daa537785693be3917358aa26a2b5..8d653ca5554b974045a7e52fc444e30d
  #else
      const auto defaultFontName = "serif"_s;
  #endif
-@@ -189,13 +231,29 @@ Ref<Font> FontCache::lastResortFallbackFont(const FontDescription& fontDescripti
+@@ -189,13 +232,29 @@ Ref<Font> FontCache::lastResortFallbackFont(const FontDescription& fontDescripti
  
      // Passing nullptr as family name makes Skia use a weak match.
      auto typeface = fontManager().matchFamilyStyle(nullptr, skiaFontStyle(fontDescription));
@@ -81977,7 +83299,7 @@ index 74cfeb60ac3daa537785693be3917358aa26a2b5..8d653ca5554b974045a7e52fc444e30d
          fontDescription.orientation(), fontDescription.widthVariant(), fontDescription.textRenderingMode(), computeFeatures(fontDescription, { }));
      return fontForPlatformData(platformData);
  }
-@@ -411,13 +469,196 @@ static bool isUnsupportedFamilyFont(const AtomString& family)
+@@ -411,13 +470,261 @@ static bool isUnsupportedFamilyFont(const AtomString& family)
          || family == "-apple-system-font";
  }
  
@@ -82134,7 +83456,52 @@ index 74cfeb60ac3daa537785693be3917358aa26a2b5..8d653ca5554b974045a7e52fc444e30d
 +    missingFamiliesHaiku().clear();
 +}
 +
-+static sk_sp<SkTypeface> haikuMatchFamilyStyle(SkFontMgr& manager, const String& family, const SkFontStyle& style)
++// Fingerprinting protection (Summit #323): the families a page may name are
++// those every Summit has, the Noto families of Haiku's own font packages
++// (/boot/system/data/fonts) and Summit's emoji fonts (the profile's Fonts
++// folder, beside FONTCONFIG_FILE), not what the user installed or chose as a
++// system font. The generic families resolve to their Noto candidates.
++// Glyphs none of a page's fonts has still come from any installed font
++// (system fallback), as in Safari.
++static bool haikuIsSharedFamily(const String& family)
++{
++    if (!family.startsWithIgnoringASCIICase("Noto"_s))
++        return false;
++    static Lock lock;
++    static NeverDestroyed<HashSet<String, ASCIICaseInsensitiveHash>> shared;
++    static bool listed = false;
++    Locker locker { lock };
++    if (!listed) {
++        std::string profileFonts;
++        if (const char* configuration = getenv("FONTCONFIG_FILE")) {
++            if (const char* slash = strrchr(configuration, '/'); slash && slash != configuration)
++                profileFonts.assign(configuration, slash - configuration + 1);
++        }
++        auto isShared = [&](const char* path) {
++            constexpr char systemFonts[] = "/boot/system/data/fonts/";
++            return !strncmp(path, systemFonts, sizeof(systemFonts) - 1)
++                || (!profileFonts.empty() && !strncmp(path, profileFonts.c_str(), profileFonts.size()));
++        };
++        if (FcFontSet* fonts = FcConfigGetFonts(nullptr, FcSetSystem)) {
++            for (int i = 0; i < fonts->nfont; ++i) {
++                FcChar8* file = nullptr;
++                if (FcPatternGetString(fonts->fonts[i], FC_FILE, 0, &file) != FcResultMatch || !isShared(reinterpret_cast<const char*>(file)))
++                    continue;
++                FcChar8* name = nullptr;
++                for (int index = 0; FcPatternGetString(fonts->fonts[i], FC_FAMILY, index, &name) == FcResultMatch; ++index) {
++                    auto familyName = String::fromUTF8(reinterpret_cast<const char*>(name));
++                    if (familyName.startsWithIgnoringASCIICase("Noto"_s))
++                        shared->add(WTF::move(familyName));
++                }
++            }
++        }
++        // No font list (fontconfig not initialized yet): ask again later.
++        listed = !shared->isEmpty();
++    }
++    return shared->contains(family);
++}
++
++static sk_sp<SkTypeface> haikuMatchFamilyStyle(SkFontMgr& manager, const String& family, const SkFontStyle& style, bool sharedFamiliesOnly = false)
 +{
 +    // A system family stands for the system's font, whatever fontconfig says.
 +    bool systemFamily = false;
@@ -82142,12 +83509,22 @@ index 74cfeb60ac3daa537785693be3917358aa26a2b5..8d653ca5554b974045a7e52fc444e30d
 +        if (equalIgnoringASCIICase(family, name))
 +            systemFamily = true;
 +    }
++    auto candidates = haikuFamilyCandidates(family);
++    if (sharedFamiliesOnly) {
++        // A generic family only through its Noto candidates (fontconfig's
++        // aliases may pick an installed font); anything else by its own name.
++        if (candidates.isEmpty() && !haikuIsSharedFamily(family))
++            return nullptr;
++        systemFamily = systemFamily || !candidates.isEmpty();
++    }
 +    if (!systemFamily) {
 +        if (auto typeface = haikuMatchKnownFamilyStyle(manager, family, style))
 +            return typeface;
 +    }
-+    for (auto& candidate : haikuFamilyCandidates(family)) {
++    for (auto& candidate : candidates) {
 +        if (candidate.isEmpty() || equalIgnoringASCIICase(candidate, family))
++            continue;
++        if (sharedFamiliesOnly && !haikuIsSharedFamily(candidate))
 +            continue;
 +        if (auto typeface = haikuMatchKnownFamilyStyle(manager, candidate, style))
 +            return typeface;
@@ -82163,9 +83540,19 @@ index 74cfeb60ac3daa537785693be3917358aa26a2b5..8d653ca5554b974045a7e52fc444e30d
      auto familyName = getFamilyNameStringFromFamily(family);
      auto skFontStyle = skiaFontStyle(fontDescription);
 -    auto typeface = fontManager().matchFamilyStyle(familyName.utf8().legacyCStringPointer(), skFontStyle);
-+    auto addResult = m_skiaMatchedTypefaceCache.add({ familyName, skiaFontStyleCacheKey(skFontStyle) }, nullptr);
++#if PLATFORM(HAIKU) && USE(SUMMIT)
++    // Fingerprinting protection (Summit #323): only the families every
++    // Summit has; cached apart from the unrestricted matches.
++    bool sharedFamiliesOnly = fontDescription.shouldAllowUserInstalledFonts() == AllowUserInstalledFonts::No;
++    auto styleKey = skiaFontStyleCacheKey(skFontStyle) | (sharedFamiliesOnly ? 1u << 20 : 0);
++#else
++    auto styleKey = skiaFontStyleCacheKey(skFontStyle);
++#endif
++    auto addResult = m_skiaMatchedTypefaceCache.add({ familyName, styleKey }, nullptr);
 +    if (addResult.isNewEntry) {
-+#if PLATFORM(HAIKU)
++#if PLATFORM(HAIKU) && USE(SUMMIT)
++        addResult.iterator->value = haikuMatchFamilyStyle(fontManager(), familyName, skFontStyle, sharedFamiliesOnly);
++#elif PLATFORM(HAIKU)
 +        addResult.iterator->value = haikuMatchFamilyStyle(fontManager(), familyName, skFontStyle);
 +#else
 +        addResult.iterator->value = fontManager().matchFamilyStyle(familyName.utf8().legacyCStringPointer(), skFontStyle);
@@ -82175,7 +83562,7 @@ index 74cfeb60ac3daa537785693be3917358aa26a2b5..8d653ca5554b974045a7e52fc444e30d
      if (!typeface)
          return nullptr;
  
-@@ -449,6 +690,10 @@ void FontCache::platformReleaseNoncriticalMemory()
+@@ -449,6 +756,10 @@ void FontCache::platformReleaseNoncriticalMemory()
  
  void FontCache::platformInvalidate()
  {
@@ -117517,7 +118904,7 @@ index 2d840eb99a0d3dadbdff087fbaad71f9e5308867..a018cb675d3671859042eb9f03905fd6
      Style::Content::Counter m_counter;
      SingleThreadWeakPtr<CounterNode> m_counterNode;
 diff --git a/Source/WebCore/rendering/RenderElement.cpp b/Source/WebCore/rendering/RenderElement.cpp
-index c30408dbc98900cac30cc19b6a52ac5e1b698120..cf3f3c65025952ab8915d254391e2169daf13724 100644
+index c30408dbc98900cac30cc19b6a52ac5e1b698120..e03b40dc79a7e9d56453525fa18ced12e95db82e 100644
 --- a/Source/WebCore/rendering/RenderElement.cpp
 +++ b/Source/WebCore/rendering/RenderElement.cpp
 @@ -43,6 +43,9 @@
@@ -117796,7 +119183,17 @@ index c30408dbc98900cac30cc19b6a52ac5e1b698120..cf3f3c65025952ab8915d254391e2169
          // Do a repaint with the new style now, e.g., for example if we go from
          // not having an outline to having an outline.
          repaint();
-@@ -1547,6 +1767,13 @@ bool RenderElement::repaintAfterLayoutIfNeeded(SingleThreadWeakPtr<const RenderL
+@@ -943,7 +1163,9 @@ static inline bool rendererHasBackground(const RenderElement* renderer)
+ 
+ void RenderElement::styleWillChange(Style::Difference diff, const Style::ComputedStyle& newStyle)
+ {
++#if !(USE(SUMMIT) && PLATFORM(HAIKU))
+     ASSERT(settings().shouldAllowUserInstalledFonts() || newStyle.fontDescription().shouldAllowUserInstalledFonts() == AllowUserInstalledFonts::No);
++#endif
+ 
+     auto* oldStyle = hasInitializedStyle() ? &style() : nullptr;
+ 
+@@ -1547,6 +1769,13 @@ bool RenderElement::repaintAfterLayoutIfNeeded(SingleThreadWeakPtr<const RenderL
      if (view().printing())
          return false; // Don't repaint if we're printing.
  
@@ -117810,7 +119207,7 @@ index c30408dbc98900cac30cc19b6a52ac5e1b698120..cf3f3c65025952ab8915d254391e2169
      auto oldClippedOverflowRect = oldRects.clippedOverflowRect;
      auto newClippedOverflowRect = newRects.clippedOverflowRect;
      bool haveOutlinesBoundsRects = oldRects.outlineBoundsRect && newRects.outlineBoundsRect;
-@@ -1585,30 +1812,60 @@ bool RenderElement::repaintAfterLayoutIfNeeded(SingleThreadWeakPtr<const RenderL
+@@ -1585,30 +1814,60 @@ bool RenderElement::repaintAfterLayoutIfNeeded(SingleThreadWeakPtr<const RenderL
          return false;
      };
  
@@ -117876,7 +119273,7 @@ index c30408dbc98900cac30cc19b6a52ac5e1b698120..cf3f3c65025952ab8915d254391e2169
  
      if (!repaintContainer)
          repaintContainer = &view();
-@@ -2917,7 +3174,21 @@ void RenderElement::layoutIfNeeded()
+@@ -2917,7 +3176,21 @@ void RenderElement::layoutIfNeeded()
          clearNeedsLayoutForSkippedContent();
          return;
      }
@@ -121773,11 +123170,50 @@ index 50b6c9a78a84ec75f7c7577fb98e8c1f2bcd1b16..88a43e791456d6123cc46a951edbc6e7
  Invalidator::Invalidator(const Vector<Ref<StyleSheetContents>>& sheets, const MQ::MediaQueryEvaluator& mediaQueryEvaluator)
      : m_ownedRuleSet(RuleSet::create())
      , m_ruleSets({ { m_ownedRuleSet } })
+diff --git a/Source/WebCore/style/StyleResolveForDocument.cpp b/Source/WebCore/style/StyleResolveForDocument.cpp
+index ba5f8bd3e692828a1997707268f237f844817e7f..4afcdea2f9de6ee0191e56bae23f94df4da89fdc 100644
+--- a/Source/WebCore/style/StyleResolveForDocument.cpp
++++ b/Source/WebCore/style/StyleResolveForDocument.cpp
+@@ -29,6 +29,8 @@
+ #include "config.h"
+ #include "StyleResolveForDocument.h"
+ 
++#include "AdvancedPrivacyProtections.h"
++
+ #include "CSSFontSelector.h"
+ #include "Document.h"
+ #include "DocumentInlines.h"
+@@ -90,6 +92,16 @@ Style::ComputedStyle resolveForDocument(const Document& document)
+         fontDescription.setComputedLocale(document.contentLanguage());
+         fontDescription.setOneFamily(WebCore::FontFamily { standardFamily, FontFamilyKind::Generic });
+         fontDescription.setShouldAllowUserInstalledFonts(settings.shouldAllowUserInstalledFonts() ? AllowUserInstalledFonts::Yes : AllowUserInstalledFonts::No);
++#if USE(SUMMIT)
++        // Fingerprinting protection (Summit #323): only fonts every Summit
++        // has. On Haiku nothing else limits the fonts.
++        if (document.advancedPrivacyProtections().contains(AdvancedPrivacyProtections::FingerprintingProtections))
++            fontDescription.setShouldAllowUserInstalledFonts(AllowUserInstalledFonts::No);
++#if PLATFORM(HAIKU)
++        else
++            fontDescription.setShouldAllowUserInstalledFonts(AllowUserInstalledFonts::Yes);
++#endif
++#endif
+ 
+         fontDescription.setKeywordSizeFromIdentifier(CSSValueMedium);
+         int size = fontSizeForKeyword(CSSValueMedium, false, document);
 diff --git a/Source/WebCore/style/StyleResolver.cpp b/Source/WebCore/style/StyleResolver.cpp
-index 6843778af9b444f5d511e65853ff4748a9478757..8046b26ce5a740fff9e667675cefd8edf3aff299 100644
+index 6843778af9b444f5d511e65853ff4748a9478757..9c6053ca7120edad0b478849ce1bb2372b1f722e 100644
 --- a/Source/WebCore/style/StyleResolver.cpp
 +++ b/Source/WebCore/style/StyleResolver.cpp
-@@ -223,9 +223,9 @@ void Resolver::addCurrentSVGFontFaceRules()
+@@ -30,6 +30,8 @@
+ #include "config.h"
+ #include "StyleResolver.h"
+ 
++#include "AdvancedPrivacyProtections.h"
++
+ #include "BlendingKeyframes.h"
+ #include "CSSCustomPropertyValue.h"
+ #include "CSSFontSelector.h"
+@@ -223,9 +225,9 @@ void Resolver::addCurrentSVGFontFaceRules()
      }
  }
  
@@ -121789,6 +123225,23 @@ index 6843778af9b444f5d511e65853ff4748a9478757..8046b26ce5a740fff9e667675cefd8ed
  
      if (auto renderView = document().renderView())
          renderView->style().fontCascade().update(&protect(document())->fontSelector());
+@@ -712,6 +714,16 @@ std::unique_ptr<Style::ComputedStyle> Resolver::defaultStyleForElement(const Ele
+     fontDescription.setUsedSize(usedFontSize.size, usedFontSize.zoomFactor);
+ 
+     fontDescription.setShouldAllowUserInstalledFonts(settings().shouldAllowUserInstalledFonts() ? AllowUserInstalledFonts::Yes : AllowUserInstalledFonts::No);
++#if USE(SUMMIT)
++    // Fingerprinting protection (Summit #323): only fonts every Summit has.
++    // On Haiku nothing else limits the fonts.
++    if (document().advancedPrivacyProtections().contains(AdvancedPrivacyProtections::FingerprintingProtections))
++        fontDescription.setShouldAllowUserInstalledFonts(AllowUserInstalledFonts::No);
++#if PLATFORM(HAIKU)
++    else
++        fontDescription.setShouldAllowUserInstalledFonts(AllowUserInstalledFonts::Yes);
++#endif
++#endif
+     style->setFontDescription(WTF::move(fontDescription));
+ 
+     return style;
 diff --git a/Source/WebCore/style/StyleResolver.h b/Source/WebCore/style/StyleResolver.h
 index d6b8e9ea2ff85b4a6685dc01af4dc07a67be071d..48af49c74eac6c09f125e4eb78062970ed73105c 100644
 --- a/Source/WebCore/style/StyleResolver.h
@@ -141224,6 +142677,51 @@ index e65165b81fa51d6547b46837ad69503c6587360f..fa83ca3e0a4ffbc67b2d6e6e81c98e5f
      Phase phase() const { return m_data.phase; }
      Phase momentumPhase() const { return m_data.momentumPhase; }
      bool hasPreciseScrollingDeltas() const { return m_data.hasPreciseScrollingDeltas; }
+diff --git a/Source/WebKit/Shared/WebsitePoliciesData.cpp b/Source/WebKit/Shared/WebsitePoliciesData.cpp
+index 9d9ea6035f1ea322cb4ae523290ca7c615a0ed8c..a87c65c0664157b11d42737eb332f500dedc7a00 100644
+--- a/Source/WebKit/Shared/WebsitePoliciesData.cpp
++++ b/Source/WebKit/Shared/WebsitePoliciesData.cpp
+@@ -220,6 +220,9 @@ void WebsitePoliciesData::applyToDocumentLoader(WebsitePoliciesData&& websitePol
+     if (!documentLoader.originatorAdvancedPrivacyProtections())
+         documentLoader.setOriginatorAdvancedPrivacyProtections(websitePolicies.advancedPrivacyProtections);
+     documentLoader.setGlobalPrivacyControlEnabled(websitePolicies.globalPrivacyControlEnabled);
++#if USE(SUMMIT)
++    documentLoader.setNoiseInjectionHashSalt(websitePolicies.noiseInjectionHashSalt);
++#endif
+     documentLoader.setIdempotentModeAutosizingOnlyHonorsPercentages(websitePolicies.idempotentModeAutosizingOnlyHonorsPercentages);
+     documentLoader.setHTTPSByDefaultMode(websitePolicies.httpsByDefaultMode);
+ 
+diff --git a/Source/WebKit/Shared/WebsitePoliciesData.h b/Source/WebKit/Shared/WebsitePoliciesData.h
+index 3474c0a8515e25c6cd4f98a6590045f71fe9ec5a..0e8ce87ca69edf68c6d193a0f17adaf019fb65e7 100644
+--- a/Source/WebKit/Shared/WebsitePoliciesData.h
++++ b/Source/WebKit/Shared/WebsitePoliciesData.h
+@@ -78,6 +78,12 @@ public:
+     std::optional<bool> overrideShouldReportViewportSizeAsScreenSize;
+     std::optional<bool> overrideShouldReportDesktopClassPointingDevice;
+     std::optional<bool> globalPrivacyControlEnabled;
++#if USE(SUMMIT)
++    // Fingerprinting protection's noise salt for the page's site (Summit
++    // #322): the embedder derives it from a secret of the browsing session,
++    // so a site reads the same noise in every tab of the session.
++    std::optional<uint64_t> noiseInjectionHashSalt;
++#endif
+     WebsiteAutoplayPolicy autoplayPolicy { WebsiteAutoplayPolicy::Default };
+     WebsitePopUpPolicy popUpPolicy { WebsitePopUpPolicy::Default };
+     WebsiteMetaViewportPolicy metaViewportPolicy { WebsiteMetaViewportPolicy::Default };
+diff --git a/Source/WebKit/Shared/WebsitePoliciesData.serialization.in b/Source/WebKit/Shared/WebsitePoliciesData.serialization.in
+index ff5de21ac644f5beaf1624a7cfb1ff6c17c7d5f4..4388dcd32c389dc1fdbb6fee335d143b8d8635e5 100644
+--- a/Source/WebKit/Shared/WebsitePoliciesData.serialization.in
++++ b/Source/WebKit/Shared/WebsitePoliciesData.serialization.in
+@@ -76,6 +76,9 @@ struct WebKit::WebsitePoliciesData {
+     std::optional<bool> overrideShouldReportViewportSizeAsScreenSize;
+     std::optional<bool> overrideShouldReportDesktopClassPointingDevice;
+     std::optional<bool> globalPrivacyControlEnabled;
++#if USE(SUMMIT)
++    std::optional<uint64_t> noiseInjectionHashSalt;
++#endif
+     WebKit::WebsiteAutoplayPolicy autoplayPolicy;
+     WebKit::WebsitePopUpPolicy popUpPolicy;
+     WebKit::WebsiteMetaViewportPolicy metaViewportPolicy;
 diff --git a/Source/WebKit/Shared/haiku/AuxiliaryProcessMainHaiku.cpp b/Source/WebKit/Shared/haiku/AuxiliaryProcessMainHaiku.cpp
 new file mode 100644
 index 0000000000000000000000000000000000000000..ee93bdaf3f08d885309473d7532b715e2a4e3797
@@ -143582,6 +145080,21 @@ index d9d4c042f73b8b6e29af996e357c7bedd8bccea0..037697bc96fd269b0449aba1584559a2
  
  protected:
      WebAuthenticationPanelClient() = default;
+diff --git a/Source/WebKit/UIProcess/API/APIWebsitePolicies.h b/Source/WebKit/UIProcess/API/APIWebsitePolicies.h
+index 960ecab3f3af210f3c8fd7d65456df8bc35eeb58..8f426fec32bedd10424378d3442ff72beac6555a 100644
+--- a/Source/WebKit/UIProcess/API/APIWebsitePolicies.h
++++ b/Source/WebKit/UIProcess/API/APIWebsitePolicies.h
+@@ -131,6 +131,10 @@ public:
+ 
+     OptionSet<WebCore::AdvancedPrivacyProtections> advancedPrivacyProtections() const { return m_data.advancedPrivacyProtections; }
+     void setAdvancedPrivacyProtections(OptionSet<WebCore::AdvancedPrivacyProtections> policy) { m_data.advancedPrivacyProtections = policy; }
++#if USE(SUMMIT)
++    std::optional<uint64_t> noiseInjectionHashSalt() const { return m_data.noiseInjectionHashSalt; }
++    void setNoiseInjectionHashSalt(std::optional<uint64_t> salt) { m_data.noiseInjectionHashSalt = salt; }
++#endif
+ 
+     bool idempotentModeAutosizingOnlyHonorsPercentages() const { return m_data.idempotentModeAutosizingOnlyHonorsPercentages; }
+     void setIdempotentModeAutosizingOnlyHonorsPercentages(bool idempotentModeAutosizingOnlyHonorsPercentages) { m_data.idempotentModeAutosizingOnlyHonorsPercentages = idempotentModeAutosizingOnlyHonorsPercentages; }
 diff --git a/Source/WebKit/UIProcess/API/C/WKAPICast.h b/Source/WebKit/UIProcess/API/C/WKAPICast.h
 index f49fc985a299040ab4da6b31cd9099b2acb97f08..a1248cfdf02c093eeb9960894159f075b5835944 100644
 --- a/Source/WebKit/UIProcess/API/C/WKAPICast.h
@@ -144958,10 +146471,10 @@ index 0000000000000000000000000000000000000000..574ed16658f0c14b1aa2e63208e990b8
 +#define WEBKIT_ENGINE_VERSION_HAIKU "@WebKit_HAIKU_MAJOR_VERSION@.@WebKit_HAIKU_MINOR_VERSION@.@WebKit_HAIKU_TINY_VERSION@"
 diff --git a/Source/WebKit/UIProcess/API/haiku/WebKitContext.cpp b/Source/WebKit/UIProcess/API/haiku/WebKitContext.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..a5616273a3d5758bbe39f310eba1c746cc79b390
+index 0000000000000000000000000000000000000000..4d743265e1db69bfc12378286f68eb85d67006dc
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/API/haiku/WebKitContext.cpp
-@@ -0,0 +1,1513 @@
+@@ -0,0 +1,1529 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#include "config.h"
@@ -146098,7 +147611,7 @@ index 0000000000000000000000000000000000000000..a5616273a3d5758bbe39f310eba1c746
 +        return;
 +    if (!std::strcmp(permission, "autoplay") || !std::strcmp(permission, "popups")
 +        || !std::strcmp(permission, "cross-site-tracking") || !std::strcmp(permission, "cross-site-cookies")
-+        || !std::strcmp(permission, "content-blocker")) {
++        || !std::strcmp(permission, "content-blocker") || !std::strcmp(permission, "fingerprinting")) {
 +        auto operation = [context = m_context, policy = String::fromUTF8(permission).isolatedCopy(),
 +            origin = String::fromUTF8(origin).isolatedCopy(), state] {
 +            context->setSitePolicy(policy, origin, state);
@@ -146118,6 +147631,22 @@ index 0000000000000000000000000000000000000000..a5616273a3d5758bbe39f310eba1c746
 +    withSitePermissionsHaiku(m_context, [kind = *kind, origin = String::fromUTF8(origin).isolatedCopy(), allowed](WebKit::SitePermissionsHaiku& permissions) {
 +        permissions.setDecision(kind, origin, allowed);
 +    });
++}
++
++void BWebKitContext::SetFingerprintingScriptHosts(const std::vector<std::string>& sites)
++{
++    if (m_status != B_OK)
++        return;
++    Vector<String> hosts;
++    for (auto& site : sites)
++        hosts.append(String::fromUTF8(site.c_str()).isolatedCopy());
++    auto operation = [context = m_context, hosts = WTF::move(hosts)]() mutable {
++        context->setFingerprintingScriptHosts(WTF::move(hosts));
++    };
++    if (RunLoop::isMain())
++        operation();
++    else
++        RunLoop::mainSingleton().dispatch(WTF::move(operation));
 +}
 +
 +void BWebKitContext::NotificationClicked(uint64 identifier)
@@ -146477,10 +148006,10 @@ index 0000000000000000000000000000000000000000..a5616273a3d5758bbe39f310eba1c746
 +}
 diff --git a/Source/WebKit/UIProcess/API/haiku/WebKitContext.h b/Source/WebKit/UIProcess/API/haiku/WebKitContext.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..ca6aaa3a0f8ab0df5966caa467655411cf8f86b6
+index 0000000000000000000000000000000000000000..c0fa83a3e925d55359b21788c3861653910c085a
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/API/haiku/WebKitContext.h
-@@ -0,0 +1,768 @@
+@@ -0,0 +1,785 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#pragma once
@@ -147217,7 +148746,24 @@ index 0000000000000000000000000000000000000000..ca6aaa3a0f8ab0df5966caa467655411
 +    // host name that covers its subdomains ("example.com"): 0 off on its
 +    // pages (from their next navigation), -1 removes the exception:
 +    //   "content-blocker"
++    // Fingerprinting protection (#322, #323), from a page's next main-frame
++    // navigation: 1 for "*" protects every site, 0 for "*" (or no entry)
++    // none; for a host name ("example.com", covering its subdomains) 0
++    // excepts the site, 1 protects it, -1 removes the exception. A
++    // protected page reads canvas, WebGL, WebGPU and Web Audio results with
++    // a little noise of its site and this context (the same in all its tabs
++    // until the context goes), and sees reduced values: the page's window
++    // as the screen, a fixed processor count, only Summit's own fonts, one
++    // language, generic WebGL and WebGPU strings. Pages of WebDriver
++    // sessions are never protected:
++    //   "fingerprinting"
 +    void SetSitePermission(const char* permission, const char* origin, int32 state);
++    // Known fingerprinting scripts (#323): sites ("example.com") whose
++    // scripts, loaded as third parties into a page under fingerprinting
++    // protection, lose canvas and audio read-back, the screen, speech voices
++    // and the processor count (WebKit's script tracking privacy). Replaces
++    // the list of every context. Any thread.
++    void SetFingerprintingScriptHosts(const std::vector<std::string>& sites);
 +    void NotificationClicked(uint64 identifier);
 +    void NotificationClosed(uint64 identifier);
 +    // A position in degrees, its accuracy in metres and when it was taken
@@ -189937,7 +191483,7 @@ index f0a894576a62be24a8e7e5b8009d63128b210aa7..85264fa2c360e44d115c8604754c9e0c
  #if ENABLE(WEBDRIVER_BIDI)
          if (RefPtr page = m_page.get()) {
 diff --git a/Source/WebKit/UIProcess/WebPageProxy.cpp b/Source/WebKit/UIProcess/WebPageProxy.cpp
-index abc66b25d5be6d2b961364268f19eb3762ab2c3a..2466753723d47cca5840e967a49c68bc4b9f1e58 100644
+index abc66b25d5be6d2b961364268f19eb3762ab2c3a..848a57553716a009937cf42ec3289cc694bdc4d5 100644
 --- a/Source/WebKit/UIProcess/WebPageProxy.cpp
 +++ b/Source/WebKit/UIProcess/WebPageProxy.cpp
 @@ -65,7 +65,9 @@
@@ -190389,7 +191935,23 @@ index abc66b25d5be6d2b961364268f19eb3762ab2c3a..2466753723d47cca5840e967a49c68bc
          // FIXME: Ideally we'd enable this on iPhone as well but this currently regresses PLT.
          bool deviceClassIsSmallScreen = false;
  #if PLATFORM(IOS_FAMILY)
-@@ -11301,6 +11501,10 @@ void WebPageProxy::contentRuleListNotification(URL&& url, ContentRuleListResults
+@@ -10726,6 +10926,15 @@ void WebPageProxy::decidePolicyForNavigationAction(Ref<WebProcessProxy>&& proces
+ 
+ void WebPageProxy::adjustAdvancedPrivacyProtectionsIfNeeded(API::WebsitePolicies& policies, const URL& destinationURL)
+ {
++#if USE(SUMMIT)
++    // Summit (#323): script tracking privacy comes with fingerprinting
++    // protection (UIProcess/haiku/WebView.cpp), so its switch and a site's
++    // exception decide whether known fingerprinting scripts lose access, not
++    // tracking prevention in all browsing.
++    UNUSED_PARAM(policies);
++    UNUSED_PARAM(destinationURL);
++    return;
++#endif
+     if (!protect(websiteDataStore())->trackingPreventionEnabled())
+         return;
+ 
+@@ -11301,6 +11510,10 @@ void WebPageProxy::contentRuleListNotification(URL&& url, ContentRuleListResults
  
  void WebPageProxy::contentRuleListMatchedRule(WebCore::ContentRuleListMatchedRule&& matchedRule)
  {
@@ -190400,7 +191962,7 @@ index abc66b25d5be6d2b961364268f19eb3762ab2c3a..2466753723d47cca5840e967a49c68bc
      m_navigationClient->contentRuleListMatchedRule(*this, WTF::move(matchedRule));
  }
  #endif
-@@ -11308,7 +11512,7 @@ void WebPageProxy::contentRuleListMatchedRule(WebCore::ContentRuleListMatchedRul
+@@ -11308,7 +11521,7 @@ void WebPageProxy::contentRuleListMatchedRule(WebCore::ContentRuleListMatchedRul
  #if ENABLE(WK_WEB_EXTENSIONS) && ENABLE(CONTENT_EXTENSIONS)
  void WebPageProxy::contentRuleListDidBlockLoad(WebExtensionContentRuleListBlockedLoadInfo&& info)
  {
@@ -190409,7 +191971,7 @@ index abc66b25d5be6d2b961364268f19eb3762ab2c3a..2466753723d47cca5840e967a49c68bc
      if (RefPtr webExtensionController = this->webExtensionController())
          webExtensionController->resourceLoadWasBlockedByContentRuleList(identifier(), WTF::move(info));
  #endif
-@@ -11497,6 +11701,9 @@ void WebPageProxy::createNewPage(IPC::Connection& connection, WindowFeatures&& w
+@@ -11497,6 +11710,9 @@ void WebPageProxy::createNewPage(IPC::Connection& connection, WindowFeatures&& w
          shouldOpenExternalURLsPolicy = navigationActionData.shouldOpenExternalURLsPolicy,
          openedBlobURL,
          wantsNoOpener = windowFeatures.wantsNoOpener()
@@ -190419,7 +191981,7 @@ index abc66b25d5be6d2b961364268f19eb3762ab2c3a..2466753723d47cca5840e967a49c68bc
      ] (RefPtr<WebPageProxy> newPage) mutable {
  
  #if PLATFORM(MAC)
-@@ -11515,6 +11722,17 @@ void WebPageProxy::createNewPage(IPC::Connection& connection, WindowFeatures&& w
+@@ -11515,6 +11731,17 @@ void WebPageProxy::createNewPage(IPC::Connection& connection, WindowFeatures&& w
              pageClient->dismissAnyOpenPicker();
  
          newPage->setOpenedByDOM();
@@ -190437,7 +191999,7 @@ index abc66b25d5be6d2b961364268f19eb3762ab2c3a..2466753723d47cca5840e967a49c68bc
  
          if (openerAppInitiatedState)
              newPage->m_lastNavigationWasAppInitiated = *openerAppInitiatedState;
-@@ -11757,8 +11975,12 @@ void WebPageProxy::closePage()
+@@ -11757,8 +11984,12 @@ void WebPageProxy::closePage()
          return;
  
      WEBPAGEPROXY_RELEASE_LOG(Process, "closePage:");
@@ -190450,7 +192012,7 @@ index abc66b25d5be6d2b961364268f19eb3762ab2c3a..2466753723d47cca5840e967a49c68bc
      m_uiClient->close(this);
  }
  
-@@ -12762,6 +12984,9 @@ void WebPageProxy::didChangeIntrinsicContentSize(const IntSize& intrinsicContent
+@@ -12762,6 +12993,9 @@ void WebPageProxy::didChangeIntrinsicContentSize(const IntSize& intrinsicContent
  #if USE(APPKIT)
      if (RefPtr pageClient = this->pageClient())
          pageClient->intrinsicContentSizeDidChange(intrinsicContentSize);
@@ -190460,7 +192022,7 @@ index abc66b25d5be6d2b961364268f19eb3762ab2c3a..2466753723d47cca5840e967a49c68bc
  #endif
  }
  
-@@ -12936,7 +13161,7 @@ WebInspectorUIProxy* WebPageProxy::inspector() const
+@@ -12936,7 +13170,7 @@ WebInspectorUIProxy* WebPageProxy::inspector() const
      return m_inspector.get();
  }
  
@@ -190469,7 +192031,7 @@ index abc66b25d5be6d2b961364268f19eb3762ab2c3a..2466753723d47cca5840e967a49c68bc
  static bool isParentFrameMainFrame(const ResourceLoadInfo& loadInfo, WebFrameProxy* mainFrame)
  {
      return loadInfo.parentFrameID && mainFrame && *loadInfo.parentFrameID == mainFrame->frameID();
-@@ -12945,7 +13170,7 @@ static bool isParentFrameMainFrame(const ResourceLoadInfo& loadInfo, WebFramePro
+@@ -12945,7 +13179,7 @@ static bool isParentFrameMainFrame(const ResourceLoadInfo& loadInfo, WebFramePro
  
  void WebPageProxy::resourceLoadDidSendRequest(ResourceLoadInfo&& loadInfo, WebCore::ResourceRequest&& request)
  {
@@ -190478,7 +192040,7 @@ index abc66b25d5be6d2b961364268f19eb3762ab2c3a..2466753723d47cca5840e967a49c68bc
      if (RefPtr webExtensionController = this->webExtensionController()) {
          loadInfo.parentFrameIsMainFrame = isParentFrameMainFrame(loadInfo, mainFrame());
          webExtensionController->resourceLoadDidSendRequest(identifier(), loadInfo, request);
-@@ -12958,7 +13183,7 @@ void WebPageProxy::resourceLoadDidSendRequest(ResourceLoadInfo&& loadInfo, WebCo
+@@ -12958,7 +13192,7 @@ void WebPageProxy::resourceLoadDidSendRequest(ResourceLoadInfo&& loadInfo, WebCo
  
  void WebPageProxy::resourceLoadDidPerformHTTPRedirection(ResourceLoadInfo&& loadInfo, WebCore::ResourceResponse&& response, WebCore::ResourceRequest&& request)
  {
@@ -190487,7 +192049,7 @@ index abc66b25d5be6d2b961364268f19eb3762ab2c3a..2466753723d47cca5840e967a49c68bc
      if (RefPtr webExtensionController = this->webExtensionController()) {
          loadInfo.parentFrameIsMainFrame = isParentFrameMainFrame(loadInfo, mainFrame());
          webExtensionController->resourceLoadDidPerformHTTPRedirection(identifier(), loadInfo, response, request);
-@@ -12971,7 +13196,7 @@ void WebPageProxy::resourceLoadDidPerformHTTPRedirection(ResourceLoadInfo&& load
+@@ -12971,7 +13205,7 @@ void WebPageProxy::resourceLoadDidPerformHTTPRedirection(ResourceLoadInfo&& load
  
  void WebPageProxy::resourceLoadDidReceiveChallenge(ResourceLoadInfo&& loadInfo, WebCore::AuthenticationChallenge&& challenge)
  {
@@ -190496,7 +192058,7 @@ index abc66b25d5be6d2b961364268f19eb3762ab2c3a..2466753723d47cca5840e967a49c68bc
      if (RefPtr webExtensionController = this->webExtensionController()) {
          loadInfo.parentFrameIsMainFrame = isParentFrameMainFrame(loadInfo, mainFrame());
          webExtensionController->resourceLoadDidReceiveChallenge(identifier(), loadInfo, challenge);
-@@ -12984,7 +13209,7 @@ void WebPageProxy::resourceLoadDidReceiveChallenge(ResourceLoadInfo&& loadInfo,
+@@ -12984,7 +13218,7 @@ void WebPageProxy::resourceLoadDidReceiveChallenge(ResourceLoadInfo&& loadInfo,
  
  void WebPageProxy::resourceLoadDidReceiveResponse(ResourceLoadInfo&& loadInfo, WebCore::ResourceResponse&& response)
  {
@@ -190505,7 +192067,7 @@ index abc66b25d5be6d2b961364268f19eb3762ab2c3a..2466753723d47cca5840e967a49c68bc
      if (RefPtr webExtensionController = this->webExtensionController()) {
          loadInfo.parentFrameIsMainFrame = isParentFrameMainFrame(loadInfo, mainFrame());
          webExtensionController->resourceLoadDidReceiveResponse(identifier(), loadInfo, response);
-@@ -12997,7 +13222,7 @@ void WebPageProxy::resourceLoadDidReceiveResponse(ResourceLoadInfo&& loadInfo, W
+@@ -12997,7 +13231,7 @@ void WebPageProxy::resourceLoadDidReceiveResponse(ResourceLoadInfo&& loadInfo, W
  
  void WebPageProxy::resourceLoadDidCompleteWithError(ResourceLoadInfo&& loadInfo, WebCore::ResourceResponse&& response, WebCore::ResourceError&& error)
  {
@@ -190514,7 +192076,7 @@ index abc66b25d5be6d2b961364268f19eb3762ab2c3a..2466753723d47cca5840e967a49c68bc
      if (RefPtr webExtensionController = this->webExtensionController()) {
          loadInfo.parentFrameIsMainFrame = isParentFrameMainFrame(loadInfo, mainFrame());
          webExtensionController->resourceLoadDidCompleteWithError(identifier(), loadInfo, response, error);
-@@ -13976,6 +14201,20 @@ void WebPageProxy::checkSpellingOfString(const String& text, CompletionHandler<v
+@@ -13976,6 +14210,20 @@ void WebPageProxy::checkSpellingOfString(const String& text, CompletionHandler<v
      completionHandler(misspellingLocation, misspellingLength);
  }
  
@@ -190535,7 +192097,7 @@ index abc66b25d5be6d2b961364268f19eb3762ab2c3a..2466753723d47cca5840e967a49c68bc
  void WebPageProxy::checkGrammarOfString(const String& text, CompletionHandler<void(Vector<WebCore::GrammarDetail>&&, int32_t badGrammarLocation, int32_t badGrammarLength)>&& completionHandler)
  {
      Vector<GrammarDetail> grammarDetails;
-@@ -14792,6 +15031,10 @@ void WebPageProxy::resetState(ResetStateReason resetStateReason)
+@@ -14792,6 +15040,10 @@ void WebPageProxy::resetState(ResetStateReason resetStateReason)
      m_webDeviceOrientationUpdateProviderProxy = nullptr;
  #endif
  
@@ -190546,7 +192108,7 @@ index abc66b25d5be6d2b961364268f19eb3762ab2c3a..2466753723d47cca5840e967a49c68bc
      for (Ref editCommand : std::exchange(m_editCommandSet, { }))
          editCommand->invalidate();
  
-@@ -14815,7 +15058,7 @@ void WebPageProxy::resetState(ResetStateReason resetStateReason)
+@@ -14815,7 +15067,7 @@ void WebPageProxy::resetState(ResetStateReason resetStateReason)
      resetSpeechSynthesizer();
  #endif
  
@@ -190555,7 +192117,7 @@ index abc66b25d5be6d2b961364268f19eb3762ab2c3a..2466753723d47cca5840e967a49c68bc
      protect(protect(websiteDataStore())->authenticatorManager())->cancelRequest(m_webPageID, std::nullopt);
  #endif
  
-@@ -14868,6 +15111,13 @@ void WebPageProxy::resetStateAfterProcessExited(ProcessTerminationReason termina
+@@ -14868,6 +15120,13 @@ void WebPageProxy::resetStateAfterProcessExited(ProcessTerminationReason termina
  {
      RefPtr protectedPageClient { pageClient() };
  
@@ -190569,7 +192131,7 @@ index abc66b25d5be6d2b961364268f19eb3762ab2c3a..2466753723d47cca5840e967a49c68bc
  #if ASSERT_ENABLED
      // FIXME: It's weird that resetStateAfterProcessExited() is called even though the process is launching.
      if (terminationReason != ProcessTerminationReason::NavigationSwap)
-@@ -15092,6 +15342,9 @@ WebPageCreationParameters WebPageProxy::creationParameters(WebProcessProxy& proc
+@@ -15092,6 +15351,9 @@ WebPageCreationParameters WebPageProxy::creationParameters(WebProcessProxy& proc
      parameters.pageLength = m_pageLength;
      parameters.gapBetweenPages = m_gapBetweenPages;
      parameters.userAgent = userAgent();
@@ -190579,7 +192141,7 @@ index abc66b25d5be6d2b961364268f19eb3762ab2c3a..2466753723d47cca5840e967a49c68bc
      parameters.canRunBeforeUnloadConfirmPanel = m_uiClient->canRunBeforeUnloadConfirmPanel();
      parameters.canRunModal = m_canRunModal;
      parameters.deviceScaleFactor = deviceScaleFactor();
-@@ -15270,9 +15523,9 @@ WebPageCreationParameters WebPageProxy::creationParameters(WebProcessProxy& proc
+@@ -15270,9 +15532,9 @@ WebPageCreationParameters WebPageProxy::creationParameters(WebProcessProxy& proc
      parameters.hasResourceLoadClient = !!m_resourceLoadClient;
      parameters.portsForUpgradingInsecureSchemeForTesting = m_configuration->portsForUpgradingInsecureSchemeForTesting();
  
@@ -190592,7 +192154,7 @@ index abc66b25d5be6d2b961364268f19eb3762ab2c3a..2466753723d47cca5840e967a49c68bc
  
      if (RefPtr weakWebExtensionController = m_weakWebExtensionController.get())
          parameters.webExtensionControllerParameters = weakWebExtensionController->parameters(m_configuration, process);
-@@ -15779,6 +16032,16 @@ void WebPageProxy::queryPermission(const ClientOrigin& clientOrigin, const Permi
+@@ -15779,6 +16041,16 @@ void WebPageProxy::queryPermission(const ClientOrigin& clientOrigin, const Permi
          name = "screen-wake-lock"_s;
          shouldChangeDeniedToPrompt = false;
      }
@@ -190609,7 +192171,7 @@ index abc66b25d5be6d2b961364268f19eb3762ab2c3a..2466753723d47cca5840e967a49c68bc
  
      if (name.isNull()) {
          completionHandler({ });
-@@ -19004,7 +19267,13 @@ void WebPageProxy::decidePolicyForSOAuthorizationLoad(const String& extension, C
+@@ -19004,7 +19276,13 @@ void WebPageProxy::decidePolicyForSOAuthorizationLoad(const String& extension, C
  #if ENABLE(WEB_AUTHN)
  void WebPageProxy::setMockWebAuthenticationConfiguration(MockWebAuthenticationConfiguration&& configuration)
  {
@@ -201874,10 +203436,10 @@ index 0000000000000000000000000000000000000000..f679ac20d3fece4819bff4d4c5d9d61f
 +} // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/haiku/WebProcessPoolHaiku.cpp b/Source/WebKit/UIProcess/haiku/WebProcessPoolHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..c9a119d02f85b7c5ad8fe9153bfc96045acdb999
+index 0000000000000000000000000000000000000000..638c14c0e12f050e1731766bb41fb0f65f9e33d9
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/haiku/WebProcessPoolHaiku.cpp
-@@ -0,0 +1,57 @@
+@@ -0,0 +1,67 @@
 +/*
 + * Copyright (C) 2019 Haiku, Inc.
 + *
@@ -201907,6 +203469,10 @@ index 0000000000000000000000000000000000000000..c9a119d02f85b7c5ad8fe9153bfc9604
 +#include "WebProcessPool.h"
 +
 +#include "WebProcessCreationParameters.h"
++#if USE(SUMMIT)
++#include "ScriptTrackingPrivacyFilter.h"
++#include "WebViewContextHaiku.h"
++#endif
 +#include <WebCore/NotImplemented.h>
 +
 +namespace WebKit {
@@ -201923,7 +203489,13 @@ index 0000000000000000000000000000000000000000..c9a119d02f85b7c5ad8fe9153bfc9604
 +
 +void WebProcessPool::platformInitializeWebProcess(const WebKit::WebProcessProxy&, WebProcessCreationParameters& parameters)
 +{
++#if USE(SUMMIT)
++    // Known fingerprinting scripts (#323), BWebKitContext::SetFingerprintingScriptHosts.
++    parameters.scriptTrackingPrivacyRules = WebViewContextHaiku::fingerprintingScriptRules();
++#else
++    UNUSED_PARAM(parameters);
 +    notImplemented();
++#endif
 +}
 +
 +void WebProcessPool::platformInvalidateContext()
@@ -201937,10 +203509,10 @@ index 0000000000000000000000000000000000000000..c9a119d02f85b7c5ad8fe9153bfc9604
 +} // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/haiku/WebView.cpp b/Source/WebKit/UIProcess/haiku/WebView.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..3ae383a4c170d202d1b59a8a0dbee4490ebe1673
+index 0000000000000000000000000000000000000000..e388ccc188860b347b785403d9385d1f7848fb1b
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/haiku/WebView.cpp
-@@ -0,0 +1,3698 @@
+@@ -0,0 +1,3717 @@
 +/*
 + * Copyright (C) 2013 Intel Corporation. All rights reserved.
 + *
@@ -202936,8 +204508,15 @@ index 0000000000000000000000000000000000000000..3ae383a4c170d202d1b59a8a0dbee449
 +        // Summit's content blocker is off for a site the user excepted
 +        // ("content-blocker"): the page and its frames load everything.
 +        bool contentBlockerOff = false;
++        // Fingerprinting protection ("fingerprinting", #322, #323): WebKit's
++        // fingerprinting protections for the page, with the noise salt of
++        // its site in this context. Never for WebDriver sessions, whose
++        // tests compare exact pixels and values.
++        std::optional<uint64_t> fingerprintingSalt;
 +        if (auto state = m_state.lock(); state && state->context && action->targetFrame() && action->targetFrame()->isMainFrame()
 +            && action->request().url().protocolIsInHTTPFamily()) {
++            if (!page.isControlledByAutomation())
++                fingerprintingSalt = state->context->fingerprintingSaltFor(action->request().url());
 +            const auto origin = SecurityOrigin::create(action->request().url())->toString();
 +            if (auto value = state->context->sitePolicy("autoplay"_s, origin))
 +                autoplay = *value >= 2 ? WebsiteAutoplayPolicy::Deny : *value == 1 ? WebsiteAutoplayPolicy::AllowWithoutSound : WebsiteAutoplayPolicy::Allow;
@@ -202968,6 +204547,18 @@ index 0000000000000000000000000000000000000000..3ae383a4c170d202d1b59a8a0dbee449
 +            for (auto& identifier : ContentBlockerHaiku::singleton().activeIdentifiers())
 +                off.add(identifier);
 +            policies->setContentExtensionEnablement({ ContentExtensionDefaultEnablement::Enabled, WTF::move(off) });
++        }
++#endif
++#if USE(SUMMIT)
++        if (fingerprintingSalt) {
++            if (!policies)
++                policies = page.configuration().defaultWebsitePolicies().copy();
++            // ScriptTrackingPrivacy: the scripts of known fingerprinters
++            // (BWebKitContext::SetFingerprintingScriptHosts) lose canvas,
++            // audio, screen and the other WebKit script-tracking categories.
++            policies->setAdvancedPrivacyProtections(policies->advancedPrivacyProtections()
++                | AdvancedPrivacyProtections::FingerprintingProtections | AdvancedPrivacyProtections::ScriptTrackingPrivacy);
++            policies->setNoiseInjectionHashSalt(*fingerprintingSalt);
 +        }
 +#endif
 +#if ENABLE(WK_WEB_EXTENSIONS)
@@ -205641,10 +207232,10 @@ index 0000000000000000000000000000000000000000..3ae383a4c170d202d1b59a8a0dbee449
 +}
 diff --git a/Source/WebKit/UIProcess/haiku/WebViewContextHaiku.cpp b/Source/WebKit/UIProcess/haiku/WebViewContextHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..a86bae83c528ec894ba4b6cd49a7a9d7660e0a33
+index 0000000000000000000000000000000000000000..b63ad207f8ad30bbe1a8275039b56321bbd3f3f5
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/haiku/WebViewContextHaiku.cpp
-@@ -0,0 +1,676 @@
+@@ -0,0 +1,780 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#include "config.h"
@@ -205665,11 +207256,13 @@ index 0000000000000000000000000000000000000000..a86bae83c528ec894ba4b6cd49a7a9d7
 +#include "DownloadRegistryHaiku.h"
 +#include "ExtensionPermissionPromptHaiku.h"
 +#include "ExtensionPackageRegistryHaiku.h"
++#include "ScriptTrackingPrivacyFilter.h"
 +#include "SitePermissionsHaiku.h"
 +#include "APIProcessPoolConfiguration.h"
 +#include "StoragePathsHaiku.h"
 +#include "WebKitContext.h"
 +#include "WebPageProxy.h"
++#include "WebProcessMessages.h"
 +#include "WebProcessProxy.h"
 +#include "WebsiteDataStore.h"
 +#include "WebsiteDataStoreClient.h"
@@ -205687,16 +207280,20 @@ index 0000000000000000000000000000000000000000..a86bae83c528ec894ba4b6cd49a7a9d7
 +#include <JavaScriptCore/RemoteInspectorServer.h>
 +#endif
 +#include <WebCore/HTTPHeaderNames.h>
++#include <WebCore/RegistrableDomain.h>
 +#include <WebCore/ResourceRequest.h>
 +#include <pal/SessionID.h>
++#include <pal/crypto/CryptoDigest.h>
 +#include <Message.h>
 +#include <cstdlib>
 +#include <limits>
 +#include <cstring>
 +#include <cstring>
++#include <wtf/CryptographicallyRandomNumber.h>
 +#include <wtf/FileSystem.h>
 +#include <wtf/NeverDestroyed.h>
 +#include <wtf/RunLoop.h>
++#include <wtf/URL.h>
 +#include <wtf/text/MakeString.h>
 +
 +namespace WebKit {
@@ -206015,24 +207612,122 @@ index 0000000000000000000000000000000000000000..a86bae83c528ec894ba4b6cd49a7a9d7
 +    return std::nullopt;
 +}
 +
-+bool WebViewContextHaiku::contentBlockerOffFor(const String& host) const
++std::optional<int32_t> WebViewContextHaiku::sitePolicyForHost(const String& policy, const String& host) const
 +{
 +    ASSERT(RunLoop::isMain());
 +    if (m_container)
-+        return m_extensionOwner->contentBlockerOffFor(host);
-+    auto sites = m_sitePolicies.find("content-blocker"_s);
++        return m_extensionOwner->sitePolicyForHost(policy, host);
++    auto sites = m_sitePolicies.find(policy);
 +    if (sites == m_sitePolicies.end() || sites->value.isEmpty() || host.isEmpty())
-+        return false;
++        return std::nullopt;
 +    // example.com covers www.example.com and its other subdomains.
 +    String name = host.convertToASCIILowercase();
 +    while (true) {
 +        if (auto found = sites->value.find(name); found != sites->value.end())
-+            return !found->value;
++            return found->value;
 +        auto dot = name.find('.');
 +        if (dot == notFound)
-+            return false;
++            return std::nullopt;
 +        name = name.substring(dot + 1);
 +    }
++}
++
++bool WebViewContextHaiku::contentBlockerOffFor(const String& host) const
++{
++    auto value = sitePolicyForHost("content-blocker"_s, host);
++    return value && !*value;
++}
++
++bool WebViewContextHaiku::fingerprintingProtectionFor(const String& host) const
++{
++    ASSERT(RunLoop::isMain());
++    // SUMMIT_FINGERPRINTING_PROTECTION=0 or 1 overrides the host's choice
++    // for every site (testing).
++    static const std::optional<bool> forced = []() -> std::optional<bool> {
++        const char* value = getenv("SUMMIT_FINGERPRINTING_PROTECTION");
++        if (!value || !*value)
++            return std::nullopt;
++        return strcmp(value, "0");
++    }();
++    if (forced)
++        return *forced;
++    if (auto value = sitePolicyForHost("fingerprinting"_s, host))
++        return *value > 0;
++    auto value = sitePolicy("fingerprinting"_s, "*"_s);
++    return value && *value > 0;
++}
++
++static ScriptTrackingPrivacyRules& fingerprintingScriptRulesHaiku()
++{
++    static NeverDestroyed<ScriptTrackingPrivacyRules> rules;
++    return rules;
++}
++
++void WebViewContextHaiku::setFingerprintingScriptHosts(Vector<String>&& hosts)
++{
++    ASSERT(RunLoop::isMain());
++    ScriptTrackingPrivacyRules rules;
++    for (auto& host : hosts) {
++        auto site = host.trim(isASCIIWhitespace<char16_t>).convertToASCIILowercase();
++        if (!site.isEmpty())
++            rules.thirdPartyTopDomains.append({ WTF::move(site), { } });
++    }
++    fingerprintingScriptRulesHaiku() = rules;
++    // An empty list leaves a web process's filter as it was: none matches
++    // a host that is not a site, so send that instead.
++    if (rules.isEmpty())
++        rules.thirdPartyTopDomains.append({ "invalid."_s, { } });
++    m_processPool->sendToAllProcesses(Messages::WebProcess::UpdateScriptTrackingPrivacyFilter(WTF::move(rules)));
++}
++
++ScriptTrackingPrivacyRules WebViewContextHaiku::fingerprintingScriptRules()
++{
++    ASSERT(RunLoop::isMain());
++    return fingerprintingScriptRulesHaiku();
++}
++
++std::optional<uint64_t> WebViewContextHaiku::fingerprintingSaltFor(const URL& url) const
++{
++    ASSERT(RunLoop::isMain());
++    auto host = url.host().toString();
++    if (host.isEmpty() || !fingerprintingProtectionFor(host))
++        return std::nullopt;
++    if (!m_fingerprintingSecret) {
++        std::array<uint8_t, 32> secret;
++        cryptographicallyRandomValues(std::span { secret });
++        m_fingerprintingSecret = secret;
++    }
++    WebCore::RegistrableDomain domain { url };
++    auto site = (domain.isEmpty() ? host : domain.string()).convertToASCIILowercase().utf8();
++
++    // HMAC-SHA256 (RFC 2104) of the site, keyed by the context's secret.
++    constexpr size_t blockSize = 64;
++    std::array<uint8_t, blockSize> innerPad;
++    std::array<uint8_t, blockSize> outerPad;
++    innerPad.fill(0x36);
++    outerPad.fill(0x5c);
++    for (size_t i = 0; i < m_fingerprintingSecret->size(); ++i) {
++        innerPad[i] ^= (*m_fingerprintingSecret)[i];
++        outerPad[i] ^= (*m_fingerprintingSecret)[i];
++    }
++    auto inner = PAL::Crypto::CryptoDigest::create(PAL::Crypto::CryptoDigest::Algorithm::SHA_256);
++    inner->addBytes(std::span<const uint8_t> { innerPad });
++    inner->addBytes(byteCast<uint8_t>(site.span()));
++    auto innerHash = inner->computeHash();
++    auto outer = PAL::Crypto::CryptoDigest::create(PAL::Crypto::CryptoDigest::Algorithm::SHA_256);
++    outer->addBytes(std::span<const uint8_t> { outerPad });
++    outer->addBytes(innerHash.span());
++    auto hash = outer->computeHash();
++    if (hash.size() < sizeof(uint64_t))
++        return std::nullopt;
++    uint64_t salt = 0;
++    for (size_t i = 0; i < sizeof(uint64_t); ++i)
++        salt = (salt << 8) | hash[i];
++    // 0 means "testing" to the canvas noise (no noise), and int64_t's
++    // maximum is the canvas's "no salt" marker.
++    if (!salt || salt == static_cast<uint64_t>(std::numeric_limits<int64_t>::max()))
++        salt = 1;
++    return salt;
 +}
 +
 +WebsiteDataStore& WebViewContextHaiku::dataStore() const
@@ -206323,18 +208018,20 @@ index 0000000000000000000000000000000000000000..a86bae83c528ec894ba4b6cd49a7a9d7
 +} // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/haiku/WebViewContextHaiku.h b/Source/WebKit/UIProcess/haiku/WebViewContextHaiku.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..88dd5e1d8011f0a788158dca28bcd5c7fbff6f09
+index 0000000000000000000000000000000000000000..635b8b6e0497ffb5ca5d77cfc0ce1cd399d7719a
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/haiku/WebViewContextHaiku.h
-@@ -0,0 +1,136 @@
+@@ -0,0 +1,162 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#pragma once
 +
 +#include <Messenger.h>
 +#include <SupportDefs.h>
++#include <array>
 +#include <memory>
 +#include <optional>
++#include <wtf/Forward.h>
 +#include <wtf/HashMap.h>
 +#include <wtf/HashSet.h>
 +#include <wtf/Ref.h>
@@ -206345,6 +208042,8 @@ index 0000000000000000000000000000000000000000..88dd5e1d8011f0a788158dca28bcd5c7
 +namespace WebCore { class ResourceRequest; }
 +
 +namespace WebKit {
++
++struct ScriptTrackingPrivacyRules;
 +
 +class BrowserCommandBrokerHaiku;
 +class ContextualIdentitiesHaiku;
@@ -206426,9 +208125,30 @@ index 0000000000000000000000000000000000000000..88dd5e1d8011f0a788158dca28bcd5c7
 +    // navigations from then on. Application thread only.
 +    void setSitePolicy(const String& policy, const String& origin, int32_t value);
 +    std::optional<int32_t> sitePolicy(const String& policy, const String& origin) const;
++    // The value of a host-name policy for host's site: its own entry or that
++    // of a domain it is under ("example.com" covers www.example.com), else
++    // none. The "*" entry is not consulted. Application thread only.
++    std::optional<int32_t> sitePolicyForHost(const String& policy, const String& host) const;
 +    // Whether the user turned Summit's content blocker off for host's site
 +    // ("content-blocker" 0 for the host or a domain it is under, #318).
 +    bool contentBlockerOffFor(const String& host) const;
++    // Fingerprinting protection (#322, #323): "fingerprinting" 1 for "*"
++    // protects every site (0 or no entry: none), and 0 or 1 for a host name
++    // ("example.com" covers its subdomains) excepts a site or protects it.
++    // For a protected page, the noise salt of its site (registrable domain,
++    // or host) and this context: the first eight bytes of HMAC-SHA256 of
++    // the site under a random secret of the context, which lives as long as
++    // the context does (Summit's run, a private session, a container).
++    // Application thread only.
++    bool fingerprintingProtectionFor(const String& host) const;
++    std::optional<uint64_t> fingerprintingSaltFor(const URL&) const;
++    // Known fingerprinting scripts (#323): sites (registrable domains)
++    // whose scripts, as third parties on a protected page, get WebKit's
++    // script tracking privacy. The list is the same for every context:
++    // this sends it to the context's web processes, and new ones get it at
++    // launch (fingerprintingScriptRules). Application thread only.
++    void setFingerprintingScriptHosts(Vector<String>&&);
++    static ScriptTrackingPrivacyRules fingerprintingScriptRules();
 +    // BWebKitContext::EnableRemoteAutomation. Application thread.
 +    status_t enableRemoteAutomation(const String& address, uint16_t port, const String& browserName, const String& browserVersion);
 +
@@ -206453,6 +208173,7 @@ index 0000000000000000000000000000000000000000..88dd5e1d8011f0a788158dca28bcd5c7
 +    std::shared_ptr<ContextualIdentitiesHaiku> m_containers;
 +    HashMap<String, HashSet<String>> m_allowedServerCertificates;
 +    HashMap<String, HashMap<String, int32_t>> m_sitePolicies;
++    mutable std::optional<std::array<uint8_t, 32>> m_fingerprintingSecret;
 +    const std::shared_ptr<SitePermissionsHaiku> m_sitePermissions;
 +#if ENABLE(WEBUSB)
 +    const std::shared_ptr<WebUSBBrokerHaiku> m_usb;

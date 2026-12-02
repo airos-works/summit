@@ -146,6 +146,12 @@ struct Profile {
     std::set<std::string> contentBlockingOff;
     // Summit said once that its blocker and uBlock Origin were both on.
     bool contentBlockingNoticeShown = false;
+    // Preferences › Privacy › Fingerprinting protection (#322, #323): pages
+    // read canvas, WebGL and audio with a little noise of their site and
+    // session and see reduced machine details; and the sites it is off for
+    // (host names, CrossSiteCookieSite(); a site covers its subdomains).
+    bool fingerprintingProtection = true;
+    std::set<std::string> fingerprintingOff;
     std::map<std::string, ProtocolHandler> protocolHandlers;
     // A declined site registration is not prompted again until removed in Preferences.
     std::map<std::string, std::set<std::string>> declinedProtocolHandlers;

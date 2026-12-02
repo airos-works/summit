@@ -11,6 +11,8 @@
 #include "McpService.h"
 #include "SafeBrowsingService.h"
 #include "ContentBlockerService.h"
+#include "FingerprintingPreferences.h"
+#include "ScrollingPanel.h"
 #include "core/Address.h"
 #include "core/Profile.h"
 #include "core/UserAgent.h"
@@ -413,6 +415,7 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
     auto* sitesHint = new BStringView("cross-site-cookie-hint", "On these sites, content from other sites keeps its "
         "cookies: add a site whose sign-in stops working.");
     sitesHint->SetHighUIColor(B_PANEL_TEXT_COLOR, B_DARKEN_2_TINT);
+    fFingerprinting = new FingerprintingPreferences(fOwner);
     auto* privacy = new BGroupView("Privacy", B_VERTICAL, 8);
     BLayoutBuilder::Group<>(privacy).SetInsets(18)
         // The built-in ad and tracker blocker (#318).
@@ -431,6 +434,12 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
             .Add(httpsHint)
         .End()
         .AddStrut(6)
+        // Fingerprinting protection (#322, #323).
+        .Add(SectionTitle("fingerprinting-title", "Fingerprinting"))
+        .AddGroup(B_VERTICAL, 6).SetInsets(12, 0, 0, 0)
+            .Add(fFingerprinting)
+        .End()
+        .AddStrut(6)
         .Add(SectionTitle("cross-site-cookie-title", "Sites allowed cross-site cookies"))
         .AddGroup(B_VERTICAL, 6).SetInsets(12, 0, 0, 0)
             .Add(fCookieSites)
@@ -442,7 +451,8 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
             .Add(sitesHint)
         .End()
         .AddGlue();
-    fTabs->AddTab(privacy);
+    // Three site lists are taller than a 1080-line screen: the tab scrolls.
+    fTabs->AddTab(MakeScrollingPanel(privacy));
     // Fraudulent and malicious website warnings (#150).
     fTabs->AddTab(new SecurityPreferences());
 #endif
@@ -968,6 +978,7 @@ void PreferencesWindow::MessageReceived(BMessage* message)
                 fHttpsFirst->SetValue(https ? B_CONTROL_ON : B_CONTROL_OFF);
             if (bool prevent = true; fPreventTracking && message->FindBool("prevent_cross_site_tracking", &prevent) == B_OK)
                 fPreventTracking->SetValue(prevent ? B_CONTROL_ON : B_CONTROL_OFF);
+            if (fFingerprinting) fFingerprinting->ShowState(*message);
             if (fCookieSites && message->GetBool("has_cross_site_cookie_sites", false)) {
                 std::vector<std::string> sites;
                 const char* site = nullptr;

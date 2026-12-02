@@ -39,6 +39,7 @@
 #endif
 #include "core/Address.h"
 #include "core/BuildTarget.h"
+#include "core/Fingerprinting.h"
 #include "core/UserAgent.h"
 #include "core/ProfileLock.h"
 #include "core/Protocol.h"
@@ -424,6 +425,7 @@ public:
 #if SUMMIT_MODERN_WEBKIT
         TrustSavedCertificates(*fWebKitContext);
         GiveSitePermissions(*fWebKitContext);
+        GiveFingerprintingScriptSites(*fWebKitContext);
         ApplySpellChecking();
         // Firefox's containers: a context for each, before windows restore
         // their tabs in them.
@@ -912,6 +914,8 @@ public:
             const bool hasSavePasswords = message->FindBool("save_passwords", &savePasswords) == B_OK;
             bool preventTracking = true;
             const bool hasPreventTracking = message->FindBool("prevent_cross_site_tracking", &preventTracking) == B_OK;
+            bool fingerprinting = true;
+            const bool hasFingerprinting = message->FindBool("fingerprinting_protection", &fingerprinting) == B_OK;
             bool httpsFirst = true;
             const bool hasHttpsFirst = message->FindBool("https_first", &httpsFirst) == B_OK;
             const char* contentBlocking = nullptr;
@@ -974,6 +978,10 @@ public:
                     changed = true;
                 }
                 if (hasHttpsFirst && profile.httpsFirst != httpsFirst) { profile.httpsFirst = httpsFirst; changed = true; }
+                if (hasFingerprinting && profile.fingerprintingProtection != fingerprinting) {
+                    profile.fingerprintingProtection = fingerprinting;
+                    changed = true;
+                }
                 if (hasContentBlocking && profile.contentBlocking != contentBlocking) {
                     profile.contentBlocking = contentBlocking;
                     changed = true;
@@ -996,6 +1004,10 @@ public:
             if (hasPreventTracking)
                 for (const auto& context : {fWebKitContext, fPrivateContext})
                     if (context) context->SetSitePermission("cross-site-tracking", "*", preventTracking ? 1 : 0);
+            // From each page's next load (#322, #323).
+            if (hasFingerprinting)
+                for (const auto& context : {fWebKitContext, fPrivateContext})
+                    if (context) context->SetSitePermission("fingerprinting", "*", fingerprinting ? 1 : 0);
             if (hasContentBlocking) {
                 summit::ContentBlockerService::Shared().SetLevel(*summit::contentblocker::ParseLevel(contentBlocking));
                 CheckBlockerNotice();
@@ -1052,6 +1064,27 @@ public:
                 summit::ContentBlockerService::Shared().SetSitesOff(sites);
                 for (const auto& context : {fWebKitContext, fPrivateContext})
                     if (context) context->SetSitePermission("content-blocker", site.c_str(), state == 0 ? 0 : -1);
+                return;
+            }
+            if (permission == "fingerprinting") {
+                // Preferences › Privacy and the shield panel (#319):
+                // fingerprinting protection off for a site (0) or on again
+                // (-1), from the site's next load. From a private window
+                // ("private"): for private windows only, nothing saved.
+                const std::string site = summit::CrossSiteCookieSite(origin);
+                if (site.empty()) return;
+                if (message->GetBool("private", false)) {
+                    if (fPrivateContext) fPrivateContext->SetSitePermission("fingerprinting", site.c_str(), state == 0 ? 0 : -1);
+                    return;
+                }
+                fShared->Change([&](summit::Profile& profile) -> uint32 {
+                    const bool changed = state == 0 ? profile.fingerprintingOff.insert(site).second
+                        : profile.fingerprintingOff.erase(site) > 0;
+                    return changed ? summit::SharedProfile::kSettingsChanged : 0;
+                });
+                for (const auto& context : {fWebKitContext, fPrivateContext})
+                    if (context) context->SetSitePermission("fingerprinting", site.c_str(), state == 0 ? 0 : -1);
+                SendPreferencesState();
                 return;
             }
             if (permission == "cross-site-cookies") {
@@ -1863,6 +1896,23 @@ private:
         // The sites Summit's content blocker is off for (#318).
         for (const auto& site : profile.contentBlockingOff)
             context.SetSitePermission("content-blocker", site.c_str(), 0);
+        // Fingerprinting protection and the sites it is off for (#322, #323).
+        context.SetSitePermission("fingerprinting", "*", profile.fingerprintingProtection ? 1 : 0);
+        for (const auto& site : profile.fingerprintingOff)
+            context.SetSitePermission("fingerprinting", site.c_str(), 0);
+    }
+    // Known fingerprinting scripts (#323): the list built into Summit
+    // (resources/fingerprinting/script-sites.txt), for every context.
+    void GiveFingerprintingScriptSites(BWebKitContext& context)
+    {
+        app_info info;
+        if (GetAppInfo(&info) != B_OK) return;
+        BFile executable(&info.ref, B_READ_ONLY);
+        BResources resources(&executable);
+        size_t size = 0;
+        const auto* text = static_cast<const char*>(resources.LoadResource('RAWT', "fingerprinting-script-sites", &size));
+        if (!text || !size) return;
+        context.SetFingerprintingScriptHosts(summit::fingerprinting::ParseScriptSites(std::string_view(text, size)));
     }
     // A decision from a prompt or from Preferences: saved, and given to the
     // normal and private contexts (a private window's own answers are not).
@@ -2257,6 +2307,9 @@ private:
             state.AddBool("https_first", profile.httpsFirst);
             state.AddBool("has_cross_site_cookie_sites", true);
             for (const auto& site : profile.crossSiteCookieSites) state.AddString("cross_site_cookie_site", site.c_str());
+            state.AddBool("fingerprinting_protection", profile.fingerprintingProtection);
+            state.AddBool("has_fingerprinting_off", true);
+            for (const auto& site : profile.fingerprintingOff) state.AddString("fingerprinting_off", site.c_str());
             state.AddBool("has_protocol_handlers", true);
             for (const auto& [scheme, handler] : profile.protocolHandlers) {
                 state.AddString("protocol_scheme", scheme.c_str());
@@ -2453,7 +2506,9 @@ private:
                     {"bookmarks", profile.bookmarks.Count()}, {"history", profile.history.size()}, {"siteZoom", profile.siteZoom},
                     {"sitePermissions", sites}, {"protocolHandlers", handlers}, {"trustedCertificates", certificates},
                     {"privacy", {{"preventCrossSiteTracking", profile.preventCrossSiteTracking},
-                        {"crossSiteCookieSites", profile.crossSiteCookieSites}}},
+                        {"crossSiteCookieSites", profile.crossSiteCookieSites},
+                        {"fingerprintingProtection", profile.fingerprintingProtection},
+                        {"fingerprintingOff", profile.fingerprintingOff}}},
                     {"mcp", {{"enabled", profile.mcpEnabled}, {"port", profile.mcpPort}, {"localOnly", profile.mcpLocalOnly}}},
                     {"updates", {{"dailyCheck", profile.checkForUpdates}, {"lastCheck", profile.lastUpdateCheck}}}};
             });

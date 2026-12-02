@@ -430,6 +430,8 @@ def main():
                    'src/core/ReadingList.cpp', 'src/ui/BrowserWindowReadingList.cpp',
                    # The built-in ad and tracker blocker (#318).
                    'src/core/ContentBlocker.cpp', 'src/ui/ContentBlockerService.cpp',
+                   # Fingerprinting protection (#322, #323).
+                   'src/core/Fingerprinting.cpp', 'src/ui/FingerprintingPreferences.cpp', 'src/ui/ScrollingPanel.cpp',
                    # Keep these entries equal to vendor/cld2/sources.list.
                    # Release CI parses this literal list without running Python.
                    'vendor/cld2/internal/cldutil.cc',

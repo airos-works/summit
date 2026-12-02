@@ -727,12 +727,12 @@ void BrowserWindow::RefreshMobileSettings()
     table->RemoveRows();
     struct Values {
         std::string engine, home, autoplay;
-        bool restore, tracking, httpsFirst, passwords, spelling, reduceMotion;
+        bool restore, tracking, httpsFirst, passwords, spelling, reduceMotion, fingerprinting;
     };
     const Values values = fShared->Read([](const Profile& profile) {
         return Values { profile.searchEngine, profile.homeURL, profile.autoplay, profile.restoreSession,
             profile.preventCrossSiteTracking, profile.httpsFirst, profile.savePasswords, profile.spellChecking,
-            profile.reduceMotion };
+            profile.reduceMotion, profile.fingerprintingProtection };
     });
     auto header = [&](const char* title) {
         auto* item = new TableRow(title);
@@ -781,6 +781,7 @@ void BrowserWindow::RefreshMobileSettings()
     toggle("restore_session", "Reopen Tabs at Start", values.restore);
     header("Privacy & Security");
     toggle("prevent_cross_site_tracking", "Prevent Cross-Site Tracking", values.tracking);
+    toggle("fingerprinting_protection", "Fingerprinting Protection", values.fingerprinting);
     toggle("https_first", "Try Secure Connections First", values.httpsFirst);
     toggle("save_passwords", "Offer to Save Passwords", values.passwords);
     std::string autoplayName = values.autoplay;

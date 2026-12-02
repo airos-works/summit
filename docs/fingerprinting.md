@@ -1,0 +1,245 @@
+# Fingerprinting protection (#322, #323)
+
+A page can tell one browser from another without cookies, from what the
+browser reports about the machine. A fingerprinting script draws a canvas or
+plays a sound and hashes the result, measures text in hundreds of fonts, and
+reads the graphics card's name, the processor count, the screen, the language
+list and the voices. Summit's fingerprinting protection, on by default, makes
+those reads either noisy, so that the same machine gives a different answer to
+each site and each session, or the same on every Summit install.
+
+It is Brave's approach for read-back (#322) and Safari's for the plain values
+(#323), built on WebKit's own advanced privacy protections.
+
+## What the user sees
+
+- **Preferences › Privacy › Fingerprinting**: *Protect against fingerprinting*
+  (on), and *Sites where it is off* with Add and Remove. A change applies to a
+  page when it loads again. The mobile settings page has the same switch.
+- The shield panel (#319) can turn it off for the page's site; it sends the
+  same message as the list.
+- Pages look and work the same. A drawing read back differs by a few pixel
+  values in a thousand, and a sound by less than any ear can hear.
+
+Extension pages, Summit's own pages (`summit:`, `file:`) and pages driven by
+WebDriver (WPT, Interop) are never protected: only `http:` and `https:`
+main-frame navigations are.
+
+## What a protected page gets
+
+### Noise (#322)
+
+Each protected page has a 64-bit salt: the first 8 bytes of
+HMAC-SHA256(secret, site), where *site* is the top-level page's registrable
+domain (else its host), and *secret* is 32 random bytes made when the browsing
+context first needs one. The normal profile, each private session and each
+container have their own secret, which lasts as long as Summit runs (or the
+private session lasts). So:
+
+- the same site reads the same values in every tab and on every reload, and
+  scripts that hash twice to detect noise see none;
+- another site, the next Summit run and a private window read other values;
+- frames read with the top-level site's salt, so a third-party script embedded
+  on two sites gets two answers.
+
+The salt reaches the engine with the navigation's website policies
+(`WebsitePoliciesData::noiseInjectionHashSalt`, then the `DocumentLoader`, then
+`Document::noiseInjectionHashSalt()`), and workers get it from their document.
+Salt 0 means "no noise" to the canvas code, so it is never used.
+
+| API | Noise |
+| --- | --- |
+| 2D canvas `getImageData`, `toDataURL`, `toBlob` | WebKit's noise injection: pixels of the drawn (dirty) area change by ±1 in one channel, chosen by a hash of the salt and the pixel |
+| `measureText` | width and the bounding box ×(1 ± a few 10⁻⁵), fixed for the salt |
+| WebGL `readPixels` of the canvas's own drawing buffer (RGBA, UNSIGNED_BYTE) | one pixel in four (by a hash of salt, position and colour) changes by ±1 in one channel; transparent pixels are left alone. Framebuffers the page made (GPU picking, computed results) read exactly |
+| WebGL and WebGPU canvas export | WebKit's full-buffer noise |
+| WebGPU buffer read-back after `copyTextureToBuffer` from an rgba8/bgra8 texture | as `readPixels` |
+| `OffscreenCanvas` (window and workers) | as the 2D canvas |
+| `OfflineAudioContext` result, `AudioBuffer.getChannelData`/`copyFromChannel` | WebKit's multiplicative noise (σ 0.001 per rendered node), from a generator seeded by the salt |
+| `AnalyserNode` frequency data | σ 0.25 on the magnitudes, seeded by the salt |
+| `AudioWorkletNode` inputs | σ 0.01, seeded by the salt |
+
+WebKit's own noise was random on each read; seeding it is what makes the result
+stable per site.
+
+### Reduced values (#323)
+
+| Value | Protected page sees |
+| --- | --- |
+| Fonts | only the Noto families of Haiku's own font packages (`/boot/system/data/fonts`) and Summit's emoji fonts, plus the generic families, which resolve to their Noto candidates. Applies to CSS, `local()` in `@font-face`, `document.fonts.check()` and canvas text (also on canvases outside the document and in workers). Web fonts work as before. |
+| `navigator.hardwareConcurrency` | 8 |
+| `screen.*`, `outerWidth/Height`, `screenX/Y`, `availLeft/Top`, `device-width` media queries | the page's window: the screen is the window's size, at 0,0 (WebKit's screen fingerprinting protections) |
+| `navigator.languages`, `Accept-Language` | the first language only (`en-AU,en;q=0.9` for an `en-AU` user). WebKit already reported one language to scripts; the header used to list them all. Private windows send the same: a generic `en-US` would give sites the wrong language and is itself rare outside the US |
+| `speechSynthesis.getVoices()` | the voices of the user's language (else the default voice) |
+| WebGL `VENDOR`/`RENDERER`, `UNMASKED_*` | "WebKit", "WebKit WebGL", "Apple Inc.", "Apple GPU" (as WebKit reports everywhere) |
+| WebGL `getSupportedExtensions()` / `getExtension()` | a fixed common set of 25 WebGL 1 and 2 extensions, where the GPU has them |
+| WebGPU `GPUAdapterInfo` | empty vendor, architecture, device and description |
+| `navigator.platform`, `navigator.vendor` | the user agent's: a Chrome-on-Windows preset (#123) reports `Win32` and `Google Inc.`, Firefox on macOS `MacIntel` and an empty vendor, Summit's own agent `Haiku` and `Apple Computer, Inc.` (in workers too; also without protection, because they must agree with the user agent anyway) |
+| Generic Sensor API, `devicemotion`, `deviceorientation` | readings rounded as Chromium rounds them: 0.1 m/s², 0.1 °/s, 1 µT, 0.001 of a quaternion, so a sensor's calibration error does not identify the device |
+
+Already so without protection: `navigator.deviceMemory` and `userAgentData`
+are not exposed, `enumerateDevices()` gives no labels or ids before a
+permission is granted, and gamepads appear only after input.
+
+### Known fingerprinting scripts
+
+A protected page also gets WebKit's script tracking privacy
+(`AdvancedPrivacyProtections::ScriptTrackingPrivacy`). A script loaded as a
+third party from a site on Summit's list (resources/fingerprinting/
+script-sites.txt, given to every web process with
+`BWebKitContext::SetFingerprintingScriptHosts`) then gets these, wherever it
+calls from:
+
+- canvas read-back returns a fixed image of the page's site;
+- `getVoices()` returns nothing;
+- the screen and processor count are reduced, as above;
+- `document.referrer` is the origin only;
+- tracking query parameters are removed from what it reads of the address.
+
+The list holds commercial fingerprinting services by their script's own site
+(Fingerprint's CDNs, Adscore). It leaves out anti-fraud and bot defence, which
+banks, shops and sign-in pages depend on. Disconnect's and DuckDuckGo's lists
+are CC BY-NC-SA and cannot ship with Summit
+(resources/fingerprinting/README.md).
+
+Safari restricts listed scripts in all browsing, because WebKit adds
+`ScriptTrackingPrivacy` to every navigation while tracking prevention is on
+(`WebPageProxy::adjustAdvancedPrivacyProtectionsIfNeeded`). In Summit it comes
+only with fingerprinting protection, so the switch and a site's exception
+decide it too. WebKit also marks a script as a tracker's when it is fetched,
+and the mark stays with the script in the memory cache; Summit marks every
+script of a listed site, whatever the page's protections
+(`Page::requiresScriptTrackingPrivacyProtections`), and
+`ScriptExecutionContext::requiresScriptTrackingPrivacyProtection` checks the
+page that runs it. Otherwise a script cached on an excepted site would run
+unrestricted on a protected one.
+
+## How it works
+
+- **App** (src/main.cpp): the profile's `fingerprintingProtection` and
+  `fingerprintingOff` go to every context as
+  `SetSitePermission("fingerprinting", "*", 1/0)` and per site 0 (or 1 / -1).
+  The script list is parsed by src/core/Fingerprinting.cpp (shared with
+  Android) and given once at start.
+- **UI process** (WebKit/UIProcess/haiku): `WebViewContextHaiku::fingerprintingSaltFor(url)`
+  decides protection (site entry, else `*`; `SUMMIT_FINGERPRINTING_PROTECTION=0/1`
+  forces it for tests) and computes the salt. `WebView`'s
+  `decidePolicyForNavigationAction` sets `FingerprintingProtections |
+  ScriptTrackingPrivacy` and the salt on main-frame `http(s)` navigations not
+  controlled by WebDriver.
+- **WebCore**, all under `USE(SUMMIT)`:
+  - `Document::noiseInjectionHashSalt` (salt from the main frame's loader);
+  - CanvasNoiseInjection (`addReadbackNoise`, `measurementNoiseFactor`).
+    WebKit's own 2D noise (`postProcessPixelBufferResults`) now skips pixels
+    it would leave as they are: those whose bounding neighbours are within 1
+    of them, which makes flat areas 6 times cheaper. The output is identical,
+    checked on 4000 random images against the upstream loop;
+  - WebGL `readPixels` and the extension lists;
+  - GPUAdapter / GPUBuffer / GPUCommandEncoder;
+  - AudioUtilities `applyNoise(…, salt)` with BaseAudioContext, AudioBuffer, RealtimeAnalyser and AudioWorkletNode;
+  - NavigatorBase (`hardwareConcurrency`, `platform`, `vendor`);
+  - SpeechSynthesis;
+  - FrameLoader and DocumentLoader (`Accept-Language`);
+  - SensorController;
+  - Page and ScriptExecutionContext (known scripts, above), and in WebKit
+    `WebPageProxy::adjustAdvancedPrivacyProtectionsIfNeeded`.
+- **Fonts**: on Haiku, `FontDescription::shouldAllowUserInstalledFonts()`
+  means "not limited by fingerprinting protection" (WebKit's Cocoa meaning,
+  user-installed fonts, does not apply). It is `No` only on protected pages,
+  set where WebKit reads the setting (style resolution, `@font-face`,
+  `FontFaceSet`, canvas), and FontCacheSkia then matches only the shared Noto
+  families, with its own cache key bit.
+
+## Limits
+
+- Glyphs that none of a page's fonts has still come from any installed font
+  (system fallback), as in Safari. A script that measures rare characters can
+  still learn something about the fonts installed.
+- `devicePixelRatio`, the time zone and the window size are real values, as in
+  Brave and Safari.
+- Summit's own user agent says Haiku. Only a user agent preset (#123) hides
+  the system, and then `platform` and `vendor` follow it.
+- The noise is per session: a site that sees the same Summit in two sessions
+  gets two fingerprints, but within a session it can link tabs, as in Brave.
+- A page's own cookies, the IP address and server-side signals are not
+  fingerprinting. fingerprint.com's demo still recognises the X399 in a new
+  session and in a private window: same IP, and a user agent only Haiku sends.
+- The screen as the window (Safari's choice) is a rare value in itself (Cover
+  Your Tracks: 18 bits for 1121x538), but it changes with the window and says
+  nothing about the display.
+- `document.fonts.check()` answers true for any installed family on every
+  WebKit, protected or not: it only checks `@font-face` loads.
+
+## Tests
+
+- tests/FingerprintingTests.cpp (script list parsing, the shipped list) and
+  CoreTests (profile round trip).
+- tests/fixtures/fingerprinting.html: every value above in `window.fpState`.
+  Load it from two sites, reload it, and with protection off for the site.
+- tests/fixtures/fingerprinting-script.html: FingerprintJS from openfpcdn.io
+  draws its canvas pictures; under protection they come back in one colour
+  (`libraryColours` [1, 1]) while the page's own drawing keeps its colours.
+  Turn the content blocker off for the test site first.
+
+## Measurements
+
+X399 (Threadripper, NVIDIA on NVK/zink), 2 December 2026, one profile with
+127.0.0.1 protected and localhost excepted.
+
+**The fixture** (tests/fixtures/fingerprinting.html):
+
+| | canvas, WebGL, WebGPU, audio, worker hashes | measureText |
+|---|---|---|
+| same site, reload | same | same |
+| same site, next session | different | different |
+| another site, same session | different | different |
+| excepted site | the unprotected values exactly | exact |
+
+The noise on measureText is a factor of 1 ± 3e-5. The reduced values are:
+
+| | protected | not protected |
+|---|---|---|
+| screen | 1121 x 538 (the window) | 1920 x 1080 |
+| speech voices | 8, all English | 69 |
+| WebGL extensions | 22, no WEBGL_debug_shaders | 33 |
+| GPUAdapterInfo | empty strings | "nvidia" |
+| measurable fonts | Noto and the generic families | also Font Awesome 6 Free, etc. |
+| Accept-Language (en-AU, fr, de) | en-AU,en;q=0.9 | en-AU, fr, de |
+| known script (FingerprintJS) canvas | one colour | 889 and 618 colours |
+
+hardwareConcurrency (8), `navigator.languages` (the first language) and the
+WebGL strings were the same either way, because Summit already reduced them.
+
+**Test sites, protection on:**
+
+| | session 1 | session 1, reload | session 2 | private window |
+|---|---|---|---|---|
+| browserleaks canvas | B0CD7EA6… | B0CD7EA6… | 3E1EBDDB… | 184798FF… |
+| browserleaks WebGL image | 4B696BA7… | | E096B692… | |
+| CreepJS FP ID | 5b4dbd45… | | cb16878e… | |
+| fingerprint.com visitor | 0qkno9R4… | | 0qkno9R4… | 0qkno9R4… |
+
+- **browserleaks fonts:** 126 fonts, all Noto or generic families, the same
+  in both sessions.
+- **CreepJS:** reports "rgba noise" on canvas, the window as the screen and
+  "Apple GPU".
+- **Cover Your Tracks:**
+  - canvas, WebGL and AudioContext show as "randomized by first party
+    domain";
+  - the browser is still "unique" because of the Haiku user agent (18.4
+    bits) and platform; the Limits section above explains why;
+  - fingerprint.com's ID comes from the server side, also explained there.
+
+**Performance** (protection on vs off, same build, ABBA):
+
+- Speedometer 3.1, 3 runs each: 12.10 vs 12.20 (sd 0.29 and 0.08), no change.
+- MotionMark 1.3.1, final build, 4 runs each: on 689 (sd 28) vs off 647
+  (sd 46; 674 without one run at 568), no change. MotionMark varies by about
+  ±10 % between runs on the X399. With the build before the shortcut below,
+  7 runs each read on 642 vs off 686. That gap came from three off runs that
+  ran Multiply and Images about 40 % and 20 % faster than any other run.
+  Multiply is plain CSS, which protection does not touch.
+- MotionMark's Images reads every canvas back each frame. On a copy of that
+  stage (200 canvases of 50 x 50), WebKit's 2D noise cost 1.6 ms more script
+  per frame (+23 %) on a protected site. With the flat-pixel shortcut it costs
+  0.3 ms (+4 %).

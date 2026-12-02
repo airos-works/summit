@@ -1,0 +1,17 @@
+# Known fingerprinting scripts (#323): sites whose scripts, loaded as third
+# parties into a page under fingerprinting protection, get WebKit's script
+# tracking privacy: canvas read-back gives a fixed image of the page's site,
+# getVoices() is empty, and the screen, processor count, referrer and query
+# parameters are reduced for them.
+#
+# One registrable domain per line; its subdomains are included. Written for
+# Summit (MIT, like the rest of Summit): see README.md for what belongs here.
+
+# Fingerprint (FingerprintJS Pro): agent CDNs and identification API.
+fpjs.io
+fpcdn.io
+fpnpmcdn.net
+# FingerprintJS (open source) on its CDN.
+openfpcdn.io
+# Adscore: ad-fraud scoring by browser fingerprint.
+adsco.re

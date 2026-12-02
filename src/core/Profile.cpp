@@ -307,6 +307,12 @@ Profile Profile::Load(const std::filesystem::path& path, std::string& error)
                     if (auto host = CrossSiteCookieSite(site.get<std::string>()); !host.empty()) profile.contentBlockingOff.insert(host);
         if (auto shown = j.find("contentBlockingNoticeShown"); shown != j.end() && shown->is_boolean())
             profile.contentBlockingNoticeShown = *shown;
+        if (auto protection = j.find("fingerprintingProtection"); protection != j.end() && protection->is_boolean())
+            profile.fingerprintingProtection = *protection;
+        if (auto sites = j.find("fingerprintingOff"); sites != j.end() && sites->is_array() && sites->size() <= 10000)
+            for (const auto& site : *sites)
+                if (site.is_string())
+                    if (auto host = CrossSiteCookieSite(site.get<std::string>()); !host.empty()) profile.fingerprintingOff.insert(host);
         if (auto apps = j.find("webApps"); apps != j.end() && apps->is_array() && apps->size() <= 500) {
             for (const auto& item : *apps) {
                 if (!item.is_object()) continue;
@@ -663,6 +669,7 @@ bool Profile::Save(const std::filesystem::path& path, std::string& error, int64_
             {"httpsFirst", httpsFirst},
             {"contentBlocking", contentBlocking}, {"contentBlockingOff", contentBlockingOff},
             {"contentBlockingNoticeShown", contentBlockingNoticeShown},
+            {"fingerprintingProtection", fingerprintingProtection}, {"fingerprintingOff", fingerprintingOff},
             {"autoFill", autoFill}, {"formHistory", formHistory}, {"autoFillAddresses", [&] {
                 json addresses = json::array();
                 for (const auto& address : autoFillAddresses) {

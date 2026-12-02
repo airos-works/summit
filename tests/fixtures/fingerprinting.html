@@ -1,0 +1,245 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Fingerprinting check</title>
+<!-- Fingerprinting protection (#322, #323): what a fingerprinting script reads.
+     Load it over http(s) from two different sites (the salt is per site), reload
+     it (the values stay), and with protection off for the site (raw values).
+     window.fpState holds everything once fpState.done is true (Summit MCP
+     evaluate: JSON.stringify(fpState)). Nothing leaves the page. -->
+<style>
+body { font: 14px system-ui, sans-serif; margin: 20px; }
+td { padding: 2px 10px 2px 0; vertical-align: top; font-family: monospace; }
+td:first-child { font-family: system-ui, sans-serif; color: #555; }
+</style>
+</head>
+<body>
+<h1>Fingerprinting check</h1>
+<table id="out"></table>
+<script>
+const state = window.fpState = { done: false, values: {} };
+const out = document.getElementById('out');
+function put(name, value) {
+    state.values[name] = value;
+    const row = out.insertRow();
+    row.insertCell().textContent = name;
+    row.insertCell().textContent = typeof value === 'string' ? value : JSON.stringify(value);
+}
+// FNV-1a, 64-bit, in plain JS: crypto.subtle is missing on http pages.
+function hashBytes(bytes) {
+    let high = 0xcbf29ce4, low = 0x84222325;
+    for (let i = 0; i < bytes.length; ++i) {
+        low = (low ^ bytes[i]) >>> 0;
+        // Multiply by the FNV prime 0x100000001b3 in 32-bit halves.
+        const lowProduct = low * 0x1b3;
+        const carry = Math.floor(lowProduct / 0x100000000);
+        high = (high * 0x1b3 + low * 0x100 + carry) >>> 0;
+        low = lowProduct >>> 0;
+    }
+    return high.toString(16).padStart(8, '0') + low.toString(16).padStart(8, '0');
+}
+async function hash(data) {
+    const bytes = typeof data === 'string' ? new TextEncoder().encode(data) : new Uint8Array(data.buffer || data, data.byteOffset || 0, data.byteLength);
+    return hashBytes(bytes);
+}
+function draw(context) {
+    context.fillStyle = '#f60';
+    context.fillRect(10, 10, 100, 40);
+    context.fillStyle = '#069';
+    context.font = '18px serif';
+    context.fillText('Cwm fjordbank glyphs vext quiz 😃', 4, 30);
+    context.fillStyle = 'rgba(102, 204, 0, 0.7)';
+    context.font = '20px sans-serif';
+    context.fillText('Fingerprint ✓', 30, 60);
+    context.beginPath();
+    context.arc(150, 40, 25, 0, Math.PI * 2);
+    context.stroke();
+}
+async function canvas2d() {
+    const canvas = document.createElement('canvas');
+    canvas.width = 240; canvas.height = 80;
+    const context = canvas.getContext('2d');
+    draw(context);
+    put('canvas.toDataURL', await hash(canvas.toDataURL()));
+    put('canvas.getImageData', await hash(context.getImageData(0, 0, 240, 80).data));
+    const second = document.createElement('canvas').getContext('2d');
+    second.canvas.width = 240; second.canvas.height = 80;
+    draw(second);
+    put('canvas.same-page-repeat', (await hash(second.getImageData(0, 0, 240, 80).data)) === state.values['canvas.getImageData']);
+    const widths = {};
+    for (const font of ['16px serif', '16px sans-serif', '16px monospace', '16px "Noto Sans"', '16px "DejaVu Sans"', '16px Arial', '16px "Font Awesome 6 Free"', '16px "Liberation Serif"', '16px Bitstream Charter']) {
+        context.font = font;
+        widths[font] = context.measureText('mmmmmmmmmmlli 1234567890').width;
+    }
+    put('measureText', widths);
+}
+function fontsVisible() {
+    // Width against the generic fallbacks: a font is "there" when any differs.
+    const probe = document.createElement('canvas').getContext('2d');
+    const text = 'mmmmmmmmmmlli WwQq 1234567890';
+    const base = {};
+    for (const generic of ['serif', 'sans-serif', 'monospace']) { probe.font = '32px ' + generic; base[generic] = probe.measureText(text).width; }
+    const names = ['Noto Sans', 'Noto Serif', 'Noto Sans Mono', 'Noto Color Emoji', 'Noto Sans CJK JP', 'DejaVu Sans', 'DejaVu Serif',
+        'Liberation Sans', 'Liberation Mono', 'Bitstream Charter', 'Font Awesome 6 Free', 'Font Awesome 5 Free', 'Arial', 'Times New Roman',
+        'Courier New', 'Helvetica', 'Ubuntu', 'Roboto', 'Open Sans', 'Comic Sans MS', 'Hack', 'Source Code Pro', 'VL Gothic', 'Droid Sans'];
+    const measured = [], checked = [];
+    for (const name of names) {
+        let found = false;
+        for (const generic of Object.keys(base)) {
+            probe.font = `32px "${name}", ${generic}`;
+            if (probe.measureText(text).width !== base[generic]) found = true;
+        }
+        if (found) measured.push(name);
+        if (document.fonts.check(`16px "${name}"`)) checked.push(name);
+    }
+    put('fonts.measured', measured);
+    put('fonts.check', checked);
+}
+async function webgl() {
+    const canvas = document.createElement('canvas');
+    canvas.width = 64; canvas.height = 64;
+    const gl = canvas.getContext('webgl', { preserveDrawingBuffer: true });
+    if (!gl) { put('webgl', 'none'); return; }
+    put('webgl.VENDOR', gl.getParameter(gl.VENDOR));
+    put('webgl.RENDERER', gl.getParameter(gl.RENDERER));
+    const info = gl.getExtension('WEBGL_debug_renderer_info');
+    put('webgl.UNMASKED', info ? [gl.getParameter(info.UNMASKED_VENDOR_WEBGL), gl.getParameter(info.UNMASKED_RENDERER_WEBGL)] : 'no extension');
+    const extensions = gl.getSupportedExtensions();
+    put('webgl.extensions', extensions.length + ' ' + await hash(extensions.join(',')));
+    put('webgl.getExtension(WEBGL_debug_shaders)', !!gl.getExtension('WEBGL_debug_shaders'));
+    put('webgl.MAX_TEXTURE_SIZE', gl.getParameter(gl.MAX_TEXTURE_SIZE));
+    const vs = gl.createShader(gl.VERTEX_SHADER);
+    gl.shaderSource(vs, 'attribute vec2 p; varying vec2 v; void main() { v = p; gl_Position = vec4(p, 0.0, 1.0); }');
+    gl.compileShader(vs);
+    const fs = gl.createShader(gl.FRAGMENT_SHADER);
+    gl.shaderSource(fs, 'precision mediump float; varying vec2 v; void main() { gl_FragColor = vec4(sin(v.x * 7.3) * 0.5 + 0.5, cos(v.y * 5.1) * 0.5 + 0.5, fract(v.x * v.y * 13.7), 1.0); }');
+    gl.compileShader(fs);
+    const program = gl.createProgram();
+    gl.attachShader(program, vs); gl.attachShader(program, fs); gl.linkProgram(program); gl.useProgram(program);
+    const buffer = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+    const location = gl.getAttribLocation(program, 'p');
+    gl.enableVertexAttribArray(location);
+    gl.vertexAttribPointer(location, 2, gl.FLOAT, false, 0, 0);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    const pixels = new Uint8Array(64 * 64 * 4);
+    gl.readPixels(0, 0, 64, 64, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+    put('webgl.readPixels', await hash(pixels));
+    put('webgl.toDataURL', await hash(canvas.toDataURL()));
+}
+async function webgpu() {
+    if (!navigator.gpu) { put('webgpu', 'none'); return; }
+    const adapter = await navigator.gpu.requestAdapter();
+    if (!adapter) { put('webgpu', 'no adapter'); return; }
+    const info = adapter.info;
+    put('webgpu.info', info ? [info.vendor, info.architecture, info.device, info.description] : 'none');
+    try {
+        const device = await adapter.requestDevice();
+        // A picture written into a texture, copied to a buffer and read.
+        const texture = device.createTexture({ size: [16, 16], format: 'rgba8unorm', usage: GPUTextureUsage.COPY_DST | GPUTextureUsage.COPY_SRC });
+        const picture = new Uint8Array(16 * 16 * 4);
+        for (let i = 0; i < picture.length; i += 4) picture.set([i % 251, (i * 7) % 253, 153, 255], i);
+        device.queue.writeTexture({ texture }, picture, { bytesPerRow: 64 }, [16, 16]);
+        const encoder = device.createCommandEncoder();
+        const buffer = device.createBuffer({ size: 256 * 16, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+        encoder.copyTextureToBuffer({ texture }, { buffer, bytesPerRow: 256 }, [16, 16]);
+        device.queue.submit([encoder.finish()]);
+        await buffer.mapAsync(GPUMapMode.READ);
+        put('webgpu.readback', await hash(new Uint8Array(buffer.getMappedRange()).slice()));
+        buffer.unmap();
+    } catch (error) {
+        put('webgpu.readback', 'error ' + error);
+    }
+}
+async function audio() {
+    const context = new OfflineAudioContext(1, 5000, 44100);
+    const oscillator = context.createOscillator();
+    oscillator.type = 'triangle';
+    oscillator.frequency.value = 10000;
+    const compressor = context.createDynamicsCompressor();
+    oscillator.connect(compressor);
+    compressor.connect(context.destination);
+    oscillator.start(0);
+    const rendered = await context.startRendering();
+    const samples = rendered.getChannelData(0);
+    let sum = 0;
+    for (let i = 4500; i < 5000; ++i) sum += Math.abs(samples[i]);
+    put('audio.offline.sum', sum);
+    put('audio.offline.hash', await hash(new Uint8Array(samples.buffer.slice(0))));
+    // An analyser read while an offline context renders.
+    const offline = new OfflineAudioContext(1, 44100, 44100);
+    const source = offline.createOscillator();
+    source.type = 'sawtooth';
+    source.frequency.value = 440;
+    const analyser = offline.createAnalyser();
+    source.connect(analyser);
+    analyser.connect(offline.destination);
+    source.start(0);
+    const bins = new Float32Array(analyser.frequencyBinCount);
+    offline.suspend(0.5).then(() => { analyser.getFloatFrequencyData(bins); offline.resume(); });
+    await offline.startRendering();
+    put('audio.analyser.first', Array.from(bins.slice(8, 11), value => Math.round(value * 1e4) / 1e4));
+    put('audio.analyser.hash', await hash(new Uint8Array(bins.buffer)));
+}
+async function workerCanvas() {
+    if (typeof OffscreenCanvas === 'undefined') { put('worker.offscreen', 'none'); return; }
+    const source = `${hashBytes.toString()}
+    onmessage = () => {
+        try {
+            const canvas = new OffscreenCanvas(240, 80);
+            const context = canvas.getContext('2d');
+            context.fillStyle = '#f60'; context.fillRect(10, 10, 100, 40);
+            context.fillStyle = '#069'; context.font = '18px serif'; context.fillText('Cwm fjordbank glyphs vext quiz', 4, 30);
+            context.font = '16px "DejaVu Sans", monospace';
+            const width = context.measureText('mmmmmmmmmmlli 1234567890').width;
+            postMessage({ hash: hashBytes(context.getImageData(0, 0, 240, 80).data), width,
+                cores: navigator.hardwareConcurrency, platform: navigator.platform });
+        } catch (error) {
+            postMessage({ hash: 'error ' + error });
+        }
+    };`;
+    const worker = new Worker(URL.createObjectURL(new Blob([source], { type: 'text/javascript' })));
+    const reply = await new Promise(resolve => { worker.onmessage = event => resolve(event.data); worker.postMessage(0); });
+    put('worker.offscreen', reply.hash);
+    put('worker.measureText', reply.width);
+    put('worker.navigator', [reply.cores, reply.platform]);
+    worker.terminate();
+}
+function plain() {
+    put('navigator.userAgent', navigator.userAgent);
+    put('navigator.platform', navigator.platform);
+    put('navigator.vendor', navigator.vendor);
+    put('navigator.languages', navigator.languages);
+    put('navigator.hardwareConcurrency', navigator.hardwareConcurrency);
+    put('navigator.deviceMemory', navigator.deviceMemory === undefined ? 'absent' : navigator.deviceMemory);
+    put('navigator.userAgentData', navigator.userAgentData ? 'present' : 'absent');
+    put('screen', [screen.width, screen.height, screen.availWidth, screen.availHeight, screen.availLeft, screen.availTop, screen.colorDepth]);
+    put('window', [innerWidth, innerHeight, outerWidth, outerHeight, screenX, screenY, devicePixelRatio]);
+    put('media.device-width', matchMedia(`(device-width: ${screen.width}px)`).matches);
+    put('timezone', Intl.DateTimeFormat().resolvedOptions().timeZone);
+}
+async function voices() {
+    let list = speechSynthesis.getVoices();
+    if (!list.length) await new Promise(resolve => { speechSynthesis.onvoiceschanged = resolve; setTimeout(resolve, 1500); });
+    list = speechSynthesis.getVoices();
+    put('speech.voices', list.length + ' ' + list.slice(0, 6).map(voice => voice.lang).join(','));
+}
+async function devices() {
+    if (!navigator.mediaDevices) { put('mediaDevices', 'none'); return; }
+    const list = await navigator.mediaDevices.enumerateDevices();
+    put('mediaDevices', list.map(device => device.kind + ':' + (device.label ? 'labelled' : '') + (device.deviceId ? 'id' : '')));
+    put('gamepads', Array.from(navigator.getGamepads ? navigator.getGamepads() : []).filter(Boolean).length);
+}
+(async () => {
+    const steps = [plain, canvas2d, fontsVisible, webgl, webgpu, audio, workerCanvas, voices, devices];
+    for (const step of steps) {
+        try { await step(); } catch (error) { put(step.name + '.error', String(error)); }
+    }
+    state.done = true;
+    document.title = 'Fingerprinting check: done';
+})();
+</script>
+</body>
+</html>

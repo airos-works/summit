@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Known fingerprinting script check</title>
+<!-- Summit fingerprinting protection (#323): loads the open-source
+     FingerprintJS from openfpcdn.io, a site on Summit's list
+     (resources/fingerprinting/script-sites.txt), and has it draw and read its
+     canvas pictures (getUnstableCanvasFingerprint: the library itself skips
+     canvas on WebKit). Under protection its reads get WebKit's script
+     tracking privacy: a picture of one colour (the page's site's), so
+     libraryColours is a handful; the same drawing read by the page's own
+     script (pageColours) keeps its hundreds of colours, as the library's
+     does without protection or on a site where it is off. Results in
+     window.fpScript once fpScript.done is true. Turn the content blocker off
+     for the test site first: EasyPrivacy may block the library. -->
+</head>
+<body>
+<h1>Known fingerprinting script check</h1>
+<pre id="out"></pre>
+<script>
+window.fpScript = { done: false };
+async function colours(url) {
+    const image = new Image();
+    image.src = url;
+    await image.decode();
+    const canvas = document.createElement('canvas');
+    canvas.width = image.width; canvas.height = image.height;
+    const context = canvas.getContext('2d');
+    context.drawImage(image, 0, 0);
+    const data = context.getImageData(0, 0, canvas.width, canvas.height).data;
+    const seen = new Set();
+    for (let i = 0; i < data.length; i += 4) seen.add((data[i] << 24) | (data[i + 1] << 16) | (data[i + 2] << 8) | data[i + 3]);
+    return seen.size;
+}
+(async () => {
+    const state = window.fpScript;
+    try {
+        const library = await import('https://openfpcdn.io/fingerprintjs/v4');
+        const canvas = library.getUnstableCanvasFingerprint(false);
+        state.libraryCanvas = canvas.geometry.startsWith('data:') ? 'pictures' : canvas.geometry;
+        if (canvas.geometry.startsWith('data:'))
+            state.libraryColours = [await colours(canvas.geometry), await colours(canvas.text)];
+        state.libraryScreen = library.getUnstableScreenResolution();
+    } catch (error) {
+        state.error = String(error);
+    }
+    // The page's own drawing, like the library's geometry picture.
+    const own = document.createElement('canvas');
+    own.width = 122; own.height = 110;
+    const context = own.getContext('2d');
+    context.globalCompositeOperation = 'multiply';
+    for (const [colour, x, y] of [['#f2f', 40, 40], ['#2ff', 80, 40], ['#ff2', 60, 80]]) {
+        context.fillStyle = colour; context.beginPath(); context.arc(x, y, 40, 0, 2 * Math.PI, true); context.closePath(); context.fill();
+    }
+    state.pageColours = await colours(own.toDataURL());
+    state.pageScreen = [screen.width, screen.height];
+    state.done = true;
+    document.getElementById('out').textContent = JSON.stringify(state, null, 1);
+})();
+</script>
+</body>
+</html>

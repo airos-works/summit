@@ -522,6 +522,9 @@ int main()
     profile.contentBlocking = "aggressive";
     profile.contentBlockingOff.insert("news.example");
     profile.contentBlockingNoticeShown = true;
+    CHECK(profile.fingerprintingProtection && profile.fingerprintingOff.empty());
+    profile.fingerprintingProtection = false;
+    profile.fingerprintingOff.insert("maps.example");
     CHECK(profile.SetProtocolHandler("mailto", mail));
     CHECK(!profile.SetProtocolHandler("mailto", mail));
     CHECK(profile.SetProtocolHandler("irc", {"app", "/boot/apps/Vision/Vision", ""}));
@@ -552,6 +555,7 @@ int main()
     CHECK(!loaded.caretBrowsing && loaded.reduceMotion && loaded.increaseContrast && loaded.minimumFontSize == 14 && !loaded.unloadWhenMemoryIsLow);
     CHECK(loaded.contentBlocking == "aggressive" && loaded.contentBlockingOff == std::set<std::string>({"news.example"})
         && loaded.contentBlockingNoticeShown);
+    CHECK(!loaded.fingerprintingProtection && loaded.fingerprintingOff == std::set<std::string>({"maps.example"}));
     CHECK(!loaded.preventCrossSiteTracking && loaded.crossSiteCookieSites == std::set<std::string>({"teams.microsoft.com"})
         && loaded.sitePermissions.at("storage-access").at("news.example comments.example"));
     CHECK(loaded.sitePermissions.size() == 5 && loaded.sitePermissions["notifications"].size() == 1

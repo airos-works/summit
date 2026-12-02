@@ -77,3 +77,6 @@ resource(907, "translation-models") #'RAWT' import "translation/models.json";
 resource(1001, "blocker-easylist") #'RAWT' import "content-blocker/easylist.txt";
 resource(1002, "blocker-easyprivacy") #'RAWT' import "content-blocker/easyprivacy.txt";
 resource(1003, "blocker-ublock-unbreak") #'RAWT' import "content-blocker/ublock-unbreak.txt";
+
+// Known fingerprinting scripts (#323; resources/fingerprinting/README.md).
+resource(1101, "fingerprinting-script-sites") #'RAWT' import "fingerprinting/script-sites.txt";
