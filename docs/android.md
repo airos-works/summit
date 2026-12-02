@@ -932,7 +932,14 @@ Measured on 30 November 2026:
   against 11.05 (+3.1 %), five alternating rounds, every run ahead.
   Identical code folding (`--icf=safe`, 5.6 MB less code) stalled
   Speedometer at step 8 of 580 (TodoMVC-WebComponents, an empty list, no
-  crash) and is not used.
+  crash) and is not used. No gain, three alternating rounds each: ext-TSP
+  block placement (11.43 against 11.47) and context-sensitive PGO (a relink
+  instrumented after inlining, trained on two Speedometer runs and six
+  sites: 11.35 against 11.32). The ThinLTO cache does not key on
+  `--lto-cs-profile-file`: with the cache, that relink gave a library
+  byte-identical to the one without the profile. The instrumented relink
+  also needs `-z keep-text-section-prefix` and function splitting off
+  (`thunk creation not converged`).
   Also measured: Chrome's renderer main thread runs at a higher clock on the
   same pages (2.57 against 2.46 GHz on the X2, time-weighted), and an app
   cannot ask for more here: this phone has no ADPF hint sessions and a
