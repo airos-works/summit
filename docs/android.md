@@ -891,6 +891,24 @@ Measured on 30 November 2026:
   (each a round trip to the UI process), now 6 us; `outerWidth` 154 us,
   now under 1 us. Perf-Dashboard reads them 46 times an iteration
   (`www/syncapis.html` in `/data3/airos/summit-android` times these).
+- Page faults, 2 Dec 2026 (#308). libpas, WebKit's allocator, returns
+  pages that stayed empty for 300 ms to the kernel, and on Linux that is
+  `MADV_DONTNEED`: the next use of such a page is a fault and a zero fill.
+  The web main thread took ~190,000 faults per 30 s of Speedometer (5 % of
+  its time in the kernel, the process 10 %). On Android empty pages now
+  stay for 10 s (`pas_scavenger.c`): 36,000 faults, kernel time 3 %,
+  Speedometer 10.65 against 10.50 (five alternating rounds, +1.4 %), the
+  web process's resident memory after a run within ~60 MB of before.
+  Memory pressure still returns every empty page at once. `MADV_FREE`, which
+  is what Darwin does, scored the same within noise (10.70) but leaves
+  ~200 MB of freed pages counted as resident, and WebKit's memory monitor
+  (`statm`) would take that for use; reading `smaps_rollup` to correct it
+  costs ~45 ms. `kit/faults.sh` counts faults and kernel time; the
+  fault sites are `simpleperf record -e page-faults`.
+  Also measured: Chrome's renderer main thread runs at a higher clock on the
+  same pages (2.57 against 2.46 GHz on the X2, time-weighted), and an app
+  cannot ask for more here: this phone has no ADPF hint sessions and a
+  thread's `uclamp.min` is refused (`EPERM`).
 - Frames that change nothing are not presented (Android's Skia
   compositor). SurfaceFlinger's frame counts (`dumpsys SurfaceFlinger
   --timestats`) over the same session: Summit presented 4,791 frames,
@@ -919,8 +937,9 @@ Measured on 30 November 2026:
 Next, in order:
 
 1. Speed and power on the phone, release builds: Speedometer 3.1 against
-   Chrome (#308: ~10.5 with the page's threads placed by core class
-   against Chrome's ~15; the rest is broad engine throughput, WebCore's DOM,
+   Chrome (#308: ~10.65 with the page's threads placed by core class and
+   libpas keeping empty pages 10 s, against Chrome's ~15; the rest is broad
+   engine throughput, WebCore's DOM,
    layout and event paths 1.6-2.9x Chrome's on the same core; a PGO
    profile retrained on 1 Dec and rendering updates at the display's rate
    gained nothing measurable),

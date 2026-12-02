@@ -264926,6 +264926,24 @@ index 0a99eb4ac05004698fa43605451a5304bf532f1d..33d84023c478b984904989feaf19db5a
  #if PAS_OS(DARWIN)
  #if TARGET_OS_IOS
  #define PAS_OS_IOS 1
+diff --git a/Source/bmalloc/libpas/src/libpas/pas_scavenger.c b/Source/bmalloc/libpas/src/libpas/pas_scavenger.c
+index 82e65dd15d56170071e07ec28addb11627498ec0..e291ba5aeb1ced5bf699c5263087a7b04097685e 100644
+--- a/Source/bmalloc/libpas/src/libpas/pas_scavenger.c
++++ b/Source/bmalloc/libpas/src/libpas/pas_scavenger.c
+@@ -71,6 +71,13 @@ double pas_scavenger_period_in_milliseconds = 100.;
+ #endif
+ #if PAS_PLATFORM(MAC)
+ uint64_t pas_scavenger_max_epoch_delta = 600ll * 1000ll * 1000ll;
++#elif PAS_OS(ANDROID)
++/* Linux returns decommitted pages with MADV_DONTNEED, so reusing one costs a page fault and a
++   zero fill. With 300 ms the web process's main thread took ~190,000 such faults per 30 s of
++   Speedometer 3.1 on a Snapdragon 8+ Gen 1, 5 % of its time in the kernel; 10 s cut them by 80 %
++   and raised the score 1.4 % (summit#308). Memory pressure still returns every empty page at once:
++   pas_scavenger_run_synchronously_now() does not look at the epoch. */
++uint64_t pas_scavenger_max_epoch_delta = 10ll * 1000ll * 1000ll * 1000ll;
+ #else
+ uint64_t pas_scavenger_max_epoch_delta = 300ll * 1000ll * 1000ll;
+ #endif
 diff --git a/Source/bmalloc/libpas/src/libpas/pas_utils.h b/Source/bmalloc/libpas/src/libpas/pas_utils.h
 index 9626340809303ad97ee5f0066aabc70a49108f14..95ba93d756a2139b98581c104fc78dccbd73bbe6 100644
 --- a/Source/bmalloc/libpas/src/libpas/pas_utils.h
