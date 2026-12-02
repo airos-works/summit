@@ -43,9 +43,15 @@ case "${SUMMIT_ANDROID_PGO:-}" in
         [ -f "$PGO_USE" ] || { echo "no profile ${SUMMIT_ANDROID_PGO#use:}" >&2; exit 1; } ;;
     *) echo "SUMMIT_ANDROID_PGO: generate or use:FILE.profdata" >&2; exit 1 ;;
 esac
+# With a profile, Clang puts hot and never-run functions in .text.hot.* and .text.unlikely.*
+# sections; kept apart, the hot code of libWPEWebKit is one 13 MB run instead of being spread
+# through ~100 MB of code (Speedometer 3.1 10.67 against 10.50, five alternating rounds,
+# summit#308). Android's own libraries link so.
+LINK_RELEASE="-Wl,-z,keep-text-section-prefix"
 if [ -f "$SUMMIT_ENGINE_BUILD/CMakeCache.txt" ] &&
     { ! grep -qx "SUMMIT_ANDROID_PGO_GENERATE:BOOL=$PGO_GENERATE" "$SUMMIT_ENGINE_BUILD/CMakeCache.txt" ||
-      ! grep -qx "SUMMIT_ANDROID_PGO_USE:FILEPATH=$PGO_USE" "$SUMMIT_ENGINE_BUILD/CMakeCache.txt"; }; then
+      ! grep -qx "SUMMIT_ANDROID_PGO_USE:FILEPATH=$PGO_USE" "$SUMMIT_ENGINE_BUILD/CMakeCache.txt" ||
+      ! grep -qx "CMAKE_SHARED_LINKER_FLAGS_RELEASE:STRING=$LINK_RELEASE" "$SUMMIT_ENGINE_BUILD/CMakeCache.txt"; }; then
     RECONFIGURE=1
 fi
 
@@ -66,6 +72,7 @@ if [ $RECONFIGURE = 1 ] || [ ! -f "$SUMMIT_ENGINE_BUILD/build.ninja" ]; then
         -DCMAKE_INSTALL_PREFIX="$SUMMIT_DIST"
         -DCMAKE_INSTALL_LIBDIR=lib
         -DCMAKE_SHARED_LINKER_FLAGS="-L$SUMMIT_DIST/lib"
+        -DCMAKE_SHARED_LINKER_FLAGS_RELEASE="$LINK_RELEASE"
         -DCMAKE_C_COMPILER_LAUNCHER=ccache
         -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
         -DCMAKE_BUILD_TYPE=Release
