@@ -850,8 +850,13 @@ Measured on 30 November 2026:
   took 2.7 ms of "async" against 1.5 ms when it may use the A710s, so
   while the X2 is parked the thread may use the next class of cores too
   (Speedometer 8.78 / 8.81 with that against 8.97 / 8.88 X2-only).
-  Hidden tabs and Summit in the background are left to Android. Debug
-  builds: `SUMMIT_WEB_MAIN_CPUS` (`off`, `prime`, `big` or a CPU list) in
+  JavaScriptCore's compiler threads (`JITWorker`) ran on the A510s 80 % of
+  the time in Speedometer; while the page is on screen they now take the
+  middle class of cores (the A710s here, none on SoCs with two classes):
+  Speedometer 8.79 / 8.80 / 8.75 / 8.89 against 8.49 / 8.81 / 8.55 / 8.65
+  (+2 %, script time -3.5 %). Hidden tabs and Summit in the background are
+  left to Android. Debug builds: `SUMMIT_WEB_MAIN_CPUS` (`off`, `prime`,
+  `big` or a CPU list) and `SUMMIT_WEB_JIT_CPUS` (`off` or a CPU list) in
   `files/summit.env`.
 - WebKit's trace points are Android trace sections
   (`wtf/android/SystemTracingAndroid.cpp`): with app tracing on, perfetto

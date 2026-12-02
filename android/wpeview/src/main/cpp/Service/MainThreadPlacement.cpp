@@ -28,7 +28,8 @@
 // kernel then refuses a mask of only parked cores and breaks the pin, and the
 // thread ran on the A510s: a Speedometer-style step that toggles one class
 // took 2.7 ms against 1.5 ms on the middle cores. While the prime core is
-// parked, the thread may use the next class too.
+// parked, the thread may use the next class too. JavaScriptCore's compiler
+// threads get that class while the page is on screen (see jitCores()).
 
 #include "MainThreadPlacement.h"
 
@@ -186,10 +187,42 @@ bool isSubset(const cpu_set_t& inner, const cpu_set_t& outer)
     return CPU_EQUAL(&both, &inner);
 }
 
+bool threadNameStartsWith(pid_t tid, const char* prefix)
+{
+    char path[64];
+    snprintf(path, sizeof(path), "/proc/self/task/%d/comm", tid);
+    int fd = open(path, O_RDONLY | O_CLOEXEC);
+    if (fd < 0)
+        return false;
+    char buffer[32] = {};
+    ssize_t length = read(fd, buffer, sizeof(buffer) - 1);
+    close(fd);
+    return length > 0 && !strncmp(buffer, prefix, strlen(prefix));
+}
+
+// JavaScriptCore's compiler threads (JITWorker) ran on the A510s 80 % of the
+// time in Speedometer, so optimized code arrived late; on the A710s
+// Speedometer gained 2 % (8.81 against 8.63, four alternating rounds). They
+// take the middle class of cores: those the main thread may use while the
+// prime core is parked, without the prime core. None on SoCs with two
+// classes. SUMMIT_WEB_JIT_CPUS (debug builds): "off" or a CPU list.
+bool jitCores(const cpu_set_t& pinned, const cpu_set_t& whileParked, cpu_set_t& set)
+{
+    const char* spec = getenv("SUMMIT_WEB_JIT_CPUS");
+    if (spec && *spec)
+        return strcmp(spec, "off") && parseCpuList(spec, set);
+    CPU_ZERO(&set);
+    for (int cpu = 0; cpu < cpuCount(); ++cpu) {
+        if (CPU_ISSET(cpu, &whileParked) && !CPU_ISSET(cpu, &pinned))
+            CPU_SET(cpu, &set);
+    }
+    return CPU_COUNT(&set);
+}
+
 // Threads other than the main thread whose mask is within the pinned cores
 // inherited it: they get every core again (the kernel keeps them within the
-// process's cpuset).
-void releaseInheritedPins(pid_t mainTid, const cpu_set_t& pinned, const cpu_set_t& all)
+// process's cpuset). With jit set, JITWorker threads get those cores instead.
+void releaseInheritedPins(pid_t mainTid, const cpu_set_t& pinned, const cpu_set_t& all, const cpu_set_t* jit)
 {
     DIR* directory = opendir("/proc/self/task");
     if (!directory)
@@ -199,7 +232,14 @@ void releaseInheritedPins(pid_t mainTid, const cpu_set_t& pinned, const cpu_set_
         if (tid <= 0 || tid == mainTid)
             continue;
         cpu_set_t current;
-        if (!sched_getaffinity(tid, sizeof(current), &current) && isSubset(current, pinned))
+        if (sched_getaffinity(tid, sizeof(current), &current))
+            continue;
+        if (jit && threadNameStartsWith(tid, "JITWorker")) {
+            if (!CPU_EQUAL(&current, jit))
+                sched_setaffinity(tid, sizeof(*jit), jit);
+            continue;
+        }
+        if (isSubset(current, pinned))
             sched_setaffinity(tid, sizeof(all), &all);
     }
     closedir(directory);
@@ -219,9 +259,11 @@ void start()
         return;
 
     pid_t mainTid = gettid();
-    Logging::logDebug("MainThreadPlacement: main thread %d on %d fastest cores (%d while parked) while on screen",
-        mainTid, CPU_COUNT(&pinned), CPU_COUNT(&whileParked));
-    std::thread([mainTid, pinned, whileParked, all] {
+    cpu_set_t jit;
+    bool placeJIT = jitCores(pinned, whileParked, jit);
+    Logging::logDebug("MainThreadPlacement: main thread %d on %d fastest cores (%d while parked), %d for the JIT, while on screen",
+        mainTid, CPU_COUNT(&pinned), CPU_COUNT(&whileParked), placeJIT ? CPU_COUNT(&jit) : 0);
+    std::thread([mainTid, pinned, whileParked, all, jit, placeJIT] {
         sched_setaffinity(0, sizeof(all), &all);
         // The engine is loaded by now: this thread starts with WebProcessMain.
         using HasVisiblePage = bool();
@@ -238,10 +280,10 @@ void start()
                     if (sched_setaffinity(mainTid, sizeof(pinned), &pinned))
                         sched_setaffinity(mainTid, sizeof(whileParked), &whileParked);
                 }
-                releaseInheritedPins(mainTid, whileParked, all);
+                releaseInheritedPins(mainTid, whileParked, all, placeJIT ? &jit : nullptr);
             } else if (wasOnScreen) {
                 sched_setaffinity(mainTid, sizeof(all), &all);
-                releaseInheritedPins(mainTid, whileParked, all);
+                releaseInheritedPins(mainTid, whileParked, all, nullptr);
             }
             wasOnScreen = onScreen;
             usleep(onScreen ? 500000 : 2000000);
