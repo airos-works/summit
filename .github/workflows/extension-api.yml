@@ -1,0 +1,30 @@
+# Checks the extension API Summit's engine offers against Chrome's (chrome-types)
+# and Firefox's (MDN browser-compat-data): every gap must be listed with a reason
+# in tools/extension-api-coverage/expected-missing.txt, and every listed gap must
+# still be one (#400). Light: the engine's extension IDL at the pin plus the
+# patch, and two npm packages; no build.
+name: Extension API coverage
+
+on:
+  push:
+    branches: [main]
+    paths: ['engine/patches/**', 'engine/sources.lock.json', 'tools/extension-api-coverage/**', '.github/workflows/extension-api.yml']
+  pull_request:
+    paths: ['engine/patches/**', 'engine/sources.lock.json', 'tools/extension-api-coverage/**', '.github/workflows/extension-api.yml']
+  workflow_dispatch:
+
+jobs:
+  coverage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Engine extension IDL
+        run: tools/extension-api-coverage/fetch-interfaces.sh "$RUNNER_TEMP/webkit"
+      - name: Reference packages
+        run: tools/extension-api-coverage/fetch-references.sh "$RUNNER_TEMP/ref"
+      - name: Compare
+        run: |
+          python3 tools/extension-api-coverage/coverage.py check \
+            "$RUNNER_TEMP/webkit/Source/WebKit/WebProcess/Extensions/Interfaces" \
+            "$RUNNER_TEMP"/ref/chrome-types-*.tgz "$RUNNER_TEMP"/ref/mdn-browser-compat-data-*.tgz

@@ -1,0 +1,19 @@
+{
+  "manifest_version": 3,
+  "name": "Summit API surface probe",
+  "version": "1.0",
+  "description": "Walks the extension API in every kind of extension context and records the fields of returned objects (#400). Driven by tools/extension-api-coverage/probe.py.",
+  "background": {"service_worker": "worker.js"},
+  "permissions": ["activeTab", "alarms", "bookmarks", "browsingData", "clipboardRead", "clipboardWrite", "contentSettings",
+    "contextMenus", "cookies", "debugger", "declarativeContent", "declarativeNetRequest", "declarativeNetRequestFeedback",
+    "declarativeNetRequestWithHostAccess", "desktopCapture", "downloads", "downloads.open", "downloads.ui", "favicon",
+    "fontSettings", "history", "identity", "idle", "management", "nativeMessaging", "notifications", "offscreen",
+    "pageCapture", "power", "privacy", "proxy", "readingList", "scripting", "search", "sessions", "sidePanel", "storage",
+    "system.cpu", "system.display", "system.memory", "system.storage", "tabCapture", "tabGroups", "tabs", "topSites", "tts",
+    "unlimitedStorage", "userScripts", "webNavigation", "webRequest", "webRequestAuthProvider"],
+  "host_permissions": ["<all_urls>"],
+  "content_scripts": [{"matches": ["<all_urls>"], "js": ["walk.js", "content.js"], "run_at": "document_end"}],
+  "options_page": "probe.html",
+  "action": {"default_popup": "probe.html"},
+  "web_accessible_resources": [{"resources": ["walk.js"], "matches": ["<all_urls>"]}]
+}

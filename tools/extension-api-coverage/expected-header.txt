@@ -1,0 +1,6 @@
+# Extension API members Chrome or Firefox offers and Summit does not (#400).
+# coverage.py check fails on a gap missing from this list, on a line that is no
+# longer a gap, and on a line without a reason. Format: BROWSER NAME REASON, where
+# NAME "ns.*" is a whole namespace. Regenerate after a change with
+#   coverage.py check IDL_DIR CHROME_TYPES BCD --write-expected
+# and give the new lines a reason (or implement them).
