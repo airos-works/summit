@@ -55,10 +55,11 @@ What the authenticator does:
   AT on creation; BE and BS are clear, because the passkey never leaves this
   computer. The signature counter is always 0, as for synced passkeys (a
   counter that never moves tells the site not to rely on it).
-- **User verification** is the user's confirmation in the browser's own
-  sheet, or the choice of a passkey in its autofill list, neither of which a
-  page can draw or click. That is how the UV flag is earned; there is no PIN
-  or biometric step.
+- **User verification** is the user's fingerprint where the computer has
+  a reader that knows one (air/OS, below), and otherwise the user's
+  confirmation in the browser's own sheet, or the choice of a passkey in its
+  autofill list, neither of which a page can draw or click. That is how the
+  UV flag is earned.
 - **Discoverable credentials.** Every passkey is discoverable: it keeps the
   user handle, name and display name, so `get()` without `allowCredentials`
   (username-less sign-in) offers all of the site's passkeys, and
@@ -84,6 +85,56 @@ What the authenticator does:
   `relatedOrigins`, the three signals and `extension:prf`,
   `extension:largeBlob` and `extension:credProps`.
 - **Extensions** (below): `credProps`, `prf` and `largeBlob`.
+
+### Fingerprint (3 December 2026)
+
+On air/OS with a fingerprint reader (`fingerprint_server`, the Haiku fork's
+`docs/airos/FINGERPRINT.md`) that knows a finger of the user, the finger is
+the confirmation:
+
+- The create and sign-in sheets have no Create or Sign In button: they show
+  the fingerprint glyph and "Touch the fingerprint reader to sign in" (or "to
+  create the passkey"), and a finger the reader knows confirms (with the
+  account chosen in the menu, when there are several). The sheet asks the
+  server with `B_FINGERPRINT_NO_PROMPT` and shows its events itself: the glyph
+  glows while a finger is on the reader, "Not recognized. Try again." (with
+  the tries left once two or fewer are), "Lift your finger, then touch the
+  reader again." After five fingers it did not know, or ten minutes, the
+  sheet offers Try Again. When the reader cannot be asked (it went away,
+  failed, or was unplugged), the sheet's own button comes back: "The
+  fingerprint reader cannot be used: confirm with the button."
+- A passkey chosen in a sign-in field's autofill brings up the system's
+  fingerprint window ("Summit wants to sign in to *site* with a passkey.").
+  The page waits on meanwhile; a finger that is not known, Cancel, or two
+  minutes leave the request waiting, with a note in the status line ("The
+  fingerprint reader did not confirm the passkey, so it was not used."), and
+  the passkey can be chosen again.
+- Without a reader, with nothing enrolled, on stock Haiku (no server: the
+  messenger is invalid), and with `SUMMIT_PASSKEY_FINGERPRINT=0`, the sheets
+  and the autofill confirm as before.
+- The scripted confirm (`'ALTB'` with `which=int32(1)`) does nothing where a
+  finger confirms; `which=int32(0)` still declines, and `account=int32(N)`
+  still chooses the passkey the finger will confirm.
+- Events are only taken from the server's team (`fingerprint::FromServer`):
+  another application cannot confirm a passkey by sending one.
+
+Summit speaks to the server with messages only (`src/ui/FingerprintReader.*`,
+the protocol's values copied from `<Fingerprint.h>` and checked against it
+where the SDK has the header), so it links nothing new and builds against
+SDKs without the server.
+
+Checked on the X12 Detachable (Synaptics `06cb:00bd`), https://webauthn.io,
+3 December 2026: Register → "Create a passkey for webauthn.io?" with the
+glyph and Cancel only → finger → created; Authenticate → "Sign in to
+webauthn.io with a passkey?" → finger → *"You're logged in!"*; the passkey
+chosen in the field's autofill → the system's window ("Summit wants to sign
+in to webauthn.io with a passkey.") → no finger for two minutes → the status
+line's note, the page still waiting.
+
+What this means for 1Password: its own passkey sign-in, and every site's,
+goes through the sheet above, so a fingerprint confirms it. Its extension's
+"unlock with biometrics" does not: the extension asks the 1Password desktop
+app for that (native messaging), and there is none for Haiku or air/OS.
 
 ### Passkey autofill (conditional mediation, 30 October 2026)
 

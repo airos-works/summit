@@ -6,6 +6,7 @@
 // authenticator (#111) are asked about the same way (PasskeyPrompt).
 #include "AuthenticationPrompt.h"
 #include "PasskeyPrompt.h"
+#include "FingerprintReader.h"
 #include "BrowserWindow.h"
 #include "FeatureMessages.h"
 #include "PasswordStore.h"
@@ -14,6 +15,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
+#include <cstring>
 #include <thread>
 
 namespace summit {
@@ -229,6 +231,7 @@ void BrowserWindow::DropTabAuthentications(int64 tab)
     std::erase_if(fConditionalPasskeys, [&](const ConditionalPasskeys& request) {
         if (request.tab != tab) return false;
         ClosePasskeyAutofill();
+        CancelAutofillFingerprint(request.identifier);
         BWebKitView::AnswerPasskeyRequest(request.identifier, -1);
         return true;
     });
@@ -268,6 +271,7 @@ void BrowserWindow::PasskeyRequested(const BMessage& message)
         std::erase_if(fPasskeyRequests, [&](const PasskeyRequest& request) { return request.identifier == identifier; });
         std::erase_if(fConditionalPasskeys, [&](const ConditionalPasskeys& request) { return request.identifier == identifier; });
         ClosePasskeyAutofill();
+        CancelAutofillFingerprint(identifier);
         if (fPasskeyShown == identifier && fPasskeyPrompt.IsValid()) {
             BMessage close(B_QUIT_REQUESTED);
             fPasskeyPrompt.SendMessage(&close);
@@ -612,9 +616,59 @@ void BrowserWindow::ConditionalPasskeyChosen(const BMessage& message)
     if (found == fConditionalPasskeys.end() || account < 0 || account >= static_cast<int32>(found->accounts.size())) return;
     std::fprintf(stderr, "Summit: passkey %d chosen in the sign-in field (request %llu)\n", static_cast<int>(account),
         static_cast<unsigned long long>(identifier));
+    ClosePasskeyAutofill();
+    // A finger the reader knows confirms the choice, in the system's
+    // fingerprint window (there is no sheet here); the page waits on. Without
+    // a reader, or when it cannot be asked, the choice is the confirmation.
+    if (fingerprint::Available()) {
+        CancelAutofillFingerprint(fAutofillFingerprint.identifier);
+        const std::string reason = "sign in to " + PromptDisplayText(found->site, 120) + " with a passkey";
+        const int32 request = fingerprint::Verify(BMessenger(this), reason.c_str(), true, 2 * 60 * 1000000LL);
+        if (request >= 0) {
+            fAutofillFingerprint = {request, identifier, account};
+            return;
+        }
+        std::fprintf(stderr, "Summit: the fingerprint reader cannot confirm the passkey: %s\n", strerror(request));
+    }
     BWebKitView::AnswerPasskeyRequest(identifier, account);
     fConditionalPasskeys.erase(found);
-    ClosePasskeyAutofill();
+}
+
+void BrowserWindow::CancelAutofillFingerprint(uint64 identifier)
+{
+    if (fAutofillFingerprint.request < 0 || fAutofillFingerprint.identifier != identifier) return;
+    fingerprint::Cancel(fAutofillFingerprint.request);
+    fAutofillFingerprint = {};
+}
+
+// The fingerprint reader's answer for a passkey chosen in the autofill: it
+// signs in when the finger was known; otherwise the page waits on, and the
+// passkey may be chosen again.
+void BrowserWindow::AutofillFingerprintEvent(const BMessage& message)
+{
+    if (message.GetInt32("event", 0) != fingerprint::kDone || fAutofillFingerprint.request < 0
+        || message.GetInt32("request", -1) != fAutofillFingerprint.request || !fingerprint::FromServer(message))
+        return;
+    const AutofillFingerprint chosen = fAutofillFingerprint;
+    fAutofillFingerprint = {};
+    const status_t status = message.GetInt32("status", B_ERROR);
+    auto found = std::find_if(fConditionalPasskeys.begin(), fConditionalPasskeys.end(),
+        [&](const ConditionalPasskeys& request) { return request.identifier == chosen.identifier; });
+    std::fprintf(stderr, "Summit: fingerprint for passkey request %llu: %s\n", static_cast<unsigned long long>(chosen.identifier),
+        status == B_OK ? "recognized" : strerror(status));
+    if (found == fConditionalPasskeys.end()) return;
+    if (status == B_OK) {
+        BWebKitView::AnswerPasskeyRequest(chosen.identifier, chosen.account);
+        fConditionalPasskeys.erase(found);
+        return;
+    }
+    if (status == B_CANCELED) return;
+    if (Tab* tab = FindTabByID(found->tab)) {
+        tab->notice = status == fingerprint::kNoMatch ? "Your fingerprint was not recognized, so the passkey was not used."
+                                                      : "The fingerprint reader did not confirm the passkey, so it was not used.";
+        tab->noticeUntil = system_time() + 10 * 1000000LL;
+        if (tab->id == fSelected) ShowTabStatus(*tab);
+    }
 }
 
 void BrowserWindow::PasskeysChanged(const BMessage& message)

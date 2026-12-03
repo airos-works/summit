@@ -8,12 +8,17 @@
 #include <utility>
 #include <vector>
 
+class BButton;
 class BGroupView;
 class BListView;
 class BMenuField;
+class BStringView;
 class BTextControl;
 
 namespace summit {
+namespace fingerprint {
+class Glyph;
+}
 // The passkey sheet's answer, to its browser window: "identifier" and
 // "account" (int32: the passkey chosen, 0 to create one or to acknowledge,
 // negative to decline), as BWebKitView::AnswerPasskeyRequest takes it. A
@@ -40,9 +45,16 @@ constexpr uint32 kPasskeyConditionalChosen = 'pkcc';
 // a key's questions (its PIN, a new PIN, which of its passkeys) get sheets
 // of their own (the Kind::SecurityKey* kinds).
 //
+// With a fingerprint reader that knows a finger of the user (air/OS's
+// fingerprint_server), the create and sign-in sheets have no confirm button:
+// the finger is the confirmation, and the passkey's user verification. After
+// five fingers it did not know, or when it stops waiting, Try Again asks once
+// more. When the reader goes away or fails, the button comes back.
+//
 // Scripting, as a BAlert's buttons are (hey): 'ALTB' with which=int32(0)
-// declines and which=int32(1) confirms; account=int32(N) chooses the passkey;
-// pin=string(...) fills the PIN fields first.
+// declines and which=int32(1) confirms (not where a finger confirms);
+// account=int32(N) chooses the passkey; pin=string(...) fills the PIN fields
+// first.
 class PasskeyPrompt final : public BWindow {
 public:
     enum class Kind {
@@ -82,6 +94,7 @@ public:
         std::string pinProblem;
     };
     PasskeyPrompt(const Fields& fields, BMessenger target);
+    ~PasskeyPrompt() override;
     void MessageReceived(BMessage* message) override;
     bool QuitRequested() override;
 
@@ -89,6 +102,10 @@ private:
     void Answer(int32 account);
     void Confirm();
     void SetKeyNote(const std::string& note);
+    void StartFingerprint();
+    void FingerprintEvent(const BMessage& message);
+    void FingerprintNote(const std::string& note);
+    void OfferButton(const char* label, uint32 what, const std::string& note);
     Fields fFields;
     BMessenger fTarget;
     BMenuField* fAccounts = nullptr;
@@ -98,6 +115,15 @@ private:
     BTextControl* fPinAgain = nullptr;
     int32 fChosen = 0;
     bool fAnswered = false;
+    // The finger confirms (a reader knows one), and the server's request
+    // while it waits for it.
+    bool fFingerprint = false;
+    bool fFingerprintMatched = false;
+    int32 fFingerprintRequest = -1;
+    fingerprint::Glyph* fGlyph = nullptr;
+    BStringView* fFingerprintNote = nullptr;
+    BButton* fConfirmButton = nullptr;
+    std::string fConfirmLabel;
 };
 
 // Passkey autofill (conditional mediation): the site's passkeys in a small

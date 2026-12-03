@@ -76,6 +76,7 @@
 #include "ExtensionInstaller.h"
 #include "AuthenticationPrompt.h"
 #include "PasskeyPrompt.h"
+#include "FingerprintReader.h"
 #include "FeatureMessages.h"
 #include "NoticeBar.h"
 #include "PrintJob.h"
@@ -5922,6 +5923,7 @@ void BrowserWindow::MessageReceived(BMessage* message)
         case B_WEBKIT_PASSKEY_REQUESTED: PasskeyRequested(*message); break;
         case kPasskeyAnswer: PasskeyAnswered(*message); break;
         case kPasskeyConditionalChosen: ConditionalPasskeyChosen(*message); break;
+        case fingerprint::kEvent: AutofillFingerprintEvent(*message); break;
         case B_WEBKIT_PASSKEYS_CHANGED: PasskeysChanged(*message); break;
         case kPasswordSaved: {
             const std::string error = message->GetString("error", "");

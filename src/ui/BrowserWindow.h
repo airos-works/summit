@@ -1072,6 +1072,16 @@ private:
     void ConditionalCreateRequested(Tab& tab, uint64 identifier, const BMessage& message);
     std::vector<PasswordSignIn> fPasswordSignIns;
     void ConditionalPasskeyChosen(const BMessage& message);
+    // A passkey chosen in the autofill, while the fingerprint reader checks
+    // that it is the user (request: the fingerprint_server's).
+    struct AutofillFingerprint {
+        int32 request = -1;
+        uint64 identifier = 0;
+        int32 account = -1;
+    };
+    AutofillFingerprint fAutofillFingerprint;
+    void AutofillFingerprintEvent(const BMessage& message);
+    void CancelAutofillFingerprint(uint64 identifier);
     // The list under the field (PasskeyAutofill), when one shows.
     void ClosePasskeyAutofill();
     BMessenger fPasskeyAutofill;

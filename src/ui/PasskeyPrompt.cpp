@@ -3,6 +3,8 @@
 #if SUMMIT_MODERN_WEBKIT
 
 #include "AuthenticationPrompt.h"
+#include "FingerprintReader.h"
+#include <ControlLook.h>
 #include <Button.h>
 #include <LayoutBuilder.h>
 #include <MenuField.h>
@@ -15,6 +17,8 @@
 #include <ListView.h>
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <cstring>
 #include <Screen.h>
 
 namespace summit {
@@ -22,6 +26,11 @@ namespace {
 constexpr uint32 kConfirm = 'pkok';
 constexpr uint32 kCancel = 'pkca';
 constexpr uint32 kChoose = 'pkch';
+constexpr uint32 kStartFingerprint = 'pkfs';
+constexpr uint32 kTryFingerprintAgain = 'pkfa';
+// How long a sheet waits for a finger; the page's own timeout closes it
+// sooner.
+constexpr bigtime_t kFingerprintTimeout = 10 * 60 * 1000000LL;
 // What a BAlert's buttons send; hey drives the sheet with it.
 constexpr uint32 kScriptedButton = 'ALTB';
 
@@ -78,11 +87,14 @@ PasskeyPrompt::PasskeyPrompt(const Fields& fields, BMessenger target)
     // The create() sheets name the account; so does a security key's, for
     // create(), since it makes the passkey for that account.
     bool creating = fields.kind == Kind::Create || (fields.kind == Kind::SecurityKey && fields.create);
+    // Summit's own passkey, made or used: a finger the reader knows confirms
+    // it, where there is one.
+    fFingerprint = (fields.kind == Kind::Create || fields.kind == Kind::SignIn) && fingerprint::Available();
     switch (fields.kind) {
         case Kind::Create:
             heading = "Create a passkey for " + site + "?";
             explanation = "Summit keeps the passkey in this computer's key store and signs in to " + site
-                + " with it, after asking you each time.";
+                + (fFingerprint ? " with it, after checking your fingerprint each time." : " with it, after asking you each time.");
             if (fields.replaces) explanation += " It replaces the passkey saved for this account.";
             if (fields.privateWindow) explanation += " The passkey stays after this private window closes.";
             confirm = "Create";
@@ -186,17 +198,138 @@ PasskeyPrompt::PasskeyPrompt(const Fields& fields, BMessenger target)
         layout.Add(Paragraph("security key", fields.kind == Kind::SignIn
             ? "Or sign in with a security key: insert it and touch it."
             : "Or create the passkey on a security key: insert it and touch it."));
+    if (fFingerprint) {
+        const float size = be_control_look->ComposeIconSize(32).Width() + 1;
+        fGlyph = new fingerprint::Glyph(size);
+        fFingerprintNote = new BStringView("fingerprint note", "");
+        fFingerprintNote->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, B_SIZE_UNSET));
+        layout.AddGroup(B_HORIZONTAL, B_USE_DEFAULT_SPACING)
+            .SetInsets(0, B_USE_SMALL_SPACING, 0, 0)
+            .Add(fGlyph)
+            .Add(fFingerprintNote)
+            .End();
+        FingerprintNote(fields.kind == Kind::Create ? "Touch the fingerprint reader to create the passkey."
+                                                    : "Touch the fingerprint reader to sign in.");
+    }
     fKeyNote = new BGroupView("key note", B_VERTICAL, 0);
     layout.Add(fKeyNote);
     auto buttons = layout.AddGroup(B_HORIZONTAL).AddGlue();
     if (cancel) buttons.Add(new BButton("cancel", cancel, new BMessage(kCancel)));
-    BButton* confirmButton = confirm ? new BButton("confirm", confirm, new BMessage(kConfirm)) : nullptr;
-    if (confirmButton) buttons.Add(confirmButton);
+    if (confirm) {
+        fConfirmLabel = confirm;
+        fConfirmButton = new BButton("confirm", confirm, new BMessage(kConfirm));
+        buttons.Add(fConfirmButton);
+    }
     buttons.End();
-    if (confirmButton) SetDefaultButton(confirmButton);
+    if (fFingerprint) {
+        // No button confirms: it comes back as Try Again, or as itself when
+        // the reader cannot be used after all.
+        fConfirmButton->SetLabel("Try Again");
+        fConfirmButton->SetMessage(new BMessage(kTryFingerprintAgain));
+        fConfirmButton->Hide();
+        // Once the window runs (a sheet that never shows asks nothing).
+        PostMessage(kStartFingerprint);
+    } else if (fConfirmButton)
+        SetDefaultButton(fConfirmButton);
     SetKeyNote(fields.keyNote);
     if (fPin) fPin->MakeFocus(true);
     ResizeToPreferred();
+}
+
+PasskeyPrompt::~PasskeyPrompt()
+{
+    // However the sheet went: the reader stops waiting.
+    fingerprint::Cancel(fFingerprintRequest);
+}
+
+void PasskeyPrompt::StartFingerprint()
+{
+    if (!fFingerprint || fAnswered || fFingerprintRequest >= 0) return;
+    const std::string site = PromptDisplayText(fFields.site, 120);
+    const std::string reason = fFields.kind == Kind::Create ? "create a passkey for " + site : "sign in to " + site + " with a passkey";
+    const int32 request = fingerprint::Verify(BMessenger(this), reason.c_str(), false, kFingerprintTimeout);
+    if (request < 0) {
+        std::fprintf(stderr, "Summit: the fingerprint reader cannot confirm the passkey: %s\n", strerror(request));
+        OfferButton(fConfirmLabel.c_str(), kConfirm, "The fingerprint reader cannot be used: confirm with the button.");
+        return;
+    }
+    fFingerprintRequest = request;
+    if (fConfirmButton && !fConfirmButton->IsHidden(fConfirmButton)) fConfirmButton->Hide();
+    if (fGlyph) fGlyph->SetState(fingerprint::Glyph::State::Waiting);
+}
+
+void PasskeyPrompt::FingerprintNote(const std::string& note)
+{
+    if (!fFingerprintNote) return;
+    fFingerprintNote->SetText(note.c_str());
+    ResizeToPreferred();
+}
+
+// The button row's second button: Try Again, or the sheet's own confirm
+// button when the reader cannot confirm after all.
+void PasskeyPrompt::OfferButton(const char* label, uint32 what, const std::string& note)
+{
+    if (what == kConfirm) {
+        fFingerprint = false;
+        if (fGlyph) fGlyph->SetState(fingerprint::Glyph::State::Idle);
+    }
+    FingerprintNote(note);
+    if (!fConfirmButton) return;
+    fConfirmButton->SetLabel(label);
+    fConfirmButton->SetMessage(new BMessage(what));
+    if (fConfirmButton->IsHidden(fConfirmButton)) fConfirmButton->Show();
+    SetDefaultButton(fConfirmButton);
+    ResizeToPreferred();
+}
+
+void PasskeyPrompt::FingerprintEvent(const BMessage& message)
+{
+    if (message.GetInt32("request", -1) != fFingerprintRequest || fFingerprintRequest < 0 || !fingerprint::FromServer(message))
+        return;
+    using State = fingerprint::Glyph::State;
+    switch (message.GetInt32("event", 0)) {
+        case fingerprint::kPlaceFinger:
+            if (fGlyph) fGlyph->SetState(State::Waiting);
+            break;
+        case fingerprint::kFingerDown:
+            if (fGlyph) fGlyph->SetState(State::FingerDown);
+            break;
+        case fingerprint::kFingerUp:
+            if (fGlyph) fGlyph->SetState(State::Waiting);
+            break;
+        case fingerprint::kRetry:
+            FingerprintNote(message.GetInt32("retry", 0) == fingerprint::kRetryRemoveFinger
+                    ? "Lift your finger, then touch the reader again."
+                    : "That did not read well. Touch the reader again.");
+            break;
+        case fingerprint::kNotRecognized: {
+            if (fGlyph) fGlyph->SetState(State::Failed);
+            const int32 left = message.GetInt32("attempts_left", 0);
+            FingerprintNote(left <= 2 ? "Not recognized. Try again (" + std::to_string(left) + (left == 1 ? " try left)." : " tries left).")
+                                      : "Not recognized. Try again.");
+            break;
+        }
+        case fingerprint::kDone: {
+            fFingerprintRequest = -1;
+            const status_t status = message.GetInt32("status", B_ERROR);
+            std::fprintf(stderr, "Summit: fingerprint for passkey request %llu: %s\n",
+                static_cast<unsigned long long>(fFields.identifier), status == B_OK ? "recognized" : strerror(status));
+            if (status == B_OK) {
+                if (fGlyph) fGlyph->SetState(State::Matched);
+                FingerprintNote("Recognized.");
+                fFingerprintMatched = true;
+                Confirm();
+            } else if (status == fingerprint::kNoMatch) {
+                if (fGlyph) fGlyph->SetState(State::Failed);
+                OfferButton("Try Again", kTryFingerprintAgain, "Your fingerprint was not recognized.");
+            } else if (status == B_TIMED_OUT || status == B_CANCELED) {
+                if (fGlyph) fGlyph->SetState(State::Idle);
+                OfferButton("Try Again", kTryFingerprintAgain, "The fingerprint reader stopped waiting.");
+            } else
+                OfferButton(fConfirmLabel.c_str(), kConfirm, "The fingerprint reader cannot be used: confirm with the button.");
+            break;
+        }
+    }
 }
 
 // A line of what the security key is doing, replaced in place: the sheet
@@ -221,6 +354,8 @@ bool PasskeyPrompt::QuitRequested()
 
 void PasskeyPrompt::Confirm()
 {
+    // Only the finger confirms where the reader knows one.
+    if (fFingerprint && !fFingerprintMatched) return;
     switch (fFields.kind) {
         case Kind::SignIn: Answer(fChosen); break;
         case Kind::NoPasskey: Answer(-1); break;
@@ -273,6 +408,13 @@ void PasskeyPrompt::MessageReceived(BMessage* message)
             return;
         case kPasskeyKeyNote:
             SetKeyNote(message->GetString("note", ""));
+            return;
+        case kStartFingerprint:
+        case kTryFingerprintAgain:
+            StartFingerprint();
+            return;
+        case fingerprint::kEvent:
+            FingerprintEvent(*message);
             return;
         case kPasskeyReplaced:
             fAnswered = true;
