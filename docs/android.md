@@ -830,6 +830,19 @@ Measured on 30 November 2026:
   / 8.63 against 8.51 / 8.66 over WebDriver), so it was not kept. Pages
   `jsbench.html`, `dombench.html`, `layoutloop.html` and the result
   logger `kit/logserver.py` are in `/data3/airos/summit-android`.
+  The same kernels on 4 Dec, after the code-generation work (ThinLTO,
+  devirtualization, indirect-call PGO): create 14 / 18, innerHTML 9 / 17,
+  click events 72 / 92 (now faster than Chrome), the flex-row layout loop
+  59 / 38 (1.5x, was 2.9x), query 15 / 6.6. Within query
+  (`www/qsbench.html`): `querySelectorAll('.i3')`, `('span')` and
+  `getElementsByClassName` take ~0 ms (WebKit caches them), but a
+  descendant `'.i3 span'` takes 6.0 against 1.6 and `'.i9:last-child'` 11.0
+  against 2.8: about 14 ns for each element checked against Chrome's 3.5.
+  That is not the CSS selector JIT falling back to the interpreter: a
+  profile of the `:last-child` loop (`www/qsloop.html`) is 45 % compiled
+  selector code and 51 % `SelectorDataList::execute`, the traversal that
+  calls it for each element. Speedometer's heaviest selector user,
+  TodoMVC-jQuery, is 1.06x Chrome, so it is not where the gap is.
   Where the main thread runs: under sustained load both browsers' page
   threads stay on the prime core (CPU 7) and Chrome still does 1.57x the
   layout iterations a second. During Speedometer, which is bursty,
