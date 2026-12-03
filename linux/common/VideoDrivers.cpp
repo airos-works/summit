@@ -62,12 +62,16 @@ void ConfigureVideoForDisplay(WPEDisplay* display)
         node = wpe_drm_device_get_primary_node(device);
     if (KernelDriver(node) != "nouveau")
         return;
-    const char* keep = g_getenv("SUMMIT_NOUVEAU_VIDEO");
-    if (keep && !strcmp(keep, "1"))
-        return;
 
     // Frames reach the engine in GL memory (glupload) instead of DMA-BUFs.
+    // WEBKIT_GST_DMABUF_SINK_DISABLED=0 still turns the DMA-BUF sink on.
     g_setenv("WEBKIT_GST_DMABUF_SINK_DISABLED", "1", FALSE);
+
+    const char* decoders = g_getenv("SUMMIT_NOUVEAU_VIDEO");
+    if (decoders && !strcmp(decoders, "1")) {
+        g_message("Summit: %s is driven by nouveau: its VA-API decoders are used (SUMMIT_NOUVEAU_VIDEO=1)", node);
+        return;
+    }
 
     // No VA-API decoder of this device: software decoders (libav, libvpx,
     // dav1d) take their place. Ranks set in GST_PLUGIN_FEATURE_RANK already
@@ -90,7 +94,7 @@ void ConfigureVideoForDisplay(WPEDisplay* display)
     if (const char* set = g_getenv("GST_PLUGIN_FEATURE_RANK"); set && *set)
         ranks += std::string(",") + set;
     g_setenv("GST_PLUGIN_FEATURE_RANK", ranks.c_str(), TRUE);
-    g_message("Summit: %s is driven by nouveau: video is decoded on the CPU (SUMMIT_NOUVEAU_VIDEO=1 to use its VA-API decoders)", node);
+    g_message("Summit: %s is driven by nouveau: video is decoded on the CPU (SUMMIT_NOUVEAU_VIDEO=1 uses its VA-API decoders, with fixed drivers)", node);
 }
 
 } // namespace summit::desktop

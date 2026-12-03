@@ -63,12 +63,22 @@ hardware where the machine can:
   compositor as DMA-BUFs. Fedora's own Mesa leaves out H.264 and HEVC in
   VA-API: install `mesa-va-drivers-freeworld` (and `intel-media-driver` for
   Intel) from RPM Fusion, and `gstreamer1-plugin-openh264` or
-  `gstreamer1-plugin-libav` for software decoding. On nouveau (NVIDIA cards
-  without NVIDIA's driver) video decodes on the CPU and reaches the engine in
-  GL memory: Mesa's nouveau VA-API decoders crash the process that decodes,
-  and frames in system-memory DMA-BUFs (GStreamer's udmabuf) show as garbage,
-  seconds late (`linux/common/VideoDrivers.h`; `SUMMIT_NOUVEAU_VIDEO=1` keeps
-  GStreamer's defaults, to try a newer Mesa).
+  `gstreamer1-plugin-libav` for software decoding.
+- **Video on nouveau** (NVIDIA cards without NVIDIA's driver): frames reach
+  the engine in GL memory, not as DMA-BUFs, because software-decoded frames in
+  system-memory DMA-BUFs (GStreamer's udmabuf) show as garbage, seconds late.
+  Video is decoded on the CPU by default: the VA-API decoders (H.264, MPEG-2
+  and VC-1 on Kepler and older, with NVIDIA's extracted firmware; VP9 and AV1
+  are always decoded on the CPU) need fixes that no distribution ships yet,
+  and without them they fault the GPU and crash the process that decodes. With
+  the fixes, `SUMMIT_NOUVEAU_VIDEO=1` uses them
+  (`linux/common/VideoDrivers.h`):
+  - Linux: 0820004c342a ("drm/nouveau/fifo: map Kepler video engine contexts
+    non-privileged", Linux 7.4) and the pre-GA100 non-stall event fix, not
+    upstream (airos-works/linux-drm d39d06f0d). Without the second, decoding
+    stalls 30 s on its first CPU wait and fails.
+  - Mesa 26.1, and ad784a5ac2f and f6f4f55b302 (nv50/nvc0 clears, on Mesa's
+    main branch, in no release yet).
 - **WebRTC** uses the same encoders and decoders, and PipeWire for cameras and
   screen sharing (through the desktop portal).
 
@@ -167,14 +177,20 @@ systems (apt with arm64 as a foreign architecture, dnf into an empty aarch64
 root), and the `.deb`s are installed and both interfaces started in a Debian 13
 arm64 virtual machine (QEMU, emulated).
 
-On hardware: Ubuntu 26.04.1 on a Xeon workstation with a GeForce GT 710
-(Mesa 26.0, nouveau, with NVIDIA's extracted video firmware), the CI packages,
-in GNOME (Wayland, 100%) and Plasma 6 (Wayland, 200%). Pages, canvases and
-WebGL 2 draw on the GPU at 60 frames a second; a 1080p30 H.264 and a 1080p30
-VP9 video play side by side without dropped frames, decoded on the CPU (about
-two cores). The card's VA-API decoders (H.264, MPEG-2, VC-1) crash GStreamer
-on their own (`vah264dec ! fakesink`), so Summit leaves them out on nouveau
-(above).
+On hardware: Ubuntu 26.04.1 on a Xeon workstation with a GeForce GT 710 (Mesa
+26.0, nouveau, with NVIDIA's extracted video firmware), the CI packages, in
+GNOME (Wayland, 100%) and Plasma 6 (Wayland, 200%). Pages, canvases and WebGL 2
+draw on the GPU at 60 frames a second; a 1080p30 H.264 and a 1080p30 VP9 video
+play side by side without dropped frames, decoded on the CPU (about two cores).
+With Ubuntu's drivers, the card's VA-API decoders crash GStreamer on their own
+(`vah264dec ! fakesink`). With the fixes above (Ubuntu's nouveau module rebuilt
+with both kernel fixes, and Mesa 25.3.6 with the three Mesa fixes), the GT 710
+decodes all 600 pictures of a 1080p30 H.264 High clip at 82 frames a second,
+identical to software decoding, and Summit plays it with
+`SUMMIT_NOUVEAU_VIDEO=1` without dropped frames, in 0.30 cores of the web
+process instead of 0.53 (frames are read back from the GPU and uploaded again,
+as on air/OS; WebKit's DMA-BUF sink, `WEBKIT_GST_DMABUF_SINK_DISABLED=0`, costs
+the same). With Linux 7.4's fix alone, decoding stalls and fails.
 
 Not tested yet: VA-API on Intel and AMD, NVDEC with NVIDIA's driver, V4L2 on
 ARM boards.
