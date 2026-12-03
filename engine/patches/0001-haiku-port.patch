@@ -61311,7 +61311,7 @@ index 24ac596ad8c9275e9018b351ec61b5fd5037e5ba..21daaffe22c98411e8367ec2b267f6e2
  }
  
 diff --git a/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp b/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp
-index 6e47edaaf1254b58ecef5803cef71d2ea030ffef..f13b1bb3ddb0d553783f8ef42f50135b3415a41c 100644
+index 6e47edaaf1254b58ecef5803cef71d2ea030ffef..13cea5d63e75cbd438dfc65684339361c1fab3f9 100644
 --- a/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp
 +++ b/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp
 @@ -475,6 +475,14 @@ void MediaPlayerPrivateGStreamer::play()
@@ -61358,6 +61358,15 @@ index 6e47edaaf1254b58ecef5803cef71d2ea030ffef..f13b1bb3ddb0d553783f8ef42f50135b
              } else {
                  m_readyState = MediaPlayer::ReadyState::HaveFutureData;
                  m_networkState = MediaPlayer::NetworkState::Loading;
+@@ -3121,7 +3144,7 @@ void MediaPlayerPrivateGStreamer::updateStates()
+ 
+         // Delay the m_isBuffering change by returning it to its previous value. Without this, the false --> true change
+         // would go unnoticed by the code that should trigger a pause.
+-        if (m_wasBuffering != m_isBuffering && !m_isPaused && m_playbackRate) {
++        if (!m_wasBuffering && m_isBuffering && !m_isPaused && m_playbackRate) {
+             GST_TRACE_OBJECT(pipeline(), "[Buffering] Delaying m_isBuffering %s --> %s to force the proper change from not buffering to buffering when the async state change completes.", boolForPrinting(m_wasBuffering), boolForPrinting(m_isBuffering));
+             m_isBuffering = m_wasBuffering;
+             m_bufferingPercentage = m_previousBufferingPercentage;
 @@ -3483,7 +3506,18 @@ void MediaPlayerPrivateGStreamer::updateDownloadBufferingFlag()
      };
  
