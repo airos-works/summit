@@ -22,6 +22,7 @@ namespace summit {
 class FingerprintingPreferences;
 class ForgettingPreferences;
 class LinkPrivacyPreferences;
+class TorPreferences;
 class NetworkPreferences;
 class SharedProfile;
 // What the Preferences window starts with.
@@ -89,6 +90,7 @@ private:
     BColumnListView* fCookieSites = nullptr;
     FingerprintingPreferences* fFingerprinting = nullptr;
     LinkPrivacyPreferences* fLinkPrivacy = nullptr;
+    TorPreferences* fTor = nullptr;
     NetworkPreferences* fNetwork = nullptr;
     ForgettingPreferences* fForgetting = nullptr;
     BTextControl* fCookieSiteInput = nullptr;

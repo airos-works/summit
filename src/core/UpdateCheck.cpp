@@ -345,7 +345,7 @@ std::optional<ReleaseBuild> ChooseReleaseBuild(const Release& release, std::stri
     const auto notes = ParseChecksums(release.body);
     std::map<std::string, std::string> fileOfAsset;
     for (const auto& [file, hash] : notes) fileOfAsset[AssetName(file)] = file;
-    std::optional<ReleasePackage> summit, webkit;
+    std::optional<ReleasePackage> summit, webkit, tor;
     std::optional<ReleaseAsset> checksumFile;
     for (const auto& asset : release.assets) {
         const auto lower = LowerText(asset.name);
@@ -356,13 +356,15 @@ std::optional<ReleaseBuild> ChooseReleaseBuild(const Release& release, std::stri
         const auto known = fileOfAsset.find(asset.name);
         const std::string file = known != fileOfAsset.end() ? known->second : GuessPackageFileName(asset.name);
         const auto parts = SplitPackageFileName(file);
-        if (!parts || parts->architecture != architecture || (parts->name != "summit" && parts->name != "summit_webkit")) continue;
+        if (!parts || parts->architecture != architecture
+            || (parts->name != "summit" && parts->name != "summit_webkit" && parts->name != "summit_tor"))
+            continue;
         const auto version = PackageVersion::Parse(parts->version);
         if (!version) continue;
         ReleasePackage package { parts->name, *version, asset, file, { } };
         if (!asset.sha256.empty()) package.checksums.push_back(asset.sha256);
         if (auto hash = notes.find(file); hash != notes.end()) package.checksums.push_back(hash->second);
-        auto& slot = parts->name == "summit" ? summit : webkit;
+        auto& slot = parts->name == "summit" ? summit : parts->name == "summit_tor" ? tor : webkit;
         if (!slot || ComparePackageVersions(slot->version, package.version) < 0) slot = std::move(package);
     }
     const std::string where = "The release \"" + release.tag + "\"";
@@ -382,13 +384,18 @@ std::optional<ReleaseBuild> ChooseReleaseBuild(const Release& release, std::stri
             return std::nullopt;
         }
     }
-    ReleaseBuild build { std::move(*summit), std::move(*webkit), release.commit, std::move(checksumFile) };
+    // The Tor component is optional: one without a size or a secure address is left out.
+    if (tor && (!tor->asset.size || !(StartsWith(tor->asset.url, "https://") || (!requireHTTPS && StartsWith(tor->asset.url, "http://")))))
+        tor.reset();
+    ReleaseBuild build { std::move(*summit), std::move(*webkit), std::move(tor), release.commit, std::move(checksumFile) };
     return build;
 }
 
 void AddChecksums(ReleaseBuild& build, const std::map<std::string, std::string>& sums)
 {
-    for (auto* package : {&build.summit, &build.webkit}) {
+    std::vector<ReleasePackage*> packages { &build.summit, &build.webkit };
+    if (build.tor) packages.push_back(&*build.tor);
+    for (auto* package : packages) {
         if (auto found = sums.find(package->fileName); found != sums.end()) package->checksums.push_back(found->second);
         else if (auto byAsset = sums.find(package->asset.name); byAsset != sums.end()) package->checksums.push_back(byAsset->second);
     }
@@ -415,6 +422,8 @@ UpdateStatus CompareBuilds(const InstalledBuild& installed, const ReleaseBuild& 
     if (browser < 0) return UpdateStatus::Available;
     if (browser > 0) return UpdateStatus::Newer;
     if (!installed.webkit || ComparePackageVersions(*installed.webkit, release.webkit.version) < 0) return UpdateStatus::Available;
+    // An installed Tor component behind the release's (#330).
+    if (installed.tor && release.tor && ComparePackageVersions(*installed.tor, release.tor->version) < 0) return UpdateStatus::Available;
     return UpdateStatus::UpToDate;
 }
 

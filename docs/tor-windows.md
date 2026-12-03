@@ -1,0 +1,188 @@
+# Private windows with Tor (#330), onion sites (#331), bridges (#332)
+
+**File › New Private Window with Tor** (Shift+Option+N) opens a private
+window whose traffic goes through Tor, as Brave's do. Summit runs its own
+tor for these windows, reaches `.onion` sites only through it, and can
+connect through bridges where Tor is blocked.
+
+As Brave says on its own Tor windows' start page, which Summit's repeats:
+this is not Tor Browser. It hides the sites you visit from your network and
+your IP address from the sites, but a browser that is not built for Tor
+from the ground up is easier to fingerprint and to deanonymise than Tor
+Browser. People who need strong anonymity should use Tor Browser.
+
+The Linux and Android builds have no Tor windows yet (#357).
+
+## What the user sees
+
+- **The window.** Slate colours and a purple "Tor" badge with an onion,
+  the title "Summit Private Browsing with Tor". It is a private window: no
+  history, no session restore, cookies and storage in memory only, and a
+  session of its own, separate from the normal private windows'. Every Tor
+  window shares that session; it ends with the last of them.
+- **Connecting.** New tabs show `summit:tor`: the start page text, how tor
+  connects (the public Tor network, built-in obfs4 or Snowflake bridges,
+  your own bridges) and tor's bootstrap progress. A page asked for while
+  tor connects waits there and opens when tor is ready. If tor fails, the
+  page says why (with the end of tor's log) and offers **Try Again** and
+  **Tor Settings**. Until tor is ready nothing loads: the session's proxy is
+  a closed loopback port.
+- **Installing.** tor is not part of the Summit packages. The first Tor
+  window, or Preferences › Privacy › Tor › Install, downloads the
+  `summit_tor` package of the running build's release (its SHA-256 checked
+  against the release's), and installs it with pkgman (in the home folder
+  when Summit is installed there). The updater updates it with Summit once it
+  is installed.
+- **New Tor Connection for This Site** (File menu, Shift+U) gives the
+  current site new circuits and reloads the tab.
+- **Searches** go to DuckDuckGo's onion service.
+- **Onion sites.** In a Tor window `.onion` addresses load (a bare
+  `….onion` typed in the address field is `http://`), and the lock is an
+  onion: "Onion site: the connection is end-to-end encrypted by Tor".
+  Anywhere else an onion address is refused before any name lookup, and the
+  error page offers **Open in a Tor Window**. The context menu has **Open
+  Link in New Tor Window**.
+- **Onion-Location.** An https site that names its onion service
+  (`Onion-Location` header or `<meta http-equiv>`) gets an onion button in
+  the address field: "This site has a .onion address": in a Tor window it
+  opens the onion address in the tab, elsewhere in a Tor window. With
+  Preferences › Privacy › Tor › "Open sites' .onion addresses automatically
+  in Tor windows" (off by default), a Tor window goes there by itself.
+- **Warnings.** Location, camera, microphone and screen sharing prompts in
+  Tor windows say that sharing can identify you. Opening a download in
+  another program asks first: it may connect outside Tor.
+- **Preferences › Privacy › Tor**: bridges (none, built-in obfs4, Snowflake,
+  meek, or bridge lines pasted from bridges.torproject.org, checked as they
+  are typed), the onion auto-open choice, tor's state, and Install when the
+  component is missing. Changing the bridges restarts tor if Tor windows are
+  open.
+
+## How it works
+
+### Summit's tor (`ui/TorService.cpp`, `core/Tor.cpp`)
+
+Summit never uses or disturbs a tor of the system. It starts its own from
+the `summit_tor` package (`lib/summit-tor/tor`; `SUMMIT_TOR_DIR` names
+another folder) when the first Tor window opens:
+
+- data directory `<profile>/Tor/Data` (0700), a torrc Summit writes there;
+- `SocksPort 127.0.0.1:auto IsolateSOCKSAuth` and `ControlPort
+  127.0.0.1:auto`, the ports read from `ControlPortWriteToFile`;
+- cookie authentication; `TAKEOWNERSHIP` and `__OwningControllerProcess`,
+  so tor quits when Summit does even if Summit crashes;
+- `ClientOnly`, `AvoidDiskWrites`, `DormantCanceledByStartup`;
+- bridges: `UseBridges 1`, `ClientTransportPlugin meek_lite,obfs2,obfs3,
+  obfs4,scramblesuit,webtunnel,snowflake exec …/lyrebird` and the `Bridge`
+  lines (built-in ones from `lib/summit-tor/bridges.json`).
+
+It follows bootstrap with `SETEVENTS STATUS_CLIENT` and `GETINFO
+status/bootstrap-phase`, and gives up after 60 s without progress following
+a warning, or 180 s in all. The last Tor window closing stops tor (its owning control connection
+closed, SIGTERM, SIGKILL after 2 s) and releases the session.
+
+### The session (`main.cpp` TorContext, engine)
+
+The Tor windows' `BWebKitContext` is ephemeral, separate from the private
+windows' one. Its network settings (`tor::EngineSettingsJSON`) are only
+tor's SOCKS port with names resolved by tor (`socks5h`): curl's proxy has no
+bypass list, there is no DNS-over-HTTPS and no DNS prefetching, and the
+network process ignores prefetch requests from the session. In the engine
+(`USE(SUMMIT)`, `CurlNetworkSettingsHaiku.cpp`):
+
+- **circuit isolation per site**: each request's SOCKS user name is the
+  registrable domain of its top-level page, and its password the session's
+  random secret with that site's generation; `IsolateSOCKSAuth` puts
+  different credentials on different circuits. "New Tor Connection for This
+  Site" raises the site's generation.
+- **no WebRTC, no WebTransport, no HTTP/3** in the session (nothing that
+  could leave outside the proxy).
+- **strictest fingerprinting protection** whatever the site's shields say;
+  the Safari macOS user agent; the window's page area rounded down to
+  multiples of 200 × 100 (at least 600 × 400), as Tor Browser's new
+  windows are.
+- **no extensions**, not even those allowed in private windows: the
+  session has an extension controller of its own with nothing loaded. An
+  extension's background page runs in the normal session, outside Tor, and
+  would see the Tor tabs' addresses and could load them in the clear, so
+  Summit does not offer to allow one (Brave does, per extension).
+- Safe Browsing checks addresses against lists kept on disk: no address
+  leaves Summit. Its list downloads and the update checks are the
+  application's own requests, the same with or without Tor windows, and
+  never use the session.
+
+### Onion names
+
+- Outside the Tor session, a request, stream or DNS prefetch for a
+  `.onion` host is refused before any lookup (error domain `SummitOnion`,
+  `LoadFailure::Onion` in `core/LoadError.cpp`).
+- `http://*.onion` is a potentially trustworthy origin: a secure context,
+  with secure cookies and service workers.
+- HTTPS-First does not try `https://` first on onion hosts.
+- A request from an onion page to another host carries no `Referer`, and
+  `Origin: null`.
+- Onion addresses do not go into history (any window), saved sessions (an
+  onion tab of a normal window reopens on the home page), or favicons (the
+  Tor session keeps none). Crash reports hold no page addresses.
+- `Onion-Location` is read from main-frame https responses only, and
+  offered only for an http(s) onion address without credentials
+  (`tor::OnionLocationOffer`).
+
+## The summit_tor package (airos-ci `summit/build-tor.sh`)
+
+Built with every Summit build for each architecture and target, published
+with Summit's packages:
+
+- tor from `airos-works/tor` (release tarball 0.4.9.18 with the HaikuPorts
+  patchset), client only, libevent (`airos-works/libevent`, 2.1.13 with the
+  HaikuPorts patchset) linked in statically, linked against the OpenSSL the
+  engine uses;
+- lyrebird from `airos-works/lyrebird` (branch `airos`: a minimal
+  `golang.org/x/sys/unix` for Haiku and interface enumeration for pion,
+  needed by Snowflake's WebRTC), built with the air/OS Go toolchain without
+  cgo;
+- `bridges.json`: Tor Browser's built-in bridges, pinned in airos-ci
+  (`summit/tor/bridges.json`, from the moat `circumvention/builtin`
+  endpoint).
+
+## Tests
+
+`tests/TorTests.cpp` (host): onion names and v3 checksums, Onion-Location
+offers, bridge lines, settings, torrc, the control protocol, engine
+settings, rounded sizes, the connecting and error pages. `CoreTests` and
+`UpdateCheckTests` cover bare onion addresses, the onion load error and the
+`summit_tor` release asset.
+
+Checked on the X399 (air/OS x86_64, 4 December 2026), with the CI-built
+`summit_tor` 0.4.9.18-4:
+
+- check.torproject.org: "Congratulations. This browser is configured to use
+  Tor."; the user agent is Safari's on macOS, the page area and screen
+  1000 × 500, no `RTCPeerConnection` or `WebTransport`.
+- tcpdump on the wired interface while a Tor window loaded three new sites
+  and a normal window tried an onion address: no DNS query for any of
+  them, and the only connections to the internet were tor's two relays.
+- Different sites got different exits; New Tor Connection for This Site
+  changed only that site's.
+- DuckDuckGo's onion (https) and the Tor Project's (http, a secure
+  context that takes `Secure` cookies) load, with the onion lock. A link
+  and a form from an onion page to a clearnet echo service carried no
+  `Referer`, and the POST `Origin: null`. Onion addresses tried in a
+  normal window got the onion error page and no lookup.
+- Onion-Location on torproject.org and brave.com: the button opens the
+  onion address (in a new Tor window from a normal window, starting tor
+  when needed); with the automatic setting, a Tor window goes there itself.
+- Bridges: built-in obfs4 (15 s to connect), Snowflake (30 s), meek
+  (25 s), and a pasted obfs4 line, each confirmed by check.torproject.org.
+  WebTunnel is built into lyrebird but was not tried: Tor Browser has no
+  built-in WebTunnel bridges, and getting one needs bridges.torproject.org.
+- Closing the last Tor window ended tor and lyrebird. No onion address in
+  the profile's history, session, favicons or link-privacy files.
+
+Not done, compared with Tor Browser:
+
+- The time zone is the system's (Tor Browser reports UTC), and the
+  language list is the system's.
+- Requesting bridges through moat or Lox (#332's optional part).
+- An onion site's `fetch()` to a clearnet API that echoes the `Origin`
+  back fails CORS (it gets `Origin: null`); `Access-Control-Allow-Origin:
+  *` works.

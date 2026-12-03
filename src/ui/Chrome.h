@@ -19,7 +19,7 @@ namespace summit {
 class Bookmarks;
 struct BookmarkNode;
 struct PageRecord;
-enum class Icon { Back, Forward, Reload, Stop, Plus, Bookmark, BookmarkFilled, Downloads, Home, More, Go, Lock, LockWarning, Reader, ReaderActive, Translate, TranslateActive, Feed };
+enum class Icon { Back, Forward, Reload, Stop, Plus, Bookmark, BookmarkFilled, Downloads, Home, More, Go, Lock, LockWarning, Reader, ReaderActive, Translate, TranslateActive, Feed, Onion };
 // The look of the browser's own controls, for every window: true draws them
 // like other Haiku applications (BControlLook buttons and tabs), false keeps
 // the flat, Safari-like look.
@@ -39,13 +39,16 @@ constexpr uint32 kTabGroupMenu = 'tgmn';
 // ordinary ones. The window registers itself; its views look it up.
 void SetPrivateWindow(const BWindow* window, bool privateBrowsing);
 bool IsPrivateWindow(const BWindow* window);
+// Tor windows (#330) are private windows in colours of their own.
+void SetTorWindow(const BWindow* window, bool tor);
+bool IsTorWindow(const BWindow* window);
 // The colours the browser's own bars and buttons use in a view's window.
 struct ChromeColors {
     rgb_color panel, text, control, controlText;
     bool privateBrowsing;
 };
 ChromeColors ChromeColorsFor(const BView* view);
-ChromeColors ChromeColorsFor(bool privateBrowsing);
+ChromeColors ChromeColorsFor(bool privateBrowsing, bool tor = false);
 class ToolButton : public BButton {
 public:
     ToolButton(const char* name, const char* tooltip, Icon icon, uint32 message);
@@ -90,14 +93,17 @@ public:
 private:
     bool fHover = false;
 };
-// "Private" with a mask, at the end of a private window's toolbar.
+// "Private" with a mask, at the end of a private window's toolbar; "Tor"
+// with an onion in a Tor window's.
 class PrivateBadge : public BView {
 public:
-    PrivateBadge();
+    explicit PrivateBadge(bool tor = false);
     void Draw(BRect update) override;
     BSize MinSize() override;
     BSize MaxSize() override;
     BSize PreferredSize() override;
+private:
+    bool fTor;
 };
 #if SUMMIT_MODERN_WEBKIT
 class ExtensionActionButton : public BButton {

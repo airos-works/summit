@@ -48,6 +48,18 @@ static rgb_color Mix(rgb_color a, rgb_color b, float amount)
 namespace {
 std::mutex sPrivateWindowsLock;
 std::set<const BWindow*> sPrivateWindows;
+std::set<const BWindow*> sTorWindows;
+}
+void SetTorWindow(const BWindow* window, bool tor)
+{
+    std::lock_guard lock(sPrivateWindowsLock);
+    if (tor) sTorWindows.insert(window);
+    else sTorWindows.erase(window);
+}
+bool IsTorWindow(const BWindow* window)
+{
+    std::lock_guard lock(sPrivateWindowsLock);
+    return window && sTorWindows.contains(window);
 }
 void SetPrivateWindow(const BWindow* window, bool privateBrowsing)
 {
@@ -60,8 +72,12 @@ bool IsPrivateWindow(const BWindow* window)
     std::lock_guard lock(sPrivateWindowsLock);
     return window && sPrivateWindows.contains(window);
 }
-ChromeColors ChromeColorsFor(bool privateBrowsing)
+ChromeColors ChromeColorsFor(bool privateBrowsing, bool tor)
 {
+    // Tor windows: a dark slate, so that they are told from private (purple)
+    // ones at a glance.
+    if (tor)
+        return { {30, 36, 52, 255}, {236, 240, 248, 255}, {58, 68, 94, 255}, {246, 248, 252, 255}, true };
     if (privateBrowsing)
         return { {64, 42, 104, 255}, {243, 238, 252, 255}, {104, 76, 156, 255}, {250, 247, 255, 255}, true };
     return { ui_color(B_PANEL_BACKGROUND_COLOR), ui_color(B_PANEL_TEXT_COLOR),
@@ -69,7 +85,7 @@ ChromeColors ChromeColorsFor(bool privateBrowsing)
 }
 ChromeColors ChromeColorsFor(const BView* view)
 {
-    return ChromeColorsFor(view && IsPrivateWindow(view->Window()));
+    return ChromeColorsFor(view && IsPrivateWindow(view->Window()), view && IsTorWindow(view->Window()));
 }
 
 // A real Haiku push button: frame and background from BControlLook.
@@ -304,6 +320,12 @@ void ToolButton::Draw(BRect update)
             FillEllipse(BPoint(c.x - 5, c.y + 5), 2, 2);
             StrokeArc(BPoint(c.x - 7, c.y + 7), 7, 7, 0, 90);
             StrokeArc(BPoint(c.x - 7, c.y + 7), 13, 13, 0, 90); break;
+        case Icon::Onion:
+            // Tor's onion: rings round a centre, a sprout on top (#331).
+            StrokeEllipse(BPoint(c.x, c.y + 1), 7, 7);
+            StrokeEllipse(BPoint(c.x, c.y + 1), 4, 4);
+            FillEllipse(BPoint(c.x, c.y + 1), 1.5f, 1.5f);
+            line(0, -6, 3, -9); break;
     }
     SetPenSize(1);
     SetDrawingMode(B_OP_COPY);
@@ -445,15 +467,17 @@ void VpnButton::Draw(BRect update)
 }
 #endif
 
-PrivateBadge::PrivateBadge() : BView("private-badge", B_WILL_DRAW)
+PrivateBadge::PrivateBadge(bool tor) : BView(tor ? "tor-badge" : "private-badge", B_WILL_DRAW), fTor(tor)
 {
     SetViewColor(B_TRANSPARENT_COLOR);
-    SetToolTip("Private window: Summit forgets its pages, cookies and site data when the last private window closes.");
+    SetToolTip(tor ? "Private window with Tor: its pages connect through the Tor network, and Summit forgets them, their "
+                     "cookies and site data when the last Tor window closes."
+                   : "Private window: Summit forgets its pages, cookies and site data when the last private window closes.");
 }
 BSize PrivateBadge::MinSize()
 {
     BFont font(be_bold_font);
-    return BSize(std::ceil(font.StringWidth("Private")) + 44, ToolButtonSize().Height());
+    return BSize(std::ceil(font.StringWidth(fTor ? "Tor" : "Private")) + 44, ToolButtonSize().Height());
 }
 BSize PrivateBadge::MaxSize() { return MinSize(); }
 BSize PrivateBadge::PreferredSize() { return MinSize(); }
@@ -463,24 +487,37 @@ void PrivateBadge::Draw(BRect)
     SetHighColor(colors.panel);
     FillRect(Bounds());
     const BRect pill = Bounds().InsetByCopy(1, 3);
-    const rgb_color fill = colors.privateBrowsing ? rgb_color{132, 96, 196, 255} : rgb_color{110, 80, 170, 255};
+    // Tor's purple for Tor windows.
+    const rgb_color fill = fTor ? rgb_color{125, 70, 152, 255}
+        : colors.privateBrowsing ? rgb_color{132, 96, 196, 255} : rgb_color{110, 80, 170, 255};
     SetHighColor(fill);
     FillRoundRect(pill, pill.Height() / 2, pill.Height() / 2);
-    // A domino mask.
-    SetHighColor(255, 255, 255);
     const float cy = std::floor((pill.top + pill.bottom) / 2) + 0.5f;
     const float x = pill.left + 9;
-    FillRoundRect(BRect(x, cy - 4.5f, x + 18, cy + 4.5f), 4.5f, 4.5f);
-    SetHighColor(fill);
-    FillEllipse(BPoint(x + 5, cy), 2.8f, 2.1f);
-    FillEllipse(BPoint(x + 13, cy), 2.8f, 2.1f);
+    SetHighColor(255, 255, 255);
+    if (fTor) {
+        // An onion: rings round a centre, with a sprout on top.
+        SetPenSize(1.4f);
+        const BPoint centre(x + 9, cy + 1);
+        StrokeEllipse(centre, 6.5f, 6.5f);
+        StrokeEllipse(centre, 4.2f, 4.2f);
+        FillEllipse(centre, 2, 2);
+        StrokeLine(BPoint(centre.x, centre.y - 6.5f), BPoint(centre.x + 2.5f, centre.y - 9.5f));
+        SetPenSize(1);
+    } else {
+        // A domino mask.
+        FillRoundRect(BRect(x, cy - 4.5f, x + 18, cy + 4.5f), 4.5f, 4.5f);
+        SetHighColor(fill);
+        FillEllipse(BPoint(x + 5, cy), 2.8f, 2.1f);
+        FillEllipse(BPoint(x + 13, cy), 2.8f, 2.1f);
+    }
     BFont font(be_bold_font);
     SetFont(&font);
     font_height metrics;
     font.GetHeight(&metrics);
     SetHighColor(255, 255, 255);
     SetDrawingMode(B_OP_OVER);
-    DrawString("Private", BPoint(x + 24, std::floor(cy + (metrics.ascent - metrics.descent) / 2)));
+    DrawString(fTor ? "Tor" : "Private", BPoint(x + 24, std::floor(cy + (metrics.ascent - metrics.descent) / 2)));
     SetDrawingMode(B_OP_COPY);
 }
 

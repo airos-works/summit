@@ -4,6 +4,7 @@
 // pop-ups (#73), app links from redirects (#64), Picture in Picture (#74),
 // spelling (#66), saved passwords (#67) and printing (#65).
 #include "BrowserWindow.h"
+#include "core/Tor.h"
 #include "Chrome.h"
 #include "DownloadList.h"
 #include "FeatureMessages.h"
@@ -380,6 +381,7 @@ void BrowserWindow::TabDraggedOut(int64 id, BPoint where)
     transfer.AddInt64("id", id);
     transfer.AddPoint("where", where);
     transfer.AddBool("private", fPrivate);
+    transfer.AddBool("tor", fTor);
     transfer.AddBool("last", fTabs.size() == 1);
     be_app->PostMessage(&transfer);
 }
@@ -1033,6 +1035,8 @@ void BrowserWindow::WebAppInstalled(const BMessage& message)
 // chrome.history (#106). Times are milliseconds since the epoch, as in Chrome.
 void BrowserWindow::RecordVisit(const PageRecord& visit, uint32 transition)
 {
+    // Onion sites (#331) never go into history, whatever window.
+    if (tor::IsOnionURL(visit.url)) return;
     std::optional<PageRecord> recorded;
     fShared->Change([&](Profile& profile) -> uint32 {
         if (!(transition ? profile.VisitWithTransition(visit, transition) : profile.Visit(visit))) return 0;

@@ -194,6 +194,11 @@ BView* Glue() { return nullptr; }
 const char* BrowserWindow::NormalUserAgent(const Tab& tab) const
 {
     if (fMobile && !tab.desktopSite) return summit::MobileUserAgent();
+#if SUMMIT_MODERN_WEBKIT
+    // Tor windows (#330) say what most WebKit browsers say: Safari on a Mac,
+    // never Haiku, whatever Preferences choose.
+    if (fTor) return FindUserAgentPreset("safari-macos").agent;
+#endif
     return fShared->Read([](const Profile& profile) { return FindUserAgentPreset(profile.userAgent).agent; });
 }
 

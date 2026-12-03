@@ -4,6 +4,8 @@
 #include "McpService.h"
 #include "BrowserWindow.h"
 #include "FeedService.h"
+#include "Messages.h"
+#include <Application.h>
 #include "core/BuildTarget.h"
 #include <WebKit/WebKitInfo.h>
 #include <WebKit/WebKitView.h>
@@ -263,6 +265,28 @@ void RegisterMcpBrowserTools(mcp::Server& server, const std::shared_ptr<McpConte
             return ToolResult::Data(McpAsk(ref.window, {{"action", "open"}, {"url", mcp::StringArgument(arguments, "url")},
                 {"select", mcp::BooleanArgument(arguments, "select", true)},
                 {"container", mcp::IntegerArgument(arguments, "container", 0)}}, 3000000, "The window"));
+        }, false});
+
+    server.Add({"open_window",
+        "Opens a browser window: normal, private, or a private window with Tor (#330), with an address or the new tab page.",
+        Schema().String("url", "Address; omitted: the new tab page", false)
+            .Enum("kind", "normal (default), private or tor", {"normal", "private", "tor"}),
+        [](const Json& arguments) {
+            const std::string kind = mcp::HasArgument(arguments, "kind") ? mcp::StringArgument(arguments, "kind") : "normal";
+            BMessage request(kNewWindow);
+            if (mcp::HasArgument(arguments, "url")) request.AddString("url", mcp::StringArgument(arguments, "url").c_str());
+            request.AddBool("private", kind != "normal");
+            request.AddBool("tor", kind == "tor");
+            be_app->PostMessage(&request);
+            return ToolResult::Data({{"ok", true}, {"kind", kind}});
+        }, false});
+
+    server.Add({"tor",
+        "Tor windows (#330): new_circuit gives the tab's site new Tor circuits and reloads it (File › New Tor Connection "
+        "for This Site). Tor's state is in each Tor window's torState (tabs tool).",
+        Schema().Enum("action", "What to do", {"new_circuit"}, true).String("tab", kTabArgument),
+        [](const Json& arguments) {
+            return ToolResult::Data(AskTab(McpResolveTab(arguments), {{"action", "new_tor_circuit"}}));
         }, false});
 
     server.Add({"navigate",

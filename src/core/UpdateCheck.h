@@ -44,6 +44,9 @@ struct InstalledBuild {
     // From the browser's and the engine's SYS:PACKAGE; nothing when the file
     // does not come from a package (a bundle or a build of one's own).
     std::optional<PackageVersion> summit, webkit;
+    // The Tor component (summit_tor, #330), when it is installed from its
+    // package: an update installs its new version along with the others.
+    std::optional<PackageVersion> tor;
     // The browser's package file (SYS:PACKAGE_FILE) and the folder it is in.
     std::string packageFile, packagesDirectory;
     // Installed in the home folder's packages (pkgman install -H).
@@ -104,6 +107,8 @@ struct ReleasePackage {
 };
 struct ReleaseBuild {
     ReleasePackage summit, webkit;
+    // The Tor component of the same build, when the release has one.
+    std::optional<ReleasePackage> tor;
     std::string commit;
     // The SHA256SUMS file of the release, if it has one (checked before installing).
     std::optional<ReleaseAsset> checksumFile;

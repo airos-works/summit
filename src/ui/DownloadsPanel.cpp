@@ -1,6 +1,8 @@
 #include "DownloadsPanel.h"
 #if SUMMIT_MODERN_WEBKIT
 #include "Messages.h"
+#include "Chrome.h"
+#include <Alert.h>
 #include <WebKit/WebKitView.h>
 #include <Application.h>
 #include <Bitmap.h>
@@ -396,7 +398,7 @@ DownloadsPanel::DownloadsPanel(BWindow* owner, bool privateBrowsing, BRect ancho
     : BWindow(BRect(0, 0, 100, 100), "Downloads", B_BORDERED_WINDOW_LOOK, B_FLOATING_SUBSET_WINDOW_FEEL,
         B_NOT_MOVABLE | B_NOT_CLOSABLE | B_NOT_ZOOMABLE | B_NOT_MINIMIZABLE | B_NOT_RESIZABLE
             | B_WILL_ACCEPT_FIRST_CLICK | B_ASYNCHRONOUS_CONTROLS | B_AUTO_UPDATE_SIZE_LIMITS | B_CLOSE_ON_ESCAPE)
-    , fOwner(owner), fPrivate(privateBrowsing), fAnchor(anchor), fWidth(width), fMenusCancelled(std::move(menusCancelled))
+    , fOwner(owner), fPrivate(privateBrowsing), fTor(IsTorWindow(owner)), fAnchor(anchor), fWidth(width), fMenusCancelled(std::move(menusCancelled))
 {
     fList = new DownloadsView;
     fList->SetMenusCancelled(fMenusCancelled);
@@ -476,6 +478,15 @@ void DownloadsPanel::Act(uint32 what, uint64 identifier)
     if (!entry) return;
     switch (what) {
     case kOpenDownload: {
+        if (fTor) {
+            auto* alert = new BAlert("Open Download",
+                "Another application opens this file outside Tor. If the file loads anything from the internet (a "
+                "document's images or fonts, a playlist, a media stream), it does so without Tor, which shows sites "
+                "your real address.\n\nOpen it anyway?",
+                "Cancel", "Open", nullptr, B_WIDTH_AS_USUAL, B_WARNING_ALERT);
+            alert->SetShortcut(0, B_ESCAPE);
+            if (alert->Go() != 1) return;
+        }
         entry_ref ref;
         if (get_ref_for_path(entry->path.c_str(), &ref) == B_OK && be_roster->Launch(&ref) != B_OK) {
             // No application for its type: show it in Tracker instead.

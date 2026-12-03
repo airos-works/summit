@@ -32,6 +32,7 @@ LoadFailure ClassifyLoadFailure(const std::string& domain, int code)
         }
     }
     if (domain == "SummitSecureDNS") return LoadFailure::SecureDNS;
+    if (domain == "SummitOnion") return LoadFailure::Onion;
     if (IsMediaTakeover(domain, code)) return LoadFailure::None;
     // WebKit's own: 100 a type it hands to a download, 102 a policy change
     // (a download or another application took the address over).
@@ -97,6 +98,10 @@ LoadFailureText DescribeLoadFailure(LoadFailure failure, const std::string& url,
             "be unreachable from this network: try again, or choose Automatic there."
             + (detail.empty() ? std::string() : " (" + detail + ")")};
     }
+    case LoadFailure::Onion:
+        return {"This is an onion site", host + " is a Tor onion service, which only the Tor network reaches. Summit "
+            "opens onion sites in private windows with Tor and never looks them up or connects to them from other "
+            "windows."};
     case LoadFailure::None:
     case LoadFailure::Other:
         break;

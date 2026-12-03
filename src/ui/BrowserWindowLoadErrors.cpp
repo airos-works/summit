@@ -4,6 +4,7 @@
 // that failed for want of a network loads again by itself when it is back.
 // Also the media document that takes a load over (#95).
 #include "BrowserWindow.h"
+#include "Messages.h"
 #include "FeatureMessages.h"
 #include "core/Protocol.h"
 #include "SharedProfile.h"
@@ -94,7 +95,8 @@ BStringView* TextLine(const char* name, const std::string& text, uint32 truncati
 // What the page area of a tab shows instead of a page that failed to load.
 class LoadErrorView : public BView {
 public:
-    LoadErrorView(int64 tab, const LoadFailureText& text, const std::string& address)
+    // torURL: an onion site's address, which the page offers to open in a Tor window (#331).
+    LoadErrorView(int64 tab, const LoadFailureText& text, const std::string& address, const std::string& torURL = {})
         : BView("load-error", B_WILL_DRAW), fTitle(text.title), fExplanation(text.explanation), fAddress(address)
     {
         SetViewUIColor(B_DOCUMENT_BACKGROUND_COLOR);
@@ -112,12 +114,25 @@ public:
         // the button has the focus, which it gets with the page.
         fRetry = new BButton("retry", "Try Again", retry);
         fRetry->SetExplicitAlignment(BAlignment(B_ALIGN_HORIZONTAL_CENTER, B_ALIGN_MIDDLE));
+        BView* action = fRetry;
+        if (!torURL.empty()) {
+            auto* open = new BMessage(kOpenLinkInNewTorWindow);
+            open->AddString("url", torURL.c_str());
+            fTorButton = new BButton("open-in-tor", "Open in a Tor Window", open);
+            fTorButton->SetExplicitAlignment(BAlignment(B_ALIGN_HORIZONTAL_CENTER, B_ALIGN_MIDDLE));
+            // No Try Again: the address never loads here.
+            fRetry->Hide();
+            auto* buttons = new BGroupView(B_HORIZONTAL, 8);
+            buttons->SetViewUIColor(B_DOCUMENT_BACKGROUND_COLOR);
+            BLayoutBuilder::Group<>(buttons).AddGlue().Add(fTorButton).Add(fRetry).AddGlue();
+            action = buttons;
+        }
         BLayoutBuilder::Group<>(this, B_VERTICAL, 12)
             .AddGlue(1)
             .Add(heading)
             .Add(lines)
             .Add(TextLine("address", address, B_TRUNCATE_MIDDLE))
-            .Add(fRetry)
+            .Add(action)
             .AddGlue(2)
             .SetInsets(16);
         SetExplicitMinSize(BSize(160, 100));
@@ -127,6 +142,7 @@ public:
     {
         BView::AttachedToWindow();
         fRetry->SetTarget(Window());
+        if (fTorButton) fTorButton->SetTarget(Window());
         // A string view asks for the fractional width of its text, and the
         // layout rounds it down: each line lost its last letters to an
         // ellipsis. Whole pixels, with room to spare.
@@ -153,7 +169,7 @@ public:
         if (std::strcmp(fRetry->Label(), label)) fRetry->SetLabel(label);
         fRetry->SetEnabled(!loading);
     }
-    void FocusButton() { fRetry->MakeFocus(); }
+    void FocusButton() { (fTorButton ? fTorButton : fRetry)->MakeFocus(); }
     bool HasFocus(BView* focus) const
     {
         for (; focus; focus = focus->Parent()) if (focus == this) return true;
@@ -162,6 +178,7 @@ public:
 private:
     const std::string fTitle, fExplanation, fAddress;
     BButton* fRetry;
+    BButton* fTorButton = nullptr;
 };
 
 LoadFailure FailureOf(const std::string& domain, int32 code, bool offline)
@@ -231,7 +248,7 @@ void BrowserWindow::ShowLoadErrorView(Tab& tab)
         const std::string address = DisplayURL(tab.errorURL);
         if (!view || !view->Shows(text, address)) {
             // Made afresh for another failure, where it was.
-            auto* made = new LoadErrorView(tab.id, text, address);
+            auto* made = new LoadErrorView(tab.id, text, address, failure == LoadFailure::Onion && !fTor ? tab.errorURL : std::string());
             const bool hadFocus = view && view->HasFocus(CurrentFocus());
             const int32 index = view ? fCards->IndexOfView(view) : -1;
             if (view) {

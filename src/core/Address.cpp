@@ -108,7 +108,7 @@ Address ResolveAddress(std::string_view input)
             auto page = text;
             std::transform(page.begin(), page.end(), page.begin(), [](unsigned char c) { return std::tolower(c); });
             if (page == "summit:home" || page == "summit:history" || page == "summit:bookmarks" || page == "summit:reading-list"
-                || page == "summit:privacy-report" || page == "summit:feeds")
+                || page == "summit:privacy-report" || page == "summit:feeds" || page == "summit:tor")
                 return {page, {}, false};
             // A feed's preview (#335): the feed's address as it was given.
             if (page.starts_with("summit:feed?url=http")) return {"summit:feed?url=" + text.substr(16), {}, false};
@@ -121,7 +121,12 @@ Address ResolveAddress(std::string_view input)
     const bool whitespace = text.find_first_of(" \t\r\n") != std::string::npos;
     const bool domain = host.find('.') != std::string::npos && host.front() != '.'
         && host.back() != '.' && host.find('@') == std::string::npos;
-    if (!whitespace && (local || domain)) return {(local ? "http://" : "https://") + text, {}, false};
+    // Onion services (#331) are mostly plain http, which is a secure context
+    // there: the connection is end-to-end encrypted by Tor. Not https first.
+    std::string bareHost(host.substr(0, host.find(':')));
+    std::transform(bareHost.begin(), bareHost.end(), bareHost.begin(), [](unsigned char c) { return std::tolower(c); });
+    const bool onion = bareHost.size() > 6 && bareHost.ends_with(".onion");
+    if (!whitespace && (local || domain)) return {(local || onion ? "http://" : "https://") + text, {}, false};
     return {SearchURL(text), {}, true};
 }
 }

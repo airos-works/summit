@@ -121,8 +121,15 @@ std::string BrowserWindow::McpRequest(const std::string& text)
     if (action == "summary") {
         json ids = json::array();
         for (const auto& item : fTabs) ids.push_back(item.id);
-        return json{{"key", fKey}, {"private", fPrivate}, {"active", IsActive()}, {"activatedAt", fActivatedAt},
+        return json{{"key", fKey}, {"private", fPrivate}, {"tor", fTor}, {"active", IsActive()}, {"activatedAt", fActivatedAt},
             {"selected", fSelected}, {"tabIds", ids}, {"frame", Rect(Frame())}}.dump();
+    }
+    if (action == "new_tor_circuit") {
+        // File › New Tor Connection for This Site, for the given tab.
+        if (!fTor || !tab) return json{{"error", "not a Tor window's tab"}}.dump();
+        SelectTab(tab->id);
+        PostMessage(kNewTorCircuit);
+        return json{{"ok", true}}.dump();
     }
     if (action == "tabs") {
         json tabs = json::array();
@@ -176,6 +183,11 @@ std::string BrowserWindow::McpRequest(const std::string& text)
             {"workspaces", Workspaces()}, {"address", fAddress->Text()}, {"status", fStatus->Text()},
             {"downloads", fDownloads.size()}, {"closing", fClosingWindow}, {"tabs", tabs},
             {"softwareRenderingNoticePending", fSoftwareRenderingNoticePending}};
+        // Tor windows (#330): tor's state as the window last heard it.
+        if (fTor) {
+            window["tor"] = true;
+            window["torState"] = fTorState;
+        }
         // The bar above the page (save a password or an AutoFill entry, a
         // blocked pop-up...), when it shows.
         if (fNoticeBar && !fNoticeBar->IsHidden(fNoticeBar) && !fNoticeBar->Text().empty()) window["noticeBar"] = fNoticeBar->Text();

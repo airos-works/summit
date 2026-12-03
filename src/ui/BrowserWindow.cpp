@@ -16,6 +16,7 @@
 #include "AddressSuggestions.h"
 #include "DirectWindowRescue.h"
 #include "Messages.h"
+#include "TorService.h"
 #include "SharedProfile.h"
 #include "LinkPrivacyService.h"
 #include "BookmarkEditor.h"
@@ -41,6 +42,7 @@
 #include "core/FeedPages.h"
 #include "TilePages.h"
 #include "core/PrivacyStats.h"
+#include "core/Tor.h"
 #include "core/Suggest.h"
 #include "core/Zoom.h"
 #include "core/PageLanguage.h"
@@ -469,6 +471,11 @@ public:
         fFeed = new ToolButton("feed", "Follow this site's feed", Icon::Feed, kFeedButton);
         AddChild(fFeed);
         fFeed->Hide();
+        // A site's onion service (Onion-Location, #331).
+        fOnionLocation = new ToolButton("onion-location", "Open this site's .onion address in a Tor window", Icon::Onion,
+            kOpenOnionLocation);
+        AddChild(fOnionLocation);
+        fOnionLocation->Hide();
 #endif
     }
 
@@ -478,6 +485,22 @@ public:
     ToolButton* CertificateButton() const { return fCertificate; }
     ToolButton* TranslateButton() const { return fTranslate; }
     ToolButton* FeedButton() const { return fFeed; }
+    void SetOnionLocation(bool visible, const char* tip)
+    {
+        fOnionLocation->SetToolTip(tip);
+        fOnionLocationShown = visible;
+        SetButtonVisible(fOnionLocation, visible && !fMobile);
+    }
+    // A Tor window's onion site (#331): the lock is Tor's onion.
+    void SetOnionSite(bool onion)
+    {
+        if (!onion) return;
+        fCertificate->SetIcon(Icon::Onion);
+        fCertificate->SetToolTip("Onion site: the connection is end-to-end encrypted by Tor");
+        fCertificateShown = true;
+        fCertificateVerified = true;
+        SetButtonVisible(fCertificate, !fMobile);
+    }
     void SetFeed(bool visible, const std::string& tip)
     {
         fFeed->SetToolTip(tip.c_str());
@@ -609,6 +632,7 @@ public:
         SetButtonVisible(fReader, fReaderShown && !mobile);
         SetButtonVisible(fTranslate, fTranslateShown && !mobile);
         SetButtonVisible(fFeed, fFeedShown && !mobile);
+        SetButtonVisible(fOnionLocation, fOnionLocationShown && !mobile);
         ApplyMobileColors();
         InvalidateLayout();
         Invalidate();
@@ -689,7 +713,7 @@ public:
             return;
         }
         if (!HasButton(fShield) && !HasButton(fCertificate) && !HasButton(fReader) && !HasButton(fTranslate)
-            && !HasButton(fFeed)) {
+            && !HasButton(fFeed) && !HasButton(fOnionLocation)) {
             BTextControl::Draw(update);
             return;
         }
@@ -749,6 +773,11 @@ public:
             fFeed->ResizeTo(width, fFullTextFrame.Height());
             text.right -= width + 2;
         }
+        if (HasButton(fOnionLocation)) {
+            fOnionLocation->MoveTo(text.right - width, fFullTextFrame.top);
+            fOnionLocation->ResizeTo(width, fFullTextFrame.Height());
+            text.right -= width + 2;
+        }
         TextView()->MoveTo(text.LeftTop());
         TextView()->ResizeTo(std::max(1.0f, text.Width()), text.Height());
         TextView()->SetTextRect(TextView()->Bounds());
@@ -774,6 +803,8 @@ private:
     bool fTranslateShown = false;
     ToolButton* fFeed = nullptr;
     bool fFeedShown = false;
+    ToolButton* fOnionLocation = nullptr;
+    bool fOnionLocationShown = false;
     BRect fFullTextFrame;
     bool fMobile = false;
     bool fCertificateShown = false, fCertificateVerified = false;
@@ -1079,8 +1110,11 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
 #if SUMMIT_MODERN_WEBKIT
       fWebKitContext(std::move(context)),
 #endif
-      fShared(std::move(profile)), fKey(options.key), fPrivate(options.privateBrowsing), fStartURL(std::move(startURL))
+      fShared(std::move(profile)), fKey(options.key), fPrivate(options.privateBrowsing || options.tor), fTor(options.tor), fStartURL(std::move(startURL))
 {
+#if SUMMIT_MODERN_WEBKIT
+    if (options.tor && !options.torState.empty()) fTorState = nlohmann::json::parse(options.torState, nullptr, false);
+#endif
 #if SUMMIT_MODERN_WEBKIT
     // In a private window only extensions allowed there show (the engine
     // leaves the others out).
@@ -1088,6 +1122,7 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
     fPopup = options.popup;
 #endif
     SetPrivateWindow(this, fPrivate);
+    SetTorWindow(this, fTor);
     ++sOpenWindows;
     {
         std::lock_guard lock(sWindowListLock);
@@ -1143,6 +1178,11 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
     auto* file = new BMenu("File");
     AddItem(file, "New Window", kNewWindow, 'N');
     AddItem(file, "New Private Window", kNewPrivateWindow, 'N', B_SHIFT_KEY);
+#if SUMMIT_MODERN_WEBKIT
+    // Brave's Private Window with Tor (#330).
+    AddItem(file, "New Private Window with Tor", kNewTorWindow, 'N', B_SHIFT_KEY | B_OPTION_KEY);
+    if (fTor) AddItem(file, "New Tor Connection for This Site", kNewTorCircuit, 'U', B_SHIFT_KEY);
+#endif
 #if SUMMIT_MODERN_WEBKIT
     // Browser profiles (#157).
     if (fWebApp.empty()) AddProfileMenu(file);
@@ -1528,9 +1568,9 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
     ShowProfile();
 #endif
     if (fPrivate) {
-        BLayoutBuilder::Group<>(fToolbar).Add(new PrivateBadge);
+        BLayoutBuilder::Group<>(fToolbar).Add(new PrivateBadge(fTor));
         // Views that Summit does not draw itself take the private colours too.
-        const auto colors = ChromeColorsFor(true);
+        const auto colors = ChromeColorsFor(true, fTor);
         const rgb_color panel = colors.panel;
         for (BView* view : std::initializer_list<BView*>{fToolbar, fAddress, statusLine, fStatus, fStatusProgress}) {
             view->SetViewColor(panel);
@@ -1908,6 +1948,15 @@ std::string BrowserWindow::StoredURL(const BString& url) const
         return value == file || (file.rfind("file:///", 0) == 0 && value == "file:" + file.substr(7));
     };
     if (matches(fStartURL)) return "summit:home";
+#if SUMMIT_MODERN_WEBKIT
+    if (fTor) {
+        const std::string torPage = FileURL((fShared->Path().parent_path() / "Pages" / "tor.html").string());
+        const std::string withoutFragment = value.substr(0, value.find('#'));
+        if (matches(torPage) || (withoutFragment != value && (withoutFragment == torPage
+                || (torPage.rfind("file:///", 0) == 0 && withoutFragment == "file:" + torPage.substr(7)))))
+            return "summit:tor";
+    }
+#endif
     if (fPrivate && matches(FileURL((fShared->Path().parent_path() / "Pages" / "private.html").string()))) return "summit:home";
     if (matches(FileURL(GeneratedStartPagePath().string()))) return "summit:home";
     for (const char* page : {kHistoryPage, kBookmarksPage, kReadingListPage, kPrivacyReportPage, kFeedsPage})
@@ -2912,6 +2961,10 @@ void BrowserWindow::Navigate(const std::string& text)
     }
     auto address = keyword ? Address{keyword->url, keyword->error, false} : ResolveAddress(text);
     if (!address.error.empty()) { ShowError(address.error); return; }
+#if SUMMIT_MODERN_WEBKIT
+    // Tor windows search DuckDuckGo's onion service (#330).
+    if (fTor && address.search) address.url = TorSearchURL(text);
+#endif
     if (keyword && IsBookmarkletURL(address.url)) { RunBookmarklet(address.url); return; }
     if (IsExternalScheme(URLScheme(address.url))) {
         if (auto* tab = ActiveTab()) fProtocolHandlers->Open(address.url, tab->id, tab->url);
@@ -3951,6 +4004,12 @@ void BrowserWindow::RefreshChrome()
     static_cast<AddressControl*>(fAddress)->SetCertificate(hasCertificate, hasCertificate
         && active->connectionCertificate.GetBool("verified", false)
         && !active->connectionCertificate.GetBool("mixedContent", false));
+    // Onion sites in Tor windows, and sites that have one (#331).
+    static_cast<AddressControl*>(fAddress)->SetOnionSite(fTor && active && !active->loading && !active->processExited
+        && active->loadError.empty() && tor::IsOnionURL(active->url));
+    static_cast<AddressControl*>(fAddress)->SetOnionLocation(active && !active->onionAddress.empty() && active->url == active->onionPage
+            && !tor::IsOnionURL(active->url),
+        fTor ? "This site has a .onion address: open it" : "This site has a .onion address: open it in a Tor window");
     RefreshShield();
     if (fCertificateWindow.IsValid() && (!hasCertificate || fCertificateTab != active->id
         || fCertificateGeneration != active->loadGeneration
@@ -4004,7 +4063,7 @@ void BrowserWindow::RefreshChrome()
         fBookmarkButton->SetIcon(bookmarked ? Icon::BookmarkFilled : Icon::Bookmark);
         const std::string& shown = tab->ShownTitle();
         const std::string title = !fWebApp.empty() ? (shown.empty() || shown == fWebAppName ? fWebAppName
-            : shown + " — " + fWebAppName) : shown + (fPrivate ? " — Summit Private Browsing" : fAutomated ? " — Summit (Automated)" : " — Summit")
+            : shown + " — " + fWebAppName) : shown + (fTor ? " — Summit Private Browsing with Tor" : fPrivate ? " — Summit Private Browsing" : fAutomated ? " — Summit (Automated)" : " — Summit")
 #if SUMMIT_MODERN_WEBKIT
             + fProfileTitle // Browser profiles (#157).
 #endif
@@ -4012,7 +4071,7 @@ void BrowserWindow::RefreshChrome()
         if (title != Title()) {
             SetTitle(title.c_str());
             std::lock_guard lock(sWindowListLock);
-            for (auto& entry : sWindowList) if (entry.key == fKey) entry.title = fPrivate ? tab->title + " (Private)" : tab->title;
+            for (auto& entry : sWindowList) if (entry.key == fKey) entry.title = fTor ? tab->title + " (Tor)" : fPrivate ? tab->title + " (Private)" : tab->title;
         }
         fBack->SetEnabled(tab->back || (tab->errorView && tab->errorBack) || tab->safetyView); fForward->SetEnabled(tab->forward);
         fReload->SetIcon(tab->loading ? Icon::Stop : Icon::Reload);
@@ -4139,11 +4198,12 @@ void BrowserWindow::ProfileChanged(const BMessage& message)
         RefreshMobileList();
 }
 
-void BrowserWindow::RequestNewWindow(const std::vector<std::string>& urls, bool privateWindow)
+void BrowserWindow::RequestNewWindow(const std::vector<std::string>& urls, bool privateWindow, bool tor)
 {
     BMessage request(kNewWindow);
     for (const auto& url : urls) request.AddString("url", url.c_str());
-    request.AddBool("private", privateWindow);
+    request.AddBool("private", privateWindow || tor);
+    request.AddBool("tor", tor);
     // Cascade from this window.
     request.AddRect("frame", Frame().OffsetByCopy(24, 24));
     be_app->PostMessage(&request);
@@ -4170,6 +4230,12 @@ void BrowserWindow::ShowTabMenu(const BMessage& message)
     auto* pin = item(clicked && clicked->pinned ? "Unpin Tab" : "Pin Tab", kPinTab);
     pin->Message()->AddBool("pinned", !(clicked && clicked->pinned));
     menu->AddItem(pin);
+    // Tor windows (#330): new circuits for the tab's site.
+    if (fTor) {
+        auto* circuit = item("New Tor Connection for This Site", kNewTorCircuit);
+        circuit->SetEnabled(clicked && (clicked->url.rfind("http://", 0) == 0 || clicked->url.rfind("https://", 0) == 0));
+        menu->AddItem(circuit);
+    }
     // Forget This Site… (#328): the tab's site, after asking.
     if (!fPrivate) {
         auto* forget = item("Forget This Site…", kForgetSiteFromTab);
@@ -4658,6 +4724,9 @@ void BrowserWindow::UpdateSplitters()
 std::string BrowserWindow::NewTabAddress() const
 {
     // Private windows open the private browsing page; extensions do not run there.
+#if SUMMIT_MODERN_WEBKIT
+    if (fTor) return "summit:tor";
+#endif
     if (fPrivate) return "summit:home";
     auto page = fShared->NewTabOverride();
     return page.empty() ? HomeAddress() : page;
@@ -4786,6 +4855,11 @@ bool BrowserWindow::WriteInternalPage(const std::string& url, int64 bookmarkQuer
 }
 std::string BrowserWindow::LoadableURL(const std::string& url)
 {
+#if SUMMIT_MODERN_WEBKIT
+    // A Tor window's pages wait for tor on its page (#330); its own home is that page.
+    if (fTor && (url == "summit:tor" || url == "summit:home")) return TorPageURL();
+    if (fTor && !TorReady() && (url.rfind("http://", 0) == 0 || url.rfind("https://", 0) == 0)) return TorPageURL(url);
+#endif
     if (url == "summit:home" && fPrivate) {
         // Written each time, for the search engine chosen now.
         const auto path = fShared->Path().parent_path() / "Pages" / "private.html";
@@ -5404,7 +5478,10 @@ void BrowserWindow::SaveSession()
     if (fPrivate || !fWebApp.empty()) return;
     WindowSession session;
     for (size_t i = 0; i < fTabs.size(); ++i) {
-        session.tabs.push_back({fTabs[i].url, fTabs[i].title});
+        // An onion address a normal window refused (#331) is not written
+        // into the session: its tab reopens on the home page.
+        if (tor::IsOnionURL(fTabs[i].url)) session.tabs.push_back({"summit:home", "New Tab"});
+        else session.tabs.push_back({fTabs[i].url, fTabs[i].title});
         if (fTabs[i].id == fSelected) session.selected = i;
 #if SUMMIT_MODERN_WEBKIT
         if (fTabs[i].pinned && session.pinned == i) ++session.pinned;
@@ -5655,7 +5732,7 @@ void BrowserWindow::MessageReceived(BMessage* message)
 #if SUMMIT_MODERN_WEBKIT
             if (!fWebApp.empty()) {
                 // A web app's window has no tabs: the page opens in an ordinary window.
-                RequestNewWindow({ message->FindString("url", &url) == B_OK ? url : NewTabAddress() }, fPrivate);
+                RequestNewWindow({ message->FindString("url", &url) == B_OK ? url : NewTabAddress() }, fPrivate, fTor);
                 break;
             }
 #endif
@@ -5673,6 +5750,13 @@ void BrowserWindow::MessageReceived(BMessage* message)
         }
         case kNewWindow: RequestNewWindow({ }, false); break;
         case kNewPrivateWindow: RequestNewWindow({ }, true); break;
+#if SUMMIT_MODERN_WEBKIT
+        case kNewTorWindow: RequestNewWindow({ }, true, true); break;
+        case kNewTorCircuit: NewTorCircuit(*message); break;
+        case kOpenOnionLocation: OpenOnionLocation(); break;
+        case B_WEBKIT_ONION_LOCATION: OnionLocationReceived(*message); break;
+        case kTorStateChanged: TorStateChanged(*message); break;
+#endif
         case kCloseWindow: PostMessage(B_QUIT_REQUESTED); break;
         case kTabMenu: ShowTabMenu(*message); break;
         case kTabListMenu: ShowTabListMenu(*message); break;
@@ -5746,6 +5830,7 @@ void BrowserWindow::MessageReceived(BMessage* message)
                 transfer.AddMessenger("window", BMessenger(this));
                 transfer.AddInt64("id", id);
                 transfer.AddBool("private", fPrivate);
+                transfer.AddBool("tor", fTor);
                 transfer.AddBool("last", false);
                 be_app->PostMessage(&transfer);
             } else {
@@ -6174,7 +6259,7 @@ void BrowserWindow::MessageReceived(BMessage* message)
         case kWebAppInstalled: WebAppInstalled(*message); break;
         case kOpenInBrowser:
             if (tab) {
-                RequestNewWindow({ tab->url }, fPrivate);
+                RequestNewWindow({ tab->url }, fPrivate, fTor);
                 if (!fWebApp.empty() && tab->back) tab->view->GoBack();
             }
             break;
@@ -6632,6 +6717,9 @@ void BrowserWindow::MessageReceived(BMessage* message)
             if (message->what == B_WEBKIT_SCHEME_OPEN_REQUESTED && message->GetBool("main_frame", true)
                 && FeedsPageRequest(*tab, source, message->GetString("url", "")))
                 break;
+            if (message->what == B_WEBKIT_SCHEME_OPEN_REQUESTED && message->GetBool("main_frame", true)
+                && TorPageRequest(*tab, source, message->GetString("url", "")))
+                break;
             // An app link's own checks are in SchemeOpenRequested: a redirect
             // reports the page it left as committed_url.
             if (source != tab->url && message->what != B_WEBKIT_SCHEME_OPEN_REQUESTED) break;
@@ -6697,7 +6785,7 @@ void BrowserWindow::MessageReceived(BMessage* message)
         case B_WEBKIT_NEW_PAGE_REQUESTED: NewPageRequested(*message); break;
         case B_WEBKIT_LINK_OPEN_REQUESTED: LinkOpenRequested(*message); break;
         case B_WEBKIT_LINK_HOVERED: LinkHovered(*message); break;
-        case kOpenLink: case kOpenLinkInNewTab: case kOpenLinkInNewWindow: case kOpenLinkInNewPrivateWindow:
+        case kOpenLink: case kOpenLinkInNewTab: case kOpenLinkInNewWindow: case kOpenLinkInNewPrivateWindow: case kOpenLinkInNewTorWindow:
         case kDownloadLink: case kSaveLinkAs: case kSearchFor: {
             const char* url = nullptr;
             if (message->FindString("url", &url) != B_OK || !*url) break;
@@ -6705,8 +6793,9 @@ void BrowserWindow::MessageReceived(BMessage* message)
             // A link opens in the container of the page it is on, or the one chosen.
             else if (message->what == kOpenLinkInNewTab)
                 CreateTab(url, false, nullptr, BackgroundTabIndex(), 0, 0, 0, message->GetUInt32("container", tab ? tab->container : 0));
-            else if (message->what == kOpenLinkInNewWindow) RequestNewWindow({ url }, fPrivate);
+            else if (message->what == kOpenLinkInNewWindow) RequestNewWindow({ url }, fPrivate, fTor);
             else if (message->what == kOpenLinkInNewPrivateWindow) RequestNewWindow({ url }, true);
+            else if (message->what == kOpenLinkInNewTorWindow) RequestNewWindow({ url }, true, true);
             // Selected text is searched for even when it looks like an address.
             else if (message->what == kSearchFor) CreateTab(SearchURL(url), true, nullptr, BackgroundTabIndex());
             else if (message->what == kDownloadLink) {
@@ -7059,7 +7148,7 @@ void BrowserWindow::ShowPageContextMenu(const BMessage& message)
             else delete containers;
         }
         // A private window's links open in private windows.
-        auto* windowItem = new BMenuItem(fPrivate ? "Open Link in New Private Window" : "Open Link in New Window",
+        auto* windowItem = new BMenuItem(fTor ? "Open Link in New Tor Window" : fPrivate ? "Open Link in New Private Window" : "Open Link in New Window",
             withURL(kOpenLinkInNewWindow, link));
         windowItem->SetEnabled(!script);
         menu->AddItem(windowItem);
@@ -7067,6 +7156,11 @@ void BrowserWindow::ShowPageContextMenu(const BMessage& message)
             auto* privateItem = new BMenuItem("Open Link in New Private Window", withURL(kOpenLinkInNewPrivateWindow, link));
             privateItem->SetEnabled(!script);
             menu->AddItem(privateItem);
+        }
+        if (!fTor) {
+            auto* torItem = new BMenuItem("Open Link in New Tor Window", withURL(kOpenLinkInNewTorWindow, link));
+            torItem->SetEnabled(!script && (link.rfind("https://", 0) == 0 || link.rfind("http://", 0) == 0));
+            menu->AddItem(torItem);
         }
         menu->AddSeparatorItem();
         const std::string filename = FileNameFor(link, message.GetString("link_filename", ""));
@@ -7489,6 +7583,7 @@ void BrowserWindow::NewPageRequested(const BMessage& message)
         request.AddString("new_page_url", url.c_str());
         // The page belongs to the opener's context, so it opens in a window of the same kind.
         request.AddBool("private", fPrivate);
+        request.AddBool("tor", fTor);
         request.AddUInt32("container", message.GetUInt32("container", opener->container));
         BRect frame = Frame().OffsetByCopy(24, 24);
         float width, height;

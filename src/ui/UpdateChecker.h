@@ -28,6 +28,15 @@ std::string BuildDescription();
 // transaction by unpacking both packages into a scratch folder; a pretended
 // build always runs dry. SUMMIT_UPDATE_API replaces
 // https://api.github.com/repos/airos-works/summit.
+// The Tor component (summit_tor, #330): downloads the package of the release
+// this build updates from, checks its size, SHA-256 and what it says it is,
+// and installs it with pkgman (where Summit's own packages are), on a thread
+// of its own. target hears kTorInstallProgress ("text") and then
+// kTorInstallDone ("error" when it failed). SUMMIT_UPDATE_DRY_RUN=1 unpacks
+// it into the home folder's non-packaged folder instead of running pkgman.
+constexpr uint32 kTorInstallProgress = 'tipg', kTorInstallDone = 'tidn';
+void InstallTorComponent(BMessenger target);
+
 class UpdateChecker final : public BHandler {
 public:
     struct Settings {

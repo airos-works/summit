@@ -46,6 +46,8 @@ private:
     void Act(uint32 what, uint64 identifier);
     BMessenger fOwner;
     bool fPrivate;
+    // A Tor window's panel (#330) warns before a file opens in another application.
+    bool fTor = false;
     BRect fAnchor;
     float fWidth = 0;
     std::shared_ptr<std::atomic<bool>> fMenusCancelled;

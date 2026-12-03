@@ -157,6 +157,8 @@ int main()
     CHECK(ResolveAddress("").url == "summit:home");
     CHECK(ResolveAddress("  example.com  ").url == "https://example.com");
     CHECK(ResolveAddress("localhost:8080/test").url == "http://localhost:8080/test");
+    CHECK(ResolveAddress("duckduckgogg42xjoc72x3sjasowoarfbgcmvfimaftt6twagswzczad.ONION/about").url == "http://duckduckgogg42xjoc72x3sjasowoarfbgcmvfimaftt6twagswzczad.ONION/about");
+    CHECK(ResolveAddress("summit:tor").url == "summit:tor");
     CHECK(ResolveAddress("[::1]:8000/test").url == "http://[::1]:8000/test");
     CHECK(ResolveAddress("example.com:8443/a").url == "https://example.com:8443/a");
     CHECK(ResolveAddress("HTTPS://example.com/a").url == "https://example.com/a");
@@ -900,6 +902,8 @@ int main()
     CHECK(ClassifyLoadFailure("CurlErrorDomain", 28) == LoadFailure::TimedOut);
     CHECK(ClassifyLoadFailure("CurlErrorDomain", 35) == LoadFailure::Secure);
     CHECK(ClassifyLoadFailure("SummitSecureDNS", 6) == LoadFailure::SecureDNS);
+    CHECK(ClassifyLoadFailure("SummitOnion", 1) == LoadFailure::Onion);
+    CHECK(DescribeLoadFailure(LoadFailure::Onion, "http://duckduckgogg42xjoc72x3sjasowoarfbgcmvfimaftt6twagswzczad.onion/", "").title == "This is an onion site");
     CHECK(DescribeLoadFailure(LoadFailure::SecureDNS, "https://a.example/", "").title == "Secure DNS is unavailable");
     CHECK(ClassifyLoadFailure("CurlErrorDomain", 3) == LoadFailure::Other);
     CHECK(ClassifyLoadFailure("WebKitErrorDomain", 204) == LoadFailure::None && IsMediaTakeover("WebKitErrorDomain", 204));

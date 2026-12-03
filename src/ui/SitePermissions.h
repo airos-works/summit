@@ -27,6 +27,7 @@ public:
     using DecisionSaver = std::function<void(const std::string& permission, const std::string& origin, std::optional<bool> allowed)>;
     SitePermissionService(std::shared_ptr<BWebKitContext>, bool privateBrowsing, std::filesystem::path favicons, DecisionSaver);
     ~SitePermissionService() override;
+    void SetTor(bool tor) { fTor = tor; }
     void MessageReceived(BMessage*) override;
     // A click on one of this context's notifications (from ArgvReceived).
     void NotificationClicked(uint64 identifier);
@@ -46,6 +47,8 @@ private:
     void LocationResult(const BMessage&);
     std::weak_ptr<BWebKitContext> fContext;
     const bool fPrivate;
+    // A Tor window's questions (#330) warn about what the answer reveals.
+    bool fTor = false;
     std::unique_ptr<FaviconCache> fFavicons;
     DecisionSaver fSave;
     // Open prompts by permission and origin; requests that arrive while one

@@ -12,7 +12,7 @@ add_library(summit_core src/core/Address.cpp src/core/Protocol.cpp src/core/Hist
     src/core/ExtensionPackage.cpp src/core/StoreOffer.cpp src/core/DownloadText.cpp src/core/DownloadHistory.cpp src/core/FormHistory.cpp src/core/Favicon.cpp src/core/InternalPages.cpp src/core/Zoom.cpp src/core/Suggest.cpp src/core/DevTools.cpp src/core/DevToolsFormat.cpp src/core/DevToolsElements.cpp src/core/PageSource.cpp
     src/core/Mcp.cpp src/core/McpHttp.cpp src/core/McpInspector.cpp src/core/WebAppManifest.cpp src/core/Feeds.cpp src/core/FeedPages.cpp src/core/TabTiling.cpp src/core/UpdateCheck.cpp src/core/Spelling.cpp src/core/PageLanguage.cpp src/core/TranslationModels.cpp src/core/LoadError.cpp src/core/ProfileLock.cpp src/core/BrowserProfiles.cpp
     src/core/SafeBrowsing.cpp src/core/ReadingList.cpp src/core/ContentBlocker.cpp src/core/Fingerprinting.cpp src/core/PrivacyStats.cpp src/core/LinkPrivacy.cpp src/core/NetworkSettings.cpp src/core/SiteForgetting.cpp
-    src/core/PageProtections.cpp)
+    src/core/PageProtections.cpp src/core/Tor.cpp)
 target_compile_features(summit_core PUBLIC cxx_std_20)
 target_link_libraries(summit_core PUBLIC OpenSSL::Crypto ${CMAKE_DL_LIBS})
 target_link_libraries(summit_core PRIVATE summit_cld2)
@@ -98,6 +98,9 @@ add_test(NAME summit_site_forgetting COMMAND summit_site_forgetting_tests)
 add_executable(summit_privacy_stats_tests tests/PrivacyStatsTests.cpp)
 target_link_libraries(summit_privacy_stats_tests PRIVATE summit_core)
 add_test(NAME summit_privacy_stats COMMAND summit_privacy_stats_tests)
+add_executable(summit_tor_tests tests/TorTests.cpp)
+target_link_libraries(summit_tor_tests PRIVATE summit_core)
+add_test(NAME summit_tor COMMAND summit_tor_tests)
 add_executable(summit_update_tests tests/UpdateCheckTests.cpp)
 target_link_libraries(summit_update_tests PRIVATE summit_core)
 add_test(NAME summit_update COMMAND summit_update_tests)
@@ -174,6 +177,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Haiku")
         src/ui/LinkPrivacyService.cpp src/ui/AppNetwork.cpp src/ui/LinkPrivacyPreferences.cpp src/ui/NetworkPreferences.cpp
         src/ui/ForgettingPreferences.cpp
         src/ui/PrivacyStatsService.cpp src/ui/BrowserWindowPrivacy.cpp src/ui/ShieldPanel.cpp src/ui/BrowserWindowShields.cpp src/ui/ProtectionEvents.cpp
+        src/ui/TorService.cpp src/ui/BrowserWindowTor.cpp src/ui/TorPreferences.cpp
         src/ui/Vpn.cpp src/ui/BrowserWindowVpn.cpp src/ui/TranslateWindow.cpp src/ui/LanguagePreferences.cpp src/ui/FeedService.cpp src/ui/BrowserWindowFeeds.cpp src/ui/BrowserWindowTiling.cpp
         src/ui/ContentBlockerPreferences.cpp src/ui/BlockElementWindow.cpp src/ui/BrowserWindowElementPicker.cpp)
     target_include_directories(Summit PRIVATE ${SUMMIT_WEBKIT_INCLUDE_DIR} /boot/system/develop/headers/private/netservices)

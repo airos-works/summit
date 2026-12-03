@@ -15,6 +15,8 @@
 #include "ContentBlockerService.h"
 #include "FingerprintingPreferences.h"
 #include "ForgettingPreferences.h"
+#include "TorPreferences.h"
+#include "TorService.h"
 #include "LinkPrivacyPreferences.h"
 #include "NetworkPreferences.h"
 #include "ForgettingPreferences.h"
@@ -470,6 +472,12 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
         .Add(SectionTitle("link-privacy-title", "Links and network"))
         .AddGroup(B_VERTICAL, 6).SetInsets(12, 0, 0, 0)
             .Add(fLinkPrivacy = new LinkPrivacyPreferences(fOwner))
+        .End()
+        .AddStrut(6)
+        // Tor windows and bridges (#330-#332).
+        .Add(SectionTitle("tor-title", "Tor"))
+        .AddGroup(B_VERTICAL, 6).SetInsets(12, 0, 0, 0)
+            .Add(fTor = new TorPreferences(fOwner))
         .End()
         .AddStrut(6)
         // Fingerprinting protection (#322, #323).
@@ -1079,6 +1087,11 @@ void PreferencesWindow::MessageReceived(BMessage* message)
             fMakeDefault->SetEnabled(!isDefault);
             break;
         }
+#if SUMMIT_MODERN_WEBKIT
+        case kTorStateChanged:
+            if (fTor) fTor->ShowTorState(nlohmann::json::parse(message->GetString("state", "{}"), nullptr, false));
+            break;
+#endif
         case kShowPreferences:
             if (const char* tab = nullptr; message->FindString("tab", &tab) == B_OK && tab) {
                 // By label: the Browsing tab exists only with the modern engine.
@@ -1086,7 +1099,7 @@ void PreferencesWindow::MessageReceived(BMessage* message)
                 const char* label = name == "browsing" ? "Browsing" : name == "data" ? "History and Data"
                     : name == "sites" ? "Site Permissions" : name == "links" ? "Link Handlers"
                     : name == "developer" ? "Developer" : name == "compatibility" ? "Compatibility"
-                    : name == "privacy" ? "Privacy" : name == "autofill" ? "AutoFill"
+                    : name == "privacy" || name == "tor" ? "Privacy" : name == "autofill" ? "AutoFill"
                     : name == "security" ? "Security" : name == "languages" ? "Languages" : name == "profiles" ? "Profiles" : name == "network" ? "Network" : "General";
                 for (int32 i = 0; i < fTabs->CountTabs(); ++i)
                     if (fTabs->TabAt(i) && fTabs->TabAt(i)->Label() && !std::strcmp(fTabs->TabAt(i)->Label(), label)) fTabs->Select(i);

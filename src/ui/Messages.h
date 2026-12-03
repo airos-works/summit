@@ -210,6 +210,17 @@ constexpr uint32 kNewWindow = 'nwin';
 // A private window (kNewWindow with "private" true). Its pages use a separate,
 // in-memory website data store and leave no history.
 constexpr uint32 kNewPrivateWindow = 'npwn';
+// A private window with Tor (#330): kNewWindow with "tor" (and "private") true.
+constexpr uint32 kNewTorWindow = 'ntwn';
+// File › New Tor Connection for This Site: the window asks the application
+// for new circuits for its page's site ("site"), then reloads the page.
+constexpr uint32 kNewTorCircuit = 'ntcc';
+constexpr uint32 kNewTorCircuitOnApp = 'ntca';
+// The application's tor started, connected or failed ("state": JSON of
+// TorService::State), to the Tor windows. Also kTorStateChanged in TorService.h.
+constexpr uint32 kTorPageAction = 'tpga';
+// The address field's onion button (Onion-Location, #331).
+constexpr uint32 kOpenOnionLocation = 'opol';
 constexpr uint32 kCloseWindow = 'cwin';
 constexpr uint32 kCloseWindowRequest = 'cwrq';
 constexpr uint32 kWindowCloseCancelled = 'wccn';
@@ -246,6 +257,7 @@ constexpr uint32 kOpenLink = 'olnk';
 constexpr uint32 kOpenLinkInNewTab = 'olnt';
 constexpr uint32 kOpenLinkInNewWindow = 'olnw';
 constexpr uint32 kOpenLinkInNewPrivateWindow = 'olnp';
+constexpr uint32 kOpenLinkInNewTorWindow = 'oltw';
 constexpr uint32 kCopyText = 'cptx';
 constexpr uint32 kDownloadLink = 'dlnk';
 constexpr uint32 kSaveLinkAs = 'slas';

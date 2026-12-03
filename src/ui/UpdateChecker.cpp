@@ -172,6 +172,16 @@ InstalledBuild DetectBuild()
         build.summit = package->version;
     if (auto package = ParseVersionedPackage(Attribute(engine, "SYS:PACKAGE")); package && package->name == "summit_webkit")
         build.webkit = package->version;
+    // The Tor component (#330), from the package's folder for the system or the home folder.
+    for (auto which : {B_SYSTEM_LIB_DIRECTORY, B_USER_LIB_DIRECTORY}) {
+        BPath library;
+        if (find_directory(which, &library) != B_OK) continue;
+        if (auto package = ParseVersionedPackage(Attribute(Resolved(std::string(library.Path()) + "/summit-tor/tor"), "SYS:PACKAGE"));
+            package && package->name == "summit_tor") {
+            build.tor = package->version;
+            break;
+        }
+    }
     if (!build.summit) {
         build.problem = "This copy of Summit (" + executable + ") was not installed from a package.";
         return build;
@@ -584,7 +594,12 @@ void InstallBuild(Offer offer, BMessenger window, std::shared_ptr<std::atomic<bo
         if (!mkdtemp(pattern.data())) throw std::runtime_error("Could not make a temporary folder: " + std::string(std::strerror(errno)));
         TemporaryDirectory temporary { pattern };
         auto& build = offer.build;
-        const uint64_t total = build.summit.asset.size + build.webkit.asset.size;
+        // The Tor component (#330) is updated with the others when it is installed.
+        if (!offer.installed.tor) build.tor.reset();
+        std::vector<const ReleasePackage*> packages { &build.webkit, &build.summit };
+        if (build.tor) packages.push_back(&*build.tor);
+        uint64_t total = 0;
+        for (const auto* package : packages) total += package->asset.size;
         // The files, then pkgman's copy of them in the packages folder.
         struct statvfs volume {};
         if (statvfs(temporary.path.c_str(), &volume) == 0) {
@@ -602,7 +617,7 @@ void InstallBuild(Offer offer, BMessenger window, std::shared_ptr<std::atomic<bo
         }
         uint64_t done = 0;
         std::vector<std::filesystem::path> files;
-        for (const auto* package : {&build.webkit, &build.summit}) {
+        for (const auto* package : packages) {
             std::string problem;
             const std::string checksum = ExpectedChecksum(*package, problem);
             if (!problem.empty()) throw std::runtime_error(problem);
@@ -620,7 +635,7 @@ void InstallBuild(Offer offer, BMessenger window, std::shared_ptr<std::atomic<bo
         Report(window, "Checking the packages…", 1);
         const auto installedHaiku = InstalledHaikuVersion();
         size_t index = 0;
-        for (const auto* package : {&build.webkit, &build.summit}) {
+        for (const auto* package : packages) {
             int status = 0;
             const auto output = RunShell("package list -i " + ShellQuote(files[index++].string()), 60000000, status);
             if (status != 0) throw std::runtime_error(package->fileName + " is not a package that can be read:\n" + Tail(output, 600));
@@ -632,9 +647,9 @@ void InstallBuild(Offer offer, BMessenger window, std::shared_ptr<std::atomic<bo
                     + " or later; this system has " + installedHaiku->ToString() + ".");
         }
         if (*cancelled) throw std::runtime_error("cancelled");
-        // Both in one transaction: never one without the other.
-        const std::string install = std::string("pkgman install -y ") + (offer.installed.home ? "-H " : "")
-            + ShellQuote(files[0].string()) + " " + ShellQuote(files[1].string());
+        // All in one transaction: never one without the other.
+        std::string install = std::string("pkgman install -y ") + (offer.installed.home ? "-H " : "");
+        for (size_t i = 0; i < files.size(); ++i) install += (i ? " " : "") + ShellQuote(files[i].string());
         if (offer.dryRun) {
             Report(window, "Test mode: unpacking the packages into a scratch folder…", 1);
             const auto scratch = temporary.path / "scratch";
@@ -683,6 +698,85 @@ void InstallBuild(Offer offer, BMessenger window, std::shared_ptr<std::atomic<bo
     finished.AddBool("changed", changed);
     window.SendMessage(&finished);
 }
+}
+
+void InstallTorComponent(BMessenger target)
+{
+    std::thread([target] {
+        auto report = [&](const std::string& text) {
+            BMessage progress(kTorInstallProgress);
+            progress.AddString("text", text.c_str());
+            target.SendMessage(&progress);
+        };
+        std::string error;
+        try {
+            report("Looking for the Tor component in Summit's release…");
+            const std::string api = ReleaseAPI();
+            const Response response = Get(api + "/releases/tags/" + ReleaseTag(SUMMIT_AIROS), 4 * 1024 * 1024);
+            if (!response.error.empty() && !response.status)
+                throw std::runtime_error("Summit could not reach GitHub (" + response.error + ").");
+            if (response.status != 200 || !response.error.empty())
+                throw std::runtime_error(response.status == 200 ? "GitHub's answer could not be read (" + response.error + ")."
+                    : DescribeGitHubFailure(response.status, response.remaining, response.reset, response.retryAfter, response.body,
+                        std::time(nullptr)));
+            std::string problem;
+            auto release = ParseRelease(response.body, problem);
+            if (!release) throw std::runtime_error(problem);
+            auto build = ChooseReleaseBuild(*release, PackageArchitecture(), problem, !std::getenv("SUMMIT_UPDATE_API"));
+            if (!build) throw std::runtime_error(problem);
+            if (!build->tor)
+                throw std::runtime_error("The release \"" + release->tag + "\" has no Tor component (summit_tor) for "
+                    + PackageArchitecture() + ".");
+            auto& package = *build->tor;
+            if (!std::getenv("SUMMIT_UPDATE_API") && package.asset.url.rfind(kDownloadPrefix, 0) != 0)
+                throw std::runtime_error("GitHub gave an unexpected address for " + package.fileName + ".");
+            if (build->checksumFile) {
+                const Response sums = Get(build->checksumFile->url, 1024 * 1024, false);
+                if (!sums.error.empty() || sums.status != 200) throw std::runtime_error("The release's SHA256SUMS could not be downloaded.");
+                AddChecksums(*build, ParseChecksums(sums.body));
+            }
+            const std::string checksum = ExpectedChecksum(package, problem);
+            if (!problem.empty()) throw std::runtime_error(problem);
+            if (checksum.empty()) throw std::runtime_error("The release gives no SHA-256 checksum for " + package.fileName + ".");
+            BPath temporaryRoot;
+            if (find_directory(B_SYSTEM_TEMP_DIRECTORY, &temporaryRoot) != B_OK) throw std::runtime_error("There is no temporary folder.");
+            std::string pattern = std::string(temporaryRoot.Path()) + "/summit-tor-XXXXXX";
+            if (!mkdtemp(pattern.data())) throw std::runtime_error("Could not make a temporary folder: " + std::string(std::strerror(errno)));
+            TemporaryDirectory temporary { pattern };
+            const auto path = temporary.path / package.fileName;
+            std::atomic<bool> cancelled { false };
+            Download(package, path, checksum, cancelled, [&](uint64_t received) {
+                report("Downloading the Tor component (" + FormatByteProgress(received, package.asset.size) + ")…");
+            });
+            report("Checking the package…");
+            int status = 0;
+            auto output = RunShell("package list -i " + ShellQuote(path.string()), 60000000, status);
+            if (status != 0) throw std::runtime_error(package.fileName + " is not a package that can be read.");
+            const auto info = ParsePackageInfo(output);
+            problem = CheckDownloadedPackage(info, package, PackageArchitecture(), SUMMIT_AIROS);
+            if (!problem.empty()) throw std::runtime_error(problem);
+            if (OSTooOldFor(info, InstalledHaikuVersion()))
+                throw std::runtime_error(package.fileName + " needs a newer system: update it with " + OSUpdaterName(SUMMIT_AIROS) + ".");
+            if (DryRun()) {
+                BPath home;
+                if (find_directory(B_USER_NONPACKAGED_DIRECTORY, &home) != B_OK) throw std::runtime_error("There is no non-packaged folder.");
+                report("Test mode: unpacking the package…");
+                output = RunShell("package extract -C " + ShellQuote(home.Path()) + " " + ShellQuote(path.string()), 300000000, status);
+                if (status != 0) throw std::runtime_error("The package could not be unpacked:\n" + Tail(output, 600));
+            } else {
+                report("Installing the Tor component with pkgman…");
+                const std::string install = std::string("pkgman install -y ") + (CurrentBuild().home ? "-H " : "") + ShellQuote(path.string());
+                output = RunShell(install, 10 * 60 * 1000000LL, status);
+                std::fprintf(stderr, "Summit Tor component: %s (status %d)\n%s\n", install.c_str(), status, Tail(output, 2000).c_str());
+                if (status != 0) throw std::runtime_error("pkgman could not install the Tor component:\n" + Tail(output, 900));
+            }
+        } catch (const std::exception& exception) {
+            error = exception.what();
+        }
+        BMessage done(kTorInstallDone);
+        if (!error.empty()) done.AddString("error", error.c_str());
+        target.SendMessage(&done);
+    }).detach();
 }
 
 struct UpdateChecker::WindowState {

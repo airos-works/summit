@@ -44289,10 +44289,22 @@ index fea0118c87bc57a6e5b0ebdf231c9e86a90e449b..5e38ef6b8158eb39aa1706236f73355e
  
      bool NODELETE isContentConsideredStale() const;
 diff --git a/Source/WebCore/loader/CookieJar.cpp b/Source/WebCore/loader/CookieJar.cpp
-index 7a100df953c393486f1ca28b3da8507ab505cf08..cfbcd70e89d2aef717b0d40a46a2038b39b8ba0f 100644
+index 7a100df953c393486f1ca28b3da8507ab505cf08..8d9e728fb2ead6918662166c84713ea99f008024 100644
 --- a/Source/WebCore/loader/CookieJar.cpp
 +++ b/Source/WebCore/loader/CookieJar.cpp
-@@ -123,7 +123,7 @@ String CookieJar::cookieRequestHeaderFieldValue(Document& document, const URL& u
+@@ -61,6 +61,11 @@ IncludeSecureCookies CookieJar::shouldIncludeSecureCookies(const URL& url)
+ #if HAVE(LOCALHOST_TIED_TO_LOOPBACK)
+     return shouldTreatAsPotentiallyTrustworthy(url) ? IncludeSecureCookies::Yes : IncludeSecureCookies::No;
+ #else
++#if USE(SUMMIT)
++    // http://*.onion is a secure context (Summit #331).
++    if (url.protocolIs("http"_s) && url.host().endsWithIgnoringASCIICase(".onion"_s))
++        return IncludeSecureCookies::Yes;
++#endif
+     return url.protocolIs("https"_s) ? IncludeSecureCookies::Yes : IncludeSecureCookies::No;
+ #endif
+ }
+@@ -123,7 +128,7 @@ String CookieJar::cookieRequestHeaderFieldValue(Document& document, const URL& u
      return result.first;
  }
  
@@ -47899,6 +47911,25 @@ index 2b5a1f91a3545c3e89b88598f829de7aa1a7850d..ed66d7785ac864eae1c10942ff9b1b22
 +    std::atomic<pid_t> m_samplingProfilerThreadID { 0 };
  #endif
  #endif
+ 
+diff --git a/Source/WebCore/page/SecurityOrigin.cpp b/Source/WebCore/page/SecurityOrigin.cpp
+index fb5959dfbfa8560662c7b8abf3531b847f870c63..8733dfbf0412f99dbd36e35ed1337b18fe3078ab 100644
+--- a/Source/WebCore/page/SecurityOrigin.cpp
++++ b/Source/WebCore/page/SecurityOrigin.cpp
+@@ -101,6 +101,14 @@ static bool shouldTreatAsPotentiallyTrustworthy(StringView protocol, StringView
+     if (LegacySchemeRegistry::schemeIsHandledBySchemeHandler(protocol))
+         return true;
+ 
++#if USE(SUMMIT)
++    // An onion service is end-to-end encrypted and authenticated by its
++    // name (Summit #331, as Tor Browser, Brave and Chrome treat it):
++    // http://*.onion is a secure context.
++    if (host.endsWithIgnoringASCIICase(".onion"_s) && (equalLettersIgnoringASCIICase(protocol, "http"_s) || equalLettersIgnoringASCIICase(protocol, "ws"_s)))
++        return true;
++#endif
++
+     return false;
+ }
  
 diff --git a/Source/WebCore/page/Settings.yaml b/Source/WebCore/page/Settings.yaml
 index a1341edd695bb0feafe9275570e26768556af24a..2f2fdb0cd8aca9b04cae0230976d2dbcae0b563d 100644
@@ -107828,7 +107859,7 @@ index 4f56aac50ae6a24ec376d4753db70a00dc2e54f8..4058fc0389076e3737d34ede3eeb952f
  };
  
 diff --git a/Source/WebCore/platform/network/ResourceRequestBase.cpp b/Source/WebCore/platform/network/ResourceRequestBase.cpp
-index 0c4ea15dc9ecf5cd01a9f87ccd4bef423d8552af..daa894dbaa5a81f86e1d4bdbdc6a9f7e582fb094 100644
+index 0c4ea15dc9ecf5cd01a9f87ccd4bef423d8552af..c10ddbe202b972403e5695a18061bddd2f38ca46 100644
 --- a/Source/WebCore/platform/network/ResourceRequestBase.cpp
 +++ b/Source/WebCore/platform/network/ResourceRequestBase.cpp
 @@ -32,6 +32,9 @@
@@ -107851,7 +107882,20 @@ index 0c4ea15dc9ecf5cd01a9f87ccd4bef423d8552af..daa894dbaa5a81f86e1d4bdbdc6a9f7e
  
      updateResourceRequest();
      m_requestData.m_httpHeaderFields = other.httpHeaderFields().isolatedCopy();
-@@ -865,7 +871,21 @@ unsigned initializeMaximumHTTPConnectionCountPerHost()
+@@ -215,6 +221,12 @@ bool ResourceRequestBase::upgradeInsecureRequestIfNeeded(URL& url, ShouldUpgrade
+     // Do not automatically upgrade localhost or IP address connections unless the CSP policy requires it.
+     auto host = url.host();
+     bool isHostLocalhostOrIPaddress = SecurityOrigin::isLocalhostAddress(host) || URL::hostIsIPAddress(host);
++#if USE(SUMMIT)
++    // Onion services (#331) are reached through Tor, end to end encrypted
++    // over plain http: HTTPS-First does not try https first there.
++    if (host.endsWithIgnoringASCIICase(".onion"_s) || equalLettersIgnoringASCIICase(host, "onion"_s))
++        isHostLocalhostOrIPaddress = true;
++#endif
+     if (isHostLocalhostOrIPaddress && shouldUpgradeLocalhostAndIPAddress == ShouldUpgradeLocalhostAndIPAddress::No)
+         return false;
+ 
+@@ -865,7 +877,21 @@ unsigned initializeMaximumHTTPConnectionCountPerHost()
  
  String ResourceRequestBase::cachePartition() const
  {
@@ -107955,7 +107999,7 @@ index 1373e6e9b7b3e517f8570d11022f02a40ce42c27..97f95743448a1c0b9baa0c092916ac81
  }
  
 diff --git a/Source/WebCore/platform/network/curl/CookieJarDB.cpp b/Source/WebCore/platform/network/curl/CookieJarDB.cpp
-index 3c56c7dff8d09bee15b4c67831a44b23f65d5604..d8c694d1c36c25fab34c4d816bc70b6b110b48bc 100644
+index 3c56c7dff8d09bee15b4c67831a44b23f65d5604..c70279df1dbbd0fe9df5e79a49061cb191361bff 100644
 --- a/Source/WebCore/platform/network/curl/CookieJarDB.cpp
 +++ b/Source/WebCore/platform/network/curl/CookieJarDB.cpp
 @@ -31,10 +31,13 @@
@@ -108595,7 +108639,7 @@ index 3c56c7dff8d09bee15b4c67831a44b23f65d5604..d8c694d1c36c25fab34c4d816bc70b6b
  }
  
  bool CookieJarDB::setCookie(const URL& firstParty, const URL& url, const String& body, CookieJarDB::Source source, std::optional<Seconds> cappedLifetime)
-@@ -546,13 +889,23 @@ bool CookieJarDB::setCookie(const URL& firstParty, const URL& url, const String&
+@@ -546,13 +889,28 @@ bool CookieJarDB::setCookie(const URL& firstParty, const URL& url, const String&
      if (url.isEmpty() || body.isEmpty())
          return false;
  
@@ -108609,7 +108653,12 @@ index 3c56c7dff8d09bee15b4c67831a44b23f65d5604..d8c694d1c36c25fab34c4d816bc70b6b
          return false;
  
 +    if (partitioned) {
-+        if (!cookie->secure || !url.protocolIs("https"_s) || !firstParty.isValid()
++        bool secureURL = url.protocolIs("https"_s);
++#if PLATFORM(HAIKU) && USE(SUMMIT)
++        // An onion service's http is a secure context (#331).
++        secureURL = secureURL || (url.protocolIs("http"_s) && url.host().endsWithIgnoringASCIICase(".onion"_s));
++#endif
++        if (!cookie->secure || !secureURL || !firstParty.isValid()
 +            || !firstParty.protocolIsInHTTPFamily() || firstParty.host().isEmpty())
 +            return false;
 +        cookie->partitionKey = Site { firstParty }.toString();
@@ -108620,7 +108669,7 @@ index 3c56c7dff8d09bee15b4c67831a44b23f65d5604..d8c694d1c36c25fab34c4d816bc70b6b
      if (cookie->domain.isEmpty())
          cookie->domain = url.host().convertToASCIILowercase();
  
-@@ -586,6 +939,16 @@ HashSet<String> CookieJarDB::allDomains()
+@@ -586,6 +944,16 @@ HashSet<String> CookieJarDB::allDomains()
      return domains;
  }
  
@@ -108637,7 +108686,7 @@ index 3c56c7dff8d09bee15b4c67831a44b23f65d5604..d8c694d1c36c25fab34c4d816bc70b6b
  bool CookieJarDB::deleteCookie(const String& url, const String& name)
  {
      if (!isEnabled() || !m_database.isOpen())
-@@ -607,12 +970,55 @@ bool CookieJarDB::deleteCookie(const String& url, const String& name)
+@@ -607,12 +975,55 @@ bool CookieJarDB::deleteCookie(const String& url, const String& name)
  
  bool CookieJarDB::deleteCookieInternal(const String& name, const String& domain, const String& path)
  {
@@ -108699,7 +108748,7 @@ index 3c56c7dff8d09bee15b4c67831a44b23f65d5604..d8c694d1c36c25fab34c4d816bc70b6b
  }
  
  bool CookieJarDB::deleteCookies(const String&)
-@@ -624,24 +1030,49 @@ bool CookieJarDB::deleteCookies(const String&)
+@@ -624,24 +1035,49 @@ bool CookieJarDB::deleteCookies(const String&)
  
  bool CookieJarDB::deleteCookiesForHostname(const String& hostname, IncludeHttpOnlyCookies includeHttpOnlyCookies)
  {
@@ -108757,7 +108806,7 @@ index 3c56c7dff8d09bee15b4c67831a44b23f65d5604..d8c694d1c36c25fab34c4d816bc70b6b
  }
  
  SQLiteStatement& CookieJarDB::preparedStatement(const String& sql)
-@@ -654,7 +1085,8 @@ SQLiteStatement& CookieJarDB::preparedStatement(const String& sql)
+@@ -654,7 +1090,8 @@ SQLiteStatement& CookieJarDB::preparedStatement(const String& sql)
  
  bool CookieJarDB::executeSQLStatement(std::unique_ptr<SQLiteStatement>&& statement)
  {
@@ -111128,10 +111177,10 @@ index 2290fd7b85a5bdb4e711c36dc8a61d5f55073f75..25dc3eab1d1e74ef42a7b35bdfb8b27d
  } // namespace WebCore
 diff --git a/Source/WebCore/platform/network/curl/CurlNetworkSettingsHaiku.cpp b/Source/WebCore/platform/network/curl/CurlNetworkSettingsHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..ff40c013abaaf023f5d7830f83ccdaba6ceb9c0e
+index 0000000000000000000000000000000000000000..d305d1f0bb57d3046f129d0c52a1c0303809d129
 --- /dev/null
 +++ b/Source/WebCore/platform/network/curl/CurlNetworkSettingsHaiku.cpp
-@@ -0,0 +1,468 @@
+@@ -0,0 +1,553 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#include "config.h"
@@ -111140,6 +111189,8 @@ index 0000000000000000000000000000000000000000..ff40c013abaaf023f5d7830f83ccdaba
 +#if PLATFORM(HAIKU) && USE(SUMMIT)
 +
 +#include "CurlContext.h"
++#include "HTTPHeaderMap.h"
++#include "HTTPHeaderNames.h"
 +#include "RegistrableDomain.h"
 +#include "ResourceError.h"
 +#include <atomic>
@@ -111252,6 +111303,35 @@ index 0000000000000000000000000000000000000000..ff40c013abaaf023f5d7830f83ccdaba
 +    settings->m_partitions = object->getBoolean("partition"_s).value_or(false);
 +    settings->m_sendsGPC = object->getBoolean("gpc"_s).value_or(false);
 +    settings->m_isProcessDefault = object->getBoolean("processDefault"_s).value_or(false);
++    if (RefPtr tor = object->getObject("tor"_s); tor && settings->m_proxyMode == ProxyMode::Manual && !settings->m_socksProxy.isEmpty()) {
++        // Only tor's SOCKS port, resolving every name; no secure DNS, never
++        // the process's default.
++        settings->m_tor = true;
++        settings->m_httpProxy = { };
++        settings->m_httpsProxy = { };
++        settings->m_socksResolves = true;
++        settings->m_bypass.clear();
++        settings->m_dnsMode = DNSMode::System;
++        settings->m_dohURL = { };
++        settings->m_isProcessDefault = false;
++        settings->m_torSecret = tor->getString("isolation"_s);
++        if (RefPtr sites = tor->getObject("sites"_s)) {
++            for (auto& key : sites->keys()) {
++                auto generation = sites->getString(key);
++                if (generation.isEmpty()) {
++                    if (auto number = sites->getInteger(key))
++                        generation = String::number(*number);
++                }
++                // The application names a page's host; circuits are per
++                // site (the registrable domain), so its key is the site's.
++                // Later requests have higher numbers: the highest wins.
++                auto site = isolationSiteFor(URL { makeString("https://"_s, key, '/') }, { });
++                auto existing = settings->m_torSites.get(site);
++                if (existing.isEmpty() || parseInteger<uint64_t>(generation).value_or(0) > parseInteger<uint64_t>(existing).value_or(0))
++                    settings->m_torSites.set(site, generation);
++            }
++        }
++    }
 +    // Summit's profile is a persistent session of its own, not WebKit's
 +    // default one: its first-party requests keep the process-wide pool too.
 +    if (settings->m_isProcessDefault)
@@ -111268,6 +111348,10 @@ index 0000000000000000000000000000000000000000..ff40c013abaaf023f5d7830f83ccdaba
 +
 +bool CurlNetworkSettingsHaiku::bypassesProxy(const URL& url) const
 +{
++    // A Tor session sends everything to tor: a page must not reach the
++    // machine's or the network's own servers around it.
++    if (m_tor)
++        return false;
 +    auto host = url.host().convertToASCIILowercase();
 +    if (host == "localhost"_s || host == "127.0.0.1"_s || host == "::1"_s || host == "[::1]"_s)
 +        return true;
@@ -111400,7 +111484,46 @@ index 0000000000000000000000000000000000000000..ff40c013abaaf023f5d7830f83ccdaba
 +    return top.string();
 +}
 +
-+bool CurlNetworkSettingsHaiku::apply(CurlHandle& handle, const URL& url, const String& partition, Use use, bool withoutSecureDNS) const
++bool CurlNetworkSettingsHaiku::isOnionHost(StringView host)
++{
++    if (host.endsWith('.'))
++        host = host.left(host.length() - 1);
++    return host.endsWithIgnoringASCIICase(".onion"_s) || equalLettersIgnoringASCIICase(host, "onion"_s);
++}
++
++void stripOnionReferrerHaiku(HTTPHeaderMap& headers, const URL& url)
++{
++    auto leaves = [&](const String& value) {
++        URL from { value };
++        return from.isValid() && CurlNetworkSettingsHaiku::isOnionHost(from.host())
++            && !equalIgnoringASCIICase(from.host(), url.host());
++    };
++    if (auto referrer = headers.get(HTTPHeaderName::Referer); !referrer.isEmpty() && leaves(referrer))
++        headers.remove(HTTPHeaderName::Referer);
++    if (auto origin = headers.get(HTTPHeaderName::Origin); !origin.isEmpty() && origin != "null"_s && leaves(origin))
++        headers.set(HTTPHeaderName::Origin, "null"_s);
++}
++
++bool CurlNetworkSettingsHaiku::allowsHost(const CurlNetworkSettingsHaiku* settings, const URL& url)
++{
++    return !isOnionHost(url.host()) || (settings && settings->m_tor);
++}
++
++ResourceError CurlNetworkSettingsHaiku::onionBlockedError(const URL& url)
++{
++    return ResourceError { "SummitOnion"_s, 1, url, "Onion sites open only in Tor windows"_s };
++}
++
++String CurlNetworkSettingsHaiku::isolationSiteFor(const URL& url, const URL& firstPartyForCookies)
++{
++    const URL& top = firstPartyForCookies.protocolIsInHTTPFamily() && !firstPartyForCookies.host().isEmpty() ? firstPartyForCookies : url;
++    if (top.host().isEmpty())
++        return "--unknown--"_s;
++    RegistrableDomain site { top };
++    return site.isEmpty() ? top.host().convertToASCIILowercase() : site.string();
++}
++
++bool CurlNetworkSettingsHaiku::apply(CurlHandle& handle, const URL& url, const String& partition, Use use, bool withoutSecureDNS, const String& topSite) const
 +{
 +    // Caches: a third party's per top-level site, every non-default
 +    // session's apart from the profile's.
@@ -111425,6 +111548,11 @@ index 0000000000000000000000000000000000000000..ff40c013abaaf023f5d7830f83ccdaba
 +                Locker locker { m_credentialLock };
 +                user = m_proxyUser;
 +                password = m_proxyPassword;
++            }
++            if (m_tor) {
++                // A circuit per top-level site (#330).
++                user = topSite.isEmpty() ? isolationSiteFor(url, { }) : topSite;
++                password = makeString(m_torSecret, ':', m_torSites.get(user));
 +            }
 +            handle.setProxyHaiku(proxy, user, password);
 +            // A WebSocket goes through an HTTP proxy in a CONNECT tunnel.
@@ -111457,6 +111585,12 @@ index 0000000000000000000000000000000000000000..ff40c013abaaf023f5d7830f83ccdaba
 +        if (auto proxy = proxyFor(url); !proxy.isEmpty()) {
 +            // libcurl copies the strings it is given.
 +            curl_easy_setopt(handle, CURLOPT_PROXY, proxy.utf8().legacyCStringPointer());
++            if (m_tor) {
++                auto site = isolationSiteFor(url, { });
++                curl_easy_setopt(handle, CURLOPT_PROXYUSERNAME, site.utf8().legacyCStringPointer());
++                curl_easy_setopt(handle, CURLOPT_PROXYPASSWORD, makeString(m_torSecret, ':', m_torSites.get(site)).utf8().legacyCStringPointer());
++                break;
++            }
 +            Locker locker { m_credentialLock };
 +            if (!m_proxyUser.isEmpty()) {
 +                curl_easy_setopt(handle, CURLOPT_PROXYUSERNAME, m_proxyUser.utf8().legacyCStringPointer());
@@ -111602,20 +111736,22 @@ index 0000000000000000000000000000000000000000..ff40c013abaaf023f5d7830f83ccdaba
 +#endif // PLATFORM(HAIKU) && USE(SUMMIT)
 diff --git a/Source/WebCore/platform/network/curl/CurlNetworkSettingsHaiku.h b/Source/WebCore/platform/network/curl/CurlNetworkSettingsHaiku.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..ec73ef1fa178897b3b0e2257898706136f14b8b6
+index 0000000000000000000000000000000000000000..c8db0a05365f24c14607edd3d1818932d26bca7e
 --- /dev/null
 +++ b/Source/WebCore/platform/network/curl/CurlNetworkSettingsHaiku.h
-@@ -0,0 +1,149 @@
+@@ -0,0 +1,183 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#pragma once
 +
 +#if PLATFORM(HAIKU) && USE(SUMMIT)
 +
++#include <wtf/HashMap.h>
 +#include <wtf/Lock.h>
 +#include <wtf/ThreadSafeRefCounted.h>
 +#include <wtf/URL.h>
 +#include <wtf/Vector.h>
++#include <wtf/text/StringHash.h>
 +#include <wtf/text/WTFString.h>
 +
 +#include <curl/curl.h>
@@ -111623,7 +111759,12 @@ index 0000000000000000000000000000000000000000..ec73ef1fa178897b3b0e225789870613
 +namespace WebCore {
 +
 +class CurlHandle;
++class HTTPHeaderMap;
 +class ResourceError;
++
++// Removes the Referer, and nulls the Origin, of a request from an onion site
++// to another host (#331).
++WEBCORE_EXPORT void stripOnionReferrerHaiku(HTTPHeaderMap&, const URL& destination);
 +
 +// The network settings of one network session (a profile, a container, a
 +// private session), which the application gives as JSON through
@@ -111636,7 +111777,16 @@ index 0000000000000000000000000000000000000000..ec73ef1fa178897b3b0e225789870613
 +//  "dns": {"mode": "system" | "automatic" | "secure",
 +//          "url": "https://dns.example/dns-query", "bootstrap": ["192.0.2.1"]},
 +//  "partition": true,   // third-party network state per top-level site
-+//  "gpc": true}         // Sec-GPC: 1 on every request
++//  "gpc": true,         // Sec-GPC: 1 on every request
++//  "tor": {"isolation": "secret", "sites": {"example.com": "2"}}}
++//
++// "tor" makes it the session of Tor windows (Summit #330): everything goes
++// through the SOCKS proxy (tor's port), localhost too, with the proxy
++// resolving every name; each top-level site gets SOCKS credentials of its
++// own (user: the site, password: the secret and the site's generation), so
++// tor gives each site its own circuit (IsolateSOCKSAuth); a new generation
++// is a new circuit. Only this session loads .onion names: every other one
++// refuses them before any lookup (RFC 7686, #331).
 +//
 +// Requests and WebSocket streams of the session apply them to their libcurl
 +// handle (apply()): the proxy, DNS over HTTPS, and the connection, TLS
@@ -111654,7 +111804,22 @@ index 0000000000000000000000000000000000000000..ec73ef1fa178897b3b0e225789870613
 +    // caches; partition is the top-level site of a third-party request
 +    // (empty for the site's own requests, and when partitioning is off).
 +    // Returns whether names are looked up through DNS over HTTPS.
-+    bool apply(CurlHandle&, const URL&, const String& partition, Use, bool withoutSecureDNS = false) const;
++    // topSite is the request's top-level site (isolationSiteFor), for the
++    // SOCKS credentials of a Tor session.
++    bool apply(CurlHandle&, const URL&, const String& partition, Use, bool withoutSecureDNS = false, const String& topSite = { }) const;
++
++    // The session of Tor windows (#330).
++    bool isTorHaiku() const { return m_tor; }
++    // The site a request's circuit belongs to: the registrable domain (or
++    // host) of its top-level document, else of the request itself.
++    WEBCORE_EXPORT static String isolationSiteFor(const URL& url, const URL& firstPartyForCookies);
++    // A name under .onion (RFC 7686).
++    WEBCORE_EXPORT static bool isOnionHost(StringView host);
++    // Whether a session may connect to url: .onion only in a Tor session.
++    WEBCORE_EXPORT static bool allowsHost(const CurlNetworkSettingsHaiku*, const URL&);
++    // The error of a request to .onion outside a Tor session (domain
++    // "SummitOnion"), which the browser shows as "Open in a Tor Window".
++    WEBCORE_EXPORT static ResourceError onionBlockedError(const URL&);
 +
 +    // A third-party request's partition: the registrable domain of the top
 +    // site when the request goes to another site and partitioning is on.
@@ -111723,6 +111888,9 @@ index 0000000000000000000000000000000000000000..ec73ef1fa178897b3b0e225789870613
 +    bool m_partitions { false };
 +    bool m_sendsGPC { false };
 +    bool m_isProcessDefault { false };
++    bool m_tor { false };
++    String m_torSecret;
++    HashMap<String, String> m_torSites;
 +};
 +
 +// The caches one partition's handles share (#327): DNS answers, TLS session
@@ -111756,7 +111924,7 @@ index 0000000000000000000000000000000000000000..ec73ef1fa178897b3b0e225789870613
 +
 +#endif // PLATFORM(HAIKU) && USE(SUMMIT)
 diff --git a/Source/WebCore/platform/network/curl/CurlRequest.cpp b/Source/WebCore/platform/network/curl/CurlRequest.cpp
-index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..ebee0a701b9b91852aa5858d78dfc76d298bedb0 100644
+index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..fec14d07f197bd8abd213aa0097c1a003ee91e33 100644
 --- a/Source/WebCore/platform/network/curl/CurlRequest.cpp
 +++ b/Source/WebCore/platform/network/curl/CurlRequest.cpp
 @@ -25,30 +25,448 @@
@@ -112346,14 +112514,14 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..ebee0a701b9b91852aa5858d78dfc76d
  /* `this` is protected inside this method. */
  void CurlRequest::callClient(Function<void(CurlRequest&, CurlRequestClient&)>&& task)
  {
-@@ -173,25 +671,112 @@ void CurlRequest::callClient(Function<void(CurlRequest&, CurlRequestClient&)>&&
+@@ -173,25 +671,124 @@ void CurlRequest::callClient(Function<void(CurlRequest&, CurlRequestClient&)>&&
  
  void CurlRequest::runOnMainThread(Function<void()>&& task)
  {
 -    ensureOnMainThread(WTF::move(task));
 +    ensureOnMainThread(std::move(task));
-+}
-+
+ }
+ 
 +#if PLATFORM(HAIKU)
 +void CurlRequest::watchDownloadStallsHaiku(Seconds stallTimeout)
 +{
@@ -112366,9 +112534,9 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..ebee0a701b9b91852aa5858d78dfc76d
 +        if (!isCompletedOrCancelled() && m_curlHandle)
 +            m_curlHandle->setTimeout(stallTimeout);
 +    });
- }
++}
 +#endif
- 
++
  void CurlRequest::runOnWorkerThreadIfRequired(Function<void()>&& task)
  {
      if (isMainThread())
@@ -112381,6 +112549,12 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..ebee0a701b9b91852aa5858d78dfc76d
  CURL* CurlRequest::setupTransfer()
  {
 +#if PLATFORM(HAIKU) && USE(SUMMIT)
++    // .onion names are never looked up, nor sent to another proxy: only a
++    // Tor session's requests reach them (RFC 7686; #331).
++    if (!CurlNetworkSettingsHaiku::allowsHost(m_networkSettingsHaiku.get(), m_request.url())) {
++        m_onionBlockedHaiku = true;
++        return nullptr;
++    }
 +    // A tracker behind an alias of the host (#341): not top documents (as
 +    // uBlock Origin), nor preconnects (nothing is sent).
 +    bool checksCloakAtConnection = false;
@@ -112409,6 +112583,11 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..ebee0a701b9b91852aa5858d78dfc76d
 +#endif
      auto httpHeaderFields = m_request.httpHeaderFields();
      appendAcceptLanguageHeaderIfNeeded(httpHeaderFields);
++#if PLATFORM(HAIKU) && USE(SUMMIT)
++    // An onion site's address does not leave it (#331, as Brave): a request
++    // to another host gets no Referer and a null Origin.
++    stripOnionReferrerHaiku(httpHeaderFields, m_request.url());
++#endif
  
      m_curlHandle = makeUnique<CurlHandle>();
 +#if PLATFORM(HAIKU)
@@ -112426,7 +112605,8 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..ebee0a701b9b91852aa5858d78dfc76d
      m_curlHandle->setURL(m_request.url(), m_localhostAlias);
 +#if PLATFORM(HAIKU) && USE(SUMMIT)
 +    if (m_networkSettingsHaiku)
-+        m_usedSecureDNSHaiku = m_networkSettingsHaiku->apply(*m_curlHandle, m_request.url(), m_partitionHaiku, CurlNetworkSettingsHaiku::Use::Request, m_secureDNSFallbackHaiku);
++        m_usedSecureDNSHaiku = m_networkSettingsHaiku->apply(*m_curlHandle, m_request.url(), m_partitionHaiku, CurlNetworkSettingsHaiku::Use::Request, m_secureDNSFallbackHaiku,
++            m_networkSettingsHaiku->isTorHaiku() ? CurlNetworkSettingsHaiku::isolationSiteFor(m_request.url(), m_request.firstPartyForCookies()) : String());
 +#endif
 +
 +#if PLATFORM(HAIKU)
@@ -112461,7 +112641,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..ebee0a701b9b91852aa5858d78dfc76d
  
      m_curlHandle->appendRequestHeaders(httpHeaderFields);
  
-@@ -209,8 +794,9 @@ CURL* CurlRequest::setupTransfer()
+@@ -209,8 +806,9 @@ CURL* CurlRequest::setupTransfer()
          setupPUT();
      }
  
@@ -112472,7 +112652,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..ebee0a701b9b91852aa5858d78dfc76d
  
      if (m_shouldDisableServerTrustEvaluation)
          m_curlHandle->disableServerTrustEvaluation();
-@@ -218,9 +804,75 @@ CURL* CurlRequest::setupTransfer()
+@@ -218,9 +816,75 @@ CURL* CurlRequest::setupTransfer()
      m_curlHandle->setHeaderCallbackFunction(didReceiveHeaderCallback, this);
      m_curlHandle->setWriteCallbackFunction(didReceiveDataCallback, this);
      m_curlHandle->setDebugCallbackFunction(didReceiveDebugInfoCallback, this);
@@ -112548,7 +112728,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..ebee0a701b9b91852aa5858d78dfc76d
      m_performStartTime = MonotonicTime::now();
  
      return m_curlHandle->handle();
-@@ -262,6 +914,10 @@ size_t CurlRequest::willSendData(char* buffer, size_t blockSize, size_t numberOf
+@@ -262,6 +926,10 @@ size_t CurlRequest::willSendData(char* buffer, size_t blockSize, size_t numberOf
          // Something went wrong so error the job.
          return CURL_READFUNC_ABORT;
      }
@@ -112559,7 +112739,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..ebee0a701b9b91852aa5858d78dfc76d
  
      callClient([totalReadSize = m_formDataStream.totalReadSize(), totalSize = m_formDataStream.totalSize()](CurlRequest& request, CurlRequestClient& client) {
          client.curlDidSendData(request, totalReadSize, totalSize);
-@@ -270,6 +926,27 @@ size_t CurlRequest::willSendData(char* buffer, size_t blockSize, size_t numberOf
+@@ -270,6 +938,27 @@ size_t CurlRequest::willSendData(char* buffer, size_t blockSize, size_t numberOf
      return *sendBytes;
  }
  
@@ -112587,7 +112767,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..ebee0a701b9b91852aa5858d78dfc76d
  // This is being called for each HTTP header in the response. This includes '\r\n'
  // for the last line of the header.
  
-@@ -294,12 +971,19 @@ size_t CurlRequest::didReceiveHeader(String&& header)
+@@ -294,12 +983,19 @@ size_t CurlRequest::didReceiveHeader(String&& header)
          m_didReceiveResponse = false;
          m_response = CurlResponse { };
          m_multipartHandle = nullptr;
@@ -112607,7 +112787,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..ebee0a701b9b91852aa5858d78dfc76d
          m_response.headers.append(WTF::move(header));
          return receiveBytes;
      }
-@@ -343,6 +1027,40 @@ size_t CurlRequest::didReceiveHeader(String&& header)
+@@ -343,6 +1039,40 @@ size_t CurlRequest::didReceiveHeader(String&& header)
  
      m_multipartHandle = CurlMultipartHandle::createIfNeeded(*this, m_response);
  
@@ -112648,7 +112828,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..ebee0a701b9b91852aa5858d78dfc76d
      // Response will send at didReceiveData() or didCompleteTransfer()
      // to receive continueDidRceiveResponse() for asynchronously.
  
-@@ -368,15 +1086,33 @@ size_t CurlRequest::didReceiveData(std::span<const uint8_t> receivedData)
+@@ -368,15 +1098,33 @@ size_t CurlRequest::didReceiveData(std::span<const uint8_t> receivedData)
                      return;
  
                  // Unpause a connection
@@ -112682,7 +112862,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..ebee0a701b9b91852aa5858d78dfc76d
      if (receivedData.size()) {
          if (m_multipartHandle) {
              m_multipartHandle->didReceiveMessage(receivedData);
-@@ -393,7 +1129,7 @@ size_t CurlRequest::didReceiveData(std::span<const uint8_t> receivedData)
+@@ -393,7 +1141,7 @@ size_t CurlRequest::didReceiveData(std::span<const uint8_t> receivedData)
          }
      }
  
@@ -112691,11 +112871,20 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..ebee0a701b9b91852aa5858d78dfc76d
  }
  
  void CurlRequest::didReceiveHeaderFromMultipart(Vector<String>&& headers)
-@@ -446,6 +1182,45 @@ void CurlRequest::didCompleteTransfer(CURLcode result)
+@@ -446,6 +1194,54 @@ void CurlRequest::didCompleteTransfer(CURLcode result)
          return;
      }
  
 +#if PLATFORM(HAIKU) && USE(SUMMIT)
++    if (m_onionBlockedHaiku) {
++        finalizeTransfer();
++        callClient([error = CurlNetworkSettingsHaiku::onionBlockedError(m_request.url())](CurlRequest& request, CurlRequestClient& client) mutable {
++            client.curlDidFailWithError(request, WTF::move(error), CertificateInfo { });
++        });
++        Locker locker { m_statusMutex };
++        m_completed = true;
++        return;
++    }
 +    if (!m_cloakedByHaiku.isEmpty()) {
 +        // Stopped as a cloaked tracker (setupTransfer, cloakCheckCallbackHaiku).
 +        if (netTraceHaiku())
@@ -112737,7 +112926,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..ebee0a701b9b91852aa5858d78dfc76d
      // Newer versions of curl/OpenSSL report CURLE_RECV_ERROR or CURLE_PARTIAL_FILE
      // when a server closes the connection to signal end-of-body on responses with
      // no Content-Length and no chunked encoding. This is valid HTTP/1.1 behavior,
-@@ -475,6 +1250,19 @@ void CurlRequest::didCompleteTransfer(CURLcode result)
+@@ -475,6 +1271,19 @@ void CurlRequest::didCompleteTransfer(CURLcode result)
          }
  
          auto metrics = networkLoadMetrics();
@@ -112757,7 +112946,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..ebee0a701b9b91852aa5858d78dfc76d
  
          finalizeTransfer();
          callClient([networkLoadMetrics = WTF::move(metrics)](CurlRequest& request, CurlRequestClient& client) mutable {
-@@ -484,8 +1272,35 @@ void CurlRequest::didCompleteTransfer(CURLcode result)
+@@ -484,8 +1293,35 @@ void CurlRequest::didCompleteTransfer(CURLcode result)
              client.curlDidComplete(request, WTF::move(networkLoadMetrics));
          });
      } else {
@@ -112793,7 +112982,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..ebee0a701b9b91852aa5858d78dfc76d
  
          CertificateInfo certificateInfo;
          if (auto info = m_curlHandle->certificateInfo())
-@@ -503,13 +1318,108 @@ void CurlRequest::didCompleteTransfer(CURLcode result)
+@@ -503,13 +1339,108 @@ void CurlRequest::didCompleteTransfer(CURLcode result)
      }
  }
  
@@ -112902,7 +113091,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..ebee0a701b9b91852aa5858d78dfc76d
      m_formDataStream.clean();
      m_multipartHandle = nullptr;
      m_curlHandle = nullptr;
-@@ -553,10 +1463,13 @@ void CurlRequest::appendAcceptLanguageHeaderIfNeeded(HTTPHeaderMap& header)
+@@ -553,10 +1484,13 @@ void CurlRequest::appendAcceptLanguageHeaderIfNeeded(HTTPHeaderMap& header)
  
  void CurlRequest::setupPUT()
  {
@@ -112917,7 +113106,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..ebee0a701b9b91852aa5858d78dfc76d
  
      // Disable a "Expect: 100-continue" header
      m_curlHandle->removeRequestHeader("Expect"_s);
-@@ -564,10 +1477,11 @@ void CurlRequest::setupPUT()
+@@ -564,10 +1498,11 @@ void CurlRequest::setupPUT()
  
  void CurlRequest::setupPOST()
  {
@@ -112930,7 +113119,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..ebee0a701b9b91852aa5858d78dfc76d
  
      // Override the default POST Content-Type: header
      if (!m_request.hasHTTPHeader(HTTPHeaderName::ContentType) && !totalSize)
-@@ -632,6 +1546,88 @@ void CurlRequest::completeDidReceiveResponse()
+@@ -632,6 +1567,88 @@ void CurlRequest::completeDidReceiveResponse()
          responseCompletionHandler();
  }
  
@@ -113019,7 +113208,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..ebee0a701b9b91852aa5858d78dfc76d
  NetworkLoadMetrics CurlRequest::networkLoadMetrics()
  {
      ASSERT(m_curlHandle);
-@@ -653,6 +1649,57 @@ NetworkLoadMetrics CurlRequest::networkLoadMetrics()
+@@ -653,6 +1670,57 @@ NetworkLoadMetrics CurlRequest::networkLoadMetrics()
      return WTF::move(*networkLoadMetrics);
  }
  
@@ -113077,7 +113266,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..ebee0a701b9b91852aa5858d78dfc76d
  std::optional<long long> CurlRequest::getContentLength()
  {
      for (const auto& header : m_response.headers) {
-@@ -668,6 +1715,17 @@ std::optional<long long> CurlRequest::getContentLength()
+@@ -668,6 +1736,17 @@ std::optional<long long> CurlRequest::getContentLength()
      return std::nullopt;
  }
  
@@ -113096,7 +113285,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..ebee0a701b9b91852aa5858d78dfc76d
  {
      return static_cast<CurlRequest*>(userData)->willSendData(ptr, blockSize, numberOfBlocks);
 diff --git a/Source/WebCore/platform/network/curl/CurlRequest.h b/Source/WebCore/platform/network/curl/CurlRequest.h
-index 3b060605bbff32f845804a848610eca23dea834c..a7aed85cb6883d73dbf255aab30a94494b30fc14 100644
+index 3b060605bbff32f845804a848610eca23dea834c..b1a6a59fcc46f2ad0bcae2645c17c0e4e6c79236 100644
 --- a/Source/WebCore/platform/network/curl/CurlRequest.h
 +++ b/Source/WebCore/platform/network/curl/CurlRequest.h
 @@ -28,20 +28,34 @@
@@ -113247,7 +113436,7 @@ index 3b060605bbff32f845804a848610eca23dea834c..a7aed85cb6883d73dbf255aab30a9449
  
  
      CurlRequestClient* m_client { };
-@@ -149,23 +226,81 @@ private:
+@@ -149,23 +226,83 @@ private:
      bool m_shouldDisableServerTrustEvaluation { false };
      CurlHandle::LocalhostAlias m_localhostAlias { CurlHandle::LocalhostAlias::Disable };
  
@@ -113305,6 +113494,8 @@ index 3b060605bbff32f845804a848610eca23dea834c..a7aed85cb6883d73dbf255aab30a9449
 +    bool m_usedSecureDNSHaiku { false };
 +    bool m_secureDNSFallbackHaiku { false };
 +    String m_cloakedByHaiku;
++    // A .onion address outside a Tor session (#331): refused before any lookup.
++    bool m_onionBlockedHaiku { false };
 +#endif
 +    // The response's Content-Encoding, undone here: libcurl decodes only
 +    // gzip and deflate, and the system's libcurl has no brotli or zstd.
@@ -114124,7 +114315,7 @@ index 0000000000000000000000000000000000000000..59f374ad848098e03b661974c7932c2c
 +
 +} // namespace WebCore
 diff --git a/Source/WebCore/platform/network/curl/CurlStream.cpp b/Source/WebCore/platform/network/curl/CurlStream.cpp
-index e7708fd8bf2a6a759976953050c4ac007c36f06f..bf2389b5a92928b0e0cdf9d0ccbab382a2a47481 100644
+index e7708fd8bf2a6a759976953050c4ac007c36f06f..41727e692aa9c4ee45986d76485184fde6d886ca 100644
 --- a/Source/WebCore/platform/network/curl/CurlStream.cpp
 +++ b/Source/WebCore/platform/network/curl/CurlStream.cpp
 @@ -27,6 +27,9 @@
@@ -114146,7 +114337,7 @@ index e7708fd8bf2a6a759976953050c4ac007c36f06f..bf2389b5a92928b0e0cdf9d0ccbab382
      : m_scheduler(scheduler)
      , m_streamID(streamID)
  {
-@@ -45,8 +48,17 @@ CurlStream::CurlStream(CurlStreamScheduler& scheduler, CurlStreamID streamID, UR
+@@ -45,8 +48,22 @@ CurlStream::CurlStream(CurlStreamScheduler& scheduler, CurlStreamID streamID, UR
  
      m_curlHandle = makeUnique<CurlHandle>();
  
@@ -114158,13 +114349,18 @@ index e7708fd8bf2a6a759976953050c4ac007c36f06f..bf2389b5a92928b0e0cdf9d0ccbab382
      url.setProtocol(url.protocolIs("wss"_s) ? "https"_s : "http"_s);
      m_curlHandle->setURL(WTF::move(url), localhostAlias);
 +#if PLATFORM(HAIKU) && USE(SUMMIT)
++    // .onion only in a Tor session (#331).
++    if (!CurlNetworkSettingsHaiku::allowsHost(network.settings.get(), originalURL)) {
++        notifyFailure(CURLE_COULDNT_RESOLVE_HOST);
++        return;
++    }
 +    if (network.settings)
-+        network.settings->apply(*m_curlHandle, originalURL, network.partition, CurlNetworkSettingsHaiku::Use::Stream);
++        network.settings->apply(*m_curlHandle, originalURL, network.partition, CurlNetworkSettingsHaiku::Use::Stream, false, network.topSite);
 +#endif
  
      if (serverTrustEvaluation == ServerTrustEvaluation::Disable)
          m_curlHandle->disableServerTrustEvaluation();
-@@ -124,7 +136,7 @@ void CurlStream::tryToTransfer(const fd_set& readfds, const fd_set& writefds, co
+@@ -124,7 +141,7 @@ void CurlStream::tryToTransfer(const fd_set& readfds, const fd_set& writefds, co
          return;
      }
  
@@ -114173,7 +114369,7 @@ index e7708fd8bf2a6a759976953050c4ac007c36f06f..bf2389b5a92928b0e0cdf9d0ccbab382
          tryToReceive();
  
      if (FD_ISSET(*socket, &writefds))
-@@ -133,27 +145,39 @@ void CurlStream::tryToTransfer(const fd_set& readfds, const fd_set& writefds, co
+@@ -133,27 +150,39 @@ void CurlStream::tryToTransfer(const fd_set& readfds, const fd_set& writefds, co
  
  void CurlStream::tryToReceive()
  {
@@ -114234,7 +114430,7 @@ index e7708fd8bf2a6a759976953050c4ac007c36f06f..bf2389b5a92928b0e0cdf9d0ccbab382
  
  void CurlStream::tryToSend()
 diff --git a/Source/WebCore/platform/network/curl/CurlStream.h b/Source/WebCore/platform/network/curl/CurlStream.h
-index af04c9f7ac0333ffdb5c6638eb6b1ae20ab8104e..6329d090ce1dc34733dc84e43870498776fbb618 100644
+index af04c9f7ac0333ffdb5c6638eb6b1ae20ab8104e..b440f21e96ef076463dc5daed7efe37b2d187738 100644
 --- a/Source/WebCore/platform/network/curl/CurlStream.h
 +++ b/Source/WebCore/platform/network/curl/CurlStream.h
 @@ -26,6 +26,9 @@
@@ -114258,7 +114454,7 @@ index af04c9f7ac0333ffdb5c6638eb6b1ae20ab8104e..6329d090ce1dc34733dc84e438704987
  class CurlStreamScheduler;
  class SharedBuffer;
  class SocketStreamError;
-@@ -56,12 +63,22 @@ public:
+@@ -56,12 +63,24 @@ public:
          virtual void didFail(CurlStreamID, CURLcode, CertificateInfo&&) = 0;
      };
  
@@ -114268,6 +114464,8 @@ index af04c9f7ac0333ffdb5c6638eb6b1ae20ab8104e..6329d090ce1dc34733dc84e438704987
 +    struct NetworkHaiku {
 +        RefPtr<const CurlNetworkSettingsHaiku> settings;
 +        String partition;
++        // The top-level site, for a Tor session's circuit (#330).
++        String topSite;
 +    };
 +#else
 +    struct NetworkHaiku { };
@@ -114284,7 +114482,7 @@ index af04c9f7ac0333ffdb5c6638eb6b1ae20ab8104e..6329d090ce1dc34733dc84e438704987
      virtual ~CurlStream();
  
      void send(UniqueArray<uint8_t>&&, size_t);
-@@ -78,6 +95,8 @@ private:
+@@ -78,6 +97,8 @@ private:
      void notifyFailure(CURLcode);
  
      static const size_t kReceiveBufferSize = 16 * 1024;
@@ -114293,7 +114491,7 @@ index af04c9f7ac0333ffdb5c6638eb6b1ae20ab8104e..6329d090ce1dc34733dc84e438704987
  
      CurlStreamScheduler& m_scheduler;
      CurlStreamID m_streamID;
-@@ -86,6 +105,9 @@ private:
+@@ -86,6 +107,9 @@ private:
  
      Vector<std::pair<UniqueArray<uint8_t>, size_t>> m_sendBuffers;
      size_t m_sendBufferOffset { 0 };
@@ -114354,10 +114552,10 @@ index 4aa8f5e2ad82c59e7dfa4f66e56a83bec94581f6..c3b28d745ad1eee5fca0bd85817086b2
      WEBCORE_EXPORT void send(CurlStreamID, UniqueArray<uint8_t>&&, size_t);
  
 diff --git a/Source/WebCore/platform/network/curl/DNSResolveQueueCurl.cpp b/Source/WebCore/platform/network/curl/DNSResolveQueueCurl.cpp
-index 0a21c097975d267a561b77b3f750872b987bd98f..a757d9afd7fd5eaa2b6089dd50afb10b098c0455 100644
+index 0a21c097975d267a561b77b3f750872b987bd98f..7c25d1db44137ce48a9b36bffb9989e2a70b715e 100644
 --- a/Source/WebCore/platform/network/curl/DNSResolveQueueCurl.cpp
 +++ b/Source/WebCore/platform/network/curl/DNSResolveQueueCurl.cpp
-@@ -31,10 +31,94 @@
+@@ -31,10 +31,101 @@
  #include "NotImplemented.h"
  #include <wtf/TZoneMallocInlines.h>
  
@@ -114412,6 +114610,13 @@ index 0a21c097975d267a561b77b3f750872b987bd98f..a757d9afd7fd5eaa2b6089dd50afb10b
 +// the socket libcurl asks for is refused once the address is known.
 +void DNSResolveQueueCurl::platformResolve(const String& hostname)
 +{
++#if USE(SUMMIT)
++    // Never an .onion name (RFC 7686, #331).
++    if (CurlNetworkSettingsHaiku::isOnionHost(hostname)) {
++        DNSResolveQueue::singleton().decrementRequestCount();
++        return;
++    }
++#endif
 +    auto& context = CurlContext::singleton();
 +    auto url = makeString("https://"_s, hostname, '/').utf8();
 +#if USE(SUMMIT)
@@ -114452,7 +114657,7 @@ index 0a21c097975d267a561b77b3f750872b987bd98f..a757d9afd7fd5eaa2b6089dd50afb10b
  void DNSResolveQueueCurl::updateIsUsingProxy()
  {
      notImplemented();
-@@ -44,7 +128,62 @@ void DNSResolveQueueCurl::platformResolve(const String& /* hostname */)
+@@ -44,7 +135,62 @@ void DNSResolveQueueCurl::platformResolve(const String& /* hostname */)
  {
      notImplemented();
  }
@@ -114515,7 +114720,7 @@ index 0a21c097975d267a561b77b3f750872b987bd98f..a757d9afd7fd5eaa2b6089dd50afb10b
  void DNSResolveQueueCurl::resolve(const String& /* hostname */, uint64_t /* identifier */, DNSCompletionHandler&& /* completionHandler */)
  {
      notImplemented();
-@@ -54,6 +193,7 @@ void DNSResolveQueueCurl::stopResolve(uint64_t /* identifier */)
+@@ -54,6 +200,7 @@ void DNSResolveQueueCurl::stopResolve(uint64_t /* identifier */)
  {
      notImplemented();
  }
@@ -128720,10 +128925,20 @@ index be2cb0af1a848dc5be4b412dacb0a22533da318e..a78dcb7808edce40d10c2125848afc46
  
  } // namespace WebKit
 diff --git a/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.cpp b/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.cpp
-index 48bd4d372724d10de347c001b8fde0ce7779c0c2..8edd076109d0def48469f196cde502ab1afcf026 100644
+index 48bd4d372724d10de347c001b8fde0ce7779c0c2..617089ebbed3ea5e5e2702daa080f714c5a5b4c1 100644
 --- a/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.cpp
 +++ b/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.cpp
-@@ -42,6 +42,12 @@
+@@ -29,6 +29,9 @@
+ #include "BlobDataFileReferenceWithSandboxExtension.h"
+ #include "LogInitialization.h"
+ #include "Logging.h"
++#if PLATFORM(HAIKU) && USE(SUMMIT)
++#include <WebCore/CurlNetworkSettingsHaiku.h>
++#endif
+ #include "NetworkBroadcastChannelRegistry.h"
+ #include "NetworkBroadcastChannelRegistryMessages.h"
+ #include "NetworkCache.h"
+@@ -42,6 +45,12 @@
  #include "NetworkProcessConnectionParameters.h"
  #include "NetworkProcessMessages.h"
  #include "NetworkProcessProxyMessages.h"
@@ -128736,7 +128951,7 @@ index 48bd4d372724d10de347c001b8fde0ce7779c0c2..8edd076109d0def48469f196cde502ab
  #include "NetworkRTCMonitorMessages.h"
  #include "NetworkRTCProviderMessages.h"
  #include "NetworkResourceLoadParameters.h"
-@@ -92,6 +98,11 @@
+@@ -92,6 +101,11 @@
  #include <WebCore/ResourceLoadStatistics.h>
  #include <WebCore/ResourceRequest.h>
  #include <WebCore/SameSiteInfo.h>
@@ -128748,7 +128963,7 @@ index 48bd4d372724d10de347c001b8fde0ce7779c0c2..8edd076109d0def48469f196cde502ab
  #include <WebCore/SecurityOriginData.h>
  #include <WebCore/SecurityPolicy.h>
  #include <WebCore/SerializedScriptValue.h>
-@@ -307,6 +318,10 @@ bool NetworkConnectionToWebProcess::dispatchMessage(IPC::Connection& connection,
+@@ -307,6 +321,10 @@ bool NetworkConnectionToWebProcess::dispatchMessage(IPC::Connection& connection,
          MESSAGE_CHECK_WITH_RETURN_VALUE(AtomicObjectIdentifier<WebSocketIdentifierType>::isValidIdentifier(decoder.destinationID()), false);
          if (RefPtr channel = m_networkSocketChannels.get(AtomicObjectIdentifier<WebSocketIdentifierType>(decoder.destinationID())))
              channel->didReceiveMessage(connection, decoder);
@@ -128759,7 +128974,7 @@ index 48bd4d372724d10de347c001b8fde0ce7779c0c2..8edd076109d0def48469f196cde502ab
          return true;
      }
  
-@@ -549,6 +564,43 @@ void NetworkConnectionToWebProcess::createSocketChannel(const ResourceRequest& r
+@@ -549,6 +567,43 @@ void NetworkConnectionToWebProcess::createSocketChannel(const ResourceRequest& r
      }
  
      ASSERT(!m_networkSocketChannels.contains(identifier));
@@ -128803,7 +129018,22 @@ index 48bd4d372724d10de347c001b8fde0ce7779c0c2..8edd076109d0def48469f196cde502ab
      if (RefPtr channel = NetworkSocketChannel::create(*this, m_sessionID, request, protocol, identifier, webPageProxyID, frameID, pageID, clientOrigin, hadMainFrameMainResourcePrivateRelayed, allowPrivacyProxy, advancedPrivacyProtections, storedCredentialsPolicy, isInitiatedByDedicatedWorker))
          m_networkSocketChannels.add(identifier, channel.releaseNonNull());
  }
-@@ -815,7 +867,7 @@ void NetworkConnectionToWebProcess::preconnectTo(PreconnectRequest&& preconnectR
+@@ -768,6 +823,14 @@ auto NetworkConnectionToWebProcess::localNetworkAccessFrameRecord(FrameIdentifie
+ 
+ void NetworkConnectionToWebProcess::prefetchDNS(const String& hostname)
+ {
++#if PLATFORM(HAIKU) && USE(SUMMIT)
++    // A Tor session's names go only to tor (#330): DNS prefetch would ask
++    // the system's resolver (the profile's settings) for them.
++    if (RefPtr settings = m_networkProcess->networkSettingsHaiku(sessionID()); settings && settings->isTorHaiku())
++        return;
++    if (WebCore::CurlNetworkSettingsHaiku::isOnionHost(hostname))
++        return;
++#endif
+     m_networkProcess->prefetchDNS(hostname);
+ }
+ 
+@@ -815,7 +878,7 @@ void NetworkConnectionToWebProcess::preconnectTo(PreconnectRequest&& preconnectR
      }
  #endif
  
@@ -128812,7 +129042,7 @@ index 48bd4d372724d10de347c001b8fde0ce7779c0c2..8edd076109d0def48469f196cde502ab
      CheckedPtr session = networkSession();
      if (session && session->allowsServerPreconnect()) {
          NetworkLoadParameters parameters;
-@@ -1030,8 +1082,19 @@ void NetworkConnectionToWebProcess::setRawCookie(const URL& firstParty, const UR
+@@ -1030,8 +1093,19 @@ void NetworkConnectionToWebProcess::setRawCookie(const URL& firstParty, const UR
  {
      auto access = validateCookieAccess("setRawCookie"_s, firstParty, url, nullptr, std::nullopt);
      MESSAGE_CHECK(access != CookieAccess::Terminate);
@@ -130178,7 +130408,7 @@ index be40151510176ea4e881fd41af8f79ab6ab6a306..4614da771ac9c14a06f73449663f71ea
      if (metaData.headerHash != computeSHA1(headerData, salt)) {
          LOG(NetworkCacheStorage, "(NetworkProcess) header checksum mismatch");
 diff --git a/Source/WebKit/NetworkProcess/curl/NetworkDataTaskCurl.cpp b/Source/WebKit/NetworkProcess/curl/NetworkDataTaskCurl.cpp
-index 8cb1be45a09b8bc4566940e0fabca10cb03bbd7f..e0181eb229d3c660152b1dadb03f9c7bfc4d9bb5 100644
+index 8cb1be45a09b8bc4566940e0fabca10cb03bbd7f..85ab917d2dfa7cc44d65b63681a06825f24c1d70 100644
 --- a/Source/WebKit/NetworkProcess/curl/NetworkDataTaskCurl.cpp
 +++ b/Source/WebKit/NetworkProcess/curl/NetworkDataTaskCurl.cpp
 @@ -36,11 +36,23 @@
@@ -130758,7 +130988,7 @@ index 8cb1be45a09b8bc4566940e0fabca10cb03bbd7f..e0181eb229d3c660152b1dadb03f9c7b
  
      if (m_state != State::Suspended) {
          m_state = State::Suspended;
-@@ -538,11 +889,37 @@ void NetworkDataTaskCurl::restartWithCredential(const ProtectionSpace& protectio
+@@ -538,11 +889,42 @@ void NetworkDataTaskCurl::restartWithCredential(const ProtectionSpace& protectio
      }
  }
  
@@ -130786,6 +131016,11 @@ index 8cb1be45a09b8bc4566940e0fabca10cb03bbd7f..e0181eb229d3c660152b1dadb03f9c7b
      if (CheckedPtr storageSession = m_session->networkStorageSession()) {
          auto includeSecureCookies = request.url().protocolIs("https"_s) ? IncludeSecureCookies::Yes : IncludeSecureCookies::No;
 -        auto cookieHeaderField = storageSession->cookieRequestHeaderFieldValue(request.firstPartyForCookies(), WebCore::SameSiteInfo::create(request), request.url(), std::nullopt, std::nullopt, includeSecureCookies, ApplyTrackingPrevention::Yes, WebCore::ShouldRelaxThirdPartyCookieBlocking::No, WebCore::IsKnownCrossSiteTracker::No).first;
++#if PLATFORM(HAIKU) && USE(SUMMIT)
++        // An onion service's http is a secure context (#331).
++        if (request.url().protocolIs("http"_s) && WebCore::CurlNetworkSettingsHaiku::isOnionHost(request.url().host()))
++            includeSecureCookies = IncludeSecureCookies::Yes;
++#endif
 +#if PLATFORM(HAIKU)
 +        // Blocked (shouldBlockCookies): the storage session sends only the
 +        // partitioned cookies, deciding with this frame's storage access.
@@ -130797,7 +131032,7 @@ index 8cb1be45a09b8bc4566940e0fabca10cb03bbd7f..e0181eb229d3c660152b1dadb03f9c7b
          if (!cookieHeaderField.isEmpty())
              request.addHTTPHeaderField(HTTPHeaderName::Cookie, cookieHeaderField);
      }
-@@ -552,14 +929,66 @@ void NetworkDataTaskCurl::handleCookieHeaders(const WebCore::ResourceRequest& re
+@@ -552,14 +934,66 @@ void NetworkDataTaskCurl::handleCookieHeaders(const WebCore::ResourceRequest& re
  {
      static constexpr auto setCookieHeader = "set-cookie: "_s;
  
@@ -130864,7 +131099,7 @@ index 8cb1be45a09b8bc4566940e0fabca10cb03bbd7f..e0181eb229d3c660152b1dadb03f9c7b
  }
  
  void NetworkDataTaskCurl::blockCookies()
-@@ -572,12 +1001,22 @@ void NetworkDataTaskCurl::unblockCookies()
+@@ -572,12 +1006,22 @@ void NetworkDataTaskCurl::unblockCookies()
      m_blockingCookies = false;
  }
  
@@ -131529,7 +131764,7 @@ index 20aff066ab01aa0fa12c7bf47741b0109d927eea..943960aca630435dc8fedce75166baa4
  
  void NetworkStorageSession::setProxySettings(const CurlProxySettings& proxySettings)
 diff --git a/Source/WebKit/NetworkProcess/curl/WebSocketTaskCurl.cpp b/Source/WebKit/NetworkProcess/curl/WebSocketTaskCurl.cpp
-index 20a5dbbbc5e47f51367e7f4dda87897b5d2d775a..677c3e9f8a37e2c7be306e0395c4514bcfc9ec4a 100644
+index 20a5dbbbc5e47f51367e7f4dda87897b5d2d775a..a30c95f278195d4de60bbd23172dbfe85b6d0efe 100644
 --- a/Source/WebKit/NetworkProcess/curl/WebSocketTaskCurl.cpp
 +++ b/Source/WebKit/NetworkProcess/curl/WebSocketTaskCurl.cpp
 @@ -32,6 +32,7 @@
@@ -131560,7 +131795,7 @@ index 20a5dbbbc5e47f51367e7f4dda87897b5d2d775a..677c3e9f8a37e2c7be306e0395c4514b
      , m_request(request.isolatedCopy())
      , m_protocol(protocol)
      , m_scheduler(WebCore::CurlContext::singleton().streamScheduler())
-@@ -61,9 +64,37 @@ WebSocketTask::WebSocketTask(NetworkSocketChannel& channel, WebPageProxyIdentifi
+@@ -61,9 +64,40 @@ WebSocketTask::WebSocketTask(NetworkSocketChannel& channel, WebPageProxyIdentifi
      if (networkSession() && networkSession()->networkProcess().localhostAliasesForTesting().contains<StringViewHashTranslator>(m_request.url().host()))
          localhostAlias = WebCore::CurlStream::LocalhostAlias::Enable;
  
@@ -131581,7 +131816,10 @@ index 20a5dbbbc5e47f51367e7f4dda87897b5d2d775a..677c3e9f8a37e2c7be306e0395c4514b
 +        return { };
 +    if (!clientOrigin.topOrigin.isNull())
 +        m_partitionHaiku = settings->partitionFor(m_request.url(), clientOrigin.topOrigin.toURL());
-+    return { WTF::move(settings), m_partitionHaiku };
++    String topSite;
++    if (settings->isTorHaiku())
++        topSite = WebCore::CurlNetworkSettingsHaiku::isolationSiteFor(m_request.url(), clientOrigin.topOrigin.isNull() ? URL() : clientOrigin.topOrigin.toURL());
++    return { WTF::move(settings), m_partitionHaiku, WTF::move(topSite) };
 +#else
 +    return { };
 +#endif
@@ -131599,11 +131837,30 @@ index 20a5dbbbc5e47f51367e7f4dda87897b5d2d775a..677c3e9f8a37e2c7be306e0395c4514b
  WebSocketTask::~WebSocketTask()
  {
      destructStream();
-@@ -131,7 +162,15 @@ void WebSocketTask::didOpen(WebCore::CurlStreamID)
+@@ -122,6 +156,14 @@ void WebSocketTask::didOpen(WebCore::CurlStreamID)
+ 
+     m_state = State::Handshaking;
+ 
++#if PLATFORM(HAIKU) && USE(SUMMIT)
++    // No onion address in the handshake to another host (#331).
++    {
++        auto headers = m_request.httpHeaderFields();
++        WebCore::stripOnionReferrerHaiku(headers, m_request.url());
++        m_request.setHTTPHeaderFields(WTF::move(headers));
++    }
++#endif
+     m_handshake = makeUnique<WebCore::WebSocketHandshake>(m_request.url(), m_protocol, m_request.httpUserAgent(), m_request.httpHeaderField(WebCore::HTTPHeaderName::Origin), m_request.allowCookies(), false);
+     m_handshake->reset();
+     m_handshake->addExtensionProcessor(m_deflateFramer.createExtensionProcessor());
+@@ -131,7 +173,19 @@ void WebSocketTask::didOpen(WebCore::CurlStreamID)
      if (m_request.allowCookies()) {
          if (CheckedPtr storageSession = networkSession() ? networkSession()->networkStorageSession() : nullptr) {
              auto includeSecureCookies = m_request.url().protocolIs("wss"_s) ? WebCore::IncludeSecureCookies::Yes : WebCore::IncludeSecureCookies::No;
 -            cookieHeaderField = storageSession->cookieRequestHeaderFieldValue(m_request.firstPartyForCookies(), WebCore::SameSiteInfo::create(m_request), m_request.url(), std::nullopt, std::nullopt, includeSecureCookies, WebCore::ApplyTrackingPrevention::Yes, WebCore::ShouldRelaxThirdPartyCookieBlocking::No, WebCore::IsKnownCrossSiteTracker::No).first;
++#if PLATFORM(HAIKU) && USE(SUMMIT)
++            if (WebCore::CurlNetworkSettingsHaiku::isOnionHost(m_request.url().host()))
++                includeSecureCookies = WebCore::IncludeSecureCookies::Yes;
++#endif
 +// Tracking prevention: a blocked cross-site socket sends and stores
 +            // only its partitioned cookies. The storage access of the frame
 +            // that opens the socket lifts the block, as it does for the
@@ -131616,7 +131873,7 @@ index 20a5dbbbc5e47f51367e7f4dda87897b5d2d775a..677c3e9f8a37e2c7be306e0395c4514b
          }
      }
  
-@@ -277,7 +316,14 @@ void WebSocketTask::tryServerTrustEvaluation(WebCore::AuthenticationChallenge&&
+@@ -277,7 +331,14 @@ void WebSocketTask::tryServerTrustEvaluation(WebCore::AuthenticationChallenge&&
              if (networkSession() && networkSession()->networkProcess().localhostAliasesForTesting().contains<StringViewHashTranslator>(m_request.url().host()))
                  localhostAlias = WebCore::CurlStream::LocalhostAlias::Enable;
  
@@ -131631,7 +131888,7 @@ index 20a5dbbbc5e47f51367e7f4dda87897b5d2d775a..677c3e9f8a37e2c7be306e0395c4514b
          } else
              didFail(WTF::move(errorReason));
      });
-@@ -326,6 +372,13 @@ std::expected<bool, String> WebSocketTask::validateOpeningHandshake()
+@@ -326,6 +387,13 @@ std::expected<bool, String> WebSocketTask::validateOpeningHandshake()
      }
  
      auto serverSetCookie = m_handshake->serverSetCookie();
@@ -154437,10 +154694,10 @@ index 0000000000000000000000000000000000000000..a010e93316b2dcb08ddf33171b65d712
 +}
 diff --git a/Source/WebKit/UIProcess/API/haiku/WebKitView.h b/Source/WebKit/UIProcess/API/haiku/WebKitView.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..d600f6334f698db082fba5afb9744a0126b42d78
+index 0000000000000000000000000000000000000000..c8963f6bb38a2ec9c62b534285ebf155d58005c8
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/API/haiku/WebKitView.h
-@@ -0,0 +1,663 @@
+@@ -0,0 +1,668 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#pragma once
@@ -154786,7 +155043,12 @@ index 0000000000000000000000000000000000000000..d600f6334f698db082fba5afb9744a01
 +    // page shares, each only when given: "title", "text", "url" (http(s) or
 +    // data:) and repeated "file" messages with "name", "type" (may be
 +    // empty) and "data" (B_RAW_TYPE). Answer with AnswerShareRequest.
-+    B_WEBKIT_SHARE_REQUESTED = 'wshr'
++    B_WEBKIT_SHARE_REQUESTED = 'wshr',
++    // The main-frame https response of the page being loaded named the
++    // site's onion service (the Onion-Location header, Summit #331): "view",
++    // "url" (the response's) and "onion" (an http or https URL whose host
++    // ends in .onion). Sent before the page commits; the host offers it.
++    B_WEBKIT_ONION_LOCATION = 'wonl'
 +};
 +
 +// GetPageContents formats.
@@ -207241,10 +207503,10 @@ index 0000000000000000000000000000000000000000..638c14c0e12f050e1731766bb41fb0f6
 +} // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/haiku/WebView.cpp b/Source/WebKit/UIProcess/haiku/WebView.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..0c513dad826c7478487da51f28cf466b1e138c97
+index 0000000000000000000000000000000000000000..67c8e83be80bee01250f42f313d0d93dbd1df0c9
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/haiku/WebView.cpp
-@@ -0,0 +1,3925 @@
+@@ -0,0 +1,3960 @@
 +/*
 + * Copyright (C) 2013 Intel Corporation. All rights reserved.
 + *
@@ -208475,6 +208737,27 @@ index 0000000000000000000000000000000000000000..0c513dad826c7478487da51f28cf466b
 +        // the Navigation API saw the download as a navigation).
 +        const bool mainFrame = navigation->frame().isMainFrame();
 +        const bool attachment = response.isAttachment();
++#if USE(SUMMIT)
++        // The site's onion service (Onion-Location, #331): honoured only on
++        // a main-frame https response, with an http(s) .onion address.
++        if (mainFrame && response.url().protocolIs("https"_s) && !response.url().host().endsWithIgnoringASCIICase(".onion"_s)) {
++            auto value = response.httpHeaderField("Onion-Location"_s).trim(isASCIIWhitespace<char16_t>);
++            URL onion { value };
++            if (!value.isEmpty() && onion.isValid() && onion.protocolIsInHTTPFamily() && onion.host().endsWithIgnoringASCIICase(".onion"_s)
++                && !onion.hasCredentials()) {
++                if (auto state = m_state.lock(); state && !state->closed) {
++                    BMessage message(B_WEBKIT_ONION_LOCATION);
++                    {
++                        std::lock_guard guard(state->mutex);
++                        message.AddMessenger("view", state->view);
++                    }
++                    message.AddString("url", response.url().string().utf8().legacyCStringPointer());
++                    message.AddString("onion", onion.string().utf8().legacyCStringPointer());
++                    state->target.SendMessage(&message, static_cast<BHandler*>(nullptr), 0);
++                }
++            }
++        }
++#endif
 +        if (response.httpStatusCode() == 204 || response.httpStatusCode() == 205)
 +            listener->use();
 +        else if (attachment && !mainFrame && !response.expectedContentLength())
@@ -209716,6 +209999,20 @@ index 0000000000000000000000000000000000000000..0c513dad826c7478487da51f28cf466b
 +    configuration->preferences().setThreadedScrollingEnabled(false);
 +#endif
 +    applyHaikuWebPagePreferences(configuration->preferences());
++#if USE(SUMMIT)
++    if (m_state->context->isTorHaiku()) {
++        // Tor windows (#330): WebRTC would connect around tor and tell the
++        // page the machine's addresses (DNS prefetch is refused by the
++        // network process). Preferences of their own, not the profile's.
++        Ref preferences = configuration->preferences().copy();
++#if ENABLE(WEB_RTC)
++        preferences->setPeerConnectionEnabled(false);
++#endif
++        // WebTransport is QUIC, which a SOCKS proxy does not carry.
++        preferences->setWebTransportEnabled(false);
++        configuration->setPreferences(WTF::move(preferences));
++    }
++#endif
 +    auto& pool = configuration->processPool();
 +    const auto& features = configuration->windowFeatures();
 +    m_state->scriptSizedWindow = features && features->wantsPopup();
@@ -211172,10 +211469,10 @@ index 0000000000000000000000000000000000000000..0c513dad826c7478487da51f28cf466b
 +}
 diff --git a/Source/WebKit/UIProcess/haiku/WebViewContextHaiku.cpp b/Source/WebKit/UIProcess/haiku/WebViewContextHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..519fb6534a315a2423ae46055a01284a4e5de21b
+index 0000000000000000000000000000000000000000..447d901277ffe34fe8300001313084ce4bb070f6
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/haiku/WebViewContextHaiku.cpp
-@@ -0,0 +1,790 @@
+@@ -0,0 +1,796 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#include "config.h"
@@ -211583,6 +211880,9 @@ index 0000000000000000000000000000000000000000..519fb6534a315a2423ae46055a01284a
 +bool WebViewContextHaiku::fingerprintingProtectionFor(const String& host) const
 +{
 +    ASSERT(RunLoop::isMain());
++    // Tor windows (#330) are always protected: no site can turn it off there.
++    if (m_isTorHaiku)
++        return true;
 +    // SUMMIT_FINGERPRINTING_PROTECTION=0 or 1 overrides the host's choice
 +    // for every site (testing).
 +    static const std::optional<bool> forced = []() -> std::optional<bool> {
@@ -211610,6 +211910,9 @@ index 0000000000000000000000000000000000000000..519fb6534a315a2423ae46055a01284a
 +    auto value = JSON::Value::parseJSON(json);
 +    RefPtr object = value ? value->asObject() : nullptr;
 +    m_sendsGlobalPrivacyControl = object && object->getBoolean("gpc"_s).value_or(false);
++    // Once a Tor session, always one: its pages were made without WebRTC.
++    if (object && object->getObject("tor"_s))
++        m_isTorHaiku = true;
 +    NetworkProcessProxy::setNetworkSettingsHaiku(m_dataStore->sessionID(), WTF::move(json));
 +}
 +
@@ -211968,10 +212271,10 @@ index 0000000000000000000000000000000000000000..519fb6534a315a2423ae46055a01284a
 +} // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/haiku/WebViewContextHaiku.h b/Source/WebKit/UIProcess/haiku/WebViewContextHaiku.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..263d559851f77c50a752fda4ffb24025743b6f73
+index 0000000000000000000000000000000000000000..ed114359b0447e06d0975f96db3d04d4f18f245e
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/haiku/WebViewContextHaiku.h
-@@ -0,0 +1,173 @@
+@@ -0,0 +1,176 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#pragma once
@@ -212104,6 +212407,8 @@ index 0000000000000000000000000000000000000000..263d559851f77c50a752fda4ffb24025
 +    // pages (navigator.globalPrivacyControl). Application thread.
 +    void setNetworkSettings(String&& json);
 +    bool sendsGlobalPrivacyControl() const { return m_sendsGlobalPrivacyControl; }
++    // The session of Tor windows (Summit #330): network settings with "tor".
++    bool isTorHaiku() const { return m_isTorHaiku; }
 +    // BWebKitContext::SetNavigationFilter (#324, #326). Application thread.
 +    void setNavigationFilter(std::shared_ptr<BWebKitNavigationFilter>&& filter) { m_navigationFilter = WTF::move(filter); }
 +    const std::shared_ptr<BWebKitNavigationFilter>& navigationFilter() const { return m_navigationFilter; }
@@ -212134,6 +212439,7 @@ index 0000000000000000000000000000000000000000..263d559851f77c50a752fda4ffb24025
 +    HashMap<String, HashMap<String, int32_t>> m_sitePolicies;
 +    mutable std::optional<std::array<uint8_t, 32>> m_fingerprintingSecret;
 +    bool m_sendsGlobalPrivacyControl { false };
++    bool m_isTorHaiku { false };
 +    std::shared_ptr<BWebKitNavigationFilter> m_navigationFilter;
 +    const std::shared_ptr<SitePermissionsHaiku> m_sitePermissions;
 +#if ENABLE(WEBUSB)

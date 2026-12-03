@@ -90,6 +90,12 @@ struct BrowserWindowOptions {
     // A private window: its context is the application's private one, and it
     // records no history, session or icons.
     bool privateBrowsing = false;
+    // A private window with Tor (#330), privateBrowsing too: its context is
+    // the application's Tor one, whose pages go through Summit's tor.
+    bool tor = false;
+    // A Tor window: tor's state when it opens (TorStateJSON), so that its
+    // first pages know whether tor is connected before any message comes.
+    std::string torState;
     // A web app's window (#75): the app's identifier (Profile::webApps).
     std::string webApp;
     // A pop-up a page opened with a size (window.open() with width and
@@ -117,6 +123,7 @@ public:
 #endif
     uint64 Key() const { return fKey; }
     bool IsPrivate() const { return fPrivate; }
+    bool IsTor() const { return fTor; }
 #if SUMMIT_MODERN_WEBKIT
     // View › Sidebar: an extension's sidebar page beside the tabs. Called on
     // the application thread with the window locked (kOpenSidebarOnApp).
@@ -277,6 +284,9 @@ private:
         };
         std::optional<CertificateProblem> certificate { };
         BMessage connectionCertificate;
+        // The site's onion service (Onion-Location, #331): offered while the
+        // tab shows onionPage.
+        std::string onionPage, onionAddress;
         bool readerAvailable = false, readerActive = false, readerExtracting = false;
         // What extensions were last told (SetBrowserTabReader): available, active.
         std::pair<bool, bool> reportedReader { false, false };
@@ -569,7 +579,7 @@ private:
     Tab* FindTabByID(int64 id);
     void ProfileChanged(const BMessage&);
     void ApplyInterfaceStyle();
-    void RequestNewWindow(const std::vector<std::string>& urls, bool privateWindow);
+    void RequestNewWindow(const std::vector<std::string>& urls, bool privateWindow, bool tor = false);
     // Gives the tab its site's remembered zoom when its site changed.
     void ApplySiteZoom(Tab&);
     // Zooms the current page one step in (> 0) or out (< 0), or back to 100% (0).
@@ -1203,6 +1213,24 @@ private:
     std::string StartPageURL();
     std::string PrivacyReportPageHTML();
     bool PrivacyPageRequest(Tab& tab, const std::string& source, const std::string& url);
+#if SUMMIT_MODERN_WEBKIT
+    // Tor windows (#330, BrowserWindowTor.cpp): the page of new tabs
+    // (summit:tor), which waits for tor and then goes on to next; the
+    // application's tor state; File › New Tor Connection for This Site.
+    std::string TorPageURL(const std::string& next = {});
+    bool TorReady() const;
+    void TorStateChanged(const BMessage& message);
+    void NewTorCircuit(const BMessage& message);
+    bool TorPageRequest(Tab& tab, const std::string& source, const std::string& url);
+    std::string TorSearchURL(const std::string& text) const;
+    void OnionLocationReceived(const BMessage& message);
+    void OpenOnionLocation();
+    // A new Tor window's page area is rounded down to Tor Browser's sizes
+    // (multiples of 200 x 100), so that it says little about the screen.
+    void RoundTorWindowSize();
+    bool fTorSized = false;
+    nlohmann::json fTorState;
+#endif
     void PrepareGeneratedPageReload(const Tab& tab);
     void PagesChanged();
     void BookmarksChanged();
@@ -1258,6 +1286,7 @@ private:
     std::unique_ptr<ProtocolHandlers> fProtocolHandlers;
     uint64 fKey = 0;
     bool fPrivate = false;
+    bool fTor = false;
     bool fAutomated = false;
     ZoomButton* fZoomButton = nullptr;
     std::string fStartURL;

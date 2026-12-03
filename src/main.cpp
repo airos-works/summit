@@ -39,6 +39,9 @@
 #include "ui/ContentBlockerPreferences.h"
 // Browser profiles (#157).
 #include "ui/Profiles.h"
+#include "ui/TorService.h"
+#include "core/Tor.h"
+#include "core/LinkPrivacy.h"
 #include <Mime.h>
 #include <nlohmann/json.hpp>
 #endif
@@ -652,6 +655,7 @@ public:
             };
             if (fWebKitContext) stop(*fWebKitContext);
             if (fPrivateContext) stop(*fPrivateContext);
+            if (fTorContext) stop(*fTorContext);
             for (const auto& context : fRetiredPrivateContexts) stop(*context);
             return;
         }
@@ -800,7 +804,8 @@ public:
             auto record = std::find_if(fWindows.begin(), fWindows.end(), [&](const WindowRecord& window) { return window.messenger == sender; });
             if (record == fWindows.end()) return;
             const uint64 key = record->key;
-            const bool privateWindow = record->privateBrowsing;
+            const bool privateWindow = record->privateBrowsing && !record->tor;
+            const bool torWindow = record->tor;
             fWindows.erase(record);
             if (sender.LockTarget()) {
                 BLooper* looper = nullptr;
@@ -810,8 +815,13 @@ public:
             }
             // The last private window takes the private session with it.
             if (privateWindow && std::none_of(fWindows.begin(), fWindows.end(),
-                    [](const WindowRecord& window) { return window.privateBrowsing; }))
+                    [](const WindowRecord& window) { return window.privateBrowsing && !window.tor; }))
                 EndPrivateSession();
+#if SUMMIT_MODERN_WEBKIT
+            // The last Tor window ends the Tor session and stops tor (#330).
+            if (torWindow && std::none_of(fWindows.begin(), fWindows.end(), [](const WindowRecord& window) { return window.tor; }))
+                EndTorSession();
+#endif
             if (fQuitting) {
                 SUMMIT_QUIT_TRACE("window closed, %zu left", fWindows.size());
                 // Quitting keeps every window's tabs for the next start.
@@ -885,6 +895,8 @@ public:
             message->FindRect("frame", &options.frame);
             options.privateBrowsing = message->GetBool("private", false);
 #if SUMMIT_MODERN_WEBKIT
+            options.tor = message->GetBool("tor", false);
+            if (options.tor) options.privateBrowsing = true;
             options.newPage = message->GetUInt64("new_page", 0);
             options.newPageURL = message->GetString("new_page_url", "about:blank");
             options.container = message->GetUInt32("container", 0);
@@ -927,6 +939,21 @@ public:
             if (message->IsSourceWaiting()) message->SendReply(&state);
             return;
         }
+#if SUMMIT_MODERN_WEBKIT
+        // Preferences › Privacy › Tor (#330-#332): saved, and tor restarts
+        // with them while Tor windows are open.
+        if (message->what == summit::kPreferencesChanged && message->HasString("tor_settings")) {
+            auto json = nlohmann::json::parse(message->GetString("tor_settings", "{}"), nullptr, false);
+            if (!json.is_object()) return;
+            const auto before = TorSettings();
+            const auto settings = summit::tor::FromJSON(json);
+            SaveTorSettings(settings);
+            const bool connection = before.bridges != settings.bridges || before.customBridges != settings.customBridges;
+            if (connection && HasTorWindows()) StartTor();
+            else ForwardTorState();
+            return;
+        }
+#endif
         if (message->what == summit::kPreferencesChanged) {
             const char* home = nullptr;
             const char* style = nullptr;
@@ -1053,16 +1080,16 @@ public:
 #if SUMMIT_MODERN_WEBKIT
             if (hasAutoplay) {
                 const auto setting = fShared->Read([](const summit::Profile& profile) { return profile.autoplay; });
-                for (const auto& context : {fWebKitContext, fPrivateContext})
+                for (const auto& context : {fWebKitContext, fPrivateContext, fTorContext})
                     if (context) context->SetSitePermission("autoplay", "*", AutoplayValue(setting));
             }
             if (hasSpelling || hasSpellingLanguage) ApplySpellChecking();
             if (hasPreventTracking)
-                for (const auto& context : {fWebKitContext, fPrivateContext})
+                for (const auto& context : {fWebKitContext, fPrivateContext, fTorContext})
                     if (context) context->SetSitePermission("cross-site-tracking", "*", preventTracking ? 1 : 0);
             // From each page's next load (#322, #323).
             if (hasFingerprinting)
-                for (const auto& context : {fWebKitContext, fPrivateContext})
+                for (const auto& context : {fWebKitContext, fPrivateContext, fTorContext})
                     if (context) context->SetSitePermission("fingerprinting", "*", fingerprinting ? 1 : 0);
             GiveLinkPrivacyChoices();
             if (networkChange) GiveNetworkSettings();
@@ -1079,6 +1106,32 @@ public:
             TransferTab(*message);
             return;
         }
+        if (message->what == summit::kTorStateChanged) { TorStateReceived(*message); return; }
+        if (message->what == summit::kTorPageAction) {
+            const std::string action = message->GetString("action", "");
+            if (action == "retry" && HasTorWindows()) StartTor();
+            else if (action == "state") ForwardTorState();
+            else if (action == "install" && fTorInstalling.empty()) {
+                fTorInstalling = "Starting…";
+                fTorInstallError.clear();
+                summit::InstallTorComponent(BMessenger(this));
+                ForwardTorState();
+            }
+            return;
+        }
+        if (message->what == summit::kTorInstallProgress) {
+            fTorInstalling = message->GetString("text", "");
+            ForwardTorState();
+            return;
+        }
+        if (message->what == summit::kTorInstallDone) {
+            fTorInstalling.clear();
+            fTorInstallError = message->GetString("error", "");
+            if (fTorInstallError.empty() && HasTorWindows()) StartTor();
+            else ForwardTorState();
+            return;
+        }
+        if (message->what == summit::kNewTorCircuitOnApp) { NewTorCircuitOnApp(*message); return; }
         if (message->what == summit::kOpenWebApp) {
             OpenWebApp(message->GetString("id", ""));
             return;
@@ -1141,7 +1194,7 @@ public:
                         : profile.fingerprintingOff.erase(site) > 0;
                     return changed ? summit::SharedProfile::kSettingsChanged : 0;
                 });
-                for (const auto& context : {fWebKitContext, fPrivateContext})
+                for (const auto& context : {fWebKitContext, fPrivateContext, fTorContext})
                     if (context) context->SetSitePermission("fingerprinting", site.c_str(), state == 0 ? 0 : -1);
                 SendPreferencesState();
                 return;
@@ -1297,7 +1350,7 @@ public:
         if (message->what == summit::kTrustCertificate) {
             const std::string host = message->GetString("host", ""), sha256 = message->GetString("sha256", "");
             if (host.empty() || sha256.empty()) return;
-            for (const auto& context : {fWebKitContext, fPrivateContext})
+            for (const auto& context : {fWebKitContext, fPrivateContext, fTorContext})
                 if (context) context->AllowServerCertificate(host.c_str(), sha256.c_str());
             // A choice made in a private window is forgotten with its session.
             if (!message->GetBool("private", false)) {
@@ -1310,7 +1363,7 @@ public:
             return;
         }
         if (message->what == summit::kForgetCertificatesRequest) {
-            for (const auto& context : {fWebKitContext, fPrivateContext})
+            for (const auto& context : {fWebKitContext, fPrivateContext, fTorContext})
                 if (context) context->ForgetServerCertificates();
             fShared->Change([](summit::Profile& profile) -> uint32 {
                 if (profile.trustedCertificates.empty()) return 0;
@@ -1652,6 +1705,8 @@ private:
         summit::BrowserWindow* window;
         uint64 key;
         bool privateBrowsing = false;
+        // A private window with Tor (#330): privateBrowsing too, but its own session.
+        bool tor = false;
         // A web app's window (#75), which links from elsewhere never open in.
         std::string webApp;
     };
@@ -1702,17 +1757,23 @@ private:
         OpenWindow(options);
     }
 #if SUMMIT_MODERN_WEBKIT
-    status_t ListenForDownloads(const std::shared_ptr<BWebKitContext>& context, bool privateBrowsing)
+    status_t ListenForDownloads(const std::shared_ptr<BWebKitContext>& context, bool privateBrowsing, bool tor = false)
     {
         auto listener = std::make_unique<summit::DownloadListener>(privateBrowsing, context,
-            [this](const BMessage& message, bool isPrivate, bool active) { DownloadReceived(message, isPrivate, active); });
+            [this, tor](const BMessage& message, bool isPrivate, bool active) {
+                // The Tor session's downloads (#330) are continued only
+                // through it, and go to Tor windows.
+                if (tor && active)
+                    if (const uint64 engine = message.GetUInt64("identifier", 0)) fTorDownloads.insert(engine);
+                DownloadReceived(message, isPrivate, active, tor);
+            });
         AddHandler(listener.get());
         const auto status = context->SetDownloadListener(BMessenger(listener.get()));
         if (status != B_OK) { RemoveHandler(listener.get()); return status; }
         fDownloadListeners.emplace(context.get(), std::move(listener));
         return B_OK;
     }
-    void DownloadReceived(const BMessage& message, bool privateBrowsing, bool active)
+    void DownloadReceived(const BMessage& message, bool privateBrowsing, bool active, bool tor = false)
     {
         // Cleanup runs on a later application turn, after this listener's
         // callback has returned. A retired private context cannot repopulate
@@ -1730,10 +1791,10 @@ private:
         // A view may already have closed, or a background extension may have
         // started this download. Choose a window only in its own context.
         if (std::none_of(fWindows.begin(), fWindows.end(), [&](const WindowRecord& window) {
-                return window.messenger == target && window.privateBrowsing == privateBrowsing;
+                return window.messenger == target && window.privateBrowsing == privateBrowsing && window.tor == tor;
             })) {
             target = BMessenger();
-            for (const auto& window : fWindows) if (window.privateBrowsing == privateBrowsing) {
+            for (const auto& window : fWindows) if (window.privateBrowsing == privateBrowsing && window.tor == tor) {
                 target = window.messenger;
                 break;
             }
@@ -1785,6 +1846,133 @@ private:
         GiveSessionSettings(*context, true, 0);
         fPrivateContext = std::move(context);
         return fPrivateContext;
+    }
+    // Tor windows (#330): one context for all of them, a session of its own
+    // (not the private windows'), without extensions; its traffic goes only
+    // to Summit's tor, and to nothing before tor is connected.
+    std::shared_ptr<BWebKitContext> TorContext()
+    {
+        if (fTorContext) return fTorContext;
+        auto context = std::make_shared<BWebKitContext>(nullptr, true);
+        if (context->InitCheck() != B_OK || ListenForDownloads(context, true, true) != B_OK) return nullptr;
+        context->SetKeepFailedDownloads(true);
+        GiveSitePermissions(*context);
+        GiveFingerprintingScriptSites(*context);
+        if (fTorSitePermissions) {
+            RemoveHandler(fTorSitePermissions.get());
+            fTorSitePermissions.reset();
+        }
+        fTorSitePermissions = std::make_unique<summit::SitePermissionService>(context, true, fProfile / "Favicons",
+            [](const std::string&, const std::string&, std::optional<bool>) { });
+        fTorSitePermissions->SetTor(true);
+        AddHandler(fTorSitePermissions.get());
+        context->SetPermissionListener(BMessenger(fTorSitePermissions.get()));
+        fTorContext = std::move(context);
+        fTorSecret = summit::tor::NewSecret();
+        fTorGenerations.clear();
+        GiveTorNetworkSettings();
+        fTorContext->SetNavigationFilter(summit::LinkPrivacyService::Shared().Filter(true));
+        return fTorContext;
+    }
+    // tor's SOCKS port once it is connected; until then a loopback port
+    // nothing listens on (discard), so that every load fails.
+    void GiveTorNetworkSettings()
+    {
+        if (!fTorContext) return;
+        uint16 port = 0;
+        if (fTor && fTor->Current().phase == summit::TorService::Phase::Ready) port = fTor->Current().socksPort;
+        fTorContext->SetNetworkSettings(summit::tor::EngineSettingsJSON(port ? port : 9, fTorSecret, fTorGenerations).c_str());
+    }
+    bool HasTorWindows() const
+    {
+        return std::any_of(fWindows.begin(), fWindows.end(), [](const WindowRecord& window) { return window.tor; });
+    }
+    std::filesystem::path TorSettingsPath() const { return fProfile / "Tor" / "settings.json"; }
+    summit::tor::Settings TorSettings() const
+    {
+        std::ifstream file(TorSettingsPath());
+        auto json = nlohmann::json::parse(file, nullptr, false);
+        return summit::tor::FromJSON(json.is_discarded() ? nlohmann::json() : json);
+    }
+    void SaveTorSettings(const summit::tor::Settings& settings)
+    {
+        std::error_code error;
+        std::filesystem::create_directories(TorSettingsPath().parent_path(), error);
+        std::filesystem::permissions(TorSettingsPath().parent_path(), std::filesystem::perms::owner_all,
+            std::filesystem::perm_options::replace, error);
+        const auto temporary = TorSettingsPath().string() + ".tmp";
+        {
+            std::ofstream file(temporary, std::ios::trunc);
+            file << summit::tor::ToJSON(settings).dump(2);
+            if (!file.flush()) return;
+        }
+        std::rename(temporary.c_str(), TorSettingsPath().c_str());
+    }
+    void StartTor()
+    {
+        if (!fTor) fTor = std::make_unique<summit::TorService>(fProfile, BMessenger(this));
+        fTor->Start(TorSettings());
+        GiveTorNetworkSettings();
+    }
+    void EndTorSession()
+    {
+        if (fTor) fTor->Stop();
+        if (!fTorContext) return;
+        // Its cookies, cache and storage were only in memory.
+        if (auto found = fDownloadListeners.find(fTorContext.get()); found != fDownloadListeners.end()) found->second->Deactivate();
+        if (fTorContext->HasPendingDownloads()) fTorContext->CancelAllDownloads();
+        // Its downloads leave the list (finished files stay).
+        for (const auto& entry : summit::DownloadList::Default().Entries(true))
+            if (fTorDownloads.contains(entry.engine)) {
+                fDownloads.erase(entry.engine);
+                summit::DownloadList::Default().Remove(entry.identifier);
+            }
+        fTorDownloads.clear();
+        fRetiredPrivateContexts.push_back(std::move(fTorContext));
+        ReleaseRetiredPrivateContexts();
+        fTorGenerations.clear();
+        fTorSecret.clear();
+    }
+    nlohmann::json TorStateJSON() const
+    {
+        auto state = fTor ? fTor->Current().ToJSON() : summit::TorService::State {}.ToJSON();
+        state["installing"] = fTorInstalling;
+        state["installError"] = fTorInstallError;
+        state["installed"] = !summit::TorService::ComponentDirectory().empty();
+        state["settings"] = summit::tor::ToJSON(TorSettings());
+        return state;
+    }
+    void SendTorState(const BMessenger& window) const
+    {
+        BMessage state(summit::kTorStateChanged);
+        state.AddString("state", TorStateJSON().dump().c_str());
+        window.SendMessage(&state);
+    }
+    void ForwardTorState()
+    {
+        for (const auto& window : fWindows)
+            if (window.tor) SendTorState(window.messenger);
+        if (fPreferences.IsValid()) SendTorState(fPreferences);
+    }
+    void TorStateReceived(const BMessage&)
+    {
+        // The engine uses tor's port before any window loads again.
+        GiveTorNetworkSettings();
+        ForwardTorState();
+    }
+    // File › New Tor Connection for This Site: new circuits for the page's
+    // site (the engine keys them by registrable domain), then the page reloads.
+    void NewTorCircuitOnApp(const BMessage& message)
+    {
+        BMessenger window;
+        if (message.FindMessenger("window", &window) != B_OK || !fTorContext) return;
+        const std::string host = summit::linkprivacy::HostOf(message.GetString("url", ""));
+        if (host.empty()) return;
+        fTorGenerations[host] = ++fTorCircuitCounter;
+        GiveTorNetworkSettings();
+        BMessage reload(summit::kNewTorCircuit);
+        reload.AddInt64("reload_tab", message.GetInt64("tab", 0));
+        window.SendMessage(&reload);
     }
     // Where the engine looks for dictionaries (TextCheckerHaiku): the
     // profile's Dictionaries folder, then data/hunspell and data/myspell.
@@ -2244,7 +2432,7 @@ private:
                 changed |= std::erase_if(origins, [&](const auto& entry) { return summit::RegistrableDomain(entry.first) == site; }) > 0;
             return changed ? summit::SharedProfile::kSettingsChanged | summit::SharedProfile::kShieldsChanged : 0;
         });
-        for (const auto& context : { fWebKitContext, fPrivateContext })
+        for (const auto& context : { fWebKitContext, fPrivateContext, fTorContext })
             if (context)
                 for (const char* policy : { "content-blocker", "cross-site-cookies", "fingerprinting", "cookie-notices", "annoyances",
                          "javascript", "https-only" })
@@ -2400,7 +2588,7 @@ private:
     // without their own (#319).
     void GiveBlockerLevel(summit::contentblocker::Level level)
     {
-        for (const auto& context : {fWebKitContext, fPrivateContext})
+        for (const auto& context : {fWebKitContext, fPrivateContext, fTorContext})
             if (context) context->SetSitePermission("content-blocker", "*", static_cast<int32>(level));
     }
     // A site's protections changed in a shield panel or in Preferences ›
@@ -2416,6 +2604,8 @@ private:
         if (message.GetBool("private", false)) {
             const auto choices = fShared->ChangePrivateShieldChoices(site, change, true);
             if (choices && fPrivateContext) GiveShieldPolicies(*fPrivateContext, site, *choices);
+            // Tor windows are private windows: their choices last the session.
+            if (choices && fTorContext) GiveShieldPolicies(*fTorContext, site, *choices);
             return;
         }
         summit::SiteShieldChoices choices;
@@ -2432,6 +2622,7 @@ private:
         if (fWebKitContext) GiveShieldPolicies(*fWebKitContext, site, choices);
         const auto privateChoices = fShared->ChangePrivateShieldChoices(site, change, false);
         if (fPrivateContext) GiveShieldPolicies(*fPrivateContext, site, privateChoices ? *privateChoices : choices);
+        if (fTorContext) GiveShieldPolicies(*fTorContext, site, privateChoices ? *privateChoices : choices);
     }
     // Every policy of a site's choices, -1 for those it has none of, so that
     // a change back to the default reaches the engine too.
@@ -2447,7 +2638,7 @@ private:
         fShared->Change([&](summit::Profile& profile) -> uint32 {
             return profile.SetSitePermission(permission, origin, allowed) ? summit::SharedProfile::kSettingsChanged : 0;
         });
-        for (const auto& context : {fWebKitContext, fPrivateContext})
+        for (const auto& context : {fWebKitContext, fPrivateContext, fTorContext})
             if (context) context->SetSitePermission(permission.c_str(), origin.c_str(), allowed ? SitePermissionValue(permission, *allowed) : -1);
     }
     // Certificates the user trusted despite failed verification (saved in
@@ -2548,9 +2739,10 @@ private:
     {
         const auto entry = summit::DownloadList::Default().Find(identifier);
         if (!entry || entry->state == summit::DownloadStatus::State::Active) return;
-        BWebKitContext* context = entry->privateBrowsing ? fPrivateContext.get() : fWebKitContext.get();
+        const bool tor = fTorDownloads.contains(entry->engine);
+        BWebKitContext* context = tor ? fTorContext.get() : entry->privateBrowsing ? fPrivateContext.get() : fWebKitContext.get();
         if (!context) {
-            summit::DownloadList::Default().ResumeFailed(identifier, "Its private session has ended");
+            summit::DownloadList::Default().ResumeFailed(identifier, tor ? "Its Tor session has ended" : "Its private session has ended");
             return;
         }
         const std::string& url = entry->requestURL.empty() ? entry->url : entry->requestURL;
@@ -2629,12 +2821,13 @@ private:
         if (message.FindMessenger("window", &source) != B_OK) return;
         const int64 id = message.GetInt64("id", 0);
         const bool privateTab = message.GetBool("private", false);
+        const bool torTab = message.GetBool("tor", false);
         BPoint where;
         BMessenger target;
         if (message.FindMessenger("target", &target) != B_OK && message.FindPoint("where", &where) == B_OK) {
             for (const auto& record : fWindows) {
                 // Not a web app's window, which shows only its own pages.
-                if (record.messenger == source || record.privateBrowsing != privateTab || !record.webApp.empty()) continue;
+                if (record.messenger == source || record.privateBrowsing != privateTab || record.tor != torTab || !record.webApp.empty()) continue;
                 // status_t: B_OK (0) is success. Testing it as a bool kept every locked
                 // window locked for good (#273).
                 if (record.window->LockWithTimeout(200000) != B_OK) continue;
@@ -2649,6 +2842,7 @@ private:
             summit::BrowserWindowOptions options;
             options.empty = true;
             options.privateBrowsing = privateTab;
+            options.tor = torTab;
             BRect frame = CascadedFrame();
             if (message.FindPoint("where", &where) == B_OK) frame.OffsetTo(where - BPoint(80, 12));
             // On the screen, title bar and all.
@@ -2698,10 +2892,11 @@ private:
     summit::BrowserWindow* OpenWindow(summit::BrowserWindowOptions options)
     {
 #if SUMMIT_MODERN_WEBKIT
-        auto context = options.privateBrowsing ? PrivateContext() : fWebKitContext;
+        if (options.tor) options.privateBrowsing = true;
+        auto context = options.tor ? TorContext() : options.privateBrowsing ? PrivateContext() : fWebKitContext;
         if (!context) {
             if (options.newPage) BWebKitView::DeclineNewPage(options.newPage);
-            (new BAlert("Summit", "Could not open a private window.", "OK", nullptr, nullptr,
+            (new BAlert("Summit", options.tor ? "Could not open a Tor window." : "Could not open a private window.", "OK", nullptr, nullptr,
                 B_WIDTH_AS_USUAL, B_WARNING_ALERT))->Go(nullptr);
             return nullptr;
         }
@@ -2709,13 +2904,30 @@ private:
         options.privateBrowsing = false;
 #endif
         options.key = fNextWindowKey++;
+#if SUMMIT_MODERN_WEBKIT
+        // A Tor window starts with tor's state: while tor runs, its first
+        // pages load at once rather than waiting for the state message.
+        if (options.tor && fTor) {
+            const auto phase = fTor->Current().phase;
+            if (phase != summit::TorService::Phase::Stopped && phase != summit::TorService::Phase::Failed)
+                options.torState = TorStateJSON().dump();
+        }
+#endif
         auto* window = new summit::BrowserWindow(fShared, fStartURL, options
 #if SUMMIT_MODERN_WEBKIT
             , context, bool(fPermissionPrompts)
 #endif
         );
-        fWindows.insert(fWindows.begin(), {BMessenger(window), window, options.key, options.privateBrowsing, options.webApp});
+        fWindows.insert(fWindows.begin(), {BMessenger(window), window, options.key, options.privateBrowsing, options.tor, options.webApp});
         window->Show();
+#if SUMMIT_MODERN_WEBKIT
+        if (options.tor) {
+            // tor starts with the first Tor window, and again after it failed.
+            const auto phase = fTor ? fTor->Current().phase : summit::TorService::Phase::Stopped;
+            if (phase == summit::TorService::Phase::Stopped || phase == summit::TorService::Phase::Failed) StartTor();
+            else SendTorState(BMessenger(window));
+        }
+#endif
 #if SUMMIT_MODERN_WEBKIT
         // The daemon thread of a new direct window clones the frame buffer over
         // the application's app_server link before its first DirectConnected(),
@@ -3509,6 +3721,8 @@ private:
 #if SUMMIT_MODERN_WEBKIT
     std::shared_ptr<BWebKitContext> fWebKitContext;
     std::shared_ptr<BWebKitContext> fPrivateContext;
+    // The engine identifiers of the Tor session's downloads.
+    std::set<uint64> fTorDownloads;
     // Closed private sessions whose downloads are still being cancelled.
     std::vector<std::shared_ptr<BWebKitContext>> fRetiredPrivateContexts;
     std::map<BWebKitContext*, std::unique_ptr<summit::DownloadListener>> fDownloadListeners;
@@ -3521,6 +3735,16 @@ private:
     std::unique_ptr<summit::ExtensionPermissionPrompt> fPermissionPrompts;
     std::unique_ptr<summit::SitePermissionService> fSitePermissions;
     std::unique_ptr<summit::SitePermissionService> fPrivateSitePermissions;
+    // Tor windows (#330): their context, Summit's tor, the session's circuit
+    // isolation secret and the sites given new circuits, the component's
+    // installation (what it does now, its error).
+    std::shared_ptr<BWebKitContext> fTorContext;
+    std::unique_ptr<summit::TorService> fTor;
+    std::string fTorSecret;
+    std::map<std::string, int> fTorGenerations;
+    int fTorCircuitCounter = 0;
+    std::string fTorInstalling, fTorInstallError;
+    std::unique_ptr<summit::SitePermissionService> fTorSitePermissions;
     std::unique_ptr<summit::ExtensionController> fExtensions;
     std::unique_ptr<summit::ExtensionInstaller> fInstaller;
     std::unique_ptr<summit::ExtensionUpdater> fExtensionUpdates;

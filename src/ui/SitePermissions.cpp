@@ -313,6 +313,8 @@ void SitePermissionService::Ask(const BMessage& request)
             : permission == "usb" ? " wants to connect to a USB device."
             : permission == "hid" ? " wants to connect to a HID device."
             : " wants to see your screen.");
+        if (fTor && permission == "screen")
+            question += " What it sees can show who you are, which Tor otherwise hides.";
         auto* picker = new DevicePermissionPicker(request, question, BMessenger(this));
         picker->Lock();
         picker->Layout(true);
@@ -343,6 +345,11 @@ void SitePermissionService::Ask(const BMessage& request)
     else if (permission == "geolocation")
         text += "\n\nSummit asks BeaconDB (beacondb.net) where you are, from the Wi-Fi networks nearby and your "
             "network address.";
+    if (fTor && permission == "geolocation")
+        text += "\n\nThis is a Tor window: sharing your location tells the site where you are, which Tor otherwise hides.";
+    else if (fTor && (permission.find("camera") != std::string::npos || permission.find("microphone") != std::string::npos))
+        text += "\n\nThis is a Tor window: your camera and microphone can show the site who and where you are, "
+            "which Tor otherwise hides.";
     if (fPrivate) text += "\n\nIn a private window, the answer is forgotten when the window closes.";
     auto* alert = new BAlert("Summit", text.c_str(), "Block", "Not Now", "Allow", B_WIDTH_FROM_LABEL, B_IDEA_ALERT);
     if (auto* icon = PromptIcon(permission)) alert->SetIcon(icon);

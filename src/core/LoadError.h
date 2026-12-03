@@ -16,6 +16,9 @@ enum class LoadFailure {
     // The secure DNS provider chosen in Preferences › Network did not answer
     // (SummitSecureDNS, #338): no fallback to the system's name server.
     SecureDNS,
+    // An .onion address outside a Tor window (SummitOnion, #331): never
+    // looked up or connected to; the page offers a Tor window.
+    Onion,
     Other,
 };
 // The kind of the engine's error: its domain and code as the engine reports

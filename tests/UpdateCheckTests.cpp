@@ -158,6 +158,25 @@ int main()
         insecure.assets[1].url = "file:///boot/home/summit.hpkg";
         check(!ChooseReleaseBuild(insecure, "x86_64", error, false), "never a file address");
     }
+    {
+        // The Tor component (#330) comes along when the release has it.
+        check(!build->tor, "no Tor component in the release");
+        Release withTor = *release;
+        withTor.assets.push_back({"summit_tor-0.4.9.18.git20261019.0340-1-x86_64.hpkg",
+            "https://github.com/airos-works/summit/releases/download/latest/summit_tor-0.4.9.18.git20261019.0340-1-x86_64.hpkg", 15000000,
+            "2222222222222222222222222222222222222222222222222222222222222222"});
+        auto torBuild = ChooseReleaseBuild(withTor, "x86_64", error);
+        check(torBuild && torBuild->tor && torBuild->tor->name == "summit_tor"
+            && torBuild->tor->fileName == "summit_tor-0.4.9.18~git20261019.0340-1-x86_64.hpkg", "Tor component");
+        InstalledBuild installed;
+        installed.summit = torBuild->summit.version;
+        installed.webkit = torBuild->webkit.version;
+        check(CompareBuilds(installed, *torBuild) == UpdateStatus::UpToDate, "no Tor component installed: up to date");
+        installed.tor = version("0.4.9.17~git20261001.0100-1");
+        check(CompareBuilds(installed, *torBuild) == UpdateStatus::Available, "older Tor component: update");
+        withTor.assets.back().url = "http://example.com/summit_tor.hpkg";
+        check(!ChooseReleaseBuild(withTor, "x86_64", error)->tor, "insecure Tor component left out");
+    }
     check(AssetName("summit-0.1.0~git20261019.0340-1-x86_64.hpkg") == "summit-0.1.0.git20261019.0340-1-x86_64.hpkg", "asset name");
 
     // Installed against released.
