@@ -1020,7 +1020,8 @@ Measured on 30 November 2026:
   with 8 GB or more the web process now sets `JSC_smallHeapGrowthFactor=3`
   before the engine starts (`wpeview` `Service/EntryPoint.cpp`; a value from
   `files/summit.env` wins): built that way, 12.98 against 12.74, three more
-  rounds, all ahead (4 Dec 2026).
+  rounds, all ahead (4 Dec 2026). With that build, factors 2 / 3 / 4 scored
+  12.72 / 12.97 / 13.03: 4 adds little for up to 50 MB more after a run.
   Not proven, so not used: `-mtune=cortex-x2` (scheduling for the X2, the
   same instructions) 12.15 against 12.06 in eight alternating rounds, six
   ahead; with the main thread on the A510s 2.38 against 2.37.
