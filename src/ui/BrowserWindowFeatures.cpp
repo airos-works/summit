@@ -668,6 +668,8 @@ void BrowserWindow::RefreshNoticeBar()
     if (ReadingListNotice(*tab)) return;
     // A notice for the whole window (#93), when its tab has none.
     if (TranslationNotice(*tab)) return;
+    // The VPN came up or went down (#333).
+    if (VpnNotice()) return;
     if (!fWindowNotice.empty()) {
         std::vector<std::pair<std::string, BMessage*>> buttons;
         for (const auto& [label, reply] : fWindowNoticeButtons) {

@@ -435,7 +435,7 @@ def main():
                    # Privacy statistics and the Privacy Report (#342).
                    'src/core/PrivacyStats.cpp', 'src/ui/PrivacyStatsService.cpp', 'src/ui/BrowserWindowPrivacy.cpp',
                    # The shield button and its panel (#319).
-                   'src/core/PageProtections.cpp', 'src/ui/ShieldPanel.cpp', 'src/ui/BrowserWindowShields.cpp',
+                   'src/core/PageProtections.cpp', 'src/ui/ShieldPanel.cpp', 'src/ui/BrowserWindowShields.cpp', 'src/ui/Vpn.cpp', 'src/ui/BrowserWindowVpn.cpp',
                    # Fingerprinting protection (#322, #323).
                    'src/core/Fingerprinting.cpp', 'src/ui/FingerprintingPreferences.cpp', 'src/ui/ScrollingPanel.cpp',
                    # Link privacy, network settings and forgetting sites (#324-#329, #338).

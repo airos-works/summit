@@ -22,6 +22,7 @@
 #include <Shape.h>
 #if SUMMIT_MODERN_WEBKIT
 #include "ExtensionInstaller.h"
+#include "Vpn.h"
 #include <WebKit/WebKitView.h>
 #include <cstring>
 #include <dlfcn.h>
@@ -344,6 +345,96 @@ void ZoomButton::Draw(BRect update)
     DrawString(Label(), origin);
     SetDrawingMode(B_OP_COPY);
 }
+
+#if SUMMIT_MODERN_WEBKIT
+// The VPN button (#333, Vpn.h).
+VpnButton::VpnButton() : BButton("vpn", "VPN", new BMessage(kVpnMenu))
+{
+    SetToolTip("Proton VPN");
+}
+void VpnButton::SetState(const VpnState& state)
+{
+    // While connected, the exit country's code beside "VPN".
+    const std::string text = state.Up() && !state.exitCountry.empty() ? "VPN " + state.exitCountry : "VPN";
+    const auto connection = state.running && state.answered ? state.connection : VpnState::Disconnected;
+    const std::string tip = VpnSummary(state);
+    if (tip != fTip) { fTip = tip; SetToolTip(tip.c_str()); }
+    if (text == fText && connection == fConnection) return;
+    const bool resized = text.size() != fText.size();
+    fText = text;
+    fConnection = connection;
+    if (resized) InvalidateLayout();
+    Invalidate();
+}
+BSize VpnButton::MinSize()
+{
+    BFont font(be_bold_font);
+    font.SetSize(std::round(be_plain_font->Size() * 0.85f));
+    return BSize(std::ceil(font.StringWidth(fText.c_str())) + 22, ToolButtonSize().Height());
+}
+BSize VpnButton::MaxSize() { return MinSize(); }
+BSize VpnButton::PreferredSize() { return MinSize(); }
+void VpnButton::MouseMoved(BPoint where, uint32 transit, const BMessage* drag)
+{
+    const bool hover = transit == B_ENTERED_VIEW || transit == B_INSIDE_VIEW;
+    if (hover != fHover) { fHover = hover; Invalidate(); }
+    BButton::MouseMoved(where, transit, drag);
+}
+void VpnButton::MouseDown(BPoint)
+{
+    // The menu opens on the press, as the Back button's does when held.
+    if (!Window()) return;
+    HideToolTip();
+    BMessage menu(kVpnMenu);
+    menu.AddPoint("where", ConvertToScreen(BPoint(Bounds().left, Bounds().bottom + 1)));
+    menu.AddRect("button", ConvertToScreen(Bounds()));
+    Window()->PostMessage(&menu);
+}
+void VpnButton::Draw(BRect update)
+{
+    const auto colors = ChromeColorsFor(this);
+    if (HaikuInterfaceStyle()) DrawHaikuButton(this, update, fHover);
+    else {
+        SetHighColor(colors.panel);
+        FillRect(Bounds());
+    }
+    // A pill: outlined while off, amber while it connects, green when up.
+    BRect pill = Bounds().InsetByCopy(4, HaikuInterfaceStyle() ? 6 : 7);
+    pill.left = std::floor(pill.left) + 0.5f;
+    pill.right = std::floor(pill.right) - 0.5f;
+    const float radius = pill.Height() / 2;
+    rgb_color fill, ink;
+    switch (fConnection) {
+    case VpnState::Connected: fill = { 46, 150, 92, 255 }; ink = { 255, 255, 255, 255 }; break;
+    case VpnState::Connecting: case VpnState::Disconnecting: fill = { 222, 152, 30, 255 }; ink = { 255, 255, 255, 255 }; break;
+    case VpnState::Error: fill = { 200, 60, 50, 255 }; ink = { 255, 255, 255, 255 }; break;
+    default:
+        fill = Mix(colors.panel, colors.controlText, fHover ? 0.16f : 0.08f);
+        ink = Mix(colors.panel, colors.controlText, 0.8f);
+        break;
+    }
+    if (fHover && fConnection != VpnState::Disconnected) fill = Mix(fill, rgb_color{ 0, 0, 0, 255 }, 0.12f);
+    SetDrawingMode(B_OP_ALPHA);
+    SetHighColor(fill);
+    FillRoundRect(pill, radius, radius);
+    if (fConnection == VpnState::Disconnected) {
+        SetHighColor(Mix(colors.panel, colors.controlText, 0.45f));
+        StrokeRoundRect(pill, radius, radius);
+    }
+    BFont font(be_bold_font);
+    font.SetSize(std::round(be_plain_font->Size() * 0.85f));
+    SetFont(&font);
+    font_height metrics;
+    font.GetHeight(&metrics);
+    const float width = font.StringWidth(fText.c_str());
+    BPoint origin(std::floor((Bounds().Width() - width) / 2) + 0.5f,
+        std::floor((Bounds().Height() + metrics.ascent - metrics.descent) / 2));
+    SetHighColor(ink);
+    SetDrawingMode(B_OP_OVER);
+    DrawString(fText.c_str(), origin);
+    SetDrawingMode(B_OP_COPY);
+}
+#endif
 
 PrivateBadge::PrivateBadge() : BView("private-badge", B_WILL_DRAW)
 {

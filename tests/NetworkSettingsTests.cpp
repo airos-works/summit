@@ -83,6 +83,21 @@ int main()
         && chrome->bypass == "localhost, *.lan", "Chrome single SOCKS proxy");
     chrome = ProxyFromExtension(nlohmann::json::parse(R"({"mode":"fixed_servers","rules":{"proxyForHttps":{"host":"s.example","port":8443},"fallbackProxy":{"host":"f.example"}}})"));
     Expect(chrome && chrome->https == "s.example:8443" && chrome->http == "f.example:80", "Chrome per-scheme with fallback");
+    Expect(chrome && !chrome->tls, "plain HTTP proxies");
+    // Proton VPN's extension (#333): an HTTPS proxy, reached over TLS.
+    chrome = ProxyFromExtension(nlohmann::json::parse(R"({"mode":"fixed_servers","rules":{"singleProxy":{"scheme":"https","host":"node-nl-42.protonvpn.net","port":4443},"bypassList":["127.0.0.1","localhost","*.proton.me"]}})"));
+    Expect(chrome && chrome->tls && chrome->http == "node-nl-42.protonvpn.net:4443" && chrome->https == chrome->http,
+        "Chrome HTTPS proxy");
+    Expect(chrome && ProxyFor(*chrome, "https://example.com/") == std::optional<std::string>("https://node-nl-42.protonvpn.net:4443"),
+        "an HTTPS proxy is reached over TLS");
+    Expect(chrome && ProxyFor(*chrome, "https://account.proton.me/") == std::optional<std::string>(""), "Proton's bypass list");
+    if (chrome) {
+        NetworkChoices tlsChoices;
+        tlsChoices.proxy = *chrome;
+        const auto engine = nlohmann::json::parse(EngineSettingsJSON(tlsChoices, { }, false));
+        Expect(engine["proxy"].value("tls", false), "the engine is told the proxy takes TLS");
+        Expect(FromJSON(ToJSON(tlsChoices)).proxy.tls, "TLS proxy round trip");
+    }
     Expect(ProxyFromExtension(nlohmann::json::parse(R"({"mode":"direct"})"))->mode == "none", "Chrome direct");
     Expect(!ProxyFromExtension(nlohmann::json::parse(R"({"mode":"pac_script","pacScript":{"url":"http://x/p.pac"}})")), "PAC not followed");
     auto firefox = ProxyFromExtension(nlohmann::json::parse(R"({"proxyType":"manual","http":"http://proxy.example:3128","httpProxyAll":true,"passthrough":"localhost, .lan"})"));

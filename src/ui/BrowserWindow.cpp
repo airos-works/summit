@@ -90,6 +90,7 @@
 #include "PageTranslation.h"
 #include "ContentBlockerPreferences.h"
 #include "ShieldPanel.h"
+#include "Vpn.h"
 #include "BlockElementWindow.h"
 #include <WebKit/WebKitInfo.h>
 #include <WebKit/WebKitEmbedding.h>
@@ -1421,6 +1422,14 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
         ;
 #if SUMMIT_MODERN_WEBKIT
     fExtensionActions->Hide();
+    // The VPN button (#333), after the downloads button and before the
+    // extensions' buttons.
+    if (fWebApp.empty() && !fPopup) {
+        fVpnButton = new VpnButton;
+        fToolbar->GroupLayout()->AddView(fToolbar->GroupLayout()->IndexOfView(fExtensionActions), fVpnButton);
+        fVpnButton->Hide();
+        SetUpVpnButton();
+    }
 #endif
     fZoomButton->Hide();
 #if SUMMIT_MODERN_WEBKIT
@@ -1596,6 +1605,7 @@ BrowserWindow::~BrowserWindow()
     if (fExtensionMenuCancelled) *fExtensionMenuCancelled = true;
     if (fCertificateWindow.IsValid()) fCertificateWindow.SendMessage(B_QUIT_REQUESTED);
     DownloadList::Default().RemoveListener(BMessenger(this));
+    if (fVpnButtonShown) VpnService::Default().RemoveListener(BMessenger(this));
     CloseDownloadsPanel(true);
     CloseShieldPanel(true);
     fWebKitContext->SetBrowserWindowTabs(BMessenger(this), { }, nullptr, false);
@@ -3967,6 +3977,9 @@ void BrowserWindow::ProfileChanged(const BMessage& message)
             ApplyInterfaceStyle();
             RefreshChrome();
         }
+#if SUMMIT_MODERN_WEBKIT
+        SetUpVpnButton();
+#endif
     }
     // The mobile lists show bookmarks, the Reading List and history as they are now.
     if (fMobile && fMobileUI.panel == 2
@@ -5495,6 +5508,9 @@ void BrowserWindow::MessageReceived(BMessage* message)
         case kTabListMenu: ShowTabListMenu(*message); break;
 #if SUMMIT_MODERN_WEBKIT
         case kBackForwardMenu: ShowBackForwardMenu(*message); break;
+        case VpnService::kVpnChanged: VpnChanged(*message); break;
+        case VpnButton::kVpnMenu: ShowVpnMenu(*message); break;
+        case kVpnCommand: VpnCommand(*message); break;
         case kGoToHistoryItem: {
             auto* target = FindTabByID(message->GetInt64("tab", 0));
             if (!target || !PrepareTabNavigation(*target)) break;

@@ -186,8 +186,9 @@ std::optional<std::string> ProxyFor(const ProxySettings& proxy, std::string_view
     const bool secure = url.rfind("https:", 0) == 0 || url.rfind("wss:", 0) == 0;
     const std::string socks = (proxy.socksResolves ? "socks5h://" : "socks5://") + Trim(proxy.socks);
     if (!proxy.socks.empty() && (proxy.http.empty() || (secure && proxy.https.empty()))) return socks;
-    if (secure && !proxy.https.empty()) return "http://" + Trim(proxy.https);
-    if (!proxy.http.empty()) return "http://" + Trim(proxy.http);
+    const std::string scheme = proxy.tls ? "https://" : "http://";
+    if (secure && !proxy.https.empty()) return scheme + Trim(proxy.https);
+    if (!proxy.http.empty()) return scheme + Trim(proxy.http);
     if (!proxy.socks.empty()) return socks;
     return std::string();
 }
@@ -203,6 +204,7 @@ std::string EngineSettingsJSON(const NetworkChoices& choices, const std::vector<
         proxy["socks"] = Trim(choices.proxy.socks);
         proxy["socksResolves"] = choices.proxy.socksResolves;
         proxy["bypass"] = choices.proxy.bypass;
+        if (choices.proxy.tls) proxy["tls"] = true;
     }
     settings["proxy"] = proxy;
     // A proxy that resolves names gets them all; the engine also checks per
@@ -285,14 +287,20 @@ std::optional<ProxySettings> ProxyFromExtension(const nlohmann::json& value)
             const std::string address = ChromeServer(*server, scheme);
             if (address.empty()) return;
             if (scheme == "socks5" || scheme == "socks4") proxy.socks = address;
-            else proxy.*field = address;
+            else {
+                proxy.*field = address;
+                if (scheme == "https") proxy.tls = true;
+            }
         };
         if (const auto single = rules->find("singleProxy"); single != rules->end()) {
             std::string scheme;
             const std::string address = ChromeServer(*single, scheme);
             if (address.empty()) return std::nullopt;
             if (scheme == "socks5" || scheme == "socks4") proxy.socks = address;
-            else proxy.http = proxy.https = address;
+            else {
+                proxy.http = proxy.https = address;
+                proxy.tls = scheme == "https";
+            }
         } else {
             take("proxyForHttp", &ProxySettings::http);
             take("proxyForHttps", &ProxySettings::https);
@@ -303,6 +311,7 @@ std::optional<ProxySettings> ProxyFromExtension(const nlohmann::json& value)
                 if (!address.empty()) {
                     if (scheme == "socks5" || scheme == "socks4") proxy.socks = address;
                     else {
+                        if (scheme == "https") proxy.tls = true;
                         if (proxy.http.empty()) proxy.http = address;
                         if (proxy.https.empty()) proxy.https = address;
                     }
@@ -341,7 +350,8 @@ nlohmann::json ToJSON(const NetworkChoices& choices)
 {
     return {
         { "proxy", { { "mode", choices.proxy.mode }, { "http", choices.proxy.http }, { "https", choices.proxy.https },
-            { "socks", choices.proxy.socks }, { "socksResolves", choices.proxy.socksResolves }, { "bypass", choices.proxy.bypass } } },
+            { "socks", choices.proxy.socks }, { "socksResolves", choices.proxy.socksResolves }, { "bypass", choices.proxy.bypass },
+            { "tls", choices.proxy.tls } } },
         { "secureDNS", { { "mode", choices.dns.mode }, { "provider", choices.dns.provider }, { "nextDNSId", choices.dns.nextDNSId },
             { "customURL", choices.dns.customURL } } },
         { "partition", choices.partition },
@@ -368,6 +378,7 @@ NetworkChoices FromJSON(const nlohmann::json& value)
         choices.proxy.https = text(*proxy, "https", "");
         choices.proxy.socks = text(*proxy, "socks", "");
         choices.proxy.socksResolves = flag(*proxy, "socksResolves", true);
+        choices.proxy.tls = flag(*proxy, "tls", false);
         choices.proxy.bypass = text(*proxy, "bypass", choices.proxy.bypass);
     }
     if (const auto dns = value.find("secureDNS"); dns != value.end() && dns->is_object()) {

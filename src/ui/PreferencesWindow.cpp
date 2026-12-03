@@ -54,6 +54,7 @@
 
 namespace summit {
 namespace {
+constexpr uint32 vpnButtonToggled = 'pvpn';
 constexpr uint32 homeEdited = 'phed', useStartPage = 'phsp', bookmarksBarToggled = 'pbar', styleChosen = 'psty',
     searchChosen = 'psrc', userAgentChosen = 'puac', clearHistory = 'pchi', clearHistoryConfirmed = 'pchc', clearCache = 'pcca',
     clearSiteData = 'pcsd', clearSiteDataConfirmed = 'pcsc', cacheMeasured = 'pcms',
@@ -132,6 +133,12 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
     fBookmarksBar = new BCheckBox("show-bookmarks-bar", "Show the bookmarks bar under the toolbar",
         new BMessage(bookmarksBarToggled));
     fBookmarksBar->SetValue(state.showBookmarksBar ? B_CONTROL_ON : B_CONTROL_OFF);
+#if SUMMIT_MODERN_WEBKIT
+    // The toolbar's VPN button (#333); its menu's Hide VPN Button clears it.
+    fVpnButton = new BCheckBox("show-vpn-button", "Show the VPN button in the toolbar (Proton VPN)",
+        new BMessage(vpnButtonToggled));
+    fVpnButton->SetValue(B_CONTROL_ON);
+#endif
     auto styleMessage = [](const char* style) {
         auto* message = new BMessage(styleChosen);
         message->AddString("interface_style", style);
@@ -244,6 +251,10 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
         .AddGroup(B_VERTICAL, 4).SetInsets(12, 0, 0, 0)
             .Add(fHaikuStyle)
             .Add(fSafariStyle)
+#if SUMMIT_MODERN_WEBKIT
+            .AddStrut(2)
+            .Add(fVpnButton)
+#endif
         .End()
         .AddStrut(6)
         .Add(SectionTitle("updates-title", "Updates"))
@@ -813,6 +824,12 @@ void PreferencesWindow::MessageReceived(BMessage* message)
                 fOwner.SendMessage(&changed);
             }
             break;
+        case vpnButtonToggled: {
+            BMessage changed(kPreferencesChanged);
+            changed.AddBool("show_vpn_button", fVpnButton && fVpnButton->Value() == B_CONTROL_ON);
+            fOwner.SendMessage(&changed);
+            break;
+        }
         case bookmarksBarToggled: {
             BMessage changed(kPreferencesChanged);
             changed.AddBool("show_bookmarks_bar", fBookmarksBar->Value() == B_CONTROL_ON);
@@ -989,6 +1006,9 @@ void PreferencesWindow::MessageReceived(BMessage* message)
             bool bar = false;
             if (message->FindBool("show_bookmarks_bar", &bar) == B_OK)
                 fBookmarksBar->SetValue(bar ? B_CONTROL_ON : B_CONTROL_OFF);
+            bool vpn = true;
+            if (fVpnButton && message->FindBool("show_vpn_button", &vpn) == B_OK)
+                fVpnButton->SetValue(vpn ? B_CONTROL_ON : B_CONTROL_OFF);
             bool restore = true;
             if (message->FindBool("restore_session", &restore) == B_OK)
                 fRestoreSession->SetValue(restore ? B_CONTROL_ON : B_CONTROL_OFF);

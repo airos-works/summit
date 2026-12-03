@@ -131,6 +131,7 @@ private:
     BCheckBox* fCheckForUpdates;
     BStringView* fUpdateInfo;
     BCheckBox* fBookmarksBar;
+    BCheckBox* fVpnButton = nullptr;
     BRadioButton* fHaikuStyle;
     BRadioButton* fSafariStyle;
     BStringView* fHistoryInfo;

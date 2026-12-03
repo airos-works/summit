@@ -934,6 +934,8 @@ public:
             bool bar = false, restore = true;
             const bool hasHome = message->FindString("home_url", &home) == B_OK && home;
             const bool hasBar = message->FindBool("show_bookmarks_bar", &bar) == B_OK;
+            bool vpnButton = true;
+            const bool hasVpnButton = message->FindBool("show_vpn_button", &vpnButton) == B_OK;
             const bool hasRestore = message->FindBool("restore_session", &restore) == B_OK;
             const bool hasStyle = message->FindString("interface_style", &style) == B_OK && style;
             const bool hasEngine = message->FindString("search_engine", &engine) == B_OK && engine;
@@ -1012,6 +1014,7 @@ public:
 #endif
                 if (hasHome && profile.homeURL != summit::Trim(home)) { profile.homeURL = summit::Trim(home); changed = true; }
                 if (hasBar && profile.showBookmarksBar != bar) { profile.showBookmarksBar = bar; changed = true; }
+                if (hasVpnButton && profile.showVpnButton != vpnButton) { profile.showVpnButton = vpnButton; changed = true; }
                 if (hasRestore && profile.restoreSession != restore) { profile.restoreSession = restore; changed = true; }
                 if (hasStyle && profile.interfaceStyle != style) { profile.interfaceStyle = style; changed = true; }
                 if (hasUserAgent && profile.userAgent != summit::FindUserAgentPreset(userAgent).id) {
@@ -2808,6 +2811,7 @@ private:
         if (!serverOnly) fShared->Read([&](const summit::Profile& profile) {
             state.AddString("home_url", profile.homeURL.c_str());
             state.AddBool("show_bookmarks_bar", profile.showBookmarksBar);
+            state.AddBool("show_vpn_button", profile.showVpnButton);
             state.AddBool("restore_session", profile.restoreSession);
             state.AddBool("background_notifications", profile.backgroundNotifications);
             state.AddString("interface_style", profile.interfaceStyle.c_str());

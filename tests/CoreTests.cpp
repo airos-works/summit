@@ -536,6 +536,7 @@ int main()
     profile.declinedProtocolHandlers["web+demo"].insert("https://demo.example/?url=%s");
     profile.homeURL = "https://home.example/";
     profile.showBookmarksBar = false;
+    profile.showVpnButton = false;
     CHECK(profile.restoreSession);
     profile.restoreSession = false;
     CHECK(!profile.caretBrowsing && !profile.reduceMotion && !profile.increaseContrast && !profile.minimumFontSize && profile.unloadWhenMemoryIsLow);
@@ -556,6 +557,7 @@ int main()
     CHECK(loaded.history.front().visits == 2 && loaded.history.back().visits == 0);
     CHECK(loaded.bookmarks.Count() == 2 && loaded.bookmarks.Pages()[0].bar && loaded.bookmarks.Pages()[0].url == "https://bar.example/");
     CHECK(loaded.homeURL == "https://home.example/" && !loaded.showBookmarksBar && !loaded.restoreSession);
+    CHECK(!loaded.showVpnButton);
     CHECK(!loaded.caretBrowsing && loaded.reduceMotion && loaded.increaseContrast && loaded.minimumFontSize == 14 && !loaded.unloadWhenMemoryIsLow);
     CHECK(loaded.contentBlocking == "aggressive" && loaded.contentBlockingOff == std::set<std::string>({"news.example"})
         && loaded.contentBlockingNoticeShown);

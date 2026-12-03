@@ -110156,7 +110156,7 @@ index 0000000000000000000000000000000000000000..16df2c2dc368d1fb68fba79765f3434c
 +
 +#endif // PLATFORM(HAIKU) && USE(SUMMIT)
 diff --git a/Source/WebCore/platform/network/curl/CurlContext.cpp b/Source/WebCore/platform/network/curl/CurlContext.cpp
-index 2e6a2537f3e283d7cb7f2081c8549f0256ee4e71..d5e20f838a0ea159d213bebc5e7896ce671c803b 100644
+index 2e6a2537f3e283d7cb7f2081c8549f0256ee4e71..bad45ec52c2e303f85e83850f59e3d3f1cf13ccf 100644
 --- a/Source/WebCore/platform/network/curl/CurlContext.cpp
 +++ b/Source/WebCore/platform/network/curl/CurlContext.cpp
 @@ -27,6 +27,24 @@
@@ -110472,7 +110472,7 @@ index 2e6a2537f3e283d7cb7f2081c8549f0256ee4e71..d5e20f838a0ea159d213bebc5e7896ce
      long altSvcCtrl = CURLALTSVC_H1;
      altSvcCtrl |= CurlContext::singleton().isHttp2Enabled() ? CURLALTSVC_H2 : 0;
      altSvcCtrl |= CurlContext::singleton().isHttp3Enabled() ? CURLALTSVC_H3 : 0;
-@@ -648,6 +917,41 @@ static CURLoption safeTimeValue(double time)
+@@ -648,6 +917,51 @@ static CURLoption safeTimeValue(double time)
      return static_cast<CURLoption>(value);
  }
  
@@ -110492,6 +110492,16 @@ index 2e6a2537f3e283d7cb7f2081c8549f0256ee4e71..d5e20f838a0ea159d213bebc5e7896ce
 +        curl_easy_setopt(m_handle, CURLOPT_PROXYPASSWORD, password.utf8().legacyCStringPointer());
 +    }
 +    curl_easy_setopt(m_handle, CURLOPT_PROXYAUTH, static_cast<long>(kCURLAUTH_ANY));
++    // A proxy reached over TLS (#333) is checked against the sites' CAs.
++    if (proxyURL.startsWith("https://"_s)) {
++        const auto& caInfo = CurlContext::singleton().sslHandle().getCACertInfo();
++        if (auto* path = std::get_if<String>(&caInfo))
++            curl_easy_setopt(m_handle, CURLOPT_PROXY_CAINFO, path->utf8().data());
++        else if (auto* data = std::get_if<CertificateInfo::Certificate>(&caInfo)) {
++            curl_blob blob { const_cast<uint8_t*>(data->span().data()), data->size(), CURL_BLOB_COPY };
++            curl_easy_setopt(m_handle, CURLOPT_PROXY_CAINFO_BLOB, &blob);
++        }
++    }
 +    m_proxyURLHaiku = proxyURL;
 +    m_usesProxyHaiku = true;
 +}
@@ -110514,7 +110524,7 @@ index 2e6a2537f3e283d7cb7f2081c8549f0256ee4e71..d5e20f838a0ea159d213bebc5e7896ce
  void CurlHandle::setDnsCacheTimeout(Seconds timeout)
  {
      curl_easy_setopt(m_handle, CURLOPT_DNS_CACHE_TIMEOUT, safeTimeValue(timeout.seconds()));
-@@ -688,6 +992,12 @@ void CurlHandle::setReadCallbackFunction(curl_read_callback callbackFunc, void*
+@@ -688,6 +1002,12 @@ void CurlHandle::setReadCallbackFunction(curl_read_callback callbackFunc, void*
      curl_easy_setopt(m_handle, CURLOPT_READDATA, userData);
  }
  
@@ -110527,7 +110537,7 @@ index 2e6a2537f3e283d7cb7f2081c8549f0256ee4e71..d5e20f838a0ea159d213bebc5e7896ce
  void CurlHandle::setSslCtxCallbackFunction(curl_ssl_ctx_callback callbackFunc, void* userData)
  {
      curl_easy_setopt(m_handle, CURLOPT_SSL_CTX_DATA, userData);
-@@ -709,6 +1019,10 @@ void CurlHandle::enableConnectionOnly()
+@@ -709,6 +1029,10 @@ void CurlHandle::enableConnectionOnly()
  
  std::optional<String> CurlHandle::getProxyUrl()
  {
@@ -111104,10 +111114,10 @@ index 2290fd7b85a5bdb4e711c36dc8a61d5f55073f75..25dc3eab1d1e74ef42a7b35bdfb8b27d
  } // namespace WebCore
 diff --git a/Source/WebCore/platform/network/curl/CurlNetworkSettingsHaiku.cpp b/Source/WebCore/platform/network/curl/CurlNetworkSettingsHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..ae3a59ef2ab26dbaf0ba4687bdfba1f3183b2d63
+index 0000000000000000000000000000000000000000..ff40c013abaaf023f5d7830f83ccdaba6ceb9c0e
 --- /dev/null
 +++ b/Source/WebCore/platform/network/curl/CurlNetworkSettingsHaiku.cpp
-@@ -0,0 +1,466 @@
+@@ -0,0 +1,468 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#include "config.h"
@@ -111185,6 +111195,7 @@ index 0000000000000000000000000000000000000000..ae3a59ef2ab26dbaf0ba4687bdfba1f3
 +            settings->m_httpsProxy = hostAndPort(proxy->getString("https"_s), 8080);
 +            settings->m_socksProxy = hostAndPort(proxy->getString("socks"_s), 1080);
 +            settings->m_socksResolves = proxy->getBoolean("socksResolves"_s).value_or(true);
++            settings->m_proxyTLS = proxy->getBoolean("tls"_s).value_or(false);
 +            for (auto entry : StringView(proxy->getString("bypass"_s)).split(',')) {
 +                auto name = entry.trim(isASCIIWhitespace<char16_t>).convertToASCIILowercase();
 +                if (!name.isEmpty())
@@ -111270,10 +111281,11 @@ index 0000000000000000000000000000000000000000..ae3a59ef2ab26dbaf0ba4687bdfba1f3
 +    bool secure = url.protocolIs("https"_s) || url.protocolIs("wss"_s);
 +    if (!m_socksProxy.isEmpty() && (m_httpProxy.isEmpty() || (secure && m_httpsProxy.isEmpty())))
 +        return makeString(m_socksResolves ? "socks5h://"_s : "socks5://"_s, m_socksProxy);
++    auto scheme = m_proxyTLS ? "https://"_s : "http://"_s;
 +    if (secure && !m_httpsProxy.isEmpty())
-+        return makeString("http://"_s, m_httpsProxy);
++        return makeString(scheme, m_httpsProxy);
 +    if (!m_httpProxy.isEmpty())
-+        return makeString("http://"_s, m_httpProxy);
++        return makeString(scheme, m_httpProxy);
 +    if (!m_socksProxy.isEmpty())
 +        return makeString(m_socksResolves ? "socks5h://"_s : "socks5://"_s, m_socksProxy);
 +    return { };
@@ -111402,7 +111414,7 @@ index 0000000000000000000000000000000000000000..ae3a59ef2ab26dbaf0ba4687bdfba1f3
 +            }
 +            handle.setProxyHaiku(proxy, user, password);
 +            // A WebSocket goes through an HTTP proxy in a CONNECT tunnel.
-+            if (use == Use::Stream && proxy.startsWith("http://"_s))
++            if (use == Use::Stream && (proxy.startsWith("http://"_s) || proxy.startsWith("https://"_s)))
 +                curl_easy_setopt(handle.handle(), CURLOPT_HTTPPROXYTUNNEL, 1L);
 +        } else
 +            handle.setNoProxyHaiku();
@@ -111576,10 +111588,10 @@ index 0000000000000000000000000000000000000000..ae3a59ef2ab26dbaf0ba4687bdfba1f3
 +#endif // PLATFORM(HAIKU) && USE(SUMMIT)
 diff --git a/Source/WebCore/platform/network/curl/CurlNetworkSettingsHaiku.h b/Source/WebCore/platform/network/curl/CurlNetworkSettingsHaiku.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..b024698e00e85c76cc21bd02da25feea489f51c8
+index 0000000000000000000000000000000000000000..ec73ef1fa178897b3b0e2257898706136f14b8b6
 --- /dev/null
 +++ b/Source/WebCore/platform/network/curl/CurlNetworkSettingsHaiku.h
-@@ -0,0 +1,146 @@
+@@ -0,0 +1,149 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#pragma once
@@ -111683,6 +111695,9 @@ index 0000000000000000000000000000000000000000..b024698e00e85c76cc21bd02da25feea
 +    String m_httpsProxy;
 +    String m_socksProxy;
 +    bool m_socksResolves { true };
++    // The HTTP proxies are reached over TLS (https://, as Proton VPN's
++    // extension sets them, #333).
++    bool m_proxyTLS { false };
 +    Vector<String> m_bypass;
 +    mutable Lock m_credentialLock;
 +    String m_proxyUser WTF_GUARDED_BY_LOCK(m_credentialLock);
@@ -111727,10 +111742,10 @@ index 0000000000000000000000000000000000000000..b024698e00e85c76cc21bd02da25feea
 +
 +#endif // PLATFORM(HAIKU) && USE(SUMMIT)
 diff --git a/Source/WebCore/platform/network/curl/CurlRequest.cpp b/Source/WebCore/platform/network/curl/CurlRequest.cpp
-index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..5ad22ae039fa130b0ad8eb066a2c91f84f53356a 100644
+index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..ebee0a701b9b91852aa5858d78dfc76d298bedb0 100644
 --- a/Source/WebCore/platform/network/curl/CurlRequest.cpp
 +++ b/Source/WebCore/platform/network/curl/CurlRequest.cpp
-@@ -25,30 +25,447 @@
+@@ -25,30 +25,448 @@
  
  #include "config.h"
  #include "CurlRequest.h"
@@ -112096,6 +112111,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..5ad22ae039fa130b0ad8eb066a2c91f8
 +#if PLATFORM(HAIKU)
 +// When the network went away (NetworkStateNotifierHaiku.cpp), 0 while it is there.
 +extern std::atomic<double> networkLostAtHaiku;
++extern std::atomic<double> networkChangedAtHaiku;
 +// From NetworkStateNotifierHaiku.cpp and CurlContext.cpp.
 +bool isGoneLocalAddressHaiku(const String&);
 +bool closeConnectionFromHaiku(const String& address, int port);
@@ -112178,7 +112194,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..5ad22ae039fa130b0ad8eb066a2c91f8
      , m_formDataStream(m_request.httpBody())
      , m_captureExtraMetrics(captureExtraMetrics == CaptureNetworkLoadMetrics::Extended)
  {
-@@ -95,7 +512,7 @@ void CurlRequest::setUserPass(const String& user, const String& password)
+@@ -95,7 +513,7 @@ void CurlRequest::setUserPass(const String& user, const String& password)
      m_password = password.isolatedCopy();
  }
  
@@ -112187,7 +112203,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..5ad22ae039fa130b0ad8eb066a2c91f8
  {
      // The pausing of transfer does not work with protocols, like file://.
      // Therefore, PAUSE can not be done in didReceiveData().
-@@ -108,10 +525,26 @@ void CurlRequest::resume()
+@@ -108,10 +526,26 @@ void CurlRequest::resume()
  
      ASSERT(isMainThread());
  
@@ -112216,7 +112232,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..5ad22ae039fa130b0ad8eb066a2c91f8
  
      if (m_request.url().protocolIsFile())
          invokeDidReceiveResponseForFile(m_request.url());
-@@ -119,11 +552,35 @@ void CurlRequest::resume()
+@@ -119,11 +553,35 @@ void CurlRequest::resume()
          startWithJobManager();
  }
  
@@ -112253,7 +112269,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..5ad22ae039fa130b0ad8eb066a2c91f8
  }
  
  void CurlRequest::cancel()
-@@ -137,6 +594,11 @@ void CurlRequest::cancel()
+@@ -137,6 +595,11 @@ void CurlRequest::cancel()
  
          m_cancelled = true;
      }
@@ -112265,7 +112281,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..5ad22ae039fa130b0ad8eb066a2c91f8
  
      auto& scheduler = CurlContext::singleton().scheduler();
  
-@@ -144,7 +606,7 @@ void CurlRequest::cancel()
+@@ -144,7 +607,7 @@ void CurlRequest::cancel()
          runOnWorkerThreadIfRequired([this, protectedThis = Ref { *this }]() {
              didCancelTransfer();
          });
@@ -112274,7 +112290,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..5ad22ae039fa130b0ad8eb066a2c91f8
          scheduler.cancel(this);
  
      invalidateClient();
-@@ -162,6 +624,41 @@ bool CurlRequest::isCompletedOrCancelled()
+@@ -162,6 +625,41 @@ bool CurlRequest::isCompletedOrCancelled()
      return m_completed || m_cancelled;
  }
  
@@ -112316,7 +112332,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..5ad22ae039fa130b0ad8eb066a2c91f8
  /* `this` is protected inside this method. */
  void CurlRequest::callClient(Function<void(CurlRequest&, CurlRequestClient&)>&& task)
  {
-@@ -173,25 +670,112 @@ void CurlRequest::callClient(Function<void(CurlRequest&, CurlRequestClient&)>&&
+@@ -173,25 +671,112 @@ void CurlRequest::callClient(Function<void(CurlRequest&, CurlRequestClient&)>&&
  
  void CurlRequest::runOnMainThread(Function<void()>&& task)
  {
@@ -112431,7 +112447,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..5ad22ae039fa130b0ad8eb066a2c91f8
  
      m_curlHandle->appendRequestHeaders(httpHeaderFields);
  
-@@ -209,8 +793,9 @@ CURL* CurlRequest::setupTransfer()
+@@ -209,8 +794,9 @@ CURL* CurlRequest::setupTransfer()
          setupPUT();
      }
  
@@ -112442,7 +112458,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..5ad22ae039fa130b0ad8eb066a2c91f8
  
      if (m_shouldDisableServerTrustEvaluation)
          m_curlHandle->disableServerTrustEvaluation();
-@@ -218,9 +803,58 @@ CURL* CurlRequest::setupTransfer()
+@@ -218,9 +804,75 @@ CURL* CurlRequest::setupTransfer()
      m_curlHandle->setHeaderCallbackFunction(didReceiveHeaderCallback, this);
      m_curlHandle->setWriteCallbackFunction(didReceiveDataCallback, this);
      m_curlHandle->setDebugCallbackFunction(didReceiveDebugInfoCallback, this);
@@ -112461,6 +112477,23 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..5ad22ae039fa130b0ad8eb066a2c91f8
 +        curl_easy_setopt(m_curlHandle->handle(), CURLOPT_FRESH_CONNECT, 1L);
 +        if (m_http2RetriesHaiku > 1)
 +            curl_easy_setopt(m_curlHandle->handle(), CURLOPT_HTTP_VERSION, CURL_HTTP_VERSION_1_1);
++    }
++    // The local addresses changed (a VPN came up or went down, #333): no
++    // connection or DNS answer from before then is reused. libcurl counts
++    // their ages in whole seconds, and drops a connection older than the
++    // limit and an answer at least as old: a limit a second under the time
++    // since the change drops all from before (and now and then one made
++    // within a second after it). Within two seconds of the change, nothing
++    // is reused.
++    if (double changedAt = networkChangedAtHaiku.load(std::memory_order_relaxed)) {
++        long limit = static_cast<long>(MonotonicTime::now().secondsSinceEpoch().seconds() - changedAt) - 1;
++        if (limit < 1) {
++            curl_easy_setopt(m_curlHandle->handle(), CURLOPT_FRESH_CONNECT, 1L);
++            limit = 0;
++        } else
++            curl_easy_setopt(m_curlHandle->handle(), CURLOPT_MAXLIFETIME_CONN, limit);
++        if (limit < CurlContext::singleton().dnsCacheTimeout().seconds())
++            curl_easy_setopt(m_curlHandle->handle(), CURLOPT_DNS_CACHE_TIMEOUT, limit);
 +    }
 +#endif
  
@@ -112501,7 +112534,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..5ad22ae039fa130b0ad8eb066a2c91f8
      m_performStartTime = MonotonicTime::now();
  
      return m_curlHandle->handle();
-@@ -262,6 +896,10 @@ size_t CurlRequest::willSendData(char* buffer, size_t blockSize, size_t numberOf
+@@ -262,6 +914,10 @@ size_t CurlRequest::willSendData(char* buffer, size_t blockSize, size_t numberOf
          // Something went wrong so error the job.
          return CURL_READFUNC_ABORT;
      }
@@ -112512,7 +112545,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..5ad22ae039fa130b0ad8eb066a2c91f8
  
      callClient([totalReadSize = m_formDataStream.totalReadSize(), totalSize = m_formDataStream.totalSize()](CurlRequest& request, CurlRequestClient& client) {
          client.curlDidSendData(request, totalReadSize, totalSize);
-@@ -270,6 +908,27 @@ size_t CurlRequest::willSendData(char* buffer, size_t blockSize, size_t numberOf
+@@ -270,6 +926,27 @@ size_t CurlRequest::willSendData(char* buffer, size_t blockSize, size_t numberOf
      return *sendBytes;
  }
  
@@ -112540,7 +112573,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..5ad22ae039fa130b0ad8eb066a2c91f8
  // This is being called for each HTTP header in the response. This includes '\r\n'
  // for the last line of the header.
  
-@@ -294,12 +953,19 @@ size_t CurlRequest::didReceiveHeader(String&& header)
+@@ -294,12 +971,19 @@ size_t CurlRequest::didReceiveHeader(String&& header)
          m_didReceiveResponse = false;
          m_response = CurlResponse { };
          m_multipartHandle = nullptr;
@@ -112560,7 +112593,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..5ad22ae039fa130b0ad8eb066a2c91f8
          m_response.headers.append(WTF::move(header));
          return receiveBytes;
      }
-@@ -343,6 +1009,40 @@ size_t CurlRequest::didReceiveHeader(String&& header)
+@@ -343,6 +1027,40 @@ size_t CurlRequest::didReceiveHeader(String&& header)
  
      m_multipartHandle = CurlMultipartHandle::createIfNeeded(*this, m_response);
  
@@ -112601,7 +112634,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..5ad22ae039fa130b0ad8eb066a2c91f8
      // Response will send at didReceiveData() or didCompleteTransfer()
      // to receive continueDidRceiveResponse() for asynchronously.
  
-@@ -368,15 +1068,33 @@ size_t CurlRequest::didReceiveData(std::span<const uint8_t> receivedData)
+@@ -368,15 +1086,33 @@ size_t CurlRequest::didReceiveData(std::span<const uint8_t> receivedData)
                      return;
  
                  // Unpause a connection
@@ -112635,7 +112668,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..5ad22ae039fa130b0ad8eb066a2c91f8
      if (receivedData.size()) {
          if (m_multipartHandle) {
              m_multipartHandle->didReceiveMessage(receivedData);
-@@ -393,7 +1111,7 @@ size_t CurlRequest::didReceiveData(std::span<const uint8_t> receivedData)
+@@ -393,7 +1129,7 @@ size_t CurlRequest::didReceiveData(std::span<const uint8_t> receivedData)
          }
      }
  
@@ -112644,7 +112677,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..5ad22ae039fa130b0ad8eb066a2c91f8
  }
  
  void CurlRequest::didReceiveHeaderFromMultipart(Vector<String>&& headers)
-@@ -446,6 +1164,45 @@ void CurlRequest::didCompleteTransfer(CURLcode result)
+@@ -446,6 +1182,45 @@ void CurlRequest::didCompleteTransfer(CURLcode result)
          return;
      }
  
@@ -112690,7 +112723,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..5ad22ae039fa130b0ad8eb066a2c91f8
      // Newer versions of curl/OpenSSL report CURLE_RECV_ERROR or CURLE_PARTIAL_FILE
      // when a server closes the connection to signal end-of-body on responses with
      // no Content-Length and no chunked encoding. This is valid HTTP/1.1 behavior,
-@@ -475,6 +1232,19 @@ void CurlRequest::didCompleteTransfer(CURLcode result)
+@@ -475,6 +1250,19 @@ void CurlRequest::didCompleteTransfer(CURLcode result)
          }
  
          auto metrics = networkLoadMetrics();
@@ -112710,7 +112743,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..5ad22ae039fa130b0ad8eb066a2c91f8
  
          finalizeTransfer();
          callClient([networkLoadMetrics = WTF::move(metrics)](CurlRequest& request, CurlRequestClient& client) mutable {
-@@ -484,8 +1254,35 @@ void CurlRequest::didCompleteTransfer(CURLcode result)
+@@ -484,8 +1272,35 @@ void CurlRequest::didCompleteTransfer(CURLcode result)
              client.curlDidComplete(request, WTF::move(networkLoadMetrics));
          });
      } else {
@@ -112746,7 +112779,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..5ad22ae039fa130b0ad8eb066a2c91f8
  
          CertificateInfo certificateInfo;
          if (auto info = m_curlHandle->certificateInfo())
-@@ -503,13 +1300,108 @@ void CurlRequest::didCompleteTransfer(CURLcode result)
+@@ -503,13 +1318,108 @@ void CurlRequest::didCompleteTransfer(CURLcode result)
      }
  }
  
@@ -112855,7 +112888,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..5ad22ae039fa130b0ad8eb066a2c91f8
      m_formDataStream.clean();
      m_multipartHandle = nullptr;
      m_curlHandle = nullptr;
-@@ -553,10 +1445,13 @@ void CurlRequest::appendAcceptLanguageHeaderIfNeeded(HTTPHeaderMap& header)
+@@ -553,10 +1463,13 @@ void CurlRequest::appendAcceptLanguageHeaderIfNeeded(HTTPHeaderMap& header)
  
  void CurlRequest::setupPUT()
  {
@@ -112870,7 +112903,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..5ad22ae039fa130b0ad8eb066a2c91f8
  
      // Disable a "Expect: 100-continue" header
      m_curlHandle->removeRequestHeader("Expect"_s);
-@@ -564,10 +1459,11 @@ void CurlRequest::setupPUT()
+@@ -564,10 +1477,11 @@ void CurlRequest::setupPUT()
  
  void CurlRequest::setupPOST()
  {
@@ -112883,7 +112916,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..5ad22ae039fa130b0ad8eb066a2c91f8
  
      // Override the default POST Content-Type: header
      if (!m_request.hasHTTPHeader(HTTPHeaderName::ContentType) && !totalSize)
-@@ -632,6 +1528,88 @@ void CurlRequest::completeDidReceiveResponse()
+@@ -632,6 +1546,88 @@ void CurlRequest::completeDidReceiveResponse()
          responseCompletionHandler();
  }
  
@@ -112972,7 +113005,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..5ad22ae039fa130b0ad8eb066a2c91f8
  NetworkLoadMetrics CurlRequest::networkLoadMetrics()
  {
      ASSERT(m_curlHandle);
-@@ -653,6 +1631,57 @@ NetworkLoadMetrics CurlRequest::networkLoadMetrics()
+@@ -653,6 +1649,57 @@ NetworkLoadMetrics CurlRequest::networkLoadMetrics()
      return WTF::move(*networkLoadMetrics);
  }
  
@@ -113030,7 +113063,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..5ad22ae039fa130b0ad8eb066a2c91f8
  std::optional<long long> CurlRequest::getContentLength()
  {
      for (const auto& header : m_response.headers) {
-@@ -668,6 +1697,17 @@ std::optional<long long> CurlRequest::getContentLength()
+@@ -668,6 +1715,17 @@ std::optional<long long> CurlRequest::getContentLength()
      return std::nullopt;
  }
  
@@ -116899,10 +116932,10 @@ index 0000000000000000000000000000000000000000..d2a6d10f61944390e0c50fd1eadfce9b
 +#endif /* !HAIKUFORMDATASTREAM_H */
 diff --git a/Source/WebCore/platform/network/haiku/NetworkStateNotifierHaiku.cpp b/Source/WebCore/platform/network/haiku/NetworkStateNotifierHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..8079c7f9604b419a7cf1a0a7c26eb204434512c8
+index 0000000000000000000000000000000000000000..c527533e99631bee65a4c97f6989895d4c092663
 --- /dev/null
 +++ b/Source/WebCore/platform/network/haiku/NetworkStateNotifierHaiku.cpp
-@@ -0,0 +1,249 @@
+@@ -0,0 +1,267 @@
 +/*
 + * Copyright (C) 2008 Apple Inc. All Rights Reserved.
 + *
@@ -116960,6 +116993,13 @@ index 0000000000000000000000000000000000000000..8079c7f9604b419a7cf1a0a7c26eb204
 +// TCP sends no keepalives, so a connection whose network went away never
 +// fails by itself.
 +std::atomic<double> networkLostAtHaiku { 0 };
++
++// When the local addresses last changed (0: not since the first look), in
++// MonotonicTime seconds: a VPN came up or went down, or another network took
++// over. CurlRequest.cpp reuses no connection and no DNS answer from before
++// then (#333): they may go out the old way (a VPN's tunnel now carries the
++// default route, and the system's name servers changed with it) or nowhere.
++std::atomic<double> networkChangedAtHaiku { 0 };
 +
 +// SUMMIT_NETWORK_IGNORE_INTERFACES_FILE: a file naming interfaces (as
 +// ifconfig shows them, separated by commas or lines) to leave out, as if
@@ -117060,12 +117100,23 @@ index 0000000000000000000000000000000000000000..8079c7f9604b419a7cf1a0a7c26eb204
 +static void noteLocalAddressesHaiku(Vector<String>&& addresses)
 +{
 +    Vector<String> gone;
++    bool added = false;
 +    {
 +        Locker locker { localAddressesLockHaiku };
++        static bool known = false;
 +        for (auto& address : localAddressesHaiku()) {
 +            if (!addresses.contains(address))
 +                gone.append(address);
 +        }
++        for (auto& address : addresses) {
++            if (!localAddressesHaiku().contains(address))
++                added = true;
++        }
++        if (known && (added || !gone.isEmpty())) {
++            networkChangedAtHaiku = MonotonicTime::now().secondsSinceEpoch().seconds();
++            std::fprintf(stderr, "Summit net: the local addresses changed; connections and DNS answers from before are not reused\n");
++        }
++        known = true;
 +        auto& goneBefore = goneLocalAddressesHaiku();
 +        goneBefore.removeAllMatching([&](auto& address) { return addresses.contains(address); });
 +        for (auto& address : gone) {

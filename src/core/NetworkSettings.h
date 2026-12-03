@@ -22,6 +22,9 @@ struct ProxySettings {
     bool socksResolves = true;
     // Hosts and domains (".example.com") that go direct, comma-separated.
     std::string bypass = "localhost, 127.0.0.1, ::1";
+    // The HTTP proxies are reached over TLS (Chrome's "https" scheme, as
+    // Proton VPN's extension sets its servers, #333).
+    bool tls = false;
     bool Manual() const { return mode == "manual" && (!http.empty() || !https.empty() || !socks.empty()); }
     bool operator==(const ProxySettings&) const = default;
 };

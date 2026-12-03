@@ -60,6 +60,7 @@ class TabStrip;
 class ProgressLine;
 class DownloadsButton;
 class ShieldButton;
+class VpnButton;
 class ZoomButton;
 class BookmarksBar;
 class AddressSuggestions;
@@ -509,6 +510,17 @@ private:
     BMessage ShieldState(const Tab& tab) const;
     std::string ProtectionsJSON(const Tab& tab) const;
     ShieldButton* fShieldButton = nullptr;
+    // The VPN button (#333, BrowserWindowVpn.cpp, Vpn.h): none in pop-ups
+    // and web apps; shown while the profile's showVpnButton is set, and then
+    // listening to VpnService. fVpnNotice: the VPN came up or went down.
+    void SetUpVpnButton();
+    void VpnChanged(const BMessage&);
+    void ShowVpnMenu(const BMessage&);
+    void VpnCommand(const BMessage&);
+    bool VpnNotice();
+    VpnButton* fVpnButton = nullptr;
+    bool fVpnButtonShown = false;
+    std::string fVpnNotice;
     BMessenger fShieldPanel;
     int64 fShieldPanelTab = 0;
     bigtime_t fShieldPanelClosedAt = 0;

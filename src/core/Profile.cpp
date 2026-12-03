@@ -258,6 +258,7 @@ Profile Profile::Load(const std::filesystem::path& path, std::string& error)
                 throw std::runtime_error("Invalid home page");
         }
         if (auto bar = j.find("showBookmarksBar"); bar != j.end()) profile.showBookmarksBar = bar->get<bool>();
+        if (auto vpn = j.find("showVpnButton"); vpn != j.end() && vpn->is_boolean()) profile.showVpnButton = vpn->get<bool>();
         if (auto agent = j.find("userAgent"); agent != j.end() && agent->is_string())
             profile.userAgent = FindUserAgentPreset(agent->get<std::string>()).id;
         if (auto text = j.find("zoomTextOnly"); text != j.end() && text->is_boolean()) profile.zoomTextOnly = text->get<bool>();
@@ -806,7 +807,7 @@ bool Profile::Save(const std::filesystem::path& path, std::string& error, int64_
                         {"read", item.read}, {"archived", item.archived}});
                 return list;
             }()},
-            {"homeURL", homeURL}, {"showBookmarksBar", showBookmarksBar}, {"zoomTextOnly", zoomTextOnly},
+            {"homeURL", homeURL}, {"showBookmarksBar", showBookmarksBar}, {"showVpnButton", showVpnButton}, {"zoomTextOnly", zoomTextOnly},
             {"caretBrowsing", caretBrowsing}, {"reduceMotion", reduceMotion}, {"increaseContrast", increaseContrast},
             {"minimumFontSize", minimumFontSize}, {"unloadWhenMemoryIsLow", unloadWhenMemoryIsLow}, {"overrideColors", overrideColors}, {"spellingLanguage", spellingLanguage}, {"restoreSession", restoreSession},
             {"backgroundNotifications", backgroundNotifications},
