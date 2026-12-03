@@ -158,9 +158,14 @@ struct TabLabel {
     bool container = false; rgb_color containerColor = {0, 0, 0, 255}; std::string containerName;
     // The tab group it is in (TabGroupLabel::id), 0 for none.
     int64 group = 0;
+    // The tiling it is a tile of (#336), 0 for none, and whether that tiling
+    // is the one on screen.
+    int64 tiling = 0;
+    bool tileShown = false;
     bool operator==(const TabLabel& other) const
     {
         return id == other.id && title == other.title && loading == other.loading && icon == other.icon
+            && tiling == other.tiling && tileShown == other.tileShown
             && capturing == other.capturing && pinned == other.pinned && audio == other.audio && url == other.url
             && container == other.container && containerName == other.containerName && group == other.group
             && containerColor.red == other.containerColor.red && containerColor.green == other.containerColor.green
@@ -239,6 +244,8 @@ private:
     float ChipWidth(const TabGroupLabel&) const;
     // The labels and the lines under the groups' tabs.
     void DrawGroups(const Layout&, rgb_color base, bool haiku);
+    // A line along the top of tiled tabs, joining a tiling's neighbours.
+    void DrawTilings(const Layout&, rgb_color base);
     BRect CloseRect(size_t index) const;
     BRect AudioRect(size_t index) const;
     BRect NewTabRect() const;
@@ -278,6 +285,8 @@ private:
     int64 fDragTab = 0;
     BPoint fDragStart, fDragPoint;
     bool fDragging = false, fDragOutside = false;
+    // The window was told of the drag over its page area (kTabDragHover).
+    bool fHoverSent = false;
     std::vector<TabGroupLabel> fGroups;
     // How far the unpinned tabs are scrolled, in pixels.
     float fScroll = 0;

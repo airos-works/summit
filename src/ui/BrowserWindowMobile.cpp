@@ -417,6 +417,8 @@ void BrowserWindow::SetMobileView(bool mobile)
 #if SUMMIT_MODERN_WEBKIT
     for (auto& tab : fTabs)
         if (!ResponsiveUserAgent(tab.responsive)) tab.view->SetCustomUserAgent(NormalUserAgent(tab));
+    // The mobile view shows one page: tilings wait for the desktop view (#336).
+    ApplyTiling();
 #endif
     RefreshChrome();
 }

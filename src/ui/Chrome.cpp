@@ -1159,6 +1159,26 @@ void TabStrip::DrawGroups(const Layout& layout, rgb_color base, bool haiku)
     }
     SetLowColor(base);
 }
+void TabStrip::DrawTilings(const Layout& layout, rgb_color base)
+{
+    // The tiling on screen in the accent colour, others dimmer; a tile next
+    // to another of its tiling joins it, so that the tiling reads as one.
+    const rgb_color accent = ui_color(B_CONTROL_HIGHLIGHT_COLOR);
+    const float scale = Scale();
+    const auto visible = VisibleTabs();
+    for (size_t position = 0; position < visible.size(); ++position) {
+        const size_t i = visible[position];
+        if (!fTabs[i].tiling || (i >= PinnedCount() && layout.tabWidth[i] <= 0)) continue;
+        BRect rect = TabRect(layout, i);
+        const bool joined = position + 1 < visible.size() && fTabs[visible[position + 1]].tiling == fTabs[i].tiling;
+        SetHighColor(fTabs[i].tileShown ? accent : Mix(accent, base, 0.55f));
+        // Inside the tab's top edge: Haiku's tabs behind the selected one
+        // start a few pixels lower.
+        const float top = rect.top + std::floor((HaikuInterfaceStyle() ? 5 : 2) * scale);
+        FillRect(BRect(rect.left + 4, top, joined ? TabRect(layout, visible[position + 1]).left + 4 : rect.right - 4,
+            top + std::max(2.0f, std::floor(3 * scale)) - 1));
+    }
+}
 void TabStrip::DrawHaiku(BRect update)
 {
     const auto colors = ChromeColorsFor(this);
@@ -1245,6 +1265,7 @@ void TabStrip::DrawHaiku(BRect update)
     }
     ConstrainClippingRegion(&scrolled);
     DrawGroups(layout, base, true);
+    DrawTilings(layout, base);
     ConstrainClippingRegion(nullptr);
     if (layout.overflow) {
         // Where the scrolled tabs are cut off, a tab's edge between them and the arrows.
@@ -1314,6 +1335,7 @@ void TabStrip::DrawSafari(BRect)
     }
     ConstrainClippingRegion(&scrolled);
     DrawGroups(layout, strip, false);
+    DrawTilings(layout, strip);
     ConstrainClippingRegion(nullptr);
     const rgb_color ink = dark ? colors.text : rgb_color{63, 83, 76, 255};
     SetHighColor(ink);
@@ -1392,6 +1414,13 @@ void TabStrip::MouseDown(BPoint point)
 void TabStrip::MouseUp(BPoint where)
 {
     StopRepeat();
+    if (fHoverSent) {
+        BMessage hover(kTabDragHover);
+        hover.AddInt64("id", fDragTab);
+        hover.AddBool("end", true);
+        Window()->PostMessage(&hover);
+        fHoverSent = false;
+    }
     if (fDragTab && fDragging && fDragOutside) {
         BMessage out(kTabDragOut);
         out.AddInt64("id", fDragTab);
@@ -1474,6 +1503,15 @@ void TabStrip::DragTo(BPoint where)
     fDragOutside = where.y < Bounds().top - 24 || where.y > Bounds().bottom + 24
         || where.x < Bounds().left - 24 || where.x > Bounds().right + 24;
     const int32 from = IndexOf(fDragTab);
+    // Out of the strip, the window shows where the tab would tile (#336).
+    if (fDragOutside || fHoverSent) {
+        BMessage hover(kTabDragHover);
+        hover.AddInt64("id", fDragTab);
+        hover.AddPoint("where", ConvertToScreen(where));
+        hover.AddBool("end", !fDragOutside);
+        Window()->PostMessage(&hover);
+        fHoverSent = fDragOutside;
+    }
     if (fDragOutside || from < 0) { StopRepeat(); return; }
     const bool pinned = fTabs[from].pinned;
     const Layout layout = ComputeLayout();

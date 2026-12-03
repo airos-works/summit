@@ -419,7 +419,7 @@ def main():
                    'src/ui/BrowserWindowMcp.cpp', 'src/ui/McpService.cpp', 'src/ui/McpLog.cpp', 'src/ui/McpBrowserTools.cpp', 'src/ui/McpSystemTools.cpp', 'src/ui/McpPageTools.cpp', 'src/ui/McpEngineTools.cpp', 'src/ui/McpDebugHelper.cpp', 'src/ui/CrashReporter.cpp',
                    'src/ui/BrowserWindowFeatures.cpp', 'src/ui/BrowserWindowLoadErrors.cpp', 'src/ui/NoticeBar.cpp', 'src/ui/PageScripts.cpp', 'src/ui/PasswordStore.cpp', 'src/ui/AutoFillStore.cpp', 'src/ui/AutoFillPreferences.cpp', 'src/ui/BrowserWindowAutoFill.cpp', 'src/ui/AuthenticationPrompt.cpp', 'src/ui/PasskeyPrompt.cpp', 'src/ui/FingerprintReader.cpp', 'src/ui/BrowserWindowAuthentication.cpp',
                    'src/ui/PictureInPictureWindow.cpp', 'src/ui/PrintJob.cpp', 'src/ui/BrowsingPreferences.cpp',
-                   'src/ui/WebApps.cpp', 'src/core/WebAppManifest.cpp', 'src/core/Feeds.cpp', 'src/core/FeedPages.cpp', 'src/ui/FeedService.cpp', 'src/ui/BrowserWindowFeeds.cpp', 'src/ui/UpdateChecker.cpp',
+                   'src/ui/WebApps.cpp', 'src/core/WebAppManifest.cpp', 'src/core/Feeds.cpp', 'src/core/FeedPages.cpp', 'src/ui/FeedService.cpp', 'src/ui/BrowserWindowFeeds.cpp', 'src/core/TabTiling.cpp', 'src/ui/BrowserWindowTiling.cpp', 'src/ui/UpdateChecker.cpp',
                    'src/core/ExtensionShortcut.cpp', 'src/core/ExtensionUpdate.cpp', 'src/ui/ExtensionShortcuts.cpp',
                    'src/ui/ExtensionShortcutsWindow.cpp', 'src/ui/ExtensionUpdater.cpp', 'src/core/PageLanguage.cpp',
                    'src/core/TranslationModels.cpp', 'src/ui/PageTranslation.cpp', 'src/ui/BrowserWindowTranslation.cpp',

@@ -2,6 +2,7 @@
 #include "core/PageProtections.h"
 #include "core/Profile.h"
 #include "core/FeedPages.h"
+#include "core/TabTiling.h"
 #include "core/Suggest.h"
 #if SUMMIT_MODERN_WEBKIT
 #include <WebKit/WebKitView.h>
@@ -243,6 +244,13 @@ private:
         double pageZoom = 1, textZoom = 1;
         // system_time() of the last load's start and end, for benchmarks.
         bigtime_t loadStartedAt = 0, loadFinishedAt = 0;
+        // The card ShowCard last showed for it (its page, error, crash or
+        // safety page), for laying it out as a tile (#336).
+        BView* card = nullptr;
+        // The page view follower mode's script was added to, and the one
+        // that has its message handler while follower mode is on (#336).
+        BView* followerScriptView = nullptr;
+        BView* followerHandlerView = nullptr;
         // A restored background tab loads this when it is first selected.
         std::string deferredURL;
         // system_time() when the tab was last selected, for choosing which to unload.
@@ -1465,6 +1473,65 @@ private:
     bool fFeedsNew = false;
     uint64 fFeedsNewShown = 0;
     std::unique_ptr<BFilePanel> fFeedsImportPanel, fFeedsExportPanel;
+    // Tab tiling (#336, BrowserWindowTiling.cpp): tabs shown side by side,
+    // stacked or in a grid. The tiling of the selected tab is on screen; the
+    // selected tab is its focused tile, which the toolbar follows.
+    std::vector<TabTiling> fTilings;
+    int64 fNextTilingID = 1;
+    TabTiling* TilingOf(int64 tab);
+    const TabTiling* TilingOf(int64 tab) const;
+    // The tiling on screen: the selected tab's, unless a page is full
+    // screen or the window shows the mobile view.
+    const TabTiling* ShownTiling() const;
+    // Whether the tab's page is on screen: selected, or a tile beside it.
+    bool TabOnScreen(int64 tab) const;
+    // The card a tab shows: the one ShowCard last showed, or its page.
+    BView* TabCard(const Tab& tab);
+    // The page area's part for tiles, and each tile's card and frame.
+    BRect TileArea() const;
+    std::vector<std::pair<BView*, BRect>> TileCardFrames(BRect area);
+    // The page area's hooks (TilePages).
+    std::vector<TileSplitter> TileSplittersOnScreen();
+    void MoveTileSplitterOnScreen(const TileSplitter& splitter, float position, bool done);
+    std::optional<BRect> FocusedTileFrame();
+    // Shows the cards of the tiling on screen (or the selected tab's alone)
+    // and lays them out again.
+    void ApplyTiling();
+    // Puts tab beside anchor (on side), in anchor's tiling or a new one; it
+    // leaves a tiling it was in. An empty string when it did, else why not.
+    std::string TileTab(int64 tab, int64 anchor, TileSide side, bool focus = true);
+    // Takes tab out of its tiling (a tiling of one ends). The tile that
+    // should be focused instead when tab was, or 0.
+    int64 UntileTab(int64 tab, bool refresh = true);
+    std::string TileGroup(int64 group);
+    void SetTilingArrangement(int64 tab, TileArrangement arrangement);
+    void SetTilingFollower(int64 tab, bool follower);
+    // Drops tilings of tabs that are gone.
+    void PruneTilings();
+    // Focuses the next (1) or previous (-1) tile.
+    void FocusTile(int direction);
+    // A click in a tile that is not focused focuses it (DispatchMessage).
+    void FocusTileUnder(BHandler* handler);
+    // A tab dragged from the strip over the page area (where: screen; end:
+    // the drag is over), and dropped there: true when it was tiled.
+    void TabDragHover(int64 tab, BPoint where, bool end);
+    bool TabDroppedOnPage(int64 tab, BPoint where);
+    // Which tile, and which side of it, a tab dropped at where (in fPages
+    // coordinates) goes beside; false when not on the page area.
+    bool TileDropTarget(int64 tab, BPoint where, int64& anchor, TileSide& side, BRect& target);
+    void TilingCommand(BMessage* message);
+    void AddTilingItems(BMenu* menu, int64 tab);
+    void RefreshTilingMenu();
+    // Opens url in a new tab tiled beside tab (Open Link in Tiled Tab).
+    void OpenLinkInTiledTab(const std::string& url, int64 tab, bool follower);
+    // Follower mode: the anchor's page script reports a link it held back.
+    void FollowerLink(Tab& tab, const std::string& url);
+    void UpdateFollowerScript(Tab& tab);
+    // Session form.
+    std::vector<WindowSession::Tiling> SessionTilings() const;
+    void RestoreTilings(const std::vector<WindowSession::Tiling>& tilings, const std::vector<int64>& ids);
+    BWindow* fTileDropWindow = nullptr;
+    BMenu* fTilingMenu = nullptr;
     // BrowserWindowLoadErrors.cpp: whether the computer is on a network.
     static bool NetworkAvailable();
     BMenu* fReadingListMenu = nullptr;

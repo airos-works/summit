@@ -219,6 +219,12 @@ void BrowserWindow::PageScriptMessage(BMessage& message)
     BMessenger messenger;
     auto* tab = message.FindMessenger("view", &messenger) == B_OK ? FindTab(messenger) : nullptr;
     const std::string name = message.GetString("name", "");
+    // Follower mode (#336): a link clicked in the first tile.
+    if (name == "summitFollow") {
+        if (tab) FollowerLink(*tab, message.GetString("body", ""));
+        if (token) BWebKitView::ReplyToScriptMessage(token, "");
+        return;
+    }
     if (name == "summitAutoFill") {
         // It answers the page itself, perhaps only when the user chooses.
         if (tab) AutoFillScriptMessage(*tab, message);
@@ -364,6 +370,8 @@ void BrowserWindow::TabDraggedOut(int64 id, BPoint where)
         }
         return;
     }
+    // Dropped on the page: tiled there (#336).
+    if (TabDroppedOnPage(id, where)) return;
     // Dropped back on this window: nothing to do (along the strip it was
     // already moved).
     if (Frame().Contains(where)) return;
@@ -393,7 +401,12 @@ void BrowserWindow::DetachTab(int64 id, const BMessenger& target, int32 index, u
     RemoveLoadErrorView(*found, false);
     const bool wasSelected = found->id == fSelected;
     int64 next = 0;
-    if (wasSelected) {
+    // A tile dragged out of the window leaves its tiling (#336); a tile
+    // beside it takes the focus.
+    const int64 nextTile = UntileTab(id, false);
+    UpdateFollowerScript(*found);
+    if (wasSelected && nextTile) next = nextTile;
+    else if (wasSelected) {
         const auto index = found - fTabs.begin();
         if (index + 1 < static_cast<long>(fTabs.size())) next = fTabs[index + 1].id;
         else if (index > 0) next = fTabs[index - 1].id;
@@ -492,13 +505,13 @@ void BrowserWindow::ShowCrashView(Tab& tab)
     if (tab.crashView) return;
     tab.crashView = new CrashView(tab.id, CrashTitle(tab.exitReason), DisplayURL(tab.url), tab.exitReason, tab.crashReport.path);
     fCards->AddView(tab.crashView);
-    if (tab.id == fSelected) ShowCard(tab.crashView);
+    if (TabOnScreen(tab.id)) ShowCard(tab.crashView);
 }
 
 void BrowserWindow::RemoveCrashView(Tab& tab)
 {
     if (!tab.crashView) return;
-    if (tab.id == fSelected) ShowCard(tab.view);
+    if (TabOnScreen(tab.id)) ShowCard(tab.view);
     tab.crashView->RemoveSelf();
     delete std::exchange(tab.crashView, nullptr);
 }
@@ -577,7 +590,7 @@ void BrowserWindow::ProcessExitReason(Tab& tab, const std::string& reason)
     tab.unresponsive = false;
     // A tab in the background reloads when it is selected again; the one in
     // front says what happened.
-    if (tab.id != fSelected) tab.exitedInBackground = true;
+    if (!TabOnScreen(tab.id)) tab.exitedInBackground = true;
     else ShowCrashView(tab);
     RefreshNoticeBar();
 }

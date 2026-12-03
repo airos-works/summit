@@ -37,6 +37,19 @@ struct WindowSession {
     };
     std::vector<TabGroup> groups;
     std::vector<uint32_t> tabGroups;
+    // Tab tilings (#336): their lines of tiles as indices into tabs (rows,
+    // or columns), the arrangement (TileArrangementName), the shares, and
+    // follower mode's leader and follower (indices, -1 for none).
+    struct Tiling {
+        std::vector<std::vector<uint32_t>> lines;
+        bool columns = false;
+        std::string arrangement;
+        std::vector<double> lineShares;
+        std::vector<std::vector<double>> tileShares;
+        int32_t leader = -1, follower = -1;
+        bool operator==(const Tiling&) const = default;
+    };
+    std::vector<Tiling> tilings;
     bool HasFrame() const { return frame[2] > frame[0] && frame[3] > frame[1]; }
 };
 // A server certificate the user chose to trust for a host although it failed

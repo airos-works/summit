@@ -245,6 +245,8 @@ void BrowserWindow::ShowLoadErrorView(Tab& tab)
         }
     }
     view->SetLoading(tab.loading);
+    // A tile beside the focused one shows it too (#336).
+    if (tab.id != fSelected && TabOnScreen(tab.id)) ShowCard(tab.errorView);
     if (tab.id == fSelected) {
         ShowCard(tab.errorView);
         // The address stays in the field, to correct or enter again.
@@ -263,6 +265,7 @@ void BrowserWindow::RemoveLoadErrorView(Tab& tab, bool focus)
 {
     if (!tab.errorView) return;
     auto* view = static_cast<LoadErrorView*>(tab.errorView);
+    if (tab.id != fSelected && TabOnScreen(tab.id)) ShowCard(tab.crashView ? tab.crashView : tab.view);
     if (tab.id == fSelected) {
         ShowCard(tab.crashView ? tab.crashView : tab.view);
         if (focus || view->HasFocus(CurrentFocus())) tab.view->MakeFocus();

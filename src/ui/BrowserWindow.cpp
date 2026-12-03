@@ -39,6 +39,7 @@
 #include "core/BookmarkIO.h"
 #include "core/InternalPages.h"
 #include "core/FeedPages.h"
+#include "TilePages.h"
 #include "core/PrivacyStats.h"
 #include "core/Suggest.h"
 #include "core/Zoom.h"
@@ -1310,6 +1311,27 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
     AddItem(fWindowMenu, "Next Tab", kNextTab);
     AddItem(fWindowMenu, "Previous Tab", kPreviousTab);
     AddItem(fWindowMenu, "Move Tab to New Window", kMoveTabToNewWindow);
+#if SUMMIT_MODERN_WEBKIT
+    // Tab tiling (#336): for the selected tab (RefreshTilingMenu).
+    fTilingMenu = new BMenu("Tiling");
+    auto tiling = [this](const char* label, const char* action, char key = 0, uint32 modifiers = 0, const char* arrangement = nullptr) {
+        auto* message = new BMessage(kTileCommand);
+        message->AddString("action", action);
+        if (arrangement) message->AddString("arrangement", arrangement);
+        fTilingMenu->AddItem(new BMenuItem(label, message, key, modifiers));
+    };
+    tiling("Tile with Previous Tab", "previous");
+    tiling("Untile", "untile-all");
+    fTilingMenu->AddSeparatorItem();
+    tiling("Side by Side", "arrange", 0, 0, "side-by-side");
+    tiling("Stacked", "arrange", 0, 0, "stacked");
+    tiling("Grid", "arrange", 0, 0, "grid");
+    tiling("Follower Mode", "follower");
+    fTilingMenu->AddSeparatorItem();
+    tiling("Next Tile", "next-tile", ']', B_OPTION_KEY);
+    tiling("Previous Tile", "previous-tile", '[', B_OPTION_KEY);
+    fWindowMenu->AddItem(fTilingMenu);
+#endif
     fWindowMenu->AddSeparatorItem();
 #if SUMMIT_MODERN_WEBKIT
     AddItem(fWindowMenu, "Downloads", kToggleDownloadsPanel, 'J');
@@ -1358,7 +1380,17 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
     fProgress = new ProgressLine();
     fBookmarksBar = new BookmarksBar();
     fBookmarksBar->SetMenusCancelled(&fMenusCancelled);
+#if SUMMIT_MODERN_WEBKIT
+    // Tiled tabs (#336) share the page area, whose gaps between them it draws
+    // and lets be dragged.
+    fPages = new TilePages({
+        [this] { return TileSplittersOnScreen(); },
+        [this](const TileSplitter& splitter, float position, bool done) { MoveTileSplitterOnScreen(splitter, position, done); },
+        [this] { return FocusedTileFrame(); },
+    });
+#else
     fPages = new BView("pages", 0);
+#endif
 #if SUMMIT_MODERN_WEBKIT
     // Pages in Responsive Design Mode are laid out at their device's size (#155).
     fCards = new PageCards([this](BView* view) { return ResponsivePageSize(view); }, [this](BSize shown) {
@@ -1368,6 +1400,7 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
         message.AddFloat("height", shown.height);
         PostMessage(&message);
     });
+    static_cast<PageCards*>(fCards)->SetTiles([this](BRect area) { return TileCardFrames(area); });
 #else
     fCards = new BCardLayout();
 #endif
@@ -1583,7 +1616,7 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
             fRestoringSession = true;
             // Its tab groups, with new identifiers. Extension pages are made
             // later (kCreateTabOnApp) at their place; they join theirs then.
-            std::vector<int64> groupIDs;
+            std::vector<int64> groupIDs, restoredIDs;
             for (const auto& group : options.session.groups) {
                 groupIDs.push_back(NewTabGroupID());
                 fTabGroups.push_back({groupIDs.back(), group.title, group.color.empty() ? "grey" : group.color, group.collapsed});
@@ -1597,6 +1630,7 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
                 const size_t before = fTabs.size();
                 const uint32 group = i < options.session.tabGroups.size() ? options.session.tabGroups[i] : 0;
                 CreateTab(page.url, false, nullptr, -1, 0, 0, 0, container);
+                restoredIDs.push_back(fTabs.size() > before ? fTabs.back().id : 0);
                 if (group && group <= groupIDs.size()) {
                     if (fTabs.size() > before) fTabs.back().group = groupIDs[group - 1];
                     else fRestoredTabGroups.push_back({int32(before), groupIDs[group - 1]});
@@ -1610,6 +1644,8 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
             }
             // A group whose tabs are all extension pages still to come stays until they are.
             if (fRestoredTabGroups.empty()) NormalizeTabGroups();
+            // Its tilings (#336), shown when one of their tabs is selected.
+            RestoreTilings(options.session.tilings, restoredIDs);
 #else
             for (const auto& page : options.session.tabs) CreateTab(page.url, false);
 #endif
@@ -1638,6 +1674,7 @@ BrowserWindow::~BrowserWindow()
     FeedService::For(fShared->Path().parent_path()).RemoveListener(BMessenger(this));
     if (fFeedsImportPanel) fFeedsImportPanel.reset();
     if (fFeedsExportPanel) fFeedsExportPanel.reset();
+    if (fTileDropWindow && fTileDropWindow->Lock()) fTileDropWindow->Quit();
     if (fAuthenticationPrompt.IsValid()) fAuthenticationPrompt.SendMessage(B_QUIT_REQUESTED);
     if (fPasskeyPrompt.IsValid()) fPasskeyPrompt.SendMessage(B_QUIT_REQUESTED);
     if (fPasskeyAutofill.IsValid()) fPasskeyAutofill.SendMessage(B_QUIT_REQUESTED);
@@ -2026,7 +2063,7 @@ void BrowserWindow::CreateTab(const std::string& input, bool select, BWebView* a
     else if (auto* active = ActiveTab()) {
         // Inserting before the visible card shifts its index.
         for (size_t i = 0; i < fTabs.size(); ++i)
-            if (fTabs[i].id == active->id) ShowCard(fTabs[i].view);
+            if (fTabs[i].id == active->id) ShowCard(TabCard(fTabs[i]));
     }
 #else
     fCards->AddView(webView);
@@ -2067,6 +2104,16 @@ void BrowserWindow::ShowCard(BView* view)
 {
     const int32 index = view ? fCards->IndexOfView(view) : -1;
     if (index < 0) return;
+#if SUMMIT_MODERN_WEBKIT
+    // The tab's card now; it is shown alone or as a tile (#336).
+    for (auto& tab : fTabs)
+        if (tab.view == view || tab.crashView == view || tab.errorView == view || tab.safetyView == view) {
+            tab.card = view;
+            break;
+        }
+    ApplyTiling();
+    return;
+#endif
     if (fCards->ItemAt(index) != fCards->VisibleItem()) {
         // Moved and sized while still hidden, the page has its size before
         // the engine learns that it is shown. The layout that follows keeps
@@ -2136,7 +2183,7 @@ std::string BrowserWindow::DiscardTab(int64 id)
     if (!tab) return "The tab is not in this window.";
     if (!tab->deferredURL.empty()) return { };
     // What a page would lose, or the user would notice, stays loaded.
-    if (id == fSelected) return "The tab is shown.";
+    if (TabOnScreen(id)) return "The tab is shown.";
     if (tab->playingAudio || tab->capturingCamera || tab->capturingMicrophone || tab->capturingScreen || tab->keepScreenAwake)
         return "The tab plays sound, captures or keeps the screen on.";
     if (tab->url.empty() || tab->url.starts_with("summit:") || summit::IsExtensionPageURL(tab->url) || !Bookmarkable(tab->url))
@@ -2176,7 +2223,7 @@ std::string BrowserWindow::DiscardTab(int64 id)
     tab->connectionCertificate.MakeEmpty();
     tab->softwareRendering = false;
     fWebKitContext->SetBrowserTabDiscarded(webView, true, tab->url.c_str(), tab->title.c_str());
-    if (auto* active = ActiveTab()) ShowCard(active->view);
+    if (auto* active = ActiveTab()) ShowCard(TabCard(*active));
     SyncBrowserWindow();
     RefreshChrome();
     return { };
@@ -2186,7 +2233,7 @@ BrowserWindow::Tab* BrowserWindow::LeastRecentlyUsedTab()
 {
     Tab* chosen = nullptr;
     for (auto& tab : fTabs) {
-        if (tab.id == fSelected || !tab.deferredURL.empty() || tab.playingAudio || tab.url.starts_with("summit:")) continue;
+        if (TabOnScreen(tab.id) || !tab.deferredURL.empty() || tab.playingAudio || tab.url.starts_with("summit:")) continue;
         if (!chosen || tab.lastSelected < chosen->lastSelected) chosen = &tab;
     }
     return chosen;
@@ -2231,7 +2278,7 @@ void BrowserWindow::UnloadTabsIfMemoryIsLow()
     // One tab a check, the longest unseen first, as long as memory stays low.
     std::vector<Tab*> candidates;
     for (auto& tab : fTabs)
-        if (tab.id != fSelected && tab.deferredURL.empty() && system_time() - tab.lastSelected >= after) candidates.push_back(&tab);
+        if (!TabOnScreen(tab.id) && tab.deferredURL.empty() && system_time() - tab.lastSelected >= after) candidates.push_back(&tab);
     std::sort(candidates.begin(), candidates.end(), [](const Tab* a, const Tab* b) { return a->lastSelected < b->lastSelected; });
     for (auto* tab : candidates) {
         const std::string title = tab->title;
@@ -2272,7 +2319,7 @@ void BrowserWindow::UnloadBloatedTabsIfMemoryIsTight(int64 available, int64 tota
     for (const auto& tab : fTabs) if (tab.processID > 0) ++tabsPerProcess[tab.processID];
     std::vector<std::pair<int64, Tab*>> candidates;
     for (auto& tab : fTabs) {
-        if (tab.id == fSelected || tab.pinned || !tab.deferredURL.empty() || tab.processID <= 0
+        if (TabOnScreen(tab.id) || tab.pinned || !tab.deferredURL.empty() || tab.processID <= 0
             || tabsPerProcess[tab.processID] > 1 || system_time() - tab.lastSelected < idle) continue;
         const int64 size = WebProcessResidentBytes(tab.processID);
         if (size >= minimum) candidates.emplace_back(size, &tab);
@@ -2309,7 +2356,7 @@ void BrowserWindow::UnloadTabsBeforeMemoryRunsOut(int64 missing, const std::func
     for (const auto& tab : fTabs) if (tab.processID > 0) ++tabsPerProcess[tab.processID];
     std::vector<Tab*> candidates;
     for (auto& tab : fTabs)
-        if (tab.id != fSelected && tab.deferredURL.empty() && system_time() - tab.lastSelected >= after) candidates.push_back(&tab);
+        if (!TabOnScreen(tab.id) && tab.deferredURL.empty() && system_time() - tab.lastSelected >= after) candidates.push_back(&tab);
     std::sort(candidates.begin(), candidates.end(), [](const Tab* a, const Tab* b) { return a->lastSelected < b->lastSelected; });
     int64 freed = 0;
     int unloaded = 0;
@@ -2774,6 +2821,10 @@ void BrowserWindow::FinishCloseTab(int64 id)
         if (fTabs[i].id != id) continue;
         const bool selected = id == fSelected;
         auto* webView = fTabs[i].view;
+#if SUMMIT_MODERN_WEBKIT
+        // A tile's neighbour takes its focus (#336).
+        const int64 nextTile = UntileTab(id, false);
+#endif
         fClosedTabs.push_back({fTabs[i].url, fTabs[i].title});
         if (fClosedTabs.size() > 25) fClosedTabs.erase(fClosedTabs.begin());
 #if SUMMIT_MODERN_WEBKIT
@@ -2805,6 +2856,10 @@ void BrowserWindow::FinishCloseTab(int64 id)
 #endif
                 CreateTab(fPrivate ? NewTabAddress() : HomeAddress());
         }
+#if SUMMIT_MODERN_WEBKIT
+        else if (selected && nextTile && FindTabByID(nextTile)) SelectTab(nextTile);
+        else if (!selected) ApplyTiling();
+#endif
         else if (selected) SelectTab(fTabs[std::min(i, fTabs.size() - 1)].id);
 #if SUMMIT_MODERN_WEBKIT
         SyncBrowserWindow();
@@ -3593,6 +3648,8 @@ void BrowserWindow::DispatchMessage(BMessage* message, BHandler* handler)
     // The AutoFill list's keys (#149), while the page's field has the focus.
     if (message && message->what == B_KEY_DOWN && fAutoFill && !dynamic_cast<BTextView*>(handler) && AutoFillKey(*message)) return;
     if (message && message->what == B_MOUSE_DOWN) {
+        // A click in a tile focuses it before the page has the click (#336).
+        FocusTileUnder(handler);
         fLastMouseDown = system_time();
         fMouseButtons = message->GetInt32("buttons", 0);
     } else if (message && message->what == B_MOUSE_UP) fMouseButtons = message->GetInt32("buttons", 0);
@@ -3929,6 +3986,16 @@ void BrowserWindow::RefreshChrome()
         }
 #endif
     }
+#if SUMMIT_MODERN_WEBKIT
+    // Tiled tabs (#336): a line along their tops.
+    PruneTilings();
+    for (auto& label : labels)
+        if (const auto* tiling = TilingOf(label.id)) {
+            label.tiling = tiling->id;
+            label.tileShown = TabOnScreen(label.id);
+        }
+    RefreshTilingMenu();
+#endif
     fTabStrip->SetTabs(std::move(labels), fSelected, std::move(groupLabels));
     NoteWindowIcon();
     if (auto* tab = ActiveTab()) {
@@ -4148,8 +4215,12 @@ void BrowserWindow::ShowTabMenu(const BMessage& message)
     }
     // Frees what the page holds; it loads again when selected (#116).
     auto* unload = item("Unload Tab", kDiscardTab);
-    unload->SetEnabled(clicked && id != fSelected && clicked->deferredURL.empty());
+    unload->SetEnabled(clicked && !TabOnScreen(id) && clicked->deferredURL.empty());
     menu->AddItem(unload);
+#endif
+#if SUMMIT_MODERN_WEBKIT
+    menu->AddSeparatorItem();
+    AddTilingItems(menu, id);
 #endif
     auto* move = item("Move Tab to New Window", kMoveTabToNewWindow);
     move->SetEnabled(fTabs.size() > 1);
@@ -5294,6 +5365,8 @@ bool BrowserWindow::SetPageFullScreen(int64 tab, bool enter)
         BMessage hide('fsnh');
         fFullScreenNoticeTimer = std::make_unique<BMessageRunner>(BMessenger(this), &hide, 3000000, 1);
         if (active) active->view->MakeFocus();
+        // The page alone: the tiles beside it go (#336).
+        ApplyTiling();
     } else if (fFullScreenTab == tab) {
         fFullScreenTab = 0;
         fFullScreenNoticeTimer.reset();
@@ -5302,6 +5375,7 @@ bool BrowserWindow::SetPageFullScreen(int64 tab, bool enter)
         SetLook(fBeforeFullScreenLook);
         for (auto* view : fFullScreenHidden) view->Show();
         fFullScreenHidden.clear();
+        ApplyTiling();
         UpdateSplitters();
         MoveTo(fBeforeFullScreen.LeftTop());
         ResizeTo(fBeforeFullScreen.Width(), fBeforeFullScreen.Height());
@@ -5343,6 +5417,7 @@ void BrowserWindow::SaveSession()
 #if SUMMIT_MODERN_WEBKIT
     for (const auto& group : fTabGroups) session.groups.push_back({group.title, group.color, group.collapsed});
     if (session.groups.empty()) session.tabGroups.clear();
+    session.tilings = SessionTilings();
 #endif
 #if SUMMIT_MODERN_WEBKIT
     const BRect frame = fMobile ? fDesktopFrame : fFullScreenTab ? fBeforeFullScreen : Frame();
@@ -5896,6 +5971,15 @@ void BrowserWindow::MessageReceived(BMessage* message)
             break;
         case kTabGroupMenu: ShowTabGroupMenu(*message); break;
         case kToggleTabGroup: case kAddTabToGroup: case kRemoveTabFromGroup: case kTabGroupAction: TabGroupMessage(*message); break;
+#if SUMMIT_MODERN_WEBKIT
+        case kTileCommand: TilingCommand(message); break;
+        case kTabDragHover: {
+            BPoint where;
+            message->FindPoint("where", &where);
+            TabDragHover(message->GetInt64("id", 0), where, message->GetBool("end", false));
+            break;
+        }
+#endif
         case kTabDragOut: {
             BPoint where;
             if (message->FindPoint("where", &where) == B_OK) TabDraggedOut(message->GetInt64("id", 0), where);
@@ -6954,6 +7038,21 @@ void BrowserWindow::ShowPageContextMenu(const BMessage& message)
         auto* tabItem = new BMenuItem("Open Link in New Tab", withURL(kOpenLinkInNewTab, link));
         tabItem->SetEnabled(!script);
         menu->AddItem(tabItem);
+#if SUMMIT_MODERN_WEBKIT
+        // Tab tiling (#336): beside this page, or in its follower.
+        if (!fMobile && (link.starts_with("http://") || link.starts_with("https://"))) {
+            auto tiled = [&](const char* label, bool follower) {
+                auto* message = new BMessage(kTileCommand);
+                message->AddString("action", "link");
+                message->AddString("url", link.c_str());
+                message->AddBool("follower", follower);
+                menu->AddItem(new BMenuItem(label, message));
+            };
+            tiled("Open Link in Tiled Tab", false);
+            const auto* tiling = TilingOf(tab->id);
+            tiled(tiling && FollowerOf(*tiling, tab->id) ? "Open Link in Follower Tile" : "Open Link in Tiled Follower Tab", true);
+        }
+#endif
         if (!fPrivate && !script) {
             auto* containers = ContainerMenu("Open Link in New Container Tab", kOpenLinkInNewTab, link);
             if (containers->CountItems() > 0) menu->AddItem(containers);

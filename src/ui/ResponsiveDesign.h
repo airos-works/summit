@@ -16,6 +16,8 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <utility>
+#include <vector>
 
 class BButton;
 class BMenuField;
@@ -84,10 +86,17 @@ public:
     using FixedSize = std::function<std::optional<BSize>(BView*)>;
     using Shown = std::function<void(BSize)>;
     PageCards(FixedSize fixed, Shown shown) : fFixed(std::move(fixed)), fShown(std::move(shown)) { }
+    // Tiled tabs (#336): the cards shown at once and their frames in area;
+    // empty when one card is shown. The window shows and hides the cards.
+    using Tiles = std::function<std::vector<std::pair<BView*, BRect>>(BRect area)>;
+    void SetTiles(Tiles tiles) { fTiles = std::move(tiles); }
     void DoLayout() override;
 
 private:
+    // Puts item in frame, at its fixed size when it has one.
+    void Place(BLayoutItem* item, BRect frame, bool report, bool tile);
     FixedSize fFixed;
+    Tiles fTiles;
     Shown fShown;
     BSize fLastShown { -1, -1 };
 };

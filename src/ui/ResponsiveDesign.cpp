@@ -73,12 +73,28 @@ const char* ResponsiveUserAgent(const ResponsiveState& state)
 
 void PageCards::DoLayout()
 {
+    if (fTiles) {
+        if (const auto tiles = fTiles(LayoutArea()); !tiles.empty()) {
+            for (const auto& [view, frame] : tiles) {
+                const int32 index = IndexOfView(view);
+                auto* item = index >= 0 ? ItemAt(index) : nullptr;
+                if (item && item->IsVisible()) Place(item, frame, item == VisibleItem(), true);
+            }
+            return;
+        }
+    }
     BCardLayout::DoLayout();
-    auto* item = VisibleItem();
-    if (!item || !item->View() || !fFixed) return;
-    const auto size = fFixed(item->View());
-    if (!size) return;
-    const BRect area = LayoutArea();
+    if (auto* item = VisibleItem()) Place(item, LayoutArea(), true, false);
+}
+
+void PageCards::Place(BLayoutItem* item, BRect area, bool report, bool tile)
+{
+    const auto size = item->View() && fFixed ? fFixed(item->View()) : std::nullopt;
+    if (!size) {
+        // BCardLayout has laid the single card out; a tile is put in its frame.
+        if (tile && item->Frame() != area) item->SetFrame(area);
+        return;
+    }
     // Never past the area: the engine puts pages straight into the screen
     // wherever their view's frame is in the window, over the status line and
     // whatever else is below or beside it. BRect widths are a pixel short of
@@ -87,7 +103,7 @@ void PageCards::DoLayout()
     const float left = area.left + std::floor((area.Width() + 1 - width) / 2);
     const float top = area.top + std::floor((area.Height() + 1 - height) / 2);
     item->SetFrame(BRect(left, top, left + width - 1, top + height - 1));
-    if (fShown && (width != fLastShown.width || height != fLastShown.height)) {
+    if (report && fShown && (width != fLastShown.width || height != fLastShown.height)) {
         fLastShown = BSize(width, height);
         fShown(BSize(width, height));
     }

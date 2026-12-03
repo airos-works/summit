@@ -24,6 +24,16 @@ constexpr uint32 kPageMenuOpened = 'pgmo';
 constexpr uint32 kPinTab = 'tpin';
 constexpr uint32 kMoveTab = 'tmov';
 constexpr uint32 kTabDragOut = 'tdro';
+// A tab dragged out of the strip (#336): "id", "where" (a screen point) while
+// it moves, "end" (bool) when the drag is over; the window shows where it
+// would tile.
+constexpr uint32 kTabDragHover = 'tdrh';
+// Tab tiling (#336), "action": "with" (tab "id" beside tab "anchor", "side"
+// 0-3 as TileSide), "previous" (the selected tab with the one before it),
+// "group" (tab group "group"), "untile" ("id"), "arrange" ("id",
+// "arrangement" name), "follower" ("id", "on"), "next-tile",
+// "previous-tile", "link" ("url", "follower": Open Link in Tiled Tab).
+constexpr uint32 kTileCommand = 'tile';
 constexpr uint32 kCloseTabsToRight = 'ctrt';
 // Tab groups. kAddTabToGroup: tab "id" into "group" (0: a new group).
 // kRemoveTabFromGroup: tab "id" out of its group. kTabGroupAction: "group"

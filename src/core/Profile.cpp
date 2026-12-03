@@ -268,6 +268,44 @@ Profile Profile::Load(const std::filesystem::path& path, std::string& error)
                         const uint32_t index = group.is_number_unsigned() ? group.get<uint32_t>() : 0;
                         window.tabGroups.push_back(index <= window.groups.size() ? index : 0);
                     }
+                if (auto tilings = item.find("tilings"); tilings != item.end() && tilings->is_array() && tilings->size() <= 256)
+                    for (const auto& entry : *tilings) {
+                        if (!entry.is_object()) continue;
+                        WindowSession::Tiling tiling;
+                        auto shares = [](const json& list, std::vector<double>& into) {
+                            if (!list.is_array() || list.size() > 16) return;
+                            for (const auto& share : list) if (share.is_number()) into.push_back(share.get<double>());
+                        };
+                        std::vector<uint32_t> seen;
+                        if (auto lines = entry.find("lines"); lines != entry.end() && lines->is_array() && lines->size() <= 16)
+                            for (const auto& line : *lines) {
+                                if (!line.is_array()) continue;
+                                std::vector<uint32_t> tiles;
+                                for (const auto& tab : line) {
+                                    if (!tab.is_number_unsigned() || tab.get<size_t>() >= window.tabs.size() || seen.size() >= 16) continue;
+                                    const auto index = tab.get<uint32_t>();
+                                    if (std::find(seen.begin(), seen.end(), index) != seen.end()) continue;
+                                    seen.push_back(index);
+                                    tiles.push_back(index);
+                                }
+                                if (!tiles.empty()) tiling.lines.push_back(std::move(tiles));
+                            }
+                        if (auto columns = entry.find("columns"); columns != entry.end() && columns->is_boolean()) tiling.columns = columns->get<bool>();
+                        if (auto arrangement = entry.find("arrangement"); arrangement != entry.end() && arrangement->is_string())
+                            tiling.arrangement = arrangement->get<std::string>().substr(0, 32);
+                        if (auto lineShares = entry.find("lineShares"); lineShares != entry.end()) shares(*lineShares, tiling.lineShares);
+                        if (auto tileShares = entry.find("tileShares"); tileShares != entry.end() && tileShares->is_array() && tileShares->size() <= 16)
+                            for (const auto& line : *tileShares) shares(line, tiling.tileShares.emplace_back());
+                        auto index = [&](const char* name) {
+                            auto found = entry.find(name);
+                            if (found == entry.end() || !found->is_number_integer()) return int32_t(-1);
+                            const auto value = found->get<int64_t>();
+                            return value >= 0 && std::find(seen.begin(), seen.end(), uint32_t(value)) != seen.end() ? int32_t(value) : int32_t(-1);
+                        };
+                        tiling.leader = index("leader");
+                        tiling.follower = index("follower");
+                        if (seen.size() >= 2) window.tilings.push_back(std::move(tiling));
+                    }
                 if (auto frame = item.find("frame"); frame != item.end()) {
                     if (!frame->is_array() || frame->size() != 4) throw std::runtime_error("Invalid window frame");
                     for (size_t i = 0; i < 4; ++i) window.frame[i] = (*frame)[i].get<float>();
@@ -845,6 +883,16 @@ bool Profile::Save(const std::filesystem::path& path, std::string& error, int64_
                     groups.push_back({{"title", group.title}, {"color", group.color}, {"collapsed", group.collapsed}});
                 item["groups"] = std::move(groups);
                 item["tabGroups"] = window.tabGroups;
+            }
+            if (!window.tilings.empty()) {
+                json tilings = json::array();
+                for (const auto& tiling : window.tilings) {
+                    json entry = {{"lines", tiling.lines}, {"columns", tiling.columns}, {"arrangement", tiling.arrangement},
+                        {"lineShares", tiling.lineShares}, {"tileShares", tiling.tileShares}};
+                    if (tiling.leader >= 0 && tiling.follower >= 0) { entry["leader"] = tiling.leader; entry["follower"] = tiling.follower; }
+                    tilings.push_back(std::move(entry));
+                }
+                item["tilings"] = std::move(tilings);
             }
             if (window.HasFrame()) item["frame"] = {window.frame[0], window.frame[1], window.frame[2], window.frame[3]};
             sessions.push_back(std::move(item));

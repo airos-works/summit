@@ -105,6 +105,10 @@ desktops and laptops) and arm64 boards (ROCK 5, Raspberry Pi 4, Cubie A7S).
   bookmarks HTML. A [Reading List](docs/browser-ui.md#reading-list-156) keeps
   offline copies of pages to read later, and a [feed reader](docs/feeds.md)
   follows sites' RSS, Atom and JSON feeds (and YouTube channels).
+- [Tab tiling](docs/tab-tiling.md): up to four tabs of a window side by side,
+  stacked, in a grid or split by dropping a tab onto a page's edge, with
+  draggable splitters, one toolbar for the focused tile and a follower mode
+  that opens links from one tile in another.
 - [Printing, Save as PDF, spell checking, Picture in Picture, websites
   installed as apps](docs/issue-fixes-2026-10-19b.md),
   [Save Page As](docs/browser-ui.md#save-page-as-152) (a web archive, the

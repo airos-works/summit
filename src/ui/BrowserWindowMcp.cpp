@@ -158,6 +158,17 @@ std::string BrowserWindow::McpRequest(const std::string& text)
                     {"height", item.view->Bounds().Height() + 1}};
             }
             entry["frames"] = FrameReport(item.frames, 1.0);
+            if (const auto* tiling = TilingOf(item.id)) {
+                json tiles = json::array();
+                for (const auto tile : tiling->Tabs()) tiles.push_back(std::to_string(fKey) + "." + std::to_string(tile));
+                entry["tiling"] = {{"id", tiling->id}, {"tabs", tiles}, {"arrangement", TileArrangementName(tiling->arrangement)},
+                    {"columns", tiling->columns}, {"lines", tiling->lines}, {"onScreen", TabOnScreen(item.id)}};
+                if (tiling->leader) entry["tiling"]["follower"] = {{"leader", tiling->leader}, {"follower", tiling->follower}};
+                if (item.view) {
+                    const BRect frame = item.view->Frame();
+                    entry["tiling"]["frame"] = {frame.left, frame.top, frame.Width() + 1, frame.Height() + 1};
+                }
+            }
             tabs.push_back(entry);
         }
         json window = {{"key", fKey}, {"private", fPrivate}, {"active", IsActive()}, {"minimized", IsMinimized()},
@@ -199,6 +210,39 @@ std::string BrowserWindow::McpRequest(const std::string& text)
         BRect screen = tab->view->ConvertToScreen(bounds);
         return json{{"tab", tabName(*tab)}, {"view", Rect(screen)}, {"window", Rect(Frame())}, {"hidden", tab->view->IsHidden()},
             {"selected", tab->id == fSelected}, {"displayScale", BWebKitDisplayScale()}}.dump();
+    }
+    if (action == "tile") {
+        static const std::map<std::string, TileSide> sides = {{"left", TileSide::Left}, {"right", TileSide::Right},
+            {"top", TileSide::Top}, {"bottom", TileSide::Bottom}};
+        const auto side = sides.find(request.value("side", "right"));
+        if (side == sides.end()) return fail("side is left, right, top or bottom");
+        if (const auto error = TileTab(tab->id, request.value("with", int64(0)), side->second); !error.empty()) return fail(error);
+        return json{{"tiled", tabName(*tab)}}.dump();
+    }
+    if (action == "untile") {
+        if (!TilingOf(tab->id)) return fail("the tab is not tiled");
+        if (const int64 next = UntileTab(tab->id); next && tab->id == fSelected) SelectTab(next);
+        return json{{"untiled", tabName(*tab)}}.dump();
+    }
+    if (action == "arrange" || action == "follower" || action == "splitter") {
+        auto* tiling = TilingOf(tab->id);
+        if (!tiling) return fail("the tab is not tiled");
+        if (action == "arrange") {
+            const auto arrangement = ParseTileArrangement(request.value("arrangement", ""));
+            if (!arrangement) return fail("arrangement is side-by-side, stacked or grid");
+            SetTilingArrangement(tab->id, *arrangement);
+        } else if (action == "follower") SetTilingFollower(tab->id, request.value("on", true));
+        else {
+            const BRect area = TileArea();
+            const TileRect tileArea { area.left, area.top, area.right, area.bottom };
+            const auto splitters = TileSplitters(*tiling, tileArea, kTileGap);
+            const size_t index = request.value("splitter", size_t(0));
+            if (index >= splitters.size() || !TabOnScreen(tab->id)) return fail("no such splitter on screen");
+            MoveTileSplitter(*tiling, splitters[index], request.value("position", 0.0f), tileArea, kTileGap, kTileMinimum);
+            ApplyTiling();
+            SaveSession();
+        }
+        return json{{"tiling", tiling->id}, {"arrangement", TileArrangementName(tiling->arrangement)}, {"leader", tiling->leader}, {"follower", tiling->follower}}.dump();
     }
     if (action == "select") {
         SelectTab(tab->id);

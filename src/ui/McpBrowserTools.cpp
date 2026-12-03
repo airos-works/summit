@@ -275,15 +275,33 @@ void RegisterMcpBrowserTools(mcp::Server& server, const std::shared_ptr<McpConte
 
     server.Add({"tab_control",
         "Acts on a tab: reload, stop, back, forward, select (activate=true also raises the window), close, zoom "
-        "(factor 0.25-5), devtools (opens Summit's Developer Tools window for it, panel elements, network, console or storage).",
-        Schema().Enum("action", "What to do", {"reload", "stop", "back", "forward", "select", "close", "zoom", "devtools"}, true)
+        "(factor 0.25-5), devtools (opens Summit's Developer Tools window for it, panel elements, network, console or storage). "
+        "Tab tiling: tile (puts the tab beside the tab with, on side left, right, top or bottom), untile, arrange "
+        "(arrangement side-by-side, stacked or grid), follower (on: links clicked in the first tile load in the second), "
+        "splitter (moves splitter index of the tiling to position, in the page area's pixels).",
+        Schema().Enum("action", "What to do", {"reload", "stop", "back", "forward", "select", "close", "zoom", "devtools",
+                "tile", "untile", "arrange", "follower", "splitter"}, true)
             .String("tab", kTabArgument).Number("factor", "Zoom factor for zoom").Boolean("activate", "For select: raise the window")
-            .String("panel", "For devtools: elements, network, console or storage"),
+            .String("panel", "For devtools: elements, network, console or storage")
+            .String("with", "For tile: the tab to tile beside (same window)")
+            .Enum("side", "For tile: where the tab goes (default right)", {"left", "right", "top", "bottom"})
+            .Enum("arrangement", "For arrange", {"side-by-side", "stacked", "grid"})
+            .Boolean("on", "For follower").Integer("splitter", "For splitter: its index").Number("position", "For splitter"),
         [](const Json& arguments) {
             Json request = {{"action", mcp::StringArgument(arguments, "action")}};
             if (mcp::HasArgument(arguments, "factor")) request["factor"] = mcp::NumberArgument(arguments, "factor", 1);
             if (mcp::HasArgument(arguments, "activate")) request["activate"] = mcp::BooleanArgument(arguments, "activate", false);
             if (mcp::HasArgument(arguments, "panel")) request["panel"] = mcp::StringArgument(arguments, "panel");
+            if (mcp::HasArgument(arguments, "with")) {
+                // "1.4" (window.tab) or "4": the tab's id within the window.
+                const std::string with = mcp::StringArgument(arguments, "with");
+                request["with"] = std::atoll(with.substr(with.find('.') == std::string::npos ? 0 : with.find('.') + 1).c_str());
+            }
+            if (mcp::HasArgument(arguments, "side")) request["side"] = mcp::StringArgument(arguments, "side");
+            if (mcp::HasArgument(arguments, "arrangement")) request["arrangement"] = mcp::StringArgument(arguments, "arrangement");
+            if (mcp::HasArgument(arguments, "on")) request["on"] = mcp::BooleanArgument(arguments, "on", false);
+            if (mcp::HasArgument(arguments, "splitter")) request["splitter"] = mcp::IntegerArgument(arguments, "splitter", 0);
+            if (mcp::HasArgument(arguments, "position")) request["position"] = mcp::NumberArgument(arguments, "position", 0);
             return ToolResult::Data(AskTab(McpResolveTab(arguments), request));
         }, false});
 
