@@ -81,8 +81,12 @@ if git diff --quiet -- README.md; then
     echo "README already up to date"
     exit 0
 fi
-git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
-    commit -q -m "README: latest Linux builds ($short) [skip ci]" -- README.md
+# The bot's name for the commit and for the rebase onto a newer main below
+# (the runner's user has none).
+export GIT_AUTHOR_NAME="github-actions[bot]" GIT_COMMITTER_NAME="github-actions[bot]"
+export GIT_AUTHOR_EMAIL="41898282+github-actions[bot]@users.noreply.github.com"
+export GIT_COMMITTER_EMAIL="$GIT_AUTHOR_EMAIL"
+git commit -q -m "README: latest Linux builds ($short) [skip ci]" -- README.md
 for attempt in 1 2 3 4 5; do
     git push -q origin "HEAD:$GITHUB_REF_NAME" && exit 0
     git pull -q --rebase origin "$GITHUB_REF_NAME"
