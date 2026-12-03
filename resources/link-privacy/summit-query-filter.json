@@ -1,0 +1,12 @@
+[
+  {
+    "include": ["*://*/*"],
+    "exclude": ["*://*/*unsubscribe*", "*://*/*Unsubscribe*", "*://*/*UNSUBSCRIBE*"],
+    "params": ["mkt_tok"]
+  },
+  {
+    "include": ["*://*/*"],
+    "exclude": [],
+    "params": ["_hsmi", "gbraid", "li_fat_id", "igshid", "mc_cid", "dm_i", "epik"]
+  }
+]

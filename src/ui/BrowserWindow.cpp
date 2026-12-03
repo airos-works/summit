@@ -17,6 +17,7 @@
 #include "DirectWindowRescue.h"
 #include "Messages.h"
 #include "SharedProfile.h"
+#include "LinkPrivacyService.h"
 #include "BookmarkEditor.h"
 #include "BookmarkImport.h"
 #if SUMMIT_MODERN_WEBKIT
@@ -394,12 +395,54 @@ private:
     BTextControl& fControl;
 };
 
+// The address field's menu (a secondary click): the text view's own editing
+// commands and Copy Clean Link (#324).
+class AddressMenuFilter final : public BMessageFilter {
+public:
+    explicit AddressMenuFilter(BTextControl& control)
+        : BMessageFilter(B_MOUSE_DOWN), fControl(control) { }
+    filter_result Filter(BMessage* message, BHandler**) override
+    {
+        if (!(message->GetInt32("buttons", 0) & B_SECONDARY_MOUSE_BUTTON)) return B_DISPATCH_MESSAGE;
+        BTextView* text = fControl.TextView();
+        BPoint where;
+        if (message->FindPoint("where", &where) != B_OK) return B_DISPATCH_MESSAGE;
+        int32 start = 0, end = 0;
+        text->GetSelection(&start, &end);
+        auto* menu = new BPopUpMenu("address", false, false);
+        auto add = [&](const char* label, uint32 what, BHandler* target, bool enabled) {
+            auto* item = new BMenuItem(label, new BMessage(what));
+            item->SetTarget(target);
+            item->SetEnabled(enabled);
+            menu->AddItem(item);
+        };
+        bool redo = false;
+        add("Undo", B_UNDO, text, text->UndoState(&redo) != B_UNDO_UNAVAILABLE && !redo);
+        menu->AddSeparatorItem();
+        add("Cut", B_CUT, text, start != end && text->IsEditable());
+        add("Copy", B_COPY, text, start != end);
+        add("Paste", B_PASTE, text, text->IsEditable());
+        add("Select All", B_SELECT_ALL, text, text->TextLength() > 0);
+        menu->AddSeparatorItem();
+        add("Copy Clean Link", kCopyCleanLink, fControl.Window(), true);
+        menu->SetAsyncAutoDestruct(true);
+        menu->Go(text->ConvertToScreen(where), true, true, true);
+        return B_SKIP_MESSAGE;
+    }
+
+private:
+    BTextControl& fControl;
+};
+
 class AddressControl final : public BTextControl {
 public:
     AddressControl() : BTextControl("address", nullptr, "", new BMessage(kNavigate))
     {
         fFilter = new AddressEnterFilter(*this);
         TextView()->AddFilter(fFilter);
+#if SUMMIT_MODERN_WEBKIT
+        TextView()->AddFilter(new AddressMenuFilter(*this));
+#endif
         SetModificationMessage(new BMessage(kAddressModified));
 #if SUMMIT_MODERN_WEBKIT
         // The shield (#319) before the lock, as in Firefox.
@@ -1092,6 +1135,10 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
     edit->AddSeparatorItem();
     AddItem(edit, "Cut", B_CUT, 'X');
     AddItem(edit, "Copy", B_COPY, 'C');
+#if SUMMIT_MODERN_WEBKIT
+    // The page's address without its tracking parameters (#324).
+    AddItem(edit, "Copy Clean Link", kCopyCleanLink, 'L', B_SHIFT_KEY);
+#endif
     AddItem(edit, "Paste", B_PASTE, 'V');
     AddItem(edit, "Select All", B_SELECT_ALL, 'A');
     edit->AddSeparatorItem();
@@ -1516,6 +1563,10 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
 }
 BrowserWindow::~BrowserWindow()
 {
+#if SUMMIT_MODERN_WEBKIT
+    // Its tabs are gone: their sites may be forgotten (#328).
+    ReportOpenSites(true);
+#endif
     RemoveHandler(fProtocolHandlers.get());
     fProtocolHandlers.reset();
 #if SUMMIT_MODERN_WEBKIT
@@ -3954,6 +4005,12 @@ void BrowserWindow::ShowTabMenu(const BMessage& message)
     auto* pin = item(clicked && clicked->pinned ? "Unpin Tab" : "Pin Tab", kPinTab);
     pin->Message()->AddBool("pinned", !(clicked && clicked->pinned));
     menu->AddItem(pin);
+    // Forget This Site… (#328): the tab's site, after asking.
+    if (!fPrivate) {
+        auto* forget = item("Forget This Site…", kForgetSiteFromTab);
+        forget->SetEnabled(clicked && !ShieldSite(*clicked).empty());
+        menu->AddItem(forget);
+    }
     // Tab groups: a new one, or one of the window's; pinned tabs are in none.
     auto* groups = new BMenu("Add Tab to Group");
     groups->AddItem(item("New Group", kAddTabToGroup));
@@ -4169,7 +4226,8 @@ void BrowserWindow::SharePage()
     if (!tab || !(tab->url.starts_with("https://") || tab->url.starts_with("http://"))) return;
     BMessage share;
     share.AddString("title", tab->title.c_str());
-    share.AddString("url", tab->url.c_str());
+    // Shared without its tracking parameters (#324).
+    share.AddString("url", LinkPrivacyService::Shared().CleanForSharing(tab->url).c_str());
     share.AddInt64("tab", tab->id);
     ShowShareMenu(std::move(share));
 }
@@ -6175,6 +6233,9 @@ void BrowserWindow::MessageReceived(BMessage* message)
         case kSaveSession:
             SaveSession();
 #if SUMMIT_MODERN_WEBKIT
+            ReportOpenSites();
+#endif
+#if SUMMIT_MODERN_WEBKIT
             // Checked with each session save (every five seconds): pages of a
             // window whose daemon is gone draw through app_server again.
             if (!fDirectDaemonLostHandled && DirectDaemonLost()) {
@@ -6484,6 +6545,17 @@ void BrowserWindow::MessageReceived(BMessage* message)
             break;
         }
         case kDockSlotChanged: PlaceDockedDeveloperTools(); break;
+        case kCopyCleanLink: {
+            const Tab* tab = ActiveTab();
+            if (tab && (tab->url.starts_with("https://") || tab->url.starts_with("http://")))
+                CopyToClipboard(LinkPrivacyService::Shared().CleanForSharing(tab->url));
+            break;
+        }
+        case kForgetSiteFromTab: {
+            const Tab* tab = FindTabByID(message->GetInt64("id", 0));
+            if (tab) AskToForgetSite(ShieldSite(*tab));
+            break;
+        }
         case kCopyText: {
             const char* text = nullptr;
             if (message->FindString("text", &text) != B_OK || !be_clipboard->Lock()) break;
@@ -6772,6 +6844,9 @@ void BrowserWindow::ShowPageContextMenu(const BMessage& message)
         saveAs->SetEnabled(web);
         menu->AddItem(saveAs);
         menu->AddItem(new BMenuItem("Copy Link", copy(link)));
+        // Without its tracking parameters (#324).
+        if (link.starts_with("https://") || link.starts_with("http://"))
+            menu->AddItem(new BMenuItem("Copy Clean Link", copy(LinkPrivacyService::Shared().CleanForSharing(link))));
         if (Bookmarkable(link)) {
             auto* bookmark = withURL(kBookmarkLink, link);
             bookmark->AddString("title", ShortLabel(message.GetString("link_label", ""), 200).c_str());
@@ -6852,6 +6927,9 @@ void BrowserWindow::ShowPageContextMenu(const BMessage& message)
         auto* copyAddress = new BMenuItem("Copy Page Address", copy(tab->url));
         copyAddress->SetEnabled(!DisplayURL(tab->url).empty());
         menu->AddItem(copyAddress);
+        auto* copyClean = new BMenuItem("Copy Clean Link", copy(LinkPrivacyService::Shared().CleanForSharing(tab->url)));
+        copyClean->SetEnabled(tab->url.starts_with("https://") || tab->url.starts_with("http://"));
+        menu->AddItem(copyClean);
         auto* share = new BMenuItem("Share…", new BMessage(kSharePage));
         share->SetEnabled(tab->url.starts_with("https://") || tab->url.starts_with("http://"));
         menu->AddItem(share);

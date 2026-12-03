@@ -1,4 +1,5 @@
 #include "PageProtections.h"
+#include <cstdlib>
 #include "PrivacyStats.h"
 #include "Profile.h"
 #include <algorithm>
@@ -6,6 +7,16 @@
 namespace summit {
 bool PageProtections::Add(const std::string& kind, const std::string& url, const std::string& list, const std::string& cname)
 {
+    if (kind == "parameters") {
+        parameters += std::max(1, std::atoi(list.c_str()));
+        return true;
+    }
+    if (kind == "redirect") {
+        if (!url.empty() && std::find(redirectsSkipped.begin(), redirectsSkipped.end(), url) == redirectsSkipped.end()
+            && redirectsSkipped.size() < kMaxReasons)
+            redirectsSkipped.push_back(url);
+        return true;
+    }
     if (kind == "hidden") {
         ++hidden;
         // A cookie notice's own row in the panel; other lists are only named.

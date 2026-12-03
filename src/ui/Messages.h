@@ -85,6 +85,16 @@ constexpr uint32 kDefaultBrowserState = 'dfbs';
 constexpr uint32 kClearHistoryRequest = 'pclh';
 constexpr uint32 kClearCacheRequest = 'pclc';
 constexpr uint32 kClearSiteDataRequest = 'pcld';
+// Forget This Site… (#328, shield panel and tab menu): "site", all of its
+// data, history and choices; and a window's sites open in tabs ("site",
+// "window" its messenger, "closed" when it goes) for Forget when closed.
+constexpr uint32 kForgetSite = 'pfgs';
+constexpr uint32 kOpenSites = 'opst';
+// Edit › Copy Clean Link and the address field's (#324); the tab menu's Forget This Site… ("id").
+constexpr uint32 kCopyCleanLink = 'cpcl';
+constexpr uint32 kForgetSiteFromTab = 'fgtb';
+// Preferences › Privacy › Update Lists (#324, #326).
+constexpr uint32 kUpdateLinkPrivacyLists = 'lpul';
 constexpr uint32 kDataCleared = 'pdcl';
 // Preferences › History and Data › Site data, to the application: the sites
 // that keep data and their sizes, answered to "reply" with

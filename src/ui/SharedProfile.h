@@ -109,6 +109,8 @@ public:
     // Forgets the visits from since on (seconds since the epoch), and the
     // pages visited only then; icons stay.
     void ForgetHistorySince(int64_t since, const BMessenger& sender);
+    // Forgets the pages of a site (#328) and its typed form values.
+    void ForgetSiteHistory(const std::string& site, const BMessenger& sender);
     // The hosts of the pages visited from since on.
     std::set<std::string> HostsVisitedSince(int64_t since) const;
     // What was typed in forms (#149), in form-history.json beside the

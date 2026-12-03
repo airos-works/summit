@@ -3,10 +3,12 @@
 #include "UserAgent.h"
 #include "Address.h"
 #include "Zoom.h"
+#include "PrivacyStats.h"
 #include <nlohmann/json.hpp>
 #include <algorithm>
 #include <cctype>
 #include <cerrno>
+#include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <functional>
@@ -315,6 +317,25 @@ Profile Profile::Load(const std::filesystem::path& path, std::string& error)
                     if (auto host = CrossSiteCookieSite(site.get<std::string>()); !host.empty()) profile.fingerprintingOff.insert(host);
         if (auto shown = j.find("showPrivacyStats"); shown != j.end() && shown->is_boolean())
             profile.showPrivacyStats = *shown;
+        // #324, #326, #328.
+        for (auto [key, field] : { std::pair { "removeTrackingParameters", &profile.removeTrackingParameters },
+                 std::pair { "skipTrackingRedirects", &profile.skipTrackingRedirects }, std::pair { "skipAMP", &profile.skipAMP },
+                 std::pair { "forgetBounceTrackers", &profile.forgetBounceTrackers },
+                 std::pair { "forgetSitesOnClose", &profile.forgetSitesOnClose } })
+            if (auto value = j.find(key); value != j.end() && value->is_boolean()) *field = value->get<bool>();
+        if (auto clear = j.find("clearOnQuit"); clear != j.end() && clear->is_array())
+            for (const auto& item : *clear)
+                if (item.is_string() && (item == "history" || item == "cache" || item == "cookies" || item == "downloads"))
+                    profile.clearOnQuit.insert(item.get<std::string>());
+        // #325, #327, #329, #338.
+        if (auto network = j.find("network"); network != j.end() && network->is_object())
+            profile.network = network::FromJSON(*network);
+        if (auto proxies = j.find("containerProxies"); proxies != j.end() && proxies->is_object() && proxies->size() <= 1000)
+            for (const auto& [name, item] : proxies->items()) {
+                const auto identifier = std::strtoul(name.c_str(), nullptr, 10);
+                if (!identifier || !item.is_object()) continue;
+                profile.containerProxies[static_cast<uint32_t>(identifier)] = network::FromJSON(nlohmann::json { { "proxy", item } }).proxy;
+            }
         // The shield panel's choices (#319). Unusable sites and values, and
         // fields a newer Summit may add, are left out rather than failing
         // the profile.
@@ -324,7 +345,9 @@ Profile Profile::Load(const std::filesystem::path& path, std::string& error)
                 if (site.empty() || !item.is_object()) continue;
                 SiteShields entry;
                 for (auto [key, field] : { std::pair { "off", &entry.off }, std::pair { "scriptsOff", &entry.scriptsOff },
-                        std::pair { "httpsOnly", &entry.httpsOnly }, std::pair { "cookieNoticesShown", &entry.cookieNoticesShown } })
+                        std::pair { "httpsOnly", &entry.httpsOnly }, std::pair { "cookieNoticesShown", &entry.cookieNoticesShown },
+                        std::pair { "linkTrackingKept", &entry.linkTrackingKept }, std::pair { "forgetOnClose", &entry.forgetOnClose },
+                        std::pair { "keepSignedIn", &entry.keepSignedIn } })
                     if (auto value = item.find(key); value != item.end() && value->is_boolean()) *field = value->get<bool>();
                 if (auto blocking = item.find("blocking"); blocking != item.end() && blocking->is_string()
                     && (*blocking == "standard" || *blocking == "aggressive"))
@@ -506,6 +529,11 @@ bool ApplyShieldChange(SiteShieldChoices& choices, const std::string& permission
     else if (permission == "javascript") shields.scriptsOff = state == 0;
     else if (permission == "https-only") shields.httpsOnly = state > 0;
     else if (permission == "cookie-notices") shields.cookieNoticesShown = state == 0;
+    else if (permission == "link-tracking") shields.linkTrackingKept = state == 0;
+    else if (permission == "forget-on-close") {
+        shields.forgetOnClose = state > 0;
+        shields.keepSignedIn = state == 0;
+    }
     else if (permission == "forget") choices = { };
     else return false;
     return true;
@@ -789,6 +817,15 @@ bool Profile::Save(const std::filesystem::path& path, std::string& error, int64_
             {"contentBlockingNoticeShown", contentBlockingNoticeShown},
             {"fingerprintingProtection", fingerprintingProtection}, {"fingerprintingOff", fingerprintingOff},
             {"showPrivacyStats", showPrivacyStats},
+            {"removeTrackingParameters", removeTrackingParameters}, {"skipTrackingRedirects", skipTrackingRedirects},
+            {"skipAMP", skipAMP}, {"forgetBounceTrackers", forgetBounceTrackers}, {"forgetSitesOnClose", forgetSitesOnClose},
+            {"clearOnQuit", clearOnQuit}, {"network", network::ToJSON(network)},
+            {"containerProxies", [&] {
+                json proxies = json::object();
+                for (const auto& [identifier, proxy] : containerProxies)
+                    proxies[std::to_string(identifier)] = network::ToJSON(network::NetworkChoices { proxy, {}, true, true })["proxy"];
+                return proxies;
+            }()},
             // Only what a site has chosen: a site without choices is not listed.
             {"siteShields", [&] {
                 json sites = json::object();
@@ -800,6 +837,9 @@ bool Profile::Save(const std::filesystem::path& path, std::string& error, int64_
                     if (entry.scriptsOff) item["scriptsOff"] = true;
                     if (entry.httpsOnly) item["httpsOnly"] = true;
                     if (entry.cookieNoticesShown) item["cookieNoticesShown"] = true;
+                    if (entry.linkTrackingKept) item["linkTrackingKept"] = true;
+                    if (entry.forgetOnClose) item["forgetOnClose"] = true;
+                    if (entry.keepSignedIn) item["keepSignedIn"] = true;
                     sites[site] = std::move(item);
                 }
                 return sites;
@@ -918,6 +958,16 @@ bool Profile::SetDownloadTitle(const std::string& url, int64_t startedMicros, co
     }
     return false;
 }
+size_t Profile::ForgetSiteHistory(const std::string& site)
+{
+    if (site.empty()) return 0;
+    const size_t before = history.size();
+    history.erase(std::remove_if(history.begin(), history.end(), [&](const PageRecord& page) {
+        return RegistrableDomain(page.url) == site;
+    }), history.end());
+    return before - history.size();
+}
+
 size_t Profile::ForgetVisitsSince(int64_t since)
 {
     size_t forgotten = 0;

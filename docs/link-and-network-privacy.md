@@ -1,0 +1,226 @@
+# Link and network privacy (#324-#329, #338)
+
+From the Brave and Vivaldi review (#317): tracking parameters, Global Privacy
+Control, tracking redirects (debouncing), network state partitioning,
+forgetting sites, proxies and DNS over HTTPS. December 2026.
+
+## What the user sees
+
+### Preferences › Privacy › Links and network
+
+All on by default:
+
+- **Remove tracking parameters from links** (#324). Click identifiers
+  (`fbclid`, `gclid`, `msclkid`, `mc_eid`, `igshid`, `mkt_tok` outside
+  unsubscribe links, …) are removed from the address of a navigation to
+  another site before its request is sent: links clicked, typed or pasted
+  addresses, links opened from other applications, and server redirects. A
+  site's own links (same registrable domain), form submissions, reloads and
+  history steps are left alone. Private windows always remove them.
+- **Skip tracking redirects** (#326, Brave's debouncing). A link through a
+  known redirector (`l.facebook.com/l.php?u=`, affiliate networks, mail
+  trackers, …) goes straight to where it leads, when that is an http(s) page
+  on another site; chains are followed up to five hops. **Open publishers'
+  pages instead of AMP copies** replaces Google's and AMP caches' copies.
+- **Forget sites that pages only bounce through** (#326). See below.
+- **Tell websites not to sell or share my data (Global Privacy Control)**
+  (#325). `Sec-GPC: 1` with every request of the session (pages, frames,
+  workers, service workers, fetch, XHR, WebSocket handshakes) and
+  `navigator.globalPrivacyControl === true`. Private windows always send it.
+  A site's `/.well-known/gpc.json` needs nothing from the browser.
+- **Keep other sites' caches and connections separate for each site** (#327).
+- *N rules from Brave's lists, updated DATE* and **Update Lists**.
+
+### The shield panel
+
+- **Link tracking** rows: *Tracking parameters removed* (with the count) and
+  *Skipped a tracking redirect through SITE*.
+- Advanced controls: **Remove tracking parameters from links** for the site
+  (off: links to and from it keep them), and **When its tabs close:** Default
+  / Forget this site / Keep it (stay signed in).
+- **Forget This Site…** (also in the tab menu): asks, then removes the site's
+  cookies, storage and cache from the profile and every container, its pages
+  in History, its typed form values, and its permissions and protection
+  choices. Saved passwords stay. Its open tabs reload.
+
+### Copy Clean Link
+
+Edit › Copy Clean Link (Shift+Alt+L, the page's address), the link menu, the
+page menu and the address field's menu copy an address without tracking
+parameters: Brave's navigation and clean-URL lists, plus `utm_*` and the
+common click identifiers. File › Share… (Copy Link, E-mail…) shares the clean
+address too. Pages' own `navigator.share()` data is passed on as the page gave
+it.
+
+### Preferences › History and Data › Forgetting (#328)
+
+- **When Summit quits, clear:** History and form values, Cache, Cookies and
+  site data, Downloads list. History and the downloads list go at once; the
+  engine's data is waited for within the quit (0.8 s at most, inside the
+  ~1.3 s budget) and otherwise finished at the next start
+  (`clear-on-quit.json` in the profile records what is left).
+- **Forget sites when their last tab closes, except:** the list of sites kept
+  signed in (also set from a site's shield panel). A site's cookies, storage
+  and cache are removed 30 seconds after its last tab closed; a tab of it
+  opened again in that time (a reload, a tab moved to another window, Undo
+  Close Tab) cancels it. Pinned, restored and unloaded tabs count as open;
+  closing Summit does not forget the sites of the tabs it will restore.
+  Extensions' own storage is never removed.
+
+### Preferences › Network (#329, #338)
+
+- **Proxy**: Use the system's proxy settings (libcurl's: the `http_proxy`,
+  `https_proxy`, `all_proxy` and `no_proxy` variables), No proxy, or Manual:
+  HTTP proxy, HTTPS proxy, SOCKS5 host, **Proxy DNS lookups when using SOCKS5**
+  (on: `socks5h`, no name lookup leaves the computer), **No proxy for:**
+  (`localhost, .lan, 10.0.0.1`). **Settings for:** a container: its own proxy
+  or that of all windows. Applies to normal and private windows of the
+  profile, to every container, and to Summit's own requests (update checks,
+  filter lists, Safe Browsing, the extension stores, translation models,
+  location). HTTP/3 is off while a request is proxied.
+- *The proxy is controlled by the extension NAME*: an extension's
+  `chrome.proxy.settings` / `browser.proxy.settings` value wins (the extension
+  installed last), as in Chrome; the controls are disabled until it clears it.
+- **Secure DNS**: Off; Automatic (default: when the system's name server is
+  one of the providers below, Summit asks it over HTTPS instead; when that
+  fails, the system's resolver is used); a provider (Cloudflare, Cloudflare
+  with malware blocking, Quad9, Mullvad, Google, NextDNS with its
+  configuration ID): always, without fallback, a failure is the page's error
+  *Secure DNS is unavailable*; or Custom (an `https://` DoH address). *In use:*
+  says what applies now.
+
+## How it works
+
+### Navigation filter (#324, #326)
+
+`BWebKitContext::SetNavigationFilter` (engine, `WebView.cpp`
+`decidePolicyForNavigationAction`): before a main-frame http(s) GET navigation
+that is not WebDriver's, a form submission, reload or history step is sent
+(and for each of its server redirects), the host may return another address.
+The engine then ignores the navigation and loads the new address in the tab
+(the referrer is dropped when the host changes). Form submissions are
+reported but never replaced.
+
+The rules are in `src/core/LinkPrivacy.{h,cpp}`, without engine types, shared
+with the Linux and Android ports: Brave's `query-filter.json`,
+`clean-urls.json` and `debounce.json` formats (match patterns over scheme,
+host and path+query; actions `redirect`, `base64,redirect`, `regex-path`,
+`regex-path-template`, `prepend_scheme`). `src/ui/LinkPrivacyService.cpp`
+loads the built-in copies (`resources/link-privacy`, MPL-2.0) or the updated
+ones in `LinkPrivacy/` of the profile (weekly from brave/adblock-lists; a
+list that does not parse never replaces one that does) and implements the
+filter. What it did goes to the tab's window (`kLinkPrivacyEvent`) and is
+counted on the next page (`PageProtections::parameters`,
+`redirectsSkipped`).
+
+### Bounce trackers (#326)
+
+The filter reports to the application the sites a navigation went through on
+its way to another site without the user acting on them (a server redirect,
+or a page that navigated by itself), and the sites the user acted on (a
+click or key press that navigated from the site, a form submitted on it, a
+typed or bookmarked visit). `core/SiteForgetting.h` `Bounces` keeps them in
+`bounce-sites.json`. Every ten minutes, sites bounced through at least an
+hour earlier are forgotten (`RemoveWebsiteDataOfSites`, profile and
+containers) unless one of their tabs is open, they are kept signed in or
+allowed cross-site cookies, or tracking prevention recorded the user's
+interaction with them (`BWebKitContext::HadUserInteraction`,
+`WebsiteDataStore::hasHadUserInteraction`): a sign-in provider the user typed
+a password into is never forgotten. Interactions are remembered for 45 days
+(Chromium's bounce tracking mitigations' default).
+
+### Network settings per session (#325, #327, #329, #338)
+
+`BWebKitContext::SetNetworkSettings(json)` gives a session (the profile's
+store, the private session, each container's store) its proxy, secure DNS,
+GPC and partitioning; the UI process keeps it
+(`NetworkProcessProxy::setNetworkSettingsHaiku`) and gives it to the network
+process (`NetworkProcess::SetNetworkSettingsHaiku`, also to network
+processes launched later). The network process applies it per request
+(`CurlNetworkSettingsHaiku::apply`, `WebCore/platform/network/curl`):
+
+- **Proxy**: `CURLOPT_PROXY` per request (`socks5h://`, `socks5://`,
+  `http://`; bypassed hosts get `""`); `CURLOPT_HTTPPROXYTUNNEL` for
+  WebSockets. HTTP/3 is not offered on a proxied request. Proxy authentication
+  challenges use the browser's sign-in prompt; credentials are kept for the
+  session (`setProxyCredential`) and saved with the other passwords when the
+  user chooses to.
+- **Secure DNS**: `CURLOPT_DOH_URL`, with the provider's name pinned to its
+  known addresses (`CURLOPT_RESOLVE`) so that finding the resolver needs no
+  lookup. Not used for IP literals, single-label names, `localhost`,
+  `.local`, `.internal`, `.home.arpa`, `.lan`, names in the hosts file (read
+  again every ten seconds), nor when the proxy resolves names. Automatic mode
+  retries a failed lookup once with the system's resolver; a chosen provider
+  fails the load with *Secure DNS is unavailable*
+  (`secureDNSUnavailableError`). The content blocker's CNAME uncloaking
+  (#341) cannot see the CNAME chain of a DoH answer through libcurl; it is
+  skipped for names resolved over DoH or by the proxy (follow-up: query the
+  DoH server for the chain directly). ECH is a follow-up.
+- **Partitioning**: a request to another site than its top-level page's
+  (`firstPartyForCookies`) gets its own libcurl share for (session, top-level
+  site): connections, TLS session tickets and DNS cache are not shared with
+  other sites' pages (`CurlPartitionShareHaiku`, at most 48 shares, idle ones
+  dropped after 10 minutes). Alt-Svc (HTTP/3 upgrades) is kept per partition
+  and in memory only. The HTTP cache is keyed by the top-level site
+  (`ResourceRequestBase::cachePartition`). First-party requests of the
+  default session keep the shared pool: no cost to ordinary browsing. Private
+  windows and containers have their own sessions, so they share nothing with
+  the profile. Preconnect, prefetch and favicon loads go through the same
+  path. The curl port keeps no HSTS store (HTTPS-First, #160, upgrades by
+  trying), so there is no HSTS super-cookie to partition.
+- **GPC**: the network process adds `Sec-GPC: 1` to every request of a
+  session that sends it (`NetworkResourceLoader`, `NetworkDataTaskCurl`,
+  `WebSocketTaskCurl`); the property comes from website policies
+  (`WebsitePolicies::setGlobalPrivacyControlEnabled`).
+
+Requests that do not go through the network process's loaders follow the
+same settings (`CurlNetworkSettingsHaiku::applyToPlainHandle`): the media
+player's own range requests in the web process (the UI process sends each
+web process its session's settings, `WebProcess::SetNetworkSettingsHaiku`),
+DNS prefetch and Web Push in the network process and WebAuthn's
+`.well-known/webauthn` files in the UI process (the default session's). They
+cannot retry a failed lookup, so in Automatic mode they use the system's
+resolver (the same provider); a chosen provider is always used. Summit's own
+requests use the same proxy and secure DNS (`summit::network::ApplyToCurl`,
+set up by `ui/AppNetwork.cpp`).
+
+Checked on the X399 with a logging SOCKS5 proxy and tcpdump on its network
+interface: with the proxy resolving names, the first run showed video
+requests and DNS prefetch lookups going around it, which led to the change
+above.
+
+### Extension proxy API (#329)
+
+`proxy` permission (prompted: *Control the browser's proxy settings*).
+`chrome.proxy.settings` / `browser.proxy.settings` are ChromeSettings
+(`get`, `set`, `clear`, `onChange`; `levelOfControl`), kept in the
+extension's state and given to the browser
+(`BWebKitContext::SetExtensionProxyHandler`), which turns Chrome's
+(`mode` `direct` / `system` / `fixed_servers` with `rules`) and Firefox's
+(`proxyType` `none` / `system` / `manual`, `http`, `ssl`, `socks`,
+`passthrough`, `proxyDNS`) values into its own settings
+(`network::ProxyFromExtension`). `webRequest.onAuthRequired` answers proxy
+challenges as it answers servers'. `chrome.proxy.onProxyError` and
+`browser.proxy.onError` exist so that extensions listening to them load; the
+browser reports proxy failures itself.
+
+Not supported, by decision: PAC scripts and WPAD (`pac_script`,
+`autoConfig`, `autoDetect`: `set` fails with a message) and Firefox's
+`proxy.onRequest` (a blocking per-request decision in the extension's
+background page): both would need a JavaScript evaluator in the network
+process. Extensions that only offer them (FoxyProxy's pattern mode) work in
+their fixed-server modes.
+
+## Tests
+
+- `tests/LinkPrivacyTests.cpp` (host): match patterns, parameter removal
+  (fragments, percent-encoded names, prefixes), cross-site only, unsubscribe
+  links, OAuth (Google, Microsoft) and payment (PayPal, Stripe) addresses
+  untouched, Copy Clean Link, every debounce action, chains, AMP on/off, and
+  the shipped lists parse whole.
+- `tests/NetworkSettingsTests.cpp`: resolv.conf, automatic / provider /
+  custom secure DNS, host:port checks, proxy choice per scheme and bypass,
+  the engine JSON (private sessions always GPC), extensions' proxy values.
+- `tests/SiteForgettingTests.cpp`: the 30-second grace and reopening,
+  bounces, interactions and their expiry, quit data types, kept sites.
+- `tests/CoreTests.cpp`: the new profile fields and shield choices.

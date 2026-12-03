@@ -6,6 +6,7 @@
 #include <LayoutBuilder.h>
 #include <MessageRunner.h>
 #include <StringView.h>
+#include "core/NetworkSettings.h"
 #include <curl/curl.h>
 #include <nlohmann/json.hpp>
 #include <algorithm>
@@ -105,6 +106,7 @@ Download Fetch(const std::string& url, const std::string& etag, const std::strin
     auto* handle = curl.get();
     const char* protocols = plainHTTP ? "http,https" : "https";
     curl_easy_setopt(handle, CURLOPT_URL, url.c_str());
+    summit::network::ApplyToCurl(handle, url);
     curl_easy_setopt(handle, CURLOPT_USERAGENT, "Summit (" SUMMIT_TARGET_NAME "; block list update)");
     curl_easy_setopt(handle, CURLOPT_FOLLOWLOCATION, 1L);
     curl_easy_setopt(handle, CURLOPT_MAXREDIRS, 5L);

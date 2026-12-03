@@ -687,6 +687,40 @@ int main()
         const std::string text((std::istreambuf_iterator<char>(written)), std::istreambuf_iterator<char>());
         CHECK(text.find("quiet.example") == std::string::npos && text.find("\"siteShields\"") != std::string::npos);
     }
+    // Tracking parameters removed and redirectors skipped (#324, #326) are listed, not counted as stopped.
+    {
+        PageProtections page;
+        CHECK(page.Add("parameters", "https://shop.example/", "2", ""));
+        CHECK(page.Add("redirect", "redirectingat.com", "", ""));
+        CHECK(page.Add("redirect", "redirectingat.com", "", ""));
+        CHECK(page.parameters == 2 && page.redirectsSkipped.size() == 1 && page.Stopped() == 0 && !page.Empty());
+    }
+    // Site choices of #324 and #328 survive the profile and the shield change messages.
+    {
+        SiteShieldChoices choices;
+        CHECK(ApplyShieldChange(choices, "link-tracking", 0) && choices.shields.linkTrackingKept);
+        CHECK(ApplyShieldChange(choices, "forget-on-close", 1) && choices.shields.forgetOnClose && !choices.shields.keepSignedIn);
+        CHECK(ApplyShieldChange(choices, "forget-on-close", 0) && !choices.shields.forgetOnClose && choices.shields.keepSignedIn);
+        CHECK(ApplyShieldChange(choices, "forget-on-close", -1) && choices.shields.empty() == false);
+        CHECK(ApplyShieldChange(choices, "link-tracking", -1) && choices.shields.empty());
+        Profile profile;
+        profile.siteShields["kept.example"].keepSignedIn = true;
+        profile.siteShields["gone.example"].forgetOnClose = true;
+        profile.removeTrackingParameters = false;
+        profile.clearOnQuit = { "cookies", "history" };
+        profile.network.proxy = { "manual", "", "", "127.0.0.1:9050", true, "localhost" };
+        profile.network.dns.mode = "provider";
+        profile.containerProxies[7] = { "manual", "p.example:3128", "", "", true, "" };
+        const auto path = std::filesystem::temp_directory_path() / ("summit-link-privacy-" + std::to_string(getpid()) + ".json");
+        std::string error;
+        CHECK(profile.Save(path, error));
+        const Profile copy = Profile::Load(path, error);
+        std::error_code ignored;
+        std::filesystem::remove(path, ignored);
+        CHECK(error.empty() && copy.siteShields.at("kept.example").keepSignedIn && copy.siteShields.at("gone.example").forgetOnClose
+            && !copy.removeTrackingParameters && copy.clearOnQuit == profile.clearOnQuit && copy.network == profile.network
+            && copy.containerProxies == profile.containerProxies);
+    }
     // What a page's shield panel lists (#319): counts by kind, requests by site.
     {
         PageProtections page;
@@ -839,6 +873,8 @@ int main()
     CHECK(ClassifyLoadFailure("CurlErrorDomain", 56) == LoadFailure::Reset);
     CHECK(ClassifyLoadFailure("CurlErrorDomain", 28) == LoadFailure::TimedOut);
     CHECK(ClassifyLoadFailure("CurlErrorDomain", 35) == LoadFailure::Secure);
+    CHECK(ClassifyLoadFailure("SummitSecureDNS", 6) == LoadFailure::SecureDNS);
+    CHECK(DescribeLoadFailure(LoadFailure::SecureDNS, "https://a.example/", "").title == "Secure DNS is unavailable");
     CHECK(ClassifyLoadFailure("CurlErrorDomain", 3) == LoadFailure::Other);
     CHECK(ClassifyLoadFailure("WebKitErrorDomain", 204) == LoadFailure::None && IsMediaTakeover("WebKitErrorDomain", 204));
     CHECK(!IsMediaTakeover("CurlErrorDomain", 204) && !IsMediaTakeover("WebKitErrorDomain", 102));

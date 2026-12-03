@@ -30,14 +30,19 @@ struct PageProtections {
     bool cookieNoticeHidden = false;
     // The hiding lists that hid something, other than cookie notices'.
     std::vector<std::string> hidingLists;
+    // Tracking parameters removed from the page's address (#324), and the
+    // tracking redirectors skipped on the way to it (#326, by site).
+    size_t parameters = 0;
+    std::vector<std::string> redirectsSkipped;
     // By site, the one with the most requests first.
     std::vector<Site> sites;
 
     // Requests stopped on the page: what the shield button's badge shows.
     size_t Stopped() const { return blocked + redirected + cloaked; }
-    bool Empty() const { return Stopped() + cookies + https + hidden == 0; }
+    bool Empty() const { return Stopped() + cookies + https + hidden + parameters + redirectsSkipped.size() == 0; }
     // Adds an event ("blocked", "redirected", "cloaked", "cookies", "https",
-    // "hidden"); false for an unknown kind, which is not counted.
+    // "hidden"; "parameters" with list the count removed, "redirect" with url
+    // the redirector's site); false for an unknown kind, which is not counted.
     bool Add(const std::string& kind, const std::string& url, const std::string& list, const std::string& cname);
     void Clear() { *this = PageProtections(); }
     // A site's (and its reasons') rows are kept to this many; counts go on.

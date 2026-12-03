@@ -1,4 +1,5 @@
 #pragma once
+#include "NetworkSettings.h"
 #include "Bookmarks.h"
 #include "PageRecord.h"
 #include "Protocol.h"
@@ -84,7 +85,15 @@ struct SiteShields {
     bool httpsOnly = false;
     // #337: cookie notices are not hidden on the site.
     bool cookieNoticesShown = false;
-    bool empty() const { return !off && blocking.empty() && !scriptsOff && !httpsOnly && !cookieNoticesShown; }
+    // #324: links to and from the site keep their tracking parameters.
+    bool linkTrackingKept = false;
+    // #328: the site's data is removed when its last tab closes
+    // (forgetOnClose), or never by that rule or when Summit quits: a site to
+    // stay signed in to (keepSignedIn).
+    bool forgetOnClose = false;
+    bool keepSignedIn = false;
+    bool empty() const { return !off && blocking.empty() && !scriptsOff && !httpsOnly && !cookieNoticesShown && !linkTrackingKept
+        && !forgetOnClose && !keepSignedIn; }
     bool operator==(const SiteShields&) const = default;
 };
 // Everything the shield panel shows for a site: its SiteShields and its
@@ -102,7 +111,9 @@ struct SiteShieldChoices {
 // "content-blocker" 0 off, 1 Standard, 2 Aggressive, -1 the default level;
 // "cross-site-cookies" 1 kept, -1 withheld; "fingerprinting" 0 off, -1 on;
 // "javascript" 0 off, -1 on; "https-only" 1, -1; "cookie-notices" 0 shown,
-// -1 hidden; "forget" every choice gone. False for other permissions.
+// -1 hidden; "link-tracking" 0 parameters kept, -1 removed; "forget-on-close" 1
+// forgotten when its tabs close, 0 kept (stay signed in), -1 the default;
+// "forget" every choice gone. False for other permissions.
 bool ApplyShieldChange(SiteShieldChoices&, const std::string& permission, int32_t state);
 // What the engine's contexts are told for a site with these choices: each
 // policy (BWebKitContext::SetSitePermission's permission) and its state, -1
@@ -210,6 +221,32 @@ struct Profile {
     // (#342; the counts are in privacy-stats.json, PrivacyStats.h). Its Hide
     // link and Preferences › Privacy turn it off.
     bool showPrivacyStats = true;
+    // Preferences › Privacy › Remove tracking parameters from links (#324):
+    // in every window (private windows always), on navigations to another
+    // site; sites can keep them (SiteShields::linkTrackingKept).
+    bool removeTrackingParameters = true;
+    // Skip tracking redirects (#326, Brave's debouncing): a link through a
+    // known redirector goes straight to where it leads; with AMP pages
+    // replaced by the publisher's own (skipAMP).
+    bool skipTrackingRedirects = true;
+    bool skipAMP = true;
+    // Forget the cookies and storage of sites a page only bounced through
+    // (redirects without interaction, #326).
+    bool forgetBounceTrackers = true;
+    // Forget sites when their last tab closes (#328): every site but those
+    // kept (SiteShields::keepSignedIn) when on; otherwise the sites with
+    // SiteShields::forgetOnClose.
+    bool forgetSitesOnClose = false;
+    // Preferences › History and Data › When Summit quits, clear (#328):
+    // "history", "cache", "cookies" (and site data), "downloads". Sites kept
+    // (SiteShields::keepSignedIn) keep their cookies and data.
+    std::set<std::string> clearOnQuit;
+    // Preferences › Network (#329, #338) and the network side of Privacy
+    // (#325 GPC, #327 partitioning).
+    network::NetworkChoices network;
+    // A proxy per container (#329, as Firefox's Multi-Account Containers),
+    // by the container's identifier; containers not listed use network.proxy.
+    std::map<uint32_t, network::ProxySettings> containerProxies;
     std::map<std::string, ProtocolHandler> protocolHandlers;
     // A declined site registration is not prompted again until removed in Preferences.
     std::map<std::string, std::set<std::string>> declinedProtocolHandlers;
@@ -276,6 +313,9 @@ struct Profile {
     // Forgets the visits from since (seconds since the epoch) on, and the
     // pages visited only then; returns how many visits went.
     size_t ForgetVisitsSince(int64_t since);
+    // Forgets the pages of a site (registrable domain, #328 Forget This
+    // Site); returns how many pages went.
+    size_t ForgetSiteHistory(const std::string& site);
     // Adds the page to the bar or Other Bookmarks, or moves an existing
     // bookmark of its address onto the bar (bar true).
     void AddBookmark(const PageRecord& page, bool bar);

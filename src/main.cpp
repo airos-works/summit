@@ -1,4 +1,7 @@
 #include "ui/Containers.h"
+#include "ui/AppNetwork.h"
+#include "ui/LinkPrivacyService.h"
+#include "core/SiteForgetting.h"
 #include "ui/CrashReporter.h"
 #include "ui/BrowserWindow.h"
 #if SUMMIT_MODERN_WEBKIT
@@ -86,6 +89,9 @@
 #include <sys/stat.h>
 #include <fstream>
 #include <iterator>
+#include <limits>
+#include <set>
+#include <sstream>
 #include <sys/time.h>
 #include <netdb.h>
 
@@ -371,6 +377,26 @@ public:
         }
         // What the protections did (#342), counted for normal windows only.
         summit::PrivacyStatsService::Shared().Start(fProfile / "privacy-stats.json");
+        // Tracking parameters and redirects (#324, #326), and the proxy,
+        // secure DNS, GPC and partitioning of every session (#325, #327,
+        // #329, #338), from the first page on.
+        summit::LinkPrivacyService::Shared().Start(fProfile / "LinkPrivacy", BMessenger(this));
+        GiveLinkPrivacyChoices();
+        fWebKitContext->SetNavigationFilter(summit::LinkPrivacyService::Shared().Filter(false));
+        StartForgetting();
+        BWebKitContext::SetExtensionProxyHandler([messenger = BMessenger(this)](const std::string& regular, const std::string& regularName,
+                const std::string& privateValue, const std::string& privateName) {
+            BMessage changed(kExtensionProxyChanged);
+            changed.AddString("regular", regular.c_str());
+            changed.AddString("regular_extension", regularName.c_str());
+            changed.AddString("private", privateValue.c_str());
+            changed.AddString("private_extension", privateName.c_str());
+            messenger.SendMessage(&changed);
+        });
+        summit::Containers::Shared().SetConfigure([this](BWebKitContext& context, uint32 container) {
+            GiveSessionSettings(context, false, container);
+        });
+        GiveNetworkSettings();
         initialization = ListenForDownloads(fWebKitContext, false);
         if (initialization != B_OK) {
             StartupError("Could not initialize downloads: " + std::string(std::strerror(initialization)));
@@ -945,7 +971,16 @@ public:
                 { "override_colors", &summit::Profile::overrideColors },
                 { "background_notifications", &summit::Profile::backgroundNotifications },
                 // Preferences › Privacy: the start page's privacy statistics (#342).
-                { "show_privacy_stats", &summit::Profile::showPrivacyStats } };
+                { "show_privacy_stats", &summit::Profile::showPrivacyStats },
+                // Tracking parameters, tracking redirects, bounce trackers and
+                // forgetting sites (#324, #326, #328).
+                { "remove_tracking_parameters", &summit::Profile::removeTrackingParameters },
+                { "skip_tracking_redirects", &summit::Profile::skipTrackingRedirects }, { "skip_amp", &summit::Profile::skipAMP },
+                { "forget_bounce_trackers", &summit::Profile::forgetBounceTrackers },
+                { "forget_sites_on_close", &summit::Profile::forgetSitesOnClose } };
+            // Preferences › Network and the network side of Privacy (#325,
+            // #327, #329, #338), and History and Data's clear-on-quit (#328).
+            const bool networkChange = ReadNetworkPreferences(*message);
             int32 minimumFontSize = 0;
             const bool hasMinimumFontSize = message->FindInt32("minimum_font_size", &minimumFontSize) == B_OK
                 && minimumFontSize >= 0 && minimumFontSize <= 72;
@@ -958,6 +993,7 @@ public:
                         changed = true;
                     }
                 }
+                if (networkChange && ApplyNetworkPreferences(*message, profile)) changed = true;
                 if (hasMinimumFontSize && profile.minimumFontSize != minimumFontSize) {
                     profile.minimumFontSize = minimumFontSize;
                     changed = true;
@@ -1025,6 +1061,8 @@ public:
             if (hasFingerprinting)
                 for (const auto& context : {fWebKitContext, fPrivateContext})
                     if (context) context->SetSitePermission("fingerprinting", "*", fingerprinting ? 1 : 0);
+            GiveLinkPrivacyChoices();
+            if (networkChange) GiveNetworkSettings();
             if (hasContentBlocking) {
                 summit::ContentBlockerService::Shared().SetLevel(*summit::contentblocker::ParseLevel(contentBlocking));
                 GiveBlockerLevel(*summit::contentblocker::ParseLevel(contentBlocking));
@@ -1083,6 +1121,7 @@ public:
             const bool privateWindow = message->GetBool("private", false);
             if (permission == "shields" || permission == "content-blocker" || permission == "cross-site-cookies"
                 || permission == "cookie-notices" || permission == "javascript" || permission == "https-only"
+                || permission == "link-tracking" || permission == "forget-on-close"
                 || permission == "forget" || (permission == "fingerprinting" && privateWindow)) {
                 ChangeShieldChoice(*message, permission, origin, state);
                 return;
@@ -1151,6 +1190,21 @@ public:
         if (message->what == B_WEBKIT_WEBSITE_DATA_SIZES) {
             auto request = fStoreRequests.Reply(*message);
             if (!request) return;
+            if (request->key == fQuitSizesKey && fQuitSizesKey) {
+                fQuitSizesKey = 0;
+                std::vector<std::string> withData;
+                for (const auto& [site, size] : request->sizes) withData.push_back(site);
+                const auto sites = summit::forgetting::SitesToClear(withData, fQuitClearKept);
+                if (sites.empty()) {
+                    QuitClearingAnswered();
+                    return;
+                }
+                fDataRequests[++fNextDataRequest] = kQuitClearing;
+                fStoreRequests.Issue(fNextDataRequest, fWebKitContext, [&](BWebKitContext& context, uint64 identifier) {
+                    context.RemoveWebsiteDataOfSites(fQuitClearTypes, sites, BMessenger(this), identifier);
+                });
+                return;
+            }
             auto reply = fSizeReplies.find(request->key);
             if (reply == fSizeReplies.end()) return;
             BMessage sizes(B_WEBKIT_WEBSITE_DATA_SIZES);
@@ -1199,6 +1253,44 @@ public:
             });
             return;
         }
+        if (message->what == summit::kUpdateLinkPrivacyLists) {
+            summit::LinkPrivacyService::Shared().UpdateNow();
+            return;
+        }
+        if (message->what == kExtensionProxyChanged) {
+            ExtensionProxyChanged(*message);
+            return;
+        }
+        if (message->what == kForgettingPulse) {
+            ForgettingPulse();
+            return;
+        }
+        if (message->what == summit::kBounceSeen) {
+            const int64 now = std::time(nullptr);
+            if (const char* site = message->GetString("site", nullptr); site && *site) fBouncesDirty |= fBounces.Record(site, now);
+            if (const char* site = message->GetString("interacted", nullptr); site && *site) {
+                fBounces.Interacted(site, now);
+                fBouncesDirty = true;
+            }
+            return;
+        }
+        if (message->what == summit::kOpenSites) {
+            BMessenger window;
+            if (message->FindMessenger("window", &window) != B_OK) return;
+            if (message->GetBool("closed", false)) fOpenSites.erase(window);
+            else {
+                std::set<std::string> sites;
+                const char* site = nullptr;
+                for (int32 i = 0; message->FindString("site", i, &site) == B_OK; ++i) sites.insert(site);
+                fOpenSites[window] = std::move(sites);
+            }
+            UpdateClosedSites();
+            return;
+        }
+        if (message->what == summit::kForgetSite) {
+            ForgetSite(message->GetString("site", ""));
+            return;
+        }
         if (message->what == summit::kTrustCertificate) {
             const std::string host = message->GetString("host", ""), sha256 = message->GetString("sha256", "");
             if (host.empty() || sha256.empty()) return;
@@ -1232,6 +1324,12 @@ public:
             if (!answered) return;
             auto request = fDataRequests.find(answered->key);
             if (request == fDataRequests.end()) return;
+            if (request->second == kInternalForget || request->second == kQuitClearing) {
+                if (!answered->error.empty()) std::fprintf(stderr, "Summit: could not forget site data: %s\n", answered->error.c_str());
+                if (request->second == kQuitClearing) QuitClearingAnswered();
+                fDataRequests.erase(request);
+                return;
+            }
             BMessage cleared(summit::kDataCleared);
             cleared.AddInt32("kind", request->second);
             if (!answered->error.empty()) cleared.AddString("error", answered->error.c_str());
@@ -1252,6 +1350,11 @@ public:
         if (message->what == summit::kProfileChanged) {
 #if SUMMIT_MODERN_WEBKIT
             if (message->GetUInt32("changes", 0) & summit::SharedProfile::kSettingsChanged) ApplyMcpSettings();
+            if ((message->GetUInt32("changes", 0) & (summit::SharedProfile::kSettingsChanged | summit::SharedProfile::kShieldsChanged))
+                && !message->GetBool("private", false)) {
+                GiveLinkPrivacyChoices();
+                UpdateClosedSites();
+            }
 #endif
             if (message->GetUInt32("changes", 0) & (summit::SharedProfile::kSettingsChanged | summit::SharedProfile::kHistoryChanged
                     | summit::SharedProfile::kUpdateCheckChanged))
@@ -1453,6 +1556,21 @@ public:
                 SetPulseRate(100000);
                 return false;
             }
+            // When Summit quits, clear (#328): waited for briefly, else
+            // finished at the next start.
+            if (fQuitClearing == QuitClearing::None && StartQuitClearing()) {
+                fWaitingForNativeUI = true;
+                SetPulseRate(100000);
+                return false;
+            }
+            if (fQuitClearing == QuitClearing::Started && system_time() < fQuitClearDeadline) {
+                fWaitingForNativeUI = true;
+                return false;
+            }
+            SaveBounces();
+            summit::LinkPrivacyService::Shared().Stop();
+            fForgettingRunner.reset();
+            BWebKitContext::SetExtensionProxyHandler(nullptr);
             summit::SafeBrowsingService::Shared().Stop();
             summit::ContentBlockerService::Shared().Stop();
             summit::PrivacyStatsService::Shared().Stop();
@@ -1661,6 +1779,7 @@ private:
             [](const std::string&, const std::string&, std::optional<bool>) { });
         AddHandler(fPrivateSitePermissions.get());
         context->SetPermissionListener(BMessenger(fPrivateSitePermissions.get()));
+        GiveSessionSettings(*context, true, 0);
         fPrivateContext = std::move(context);
         return fPrivateContext;
     }
@@ -1877,6 +1996,352 @@ private:
     {
         return setting == "allow" ? 0 : setting == "block" ? 2 : 1;
     }
+    // ---- Link privacy, network settings and forgetting sites (#324-#329, #338) ----
+    static constexpr uint32 kExtensionProxyChanged = 'expx', kForgettingPulse = 'fgpl', kInternalForget = 'fgin';
+    // The choices the navigation filter follows (#324, #326).
+    void GiveLinkPrivacyChoices()
+    {
+        if (!fShared) return;
+        auto choices = fShared->Read([](const summit::Profile& profile) {
+            summit::LinkPrivacyService::Choices choices;
+            choices.removeParameters = profile.removeTrackingParameters;
+            choices.skipRedirects = profile.skipTrackingRedirects;
+            choices.skipAMP = profile.skipAMP;
+            choices.bounces = profile.forgetBounceTrackers;
+            for (const auto& [site, entry] : profile.siteShields)
+                if (entry.linkTrackingKept || entry.off) choices.sitesKept.insert(site);
+            return choices;
+        });
+        summit::LinkPrivacyService::Shared().SetChoices(std::move(choices));
+    }
+    // A session's network settings (proxy, secure DNS, GPC, partitioning) and
+    // navigation filter: the profile's, a container's own proxy, or an
+    // extension's proxy (#329), which wins as in Chrome.
+    void GiveSessionSettings(BWebKitContext& context, bool privateSession, uint32 container)
+    {
+        if (!fShared) return;
+        auto choices = fShared->Read([&](const summit::Profile& profile) {
+            auto choices = profile.network;
+            if (auto found = profile.containerProxies.find(container); container && found != profile.containerProxies.end())
+                choices.proxy = found->second;
+            return choices;
+        });
+        if (const auto& extension = privateSession ? fExtensionPrivateProxy : fExtensionProxy) choices.proxy = *extension;
+        context.SetNetworkSettings(summit::network::EngineSettingsJSON(choices, fNameServers, privateSession, !privateSession && !container).c_str());
+        context.SetNavigationFilter(summit::LinkPrivacyService::Shared().Filter(privateSession));
+    }
+    void GiveNetworkSettings()
+    {
+        if (!fShared) return;
+        fNameServers = summit::SystemNameServers();
+        auto choices = fShared->Read([](const summit::Profile& profile) { return profile.network; });
+        if (fExtensionProxy) choices.proxy = *fExtensionProxy;
+        summit::SetAppNetwork(choices, fNameServers);
+        if (fWebKitContext) GiveSessionSettings(*fWebKitContext, false, 0);
+        if (fPrivateContext) GiveSessionSettings(*fPrivateContext, true, 0);
+        for (const auto& info : summit::Containers::Shared().List())
+            if (auto context = summit::Containers::Shared().Context(info.id)) GiveSessionSettings(*context, false, info.id);
+    }
+    // Preferences › Network, the network side of Privacy and History and
+    // Data's clear-on-quit, in a kPreferencesChanged message.
+    static bool ReadNetworkPreferences(const BMessage& message)
+    {
+        for (const char* name : { "global_privacy_control", "partition_network_state", "proxy_mode", "secure_dns_mode", "has_clear_on_quit",
+                 "container_proxy_id" })
+            if (message.HasData(name, B_ANY_TYPE)) return true;
+        return false;
+    }
+    static bool ApplyNetworkPreferences(const BMessage& message, summit::Profile& profile)
+    {
+        auto before = profile.network;
+        auto beforeQuit = profile.clearOnQuit;
+        auto beforeContainers = profile.containerProxies;
+        bool flag = false;
+        if (message.FindBool("global_privacy_control", &flag) == B_OK) profile.network.gpc = flag;
+        if (message.FindBool("partition_network_state", &flag) == B_OK) profile.network.partition = flag;
+        auto readProxy = [&](summit::network::ProxySettings& proxy) {
+            const char* text = nullptr;
+            if (message.FindString("proxy_mode", &text) == B_OK && text
+                && (!std::strcmp(text, "system") || !std::strcmp(text, "none") || !std::strcmp(text, "manual")))
+                proxy.mode = text;
+            for (auto [name, field] : { std::pair { "proxy_http", &summit::network::ProxySettings::http },
+                     std::pair { "proxy_https", &summit::network::ProxySettings::https },
+                     std::pair { "proxy_socks", &summit::network::ProxySettings::socks },
+                     std::pair { "proxy_bypass", &summit::network::ProxySettings::bypass } })
+                if (message.FindString(name, &text) == B_OK && text && std::strlen(text) < 4096) proxy.*field = summit::Trim(text);
+            if (message.FindBool("proxy_socks_resolves", &flag) == B_OK) proxy.socksResolves = flag;
+        };
+        // A container's own proxy (Preferences › Network › Containers), or the profile's.
+        if (uint32 container = message.GetUInt32("container_proxy_id", 0)) {
+            if (message.GetBool("container_proxy_default", false)) profile.containerProxies.erase(container);
+            else {
+                auto proxy = profile.containerProxies.count(container) ? profile.containerProxies[container] : profile.network.proxy;
+                readProxy(proxy);
+                profile.containerProxies[container] = proxy;
+            }
+        } else
+            readProxy(profile.network.proxy);
+        const char* text = nullptr;
+        if (message.FindString("secure_dns_mode", &text) == B_OK && text
+            && (!std::strcmp(text, "off") || !std::strcmp(text, "automatic") || !std::strcmp(text, "provider") || !std::strcmp(text, "custom")))
+            profile.network.dns.mode = text;
+        if (message.FindString("secure_dns_provider", &text) == B_OK && text && summit::network::FindSecureDNSProvider(text))
+            profile.network.dns.provider = text;
+        if (message.FindString("secure_dns_nextdns", &text) == B_OK && text && std::strlen(text) < 64)
+            profile.network.dns.nextDNSId = summit::Trim(text);
+        if (message.FindString("secure_dns_custom", &text) == B_OK && text && std::strlen(text) < 2048)
+            profile.network.dns.customURL = summit::Trim(text);
+        if (message.GetBool("has_clear_on_quit", false)) {
+            profile.clearOnQuit.clear();
+            for (int32 i = 0; message.FindString("clear_on_quit", i, &text) == B_OK; ++i)
+                if (!std::strcmp(text, "history") || !std::strcmp(text, "cache") || !std::strcmp(text, "cookies") || !std::strcmp(text, "downloads"))
+                    profile.clearOnQuit.insert(text);
+        }
+        return !(before == profile.network) || beforeQuit != profile.clearOnQuit || beforeContainers != profile.containerProxies;
+    }
+    void ExtensionProxyChanged(const BMessage& message)
+    {
+        auto parse = [](const char* text) -> std::optional<summit::network::ProxySettings> {
+            if (!text || !*text) return std::nullopt;
+            return summit::network::ProxyFromExtension(nlohmann::json::parse(text, nullptr, false));
+        };
+        fExtensionProxy = parse(message.GetString("regular", ""));
+        fExtensionPrivateProxy = parse(message.GetString("private", ""));
+        fExtensionProxyName = fExtensionProxy ? message.GetString("regular_extension", "") : "";
+        GiveNetworkSettings();
+        SendPreferencesState();
+    }
+    // Forget when closed (#328) and bounce trackers (#326).
+    void StartForgetting()
+    {
+        const auto text = ReadSmallFile(fProfile / "bounce-sites.json");
+        if (!text.empty()) fBounces = summit::forgetting::Bounces::FromJSON(nlohmann::json::parse(text, nullptr, false));
+        fBounces.Expire(std::time(nullptr));
+        BMessage pulse(kForgettingPulse);
+        fForgettingRunner = std::make_unique<BMessageRunner>(BMessenger(this), &pulse, 5000000);
+        // What the last quit could not finish (#328).
+        ResumeQuitClearing();
+    }
+    static std::string ReadSmallFile(const std::filesystem::path& path)
+    {
+        std::ifstream file(path, std::ios::binary);
+        if (!file) return {};
+        std::stringstream text;
+        text << file.rdbuf();
+        return text.str().size() > (8 << 20) ? std::string() : text.str();
+    }
+    void SaveBounces()
+    {
+        if (!fBouncesDirty) return;
+        fBouncesDirty = false;
+        const auto path = fProfile / "bounce-sites.json", temporary = fProfile / "bounce-sites.json.new";
+        {
+            std::ofstream file(temporary, std::ios::binary | std::ios::trunc);
+            file << fBounces.ToJSON().dump();
+            if (!file) return;
+        }
+        std::error_code ignored;
+        std::filesystem::rename(temporary, path, ignored);
+    }
+    std::set<std::string> OpenSites() const
+    {
+        std::set<std::string> open;
+        for (const auto& [window, sites] : fOpenSites) open.insert(sites.begin(), sites.end());
+        return open;
+    }
+    void UpdateClosedSites()
+    {
+        const auto open = OpenSites();
+        fShared->Read([&](const summit::Profile& profile) {
+            fClosedSites.Update(open, std::time(nullptr), [&](const std::string& site) {
+                auto found = profile.siteShields.find(site);
+                const bool kept = found != profile.siteShields.end() && found->second.keepSignedIn;
+                const bool marked = found != profile.siteShields.end() && found->second.forgetOnClose;
+                return profile.forgetSitesOnClose ? !kept : marked;
+            });
+            return 0;
+        });
+    }
+    // Removes what sites keep (cookies, storage, caches) from the profile's
+    // store and every container's.
+    void ForgetSitesData(const std::vector<std::string>& sites, uint32 kind = kInternalForget)
+    {
+        if (sites.empty() || !fWebKitContext) return;
+        fDataRequests[++fNextDataRequest] = kind;
+        fStoreRequests.Issue(fNextDataRequest, fWebKitContext, [&](BWebKitContext& context, uint64 identifier) {
+            context.RemoveWebsiteDataOfSites(B_WEBKIT_DATA_ALL, sites, BMessenger(this), identifier);
+        });
+    }
+    void ForgettingPulse()
+    {
+        const int64 now = std::time(nullptr);
+        if (auto due = fClosedSites.Due(now); !due.empty()) {
+            // A site open again in another window meanwhile stays.
+            const auto open = OpenSites();
+            std::erase_if(due, [&](const std::string& site) { return open.count(site) > 0; });
+            for (const auto& site : due) std::fprintf(stderr, "Summit: forgetting %s (its last tab closed)\n", site.c_str());
+            ForgetSitesData(due);
+        }
+        // The system's name servers decide automatic secure DNS: a network
+        // or VPN change is followed within a minute.
+        if (now - fLastNameServerCheck >= 60) {
+            fLastNameServerCheck = now;
+            if (summit::SystemNameServers() != fNameServers) GiveNetworkSettings();
+        }
+        if (now - fLastBounceCheck >= 600) {
+            fLastBounceCheck = now;
+            fBounces.Expire(now);
+            fBouncesDirty = true;
+            const bool enabled = fShared->Read([](const summit::Profile& profile) { return profile.forgetBounceTrackers; });
+            if (enabled && fWebKitContext) {
+                const auto open = OpenSites();
+                auto exempt = fShared->Read([](const summit::Profile& profile) {
+                    std::set<std::string> sites(profile.crossSiteCookieSites.begin(), profile.crossSiteCookieSites.end());
+                    for (const auto& [site, entry] : profile.siteShields)
+                        if (entry.keepSignedIn) sites.insert(site);
+                    return sites;
+                });
+                for (const auto& site : fBounces.Due(now)) {
+                    if (open.count(site) || exempt.count(site)) {
+                        fBounces.Interacted(site, now);
+                        continue;
+                    }
+                    // Tracking prevention's own record of the user's clicks
+                    // and keys in the site's pages (a sign-in provider).
+                    fWebKitContext->HadUserInteraction(site.c_str(), [this, site](bool interacted) {
+                        const int64 when = std::time(nullptr);
+                        fBouncesDirty = true;
+                        if (interacted) {
+                            fBounces.Interacted(site, when);
+                            return;
+                        }
+                        fBounces.Forgotten(site);
+                        std::fprintf(stderr, "Summit: forgetting %s (a site only bounced through)\n", site.c_str());
+                        ForgetSitesData({ site });
+                    });
+                }
+            }
+        }
+        SaveBounces();
+    }
+    // Forget This Site… (#328): all the site keeps, its history and typed
+    // values, and its permissions and protection choices. Saved passwords
+    // stay (they are not site data).
+    void ForgetSite(const std::string& site)
+    {
+        if (site.empty()) return;
+        ForgetSitesData({ site });
+        fShared->ForgetSiteHistory(site, BMessenger());
+        fShared->Change([&](summit::Profile& profile) -> uint32 {
+            bool changed = profile.siteShields.erase(site) > 0;
+            changed |= profile.crossSiteCookieSites.erase(site) > 0;
+            changed |= profile.contentBlockingOff.erase(site) > 0;
+            changed |= profile.fingerprintingOff.erase(site) > 0;
+            for (auto& [permission, origins] : profile.sitePermissions)
+                changed |= std::erase_if(origins, [&](const auto& entry) { return summit::RegistrableDomain(entry.first) == site; }) > 0;
+            return changed ? summit::SharedProfile::kSettingsChanged | summit::SharedProfile::kShieldsChanged : 0;
+        });
+        for (const auto& context : { fWebKitContext, fPrivateContext })
+            if (context)
+                for (const char* policy : { "content-blocker", "cross-site-cookies", "fingerprinting", "cookie-notices", "annoyances",
+                         "javascript", "https-only" })
+                    context->SetSitePermission(policy, site.c_str(), -1);
+        fBounces.Interacted(site, 0);
+        fBounces.Forgotten(site);
+        GiveLinkPrivacyChoices();
+        SendPreferencesState();
+    }
+    // When Summit quits, clear (#328): history and downloads at once; the
+    // engine's data (and the sites whose tabs closed in the grace period)
+    // within the quit's budget, else at the next start (clear-on-quit.json).
+    bool StartQuitClearing()
+    {
+        if (fQuitClearing != QuitClearing::None || !fShared || !fWebKitContext) return false;
+        fQuitClearing = QuitClearing::Done;
+        auto [choices, kept] = fShared->Read([](const summit::Profile& profile) {
+            std::set<std::string> kept;
+            for (const auto& [site, entry] : profile.siteShields)
+                if (entry.keepSignedIn) kept.insert(site);
+            return std::make_pair(profile.clearOnQuit, kept);
+        });
+        if (choices.count("history")) {
+            fShared->Forms().Clear(0);
+            fShared->ClearHistory(BMessenger());
+        }
+        if (choices.count("downloads")) summit::DownloadList::Default().ClearFinished(false);
+        const uint32 types = summit::forgetting::QuitDataTypes(choices);
+        const auto waiting = fClosedSites.Due(std::numeric_limits<int64>::max());
+        if (!types && waiting.empty()) return false;
+        nlohmann::json pending { { "types", types }, { "kept", kept }, { "sites", waiting } };
+        {
+            std::ofstream file(fProfile / "clear-on-quit.json", std::ios::binary | std::ios::trunc);
+            file << pending.dump();
+        }
+        IssueQuitClearing(pending);
+        fQuitClearing = QuitClearing::Started;
+        fQuitClearDeadline = system_time() + 800000;
+        return true;
+    }
+    void IssueQuitClearing(const nlohmann::json& pending)
+    {
+        const uint32 types = pending.value("types", 0u);
+        std::vector<std::string> sites = pending.value("sites", std::vector<std::string>());
+        std::set<std::string> kept = pending.value("kept", std::set<std::string>());
+        fQuitClearRemaining = 0;
+        if (!sites.empty()) {
+            ++fQuitClearRemaining;
+            ForgetSitesData(sites, kQuitClearing);
+        }
+        if (!types) return;
+        ++fQuitClearRemaining;
+        if (kept.empty()) {
+            fDataRequests[++fNextDataRequest] = kQuitClearing;
+            fStoreRequests.Issue(fNextDataRequest, fWebKitContext, [&](BWebKitContext& context, uint64 identifier) {
+                context.RemoveWebsiteData(types, BMessenger(this), identifier);
+            });
+        } else {
+            // The sites kept signed in keep theirs: which sites have data first.
+            fQuitClearTypes = types;
+            fQuitClearKept = kept;
+            fQuitSizesKey = ++fNextDataRequest;
+            fStoreRequests.Issue(fQuitSizesKey, fWebKitContext, [this, types](BWebKitContext& context, uint64 identifier) {
+                context.FetchWebsiteDataSizes(types, BMessenger(this), identifier);
+            });
+        }
+    }
+    void QuitClearingAnswered()
+    {
+        if (fQuitClearRemaining && --fQuitClearRemaining) return;
+        std::error_code ignored;
+        std::filesystem::remove(fProfile / "clear-on-quit.json", ignored);
+        if (fQuitClearing == QuitClearing::Started) fQuitClearing = QuitClearing::Done;
+    }
+    void ResumeQuitClearing()
+    {
+        const auto text = ReadSmallFile(fProfile / "clear-on-quit.json");
+        if (text.empty()) return;
+        const auto pending = nlohmann::json::parse(text, nullptr, false);
+        if (!pending.is_object()) return;
+        std::fprintf(stderr, "Summit: finishing what the last quit was to clear\n");
+        IssueQuitClearing(pending);
+    }
+    enum class QuitClearing { None, Started, Done };
+    static constexpr uint32 kQuitClearing = 'fgqt';
+    QuitClearing fQuitClearing = QuitClearing::None;
+    bigtime_t fQuitClearDeadline = 0;
+    int fQuitClearRemaining = 0;
+    uint64 fQuitSizesKey = 0;
+    uint32 fQuitClearTypes = 0;
+    std::set<std::string> fQuitClearKept;
+    summit::forgetting::ClosedSites fClosedSites;
+    summit::forgetting::Bounces fBounces;
+    bool fBouncesDirty = false;
+    int64 fLastBounceCheck = 0, fLastNameServerCheck = 0;
+    std::map<BMessenger, std::set<std::string>> fOpenSites;
+    std::unique_ptr<BMessageRunner> fForgettingRunner;
+    std::vector<std::string> fNameServers;
+    std::optional<summit::network::ProxySettings> fExtensionProxy, fExtensionPrivateProxy;
+    std::string fExtensionProxyName;
     void GiveSitePermissions(BWebKitContext& context)
     {
         if (!fShared) return;
@@ -2385,6 +2850,56 @@ private:
                 entry.AddBool("blocker_off", choices.blockerOff);
                 entry.AddBool("fingerprinting_off", choices.fingerprintingOff);
                 state.AddMessage("site_shields", &entry);
+            }
+            // #324-#329, #338.
+            state.AddBool("remove_tracking_parameters", profile.removeTrackingParameters);
+            state.AddBool("skip_tracking_redirects", profile.skipTrackingRedirects);
+            state.AddBool("skip_amp", profile.skipAMP);
+            state.AddBool("forget_bounce_trackers", profile.forgetBounceTrackers);
+            state.AddBool("global_privacy_control", profile.network.gpc);
+            state.AddBool("partition_network_state", profile.network.partition);
+            state.AddBool("has_forgetting", true);
+            state.AddBool("forget_sites_on_close", profile.forgetSitesOnClose);
+            for (const auto& choice : profile.clearOnQuit) state.AddString("clear_on_quit", choice.c_str());
+            for (const auto& [site, entry] : profile.siteShields)
+                if (entry.keepSignedIn) state.AddString("kept_site", site.c_str());
+            state.AddBool("has_network", true);
+            auto addProxy = [](BMessage& into, const summit::network::ProxySettings& proxy) {
+                into.AddString("proxy_mode", proxy.mode.c_str());
+                into.AddString("proxy_http", proxy.http.c_str());
+                into.AddString("proxy_https", proxy.https.c_str());
+                into.AddString("proxy_socks", proxy.socks.c_str());
+                into.AddString("proxy_bypass", proxy.bypass.c_str());
+                into.AddBool("proxy_socks_resolves", proxy.socksResolves);
+            };
+            addProxy(state, profile.network.proxy);
+            for (const auto& info : summit::Containers::Shared().List()) {
+                BMessage container;
+                container.AddUInt32("id", info.id);
+                container.AddString("name", info.name.c_str());
+                if (auto found = profile.containerProxies.find(info.id); found != profile.containerProxies.end()) {
+                    container.AddBool("own_proxy", true);
+                    addProxy(container, found->second);
+                }
+                state.AddMessage("network_container", &container);
+            }
+            state.AddString("extension_proxy", fExtensionProxyName.c_str());
+            state.AddString("secure_dns_mode", profile.network.dns.mode.c_str());
+            state.AddString("secure_dns_provider", profile.network.dns.provider.c_str());
+            state.AddString("secure_dns_nextdns", profile.network.dns.nextDNSId.c_str());
+            state.AddString("secure_dns_custom", profile.network.dns.customURL.c_str());
+            {
+                auto effective = profile.network;
+                if (fExtensionProxy) effective.proxy = *fExtensionProxy;
+                const auto resolved = summit::network::ResolveSecureDNS(effective.dns, fNameServers);
+                const auto proxied = summit::network::ProxyFor(effective.proxy, "https://example.com/");
+                const bool proxyResolves = proxied && !proxied->empty() && proxied->rfind("socks5://", 0) != 0;
+                state.AddString("secure_dns_status", proxyResolves ? "the proxy resolves names" : resolved.description.c_str());
+            }
+            {
+                const auto status = summit::LinkPrivacyService::Shared().CurrentStatus();
+                state.AddInt32("link_privacy_rules", int32(status.query + status.clean + status.debounce));
+                state.AddInt64("link_privacy_updated", status.updated);
             }
             state.AddBool("has_protocol_handlers", true);
             for (const auto& [scheme, handler] : profile.protocolHandlers) {

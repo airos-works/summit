@@ -27,7 +27,10 @@ void Containers::Sync(const std::shared_ptr<BWebKitContext>& profile)
             // Its store and directories are made now, on this thread, so a
             // window can open a tab in it at once.
             auto context = std::make_shared<BWebKitContext>(profile, container.identifier);
-            if (context->InitCheck() == B_OK) kept.emplace(container.identifier, std::move(context));
+            if (context->InitCheck() == B_OK) {
+                if (fConfigure) fConfigure(*context, container.identifier);
+                kept.emplace(container.identifier, std::move(context));
+            }
             else std::fprintf(stderr, "Summit: container %u is not available: %s\n", unsigned(container.identifier),
                 std::strerror(context->InitCheck()));
         }

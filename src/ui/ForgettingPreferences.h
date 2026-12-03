@@ -1,0 +1,42 @@
+#pragma once
+#include <GroupView.h>
+#include <Messenger.h>
+#include <string>
+#include <vector>
+
+class BButton;
+class BCheckBox;
+class BColumnListView;
+class BTextControl;
+
+namespace summit {
+
+// Preferences › History and Data › Forgetting (#328): what is cleared when
+// Summit quits ("clear_on_quit": "history", "cache", "cookies",
+// "downloads"), forgetting sites when their tabs close
+// ("forget_sites_on_close") and the sites kept signed in, which neither
+// removes (kSitePermissionChange "forget-on-close" 0 to keep, -1 default).
+class ForgettingPreferences : public BGroupView {
+public:
+    explicit ForgettingPreferences(BMessenger owner);
+    void AttachedToWindow() override;
+    void MessageReceived(BMessage*) override;
+    void ShowState(const BMessage& state);
+
+private:
+    void SendQuit();
+    void Keep(const std::string& site, bool keep);
+    BMessenger fOwner;
+    BCheckBox* fHistory = nullptr;
+    BCheckBox* fCache = nullptr;
+    BCheckBox* fCookies = nullptr;
+    BCheckBox* fDownloads = nullptr;
+    BCheckBox* fOnClose = nullptr;
+    BColumnListView* fKept = nullptr;
+    BTextControl* fKeepInput = nullptr;
+    BButton* fKeepAdd = nullptr;
+    BButton* fKeepRemove = nullptr;
+    std::vector<std::string> fKeptSites;
+};
+
+} // namespace summit

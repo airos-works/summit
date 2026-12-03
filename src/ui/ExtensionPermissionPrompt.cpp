@@ -68,6 +68,7 @@ const char* PermissionDescription(const char* permission)
         { "nativeMessaging", "Communicate with installed applications" },
         { "debugger", "Control pages in tabs: read and change them, click and type in them" },
         { "webRequest", "Observe requests to permitted sites" },
+        { "proxy", "Control the browser's proxy settings" },
         { "scripting", "Run scripts on permitted sites" },
         { "userScripts", "Run user scripts you add on permitted sites" },
         { "storage", "Store extension data" }

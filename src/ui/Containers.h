@@ -30,6 +30,9 @@ public:
     // Application thread: the profile's list again, with a context for each
     // container (made once); nullptr forgets them all (quitting).
     void Sync(const std::shared_ptr<BWebKitContext>& profile);
+    // Called for each container context Sync makes, before a tab can use it
+    // (the session's network settings and navigation filter, #329).
+    void SetConfigure(std::function<void(BWebKitContext&, uint32 container)> configure) { fConfigure = std::move(configure); }
     // Any thread.
     std::shared_ptr<BWebKitContext> Context(uint32 id) const;
     std::vector<ContainerInfo> List() const;
@@ -40,6 +43,7 @@ private:
     mutable std::mutex fLock;
     std::vector<ContainerInfo> fList;
     std::map<uint32, std::shared_ptr<BWebKitContext>> fContexts;
+    std::function<void(BWebKitContext&, uint32)> fConfigure;
 };
 // Website data requests of a profile that go to its own store and to every
 // container's, as Firefox clears and lists them (Preferences › Privacy,

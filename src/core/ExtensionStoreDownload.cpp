@@ -1,4 +1,5 @@
 #include "core/ExtensionStoreDownload.h"
+#include "core/NetworkSettings.h"
 #include <curl/curl.h>
 #include <nlohmann/json.hpp>
 #include <openssl/evp.h>
@@ -47,6 +48,7 @@ void Get(const std::string& url, Transfer& transfer)
     if (!curl) throw std::runtime_error("Could not start the extension download.");
     auto* handle = curl.get();
     curl_easy_setopt(handle, CURLOPT_URL, url.c_str());
+    summit::network::ApplyToCurl(handle, url);
     curl_easy_setopt(handle, CURLOPT_USERAGENT, "Summit extension installer");
     curl_easy_setopt(handle, CURLOPT_FOLLOWLOCATION, 1L);
     curl_easy_setopt(handle, CURLOPT_MAXREDIRS, 8L);

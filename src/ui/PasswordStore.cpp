@@ -78,7 +78,9 @@ std::vector<SavedAccount> Accounts(const std::string& origin)
 
 std::string Save(const std::string& origin, const std::string& username, const std::string& password)
 {
-    if (OriginOfURL(origin) != origin || password.empty()) return "That is not a web site's address.";
+    // A proxy's account (#329) is kept as "proxy://host:port".
+    const bool proxy = origin.starts_with("proxy://") && origin.size() > 8 && origin.find_first_of("/?#@ ", 8) == std::string::npos;
+    if ((!proxy && OriginOfURL(origin) != origin) || password.empty()) return "That is not a web site's address.";
     BKeyStore store;
     // The keyring is made on first use; it exists from then on.
     store.AddKeyring(kKeyring);

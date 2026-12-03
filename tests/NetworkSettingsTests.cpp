@@ -1,0 +1,102 @@
+#include "core/NetworkSettings.h"
+#include <iostream>
+
+using namespace summit::network;
+
+namespace {
+int failures = 0;
+
+void Expect(bool condition, const std::string& what)
+{
+    if (condition) return;
+    std::cerr << "FAIL: " << what << "\n";
+    ++failures;
+}
+}
+
+int main()
+{
+    const auto servers = NameServers("# comment\nnameserver 1.1.1.1\nnameserver   9.9.9.9 # quad9\nsearch lan\nnameserver 2606:4700:4700::1111\n");
+    Expect(servers == std::vector<std::string>({ "1.1.1.1", "9.9.9.9", "2606:4700:4700::1111" }), "name servers");
+
+    SecureDNSSettings automatic;
+    auto resolved = ResolveSecureDNS(automatic, { "1.1.1.1" });
+    Expect(resolved.mode == "automatic" && resolved.url == "https://cloudflare-dns.com/dns-query" && !resolved.bootstrap.empty(),
+        "automatic: Cloudflare from the system's name server");
+    resolved = ResolveSecureDNS(automatic, { "192.168.1.1" });
+    Expect(resolved.mode == "system" && resolved.url.empty(), "automatic: unknown name server stays on the system");
+    resolved = ResolveSecureDNS(automatic, { "192.168.1.1", "9.9.9.9" });
+    Expect(resolved.mode == "automatic" && resolved.url == "https://dns.quad9.net/dns-query", "automatic: any listed server");
+
+    SecureDNSSettings chosen { "provider", "mullvad", "", "" };
+    resolved = ResolveSecureDNS(chosen, {});
+    Expect(resolved.mode == "secure" && resolved.url == "https://dns.mullvad.net/dns-query", "chosen provider: no fallback");
+    SecureDNSSettings nextdns { "provider", "nextdns", "abc123", "" };
+    Expect(ResolveSecureDNS(nextdns, {}).url == "https://dns.nextdns.io/abc123", "NextDNS with its ID");
+    nextdns.nextDNSId = "bad id";
+    Expect(ResolveSecureDNS(nextdns, {}).mode == "system", "NextDNS without a usable ID");
+    SecureDNSSettings custom { "custom", "", "", "https://doh.example.net/dns-query" };
+    Expect(ResolveSecureDNS(custom, {}).mode == "secure", "custom URL");
+    custom.customURL = "http://doh.example.net/";
+    Expect(ResolveSecureDNS(custom, {}).mode == "system", "custom URL must be https");
+    Expect(ResolveSecureDNS({ "off", "cloudflare", "", "" }, { "1.1.1.1" }).mode == "system", "off");
+
+    Expect(ValidHostPort("proxy.example:3128") && ValidHostPort("10.0.0.1") && ValidHostPort("[::1]:1080"), "host:port");
+    Expect(!ValidHostPort("") && !ValidHostPort("a b:1") && !ValidHostPort("x:99999") && !ValidHostPort("::1:80"), "bad host:port");
+
+    ProxySettings proxy;
+    Expect(!ProxyFor(proxy, "https://a.example/"), "system proxy: libcurl's default");
+    proxy.mode = "none";
+    Expect(ProxyFor(proxy, "https://a.example/") == std::optional<std::string>(""), "no proxy");
+    proxy = { "manual", "", "", "127.0.0.1:9050", true, "localhost, .lan" };
+    Expect(ProxyFor(proxy, "https://a.example/") == std::optional<std::string>("socks5h://127.0.0.1:9050"), "SOCKS carries https");
+    Expect(ProxyFor(proxy, "http://a.example/") == std::optional<std::string>("socks5h://127.0.0.1:9050"), "SOCKS carries http");
+    Expect(ProxyFor(proxy, "http://nas.lan/") == std::optional<std::string>(""), "bypassed domain");
+    Expect(ProxyFor(proxy, "http://localhost:8080/") == std::optional<std::string>(""), "localhost direct");
+    proxy.socksResolves = false;
+    Expect(ProxyFor(proxy, "https://a.example/") == std::optional<std::string>("socks5://127.0.0.1:9050"), "local DNS");
+    proxy = { "manual", "proxy.example:3128", "", "", true, "" };
+    Expect(ProxyFor(proxy, "https://a.example/") == std::optional<std::string>("http://proxy.example:3128"), "HTTP proxy for https");
+    proxy.https = "secure.example:8443";
+    Expect(ProxyFor(proxy, "https://a.example/") == std::optional<std::string>("http://secure.example:8443"), "HTTPS proxy");
+
+    NetworkChoices choices;
+    choices.proxy = { "manual", "", "", "127.0.0.1:1080", true, "localhost" };
+    const auto json = nlohmann::json::parse(EngineSettingsJSON(choices, { "1.1.1.1" }, false));
+    Expect(json["proxy"]["mode"] == "manual" && json["proxy"]["socks"] == "127.0.0.1:1080" && json["gpc"] == true
+        && json["partition"] == true && json["dns"]["mode"] == "automatic", "engine JSON");
+    choices.gpc = false;
+    Expect(nlohmann::json::parse(EngineSettingsJSON(choices, {}, true))["gpc"] == true, "private sessions always send GPC");
+    Expect(nlohmann::json::parse(EngineSettingsJSON(choices, {}, false))["gpc"] == false, "GPC off");
+    Expect(nlohmann::json::parse(EngineSettingsJSON(choices, {}, false, true)).value("processDefault", false), "the profile's session is the process default");
+    Expect(!nlohmann::json::parse(EngineSettingsJSON(choices, {}, true, true)).contains("processDefault"), "a private session never is");
+    Expect(!nlohmann::json::parse(EngineSettingsJSON(choices, {}, false)).contains("processDefault"), "a container's is not");
+
+    const auto round = FromJSON(ToJSON(choices));
+    Expect(round == choices, "profile round trip");
+    Expect(FromJSON(nlohmann::json::parse(R"({"proxy":{"mode":"weird"},"secureDNS":{"mode":"x"}})")) == NetworkChoices(),
+        "unknown modes fall back to defaults");
+
+    // Extensions' proxy.settings values.
+    auto chrome = ProxyFromExtension(nlohmann::json::parse(R"({"mode":"fixed_servers","rules":{"singleProxy":{"scheme":"socks5","host":"127.0.0.1","port":9050},"bypassList":["<local>","*.lan"]}})"));
+    Expect(chrome && chrome->mode == "manual" && chrome->socks == "127.0.0.1:9050" && chrome->http.empty() && chrome->socksResolves
+        && chrome->bypass == "localhost, *.lan", "Chrome single SOCKS proxy");
+    chrome = ProxyFromExtension(nlohmann::json::parse(R"({"mode":"fixed_servers","rules":{"proxyForHttps":{"host":"s.example","port":8443},"fallbackProxy":{"host":"f.example"}}})"));
+    Expect(chrome && chrome->https == "s.example:8443" && chrome->http == "f.example:80", "Chrome per-scheme with fallback");
+    Expect(ProxyFromExtension(nlohmann::json::parse(R"({"mode":"direct"})"))->mode == "none", "Chrome direct");
+    Expect(!ProxyFromExtension(nlohmann::json::parse(R"({"mode":"pac_script","pacScript":{"url":"http://x/p.pac"}})")), "PAC not followed");
+    auto firefox = ProxyFromExtension(nlohmann::json::parse(R"({"proxyType":"manual","http":"http://proxy.example:3128","httpProxyAll":true,"passthrough":"localhost, .lan"})"));
+    Expect(firefox && firefox->http == "proxy.example:3128" && firefox->https == "proxy.example:3128" && firefox->bypass == "localhost, .lan",
+        "Firefox manual with httpProxyAll");
+    firefox = ProxyFromExtension(nlohmann::json::parse(R"({"proxyType":"manual","socks":"10.0.0.1:1080","socksVersion":4})"));
+    Expect(firefox && firefox->socks == "10.0.0.1:1080" && !firefox->socksResolves, "Firefox SOCKS4 resolves locally");
+    Expect(!ProxyFromExtension(nlohmann::json::parse(R"({"proxyType":"autoConfig","autoConfigUrl":"http://x"})")), "Firefox PAC");
+    Expect(!ProxyFromExtension(nlohmann::json::parse(R"({"proxyType":"manual"})")), "manual without servers");
+
+    if (failures) {
+        std::cerr << failures << " failure(s)\n";
+        return 1;
+    }
+    std::cout << "network settings: all passed\n";
+    return 0;
+}

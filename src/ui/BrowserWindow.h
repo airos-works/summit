@@ -384,6 +384,10 @@ private:
         // finishes) are not counted.
         PageProtections protections;
         std::string protectionsLeft;
+        // What the navigation filter did on the way to the next page
+        // (#324, #326): kind and detail, counted once it starts loading.
+        std::vector<std::pair<std::string, std::string>> linkPrivacyPending;
+        bigtime_t linkPrivacyPendingAt = 0;
 #endif
     };
 #if SUMMIT_MODERN_WEBKIT
@@ -481,6 +485,14 @@ private:
     // others); RefreshShield shows the active tab's count and choices.
     bool ShieldMessage(BMessage& message);
     void ProtectionsNewPage(Tab& tab, const std::string& left, const std::string& next);
+    // The sites open in this window's tabs, for Forget when closed (#328).
+    void ReportOpenSites(bool closing = false);
+    // Forget This Site… (#328), from the shield panel or the tab menu.
+    void AskToForgetSite(const std::string& site);
+    static constexpr uint32 kForgetSiteConfirmed = 'fgsc';
+    std::set<std::string> fReportedSites;
+    bool fSitesReported = false;
+    BMessenger fSitesMessenger;
     void RefreshShield();
     void SetAddressShield(bool visible, size_t count, bool down);
     // Where the panel goes: under the button, or in the mobile view under

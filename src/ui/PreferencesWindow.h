@@ -20,6 +20,9 @@ class BTextControl;
 
 namespace summit {
 class FingerprintingPreferences;
+class ForgettingPreferences;
+class LinkPrivacyPreferences;
+class NetworkPreferences;
 class SharedProfile;
 // What the Preferences window starts with.
 struct PreferencesState {
@@ -85,6 +88,9 @@ private:
     BCheckBox* fShowPrivacyStats = nullptr;
     BColumnListView* fCookieSites = nullptr;
     FingerprintingPreferences* fFingerprinting = nullptr;
+    LinkPrivacyPreferences* fLinkPrivacy = nullptr;
+    NetworkPreferences* fNetwork = nullptr;
+    ForgettingPreferences* fForgetting = nullptr;
     BTextControl* fCookieSiteInput = nullptr;
     BButton* fCookieSiteAdd = nullptr;
     BButton* fCookieSiteRemove = nullptr;

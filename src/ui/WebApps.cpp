@@ -11,6 +11,7 @@
 #include <Path.h>
 #include <SymLink.h>
 #include <Directory.h>
+#include "core/NetworkSettings.h"
 #include <curl/curl.h>
 #include <OS.h>
 #include <algorithm>
@@ -51,6 +52,7 @@ std::string Download(const std::string& url)
     if (!curl) return body;
     auto* handle = curl.get();
     curl_easy_setopt(handle, CURLOPT_URL, url.c_str());
+    summit::network::ApplyToCurl(handle, url);
     curl_easy_setopt(handle, CURLOPT_USERAGENT, "Summit web app installer");
     curl_easy_setopt(handle, CURLOPT_FOLLOWLOCATION, 1L);
     curl_easy_setopt(handle, CURLOPT_MAXREDIRS, 5L);

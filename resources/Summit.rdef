@@ -93,3 +93,8 @@ resource(1014, "blocker-generic") #'RAWT' import "content-blocker/generic.js";
 
 // Known fingerprinting scripts (#323; resources/fingerprinting/README.md).
 resource(1101, "fingerprinting-script-sites") #'RAWT' import "fingerprinting/script-sites.txt";
+// Tracking parameters and tracking redirects (#324, #326; resources/link-privacy/README.md).
+resource(1201, "link-privacy-query-filter") #'RAWT' import "link-privacy/query-filter.json";
+resource(1202, "link-privacy-summit-query-filter") #'RAWT' import "link-privacy/summit-query-filter.json";
+resource(1203, "link-privacy-clean-urls") #'RAWT' import "link-privacy/clean-urls.json";
+resource(1204, "link-privacy-debounce") #'RAWT' import "link-privacy/debounce.json";

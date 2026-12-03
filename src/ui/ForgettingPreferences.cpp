@@ -1,0 +1,165 @@
+#include "ForgettingPreferences.h"
+
+#include "Messages.h"
+#include "core/Profile.h"
+#include <Button.h>
+#include <CheckBox.h>
+#include <LayoutBuilder.h>
+#include <StringView.h>
+#include <TextControl.h>
+#include <interface/ColumnListView.h>
+#include <interface/ColumnTypes.h>
+
+namespace summit {
+
+namespace {
+constexpr uint32 kQuitChanged = 'fpqc', kOnCloseChanged = 'fpoc', kKeepEdited = 'fpke', kKeepAdd = 'fpka', kKeepSelected = 'fpks',
+    kKeepRemove = 'fpkr';
+}
+
+ForgettingPreferences::ForgettingPreferences(BMessenger owner)
+    : BGroupView("forgetting", B_VERTICAL, 6)
+    , fOwner(owner)
+{
+    auto hint = [](const char* name, const char* text) {
+        auto* view = new BStringView(name, text);
+        view->SetHighUIColor(B_PANEL_TEXT_COLOR, B_DARKEN_2_TINT);
+        return view;
+    };
+    fHistory = new BCheckBox("quit-history", "History and form values", new BMessage(kQuitChanged));
+    fCache = new BCheckBox("quit-cache", "Cache", new BMessage(kQuitChanged));
+    fCookies = new BCheckBox("quit-cookies", "Cookies and site data", new BMessage(kQuitChanged));
+    fDownloads = new BCheckBox("quit-downloads", "Downloads list", new BMessage(kQuitChanged));
+    fOnClose = new BCheckBox("forget-on-close", "Forget sites when their last tab closes, except:", new BMessage(kOnCloseChanged));
+    fKept = new BColumnListView("kept-sites", B_NAVIGABLE, B_FANCY_BORDER, true);
+    fKept->AddColumn(new BStringColumn("Site", 440, 80, 800, B_TRUNCATE_MIDDLE), 0);
+    fKept->SetSelectionMessage(new BMessage(kKeepSelected));
+    fKept->SetSelectionMode(B_SINGLE_SELECTION_LIST);
+    fKept->SetSortingEnabled(false);
+    fKept->SetExplicitMinSize(BSize(470, 70));
+    fKeepInput = new BTextControl("kept-site", "Site:", "", new BMessage(kKeepAdd));
+    fKeepInput->SetModificationMessage(new BMessage(kKeepEdited));
+    fKeepAdd = new BButton("kept-add", "Add", new BMessage(kKeepAdd));
+    fKeepAdd->SetEnabled(false);
+    fKeepRemove = new BButton("kept-remove", "Remove", new BMessage(kKeepRemove));
+    fKeepRemove->SetEnabled(false);
+    BLayoutBuilder::Group<>(this)
+        .Add(new BStringView("quit-title", "When Summit quits, clear:"))
+        .AddGroup(B_HORIZONTAL, 12).SetInsets(12, 0, 0, 0)
+            .Add(fHistory)
+            .Add(fCache)
+            .Add(fCookies)
+            .Add(fDownloads)
+            .AddGlue()
+        .End()
+        .Add(hint("quit-hint", "Sites in the list below keep their cookies. What cannot be cleared in time is cleared at "
+            "the next start."))
+        .AddStrut(4)
+        .Add(fOnClose)
+        .Add(fKept)
+        .AddGroup(B_HORIZONTAL, 8)
+            .Add(fKeepInput)
+            .Add(fKeepAdd)
+            .Add(fKeepRemove)
+        .End()
+        .Add(hint("forget-hint", "A site's cookies, storage and cache go 30 seconds after its last tab closes; pinned and "
+            "restored tabs count as open."))
+        .Add(hint("forget-hint2", "A site's shield panel can also forget only that site, or keep it."));
+}
+
+void ForgettingPreferences::AttachedToWindow()
+{
+    BGroupView::AttachedToWindow();
+    for (BControl* control : { static_cast<BControl*>(fHistory), static_cast<BControl*>(fCache), static_cast<BControl*>(fCookies),
+             static_cast<BControl*>(fDownloads), static_cast<BControl*>(fOnClose), static_cast<BControl*>(fKeepInput),
+             static_cast<BControl*>(fKeepAdd), static_cast<BControl*>(fKeepRemove) })
+        control->SetTarget(this);
+    fKept->SetTarget(this);
+}
+
+void ForgettingPreferences::SendQuit()
+{
+    BMessage changed(kPreferencesChanged);
+    changed.AddBool("has_clear_on_quit", true);
+    if (fHistory->Value() == B_CONTROL_ON) changed.AddString("clear_on_quit", "history");
+    if (fCache->Value() == B_CONTROL_ON) changed.AddString("clear_on_quit", "cache");
+    if (fCookies->Value() == B_CONTROL_ON) changed.AddString("clear_on_quit", "cookies");
+    if (fDownloads->Value() == B_CONTROL_ON) changed.AddString("clear_on_quit", "downloads");
+    fOwner.SendMessage(&changed);
+}
+
+void ForgettingPreferences::Keep(const std::string& site, bool keep)
+{
+    BMessage change(kSitePermissionChange);
+    change.AddString("permission", "forget-on-close");
+    change.AddString("origin", site.c_str());
+    change.AddInt32("state", keep ? 0 : -1);
+    fOwner.SendMessage(&change);
+}
+
+void ForgettingPreferences::MessageReceived(BMessage* message)
+{
+    switch (message->what) {
+    case kQuitChanged:
+        SendQuit();
+        break;
+    case kOnCloseChanged: {
+        BMessage changed(kPreferencesChanged);
+        changed.AddBool("forget_sites_on_close", fOnClose->Value() == B_CONTROL_ON);
+        fOwner.SendMessage(&changed);
+        break;
+    }
+    case kKeepEdited:
+        fKeepAdd->SetEnabled(!CrossSiteCookieSite(fKeepInput->Text()).empty());
+        break;
+    case kKeepAdd: {
+        const std::string site = CrossSiteCookieSite(fKeepInput->Text());
+        if (site.empty()) break;
+        Keep(site, true);
+        fKeepInput->SetText("");
+        fKeepAdd->SetEnabled(false);
+        break;
+    }
+    case kKeepSelected:
+        fKeepRemove->SetEnabled(fKept->CurrentSelection() != nullptr);
+        break;
+    case kKeepRemove:
+        if (BRow* row = fKept->CurrentSelection())
+            if (const int32 index = fKept->IndexOf(row); index >= 0 && size_t(index) < fKeptSites.size()) Keep(fKeptSites[index], false);
+        break;
+    default:
+        BGroupView::MessageReceived(message);
+    }
+}
+
+void ForgettingPreferences::ShowState(const BMessage& state)
+{
+    if (!state.GetBool("has_forgetting", false)) return;
+    const char* choice = nullptr;
+    bool history = false, cache = false, cookies = false, downloads = false;
+    for (int32 i = 0; state.FindString("clear_on_quit", i, &choice) == B_OK; ++i) {
+        const std::string name = choice;
+        history |= name == "history";
+        cache |= name == "cache";
+        cookies |= name == "cookies";
+        downloads |= name == "downloads";
+    }
+    fHistory->SetValue(history);
+    fCache->SetValue(cache);
+    fCookies->SetValue(cookies);
+    fDownloads->SetValue(downloads);
+    fOnClose->SetValue(state.GetBool("forget_sites_on_close", false));
+    std::vector<std::string> sites;
+    for (int32 i = 0; state.FindString("kept_site", i, &choice) == B_OK; ++i) sites.push_back(choice);
+    if (sites == fKeptSites) return;
+    fKeptSites = std::move(sites);
+    fKept->Clear();
+    for (const auto& site : fKeptSites) {
+        auto* row = new BRow();
+        row->SetField(new BStringField(site.c_str()), 0);
+        fKept->AddRow(row);
+    }
+    fKeepRemove->SetEnabled(false);
+}
+
+} // namespace summit

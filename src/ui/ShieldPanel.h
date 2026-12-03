@@ -24,6 +24,8 @@ constexpr uint32 kToggleShieldPanel = 'sdpn';
 constexpr uint32 kShieldPanelClosed = 'sdpc';
 constexpr uint32 kShieldChange = 'sdch';
 constexpr uint32 kShieldPanelState = 'sdps';
+// Forget This Site… (#328): the window asks, then the application forgets.
+constexpr uint32 kForgetSiteRequested = 'sdfr';
 
 // A shield, drawn in rect: filled, or only outlined with a slash when the
 // site's shields are down.
@@ -84,12 +86,15 @@ private:
     BCheckBox* fScripts;
     BCheckBox* fFingerprinting;
     BCheckBox* fHttpsOnly;
+    BCheckBox* fLinkTracking;
+    BMenuField* fForget;
+    BButton* fForgetSite;
     BStringView* fPrivateNote;
     // The state shown, so that unchanged updates leave the list (and where
     // it is scrolled) alone, and the menus' choices (a choice made again
     // changes nothing).
     std::string fShownRows;
-    int32 fBlockingState = -1, fCookiesState = -1;
+    int32 fBlockingState = -1, fCookiesState = -1, fForgetState = -1;
     bool fWasActive = false;
     bool fDeactivated = false;
 };

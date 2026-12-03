@@ -8,6 +8,7 @@
 #include <NetworkDevice.h>
 #include <NetworkInterface.h>
 #include <NetworkRoster.h>
+#include "core/NetworkSettings.h"
 #include <curl/curl.h>
 #include <nlohmann/json.hpp>
 #include <cstdio>
@@ -92,6 +93,7 @@ bool Post(const std::string& body, std::string& response, std::string& error)
     }
     struct curl_slist* headers = curl_slist_append(nullptr, "Content-Type: application/json");
     curl_easy_setopt(curl, CURLOPT_URL, (std::string("https://") + kHost + "/v1/geolocate").c_str());
+    summit::network::ApplyToCurl(curl, std::string("https://") + kHost + "/v1/geolocate");
     curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
     curl_easy_setopt(curl, CURLOPT_POSTFIELDS, body.c_str());
     curl_easy_setopt(curl, CURLOPT_USERAGENT, "Summit (Haiku web browser)");

@@ -76,7 +76,9 @@ void BrowserWindow::AuthenticationRequested(const BMessage& message)
     request.secure = message.GetBool("secure", false);
     request.proxy = message.GetBool("proxy", false);
     request.failures = message.GetInt32("previous_failures", 0);
-    request.origin = request.proxy ? std::string() : RequestOrigin(message.GetString("url", ""));
+    // A proxy's account is saved for the proxy, not the site (#329).
+    request.origin = request.proxy ? (request.host.empty() ? std::string() : "proxy://" + request.host + ":" + std::to_string(request.port))
+                                   : RequestOrigin(message.GetString("url", ""));
     request.user = message.GetString("user", "");
     if (request.user.empty())
         if (auto known = fAuthenticationUsers.find(AuthenticationSpace(request)); known != fAuthenticationUsers.end())

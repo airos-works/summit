@@ -13,6 +13,9 @@ enum class LoadFailure {
     TimedOut,
     Offline,
     Secure,
+    // The secure DNS provider chosen in Preferences › Network did not answer
+    // (SummitSecureDNS, #338): no fallback to the system's name server.
+    SecureDNS,
     Other,
 };
 // The kind of the engine's error: its domain and code as the engine reports

@@ -13,6 +13,12 @@
 #include "ContentBlockerPreferences.h"
 #include "ContentBlockerService.h"
 #include "FingerprintingPreferences.h"
+#include "ForgettingPreferences.h"
+#include "LinkPrivacyPreferences.h"
+#include "NetworkPreferences.h"
+#include "ForgettingPreferences.h"
+#include "LinkPrivacyPreferences.h"
+#include "NetworkPreferences.h"
 #include "ScrollingPanel.h"
 #include "core/Address.h"
 #include "core/Profile.h"
@@ -270,6 +276,12 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
             .Add(fDataStatus, 0, 5, 2, 1)
         .End()
         .AddStrut(6)
+        // Forgetting sites (#328).
+        .Add(SectionTitle("forgetting-title", "Forgetting"))
+        .AddGroup(B_VERTICAL, 6).SetInsets(12, 0, 0, 0)
+            .Add(fForgetting = new ForgettingPreferences(fOwner))
+        .End()
+        .AddStrut(6)
         .Add(SectionTitle("site-data-title", "Site data"))
         .AddGroup(B_VERTICAL, 6).SetInsets(12, 0, 0, 0)
             .Add(fSiteData)
@@ -405,9 +417,6 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
     auto* statsHint = new BStringView("show-privacy-stats-hint", "Trackers and ads blocked in the last 30 days; "
         "History › Show Privacy Report has the details.");
     statsHint->SetHighUIColor(B_PANEL_TEXT_COLOR, B_DARKEN_2_TINT);
-    auto* linkHint = new BStringView("link-tracking-hint", "Private windows also remove click-tracking parameters "
-        "(fbclid, gclid, …) from the addresses they open.");
-    linkHint->SetHighUIColor(B_PANEL_TEXT_COLOR, B_DARKEN_2_TINT);
     fCookieSites = new BColumnListView("cross-site-cookie-sites", B_NAVIGABLE, B_FANCY_BORDER, true);
     fCookieSites->AddColumn(new BStringColumn("Site", 440, 80, 800, B_TRUNCATE_MIDDLE), 0);
     fCookieSites->SetSelectionMessage(new BMessage(cookieSiteSelected));
@@ -437,11 +446,16 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
             .Add(fPreventTracking)
             .Add(trackingHint)
             .Add(trackingAsk)
-            .Add(linkHint)
             .Add(fHttpsFirst)
             .Add(httpsHint)
             .Add(fShowPrivacyStats)
             .Add(statsHint)
+        .End()
+        .AddStrut(6)
+        // Links and the network (#324-#327).
+        .Add(SectionTitle("link-privacy-title", "Links and network"))
+        .AddGroup(B_VERTICAL, 6).SetInsets(12, 0, 0, 0)
+            .Add(fLinkPrivacy = new LinkPrivacyPreferences(fOwner))
         .End()
         .AddStrut(6)
         // Fingerprinting protection (#322, #323).
@@ -465,6 +479,8 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
     fTabs->AddTab(MakeScrollingPanel(privacy));
     // Fraudulent and malicious website warnings (#150).
     fTabs->AddTab(new SecurityPreferences());
+    // Proxy and secure DNS (#329, #338).
+    fTabs->AddTab(MakeScrollingPanel(fNetwork = new NetworkPreferences(fOwner)));
 #endif
     fTabs->AddTab(data);
     fTabs->AddTab(sites);
@@ -998,6 +1014,9 @@ void PreferencesWindow::MessageReceived(BMessage* message)
             if (bool prevent = true; fPreventTracking && message->FindBool("prevent_cross_site_tracking", &prevent) == B_OK)
                 fPreventTracking->SetValue(prevent ? B_CONTROL_ON : B_CONTROL_OFF);
             if (fFingerprinting) fFingerprinting->ShowState(*message);
+            if (fLinkPrivacy) fLinkPrivacy->ShowState(*message);
+            if (fNetwork) fNetwork->ShowState(*message);
+            if (fForgetting) fForgetting->ShowState(*message);
             if (bool show = true; fShowPrivacyStats && message->FindBool("show_privacy_stats", &show) == B_OK)
                 fShowPrivacyStats->SetValue(show ? B_CONTROL_ON : B_CONTROL_OFF);
             if (fCookieSites && message->GetBool("has_cross_site_cookie_sites", false)) {
@@ -1045,7 +1064,7 @@ void PreferencesWindow::MessageReceived(BMessage* message)
                     : name == "sites" ? "Site Permissions" : name == "links" ? "Link Handlers"
                     : name == "developer" ? "Developer" : name == "compatibility" ? "Compatibility"
                     : name == "privacy" ? "Privacy" : name == "autofill" ? "AutoFill"
-                    : name == "security" ? "Security" : name == "profiles" ? "Profiles" : "General";
+                    : name == "security" ? "Security" : name == "profiles" ? "Profiles" : name == "network" ? "Network" : "General";
                 for (int32 i = 0; i < fTabs->CountTabs(); ++i)
                     if (fTabs->TabAt(i) && fTabs->TabAt(i)->Label() && !std::strcmp(fTabs->TabAt(i)->Label(), label)) fTabs->Select(i);
             }

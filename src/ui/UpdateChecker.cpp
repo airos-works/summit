@@ -22,6 +22,7 @@
 #include <TextView.h>
 #include <Window.h>
 #include <image.h>
+#include "core/NetworkSettings.h"
 #include <curl/curl.h>
 #include <openssl/evp.h>
 #include <algorithm>
@@ -336,6 +337,7 @@ void Fetch(const std::string& url, bool api, Transfer& transfer)
     // A test server named by SUMMIT_UPDATE_API may be plain HTTP; GitHub never is.
     const char* protocols = std::getenv("SUMMIT_UPDATE_API") ? "http,https" : "https";
     curl_easy_setopt(handle, CURLOPT_URL, url.c_str());
+    summit::network::ApplyToCurl(handle, url);
     curl_easy_setopt(handle, CURLOPT_USERAGENT, agent.c_str());
     curl_easy_setopt(handle, CURLOPT_FOLLOWLOCATION, 1L);
     curl_easy_setopt(handle, CURLOPT_MAXREDIRS, 8L);

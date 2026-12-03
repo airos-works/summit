@@ -256,6 +256,22 @@ void SharedProfile::ForgetHistorySince(int64_t since, const BMessenger& sender)
     Announce(kHistoryChanged | kHistoryCleared, sender);
 }
 
+void SharedProfile::ForgetSiteHistory(const std::string& site, const BMessenger& sender)
+{
+    fForms->ForgetSites({ site });
+    {
+        std::lock_guard lock(fMutex);
+        if (!fProfile.ForgetSiteHistory(site)) return;
+        ++fRevision;
+        fUnsavedOtherChanges = true;
+    }
+    std::string error;
+    Save(error);
+    std::error_code ignored;
+    std::filesystem::remove(fPath.parent_path() / "Pages" / "history.html", ignored);
+    Announce(kHistoryChanged | kHistoryCleared, sender);
+}
+
 std::set<std::string> SharedProfile::HostsVisitedSince(int64_t since) const
 {
     std::set<std::string> hosts;

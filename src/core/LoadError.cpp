@@ -31,6 +31,7 @@ LoadFailure ClassifyLoadFailure(const std::string& domain, int code)
         default: return LoadFailure::Other;
         }
     }
+    if (domain == "SummitSecureDNS") return LoadFailure::SecureDNS;
     if (IsMediaTakeover(domain, code)) return LoadFailure::None;
     // WebKit's own: 100 a type it hands to a download, 102 a policy change
     // (a download or another application took the address over).
@@ -87,6 +88,15 @@ LoadFailureText DescribeLoadFailure(LoadFailure failure, const std::string& url,
         return {"Secure connection failed", "Summit couldn't set up a secure connection to " + host + ". The "
             "site's security settings may be out of date or wrong, or something on the network may be "
             "interfering." + (description.empty() ? std::string() : " (" + description + ")")};
+    case LoadFailure::SecureDNS: {
+        // The engine's text starts with the title again.
+        std::string detail = description;
+        if (detail.starts_with("Secure DNS is unavailable: ")) detail.erase(0, 27);
+        return {"Secure DNS is unavailable", "Summit couldn't look up " + host + " with the secure DNS provider "
+            "chosen in Preferences › Network, and doesn't fall back to the network's name server. The provider may "
+            "be unreachable from this network: try again, or choose Automatic there."
+            + (detail.empty() ? std::string() : " (" + detail + ")")};
+    }
     case LoadFailure::None:
     case LoadFailure::Other:
         break;

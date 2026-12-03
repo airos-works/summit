@@ -3,15 +3,19 @@
 // choices, changed through the application (kSitePermissionChange) and
 // applied by reloading the page.
 #include "BrowserWindow.h"
+#include <algorithm>
 #if SUMMIT_MODERN_WEBKIT
 #include "ContentBlockerService.h"
+#include "LinkPrivacyService.h"
 #include "Messages.h"
 #include "ProtectionEvents.h"
 #include "SharedProfile.h"
 #include "ShieldPanel.h"
 #include "core/ContentBlocker.h"
 #include "core/Profile.h"
+#include <Alert.h>
 #include <Application.h>
+#include <Invoker.h>
 #include <MessageRunner.h>
 #include <nlohmann/json.hpp>
 
@@ -58,6 +62,19 @@ bool BrowserWindow::ShieldMessage(BMessage& message)
         return true;
     }
 #endif
+    case kLinkPrivacyEvent: {
+        BMessenger sender;
+        Tab* tab = message.FindMessenger("view", &sender) == B_OK ? FindTab(sender) : nullptr;
+        if (!tab) return true;
+        const std::string kind = message.GetString("kind", "");
+        if (tab->linkPrivacyPendingAt && system_time() - tab->linkPrivacyPendingAt > 10000000) tab->linkPrivacyPending.clear();
+        tab->linkPrivacyPendingAt = system_time();
+        if (kind == "parameters")
+            tab->linkPrivacyPending.emplace_back(kind, std::to_string(message.GetInt32("count", 1)));
+        else if (kind == "redirect")
+            tab->linkPrivacyPending.emplace_back(kind, message.GetString("site", ""));
+        return true;
+    }
     case B_WEBKIT_STATE_CHANGED: {
         // Seen before WebKitStateChanged takes it (the tab still has the
         // page it leaves); not consumed.
@@ -120,6 +137,27 @@ bool BrowserWindow::ShieldMessage(BMessage& message)
         be_app->PostMessage(&applied);
         return true;
     }
+    case kForgetSiteRequested: {
+        const Tab* tab = FindTabByID(fShieldPanelTab);
+        const std::string site = tab ? ShieldSite(*tab) : std::string();
+        AskToForgetSite(site);
+        return true;
+    }
+    case kForgetSiteConfirmed: {
+        const std::string site = message.GetString("site", "");
+        if (message.GetInt32("which", 0) != 1 || site.empty()) return true;
+        BMessage forget(kForgetSite);
+        forget.AddString("site", site.c_str());
+        be_app->PostMessage(&forget);
+        // Its pages load again without what they kept.
+        for (const auto& tab : fTabs)
+            if (ShieldSite(tab) == site) {
+                BMessage reload(kReloadTab);
+                reload.AddInt64("id", tab.id);
+                PostMessage(&reload);
+            }
+        return true;
+    }
     case kShieldsApplied: {
         BMessage reload(kReloadTab);
         reload.AddInt64("id", message.GetInt64("tab", 0));
@@ -137,6 +175,11 @@ void BrowserWindow::ProtectionsNewPage(Tab& tab, const std::string& left, const 
     // Reloading the same address, its new requests cannot be told from the
     // old page's: all count.
     tab.protectionsLeft = next == left ? std::string() : left;
+    // The filter acted just before this load started (#324, #326).
+    if (!tab.linkPrivacyPending.empty() && system_time() - tab.linkPrivacyPendingAt < 10000000)
+        for (const auto& [kind, detail] : tab.linkPrivacyPending)
+            kind == "parameters" ? tab.protections.Add(kind, next, detail, "") : tab.protections.Add(kind, detail, "", "");
+    tab.linkPrivacyPending.clear();
     if (tab.id == fSelected) RefreshShield();
 }
 
@@ -233,6 +276,16 @@ BMessage BrowserWindow::ShieldState(const Tab& tab) const
     state.AddInt32("https", int32(page.https));
     state.AddInt32("hidden", int32(page.hidden));
     state.AddBool("cookie_notice_hidden", page.cookieNoticeHidden);
+    // #324, #326, #328.
+    state.AddInt32("parameters", int32(page.parameters));
+    for (const auto& redirector : page.redirectsSkipped) state.AddString("redirect_skipped", redirector.c_str());
+    const auto [removeParameters, forgetAll] = fShared->Read([](const Profile& profile) {
+        return std::make_pair(profile.removeTrackingParameters, profile.forgetSitesOnClose);
+    });
+    state.AddBool("link_tracking_kept", choices.shields.linkTrackingKept);
+    state.AddBool("link_tracking_off", !removeParameters && !fPrivate);
+    state.AddInt32("forget_on_close", choices.shields.forgetOnClose ? 1 : choices.shields.keepSignedIn ? 0 : -1);
+    state.AddBool("forget_all_on_close", forgetAll);
     for (const auto& entry : page.sites) {
         BMessage row;
         row.AddString("site", entry.site.c_str());
@@ -240,6 +293,21 @@ BMessage BrowserWindow::ShieldState(const Tab& tab) const
         for (const auto& reason : entry.reasons) {
             row.AddString("reason", ReasonText(reason).c_str());
             row.AddInt32("reason_count", int32(reason.count));
+        }
+        state.AddMessage("row", &row);
+    }
+    // The page's link (#324, #326): parameters removed, redirectors skipped.
+    if (page.parameters || !page.redirectsSkipped.empty()) {
+        BMessage row;
+        row.AddString("site", "Link tracking");
+        row.AddInt32("count", int32(page.parameters + page.redirectsSkipped.size()));
+        if (page.parameters) {
+            row.AddString("reason", page.parameters == 1 ? "Tracking parameter removed" : "Tracking parameters removed");
+            row.AddInt32("reason_count", int32(page.parameters));
+        }
+        for (const auto& redirector : page.redirectsSkipped) {
+            row.AddString("reason", ("Skipped a tracking redirect through " + redirector).c_str());
+            row.AddInt32("reason_count", 0);
         }
         state.AddMessage("row", &row);
     }
@@ -278,14 +346,56 @@ std::string BrowserWindow::ProtectionsJSON(const Tab& tab) const
     json report = {{"url", tab.url}, {"site", site}, {"private", fPrivate}, {"blocked", page.blocked},
         {"redirected", page.redirected}, {"cloaked", page.cloaked}, {"cookies", page.cookies}, {"https", page.https},
         {"hidden", page.hidden}, {"badge", page.Stopped()}, {"cookieNoticeHidden", page.cookieNoticeHidden},
-        {"hidingLists", page.hidingLists}, {"by_site", bySite}};
+        {"hidingLists", page.hidingLists}, {"by_site", bySite}, {"parametersRemoved", page.parameters},
+        {"redirectsSkipped", page.redirectsSkipped}};
     if (!site.empty())
         report["choices"] = {{"shieldsDown", choices.shields.off},
             {"blocking", choices.blockerOff ? "off" : choices.shields.blocking.empty() ? "default" : choices.shields.blocking},
             {"crossSiteCookies", choices.crossSiteCookies}, {"scriptsOff", choices.shields.scriptsOff},
             {"fingerprintingOff", choices.fingerprintingOff}, {"httpsOnly", choices.shields.httpsOnly},
-            {"cookieNoticesShown", choices.shields.cookieNoticesShown}};
+            {"cookieNoticesShown", choices.shields.cookieNoticesShown}, {"linkTrackingKept", choices.shields.linkTrackingKept},
+            {"forgetOnClose", choices.shields.forgetOnClose}, {"keepSignedIn", choices.shields.keepSignedIn}};
     return report.dump();
+}
+
+void BrowserWindow::ReportOpenSites(bool closing)
+{
+    // Private windows' sites go with their session; web apps' windows are
+    // tabs too.
+    if (fPrivate) return;
+    std::set<std::string> sites;
+    if (!closing)
+        for (const auto& tab : fTabs)
+            if (auto site = ShieldSite(tab); !site.empty()) sites.insert(site);
+    if (closing && !fSitesReported) return;
+    if (fSitesReported && sites == fReportedSites && !closing) return;
+    if (!fSitesReported) fSitesMessenger = BMessenger(this);
+    fSitesReported = true;
+    fReportedSites = sites;
+    BMessage report(kOpenSites);
+    report.AddMessenger("window", fSitesMessenger);
+    if (closing) report.AddBool("closed", true);
+    for (const auto& site : sites) report.AddString("site", site.c_str());
+    be_app->PostMessage(&report);
+}
+
+void BrowserWindow::AskToForgetSite(const std::string& site)
+{
+    if (site.empty() || fPrivate) return;
+    const std::string text = "Forget " + site + "?\n\nIts cookies, stored data and cache, its pages in History, the values typed "
+        "into its forms and its permissions and protection choices are removed. Saved passwords stay.";
+    auto* alert = new BAlert("Forget This Site", text.c_str(), "Cancel", "Forget", nullptr, B_WIDTH_AS_USUAL, B_WARNING_ALERT);
+    alert->SetShortcut(0, B_ESCAPE);
+    BMessage* reply = new BMessage(kForgetSiteConfirmed);
+    reply->AddString("site", site.c_str());
+    // Over the page, a little above its middle: BAlert would centre itself
+    // on the window of the thread that asks (the shield panel, at the top of
+    // the screen, which left its first lines off the screen).
+    alert->ResizeToPreferred();
+    const BRect frame = Frame(), size = alert->Frame();
+    alert->MoveTo(std::max(1.0f, frame.left + (frame.Width() - size.Width()) / 2),
+        std::max(30.0f, frame.top + (frame.Height() - size.Height()) / 3));
+    alert->Go(new BInvoker(reply, this));
 }
 }
 #endif

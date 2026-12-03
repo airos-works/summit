@@ -438,6 +438,10 @@ def main():
                    'src/core/PageProtections.cpp', 'src/ui/ShieldPanel.cpp', 'src/ui/BrowserWindowShields.cpp',
                    # Fingerprinting protection (#322, #323).
                    'src/core/Fingerprinting.cpp', 'src/ui/FingerprintingPreferences.cpp', 'src/ui/ScrollingPanel.cpp',
+                   # Link privacy, network settings and forgetting sites (#324-#329, #338).
+                   'src/core/LinkPrivacy.cpp', 'src/core/NetworkSettings.cpp', 'src/core/SiteForgetting.cpp',
+                   'src/ui/LinkPrivacyService.cpp', 'src/ui/AppNetwork.cpp', 'src/ui/LinkPrivacyPreferences.cpp',
+                   'src/ui/NetworkPreferences.cpp', 'src/ui/ForgettingPreferences.cpp',
                    # Keep these entries equal to vendor/cld2/sources.list.
                    # Release CI parses this literal list without running Python.
                    'vendor/cld2/internal/cldutil.cc',

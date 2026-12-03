@@ -29,7 +29,7 @@ namespace {
 // The panel's own controls (to the panel).
 constexpr uint32 kSwitchToggled = 'sdsw', kAdvancedToggled = 'sdad', kBlockingChosen = 'sdbl', kCookiesChosen = 'sdck',
     kScriptsToggled = 'sdjs', kFingerprintingToggled = 'sdfp', kHttpsOnlyToggled = 'sdhs', kShowCookieNotice = 'sdcn',
-    kPrivacySettings = 'sdpv';
+    kPrivacySettings = 'sdpv', kLinkTrackingToggled = 'sdlt', kForgetChosen = 'sdfc', kForgetSiteAsked = 'sdfs';
 // The list shows this many rows before it scrolls.
 constexpr int kShownRows = 9;
 // Advanced stays open once opened, until Summit quits.
@@ -298,16 +298,25 @@ ShieldPanel::ShieldPanel(BWindow* owner, BRect anchor, const BMessage& state, fl
     fScripts = new BCheckBox("shield-scripts", "Block scripts", new BMessage(kScriptsToggled));
     fFingerprinting = new BCheckBox("shield-fingerprinting", "Fingerprinting protection", new BMessage(kFingerprintingToggled));
     fHttpsOnly = new BCheckBox("shield-https-only", "Only HTTPS", new BMessage(kHttpsOnlyToggled));
+    fLinkTracking = new BCheckBox("shield-link-tracking", "Remove tracking parameters from links", new BMessage(kLinkTrackingToggled));
+    auto* forgetMenu = new BPopUpMenu("forget");
+    forgetMenu->AddItem(ChoiceItem("Default", kForgetChosen, -1));
+    forgetMenu->AddItem(ChoiceItem("Forget this site", kForgetChosen, 1));
+    forgetMenu->AddItem(ChoiceItem("Keep it (stay signed in)", kForgetChosen, 0));
+    fForget = new BMenuField("shield-forget", "When its tabs close:", forgetMenu);
+    fForgetSite = new BButton("shield-forget-site", "Forget This Site…", new BMessage(kForgetSiteAsked));
     fAdvanced = new BGroupView(B_VERTICAL, B_USE_SMALL_SPACING);
     BLayoutBuilder::Group<>(fAdvanced)
         .SetInsets(B_USE_DEFAULT_SPACING, 0, 0, 0)
         .AddGrid(B_USE_SMALL_SPACING, B_USE_SMALL_SPACING)
             .AddMenuField(fBlocking, 0, 0)
             .AddMenuField(fCookies, 0, 1)
+            .AddMenuField(fForget, 0, 2)
         .End()
         .Add(fScripts)
         .Add(fFingerprinting)
-        .Add(fHttpsOnly);
+        .Add(fHttpsOnly)
+        .Add(fLinkTracking);
     fPrivateNote = new BStringView("shield-private", "Changes here last until the private windows close.");
     BFont small(be_plain_font);
     small.SetSize(std::ceil(be_plain_font->Size() * 0.9f));
@@ -325,6 +334,7 @@ ShieldPanel::ShieldPanel(BWindow* owner, BRect anchor, const BMessage& state, fl
         .Add(fAdvanced)
         .Add(fPrivateNote)
         .AddGroup(B_HORIZONTAL)
+            .Add(fForgetSite)
             .AddGlue()
             .Add(settings)
         .End();
@@ -400,6 +410,19 @@ void ShieldPanel::ShowState(const BMessage& state)
     fScripts->SetValue(state.GetBool("scripts_off", false) ? B_CONTROL_ON : B_CONTROL_OFF);
     fFingerprinting->SetValue(state.GetBool("fingerprinting_off", false) ? B_CONTROL_OFF : B_CONTROL_ON);
     fHttpsOnly->SetValue(state.GetBool("https_only", false) ? B_CONTROL_ON : B_CONTROL_OFF);
+    // #324: on unless the site keeps its parameters; off everywhere in
+    // Privacy settings is shown as such.
+    const bool linkOff = state.GetBool("link_tracking_off", false);
+    fLinkTracking->SetValue(!linkOff && !state.GetBool("link_tracking_kept", false) ? B_CONTROL_ON : B_CONTROL_OFF);
+    fLinkTracking->SetEnabled(!down && !linkOff);
+    // #328: the site's choice, the default named.
+    if (BMenuItem* item = fForget->Menu()->ItemAt(0))
+        item->SetLabel(state.GetBool("forget_all_on_close", false) ? "Default (forget it)" : "Default (keep it)");
+    fForgetState = state.GetInt32("forget_on_close", -1);
+    MarkChoice(fForget, fForgetState);
+    const bool privateWindow = state.GetBool("private", false);
+    SetShown(fForget, !privateWindow);
+    SetShown(fForgetSite, !privateWindow);
     // Shields down turn these off whatever they say; scripts and HTTPS keep
     // the site's choice.
     fBlocking->SetEnabled(!down);
@@ -447,6 +470,23 @@ void ShieldPanel::MessageReceived(BMessage* message)
     case kFingerprintingToggled:
         Change("fingerprinting", fFingerprinting->Value() == B_CONTROL_ON ? -1 : 0);
         break;
+    case kLinkTrackingToggled:
+        Change("link-tracking", fLinkTracking->Value() == B_CONTROL_ON ? -1 : 0);
+        break;
+    case kForgetChosen: {
+        const int32 state = message->GetInt32("state", -1);
+        if (state == fForgetState) break;
+        fForgetState = state;
+        Change("forget-on-close", state);
+        break;
+    }
+    case kForgetSiteAsked: {
+        // The window asks first (the panel closes as the alert opens).
+        BMessage ask(kForgetSiteRequested);
+        fOwner.SendMessage(&ask);
+        PostMessage(B_QUIT_REQUESTED);
+        break;
+    }
     case kHttpsOnlyToggled:
         Change("https-only", fHttpsOnly->Value() == B_CONTROL_ON ? 1 : -1);
         break;
