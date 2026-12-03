@@ -3,7 +3,6 @@
 // choices, changed through the application (kSitePermissionChange) and
 // applied by reloading the page.
 #include "BrowserWindow.h"
-#include <algorithm>
 #if SUMMIT_MODERN_WEBKIT
 #include "ContentBlockerService.h"
 #include "LinkPrivacyService.h"
@@ -388,13 +387,6 @@ void BrowserWindow::AskToForgetSite(const std::string& site)
     alert->SetShortcut(0, B_ESCAPE);
     BMessage* reply = new BMessage(kForgetSiteConfirmed);
     reply->AddString("site", site.c_str());
-    // Over the page, a little above its middle: BAlert would centre itself
-    // on the window of the thread that asks (the shield panel, at the top of
-    // the screen, which left its first lines off the screen).
-    alert->ResizeToPreferred();
-    const BRect frame = Frame(), size = alert->Frame();
-    alert->MoveTo(std::max(1.0f, frame.left + (frame.Width() - size.Width()) / 2),
-        std::max(30.0f, frame.top + (frame.Height() - size.Height()) / 3));
     alert->Go(new BInvoker(reply, this));
 }
 }

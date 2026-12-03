@@ -224,3 +224,24 @@ their fixed-server modes.
 - `tests/SiteForgettingTests.cpp`: the 30-second grace and reopening,
   bounces, interactions and their expiry, quit data types, kept sites.
 - `tests/CoreTests.cpp`: the new profile fields and shield choices.
+- `tests/CoreTests.cpp` also checks the "Secure DNS is unavailable" page.
+
+### On the X399 (2026-12-03, CI-tree engine with these changes)
+
+| Check | Result |
+|---|---|
+| GPC | `navigator.globalPrivacyControl` true; `Sec-GPC: 1` on navigations and `fetch()` (httpbin echo). The glitch.me test page is gone. |
+| Tracking parameters | A typed address loses `fbclid`, keeps `utm_source`; the shield counts one parameter removed. |
+| Debouncing | An awin1.com affiliate link goes straight to its destination (awin1 never contacted) and loses `gclid`; the shield names awin1.com. Google sign-in, GitHub OAuth and PayPal checkout addresses with cross-site return addresses are not debounced. |
+| Secure DNS | Cloudflare: 1.1.1.1/help reports DoH Yes. An unreachable custom provider shows "Secure DNS is unavailable", no fallback. |
+| Proxy | A logging SOCKS5 proxy (names resolved by the proxy) and tcpdump on the X399's interface while GitHub, YouTube, Cloudflare and an MP4 load: every connection through the proxy by name, no DNS queries and no direct SYNs. |
+| Partitioning | One page with a cacheable third-party script and three `fetch()`es to the same third-party server, opened as `127.0.0.1` and as `localhost`. Partitioned: the second site opens a new connection and fetches the script again; the same site reuses both. Not partitioned: both sites share the connection and the cached script. |
+| Forgetting | Forget-on-close removed github.com's cookies and storage 30 s after its last tab closed; Forget This Site (shield panel) did the same at once. |
+| Clear on quit | Cookies, storage, history and downloads: quitting took 1.15 s with clearing against 0.07 s without; when the quit ran out of time the next start finished it ("finishing what the last quit was to clear") and the markers were gone. |
+
+Speedometer 3.1 (X399, three alternating rounds each, fresh profile copies):
+partitioning off 11.40 (sd 0.25), on 11.67 (sd 0.29): no measurable cost.
+
+The privacytests.org suite was not run: it needs its own WebDriver harness
+against its servers (a follow-up). The partitioning check above is the one
+its "state partitioning" tests make for the HTTP cache and connections.
