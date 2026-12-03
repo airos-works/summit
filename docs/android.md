@@ -938,6 +938,19 @@ Measured on 30 November 2026:
   blocks of hot functions out to `.text.split` (`-split-machine-functions`):
   libWPEWebKit's hot code shrinks from 20 to 12 MB, Speedometer 11.39
   against 11.05 (+3.1 %), five alternating rounds, every run ahead.
+  Whole-program devirtualization (`-fwhole-program-vtables` with ThinLTO,
+  `OptionsWPE.cmake`): a virtual call whose class has one implementation
+  in the library becomes a direct call that can be inlined; the profile
+  has no indirect-call data (value profiling is off), so PGO does not
+  promote them. libWPEWebKit exports no vtables, so every class qualifies
+  without `--lto-whole-program-visibility` (which changed nothing; lld's
+  vtable validation turns it off over woff2's vtables, built without
+  RTTI). Speedometer 11.42 against 11.28, six alternating rounds, five
+  ahead (12.13 against 11.99 in five more with the builds in different
+  directories, every run ahead); ten sites browse without a crash. C
+  needs `-fsplit-lto-unit` too, and CMake's compiler check fails on
+  `-fwhole-program-vtables` without `-flto`, so it is a compile option
+  added after `project()`. The link peaks at 30.5 GB, as before.
   Identical code folding (`--icf=safe`, 5.6 MB less code) stalled
   Speedometer at step 8 of 580 (TodoMVC-WebComponents, an empty list, no
   crash) and is not used. No gain, three alternating rounds each: ext-TSP
@@ -984,10 +997,10 @@ Measured on 30 November 2026:
 Next, in order:
 
 1. Speed and power on the phone, release builds: Speedometer 3.1 against
-   Chrome (#308: ~11.5 with the page's threads placed by core class,
-   libpas keeping empty pages 10 s, hot code linked together, ThinLTO and
-   cold blocks split out,
-   against Chrome's ~15; the rest is broad
+   Chrome (#308: ~12 with the page's threads placed by core class,
+   libpas keeping empty pages 10 s, hot code linked together, ThinLTO,
+   cold blocks split out and devirtualization, against Chrome's 15.3 the
+   same day; the rest is broad
    engine throughput, WebCore's DOM,
    layout and event paths 1.6-2.9x Chrome's on the same core; a PGO
    profile retrained on 1 Dec and rendering updates at the display's rate

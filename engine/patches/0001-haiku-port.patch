@@ -267706,10 +267706,10 @@ index 0000000000000000000000000000000000000000..e305b16e23335a0604dfd568802fe3b3
 +    SET_AND_EXPOSE_TO_BUILD(USE_SUMMIT_EXTENSIONS ON)
 +endif ()
 diff --git a/Source/cmake/OptionsWPE.cmake b/Source/cmake/OptionsWPE.cmake
-index 4e3043d6e2a063a9d12bb4865efeb5e523839414..7294984ef99a140bc51dd4d1a3958b51a039dbe6 100644
+index 4e3043d6e2a063a9d12bb4865efeb5e523839414..43e8864bf91d41928b65ec0bb742d540ef7ef734 100644
 --- a/Source/cmake/OptionsWPE.cmake
 +++ b/Source/cmake/OptionsWPE.cmake
-@@ -29,6 +29,31 @@ if (NOT TARGET SQLite3::SQLite3) # CMake < 4.3
+@@ -29,6 +29,43 @@ if (NOT TARGET SQLite3::SQLite3) # CMake < 4.3
      add_library(SQLite3::SQLite3 ALIAS SQLite::SQLite3)
  endif ()
  
@@ -267736,12 +267736,24 @@ index 4e3043d6e2a063a9d12bb4865efeb5e523839414..7294984ef99a140bc51dd4d1a3958b51
 +    # the PLT, as air/OS's engine links (OptionsHaiku.cmake: Speedometer +40%
 +    # there). Nothing interposes the engine's functions on Android.
 +    add_link_options(-Wl,-Bsymbolic-functions)
++    # With ThinLTO (tools/android/build-engine.sh), whole-program
++    # devirtualization: a virtual call whose class has only one
++    # implementation in the library becomes a direct call that can be inlined
++    # (the profile has no indirect-call data: value profiling is off).
++    # Nothing outside libWPEWebKit sees its classes (the version script
++    # exports no vtables), so they all qualify. C must split its LTO units
++    # the same way (lld: "inconsistent LTO Unit splitting"). Speedometer 3.1
++    # on a Snapdragon 8+ Gen 1: 11.42 against 11.28, six alternating rounds,
++    # five ahead (summit#308).
++    if (LTO_MODE)
++        add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:-fwhole-program-vtables>" "$<$<COMPILE_LANGUAGE:C>:-fsplit-lto-unit>")
++    endif ()
 +endif ()
 +
  if (ANDROID)
      find_package(Android REQUIRED COMPONENTS Android Log)
  
-@@ -158,8 +183,31 @@ WEBKIT_OPTION_DEPEND(ENABLE_WEBXR ENABLE_GAMEPAD)
+@@ -158,8 +195,31 @@ WEBKIT_OPTION_DEPEND(ENABLE_WEBXR ENABLE_GAMEPAD)
  
  include(GStreamerDependencies)
  
