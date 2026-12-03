@@ -162,6 +162,11 @@ systems (apt with arm64 as a foreign architecture, dnf into an empty aarch64
 root), and the `.deb`s are installed and both interfaces started in a Debian 13
 arm64 virtual machine (QEMU, emulated).
 
+Not tested yet: hardware video decoding (VA-API, NVDEC, V4L2). The build
+server's card has no decoder under nouveau, so the video above was decoded in
+software; this needs a Linux install on a machine with Intel or AMD graphics,
+NVIDIA's driver or an ARM board.
+
 ## Layout
 
 | Path | What |
