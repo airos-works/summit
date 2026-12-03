@@ -269631,10 +269631,10 @@ index 0000000000000000000000000000000000000000..e305b16e23335a0604dfd568802fe3b3
 +    SET_AND_EXPOSE_TO_BUILD(USE_SUMMIT_EXTENSIONS ON)
 +endif ()
 diff --git a/Source/cmake/OptionsWPE.cmake b/Source/cmake/OptionsWPE.cmake
-index 4e3043d6e2a063a9d12bb4865efeb5e523839414..43e8864bf91d41928b65ec0bb742d540ef7ef734 100644
+index 4e3043d6e2a063a9d12bb4865efeb5e523839414..febd583bb18c023e15fbc0675838d95d85ccbfdc 100644
 --- a/Source/cmake/OptionsWPE.cmake
 +++ b/Source/cmake/OptionsWPE.cmake
-@@ -29,6 +29,43 @@ if (NOT TARGET SQLite3::SQLite3) # CMake < 4.3
+@@ -29,6 +29,46 @@ if (NOT TARGET SQLite3::SQLite3) # CMake < 4.3
      add_library(SQLite3::SQLite3 ALIAS SQLite::SQLite3)
  endif ()
  
@@ -269647,10 +269647,13 @@ index 4e3043d6e2a063a9d12bb4865efeb5e523839414..43e8864bf91d41928b65ec0bb742d540
 +    option(SUMMIT_ANDROID_PGO_GENERATE "Instrument the engine for profile-guided optimization" OFF)
 +    set(SUMMIT_ANDROID_PGO_USE "" CACHE FILEPATH "Optimize with this .profdata")
 +    if (SUMMIT_ANDROID_PGO_GENERATE)
-+        # Without value profiling: its runtime's per-site lists are not safe
-+        # across threads, and JSC's GC helpers and the main thread looped
-+        # forever in __llvm_profile_instrument_target during Speedometer.
-+        add_compile_options(-fprofile-generate "SHELL:-mllvm -disable-vp=true")
++        # Indirect-call targets are profiled, so the optimized build turns
++        # hot indirect and virtual calls into checked direct ones (Speedometer
++        # 3.1 +4 %, summit#308); memcpy/memset sizes are not. Train with one GC
++        # marker (JSC_numberOfGCMarkers=1 in files/summit.env): with sizes
++        # profiled too and eight markers, JSC's GC helpers and the main thread
++        # once looped in __llvm_profile_instrument_target during Speedometer.
++        add_compile_options(-fprofile-generate "SHELL:-mllvm -pgo-instr-memop=false")
 +        add_compile_definitions(SUMMIT_PGO_GENERATE)
 +        add_link_options(-fprofile-generate)
 +    elseif (SUMMIT_ANDROID_PGO_USE)
@@ -269678,7 +269681,7 @@ index 4e3043d6e2a063a9d12bb4865efeb5e523839414..43e8864bf91d41928b65ec0bb742d540
  if (ANDROID)
      find_package(Android REQUIRED COMPONENTS Android Log)
  
-@@ -158,8 +195,31 @@ WEBKIT_OPTION_DEPEND(ENABLE_WEBXR ENABLE_GAMEPAD)
+@@ -158,8 +198,31 @@ WEBKIT_OPTION_DEPEND(ENABLE_WEBXR ENABLE_GAMEPAD)
  
  include(GStreamerDependencies)
  

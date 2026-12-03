@@ -163,18 +163,30 @@ Speedometer 3.1 and everyday pages:
 SUMMIT_ANDROID_PGO=generate SUMMIT_ENGINE_BUILD_DIR=$SUMMIT_ANDROID_ROOT/build/engine-arm64-pgogen \
     tools/android/build-engine.sh arm64 install          # instrumented engine
 tools/android/stage-engine.py arm64 && (cd android && ./gradlew :app:assembleDebug)
-# install it, run https://browserbench.org/Speedometer3.1/?startAutomatically=true and some sites, then:
+# install it, put JSC_numberOfGCMarkers=1 in files/summit.env, run
+# https://browserbench.org/Speedometer3.1/?startAutomatically=true twice and some sites, then:
 adb exec-out "run-as works.airos.summit tar cf - files/pgo" | tar xf - -C /tmp/pgo
 $NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-profdata merge -o summit.profdata /tmp/pgo/files/pgo/*.profraw
+# (*.profraw only: a .profraw.writing is a write cut off when Android ended the process)
 SUMMIT_ANDROID_PGO=use:summit.profdata tools/android/build-engine.sh arm64 install
 ```
 
 Android ends app processes without running exit handlers, so each process of
 the instrumented engine writes its counters itself every 10 seconds
-(`files/pgo/<pid>.profraw`, `WTF::initialize`). Value profiling is off: its
-runtime is not safe across threads and JSC's GC helpers hung in it. A change
-of `SUMMIT_ANDROID_PGO` (including leaving it out) reconfigures the build
-directory. Use the NDK's `llvm-profdata` (cerbero's `android-ndk-29`), whose
+(`files/pgo/<pid>.profraw`, `WTF::initialize`). The targets of indirect calls
+are profiled, so the optimized engine calls the hot targets of indirect and
+virtual calls directly (after a check) and can inline them; memcpy/memset
+sizes are not (`-pgo-instr-memop=false`). With every value profiled and
+JSC's eight GC markers, the helpers and the main thread once looped in the
+profiling runtime; with sizes off and one marker, Speedometer completes (at
+about 6). The 3 Dec 2026 profile (`summit-android-arm64-20261203.profdata`
+on the build server, CI's `SUMMIT_ANDROID_PGO_PROFILE`; two Speedometer
+runs and six scrolled sites, `kit/vp-train.sh`) scored 11.98 against 11.49
+for the 29 Nov one without indirect-call data, five alternating rounds,
+every run ahead (#308). Ninja does not track the profile's contents: a new
+profile needs a new file name, so the flags change and everything is
+recompiled. A change of `SUMMIT_ANDROID_PGO` (including leaving it out)
+reconfigures the build directory. Use the NDK's `llvm-profdata` (cerbero's `android-ndk-29`), whose
 profile format matches the compiler's.
 
 ## The app
@@ -1001,10 +1013,11 @@ Measured on 30 November 2026:
 Next, in order:
 
 1. Speed and power on the phone, release builds: Speedometer 3.1 against
-   Chrome (#308: ~12 with the page's threads placed by core class,
-   libpas keeping empty pages 10 s, hot code linked together, ThinLTO,
-   cold blocks split out and devirtualization, against Chrome's 15.3 the
-   same day; the rest is broad
+   Chrome (#308: Summit 11.8 against Chrome's 15.3, alternating, on 3 Dec,
+   before devirtualization (+1.2 %) and indirect-call profiles (+4.2 %), so
+   ~12.5 now; from ~5.3 with the page's threads placed by core class, libpas
+   keeping empty pages 10 s, hot code linked together, ThinLTO, cold blocks
+   split out and those two; the rest is broad
    engine throughput, WebCore's DOM,
    layout and event paths 1.6-2.9x Chrome's on the same core; a PGO
    profile retrained on 1 Dec and rendering updates at the display's rate

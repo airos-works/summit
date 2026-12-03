@@ -32,7 +32,7 @@ env:
   SUMMIT_ANDROID_ROOT: /data3/airos/summit-android-ci
   SUMMIT_ANDROID_SDK_DIR: /data2/android
   SUMMIT_ANDROID_JOBS: '32'
-  SUMMIT_ANDROID_PGO_PROFILE: /data3/airos/summit-android/pgo/summit-android-arm64.profdata
+  SUMMIT_ANDROID_PGO_PROFILE: /data3/airos/summit-android/pgo/summit-android-arm64-20261203.profdata
 
 jobs:
   apk:
