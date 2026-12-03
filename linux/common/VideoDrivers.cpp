@@ -1,0 +1,96 @@
+// Summit for Linux: video settings for the GPU the interface draws with (VideoDrivers.h).
+#include "VideoDrivers.h"
+
+#include <glib.h>
+#include <sys/stat.h>
+#include <sys/sysmacros.h>
+
+#include <cstdlib>
+#include <cstring>
+#include <string>
+
+namespace summit::desktop {
+
+namespace {
+
+// The kernel driver of a DRM device node ("nouveau", "i915", "amdgpu"...).
+std::string KernelDriver(const char* node)
+{
+    struct stat info;
+    if (!node || stat(node, &info) || !S_ISCHR(info.st_mode))
+        return {};
+    char path[64];
+    snprintf(path, sizeof(path), "/sys/dev/char/%u:%u/device/driver", major(info.st_rdev), minor(info.st_rdev));
+    char* target = g_file_read_link(path, nullptr);
+    if (!target)
+        return {};
+    char* name = g_path_get_basename(target);
+    std::string driver = name;
+    g_free(name);
+    g_free(target);
+    return driver;
+}
+
+// The lowest-numbered render node: GStreamer's VA plugin names the elements of
+// the first device it finds vah264dec..., and the others varenderD129h264dec...
+std::string FirstRenderNode()
+{
+    GDir* dir = g_dir_open("/dev/dri", 0, nullptr);
+    if (!dir)
+        return {};
+    long first = -1;
+    while (const char* name = g_dir_read_name(dir)) {
+        if (strncmp(name, "renderD", 7))
+            continue;
+        long number = strtol(name + 7, nullptr, 10);
+        if (first < 0 || number < first)
+            first = number;
+    }
+    g_dir_close(dir);
+    return first < 0 ? std::string() : "/dev/dri/renderD" + std::to_string(first);
+}
+
+} // namespace
+
+void ConfigureVideoForDisplay(WPEDisplay* display)
+{
+    WPEDRMDevice* device = display ? wpe_display_get_drm_device(display) : nullptr;
+    if (!device)
+        return; // pages are drawn on the CPU: the engine uses no DMA-BUFs for video
+    const char* node = wpe_drm_device_get_render_node(device);
+    if (!node)
+        node = wpe_drm_device_get_primary_node(device);
+    if (KernelDriver(node) != "nouveau")
+        return;
+    const char* keep = g_getenv("SUMMIT_NOUVEAU_VIDEO");
+    if (keep && !strcmp(keep, "1"))
+        return;
+
+    // Frames reach the engine in GL memory (glupload) instead of DMA-BUFs.
+    g_setenv("WEBKIT_GST_DMABUF_SINK_DISABLED", "1", FALSE);
+
+    // No VA-API decoder of this device: software decoders (libav, libvpx,
+    // dav1d) take their place. Ranks set in GST_PLUGIN_FEATURE_RANK already
+    // come after these and win.
+    static const char* const codecs[] = { "h264", "h265", "h266", "mpeg2", "vp8", "vp9", "av1", "jpeg" };
+    char* base = g_path_get_basename(node);
+    std::string prefix = std::string("va") + base;
+    g_free(base);
+    const bool first = node == FirstRenderNode();
+    std::string ranks;
+    for (const char* codec : codecs) {
+        for (const std::string& name : { prefix, first ? std::string("va") : std::string() }) {
+            if (name.empty())
+                continue;
+            if (!ranks.empty())
+                ranks += ',';
+            ranks += name + codec + "dec:NONE";
+        }
+    }
+    if (const char* set = g_getenv("GST_PLUGIN_FEATURE_RANK"); set && *set)
+        ranks += std::string(",") + set;
+    g_setenv("GST_PLUGIN_FEATURE_RANK", ranks.c_str(), TRUE);
+    g_message("Summit: %s is driven by nouveau: video is decoded on the CPU (SUMMIT_NOUVEAU_VIDEO=1 to use its VA-API decoders)", node);
+}
+
+} // namespace summit::desktop

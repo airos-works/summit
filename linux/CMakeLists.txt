@@ -47,7 +47,8 @@ target_link_libraries(summit_core PUBLIC "${SUMMIT_CURL_LIBRARY}" OpenSSL::SSL O
 
 # ---------------------------------------------------------------- the shared browser
 
-add_library(summit_desktop STATIC common/Browser.cpp common/Downloads.cpp common/Extensions.cpp common/Keymap.cpp)
+add_library(summit_desktop STATIC common/Browser.cpp common/Downloads.cpp common/Extensions.cpp common/Keymap.cpp
+    common/VideoDrivers.cpp)
 target_include_directories(summit_desktop PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_compile_options(summit_desktop PRIVATE -Wall -Wno-unused-parameter)
 target_link_libraries(summit_desktop PUBLIC summit_core PkgConfig::SUMMIT_ENGINE PkgConfig::SUMMIT_GLIB)

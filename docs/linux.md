@@ -63,7 +63,12 @@ hardware where the machine can:
   compositor as DMA-BUFs. Fedora's own Mesa leaves out H.264 and HEVC in
   VA-API: install `mesa-va-drivers-freeworld` (and `intel-media-driver` for
   Intel) from RPM Fusion, and `gstreamer1-plugin-openh264` or
-  `gstreamer1-plugin-libav` for software decoding.
+  `gstreamer1-plugin-libav` for software decoding. On nouveau (NVIDIA cards
+  without NVIDIA's driver) video decodes on the CPU and reaches the engine in
+  GL memory: Mesa's nouveau VA-API decoders crash the process that decodes,
+  and frames in system-memory DMA-BUFs (GStreamer's udmabuf) show as garbage,
+  seconds late (`linux/common/VideoDrivers.h`; `SUMMIT_NOUVEAU_VIDEO=1` keeps
+  GStreamer's defaults, to try a newer Mesa).
 - **WebRTC** uses the same encoders and decoders, and PipeWire for cameras and
   screen sharing (through the desktop portal).
 
@@ -162,16 +167,23 @@ systems (apt with arm64 as a foreign architecture, dnf into an empty aarch64
 root), and the `.deb`s are installed and both interfaces started in a Debian 13
 arm64 virtual machine (QEMU, emulated).
 
-Not tested yet: hardware video decoding (VA-API, NVDEC, V4L2). The build
-server's card has no decoder under nouveau, so the video above was decoded in
-software; this needs a Linux install on a machine with Intel or AMD graphics,
-NVIDIA's driver or an ARM board.
+On hardware: Ubuntu 26.04.1 on a Xeon workstation with a GeForce GT 710
+(Mesa 26.0, nouveau, with NVIDIA's extracted video firmware), the CI packages,
+in GNOME (Wayland, 100%) and Plasma 6 (Wayland, 200%). Pages, canvases and
+WebGL 2 draw on the GPU at 60 frames a second; a 1080p30 H.264 and a 1080p30
+VP9 video play side by side without dropped frames, decoded on the CPU (about
+two cores). The card's VA-API decoders (H.264, MPEG-2, VC-1) crash GStreamer
+on their own (`vah264dec ! fakesink`), so Summit leaves them out on nouveau
+(above).
+
+Not tested yet: VA-API on Intel and AMD, NVDEC with NVIDIA's driver, V4L2 on
+ARM boards.
 
 ## Layout
 
 | Path | What |
 |---|---|
-| `linux/common` | the browser both interfaces share (`Browser.h`), downloads (`Downloads.h`), extensions (`Extensions.h`), keyboard state |
+| `linux/common` | the browser both interfaces share (`Browser.h`), downloads (`Downloads.h`), extensions (`Extensions.h`), keyboard state, video settings per GPU driver (`VideoDrivers.h`) |
 | `linux/gnome` | GTK 4 interface and its WPE platform (`WebViewWidget`) |
 | `linux/kde` | Qt 6 interface and its WPE platform (`WPEDisplayQt`, `WebViewWidget`) |
 | `linux/data` | desktop entry, AppStream data, launcher, AppArmor profile |

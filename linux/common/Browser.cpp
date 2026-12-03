@@ -1,5 +1,6 @@
 // Summit for Linux: the browser both desktop interfaces share (Browser.h).
 #include "Browser.h"
+#include "VideoDrivers.h"
 
 #include "core/Address.h"
 #include "core/LoadError.h"
@@ -246,6 +247,8 @@ std::string Browser::start(WPEDisplay* display)
 std::string Browser::open(WPEDisplay* display)
 {
     fDisplay = display;
+    // Before the first web process, which inherits the environment it sets.
+    ConfigureVideoForDisplay(display);
     fConfigDir = XdgDirectory(g_get_user_config_dir());
     fDataDir = XdgDirectory(g_get_user_data_dir());
     fCacheDir = XdgDirectory(g_get_user_cache_dir());
