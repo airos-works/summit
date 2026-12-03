@@ -36086,7 +36086,7 @@ index 0000000000000000000000000000000000000000..b6065c4fc8c51c594bde92ba41dd7146
 +
 +} // namespace WebCore
 diff --git a/Source/WebCore/css/CSSFontFace.cpp b/Source/WebCore/css/CSSFontFace.cpp
-index 27e5316e457d7bb6d8caa5829915c3bcb238d5fc..fd67fe556ab8afd504b49fa3d7c49795163511a9 100644
+index 27e5316e457d7bb6d8caa5829915c3bcb238d5fc..07ad13c990e739ddceb654620278a73c5f548d2a 100644
 --- a/Source/WebCore/css/CSSFontFace.cpp
 +++ b/Source/WebCore/css/CSSFontFace.cpp
 @@ -26,6 +26,8 @@
@@ -36107,7 +36107,7 @@ index 27e5316e457d7bb6d8caa5829915c3bcb238d5fc..fd67fe556ab8afd504b49fa3d7c49795
 +    // fonts every Summit has.
 +    if (context && context->advancedPrivacyProtections().contains(AdvancedPrivacyProtections::FingerprintingProtections))
 +        result->m_allowUserInstalledFonts = AllowUserInstalledFonts::No;
-+#if PLATFORM(HAIKU)
++#if PLATFORM(HAIKU) || OS(ANDROID)
 +    else
 +        result->m_allowUserInstalledFonts = AllowUserInstalledFonts::Yes;
 +#endif
@@ -36116,7 +36116,7 @@ index 27e5316e457d7bb6d8caa5829915c3bcb238d5fc..fd67fe556ab8afd504b49fa3d7c49795
      return result;
  }
 diff --git a/Source/WebCore/css/CSSFontFaceSet.cpp b/Source/WebCore/css/CSSFontFaceSet.cpp
-index c8beb723de96daab7179cd34b3a122c185c48625..33864a49f33d6c56bce9aa25517121a26faf5929 100644
+index c8beb723de96daab7179cd34b3a122c185c48625..d80fd152e5bbad47dc0a0c66a02e81acc5c96bf9 100644
 --- a/Source/WebCore/css/CSSFontFaceSet.cpp
 +++ b/Source/WebCore/css/CSSFontFaceSet.cpp
 @@ -27,6 +27,8 @@
@@ -36151,7 +36151,7 @@ index c8beb723de96daab7179cd34b3a122c185c48625..33864a49f33d6c56bce9aa25517121a2
 +    // friends see only the fonts every Summit has.
 +    if (protect(owningFontSelector->scriptExecutionContext())->advancedPrivacyProtections().contains(AdvancedPrivacyProtections::FingerprintingProtections))
 +        allowUserInstalledFonts = AllowUserInstalledFonts::No;
-+#if PLATFORM(HAIKU)
++#if PLATFORM(HAIKU) || OS(ANDROID)
 +    else
 +        allowUserInstalledFonts = AllowUserInstalledFonts::Yes;
 +#endif
@@ -37303,7 +37303,7 @@ index 59878d7cfaa99666672e3053bf15d691a5ca4ca9..8287bd0a44872a9d8c3f2f7bb28d7b5c
  
  private:
 diff --git a/Source/WebCore/dom/Document.cpp b/Source/WebCore/dom/Document.cpp
-index 79f2bcbc106c7c43e8a971816c183dcc00610b83..b29a109ce0f79f7343af279fa7d0114c09d6de93 100644
+index 79f2bcbc106c7c43e8a971816c183dcc00610b83..1d398968162f860c505af2f24ef4a6b6dd2cd649 100644
 --- a/Source/WebCore/dom/Document.cpp
 +++ b/Source/WebCore/dom/Document.cpp
 @@ -384,6 +384,7 @@
@@ -37861,10 +37861,10 @@ index 79f2bcbc106c7c43e8a971816c183dcc00610b83..b29a109ce0f79f7343af279fa7d0114c
          auto allowUserInstalledFonts = settings().shouldAllowUserInstalledFonts() ? AllowUserInstalledFonts::Yes : AllowUserInstalledFonts::No;
 +#if USE(SUMMIT)
 +        // Fingerprinting protection (Summit #323): only fonts every Summit
-+        // has. On Haiku nothing else limits the fonts.
++        // has. On Haiku and Android nothing else limits the fonts.
 +        if (advancedPrivacyProtections().contains(AdvancedPrivacyProtections::FingerprintingProtections))
 +            allowUserInstalledFonts = AllowUserInstalledFonts::No;
-+#if PLATFORM(HAIKU)
++#if PLATFORM(HAIKU) || OS(ANDROID)
 +        else
 +            allowUserInstalledFonts = AllowUserInstalledFonts::Yes;
 +#endif
@@ -56106,16 +56106,17 @@ index 57de5441202769d918eec1c450ece114435d9bd8..5ff757b07b9a1a3eef5caced7fdefb37
      const RefPtr<cairo_font_face_t> m_fontFace;
  #elif USE(SKIA)
 diff --git a/Source/WebCore/platform/graphics/FontDescription.cpp b/Source/WebCore/platform/graphics/FontDescription.cpp
-index a221b6418717c1027ccda7a8ccffe6725cb5d46e..c1ff02f56cdc831f26e59dafab30703b809d62a6 100644
+index a221b6418717c1027ccda7a8ccffe6725cb5d46e..b89e1edd45907fddd3c9feb3676dfd7579fb5c63 100644
 --- a/Source/WebCore/platform/graphics/FontDescription.cpp
 +++ b/Source/WebCore/platform/graphics/FontDescription.cpp
-@@ -65,7 +65,13 @@ FontDescription::FontDescription()
+@@ -65,7 +65,14 @@ FontDescription::FontDescription()
      , m_variantEastAsianRuby(std::to_underlying(FontVariantEastAsianRuby::Normal))
      , m_variantEmoji(std::to_underlying(FontVariantEmoji::Normal))
      , m_opticalSizing(std::to_underlying(FontOpticalSizing::Auto))
-+#if USE(SUMMIT) && PLATFORM(HAIKU)
-+    // On Haiku the flag is fingerprinting protection's (Summit #323): No
-+    // limits a page to the fonts every Summit has. Nothing else sets it.
++#if USE(SUMMIT) && (PLATFORM(HAIKU) || OS(ANDROID))
++    // On Haiku and Android the flag is fingerprinting protection's (Summit
++    // #323, #350): No limits a page to the fonts every Summit has. Nothing
++    // else sets it.
 +    , m_shouldAllowUserInstalledFonts(std::to_underlying(AllowUserInstalledFonts::Yes))
 +#else
      , m_shouldAllowUserInstalledFonts(std::to_underlying(AllowUserInstalledFonts::No))
@@ -84453,7 +84454,7 @@ index 34d8abe7e20ce6253a0b968d52c127c65871f37d..bb00556fd75e5953568a5eee7c897cd6
      auto shapeFunction = [&](const HBRun& run) {
          hb_buffer_set_cluster_level(buffer.get(), HB_BUFFER_CLUSTER_LEVEL_CHARACTERS);
 diff --git a/Source/WebCore/platform/graphics/skia/FontCacheSkia.cpp b/Source/WebCore/platform/graphics/skia/FontCacheSkia.cpp
-index 74cfeb60ac3daa537785693be3917358aa26a2b5..b6e11b3ffa915af9de0f65eade824d1b393fa29d 100644
+index 74cfeb60ac3daa537785693be3917358aa26a2b5..1753bf624bbcb460c62f75a509471a122163c29e 100644
 --- a/Source/WebCore/platform/graphics/skia/FontCacheSkia.cpp
 +++ b/Source/WebCore/platform/graphics/skia/FontCacheSkia.cpp
 @@ -30,7 +30,16 @@
@@ -84573,7 +84574,7 @@ index 74cfeb60ac3daa537785693be3917358aa26a2b5..b6e11b3ffa915af9de0f65eade824d1b
          fontDescription.orientation(), fontDescription.widthVariant(), fontDescription.textRenderingMode(), computeFeatures(fontDescription, { }));
      return fontForPlatformData(platformData);
  }
-@@ -411,13 +470,261 @@ static bool isUnsupportedFamilyFont(const AtomString& family)
+@@ -411,13 +470,295 @@ static bool isUnsupportedFamilyFont(const AtomString& family)
          || family == "-apple-system-font";
  }
  
@@ -84807,6 +84808,32 @@ index 74cfeb60ac3daa537785693be3917358aa26a2b5..b6e11b3ffa915af9de0f65eade824d1b
 +}
 +#endif
 +
++#if OS(ANDROID) && USE(SUMMIT)
++// Fingerprinting protection (Summit #323, #350): the families a protected
++// page may name are those of AOSP's fonts.xml, which every Android has (the
++// device's own fonts may stand behind them), not the families a device maker
++// added. Glyphs none of a page's fonts has still come from any installed
++// font (system fallback), as in Safari.
++static bool androidIsSharedFamily(const String& family)
++{
++    static constexpr ASCIILiteral shared[] = {
++        "sans-serif"_s, "arial"_s, "helvetica"_s, "tahoma"_s, "verdana"_s,
++        "sans-serif-thin"_s, "sans-serif-light"_s, "sans-serif-medium"_s, "sans-serif-black"_s,
++        "sans-serif-condensed"_s, "sans-serif-condensed-light"_s, "sans-serif-condensed-medium"_s,
++        "serif"_s, "serif-bold"_s, "times"_s, "times new roman"_s, "palatino"_s, "georgia"_s, "baskerville"_s,
++        "goudy"_s, "fantasy"_s, "ITC Stone Serif"_s,
++        "monospace"_s, "sans-serif-monospace"_s, "monaco"_s, "serif-monospace"_s, "courier"_s, "courier new"_s,
++        "casual"_s, "cursive"_s, "sans-serif-smallcaps"_s, "source-sans-pro"_s, "source-sans-pro-semi-bold"_s,
++        "roboto-flex"_s,
++    };
++    for (auto name : shared) {
++        if (equalIgnoringASCIICase(family, name))
++            return true;
++    }
++    return false;
++}
++#endif
++
  std::unique_ptr<FontPlatformData> FontCache::createFontPlatformData(const FontDescription& fontDescription, const AtomString& family, const FontCreationContext& fontCreationContext, OptionSet<FontLookupOptions> options)
  {
      if (isUnsupportedFamilyFont(family))
@@ -84814,7 +84841,7 @@ index 74cfeb60ac3daa537785693be3917358aa26a2b5..b6e11b3ffa915af9de0f65eade824d1b
      auto familyName = getFamilyNameStringFromFamily(family);
      auto skFontStyle = skiaFontStyle(fontDescription);
 -    auto typeface = fontManager().matchFamilyStyle(familyName.utf8().legacyCStringPointer(), skFontStyle);
-+#if PLATFORM(HAIKU) && USE(SUMMIT)
++#if (PLATFORM(HAIKU) || OS(ANDROID)) && USE(SUMMIT)
 +    // Fingerprinting protection (Summit #323): only the families every
 +    // Summit has; cached apart from the unrestricted matches.
 +    bool sharedFamiliesOnly = fontDescription.shouldAllowUserInstalledFonts() == AllowUserInstalledFonts::No;
@@ -84828,6 +84855,14 @@ index 74cfeb60ac3daa537785693be3917358aa26a2b5..b6e11b3ffa915af9de0f65eade824d1b
 +        addResult.iterator->value = haikuMatchFamilyStyle(fontManager(), familyName, skFontStyle, sharedFamiliesOnly);
 +#elif PLATFORM(HAIKU)
 +        addResult.iterator->value = haikuMatchFamilyStyle(fontManager(), familyName, skFontStyle);
++#elif OS(ANDROID) && USE(SUMMIT)
++        // system-ui and its kin stand for the system's font, as on Haiku.
++        bool systemFamily = false;
++#if ENABLE(WPE_PLATFORM)
++        systemFamily = isSystemUIFamilyFont(family);
++#endif
++        if (!sharedFamiliesOnly || systemFamily || androidIsSharedFamily(familyName))
++            addResult.iterator->value = fontManager().matchFamilyStyle(familyName.utf8().legacyCStringPointer(), skFontStyle);
 +#else
 +        addResult.iterator->value = fontManager().matchFamilyStyle(familyName.utf8().legacyCStringPointer(), skFontStyle);
 +#endif
@@ -84836,7 +84871,7 @@ index 74cfeb60ac3daa537785693be3917358aa26a2b5..b6e11b3ffa915af9de0f65eade824d1b
      if (!typeface)
          return nullptr;
  
-@@ -449,6 +756,10 @@ void FontCache::platformReleaseNoncriticalMemory()
+@@ -449,6 +790,10 @@ void FontCache::platformReleaseNoncriticalMemory()
  
  void FontCache::platformInvalidate()
  {
@@ -126085,7 +126120,7 @@ index 50b6c9a78a84ec75f7c7577fb98e8c1f2bcd1b16..88a43e791456d6123cc46a951edbc6e7
      : m_ownedRuleSet(RuleSet::create())
      , m_ruleSets({ { m_ownedRuleSet } })
 diff --git a/Source/WebCore/style/StyleResolveForDocument.cpp b/Source/WebCore/style/StyleResolveForDocument.cpp
-index ba5f8bd3e692828a1997707268f237f844817e7f..4afcdea2f9de6ee0191e56bae23f94df4da89fdc 100644
+index ba5f8bd3e692828a1997707268f237f844817e7f..bc6cab6a003a1b9d454445c3f8601e4063d2ac58 100644
 --- a/Source/WebCore/style/StyleResolveForDocument.cpp
 +++ b/Source/WebCore/style/StyleResolveForDocument.cpp
 @@ -29,6 +29,8 @@
@@ -126103,10 +126138,10 @@ index ba5f8bd3e692828a1997707268f237f844817e7f..4afcdea2f9de6ee0191e56bae23f94df
          fontDescription.setShouldAllowUserInstalledFonts(settings.shouldAllowUserInstalledFonts() ? AllowUserInstalledFonts::Yes : AllowUserInstalledFonts::No);
 +#if USE(SUMMIT)
 +        // Fingerprinting protection (Summit #323): only fonts every Summit
-+        // has. On Haiku nothing else limits the fonts.
++        // has. On Haiku and Android nothing else limits the fonts.
 +        if (document.advancedPrivacyProtections().contains(AdvancedPrivacyProtections::FingerprintingProtections))
 +            fontDescription.setShouldAllowUserInstalledFonts(AllowUserInstalledFonts::No);
-+#if PLATFORM(HAIKU)
++#if PLATFORM(HAIKU) || OS(ANDROID)
 +        else
 +            fontDescription.setShouldAllowUserInstalledFonts(AllowUserInstalledFonts::Yes);
 +#endif
@@ -126115,7 +126150,7 @@ index ba5f8bd3e692828a1997707268f237f844817e7f..4afcdea2f9de6ee0191e56bae23f94df
          fontDescription.setKeywordSizeFromIdentifier(CSSValueMedium);
          int size = fontSizeForKeyword(CSSValueMedium, false, document);
 diff --git a/Source/WebCore/style/StyleResolver.cpp b/Source/WebCore/style/StyleResolver.cpp
-index 6843778af9b444f5d511e65853ff4748a9478757..9c6053ca7120edad0b478849ce1bb2372b1f722e 100644
+index 6843778af9b444f5d511e65853ff4748a9478757..9e47b8d2c64808827307fd1eb4c045ce81037ba7 100644
 --- a/Source/WebCore/style/StyleResolver.cpp
 +++ b/Source/WebCore/style/StyleResolver.cpp
 @@ -30,6 +30,8 @@
@@ -126145,10 +126180,10 @@ index 6843778af9b444f5d511e65853ff4748a9478757..9c6053ca7120edad0b478849ce1bb237
      fontDescription.setShouldAllowUserInstalledFonts(settings().shouldAllowUserInstalledFonts() ? AllowUserInstalledFonts::Yes : AllowUserInstalledFonts::No);
 +#if USE(SUMMIT)
 +    // Fingerprinting protection (Summit #323): only fonts every Summit has.
-+    // On Haiku nothing else limits the fonts.
++    // On Haiku and Android nothing else limits the fonts.
 +    if (document().advancedPrivacyProtections().contains(AdvancedPrivacyProtections::FingerprintingProtections))
 +        fontDescription.setShouldAllowUserInstalledFonts(AllowUserInstalledFonts::No);
-+#if PLATFORM(HAIKU)
++#if PLATFORM(HAIKU) || OS(ANDROID)
 +    else
 +        fontDescription.setShouldAllowUserInstalledFonts(AllowUserInstalledFonts::Yes);
 +#endif
@@ -139349,6 +139384,379 @@ index 0000000000000000000000000000000000000000..9028ac92d50c26aa2ccbbb2d773a06e1
 +} // namespace WebKit
 +
 +#endif
+diff --git a/Source/WebKit/Platform/summit/SummitFingerprinting.cpp b/Source/WebKit/Platform/summit/SummitFingerprinting.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..2bdd8d139e574c68c72672823728fa05458c679f
+--- /dev/null
++++ b/Source/WebKit/Platform/summit/SummitFingerprinting.cpp
+@@ -0,0 +1,94 @@
++/*
++ * Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause
++ */
++
++#include "config.h"
++#include "SummitFingerprinting.h"
++
++#include "ScriptTrackingPrivacyFilter.h"
++#include "WebProcessMessages.h"
++#include "WebProcessPool.h"
++#include <WebCore/RegistrableDomain.h>
++#include <limits>
++#include <pal/crypto/CryptoDigest.h>
++#include <span>
++#include <wtf/CryptographicallyRandomNumber.h>
++#include <wtf/NeverDestroyed.h>
++#include <wtf/RunLoop.h>
++#include <wtf/URL.h>
++#include <wtf/text/CString.h>
++
++namespace WebKit {
++
++SummitFingerprintingSecret makeSummitFingerprintingSecret()
++{
++    SummitFingerprintingSecret secret;
++    cryptographicallyRandomValues(std::span { secret });
++    return secret;
++}
++
++uint64_t summitFingerprintingSalt(const SummitFingerprintingSecret& secret, const URL& url)
++{
++    auto host = url.host().toString();
++    WebCore::RegistrableDomain domain { url };
++    auto site = (domain.isEmpty() ? host : domain.string()).convertToASCIILowercase().utf8();
++
++    // HMAC-SHA256 (RFC 2104) of the site, keyed by the context's secret.
++    constexpr size_t blockSize = 64;
++    std::array<uint8_t, blockSize> innerPad;
++    std::array<uint8_t, blockSize> outerPad;
++    innerPad.fill(0x36);
++    outerPad.fill(0x5c);
++    for (size_t i = 0; i < secret.size(); ++i) {
++        innerPad[i] ^= secret[i];
++        outerPad[i] ^= secret[i];
++    }
++    auto inner = PAL::Crypto::CryptoDigest::create(PAL::Crypto::CryptoDigest::Algorithm::SHA_256);
++    inner->addBytes(std::span<const uint8_t> { innerPad });
++    inner->addBytes(byteCast<uint8_t>(site.span()));
++    auto innerHash = inner->computeHash();
++    auto outer = PAL::Crypto::CryptoDigest::create(PAL::Crypto::CryptoDigest::Algorithm::SHA_256);
++    outer->addBytes(std::span<const uint8_t> { outerPad });
++    outer->addBytes(innerHash.span());
++    auto hash = outer->computeHash();
++    uint64_t salt = 0;
++    for (size_t i = 0; i < sizeof(uint64_t) && i < hash.size(); ++i)
++        salt = (salt << 8) | hash[i];
++    // 0 means "testing" to the canvas noise (no noise), and int64_t's
++    // maximum is the canvas's "no salt" marker.
++    if (!salt || salt == static_cast<uint64_t>(std::numeric_limits<int64_t>::max()))
++        salt = 1;
++    return salt;
++}
++
++static ScriptTrackingPrivacyRules& scriptRules()
++{
++    static NeverDestroyed<ScriptTrackingPrivacyRules> rules;
++    return rules;
++}
++
++void setSummitFingerprintingScriptHosts(const Vector<String>& sites)
++{
++    ASSERT(RunLoop::isMain());
++    ScriptTrackingPrivacyRules rules;
++    for (auto& host : sites) {
++        auto site = host.trim(isASCIIWhitespace<char16_t>).convertToASCIILowercase();
++        if (!site.isEmpty())
++            rules.thirdPartyTopDomains.append({ WTF::move(site), { } });
++    }
++    scriptRules() = rules;
++    // An empty list leaves a web process's filter as it was: none matches
++    // a host that is not a site, so send that instead.
++    if (rules.isEmpty())
++        rules.thirdPartyTopDomains.append({ "invalid."_s, { } });
++    for (auto& pool : WebProcessPool::allProcessPools())
++        pool->sendToAllProcesses(Messages::WebProcess::UpdateScriptTrackingPrivacyFilter(rules));
++}
++
++ScriptTrackingPrivacyRules summitFingerprintingScriptRules()
++{
++    ASSERT(RunLoop::isMain());
++    return scriptRules();
++}
++
++} // namespace WebKit
+diff --git a/Source/WebKit/Platform/summit/SummitFingerprinting.h b/Source/WebKit/Platform/summit/SummitFingerprinting.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..24f54f9575bad428a5eaf2a131ee9bca7361daed
+--- /dev/null
++++ b/Source/WebKit/Platform/summit/SummitFingerprinting.h
+@@ -0,0 +1,38 @@
++/*
++ * Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause
++ */
++
++#pragma once
++
++#include <array>
++#include <cstdint>
++#include <wtf/Forward.h>
++
++namespace WebKit {
++
++struct ScriptTrackingPrivacyRules;
++
++// Summit's fingerprinting protection (#322, #323), the parts air/OS
++// (UIProcess/haiku) and WPE (Android, SummitFingerprintingWPE.cpp) share.
++
++// A browsing context's secret: 32 random bytes, made when the context first
++// protects a page. The normal profile, each private session and each
++// container have their own, so a new session reads other values.
++using SummitFingerprintingSecret = std::array<uint8_t, 32>;
++SummitFingerprintingSecret makeSummitFingerprintingSecret();
++
++// The noise salt of url's site under secret: the first 8 bytes of
++// HMAC-SHA256(secret, site), site being the registrable domain (else the
++// host), lower-cased. Never 0 (the canvas code's "no noise") nor INT64_MAX
++// (its "no salt"). So the same site reads the same values in every tab of
++// the context, and frames read with their top-level page's salt.
++uint64_t summitFingerprintingSalt(const SummitFingerprintingSecret&, const URL&);
++
++// The known-fingerprinting-scripts list (resources/fingerprinting/
++// script-sites.txt, one site per line) as the web processes' script tracking
++// privacy rules: every process of every pool gets them now, and new ones in
++// their creation parameters (summitFingerprintingScriptRules()).
++void setSummitFingerprintingScriptHosts(const Vector<String>& sites);
++ScriptTrackingPrivacyRules summitFingerprintingScriptRules();
++
++} // namespace WebKit
+diff --git a/Source/WebKit/Platform/summit/SummitFingerprintingWPE.cpp b/Source/WebKit/Platform/summit/SummitFingerprintingWPE.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..7fcc938d5c6f5034bee1cecf405cf430b5aab4ee
+--- /dev/null
++++ b/Source/WebKit/Platform/summit/SummitFingerprintingWPE.cpp
+@@ -0,0 +1,182 @@
++/*
++ * Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause
++ */
++
++#include "config.h"
++#include "SummitFingerprintingWPE.h"
++
++#if USE(SUMMIT) && PLATFORM(WPE) && ENABLE(2022_GLIB_API)
++
++#include "APINavigationAction.h"
++#include "APIPageConfiguration.h"
++#include "APIWebsitePolicies.h"
++#include "SummitFingerprinting.h"
++#include "WebFrameProxy.h"
++#include "WebKitNetworkSessionPrivate.h"
++#include "WebPageProxy.h"
++#include <WebCore/AdvancedPrivacyProtections.h>
++#include <cstdlib>
++#include <cstring>
++#include <optional>
++#include <wtf/HashMap.h>
++#include <wtf/RunLoop.h>
++#include <wtf/glib/GUniquePtr.h>
++#include <wtf/text/StringHash.h>
++#include <wtf/text/WTFString.h>
++
++namespace WebKit {
++
++namespace {
++
++// A network session's choices and secret, kept with the session object.
++struct SessionFingerprinting {
++    WTF_DEPRECATED_MAKE_FAST_ALLOCATED(SessionFingerprinting);
++public:
++    // "*" (the default) and sites (lower-case host names, covering their
++    // subdomains): 1 protected, 0 not.
++    HashMap<String, int32_t> sites;
++    std::optional<SummitFingerprintingSecret> secret;
++};
++
++GQuark sessionQuark()
++{
++    static GQuark quark = g_quark_from_static_string("summit-fingerprinting");
++    return quark;
++}
++
++SessionFingerprinting* sessionFingerprinting(WebKitNetworkSession* session, bool create)
++{
++    if (!session)
++        return nullptr;
++    auto* state = static_cast<SessionFingerprinting*>(g_object_get_qdata(G_OBJECT(session), sessionQuark()));
++    if (!state && create) {
++        state = new SessionFingerprinting;
++        g_object_set_qdata_full(G_OBJECT(session), sessionQuark(), state, [](gpointer data) {
++            delete static_cast<SessionFingerprinting*>(data);
++        });
++    }
++    return state;
++}
++
++// The site's choice (its own entry or a parent domain's), else the
++// default; as WebViewContextHaiku::fingerprintingProtectionFor.
++bool protects(const SessionFingerprinting& state, const String& host)
++{
++    // SUMMIT_FINGERPRINTING_PROTECTION=0 or 1 overrides the choices for
++    // every site (testing).
++    static const std::optional<bool> forced = []() -> std::optional<bool> {
++        const char* value = getenv("SUMMIT_FINGERPRINTING_PROTECTION");
++        if (!value || !*value)
++            return std::nullopt;
++        return strcmp(value, "0");
++    }();
++    if (forced)
++        return *forced;
++    String name = host.convertToASCIILowercase();
++    while (!name.isEmpty()) {
++        if (auto found = state.sites.find(name); found != state.sites.end())
++            return found->value > 0;
++        auto dot = name.find('.');
++        if (dot == notFound)
++            break;
++        name = name.substring(dot + 1);
++    }
++    auto fallback = state.sites.find("*"_s);
++    return fallback != state.sites.end() && fallback->value > 0;
++}
++
++bool isExtensionPage(WebPageProxy& page)
++{
++#if ENABLE(WK_WEB_EXTENSIONS)
++    return !page.configuration().requiredWebExtensionBaseURL().isEmpty();
++#else
++    UNUSED_PARAM(page);
++    return false;
++#endif
++}
++
++} // namespace
++
++RefPtr<API::WebsitePolicies> summitFingerprintingNavigationPolicies(WebKitNetworkSession* session, WebPageProxy& page, API::NavigationAction& action, API::WebsitePolicies* given)
++{
++    ASSERT(RunLoop::isMain());
++    RefPtr<API::WebsitePolicies> policies = given;
++    // Only main-frame http(s) navigations; never extension pages, nor
++    // WebDriver's, whose tests compare exact pixels and values. Frames and
++    // workers read with their top-level page's salt.
++    if (!action.targetFrame() || !action.targetFrame()->isMainFrame() || page.isControlledByAutomation() || isExtensionPage(page))
++        return policies;
++    const auto& url = action.request().url();
++    auto host = url.host().toString();
++    auto* state = sessionFingerprinting(session, false);
++    if (!url.protocolIsInHTTPFamily() || host.isEmpty() || !state || !protects(*state, host))
++        return policies;
++    if (!state->secret)
++        state->secret = makeSummitFingerprintingSecret();
++    // A copy: the policies the application gave may be shared.
++    policies = policies ? policies->copy() : page.configuration().defaultWebsitePolicies().copy();
++    // ScriptTrackingPrivacy: the scripts of known fingerprinters
++    // (webkit_summit_fingerprinting_set_script_hosts) lose canvas, audio,
++    // screen and the other WebKit script-tracking categories. Under
++    // USE(SUMMIT) WebKit no longer adds it by itself.
++    policies->setAdvancedPrivacyProtections(policies->advancedPrivacyProtections()
++        | WebCore::AdvancedPrivacyProtections::FingerprintingProtections | WebCore::AdvancedPrivacyProtections::ScriptTrackingPrivacy);
++    policies->setNoiseInjectionHashSalt(summitFingerprintingSalt(*state->secret, url));
++    return policies;
++}
++
++} // namespace WebKit
++
++using namespace WebKit;
++
++extern "C" {
++
++// Fingerprinting protection for the pages of a network session (#322, #323,
++// #350), from their next main-frame navigation: site "*" sets the default (1
++// protected, 0 not; none: not protected), a site (a host name, which covers
++// its subdomains) its own choice (1 or 0); a negative value forgets the
++// choice. As BWebKitContext::SetSitePermission("fingerprinting", ...) on
++// air/OS. Main thread.
++WEBKIT_API void webkit_summit_fingerprinting_set_site_policy(WebKitNetworkSession* session, const char* site, gint32 value)
++{
++    g_return_if_fail(WEBKIT_IS_NETWORK_SESSION(session));
++    g_return_if_fail(site && *site);
++    auto* state = sessionFingerprinting(session, true);
++    auto name = String::fromUTF8(site).trim(isASCIIWhitespace<char16_t>).convertToASCIILowercase();
++    if (name.isEmpty())
++        return;
++    if (value < 0)
++        state->sites.remove(name);
++    else
++        state->sites.set(name, value);
++}
++
++// The known fingerprinting scripts' sites (resources/fingerprinting/
++// script-sites.txt), a NULL-terminated array, for every web process (as
++// BWebKitContext::SetFingerprintingScriptHosts). Main thread.
++WEBKIT_API void webkit_summit_fingerprinting_set_script_hosts(const char* const* sites)
++{
++    Vector<String> list;
++    for (auto* site = sites; site && *site; ++site)
++        list.append(String::fromUTF8(*site));
++    setSummitFingerprintingScriptHosts(list);
++}
++
++// The noise salt a protected page of the site in uri reads in the session
++// (0 when it would not be protected), for the application's checks.
++WEBKIT_API guint64 webkit_summit_fingerprinting_get_salt(WebKitNetworkSession* session, const char* uri)
++{
++    g_return_val_if_fail(WEBKIT_IS_NETWORK_SESSION(session), 0);
++    URL url { String::fromUTF8(uri) };
++    auto host = url.host().toString();
++    auto* state = sessionFingerprinting(session, false);
++    if (!url.protocolIsInHTTPFamily() || host.isEmpty() || !state || !protects(*state, host))
++        return 0;
++    if (!state->secret)
++        state->secret = makeSummitFingerprintingSecret();
++    return summitFingerprintingSalt(*state->secret, url);
++}
++
++} // extern "C"
++
++#endif // USE(SUMMIT) && PLATFORM(WPE) && ENABLE(2022_GLIB_API)
+diff --git a/Source/WebKit/Platform/summit/SummitFingerprintingWPE.h b/Source/WebKit/Platform/summit/SummitFingerprintingWPE.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..b7737ece76bd595fd45943f196190b411989809a
+--- /dev/null
++++ b/Source/WebKit/Platform/summit/SummitFingerprintingWPE.h
+@@ -0,0 +1,35 @@
++/*
++ * Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause
++ */
++
++#pragma once
++
++#if USE(SUMMIT) && PLATFORM(WPE) && ENABLE(2022_GLIB_API)
++
++#include <wtf/RefPtr.h>
++
++typedef struct _WebKitNetworkSession WebKitNetworkSession;
++
++namespace API {
++class NavigationAction;
++class WebsitePolicies;
++}
++
++namespace WebKit {
++
++class WebPageProxy;
++
++// Summit's fingerprinting protection on WPE (Android, #350): what
++// UIProcess/haiku/WebView.cpp and WebViewContextHaiku do on air/OS. Each
++// network session (the normal profile, each private session) has the
++// embedder's choices (webkit_summit_fingerprinting_set_site_policy: "*" and
++// per site, as BWebKitContext::SetSitePermission("fingerprinting", ...)) and
++// its own secret. A main-frame http(s) navigation of a page that is neither
++// an extension's nor WebDriver's gets WebKit's fingerprinting protections,
++// script tracking privacy and its site's noise salt in its website policies.
++// Main thread only.
++RefPtr<API::WebsitePolicies> summitFingerprintingNavigationPolicies(WebKitNetworkSession*, WebPageProxy&, API::NavigationAction&, API::WebsitePolicies* given);
++
++} // namespace WebKit
++
++#endif // USE(SUMMIT) && PLATFORM(WPE) && ENABLE(2022_GLIB_API)
 diff --git a/Source/WebKit/Platform/summit/SummitHaikuTypes.h b/Source/WebKit/Platform/summit/SummitHaikuTypes.h
 new file mode 100644
 index 0000000000000000000000000000000000000000..88b97346b6cd837b94b9019b44f7b74d7271fe59
@@ -139795,10 +140203,10 @@ index ba7f7450916014f7347c014f758e529a160703f3..67793de0a3d349cd7333f12397e3348e
      ${WEBKIT_DIR}/UIProcess/API/glib/WebKitHitTestResult.h.in
 diff --git a/Source/WebKit/PlatformHaiku.cmake b/Source/WebKit/PlatformHaiku.cmake
 new file mode 100644
-index 0000000000000000000000000000000000000000..4d49fef9bcd1e03926a8bfcec2f1708fcd65a3c5
+index 0000000000000000000000000000000000000000..3a5e278b0198a7e6940cc1b557943509917399ba
 --- /dev/null
 +++ b/Source/WebKit/PlatformHaiku.cmake
-@@ -0,0 +1,477 @@
+@@ -0,0 +1,480 @@
 +include(Headers.cmake)
 +include(Platform/Curl.cmake)
 +
@@ -139823,6 +140231,9 @@ index 0000000000000000000000000000000000000000..4d49fef9bcd1e03926a8bfcec2f1708f
 +list(APPEND WebKit_SOURCES
 +    # The preferences Summit gives web pages, shared with Android.
 +    Platform/summit/SummitWebPagePreferences.cpp
++    # Fingerprinting protection's noise salt and known-scripts list (#322,
++    # #323), shared with Android.
++    Platform/summit/SummitFingerprinting.cpp
 +
 +    NetworkProcess/NetworkDataTaskDataURL.cpp
 +    NetworkProcess/Classifier/WebResourceLoadStatisticsStore.cpp
@@ -140277,7 +140688,7 @@ index 0000000000000000000000000000000000000000..4d49fef9bcd1e03926a8bfcec2f1708f
 +    set_source_files_properties(NetworkProcess/webtransport/haiku/WebTransportQuicConnectionHaiku.cpp PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
 +endif ()
 diff --git a/Source/WebKit/PlatformWPE.cmake b/Source/WebKit/PlatformWPE.cmake
-index d7af1df57c6a15668529d012456a8e550015697f..f3d32f63c5905c00d75f531716e26337e8f988d1 100644
+index d7af1df57c6a15668529d012456a8e550015697f..009049600c1dd567159e11d24c1473c47bc7d1f7 100644
 --- a/Source/WebKit/PlatformWPE.cmake
 +++ b/Source/WebKit/PlatformWPE.cmake
 @@ -8,6 +8,11 @@ include(InspectorGResources.cmake)
@@ -140300,7 +140711,7 @@ index d7af1df57c6a15668529d012456a8e550015697f..f3d32f63c5905c00d75f531716e26337
      ${WEBKIT_DIR}/UIProcess/API/glib/WebKitGeolocationManager.h.in
      ${WEBKIT_DIR}/UIProcess/API/glib/WebKitGeolocationPermissionRequest.h.in
      ${WEBKIT_DIR}/UIProcess/API/glib/WebKitHitTestResult.h.in
-@@ -488,6 +494,59 @@ endif ()
+@@ -488,6 +494,63 @@ endif ()
  
  if (ANDROID)
      list(APPEND WebKit_PRIVATE_LIBRARIES intl)
@@ -140320,6 +140731,10 @@ index d7af1df57c6a15668529d012456a8e550015697f..f3d32f63c5905c00d75f531716e26337
 +if (SUMMIT_WPE)
 +    # Summit on Android and Linux: the preferences Summit gives web pages, as on air/OS.
 +    list(APPEND WebKit_SOURCES Platform/summit/SummitWebPagePreferences.cpp)
++    # Fingerprinting protection (#322, #323, #350): the noise salt and the
++    # known-scripts list shared with air/OS, and the webkit_summit_fingerprinting_*
++    # API that applies it to navigations.
++    list(APPEND WebKit_SOURCES Platform/summit/SummitFingerprinting.cpp Platform/summit/SummitFingerprintingWPE.cpp)
 +    list(APPEND WebKit_PRIVATE_INCLUDE_DIRECTORIES "${WEBKIT_DIR}/Platform/summit")
 +    # The page's accessibility tree as air/OS's screen reader gets it
 +    # (summit#315: Android's screen readers). WebPage and WebChromeClient call
@@ -148953,20 +149368,25 @@ index 56b8f77cf6cff36f45b52cf47dfbd0dcf1fb55e0..5e5d8a93db182819bde5e9ed4222fec6
  
  WebKitNavigationAction* webkitNavigationActionCreate(Ref<API::NavigationAction>&&);
 diff --git a/Source/WebKit/UIProcess/API/glib/WebKitNavigationClient.cpp b/Source/WebKit/UIProcess/API/glib/WebKitNavigationClient.cpp
-index e0a38b76bdc7a0005296f393bf8c4651412ae076..decae2f2d2c05b731b1b9b892421fe9abdca5c0e 100644
+index e0a38b76bdc7a0005296f393bf8c4651412ae076..c23f1454dceb4d444f269cbbb7d7c0223ae50a99 100644
 --- a/Source/WebKit/UIProcess/API/glib/WebKitNavigationClient.cpp
 +++ b/Source/WebKit/UIProcess/API/glib/WebKitNavigationClient.cpp
-@@ -32,6 +32,9 @@
+@@ -32,6 +32,14 @@
  #include "WebKitURIResponsePrivate.h"
  #include "WebKitWebContextPrivate.h"
  #include "WebKitWebViewPrivate.h"
 +#if ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
 +#include "SummitExtensionsWPE.h"
 +#endif
++#if USE(SUMMIT) && PLATFORM(WPE) && ENABLE(2022_GLIB_API)
++#include "APIWebsitePolicies.h"
++#include "SummitFingerprintingWPE.h"
++#include "WebKitPolicyDecisionPrivate.h"
++#endif
  #include <wtf/glib/GLibExtras.h>
  #include <wtf/glib/GUniquePtr.h>
  #include <wtf/text/CString.h>
-@@ -144,8 +147,16 @@ private:
+@@ -144,10 +152,33 @@ private:
          webkitWebViewSetIsWebProcessResponsive(m_webView, false);
      }
  
@@ -148982,8 +149402,97 @@ index e0a38b76bdc7a0005296f393bf8c4651412ae076..decae2f2d2c05b731b1b9b892421fe9a
 +        UNUSED_PARAM(page);
 +#endif
          WebKitPolicyDecisionType decisionType = navigationAction->targetFrame() ? WEBKIT_POLICY_DECISION_TYPE_NAVIGATION_ACTION : WEBKIT_POLICY_DECISION_TYPE_NEW_WINDOW_ACTION;
++#if USE(SUMMIT) && PLATFORM(WPE) && ENABLE(2022_GLIB_API)
++        Ref action = navigationAction.copyRef();
++#endif
          GRefPtr<WebKitPolicyDecision> decision = adoptGRef(webkitNavigationPolicyDecisionCreate(WTF::move(navigationAction), WTF::move(listener)));
++#if USE(SUMMIT) && PLATFORM(WPE) && ENABLE(2022_GLIB_API)
++        // Summit's protections for the site (fingerprinting, #350), as the
++        // navigation is allowed (the site's choice can change while the
++        // application decides). A new window's page decides on its own
++        // navigation.
++        if (decisionType == WEBKIT_POLICY_DECISION_TYPE_NAVIGATION_ACTION) {
++            GRefPtr<WebKitNetworkSession> session = webkit_web_view_get_network_session(m_webView);
++            webkitPolicyDecisionSetSummitPolicies(decision.get(), [page = Ref { page }, action = WTF::move(action), session = WTF::move(session)](API::WebsitePolicies* given) {
++                return summitFingerprintingNavigationPolicies(session.get(), page, action, given);
++            });
++        }
++#endif
          webkitWebViewMakePolicyDecision(m_webView, decisionType, decision.get());
+     }
+ 
+diff --git a/Source/WebKit/UIProcess/API/glib/WebKitPolicyDecision.cpp b/Source/WebKit/UIProcess/API/glib/WebKitPolicyDecision.cpp
+index 5715c252cbc46c820e024e0c160e079b1576a102..c42064552c2230d034f93a9ea094fd5d5acd600e 100644
+--- a/Source/WebKit/UIProcess/API/glib/WebKitPolicyDecision.cpp
++++ b/Source/WebKit/UIProcess/API/glib/WebKitPolicyDecision.cpp
+@@ -49,6 +49,11 @@ using namespace WebKit;
+ 
+ struct _WebKitPolicyDecisionPrivate {
+     RefPtr<WebFramePolicyListenerProxy> listener;
++#if USE(SUMMIT) && PLATFORM(WPE)
++    // Summit's policies for the navigation (its protections for the site:
++    // fingerprinting, #350), merged into what the application decides.
++    Function<RefPtr<API::WebsitePolicies>(API::WebsitePolicies*)> summitPolicies;
++#endif
+ };
+ 
+ WEBKIT_DEFINE_ABSTRACT_TYPE(WebKitPolicyDecision, webkit_policy_decision, G_TYPE_OBJECT)
+@@ -64,6 +69,13 @@ void webkitPolicyDecisionSetListener(WebKitPolicyDecision* decision, Ref<WebFram
+     decision->priv->listener = WTF::move(listener);
+ }
+ 
++#if USE(SUMMIT) && PLATFORM(WPE)
++void webkitPolicyDecisionSetSummitPolicies(WebKitPolicyDecision* decision, Function<RefPtr<API::WebsitePolicies>(API::WebsitePolicies*)>&& policies)
++{
++    decision->priv->summitPolicies = WTF::move(policies);
++}
++#endif
++
+ static void webkit_policy_decision_class_init(WebKitPolicyDecisionClass* decisionClass)
+ {
+     GObjectClass* objectClass = G_OBJECT_CLASS(decisionClass);
+@@ -84,6 +96,13 @@ void webkit_policy_decision_use(WebKitPolicyDecision* decision)
+         return;
+ 
+     auto listener = std::exchange(decision->priv->listener, nullptr);
++#if USE(SUMMIT) && PLATFORM(WPE)
++    if (auto summitPolicies = std::exchange(decision->priv->summitPolicies, nullptr)) {
++        RefPtr policies = summitPolicies(nullptr);
++        listener->use(policies.get());
++        return;
++    }
++#endif
+     listener->use();
+ }
+ 
+@@ -114,6 +133,13 @@ void webkit_policy_decision_use_with_policies(WebKitPolicyDecision* decision, We
+ 
+     auto listener = std::exchange(decision->priv->listener, nullptr);
+ 
++#if USE(SUMMIT) && PLATFORM(WPE)
++    if (auto summitPolicies = std::exchange(decision->priv->summitPolicies, nullptr)) {
++        RefPtr merged = summitPolicies(webkitWebsitePoliciesGetWebsitePolicies(policies));
++        listener->use(merged.get());
++        return;
++    }
++#endif
+     listener->use(webkitWebsitePoliciesGetWebsitePolicies(policies));
+ }
+ 
+diff --git a/Source/WebKit/UIProcess/API/glib/WebKitPolicyDecisionPrivate.h b/Source/WebKit/UIProcess/API/glib/WebKitPolicyDecisionPrivate.h
+index 09c61481712986bfef1ad14f494c64f5c1152af3..e3f416b2ba078e34d1ca5cda43743a19c8f7506b 100644
+--- a/Source/WebKit/UIProcess/API/glib/WebKitPolicyDecisionPrivate.h
++++ b/Source/WebKit/UIProcess/API/glib/WebKitPolicyDecisionPrivate.h
+@@ -23,3 +23,9 @@
+ #include "WebKitPolicyDecision.h"
+ 
+ void webkitPolicyDecisionSetListener(WebKitPolicyDecision*, Ref<WebKit::WebFramePolicyListenerProxy>&&);
++#if USE(SUMMIT) && PLATFORM(WPE)
++namespace API {
++class WebsitePolicies;
++}
++void webkitPolicyDecisionSetSummitPolicies(WebKitPolicyDecision*, Function<RefPtr<API::WebsitePolicies>(API::WebsitePolicies*)>&&);
++#endif
 diff --git a/Source/WebKit/UIProcess/API/glib/WebKitPrivate.cpp b/Source/WebKit/UIProcess/API/glib/WebKitPrivate.cpp
 index 5451b813c53f8ea4f6016493330305e147ebce28..3cbffbc157610006bbee55e69b1b1fb6044afd6d 100644
 --- a/Source/WebKit/UIProcess/API/glib/WebKitPrivate.cpp
@@ -196926,6 +197435,33 @@ index 8ace95c1b44f471e9072adcce4b7875472a98436..0e6f9b41fa77cc2c123931b5db00d8b9
  
  #if ENABLE(WPE_PLATFORM)
      DidChangeBufferConfiguration(uint32_t bufferCount);
+diff --git a/Source/WebKit/UIProcess/glib/WebProcessPoolGLib.cpp b/Source/WebKit/UIProcess/glib/WebProcessPoolGLib.cpp
+index 36372174ec09abfb0a8b33f61d41540224a9ada6..0fa7e4fbd66f8297897faaa49db54d17741be192 100644
+--- a/Source/WebKit/UIProcess/glib/WebProcessPoolGLib.cpp
++++ b/Source/WebKit/UIProcess/glib/WebProcessPoolGLib.cpp
+@@ -34,6 +34,10 @@
+ #include "WebMemoryPressureHandler.h"
+ #include "WebProcessCreationParameters.h"
+ #include "WebProcessMessages.h"
++#if USE(SUMMIT) && PLATFORM(WPE)
++#include "ScriptTrackingPrivacyFilter.h"
++#include "SummitFingerprinting.h"
++#endif
+ #include <WebCore/PlatformDisplay.h>
+ #include <WebCore/SystemSettings.h>
+ #include <wtf/FileSystem.h>
+@@ -178,6 +182,11 @@ void WebProcessPool::platformInitialize(NeedsGlobalStaticInitialization)
+ 
+ void WebProcessPool::platformInitializeWebProcess(const WebProcessProxy& process, WebProcessCreationParameters& parameters)
+ {
++#if USE(SUMMIT) && PLATFORM(WPE)
++    // Known fingerprinting scripts (Summit #323, #350),
++    // webkit_summit_fingerprinting_set_script_hosts().
++    parameters.scriptTrackingPrivacyRules = summitFingerprintingScriptRules();
++#endif
+ #if ENABLE(WPE_PLATFORM)
+     bool usingWPEPlatformAPI = WKWPE::isUsingWPEPlatformAPI();
+     if (usingWPEPlatformAPI && !m_availableInputDevicesSignalID) {
 diff --git a/Source/WebKit/UIProcess/gstreamer/WebPageProxyGStreamer.cpp b/Source/WebKit/UIProcess/gstreamer/WebPageProxyGStreamer.cpp
 index 6922c7669b35670c0ce6cb4584c0233722e5421f..47a6e364d8b37086f746deffe0f1c9f32e22308a 100644
 --- a/Source/WebKit/UIProcess/gstreamer/WebPageProxyGStreamer.cpp
@@ -211469,10 +212005,10 @@ index 0000000000000000000000000000000000000000..67c8e83be80bee01250f42f313d0d93d
 +}
 diff --git a/Source/WebKit/UIProcess/haiku/WebViewContextHaiku.cpp b/Source/WebKit/UIProcess/haiku/WebViewContextHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..447d901277ffe34fe8300001313084ce4bb070f6
+index 0000000000000000000000000000000000000000..f1fa3b50590881be95da202d9b8499b0d78eddb0
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/haiku/WebViewContextHaiku.cpp
-@@ -0,0 +1,796 @@
+@@ -0,0 +1,750 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#include "config.h"
@@ -211496,6 +212032,7 @@ index 0000000000000000000000000000000000000000..447d901277ffe34fe8300001313084ce
 +#include "NetworkProcessProxy.h"
 +#include <wtf/JSONValues.h>
 +#include "ScriptTrackingPrivacyFilter.h"
++#include "SummitFingerprinting.h"
 +#include "SitePermissionsHaiku.h"
 +#include "APIProcessPoolConfiguration.h"
 +#include "StoragePathsHaiku.h"
@@ -211899,12 +212436,6 @@ index 0000000000000000000000000000000000000000..447d901277ffe34fe8300001313084ce
 +    return value && *value > 0;
 +}
 +
-+static ScriptTrackingPrivacyRules& fingerprintingScriptRulesHaiku()
-+{
-+    static NeverDestroyed<ScriptTrackingPrivacyRules> rules;
-+    return rules;
-+}
-+
 +void WebViewContextHaiku::setNetworkSettings(String&& json)
 +{
 +    auto value = JSON::Value::parseJSON(json);
@@ -211919,24 +212450,14 @@ index 0000000000000000000000000000000000000000..447d901277ffe34fe8300001313084ce
 +void WebViewContextHaiku::setFingerprintingScriptHosts(Vector<String>&& hosts)
 +{
 +    ASSERT(RunLoop::isMain());
-+    ScriptTrackingPrivacyRules rules;
-+    for (auto& host : hosts) {
-+        auto site = host.trim(isASCIIWhitespace<char16_t>).convertToASCIILowercase();
-+        if (!site.isEmpty())
-+            rules.thirdPartyTopDomains.append({ WTF::move(site), { } });
-+    }
-+    fingerprintingScriptRulesHaiku() = rules;
-+    // An empty list leaves a web process's filter as it was: none matches
-+    // a host that is not a site, so send that instead.
-+    if (rules.isEmpty())
-+        rules.thirdPartyTopDomains.append({ "invalid."_s, { } });
-+    m_processPool->sendToAllProcesses(Messages::WebProcess::UpdateScriptTrackingPrivacyFilter(WTF::move(rules)));
++    // Shared with WPE (Platform/summit/SummitFingerprinting.cpp): every web
++    // process gets the list now, new ones when they start.
++    setSummitFingerprintingScriptHosts(hosts);
 +}
 +
 +ScriptTrackingPrivacyRules WebViewContextHaiku::fingerprintingScriptRules()
 +{
-+    ASSERT(RunLoop::isMain());
-+    return fingerprintingScriptRulesHaiku();
++    return summitFingerprintingScriptRules();
 +}
 +
 +std::optional<uint64_t> WebViewContextHaiku::fingerprintingSaltFor(const URL& url) const
@@ -211945,42 +212466,11 @@ index 0000000000000000000000000000000000000000..447d901277ffe34fe8300001313084ce
 +    auto host = url.host().toString();
 +    if (host.isEmpty() || !fingerprintingProtectionFor(host))
 +        return std::nullopt;
-+    if (!m_fingerprintingSecret) {
-+        std::array<uint8_t, 32> secret;
-+        cryptographicallyRandomValues(std::span { secret });
-+        m_fingerprintingSecret = secret;
-+    }
-+    WebCore::RegistrableDomain domain { url };
-+    auto site = (domain.isEmpty() ? host : domain.string()).convertToASCIILowercase().utf8();
-+
-+    // HMAC-SHA256 (RFC 2104) of the site, keyed by the context's secret.
-+    constexpr size_t blockSize = 64;
-+    std::array<uint8_t, blockSize> innerPad;
-+    std::array<uint8_t, blockSize> outerPad;
-+    innerPad.fill(0x36);
-+    outerPad.fill(0x5c);
-+    for (size_t i = 0; i < m_fingerprintingSecret->size(); ++i) {
-+        innerPad[i] ^= (*m_fingerprintingSecret)[i];
-+        outerPad[i] ^= (*m_fingerprintingSecret)[i];
-+    }
-+    auto inner = PAL::Crypto::CryptoDigest::create(PAL::Crypto::CryptoDigest::Algorithm::SHA_256);
-+    inner->addBytes(std::span<const uint8_t> { innerPad });
-+    inner->addBytes(byteCast<uint8_t>(site.span()));
-+    auto innerHash = inner->computeHash();
-+    auto outer = PAL::Crypto::CryptoDigest::create(PAL::Crypto::CryptoDigest::Algorithm::SHA_256);
-+    outer->addBytes(std::span<const uint8_t> { outerPad });
-+    outer->addBytes(innerHash.span());
-+    auto hash = outer->computeHash();
-+    if (hash.size() < sizeof(uint64_t))
-+        return std::nullopt;
-+    uint64_t salt = 0;
-+    for (size_t i = 0; i < sizeof(uint64_t); ++i)
-+        salt = (salt << 8) | hash[i];
-+    // 0 means "testing" to the canvas noise (no noise), and int64_t's
-+    // maximum is the canvas's "no salt" marker.
-+    if (!salt || salt == static_cast<uint64_t>(std::numeric_limits<int64_t>::max()))
-+        salt = 1;
-+    return salt;
++    if (!m_fingerprintingSecret)
++        m_fingerprintingSecret = makeSummitFingerprintingSecret();
++    // HMAC-SHA256 of the site under this context's secret
++    // (Platform/summit/SummitFingerprinting.cpp, shared with WPE).
++    return summitFingerprintingSalt(*m_fingerprintingSecret, url);
 +}
 +
 +WebsiteDataStore& WebViewContextHaiku::dataStore() const
