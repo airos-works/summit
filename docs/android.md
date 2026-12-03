@@ -650,6 +650,16 @@ Measured on 30 November 2026:
   waits for the frame when it first paints it: X399 chart suites 8.47 ->
   10.85 (Chart.js -24 %, Perf-Dashboard -38 %), canvases drawn and read back
   correctly on NVK through zink.
+  Patterns of GPU images keep their sampling (`imageSmoothingEnabled =
+  false` stays pixelated) on the raster thread and in `SkiaReplayCanvas`
+  (`SkiaShaderSamplingSummit.h` reads it from Skia's image shader). A lost
+  raster-thread GL context (a GPU reset) gets a new one, and each canvas a
+  new surface in it at its next use; raster tasks skip a surface of another
+  context. `SUMMIT_CANVAS_RASTER_LOSE_AFTER=N` marks the context lost at
+  the Nth raster task: on the emulator the canvas went on drawing and
+  reading back (1,980 frames, none blank, on a page drawing on timers).
+  The page is then no longer shown: the loss is of the whole share group,
+  and Android's compositor does not recover from one (air/OS's does).
 - High refresh rates: the page's layer asks SurfaceFlinger for the
   display's highest rate at its size (`Display.getSupportedModes()`), not
   its current one, which kept a display that was at 60 or 90 Hz there. On
