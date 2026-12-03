@@ -888,17 +888,27 @@ Measured on 30 November 2026:
   painters alone nothing), and Summit's estimated CPU energy for a run 4.58
   against 4.80 mAh. Hidden tabs and Summit in the
   background are left to Android. The scheduler keeps the main thread on an
-  A710 for as long as the fallback mask allows, also after the X2 is back:
-  in TodoMVC-Preact-Complex-DOM it ran on the X2 48 % of its time
-  (`kit/pfcpu.py`). While the page is busy (the thread used over 10 % of a
-  core in the last half second) and on the fallback, the helper now tries
-  to pin it every 50 ms, not every half second (3 Dec 2026): Speedometer
-  11.49 against 11.39, five alternating rounds, every run ahead; the X2
-  alone, without the fallback, 9.22. Debug builds: `SUMMIT_WEB_MAIN_CPUS`
+  A710 for as long as the fallback mask allows, also after the X2 is back.
+  While the page is busy (the thread used over 10 % of a core in the last
+  half second) and on the fallback, the helper now tries to pin it every
+  50 ms, not every half second (3 Dec 2026): Speedometer 11.49 against
+  11.39, five alternating rounds, every run ahead; the X2 alone, without the
+  fallback, 9.22. In a full run the thread then stays on the X2 while the
+  page works (a log of each check: pinned throughout a TodoMVC suite, the X2
+  parked only when it went idle). A new process, though, ran its first two
+  seconds unpinned: the helper found the page not yet on screen and slept
+  2 s, and every cross-site navigation starts one. Short traces
+  (`kit/pfcpu.py`, ten-iteration suites) were mostly that window: X2 about
+  half the time, the A510s too. Until the page is first on screen the helper
+  now checks every 100 ms (for up to 10 s): Speedometer's Nuxt news page
+  loaded in 326 against 382 ms in a fresh process (first contentful paint
+  314 against 375), six alternating loads, all faster
+  (`kit/loadtime-ab.sh`); Speedometer 12.18 against 12.09. Debug builds: `SUMMIT_WEB_MAIN_CPUS`
   (`off`, `prime`, `big` or a CPU list), `SUMMIT_WEB_JIT_CPUS` (`off` or a
   CPU list for the middle-core threads), `SUMMIT_WEB_MID_THREADS`
-  (thread name prefixes) and `SUMMIT_WEB_FAST_REPIN=0` (only the
-  half-second check) in `files/summit.env`.
+  (thread name prefixes), `SUMMIT_WEB_FAST_REPIN=0` (only the half-second
+  check) and `SUMMIT_WEB_FAST_START=0` (the two-second check from the start)
+  in `files/summit.env`.
 - WebKit's trace points are Android trace sections
   (`wtf/android/SystemTracingAndroid.cpp`): with app tracing on, perfetto
   shows the web process's rendering updates, style, layout, painting,

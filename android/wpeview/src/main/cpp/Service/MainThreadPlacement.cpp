@@ -28,12 +28,15 @@
 // kernel then refuses a mask of only parked cores and breaks the pin, and the
 // thread ran on the A510s: a Speedometer-style step that toggles one class
 // took 2.7 ms against 1.5 ms on the middle cores. While the prime core is
-// parked, the thread may use the next class too. The scheduler keeps it on a
-// middle core for as long as that mask allows (half of its time in
-// Speedometer's TodoMVC-Preact-Complex-DOM), so while the page is busy the
-// helper tries to pin it again every 50 ms, not every half second:
+// parked, the thread may use the next class too, and the scheduler keeps it
+// on a middle core for as long as that mask allows, so while the page is busy
+// the helper tries to pin it again every 50 ms, not every half second:
 // Speedometer 11.49 against 11.39, five alternating rounds, every run ahead
-// (only the prime core, without the fallback: 9.22). JavaScriptCore's compiler
+// (only the prime core, without the fallback: 9.22). A new process loads its
+// page at once (every cross-site navigation gets one), so until the page is
+// first on screen the helper checks every 100 ms, not every 2 s: a Nuxt news
+// page loaded in 326 against 382 ms, six alternating fresh-process loads, all
+// faster. JavaScriptCore's compiler
 // and collector helper threads, the canvas raster thread, the compositor and
 // the tile painters get that class while the page is on screen (see
 // jitCores() and isMiddleCoreThread()).
@@ -343,10 +346,18 @@ void start()
         auto* hasVisiblePage = reinterpret_cast<HasVisiblePage*>(
             dlsym(RTLD_DEFAULT, "webkit_summit_web_process_has_visible_page"));
         bool wasOnScreen = false;
+        bool everOnScreen = false;
+        int startChecks = 0;
         long long lastRunTime = threadRunTime(mainTid);
         // SUMMIT_WEB_FAST_REPIN=0 (debug builds): only the half-second check.
         static const bool fastRepin = [] {
             const char* spec = getenv("SUMMIT_WEB_FAST_REPIN");
+            return !spec || strcmp(spec, "0");
+        }();
+        // SUMMIT_WEB_FAST_START=0 (debug builds): the two-second check also
+        // before the page is first on screen.
+        static const bool fastStart = [] {
+            const char* spec = getenv("SUMMIT_WEB_FAST_START");
             return !spec || strcmp(spec, "0");
         }();
         for (;;) {
@@ -362,6 +373,15 @@ void start()
                 releaseInheritedPins(mainTid, whileParked, all, nullptr);
             }
             wasOnScreen = onScreen;
+            everOnScreen |= onScreen;
+            // A new process loads its page right away (every cross-site
+            // navigation gets one), so until the page is first on screen,
+            // check every 100 ms for up to 10 s, not every 2 s.
+            if (!onScreen && !everOnScreen && fastStart && startChecks < 100) {
+                ++startChecks;
+                usleep(100000);
+                continue;
+            }
             long long runTime = threadRunTime(mainTid);
             bool busy = runTime - lastRunTime > 50'000'000; // over 10 % of the last half second
             lastRunTime = runTime;
