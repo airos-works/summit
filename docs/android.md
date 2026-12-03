@@ -1059,11 +1059,12 @@ Measured on 30 November 2026:
 Next, in order:
 
 1. Speed and power on the phone, release builds: Speedometer 3.1 against
-   Chrome (#308: Summit 11.8 against Chrome's 15.3, alternating, on 3 Dec,
-   before devirtualization (+1.2 %) and indirect-call profiles (+4.2 %), so
-   ~12.5 now; from ~5.3 with the page's threads placed by core class, libpas
-   keeping empty pages 10 s, hot code linked together, ThinLTO, cold blocks
-   split out and those two; the rest is broad
+   Chrome (#308: Summit 12.25 against Chrome's 14.54, alternating, on 4 Dec,
+   Chrome 1.19x (1.43x on 2 Dec); from ~5.3 with the page's threads placed
+   by core class and pinned from the first page load, libpas keeping empty
+   pages 10 s, hot code linked together, ThinLTO, cold blocks split out,
+   devirtualization, indirect-call profiles and a larger JavaScript heap
+   growth factor; the rest is broad
    engine throughput, WebCore's DOM,
    layout and event paths 1.6-2.9x Chrome's on the same core; a PGO
    profile retrained on 1 Dec and rendering updates at the display's rate
