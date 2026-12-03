@@ -1024,6 +1024,9 @@ Measured on 30 November 2026:
   12.72 / 12.97 / 13.03: 4 adds little for up to 50 MB more after a run.
   The DFG's inlining budget (`maximumFunctionForCallInlineCandidateBytecodeCostForDFG`,
   80) is right as it is: 120 scored 13.00 and 50 12.94 against 13.07.
+  A larger minimum heap (`largeHeapSize`, 32 MB): 64 MB no change (13.08
+  against 13.09), 128 MB 13.19 (three rounds), not adopted: a floor every
+  web process keeps, so it costs memory per open tab.
   Not proven, so not used: `-mtune=cortex-x2` (scheduling for the X2, the
   same instructions) 12.15 against 12.06 in eight alternating rounds, six
   ahead; with the main thread on the A510s 2.38 against 2.37.
