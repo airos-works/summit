@@ -124,6 +124,35 @@ std::vector<std::pair<std::string, int32_t>> ShieldSitePolicies(const SiteShield
 // Whether Profile keeps fingerprinting protection's sites (#322,
 // fingerprintingOff): until it does, the shield panel offers no switch for it.
 bool SiteFingerprintingChoices();
+// A text the Translate window translated (#334), kept unless the user turns
+// its history off; never from a private window.
+struct TranslationHistoryItem {
+    std::string from, to, text, result;
+    int64_t time = 0; // seconds since 1970
+    bool operator==(const TranslationHistoryItem&) const = default;
+};
+// Translation choices (#334), in profile.json as "translation".
+struct TranslationPreferences {
+    // Offer to translate pages in a language other than the target.
+    bool offer = true;
+    // The language pages and text go to; empty for the system's first
+    // language (Locale preferences).
+    std::string target;
+    // Languages translated without asking, languages never offered (keys
+    // as PageLanguageKey gives them), and sites never offered
+    // (CrossSiteCookieSite() names; a site covers its subdomains).
+    std::set<std::string> always, never, neverSites;
+    // The Translate window keeps its last kHistoryLimit translations.
+    bool keepHistory = true;
+    std::vector<TranslationHistoryItem> history;
+    static constexpr size_t kHistoryLimit = 50, kHistoryTextLimit = 5000;
+    bool operator==(const TranslationPreferences&) const = default;
+};
+enum class TranslationOffer { None, Offer, Automatic };
+// What a page in language on site gets: the rules for the site, then for
+// the language, then whether pages are offered at all.
+TranslationOffer DecideTranslation(const TranslationPreferences&, const std::string& language, const std::string& site);
+
 struct ProfileLoad;
 struct Profile {
     // Open windows, front to back as they were created. Older builds only
@@ -142,6 +171,7 @@ struct Profile {
     bool showBookmarksBar = true;
     // The toolbar's VPN button (#333): shown unless the user hid it.
     bool showVpnButton = true;
+    TranslationPreferences translation;
     // Preferences › Browsing › Spelling: the dictionary to check with ("de_DE");
     // empty for the system's language.
     std::string spellingLanguage;

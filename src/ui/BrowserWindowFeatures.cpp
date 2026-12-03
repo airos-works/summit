@@ -595,6 +595,10 @@ void BrowserWindow::ResponsivenessChanged(const BMessage& message)
 
 void BrowserWindow::RefreshNoticeBar()
 {
+#if SUMMIT_MODERN_WEBKIT
+    // The translate button follows the same state as the notice.
+    if (fAddress) RefreshTranslateButton();
+#endif
     if (!fNoticeBar) return;
     auto* tab = ActiveTab();
     auto with = [](uint32 what, int64 id) {

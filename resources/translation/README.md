@@ -12,7 +12,8 @@ there and in `docs/bergamot-license.txt`; `docs/translation-runtime-notices.txt`
 contains the corresponding source location and dependency notices. Build
 instructions are in the upstream revision's `wasm/module/package.json`.
 
-`models.json` is a pinned copy of the upstream Bergamot model registry.
+`models.json` pins Mozilla's Firefox Translations models (Remote Settings
+`translations-models`), written by `tools/update-translation-models.py`.
 Summit downloads only a selected language pair's files after the user chooses
 Translate. Downloads are verified by size and SHA-256 before use. Translation
 runs locally; no page text is sent to the model host.

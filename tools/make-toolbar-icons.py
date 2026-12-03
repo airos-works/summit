@@ -37,6 +37,8 @@ ICONS = (
     ('lock-warning', 'solid-triangle-exclamation', 16),
     ('reader', 'solid-book-open', 17),
     ('reader-active', 'solid-book-open', 17),
+    ('translate', 'solid-language', 18),
+    ('translate-active', 'solid-language', 18),
 )
 
 

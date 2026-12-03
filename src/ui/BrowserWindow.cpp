@@ -88,6 +88,7 @@
 #include "CertificateInfoWindow.h"
 #include "ReaderMode.h"
 #include "PageTranslation.h"
+#include "TranslateWindow.h"
 #include "ContentBlockerPreferences.h"
 #include "ShieldPanel.h"
 #include "Vpn.h"
@@ -456,6 +457,11 @@ public:
         fReader = new ToolButton("reader", "Enter Reader mode", Icon::Reader, kToggleReader);
         AddChild(fReader);
         fReader->Hide();
+        // Pages in another language (#334): its menu translates and sets
+        // the rules.
+        fTranslate = new ToolButton("translate", "Translate this page", Icon::Translate, kTranslateButton);
+        AddChild(fTranslate);
+        fTranslate->Hide();
 #endif
     }
 
@@ -463,6 +469,14 @@ public:
 
 #if SUMMIT_MODERN_WEBKIT
     ToolButton* CertificateButton() const { return fCertificate; }
+    ToolButton* TranslateButton() const { return fTranslate; }
+    void SetTranslate(bool visible, bool active, const std::string& tip)
+    {
+        fTranslate->SetIcon(active ? Icon::TranslateActive : Icon::Translate);
+        fTranslate->SetToolTip(tip.c_str());
+        fTranslateShown = visible;
+        SetButtonVisible(fTranslate, visible && !fMobile);
+    }
     ShieldButton* Shield() const { return fShield; }
     // Web pages have the shield: count is the page's requests stopped,
     // down that the site's shields are down.
@@ -579,6 +593,7 @@ public:
         SetButtonVisible(fShield, fShieldShown && !mobile);
         SetButtonVisible(fCertificate, fCertificateShown && !mobile);
         SetButtonVisible(fReader, fReaderShown && !mobile);
+        SetButtonVisible(fTranslate, fTranslateShown && !mobile);
         ApplyMobileColors();
         InvalidateLayout();
         Invalidate();
@@ -658,7 +673,10 @@ public:
             }
             return;
         }
-        if (!HasButton(fShield) && !HasButton(fCertificate) && !HasButton(fReader)) { BTextControl::Draw(update); return; }
+        if (!HasButton(fShield) && !HasButton(fCertificate) && !HasButton(fReader) && !HasButton(fTranslate)) {
+            BTextControl::Draw(update);
+            return;
+        }
         // BTextControl normally outlines only its text view. Keep the outline
         // around the text view and both embedded buttons.
         BRect frame = fFullTextFrame.InsetByCopy(-2, -2);
@@ -705,6 +723,11 @@ public:
             fReader->ResizeTo(width, fFullTextFrame.Height());
             text.right -= width + 4;
         }
+        if (HasButton(fTranslate)) {
+            fTranslate->MoveTo(text.right - width, fFullTextFrame.top);
+            fTranslate->ResizeTo(width, fFullTextFrame.Height());
+            text.right -= width + 2;
+        }
         TextView()->MoveTo(text.LeftTop());
         TextView()->ResizeTo(std::max(1.0f, text.Width()), text.Height());
         TextView()->SetTextRect(TextView()->Bounds());
@@ -726,6 +749,8 @@ private:
     ShieldButton* fShield = nullptr;
     ToolButton* fCertificate = nullptr;
     ToolButton* fReader = nullptr;
+    ToolButton* fTranslate = nullptr;
+    bool fTranslateShown = false;
     BRect fFullTextFrame;
     bool fMobile = false;
     bool fCertificateShown = false, fCertificateVerified = false;
@@ -1197,6 +1222,7 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
     auto* translation = new BMessage(kTranslatePage);
     translation->AddBool("offer", true);
     view->AddItem(new BMenuItem("Translate Page…", translation));
+    view->AddItem(new BMenuItem("Translate Text…", new BMessage(kShowTranslateWindow)));
     view->AddSeparatorItem();
     AddItem(view, "Developer Tools", kShowDeveloperTools, 'I', B_SHIFT_KEY);
     auto* pick = new BMessage(kShowDeveloperTools);
@@ -3787,6 +3813,19 @@ void BrowserWindow::WindowActivated(bool active)
 }
 #endif
 
+#if SUMMIT_MODERN_WEBKIT
+void BrowserWindow::SetTranslateButton(bool visible, bool active, const std::string& tip)
+{
+    static_cast<AddressControl*>(fAddress)->SetTranslate(visible, active, tip);
+}
+BRect BrowserWindow::TranslateButtonFrame()
+{
+    auto* button = static_cast<AddressControl*>(fAddress)->TranslateButton();
+    if (!button || button->IsHidden(button)) return BRect();
+    return button->ConvertToScreen(button->Bounds());
+}
+#endif
+
 void BrowserWindow::RefreshChrome()
 {
 #if SUMMIT_MODERN_WEBKIT
@@ -3806,6 +3845,7 @@ void BrowserWindow::RefreshChrome()
     const bool hasCertificate = active && !active->loading && !active->processExited && active->loadError.empty()
         && active->url == active->connectionCertificate.GetString("url", "")
         && active->connectionCertificate.HasString("sha256");
+    RefreshTranslateButton();
     static_cast<AddressControl*>(fAddress)->SetCertificate(hasCertificate, hasCertificate
         && active->connectionCertificate.GetBool("verified", false)
         && !active->connectionCertificate.GetBool("mixedContent", false));
@@ -5664,6 +5704,21 @@ void BrowserWindow::MessageReceived(BMessage* message)
         }
         case kTranslationStatus: TranslationStatus(*message); break;
         case kTranslationTick: TranslationTick(); break;
+        case kTranslateButton: ShowTranslateMenu(); break;
+        case kTranslateMenuCommand: TranslateMenuCommand(*message); break;
+        case kTranslateSelection: {
+            BPoint where(-1, -1);
+            message->FindPoint("where", &where);
+            ShowTranslateWindow(fShared, fPrivate, message->GetString("text", ""), true, where);
+            break;
+        }
+        case kShowTranslateWindow: ShowTranslateWindow(fShared, fPrivate, message->GetString("text", "")); break;
+        case kShowLanguagePreferences: {
+            BMessage show(kShowPreferences);
+            show.AddString("tab", "languages");
+            be_app->PostMessage(&show);
+            break;
+        }
         // Block Element… (#320).
         case kBlockElement: case kElementPickerTick: case kElementPickerPreview: case kElementPickerFinish:
             ElementPickerCommand(*message);
@@ -6923,6 +6978,13 @@ void BrowserWindow::ShowPageContextMenu(const BMessage& message)
     if (!selection.empty()) {
         const std::string label = std::string("Search ") + CurrentSearchEngine().name + " for “" + ShortLabel(selection) + "”";
         menu->AddItem(new BMenuItem(label.c_str(), withURL(kSearchFor, ShortLabel(selection, 400))));
+#if SUMMIT_MODERN_WEBKIT
+        // On this computer, in a small window at the selection (#334).
+        auto* translate = new BMessage(kTranslateSelection);
+        translate->AddString("text", selection.substr(0, 20000).c_str());
+        translate->AddPoint("where", tab->view->ConvertToScreen(where));
+        menu->AddItem(new BMenuItem("Translate Selection", translate));
+#endif
     }
     if (link.empty() && image.empty() && media.empty() && selection.empty() && !editable) {
         // The page itself.

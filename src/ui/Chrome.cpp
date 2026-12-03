@@ -225,7 +225,7 @@ void ToolButton::Draw(BRect update)
         const bool dark = int(background.red) + background.green + background.blue < 384;
         if (fIcon == Icon::BookmarkFilled || fIcon == Icon::LockWarning)
             ink = dark ? rgb_color{255, 208, 112, 255} : rgb_color{151, 96, 0, 255};
-        else if (fIcon == Icon::ReaderActive)
+        else if (fIcon == Icon::ReaderActive || fIcon == Icon::TranslateActive)
             ink = dark ? rgb_color{131, 222, 191, 255} : rgb_color{30, 111, 85, 255};
     }
     UpdateIconBitmap(ink);
@@ -295,6 +295,10 @@ void ToolButton::Draw(BRect update)
         case Icon::Lock: case Icon::LockWarning:
             StrokeArc(BRect(c.x - 4, c.y - 8, c.x + 4, c.y), 0, 180);
             StrokeRoundRect(BRect(c.x - 6, c.y - 1, c.x + 6, c.y + 8), 2, 2); break;
+        case Icon::Translate: case Icon::TranslateActive:
+            // Without the vector resource: "A" beside a box, as Font Awesome's.
+            StrokeRoundRect(BRect(c.x - 9, c.y - 7, c.x + 1, c.y + 7), 2, 2);
+            line(3, 7, 6, -7); line(6, -7, 9, 7); line(4, 3, 8, 3); break;
     }
     SetPenSize(1);
     SetDrawingMode(B_OP_COPY);

@@ -1,19 +1,22 @@
 # Page translation (#124)
 
 Modern Summit offers local page translation when a page's detected language
-differs from the first language in the system Locale preferences. The native
-notice offers **Translate** and **Not Now**. View → Translate Page reopens the
-offer; **Show Original** restores the original text.
+differs from the language translations go to (Preferences › Languages, by
+default the first language in the system Locale preferences). The native
+notice offers **Translate** and **Not Now**, a translate button in the address
+field has the languages and rules, View → Translate Page reopens the offer, and
+**Show Original** restores the original text. Selected and typed text are
+translated too (#334, below).
 
-The first translation downloads verified language files, usually 20–37 MB per
+The first translation downloads verified language files, usually 20–60 MB per
 direction. Later translations reuse the cache in the profile's
 `TranslationModels` directory. Page text stays on the device. The translator
 runs in a private hidden WebKit view with a self-only content security policy;
 the native downloader fetches only the selected model files. Downloads can be
 cancelled, and partial or unverifiable files are never used.
 
-The pinned registry supports Bulgarian, Czech, German, English, Spanish,
-Estonian, French, Italian, Portuguese, Russian and Ukrainian. Pairs without
+The pinned registry has Mozilla's Firefox Translations models: 57 languages
+to and from English (#334, below). Pairs without
 a direct model use English as an intermediate language when both directions
 are available. An unsupported Locale language is never silently replaced with
 English; the manual command explains that the pair is unavailable.
@@ -21,8 +24,9 @@ English; the manual command explains that the pair is unavailable.
 Translation covers eligible text in the main document body, including new
 content and text the website later changes. It preserves elements, links,
 listeners and form values. It skips editable content, code, hidden subtrees,
-`translate="no"`, and `.notranslate`. Frames, shadow trees, element attributes
-and document titles are not translated. Work and retained originals have
+`translate="no"`, and `.notranslate`. Since #334 it also covers same-origin
+frames, open shadow trees, the document title and the `title`, `alt`,
+`placeholder` and `aria-label` attributes. Work and retained originals have
 limits; the notice identifies a partial translation when a limit is reached.
 
 Implementation and acceptance for
@@ -138,7 +142,7 @@ after moving a node and preserving a website edit. The `?delayed` variant adds
 the article after the load event. Use a separate test profile for cancellation
 or cache corruption checks.
 
-`tests/TranslationModelsTests.cpp` passes **69 checks** for direct and intermediate routes,
+`tests/TranslationModelsTests.cpp` passes **388 checks** (69 before #334) for direct and intermediate routes,
 unsupported languages, all pinned model configurations, and malformed model
 URLs, sizes and hashes. The worker is the unmodified pinned upstream package;
 see `resources/translation/sources.json`, `docs/bergamot-license.txt` and
@@ -162,3 +166,100 @@ it, page-global and prototype isolation, independent views, fresh calls,
 navigation, stale requests that must not run, and normal teardown. The test
 uses its own private context and local scheme handler; it needs no network
 or existing browser profile.
+
+## Translate button, rules, text and more languages (#334)
+
+From the Brave and Vivaldi review (#317), against Vivaldi Translate. Vivaldi
+sends text to its own servers; Summit still translates on the computer.
+
+**The address field's translate button** (both looks, not in the mobile
+view) shows on pages in another language, coloured while the page is
+translated. Its menu: Translate to *language* / Show Original, Translate
+From › and Translate To › (every language; a pair without a direct model
+goes through English), **Always Translate *language***, **Never Translate
+*language***, **Never Translate *site***, **Offer to Translate Pages**,
+Translate Text… and Language Settings…. A site's rule comes first, then the
+language's, then the offer switch (`DecideTranslation` in
+`src/core/Profile.cpp`): never means no notice (the button stays), always
+translates as the page loads. The rules are in `profile.json` under
+`translation` (`offer`, `target`, `always`, `never`, `neverSites`,
+`keepHistory`, `history`).
+
+**Preferences › Languages** (`src/ui/LanguagePreferences.cpp`): the language
+pages and text go to (the system's, or any other), the offer switch, the
+rules (Add Rule › Always / Never Translate, Remove), and the **language
+packs**: each language with the size of its models both ways, downloaded or
+not. Download fetches and verifies a pack ahead of time
+(`PageTranslator::Download`), Remove deletes its files (those no other pack
+uses) and says how much was freed.
+
+**Translate Selection** in the page's context menu opens a small window at
+the selection: the source language detected (CLD2) or chosen, the target,
+swap, the translation and Copy. **View › Translate Text…** (and the button's
+menu) opens the **Translate** window for typed or pasted text: it translates
+0.7 s after typing stops, keeps a **history** (the last 50, text typed on in
+the same window within a minute replaces its own entry; Open, Copy, Delete,
+Clear All; turning "Keep a history" off clears it). Private windows get their
+own Translate window, which keeps no history. Both windows run their own
+translator (`PageTranslator` with `TranslateText`, `service.js`
+`translateText`, paragraph by paragraph, up to 20,000 characters).
+
+**Released when idle**: a window's page translator drops its hidden view,
+worker and models after five minutes without new text, the Translate
+windows' after two minutes; the next translation loads them again. A
+translated page keeps watching for new text and reloads the models only when
+there is some.
+
+**More languages**: `resources/translation/models.json` is now written by
+`tools/update-translation-models.py` from Mozilla's Firefox Translations
+collection (Remote Settings `translations-models`): for each direction the
+newest released version Firefox's desktop release channel gets, every file
+with its attachment URL, size and SHA-256. On 3 December 2026: **114
+directions, 57 languages and English**, 3.74 GB in all, every model
+`int8shiftAlphaAll`. Among them Arabic, Japanese, Korean, Chinese
+(Simplified and Traditional), Hindi, Bengali, Persian, Hebrew, Turkish,
+Ukrainian and Vietnamese; a direction is 20–60 MB (English to Japanese
+splits its vocabulary into source and target files, which `service.js`
+already supports). The pinned bergamot-translator 0.4.9 worker runs these 2.x
+models unchanged. Summit reads only the pinned file: downloads go only to
+`firefox-settings-attachments.cdn.mozilla.net/main-workspace/translations-models/`,
+with plain file names, and are verified as before. CLD2's Norwegian ("no")
+maps to Bokmål ("nb"); `zh-TW`/`zh-HK` give Traditional Chinese.
+
+Checked on the X399 (air/OS, 3 December 2026), bundle e6 + a6:
+
+- A German page with a same-origin frame, an open shadow tree, a title and
+  `alt`/`title`/`placeholder`/`aria-label` attributes: all of them came back
+  in English ("Welcome to our site", "A dog plays in the garden", "Search
+  here for articles", "Close page"), `lang` became `en`; Show Original put
+  every one back and removed `lang` again.
+- Always Translate German: saved, and the page translated itself on reload.
+  Never Translate the site: the page went back to German, and after a reload
+  there was no notice and no translation, with the button still there.
+- Translate Selection: the small window at the point, "Good morning! How are
+  you today? I hope you slept well.", German detected. The Translate window:
+  Japanese detected and translated to English, swap gave English to
+  Japanese; all three in the history.
+- Preferences › Languages: the rules listed, 57 packs with sizes; Danish
+  (44 MB) downloaded and then removed ("44 MB freed").
+- Idle release: five minutes after the last translation, the translators'
+  web and network processes were gone.
+
+**Speed and memory** (bergamot 0.4.9, one worker, portable matrix code, a
+sentence of about 100 characters then the same 20 times):
+
+| Machine | Direction | Model load | First sentence | Speed |
+|---|---|---|---|---|
+| X399 (Threadripper, x86_64) | German → English 2.0 | 142 ms | | 1,145 chars/s |
+| X399 | English → Japanese 2.3 | | | 984 chars/s |
+| X399 | Japanese → English 2.1 | | | 657 chars/s |
+| Raspberry Pi 4 (Cortex-A72 1.5 GHz) | German → English | 846 ms | 4.8 s | 453 chars/s |
+| Raspberry Pi 4 | English → Japanese | 678 ms | 3.6 s | 406 chars/s |
+
+On the Pi 4 the web process running the translator held about 427 MB with
+one direction loaded (most of it the worker's WebAssembly memory), which is
+why the translators are released when idle. The ROCK 5 (and the Cubie and
+Dragon boards) were off or unreachable when this was measured; the Pi 4 is
+the slowest arm64 board air/OS supports.
+
+Not done: the selection window does not replace text in editable fields.

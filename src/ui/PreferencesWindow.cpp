@@ -4,6 +4,7 @@
 #include "Location.h"
 // Preferences › AutoFill (#149).
 #include "AutoFillPreferences.h"
+#include "LanguagePreferences.h"
 // Preferences › Profiles (#157).
 #include "Profiles.h"
 #endif
@@ -383,6 +384,8 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
         state.savePasswords, state.webApps, state.aids));
     // Preferences › AutoFill (#149).
     fTabs->AddTab(new AutoFillPreferences(state.profile));
+    // Preferences › Languages (#334).
+    fTabs->AddTab(new LanguagePreferences(state.profile));
     auto* compatibility = new BGroupView("Compatibility", B_VERTICAL, 10);
     auto* agents = new BPopUpMenu("user-agents");
     for (const auto& preset : UserAgentPresets()) {
@@ -1084,7 +1087,7 @@ void PreferencesWindow::MessageReceived(BMessage* message)
                     : name == "sites" ? "Site Permissions" : name == "links" ? "Link Handlers"
                     : name == "developer" ? "Developer" : name == "compatibility" ? "Compatibility"
                     : name == "privacy" ? "Privacy" : name == "autofill" ? "AutoFill"
-                    : name == "security" ? "Security" : name == "profiles" ? "Profiles" : name == "network" ? "Network" : "General";
+                    : name == "security" ? "Security" : name == "languages" ? "Languages" : name == "profiles" ? "Profiles" : name == "network" ? "Network" : "General";
                 for (int32 i = 0; i < fTabs->CountTabs(); ++i)
                     if (fTabs->TabAt(i) && fTabs->TabAt(i)->Label() && !std::strcmp(fTabs->TabAt(i)->Label(), label)) fTabs->Select(i);
             }

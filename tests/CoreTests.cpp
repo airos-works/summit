@@ -537,6 +537,12 @@ int main()
     profile.homeURL = "https://home.example/";
     profile.showBookmarksBar = false;
     profile.showVpnButton = false;
+    profile.translation.offer = false;
+    profile.translation.target = "zh-Hant";
+    profile.translation.always = {"de"};
+    profile.translation.never = {"fr"};
+    profile.translation.neverSites = {"news.example"};
+    profile.translation.history.push_back({"de", "en", "Guten Morgen", "Good morning", 1764800000});
     CHECK(profile.restoreSession);
     profile.restoreSession = false;
     CHECK(!profile.caretBrowsing && !profile.reduceMotion && !profile.increaseContrast && !profile.minimumFontSize && profile.unloadWhenMemoryIsLow);
@@ -558,6 +564,24 @@ int main()
     CHECK(loaded.bookmarks.Count() == 2 && loaded.bookmarks.Pages()[0].bar && loaded.bookmarks.Pages()[0].url == "https://bar.example/");
     CHECK(loaded.homeURL == "https://home.example/" && !loaded.showBookmarksBar && !loaded.restoreSession);
     CHECK(!loaded.showVpnButton);
+    CHECK(loaded.translation == profile.translation);
+    {
+        // #334: a site's rule, then the language's, then the offer switch.
+        summit::TranslationPreferences rules;
+        rules.always = {"de"};
+        rules.never = {"fr"};
+        rules.neverSites = {"news.example"};
+        using summit::TranslationOffer;
+        CHECK(summit::DecideTranslation(rules, "de", "shop.example") == TranslationOffer::Automatic);
+        CHECK(summit::DecideTranslation(rules, "fr", "shop.example") == TranslationOffer::None);
+        CHECK(summit::DecideTranslation(rules, "es", "shop.example") == TranslationOffer::Offer);
+        CHECK(summit::DecideTranslation(rules, "de", "news.example") == TranslationOffer::None);
+        CHECK(summit::DecideTranslation(rules, "de", "www.news.example") == TranslationOffer::None);
+        CHECK(summit::DecideTranslation(rules, "de", "othernews.example") == TranslationOffer::Automatic);
+        rules.offer = false;
+        CHECK(summit::DecideTranslation(rules, "es", "shop.example") == TranslationOffer::None);
+        CHECK(summit::DecideTranslation(rules, "de", "shop.example") == TranslationOffer::Automatic);
+    }
     CHECK(!loaded.caretBrowsing && loaded.reduceMotion && loaded.increaseContrast && loaded.minimumFontSize == 14 && !loaded.unloadWhenMemoryIsLow);
     CHECK(loaded.contentBlocking == "aggressive" && loaded.contentBlockingOff == std::set<std::string>({"news.example"})
         && loaded.contentBlockingNoticeShown);

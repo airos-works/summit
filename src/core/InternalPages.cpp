@@ -873,7 +873,8 @@ button:hover{background:#9670d6}
 </svg>
 <h1>Private Browsing</h1>
 <p>Pages you open in private windows are not added to your history. Their cookies, site data and cache
-are kept apart from your other windows and forgotten when you close the last private window.</p>
+are kept apart from your other windows and forgotten when you close the last private window.
+Translation runs on this computer: no page text leaves it, and the Translate window keeps no history here.</p>
 <form action=")" + EscapeHTML(action) + R"(" method="get">
 <input name="q" type="search" placeholder="Search with )" + EscapeHTML(searchEngineName) + R"(" aria-label="Search" autofocus>
 <button type="submit">Search</button>

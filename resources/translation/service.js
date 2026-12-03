@@ -96,6 +96,24 @@
         }
         return {epoch, values};
     }
-    globalThis.summitTranslator = Object.freeze({configure, translate, stop});
+    // Typed or selected text (#334): plain text, paragraph by paragraph so a
+    // long text keeps its line breaks and no request grows unbounded.
+    async function translateText(text) {
+        if (!ready || typeof text !== 'string' || !text.trim() || text.length > 20000) throw Error('The translator is not ready.');
+        const lines = text.split('\n');
+        const output = [];
+        for (let offset = 0; offset < lines.length; offset += 16) {
+            const batch = lines.slice(offset, offset + 16);
+            const pending = batch.map((line, i) => [i, line]).filter(([, line]) => line.trim());
+            const results = pending.length ? await call('translate', {models,
+                texts: pending.map(([, line]) => ({text: line, html: false, qualityScores: false}))}) : [];
+            if (!Array.isArray(results) || results.length !== pending.length) throw Error('Incomplete translation output.');
+            const translated = [...batch];
+            pending.forEach(([i], n) => { translated[i] = String(results[n]?.target?.text ?? ''); });
+            output.push(...translated);
+        }
+        return {text: output.join('\n')};
+    }
+    globalThis.summitTranslator = Object.freeze({configure, translate, translateText, stop});
     send({ready: true}).catch(() => stop());
 })();

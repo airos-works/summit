@@ -415,6 +415,13 @@ private:
     void TranslationTick();
     void ScheduleTranslationTick();
     bool TranslationNotice(Tab&);
+    // The address field's translate button and its menu (#334).
+    void RefreshTranslateButton();
+    void SetTranslateButton(bool visible, bool active, const std::string& tip);
+    // On screen; invalid while it is hidden.
+    BRect TranslateButtonFrame();
+    void ShowTranslateMenu();
+    void TranslateMenuCommand(const BMessage&);
     std::unique_ptr<PageTranslator> fTranslator;
     std::unique_ptr<BMessageRunner> fTranslationTimer;
     int64 fTranslationTab = 0;

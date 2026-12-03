@@ -2,6 +2,8 @@
 #if SUMMIT_MODERN_WEBKIT
 #include "ReaderMode.h"
 #include "core/PageLanguage.h"
+#include "SharedProfile.h"
+#include "core/Profile.h"
 #include <WebKit/WebKitView.h>
 #include <WebKit/WebKitContext.h>
 #include <WebKit/WebKitEmbedding.h>
@@ -18,7 +20,9 @@
 #include <curl/curl.h>
 #include <openssl/evp.h>
 #include <nlohmann/json.hpp>
+#include <algorithm>
 #include <array>
+#include <set>
 #include <atomic>
 #include <cstdio>
 #include <cstdlib>
@@ -40,7 +44,7 @@ struct TranslationContextRequest {
 namespace {
 using json = nlohmann::json;
 constexpr uint32 kCacheProgress = 'ptcp', kCacheReady = 'ptcr', kDeadline = 'ptdl';
-constexpr uint64 kConfigure = 1, kTranslate = 2;
+constexpr uint64 kConfigure = 1, kTranslate = 2, kTranslateText = 3;
 constexpr uint32 kCreateContext = 'ptcc', kContextReady = 'ptct';
 std::mutex contextRequestsMutex;
 std::map<uint64, std::weak_ptr<TranslationContextRequest>> contextRequests;
@@ -193,13 +197,72 @@ std::string PreferredTranslationLanguage()
     return settings.FindString("language", &language) == B_OK && language ? PageLanguageKey(language) : std::string();
 }
 
+std::string TranslationTarget(const SharedProfile& profile)
+{
+    auto target = profile.Read([](const Profile& p) { return p.translation.target; });
+    return target.empty() ? PreferredTranslationLanguage() : PageLanguageKey(target);
+}
+std::filesystem::path TranslationCache(const SharedProfile& profile)
+{
+    return profile.Path().parent_path() / "TranslationModels";
+}
+std::vector<std::string> TranslationLanguages()
+{
+    std::set<std::string> codes;
+    for (const auto& model : AvailableTranslationModels()) { codes.insert(model.from); codes.insert(model.to); }
+    std::vector<std::string> result(codes.begin(), codes.end());
+    std::sort(result.begin(), result.end(), [](const auto& a, const auto& b) {
+        return TranslationLanguageName(a) < TranslationLanguageName(b);
+    });
+    return result;
+}
+std::vector<LanguagePack> LanguagePacks(const std::filesystem::path& cache)
+{
+    std::vector<LanguagePack> packs;
+    for (const auto& code : TranslationLanguages()) {
+        if (code == "en") continue;
+        LanguagePack pack {code, {}, 0, true};
+        for (const auto& model : AvailableTranslationModels()) {
+            if (!((model.from == code && model.to == "en") || (model.from == "en" && model.to == code))) continue;
+            pack.models.push_back(model);
+            for (const auto& file : model.files) {
+                pack.size += file.size;
+                std::error_code error;
+                // The size says it is there; the hash is checked before use.
+                if (std::filesystem::file_size(cache / file.sha256, error) != file.size || error) pack.downloaded = false;
+            }
+        }
+        if (pack.models.empty()) pack.downloaded = false;
+        packs.push_back(std::move(pack));
+    }
+    return packs;
+}
+uint64_t RemoveLanguagePack(const std::string& code, const std::filesystem::path& cache)
+{
+    std::set<std::string> others;
+    for (const auto& model : AvailableTranslationModels())
+        if (model.from != code && model.to != code)
+            for (const auto& file : model.files) others.insert(file.sha256);
+    uint64_t freed = 0;
+    for (const auto& model : AvailableTranslationModels()) {
+        if (model.from != code && model.to != code) continue;
+        for (const auto& file : model.files) {
+            if (others.contains(file.sha256)) continue;
+            std::error_code error;
+            const auto size = std::filesystem::file_size(cache / file.sha256, error);
+            if (!error && std::filesystem::remove(cache / file.sha256, error)) freed += size;
+        }
+    }
+    return freed;
+}
+
 struct PageTranslator::Work {
     std::atomic<bool> cancelled {false};
     std::vector<TranslationModel> route;
     std::map<std::string, TranslationModelFile> files;
     std::filesystem::path cache;
 };
-PageTranslator::PageTranslator(BWindow& owner) : BHandler("page translator"), fOwner(owner)
+PageTranslator::PageTranslator(BWindow& owner, BMessenger target) : BHandler("page translator"), fOwner(owner), fTarget(target)
 {
     fOwner.AddHandler(this);
     BMessage deadline(kDeadline);
@@ -227,11 +290,17 @@ void PageTranslator::Report(const char* state, const std::string& text)
 {
     BMessage result(kTranslationStatus);
     result.AddUInt64("job", fJob); result.AddString("state", state); result.AddString("text", text.c_str());
-    Deliver(BMessenger(&fOwner), result);
+    Deliver(fTarget.IsValid() ? fTarget : BMessenger(&fOwner), result);
+}
+uint64 PageTranslator::Download(const std::vector<TranslationModel>& route, const std::filesystem::path& cache)
+{
+    const auto job = Prepare(route, cache);
+    fDownloadOnly = true;
+    return job;
 }
 uint64 PageTranslator::Prepare(const std::vector<TranslationModel>& route, const std::filesystem::path& cache)
 {
-    Cancel(); ++fJob;
+    Cancel(); ++fJob; fDownloadOnly = false;
     if (route.empty() || route.size() > 2) { Report("error", "This language pair is not available for local translation."); return fJob; }
     fWork = std::make_shared<Work>(); fWork->route = route; fWork->cache = cache;
     for (const auto& model : route) for (const auto& file : model.files) fWork->files.emplace(file.sha256, file);
@@ -342,9 +411,21 @@ void PageTranslator::Translate(uint64 epoch, const std::string& groups)
     if (!fReady || fBusy || !fView || groups.size() > 500000) { Report("error", "The local translator is not ready."); return; }
     const auto data = json::parse(groups, nullptr, false);
     if (!data.is_array()) { Report("error", "Invalid page translation request."); return; }
-    fBusy = true; fDeadline = system_time() + 150000000;
+    fBusy = true; fDeadline = system_time() + 150000000; fLastWork = system_time();
     const auto script = "return JSON.stringify(await summitTranslator.translate(" + std::to_string(epoch) + "," + data.dump() + "));";
     fView->EvaluateJavaScript(script.c_str(), BMessenger(this), kTranslate, true);
+}
+void PageTranslator::TranslateText(const std::string& text)
+{
+    if (!fReady || fBusy || !fView || text.empty() || text.size() > 20000) { Report("error", "The local translator is not ready."); return; }
+    fBusy = true; fDeadline = system_time() + 150000000; fLastWork = system_time();
+    const auto script = "return JSON.stringify(await summitTranslator.translateText(" + json(text).dump(-1, ' ', false, json::error_handler_t::replace) + "));";
+    fView->EvaluateJavaScript(script.c_str(), BMessenger(this), kTranslateText, true);
+}
+const std::vector<TranslationModel>& PageTranslator::Route() const
+{
+    static const std::vector<TranslationModel> none;
+    return fWork ? fWork->route : none;
 }
 void PageTranslator::MessageReceived(BMessage* message)
 {
@@ -353,6 +434,10 @@ void PageTranslator::MessageReceived(BMessage* message)
             static_cast<unsigned long long>(message->GetUInt64("identifier", 0)));
     if (message->what == kDeadline) {
         if (fBusy && fDeadline && system_time() > fDeadline) { Cancel(); Report("error", "Local translation took too long. Please try again."); }
+        // Idle: the view, its worker and the models (hundreds of MB) go.
+        else if (fIdleRelease && fReady && !fBusy && fLastWork && system_time() - fLastWork > fIdleRelease) {
+            Cancel(); fLastWork = 0; Report("released");
+        }
         return;
     }
     if (message->what == kCacheProgress || message->what == kCacheReady) {
@@ -362,6 +447,7 @@ void PageTranslator::MessageReceived(BMessage* message)
             Report("downloading", "Preparing language files: " + std::to_string(bytes / 1000000) + " of " + std::to_string((total + 999999) / 1000000) + " MB…");
             fDeadline = system_time() + 240000000;
         } else if (message->HasString("error")) { const std::string error = message->GetString("error", ""); Cancel(); Report("error", error); }
+        else if (fDownloadOnly) { fWork.reset(); fBusy = false; fDeadline = 0; Report("downloaded"); }
         else RequestContext();
         return;
     }
@@ -396,9 +482,13 @@ void PageTranslator::MessageReceived(BMessage* message)
         fView->EvaluateJavaScript(script.c_str(), BMessenger(this), kConfigure, true);
     } else if (message->what == B_WEBKIT_JAVASCRIPT_RESULT) {
         if (message->HasString("error")) { Cancel(); Report("error", "The local translator could not process this page. Please try again."); return; }
-        fBusy = false; fDeadline = 0;
-        if (message->GetUInt64("identifier", 0) == kConfigure) { fReady = true; Report("ready"); }
-        else Report("result", message->GetString("result", ""));
+        fBusy = false; fDeadline = 0; fLastWork = system_time();
+        const auto identifier = message->GetUInt64("identifier", 0);
+        if (identifier == kConfigure) { fReady = true; Report("ready"); }
+        else if (identifier == kTranslateText) {
+            const auto result = json::parse(message->GetString("result", ""), nullptr, false);
+            Report("text", result.is_object() && result.contains("text") && result["text"].is_string() ? result["text"].get<std::string>() : std::string());
+        } else Report("result", message->GetString("result", ""));
     } else if (message->what == B_WEBKIT_PROCESS_EXITED) { Cancel(); Report("error", "The local translation process stopped. Please try again."); }
 }
 }

@@ -1,9 +1,13 @@
 #if SUMMIT_MODERN_WEBKIT
 #include "BrowserWindow.h"
 #include "PageTranslation.h"
+#include "TranslateWindow.h"
 #include "NoticeBar.h"
 #include "SharedProfile.h"
+#include "Chrome.h"
 #include "core/PageLanguage.h"
+#include "core/Profile.h"
+#include <MenuItem.h>
 #include <MessageRunner.h>
 #include <WebKit/WebKitEmbedding.h>
 #include <nlohmann/json.hpp>
@@ -32,7 +36,7 @@ void BrowserWindow::ProbeTranslation(Tab& tab, bool manual)
     state.probeAfter = 0; ++state.probeAttempts;
     // An automatic probe names the language translations go to, so a page
     // that declares it (<html lang>) is not read (#219).
-    const auto target = manual ? std::string() : PreferredTranslationLanguage();
+    const auto target = manual ? std::string() : TranslationTarget(*fShared);
     TranslationScript(tab, manual ? "manual-probe" : "probe",
         target.empty() ? "__summitTranslation.sample()" : "__summitTranslation.sample(16384," + json(target).dump() + ")", true);
 }
@@ -72,7 +76,12 @@ void BrowserWindow::PrepareTranslation(Tab& tab)
     if (fTranslationTab && fTranslationTab != tab.id) {
         if (auto* other = FindTabByID(fTranslationTab)) CancelTranslation(*other, false);
     }
-    if (!fTranslator) fTranslator = std::make_unique<PageTranslator>(*this);
+    if (!fTranslator) {
+        fTranslator = std::make_unique<PageTranslator>(*this);
+        // The hidden view, its worker and the models (hundreds of MB for a
+        // pivot) go after five minutes without new text (#334).
+        fTranslator->SetIdleRelease(300);
+    }
     ScheduleTranslationTick();
     fTranslationTab = tab.id;
     auto& state = tab.translation;
@@ -102,10 +111,13 @@ void BrowserWindow::TranslationTick()
         return;
     }
     if (!state.active || state.request || (state.phase != "working" && state.phase != "translated")) return;
-    if (fTranslationTab != tab->id || !fTranslator || !fTranslator->Ready()) {
+    // A translated page whose translator was released when idle looks for
+    // new text first; the collect result prepares the translator again only
+    // when there is some.
+    if ((fTranslationTab != tab->id || !fTranslator || !fTranslator->Ready()) && state.phase == "working") {
         PrepareTranslation(*tab); return;
     }
-    if (fTranslator->Busy()) return;
+    if (fTranslator && fTranslator->Busy()) return;
     TranslationScript(*tab, "collect", "__summitTranslation.collect()");
 }
 
@@ -143,12 +155,21 @@ bool BrowserWindow::TranslationResult(const BMessage& message)
                 // Already in the language translations go to: nothing to offer.
             } else {
                 const auto detected = DetectPageLanguage(result.value("text", ""));
-                auto target = PreferredTranslationLanguage();
+                auto target = TranslationTarget(*fShared);
                 if (target.empty() && result.contains("languages") && result["languages"].is_array())
                     target = PreferredPageLanguage(result["languages"].get<std::vector<std::string>>());
                 const auto route = TranslationRoute(AvailableTranslationModels(), detected.code, target);
                 if (PageNeedsTranslation(detected, target) && !route.empty()) {
-                    state.from = detected.code; state.to = target; state.phase = "offered"; state.dismissed = false;
+                    state.from = detected.code; state.to = target; state.dismissed = false;
+                    // The rules (#334): a site's, then the language's, then
+                    // whether pages are offered. Asked from the menu, it is
+                    // offered whatever they say. The button shows either way.
+                    const auto decision = action == "manual-probe" ? TranslationOffer::Offer
+                        : fShared->Read([&](const Profile& profile) {
+                              return DecideTranslation(profile.translation, PageLanguageKey(detected.code), CrossSiteCookieSite(tab->url));
+                          });
+                    state.phase = decision == TranslationOffer::None ? "available" : "offered";
+                    if (decision == TranslationOffer::Automatic) StartTranslation(*tab);
                 } else if (action == "manual-probe") {
                     state.from.clear(); state.to.clear();
                     state.phase = "error";
@@ -244,6 +265,146 @@ bool BrowserWindow::TranslationNotice(Tab& tab)
         fNoticeBar->SetNotice(state.message, std::move(buttons));
     } else return false;
     return true;
+}
+
+void BrowserWindow::RefreshTranslateButton()
+{
+    auto* tab = ActiveTab();
+    const bool visible = tab && !tab->processExited && tab->loadError.empty() && !tab->readerActive
+        && !tab->translation.from.empty() && !tab->translation.to.empty()
+        && (tab->translation.active || !tab->translation.phase.empty());
+    std::string tip;
+    if (visible) {
+        const auto& state = tab->translation;
+        tip = state.active ? "Translated from " + TranslationLanguageName(state.from) + " — show the original or change languages"
+            : "Translate this page from " + TranslationLanguageName(state.from);
+    }
+    SetTranslateButton(visible, visible && tab->translation.active, tip);
+}
+
+void BrowserWindow::ShowTranslateMenu()
+{
+    auto* tab = ActiveTab();
+    const BRect frame = TranslateButtonFrame();
+    if (!tab || !frame.IsValid()) return;
+    const auto& state = tab->translation;
+    const auto language = PageLanguageKey(state.from);
+    const auto site = CrossSiteCookieSite(tab->url);
+    const auto preferences = fShared->Read([](const Profile& profile) { return profile.translation; });
+    auto* menu = new CancellableMenu("translate", fMenusCancelled);
+    auto command = [&](const std::string& label, const char* action, const std::string& code = {}) {
+        auto* message = new BMessage(kTranslateMenuCommand);
+        message->AddString("action", action);
+        message->AddInt64("tab", tab->id);
+        if (!code.empty()) message->AddString("code", code.c_str());
+        auto* item = new BMenuItem(label.c_str(), message);
+        item->SetTarget(this);
+        return item;
+    };
+    auto* heading = new BMenuItem(("This page is in " + TranslationLanguageName(state.from)).c_str(), nullptr);
+    heading->SetEnabled(false);
+    menu->AddItem(heading);
+    menu->AddSeparatorItem();
+    if (state.active) menu->AddItem(command("Show Original", "restore"));
+    else menu->AddItem(command("Translate to " + TranslationLanguageName(state.to), "translate"));
+    auto* from = new BMenu("Translate From");
+    auto* to = new BMenu("Translate To");
+    for (const auto& code : TranslationLanguages()) {
+        auto* source = command(TranslationLanguageName(code), "from", code);
+        source->SetMarked(code == state.from);
+        from->AddItem(source);
+        auto* target = command(TranslationLanguageName(code), "to", code);
+        target->SetMarked(code == state.to);
+        to->AddItem(target);
+    }
+    menu->AddItem(from);
+    menu->AddItem(to);
+    menu->AddSeparatorItem();
+    auto* always = command("Always Translate " + TranslationLanguageName(state.from), "always");
+    always->SetMarked(preferences.always.contains(language));
+    menu->AddItem(always);
+    auto* never = command("Never Translate " + TranslationLanguageName(state.from), "never");
+    never->SetMarked(preferences.never.contains(language));
+    menu->AddItem(never);
+    if (!site.empty()) {
+        auto* neverSite = command("Never Translate " + site, "never-site");
+        neverSite->SetMarked(preferences.neverSites.contains(site));
+        menu->AddItem(neverSite);
+    }
+    auto* offer = command("Offer to Translate Pages", "offer");
+    offer->SetMarked(preferences.offer);
+    menu->AddItem(offer);
+    menu->AddSeparatorItem();
+    menu->AddItem(command("Translate Text…", "text"));
+    menu->AddItem(command("Language Settings…", "settings"));
+    menu->SetAsyncAutoDestruct(true);
+    menu->Go(frame.LeftBottom() + BPoint(0, 2), true, false, frame, true);
+}
+
+void BrowserWindow::TranslateMenuCommand(const BMessage& message)
+{
+    // Without "tab": the selected tab.
+    auto* tab = message.HasInt64("tab") ? FindTabByID(message.GetInt64("tab", 0)) : ActiveTab();
+    if (!tab) return;
+    auto& state = tab->translation;
+    const std::string action = message.GetString("action", ""), code = message.GetString("code", "");
+    const auto language = PageLanguageKey(state.from);
+    const auto site = CrossSiteCookieSite(tab->url);
+    auto change = [&](const std::function<bool(TranslationPreferences&)>& function) {
+        fShared->Change([&](Profile& profile) -> uint32 {
+            return function(profile.translation) ? SharedProfile::kSettingsChanged : 0;
+        }, BMessenger(this));
+    };
+    // The page stops being translated and the notice goes.
+    auto quiet = [&] {
+        if (state.active) RestoreTranslation(*tab);
+        state.phase = "available";
+        state.dismissed = true;
+        RefreshNoticeBar();
+    };
+    if (action == "translate") StartTranslation(*tab);
+    else if (action == "restore") RestoreTranslation(*tab);
+    else if (action == "from" || action == "to") {
+        (action == "from" ? state.from : state.to) = code;
+        if (state.from == state.to) { quiet(); return; }
+        if (TranslationRoute(AvailableTranslationModels(), state.from, state.to).empty()) {
+            state.phase = "error"; state.dismissed = false;
+            state.message = "Translation from " + TranslationLanguageName(state.from) + " to "
+                + TranslationLanguageName(state.to) + " is not available.";
+            RefreshNoticeBar();
+            return;
+        }
+        StartTranslation(*tab);
+    } else if (action == "always") {
+        bool on = false;
+        change([&](TranslationPreferences& preferences) {
+            preferences.never.erase(language);
+            on = !preferences.always.contains(language);
+            if (on) preferences.always.insert(language); else preferences.always.erase(language);
+            return true;
+        });
+        if (on && !state.active) StartTranslation(*tab);
+    } else if (action == "never") {
+        bool on = false;
+        change([&](TranslationPreferences& preferences) {
+            preferences.always.erase(language);
+            on = !preferences.never.contains(language);
+            if (on) preferences.never.insert(language); else preferences.never.erase(language);
+            return true;
+        });
+        if (on) quiet();
+    } else if (action == "never-site") {
+        bool on = false;
+        change([&](TranslationPreferences& preferences) {
+            on = !preferences.neverSites.contains(site);
+            if (on) preferences.neverSites.insert(site); else preferences.neverSites.erase(site);
+            return true;
+        });
+        if (on) quiet();
+    } else if (action == "offer") {
+        change([](TranslationPreferences& preferences) { preferences.offer = !preferences.offer; return true; });
+    } else if (action == "text") ShowTranslateWindow(fShared, fPrivate, "");
+    else if (action == "settings") PostMessage(kShowLanguagePreferences);
 }
 }
 #endif

@@ -8,45 +8,108 @@
     const blocks = new Set(['P', 'DIV', 'SECTION', 'ARTICLE', 'MAIN', 'ASIDE',
         'HEADER', 'FOOTER', 'NAV', 'LI', 'DT', 'DD', 'H1', 'H2', 'H3', 'H4',
         'H5', 'H6', 'TD', 'TH', 'CAPTION', 'FIGCAPTION', 'BLOCKQUOTE', 'BUTTON', 'LABEL']);
+    // Text attributes people read (#334); control values are never read.
+    const textAttributes = ['title', 'alt', 'placeholder', 'aria-label'];
     const encoder = new TextEncoder();
     const entries = new Map();
+    // Node -> Map(attribute or '' for a text node's data, or '#title').
     let byNode = new WeakMap();
+    const lookup = (node, key) => byNode.get(node)?.get(key);
+    const remember = (node, key, entry) => {
+        let map = byNode.get(node);
+        if (!map) byNode.set(node, map = new Map());
+        map.set(key, entry);
+    };
+    // What a translation target holds: a text node's data, an element's
+    // attribute, or the document's title.
+    const read = (node, key) => key === '' ? node.data : key === '#title' ? node.title : node.getAttribute(key);
+    const write = (node, key, value) => {
+        if (key === '') node.data = value;
+        else if (key === '#title') node.title = value;
+        else node.setAttribute(key, value);
+    };
     let nextID = 0, epoch = 0, active = false, dirty = true, observer = null;
     let source = '', target = '', originalLang = null, changedLangElement = null;
     let totalBytes = 0, translatedCount = 0, truncated = false;
     const limits = {visit: 50000, entries: 20000, retained: 4000000, node: 50000, batch: 24000, group: 6000};
     const escape = text => text.replace(/[&<>"']/g,
         c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
-    const supported = () => ['http:', 'https:'].includes(location.protocol)
-        && ['text/html', 'application/xhtml+xml'].includes(document.contentType) && !!document.body;
-
-    function skip(element) {
-        if (excluded.has(element.tagName) || element.isContentEditable
-            || element.translate === false || element.classList.contains('notranslate')
-            || element.hidden || element.getAttribute('aria-hidden') === 'true') return true;
-        const style = getComputedStyle(element);
-        return style.display === 'none' || style.visibility === 'hidden' || style.visibility === 'collapse';
+    const htmlDocument = doc => ['text/html', 'application/xhtml+xml'].includes(doc.contentType) && !!doc.body;
+    const supported = () => ['http:', 'https:'].includes(location.protocol) && htmlDocument(document);
+    // A same-origin frame's document (#334); cross-origin frames throw or
+    // give null and stay as they are.
+    function frameDocument(element) {
+        if (element.tagName !== 'IFRAME' && element.tagName !== 'FRAME') return null;
+        try {
+            const doc = element.contentDocument;
+            return doc && doc !== document && htmlDocument(doc) ? doc : null;
+        } catch { return null; }
     }
 
-    // A bounded preorder traversal. Do not read control values, markup,
-    // credentials or text belonging to an explicitly untranslated subtree.
-    function walk(visit) {
+    function skip(element) {
+        if ((excluded.has(element.tagName) && !frameDocument(element)) || element.isContentEditable
+            || element.translate === false || element.classList.contains('notranslate')
+            || element.hidden || element.getAttribute('aria-hidden') === 'true') return true;
+        const style = (element.ownerDocument.defaultView || window).getComputedStyle(element);
+        return style.display === 'none' || style.visibility === 'hidden' || style.visibility === 'collapse';
+    }
+    // Inputs keep their values; only what they show while empty is read.
+    const placeholderOnly = element => element.tagName === 'INPUT' || element.tagName === 'TEXTAREA';
+
+    // A bounded preorder traversal of the page, its open shadow trees and
+    // same-origin frames. visit(node, key, block): key is '' for a text
+    // node, an attribute name, or '#title'; block groups text that reads as
+    // one paragraph (an attribute is a group of its own). Do not read
+    // control values, markup, credentials or text belonging to an
+    // explicitly untranslated subtree. withAttributes false: only text.
+    function walk(visit, withAttributes = true) {
         if (!supported()) return false;
+        if (withAttributes && /\p{L}/u.test(document.title) && visit(document, '#title', {}) === false) return true;
         const stack = [{node: document.body, block: document.body}];
         let visited = 0;
+        const push = (parent, block) => {
+            for (let child = parent.lastChild; child; child = child.previousSibling) {
+                if (stack.length + visited >= limits.visit) return false;
+                if (child.nodeType === Node.ELEMENT_NODE || child.nodeType === Node.TEXT_NODE)
+                    stack.push({node: child, block});
+            }
+            return true;
+        };
         while (stack.length) {
             if (++visited > limits.visit) return true;
             const {node, block} = stack.pop();
             if (node.nodeType === Node.TEXT_NODE) {
-                if (/\p{L}/u.test(node.data) && visit(node, block) === false) return true;
+                if (/\p{L}/u.test(node.data) && visit(node, '', block) === false) return true;
                 continue;
             }
-            if (node.nodeType !== Node.ELEMENT_NODE || skip(node)) continue;
+            if (node.nodeType !== Node.ELEMENT_NODE) continue;
+            if (placeholderOnly(node)) {
+                if (withAttributes && node.type !== 'hidden' && /\p{L}/u.test(node.getAttribute('placeholder') || '')
+                    && !node.isContentEditable && node.translate !== false && !node.classList.contains('notranslate')
+                    && visit(node, 'placeholder', {}) === false) return true;
+                continue;
+            }
+            const frame = frameDocument(node);
+            if (frame) {
+                if (!skip(node) && !push(frame.body, frame.body)) return true;
+                if (frame.body) observe(frame.body);
+                continue;
+            }
+            if (skip(node)) continue;
+            if (withAttributes) {
+                for (const name of textAttributes) {
+                    if (name === 'placeholder') continue;
+                    const value = node.getAttribute(name);
+                    if (value && /\p{L}/u.test(value) && visit(node, name, {}) === false) return true;
+                }
+            }
             const nextBlock = blocks.has(node.tagName) ? node : block;
-            for (let child = node.lastChild; child; child = child.previousSibling) {
-                if (stack.length + visited >= limits.visit) return true;
-                if (child.nodeType === Node.ELEMENT_NODE || child.nodeType === Node.TEXT_NODE)
-                    stack.push({node: child, block: nextBlock});
+            if (!push(node, nextBlock)) return true;
+            // An open shadow tree is what the element shows; its slots show
+            // the light children pushed above.
+            if (node.shadowRoot) {
+                observe(node.shadowRoot);
+                if (!push(node.shadowRoot, nextBlock)) return true;
             }
         }
         return false;
@@ -70,7 +133,8 @@
             return {url: document.URL, text: '', declaredTarget: true, languages: [...navigator.languages], ...state()};
         const parts = [];
         let bytes = 0;
-        walk(node => {
+        walk((node, key) => {
+            if (key !== '') return true;
             const value = node.data.slice(0, limit).trim();
             // Sampling ends at a whole code point and never exceeds the
             // native detector's 64 KiB UTF-8 input limit.
@@ -85,7 +149,7 @@
             }
             if (text) { parts.push(text); bytes += encoded.length + (parts.length > 1 ? 1 : 0); }
             return bytes < limit - 4;
-        });
+        }, false);
         return {url: document.URL, text: parts.join('\n'), languages: [...navigator.languages], ...state()};
     }
 
@@ -98,17 +162,32 @@
         observer = new MutationObserver(changes => {
             if (!active) return;
             for (const change of changes) {
+                // Summit's own writes.
                 if (change.type === 'characterData') {
-                    const entry = byNode.get(change.target);
+                    const entry = lookup(change.target, '');
                     if (entry && change.target.data === entry.translated) continue;
+                } else if (change.type === 'attributes' && textAttributes.includes(change.attributeName)) {
+                    const entry = lookup(change.target, change.attributeName);
+                    if (entry && change.target.getAttribute(change.attributeName) === entry.translated) continue;
+                } else if (change.target.nodeName === 'TITLE' || change.target.parentNode?.nodeName === 'TITLE') {
+                    const entry = lookup(document, '#title');
+                    if (entry && document.title === entry.translated) continue;
                 }
                 dirty = true;
                 break;
             }
         });
-        observer.observe(document.body, {childList: true, characterData: true, subtree: true,
-            attributes: true, attributeFilter: ['class', 'style', 'hidden', 'aria-hidden', 'translate', 'contenteditable']});
+        observed = new WeakSet();
+        observe(document.body);
+        if (document.head) observe(document.head);
         return state();
+    }
+    let observed = new WeakSet();
+    function observe(root) {
+        if (!observer || observed.has(root)) return;
+        observed.add(root);
+        observer.observe(root, {childList: true, characterData: true, subtree: true, attributes: true,
+            attributeFilter: ['class', 'style', 'hidden', 'aria-hidden', 'translate', 'contenteditable', ...textAttributes]});
     }
 
     function collect() {
@@ -118,17 +197,17 @@
         const finish = () => {
             if (group) { groups.push({html: '<p>' + group.html + '</p>', ids: group.ids}); group = null; }
         };
-        const bounded = walk((node, block) => {
-            const text = node.data;
-            let entry = byNode.get(node);
+        const bounded = walk((node, key, block) => {
+            const text = read(node, key);
+            let entry = lookup(node, key);
             if (entry && (entry.pending || text === entry.translated)) return true;
             const length = encoder.encode(text).length;
             if (length > limits.node) { truncated = true; return true; }
             if (bytes + length > limits.batch && bytes) { stopped = true; return false; }
             if (!entry) {
                 if (entries.size >= limits.entries || totalBytes + length > limits.retained) { truncated = true; return false; }
-                entry = {id: String(++nextID), node, original: text, translated: null, pending: false};
-                entries.set(entry.id, entry); byNode.set(node, entry); totalBytes += length;
+                entry = {id: String(++nextID), node, key, original: text, translated: null, pending: false};
+                entries.set(entry.id, entry); remember(node, key, entry); totalBytes += length;
             } else {
                 // The website edited this text after translation; use that
                 // new text as the original, never overwrite the site's edit
@@ -164,17 +243,21 @@
             if (!entry || !entry.pending) continue;
             entry.pending = false;
             const node = entry.node;
-            if (!node.isConnected || node.ownerDocument !== document || node.data !== entry.original) continue;
+            if (node !== document && !node.isConnected) continue;
+            if (read(node, entry.key) !== entry.original) continue;
             let eligible = true, depth = 0;
-            for (let parent = node.parentElement; parent; parent = parent.parentElement) {
-                if (++depth > 1000 || skip(parent)) { eligible = false; break; }
-                if (parent === document.body) break;
+            // An attribute's own element counts; a text node's parents
+            // (through shadow hosts) up to its document's body.
+            for (let parent = entry.key === '' ? node.parentElement : node === document ? null : node; parent;) {
+                if (++depth > 1000 || (!placeholderOnly(parent) && skip(parent))) { eligible = false; break; }
+                if (parent === parent.ownerDocument.body) break;
+                parent = parent.parentElement || parent.getRootNode()?.host || null;
             }
             if (!eligible) continue;
             // Translation results are always text, never parsed as markup in
             // the website's document. The node and its parent stay intact.
             entry.translated = value.text;
-            node.data = value.text;
+            write(node, entry.key, value.text);
             ++applied; ++translatedCount;
         }
         if (applied && !changedLangElement) {
@@ -199,16 +282,15 @@
         observer = null;
         let restored = 0;
         for (const entry of entries.values()) {
-            if (entry.translated === null || entry.node.ownerDocument !== document
-                || entry.node.data !== entry.translated) continue;
-            entry.node.data = entry.original;
+            if (entry.translated === null || read(entry.node, entry.key) !== entry.translated) continue;
+            write(entry.node, entry.key, entry.original);
             ++restored;
         }
         if (changedLangElement?.getAttribute('lang') === target) {
             if (originalLang === null) changedLangElement.removeAttribute('lang');
             else changedLangElement.setAttribute('lang', originalLang);
         }
-        entries.clear(); byNode = new WeakMap(); totalBytes = 0;
+        entries.clear(); byNode = new WeakMap(); observed = new WeakSet(); totalBytes = 0;
         changedLangElement = null; translatedCount = 0; truncated = false; dirty = true;
         return {...state(), restored};
     }

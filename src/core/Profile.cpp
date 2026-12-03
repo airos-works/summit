@@ -18,6 +18,67 @@
 
 namespace summit {
 using nlohmann::json;
+
+// Translation choices (#334).
+static bool TranslationLanguage(const std::string& code)
+{
+    return !code.empty() && code.size() <= 12 && std::all_of(code.begin(), code.end(), [](char c) {
+        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '-';
+    });
+}
+static TranslationPreferences TranslationFromJSON(const json& value)
+{
+    TranslationPreferences preferences;
+    if (auto offer = value.find("offer"); offer != value.end() && offer->is_boolean()) preferences.offer = *offer;
+    if (auto keep = value.find("keepHistory"); keep != value.end() && keep->is_boolean()) preferences.keepHistory = *keep;
+    if (auto target = value.find("target"); target != value.end() && target->is_string()
+        && (target->get<std::string>().empty() || TranslationLanguage(*target)))
+        preferences.target = *target;
+    for (auto [key, field] : { std::pair { "always", &preferences.always }, std::pair { "never", &preferences.never } })
+        if (auto list = value.find(key); list != value.end() && list->is_array() && list->size() <= 1000)
+            for (const auto& code : *list)
+                if (code.is_string() && TranslationLanguage(code)) field->insert(code.get<std::string>());
+    if (auto sites = value.find("neverSites"); sites != value.end() && sites->is_array() && sites->size() <= 10000)
+        for (const auto& site : *sites)
+            if (site.is_string())
+                if (auto host = CrossSiteCookieSite(site.get<std::string>()); !host.empty()) preferences.neverSites.insert(host);
+    if (auto history = value.find("history"); history != value.end() && history->is_array())
+        for (const auto& item : *history) {
+            if (preferences.history.size() >= TranslationPreferences::kHistoryLimit) break;
+            if (!item.is_object()) continue;
+            TranslationHistoryItem entry {item.value("from", ""), item.value("to", ""), item.value("text", ""),
+                item.value("result", ""), item.value("time", int64_t(0))};
+            if (!TranslationLanguage(entry.from) || !TranslationLanguage(entry.to) || entry.text.empty()
+                || entry.text.size() > TranslationPreferences::kHistoryTextLimit
+                || entry.result.size() > 4 * TranslationPreferences::kHistoryTextLimit) continue;
+            preferences.history.push_back(std::move(entry));
+        }
+    return preferences;
+}
+static json TranslationToJSON(const TranslationPreferences& preferences)
+{
+    json history = json::array();
+    for (const auto& item : preferences.history)
+        history.push_back({{"from", item.from}, {"to", item.to}, {"text", item.text}, {"result", item.result}, {"time", item.time}});
+    return {{"offer", preferences.offer}, {"target", preferences.target}, {"always", preferences.always},
+        {"never", preferences.never}, {"neverSites", preferences.neverSites}, {"keepHistory", preferences.keepHistory},
+        {"history", history}};
+}
+
+TranslationOffer DecideTranslation(const TranslationPreferences& preferences, const std::string& language, const std::string& site)
+{
+    // A site's rule covers its subdomains.
+    for (std::string host = site; !host.empty();) {
+        if (preferences.neverSites.contains(host)) return TranslationOffer::None;
+        const auto dot = host.find('.');
+        if (dot == std::string::npos) break;
+        host.erase(0, dot + 1);
+    }
+    if (preferences.never.contains(language)) return TranslationOffer::None;
+    if (preferences.always.contains(language)) return TranslationOffer::Automatic;
+    return preferences.offer ? TranslationOffer::Offer : TranslationOffer::None;
+}
+
 // A newer Summit's profile, which this one leaves as it is.
 static constexpr const char* kUnknownVersion = "Unknown profile version";
 static json Encode(const std::vector<PageRecord>& pages)
@@ -259,6 +320,8 @@ Profile Profile::Load(const std::filesystem::path& path, std::string& error)
         }
         if (auto bar = j.find("showBookmarksBar"); bar != j.end()) profile.showBookmarksBar = bar->get<bool>();
         if (auto vpn = j.find("showVpnButton"); vpn != j.end() && vpn->is_boolean()) profile.showVpnButton = vpn->get<bool>();
+        if (auto translation = j.find("translation"); translation != j.end() && translation->is_object())
+            profile.translation = TranslationFromJSON(*translation);
         if (auto agent = j.find("userAgent"); agent != j.end() && agent->is_string())
             profile.userAgent = FindUserAgentPreset(agent->get<std::string>()).id;
         if (auto text = j.find("zoomTextOnly"); text != j.end() && text->is_boolean()) profile.zoomTextOnly = text->get<bool>();
@@ -807,7 +870,7 @@ bool Profile::Save(const std::filesystem::path& path, std::string& error, int64_
                         {"read", item.read}, {"archived", item.archived}});
                 return list;
             }()},
-            {"homeURL", homeURL}, {"showBookmarksBar", showBookmarksBar}, {"showVpnButton", showVpnButton}, {"zoomTextOnly", zoomTextOnly},
+            {"homeURL", homeURL}, {"showBookmarksBar", showBookmarksBar}, {"showVpnButton", showVpnButton}, {"translation", TranslationToJSON(translation)}, {"zoomTextOnly", zoomTextOnly},
             {"caretBrowsing", caretBrowsing}, {"reduceMotion", reduceMotion}, {"increaseContrast", increaseContrast},
             {"minimumFontSize", minimumFontSize}, {"unloadWhenMemoryIsLow", unloadWhenMemoryIsLow}, {"overrideColors", overrideColors}, {"spellingLanguage", spellingLanguage}, {"restoreSession", restoreSession},
             {"backgroundNotifications", backgroundNotifications},

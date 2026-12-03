@@ -31,6 +31,8 @@ std::string PageLanguageKey(std::string_view locale)
     if (language == "iw") language = "he";
     if (language == "ji") language = "yi";
     if (language == "in") language = "id";
+    // Norwegian: CLD2 and older locales say "no"; translations know Bokmål.
+    if (language == "no") language = "nb";
 
     std::string script, region;
     size_t i = 1;

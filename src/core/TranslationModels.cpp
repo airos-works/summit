@@ -6,38 +6,57 @@
 #include <set>
 
 namespace summit {
+namespace {
+// A language as Mozilla's collection and PageLanguageKey name it: "de",
+// "zh-Hans".
+bool LanguageCode(const std::string& code)
+{
+    const auto dash = code.find('-');
+    const auto language = code.substr(0, dash);
+    if (language.size() < 2 || language.size() > 3
+        || !std::all_of(language.begin(), language.end(), [](char c) { return c >= 'a' && c <= 'z'; })) return false;
+    if (dash == std::string::npos) return true;
+    const auto script = code.substr(dash + 1);
+    return script.size() == 4 && script[0] >= 'A' && script[0] <= 'Z'
+        && std::all_of(script.begin() + 1, script.end(), [](char c) { return c >= 'a' && c <= 'z'; });
+}
+}
+
 std::vector<TranslationModel> ReadTranslationModels(const std::string& registry)
 {
     using json = nlohmann::json;
-    if (registry.size() > 256000) return {};
+    if (registry.size() > 1024 * 1024) return {};
     const auto data = json::parse(registry, nullptr, false);
-    if (!data.is_object() || data.empty() || data.size() > 128) return {};
+    if (!data.is_object() || !data.contains("models") || !data.at("models").is_array()) return {};
+    const auto& list = data.at("models");
+    if (list.empty() || list.size() > 512) return {};
     std::vector<TranslationModel> result;
+    std::set<std::pair<std::string, std::string>> seen;
     try {
-        for (const auto& [pair, record] : data.items()) {
-            if (pair.size() != 4 || !std::all_of(pair.begin(), pair.end(), [](char c) { return c >= 'a' && c <= 'z'; })
-                || !record.is_object()) return {};
-            TranslationModel model {pair.substr(0, 2), pair.substr(2), "int8shiftAlphaAll", {}};
-            if (model.from == model.to) return {};
-            if (record.contains("config")) {
-                const auto& config = record.at("config");
-                if (!config.is_object() || config.size() != 1 || config.value("gemm-precision", "") != "int8shiftAll") return {};
-                model.precision = "int8shiftAll";
-            }
+        for (const auto& record : list) {
+            if (!record.is_object()) return {};
+            TranslationModel model {record.at("from").get<std::string>(), record.at("to").get<std::string>(),
+                record.at("precision").get<std::string>(), {}};
+            if (!LanguageCode(model.from) || !LanguageCode(model.to) || model.from == model.to
+                || !seen.emplace(model.from, model.to).second) return {};
+            if (model.precision != "int8shiftAlphaAll" && model.precision != "int8shiftAll") return {};
+            if (record.contains("version")) model.version = record.at("version").get<std::string>();
+            const auto& files = record.at("files");
+            if (!files.is_object()) return {};
             std::set<std::string> parts;
-            for (const auto& [part, file] : record.items()) {
-                if (part == "config") continue;
+            for (const auto& [part, file] : files.items()) {
                 if (part != "model" && part != "lex" && part != "vocab" && part != "srcvocab" && part != "trgvocab") return {};
                 if (!file.is_object() || !file.at("size").is_number_unsigned()) return {};
-                TranslationModelFile entry {part, file.at("name").get<std::string>(), file.at("expectedSha256Hash").get<std::string>(), file.at("size").get<uint64_t>()};
-                constexpr std::string_view prefix = "https://bergamot.s3.amazonaws.com/models/";
+                TranslationModelFile entry {part, file.at("url").get<std::string>(), file.at("sha256").get<std::string>(), file.at("size").get<uint64_t>()};
+                // Only Mozilla's attachment host, only plain names.
+                constexpr std::string_view prefix = "https://firefox-settings-attachments.cdn.mozilla.net/main-workspace/translations-models/";
                 if (entry.url.compare(0, prefix.size(), prefix) || entry.url.size() > 300 || entry.url.find("..") != std::string::npos
                     || !std::all_of(entry.url.begin() + prefix.size(), entry.url.end(), [](char c) {
                         return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
-                            || c == '/' || c == '.' || c == '_' || c == '-';
+                            || c == '.' || c == '_' || c == '-';
                     }) || entry.sha256.size() != 64
                     || !std::all_of(entry.sha256.begin(), entry.sha256.end(), [](char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); })
-                    || !entry.size || entry.size > 64 * 1024 * 1024) return {};
+                    || !entry.size || entry.size > 128 * 1024 * 1024) return {};
                 parts.insert(part);
                 model.files.push_back(std::move(entry));
             }
@@ -68,9 +87,18 @@ std::vector<TranslationModel> TranslationRoute(const std::vector<TranslationMode
 std::string TranslationLanguageName(const std::string& code)
 {
     static const std::map<std::string, std::string> names {
-        {"bg", "Bulgarian"}, {"cs", "Czech"}, {"de", "German"}, {"en", "English"},
-        {"es", "Spanish"}, {"et", "Estonian"}, {"fr", "French"}, {"it", "Italian"},
-        {"pt", "Portuguese"}, {"ru", "Russian"}, {"uk", "Ukrainian"}
+        {"af", "Afrikaans"}, {"ar", "Arabic"}, {"az", "Azerbaijani"}, {"be", "Belarusian"}, {"bg", "Bulgarian"},
+        {"bn", "Bengali"}, {"bs", "Bosnian"}, {"ca", "Catalan"}, {"cs", "Czech"}, {"da", "Danish"}, {"de", "German"},
+        {"el", "Greek"}, {"en", "English"}, {"es", "Spanish"}, {"et", "Estonian"}, {"eu", "Basque"}, {"fa", "Persian"},
+        {"fi", "Finnish"}, {"fr", "French"}, {"gl", "Galician"}, {"gu", "Gujarati"}, {"he", "Hebrew"}, {"hi", "Hindi"},
+        {"hr", "Croatian"}, {"hu", "Hungarian"}, {"id", "Indonesian"}, {"is", "Icelandic"}, {"it", "Italian"},
+        {"ja", "Japanese"}, {"kn", "Kannada"}, {"ko", "Korean"}, {"lt", "Lithuanian"}, {"lv", "Latvian"},
+        {"ml", "Malayalam"}, {"mr", "Marathi"}, {"ms", "Malay"}, {"mt", "Maltese"}, {"nb", "Norwegian Bokmål"},
+        {"nl", "Dutch"}, {"nn", "Norwegian Nynorsk"}, {"pl", "Polish"}, {"pt", "Portuguese"}, {"ro", "Romanian"},
+        {"ru", "Russian"}, {"sk", "Slovak"}, {"sl", "Slovenian"}, {"sq", "Albanian"}, {"sr", "Serbian"},
+        {"sv", "Swedish"}, {"ta", "Tamil"}, {"te", "Telugu"}, {"th", "Thai"}, {"tl", "Tagalog"}, {"tr", "Turkish"},
+        {"ug", "Uyghur"}, {"uk", "Ukrainian"}, {"ur", "Urdu"}, {"vi", "Vietnamese"},
+        {"zh-Hans", "Chinese (Simplified)"}, {"zh-Hant", "Chinese (Traditional)"}
     };
     const auto key = PageLanguageKey(code);
     const auto it = names.find(key);
