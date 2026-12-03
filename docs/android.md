@@ -843,6 +843,12 @@ Measured on 30 November 2026:
   selector code and 51 % `SelectorDataList::execute`, the traversal that
   calls it for each element. Speedometer's heaviest selector user,
   TodoMVC-jQuery, is 1.06x Chrome, so it is not where the gap is.
+  Style invalidation in the Complex-DOM suites is precise: a build that
+  counted the elements each style recalc resolved (TodoMVC-Preact-Complex-DOM,
+  ~3,670 elements) resolved 515 when 100 todos were added, 182 when they
+  were completed and almost none when they were deleted; only page loads
+  resolved them all. So those suites' rendering gap is the cost per element
+  (style, layout), not work Chrome skips.
   Where the main thread runs: under sustained load both browsers' page
   threads stay on the prime core (CPU 7) and Chrome still does 1.57x the
   layout iterations a second. During Speedometer, which is bursty,
