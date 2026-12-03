@@ -74,6 +74,25 @@ Built automatically by air/OS CI from commit `2bf2eaa` on 2026-12-03 ([all files
 For a stock Haiku installation, not air/OS. Install the packages together with `pkgman install ./<file>...`, which also installs what they need from HaikuPorts (on x86_64; the arm64 packages need nothing more). Haiku SDK: x86_64 Haiku R1/beta6 (r1~beta6_hrev59866_79); arm64 Haiku hrev60523 (r1~beta6_hrev60523), not air/OS.
 <!-- airos-ci:haiku-builds:end -->
 
+<!-- summit-linux:builds:start -->
+## Latest Linux builds
+
+Built automatically by CI from commit `732bd4b` on 2026-12-03 ([all files](https://github.com/airos-works/summit/releases/tag/latest-linux)).
+
+| Architecture | Debian, Ubuntu | Fedora |
+|---|---|---|
+| x86_64 | [summit-browser_0.1.0.git20261203.1945-1_amd64.deb](https://github.com/airos-works/summit/releases/download/latest-linux/summit-browser_0.1.0.git20261203.1945-1_amd64.deb) | [summit-browser-0.1.0.git20261203.1945-1.x86_64.rpm](https://github.com/airos-works/summit/releases/download/latest-linux/summit-browser-0.1.0.git20261203.1945-1.x86_64.rpm) |
+| x86_64 | [summit-browser-gnome_0.1.0.git20261203.1945-1_amd64.deb](https://github.com/airos-works/summit/releases/download/latest-linux/summit-browser-gnome_0.1.0.git20261203.1945-1_amd64.deb) | [summit-browser-gnome-0.1.0.git20261203.1945-1.x86_64.rpm](https://github.com/airos-works/summit/releases/download/latest-linux/summit-browser-gnome-0.1.0.git20261203.1945-1.x86_64.rpm) |
+| x86_64 | [summit-browser-kde_0.1.0.git20261203.1945-1_amd64.deb](https://github.com/airos-works/summit/releases/download/latest-linux/summit-browser-kde_0.1.0.git20261203.1945-1_amd64.deb) | [summit-browser-kde-0.1.0.git20261203.1945-1.x86_64.rpm](https://github.com/airos-works/summit/releases/download/latest-linux/summit-browser-kde-0.1.0.git20261203.1945-1.x86_64.rpm) |
+| arm64 | [summit-browser_0.1.0.git20261203.1945-1_arm64.deb](https://github.com/airos-works/summit/releases/download/latest-linux/summit-browser_0.1.0.git20261203.1945-1_arm64.deb) | [summit-browser-0.1.0.git20261203.1945-1.aarch64.rpm](https://github.com/airos-works/summit/releases/download/latest-linux/summit-browser-0.1.0.git20261203.1945-1.aarch64.rpm) |
+| arm64 | [summit-browser-gnome_0.1.0.git20261203.1945-1_arm64.deb](https://github.com/airos-works/summit/releases/download/latest-linux/summit-browser-gnome_0.1.0.git20261203.1945-1_arm64.deb) | [summit-browser-gnome-0.1.0.git20261203.1945-1.aarch64.rpm](https://github.com/airos-works/summit/releases/download/latest-linux/summit-browser-gnome-0.1.0.git20261203.1945-1.aarch64.rpm) |
+| arm64 | [summit-browser-kde_0.1.0.git20261203.1945-1_arm64.deb](https://github.com/airos-works/summit/releases/download/latest-linux/summit-browser-kde_0.1.0.git20261203.1945-1_arm64.deb) | [summit-browser-kde-0.1.0.git20261203.1945-1.aarch64.rpm](https://github.com/airos-works/summit/releases/download/latest-linux/summit-browser-kde-0.1.0.git20261203.1945-1.aarch64.rpm) |
+
+Install the engine package and an interface together, for example
+`sudo apt install ./summit-browser_*.deb ./summit-browser-gnome_*.deb` or
+`sudo dnf install ./summit-browser-[0-9]*.rpm ./summit-browser-kde-*.rpm` ([Summit for Linux](docs/linux.md)).
+<!-- summit-linux:builds:end -->
+
 ## Compatibility and performance
 
 | Measure | Summit | For comparison |
