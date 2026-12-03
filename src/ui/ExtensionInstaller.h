@@ -6,8 +6,10 @@
 #include <Message.h>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <thread>
+#include <utility>
 
 class BWebKitContext;
 class BMessageRunner;
@@ -22,6 +24,9 @@ public:
     ~ExtensionInstaller() override;
     void Start();
     bool Import(const std::filesystem::path&);
+    // As Import, then approves the access itself when the review is ready
+    // (the MCP install_extension tool, for tests; no prompt is shown).
+    bool ImportApproved(const std::filesystem::path&, bool allowFiles, bool allowPrivate);
     bool ImportStoreURL(const std::string&);
     void Approve(uint64 generation, bool allowFiles, bool allowPrivate);
     void Cancel(uint64 generation);
@@ -59,6 +64,7 @@ private:
     uint32 fPending = 0;
     bigtime_t fPendingSince = 0;
     bool fStopping = false, fCancelled = false, fHadWork = false;
+    std::optional<std::pair<bool, bool>> fAutoApprove;
 };
 }
 #endif

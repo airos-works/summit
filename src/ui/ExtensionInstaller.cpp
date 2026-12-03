@@ -115,11 +115,19 @@ BMessage ExtensionInstaller::Snapshot() const
 }
 bool ExtensionInstaller::Import(const std::filesystem::path& source)
 {
+    fAutoApprove.reset();
     return BeginImport(source);
+}
+bool ExtensionInstaller::ImportApproved(const std::filesystem::path& source, bool allowFiles, bool allowPrivate)
+{
+    if (!BeginImport(source)) return false;
+    fAutoApprove = std::make_pair(allowFiles, allowPrivate);
+    return true;
 }
 bool ExtensionInstaller::ImportStoreURL(const std::string& url)
 {
     if (fStopping || IsBusy()) return false;
+    fAutoApprove.reset();
     auto item = ParseExtensionStoreURL(url);
     if (!item) {
         Finish("Enter an extension's detail-page link from the Chrome Web Store or Firefox Add-ons.");
@@ -208,6 +216,7 @@ void ExtensionInstaller::PendingTimedOut()
 }
 void ExtensionInstaller::Finish(std::string status)
 {
+    fAutoApprove.reset();
     if (fDraft && !fDraft->token.empty()) fContext->DiscardPreparedExtension(fDraft->token.c_str());
     fDraft.reset();
     fPending = 0;
@@ -417,6 +426,7 @@ void ExtensionInstaller::MessageReceived(BMessage* message)
         draft.ready = true;
         fStatus = "Review the requested access before installing.";
         Changed();
+        if (auto approve = std::exchange(fAutoApprove, std::nullopt)) Approve(fGeneration, approve->first, approve->second);
     } catch (const std::exception& error) { Finish(error.what()); }
 }
 }

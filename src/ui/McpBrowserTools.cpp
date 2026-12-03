@@ -504,6 +504,20 @@ void RegisterMcpBrowserTools(mcp::Server& server, const std::shared_ptr<McpConte
                 3000000, "The application thread (WebKit's main loop)"));
         }, false});
 
+    server.Add({"install_extension",
+        "Installs an extension from a package (CRX, ZIP, XPI) or an unpacked folder on this computer, granting the "
+        "access it asks for without the review prompt (for tests). Returns at once: poll extensions until "
+        "installerBusy is false, then read installerStatus and the new entry. An unpacked folder that changes "
+        "later needs SUMMIT_EXTENSION_DEVELOPER_MODE=1 to load again.",
+        Schema().String("path", "Absolute path of the package or folder", true)
+            .Boolean("privateWindows", "Allow it in private windows").Boolean("fileURLs", "Allow access to local files"),
+        [context](const Json& arguments) {
+            return ToolResult::Data(McpAsk(context->app, {{"action", "extension_install"},
+                {"path", mcp::StringArgument(arguments, "path")},
+                {"privateWindows", mcp::BooleanArgument(arguments, "privateWindows", false)},
+                {"fileURLs", mcp::BooleanArgument(arguments, "fileURLs", false)}},
+                3000000, "The application thread (WebKit's main loop)"));
+        }, false});
     server.Add({"downloads",
         "The downloads panel's list (this and earlier sessions, private windows' too): id, state (active, paused, "
         "succeeded, failed, cancelled), addresses, file, bytes, whether a partial file is kept and the download can "

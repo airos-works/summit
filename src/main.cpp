@@ -3244,7 +3244,24 @@ private:
                 }
             }
             summit::McpReply(message, {{"ready", fExtensions && fExtensions->IsReady()}, {"enabled", bool(fExtensions)},
-                {"installerBusy", fInstaller && fInstaller->IsBusy()}, {"extensions", list}});
+                {"installerBusy", fInstaller && fInstaller->IsBusy()},
+                {"installerStatus", fInstaller ? std::string(fInstaller->Snapshot().GetString("import_status", "")) : std::string()},
+                {"extensions", list}});
+            return;
+        }
+        if (action == "extension_install") {
+            // MCP install_extension: a package or unpacked folder on disk,
+            // approved without the review prompt (tests and fixtures).
+            if (!fExtensions || !fInstaller) { summit::McpReplyError(message, "extensions are not available in this build"); return; }
+            if (!fExtensions->IsReady() || fInstaller->IsBusy()) { summit::McpReplyError(message, "the extensions are busy (loading or installing)"); return; }
+            const std::string path = request.value("path", "");
+            if (path.empty()) { summit::McpReplyError(message, "path is required"); return; }
+            if (!fInstaller->ImportApproved(path, request.value("fileURLs", false), request.value("privateWindows", false))) {
+                summit::McpReplyError(message, "the installation could not start");
+                return;
+            }
+            summit::McpReply(message, {{"path", path}, {"note", "installing in the background: poll extensions until installerBusy is false; "
+                "the installer's last status is in installerStatus"}});
             return;
         }
         if (action == "extension_enable") {
