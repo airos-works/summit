@@ -166,7 +166,11 @@ processes launched later). The network process applies it per request
   default session keep the shared pool: no cost to ordinary browsing. Private
   windows and containers have their own sessions, so they share nothing with
   the profile. Preconnect, prefetch and favicon loads go through the same
-  path. The curl port keeps no HSTS store (HTTPS-First, #160, upgrades by
+  path. Connection limits follow: libcurl (8.23) counts the per-host and
+  total limits in the transfer's own pool, which is the partition's share,
+  so one site cannot fill another's connection slots to a third party
+  (EventSource uses the same loads; the port has no shared WebSocket limit).
+  The curl port keeps no HSTS store (HTTPS-First, #160, upgrades by
   trying), so there is no HSTS super-cookie to partition.
 - **GPC**: the network process adds `Sec-GPC: 1` to every request of a
   session that sends it (`NetworkResourceLoader`, `NetworkDataTaskCurl`,
@@ -241,6 +245,14 @@ their fixed-server modes.
 
 Speedometer 3.1 (X399, three alternating rounds each, fresh profile copies):
 partitioning off 11.40 (sd 0.25), on 11.67 (sd 0.29): no measurable cost.
+
+Page loads (X399, `kit` pageload.py: Wikipedia, MDN, BBC News, NPR, The
+Guardian and a GitHub repository, visited in one session cold and then
+again warm; load event time; two alternating rounds, fresh profile copies):
+partitioning off 12.9 s per round (cold 9.0 s, warm 3.9 s), on 12.4 s (cold
+7.9 s, warm 4.4 s). The differences are within the network's noise (one
+page varies by over a second between runs); sharing a third party's cache
+between these sites saves nothing visible.
 
 The privacytests.org suite was not run: it needs its own WebDriver harness
 against its servers (a follow-up). The partitioning check above is the one
