@@ -1012,6 +1012,15 @@ Measured on 30 November 2026:
   nothing either: two FTL compiler threads or four GC markers instead of
   seven and eight (11.56 and 11.55 against 11.50), tier-up thresholds
   halved or doubled (`jitPolicyScale` 0.5: 11.35, 2: 11.47, against 11.48).
+  One JavaScriptCore option did gain: the heap growth factor. A page's heap
+  may grow to twice what the last collection kept before JSC collects again
+  (heaps under a quarter of the RAM); three times scored 13.00 against 12.82
+  in six alternating rounds, all ahead (concurrent marking off: 12.88, no
+  change), and the web process was 0-40 MB larger after a run. On devices
+  with 8 GB or more the web process now sets `JSC_smallHeapGrowthFactor=3`
+  before the engine starts (`wpeview` `Service/EntryPoint.cpp`; a value from
+  `files/summit.env` wins): built that way, 12.98 against 12.74, three more
+  rounds, all ahead (4 Dec 2026).
   Not proven, so not used: `-mtune=cortex-x2` (scheduling for the X2, the
   same instructions) 12.15 against 12.06 in eight alternating rounds, six
   ahead; with the main thread on the A510s 2.38 against 2.37.

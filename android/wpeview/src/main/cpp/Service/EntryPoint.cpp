@@ -33,6 +33,19 @@
 #include <unistd.h>
 
 namespace {
+// JavaScriptCore lets a page's heap grow to twice what the last collection kept before it collects
+// again (heaps under a quarter of the RAM). With 8 GB or more, three times: Speedometer 3.1 13.00
+// against 12.82 on a Find N2 (12 GB), six alternating rounds, all ahead, the web process 0-40 MB
+// larger after a run (summit#308). A JSC_smallHeapGrowthFactor already set (files/summit.env in
+// debug builds) wins.
+void tuneJavaScriptHeap() noexcept
+{
+    long pages = sysconf(_SC_PHYS_PAGES);
+    long pageSize = sysconf(_SC_PAGESIZE);
+    if (pages > 0 && pageSize > 0 && static_cast<unsigned long long>(pages) * static_cast<unsigned long long>(pageSize) >= (7ULL << 30))
+        setenv("JSC_smallHeapGrowthFactor", "3", 0);
+}
+
 void setupNativeEnvironment(JNIEnv* /*env*/, jclass /*klass*/, jstringArray envStringsArray) noexcept
 {
     Logging::logDebug("setupNativeEnvironment()");
@@ -70,8 +83,10 @@ void initializeNativeMain(JNIEnv* /*env*/, jclass /*klass*/, jlong pid, jint typ
         LocalNetwork::watchConnections();
         Multicast::installHandler();
     }
-    if (processType == ProcessType::WebProcess)
+    if (processType == ProcessType::WebProcess) {
+        tuneJavaScriptHeap();
         MainThreadPlacement::start();
+    }
 
     static constexpr size_t NUMBER_BUFFER_SIZE = 32;
     char arg1String[NUMBER_BUFFER_SIZE];
