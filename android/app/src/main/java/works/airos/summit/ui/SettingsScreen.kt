@@ -16,6 +16,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -29,6 +30,11 @@ import works.airos.summit.core.SummitCore
 /** The settings air/OS Mobile's Settings page has; the values are the shared profile's. */
 @Composable
 fun SettingsScreen(browser: Browser, onDone: () -> Unit) {
+  var filterLists by remember { mutableStateOf(false) }
+  if (filterLists) {
+    FilterListsScreen(browser.contentBlocker, onDone = { filterLists = false })
+    return
+  }
   Column(Modifier.fillMaxSize()) {
     Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
       Text("Settings", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f).padding(12.dp))
@@ -65,6 +71,8 @@ fun SettingsScreen(browser: Browser, onDone: () -> Unit) {
       }, modifier = Modifier.padding(horizontal = 8.dp)) { Text("Use This Page as Home Page") }
       HorizontalDivider(Modifier.padding(vertical = 8.dp))
       Toggle("Reopen tabs at start", "restoreSession")
+      TrackersAndAds(browser, onFilterLists = { filterLists = true })
+      HorizontalDivider(Modifier.padding(vertical = 8.dp))
       Toggle("Prevent cross-site tracking", "preventCrossSiteTracking")
       Toggle("Secure connections first (HTTPS)", "httpsFirst")
       Toggle("Save passwords", "savePasswords")
@@ -114,5 +122,164 @@ private fun Toggle(label: String, key: String) {
       on = it
       SummitCore.setSetting(key, it.toString())
     })
+  }
+}
+
+/** Preferences › Privacy › Trackers and ads on air/OS (#318, #320, #337): the same choices, the same lists. */
+@Composable
+private fun TrackersAndAds(browser: Browser, onFilterLists: () -> Unit) {
+  val blocker = browser.contentBlocker
+  Heading("Trackers and Ads")
+  var level by remember { mutableStateOf(blocker.level()) }
+  for ((id, label, detail) in listOf(
+    Triple("off", "Off", "Nothing is blocked."),
+    Triple("standard", "Standard", "Other sites' trackers and ads are blocked; a site's own content is not."),
+    Triple("aggressive", "Aggressive", "A site's own trackers and ads are blocked too; some sites may break."),
+  )) {
+    Row(Modifier.fillMaxWidth().clickable {
+      blocker.setLevel(id)
+      level = id
+    }.padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+      RadioButton(selected = level == id, onClick = null, modifier = Modifier.padding(8.dp))
+      Column {
+        Text(label)
+        Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+      }
+    }
+  }
+  for ((name, label) in listOf(
+    "cookie-notices" to "Hide cookie notices",
+    "social" to "Hide social media buttons and sign-in prompts",
+    "notices" to "Hide newsletter and open-in-app pop-ups",
+    "chat" to "Hide chat widgets",
+  )) {
+    var on by remember { mutableStateOf(blocker.switchOn(name)) }
+    Row(Modifier.fillMaxWidth().clickable {
+      on = !on
+      blocker.setSwitch(name, on)
+    }.padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+      Text(label, modifier = Modifier.weight(1f))
+      Switch(checked = on, onCheckedChange = {
+        on = it
+        blocker.setSwitch(name, it)
+      })
+    }
+  }
+  // What the blocker is doing: rules in use, the last check, a download or compile under way.
+  var status by remember { mutableStateOf(blocker.status()) }
+  LaunchedEffect(Unit) {
+    while (true) {
+      status = blocker.status()
+      kotlinx.coroutines.delay(1000)
+    }
+  }
+  val rules = status.optLong("networkRules") + status.optLong("hidingRules")
+  val checked = status.optLong("lastCheck")
+  val line = listOfNotNull(
+    if (status.optBoolean("active")) "%,d rules in use".format(rules) else if (level == "off") null else "No lists in use yet",
+    if (checked > 0) "lists checked " + java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT)
+      .format(java.util.Date(checked * 1000)) else null,
+    status.optString("activity").ifEmpty { null },
+  ).joinToString(" · ")
+  if (line.isNotEmpty()) Text(line, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+  status.optString("error").takeIf { it.isNotEmpty() }?.let {
+    Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(horizontal = 16.dp))
+  }
+  Row(Modifier.padding(horizontal = 8.dp)) {
+    TextButton(onClick = onFilterLists) { Text("Filter Lists…") }
+    TextButton(onClick = { blocker.updateNow() }) { Text("Update Now") }
+  }
+  // Sites with shields of their own (the shield's panel), with Remove.
+  var sites by remember { mutableStateOf(org.json.JSONArray(SummitCore.shieldSites()).let { a -> (0 until a.length()).map { a.getString(it) } }) }
+  if (sites.isNotEmpty()) {
+    Text("Sites with their own choices", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(start = 16.dp, top = 8.dp))
+    for (site in sites) {
+      Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(site, modifier = Modifier.weight(1f))
+        TextButton(onClick = {
+          blocker.changeShield("https://$site/", "forget", 0)
+          sites = sites - site
+        }) { Text("Remove") }
+      }
+    }
+  }
+}
+
+/** Filter Lists… (#320): the catalogue with a switch each, lists added by address, and My filters. */
+@Composable
+private fun FilterListsScreen(blocker: works.airos.summit.browser.ContentBlocker, onDone: () -> Unit) {
+  var lists by remember { mutableStateOf(blocker.lists()) }
+  LaunchedEffect(Unit) {
+    while (true) {
+      kotlinx.coroutines.delay(2000)
+      lists = blocker.lists()
+    }
+  }
+  Column(Modifier.fillMaxSize()) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+      Text("Filter Lists", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f).padding(12.dp))
+      TextButton(onClick = onDone) { Text("Done") }
+    }
+    Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+      for ((category, inCategory) in lists.groupBy { it.category }) {
+        Heading(category)
+        for (list in inCategory) {
+          Row(Modifier.fillMaxWidth().clickable {
+            blocker.setListEnabled(list.name, !list.enabled)
+            lists = blocker.lists()
+          }.padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+              Text(list.title.ifEmpty { list.name })
+              val detail = listOfNotNull(
+                if (list.rules > 0) "%,d rules".format(list.rules) else null,
+                list.version.ifEmpty { null },
+                when (list.source) { "built-in" -> "built in"; "none" -> "not downloaded yet"; else -> null },
+              ).joinToString(" · ")
+              if (detail.isNotEmpty()) Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+              if (list.error.isNotEmpty()) Text(list.error, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+            }
+            if (list.custom) TextButton(onClick = {
+              blocker.removeList(list.name)
+              lists = blocker.lists()
+            }) { Text("Remove") }
+            Switch(checked = list.enabled, onCheckedChange = {
+              blocker.setListEnabled(list.name, it)
+              lists = blocker.lists()
+            })
+          }
+        }
+      }
+      HorizontalDivider(Modifier.padding(vertical = 8.dp))
+      Heading("Add a List")
+      var address by remember { mutableStateOf("") }
+      var addError by remember { mutableStateOf("") }
+      OutlinedTextField(address, onValueChange = { address = it; addError = "" }, singleLine = true,
+        placeholder = { Text("https://example.com/list.txt") }, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp))
+      if (addError.isNotEmpty()) Text(addError, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall,
+        modifier = Modifier.padding(horizontal = 16.dp))
+      TextButton(onClick = {
+        addError = blocker.addList(address)
+        if (addError.isEmpty()) address = ""
+        lists = blocker.lists()
+      }, modifier = Modifier.padding(horizontal = 8.dp)) { Text("Add") }
+      HorizontalDivider(Modifier.padding(vertical = 8.dp))
+      Heading("My Filters")
+      var filters by remember { mutableStateOf(blocker.myFilters()) }
+      val problems = remember(filters) { blocker.problems(filters) }
+      OutlinedTextField(filters, onValueChange = { filters = it }, minLines = 4,
+        placeholder = { Text("||ads.example.com^\nexample.com##.banner") },
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp))
+      for ((line, reason) in problems.take(10)) {
+        Text("Line $line: $reason", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error,
+          modifier = Modifier.padding(horizontal = 16.dp))
+      }
+      TextButton(onClick = { blocker.setMyFilters(filters) }, modifier = Modifier.padding(horizontal = 8.dp)) { Text("Apply My Filters") }
+      Text(
+        "The lists are those of uBlock Origin and Brave (EasyList, EasyPrivacy, uBlock Origin's lists, Brave's list of cloaked " +
+          "trackers), under their own licences (GPL-3.0, CC BY-SA 3.0, MPL-2.0).",
+        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp),
+      )
+    }
   }
 }

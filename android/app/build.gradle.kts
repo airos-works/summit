@@ -76,6 +76,33 @@ kotlin {
   jvmToolchain(17)
 }
 
+// The content blocker's built-in lists, scriptlets and scripts (resources/content-blocker, as air/OS's Summit.rdef
+// imports them), as assets under content-blocker/ (ContentBlockerJni.cpp reads them).
+abstract class ContentBlockerAssets : DefaultTask() {
+  @get:InputDirectory abstract val source: DirectoryProperty
+  @get:OutputDirectory abstract val output: DirectoryProperty
+
+  @TaskAction
+  fun copy() {
+    val target = output.get().asFile.resolve("content-blocker")
+    target.deleteRecursively()
+    target.mkdirs()
+    source.get().asFile.listFiles { file -> file.extension in setOf("txt", "json", "js") }?.forEach {
+      it.copyTo(target.resolve(it.name), overwrite = true)
+    }
+  }
+}
+
+val contentBlockerAssets = tasks.register<ContentBlockerAssets>("contentBlockerAssets") {
+  source.set(rootProject.layout.projectDirectory.dir("../resources/content-blocker"))
+}
+
+androidComponents {
+  onVariants { variant ->
+    variant.sources.assets?.addGeneratedSourceDirectory(contentBlockerAssets, ContentBlockerAssets::output)
+  }
+}
+
 dependencies {
   implementation(project(":wpeview"))
 

@@ -64,6 +64,11 @@ class Fingerprinting {
 
   private fun contexts() = listOfNotNull(normal, private)
 
+  /** A site's policy from its shields (#346: shields down turn protection off there; -1 gives the default back), for both sessions. */
+  fun applyShieldPolicy(site: String, value: Int) {
+    for (context in contexts()) FingerprintingNative.setSitePolicy(context.networkSessionHandle, site, value)
+  }
+
   /** Settings › Privacy › Protect against fingerprinting. From each page's next load. */
   fun enabled(): Boolean = SummitCore.flag("fingerprintingProtection")
 

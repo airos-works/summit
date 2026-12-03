@@ -88,7 +88,7 @@ Summit's Blocker" / "Keep Both"). Both work together: a request either blocks.
 | Filter list conversion (ABP/uBO syntax to content rule JSON), list catalogue, cache key, diff updates, the host index for "why" | `src/core/ContentBlocker.{h,cpp}` (shared with Android) |
 | A page's protections (the shield's counts) | `src/core/PageProtections.{h,cpp}` (shared) |
 | Lists built into Summit, scriptlets, stand-ins, Summit's scripts | `resources/content-blocker/` (README.md there), resources 1001-1014 in `Summit.rdef` |
-| Updater, compile/apply, lists, My filters, switches | `src/ui/ContentBlockerService.{h,cpp}` |
+| Updater, compile/apply, lists, My filters, switches | `src/core/ContentBlockerService.{h,cpp}` (shared with Android, #346); what is platform-specific (the engine calls, built-in texts, downloads, languages) is a `ContentBlockerPlatform`: `src/ui/ContentBlockerPlatformHaiku.{h,cpp}` on air/OS, `android/app/src/main/cpp/ContentBlockerJni.cpp` on Android |
 | Preferences, Filter Lists window, licences | `src/ui/ContentBlockerPreferences.{h,cpp}` |
 | Shield button and panel | `src/ui/ShieldPanel.{h,cpp}`, `src/ui/BrowserWindowShields.cpp` |
 | Block Element… | `src/ui/BlockElementWindow.{h,cpp}`, `src/ui/BrowserWindowElementPicker.cpp`, `resources/content-blocker/picker.js` |
@@ -312,6 +312,61 @@ offer them (`! Diff-Path:`, RCS patches checked against the patch's SHA-1),
 falling back to the whole list. A download that does not look like a filter
 list (an error page, a truncated file) or fails is not used; the list Summit
 has stays, and Filter Lists shows the error. Update Now checks all of them.
+
+## On Android (#346)
+
+Summit for Android has the same blocker: the same lists, converter, updater,
+groups, levels, switches, My filters and shields, from the same shared code
+(`src/core/ContentBlockerService.cpp` and `ContentBlocker.cpp`), and the same
+WebCore side (`SummitContentBlocker.cpp`, `USE(SUMMIT)`). What differs:
+
+- **The engine's side of the UI process** is
+  `WebKit/Platform/summit/SummitContentBlockerWPE.{h,cpp}` (WPE), as
+  `ContentBlockerHaiku.cpp` and the blocker's part of `WebView.cpp` on
+  air/OS: it compiles and looks up lists in the store, adds the active lists
+  to every page's user content controller when the page is made (not to
+  extensions' pages) and to the process pools' service workers, gives each
+  main-frame navigation the lists the site leaves off
+  (`WebKitNavigationClient.cpp` and `WebKitPolicyDecision.cpp` add them to
+  the decision's website policies), and passes what the lists did on a page
+  (`contentRuleListNotification`, HTTPS upgrades) to the application. The
+  application calls it through `webkit_summit_content_blocker_*`
+  (`dlsym` from libsummit, as the extensions' calls).
+- **Lists reach the web processes** as their compiled files, mapped and
+  passed by descriptor. WPE's Android `SharedMemory::createHandle` made each
+  handle read-only with `ASharedMemory_setProt`, an ashmem ioctl that SELinux
+  denies on an app's files, so no list reached a page (the store compiled
+  and looked them up, and nothing was blocked). `SharedMemoryAndroid.cpp`
+  (`USE(SUMMIT)`) now gives a mapped file to the other process opened again
+  read-only (`/proc/self/fd`), and ashmem as before.
+- **WebDriver sessions** have no blocker, as Safari's automation windows:
+  air/OS does not start it with `--automation`; on Android, WPT runs
+  through the debug `AutomationActivity`, which never starts it.
+- **The application's platform** is `android/app/src/main/cpp/ContentBlockerJni.cpp`:
+  the built-in lists, scriptlets and scripts are assets of the APK
+  (`content-blocker/`, copied from `resources/content-blocker` by the
+  Gradle task `contentBlockerAssets`), downloads go through libcurl with
+  Android's certificates, the languages are the system's (regional lists),
+  and a page's counts are kept in the shared `PageProtections`. The state is
+  in the app's `files/profile/ContentBlocker` (settings, downloaded lists,
+  My filters, the compiled store). `SUMMIT_CONTENT_BLOCKER=0` (in
+  `files/summit.env` of a debug build) turns it off.
+- **The UI** (`android/.../browser/ContentBlocker.kt`, `ui/ShieldSheet.kt`,
+  `ui/SettingsScreen.kt`): a shield in the address field with the number of
+  requests stopped on the page (hollow when the site's shields are down);
+  tapping it opens the panel (the site, Shields for this site, what was
+  stopped by site and why, Show cookie notices on this site, the site's
+  blocking level, Forget); Settings › Trackers and Ads has the level, the four
+  switches, the lists' state, Update Now, Filter Lists (switches, lists added
+  by address, My filters with the lines Summit does not apply) and the sites
+  with choices of their own. The profile's settings are air/OS's
+  (`contentBlocking`, `siteShields`).
+- **Not on Android yet:** CNAME uncloaking (the network process there uses
+  libsoup, and the uncloaking lives in the curl backend; Brave's list of
+  cloaked first-party names still applies), the 7-day cap of cookies from
+  cloaked names, the cross-site cookie counts of the panel (also curl's),
+  Block Element and the regional list offer's prompt (the regional lists of
+  the system's languages are offered in Filter Lists).
 
 ## Measurements (2 December 2026)
 

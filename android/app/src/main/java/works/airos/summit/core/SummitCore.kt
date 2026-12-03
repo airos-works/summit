@@ -52,6 +52,12 @@ object SummitCore {
   @JvmStatic external fun fingerprintingPolicies(): String
   @JvmStatic external fun setFingerprintingSiteOff(url: String, off: Boolean): String
   @JvmStatic external fun fingerprintingSitesOff(): String
+  // The shields (#319, #346): a site's choices, a change to them ({"site", "policies"} for the engine), and every
+  // site's policies at start ([[site, policy, state]]).
+  @JvmStatic external fun shieldChoices(url: String): String
+  @JvmStatic external fun changeShield(url: String, permission: String, state: Int): String
+  @JvmStatic external fun shieldPolicies(): String
+  @JvmStatic external fun shieldSites(): String
 
   data class Resolved(val url: String, val search: Boolean, val error: String)
   data class Page(val url: String, val title: String, val visited: Long = 0, val bookmark: Boolean = false)

@@ -4,7 +4,7 @@
 // compositors, and how a view presents its frames (McpService.h).
 #include "McpService.h"
 #include "BrowserWindow.h"
-#include "ContentBlockerService.h"
+#include "core/ContentBlockerService.h"
 #include "Messages.h"
 #include <Application.h>
 #include <WebKit/WebKitDiagnostics.h>

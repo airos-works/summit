@@ -72,6 +72,8 @@ class Browser private constructor(private val appContext: Context) {
     private set
   /** Which list the tab switcher shows. */
   var showingPrivate by mutableStateOf(false)
+  /** The shield's panel (the content blocker on the shown page, #346) is open. */
+  var shieldPanel by mutableStateOf(false)
   /** Whether the shown page has an element in fullscreen. */
   var fullscreen by mutableStateOf(false)
     private set
@@ -81,6 +83,8 @@ class Browser private constructor(private val appContext: Context) {
   val extensions = works.airos.summit.extensions.Extensions(appContext, this)
   /** Fingerprinting protection (#350, as air/OS's #322 and #323). */
   val fingerprinting = Fingerprinting()
+  /** The built-in ad and tracker blocker (#346, the same lists and rules as air/OS's). */
+  val contentBlocker = ContentBlocker(appContext, this)
   private val notifications = PageNotifications(appContext)
 
   /** The view of the activity's window, which shows the selected tab's page. */
@@ -341,6 +345,7 @@ class Browser private constructor(private val appContext: Context) {
         tab.loading = true
         tab.crashed = false
         tab.url = url
+        contentBlocker.pageStarted(tab, url)
       }
 
       override fun onPageFinished(page: WebPage, url: String) {
@@ -510,6 +515,8 @@ class Browser private constructor(private val appContext: Context) {
       it.isTrackingPreventionEnabled = SummitCore.flag("preventCrossSiteTracking")
       // Its own noise secret and choices, from the profile's (a new private session reads other values).
       fingerprinting.contextCreated(it, isPrivate = true)
+      // The blocker covers private tabs too (its lists apply to every page of the engine).
+      contentBlocker.start()
     }
     // Normal tabs keep their cookies and storage (wpeview would make an
     // emulator's session ephemeral by default).
@@ -519,6 +526,8 @@ class Browser private constructor(private val appContext: Context) {
       fingerprinting.contextCreated(it, isPrivate = false)
       // Before any page is made with the session: pages get the extensions when made.
       extensions.start(it.networkSessionHandle)
+      // The blocker's lists compiled at an earlier start, from the first page on (both contexts).
+      contentBlocker.start()
     }
   }
 
@@ -567,6 +576,8 @@ class Browser private constructor(private val appContext: Context) {
   private fun destroyPage(tab: Tab, keepState: Boolean) {
     if (!keepState) tab.placeholder?.let { tab.placeholder = null; it.destroy() }
     val page = tab.page ?: return
+    contentBlocker.pageClosed(extensions.pageIdOf(tab))
+    tab.stoppedRequests = 0
     if (keepState) tab.state = runCatching { page.saveState() }.getOrNull()
     tab.page = null
     tab.loading = false

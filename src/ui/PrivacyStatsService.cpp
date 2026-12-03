@@ -1,5 +1,5 @@
 #include "PrivacyStatsService.h"
-#include "ContentBlockerService.h"
+#include "core/ContentBlockerService.h"
 #include "ProtectionEvents.h"
 #include <OS.h>
 #include <chrono>

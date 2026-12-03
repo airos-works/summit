@@ -34,7 +34,8 @@
 #include "ui/UpdateChecker.h"
 #include "ui/PageTranslation.h"
 #include "ui/SafeBrowsingService.h"
-#include "ui/ContentBlockerService.h"
+#include "core/ContentBlockerService.h"
+#include "ui/ContentBlockerPlatformHaiku.h"
 #include "ui/PrivacyStatsService.h"
 #include "ui/ContentBlockerPreferences.h"
 // Browser profiles (#157).
@@ -374,9 +375,14 @@ public:
                 return std::make_pair(profile.contentBlocking, profile.contentBlockingOff);
             });
             auto& blocker = summit::ContentBlockerService::Shared();
+            blocker.SetPlatform(summit::MakeContentBlockerPlatformHaiku());
             blocker.SetSitesOff(sitesOff);
-            blocker.Start(fProfile / "ContentBlocker",
-                summit::contentblocker::ParseLevel(level).value_or(summit::contentblocker::Level::Standard));
+            // Not for WebDriver's sessions, as Safari's automation windows
+            // have no content blockers: test pages load as they are written
+            // (Interop runs), whatever a filter list matches in them.
+            if (fAutomation.empty())
+                blocker.Start(fProfile / "ContentBlocker",
+                    summit::contentblocker::ParseLevel(level).value_or(summit::contentblocker::Level::Standard));
         }
         // What the protections did (#342), counted for normal windows only.
         summit::PrivacyStatsService::Shared().Start(fProfile / "privacy-stats.json");

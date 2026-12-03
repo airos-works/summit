@@ -1,5 +1,5 @@
 #include "ContentBlockerPreferences.h"
-#include "ContentBlockerService.h"
+#include "core/ContentBlockerService.h"
 #include "FeatureMessages.h"
 #include "Messages.h"
 #include "core/ContentBlocker.h"

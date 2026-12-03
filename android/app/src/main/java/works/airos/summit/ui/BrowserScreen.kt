@@ -94,14 +94,15 @@ fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) 
   var menuOpen by remember { mutableStateOf(false) }
   var editing by remember { mutableStateOf(false) }
   // What can cover the page in this composition; dialogs and the popup sheet are windows of their own.
-  val uncovered = panel == Panel.Page && !menuOpen && !editing && tab != null && !tab.crashed &&
+  val uncovered = panel == Panel.Page && !menuOpen && !editing && !browser.shieldPanel && tab != null && !tab.crashed &&
     browser.contextMenu == null && browser.permissionPrompt == null
   SideEffect { browser.pageUncovered = uncovered }
 
-  BackHandler(enabled = panel != Panel.Page || menuOpen || editing || tab?.canGoBack == true || tab != null) {
+  BackHandler(enabled = panel != Panel.Page || menuOpen || editing || browser.shieldPanel || tab?.canGoBack == true || tab != null) {
     when {
       fullscreen -> browser.exitFullscreen()
       menuOpen -> menuOpen = false
+      browser.shieldPanel -> browser.shieldPanel = false
       browser.findMatches != null -> browser.endFind()
       panel != Panel.Page -> panel = Panel.Page
       tab?.canGoBack == true -> tab.page?.goBack()
@@ -163,6 +164,11 @@ fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) 
         browser.contextMenu?.let { PageContextMenu(browser, it) }
         ExtensionApprovalDialog(browser.extensions)
         ExtensionPopupSheet(browser.extensions)
+        if (browser.shieldPanel && tab != null && panel == Panel.Page) ShieldSheet(browser, tab, onDismiss = { browser.shieldPanel = false },
+          onSettings = {
+            browser.shieldPanel = false
+            panel = Panel.Settings
+          })
         if (menuOpen && tab != null) {
           PageMenu(browser, tab, onDismiss = { menuOpen = false }, onSettings = {
             menuOpen = false
@@ -364,6 +370,7 @@ private fun AddressField(browser: Browser, tab: Tab?, modifier: Modifier, onFocu
         )
       }
     }
+    if (!focused && tab != null && url.startsWith("http")) ShieldButton(browser, tab)
     if (focused && value.text.isNotEmpty()) {
       IconButton(onClick = {
         value = TextFieldValue("")

@@ -4,7 +4,7 @@
 // applied by reloading the page.
 #include "BrowserWindow.h"
 #if SUMMIT_MODERN_WEBKIT
-#include "ContentBlockerService.h"
+#include "core/ContentBlockerService.h"
 #include "LinkPrivacyService.h"
 #include "Messages.h"
 #include "ProtectionEvents.h"
