@@ -6,6 +6,7 @@
 // JSON strings.
 #include "core/Address.h"
 #include "core/ExtensionBrowserData.h"
+#include "core/Fingerprinting.h"
 #include "core/LoadError.h"
 #include "core/Profile.h"
 #include "core/ReadingList.h"
@@ -308,6 +309,7 @@ SUMMIT_JNI(jstring, setting)(JNIEnv* env, jclass, jstring keyString)
     else if (key == "unloadWhenMemoryIsLow") value = flag(gProfile.unloadWhenMemoryIsLow);
     else if (key == "spellChecking") value = flag(gProfile.spellChecking);
     else if (key == "minimumFontSize") value = std::to_string(gProfile.minimumFontSize);
+    else if (key == "fingerprintingProtection") value = flag(gProfile.fingerprintingProtection);
     return ToJava(env, value);
 }
 
@@ -331,6 +333,7 @@ SUMMIT_JNI(jboolean, setSetting)(JNIEnv* env, jclass, jstring keyString, jstring
     else if (key == "unloadWhenMemoryIsLow") gProfile.unloadWhenMemoryIsLow = on;
     else if (key == "spellChecking") gProfile.spellChecking = on;
     else if (key == "minimumFontSize") gProfile.minimumFontSize = std::atoi(value.c_str());
+    else if (key == "fingerprintingProtection") gProfile.fingerprintingProtection = on;
     else return false;
     return true;
 }
@@ -510,4 +513,33 @@ SUMMIT_JNI(jstring, extensionSearch)(JNIEnv* env, jclass, jstring method, jstrin
 SUMMIT_JNI(jstring, detectLanguage)(JNIEnv* env, jclass, jstring text)
 {
     return ToJava(env, summit::ExtensionDetectLanguageAnswer(ToString(env, text)));
+}
+
+// Fingerprinting protection (#322, #323, #350), as air/OS's Preferences ›
+// Privacy and shield panel keep it. The engine's choices for the profile
+// (core/Fingerprinting SitePolicies): [[site, value]], "*" first.
+SUMMIT_JNI(jstring, fingerprintingPolicies)(JNIEnv* env, jclass)
+{
+    std::lock_guard lock(gLock);
+    json result = json::array();
+    for (const auto& [site, value] : summit::fingerprinting::SitePolicies(gProfile))
+        result.push_back({ site, value });
+    return ToJava(env, result.dump());
+}
+
+// The person turned it off (or on again) for url's site: saved in the
+// profile. {"site", "value"} (the engine's value for the site: 0 off, -1
+// the default), {} when url has no site.
+SUMMIT_JNI(jstring, setFingerprintingSiteOff)(JNIEnv* env, jclass, jstring url, jboolean off)
+{
+    std::lock_guard lock(gLock);
+    const auto [site, value] = summit::fingerprinting::SetSiteOff(gProfile, ToString(env, url), off);
+    return ToJava(env, site.empty() ? "{}" : json({ { "site", site }, { "value", value } }).dump());
+}
+
+// The sites the person turned it off for (Settings › Privacy lists them).
+SUMMIT_JNI(jstring, fingerprintingSitesOff)(JNIEnv* env, jclass)
+{
+    std::lock_guard lock(gLock);
+    return ToJava(env, json(gProfile.fingerprintingOff).dump());
 }

@@ -1,5 +1,7 @@
 #include "core/Fingerprinting.h"
 
+#include "core/Profile.h"
+
 #include <algorithm>
 #include <cctype>
 
@@ -29,6 +31,33 @@ std::vector<std::string> ParseScriptSites(std::string_view text)
         start = end + 1;
     }
     return sites;
+}
+
+static int32_t EngineValue(const SiteShieldChoices& choices)
+{
+    for (const auto& [policy, value] : ShieldSitePolicies(choices))
+        if (policy == "fingerprinting") return value;
+    return -1;
+}
+
+std::vector<std::pair<std::string, int32_t>> SitePolicies(const Profile& profile)
+{
+    std::vector<std::pair<std::string, int32_t>> policies {{"*", profile.fingerprintingProtection ? 1 : 0}};
+    for (const auto& site : profile.ShieldSites())
+        if (EngineValue(profile.ShieldChoices(site)) == 0) policies.emplace_back(site, 0);
+    return policies;
+}
+
+std::pair<std::string, int32_t> SetSiteOff(Profile& profile, const std::string& url, bool off)
+{
+    // Only http(s) pages are protected.
+    const bool web = url.rfind("http://", 0) == 0 || url.rfind("https://", 0) == 0;
+    const std::string site = web ? CrossSiteCookieSite(url) : std::string();
+    if (site.empty()) return {};
+    auto choices = profile.ShieldChoices(site);
+    ApplyShieldChange(choices, "fingerprinting", off ? 0 : -1);
+    profile.SetShieldChoices(site, choices);
+    return {site, EngineValue(choices)};
 }
 
 } // namespace summit::fingerprinting

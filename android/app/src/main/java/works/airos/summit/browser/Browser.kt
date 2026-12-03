@@ -79,6 +79,8 @@ class Browser private constructor(private val appContext: Context) {
   val downloads = Downloads(appContext)
   /** Summit's WebExtensions (the same engine code as air/OS's). */
   val extensions = works.airos.summit.extensions.Extensions(appContext, this)
+  /** Fingerprinting protection (#350, as air/OS's #322 and #323). */
+  val fingerprinting = Fingerprinting()
   private val notifications = PageNotifications(appContext)
 
   /** The view of the activity's window, which shows the selected tab's page. */
@@ -506,12 +508,15 @@ class Browser private constructor(private val appContext: Context) {
       privateContext = it
       // Private tabs get tracking prevention as normal ones do (they had none).
       it.isTrackingPreventionEnabled = SummitCore.flag("preventCrossSiteTracking")
+      // Its own noise secret and choices, from the profile's (a new private session reads other values).
+      fingerprinting.contextCreated(it, isPrivate = true)
     }
     // Normal tabs keep their cookies and storage (wpeview would make an
     // emulator's session ephemeral by default).
     return normalContext ?: WebContext(appContext, false, false).also {
       normalContext = it
       it.isTrackingPreventionEnabled = SummitCore.flag("preventCrossSiteTracking")
+      fingerprinting.contextCreated(it, isPrivate = false)
       // Before any page is made with the session: pages get the extensions when made.
       extensions.start(it.networkSessionHandle)
     }
@@ -520,6 +525,7 @@ class Browser private constructor(private val appContext: Context) {
   private fun endPrivateBrowsing() {
     privateContext?.destroy()
     privateContext = null
+    fingerprinting.privateContextEnded()
     if (showingPrivate && selected?.private != true) showingPrivate = false
   }
 

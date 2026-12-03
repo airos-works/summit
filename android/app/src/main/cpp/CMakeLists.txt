@@ -36,6 +36,14 @@ endif ()
 add_library(summit_curl SHARED IMPORTED)
 set_target_properties(summit_curl PROPERTIES IMPORTED_LOCATION "${SUMMIT_CURL}")
 
-add_library(summit SHARED SummitCoreJni.cpp SummitExtensionsJni.cpp)
+# The known-fingerprinting-scripts list (resources/fingerprinting), built in as air/OS's Summit.rdef has it:
+# FingerprintingJni.cpp includes it as a string literal.
+set(SUMMIT_FP_SITES_FILE "${SUMMIT_ROOT}/resources/fingerprinting/script-sites.txt")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${SUMMIT_FP_SITES_FILE}")
+file(READ "${SUMMIT_FP_SITES_FILE}" SUMMIT_FP_SITES)
+file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/generated/FingerprintingScriptSites.inc" "R\"summit(${SUMMIT_FP_SITES})summit\"\n")
+
+add_library(summit SHARED SummitCoreJni.cpp SummitExtensionsJni.cpp FingerprintingJni.cpp)
+target_include_directories(summit PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
 target_link_libraries(summit PRIVATE summit_core summit_crypto summit_curl log)
 target_link_options(summit PRIVATE "-Wl,-z,max-page-size=16384")

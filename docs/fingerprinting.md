@@ -150,6 +150,52 @@ unrestricted on a protected one.
   `FontFaceSet`, canvas), and FontCacheSkia then matches only the shared Noto
   families, with its own cache key bit.
 
+## Android (#350)
+
+The Android app has the same protection, from the same engine code: the
+noise, the reduced values and the known scripts above are all `USE(SUMMIT)`.
+
+- **What the user sees**: Settings › Privacy › *Fingerprinting*: *Protect
+  against fingerprinting* and the sites where it is off, with Add and Remove.
+  The page menu has a *Fingerprinting Protection* switch for the page's site,
+  which reloads the page. A private tab's switch lasts as long as its private
+  session and is not saved; a normal tab's is saved and applies to private
+  tabs too, as on air/OS.
+- **App** (android/.../browser/Fingerprinting.kt, cpp/FingerprintingJni.cpp):
+  each engine context (the normal one and each private session) gets the
+  profile's choices when it is made (`SitePolicies` in
+  src/core/Fingerprinting.cpp: `"*"` 1 or 0, then 0 for each site it is off
+  for, shared with air/OS's shield model), and every change after. The
+  known-scripts list is built into libsummit (CMake turns
+  resources/fingerprinting/script-sites.txt into a string) and given once.
+- **Engine** (WebKit/Platform/summit/SummitFingerprintingWPE.cpp): the GLib
+  calls `webkit_summit_fingerprinting_set_site_policy(session, site, value)`,
+  `webkit_summit_fingerprinting_set_script_hosts(sites)` and
+  `webkit_summit_fingerprinting_get_salt(session, uri)` (0 when the next load
+  would not be protected; the page menu's switch reads it). The choices and a
+  random 32-byte secret live with the `WebKitNetworkSession`, so a private
+  session has its own secret and a new one reads other values.
+  `WebKitNavigationClient::decidePolicyForNavigationAction` adds
+  `FingerprintingProtections | ScriptTrackingPrivacy` and the salt to the
+  policies of main-frame `http(s)` navigations through
+  `webkitPolicyDecisionSetSummitPolicies`, whether the application answers
+  with `webkit_policy_decision_use` or with policies of its own (autoplay).
+  Pages driven by WebDriver and extension pages are never protected. New web
+  processes get the known-scripts list in their creation parameters
+  (`WebProcessPoolGLib.cpp`); running ones are sent it.
+- **Shared with air/OS**: the salt (HMAC-SHA256 of the registrable domain,
+  the first 8 bytes, never 0 or `INT64_MAX`) and the list's rules are in
+  WebKit/Platform/summit/SummitFingerprinting.cpp, which
+  `WebViewContextHaiku` uses too.
+- **Fonts**: protected pages see only Android's standard families, the names
+  of AOSP's fonts.xml (`sans-serif`, `serif`, `monospace`, `serif-monospace`,
+  `casual`, `cursive`, `sans-serif-condensed`, the Roboto weights and their
+  aliases such as `arial` and `times new roman`) and the system UI font. The
+  families a device maker adds (OPPO's `sys-sans-en`, `op-sans-en`,
+  Samsung's SamsungOne) are left out (`FontCacheSkia.cpp`, as on Haiku).
+- `SUMMIT_FINGERPRINTING_PROTECTION=0/1` in a debug build's
+  files/summit.env forces it off or on for every site.
+
 ## Limits
 
 - Glyphs that none of a page's fonts has still come from any installed font

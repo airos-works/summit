@@ -47,6 +47,11 @@ object SummitCore {
   @JvmStatic external fun sitePermission(permission: String, origin: String): String
   @JvmStatic external fun setSitePermission(permission: String, origin: String, answer: String): Boolean
   @JvmStatic external fun describeLoadFailure(kind: String, url: String, description: String): String
+  // Fingerprinting protection (core/Fingerprinting, #350): the engine's choices [[site, value]], a site's switch
+  // ({"site", "value"}) and the sites it is off for.
+  @JvmStatic external fun fingerprintingPolicies(): String
+  @JvmStatic external fun setFingerprintingSiteOff(url: String, off: Boolean): String
+  @JvmStatic external fun fingerprintingSitesOff(): String
 
   data class Resolved(val url: String, val search: Boolean, val error: String)
   data class Page(val url: String, val title: String, val visited: Long = 0, val bookmark: Boolean = false)

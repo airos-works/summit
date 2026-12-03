@@ -82,7 +82,10 @@ function fontsVisible() {
     for (const generic of ['serif', 'sans-serif', 'monospace']) { probe.font = '32px ' + generic; base[generic] = probe.measureText(text).width; }
     const names = ['Noto Sans', 'Noto Serif', 'Noto Sans Mono', 'Noto Color Emoji', 'Noto Sans CJK JP', 'DejaVu Sans', 'DejaVu Serif',
         'Liberation Sans', 'Liberation Mono', 'Bitstream Charter', 'Font Awesome 6 Free', 'Font Awesome 5 Free', 'Arial', 'Times New Roman',
-        'Courier New', 'Helvetica', 'Ubuntu', 'Roboto', 'Open Sans', 'Comic Sans MS', 'Hack', 'Source Code Pro', 'VL Gothic', 'Droid Sans'];
+        'Courier New', 'Helvetica', 'Ubuntu', 'Roboto', 'Open Sans', 'Comic Sans MS', 'Hack', 'Source Code Pro', 'VL Gothic', 'Droid Sans',
+        // Android: AOSP's families and some a device maker adds (OPPO, Samsung).
+        'casual', 'cursive', 'sans-serif-condensed', 'serif-monospace', 'roboto-flex', 'sys-sans-en', 'op-sans-en',
+        'sans-serif-semibold', 'SamsungOne', 'SEC Roboto Light'];
     const measured = [], checked = [];
     for (const name of names) {
         let found = false;

@@ -496,6 +496,11 @@ Done:
       and the page drops its tree when accessibility is turned off.
       `adb shell setprop log.tag.WPEAccessibility DEBUG` logs the nodes it
       gives and the actions it gets.
+- [x] Fingerprinting protection as on air/OS (#350; `docs/fingerprinting.md`,
+      *Android*): per-site noise and reduced values for main-frame `http(s)`
+      pages, the known-scripts list, Android's standard fonts only, and
+      Settings › Privacy › Fingerprinting with a per-site switch in the page
+      menu (private tabs too).
 - [x] Autoplay follows Summit's setting as on air/OS (allow, block audio,
       block: WebKit's autoplay policy, applied per page by wpeview).
 - [x] Fetch upload streams (a `ReadableStream` request body) on libsoup, as

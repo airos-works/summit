@@ -71,6 +71,8 @@ fun SettingsScreen(browser: Browser, onDone: () -> Unit) {
       Toggle("Reduce motion", "reduceMotion")
       Toggle("Unload tabs when memory is low", "unloadWhenMemoryIsLow")
       HorizontalDivider(Modifier.padding(vertical = 8.dp))
+      FingerprintingSettings(browser)
+      HorizontalDivider(Modifier.padding(vertical = 8.dp))
       Heading("Autoplay")
       var autoplay by remember { mutableStateOf(SummitCore.setting("autoplay")) }
       for ((id, label) in listOf("allow" to "Allow", "block-audio" to "Block audio", "block" to "Block all")) {

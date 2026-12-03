@@ -527,6 +527,7 @@ private fun PageMenu(browser: Browser, tab: Tab, onDismiss: () -> Unit, onSettin
       tab.page?.reload()
       onDismiss()
     }
+    FingerprintingSiteSwitch(browser, tab, onChanged = onDismiss)
     HorizontalDivider()
     SheetAction("New Tab") {
       browser.newTab()

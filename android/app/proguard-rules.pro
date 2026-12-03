@@ -5,3 +5,5 @@
 # Summit's extensions bridge: libsummit calls ExtensionsNative.onEvent by name,
 # and its native methods are found by their names.
 -keep class works.airos.summit.extensions.ExtensionsNative { *; }
+# Fingerprinting protection's bridge (libsummit FingerprintingJni.cpp): native methods found by their names.
+-keep class works.airos.summit.browser.FingerprintingNative { *; }
