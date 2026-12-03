@@ -156,5 +156,15 @@ if [ $RECONFIGURE = 1 ] || [ ! -f "$SUMMIT_ENGINE_BUILD/build.ninja" ]; then
 fi
 
 if [ ${#TARGETS[@]} -eq 0 ]; then TARGETS=(install); fi
+# One big engine build at a time on the build server: airos-ci's engine builds
+# take this lock (each uses about all of the memory), and an Android build with
+# its ThinLTO link (~30 GB) beside an air/OS one ran the server out of memory
+# twice on 3 Dec 2026. Held until this script ends. SUMMIT_BUILD_LOCK= (empty)
+# builds without it.
+BUILD_LOCK="${SUMMIT_BUILD_LOCK-/data2/airos/locks/webkit-build.lock}"
+if [ -n "$BUILD_LOCK" ] && [ -e "$BUILD_LOCK" ]; then
+    exec 9<"$BUILD_LOCK"
+    flock -n 9 || { echo "waiting for another engine build ($BUILD_LOCK)"; flock 9; }
+fi
 CCACHE_DIR="${CCACHE_DIR:-$SUMMIT_ANDROID_ROOT/ccache}" CCACHE_MAXSIZE="${CCACHE_MAXSIZE:-60G}" \
     summit_cerbero run ninja -C "$SUMMIT_ENGINE_BUILD" -j "$SUMMIT_ANDROID_JOBS" "${TARGETS[@]}"

@@ -99,7 +99,11 @@ build produces one APK per staged ABI.
   instrumented PGO builds, and with a profile splits hot functions' cold
   blocks out; x86_64 without. `SUMMIT_ENGINE_CMAKE_EXTRA`
   adds CMake options; cerbero re-splits arguments at spaces, so a value
-  must not hold one.
+  must not hold one. Its ninja run takes the build servers' engine lock
+  (`/data2/airos/locks/webkit-build.lock`, as airos-ci's engine builds do;
+  `SUMMIT_BUILD_LOCK=` to skip): an Android build's ThinLTO link (~30 GB)
+  beside an air/OS engine build ran the server out of memory twice on
+  3 Dec 2026.
 - `stage-engine.py` copies only the libraries the engine needs (the NEEDED
   closure of the engine, the injected bundle, the GIO TLS module and the
   GStreamer plugins Summit uses), not everything cerbero built. It renames
