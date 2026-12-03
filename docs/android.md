@@ -993,6 +993,9 @@ Measured on 30 November 2026:
   nothing either: two FTL compiler threads or four GC markers instead of
   seven and eight (11.56 and 11.55 against 11.50), tier-up thresholds
   halved or doubled (`jitPolicyScale` 0.5: 11.35, 2: 11.47, against 11.48).
+  Not proven, so not used: `-mtune=cortex-x2` (scheduling for the X2, the
+  same instructions) 12.15 against 12.06 in eight alternating rounds, six
+  ahead; with the main thread on the A510s 2.38 against 2.37.
   Also measured: Chrome's renderer main thread runs at a higher clock on the
   same pages (2.57 against 2.46 GHz on the X2, time-weighted), and an app
   cannot ask for more here: this phone has no ADPF hint sessions and a
