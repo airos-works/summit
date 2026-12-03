@@ -194,7 +194,46 @@ noise, the reduced values and the known scripts above are all `USE(SUMMIT)`.
   families a device maker adds (OPPO's `sys-sans-en`, `op-sans-en`,
   Samsung's SamsungOne) are left out (`FontCacheSkia.cpp`, as on Haiku).
 - `SUMMIT_FINGERPRINTING_PROTECTION=0/1` in a debug build's
-  files/summit.env forces it off or on for every site.
+  files/summit.env forces it off or on for every site. It does not reach
+  the arm64 engine on an x86_64 emulator, whose translated C library keeps
+  its own environment: turn the setting off there instead.
+
+**Measured** (4 December 2026) on an API 36 tablet emulator, running the
+arm64 APK under the emulator's arm64 translation. The Find N2 was not
+reachable that day. One profile with 127.0.0.1 protected and localhost
+protected or excepted:
+
+| | canvas, WebGL, audio, worker hashes, measureText |
+|---|---|
+| same site, reload | same |
+| another site, same session | different |
+| same site, next session | different |
+| excepted site | the unprotected values exactly (measureText 260, 230.625) |
+| private tab | its own values, again different in the next private session |
+| `target=_blank` tab | protected |
+
+- **Reduced values:** 4 cores become 8. WebGL extensions go from 21 to 17,
+  without WEBGL_debug_shaders. The 800 x 600 screen at -1,-1 becomes the
+  view, 800 x 437 at 0,0; with the keyboard up it is 1280 x 314. The
+  worker's values follow the page's.
+- **The switches:**
+  - The page menu's switch reloads the page unprotected and saves the
+    site.
+  - In a private tab the switch is not saved, and the next private
+    session protects the site again.
+  - Settings › Remove and the main switch apply from the next load, in
+    private tabs too.
+- **browserleaks canvas signature:** without protection 56D9A1C3… in both
+  sessions; with protection F20ED734… and 0FE2164D….
+- **CreepJS FP ID:** without protection 83b59209… in both sessions, no
+  noise reported; with protection 5ee4a67f… and 6cc6d2ea…, with "13% rgba
+  noise".
+- **Fonts:** the emulator's measurable families are the same with and
+  without protection: the AOSP names the fixture tries. The phone's own
+  families (OPPO's) are not yet checked.
+- **Speed:** Speedometer 3.1 and MotionMark with protection on and off
+  need the phone and are not measured yet (#350). On the X399 there was no
+  difference (see above).
 
 ## Limits
 
