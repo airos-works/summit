@@ -41,6 +41,7 @@ resource(214, "toolbar-13") #'VICN' import "toolbar/reader.hvif";
 resource(215, "toolbar-14") #'VICN' import "toolbar/reader-active.hvif";
 resource(216, "toolbar-15") #'VICN' import "toolbar/translate.hvif";
 resource(217, "toolbar-16") #'VICN' import "toolbar/translate-active.hvif";
+resource(218, "toolbar-17") #'VICN' import "toolbar/feed.hvif";
 
 // Haiku's webcam and microphone icons for the camera and microphone questions
 // (#128); resources/prompts/README.md.

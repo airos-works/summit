@@ -39,6 +39,7 @@ ICONS = (
     ('reader-active', 'solid-book-open', 17),
     ('translate', 'solid-language', 18),
     ('translate-active', 'solid-language', 18),
+    ('feed', 'solid-rss', 15),
 )
 
 

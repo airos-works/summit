@@ -299,6 +299,11 @@ void ToolButton::Draw(BRect update)
             // Without the vector resource: "A" beside a box, as Font Awesome's.
             StrokeRoundRect(BRect(c.x - 9, c.y - 7, c.x + 1, c.y + 7), 2, 2);
             line(3, 7, 6, -7); line(6, -7, 9, 7); line(4, 3, 8, 3); break;
+        case Icon::Feed:
+            // Without the vector resource: a dot and two arcs.
+            FillEllipse(BPoint(c.x - 5, c.y + 5), 2, 2);
+            StrokeArc(BPoint(c.x - 7, c.y + 7), 7, 7, 0, 90);
+            StrokeArc(BPoint(c.x - 7, c.y + 7), 13, 13, 0, 90); break;
     }
     SetPenSize(1);
     SetDrawingMode(B_OP_COPY);

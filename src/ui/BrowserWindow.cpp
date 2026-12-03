@@ -38,6 +38,7 @@
 #include "core/BuildTarget.h"
 #include "core/BookmarkIO.h"
 #include "core/InternalPages.h"
+#include "core/FeedPages.h"
 #include "core/PrivacyStats.h"
 #include "core/Suggest.h"
 #include "core/Zoom.h"
@@ -88,6 +89,7 @@
 #include "CertificateInfoWindow.h"
 #include "ReaderMode.h"
 #include "PageTranslation.h"
+#include "FeedService.h"
 #include "TranslateWindow.h"
 #include "ContentBlockerPreferences.h"
 #include "ShieldPanel.h"
@@ -462,6 +464,10 @@ public:
         fTranslate = new ToolButton("translate", "Translate this page", Icon::Translate, kTranslateButton);
         AddChild(fTranslate);
         fTranslate->Hide();
+        // Sites with feeds (#335): a preview to follow them.
+        fFeed = new ToolButton("feed", "Follow this site's feed", Icon::Feed, kFeedButton);
+        AddChild(fFeed);
+        fFeed->Hide();
 #endif
     }
 
@@ -470,6 +476,13 @@ public:
 #if SUMMIT_MODERN_WEBKIT
     ToolButton* CertificateButton() const { return fCertificate; }
     ToolButton* TranslateButton() const { return fTranslate; }
+    ToolButton* FeedButton() const { return fFeed; }
+    void SetFeed(bool visible, const std::string& tip)
+    {
+        fFeed->SetToolTip(tip.c_str());
+        fFeedShown = visible;
+        SetButtonVisible(fFeed, visible && !fMobile);
+    }
     void SetTranslate(bool visible, bool active, const std::string& tip)
     {
         fTranslate->SetIcon(active ? Icon::TranslateActive : Icon::Translate);
@@ -594,6 +607,7 @@ public:
         SetButtonVisible(fCertificate, fCertificateShown && !mobile);
         SetButtonVisible(fReader, fReaderShown && !mobile);
         SetButtonVisible(fTranslate, fTranslateShown && !mobile);
+        SetButtonVisible(fFeed, fFeedShown && !mobile);
         ApplyMobileColors();
         InvalidateLayout();
         Invalidate();
@@ -673,7 +687,8 @@ public:
             }
             return;
         }
-        if (!HasButton(fShield) && !HasButton(fCertificate) && !HasButton(fReader) && !HasButton(fTranslate)) {
+        if (!HasButton(fShield) && !HasButton(fCertificate) && !HasButton(fReader) && !HasButton(fTranslate)
+            && !HasButton(fFeed)) {
             BTextControl::Draw(update);
             return;
         }
@@ -728,6 +743,11 @@ public:
             fTranslate->ResizeTo(width, fFullTextFrame.Height());
             text.right -= width + 2;
         }
+        if (HasButton(fFeed)) {
+            fFeed->MoveTo(text.right - width, fFullTextFrame.top);
+            fFeed->ResizeTo(width, fFullTextFrame.Height());
+            text.right -= width + 2;
+        }
         TextView()->MoveTo(text.LeftTop());
         TextView()->ResizeTo(std::max(1.0f, text.Width()), text.Height());
         TextView()->SetTextRect(TextView()->Bounds());
@@ -751,6 +771,8 @@ private:
     ToolButton* fReader = nullptr;
     ToolButton* fTranslate = nullptr;
     bool fTranslateShown = false;
+    ToolButton* fFeed = nullptr;
+    bool fFeedShown = false;
     BRect fFullTextFrame;
     bool fMobile = false;
     bool fCertificateShown = false, fCertificateVerified = false;
@@ -1111,6 +1133,10 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
     });
     // A private window shows icons it already knows but writes none.
     fFavicons = std::make_unique<FaviconCache>(fShared->Path().parent_path() / "Favicons", !fPrivate);
+#if SUMMIT_MODERN_WEBKIT
+    // Followed feeds are fetched while any window is open (#335).
+    FeedService::For(fShared->Path().parent_path()).AddListener(BMessenger(this));
+#endif
     auto* menu = new BMenuBar("menu");
     fDesktopMenu = menu;
     auto* file = new BMenu("File");
@@ -1275,6 +1301,8 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
     fReadingListMenu->AddItem(new BMenuItem("Show Reading List", new BMessage(kShowReadingList)));
     fReadingListMenuFixed = fReadingListMenu->CountItems();
     fBookmarksMenu->AddItem(fReadingListMenu);
+    // Feeds (#335).
+    AddItem(fBookmarksMenu, "Show Feeds", kShowFeeds);
 #endif
     fBookmarksMenuFixed = fBookmarksMenu->CountItems();
     menu->AddItem(fBookmarksMenu);
@@ -1607,6 +1635,9 @@ BrowserWindow::~BrowserWindow()
 #if SUMMIT_MODERN_WEBKIT
     fTranslationTimer.reset();
     fTranslator.reset();
+    FeedService::For(fShared->Path().parent_path()).RemoveListener(BMessenger(this));
+    if (fFeedsImportPanel) fFeedsImportPanel.reset();
+    if (fFeedsExportPanel) fFeedsExportPanel.reset();
     if (fAuthenticationPrompt.IsValid()) fAuthenticationPrompt.SendMessage(B_QUIT_REQUESTED);
     if (fPasskeyPrompt.IsValid()) fPasskeyPrompt.SendMessage(B_QUIT_REQUESTED);
     if (fPasskeyAutofill.IsValid()) fPasskeyAutofill.SendMessage(B_QUIT_REQUESTED);
@@ -1842,8 +1873,11 @@ std::string BrowserWindow::StoredURL(const BString& url) const
     if (matches(fStartURL)) return "summit:home";
     if (fPrivate && matches(FileURL((fShared->Path().parent_path() / "Pages" / "private.html").string()))) return "summit:home";
     if (matches(FileURL(GeneratedStartPagePath().string()))) return "summit:home";
-    for (const char* page : {kHistoryPage, kBookmarksPage, kReadingListPage, kPrivacyReportPage})
+    for (const char* page : {kHistoryPage, kBookmarksPage, kReadingListPage, kPrivacyReportPage, kFeedsPage})
         if (matches(FileURL(InternalPagePath(page).string()))) return page;
+#if SUMMIT_MODERN_WEBKIT
+    if (auto preview = FeedPreviewForFile(value); !preview.empty()) return preview;
+#endif
     if (BookmarkQueryForURL(url)) return kBookmarksPage;
     return value;
 }
@@ -1955,7 +1989,7 @@ void BrowserWindow::CreateTab(const std::string& input, bool select, BWebView* a
     created.url = address.url;
     created.title = address.url == "summit:home" ? "Start Page" : address.url == kHistoryPage ? "History"
         : address.url == kBookmarksPage ? "Bookmarks" : address.url == kReadingListPage ? "Reading List"
-        : address.url == kPrivacyReportPage ? "Privacy Report" : "Loading…";
+        : address.url == kPrivacyReportPage ? "Privacy Report" : address.url == kFeedsPage ? "Feeds" : "Loading…";
     created.pageRevision = fPagesRevision;
     created.lastSelected = system_time();
     created.container = container;
@@ -3818,6 +3852,16 @@ void BrowserWindow::SetTranslateButton(bool visible, bool active, const std::str
 {
     static_cast<AddressControl*>(fAddress)->SetTranslate(visible, active, tip);
 }
+void BrowserWindow::SetFeedButton(bool visible, const std::string& tip)
+{
+    static_cast<AddressControl*>(fAddress)->SetFeed(visible, tip);
+}
+BRect BrowserWindow::FeedButtonFrame()
+{
+    auto* button = static_cast<AddressControl*>(fAddress)->FeedButton();
+    if (!button || button->IsHidden(button)) return BRect();
+    return button->ConvertToScreen(button->Bounds());
+}
 BRect BrowserWindow::TranslateButtonFrame()
 {
     auto* button = static_cast<AddressControl*>(fAddress)->TranslateButton();
@@ -3846,6 +3890,7 @@ void BrowserWindow::RefreshChrome()
         && active->url == active->connectionCertificate.GetString("url", "")
         && active->connectionCertificate.HasString("sha256");
     RefreshTranslateButton();
+    RefreshFeedButton();
     static_cast<AddressControl*>(fAddress)->SetCertificate(hasCertificate, hasCertificate
         && active->connectionCertificate.GetBool("verified", false)
         && !active->connectionCertificate.GetBool("mixedContent", false));
@@ -4426,6 +4471,8 @@ void BrowserWindow::ApplyInterfaceStyle()
 }
 std::string BrowserWindow::DisplayURL(const std::string& url) const
 {
+    // A feed's preview shows the feed's address (#335).
+    if (auto feed = FeedPreviewTarget(url); !feed.empty()) return feed;
     return url.rfind("summit:", 0) == 0 ? std::string() : url;
 }
 std::string BrowserWindow::HomeAddress() const
@@ -4624,6 +4671,7 @@ std::filesystem::path BrowserWindow::InternalPagePath(const std::string& url, in
     return fShared->Path().parent_path() / "Pages" / (url == kHistoryPage ? "history.html"
         : url == kReadingListPage ? "reading-list.html"
         : url == kPrivacyReportPage ? "privacy-report.html"
+        : url == kFeedsPage ? "feeds.html"
         : bookmarkQuery ? BookmarkQueryPageName(bookmarkQuery, section) : "bookmarks.html");
 }
 bool BrowserWindow::WriteInternalPage(const std::string& url, int64 bookmarkQuery, unsigned section)
@@ -4638,6 +4686,8 @@ bool BrowserWindow::WriteInternalPage(const std::string& url, int64 bookmarkQuer
 #if SUMMIT_MODERN_WEBKIT
     } else if (url == kReadingListPage) {
         html = ReadingListPageHTML();
+    } else if (url == kFeedsPage) {
+        html = FeedsPageHTML();
 #endif
     } else {
         const auto snapshot = fShared->Read([](const Profile& profile) { return std::pair{profile.bookmarks, profile.history}; });
@@ -4657,7 +4707,8 @@ bool BrowserWindow::WriteInternalPage(const std::string& url, int64 bookmarkQuer
         std::remove(temporary.c_str());
         fStatus->SetText(url == kHistoryPage ? "Could not write the History page."
             : url == kReadingListPage ? "Could not write the Reading List page."
-            : url == kPrivacyReportPage ? "Could not write the Privacy Report." : "Could not write the Bookmarks page.");
+            : url == kPrivacyReportPage ? "Could not write the Privacy Report."
+            : url == kFeedsPage ? "Could not write the Feeds page." : "Could not write the Bookmarks page.");
         return false;
     }
     return true;
@@ -4681,7 +4732,10 @@ std::string BrowserWindow::LoadableURL(const std::string& url)
     }
     // With the privacy statistics' card (#342), written for each load.
     if (url == "summit:home") return StartPageURL();
-    if (url == kHistoryPage || url == kBookmarksPage || url == kReadingListPage || url == kPrivacyReportPage) {
+#if SUMMIT_MODERN_WEBKIT
+    if (const auto feed = FeedPreviewTarget(url); !feed.empty()) return FeedPreviewFile(feed);
+#endif
+    if (url == kHistoryPage || url == kBookmarksPage || url == kReadingListPage || url == kPrivacyReportPage || url == kFeedsPage) {
         WriteInternalPage(url);
         return FileURL(InternalPagePath(url).string());
     }
@@ -4711,7 +4765,8 @@ void BrowserWindow::ShowBookmarkQuery(int64 id, unsigned section)
 }
 void BrowserWindow::RefreshInternalPage(Tab& tab, bool force, bool navigate)
 {
-    if (tab.url != kHistoryPage && tab.url != kBookmarksPage && tab.url != kReadingListPage && tab.url != kPrivacyReportPage) return;
+    if (tab.url != kHistoryPage && tab.url != kBookmarksPage && tab.url != kReadingListPage && tab.url != kPrivacyReportPage
+        && tab.url != kFeedsPage) return;
     if (!force && tab.pageRevision == fPagesRevision) return;
 #if SUMMIT_MODERN_WEBKIT
     if (!PrepareTabNavigation(tab)) return;
@@ -5705,6 +5760,10 @@ void BrowserWindow::MessageReceived(BMessage* message)
         case kTranslationStatus: TranslationStatus(*message); break;
         case kTranslationTick: TranslationTick(); break;
         case kTranslateButton: ShowTranslateMenu(); break;
+        case kFeedButton: case kFeedMenuCommand: case kShowFeeds: case kFeedsImportChosen: case kFeedsExportChosen:
+        case FeedService::kFeedsChanged: case FeedService::kPreviewFetched: case 'fdun':
+            FeedsCommand(*message);
+            break;
         case kTranslateMenuCommand: TranslateMenuCommand(*message); break;
         case kTranslateSelection: {
             BPoint where(-1, -1);
@@ -5732,6 +5791,7 @@ void BrowserWindow::MessageReceived(BMessage* message)
                 break;
             }
             if (TranslationResult(*message)) break;
+            if (FeedProbeResult(*message)) break;
             if (ElementPickerResult(*message)) break;
             if (message->GetUInt64("identifier", 0) == kWebAppQuery) {
                 InstallWebAppResult(*message);
@@ -6484,6 +6544,9 @@ void BrowserWindow::MessageReceived(BMessage* message)
                 break;
             if (message->what == B_WEBKIT_SCHEME_OPEN_REQUESTED && message->GetBool("main_frame", true)
                 && PrivacyPageRequest(*tab, source, message->GetString("url", "")))
+                break;
+            if (message->what == B_WEBKIT_SCHEME_OPEN_REQUESTED && message->GetBool("main_frame", true)
+                && FeedsPageRequest(*tab, source, message->GetString("url", "")))
                 break;
             // An app link's own checks are in SchemeOpenRequested: a redirect
             // reports the page it left as committed_url.
@@ -7599,7 +7662,7 @@ void BrowserWindow::WebKitStateChanged(const BMessage& message)
             if (!fPrivate && tab->readerURL != successURL)
                 RecordVisit(visit, transition ? transition : 1);
             internalPageLoaded = stored == kHistoryPage || stored == kBookmarksPage || stored == kReadingListPage
-                || stored == kPrivacyReportPage;
+                || stored == kPrivacyReportPage || stored == kFeedsPage;
         }
     }
     const char* successfulURL = nullptr;
@@ -7636,6 +7699,9 @@ void BrowserWindow::WebKitStateChanged(const BMessage& message)
         ProbeReader(*tab);
         ProbeTranslation(*tab);
     }
+#if SUMMIT_MODERN_WEBKIT
+    ProbeFeeds(*tab);
+#endif
     // Back or Forward to a built-in page shows the copy from when it was
     // written (or the page cache's); bring it up to date once it has loaded.
     // Only then: any other state change may be the start of a navigation away.

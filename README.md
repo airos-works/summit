@@ -103,7 +103,8 @@ desktops and laptops) and arm64 boards (ROCK 5, Raspberry Pi 4, Cubie A7S).
   the Bookmarks tab or from the star; import from WebPositive, Firefox
   (places.sqlite or HTML) and Chrome with their history, and export as
   bookmarks HTML. A [Reading List](docs/browser-ui.md#reading-list-156) keeps
-  offline copies of pages to read later.
+  offline copies of pages to read later, and a [feed reader](docs/feeds.md)
+  follows sites' RSS, Atom and JSON feeds (and YouTube channels).
 - [Printing, Save as PDF, spell checking, Picture in Picture, websites
   installed as apps](docs/issue-fixes-2026-10-19b.md),
   [Save Page As](docs/browser-ui.md#save-page-as-152) (a web archive, the

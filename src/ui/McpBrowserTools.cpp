@@ -3,6 +3,7 @@
 // input to them (McpService.h).
 #include "McpService.h"
 #include "BrowserWindow.h"
+#include "FeedService.h"
 #include "core/BuildTarget.h"
 #include <WebKit/WebKitInfo.h>
 #include <WebKit/WebKitView.h>
@@ -21,7 +22,9 @@
 #include <unistd.h>
 #include <cmath>
 #include <cstring>
+#include <fstream>
 #include <memory>
+#include <sstream>
 #include <thread>
 
 extern char** environ;
@@ -488,6 +491,92 @@ void RegisterMcpBrowserTools(mcp::Server& server, const std::shared_ptr<McpConte
                 {"path", mcp::StringArgument(arguments, "path", "")}, {"history", mcp::BooleanArgument(arguments, "history", true)}},
                 60000000, "The application thread (WebKit's main loop)"));
         }, false});
+#if SUMMIT_MODERN_WEBKIT
+    server.Add({"feeds",
+        "The feed reader (summit:feeds): the feeds followed (with unread counts, folders, when each was last fetched and "
+        "any error) and their posts. action=posts lists posts (feed: one feed's id; unread: only unread; limit); "
+        "follow (url, title, folder, interval minutes), unfollow (feed), refresh (feed, or every feed), read (feed, post, "
+        "read), import (path: an OPML file), export (path).",
+        Schema().Enum("action", "list (default), posts, follow, unfollow, refresh, read, import or export",
+                {"list", "posts", "follow", "unfollow", "refresh", "read", "import", "export"})
+            .String("feed", "A feed's id (from list)").String("post", "A post's id (from posts)")
+            .String("url", "For follow: the feed's address").String("title", "For follow: its name")
+            .String("folder", "For follow: a folder").Integer("interval", "For follow: minutes between fetches (0: only when asked)")
+            .Boolean("unread", "For posts: only unread ones").Boolean("read", "For read: read (default) or unread")
+            .Integer("limit", "For posts: at most this many (default 50)").String("path", "For import and export: a path on this machine"),
+        [context](const Json& arguments) {
+            auto& service = FeedService::For(context->profile);
+            const auto store = service.Store();
+            const std::string action = mcp::StringArgument(arguments, "action", "list");
+            const std::string feed = mcp::StringArgument(arguments, "feed", "");
+            Json result;
+            if (action == "list") {
+                Json feeds = Json::array();
+                for (const auto& item : store->Feeds())
+                    feeds.push_back({{"id", item.id}, {"url", item.url}, {"title", item.title}, {"site", item.siteURL},
+                        {"folder", item.folder}, {"interval", item.interval}, {"notify", item.notify},
+                        {"unread", store->Unread(item.id)}, {"posts", store->Posts(item.id).size()},
+                        {"lastChecked", item.lastChecked}, {"lastSuccess", item.lastSuccess}, {"nextCheck", item.nextCheck},
+                        {"failures", item.failures}, {"error", item.error}});
+                result["feeds"] = feeds;
+            } else if (action == "posts") {
+                const bool unread = mcp::BooleanArgument(arguments, "unread", false);
+                const auto limit = size_t(std::clamp<int64_t>(mcp::IntegerArgument(arguments, "limit", 50), 1, 1000));
+                FeedsPageView view {feed.empty() ? (unread ? "unread" : "all") : "feed:" + feed, ""};
+                Json posts = Json::array();
+                for (const auto& [id, post] : FeedsViewPosts(*store, view, SIZE_MAX)) {
+                    if (unread && post.read) continue;
+                    if (posts.size() >= limit) break;
+                    Json enclosures = Json::array();
+                    for (const auto& enclosure : post.enclosures)
+                        enclosures.push_back({{"url", enclosure.url}, {"type", enclosure.type}, {"length", enclosure.length}});
+                    posts.push_back({{"feed", id}, {"id", post.id}, {"title", post.title}, {"link", post.link},
+                        {"author", post.author}, {"published", post.published}, {"read", post.read}, {"starred", post.starred},
+                        {"youtube", post.youtube}, {"enclosures", enclosures}, {"text", FeedPlainText(post.content).substr(0, 600)}});
+                }
+                result["posts"] = posts;
+            } else if (action == "follow") {
+                const auto url = mcp::StringArgument(arguments, "url", "");
+                const auto id = store->Follow(url, mcp::StringArgument(arguments, "title", ""), "",
+                    mcp::StringArgument(arguments, "folder", ""), int(mcp::IntegerArgument(arguments, "interval", 60)));
+                if (id.empty()) throw ToolError("follow needs an http or https url");
+                service.Refresh(id);
+                result["id"] = id;
+            } else if (action == "unfollow") {
+                if (!store->Unfollow(feed)) throw ToolError("no feed " + feed);
+                result["unfollowed"] = feed;
+            } else if (action == "refresh") {
+                service.Refresh(feed);
+                result["refreshing"] = feed.empty() ? "every feed" : feed;
+            } else if (action == "read") {
+                result["changed"] = store->SetRead(feed, mcp::StringArgument(arguments, "post", ""),
+                    mcp::BooleanArgument(arguments, "read", true));
+            } else if (action == "import" || action == "export") {
+                const auto path = mcp::StringArgument(arguments, "path", "");
+                if (path.empty()) throw ToolError(action + " needs a path");
+                if (action == "export") {
+                    std::ofstream file(path, std::ios::binary | std::ios::trunc);
+                    file << ExportOPML(store->Feeds());
+                    if (!file.flush()) throw ToolError("could not write " + path);
+                    result["exported"] = store->Feeds().size();
+                } else {
+                    std::ifstream file(path, std::ios::binary);
+                    if (!file) throw ToolError("could not read " + path);
+                    std::ostringstream text;
+                    text << file.rdbuf();
+                    size_t added = 0;
+                    const auto feeds = ParseOPML(text.str());
+                    for (const auto& item : feeds)
+                        if (!store->FindURL(item.url) && !store->Follow(item.url, item.title, item.siteURL, item.folder, 60).empty()) ++added;
+                    if (added) service.Refresh();
+                    result["listed"] = feeds.size();
+                    result["imported"] = added;
+                }
+            }
+            if (action != "list" && action != "posts") service.Changed(false);
+            return ToolResult::Data(result);
+        }, false});
+#endif
     server.Add({"preferences",
         "Summit's settings as the profile keeps them (home page, search engine, session restore, appearance, "
         "site permissions, cross-site tracking prevention and its exceptions, link handlers, trusted certificates; "

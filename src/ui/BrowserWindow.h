@@ -1,6 +1,7 @@
 #pragma once
 #include "core/PageProtections.h"
 #include "core/Profile.h"
+#include "core/FeedPages.h"
 #include "core/Suggest.h"
 #if SUMMIT_MODERN_WEBKIT
 #include <WebKit/WebKitView.h>
@@ -54,6 +55,7 @@ class BWebDownload;
 
 namespace summit {
 class FrameHistory;
+class FeedService;
 class ToolButton;
 class ExtensionActionButton;
 class TabStrip;
@@ -1424,6 +1426,45 @@ private:
     std::filesystem::path ReadingListDirectory() const;
     // The summit:reading-list page (WriteInternalPage).
     std::string ReadingListPageHTML();
+    // Feeds (#335, BrowserWindowFeeds.cpp): the address field's feed button,
+    // the preview of a feed (summit:feed?url=) and the summit:feeds page.
+    void ProbeFeeds(Tab& tab);
+    bool FeedProbeResult(const BMessage& message);
+    void RefreshFeedButton();
+    void SetFeedButton(bool visible, const std::string& tip);
+    BRect FeedButtonFrame();
+    void FeedsCommand(const BMessage& message);
+    void OpenFeedPreview(Tab& tab, const std::string& feedURL);
+    // The file a preview is shown from (fetching it when it is not known),
+    // and the preview address of such a file.
+    std::string FeedPreviewFile(const std::string& feedURL);
+    std::string FeedPreviewForFile(const std::string& fileURL) const;
+    // Whether the page changed.
+    bool WriteFeedPreview(const std::string& feedURL);
+    bool FeedsPageRequest(Tab& tab, const std::string& source, const std::string& url);
+    std::string FeedsPageHTML();
+    void ReloadFeedPages(bool posts);
+    FeedService& Feeds() const;
+    struct FeedLink {
+        std::string url, title;
+    };
+    // The feeds each tab's page lists, by tab; the generation probed.
+    std::map<int64, std::pair<uint64, std::vector<FeedLink>>> fFeedLinks;
+    // Feed documents shown as they are (Show the feed file), by tab.
+    std::map<int64, std::set<std::string>> fFeedRawShown;
+    // XML pages being fetched to see whether they are feeds, with their tab.
+    std::map<std::string, int64> fFeedDocuments;
+    // The previews this window shows, by feed address.
+    std::map<std::string, FeedPreview> fFeedPreviews;
+    FeedsPageView fFeedsView;
+    // Where the feed pages sent a tab, until it is there: what is shown
+    // meanwhile is not reloaded over it.
+    std::map<int64, std::string> fFeedNavigations;
+    // Posts came after the Feeds page was written: the page offers them
+    // (once per load generation).
+    bool fFeedsNew = false;
+    uint64 fFeedsNewShown = 0;
+    std::unique_ptr<BFilePanel> fFeedsImportPanel, fFeedsExportPanel;
     // BrowserWindowLoadErrors.cpp: whether the computer is on a network.
     static bool NetworkAvailable();
     BMenu* fReadingListMenu = nullptr;

@@ -108,8 +108,10 @@ Address ResolveAddress(std::string_view input)
             auto page = text;
             std::transform(page.begin(), page.end(), page.begin(), [](unsigned char c) { return std::tolower(c); });
             if (page == "summit:home" || page == "summit:history" || page == "summit:bookmarks" || page == "summit:reading-list"
-                || page == "summit:privacy-report")
+                || page == "summit:privacy-report" || page == "summit:feeds")
                 return {page, {}, false};
+            // A feed's preview (#335): the feed's address as it was given.
+            if (page.starts_with("summit:feed?url=http")) return {"summit:feed?url=" + text.substr(16), {}, false};
             return {{}, "There is no Summit page called " + text.substr(colon + 1) + ".", false};
         }
         if (IsExternalScheme(scheme)) return {scheme + text.substr(colon), {}, false};
