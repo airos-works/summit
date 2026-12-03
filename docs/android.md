@@ -980,7 +980,9 @@ Measured on 30 November 2026:
   Identical code folding (`--icf=safe`, 5.6 MB less code) stalled
   Speedometer at step 8 of 580 (TodoMVC-WebComponents, an empty list, no
   crash) and is not used. No gain, three alternating rounds each: ext-TSP
-  block placement (11.43 against 11.47) and context-sensitive PGO (a relink
+  block placement (11.43 against 11.47), twice ThinLTO's import limit
+  (`-import-instr-limit=200`, 0.4 MB more hot code: 12.05 against 12.09)
+  and context-sensitive PGO (a relink
   instrumented after inlining, trained on two Speedometer runs and six
   sites: 11.35 against 11.32). The ThinLTO cache does not key on
   `--lto-cs-profile-file`: with the cache, that relink gave a library
