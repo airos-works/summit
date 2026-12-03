@@ -161,6 +161,14 @@ glibc_needs() { # ROOT: the newest glibc symbol version used
     for f in $(elves "$1"); do readelf -VW "$f"; done | grep -o 'GLIBC_2\.[0-9]*' | sort -uV | tail -1 | sed 's/GLIBC_//'
 }
 
+# The modes users' systems get. A tree shared by a group (CI's) has folders
+# that are group-writable and carry the set-group-ID bit, which every folder
+# made in it inherits and cp -a keeps (/opt/summit is the engine's install
+# folder): dpkg-deb refuses a control folder with that bit. The leading zeros
+# make chmod clear it; folders made below (the debug tree, the package roots)
+# no longer inherit it.
+find "$STAGE" "$WORK" \( -type d -exec chmod 00755 {} + \) -o \( -type f -perm /022 -exec chmod go-w {} + \)
+
 # ---------------------------------------------------------------- debug information
 
 echo "== debug information"
