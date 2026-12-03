@@ -1022,6 +1022,8 @@ Measured on 30 November 2026:
   `files/summit.env` wins): built that way, 12.98 against 12.74, three more
   rounds, all ahead (4 Dec 2026). With that build, factors 2 / 3 / 4 scored
   12.72 / 12.97 / 13.03: 4 adds little for up to 50 MB more after a run.
+  The DFG's inlining budget (`maximumFunctionForCallInlineCandidateBytecodeCostForDFG`,
+  80) is right as it is: 120 scored 13.00 and 50 12.94 against 13.07.
   Not proven, so not used: `-mtune=cortex-x2` (scheduling for the X2, the
   same instructions) 12.15 against 12.06 in eight alternating rounds, six
   ahead; with the main thread on the A510s 2.38 against 2.37.
