@@ -1,0 +1,220 @@
+// Summit for GNOME: the downloads panel of a browser window
+// (linux/common/Downloads.h), a popover under its header bar button, as
+// GNOME Web and Firefox have it.
+#include "BrowserWindow.h"
+
+using summit::desktop::Browser;
+using summit::desktop::Downloads;
+
+namespace summit::gnome {
+
+namespace {
+
+constexpr const char* kDownloadKey = "summit-download";
+
+Browser& browser()
+{
+    return Browser::shared();
+}
+
+uint64_t DownloadOf(GObject* object)
+{
+    return GPOINTER_TO_SIZE(g_object_get_data(object, kDownloadKey));
+}
+
+GtkWidget* RowButton(const char* icon, const char* tooltip, uint64_t id, void (*run)(uint64_t))
+{
+    auto* button = gtk_button_new_from_icon_name(icon);
+    gtk_widget_set_tooltip_text(button, tooltip);
+    gtk_widget_set_valign(button, GTK_ALIGN_CENTER);
+    gtk_widget_add_css_class(button, "flat");
+    gtk_widget_add_css_class(button, "circular");
+    g_object_set_data(G_OBJECT(button), kDownloadKey, GSIZE_TO_POINTER(id));
+    g_object_set_data(G_OBJECT(button), "summit-run", reinterpret_cast<gpointer>(run));
+    // It runs after the click: it can change the list, which makes the rows,
+    // and so the button, again.
+    g_signal_connect(button, "clicked", G_CALLBACK((+[](GtkButton* button, gpointer) {
+        struct Call {
+            void (*run)(uint64_t);
+            uint64_t id;
+        };
+        auto* call = new Call { reinterpret_cast<void (*)(uint64_t)>(g_object_get_data(G_OBJECT(button), "summit-run")), DownloadOf(G_OBJECT(button)) };
+        g_idle_add_once([](gpointer data) {
+            auto* call = static_cast<Call*>(data);
+            call->run(call->id);
+            delete call;
+        }, call);
+    })), nullptr);
+    return button;
+}
+
+} // namespace
+
+GtkWidget* BrowserWindow::buildDownloadsButton()
+{
+    fDownloadsButton = gtk_menu_button_new();
+    gtk_menu_button_set_icon_name(GTK_MENU_BUTTON(fDownloadsButton), "folder-download-symbolic");
+    gtk_widget_set_tooltip_text(fDownloadsButton, "Downloads");
+
+    auto* popover = gtk_popover_new();
+    auto* box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
+    auto* scrolled = gtk_scrolled_window_new();
+    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scrolled), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+    gtk_scrolled_window_set_propagate_natural_height(GTK_SCROLLED_WINDOW(scrolled), TRUE);
+    gtk_scrolled_window_set_max_content_height(GTK_SCROLLED_WINDOW(scrolled), 440);
+    gtk_widget_set_size_request(scrolled, 380, -1);
+    fDownloadsList = gtk_list_box_new();
+    gtk_list_box_set_selection_mode(GTK_LIST_BOX(fDownloadsList), GTK_SELECTION_NONE);
+    gtk_widget_add_css_class(fDownloadsList, "navigation-sidebar");
+    gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(scrolled), fDownloadsList);
+    // A finished download's row opens its file.
+    g_signal_connect(fDownloadsList, "row-activated", G_CALLBACK(+[](GtkListBox*, GtkListBoxRow* row, BrowserWindow* self) {
+        browser().downloads().open(DownloadOf(G_OBJECT(row)));
+        gtk_menu_button_popdown(GTK_MENU_BUTTON(self->fDownloadsButton));
+    }), this);
+    gtk_box_append(GTK_BOX(box), scrolled);
+
+    auto* footer = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+    auto* clear = gtk_button_new_with_mnemonic("_Clear List");
+    g_signal_connect(clear, "clicked", G_CALLBACK(+[](GtkButton*, gpointer) { browser().downloads().clear(); }), nullptr);
+    auto* folder = gtk_button_new_with_mnemonic("Open Downloads _Folder");
+    gtk_widget_set_hexpand(folder, TRUE);
+    gtk_widget_set_halign(folder, GTK_ALIGN_END);
+    g_signal_connect(folder, "clicked", G_CALLBACK(+[](GtkButton*, BrowserWindow* self) {
+        browser().downloads().show(0);
+        gtk_menu_button_popdown(GTK_MENU_BUTTON(self->fDownloadsButton));
+    }), this);
+    gtk_box_append(GTK_BOX(footer), clear);
+    gtk_box_append(GTK_BOX(footer), folder);
+    gtk_box_append(GTK_BOX(box), footer);
+    gtk_popover_set_child(GTK_POPOVER(popover), box);
+    g_signal_connect(popover, "show", G_CALLBACK(+[](GtkPopover*, BrowserWindow* self) { self->fillDownloads(); }), this);
+    gtk_menu_button_set_popover(GTK_MENU_BUTTON(fDownloadsButton), popover);
+    // Shown once there is something to show.
+    gtk_widget_set_visible(fDownloadsButton, !browser().downloads().items().empty());
+    return fDownloadsButton;
+}
+
+void BrowserWindow::showDownloads()
+{
+    gtk_widget_set_visible(fDownloadsButton, TRUE);
+    gtk_menu_button_popup(GTK_MENU_BUTTON(fDownloadsButton));
+}
+
+void BrowserWindow::downloadStarted()
+{
+    if (gtk_window_is_active(GTK_WINDOW(fWindow)))
+        showDownloads();
+}
+
+void BrowserWindow::downloadsChanged()
+{
+    auto& downloads = browser().downloads();
+    gtk_widget_set_visible(fDownloadsButton, !downloads.items().empty());
+    // The button shows that something is downloading.
+    if (downloads.running())
+        gtk_widget_add_css_class(fDownloadsButton, "accent");
+    else
+        gtk_widget_remove_css_class(fDownloadsButton, "accent");
+    auto* popover = gtk_menu_button_get_popover(GTK_MENU_BUTTON(fDownloadsButton));
+    if (popover && gtk_widget_get_visible(GTK_WIDGET(popover)))
+        fillDownloads();
+}
+
+void BrowserWindow::fillDownloads()
+{
+    using State = summit::DownloadStatus::State;
+    auto& downloads = browser().downloads();
+    // The same downloads in the same states: the rows change in place (a
+    // click on one of their buttons is not lost to rows made again).
+    {
+        size_t index = 0;
+        bool same = !downloads.items().empty();
+        for (auto& item : downloads.items()) {
+            auto* row = gtk_list_box_get_row_at_index(GTK_LIST_BOX(fDownloadsList), static_cast<int>(index++));
+            if (!row || DownloadOf(G_OBJECT(row)) != item->id
+                || GPOINTER_TO_INT(g_object_get_data(G_OBJECT(row), "summit-state")) != static_cast<int>(item->record.state) + 1) {
+                same = false;
+                break;
+            }
+        }
+        if (same && !gtk_list_box_get_row_at_index(GTK_LIST_BOX(fDownloadsList), static_cast<int>(index)))  {
+            index = 0;
+            for (auto& item : downloads.items()) {
+                auto* row = gtk_list_box_get_row_at_index(GTK_LIST_BOX(fDownloadsList), static_cast<int>(index++));
+                if (auto* status = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(row), "summit-status")))
+                    gtk_label_set_text(GTK_LABEL(status), downloads.statusText(*item).c_str());
+                if (auto* progress = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(row), "summit-progress"))) {
+                    double fraction = downloads.fraction(*item);
+                    if (fraction >= 0)
+                        gtk_progress_bar_set_fraction(GTK_PROGRESS_BAR(progress), fraction);
+                    else
+                        gtk_progress_bar_pulse(GTK_PROGRESS_BAR(progress));
+                }
+            }
+            return;
+        }
+    }
+    gtk_list_box_remove_all(GTK_LIST_BOX(fDownloadsList));
+    if (downloads.items().empty()) {
+        auto* empty = gtk_label_new("No downloads");
+        gtk_widget_add_css_class(empty, "dim-label");
+        gtk_widget_set_margin_top(empty, 18);
+        gtk_widget_set_margin_bottom(empty, 18);
+        gtk_list_box_append(GTK_LIST_BOX(fDownloadsList), empty);
+        gtk_list_box_row_set_activatable(gtk_list_box_get_row_at_index(GTK_LIST_BOX(fDownloadsList), 0), FALSE);
+        return;
+    }
+    for (auto& owned : downloads.items()) {
+        auto& item = *owned;
+        auto* row = gtk_list_box_row_new();
+        g_object_set_data(G_OBJECT(row), kDownloadKey, GSIZE_TO_POINTER(item.id));
+        g_object_set_data(G_OBJECT(row), "summit-state", GINT_TO_POINTER(static_cast<int>(item.record.state) + 1));
+        gtk_list_box_row_set_activatable(GTK_LIST_BOX_ROW(row), item.record.state == State::Succeeded);
+        auto* line = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+        gtk_widget_set_margin_top(line, 4);
+        gtk_widget_set_margin_bottom(line, 4);
+        auto* text = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
+        gtk_widget_set_hexpand(text, TRUE);
+        std::string name = item.record.filename.empty() ? item.record.url : item.record.filename;
+        auto* title = gtk_label_new(name.c_str());
+        gtk_label_set_xalign(GTK_LABEL(title), 0);
+        gtk_label_set_ellipsize(GTK_LABEL(title), PANGO_ELLIPSIZE_MIDDLE);
+        gtk_label_set_max_width_chars(GTK_LABEL(title), 36);
+        gtk_box_append(GTK_BOX(text), title);
+        if (item.record.state == State::Active) {
+            auto* progress = gtk_progress_bar_new();
+            double fraction = downloads.fraction(item);
+            if (fraction >= 0)
+                gtk_progress_bar_set_fraction(GTK_PROGRESS_BAR(progress), fraction);
+            else
+                gtk_progress_bar_pulse(GTK_PROGRESS_BAR(progress));
+            gtk_box_append(GTK_BOX(text), progress);
+            g_object_set_data(G_OBJECT(row), "summit-progress", progress);
+        }
+        auto* status = gtk_label_new(downloads.statusText(item).c_str());
+        gtk_label_set_xalign(GTK_LABEL(status), 0);
+        gtk_label_set_ellipsize(GTK_LABEL(status), PANGO_ELLIPSIZE_END);
+        gtk_widget_add_css_class(status, "dim-label");
+        gtk_widget_add_css_class(status, "caption");
+        gtk_box_append(GTK_BOX(text), status);
+        g_object_set_data(G_OBJECT(row), "summit-status", status);
+        gtk_box_append(GTK_BOX(line), text);
+        switch (item.record.state) {
+        case State::Active:
+            gtk_box_append(GTK_BOX(line), RowButton("process-stop-symbolic", "Cancel", item.id, [](uint64_t id) { browser().downloads().cancel(id); }));
+            break;
+        case State::Succeeded:
+            gtk_box_append(GTK_BOX(line), RowButton("folder-open-symbolic", "Show in Folder", item.id, [](uint64_t id) { browser().downloads().show(id); }));
+            break;
+        default:
+            gtk_box_append(GTK_BOX(line), RowButton("view-refresh-symbolic", "Try Again", item.id, [](uint64_t id) { browser().downloads().retry(id); }));
+            gtk_box_append(GTK_BOX(line), RowButton("edit-clear-symbolic", "Remove from List", item.id, [](uint64_t id) { browser().downloads().remove(id); }));
+            break;
+        }
+        gtk_list_box_row_set_child(GTK_LIST_BOX_ROW(row), line);
+        gtk_list_box_append(GTK_LIST_BOX(fDownloadsList), row);
+    }
+}
+
+} // namespace summit::gnome

@@ -1,0 +1,138 @@
+// Summit for KDE: a browser window (Qt 6 widgets), the interface of one
+// summit::desktop::Window of the shared browser (linux/common/Browser.h).
+#pragma once
+
+#include "common/Browser.h"
+
+#include <QMainWindow>
+#include <QPointer>
+
+class QAction;
+class QLabel;
+class QLineEdit;
+class QListWidget;
+class QMessageBox;
+class QProgressBar;
+class QStackedWidget;
+class QTabBar;
+class QToolBar;
+class QTimer;
+class QToolButton;
+
+namespace summit::kde {
+
+// The profile's settings (main.cpp).
+void showPreferences(QWidget* parent);
+
+class BrowserWindow final : public QMainWindow, public summit::desktop::WindowDelegate {
+    Q_OBJECT
+public:
+    explicit BrowserWindow(bool isPrivate);
+    ~BrowserWindow() override;
+    summit::desktop::Window& window() const { return *m_model; }
+
+    // WindowDelegate
+    void tabInserted(summit::desktop::Tab&, size_t index) override;
+    void tabRemoving(summit::desktop::Tab&) override;
+    void tabSelected(summit::desktop::Tab&) override;
+    void tabChanged(summit::desktop::Tab&, unsigned changes) override;
+    void pageCreated(summit::desktop::Tab&) override;
+    void pageDestroying(summit::desktop::Tab&) override;
+    void tabMoved(summit::desktop::Tab&, size_t index) override;
+    void windowEmptied() override;
+    void fullscreenChanged(summit::desktop::Tab&, bool fullscreen) override;
+    void showPermissionPrompt(summit::desktop::PermissionPrompt&) override;
+    void permissionPromptCancelled(summit::desktop::PermissionPrompt&) override;
+    bool showScriptDialog(summit::desktop::Tab&, WebKitScriptDialog*) override;
+    bool showFileChooser(summit::desktop::Tab&, WebKitFileChooserRequest*) override;
+    bool showOptionMenu(summit::desktop::Tab&, WebKitOptionMenu*, const WebKitRectangle&) override;
+    bool showContextMenu(summit::desktop::ContextMenuInfo&) override;
+    bool showColorChooser(summit::desktop::Tab&, WebKitColorChooserRequest*) override;
+    bool authenticate(summit::desktop::Tab&, WebKitAuthenticationRequest*) override;
+    void focusAddressField() override;
+    void extensionsChanged() override;
+    void extensionActionsChanged() override;
+    void extensionStatus(const std::string&) override;
+    void showExtensionPopup(const summit::desktop::Extensions::Popup&) override;
+    void closeExtensionPopup(const summit::desktop::Extensions::Popup&) override;
+    void resizeExtensionPopup(const summit::desktop::Extensions::Popup&, int width, int height) override;
+    void showExtensionApproval(const summit::desktop::Extensions::Pending&) override;
+    void showExtensions() override;
+    void presentWindow() override;
+    void setWindowState(const std::string&) override;
+    // Qt's own, which the delegate's would hide.
+    using QMainWindow::setWindowState;
+    void setWindowSize(double width, double height) override;
+    void bookmarksChanged() override { updateToolbar(); }
+    void downloadsChanged() override;
+    void downloadStarted() override;
+
+protected:
+    void closeEvent(QCloseEvent*) override;
+    void changeEvent(QEvent*) override;
+    bool eventFilter(QObject*, QEvent*) override;
+
+private:
+    void buildActions();
+    void buildMenus();
+    summit::desktop::Tab* selectedTab() const;
+    summit::desktop::Tab* tabAt(int index) const;
+    int indexOf(const summit::desktop::Tab&) const;
+    QWidget* container(const summit::desktop::Tab&) const;
+    class WebViewWidget* pageWidget(const summit::desktop::Tab&) const;
+    void updateToolbar();
+    void updateAddress(bool force = false);
+    void updateTab(summit::desktop::Tab&);
+    void updateSuggestions(const QString& text);
+    void acceptSuggestion();
+    void hideSuggestions();
+    void activateAddress();
+    void find(bool forward, bool again);
+    void showFindBar(bool show);
+    void openInNewWindow(const QString& url);
+    // Extensions (BrowserWindowExtensions.cpp).
+    void fillExtensionsList();
+    void showNotice(const QString&);
+    // Downloads (BrowserWindowDownloads.cpp).
+    void showDownloads();
+    void fillDownloads();
+
+    summit::desktop::Window* m_model = nullptr;
+    QToolBar* m_toolbar = nullptr;
+    QTabBar* m_tabBar = nullptr;
+    QStackedWidget* m_stack = nullptr;
+    QLineEdit* m_address = nullptr;
+    QProgressBar* m_progress = nullptr;
+    QListWidget* m_suggestions = nullptr;
+    QLabel* m_status = nullptr;
+    QWidget* m_findBar = nullptr;
+    QLineEdit* m_findEntry = nullptr;
+    QLabel* m_findCount = nullptr;
+    QAction* m_back = nullptr;
+    QAction* m_forward = nullptr;
+    QAction* m_reload = nullptr;
+    QAction* m_bookmark = nullptr;
+    bool m_updatingTabs = false;
+    bool m_editingAddress = false;
+    bool m_settingAddress = false;
+    QString m_typed;
+    summit::desktop::PermissionPrompt* m_prompt = nullptr;
+    QPointer<QMessageBox> m_promptBox;
+    QWidget* m_actionBar = nullptr; // the extensions' actions
+    QLabel* m_notice = nullptr; // messages about extensions, over the page
+    QTimer* m_noticeTimer = nullptr;
+    QPointer<QWidget> m_popup; // an action's popup
+    QWidget* m_popupClosing = nullptr; // the popup this window closes (not the person)
+    QPointer<class QDialog> m_extensionsDialog;
+    QListWidget* m_extensionsList = nullptr;
+    QToolButton* m_downloadsButton = nullptr;
+    QAction* m_downloadsAction = nullptr; // the button's place in the toolbar
+    QPointer<QWidget> m_downloadsPanel;
+    QWidget* m_downloadsRows = nullptr;
+    std::string m_downloadsShape; // the rows' downloads and states, as made
+};
+
+// The extensions' items of a context menu, added to menu.
+void addExtensionMenus(class QMenu* menu, const std::vector<summit::desktop::Extensions::ExtensionMenu>&);
+
+} // namespace summit::kde

@@ -1,0 +1,206 @@
+// Summit for Linux: WebExtensions, as the Android app has them
+// (android/.../extensions/Extensions.kt): the engine's implementation, reached
+// through webkit_summit_extensions_* (JSON requests and events, the messages
+// air/OS's BWebKitContext documents), and the installed packages in the shared
+// catalog (core/ExtensionCatalog, as air/OS keeps them). The browser answers
+// the extensions' browser commands (tabs, windows, history, bookmarks, search)
+// with its windows and the profile.
+//
+// The interfaces show the actions (toolbar buttons), their popups, the
+// approval of a new extension's permissions and the list of extensions,
+// through WindowDelegate (Browser.h).
+#pragma once
+
+#include "core/ExtensionCatalog.h"
+
+#include <nlohmann/json.hpp>
+#include <wpe/webkit.h>
+
+#include <atomic>
+#include <cstdint>
+#include <filesystem>
+#include <functional>
+#include <map>
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace summit::desktop {
+
+class Browser;
+class Tab;
+class Window;
+
+class Extensions {
+public:
+    // An installed extension, as the catalog records it, and whether it runs.
+    struct Installed {
+        std::string identifier, name, version, path;
+        summit::InstalledExtension entry;
+        bool loaded = false;
+        std::string error;
+    };
+    // An extension's toolbar action (browser_action, action, page_action) for
+    // a window's shown tab. Icons are unpremultiplied BGRA, 16 and 32 pixels
+    // square (empty when the extension has none); colors are 0xRRGGBBAA.
+    struct Action {
+        std::string extension, name, title, badge;
+        uint64_t loadIdentifier = 0, page = 0;
+        bool enabled = true, hasPopup = false;
+        uint32_t badgeBackground = 0, badgeText = 0;
+        std::vector<uint8_t> icon16, icon32;
+    };
+    // A package waiting for the person to approve its permissions.
+    struct Pending {
+        std::string token, name, version;
+        std::vector<std::string> permissions, origins;
+        nlohmann::json details;
+        std::string package, source;
+        uint64_t order = 0;
+    };
+    // An extension's item of a context menu: a separator, a submenu (items) or
+    // an item to perform (token).
+    struct MenuItem {
+        std::string title;
+        bool separator = false, enabled = true, checkable = false, checked = false;
+        uint64_t token = 0;
+        std::vector<MenuItem> items;
+    };
+    struct ExtensionMenu {
+        std::string name;
+        std::vector<MenuItem> items;
+    };
+    // An action's popup: the page the engine asked for, which an interface shows.
+    struct Popup {
+        std::string extension, title;
+        WebKitWebView* view = nullptr; // owned
+        Window* window = nullptr;
+    };
+
+    explicit Extensions(Browser&);
+    ~Extensions();
+
+    // Starts extensions for the browser's normal session; before its first page.
+    void start(WebKitNetworkSession*, const std::filesystem::path& storage, const std::filesystem::path& catalog);
+    bool ready() const { return fReady; }
+
+    const std::vector<Installed>& installed() const { return fInstalled; }
+    // The actions of a window's shown tab, as the engine last reported them.
+    const std::vector<Action>& actions(const Window&) const;
+    const std::optional<Pending>& pending() const { return fPending; }
+    const Popup* popup() const { return fPopup.get(); }
+
+    // Installing: a package file (.xpi, .crx, .zip), or the extension a store
+    // page shows. The person then approves its permissions (approve()), in
+    // the window given.
+    void install(const std::filesystem::path& package, Window* from);
+    void installFromStore(const std::string& pageUrl, Window* from);
+    void approve(bool allow);
+    void remove(const std::string& identifier);
+    // What a package asks for, in words (one line each), for the approval.
+    static std::vector<std::string> describeAccess(const Pending&);
+
+    // Tabs, pages and navigation: the engine learns the windows' tabs soon
+    // after they change (coalesced), or now.
+    void syncTabsSoon();
+    void syncTabs();
+    // A window went: its tabs and actions are forgotten.
+    void windowClosed(Window&);
+    uint64_t pageIdentifier(WebKitWebView*) const;
+    // Names the URL the next page made will show; true when it is an
+    // extension's page (made with its configuration).
+    bool preparePage(const std::string& url, bool popup = false);
+    // After a page loaded: the store card on an extension's store page.
+    void updateStoreOffer(Tab&);
+    // A link of the store card (summit-extension:...); true when it was one.
+    bool storeOfferChosen(Tab&, const std::string& url);
+    void historyVisited(const std::string& url);
+    void bookmarksChanged();
+
+    // Actions and popups.
+    void refreshActions();
+    void activate(const Action&, Window&);
+    // The person closed the popup, or it closed itself.
+    void closePopup();
+    // Runs an extension's keyboard command (commands API) in a window.
+    void performCommand(const std::string& extension, const std::string& command, Window&);
+
+    // Context menus: the extensions' items of the menu that just opened.
+    std::vector<ExtensionMenu> contextMenuItems();
+    void performContextMenuItem(uint64_t token);
+    void contextMenuClosed();
+
+    // chrome.idle: input (at most every 5 s) and the screen lock.
+    void noteUserActivity();
+    void setScreenLocked(bool);
+
+    // Status of the last installation or removal, for the interface.
+    const std::string& status() const { return fStatus; }
+
+private:
+    using Reply = std::function<void(const nlohmann::json& fields)>;
+    nlohmann::json call(nlohmann::json request, Reply = nullptr);
+    void onEvent(const nlohmann::json&);
+    void browserCommand(const nlohmann::json& fields);
+    void reloadCatalog();
+    void loadNextAtStartup();
+    void loadInstalled(const std::string& identifier, std::function<void()> done);
+    void prepareStaged(const nlohmann::json& staged);
+    void showPopup(const nlohmann::json& fields);
+    void destroyPopup();
+    void measurePopup();
+    void showNotification(const nlohmann::json& fields);
+    void notificationAction(uint32_t id, const std::string& action);
+    void openDownload(const nlohmann::json& fields);
+    void refreshActions(Window&);
+    void watchScreenLock();
+    void reportCatalog();
+    void setStatus(const std::string&);
+    void notifyChanged();
+    void forwardBookmarkEvents(const nlohmann::json& events);
+    Tab* tabForPage(uint64_t page) const;
+    std::vector<Tab*> tabsNamed(const nlohmann::json& fields, const char* field) const;
+    Window* windowById(uint64_t) const;
+    Window* windowNamed(const nlohmann::json& fields, const char* field) const;
+    // The window extensions act in when they name none: the focused normal one.
+    Window* currentWindow() const;
+    uint64_t pageOf(const Tab&) const;
+    Installed* findInstalled(const std::string& identifier);
+    nlohmann::json bookmarkEventsJson();
+
+    static void sink(const char* json, void* self);
+
+    Browser& fBrowser;
+    bool fReady = false;
+    std::unique_ptr<summit::ExtensionCatalog> fCatalog;
+    // The package being added (the worker of a store download makes it).
+    std::shared_ptr<summit::StagedExtensionPackage> fStaged;
+    std::vector<Installed> fInstalled;
+    std::map<uint64_t, std::vector<Action>> fActions; // by window
+    std::optional<Pending> fPending;
+    uint64_t fApprovalWindow = 0;
+    std::map<uint64_t, uint64_t> fReportedActive; // window: its shown page, as last told
+    std::shared_ptr<std::atomic<bool>> fStoreCancelled = std::make_shared<std::atomic<bool>>(false);
+    std::unique_ptr<Popup> fPopup;
+    std::string fStatus;
+    uint64_t fNextRequest = 1;
+    std::map<uint64_t, Reply> fReplies;
+    std::vector<std::string> fStartupQueue;
+    int fStartupLoading = 0;
+    int64_t fLastActivityReport = 0;
+    std::string fStoreOfferToken;
+    std::map<std::string, std::optional<nlohmann::json>> fFirefoxItems;
+    std::filesystem::path fTemporary;
+    guint fSyncSource = 0;
+    // Notifications shown through org.freedesktop.Notifications: their ids
+    // and what they are (extension, notification).
+    GDBusConnection* fBus = nullptr;
+    std::map<uint32_t, std::pair<std::string, std::string>> fNotifications;
+    std::vector<guint> fBusSignals;
+    struct BookmarkReporter;
+    std::unique_ptr<BookmarkReporter> fBookmarkReporter;
+    std::shared_ptr<bool> fAlive = std::make_shared<bool>(true);
+};
+
+} // namespace summit::desktop

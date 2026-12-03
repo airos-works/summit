@@ -1,0 +1,1446 @@
+// Summit for GNOME: the WPE Platform for GTK 4 (see WebViewWidget.h).
+#include "WebViewWidget.h"
+
+#include "common/Browser.h"
+#include "common/Keymap.h"
+
+#include <epoxy/egl.h>
+#include <gio/gio.h>
+#include <glib-unix.h>
+#include <wpe/wpe-platform.h>
+
+#ifdef GDK_WINDOWING_WAYLAND
+#include <gdk/wayland/gdkwayland.h>
+#endif
+#ifdef GDK_WINDOWING_X11
+#include <gdk/x11/gdkx.h>
+#endif
+
+#include <cmath>
+#include <cstring>
+#include <poll.h>
+#include <unistd.h>
+
+#ifndef EGL_DRM_RENDER_NODE_FILE_EXT
+#define EGL_DRM_RENDER_NODE_FILE_EXT 0x3377
+#endif
+
+// ---------------------------------------------------------------- types
+
+G_BEGIN_DECLS
+
+#define SUMMIT_TYPE_WPE_DISPLAY_GTK (summit_wpe_display_gtk_get_type())
+G_DECLARE_FINAL_TYPE(SummitWPEDisplayGtk, summit_wpe_display_gtk, SUMMIT, WPE_DISPLAY_GTK, WPEDisplay)
+
+#define SUMMIT_TYPE_WPE_VIEW_GTK (summit_wpe_view_gtk_get_type())
+G_DECLARE_FINAL_TYPE(SummitWPEViewGtk, summit_wpe_view_gtk, SUMMIT, WPE_VIEW_GTK, WPEView)
+
+#define SUMMIT_TYPE_WPE_TOPLEVEL_GTK (summit_wpe_toplevel_gtk_get_type())
+G_DECLARE_FINAL_TYPE(SummitWPEToplevelGtk, summit_wpe_toplevel_gtk, SUMMIT, WPE_TOPLEVEL_GTK, WPEToplevel)
+
+#define SUMMIT_TYPE_WPE_SCREEN_GTK (summit_wpe_screen_gtk_get_type())
+G_DECLARE_FINAL_TYPE(SummitWPEScreenGtk, summit_wpe_screen_gtk, SUMMIT, WPE_SCREEN_GTK, WPEScreen)
+
+#define SUMMIT_TYPE_WPE_CLIPBOARD_GTK (summit_wpe_clipboard_gtk_get_type())
+G_DECLARE_FINAL_TYPE(SummitWPEClipboardGtk, summit_wpe_clipboard_gtk, SUMMIT, WPE_CLIPBOARD_GTK, WPEClipboard)
+
+#define SUMMIT_TYPE_WPE_IM_CONTEXT_GTK (summit_wpe_im_context_gtk_get_type())
+G_DECLARE_FINAL_TYPE(SummitWPEIMContextGtk, summit_wpe_im_context_gtk, SUMMIT, WPE_IM_CONTEXT_GTK, WPEInputMethodContext)
+
+G_END_DECLS
+
+struct _SummitWPEDisplayGtk {
+    WPEDisplay parent;
+    GdkDisplay* gdkDisplay;
+    EGLDisplay eglDisplay;
+    WPEDRMDevice* drmDevice;
+    WPEBufferFormats* formats;
+    GPtrArray* screens; // SummitWPEScreenGtk, in the order of gdk_display_get_monitors()
+    gulong monitorsChangedId;
+};
+
+struct _SummitWPEViewGtk {
+    WPEView parent;
+    SummitWebViewWidget* widget; // not owned: the widget clears it when it goes
+};
+
+struct _SummitWPEToplevelGtk {
+    WPEToplevel parent;
+    GtkWindow* window; // weak
+    GdkSurface* surface; // weak
+    gulong windowSignals[4];
+    gulong surfaceScaleId;
+};
+
+struct _SummitWPEScreenGtk {
+    WPEScreen parent;
+    GdkMonitor* monitor;
+};
+
+struct _SummitWPEClipboardGtk {
+    WPEClipboard parent;
+    GdkClipboard* clipboard;
+    gulong changedId;
+};
+
+struct _SummitWPEIMContextGtk {
+    WPEInputMethodContext parent;
+    GtkIMContext* context;
+};
+
+struct _SummitWebViewWidget {
+    GtkWidget parent;
+    WebKitWebView* webView;
+    WPEView* view;
+    GtkWidget* offload; // GtkGraphicsOffload around picture
+    GtkWidget* picture;
+    GdkTexture* texture; // what picture shows (owned by picture)
+    WPEBuffer* renderedPending; // painted at the next frame; then rendered
+    gulong afterPaintId;
+    GdkFrameClock* frameClock;
+    guint fenceSource;
+    WPEBuffer* fencedBuffer;
+    cairo_region_t* fencedDamage;
+    GtkIMContext* imContext; // the view's input method (SummitWPEIMContextGtk's)
+    double lastX, lastY;
+    bool pointerInside;
+};
+
+G_DEFINE_FINAL_TYPE(SummitWPEDisplayGtk, summit_wpe_display_gtk, WPE_TYPE_DISPLAY)
+G_DEFINE_FINAL_TYPE(SummitWPEViewGtk, summit_wpe_view_gtk, WPE_TYPE_VIEW)
+G_DEFINE_FINAL_TYPE(SummitWPEToplevelGtk, summit_wpe_toplevel_gtk, WPE_TYPE_TOPLEVEL)
+G_DEFINE_FINAL_TYPE(SummitWPEScreenGtk, summit_wpe_screen_gtk, WPE_TYPE_SCREEN)
+G_DEFINE_FINAL_TYPE(SummitWPEClipboardGtk, summit_wpe_clipboard_gtk, WPE_TYPE_CLIPBOARD)
+G_DEFINE_FINAL_TYPE(SummitWPEIMContextGtk, summit_wpe_im_context_gtk, WPE_TYPE_INPUT_METHOD_CONTEXT)
+G_DEFINE_FINAL_TYPE(SummitWebViewWidget, summit_web_view_widget, GTK_TYPE_WIDGET)
+
+static void summitWebViewWidgetPresentBuffer(SummitWebViewWidget*, WPEBuffer*, const WPERectangle*, guint);
+
+// ---------------------------------------------------------------- screens
+
+static void screenGtkUpdate(SummitWPEScreenGtk* screen)
+{
+    auto* wpeScreen = WPE_SCREEN(screen);
+    GdkRectangle geometry;
+    gdk_monitor_get_geometry(screen->monitor, &geometry);
+    wpe_screen_set_position(wpeScreen, geometry.x, geometry.y);
+    wpe_screen_set_size(wpeScreen, geometry.width, geometry.height);
+    wpe_screen_set_physical_size(wpeScreen, gdk_monitor_get_width_mm(screen->monitor), gdk_monitor_get_height_mm(screen->monitor));
+#if GTK_CHECK_VERSION(4, 14, 0)
+    wpe_screen_set_scale(wpeScreen, gdk_monitor_get_scale(screen->monitor));
+#else
+    wpe_screen_set_scale(wpeScreen, gdk_monitor_get_scale_factor(screen->monitor));
+#endif
+    // mHz; WPE wants Hz x 1000 as well (wpe_screen_get_refresh_rate: "in mHz").
+    wpe_screen_set_refresh_rate(wpeScreen, gdk_monitor_get_refresh_rate(screen->monitor));
+}
+
+static void screenGtkInvalidate(WPEScreen* wpeScreen)
+{
+    auto* screen = SUMMIT_WPE_SCREEN_GTK(wpeScreen);
+    if (screen->monitor) {
+        g_signal_handlers_disconnect_by_data(screen->monitor, screen);
+        g_clear_object(&screen->monitor);
+    }
+    WPE_SCREEN_CLASS(summit_wpe_screen_gtk_parent_class)->invalidate(wpeScreen);
+}
+
+static void screenGtkDispose(GObject* object)
+{
+    auto* screen = SUMMIT_WPE_SCREEN_GTK(object);
+    if (screen->monitor) {
+        g_signal_handlers_disconnect_by_data(screen->monitor, screen);
+        g_clear_object(&screen->monitor);
+    }
+    G_OBJECT_CLASS(summit_wpe_screen_gtk_parent_class)->dispose(object);
+}
+
+static void summit_wpe_screen_gtk_class_init(SummitWPEScreenGtkClass* klass)
+{
+    G_OBJECT_CLASS(klass)->dispose = screenGtkDispose;
+    WPE_SCREEN_CLASS(klass)->invalidate = screenGtkInvalidate;
+}
+
+static void summit_wpe_screen_gtk_init(SummitWPEScreenGtk*) { }
+
+static guint32 sNextScreenId = 1;
+
+static SummitWPEScreenGtk* screenGtkNew(GdkMonitor* monitor)
+{
+    auto* screen = SUMMIT_WPE_SCREEN_GTK(g_object_new(SUMMIT_TYPE_WPE_SCREEN_GTK, "id", sNextScreenId++, nullptr));
+    screen->monitor = GDK_MONITOR(g_object_ref(monitor));
+    screenGtkUpdate(screen);
+    auto update = +[](GdkMonitor*, GParamSpec*, gpointer data) { screenGtkUpdate(SUMMIT_WPE_SCREEN_GTK(data)); };
+    g_signal_connect(monitor, "notify::geometry", G_CALLBACK(update), screen);
+    g_signal_connect(monitor, "notify::scale", G_CALLBACK(update), screen);
+    g_signal_connect(monitor, "notify::scale-factor", G_CALLBACK(update), screen);
+    g_signal_connect(monitor, "notify::refresh-rate", G_CALLBACK(update), screen);
+    return screen;
+}
+
+static SummitWPEScreenGtk* displayGtkScreenForMonitor(SummitWPEDisplayGtk* display, GdkMonitor* monitor)
+{
+    if (!monitor || !display->screens)
+        return nullptr;
+    for (guint i = 0; i < display->screens->len; ++i) {
+        auto* screen = SUMMIT_WPE_SCREEN_GTK(g_ptr_array_index(display->screens, i));
+        if (screen->monitor == monitor)
+            return screen;
+    }
+    return nullptr;
+}
+
+static void displayGtkMonitorsChanged(GListModel* monitors, guint position, guint removed, guint added, SummitWPEDisplayGtk* display)
+{
+    for (guint i = 0; i < removed; ++i) {
+        auto* screen = WPE_SCREEN(g_ptr_array_index(display->screens, position));
+        g_object_ref(screen);
+        g_ptr_array_remove_index(display->screens, position);
+        wpe_display_screen_removed(WPE_DISPLAY(display), screen);
+        g_object_unref(screen);
+    }
+    for (guint i = 0; i < added; ++i) {
+        auto* monitor = GDK_MONITOR(g_list_model_get_item(monitors, position + i));
+        auto* screen = screenGtkNew(monitor);
+        g_object_unref(monitor);
+        g_ptr_array_insert(display->screens, position + i, screen);
+        wpe_display_screen_added(WPE_DISPLAY(display), WPE_SCREEN(screen));
+    }
+}
+
+// ---------------------------------------------------------------- display
+
+static EGLDisplay gtkEGLDisplay(GdkDisplay* display)
+{
+#ifdef GDK_WINDOWING_WAYLAND
+    if (GDK_IS_WAYLAND_DISPLAY(display)) {
+        if (auto egl = gdk_wayland_display_get_egl_display(display))
+            return egl;
+        // GTK draws with Vulkan, or has not set up GL: a connection of our own
+        // to the same compositor finds the same GPU.
+        auto* wlDisplay = gdk_wayland_display_get_wl_display(display);
+        EGLDisplay egl = eglGetPlatformDisplayEXT(EGL_PLATFORM_WAYLAND_KHR, wlDisplay, nullptr);
+        if (egl != EGL_NO_DISPLAY && eglInitialize(egl, nullptr, nullptr))
+            return egl;
+    }
+#endif
+#ifdef GDK_WINDOWING_X11
+    if (GDK_IS_X11_DISPLAY(display)) {
+        if (auto egl = gdk_x11_display_get_egl_display(display))
+            return egl;
+        EGLDisplay egl = eglGetPlatformDisplayEXT(EGL_PLATFORM_X11_KHR, gdk_x11_display_get_xdisplay(display), nullptr);
+        if (egl != EGL_NO_DISPLAY && eglInitialize(egl, nullptr, nullptr))
+            return egl;
+    }
+#endif
+    return EGL_NO_DISPLAY;
+}
+
+// The GPU that draws the screen, from the EGL device behind GTK's display.
+static WPEDRMDevice* drmDeviceForEGLDisplay(EGLDisplay eglDisplay)
+{
+    if (eglDisplay == EGL_NO_DISPLAY || !epoxy_has_egl_extension(eglDisplay, "EGL_EXT_device_query"))
+        return nullptr;
+    EGLDeviceEXT device = nullptr;
+    if (!eglQueryDisplayAttribEXT(eglDisplay, EGL_DEVICE_EXT, reinterpret_cast<EGLAttrib*>(&device)) || !device)
+        return nullptr;
+    const char* extensions = eglQueryDeviceStringEXT(device, EGL_EXTENSIONS);
+    if (!extensions || !epoxy_extension_in_string(extensions, "EGL_EXT_device_drm"))
+        return nullptr;
+    const char* primary = eglQueryDeviceStringEXT(device, EGL_DRM_DEVICE_FILE_EXT);
+    const char* render = epoxy_extension_in_string(extensions, "EGL_EXT_device_drm_render_node")
+        ? eglQueryDeviceStringEXT(device, EGL_DRM_RENDER_NODE_FILE_EXT) : nullptr;
+    if (!primary && !render)
+        return nullptr;
+    return wpe_drm_device_new(primary, render);
+}
+
+static gboolean displayGtkConnect(WPEDisplay* wpeDisplay, GError** error)
+{
+    auto* display = SUMMIT_WPE_DISPLAY_GTK(wpeDisplay);
+    display->gdkDisplay = gdk_display_get_default();
+    if (!display->gdkDisplay) {
+        g_set_error_literal(error, WPE_DISPLAY_ERROR, WPE_DISPLAY_ERROR_CONNECTION_FAILED, "GTK has no display");
+        return FALSE;
+    }
+    g_object_ref(display->gdkDisplay);
+
+    // SUMMIT_SOFTWARE_RENDERING=1: shared-memory frames, no GPU (for machines
+    // whose GPU driver misbehaves).
+    const char* software = g_getenv("SUMMIT_SOFTWARE_RENDERING");
+    if (!software || strcmp(software, "1")) {
+        display->eglDisplay = gtkEGLDisplay(display->gdkDisplay);
+        display->drmDevice = drmDeviceForEGLDisplay(display->eglDisplay);
+    }
+    if (!display->drmDevice)
+        g_message("Summit: no DRM device behind GTK's display; pages are drawn without the GPU");
+
+    display->screens = g_ptr_array_new_with_free_func(g_object_unref);
+    auto* monitors = gdk_display_get_monitors(display->gdkDisplay);
+    displayGtkMonitorsChanged(monitors, 0, 0, g_list_model_get_n_items(monitors), display);
+    display->monitorsChangedId = g_signal_connect(monitors, "items-changed", G_CALLBACK(displayGtkMonitorsChanged), display);
+    return TRUE;
+}
+
+static WPEView* displayGtkCreateView(WPEDisplay* wpeDisplay)
+{
+    auto* view = WPE_VIEW(g_object_new(SUMMIT_TYPE_WPE_VIEW_GTK, "display", wpeDisplay, nullptr));
+    // One toplevel per view: each tab's widget can be in a different window.
+    auto* toplevel = WPE_TOPLEVEL(g_object_new(SUMMIT_TYPE_WPE_TOPLEVEL_GTK, "display", wpeDisplay, "max-views", 1, nullptr));
+    wpe_view_set_toplevel(view, toplevel);
+    g_object_unref(toplevel);
+    return view;
+}
+
+static gpointer displayGtkGetEGLDisplay(WPEDisplay* wpeDisplay, GError** error)
+{
+    auto* display = SUMMIT_WPE_DISPLAY_GTK(wpeDisplay);
+    if (display->eglDisplay == EGL_NO_DISPLAY) {
+        g_set_error_literal(error, WPE_VIEW_ERROR, WPE_VIEW_ERROR_RENDER_FAILED, "GTK's display has no EGL display");
+        return nullptr;
+    }
+    return display->eglDisplay;
+}
+
+static WPEDRMDevice* displayGtkGetDRMDevice(WPEDisplay* wpeDisplay)
+{
+    return SUMMIT_WPE_DISPLAY_GTK(wpeDisplay)->drmDevice;
+}
+
+// What GTK can show without copying (GTK 4.14: its renderer's and the
+// compositor's DMA-BUF formats), so the web process draws into one of them.
+static WPEBufferFormats* displayGtkGetPreferredBufferFormats(WPEDisplay* wpeDisplay)
+{
+    auto* display = SUMMIT_WPE_DISPLAY_GTK(wpeDisplay);
+    if (!display->drmDevice)
+        return nullptr;
+    if (display->formats)
+        return WPE_BUFFER_FORMATS(g_object_ref(display->formats));
+#if GTK_CHECK_VERSION(4, 14, 0)
+    auto* formats = gdk_display_get_dmabuf_formats(display->gdkDisplay);
+    gsize count = formats ? gdk_dmabuf_formats_get_n_formats(formats) : 0;
+    if (!count)
+        return nullptr;
+    auto* builder = wpe_buffer_formats_builder_new(display->drmDevice);
+    wpe_buffer_formats_builder_append_group(builder, display->drmDevice, WPE_BUFFER_FORMAT_USAGE_RENDERING);
+    // GTK lists (format, modifier) pairs; WPE wants each format once with its modifiers.
+    GHashTable* modifiers = g_hash_table_new_full(g_direct_hash, g_direct_equal, nullptr, reinterpret_cast<GDestroyNotify>(g_array_unref));
+    GArray* order = g_array_new(FALSE, FALSE, sizeof(guint32));
+    for (gsize i = 0; i < count; ++i) {
+        guint32 fourcc;
+        guint64 modifier;
+        gdk_dmabuf_formats_get_format(formats, i, &fourcc, &modifier);
+        auto* list = static_cast<GArray*>(g_hash_table_lookup(modifiers, GUINT_TO_POINTER(fourcc)));
+        if (!list) {
+            list = g_array_new(FALSE, FALSE, sizeof(guint64));
+            g_hash_table_insert(modifiers, GUINT_TO_POINTER(fourcc), list);
+            g_array_append_val(order, fourcc);
+        }
+        g_array_append_val(list, modifier);
+    }
+    for (guint i = 0; i < order->len; ++i) {
+        guint32 fourcc = g_array_index(order, guint32, i);
+        auto* list = static_cast<GArray*>(g_hash_table_lookup(modifiers, GUINT_TO_POINTER(fourcc)));
+        for (guint j = 0; j < list->len; ++j)
+            wpe_buffer_formats_builder_append_format(builder, fourcc, g_array_index(list, guint64, j));
+    }
+    g_array_unref(order);
+    g_hash_table_unref(modifiers);
+    display->formats = wpe_buffer_formats_builder_end(builder);
+    return WPE_BUFFER_FORMATS(g_object_ref(display->formats));
+#else
+    return nullptr;
+#endif
+}
+
+static guint displayGtkGetNScreens(WPEDisplay* wpeDisplay)
+{
+    auto* display = SUMMIT_WPE_DISPLAY_GTK(wpeDisplay);
+    return display->screens ? display->screens->len : 0;
+}
+
+static WPEScreen* displayGtkGetScreen(WPEDisplay* wpeDisplay, guint index)
+{
+    auto* display = SUMMIT_WPE_DISPLAY_GTK(wpeDisplay);
+    if (!display->screens || index >= display->screens->len)
+        return nullptr;
+    return WPE_SCREEN(g_ptr_array_index(display->screens, index));
+}
+
+static WPEClipboard* displayGtkGetClipboard(WPEDisplay* wpeDisplay);
+static WPEInputMethodContext* displayGtkCreateInputMethodContext(WPEDisplay*, WPEView*);
+
+static void displayGtkDispose(GObject* object)
+{
+    auto* display = SUMMIT_WPE_DISPLAY_GTK(object);
+    if (display->monitorsChangedId && display->gdkDisplay) {
+        g_signal_handler_disconnect(gdk_display_get_monitors(display->gdkDisplay), display->monitorsChangedId);
+        display->monitorsChangedId = 0;
+    }
+    g_clear_pointer(&display->screens, g_ptr_array_unref);
+    g_clear_object(&display->formats);
+    g_clear_pointer(&display->drmDevice, wpe_drm_device_unref);
+    g_clear_object(&display->gdkDisplay);
+    G_OBJECT_CLASS(summit_wpe_display_gtk_parent_class)->dispose(object);
+}
+
+static void summit_wpe_display_gtk_class_init(SummitWPEDisplayGtkClass* klass)
+{
+    G_OBJECT_CLASS(klass)->dispose = displayGtkDispose;
+    auto* displayClass = WPE_DISPLAY_CLASS(klass);
+    displayClass->connect = displayGtkConnect;
+    displayClass->create_view = displayGtkCreateView;
+    displayClass->get_egl_display = displayGtkGetEGLDisplay;
+    displayClass->get_drm_device = displayGtkGetDRMDevice;
+    displayClass->get_preferred_buffer_formats = displayGtkGetPreferredBufferFormats;
+    displayClass->get_n_screens = displayGtkGetNScreens;
+    displayClass->get_screen = displayGtkGetScreen;
+    displayClass->get_clipboard = displayGtkGetClipboard;
+    displayClass->create_input_method_context = displayGtkCreateInputMethodContext;
+}
+
+static void summit_wpe_display_gtk_init(SummitWPEDisplayGtk* display)
+{
+    display->eglDisplay = EGL_NO_DISPLAY;
+}
+
+WPEDisplay* summit_wpe_display_gtk_get(void)
+{
+    static WPEDisplay* display;
+    if (!display) {
+        display = WPE_DISPLAY(g_object_new(SUMMIT_TYPE_WPE_DISPLAY_GTK, nullptr));
+        GError* error = nullptr;
+        if (!wpe_display_connect(display, &error)) {
+            g_warning("Summit: cannot connect the engine to GTK: %s", error->message);
+            g_error_free(error);
+        }
+        wpe_display_set_primary(display);
+    }
+    return display;
+}
+
+// ---------------------------------------------------------------- clipboard
+
+// Pages copy into the WPEClipboard (local content), which Summit offers to the
+// desktop through GDK; what other applications copy is read through GDK.
+static void clipboardGtkChanged(WPEClipboard* wpeClipboard, GPtrArray* formats, gboolean isLocal, WPEClipboardContent* content)
+{
+    auto* clipboard = SUMMIT_WPE_CLIPBOARD_GTK(wpeClipboard);
+    if (isLocal && clipboard->clipboard && content) {
+        GPtrArray* providers = g_ptr_array_new_with_free_func(g_object_unref);
+        if (const char* text = wpe_clipboard_content_get_text(content))
+            g_ptr_array_add(providers, gdk_content_provider_new_typed(G_TYPE_STRING, text));
+        for (guint i = 0; formats && i < formats->len; ++i) {
+            auto* format = static_cast<const char*>(g_ptr_array_index(formats, i));
+            if (g_str_has_prefix(format, "text/plain"))
+                continue;
+            if (GBytes* bytes = wpe_clipboard_content_get_bytes(content, format))
+                g_ptr_array_add(providers, gdk_content_provider_new_for_bytes(format, bytes));
+        }
+        if (providers->len) {
+            auto* union_ = gdk_content_provider_new_union(reinterpret_cast<GdkContentProvider**>(providers->pdata), providers->len);
+            // The union took the providers.
+            g_ptr_array_set_free_func(providers, nullptr);
+            gdk_clipboard_set_content(clipboard->clipboard, union_);
+            g_object_unref(union_);
+        }
+        g_ptr_array_unref(providers);
+    }
+    WPE_CLIPBOARD_CLASS(summit_wpe_clipboard_gtk_parent_class)->changed(wpeClipboard, formats, isLocal, content);
+}
+
+struct ClipboardRead {
+    GMainLoop* loop;
+    GBytes* bytes;
+};
+
+// The engine reads the clipboard synchronously (a paste happens inside the
+// page's event); GDK reads asynchronously, so wait in a nested loop, as
+// WebKitGTK does, for at most three seconds.
+static GBytes* clipboardGtkRead(WPEClipboard* wpeClipboard, const char* format)
+{
+    auto* clipboard = SUMMIT_WPE_CLIPBOARD_GTK(wpeClipboard);
+    if (!clipboard->clipboard)
+        return nullptr;
+    ClipboardRead read { g_main_loop_new(nullptr, FALSE), nullptr };
+    const char* types[] = { format, nullptr };
+    GCancellable* cancellable = g_cancellable_new();
+    gdk_clipboard_read_async(clipboard->clipboard, types, G_PRIORITY_DEFAULT, cancellable, [](GObject* source, GAsyncResult* result, gpointer data) {
+        auto* read = static_cast<ClipboardRead*>(data);
+        GInputStream* stream = gdk_clipboard_read_finish(GDK_CLIPBOARD(source), result, nullptr, nullptr);
+        if (stream) {
+            GOutputStream* memory = g_memory_output_stream_new_resizable();
+            if (g_output_stream_splice(memory, stream, static_cast<GOutputStreamSpliceFlags>(G_OUTPUT_STREAM_SPLICE_CLOSE_SOURCE | G_OUTPUT_STREAM_SPLICE_CLOSE_TARGET), nullptr, nullptr) >= 0)
+                read->bytes = g_memory_output_stream_steal_as_bytes(G_MEMORY_OUTPUT_STREAM(memory));
+            g_object_unref(memory);
+            g_object_unref(stream);
+        }
+        g_main_loop_quit(read->loop);
+    }, &read);
+    guint timeout = g_timeout_add_seconds(3, [](gpointer data) -> gboolean {
+        g_cancellable_cancel(G_CANCELLABLE(data));
+        return G_SOURCE_REMOVE;
+    }, cancellable);
+    g_main_loop_run(read.loop);
+    g_source_remove(timeout);
+    g_object_unref(cancellable);
+    g_main_loop_unref(read.loop);
+    return read.bytes;
+}
+
+static void clipboardGtkSystemChanged(GdkClipboard* gdkClipboard, SummitWPEClipboardGtk* clipboard)
+{
+    if (gdk_clipboard_is_local(gdkClipboard))
+        return;
+    GPtrArray* formats = g_ptr_array_new();
+    gsize count = 0;
+    const char* const* mimeTypes = gdk_content_formats_get_mime_types(gdk_clipboard_get_formats(gdkClipboard), &count);
+    for (gsize i = 0; i < count; ++i)
+        g_ptr_array_add(formats, const_cast<char*>(g_intern_string(mimeTypes[i])));
+    if (gdk_content_formats_contain_gtype(gdk_clipboard_get_formats(gdkClipboard), G_TYPE_STRING)
+        && !g_ptr_array_find_with_equal_func(formats, "text/plain;charset=utf-8", g_str_equal, nullptr))
+        g_ptr_array_add(formats, const_cast<char*>(g_intern_static_string("text/plain;charset=utf-8")));
+    WPE_CLIPBOARD_GET_CLASS(clipboard)->changed(WPE_CLIPBOARD(clipboard), formats, FALSE, nullptr);
+    g_ptr_array_unref(formats);
+}
+
+static void clipboardGtkDispose(GObject* object)
+{
+    auto* clipboard = SUMMIT_WPE_CLIPBOARD_GTK(object);
+    if (clipboard->clipboard) {
+        g_signal_handler_disconnect(clipboard->clipboard, clipboard->changedId);
+        clipboard->clipboard = nullptr;
+    }
+    G_OBJECT_CLASS(summit_wpe_clipboard_gtk_parent_class)->dispose(object);
+}
+
+static void summit_wpe_clipboard_gtk_class_init(SummitWPEClipboardGtkClass* klass)
+{
+    G_OBJECT_CLASS(klass)->dispose = clipboardGtkDispose;
+    WPE_CLIPBOARD_CLASS(klass)->changed = clipboardGtkChanged;
+    WPE_CLIPBOARD_CLASS(klass)->read = clipboardGtkRead;
+}
+
+static void summit_wpe_clipboard_gtk_init(SummitWPEClipboardGtk*) { }
+
+static WPEClipboard* displayGtkGetClipboard(WPEDisplay* wpeDisplay)
+{
+    auto* display = SUMMIT_WPE_DISPLAY_GTK(wpeDisplay);
+    auto* clipboard = SUMMIT_WPE_CLIPBOARD_GTK(g_object_new(SUMMIT_TYPE_WPE_CLIPBOARD_GTK, "display", wpeDisplay, nullptr));
+    if (display->gdkDisplay) {
+        clipboard->clipboard = gdk_display_get_clipboard(display->gdkDisplay);
+        clipboard->changedId = g_signal_connect(clipboard->clipboard, "changed", G_CALLBACK(clipboardGtkSystemChanged), clipboard);
+    }
+    return WPE_CLIPBOARD(clipboard);
+}
+
+// ---------------------------------------------------------------- input methods
+
+static void imContextGtkCommit(GtkIMContext*, const char* text, SummitWPEIMContextGtk* context)
+{
+    g_signal_emit_by_name(context, "committed", text);
+}
+
+static void imContextGtkPreeditStart(GtkIMContext*, SummitWPEIMContextGtk* context)
+{
+    g_signal_emit_by_name(context, "preedit-started");
+}
+
+static void imContextGtkPreeditChanged(GtkIMContext*, SummitWPEIMContextGtk* context)
+{
+    g_signal_emit_by_name(context, "preedit-changed");
+}
+
+static void imContextGtkPreeditEnd(GtkIMContext*, SummitWPEIMContextGtk* context)
+{
+    g_signal_emit_by_name(context, "preedit-finished");
+}
+
+static gboolean imContextGtkDeleteSurrounding(GtkIMContext*, int offset, int count, SummitWPEIMContextGtk* context)
+{
+    g_signal_emit_by_name(context, "delete-surrounding", offset, static_cast<guint>(count));
+    return TRUE;
+}
+
+static void imContextGtkGetPreeditString(WPEInputMethodContext* wpeContext, gchar** text, GList** underlines, guint* cursorOffset)
+{
+    auto* context = SUMMIT_WPE_IM_CONTEXT_GTK(wpeContext);
+    char* preedit = nullptr;
+    PangoAttrList* attributes = nullptr;
+    int cursor = 0;
+    gtk_im_context_get_preedit_string(context->context, &preedit, &attributes, &cursor);
+    if (underlines) {
+        *underlines = nullptr;
+        if (attributes && preedit && *preedit) {
+            PangoAttrIterator* iterator = pango_attr_list_get_iterator(attributes);
+            do {
+                if (!pango_attr_iterator_get(iterator, PANGO_ATTR_UNDERLINE))
+                    continue;
+                int start, end;
+                pango_attr_iterator_range(iterator, &start, &end);
+                if (end > static_cast<int>(strlen(preedit)))
+                    end = strlen(preedit);
+                auto startOffset = g_utf8_pointer_to_offset(preedit, preedit + start);
+                auto endOffset = g_utf8_pointer_to_offset(preedit, preedit + end);
+                *underlines = g_list_append(*underlines, wpe_input_method_underline_new(startOffset, endOffset));
+            } while (pango_attr_iterator_next(iterator));
+            pango_attr_iterator_destroy(iterator);
+        }
+    }
+    if (attributes)
+        pango_attr_list_unref(attributes);
+    if (cursorOffset)
+        *cursorOffset = cursor;
+    if (text)
+        *text = preedit;
+    else
+        g_free(preedit);
+}
+
+static gboolean imContextGtkFilterKeyEvent(WPEInputMethodContext*, WPEEvent*)
+{
+    // GTK's key controller ran the input method on the key already
+    // (gtk_event_controller_key_set_im_context): what reaches the page was
+    // not taken by it.
+    return FALSE;
+}
+
+static void imContextGtkFocusIn(WPEInputMethodContext* wpeContext)
+{
+    gtk_im_context_focus_in(SUMMIT_WPE_IM_CONTEXT_GTK(wpeContext)->context);
+}
+
+static void imContextGtkFocusOut(WPEInputMethodContext* wpeContext)
+{
+    gtk_im_context_focus_out(SUMMIT_WPE_IM_CONTEXT_GTK(wpeContext)->context);
+}
+
+static void imContextGtkSetCursorArea(WPEInputMethodContext* wpeContext, int x, int y, int width, int height)
+{
+    GdkRectangle area { x, y, width, height };
+    gtk_im_context_set_cursor_location(SUMMIT_WPE_IM_CONTEXT_GTK(wpeContext)->context, &area);
+}
+
+static void imContextGtkSetSurrounding(WPEInputMethodContext* wpeContext, const char* text, guint length, guint cursorIndex, guint selectionIndex)
+{
+    gtk_im_context_set_surrounding_with_selection(SUMMIT_WPE_IM_CONTEXT_GTK(wpeContext)->context, text, length, cursorIndex, selectionIndex);
+}
+
+static void imContextGtkReset(WPEInputMethodContext* wpeContext)
+{
+    gtk_im_context_reset(SUMMIT_WPE_IM_CONTEXT_GTK(wpeContext)->context);
+}
+
+static void imContextGtkDispose(GObject* object)
+{
+    auto* context = SUMMIT_WPE_IM_CONTEXT_GTK(object);
+    if (context->context) {
+        g_signal_handlers_disconnect_by_data(context->context, context);
+        g_clear_object(&context->context);
+    }
+    G_OBJECT_CLASS(summit_wpe_im_context_gtk_parent_class)->dispose(object);
+}
+
+static void summit_wpe_im_context_gtk_class_init(SummitWPEIMContextGtkClass* klass)
+{
+    G_OBJECT_CLASS(klass)->dispose = imContextGtkDispose;
+    auto* contextClass = WPE_INPUT_METHOD_CONTEXT_CLASS(klass);
+    contextClass->get_preedit_string = imContextGtkGetPreeditString;
+    contextClass->filter_key_event = imContextGtkFilterKeyEvent;
+    contextClass->focus_in = imContextGtkFocusIn;
+    contextClass->focus_out = imContextGtkFocusOut;
+    contextClass->set_cursor_area = imContextGtkSetCursorArea;
+    contextClass->set_surrounding = imContextGtkSetSurrounding;
+    contextClass->reset = imContextGtkReset;
+}
+
+static void summit_wpe_im_context_gtk_init(SummitWPEIMContextGtk* context)
+{
+    context->context = gtk_im_multicontext_new();
+    g_signal_connect(context->context, "commit", G_CALLBACK(imContextGtkCommit), context);
+    g_signal_connect(context->context, "preedit-start", G_CALLBACK(imContextGtkPreeditStart), context);
+    g_signal_connect(context->context, "preedit-changed", G_CALLBACK(imContextGtkPreeditChanged), context);
+    g_signal_connect(context->context, "preedit-end", G_CALLBACK(imContextGtkPreeditEnd), context);
+    g_signal_connect(context->context, "delete-surrounding", G_CALLBACK(imContextGtkDeleteSurrounding), context);
+}
+
+static WPEInputMethodContext* displayGtkCreateInputMethodContext(WPEDisplay*, WPEView* view)
+{
+    auto* context = SUMMIT_WPE_IM_CONTEXT_GTK(g_object_new(SUMMIT_TYPE_WPE_IM_CONTEXT_GTK, "view", view, nullptr));
+    if (auto* widget = SUMMIT_WPE_VIEW_GTK(view)->widget) {
+        widget->imContext = context->context;
+        gtk_im_context_set_client_widget(context->context, GTK_WIDGET(widget));
+        for (auto* controllers = gtk_widget_observe_controllers(GTK_WIDGET(widget)); controllers; controllers = nullptr) {
+            for (guint i = 0; i < g_list_model_get_n_items(controllers); ++i) {
+                auto* controller = GTK_EVENT_CONTROLLER(g_list_model_get_item(controllers, i));
+                if (GTK_IS_EVENT_CONTROLLER_KEY(controller))
+                    gtk_event_controller_key_set_im_context(GTK_EVENT_CONTROLLER_KEY(controller), context->context);
+                g_object_unref(controller);
+            }
+            g_object_unref(controllers);
+        }
+    }
+    return WPE_INPUT_METHOD_CONTEXT(context);
+}
+
+// ---------------------------------------------------------------- toplevel
+
+static WPEToplevelState toplevelGtkState(SummitWPEToplevelGtk* toplevel)
+{
+    unsigned state = WPE_TOPLEVEL_STATE_NONE;
+    if (toplevel->window) {
+        if (gtk_window_is_fullscreen(toplevel->window))
+            state |= WPE_TOPLEVEL_STATE_FULLSCREEN;
+        if (gtk_window_is_maximized(toplevel->window))
+            state |= WPE_TOPLEVEL_STATE_MAXIMIZED;
+        if (gtk_window_is_active(toplevel->window))
+            state |= WPE_TOPLEVEL_STATE_ACTIVE;
+    }
+    return static_cast<WPEToplevelState>(state);
+}
+
+static void toplevelGtkWindowStateChanged(GObject*, GParamSpec*, SummitWPEToplevelGtk* toplevel)
+{
+    wpe_toplevel_state_changed(WPE_TOPLEVEL(toplevel), toplevelGtkState(toplevel));
+}
+
+static void toplevelGtkWindowSizeChanged(GObject*, GParamSpec*, SummitWPEToplevelGtk* toplevel)
+{
+    if (!toplevel->window)
+        return;
+    int width = gtk_widget_get_width(GTK_WIDGET(toplevel->window));
+    int height = gtk_widget_get_height(GTK_WIDGET(toplevel->window));
+    if (width > 0 && height > 0)
+        wpe_toplevel_resized(WPE_TOPLEVEL(toplevel), width, height);
+}
+
+static double surfaceScale(GdkSurface* surface)
+{
+#if GTK_CHECK_VERSION(4, 12, 0)
+    return gdk_surface_get_scale(surface);
+#else
+    return gdk_surface_get_scale_factor(surface);
+#endif
+}
+
+static void toplevelGtkSurfaceScaleChanged(GdkSurface* surface, GParamSpec*, SummitWPEToplevelGtk* toplevel)
+{
+    wpe_toplevel_scale_changed(WPE_TOPLEVEL(toplevel), surfaceScale(surface));
+}
+
+static void toplevelGtkSurfaceEnterMonitor(GdkSurface*, GdkMonitor*, SummitWPEToplevelGtk* toplevel)
+{
+    wpe_toplevel_screen_changed(WPE_TOPLEVEL(toplevel));
+}
+
+static void toplevelGtkUnbind(SummitWPEToplevelGtk* toplevel)
+{
+    if (toplevel->window) {
+        for (auto& id : toplevel->windowSignals) {
+            if (id)
+                g_signal_handler_disconnect(toplevel->window, id);
+            id = 0;
+        }
+        g_object_remove_weak_pointer(G_OBJECT(toplevel->window), reinterpret_cast<gpointer*>(&toplevel->window));
+        toplevel->window = nullptr;
+    }
+    if (toplevel->surface) {
+        g_signal_handlers_disconnect_by_data(toplevel->surface, toplevel);
+        g_object_remove_weak_pointer(G_OBJECT(toplevel->surface), reinterpret_cast<gpointer*>(&toplevel->surface));
+        toplevel->surface = nullptr;
+    }
+}
+
+// Follows the window the view's widget is in (called when it is realized in one).
+static void toplevelGtkBind(SummitWPEToplevelGtk* toplevel, GtkWindow* window)
+{
+    if (toplevel->window == window)
+        return;
+    toplevelGtkUnbind(toplevel);
+    if (!window)
+        return;
+    toplevel->window = window;
+    g_object_add_weak_pointer(G_OBJECT(window), reinterpret_cast<gpointer*>(&toplevel->window));
+    toplevel->windowSignals[0] = g_signal_connect(window, "notify::fullscreened", G_CALLBACK(toplevelGtkWindowStateChanged), toplevel);
+    toplevel->windowSignals[1] = g_signal_connect(window, "notify::maximized", G_CALLBACK(toplevelGtkWindowStateChanged), toplevel);
+    toplevel->windowSignals[2] = g_signal_connect(window, "notify::is-active", G_CALLBACK(toplevelGtkWindowStateChanged), toplevel);
+    toplevel->windowSignals[3] = g_signal_connect(window, "notify::default-width", G_CALLBACK(toplevelGtkWindowSizeChanged), toplevel);
+    if (auto* surface = gtk_native_get_surface(GTK_NATIVE(window))) {
+        toplevel->surface = surface;
+        g_object_add_weak_pointer(G_OBJECT(surface), reinterpret_cast<gpointer*>(&toplevel->surface));
+        g_signal_connect(surface, "notify::scale", G_CALLBACK(toplevelGtkSurfaceScaleChanged), toplevel);
+        g_signal_connect(surface, "notify::scale-factor", G_CALLBACK(toplevelGtkSurfaceScaleChanged), toplevel);
+        g_signal_connect(surface, "enter-monitor", G_CALLBACK(toplevelGtkSurfaceEnterMonitor), toplevel);
+        wpe_toplevel_scale_changed(WPE_TOPLEVEL(toplevel), surfaceScale(surface));
+    }
+    toplevelGtkWindowSizeChanged(nullptr, nullptr, toplevel);
+    wpe_toplevel_state_changed(WPE_TOPLEVEL(toplevel), toplevelGtkState(toplevel));
+    wpe_toplevel_screen_changed(WPE_TOPLEVEL(toplevel));
+}
+
+static WPEScreen* toplevelGtkGetScreen(WPEToplevel* wpeToplevel)
+{
+    auto* toplevel = SUMMIT_WPE_TOPLEVEL_GTK(wpeToplevel);
+    auto* display = SUMMIT_WPE_DISPLAY_GTK(wpe_toplevel_get_display(wpeToplevel));
+    if (!toplevel->surface || !display)
+        return nullptr;
+    auto* monitor = gdk_display_get_monitor_at_surface(display->gdkDisplay, toplevel->surface);
+    return WPE_SCREEN(displayGtkScreenForMonitor(display, monitor));
+}
+
+static gboolean toplevelGtkSetFullscreen(WPEToplevel* wpeToplevel, gboolean fullscreen)
+{
+    auto* toplevel = SUMMIT_WPE_TOPLEVEL_GTK(wpeToplevel);
+    if (!toplevel->window)
+        return FALSE;
+    if (fullscreen)
+        gtk_window_fullscreen(toplevel->window);
+    else
+        gtk_window_unfullscreen(toplevel->window);
+    return TRUE;
+}
+
+static gboolean toplevelGtkSetMaximized(WPEToplevel* wpeToplevel, gboolean maximized)
+{
+    auto* toplevel = SUMMIT_WPE_TOPLEVEL_GTK(wpeToplevel);
+    if (!toplevel->window)
+        return FALSE;
+    if (maximized)
+        gtk_window_maximize(toplevel->window);
+    else
+        gtk_window_unmaximize(toplevel->window);
+    return TRUE;
+}
+
+static gboolean toplevelGtkSetMinimized(WPEToplevel* wpeToplevel)
+{
+    auto* toplevel = SUMMIT_WPE_TOPLEVEL_GTK(wpeToplevel);
+    if (!toplevel->window)
+        return FALSE;
+    gtk_window_minimize(toplevel->window);
+    return TRUE;
+}
+
+static gboolean toplevelGtkResize(WPEToplevel* wpeToplevel, int width, int height)
+{
+    // window.resizeTo() (honoured only for windows that scripts opened; the
+    // shell decides through the web view's "resize" handling).
+    auto* toplevel = SUMMIT_WPE_TOPLEVEL_GTK(wpeToplevel);
+    if (!toplevel->window)
+        return FALSE;
+    gtk_window_set_default_size(toplevel->window, width, height);
+    return TRUE;
+}
+
+static void toplevelGtkDispose(GObject* object)
+{
+    toplevelGtkUnbind(SUMMIT_WPE_TOPLEVEL_GTK(object));
+    G_OBJECT_CLASS(summit_wpe_toplevel_gtk_parent_class)->dispose(object);
+}
+
+static void summit_wpe_toplevel_gtk_class_init(SummitWPEToplevelGtkClass* klass)
+{
+    G_OBJECT_CLASS(klass)->dispose = toplevelGtkDispose;
+    auto* toplevelClass = WPE_TOPLEVEL_CLASS(klass);
+    toplevelClass->get_screen = toplevelGtkGetScreen;
+    toplevelClass->set_fullscreen = toplevelGtkSetFullscreen;
+    toplevelClass->set_maximized = toplevelGtkSetMaximized;
+    toplevelClass->set_minimized = toplevelGtkSetMinimized;
+    toplevelClass->resize = toplevelGtkResize;
+}
+
+static void summit_wpe_toplevel_gtk_init(SummitWPEToplevelGtk*) { }
+
+// ---------------------------------------------------------------- view
+
+static gboolean viewGtkRenderBuffer(WPEView* wpeView, WPEBuffer* buffer, const WPERectangle* damage, guint nDamage, GError**)
+{
+    auto* view = SUMMIT_WPE_VIEW_GTK(wpeView);
+    if (!view->widget) {
+        // Not on screen yet: done with it at once, so the page keeps drawing.
+        wpe_view_buffer_rendered(wpeView, buffer);
+        wpe_view_buffer_released(wpeView, buffer);
+        return TRUE;
+    }
+    summitWebViewWidgetPresentBuffer(view->widget, buffer, damage, nDamage);
+    return TRUE;
+}
+
+static void viewGtkSetCursorFromName(WPEView* wpeView, const char* name)
+{
+    auto* view = SUMMIT_WPE_VIEW_GTK(wpeView);
+    if (!view->widget)
+        return;
+    if (!g_strcmp0(name, "none")) {
+        gtk_widget_set_cursor_from_name(GTK_WIDGET(view->widget), "none");
+        return;
+    }
+    gtk_widget_set_cursor_from_name(GTK_WIDGET(view->widget), name && *name ? name : "default");
+}
+
+static void viewGtkSetCursorFromBytes(WPEView* wpeView, GBytes* bytes, guint width, guint height, guint stride, guint hotspotX, guint hotspotY)
+{
+    auto* view = SUMMIT_WPE_VIEW_GTK(wpeView);
+    if (!view->widget)
+        return;
+    GdkTexture* texture = gdk_memory_texture_new(width, height, GDK_MEMORY_DEFAULT, bytes, stride);
+    GdkCursor* fallback = gdk_cursor_new_from_name("default", nullptr);
+    GdkCursor* cursor = gdk_cursor_new_from_texture(texture, hotspotX, hotspotY, fallback);
+    gtk_widget_set_cursor(GTK_WIDGET(view->widget), cursor);
+    g_object_unref(cursor);
+    g_object_unref(fallback);
+    g_object_unref(texture);
+}
+
+static gboolean viewGtkCanBeMapped(WPEView* wpeView)
+{
+    auto* view = SUMMIT_WPE_VIEW_GTK(wpeView);
+    return view->widget && gtk_widget_get_mapped(GTK_WIDGET(view->widget));
+}
+
+static void summit_wpe_view_gtk_class_init(SummitWPEViewGtkClass* klass)
+{
+    auto* viewClass = WPE_VIEW_CLASS(klass);
+    viewClass->render_buffer = viewGtkRenderBuffer;
+    viewClass->set_cursor_from_name = viewGtkSetCursorFromName;
+    viewClass->set_cursor_from_bytes = viewGtkSetCursorFromBytes;
+    viewClass->can_be_mapped = viewGtkCanBeMapped;
+}
+
+static void summit_wpe_view_gtk_init(SummitWPEViewGtk*) { }
+
+// ---------------------------------------------------------------- widget: frames
+
+static void bufferReleased(gpointer data)
+{
+    auto* buffer = WPE_BUFFER(data);
+    // The view outlives none of its buffers' textures (the widget drops its
+    // texture before the view goes), but a buffer can outlive its view.
+    if (auto* view = static_cast<WPEView*>(g_object_get_data(G_OBJECT(buffer), "summit-view")))
+        wpe_view_buffer_released(view, buffer);
+    g_object_unref(buffer);
+}
+
+static GdkTexture* textureForBuffer(SummitWebViewWidget* widget, WPEBuffer* buffer, const WPERectangle* damage, guint nDamage)
+{
+    g_object_set_data(G_OBJECT(buffer), "summit-view", widget->view);
+    int width = wpe_buffer_get_width(buffer);
+    int height = wpe_buffer_get_height(buffer);
+#if GTK_CHECK_VERSION(4, 14, 0)
+    if (WPE_IS_BUFFER_DMA_BUF(buffer)) {
+        auto* dmabuf = WPE_BUFFER_DMA_BUF(buffer);
+        GdkDmabufTextureBuilder* builder = gdk_dmabuf_texture_builder_new();
+        gdk_dmabuf_texture_builder_set_display(builder, gtk_widget_get_display(GTK_WIDGET(widget)));
+        gdk_dmabuf_texture_builder_set_width(builder, width);
+        gdk_dmabuf_texture_builder_set_height(builder, height);
+        gdk_dmabuf_texture_builder_set_fourcc(builder, wpe_buffer_dma_buf_get_format(dmabuf));
+        gdk_dmabuf_texture_builder_set_modifier(builder, wpe_buffer_dma_buf_get_modifier(dmabuf));
+        gdk_dmabuf_texture_builder_set_premultiplied(builder, TRUE);
+        guint planes = wpe_buffer_dma_buf_get_n_planes(dmabuf);
+        gdk_dmabuf_texture_builder_set_n_planes(builder, planes);
+        for (guint i = 0; i < planes; ++i) {
+            gdk_dmabuf_texture_builder_set_fd(builder, i, wpe_buffer_dma_buf_get_fd(dmabuf, i));
+            gdk_dmabuf_texture_builder_set_stride(builder, i, wpe_buffer_dma_buf_get_stride(dmabuf, i));
+            gdk_dmabuf_texture_builder_set_offset(builder, i, wpe_buffer_dma_buf_get_offset(dmabuf, i));
+        }
+        // What changed since the frame shown now, so GTK redraws only that.
+        if (widget->texture && damage && nDamage) {
+            gdk_dmabuf_texture_builder_set_update_texture(builder, widget->texture);
+            cairo_region_t* region = cairo_region_create();
+            for (guint i = 0; i < nDamage; ++i) {
+                cairo_rectangle_int_t rect { damage[i].x, damage[i].y, damage[i].width, damage[i].height };
+                cairo_region_union_rectangle(region, &rect);
+            }
+            gdk_dmabuf_texture_builder_set_update_region(builder, region);
+            cairo_region_destroy(region);
+        }
+        GError* error = nullptr;
+        GdkTexture* texture = gdk_dmabuf_texture_builder_build(builder, bufferReleased, g_object_ref(buffer), &error);
+        g_object_unref(builder);
+        if (texture)
+            return texture;
+        static bool warned;
+        if (!warned) {
+            g_warning("Summit: GTK cannot show the engine's DMA-BUF frames (%s); copying them", error ? error->message : "?");
+            warned = true;
+        }
+        g_clear_error(&error);
+        g_object_unref(buffer); // the reference given to the failed build
+    }
+#endif
+    GBytes* pixels = nullptr;
+    gsize stride = 0;
+    GdkMemoryFormat format = GDK_MEMORY_B8G8R8A8_PREMULTIPLIED;
+    if (WPE_IS_BUFFER_SHM(buffer)) {
+        pixels = g_bytes_ref(wpe_buffer_shm_get_data(WPE_BUFFER_SHM(buffer)));
+        stride = wpe_buffer_shm_get_stride(WPE_BUFFER_SHM(buffer));
+    } else {
+        // Read back through EGL: the frame is copied now and the buffer can go.
+        GError* error = nullptr;
+        pixels = wpe_buffer_import_to_pixels(buffer, &error);
+        if (pixels)
+            pixels = g_bytes_ref(pixels);
+        g_clear_error(&error);
+        stride = width * 4;
+        format = GDK_MEMORY_R8G8B8A8_PREMULTIPLIED;
+    }
+    if (!pixels) {
+        wpe_view_buffer_released(widget->view, buffer);
+        return nullptr;
+    }
+    GdkTexture* texture = gdk_memory_texture_new(width, height, format, pixels, stride);
+    g_bytes_unref(pixels);
+    // The buffer is the engine's again once GTK lets go of the texture.
+    g_object_weak_ref(G_OBJECT(texture), [](gpointer data, GObject*) { bufferReleased(data); }, g_object_ref(buffer));
+    return texture;
+}
+
+static void widgetAfterPaint(GdkFrameClock*, SummitWebViewWidget* widget)
+{
+    g_signal_handler_disconnect(widget->frameClock, widget->afterPaintId);
+    widget->afterPaintId = 0;
+    g_clear_object(&widget->frameClock);
+    if (auto* buffer = widget->renderedPending) {
+        widget->renderedPending = nullptr;
+        wpe_view_buffer_rendered(widget->view, buffer);
+        g_object_unref(buffer);
+    }
+}
+
+static void widgetFlushRendered(SummitWebViewWidget* widget)
+{
+    if (widget->afterPaintId) {
+        g_signal_handler_disconnect(widget->frameClock, widget->afterPaintId);
+        widget->afterPaintId = 0;
+        g_clear_object(&widget->frameClock);
+    }
+    if (auto* buffer = widget->renderedPending) {
+        widget->renderedPending = nullptr;
+        wpe_view_buffer_rendered(widget->view, buffer);
+        g_object_unref(buffer);
+    }
+}
+
+static void widgetShowBuffer(SummitWebViewWidget* widget, WPEBuffer* buffer, const WPERectangle* damage, guint nDamage)
+{
+    GdkTexture* texture = textureForBuffer(widget, buffer, damage, nDamage);
+    // A frame still waiting for its paint was replaced: it counts as shown.
+    widgetFlushRendered(widget);
+    widget->renderedPending = WPE_BUFFER(g_object_ref(buffer));
+    if (texture) {
+        widget->texture = texture;
+        gtk_picture_set_paintable(GTK_PICTURE(widget->picture), GDK_PAINTABLE(texture));
+        g_object_unref(texture);
+    }
+    // The engine draws the next frame once this one is on screen: after the
+    // frame clock's paint, or at once when the widget is not shown.
+    GdkFrameClock* clock = gtk_widget_get_mapped(GTK_WIDGET(widget)) ? gtk_widget_get_frame_clock(GTK_WIDGET(widget)) : nullptr;
+    if (!clock || !texture) {
+        widgetFlushRendered(widget);
+        return;
+    }
+    widget->frameClock = GDK_FRAME_CLOCK(g_object_ref(clock));
+    widget->afterPaintId = g_signal_connect(clock, "after-paint", G_CALLBACK(widgetAfterPaint), widget);
+}
+
+static void summitWebViewWidgetPresentBuffer(SummitWebViewWidget* widget, WPEBuffer* buffer, const WPERectangle* damage, guint nDamage)
+{
+    // A frame whose GPU work may still run: show it once its fence signals
+    // (drivers without implicit synchronization).
+    int fence = wpe_buffer_take_rendering_fence(buffer);
+    if (fence >= 0) {
+        struct pollfd poller { fence, POLLIN, 0 };
+        if (poll(&poller, 1, 0) == 1) {
+            close(fence);
+            fence = -1;
+        }
+    }
+    if (fence < 0) {
+        widgetShowBuffer(widget, buffer, damage, nDamage);
+        return;
+    }
+    if (widget->fenceSource) {
+        // The engine sends a frame only after the last was rendered.
+        g_source_remove(widget->fenceSource);
+        widget->fenceSource = 0;
+        g_clear_object(&widget->fencedBuffer);
+    }
+    widget->fencedBuffer = WPE_BUFFER(g_object_ref(buffer));
+    widget->fenceSource = g_unix_fd_add_full(G_PRIORITY_HIGH, fence, G_IO_IN, [](int fd, GIOCondition, gpointer data) -> gboolean {
+        auto* widget = SUMMIT_WEB_VIEW_WIDGET(data);
+        close(fd);
+        widget->fenceSource = 0;
+        WPEBuffer* buffer = widget->fencedBuffer;
+        widget->fencedBuffer = nullptr;
+        widgetShowBuffer(widget, buffer, nullptr, 0);
+        g_object_unref(buffer);
+        return G_SOURCE_REMOVE;
+    }, widget, nullptr);
+}
+
+// ---------------------------------------------------------------- widget: input
+
+static WPEModifiers wpeModifiers(GdkModifierType state)
+{
+    unsigned modifiers = 0;
+    if (state & GDK_CONTROL_MASK)
+        modifiers |= WPE_MODIFIER_KEYBOARD_CONTROL;
+    if (state & GDK_SHIFT_MASK)
+        modifiers |= WPE_MODIFIER_KEYBOARD_SHIFT;
+    if (state & GDK_ALT_MASK)
+        modifiers |= WPE_MODIFIER_KEYBOARD_ALT;
+    if (state & (GDK_META_MASK | GDK_SUPER_MASK))
+        modifiers |= WPE_MODIFIER_KEYBOARD_META;
+    if (state & GDK_LOCK_MASK)
+        modifiers |= WPE_MODIFIER_KEYBOARD_CAPS_LOCK;
+    if (state & GDK_BUTTON1_MASK)
+        modifiers |= WPE_MODIFIER_POINTER_BUTTON1;
+    if (state & GDK_BUTTON2_MASK)
+        modifiers |= WPE_MODIFIER_POINTER_BUTTON2;
+    if (state & GDK_BUTTON3_MASK)
+        modifiers |= WPE_MODIFIER_POINTER_BUTTON3;
+    if (state & GDK_BUTTON4_MASK)
+        modifiers |= WPE_MODIFIER_POINTER_BUTTON4;
+    if (state & GDK_BUTTON5_MASK)
+        modifiers |= WPE_MODIFIER_POINTER_BUTTON5;
+    return static_cast<WPEModifiers>(modifiers);
+}
+
+static WPEInputSource wpeInputSource(GdkEvent* event)
+{
+    GdkDevice* device = event ? gdk_event_get_device(event) : nullptr;
+    switch (device ? gdk_device_get_source(device) : GDK_SOURCE_MOUSE) {
+    case GDK_SOURCE_PEN:
+        return WPE_INPUT_SOURCE_PEN;
+    case GDK_SOURCE_KEYBOARD:
+        return WPE_INPUT_SOURCE_KEYBOARD;
+    case GDK_SOURCE_TOUCHSCREEN:
+        return WPE_INPUT_SOURCE_TOUCHSCREEN;
+    case GDK_SOURCE_TOUCHPAD:
+        return WPE_INPUT_SOURCE_TOUCHPAD;
+    case GDK_SOURCE_TRACKPOINT:
+        return WPE_INPUT_SOURCE_TRACKPOINT;
+    case GDK_SOURCE_TABLET_PAD:
+        return WPE_INPUT_SOURCE_TABLET_PAD;
+    default:
+        return WPE_INPUT_SOURCE_MOUSE;
+    }
+}
+
+// A GtkEventControllerLegacy event's position in the widget's coordinates.
+static bool eventPosition(SummitWebViewWidget* widget, GdkEvent* event, double* x, double* y)
+{
+    double surfaceX, surfaceY;
+    if (!gdk_event_get_position(event, &surfaceX, &surfaceY))
+        return false;
+    GtkNative* native = gtk_widget_get_native(GTK_WIDGET(widget));
+    if (!native)
+        return false;
+    double originX, originY;
+    gtk_native_get_surface_transform(native, &originX, &originY);
+    graphene_point_t in = GRAPHENE_POINT_INIT(static_cast<float>(surfaceX - originX), static_cast<float>(surfaceY - originY));
+    graphene_point_t out;
+    if (!gtk_widget_compute_point(GTK_WIDGET(native), GTK_WIDGET(widget), &in, &out))
+        return false;
+    *x = out.x;
+    *y = out.y;
+    return true;
+}
+
+static void sendEvent(SummitWebViewWidget* widget, WPEEvent* event)
+{
+    summit::desktop::UpdateKeymapModifiers(wpe_view_get_display(widget->view), wpe_event_get_modifiers(event));
+    // chrome.idle: input is activity.
+    summit::desktop::Browser::shared().extensions().noteUserActivity();
+    wpe_view_event(widget->view, event);
+    wpe_event_unref(event);
+}
+
+static gboolean widgetLegacyEvent(GtkEventControllerLegacy* controller, GdkEvent* event, SummitWebViewWidget* widget)
+{
+    if (!widget->view)
+        return FALSE;
+    auto type = gdk_event_get_event_type(event);
+    guint32 time = gdk_event_get_time(event);
+    auto modifiers = wpeModifiers(gdk_event_get_modifier_state(event));
+    auto source = wpeInputSource(event);
+    double x = 0, y = 0;
+    switch (type) {
+    case GDK_BUTTON_PRESS:
+    case GDK_BUTTON_RELEASE: {
+        if (!eventPosition(widget, event, &x, &y))
+            return FALSE;
+        guint button = gdk_button_event_get_button(event);
+        // Button 8 and 9 (side buttons) go back and forward in the shell.
+        if (button > 7)
+            return FALSE;
+        if (type == GDK_BUTTON_PRESS && !gtk_widget_has_focus(GTK_WIDGET(widget)))
+            gtk_widget_grab_focus(GTK_WIDGET(widget));
+        bool down = type == GDK_BUTTON_PRESS;
+        guint count = down ? wpe_view_compute_press_count(widget->view, x, y, button, time) : wpe_view_get_press_count(widget->view, button);
+        sendEvent(widget, wpe_event_pointer_button_new(down ? WPE_EVENT_POINTER_DOWN : WPE_EVENT_POINTER_UP, widget->view, source, time, modifiers, button, x, y, count));
+        return TRUE;
+    }
+    case GDK_MOTION_NOTIFY: {
+        if (!eventPosition(widget, event, &x, &y))
+            return FALSE;
+        double dx = widget->pointerInside ? x - widget->lastX : 0;
+        double dy = widget->pointerInside ? y - widget->lastY : 0;
+        widget->lastX = x;
+        widget->lastY = y;
+        widget->pointerInside = true;
+        sendEvent(widget, wpe_event_pointer_move_new(WPE_EVENT_POINTER_MOVE, widget->view, source, time, modifiers, x, y, dx, dy));
+        return TRUE;
+    }
+    case GDK_ENTER_NOTIFY:
+    case GDK_LEAVE_NOTIFY: {
+        if (!eventPosition(widget, event, &x, &y)) {
+            x = widget->lastX;
+            y = widget->lastY;
+        }
+        bool enter = type == GDK_ENTER_NOTIFY;
+        widget->pointerInside = enter;
+        widget->lastX = x;
+        widget->lastY = y;
+        sendEvent(widget, wpe_event_pointer_move_new(enter ? WPE_EVENT_POINTER_ENTER : WPE_EVENT_POINTER_LEAVE, widget->view, source, time, modifiers, x, y, 0, 0));
+        return FALSE;
+    }
+    case GDK_SCROLL: {
+        if (!eventPosition(widget, event, &x, &y)) {
+            x = widget->lastX;
+            y = widget->lastY;
+        }
+        double dx = 0, dy = 0;
+        gboolean precise = FALSE;
+        switch (gdk_scroll_event_get_direction(event)) {
+        case GDK_SCROLL_UP: dy = -1; break;
+        case GDK_SCROLL_DOWN: dy = 1; break;
+        case GDK_SCROLL_LEFT: dx = -1; break;
+        case GDK_SCROLL_RIGHT: dx = 1; break;
+        case GDK_SCROLL_SMOOTH:
+            gdk_scroll_event_get_deltas(event, &dx, &dy);
+#if GTK_CHECK_VERSION(4, 8, 0)
+            // Touchpads scroll by pixels; wheels (also high-resolution ones) by notches.
+            precise = gdk_scroll_event_get_unit(event) == GDK_SCROLL_UNIT_SURFACE;
+#endif
+            break;
+        }
+        gboolean stop = gdk_scroll_event_is_stop(event);
+        // WPE's deltas point the other way (as WPE's Wayland platform gives them).
+        sendEvent(widget, wpe_event_scroll_new(widget->view, source, time, modifiers, -dx, -dy, precise, stop && !dx && !dy, x, y));
+        return TRUE;
+    }
+    case GDK_TOUCH_BEGIN:
+    case GDK_TOUCH_UPDATE:
+    case GDK_TOUCH_END:
+    case GDK_TOUCH_CANCEL: {
+        if (!eventPosition(widget, event, &x, &y))
+            return FALSE;
+        auto id = GPOINTER_TO_UINT(gdk_event_get_event_sequence(event));
+        WPEEventType wpeType = type == GDK_TOUCH_BEGIN ? WPE_EVENT_TOUCH_DOWN : type == GDK_TOUCH_UPDATE ? WPE_EVENT_TOUCH_MOVE
+            : type == GDK_TOUCH_END ? WPE_EVENT_TOUCH_UP : WPE_EVENT_TOUCH_CANCEL;
+        if (type == GDK_TOUCH_BEGIN && !gtk_widget_has_focus(GTK_WIDGET(widget)))
+            gtk_widget_grab_focus(GTK_WIDGET(widget));
+        sendEvent(widget, wpe_event_touch_new(wpeType, widget->view, WPE_INPUT_SOURCE_TOUCHSCREEN, time, modifiers, id, x, y));
+        return TRUE;
+    }
+    default:
+        return FALSE;
+    }
+    (void)controller;
+}
+
+static gboolean widgetKeyPressed(GtkEventControllerKey* controller, guint keyval, guint keycode, GdkModifierType state, SummitWebViewWidget* widget)
+{
+    if (!widget->view)
+        return FALSE;
+    GdkEvent* event = gtk_event_controller_get_current_event(GTK_EVENT_CONTROLLER(controller));
+    guint32 time = event ? gdk_event_get_time(event) : GDK_CURRENT_TIME;
+    sendEvent(widget, wpe_event_keyboard_new(WPE_EVENT_KEYBOARD_KEY_DOWN, widget->view, WPE_INPUT_SOURCE_KEYBOARD, time, wpeModifiers(state), keycode, keyval));
+    return TRUE;
+}
+
+static void widgetKeyReleased(GtkEventControllerKey* controller, guint keyval, guint keycode, GdkModifierType state, SummitWebViewWidget* widget)
+{
+    if (!widget->view)
+        return;
+    GdkEvent* event = gtk_event_controller_get_current_event(GTK_EVENT_CONTROLLER(controller));
+    guint32 time = event ? gdk_event_get_time(event) : GDK_CURRENT_TIME;
+    sendEvent(widget, wpe_event_keyboard_new(WPE_EVENT_KEYBOARD_KEY_UP, widget->view, WPE_INPUT_SOURCE_KEYBOARD, time, wpeModifiers(state), keycode, keyval));
+}
+
+static void widgetFocusEnter(GtkEventControllerFocus*, SummitWebViewWidget* widget)
+{
+    if (widget->view)
+        wpe_view_focus_in(widget->view);
+}
+
+static void widgetFocusLeave(GtkEventControllerFocus*, SummitWebViewWidget* widget)
+{
+    if (widget->view)
+        wpe_view_focus_out(widget->view);
+}
+
+// ---------------------------------------------------------------- widget: life
+
+static void widgetMeasure(GtkWidget*, GtkOrientation, int, int* minimum, int* natural, int* minimumBaseline, int* naturalBaseline)
+{
+    // A page fits any size; the shell gives the widget its room.
+    *minimum = 0;
+    *natural = 0;
+    *minimumBaseline = -1;
+    *naturalBaseline = -1;
+}
+
+static void widgetSizeAllocate(GtkWidget* gtkWidget, int width, int height, int baseline)
+{
+    auto* widget = SUMMIT_WEB_VIEW_WIDGET(gtkWidget);
+    gtk_widget_allocate(widget->offload, width, height, baseline, nullptr);
+    if (widget->view && width > 0 && height > 0 && (wpe_view_get_width(widget->view) != width || wpe_view_get_height(widget->view) != height))
+        wpe_view_resized(widget->view, width, height);
+}
+
+static void widgetRealize(GtkWidget* gtkWidget)
+{
+    GTK_WIDGET_CLASS(summit_web_view_widget_parent_class)->realize(gtkWidget);
+    auto* widget = SUMMIT_WEB_VIEW_WIDGET(gtkWidget);
+    if (!widget->view)
+        return;
+    auto* toplevel = wpe_view_get_toplevel(widget->view);
+    if (toplevel && SUMMIT_IS_WPE_TOPLEVEL_GTK(toplevel)) {
+        auto* root = gtk_widget_get_root(gtkWidget);
+        toplevelGtkBind(SUMMIT_WPE_TOPLEVEL_GTK(toplevel), GTK_IS_WINDOW(root) ? GTK_WINDOW(root) : nullptr);
+    }
+}
+
+static void widgetUnrealize(GtkWidget* gtkWidget)
+{
+    auto* widget = SUMMIT_WEB_VIEW_WIDGET(gtkWidget);
+    if (widget->view) {
+        if (auto* toplevel = wpe_view_get_toplevel(widget->view); toplevel && SUMMIT_IS_WPE_TOPLEVEL_GTK(toplevel))
+            toplevelGtkUnbind(SUMMIT_WPE_TOPLEVEL_GTK(toplevel));
+    }
+    GTK_WIDGET_CLASS(summit_web_view_widget_parent_class)->unrealize(gtkWidget);
+}
+
+static void widgetMap(GtkWidget* gtkWidget)
+{
+    GTK_WIDGET_CLASS(summit_web_view_widget_parent_class)->map(gtkWidget);
+    auto* widget = SUMMIT_WEB_VIEW_WIDGET(gtkWidget);
+    if (widget->view)
+        wpe_view_map(widget->view);
+}
+
+static void widgetUnmap(GtkWidget* gtkWidget)
+{
+    auto* widget = SUMMIT_WEB_VIEW_WIDGET(gtkWidget);
+    widgetFlushRendered(widget);
+    if (widget->view)
+        wpe_view_unmap(widget->view);
+    GTK_WIDGET_CLASS(summit_web_view_widget_parent_class)->unmap(gtkWidget);
+}
+
+static void widgetDispose(GObject* object)
+{
+    auto* widget = SUMMIT_WEB_VIEW_WIDGET(object);
+    if (widget->fenceSource) {
+        g_source_remove(widget->fenceSource);
+        widget->fenceSource = 0;
+    }
+    g_clear_object(&widget->fencedBuffer);
+    widgetFlushRendered(widget);
+    if (widget->picture) {
+        gtk_picture_set_paintable(GTK_PICTURE(widget->picture), nullptr);
+        widget->texture = nullptr;
+    }
+    g_clear_pointer(&widget->offload, gtk_widget_unparent);
+    widget->picture = nullptr;
+    if (widget->view) {
+        SUMMIT_WPE_VIEW_GTK(widget->view)->widget = nullptr;
+        widget->view = nullptr;
+    }
+    g_clear_object(&widget->webView);
+    G_OBJECT_CLASS(summit_web_view_widget_parent_class)->dispose(object);
+}
+
+static void summit_web_view_widget_class_init(SummitWebViewWidgetClass* klass)
+{
+    G_OBJECT_CLASS(klass)->dispose = widgetDispose;
+    auto* widgetClass = GTK_WIDGET_CLASS(klass);
+    widgetClass->measure = widgetMeasure;
+    widgetClass->size_allocate = widgetSizeAllocate;
+    widgetClass->realize = widgetRealize;
+    widgetClass->unrealize = widgetUnrealize;
+    widgetClass->map = widgetMap;
+    widgetClass->unmap = widgetUnmap;
+    gtk_widget_class_set_css_name(widgetClass, "summit-web-view");
+    gtk_widget_class_set_accessible_role(widgetClass, GTK_ACCESSIBLE_ROLE_GROUP);
+}
+
+static void summit_web_view_widget_init(SummitWebViewWidget* widget)
+{
+    auto* gtkWidget = GTK_WIDGET(widget);
+    gtk_widget_set_focusable(gtkWidget, TRUE);
+    gtk_widget_set_hexpand(gtkWidget, TRUE);
+    gtk_widget_set_vexpand(gtkWidget, TRUE);
+    gtk_widget_set_overflow(gtkWidget, GTK_OVERFLOW_HIDDEN);
+
+    widget->picture = gtk_picture_new();
+    gtk_picture_set_can_shrink(GTK_PICTURE(widget->picture), TRUE);
+#if GTK_CHECK_VERSION(4, 8, 0)
+    gtk_picture_set_content_fit(GTK_PICTURE(widget->picture), GTK_CONTENT_FIT_FILL);
+#endif
+    gtk_widget_set_can_target(widget->picture, FALSE);
+#if GTK_CHECK_VERSION(4, 14, 0)
+    // Frames go to the compositor as they are where it can show them (a
+    // Wayland subsurface), without GTK drawing them into its own.
+    widget->offload = gtk_graphics_offload_new(widget->picture);
+#else
+    widget->offload = widget->picture;
+#endif
+    gtk_widget_set_can_target(widget->offload, FALSE);
+    gtk_widget_set_parent(widget->offload, gtkWidget);
+
+    auto* legacy = gtk_event_controller_legacy_new();
+    g_signal_connect(legacy, "event", G_CALLBACK(widgetLegacyEvent), widget);
+    gtk_widget_add_controller(gtkWidget, legacy);
+
+    auto* keys = gtk_event_controller_key_new();
+    g_signal_connect(keys, "key-pressed", G_CALLBACK(widgetKeyPressed), widget);
+    g_signal_connect(keys, "key-released", G_CALLBACK(widgetKeyReleased), widget);
+    gtk_widget_add_controller(gtkWidget, keys);
+
+    auto* focus = gtk_event_controller_focus_new();
+    g_signal_connect(focus, "enter", G_CALLBACK(widgetFocusEnter), widget);
+    g_signal_connect(focus, "leave", G_CALLBACK(widgetFocusLeave), widget);
+    gtk_widget_add_controller(gtkWidget, focus);
+}
+
+GtkWidget* summit_web_view_widget_new(WebKitWebView* webView)
+{
+    g_return_val_if_fail(WEBKIT_IS_WEB_VIEW(webView), nullptr);
+    auto* widget = SUMMIT_WEB_VIEW_WIDGET(g_object_new(SUMMIT_TYPE_WEB_VIEW_WIDGET, nullptr));
+    widget->webView = WEBKIT_WEB_VIEW(g_object_ref(webView));
+    widget->view = webkit_web_view_get_wpe_view(webView);
+    if (widget->view && SUMMIT_IS_WPE_VIEW_GTK(widget->view)) {
+        SUMMIT_WPE_VIEW_GTK(widget->view)->widget = widget;
+        // An input method context made before the widget existed.
+    } else {
+        g_warning("Summit: the web view was not created on the GTK display");
+        widget->view = nullptr;
+    }
+    return GTK_WIDGET(widget);
+}
+
+WebKitWebView* summit_web_view_widget_get_web_view(SummitWebViewWidget* widget)
+{
+    g_return_val_if_fail(SUMMIT_IS_WEB_VIEW_WIDGET(widget), nullptr);
+    return widget->webView;
+}
+
+void summit_web_view_widget_get_pointer(SummitWebViewWidget* widget, double* x, double* y)
+{
+    g_return_if_fail(SUMMIT_IS_WEB_VIEW_WIDGET(widget));
+    *x = widget->lastX;
+    *y = widget->lastY;
+}

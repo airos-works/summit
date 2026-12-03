@@ -1,0 +1,447 @@
+// Summit for GNOME: extensions in a browser window (linux/common/Extensions.h):
+// the actions' buttons in the header bar and their popups, adding an
+// extension (from a file or a store page), and the list of extensions.
+#include "BrowserWindow.h"
+
+#include "WebViewWidget.h"
+
+#include <algorithm>
+#include <cmath>
+#include <string>
+#include <vector>
+
+using summit::desktop::Browser;
+using summit::desktop::Extensions;
+
+namespace summit::gnome {
+
+namespace {
+
+constexpr const char* kExtensionKey = "summit-extension";
+constexpr const char* kChromeWebStore = "https://chromewebstore.google.com/category/extensions";
+constexpr const char* kFirefoxAddons = "https://addons.mozilla.org/firefox/extensions/";
+
+Browser& browser()
+{
+    return Browser::shared();
+}
+
+// GMenu labels take "_" as a mnemonic.
+std::string MenuLabel(const std::string& text)
+{
+    std::string label;
+    for (char c : text) {
+        if (c == '_')
+            label += '_';
+        label += c;
+    }
+    return label;
+}
+
+// An action's icon (unpremultiplied BGRA): the 32 pixel art when there is one.
+GdkTexture* ActionTexture(const Extensions::Action& action)
+{
+    bool large = !action.icon32.empty();
+    auto& pixels = large ? action.icon32 : action.icon16;
+    if (pixels.empty())
+        return nullptr;
+    int size = large ? 32 : 16;
+    GBytes* bytes = g_bytes_new(pixels.data(), pixels.size());
+    GdkTexture* texture = gdk_memory_texture_new(size, size, GDK_MEMORY_B8G8R8A8, bytes, size * 4);
+    g_bytes_unref(bytes);
+    return texture;
+}
+
+void InstallStyle()
+{
+    static bool installed;
+    if (installed)
+        return;
+    installed = true;
+    auto* provider = gtk_css_provider_new();
+    gtk_css_provider_load_from_string(provider,
+        ".summit-badge { font-size: 8pt; font-weight: bold; padding: 0 3px; border-radius: 7px;"
+        " background-color: @accent_bg_color; color: @accent_fg_color; }"
+        ".summit-action-letter { font-weight: bold; }");
+    gtk_style_context_add_provider_for_display(gdk_display_get_default(), GTK_STYLE_PROVIDER(provider),
+        GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+    g_object_unref(provider);
+}
+
+void AppendItems(GMenu* menu, const std::vector<Extensions::MenuItem>& items)
+{
+    GMenu* part = g_menu_new();
+    auto flush = [&] {
+        if (g_menu_model_get_n_items(G_MENU_MODEL(part)))
+            g_menu_append_section(menu, nullptr, G_MENU_MODEL(part));
+        g_object_unref(part);
+        part = g_menu_new();
+    };
+    for (auto& item : items) {
+        if (item.separator) {
+            flush();
+            continue;
+        }
+        std::string label = MenuLabel((item.checkable && item.checked ? "✓ " : "") + item.title);
+        if (!item.items.empty()) {
+            GMenu* submenu = g_menu_new();
+            AppendItems(submenu, item.items);
+            g_menu_append_submenu(part, label.c_str(), G_MENU_MODEL(submenu));
+            g_object_unref(submenu);
+            continue;
+        }
+        GMenuItem* entry = g_menu_item_new(label.c_str(), nullptr);
+        if (item.enabled && item.token)
+            g_menu_item_set_action_and_target_value(entry, "win.extension-item", g_variant_new_uint64(item.token));
+        else
+            g_menu_item_set_detailed_action(entry, "win.extension-item-off");
+        g_menu_append_item(part, entry);
+        g_object_unref(entry);
+    }
+    flush();
+    g_object_unref(part);
+}
+
+} // namespace
+
+// As other browsers: an extension with one item shows it in the menu itself,
+// one with more a submenu named after the extension.
+void AppendExtensionMenus(GMenu* menu, const std::vector<Extensions::ExtensionMenu>& menus)
+{
+    for (auto& extension : menus) {
+        if (extension.items.size() == 1 && extension.items.front().items.empty())
+            AppendItems(menu, extension.items);
+        else if (!extension.items.empty()) {
+            GMenu* submenu = g_menu_new();
+            AppendItems(submenu, extension.items);
+            g_menu_append_submenu(menu, MenuLabel(extension.name).c_str(), G_MENU_MODEL(submenu));
+            g_object_unref(submenu);
+        }
+    }
+}
+
+void BrowserWindow::installExtensionActions()
+{
+    InstallStyle();
+    auto add = [this](const char* name, const GVariantType* type, GCallback callback, bool enabled = true) {
+        GSimpleAction* action = g_simple_action_new(name, type);
+        g_simple_action_set_enabled(action, enabled);
+        if (callback)
+            g_signal_connect(action, "activate", callback, this);
+        g_action_map_add_action(G_ACTION_MAP(fWindow), G_ACTION(action));
+        g_object_unref(action);
+    };
+    add("extensions", nullptr, G_CALLBACK(+[](GSimpleAction*, GVariant*, BrowserWindow* self) { self->showExtensions(); }));
+    add("extension-item", G_VARIANT_TYPE_UINT64, G_CALLBACK(+[](GSimpleAction*, GVariant* parameter, BrowserWindow*) {
+        browser().extensions().performContextMenuItem(g_variant_get_uint64(parameter));
+    }));
+    add("extension-item-off", nullptr, nullptr, false);
+}
+
+void BrowserWindow::toast(const std::string& text, int seconds)
+{
+    auto* toast = adw_toast_new(text.c_str());
+    adw_toast_set_timeout(toast, seconds);
+    adw_toast_overlay_add_toast(ADW_TOAST_OVERLAY(g_object_get_data(G_OBJECT(fWindow), "summit-toasts")), toast);
+}
+
+// ---------------------------------------------------------------- actions
+
+void BrowserWindow::extensionActionsChanged()
+{
+    if (!fActionButtons || !fModel)
+        return;
+    // The buttons go (an open popup, also the box's, stays: badges change
+    // while popups are open).
+    std::vector<GtkWidget*> buttons;
+    for (auto* child = gtk_widget_get_first_child(fActionButtons); child; child = gtk_widget_get_next_sibling(child)) {
+        if (GTK_IS_BUTTON(child))
+            buttons.push_back(child);
+    }
+    for (auto* button : buttons)
+        gtk_box_remove(GTK_BOX(fActionButtons), button);
+    for (auto& action : browser().extensions().actions(*fModel)) {
+        auto* button = gtk_button_new();
+        gtk_widget_add_css_class(button, "flat");
+        gtk_widget_set_tooltip_text(button, action.title.c_str());
+        gtk_widget_set_sensitive(button, action.enabled);
+        auto* overlay = gtk_overlay_new();
+        GtkWidget* icon;
+        if (GdkTexture* texture = ActionTexture(action)) {
+            icon = gtk_image_new_from_paintable(GDK_PAINTABLE(texture));
+            gtk_image_set_pixel_size(GTK_IMAGE(icon), 16);
+            g_object_unref(texture);
+        } else {
+            // No icon: the name's first letter.
+            gchar* letter = g_utf8_substring(action.name.c_str(), 0, 1);
+            icon = gtk_label_new(letter);
+            gtk_widget_add_css_class(icon, "summit-action-letter");
+            g_free(letter);
+        }
+        gtk_overlay_set_child(GTK_OVERLAY(overlay), icon);
+        if (!action.badge.empty()) {
+            auto* badge = gtk_label_new(action.badge.c_str());
+            gtk_widget_add_css_class(badge, "summit-badge");
+            gtk_widget_set_halign(badge, GTK_ALIGN_END);
+            gtk_widget_set_valign(badge, GTK_ALIGN_END);
+            gtk_widget_set_margin_end(badge, -8);
+            gtk_widget_set_margin_bottom(badge, -6);
+            gtk_widget_set_can_target(badge, FALSE);
+            gtk_overlay_add_overlay(GTK_OVERLAY(overlay), badge);
+        }
+        gtk_button_set_child(GTK_BUTTON(button), overlay);
+        g_object_set_data_full(G_OBJECT(button), kExtensionKey, g_strdup(action.extension.c_str()), g_free);
+        g_signal_connect(button, "clicked", G_CALLBACK(+[](GtkButton* button, BrowserWindow* self) {
+            if (!self->fModel)
+                return;
+            std::string extension = static_cast<const char*>(g_object_get_data(G_OBJECT(button), kExtensionKey));
+            for (auto& action : browser().extensions().actions(*self->fModel)) {
+                if (action.extension == extension) {
+                    browser().extensions().activate(action, *self->fModel);
+                    return;
+                }
+            }
+        }), this);
+        gtk_box_append(GTK_BOX(fActionButtons), button);
+    }
+}
+
+void BrowserWindow::showExtensionPopup(const Extensions::Popup& popup)
+{
+    if (fPopup) {
+        gtk_widget_unparent(fPopup);
+        fPopup = nullptr;
+    }
+    // Under the action's button (the box of buttons holds the popup, so that
+    // it outlives the buttons when they are made again).
+    fPopup = gtk_popover_new();
+    gtk_widget_set_parent(fPopup, fActionButtons);
+    gtk_popover_set_position(GTK_POPOVER(fPopup), GTK_POS_BOTTOM);
+    for (auto* child = gtk_widget_get_first_child(fActionButtons); child; child = gtk_widget_get_next_sibling(child)) {
+        auto* extension = static_cast<const char*>(g_object_get_data(G_OBJECT(child), kExtensionKey));
+        graphene_rect_t bounds;
+        if (extension && popup.extension == extension && gtk_widget_compute_bounds(child, fActionButtons, &bounds)) {
+            GdkRectangle at { static_cast<int>(bounds.origin.x), static_cast<int>(bounds.origin.y),
+                static_cast<int>(bounds.size.width), static_cast<int>(bounds.size.height) };
+            gtk_popover_set_pointing_to(GTK_POPOVER(fPopup), &at);
+        }
+    }
+    auto* view = summit_web_view_widget_new(popup.view);
+    gtk_widget_set_size_request(view, 360, 120);
+    gtk_popover_set_child(GTK_POPOVER(fPopup), view);
+    gtk_widget_add_css_class(fPopup, "menu");
+    g_signal_connect(fPopup, "closed", G_CALLBACK(+[](GtkPopover* popover, BrowserWindow* self) {
+        // The person clicked elsewhere or pressed Escape: the popup goes
+        // (Extensions then asks this window to take its widget away).
+        if (self->fPopup != GTK_WIDGET(popover))
+            return;
+        g_idle_add_once([](gpointer) { browser().extensions().closePopup(); }, nullptr);
+    }), this);
+    gtk_popover_popup(GTK_POPOVER(fPopup));
+    gtk_widget_grab_focus(view);
+}
+
+void BrowserWindow::resizeExtensionPopup(const Extensions::Popup&, int width, int height)
+{
+    if (!fPopup)
+        return;
+    if (auto* view = gtk_popover_get_child(GTK_POPOVER(fPopup)))
+        gtk_widget_set_size_request(view, width, height);
+}
+
+void BrowserWindow::closeExtensionPopup(const Extensions::Popup&)
+{
+    if (!fPopup)
+        return;
+    auto* popover = fPopup;
+    fPopup = nullptr;
+    gtk_popover_popdown(GTK_POPOVER(popover));
+    g_idle_add_once([](gpointer data) {
+        if (gtk_widget_get_parent(GTK_WIDGET(data)))
+            gtk_widget_unparent(GTK_WIDGET(data));
+        g_object_unref(data);
+    }, g_object_ref(popover));
+}
+
+// ---------------------------------------------------------------- adding and listing
+
+void BrowserWindow::showExtensionApproval(const Extensions::Pending& pending)
+{
+    std::string heading = "Add “" + pending.name + "”?";
+    std::string body;
+    auto access = Extensions::describeAccess(pending);
+    if (access.empty())
+        body = "It asks for no special access.";
+    else {
+        body = "It can:";
+        for (auto& line : access)
+            body += "\n• " + line;
+    }
+    auto* dialog = adw_alert_dialog_new(heading.c_str(), body.c_str());
+    adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(dialog), "cancel", "_Cancel", "add", "_Add Extension", nullptr);
+    adw_alert_dialog_set_response_appearance(ADW_ALERT_DIALOG(dialog), "add", ADW_RESPONSE_SUGGESTED);
+    adw_alert_dialog_set_close_response(ADW_ALERT_DIALOG(dialog), "cancel");
+    adw_alert_dialog_set_default_response(ADW_ALERT_DIALOG(dialog), "cancel");
+    g_signal_connect(dialog, "response", G_CALLBACK(+[](AdwAlertDialog*, const char* response, gpointer) {
+        browser().extensions().approve(!g_strcmp0(response, "add"));
+    }), nullptr);
+    present();
+    adw_dialog_present(ADW_DIALOG(dialog), fWindow);
+}
+
+void BrowserWindow::extensionStatus(const std::string& status)
+{
+    // The window that asked (or the active one) says it.
+    if (!status.empty() && gtk_window_is_active(GTK_WINDOW(fWindow)))
+        toast(status);
+}
+
+void BrowserWindow::extensionsChanged()
+{
+    if (fExtensionsDialog)
+        fillExtensionsList();
+}
+
+void BrowserWindow::showExtensions()
+{
+    if (fExtensionsDialog) {
+        adw_dialog_present(ADW_DIALOG(fExtensionsDialog), fWindow);
+        return;
+    }
+    auto* dialog = adw_dialog_new();
+    adw_dialog_set_title(ADW_DIALOG(dialog), "Extensions");
+    adw_dialog_set_content_width(ADW_DIALOG(dialog), 560);
+    adw_dialog_set_content_height(ADW_DIALOG(dialog), 520);
+    auto* toolbar = adw_toolbar_view_new();
+    auto* header = adw_header_bar_new();
+    auto* add = gtk_button_new_with_mnemonic("_Add from File…");
+    g_signal_connect(add, "clicked", G_CALLBACK(+[](GtkButton*, BrowserWindow* self) {
+        auto* chooser = gtk_file_dialog_new();
+        gtk_file_dialog_set_title(chooser, "Add Extension");
+        auto* filter = gtk_file_filter_new();
+        gtk_file_filter_set_name(filter, "Extensions (.xpi, .crx, .zip)");
+        for (const char* pattern : { "*.xpi", "*.crx", "*.zip" })
+            gtk_file_filter_add_pattern(filter, pattern);
+        auto* filters = g_list_store_new(GTK_TYPE_FILE_FILTER);
+        g_list_store_append(filters, filter);
+        gtk_file_dialog_set_filters(chooser, G_LIST_MODEL(filters));
+        gtk_file_dialog_set_default_filter(chooser, filter);
+        g_object_unref(filters);
+        g_object_unref(filter);
+        gtk_file_dialog_open(chooser, GTK_WINDOW(self->fWindow), nullptr, [](GObject* source, GAsyncResult* result, gpointer data) {
+            auto* self = static_cast<BrowserWindow*>(data);
+            GFile* file = gtk_file_dialog_open_finish(GTK_FILE_DIALOG(source), result, nullptr);
+            if (!file)
+                return;
+            if (char* path = g_file_get_path(file)) {
+                browser().extensions().install(path, self->fModel);
+                g_free(path);
+            }
+            g_object_unref(file);
+        }, self);
+        g_object_unref(chooser);
+    }), this);
+    adw_header_bar_pack_start(ADW_HEADER_BAR(header), add);
+    adw_toolbar_view_add_top_bar(ADW_TOOLBAR_VIEW(toolbar), header);
+    fExtensionsPage = adw_preferences_page_new();
+    adw_toolbar_view_set_content(ADW_TOOLBAR_VIEW(toolbar), fExtensionsPage);
+
+    // Where to find more.
+    auto* stores = adw_preferences_group_new();
+    adw_preferences_group_set_title(ADW_PREFERENCES_GROUP(stores), "Get Extensions");
+    adw_preferences_group_set_description(ADW_PREFERENCES_GROUP(stores),
+        "Summit adds extensions from their store pages: open one and choose Add to Summit.");
+    for (auto [title, url] : { std::pair { "Chrome Web Store", kChromeWebStore }, std::pair { "Firefox Add-ons", kFirefoxAddons } }) {
+        auto* row = adw_action_row_new();
+        adw_preferences_row_set_title(ADW_PREFERENCES_ROW(row), title);
+        gtk_list_box_row_set_activatable(GTK_LIST_BOX_ROW(row), TRUE);
+        adw_action_row_add_suffix(ADW_ACTION_ROW(row), gtk_image_new_from_icon_name("adw-external-link-symbolic"));
+        g_object_set_data(G_OBJECT(row), "summit-url", const_cast<char*>(url));
+        g_signal_connect(row, "activated", G_CALLBACK(+[](AdwActionRow* row, BrowserWindow* self) {
+            self->fModel->newTab(static_cast<const char*>(g_object_get_data(G_OBJECT(row), "summit-url")), true);
+            adw_dialog_close(ADW_DIALOG(self->fExtensionsDialog));
+        }), this);
+        adw_preferences_group_add(ADW_PREFERENCES_GROUP(stores), row);
+    }
+    adw_preferences_page_add(ADW_PREFERENCES_PAGE(fExtensionsPage), ADW_PREFERENCES_GROUP(stores));
+
+    adw_dialog_set_child(ADW_DIALOG(dialog), toolbar);
+    fExtensionsDialog = GTK_WIDGET(dialog);
+    g_signal_connect(dialog, "closed", G_CALLBACK(+[](AdwDialog*, BrowserWindow* self) {
+        self->fExtensionsDialog = nullptr;
+        self->fExtensionsPage = nullptr;
+        self->fExtensionsGroup = nullptr;
+    }), this);
+    fillExtensionsList();
+    adw_dialog_present(ADW_DIALOG(dialog), fWindow);
+}
+
+void BrowserWindow::fillExtensionsList()
+{
+    if (!fExtensionsPage)
+        return;
+    if (fExtensionsGroup)
+        adw_preferences_page_remove(ADW_PREFERENCES_PAGE(fExtensionsPage), ADW_PREFERENCES_GROUP(fExtensionsGroup));
+    fExtensionsGroup = adw_preferences_group_new();
+    adw_preferences_group_set_title(ADW_PREFERENCES_GROUP(fExtensionsGroup), "Installed");
+    auto& extensions = browser().extensions();
+    if (!extensions.ready())
+        adw_preferences_group_set_description(ADW_PREFERENCES_GROUP(fExtensionsGroup), "Extensions are not available in this build.");
+    else if (extensions.installed().empty())
+        adw_preferences_group_set_description(ADW_PREFERENCES_GROUP(fExtensionsGroup), "No extensions are installed.");
+    for (auto& extension : extensions.installed()) {
+        auto* row = adw_action_row_new();
+        gchar* title = g_markup_escape_text(extension.name.c_str(), -1);
+        adw_preferences_row_set_title(ADW_PREFERENCES_ROW(row), title);
+        g_free(title);
+        std::string subtitle = extension.version;
+        if (!extension.error.empty())
+            subtitle += " — " + extension.error;
+        else if (!extension.loaded)
+            subtitle += " — starting…";
+        gchar* escaped = g_markup_escape_text(subtitle.c_str(), -1);
+        adw_action_row_set_subtitle(ADW_ACTION_ROW(row), escaped);
+        g_free(escaped);
+        auto* remove = gtk_button_new_from_icon_name("user-trash-symbolic");
+        gtk_widget_set_tooltip_text(remove, "Remove");
+        gtk_widget_set_valign(remove, GTK_ALIGN_CENTER);
+        gtk_widget_add_css_class(remove, "flat");
+        g_object_set_data_full(G_OBJECT(remove), kExtensionKey, g_strdup(extension.identifier.c_str()), g_free);
+        g_signal_connect(remove, "clicked", G_CALLBACK(+[](GtkButton* button, gpointer) {
+            browser().extensions().remove(static_cast<const char*>(g_object_get_data(G_OBJECT(button), kExtensionKey)));
+        }), nullptr);
+        adw_action_row_add_suffix(ADW_ACTION_ROW(row), remove);
+        adw_preferences_group_add(ADW_PREFERENCES_GROUP(fExtensionsGroup), row);
+    }
+    adw_preferences_page_add(ADW_PREFERENCES_PAGE(fExtensionsPage), ADW_PREFERENCES_GROUP(fExtensionsGroup));
+}
+
+// ---------------------------------------------------------------- windows
+
+void BrowserWindow::setWindowState(const std::string& state)
+{
+    auto* window = GTK_WINDOW(fWindow);
+    if (state == "minimized")
+        gtk_window_minimize(window);
+    else if (state == "maximized")
+        gtk_window_maximize(window);
+    else if (state == "fullscreen")
+        gtk_window_fullscreen(window);
+    else if (state == "normal") {
+        gtk_window_unfullscreen(window);
+        gtk_window_unmaximize(window);
+    }
+}
+
+void BrowserWindow::setWindowSize(double width, double height)
+{
+    auto* window = GTK_WINDOW(fWindow);
+    int currentWidth = gtk_widget_get_width(fWindow), currentHeight = gtk_widget_get_height(fWindow);
+    if (currentWidth <= 0 || currentHeight <= 0)
+        gtk_window_get_default_size(window, &currentWidth, &currentHeight);
+    int newWidth = std::isnan(width) ? currentWidth : std::max(320, static_cast<int>(width));
+    int newHeight = std::isnan(height) ? currentHeight : std::max(240, static_cast<int>(height));
+    gtk_window_set_default_size(window, newWidth, newHeight);
+}
+
+} // namespace summit::gnome

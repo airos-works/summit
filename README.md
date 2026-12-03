@@ -4,7 +4,8 @@
 
 Summit is a native WebKit browser for **air/OS and Haiku**: native controls
 and Haiku's look, a compact toolbar, a multiprocess engine that renders on
-the GPU, and Chrome and Firefox extensions.
+the GPU, and Chrome and Firefox extensions. The same engine and browser also
+run on **Linux** (GNOME and KDE).
 
 **Development preview.** Summit is used every day on air/OS desktops,
 laptops and ARM boards, and its web-platform scores are close to Safari's
@@ -14,7 +15,7 @@ page's **Send Report…** or [GitHub issues](https://github.com/airos-works/summ
 Feature notes below describe the current source. Download packages identify
 the commit they were built from.
 
-There are two builds of every version:
+There are three builds of every version:
 
 - **air/OS** (x86_64 and arm64): [the latest release](https://github.com/airos-works/summit/releases/tag/latest).
   It uses air/OS's GPU drivers, app_server and video decoders where the
@@ -27,9 +28,14 @@ There are two builds of every version:
   Haiku's arm64 nightly is a minimal system without the Media Kit, so the
   arm64 build plays no audio or video there.
   See [Summit for air/OS and for Haiku](docs/haiku-build.md).
+- **Linux** (x86_64 and arm64; Debian 13, Ubuntu 24.04 and Fedora 42 or
+  later): [the latest Linux release](https://github.com/airos-works/summit/releases/tag/latest-linux),
+  `.deb` and `.rpm` packages of the engine and of an interface for GNOME
+  (GTK 4) or KDE Plasma (Qt 6), with GPU rendering and hardware video
+  decoding through Mesa, VA-API and V4L2. See [Summit for Linux](docs/linux.md).
 
-Choose the Summit and Summit WebKit packages for your system from the build
-tables below, and install both together. Once installed, Summit updates
+On air/OS and Haiku, choose the Summit and Summit WebKit packages for your
+system from the build tables below, and install both together. Once installed, Summit updates
 itself (File › Check for Updates…). `summit_webkitlegacy` is optional: it
 runs WebPositive and other `BWebView` programs on Summit's engine
 ([BWebView on Summit's engine](docs/legacy-webview.md)).

@@ -1,0 +1,127 @@
+#!/bin/bash
+# Builds Summit's engine for Linux: the same WebKit tree air/OS and Android
+# build (upstream pin plus engine/patches/0001-haiku-port.patch), as WPE WebKit
+# with Summit's engine work (-DSUMMIT_LINUX=ON: USE(SUMMIT), Summit's
+# WebExtensions, libwebrtc, WebTransport), for /opt/summit.
+#
+#   tools/linux/run.sh tools/linux/build-engine.sh <x86_64|arm64> [--reconfigure] [ninja targets...]
+#
+# The source is SUMMIT_ENGINE_SOURCE (default $SUMMIT_LINUX_ROOT/webkit-src).
+# The build is out of tree in $SUMMIT_LINUX_ROOT/build/engine-<arch> and
+# incremental; the default target installs into $SUMMIT_LINUX_ROOT/engine/<arch>
+# (/opt/summit in the container: env.sh), which tools/linux/build-app.sh builds
+# against and tools/linux/package.sh takes. Dependencies come from
+# tools/linux/build-deps.sh.
+set -euo pipefail
+. "$(dirname "$0")/env.sh"
+summit_require_container "$@"
+
+[ $# -ge 1 ] || { sed -n 2,13p "$0"; exit 2; }
+
+# One engine build at a time on the machine (each takes about all of its
+# memory): the build servers' lock, which air/OS's CI engine builds take too
+# (airos-ci summit/build-engine.sh), held from configuring to installing,
+# however small the build. (It once depended on a dry run's step count, which
+# a changed CMake file hides: thousands of steps then ran beside air/OS's CI
+# and hung the server, 3 Dec 2026.) The lock file is the host's, mounted by
+# run.sh, so the lock is the same inside and outside the container.
+if [ -z "${SUMMIT_ENGINE_LOCKED:-}" ] && [ -n "$SUMMIT_BUILD_LOCK" ] && [ -d "$(dirname "$SUMMIT_BUILD_LOCK")" ]; then
+    echo "waiting for $SUMMIT_BUILD_LOCK (another engine build)" >&2
+    SUMMIT_ENGINE_LOCKED=1 exec flock "$SUMMIT_BUILD_LOCK" "$0" "$@"
+fi
+
+summit_linux_arch "$1"; shift
+RECONFIGURE=0
+if [ "${1:-}" = "--reconfigure" ]; then RECONFIGURE=1; shift; fi
+TARGETS=("$@")
+
+[ -f "$SUMMIT_DEPS/.stamp-icu" ] || { echo "dependencies missing in $SUMMIT_DEPS: run tools/linux/build-deps.sh $SUMMIT_ARCH" >&2; exit 1; }
+[ -f "$SUMMIT_ENGINE_SOURCE/Source/cmake/OptionsWPE.cmake" ] || { echo "no engine tree at $SUMMIT_ENGINE_SOURCE" >&2; exit 1; }
+grep -q SUMMIT_LINUX "$SUMMIT_ENGINE_SOURCE/Source/cmake/OptionsWPE.cmake" ||
+    { echo "$SUMMIT_ENGINE_SOURCE has no SUMMIT_LINUX option (older engine patch?)" >&2; exit 1; }
+
+if [ $RECONFIGURE = 1 ] || [ ! -f "$SUMMIT_ENGINE_BUILD/build.ninja" ]; then
+    mkdir -p "$SUMMIT_ENGINE_BUILD"
+    OPTIONS=(
+        -G Ninja
+        -S "$SUMMIT_ENGINE_SOURCE" -B "$SUMMIT_ENGINE_BUILD"
+        -DCMAKE_TOOLCHAIN_FILE="$SUMMIT_TOOLCHAIN"
+        -DCMAKE_BUILD_TYPE=Release
+        -DCMAKE_C_COMPILER_LAUNCHER=ccache
+        -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+        -DCMAKE_INSTALL_PREFIX="$SUMMIT_PREFIX"
+        -DCMAKE_INSTALL_LIBDIR=lib
+        -DCMAKE_INSTALL_LIBEXECDIR=libexec
+        # Libraries built from source (ICU, OpenSSL, ngtcp2, nghttp3, libzip) first.
+        -DCMAKE_PREFIX_PATH="$SUMMIT_DEPS_PREFIX"
+        -DICU_ROOT="$SUMMIT_DEPS_PREFIX"
+        -DOPENSSL_ROOT_DIR="$SUMMIT_DEPS_PREFIX"
+        -DOPENSSL_USE_STATIC_LIBS=TRUE
+        # The installed engine finds its own libraries and the ones Summit ships next to it.
+        "-DCMAKE_INSTALL_RPATH=\$ORIGIN;\$ORIGIN/../../lib"
+        -DPORT=WPE
+        -DSUMMIT_LINUX=ON
+        -DENABLE_WPE_LEGACY_API=OFF
+        # WPE Platform: the interfaces embed the engine through their own
+        # platform (linux/common); Wayland and headless are for tests and WebDriver.
+        -DENABLE_WPE_PLATFORM_DRM=OFF
+        -DENABLE_WPE_PLATFORM_WAYLAND=ON
+        -DENABLE_WPE_PLATFORM_HEADLESS=ON
+        -DENABLE_WPE_QT_API=OFF
+        # Zero-copy frames (DMA-BUF) between the web process, the GPU and the
+        # interface, and hardware video decoding through GStreamer (VA-API,
+        # V4L2 stateless and the rest of what the system's plugins provide).
+        -DUSE_GBM=ON
+        -DUSE_LIBDRM=ON
+        -DUSE_GSTREAMER_GL=ON
+        # air/OS and Android use OpenSSL as the crypto backend too.
+        -DUSE_OPENSSL=ON
+        -DUSE_WOFF2=ON
+        -DUSE_LCMS=ON
+        -DUSE_AVIF=ON
+        -DUSE_JPEGXL=ON
+        -DUSE_LIBHYPHEN=ON
+        # Web processes run in bubblewrap's sandbox; the packages depend on
+        # bubblewrap and xdg-dbus-proxy, which are here on every target system.
+        -DENABLE_BUBBLEWRAP_SANDBOX=ON
+        -DBWRAP_EXECUTABLE=/usr/bin/bwrap
+        -DDBUS_PROXY_EXECUTABLE=/usr/bin/xdg-dbus-proxy
+        -DENABLE_DOCUMENTATION=OFF
+        -DENABLE_INTROSPECTION=OFF
+        -DENABLE_JOURNALD_LOG=ON
+        -DENABLE_MINIBROWSER=OFF
+        -DENABLE_API_TESTS=OFF
+        -DENABLE_LAYOUT_TESTS=OFF
+        -DENABLE_SPEECH_SYNTHESIS=OFF
+        -DENABLE_WEBXR=OFF
+        -DUSE_ATK=OFF
+        -DUSE_LIBBACKTRACE=OFF
+        -DUSE_SYSPROF_CAPTURE=OFF
+        -DENABLE_WEBDRIVER=ON
+        # As air/OS (OptionsHaiku.cmake): pointerrawupdate events.
+        -DENABLE_POINTER_RAW_UPDATE=ON
+        -DENABLE_BACK_FORWARD_LIST_SWIFT=OFF
+        # Summit's WebExtensions implementation, shared with air/OS and Android.
+        -DENABLE_WK_WEB_EXTENSIONS=ON
+    )
+    # shellcheck disable=SC2206
+    OPTIONS+=(${SUMMIT_ENGINE_CMAKE_EXTRA:-})
+    cmake "${OPTIONS[@]}"
+fi
+
+build() {
+    nice -n 10 ninja -C "$SUMMIT_ENGINE_BUILD" -j "$SUMMIT_LINUX_JOBS" "$@"
+}
+
+if [ ${#TARGETS[@]} -eq 0 ]; then
+    build
+    # A fresh installation (the folder itself is mounted: empty it).
+    find "$SUMMIT_ENGINE_INSTALL" -mindepth 1 -delete
+    # As many jobs as the build (install builds whatever is out of date first),
+    # and its errors shown: only the list of installed files is left out.
+    DESTDIR="$SUMMIT_SYSROOT" nice -n 10 ninja -C "$SUMMIT_ENGINE_BUILD" -j "$SUMMIT_LINUX_JOBS" install \
+        | { grep -v -E '^-- (Installing|Up-to-date|Set )' || true; }
+    echo "engine for $SUMMIT_ARCH installed into $SUMMIT_LINUX_ROOT/engine/$SUMMIT_ARCH ($SUMMIT_ENGINE_INSTALL)"
+else
+    build "${TARGETS[@]}"
+fi

@@ -15,9 +15,10 @@ name: air/OS build
 on:
   push:
     branches: [main]
-    # android/ and tools/android/ are the Android app's alone; the engine (engine/)
-    # and Summit's shared code (src/) build here too.
-    paths-ignore: ['docs/**', 'artifacts/**', 'android/**', 'tools/android/**']
+    # android/, tools/android/, linux/ and tools/linux/ are the Android and Linux
+    # builds' alone; the engine (engine/) and Summit's shared code (src/) build
+    # here too.
+    paths-ignore: ['docs/**', 'artifacts/**', 'android/**', 'tools/android/**', 'linux/**', 'tools/linux/**', '.github/workflows/linux.yml', '.github/workflows/android.yml']
   schedule:
     - cron: '17 13 * * *'
   workflow_dispatch:

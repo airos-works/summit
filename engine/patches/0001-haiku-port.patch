@@ -2370,7 +2370,7 @@ index ce91885218c699a478549014bc68ed5366d9c8e5..16e66019522af1043aac1703d066ed0c
                                  functions->hasGLESExtension("GL_EXT_texture_norm16"));
  
 diff --git a/Source/ThirdParty/libwebrtc/CMakeLists.txt b/Source/ThirdParty/libwebrtc/CMakeLists.txt
-index 92c68d0bfdd0c7b3e652445c96c53745195325b9..30dbd765449bbc4643b8277b84196f524827c7d5 100644
+index 92c68d0bfdd0c7b3e652445c96c53745195325b9..cce1f362db4d5c09e1793e526da0d940cb151953 100644
 --- a/Source/ThirdParty/libwebrtc/CMakeLists.txt
 +++ b/Source/ThirdParty/libwebrtc/CMakeLists.txt
 @@ -34,7 +34,15 @@ endif ()
@@ -2378,9 +2378,9 @@ index 92c68d0bfdd0c7b3e652445c96c53745195325b9..30dbd765449bbc4643b8277b84196f52
  add_compile_options("$<$<COMPILE_LANGUAGE:OBJC,OBJCXX>:-fobjc-arc>")
  
 -if (NOT APPLE)
-+# Summit (air/OS and Android): libwebrtc as a POSIX library without audio
-+# devices of its own, as on Apple.
-+if (HAIKU OR ANDROID)
++# Summit (air/OS, Android and Linux): libwebrtc as a POSIX library without
++# audio devices of its own, as on Apple.
++if (HAIKU OR ANDROID OR SUMMIT_LINUX)
 +    set(SUMMIT_WEBRTC_POSIX ON)
 +endif ()
 +
@@ -2485,11 +2485,11 @@ index 92c68d0bfdd0c7b3e652445c96c53745195325b9..30dbd765449bbc4643b8277b84196f52
      add_library(webrtc SHARED ${webrtc_SOURCES})
  else ()
      add_library(webrtc STATIC ${webrtc_SOURCES})
-@@ -2649,6 +2711,37 @@ if (APPLE)
+@@ -2649,6 +2711,45 @@ if (APPLE)
      else ()
          target_compile_definitions(webrtc PRIVATE WEBRTC_IOS)
      endif ()
-+elseif (ANDROID)
++elseif (ANDROID OR SUMMIT_LINUX)
 +    # As on Haiku (below): POSIX without WEBRTC_LINUX or WEBRTC_ANDROID (whose
 +    # audio and video capture are Java's; WebKit's own drive them here), and
 +    # BoringSSL's symbols prefixed, as the engine also loads OpenSSL.
@@ -2497,6 +2497,14 @@ index 92c68d0bfdd0c7b3e652445c96c53745195325b9..30dbd765449bbc4643b8277b84196f52
 +        BORINGSSL_PREFIX=webrtc_bssl
 +        WEBRTC_ARCH_LITTLE_ENDIAN
 +    )
++    if (SUMMIT_LINUX)
++        # The bundled libvpx's headers (its objects are in webrtc), as on
++        # Haiku; Android's SDK prefix has its own.
++        target_include_directories(webrtc PRIVATE
++            Source/third_party/libvpx/source/libvpx
++            Source/third_party/libwebm
++        )
++    endif ()
 +elseif (HAIKU)
 +    # POSIX without WEBRTC_LINUX: select() socket server, no prctl, epoll or
 +    # /proc. BoringSSL's symbols get a prefix: the same images load the
@@ -2523,7 +2531,7 @@ index 92c68d0bfdd0c7b3e652445c96c53745195325b9..30dbd765449bbc4643b8277b84196f52
  else ()
      target_compile_definitions(webrtc PRIVATE
          SCTP_PROCESS_LEVEL_LOCKS
-@@ -2725,6 +2818,10 @@ if (APPLE)
+@@ -2725,6 +2826,12 @@ if (APPLE)
      if (ENABLE_AV1)
          target_link_libraries(webrtc aom dav1d)
      endif ()
@@ -2531,10 +2539,12 @@ index 92c68d0bfdd0c7b3e652445c96c53745195325b9..30dbd765449bbc4643b8277b84196f52
 +    target_link_libraries(webrtc opus bsd network)
 +elseif (ANDROID)
 +    target_link_libraries(webrtc opus log)
++elseif (SUMMIT_LINUX)
++    target_link_libraries(webrtc opus)
  else ()
      target_link_libraries(webrtc ${LIBEVENT_LIBRARY})
      target_link_libraries(webrtc ${LIBOPUS_LIBRARY})
-@@ -2824,7 +2921,12 @@ target_include_directories(libsrtp PRIVATE
+@@ -2824,7 +2931,12 @@ target_include_directories(libsrtp PRIVATE
      Source/third_party/libsrtp/include
  )
  
@@ -2548,7 +2558,7 @@ index 92c68d0bfdd0c7b3e652445c96c53745195325b9..30dbd765449bbc4643b8277b84196f52
      set(opus_SOURCES
          Source/third_party/opus/src/celt/kiss_fft.c
          Source/third_party/opus/src/celt/rate.c
-@@ -3041,7 +3143,19 @@ if (APPLE)
+@@ -3041,7 +3153,19 @@ if (APPLE)
              OPUS_ARM_PRESUME_NEON_INTR
          )
      endif ()
@@ -2568,7 +2578,7 @@ index 92c68d0bfdd0c7b3e652445c96c53745195325b9..30dbd765449bbc4643b8277b84196f52
      add_library(yuv STATIC
          Source/third_party/libvpx/source/libvpx/third_party/libyuv/source/scale.cc
          Source/third_party/libvpx/source/libvpx/third_party/libyuv/source/compare.cc
-@@ -3656,7 +3770,34 @@ if (APPLE)
+@@ -3656,7 +3780,35 @@ if (APPLE)
      )
  endif ()
  
@@ -2578,8 +2588,9 @@ index 92c68d0bfdd0c7b3e652445c96c53745195325b9..30dbd765449bbc4643b8277b84196f52
 +    # the run-time dispatch (vpx_dsp_rtcd) chooses what the CPU has, so the
 +    # rest of the library stays baseline x86_64 or ARMv8.0 (the Raspberry Pi
 +    # 4's Cortex-A72 has no dot product instructions; vpx_config.h turns that
-+    # code off on Haiku; Android, whose phones mostly have it, builds it).
-+    if (WTF_CPU_ARM64 AND NOT ANDROID)
++    # code off on Haiku; Android, whose phones mostly have it, and Linux, where
++    # the run-time check covers the Pi, build it).
++    if (WTF_CPU_ARM64 AND HAIKU)
 +        list(FILTER vpx_SOURCES EXCLUDE REGEX "_neon_dotprod\\.c$")
 +    endif ()
 +    foreach (_vpx_source IN LISTS vpx_SOURCES)
@@ -2604,7 +2615,7 @@ index 92c68d0bfdd0c7b3e652445c96c53745195325b9..30dbd765449bbc4643b8277b84196f52
      if (APPLE)
          # Assemble the .asm sources with the in-tree yasm, matching the Xcode
          # build. Other ports assemble them as ASM_NASM sources of the vpx
-@@ -3702,6 +3843,16 @@ elseif (WTF_CPU_ARM64)
+@@ -3702,6 +3854,16 @@ elseif (WTF_CPU_ARM64)
  endif ()
  
  target_include_directories(vpx PRIVATE ${vpx_INCLUDE_DIRECTORIES})
@@ -2650,7 +2661,7 @@ index 1f380bcc60b8c621f4474305ba5df9da990dff03..4f2653591cffe8634e8cb56ded2eb5c0
  
  // Fallback implementation of `GetTID` using `pthread_self`.
 diff --git a/Source/ThirdParty/libwebrtc/Source/third_party/libvpx/source/config/linux/arm64-highbd/vpx_config.h b/Source/ThirdParty/libwebrtc/Source/third_party/libvpx/source/config/linux/arm64-highbd/vpx_config.h
-index 5a7b11cee21c235d30273da601949ad732f388a3..390c756dbdc3eb76b6eb581bc1218935ee12eb7d 100644
+index 5a7b11cee21c235d30273da601949ad732f388a3..aa87675c267c7da8e804bac59198cc2d5a516bd9 100644
 --- a/Source/ThirdParty/libwebrtc/Source/third_party/libvpx/source/config/linux/arm64-highbd/vpx_config.h
 +++ b/Source/ThirdParty/libwebrtc/Source/third_party/libvpx/source/config/linux/arm64-highbd/vpx_config.h
 @@ -31,11 +31,19 @@
@@ -2663,10 +2674,10 @@ index 5a7b11cee21c235d30273da601949ad732f388a3..390c756dbdc3eb76b6eb581bc1218935
  #define HAVE_NEON_I8MM 0
  #define HAVE_SVE 0
  #define HAVE_SVE2 0
-+#elif defined(__ANDROID__)
-+/* Summit on Android: the dot product code, which most phones since 2018
-+   have, is chosen at run time (vpx_dsp_rtcd); WebKit's CMake builds no I8MM
-+   or SVE sources. */
++#elif defined(__ANDROID__) || defined(__linux__)
++/* Summit on Android and Linux: the dot product code, which most phones since
++   2018 have, is chosen at run time (vpx_dsp_rtcd); WebKit's CMake builds no
++   I8MM or SVE sources. */
 +#define HAVE_NEON_DOTPROD 1
 +#define HAVE_NEON_I8MM 0
 +#define HAVE_SVE 0
@@ -4797,7 +4808,7 @@ index fa17252c7f15385798c8977757b2f669f232eb79..0d598f8ed19c60f48afdb8c505c963d8
    if (number_of_cores <= 0) {
      RTC_LOG(LS_ERROR) << "Failed to get number of cores";
 diff --git a/Source/ThirdParty/libwebrtc/Source/webrtc/rtc_base/cpu_time.cc b/Source/ThirdParty/libwebrtc/Source/webrtc/rtc_base/cpu_time.cc
-index 0efadd31d6f9644ef046fa71bd82e3da43f5160c..136d60c918bb2fc2574c276b6807bb0caa7d3d0a 100644
+index 0efadd31d6f9644ef046fa71bd82e3da43f5160c..bd81c8f44f0afa3b1237be1d5d9348cce107cb7d 100644
 --- a/Source/ThirdParty/libwebrtc/Source/webrtc/rtc_base/cpu_time.cc
 +++ b/Source/ThirdParty/libwebrtc/Source/webrtc/rtc_base/cpu_time.cc
 @@ -17,7 +17,7 @@
@@ -4805,7 +4816,7 @@ index 0efadd31d6f9644ef046fa71bd82e3da43f5160c..136d60c918bb2fc2574c276b6807bb0c
  #include "rtc_base/time_utils.h"
  
 -#if defined(WEBRTC_LINUX)
-+#if defined(WEBRTC_LINUX) || defined(__HAIKU__) || defined(__ANDROID__)
++#if defined(WEBRTC_LINUX) || defined(__HAIKU__) || defined(__ANDROID__) || defined(__linux__)
  #include <ctime>
  #elif defined(WEBRTC_MAC)
  #include <mach/mach_init.h>
@@ -4814,7 +4825,7 @@ index 0efadd31d6f9644ef046fa71bd82e3da43f5160c..136d60c918bb2fc2574c276b6807bb0c
                            << zx_status_get_string(status);
    }
 -#elif defined(WEBRTC_LINUX)
-+#elif defined(WEBRTC_LINUX) || defined(__HAIKU__) || defined(__ANDROID__)
++#elif defined(WEBRTC_LINUX) || defined(__HAIKU__) || defined(__ANDROID__) || defined(__linux__)
    struct timespec ts;
    if (clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &ts) == 0) {
      return ts.tv_sec * kNumNanosecsPerSec + ts.tv_nsec;
@@ -4823,12 +4834,12 @@ index 0efadd31d6f9644ef046fa71bd82e3da43f5160c..136d60c918bb2fc2574c276b6807bb0c
                            << zx_status_get_string(status);
    }
 -#elif defined(WEBRTC_LINUX)
-+#elif defined(WEBRTC_LINUX) || defined(__HAIKU__) || defined(__ANDROID__)
++#elif defined(WEBRTC_LINUX) || defined(__HAIKU__) || defined(__ANDROID__) || defined(__linux__)
    struct timespec ts;
    if (clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts) == 0) {
      return ts.tv_sec * kNumNanosecsPerSec + ts.tv_nsec;
 diff --git a/Source/ThirdParty/libwebrtc/Source/webrtc/rtc_base/memory_usage.cc b/Source/ThirdParty/libwebrtc/Source/webrtc/rtc_base/memory_usage.cc
-index 0adb56ed093f9cf804716f180828cbb67f6f1ddf..559a3b8ee58cce5a6696098ac0a55871bdd1ac08 100644
+index 0adb56ed093f9cf804716f180828cbb67f6f1ddf..a7e0e6ffe9ff73bec4b651c91cdbff673391e8bb 100644
 --- a/Source/ThirdParty/libwebrtc/Source/webrtc/rtc_base/memory_usage.cc
 +++ b/Source/ThirdParty/libwebrtc/Source/webrtc/rtc_base/memory_usage.cc
 @@ -12,7 +12,7 @@
@@ -4836,7 +4847,7 @@ index 0adb56ed093f9cf804716f180828cbb67f6f1ddf..559a3b8ee58cce5a6696098ac0a55871
  #include <cstdint>
  
 -#if defined(WEBRTC_LINUX)
-+#if defined(WEBRTC_LINUX) || defined(__ANDROID__)
++#if defined(WEBRTC_LINUX) || defined(__ANDROID__) || defined(__linux__)
  #include <unistd.h>
  
  #include <cstdio>
@@ -4854,7 +4865,7 @@ index 0adb56ed093f9cf804716f180828cbb67f6f1ddf..559a3b8ee58cce5a6696098ac0a55871
  
  int64_t GetProcessResidentSizeBytes() {
 -#if defined(WEBRTC_LINUX)
-+#if defined(WEBRTC_LINUX) || defined(__ANDROID__)
++#if defined(WEBRTC_LINUX) || defined(__ANDROID__) || defined(__linux__)
    FILE* file = fopen("/proc/self/statm", "r");
    if (file == nullptr) {
      RTC_LOG(LS_ERROR) << "Failed to open /proc/self/statm";
@@ -4985,7 +4996,7 @@ index cc36d62c6ff00c8cf6774867d98e8e636fc5e29f..2a27f8ef21b454bb342c6a1a1ca103ca
  // is faster than select.
  #include <poll.h>
 diff --git a/Source/ThirdParty/libwebrtc/Source/webrtc/rtc_base/platform_thread_types.cc b/Source/ThirdParty/libwebrtc/Source/webrtc/rtc_base/platform_thread_types.cc
-index 20bf4afc44c82cfa659ee14666984f92f9c713ed..4b39e704c79a278be0fb145f40b05bc0853539de 100644
+index 20bf4afc44c82cfa659ee14666984f92f9c713ed..8dace82d7c2c8a9dc25ddb1441eabfaaf34ac159 100644
 --- a/Source/ThirdParty/libwebrtc/Source/webrtc/rtc_base/platform_thread_types.cc
 +++ b/Source/ThirdParty/libwebrtc/Source/webrtc/rtc_base/platform_thread_types.cc
 @@ -31,6 +31,10 @@ typedef HRESULT(WINAPI* RTC_SetThreadDescription)(HANDLE hThread,
@@ -4999,16 +5010,17 @@ index 20bf4afc44c82cfa659ee14666984f92f9c713ed..4b39e704c79a278be0fb145f40b05bc0
  #if defined(WEBRTC_FUCHSIA)
  #include <zircon/syscalls.h>
  
-@@ -46,7 +50,7 @@ PlatformThreadId CurrentThreadId() {
+@@ -46,7 +50,8 @@ PlatformThreadId CurrentThreadId() {
  #elif defined(WEBRTC_POSIX)
  #if defined(WEBRTC_MAC) || defined(WEBRTC_IOS)
    return pthread_mach_thread_np(pthread_self());
 -#elif defined(WEBRTC_ANDROID)
-+#elif defined(WEBRTC_ANDROID) || defined(__ANDROID__)
++#elif defined(WEBRTC_ANDROID) || defined(__ANDROID__) || defined(__linux__)
++  // Summit on Linux: POSIX without WEBRTC_LINUX, as on Android (glibc 2.30 has gettid()).
    return gettid();
  #elif defined(WEBRTC_FUCHSIA)
    return zx_thread_self();
-@@ -54,6 +58,9 @@ PlatformThreadId CurrentThreadId() {
+@@ -54,6 +59,9 @@ PlatformThreadId CurrentThreadId() {
    return syscall(__NR_gettid);
  #elif defined(__EMSCRIPTEN__)
    return static_cast<PlatformThreadId>(pthread_self());
@@ -5018,7 +5030,7 @@ index 20bf4afc44c82cfa659ee14666984f92f9c713ed..4b39e704c79a278be0fb145f40b05bc0
  #else
    // Default implementation for nacl and solaris.
    return reinterpret_cast<PlatformThreadId>(pthread_self());
-@@ -122,6 +129,8 @@ void SetCurrentThreadName(const char* name) {
+@@ -122,6 +130,8 @@ void SetCurrentThreadName(const char* name) {
    prctl(PR_SET_NAME, reinterpret_cast<unsigned long>(name));  // NOLINT
  #elif defined(WEBRTC_MAC) || defined(WEBRTC_IOS)
    pthread_setname_np(name);
@@ -7266,7 +7278,7 @@ index 37efb86df101ead42bb909421bfce1c9a47e683a..b3df25d8c5dcaa68426dd7122657c0e0
  #include <ucontext.h>
  #else
 diff --git a/Source/WTF/wtf/PlatformUse.h b/Source/WTF/wtf/PlatformUse.h
-index a49b2f86ed54af526692b47ef4ba02887f403e69..b7b78868798c233fc89954105eb992b9ca08ec38 100644
+index a49b2f86ed54af526692b47ef4ba02887f403e69..b6c33399e996e46a7a34a35112d0d7d652ed6fd3 100644
 --- a/Source/WTF/wtf/PlatformUse.h
 +++ b/Source/WTF/wtf/PlatformUse.h
 @@ -83,6 +83,33 @@
@@ -7285,9 +7297,9 @@ index a49b2f86ed54af526692b47ef4ba02887f403e69..b7b78868798c233fc89954105eb992b9
 +#endif
 +
 +/* WebTransport over HTTP/3 on ngtcp2 and nghttp3, the Haiku port's own
-+   (WebKit/NetworkProcess/webtransport/haiku), which Summit's Android build
-+   shares (its WPE port has none). */
-+#if PLATFORM(HAIKU) || (OS(ANDROID) && USE(SUMMIT))
++   (WebKit/NetworkProcess/webtransport/haiku), which Summit's Android and
++   Linux builds share (the WPE port has none). */
++#if PLATFORM(HAIKU) || (PLATFORM(WPE) && USE(SUMMIT))
 +#define USE_SUMMIT_WEBTRANSPORT 1
 +#endif
 +
@@ -60379,7 +60391,7 @@ index 04c7f35b45eb11fc3e87bd16b5aa657e46501001..4d67ac10581dc3ca0eab05da79de8d2d
      bool m_onLimitExceededMode WTF_GUARDED_BY_LOCK(m_lock) { false };
      Seconds m_releaseUnusedSecondsTolerance WTF_GUARDED_BY_LOCK(m_lock);
 diff --git a/Source/WebCore/platform/graphics/egl/GLContext.cpp b/Source/WebCore/platform/graphics/egl/GLContext.cpp
-index 6b748ca4023885f7ffb540f02da458ed39476ba7..01346899bfe77f58f7415f5289449bb1921e0349 100644
+index 6b748ca4023885f7ffb540f02da458ed39476ba7..0385075dc527ce9202561233bd695dfc9e04ad66 100644
 --- a/Source/WebCore/platform/graphics/egl/GLContext.cpp
 +++ b/Source/WebCore/platform/graphics/egl/GLContext.cpp
 @@ -45,6 +45,9 @@ WTF_MAKE_TZONE_ALLOCATED_IMPL(GLContext);
@@ -60475,21 +60487,23 @@ index 6b748ca4023885f7ffb540f02da458ed39476ba7..01346899bfe77f58f7415f5289449bb1
                  eglDestroyContext(eglDisplay, m_context);
              }
  
-@@ -487,6 +525,25 @@ EGLContext GLContext::createEGLContext(GLDisplay& display, EGLConfig config, EGL
+@@ -487,6 +525,27 @@ EGLContext GLContext::createEGLContext(GLDisplay& display, EGLConfig config, EGL
          EGL_CONTEXT_CLIENT_VERSION, 2,
      };
  
-+#if USE(SUMMIT) && !OS(ANDROID)
++#if USE(SUMMIT) && !PLATFORM(WPE)
 +    // Use the GLES EXT attributes, including for the sharing and Skia
 +    // contexts. Mesa may terminate a process whose ordinary context loses
 +    // the device; loss-reporting contexts let the renderer retire it instead.
 +    // Do not retry without these attributes if an advertised implementation
 +    // rejects them: that would silently restore the abort-on-reset behavior.
-+    // Not on Android: its vendor drivers do not abort on a reset, and
-+    // GStreamer's GL contexts, which share with these (video upload and
-+    // conversion), have the default strategy: a context must share with one
-+    // of the same reset notification strategy, and Adreno refuses it
-+    // (EGL_BAD_MATCH: no video played on an Adreno 730).
++    // Not on WPE (Android, Linux): GStreamer's GL contexts, which share with
++    // these (video upload and conversion), have the default strategy, and a
++    // context must share with one of the same reset notification strategy:
++    // Adreno and Mesa refuse it (EGL_BAD_MATCH), glupload is left without a
++    // context and offers no caps, and playbin finds no decoder for any video
++    // (an Adreno 730; llvmpipe and nouveau on Linux). WebGL's contexts
++    // (GraphicsContextGLEGL) share with none of these and stay robust.
 +    if (isExtensionSupported(eglQueryString(display.eglDisplay(), EGL_EXTENSIONS), "EGL_EXT_create_context_robustness")) {
 +        contextAttributes.append(EGL_CONTEXT_OPENGL_RESET_NOTIFICATION_STRATEGY_EXT);
 +        contextAttributes.append(EGL_LOSE_CONTEXT_ON_RESET_EXT);
@@ -60501,7 +60515,7 @@ index 6b748ca4023885f7ffb540f02da458ed39476ba7..01346899bfe77f58f7415f5289449bb1
  #if !RELEASE_LOG_DISABLED
      if (shouldEnableDebugLogging()) {
          if (display.checkVersion(1, 5)) {
-@@ -506,8 +563,20 @@ EGLContext GLContext::createEGLContext(GLDisplay& display, EGLConfig config, EGL
+@@ -506,8 +565,20 @@ EGLContext GLContext::createEGLContext(GLDisplay& display, EGLConfig config, EGL
  bool GLContext::makeCurrentImpl()
  {
      ASSERT(m_context);
@@ -60522,7 +60536,7 @@ index 6b748ca4023885f7ffb540f02da458ed39476ba7..01346899bfe77f58f7415f5289449bb1
  }
  
  bool GLContext::unmakeCurrentImpl()
-@@ -523,8 +592,15 @@ unsigned GLContext::glVersion() const
+@@ -523,8 +594,15 @@ unsigned GLContext::glVersion() const
  
  bool GLContext::makeContextCurrent()
  {
@@ -60538,7 +60552,7 @@ index 6b748ca4023885f7ffb540f02da458ed39476ba7..01346899bfe77f58f7415f5289449bb1
  
      // ANGLE doesn't know anything about non-ANGLE contexts, and does
      // nothing in MakeCurrent if what it thinks is current hasn't changed.
-@@ -538,9 +614,20 @@ bool GLContext::makeContextCurrent()
+@@ -538,9 +616,20 @@ bool GLContext::makeContextCurrent()
      auto display = m_display.get();
      if (display && eglMakeCurrent(display->eglDisplay(), m_surface, m_surface, m_context)) {
          didMakeContextCurrent();
@@ -60559,7 +60573,7 @@ index 6b748ca4023885f7ffb540f02da458ed39476ba7..01346899bfe77f58f7415f5289449bb1
      // If we failed to make the native context current, restore the previous ANGLE one.
      if (isSwitchingFromANGLE)
          context->makeCurrentImpl();
-@@ -572,13 +659,93 @@ GLContext* GLContext::current()
+@@ -572,13 +661,93 @@ GLContext* GLContext::current()
  
  void GLContext::swapBuffers()
  {
@@ -60654,7 +60668,7 @@ index 6b748ca4023885f7ffb540f02da458ed39476ba7..01346899bfe77f58f7415f5289449bb1
  GCGLContext GLContext::platformContext() const
  {
      return m_context;
-@@ -636,8 +803,7 @@ unsigned GLContext::version() const
+@@ -636,8 +805,7 @@ unsigned GLContext::version() const
  
  const GLContext::GLExtensions& GLContext::glExtensions() const
  {
@@ -86075,7 +86089,7 @@ index ec1913422db0d8b09376627bf859ea6a40c13ebb..fa587741e5f81f8b82324b414c1be134
      computeHeadroom();
  }
 diff --git a/Source/WebCore/platform/graphics/skia/PlatformDisplaySkia.cpp b/Source/WebCore/platform/graphics/skia/PlatformDisplaySkia.cpp
-index 776466ea87d3d721d32ac4e52db702bb2b544e46..ca288c7960ba2be6fe4ce058b6664e6e2d8624d5 100644
+index 776466ea87d3d721d32ac4e52db702bb2b544e46..4676d25201678938d0e71e49b4cf7dad10817264 100644
 --- a/Source/WebCore/platform/graphics/skia/PlatformDisplaySkia.cpp
 +++ b/Source/WebCore/platform/graphics/skia/PlatformDisplaySkia.cpp
 @@ -29,6 +29,9 @@
@@ -86210,7 +86224,11 @@ index 776466ea87d3d721d32ac4e52db702bb2b544e46..ca288c7960ba2be6fe4ce058b6664e6e
 +#endif
          s_skiaGLContext = SkiaGLContext::create(*this);
          m_skiaGLContexts.add(*s_skiaGLContext);
-+#if USE(SUMMIT)
++#if USE(SUMMIT) && !PLATFORM(WPE)
++        // Not on WPE (Android, Linux): its compositor paints through this
++        // context (USE_TEXTURE_MAPPER 0), and Android's web process crashed
++        // at its first frame without it (an Adreno 730). A Linux machine
++        // without a GPU draws with llvmpipe: refusing it would do the same.
 +        if (!summitSkiaGLForced) {
 +            auto* context = s_skiaGLContext->skiaGLContext();
 +            const char* renderer = context && context->makeContextCurrent() ? reinterpret_cast<const char*>(glGetString(GL_RENDERER)) : nullptr;
@@ -86220,11 +86238,7 @@ index 776466ea87d3d721d32ac4e52db702bb2b544e46..ca288c7960ba2be6fe4ce058b6664e6e
 +                s_skiaGLContext = nullptr;
 +                return nullptr;
 +            }
-+#if !CPU(X86_64) && !OS(ANDROID)
-+            // Android is not limited: its GPU drivers (Adreno, Mali, PowerVR,
-+            // Xclipse) are the vendors' own, which every app draws with, and
-+            // WPE's compositor paints through this context (without it the
-+            // web process crashed at its first frame on an Adreno 730).
++#if !CPU(X86_64)
 +            // The Raspberry Pi 4's V3D: a canvas of 400 shapes, sprites and
 +            // texts a frame went from 3.6 to 10.9 frames a second (1600x900,
 +            // 3840x2160 desktop), and drew the same pixels. The ROCK 5's
@@ -140006,7 +140020,7 @@ index 0000000000000000000000000000000000000000..4d49fef9bcd1e03926a8bfcec2f1708f
 +    set_source_files_properties(NetworkProcess/webtransport/haiku/WebTransportQuicConnectionHaiku.cpp PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
 +endif ()
 diff --git a/Source/WebKit/PlatformWPE.cmake b/Source/WebKit/PlatformWPE.cmake
-index d7af1df57c6a15668529d012456a8e550015697f..46034a657c528b58578d44cb44dbc4acd02b0f4c 100644
+index d7af1df57c6a15668529d012456a8e550015697f..f3d32f63c5905c00d75f531716e26337e8f988d1 100644
 --- a/Source/WebKit/PlatformWPE.cmake
 +++ b/Source/WebKit/PlatformWPE.cmake
 @@ -8,6 +8,11 @@ include(InspectorGResources.cmake)
@@ -140029,32 +140043,39 @@ index d7af1df57c6a15668529d012456a8e550015697f..46034a657c528b58578d44cb44dbc4ac
      ${WEBKIT_DIR}/UIProcess/API/glib/WebKitGeolocationManager.h.in
      ${WEBKIT_DIR}/UIProcess/API/glib/WebKitGeolocationPermissionRequest.h.in
      ${WEBKIT_DIR}/UIProcess/API/glib/WebKitHitTestResult.h.in
-@@ -488,6 +494,52 @@ endif ()
+@@ -488,6 +494,59 @@ endif ()
  
  if (ANDROID)
      list(APPEND WebKit_PRIVATE_LIBRARIES intl)
-+    # Summit for Android: the preferences Summit gives web pages, as on air/OS.
-+    list(APPEND WebKit_SOURCES Platform/summit/SummitWebPagePreferences.cpp)
-+    list(APPEND WebKit_PRIVATE_INCLUDE_DIRECTORIES "${WEBKIT_DIR}/Platform/summit")
 +    # Summit's sensors (Generic Sensor API, device motion and orientation) on
 +    # the NDK's ASensorManager, as air/OS reads its accelerometer.
 +    if (ENABLE_GENERIC_SENSORS)
 +        list(APPEND WebKit_SOURCES UIProcess/Sensors/android/SensorBackendAndroid.cpp)
 +        list(APPEND WebKit_PRIVATE_LIBRARIES android)
 +    endif ()
-+    # WebTransport over HTTP/3, air/OS's (PlatformHaiku.cmake): QUIC from
-+    # ngtcp2 on OpenSSL's QUIC TLS interface, QPACK from nghttp3, both built
-+    # by cerbero (tools/android/cerbero-recipes). Without them WebTransport
-+    # stays off.
 +    if (USE_SUMMIT)
 +        # ADPF performance hints for the web process's main thread.
 +        list(APPEND WebKit_SOURCES WebProcess/glib/WebProcessPerformanceHintAndroid.cpp)
-+        # The page's accessibility tree for Android's screen readers, as
-+        # air/OS's gets it (summit#315).
-+        if (USE_ATSPI)
-+            list(APPEND WebKit_SOURCES WebProcess/WebPage/haiku/WebPageAccessibilityHaiku.cpp)
-+        endif ()
 +        list(APPEND WebKit_PRIVATE_LIBRARIES android)
++    endif ()
++endif ()
++
++if (SUMMIT_WPE)
++    # Summit on Android and Linux: the preferences Summit gives web pages, as on air/OS.
++    list(APPEND WebKit_SOURCES Platform/summit/SummitWebPagePreferences.cpp)
++    list(APPEND WebKit_PRIVATE_INCLUDE_DIRECTORIES "${WEBKIT_DIR}/Platform/summit")
++    # The page's accessibility tree as air/OS's screen reader gets it
++    # (summit#315: Android's screen readers). WebPage and WebChromeClient call
++    # it wherever USE(SUMMIT) && USE(ATSPI); on Linux it stays idle beside
++    # AT-SPI unless the interface asks for the tree.
++    if (USE_ATSPI)
++        list(APPEND WebKit_SOURCES WebProcess/WebPage/haiku/WebPageAccessibilityHaiku.cpp)
++    endif ()
++    # WebTransport over HTTP/3, air/OS's (PlatformHaiku.cmake): QUIC from
++    # ngtcp2 on OpenSSL's QUIC TLS interface, QPACK from nghttp3 (built by
++    # cerbero for Android, tools/android/cerbero-recipes, and by
++    # tools/linux/build-deps.sh for Linux). Without them WebTransport stays off.
++    if (USE_SUMMIT)
 +        list(APPEND WebKit_SOURCES
 +            NetworkProcess/webtransport/haiku/NetworkTransportSessionHaiku.cpp
 +            NetworkProcess/webtransport/haiku/NetworkTransportStreamHaiku.cpp
@@ -148945,14 +148966,14 @@ index c31803950d4d66cc02796e2cd192d50bb31994e5..640849f11ec62305d51527982cce3b9f
  RefPtr<WebKit::WebExtension> webkitWebExtensionToImpl(WebKitWebExtension*);
  
 diff --git a/Source/WebKit/UIProcess/API/glib/WebKitWebView.cpp b/Source/WebKit/UIProcess/API/glib/WebKitWebView.cpp
-index 997b8ca09f58c40ae9180136cbd2e9cdcc669d2c..725f91a0738623fa66bf994f93ca323b5f288b20 100644
+index 997b8ca09f58c40ae9180136cbd2e9cdcc669d2c..59b754eb5a34931297ea28536caed39054a32825 100644
 --- a/Source/WebKit/UIProcess/API/glib/WebKitWebView.cpp
 +++ b/Source/WebKit/UIProcess/API/glib/WebKitWebView.cpp
 @@ -71,9 +71,15 @@
  #include "WebKitWebResourcePrivate.h"
  #include "WebKitWebViewInternal.h"
  #include "WebKitWebViewPrivate.h"
-+#if PLATFORM(WPE) && OS(ANDROID)
++#if PLATFORM(WPE) && USE(SUMMIT)
 +#include "SummitWebPagePreferences.h"
 +#endif
  #include "WebKitWebViewSessionStatePrivate.h"
@@ -149010,8 +149031,8 @@ index 997b8ca09f58c40ae9180136cbd2e9cdcc669d2c..725f91a0738623fa66bf994f93ca323b
      return !!webView->priv->loadObserver;
  }
  
-+#if PLATFORM(WPE) && OS(ANDROID)
-+// Summit for Android: the web features Summit's pages have on air/OS, put on
++#if PLATFORM(WPE) && USE(SUMMIT)
++// Summit on WPE (Android, Linux): the web features Summit's pages have on air/OS, put on
 +// each settings object's preferences once, before the app changes any of
 +// them. A page made by window.open() takes its view's own settings, which
 +// webkitWebViewCreatePageConfiguration() never saw: without this, popups
@@ -149026,7 +149047,7 @@ index 997b8ca09f58c40ae9180136cbd2e9cdcc669d2c..725f91a0738623fa66bf994f93ca323b
 +}
 +#endif
 +
-+#if PLATFORM(WPE) && OS(ANDROID)
++#if PLATFORM(WPE) && USE(SUMMIT)
 +static void applySummitAutomationPreferences(WebKitWebView* webView, WebKitSettings* settings)
 +{
 +#if ENABLE(MEDIA_STREAM)
@@ -149052,7 +149073,7 @@ index 997b8ca09f58c40ae9180136cbd2e9cdcc669d2c..725f91a0738623fa66bf994f93ca323b
  
      Ref page = getPage(webView);
      WebKitSettings* settings = webView->priv->settings.get();
-+#if PLATFORM(WPE) && OS(ANDROID)
++#if PLATFORM(WPE) && USE(SUMMIT)
 +    applySummitWebPagePreferencesOnce(settings);
 +    applySummitAutomationPreferences(webView, settings);
 +#endif
@@ -149063,8 +149084,8 @@ index 997b8ca09f58c40ae9180136cbd2e9cdcc669d2c..725f91a0738623fa66bf994f93ca323b
      auto pageConfiguration = API::PageConfiguration::create();
      pageConfiguration->setProcessPool(&webkitWebContextGetProcessPool(priv->context.get()));
      pageConfiguration->setPreferences(webkitSettingsGetPreferences(priv->settings.get()));
-+#if PLATFORM(WPE) && OS(ANDROID)
-+    // Summit for Android: the web features Summit's pages have on air/OS.
++#if PLATFORM(WPE) && USE(SUMMIT)
++    // Summit on WPE (Android, Linux): the web features Summit's pages have on air/OS.
 +    applySummitWebPagePreferencesOnce(priv->settings.get());
 +    applySummitAutomationPreferences(webView, priv->settings.get());
 +#endif
@@ -269682,13 +269703,24 @@ index 0000000000000000000000000000000000000000..e305b16e23335a0604dfd568802fe3b3
 +    SET_AND_EXPOSE_TO_BUILD(USE_SUMMIT_EXTENSIONS ON)
 +endif ()
 diff --git a/Source/cmake/OptionsWPE.cmake b/Source/cmake/OptionsWPE.cmake
-index 4e3043d6e2a063a9d12bb4865efeb5e523839414..febd583bb18c023e15fbc0675838d95d85ccbfdc 100644
+index 4e3043d6e2a063a9d12bb4865efeb5e523839414..3f8cf6774aa71233c293f856db6714bbd17ebeaf 100644
 --- a/Source/cmake/OptionsWPE.cmake
 +++ b/Source/cmake/OptionsWPE.cmake
-@@ -29,6 +29,46 @@ if (NOT TARGET SQLite3::SQLite3) # CMake < 4.3
+@@ -29,6 +29,53 @@ if (NOT TARGET SQLite3::SQLite3) # CMake < 4.3
      add_library(SQLite3::SQLite3 ALIAS SQLite::SQLite3)
  endif ()
  
++# Summit on WPE: Summit for Android (ANDROID) and Summit for Linux
++# (SUMMIT_LINUX, tools/linux/build-engine.sh: WPE under Summit's GNOME and KDE
++# interfaces). Both get Summit's engine work (USE(SUMMIT)), its WebExtensions
++# and libwebrtc, as the Haiku port has them.
++option(SUMMIT_LINUX "Build Summit's engine for Linux" OFF)
++if (ANDROID OR SUMMIT_LINUX)
++    set(SUMMIT_WPE ON)
++else ()
++    set(SUMMIT_WPE OFF)
++endif ()
++
 +# Summit for Android: profile-guided optimization with Clang (as air/OS's
 +# engine has with GCC, SUMMIT_PROFILE_USE in OptionsHaiku.cmake).
 +# SUMMIT_ANDROID_PGO_GENERATE builds an instrumented engine whose processes
@@ -269710,53 +269742,51 @@ index 4e3043d6e2a063a9d12bb4865efeb5e523839414..febd583bb18c023e15fbc0675838d95d
 +    elseif (SUMMIT_ANDROID_PGO_USE)
 +        add_compile_options(-fprofile-use=${SUMMIT_ANDROID_PGO_USE} -Wno-profile-instr-unprofiled -Wno-profile-instr-out-of-date -Wno-backend-plugin)
 +    endif ()
++endif ()
++if (SUMMIT_LINUX)
++    # OpenSSL (WebCrypto, WebTransport's QUIC TLS) is linked in statically
++    # (tools/linux/build-deps.sh) and stays private to the engine: the system's
++    # libssl may be loaded beside it.
++    add_link_options("LINKER:--exclude-libs,libssl.a:libcrypto.a")
++endif ()
++if (SUMMIT_WPE)
 +    # Calls inside libWPEWebKit (WTF, JavaScriptCore and WebCore in one
 +    # library) to its exported functions go straight to them, not through
 +    # the PLT, as air/OS's engine links (OptionsHaiku.cmake: Speedometer +40%
-+    # there). Nothing interposes the engine's functions on Android.
++    # there). Nothing interposes the engine's functions in Summit.
 +    add_link_options(-Wl,-Bsymbolic-functions)
-+    # With ThinLTO (tools/android/build-engine.sh), whole-program
-+    # devirtualization: a virtual call whose class has only one
-+    # implementation in the library becomes a direct call that can be inlined
-+    # (the profile has no indirect-call data: value profiling is off).
-+    # Nothing outside libWPEWebKit sees its classes (the version script
-+    # exports no vtables), so they all qualify. C must split its LTO units
-+    # the same way (lld: "inconsistent LTO Unit splitting"). Speedometer 3.1
-+    # on a Snapdragon 8+ Gen 1: 11.42 against 11.28, six alternating rounds,
-+    # five ahead (summit#308).
-+    if (LTO_MODE)
-+        add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:-fwhole-program-vtables>" "$<$<COMPILE_LANGUAGE:C>:-fsplit-lto-unit>")
-+    endif ()
 +endif ()
 +
  if (ANDROID)
      find_package(Android REQUIRED COMPONENTS Android Log)
  
-@@ -158,8 +198,31 @@ WEBKIT_OPTION_DEPEND(ENABLE_WEBXR ENABLE_GAMEPAD)
+@@ -158,8 +205,33 @@ WEBKIT_OPTION_DEPEND(ENABLE_WEBXR ENABLE_GAMEPAD)
  
  include(GStreamerDependencies)
  
 +# Summit for Android: the device's motion sensors, as on air/OS
 +# (Source/WebKit/UIProcess/Sensors/android).
-+if (ANDROID)
++if (SUMMIT_WPE)
 +    # WebRTC through libwebrtc, as on air/OS (Source/ThirdParty/libwebrtc:
 +    # SUMMIT_WEBRTC_POSIX).
 +    WEBKIT_OPTION_DEFAULT_PORT_VALUE(ENABLE_WEB_RTC PRIVATE ON)
++endif ()
++if (ANDROID)
 +    WEBKIT_OPTION_DEFAULT_PORT_VALUE(ENABLE_DEVICE_ORIENTATION PRIVATE ON)
 +    WEBKIT_OPTION_DEFAULT_PORT_VALUE(ENABLE_GENERIC_SENSORS PRIVATE ON)
 +endif ()
 +
  WEBKIT_OPTION_END()
  
-+# Summit's engine (#if USE(SUMMIT)): on Android, WPE is Summit, with the web
-+# behaviour, layout and paint work of the Haiku port (OptionsHaiku.cmake).
-+if (ANDROID)
++# Summit's engine (#if USE(SUMMIT)): on Android and Linux, WPE is Summit, with
++# the web behaviour, layout and paint work of the Haiku port (OptionsHaiku.cmake).
++if (SUMMIT_WPE)
 +    SET_AND_EXPOSE_TO_BUILD(USE_SUMMIT ON)
 +endif ()
 +
-+# Summit: on Android, WebExtensions are Summit's implementation, shared with
-+# the Haiku port (Source/WebKit/SummitExtensions.cmake).
-+if (ANDROID AND ENABLE_WK_WEB_EXTENSIONS)
++# Summit: on Android and Linux, WebExtensions are Summit's implementation,
++# shared with the Haiku port (Source/WebKit/SummitExtensions.cmake).
++if (SUMMIT_WPE AND ENABLE_WK_WEB_EXTENSIONS)
 +    SET_AND_EXPOSE_TO_BUILD(USE_SUMMIT_EXTENSIONS ON)
 +    add_definitions(-DENABLE_WK_WEB_EXTENSIONS_OFFSCREEN=1)
 +endif ()

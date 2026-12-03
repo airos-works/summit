@@ -1,0 +1,77 @@
+// Summit for Linux: the downloads list both interfaces show (a panel of the
+// window, as other browsers have): the engine's downloads as they go, and the
+// finished ones of earlier runs, kept as air/OS keeps them (core/DownloadHistory,
+// downloads.json; private windows' downloads are never written there).
+#pragma once
+
+#include "core/DownloadHistory.h"
+
+#include <wpe/webkit.h>
+
+#include <cstdint>
+#include <filesystem>
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace summit::desktop {
+
+class Browser;
+
+class Downloads {
+public:
+    struct Item {
+        uint64_t id = 0;
+        summit::DownloadRecord record;
+        bool isPrivate = false;
+        // While it runs: the engine's download, and its recent speed.
+        WebKitDownload* download = nullptr;
+        double rate = 0;
+        int64_t sampleTime = 0;
+        uint64_t sampleBytes = 0;
+        bool cancelled = false;
+    };
+
+    explicit Downloads(Browser&);
+    ~Downloads();
+
+    // The list of earlier runs (newest first).
+    void load(const std::filesystem::path& file);
+    // A download the engine started (in a private window's session or not).
+    void track(WebKitDownload*, bool isPrivate);
+
+    // Newest first.
+    const std::vector<std::unique_ptr<Item>>& items() const { return fItems; }
+    const Item* find(uint64_t id) const;
+    // The second line of its row (core/DownloadText).
+    std::string statusText(const Item&) const;
+    // How much has arrived, 0 to 1; -1 when the size is unknown.
+    double fraction(const Item&) const;
+    bool running() const;
+
+    void cancel(uint64_t id);
+    // Starts a failed or cancelled download again.
+    void retry(uint64_t id);
+    // The file with its application, or the folder with the file selected.
+    void open(uint64_t id);
+    void show(uint64_t id);
+    void remove(uint64_t id);
+    // Forgets the downloads that are not running.
+    void clear();
+
+private:
+    Item* findItem(uint64_t id);
+    Item* itemFor(WebKitDownload*);
+    void finish(Item&);
+    void changedSoon();
+    void notify();
+    void save();
+
+    Browser& fBrowser;
+    std::filesystem::path fFile;
+    std::vector<std::unique_ptr<Item>> fItems;
+    uint64_t fNextId = 1;
+    guint fNotifySource = 0;
+};
+
+} // namespace summit::desktop

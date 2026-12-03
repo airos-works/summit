@@ -1,0 +1,83 @@
+# Summit for Linux: the shared core (src/core), the browser both desktops
+# share (common/) and the two interfaces, GNOME's (gnome/, GTK 4 and
+# libadwaita) and KDE's (kde/, Qt 6), on the engine built by
+# tools/linux/build-engine.sh (WPE WebKit with Summit's engine work).
+#
+#   tools/linux/run.sh tools/linux/build-app.sh <x86_64|arm64>
+cmake_minimum_required(VERSION 3.25)
+project(SummitLinux VERSION 0.1.0 LANGUAGES C CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS ON)
+get_filename_component(SUMMIT_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/.." ABSOLUTE)
+
+option(SUMMIT_GNOME "Build the GNOME interface (GTK 4, libadwaita)" ON)
+option(SUMMIT_KDE "Build the KDE interface (Qt 6)" ON)
+set(SUMMIT_VERSION "${PROJECT_VERSION}" CACHE STRING "The version About shows")
+set(SUMMIT_PREFIX "/opt/summit" CACHE PATH "Where Summit is installed")
+
+find_package(PkgConfig REQUIRED)
+# The engine (in /opt/summit) and the GLib stack it is built on.
+pkg_check_modules(SUMMIT_ENGINE REQUIRED IMPORTED_TARGET wpe-webkit-2.0 wpe-platform-2.0)
+pkg_check_modules(SUMMIT_GLIB REQUIRED IMPORTED_TARGET glib-2.0 gio-2.0 gio-unix-2.0 epoxy xkbcommon)
+# The libraries built from source (tools/linux/build-deps.sh): OpenSSL's
+# libssl, libcrypto and libcurl, all static (libcurl needs both).
+set(OPENSSL_USE_STATIC_LIBS TRUE)
+find_package(OpenSSL REQUIRED COMPONENTS Crypto SSL)
+find_package(ZLIB REQUIRED)
+find_library(SUMMIT_CURL_LIBRARY NAMES libcurl.a PATHS /opt/summit-deps/lib REQUIRED)
+find_path(SUMMIT_CURL_INCLUDE curl/curl.h PATHS /opt/summit-deps/include REQUIRED NO_DEFAULT_PATH)
+
+# ---------------------------------------------------------------- the shared core
+
+file(STRINGS "${SUMMIT_ROOT}/vendor/cld2/sources.list" SUMMIT_CLD2_SOURCES)
+list(TRANSFORM SUMMIT_CLD2_SOURCES PREPEND "${SUMMIT_ROOT}/vendor/cld2/")
+add_library(summit_cld2 STATIC ${SUMMIT_CLD2_SOURCES})
+target_compile_options(summit_cld2 PRIVATE -w -Wno-c++11-narrowing)
+set_target_properties(summit_cld2 PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
+# Every file, as air/OS's Makefile and Android's CMakeLists build it.
+file(GLOB SUMMIT_CORE_SOURCES CONFIGURE_DEPENDS "${SUMMIT_ROOT}/src/core/*.cpp")
+add_library(summit_core STATIC ${SUMMIT_CORE_SOURCES})
+target_include_directories(summit_core PUBLIC "${SUMMIT_ROOT}/src" "${SUMMIT_ROOT}/vendor" PRIVATE "${SUMMIT_CURL_INCLUDE}")
+target_compile_definitions(summit_core PRIVATE SUMMIT_LINUX_DESKTOP=1 CURL_STATICLIB)
+target_compile_options(summit_core PRIVATE -Wall -Wno-unused-parameter)
+target_link_libraries(summit_core PUBLIC "${SUMMIT_CURL_LIBRARY}" OpenSSL::SSL OpenSSL::Crypto ZLIB::ZLIB ${CMAKE_DL_LIBS} PRIVATE summit_cld2)
+
+# ---------------------------------------------------------------- the shared browser
+
+add_library(summit_desktop STATIC common/Browser.cpp common/Downloads.cpp common/Extensions.cpp common/Keymap.cpp)
+target_include_directories(summit_desktop PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+target_compile_options(summit_desktop PRIVATE -Wall -Wno-unused-parameter)
+target_link_libraries(summit_desktop PUBLIC summit_core PkgConfig::SUMMIT_ENGINE PkgConfig::SUMMIT_GLIB)
+
+# The engine's libraries are in /opt/summit/lib, and so are those Summit
+# ships with it (tools/linux/package.sh).
+set(CMAKE_INSTALL_RPATH "${SUMMIT_PREFIX}/lib")
+set(CMAKE_BUILD_WITH_INSTALL_RPATH ON)
+
+# ---------------------------------------------------------------- GNOME
+
+if (SUMMIT_GNOME)
+    pkg_check_modules(SUMMIT_ADWAITA REQUIRED IMPORTED_TARGET gtk4>=4.14 libadwaita-1>=1.5)
+    add_executable(summit-gnome gnome/main.cpp gnome/BrowserWindow.cpp gnome/BrowserWindowDownloads.cpp gnome/BrowserWindowExtensions.cpp gnome/WebViewWidget.cpp)
+    target_compile_definitions(summit-gnome PRIVATE SUMMIT_VERSION="${SUMMIT_VERSION}")
+    target_compile_options(summit-gnome PRIVATE -Wall -Wno-unused-parameter -Wno-missing-field-initializers)
+    target_link_libraries(summit-gnome PRIVATE summit_desktop PkgConfig::SUMMIT_ADWAITA)
+    install(TARGETS summit-gnome RUNTIME DESTINATION bin)
+endif ()
+
+# ---------------------------------------------------------------- KDE
+
+if (SUMMIT_KDE)
+    # Qt 6.4 (Ubuntu 24.04) and later; public API only, so the build runs on
+    # every later Qt 6 (Plasma 6 has 6.6 and later).
+    find_package(Qt6 6.4 REQUIRED COMPONENTS Widgets OpenGL OpenGLWidgets)
+    set(CMAKE_AUTOMOC ON)
+    add_executable(summit-kde kde/main.cpp kde/BrowserWindow.cpp kde/BrowserWindowDownloads.cpp kde/BrowserWindowExtensions.cpp kde/WebViewWidget.cpp kde/WPEDisplayQt.cpp)
+    target_compile_definitions(summit-kde PRIVATE SUMMIT_VERSION="${SUMMIT_VERSION}" QT_NO_KEYWORDS)
+    target_compile_options(summit-kde PRIVATE -Wall -Wno-unused-parameter -Wno-missing-field-initializers)
+    target_link_libraries(summit-kde PRIVATE summit_desktop Qt6::Widgets Qt6::OpenGL Qt6::OpenGLWidgets)
+    install(TARGETS summit-kde RUNTIME DESTINATION bin)
+endif ()

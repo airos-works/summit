@@ -1,0 +1,17 @@
+#!/bin/sh
+# Summit: starts the interface made for this desktop, of those installed
+# (summit-kde on KDE Plasma and LXQt, summit-gnome elsewhere).
+# SUMMIT_SHELL=gnome or kde chooses one.
+dir=$(dirname "$(readlink -f "$0")")
+shell=${SUMMIT_SHELL:-}
+if [ -z "$shell" ]; then
+    case ":${XDG_CURRENT_DESKTOP:-}:" in
+        *:KDE:*|*:LXQt:*) shell=kde ;;
+        *) shell=gnome ;;
+    esac
+fi
+for candidate in "$shell" gnome kde; do
+    [ -x "$dir/summit-$candidate" ] && exec "$dir/summit-$candidate" "$@"
+done
+echo "summit: no interface installed (install summit-browser-gnome or summit-browser-kde)" >&2
+exit 1

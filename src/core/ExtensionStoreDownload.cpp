@@ -65,6 +65,16 @@ void Get(const std::string& url, Transfer& transfer)
     // Conscrypt copy (Android 14 and later), else the system's.
     curl_easy_setopt(handle, CURLOPT_CAPATH, access("/apex/com.android.conscrypt/cacerts", R_OK) == 0
         ? "/apex/com.android.conscrypt/cacerts" : "/system/etc/security/cacerts");
+#elif defined(SUMMIT_LINUX_DESKTOP)
+    // Summit for Linux links its own libcurl, built without a bundle path:
+    // the distribution's trusted roots (Debian and Ubuntu, Fedora, openSUSE).
+    for (const char* bundle : {"/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt",
+             "/etc/ssl/ca-bundle.pem", "/etc/ssl/cert.pem"}) {
+        if (access(bundle, R_OK) == 0) {
+            curl_easy_setopt(handle, CURLOPT_CAINFO, bundle);
+            break;
+        }
+    }
 #endif
     curl_easy_setopt(handle, CURLOPT_WRITEFUNCTION, Write);
     curl_easy_setopt(handle, CURLOPT_WRITEDATA, &transfer);

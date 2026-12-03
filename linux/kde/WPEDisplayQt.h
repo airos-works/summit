@@ -1,0 +1,25 @@
+// Summit for KDE: the WPE Platform for Qt 6 (WPEDisplayQt.cpp), as the page
+// widget (WebViewWidget) uses it.
+#pragma once
+
+#include <QString>
+#include <QVariant>
+
+#include <wpe/wpe-platform.h>
+
+class QWidget;
+
+namespace summit::kde {
+
+class WebViewWidget;
+
+WPEDisplay* wpeDisplayQt();
+// The widget that shows the view (null when it goes).
+void attachWidget(WPEView*, WebViewWidget*);
+// The view's toplevel follows window (the widget's window).
+void bindToplevel(WPEView*, QWidget* window);
+// What Qt's input method did (QInputMethodEvent), for the page.
+void inputMethodCommit(WPEInputMethodContext*, const QString& commit, const QString& preedit, int cursor);
+QVariant inputMethodQuery(WPEInputMethodContext*, Qt::InputMethodQuery);
+
+} // namespace summit::kde

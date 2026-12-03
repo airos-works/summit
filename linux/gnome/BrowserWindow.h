@@ -1,0 +1,116 @@
+// Summit for GNOME: a browser window (libadwaita), the interface of one
+// summit::desktop::Window of the shared browser (linux/common/Browser.h).
+#pragma once
+
+#include "common/Browser.h"
+
+#include <adwaita.h>
+
+namespace summit::gnome {
+
+class BrowserWindow final : public summit::desktop::WindowDelegate {
+public:
+    // A window with no tabs yet (the caller opens them on window()).
+    static BrowserWindow* create(AdwApplication*, bool isPrivate);
+    GtkWindow* gtkWindow() const { return GTK_WINDOW(fWindow); }
+    summit::desktop::Window& window() const { return *fModel; }
+    void present();
+
+    // WindowDelegate
+    void tabInserted(summit::desktop::Tab&, size_t index) override;
+    void tabRemoving(summit::desktop::Tab&) override;
+    void tabSelected(summit::desktop::Tab&) override;
+    void tabChanged(summit::desktop::Tab&, unsigned changes) override;
+    void pageCreated(summit::desktop::Tab&) override;
+    void pageDestroying(summit::desktop::Tab&) override;
+    void tabMoved(summit::desktop::Tab&, size_t index) override;
+    void windowEmptied() override;
+    void fullscreenChanged(summit::desktop::Tab&, bool fullscreen) override;
+    void showPermissionPrompt(summit::desktop::PermissionPrompt&) override;
+    void permissionPromptCancelled(summit::desktop::PermissionPrompt&) override;
+    bool showScriptDialog(summit::desktop::Tab&, WebKitScriptDialog*) override;
+    bool showFileChooser(summit::desktop::Tab&, WebKitFileChooserRequest*) override;
+    bool showOptionMenu(summit::desktop::Tab&, WebKitOptionMenu*, const WebKitRectangle&) override;
+    bool showContextMenu(summit::desktop::ContextMenuInfo&) override;
+    bool showColorChooser(summit::desktop::Tab&, WebKitColorChooserRequest*) override;
+    bool authenticate(summit::desktop::Tab&, WebKitAuthenticationRequest*) override;
+    void focusAddressField() override;
+    void extensionsChanged() override;
+    void extensionActionsChanged() override;
+    void extensionStatus(const std::string&) override;
+    void showExtensionPopup(const summit::desktop::Extensions::Popup&) override;
+    void closeExtensionPopup(const summit::desktop::Extensions::Popup&) override;
+    void resizeExtensionPopup(const summit::desktop::Extensions::Popup&, int width, int height) override;
+    void showExtensionApproval(const summit::desktop::Extensions::Pending&) override;
+    void showExtensions() override;
+    void presentWindow() override { present(); }
+    void setWindowState(const std::string&) override;
+    void setWindowSize(double width, double height) override;
+    void bookmarksChanged() override { updateToolbar(); }
+    void downloadsChanged() override;
+    void downloadStarted() override;
+
+private:
+    BrowserWindow() = default;
+    ~BrowserWindow() override = default;
+    void build(AdwApplication*, bool isPrivate);
+    void installActions();
+    summit::desktop::Tab* selectedTab() const;
+    summit::desktop::Tab* tabForPage(AdwTabPage*) const;
+    AdwTabPage* pageForTab(const summit::desktop::Tab&) const;
+    GtkWidget* tabContainer(const summit::desktop::Tab&) const;
+    void updateToolbar();
+    void updateAddress(bool force = false);
+    void updateTabPage(summit::desktop::Tab&);
+    void updateSuggestions();
+    void hideSuggestions();
+    bool addressHasFocus() const;
+    void activateAddress();
+    void showFindBar(bool show);
+    void find(bool forward, bool again);
+    GtkWidget* showMenu(GtkWidget* parent, GMenuModel*, double x, double y);
+    void closed();
+    // Extensions (BrowserWindowExtensions.cpp).
+    void installExtensionActions();
+    void fillExtensionsList();
+    void toast(const std::string&, int seconds = 4);
+    // Downloads (BrowserWindowDownloads.cpp).
+    GtkWidget* buildDownloadsButton();
+    void fillDownloads();
+    void showDownloads();
+
+    GtkWidget* fWindow = nullptr; // AdwApplicationWindow
+    summit::desktop::Window* fModel = nullptr;
+    GtkWidget* fToolbarView = nullptr;
+    GtkWidget* fTabView = nullptr; // AdwTabView
+    GtkWidget* fTabBar = nullptr;
+    GtkWidget* fBack = nullptr;
+    GtkWidget* fForward = nullptr;
+    GtkWidget* fReload = nullptr;
+    GtkWidget* fAddress = nullptr; // GtkEntry
+    GtkWidget* fBookmark = nullptr;
+    GtkWidget* fSuggestions = nullptr; // GtkPopover
+    GtkWidget* fSuggestionList = nullptr; // GtkListBox
+    GtkWidget* fStatus = nullptr; // link under the pointer
+    GtkWidget* fFindBar = nullptr; // GtkSearchBar
+    GtkWidget* fFindEntry = nullptr;
+    GtkWidget* fFindCount = nullptr;
+    GtkWidget* fBanner = nullptr; // permission prompts (AdwBanner)
+    summit::desktop::PermissionPrompt* fPrompt = nullptr;
+    bool fEditingAddress = false;
+    bool fSettingAddress = false;
+    bool fFullscreenPage = false;
+    std::string fTypedAddress;
+    GtkWidget* fActionButtons = nullptr; // GtkBox: the extensions' actions
+    GtkWidget* fPopup = nullptr; // GtkPopover: an action's popup
+    GtkWidget* fExtensionsDialog = nullptr; // AdwDialog
+    GtkWidget* fExtensionsPage = nullptr; // AdwPreferencesPage
+    GtkWidget* fExtensionsGroup = nullptr; // AdwPreferencesGroup
+    GtkWidget* fDownloadsButton = nullptr; // GtkMenuButton
+    GtkWidget* fDownloadsList = nullptr; // GtkListBox in its popover
+};
+
+// The extensions' items of a context menu, added to menu.
+void AppendExtensionMenus(GMenu* menu, const std::vector<summit::desktop::Extensions::ExtensionMenu>&);
+
+} // namespace summit::gnome

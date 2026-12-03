@@ -1,0 +1,554 @@
+// Summit for KDE: a page in a Qt widget (WebViewWidget.h).
+#include "WebViewWidget.h"
+
+#include "WPEDisplayQt.h"
+#include "common/Browser.h"
+#include "common/Keymap.h"
+
+#include <QCursor>
+#include <QGuiApplication>
+#include <QImage>
+#include <QInputMethodEvent>
+#include <QKeyEvent>
+#include <QMouseEvent>
+#include <QPixmap>
+#include <QTouchEvent>
+#include <QWheelEvent>
+
+#include <epoxy/egl.h>
+#include <epoxy/gl.h>
+
+#include <cmath>
+#include <cstring>
+#include <poll.h>
+#include <unistd.h>
+
+namespace summit::kde {
+
+namespace {
+
+WPEModifiers wpeModifiers(Qt::KeyboardModifiers keys, Qt::MouseButtons buttons = Qt::NoButton)
+{
+    unsigned modifiers = 0;
+    if (keys & Qt::ControlModifier)
+        modifiers |= WPE_MODIFIER_KEYBOARD_CONTROL;
+    if (keys & Qt::ShiftModifier)
+        modifiers |= WPE_MODIFIER_KEYBOARD_SHIFT;
+    if (keys & Qt::AltModifier)
+        modifiers |= WPE_MODIFIER_KEYBOARD_ALT;
+    if (keys & Qt::MetaModifier)
+        modifiers |= WPE_MODIFIER_KEYBOARD_META;
+    if (buttons & Qt::LeftButton)
+        modifiers |= WPE_MODIFIER_POINTER_BUTTON1;
+    if (buttons & Qt::MiddleButton)
+        modifiers |= WPE_MODIFIER_POINTER_BUTTON2;
+    if (buttons & Qt::RightButton)
+        modifiers |= WPE_MODIFIER_POINTER_BUTTON3;
+    return static_cast<WPEModifiers>(modifiers);
+}
+
+guint wpeButton(Qt::MouseButton button)
+{
+    switch (button) {
+    case Qt::LeftButton:
+        return 1;
+    case Qt::MiddleButton:
+        return 2;
+    case Qt::RightButton:
+        return 3;
+    default:
+        return 0;
+    }
+}
+
+WPEInputSource wpeSource(const QInputEvent* event)
+{
+    const QInputDevice* device = event->device();
+    switch (device ? device->type() : QInputDevice::DeviceType::Mouse) {
+    case QInputDevice::DeviceType::TouchScreen:
+        return WPE_INPUT_SOURCE_TOUCHSCREEN;
+    case QInputDevice::DeviceType::TouchPad:
+        return WPE_INPUT_SOURCE_TOUCHPAD;
+    case QInputDevice::DeviceType::Stylus:
+    case QInputDevice::DeviceType::Airbrush:
+        return WPE_INPUT_SOURCE_PEN;
+    case QInputDevice::DeviceType::Keyboard:
+        return WPE_INPUT_SOURCE_KEYBOARD;
+    default:
+        return WPE_INPUT_SOURCE_MOUSE;
+    }
+}
+
+// CSS cursor names (as WebKit gives them) and Qt's shapes.
+Qt::CursorShape cursorShape(const char* name)
+{
+    struct Entry {
+        const char* name;
+        Qt::CursorShape shape;
+    };
+    static const Entry entries[] = {
+        { "default", Qt::ArrowCursor }, { "pointer", Qt::PointingHandCursor }, { "text", Qt::IBeamCursor },
+        { "vertical-text", Qt::IBeamCursor }, { "wait", Qt::WaitCursor }, { "progress", Qt::BusyCursor },
+        { "help", Qt::WhatsThisCursor }, { "crosshair", Qt::CrossCursor }, { "move", Qt::SizeAllCursor },
+        { "all-scroll", Qt::SizeAllCursor }, { "not-allowed", Qt::ForbiddenCursor }, { "no-drop", Qt::ForbiddenCursor },
+        { "grab", Qt::OpenHandCursor }, { "grabbing", Qt::ClosedHandCursor }, { "col-resize", Qt::SplitHCursor },
+        { "row-resize", Qt::SplitVCursor }, { "ew-resize", Qt::SizeHorCursor }, { "e-resize", Qt::SizeHorCursor },
+        { "w-resize", Qt::SizeHorCursor }, { "ns-resize", Qt::SizeVerCursor }, { "n-resize", Qt::SizeVerCursor },
+        { "s-resize", Qt::SizeVerCursor }, { "nesw-resize", Qt::SizeBDiagCursor }, { "ne-resize", Qt::SizeBDiagCursor },
+        { "sw-resize", Qt::SizeBDiagCursor }, { "nwse-resize", Qt::SizeFDiagCursor }, { "nw-resize", Qt::SizeFDiagCursor },
+        { "se-resize", Qt::SizeFDiagCursor }, { "copy", Qt::DragCopyCursor }, { "alias", Qt::DragLinkCursor },
+        { "context-menu", Qt::ArrowCursor }, { "cell", Qt::CrossCursor }, { "zoom-in", Qt::CrossCursor },
+        { "zoom-out", Qt::CrossCursor }, { "none", Qt::BlankCursor },
+    };
+    for (const auto& entry : entries) {
+        if (name && !strcmp(name, entry.name))
+            return entry.shape;
+    }
+    return Qt::ArrowCursor;
+}
+
+void releaseBuffer(WPEView* view, WPEBuffer*& buffer)
+{
+    if (!buffer)
+        return;
+    if (view)
+        wpe_view_buffer_released(view, buffer);
+    g_object_unref(buffer);
+    buffer = nullptr;
+}
+
+} // namespace
+
+WebViewWidget::WebViewWidget(WebKitWebView* webView, QWidget* parent)
+    : QOpenGLWidget(parent)
+    , m_webView(WEBKIT_WEB_VIEW(g_object_ref(webView)))
+    , m_view(webkit_web_view_get_wpe_view(webView))
+{
+    setFocusPolicy(Qt::StrongFocus);
+    setMouseTracking(true);
+    setAttribute(Qt::WA_AcceptTouchEvents);
+    setAttribute(Qt::WA_InputMethodEnabled);
+    setAttribute(Qt::WA_OpaquePaintEvent);
+    setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
+    attachWidget(m_view, this);
+    connect(this, &QOpenGLWidget::frameSwapped, this, &WebViewWidget::frameSwapped);
+}
+
+WebViewWidget::~WebViewWidget()
+{
+    attachWidget(m_view, nullptr);
+    flushRendered();
+    makeCurrent();
+    if (m_texture)
+        glDeleteTextures(1, &m_texture);
+    m_blitter.destroy();
+    doneCurrent();
+    releaseBuffer(m_view, m_previous);
+    releaseBuffer(m_view, m_pending);
+    releaseBuffer(m_view, m_current);
+    g_clear_object(&m_imContext);
+    g_object_unref(m_webView);
+}
+
+void WebViewWidget::setInputMethodContext(WPEInputMethodContext* context)
+{
+    g_set_object(&m_imContext, context);
+}
+
+// ---------------------------------------------------------------- frames
+
+void WebViewWidget::present(WPEBuffer* buffer, const WPERectangle*, unsigned)
+{
+    // A frame whose GPU work may still run waits for it (drivers without
+    // implicit synchronization); most are done by now.
+    int fence = wpe_buffer_take_rendering_fence(buffer);
+    if (fence >= 0) {
+        struct pollfd poller { fence, POLLIN, 0 };
+        poll(&poller, 1, 100);
+        ::close(fence);
+    }
+    if (!isVisible()) {
+        wpe_view_buffer_rendered(m_view, buffer);
+        wpe_view_buffer_released(m_view, buffer);
+        return;
+    }
+    // A frame not painted yet is replaced: it counts as shown.
+    if (m_pending) {
+        wpe_view_buffer_rendered(m_view, m_pending);
+        releaseBuffer(m_view, m_pending);
+    }
+    m_pending = WPE_BUFFER(g_object_ref(buffer));
+    update();
+}
+
+void WebViewWidget::initializeGL()
+{
+    initializeOpenGLFunctions();
+    m_blitter.create();
+}
+
+void WebViewWidget::resizeGL(int, int) { }
+
+unsigned WebViewWidget::textureForBuffer(WPEBuffer* buffer)
+{
+    if (m_textureBuffer == buffer && m_texture)
+        return m_texture;
+    if (!m_texture)
+        glGenTextures(1, &m_texture);
+    glBindTexture(GL_TEXTURE_2D, m_texture);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    bool done = false;
+    if (WPE_IS_BUFFER_DMA_BUF(buffer)) {
+        // The engine's frame as it is (WPE caches the EGLImage in the buffer).
+        GError* error = nullptr;
+        if (EGLImage image = wpe_buffer_import_to_egl_image(buffer, &error)) {
+            glEGLImageTargetTexture2DOES(GL_TEXTURE_2D, image);
+            done = true;
+        } else {
+            static bool warned;
+            if (!warned)
+                g_warning("Summit: Qt's EGL cannot import the engine's frames: %s", error ? error->message : "?");
+            warned = true;
+            g_clear_error(&error);
+        }
+    }
+    if (!done) {
+        GBytes* pixels = nullptr;
+        int stride = 0;
+        GLenum format = GL_RGBA;
+        if (WPE_IS_BUFFER_SHM(buffer)) {
+            pixels = wpe_buffer_shm_get_data(WPE_BUFFER_SHM(buffer));
+            stride = wpe_buffer_shm_get_stride(WPE_BUFFER_SHM(buffer));
+            format = GL_BGRA;
+        } else {
+            GError* error = nullptr;
+            pixels = wpe_buffer_import_to_pixels(buffer, &error);
+            stride = wpe_buffer_get_width(buffer) * 4;
+            g_clear_error(&error);
+        }
+        if (pixels) {
+            glPixelStorei(GL_UNPACK_ROW_LENGTH, stride / 4);
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, wpe_buffer_get_width(buffer), wpe_buffer_get_height(buffer), 0, format,
+                GL_UNSIGNED_BYTE, g_bytes_get_data(pixels, nullptr));
+            glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+        }
+    }
+    m_textureBuffer = buffer;
+    return m_texture;
+}
+
+void WebViewWidget::paintGL()
+{
+    if (m_pending) {
+        // The frame shown until now is let go once this one is on screen.
+        if (m_current) {
+            releaseBuffer(m_view, m_previous);
+            m_previous = m_current;
+        }
+        m_current = m_pending;
+        m_pending = nullptr;
+        m_renderedPending = m_current;
+    }
+    glClearColor(1, 1, 1, 1);
+    glClear(GL_COLOR_BUFFER_BIT);
+    if (!m_current)
+        return;
+    unsigned texture = textureForBuffer(m_current);
+    if (!texture)
+        return;
+    qreal ratio = devicePixelRatioF();
+    QSize viewport(std::lround(width() * ratio), std::lround(height() * ratio));
+    glViewport(0, 0, viewport.width(), viewport.height());
+    m_blitter.bind();
+    QMatrix4x4 target = QOpenGLTextureBlitter::targetTransform(QRectF(QPointF(0, 0), QSizeF(viewport)), QRect(QPoint(0, 0), viewport));
+    m_blitter.blit(texture, target, QOpenGLTextureBlitter::OriginTopLeft);
+    m_blitter.release();
+}
+
+void WebViewWidget::frameSwapped()
+{
+    flushRendered();
+    // The texture sampled the previous frame for the last time already.
+    releaseBuffer(m_view, m_previous);
+}
+
+void WebViewWidget::flushRendered()
+{
+    if (m_renderedPending && m_view) {
+        wpe_view_buffer_rendered(m_view, m_renderedPending);
+        m_renderedPending = nullptr;
+    }
+}
+
+void WebViewWidget::setCursorFromName(const char* name)
+{
+    setCursor(QCursor(cursorShape(name)));
+}
+
+void WebViewWidget::setCursorFromBytes(GBytes* bytes, unsigned width, unsigned height, unsigned stride, unsigned hotspotX, unsigned hotspotY)
+{
+    QImage image(static_cast<const uchar*>(g_bytes_get_data(bytes, nullptr)), width, height, stride, QImage::Format_ARGB32_Premultiplied);
+    setCursor(QCursor(QPixmap::fromImage(image.copy()), hotspotX, hotspotY));
+}
+
+// ---------------------------------------------------------------- input
+
+static void sendEvent(WPEView* view, WPEEvent* event)
+{
+    summit::desktop::UpdateKeymapModifiers(wpe_view_get_display(view), wpe_event_get_modifiers(event));
+    // chrome.idle: input is activity.
+    summit::desktop::Browser::shared().extensions().noteUserActivity();
+    wpe_view_event(view, event);
+    wpe_event_unref(event);
+}
+
+void WebViewWidget::sendButton(QMouseEvent* event, bool down)
+{
+    if (event->button() == Qt::BackButton || event->button() == Qt::ForwardButton) {
+        if (!down)
+            Q_EMIT navigationButton(event->button() == Qt::ForwardButton);
+        event->accept();
+        return;
+    }
+    guint button = wpeButton(event->button());
+    if (!button || !m_view)
+        return;
+    QPointF position = event->position();
+    m_lastPointer = position;
+    guint32 time = static_cast<guint32>(event->timestamp());
+    guint count = down ? wpe_view_compute_press_count(m_view, position.x(), position.y(), button, time)
+                       : wpe_view_get_press_count(m_view, button);
+    // The buttons held after this event, as WPE wants them.
+    sendEvent(m_view, wpe_event_pointer_button_new(down ? WPE_EVENT_POINTER_DOWN : WPE_EVENT_POINTER_UP, m_view, wpeSource(event),
+        time, wpeModifiers(event->modifiers(), event->buttons()), button, position.x(), position.y(), count));
+    event->accept();
+}
+
+void WebViewWidget::mousePressEvent(QMouseEvent* event)
+{
+    if (!hasFocus())
+        setFocus(Qt::MouseFocusReason);
+    sendButton(event, true);
+}
+
+void WebViewWidget::mouseReleaseEvent(QMouseEvent* event)
+{
+    sendButton(event, false);
+}
+
+void WebViewWidget::mouseDoubleClickEvent(QMouseEvent* event)
+{
+    // WPE counts presses itself (wpe_view_compute_press_count).
+    sendButton(event, true);
+}
+
+void WebViewWidget::mouseMoveEvent(QMouseEvent* event)
+{
+    if (!m_view)
+        return;
+    QPointF position = event->position();
+    QPointF delta = m_pointerInside ? position - m_lastPointer : QPointF();
+    m_lastPointer = position;
+    m_pointerInside = true;
+    sendEvent(m_view, wpe_event_pointer_move_new(WPE_EVENT_POINTER_MOVE, m_view, wpeSource(event), static_cast<guint32>(event->timestamp()),
+        wpeModifiers(event->modifiers(), event->buttons()), position.x(), position.y(), delta.x(), delta.y()));
+    event->accept();
+}
+
+void WebViewWidget::wheelEvent(QWheelEvent* event)
+{
+    if (!m_view)
+        return;
+    QPointF position = event->position();
+    double dx, dy;
+    gboolean precise;
+    if (!event->pixelDelta().isNull()) {
+        // Touchpads: pixels, in WPE's direction (as its Wayland platform gives them).
+        dx = event->pixelDelta().x();
+        dy = event->pixelDelta().y();
+        precise = TRUE;
+    } else {
+        // Wheels: notches (120 per notch; high-resolution wheels give parts of one).
+        dx = event->angleDelta().x() / 120.0;
+        dy = event->angleDelta().y() / 120.0;
+        precise = FALSE;
+    }
+    bool stop = event->phase() == Qt::ScrollEnd;
+    sendEvent(m_view, wpe_event_scroll_new(m_view, wpeSource(event), static_cast<guint32>(event->timestamp()),
+        wpeModifiers(event->modifiers(), event->buttons()), dx, dy, precise, stop && !dx && !dy, position.x(), position.y()));
+    event->accept();
+}
+
+void WebViewWidget::keyPressEvent(QKeyEvent* event)
+{
+    if (!m_view)
+        return;
+    // X keysyms (Qt gives the platform's on xcb and Wayland alike) and evdev keycodes.
+    guint keyval = event->nativeVirtualKey();
+    guint keycode = event->nativeScanCode();
+    sendEvent(m_view, wpe_event_keyboard_new(WPE_EVENT_KEYBOARD_KEY_DOWN, m_view, WPE_INPUT_SOURCE_KEYBOARD,
+        static_cast<guint32>(event->timestamp()), wpeModifiers(event->modifiers()), keycode, keyval));
+    event->accept();
+}
+
+void WebViewWidget::keyReleaseEvent(QKeyEvent* event)
+{
+    if (!m_view)
+        return;
+    sendEvent(m_view, wpe_event_keyboard_new(WPE_EVENT_KEYBOARD_KEY_UP, m_view, WPE_INPUT_SOURCE_KEYBOARD,
+        static_cast<guint32>(event->timestamp()), wpeModifiers(event->modifiers()), event->nativeScanCode(), event->nativeVirtualKey()));
+    event->accept();
+}
+
+bool WebViewWidget::event(QEvent* event)
+{
+    switch (event->type()) {
+    case QEvent::TouchBegin:
+    case QEvent::TouchUpdate:
+    case QEvent::TouchEnd:
+    case QEvent::TouchCancel: {
+        if (!m_view)
+            return false;
+        auto* touch = static_cast<QTouchEvent*>(event);
+        if (event->type() == QEvent::TouchBegin && !hasFocus())
+            setFocus(Qt::MouseFocusReason);
+        guint32 time = static_cast<guint32>(touch->timestamp());
+        for (const QEventPoint& point : touch->points()) {
+            WPEEventType type;
+            switch (point.state()) {
+            case QEventPoint::Pressed:
+                type = WPE_EVENT_TOUCH_DOWN;
+                break;
+            case QEventPoint::Updated:
+                type = WPE_EVENT_TOUCH_MOVE;
+                break;
+            case QEventPoint::Released:
+                type = WPE_EVENT_TOUCH_UP;
+                break;
+            default:
+                if (event->type() != QEvent::TouchCancel)
+                    continue;
+                type = WPE_EVENT_TOUCH_CANCEL;
+                break;
+            }
+            if (event->type() == QEvent::TouchCancel)
+                type = WPE_EVENT_TOUCH_CANCEL;
+            sendEvent(m_view, wpe_event_touch_new(type, m_view, WPE_INPUT_SOURCE_TOUCHSCREEN, time, wpeModifiers(touch->modifiers()),
+                point.id(), point.position().x(), point.position().y()));
+        }
+        event->accept();
+        return true;
+    }
+    case QEvent::ShortcutOverride: {
+        // Keys the page should have before the window's shortcuts: plain
+        // typing and editing keys (the window keeps Ctrl+T and the like).
+        auto* key = static_cast<QKeyEvent*>(event);
+        if (!(key->modifiers() & (Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier)) && key->key() != Qt::Key_F11
+            && key->key() != Qt::Key_F5 && key->key() != Qt::Key_F6 && key->key() != Qt::Key_F12) {
+            event->accept();
+            return true;
+        }
+        break;
+    }
+    case QEvent::ParentChange:
+    case QEvent::Show:
+        bindToplevel();
+        break;
+    default:
+        break;
+    }
+    return QOpenGLWidget::event(event);
+}
+
+void WebViewWidget::bindToplevel()
+{
+    if (m_view)
+        summit::kde::bindToplevel(m_view, window());
+}
+
+void WebViewWidget::focusInEvent(QFocusEvent* event)
+{
+    if (m_view)
+        wpe_view_focus_in(m_view);
+    QOpenGLWidget::focusInEvent(event);
+}
+
+void WebViewWidget::focusOutEvent(QFocusEvent* event)
+{
+    if (m_view)
+        wpe_view_focus_out(m_view);
+    QOpenGLWidget::focusOutEvent(event);
+}
+
+void WebViewWidget::enterEvent(QEnterEvent* event)
+{
+    if (!m_view)
+        return;
+    QPointF position = event->position();
+    m_lastPointer = position;
+    m_pointerInside = true;
+    sendEvent(m_view, wpe_event_pointer_move_new(WPE_EVENT_POINTER_ENTER, m_view, wpeSource(event), static_cast<guint32>(event->timestamp()),
+        wpeModifiers(event->modifiers(), event->buttons()), position.x(), position.y(), 0, 0));
+}
+
+void WebViewWidget::leaveEvent(QEvent*)
+{
+    if (!m_view)
+        return;
+    m_pointerInside = false;
+    sendEvent(m_view, wpe_event_pointer_move_new(WPE_EVENT_POINTER_LEAVE, m_view, WPE_INPUT_SOURCE_MOUSE, 0,
+        wpeModifiers(QGuiApplication::keyboardModifiers()), m_lastPointer.x(), m_lastPointer.y(), 0, 0));
+}
+
+void WebViewWidget::showEvent(QShowEvent* event)
+{
+    QOpenGLWidget::showEvent(event);
+    bindToplevel();
+    if (m_view) {
+        wpe_view_resized(m_view, width(), height());
+        wpe_view_map(m_view);
+    }
+}
+
+void WebViewWidget::hideEvent(QHideEvent* event)
+{
+    if (m_view)
+        wpe_view_unmap(m_view);
+    // Frames waiting to be shown count as shown: the engine draws no more.
+    if (m_pending) {
+        wpe_view_buffer_rendered(m_view, m_pending);
+        releaseBuffer(m_view, m_pending);
+    }
+    flushRendered();
+    QOpenGLWidget::hideEvent(event);
+}
+
+void WebViewWidget::contextMenuEvent(QContextMenuEvent* event)
+{
+    // The page decides (its "context-menu" signal reaches the browser).
+    event->accept();
+}
+
+void WebViewWidget::inputMethodEvent(QInputMethodEvent* event)
+{
+    int cursor = event->preeditString().size();
+    for (const auto& attribute : event->attributes()) {
+        if (attribute.type == QInputMethodEvent::Cursor)
+            cursor = attribute.start;
+    }
+    inputMethodCommit(m_imContext, event->commitString(), event->preeditString(), cursor);
+    event->accept();
+}
+
+QVariant WebViewWidget::inputMethodQuery(Qt::InputMethodQuery query) const
+{
+    if (query == Qt::ImEnabled)
+        return m_imContext != nullptr;
+    QVariant value = summit::kde::inputMethodQuery(m_imContext, query);
+    return value.isValid() ? value : QOpenGLWidget::inputMethodQuery(query);
+}
+
+} // namespace summit::kde

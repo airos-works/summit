@@ -1,0 +1,99 @@
+// Summit for KDE: the engine (WPE WebKit) inside Qt 6 widgets.
+//
+// The engine draws each page in its web process into DMA-BUF (or, without a
+// GPU, shared memory) buffers through the WPE Platform API. WPEDisplayQt is
+// the Qt platform for it; WebViewWidget shows a page's buffers (imported into
+// Qt's EGL context without a copy) and turns Qt's input, focus, size, scale
+// and window state into WPE's. Qt runs on EGL for this: main.cpp asks xcb for
+// its EGL integration, and Wayland always is EGL.
+#pragma once
+
+// libepoxy before Qt's OpenGL headers, which would include GL/gl.h.
+#include <epoxy/egl.h>
+#include <epoxy/gl.h>
+
+#include <QOpenGLFunctions>
+#include <QOpenGLTextureBlitter>
+#include <QOpenGLWidget>
+#include <QPointF>
+
+#include <wpe/webkit.h>
+#include <wpe/wpe-platform.h>
+
+namespace summit::kde {
+
+// The WPE display for Qt, made the engine's primary display on first use
+// (after QApplication: it needs Qt's EGL display). Web views must be created
+// with it ("display" property).
+WPEDisplay* wpeDisplayQt();
+
+class WebViewWidget final : public QOpenGLWidget, protected QOpenGLFunctions {
+    Q_OBJECT
+public:
+    // The widget showing web_view, which must have been made on wpeDisplayQt().
+    explicit WebViewWidget(WebKitWebView*, QWidget* parent = nullptr);
+    ~WebViewWidget() override;
+
+    WebKitWebView* webView() const { return m_webView; }
+    WPEView* wpeView() const { return m_view; }
+    // Where the pointer was last over the widget (for the page's menus).
+    QPointF lastPointer() const { return m_lastPointer; }
+
+    // From the platform: a frame to show (WPEView::render_buffer).
+    void present(WPEBuffer*, const WPERectangle* damage, unsigned damageCount);
+    void setCursorFromName(const char*);
+    void setCursorFromBytes(GBytes*, unsigned width, unsigned height, unsigned stride, unsigned hotspotX, unsigned hotspotY);
+    // The page's input method context (made on focus of an editable element).
+    void setInputMethodContext(WPEInputMethodContext*);
+
+Q_SIGNALS:
+    // The mouse's back and forward buttons, which go to the shell.
+    void navigationButton(bool forward);
+
+protected:
+    void initializeGL() override;
+    void paintGL() override;
+    void resizeGL(int width, int height) override;
+    bool event(QEvent*) override;
+    void mousePressEvent(QMouseEvent*) override;
+    void mouseReleaseEvent(QMouseEvent*) override;
+    void mouseDoubleClickEvent(QMouseEvent*) override;
+    void mouseMoveEvent(QMouseEvent*) override;
+    void wheelEvent(QWheelEvent*) override;
+    void keyPressEvent(QKeyEvent*) override;
+    void keyReleaseEvent(QKeyEvent*) override;
+    void focusInEvent(QFocusEvent*) override;
+    void focusOutEvent(QFocusEvent*) override;
+    void enterEvent(QEnterEvent*) override;
+    void leaveEvent(QEvent*) override;
+    void showEvent(QShowEvent*) override;
+    void hideEvent(QHideEvent*) override;
+    void contextMenuEvent(QContextMenuEvent*) override;
+    void inputMethodEvent(QInputMethodEvent*) override;
+    QVariant inputMethodQuery(Qt::InputMethodQuery) const override;
+    bool focusNextPrevChild(bool) override { return false; }
+
+private:
+    void frameSwapped();
+    void flushRendered();
+    void sendButton(QMouseEvent*, bool down);
+    void bindToplevel();
+    unsigned textureForBuffer(WPEBuffer*);
+
+    WebKitWebView* m_webView = nullptr;
+    WPEView* m_view = nullptr;
+    QOpenGLTextureBlitter m_blitter;
+    // The frame shown, the one to show next, and the one shown before
+    // (released once the next is on screen).
+    WPEBuffer* m_current = nullptr;
+    WPEBuffer* m_pending = nullptr;
+    WPEBuffer* m_renderedPending = nullptr;
+    WPEBuffer* m_previous = nullptr;
+    unsigned m_texture = 0;
+    WPEBuffer* m_textureBuffer = nullptr;
+    QPointF m_lastPointer;
+    bool m_pointerInside = false;
+    WPEInputMethodContext* m_imContext = nullptr;
+};
+
+} // namespace summit::kde

@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>works.airos.Summit</id>
+  <launchable type="desktop-id">works.airos.Summit.desktop</launchable>
+  <name>Summit</name>
+  <summary>A fast, private web browser</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <description>
+    <p>
+      Summit is a fast, private web browser built on WebKit, with the same
+      engine and features as Summit for air/OS and Android: extensions,
+      tracker and ad blocking, private windows, and hardware-accelerated
+      graphics and video.
+    </p>
+  </description>
+  <url type="homepage">https://summitbrowser.works</url>
+  <categories>
+    <category>Network</category>
+    <category>WebBrowser</category>
+  </categories>
+  <provides>
+    <binary>summit</binary>
+  </provides>
+  <content_rating type="oars-1.1"/>
+</component>

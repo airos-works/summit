@@ -1,0 +1,173 @@
+# Summit for Linux
+
+Summit for Linux is the same browser as on air/OS and Android: the same
+engine (WebKit with Summit's patches, `engine/`), the same profile format and
+browser logic (`src/core`), on WPE WebKit with an interface of its own for
+each desktop:
+
+- **GNOME** (and other GTK desktops): `summit-gnome`, GTK 4 and libadwaita
+  (`linux/gnome`).
+- **KDE Plasma** (and other Qt desktops): `summit-kde`, Qt 6 widgets
+  (`linux/kde`).
+
+Both share `linux/common` (windows, tabs, sessions, permissions, downloads,
+zoom, the engine's settings) and use one engine build per architecture.
+
+## Systems
+
+| | Debian, Ubuntu | Fedora |
+|---|---|---|
+| Versions | Debian 13, Ubuntu 24.04 and later | Fedora 42 and later |
+| Architectures | amd64, arm64 | x86_64, aarch64 |
+| Packages | `.deb` | `.rpm` |
+
+Everything is built on Ubuntu 24.04 (the oldest of these systems) in a
+container, so what Summit links is never newer than any of them has.
+
+There are three packages:
+
+- `summit-browser`: the engine in `/opt/summit` (its processes, the libraries
+  it brings, the `summit` launcher in `/usr/bin`), the desktop entry
+  `works.airos.Summit`, icons and AppStream data;
+- `summit-browser-gnome` and `summit-browser-kde`: the interfaces. Install one
+  or both; `summit` starts the KDE one on Plasma and LXQt and the GNOME one
+  elsewhere (`SUMMIT_SHELL=gnome` or `kde` chooses).
+
+```sh
+sudo apt install ./summit-browser_*_amd64.deb ./summit-browser-gnome_*_amd64.deb
+sudo dnf install ./summit-browser-[0-9]*.x86_64.rpm ./summit-browser-kde-*.x86_64.rpm
+```
+
+The latest builds are on the [latest-linux release](https://github.com/airos-works/summit/releases/tag/latest-linux)
+and in the README.
+
+The profile lives in the XDG folders: `~/.config/summit/profile.json` (the same
+format as air/OS's and Android's: bookmarks, history, settings, sessions),
+`~/.local/share/summit` (cookies, website data) and `~/.cache/summit`.
+
+## Hardware acceleration
+
+As on air/OS, pages, canvases and WebGL render on the GPU and video decodes in
+hardware where the machine can:
+
+- **Rendering**: the engine draws through EGL into DMA-BUF buffers (GBM) and
+  the interfaces show them without a copy: GTK 4 as `GdkDmabufTexture` in a
+  `GtkGraphicsOffload` (direct scan-out where the compositor can), Qt as an
+  EGL image in its OpenGL context. Mesa (Intel, AMD, NVIDIA's nouveau/NVK,
+  Arm's Panfrost and V3D, Qualcomm's Freedreno) and NVIDIA's own driver
+  (with GBM, 495 and later) work. Without a GPU, pages render on the CPU into
+  shared memory.
+- **Video**: GStreamer, with the system's hardware decoders: VA-API (`va`
+  elements: Intel, AMD), NVDEC (`nvcodec`, with NVIDIA's driver), V4L2 (ARM
+  boards' stateful and stateless decoders). Decoded frames reach the
+  compositor as DMA-BUFs. Fedora's own Mesa leaves out H.264 and HEVC in
+  VA-API: install `mesa-va-drivers-freeworld` (and `intel-media-driver` for
+  Intel) from RPM Fusion, and `gstreamer1-plugin-openh264` or
+  `gstreamer1-plugin-libav` for software decoding.
+- **WebRTC** uses the same encoders and decoders, and PipeWire for cameras and
+  screen sharing (through the desktop portal).
+
+## Downloads
+
+Downloads go to the desktop's Downloads folder (`XDG_DOWNLOAD_DIR`). The
+downloads button in the toolbar (shown once there is a download; Ctrl+Shift+Y)
+opens a list of them with their progress, as Firefox's panel words it
+(`src/core/DownloadText`): cancel one, try a failed one again, open a finished
+file or show it in the file manager. The list is kept in
+`~/.local/share/summit/downloads.json` in air/OS's format, without private
+windows' downloads. The engine cannot continue a download of an earlier run,
+so one that Summit's quitting cut off comes back as failed, to be tried again.
+
+## Extensions
+
+Chrome and Firefox extensions work as on air/OS and Android: the same engine
+implementation, the same catalog of installed extensions
+(`~/.local/share/summit/extensions`) and the same answers to what extensions
+ask of the browser (`linux/common/Extensions.cpp`, a port of the Android
+app's). An extension is added from its page on the Chrome Web Store or Firefox
+Add-ons (the Add to Summit card), or from a `.crx`, `.xpi` or `.zip` file
+(Extensions in the main menu, or Tools › Extensions on KDE), after the person
+approves what it asks for. Its toolbar button sits left of the bookmark star,
+and its popup opens under it. Notifications from extensions go through the
+desktop's notification service, and `chrome.idle` follows the desktop's screen
+lock. Extensions see the tabs of normal windows; private windows use a
+session of their own, without extensions. `SUMMIT_EXTENSIONS_DEBUG=1` logs
+the engine's messages.
+
+## Sandbox
+
+Web content runs in bubblewrap sandboxes (`bubblewrap`, `xdg-dbus-proxy`,
+dependencies of the packages). Ubuntu 23.10 and later let only programs with
+an AppArmor profile make the user namespaces that needs: the `.deb` installs
+`/etc/apparmor.d/summit` and loads it.
+
+## Building
+
+Everything builds in a Docker container (`tools/linux/Dockerfile`: Ubuntu
+24.04, Clang 21, an arm64 sysroot for cross-compiling) on the build server,
+under `SUMMIT_LINUX_ROOT` (default `/data3/airos/summit-linux`):
+
+```sh
+python3 tools/prepare-webkit.py --destination $SUMMIT_LINUX_ROOT/webkit-src   # the engine tree
+tools/linux/run.sh tools/linux/build-deps.sh x86_64      # ICU, OpenSSL, ngtcp2, curl, libjpeg, libxml2...
+tools/linux/run.sh tools/linux/build-deps.sh arm64
+tools/linux/run.sh tools/linux/build-engine.sh x86_64    # WPE WebKit with -DSUMMIT_LINUX=ON, into /opt/summit
+tools/linux/run.sh tools/linux/build-app.sh x86_64       # summit-gnome and summit-kde
+tools/linux/run.sh tools/linux/package.sh x86_64         # .deb and .rpm into $SUMMIT_LINUX_ROOT/packages
+```
+
+or all of it with `tools/linux/ci-build.sh OUT_DIR [x86_64] [arm64]`, which CI
+runs (`.github/workflows/linux.yml`, on every push to main, on the build server
+at 192.168.1.97; it publishes the `latest-linux` release).
+
+- Libraries whose versions or sonames differ between the distributions are
+  built from source (`tools/linux/build-deps.sh`): ICU 78 and libzip ship in
+  `/opt/summit/lib`; OpenSSL, ngtcp2, nghttp3, curl, libjpeg-turbo, libxml2
+  and libxslt are linked into the engine, whose version script keeps them
+  private. `tools/linux/package.sh` copies any other library that is not on
+  its list of system libraries into `/opt/summit/lib`, and makes the packages
+  depend on the system ones.
+- Engine builds on the build server hold its engine build lock
+  (`/data2/airos/locks/webkit-build.lock`, which air/OS's CI takes too) from
+  configuring to installing, however small, and use 16 jobs unless
+  `SUMMIT_LINUX_JOBS` says otherwise. `SUMMIT_LINUX_MEMORY` (for example
+  `24g`; CI uses `40g` with 24 jobs) limits the build container's memory
+  without swap, so a build that outgrows the shared server is killed inside
+  its container instead of pushing the server into swap.
+- The container image's tag is in `tools/linux/env.sh` (`SUMMIT_LINUX_IMAGE`):
+  `run.sh` builds the image when none has that tag, so a change to the
+  `Dockerfile` or `make-sysroot.sh` comes with a new tag. The arm64 sysroot
+  links `include` to `usr/include`: Clang reaches GCC's C++ headers through
+  the merged `lib` link, and without it ninja finds those headers missing and
+  rebuilds everything on every run.
+- The `.deb` dependencies come from the libraries the binaries link, mapped to
+  Ubuntu 24.04's packages; a package renamed for the 64-bit `time_t`
+  transition (`libqt6gui6t64`) also accepts its old name, which Debian 13 has.
+  The `.rpm` lists the same libraries by soname, with rpm's automatic
+  dependencies off.
+- The engine's Linux options are in `Source/cmake/OptionsWPE.cmake` under
+  `SUMMIT_LINUX` (in `engine/patches`): `USE(SUMMIT)` and Summit's extensions,
+  libwebrtc for WebRTC, WebTransport.
+
+## Testing
+
+The x86_64 packages are installed and started in clean Ubuntu 24.04, Ubuntu
+26.04, Debian 13 and Fedora 42 containers, with each interface under a headless
+weston and a test page (a 2D canvas and WebGL 2): without a GPU (pages drawn on
+the CPU), and with the build server's NVIDIA card passed in (Mesa nouveau),
+where the web process and the interface draw through the GPU. A second page
+plays a VP8 WebM and an H.264 MP4 through GStreamer, with WebKit's GL video sink
+and without it. The arm64 packages' dependencies are resolved on the same four
+systems (apt with arm64 as a foreign architecture, dnf into an empty aarch64
+root), and the `.deb`s are installed and both interfaces started in a Debian 13
+arm64 virtual machine (QEMU, emulated).
+
+## Layout
+
+| Path | What |
+|---|---|
+| `linux/common` | the browser both interfaces share (`Browser.h`), downloads (`Downloads.h`), extensions (`Extensions.h`), keyboard state |
+| `linux/gnome` | GTK 4 interface and its WPE platform (`WebViewWidget`) |
+| `linux/kde` | Qt 6 interface and its WPE platform (`WPEDisplayQt`, `WebViewWidget`) |
+| `linux/data` | desktop entry, AppStream data, launcher, AppArmor profile |
+| `tools/linux` | container, build and packaging scripts |

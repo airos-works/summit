@@ -1,0 +1,365 @@
+// Summit for Linux: the browser both desktop interfaces share (GNOME's GTK 4
+// shell in linux/gnome, KDE's Qt 6 shell in linux/kde).
+//
+// It owns the profile (src/core, the same profile.json as air/OS and
+// Android), the engine's sessions (normal and private), the windows and their
+// tabs, and everything a tab's page asks of the browser. The interfaces draw
+// windows and answer the page's questions (dialogs, menus, prompts) through
+// WindowDelegate; they show a tab's WebKitWebView in their toolkit's widget for
+// it (summit_web_view_widget_new for GTK, WebViewWidget for Qt).
+//
+// Both toolkits run GLib's main loop (Qt's event dispatcher on Linux is
+// GLib's), so the engine's callbacks arrive on the interface's thread.
+#pragma once
+
+#include "common/Downloads.h"
+#include "common/Extensions.h"
+#include "core/Profile.h"
+
+#include <wpe/webkit.h>
+
+#include <cstdint>
+#include <filesystem>
+#include <functional>
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace summit::desktop {
+
+class Browser;
+class Window;
+
+// What changed in a tab (WindowDelegate::tabChanged), as bits.
+enum TabChange : unsigned {
+    TitleChanged = 1 << 0,
+    AddressChanged = 1 << 1,
+    LoadingChanged = 1 << 2,
+    ProgressChanged = 1 << 3,
+    IconChanged = 1 << 4,
+    HistoryChanged = 1 << 5, // can go back / forward
+    AudioChanged = 1 << 6,
+    SecurityChanged = 1 << 7,
+    ZoomChanged = 1 << 8,
+    HoverChanged = 1 << 9, // the link under the pointer (status text)
+    CrashedChanged = 1 << 10,
+};
+
+// A tab's favicon: premultiplied BGRA (Cairo's ARGB32) rows.
+struct Icon {
+    int width = 0, height = 0, stride = 0;
+    std::vector<uint8_t> pixels;
+    bool empty() const { return pixels.empty(); }
+};
+
+class Tab {
+public:
+    uint64_t id() const { return fId; }
+    Window& window() const { return *fWindow; }
+    bool isPrivate() const { return fPrivate; }
+    // The page, or null while the tab has none (not yet shown, or discarded
+    // to save memory: it loads again when shown).
+    WebKitWebView* view() const { return fView; }
+    const std::string& url() const { return fUrl; }
+    const std::string& title() const { return fTitle; }
+    // The title, or for an untitled page its short address.
+    std::string displayTitle() const;
+    bool loading() const { return fLoading; }
+    double progress() const { return fProgress; }
+    bool canGoBack() const { return fCanGoBack; }
+    bool canGoForward() const { return fCanGoForward; }
+    bool playingAudio() const { return fPlayingAudio; }
+    bool muted() const { return fMuted; }
+    bool crashed() const { return fCrashed; }
+    // https with a certificate the engine trusts.
+    bool secure() const { return fSecure; }
+    double zoom() const { return fZoom; }
+    const Icon& icon() const { return fIcon; }
+    const std::string& hoveredLink() const { return fHoveredLink; }
+    // The tab whose page opened this one (window.open, a link to a new tab), 0 for none.
+    uint64_t openerId() const { return fOpenerId; }
+    // When the tab was last shown (g_get_monotonic_time, ms).
+    int64_t lastShown() const { return fLastShown; }
+    // The interface's own data for the tab (its widget).
+    void* interfaceData = nullptr;
+
+private:
+    friend class Browser;
+    friend class Window;
+    friend class Extensions;
+    Tab(Window& window, uint64_t id, bool isPrivate) : fWindow(&window), fId(id), fPrivate(isPrivate) { }
+
+    Window* fWindow;
+    uint64_t fId;
+    bool fPrivate;
+    WebKitWebView* fView = nullptr;
+    std::string fUrl, fTitle, fHoveredLink;
+    bool fLoading = false, fCanGoBack = false, fCanGoForward = false;
+    bool fPlayingAudio = false, fMuted = false, fCrashed = false, fSecure = false;
+    double fProgress = 0, fZoom = 1;
+    Icon fIcon;
+    uint64_t fOpenerId = 0;
+    // A discarded page's back/forward list (webkit_web_view_get_session_state).
+    WebKitWebViewSessionState* fState = nullptr;
+    int64_t fLastShown = 0, fPageCreated = 0;
+    std::vector<gulong> fSignals;
+    // Extensions (Extensions.h): a page that names the tab while it has none
+    // (never loaded), what the engine was told of that, whether the page is an
+    // extension's own, and the store card.
+    WebKitWebView* fPlaceholder = nullptr;
+    std::string fReportedDiscarded;
+    bool fExtensionPage = false;
+    bool fStoreOfferShown = false;
+    std::string fStoreOfferDismissed;
+};
+
+// A request a page made that needs the user's answer.
+struct PermissionPrompt {
+    Tab* tab;
+    WebKitPermissionRequest* request;
+    std::string origin;
+    // "geolocation", "notifications", "camera", "microphone", "screen",
+    // "clipboard", "storage-access", "midi", "pointer-lock", ...
+    std::vector<std::string> permissions;
+    std::string site; // the origin's short address
+    // The interface's answer. remember: keep it for the site (not in private windows).
+    std::function<void(bool allow, bool remember)> answer;
+};
+
+// What was under the pointer when the page's context menu opened.
+struct ContextMenuInfo {
+    Tab* tab;
+    std::string linkUrl, linkText, imageUrl, mediaUrl, selectedText;
+    bool editable = false, isVideo = false;
+    double x = 0, y = 0; // in the view
+    // The engine's menu (the items it would show: Back, Copy, Paste,
+    // Inspect Element, ...); the interface may show them as they are.
+    WebKitContextMenu* menu = nullptr;
+    // The extensions' items (menus / contextMenus API): the interface adds
+    // them, calls Extensions::performContextMenuItem for the one chosen and
+    // Extensions::contextMenuClosed when the menu closes.
+    std::vector<Extensions::ExtensionMenu> extensionMenus;
+};
+
+class WindowDelegate {
+public:
+    virtual ~WindowDelegate() = default;
+    virtual void tabInserted(Tab&, size_t index) = 0;
+    // The tab is about to go (its widget too).
+    virtual void tabRemoving(Tab&) = 0;
+    virtual void tabSelected(Tab&) = 0;
+    virtual void tabChanged(Tab&, unsigned changes) = 0;
+    // The tab got its page (tab.view()): the interface makes its widget.
+    virtual void pageCreated(Tab&) = 0;
+    // The tab's page goes: the interface drops its widget for it.
+    virtual void pageDestroying(Tab&) = 0;
+    virtual void tabMoved(Tab&, size_t index) = 0;
+    // The window has no tabs left: the interface closes it.
+    virtual void windowEmptied() = 0;
+    virtual void fullscreenChanged(Tab&, bool fullscreen) = 0;
+    virtual void showPermissionPrompt(PermissionPrompt&) = 0;
+    virtual void permissionPromptCancelled(PermissionPrompt&) = 0;
+    // Each returns whether the interface handles it (and later answers the
+    // engine's object, which it then references).
+    virtual bool showScriptDialog(Tab&, WebKitScriptDialog*) = 0;
+    virtual bool showFileChooser(Tab&, WebKitFileChooserRequest*) = 0;
+    virtual bool showOptionMenu(Tab&, WebKitOptionMenu*, const WebKitRectangle&) = 0;
+    virtual bool showContextMenu(ContextMenuInfo&) = 0;
+    virtual bool showColorChooser(Tab&, WebKitColorChooserRequest*) = 0;
+    virtual bool authenticate(Tab&, WebKitAuthenticationRequest*) = 0;
+    // The address field should take the keyboard (a new empty tab).
+    virtual void focusAddressField() = 0;
+
+    // Extensions (Extensions.h). The installed extensions changed (added,
+    // loaded, removed); the actions of this window's shown tab changed.
+    virtual void extensionsChanged() { }
+    virtual void extensionActionsChanged() { }
+    // A message about adding or removing an extension ("" clears it).
+    virtual void extensionStatus(const std::string&) { }
+    // An action's popup: show its view over the window, by the action's button.
+    virtual void showExtensionPopup(const Extensions::Popup&) { }
+    virtual void closeExtensionPopup(const Extensions::Popup&) { }
+    // The popup's page wants this size (CSS pixels).
+    virtual void resizeExtensionPopup(const Extensions::Popup&, int width, int height) { }
+    // Ask whether to add the extension; answer with Extensions::approve.
+    virtual void showExtensionApproval(const Extensions::Pending&) { }
+    // Show the list of extensions (the store card's Manage).
+    virtual void showExtensions() { }
+    // An extension asks to raise the window, change its state ("normal",
+    // "minimized", "maximized", "fullscreen") or size (NaN: keep).
+    virtual void presentWindow() { }
+    virtual void setWindowState(const std::string&) { }
+    virtual void setWindowSize(double width, double height) { }
+    // The bookmarks changed (by an extension, or another window).
+    virtual void bookmarksChanged() { }
+    // The downloads list changed (Browser::downloads()); a download started
+    // in this window (the window in use): its panel opens.
+    virtual void downloadsChanged() { }
+    virtual void downloadStarted() { }
+};
+
+class Window {
+public:
+    // The window's identifier, unique in the process (extensions name windows by it).
+    uint64_t id() const { return fId; }
+    bool isPrivate() const { return fPrivate; }
+    const std::vector<std::unique_ptr<Tab>>& tabs() const { return fTabs; }
+    Tab* selected() const { return fSelected; }
+    WindowDelegate* delegate() const { return fDelegate; }
+    std::optional<size_t> indexOf(const Tab&) const;
+    Tab* find(uint64_t id) const;
+
+    // A tab showing url (empty: the start page) after `after` (null: at the end).
+    Tab& newTab(const std::string& url = {}, bool select = true, Tab* after = nullptr);
+    void select(Tab&);
+    void close(Tab&);
+    void move(Tab&, size_t index);
+    // Goes where the address field's text says: an address, a bookmark keyword or a search.
+    void go(const std::string& text, Tab* tab = nullptr);
+    void closeAll();
+
+private:
+    friend class Browser;
+    Window(Browser& browser, uint64_t id, bool isPrivate, WindowDelegate* delegate)
+        : fBrowser(&browser), fId(id), fPrivate(isPrivate), fDelegate(delegate) { }
+    Browser* fBrowser;
+    uint64_t fId;
+    bool fPrivate;
+    WindowDelegate* fDelegate;
+    std::vector<std::unique_ptr<Tab>> fTabs;
+    Tab* fSelected = nullptr;
+    bool fClosing = false;
+};
+
+class Browser {
+public:
+    // The browser of this process, made by start().
+    static Browser& shared();
+    // Opens the profile and starts the engine on display, the interface's
+    // WPE display (made the engine's primary display). Returns an error
+    // message, or "" when it started.
+    static std::string start(WPEDisplay* display);
+    ~Browser();
+
+    summit::Profile& profile() { return fProfile; }
+    bool saveProfile(std::string* error = nullptr);
+    // Saves the profile soon (after changes that come in bursts, as visits).
+    void saveSoon();
+
+    const std::vector<std::unique_ptr<Window>>& windows() const { return fWindows; }
+    Window& newWindow(bool isPrivate, WindowDelegate* delegate);
+    // The interface's window closed: its tabs (and private session) go.
+    void closeWindow(Window&);
+    // The interface's window became the active one.
+    void windowFocused(Window&);
+    Window* focusedWindow() const { return fFocused; }
+    // Makes a window of the interface (shown, with no tabs yet), for
+    // extensions' windows.create; set by the interface.
+    std::function<Window*(bool isPrivate)> windowFactory;
+    // A tab showing url (empty: the start page) at the end of window; its page
+    // is made even when it is not selected (extensions' tabs.create).
+    Tab& openTab(Window&, const std::string& url, bool select);
+    void setOpener(Tab& tab, const Tab& opener) { tab.fOpenerId = opener.fId; }
+    // Shows url in the tab exactly (no search, no keywords). An extension's
+    // page gets a page made for that extension, a web page a normal page.
+    void navigate(Tab&, const std::string& url);
+    // The windows and tabs of the last session, for the interface to make
+    // windows for (restoreSession setting), or an empty list.
+    std::vector<summit::WindowSession> savedSession() const;
+    void saveSession();
+    // Summit quits: the session is saved as it is now, and closing the
+    // windows afterwards leaves it so.
+    void quit();
+    bool quitting() const { return fQuitting; }
+
+    WebKitWebContext* context() const { return fContext; }
+    WebKitNetworkSession* session(bool isPrivate);
+    WPEDisplay* display() const { return fDisplay; }
+
+    // Settings shown in Preferences (profile fields) applied to every page.
+    void applySettings();
+    // Zoom of a tab's page (and remembered for its site in normal windows).
+    void setZoom(Tab&, double zoom);
+    void zoom(Tab&, int direction); // +1 in, -1 out, 0 back to 100 %
+    void setMuted(Tab&, bool muted);
+
+    void reload(Tab&, bool bypassCache = false);
+    void stop(Tab&);
+    void goBack(Tab&);
+    void goForward(Tab&);
+    // Makes the tab's page (again) when it has none, as for showing it.
+    void ensurePage(Tab&);
+    // Lets go of the tab's page, keeping its history (it loads again when shown).
+    void discard(Tab&);
+
+    // Bookmarks of the profile.
+    bool isBookmarked(const std::string& url) const;
+    bool toggleBookmark(const Tab&);
+    // The profile's bookmarks were changed (by an interface, or by an
+    // extension): windows update, extensions hear of the browser's changes.
+    void bookmarksEdited(bool byExtension = false);
+
+    // WebExtensions (started with the normal session).
+    Extensions& extensions() { return *fExtensions; }
+    // A page with the normal session that is not a tab's (a popup's, a placeholder).
+    WebKitWebView* makeView(bool isPrivate);
+    // The tab gets a placeholder page while it has no page (Extensions::syncTabs).
+    void ensurePlaceholder(Tab&);
+
+    std::string homeUrl() const;
+    // Where the profile and the engine's data live (XDG folders).
+    const std::filesystem::path& configDirectory() const { return fConfigDir; }
+    const std::filesystem::path& dataDirectory() const { return fDataDir; }
+    const std::filesystem::path& cacheDirectory() const { return fCacheDir; }
+    std::string downloadDirectory() const;
+    // The address of the engine's Web Inspector server ("" when off). WPE has
+    // no inspector window: with SUMMIT_INSPECTOR=1 in the environment the engine
+    // serves the inspector over HTTP on a local port, which a tab shows.
+    const std::string& inspectorAddress() const { return fInspectorAddress; }
+
+    // The downloads, running and earlier ones.
+    Downloads& downloads() { return *fDownloads; }
+
+private:
+    friend class Window;
+    Browser() = default;
+    std::string open(WPEDisplay*);
+    Tab& insertTab(Window&, std::unique_ptr<Tab>, size_t index, bool select);
+    void createPage(Tab&, WebKitWebView* related = nullptr);
+    void destroyPage(Tab&, bool keepState);
+    void configurePage(Tab&);
+    void removeTab(Window&, Tab&);
+    void enforceBudget(Tab& keep);
+    void showLoadError(Tab&, const char* uri, GError*);
+    void handlePermission(Tab&, WebKitPermissionRequest*);
+    void updateIcon(Tab&);
+    void changed(Tab&, unsigned changes);
+    void endPrivateBrowsing();
+    // The windows' tabs changed (extensions learn of it soon).
+    void tabsChanged();
+    WebKitSettings* settings();
+
+    static Browser* sShared;
+    summit::Profile fProfile;
+    bool fProfileWritable = true;
+    std::filesystem::path fConfigDir, fDataDir, fCacheDir, fProfilePath;
+    WPEDisplay* fDisplay = nullptr;
+    WebKitWebContext* fContext = nullptr;
+    WebKitNetworkSession* fSession = nullptr;
+    WebKitNetworkSession* fPrivateSession = nullptr;
+    WebKitSettings* fSettings = nullptr;
+    std::vector<std::unique_ptr<Window>> fWindows;
+    std::vector<std::unique_ptr<PermissionPrompt>> fPrompts;
+    uint64_t fNextTabId = 1;
+    guint fSaveSource = 0;
+    bool fQuitting = false;
+    size_t fMaxLivePages = 8;
+    std::string fInspectorAddress;
+    uint64_t fNextWindowId = 1000;
+    Window* fFocused = nullptr;
+    std::unique_ptr<Extensions> fExtensions;
+    std::unique_ptr<Downloads> fDownloads;
+};
+
+} // namespace summit::desktop

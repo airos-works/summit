@@ -1,0 +1,11 @@
+# Summit's pages run in bubblewrap sandboxes, which make unprivileged user
+# namespaces; Ubuntu (23.10 and later) lets only programs with a profile
+# make them. Installed by the summit-browser package as /etc/apparmor.d/summit.
+abi <abi/4.0>,
+include <tunables/global>
+
+profile summit /opt/summit/bin/summit-{gnome,kde} flags=(unconfined) {
+  userns,
+
+  include if exists <local/summit>
+}

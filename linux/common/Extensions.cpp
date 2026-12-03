@@ -1,0 +1,1769 @@
+// Summit for Linux: WebExtensions (see Extensions.h). A port of the Android
+// app's Extensions.kt and SummitExtensionsJni.cpp: the same requests to the
+// engine, the same catalog, the same answers to browser commands, with
+// several windows instead of one.
+#include "common/Extensions.h"
+
+#include "common/Browser.h"
+#include "core/Address.h"
+#include "core/ExtensionBrowserData.h"
+#include "core/ExtensionIdentity.h"
+#include "core/ExtensionStore.h"
+#include "core/ExtensionStoreDownload.h"
+#include "core/StoreOffer.h"
+
+#include <gio/gio.h>
+#include <zlib.h>
+
+#include <algorithm>
+#include <charconv>
+#include <cmath>
+#include <random>
+#include <thread>
+
+// The engine's extension entry points (UIProcess/Extensions/wpe/SummitExtensionsWPE.cpp),
+// exported with the rest of webkit_* but without a public header.
+extern "C" {
+typedef void (*WebKitSummitExtensionsSink)(const char* json, void* userData);
+void webkit_summit_extensions_initialize(WebKitNetworkSession*, const char* storageDirectory, WebKitSummitExtensionsSink, void* userData);
+guint64 webkit_summit_extensions_page_identifier(WebKitWebView*);
+char* webkit_summit_extensions_request(const char* json);
+}
+
+namespace summit::desktop {
+
+namespace {
+
+using json = nlohmann::json;
+namespace fs = std::filesystem;
+
+// Event targets (SummitExtensionsWPE.cpp, ExtensionActionPopupWPE.h).
+constexpr std::string_view kBrowserTarget = "1";
+constexpr std::string_view kActionTarget = "2";
+constexpr std::string_view kReplyTarget = "3";
+constexpr std::string_view kDownloadsTarget = "4";
+
+constexpr uint32_t FourCC(const char (&code)[5])
+{
+    return uint32_t(uint8_t(code[0])) << 24 | uint32_t(uint8_t(code[1])) << 16 | uint32_t(uint8_t(code[2])) << 8 | uint8_t(code[3]);
+}
+constexpr uint32_t kPopupShow = FourCC("wxps");
+constexpr uint32_t kPopupClose = FourCC("wxpc");
+constexpr uint32_t kNotification = FourCC("wxno");
+constexpr uint32_t kContextMenuRefresh = FourCC("wxcm");
+constexpr uint32_t kDownloadOpen = FourCC("wxdo");
+// UIProcess/API/haiku/WebKitContext.h.
+constexpr uint32_t kBrowserCommand = FourCC("wbcm");
+constexpr uint32_t kExternalNavigationRequested = 2003138670;
+constexpr uint32_t kDownloadFinished = 2003068526;
+constexpr int64_t kDownloadSucceeded = 0;
+namespace command {
+enum : int {
+    OpenTab = 1, CloseTabs, ActivateTab, NavigateTab, ReloadTab, GoBack, GoForward, OpenWindow, CloseWindow,
+    FocusWindow, SetWindowState, MoveTab, SetZoom, SetPinned, SetWindowFrame, History, Bookmarks, Search,
+    BrowsingData, Sessions, DiscardTab, SetReader, DetectLanguage, Sidebar, DownloadsUI, DevTools, TabGroups, Favicon
+};
+}
+static_assert(kBrowserCommand == 2002936685);
+
+// The engine holds at most 8 packages being prepared or prepared and answers
+// more with an error: installed extensions load a few at a time.
+constexpr int kStartupLoadsAtOnce = 4;
+
+Extensions* sInstance;
+
+// BMessage fields arrive as lists of values (NativeBrowserCommand::toJSON).
+const json* First(const json& object, const char* name)
+{
+    if (!object.is_object())
+        return nullptr;
+    auto it = object.find(name);
+    if (it == object.end())
+        return nullptr;
+    if (it->is_array())
+        return it->empty() ? nullptr : &it->front();
+    return &*it;
+}
+
+std::string Text(const json& object, const char* name)
+{
+    const json* value = First(object, name);
+    if (!value || value->is_null())
+        return { };
+    if (value->is_string())
+        return value->get<std::string>();
+    if (value->is_number_float()) {
+        double number = value->get<double>();
+        if (std::floor(number) == number && std::fabs(number) < 9e15)
+            return std::to_string(static_cast<int64_t>(number));
+    }
+    return value->dump();
+}
+
+int64_t Integer(const json& object, const char* name, int64_t fallback = 0)
+{
+    const json* value = First(object, name);
+    if (!value)
+        return fallback;
+    if (value->is_number())
+        return value->is_number_float() ? static_cast<int64_t>(value->get<double>()) : value->get<int64_t>();
+    if (value->is_string()) {
+        auto text = value->get<std::string>();
+        int64_t number = 0;
+        if (std::from_chars(text.data(), text.data() + text.size(), number).ec == std::errc())
+            return number;
+    }
+    return fallback;
+}
+
+uint64_t Unsigned(const json& object, const char* name)
+{
+    auto text = Text(object, name);
+    uint64_t number = 0;
+    if (std::from_chars(text.data(), text.data() + text.size(), number).ec == std::errc())
+        return number;
+    return 0;
+}
+
+uint64_t ParseUnsigned(const std::string& text)
+{
+    uint64_t number = 0;
+    std::from_chars(text.data(), text.data() + text.size(), number);
+    return number;
+}
+
+bool Bool(const json& object, const char* name, bool fallback = false)
+{
+    const json* value = First(object, name);
+    return value && value->is_boolean() ? value->get<bool>() : fallback;
+}
+
+double Double(const json& object, const char* name, double fallback)
+{
+    const json* value = First(object, name);
+    return value && value->is_number() ? value->get<double>() : fallback;
+}
+
+std::vector<std::string> Strings(const json& object, const char* name)
+{
+    std::vector<std::string> list;
+    auto it = object.is_object() ? object.find(name) : object.end();
+    if (it == object.end())
+        return list;
+    auto add = [&](const json& value) {
+        if (value.is_string())
+            list.push_back(value.get<std::string>());
+    };
+    if (it->is_array()) {
+        for (auto& value : *it)
+            add(value);
+    } else
+        add(*it);
+    return list;
+}
+
+// Repeated BMessages (AddMessage): their fields.
+std::vector<json> Messages(const json& object, const char* name)
+{
+    std::vector<json> list;
+    auto it = object.is_object() ? object.find(name) : object.end();
+    if (it == object.end() || !it->is_array())
+        return list;
+    for (auto& value : *it) {
+        if (value.is_object() && value.contains("fields") && value["fields"].is_object())
+            list.push_back(value["fields"]);
+    }
+    return list;
+}
+
+int Error(const json& object)
+{
+    return static_cast<int>(Integer(object, "error"));
+}
+
+std::string Describe(const json& reply)
+{
+    auto description = Text(reply, "description");
+    return description.empty() ? "error " + std::to_string(Error(reply)) : description;
+}
+
+std::string OptionString(const json& object, const char* name)
+{
+    auto it = object.find(name);
+    return it != object.end() && it->is_string() ? it->get<std::string>() : std::string();
+}
+
+std::vector<uint8_t> Base64(const std::string& text)
+{
+    if (text.empty())
+        return { };
+    gsize size = 0;
+    guchar* data = g_base64_decode(text.c_str(), &size);
+    std::vector<uint8_t> bytes(data, data + size);
+    g_free(data);
+    return bytes;
+}
+
+// Runs function on the main loop (from a worker thread).
+void OnMainLoop(std::function<void()> function)
+{
+    g_idle_add_full(G_PRIORITY_DEFAULT, [](gpointer data) -> gboolean {
+        (*static_cast<std::function<void()>*>(data))();
+        return G_SOURCE_REMOVE;
+    }, new std::function<void()>(std::move(function)), [](gpointer data) { delete static_cast<std::function<void()>*>(data); });
+}
+
+// A tab's icon (premultiplied BGRA) as a PNG data: URL, for Chrome's favicon permission.
+std::string PngDataUrl(const Icon& icon)
+{
+    if (icon.empty() || icon.width <= 0 || icon.height <= 0)
+        return { };
+    std::string raw;
+    raw.reserve(static_cast<size_t>(icon.width * 4 + 1) * icon.height);
+    for (int y = 0; y < icon.height; ++y) {
+        raw.push_back(0);
+        const uint8_t* row = icon.pixels.data() + static_cast<size_t>(y) * icon.stride;
+        for (int x = 0; x < icon.width; ++x) {
+            unsigned b = row[x * 4], g = row[x * 4 + 1], r = row[x * 4 + 2], a = row[x * 4 + 3];
+            if (a && a < 255) {
+                r = std::min(255u, r * 255 / a);
+                g = std::min(255u, g * 255 / a);
+                b = std::min(255u, b * 255 / a);
+            }
+            raw += { char(r), char(g), char(b), char(a) };
+        }
+    }
+    uLongf size = compressBound(raw.size());
+    std::string compressed(size, '\0');
+    if (compress2(reinterpret_cast<Bytef*>(compressed.data()), &size, reinterpret_cast<const Bytef*>(raw.data()), raw.size(), 9) != Z_OK)
+        return { };
+    compressed.resize(size);
+    std::string png = "\x89PNG\r\n\x1a\n";
+    auto bigEndian = [](std::string& out, uint32_t value) {
+        out += { char(value >> 24), char(value >> 16), char(value >> 8), char(value) };
+    };
+    auto chunk = [&](const char* type, const std::string& data) {
+        bigEndian(png, data.size());
+        std::string body = std::string(type, 4) + data;
+        png += body;
+        bigEndian(png, crc32(0, reinterpret_cast<const Bytef*>(body.data()), body.size()));
+    };
+    std::string header;
+    bigEndian(header, icon.width);
+    bigEndian(header, icon.height);
+    header += { char(8), char(6), char(0), char(0), char(0) };
+    chunk("IHDR", header);
+    chunk("IDAT", compressed);
+    chunk("IEND", { });
+    gchar* encoded = g_base64_encode(reinterpret_cast<const guchar*>(png.data()), png.size());
+    std::string url = std::string("data:image/png;base64,") + encoded;
+    g_free(encoded);
+    return url;
+}
+
+// chrome.history and chrome.bookmarks change the browser's own profile.
+class DesktopProfileStore final : public summit::ProfileStore {
+public:
+    explicit DesktopProfileStore(Browser& browser) : fBrowser(browser) { }
+    void Read(const std::function<void(const summit::Profile&)>& function) const override { function(fBrowser.profile()); }
+    void Change(Kind kind, const std::function<bool(summit::Profile&)>& function) override
+    {
+        if (!function(fBrowser.profile()))
+            return;
+        fBrowser.saveSoon();
+        if (kind == Kind::Bookmarks)
+            fBrowser.bookmarksEdited(true);
+    }
+    void ClearHistory() override
+    {
+        fBrowser.profile().history.clear();
+        fBrowser.saveSoon();
+    }
+
+private:
+    Browser& fBrowser;
+};
+
+} // namespace
+
+struct Extensions::BookmarkReporter {
+    summit::BookmarkChangeReporter reporter;
+};
+
+Extensions::Extensions(Browser& browser)
+    : fBrowser(browser)
+    , fBookmarkReporter(std::make_unique<BookmarkReporter>())
+{
+}
+
+Extensions::~Extensions()
+{
+    *fAlive = false;
+    *fStoreCancelled = true;
+    if (sInstance == this)
+        sInstance = nullptr;
+    if (fSyncSource)
+        g_source_remove(fSyncSource);
+    if (fBus) {
+        for (guint id : fBusSignals)
+            g_dbus_connection_signal_unsubscribe(fBus, id);
+        g_object_unref(fBus);
+    }
+    if (fPopup && fPopup->view)
+        g_object_unref(fPopup->view);
+}
+
+void Extensions::start(WebKitNetworkSession* session, const fs::path& storage, const fs::path& catalog)
+{
+    if (fReady || !session)
+        return;
+    std::error_code ignored;
+    fs::create_directories(storage, ignored);
+    fs::create_directories(catalog, ignored);
+    fCatalog = std::make_unique<summit::ExtensionCatalog>(catalog);
+    fTemporary = fBrowser.cacheDirectory() / "extension-downloads";
+    sInstance = this;
+    webkit_summit_extensions_initialize(session, storage.c_str(), &Extensions::sink, this);
+    fReady = true;
+
+    // The secret the store card's links carry (hex, as ParseStoreOfferLink wants).
+    std::random_device random;
+    static constexpr char kHex[] = "0123456789abcdef";
+    for (int i = 0; i < 32; ++i)
+        fStoreOfferToken += kHex[random() & 15];
+
+    fBus = g_bus_get_sync(G_BUS_TYPE_SESSION, nullptr, nullptr);
+    watchScreenLock();
+    if (fBus) {
+        // Extensions' notifications (org.freedesktop.Notifications): a click
+        // on one or on its buttons.
+        fBusSignals.push_back(g_dbus_connection_signal_subscribe(fBus, nullptr, "org.freedesktop.Notifications", "ActionInvoked",
+            "/org/freedesktop/Notifications", nullptr, G_DBUS_SIGNAL_FLAGS_NONE,
+            [](GDBusConnection*, const char*, const char*, const char*, const char*, GVariant* parameters, gpointer self) {
+                if (!g_variant_is_of_type(parameters, G_VARIANT_TYPE("(us)")))
+                    return;
+                guint32 id = 0;
+                const char* action = nullptr;
+                g_variant_get(parameters, "(u&s)", &id, &action);
+                static_cast<Extensions*>(self)->notificationAction(id, action ? action : "");
+            }, this, nullptr));
+        fBusSignals.push_back(g_dbus_connection_signal_subscribe(fBus, nullptr, "org.freedesktop.Notifications", "NotificationClosed",
+            "/org/freedesktop/Notifications", nullptr, G_DBUS_SIGNAL_FLAGS_NONE,
+            [](GDBusConnection*, const char*, const char*, const char*, const char*, GVariant* parameters, gpointer self) {
+                if (!g_variant_is_of_type(parameters, G_VARIANT_TYPE("(uu)")))
+                    return;
+                guint32 id = 0, reason = 0;
+                g_variant_get(parameters, "(uu)", &id, &reason);
+                static_cast<Extensions*>(self)->fNotifications.erase(id);
+            }, this, nullptr));
+    }
+
+    reloadCatalog();
+    // The bookmarks as they are now; their later changes are reported.
+    fBookmarkReporter->reporter.Changes(fBrowser.profile().bookmarks);
+    for (auto& extension : fInstalled) {
+        if (extension.entry.enabled)
+            fStartupQueue.push_back(extension.identifier);
+        else
+            extension.error = "Turned off";
+    }
+    loadNextAtStartup();
+}
+
+void Extensions::sink(const char* text, void*)
+{
+    if (!sInstance || !text)
+        return;
+    json event = json::parse(text, nullptr, false);
+    if (!event.is_object())
+        return;
+    // An exception would otherwise end in the engine's main loop callback.
+    try {
+        sInstance->onEvent(event);
+    } catch (const std::exception& exception) {
+        g_warning("Summit: extension event %.200s: %s", text, exception.what());
+    }
+}
+
+json Extensions::call(json request, Reply reply)
+{
+    if (!fReady)
+        return json::object();
+    if (reply) {
+        uint64_t id = fNextRequest++;
+        fReplies[id] = std::move(reply);
+        request["id"] = std::to_string(id);
+    }
+    char* answer = webkit_summit_extensions_request(request.dump().c_str());
+    json result = json::parse(answer ? answer : "{}", nullptr, false);
+    g_free(answer);
+    return result.is_object() ? result : json::object();
+}
+
+void Extensions::reloadCatalog()
+{
+    std::vector<summit::InstalledExtension> entries;
+    std::string error;
+    if (fCatalog)
+        fCatalog->Load(entries, error);
+    std::vector<Installed> list;
+    for (auto& entry : entries) {
+        Installed extension;
+        if (auto* previous = findInstalled(entry.identifier))
+            extension = *previous;
+        extension.identifier = entry.identifier;
+        extension.name = entry.name;
+        extension.version = entry.version;
+        extension.path = fCatalog->PackagePath(entry).string();
+        extension.entry = entry;
+        list.push_back(std::move(extension));
+    }
+    fInstalled = std::move(list);
+    notifyChanged();
+}
+
+Extensions::Installed* Extensions::findInstalled(const std::string& identifier)
+{
+    auto it = std::find_if(fInstalled.begin(), fInstalled.end(), [&](auto& extension) { return extension.identifier == identifier; });
+    return it != fInstalled.end() ? &*it : nullptr;
+}
+
+void Extensions::setStatus(const std::string& status)
+{
+    fStatus = status;
+    if (!status.empty())
+        g_message("Summit: %s", status.c_str());
+    for (auto& window : fBrowser.windows()) {
+        if (window->delegate())
+            window->delegate()->extensionStatus(status);
+    }
+}
+
+void Extensions::notifyChanged()
+{
+    for (auto& window : fBrowser.windows()) {
+        if (window->delegate())
+            window->delegate()->extensionsChanged();
+    }
+}
+
+// ---------------------------------------------------------------- installing
+
+void Extensions::install(const fs::path& package, Window* from)
+{
+    if (!fReady) {
+        setStatus("Extensions are not available in this build");
+        return;
+    }
+    if (fPending || fStaged) {
+        setStatus("Finish adding the other extension first");
+        return;
+    }
+    fApprovalWindow = from ? from->id() : 0;
+    std::string error;
+    fStaged = fCatalog->Stage(package, error);
+    if (!fStaged) {
+        setStatus("Could not read the package: " + error);
+        return;
+    }
+    std::vector<summit::InstalledExtension> entries;
+    fCatalog->Load(entries, error);
+    // As air/OS's installer: the package is named by its staging directory
+    // and installs after the others.
+    json staged = { { "staged", fStaged->Path().string() }, { "package", fStaged->Path().parent_path().filename().string() },
+        { "order", summit::ExtensionCatalog::NextInstallationOrder(entries) } };
+    setStatus("Checking " + package.filename().string() + "…");
+    prepareStaged(staged);
+}
+
+void Extensions::installFromStore(const std::string& pageUrl, Window* from)
+{
+    if (!fReady)
+        return;
+    if (fPending || fStaged) {
+        setStatus("Finish adding the other extension first");
+        return;
+    }
+    auto item = summit::ParseExtensionStoreURL(pageUrl);
+    if (!item) {
+        setStatus("Not an extension's store page");
+        return;
+    }
+    fApprovalWindow = from ? from->id() : 0;
+    setStatus("Downloading the extension…");
+    *fStoreCancelled = false;
+    std::weak_ptr<bool> alive = fAlive;
+    auto cancelled = fStoreCancelled;
+    auto* catalog = fCatalog.get();
+    auto temporary = fTemporary;
+    std::thread([this, alive, cancelled, catalog, temporary, item = *item] {
+        std::error_code ignored;
+        fs::create_directories(temporary, ignored);
+        std::string expectedIdentity, error;
+        std::shared_ptr<summit::StagedExtensionPackage> staged = summit::DownloadStoreExtension(item, temporary, *catalog, *cancelled,
+            expectedIdentity, error);
+        OnMainLoop([this, alive, staged, expectedIdentity, error, item] {
+            if (alive.expired())
+                return;
+            if (!staged) {
+                setStatus(error.empty() ? "The extension could not be downloaded." : error);
+                return;
+            }
+            if (fStaged || fPending) {
+                setStatus("Finish adding the other extension first");
+                return;
+            }
+            fStaged = staged;
+            std::vector<summit::InstalledExtension> entries;
+            std::string ignored;
+            fCatalog->Load(entries, ignored);
+            json result = { { "staged", fStaged->Path().string() }, { "package", fStaged->Path().parent_path().filename().string() },
+                { "order", summit::ExtensionCatalog::NextInstallationOrder(entries) }, { "expectedIdentity", expectedIdentity },
+                { "store", item.store == summit::ExtensionStoreItem::Store::Chrome ? "Chrome Web Store" : "Firefox Add-ons" } };
+            setStatus("Checking the extension…");
+            prepareStaged(result);
+        });
+    }).detach();
+}
+
+// A staged package checked by the engine and offered for approval. A store's
+// package must be the item its page shows, and a Chrome Web Store package must
+// carry a valid CRX3 signature, as air/OS's ExtensionInstaller requires.
+void Extensions::prepareStaged(const json& staged)
+{
+    std::string path = staged.value("staged", "");
+    std::string package = staged.value("package", "");
+    uint64_t order = staged.value("order", uint64_t(0));
+    std::string expectedIdentity = staged.value("expectedIdentity", "");
+    std::string store = staged.value("store", "");
+    call({ { "op", "prepare" }, { "path", path } }, [=, this](const json& reply) {
+        auto refuse = [&](const std::string& message) {
+            call({ { "op", "discard" }, { "token", Text(reply, "token") } });
+            fStaged.reset();
+            setStatus(message);
+        };
+        if (Error(reply)) {
+            fStaged.reset();
+            setStatus("Not a valid extension: " + Describe(reply));
+            return;
+        }
+        json manifest = json::parse(Text(reply, "manifest_json"), nullptr, false);
+        if (!manifest.is_object())
+            manifest = json::object();
+        auto identity = summit::ExtensionIdentity(manifest, "summit-" + package, Text(reply, "verified_crx_id"));
+        if (!expectedIdentity.empty() && identity != expectedIdentity) {
+            refuse("The downloaded extension's identity does not match the selected store item.");
+            return;
+        }
+        if (store == "Chrome Web Store" && Text(reply, "verified_crx_id").empty()) {
+            refuse("The Chrome Web Store package does not have a valid CRX3 signature.");
+            return;
+        }
+        Pending pending;
+        pending.token = Text(reply, "token");
+        pending.name = Text(reply, "name");
+        pending.version = Text(reply, "version");
+        pending.permissions = Strings(reply, "permission");
+        // File access is the person's choice per extension (as on air/OS), not part of adding it.
+        for (auto& origin : Strings(reply, "origin")) {
+            if (origin.rfind("file:", 0) != 0)
+                pending.origins.push_back(origin);
+        }
+        pending.details = reply;
+        pending.package = package;
+        pending.order = order;
+        pending.source = store == "Chrome Web Store" ? "chrome" : store == "Firefox Add-ons" ? "firefox" : "";
+        fPending = std::move(pending);
+        setStatus({ });
+        Window* window = windowById(fApprovalWindow);
+        if (!window || !window->delegate())
+            window = currentWindow();
+        if (window && window->delegate())
+            window->delegate()->showExtensionApproval(*fPending);
+        else
+            approve(false);
+    });
+}
+
+void Extensions::approve(bool allow)
+{
+    if (!fPending)
+        return;
+    Pending pending = std::move(*fPending);
+    fPending.reset();
+    if (!allow) {
+        call({ { "op", "discard" }, { "token", pending.token } });
+        fStaged.reset();
+        return;
+    }
+    json manifest = json::parse(Text(pending.details, "manifest_json"), nullptr, false);
+    if (!manifest.is_object())
+        manifest = json::object();
+    // The identity and installation as air/OS's installer gives them.
+    auto identifier = summit::ExtensionIdentity(manifest, "summit-" + pending.package, Text(pending.details, "verified_crx_id"));
+    if (findInstalled(identifier)) {
+        call({ { "op", "discard" }, { "token", pending.token } });
+        fStaged.reset();
+        setStatus(pending.name + " is already added");
+        return;
+    }
+    auto fingerprint = Text(pending.details, "fingerprint");
+    json load = { { "op", "load" }, { "token", pending.token }, { "purpose", "approved" }, { "uniqueIdentifier", identifier },
+        { "expectedFingerprint", fingerprint }, { "permissions", pending.permissions }, { "origins", pending.origins },
+        { "installation", pending.package }, { "order", std::to_string(pending.order) } };
+    call(load, [this, pending, identifier, fingerprint](const json& reply) {
+        if (Error(reply)) {
+            fStaged.reset();
+            setStatus(pending.name + " could not be loaded: " + Describe(reply));
+            return;
+        }
+        summit::InstalledExtension entry;
+        entry.identifier = identifier;
+        entry.name = pending.name;
+        entry.version = pending.version;
+        entry.fingerprint = fingerprint;
+        entry.package = pending.package;
+        entry.installationOrder = pending.order;
+        entry.source = pending.source;
+        entry.permissions = pending.permissions;
+        entry.origins = pending.origins;
+        std::string error;
+        if (!fStaged || !fCatalog->Install(*fStaged, entry, error))
+            g_warning("Summit: recording %s: %s", pending.name.c_str(), error.c_str());
+        fStaged.reset();
+        reloadCatalog();
+        if (auto* extension = findInstalled(identifier)) {
+            extension->loaded = true;
+            extension->error.clear();
+        }
+        // The stores' cards now offer to manage it.
+        for (auto& window : fBrowser.windows()) {
+            for (auto& tab : window->tabs())
+                updateStoreOffer(*tab);
+        }
+        setStatus(pending.name + " was added");
+        notifyChanged();
+        syncTabs();
+        refreshActions();
+    });
+}
+
+std::vector<std::string> Extensions::describeAccess(const Pending& pending)
+{
+    // As air/OS's ExtensionPermissionPrompt.
+    static const std::map<std::string, std::string> descriptions {
+        { "tabs", "See open tabs and their addresses" },
+        { "history", "Read and change browsing history" },
+        { "bookmarks", "Read and change bookmarks" },
+        { "tabGroups", "See and manage tab groups" },
+        { "downloads", "Manage downloads" },
+        { "cookies", "Access cookies on permitted sites" },
+        { "clipboardRead", "Read the clipboard" },
+        { "clipboardWrite", "Write to the clipboard" },
+        { "notifications", "Show notifications" },
+        { "nativeMessaging", "Communicate with installed applications" },
+        { "debugger", "Control pages in tabs: read and change them, click and type in them" },
+        { "webRequest", "Observe requests to permitted sites" },
+        { "scripting", "Run scripts on permitted sites" },
+        { "userScripts", "Run user scripts you add on permitted sites" },
+        { "storage", "Store extension data" },
+    };
+    std::vector<std::string> lines;
+    bool everySite = false;
+    std::vector<std::string> sites;
+    for (auto& origin : pending.origins) {
+        if (origin == "<all_urls>" || origin == "*://*/*" || origin == "http://*/*" || origin == "https://*/*")
+            everySite = true;
+        else
+            sites.push_back(origin);
+    }
+    if (everySite)
+        lines.push_back("Read and change your data on all websites");
+    else if (!sites.empty()) {
+        std::string text = "Read and change your data on ";
+        for (size_t i = 0; i < sites.size() && i < 5; ++i)
+            text += (i ? ", " : "") + sites[i];
+        if (sites.size() > 5)
+            text += " and " + std::to_string(sites.size() - 5) + " more";
+        lines.push_back(text);
+    }
+    for (auto& permission : pending.permissions) {
+        if (auto it = descriptions.find(permission); it != descriptions.end())
+            lines.push_back(it->second);
+    }
+    return lines;
+}
+
+void Extensions::loadNextAtStartup()
+{
+    while (fStartupLoading < kStartupLoadsAtOnce && !fStartupQueue.empty()) {
+        auto identifier = fStartupQueue.front();
+        fStartupQueue.erase(fStartupQueue.begin());
+        ++fStartupLoading;
+        loadInstalled(identifier, [this] {
+            --fStartupLoading;
+            loadNextAtStartup();
+            if (!fStartupLoading && fStartupQueue.empty()) {
+                // Tabs (and the placeholders of tabs without a page) once something runs.
+                syncTabs();
+            }
+        });
+    }
+}
+
+// An installed extension, as air/OS's ExtensionController loads one: its
+// saved state brings back the origins granted; the permissions are the
+// package's current ones, covered by the consent recorded for this fingerprint.
+void Extensions::loadInstalled(const std::string& identifier, std::function<void()> done)
+{
+    auto* extension = findInstalled(identifier);
+    if (!extension) {
+        done();
+        return;
+    }
+    call({ { "op", "prepare" }, { "path", extension->path } }, [this, identifier, done](const json& prepared) {
+        auto* extension = findInstalled(identifier);
+        if (!extension) {
+            call({ { "op", "discard" }, { "token", Text(prepared, "token") } });
+            done();
+            return;
+        }
+        auto& entry = extension->entry;
+        if (Error(prepared)) {
+            extension->error = "The package could not be read";
+            notifyChanged();
+            done();
+            return;
+        }
+        if (Text(prepared, "fingerprint") != entry.fingerprint) {
+            call({ { "op", "discard" }, { "token", Text(prepared, "token") } });
+            extension->error = "The installed package has changed and requires new approval.";
+            notifyChanged();
+            done();
+            return;
+        }
+        json load = { { "op", "load" }, { "token", Text(prepared, "token") }, { "purpose", "startup" },
+            { "uniqueIdentifier", identifier }, { "expectedFingerprint", entry.fingerprint },
+            { "permissions", Strings(prepared, "permission") }, { "installation", entry.package },
+            { "order", std::to_string(entry.installationOrder) }, { "allowFileURLs", entry.allowFileURLs },
+            { "allowPrivateBrowsing", entry.allowPrivateBrowsing } };
+        call(load, [this, identifier, done](const json& reply) {
+            if (auto* extension = findInstalled(identifier)) {
+                extension->loaded = !Error(reply);
+                extension->error = extension->loaded ? std::string() : "Could not be loaded: " + Describe(reply);
+                if (!extension->loaded)
+                    g_warning("Summit: extension %s: %s", extension->name.c_str(), extension->error.c_str());
+            }
+            notifyChanged();
+            refreshActions();
+            done();
+        });
+    });
+}
+
+// As air/OS's ExtensionController: unloaded, forgotten by the catalog, then
+// what it kept (its storage, its website data and its unpacked package), and
+// last its package.
+void Extensions::remove(const std::string& identifier)
+{
+    auto* extension = findInstalled(identifier);
+    if (!extension)
+        return;
+    std::string name = extension->name;
+    call({ { "op", "unload" }, { "extension", identifier } }, [this, identifier, name](const json&) {
+        std::string package, path, error;
+        std::vector<summit::InstalledExtension> entries;
+        if (fCatalog->Load(entries, error)) {
+            for (auto& entry : entries) {
+                if (entry.identifier == identifier) {
+                    package = entry.package;
+                    path = fCatalog->PackagePath(entry).string();
+                }
+            }
+        }
+        error.clear();
+        bool forgotten = fCatalog->Forget(identifier, error);
+        reloadCatalog();
+        refreshActions();
+        if (!forgotten) {
+            setStatus(name + " could not be removed: " + error);
+            return;
+        }
+        call({ { "op", "removeData" }, { "extension", identifier }, { "package", path } }, [this, name, package](const json& removed) {
+            std::string error;
+            if (Error(removed))
+                error = "Some of the saved data of " + name + " could not be deleted (error " + std::to_string(Error(removed)) + ")";
+            else if (!package.empty() && !fCatalog->RemovePackage(package, error))
+                error = "The package of " + name + " could not be deleted: " + error;
+            else
+                error.clear();
+            setStatus(error.empty() ? name + " was removed" : error);
+        });
+    });
+}
+
+// ---------------------------------------------------------------- tabs and windows
+
+uint64_t Extensions::pageIdentifier(WebKitWebView* view) const
+{
+    return view ? webkit_summit_extensions_page_identifier(view) : 0;
+}
+
+uint64_t Extensions::pageOf(const Tab& tab) const
+{
+    return pageIdentifier(tab.view() ? tab.view() : tab.fPlaceholder);
+}
+
+Tab* Extensions::tabForPage(uint64_t page) const
+{
+    if (!page)
+        return nullptr;
+    for (auto& window : fBrowser.windows()) {
+        for (auto& tab : window->tabs()) {
+            if (pageOf(*tab) == page)
+                return tab.get();
+        }
+    }
+    return nullptr;
+}
+
+std::vector<Tab*> Extensions::tabsNamed(const json& fields, const char* field) const
+{
+    std::vector<Tab*> tabs;
+    for (auto& page : Strings(fields, field)) {
+        if (Tab* tab = tabForPage(ParseUnsigned(page)))
+            tabs.push_back(tab);
+    }
+    return tabs;
+}
+
+Window* Extensions::windowById(uint64_t id) const
+{
+    for (auto& window : fBrowser.windows()) {
+        if (window->id() == id)
+            return window.get();
+    }
+    return nullptr;
+}
+
+// A window field is the messenger given to setWindowTabs: {"target": "<id>"}.
+Window* Extensions::windowNamed(const json& fields, const char* field) const
+{
+    const json* value = First(fields, field);
+    if (!value || !value->is_object())
+        return nullptr;
+    Window* window = windowById(ParseUnsigned(OptionString(*value, "target")));
+    return window && !window->isPrivate() ? window : nullptr;
+}
+
+Window* Extensions::currentWindow() const
+{
+    if (Window* focused = fBrowser.focusedWindow(); focused && !focused->isPrivate())
+        return focused;
+    for (auto& window : fBrowser.windows()) {
+        if (!window->isPrivate())
+            return window.get();
+    }
+    return nullptr;
+}
+
+void Extensions::syncTabsSoon()
+{
+    if (!fReady || fSyncSource)
+        return;
+    fSyncSource = g_idle_add_full(G_PRIORITY_DEFAULT_IDLE, [](gpointer self) -> gboolean {
+        auto* extensions = static_cast<Extensions*>(self);
+        extensions->fSyncSource = 0;
+        extensions->syncTabs();
+        return G_SOURCE_REMOVE;
+    }, this, nullptr);
+}
+
+// Tells the engine which tabs each normal window has (BWebKitContext::SetBrowserWindowTabs).
+// Private windows' pages use the private session, which has no extensions.
+void Extensions::syncTabs()
+{
+    if (fSyncSource) {
+        g_source_remove(fSyncSource);
+        fSyncSource = 0;
+    }
+    if (!fReady)
+        return;
+    // Tabs without a live page are tabs too: while extensions run, such a tab
+    // has a placeholder page (never loaded) that names it.
+    bool running = std::any_of(fInstalled.begin(), fInstalled.end(), [](auto& extension) { return extension.loaded; });
+    Window* focused = currentWindow();
+    for (auto& window : fBrowser.windows()) {
+        if (window->isPrivate())
+            continue;
+        json pages = json::array();
+        uint64_t active = 0;
+        for (auto& owned : window->tabs()) {
+            Tab& tab = *owned;
+            if (running)
+                fBrowser.ensurePlaceholder(tab);
+            uint64_t id = pageOf(tab);
+            if (!id)
+                continue;
+            // As air/OS's SetBrowserTabDiscarded: a placeholder shows the tab's address and title.
+            std::string discarded = tab.view() ? std::string() : std::to_string(id) + "\n" + tab.url() + "\n" + tab.title();
+            if (discarded != tab.fReportedDiscarded) {
+                auto reply = call({ { "op", "setTabDiscarded" }, { "page", std::to_string(id) }, { "discarded", !tab.view() },
+                    { "url", tab.url() }, { "title", tab.title() } });
+                if (reply.contains("error"))
+                    g_warning("Summit: setTabDiscarded: %s", reply.dump().c_str());
+                tab.fReportedDiscarded = discarded;
+            }
+            pages.push_back(std::to_string(id));
+            if (&tab == window->selected())
+                active = id;
+        }
+        call({ { "op", "setWindowTabs" }, { "window", std::to_string(window->id()) }, { "pages", pages },
+            { "active", std::to_string(active) }, { "focused", window.get() == focused } });
+        // The actions are those of the shown tab.
+        if (fReportedActive[window->id()] != active) {
+            fReportedActive[window->id()] = active;
+            refreshActions(*window);
+        }
+    }
+}
+
+void Extensions::windowClosed(Window& window)
+{
+    if (fPopup && fPopup->window == &window) {
+        fPopup->window = nullptr;
+        closePopup();
+    }
+    fActions.erase(window.id());
+    fReportedActive.erase(window.id());
+    if (fReady && !window.isPrivate())
+        call({ { "op", "setWindowTabs" }, { "window", std::to_string(window.id()) }, { "pages", json::array() } });
+}
+
+bool Extensions::preparePage(const std::string& url, bool popup)
+{
+    if (!fReady)
+        return false;
+    auto reply = call({ { "op", "pageFor" }, { "url", url }, { "purpose", popup ? "popup" : "tab" } });
+    return !OptionString(reply, "extension").empty();
+}
+
+// ---------------------------------------------------------------- the stores
+
+// After a page loaded: on an extension's page in the Chrome Web Store or on
+// Firefox Add-ons, the card air/OS's Summit shows (Install, or Manage once
+// installed); elsewhere none.
+void Extensions::updateStoreOffer(Tab& tab)
+{
+    if (!fReady || tab.isPrivate() || !tab.view())
+        return;
+    auto evaluate = [&](const std::string& script) {
+        webkit_web_view_evaluate_javascript(tab.view(), script.c_str(), script.size(), "summit-store-offer", nullptr, nullptr, nullptr, nullptr);
+    };
+    auto item = summit::ParseExtensionStoreURL(tab.url());
+    if (!item || tab.fStoreOfferDismissed == tab.url()) {
+        if (tab.fStoreOfferShown)
+            evaluate(summit::StoreOfferScript(nullptr));
+        tab.fStoreOfferShown = false;
+        return;
+    }
+    std::string name = summit::StoreItemNameFromTitle(tab.title());
+    std::string identity = item->identifier;
+    if (item->store == summit::ExtensionStoreItem::Store::Firefox) {
+        // Firefox Add-ons names an add-on by a slug; its ID comes from Mozilla's API.
+        auto slug = identity;
+        if (!fFirefoxItems.count(slug)) {
+            fFirefoxItems[slug] = std::nullopt;
+            std::weak_ptr<bool> alive = fAlive;
+            std::string url = tab.url();
+            std::thread([this, alive, slug, url, item = *item] {
+                std::string identifier, itemName, error;
+                bool extension = true;
+                json resolved = summit::ResolveFirefoxStoreItem(item, identifier, itemName, extension, error)
+                    ? json { { "identifier", identifier }, { "name", itemName }, { "extension", extension } }
+                    : json { { "error", error } };
+                OnMainLoop([this, alive, slug, url, resolved] {
+                    if (alive.expired())
+                        return;
+                    if (resolved.contains("error"))
+                        g_warning("Summit: Firefox Add-ons item %s: %s", slug.c_str(), resolved.dump().c_str());
+                    fFirefoxItems[slug] = resolved;
+                    for (auto& window : fBrowser.windows()) {
+                        for (auto& tab : window->tabs()) {
+                            if (tab->url() == url)
+                                updateStoreOffer(*tab);
+                        }
+                    }
+                });
+            }).detach();
+        }
+        auto& resolved = fFirefoxItems[slug];
+        if (!resolved || resolved->contains("error") || !resolved->value("extension", true))
+            return;
+        identity = resolved->value("identifier", "");
+        if (auto resolvedName = resolved->value("name", ""); !resolvedName.empty())
+            name = resolvedName;
+    }
+    auto* installed = findInstalled(identity);
+    summit::StoreOffer offer;
+    offer.name = name.empty() && installed ? installed->name : name;
+    offer.installed = installed;
+    offer.disabled = installed && !installed->entry.enabled;
+    offer.token = fStoreOfferToken;
+    evaluate(summit::StoreOfferScript(&offer));
+    tab.fStoreOfferShown = true;
+}
+
+bool Extensions::storeOfferChosen(Tab& tab, const std::string& url)
+{
+    if (url.rfind(std::string(summit::kStoreOfferScheme) + ":", 0) != 0)
+        return false;
+    auto choice = summit::ParseStoreOfferLink(url);
+    if (!choice)
+        return true;
+    if (choice->token != fStoreOfferToken || !tab.fStoreOfferShown) {
+        g_warning("Summit: store card link ignored");
+        return true;
+    }
+    if (choice->action == "dismiss") {
+        tab.fStoreOfferDismissed = tab.url();
+        updateStoreOffer(tab);
+    } else if (choice->action == "install")
+        installFromStore(tab.url(), &tab.window());
+    else if (auto* delegate = tab.window().delegate())
+        delegate->showExtensions();
+    return true;
+}
+
+// ---------------------------------------------------------------- history and bookmarks
+
+void Extensions::historyVisited(const std::string& url)
+{
+    if (!fReady)
+        return;
+    for (auto& page : fBrowser.profile().history) {
+        if (page.url == url) {
+            call({ { "op", "historyChanged" }, { "event", "visited" }, { "json", summit::HistoryItemJSON(page).dump() } });
+            return;
+        }
+    }
+}
+
+json Extensions::bookmarkEventsJson()
+{
+    json events = json::array();
+    for (auto& event : fBookmarkReporter->reporter.Changes(fBrowser.profile().bookmarks))
+        events.push_back({ { "event", event.kind }, { "id", std::to_string(event.id) }, { "json", event.info.dump() } });
+    return events;
+}
+
+void Extensions::bookmarksChanged()
+{
+    if (fReady)
+        forwardBookmarkEvents(bookmarkEventsJson());
+}
+
+void Extensions::forwardBookmarkEvents(const json& events)
+{
+    for (auto& event : events) {
+        call({ { "op", "bookmarksChanged" }, { "event", event.value("event", "") }, { "id", event.value("id", "") },
+            { "json", event.value("json", "") } });
+    }
+}
+
+// ---------------------------------------------------------------- actions and popups
+
+const std::vector<Extensions::Action>& Extensions::actions(const Window& window) const
+{
+    static const std::vector<Action> none;
+    auto it = fActions.find(window.id());
+    return it != fActions.end() ? it->second : none;
+}
+
+void Extensions::refreshActions()
+{
+    for (auto& window : fBrowser.windows()) {
+        if (!window->isPrivate())
+            refreshActions(*window);
+    }
+}
+
+void Extensions::refreshActions(Window& window)
+{
+    if (!fReady)
+        return;
+    uint64_t id = window.id();
+    call({ { "op", "actions" }, { "window", std::to_string(id) } }, [this, id](const json& reply) {
+        Window* window = windowById(id);
+        if (!window)
+            return;
+        std::vector<Action> list;
+        for (auto& item : Messages(reply, "action")) {
+            Action action;
+            action.extension = Text(item, "extension_identifier");
+            action.name = Text(item, "name");
+            action.title = Text(item, "title");
+            if (action.title.empty())
+                action.title = action.name;
+            action.badge = Text(item, "badge");
+            action.loadIdentifier = Unsigned(item, "load_identifier");
+            action.page = Unsigned(item, "page_identifier");
+            action.enabled = Bool(item, "enabled", true);
+            action.hasPopup = Bool(item, "has_popup");
+            action.badgeBackground = static_cast<uint32_t>(Integer(item, "badge_background_rgba"));
+            action.badgeText = static_cast<uint32_t>(Integer(item, "badge_text_rgba"));
+            action.icon16 = Base64(Text(item, "icon_bgra"));
+            action.icon32 = Base64(Text(item, "icon_bgra_32"));
+            if (action.icon16.size() != 16 * 16 * 4)
+                action.icon16.clear();
+            if (action.icon32.size() != 32 * 32 * 4)
+                action.icon32.clear();
+            list.push_back(std::move(action));
+        }
+        fActions[id] = std::move(list);
+        if (window->delegate())
+            window->delegate()->extensionActionsChanged();
+    });
+}
+
+void Extensions::activate(const Action& action, Window& window)
+{
+    if (!fReady || window.isPrivate())
+        return;
+    uint64_t page = window.selected() ? pageOf(*window.selected()) : 0;
+    call({ { "op", "activateAction" }, { "extension", action.extension }, { "window", std::to_string(window.id()) },
+        { "load", std::to_string(action.loadIdentifier) }, { "page", std::to_string(page) } }, [](const json& reply) {
+        if (Error(reply))
+            g_warning("Summit: action not activated: %s", Describe(reply).c_str());
+    });
+}
+
+void Extensions::performCommand(const std::string& extension, const std::string& command, Window& window)
+{
+    if (fReady && !window.isPrivate())
+        call({ { "op", "performCommand" }, { "extension", extension }, { "command", command }, { "window", std::to_string(window.id()) } });
+}
+
+// An action's popup (ExtensionActionPopupWPE.h): the engine asks for it, the
+// browser makes its page and shows it over the window.
+void Extensions::showPopup(const json& fields)
+{
+    closePopup();
+    auto extension = Text(fields, "extension_identifier");
+    auto url = Text(fields, "url");
+    Tab* tab = tabForPage(Unsigned(fields, "page_identifier"));
+    Window* window = tab ? &tab->window() : currentWindow();
+    if (!window || !window->delegate() || url.empty())
+        return;
+    preparePage(url, true);
+    WebKitWebView* view = fBrowser.makeView(false);
+    auto attached = call({ { "op", "attachPopup" }, { "extension", extension }, { "page", std::to_string(pageIdentifier(view)) } });
+    if (attached.contains("error")) {
+        g_warning("Summit: popup of %s: %s", extension.c_str(), attached.dump().c_str());
+        webkit_web_view_try_close(view);
+        g_object_unref(view);
+        return;
+    }
+    // window.close() in the popup, as extensions do after an action.
+    g_signal_connect(view, "close", G_CALLBACK(+[](WebKitWebView* view, Extensions* self) {
+        g_idle_add_once([](gpointer data) {
+            if (sInstance && sInstance->fPopup && sInstance->fPopup->view == data)
+                sInstance->closePopup();
+        }, view);
+    }), this);
+    // Links that open new windows open tabs in the popup's window.
+    g_signal_connect(view, "decide-policy", G_CALLBACK(+[](WebKitWebView*, WebKitPolicyDecision* decision, WebKitPolicyDecisionType type, Extensions* self) -> gboolean {
+        if (type != WEBKIT_POLICY_DECISION_TYPE_NEW_WINDOW_ACTION || !self->fPopup || !self->fPopup->window)
+            return FALSE;
+        auto* action = webkit_navigation_policy_decision_get_navigation_action(WEBKIT_NAVIGATION_POLICY_DECISION(decision));
+        const char* uri = webkit_uri_request_get_uri(webkit_navigation_action_get_request(action));
+        if (uri && *uri)
+            self->fPopup->window->newTab(uri, true);
+        webkit_policy_decision_ignore(decision);
+        return TRUE;
+    }), this);
+    // The popup takes its page's size, as in other browsers (at most 800 by
+    // 600): measured when it has loaded, and again as scripts fill it.
+    g_signal_connect(view, "load-changed", G_CALLBACK(+[](WebKitWebView*, WebKitLoadEvent event, Extensions* self) {
+        if (event != WEBKIT_LOAD_FINISHED)
+            return;
+        self->measurePopup();
+        for (guint delay : { 200u, 600u, 1500u }) {
+            g_timeout_add_once(delay, [](gpointer view) {
+                if (sInstance && sInstance->fPopup && sInstance->fPopup->view == view)
+                    sInstance->measurePopup();
+            }, self->fPopup ? self->fPopup->view : nullptr);
+        }
+    }), this);
+    webkit_web_view_load_uri(view, url.c_str());
+    fPopup = std::make_unique<Popup>(Popup { extension, Text(fields, "title"), view, window });
+    window->delegate()->showExtensionPopup(*fPopup);
+}
+
+void Extensions::measurePopup()
+{
+    if (!fPopup)
+        return;
+    static constexpr const char* script = R"((() => {
+        const body = document.body;
+        if (!body)
+            return null;
+        const style = getComputedStyle(body);
+        const box = body.getBoundingClientRect();
+        return [Math.ceil(Math.max(document.documentElement.scrollWidth, box.width + parseFloat(style.marginLeft) + parseFloat(style.marginRight))),
+            Math.ceil(box.height + parseFloat(style.marginTop) + parseFloat(style.marginBottom))];
+    })())";
+    webkit_web_view_evaluate_javascript(fPopup->view, script, -1, nullptr, nullptr, nullptr, [](GObject* object, GAsyncResult* result, gpointer) {
+        auto* view = WEBKIT_WEB_VIEW(object);
+        JSCValue* value = webkit_web_view_evaluate_javascript_finish(view, result, nullptr);
+        if (!value)
+            return;
+        char* text = jsc_value_is_array(value) ? jsc_value_to_json(value, 0) : nullptr;
+        g_object_unref(value);
+        json size = json::parse(text ? text : "null", nullptr, false);
+        g_free(text);
+        if (!sInstance || !sInstance->fPopup || sInstance->fPopup->view != view || !size.is_array() || size.size() != 2
+            || !size[0].is_number() || !size[1].is_number())
+            return;
+        int width = std::clamp(size[0].get<int>(), 120, 800);
+        int height = std::clamp(size[1].get<int>(), 40, 600);
+        auto& popup = *sInstance->fPopup;
+        if (popup.window && popup.window->delegate())
+            popup.window->delegate()->resizeExtensionPopup(popup, width, height);
+    }, nullptr);
+}
+
+void Extensions::closePopup()
+{
+    if (!fPopup)
+        return;
+    call({ { "op", "popupClosed" }, { "extension", fPopup->extension } });
+    destroyPopup();
+}
+
+void Extensions::destroyPopup()
+{
+    auto popup = std::move(fPopup);
+    if (!popup)
+        return;
+    if (popup->window && popup->window->delegate())
+        popup->window->delegate()->closeExtensionPopup(*popup);
+    g_signal_handlers_disconnect_by_data(popup->view, this);
+    webkit_web_view_try_close(popup->view);
+    g_object_unref(popup->view);
+}
+
+// ---------------------------------------------------------------- context menus
+
+namespace {
+
+std::vector<Extensions::MenuItem> ParseMenuItems(const json& list)
+{
+    std::vector<Extensions::MenuItem> items;
+    if (!list.is_array())
+        return items;
+    for (auto& value : list) {
+        if (!value.is_object())
+            continue;
+        Extensions::MenuItem item;
+        item.title = OptionString(value, "title");
+        item.separator = value.value("separator", false);
+        item.enabled = value.value("enabled", true);
+        item.checkable = value.value("checkable", false);
+        item.checked = value.value("checked", false);
+        if (auto it = value.find("token"); it != value.end() && it->is_number())
+            item.token = it->get<uint64_t>();
+        if (auto it = value.find("items"); it != value.end())
+            item.items = ParseMenuItems(*it);
+        items.push_back(std::move(item));
+    }
+    return items;
+}
+
+} // namespace
+
+std::vector<Extensions::ExtensionMenu> Extensions::contextMenuItems()
+{
+    std::vector<ExtensionMenu> menus;
+    if (!fReady)
+        return menus;
+    auto reply = call({ { "op", "contextMenuItems" } });
+    if (auto it = reply.find("menus"); it != reply.end() && it->is_array()) {
+        for (auto& value : *it) {
+            if (value.is_object())
+                menus.push_back({ OptionString(value, "name"), ParseMenuItems(value.value("items", json::array())) });
+        }
+    }
+    return menus;
+}
+
+void Extensions::performContextMenuItem(uint64_t token)
+{
+    if (fReady && token)
+        call({ { "op", "performContextMenuItem" }, { "token", token } });
+}
+
+void Extensions::contextMenuClosed()
+{
+    if (fReady)
+        call({ { "op", "contextMenuClosed" } });
+}
+
+// ---------------------------------------------------------------- chrome.idle
+
+// Input in Summit's windows: chrome.idle's "active", reported at most every
+// 5 s (the shortest interval an extension can ask about is 15 s).
+void Extensions::noteUserActivity()
+{
+    if (!fReady)
+        return;
+    int64_t now = g_get_monotonic_time() / 1000;
+    if (now - fLastActivityReport < 5000)
+        return;
+    fLastActivityReport = now;
+    call({ { "op", "userActivity" } });
+}
+
+void Extensions::setScreenLocked(bool locked)
+{
+    if (!fReady)
+        return;
+    fLastActivityReport = 0;
+    call({ { "op", "userActivity" }, { "locked", locked } });
+}
+
+// The desktop's screen lock: GNOME's and KDE's screen savers say when it
+// starts and ends (ActiveChanged).
+void Extensions::watchScreenLock()
+{
+    if (!fBus)
+        return;
+    for (const char* interface : { "org.freedesktop.ScreenSaver", "org.gnome.ScreenSaver" }) {
+        fBusSignals.push_back(g_dbus_connection_signal_subscribe(fBus, nullptr, interface, "ActiveChanged", nullptr, nullptr,
+            G_DBUS_SIGNAL_FLAGS_NONE, [](GDBusConnection*, const char*, const char*, const char*, const char*, GVariant* parameters, gpointer self) {
+                if (!g_variant_is_of_type(parameters, G_VARIANT_TYPE("(b)")))
+                    return;
+                gboolean active = FALSE;
+                g_variant_get(parameters, "(b)", &active);
+                static_cast<Extensions*>(self)->setScreenLocked(active);
+            }, this, nullptr));
+    }
+}
+
+// ---------------------------------------------------------------- notifications
+
+// Extensions' chrome.notifications as desktop notifications
+// (org.freedesktop.Notifications, which GNOME Shell and Plasma serve): a
+// click on one, or on one of its buttons, is the extension's
+// notifications.onClicked or onButtonClicked.
+void Extensions::showNotification(const json& fields)
+{
+    auto extension = Text(fields, "extension_identifier");
+    auto notification = Text(fields, "notification");
+    if (extension.empty() || notification.empty() || !fBus)
+        return;
+    std::pair<std::string, std::string> key { extension, notification };
+    uint32_t existing = 0;
+    for (auto& [id, shown] : fNotifications) {
+        if (shown == key)
+            existing = id;
+    }
+    if (Text(fields, "operation") == "clear") {
+        if (existing) {
+            g_dbus_connection_call(fBus, "org.freedesktop.Notifications", "/org/freedesktop/Notifications", "org.freedesktop.Notifications",
+                "CloseNotification", g_variant_new("(u)", existing), nullptr, G_DBUS_CALL_FLAGS_NONE, -1, nullptr, nullptr, nullptr);
+            fNotifications.erase(existing);
+        }
+        return;
+    }
+    json options = json::parse(Text(fields, "options"), nullptr, false);
+    if (!options.is_object())
+        return;
+    std::string body = OptionString(options, "message");
+    if (auto context = OptionString(options, "contextMessage"); !context.empty())
+        body += (body.empty() ? "" : "\n") + context;
+    GVariantBuilder actions;
+    g_variant_builder_init(&actions, G_VARIANT_TYPE("as"));
+    g_variant_builder_add(&actions, "s", "default");
+    g_variant_builder_add(&actions, "s", "Open");
+    if (auto buttons = options.find("buttons"); buttons != options.end() && buttons->is_array()) {
+        for (size_t i = 0; i < std::min<size_t>(buttons->size(), 2); ++i) {
+            auto title = (*buttons)[i].is_object() ? OptionString((*buttons)[i], "title") : std::string();
+            if (title.empty())
+                continue;
+            g_variant_builder_add(&actions, "s", std::to_string(i).c_str());
+            g_variant_builder_add(&actions, "s", title.c_str());
+        }
+    }
+    GVariantBuilder hints;
+    g_variant_builder_init(&hints, G_VARIANT_TYPE("a{sv}"));
+    g_variant_builder_add(&hints, "{sv}", "desktop-entry", g_variant_new_string("works.airos.Summit"));
+    auto source = Text(fields, "extension_name");
+    auto* parameters = g_variant_new("(susssasa{sv}i)", source.empty() ? "Summit" : source.c_str(), existing, "works.airos.Summit",
+        OptionString(options, "title").c_str(), body.c_str(), &actions, &hints, -1);
+    struct Shown {
+        std::weak_ptr<bool> alive;
+        Extensions* self;
+        std::pair<std::string, std::string> key;
+    };
+    g_dbus_connection_call(fBus, "org.freedesktop.Notifications", "/org/freedesktop/Notifications", "org.freedesktop.Notifications",
+        "Notify", parameters, G_VARIANT_TYPE("(u)"), G_DBUS_CALL_FLAGS_NONE, -1, nullptr, [](GObject* bus, GAsyncResult* result, gpointer data) {
+            std::unique_ptr<Shown> shown(static_cast<Shown*>(data));
+            GError* error = nullptr;
+            GVariant* reply = g_dbus_connection_call_finish(G_DBUS_CONNECTION(bus), result, &error);
+            if (!reply) {
+                g_warning("Summit: notification not shown: %s", error->message);
+                g_error_free(error);
+                return;
+            }
+            guint32 id = 0;
+            g_variant_get(reply, "(u)", &id);
+            g_variant_unref(reply);
+            if (!shown->alive.expired()) {
+                std::erase_if(shown->self->fNotifications, [&](auto& entry) { return entry.second == shown->key; });
+                shown->self->fNotifications[id] = shown->key;
+            }
+        }, new Shown { fAlive, this, key });
+}
+
+void Extensions::notificationAction(uint32_t id, const std::string& action)
+{
+    auto it = fNotifications.find(id);
+    if (it == fNotifications.end())
+        return;
+    json request = { { "op", "notificationClicked" }, { "extension", it->second.first }, { "notification", it->second.second } };
+    if (action != "default")
+        request["button"] = std::atoi(action.c_str());
+    call(request);
+}
+
+// ---------------------------------------------------------------- downloads
+
+// downloads.open and downloads.show: the file with its application, or its folder.
+void Extensions::openDownload(const json& fields)
+{
+    auto path = Text(fields, "path");
+    if (path.empty())
+        return;
+    bool open = Text(fields, "operation") == "open";
+    fs::path target = open ? fs::path(path) : fs::path(path).parent_path();
+    gchar* uri = g_filename_to_uri(target.c_str(), nullptr, nullptr);
+    if (!uri)
+        return;
+    if (!open && fBus) {
+        // The file manager selects the file where it can (FileManager1).
+        gchar* item = g_filename_to_uri(path.c_str(), nullptr, nullptr);
+        const char* items[] = { item, nullptr };
+        g_dbus_connection_call(fBus, "org.freedesktop.FileManager1", "/org/freedesktop/FileManager1", "org.freedesktop.FileManager1",
+            "ShowItems", g_variant_new("(^ass)", items, ""), nullptr, G_DBUS_CALL_FLAGS_NONE, -1, nullptr,
+            [](GObject* bus, GAsyncResult* result, gpointer data) {
+                GVariant* reply = g_dbus_connection_call_finish(G_DBUS_CONNECTION(bus), result, nullptr);
+                if (reply)
+                    g_variant_unref(reply);
+                else
+                    g_app_info_launch_default_for_uri(static_cast<char*>(data), nullptr, nullptr);
+                g_free(data);
+            }, g_strdup(uri));
+        g_free(item);
+    } else
+        g_app_info_launch_default_for_uri(uri, nullptr, nullptr);
+    g_free(uri);
+}
+
+// ---------------------------------------------------------------- engine events
+
+void Extensions::onEvent(const json& event)
+{
+    static const bool debug = g_getenv("SUMMIT_EXTENSIONS_DEBUG");
+    if (debug)
+        g_message("Summit: engine: %.600s", event.dump().c_str());
+    json fields = event.value("fields", json::object());
+    auto target = event.value("target", "");
+    auto what = static_cast<uint32_t>(event.value("what", 0.0));
+    if (target == kReplyTarget) {
+        auto it = fReplies.find(Unsigned(fields, "identifier"));
+        if (it == fReplies.end())
+            return;
+        auto reply = std::move(it->second);
+        fReplies.erase(it);
+        reply(fields);
+    } else if (target == kActionTarget) {
+        if (what == kPopupShow)
+            showPopup(fields);
+        else if (what == kPopupClose) {
+            if (fPopup && fPopup->extension == Text(fields, "extension_identifier"))
+                destroyPopup();
+        } else if (what == kNotification)
+            showNotification(fields);
+        else if (what == kContextMenuRefresh) {
+            // menus.refresh() while a menu is open: the shown menus keep their
+            // items (Qt's and GTK's menus are not rebuilt while open).
+        } else
+            refreshActions();
+    } else if (target == kDownloadsTarget) {
+        if (what == kDownloadOpen)
+            openDownload(fields);
+        else if (what == kDownloadFinished && Integer(fields, "result", -1) == kDownloadSucceeded)
+            g_message("Summit: an extension downloaded %s", Text(fields, "path").c_str());
+    } else if (target == kBrowserTarget) {
+        if (what == kBrowserCommand)
+            browserCommand(fields);
+        else if (what == kExternalNavigationRequested) {
+            // A page made for an extension went to a web page: a normal page shows it.
+            uint64_t page = Unsigned(fields, "page_identifier");
+            auto url = Text(fields, "url");
+            if (fPopup && pageIdentifier(fPopup->view) == page) {
+                if (fPopup->window)
+                    fPopup->window->newTab(url, true);
+                closePopup();
+            } else if (Tab* tab = tabForPage(page))
+                fBrowser.navigate(*tab, url);
+        }
+    }
+}
+
+// An extension asks the browser to change its tabs and windows (the BROWSER_*
+// commands of WebKitContext.h).
+void Extensions::browserCommand(const json& fields)
+{
+    auto identifier = Text(fields, "identifier");
+    auto respond = [&](const char* status, const std::vector<uint64_t>& pages = { }, const std::string& error = { }, const std::string& data = { }) {
+        json request = { { "op", "respond" }, { "identifier", identifier }, { "status", status }, { "error", error }, { "pages", json::array() } };
+        for (auto page : pages)
+            request["pages"].push_back(std::to_string(page));
+        if (!data.empty())
+            request["data"] = data;
+        call(request);
+    };
+    auto resolve = [](const std::string& url) { return url.empty() ? url : summit::ResolveAddress(url).url; };
+    auto pageTabs = tabsNamed(fields, "page_identifier");
+    Tab* tab = pageTabs.empty() ? nullptr : pageTabs.front();
+    switch (Integer(fields, "command")) {
+    case command::OpenTab: {
+        Window* window = windowNamed(fields, "window");
+        if (!window)
+            window = currentWindow();
+        if (!window && fBrowser.windowFactory)
+            window = fBrowser.windowFactory(false);
+        if (!window) {
+            respond("B_ERROR", { }, "There is no browser window.");
+            return;
+        }
+        bool active = Bool(fields, "active", true);
+        Tab& created = fBrowser.openTab(*window, resolve(Text(fields, "url")), active);
+        if (auto index = Integer(fields, "index", -1); index >= 0)
+            window->move(created, static_cast<size_t>(index));
+        if (Tab* opener = tabForPage(Unsigned(fields, "opener_page_identifier")))
+            fBrowser.setOpener(created, *opener);
+        syncTabs();
+        uint64_t page = pageOf(created);
+        respond("B_OK", page ? std::vector<uint64_t> { page } : std::vector<uint64_t> { });
+        return;
+    }
+    case command::CloseTabs:
+        for (Tab* closing : pageTabs)
+            closing->window().close(*closing);
+        syncTabs();
+        respond("B_OK");
+        return;
+    case command::ActivateTab:
+        if (tab)
+            tab->window().select(*tab);
+        syncTabs();
+        respond(tab ? "B_OK" : "B_ENTRY_NOT_FOUND");
+        return;
+    case command::NavigateTab:
+        if (tab)
+            fBrowser.navigate(*tab, resolve(Text(fields, "url")));
+        respond(tab ? "B_OK" : "B_ENTRY_NOT_FOUND");
+        return;
+    case command::ReloadTab:
+        if (tab)
+            fBrowser.reload(*tab, Bool(fields, "bypass_cache"));
+        respond("B_OK");
+        return;
+    case command::GoBack:
+        if (tab)
+            fBrowser.goBack(*tab);
+        respond("B_OK");
+        return;
+    case command::GoForward:
+        if (tab)
+            fBrowser.goForward(*tab);
+        respond("B_OK");
+        return;
+    // chrome.history and chrome.bookmarks, answered by the shared core as on air/OS.
+    case command::History:
+    case command::Bookmarks: {
+        bool history = Integer(fields, "command") == command::History;
+        DesktopProfileStore store(fBrowser);
+        auto arguments = Text(fields, "arguments");
+        if (arguments.empty())
+            arguments = "{}";
+        auto answer = history ? summit::ExtensionHistoryCommand(store, Text(fields, "method"), arguments)
+                              : summit::ExtensionBookmarksCommand(store, Text(fields, "method"), arguments);
+        for (auto& [kind, info] : answer.historyEvents)
+            call({ { "op", "historyChanged" }, { "event", kind }, { "json", info } });
+        // Extensions hear of bookmark changes before the answer, as in Chrome.
+        if (answer.bookmarksChanged)
+            forwardBookmarkEvents(bookmarkEventsJson());
+        const char* status = answer.status == summit::BrowserDataAnswer::Status::Ok ? "B_OK"
+            : answer.status == summit::BrowserDataAnswer::Status::BadValue ? "B_BAD_VALUE" : "B_NOT_SUPPORTED";
+        respond(status, { }, answer.error, answer.data);
+        return;
+    }
+    case command::OpenWindow: {
+        if (Bool(fields, "private")) {
+            respond("B_NOT_SUPPORTED", { }, "Extensions cannot open private windows in Summit for Linux.");
+            return;
+        }
+        Window* window = fBrowser.windowFactory ? fBrowser.windowFactory(false) : nullptr;
+        if (!window) {
+            respond("B_ERROR", { }, "The window could not be opened.");
+            return;
+        }
+        std::vector<std::string> urls;
+        for (auto& url : Strings(fields, "url")) {
+            if (!url.empty())
+                urls.push_back(resolve(url));
+        }
+        if (urls.empty())
+            urls.push_back({ });
+        bool select = true;
+        std::vector<Tab*> created;
+        for (auto& url : urls) {
+            created.push_back(&fBrowser.openTab(*window, url, select));
+            select = false;
+        }
+        double width = Double(fields, "width", NAN), height = Double(fields, "height", NAN);
+        if (window->delegate()) {
+            if (!std::isnan(width) || !std::isnan(height))
+                window->delegate()->setWindowSize(width, height);
+            if (auto state = Text(fields, "state"); !state.empty() && state != "normal")
+                window->delegate()->setWindowState(state);
+        }
+        syncTabs();
+        std::vector<uint64_t> pages;
+        for (Tab* made : created) {
+            if (uint64_t page = pageOf(*made))
+                pages.push_back(page);
+        }
+        respond("B_OK", pages);
+        return;
+    }
+    case command::CloseWindow:
+        if (Window* window = windowNamed(fields, "window")) {
+            window->closeAll();
+            respond("B_OK");
+        } else
+            respond("B_ENTRY_NOT_FOUND", { }, "No such window.");
+        return;
+    case command::FocusWindow:
+        if (Window* window = windowNamed(fields, "window"); window && window->delegate())
+            window->delegate()->presentWindow();
+        respond("B_OK");
+        return;
+    case command::SetWindowState:
+        if (Window* window = windowNamed(fields, "window"); window && window->delegate())
+            window->delegate()->setWindowState(Text(fields, "state"));
+        respond("B_OK");
+        return;
+    case command::SetWindowFrame:
+        // Wayland lets no program place its windows: only the size changes.
+        if (Window* window = windowNamed(fields, "window"); window && window->delegate())
+            window->delegate()->setWindowSize(Double(fields, "width", NAN), Double(fields, "height", NAN));
+        respond("B_OK");
+        return;
+    case command::MoveTab: {
+        if (!tab) {
+            respond("B_ENTRY_NOT_FOUND", { }, "The tab is not open.");
+            return;
+        }
+        Window* target = windowNamed(fields, "target_window");
+        if (target && target != &tab->window()) {
+            respond("B_NOT_SUPPORTED", { }, "Summit for Linux cannot move tabs between windows yet.");
+            return;
+        }
+        auto index = Integer(fields, "index", -1);
+        tab->window().move(*tab, index < 0 ? tab->window().tabs().size() - 1 : static_cast<size_t>(index));
+        syncTabs();
+        respond("B_OK");
+        return;
+    }
+    case command::SetZoom:
+        if (tab) {
+            double zoom = Double(fields, "zoom", 0);
+            fBrowser.setZoom(*tab, zoom > 0 ? zoom : 1);
+        }
+        respond(tab ? "B_OK" : "B_ENTRY_NOT_FOUND");
+        return;
+    case command::DiscardTab: {
+        Tab* discarding = tab;
+        if (!discarding) {
+            // The least recently shown background tab with a page.
+            for (auto& window : fBrowser.windows()) {
+                for (auto& candidate : window->tabs()) {
+                    if (!window->isPrivate() && candidate->view() && candidate.get() != window->selected()
+                        && (!discarding || candidate->lastShown() < discarding->lastShown()))
+                        discarding = candidate.get();
+                }
+            }
+        }
+        if (!discarding || discarding == discarding->window().selected()) {
+            respond("B_NOT_ALLOWED", { }, "The tab cannot be unloaded while it is shown.");
+            return;
+        }
+        fBrowser.discard(*discarding);
+        if (discarding->view()) {
+            respond("B_NOT_ALLOWED", { }, "The tab cannot be unloaded while it plays sound.");
+            return;
+        }
+        syncTabs();
+        uint64_t page = pageOf(*discarding);
+        respond("B_OK", page ? std::vector<uint64_t> { page } : std::vector<uint64_t> { });
+        return;
+    }
+    case command::Search: {
+        auto arguments = Text(fields, "arguments");
+        auto search = summit::ExtensionSearchCommand(Text(fields, "method"), arguments.empty() ? "{}" : arguments);
+        if (search.url.empty()) {
+            const char* status = search.answer.status == summit::BrowserDataAnswer::Status::Ok ? "B_OK"
+                : search.answer.status == summit::BrowserDataAnswer::Status::BadValue ? "B_BAD_VALUE" : "B_NOT_SUPPORTED";
+            respond(status, { }, search.answer.error, search.answer.data);
+            return;
+        }
+        Window* window = tab ? &tab->window() : currentWindow();
+        if (search.disposition == "NEW_WINDOW" && fBrowser.windowFactory) {
+            if (Window* made = fBrowser.windowFactory(false))
+                fBrowser.openTab(*made, search.url, true);
+        } else if (search.disposition == "NEW_TAB" && window)
+            fBrowser.openTab(*window, search.url, true);
+        else if (Tab* target = tab ? tab : window ? window->selected() : nullptr)
+            fBrowser.navigate(*target, search.url);
+        syncTabs();
+        respond("B_OK", { }, { }, "null");
+        return;
+    }
+    case command::DetectLanguage:
+        respond("B_OK", { }, { }, summit::ExtensionDetectLanguageAnswer(Text(fields, "text")));
+        return;
+    // Chrome's favicon permission (chrome-extension://ID/_favicon/?pageUrl=): the icon tabs show.
+    case command::Favicon: {
+        auto pageUrl = Text(fields, "page_url");
+        std::string dataUrl;
+        for (auto& window : fBrowser.windows()) {
+            for (auto& candidate : window->tabs()) {
+                if (dataUrl.empty() && candidate->url() == pageUrl)
+                    dataUrl = PngDataUrl(candidate->icon());
+            }
+        }
+        respond("B_OK", { }, { }, json { { "dataURL", dataUrl } }.dump());
+        return;
+    }
+    default:
+        respond("B_NOT_SUPPORTED", { }, "not supported on Linux yet");
+        return;
+    }
+}
+
+} // namespace summit::desktop

@@ -1,0 +1,91 @@
+#!/bin/bash
+# Publishes a CI build's Linux packages (tools/linux/ci-build.sh):
+#   1. replaces the rolling GitHub release "latest-linux" (a prerelease whose
+#      tag moves to the built commit) with DIR's .deb and .rpm packages and
+#      debug information;
+#   2. rewrites the README's "Latest Linux builds" section (between its
+#      markers, after the Haiku builds) with links to them, and pushes that
+#      as a "[skip ci]" commit.
+#
+#   tools/linux/ci-publish.sh DIR
+#
+# Needs GH_TOKEN (the job's GITHUB_TOKEN with contents: write), GITHUB_SHA,
+# GITHUB_REPOSITORY and GITHUB_REF_NAME, as GitHub Actions sets them.
+set -euo pipefail
+DIR="${1:?usage: tools/linux/ci-publish.sh DIR}"
+: "${GITHUB_REPOSITORY:?}" "${GITHUB_SHA:?}" "${GITHUB_REF_NAME:?}"
+TAG=latest-linux
+short=${GITHUB_SHA:0:7}
+date=$(date -u +%Y-%m-%d)
+mapfile -t FILES < <(find "$DIR" -maxdepth 1 -type f \( -name '*.deb' -o -name '*.rpm' -o -name '*.tar.xz' \) | sort)
+[ ${#FILES[@]} -gt 0 ] || { echo "no packages in $DIR" >&2; exit 1; }
+
+notes=$(mktemp)
+cat > "$notes" <<EOF
+Built by CI from $short on $date.
+
+For Debian 13, Ubuntu 24.04 and later (.deb) and Fedora 42 and later (.rpm), x86_64 and arm64.
+Install \`summit-browser\` with the interface for your desktop, \`summit-browser-gnome\` or
+\`summit-browser-kde\` (or both): see docs/linux.md.
+EOF
+gh release delete "$TAG" --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag 2>/dev/null || true
+gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --prerelease --target "$GITHUB_SHA" \
+    --title "Latest Linux build ($short)" --notes-file "$notes" "${FILES[@]}"
+
+# The README section.
+base="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG"
+section=$(mktemp)
+{
+    echo "<!-- summit-linux:builds:start -->"
+    echo "## Latest Linux builds"
+    echo
+    echo "Built automatically by CI from commit \`$short\` on $date ([all files](https://github.com/$GITHUB_REPOSITORY/releases/tag/$TAG))."
+    echo
+    echo "| Architecture | Debian, Ubuntu | Fedora |"
+    echo "|---|---|---|"
+    for arch in x86_64 arm64; do
+        case $arch in x86_64) deb=amd64 rpm=x86_64 ;; arm64) deb=arm64 rpm=aarch64 ;; esac
+        for name in summit-browser summit-browser-gnome summit-browser-kde; do
+            d=$(printf '%s\n' "${FILES[@]}" | xargs -n1 basename | grep -E "^${name}_[^_]*_${deb}\.deb$" | head -1 || true)
+            r=$(printf '%s\n' "${FILES[@]}" | xargs -n1 basename | grep -E "^${name}-[0-9][^-]*-[0-9]+\.${rpm}\.rpm$" | head -1 || true)
+            [ -n "$d$r" ] || continue
+            echo "| $arch | ${d:+[$d]($base/$d)} | ${r:+[$r]($base/$r)} |"
+        done
+    done
+    echo
+    echo "Install the engine package and an interface together, for example"
+    echo "\`sudo apt install ./summit-browser_*.deb ./summit-browser-gnome_*.deb\` or"
+    echo "\`sudo dnf install ./summit-browser-[0-9]*.rpm ./summit-browser-kde-*.rpm\` ([Summit for Linux](docs/linux.md))."
+    echo "<!-- summit-linux:builds:end -->"
+} > "$section"
+python3 - "$section" <<'EOF'
+import pathlib, re, sys
+readme = pathlib.Path('README.md')
+text = readme.read_text()
+section = pathlib.Path(sys.argv[1]).read_text().rstrip('\n')
+pattern = re.compile(r'<!-- summit-linux:builds:start -->.*?<!-- summit-linux:builds:end -->', re.S)
+if pattern.search(text):
+    text = pattern.sub(lambda _: section, text)
+else:
+    anchor = '<!-- airos-ci:haiku-builds:end -->'
+    at = text.find(anchor)
+    if at < 0:
+        at = text.find('\n## ')
+        text = text[:at] + '\n\n' + section + '\n' + text[at:]
+    else:
+        at += len(anchor)
+        text = text[:at] + '\n\n' + section + text[at:]
+readme.write_text(text)
+EOF
+if git diff --quiet -- README.md; then
+    echo "README already up to date"
+    exit 0
+fi
+git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+    commit -q -m "README: latest Linux builds ($short) [skip ci]" -- README.md
+for attempt in 1 2 3 4 5; do
+    git push -q origin "HEAD:$GITHUB_REF_NAME" && exit 0
+    git pull -q --rebase origin "$GITHUB_REF_NAME"
+done
+echo "could not push the README" >&2
+exit 1

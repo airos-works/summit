@@ -1,0 +1,22 @@
+[Desktop Entry]
+Type=Application
+Name=Summit
+GenericName=Web Browser
+Comment=Browse the web
+Exec=/opt/summit/bin/summit %U
+Icon=works.airos.Summit
+Terminal=false
+StartupNotify=true
+StartupWMClass=works.airos.Summit
+Categories=Network;WebBrowser;
+Keywords=web;browser;internet;www;
+MimeType=text/html;text/xml;application/xhtml+xml;application/xml;image/svg+xml;x-scheme-handler/http;x-scheme-handler/https;
+Actions=new-window;new-private-window;
+
+[Desktop Action new-window]
+Name=New Window
+Exec=/opt/summit/bin/summit --new-window
+
+[Desktop Action new-private-window]
+Name=New Private Window
+Exec=/opt/summit/bin/summit --private-window

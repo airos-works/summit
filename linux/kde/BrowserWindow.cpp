@@ -1,0 +1,1215 @@
+// Summit for KDE: a browser window (BrowserWindow.h).
+#include "BrowserWindow.h"
+
+#include "WebViewWidget.h"
+#include "core/Address.h"
+#include "core/Suggest.h"
+#include "core/Zoom.h"
+
+#include <QAction>
+#include <QApplication>
+#include <QCheckBox>
+#include <QClipboard>
+#include <QCloseEvent>
+#include <QColorDialog>
+#include <QDesktopServices>
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QFileDialog>
+#include <QFormLayout>
+#include <QHBoxLayout>
+#include <QIcon>
+#include <QInputDialog>
+#include <QKeyEvent>
+#include <QLabel>
+#include <QLineEdit>
+#include <QListWidget>
+#include <QMenu>
+#include <QMenuBar>
+#include <QMessageBox>
+#include <QProgressBar>
+#include <QPushButton>
+#include <QStackedWidget>
+#include <QStatusBar>
+#include <QTabBar>
+#include <QTimer>
+#include <QToolBar>
+#include <QToolButton>
+#include <QUrl>
+#include <QVBoxLayout>
+
+#include <ctime>
+
+using summit::desktop::Browser;
+using summit::desktop::ContextMenuInfo;
+using summit::desktop::PermissionPrompt;
+using summit::desktop::Tab;
+
+namespace summit::kde {
+
+namespace {
+
+Browser& browser()
+{
+    return Browser::shared();
+}
+
+QString qt(const std::string& text)
+{
+    return QString::fromStdString(text);
+}
+
+QIcon iconFor(const summit::desktop::Icon& icon)
+{
+    if (icon.empty())
+        return {};
+    QImage image(icon.pixels.data(), icon.width, icon.height, icon.stride, QImage::Format_ARGB32_Premultiplied);
+    return QIcon(QPixmap::fromImage(image.copy()));
+}
+
+QString permissionQuestion(const PermissionPrompt& prompt)
+{
+    QStringList what;
+    for (auto& permission : prompt.permissions) {
+        what << (permission == "geolocation" ? QStringLiteral("know your location")
+            : permission == "notifications" ? QStringLiteral("show notifications")
+            : permission == "camera" ? QStringLiteral("use your camera")
+            : permission == "microphone" ? QStringLiteral("use your microphone")
+            : permission == "screen" ? QStringLiteral("share your screen")
+            : permission == "clipboard" ? QStringLiteral("read your clipboard")
+            : permission == "storage-access" ? QStringLiteral("use its cookies here")
+            : qt(permission));
+    }
+    QString list = what.size() > 1 ? what.mid(0, what.size() - 1).join(QStringLiteral(", ")) + QStringLiteral(" and ") + what.last() : what.value(0);
+    return QStringLiteral("Allow %1 to %2?").arg(qt(prompt.site), list);
+}
+
+constexpr const char* kTabId = "summitTabId";
+
+} // namespace
+
+BrowserWindow::BrowserWindow(bool isPrivate)
+{
+    setAttribute(Qt::WA_DeleteOnClose);
+    m_model = &browser().newWindow(isPrivate, this);
+    resize(1280, 860);
+    setWindowIcon(QIcon::fromTheme(QStringLiteral("works.airos.Summit")));
+
+    m_toolbar = addToolBar(QStringLiteral("Navigation"));
+    m_toolbar->setObjectName(QStringLiteral("navigation"));
+    m_toolbar->setMovable(false);
+    m_toolbar->setFloatable(false);
+    m_toolbar->setContextMenuPolicy(Qt::PreventContextMenu);
+
+    m_address = new QLineEdit(this);
+    m_address->setPlaceholderText(QStringLiteral("Search or enter address"));
+    m_address->setClearButtonEnabled(false);
+    m_address->installEventFilter(this);
+
+    buildActions();
+    m_toolbar->addWidget(m_address);
+    // The extensions' actions, left of the bookmark star.
+    m_actionBar = new QWidget(m_toolbar);
+    auto* actionLayout = new QHBoxLayout(m_actionBar);
+    actionLayout->setContentsMargins(0, 0, 0, 0);
+    actionLayout->setSpacing(0);
+    m_toolbar->addWidget(m_actionBar);
+    m_toolbar->addAction(m_bookmark);
+    m_downloadsButton = new QToolButton(m_toolbar);
+    m_downloadsButton->setIcon(QIcon::fromTheme(QStringLiteral("download")));
+    m_downloadsButton->setToolTip(QStringLiteral("Downloads"));
+    m_downloadsButton->setAutoRaise(true);
+    connect(m_downloadsButton, &QToolButton::clicked, this, [this] { showDownloads(); });
+    m_downloadsAction = m_toolbar->addWidget(m_downloadsButton);
+    m_downloadsAction->setVisible(!browser().downloads().items().empty());
+
+    auto* central = new QWidget(this);
+    auto* layout = new QVBoxLayout(central);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(0);
+    m_tabBar = new QTabBar(central);
+    m_tabBar->setTabsClosable(true);
+    m_tabBar->setMovable(true);
+    m_tabBar->setDocumentMode(true);
+    m_tabBar->setExpanding(false);
+    m_tabBar->setElideMode(Qt::ElideRight);
+    m_tabBar->setUsesScrollButtons(true);
+    m_tabBar->setSelectionBehaviorOnRemove(QTabBar::SelectRightTab);
+    auto* tabRow = new QHBoxLayout;
+    tabRow->setContentsMargins(0, 0, 0, 0);
+    tabRow->addWidget(m_tabBar, 1);
+    auto* newTab = new QToolButton(central);
+    newTab->setIcon(QIcon::fromTheme(QStringLiteral("tab-new")));
+    newTab->setAutoRaise(true);
+    newTab->setToolTip(QStringLiteral("New Tab"));
+    connect(newTab, &QToolButton::clicked, this, [this] { m_model->newTab(); });
+    tabRow->addWidget(newTab);
+    layout->addLayout(tabRow);
+    m_progress = new QProgressBar(central);
+    m_progress->setMaximumHeight(2);
+    m_progress->setTextVisible(false);
+    m_progress->setRange(0, 100);
+    m_progress->setVisible(false);
+    layout->addWidget(m_progress);
+    m_notice = new QLabel(central);
+    m_notice->setWordWrap(true);
+    m_notice->setContentsMargins(10, 6, 10, 6);
+    m_notice->setAutoFillBackground(true);
+    m_notice->setBackgroundRole(QPalette::ToolTipBase);
+    m_notice->setForegroundRole(QPalette::ToolTipText);
+    m_notice->setVisible(false);
+    m_noticeTimer = new QTimer(this);
+    m_noticeTimer->setSingleShot(true);
+    connect(m_noticeTimer, &QTimer::timeout, m_notice, &QWidget::hide);
+    layout->addWidget(m_notice);
+    m_stack = new QStackedWidget(central);
+    layout->addWidget(m_stack, 1);
+
+    // Find bar.
+    m_findBar = new QWidget(central);
+    auto* findLayout = new QHBoxLayout(m_findBar);
+    findLayout->setContentsMargins(6, 3, 6, 3);
+    m_findEntry = new QLineEdit(m_findBar);
+    m_findEntry->setPlaceholderText(QStringLiteral("Find in page"));
+    m_findEntry->setMaximumWidth(320);
+    m_findEntry->installEventFilter(this);
+    auto* previous = new QToolButton(m_findBar);
+    previous->setIcon(QIcon::fromTheme(QStringLiteral("go-up")));
+    previous->setAutoRaise(true);
+    auto* next = new QToolButton(m_findBar);
+    next->setIcon(QIcon::fromTheme(QStringLiteral("go-down")));
+    next->setAutoRaise(true);
+    m_findCount = new QLabel(m_findBar);
+    auto* closeFind = new QToolButton(m_findBar);
+    closeFind->setIcon(QIcon::fromTheme(QStringLiteral("dialog-close")));
+    closeFind->setAutoRaise(true);
+    findLayout->addWidget(m_findEntry);
+    findLayout->addWidget(previous);
+    findLayout->addWidget(next);
+    findLayout->addWidget(m_findCount);
+    findLayout->addStretch(1);
+    findLayout->addWidget(closeFind);
+    m_findBar->setVisible(false);
+    layout->addWidget(m_findBar);
+    connect(m_findEntry, &QLineEdit::textChanged, this, [this] { find(true, false); });
+    connect(m_findEntry, &QLineEdit::returnPressed, this, [this] { find(!(QApplication::keyboardModifiers() & Qt::ShiftModifier), true); });
+    connect(previous, &QToolButton::clicked, this, [this] { find(false, true); });
+    connect(next, &QToolButton::clicked, this, [this] { find(true, true); });
+    connect(closeFind, &QToolButton::clicked, this, [this] { showFindBar(false); });
+    setCentralWidget(central);
+
+    // The link under the pointer, over the page's bottom left corner.
+    m_status = new QLabel(m_stack);
+    m_status->setAutoFillBackground(true);
+    m_status->setFrameShape(QFrame::StyledPanel);
+    m_status->setMargin(2);
+    m_status->setVisible(false);
+    m_status->setAttribute(Qt::WA_TransparentForMouseEvents);
+
+    // Suggestions under the address field.
+    m_suggestions = new QListWidget(this);
+    m_suggestions->setWindowFlags(Qt::ToolTip);
+    m_suggestions->setFocusPolicy(Qt::NoFocus);
+    m_suggestions->setUniformItemSizes(true);
+    m_suggestions->setMouseTracking(true);
+    m_suggestions->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    m_suggestions->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    connect(m_suggestions, &QListWidget::itemClicked, this, [this](QListWidgetItem* item) {
+        m_suggestions->setCurrentItem(item);
+        acceptSuggestion();
+    });
+
+    connect(m_address, &QLineEdit::returnPressed, this, &BrowserWindow::activateAddress);
+    connect(m_address, &QLineEdit::textEdited, this, [this](const QString& text) {
+        m_editingAddress = true;
+        bool forward = text.size() > m_typed.size() && text.startsWith(m_typed) && m_address->cursorPosition() == text.size();
+        m_typed = text;
+        updateSuggestions(text);
+        if (!forward || text.isEmpty())
+            return;
+        auto& profile = browser().profile();
+        auto fill = summit::AutofillAddress(profile.history, profile.bookmarks.Pages(), text.toStdString(), std::time(nullptr));
+        QString completed = qt(fill.text);
+        if (fill.Empty() || completed.size() <= text.size() || !completed.startsWith(text, Qt::CaseInsensitive))
+            return;
+        m_settingAddress = true;
+        m_address->setText(text + completed.mid(text.size()));
+        m_address->setSelection(m_address->text().size(), text.size() - m_address->text().size());
+        m_settingAddress = false;
+    });
+
+    // Tabs.
+    connect(m_tabBar, &QTabBar::currentChanged, this, [this](int index) {
+        if (m_updatingTabs || index < 0)
+            return;
+        if (auto* tab = tabAt(index); tab && tab != m_model->selected())
+            m_model->select(*tab);
+    });
+    connect(m_tabBar, &QTabBar::tabCloseRequested, this, [this](int index) {
+        if (auto* tab = tabAt(index))
+            m_model->close(*tab);
+    });
+    connect(m_tabBar, &QTabBar::tabMoved, this, [this](int, int to) {
+        if (m_updatingTabs)
+            return;
+        if (auto* tab = tabAt(to)) {
+            m_updatingTabs = true;
+            m_model->move(*tab, to);
+            m_updatingTabs = false;
+        }
+    });
+    m_tabBar->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(m_tabBar, &QTabBar::customContextMenuRequested, this, [this](const QPoint& point) {
+        Tab* tab = tabAt(m_tabBar->tabAt(point));
+        if (!tab)
+            return;
+        uint64_t id = tab->id();
+        QMenu menu(this);
+        menu.addAction(QStringLiteral("Reload"), this, [this, id] {
+            if (auto* tab = m_model->find(id))
+                browser().reload(*tab);
+        });
+        menu.addAction(tab->muted() ? QStringLiteral("Unmute Tab") : QStringLiteral("Mute Tab"), this, [this, id] {
+            if (auto* tab = m_model->find(id))
+                browser().setMuted(*tab, !tab->muted());
+        });
+        menu.addSeparator();
+        menu.addAction(QStringLiteral("Close Tab"), this, [this, id] {
+            if (auto* tab = m_model->find(id))
+                m_model->close(*tab);
+        });
+        menu.exec(m_tabBar->mapToGlobal(point));
+    });
+
+    buildMenus();
+    updateToolbar();
+    if (isPrivate)
+        setWindowTitle(QStringLiteral("Summit — Private"));
+}
+
+BrowserWindow::~BrowserWindow()
+{
+    if (m_model) {
+        auto* model = m_model;
+        m_model = nullptr;
+        browser().closeWindow(*model);
+    }
+}
+
+void BrowserWindow::changeEvent(QEvent* event)
+{
+    // Extensions act in the window last used.
+    if (event->type() == QEvent::ActivationChange && isActiveWindow() && m_model)
+        browser().windowFocused(*m_model);
+    QMainWindow::changeEvent(event);
+}
+
+void BrowserWindow::closeEvent(QCloseEvent* event)
+{
+    hideSuggestions();
+    if (m_model) {
+        auto* model = m_model;
+        m_model = nullptr;
+        browser().closeWindow(*model);
+    }
+    event->accept();
+}
+
+// ---------------------------------------------------------------- actions and menus
+
+void BrowserWindow::buildActions()
+{
+    m_back = new QAction(QIcon::fromTheme(QStringLiteral("go-previous")), QStringLiteral("Back"), this);
+    m_back->setShortcuts({ QKeySequence(Qt::ALT | Qt::Key_Left), QKeySequence(Qt::Key_Back) });
+    connect(m_back, &QAction::triggered, this, [this] {
+        if (auto* tab = selectedTab())
+            browser().goBack(*tab);
+    });
+    m_forward = new QAction(QIcon::fromTheme(QStringLiteral("go-next")), QStringLiteral("Forward"), this);
+    m_forward->setShortcuts({ QKeySequence(Qt::ALT | Qt::Key_Right), QKeySequence(Qt::Key_Forward) });
+    connect(m_forward, &QAction::triggered, this, [this] {
+        if (auto* tab = selectedTab())
+            browser().goForward(*tab);
+    });
+    m_reload = new QAction(QIcon::fromTheme(QStringLiteral("view-refresh")), QStringLiteral("Reload"), this);
+    m_reload->setShortcuts({ QKeySequence(Qt::CTRL | Qt::Key_R), QKeySequence(Qt::Key_F5) });
+    connect(m_reload, &QAction::triggered, this, [this] {
+        if (auto* tab = selectedTab()) {
+            if (tab->loading())
+                browser().stop(*tab);
+            else
+                browser().reload(*tab);
+        }
+    });
+    m_bookmark = new QAction(QIcon::fromTheme(QStringLiteral("bookmark-new")), QStringLiteral("Bookmark This Page"), this);
+    m_bookmark->setCheckable(true);
+    m_bookmark->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_D));
+    connect(m_bookmark, &QAction::triggered, this, [this] {
+        if (auto* tab = selectedTab())
+            browser().toggleBookmark(*tab);
+        updateToolbar();
+    });
+    m_toolbar->addAction(m_back);
+    m_toolbar->addAction(m_forward);
+    m_toolbar->addAction(m_reload);
+}
+
+void BrowserWindow::buildMenus()
+{
+    auto add = [this](QMenu* menu, const QString& text, QList<QKeySequence> keys, auto function, const char* icon = nullptr) {
+        auto* action = menu->addAction(icon ? QIcon::fromTheme(QString::fromLatin1(icon)) : QIcon(), text);
+        action->setShortcuts(keys);
+        action->setShortcutContext(Qt::WindowShortcut);
+        connect(action, &QAction::triggered, this, function);
+        addAction(action);
+        return action;
+    };
+    auto* file = menuBar()->addMenu(QStringLiteral("&File"));
+    add(file, QStringLiteral("New &Tab"), { QKeySequence(Qt::CTRL | Qt::Key_T) }, [this] { m_model->newTab(); }, "tab-new");
+    add(file, QStringLiteral("&New Window"), { QKeySequence(Qt::CTRL | Qt::Key_N) }, [] {
+        auto* window = new BrowserWindow(false);
+        window->window().newTab();
+        window->show();
+    }, "window-new");
+    add(file, QStringLiteral("New &Private Window"), { QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_N), QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_P) }, [] {
+        auto* window = new BrowserWindow(true);
+        window->window().newTab();
+        window->show();
+    }, "view-private");
+    add(file, QStringLiteral("Open &Location"), { QKeySequence(Qt::CTRL | Qt::Key_L), QKeySequence(Qt::ALT | Qt::Key_D), QKeySequence(Qt::Key_F6) },
+        [this] { focusAddressField(); });
+    file->addSeparator();
+    add(file, QStringLiteral("&Save Page As…"), { QKeySequence::Save }, [this] {
+        if (auto* tab = selectedTab(); tab && tab->view())
+            webkit_web_view_download_uri(tab->view(), tab->url().c_str());
+    }, "document-save-as");
+    add(file, QStringLiteral("&Print…"), { QKeySequence::Print }, [this] {
+        if (auto* tab = selectedTab(); tab && tab->view())
+            webkit_web_view_evaluate_javascript(tab->view(), "window.print()", -1, nullptr, nullptr, nullptr, nullptr, nullptr);
+    }, "document-print");
+    file->addSeparator();
+    add(file, QStringLiteral("&Close Tab"), { QKeySequence(Qt::CTRL | Qt::Key_W), QKeySequence(Qt::CTRL | Qt::Key_F4) }, [this] {
+        if (auto* tab = selectedTab())
+            m_model->close(*tab);
+    }, "tab-close");
+    add(file, QStringLiteral("&Quit"), { QKeySequence(Qt::CTRL | Qt::Key_Q) }, [] {
+        browser().quit();
+        QApplication::closeAllWindows();
+        QApplication::quit();
+    }, "application-exit");
+
+    auto* edit = menuBar()->addMenu(QStringLiteral("&Edit"));
+    add(edit, QStringLiteral("&Find…"), { QKeySequence::Find, QKeySequence(Qt::Key_Slash) }, [this] { showFindBar(true); }, "edit-find");
+    add(edit, QStringLiteral("Find &Next"), { QKeySequence::FindNext }, [this] { find(true, true); });
+    add(edit, QStringLiteral("Find Pre&vious"), { QKeySequence::FindPrevious }, [this] { find(false, true); });
+
+    auto* view = menuBar()->addMenu(QStringLiteral("&View"));
+    add(view, QStringLiteral("Zoom &In"), { QKeySequence(Qt::CTRL | Qt::Key_Plus), QKeySequence(Qt::CTRL | Qt::Key_Equal) }, [this] {
+        if (auto* tab = selectedTab())
+            browser().zoom(*tab, 1);
+    }, "zoom-in");
+    add(view, QStringLiteral("Zoom &Out"), { QKeySequence(Qt::CTRL | Qt::Key_Minus) }, [this] {
+        if (auto* tab = selectedTab())
+            browser().zoom(*tab, -1);
+    }, "zoom-out");
+    add(view, QStringLiteral("&Actual Size"), { QKeySequence(Qt::CTRL | Qt::Key_0) }, [this] {
+        if (auto* tab = selectedTab())
+            browser().zoom(*tab, 0);
+    }, "zoom-original");
+    view->addSeparator();
+    add(view, QStringLiteral("Reload Ignoring Cache"), { QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_R), QKeySequence(Qt::SHIFT | Qt::Key_F5) }, [this] {
+        if (auto* tab = selectedTab())
+            browser().reload(*tab, true);
+    });
+    add(view, QStringLiteral("&Stop"), { QKeySequence(Qt::Key_Escape) }, [this] {
+        if (auto* tab = selectedTab())
+            browser().stop(*tab);
+    }, "process-stop");
+    add(view, QStringLiteral("&Full Screen"), { QKeySequence(Qt::Key_F11) }, [this] {
+        setWindowState(windowState() ^ Qt::WindowFullScreen);
+    }, "view-fullscreen");
+
+    auto* go = menuBar()->addMenu(QStringLiteral("&Go"));
+    go->addAction(m_back);
+    go->addAction(m_forward);
+    add(go, QStringLiteral("&Home"), { QKeySequence(Qt::ALT | Qt::Key_Home) }, [this] { m_model->go(browser().homeUrl()); }, "go-home");
+    go->addSeparator();
+    add(go, QStringLiteral("Next Tab"), { QKeySequence(Qt::CTRL | Qt::Key_Tab), QKeySequence(Qt::CTRL | Qt::Key_PageDown) }, [this] {
+        auto& tabs = m_model->tabs();
+        if (auto* tab = selectedTab(); tab && tabs.size() > 1)
+            m_model->select(*tabs[(*m_model->indexOf(*tab) + 1) % tabs.size()]);
+    });
+    add(go, QStringLiteral("Previous Tab"), { QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Tab), QKeySequence(Qt::CTRL | Qt::Key_PageUp) }, [this] {
+        auto& tabs = m_model->tabs();
+        if (auto* tab = selectedTab(); tab && tabs.size() > 1)
+            m_model->select(*tabs[(*m_model->indexOf(*tab) + tabs.size() - 1) % tabs.size()]);
+    });
+    for (int i = 1; i <= 9; ++i) {
+        auto* action = new QAction(this);
+        action->setShortcuts({ QKeySequence(Qt::ALT | (Qt::Key_0 + i)), QKeySequence(Qt::CTRL | (Qt::Key_0 + i)) });
+        connect(action, &QAction::triggered, this, [this, i] {
+            auto& tabs = m_model->tabs();
+            if (i == 9 && !tabs.empty())
+                m_model->select(*tabs.back());
+            else if (static_cast<size_t>(i) <= tabs.size())
+                m_model->select(*tabs[i - 1]);
+        });
+        addAction(action);
+    }
+
+    auto* bookmarks = menuBar()->addMenu(QStringLiteral("&Bookmarks"));
+    bookmarks->addAction(m_bookmark);
+    bookmarks->addSeparator();
+    connect(bookmarks, &QMenu::aboutToShow, this, [this, bookmarks] {
+        // The bookmarks, newest at the end, as the profile keeps them.
+        const auto actions = bookmarks->actions();
+        for (int i = 2; i < actions.size(); ++i) {
+            bookmarks->removeAction(actions[i]);
+            delete actions[i];
+        }
+        auto pages = browser().profile().bookmarks.Pages();
+        size_t shown = 0;
+        for (auto it = pages.rbegin(); it != pages.rend() && shown < 30; ++it, ++shown) {
+            QString title = qt(it->title.empty() ? summit::ShortAddress(it->url) : it->title);
+            QString url = qt(it->url);
+            bookmarks->addAction(title, this, [this, url] { m_model->go(url.toStdString()); });
+        }
+    });
+
+    auto* tools = menuBar()->addMenu(QStringLiteral("&Tools"));
+    add(tools, QStringLiteral("&Downloads"), { QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Y) }, [this] { showDownloads(); }, "folder-downloads");
+    add(tools, QStringLiteral("&Extensions"), { QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_A) }, [this] { showExtensions(); }, "preferences-plugin");
+    add(tools, QStringLiteral("Web &Inspector"), { QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_I), QKeySequence(Qt::Key_F12) }, [this] {
+        // The engine's inspector server lists the pages to inspect.
+        auto& address = browser().inspectorAddress();
+        if (!address.empty())
+            m_model->newTab(address, true, selectedTab());
+        else
+            QMessageBox::information(this, QStringLiteral("Web Inspector"),
+                QStringLiteral("Start Summit with SUMMIT_INSPECTOR=1 to inspect pages. The inspector is then served on a port of "
+                               "this computer, which any of its programs can connect to."));
+    }, "tools-report-bug");
+
+    auto* settings = menuBar()->addMenu(QStringLiteral("&Settings"));
+    add(settings, QStringLiteral("Configure &Summit…"), { QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Comma) }, [this] { showPreferences(this); }, "configure");
+
+    auto* help = menuBar()->addMenu(QStringLiteral("&Help"));
+    add(help, QStringLiteral("&About Summit"), {}, [this] {
+        QMessageBox::about(this, QStringLiteral("About Summit"),
+            QStringLiteral("<h3>Summit %1</h3><p>A fast, private web browser.</p><p>WebKit %2.%3.%4</p>"
+                           "<p><a href=\"https://summitbrowser.works\">summitbrowser.works</a></p>")
+                .arg(QStringLiteral(SUMMIT_VERSION))
+                .arg(webkit_get_major_version())
+                .arg(webkit_get_minor_version())
+                .arg(webkit_get_micro_version()));
+    }, "help-about");
+}
+
+// ---------------------------------------------------------------- lookup
+
+Tab* BrowserWindow::selectedTab() const
+{
+    return m_model ? m_model->selected() : nullptr;
+}
+
+Tab* BrowserWindow::tabAt(int index) const
+{
+    if (!m_model || index < 0 || index >= m_tabBar->count())
+        return nullptr;
+    return m_model->find(m_tabBar->tabData(index).toULongLong());
+}
+
+int BrowserWindow::indexOf(const Tab& tab) const
+{
+    for (int i = 0; i < m_tabBar->count(); ++i) {
+        if (m_tabBar->tabData(i).toULongLong() == tab.id())
+            return i;
+    }
+    return -1;
+}
+
+QWidget* BrowserWindow::container(const Tab& tab) const
+{
+    return static_cast<QWidget*>(tab.interfaceData);
+}
+
+WebViewWidget* BrowserWindow::pageWidget(const Tab& tab) const
+{
+    auto* box = container(tab);
+    return box ? box->findChild<WebViewWidget*>(QString(), Qt::FindDirectChildrenOnly) : nullptr;
+}
+
+// ---------------------------------------------------------------- updating
+
+void BrowserWindow::updateToolbar()
+{
+    Tab* tab = selectedTab();
+    m_back->setEnabled(tab && tab->canGoBack());
+    m_forward->setEnabled(tab && tab->canGoForward());
+    bool loading = tab && tab->loading();
+    m_reload->setIcon(QIcon::fromTheme(loading ? QStringLiteral("process-stop") : QStringLiteral("view-refresh")));
+    m_reload->setText(loading ? QStringLiteral("Stop") : QStringLiteral("Reload"));
+    bool bookmarked = tab && browser().isBookmarked(tab->url());
+    m_bookmark->setChecked(bookmarked);
+    m_bookmark->setIcon(QIcon::fromTheme(bookmarked ? QStringLiteral("bookmarks") : QStringLiteral("bookmark-new")));
+    m_bookmark->setText(bookmarked ? QStringLiteral("Remove Bookmark") : QStringLiteral("Bookmark This Page"));
+    m_progress->setVisible(loading);
+    if (loading)
+        m_progress->setValue(std::max(10, static_cast<int>(tab->progress() * 100)));
+    QString title = tab ? qt(tab->displayTitle()) : QStringLiteral("Summit");
+    if (m_model && m_model->isPrivate())
+        title += QStringLiteral(" — Private");
+    setWindowTitle(title);
+}
+
+void BrowserWindow::updateAddress(bool force)
+{
+    if (m_editingAddress && !force)
+        return;
+    Tab* tab = selectedTab();
+    QString url = tab ? qt(tab->url()) : QString();
+    if (url == QLatin1String("about:blank"))
+        url.clear();
+    m_settingAddress = true;
+    m_address->setText(url);
+    m_address->setCursorPosition(0);
+    m_settingAddress = false;
+    m_typed = url;
+}
+
+void BrowserWindow::updateTab(Tab& tab)
+{
+    int index = indexOf(tab);
+    if (index < 0)
+        return;
+    QString title = qt(tab.displayTitle());
+    if (tab.playingAudio() && !tab.muted())
+        title = QStringLiteral("🔊 ") + title;
+    else if (tab.muted())
+        title = QStringLiteral("🔇 ") + title;
+    m_tabBar->setTabText(index, title);
+    m_tabBar->setTabToolTip(index, qt(tab.displayTitle()));
+    QIcon icon = tab.loading() ? QIcon::fromTheme(QStringLiteral("view-refresh")) : iconFor(tab.icon());
+    m_tabBar->setTabIcon(index, icon);
+}
+
+// ---------------------------------------------------------------- address field
+
+bool BrowserWindow::eventFilter(QObject* object, QEvent* event)
+{
+    if (object == m_address) {
+        if (event->type() == QEvent::KeyPress) {
+            auto* key = static_cast<QKeyEvent*>(event);
+            bool shown = m_suggestions->isVisible();
+            if (key->key() == Qt::Key_Escape) {
+                if (shown) {
+                    hideSuggestions();
+                    return true;
+                }
+                m_editingAddress = false;
+                updateAddress(true);
+                if (auto* tab = selectedTab(); tab && pageWidget(*tab))
+                    pageWidget(*tab)->setFocus();
+                return true;
+            }
+            if (shown && (key->key() == Qt::Key_Down || key->key() == Qt::Key_Up)) {
+                int row = m_suggestions->currentRow() + (key->key() == Qt::Key_Down ? 1 : -1);
+                if (row >= m_suggestions->count())
+                    row = -1;
+                if (row < -1)
+                    row = m_suggestions->count() - 1;
+                m_suggestions->setCurrentRow(row);
+                m_settingAddress = true;
+                m_address->setText(row >= 0 ? m_suggestions->item(row)->data(Qt::UserRole).toString() : m_typed);
+                m_settingAddress = false;
+                return true;
+            }
+        } else if (event->type() == QEvent::FocusOut) {
+            // A click in the list takes no focus from the field.
+            QTimer::singleShot(150, this, [this] {
+                if (!m_address->hasFocus()) {
+                    hideSuggestions();
+                    m_editingAddress = false;
+                    updateAddress(true);
+                }
+            });
+        } else if (event->type() == QEvent::FocusIn) {
+            QTimer::singleShot(0, m_address, &QLineEdit::selectAll);
+        }
+    } else if (object == m_findEntry && event->type() == QEvent::KeyPress) {
+        if (static_cast<QKeyEvent*>(event)->key() == Qt::Key_Escape) {
+            showFindBar(false);
+            return true;
+        }
+    }
+    return QMainWindow::eventFilter(object, event);
+}
+
+void BrowserWindow::updateSuggestions(const QString& text)
+{
+    m_suggestions->clear();
+    QString trimmed = text.trimmed();
+    if (trimmed.isEmpty()) {
+        hideSuggestions();
+        return;
+    }
+    auto addItem = [this](const QString& title, const QString& detail, const QString& url, const char* icon) {
+        auto* item = new QListWidgetItem(QIcon::fromTheme(QString::fromLatin1(icon)),
+            detail.isEmpty() ? title : title + QStringLiteral("  —  ") + detail);
+        item->setData(Qt::UserRole, url);
+        m_suggestions->addItem(item);
+    };
+    addItem(trimmed, QStringLiteral("Search %1").arg(qt(summit::CurrentSearchEngine().name)), qt(summit::SearchURL(trimmed.toStdString())), "edit-find");
+    auto& profile = browser().profile();
+    auto matches = summit::MatchAddress(profile.history, profile.bookmarks.Pages(), trimmed.toStdString(), std::time(nullptr), 8, false);
+    for (auto& page : matches.pages) {
+        addItem(qt(page.title.empty() ? summit::ShortAddress(page.url) : page.title), qt(summit::ShortAddress(page.url)), qt(page.url),
+            page.kind == summit::Suggestion::Kind::Bookmark ? "bookmarks" : "view-history");
+    }
+    m_suggestions->setCurrentRow(-1);
+    int rowHeight = m_suggestions->sizeHintForRow(0) > 0 ? m_suggestions->sizeHintForRow(0) : 24;
+    QPoint origin = m_address->mapToGlobal(QPoint(0, m_address->height()));
+    m_suggestions->setGeometry(origin.x(), origin.y(), m_address->width(), rowHeight * m_suggestions->count() + 4);
+    if (!m_suggestions->isVisible())
+        m_suggestions->show();
+}
+
+void BrowserWindow::hideSuggestions()
+{
+    if (m_suggestions->isVisible())
+        m_suggestions->hide();
+}
+
+void BrowserWindow::acceptSuggestion()
+{
+    auto* item = m_suggestions->currentItem();
+    QString url = item ? item->data(Qt::UserRole).toString() : m_address->text();
+    hideSuggestions();
+    m_editingAddress = false;
+    m_model->go(url.toStdString());
+    if (auto* tab = selectedTab(); tab && pageWidget(*tab))
+        pageWidget(*tab)->setFocus();
+}
+
+void BrowserWindow::activateAddress()
+{
+    if (m_suggestions->isVisible() && m_suggestions->currentRow() >= 0) {
+        acceptSuggestion();
+        return;
+    }
+    hideSuggestions();
+    m_editingAddress = false;
+    m_model->go(m_address->text().toStdString());
+    if (auto* tab = selectedTab(); tab && pageWidget(*tab))
+        pageWidget(*tab)->setFocus();
+}
+
+void BrowserWindow::focusAddressField()
+{
+    m_address->setFocus(Qt::ShortcutFocusReason);
+    m_address->selectAll();
+}
+
+// ---------------------------------------------------------------- find
+
+void BrowserWindow::showFindBar(bool show)
+{
+    m_findBar->setVisible(show);
+    if (show) {
+        m_findEntry->setFocus();
+        m_findEntry->selectAll();
+    } else if (auto* tab = selectedTab(); tab && tab->view()) {
+        webkit_find_controller_search_finish(webkit_web_view_get_find_controller(tab->view()));
+        if (auto* page = pageWidget(*tab))
+            page->setFocus();
+    }
+}
+
+void BrowserWindow::find(bool forward, bool again)
+{
+    Tab* tab = selectedTab();
+    if (!tab || !tab->view())
+        return;
+    auto* controller = webkit_web_view_get_find_controller(tab->view());
+    QByteArray text = m_findEntry->text().toUtf8();
+    if (text.isEmpty()) {
+        webkit_find_controller_search_finish(controller);
+        m_findCount->clear();
+        return;
+    }
+    const char* current = webkit_find_controller_get_search_text(controller);
+    if (again && current && text == current) {
+        if (forward)
+            webkit_find_controller_search_next(controller);
+        else
+            webkit_find_controller_search_previous(controller);
+        return;
+    }
+    if (!g_object_get_data(G_OBJECT(controller), "summit-find")) {
+        g_object_set_data(G_OBJECT(controller), "summit-find", GINT_TO_POINTER(1));
+        g_signal_connect(controller, "counted-matches", G_CALLBACK(+[](WebKitFindController*, guint count, QLabel* label) {
+            label->setText(count == 1 ? QStringLiteral("1 match") : QStringLiteral("%1 matches").arg(count));
+        }), m_findCount);
+        g_signal_connect(controller, "failed-to-find-text", G_CALLBACK(+[](WebKitFindController*, QLabel* label) {
+            label->setText(QStringLiteral("Not found"));
+        }), m_findCount);
+    }
+    unsigned options = WEBKIT_FIND_OPTIONS_CASE_INSENSITIVE | WEBKIT_FIND_OPTIONS_WRAP_AROUND;
+    if (!forward)
+        options |= WEBKIT_FIND_OPTIONS_BACKWARDS;
+    webkit_find_controller_count_matches(controller, text.constData(), options, 1000);
+    webkit_find_controller_search(controller, text.constData(), options, 1000);
+}
+
+// ---------------------------------------------------------------- the model's changes
+
+void BrowserWindow::tabInserted(Tab& tab, size_t index)
+{
+    auto* box = new QWidget(m_stack);
+    auto* layout = new QVBoxLayout(box);
+    layout->setContentsMargins(0, 0, 0, 0);
+    box->setProperty(kTabId, QVariant::fromValue<qulonglong>(tab.id()));
+    tab.interfaceData = box;
+    m_stack->addWidget(box);
+    m_updatingTabs = true;
+    int at = m_tabBar->insertTab(static_cast<int>(index), QString());
+    m_tabBar->setTabData(at, QVariant::fromValue<qulonglong>(tab.id()));
+    m_updatingTabs = false;
+    updateTab(tab);
+}
+
+void BrowserWindow::tabRemoving(Tab& tab)
+{
+    int index = indexOf(tab);
+    m_updatingTabs = true;
+    if (index >= 0)
+        m_tabBar->removeTab(index);
+    m_updatingTabs = false;
+    if (auto* box = container(tab)) {
+        m_stack->removeWidget(box);
+        box->deleteLater();
+    }
+    tab.interfaceData = nullptr;
+}
+
+void BrowserWindow::tabSelected(Tab& tab)
+{
+    int index = indexOf(tab);
+    m_updatingTabs = true;
+    if (index >= 0)
+        m_tabBar->setCurrentIndex(index);
+    m_updatingTabs = false;
+    if (auto* box = container(tab))
+        m_stack->setCurrentWidget(box);
+    m_editingAddress = false;
+    updateAddress(true);
+    updateToolbar();
+    m_status->setVisible(false);
+    if (m_findBar->isVisible())
+        showFindBar(false);
+    if (!tab.url().empty() && tab.url() != "about:blank") {
+        if (auto* page = pageWidget(tab))
+            page->setFocus();
+    }
+}
+
+void BrowserWindow::tabChanged(Tab& tab, unsigned changes)
+{
+    using namespace summit::desktop;
+    if (changes & (TitleChanged | LoadingChanged | IconChanged | AudioChanged | AddressChanged))
+        updateTab(tab);
+    if (&tab != selectedTab())
+        return;
+    if (changes & AddressChanged)
+        updateAddress();
+    if (changes & (TitleChanged | LoadingChanged | ProgressChanged | HistoryChanged | AddressChanged | SecurityChanged))
+        updateToolbar();
+    if (changes & HoverChanged) {
+        m_status->setText(qt(tab.hoveredLink()));
+        m_status->adjustSize();
+        m_status->move(0, m_stack->height() - m_status->height());
+        m_status->setVisible(!tab.hoveredLink().empty());
+        m_status->raise();
+    }
+    if ((changes & ZoomChanged) && !summit::IsDefaultZoom(tab.zoom()))
+        statusBar()->showMessage(QStringLiteral("Zoom %1").arg(qt(summit::ZoomLabel(tab.zoom()))), 1500);
+    if ((changes & CrashedChanged) && tab.crashed())
+        statusBar()->showMessage(QStringLiteral("This page stopped working. Reload it to try again."), 10000);
+}
+
+void BrowserWindow::pageCreated(Tab& tab)
+{
+    auto* box = container(tab);
+    if (!box)
+        return;
+    auto* page = new WebViewWidget(tab.view(), box);
+    box->layout()->addWidget(page);
+    connect(page, &WebViewWidget::navigationButton, this, [this](bool forward) {
+        if (auto* tab = selectedTab())
+            forward ? browser().goForward(*tab) : browser().goBack(*tab);
+    });
+    if (&tab == selectedTab() && !tab.url().empty() && tab.url() != "about:blank" && !m_address->hasFocus())
+        page->setFocus();
+}
+
+void BrowserWindow::pageDestroying(Tab& tab)
+{
+    if (auto* page = pageWidget(tab))
+        delete page;
+}
+
+void BrowserWindow::tabMoved(Tab& tab, size_t index)
+{
+    int from = indexOf(tab);
+    if (from < 0 || from == static_cast<int>(index))
+        return;
+    m_updatingTabs = true;
+    m_tabBar->moveTab(from, static_cast<int>(index));
+    m_updatingTabs = false;
+}
+
+void BrowserWindow::windowEmptied()
+{
+    QTimer::singleShot(0, this, &QWidget::close);
+}
+
+void BrowserWindow::fullscreenChanged(Tab&, bool fullscreen)
+{
+    menuBar()->setVisible(!fullscreen);
+    m_toolbar->setVisible(!fullscreen);
+    m_tabBar->setVisible(!fullscreen);
+    statusBar()->setVisible(!fullscreen && !statusBar()->currentMessage().isEmpty());
+    if (fullscreen)
+        setWindowState(windowState() | Qt::WindowFullScreen);
+    else
+        setWindowState(windowState() & ~Qt::WindowFullScreen);
+}
+
+// ---------------------------------------------------------------- the page's questions
+
+void BrowserWindow::showPermissionPrompt(PermissionPrompt& prompt)
+{
+    auto* box = new QMessageBox(QMessageBox::Question, QStringLiteral("Summit"), permissionQuestion(prompt), QMessageBox::NoButton, this);
+    auto* allow = box->addButton(QStringLiteral("Allow"), QMessageBox::AcceptRole);
+    box->addButton(QStringLiteral("Don't Allow"), QMessageBox::RejectRole);
+    box->setDefaultButton(allow);
+    QCheckBox* remember = nullptr;
+    if (!prompt.tab->isPrivate()) {
+        remember = new QCheckBox(QStringLiteral("Remember for this site"), box);
+        remember->setChecked(true);
+        box->setCheckBox(remember);
+    }
+    box->setAttribute(Qt::WA_DeleteOnClose);
+    auto answer = prompt.answer;
+    m_prompt = &prompt;
+    m_promptBox = box;
+    connect(box, &QMessageBox::finished, this, [this, box, allow, remember, answer, promptPtr = &prompt](int) {
+        bool cancelled = box->property("summitCancelled").toBool();
+        if (m_prompt == promptPtr)
+            m_prompt = nullptr;
+        if (!cancelled && answer)
+            answer(box->clickedButton() == allow, remember && remember->isChecked());
+    });
+    box->open();
+}
+
+void BrowserWindow::permissionPromptCancelled(PermissionPrompt& prompt)
+{
+    if (m_prompt != &prompt || !m_promptBox)
+        return;
+    m_prompt = nullptr;
+    m_promptBox->setProperty("summitCancelled", true);
+    m_promptBox->close();
+}
+
+bool BrowserWindow::showScriptDialog(Tab& tab, WebKitScriptDialog* scriptDialog)
+{
+    auto type = webkit_script_dialog_get_dialog_type(scriptDialog);
+    webkit_script_dialog_ref(scriptDialog);
+    QString site = qt(summit::ShortAddress(tab.url()));
+    QString message = QString::fromUtf8(webkit_script_dialog_get_message(scriptDialog));
+    auto finish = [scriptDialog] {
+        webkit_script_dialog_close(scriptDialog);
+        webkit_script_dialog_unref(scriptDialog);
+    };
+    if (type == WEBKIT_SCRIPT_DIALOG_PROMPT) {
+        auto* dialog = new QInputDialog(this);
+        dialog->setAttribute(Qt::WA_DeleteOnClose);
+        dialog->setWindowTitle(site);
+        dialog->setLabelText(message);
+        dialog->setTextValue(QString::fromUtf8(webkit_script_dialog_prompt_get_default_text(scriptDialog)));
+        connect(dialog, &QInputDialog::finished, this, [dialog, scriptDialog, finish](int result) {
+            if (result == QDialog::Accepted)
+                webkit_script_dialog_prompt_set_text(scriptDialog, dialog->textValue().toUtf8().constData());
+            finish();
+        });
+        dialog->open();
+        return true;
+    }
+    auto* box = new QMessageBox(this);
+    box->setAttribute(Qt::WA_DeleteOnClose);
+    box->setWindowTitle(site);
+    if (type == WEBKIT_SCRIPT_DIALOG_BEFORE_UNLOAD_CONFIRM) {
+        box->setText(QStringLiteral("Leave this page?"));
+        box->setInformativeText(QStringLiteral("Changes you made may not be saved."));
+        box->addButton(QStringLiteral("Leave"), QMessageBox::AcceptRole);
+        box->setDefaultButton(box->addButton(QStringLiteral("Stay"), QMessageBox::RejectRole));
+    } else {
+        box->setText(message);
+        box->setStandardButtons(type == WEBKIT_SCRIPT_DIALOG_ALERT ? QMessageBox::Ok : QMessageBox::Ok | QMessageBox::Cancel);
+    }
+    connect(box, &QMessageBox::finished, this, [box, scriptDialog, type, finish](int) {
+        auto role = box->buttonRole(box->clickedButton());
+        bool ok = role == QMessageBox::AcceptRole;
+        if (type == WEBKIT_SCRIPT_DIALOG_CONFIRM || type == WEBKIT_SCRIPT_DIALOG_BEFORE_UNLOAD_CONFIRM)
+            webkit_script_dialog_confirm_set_confirmed(scriptDialog, ok);
+        finish();
+    });
+    box->open();
+    return true;
+}
+
+bool BrowserWindow::showFileChooser(Tab&, WebKitFileChooserRequest* request)
+{
+    QStringList filters;
+    if (const char* const* types = webkit_file_chooser_request_get_mime_types(request); types && *types) {
+        QStringList patterns;
+        for (size_t i = 0; types[i]; ++i) {
+            if (types[i][0] == '.')
+                patterns << QStringLiteral("*") + QString::fromUtf8(types[i]);
+        }
+        if (!patterns.isEmpty())
+            filters << QStringLiteral("Accepted Files (%1)").arg(patterns.join(QLatin1Char(' ')));
+    }
+    filters << QStringLiteral("All Files (*)");
+    auto* dialog = new QFileDialog(this);
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    dialog->setFileMode(webkit_file_chooser_request_get_select_multiple(request) ? QFileDialog::ExistingFiles : QFileDialog::ExistingFile);
+    dialog->setNameFilters(filters);
+    if (const char* const* types = webkit_file_chooser_request_get_mime_types(request); types && *types) {
+        QStringList mimeTypes;
+        for (size_t i = 0; types[i]; ++i) {
+            if (types[i][0] != '.')
+                mimeTypes << QString::fromUtf8(types[i]);
+        }
+        if (!mimeTypes.isEmpty()) {
+            mimeTypes << QStringLiteral("application/octet-stream");
+            dialog->setMimeTypeFilters(mimeTypes);
+        }
+    }
+    g_object_ref(request);
+    connect(dialog, &QFileDialog::finished, this, [dialog, request](int result) {
+        if (result == QDialog::Accepted && !dialog->selectedFiles().isEmpty()) {
+            std::vector<QByteArray> files;
+            for (const QString& file : dialog->selectedFiles())
+                files.push_back(file.toUtf8());
+            std::vector<const char*> paths;
+            for (auto& file : files)
+                paths.push_back(file.constData());
+            paths.push_back(nullptr);
+            webkit_file_chooser_request_select_files(request, paths.data());
+        } else
+            webkit_file_chooser_request_cancel(request);
+        g_object_unref(request);
+    });
+    dialog->open();
+    return true;
+}
+
+bool BrowserWindow::showOptionMenu(Tab& tab, WebKitOptionMenu* menu, const WebKitRectangle& rectangle)
+{
+    auto* page = pageWidget(tab);
+    if (!page)
+        return false;
+    auto* popup = new QMenu(page);
+    popup->setAttribute(Qt::WA_DeleteOnClose);
+    popup->setMinimumWidth(rectangle.width);
+    g_object_ref(menu);
+    QAction* selected = nullptr;
+    for (guint i = 0; i < webkit_option_menu_get_n_items(menu); ++i) {
+        auto* item = webkit_option_menu_get_item(menu, i);
+        QString label = QString::fromUtf8(webkit_option_menu_item_get_label(item));
+        if (webkit_option_menu_item_is_group_label(item)) {
+            popup->addSection(label);
+            continue;
+        }
+        auto* action = popup->addAction(webkit_option_menu_item_is_group_child(item) ? QStringLiteral("    ") + label : label);
+        action->setEnabled(webkit_option_menu_item_is_enabled(item));
+        action->setCheckable(true);
+        action->setChecked(webkit_option_menu_item_is_selected(item));
+        if (action->isChecked())
+            selected = action;
+        connect(action, &QAction::triggered, popup, [menu, i] { webkit_option_menu_activate_item(menu, i); });
+    }
+    connect(popup, &QMenu::aboutToHide, popup, [menu] {
+        // After the triggered action ran.
+        QTimer::singleShot(0, [menu] {
+            webkit_option_menu_close(menu);
+            g_object_unref(menu);
+        });
+    });
+    gulong closeId = g_signal_connect_swapped(menu, "close", G_CALLBACK(+[](QMenu* popup) { popup->close(); }), popup);
+    connect(popup, &QObject::destroyed, [menu, closeId] {
+        if (g_signal_handler_is_connected(menu, closeId))
+            g_signal_handler_disconnect(menu, closeId);
+    });
+    if (selected)
+        popup->setActiveAction(selected);
+    popup->popup(page->mapToGlobal(QPoint(rectangle.x, rectangle.y + rectangle.height)));
+    return true;
+}
+
+void BrowserWindow::openInNewWindow(const QString& url)
+{
+    auto* window = new BrowserWindow(m_model->isPrivate());
+    window->window().newTab(url.toStdString());
+    window->show();
+}
+
+bool BrowserWindow::showContextMenu(ContextMenuInfo& info)
+{
+    auto* page = pageWidget(*info.tab);
+    if (!page)
+        return false;
+    auto* menu = new QMenu(page);
+    menu->setAttribute(Qt::WA_DeleteOnClose);
+    WebKitWebView* view = info.tab->view();
+    auto addUrlActions = [&](const std::string& url, const QString& open, const QString& save, const QString& copy) {
+        QString address = qt(url);
+        menu->addAction(open, this, [this, address] { m_model->newTab(address.toStdString(), false, selectedTab()); });
+        if (open.contains(QLatin1String("Link")))
+            menu->addAction(QStringLiteral("Open Link in New Window"), this, [this, address] { openInNewWindow(address); });
+        menu->addAction(save, this, [view, address] { webkit_web_view_download_uri(view, address.toUtf8().constData()); });
+        menu->addAction(copy, this, [address] { QGuiApplication::clipboard()->setText(address); });
+        menu->addSeparator();
+    };
+    if (!info.linkUrl.empty())
+        addUrlActions(info.linkUrl, QStringLiteral("Open Link in New Tab"), QStringLiteral("Download Linked File"), QStringLiteral("Copy Link"));
+    if (!info.imageUrl.empty())
+        addUrlActions(info.imageUrl, QStringLiteral("Open Image in New Tab"), QStringLiteral("Save Image"), QStringLiteral("Copy Image Address"));
+    if (!info.mediaUrl.empty())
+        addUrlActions(info.mediaUrl, QStringLiteral("Open Media in New Tab"), QStringLiteral("Save Media"), QStringLiteral("Copy Media Address"));
+    auto editing = [view](const char* command) { return [view, command] { webkit_web_view_execute_editing_command(view, command); }; };
+    bool hasCopy = false;
+    if (info.menu) {
+        for (guint i = 0; i < webkit_context_menu_get_n_items(info.menu); ++i) {
+            if (webkit_context_menu_item_get_stock_action(webkit_context_menu_get_item_at_position(info.menu, i)) == WEBKIT_CONTEXT_MENU_ACTION_COPY)
+                hasCopy = true;
+        }
+    }
+    if (info.editable) {
+        menu->addAction(QIcon::fromTheme(QStringLiteral("edit-cut")), QStringLiteral("Cut"), this, editing(WEBKIT_EDITING_COMMAND_CUT));
+        menu->addAction(QIcon::fromTheme(QStringLiteral("edit-copy")), QStringLiteral("Copy"), this, editing(WEBKIT_EDITING_COMMAND_COPY));
+        menu->addAction(QIcon::fromTheme(QStringLiteral("edit-paste")), QStringLiteral("Paste"), this, editing(WEBKIT_EDITING_COMMAND_PASTE));
+        menu->addAction(QStringLiteral("Select All"), this, editing(WEBKIT_EDITING_COMMAND_SELECT_ALL));
+        menu->addSeparator();
+    } else if (hasCopy) {
+        menu->addAction(QIcon::fromTheme(QStringLiteral("edit-copy")), QStringLiteral("Copy"), this, editing(WEBKIT_EDITING_COMMAND_COPY));
+        menu->addSeparator();
+    }
+    if (info.linkUrl.empty() && info.imageUrl.empty() && info.mediaUrl.empty() && !info.editable) {
+        menu->addAction(m_back);
+        menu->addAction(m_forward);
+        menu->addAction(QIcon::fromTheme(QStringLiteral("view-refresh")), QStringLiteral("Reload"), this, [this] {
+            if (auto* tab = selectedTab())
+                browser().reload(*tab);
+        });
+        menu->addSeparator();
+    }
+    // The engine's items without a match above (Inspect Element, spelling).
+    if (info.menu) {
+        g_object_ref(info.menu);
+        WebKitContextMenu* engineMenu = info.menu;
+        connect(menu, &QObject::destroyed, [engineMenu] { g_object_unref(engineMenu); });
+        for (guint i = 0; i < webkit_context_menu_get_n_items(engineMenu); ++i) {
+            auto* item = webkit_context_menu_get_item_at_position(engineMenu, i);
+            auto action = webkit_context_menu_item_get_stock_action(item);
+            if (action != WEBKIT_CONTEXT_MENU_ACTION_INSPECT_ELEMENT && action != WEBKIT_CONTEXT_MENU_ACTION_SPELLING_GUESS
+                && action != WEBKIT_CONTEXT_MENU_ACTION_IGNORE_SPELLING && action != WEBKIT_CONTEXT_MENU_ACTION_LEARN_SPELLING)
+                continue;
+            QString label = action == WEBKIT_CONTEXT_MENU_ACTION_INSPECT_ELEMENT ? QStringLiteral("Inspect Element")
+                : action == WEBKIT_CONTEXT_MENU_ACTION_IGNORE_SPELLING ? QStringLiteral("Ignore Spelling")
+                : action == WEBKIT_CONTEXT_MENU_ACTION_LEARN_SPELLING ? QStringLiteral("Learn Spelling")
+                : QStringLiteral("Spelling Suggestion");
+            menu->addAction(label, this, [item] {
+                if (GAction* gaction = webkit_context_menu_item_get_gaction(item))
+                    g_action_activate(gaction, webkit_context_menu_item_get_gaction_target(item));
+            });
+        }
+    }
+    if (!info.extensionMenus.empty()) {
+        menu->addSeparator();
+        addExtensionMenus(menu, info.extensionMenus);
+    }
+    if (!info.tab->isPrivate()) {
+        // menus.onHidden, after the item chosen (if any) was performed.
+        connect(menu, &QMenu::aboutToHide, this, [] {
+            QTimer::singleShot(0, [] { browser().extensions().contextMenuClosed(); });
+        });
+    }
+    menu->popup(page->mapToGlobal(page->lastPointer().toPoint()));
+    return true;
+}
+
+bool BrowserWindow::showColorChooser(Tab&, WebKitColorChooserRequest* request)
+{
+    WebKitColor initial;
+    webkit_color_chooser_request_get_color(request, &initial);
+    auto* dialog = new QColorDialog(QColor::fromRgbF(initial.red, initial.green, initial.blue), this);
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    g_object_ref(request);
+    connect(dialog, &QColorDialog::finished, this, [dialog, request](int result) {
+        if (result == QDialog::Accepted) {
+            QColor color = dialog->selectedColor();
+            WebKitColor chosen { color.redF(), color.greenF(), color.blueF(), 1 };
+            webkit_color_chooser_request_set_color(request, &chosen);
+            webkit_color_chooser_request_finish(request);
+        } else
+            webkit_color_chooser_request_cancel(request);
+        g_object_unref(request);
+    });
+    dialog->open();
+    return true;
+}
+
+bool BrowserWindow::authenticate(Tab&, WebKitAuthenticationRequest* request)
+{
+    auto* dialog = new QDialog(this);
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    dialog->setWindowTitle(QStringLiteral("Sign in to %1").arg(QString::fromUtf8(webkit_authentication_request_get_host(request))));
+    auto* form = new QFormLayout(dialog);
+    if (const char* realm = webkit_authentication_request_get_realm(request); realm && *realm)
+        form->addRow(new QLabel(QString::fromUtf8(realm), dialog));
+    auto* user = new QLineEdit(dialog);
+    auto* password = new QLineEdit(dialog);
+    password->setEchoMode(QLineEdit::Password);
+    if (auto* proposed = webkit_authentication_request_get_proposed_credential(request)) {
+        if (const char* name = webkit_credential_get_username(proposed))
+            user->setText(QString::fromUtf8(name));
+        webkit_credential_free(proposed);
+    }
+    form->addRow(QStringLiteral("User name:"), user);
+    form->addRow(QStringLiteral("Password:"), password);
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, dialog);
+    buttons->button(QDialogButtonBox::Ok)->setText(QStringLiteral("Sign In"));
+    form->addRow(buttons);
+    connect(buttons, &QDialogButtonBox::accepted, dialog, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
+    g_object_ref(request);
+    gulong cancelledId = g_signal_connect_swapped(request, "cancelled", G_CALLBACK(+[](QDialog* dialog) { dialog->reject(); }), dialog);
+    connect(dialog, &QDialog::finished, this, [request, user, password, cancelledId](int result) {
+        g_signal_handler_disconnect(request, cancelledId);
+        if (result == QDialog::Accepted) {
+            auto* credential = webkit_credential_new(user->text().toUtf8().constData(), password->text().toUtf8().constData(),
+                WEBKIT_CREDENTIAL_PERSISTENCE_FOR_SESSION);
+            webkit_authentication_request_authenticate(request, credential);
+            webkit_credential_free(credential);
+        } else
+            webkit_authentication_request_cancel(request);
+        g_object_unref(request);
+    });
+    dialog->open();
+    return true;
+}
+
+} // namespace summit::kde

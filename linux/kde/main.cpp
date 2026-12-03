@@ -1,0 +1,306 @@
+// Summit for KDE: the application (Qt 6 widgets). One process, a window per
+// browser window; launching Summit again opens a window in the running one
+// (GApplication's D-Bus uniqueness, as the GNOME shell has it: Qt's event
+// loop on Linux is GLib's, which also delivers GApplication's calls).
+#include "BrowserWindow.h"
+#include "WebViewWidget.h"
+
+#include "core/Address.h"
+#include "core/UserAgent.h"
+
+#include <QApplication>
+#include <QCheckBox>
+#include <QComboBox>
+#include <QCoreApplication>
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QDir>
+#include <QFormLayout>
+#include <QGroupBox>
+#include <QIcon>
+#include <QLineEdit>
+#include <QMessageBox>
+#include <QUrl>
+#include <QVBoxLayout>
+
+#include <gio/gio.h>
+
+#include <algorithm>
+#include <cstring>
+#include <string>
+
+using summit::desktop::Browser;
+using summit::kde::BrowserWindow;
+
+namespace {
+
+BrowserWindow* activeWindow()
+{
+    if (auto* window = qobject_cast<BrowserWindow*>(QApplication::activeWindow()))
+        return window;
+    // The last browser window shown.
+    BrowserWindow* found = nullptr;
+    for (QWidget* widget : QApplication::topLevelWidgets()) {
+        if (auto* window = qobject_cast<BrowserWindow*>(widget); window && window->isVisible() && !window->window().isPrivate())
+            found = window;
+    }
+    return found;
+}
+
+BrowserWindow* newWindow(bool isPrivate, const std::string& url = {})
+{
+    auto* window = new BrowserWindow(isPrivate);
+    window->window().newTab(url);
+    window->show();
+    return window;
+}
+
+// The first window: the last session's windows, or the home page.
+void openFirstWindows()
+{
+    bool opened = false;
+    for (auto& saved : Browser::shared().savedSession()) {
+        if (saved.tabs.empty())
+            continue;
+        auto* window = new BrowserWindow(false);
+        auto& model = window->window();
+        for (auto& tab : saved.tabs)
+            model.newTab(tab.url, false);
+        if (saved.selected < model.tabs().size())
+            model.select(*model.tabs()[saved.selected]);
+        else if (!model.tabs().empty())
+            model.select(*model.tabs().front());
+        window->show();
+        opened = true;
+    }
+    if (!opened)
+        newWindow(false);
+}
+
+void openUrls(const std::vector<std::string>& urls)
+{
+    BrowserWindow* window = activeWindow();
+    if (!window) {
+        window = new BrowserWindow(false);
+        window->show();
+    }
+    for (size_t i = 0; i < urls.size(); ++i)
+        window->window().newTab(urls[i], i == 0);
+    window->raise();
+    window->activateWindow();
+}
+
+} // namespace
+
+namespace summit::kde {
+
+// Preferences (the profile's settings, as air/OS's Preferences window has them).
+void showPreferences(QWidget* parent)
+{
+    auto& browser = Browser::shared();
+    auto& profile = browser.profile();
+    auto* dialog = new QDialog(parent);
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    dialog->setWindowTitle(QStringLiteral("Summit Settings"));
+    auto* layout = new QVBoxLayout(dialog);
+
+    auto* starting = new QGroupBox(QStringLiteral("Starting"), dialog);
+    auto* startingForm = new QFormLayout(starting);
+    auto* restore = new QCheckBox(QStringLiteral("Reopen windows and tabs from last time"), starting);
+    restore->setChecked(profile.restoreSession);
+    QObject::connect(restore, &QCheckBox::toggled, dialog, [](bool on) {
+        Browser::shared().profile().restoreSession = on;
+        Browser::shared().saveSoon();
+    });
+    startingForm->addRow(restore);
+    auto* home = new QLineEdit(QString::fromStdString(profile.homeURL), starting);
+    home->setPlaceholderText(QStringLiteral("A blank page"));
+    QObject::connect(home, &QLineEdit::editingFinished, dialog, [home] {
+        std::string text = summit::Trim(home->text().toStdString());
+        Browser::shared().profile().homeURL = text.empty() ? std::string() : summit::ResolveAddress(text).url;
+        Browser::shared().saveSoon();
+    });
+    startingForm->addRow(QStringLiteral("Home page:"), home);
+    layout->addWidget(starting);
+
+    auto* browsing = new QGroupBox(QStringLiteral("Browsing"), dialog);
+    auto* browsingForm = new QFormLayout(browsing);
+    auto* search = new QComboBox(browsing);
+    for (auto& engine : summit::SearchEngines()) {
+        search->addItem(QString::fromStdString(engine.name));
+        if (engine.id == summit::CurrentSearchEngine().id)
+            search->setCurrentIndex(search->count() - 1);
+    }
+    QObject::connect(search, &QComboBox::currentIndexChanged, dialog, [](int index) {
+        auto& engines = summit::SearchEngines();
+        if (index < 0 || static_cast<size_t>(index) >= engines.size())
+            return;
+        summit::SetSearchEngine(engines[index].id);
+        Browser::shared().profile().searchEngine = summit::CurrentSearchEngine().id;
+        Browser::shared().saveSoon();
+    });
+    browsingForm->addRow(QStringLiteral("Search engine:"), search);
+    auto* autoplay = new QComboBox(browsing);
+    autoplay->addItems({ QStringLiteral("Allow"), QStringLiteral("Only without sound"), QStringLiteral("Block") });
+    autoplay->setCurrentIndex(profile.autoplay == "allow" ? 0 : profile.autoplay == "block" ? 2 : 1);
+    QObject::connect(autoplay, &QComboBox::currentIndexChanged, dialog, [](int index) {
+        static const char* values[] = { "allow", "block-audio", "block" };
+        Browser::shared().profile().autoplay = values[std::clamp(index, 0, 2)];
+        Browser::shared().saveSoon();
+    });
+    browsingForm->addRow(QStringLiteral("Media that play by themselves:"), autoplay);
+    auto* spelling = new QCheckBox(QStringLiteral("Check spelling while typing"), browsing);
+    spelling->setChecked(profile.spellChecking);
+    QObject::connect(spelling, &QCheckBox::toggled, dialog, [](bool on) {
+        Browser::shared().profile().spellChecking = on;
+        Browser::shared().applySettings();
+        Browser::shared().saveSoon();
+    });
+    browsingForm->addRow(spelling);
+    layout->addWidget(browsing);
+
+    auto* privacy = new QGroupBox(QStringLiteral("Privacy"), dialog);
+    auto* privacyForm = new QFormLayout(privacy);
+    auto* crossSite = new QCheckBox(QStringLiteral("Prevent cross-site tracking"), privacy);
+    crossSite->setToolTip(QStringLiteral("Sites' embedded third parties keep no cookies unless you allow them."));
+    crossSite->setChecked(profile.preventCrossSiteTracking);
+    QObject::connect(crossSite, &QCheckBox::toggled, dialog, [](bool on) {
+        Browser::shared().profile().preventCrossSiteTracking = on;
+        Browser::shared().applySettings();
+        Browser::shared().saveSoon();
+    });
+    privacyForm->addRow(crossSite);
+    auto* agent = new QComboBox(privacy);
+    for (auto& preset : summit::UserAgentPresets()) {
+        agent->addItem(QString::fromUtf8(preset.name));
+        if (profile.userAgent == preset.id)
+            agent->setCurrentIndex(agent->count() - 1);
+    }
+    QObject::connect(agent, &QComboBox::currentIndexChanged, dialog, [](int index) {
+        auto& presets = summit::UserAgentPresets();
+        if (index < 0 || static_cast<size_t>(index) >= presets.size())
+            return;
+        Browser::shared().profile().userAgent = presets[index].id;
+        Browser::shared().applySettings();
+        Browser::shared().saveSoon();
+    });
+    privacyForm->addRow(QStringLiteral("Identify as:"), agent);
+    layout->addWidget(privacy);
+
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close, dialog);
+    QObject::connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::close);
+    layout->addWidget(buttons);
+    dialog->show();
+}
+
+} // namespace summit::kde
+
+int main(int argc, char** argv)
+{
+    // --new-window and --private-window (the desktop entry's actions).
+    bool newWindowAsked = false, privateWindowAsked = false;
+    int kept = 1;
+    for (int i = 1; i < argc; ++i) {
+        if (!strcmp(argv[i], "--new-window"))
+            newWindowAsked = true;
+        else if (!strcmp(argv[i], "--private-window"))
+            privateWindowAsked = true;
+        else
+            argv[kept++] = argv[i];
+    }
+    argv[kept] = nullptr;
+    argc = kept;
+
+    // Launched again: the running Summit opens the window (or the
+    // addresses), and this process ends. The actions are the running one's.
+    auto* application = g_application_new("works.airos.Summit", G_APPLICATION_HANDLES_OPEN);
+    for (const char* name : { "new-window", "new-private-window" }) {
+        auto* action = g_simple_action_new(name, nullptr);
+        g_signal_connect(action, "activate", G_CALLBACK(+[](GSimpleAction* action, GVariant*, gpointer) {
+            newWindow(!strcmp(g_action_get_name(G_ACTION(action)), "new-private-window"));
+        }), nullptr);
+        g_action_map_add_action(G_ACTION_MAP(application), G_ACTION(action));
+        g_object_unref(action);
+    }
+    GError* error = nullptr;
+    bool unique = g_application_register(application, nullptr, &error);
+    if (!unique) {
+        g_warning("Summit: no D-Bus session (%s): each launch is its own browser", error ? error->message : "?");
+        g_clear_error(&error);
+    } else if (g_application_get_is_remote(application)) {
+        int status = 0;
+        if (privateWindowAsked || newWindowAsked) {
+            g_action_group_activate_action(G_ACTION_GROUP(application), privateWindowAsked ? "new-private-window" : "new-window", nullptr);
+            g_dbus_connection_flush_sync(g_application_get_dbus_connection(application), nullptr, nullptr);
+        } else
+            status = g_application_run(application, argc, argv);
+        g_object_unref(application);
+        return status;
+    }
+
+    // The engine's frames reach Qt's OpenGL as EGL images: Qt on X11 must
+    // use EGL as Wayland does (its xcb default is GLX), and every widget's
+    // context shares with the one whose EGL display the engine uses.
+    if (qEnvironmentVariableIsEmpty("QT_XCB_GL_INTEGRATION"))
+        qputenv("QT_XCB_GL_INTEGRATION", "xcb_egl");
+    QCoreApplication::setAttribute(Qt::AA_ShareOpenGLContexts);
+    QApplication app(argc, argv);
+    QApplication::setApplicationName(QStringLiteral("Summit"));
+    QApplication::setApplicationDisplayName(QStringLiteral("Summit"));
+    QApplication::setOrganizationDomain(QStringLiteral("airos.works"));
+    QApplication::setApplicationVersion(QStringLiteral(SUMMIT_VERSION));
+    QGuiApplication::setDesktopFileName(QStringLiteral("works.airos.Summit"));
+    QApplication::setWindowIcon(QIcon::fromTheme(QStringLiteral("works.airos.Summit")));
+
+    std::string startError = Browser::start(summit::kde::wpeDisplayQt());
+    if (!startError.empty()) {
+        QMessageBox::critical(nullptr, QStringLiteral("Summit"), QStringLiteral("Summit could not start: %1").arg(QString::fromStdString(startError)));
+        return 1;
+    }
+    // Extensions' windows.create.
+    Browser::shared().windowFactory = [](bool isPrivate) -> summit::desktop::Window* {
+        auto* window = new BrowserWindow(isPrivate);
+        window->show();
+        return &window->window();
+    };
+
+    if (unique) {
+        g_signal_connect(application, "activate", G_CALLBACK(+[](GApplication*, gpointer) {
+            // As other browsers do: a new window.
+            newWindow(false);
+        }), nullptr);
+        g_signal_connect(application, "open", G_CALLBACK(+[](GApplication*, GFile** files, int count, const char*, gpointer) {
+            std::vector<std::string> urls;
+            for (int i = 0; i < count; ++i) {
+                char* uri = g_file_get_uri(files[i]);
+                urls.emplace_back(uri);
+                g_free(uri);
+            }
+            openUrls(urls);
+        }), nullptr);
+    }
+
+    // Addresses on the command line (Qt's own options are gone by now).
+    std::vector<std::string> urls;
+    const QStringList arguments = QApplication::arguments();
+    for (int i = 1; i < arguments.size(); ++i) {
+        if (arguments[i].startsWith(QLatin1Char('-')))
+            continue;
+        QUrl url = QUrl::fromUserInput(arguments[i], QDir::currentPath(), QUrl::AssumeLocalFile);
+        if (url.isValid())
+            urls.push_back(url.toString(QUrl::FullyEncoded).toStdString());
+    }
+    if (privateWindowAsked)
+        newWindow(true);
+    else if (newWindowAsked)
+        newWindow(false);
+    else if (urls.empty())
+        openFirstWindows();
+    if (!urls.empty())
+        openUrls(urls);
+
+    QObject::connect(&app, &QCoreApplication::aboutToQuit, [] { Browser::shared().quit(); });
+    int status = app.exec();
+    g_object_unref(application);
+    return status;
+}
