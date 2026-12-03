@@ -55,6 +55,13 @@ if [ -z "$ENGINE_SOURCE_GIVEN" ]; then
 fi
 export SUMMIT_ENGINE_SOURCE SUMMIT_LINUX_ROOT
 
+# The container sees only SUMMIT_LINUX_ROOT and the checkout (run.sh), not
+# OUT_DIR (CI's is in the runner's temporary folder): the packages are made
+# here and moved to OUT_DIR at the end.
+PACKAGES="$SUMMIT_LINUX_ROOT/ci-packages"
+rm -rf "$PACKAGES"
+mkdir -p "$PACKAGES"
+
 # x86_64's libraries first in any case: arm64's ICU runs x86_64's ICU tools.
 echo "== x86_64: libraries"
 tools/linux/run.sh tools/linux/build-deps.sh x86_64
@@ -68,8 +75,10 @@ for arch in "${ARCHES[@]}"; do
     echo "== $arch: interfaces"
     tools/linux/run.sh tools/linux/build-app.sh "$arch"
     echo "== $arch: packages"
-    tools/linux/run.sh tools/linux/package.sh "$arch" "$OUT"
+    tools/linux/run.sh tools/linux/package.sh "$arch" "$PACKAGES"
 done
+mv "$PACKAGES"/* "$OUT"/
+rmdir "$PACKAGES"
 
 {
     echo "commit: $(git rev-parse HEAD)"
