@@ -956,6 +956,17 @@ std::vector<WindowEntry> sWindowList;
 std::atomic<int32> sOpenWindows { 0 };
 }
 int32 BrowserWindow::CountOpenWindows() { return sOpenWindows.load(); }
+void BrowserWindow::FocusAnotherWindow()
+{
+    // The newest other browser window (the list has no stacking order).
+    BMessenger other;
+    {
+        std::lock_guard lock(sWindowListLock);
+        for (auto entry = sWindowList.rbegin(); entry != sWindowList.rend(); ++entry)
+            if (entry->key != fKey && entry->window.IsValid()) { other = entry->window; break; }
+    }
+    if (other.IsValid()) other.SendMessage(kActivateWindow);
+}
 void BrowserWindow::SetAddressMobile(bool mobile) { static_cast<AddressControl*>(fAddress)->SetMobile(mobile); }
 #if SUMMIT_MODERN_WEBKIT
 void BrowserWindow::SetAddressShield(bool visible, size_t count, bool down)
@@ -1119,7 +1130,11 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
     // In a private window only extensions allowed there show (the engine
     // leaves the others out).
     fExtensionsEnabled = extensionsEnabled;
-    fPopup = options.popup;
+    fPopup = options.popup || options.extensionPopup;
+    fExtensionPopup = options.extensionPopup;
+    // windows.create({focused: false}): shown behind the active window
+    // (OpenTabsForCommand lets it take the focus again).
+    if (!options.focused) SetFlags(Flags() | B_AVOID_FOCUS);
 #endif
     SetPrivateWindow(this, fPrivate);
     SetTorWindow(this, fTor);
@@ -1686,6 +1701,19 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
             if (fRestoredTabGroups.empty()) NormalizeTabGroups();
             // Its tilings (#336), shown when one of their tabs is selected.
             RestoreTilings(options.session.tilings, restoredIDs);
+            // Extensions' hidden tabs and the values they kept with the tabs
+            // and the window (BrowserWindowExtensionTabs.cpp).
+            for (const uint32 index : options.session.hiddenTabs)
+                if (index < restoredIDs.size() && index != options.session.selected)
+                    if (auto* hidden = FindTabByID(restoredIDs[index]); hidden && !hidden->pinned) hidden->hidden = true;
+            for (size_t i = 0; i < std::min(options.session.tabValues.size(), restoredIDs.size()); ++i)
+                if (auto* valued = FindTabByID(restoredIDs[i]); valued && !options.session.tabValues[i].empty()) {
+                    valued->sessionValues = options.session.tabValues[i];
+                    BMessage properties;
+                    properties.AddString("session_values", valued->sessionValues.c_str());
+                    fWebKitContext->SetBrowserTabProperties(valued->view, properties);
+                }
+            fWindowSessionValues = options.session.windowValues;
 #else
             for (const auto& page : options.session.tabs) CreateTab(page.url, false);
 #endif
@@ -2083,10 +2111,13 @@ void BrowserWindow::CreateTab(const std::string& input, bool select, BWebView* a
     // As in other browsers, a restored session's tabs wait to be selected
     // before they load: a window of fifteen tabs would otherwise start fifteen
     // page loads and web processes at once, with only one of them on screen.
-    const bool deferred = fRestoringSession && !newPage && !address.url.starts_with("summit:");
+    // So does an extension's tabs.create({discarded: true}) (fOpenDiscarded).
+    const bool deferred = (fRestoringSession || fOpenDiscarded) && !newPage && !extensionPage && !address.url.starts_with("summit:")
+        && address.url != "about:blank";
     if (deferred) {
         created.deferredURL = LoadableURL(address.url);
         if (!fRestoringTitle.empty()) created.title = fRestoringTitle;
+        else if (fOpenDiscarded) created.title = fDiscardedTitle.empty() ? address.url : fDiscardedTitle;
         fWebKitContext->SetBrowserTabDiscarded(webView, true, address.url.c_str(), created.title.c_str());
     }
     // The site's remembered zoom is set before its page loads.
@@ -2107,6 +2138,10 @@ void BrowserWindow::CreateTab(const std::string& input, bool select, BWebView* a
                 fRestoredTabGroups.erase(entry);
                 break;
             }
+    // A view that takes another tab's place (an extension page and a web
+    // page need different kinds): the same tab to extensions (tabs.onReplaced).
+    if (replaces)
+        if (const auto* old = FindTabByID(replaces)) fWebKitContext->SetBrowserTabReplaced(old->view, webView);
     fTabs.insert(fTabs.begin() + position, std::move(created));
     if (select || fSelected == 0) SelectTab(createdID);
     else if (auto* active = ActiveTab()) {
@@ -2251,8 +2286,10 @@ std::string BrowserWindow::DiscardTab(int64 id)
     webView->SetExplicitMinSize(fPopup ? BSize(160, 100) : BSize(320, 200));
     webView->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, B_SIZE_UNLIMITED));
     if (!IsDefaultZoom(tab->pageZoom)) webView->SetZoomFactor(tab->pageZoom);
-    // The new view takes the old one's card; the old page and its process go.
+    // The new view takes the old one's card; the old page and its process
+    // go. Extensions see the same tab (tabs.onReplaced).
     auto* old = tab->view;
+    fWebKitContext->SetBrowserTabReplaced(old, webView);
     fCards->AddView(fCards->IndexOfView(old), webView);
     CancelTranslation(*tab);
     DropTabAuthentications(id);
@@ -2282,7 +2319,7 @@ BrowserWindow::Tab* BrowserWindow::LeastRecentlyUsedTab()
 {
     Tab* chosen = nullptr;
     for (auto& tab : fTabs) {
-        if (TabOnScreen(tab.id) || !tab.deferredURL.empty() || tab.playingAudio || tab.url.starts_with("summit:")) continue;
+        if (TabOnScreen(tab.id) || !tab.deferredURL.empty() || tab.playingAudio || tab.url.starts_with("summit:") || !tab.autoDiscardable) continue;
         if (!chosen || tab.lastSelected < chosen->lastSelected) chosen = &tab;
     }
     return chosen;
@@ -2327,7 +2364,7 @@ void BrowserWindow::UnloadTabsIfMemoryIsLow()
     // One tab a check, the longest unseen first, as long as memory stays low.
     std::vector<Tab*> candidates;
     for (auto& tab : fTabs)
-        if (!TabOnScreen(tab.id) && tab.deferredURL.empty() && system_time() - tab.lastSelected >= after) candidates.push_back(&tab);
+        if (!TabOnScreen(tab.id) && tab.deferredURL.empty() && tab.autoDiscardable && system_time() - tab.lastSelected >= after) candidates.push_back(&tab);
     std::sort(candidates.begin(), candidates.end(), [](const Tab* a, const Tab* b) { return a->lastSelected < b->lastSelected; });
     for (auto* tab : candidates) {
         const std::string title = tab->title;
@@ -2368,7 +2405,7 @@ void BrowserWindow::UnloadBloatedTabsIfMemoryIsTight(int64 available, int64 tota
     for (const auto& tab : fTabs) if (tab.processID > 0) ++tabsPerProcess[tab.processID];
     std::vector<std::pair<int64, Tab*>> candidates;
     for (auto& tab : fTabs) {
-        if (TabOnScreen(tab.id) || tab.pinned || !tab.deferredURL.empty() || tab.processID <= 0
+        if (TabOnScreen(tab.id) || tab.pinned || !tab.deferredURL.empty() || !tab.autoDiscardable || tab.processID <= 0
             || tabsPerProcess[tab.processID] > 1 || system_time() - tab.lastSelected < idle) continue;
         const int64 size = WebProcessResidentBytes(tab.processID);
         if (size >= minimum) candidates.emplace_back(size, &tab);
@@ -2405,7 +2442,7 @@ void BrowserWindow::UnloadTabsBeforeMemoryRunsOut(int64 missing, const std::func
     for (const auto& tab : fTabs) if (tab.processID > 0) ++tabsPerProcess[tab.processID];
     std::vector<Tab*> candidates;
     for (auto& tab : fTabs)
-        if (!TabOnScreen(tab.id) && tab.deferredURL.empty() && system_time() - tab.lastSelected >= after) candidates.push_back(&tab);
+        if (!TabOnScreen(tab.id) && tab.deferredURL.empty() && tab.autoDiscardable && system_time() - tab.lastSelected >= after) candidates.push_back(&tab);
     std::sort(candidates.begin(), candidates.end(), [](const Tab* a, const Tab* b) { return a->lastSelected < b->lastSelected; });
     int64 freed = 0;
     int unloaded = 0;
@@ -2466,6 +2503,8 @@ void BrowserWindow::SelectTab(int64 id, bool forClose)
 #endif
         }
         fSelected = id;
+        // A hidden tab that is selected is back in the strip, as in Firefox.
+        fTabs[i].hidden = false;
         // Tabs can be reordered (tabs.move) without moving their views, so
         // find the tab's own card rather than assuming the same position.
         ShowCard(fTabs[i].view);
@@ -2873,6 +2912,7 @@ void BrowserWindow::FinishCloseTab(int64 id)
 #if SUMMIT_MODERN_WEBKIT
         // A tile's neighbour takes its focus (#336).
         const int64 nextTile = UntileTab(id, false);
+        const int64 successor = fTabs[i].successor;
 #endif
         fClosedTabs.push_back({fTabs[i].url, fTabs[i].title});
         if (fClosedTabs.size() > 25) fClosedTabs.erase(fClosedTabs.begin());
@@ -2909,7 +2949,11 @@ void BrowserWindow::FinishCloseTab(int64 id)
         else if (selected && nextTile && FindTabByID(nextTile)) SelectTab(nextTile);
         else if (!selected) ApplyTiling();
 #endif
+#if SUMMIT_MODERN_WEBKIT
+        else if (selected) SelectTab(TabAfterClose(i, successor));
+#else
         else if (selected) SelectTab(fTabs[std::min(i, fTabs.size() - 1)].id);
+#endif
 #if SUMMIT_MODERN_WEBKIT
         SyncBrowserWindow();
 #endif
@@ -3006,6 +3050,7 @@ void BrowserWindow::FrameMoved(BPoint where)
     CloseAutoFill();
     fWebKitContext->SetBrowserWindowFrame(BMessenger(this), Frame());
     ReportExtensionAnchors();
+    ReportExtensionTabProperties();
 #endif
 }
 
@@ -3019,6 +3064,16 @@ void BrowserWindow::FrameResized(float width, float height)
     CloseAutoFill();
     fWebKitContext->SetBrowserWindowFrame(BMessenger(this), Frame());
     ReportExtensionAnchors();
+    ReportExtensionTabProperties();
+#endif
+}
+
+void BrowserWindow::Minimize(bool minimize)
+{
+    BrowserWindowBase::Minimize(minimize);
+#if SUMMIT_MODERN_WEBKIT
+    // Extensions' Window.state.
+    ReportExtensionTabProperties();
 #endif
 }
 
@@ -3347,10 +3402,14 @@ void BrowserWindow::OpenTabsForCommand(const BMessage& message, uint64 identifie
     std::vector<std::string> urls;
     const char* url = nullptr;
     for (int32 i = 0; message.FindString("url", i, &url) == B_OK; ++i) urls.push_back(url);
-    bool select = message.GetBool(window ? "focused" : "active", true);
+    bool select = window || message.GetBool("active", true);
     if (window) {
         // windows.create({left, top, width, height}).
         ApplyCommandFrame(message);
+        // Firefox's titlePreface, and the focus it may take from now on
+        // (windows.create({focused: false}) opened it behind).
+        fTitlePreface = message.GetString("title_preface", "");
+        if (Flags() & B_AVOID_FOCUS) SetFlags(Flags() & ~B_AVOID_FOCUS);
         // The application made this window for windows.create() (empty): its
         // pages open as tabs here, and the existing tabs it names are ours.
         BMessenger view;
@@ -3367,11 +3426,19 @@ void BrowserWindow::OpenTabsForCommand(const BMessage& message, uint64 identifie
     const int32 index = window ? -1 : message.GetInt32("index", -1);
     command.pending = urls.size();
     fOpenCommands.push_back(std::move(command));
+    // tabs.create({discarded: true, title}): unloaded until it is selected.
+    fOpenDiscarded = !window && message.GetBool("discarded", false);
+    fDiscardedTitle = fOpenDiscarded ? message.GetString("title", "") : "";
     for (const auto& address : urls) {
         // Only the first page of a new "window" takes the selection.
         CreateTab(address, select, nullptr, index, identifier, 0, 0, message.GetUInt32("container", 0));
         select = false;
     }
+    fOpenDiscarded = false;
+    fDiscardedTitle.clear();
+    // windows.create({state}), once its first tab is there.
+    if (window)
+        if (const char* state = message.GetString("state", nullptr); state && std::strcmp(state, "normal") != 0) SetWindowState(state);
 }
 
 void BrowserWindow::MarkAutomated()
@@ -3449,6 +3516,7 @@ void BrowserWindow::BrowserCommand(const BMessage& message)
         case B_WEBKIT_BROWSER_SESSIONS: SessionsCommand(message, identifier); return;
         case B_WEBKIT_BROWSER_SIDEBAR: SidebarCommand(message, identifier); return;
         case B_WEBKIT_BROWSER_TAB_GROUPS: TabGroupsCommand(message, identifier); return;
+        case B_WEBKIT_BROWSER_TABS: ExtensionTabsCommand(message, identifier); return;
         case B_WEBKIT_BROWSER_FAVICON: {
             // Chrome's favicon permission (chrome-extension://ID/_favicon/?pageUrl=): the icon tabs show.
             const std::string dataURL = fFavicons ? fFavicons->DataURL(message.GetString("page_url", "")) : std::string();
@@ -3488,10 +3556,8 @@ void BrowserWindow::BrowserCommand(const BMessage& message)
             return;
         }
         case B_WEBKIT_BROWSER_SET_WINDOW_STATE: {
-            const std::string state = message.GetString("state", "");
-            if (state == "minimized") Minimize(true);
-            else if (state == "normal") { if (IsMinimized()) Minimize(false); }
-            else { RespondToCommand(identifier, B_NOT_SUPPORTED); return; }
+            const auto error = SetWindowState(message.GetString("state", ""));
+            if (!error.empty()) { RespondToCommand(identifier, B_NOT_SUPPORTED, { }, error.c_str()); return; }
             RespondToCommand(identifier, B_OK);
             return;
         }
@@ -3508,6 +3574,7 @@ void BrowserWindow::BrowserCommand(const BMessage& message)
             // tabs.setZoom(): 0 is the default zoom.
             const double zoom = message.GetDouble("zoom", -1);
             if (!(zoom == 0 || (zoom >= 0.25 && zoom <= 5))) { RespondToCommand(identifier, B_BAD_VALUE, { }, "The zoom is out of range."); return; }
+            if (tab->zoomDisabled && zoom != 0 && !IsDefaultZoom(zoom)) { RespondToCommand(identifier, B_NOT_ALLOWED, { }, "Zooming is disabled for this tab."); return; }
             SetTabZoom(*tab, zoom ? zoom : 1.0);
             RespondToCommand(identifier, B_OK);
             return;
@@ -4029,6 +4096,8 @@ void BrowserWindow::RefreshChrome()
     for (const auto& group : fTabGroups) groupLabels.push_back({group.id, group.title, TabGroupColor(group.color), group.collapsed});
 #endif
     for (const auto& tab : fTabs) {
+        // Firefox's tabs.hide(): not in the strip (the shown tab never is hidden).
+        if (tab.hidden && tab.id != fSelected) continue;
         labels.push_back({tab.id, tab.ShownTitle(), tab.loading, tab.errorView ? nullptr : fFavicons->Icon(tab.url),
             tab.capturingCamera || tab.capturingMicrophone || tab.capturingScreen});
         labels.back().url = tab.url;
@@ -4056,18 +4125,31 @@ void BrowserWindow::RefreshChrome()
     RefreshTilingMenu();
 #endif
     fTabStrip->SetTabs(std::move(labels), fSelected, std::move(groupLabels));
+#if SUMMIT_MODERN_WEBKIT
+    // An extension's pop-up window has no tab strip while it has one tab.
+    if (fExtensionPopup && fWebApp.empty()) {
+        const bool strip = fTabs.size() > 1 && !fFullScreenTab;
+        if (strip && fTabStrip->IsHidden(fTabStrip)) fTabStrip->Show();
+        else if (!strip && !fTabStrip->IsHidden(fTabStrip)) fTabStrip->Hide();
+    }
+    ReportExtensionTabProperties();
+#endif
     NoteWindowIcon();
     if (auto* tab = ActiveTab()) {
         fBookmarkButton->SetEnabled(Bookmarkable(tab->url));
         const bool bookmarked = fShared->Read([&](const Profile& profile) { return profile.bookmarks.Contains(tab->url); });
         fBookmarkButton->SetIcon(bookmarked ? Icon::BookmarkFilled : Icon::Bookmark);
         const std::string& shown = tab->ShownTitle();
-        const std::string title = !fWebApp.empty() ? (shown.empty() || shown == fWebAppName ? fWebAppName
+        const std::string title =
+#if SUMMIT_MODERN_WEBKIT
+            fTitlePreface + // Firefox's windows.update({titlePreface}).
+#endif
+            (!fWebApp.empty() ? (shown.empty() || shown == fWebAppName ? fWebAppName
             : shown + " — " + fWebAppName) : shown + (fTor ? " — Summit Private Browsing with Tor" : fPrivate ? " — Summit Private Browsing" : fAutomated ? " — Summit (Automated)" : " — Summit")
 #if SUMMIT_MODERN_WEBKIT
             + fProfileTitle // Browser profiles (#157).
 #endif
-            ;
+            );
         if (title != Title()) {
             SetTitle(title.c_str());
             std::lock_guard lock(sWindowListLock);
@@ -4130,7 +4212,7 @@ void BrowserWindow::ProfileChanged(const BMessage& message)
         const std::string key = message.GetString("zoom_key", "");
         const double zoom = fShared->SiteZoom(key, fPrivate);
         for (auto& tab : fTabs) {
-            if (key.empty() || tab.zoomKey != key || std::fabs(tab.pageZoom - zoom) < 0.001) continue;
+            if (key.empty() || tab.zoomKey != key || tab.zoomPerTab || tab.zoomDisabled || std::fabs(tab.pageZoom - zoom) < 0.001) continue;
             tab.view->SetZoomFactor(zoom);
             tab.pageZoom = zoom;
         }
@@ -4738,8 +4820,9 @@ void BrowserWindow::ShowSearchEngine()
 void BrowserWindow::ApplySiteZoom(Tab& tab)
 {
     const auto key = ZoomKey(tab.url);
-    // Pages without a site (about:blank) keep the zoom they have.
-    if (key.empty() || key == tab.zoomKey) return;
+    // Pages without a site (about:blank) keep the zoom they have, and so
+    // do tabs whose zoom an extension made the tab's own (setZoomSettings).
+    if (key.empty() || key == tab.zoomKey || tab.zoomPerTab || tab.zoomDisabled) return;
     tab.zoomKey = key;
     const double zoom = fShared->SiteZoom(key, fPrivate);
     if (std::fabs(zoom - tab.pageZoom) >= 0.001) {
@@ -4751,7 +4834,7 @@ void BrowserWindow::ApplySiteZoom(Tab& tab)
 void BrowserWindow::ChangeZoom(int direction)
 {
     auto* tab = ActiveTab();
-    if (!tab) return;
+    if (!tab || tab->zoomDisabled) return;
 #if SUMMIT_MODERN_WEBKIT
     // Text only: the engine's text zoom of the tab, not remembered for the
     // site. Actual Size resets both.
@@ -4766,9 +4849,15 @@ void BrowserWindow::ChangeZoom(int direction)
 }
 void BrowserWindow::SetTabZoom(Tab& tab, double zoom)
 {
+    if (tab.zoomDisabled) zoom = 1.0;
     if (std::fabs(zoom - tab.pageZoom) >= 0.001) {
         tab.view->SetZoomFactor(zoom);
         tab.pageZoom = zoom;
+    }
+    // The tab's own zoom (an extension's setZoomSettings): not the site's.
+    if (tab.zoomPerTab || tab.zoomDisabled) {
+        if (&tab == ActiveTab()) ShowZoom();
+        return;
     }
     // Remembered for the site; its other tabs follow (ProfileChanged).
     tab.zoomKey = ZoomKey(tab.url);
@@ -5387,7 +5476,7 @@ void BrowserWindow::FullScreenRequested(const BMessage& message)
     PostMessage(&answer);
 }
 
-bool BrowserWindow::SetPageFullScreen(int64 tab, bool enter)
+bool BrowserWindow::SetPageFullScreen(int64 tab, bool enter, bool byExtension)
 {
     if (enter) {
         if (tab != fSelected || fClosingWindow) return false;
@@ -5395,7 +5484,7 @@ bool BrowserWindow::SetPageFullScreen(int64 tab, bool enter)
         // hears that it is active: a request that comes with the click is
         // the user's, and the window comes to the front for it.
         if (!IsActive()) {
-            if (system_time() - fLastMouseDown > 1000000) return false;
+            if (!byExtension && system_time() - fLastMouseDown > 1000000) return false;
             Activate();
         }
         if (fFullScreenTab) return fFullScreenTab == tab;
@@ -5489,8 +5578,14 @@ void BrowserWindow::SaveSession()
         uint32 group = 0;
         for (size_t g = 0; g < fTabGroups.size(); ++g) if (fTabGroups[g].id == fTabs[i].group) group = uint32(g) + 1;
         session.tabGroups.push_back(group);
+        if (fTabs[i].hidden) session.hiddenTabs.push_back(uint32(i));
+        session.tabValues.push_back(fTabs[i].sessionValues);
 #endif
     }
+#if SUMMIT_MODERN_WEBKIT
+    while (!session.tabValues.empty() && session.tabValues.back().empty()) session.tabValues.pop_back();
+    session.windowValues = fWindowSessionValues;
+#endif
 #if SUMMIT_MODERN_WEBKIT
     for (const auto& group : fTabGroups) session.groups.push_back({group.title, group.color, group.collapsed});
     if (session.groups.empty()) session.tabGroups.clear();
@@ -5641,6 +5736,15 @@ void BrowserWindow::MessageReceived(BMessage* message)
             fQuittingApp = message->GetBool("quitting", false);
             BeginWindowClose();
             break;
+#if SUMMIT_MODERN_WEBKIT
+        case B_CANCEL:
+            // A file panel closed: tabs.saveAsPDF() was canceled unless a
+            // file was chosen.
+            if (fPDFCommand && !fPDFCommandChosen) {
+                fWebKitContext->RespondToBrowserCommandWithData(std::exchange(fPDFCommand, 0), B_OK, "{\"status\":\"canceled\"}");
+            }
+            break;
+#endif
         case kActivateWindow:
             if (IsMinimized()) Minimize(false);
             Activate(true);
@@ -6051,7 +6155,8 @@ void BrowserWindow::MessageReceived(BMessage* message)
             break;
         case kPinTab: SetTabPinned(message->GetInt64("id", fSelected), message->GetBool("pinned", true)); break;
         case kMoveTab:
-            MoveTabTo(message->GetInt64("id", 0), static_cast<size_t>(std::max<int32>(0, message->GetInt32("index", 0))),
+            // The strip's index: hidden tabs are not in it.
+            MoveTabTo(message->GetInt64("id", 0), TabIndexForStrip(static_cast<size_t>(std::max<int32>(0, message->GetInt32("index", 0))), message->GetInt64("id", 0)),
                 message->HasInt64("group") ? std::optional<int64>(message->GetInt64("group", 0)) : std::nullopt);
             break;
         case kTabGroupMenu: ShowTabGroupMenu(*message); break;
@@ -6246,9 +6351,12 @@ void BrowserWindow::MessageReceived(BMessage* message)
             break;
         }
         case kSelectTabNumber: {
+            // The tabs in the strip (hidden ones are not).
+            std::vector<int64> shown;
+            for (const auto& candidate : fTabs) if (!candidate.hidden || candidate.id == fSelected) shown.push_back(candidate.id);
             const int32 number = message->GetInt32("number", 0);
-            if (number >= 9 && !fTabs.empty()) SelectTab(fTabs.back().id);
-            else if (number >= 1 && size_t(number) <= fTabs.size()) SelectTab(fTabs[number - 1].id);
+            if (number >= 9 && !shown.empty()) SelectTab(shown.back());
+            else if (number >= 1 && size_t(number) <= shown.size()) SelectTab(shown[number - 1]);
             break;
         }
         case kInstallWebApp:
@@ -6546,8 +6654,13 @@ void BrowserWindow::MessageReceived(BMessage* message)
 #endif
             break;
         case kNextTab: case kPreviousTab:
+            // The next tab in the strip: hidden ones are passed over.
             for (size_t i = 0; i < fTabs.size(); ++i) if (fTabs[i].id == fSelected) {
-                SelectTab(fTabs[(i + (message->what == kNextTab ? 1 : fTabs.size() - 1)) % fTabs.size()].id); break;
+                for (size_t step = 1; step < fTabs.size(); ++step) {
+                    const auto& next = fTabs[(i + (message->what == kNextTab ? step : fTabs.size() - step)) % fTabs.size()];
+                    if (!next.hidden) { SelectTab(next.id); break; }
+                }
+                break;
             } break;
         case kReopenTab:
             if (!fClosedTabs.empty()) {

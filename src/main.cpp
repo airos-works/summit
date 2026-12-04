@@ -3382,6 +3382,11 @@ private:
             summit::BrowserWindowOptions options;
             options.empty = true;
             if (!fWindows.empty()) options.frame = CascadedFrame();
+            // windows.create({type: "popup", focused, incognito}): the engine
+            // asks for a private window only for an extension allowed in them.
+            options.extensionPopup = std::strcmp(message->GetString("type", "normal"), "popup") == 0;
+            options.focused = message->GetBool("focused", true);
+            options.privateBrowsing = message->GetBool("private", false);
             auto* window = OpenWindow(options);
             if (!window || BMessenger(window).SendMessage(message) != B_OK) fail("The browser window is not available.");
             return;
