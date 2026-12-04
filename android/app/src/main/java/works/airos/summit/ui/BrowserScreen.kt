@@ -162,6 +162,7 @@ fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) 
         browser.permissionPrompt?.let { PermissionDialog(browser, it) }
         browser.contextMenu?.let { PageContextMenu(browser, it) }
         ExtensionApprovalDialog(browser.extensions)
+        ExtensionRemovalDialog(browser.extensions)
         ExtensionPopupSheet(browser.extensions)
         if (menuOpen && tab != null) {
           PageMenu(browser, tab, onDismiss = { menuOpen = false }, onSettings = {

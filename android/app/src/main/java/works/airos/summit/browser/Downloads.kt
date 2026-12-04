@@ -23,36 +23,114 @@ class Downloads(private val context: Context) {
     var received by mutableStateOf(0L)
     var total by mutableStateOf(0L)
     var state by mutableStateOf("active") // active, done, failed
+    /** A page's download: its number for chrome.downloads (0 for extensions' own), and what it reports there. */
+    var id = 0L
+    internal var download: WPEDownload? = null
+    internal var private = false
+    var finalUrl = ""
+    var mimeType = ""
+    /** The file in the shared Downloads (where it will be, while it downloads into the cache). */
+    var path = ""
+    var error = ""
+    var cancelled = false
   }
 
   val items = mutableStateListOf<Item>()
+  private var nextId = 1L
 
-  fun start(download: WPEDownload) {
+  /**
+   * chrome.downloads hears of pages' downloads (not private tabs'): "started", "progress" and "finished"
+   * (Extensions.pageDownload). Set by the extensions.
+   */
+  var onPageDownload: ((event: String, item: Item) -> Unit)? = null
+  /** Whether to tell the person of downloads with toasts: false while an extension asked (downloads.setUiOptions). */
+  var showToasts: () -> Boolean = { true }
+
+  private fun toast(text: String) {
+    if (showToasts()) Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
+  }
+
+  private fun report(event: String, item: Item) {
+    if (!item.private) onPageDownload?.invoke(event, item)
+  }
+
+  fun start(download: WPEDownload, private: Boolean = false) {
     val name = safeName(download.suggestedFileName.ifBlank { download.url.lastPathSegment ?: "download" })
     val dir = File(context.cacheDir, "downloads").apply { mkdirs() }
     val partial = File(dir, "${System.nanoTime()}-$name")
-    val item = Item(name, download.url.toString())
+    val item = Item(name, (download.requestedUrl ?: download.url).toString())
+    item.id = nextId++
+    item.download = download
+    item.private = private
+    item.finalUrl = download.url.toString()
+    item.mimeType = download.mimeType
+    item.total = download.contentLength.coerceAtLeast(0)
+    // Where it will be: the shared Downloads (MediaStore may give it another name if this one is taken).
+    val nominal = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), name).path
+    item.path = nominal
     items.add(0, item)
-    Toast.makeText(context, "Downloading $name", Toast.LENGTH_SHORT).show()
+    toast("Downloading $name")
+    report("started", item)
+    var lastReport = 0L
     download.start(partial, object : WPEDownload.Listener {
       override fun onProgress(download: WPEDownload, receivedBytes: Long, totalBytes: Long) {
         item.received = receivedBytes
         item.total = totalBytes
+        // chrome.downloads.onChanged needs no more than a few a second.
+        val now = android.os.SystemClock.uptimeMillis()
+        if (now - lastReport >= 500) {
+          lastReport = now
+          report("progress", item)
+        }
       }
 
       override fun onFinished(download: WPEDownload) {
-        item.state = if (publish(partial, name, download.mimeType)) "done" else "failed"
+        item.download = null
+        val uri = publishUri(partial, name, download.mimeType)
+        item.state = if (uri != null) "done" else "failed"
+        if (uri != null) {
+          item.path = sharedPath(uri) ?: nominal
+          // downloads.open() and show() of this file use the shared copy.
+          published[item.path] = uri
+        } else item.error = "FILE_FAILED"
         partial.delete()
-        Toast.makeText(context, if (item.state == "done") "Downloaded $name" else "Could not save $name",
-          Toast.LENGTH_SHORT).show()
+        item.received = maxOf(item.received, item.total)
+        toast(if (item.state == "done") "Downloaded $name" else "Could not save $name")
+        report("finished", item)
       }
 
       override fun onFailed(download: WPEDownload, errorCode: Int, description: String) {
+        item.download = null
         item.state = "failed"
+        item.cancelled = item.cancelled || errorCode == WPEDownload.ERROR_CANCELLED
+        item.error = description
         partial.delete()
         Log.w("Summit", "download of ${item.url} failed: $description")
+        report("finished", item)
       }
     })
+  }
+
+  /** downloads.cancel() of a page's download (the engine's 'wxdc'); false when it is not running. */
+  fun cancel(id: Long): Boolean {
+    val item = items.firstOrNull { it.id == id } ?: return false
+    val download = item.download ?: return false
+    item.cancelled = true
+    download.cancel()
+    return true
+  }
+
+  /** The file's path in the shared storage (MediaStore's DATA, which the app can read for its own files), or null. */
+  private fun sharedPath(uri: android.net.Uri): String? = runCatching {
+    @Suppress("DEPRECATION")
+    context.contentResolver.query(uri, arrayOf(MediaStore.MediaColumns.DATA), null, null, null)?.use {
+      if (it.moveToFirst()) it.getString(0) else null
+    }
+  }.getOrNull()?.takeIf { it.isNotEmpty() }
+
+  /** Forgets the finished downloads (browsingData's "downloads"); those still running stay. */
+  fun clearFinished() {
+    items.removeAll { it.state != "active" }
   }
 
   /** Files extensions downloaded (chrome.downloads), by path, as published to the shared Downloads. */
@@ -67,8 +145,8 @@ class Downloads(private val context: Context) {
     if (!file.isFile) return null
     val uri = publishUri(file, file.name, mimeTypeOf(file)) ?: return null
     published[file.path] = uri
-    items.add(0, Item(file.name, "").apply { received = file.length(); total = received; state = "done" })
-    Toast.makeText(context, "Downloaded ${file.name}", Toast.LENGTH_SHORT).show()
+    items.add(0, Item(file.name, "").apply { received = file.length(); total = received; state = "done"; path = file.path })
+    toast("Downloaded ${file.name}")
     return uri
   }
 
@@ -90,10 +168,8 @@ class Downloads(private val context: Context) {
     }
   }
 
-  private fun mimeTypeOf(file: File) =
+  fun mimeTypeOf(file: File) =
     java.net.URLConnection.guessContentTypeFromName(file.name) ?: "application/octet-stream"
-
-  private fun publish(file: File, name: String, mimeType: String): Boolean = publishUri(file, name, mimeType) != null
 
   private fun publishUri(file: File, name: String, mimeType: String): android.net.Uri? = runCatching {
     val values = ContentValues().apply {

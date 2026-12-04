@@ -12,6 +12,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.wpewebkit.wpeview.WebPage
 import org.wpewebkit.wpeview.WebPageChromeClient
+import org.wpewebkit.wpeview.WebsiteDataType
 import works.airos.summit.browser.Browser
 import works.airos.summit.browser.Tab
 import works.airos.summit.core.SummitCore
@@ -41,6 +42,13 @@ object ExtensionsNative {
   @JvmStatic external fun resolveFirefoxItem(url: String): String
   @JvmStatic external fun downloadStoreItem(url: String, temporaryDirectory: String): String
   @JvmStatic external fun cancelStoreDownload()
+  @JvmStatic external fun setPageZoom(webView: Long, zoom: Double): Boolean
+  @JvmStatic external fun applyProxy(session: Long, value: String): String
+  @JvmStatic external fun managementInfo(identifier: String, running: Boolean, baseURL: String): String
+  @JvmStatic external fun permissionWarnings(identifier: String, manifest: String): String
+  @JvmStatic external fun setEnabled(identifier: String, enabled: Boolean): String
+  @JvmStatic external fun setUninstallURL(identifier: String, url: String): String
+  @JvmStatic external fun packageFile(identifier: String, name: String): ByteArray?
 
   /** Engine events (JSON), on the main thread. */
   @JvmStatic fun onEvent(json: String) {
@@ -74,9 +82,17 @@ class Extensions(private val context: Context, private val browser: Browser) {
     // Extensions' downloads (ExtensionActionPopupWPE.h: downloadsTargetWPE, summitDownloadOpenWPE 'wxdo').
     private const val DOWNLOADS_TARGET = "4"
     private val DOWNLOAD_OPEN = fourCharCode("wxdo")
+    // downloads.cancel() of a page's download (summitDownloadCancelWPE), and proxy.settings changed
+    // (summitProxyChangedWPE, to the browser target).
+    private val DOWNLOAD_CANCEL = fourCharCode("wxdc")
+    private val PROXY_CHANGED = fourCharCode("wxpx")
+    // chrome.sessions keeps this many recently closed tabs, as air/OS.
+    private const val MAX_CLOSED_SESSIONS = 25
     private const val STARTUP_LOADS_AT_ONCE = 4
-    // The app has one browser window.
+    // The app has one browser window. A tab windows.create({type: "popup"}) opened is a window of its own to
+    // extensions (Tab.extensionWindow), numbered from POPUP_WINDOWS.
     const val WINDOW = 1L
+    private const val POPUP_WINDOWS = 1000L
 
     var instance: Extensions? = null
       private set
@@ -86,6 +102,10 @@ class Extensions(private val context: Context, private val browser: Browser) {
   class Installed(val identifier: String, val name: String, val version: String, val path: String, val entry: JSONObject) {
     var loaded by mutableStateOf(false)
     var error by mutableStateOf<String?>(null)
+    /** Turned off (management.setEnabled): it stays installed and does not load. */
+    var enabled by mutableStateOf(entry.optBoolean("enabled", true))
+    /** Its pages' address (chrome-extension://ID/ ...), once loaded. */
+    var baseURL = ""
   }
 
   /** An extension's toolbar action (browser_action, action, page_action). */
@@ -93,7 +113,12 @@ class Extensions(private val context: Context, private val browser: Browser) {
 
   /** A package waiting for the person to approve its permissions. */
   class Pending(val token: String, val name: String, val version: String, val permissions: List<String>, val origins: List<String>,
-    val details: JSONObject, val pkg: String, val order: Long)
+    val details: JSONObject, val pkg: String, val order: Long, val androidNote: String = "")
+
+  /** An extension asks to remove one (management.uninstall, or uninstallSelf with showConfirmDialog). */
+  class RemovalPrompt(val question: String, val answer: (remove: Boolean) -> Unit)
+
+  var removalPrompt by mutableStateOf<RemovalPrompt?>(null)
 
   val installed = mutableStateListOf<Installed>()
   val actions = mutableStateListOf<Action>()
@@ -185,11 +210,17 @@ class Extensions(private val context: Context, private val browser: Browser) {
       androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED)
   }
 
-  private val notifications = ExtensionNotifications(context) { extension, notification, button ->
-    val request = JSONObject().put("op", "notificationClicked").put("extension", extension).put("notification", notification)
-    if (button != null) request.put("button", button)
-    if (ready) call(request)
-  }
+  private val notifications = ExtensionNotifications(context,
+    clicked = { extension, notification, button ->
+      val request = JSONObject().put("op", "notificationClicked").put("extension", extension).put("notification", notification)
+      if (button != null) request.put("button", button)
+      if (ready) call(request)
+    },
+    closed = { extension, notification ->
+      if (ready) call(JSONObject().put("op", "notificationClosed").put("extension", extension).put("notification", notification)
+        .put("byUser", true))
+    },
+    iconFile = { extension, path -> ExtensionsNative.packageFile(extension, path) })
 
   /** Starts extensions for the session; call before the first page is made with it. */
   fun start(sessionHandle: Long) {
@@ -199,7 +230,11 @@ class Extensions(private val context: Context, private val browser: Browser) {
     val catalog = File(context.filesDir, "extensions/catalog").apply { mkdirs() }
     ready = ExtensionsNative.initialize(sessionHandle, storage.absolutePath, catalog.absolutePath)
     if (!ready) return
+    normalSession = sessionHandle
     watchScreenLock()
+    // Pages' own downloads in chrome.downloads, and downloads.setUiOptions.
+    browser.downloads.onPageDownload = { event, item -> pageDownload(event, item) }
+    browser.downloads.showToasts = { downloadUIHidden.isEmpty() }
     // Package copies that builds before November 29, 2026 staged in the cache directory, one per extension per
     // run, never removed: the engine stages under extensions/ExtensionStaging now and removes what earlier runs left.
     Thread {
@@ -208,7 +243,8 @@ class Extensions(private val context: Context, private val browser: Browser) {
     reloadCatalog()
     // The bookmarks as they are now; their later changes are reported.
     SummitCore.bookmarkChanges()
-    startupQueue.addAll(installed)
+    // One turned off (management.setEnabled) stays installed and unloaded.
+    startupQueue.addAll(installed.filter { it.enabled })
     loadNextAtStartup()
   }
 
@@ -287,7 +323,8 @@ class Extensions(private val context: Context, private val browser: Browser) {
       status = null
       pending = Pending(reply.string("token"), reply.string("name"), reply.string("version"),
         // File access is the person's choice per extension (as on air/OS), not part of adding it.
-        reply.strings("permission"), reply.strings("origin").filterNot { it.startsWith("file:") }, reply, pkg, order)
+        reply.strings("permission"), reply.strings("origin").filterNot { it.startsWith("file:") }, reply, pkg, order,
+        androidNote(reply.string("manifest_json")))
     }
   }
 
@@ -324,7 +361,11 @@ class Extensions(private val context: Context, private val browser: Browser) {
       val error = ExtensionsNative.installStaged(entry.toString())
       if (error.isNotEmpty()) Log.w(TAG, "recording ${p.name}: $error")
       reloadCatalog()
-      installed.firstOrNull { it.identifier == identifier }?.loaded = true
+      installed.firstOrNull { it.identifier == identifier }?.let {
+        it.loaded = true
+        it.baseURL = reply.string("base_url")
+        reportExtensionChange("installed", it)
+      }
       // Its chrome.notifications are Android notifications, which need the person's leave.
       if ("notifications" in p.permissions) browser.requestSystemPermission("notifications")
       // The stores' cards now offer to manage it.
@@ -380,6 +421,7 @@ class Extensions(private val context: Context, private val browser: Browser) {
         .put("allowPrivateBrowsing", e.optBoolean("allowPrivateBrowsing"))
       call(load) { reply ->
         extension.loaded = reply.error() == 0
+        if (extension.loaded) extension.baseURL = reply.string("base_url")
         extension.error = if (extension.loaded) null
           else "Could not be loaded: ${reply.string("description").ifEmpty { "error ${reply.error()}" }}"
         refreshActions()
@@ -392,16 +434,24 @@ class Extensions(private val context: Context, private val browser: Browser) {
    * Removes an extension as air/OS's ExtensionController does: unloaded, forgotten by the catalog, then what it kept
    * (its storage, its website data and its unpacked package), and last its package.
    */
-  fun remove(extension: Installed) {
+  fun remove(extension: Installed, done: ((removed: Boolean) -> Unit)? = null) {
     call(JSONObject().put("op", "unload").put("extension", extension.identifier)) {
       val pkg = JSONObject(ExtensionsNative.packageOf(extension.identifier))
+      // runtime.setUninstallURL's page, opened once it is gone (as air/OS).
+      val uninstallURL = catalogEntry(extension.identifier)?.optString("uninstallURL").orEmpty()
       val forgotten = ExtensionsNative.forget(extension.identifier)
       reloadCatalog()
       refreshActions()
       if (forgotten.isNotEmpty()) {
         status = "${extension.name} could not be removed: $forgotten"
+        done?.invoke(false)
         return@call
       }
+      downloadUIHidden.remove(extension.identifier)
+      call(JSONObject().put("op", "extensionsChanged").put("event", "uninstalled").put("extension", extension.identifier)
+        .put("json", JSONObject.quote(extension.identifier)))
+      if (uninstallURL.startsWith("https://") || uninstallURL.startsWith("http://")) browser.openTab(uninstallURL, true)
+      done?.invoke(true)
       call(JSONObject().put("op", "removeData").put("extension", extension.identifier).put("package", pkg.optString("path"))) { removed ->
         val error = when {
           removed.error() != 0 -> "Some of the saved data of ${extension.name} could not be deleted (error ${removed.error()})"
@@ -420,11 +470,19 @@ class Extensions(private val context: Context, private val browser: Browser) {
 
   // ---------------------------------------------------------------- tabs and actions
 
-  /** Tells the engine which tabs the window has (BWebKitContext::SetBrowserWindowTabs). */
+  /** The popup windows extensions were last told of (Tab.extensionWindow), so that closed ones are reported empty. */
+  private val reportedWindows = HashSet<Long>()
+  private var nextPopupWindow = POPUP_WINDOWS
+
+  /**
+   * Tells the engine which tabs the windows have (BWebKitContext::SetBrowserWindowTabs): the app's window, and a
+   * window for each tab windows.create({type: "popup"}) opened.
+   */
   fun syncTabs() {
     if (!ready) return
-    val pages = JSONArray()
-    var active = 0L
+    val windows = LinkedHashMap<Long, JSONArray>().apply { put(WINDOW, JSONArray()) }
+    val active = HashMap<Long, Long>()
+    var focused = WINDOW
     for (tab in browser.tabs.filter { !it.private }) {
       // Tabs without a live page are tabs too (Tab.placeholder).
       browser.ensurePlaceholder(tab)
@@ -438,11 +496,29 @@ class Extensions(private val context: Context, private val browser: Browser) {
         if (reply.has("error")) Log.w(TAG, "setTabDiscarded: ${reply.optString("error")}")
         tab.reportedDiscarded = discarded
       }
-      pages.put(id.toString())
-      if (tab === browser.selected) active = id
+      // SetBrowserTabPinned, for each page the tab has had (a discarded tab's placeholder is another page).
+      val pinned = "$id/${tab.pinned}"
+      if (pinned != tab.reportedPinned) {
+        if (tab.pinned || tab.reportedPinned.isNotEmpty())
+          call(JSONObject().put("op", "setTabPinned").put("page", id.toString()).put("pinned", tab.pinned))
+        tab.reportedPinned = pinned
+      }
+      val window = if (tab.extensionWindow != 0L) tab.extensionWindow else WINDOW
+      windows.getOrPut(window) { JSONArray() }.put(id.toString())
+      if (window != WINDOW) active.putIfAbsent(window, id)
+      if (tab === browser.selected) {
+        active[window] = id
+        focused = window
+      }
     }
-    call(JSONObject().put("op", "setWindowTabs").put("window", WINDOW.toString()).put("pages", pages)
-      .put("active", active.toString()).put("focused", true))
+    // A popup window whose tab closed is reported without tabs: it is gone.
+    for (gone in reportedWindows - windows.keys) windows[gone] = JSONArray()
+    for ((window, pages) in windows) {
+      call(JSONObject().put("op", "setWindowTabs").put("window", window.toString()).put("pages", pages)
+        .put("active", (active[window] ?: 0L).toString()).put("focused", window == focused && pages.length() > 0))
+    }
+    reportedWindows.clear()
+    reportedWindows.addAll(windows.filter { it.key != WINDOW && it.value.length() > 0 }.keys)
   }
 
   // ---------------------------------------------------------------- the stores
@@ -638,6 +714,350 @@ class Extensions(private val context: Context, private val browser: Browser) {
       .put("load", action.loadIdentifier.toString()).put("page", page.toString())) { }
   }
 
+  // ---------------------------------------------------------------- browser state for extensions (#399)
+
+  private var normalSession = 0L
+  private var privateSession = 0L
+  // proxy.settings: the controlling extensions' values (JSON; "" for none), as the engine last gave them.
+  private var proxyRegular = ""
+  private var proxyPrivate = ""
+
+  /** The private tabs' session was made (0: it ended): it gets the proxy an extension set for private browsing. */
+  fun privateSessionCreated(sessionHandle: Long) {
+    privateSession = sessionHandle
+    if (sessionHandle != 0L && proxyPrivate.isNotEmpty()) applyProxy(sessionHandle, proxyPrivate, "")
+  }
+
+  private fun applyProxy(session: Long, value: String, extension: String) {
+    if (session == 0L) return
+    val error = ExtensionsNative.applyProxy(session, value)
+    if (error.isNotEmpty()) Log.w(TAG, "proxy.settings of ${extension.ifEmpty { "an extension" }} not applied: $error")
+  }
+
+  /** What Firefox's manifest keys say of Android (browser_specific_settings.gecko_android), for the approval. */
+  private fun androidNote(manifestJson: String): String {
+    val manifest = runCatching { JSONObject(manifestJson) }.getOrNull() ?: return ""
+    val settings = manifest.optJSONObject("browser_specific_settings") ?: manifest.optJSONObject("applications") ?: return ""
+    return when {
+      settings.has("gecko_android") -> "Made for Firefox for Android too."
+      settings.has("gecko") -> "Made for Firefox on computers: its pages may not fit a phone."
+      else -> ""
+    }
+  }
+
+  private fun catalogEntry(identifier: String): JSONObject? {
+    val list = JSONArray(ExtensionsNative.catalog())
+    return (0 until list.length()).map { list.getJSONObject(it) }.firstOrNull { it.optString("identifier") == identifier }
+  }
+
+  /** management.onInstalled, onEnabled, onDisabled (NotifyExtensionsChanged). */
+  private fun reportExtensionChange(event: String, extension: Installed) {
+    if (!ready) return
+    val info = ExtensionsNative.managementInfo(extension.identifier, extension.loaded && extension.enabled, extension.baseURL)
+    if (info.isNotEmpty())
+      call(JSONObject().put("op", "extensionsChanged").put("event", event).put("extension", extension.identifier).put("json", info))
+  }
+
+  /** Turns an installed extension on or off (management.setEnabled, the Extensions screen): kept in the catalog. */
+  fun setExtensionEnabled(extension: Installed, enabled: Boolean, done: (Boolean) -> Unit = {}) {
+    if (!ready) return done(false)
+    if (extension.enabled == enabled && extension.loaded == enabled) return done(true)
+    val error = ExtensionsNative.setEnabled(extension.identifier, enabled)
+    if (error.isNotEmpty()) {
+      Log.w(TAG, "turning ${extension.name} ${if (enabled) "on" else "off"}: $error")
+      return done(false)
+    }
+    extension.enabled = enabled
+    if (enabled) {
+      extension.error = null
+      loadInstalled(extension) {
+        if (extension.loaded) reportExtensionChange("enabled", extension)
+        done(extension.loaded)
+      }
+    } else {
+      call(JSONObject().put("op", "unload").put("extension", extension.identifier)) {
+        extension.loaded = false
+        extension.baseURL = ""
+        downloadUIHidden.remove(extension.identifier)
+        refreshActions()
+        reportExtensionChange("disabled", extension)
+        done(true)
+      }
+    }
+  }
+
+  /** A page's download for chrome.downloads ("pageDownload": "started", "progress", "finished"). */
+  private fun pageDownload(event: String, item: works.airos.summit.browser.Downloads.Item) {
+    if (!ready) return
+    val request = JSONObject().put("op", "pageDownload").put("event", event).put("download", item.id.toString())
+      .put("url", item.url).put("finalUrl", item.finalUrl).put("path", item.path).put("mimeType", item.mimeType)
+      .put("received", item.received.toDouble()).put("total", if (item.total > 0) item.total.toDouble() else -1.0)
+    if (event == "finished") {
+      request.put("result", when {
+        item.state == "done" -> "succeeded"
+        item.cancelled -> "cancelled"
+        else -> "failed"
+      }).put("error", item.error)
+    }
+    val reply = call(request)
+    if (reply.has("error")) Log.w(TAG, "pageDownload: ${reply.optString("error")}")
+  }
+
+  /** downloads.setUiOptions({enabled: false}), by extension: no download toasts while any asks. */
+  private val downloadUIHidden = HashSet<String>()
+
+  private fun downloadsUICommand(fields: JSONObject, respond: Respond) {
+    // downloads.getFileIcon: the icon of the app that opens the file's type.
+    if (fields.has("icon_path")) {
+      val dataURL = runCatching { fileIcon(File(fields.string("icon_path")), fields.int("size", 32)) }.getOrNull().orEmpty()
+      respond("B_OK", emptyList(), "", JSONObject().put("dataURL", dataURL).toString())
+      return
+    }
+    val extension = fields.string("extension_identifier")
+    if (fields.bool("enabled", true)) downloadUIHidden.remove(extension) else downloadUIHidden.add(extension)
+    respond("B_OK", emptyList(), "", "null")
+  }
+
+  private fun fileIcon(file: File, size: Int): String {
+    val pm = context.packageManager
+    val intent = android.content.Intent(android.content.Intent.ACTION_VIEW)
+      .setDataAndType(android.net.Uri.fromFile(file), browser.downloads.mimeTypeOf(file))
+    val app = pm.queryIntentActivities(intent, android.content.pm.PackageManager.MATCH_DEFAULT_ONLY).firstOrNull() ?: return ""
+    val pixels = size.coerceIn(16, 128)
+    val bitmap = android.graphics.Bitmap.createBitmap(pixels, pixels, android.graphics.Bitmap.Config.ARGB_8888)
+    app.loadIcon(pm).apply { setBounds(0, 0, pixels, pixels) }.draw(android.graphics.Canvas(bitmap))
+    val out = java.io.ByteArrayOutputStream()
+    bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out)
+    return "data:image/png;base64," + android.util.Base64.encodeToString(out.toByteArray(), android.util.Base64.NO_WRAP)
+  }
+
+  /** tabs.discard: the named tab, or the least recently shown one in the background (DISCARD_TAB). */
+  private fun discardTab(fields: JSONObject, named: List<Tab>, respond: Respond) {
+    val tab = if (fields.has("page_identifier")) named.firstOrNull()
+      else browser.tabs.filter { !it.private && it.live && it !== browser.selected && !it.playingAudio }.minByOrNull { it.lastShown }
+    when {
+      tab == null && fields.has("page_identifier") -> respond("B_ENTRY_NOT_FOUND", emptyList(), "The tab is not open.", "")
+      tab == null -> respond("B_NOT_ALLOWED", emptyList(), "There is no tab in the background to discard.", "")
+      tab === browser.selected && browser.view != null -> respond("B_NOT_ALLOWED", emptyList(), "The tab shown cannot be discarded.", "")
+      tab.live && tab.playingAudio -> respond("B_NOT_ALLOWED", emptyList(), "The tab is playing sound.", "")
+      else -> {
+        if (tab.live) browser.discard(tab)
+        // Its placeholder (Tab.placeholder) is the tab now.
+        syncTabs()
+        val page = pageIdOf(tab)
+        if (page == 0L) respond("B_ERROR", emptyList(), "The tab could not be discarded.", "")
+        else respond("B_OK", listOf(page), "", "")
+      }
+    }
+  }
+
+  // chrome.browsingData (BROWSING_DATA), as air/OS's BrowserWindow::BrowsingDataCommand: of normal browsing.
+  private fun browsingDataCommand(fields: JSONObject, respond: Respond) {
+    val method = fields.string("method")
+    val arguments = runCatching { JSONObject(fields.string("arguments").ifEmpty { "{}" }) }.getOrNull()
+      ?: return respond("B_BAD_VALUE", emptyList(), "invalid arguments", "")
+    fun fail(error: String) = respond("B_BAD_VALUE", emptyList(), error, "null")
+    fun done() = respond("B_OK", emptyList(), "", "null")
+    val kinds = listOf("appcache", "cache", "cacheStorage", "cookies", "downloads", "fileSystems", "formData", "history",
+      "indexedDB", "localStorage", "passwords", "pluginData", "serviceWorkers", "webSQL")
+    if (method == "settings") {
+      // Summit for Android keeps no form data, plugin data or WebSQL: removing them removes nothing. Passwords
+      // are not removed this way (as on air/OS).
+      val removable = JSONObject()
+      val none = JSONObject()
+      for (kind in kinds) {
+        removable.put(kind, kind != "passwords")
+        none.put(kind, false)
+      }
+      respond("B_OK", emptyList(), "", JSONObject().put("options", JSONObject().put("since", 0))
+        .put("dataToRemove", none).put("dataRemovalPermitted", removable).toString())
+      return
+    }
+    if (method != "remove") return respond("B_NOT_SUPPORTED", emptyList(), "browsingData.$method is not supported.", "")
+    val siteData = mapOf(
+      "cookies" to listOf(WebsiteDataType.Cookies), "cache" to listOf(WebsiteDataType.Cache),
+      "appcache" to listOf(WebsiteDataType.Cache), "localStorage" to listOf(WebsiteDataType.LocalStorage),
+      "indexedDB" to listOf(WebsiteDataType.IndexedDB), "serviceWorkers" to listOf(WebsiteDataType.ServiceWorkers),
+      "cacheStorage" to listOf(WebsiteDataType.CacheStorage), "fileSystems" to listOf(WebsiteDataType.FileSystem))
+    val types = java.util.EnumSet.noneOf(WebsiteDataType::class.java)
+    var history = false
+    var downloads = false
+    val names = arguments.optJSONArray("types")?.let { a -> (0 until a.length()).map { a.optString(it) } }.orEmpty()
+    for (name in names) {
+      if (name == "passwords") return fail("Removing passwords is not supported; use Summit's Passwords.")
+      siteData[name]?.let { types.addAll(it) }
+      history = history || name == "history"
+      downloads = downloads || name == "downloads"
+    }
+    fun list(key: String) = arguments.optJSONArray(key)?.let { a -> (0 until a.length()).map { a.optString(it) } }.orEmpty()
+      .filter { it.isNotEmpty() }
+    val hosts = list("hosts")
+    val excludeHosts = list("excludeHosts")
+    val filtered = hosts.isNotEmpty() || excludeHosts.isNotEmpty()
+    if (filtered && (history || downloads)) return fail("Origin filters only apply to cookies, caches and site storage.")
+    // WebKit on Android cannot list the sites that have data, so it cannot remove all but some.
+    if (excludeHosts.isNotEmpty() && types.isNotEmpty())
+      return respond("B_NOT_SUPPORTED", emptyList(), "excludeOrigins is not supported in Summit for Android.", "")
+    val sinceMillis = arguments.optDouble("since", 0.0).takeIf { !it.isNaN() && it > 0 } ?: 0.0
+    val since = (sinceMillis / 1000).toLong()
+    // Storage keeps no times: what changed since then is that of the sites visited since, read before the history goes.
+    val visited = if (since > 0 && types.isNotEmpty() && !filtered) hostsVisitedSince(since) else emptyList()
+    if (history) {
+      val range = JSONObject()
+      if (since > 0) range.put("startTime", sinceMillis).put("endTime", System.currentTimeMillis() + 86_400_000.0)
+      val answer = JSONObject(SummitCore.browserData("history", if (since > 0) "deleteRange" else "deleteAll", range.toString()))
+      val events = answer.optJSONArray("historyEvents") ?: JSONArray()
+      for (i in 0 until events.length()) {
+        val event = events.getJSONObject(i)
+        call(JSONObject().put("op", "historyChanged").put("event", event.optString("event")).put("json", event.optString("json")))
+      }
+    }
+    if (downloads) browser.downloads.clearFinished()
+    if (types.isEmpty()) return done()
+    val webContext = browser.normalWebContext()
+    val sites = when {
+      hosts.isNotEmpty() -> hosts
+      since > 0 -> visited
+      else -> null
+    }
+    if (sites == null) {
+      webContext.clearWebsiteData(types) { done() }
+      return
+    }
+    // A site (registrable domain) once, whichever of its hosts were named.
+    val urls = sites.map { "https://$it/" }.filter { org.wpewebkit.wpeview.WebContext.getWebsiteDataSite(it).isNotEmpty() }
+      .distinctBy { org.wpewebkit.wpeview.WebContext.getWebsiteDataSite(it) }
+    if (urls.isEmpty()) return done()
+    var left = urls.size
+    for (url in urls) {
+      val cleared = runCatching { webContext.clearWebsiteDataForSite(url, types) { if (--left == 0) done() } }
+      if (cleared.isFailure && --left == 0) done()
+    }
+  }
+
+  /** The hosts of the pages visited since (seconds since the epoch), from the history. */
+  private fun hostsVisitedSince(since: Long): List<String> {
+    val pages = JSONArray(SummitCore.history(0))
+    return (0 until pages.length()).map { pages.getJSONObject(it) }.filter { it.optLong("visited") >= since }
+      .mapNotNull { android.net.Uri.parse(it.optString("url")).host }.distinct()
+  }
+
+  // chrome.sessions (SESSIONS), as air/OS's: the tabs closed while Summit runs, newest last.
+  private class ClosedSession(val id: Long, var time: Long, val url: String, val title: String, val index: Int)
+
+  private val closedSessions = ArrayList<ClosedSession>()
+  private var nextClosedSession = 0L
+
+  /** A normal tab is closing (Browser.close): recently closed for chrome.sessions. */
+  fun tabClosed(tab: Tab, index: Int) {
+    // A popup's tab (a sign-in page) is not reopened, nor an empty one.
+    if (tab.url.isEmpty() || tab.url == "about:blank" || tab.extensionWindow != 0L || tab.extensionPage) return
+    closedSessions += ClosedSession(++nextClosedSession, System.currentTimeMillis() / 1000, tab.url, tab.title, index)
+    if (closedSessions.size > MAX_CLOSED_SESSIONS) closedSessions.removeAt(0)
+    if (ready) call(JSONObject().put("op", "sessionsChanged"))
+  }
+
+  private fun sessionJSON(session: ClosedSession): JSONObject = JSONObject().put("lastModified", session.time)
+    .put("tab", JSONObject().put("sessionId", session.id.toString()).put("url", session.url).put("title", session.title)
+      .put("index", session.index).put("windowId", -1).put("active", false).put("highlighted", false).put("selected", false)
+      .put("pinned", false).put("incognito", false).put("discarded", false).put("autoDiscardable", true).put("groupId", -1))
+
+  private fun sessionsCommand(fields: JSONObject, respond: Respond) {
+    val method = fields.string("method")
+    val arguments = runCatching { JSONObject(fields.string("arguments").ifEmpty { "{}" }) }.getOrNull()
+      ?: return respond("B_BAD_VALUE", emptyList(), "invalid arguments", "")
+    if (method == "getRecentlyClosed") {
+      val limit = arguments.optDouble("maxResults", 25.0).let { if (it.isNaN()) 25.0 else it }.coerceIn(0.0, 25.0).toInt()
+      val sessions = JSONArray()
+      closedSessions.asReversed().take(limit).forEach { sessions.put(sessionJSON(it)) }
+      respond("B_OK", emptyList(), "", sessions.toString())
+      return
+    }
+    if (method != "restore" && method != "forget") return respond("B_NOT_SUPPORTED", emptyList(), "sessions.$method is not supported.", "")
+    val wanted = arguments.optString("sessionId")
+    val taken = closedSessions.lastOrNull { wanted.isEmpty() || it.id.toString() == wanted }
+      ?: return respond("B_BAD_VALUE", emptyList(),
+        if (wanted.isEmpty()) "There are no recently closed sessions." else "Could not find a session with that id.", "null")
+    closedSessions.remove(taken)
+    call(JSONObject().put("op", "sessionsChanged"))
+    if (method == "forget") return respond("B_OK", emptyList(), "", "null")
+    browser.openTab(taken.url, true)
+    syncTabs()
+    taken.time = System.currentTimeMillis() / 1000
+    respond("B_OK", emptyList(), "", sessionJSON(taken).toString())
+  }
+
+  // chrome.management (MANAGEMENT), as air/OS's ManagementCommand (src/main.cpp).
+  private fun managementCommand(fields: JSONObject, respond: Respond) {
+    val method = fields.string("method")
+    val caller = fields.string("extension_identifier")
+    val arguments = runCatching { JSONObject(fields.string("arguments").ifEmpty { "{}" }) }.getOrNull()
+      ?: return respond("B_BAD_VALUE", emptyList(), "invalid arguments", "")
+    fun answer(data: String) = respond("B_OK", emptyList(), "", data)
+    fun fail(status: String, error: String) = respond(status, emptyList(), error, "")
+    fun find(id: String) = installed.firstOrNull { it.identifier == id }
+    fun info(extension: Installed) = ExtensionsNative.managementInfo(extension.identifier, extension.loaded && extension.enabled, extension.baseURL)
+    fun notFound(id: String) = fail("B_ENTRY_NOT_FOUND", "Failed to find extension with id $id.")
+    when (method) {
+      "get", "getSelf" -> {
+        val id = if (method == "getSelf") caller else arguments.optString("id")
+        val text = find(id)?.let { info(it) }.orEmpty()
+        if (text.isEmpty()) notFound(id) else answer(text)
+      }
+      "getAll" -> {
+        val list = JSONArray()
+        for (extension in installed) info(extension).takeIf { it.isNotEmpty() }?.let { list.put(JSONObject(it)) }
+        answer(list.toString())
+      }
+      "setEnabled" -> {
+        val id = arguments.optString("id")
+        val extension = find(id) ?: return notFound(id)
+        if (id == caller) return fail("B_NOT_ALLOWED", "An extension cannot change its own enabled state.")
+        setExtensionEnabled(extension, arguments.optBoolean("enabled", true)) { done ->
+          if (done) answer("null") else fail("B_BUSY", "The extensions are busy; try again.")
+        }
+      }
+      "uninstall", "uninstallSelf" -> {
+        val id = if (method == "uninstallSelf") caller else arguments.optString("id")
+        val extension = find(id) ?: return notFound(id)
+        val self = id == caller
+        if (method == "uninstallSelf" && !arguments.optBoolean("showConfirmDialog")) {
+          // Its pages go away with it: answer first.
+          answer("null")
+          remove(extension)
+          return
+        }
+        val asking = find(caller)
+        val question = if (!self && asking != null) "“${asking.name}” would like to remove “${extension.name}”."
+          else "Remove “${extension.name}”?"
+        removalPrompt = RemovalPrompt(question) { removing ->
+          removalPrompt = null
+          if (!removing) fail("B_CANCELED", "Extension $id uninstall canceled by user.")
+          else {
+            if (self) answer("null")
+            remove(extension) { removed -> if (!self) { if (removed) answer("null") else fail("B_ERROR", "The extension could not be removed.") } }
+          }
+        }
+      }
+      "getPermissionWarningsById", "getPermissionWarningsByManifest" -> {
+        val warnings = if (method == "getPermissionWarningsById") ExtensionsNative.permissionWarnings(arguments.optString("id"), "")
+          else ExtensionsNative.permissionWarnings("", arguments.optString("manifest"))
+        if (warnings.startsWith("{")) {
+          val error = JSONObject(warnings).optString("error")
+          fail(if (error.startsWith("Failed to find")) "B_ENTRY_NOT_FOUND" else "B_BAD_VALUE", error)
+        } else answer(warnings)
+      }
+      "setUninstallURL" -> {
+        if (find(caller) == null) return fail("B_ENTRY_NOT_FOUND", "The extension is not installed.")
+        val error = ExtensionsNative.setUninstallURL(caller, arguments.optString("url"))
+        if (error.isNotEmpty()) fail("B_ERROR", error) else answer("null")
+      }
+      // Summit for Android does not update extensions by itself yet: there is never one waiting.
+      "requestUpdateCheck" -> answer(JSONObject().put("status", "no_update").toString())
+      else -> fail("B_NOT_SUPPORTED", "management.$method is not supported.")
+    }
+  }
+
   // ---------------------------------------------------------------- engine events
 
   fun onEvent(event: JSONObject) {
@@ -667,6 +1087,7 @@ class Extensions(private val context: Context, private val browser: Browser) {
           DOWNLOAD_OPEN -> handler.post {
             if (fields.string("operation") == "open") browser.downloads.open(File(path)) else browser.downloads.showAll()
           }
+          DOWNLOAD_CANCEL -> handler.post { browser.downloads.cancel(fields.string("download").toLongOrNull() ?: 0) }
         }
       }
       BROWSER_TARGET -> when (event.optLong("what")) {
@@ -676,6 +1097,12 @@ class Extensions(private val context: Context, private val browser: Browser) {
           val page = fields.string("page_identifier").toLongOrNull() ?: 0
           val url = fields.string("url")
           browser.tabs.firstOrNull { pageIdOf(it) == page }?.let { tab -> handler.post { browser.go(url, tab) } }
+        }
+        PROXY_CHANGED -> handler.post {
+          proxyRegular = fields.string("regular")
+          proxyPrivate = fields.string("private")
+          applyProxy(normalSession, proxyRegular, fields.string("regular_extension"))
+          applyProxy(privateSession, proxyPrivate, fields.string("private_extension"))
         }
       }
     }
@@ -749,21 +1176,46 @@ class Extensions(private val context: Context, private val browser: Browser) {
         val urls = fields.optJSONArray("url")?.let { a -> (0 until a.length()).map { a.optString(it) } }.orEmpty()
           .filter { it.isNotEmpty() }.map { SummitCore.resolve(it).url }
         var select = fields.bool("focused", true)
-        val created = (urls.ifEmpty { listOf("") }).map { url ->
+        // A popup (identity.launchWebAuthFlow's sign-in page, windows.create({type: "popup"})) is one tab that
+        // extensions see as a window of its own, which windows.remove closes.
+        val popup = fields.string("type") == "popup"
+        val created = (if (popup) urls.take(1) else urls).ifEmpty { listOf("") }.map { url ->
           browser.openTab(url, select).also { select = false }
         }
-        respond("B_OK", created.map { pageIdOf(it) }.filter { it != 0L })
+        if (popup) {
+          val window = nextPopupWindow++
+          created.forEach { it.extensionWindow = window }
+        }
         syncTabs()
+        respond("B_OK", created.map { pageIdOf(it) }.filter { it != 0L })
       }
-      BrowserCodes.BROWSER_CLOSE_WINDOW -> respond("B_NOT_ALLOWED", error = "Extensions cannot close the last browser window.")
-      BrowserCodes.BROWSER_FOCUS_WINDOW, BrowserCodes.BROWSER_SET_WINDOW_FRAME -> respond("B_OK")
+      BrowserCodes.BROWSER_CLOSE_WINDOW -> {
+        val window = fields.windowNamed()
+        val popupTabs = browser.tabs.filter { window != WINDOW && it.extensionWindow == window }
+        if (popupTabs.isEmpty()) respond("B_NOT_ALLOWED", error = "Extensions cannot close the last browser window.")
+        else {
+          popupTabs.forEach { browser.close(it) }
+          syncTabs()
+          respond("B_OK")
+        }
+      }
+      BrowserCodes.BROWSER_FOCUS_WINDOW -> {
+        val window = fields.windowNamed()
+        browser.tabs.firstOrNull { window != WINDOW && it.extensionWindow == window }?.let { browser.select(it) }
+        syncTabs()
+        respond("B_OK")
+      }
+      BrowserCodes.BROWSER_SET_WINDOW_FRAME -> respond("B_OK")
+      // The one window fills the screen (or its part of a split screen) as Android places it.
+      BrowserCodes.BROWSER_SET_WINDOW_STATE -> respond("B_NOT_SUPPORTED",
+        error = "Summit for Android has one window, which Android places: its state cannot change.")
       BrowserCodes.BROWSER_MOVE_TAB -> {
         val tab = pageTabs.firstOrNull()
         if (tab == null) respond("B_ENTRY_NOT_FOUND", error = "The tab is not open in this window.")
         else {
           browser.moveTab(tab, fields.int("index", -1))
-          respond("B_OK")
           syncTabs()
+          respond("B_OK")
         }
       }
       BrowserCodes.BROWSER_SEARCH -> {
@@ -791,10 +1243,54 @@ class Extensions(private val context: Context, private val browser: Browser) {
         }.orEmpty()
         respond("B_OK", data = JSONObject().put("dataURL", dataURL).toString())
       }
-      else -> respond("B_NOT_SUPPORTED", error = "not supported on Android yet")
+      BrowserCodes.BROWSER_SET_ZOOM -> {
+        val tab = pageTabs.firstOrNull()
+        // A discarded tab's placeholder becomes its page when it is shown, keeping the zoom.
+        val page = tab?.let { it.page ?: it.placeholder }
+        val zoom = (fields.first("zoom") as? Number)?.toDouble() ?: 0.0
+        when {
+          tab == null -> respond("B_ENTRY_NOT_FOUND", error = "The tab is not open.")
+          page == null || !ExtensionsNative.setPageZoom(page.engineHandle, zoom) ->
+            respond("B_NOT_SUPPORTED", error = "This version of Summit cannot zoom pages.")
+          else -> respond("B_OK")
+        }
+      }
+      BrowserCodes.BROWSER_SET_PINNED -> {
+        val tab = pageTabs.firstOrNull()
+        if (tab == null) respond("B_ENTRY_NOT_FOUND", error = "The tab is not open.")
+        else {
+          browser.setPinned(tab, fields.bool("pinned"))
+          syncTabs()
+          respond("B_OK")
+        }
+      }
+      BrowserCodes.BROWSER_DISCARD_TAB -> discardTab(fields, pageTabs, ::respond)
+      // Summit for Android has no Reader view (#399).
+      BrowserCodes.BROWSER_SET_READER -> respond("B_NOT_ALLOWED", error = "Reader view is not available in Summit for Android.")
+      BrowserCodes.BROWSER_BROWSING_DATA -> browsingDataCommand(fields, ::respond)
+      BrowserCodes.BROWSER_SESSIONS -> sessionsCommand(fields, ::respond)
+      BrowserCodes.BROWSER_DOWNLOADS_UI -> downloadsUICommand(fields, ::respond)
+      BrowserCodes.BROWSER_MANAGEMENT -> managementCommand(fields, ::respond)
+      // No counterparts in the Android interface (as Firefox for Android): errors extensions can catch.
+      BrowserCodes.BROWSER_SIDEBAR -> when (fields.string("method")) {
+        "isOpen" -> respond("B_OK", data = "false")
+        "close" -> respond("B_OK", data = "null")
+        else -> respond("B_NOT_SUPPORTED", error = "Summit for Android has no sidebar.")
+      }
+      BrowserCodes.BROWSER_TAB_GROUPS -> respond("B_NOT_SUPPORTED", error = "Summit for Android has no tab groups.")
+      BrowserCodes.BROWSER_DEVTOOLS -> respond("B_NOT_SUPPORTED", error = "Summit for Android has no developer tools.")
+      else -> respond("B_NOT_SUPPORTED", error = "not supported on Android")
     }
   }
+
+  /** The window a command names ("window": {"target"}, as setWindowTabs numbered it), or 0. */
+  private fun JSONObject.windowNamed(): Long =
+    (first("window") as? JSONObject)?.optString("target")?.toLongOrNull() ?: 0L
+
 }
+
+/** Answers a browser command: status, created pages, error and data (JSON). */
+private typealias Respond = (status: String, pages: List<Long>, error: String, data: String) -> Unit
 
 // BMessage fields arrive as lists of values (NativeBrowserCommand::toJSON).
 private fun JSONObject.first(name: String): Any? = optJSONArray(name)?.opt(0)

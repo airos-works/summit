@@ -209,7 +209,8 @@ class Browser private constructor(private val appContext: Context) {
     val tab = Tab(nextId++, private, url)
     tab.focusAddress = select && (url.isEmpty() || url == "about:blank")
     val index = after?.let { tabs.indexOf(it) + 1 } ?: tabs.size
-    tabs.add(index.coerceIn(0, tabs.size), tab)
+    // After the pinned tabs, as Chrome opens them.
+    tabs.add(index.coerceIn(tabs.count { it.pinned }, tabs.size), tab)
     if (select) select(tab)
     return tab
   }
@@ -227,6 +228,8 @@ class Browser private constructor(private val appContext: Context) {
   fun close(tab: Tab) {
     val index = tabs.indexOf(tab)
     if (index < 0) return
+    // chrome.sessions' recently closed tabs.
+    if (!tab.private) extensions.tabClosed(tab, tabs.filter { !it.private }.indexOf(tab))
     if (view?.page === tab.page && tab.page != null) view?.setPage(null)
     destroyPage(tab, keepState = false)
     tabs.removeAt(index)
@@ -277,11 +280,24 @@ class Browser private constructor(private val appContext: Context) {
   /** Gives the page view the keyboard focus (from the address field); false when it could not take it. */
   fun focusPage(): Boolean = view?.requestFocus() == true
 
-  /** Moves a tab to index (-1 or past the end: the end), as tabs.move does. */
+  /** Moves a tab to index (-1 or past the end: the end), as tabs.move does; pinned tabs stay before the others. */
   fun moveTab(tab: Tab, index: Int) {
     if (!tabs.remove(tab)) return
-    tabs.add(if (index < 0) tabs.size else index.coerceAtMost(tabs.size), tab)
+    val pinnedCount = tabs.count { it.pinned }
+    val target = if (index < 0) tabs.size else index.coerceAtMost(tabs.size)
+    tabs.add(if (tab.pinned) target.coerceAtMost(pinnedCount) else target.coerceAtLeast(pinnedCount), tab)
   }
+
+  /** Pins or unpins a tab (tabs.update({pinned})): pinned tabs come first, in the order they were pinned, as in Chrome. */
+  fun setPinned(tab: Tab, pinned: Boolean) {
+    if (tab.pinned == pinned || !tabs.remove(tab)) return
+    tab.pinned = pinned
+    val pinnedCount = tabs.count { it.pinned }
+    tabs.add(pinnedCount.coerceAtMost(tabs.size), tab)
+  }
+
+  /** The normal tabs' engine context (made if need be), whose website data browsingData removes. */
+  fun normalWebContext(): WebContext = contextFor(false)
 
   /** A page for an extension's action popup, shown in a sheet rather than as a tab. */
   fun createPopupPage(url: String): WebPage {
@@ -370,7 +386,7 @@ class Browser private constructor(private val appContext: Context) {
       }
 
       override fun onDownloadStart(page: WebPage, download: WPEDownload) {
-        downloads.start(download)
+        downloads.start(download, tab.private)
       }
 
       override fun onWebProcessTerminated(page: WebPage, reason: Int) {
@@ -510,6 +526,8 @@ class Browser private constructor(private val appContext: Context) {
       it.isTrackingPreventionEnabled = SummitCore.flag("preventCrossSiteTracking")
       // Its own noise secret and choices, from the profile's (a new private session reads other values).
       fingerprinting.contextCreated(it, isPrivate = true)
+      // The proxy an extension set for private windows (proxy.settings).
+      extensions.privateSessionCreated(it.networkSessionHandle)
     }
     // Normal tabs keep their cookies and storage (wpeview would make an
     // emulator's session ephemeral by default).
@@ -523,6 +541,7 @@ class Browser private constructor(private val appContext: Context) {
   }
 
   private fun endPrivateBrowsing() {
+    if (privateContext != null) extensions.privateSessionCreated(0)
     privateContext?.destroy()
     privateContext = null
     fingerprinting.privateContextEnded()

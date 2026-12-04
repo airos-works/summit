@@ -5,6 +5,9 @@
 // as air/OS's Summit keeps it). Kotlin: works.airos.summit.extensions.ExtensionsNative.
 #include "core/ExtensionCatalog.h"
 #include "core/ExtensionIdentity.h"
+#include "core/ExtensionManagement.h"
+#include "core/ExtensionPackage.h"
+#include "core/NetworkSettings.h"
 #include "core/ExtensionStore.h"
 #include "core/ExtensionStoreDownload.h"
 #include "core/StoreOffer.h"
@@ -17,7 +20,9 @@
 #include <atomic>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
+#include <vector>
 
 using nlohmann::json;
 
@@ -114,7 +119,28 @@ json EntryJson(const summit::InstalledExtension& e)
     return { { "identifier", e.identifier }, { "name", e.name }, { "version", e.version }, { "fingerprint", e.fingerprint },
         { "package", e.package }, { "enabled", e.enabled }, { "allowFileURLs", e.allowFileURLs },
         { "allowPrivateBrowsing", e.allowPrivateBrowsing }, { "installationOrder", e.installationOrder }, { "source", e.source },
-        { "permissions", e.permissions }, { "origins", e.origins } };
+        { "permissions", e.permissions }, { "origins", e.origins }, { "uninstallURL", e.uninstallURL } };
+}
+
+// The catalog's entry of an installed extension (with gCatalogLock held).
+std::optional<summit::InstalledExtension> FindEntry(const std::string& identifier)
+{
+    std::vector<summit::InstalledExtension> entries;
+    std::string error;
+    if (!gCatalog || !gCatalog->Load(entries, error))
+        return std::nullopt;
+    for (auto& entry : entries) {
+        if (entry.identifier == identifier)
+            return entry;
+    }
+    return std::nullopt;
+}
+
+// A function of the engine or of GLib, looked up once (an older engine lacks Summit's).
+void* EngineSymbol(const char* name)
+{
+    void* webkit = dlopen("libWPEWebKit-2.0.so", RTLD_NOW | RTLD_NOLOAD);
+    return webkit ? dlsym(webkit, name) : nullptr;
 }
 
 } // namespace
@@ -384,4 +410,152 @@ SUMMIT_EXT_JNI(jstring, downloadStoreItem)(JNIEnv* env, jclass, jstring url, jst
 SUMMIT_EXT_JNI(void, cancelStoreDownload)(JNIEnv*, jclass)
 {
     gStoreCancelled = true;
+}
+
+// ---------------------------------------------------------------- browser commands
+
+// tabs.setZoom: the page's zoom (0 or less: the default), apart from the text zoom wpeview gives the view's zoom
+// level (zoom-text-only, from Android's font size). False with an engine that lacks
+// webkit_summit_web_view_set_page_zoom (WebKitWebView.cpp).
+SUMMIT_EXT_JNI(jboolean, setPageZoom)(JNIEnv*, jclass, jlong webView, jdouble zoom)
+{
+    using SetPageZoom = void (*)(void*, double);
+    static auto setPageZoom = reinterpret_cast<SetPageZoom>(EngineSymbol("webkit_summit_web_view_set_page_zoom"));
+    if (!setPageZoom || !webView)
+        return false;
+    setPageZoom(reinterpret_cast<void*>(webView), zoom > 0 ? zoom : 1);
+    return true;
+}
+
+// proxy.settings (#329, #399): the controlling extension's value (Chrome's or Firefox's, core/NetworkSettings'
+// ProxyFromExtension) applied to a network session (WebContext's handle); "" gives the session back its default (the
+// system's). Returns "" or why the value cannot be followed (the session keeps its proxy then).
+SUMMIT_EXT_JNI(jstring, applyProxy)(JNIEnv* env, jclass, jlong session, jstring valueJson)
+{
+    using SettingsNew = void* (*)(const char*, const char* const*);
+    using AddForScheme = void (*)(void*, const char*, const char*);
+    using SettingsFree = void (*)(void*);
+    using SetProxy = void (*)(void*, int, void*);
+    static auto settingsNew = reinterpret_cast<SettingsNew>(EngineSymbol("webkit_network_proxy_settings_new"));
+    static auto addForScheme = reinterpret_cast<AddForScheme>(EngineSymbol("webkit_network_proxy_settings_add_proxy_for_scheme"));
+    static auto settingsFree = reinterpret_cast<SettingsFree>(EngineSymbol("webkit_network_proxy_settings_free"));
+    static auto setProxy = reinterpret_cast<SetProxy>(EngineSymbol("webkit_network_session_set_proxy_settings"));
+    if (!settingsNew || !addForScheme || !settingsFree || !setProxy || !session)
+        return ToJava(env, "the engine cannot set proxies");
+    // WebKitNetworkProxyMode.
+    constexpr int modeDefault = 0, modeNoProxy = 1, modeCustom = 2;
+    auto text = ToString(env, valueJson);
+    if (text.empty()) {
+        setProxy(reinterpret_cast<void*>(session), modeDefault, nullptr);
+        return ToJava(env, "");
+    }
+    auto proxy = summit::network::ProxyFromExtension(json::parse(text, nullptr, false));
+    if (!proxy)
+        return ToJava(env, "PAC scripts and automatic detection are not supported");
+    if (proxy->mode == "none" || proxy->mode == "system" || !proxy->Manual()) {
+        setProxy(reinterpret_cast<void*>(session), proxy->mode == "none" ? modeNoProxy : modeDefault, nullptr);
+        return ToJava(env, "");
+    }
+    // GLib's ignore list (GSimpleProxyResolver): "*.example.com" for a domain and what is under it.
+    std::vector<std::string> ignore;
+    std::string item;
+    auto flush = [&] {
+        while (!item.empty() && item.back() == ' ')
+            item.pop_back();
+        if (!item.empty())
+            ignore.push_back(item[0] == '.' ? "*" + item : item);
+        item.clear();
+    };
+    for (char c : proxy->bypass + ",") {
+        if (c == ',' || c == ';')
+            flush();
+        else if (c != ' ' || !item.empty())
+            item += c;
+    }
+    std::vector<const char*> ignoreList;
+    for (auto& host : ignore)
+        ignoreList.push_back(host.c_str());
+    ignoreList.push_back(nullptr);
+    // A SOCKS proxy alone carries everything; with HTTP proxies, what they do not.
+    std::string fallback = proxy->socks.empty() ? std::string() : (proxy->socksResolves ? "socks5://" : "socks4a://") + proxy->socks;
+    void* settings = settingsNew(fallback.empty() ? nullptr : fallback.c_str(), ignoreList.data());
+    const std::string scheme = proxy->tls ? "https://" : "http://";
+    if (!proxy->http.empty())
+        addForScheme(settings, "http", (scheme + proxy->http).c_str());
+    if (!proxy->https.empty())
+        addForScheme(settings, "https", (scheme + proxy->https).c_str());
+    setProxy(reinterpret_cast<void*>(session), modeCustom, settings);
+    settingsFree(settings);
+    return ToJava(env, "");
+}
+
+// ---------------------------------------------------------------- chrome.management
+
+// An installed extension's ExtensionInfo (core/ExtensionManagement, as air/OS answers), or "" when it is not installed.
+SUMMIT_EXT_JNI(jstring, managementInfo)(JNIEnv* env, jclass, jstring identifier, jboolean running, jstring baseURL)
+{
+    std::lock_guard lock(gCatalogLock);
+    auto entry = FindEntry(ToString(env, identifier));
+    if (!entry)
+        return ToJava(env, "");
+    return ToJava(env, summit::ExtensionManagementInfo(*entry, gCatalog->PackagePath(*entry), running, ToString(env, baseURL)).dump());
+}
+
+// management.getPermissionWarningsById (identifier) or ByManifest (manifestJson): a JSON array of the warnings, or
+// {"error"}.
+SUMMIT_EXT_JNI(jstring, permissionWarnings)(JNIEnv* env, jclass, jstring identifier, jstring manifestJson)
+{
+    json manifest;
+    auto id = ToString(env, identifier);
+    if (!id.empty()) {
+        std::lock_guard lock(gCatalogLock);
+        auto entry = FindEntry(id);
+        if (!entry)
+            return ToJava(env, json { { "error", "Failed to find extension with id " + id + "." } }.dump());
+        if (auto data = summit::ReadExtensionPackageFile(gCatalog->PackagePath(*entry), "manifest.json"))
+            manifest = json::parse(*data, nullptr, false);
+    } else
+        manifest = json::parse(ToString(env, manifestJson), nullptr, false);
+    if (!manifest.is_object())
+        return ToJava(env, json { { "error", "Manifest is not valid JSON." } }.dump());
+    return ToJava(env, json(summit::ExtensionPermissionWarnings(manifest)).dump());
+}
+
+// Records whether an installed extension is turned on (management.setEnabled); "" or the error.
+SUMMIT_EXT_JNI(jstring, setEnabled)(JNIEnv* env, jclass, jstring identifier, jboolean enabled)
+{
+    std::lock_guard lock(gCatalogLock);
+    std::string error;
+    if (!gCatalog || !gCatalog->SetEnabled(ToString(env, identifier), enabled, error))
+        return ToJava(env, error.empty() ? "no catalog" : error);
+    return ToJava(env, "");
+}
+
+// runtime.setUninstallURL: the page opened once the extension is removed ("" for none); "" or the error.
+SUMMIT_EXT_JNI(jstring, setUninstallURL)(JNIEnv* env, jclass, jstring identifier, jstring url)
+{
+    std::lock_guard lock(gCatalogLock);
+    std::string error;
+    auto address = ToString(env, url);
+    if (!gCatalog || !gCatalog->Modify(ToString(env, identifier), [&](summit::InstalledExtension& entry) { entry.uninstallURL = address; }, error))
+        return ToJava(env, error.empty() ? "no catalog" : error);
+    return ToJava(env, "");
+}
+
+// A file of an installed extension's package (a notification's icon, "images/icon.png"), or null.
+SUMMIT_EXT_JNI(jbyteArray, packageFile)(JNIEnv* env, jclass, jstring identifier, jstring name)
+{
+    std::optional<std::string> data;
+    {
+        std::lock_guard lock(gCatalogLock);
+        auto entry = FindEntry(ToString(env, identifier));
+        if (!entry)
+            return nullptr;
+        data = summit::ReadExtensionPackageFile(gCatalog->PackagePath(*entry), ToString(env, name), 2 * 1024 * 1024);
+    }
+    if (!data)
+        return nullptr;
+    jbyteArray bytes = env->NewByteArray(static_cast<jsize>(data->size()));
+    env->SetByteArrayRegion(bytes, 0, static_cast<jsize>(data->size()), reinterpret_cast<const jbyte*>(data->data()));
+    return bytes;
 }
