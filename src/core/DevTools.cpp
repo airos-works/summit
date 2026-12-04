@@ -1265,9 +1265,10 @@ void Session::UnblockAll()
 {
     if (fBlocked.empty()) return;
     for (const auto& [target, provisional] : fTargets) {
+        // Interception stays on (an extension's debugger may use it too);
+        // with no patterns of this window's, nothing of its waits.
         for (const auto& pattern : fBlocked)
             SendToTarget(target, "Network.removeInterception", Interception(pattern));
-        SendToTarget(target, "Network.setInterceptionEnabled", "{\"enabled\":false}");
     }
     fBlocked.clear();
 }
@@ -1392,8 +1393,9 @@ void Session::FromTarget(const std::string& target, std::string_view text)
             for (auto& c : pattern) if (c >= 'A' && c <= 'Z') c = static_cast<char>(c + 32);
             return url.find(pattern) != std::string::npos;
         });
+        // Only requests this window's patterns paused are its to answer: an
+        // extension's debugger (Fetch.enable) pauses others in the same agent.
         if (blocked) SendToTarget(target, "Network.interceptRequestWithError", "{\"requestId\":" + Quoted(id) + ",\"errorType\":\"General\"}");
-        else SendToTarget(target, "Network.interceptContinue", "{\"requestId\":" + Quoted(id) + ",\"stage\":\"request\"}");
     }
     else if (method == "Timeline.eventRecorded" && target == fPageTarget && fTimelineRecording) {
         if (fTimelineRecords.size() < kTimelineRecords) fTimelineRecords.push_back(Member(parameters, "record").dump());
