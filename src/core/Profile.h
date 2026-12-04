@@ -50,6 +50,13 @@ struct WindowSession {
         bool operator==(const Tiling&) const = default;
     };
     std::vector<Tiling> tilings;
+    // Extensions: the tabs hidden with Firefox's tabs.hide() (indices into
+    // tabs), the values extensions keep with each tab (JSON {extension:
+    // {key: value JSON}}, parallel to tabs, possibly shorter) and with the
+    // window (sessions.setTabValue, setWindowValue).
+    std::vector<uint32_t> hiddenTabs;
+    std::vector<std::string> tabValues;
+    std::string windowValues;
     bool HasFrame() const { return frame[2] > frame[0] && frame[3] > frame[1]; }
 };
 // A server certificate the user chose to trust for a host although it failed
