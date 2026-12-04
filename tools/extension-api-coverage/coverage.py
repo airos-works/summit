@@ -3,6 +3,7 @@
 
   coverage.py surface IDL_DIR                       Summit's members, one per line
   coverage.py check IDL_DIR CHROME_TYPES BCD [--expected FILE] [--write-expected]
+  coverage.py table IDL_DIR CHROME_TYPES BCD        the namespace table of docs/extensions.md
 
 IDL_DIR is Source/WebKit/WebProcess/Extensions/Interfaces of the engine tree with
 Summit's patch applied. CHROME_TYPES is the chrome-types npm package (a folder
@@ -275,12 +276,40 @@ def read_expected(path):
     return expected
 
 
+def _group(name):
+    # devtools.panels and system.cpu read better as namespaces of their own.
+    parts = name.split('.')
+    return '.'.join(parts[:2]) if parts[0] in ('devtools', 'system') and len(parts) > 1 else parts[0]
+
+
+def table(summit, chrome, firefox, expected):
+    """Markdown: one row per namespace Chrome or Firefox has, with Summit's
+    member count and what it lacks from each (from gaps(), with reasons kept in
+    expected-missing.txt)."""
+    missing = {'chrome': gaps(summit, chrome), 'firefox': gaps(summit, firefox)}
+    namespaces = sorted(({_group(name) for name in chrome} | {_group(name) for name in firefox}) - {'devtools', 'system'})
+    lines = ['| Namespace | Summit members | Chrome | Firefox |', '|---|---|---|---|']
+    for namespace in namespaces:
+        def column(browser, reference):
+            if not any(_group(name) == namespace for name in reference):
+                return '(none)'
+            lacking = sorted(name for name in missing[browser] if _group(name.removesuffix('.*')) == namespace)
+            if any(name == namespace + '.*' for name in lacking):
+                return 'not in Summit'
+            if not lacking:
+                return 'all'
+            return 'all but ' + ', '.join('`' + name[len(namespace) + 1:] + '`' for name in lacking)
+        count = sum(1 for name in summit if _group(name) == namespace and name != namespace)
+        lines.append(f'| `{namespace}` | {count} | {column("chrome", chrome)} | {column("firefox", firefox)} |')
+    return '\n'.join(lines)
+
+
 def main(argv):
     if len(argv) >= 2 and argv[0] == 'surface':
         for name, kind in sorted(summit_surface(argv[1]).items()):
             print(name, kind)
         return 0
-    if len(argv) < 4 or argv[0] != 'check':
+    if len(argv) < 4 or argv[0] not in ('check', 'table'):
         print(__doc__)
         return 2
     idl_dir, chrome_location, bcd_location = argv[1:4]
@@ -293,6 +322,9 @@ def main(argv):
         raise SystemExit(f'only {len(summit)} members read from {idl_dir}: wrong folder?')
     chrome = chrome_surface(_read_package_file(chrome_location, 'no-browser.d.ts'))
     firefox = firefox_surface(_read_package_file(bcd_location, 'data.json'))
+    if argv[0] == 'table':
+        print(table(summit, chrome, firefox, read_expected(expected_path)))
+        return 0
     found = {('chrome', name) for name in gaps(summit, chrome)} | {('firefox', name) for name in gaps(summit, firefox)}
     expected = read_expected(expected_path)
     if '--write-expected' in argv:

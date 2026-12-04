@@ -1,0 +1,29 @@
+# Extension API members Chrome or Firefox offers and Summit does not (#400).
+# coverage.py check fails on a gap missing from this list, on a line that is no
+# longer a gap, and on a line without a reason. Format: BROWSER NAME REASON, where
+# NAME "ns.*" is a whole namespace. Regenerate after a change with
+#   coverage.py check IDL_DIR CHROME_TYPES BCD --write-expected
+# and give the new lines a reason (or implement them).
+chrome accessibilityFeatures.* ChromeOS accessibility switches (spoken feedback, high contrast...); Summit has no such browser-wide settings to expose (#394)
+chrome devtools.panels.Theme Chrome's devtools theme type; Summit's inspector has one theme and devtools.panels.themeName reports it (#396)
+chrome extension.setUpdateUrlData Deprecated in Chrome (Chrome Web Store update pings); Summit's updater sends no per-extension data (#390)
+chrome gcm.* Google Cloud Messaging needs Google's push service and a sender registration; Summit has no account with it (#394)
+chrome identity.AccountStatus Belongs to getProfileUserInfo's signed-in Google account; Summit has no browser account and answers an empty profile (#376)
+chrome incognito.* Not a namespace extensions call: chrome-types lists the manifest key's type; split and spanning modes are documented in docs/extensions.md (#382)
+chrome instanceID.* Instance IDs for Google Cloud Messaging; nothing to deliver to without gcm (#394)
+chrome management.createAppShortcut Chrome Apps only; Summit runs no Chrome Apps (#388)
+chrome management.generateAppForLink Chrome Apps only (bookmark apps); Summit's web apps are installed from the address bar (#388)
+chrome management.installReplacementWebApp Chrome Apps migration to web apps; Summit has no Chrome Apps to replace (#388)
+chrome management.launchApp Chrome Apps only (#388)
+chrome management.setLaunchType Chrome Apps only (#388)
+chrome mimeHandler.* Private to Chrome's PDF viewer and component extensions; not offered to installed extensions (#393)
+chrome printerProvider.* ChromeOS printing pipeline; Haiku printing has no extension-provided printer drivers (#394)
+chrome privacy.AutofillBlockedType Chrome's type for a policy-only setting; Summit's autofill settings are privacy.services.* (#378)
+chrome ttsEngine.* Extensions as speech engines would need a voice provider hook in Haiku's speech synthesis; tts uses the system synthesizer (#394)
+chrome webAuthenticationProxy.* Remote-desktop passkey forwarding; Summit's WebAuthn goes to local authenticators only (#394)
+chrome webRequest.onActionIgnored Chrome reports a listener change it overrode with another extension's; not implemented yet (needs the merge-conflict bookkeeping in the network process, #371)
+firefox contentScriptGlobalScope.* MDN's pseudo-namespace for content-script globals; Summit's content scripts have cloneInto, exportFunction and createObjectIn, checked by probe.py (#365)
+firefox cookies.sameSiteStatus MDN's type name for Cookie.sameSite; Summit reports the values and has cookies.SameSiteStatus (#387)
+firefox pkcs11.* Needs PKCS#11 modules loaded into the TLS stack; Summit's curl/OpenSSL has no module loading. Not planned (docs/webextensions-namespaces.md, #395)
+firefox proxy.onRequest Per-request proxy decisions need a curl proxy callback per transfer; proxy.settings (PAC and fixed proxies) works instead (#375, #338)
+firefox userScripts_legacy.* Firefox's MV2 user_scripts API (onBeforeScript); the MV3 userScripts namespace is supported (#381)
