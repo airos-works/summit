@@ -1,0 +1,15 @@
+{
+  "manifest_version": 2,
+  "name": "Core probe (Firefox)",
+  "version": "1.0",
+  "description": "Firefox-only parts: getBrowserInfo, clipboard.setImageData, data_collection (#361, #362, #390).",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "core-firefox@summit.test",
+      "data_collection_permissions": { "required": ["websiteActivity"], "optional": ["technicalAndInteraction"] }
+    }
+  },
+  "background": { "scripts": ["background.js"] },
+  "permissions": ["clipboardWrite", "storage", "declarativeNetRequest"],
+  "optional_permissions": ["bookmarks"]
+}

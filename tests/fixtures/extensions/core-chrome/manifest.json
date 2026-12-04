@@ -1,0 +1,15 @@
+{
+  "manifest_version": 2,
+  "name": "Core probe (Chrome)",
+  "short_name": "Core probe",
+  "description": "__MSG_description__",
+  "default_locale": "en",
+  "version": "1.0",
+  "key": "MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQC4fysg3HybDNxRYZkNNg/UZogIVYTVOr8rpGSFewwEEz+N9Lw4DUn+a8RasEBTOtdmCQ+eNnQw2ooxTx8UUNfHIJQX3k65V15+CuWyZXqJTrZH/xy9tzgTr0eFhDIz8xdJv+mW0NYUbxONxfwscrqs6n4YU1amg6LOk5PnHw/mDwIDAQAB",
+  "homepage_url": "https://example.com/core-probe",
+  "background": { "page": "background.html" },
+  "options_page": "options.html",
+  "icons": { "48": "icon.png" },
+  "permissions": ["management", "clipboardRead", "clipboardWrite", "topSites", "geolocation", "background", "storage", "tabs", "declarativeNetRequest", "webRequest", "https://example.com/*"],
+  "optional_permissions": ["bookmarks", "tabCapture", "history"]
+}

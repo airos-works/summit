@@ -1,0 +1,21 @@
+// Every enum object and constant, read at the top level as extensions do: a
+// missing one throws and the worker does not start (#360).
+const names = [["tabs", "TabStatus"], ["tabs", "MutedInfoReason"], ["tabs", "ZoomSettingsMode"], ["tabs", "ZoomSettingsScope"], ["tabs", "WindowType"], ["tabs", "TAB_INDEX_NONE"], ["tabs", "SPLIT_VIEW_ID_NONE"], ["tabs", "MAX_CAPTURE_VISIBLE_TAB_CALLS_PER_SECOND"], ["windows", "WindowType"], ["windows", "WindowState"], ["windows", "CreateType"], ["menus", "ContextType"], ["menus", "ItemType"], ["cookies", "SameSiteStatus"], ["cookies", "OnChangedCause"], ["downloads", "State"], ["downloads", "DangerType"], ["downloads", "InterruptReason"], ["downloads", "FilenameConflictAction"], ["downloads", "HttpMethod"], ["history", "TransitionType"], ["webNavigation", "TransitionType"], ["webNavigation", "TransitionQualifier"], ["notifications", "TemplateType"], ["notifications", "PermissionLevel"], ["bookmarks", "FolderType"], ["bookmarks", "BookmarkTreeNodeUnmodifiable"], ["bookmarks", "BookmarkTreeNodeType"], ["bookmarks", "ROOT_NODE_ID"], ["bookmarks", "MAX_WRITE_OPERATIONS_PER_HOUR"], ["bookmarks", "MAX_SUSTAINED_WRITE_OPERATIONS_PER_MINUTE"], ["management", "ExtensionType"], ["management", "ExtensionInstallType"], ["management", "ExtensionDisabledReason"], ["management", "LaunchType"], ["idle", "IdleState"], ["storage", "AccessLevel"], ["extension", "ViewType"], ["scripting", "StyleOrigin"], ["userScripts", "ExecutionWorld"], ["search", "Disposition"], ["sidePanel", "Side"], ["privacy", "IPHandlingPolicy"], ["proxy", "Mode"], ["proxy", "Scheme"], ["debugger", "TargetInfoType"], ["debugger", "DetachReason"], ["runtime", "RequestUpdateCheckStatus"], ["runtime", "PlatformNaclArch"], ["runtime", "OnLoadedReason"], ["runtime", "OnPerformanceWarningCategory"], ["runtime", "OnPerformanceWarningSeverity"], ["webRequest", "IgnoredActionType"], ["webRequest", "MAX_HANDLER_BEHAVIOR_CHANGED_CALLS_PER_10_MINUTES"], ["declarativeNetRequest", "RuleConditionKeys"], ["declarativeNetRequest", "MAX_NUMBER_OF_UNSAFE_DYNAMIC_RULES"], ["declarativeNetRequest", "MAX_NUMBER_OF_UNSAFE_SESSION_RULES"], ["declarativeNetRequest", "GETMATCHEDRULES_QUOTA_INTERVAL"], ["declarativeNetRequest", "MAX_GETMATCHEDRULES_CALLS_PER_INTERVAL"], ["declarativeNetRequest", "MAX_NUMBER_OF_DISABLED_STATIC_RULES"], ["extensionTypes", "RunAt"], ["extensionTypes", "CSSOrigin"], ["extensionTypes", "ImageFormat"], ["extensionTypes", "FrameType"], ["extensionTypes", "DocumentLifecycle"], ["extensionTypes", "ExecutionWorld"], ["types", "ChromeSettingScope"], ["types", "SettingScope"], ["types", "LevelOfControl"], ["tabGroups", "Color"], ["runtime", "PlatformOs"], ["runtime", "PlatformArch"], ["runtime", "OnInstalledReason"], ["runtime", "OnRestartRequiredReason"], ["runtime", "ContextType"], ["webRequest", "ResourceType"], ["declarativeNetRequest", "MAX_NUMBER_OF_SESSION_RULES"]];
+const found = {}, missing = [];
+for (const [namespace, name] of names) {
+    const value = chrome[namespace] && chrome[namespace][name];
+    if (value === undefined || (typeof value === 'object' && !Object.keys(value).length)) missing.push(namespace + '.' + name);
+    else found[namespace + '.' + name] = value;
+}
+// The same, unguarded: the worker stops here if any is missing.
+const sample = [chrome.tabs.TabStatus.COMPLETE, chrome.windows.WindowState.NORMAL, chrome.runtime.OnInstalledReason.CHROME_UPDATE,
+    chrome.extensionTypes.RunAt.DOCUMENT_IDLE, chrome.types.ChromeSettingScope.REGULAR, chrome.downloads.DangerType.FILE,
+    chrome.management.ExtensionInstallType.DEVELOPMENT, chrome.webRequest.ResourceType.BEACON, chrome.contextMenus.ContextType.ALL,
+    chrome.runtime.RequestUpdateCheckStatus.THROTTLED, chrome.bookmarks.ROOT_NODE_ID, typeof chrome.events];
+for (const name of ['onRestartRequired', 'onBrowserUpdateAvailable', 'onConnectNative', 'onEnabled', 'onExtensionLoaded'])
+    chrome.runtime[name].addListener(() => {});
+const hasListeners = chrome.runtime.onMessage.hasListeners();
+chrome.runtime.onMessage.addListener((message, sender, reply) => {
+    reply({ documentId: sender.documentId, frameId: sender.frameId, url: sender.url });
+});
+chrome.storage.local.set({ started: { found, missing, sample, hasListenersBefore: hasListeners, hasListenersAfter: chrome.runtime.onMessage.hasListeners() } });
