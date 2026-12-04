@@ -12,7 +12,7 @@
 #include "McpService.h"
 #include "SafeBrowsingService.h"
 #include "ContentBlockerPreferences.h"
-#include "ContentBlockerService.h"
+#include "core/ContentBlockerService.h"
 #include "FingerprintingPreferences.h"
 #include "ForgettingPreferences.h"
 #include "TorPreferences.h"

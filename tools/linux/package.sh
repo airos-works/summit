@@ -64,8 +64,11 @@ DEB_DEPENDS="bubblewrap, xdg-dbus-proxy, glib-networking, ca-certificates, gstre
 # The VA-API drivers (Intel, AMD) are recommended: GStreamer's va elements
 # decode nothing without them.
 DEB_RECOMMENDS="gstreamer1.0-libav, gstreamer1.0-pipewire, va-driver-all, xdg-desktop-portal, fonts-noto-color-emoji"
+# Fedora's openh264 plugin comes with a stub library (noopenh264) that decodes
+# nothing; openh264 is Cisco's, from a repository Fedora enables. A recommended
+# package never replaces an installed stub (Workstation has it): docs/linux.md.
 RPM_REQUIRES="bubblewrap xdg-dbus-proxy glib-networking ca-certificates gstreamer1-plugins-base gstreamer1-plugins-good gstreamer1-plugins-bad-free"
-RPM_RECOMMENDS="gstreamer1-plugin-libav gstreamer1-plugin-openh264 mesa-va-drivers xdg-desktop-portal google-noto-color-emoji-fonts"
+RPM_RECOMMENDS="gstreamer1-plugin-libav gstreamer1-plugin-openh264 openh264 mesa-va-drivers xdg-desktop-portal google-noto-color-emoji-fonts"
 # Minimum versions: what the build container links (Dockerfile).
 declare -A DEB_MIN=([libgtk-4-1]=4.14 [libadwaita-1-0]=1.5 [libgstreamer1.0-0]=1.24 [libglib2.0-0t64]=2.80
     [libstdc++6]=14 [libsoup-3.0-0]=3.4)

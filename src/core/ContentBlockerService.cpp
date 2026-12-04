@@ -1,15 +1,4 @@
-#include "ContentBlockerService.h"
-#include "SafeBrowsingService.h"
-#include <WebKit/WebKitView.h>
-#include <AppFileInfo.h>
-#include <Application.h>
-#include <File.h>
-#include <FindDirectory.h>
-#include <Looper.h>
-#include <Message.h>
-#include <Path.h>
-#include <Resources.h>
-#include <Roster.h>
+#include "core/ContentBlockerService.h"
 #include <nlohmann/json.hpp>
 #include <algorithm>
 #include <chrono>
@@ -31,17 +20,17 @@ using contentblocker::Level;
 
 // A list's own "! Expires:" is honoured, within these bounds; a list that
 // does not say is checked every 4 days, as EasyList asks.
-constexpr int64 kDefaultExpiry = 4 * 86400;
-constexpr int64 kShortestExpiry = 4 * 3600;
-constexpr int64 kLongestExpiry = 14 * 86400;
+constexpr int64_t kDefaultExpiry = 4 * 86400;
+constexpr int64_t kShortestExpiry = 4 * 3600;
+constexpr int64_t kLongestExpiry = 14 * 86400;
 // Differential updates are tried no more often than this.
-constexpr int64 kShortestDiffExpiry = 3600;
+constexpr int64_t kShortestDiffExpiry = 3600;
 // The first download waits until the windows of the start have loaded; a
 // conversion at the start (a new version of Summit, lists changed while it
 // was not running) waits a little too, unless nothing is in use.
-constexpr int64 kFirstCheckDelay = 10 * 60;
-constexpr int64 kStartRebuildDelay = 15;
-constexpr int64 kRetryInterval = 60 * 60;
+constexpr int64_t kFirstCheckDelay = 10 * 60;
+constexpr int64_t kStartRebuildDelay = 15;
+constexpr int64_t kRetryInterval = 60 * 60;
 // Compiling the lists takes seconds on a fast computer, longer on a board.
 constexpr auto kEngineTimeout = std::chrono::minutes(15);
 
@@ -58,7 +47,7 @@ constexpr GroupSpec kGroups[] = {
     { Group::Annoyances, true },
 };
 
-int64 Now() { return int64(std::time(nullptr)); }
+int64_t Now() { return int64_t(std::time(nullptr)); }
 
 bool ReadFile(const std::filesystem::path& path, std::string& text)
 {
@@ -83,18 +72,6 @@ bool WriteFile(const std::filesystem::path& path, std::string_view text)
     return !error;
 }
 
-// The application's executable, for the texts built into it.
-std::string ApplicationPath()
-{
-    app_info info;
-    if (!be_app || be_app->GetAppInfo(&info) != B_OK) return { };
-    BPath path(&info.ref);
-    return path.InitCheck() == B_OK ? path.Path() : "";
-}
-
-std::mutex gApplicationPathMutex;
-std::string gApplicationPath;
-
 // Rules in a list's text, as Preferences shows them: lines that are not
 // comments or blank.
 size_t CountRules(std::string_view text)
@@ -112,27 +89,9 @@ size_t CountRules(std::string_view text)
     return rules;
 }
 
-int64 Expiry(int64 expires)
+int64_t Expiry(int64_t expires)
 {
-    return std::clamp<int64>(expires ? expires : kDefaultExpiry, kShortestExpiry, kLongestExpiry);
-}
-
-// The system's preferred languages ("de", "pt_BR"), from the Locale
-// preferences' settings (BLocaleRoster is in liblocale, which Summit does
-// not link).
-std::vector<std::string> SystemLanguages()
-{
-    std::vector<std::string> result;
-    BPath path;
-    BFile file;
-    BMessage settings;
-    if (find_directory(B_USER_SETTINGS_DIRECTORY, &path) == B_OK && path.Append("Locale settings") == B_OK
-        && file.SetTo(path.Path(), B_READ_ONLY) == B_OK && settings.Unflatten(&file) == B_OK) {
-        const char* language = nullptr;
-        for (int32 i = 0; settings.FindString("language", i, &language) == B_OK && language; ++i)
-            result.push_back(language);
-    }
-    return result;
+    return std::clamp<int64_t>(expires ? expires : kDefaultExpiry, kShortestExpiry, kLongestExpiry);
 }
 
 // "https://example.com/lists/x.txt" -> "example.com".
@@ -145,29 +104,6 @@ std::string HostOf(const std::string& url)
 }
 }
 
-// The engine's answers arrive here.
-class ContentBlockerService::Replies : public BLooper {
-public:
-    explicit Replies(ContentBlockerService& service)
-        : BLooper("content blocker")
-        , fService(service)
-    {
-    }
-    void MessageReceived(BMessage* message) override
-    {
-#ifdef B_WEBKIT_HAS_CONTENT_BLOCKER
-        if (message->what == B_WEBKIT_CONTENT_RULE_LIST_READY) {
-            fService.EngineAnswered(message);
-            return;
-        }
-#endif
-        BLooper::MessageReceived(message);
-    }
-
-private:
-    ContentBlockerService& fService;
-};
-
 ContentBlockerService& ContentBlockerService::Shared()
 {
     // Never destroyed: the updater thread may run until the process ends.
@@ -175,52 +111,34 @@ ContentBlockerService& ContentBlockerService::Shared()
     return *service;
 }
 
+void ContentBlockerService::SetPlatform(std::unique_ptr<ContentBlockerPlatform> platform)
+{
+    std::lock_guard lock(fMutex);
+    if (!fPlatform) fPlatform = std::move(platform);
+}
+
 std::string ContentBlockerService::BuiltInText(const std::string& name)
 {
-    std::string path;
-    {
-        std::lock_guard lock(gApplicationPathMutex);
-        if (gApplicationPath.empty()) gApplicationPath = ApplicationPath();
-        path = gApplicationPath;
-    }
-    std::string text;
-    BFile file(path.c_str(), B_READ_ONLY);
-    BResources resources;
-    if (file.InitCheck() == B_OK && resources.SetTo(&file) == B_OK) {
-        size_t size = 0;
-        const std::string resource = "blocker-" + name;
-        if (const void* data = resources.LoadResource('RAWT', resource.c_str(), &size); data && size)
-            text.assign(static_cast<const char*>(data), size);
-    }
-    return text;
+    // The platform is set once, before anything uses it, and never replaced.
+    auto* platform = Shared().fPlatform.get();
+    return platform ? platform->BuiltInText(name) : std::string();
 }
 
 void ContentBlockerService::Start(const std::filesystem::path& directory, Level level)
 {
-#ifdef B_WEBKIT_HAS_CONTENT_BLOCKER
     std::unique_lock lock(fMutex);
-    if (fStarted) return;
+    if (fStarted || !fPlatform || !fPlatform->Supported()) return;
     // SUMMIT_CONTENT_BLOCKER=0: none at all (for comparisons).
     if (const char* setting = std::getenv("SUMMIT_CONTENT_BLOCKER"); setting && !std::strcmp(setting, "0")) return;
     fStarted = true;
     fDirectory = directory;
     fLevel = level;
-    {
-        std::lock_guard pathLock(gApplicationPathMutex);
-        gApplicationPath = ApplicationPath();
-    }
     std::error_code code;
     std::filesystem::create_directories(fDirectory / "Lists", code);
     std::filesystem::create_directories(fDirectory / "Store", code);
     LoadSettings();
-    fReplies = new Replies(*this);
-    fReplies->Run();
     lock.unlock();
     fThread = std::thread([this] { Run(); });
-#else
-    (void)directory;
-    (void)level;
-#endif
 }
 
 void ContentBlockerService::Stop()
@@ -232,8 +150,6 @@ void ContentBlockerService::Stop()
     }
     fWake.notify_all();
     if (fThread.joinable()) fThread.join();
-    if (fReplies && fReplies->Lock()) fReplies->Quit();
-    fReplies = nullptr;
 }
 
 void ContentBlockerService::SetLevel(Level level)
@@ -535,7 +451,7 @@ std::vector<FilterList> ContentBlockerService::RegionalOffer() const
     std::lock_guard lock(fMutex);
     std::vector<FilterList> offer;
     if (fRegionalAnswered) return offer;
-    const auto languages = SystemLanguages();
+    const auto languages = fPlatform ? fPlatform->Languages() : std::vector<std::string>();
     if (languages.empty()) return offer;
     for (const auto* list : contentblocker::RegionalListsFor(languages.front())) {
         auto choice = fChoices.find(list->name);
@@ -674,7 +590,7 @@ void ContentBlockerService::LoadSettings()
     if (!in) return;
     const json settings = json::parse(in, nullptr, false);
     if (!settings.is_object()) return;
-    fLastCheck = settings.value("lastCheck", int64(0));
+    fLastCheck = settings.value("lastCheck", int64_t(0));
     fError = settings.value("lastError", std::string());
     fRegionalAnswered = settings.value("regionalAnswered", false);
     fConvertSeconds = settings.value("convertSeconds", 0.0);
@@ -691,7 +607,7 @@ void ContentBlockerService::LoadSettings()
             compiled.networkRules = saved.value("networkRules", size_t(0));
             compiled.hidingRules = saved.value("hidingRules", size_t(0));
             compiled.scriptlets = saved.value("scriptlets", size_t(0));
-            compiled.bytes = saved.value("bytes", int64(0));
+            compiled.bytes = saved.value("bytes", int64_t(0));
             fCompiled[prefix] = std::move(compiled);
         }
     }
@@ -712,8 +628,8 @@ void ContentBlockerService::LoadSettings()
             Source source;
             source.etag = saved.value("etag", std::string());
             source.lastModified = saved.value("lastModified", std::string());
-            source.updated = saved.value("updated", int64(0));
-            source.expires = saved.value("expires", int64(0));
+            source.updated = saved.value("updated", int64_t(0));
+            source.expires = saved.value("expires", int64_t(0));
             source.error = saved.value("error", std::string());
             fSources[name] = source;
         }
@@ -763,13 +679,12 @@ std::string ContentBlockerService::ListText(const FilterList& list, std::string&
     return text;
 }
 
-void ContentBlockerService::EngineAnswered(BMessage* message)
+void ContentBlockerService::EngineAnswered(uint64_t request, const std::string& error, int64_t size, double seconds)
 {
-    const uint64 request = message->GetUInt64("request", 0);
     Answer answer;
-    if (const char* error = nullptr; message->FindString("error", &error) == B_OK) answer.error = error && *error ? error : "failed";
-    answer.size = message->GetInt64("size", 0);
-    answer.seconds = message->GetDouble("seconds", 0);
+    answer.error = error;
+    answer.size = size;
+    answer.seconds = seconds;
     {
         std::lock_guard lock(fMutex);
         fAnswers[request] = std::move(answer);
@@ -777,7 +692,7 @@ void ContentBlockerService::EngineAnswered(BMessage* message)
     fWake.notify_all();
 }
 
-bool ContentBlockerService::WaitForEngine(std::unique_lock<std::mutex>& lock, uint64 request, std::string& error, int64* size, double* seconds)
+bool ContentBlockerService::WaitForEngine(std::unique_lock<std::mutex>& lock, uint64_t request, std::string& error, int64_t* size, double* seconds)
 {
     const bool answered = fWake.wait_for(lock, kEngineTimeout, [&] { return fStopping || fAnswers.count(request); });
     if (fStopping) {
@@ -799,7 +714,6 @@ bool ContentBlockerService::WaitForEngine(std::unique_lock<std::mutex>& lock, ui
 void ContentBlockerService::Apply()
 {
     // Called with fMutex held.
-#ifdef B_WEBKIT_HAS_CONTENT_BLOCKER
     std::vector<std::string> identifiers;
     if (fLevel.load() != Level::Off) {
         for (const auto& spec : kGroups) {
@@ -808,15 +722,13 @@ void ContentBlockerService::Apply()
                 identifiers.insert(identifiers.end(), compiled->second.identifiers.begin(), compiled->second.identifiers.end());
         }
     }
-    BWebKitSetContentRuleLists(identifiers);
+    fPlatform->SetActive(identifiers);
     fActive = !identifiers.empty();
-#endif
 }
 
 bool ContentBlockerService::RebuildGroup(std::unique_lock<std::mutex>& lock, const std::string& prefix, const std::vector<FilterList>& lists,
     bool myFilters, const contentblocker::Options& baseOptions, std::string& pageExceptions)
 {
-#ifdef B_WEBKIT_HAS_CONTENT_BLOCKER
     std::vector<std::string> texts;
     std::vector<bool> trusted;
     std::map<std::string, contentblocker::ListInfo> info;
@@ -829,6 +741,10 @@ bool ContentBlockerService::RebuildGroup(std::unique_lock<std::mutex>& lock, con
         rules[list.name] = CountRules(text);
         texts.push_back(std::move(text));
         trusted.push_back(list.trusted);
+    }
+    if (const std::string_view own = contentblocker::SummitRules(prefix); !own.empty() && !texts.empty()) {
+        texts.emplace_back(own);
+        trusted.push_back(false);
     }
     if (myFilters) {
         std::string text;
@@ -851,7 +767,7 @@ bool ContentBlockerService::RebuildGroup(std::unique_lock<std::mutex>& lock, con
         current = Compiled();
         fCompiled.erase(prefix);
         Apply();
-        for (const auto& old : previous) BWebKitRemoveContentRuleList((fDirectory / "Store").c_str(), old.c_str());
+        for (const auto& old : previous) fPlatform->Remove((fDirectory / "Store").string(), old);
         return true;
     }
     contentblocker::Options options = baseOptions;
@@ -904,14 +820,14 @@ bool ContentBlockerService::RebuildGroup(std::unique_lock<std::mutex>& lock, con
     }
     fActivity = "Compiling the lists…";
     std::vector<std::string> compiled;
-    int64 bytes = 0;
+    int64_t bytes = 0;
     double compileSeconds = 0;
     for (auto& part : parts) {
-        const uint64 request = fNextRequest++;
+        const uint64_t request = fNextRequest++;
         lock.unlock();
-        BWebKitCompileContentRuleList((fDirectory / "Store").c_str(), part.identifier.c_str(), part.path.c_str(), BMessenger(fReplies), request);
+        fPlatform->Compile((fDirectory / "Store").string(), part.identifier, part.path.string(), request);
         lock.lock();
-        int64 size = 0;
+        int64_t size = 0;
         double seconds = 0;
         std::string failure;
         const bool succeeded = WaitForEngine(lock, request, failure, &size, &seconds);
@@ -948,18 +864,9 @@ bool ContentBlockerService::RebuildGroup(std::unique_lock<std::mutex>& lock, con
     // longer has, go.
     for (const auto& old : previous) {
         if (std::find(compiled.begin(), compiled.end(), old) == compiled.end())
-            BWebKitRemoveContentRuleList((fDirectory / "Store").c_str(), old.c_str());
+            fPlatform->Remove((fDirectory / "Store").string(), old);
     }
     return true;
-#else
-    (void)lock;
-    (void)prefix;
-    (void)lists;
-    (void)myFilters;
-    (void)baseOptions;
-    (void)pageExceptions;
-    return false;
-#endif
 }
 
 bool ContentBlockerService::Rebuild(std::unique_lock<std::mutex>& lock)
@@ -1010,11 +917,12 @@ void ContentBlockerService::IndexLists(std::unique_lock<std::mutex>& lock)
     }
     contentblocker::HostIndex index;
     index.Build(named);
-#ifdef B_WEBKIT_HAS_SHIELDS
-    const std::vector<std::string> trackerHosts = fLevel.load() == Level::Off ? std::vector<std::string>() : contentblocker::BlockedHosts(views);
-    BWebKitSetCloakedTrackerHosts(trackerHosts);
-    std::fprintf(stderr, "Summit: content blocker: ready (%zu lists, %zu tracker hosts for CNAME uncloaking)\n", enabled.size(), trackerHosts.size());
-#endif
+    if (fPlatform->UncloaksTrackers()) {
+        const std::vector<std::string> trackerHosts = fLevel.load() == Level::Off ? std::vector<std::string>() : contentblocker::BlockedHosts(views);
+        fPlatform->SetCloakedTrackerHosts(trackerHosts);
+        std::fprintf(stderr, "Summit: content blocker: ready (%zu lists, %zu tracker hosts for CNAME uncloaking)\n", enabled.size(), trackerHosts.size());
+    } else
+        std::fprintf(stderr, "Summit: content blocker: ready (%zu lists)\n", enabled.size());
     lock.lock();
     fHosts = std::move(index);
 }
@@ -1043,8 +951,8 @@ bool ContentBlockerService::UpdateLists(bool all, const std::string& only)
         // of EasyList): the patch its Diff-Path names exists once the list
         // changed; a missing patch means it did not.
         if (have && !info.diffPath.empty() && !list.urls.empty()) {
-            const int64 diffExpires = std::max<int64>(info.diffExpires, kShortestDiffExpiry);
-            const int64 patchTime = contentblocker::DiffPatchTime(info.diffPath, diffExpires);
+            const int64_t diffExpires = std::max<int64_t>(info.diffExpires, kShortestDiffExpiry);
+            const int64_t patchTime = contentblocker::DiffPatchTime(info.diffPath, diffExpires);
             if (all || (patchTime && Now() >= patchTime && Now() >= source.updated + kShortestDiffExpiry) || due) {
                 std::string text = current;
                 contentblocker::ListInfo next = info;
@@ -1055,7 +963,7 @@ bool ContentBlockerService::UpdateLists(bool all, const std::string& only)
                     const std::string name = hash == std::string::npos ? list.name : next.diffPath.substr(hash + 1);
                     if (patchURL.empty()) break;
                     std::string failure;
-                    const auto download = DownloadBlockList(patchURL, "", "", false, fStopping, failure);
+                    const auto download = fPlatform->Fetch(patchURL, "", "", false, fStopping, failure);
                     if (fStopping) return changed;
                     if (!failure.empty() || download.status != 200) break;
                     auto result = contentblocker::ApplyDiffPatch(text, download.body, name);
@@ -1095,7 +1003,7 @@ bool ContentBlockerService::UpdateLists(bool all, const std::string& only)
             std::string failure;
             const bool first = url == list.urls.front();
             const bool plainHTTP = url.rfind("http://", 0) == 0;
-            const auto download = DownloadBlockList(url, have && first ? source.etag : "", have && first ? source.lastModified : "", plainHTTP,
+            const auto download = fPlatform->Fetch(url, have && first ? source.etag : "", have && first ? source.lastModified : "", plainHTTP,
                 fStopping, failure);
             if (fStopping) return changed;
             if (failure.empty() && download.status == 304) {
@@ -1151,15 +1059,14 @@ bool ContentBlockerService::UpdateLists(bool all, const std::string& only)
 
 bool ContentBlockerService::UseCompiled(std::unique_lock<std::mutex>& lock)
 {
-#ifdef B_WEBKIT_HAS_CONTENT_BLOCKER
     std::vector<std::string> identifiers;
     for (const auto& [prefix, compiled] : fCompiled)
         identifiers.insert(identifiers.end(), compiled.identifiers.begin(), compiled.identifiers.end());
     if (identifiers.empty()) return false;
     for (const auto& identifier : identifiers) {
-        const uint64 request = fNextRequest++;
+        const uint64_t request = fNextRequest++;
         lock.unlock();
-        BWebKitLookUpContentRuleList((fDirectory / "Store").c_str(), identifier.c_str(), BMessenger(fReplies), request);
+        fPlatform->LookUp((fDirectory / "Store").string(), identifier, request);
         lock.lock();
         std::string error;
         if (!WaitForEngine(lock, request, error)) {
@@ -1172,15 +1079,10 @@ bool ContentBlockerService::UseCompiled(std::unique_lock<std::mutex>& lock)
     }
     Apply();
     return true;
-#else
-    (void)lock;
-    return false;
-#endif
 }
 
 void ContentBlockerService::Run()
 {
-#ifdef B_WEBKIT_HAS_CONTENT_BLOCKER
     std::unique_lock lock(fMutex);
     // What was compiled at an earlier start applies from the first page; the
     // check below then makes sure it was made from the lists Summit has, a
@@ -1188,9 +1090,9 @@ void ContentBlockerService::Run()
     const bool inUse = fLevel.load() != Level::Off && UseCompiled(lock);
     // The tracker hosts for CNAME uncloaking from the first pages on too.
     if (inUse) IndexLists(lock);
-    int64 rebuildAt = Now() + (inUse ? kStartRebuildDelay : 0);
+    int64_t rebuildAt = Now() + (inUse ? kStartRebuildDelay : 0);
     bool rebuild = true;
-    int64 next = Now() + kFirstCheckDelay;
+    int64_t next = Now() + kFirstCheckDelay;
     while (!fStopping) {
         if (rebuild && Now() >= rebuildAt) {
             rebuild = false;
@@ -1216,8 +1118,8 @@ void ContentBlockerService::Run()
             }
             if (fStopping) break;
         }
-        const int64 wakeAt = rebuild ? std::min(next, rebuildAt) : next;
-        fWake.wait_for(lock, std::chrono::seconds(std::clamp<int64>(wakeAt - Now(), 1, 3600)), [&] {
+        const int64_t wakeAt = rebuild ? std::min(next, rebuildAt) : next;
+        fWake.wait_for(lock, std::chrono::seconds(std::clamp<int64_t>(wakeAt - Now(), 1, 3600)), [&] {
             return fStopping || fUpdateRequested || fListsChanged || Now() >= wakeAt;
         });
         if (fStopping) break;
@@ -1248,6 +1150,5 @@ void ContentBlockerService::Run()
             rebuildAt = Now();
         }
     }
-#endif
 }
 } // namespace summit

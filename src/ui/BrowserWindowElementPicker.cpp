@@ -1,7 +1,7 @@
 #if SUMMIT_MODERN_WEBKIT
 #include "BrowserWindow.h"
 #include "BlockElementWindow.h"
-#include "ContentBlockerService.h"
+#include "core/ContentBlockerService.h"
 #include <MessageRunner.h>
 #include <StringView.h>
 #include <nlohmann/json.hpp>

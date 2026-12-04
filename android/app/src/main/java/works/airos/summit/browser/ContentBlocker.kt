@@ -1,0 +1,179 @@
+package works.airos.summit.browser
+
+import android.content.Context
+import android.util.Log
+import org.json.JSONArray
+import org.json.JSONObject
+import works.airos.summit.core.SummitCore
+import java.util.Locale
+
+/** libsummit's ContentBlockerJni.cpp: the shared ContentBlockerService (src/core) on the WPE engine. */
+object ContentBlockerNative {
+  @JvmStatic external fun start(assets: android.content.res.AssetManager, directory: String, level: String, languages: String): Boolean
+  @JvmStatic external fun setLevel(level: String)
+  @JvmStatic external fun setSitePolicy(policy: String, site: String, value: Int)
+  @JvmStatic external fun status(): String
+  @JvmStatic external fun lists(): String
+  @JvmStatic external fun setListEnabled(name: String, enabled: Boolean)
+  @JvmStatic external fun addList(url: String): String
+  @JvmStatic external fun addListFile(path: String): String
+  @JvmStatic external fun removeList(name: String)
+  @JvmStatic external fun switchOn(name: String): Boolean
+  @JvmStatic external fun setSwitch(name: String, on: Boolean)
+  @JvmStatic external fun myFilters(): String
+  @JvmStatic external fun setMyFilters(text: String)
+  @JvmStatic external fun addMyFilter(rule: String)
+  @JvmStatic external fun problems(text: String): String
+  @JvmStatic external fun updateNow()
+  @JvmStatic external fun whyBlocked(url: String, identifier: String): String
+  @JvmStatic external fun regionalOffer(): String
+  @JvmStatic external fun answerRegionalOffer(accept: Boolean)
+  @JvmStatic external fun pageStarted(page: Long, url: String)
+  @JvmStatic external fun pageProtections(page: Long): String
+
+  /** The lists stopped another request of a page (stopped: its count now), on the main thread. */
+  @JvmStatic fun onEvent(page: Long, stopped: Int) {
+    ContentBlocker.instance?.onEvent(page, stopped)
+  }
+}
+
+/**
+ * Summit's built-in ad and tracker blocker (#318, #346), as on air/OS: the
+ * same filter lists (EasyList, EasyPrivacy, uBlock Origin's, Brave's CNAME
+ * list, the cookie notice list; built into the APK, updated in the
+ * background), converted by the shared core into WebKit content rule lists
+ * that the engine compiles once and every web process maps. The level
+ * (Off/Standard/Aggressive) and each site's shields come from the shared
+ * profile; the engine applies them per navigation.
+ *
+ * Per page, what was stopped is counted for the shield in the page menu.
+ */
+class ContentBlocker(private val context: Context, private val browser: Browser) {
+  companion object {
+    private const val TAG = "Summit"
+    @Volatile var instance: ContentBlocker? = null
+      private set
+  }
+
+  private var started = false
+
+  /** Once, with the normal engine context (before its first page): applies the lists compiled at an earlier start. */
+  fun start() {
+    if (started) return
+    started = true
+    instance = this
+    val directory = context.filesDir.resolve("profile/ContentBlocker").apply { mkdirs() }
+    val languages = android.os.LocaleList.getDefault().let { list ->
+      (0 until list.size()).joinToString(",") { list[it].toLanguageTag().replace('-', '_') }
+    }.ifEmpty { Locale.getDefault().toLanguageTag() }
+    if (!ContentBlockerNative.start(context.assets, directory.absolutePath, level(), languages)) {
+      Log.w(TAG, "content blocker: not started")
+      return
+    }
+    giveSitePolicies()
+  }
+
+  fun level(): String = SummitCore.setting("contentBlocking").ifEmpty { "standard" }
+
+  /** Settings › Privacy › Block trackers and ads. */
+  fun setLevel(level: String) {
+    if (!SummitCore.setSetting("contentBlocking", level)) return
+    SummitCore.save()
+    ContentBlockerNative.setLevel(level)
+    ContentBlockerNative.setSitePolicy("content-blocker", "*", levelValue(level))
+  }
+
+  private fun levelValue(level: String) = when (level) { "off" -> 0; "aggressive" -> 2; else -> 1 }
+
+  /** The default level and every site's choices, as air/OS's GiveCrossSiteSettings gives them. */
+  private fun giveSitePolicies() {
+    ContentBlockerNative.setSitePolicy("content-blocker", "*", levelValue(level()))
+    val all = JSONArray(SummitCore.shieldPolicies())
+    for (i in 0 until all.length()) {
+      val entry = all.getJSONArray(i)
+      // Fingerprinting's are given by Fingerprinting (core SitePolicies covers the shields).
+      if (entry.getString(1) == "fingerprinting") continue
+      ContentBlockerNative.setSitePolicy(entry.getString(1), entry.getString(0), entry.getInt(2))
+    }
+  }
+
+  /**
+   * A change from the shield panel (core ApplyShieldChange: "shields" 0 down / -1 up, "content-blocker" 0 off,
+   * 1 Standard, 2 Aggressive, -1 default, "cookie-notices" 0 shown / -1 hidden, "forget"), saved and given
+   * to the engine; the page then loads again.
+   */
+  fun changeShield(url: String, permission: String, state: Int): Boolean {
+    val answer = JSONObject(SummitCore.changeShield(url, permission, state))
+    val site = answer.optString("site")
+    if (site.isEmpty()) return false
+    SummitCore.save()
+    val policies = answer.optJSONArray("policies") ?: JSONArray()
+    for (i in 0 until policies.length()) {
+      val entry = policies.getJSONArray(i)
+      // Fingerprinting protection keeps its own choices per session (#350).
+      if (entry.getString(0) == "fingerprinting") browser.fingerprinting.applyShieldPolicy(site, entry.getInt(1))
+      else ContentBlockerNative.setSitePolicy(entry.getString(0), site, entry.getInt(1))
+    }
+    return true
+  }
+
+  fun shieldChoices(url: String): JSONObject = JSONObject(SummitCore.shieldChoices(url))
+
+  // ----------------------------------------------------------------- per page
+
+  /** A new main-frame load of the tab's page starts its count again. */
+  fun pageStarted(tab: Tab, url: String) {
+    val id = browser.extensions.pageIdOf(tab)
+    if (id == 0L || !started) return
+    ContentBlockerNative.pageStarted(id, url)
+    tab.stoppedRequests = 0
+  }
+
+  /** A page that goes (its tab closed or discarded). */
+  fun pageClosed(id: Long) {
+    if (id != 0L && started) ContentBlockerNative.pageStarted(id, "")
+  }
+
+  internal fun onEvent(page: Long, stopped: Int) {
+    browser.tabs.firstOrNull { browser.extensions.pageIdOf(it) == page }?.stoppedRequests = stopped
+  }
+
+  /** What the shield panel shows for the tab's page (core PageProtections as JSON). */
+  fun protections(tab: Tab): JSONObject {
+    val id = browser.extensions.pageIdOf(tab)
+    return JSONObject(if (id == 0L || !started) "{}" else ContentBlockerNative.pageProtections(id))
+  }
+
+  // ----------------------------------------------------------------- settings
+
+  data class ListState(val name: String, val title: String, val category: String, val enabled: Boolean, val rules: Int,
+    val updated: Long, val version: String, val error: String, val custom: Boolean, val source: String)
+
+  fun lists(): List<ListState> {
+    val array = JSONArray(ContentBlockerNative.lists())
+    return (0 until array.length()).map { array.getJSONObject(it) }.map {
+      ListState(it.getString("name"), it.optString("title"), it.optString("category"), it.optBoolean("enabled"), it.optInt("rules"),
+        it.optLong("updated"), it.optString("version"), it.optString("error"), it.optBoolean("custom"), it.optString("source"))
+    }
+  }
+
+  fun status(): JSONObject = JSONObject(ContentBlockerNative.status())
+
+  /** Turned on or off by the person: pages loaded from now on follow it. */
+  fun setListEnabled(name: String, on: Boolean) = ContentBlockerNative.setListEnabled(name, on)
+  fun switchOn(name: String) = ContentBlockerNative.switchOn(name)
+  fun setSwitch(name: String, on: Boolean) = ContentBlockerNative.setSwitch(name, on)
+  fun myFilters() = ContentBlockerNative.myFilters()
+  fun setMyFilters(text: String) = ContentBlockerNative.setMyFilters(text)
+  fun updateNow() = ContentBlockerNative.updateNow()
+
+  /** "" when added, else why not. */
+  fun addList(url: String): String = JSONObject(ContentBlockerNative.addList(url)).optString("error")
+  fun removeList(name: String) = ContentBlockerNative.removeList(name)
+
+  /** (line, reason) for the lines of My filters Summit does not apply. */
+  fun problems(text: String): List<Pair<Int, String>> {
+    val array = JSONArray(ContentBlockerNative.problems(text))
+    return (0 until array.length()).map { array.getJSONObject(it) }.map { it.getInt("line") to it.getString("reason") }
+  }
+}

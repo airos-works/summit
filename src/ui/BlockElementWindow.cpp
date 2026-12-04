@@ -1,6 +1,6 @@
 #if SUMMIT_MODERN_WEBKIT
 #include "BlockElementWindow.h"
-#include "ContentBlockerService.h"
+#include "core/ContentBlockerService.h"
 #include <Button.h>
 #include <LayoutBuilder.h>
 #include <ListView.h>

@@ -33994,7 +33994,7 @@ index 576a1d54820fd497996d0bd512d1fd8403e768bd..5dd26d3fdc2ff2f69778f6338ad8c8db
                  break;
              case ActionCondition::IfTopURL:
 diff --git a/Source/WebCore/contentextensions/ContentExtensionParser.cpp b/Source/WebCore/contentextensions/ContentExtensionParser.cpp
-index 0b614af13497a4930c9ee4b8d550d9aaf8b3c041..878a021abfa512351c4c8ede46d598396c28c865 100644
+index 0b614af13497a4930c9ee4b8d550d9aaf8b3c041..6949aa11d9cce7babff8859ea89bf36fb7ab45f5 100644
 --- a/Source/WebCore/contentextensions/ContentExtensionParser.cpp
 +++ b/Source/WebCore/contentextensions/ContentExtensionParser.cpp
 @@ -130,6 +130,15 @@ static std::expected<Trigger, std::error_code> loadTrigger(const JSON::Object& r
@@ -34030,7 +34030,83 @@ index 0b614af13497a4930c9ee4b8d550d9aaf8b3c041..878a021abfa512351c4c8ede46d59839
      trigger.checkValidity();
      return trigger;
  }
-@@ -344,14 +363,22 @@ static std::expected<Vector<ContentExtensionRule>, std::error_code> loadEncodedR
+@@ -231,7 +250,7 @@ WebCore::CSSParserContext contentExtensionCSSParserContext()
+     return context;
+ }
+ 
+-static std::optional<std::expected<Action, std::error_code>> loadAction(const JSON::Object& ruleObject, const String& urlFilter, CSSSelectorsAllowed selectorsAllowed)
++static std::optional<std::expected<Action, std::error_code>> loadAction(const JSON::Object& ruleObject, const String& urlFilter, CSSSelectorsAllowed selectorsAllowed, const HashSet<String>* invalidSelectors = nullptr)
+ {
+     auto actionObject = ruleObject.getObject("action"_s);
+     if (!actionObject)
+@@ -257,8 +276,15 @@ static std::optional<std::expected<Action, std::error_code>> loadAction(const JS
+         String selectorString = actionObject->getString("selector"_s);
+         if (!selectorString)
+             return makeUnexpected(ContentExtensionError::JSONInvalidCSSDisplayNoneActionType);
++#if USE(SUMMIT)
++        // Checked ahead, on the main thread, when the list is parsed elsewhere (parseRuleList(const JSON::Array&, ...)).
++        if (invalidSelectors ? invalidSelectors->contains(selectorString) : !isValidCSSSelector(selectorString))
++            return std::nullopt; // Skip rules with invalid selectors to be backwards-compatible.
++#else
++        UNUSED_PARAM(invalidSelectors);
+         if (!isValidCSSSelector(selectorString))
+             return std::nullopt; // Skip rules with invalid selectors to be backwards-compatible.
++#endif
+         return Action { CSSDisplayNoneSelectorAction { { WTF::move(selectorString) } } };
+     }
+     if (actionType == "make-https"_s)
+@@ -284,13 +310,13 @@ static std::optional<std::expected<Action, std::error_code>> loadAction(const JS
+     return makeUnexpected(ContentExtensionError::JSONInvalidActionType);
+ }
+ 
+-static std::optional<std::expected<ContentExtensionRule, std::error_code>> loadRule(const JSON::Object& ruleObject, CSSSelectorsAllowed selectorsAllowed)
++static std::optional<std::expected<ContentExtensionRule, std::error_code>> loadRule(const JSON::Object& ruleObject, CSSSelectorsAllowed selectorsAllowed, const HashSet<String>* invalidSelectors = nullptr)
+ {
+     auto trigger = loadTrigger(ruleObject);
+     if (!trigger.has_value())
+         return makeUnexpected(trigger.error());
+ 
+-    auto action = loadAction(ruleObject, trigger->urlFilter, selectorsAllowed);
++    auto action = loadAction(ruleObject, trigger->urlFilter, selectorsAllowed, invalidSelectors);
+     if (!action)
+         return std::nullopt;
+     if (!action->has_value())
+@@ -318,6 +344,10 @@ static std::optional<std::expected<ContentExtensionRule, std::error_code>> loadR
+     return { { { WTF::move(trigger.value()), Action { ReportIdentifierAction { rulesetIdentifier, identifier.value() } } } } };
+ }
+ 
++#if USE(SUMMIT)
++static std::expected<Vector<ContentExtensionRule>, std::error_code> loadRules(const JSON::Array&, CSSSelectorsAllowed, const HashSet<String>* invalidSelectors);
++#endif
++
+ static std::expected<Vector<ContentExtensionRule>, std::error_code> loadEncodedRules(const String& ruleJSON, CSSSelectorsAllowed selectorsAllowed)
+ {
+     auto decodedRules = JSON::Value::parseJSON(ruleJSON);
+@@ -329,6 +359,14 @@ static std::expected<Vector<ContentExtensionRule>, std::error_code> loadEncodedR
+     if (!topLevelArray)
+         return makeUnexpected(ContentExtensionError::JSONTopLevelStructureNotAnArray);
+ 
++#if USE(SUMMIT)
++    return loadRules(*topLevelArray, selectorsAllowed, nullptr);
++}
++
++static std::expected<Vector<ContentExtensionRule>, std::error_code> loadRules(const JSON::Array& rules, CSSSelectorsAllowed selectorsAllowed, const HashSet<String>* invalidSelectors)
++{
++    const auto* topLevelArray = &rules;
++#endif
+     Vector<ContentExtensionRule> ruleList;
+     constexpr size_t maxRuleCount = 150000;
+     if (topLevelArray->length() > maxRuleCount)
+@@ -339,19 +377,31 @@ static std::expected<Vector<ContentExtensionRule>, std::error_code> loadEncodedR
+         if (!ruleObject)
+             return makeUnexpected(ContentExtensionError::JSONInvalidRule);
+ 
++#if USE(SUMMIT)
++        auto rule = loadRule(*ruleObject, selectorsAllowed, invalidSelectors);
++#else
+         auto rule = loadRule(*ruleObject, selectorsAllowed);
++#endif
+         if (!rule)
              continue;
          if (!rule->has_value())
              return makeUnexpected(rule->error());
@@ -34058,6 +34134,88 @@ index 0b614af13497a4930c9ee4b8d550d9aaf8b3c041..878a021abfa512351c4c8ede46d59839
      }
  
      return ruleList;
+@@ -379,6 +429,49 @@ std::expected<Vector<ContentExtensionRule>, std::error_code> parseRuleList(const
+     return ruleList;
+ }
+ 
++#if USE(SUMMIT)
++std::expected<Ref<JSON::Array>, std::error_code> parseRuleListJSON(const String& ruleJSON)
++{
++    auto decodedRules = JSON::Value::parseJSON(ruleJSON);
++    if (!decodedRules)
++        return makeUnexpected(ContentExtensionError::JSONInvalid);
++    RefPtr topLevelArray = decodedRules->asArray();
++    if (!topLevelArray)
++        return makeUnexpected(ContentExtensionError::JSONTopLevelStructureNotAnArray);
++    return topLevelArray.releaseNonNull();
++}
++
++Vector<String> cssDisplayNoneSelectors(const JSON::Array& rules)
++{
++    HashSet<String> seen;
++    Vector<String> selectors;
++    for (auto& value : rules) {
++        auto ruleObject = value->asObject();
++        if (!ruleObject)
++            continue;
++        auto actionObject = ruleObject->getObject("action"_s);
++        if (!actionObject || actionObject->getString("type"_s) != "css-display-none"_s)
++            continue;
++        auto selector = actionObject->getString("selector"_s);
++        if (!selector || !seen.add(selector).isNewEntry)
++            continue;
++        // Copied: the strings go to the main thread, and the list's stay here.
++        selectors.append(selector.isolatedCopy());
++    }
++    return selectors;
++}
++
++std::expected<Vector<ContentExtensionRule>, std::error_code> parseRuleList(const JSON::Array& rules, const HashSet<String>& invalidSelectors)
++{
++    auto ruleList = loadRules(rules, CSSSelectorsAllowed::Yes, &invalidSelectors);
++    if (!ruleList.has_value())
++        return makeUnexpected(ruleList.error());
++    if (ruleList->isEmpty())
++        return makeUnexpected(ContentExtensionError::JSONContainsNoRules);
++    return ruleList;
++}
++#endif
++
+ } // namespace WebCore::ContentExtensions
+ 
+ #endif // ENABLE(CONTENT_EXTENSIONS)
+diff --git a/Source/WebCore/contentextensions/ContentExtensionParser.h b/Source/WebCore/contentextensions/ContentExtensionParser.h
+index 5d06ceb50f557de730fdf212eb57d4a9b0345399..bef43b4c4429fa68f4b1f0af119540ca9c72bc7b 100644
+--- a/Source/WebCore/contentextensions/ContentExtensionParser.h
++++ b/Source/WebCore/contentextensions/ContentExtensionParser.h
+@@ -30,6 +30,11 @@
+ #include <system_error>
+ #include <wtf/Forward.h>
+ #include <wtf/Vector.h>
++#if USE(SUMMIT)
++#include <wtf/HashSet.h>
++#include <wtf/JSONValues.h>
++#include <wtf/text/StringHash.h>
++#endif
+ 
+ namespace WebCore {
+ 
+@@ -47,6 +52,15 @@ enum class CSSSelectorsAllowed : bool {
+ WEBCORE_EXPORT std::expected<Vector<ContentExtensionRule>, std::error_code> parseRuleList(const String&, CSSSelectorsAllowed);
+ WEBCORE_EXPORT bool isValidCSSSelector(const String&);
+ 
++#if USE(SUMMIT)
++// A list with hiding rules parsed off the main thread, in three steps: the JSON and the hiding rules' selectors
++// on any thread, the selectors checked with isValidCSSSelector() on the main thread (the CSS parser needs it), then
++// the rules, those with the selectors found invalid left out as parseRuleList(const String&, Yes) leaves them out.
++WEBCORE_EXPORT std::expected<Ref<JSON::Array>, std::error_code> parseRuleListJSON(const String&);
++WEBCORE_EXPORT Vector<String> cssDisplayNoneSelectors(const JSON::Array&);
++WEBCORE_EXPORT std::expected<Vector<ContentExtensionRule>, std::error_code> parseRuleList(const JSON::Array&, const HashSet<String>& invalidSelectors);
++#endif
++
+ CSSParserContext contentExtensionCSSParserContext();
+ 
+ } // namespace ContentExtensions
 diff --git a/Source/WebCore/contentextensions/ContentExtensionRule.cpp b/Source/WebCore/contentextensions/ContentExtensionRule.cpp
 index 8e27cad3e1ce325dd129b27bfac78bc1e565a171..edfbe0dda9f6f8fe151356ab52468382355db4c8 100644
 --- a/Source/WebCore/contentextensions/ContentExtensionRule.cpp
@@ -51132,6 +51290,45 @@ index fea966a8bfaea4858264833bf1c29028d56d8658..55f2e477bafbd51bb16dda54b35044ea
  
      bool hasButtons(Scrollbar&) override;
      bool hasThumb(Scrollbar&) override;
+diff --git a/Source/WebCore/platform/android/SharedMemoryAndroid.cpp b/Source/WebCore/platform/android/SharedMemoryAndroid.cpp
+index d5a1516caa208cc5edaba90d0dc1f469a85b4f9e..970dc39980b44ef91993c6af3b51af8d35e7b48e 100644
+--- a/Source/WebCore/platform/android/SharedMemoryAndroid.cpp
++++ b/Source/WebCore/platform/android/SharedMemoryAndroid.cpp
+@@ -34,6 +34,7 @@
+ #include <android/sharedmem.h>
+ #include <errno.h>
+ #include <fcntl.h>
++#include <stdio.h>
+ #include <stdlib.h>
+ #include <sys/mman.h>
+ #include <sys/stat.h>
+@@ -149,6 +150,26 @@ auto SharedMemory::createHandle([[maybe_unused]] Protection protection) -> std::
+         return std::nullopt;
+     }
+ 
++#if USE(SUMMIT)
++    // A mapped file (wrapMap: compiled content rule lists, #346) is not
++    // ashmem: ASharedMemory_setProt is an ashmem ioctl, which SELinux denies
++    // on an app's files, and no list reached a web process. Read-only, the
++    // other process gets the file opened again read-only.
++    struct stat status;
++    if (!fstat(duplicate.value(), &status) && S_ISREG(status.st_mode)) {
++        if (protection == SharedMemory::Protection::ReadWrite)
++            return { Handle(WTF::move(duplicate), m_size) };
++        char path[64];
++        snprintf(path, sizeof(path), "/proc/self/fd/%d", duplicate.value());
++        UnixFileDescriptor readOnly { open(path, O_RDONLY | O_CLOEXEC), UnixFileDescriptor::Adopt };
++        if (!readOnly) {
++            SAFE_WTFLOGALWAYS("Failed to open a mapped file read-only: %s", safeStrerror(errno));
++            return std::nullopt;
++        }
++        return { Handle(WTF::move(readOnly), m_size) };
++    }
++#endif
++
+     int protectionMode;
+     switch (protection) {
+     case SharedMemory::Protection::ReadOnly:
 diff --git a/Source/WebCore/platform/audio/AudioStreamDescription.h b/Source/WebCore/platform/audio/AudioStreamDescription.h
 index 42b0060c8d236db653290378a12633923b3315a8..2d78b7da58d4443ca52d4e9c04a3eb8c1650dc41 100644
 --- a/Source/WebCore/platform/audio/AudioStreamDescription.h
@@ -58435,10 +58632,10 @@ index a743e3db140fdd0202145f0c59c13379044127a1..86f86131ef0a3a399558dcbc0345a712
      IntRect m_visibleRect;
      IntRect m_coverRect;
 diff --git a/Source/WebCore/platform/graphics/coordinated/CoordinatedPlatformLayer.cpp b/Source/WebCore/platform/graphics/coordinated/CoordinatedPlatformLayer.cpp
-index 63ec41fac1fe1f6d4b7606555093bc4bed44d365..9870fdbd552de6cc5b34f9eb53e32c5554629d4b 100644
+index 63ec41fac1fe1f6d4b7606555093bc4bed44d365..be2cd4f53d402ee2593836117c36e593e9b0df01 100644
 --- a/Source/WebCore/platform/graphics/coordinated/CoordinatedPlatformLayer.cpp
 +++ b/Source/WebCore/platform/graphics/coordinated/CoordinatedPlatformLayer.cpp
-@@ -166,6 +166,52 @@ void CoordinatedPlatformLayer::invalidateTarget()
+@@ -166,6 +166,66 @@ void CoordinatedPlatformLayer::invalidateTarget()
  #endif
  }
  
@@ -58471,7 +58668,21 @@ index 63ec41fac1fe1f6d4b7606555093bc4bed44d365..9870fdbd552de6cc5b34f9eb53e32c55
 +{
 +    ASSERT(isMainThread());
 +    waitUntilPaintingComplete();
++#if !USE(TEXTURE_MAPPER)
++    // The new context's (LayerTreeHost gave it to the painting engine): for tiles, video frames, canvases and
++    // scroll bars made from now on. The owner hands it to its contents and uploads its image again.
++    {
++        Locker locker { m_threadSafeGrContextLock };
++        m_threadSafeGrContext = m_client ? m_client->paintingEngine().threadSafeGrContext() : nullptr;
++    }
++    if (auto* owner = this->owner())
++        owner->didReplaceGraphicsContextSummit();
++#endif
 +    Locker locker { m_lock };
++#if !USE(TEXTURE_MAPPER)
++    // An image uploaded for the lost context: setContentsImage() asks the client for one uploaded again.
++    m_imageBackingStore.current = nullptr;
++#endif
 +    if (m_backingStoreProxy) {
 +        m_backingStoreProxy->invalidate();
 +        m_backingStoreProxy = nullptr;
@@ -58491,7 +58702,7 @@ index 63ec41fac1fe1f6d4b7606555093bc4bed44d365..9870fdbd552de6cc5b34f9eb53e32c55
  void CoordinatedPlatformLayer::invalidateClient()
  {
      ASSERT(isMainThread());
-@@ -331,6 +377,19 @@ void CoordinatedPlatformLayer::setTransformedVisibleRect(IntRect&& transformedVi
+@@ -331,6 +391,19 @@ void CoordinatedPlatformLayer::setTransformedVisibleRect(IntRect&& transformedVi
      m_needsTilesUpdate = true;
  }
  
@@ -58511,7 +58722,7 @@ index 63ec41fac1fe1f6d4b7606555093bc4bed44d365..9870fdbd552de6cc5b34f9eb53e32c55
  #if ENABLE(SCROLLING_THREAD)
  void CoordinatedPlatformLayer::setScrollingNodeID(std::optional<ScrollingNodeID> nodeID)
  {
-@@ -533,8 +592,15 @@ void CoordinatedPlatformLayer::setContentsBuffer(std::unique_ptr<CoordinatedPlat
+@@ -533,8 +606,15 @@ void CoordinatedPlatformLayer::setContentsBuffer(std::unique_ptr<CoordinatedPlat
  #if ENABLE(DAMAGE_TRACKING)
      if (dirtyRegion)
          addDamage(WTF::move(*dirtyRegion));
@@ -58527,7 +58738,7 @@ index 63ec41fac1fe1f6d4b7606555093bc4bed44d365..9870fdbd552de6cc5b34f9eb53e32c55
  #else
      UNUSED_PARAM(dirtyRegion);
  #endif
-@@ -652,6 +718,40 @@ void CoordinatedPlatformLayer::addDamage(Damage&& damage)
+@@ -652,6 +732,40 @@ void CoordinatedPlatformLayer::addDamage(Damage&& damage)
  }
  #endif
  
@@ -58568,7 +58779,7 @@ index 63ec41fac1fe1f6d4b7606555093bc4bed44d365..9870fdbd552de6cc5b34f9eb53e32c55
  void CoordinatedPlatformLayer::damageWholeLayer()
  {
  #if ENABLE(DAMAGE_TRACKING)
-@@ -910,7 +1010,26 @@ void CoordinatedPlatformLayer::updateBackingStore()
+@@ -910,7 +1024,26 @@ void CoordinatedPlatformLayer::updateBackingStore()
          backingStoreProxy = m_backingStoreProxy;
      }
  
@@ -58595,7 +58806,7 @@ index 63ec41fac1fe1f6d4b7606555093bc4bed44d365..9870fdbd552de6cc5b34f9eb53e32c55
      auto updateResult = backingStoreProxy->updateIfNeeded(m_transformedVisibleRect, size, m_visibleRect, contentsScale, contentsOpaque, m_pendingTilesCreation || m_needsTilesUpdate, m_dirtyRegion, damage, *this);
      m_dirtyRegion.clear();
      m_needsTilesUpdate = false;
-@@ -1153,6 +1272,8 @@ void CoordinatedPlatformLayer::flushCompositingStateOnTarget(const OptionSet<Com
+@@ -1153,6 +1286,8 @@ void CoordinatedPlatformLayer::flushCompositingStateOnTarget(const OptionSet<Com
          }
  
          if (m_pendingChanges.contains(Change::BackgroundColor)) {
@@ -58604,7 +58815,7 @@ index 63ec41fac1fe1f6d4b7606555093bc4bed44d365..9870fdbd552de6cc5b34f9eb53e32c55
              layer.setBackgroundColor(m_backgroundColor);
              m_pendingChanges.remove(Change::BackgroundColor);
          }
-@@ -1162,12 +1283,21 @@ void CoordinatedPlatformLayer::flushCompositingStateOnTarget(const OptionSet<Com
+@@ -1162,12 +1297,21 @@ void CoordinatedPlatformLayer::flushCompositingStateOnTarget(const OptionSet<Com
              m_pendingChanges.remove(Change::Opacity);
          }
  
@@ -58626,7 +58837,7 @@ index 63ec41fac1fe1f6d4b7606555093bc4bed44d365..9870fdbd552de6cc5b34f9eb53e32c55
  
                  if (auto* animatedBackingStoreClient = m_backingStoreProxy->animatedBackingStoreClient())
                      layer.setAnimatedBackingStoreClient(animatedBackingStoreClient);
-@@ -1175,6 +1305,10 @@ void CoordinatedPlatformLayer::flushCompositingStateOnTarget(const OptionSet<Com
+@@ -1175,6 +1319,10 @@ void CoordinatedPlatformLayer::flushCompositingStateOnTarget(const OptionSet<Com
                  layer.setBackingStore(nullptr);
                  layer.setAnimatedBackingStoreClient(nullptr);
                  m_backingStore = nullptr;
@@ -58637,7 +58848,7 @@ index 63ec41fac1fe1f6d4b7606555093bc4bed44d365..9870fdbd552de6cc5b34f9eb53e32c55
              }
              m_pendingChanges.remove(Change::BackingStore);
          }
-@@ -1233,6 +1367,11 @@ void CoordinatedPlatformLayer::flushCompositingStateOnTarget(const OptionSet<Com
+@@ -1233,6 +1381,11 @@ void CoordinatedPlatformLayer::flushCompositingStateOnTarget(const OptionSet<Com
              m_pendingChanges.remove(Change::Replica);
          }
  
@@ -58649,7 +58860,7 @@ index 63ec41fac1fe1f6d4b7606555093bc4bed44d365..9870fdbd552de6cc5b34f9eb53e32c55
          if (m_pendingChanges.contains(Change::Backdrop)) {
              layer.setBackdropLayer(m_backdrop ? &m_backdrop->ensureTarget() : nullptr);
              m_pendingChanges.remove(Change::Backdrop);
-@@ -1290,6 +1429,18 @@ void CoordinatedPlatformLayer::flushCompositingStateOnTarget(const OptionSet<Com
+@@ -1290,6 +1443,18 @@ void CoordinatedPlatformLayer::flushCompositingStateOnTarget(const OptionSet<Com
              m_contentsBuffer.committed = WTF::move(m_contentsBuffer.pending);
              m_contentsBuffer.hasCommitted = !!m_contentsBuffer.committed;
              m_pendingChanges.remove(Change::ContentsBuffer);
@@ -58669,7 +58880,7 @@ index 63ec41fac1fe1f6d4b7606555093bc4bed44d365..9870fdbd552de6cc5b34f9eb53e32c55
  
          if (m_contentsBuffer.committed)
 diff --git a/Source/WebCore/platform/graphics/coordinated/CoordinatedPlatformLayer.h b/Source/WebCore/platform/graphics/coordinated/CoordinatedPlatformLayer.h
-index dc4108941486e941ebe3b62eb9a1612941385fa2..8b230b1bf39a090b364df3631ea6e233283c8fa2 100644
+index dc4108941486e941ebe3b62eb9a1612941385fa2..35304075be126b1cb34205e764e46ddb3effb878 100644
 --- a/Source/WebCore/platform/graphics/coordinated/CoordinatedPlatformLayer.h
 +++ b/Source/WebCore/platform/graphics/coordinated/CoordinatedPlatformLayer.h
 @@ -36,6 +36,7 @@
@@ -58708,8 +58919,20 @@ index dc4108941486e941ebe3b62eb9a1612941385fa2..8b230b1bf39a090b364df3631ea6e233
  
      Client& client() const { ASSERT(m_client); return *m_client; }
      void invalidateClient();
-@@ -116,6 +131,18 @@ public:
+@@ -113,9 +128,30 @@ public:
+     TextureMapperLayer& ensureTarget();
+ #else
+     SkiaCompositingLayer& ensureTarget();
++#if USE(SUMMIT)
++    // Any thread (a video's frames); replaced on the main thread after a lost GL context.
++    sk_sp<GrContextThreadSafeProxy> threadSafeGrContext() const
++    {
++        Locker locker { m_threadSafeGrContextLock };
++        return m_threadSafeGrContext;
++    }
++#else
      sk_sp<GrContextThreadSafeProxy> threadSafeGrContext() const { return m_threadSafeGrContext; }
++#endif
  #endif
      void invalidateTarget();
 +#if USE(SUMMIT)
@@ -58727,7 +58950,7 @@ index dc4108941486e941ebe3b62eb9a1612941385fa2..8b230b1bf39a090b364df3631ea6e233
  
  #if ENABLE(DAMAGE_TRACKING)
      void setDamagePropagationEnabled(bool enabled) { m_damagePropagationEnabled = enabled; }
-@@ -220,6 +247,9 @@ public:
+@@ -220,6 +256,9 @@ public:
      void processPendingBackingStoreTileUpdates();
      bool isCompositionRequiredOrOngoing() const;
      void requestComposition(CompositionReason);
@@ -58737,7 +58960,7 @@ index dc4108941486e941ebe3b62eb9a1612941385fa2..8b230b1bf39a090b364df3631ea6e233
      RunLoop* compositingRunLoop() const;
      int maxTextureSize() const;
  
-@@ -241,6 +271,9 @@ private:
+@@ -241,6 +280,9 @@ private:
      void addDamage(Damage&&) WTF_REQUIRES_LOCK(m_lock);
  #endif
      void damageWholeLayer() WTF_REQUIRES_LOCK(m_lock);
@@ -58747,7 +58970,16 @@ index dc4108941486e941ebe3b62eb9a1612941385fa2..8b230b1bf39a090b364df3631ea6e233
  
  #if USE(TEXTURE_MAPPER)
      void flushCompositingStateOnTarget(const OptionSet<CompositionReason>&, TextureMapperLayer&);
-@@ -305,6 +338,9 @@ private:
+@@ -299,12 +341,18 @@ private:
+ #else
+     RefPtr<SkiaCompositingLayer> m_target;
+     sk_sp<GrContextThreadSafeProxy> m_threadSafeGrContext;
++#if USE(SUMMIT)
++    mutable Lock m_threadSafeGrContextLock;
++#endif
+ #endif
+ 
+     // Accessed only from the main thread.
      bool m_drawsContent WTF_GUARDED_BY_CAPABILITY(mainThread) { false };
      bool m_pendingTilesCreation WTF_GUARDED_BY_CAPABILITY(mainThread) { false };
      bool m_needsTilesUpdate WTF_GUARDED_BY_CAPABILITY(mainThread) { false };
@@ -58757,7 +58989,7 @@ index dc4108941486e941ebe3b62eb9a1612941385fa2..8b230b1bf39a090b364df3631ea6e233
      FloatRect m_visibleRect WTF_GUARDED_BY_CAPABILITY(mainThread);
      IntRect m_transformedVisibleRect WTF_GUARDED_BY_CAPABILITY(mainThread);
      Vector<IntRect, 1> m_dirtyRegion WTF_GUARDED_BY_CAPABILITY(mainThread);
-@@ -330,6 +366,9 @@ private:
+@@ -330,6 +378,9 @@ private:
      bool m_contentsVisible WTF_GUARDED_BY_LOCK(m_lock) { true };
      bool m_contentsOpaque WTF_GUARDED_BY_LOCK(m_lock) { false };
      FloatRect m_contentsRect WTF_GUARDED_BY_LOCK(m_lock);
@@ -59269,8 +59501,26 @@ index 2b1b31403c0b4c1f894c374d576ee2e79ddcd751..3bd30f36dbb22cbfba94ccf7ddc6d6ac
      IntSize m_size;
  
      enum class PaintingState {
+diff --git a/Source/WebCore/platform/graphics/coordinated/GraphicsLayerAsyncContentsDisplayDelegateCoordinated.cpp b/Source/WebCore/platform/graphics/coordinated/GraphicsLayerAsyncContentsDisplayDelegateCoordinated.cpp
+index 4745321aad95f24fbcbb2da54412e996a3d7a595..41fd760714258634b89f086a3a39b04985881ec7 100644
+--- a/Source/WebCore/platform/graphics/coordinated/GraphicsLayerAsyncContentsDisplayDelegateCoordinated.cpp
++++ b/Source/WebCore/platform/graphics/coordinated/GraphicsLayerAsyncContentsDisplayDelegateCoordinated.cpp
+@@ -56,8 +56,13 @@ bool GraphicsLayerAsyncContentsDisplayDelegateCoordinated::tryCopyToLayer(ImageB
+ 
+ #if USE(TEXTURE_MAPPER)
+     m_delegate->setDisplayBuffer(CoordinatedPlatformLayerBufferNativeImage::create(image.releaseNonNull(), nullptr));
++#else
++#if USE(SUMMIT)
++    // The layer keeps its delegate's current: it changes when the compositor's GL context is replaced.
++    m_delegate->setDisplayBuffer(CoordinatedPlatformLayerBufferSkiaImage::create(image->platformImage(), m_delegate->threadSafeGrContext()));
+ #else
+     m_delegate->setDisplayBuffer(CoordinatedPlatformLayerBufferSkiaImage::create(image->platformImage(), m_threadSafeGrContext));
++#endif
+ #endif
+ 
+     return true;
 diff --git a/Source/WebCore/platform/graphics/coordinated/GraphicsLayerCoordinated.cpp b/Source/WebCore/platform/graphics/coordinated/GraphicsLayerCoordinated.cpp
-index be3145e2dc5a248c932f24023c37029290825571..42dd14ba26ccf024262788346515bbed5c4e8654 100644
+index be3145e2dc5a248c932f24023c37029290825571..935f094e625fca167c69f136d5d9b69e1c929aca 100644
 --- a/Source/WebCore/platform/graphics/coordinated/GraphicsLayerCoordinated.cpp
 +++ b/Source/WebCore/platform/graphics/coordinated/GraphicsLayerCoordinated.cpp
 @@ -43,6 +43,11 @@
@@ -59376,7 +59626,25 @@ index be3145e2dc5a248c932f24023c37029290825571..42dd14ba26ccf024262788346515bbed
  void GraphicsLayerCoordinated::setContentsToMediaPlayer(MediaPlayer* player, ContentsLayerPurpose)
  {
      // Never try to get or set the proxy on a player that doesn't support accelerated rendering (null media player).
-@@ -480,6 +540,37 @@ void GraphicsLayerCoordinated::setContentsToNativeImage(NativeImage* image)
+@@ -452,6 +512,17 @@ void GraphicsLayerCoordinated::setContentsDisplayDelegate(RefPtr<GraphicsLayerCo
+     noteLayerPropertyChanged(change, ScheduleFlush::Yes);
+ }
+ 
++#if USE(SUMMIT) && !USE(TEXTURE_MAPPER)
++void GraphicsLayerCoordinated::didReplaceGraphicsContextSummit()
++{
++    // A canvas's or WebGL's next buffers are for the new context; a contents image is uploaded again for it.
++    if (m_contentsDisplayDelegate)
++        m_contentsDisplayDelegate->setThreadSafeGrContext(m_platformLayer->threadSafeGrContext());
++    if (m_contentsImage)
++        noteLayerPropertyChanged(Change::ContentsImage, ScheduleFlush::No);
++}
++#endif
++
+ RefPtr<GraphicsLayerAsyncContentsDisplayDelegate> GraphicsLayerCoordinated::createAsyncContentsDisplayDelegate(GraphicsLayerAsyncContentsDisplayDelegate* existing)
+ {
+     if (existing) {
+@@ -480,6 +551,37 @@ void GraphicsLayerCoordinated::setContentsToNativeImage(NativeImage* image)
      noteLayerPropertyChanged(Change::ContentsImage, ScheduleFlush::Yes);
  }
  
@@ -59414,7 +59682,7 @@ index be3145e2dc5a248c932f24023c37029290825571..42dd14ba26ccf024262788346515bbed
  void GraphicsLayerCoordinated::setContentsToSolidColor(const Color& color)
  {
      if (m_contentsColor == color)
-@@ -697,8 +788,21 @@ bool GraphicsLayerCoordinated::addAnimation(const GraphicsLayerKeyframeValueList
+@@ -697,8 +799,21 @@ bool GraphicsLayerCoordinated::addAnimation(const GraphicsLayerKeyframeValueList
          return false;
  
      switch (valueList.property()) {
@@ -59436,7 +59704,7 @@ index be3145e2dc5a248c932f24023c37029290825571..42dd14ba26ccf024262788346515bbed
          int listIndex = validateFilterOperations(valueList);
          if (listIndex < 0)
              return false;
-@@ -1276,6 +1380,7 @@ void GraphicsLayerCoordinated::recursiveCommitChanges(CommitState& commitState,
+@@ -1276,6 +1391,7 @@ void GraphicsLayerCoordinated::recursiveCommitChanges(CommitState& commitState,
      if (!needsCommit(commitState))
          return;
  
@@ -59445,7 +59713,7 @@ index be3145e2dc5a248c932f24023c37029290825571..42dd14ba26ccf024262788346515bbed
      if (!childCommitState.ancestorHadChanges)
          childCommitState.ancestorHadChanges = !m_pendingChanges.isEmpty();
 diff --git a/Source/WebCore/platform/graphics/coordinated/GraphicsLayerCoordinated.h b/Source/WebCore/platform/graphics/coordinated/GraphicsLayerCoordinated.h
-index 139bcc9a9cbfae7dcf875231044d69c23dab9dca..074748e377e56ffa83ac6e8879d0a8c6a2f87fdd 100644
+index 139bcc9a9cbfae7dcf875231044d69c23dab9dca..21f01080f97d35d7893c11de3d9146f4cd7084e6 100644
 --- a/Source/WebCore/platform/graphics/coordinated/GraphicsLayerCoordinated.h
 +++ b/Source/WebCore/platform/graphics/coordinated/GraphicsLayerCoordinated.h
 @@ -53,6 +53,11 @@ public:
@@ -59488,6 +59756,19 @@ index 139bcc9a9cbfae7dcf875231044d69c23dab9dca..074748e377e56ffa83ac6e8879d0a8c6
      void setNeedsDisplayInRect(const FloatRect&, ShouldClipToLayer = ShouldClipToLayer::Clip) override;
  
      FloatSize pixelAlignmentOffset() const override { return m_pixelAlignmentOffset; }
+@@ -186,6 +198,12 @@ private:
+     };
+ 
+     enum class ScheduleFlush : bool { No, Yes };
++public:
++#if USE(SUMMIT) && !USE(TEXTURE_MAPPER)
++    // The compositor's GL context was lost and replaced (CoordinatedPlatformLayer::resetBackingStoreAfterContextLossHaiku()).
++    void didReplaceGraphicsContextSummit();
++#endif
++private:
+     void noteLayerPropertyChanged(EnumSet<Change>, ScheduleFlush);
+     void setNeedsUpdateLayerTransform();
+     std::pair<FloatPoint, float> computePositionRelativeToBase() const;
 diff --git a/Source/WebCore/platform/graphics/egl/BitmapTexture.cpp b/Source/WebCore/platform/graphics/egl/BitmapTexture.cpp
 index 6b3597b50ca897e12bbe8c0de4cf44860c3ab692..3dc1138a2f4e6f8eae929b39f37fc7d36a2599eb 100644
 --- a/Source/WebCore/platform/graphics/egl/BitmapTexture.cpp
@@ -61272,7 +61553,7 @@ index 24ac596ad8c9275e9018b351ec61b5fd5037e5ba..21daaffe22c98411e8367ec2b267f6e2
  }
  
 diff --git a/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp b/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp
-index 6e47edaaf1254b58ecef5803cef71d2ea030ffef..f13b1bb3ddb0d553783f8ef42f50135b3415a41c 100644
+index 6e47edaaf1254b58ecef5803cef71d2ea030ffef..11e499f2349b9503349d869108d47d7b878d4b44 100644
 --- a/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp
 +++ b/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp
 @@ -475,6 +475,14 @@ void MediaPlayerPrivateGStreamer::play()
@@ -61319,7 +61600,35 @@ index 6e47edaaf1254b58ecef5803cef71d2ea030ffef..f13b1bb3ddb0d553783f8ef42f50135b
              } else {
                  m_readyState = MediaPlayer::ReadyState::HaveFutureData;
                  m_networkState = MediaPlayer::NetworkState::Loading;
-@@ -3483,7 +3506,18 @@ void MediaPlayerPrivateGStreamer::updateDownloadBufferingFlag()
+@@ -3063,8 +3086,17 @@ void MediaPlayerPrivateGStreamer::updateStates()
+                 m_areVolumeAndMuteInitialized = true;
+             }
+ 
++#if USE(SUMMIT)
++            // A pipeline paused for buffering also restarts when the end of buffering came during its
++            // asynchronous change to PAUSED: that branch ignores it, and a further buffering update before
++            // the change completes (the download done, another 100%) leaves m_wasBuffering false, so the
++            // video stayed at its first frame.
++            bool isBufferingPauseOver = m_playbackRatePausedState == PlaybackRatePausedState::BufferingPaused && !m_isBuffering && !m_isPaused && m_playbackRate;
++#else
++            bool isBufferingPauseOver = false;
++#endif
+             if ((m_wasBuffering && !m_isBuffering && !m_isPaused && m_playbackRatePausedState != PlaybackRatePausedState::ManuallyPaused && m_playbackRate)
+-                || m_playbackRatePausedState == PlaybackRatePausedState::ShouldMoveToPlaying) {
++                || m_playbackRatePausedState == PlaybackRatePausedState::ShouldMoveToPlaying || isBufferingPauseOver) {
+                 m_playbackRatePausedState = PlaybackRatePausedState::Playing;
+                 GST_INFO_OBJECT(pipeline(), "[Buffering] Restarting playback (because of buffering or resuming from zero playback rate)");
+                 changePipelineState(GST_STATE_PLAYING);
+@@ -3121,7 +3153,7 @@ void MediaPlayerPrivateGStreamer::updateStates()
+ 
+         // Delay the m_isBuffering change by returning it to its previous value. Without this, the false --> true change
+         // would go unnoticed by the code that should trigger a pause.
+-        if (m_wasBuffering != m_isBuffering && !m_isPaused && m_playbackRate) {
++        if (!m_wasBuffering && m_isBuffering && !m_isPaused && m_playbackRate) {
+             GST_TRACE_OBJECT(pipeline(), "[Buffering] Delaying m_isBuffering %s --> %s to force the proper change from not buffering to buffering when the async state change completes.", boolForPrinting(m_wasBuffering), boolForPrinting(m_isBuffering));
+             m_isBuffering = m_wasBuffering;
+             m_bufferingPercentage = m_previousBufferingPercentage;
+@@ -3483,7 +3515,18 @@ void MediaPlayerPrivateGStreamer::updateDownloadBufferingFlag()
      };
  
      RefPtr player = m_player.get();
@@ -61338,7 +61647,7 @@ index 6e47edaaf1254b58ecef5803cef71d2ea030ffef..f13b1bb3ddb0d553783f8ef42f50135b
          // See also: https://gitlab.freedesktop.org/gstreamer/gstreamer/-/issues/3129
          GST_DEBUG_OBJECT(pipeline(), "Media is looping. Disabling deadlock-prone on-disk buffering");
          disableDownloading();
-@@ -4218,10 +4252,49 @@ void MediaPlayerPrivateGStreamer::setViewportVisibility(ViewportVisibility visib
+@@ -4218,10 +4261,49 @@ void MediaPlayerPrivateGStreamer::setViewportVisibility(ViewportVisibility visib
      managePlayerSuspend();
  }
  
@@ -61388,7 +61697,7 @@ index 6e47edaaf1254b58ecef5803cef71d2ea030ffef..f13b1bb3ddb0d553783f8ef42f50135b
  
      RefPtr player = m_player.get();
  
-@@ -4235,6 +4308,9 @@ void MediaPlayerPrivateGStreamer::managePlayerSuspend()
+@@ -4235,6 +4317,9 @@ void MediaPlayerPrivateGStreamer::managePlayerSuspend()
  
      bool muted = isMuted();
      bool shouldBeSuspended = (player && player->isVideoPlayer()) && muted && !m_isVisibleInViewport && !allowPlaybackOfInvisibleVideos;
@@ -85507,7 +85816,7 @@ index 7d7af08f80f3e7d1db03ba61f39ab4efa335e49d..ce8aa9fe86814499bb0584394b529666
  #if USE(TEXTURE_MAPPER)
      SkiaImageToFenceMap m_imageToFenceMap;
 diff --git a/Source/WebCore/platform/graphics/skia/ImageBufferSkiaAcceleratedBackend.cpp b/Source/WebCore/platform/graphics/skia/ImageBufferSkiaAcceleratedBackend.cpp
-index 5dcd4c4cf71a233f2b4700549d9fe16d640c1605..833b8502c0f5121d6d58f649de043a3baf6db3ca 100644
+index 5dcd4c4cf71a233f2b4700549d9fe16d640c1605..7b61348ea4369a8b44a5d70c1567f1b5f9467b94 100644
 --- a/Source/WebCore/platform/graphics/skia/ImageBufferSkiaAcceleratedBackend.cpp
 +++ b/Source/WebCore/platform/graphics/skia/ImageBufferSkiaAcceleratedBackend.cpp
 @@ -38,15 +38,26 @@
@@ -85537,7 +85846,7 @@ index 5dcd4c4cf71a233f2b4700549d9fe16d640c1605..833b8502c0f5121d6d58f649de043a3b
  #if USE(COORDINATED_GRAPHICS)
  #if USE(TEXTURE_MAPPER)
  #include "CoordinatedPlatformLayerBufferNativeImage.h"
-@@ -113,6 +124,37 @@ std::unique_ptr<ImageBufferSkiaAcceleratedBackend> ImageBufferSkiaAcceleratedBac
+@@ -113,6 +124,42 @@ std::unique_ptr<ImageBufferSkiaAcceleratedBackend> ImageBufferSkiaAcceleratedBac
          return nullptr;
  #endif
  
@@ -85547,7 +85856,9 @@ index 5dcd4c4cf71a233f2b4700549d9fe16d640c1605..833b8502c0f5121d6d58f649de043a3b
 +    // one's.
 +    if (parameters.purpose == RenderingPurpose::Canvas && SkiaCanvasRasterQueue::isEnabled()) {
 +        sk_sp<SkSurface> rasterSurface;
++        unsigned generation = 0;
 +        SkiaCanvasRasterQueue::dispatchSync([&](GrDirectContext* rasterContext) {
++            generation = SkiaCanvasRasterQueue::contextGeneration();
 +            if (!rasterContext)
 +                return;
 +            auto imageInfo = SkImageInfo::Make(backendSize.width(), backendSize.height(), kRGBA_8888_SkColorType, kPremul_SkAlphaType, parameters.colorSpace.platformColorSpace());
@@ -85567,6 +85878,9 @@ index 5dcd4c4cf71a233f2b4700549d9fe16d640c1605..833b8502c0f5121d6d58f649de043a3b
 +        if (rasterSurface) {
 +            auto backend = create(parameters, creationContext, WTF::move(rasterSurface));
 +            backend->m_rasterThreadHaiku = true;
++            backend->m_rasterGenerationHaiku = generation;
++            // The raster thread's context is not this thread's to hold.
++            backend->m_surfaceContextHaiku = nullptr;
 +            return backend;
 +        }
 +    }
@@ -85575,7 +85889,7 @@ index 5dcd4c4cf71a233f2b4700549d9fe16d640c1605..833b8502c0f5121d6d58f649de043a3b
      auto* glContext = PlatformDisplay::sharedDisplay().skiaGLContext();
      if (!glContext || !glContext->makeContextCurrent())
          return nullptr;
-@@ -131,6 +173,12 @@ std::unique_ptr<ImageBufferSkiaAcceleratedBackend> ImageBufferSkiaAcceleratedBac
+@@ -131,6 +178,12 @@ std::unique_ptr<ImageBufferSkiaAcceleratedBackend> ImageBufferSkiaAcceleratedBac
      auto surface = SkSurfaces::RenderTarget(grContext, skgpu::Budgeted::kYes, imageInfo, msaaSampleCount, kTopLeft_GrSurfaceOrigin, &properties);
      if (!surface || !surface->getCanvas())
          return nullptr;
@@ -85588,7 +85902,7 @@ index 5dcd4c4cf71a233f2b4700549d9fe16d640c1605..833b8502c0f5121d6d58f649de043a3b
  
      return create(parameters, creationContext, WTF::move(surface));
  }
-@@ -144,6 +192,10 @@ std::unique_ptr<ImageBufferSkiaAcceleratedBackend> ImageBufferSkiaAcceleratedBac
+@@ -144,6 +197,10 @@ std::unique_ptr<ImageBufferSkiaAcceleratedBackend> ImageBufferSkiaAcceleratedBac
  
  ImageBufferSkiaAcceleratedBackend::ImageBufferSkiaAcceleratedBackend(const ImageBufferParameters& parameters, sk_sp<SkSurface>&& surface)
      : ImageBufferSkiaSurfaceBackend(parameters, WTF::move(surface), RenderingMode::Accelerated)
@@ -85599,7 +85913,7 @@ index 5dcd4c4cf71a233f2b4700549d9fe16d640c1605..833b8502c0f5121d6d58f649de043a3b
  {
  #if USE(COORDINATED_GRAPHICS)
      // Use a content layer for canvas.
-@@ -157,10 +209,62 @@ ImageBufferSkiaAcceleratedBackend::~ImageBufferSkiaAcceleratedBackend()
+@@ -157,10 +214,98 @@ ImageBufferSkiaAcceleratedBackend::~ImageBufferSkiaAcceleratedBackend()
      // Unwind the surface context's save/restore stack before destruction
      if (m_canvasRecordingContext)
          m_canvasRecordingContext->unwindStateStack();
@@ -85608,14 +85922,50 @@ index 5dcd4c4cf71a233f2b4700549d9fe16d640c1605..833b8502c0f5121d6d58f649de043a3b
 +    if (m_rasterThreadHaiku)
 +        SkiaCanvasRasterQueue::release(WTF::move(m_surface));
 +#endif
++}
++
++#if USE(SUMMIT)
++// The raster thread replaced its lost context (summit#307): the surface was
++// of the context before and nothing can be drawn into it any more. A new
++// one, in the new context; what is recorded and not yet drawn is kept, as
++// for this thread's surfaces. Always true: until there is a new surface,
++// what is posted for the dead one is left out.
++bool ImageBufferSkiaAcceleratedBackend::ensureRasterSurfaceAfterContextLossHaiku()
++{
++    if (m_rasterGenerationHaiku == SkiaCanvasRasterQueue::contextGeneration())
++        return true;
++    sk_sp<SkSurface> surface;
++    unsigned generation = m_rasterGenerationHaiku;
++    SkiaCanvasRasterQueue::dispatchSync([&](GrDirectContext* rasterContext) {
++        generation = SkiaCanvasRasterQueue::contextGeneration();
++        if (!rasterContext)
++            return;
++        bool dynamicMSAA = m_surface->props().flags() & SkSurfaceProps::kDynamicMSAA_Flag;
++        surface = SkSurfaces::RenderTarget(rasterContext, skgpu::Budgeted::kYes, m_surface->imageInfo(),
++            dynamicMSAA ? 1 : PlatformDisplay::sharedDisplay().msaaSampleCount(), kTopLeft_GrSurfaceOrigin, &m_surface->props());
++        if (surface && surface->getCanvas())
++            surface->getCanvas()->clear(SkColors::kTransparent);
++        else
++            surface = nullptr;
++    });
++    if (!surface)
++        return true;
++    // The surface context draws into the surface's canvas (never on this
++    // thread for a canvas; made anew as for this thread's surfaces).
++    m_context = nullptr;
++    SkiaCanvasRasterQueue::release(WTF::move(m_surface));
++    m_surface = WTF::move(surface);
++    m_rasterGenerationHaiku = generation;
++    m_context = makeUnique<GraphicsContextSkia>(*m_surface->getCanvas(), RenderingMode::Accelerated, purpose());
++    m_context->applyDeviceScaleFactor(resolutionScale());
++    WTFLogAlways("Summit Skia: recreated raster-thread canvas surface %dx%d after context loss", size().width(), size().height());
++    return true;
  }
  
-+#if USE(SUMMIT)
 +bool ImageBufferSkiaAcceleratedBackend::ensureSurfaceAfterContextLossHaiku()
 +{
-+    // The raster thread's surface is not this thread's to check.
 +    if (m_rasterThreadHaiku)
-+        return true;
++        return ensureRasterSurfaceAfterContextLossHaiku();
 +    if (m_surfaceStateHaiku && !m_surfaceStateHaiku->isLost() && m_surfaceContextHaiku && !m_surfaceContextHaiku->abandoned())
 +        return true;
 +    auto& display = PlatformDisplay::sharedDisplay();
@@ -85662,7 +86012,7 @@ index 5dcd4c4cf71a233f2b4700549d9fe16d640c1605..833b8502c0f5121d6d58f649de043a3b
      if (purpose() != RenderingPurpose::Canvas)
          return ImageBufferSkiaSurfaceBackend::context();
  
-@@ -193,17 +297,61 @@ void ImageBufferSkiaAcceleratedBackend::ensureCanvasRecordingContext()
+@@ -193,17 +338,61 @@ void ImageBufferSkiaAcceleratedBackend::ensureCanvasRecordingContext()
      m_hasActiveRecording = true;
  }
  
@@ -85727,7 +86077,7 @@ index 5dcd4c4cf71a233f2b4700549d9fe16d640c1605..833b8502c0f5121d6d58f649de043a3b
  
      ASSERT(grContext == PlatformDisplay::sharedDisplay().skiaGrContext());
  
-@@ -220,8 +368,20 @@ void ImageBufferSkiaAcceleratedBackend::replayCanvasRecordingContextIfNeeded()
+@@ -220,8 +409,20 @@ void ImageBufferSkiaAcceleratedBackend::replayCanvasRecordingContextIfNeeded()
  
  #if USE(TEXTURE_MAPPER)
      ASSERT(!recording->hasFences());
@@ -85748,7 +86098,7 @@ index 5dcd4c4cf71a233f2b4700549d9fe16d640c1605..833b8502c0f5121d6d58f649de043a3b
  
      // Undo unbalanced saves from the picture playback on the surface canvas.
      surfaceCanvas->restoreToCount(surfaceSaveCount);
-@@ -236,7 +396,22 @@ void ImageBufferSkiaAcceleratedBackend::replayCanvasRecordingContextIfNeeded()
+@@ -236,7 +437,22 @@ void ImageBufferSkiaAcceleratedBackend::replayCanvasRecordingContextIfNeeded()
  
  void ImageBufferSkiaAcceleratedBackend::flushContext()
  {
@@ -85771,7 +86121,7 @@ index 5dcd4c4cf71a233f2b4700549d9fe16d640c1605..833b8502c0f5121d6d58f649de043a3b
  
      auto* grContext = this->grContext();
      if (!grContext)
-@@ -247,17 +422,39 @@ void ImageBufferSkiaAcceleratedBackend::flushContext()
+@@ -247,17 +463,39 @@ void ImageBufferSkiaAcceleratedBackend::flushContext()
  
      ASSERT(grContext == PlatformDisplay::sharedDisplay().skiaGrContext());
      grContext->flushAndSubmit(m_surface.get(), GrSyncCpu::kNo);
@@ -85813,7 +86163,7 @@ index 5dcd4c4cf71a233f2b4700549d9fe16d640c1605..833b8502c0f5121d6d58f649de043a3b
  
      auto* grContext = this->grContext();
      if (!grContext)
-@@ -302,6 +499,14 @@ RefPtr<NativeImage> ImageBufferSkiaAcceleratedBackend::copyNativeImage()
+@@ -302,6 +540,14 @@ RefPtr<NativeImage> ImageBufferSkiaAcceleratedBackend::copyNativeImage()
  
  RefPtr<NativeImage> ImageBufferSkiaAcceleratedBackend::createNativeImageReference()
  {
@@ -85828,13 +86178,15 @@ index 5dcd4c4cf71a233f2b4700549d9fe16d640c1605..833b8502c0f5121d6d58f649de043a3b
      replayCanvasRecordingContextIfNeeded();
  
      auto* grContext = this->grContext();
-@@ -320,6 +525,20 @@ RefPtr<NativeImage> ImageBufferSkiaAcceleratedBackend::createNativeImageReferenc
+@@ -320,6 +566,22 @@ RefPtr<NativeImage> ImageBufferSkiaAcceleratedBackend::createNativeImageReferenc
  
  void ImageBufferSkiaAcceleratedBackend::getPixelBuffer(const IntRect& srcRect, PixelBuffer& destination)
  {
 +#if USE(SUMMIT)
 +    if (m_rasterThreadHaiku) {
++        ensureRasterSurfaceAfterContextLossHaiku();
 +        SkiaCanvasRasterQueue::dispatchSync([&, recording = takeRasterRecordingHaiku()](GrDirectContext* grContext) mutable {
++            grContext = SkiaCanvasRasterQueue::contextForSurface(*m_surface, grContext);
 +            replayOnRasterThreadHaiku(*m_surface, grContext, WTF::move(recording));
 +            if (grContext)
 +                ImageBufferSkiaSurfaceBackend::getPixelBuffer(srcRect, destination);
@@ -85849,13 +86201,15 @@ index 5dcd4c4cf71a233f2b4700549d9fe16d640c1605..833b8502c0f5121d6d58f649de043a3b
      if (!PlatformDisplay::sharedDisplay().skiaGLContext()->makeContextCurrent())
          return;
  
-@@ -331,6 +550,20 @@ void ImageBufferSkiaAcceleratedBackend::getPixelBuffer(const IntRect& srcRect, P
+@@ -331,6 +593,22 @@ void ImageBufferSkiaAcceleratedBackend::getPixelBuffer(const IntRect& srcRect, P
  
  void ImageBufferSkiaAcceleratedBackend::putPixelBuffer(const PixelBufferSourceView& pixelBuffer, const IntRect& srcRect, const IntPoint& destPoint, AlphaPremultiplication destFormat)
  {
 +#if USE(SUMMIT)
 +    if (m_rasterThreadHaiku) {
++        ensureRasterSurfaceAfterContextLossHaiku();
 +        SkiaCanvasRasterQueue::dispatchSync([&, recording = takeRasterRecordingHaiku()](GrDirectContext* grContext) mutable {
++            grContext = SkiaCanvasRasterQueue::contextForSurface(*m_surface, grContext);
 +            replayOnRasterThreadHaiku(*m_surface, grContext, WTF::move(recording));
 +            if (grContext)
 +                ImageBufferSkiaSurfaceBackend::putPixelBuffer(pixelBuffer, srcRect, destPoint, destFormat);
@@ -85870,7 +86224,7 @@ index 5dcd4c4cf71a233f2b4700549d9fe16d640c1605..833b8502c0f5121d6d58f649de043a3b
      if (!PlatformDisplay::sharedDisplay().skiaGLContext()->makeContextCurrent())
          return;
  
-@@ -340,6 +573,139 @@ void ImageBufferSkiaAcceleratedBackend::putPixelBuffer(const PixelBufferSourceVi
+@@ -340,6 +618,145 @@ void ImageBufferSkiaAcceleratedBackend::putPixelBuffer(const PixelBufferSourceVi
      ImageBufferSkiaSurfaceBackend::putPixelBuffer(pixelBuffer, srcRect, destPoint, destFormat);
  }
  
@@ -85923,11 +86277,13 @@ index 5dcd4c4cf71a233f2b4700549d9fe16d640c1605..833b8502c0f5121d6d58f649de043a3b
 +
 +void ImageBufferSkiaAcceleratedBackend::flushContextOnRasterThreadHaiku()
 +{
++    ensureRasterSurfaceAfterContextLossHaiku();
 +    COUNT_CANVAS_EVENT_HAIKU(Flush);
 +    auto recording = takeRasterRecordingHaiku();
 +    if (!recording.picture)
 +        return;
 +    SkiaCanvasRasterQueue::dispatch([surface = m_surface, recording = WTF::move(recording)](GrDirectContext* grContext) mutable {
++        grContext = SkiaCanvasRasterQueue::contextForSurface(*surface, grContext);
 +        replayOnRasterThreadHaiku(*surface, grContext, WTF::move(recording));
 +        if (grContext)
 +            grContext->flushAndSubmit(surface.get(), GrSyncCpu::kNo);
@@ -85937,6 +86293,7 @@ index 5dcd4c4cf71a233f2b4700549d9fe16d640c1605..833b8502c0f5121d6d58f649de043a3b
 +
 +void ImageBufferSkiaAcceleratedBackend::prepareForDisplayOnRasterThreadHaiku()
 +{
++    ensureRasterSurfaceAfterContextLossHaiku();
 +    COUNT_CANVAS_EVENT_HAIKU(Prepare);
 +    if (!m_layerContentsDisplayDelegate) {
 +        COUNT_CANVAS_EVENT_HAIKU(PrepareNoDelegate);
@@ -85954,6 +86311,7 @@ index 5dcd4c4cf71a233f2b4700549d9fe16d640c1605..833b8502c0f5121d6d58f649de043a3b
 +    auto image = createSkiaCanvasRasterPromiseImage(frame.copyRef(), m_surface->imageInfo(), threadSafeGrContext);
 +#endif
 +    SkiaCanvasRasterQueue::dispatch([surface = m_surface, recording = takeRasterRecordingHaiku(), frame = WTF::move(frame)](GrDirectContext* grContext) mutable {
++        grContext = SkiaCanvasRasterQueue::contextForSurface(*surface, grContext);
 +        replayOnRasterThreadHaiku(*surface, grContext, WTF::move(recording));
 +        if (!grContext) {
 +            frame->complete(nullptr, nullptr);
@@ -85979,11 +86337,13 @@ index 5dcd4c4cf71a233f2b4700549d9fe16d640c1605..833b8502c0f5121d6d58f649de043a3b
 +
 +RefPtr<NativeImage> ImageBufferSkiaAcceleratedBackend::createNativeImageReferenceOnRasterThreadHaiku()
 +{
++    ensureRasterSurfaceAfterContextLossHaiku();
 +    // This thread uses the image now: the raster thread draws what is
 +    // pending and waits for the GPU, and this thread borrows the texture.
 +    sk_sp<SkImage> rasterImage;
 +    GrBackendTexture texture;
 +    SkiaCanvasRasterQueue::dispatchSync([&, recording = takeRasterRecordingHaiku()](GrDirectContext* grContext) mutable {
++        grContext = SkiaCanvasRasterQueue::contextForSurface(*m_surface, grContext);
 +        replayOnRasterThreadHaiku(*m_surface, grContext, WTF::move(recording));
 +        if (!grContext)
 +            return;
@@ -86011,7 +86371,7 @@ index 5dcd4c4cf71a233f2b4700549d9fe16d640c1605..833b8502c0f5121d6d58f649de043a3b
  RefPtr<GraphicsLayerContentsDisplayDelegate> ImageBufferSkiaAcceleratedBackend::layerContentsDisplayDelegate() const
  {
 diff --git a/Source/WebCore/platform/graphics/skia/ImageBufferSkiaAcceleratedBackend.h b/Source/WebCore/platform/graphics/skia/ImageBufferSkiaAcceleratedBackend.h
-index 7b5ab7b97a145a58f99873e6f4095a9a3d74599a..c0a53daba616dcdd60234271b1b43099ca1707ef 100644
+index 7b5ab7b97a145a58f99873e6f4095a9a3d74599a..34aef51e49002158629c4bd394e2b6369ca062f2 100644
 --- a/Source/WebCore/platform/graphics/skia/ImageBufferSkiaAcceleratedBackend.h
 +++ b/Source/WebCore/platform/graphics/skia/ImageBufferSkiaAcceleratedBackend.h
 @@ -38,6 +38,10 @@ WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_END
@@ -86025,12 +86385,13 @@ index 7b5ab7b97a145a58f99873e6f4095a9a3d74599a..c0a53daba616dcdd60234271b1b43099
  
  class GraphicsContextSkia;
  class SkiaSwitchableCanvas;
-@@ -66,9 +70,30 @@ private:
+@@ -66,9 +70,33 @@ private:
      void putPixelBuffer(const PixelBufferSourceView&, const IntRect& srcRect, const IntPoint& destPoint, AlphaPremultiplication destFormat) final;
  
      GrDirectContext* grContext() const;
 +#if USE(SUMMIT)
 +    bool ensureSurfaceAfterContextLossHaiku();
++    bool ensureRasterSurfaceAfterContextLossHaiku();
 +    sk_sp<GrDirectContext> m_surfaceContextHaiku;
 +    RefPtr<GLContextState> m_surfaceStateHaiku;
 +#endif
@@ -86051,6 +86412,8 @@ index 7b5ab7b97a145a58f99873e6f4095a9a3d74599a..c0a53daba616dcdd60234271b1b43099
 +    void prepareForDisplayOnRasterThreadHaiku();
 +    RefPtr<NativeImage> createNativeImageReferenceOnRasterThreadHaiku();
 +    bool m_rasterThreadHaiku { false };
++    // The raster thread's context generation the surface is of.
++    unsigned m_rasterGenerationHaiku { 0 };
 +#endif
 +
  #if USE(COORDINATED_GRAPHICS)
@@ -86342,10 +86705,10 @@ index 776466ea87d3d721d32ac4e52db702bb2b544e46..4676d25201678938d0e71e49b4cf7dad
  }
 diff --git a/Source/WebCore/platform/graphics/skia/SkiaCanvasRasterQueue.cpp b/Source/WebCore/platform/graphics/skia/SkiaCanvasRasterQueue.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..615e9f90e047628d8e6b471b5058a64b6d09b41a
+index 0000000000000000000000000000000000000000..d8b5e32cfa0dc554c9f1f7f8a297f3c1c6d45729
 --- /dev/null
 +++ b/Source/WebCore/platform/graphics/skia/SkiaCanvasRasterQueue.cpp
-@@ -0,0 +1,357 @@
+@@ -0,0 +1,398 @@
 +/*
 + * Copyright (C) 2026 air/OS contributors.
 + *
@@ -86371,6 +86734,7 @@ index 0000000000000000000000000000000000000000..615e9f90e047628d8e6b471b5058a64b
 +#include "GLContext.h"
 +#include "GLFence.h"
 +#include "PlatformDisplay.h"
++#include "SkiaShaderSamplingSummit.h"
 +#include "SkiaUtilities.h"
 +#if USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER)
 +#include "CoordinatedPlatformLayerBuffer.h"
@@ -86379,6 +86743,7 @@ index 0000000000000000000000000000000000000000..615e9f90e047628d8e6b471b5058a64b
 +#endif
 +#include <cstdlib>
 +#include <array>
++#include <atomic>
 +#include <cstring>
 +#include <wtf/NeverDestroyed.h>
 +#include <wtf/Vector.h>
@@ -86389,6 +86754,7 @@ index 0000000000000000000000000000000000000000..615e9f90e047628d8e6b471b5058a64b
 +#include <skia/core/SkImageInfo.h>
 +#include <skia/core/SkPicture.h>
 +#include <skia/core/SkShader.h>
++#include <skia/core/SkSurface.h>
 +#include <skia/utils/SkNWayCanvas.h>
 +#include <skia/gpu/ganesh/GrContextThreadSafeProxy.h>
 +#include <skia/gpu/ganesh/GrDirectContext.h>
@@ -86422,13 +86788,51 @@ index 0000000000000000000000000000000000000000..615e9f90e047628d8e6b471b5058a64b
 +    return queue.get();
 +}
 +
++static std::atomic<unsigned> s_contextGeneration;
++
 +static GrDirectContext* currentContext()
 +{
 +    auto& display = PlatformDisplay::sharedDisplay();
++    // SUMMIT_CANVAS_RASTER_LOSE_AFTER=N (a test): the raster thread's context
++    // is marked lost at its Nth task, as a GPU reset loses it (and the
++    // contexts it shares objects with).
++    static const unsigned loseAfter = [] {
++        const char* value = std::getenv("SUMMIT_CANVAS_RASTER_LOSE_AFTER");
++        return value ? static_cast<unsigned>(std::strtoul(value, nullptr, 10)) : 0u;
++    }();
++    static unsigned tasks;
++    if (loseAfter && ++tasks == loseAfter) {
++        if (auto* context = display.skiaGLContext()) {
++            WTFLogAlways("Summit canvas: marking the raster thread's GL context lost (SUMMIT_CANVAS_RASTER_LOSE_AFTER)");
++            context->resourceState().markLost();
++        }
++    }
++    // skiaGLContext() replaces a lost context with a new one.
 +    auto* glContext = display.skiaGLContext();
 +    if (!glContext || !glContext->makeContextCurrent())
 +        return nullptr;
-+    return display.skiaGrContext();
++    auto* grContext = display.skiaGrContext();
++    // The raster thread's only: held so that a new context is never at the
++    // address of the one before.
++    static NeverDestroyed<sk_sp<GrDirectContext>> s_lastContext;
++    if (grContext && grContext != s_lastContext.get().get()) {
++        if (s_lastContext.get())
++            s_contextGeneration.fetch_add(1);
++        s_lastContext.get() = sk_ref_sp(grContext);
++    }
++    return grContext;
++}
++
++unsigned contextGeneration()
++{
++    return s_contextGeneration.load();
++}
++
++GrDirectContext* contextForSurface(SkSurface& surface, GrDirectContext* grContext)
++{
++    if (!grContext || grContext->abandoned() || surface.recordingContext() != grContext)
++        return nullptr;
++    return grContext;
 +}
 +
 +void dispatch(Function<void(GrDirectContext*)>&& function)
@@ -86537,15 +86941,15 @@ index 0000000000000000000000000000000000000000..615e9f90e047628d8e6b471b5058a64b
 +        SkNWayCanvas::onDrawEdgeAAImageSet2(entries.span().data(), count, dstClips, preViewMatrices, sampling, paint, constraint);
 +    }
 +
-+    // A pattern of a GPU image (createPattern() of another canvas). As in
-+    // SkiaReplayCanvas, the shader's sampling options are not recoverable.
++    // A pattern of a GPU image (createPattern() of another canvas), with the
++    // sampling it was made with.
 +    sk_sp<SkShader> borrowedShader(const SkShader* shader)
 +    {
 +        SkMatrix localMatrix;
 +        std::array<SkTileMode, 2> modes;
 +        auto* image = shader ? shader->isAImage(&localMatrix, modes.data()) : nullptr;
 +        auto image2 = borrowed(image);
-+        return image2 ? image2->makeShader(modes[0], modes[1], SkSamplingOptions(SkFilterMode::kLinear), &localMatrix) : nullptr;
++        return image2 ? image2->makeShader(modes[0], modes[1], imageShaderSamplingSummit(shader), &localMatrix) : nullptr;
 +    }
 +
 +    const SkPaint& paintFor(const SkPaint& paint, SkPaint& storage)
@@ -86705,10 +87109,10 @@ index 0000000000000000000000000000000000000000..615e9f90e047628d8e6b471b5058a64b
 +#endif // USE(SKIA) && USE(SUMMIT)
 diff --git a/Source/WebCore/platform/graphics/skia/SkiaCanvasRasterQueue.h b/Source/WebCore/platform/graphics/skia/SkiaCanvasRasterQueue.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..9d1a9014b2a70914b50b2f9c646633a4d24c5a7d
+index 0000000000000000000000000000000000000000..0ee8e19e890e23f689b1cf412d4daec24d7dbe3d
 --- /dev/null
 +++ b/Source/WebCore/platform/graphics/skia/SkiaCanvasRasterQueue.h
-@@ -0,0 +1,122 @@
+@@ -0,0 +1,132 @@
 +/*
 + * Copyright (C) 2026 air/OS contributors.
 + *
@@ -86745,6 +87149,7 @@ index 0000000000000000000000000000000000000000..9d1a9014b2a70914b50b2f9c646633a4
 +class GrDirectContext;
 +class SkCanvas;
 +class SkPicture;
++class SkSurface;
 +struct SkImageInfo;
 +
 +namespace WebCore {
@@ -86770,6 +87175,15 @@ index 0000000000000000000000000000000000000000..9d1a9014b2a70914b50b2f9c646633a4
 +// it gets that context's GrDirectContext, or null when there is none.
 +void dispatch(Function<void(GrDirectContext*)>&&);
 +void dispatchSync(Function<void(GrDirectContext*)>&&);
++
++// Goes up each time the raster thread's context is replaced (its GL context
++// was lost: a GPU reset, a driver restart). Surfaces of the context before
++// are dead: their canvases make new ones (summit#307).
++unsigned contextGeneration();
++
++// The context a function was given, when the surface is of it; else null
++// (the surface is of a lost context: nothing can be drawn into it).
++GrDirectContext* contextForSurface(SkSurface&, GrDirectContext*);
 +
 +// Lets go of GPU objects of the raster thread's context on that thread (a
 +// Ganesh object may only die on the thread of its context).
@@ -86983,7 +87397,7 @@ index c2d6ac748ed19ad7daf8887b9678a32eef10e3f5..fe37d9cd2eb6e86e800aa4a139872616
  
  } // namespace WebCore
 diff --git a/Source/WebCore/platform/graphics/skia/SkiaPaintingEngine.cpp b/Source/WebCore/platform/graphics/skia/SkiaPaintingEngine.cpp
-index ffcff7e0b02bdf8599d7b8f245f3323f2f2743cd..1190d404eae47ddd9fa5d3c81fce49768f7314d6 100644
+index ffcff7e0b02bdf8599d7b8f245f3323f2f2743cd..812bf832a3732c8aff906435935396c2fd81f0d2 100644
 --- a/Source/WebCore/platform/graphics/skia/SkiaPaintingEngine.cpp
 +++ b/Source/WebCore/platform/graphics/skia/SkiaPaintingEngine.cpp
 @@ -33,6 +33,9 @@
@@ -87277,7 +87691,24 @@ index ffcff7e0b02bdf8599d7b8f245f3323f2f2743cd..1190d404eae47ddd9fa5d3c81fce4976
  
          return;
      }
-@@ -109,7 +366,18 @@ void SkiaPaintingEngine::paintIntoGraphicsContext(const GraphicsLayer& layer, Gr
+@@ -88,6 +345,16 @@ SkiaPaintingEngine::SkiaPaintingEngine(sk_sp<GrContextThreadSafeProxy>&& threadS
+ 
+ SkiaPaintingEngine::~SkiaPaintingEngine() = default;
+ 
++#if USE(SUMMIT)
++void SkiaPaintingEngine::setThreadSafeGrContextSummit(sk_sp<GrContextThreadSafeProxy>&& threadSafeGrContext)
++{
++    ASSERT(isMainThread());
++    m_threadSafeGrContext = WTF::move(threadSafeGrContext);
++    m_cachedImageFingerprint = 0;
++    m_cachedGPUAtlases.clear();
++}
++#endif
++
+ std::unique_ptr<SkiaPaintingEngine> SkiaPaintingEngine::create(sk_sp<GrContextThreadSafeProxy>&& threadSafeGrContext)
+ {
+     return makeUnique<SkiaPaintingEngine>(WTF::move(threadSafeGrContext));
+@@ -109,7 +376,18 @@ void SkiaPaintingEngine::paintIntoGraphicsContext(const GraphicsLayer& layer, Gr
  
      context.translate(-dirtyRect.x(), -dirtyRect.y());
      context.scale(contentsScale);
@@ -87296,7 +87727,7 @@ index ffcff7e0b02bdf8599d7b8f245f3323f2f2743cd..1190d404eae47ddd9fa5d3c81fce4976
  }
  
  Ref<CoordinatedTileBuffer> SkiaPaintingEngine::createBuffer(RenderingMode renderingMode, const IntSize& size, bool contentsOpaque) const
-@@ -247,11 +515,20 @@ Ref<SkiaRecordingResult> SkiaPaintingEngine::record(const GraphicsLayerCoordinat
+@@ -247,11 +525,20 @@ Ref<SkiaRecordingResult> SkiaPaintingEngine::record(const GraphicsLayerCoordinat
      return result;
  }
  
@@ -87317,7 +87748,7 @@ index ffcff7e0b02bdf8599d7b8f245f3323f2f2743cd..1190d404eae47ddd9fa5d3c81fce4976
  
      auto renderingMode = recording->renderingMode();
  #if USE(TEXTURE_MAPPER)
-@@ -259,10 +536,38 @@ Ref<CoordinatedTileBuffer> SkiaPaintingEngine::replay(const GraphicsLayerCoordin
+@@ -259,10 +546,38 @@ Ref<CoordinatedTileBuffer> SkiaPaintingEngine::replay(const GraphicsLayerCoordin
  #else
      auto bufferSize = renderingMode == RenderingMode::Accelerated ? tileRect.size() : dirtyRect.size();
  #endif
@@ -87357,7 +87788,7 @@ index ffcff7e0b02bdf8599d7b8f245f3323f2f2743cd..1190d404eae47ddd9fa5d3c81fce4976
          if (auto* canvas = buffer->canvas()) {
              auto replayPicture = [](const sk_sp<SkPicture>& picture, SkCanvas* canvas, const IntRect& recordRect, const IntRect& tileRect, const IntRect& dirtyRect, bool isDDLBuffer) {
                  canvas->save();
-@@ -297,9 +602,43 @@ Ref<CoordinatedTileBuffer> SkiaPaintingEngine::replay(const GraphicsLayerCoordin
+@@ -297,9 +612,43 @@ Ref<CoordinatedTileBuffer> SkiaPaintingEngine::replay(const GraphicsLayerCoordin
              WTFEndSignpost(canvas, PaintTile);
          }
  
@@ -87402,7 +87833,7 @@ index ffcff7e0b02bdf8599d7b8f245f3323f2f2743cd..1190d404eae47ddd9fa5d3c81fce4976
  
      return buffer;
  }
-@@ -310,7 +649,20 @@ unsigned SkiaPaintingEngine::numberOfCPUPaintingThreads()
+@@ -310,7 +659,20 @@ unsigned SkiaPaintingEngine::numberOfCPUPaintingThreads()
      static unsigned numberOfThreads = 0;
  
      std::call_once(onceFlag, [] {
@@ -87424,7 +87855,7 @@ index ffcff7e0b02bdf8599d7b8f245f3323f2f2743cd..1190d404eae47ddd9fa5d3c81fce4976
          if (const char* envString = getenv("WEBKIT_SKIA_CPU_PAINTING_THREADS")) {
              auto newValue = parseInteger<unsigned>(StringView::fromLatin1(envString));
 diff --git a/Source/WebCore/platform/graphics/skia/SkiaPaintingEngine.h b/Source/WebCore/platform/graphics/skia/SkiaPaintingEngine.h
-index 6600c24f0265dfae370e5c195967424f74f1ceae..6ee1786c22b0c242564777411584538ffd13df7f 100644
+index 6600c24f0265dfae370e5c195967424f74f1ceae..f714e845e3f20589c4a4ed59079947154d32d096 100644
 --- a/Source/WebCore/platform/graphics/skia/SkiaPaintingEngine.h
 +++ b/Source/WebCore/platform/graphics/skia/SkiaPaintingEngine.h
 @@ -34,6 +34,8 @@ WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_END
@@ -87447,7 +87878,7 @@ index 6600c24f0265dfae370e5c195967424f74f1ceae..6ee1786c22b0c242564777411584538f
  class SkiaPaintingEngine {
      WTF_MAKE_TZONE_ALLOCATED(SkiaPaintingEngine);
      WTF_MAKE_NONCOPYABLE(SkiaPaintingEngine);
-@@ -64,11 +70,26 @@ public:
+@@ -64,11 +70,31 @@ public:
      static bool shouldUseDMABufAtlasTextures();
      static bool shouldUseLinearTileTextures();
      static bool shouldUseVivanteSuperTiledTileTextures();
@@ -87462,6 +87893,11 @@ index 6600c24f0265dfae370e5c195967424f74f1ceae..6ee1786c22b0c242564777411584538f
 +#endif
  
      const sk_sp<GrContextThreadSafeProxy>& threadSafeGrContext() const { return m_threadSafeGrContext; }
++#if USE(SUMMIT)
++    // The compositor's Skia context after its GL context was lost (main thread; tiles painting meanwhile keep the
++    // old one). The atlases kept for the old one go.
++    void setThreadSafeGrContextSummit(sk_sp<GrContextThreadSafeProxy>&&);
++#endif
  
      Ref<SkiaRecordingResult> record(const GraphicsLayerCoordinated&, const IntRect& recordRect, bool contentsOpaque, float contentsScale, unsigned dirtyTilesCount);
 +#if PLATFORM(HAIKU)
@@ -87474,7 +87910,7 @@ index 6600c24f0265dfae370e5c195967424f74f1ceae..6ee1786c22b0c242564777411584538f
  
  private:
      Ref<CoordinatedTileBuffer> createBuffer(RenderingMode, const IntSize&, bool contentsOpaque) const;
-@@ -77,6 +98,10 @@ private:
+@@ -77,6 +103,10 @@ private:
      bool tryReuseCachedAtlases(SkiaRecordingResult&, unsigned fingerprint);
  
      sk_sp<GrContextThreadSafeProxy> m_threadSafeGrContext;
@@ -87485,6 +87921,112 @@ index 6600c24f0265dfae370e5c195967424f74f1ceae..6ee1786c22b0c242564777411584538f
      const RefPtr<WorkerPool> m_paintingWorkerPool;
      const RefPtr<WorkQueue> m_uploadWorkQueue;
      unsigned m_cachedImageFingerprint { 0 };
+diff --git a/Source/WebCore/platform/graphics/skia/SkiaReplayCanvas.cpp b/Source/WebCore/platform/graphics/skia/SkiaReplayCanvas.cpp
+index 80d02bf80483a104a1ffc261616b12654ead0b92..9205410ec1a5dcae223e024784ba2f3e59f5a925 100644
+--- a/Source/WebCore/platform/graphics/skia/SkiaReplayCanvas.cpp
++++ b/Source/WebCore/platform/graphics/skia/SkiaReplayCanvas.cpp
+@@ -31,6 +31,9 @@
+ #include "GLFence.h"
+ #include "PlatformDisplay.h"
+ #include "SkiaUtilities.h"
++#if USE(SUMMIT)
++#include "SkiaShaderSamplingSummit.h"
++#endif
+ 
+ namespace WebCore {
+ 
+@@ -175,7 +178,12 @@ void SkiaReplayCanvas::invokeDrawFunctionWithPaint(const SkPaint& paint, NOESCAP
+         // FIXME: There is no way to get the SkSamplingOptions that were used to create the original shader.
+         // Add Skia API? (SkImageShader stores SkSamplingOptions but is private and not installed).
+         auto paintCopy = paint;
+-        paintCopy.setShader(wrappedImage->makeShader(mode[0], mode[1], SkSamplingOptions(), &localMatrix));
++#if USE(SUMMIT)
++        auto sampling = imageShaderSamplingSummit(shader);
++#else
++        SkSamplingOptions sampling;
++#endif
++        paintCopy.setShader(wrappedImage->makeShader(mode[0], mode[1], sampling, &localMatrix));
+         drawFunction(paintCopy);
+         return;
+     }
+@@ -191,7 +199,12 @@ void SkiaReplayCanvas::invokeDrawFunctionWithShader(const SkShader* shader, NOES
+     if (auto wrappedImage = waitForRenderingCompletionAndRewrapImageIfNeeded(image)) {
+         // FIXME: There is no way to get the SkSamplingOptions that were used to create the original shader.
+         // Add Skia API? (SkImageShader stores SkSamplingOptions but is private and not installed).
+-        auto shaderCopy = wrappedImage->makeShader(mode[0], mode[1], SkSamplingOptions(), &localMatrix);
++#if USE(SUMMIT)
++        auto sampling = imageShaderSamplingSummit(shader);
++#else
++        SkSamplingOptions sampling;
++#endif
++        auto shaderCopy = wrappedImage->makeShader(mode[0], mode[1], sampling, &localMatrix);
+         drawFunction(shaderCopy.get());
+         return;
+     }
+diff --git a/Source/WebCore/platform/graphics/skia/SkiaShaderSamplingSummit.h b/Source/WebCore/platform/graphics/skia/SkiaShaderSamplingSummit.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..728655159884d6465833c4197e15f17fed476dc9
+--- /dev/null
++++ b/Source/WebCore/platform/graphics/skia/SkiaShaderSamplingSummit.h
+@@ -0,0 +1,58 @@
++/*
++ * Copyright (C) 2026 air/OS contributors.
++ *
++ * Redistribution and use in source and binary forms, with or without
++ * modification, are permitted provided that the following conditions
++ * are met:
++ * 1. Redistributions of source code must retain the above copyright
++ *    notice, this list of conditions and the following disclaimer.
++ * 2. Redistributions in binary form must reproduce the above copyright
++ *    notice, this list of conditions and the following disclaimer in the
++ *    documentation and/or other materials provided with the distribution.
++ *
++ * THIS SOFTWARE IS PROVIDED BY THE AUTHORS ``AS IS'' AND ANY EXPRESS OR
++ * IMPLIED WARRANTIES ARE DISCLAIMED. IN NO EVENT SHALL THE AUTHORS BE LIABLE
++ * FOR ANY DAMAGES ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE.
++ */
++
++#pragma once
++
++#if USE(SKIA) && USE(SUMMIT)
++
++WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_BEGIN
++#include <skia/core/SkSamplingOptions.h>
++#include <skia/core/SkShader.h>
++// Skia's private headers: its source root is a public include directory of
++// the Skia target. SkImageShader keeps the sampling it was made with.
++#include "src/shaders/SkImageShader.h"
++#include "src/shaders/SkLocalMatrixShader.h"
++WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_END
++
++namespace WebCore {
++
++// The sampling of an image shader (createPattern() of a canvas or an image),
++// for the copy that draws a borrowed texture of the same image (summit#307):
++// a pattern drawn with a nearest-neighbour filter (imageSmoothingEnabled
++// false, image-rendering: pixelated) stays sharp. Linear when the shader is
++// not an image shader.
++inline SkSamplingOptions imageShaderSamplingSummit(const SkShader* shader)
++{
++    for (int depth = 0; shader && depth < 4; ++depth) {
++        auto* base = as_SB(shader);
++        switch (base->type()) {
++        case SkShaderBase::ShaderType::kImage:
++            return static_cast<const SkImageShader*>(base)->sampling();
++        case SkShaderBase::ShaderType::kLocalMatrix:
++            shader = static_cast<const SkLocalMatrixShader*>(base)->wrappedShader().get();
++            break;
++        default:
++            shader = nullptr;
++            break;
++        }
++    }
++    return SkSamplingOptions(SkFilterMode::kLinear);
++}
++
++} // namespace WebCore
++
++#endif // USE(SKIA) && USE(SUMMIT)
 diff --git a/Source/WebCore/platform/graphics/skia/SkiaSystemFallbackFontCache.cpp b/Source/WebCore/platform/graphics/skia/SkiaSystemFallbackFontCache.cpp
 index 224f9c34c485e2b28bde8d457d9ef1938e6f1669..0ae5d374609b51f2491a05afbc0f97ddab859be7 100644
 --- a/Source/WebCore/platform/graphics/skia/SkiaSystemFallbackFontCache.cpp
@@ -139384,6 +139926,520 @@ index 0000000000000000000000000000000000000000..9028ac92d50c26aa2ccbbb2d773a06e1
 +} // namespace WebKit
 +
 +#endif
+diff --git a/Source/WebKit/Platform/summit/SummitContentBlockerWPE.cpp b/Source/WebKit/Platform/summit/SummitContentBlockerWPE.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..76b7a8f86000e72ca2be99e46d72f6f316423bce
+--- /dev/null
++++ b/Source/WebKit/Platform/summit/SummitContentBlockerWPE.cpp
+@@ -0,0 +1,407 @@
++/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
++
++#include "config.h"
++#include "SummitContentBlockerWPE.h"
++
++#if ENABLE(CONTENT_EXTENSIONS) && USE(SUMMIT) && PLATFORM(WPE)
++
++#include "APIContentRuleList.h"
++#include "APIContentRuleListStore.h"
++#include "APINavigation.h"
++#include "APINavigationAction.h"
++#include "APIPageConfiguration.h"
++#include "APIWebsitePolicies.h"
++#include "WebCompiledContentRuleList.h"
++#include "WebFrameProxy.h"
++#include "WebPageProxy.h"
++#include "WebProcessPool.h"
++#include "WebUserContentControllerProxy.h"
++#include <WebCore/ContentExtensionError.h>
++#include <WebCore/ContentExtensionParser.h>
++#include <WebCore/ContentRuleListResults.h>
++#include <glib.h>
++#include <wtf/FastMalloc.h>
++#include <wtf/FileSystem.h>
++#include <wtf/MonotonicTime.h>
++#include <wtf/NeverDestroyed.h>
++#include <wtf/RunLoop.h>
++#include <wtf/text/MakeString.h>
++
++namespace WebKit {
++
++SummitContentBlockerWPE& SummitContentBlockerWPE::singleton()
++{
++    ASSERT(RunLoop::isMain());
++    static NeverDestroyed<SummitContentBlockerWPE> blocker;
++    return blocker.get();
++}
++
++void SummitContentBlockerWPE::releaseCompileMemory()
++{
++    // What a compile took (hundreds of megabytes for a list of a hundred
++    // thousand rules) goes back to the system; the compiling thread is idle
++    // by then. Phones have little memory to spare.
++    RunLoop::mainSingleton().dispatchAfter(3_s, [] {
++        WTF::releaseFastMallocFreeMemory();
++    });
++}
++
++void SummitContentBlockerWPE::ready(const String& identifier, RefPtr<API::ContentRuleList>&& list, std::error_code error, Ready&& answer, double seconds)
++{
++    if (list && !error) {
++        const auto& data = list->compiledRuleList().data();
++        int64_t size = data.actionsSize + data.urlFiltersBytecodeSize + data.topURLFiltersBytecodeSize + data.frameURLFiltersBytecodeSize;
++        m_lists.set(identifier, list.releaseNonNull());
++        // A list compiled again replaces the one pages have.
++        if (m_active.contains(identifier))
++            applyEverywhere();
++        answer({ }, size, seconds);
++        return;
++    }
++    answer(error ? String::fromUTF8(error.message().c_str()) : "not compiled"_s, 0, seconds);
++}
++
++void SummitContentBlockerWPE::compile(const String& storePath, const String& identifier, String&& json, Ready&& answer)
++{
++    ASSERT(RunLoop::isMain());
++    if (json.isEmpty() || storePath.isEmpty() || identifier.isEmpty()) {
++        ready(identifier, nullptr, WebCore::ContentExtensions::ContentExtensionError::JSONInvalid, WTF::move(answer), 0);
++        return;
++    }
++    // Lists without element hiding are parsed off this thread: WebKit only
++    // parses on the main thread to check CSS selectors, and a list of a
++    // hundred thousand rules takes seconds.
++    auto selectors = json.contains("\"css-display-none\""_s) ? WebCore::ContentExtensions::CSSSelectorsAllowed::Yes : WebCore::ContentExtensions::CSSSelectorsAllowed::No;
++    auto path = FileSystem::pathByAppendingComponent(storePath, makeString("ContentRuleList-"_s, FileSystem::encodeForFileName(identifier)));
++    auto start = MonotonicTime::now();
++    // A store for one operation: its work queue's thread, which parsed and
++    // compiled, ends and leaves its memory to be reclaimed.
++    API::ContentRuleListStore::storeWithPath(storePath)->compileContentRuleListFile(WTF::move(path), String { identifier }, WTF::move(json), selectors,
++        [this, identifier, answer = WTF::move(answer), start](RefPtr<API::ContentRuleList> list, std::error_code error) mutable {
++            ready(identifier, WTF::move(list), error, WTF::move(answer), (MonotonicTime::now() - start).seconds());
++            releaseCompileMemory();
++        });
++}
++
++void SummitContentBlockerWPE::lookUp(const String& storePath, const String& identifier, Ready&& answer)
++{
++    ASSERT(RunLoop::isMain());
++    if (storePath.isEmpty() || identifier.isEmpty()) {
++        ready(identifier, nullptr, API::ContentRuleListStore::Error::LookupFailed, WTF::move(answer), 0);
++        return;
++    }
++    auto start = MonotonicTime::now();
++    API::ContentRuleListStore::storeWithPath(storePath)->lookupContentRuleList(String { identifier },
++        [this, identifier, answer = WTF::move(answer), start](RefPtr<API::ContentRuleList> list, std::error_code error) mutable {
++            ready(identifier, WTF::move(list), error, WTF::move(answer), (MonotonicTime::now() - start).seconds());
++        });
++}
++
++void SummitContentBlockerWPE::remove(const String& storePath, const String& identifier)
++{
++    ASSERT(RunLoop::isMain());
++    if (storePath.isEmpty() || identifier.isEmpty())
++        return;
++    if (m_active.contains(identifier)) {
++        m_active.removeAll(identifier);
++        applyEverywhere();
++    }
++    m_lists.remove(identifier);
++    API::ContentRuleListStore::storeWithPath(storePath)->removeContentRuleList(String { identifier }, [](std::error_code) { });
++}
++
++void SummitContentBlockerWPE::setActive(Vector<String>&& identifiers)
++{
++    ASSERT(RunLoop::isMain());
++    Vector<String> active;
++    for (auto& identifier : identifiers) {
++        if (m_lists.contains(identifier) && !active.contains(identifier))
++            active.append(identifier);
++    }
++    if (active == m_active)
++        return;
++    m_active = WTF::move(active);
++    applyEverywhere();
++}
++
++void SummitContentBlockerWPE::setSitePolicy(const String& policy, const String& site, int32_t value)
++{
++    ASSERT(RunLoop::isMain());
++    if (policy.isEmpty() || site.isEmpty())
++        return;
++    auto& sites = m_sitePolicies.ensure(policy, [] { return HashMap<String, int32_t> { }; }).iterator->value;
++    if (value < 0)
++        sites.remove(site.convertToASCIILowercase());
++    else
++        sites.set(site.convertToASCIILowercase(), value);
++}
++
++std::optional<int32_t> SummitContentBlockerWPE::sitePolicyForHost(const String& policy, const String& host) const
++{
++    auto sites = m_sitePolicies.find(policy);
++    if (sites == m_sitePolicies.end() || sites->value.isEmpty())
++        return std::nullopt;
++    // example.com covers www.example.com and its other subdomains; "*" is
++    // the default (WebViewContextHaiku::sitePolicyForHost and sitePolicy).
++    String name = host.convertToASCIILowercase();
++    while (!name.isEmpty()) {
++        if (auto found = sites->value.find(name); found != sites->value.end())
++            return found->value;
++        auto dot = name.find('.');
++        if (dot == notFound)
++            break;
++        name = name.substring(dot + 1);
++    }
++    if (auto fallback = sites->value.find("*"_s); fallback != sites->value.end())
++        return fallback->value;
++    return std::nullopt;
++}
++
++void SummitContentBlockerWPE::setEventHandler(EventHandler&& handler)
++{
++    ASSERT(RunLoop::isMain());
++    m_eventHandler = WTF::move(handler);
++}
++
++void SummitContentBlockerWPE::apply(WebUserContentControllerProxy& controller)
++{
++    Vector<String> stale;
++    for (auto& entry : controller.contentExtensionRules()) {
++        auto* list = m_lists.get(entry.key);
++        if (list && (!m_active.contains(entry.key) || list != entry.value.first.ptr()))
++            stale.append(entry.key);
++    }
++    for (auto& name : stale)
++        controller.removeContentRuleList(name);
++    for (auto& name : m_active) {
++        if (controller.contentExtensionRules().contains(name))
++            continue;
++        if (RefPtr list = m_lists.get(name))
++            controller.addContentRuleList(*list);
++    }
++}
++
++static bool isExtensionPageWPE(WebPageProxy& page)
++{
++#if ENABLE(WK_WEB_EXTENSIONS)
++    return !page.configuration().requiredWebExtensionBaseURL().isEmpty();
++#else
++    UNUSED_PARAM(page);
++    return false;
++#endif
++}
++
++void SummitContentBlockerWPE::addPage(WebPageProxy& page)
++{
++    ASSERT(RunLoop::isMain());
++    if (isExtensionPageWPE(page))
++        return;
++    // Kept for later changes of the lists, also while none are in use (the
++    // compiled lists are looked up after the first pages exist).
++    Ref controller = page.configuration().userContentController();
++    m_controllers.add(controller.get());
++    Ref workers = page.configuration().processPool().userContentControllerForRemoteWorkers();
++    m_controllers.add(workers.get());
++    if (m_active.isEmpty() && m_lists.isEmpty())
++        return;
++    apply(controller);
++    // Its service workers.
++    apply(workers);
++}
++
++void SummitContentBlockerWPE::applyEverywhere()
++{
++    for (auto& controller : m_controllers)
++        apply(controller);
++    for (auto& pool : WebProcessPool::allProcessPools())
++        apply(pool->userContentControllerForRemoteWorkers());
++}
++
++RefPtr<API::WebsitePolicies> SummitContentBlockerWPE::navigationPolicies(WebPageProxy& page, API::NavigationAction& action, API::WebsitePolicies* given)
++{
++    ASSERT(RunLoop::isMain());
++    RefPtr<API::WebsitePolicies> policies = given;
++    // The lists a main-frame navigation leaves off: every one when the
++    // blocker is off for the site; at Standard the "-aggressive" ones and
++    // the marker that tells WebCore to spare the site's own requests
++    // (ContentExtensionsBackend's Summit pass); the cookie notice and
++    // annoyance groups where the user shows them. Frames and subresources
++    // follow the main frame's choice. As UIProcess/haiku/WebView.cpp does.
++    if (m_active.isEmpty() || isExtensionPageWPE(page) || !action.targetFrame() || !action.targetFrame()->isMainFrame()
++        || !action.request().url().protocolIsInHTTPFamily())
++        return policies;
++    const auto host = action.request().url().host().toString();
++    int32_t blockingLevel = sitePolicyForHost("content-blocker"_s, host).value_or(1);
++    bool contentBlockerOff = !blockingLevel;
++    bool cookieNoticesShown = sitePolicyForHost("cookie-notices"_s, host) == 0;
++    bool annoyancesShown = sitePolicyForHost("annoyances"_s, host) == 0;
++    HashSet<String> off;
++    for (auto& identifier : m_active) {
++        if (contentBlockerOff || (blockingLevel < 2 && identifier.endsWith("-aggressive"_s))
++            || (cookieNoticesShown && identifier.startsWith("summit-cookies-"_s))
++            || (annoyancesShown && identifier.startsWith("summit-annoyances-"_s)))
++            off.add(identifier);
++    }
++    if (!contentBlockerOff && blockingLevel < 2)
++        off.add(standardLevelMarker());
++    // A copy: the policies the application gave may be shared.
++    policies = policies ? policies->copy() : page.configuration().defaultWebsitePolicies().copy();
++    policies->setContentExtensionEnablement({ WebCore::ContentExtensionDefaultEnablement::Enabled, WTF::move(off) });
++    return policies;
++}
++
++void SummitContentBlockerWPE::sendEvent(WebPageProxy& page, const String& kind, const URL& url, const String& list, const String& type, const String& cname)
++{
++    if (!m_eventHandler)
++        return;
++    URL plain = url;
++    plain.removeCredentials();
++    URL plainPage { page.currentURL() };
++    plainPage.removeCredentials();
++    m_eventHandler(page.identifier().toUInt64(), kind, plain.string(), list, type, cname, plainPage.string());
++}
++
++void SummitContentBlockerWPE::contentRuleListNotification(WebPageProxy& page, const URL& url, const WebCore::ContentRuleListResults& results)
++{
++    ASSERT(RunLoop::isMain());
++    // What Summit's lists did on the page (#319): WebCore's Summit pass adds
++    // the request's type ("summit:type:"), a cookie notice hidden
++    // ("summit:hidden") and a cloaked tracker ("summit:cloaked:<cname>").
++    for (auto& [identifier, result] : results.results) {
++        if (!identifier.startsWith("summit-"_s))
++            continue;
++        String kind, type, cname;
++        for (auto& notification : result.notifications) {
++            if (notification.startsWith("summit:type:"_s))
++                type = notification.substring(12);
++            else if (notification == "summit:hidden"_s)
++                kind = "hidden"_s;
++            else if (notification == "summit:cookies"_s)
++                kind = "cookies"_s;
++            else if (notification.startsWith("summit:cloaked:"_s)) {
++                kind = "cloaked"_s;
++                cname = notification.substring(15);
++            }
++        }
++        if (kind.isEmpty())
++            kind = result.redirected ? "redirected"_s : result.blockedLoad ? "blocked"_s : String();
++        if (kind.isEmpty())
++            continue;
++        sendEvent(page, kind, url, identifier, type, cname);
++    }
++}
++
++void SummitContentBlockerWPE::navigationCommitted(WebPageProxy& page, API::Navigation* navigation)
++{
++    // The page's address was upgraded to HTTPS (HTTPS-first, #342).
++    if (!navigation)
++        return;
++    const auto& original = navigation->originalRequest().url();
++    const auto& current = navigation->currentRequest().url();
++    if (original.protocolIs("http"_s) && current.protocolIs("https"_s) && original.host() == current.host())
++        sendEvent(page, "https"_s, current, { }, "document"_s, { });
++}
++
++} // namespace WebKit
++
++using WebKit::SummitContentBlockerWPE;
++
++// The application's side (libsummit's ContentBlockerJni.cpp, through
++// dlsym): any thread; the work and the callbacks run on the main thread.
++typedef void (*WebKitSummitContentRuleListReadyFunc)(guint64 request, const char* error, gint64 size, double seconds, gpointer userData);
++typedef void (*WebKitSummitProtectionEventFunc)(guint64 page, const char* kind, const char* url, const char* list, const char* type,
++    const char* cname, const char* pageURL, gpointer userData);
++// Exported by webkitglib-symbols.map (webkit_*).
++#define SUMMIT_BLOCKER_EXPORT __attribute__((visibility("default")))
++extern "C" {
++SUMMIT_BLOCKER_EXPORT void webkit_summit_content_blocker_compile(const char* storePath, const char* identifier, const char* sourcePath, guint64 request,
++    WebKitSummitContentRuleListReadyFunc, gpointer userData);
++SUMMIT_BLOCKER_EXPORT void webkit_summit_content_blocker_look_up(const char* storePath, const char* identifier, guint64 request,
++    WebKitSummitContentRuleListReadyFunc, gpointer userData);
++SUMMIT_BLOCKER_EXPORT void webkit_summit_content_blocker_remove(const char* storePath, const char* identifier);
++SUMMIT_BLOCKER_EXPORT void webkit_summit_content_blocker_set_lists(const char* const* identifiers, gsize count);
++SUMMIT_BLOCKER_EXPORT void webkit_summit_content_blocker_set_site_policy(const char* policy, const char* site, gint32 value);
++SUMMIT_BLOCKER_EXPORT void webkit_summit_content_blocker_set_event_handler(WebKitSummitProtectionEventFunc, gpointer userData);
++}
++
++static void onMainThreadWPE(Function<void()>&& operation)
++{
++    if (RunLoop::isMain())
++        operation();
++    else
++        RunLoop::mainSingleton().dispatch(WTF::move(operation));
++}
++
++static String fromC(const char* text)
++{
++    return String::fromUTF8(text ? text : "").isolatedCopy();
++}
++
++static SummitContentBlockerWPE::Ready readyCallback(guint64 request, WebKitSummitContentRuleListReadyFunc callback, gpointer userData)
++{
++    return [request, callback, userData](const String& error, int64_t size, double seconds) {
++        if (callback)
++            callback(request, error.isEmpty() ? nullptr : error.utf8().legacyCStringPointer(), size, seconds, userData);
++    };
++}
++
++void webkit_summit_content_blocker_compile(const char* storePath, const char* identifier, const char* sourcePath, guint64 request,
++    WebKitSummitContentRuleListReadyFunc callback, gpointer userData)
++{
++    // A list of a hundred thousand rules is some 25 MB: read here, on the
++    // caller's thread, not on the engine's.
++    String json;
++    if (auto contents = FileSystem::readEntireFile(String::fromUTF8(sourcePath ? sourcePath : "")))
++        json = String::fromUTF8(contents->span());
++    onMainThreadWPE([store = fromC(storePath), identifier = fromC(identifier), json = WTF::move(json), answer = readyCallback(request, callback, userData)]() mutable {
++        SummitContentBlockerWPE::singleton().compile(store, identifier, WTF::move(json), WTF::move(answer));
++    });
++}
++
++void webkit_summit_content_blocker_look_up(const char* storePath, const char* identifier, guint64 request,
++    WebKitSummitContentRuleListReadyFunc callback, gpointer userData)
++{
++    onMainThreadWPE([store = fromC(storePath), identifier = fromC(identifier), answer = readyCallback(request, callback, userData)]() mutable {
++        SummitContentBlockerWPE::singleton().lookUp(store, identifier, WTF::move(answer));
++    });
++}
++
++void webkit_summit_content_blocker_remove(const char* storePath, const char* identifier)
++{
++    onMainThreadWPE([store = fromC(storePath), identifier = fromC(identifier)] {
++        SummitContentBlockerWPE::singleton().remove(store, identifier);
++    });
++}
++
++void webkit_summit_content_blocker_set_lists(const char* const* identifiers, gsize count)
++{
++    Vector<String> names;
++    for (gsize i = 0; identifiers && i < count; ++i)
++        names.append(fromC(identifiers[i]));
++    onMainThreadWPE([names = WTF::move(names)]() mutable {
++        SummitContentBlockerWPE::singleton().setActive(WTF::move(names));
++    });
++}
++
++void webkit_summit_content_blocker_set_site_policy(const char* policy, const char* site, gint32 value)
++{
++    onMainThreadWPE([policy = fromC(policy), site = fromC(site), value] {
++        SummitContentBlockerWPE::singleton().setSitePolicy(policy, site, value);
++    });
++}
++
++void webkit_summit_content_blocker_set_event_handler(WebKitSummitProtectionEventFunc handler, gpointer userData)
++{
++    onMainThreadWPE([handler, userData] {
++        if (!handler) {
++            SummitContentBlockerWPE::singleton().setEventHandler(nullptr);
++            return;
++        }
++        SummitContentBlockerWPE::singleton().setEventHandler([handler, userData](uint64_t page, const String& kind, const String& url, const String& list,
++            const String& type, const String& cname, const String& pageURL) {
++            handler(page, kind.utf8().legacyCStringPointer(), url.utf8().legacyCStringPointer(), list.utf8().legacyCStringPointer(), type.utf8().legacyCStringPointer(), cname.utf8().legacyCStringPointer(), pageURL.utf8().legacyCStringPointer(), userData);
++        });
++    });
++}
++
++#endif // ENABLE(CONTENT_EXTENSIONS) && USE(SUMMIT) && PLATFORM(WPE)
+diff --git a/Source/WebKit/Platform/summit/SummitContentBlockerWPE.h b/Source/WebKit/Platform/summit/SummitContentBlockerWPE.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..a8e4502c52f4c2cbfee9ad0e2e3148f8fa042906
+--- /dev/null
++++ b/Source/WebKit/Platform/summit/SummitContentBlockerWPE.h
+@@ -0,0 +1,95 @@
++/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
++
++#pragma once
++
++#if ENABLE(CONTENT_EXTENSIONS) && USE(SUMMIT) && PLATFORM(WPE)
++
++#include <system_error>
++#include <wtf/Forward.h>
++#include <wtf/Function.h>
++#include <wtf/HashMap.h>
++#include <wtf/Ref.h>
++#include <wtf/RefPtr.h>
++#include <wtf/Vector.h>
++#include <wtf/WeakHashSet.h>
++#include <wtf/text/StringHash.h>
++#include <wtf/text/WTFString.h>
++
++namespace API {
++class ContentRuleList;
++class NavigationAction;
++class Navigation;
++class WebsitePolicies;
++}
++
++namespace WebCore {
++struct ContentRuleListResults;
++}
++
++namespace WebKit {
++
++class WebPageProxy;
++class WebUserContentControllerProxy;
++
++// Summit's built-in ad and tracker blocker (#318, #346) on WPE (Android,
++// Linux): what UIProcess/haiku/ContentBlockerHaiku.cpp and the blocker's part
++// of UIProcess/haiku/WebView.cpp do on air/OS. The application (its shared
++// ContentBlockerService, src/core) compiles the browser's content rule lists
++// through webkit_summit_content_blocker_* and chooses which are in use; they
++// apply to every page but extensions' and to the service workers of every
++// process pool. Per site (the shields, #319): the blocking level, cookie
++// notices and annoyances shown, as the main frame's navigation decides
++// (website policies' content extension enablement). What the lists did on a
++// page goes to the application's event handler. Main thread only.
++class SummitContentBlockerWPE final {
++public:
++    static SummitContentBlockerWPE& singleton();
++
++    using Ready = Function<void(const String& error, int64_t size, double seconds)>;
++    // json: the list's source, read by the caller.
++    void compile(const String& storePath, const String& identifier, String&& json, Ready&&);
++    void lookUp(const String& storePath, const String& identifier, Ready&&);
++    void remove(const String& storePath, const String& identifier);
++    void setActive(Vector<String>&&);
++    // "content-blocker" (0 off, 1 Standard, 2 Aggressive), "cookie-notices"
++    // and "annoyances" (0 shown), for a site (its subdomains too) or "*"
++    // (the default); a negative value forgets it.
++    void setSitePolicy(const String& policy, const String& site, int32_t value);
++
++    using EventHandler = Function<void(uint64_t page, const String& kind, const String& url, const String& list, const String& type,
++        const String& cname, const String& pageURL)>;
++    void setEventHandler(EventHandler&&);
++
++    // A new page: gets the active lists before it loads anything.
++    void addPage(WebPageProxy&);
++    // A main-frame navigation's policies: the lists it leaves off.
++    RefPtr<API::WebsitePolicies> navigationPolicies(WebPageProxy&, API::NavigationAction&, API::WebsitePolicies* given);
++    // WebKitNavigationClient: what the lists did on the page.
++    void contentRuleListNotification(WebPageProxy&, const URL&, const WebCore::ContentRuleListResults&);
++    // A page whose address was upgraded to HTTPS.
++    void navigationCommitted(WebPageProxy&, API::Navigation*);
++
++    // Not a list: in a navigation's disabled lists it tells WebCore the site
++    // is at Standard (its own requests are not blocked, #319).
++    static String standardLevelMarker() { return "summit-level-standard"_s; }
++
++private:
++    friend class NeverDestroyed<SummitContentBlockerWPE>;
++    SummitContentBlockerWPE() = default;
++    void ready(const String& identifier, RefPtr<API::ContentRuleList>&&, std::error_code, Ready&&, double seconds);
++    void releaseCompileMemory();
++    void apply(WebUserContentControllerProxy&);
++    void applyEverywhere();
++    std::optional<int32_t> sitePolicyForHost(const String& policy, const String& host) const;
++    void sendEvent(WebPageProxy&, const String& kind, const URL&, const String& list, const String& type, const String& cname);
++
++    HashMap<String, Ref<API::ContentRuleList>> m_lists;
++    Vector<String> m_active;
++    HashMap<String, HashMap<String, int32_t>> m_sitePolicies;
++    WeakHashSet<WebUserContentControllerProxy> m_controllers;
++    EventHandler m_eventHandler;
++};
++
++} // namespace WebKit
++
++#endif // ENABLE(CONTENT_EXTENSIONS) && USE(SUMMIT) && PLATFORM(WPE)
 diff --git a/Source/WebKit/Platform/summit/SummitFingerprinting.cpp b/Source/WebKit/Platform/summit/SummitFingerprinting.cpp
 new file mode 100644
 index 0000000000000000000000000000000000000000..2bdd8d139e574c68c72672823728fa05458c679f
@@ -140688,7 +141744,7 @@ index 0000000000000000000000000000000000000000..3a5e278b0198a7e6940cc1b557943509
 +    set_source_files_properties(NetworkProcess/webtransport/haiku/WebTransportQuicConnectionHaiku.cpp PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
 +endif ()
 diff --git a/Source/WebKit/PlatformWPE.cmake b/Source/WebKit/PlatformWPE.cmake
-index d7af1df57c6a15668529d012456a8e550015697f..009049600c1dd567159e11d24c1473c47bc7d1f7 100644
+index d7af1df57c6a15668529d012456a8e550015697f..91834ec4e659b593ed4ae54e9965ce25c06241bd 100644
 --- a/Source/WebKit/PlatformWPE.cmake
 +++ b/Source/WebKit/PlatformWPE.cmake
 @@ -8,6 +8,11 @@ include(InspectorGResources.cmake)
@@ -140711,7 +141767,7 @@ index d7af1df57c6a15668529d012456a8e550015697f..009049600c1dd567159e11d24c1473c4
      ${WEBKIT_DIR}/UIProcess/API/glib/WebKitGeolocationManager.h.in
      ${WEBKIT_DIR}/UIProcess/API/glib/WebKitGeolocationPermissionRequest.h.in
      ${WEBKIT_DIR}/UIProcess/API/glib/WebKitHitTestResult.h.in
-@@ -488,6 +494,63 @@ endif ()
+@@ -488,6 +494,65 @@ endif ()
  
  if (ANDROID)
      list(APPEND WebKit_PRIVATE_LIBRARIES intl)
@@ -140731,6 +141787,8 @@ index d7af1df57c6a15668529d012456a8e550015697f..009049600c1dd567159e11d24c1473c4
 +if (SUMMIT_WPE)
 +    # Summit on Android and Linux: the preferences Summit gives web pages, as on air/OS.
 +    list(APPEND WebKit_SOURCES Platform/summit/SummitWebPagePreferences.cpp)
++    # The built-in ad and tracker blocker's engine side (summit#346).
++    list(APPEND WebKit_SOURCES Platform/summit/SummitContentBlockerWPE.cpp)
 +    # Fingerprinting protection (#322, #323, #350): the noise salt and the
 +    # known-scripts list shared with air/OS, and the webkit_summit_fingerprinting_*
 +    # API that applies it to navigations.
@@ -148480,7 +149538,7 @@ index 0000000000000000000000000000000000000000..43dd9c8f9bef9934f968a348af94d475
 +    )
 +endif ()
 diff --git a/Source/WebKit/UIProcess/API/APIContentRuleListStore.cpp b/Source/WebKit/UIProcess/API/APIContentRuleListStore.cpp
-index c6711c26a1e13b36c8cbc3b3cd22e376207b1bf1..8bfc7789886180cb58ad7419f4c370bd41befe83 100644
+index c6711c26a1e13b36c8cbc3b3cd22e376207b1bf1..6facc1e3db89bae0ce122d7f8d9660773c2fc6f1 100644
 --- a/Source/WebKit/UIProcess/API/APIContentRuleListStore.cpp
 +++ b/Source/WebKit/UIProcess/API/APIContentRuleListStore.cpp
 @@ -51,6 +51,7 @@
@@ -148515,7 +149573,131 @@ index c6711c26a1e13b36c8cbc3b3cd22e376207b1bf1..8bfc7789886180cb58ad7419f4c370bd
      if (!FileSystem::makeSafeToUseMemoryMapForPath(finalFilePath)) {
          RELEASE_LOG_ERROR(ContentRuleLists, "Content Rule List compiling failed: makeSafeToUseMemoryMapForPath failed.");
          return makeUnexpected(ContentRuleListStore::Error::CompileFailed);
-@@ -640,8 +651,12 @@ void ContentRuleListStore::compileContentRuleListFile(WTF::String&& filePath, WT
+@@ -623,6 +634,59 @@ void ContentRuleListStore::compileContentRuleList(WTF::String&& identifier, WTF:
+     compileContentRuleListFile(WTF::move(filePath), WTF::move(identifier), WTF::move(json), WebCore::ContentExtensions::CSSSelectorsAllowed::Yes, WTF::move(completionHandler));
+ }
+ 
++#if USE(SUMMIT)
++// SUMMIT_TRACE_CONTENT_RULE_LISTS=1: how long each list took, and the longest the main thread checked selectors at once.
++static bool traceContentRuleListCompiles()
++{
++    static const bool enabled = [] {
++        const char* value = getenv("SUMMIT_TRACE_CONTENT_RULE_LISTS");
++        return value && !strcmp(value, "1");
++    }();
++    return enabled;
++}
++
++// A hiding rule's selector is checked with WebCore's CSS parser, which runs on the main thread only. The rest of
++// the list is parsed on the store's queue, and the main thread checks the selectors a few milliseconds at a time,
++// so what else it has to do is not held up. All on the main thread, the first compile of Summit's two hiding lists
++// (28,612 and 11,414 rules) held Android's UI thread, where the engine's main loop runs, 376 and 223 ms (#403).
++static void checkSelectorsOnMainThread(Vector<WTF::String>&& selectors, size_t next, Vector<WTF::String>&& invalid, Seconds longest, Function<void(Vector<WTF::String>&&, Seconds)>&& completion)
++{
++    ASSERT(RunLoop::isMain());
++    static constexpr Seconds slice = 4_ms;
++    auto start = MonotonicTime::now();
++    auto now = start;
++    while (next < selectors.size() && now - start < slice) {
++        if (!WebCore::ContentExtensions::isValidCSSSelector(selectors[next]))
++            invalid.append(selectors[next].isolatedCopy());
++        ++next;
++        now = MonotonicTime::now();
++    }
++    longest = std::max(longest, now - start);
++    if (next < selectors.size()) {
++        RunLoop::mainSingleton().dispatch([selectors = WTF::move(selectors), next, invalid = WTF::move(invalid), longest, completion = WTF::move(completion)]() mutable {
++            checkSelectorsOnMainThread(WTF::move(selectors), next, WTF::move(invalid), longest, WTF::move(completion));
++        });
++        return;
++    }
++    completion(WTF::move(invalid), longest);
++}
++
++static void finishCompileOnWorkQueue(Ref<ContentRuleListStore>&& protectedThis, WTF::String&& json, Vector<WebCore::ContentExtensions::ContentExtensionRule>&& parsedRules, const WTF::String& filePath, WTF::String&& identifier, CompletionHandler<void(RefPtr<API::ContentRuleList>, std::error_code)>&& completionHandler)
++{
++    auto result = compiledToFile(WTF::move(json), WTF::move(parsedRules), filePath);
++    if (!result.has_value()) {
++        RunLoop::mainSingleton().dispatch([protectedThis = WTF::move(protectedThis), error = WTF::move(result.error()), completionHandler = WTF::move(completionHandler)] () mutable {
++            completionHandler(nullptr, error);
++        });
++        return;
++    }
++    RunLoop::mainSingleton().dispatch([protectedThis = WTF::move(protectedThis), identifier = WTF::move(identifier), data = WTF::move(result.value()), completionHandler = WTF::move(completionHandler)] () mutable {
++        auto contentRuleList = createExtension(WTF::move(identifier), WTF::move(data));
++        completionHandler(contentRuleList.ptr(), { });
++    });
++}
++#endif
++
+ void ContentRuleListStore::compileContentRuleListFile(WTF::String&& filePath, WTF::String&& identifier, WTF::String&& json, WebCore::ContentExtensions::CSSSelectorsAllowed cssSelectorsAllowed, CompletionHandler<void(RefPtr<API::ContentRuleList>, std::error_code)> completionHandler)
+ {
+     ASSERT(RunLoop::isMain());
+@@ -630,18 +694,76 @@ void ContentRuleListStore::compileContentRuleListFile(WTF::String&& filePath, WT
+     WebCore::initializeCommonAtomStrings();
+     WebCore::QualifiedName::init();
+ 
++#if USE(SUMMIT)
++    // SUMMIT_CONTENT_RULE_LISTS_ON_MAIN_THREAD=1: WebKit's way, all parsed on the main thread (to compare).
++    static const bool parsesOnMainThread = [] {
++        const char* value = getenv("SUMMIT_CONTENT_RULE_LISTS_ON_MAIN_THREAD");
++        return value && !strcmp(value, "1");
++    }();
++    if (cssSelectorsAllowed == WebCore::ContentExtensions::CSSSelectorsAllowed::Yes && !parsesOnMainThread) {
++        m_workQueue->dispatch([protectedThis = Ref { *this }, filePath = WTF::move(filePath).isolatedCopy(), identifier = WTF::move(identifier).isolatedCopy(), json = WTF::move(json).isolatedCopy(), completionHandler = WTF::move(completionHandler)] () mutable {
++            auto started = MonotonicTime::now();
++            auto rules = WebCore::ContentExtensions::parseRuleListJSON(json);
++            if (!rules.has_value()) {
++                RunLoop::mainSingleton().dispatch([protectedThis = WTF::move(protectedThis), error = rules.error(), completionHandler = WTF::move(completionHandler)]() mutable {
++                    completionHandler(nullptr, error);
++                });
++                return;
++            }
++            auto selectors = WebCore::ContentExtensions::cssDisplayNoneSelectors(rules->get());
++            auto selectorCount = selectors.size();
++            // The parsed list stays with this queue's tasks: the main thread only passes it on.
++            RunLoop::mainSingleton().dispatch([protectedThis = WTF::move(protectedThis), filePath = WTF::move(filePath), identifier = WTF::move(identifier), json = WTF::move(json), rules = RefPtr { WTF::move(rules.value()) }, selectors = WTF::move(selectors), selectorCount, started, completionHandler = WTF::move(completionHandler)]() mutable {
++                Ref workQueue = protectedThis->m_workQueue;
++                checkSelectorsOnMainThread(WTF::move(selectors), 0, { }, { }, [workQueue = WTF::move(workQueue), protectedThis = WTF::move(protectedThis), filePath = WTF::move(filePath), identifier = WTF::move(identifier), json = WTF::move(json), rules = WTF::move(rules), selectorCount, started, completionHandler = WTF::move(completionHandler)](Vector<WTF::String>&& invalid, Seconds longest) mutable {
++                    workQueue->dispatch([protectedThis = WTF::move(protectedThis), filePath = WTF::move(filePath), identifier = WTF::move(identifier), json = WTF::move(json), rules = WTF::move(rules), invalid = WTF::move(invalid), selectorCount, longest, started, completionHandler = WTF::move(completionHandler)]() mutable {
++                        HashSet<WTF::String> invalidSelectors;
++                        for (auto& selector : invalid)
++                            invalidSelectors.add(WTF::move(selector));
++                        auto parsedRules = WebCore::ContentExtensions::parseRuleList(*rules, invalidSelectors);
++                        rules = nullptr;
++                        if (!parsedRules.has_value()) {
++                            RunLoop::mainSingleton().dispatch([protectedThis = WTF::move(protectedThis), error = parsedRules.error(), completionHandler = WTF::move(completionHandler)]() mutable {
++                                completionHandler(nullptr, error);
++                            });
++                            return;
++                        }
++                        if (traceContentRuleListCompiles()) {
++                            WTFLogAlways("Summit content rule list %s: %zu rules, %zu selectors checked (%u invalid), main thread at most %.1f ms at once, parsed in %.0f ms",
++                                identifier.utf8().data(), parsedRules->size(), selectorCount, invalidSelectors.size(), longest.milliseconds(), (MonotonicTime::now() - started).milliseconds());
++                        }
++                        finishCompileOnWorkQueue(WTF::move(protectedThis), WTF::move(json), WTF::move(parsedRules.value()), filePath, WTF::move(identifier), WTF::move(completionHandler));
++                    });
++                });
++            });
++        });
++        return;
++    }
++#endif
++
+     std::expected<Vector<WebCore::ContentExtensions::ContentExtensionRule>, std::error_code> parsedRules;
+     if (cssSelectorsAllowed == WebCore::ContentExtensions::CSSSelectorsAllowed::Yes) {
++#if USE(SUMMIT)
++        auto started = MonotonicTime::now();
++#endif
+         parsedRules = WebCore::ContentExtensions::parseRuleList(json, cssSelectorsAllowed);
+         if (!parsedRules.has_value())
+             return completionHandler(nullptr, parsedRules.error());
++#if USE(SUMMIT)
++        if (traceContentRuleListCompiles())
++            WTFLogAlways("Summit content rule list %s: %zu rules, parsed on the main thread in %.0f ms", identifier.utf8().data(), parsedRules->size(), (MonotonicTime::now() - started).milliseconds());
++#endif
+     }
+ 
      m_workQueue->dispatch([protectedThis = Ref { *this }, filePath = WTF::move(filePath).isolatedCopy(), identifier = WTF::move(identifier).isolatedCopy(), json = WTF::move(json).isolatedCopy(), parsedRules = crossThreadCopy(WTF::move(parsedRules).value()), storePath = m_storePath.isolatedCopy(), completionHandler = WTF::move(completionHandler), cssSelectorsAllowed] () mutable {
          if (cssSelectorsAllowed == WebCore::ContentExtensions::CSSSelectorsAllowed::No) {
              auto parsedRulesOnBackgroundQueue = WebCore::ContentExtensions::parseRuleList(json, cssSelectorsAllowed);
@@ -149368,17 +150550,22 @@ index 56b8f77cf6cff36f45b52cf47dfbd0dcf1fb55e0..5e5d8a93db182819bde5e9ed4222fec6
  
  WebKitNavigationAction* webkitNavigationActionCreate(Ref<API::NavigationAction>&&);
 diff --git a/Source/WebKit/UIProcess/API/glib/WebKitNavigationClient.cpp b/Source/WebKit/UIProcess/API/glib/WebKitNavigationClient.cpp
-index e0a38b76bdc7a0005296f393bf8c4651412ae076..c23f1454dceb4d444f269cbbb7d7c0223ae50a99 100644
+index e0a38b76bdc7a0005296f393bf8c4651412ae076..6cb8b22d9c1dbc682693498b73678595410b415f 100644
 --- a/Source/WebKit/UIProcess/API/glib/WebKitNavigationClient.cpp
 +++ b/Source/WebKit/UIProcess/API/glib/WebKitNavigationClient.cpp
-@@ -32,6 +32,14 @@
+@@ -32,6 +32,19 @@
  #include "WebKitURIResponsePrivate.h"
  #include "WebKitWebContextPrivate.h"
  #include "WebKitWebViewPrivate.h"
 +#if ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
 +#include "SummitExtensionsWPE.h"
 +#endif
++#if ENABLE(CONTENT_EXTENSIONS) && USE(SUMMIT) && PLATFORM(WPE)
++#include "SummitContentBlockerWPE.h"
++#include <WebCore/ContentRuleListResults.h>
++#endif
 +#if USE(SUMMIT) && PLATFORM(WPE) && ENABLE(2022_GLIB_API)
++#include "APINavigationAction.h"
 +#include "APIWebsitePolicies.h"
 +#include "SummitFingerprintingWPE.h"
 +#include "WebKitPolicyDecisionPrivate.h"
@@ -149386,7 +150573,34 @@ index e0a38b76bdc7a0005296f393bf8c4651412ae076..c23f1454dceb4d444f269cbbb7d7c022
  #include <wtf/glib/GLibExtras.h>
  #include <wtf/glib/GUniquePtr.h>
  #include <wtf/text/CString.h>
-@@ -144,10 +152,33 @@ private:
+@@ -75,11 +88,25 @@ private:
+             webkitWebViewLoadFailed(m_webView, WEBKIT_LOAD_STARTED, resourceError.failingURL().string(), error.get());
+     }
+ 
+-    void didCommitNavigation(WebPageProxy&, API::Navigation*, API::Object* /* userData */) override
++    void didCommitNavigation(WebPageProxy& page, API::Navigation* navigation, API::Object* /* userData */) override
+     {
++#if ENABLE(CONTENT_EXTENSIONS) && USE(SUMMIT) && PLATFORM(WPE)
++        SummitContentBlockerWPE::singleton().navigationCommitted(page, navigation);
++#else
++        UNUSED_PARAM(page);
++        UNUSED_PARAM(navigation);
++#endif
+         webkitWebViewLoadChanged(m_webView, WEBKIT_LOAD_COMMITTED);
+     }
+ 
++#if ENABLE(CONTENT_EXTENSIONS) && USE(SUMMIT) && PLATFORM(WPE)
++    // What Summit's content blocker did on the page (#346), for its shield.
++    void contentRuleListNotification(WebPageProxy& page, URL&& url, ContentRuleListResults&& results) override
++    {
++        SummitContentBlockerWPE::singleton().contentRuleListNotification(page, url, results);
++    }
++#endif
++
+     void didFinishNavigation(WebPageProxy&, API::Navigation*, API::Object* /* userData */) override
+     {
+         webkitWebViewLoadChanged(m_webView, WEBKIT_LOAD_FINISHED);
+@@ -144,10 +171,37 @@ private:
          webkitWebViewSetIsWebProcessResponsive(m_webView, false);
      }
  
@@ -149407,14 +150621,18 @@ index e0a38b76bdc7a0005296f393bf8c4651412ae076..c23f1454dceb4d444f269cbbb7d7c022
 +#endif
          GRefPtr<WebKitPolicyDecision> decision = adoptGRef(webkitNavigationPolicyDecisionCreate(WTF::move(navigationAction), WTF::move(listener)));
 +#if USE(SUMMIT) && PLATFORM(WPE) && ENABLE(2022_GLIB_API)
-+        // Summit's protections for the site (fingerprinting, #350), as the
-+        // navigation is allowed (the site's choice can change while the
-+        // application decides). A new window's page decides on its own
-+        // navigation.
++        // Summit's protections for the site, as the navigation is allowed (the
++        // site's choices can change while the application decides): the
++        // content blocker's lists (#346), then fingerprinting (#350) on what
++        // it gives. A new window's page decides on its own navigation.
 +        if (decisionType == WEBKIT_POLICY_DECISION_TYPE_NAVIGATION_ACTION) {
 +            GRefPtr<WebKitNetworkSession> session = webkit_web_view_get_network_session(m_webView);
 +            webkitPolicyDecisionSetSummitPolicies(decision.get(), [page = Ref { page }, action = WTF::move(action), session = WTF::move(session)](API::WebsitePolicies* given) {
-+                return summitFingerprintingNavigationPolicies(session.get(), page, action, given);
++                RefPtr<API::WebsitePolicies> policies = given;
++#if ENABLE(CONTENT_EXTENSIONS)
++                policies = SummitContentBlockerWPE::singleton().navigationPolicies(page, action, policies.get());
++#endif
++                return summitFingerprintingNavigationPolicies(session.get(), page, action, policies.get());
 +            });
 +        }
 +#endif
@@ -149422,22 +150640,23 @@ index e0a38b76bdc7a0005296f393bf8c4651412ae076..c23f1454dceb4d444f269cbbb7d7c022
      }
  
 diff --git a/Source/WebKit/UIProcess/API/glib/WebKitPolicyDecision.cpp b/Source/WebKit/UIProcess/API/glib/WebKitPolicyDecision.cpp
-index 5715c252cbc46c820e024e0c160e079b1576a102..c42064552c2230d034f93a9ea094fd5d5acd600e 100644
+index 5715c252cbc46c820e024e0c160e079b1576a102..170f260c591fd21fc40736e2d258e787f5c0e6c0 100644
 --- a/Source/WebKit/UIProcess/API/glib/WebKitPolicyDecision.cpp
 +++ b/Source/WebKit/UIProcess/API/glib/WebKitPolicyDecision.cpp
-@@ -49,6 +49,11 @@ using namespace WebKit;
+@@ -49,6 +49,12 @@ using namespace WebKit;
  
  struct _WebKitPolicyDecisionPrivate {
      RefPtr<WebFramePolicyListenerProxy> listener;
 +#if USE(SUMMIT) && PLATFORM(WPE)
 +    // Summit's policies for the navigation (its protections for the site:
-+    // fingerprinting, #350), merged into what the application decides.
++    // the content blocker, #346, and fingerprinting, #350), merged into what
++    // the application decides.
 +    Function<RefPtr<API::WebsitePolicies>(API::WebsitePolicies*)> summitPolicies;
 +#endif
  };
  
  WEBKIT_DEFINE_ABSTRACT_TYPE(WebKitPolicyDecision, webkit_policy_decision, G_TYPE_OBJECT)
-@@ -64,6 +69,13 @@ void webkitPolicyDecisionSetListener(WebKitPolicyDecision* decision, Ref<WebFram
+@@ -64,6 +70,13 @@ void webkitPolicyDecisionSetListener(WebKitPolicyDecision* decision, Ref<WebFram
      decision->priv->listener = WTF::move(listener);
  }
  
@@ -149451,7 +150670,7 @@ index 5715c252cbc46c820e024e0c160e079b1576a102..c42064552c2230d034f93a9ea094fd5d
  static void webkit_policy_decision_class_init(WebKitPolicyDecisionClass* decisionClass)
  {
      GObjectClass* objectClass = G_OBJECT_CLASS(decisionClass);
-@@ -84,6 +96,13 @@ void webkit_policy_decision_use(WebKitPolicyDecision* decision)
+@@ -84,6 +97,13 @@ void webkit_policy_decision_use(WebKitPolicyDecision* decision)
          return;
  
      auto listener = std::exchange(decision->priv->listener, nullptr);
@@ -149465,7 +150684,7 @@ index 5715c252cbc46c820e024e0c160e079b1576a102..c42064552c2230d034f93a9ea094fd5d
      listener->use();
  }
  
-@@ -114,6 +133,13 @@ void webkit_policy_decision_use_with_policies(WebKitPolicyDecision* decision, We
+@@ -114,6 +134,13 @@ void webkit_policy_decision_use_with_policies(WebKitPolicyDecision* decision, We
  
      auto listener = std::exchange(decision->priv->listener, nullptr);
  
@@ -149732,15 +150951,18 @@ index c31803950d4d66cc02796e2cd192d50bb31994e5..640849f11ec62305d51527982cce3b9f
  RefPtr<WebKit::WebExtension> webkitWebExtensionToImpl(WebKitWebExtension*);
  
 diff --git a/Source/WebKit/UIProcess/API/glib/WebKitWebView.cpp b/Source/WebKit/UIProcess/API/glib/WebKitWebView.cpp
-index 997b8ca09f58c40ae9180136cbd2e9cdcc669d2c..59b754eb5a34931297ea28536caed39054a32825 100644
+index 997b8ca09f58c40ae9180136cbd2e9cdcc669d2c..500f0663cd8356c65950a5bcd5ad9d7968e43b13 100644
 --- a/Source/WebKit/UIProcess/API/glib/WebKitWebView.cpp
 +++ b/Source/WebKit/UIProcess/API/glib/WebKitWebView.cpp
-@@ -71,9 +71,15 @@
+@@ -71,9 +71,18 @@
  #include "WebKitWebResourcePrivate.h"
  #include "WebKitWebViewInternal.h"
  #include "WebKitWebViewPrivate.h"
 +#if PLATFORM(WPE) && USE(SUMMIT)
 +#include "SummitWebPagePreferences.h"
++#endif
++#if ENABLE(CONTENT_EXTENSIONS) && USE(SUMMIT) && PLATFORM(WPE)
++#include "SummitContentBlockerWPE.h"
 +#endif
  #include "WebKitWebViewSessionStatePrivate.h"
  #include "WebKitWebsiteDataManagerPrivate.h"
@@ -149751,7 +150973,7 @@ index 997b8ca09f58c40ae9180136cbd2e9cdcc669d2c..59b754eb5a34931297ea28536caed390
  #include "WebKitWindowPropertiesPrivate.h"
  #include "WebPageMessages.h"
  #include <JavaScriptCore/APICast.h>
-@@ -139,9 +145,13 @@
+@@ -139,9 +148,13 @@
  #include "WebKitJavascriptResultPrivate.h"
  #endif
  
@@ -149766,7 +150988,7 @@ index 997b8ca09f58c40ae9180136cbd2e9cdcc669d2c..59b754eb5a34931297ea28536caed390
  
  using namespace WebKit;
  using namespace WebCore;
-@@ -271,7 +281,7 @@ enum {
+@@ -271,7 +284,7 @@ enum {
      PROP_PAGE_ICONS,
  #endif
  
@@ -149775,7 +150997,7 @@ index 997b8ca09f58c40ae9180136cbd2e9cdcc669d2c..59b754eb5a34931297ea28536caed390
      PROP_WEB_EXTENSION_CONTEXT,
  #endif
  
-@@ -464,7 +474,7 @@ struct _WebKitWebViewPrivate {
+@@ -464,7 +477,7 @@ struct _WebKitWebViewPrivate {
  #if ENABLE(WEBXR) && USE(OPENXR)
      bool isImmersiveModeEnabled;
  #endif
@@ -149784,7 +151006,7 @@ index 997b8ca09f58c40ae9180136cbd2e9cdcc669d2c..59b754eb5a34931297ea28536caed390
      GWeakPtr<WebKitWebExtensionContext> webExtensionContext;
  #endif
  };
-@@ -736,7 +746,7 @@ static WebKitFaviconDatabase* webkitWebViewGetFaviconDatabase(WebKitWebView* web
+@@ -736,7 +749,7 @@ static WebKitFaviconDatabase* webkitWebViewGetFaviconDatabase(WebKitWebView* web
  }
  #endif // PLATFORM(GTK) || ENABLE(2021_GLIB_API)
  
@@ -149793,7 +151015,7 @@ index 997b8ca09f58c40ae9180136cbd2e9cdcc669d2c..59b754eb5a34931297ea28536caed390
  WebKitWebExtensionContext* webkitWebViewGetWebExtensionContext(WebKitWebView *webView)
  {
      return webView->priv->webExtensionContext.get();
-@@ -839,6 +849,41 @@ static bool webkitWebViewIsConstructed(WebKitWebView* webView)
+@@ -839,6 +852,41 @@ static bool webkitWebViewIsConstructed(WebKitWebView* webView)
      return !!webView->priv->loadObserver;
  }
  
@@ -149835,7 +151057,7 @@ index 997b8ca09f58c40ae9180136cbd2e9cdcc669d2c..59b754eb5a34931297ea28536caed390
  static void webkitWebViewUpdateSettings(WebKitWebView* webView)
  {
      // The "settings" property is set on construction, and in that
-@@ -849,6 +894,10 @@ static void webkitWebViewUpdateSettings(WebKitWebView* webView)
+@@ -849,6 +897,10 @@ static void webkitWebViewUpdateSettings(WebKitWebView* webView)
  
      Ref page = getPage(webView);
      WebKitSettings* settings = webView->priv->settings.get();
@@ -149846,7 +151068,7 @@ index 997b8ca09f58c40ae9180136cbd2e9cdcc669d2c..59b754eb5a34931297ea28536caed390
      page->setPreferences(*webkitSettingsGetPreferences(settings));
      page->setCanRunModal(webkit_settings_get_allow_modal_dialogs(settings));
      page->setCustomUserAgent(String::fromUTF8(webkit_settings_get_user_agent(settings)));
-@@ -899,6 +948,11 @@ static Ref<API::PageConfiguration> webkitWebViewCreatePageConfiguration(WebKitWe
+@@ -899,6 +951,11 @@ static Ref<API::PageConfiguration> webkitWebViewCreatePageConfiguration(WebKitWe
      auto pageConfiguration = API::PageConfiguration::create();
      pageConfiguration->setProcessPool(&webkitWebContextGetProcessPool(priv->context.get()));
      pageConfiguration->setPreferences(webkitSettingsGetPreferences(priv->settings.get()));
@@ -149858,7 +151080,7 @@ index 997b8ca09f58c40ae9180136cbd2e9cdcc669d2c..59b754eb5a34931297ea28536caed390
      pageConfiguration->preferences().setAllowTestOnlyIPC(pageConfiguration->allowTestOnlyIPC());
      pageConfiguration->preferences().setUsesSingleWebProcess(pageConfiguration->processPool().usesSingleWebProcess());
      pageConfiguration->setRelatedPage(priv->relatedView ? &webkitWebViewGetPage(priv->relatedView) : nullptr);
-@@ -916,7 +970,7 @@ static Ref<API::PageConfiguration> webkitWebViewCreatePageConfiguration(WebKitWe
+@@ -916,7 +973,7 @@ static Ref<API::PageConfiguration> webkitWebViewCreatePageConfiguration(WebKitWe
          break;
      }
  
@@ -149867,7 +151089,7 @@ index 997b8ca09f58c40ae9180136cbd2e9cdcc669d2c..59b754eb5a34931297ea28536caed390
      if (WebKitWebExtensionContext *ctx = webkitWebViewGetWebExtensionContext(webView); priv->webExtensionMode != WEBKIT_WEB_EXTENSION_MODE_NONE && ctx) {
          RefPtr<WebExtensionContext> context = webkitWebExtensionContextToImpl(ctx);
          pageConfiguration->setCrossOriginAccessControlCheckEnabled(false);
-@@ -942,6 +996,14 @@ static Ref<API::PageConfiguration> webkitWebViewCreatePageConfiguration(WebKitWe
+@@ -942,6 +999,14 @@ static Ref<API::PageConfiguration> webkitWebViewCreatePageConfiguration(WebKitWe
  
      pageConfiguration->setDefaultWebsitePolicies(webkitWebsitePoliciesGetWebsitePolicies(priv->websitePolicies.get()));
  
@@ -149882,7 +151104,7 @@ index 997b8ca09f58c40ae9180136cbd2e9cdcc669d2c..59b754eb5a34931297ea28536caed390
      return pageConfiguration;
  }
  
-@@ -957,6 +1019,14 @@ static void webkitWebViewCreatePage(WebKitWebView* webView, Ref<API::PageConfigu
+@@ -957,6 +1022,14 @@ static void webkitWebViewCreatePage(WebKitWebView* webView, Ref<API::PageConfigu
          webView->priv->view = WKWPE::ViewPlatform::create(webkit_web_view_get_display(webView), configuration.get());
          if (auto* wpeView = webView->priv->view->wpeView())
              g_signal_connect_object(wpeView, "closed", G_CALLBACK(webkitWebViewClosePage), webView, G_CONNECT_SWAPPED);
@@ -149897,7 +151119,7 @@ index 997b8ca09f58c40ae9180136cbd2e9cdcc669d2c..59b754eb5a34931297ea28536caed390
          return;
  #if USE(LIBWPE)
      }
-@@ -1051,7 +1121,7 @@ static void webkitWebViewConstructed(GObject* object)
+@@ -1051,7 +1124,7 @@ static void webkitWebViewConstructed(GObject* object)
      }
  #endif
  
@@ -149906,7 +151128,18 @@ index 997b8ca09f58c40ae9180136cbd2e9cdcc669d2c..59b754eb5a34931297ea28536caed390
      if (!priv->websitePolicies && priv->webExtensionMode != WEBKIT_WEB_EXTENSION_MODE_NONE)
          priv->websitePolicies = adoptGRef(webkit_website_policies_new_with_policies("autoplay", WEBKIT_AUTOPLAY_ALLOW, nullptr));
  #endif
-@@ -1195,7 +1265,7 @@ static void webkitWebViewSetProperty(GObject* object, guint propId, const GValue
+@@ -1060,6 +1133,10 @@ static void webkitWebViewConstructed(GObject* object)
+ 
+     Ref configuration = priv->relatedView && priv->relatedView->priv->configurationForNextRelatedView ? priv->relatedView->priv->configurationForNextRelatedView.releaseNonNull() : webkitWebViewCreatePageConfiguration(webView);
+     webkitWebViewCreatePage(webView, WTF::move(configuration));
++#if ENABLE(CONTENT_EXTENSIONS) && USE(SUMMIT) && PLATFORM(WPE)
++    // Summit's content blocker (#346): its lists before the page loads.
++    SummitContentBlockerWPE::singleton().addPage(getPage(webView));
++#endif
+     webkitWebContextWebViewCreated(priv->context.get(), webView);
+ 
+     priv->loadObserver = PageLoadStateObserver::create(webView);
+@@ -1195,7 +1272,7 @@ static void webkitWebViewSetProperty(GObject* object, guint propId, const GValue
      case PROP_DEFAULT_CONTENT_SECURITY_POLICY:
          webView->priv->defaultContentSecurityPolicy = UTF8CString::unsafeFromUTF8(g_value_get_string(value));
          break;
@@ -149915,7 +151148,7 @@ index 997b8ca09f58c40ae9180136cbd2e9cdcc669d2c..59b754eb5a34931297ea28536caed390
      case PROP_WEB_EXTENSION_CONTEXT:
          webView->priv->webExtensionContext.reset(static_cast<WebKitWebExtensionContext*>(g_value_get_object(value)));
          break;
-@@ -1327,7 +1397,7 @@ static void webkitWebViewGetProperty(GObject* object, guint propId, GValue* valu
+@@ -1327,7 +1404,7 @@ static void webkitWebViewGetProperty(GObject* object, guint propId, GValue* valu
          g_value_set_boxed(value, webkit_web_view_get_page_icons(webView));
          break;
  #endif
@@ -149924,7 +151157,7 @@ index 997b8ca09f58c40ae9180136cbd2e9cdcc669d2c..59b754eb5a34931297ea28536caed390
      case PROP_WEB_EXTENSION_CONTEXT:
          g_value_set_object(value, webkitWebViewGetWebExtensionContext(webView));
          break;
-@@ -1926,7 +1996,7 @@ static void webkit_web_view_class_init(WebKitWebViewClass* webViewClass)
+@@ -1926,7 +2003,7 @@ static void webkit_web_view_class_init(WebKitWebViewClass* webViewClass)
          FALSE,
          WEBKIT_PARAM_READABLE);
  
@@ -149933,7 +151166,7 @@ index 997b8ca09f58c40ae9180136cbd2e9cdcc669d2c..59b754eb5a34931297ea28536caed390
      /**
       * WebKitWebView:web-extension-context:
       *
-@@ -3201,6 +3271,12 @@ void webkitWebViewPopulateContextMenu(WebKitWebView* webView, const Vector<WebCo
+@@ -3201,6 +3278,12 @@ void webkitWebViewPopulateContextMenu(WebKitWebView* webView, const Vector<WebCo
          webkit_context_menu_set_user_data(WEBKIT_CONTEXT_MENU(contextMenu.get()), userData);
      if (auto* contextMenuProxy = getPage(webView).activeContextMenu())
          webkitContextMenuSetPosition(contextMenu.get(), contextMenuProxy->menuLocation());
@@ -149946,7 +151179,7 @@ index 997b8ca09f58c40ae9180136cbd2e9cdcc669d2c..59b754eb5a34931297ea28536caed390
  
      GRefPtr<WebKitHitTestResult> hitTestResult = adoptGRef(webkitHitTestResultCreate(hitTestResultData));
      gboolean returnValue;
-@@ -3743,6 +3819,83 @@ void webkit_web_view_load_request(WebKitWebView* webView, WebKitURIRequest* requ
+@@ -3743,6 +3826,83 @@ void webkit_web_view_load_request(WebKitWebView* webView, WebKitURIRequest* requ
      getPage(webView).loadRequest(WTF::move(resourceRequest));
  }
  
@@ -246139,7 +247372,7 @@ index f7a92c96dec16106113dc0ee005ebd40f36a7ffb..221484df8a1f6d5c718a83f65a75a60d
  };
  
 diff --git a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/LayerTreeHost.cpp b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/LayerTreeHost.cpp
-index 3d6d03115b4e8f2c5868af50c90f83cccc25bcf7..8094d445320fb4f9c4aaf1845e259ae9f337de56 100644
+index 3d6d03115b4e8f2c5868af50c90f83cccc25bcf7..2a7eb06bbbd50b6778f1e29c7e9c3c10126ef0de 100644
 --- a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/LayerTreeHost.cpp
 +++ b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/LayerTreeHost.cpp
 @@ -28,6 +28,7 @@
@@ -246689,7 +247922,7 @@ index 3d6d03115b4e8f2c5868af50c90f83cccc25bcf7..8094d445320fb4f9c4aaf1845e259ae9
  RunLoop* LayerTreeHost::compositingRunLoop() const
  {
      return m_compositor->runLoop();
-@@ -428,14 +855,55 @@ Ref<GraphicsLayer> LayerTreeHost::createGraphicsLayer(GraphicsLayer::Type layerT
+@@ -428,14 +855,77 @@ Ref<GraphicsLayer> LayerTreeHost::createGraphicsLayer(GraphicsLayer::Type layerT
      return adoptRef(*new GraphicsLayerCoordinated(layerType, client, CoordinatedPlatformLayer::create(*this)));
  }
  
@@ -246709,6 +247942,28 @@ index 3d6d03115b4e8f2c5868af50c90f83cccc25bcf7..8094d445320fb4f9c4aaf1845e259ae9
 +    m_isWaitingForRenderer = false;
 +    m_scheduledWhileWaitingForRenderer = false;
 +    m_stallRecoveryStartedAtHaiku = std::nullopt;
++    m_pendingResize = true;
++    m_forceFrameSync = true;
++    protect(m_webPage)->corePage()->forceRepaintAllFrames();
++    scheduleRenderingUpdate();
++}
++#endif
++
++#if USE(SUMMIT) && !USE(TEXTURE_MAPPER)
++// The compositor lost its GL context (ThreadedCompositor::contextLostSkia()). Its new one has a new Skia context,
++// and what was recorded or uploaded for the old one is made again: the painting engine records tiles for the new
++// one, image contents are uploaded again, and every layer is repainted and committed in full.
++void LayerTreeHost::recoverFromContextLossSkia()
++{
++    ASSERT(RunLoop::isMain());
++    if (!m_compositor->recreateContextSkia())
++        return;
++    m_skiaPaintingEngine->setThreadSafeGrContextSummit(m_compositor->threadSafeGrContext());
++    m_imageBackingStores.clear();
++    m_sceneState->resetBackingStoresAfterContextLossHaiku();
++    m_compositor->resumeAfterContextLossSkia();
++    m_isWaitingForRenderer = false;
++    m_scheduledWhileWaitingForRenderer = false;
 +    m_pendingResize = true;
 +    m_forceFrameSync = true;
 +    protect(m_webPage)->corePage()->forceRepaintAllFrames();
@@ -246745,7 +248000,7 @@ index 3d6d03115b4e8f2c5868af50c90f83cccc25bcf7..8094d445320fb4f9c4aaf1845e259ae9
      Ref webPage = m_webPage;
      if (RefPtr drawingArea = webPage->drawingArea())
          drawingArea->didCompleteRenderingUpdateDisplay();
-@@ -447,9 +915,63 @@ void LayerTreeHost::didRenderFrame()
+@@ -447,9 +937,63 @@ void LayerTreeHost::didRenderFrame()
  
  void LayerTreeHost::requestCompositionForRenderingUpdate()
  {
@@ -246809,7 +248064,7 @@ index 3d6d03115b4e8f2c5868af50c90f83cccc25bcf7..8094d445320fb4f9c4aaf1845e259ae9
  
          if (!m_pendingForceRepaint && m_forcedRepaintAsyncCallback)
              m_forcedRepaintAsyncCallback();
-@@ -461,8 +983,14 @@ void LayerTreeHost::requestCompositionForRenderingUpdate()
+@@ -461,8 +1005,14 @@ void LayerTreeHost::requestCompositionForRenderingUpdate()
                  updateRenderingWithForcedRepaint();
              else if (m_forcedRepaintAsyncCallback)
                  m_forcedRepaintAsyncCallback();
@@ -246817,15 +248072,15 @@ index 3d6d03115b4e8f2c5868af50c90f83cccc25bcf7..8094d445320fb4f9c4aaf1845e259ae9
 +        }
 +#if PLATFORM(HAIKU)
 +        else if (!m_isSuspended && (!m_layerTreeStateIsFrozen || updatesBeforeShownHaiku()) && scheduledWhileWaitingForRenderer)
-+            scheduleRenderingUpdateRunLoopObserver();
+             scheduleRenderingUpdateRunLoopObserver();
 +#else
 +        else if (!m_isSuspended && !m_layerTreeStateIsFrozen && scheduledWhileWaitingForRenderer)
-             scheduleRenderingUpdateRunLoopObserver();
++            scheduleRenderingUpdateRunLoopObserver();
 +#endif
  
          WTFEndSignpost(this, DidComposite);
      });
-@@ -616,6 +1144,13 @@ void LayerTreeHost::fillGLInformation(RenderProcessInfo&& info, CompletionHandle
+@@ -616,6 +1166,13 @@ void LayerTreeHost::fillGLInformation(RenderProcessInfo&& info, CompletionHandle
  
  void LayerTreeHost::releaseMemory(WTF::Critical critical)
  {
@@ -246840,20 +248095,23 @@ index 3d6d03115b4e8f2c5868af50c90f83cccc25bcf7..8094d445320fb4f9c4aaf1845e259ae9
      m_compositor->releaseMemory(critical);
  }
 diff --git a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/LayerTreeHost.h b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/LayerTreeHost.h
-index 57163f65873e5a481e5ef5a4ec3beec4b40b7cea..e25b422d16049f5343d2f04c03e424288d38b644 100644
+index 57163f65873e5a481e5ef5a4ec3beec4b40b7cea..f82741da091be307c65b403f7aa0beffc3c9e42b 100644
 --- a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/LayerTreeHost.h
 +++ b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/LayerTreeHost.h
-@@ -75,6 +75,9 @@ public:
+@@ -75,6 +75,12 @@ public:
  
      void willRenderFrame();
      void didRenderFrame();
 +#if PLATFORM(HAIKU) && USE(TEXTURE_MAPPER)
 +    void recoverFromContextLossHaiku();
 +#endif
++#if USE(SUMMIT) && !USE(TEXTURE_MAPPER)
++    void recoverFromContextLossSkia();
++#endif
  
  #if ENABLE(DAMAGE_TRACKING)
      void notifyFrameDamageForTesting(WebCore::Region&&);
-@@ -95,6 +98,10 @@ private:
+@@ -95,6 +101,10 @@ private:
      void notifyCompositionRequired() override;
      bool isCompositionRequiredOrOngoing() const override;
      void requestComposition(WebCore::CompositionReason) override;
@@ -246864,7 +248122,7 @@ index 57163f65873e5a481e5ef5a4ec3beec4b40b7cea..e25b422d16049f5343d2f04c03e42428
      RunLoop* compositingRunLoop() const override;
      int maxTextureSize() const override;
      void willPaintTile() override;
-@@ -110,6 +117,10 @@ private:
+@@ -110,6 +120,10 @@ private:
      void scheduleRenderingUpdateRunLoopObserver() override;
      bool canUpdateRendering() const override;
      void updateRendering() override;
@@ -246875,7 +248133,7 @@ index 57163f65873e5a481e5ef5a4ec3beec4b40b7cea..e25b422d16049f5343d2f04c03e42428
      void suspend() override;
      void resume() override;
      void sizeDidChange() override;
-@@ -145,6 +156,34 @@ private:
+@@ -145,6 +159,34 @@ private:
      bool m_waitUntilPaintingComplete { false };
      bool m_isWaitingForRenderer { false };
      bool m_scheduledWhileWaitingForRenderer { false };
@@ -246931,7 +248189,7 @@ index eb5f426f394dfc94dc2a52d37a497b69e05e6b58..ede17d8125284af909ac9867041f293a
      const Ref<AcceleratedSurface> m_surface;
      std::unique_ptr<WebCore::GLContext> m_context;
 diff --git a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/ThreadedCompositor.cpp b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/ThreadedCompositor.cpp
-index c238029ad9c99c5028ea7e456520af85d1d85532..dfa97628c06e1780c77ce1e36fd61fedc23afc0f 100644
+index c238029ad9c99c5028ea7e456520af85d1d85532..a6e5341b4f79a8fb615af31df33646a26423446f 100644
 --- a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/ThreadedCompositor.cpp
 +++ b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/ThreadedCompositor.cpp
 @@ -26,6 +26,11 @@
@@ -247127,7 +248385,7 @@ index c238029ad9c99c5028ea7e456520af85d1d85532..dfa97628c06e1780c77ce1e36fd61fed
          // GLNativeWindowType depends on the EGL implementation: reinterpret_cast works
          // for pointers (only if they are 64-bit wide and not for other cases), and static_cast for
          // numeric types (and when needed they get extended to 64-bit) but not for pointers. Using
-@@ -126,7 +261,14 @@ ThreadedCompositor::ThreadedCompositor(WebPage& webPage, LayerTreeHost& layerTre
+@@ -126,19 +261,472 @@ ThreadedCompositor::ThreadedCompositor(WebPage& webPage, LayerTreeHost& layerTre
              return;
          }
  
@@ -247143,7 +248401,11 @@ index c238029ad9c99c5028ea7e456520af85d1d85532..dfa97628c06e1780c77ce1e36fd61fed
  
  #if USE(TEXTURE_MAPPER)
          m_context = WTF::move(context);
-@@ -135,10 +277,340 @@ ThreadedCompositor::ThreadedCompositor(WebPage& webPage, LayerTreeHost& layerTre
+         m_textureMapper = TextureMapper::create();
+ #else
++#if USE(SUMMIT)
++        m_contextStateSkia = RefPtr { context->resourceState() };
++#endif
          PlatformDisplay::sharedDisplay().setSkiaGLContextForCurrentThread(WTF::move(context));
          m_threadSafeGrContext = PlatformDisplay::sharedDisplay().skiaGrContext()->threadSafeProxy();
  #endif
@@ -247175,6 +248437,119 @@ index c238029ad9c99c5028ea7e456520af85d1d85532..dfa97628c06e1780c77ce1e36fd61fed
 +#endif
 +
 +}
++
++#if USE(SUMMIT) && !USE(TEXTURE_MAPPER)
++// The compositor's GL context is lost when its share group is: a GPU reset loses every context of the process's
++// group (an Adreno fault did, #310), and so does a canvas's raster context that fails (SkiaCanvasRasterQueue). Its
++// frames then drew nothing and the page stayed as it was on screen. A lost context is found at the start of a
++// frame, and everything made with it goes: the layers' targets, the swap chain's buffers, Skia's context, and on
++// the main thread what was recorded or uploaded for it (LayerTreeHost::recoverFromContextLossSkia()), before the
++// next frame is drawn with a new context in a new share group.
++// SUMMIT_TEST_CONTEXT_LOSS_AFTER_FRAMES=N (a test): the compositor's share group is marked lost at its Nth frame.
++bool ThreadedCompositor::checkContextLossSkia()
++{
++    ASSERT(m_workQueue->runLoop().isCurrent());
++    if (!m_contextStateSkia)
++        return false;
++    static const unsigned loseAfterFrames = [] {
++        const char* value = getenv("SUMMIT_TEST_CONTEXT_LOSS_AFTER_FRAMES");
++        return value ? parseInteger<unsigned>(StringView::fromLatin1(value)).value_or(0) : 0;
++    }();
++    static std::atomic<unsigned> frames;
++    if (loseAfterFrames && frames.fetch_add(1) + 1 == loseAfterFrames) {
++        WTFLogAlways("Summit compositor: marking the compositor's GL context lost (SUMMIT_TEST_CONTEXT_LOSS_AFTER_FRAMES)");
++        m_contextStateSkia->markLost();
++    }
++    if (m_contextStateSkia->isLost())
++        return true;
++    // A reset the driver reports (checkForContextLoss() marks the share group lost). The compositor's context is
++    // the one current on this thread.
++    auto* context = GLContext::current();
++    return context && context->resourceState().sharesObjectsWith(*m_contextStateSkia) && context->checkForContextLoss();
++}
++
++void ThreadedCompositor::contextLostSkia()
++{
++    ASSERT(m_workQueue->runLoop().isCurrent());
++    {
++        Locker locker { m_state.lock };
++        if (m_recoveringContextSkia || m_state.state == State::Invalidated)
++            return;
++        m_recoveringContextSkia = true;
++        stopRenderTimer();
++    }
++    m_contextLostAtSkia = MonotonicTime::now();
++    WTFLogAlways("Summit compositor: GL context lost; making a new one");
++    RunLoop::mainSingleton().dispatch([this, protectedThis = Ref { *this }] {
++        if (m_layerTreeHost)
++            m_layerTreeHost->recoverFromContextLossSkia();
++    });
++}
++
++bool ThreadedCompositor::recreateContextSkia()
++{
++    ASSERT(RunLoop::isMain());
++    m_didCompositeRunLoopObserver->invalidate();
++    bool ready = false;
++    m_workQueue->dispatchSync([&] {
++        {
++            Locker locker { m_state.lock };
++            if (m_state.state == State::Invalidated)
++                return;
++            stopRenderTimer();
++        }
++        // Once: what was made with the lost context. The UI process drops its views of the swap chain's buffers.
++        if (m_contextStateSkia) {
++            m_sceneState->invalidateCommittedLayers();
++            m_surface->willDestroyGLContext();
++            // Abandoned without GL calls (SkiaGLContext's destructor: the lost context cannot be made current).
++            PlatformDisplay::sharedDisplay().setSkiaGLContextForCurrentThread(nullptr);
++            m_contextStateSkia = nullptr;
++            m_threadSafeGrContext = nullptr;
++        }
++        // In a new share group: PlatformDisplay::sharingGLContext() replaces a lost root.
++        auto context = GLContext::create(PlatformDisplay::sharedDisplay(), (GLNativeWindowType)m_surface->window());
++        if (!context || !context->makeContextCurrent())
++            return;
++        auto contextState = RefPtr { context->resourceState() };
++        PlatformDisplay::sharedDisplay().setSkiaGLContextForCurrentThread(WTF::move(context));
++        auto* grContext = PlatformDisplay::sharedDisplay().skiaGrContext();
++        if (!grContext) {
++            PlatformDisplay::sharedDisplay().setSkiaGLContextForCurrentThread(nullptr);
++            return;
++        }
++        m_contextStateSkia = WTF::move(contextState);
++        m_threadSafeGrContext = grContext->threadSafeProxy();
++        Locker locker { m_state.lock };
++        m_state.didCompositeRenderingUpdateFunction = nullptr;
++        m_state.reasons = { };
++        m_state.isWaitingForTiles = false;
++        m_state.state = State::Idle;
++        ready = true;
+     });
++    if (!ready) {
++        // The driver may still be resetting: again in 200 ms.
++        m_workQueue->dispatchAfter(200_ms, [this, protectedThis = Ref { *this }] {
++            RunLoop::mainSingleton().dispatch([this, protectedThis = Ref { *this }] {
++                if (m_layerTreeHost)
++                    m_layerTreeHost->recoverFromContextLossSkia();
++            });
++        });
++        return false;
++    }
++    WTFLogAlways("Summit compositor: new GL context %.1f ms after the loss was found", (MonotonicTime::now() - m_contextLostAtSkia).milliseconds());
++    return true;
+ }
+ 
++void ThreadedCompositor::resumeAfterContextLossSkia()
++{
++    ASSERT(RunLoop::isMain());
++    Locker locker { m_state.lock };
++    m_recoveringContextSkia = false;
++    if (!m_state.reasons.isEmpty())
++        scheduleUpdateLocked();
++}
++#endif
 +
 +#if PLATFORM(HAIKU) && USE(TEXTURE_MAPPER)
 +// Shader programs the page is likely to need soon are compiled one per task
@@ -247219,9 +248594,9 @@ index c238029ad9c99c5028ea7e456520af85d1d85532..dfa97628c06e1780c77ce1e36fd61fed
 +    RunLoop::mainSingleton().dispatch([this, protectedThis = Ref { *this }] {
 +        if (m_layerTreeHost)
 +            m_layerTreeHost->recoverFromContextLossHaiku();
-     });
- }
- 
++    });
++}
++
 +bool ThreadedCompositor::recreateContextHaiku()
 +{
 +    ASSERT(RunLoop::isMain());
@@ -247484,7 +248859,7 @@ index c238029ad9c99c5028ea7e456520af85d1d85532..dfa97628c06e1780c77ce1e36fd61fed
  
  uint64_t ThreadedCompositor::surfaceID() const
  {
-@@ -160,11 +632,20 @@ void ThreadedCompositor::invalidate()
+@@ -160,11 +748,20 @@ void ThreadedCompositor::invalidate()
      m_didCompositeRunLoopObserver->invalidate();
      m_workQueue->dispatchSync([this] {
  #if USE(TEXTURE_MAPPER)
@@ -247505,7 +248880,7 @@ index c238029ad9c99c5028ea7e456520af85d1d85532..dfa97628c06e1780c77ce1e36fd61fed
          flushCompositingState(CompositionReason::RenderingUpdate);
  
          m_sceneState->invalidateCommittedLayers();
-@@ -184,6 +665,59 @@ void ThreadedCompositor::invalidate()
+@@ -184,6 +781,59 @@ void ThreadedCompositor::invalidate()
      m_surface = nullptr;
  }
  
@@ -247565,7 +248940,7 @@ index c238029ad9c99c5028ea7e456520af85d1d85532..dfa97628c06e1780c77ce1e36fd61fed
  void ThreadedCompositor::startRenderTimer()
  {
      assertIsHeld(m_state.lock);
-@@ -216,8 +750,37 @@ void ThreadedCompositor::updateRenderTimer()
+@@ -216,8 +866,37 @@ void ThreadedCompositor::updateRenderTimer()
      }
  
      if (m_state.isRenderTimerActive) {
@@ -247605,7 +248980,7 @@ index c238029ad9c99c5028ea7e456520af85d1d85532..dfa97628c06e1780c77ce1e36fd61fed
      } else
          m_renderTimer.stop();
  }
-@@ -284,6 +847,10 @@ void ThreadedCompositor::pendingTilesDidChange()
+@@ -284,6 +963,10 @@ void ThreadedCompositor::pendingTilesDidChange()
          return;
  
      m_state.isWaitingForTiles = false;
@@ -247616,7 +248991,7 @@ index c238029ad9c99c5028ea7e456520af85d1d85532..dfa97628c06e1780c77ce1e36fd61fed
      scheduleUpdateLocked();
  }
  
-@@ -364,6 +931,10 @@ TargetContents ThreadedCompositor::paintToCurrentGLContext(const TransformationM
+@@ -364,6 +1047,10 @@ TargetContents ThreadedCompositor::paintToCurrentGLContext(const TransformationM
  #if USE(TEXTURE_MAPPER)
  void ThreadedCompositor::paintToTextureMapper(const TransformationMatrix& matrix, const IntSize& size, const OptionSet<CompositionReason>& reasons)
  {
@@ -247627,7 +249002,7 @@ index c238029ad9c99c5028ea7e456520af85d1d85532..dfa97628c06e1780c77ce1e36fd61fed
      FloatRect clipRect(FloatPoint { }, size);
      TextureMapperLayer& currentRootLayer = m_sceneState->rootLayer().ensureTarget();
      if (currentRootLayer.transform() != matrix)
-@@ -371,11 +942,23 @@ void ThreadedCompositor::paintToTextureMapper(const TransformationMatrix& matrix
+@@ -371,11 +1058,23 @@ void ThreadedCompositor::paintToTextureMapper(const TransformationMatrix& matrix
  
      bool sceneHasRunningAnimations = currentRootLayer.applyAnimationsRecursively(MonotonicTime::now());
  
@@ -247651,7 +249026,7 @@ index c238029ad9c99c5028ea7e456520af85d1d85532..dfa97628c06e1780c77ce1e36fd61fed
      currentRootLayer.prepareForPainting(*m_textureMapper);
      if (m_damage.flags) {
          Damage frameDamage(size, m_damage.flags->contains(DamagePropagationFlags::Unified) ? Damage::Mode::BoundingBox : Damage::Mode::Rectangles);
-@@ -383,7 +966,29 @@ void ThreadedCompositor::paintToTextureMapper(const TransformationMatrix& matrix
+@@ -383,7 +1082,29 @@ void ThreadedCompositor::paintToTextureMapper(const TransformationMatrix& matrix
          WTFBeginSignpost(this, CollectDamage);
          currentRootLayer.collectDamage(*m_textureMapper, frameDamage);
          WTFEndSignpost(this, CollectDamage);
@@ -247681,7 +249056,7 @@ index c238029ad9c99c5028ea7e456520af85d1d85532..dfa97628c06e1780c77ce1e36fd61fed
          recordFrameDamage(WTF::move(frameDamage));
  
          if (m_damage.flags->contains(DamagePropagationFlags::UseForCompositing)) {
-@@ -392,23 +997,62 @@ void ThreadedCompositor::paintToTextureMapper(const TransformationMatrix& matrix
+@@ -392,23 +1113,62 @@ void ThreadedCompositor::paintToTextureMapper(const TransformationMatrix& matrix
                  m_textureMapper->setDamage(std::nullopt);
              } else {
                  const auto& damageSinceLastSurfaceUse = m_surface->renderTargetDamage();
@@ -247744,7 +249119,7 @@ index c238029ad9c99c5028ea7e456520af85d1d85532..dfa97628c06e1780c77ce1e36fd61fed
  
  #if ENABLE(DAMAGE_TRACKING)
      if (rectContainingRegionThatActuallyChanged)
-@@ -426,6 +1070,21 @@ void ThreadedCompositor::paintToTextureMapper(const TransformationMatrix& matrix
+@@ -426,6 +1186,21 @@ void ThreadedCompositor::paintToTextureMapper(const TransformationMatrix& matrix
  
      m_textureMapper->endClip();
      m_textureMapper->endPainting();
@@ -247766,7 +249141,7 @@ index c238029ad9c99c5028ea7e456520af85d1d85532..dfa97628c06e1780c77ce1e36fd61fed
  
      if (sceneHasRunningAnimations)
          requestComposition(CompositionReason::Animation);
-@@ -449,6 +1108,20 @@ static void drawDamageOverlay(SkCanvas& canvas, const Damage& damage, const IntS
+@@ -449,6 +1224,20 @@ static void drawDamageOverlay(SkCanvas& canvas, const Damage& damage, const IntS
  }
  #endif
  
@@ -247787,7 +249162,7 @@ index c238029ad9c99c5028ea7e456520af85d1d85532..dfa97628c06e1780c77ce1e36fd61fed
  TargetContents ThreadedCompositor::paintToSkiaCanvas(const TransformationMatrix& matrix, const IntSize& size, const OptionSet<CompositionReason>& reasons)
  {
      auto* canvas = m_surface->canvas();
-@@ -479,9 +1152,19 @@ TargetContents ThreadedCompositor::paintToSkiaCanvas(const TransformationMatrix&
+@@ -479,9 +1268,19 @@ TargetContents ThreadedCompositor::paintToSkiaCanvas(const TransformationMatrix&
          priorTargetDamage = m_surface->renderTargetDamage();
  #endif
  
@@ -247807,7 +249182,7 @@ index c238029ad9c99c5028ea7e456520af85d1d85532..dfa97628c06e1780c77ce1e36fd61fed
  
  #if ENABLE(DAMAGE_TRACKING)
      // Record into every target, so each one repaints this frame's damage the next time it is used.
-@@ -509,6 +1192,13 @@ TargetContents ThreadedCompositor::paintToSkiaCanvas(const TransformationMatrix&
+@@ -509,6 +1308,13 @@ TargetContents ThreadedCompositor::paintToSkiaCanvas(const TransformationMatrix&
  
      if (auto* surface = canvas->getSurface())
          PlatformDisplay::sharedDisplay().skiaGrContext()->flushAndSubmit(surface, GrSyncCpu::kNo);
@@ -247821,7 +249196,7 @@ index c238029ad9c99c5028ea7e456520af85d1d85532..dfa97628c06e1780c77ce1e36fd61fed
  
      if (hasRunningAnimations)
          requestComposition(CompositionReason::Animation);
-@@ -525,8 +1215,17 @@ void ThreadedCompositor::recordFrameDamage(Damage&& damage)
+@@ -525,8 +1331,17 @@ void ThreadedCompositor::recordFrameDamage(Damage&& damage)
  
      // Nothing changed this frame: an empty damage contributes nothing to the targets, since Damage::add()
      // ignores empty damage. Skip it rather than replace the recorded frame damage with an empty one.
@@ -247840,7 +249215,7 @@ index c238029ad9c99c5028ea7e456520af85d1d85532..dfa97628c06e1780c77ce1e36fd61fed
  
      m_surface->setFrameDamage(WTF::move(damage));
  }
-@@ -545,6 +1244,7 @@ static String reasonsToString(const OptionSet<CompositionReason>& reasons)
+@@ -545,6 +1360,7 @@ static String reasonsToString(const OptionSet<CompositionReason>& reasons)
  }
  #endif
  
@@ -247848,7 +249223,7 @@ index c238029ad9c99c5028ea7e456520af85d1d85532..dfa97628c06e1780c77ce1e36fd61fed
  void ThreadedCompositor::renderLayerTree()
  {
      ASSERT(m_sceneState);
-@@ -555,6 +1255,53 @@ void ThreadedCompositor::renderLayerTree()
+@@ -555,6 +1371,60 @@ void ThreadedCompositor::renderLayerTree()
  
      if (m_suspendedCount > 0)
          return;
@@ -247856,6 +249231,13 @@ index c238029ad9c99c5028ea7e456520af85d1d85532..dfa97628c06e1780c77ce1e36fd61fed
 +    {
 +        Locker locker { m_state.lock };
 +        if (m_recoveringContextHaiku)
++            return;
++    }
++#endif
++#if USE(SUMMIT) && !USE(TEXTURE_MAPPER)
++    {
++        Locker locker { m_state.lock };
++        if (m_recoveringContextSkia)
 +            return;
 +    }
 +#endif
@@ -247902,7 +249284,7 @@ index c238029ad9c99c5028ea7e456520af85d1d85532..dfa97628c06e1780c77ce1e36fd61fed
  
      OptionSet<CompositionReason> reasons;
      bool shouldNotifiyDidComposite = false;
-@@ -580,11 +1327,36 @@ void ThreadedCompositor::renderLayerTree()
+@@ -580,11 +1450,42 @@ void ThreadedCompositor::renderLayerTree()
  
          ASSERT(m_state.state == State::Scheduled);
          m_state.state = State::InProgress;
@@ -247935,12 +249317,18 @@ index c238029ad9c99c5028ea7e456520af85d1d85532..dfa97628c06e1780c77ce1e36fd61fed
 +#if PLATFORM(HAIKU)
 +        contextLostHaiku();
 +#endif
++        return;
++    }
++#endif
++#if USE(SUMMIT) && !USE(TEXTURE_MAPPER)
++    if (checkContextLossSkia()) {
++        contextLostSkia();
          return;
 +    }
  #endif
  
      // Retrieve the scene attributes in a thread-safe manner.
-@@ -599,29 +1371,142 @@ void ThreadedCompositor::renderLayerTree()
+@@ -599,29 +1500,142 @@ void ThreadedCompositor::renderLayerTree()
      if (viewportSize.isEmpty())
          return;
  
@@ -248086,7 +249474,7 @@ index c238029ad9c99c5028ea7e456520af85d1d85532..dfa97628c06e1780c77ce1e36fd61fed
      WTFEmitSignpost(this, DidRenderFrame, "reasons: %s", reasonsToString(reasons).utf8());
  
  #if USE(TEXTURE_MAPPER)
-@@ -631,8 +1516,96 @@ void ThreadedCompositor::renderLayerTree()
+@@ -631,8 +1645,96 @@ void ThreadedCompositor::renderLayerTree()
      PlatformDisplay::sharedDisplay().skiaGLContext()->swapBuffers();
  #endif
  
@@ -248183,7 +249571,7 @@ index c238029ad9c99c5028ea7e456520af85d1d85532..dfa97628c06e1780c77ce1e36fd61fed
  
      RunLoop::mainSingleton().dispatch([this, protectedThis = Ref { *this }] {
          if (m_layerTreeHost)
-@@ -649,13 +1622,32 @@ void ThreadedCompositor::requestCompositionForRenderingUpdate(Function<void()>&&
+@@ -649,13 +1751,32 @@ void ThreadedCompositor::requestCompositionForRenderingUpdate(Function<void()>&&
      m_state.didCompositeRenderingUpdateFunction = WTF::move(didCompositeFunction);
      if (m_sceneState->pendingTiles())
          m_state.isWaitingForTiles = true;
@@ -248216,7 +249604,7 @@ index c238029ad9c99c5028ea7e456520af85d1d85532..dfa97628c06e1780c77ce1e36fd61fed
      scheduleUpdateLocked();
  }
  
-@@ -679,6 +1671,10 @@ ASCIILiteral ThreadedCompositor::stateToString(ThreadedCompositor::State state)
+@@ -679,6 +1800,14 @@ ASCIILiteral ThreadedCompositor::stateToString(ThreadedCompositor::State state)
  void ThreadedCompositor::scheduleUpdateLocked()
  {
      assertIsHeld(m_state.lock);
@@ -248224,10 +249612,14 @@ index c238029ad9c99c5028ea7e456520af85d1d85532..dfa97628c06e1780c77ce1e36fd61fed
 +    if (m_recoveringContextHaiku)
 +        return;
 +#endif
++#if USE(SUMMIT) && !USE(TEXTURE_MAPPER)
++    if (m_recoveringContextSkia)
++        return;
++#endif
      WTFEmitSignpost(this, ScheduleComposition, "reasons: %s, state: %s, waiting for tiles: %s, render timer active: %s", reasonsToString(m_state.reasons).utf8(), stateToString(m_state.state).characters(), m_state.isWaitingForTiles ? "yes" : "no", m_state.isRenderTimerActive ? "yes" : "no");
  
      switch (m_state.state) {
-@@ -703,7 +1699,17 @@ void ThreadedCompositor::scheduleUpdateLocked()
+@@ -703,7 +1832,17 @@ void ThreadedCompositor::scheduleUpdateLocked()
  void ThreadedCompositor::frameComplete()
  {
      ASSERT(m_workQueue->runLoop().isCurrent());
@@ -248245,7 +249637,7 @@ index c238029ad9c99c5028ea7e456520af85d1d85532..dfa97628c06e1780c77ce1e36fd61fed
      Locker locker { m_state.lock };
      WTFEmitSignpost(this, FrameComplete, "reasons: %s, state: %s, waiting for tiles: %s", reasonsToString(m_state.reasons).utf8(), stateToString(m_state.state).characters(), m_state.isWaitingForTiles ? "yes" : "no");
  
-@@ -726,6 +1732,112 @@ void ThreadedCompositor::frameComplete()
+@@ -726,6 +1865,112 @@ void ThreadedCompositor::frameComplete()
      }
  }
  
@@ -248358,7 +249750,7 @@ index c238029ad9c99c5028ea7e456520af85d1d85532..dfa97628c06e1780c77ce1e36fd61fed
  RunLoop* ThreadedCompositor::runLoop()
  {
      return m_surface ? &m_workQueue->runLoop() : nullptr;
-@@ -747,7 +1859,15 @@ void ThreadedCompositor::updateSceneAttributes(const IntSize& size, float device
+@@ -747,7 +1992,15 @@ void ThreadedCompositor::updateSceneAttributes(const IntSize& size, float device
  {
      m_attributes.viewportSize = size;
      m_attributes.deviceScaleFactor = deviceScaleFactor;
@@ -248375,7 +249767,7 @@ index c238029ad9c99c5028ea7e456520af85d1d85532..dfa97628c06e1780c77ce1e36fd61fed
  
  void ThreadedCompositor::initializeFPSCounter()
 diff --git a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/ThreadedCompositor.h b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/ThreadedCompositor.h
-index 350699338bff55157709efd32e703513e9ce6486..8f5191df57b0d24ffa7dc3d8f1b40eaabc3ee5d3 100644
+index 350699338bff55157709efd32e703513e9ce6486..e31690c5aa97dfc9295abd9400e150ad8b33dde1 100644
 --- a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/ThreadedCompositor.h
 +++ b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/ThreadedCompositor.h
 @@ -57,6 +57,7 @@ class SkCanvas;
@@ -248447,7 +249839,21 @@ index 350699338bff55157709efd32e703513e9ce6486..8f5191df57b0d24ffa7dc3d8f1b40eaa
  
      bool isActive() const;
  
-@@ -137,6 +185,9 @@ private:
+@@ -118,6 +166,13 @@ public:
+ #if !USE(TEXTURE_MAPPER)
+     sk_sp<GrContextThreadSafeProxy> threadSafeGrContext() const { return m_threadSafeGrContext; }
+ #endif
++#if USE(SUMMIT) && !USE(TEXTURE_MAPPER)
++    // After the compositor's GL context is lost (LayerTreeHost::recoverFromContextLossSkia()), main thread: a new
++    // context in a new share group, and a new Skia context with it; false when none could be made yet (it tries
++    // again). Compositions wait until resumeAfterContextLossSkia().
++    bool recreateContextSkia();
++    void resumeAfterContextLossSkia();
++#endif
+ 
+ private:
+     ThreadedCompositor(WebPage&, LayerTreeHost&, CoordinatedSceneState&);
+@@ -137,6 +192,9 @@ private:
      TargetContents paintToSkiaCanvas(const WebCore::TransformationMatrix&, const WebCore::IntSize&, const OptionSet<WebCore::CompositionReason>&);
  #endif
      void frameComplete();
@@ -248457,7 +249863,7 @@ index 350699338bff55157709efd32e703513e9ce6486..8f5191df57b0d24ffa7dc3d8f1b40eaa
  
      void didCompositeRunLoopObserverFired();
  
-@@ -167,6 +218,9 @@ private:
+@@ -167,6 +225,9 @@ private:
  #endif
  
      int m_maxTextureSize { 0 };
@@ -248467,7 +249873,7 @@ index 350699338bff55157709efd32e703513e9ce6486..8f5191df57b0d24ffa7dc3d8f1b40eaa
      std::atomic<unsigned> m_suspendedCount { 0 };
  
      enum class State {
-@@ -194,6 +248,52 @@ private:
+@@ -194,9 +255,63 @@ private:
      } m_attributes;
  
      RunLoop::Timer m_renderTimer;
@@ -248520,7 +249926,18 @@ index 350699338bff55157709efd32e703513e9ce6486..8f5191df57b0d24ffa7dc3d8f1b40eaa
  #if USE(TEXTURE_MAPPER)
      std::unique_ptr<WebCore::TextureMapper> m_textureMapper;
  #endif
-@@ -234,4 +334,3 @@ private:
++#if USE(SUMMIT) && !USE(TEXTURE_MAPPER)
++    bool checkContextLossSkia();
++    void contextLostSkia();
++    // The share group of the compositor's GL context (PlatformDisplay holds the context for this thread).
++    RefPtr<WebCore::GLContextState> m_contextStateSkia;
++    bool m_recoveringContextSkia WTF_GUARDED_BY_LOCK(m_state.lock) { false };
++    MonotonicTime m_contextLostAtSkia;
++#endif
+ 
+     struct {
+         bool exposesFPS { false };
+@@ -234,4 +349,3 @@ private:
  } // namespace WebKit
  
  #endif // USE(COORDINATED_GRAPHICS)

@@ -429,7 +429,7 @@ def main():
                    'src/core/BrowserProfiles.cpp', 'src/ui/Profiles.cpp', 'src/ui/BrowserWindowProfiles.cpp',
                    'src/core/ReadingList.cpp', 'src/ui/BrowserWindowReadingList.cpp', 'src/ui/ExtensionNamespaces.cpp',
                    # The built-in ad and tracker blocker (#318).
-                   'src/core/ContentBlocker.cpp', 'src/ui/ContentBlockerService.cpp', 'src/ui/ContentBlockerPreferences.cpp', 'src/ui/ProtectionEvents.cpp',
+                   'src/core/ContentBlocker.cpp', 'src/core/ContentBlockerService.cpp', 'src/ui/ContentBlockerPlatformHaiku.cpp', 'src/ui/ContentBlockerPreferences.cpp', 'src/ui/ProtectionEvents.cpp',
                    # Block Element… (#320).
                    'src/ui/BlockElementWindow.cpp', 'src/ui/BrowserWindowElementPicker.cpp',
                    # Privacy statistics and the Privacy Report (#342).

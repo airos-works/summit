@@ -5,6 +5,7 @@
 // static natives of works.airos.summit.core.SummitCore; structured results are
 // JSON strings.
 #include "core/Address.h"
+#include "core/ContentBlocker.h"
 #include "core/ExtensionBrowserData.h"
 #include "core/Fingerprinting.h"
 #include "core/LoadError.h"
@@ -310,6 +311,7 @@ SUMMIT_JNI(jstring, setting)(JNIEnv* env, jclass, jstring keyString)
     else if (key == "spellChecking") value = flag(gProfile.spellChecking);
     else if (key == "minimumFontSize") value = std::to_string(gProfile.minimumFontSize);
     else if (key == "fingerprintingProtection") value = flag(gProfile.fingerprintingProtection);
+    else if (key == "contentBlocking") value = gProfile.contentBlocking;
     return ToJava(env, value);
 }
 
@@ -334,7 +336,12 @@ SUMMIT_JNI(jboolean, setSetting)(JNIEnv* env, jclass, jstring keyString, jstring
     else if (key == "spellChecking") gProfile.spellChecking = on;
     else if (key == "minimumFontSize") gProfile.minimumFontSize = std::atoi(value.c_str());
     else if (key == "fingerprintingProtection") gProfile.fingerprintingProtection = on;
-    else return false;
+    else if (key == "contentBlocking") {
+        // Preferences › Privacy › Block trackers and ads (#318, #346).
+        auto level = summit::contentblocker::ParseLevel(value);
+        if (!level) return false;
+        gProfile.contentBlocking = summit::contentblocker::LevelName(*level);
+    } else return false;
     return true;
 }
 
@@ -390,6 +397,60 @@ SUMMIT_JNI(jboolean, setSitePermission)(JNIEnv* env, jclass, jstring permission,
     if (value == "allow") allowed = true;
     else if (value == "deny") allowed = false;
     return gProfile.SetSitePermission(ToString(env, permission), ToString(env, origin), allowed);
+}
+
+// The shields (#319, #346): a site's choices, by registrable domain
+// (CrossSiteCookieSite), as air/OS's shield panel shows them.
+SUMMIT_JNI(jstring, shieldChoices)(JNIEnv* env, jclass, jstring originString)
+{
+    std::lock_guard lock(gLock);
+    const std::string site = summit::CrossSiteCookieSite(ToString(env, originString));
+    if (site.empty())
+        return ToJava(env, "{}");
+    const auto choices = gProfile.ShieldChoices(site);
+    return ToJava(env, json({ { "site", site }, { "off", choices.shields.off }, { "blocking", choices.shields.blocking },
+        { "blockerOff", choices.blockerOff }, { "cookieNoticesShown", choices.shields.cookieNoticesShown },
+        { "scriptsOff", choices.shields.scriptsOff }, { "httpsOnly", choices.shields.httpsOnly } }).dump());
+}
+
+// A change from the shield panel (core ApplyShieldChange's permission and
+// state: "shields" 0 down / -1 up, "content-blocker" 0/1/2/-1,
+// "cookie-notices" 0 shown / -1 hidden, "forget"...). Saved in the profile;
+// the answer is {"site", "policies": [[policy, state]]}: every policy of the
+// site for the engine, -1 for those it has none of.
+SUMMIT_JNI(jstring, changeShield)(JNIEnv* env, jclass, jstring originString, jstring permission, jint state)
+{
+    std::lock_guard lock(gLock);
+    const std::string site = summit::CrossSiteCookieSite(ToString(env, originString));
+    if (site.empty())
+        return ToJava(env, "{}");
+    auto choices = gProfile.ShieldChoices(site);
+    if (!summit::ApplyShieldChange(choices, ToString(env, permission), state))
+        return ToJava(env, "{}");
+    gProfile.SetShieldChoices(site, choices);
+    json policies = json::array();
+    for (const auto& [policy, value] : summit::ShieldSitePolicies(choices))
+        policies.push_back({ policy, value });
+    return ToJava(env, json({ { "site", site }, { "policies", policies } }).dump());
+}
+
+// Every site's choices for the engine at start: [[site, policy, state]].
+SUMMIT_JNI(jstring, shieldPolicies)(JNIEnv* env, jclass)
+{
+    std::lock_guard lock(gLock);
+    json result = json::array();
+    for (const auto& site : gProfile.ShieldSites())
+        for (const auto& [policy, value] : summit::ShieldSitePolicies(gProfile.ShieldChoices(site)))
+            if (value >= 0)
+                result.push_back({ site, policy, value });
+    return ToJava(env, result.dump());
+}
+
+// The sites with choices of their own (Settings › Privacy lists them).
+SUMMIT_JNI(jstring, shieldSites)(JNIEnv* env, jclass)
+{
+    std::lock_guard lock(gLock);
+    return ToJava(env, json(gProfile.ShieldSites()).dump());
 }
 
 // The error page's text for a failed load, the same words air/OS's Summit

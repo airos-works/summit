@@ -2394,6 +2394,20 @@ const char* GroupPrefix(Group group)
     return "summit";
 }
 
+std::string_view SummitRules(std::string_view groupPrefix)
+{
+    if (groupPrefix == GroupPrefix(Group::CookieNotices)) {
+        // A hidden notice is never answered (Brave's way), so a consent tool
+        // that stops the page scrolling while its notice is up never lets go.
+        // Fides (Ethyca) puts .fides-no-scroll { overflow: hidden } on the
+        // body until it is answered; EasyList hides its notice on
+        // nytimes.com, cntraveller.com, wetransfer.com... Only the vertical
+        // overflow comes back, which the class alone took away.
+        return "##body.fides-no-scroll:style(overflow-y: auto !important)\n";
+    }
+    return { };
+}
+
 std::string CustomListName(std::string_view url)
 {
     return "custom-" + std::to_string(HostDigest(Trim(url)) % 1000000007ull);

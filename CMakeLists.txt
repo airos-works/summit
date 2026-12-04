@@ -4,6 +4,7 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 option(SUMMIT_MODERN_WEBKIT "Build Summit with the native multiprocess WebKit API" ON)
 find_package(OpenSSL REQUIRED COMPONENTS Crypto)
+find_package(Threads REQUIRED)
 file(STRINGS ${CMAKE_SOURCE_DIR}/vendor/cld2/sources.list SUMMIT_CLD2_SOURCES)
 list(TRANSFORM SUMMIT_CLD2_SOURCES PREPEND "vendor/cld2/")
 add_library(summit_cld2 STATIC ${SUMMIT_CLD2_SOURCES})
@@ -11,10 +12,10 @@ add_library(summit_core src/core/Address.cpp src/core/Protocol.cpp src/core/Hist
     src/core/ExtensionShortcut.cpp src/core/ExtensionUpdate.cpp src/core/ExtensionManagement.cpp src/core/UserAgent.cpp
     src/core/ExtensionPackage.cpp src/core/StoreOffer.cpp src/core/DownloadText.cpp src/core/DownloadHistory.cpp src/core/FormHistory.cpp src/core/Favicon.cpp src/core/InternalPages.cpp src/core/Zoom.cpp src/core/Suggest.cpp src/core/DevTools.cpp src/core/DevToolsFormat.cpp src/core/DevToolsElements.cpp src/core/PageSource.cpp
     src/core/Mcp.cpp src/core/McpHttp.cpp src/core/McpInspector.cpp src/core/WebAppManifest.cpp src/core/Feeds.cpp src/core/FeedPages.cpp src/core/TabTiling.cpp src/core/UpdateCheck.cpp src/core/Spelling.cpp src/core/PageLanguage.cpp src/core/TranslationModels.cpp src/core/LoadError.cpp src/core/ProfileLock.cpp src/core/BrowserProfiles.cpp
-    src/core/SafeBrowsing.cpp src/core/ReadingList.cpp src/core/ContentBlocker.cpp src/core/Fingerprinting.cpp src/core/PrivacyStats.cpp src/core/LinkPrivacy.cpp src/core/NetworkSettings.cpp src/core/SiteForgetting.cpp
+    src/core/SafeBrowsing.cpp src/core/ReadingList.cpp src/core/ContentBlocker.cpp src/core/ContentBlockerService.cpp src/core/Fingerprinting.cpp src/core/PrivacyStats.cpp src/core/LinkPrivacy.cpp src/core/NetworkSettings.cpp src/core/SiteForgetting.cpp
     src/core/PageProtections.cpp src/core/Tor.cpp)
 target_compile_features(summit_core PUBLIC cxx_std_20)
-target_link_libraries(summit_core PUBLIC OpenSSL::Crypto ${CMAKE_DL_LIBS})
+target_link_libraries(summit_core PUBLIC OpenSSL::Crypto Threads::Threads ${CMAKE_DL_LIBS})
 target_link_libraries(summit_core PRIVATE summit_cld2)
 target_include_directories(summit_core PUBLIC src vendor)
 target_compile_options(summit_core PRIVATE -Wall -Wextra -Wpedantic)
@@ -83,6 +84,11 @@ add_test(NAME summit_safe_browsing COMMAND summit_safe_browsing_tests)
 add_executable(summit_content_blocker_tests tests/ContentBlockerTests.cpp)
 target_link_libraries(summit_content_blocker_tests PRIVATE summit_core)
 add_test(NAME summit_content_blocker COMMAND summit_content_blocker_tests ${CMAKE_SOURCE_DIR}/resources/content-blocker)
+add_executable(summit_content_blocker_service_tests tests/ContentBlockerServiceTests.cpp)
+target_link_libraries(summit_content_blocker_service_tests PRIVATE summit_core)
+add_test(NAME summit_content_blocker_service_first COMMAND summit_content_blocker_service_tests ${CMAKE_SOURCE_DIR}/resources/content-blocker ${CMAKE_BINARY_DIR}/content-blocker-service first)
+add_test(NAME summit_content_blocker_service_second COMMAND summit_content_blocker_service_tests ${CMAKE_SOURCE_DIR}/resources/content-blocker ${CMAKE_BINARY_DIR}/content-blocker-service second)
+set_tests_properties(summit_content_blocker_service_second PROPERTIES DEPENDS summit_content_blocker_service_first)
 add_executable(summit_fingerprinting_tests tests/FingerprintingTests.cpp)
 target_link_libraries(summit_fingerprinting_tests PRIVATE summit_core)
 add_test(NAME summit_fingerprinting COMMAND summit_fingerprinting_tests ${CMAKE_SOURCE_DIR}/resources/fingerprinting)

@@ -1,8 +1,7 @@
 #pragma once
 #include "core/ContentBlocker.h"
-#include <Messenger.h>
-#include <SupportDefs.h>
 #include <atomic>
+#include <cstdint>
 #include <condition_variable>
 #include <filesystem>
 #include <map>
@@ -13,15 +12,53 @@
 #include <thread>
 #include <vector>
 
-class BLooper;
-
 namespace summit {
+
+// What ContentBlockerService needs from the platform it runs on: the
+// engine's content rule list store (air/OS: BWebKitCompileContentRuleList
+// and the others in WebKitView.h, src/ui/ContentBlockerPlatformHaiku.cpp;
+// Android: the WPE engine's webkit_summit_content_blocker_* functions,
+// android/app/src/main/cpp/ContentBlockerJni.cpp), the texts built into the
+// application, the system's languages and downloads.
+class ContentBlockerPlatform {
+public:
+    virtual ~ContentBlockerPlatform() = default;
+    // Whether the engine has Summit's content blocker; Start() does nothing
+    // without it.
+    virtual bool Supported() const = 0;
+    // Asynchronous, each answered with ContentBlockerService::EngineAnswered
+    // (request), from any thread. sourcePath: the list's JSON.
+    virtual void Compile(const std::string& store, const std::string& identifier, const std::string& sourcePath, uint64_t request) = 0;
+    virtual void LookUp(const std::string& store, const std::string& identifier, uint64_t request) = 0;
+    virtual void Remove(const std::string& store, const std::string& identifier) = 0;
+    // The compiled lists every page uses.
+    virtual void SetActive(const std::vector<std::string>& identifiers) = 0;
+    // CNAME uncloaking (#341): whether the engine checks requests' canonical
+    // names, and the hosts it checks them against.
+    virtual bool UncloaksTrackers() const { return false; }
+    virtual void SetCloakedTrackerHosts(const std::vector<std::string>&) { }
+    // A text built into the application (resources/content-blocker):
+    // "picker", "procedural", "scriptlets", "redirects", "generic", or a
+    // bundled list by name; empty when missing. Any thread.
+    virtual std::string BuiltInText(const std::string& name) = 0;
+    // The system's preferred languages ("de", "pt_BR"), first the first.
+    virtual std::vector<std::string> Languages() = 0;
+    struct Download {
+        long status = 0;
+        std::string body, etag, lastModified;
+    };
+    // A list or patch, without cookies; etag and lastModified make it
+    // conditional (304). error says why it failed.
+    virtual Download Fetch(const std::string& url, const std::string& etag, const std::string& lastModified, bool plainHTTP,
+        const std::atomic<bool>& stopping, std::string& error) = 0;
+};
+
 // Summit's built-in ad and tracker blocker (#318; the conversion is in
 // core/ContentBlocker.h). It keeps the filter lists in the profile's
 // ContentBlocker folder (the copies built into Summit until the first
 // download), converts them and has the engine compile them into WebKit
 // content rule lists, which every page of every window then uses
-// (BWebKitSetContentRuleLists). The compiled lists are looked up again at the
+// (ContentBlockerPlatform::SetActive). Shared by air/OS and Android. The compiled lists are looked up again at the
 // next start, so blocking starts with the first page; the lists are brought
 // up to date in the background as they ask (EasyList: every 4 days), and a
 // list that fails to download or to compile leaves the last good one in
@@ -45,8 +82,10 @@ namespace summit {
 class ContentBlockerService {
 public:
     static ContentBlockerService& Shared();
+    // Once, before anything else (BuiltInText() needs it too).
+    void SetPlatform(std::unique_ptr<ContentBlockerPlatform>);
     // Reads what was compiled before and applies it, then starts the
-    // updater. Once, after BWebKitInitialize(). Nothing is downloaded or
+    // updater. Once, after the engine started. Nothing is downloaded or
     // compiled on the start's path: the first check waits for the windows
     // of the start (the compiled lists apply meanwhile).
     void Start(const std::filesystem::path& directory, contentblocker::Level);
@@ -70,7 +109,7 @@ public:
         std::string source;
         // When the copy in use was downloaded (0: never), and its version
         // ("! Version:" or "! Last modified:").
-        int64 updated = 0;
+        int64_t updated = 0;
         std::string version, homepage;
         // Rules of the list that were converted, at the last conversion
         // (0 when off or not converted yet).
@@ -140,9 +179,9 @@ public:
         bool active = false;
         // Downloading, converting or compiling.
         std::string activity;
-        int64 lastCheck = 0;
+        int64_t lastCheck = 0;
         size_t networkRules = 0, hidingRules = 0, scriptlets = 0;
-        int64 compiledBytes = 0;
+        int64_t compiledBytes = 0;
         double convertSeconds = 0, compileSeconds = 0;
         std::string error;
     };
@@ -150,10 +189,14 @@ public:
     // The status as JSON, for the debugging server.
     std::string StatusJSON() const;
 
+    // The engine's answer to a Compile or LookUp (platforms call it); error
+    // empty when it succeeded.
+    void EngineAnswered(uint64_t request, const std::string& error, int64_t size, double seconds);
+
 private:
     struct Source {
         std::string etag, lastModified;
-        int64 updated = 0, expires = 0;
+        int64_t updated = 0, expires = 0;
         std::string error;
     };
     // A list the user added.
@@ -166,7 +209,7 @@ private:
         std::string key;
         std::vector<std::string> identifiers;
         size_t networkRules = 0, hidingRules = 0, scriptlets = 0;
-        int64 bytes = 0;
+        int64_t bytes = 0;
     };
     ContentBlockerService() = default;
     void Run();
@@ -192,14 +235,12 @@ private:
     std::vector<contentblocker::FilterList> EnabledLists() const;
     const contentblocker::Resources& Resources();
     // Waits for the engine's answer to request; false when it failed.
-    bool WaitForEngine(std::unique_lock<std::mutex>&, uint64 request, std::string& error, int64* size = nullptr, double* seconds = nullptr);
-    void EngineAnswered(BMessage*);
+    bool WaitForEngine(std::unique_lock<std::mutex>&, uint64_t request, std::string& error, int64_t* size = nullptr, double* seconds = nullptr);
     void Apply();
     void LoadSettings();
     void SaveSettings();
 
-    class Replies;
-    friend class Replies;
+    std::unique_ptr<ContentBlockerPlatform> fPlatform;
     std::filesystem::path fDirectory;
     std::atomic<contentblocker::Level> fLevel { contentblocker::Level::Standard };
     std::atomic<bool> fStopping { false };
@@ -208,18 +249,17 @@ private:
     std::condition_variable fWake;
     bool fUpdateRequested = false, fListsChanged = false;
     std::string fUpdateOnly;
-    BLooper* fReplies = nullptr;
-    uint64 fNextRequest = 1;
+    uint64_t fNextRequest = 1;
     struct Answer {
         std::string error;
-        int64 size = 0;
+        int64_t size = 0;
         double seconds = 0;
     };
-    std::map<uint64, Answer> fAnswers;
+    std::map<uint64_t, Answer> fAnswers;
     std::map<std::string, Compiled> fCompiled;
     bool fActive = false;
     std::string fActivity, fError;
-    int64 fLastCheck = 0;
+    int64_t fLastCheck = 0;
     double fConvertSeconds = 0, fCompileSeconds = 0;
     std::map<std::string, Source> fSources;
     std::map<std::string, contentblocker::ListInfo> fInfo;

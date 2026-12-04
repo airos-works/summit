@@ -419,6 +419,14 @@ int main(int argc, char** argv)
                 && notices.hiding.json.find("\"summit:generic\"") == std::string::npos && notices.aggressive.json.empty(),
             "cookie notices: " + notices.hiding.json);
         Expect(GenericMap(notices) == ".cookie-banner\x1f.cookie-banner\x1f", "cookie notice map " + GenericMap(notices));
+        // Summit's own cookie notice rules: a hidden Fides notice leaves no scroll lock.
+        Expect(SummitRules(GroupPrefix(Group::Main)).empty() && SummitRules(GroupPrefix(Group::Annoyances)).empty(), "no own rules for other groups");
+        const Converted own = Convert({ "##.cookie-banner\n", SummitRules(GroupPrefix(Group::CookieNotices)) }, cookies);
+        Expect(own.hiding.json.find("summit:css:") != std::string::npos
+                && own.hiding.json.find("body.fides-no-scroll") != std::string::npos
+                && own.hiding.json.find("overflow-y: auto !important") != std::string::npos
+                && own.stats.styles == 1,
+            "Fides scroll lock undone: " + own.hiding.json);
         // The main lists' page exceptions apply to the other groups too.
         const std::string exceptions = PageExceptions("||ads.example^\n@@||bench.example^$generichide\n@@||a.example/x.js$script\n"
             "@@||b.example^$document\n@@||c.example^$elemhide,domain=d.example\n@@||e.example^$ghide,badfilter\n"

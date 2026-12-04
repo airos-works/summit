@@ -63,6 +63,8 @@ class Tab(val id: Long, val private: Boolean, url: String, title: String = "") {
   var autoDiscardable = true
   var successorId = 0L
   var zoomMode = "automatic"
+  /** Requests Summit's content blocker stopped on the page (the shield's count, #346). */
+  var stoppedRequests by mutableIntStateOf(0)
 
   var page: WebPage? = null
     internal set
