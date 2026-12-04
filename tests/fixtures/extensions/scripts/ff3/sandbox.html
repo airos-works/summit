@@ -3,5 +3,7 @@
 <script>
 let evalResult;
 try { evalResult = String(eval('6 * 7')); } catch (e) { evalResult = 'eval blocked'; }
-document.title = ['origin=' + location.origin, 'browser=' + typeof browser, 'chrome=' + typeof chrome, 'eval=' + evalResult].join(' ');
+// self.origin is the document's origin ("null" when the sandbox applies);
+// location.origin is always the URL's.
+document.title = ['origin=' + self.origin, 'url-origin=' + location.origin, 'browser=' + typeof browser, 'chrome=' + typeof chrome, 'eval=' + evalResult].join(' ');
 </script></body></html>
