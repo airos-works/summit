@@ -8,6 +8,7 @@
 #   /status/N    an error page with HTTP status N
 #   /slow/NAME   a file sent slowly (10 s), for estimatedEndTime
 #   /page/TITLE  a page with that title
+#   /changing    a page whose title changes at each load (history.onTitleChanged)
 import http.server, sys, time, urllib.parse, itertools
 
 counter = itertools.count(1)
@@ -55,6 +56,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
             body = b"error page\n"
             self.send_response(int(parts[2]))
             self.send_header("Content-Type", "text/plain")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        if url.path == "/changing":
+            body = ("<title>Changing %d</title><p>page" % next(counter)).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)

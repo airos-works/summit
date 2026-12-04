@@ -1055,7 +1055,7 @@ int64 BrowserWindow::RecordVisit(const PageRecord& visit, uint32 transition, int
     if (recorded && !fPrivate) {
         fWebKitContext->NotifyHistoryChanged("visited", HistoryItemJSON(*recorded).dump().c_str());
         // history.onTitleChanged (#386): a page of the history got another title.
-        if (oldTitle && *oldTitle != recorded->title) {
+        if (oldTitle && !recorded->title.empty() && *oldTitle != recorded->title) {
             const auto item = HistoryItemJSON(*recorded);
             fWebKitContext->NotifyHistoryChanged("titleChanged",
                 nlohmann::json({{"id", item["id"]}, {"url", recorded->url}, {"title", recorded->title}}).dump().c_str());

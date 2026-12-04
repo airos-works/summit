@@ -8334,10 +8334,21 @@ void BrowserWindow::TitleChanged(const BString& title, BWebView* view)
     if (auto* tab = FindTab(view)) {
         tab->title = title.String();
         const std::string url = tab->url, title = tab->title;
+        std::optional<PageRecord> retitled;
         fShared->Change([&](Profile& profile) -> uint32 {
-            for (auto& page : profile.history) if (page.url == url) page.title = title;
+            for (auto& page : profile.history) if (page.url == url) {
+                if (page.title != title && !title.empty() && !retitled) retitled = page;
+                page.title = title;
+            }
             return 0;
         }, BMessenger(this), false);
+        // history.onTitleChanged (#386), as Firefox sends it when the page's title is set.
+        if (retitled && !fPrivate) {
+            retitled->title = title;
+            const auto item = HistoryItemJSON(*retitled);
+            fWebKitContext->NotifyHistoryChanged("titleChanged",
+                nlohmann::json({{"id", item["id"]}, {"url", url}, {"title", title}}).dump().c_str());
+        }
     }
     RefreshChrome();
 }
