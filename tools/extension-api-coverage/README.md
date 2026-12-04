@@ -7,7 +7,8 @@ Two halves, so gaps like the missing `tabGroups.Color` (7a03f13) do not come bac
   (MDN `browser-compat-data`) and fails on any gap not listed with a reason in
   `expected-missing.txt`, or on a listed gap that has been closed. CI runs it
   (`.github/workflows/extension-api.yml`) when the engine patch or these files
-  change; `fetch-interfaces.sh` and `fetch-references.sh` get its inputs, at the
+  change; `coverage.py table` (same arguments) prints the namespace table of
+  `docs/extensions.md`; `fetch-interfaces.sh` and `fetch-references.sh` get its inputs, at the
   versions in `versions.json`. Bumping those versions shows what new Chrome and
   Firefox releases added. `coverage.py surface IDL_DIR` prints Summit's members.
 - `probe.py` runs `tests/fixtures/extensions/api-surface` in a running Summit
