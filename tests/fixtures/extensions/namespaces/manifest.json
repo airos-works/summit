@@ -1,0 +1,11 @@
+{
+  "manifest_version": 2,
+  "name": "Summit namespaces fixture",
+  "version": "1.0",
+  "description": "tts, declarativeContent, topSites, publicSuffix, readingList, power, system.*, fontSettings, pageCapture, dns, browserSettings, captivePortal, contentSettings, tabCapture, desktopCapture (#393-#395).",
+  "permissions": ["tts", "declarativeContent", "topSites", "publicSuffix", "readingList", "power",
+    "system.cpu", "system.memory", "system.storage", "system.display", "fontSettings", "pageCapture", "dns",
+    "browserSettings", "captivePortal", "contentSettings", "tabCapture", "desktopCapture", "tabs", "<all_urls>"],
+  "background": {"scripts": ["background.js"], "persistent": true},
+  "browser_action": {"default_title": "Namespaces"}
+}
