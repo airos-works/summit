@@ -2,6 +2,7 @@
 // The browser's data for extensions: chrome.history and chrome.bookmarks, and
 // the bookmark events (ExtensionBrowserData.cpp).
 #include "core/Profile.h"
+#include "core/ReadingList.h"
 #include <nlohmann/json.hpp>
 #include <cstdint>
 #include <functional>
@@ -18,7 +19,7 @@ namespace summit {
 // SummitCoreJni.
 class ProfileStore {
 public:
-    enum class Kind { History, Bookmarks };
+    enum class Kind { History, Bookmarks, ReadingList };
     virtual ~ProfileStore() = default;
     // Runs function under the profile's lock.
     virtual void Read(const std::function<void(const Profile&)>&) const = 0;
@@ -74,6 +75,30 @@ struct ExtensionSearch {
 ExtensionSearch ExtensionSearchCommand(const std::string& method, const std::string& arguments);
 // i18n.detectLanguage's answer (JSON) for text, with the detector page translation uses.
 std::string ExtensionDetectLanguageAnswer(std::string_view text);
+
+// chrome.readingList (#394): ReadingListEntry objects (times in milliseconds)
+// for the browser's Reading List. "addEntry" {url, title, hasBeenRead},
+// "removeEntry" {url}, "updateEntry" {url, title?, hasBeenRead?} answer null;
+// "query" {url?, title?, hasBeenRead?} the entries. Errors are Chrome's.
+nlohmann::json ReadingListEntryJSON(const ReadingListItem&);
+struct ReadingListCommandResult {
+    BrowserDataAnswer answer;
+    // Items removed: their offline copies go too.
+    std::vector<std::string> removed;
+};
+ReadingListCommandResult ExtensionReadingListCommand(ProfileStore&, const std::string& method, const std::string& arguments, int64_t now);
+
+// readingList.onEntryAdded, onEntryRemoved and onEntryUpdated: the changes
+// since the last call ("added", "removed", "updated" and the entry); the
+// first call only records the list.
+class ReadingListChangeReporter {
+public:
+    std::vector<std::pair<std::string, nlohmann::json>> Changes(const std::vector<ReadingListItem>&);
+    void Reset() { fReported.reset(); }
+
+private:
+    std::optional<std::map<std::string, nlohmann::json>> fReported;
+};
 
 // What extensions see of each bookmark node, for comparing two states.
 struct BookmarkEntry {
