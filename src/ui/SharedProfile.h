@@ -142,11 +142,18 @@ public:
     // keeps up to date. Not saved.
     struct ExtensionSidebar {
         std::string identifier, title, url;
+        bool operator==(const ExtensionSidebar&) const = default;
     };
     void SetExtensionSidebars(std::vector<ExtensionSidebar> sidebars)
     {
-        std::lock_guard lock(fMutex);
-        fExtensionSidebars = std::move(sidebars);
+        {
+            std::lock_guard lock(fMutex);
+            if (sidebars == fExtensionSidebars) return;
+            fExtensionSidebars = std::move(sidebars);
+        }
+        // Windows waiting to open a restored sidebar (#389) learn its page:
+        // an extension that finishes loading changes nothing else they watch.
+        Announce(kExtensionsInstalledChanged, BMessenger());
     }
     std::vector<ExtensionSidebar> ExtensionSidebars() const
     {

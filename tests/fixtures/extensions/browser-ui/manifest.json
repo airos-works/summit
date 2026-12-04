@@ -62,5 +62,16 @@
     "default": "Ctrl+Shift+U"
    }
   }
- }
+ },
+ "content_scripts": [
+  {
+   "matches": [
+    "http://127.0.0.1/*"
+   ],
+   "js": [
+    "content.js"
+   ],
+   "all_frames": true
+  }
+ ]
 }

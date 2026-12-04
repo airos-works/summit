@@ -1720,6 +1720,7 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
             RestoreTilings(options.session.tilings, restoredIDs);
             // Its sidebar, once its extension has loaded (#389).
             fRestoreSidebar = options.session.sidebar;
+            RestoreSidebar();
 #else
             for (const auto& page : options.session.tabs) CreateTab(page.url, false);
 #endif
@@ -4803,7 +4804,7 @@ void BrowserWindow::RestoreSidebar()
     be_app->PostMessage(&open);
 }
 
-std::pair<std::string, std::string> BrowserWindow::SidebarPage(const std::string& extension) const
+std::pair<std::string, std::string> BrowserWindow::SidebarPage(const std::string& extension, bool withTab) const
 {
     std::pair<std::string, std::string> page;
     for (const auto& sidebar : fShared->ExtensionSidebars())
@@ -4812,6 +4813,8 @@ std::pair<std::string, std::string> BrowserWindow::SidebarPage(const std::string
         if (!found->second.first.empty()) page.first = found->second.first;
         if (!found->second.second.empty()) page.second = found->second.second;
     }
+    if (auto found = fSidebarTabPanels.find(extension); withTab && !page.first.empty() && found != fSidebarTabPanels.end())
+        page.first = found->second;
     return page;
 }
 
@@ -4854,13 +4857,22 @@ void BrowserWindow::SidebarCommand(const BMessage& message, uint64 identifier)
         else fSidebarIcons.erase(extension);
         answer(nullptr);
     }
-    else if (method == "getPanel") answer(url);
+    else if (method == "getPanel") {
+        // The window's panel, or with a tabId the one that tab shows.
+        const bool forTab = arguments.contains("tabId") && !arguments["tabId"].is_null();
+        answer(forTab ? url : SidebarPage(extension, false).first);
+    }
     else if (method == "getTitle") answer(title);
     else if (method == "setPanel" || method == "setTitle") {
         const char* key = method == "setPanel" ? "panel" : "title";
         const auto value = arguments.contains(key) && arguments[key].is_string() ? arguments[key].get<std::string>() : std::string();
         auto& overrides = fSidebarOverrides[extension];
-        (method == "setPanel" ? overrides.first : overrides.second) = value;
+        if (method == "setPanel" && arguments.contains("tabId") && !arguments["tabId"].is_null()) {
+            // A tab's panel (the engine sends it while that tab is shown);
+            // none: the window's panel again.
+            if (value.empty()) fSidebarTabPanels.erase(extension);
+            else fSidebarTabPanels[extension] = value;
+        } else (method == "setPanel" ? overrides.first : overrides.second) = value;
         const auto [newURL, newTitle] = SidebarPage(extension);
         if (shown && method == "setPanel" && fSidebarView) fSidebarView->LoadURL(newURL.c_str());
         if (shown && method == "setTitle") fSidebarTitle->SetText(newTitle.c_str());
@@ -7516,6 +7528,10 @@ void BrowserWindow::ShowPageContextMenu(const BMessage& message)
         block->AddPoint("where", where);
         menu->AddItem(new BMenuItem("Block Element…", block));
     }
+    // menus.overrideContext without showDefaults (#374): the extension's
+    // items alone.
+    if (message.GetBool("extension_items_only", false))
+        while (menu->CountItems()) delete menu->RemoveItem(int32(0));
     // Extensions' items come last, so menus.refresh can replace them in the
     // menu's own thread (the window learns its messenger when it opens).
     const int32 extensionsStart = menu->CountItems();

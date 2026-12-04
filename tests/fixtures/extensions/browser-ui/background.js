@@ -15,10 +15,20 @@ browser.runtime.onInstalled.addListener(() => {
   item("bookmark-1", "Bookmark item", ["bookmark"]);
   item("page-1", "Page item (tab view only)", ["page"], { viewTypes: ["tab"] });
   item("page-popup", "Page item (popup view only)", ["page"], { viewTypes: ["popup"] });
+  item("frame-1", "Frame item", ["frame"]);
 });
 
 browser.menus.onClicked.addListener((info, tab) => note("menus.onClicked", info, tab && tab.id));
-browser.menus.onShown.addListener((info) => note("menus.onShown", info.contexts, info.menuIds));
+browser.menus.onShown.addListener((info, tab) => {
+  note("menus.onShown", info.contexts, info.menuIds);
+  // A page's menu: its details, and the element getTargetElement finds in that frame.
+  if (info.targetElementId === undefined || !tab)
+    return;
+  const { pageUrl, frameUrl, frameId, viewType, targetElementId } = info;
+  note("menus.onShown.page", { pageUrl, frameUrl, frameId, viewType, hasTarget: targetElementId !== undefined });
+  browser.tabs.sendMessage(tab.id, { target: targetElementId }, { frameId: frameId ?? 0 })
+    .then((found) => note("menus.getTargetElement", found), (e) => note("menus.getTargetElement", "error " + e.message));
+});
 browser.menus.onHidden.addListener(() => note("menus.onHidden"));
 browser.action.onClicked.addListener((tab, info) => note("action.onClicked", tab && tab.id, info));
 browser.pageAction.onClicked.addListener((tab, info) => note("pageAction.onClicked", tab && tab.id, info));

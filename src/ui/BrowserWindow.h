@@ -716,8 +716,12 @@ private:
     void SidebarCommand(const BMessage& message, uint64 identifier);
     // The panel and title an extension's sidebar has here: its manifest's,
     // or what sidebarAction.setPanel and setTitle made them in this window.
-    std::pair<std::string, std::string> SidebarPage(const std::string& extension) const;
+    // withTab: the shown tab's own panel (setPanel with a tabId) wins.
+    std::pair<std::string, std::string> SidebarPage(const std::string& extension, bool withTab = true) const;
     std::map<std::string, std::pair<std::string, std::string>> fSidebarOverrides;
+    // The panel the engine set for the shown tab (sidePanel.setOptions and
+    // sidebarAction.setPanel with a tabId, #389), apart from the window's.
+    std::map<std::string, std::string> fSidebarTabPanels;
     // The sidebar beside fSideSplit: the pages and the side dock beside them.
     BSplitView* fContentSplit = nullptr;
     BSplitView* fSideSplit = nullptr;
