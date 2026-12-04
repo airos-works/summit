@@ -34,6 +34,12 @@ if (window === window.top) {
         try { out.contentFetch = typeof content === 'object' && content.fetch ? (await content.fetch(location.href)).status : 'no content.fetch'; } catch (error) { out.contentFetch = 'error: ' + error.message; }
         try { out.crossFetch = (await fetch('http://127.0.0.1:8905/plain.html')).status; } catch (error) { out.crossFetch = 'error: ' + error.message; }
         out.url = browser.runtime.getURL('');
+        if (location.pathname.endsWith('plain.html')) {
+            const frame = document.createElement('iframe');
+            frame.src = browser.runtime.getURL('frame.html');
+            await new Promise(resolve => { frame.onload = resolve; document.body.append(frame); });
+            try { out.frameReply = await browser.runtime.sendMessage({type: 'frame'}); } catch (error) { out.frameReply = 'error: ' + error.message; }
+        }
         record('messages', out);
     })();
 }
