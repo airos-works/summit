@@ -283,8 +283,19 @@ the compiled lists up (milliseconds) and applies them before the first page
 loads; it converts and compiles a group again only when its key
 (`ConversionKey`: list texts, resources, converter version) changed. The
 network lists have no CSS selectors, so the engine parses them off its main
-thread (`CSSSelectorsAllowed::No`); only the hiding lists' selectors are
-checked on the main thread, as WebKit requires.
+thread (`CSSSelectorsAllowed::No`). The hiding lists' selectors have to be
+checked with WebCore's CSS parser, which runs only on the main thread, and
+WebKit parsed such a list whole there: 215 + 100 ms for the 28 600 rules of
+`summit-hiding` on the Android emulator, felt as a late tap (#403). Now
+(`USE(SUMMIT)`, `APIContentRuleListStore.cpp`) the JSON is parsed and its
+distinct selectors gathered on the store's work queue, the main thread only
+checks the selectors, a few milliseconds at a time between other work, and
+the rules are made on the work queue with the invalid ones left out
+(`parseRuleList(array, invalidSelectors)` in `ContentExtensionParser.cpp`).
+The compiled lists are byte for byte the same.
+`SUMMIT_TRACE_CONTENT_RULE_LISTS=1` logs each such list (rules, selectors
+checked, the longest main-thread slice, the parse time);
+`SUMMIT_CONTENT_RULE_LISTS_ON_MAIN_THREAD=1` parses the old way, to compare.
 
 WebKit parses and compiles a list whole in the browser's process. The
 default lists as one network list took 380 MB more at the peak (X399), as

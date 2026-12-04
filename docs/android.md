@@ -658,8 +658,23 @@ Measured on 30 November 2026:
   context. `SUMMIT_CANVAS_RASTER_LOSE_AFTER=N` marks the context lost at
   the Nth raster task: on the emulator the canvas went on drawing and
   reading back (1,980 frames, none blank, on a page drawing on timers).
-  The page is then no longer shown: the loss is of the whole share group,
-  and Android's compositor does not recover from one (air/OS's does).
+- A lost GL context in the compositor (#402): the loss is of the whole
+  share group, as a GPU reset's is, so the compositor's context goes with
+  a canvas's. Its frames then drew nothing and the page stayed as it was on
+  screen. Now each frame starts by checking its context (the share group's
+  flag, and the driver's reset status); a lost one gives up its layers'
+  targets, the swap chain's buffers (the UI process drops its views of
+  them) and Skia's context (abandoned, no GL calls), and makes a new one in
+  a new share group. On the main thread `LayerTreeHost::recoverFromContextLossSkia()`
+  gives the new Skia context's proxy to the painting engine, the layers
+  (video frames, scroll bars) and their canvases, uploads contents images
+  again, and repaints and commits every layer before the next frame
+  (`USE(SUMMIT) && !USE(TEXTURE_MAPPER)`: WPE on Android and Linux; air/OS's
+  TextureMapper compositor has its own). `SUMMIT_TEST_CONTEXT_LOSS_AFTER_FRAMES=N`
+  marks the compositor's share group lost at its Nth frame. On the
+  emulator a new context was ready 9-31 ms after the loss was found; a
+  canvas animated on timers, rAF, a CSS animation, a composited and a
+  painted image, and Wikipedia while scrolling all went on being shown.
 - High refresh rates: the page's layer asks SurfaceFlinger for the
   display's highest rate at its size (`Display.getSupportedModes()`), not
   its current one, which kept a display that was at 60 or 90 Hz there. On
