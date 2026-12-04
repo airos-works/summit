@@ -2222,7 +2222,7 @@ private:
         return setting == "allow" ? 0 : setting == "block" ? 2 : 1;
     }
     // ---- Link privacy, network settings and forgetting sites (#324-#329, #338) ----
-    static constexpr uint32 kExtensionPrivacyChanged = 'expv';
+    static constexpr uint32 kExtensionPrivacyChanged = 'epvc';
     static constexpr uint32 kExtensionProxyChanged = 'expx', kForgettingPulse = 'fgpl', kInternalForget = 'fgin';
     // The choices the navigation filter follows (#324, #326).
     void GiveLinkPrivacyChoices()
