@@ -27,16 +27,17 @@ windows produce an error; `getAll` can return an empty array. No read requests
 additional permissions. Populated tabs retain the metadata allowed by the
 existing `tabs` or host permissions and private-data checks.
 
-Options accept `populate` as a boolean and `windowTypes` as a non-empty array
-containing `normal`, `popup`, or both. Omitted options select both types without
-populating tabs. The event filter accepts only `windowTypes`. Unsupported
-fields, malformed values and unknown types produce errors; mixed arrays with
-unknown types are stricter than the pinned Cocoa parser. Public window inputs
+Options accept `populate` as a boolean and `windowTypes` as an array of
+`normal`, `popup`, `panel`, `app`, `devtools` (since #368: the last three match
+no window, and an empty array matches none, as in Chrome). Omitted options
+select both types without populating tabs. The event filter accepts only
+`windowTypes`. Unsupported fields and malformed values produce errors. Public window inputs
 must be valid safe integer identifiers or `WINDOW_ID_CURRENT`.
 
-Registered native browser windows currently have normal type and normal window
-feel. Popup-only filters match no registered windows. State and geometry are
-not available from the registry and are omitted. Window creation, updates and
+Since #368 the browser reports each window's type (`popup` for pop-up
+windows) and state (`normal`, `minimized`, `maximized`, `fullscreen`) with
+`BWebKitContext::SetBrowserWindowProperties`; Window objects carry them and
+Firefox's `title`. Window creation, updates and
 removal through extensions remain unfinished and are not exposed as native API
 methods.
 
