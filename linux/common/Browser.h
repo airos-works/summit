@@ -81,6 +81,8 @@ public:
     uint64_t openerId() const { return fOpenerId; }
     // When the tab was last shown (g_get_monotonic_time, ms).
     int64_t lastShown() const { return fLastShown; }
+    // Pinned tabs come first in their window (Browser::setPinned).
+    bool pinned() const { return fPinned; }
     // The interface's own data for the tab (its widget).
     void* interfaceData = nullptr;
 
@@ -96,7 +98,7 @@ private:
     WebKitWebView* fView = nullptr;
     std::string fUrl, fTitle, fHoveredLink;
     bool fLoading = false, fCanGoBack = false, fCanGoForward = false;
-    bool fPlayingAudio = false, fMuted = false, fCrashed = false, fSecure = false;
+    bool fPlayingAudio = false, fMuted = false, fCrashed = false, fSecure = false, fPinned = false;
     double fProgress = 0, fZoom = 1;
     Icon fIcon;
     uint64_t fOpenerId = 0;
@@ -109,6 +111,8 @@ private:
     // extension's own, and the store card.
     WebKitWebView* fPlaceholder = nullptr;
     std::string fReportedDiscarded;
+    // The page the engine was last told is pinned (0: none).
+    uint64_t fReportedPinned = 0;
     bool fExtensionPage = false;
     bool fStoreOfferShown = false;
     std::string fStoreOfferDismissed;
@@ -197,6 +201,23 @@ public:
     // in this window (the window in use): its panel opens.
     virtual void downloadsChanged() { }
     virtual void downloadStarted() { }
+    // The tab was pinned or unpinned (it has moved already: tabMoved).
+    virtual void tabPinnedChanged(Tab&) { }
+    // Asks the person (an extension removing another): answer(true) for accept.
+    virtual void confirm(const std::string& title, const std::string& message, const std::string& accept, std::function<void(bool)> answer)
+    {
+        answer(false);
+    }
+};
+
+// A tab or window closed recently (sessions.getRecentlyClosed): not of private
+// windows, newest last.
+struct ClosedSession {
+    uint64_t id = 0;
+    int64_t time = 0; // seconds since the epoch
+    std::vector<summit::PageRecord> tabs;
+    bool window = false;
+    size_t index = 0; // a tab's place in its window
 };
 
 class Window {
@@ -292,6 +313,18 @@ public:
     void ensurePage(Tab&);
     // Lets go of the tab's page, keeping its history (it loads again when shown).
     void discard(Tab&);
+    // Pins or unpins the tab: pinned tabs come first in their window.
+    void setPinned(Tab&, bool pinned);
+    // Moves the tab, with its page, into another window of the same kind (at
+    // index, clamped); false when it cannot go there.
+    bool transferTab(Tab&, Window& target, size_t index);
+
+    // Tabs and windows closed recently (at most 25), newest last.
+    const std::vector<ClosedSession>& closedSessions() const { return fClosed; }
+    // Takes one out of the list (id 0: the newest).
+    std::optional<ClosedSession> takeClosed(uint64_t id);
+    // Opens a closed tab (in window, else the focused normal window) or window again.
+    void reopen(const ClosedSession&, Window* window = nullptr);
 
     // Bookmarks of the profile.
     bool isBookmarked(const std::string& url) const;
@@ -321,6 +354,10 @@ public:
     // The downloads, running and earlier ones.
     Downloads& downloads() { return *fDownloads; }
 
+    // The desktop's icon for a file's type, as a PNG data: URL ("" for none),
+    // size pixels square; set by the interface (downloads.getFileIcon).
+    std::function<std::string(const std::string& path, int size)> fileIcon;
+
 private:
     friend class Window;
     Browser() = default;
@@ -336,6 +373,7 @@ private:
     void updateIcon(Tab&);
     void changed(Tab&, unsigned changes);
     void endPrivateBrowsing();
+    void recordClosed(std::vector<summit::PageRecord> tabs, bool window, size_t index);
     // The windows' tabs changed (extensions learn of it soon).
     void tabsChanged();
     WebKitSettings* settings();
@@ -360,6 +398,8 @@ private:
     Window* fFocused = nullptr;
     std::unique_ptr<Extensions> fExtensions;
     std::unique_ptr<Downloads> fDownloads;
+    std::vector<ClosedSession> fClosed;
+    uint64_t fNextClosed = 1;
 };
 
 } // namespace summit::desktop

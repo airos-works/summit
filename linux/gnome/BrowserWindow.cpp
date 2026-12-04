@@ -880,6 +880,12 @@ void BrowserWindow::tabMoved(Tab& tab, size_t index)
         adw_tab_view_reorder_page(ADW_TAB_VIEW(fTabView), page, static_cast<int>(index));
 }
 
+void BrowserWindow::tabPinnedChanged(Tab& tab)
+{
+    if (auto* page = pageForTab(tab); page && adw_tab_page_get_pinned(page) != tab.pinned())
+        adw_tab_view_set_page_pinned(ADW_TAB_VIEW(fTabView), page, tab.pinned());
+}
+
 void BrowserWindow::windowEmptied()
 {
     // Later: the model is still closing its last tab.
@@ -1214,12 +1220,10 @@ bool BrowserWindow::showContextMenu(ContextMenuInfo& info)
     summit_web_view_widget_get_pointer(SUMMIT_WEB_VIEW_WIDGET(widget), &x, &y);
     auto* popover = showMenu(widget, G_MENU_MODEL(menu), x, y);
     g_object_unref(menu);
-    if (!info.tab->isPrivate()) {
-        // menus.onHidden, after the item chosen (if any) was performed.
-        g_signal_connect(popover, "closed", G_CALLBACK(+[](GtkPopover*, gpointer) {
-            g_idle_add_once([](gpointer) { browser().extensions().contextMenuClosed(); }, nullptr);
-        }), nullptr);
-    }
+    // menus.onHidden, after the item chosen (if any) was performed.
+    g_signal_connect(popover, "closed", G_CALLBACK(+[](GtkPopover*, gpointer) {
+        g_idle_add_once([](gpointer) { browser().extensions().contextMenuClosed(); }, nullptr);
+    }), nullptr);
     return true;
 }
 

@@ -11,6 +11,7 @@
 // through WindowDelegate (Browser.h).
 #pragma once
 
+#include "core/DownloadHistory.h"
 #include "core/ExtensionCatalog.h"
 
 #include <nlohmann/json.hpp>
@@ -40,6 +41,8 @@ public:
         summit::InstalledExtension entry;
         bool loaded = false;
         std::string error;
+        // Its pages' address (chrome-extension://ID/ ...), once loaded.
+        std::string baseURL;
     };
     // An extension's toolbar action (browser_action, action, page_action) for
     // a window's shown tab. Icons are unpremultiplied BGRA, 16 and 32 pixels
@@ -84,6 +87,12 @@ public:
     // Starts extensions for the browser's normal session; before its first page.
     void start(WebKitNetworkSession*, const std::filesystem::path& storage, const std::filesystem::path& catalog);
     bool ready() const { return fReady; }
+    // The private windows' session was made: its pages get the extensions
+    // allowed in private browsing (before its first page), and the proxy an
+    // extension set for private windows. nullptr: it went with its windows.
+    void privateSessionCreated(WebKitNetworkSession*);
+    // Whether an extension may run in private windows (the list's switch).
+    void setAllowedInPrivate(const std::string& identifier, bool allowed);
 
     const std::vector<Installed>& installed() const { return fInstalled; }
     // The actions of a window's shown tab, as the engine last reported them.
@@ -117,6 +126,16 @@ public:
     bool storeOfferChosen(Tab&, const std::string& url);
     void historyVisited(const std::string& url);
     void bookmarksChanged();
+    // A tab was pinned or unpinned (Tab.pinned).
+    void tabPinnedChanged(Tab&);
+    // The recently closed tabs and windows changed (sessions.onChanged).
+    void sessionsChanged();
+    // A download of a normal window's page ("started", "progress",
+    // "finished"), for chrome.downloads. id is the Downloads item's.
+    void pageDownload(const char* event, uint64_t id, const summit::DownloadRecord&);
+    // Whether an extension asked the browser to hide its own downloads UI
+    // (downloads.setUiOptions): the panel does not open for new downloads.
+    bool downloadUIHidden() const;
 
     // Actions and popups.
     void refreshActions();
@@ -152,6 +171,18 @@ private:
     void measurePopup();
     void showNotification(const nlohmann::json& fields);
     void notificationAction(uint32_t id, const std::string& action);
+    void notificationClosed(uint32_t id, uint32_t reason);
+    void applyProxy(const nlohmann::json& fields);
+    void applyProxyTo(WebKitNetworkSession*, const std::string& valueJSON);
+    // Browser commands answered here: respond(status, data, error).
+    using Respond = std::function<void(const char* status, const std::string& data, const std::string& error)>;
+    void managementCommand(const nlohmann::json& fields, Respond);
+    void sessionsCommand(const nlohmann::json& fields, Respond);
+    void browsingDataCommand(const nlohmann::json& fields, Respond);
+    void downloadsUICommand(const nlohmann::json& fields, Respond);
+    nlohmann::json managementInfo(const Installed&) const;
+    void setEnabled(const std::string& identifier, bool enabled, std::function<void(bool done)>);
+    void reportExtensionChange(const char* event, const Installed&);
     void openDownload(const nlohmann::json& fields);
     void refreshActions(Window&);
     void watchScreenLock();
@@ -198,6 +229,11 @@ private:
     GDBusConnection* fBus = nullptr;
     std::map<uint32_t, std::pair<std::string, std::string>> fNotifications;
     std::vector<guint> fBusSignals;
+    // proxy.settings: the controlling extensions' values (JSON, "" for none).
+    std::string fProxyRegular, fProxyPrivate;
+    WebKitNetworkSession* fPrivateSession = nullptr;
+    // downloads.setUiOptions({enabled: false}), by extension.
+    std::map<std::string, bool> fDownloadUIHidden;
     struct BookmarkReporter;
     std::unique_ptr<BookmarkReporter> fBookmarkReporter;
     std::shared_ptr<bool> fAlive = std::make_shared<bool>(true);

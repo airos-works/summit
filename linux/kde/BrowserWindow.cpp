@@ -591,6 +591,11 @@ void BrowserWindow::updateTab(Tab& tab)
     m_tabBar->setTabToolTip(index, qt(tab.displayTitle()));
     QIcon icon = tab.loading() ? QIcon::fromTheme(QStringLiteral("view-refresh")) : iconFor(tab.icon());
     m_tabBar->setTabIcon(index, icon);
+    // A pinned tab: its icon only, and no close button.
+    if (tab.pinned())
+        m_tabBar->setTabText(index, QString());
+    if (auto* close = m_tabBar->tabButton(index, QTabBar::RightSide))
+        close->setVisible(!tab.pinned());
 }
 
 // ---------------------------------------------------------------- address field
@@ -1141,12 +1146,10 @@ bool BrowserWindow::showContextMenu(ContextMenuInfo& info)
         menu->addSeparator();
         addExtensionMenus(menu, info.extensionMenus);
     }
-    if (!info.tab->isPrivate()) {
-        // menus.onHidden, after the item chosen (if any) was performed.
-        connect(menu, &QMenu::aboutToHide, this, [] {
-            QTimer::singleShot(0, [] { browser().extensions().contextMenuClosed(); });
-        });
-    }
+    // menus.onHidden, after the item chosen (if any) was performed.
+    connect(menu, &QMenu::aboutToHide, this, [] {
+        QTimer::singleShot(0, [] { browser().extensions().contextMenuClosed(); });
+    });
     menu->popup(page->mapToGlobal(page->lastPointer().toPoint()));
     return true;
 }

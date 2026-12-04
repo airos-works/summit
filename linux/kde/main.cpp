@@ -9,6 +9,7 @@
 #include "core/UserAgent.h"
 
 #include <QApplication>
+#include <QBuffer>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QCoreApplication>
@@ -20,6 +21,7 @@
 #include <QIcon>
 #include <QLineEdit>
 #include <QMessageBox>
+#include <QMimeDatabase>
 #include <QUrl>
 #include <QVBoxLayout>
 
@@ -64,8 +66,11 @@ void openFirstWindows()
             continue;
         auto* window = new BrowserWindow(false);
         auto& model = window->window();
-        for (auto& tab : saved.tabs)
-            model.newTab(tab.url, false);
+        for (size_t i = 0; i < saved.tabs.size(); ++i) {
+            auto& tab = model.newTab(saved.tabs[i].url, false);
+            if (i < saved.pinned)
+                Browser::shared().setPinned(tab, true);
+        }
         if (saved.selected < model.tabs().size())
             model.select(*model.tabs()[saved.selected]);
         else if (!model.tabs().empty())
@@ -262,6 +267,19 @@ int main(int argc, char** argv)
         auto* window = new BrowserWindow(isPrivate);
         window->show();
         return &window->window();
+    };
+    // downloads.getFileIcon: the icon theme's icon for the file's type, as PNG.
+    Browser::shared().fileIcon = [](const std::string& path, int size) -> std::string {
+        QMimeType type = QMimeDatabase().mimeTypeForFile(QString::fromStdString(path));
+        QIcon icon = QIcon::fromTheme(type.iconName(), QIcon::fromTheme(type.genericIconName()));
+        if (icon.isNull())
+            return { };
+        QByteArray png;
+        QBuffer buffer(&png);
+        buffer.open(QIODevice::WriteOnly);
+        if (!icon.pixmap(size, size).save(&buffer, "PNG"))
+            return { };
+        return "data:image/png;base64," + png.toBase64().toStdString();
     };
 
     if (unique) {
