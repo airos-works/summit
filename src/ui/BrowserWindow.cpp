@@ -7873,12 +7873,26 @@ void BrowserWindow::WebKitStateChanged(const BMessage& message)
         && tab->historyTitleKey != tab->url + '\n' + tab->title) {
         tab->historyTitleKey = tab->url + '\n' + tab->title;
         const std::string url = tab->url, title = tab->title;
+        std::optional<PageRecord> retitled;
         fShared->Change([&](Profile& profile) -> uint32 {
             uint32 changes = 0;
             for (auto& page : profile.history)
-                if (page.url == url && page.title != title) { page.title = title; changes = SharedProfile::kHistoryChanged; }
+                if (page.url == url && page.title != title) {
+                    // Not for the address shown until the page has a title.
+                    if (!title.empty() && title != url && !retitled) retitled = page;
+                    page.title = title;
+                    changes = SharedProfile::kHistoryChanged;
+                }
             return changes;
         }, BMessenger(this), false, true);
+        // history.onTitleChanged (#386): pages set their title after the
+        // visit is recorded, so it is sent from here, as Firefox does.
+        if (retitled) {
+            retitled->title = title;
+            const auto item = HistoryItemJSON(*retitled);
+            fWebKitContext->NotifyHistoryChanged("titleChanged",
+                nlohmann::json({{"id", item["id"]}, {"url", url}, {"title", title}}).dump().c_str());
+        }
     }
     // The Back and Forward menus' entries, when what they list may have changed.
     std::string backForwardKey = tab->url + '\n' + tab->title + (tab->back ? "\nb" : "\n") + (tab->forward ? "f" : "")
@@ -8334,21 +8348,10 @@ void BrowserWindow::TitleChanged(const BString& title, BWebView* view)
     if (auto* tab = FindTab(view)) {
         tab->title = title.String();
         const std::string url = tab->url, title = tab->title;
-        std::optional<PageRecord> retitled;
         fShared->Change([&](Profile& profile) -> uint32 {
-            for (auto& page : profile.history) if (page.url == url) {
-                if (page.title != title && !title.empty() && !retitled) retitled = page;
-                page.title = title;
-            }
+            for (auto& page : profile.history) if (page.url == url) page.title = title;
             return 0;
         }, BMessenger(this), false);
-        // history.onTitleChanged (#386), as Firefox sends it when the page's title is set.
-        if (retitled && !fPrivate) {
-            retitled->title = title;
-            const auto item = HistoryItemJSON(*retitled);
-            fWebKitContext->NotifyHistoryChanged("titleChanged",
-                nlohmann::json({{"id", item["id"]}, {"url", url}, {"title", title}}).dump().c_str());
-        }
     }
     RefreshChrome();
 }
