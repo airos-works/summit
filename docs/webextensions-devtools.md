@@ -15,25 +15,51 @@ extension's privileges (`runtime`, `tabs`, `storage`...) and also have
 
 | API | In Summit |
 | --- | --- |
-| `devtools.panels.create(title, iconPath, pagePath, cb)` | a tab titled `title` in the tools window showing `pagePath` (relative to the extension's root); the icon is not shown. The callback gets the panel object |
+| `devtools.panels.create(title, iconPath, pagePath, cb)` | a tab titled `title` in the tools window showing `pagePath` (relative to the extension's root), with the icon in the tab. The callback gets the panel object |
 | `ExtensionPanel.onShown` / `onHidden` | when its tab is selected (once its page has loaded) and left; `onShown` hands the panel page's `window`, which the devtools page can script (React DevTools draws its UI into it) |
-| `devtools.panels.themeName`, `onThemeChanged` | `"light"` or `"dark"`, from the system's document colour when the tools open (no change event fires while they are open) |
+| `ExtensionPanel.createStatusBarButton(icon, tooltip, disabled)`, `Button.update`, `onClicked` | a button in the tools' top bar while the panel is shown; `update`'s null or omitted strings keep what the button has, an omitted `disabled` enables it |
+| `ExtensionPanel.onSearch` | a search field in the same bar while the panel is shown: `("performSearch", query)` as typed, `("nextSearchResult")` on Enter (`previousSearchResult` with Shift), `("cancelSearch")` when emptied (Alt+F focuses it) |
+| `devtools.panels.elements` / `sources.createSidebarPane(title, cb)` | a tab in a strip under the Elements panel's style sidebar / beside the Sources panel's code. `setObject(json, rootTitle)` and `setExpression(expr, rootTitle)` show the value as indented JSON; `setPage(path)` shows the extension's page there (its `onShown` gets the page's window); `setHeight` sets the strip's height; `onShown`/`onHidden` as the pane's tab is shown and left |
+| `devtools.panels.themeName`, `onThemeChanged`, `setThemeChangeHandler` | `"light"` or `"dark"`, from the system's document colour; both fire when the system colours change while the tools are open |
 | `devtools.panels.elements.onSelectionChanged` | the Elements panel's selection changed; `$0` in `inspectedWindow.eval` is that node |
-| `devtools.panels.openResource(url, line, cb)` | shows the script in the Sources panel (by its address; the line is not scrolled to); `{isError, code: "E_NOTFOUND"}` when the panel lists no such script |
-| `devtools.inspectedWindow.eval(expr, options, cb)` | runs in the inspected page's main world through the tools' inspector session, as the Console would (`$0`, `inspect()`, `$()`... work): the callback gets `(result, exceptionInfo)`, the promise `[result, exceptionInfo]`. The result is the value as JSON (`returnByValue`); a throw gives `{isException: true, value}`, a failure `{isError: true, code, description}`. `frameURL` picks a frame by its origin once its script context is known; `useContentScriptContext` is refused (`E_NOTSUPPORTED`) |
-| `devtools.inspectedWindow.reload({ignoreCache})` | reloads the tab (from the origin with `ignoreCache`); `userAgent` and `injectedScript` are accepted and not applied |
+| `devtools.panels.openResource(url, line, column, cb)` | shows the script in the Sources panel and scrolls to the line; `{isError, code: "E_NOTFOUND"}` when the panel lists no such script |
+| `devtools.panels.setOpenResourceHandler(cb)` | Elements' "Show in Style Sheet" (a rule's source) goes to the handlers extensions set, `(resource, lineNumber)`, instead of to Sources |
+| `devtools.inspectedWindow.eval(expr, options, cb)` | runs in the inspected page's main world through the tools' inspector session, as the Console would (`$0`, `inspect()`, `$()`... work): the callback gets `(result, exceptionInfo)`, the promise `[result, exceptionInfo]`. The result is the value as JSON (`returnByValue`); a throw gives `{isException: true, value}`, a failure `{isError: true, code, description}`. `frameURL` picks a frame by its origin once its script context is known. `useContentScriptContext: true` runs in the extension's content script world of the frame, `contextSecurityOrigin` in the world of the extension with that origin (or the page's own for the page's origin); those go through an inspector frontend of the engine's own (no `$0` there), and need the content script to have run in the frame (`E_NOTFOUND` otherwise) |
+| `devtools.inspectedWindow.reload({ignoreCache, userAgent, injectedScript})` | reloads the tab; `userAgent` stays the page's until the tools close (`Page.overrideUserAgent`), `injectedScript` runs in every frame of that load before the page's scripts (`Page.setBootstrapScript`, cleared once the load ends) |
 | `devtools.inspectedWindow.tabId` | the inspected tab's `tabs` identifier |
-| `devtools.inspectedWindow.getResources(cb)` | only the page's document `[{url, type: "document"}]` |
+| `devtools.inspectedWindow.getResources(cb)` | every frame's document and the resources the page holds (`Page.getResourceTree`): `Resource` objects with `url`, `type` (`document`, `script`, `stylesheet`, `image`, `font`, `xhr`...) |
+| `Resource.getContent(cb)` / `setContent(content, commit, cb)` | the content from the page's cache (`Page.getResourceContent`; `encoding` "base64" for binary). `setContent` changes style sheets only (`CSS.setStyleSheetText`); other types answer `E_NOTSUPPORTED` |
+| `inspectedWindow.onResourceAdded`, `onResourceContentCommitted` | a document, script, style sheet, image, font or media request finished while the tools were open; a `setContent` with `commit` |
 | `devtools.network.onNavigated` | the page's main frame navigated (its new address) |
-| `devtools.network.onRequestFinished` | a request finished: its HAR entry (no `getContent()`) |
+| `devtools.network.onRequestFinished` | a request finished: its HAR entry; `entry.getContent(cb)` gives the body the Network panel has (read from the page first if needed), without a callback a promise of `[content, mimeType]` |
 | `devtools.network.getHAR(cb)` | the HAR log of the requests the Network panel holds (those since the tools opened, with the bodies it has) |
+| `devtools.performance.onProfilingStarted` / `onProfilingStopped` | the Performance panel's recording started and stopped |
+| `devtools.recorder` | `registerRecorderExtensionPlugin` / `unregister...` resolve (Summit has no recorder, so a plugin is never called); `createView` rejects |
 
-Not offered: sidebar panes (`panels.elements.createSidebarPane`,
-`panels.sources`; Summit's panels are native, with no room for an
-extension's page), `panels.setOpenResourceHandler`, `ExtensionPanel.onSearch`
-and `createStatusBarButton`, `inspectedWindow.onResourceAdded`, the
-`devtools.recorder` and `devtools.performance` namespaces. Extensions test
-for these before using them (React DevTools does).
+Linux and Android have no developer tools window for extensions: the
+`DEVTOOLS` browser command is refused at once (`B_NOT_SUPPORTED`), so a
+devtools page never waits on it (none is opened there).
+
+The tools' other events reach the web processes as
+`DevToolsInspectedWindowOnResourceAdded` with `{event: ...}` in the
+argument, and pane, search and button events as the panel events with the
+pane's or button's identifier: no listener type was added (the enum header is
+included widely).
+
+Checked on the X399 on 4 Dec 2026 (fixture `tests/fixtures/extensions/devtools`,
+inspect.html served): the Elements pane's object and expression, the Sources
+pane's page (`onShown` with its window), the panel's icon, status bar button
+(`onClicked`, `update`) and search (`onSearch`), `getResources`,
+`getContent`, `setContent` of a style sheet (and `E_NOTSUPPORTED` for a
+script), `onResourceAdded`/`onResourceContentCommitted`, `onRequestFinished`
+entries' `getContent`, `eval` with `useContentScriptContext` and
+`contextSecurityOrigin`, `reload({userAgent, injectedScript})`,
+`openResource`, the recorder stubs and `performance` events (the Performance
+panel's Record and Stop). Not exercised: `onThemeChanged` and the theme
+handler (no colour change was made), and the open-resource handler (its menu
+item needs a real mouse click). The Sources panel lists only scripts parsed
+after it was first shown, so `openResource` of an earlier script answers
+`E_NOTFOUND` until the page reloads.
 
 ## How
 

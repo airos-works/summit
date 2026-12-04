@@ -1,0 +1,15 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Long page</title>
+<style>body { margin: 0 } div { height: 1000px; font: 40px sans-serif; color: white; padding: 20px; box-sizing: border-box }</style>
+<!-- Bands of 1000 CSS pixels in known colours, for full-page screenshots. -->
+<div style="background: rgb(200, 0, 0)">1 red</div>
+<div style="background: rgb(0, 150, 0)">2 green</div>
+<div style="background: rgb(0, 0, 200)">3 blue</div>
+<div style="background: rgb(200, 150, 0)">4 amber</div>
+<div style="background: rgb(120, 0, 120)">5 purple</div>
+<script>
+// A worker, for flat sessions (Target.setAutoAttach).
+if (location.search.includes("worker"))
+    window.worker = new Worker(URL.createObjectURL(new Blob(["self.answer = 6 * 7; setInterval(() => {}, 1000);"], { type: "text/javascript" })));
+</script>

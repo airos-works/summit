@@ -1289,8 +1289,10 @@ class Extensions(private val context: Context, private val browser: Browser) {
         else -> respond("B_NOT_SUPPORTED", error = "Summit for Android has no sidebar.")
       }
       BrowserCodes.BROWSER_TAB_GROUPS -> respond("B_NOT_SUPPORTED", error = "Summit for Android has no tab groups.")
-      BrowserCodes.BROWSER_DEVTOOLS -> respond("B_NOT_SUPPORTED", error = "Summit for Android has no developer tools.")
-      else -> respond("B_NOT_SUPPORTED", error = "not supported on Android")
+      // devtools.*: there is no developer tools window to host extensions' pages,
+      // so a devtools_page never opens; a command is refused at once, not left waiting.
+      BrowserCodes.BROWSER_DEVTOOLS -> respond("B_NOT_SUPPORTED", error = "Summit on Android has no developer tools window for extensions")
+      else -> respond("B_NOT_SUPPORTED", error = "not supported on Android yet")
     }
   }
 

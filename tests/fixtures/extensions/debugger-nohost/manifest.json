@@ -1,0 +1,20 @@
+{
+  "manifest_version": 2,
+  "name": "Summit debugger fixture without host access",
+  "version": "1.0",
+  "description": "chrome.debugger with the debugger permission alone (no host permissions): attach to any web page works, as in Chrome (#397).",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "debugger-nohost@summit.test"
+    }
+  },
+  "permissions": [
+    "debugger"
+  ],
+  "background": {
+    "scripts": [
+      "bg.js"
+    ],
+    "persistent": true
+  }
+}

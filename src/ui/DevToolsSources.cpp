@@ -7,6 +7,7 @@
 #include <ScrollView.h>
 #include <SplitView.h>
 #include <StringView.h>
+#include <TabView.h>
 #include <nlohmann/json.hpp>
 #include <algorithm>
 #include <cstdlib>
@@ -102,6 +103,13 @@ public:
         }
     }
     int Lines() { return static_cast<int>(SendMessage(SCI_GETLINECOUNT)); }
+    // Scrolls to a line (from 0) and puts the caret there.
+    void GoTo(int line)
+    {
+        SendMessage(SCI_ENSUREVISIBLEENFORCEPOLICY, line);
+        SendMessage(SCI_GOTOLINE, line);
+        SendMessage(SCI_SETFIRSTVISIBLELINE, std::max(0, line - static_cast<int>(SendMessage(SCI_LINESONSCREEN)) / 3));
+    }
     // For the state: shown lines from 1 with a marker.
     int PausedLine() { const auto line = SendMessage(SCI_MARKERNEXT, 0, 1 << kPausedMark); return line < 0 ? 0 : static_cast<int>(line) + 1; }
     std::vector<int> BreakpointLines()
@@ -157,7 +165,7 @@ SourcesPanel::SourcesPanel(Session& session, DevToolsHost& host)
     auto* scripts = new BScrollView("scripts-scroll", fScripts, 0, true, true, B_NO_BORDER);
     auto* frames = new BScrollView("frames-scroll", fFrames, 0, false, true, B_NO_BORDER);
     auto* scopes = new BScrollView("scopes-scroll", fScopes, 0, true, true, B_NO_BORDER);
-    auto* right = new BSplitView(B_VERTICAL, 2);
+    auto* right = fRight = new BSplitView(B_VERTICAL, 2);
     BLayoutBuilder::Split<>(right).Add(frames, 1).Add(scopes, 2);
     auto* split = new BSplitView(B_HORIZONTAL, 2);
     BLayoutBuilder::Split<>(split).Add(scripts, 1).Add(fCode, 3).Add(right, 2);
@@ -304,6 +312,7 @@ void SourcesPanel::ShowSource()
         fCode->SetSource(script->map->hasContent[original] ? script->map->contents[original]
             : "The source map has no text of " + script->map->sources[original] + ".", script->map->hasContent[original] ? "cpp" : "null");
         ShowMarkers();
+        ApplyReveal();
         return;
     }
     fPrettyPrint->SetEnabled(true);
@@ -329,6 +338,36 @@ void SourcesPanel::ShowSource()
     }
     fCode->SetSource(Pretty() ? Formatted(*script).text : script->source, "cpp");
     ShowMarkers();
+    ApplyReveal();
+}
+
+void SourcesPanel::RevealLine(int line, int column)
+{
+    fRevealLine = std::max(0, line);
+    fRevealColumn = std::max(0, column);
+    ApplyReveal();
+}
+
+void SourcesPanel::ApplyReveal()
+{
+    const auto* script = Selected();
+    if (fRevealLine < 0 || !script) return;
+    const bool original = OriginalIndex() >= 0;
+    if (!original && (!script->sourceLoaded || !script->sourceError.empty())) return;
+    // A line of the script's own text: where it shows (laid out, or of an inline script's document).
+    const int shown = original ? fRevealLine : ShownLine(*script, fRevealLine + script->startLine, fRevealLine ? fRevealColumn : script->startColumn + fRevealColumn);
+    fRevealLine = -1;
+    if (shown >= 0) fCode->GoTo(shown);
+}
+
+BTabView* SourcesPanel::SidebarTabs()
+{
+    if (!fSide) {
+        fSide = new BTabView("extension-panes", B_WIDTH_FROM_LABEL);
+        fSide->SetBorder(B_NO_BORDER);
+        fRight->AddChild(fSide, 2.0f);
+    }
+    return fSide;
 }
 
 bool SourcesPanel::Pretty() const { return fPrettyPrint->Value() == B_CONTROL_ON && OriginalIndex() < 0; }
