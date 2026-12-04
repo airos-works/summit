@@ -3,6 +3,7 @@
 #include "Messages.h"
 #include "ResponsiveDesign.h"
 #include "core/DevToolsFormat.h"
+#include "core/Favicon.h"
 #include <WebKit/WebKitContext.h>
 #include <WebKit/WebKitInspector.h>
 #include <WebKit/WebKitView.h>
@@ -742,8 +743,24 @@ void DevToolsWindow::ExtensionCommand(const BMessage& message)
         auto log = archive.is_object() && archive.contains("log") ? archive["log"] : json::object();
         // Chrome's _resourceType, in the order of the requests.
         if (log.contains("entries") && log["entries"].is_array() && log["entries"].size() == requests.size())
-            for (size_t i = 0; i < requests.size(); ++i) log["entries"][i]["_resourceType"] = ResourceType(requests[i]->type);
+            for (size_t i = 0; i < requests.size(); ++i) {
+                log["entries"][i]["_resourceType"] = ResourceType(requests[i]->type);
+                log["entries"][i]["_serial"] = requests[i]->serial;
+            }
         fContext->RespondToBrowserCommandWithData(identifier, B_OK, log.dump(-1, ' ', false, json::error_handler_t::replace).c_str());
+    } else if (method == "network.getContent") {
+        // A finished request's body, read from the page if the Network panel
+        // has not yet (ExtensionResults answers once it is there).
+        const auto serial = arguments.is_object() && arguments.contains("serial") && arguments["serial"].is_number()
+            ? static_cast<uint64_t>(arguments["serial"].get<double>()) : 0;
+        if (!fSession.FindRequest(serial)) {
+            fContext->RespondToBrowserCommandWithData(identifier, B_OK, json({{"content", nullptr}, {"encoding", ""}}).dump().c_str());
+            return;
+        }
+        fSession.RequestBody(serial);
+        fPendingContents.push_back({identifier, serial, system_time() + 10000000});
+        Sync();
+        ExtensionResults();
     } else if (method == "panels.openResource") {
         fTabs->Select(kSourcesPanel);
         PanelShown();
@@ -909,6 +926,27 @@ void DevToolsWindow::ExtensionResults()
         fContext->RespondToBrowserCommandWithData(pending.command, B_OK, answer.dump().c_str());
         return true;
     });
+    // Request bodies for HAR entries' getContent().
+    std::erase_if(fPendingContents, [&](const PendingContent& pending) {
+        const auto* request = fSession.FindRequest(pending.serial);
+        const bool waiting = request && request->bodyState == devtools::BodyState::Waiting;
+        if (waiting && system_time() < pending.deadline) return false;
+        nlohmann::json answer = {{"content", nullptr}, {"encoding", ""}};
+        if (request && request->bodyState == devtools::BodyState::Loaded) {
+            // Text as it is; anything else (images, fonts...) as base64.
+            const auto& mime = request->mimeType;
+            const bool text = mime.starts_with("text/") || mime.find("json") != std::string::npos || mime.find("javascript") != std::string::npos
+                || mime.find("xml") != std::string::npos || mime.find("svg") != std::string::npos;
+            if (text && devtools::ValidUTF8(request->body) == request->body)
+                answer["content"] = request->body;
+            else {
+                answer["content"] = Base64(request->body);
+                answer["encoding"] = "base64";
+            }
+        }
+        fContext->RespondToBrowserCommandWithData(pending.command, B_OK, answer.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace).c_str());
+        return true;
+    });
     for (const auto& [serial, answer] : fSession.TakeExtensionResults()) {
         if (const auto pane = fPaneEvaluations.find(serial); pane != fPaneEvaluations.end()) {
             // setExpression: the value, or what went wrong, in the pane.
@@ -1040,6 +1078,8 @@ void DevToolsWindow::ExtensionEvents(const devtools::Changes& changes)
         if (!archive.is_object() || !archive["log"]["entries"].is_array() || archive["log"]["entries"].empty()) continue;
         auto& entry = archive["log"]["entries"][0];
         entry["_resourceType"] = ResourceType(request->type);
+        // For the entry's getContent() (network.getContent).
+        entry["_serial"] = request->serial;
         fContext->DevToolsExtensionEvent(fToolsIdentifier, "request-finished", entry.dump(-1, ' ', false, json::error_handler_t::replace).c_str());
     }
 }

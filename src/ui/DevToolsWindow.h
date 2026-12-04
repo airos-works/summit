@@ -159,6 +159,13 @@ private:
         int column = 0;
     };
     std::vector<PendingResource> fPendingResources;
+    // network.getContent while the body is read from the page.
+    struct PendingContent {
+        uint64 command;
+        uint64_t serial;
+        bigtime_t deadline;
+    };
+    std::vector<PendingContent> fPendingContents;
     bool OpenResource(const std::string& url, std::string& error);
     int fSelectionTold = 0;
     std::set<uint64_t> fRequestsTold;

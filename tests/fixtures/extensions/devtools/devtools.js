@@ -48,10 +48,16 @@ devtools.panels.setThemeChangeHandler((theme) => report("theme-handler", { theme
 devtools.performance.onProfilingStarted.addListener(() => report("profiling", { started: true }));
 devtools.performance.onProfilingStopped.addListener(() => report("profiling", { started: false }));
 devtools.network.onNavigated.addListener((url) => report("navigated", { url }));
-devtools.network.onRequestFinished.addListener((entry) => report("request", {
-    url: entry && entry.request ? entry.request.url : null,
-    status: entry && entry.response ? entry.response.status : null,
-}));
+devtools.network.onRequestFinished.addListener((entry) => {
+    report("request", {
+        url: entry && entry.request ? entry.request.url : null,
+        status: entry && entry.response ? entry.response.status : null,
+        hasGetContent: typeof entry.getContent === "function",
+    });
+    // The body of the page's script and style sheet (getContent).
+    if (entry && entry.request && /(script\.js|style\.css)$/.test(entry.request.url))
+        entry.getContent((content, encoding) => report("request-content", { url: entry.request.url, content, encoding }));
+});
 devtools.panels.elements.onSelectionChanged.addListener(() => {
     devtools.inspectedWindow.eval("$0 ? $0.tagName + (($0.id && '#' + $0.id) || '') : null", (result, error) => report("selection", { result, error }));
 });
