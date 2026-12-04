@@ -13,9 +13,13 @@ extension's items shown), `contexts`, `editable`, `frameId`, `pageUrl`,
 frame (or activeTab, for the main frame) are told, as they are the ones that
 get items in the menu; Firefox also tells the others, without the URLs.
 
-Menus Summit draws itself (the tab strip, the extension action menu) do not
-fire the events; neither does Firefox's `menus.overrideContext`, which is
-not supported.
+Menus Summit draws itself fire them too since #374: the toolbar button's
+menu (contexts `action`, `browser_action`, `page_action`) and the tab
+strip's (`tab`) ask the engine for their items with
+`BWebKitContext::GetExtensionMenu` and report the closing with
+`ExtensionMenuClosed`. `menus.overrideContext` replaces Summit's items in an
+extension page's menu (with the `menus.overrideContext` permission), and
+`getTargetElement` finds the clicked element in the frame that asks.
 
 ## How
 

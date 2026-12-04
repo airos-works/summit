@@ -108,9 +108,15 @@ private:
 #if SUMMIT_MODERN_WEBKIT
 class ExtensionActionButton : public BButton {
 public:
-    explicit ExtensionActionButton(const char* identifier);
+    // pageAction: the extension's page action (#373), named
+    // "page-action-<identifier>" rather than "extension-action-<identifier>".
+    explicit ExtensionActionButton(const char* identifier, bool pageAction = false);
     ~ExtensionActionButton() override;
     void SetAction(const BMessage&, uint64 snapshot);
+    // Adds the click's "modifiers" and "button" (0 primary, 1 middle) for
+    // OnClickData.
+    status_t Invoke(BMessage* message = nullptr) override;
+    const std::string& Identifier() const { return fIdentifier; }
     void Draw(BRect update) override;
     void MouseMoved(BPoint where, uint32 transit, const BMessage* drag) override;
     void MouseDown(BPoint where) override;
@@ -119,6 +125,10 @@ public:
     BSize PreferredSize() override;
 private:
     void Preload();
+    std::string fIdentifier;
+    bool fPageAction = false;
+    int32 fClickButtons = 0;
+    int32 fClickModifiers = -1;
     BMessage fPreload;
     std::unique_ptr<BBitmap> fBitmap;
     std::string fBadge;
@@ -358,13 +368,17 @@ public:
     void MouseMoved(BPoint where, uint32 transit, const BMessage* drag) override;
     void MessageReceived(BMessage* message) override;
     void FrameResized(float width, float height) override;
+    // The menu of the button at index (-1: the bar): extend adds the
+    // extensions' "bookmark" items (#374); closed is sent when it goes.
+    void ShowContextMenu(int32 index, BPoint where, const std::function<void(BMenu*)>& extend = { },
+        const BMessage* closed = nullptr);
+    static constexpr uint32 kBookmarkBarMenu = 'bbxm';
 private:
     const std::vector<BookmarkButton>& Items() const;
     void LayoutItems();
     int32 ItemAt(BPoint where) const;
     void ShowOverflow();
     void ShowFolder(int32 index);
-    void ShowContextMenu(int32 index, BPoint where);
     void Open(int32 index, bool newTab);
     // Where a drop at where goes: before the button at the index (the
     // number of buttons: after the last), or into the folder there.

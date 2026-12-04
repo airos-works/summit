@@ -1,6 +1,7 @@
 #pragma once
 #include <Messenger.h>
 #include <Rect.h>
+#include <cstdint>
 #include <memory>
 #include <string>
 #include <vector>
@@ -11,7 +12,7 @@ class BWindow;
 namespace summit {
 // One line of the list under the address field.
 struct SuggestionRow {
-    enum class Kind { Visit, Search, History, Bookmark };
+    enum class Kind { Visit, Search, History, Bookmark, Extension };
     Kind kind = Kind::History;
     std::string title;
     // Dimmer text after the title: the short address, or "Search with …".
@@ -22,7 +23,22 @@ struct SuggestionRow {
     std::string fill;
     // The site's icon (copied), or null.
     std::shared_ptr<BBitmap> icon;
+    // An extension's suggestion (Kind::Extension, omnibox): the title in
+    // styled runs (OmniboxMarkup), the text onInputEntered gets, and whether
+    // Shift+Delete removes it (onDeleteSuggestion).
+    struct Run {
+        enum Style : uint8_t { Plain = 0, Match = 1, Dim = 2, URL = 4 };
+        std::string text;
+        uint8_t style = Plain;
+    };
+    std::vector<Run> runs;
+    std::string content;
+    bool deletable = false;
 };
+
+// Chrome's suggestion markup (<match>, <dim>, <url>, nested, with XML
+// entities) as runs; text that is not markup is one plain run.
+std::vector<SuggestionRow::Run> OmniboxMarkup(const std::string& description);
 
 // The list of suggestions under the address field (Firefox's address bar
 // list). It is a window of its own that never takes the focus: the address

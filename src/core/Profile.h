@@ -58,6 +58,8 @@ struct WindowSession {
     std::vector<uint32_t> hiddenTabs;
     std::vector<std::string> tabValues;
     std::string windowValues;
+    // The extension whose sidebar the window showed (#389), or empty.
+    std::string sidebar;
     bool HasFrame() const { return frame[2] > frame[0] && frame[3] > frame[1]; }
 };
 // A server certificate the user chose to trust for a host although it failed

@@ -2,6 +2,7 @@
 #include "core/FormHistory.h"
 #include "core/Profile.h"
 #include <Messenger.h>
+#include <algorithm>
 #include <chrono>
 #include <condition_variable>
 #include <filesystem>
@@ -154,16 +155,55 @@ public:
     // keeps up to date. Not saved.
     struct ExtensionSidebar {
         std::string identifier, title, url;
+        bool operator==(const ExtensionSidebar&) const = default;
     };
     void SetExtensionSidebars(std::vector<ExtensionSidebar> sidebars)
     {
-        std::lock_guard lock(fMutex);
-        fExtensionSidebars = std::move(sidebars);
+        {
+            std::lock_guard lock(fMutex);
+            if (sidebars == fExtensionSidebars) return;
+            fExtensionSidebars = std::move(sidebars);
+        }
+        // Windows waiting to open a restored sidebar (#389) learn its page:
+        // an extension that finishes loading changes nothing else they watch.
+        Announce(kExtensionsInstalledChanged, BMessenger());
     }
     std::vector<ExtensionSidebar> ExtensionSidebars() const
     {
         std::lock_guard lock(fMutex);
         return fExtensionSidebars;
+    }
+    // What windows show of the loaded extensions beside their actions: the
+    // options page (#359) and the address bar keyword (#391). Not saved.
+    struct ExtensionUIInfo {
+        std::string identifier, name, optionsURL, omniboxKeyword;
+        bool optionsInTab = true;
+    };
+    void SetExtensionUI(std::vector<ExtensionUIInfo> extensions)
+    {
+        std::lock_guard lock(fMutex);
+        fExtensionUI = std::move(extensions);
+        std::erase_if(fOmniboxDefaults, [&](const auto& entry) {
+            return std::none_of(fExtensionUI.begin(), fExtensionUI.end(), [&](const auto& info) { return info.identifier == entry.first; });
+        });
+    }
+    std::vector<ExtensionUIInfo> ExtensionUI() const
+    {
+        std::lock_guard lock(fMutex);
+        return fExtensionUI;
+    }
+    // omnibox.setDefaultSuggestion's description (Chrome's markup), per
+    // extension. Not saved.
+    void SetOmniboxDefault(const std::string& extension, std::string description)
+    {
+        std::lock_guard lock(fMutex);
+        fOmniboxDefaults[extension] = std::move(description);
+    }
+    std::string OmniboxDefault(const std::string& extension) const
+    {
+        std::lock_guard lock(fMutex);
+        auto found = fOmniboxDefaults.find(extension);
+        return found == fOmniboxDefaults.end() ? std::string() : found->second;
     }
     // Loaded extensions that turned the browser's download UI off
     // (downloads.setUiOptions): no panel or status text for new downloads
@@ -226,6 +266,8 @@ private:
     int64_t fRestoredTime = 0;
     std::string fNewTabOverride;
     std::vector<ExtensionSidebar> fExtensionSidebars;
+    std::vector<ExtensionUIInfo> fExtensionUI;
+    std::map<std::string, std::string> fOmniboxDefaults;
     std::set<std::string> fDownloadUIHiddenBy;
     std::map<std::string, InstalledExtensionInfo> fInstalledExtensions;
     std::map<std::string, double> fPrivateZoom;

@@ -95,9 +95,10 @@ is where content-script errors appear.
    wasm, mjs, json, css and font types instead of depending on the system
    database.
 6. `menus.create({contexts: [..., "tab", "password"]})` — Firefox's `password`
-   context was rejected. It maps to editable fields; other browsers' contexts
-   for surfaces Summit lacks (`bookmark`, `tools_menu`, `launcher`) are ignored
-   when a supported context accompanies them.
+   context was rejected. It maps to editable fields; `bookmark` and
+   `tools_menu` are accepted since #374 (the browser asks for them with
+   `GetExtensionMenu`), `launcher` is ignored when a supported context
+   accompanies it.
 7. `webNavigation.onCreatedNavigationTarget` — fired since #106 (see
    [webextensions-webnavigation.md](webextensions-webnavigation.md)), as are
    `onHistoryStateUpdated` and `onReferenceFragmentUpdated`; `onTabReplaced`

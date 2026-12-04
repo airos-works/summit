@@ -1292,6 +1292,14 @@ class Extensions(private val context: Context, private val browser: Browser) {
       // devtools.*: there is no developer tools window to host extensions' pages,
       // so a devtools_page never opens; a command is refused at once, not left waiting.
       BrowserCodes.BROWSER_DEVTOOLS -> respond("B_NOT_SUPPORTED", error = "Summit on Android has no developer tools window for extensions")
+      // The browser's parts extensions reach (#391, #392, #389): no keyword
+      // mode in the address bar and no extension theme on Android; kept as
+      // accepted, as on Linux. No shortcut settings.
+      BrowserCodes.BROWSER_EXTENSION_UI -> {
+        val method = fields.string("method")
+        if (method.startsWith("omnibox.") || method == "theme.update" || method == "theme.reset") respond("B_OK", data = "null")
+        else respond("B_NOT_SUPPORTED", error = "Summit for Android has no extension keyboard shortcut settings.")
+      }
       else -> respond("B_NOT_SUPPORTED", error = "not supported on Android yet")
     }
   }

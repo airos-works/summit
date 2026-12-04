@@ -184,6 +184,17 @@ constexpr uint32 kExtensionSetPrivate = 'expv';
 // A secondary click on an extension's toolbar button ("extension_identifier",
 // "where": the screen point).
 constexpr uint32 kExtensionActionMenu = 'exmn';
+// From the application to every browser window: an extension's
+// omnibox.setDefaultSuggestion or omnibox.suggest ("extension_identifier",
+// "method", "arguments": JSON), for the address bar in its keyword mode.
+constexpr uint32 kOmniboxUpdate = 'exom';
+// Open an extension's options page ("extension_identifier"), or show its
+// tab when it is open (runtime.openOptionsPage, #359).
+constexpr uint32 kOpenExtensionOptions = 'exop';
+// An extension's item in a toolbar, tab or tools menu ("token"), chosen.
+constexpr uint32 kExtensionBrowserMenuItem = 'exmp';
+// The toolbar, tab or tools menu with extension items closed.
+constexpr uint32 kExtensionBrowserMenuClosed = 'exmr';
 // From the Extensions window to the application ("window"): look for updates
 // now; turn an extension's automatic updates on or off
 // ("extension_identifier", "enabled"); install a waiting update that asks for

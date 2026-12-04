@@ -70,7 +70,7 @@ enum : int {
     OpenTab = 1, CloseTabs, ActivateTab, NavigateTab, ReloadTab, GoBack, GoForward, OpenWindow, CloseWindow,
     FocusWindow, SetWindowState, MoveTab, SetZoom, SetPinned, SetWindowFrame, History, Bookmarks, Search,
     BrowsingData, Sessions, DiscardTab, SetReader, DetectLanguage, Sidebar, DownloadsUI, DevTools, TabGroups, Favicon,
-    Management, Tabs
+    Management, Tabs, ExtensionUI
 };
 }
 static_assert(kBrowserCommand == 2002936685);
@@ -1894,6 +1894,18 @@ void Extensions::browserCommand(const json& fields)
         // devtools_page is never opened and any command is refused at once.
         respond("B_NOT_SUPPORTED", { }, "Summit on Linux has no developer tools window for extensions");
         return;
+    case command::ExtensionUI: {
+        // The browser's parts extensions reach (#391, #392, #389). Summit for
+        // Linux has no keyword mode in its address bar and draws no extension
+        // theme: it keeps them as accepted (the engine reports the theme to
+        // theme.getCurrent) and refuses the shortcut settings.
+        auto method = Text(fields, "method");
+        if (method.rfind("omnibox.", 0) == 0 || method == "theme.update" || method == "theme.reset")
+            respond("B_OK", { }, { }, "null");
+        else
+            respond("B_NOT_SUPPORTED", { }, "Summit for Linux has no extension keyboard shortcut settings yet.");
+        return;
+    }
     default:
         respond("B_NOT_SUPPORTED", { }, "not supported on Linux yet");
         return;

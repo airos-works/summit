@@ -29,11 +29,14 @@ sidebar in the window named (`windowId`, or a `tabId`'s window), else the
 front window; `setPanel`/`getPanel` and `setTitle`/`getTitle` change and
 read the page and title for that window (null goes back to the manifest's;
 a panel must be a page of the extension), the open sidebar following at
-once; `setIcon` is accepted (the pane shows no icon). Each call is a
+once; with a `tabId`, `setPanel` sets that tab's panel (see
+`webextensions-browser-ui.md`); `setIcon` sets the 16 pixel picture
+View › Sidebar shows. Each call is a
 `SIDEBAR` browser command (`BrowserWindow::SidebarCommand`). `open()` needs
 no user gesture here, unlike Firefox.
 
-Not yet: remembering the open sidebar across restarts.
+The open sidebar is in the window's session and opens again after a
+restart once its extension has loaded (#389).
 
 ## sidePanel
 
@@ -47,13 +50,17 @@ commands, so the application needs nothing new.
 - `open({windowId, tabId})` and `close(...)` act on that window's sidebar
   (or the tab's window; the front window without either). Chrome needs one
   of them; Summit does not, and needs no user gesture.
-- `setOptions({tabId, path, enabled})`: `path` (a page of the extension,
-  else rejected) becomes the panel of the tab's window, or of the front
-  window without a `tabId` (Summit's sidebar belongs to a window, not a
-  tab, so per-tab panels follow the window); `enabled: false` closes it.
-- `getOptions({tabId})` answers `{enabled, path}` for that window: the
-  panel's path relative to the extension, `enabled` while there is one
-  (`enabled: false` is not remembered).
+- `setOptions({path, enabled})` without a `tabId`: `path` (a page of the
+  extension, else rejected) becomes the front window's panel; `enabled:
+  false` closes it.
+- `setOptions({tabId, ...})` keeps that tab's own options in the UI process
+  (#389): while the tab is shown its `path` is the panel and `enabled:
+  false` closes it; other tabs show the window's panel.
+- `getOptions({tabId})` answers the tab's options (else the window's);
+  `getOptions({})` the window's: `{enabled, path}`, the path relative to
+  the extension.
+- `getLayout()` answers `{side: "left"}`; `onOpened`/`onClosed` fire with
+  `{windowId, path}` when the panel opens or closes.
 - `setPanelBehavior({openPanelOnActionClick})` / `getPanelBehavior()`: kept
   in the extension's state (`SidePanelOpensOnActionClick` in its
   `State.json`), so it lasts across launches as in Chrome. While it is on,

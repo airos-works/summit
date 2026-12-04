@@ -553,9 +553,9 @@ public:
             fExtensions->Start();
             fInstaller = std::make_unique<summit::ExtensionInstaller>(fWebKitContext, fProfile / "Extensions",
                 [this](summit::InstalledExtension entry, std::string baseURL, std::string error, bool installed, std::string newTabURL,
-                    std::string sidebarURL, std::string sidebarTitle) {
+                    std::string sidebarURL, std::string sidebarTitle, const BMessage* loaded) {
                     fExtensions->AddLoaded(std::move(entry), std::move(baseURL), std::move(error), installed, std::move(newTabURL),
-                        std::move(sidebarURL), std::move(sidebarTitle));
+                        std::move(sidebarURL), std::move(sidebarTitle), loaded);
                 }, [this] { RefreshExtensions(); });
             AddHandler(fInstaller.get());
             fInstaller->Start();
@@ -723,6 +723,11 @@ public:
             if (fExtensions->IsReady() && !fInstaller->IsBusy()) fInstaller->ImportStoreURL(url);
             else (new BAlert("Extensions", "Please finish the current extension operation before starting another installation.",
                 "OK"))->Go(nullptr);
+            return;
+        }
+        if (message->what == summit::kOpenExtensionOptions) {
+            // Options in the Extensions window (#359): in the front window.
+            if (auto window = FrontNormalWindow(); window.IsValid()) window.SendMessage(message);
             return;
         }
         if (message->what == summit::kExtensionSetPinned) {
@@ -3631,6 +3636,36 @@ private:
             ManagementCommand(*message, identifier);
             return;
         }
+        if (command == B_WEBKIT_BROWSER_EXTENSION_UI) {
+            // The browser's own parts extensions reach (#391, #392, #389).
+            const std::string method = message->GetString("method", "");
+            const std::string extension = message->GetString("extension_identifier", "");
+            const auto arguments = nlohmann::json::parse(message->GetString("arguments", "{}"), nullptr, false);
+            auto answer = [&] { if (fWebKitContext && identifier) fWebKitContext->RespondToBrowserCommandWithData(identifier, B_OK, "null"); };
+            if (!arguments.is_object()) {
+                if (fWebKitContext && identifier) fWebKitContext->RespondToBrowserCommand(identifier, B_BAD_VALUE);
+            } else if (method == "openShortcutSettings") {
+                ShowExtensionShortcuts();
+                answer();
+            } else if (method == "theme.update" || method == "theme.reset") {
+                // Kept (the engine reports it to theme.getCurrent); Summit's
+                // windows keep the system's colours.
+                fExtensionTheme = method == "theme.reset" ? std::string() : arguments.value("theme", nlohmann::json::object()).dump();
+                answer();
+            } else if (method == "omnibox.setDefaultSuggestion" || method == "omnibox.suggest") {
+                if (fShared && method == "omnibox.setDefaultSuggestion")
+                    fShared->SetOmniboxDefault(extension, arguments.value("description", std::string()));
+                // The window whose address bar asked (its request) shows them.
+                BMessage update(summit::kOmniboxUpdate);
+                update.AddString("extension_identifier", extension.c_str());
+                update.AddString("method", method.c_str());
+                update.AddString("arguments", arguments.dump().c_str());
+                for (const auto& window : fWindows) window.messenger.SendMessage(&update);
+                answer();
+            } else if (fWebKitContext && identifier)
+                fWebKitContext->RespondToBrowserCommand(identifier, B_NOT_SUPPORTED);
+            return;
+        }
         if (command == B_WEBKIT_BROWSER_DOWNLOADS_UI) {
             // downloads.setUiOptions: the whole browser's, no window needed.
             if (fShared) fShared->SetDownloadUIHidden(message->GetString("extension_identifier", ""), !message->GetBool("enabled", true));
@@ -3723,6 +3758,21 @@ private:
         summit::ExtensionShortcuts::Default().Set(std::move(bindings));
         if (fShortcutsWindow.IsValid()) fShortcutsWindow.SendMessage(summit::kExtensionShortcutsState);
     }
+    // The Keyboard Shortcuts window, opened or brought to the front.
+    void ShowExtensionShortcuts()
+    {
+        if (!fExtensions) return;
+        if (!fShortcutsWindow.IsValid()) {
+            auto* window = new summit::ExtensionShortcutsWindow(BMessenger(this), fExtensionWindows);
+            fShortcutsWindow = BMessenger(window);
+            window->Show();
+        } else {
+            BMessage state(summit::kExtensionShortcutsState);
+            state.AddBool("activate", true);
+            fShortcutsWindow.SendMessage(&state);
+        }
+        RefreshExtensionCommands();
+    }
     // From the Extensions and Keyboard Shortcuts windows.
     void ExtensionSettingsMessage(const BMessage& message)
     {
@@ -3732,16 +3782,7 @@ private:
         const char* identifier = message.GetString("extension_identifier", "");
         switch (message.what) {
             case summit::kShowExtensionShortcuts:
-                if (!fShortcutsWindow.IsValid()) {
-                    auto* window = new summit::ExtensionShortcutsWindow(BMessenger(this), fExtensionWindows);
-                    fShortcutsWindow = BMessenger(window);
-                    window->Show();
-                } else {
-                    BMessage state(summit::kExtensionShortcutsState);
-                    state.AddBool("activate", true);
-                    fShortcutsWindow.SendMessage(&state);
-                }
-                RefreshExtensionCommands();
+                ShowExtensionShortcuts();
                 break;
             case summit::kExtensionShortcutsClosed:
                 if (sender == fShortcutsWindow) fShortcutsWindow = {};
@@ -3818,6 +3859,25 @@ private:
                 if (entry.loaded && !entry.sidebarURL.empty())
                     sidebars.push_back({entry.installation.identifier, entry.sidebarTitle, entry.sidebarURL});
             fShared->SetExtensionSidebars(std::move(sidebars));
+            // Options pages (#359) and address bar keywords (#391).
+            std::vector<summit::SharedProfile::ExtensionUIInfo> extensionUI;
+            for (const auto& entry : fExtensions->Entries())
+                if (entry.loaded)
+                    extensionUI.push_back({entry.installation.identifier, entry.installation.name, entry.optionsURL,
+                        entry.omniboxKeyword, entry.optionsInTab});
+            fShared->SetExtensionUI(std::move(extensionUI));
+            if (fWebKitContext) {
+                // action.getUserSettings (#389): whether the button is pinned.
+                // The engine fires onUserSettingsChanged only for a change.
+                const auto unpinned = fShared->Read([](const summit::Profile& profile) { return profile.unpinnedExtensions; });
+                for (const auto& entry : fExtensions->Entries()) {
+                    if (!entry.loaded) continue;
+                    const std::string settings = nlohmann::json{{"isOnToolbar", !unpinned.contains(entry.installation.identifier)}}.dump();
+                    fWebKitContext->NotifyExtensionUIEvent(entry.installation.identifier.c_str(), "action.userSettings", settings.c_str());
+                }
+                // theme.getCurrent (#392): the colours the windows draw with.
+                fWebKitContext->NotifyExtensionUIEvent(nullptr, "theme.changed", summit::ExtensionThemeColorsJSON().c_str());
+            }
             std::set<std::string> loaded;
             for (const auto& entry : fExtensions->Entries())
                 if (entry.loaded) loaded.insert(entry.installation.identifier);
@@ -3846,6 +3906,7 @@ private:
             item.AddString("version", entry.installation.version.c_str());
             item.AddString("error", entry.error.c_str());
             item.AddString("notice", entry.notice.c_str());
+            item.AddString("options_url", entry.loaded ? entry.optionsURL.c_str() : "");
             item.AddBool("enabled", entry.installation.enabled);
             item.AddBool("loaded", entry.loaded);
             item.AddBool("installed", entry.installed);
@@ -4008,6 +4069,9 @@ private:
     std::vector<std::shared_ptr<BWebKitContext>> fRetiredPrivateContexts;
     std::map<BWebKitContext*, std::unique_ptr<summit::DownloadListener>> fDownloadListeners;
     std::vector<BMessage> fPendingExtensionTabs;
+    // An extension's theme (theme.update, Firefox's theme object as JSON),
+    // kept but not drawn.
+    std::string fExtensionTheme;
     std::map<uint64, uint32> fDataRequests;
     // Sizes asked for by the Preferences window, by request.
     std::map<uint64, BMessenger> fSizeReplies;

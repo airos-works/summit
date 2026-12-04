@@ -612,7 +612,8 @@ private:
     void ChangeZoom(int direction);
     void ShowZoom();
     void ShowSearchEngine();
-    void ShowTabMenu(const BMessage&);
+    // items: the extensions' "tab" menu items (B_WEBKIT_EXTENSION_MENU), or null.
+    void ShowTabMenu(const BMessage&, const BMessage* items = nullptr);
     // List All Tabs (the tab strip's chevron): every tab of the window.
     void ShowTabListMenu(const BMessage&);
 #if SUMMIT_MODERN_WEBKIT
@@ -737,8 +738,12 @@ private:
     void SidebarCommand(const BMessage& message, uint64 identifier);
     // The panel and title an extension's sidebar has here: its manifest's,
     // or what sidebarAction.setPanel and setTitle made them in this window.
-    std::pair<std::string, std::string> SidebarPage(const std::string& extension) const;
+    // withTab: the shown tab's own panel (setPanel with a tabId) wins.
+    std::pair<std::string, std::string> SidebarPage(const std::string& extension, bool withTab = true) const;
     std::map<std::string, std::pair<std::string, std::string>> fSidebarOverrides;
+    // The panel the engine set for the shown tab (sidePanel.setOptions and
+    // sidebarAction.setPanel with a tabId, #389), apart from the window's.
+    std::map<std::string, std::string> fSidebarTabPanels;
     // The sidebar beside fSideSplit: the pages and the side dock beside them.
     BSplitView* fContentSplit = nullptr;
     BSplitView* fSideSplit = nullptr;
@@ -849,8 +854,55 @@ public:
     void DispatchMessage(BMessage*, BHandler*) override;
 private:
     void ShowExtensionActions();
-    // Unpin from Toolbar, for a secondary click on an action button.
-    void ShowExtensionActionMenu(const BMessage& message);
+    // The sidebar the restored session had (#389), opened once its
+    // extension has loaded; and sidebarAction.setIcon's pictures.
+    void RestoreSidebar();
+    std::string fRestoreSidebar;
+    std::map<std::string, std::vector<uint8>> fSidebarIcons;
+    // The button's menu, for a secondary click on an action or page action
+    // button: the extension's own items (items, B_WEBKIT_EXTENSION_MENU, or
+    // null), Options, Unpin from Toolbar, Manage extensions.
+    void ShowExtensionActionMenu(const BMessage& message, const BMessage* items = nullptr);
+    // Extension items in the browser's own menus (#374,
+    // BrowserWindowExtensionUI.cpp): asks for the extensions' items of
+    // context for pending (a kExtensionActionMenu or kTabMenu message), then
+    // shows that menu with them.
+    void RequestExtensionMenu(const BMessage& pending, const char* extension, const char* context, BWebKitView* tab,
+        bool pageAction = false, const char* bookmark = nullptr);
+    void ExtensionMenuReceived(const BMessage& reply);
+    // The "menu" messages of a MENU reply into menu: under the extension's
+    // name unless flat (the toolbar button's own menu) or it has one item.
+    static void AddBrowserExtensionMenuItems(BMenu* menu, const BMessage& reply, BHandler* target, bool flat);
+    uint64 fExtensionMenuRequest = 0;
+    BMessage fPendingExtensionMenu;
+    // runtime.openOptionsPage's page from the browser (#359): its tab when
+    // open, else a new tab.
+    void OpenExtensionOptions(const std::string& extension);
+    // Page actions (#373): buttons at the end of the address field for the
+    // shown tab's page actions that are shown (and pinned).
+    void PageActionsReceived(std::vector<BMessage> actions);
+    BGroupView* fPageActions = nullptr;
+    std::vector<ExtensionActionButton*> fPageActionButtons;
+    std::vector<BMessage> fPageActionState;
+    // Shown page actions that are not pinned (page_action.pinned false):
+    // in the overflow menu.
+    std::vector<BMessage> fPageActionOverflow;
+    // The address bar in an extension's keyword mode (omnibox, #391).
+    struct OmniboxSuggestion {
+        std::string content, description;
+        bool deletable = false;
+    };
+    // True when typed starts with a keyword: its rows are shown.
+    bool ShowOmniboxSuggestions(const std::string& typed);
+    // Leaves keyword mode, with onInputCancelled when cancelled.
+    void EndOmnibox(bool cancelled);
+    // Enter, or a click on a row (index, or -1 for Enter on what is typed or
+    // selected): onInputEntered. True when in keyword mode.
+    bool EnterOmnibox(int32 row, uint32 modifiers);
+    void OmniboxUpdate(const BMessage&);
+    std::string fOmniboxExtension, fOmniboxKeyword, fOmniboxText;
+    uint64 fOmniboxRequest = 0;
+    std::vector<OmniboxSuggestion> fOmniboxSuggestions;
     bool fExtensionsEnabled = false;
     BGroupView* fExtensionActions = nullptr;
     ToolButton* fExtensionActionsOverflow = nullptr;

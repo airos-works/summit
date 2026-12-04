@@ -522,9 +522,22 @@ void PrivateBadge::Draw(BRect)
 }
 
 #if SUMMIT_MODERN_WEBKIT
-ExtensionActionButton::ExtensionActionButton(const char* identifier)
-    : BButton((std::string("extension-action-") + identifier).c_str(), "", nullptr)
+ExtensionActionButton::ExtensionActionButton(const char* identifier, bool pageAction)
+    : BButton((std::string(pageAction ? "page-action-" : "extension-action-") + identifier).c_str(), "", nullptr)
+    , fIdentifier(identifier), fPageAction(pageAction)
 {
+}
+status_t ExtensionActionButton::Invoke(BMessage* message)
+{
+    BMessage click(message ? *message : Message() ? *Message() : BMessage());
+    click.RemoveName("modifiers");
+    click.RemoveName("button");
+    // The click's own modifiers (its mouse-down message), else the keyboard's.
+    click.AddInt32("modifiers", fClickModifiers >= 0 ? fClickModifiers : static_cast<int32>(modifiers()));
+    click.AddInt32("button", (fClickButtons & B_TERTIARY_MOUSE_BUTTON) ? 1 : 0);
+    fClickButtons = 0;
+    fClickModifiers = -1;
+    return BButton::Invoke(&click);
 }
 BSize ExtensionActionButton::MinSize() { return ToolButtonSize(); }
 BSize ExtensionActionButton::MaxSize() { return ToolButtonSize(); }
@@ -552,7 +565,9 @@ void ExtensionActionButton::SetAction(const BMessage& action, uint64 snapshot)
     message->AddUInt64("snapshot", snapshot);
     SetMessage(message);
     fPreload = *message;
-    fPreload.what = kPreloadExtensionAction;
+    // A page action's popup is not preloaded (the engine preloads the
+    // toolbar action's).
+    fPreload.what = fPageAction ? 0 : kPreloadExtensionAction;
     fBitmap.reset();
     const void* pixels = nullptr;
     ssize_t length = 0;
@@ -596,13 +611,17 @@ void ExtensionActionButton::MouseDown(BPoint where)
     int32 buttons = 0;
     if (Window() && Window()->CurrentMessage()) Window()->CurrentMessage()->FindInt32("buttons", &buttons);
     if (buttons & B_SECONDARY_MOUSE_BUTTON) {
-        // The button's own menu (Unpin from Toolbar), not the action.
+        // The button's own menu (the extension's items, Options, Unpin from
+        // Toolbar), not the action.
         BMessage menu(kExtensionActionMenu);
-        menu.AddString("extension_identifier", Name() + std::strlen("extension-action-"));
+        menu.AddString("extension_identifier", fIdentifier.c_str());
+        menu.AddBool("page_action", fPageAction);
         menu.AddPoint("where", ConvertToScreen(where));
         Window()->PostMessage(&menu);
         return;
     }
+    fClickButtons = buttons;
+    fClickModifiers = Window()->CurrentMessage() ? Window()->CurrentMessage()->GetInt32("modifiers", -1) : -1;
     Preload();
     BButton::MouseDown(where);
 }
@@ -2083,7 +2102,22 @@ void BookmarksBar::MouseDown(BPoint where)
         message->FindInt32("buttons", reinterpret_cast<int32*>(&buttons));
     const int32 index = ItemAt(where);
     if (index == kOverflowItem) { ShowOverflow(); return; }
-    if (buttons & B_SECONDARY_MOUSE_BUTTON) { ShowContextMenu(index, where); return; }
+    if (buttons & B_SECONDARY_MOUSE_BUTTON) {
+#if SUMMIT_MODERN_WEBKIT
+        // A bookmark's or folder's menu has the extensions' items (#374):
+        // the window asks for them first.
+        if (index >= 0 && !Items()[index].separator && !Items()[index].queryContents && Items()[index].id) {
+            BMessage menu(kBookmarkBarMenu);
+            menu.AddInt32("index", index);
+            menu.AddPoint("where", where);
+            menu.AddInt64("bookmark", Items()[index].id);
+            Window()->PostMessage(&menu);
+            return;
+        }
+#endif
+        ShowContextMenu(index, where);
+        return;
+    }
     if (index < 0) return;
     fPressed = index;
     fPressedButtons = buttons;
@@ -2252,9 +2286,10 @@ void BookmarksBar::ShowFolder(int32 index)
     // Opened by a click, so it stays open once the button is up.
     menu->Go(ConvertToScreen(BPoint(button.left, button.bottom + 1)), true, true, ConvertToScreen(button), true);
 }
-void BookmarksBar::ShowContextMenu(int32 index, BPoint where)
+void BookmarksBar::ShowContextMenu(int32 index, BPoint where, const std::function<void(BMenu*)>& extend, const BMessage* closed)
 {
     HideToolTip();
+    if (index >= static_cast<int32>(Items().size())) return;
     auto* menu = NewMenu("bookmark");
     if (index < 0) {
         menu->AddItem(new BMenuItem("New Folder…", NodeMessage(kNewBookmarkFolder, "folder", kBookmarksBarFolder)));
@@ -2289,6 +2324,14 @@ void BookmarksBar::ShowContextMenu(int32 index, BPoint where)
         menu->AddItem(new BMenuItem("Delete Bookmark", NodeMessage(kDeleteBookmarkNode, "id", item.id)));
     }
     menu->SetTargetForItems(Window());
+    if (extend) {
+        menu->AddSeparatorItem();
+        extend(menu);
+        if (dynamic_cast<BSeparatorItem*>(menu->ItemAt(menu->CountItems() - 1))) delete menu->RemoveItem(menu->CountItems() - 1);
+    }
+    // The closing, for menus.onHidden: only a cancellable menu tells.
+    if (auto* cancellable = dynamic_cast<CancellableMenu*>(menu); cancellable && closed)
+        cancellable->SetNotices(BMessenger(Window()), BMessage(uint32(0)), *closed);
     menu->SetAsyncAutoDestruct(true);
     menu->Go(ConvertToScreen(where), true, false, true);
 }

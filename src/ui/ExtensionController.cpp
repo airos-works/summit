@@ -3,6 +3,7 @@
 #if SUMMIT_MODERN_WEBKIT
 #include "core/ExtensionUpdate.h"
 #include <WebKit/WebKitContext.h>
+#include <InterfaceDefs.h>
 #include <Message.h>
 #include <Messenger.h>
 #include <nlohmann/json.hpp>
@@ -86,12 +87,19 @@ bool ExtensionController::IsReady() const
 {
     return fStarted && !fStopping && fCatalogError.empty() && fIndex == fEntries.size() && !HasPendingWork();
 }
+void ExtensionController::ReadLoaded(Entry& entry, const BMessage& loaded)
+{
+    entry.optionsURL = field(loaded, "options_url");
+    entry.optionsInTab = loaded.GetBool("options_in_tab", true);
+    entry.omniboxKeyword = field(loaded, "omnibox_keyword");
+}
 void ExtensionController::AddLoaded(InstalledExtension entry, std::string baseURL, std::string error, bool installed,
-    std::string newTabURL, std::string sidebarURL, std::string sidebarTitle)
+    std::string newTabURL, std::string sidebarURL, std::string sidebarTitle, const BMessage* loaded)
 {
     // The app serializes installer operations with this controller.
     fEntries.push_back({ std::move(entry), true, std::move(baseURL), std::move(error), installed, std::move(newTabURL),
         std::move(sidebarURL), std::move(sidebarTitle), { } });
+    if (loaded) ReadLoaded(fEntries.back(), *loaded);
     if (!fStopping) fIndex = fEntries.size();
     if (fLifecycle) fLifecycle("installed", fEntries.back());
     Changed();
@@ -295,6 +303,7 @@ void ExtensionController::CommitUpdate(const BMessage& loaded)
     entry.newTabURL = field(loaded, "new_tab_url");
     entry.sidebarURL = field(loaded, "sidebar_url");
     entry.sidebarTitle = field(loaded, "sidebar_title");
+    ReadLoaded(entry, loaded);
     entry.notice = field(loaded, "recovered");
     entry.error.clear();
     std::string error;
@@ -389,6 +398,7 @@ void ExtensionController::MessageReceived(BMessage* message)
             entry.newTabURL = field(*message, "new_tab_url");
             entry.sidebarURL = field(*message, "sidebar_url");
             entry.sidebarTitle = field(*message, "sidebar_title");
+            ReadLoaded(entry, *message);
             fToken.clear();
         }
         DiscardToken();
@@ -468,6 +478,8 @@ void ExtensionController::MessageReceived(BMessage* message)
     entry.newTabURL = entry.loaded ? field(*message, "new_tab_url") : std::string();
     entry.sidebarURL = entry.loaded ? field(*message, "sidebar_url") : std::string();
     entry.sidebarTitle = entry.loaded ? field(*message, "sidebar_title") : std::string();
+    if (entry.loaded) ReadLoaded(entry, *message);
+    else { entry.optionsURL.clear(); entry.omniboxKeyword.clear(); }
     entry.error.clear();
     if (entry.loaded) {
         entry.notice = field(*message, "recovered");
@@ -494,6 +506,44 @@ void ExtensionController::Shutdown()
 bool ExtensionController::HasPendingWork() const
 {
     return fPending != Pending::None || fContext->HasPendingExtensionPreparations();
+}
+
+std::string ExtensionThemeColorsJSON()
+{
+    // Firefox's theme colour keys, from the system colours windows draw with.
+    auto css = [](color_which which) {
+        const rgb_color color = ui_color(which);
+        char text[32];
+        std::snprintf(text, sizeof(text), "rgb(%u, %u, %u)", color.red, color.green, color.blue);
+        return std::string(text);
+    };
+    nlohmann::json colors {
+        {"frame", css(B_PANEL_BACKGROUND_COLOR)},
+        {"frame_inactive", css(B_PANEL_BACKGROUND_COLOR)},
+        {"tab_background_text", css(B_PANEL_TEXT_COLOR)},
+        {"tab_selected", css(B_PANEL_BACKGROUND_COLOR)},
+        {"tab_text", css(B_PANEL_TEXT_COLOR)},
+        {"tab_line", css(B_KEYBOARD_NAVIGATION_COLOR)},
+        {"toolbar", css(B_PANEL_BACKGROUND_COLOR)},
+        {"toolbar_text", css(B_PANEL_TEXT_COLOR)},
+        {"bookmark_text", css(B_PANEL_TEXT_COLOR)},
+        {"toolbar_field", css(B_DOCUMENT_BACKGROUND_COLOR)},
+        {"toolbar_field_text", css(B_DOCUMENT_TEXT_COLOR)},
+        {"toolbar_field_focus", css(B_DOCUMENT_BACKGROUND_COLOR)},
+        {"toolbar_field_border_focus", css(B_KEYBOARD_NAVIGATION_COLOR)},
+        {"toolbar_field_highlight", css(B_LIST_SELECTED_BACKGROUND_COLOR)},
+        {"popup", css(B_MENU_BACKGROUND_COLOR)},
+        {"popup_text", css(B_MENU_ITEM_TEXT_COLOR)},
+        {"popup_highlight", css(B_MENU_SELECTED_BACKGROUND_COLOR)},
+        {"popup_highlight_text", css(B_MENU_SELECTED_ITEM_TEXT_COLOR)},
+        {"sidebar", css(B_DOCUMENT_BACKGROUND_COLOR)},
+        {"sidebar_text", css(B_DOCUMENT_TEXT_COLOR)},
+        {"sidebar_highlight", css(B_LIST_SELECTED_BACKGROUND_COLOR)},
+        {"sidebar_highlight_text", css(B_LIST_SELECTED_ITEM_TEXT_COLOR)},
+        {"button_background_active", css(B_CONTROL_HIGHLIGHT_COLOR)},
+        {"icons", css(B_PANEL_TEXT_COLOR)},
+    };
+    return nlohmann::json{{"colors", colors}}.dump();
 }
 }
 #endif

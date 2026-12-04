@@ -279,6 +279,8 @@ Profile Profile::Load(const std::filesystem::path& path, std::string& error)
                         const uint32_t index = group.is_number_unsigned() ? group.get<uint32_t>() : 0;
                         window.tabGroups.push_back(index <= window.groups.size() ? index : 0);
                     }
+                if (auto sidebar = item.find("sidebar"); sidebar != item.end() && sidebar->is_string())
+                    window.sidebar = sidebar->get<std::string>().substr(0, 256);
                 if (auto tilings = item.find("tilings"); tilings != item.end() && tilings->is_array() && tilings->size() <= 256)
                     for (const auto& entry : *tilings) {
                         if (!entry.is_object()) continue;
@@ -912,6 +914,7 @@ bool Profile::Save(const std::filesystem::path& path, std::string& error, int64_
                 item["groups"] = std::move(groups);
                 item["tabGroups"] = window.tabGroups;
             }
+            if (!window.sidebar.empty()) item["sidebar"] = window.sidebar;
             if (!window.tilings.empty()) {
                 json tilings = json::array();
                 for (const auto& tiling : window.tilings) {
