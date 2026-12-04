@@ -190,7 +190,7 @@ buffering update before the pause completed hid that it had ended. The engine
 now restarts a pipeline that paused for buffering once buffering is over,
 whatever came between: since then no load in 60 stuck in Plasma on Fedora, nor
 in 20 in GNOME on Ubuntu, and pausing, playing again and seeking behave as
-before. Give such containers whole cores
+before. A container that stands in for a small machine needs whole cores
 (`--cpuset-cpus`): with a CPU quota (`--cpus`) decoders still see every core of
 the host, start a thread for each, and VP9 falls to a frame a second.
 
