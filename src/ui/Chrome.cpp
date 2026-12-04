@@ -532,9 +532,11 @@ status_t ExtensionActionButton::Invoke(BMessage* message)
     BMessage click(message ? *message : Message() ? *Message() : BMessage());
     click.RemoveName("modifiers");
     click.RemoveName("button");
-    click.AddInt32("modifiers", static_cast<int32>(modifiers()));
+    // The click's own modifiers (its mouse-down message), else the keyboard's.
+    click.AddInt32("modifiers", fClickModifiers >= 0 ? fClickModifiers : static_cast<int32>(modifiers()));
     click.AddInt32("button", (fClickButtons & B_TERTIARY_MOUSE_BUTTON) ? 1 : 0);
     fClickButtons = 0;
+    fClickModifiers = -1;
     return BButton::Invoke(&click);
 }
 BSize ExtensionActionButton::MinSize() { return ToolButtonSize(); }
@@ -619,6 +621,7 @@ void ExtensionActionButton::MouseDown(BPoint where)
         return;
     }
     fClickButtons = buttons;
+    fClickModifiers = Window()->CurrentMessage() ? Window()->CurrentMessage()->GetInt32("modifiers", -1) : -1;
     Preload();
     BButton::MouseDown(where);
 }

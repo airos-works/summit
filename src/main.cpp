@@ -3386,7 +3386,7 @@ private:
             if (!arguments.is_object()) {
                 if (fWebKitContext && identifier) fWebKitContext->RespondToBrowserCommand(identifier, B_BAD_VALUE);
             } else if (method == "openShortcutSettings") {
-                PostMessage(summit::kShowExtensionShortcuts);
+                ShowExtensionShortcuts();
                 answer();
             } else if (method == "theme.update" || method == "theme.reset") {
                 // Kept (the engine reports it to theme.getCurrent); Summit's
@@ -3494,6 +3494,21 @@ private:
         summit::ExtensionShortcuts::Default().Set(std::move(bindings));
         if (fShortcutsWindow.IsValid()) fShortcutsWindow.SendMessage(summit::kExtensionShortcutsState);
     }
+    // The Keyboard Shortcuts window, opened or brought to the front.
+    void ShowExtensionShortcuts()
+    {
+        if (!fExtensions) return;
+        if (!fShortcutsWindow.IsValid()) {
+            auto* window = new summit::ExtensionShortcutsWindow(BMessenger(this), fExtensionWindows);
+            fShortcutsWindow = BMessenger(window);
+            window->Show();
+        } else {
+            BMessage state(summit::kExtensionShortcutsState);
+            state.AddBool("activate", true);
+            fShortcutsWindow.SendMessage(&state);
+        }
+        RefreshExtensionCommands();
+    }
     // From the Extensions and Keyboard Shortcuts windows.
     void ExtensionSettingsMessage(const BMessage& message)
     {
@@ -3503,16 +3518,7 @@ private:
         const char* identifier = message.GetString("extension_identifier", "");
         switch (message.what) {
             case summit::kShowExtensionShortcuts:
-                if (!fShortcutsWindow.IsValid()) {
-                    auto* window = new summit::ExtensionShortcutsWindow(BMessenger(this), fExtensionWindows);
-                    fShortcutsWindow = BMessenger(window);
-                    window->Show();
-                } else {
-                    BMessage state(summit::kExtensionShortcutsState);
-                    state.AddBool("activate", true);
-                    fShortcutsWindow.SendMessage(&state);
-                }
-                RefreshExtensionCommands();
+                ShowExtensionShortcuts();
                 break;
             case summit::kExtensionShortcutsClosed:
                 if (sender == fShortcutsWindow) fShortcutsWindow = {};

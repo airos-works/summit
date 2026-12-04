@@ -3955,6 +3955,7 @@ void BrowserWindow::ShowExtensionActionMenu(const BMessage& message, const BMess
         if (menu->CountItems()) {
             menu->AddSeparatorItem();
             BMessage closed(kExtensionBrowserMenuClosed);
+            closed.AddUInt64("request", fExtensionMenuRequest);
             menu->SetClosedNotice(BMessenger(this), closed);
         }
     }
@@ -4436,7 +4437,11 @@ void BrowserWindow::ShowTabMenu(const BMessage& message, const BMessage* items)
         menu->AddSeparatorItem();
         AddBrowserExtensionMenuItems(menu, *items, this, false);
         if (menu->CountItems() == before + 1) delete menu->RemoveItem(before);
-        else menu->SetNotices(BMessenger(this), BMessage(uint32(0)), BMessage(kExtensionBrowserMenuClosed));
+        else {
+            BMessage closed(kExtensionBrowserMenuClosed);
+            closed.AddUInt64("request", fExtensionMenuRequest);
+            menu->SetNotices(BMessenger(this), BMessage(uint32(0)), closed);
+        }
     }
 #else
     (void)items;
@@ -5822,7 +5827,11 @@ void BrowserWindow::MessageReceived(BMessage* message)
             // The menu's own window saw the click: its modifiers, a primary button.
             fWebKitContext->PerformExtensionMenuItem(message->GetUInt64("token", 0), static_cast<uint32>(modifiers()), 0);
             break;
-        case kExtensionBrowserMenuClosed: fWebKitContext->ExtensionMenuClosed(); break;
+        case kExtensionBrowserMenuClosed:
+            // Only the latest menu's closing: a menu replaced by a newer one
+            // closes after the newer one was shown (onHidden once each).
+            if (message->GetUInt64("request", 0) == fExtensionMenuRequest) fWebKitContext->ExtensionMenuClosed();
+            break;
         case kOpenExtensionOptions: OpenExtensionOptions(message->GetString("extension_identifier", "")); break;
         case kOmniboxUpdate: OmniboxUpdate(*message); break;
         case B_WEBKIT_EXTENSION_ACTION_ACTIVATED:

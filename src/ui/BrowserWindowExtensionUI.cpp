@@ -57,6 +57,8 @@ void BrowserWindow::RequestExtensionMenu(const BMessage& pending, const char* ex
     bool pageAction, const char* bookmark)
 {
     fPendingExtensionMenu = pending;
+    // One of these menus at a time: an open toolbar button menu goes.
+    if (fExtensionMenuCancelled) *fExtensionMenuCancelled = true;
     const auto status = fExtensionsEnabled && fWebKitContext
         ? fWebKitContext->GetExtensionMenu(extension && *extension ? extension : nullptr, context, tab, BMessenger(this),
             ++fExtensionMenuRequest, pageAction, bookmark)
@@ -81,7 +83,8 @@ void BrowserWindow::ExtensionMenuReceived(const BMessage& reply)
     if (pending.what == kTabMenu) ShowTabMenu(pending, items);
     else if (pending.what == kExtensionActionMenu) ShowExtensionActionMenu(pending, items);
     else if (pending.what == BookmarksBar::kBookmarkBarMenu) {
-        const BMessage closed(kExtensionBrowserMenuClosed);
+        BMessage closed(kExtensionBrowserMenuClosed);
+        closed.AddUInt64("request", fExtensionMenuRequest);
         if (!items) fBookmarksBar->ShowContextMenu(pending.GetInt32("index", -1), pending.GetPoint("where", BPoint()));
         else fBookmarksBar->ShowContextMenu(pending.GetInt32("index", -1), pending.GetPoint("where", BPoint()),
             [this, items](BMenu* menu) { AddBrowserExtensionMenuItems(menu, *items, this, false); }, &closed);
@@ -137,6 +140,8 @@ void BrowserWindow::OpenExtensionOptions(const std::string& extension)
     if (url.empty()) { fStatus->SetText("This extension has no options page."); return; }
     // Its tab when one shows it, as runtime.openOptionsPage does.
     const std::string page = url.substr(0, url.find('#'));
+    // From the Extensions window too: this window comes to the front.
+    Activate();
     for (const auto& tab : fTabs) {
         if (tab.url.substr(0, tab.url.find('#')) == page) {
             SelectTab(tab.id);

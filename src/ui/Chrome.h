@@ -128,6 +128,7 @@ private:
     std::string fIdentifier;
     bool fPageAction = false;
     int32 fClickButtons = 0;
+    int32 fClickModifiers = -1;
     BMessage fPreload;
     std::unique_ptr<BBitmap> fBitmap;
     std::string fBadge;
