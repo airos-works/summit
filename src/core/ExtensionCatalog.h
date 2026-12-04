@@ -30,6 +30,9 @@ struct InstalledExtension {
     // The required permissions and sites the user approved for this version
     // (an update asking for more needs approval again); empty when unknown.
     std::vector<std::string> permissions, origins;
+    // runtime.setUninstallURL's page (http or https), opened when the
+    // extension is removed; empty for none.
+    std::string uninstallURL;
 };
 
 // An import owns a private copy until Install commits it to the catalog. Pass

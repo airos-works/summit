@@ -1,4 +1,5 @@
 #include "ExtensionPermissionPrompt.h"
+#include "core/ExtensionManagement.h"
 
 #if SUMMIT_MODERN_WEBKIT
 
@@ -50,34 +51,6 @@ std::string DisplayText(const char* text)
         }
     }
     return result;
-}
-
-const char* PermissionDescription(const char* permission)
-{
-    struct Description { const char* name; const char* text; };
-    static constexpr Description descriptions[] {
-        { "tabs", "See open tabs and their addresses" },
-        { "history", "Read and change browsing history" },
-        { "bookmarks", "Read and change bookmarks" },
-        { "tabGroups", "See and manage tab groups" },
-        { "downloads", "Manage downloads" },
-        { "cookies", "Access cookies on permitted sites" },
-        { "clipboardRead", "Read the clipboard" },
-        { "clipboardWrite", "Write to the clipboard" },
-        { "notifications", "Show notifications" },
-        { "nativeMessaging", "Communicate with installed applications" },
-        { "debugger", "Control pages in tabs: read and change them, click and type in them" },
-        { "webRequest", "Observe requests to permitted sites" },
-        { "proxy", "Control the browser's proxy settings" },
-        { "scripting", "Run scripts on permitted sites" },
-        { "userScripts", "Run user scripts you add on permitted sites" },
-        { "storage", "Store extension data" }
-    };
-    for (auto& description : descriptions) {
-        if (!std::strcmp(permission, description.name))
-            return description.text;
-    }
-    return nullptr;
 }
 
 class PermissionWindow final : public BWindow {
@@ -261,7 +234,7 @@ void ExtensionPermissionPrompt::MessageReceived(BMessage* message)
             }
             body += "  ";
             if (field[0] == 'p') {
-                if (auto* description = PermissionDescription(value))
+                if (auto* description = ExtensionPermissionDescription(value))
                     body += std::string(description) + " — ";
             }
             body += DisplayText(value) + "\n";

@@ -54,6 +54,11 @@ public:
     bool ApplyUpdate(std::unique_ptr<Update>, std::function<void(bool, std::string)> done);
     // Change an installation's catalog record (update details) and the entry.
     bool ModifyInstallation(const std::string& identifier, const std::function<void(InstalledExtension&)>&);
+    // Hears what happened to an extension, for chrome.management's events:
+    // "installed" (an update too), "enabled", "disabled" and "uninstalled"
+    // (the entry as it was).
+    void SetLifecycleObserver(std::function<void(const char* event, const Entry&)> observer) { fLifecycle = std::move(observer); }
+    std::filesystem::path PackagePath(const InstalledExtension& installation) const { return fCatalog.PackagePath(installation); }
     // What went wrong when an extension was last removed, or empty.
     const std::string& RemovalError() const { return fRemovalError; }
     void AddLoaded(InstalledExtension, std::string baseURL, std::string error = {}, bool installed = true,
@@ -77,6 +82,9 @@ private:
     std::shared_ptr<BWebKitContext> fContext;
     ExtensionCatalog fCatalog;
     std::function<void()> fChanged;
+    std::function<void(const char*, const Entry&)> fLifecycle;
+    // SetEnabled(true) is running (not the restart of a failed update).
+    bool fUserEnable = false;
     std::vector<Entry> fEntries;
     std::string fCatalogError, fToken, fRemovalError;
     std::unique_ptr<Update> fUpdate;

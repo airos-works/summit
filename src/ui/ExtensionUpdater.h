@@ -30,6 +30,18 @@ public:
     void CheckNow();
     // Install the waiting version of an extension that asks for more access.
     void Approve(const std::string& identifier);
+    // runtime.requestUpdateCheck: looks for a new version of one extension
+    // and answers "update_available" (with the version), "no_update" or
+    // "throttled" (asked again within a minute, or a check is running). A
+    // version found installs as the others do.
+    using Answer = std::function<void(const std::string& status, const std::string& version)>;
+    void RequestCheck(const std::string& identifier, Answer);
+    // Hears of each new version about to be installed (runtime.onUpdateAvailable):
+    // it installs a few seconds later.
+    void SetUpdateAvailableObserver(std::function<void(const std::string& identifier, const std::string& version)> observer)
+    {
+        fUpdateAvailable = std::move(observer);
+    }
     void Shutdown();
     bool HasPendingWork() const;
     bool IsChecking() const { return fWork != nullptr || !fQueue.empty() || fPreparing || fApplying; }
@@ -50,7 +62,8 @@ private:
     };
     struct Work;
     void Tick();
-    void Round(bool manual, bool launch);
+    void Round(bool manual, bool launch, const std::string& only = { });
+    void Respond(const std::string& identifier, const std::string& status, const std::string& version = { });
     void Collect();
     void PrepareNext();
     void Prepared(const BMessage&);
@@ -73,6 +86,11 @@ private:
     // Versions that ask for more access, until approved.
     std::map<std::string, Found> fWaiting;
     std::map<std::string, std::string> fNotes;
+    // runtime.requestUpdateCheck's answers waiting for the check, and when each extension last asked.
+    std::map<std::string, std::vector<Answer>> fAnswers;
+    std::map<std::string, bigtime_t> fRequested;
+    std::function<void(const std::string&, const std::string&)> fUpdateAvailable;
+    std::unique_ptr<BMessageRunner> fApplyLater;
     std::string fStatus;
     bigtime_t fStarted = 0;
     uint64 fRequest = 0;

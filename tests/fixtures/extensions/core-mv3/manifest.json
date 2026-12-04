@@ -1,0 +1,10 @@
+{
+  "manifest_version": 3,
+  "name": "Core probe (MV3 enums)",
+  "version": "1.0",
+  "description": "A service worker that reads every enum object at its top level, then answers messages (#360, #390).",
+  "background": { "service_worker": "sw.js" },
+  "permissions": ["storage", "tabs", "cookies", "downloads", "history", "webNavigation", "notifications", "bookmarks", "management",
+    "idle", "scripting", "userScripts", "search", "privacy", "proxy", "debugger", "webRequest", "declarativeNetRequest",
+    "contextMenus", "sidePanel", "tabGroups"]
+}

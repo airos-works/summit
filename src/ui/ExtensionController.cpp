@@ -76,6 +76,7 @@ void ExtensionController::Advance()
 {
     if (fOperation != Operation::None) {
         fOperation = Operation::None;
+        fUserEnable = false;
         fIndex = fStopping ? 0 : fEntries.size();
     } else ++fIndex;
     Changed();
@@ -92,6 +93,7 @@ void ExtensionController::AddLoaded(InstalledExtension entry, std::string baseUR
     fEntries.push_back({ std::move(entry), true, std::move(baseURL), std::move(error), installed, std::move(newTabURL),
         std::move(sidebarURL), std::move(sidebarTitle), { } });
     if (!fStopping) fIndex = fEntries.size();
+    if (fLifecycle) fLifecycle("installed", fEntries.back());
     Changed();
     if (fStopping) Next();
 }
@@ -103,6 +105,7 @@ bool ExtensionController::SetEnabled(const std::string& identifier, bool enabled
     if (enabled && found->loaded) return true;
     fIndex = found - fEntries.begin();
     fOperation = enabled ? Operation::Enable : Operation::Disable;
+    fUserEnable = enabled;
     found->error.clear();
     if (enabled) {
         if (!fCatalog.SetEnabled(identifier, true, found->error)) { Advance(); return false; }
@@ -158,6 +161,7 @@ void ExtensionController::FinishRemovalOrDisable()
         return;
     } else {
         if (fCatalog.SetEnabled(entry.installation.identifier, false, entry.error)) entry.installation.enabled = false;
+        if (fLifecycle) fLifecycle("disabled", entry);
     }
     Advance();
 }
@@ -174,7 +178,9 @@ void ExtensionController::FinishRemoval(status_t status)
         std::fprintf(stderr, "Summit extension %s: %s\n", entry.installation.identifier.c_str(), fRemovalError.c_str());
     else
         SUMMIT_EXTENSION_TIMING("removed %s and its data", entry.installation.identifier.c_str());
+    const auto removed = entry;
     fEntries.erase(fEntries.begin() + fIndex);
+    if (fLifecycle) fLifecycle("uninstalled", removed);
     Advance();
 }
 void ExtensionController::RecordPackageDetails(Entry& entry, const BMessage& prepared)
@@ -305,6 +311,7 @@ void ExtensionController::CommitUpdate(const BMessage& loaded)
     }
     if (auto done = std::exchange(fUpdateDone, {})) done(saved, saved ? previous : error);
     fUpdate.reset();
+    if (fLifecycle) fLifecycle("installed", entry);
 }
 void ExtensionController::Next()
 {
@@ -466,6 +473,7 @@ void ExtensionController::MessageReceived(BMessage* message)
             std::fprintf(stderr, "Summit extension %s: %s\n", entry.installation.identifier.c_str(), entry.notice.c_str());
     }
     fToken.clear();
+    if (pending == Pending::Load && fOperation == Operation::Enable && fUserEnable && fLifecycle) fLifecycle("enabled", entry);
     if (pending == Pending::Unload && (fOperation == Operation::Disable || fOperation == Operation::Remove))
         FinishRemovalOrDisable();
     else Advance();

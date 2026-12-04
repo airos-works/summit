@@ -25,6 +25,8 @@
 #include "ui/ExtensionShortcuts.h"
 #include "ui/ExtensionShortcutsWindow.h"
 #include "ui/ExtensionUpdater.h"
+#include "core/ExtensionManagement.h"
+#include "core/ExtensionPackage.h"
 #if SUMMIT_MODERN_WEBKIT
 #include "ui/DownloadList.h"
 #include "ui/DownloadListener.h"
@@ -109,6 +111,8 @@ static constexpr uint32 kExtensionNotificationChoice = 'senc';
 static constexpr uint32 kReleaseDownloadContexts = 'srdc';
 // A download that lost its connection is continued (DownloadRetry).
 static constexpr uint32 kRetryDownload = 'srdr';
+// The user's answer to management.uninstall()'s or uninstallSelf()'s question.
+static constexpr uint32 kManagementUninstallAnswer = 'smua';
 
 #if SUMMIT_MODERN_WEBKIT && SUMMIT_AIROS && defined(__x86_64__)
 static void SelectIntelGraphics(const std::filesystem::path& resources)
@@ -533,6 +537,15 @@ public:
                 [this] { RefreshExtensions(); });
             AddHandler(fExtensionUpdates.get());
             fExtensionUpdates->Start();
+            // chrome.management's events and runtime.onUpdateAvailable (#388, #390).
+            fExtensions->SetLifecycleObserver([this](const char* event, const summit::ExtensionController::Entry& entry) {
+                ExtensionLifecycle(event, entry);
+            });
+            fExtensionUpdates->SetUpdateAvailableObserver([this](const std::string& identifier, const std::string& version) {
+                if (fWebKitContext)
+                    fWebKitContext->NotifyExtensionsChanged("update_available", identifier.c_str(),
+                        nlohmann::json { { "version", version } }.dump().c_str());
+            });
         }
         // File › Check for Updates… and the daily check (Preferences › General).
         fUpdates = std::make_unique<summit::UpdateChecker>(
@@ -922,6 +935,12 @@ public:
             if (fQuitting) return;
             fUpdateRestart = true;
             PostMessage(B_QUIT_REQUESTED);
+            return;
+        }
+#endif
+#if SUMMIT_MODERN_WEBKIT
+        if (message->what == kManagementUninstallAnswer) {
+            ManagementUninstallAnswered(*message);
             return;
         }
 #endif
@@ -3354,6 +3373,155 @@ private:
         }
         summit::McpReplyError(message, "unknown request \"" + action + "\"");
     }
+    // chrome.management's ExtensionInfo of an installed extension.
+    nlohmann::json ExtensionInfo(const summit::ExtensionController::Entry& entry) const
+    {
+        return summit::ExtensionManagementInfo(entry.installation, fExtensions->PackagePath(entry.installation), entry.loaded, entry.baseURL);
+    }
+    const summit::ExtensionController::Entry* FindExtension(const std::string& identifier) const
+    {
+        if (!fExtensions) return nullptr;
+        for (const auto& entry : fExtensions->Entries())
+            if (entry.installation.identifier == identifier) return &entry;
+        return nullptr;
+    }
+    // Removes it as the Extensions window does: nothing of it stays in the profile.
+    bool RemoveExtension(const std::string& identifier)
+    {
+        if (!fExtensions || (fInstaller && fInstaller->IsBusy()) || !fExtensions->Remove(identifier)) return false;
+        if (fShared)
+            fShared->Change([&](summit::Profile& profile) -> uint32 {
+                return profile.unpinnedExtensions.erase(identifier) ? uint32(summit::SharedProfile::kExtensionsPinnedChanged) : 0;
+            });
+        RefreshExtensions();
+        return true;
+    }
+    void ExtensionLifecycle(const char* event, const summit::ExtensionController::Entry& entry)
+    {
+        if (!fWebKitContext) return;
+        const auto& identifier = entry.installation.identifier;
+        const auto json = !std::strcmp(event, "uninstalled") ? nlohmann::json(identifier).dump() : ExtensionInfo(entry).dump();
+        fWebKitContext->NotifyExtensionsChanged(event, identifier.c_str(), json.c_str());
+        // runtime.setUninstallURL's page, once it is gone.
+        if (!std::strcmp(event, "uninstalled") && !entry.installation.uninstallURL.empty() && !fQuitting)
+            OpenInNormalWindow(entry.installation.uninstallURL.c_str());
+    }
+    // B_WEBKIT_BROWSER_MANAGEMENT (WebKitContext.h): method and arguments.
+    void ManagementCommand(const BMessage& message, uint64 identifier)
+    {
+        auto answer = [&](const nlohmann::json& value) {
+            if (fWebKitContext && identifier) fWebKitContext->RespondToBrowserCommandWithData(identifier, B_OK, value.dump().c_str());
+        };
+        auto fail = [&](status_t status, const std::string& error) {
+            if (fWebKitContext && identifier) fWebKitContext->RespondToBrowserCommand(identifier, status, { }, error.c_str());
+        };
+        const std::string method = message.GetString("method", "");
+        const std::string caller = message.GetString("extension_identifier", "");
+        const auto arguments = nlohmann::json::parse(message.GetString("arguments", "{}"), nullptr, false);
+        if (!arguments.is_object()) { fail(B_BAD_VALUE, "invalid arguments"); return; }
+        if (!fExtensions) { fail(B_NOT_SUPPORTED, "Extensions are not available."); return; }
+        auto text = [&](const char* name) { return arguments.contains(name) && arguments[name].is_string() ? arguments[name].get<std::string>() : std::string(); };
+        if (method == "getSelf" || method == "get") {
+            const auto id = method == "getSelf" ? caller : text("id");
+            if (auto* entry = FindExtension(id)) answer(ExtensionInfo(*entry));
+            else fail(B_ENTRY_NOT_FOUND, "Failed to find extension with id " + id + ".");
+            return;
+        }
+        if (method == "getAll") {
+            auto list = nlohmann::json::array();
+            for (const auto& entry : fExtensions->Entries()) list.push_back(ExtensionInfo(entry));
+            answer(list);
+            return;
+        }
+        if (method == "setEnabled") {
+            const auto id = text("id");
+            const bool enabled = arguments.value("enabled", true);
+            auto* entry = FindExtension(id);
+            if (!entry) { fail(B_ENTRY_NOT_FOUND, "Failed to find extension with id " + id + "."); return; }
+            if (id == caller) { fail(B_NOT_ALLOWED, "An extension cannot change its own enabled state."); return; }
+            if (entry->loaded == enabled && entry->installation.enabled == enabled) { answer(nullptr); return; }
+            if ((fInstaller && fInstaller->IsBusy()) || !fExtensions->SetEnabled(id, enabled)) {
+                fail(B_BUSY, "The extensions are busy; try again.");
+                return;
+            }
+            RefreshExtensions();
+            answer(nullptr);
+            return;
+        }
+        if (method == "uninstall" || method == "uninstallSelf") {
+            const auto id = method == "uninstallSelf" ? caller : text("id");
+            auto* entry = FindExtension(id);
+            if (!entry) { fail(B_ENTRY_NOT_FOUND, "Failed to find extension with id " + id + "."); return; }
+            const bool ask = method == "uninstall" || arguments.value("showConfirmDialog", false);
+            if (!ask) {
+                // Its pages go away with it: answer first.
+                answer(nullptr);
+                if (!RemoveExtension(id)) std::fprintf(stderr, "Summit extension %s: uninstallSelf: the extensions are busy\n", id.c_str());
+                return;
+            }
+            const auto* asking = FindExtension(caller);
+            std::string question = method == "uninstall" && asking
+                ? "“" + summit::ExtensionDisplayText(asking->installation.name) + "” would like to remove “"
+                    + summit::ExtensionDisplayText(entry->installation.name) + "”."
+                : "Remove “" + summit::ExtensionDisplayText(entry->installation.name) + "”?";
+            auto* alert = new BAlert("Remove extension", question.c_str(), "Cancel", "Remove", nullptr, B_WIDTH_AS_USUAL, B_WARNING_ALERT);
+            alert->SetShortcut(0, B_ESCAPE);
+            BMessage reply(kManagementUninstallAnswer);
+            reply.AddUInt64("command", identifier);
+            reply.AddString("target", id.c_str());
+            reply.AddBool("self", id == caller);
+            alert->Go(new BInvoker(new BMessage(reply), BMessenger(this)));
+            return;
+        }
+        if (method == "getPermissionWarningsById" || method == "getPermissionWarningsByManifest") {
+            nlohmann::json manifest;
+            if (method == "getPermissionWarningsById") {
+                auto* entry = FindExtension(text("id"));
+                if (!entry) { fail(B_ENTRY_NOT_FOUND, "Failed to find extension with id " + text("id") + "."); return; }
+                if (auto data = summit::ReadExtensionPackageFile(fExtensions->PackagePath(entry->installation), "manifest.json"))
+                    manifest = nlohmann::json::parse(*data, nullptr, false);
+            } else manifest = nlohmann::json::parse(text("manifest"), nullptr, false);
+            if (!manifest.is_object()) { fail(B_BAD_VALUE, "Manifest is not valid JSON."); return; }
+            answer(summit::ExtensionPermissionWarnings(manifest));
+            return;
+        }
+        if (method == "setUninstallURL") {
+            const auto url = text("url");
+            if (!FindExtension(caller)) { fail(B_ENTRY_NOT_FOUND, "The extension is not installed."); return; }
+            // The engine checked the address; one loaded for this session only is not in the catalog.
+            fExtensions->ModifyInstallation(caller, [&](summit::InstalledExtension& record) { record.uninstallURL = url; });
+            answer(nullptr);
+            return;
+        }
+        if (method == "requestUpdateCheck") {
+            if (!fExtensionUpdates) { answer({ { "status", "no_update" } }); return; }
+            fExtensionUpdates->RequestCheck(caller, [context = fWebKitContext, identifier](const std::string& status, const std::string& version) {
+                nlohmann::json result { { "status", status } };
+                if (!version.empty()) result["version"] = version;
+                if (context && identifier) context->RespondToBrowserCommandWithData(identifier, B_OK, result.dump().c_str());
+            });
+            return;
+        }
+        fail(B_NOT_SUPPORTED, "management." + method + " is not supported.");
+    }
+    void ManagementUninstallAnswered(const BMessage& message)
+    {
+        const uint64 identifier = message.GetUInt64("command", 0);
+        const std::string target = message.GetString("target", "");
+        const bool remove = message.GetInt32("which", 0) == 1;
+        if (!remove) {
+            if (fWebKitContext && identifier)
+                fWebKitContext->RespondToBrowserCommand(identifier, B_CANCELED, { }, ("Extension " + target + " uninstall canceled by user.").c_str());
+            return;
+        }
+        // An extension removing itself is gone with its answer: answer first.
+        const bool self = message.GetBool("self", false);
+        if (self && fWebKitContext && identifier) fWebKitContext->RespondToBrowserCommandWithData(identifier, B_OK, "null");
+        const bool removed = RemoveExtension(target);
+        if (self || !fWebKitContext || !identifier) return;
+        if (removed) fWebKitContext->RespondToBrowserCommandWithData(identifier, B_OK, "null");
+        else fWebKitContext->RespondToBrowserCommand(identifier, B_BUSY, { }, "The extensions are busy; try again.");
+    }
     // otherwise to the front window; windows.create() opens a real window.
     void BrowserCommand(BMessage* message)
     {
@@ -3372,6 +3540,11 @@ private:
         // notification, #148) while Summit runs without windows: its windows
         // first.
         if (fBackground && (command == B_WEBKIT_BROWSER_OPEN_TAB || command == B_WEBKIT_BROWSER_OPEN_WINDOW)) LeaveBackground();
+        if (command == B_WEBKIT_BROWSER_MANAGEMENT) {
+            // chrome.management and runtime's update and uninstall functions: the browser's, no window needed.
+            ManagementCommand(*message, identifier);
+            return;
+        }
         if (command == B_WEBKIT_BROWSER_DOWNLOADS_UI) {
             // downloads.setUiOptions: the whole browser's, no window needed.
             if (fShared) fShared->SetDownloadUIHidden(message->GetString("extension_identifier", ""), !message->GetBool("enabled", true));
