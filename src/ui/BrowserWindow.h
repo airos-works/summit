@@ -103,6 +103,11 @@ struct BrowserWindowOptions {
     bool popup = false;
     // The container (Containers.h) newPage's page is in, 0 for none.
     uint32 container = 0;
+    // An extension's windows.create({type: "popup"}): popup, and without
+    // the tab strip while it has one tab.
+    bool extensionPopup = false;
+    // windows.create({focused: false}): it opens behind the active window.
+    bool focused = true;
 };
 #if SUMMIT_MODERN_WEBKIT
 // A direct window, so that on a GPU the engine can put pages straight into
@@ -155,6 +160,9 @@ public:
     void MenusBeginning() override;
     void FrameMoved(BPoint where) override;
     void FrameResized(float width, float height) override;
+    void Minimize(bool minimize) override;
+    void Zoom(BPoint origin, float width, float height) override;
+    using BrowserWindowBase::Zoom;
 #if SUMMIT_MODERN_WEBKIT
     // index < 0 appends. A nonzero command is an extension's browser command
     // that is answered once this tab exists or could not be created.
@@ -316,6 +324,17 @@ private:
         std::string nowPlaying;
         // The tab group it is in (TabGroup::id), 0 for none.
         int64 group = 0;
+        // Extensions (BrowserWindowExtensionTabs.cpp): Firefox's tabs.hide()
+        // (not in the strip), whether the browser may unload it by itself,
+        // the tab selected when it closes while shown (0: the next one),
+        // its zoom settings (per tab: not the site's; disabled: always
+        // 100 %), the values extensions keep with it (JSON {extension:
+        // {key: value JSON}}), and what extensions were last told.
+        bool hidden = false, autoDiscardable = true, zoomPerTab = false, zoomDisabled = false;
+        int64 successor = 0;
+        std::string sessionValues;
+        bool reportedHidden = false;
+        int64 reportedSplitView = -1;
         bool softwareRendering = false;
         // The page asks for the screen to stay on: a video with sound plays,
         // or it holds a screen wake lock (#88).
@@ -904,6 +923,25 @@ private:
     void BrowsingDataReply(const BMessage& message);
     // An extension's chrome.sessions call (B_WEBKIT_BROWSER_SESSIONS).
     void SessionsCommand(const BMessage& message, uint64 identifier);
+    // What extensions ask of tabs and windows beyond the other commands
+    // (B_WEBKIT_BROWSER_TABS, BrowserWindowExtensionTabs.cpp).
+    void ExtensionTabsCommand(const BMessage& message, uint64 identifier);
+    // windows.create({state}) and windows.update({state}): "normal",
+    // "minimized", "maximized", "fullscreen". Empty when it worked.
+    std::string SetWindowState(const std::string& state);
+    // Tells extensions what changed of the window (type, state) and of its
+    // tabs (hidden, split view) since they were last told.
+    void ReportExtensionTabProperties();
+    // The tab to show when the shown tab that was at index closes: its
+    // successor (Firefox's successorTabId), else the nearest tab not hidden.
+    int64 TabAfterClose(size_t index, int64 successor) const;
+    // Whether the window is maximized (its frame fills the screen).
+    bool IsMaximized() const;
+    // Gives the focus to another browser window (windows.update({focused: false})).
+    void FocusAnotherWindow();
+    // The strip's index of a tab (hidden tabs are not in it) to fTabs' index,
+    // the tab with id left out (it is being moved).
+    size_t TabIndexForStrip(size_t stripIndex, int64 id) const;
     // Remembers a closed tab, or a closed window's tabs, for
     // sessions.getRecentlyClosed (not of private windows).
     void RecordClosedSession(const std::vector<PageRecord>& tabs, bool window, size_t index);
@@ -1020,6 +1058,24 @@ private:
     bool fSoftwareRenderingNoticePending = false;
     // A pop-up window (BrowserWindowOptions::popup).
     bool fPopup = false;
+    // An extension's pop-up window: no tab strip while it has one tab.
+    bool fExtensionPopup = false;
+    // The frame the zoom button (or windows.update({state: "maximized"}))
+    // gave the window; invalid when it was zoomed back.
+    BRect fMaximizedFrame;
+    // Extensions: Firefox's titlePreface, the values they keep with the
+    // window (JSON as Tab::sessionValues), the state they were last told,
+    // a tab to open unloaded (tabs.create({discarded})) with its title, and
+    // the tabs.saveAsPDF() waiting for its file (its command, and whether
+    // the file was chosen).
+    std::string fTitlePreface, fWindowSessionValues, fReportedWindowState;
+    bool fOpenDiscarded = false;
+    std::string fDiscardedTitle;
+    uint64 fPDFCommand = 0, fPDFCommandRequest = 0;
+    bool fPDFCommandChosen = false, fPDFCommandReplaces = false;
+    // Its pageSettings: paper (points, 0: the default), margins, scale.
+    float fPDFPaperWidth = 0, fPDFPaperHeight = 0, fPDFScale = 1;
+    BRect fPDFMargins { 36, 36, 36, 36 };
     // When the window last got a mouse button press, and the buttons down:
     // the click that activates a window can ask a page to go full screen
     // before the window knows it is active (#95).
@@ -1259,7 +1315,9 @@ private:
     void IconLoaded(const BMessage& message);
 #if SUMMIT_MODERN_WEBKIT
     void FullScreenRequested(const BMessage&);
-    bool SetPageFullScreen(int64 tab, bool enter);
+    // byExtension: windows.update({state: "fullscreen"}), also while the
+    // window is not active.
+    bool SetPageFullScreen(int64 tab, bool enter, bool byExtension = false);
     void ExitPageFullScreen();
     int64 fFullScreenTab = 0;
     BRect fBeforeFullScreen;

@@ -306,6 +306,18 @@ Profile Profile::Load(const std::filesystem::path& path, std::string& error)
                         tiling.follower = index("follower");
                         if (seen.size() >= 2) window.tilings.push_back(std::move(tiling));
                     }
+                if (auto hidden = item.find("hiddenTabs"); hidden != item.end() && hidden->is_array())
+                    for (const auto& index : *hidden)
+                        if (index.is_number_unsigned() && index.get<size_t>() < window.tabs.size() && window.hiddenTabs.size() < window.tabs.size())
+                            window.hiddenTabs.push_back(index.get<uint32_t>());
+                // Extensions' values: at most 1 MiB a tab or window, as the engine allows.
+                if (auto values = item.find("tabValues"); values != item.end() && values->is_array())
+                    for (const auto& value : *values) {
+                        if (window.tabValues.size() >= window.tabs.size()) break;
+                        window.tabValues.push_back(value.is_string() && value.get_ref<const std::string&>().size() <= (1 << 20) ? value.get<std::string>() : std::string());
+                    }
+                if (auto values = item.find("windowValues"); values != item.end() && values->is_string() && values->get_ref<const std::string&>().size() <= (1 << 20))
+                    window.windowValues = values->get<std::string>();
                 if (auto frame = item.find("frame"); frame != item.end()) {
                     if (!frame->is_array() || frame->size() != 4) throw std::runtime_error("Invalid window frame");
                     for (size_t i = 0; i < 4; ++i) window.frame[i] = (*frame)[i].get<float>();
@@ -894,6 +906,10 @@ bool Profile::Save(const std::filesystem::path& path, std::string& error, int64_
                 }
                 item["tilings"] = std::move(tilings);
             }
+            if (!window.hiddenTabs.empty()) item["hiddenTabs"] = window.hiddenTabs;
+            if (std::any_of(window.tabValues.begin(), window.tabValues.end(), [](const std::string& value) { return !value.empty(); }))
+                item["tabValues"] = window.tabValues;
+            if (!window.windowValues.empty()) item["windowValues"] = window.windowValues;
             if (window.HasFrame()) item["frame"] = {window.frame[0], window.frame[1], window.frame[2], window.frame[3]};
             sessions.push_back(std::move(item));
         }

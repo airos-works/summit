@@ -2937,8 +2937,18 @@ private:
             , context, bool(fPermissionPrompts)
 #endif
         );
+        // windows.create({focused: false}): behind the window that has the
+        // focus, as in Chrome.
+        BWindow* behind = nullptr;
+        if (!options.focused)
+            for (const auto& other : fWindows)
+                if (other.window && other.window->IsActive()) { behind = other.window; break; }
         fWindows.insert(fWindows.begin(), {BMessenger(window), window, options.key, options.privateBrowsing, options.tor, options.webApp});
         window->Show();
+        if (behind && window->Lock()) {
+            window->SendBehind(behind);
+            window->Unlock();
+        }
 #if SUMMIT_MODERN_WEBKIT
         if (options.tor) {
             // tor starts with the first Tor window, and again after it failed.
@@ -3555,6 +3565,11 @@ private:
             summit::BrowserWindowOptions options;
             options.empty = true;
             if (!fWindows.empty()) options.frame = CascadedFrame();
+            // windows.create({type: "popup", focused, incognito}): the engine
+            // asks for a private window only for an extension allowed in them.
+            options.extensionPopup = std::strcmp(message->GetString("type", "normal"), "popup") == 0;
+            options.focused = message->GetBool("focused", true);
+            options.privateBrowsing = message->GetBool("private", false);
             auto* window = OpenWindow(options);
             if (!window || BMessenger(window).SendMessage(message) != B_OK) fail("The browser window is not available.");
             return;

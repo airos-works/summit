@@ -1,0 +1,22 @@
+{
+  "manifest_version": 2,
+  "name": "Summit tabs extras fixture",
+  "version": "1.1",
+  "description": "Tab properties, tab and window options, Firefox's tabHide, find, captureTab, successors (#363, #364, #368, #384).",
+  "permissions": [
+    "tabs",
+    "tabHide",
+    "find",
+    "sessions",
+    "webNavigation",
+    "cookies",
+    "contextualIdentities",
+    "<all_urls>"
+  ],
+  "background": {
+    "scripts": [
+      "background.js"
+    ],
+    "persistent": true
+  }
+}

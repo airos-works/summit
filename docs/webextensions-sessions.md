@@ -10,7 +10,7 @@ while Summit runs (25 at most, private windows' left out), as Chrome's
 | `restore(sessionId?)` | reopens that session (default: the newest) in the front window, or a new window for a window; answers with the Session, whose tab has no `id` yet |
 | `forgetClosedTab(windowId, sessionId)`, `forgetClosedWindow(sessionId)` | Firefox's: drops it |
 | `getDevices()` | `[]`: Summit does not sync |
-| `setTabValue`/`getTabValue`/`removeTabValue`, `setWindowValue`/... | Firefox's; kept in the UI process while Summit runs (not across restarts yet) |
+| `setTabValue`/`getTabValue`/`removeTabValue`, `setWindowValue`/... | Firefox's; kept with the session across restarts (#384) |
 | `onChanged` | a tab or window closed, restored or forgotten (Reopen Closed Tab too) |
 
 Without the `tabs` permission or access to the site, closed tabs come
@@ -21,7 +21,7 @@ without `url`, `title` and `favIconUrl`, as in Chrome.
 `WebExtensionAPISessions` sends `SessionsQueryHaiku` (forwarded as a
 `B_WEBKIT_BROWSER_SESSIONS` browser command; the UI process strips what the
 extension may not see) and `SessionsValueHaiku` (answered in the UI process
-from `WebExtensionContext::m_sessionValuesHaiku`). Summit records closes in
+from the tab registry's extras, and given to the browser as a TABS "sessionValue" command to keep with its session). Summit records closes in
 `BrowserWindow::RecordClosedSession` (one list for all windows) and reports
 changes with `BWebKitContext::NotifySessionsChanged`.
 
