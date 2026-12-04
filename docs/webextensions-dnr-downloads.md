@@ -46,225 +46,26 @@ How errors are reported:
 - If an update was stored but compiling it failed, the update is rolled back
   and the promise rejects. The shared code previously resolved in this case.
 
-Limits:
+Limits (4 Dec 2026, #366/#367):
 
-- The native translator enforces only `allow` and `block` actions. It accepts
-  only these conditions: `urlFilter`, `regexFilter`,
-  `isUrlFilterCaseSensitive` and `resourceTypes`.
-- `modifyHeaders`, `redirect`, `upgradeScheme`, `allowAllRequests`,
-  `requestDomains` and initiator/method conditions reject the promise.
-- WebCore content rule lists do parse `modify-headers`. However, WebCore
-  applies only the request-header part, and only for loads whose
-  `DocumentLoader` has active-action patterns for the list. Haiku sets no such
-  patterns: Cocoa sets them in `updateWebsitePoliciesForNavigation`, and Haiku
-  has no equivalent. Response headers are applied by the network process
-  (#366, `NetworkResourceLoader::applyDeclarativeNetRequestResponseHeadersHaiku`):
-  it evaluates the extensions' rule lists (not Summit's own `summit-*` lists;
-  an extension installed from a package has a `summit-pkg-*` identifier, which
-  WebCore's `isSummitContentRuleList` and the network process count as an
-  extension's list: before 4 Dec its rules were skipped for a page's own
-  first-party requests at the Standard shields level, like Summit's lists)
-  for each response before blocking `onHeadersReceived`, newest installed
-  extension first, then by rule priority, with Chrome's first-operation rules
-  (`append` adds to an earlier `set`/`append`; nothing follows `remove` or
-  `set`), only for URLs the extension's host permissions cover. The `Cookie`
-  request header is decided there too (the cookie jar's value is only known in
-  the network process, curl builds only).
-- For extensions with only `declarativeNetRequestWithHostAccess`, the rules
-  apply to requests to the hosts the extension may act on: each rule's
-  triggers get one more URL-condition group (`if-request-url`) of the hosts
-  its host permissions grant (`hostAccessRequestPatterns`: scheme and host,
-  `*.` including the domain itself; the pattern's path is not kept), so
-  they apply nowhere without any; with access to every URL nothing is added.
-  Redirect and header actions are limited to those hosts by WebCore as well
-  (`updateWebsitePoliciesForNavigation`). The rules are compiled again when
-  host access changes. Before 27 Oct `update*` calls rejected unless the
-  extension could access every URL. Checked on the X399 with `dnr-host.zip`
-  (hosts `https://example.com/*` and `https://*.example.org/*`): its block
-  rule matched images on example.com, www.example.org and example.org, not
-  on other.test nor http://example.com (`testMatchOutcome`).
-- 1Password is one of these extensions (its Firefox build requests only
-  `declarativeNetRequestWithHostAccess`). Its WebAuthn related-origins session
-  rule (`modifyHeaders` with request and response headers, plus
-  `requestDomains`) applies (#366); before 4 Dec it was rejected and 1Password
-  logged "proceeding without it".
-- `getMatchedRules({tabId, minTimeStamp})` answers Chrome's
-  `{rulesMatchedInfo: [{rule: {ruleId, rulesetId}, tabId, timeStamp}]}` for
-  the last five minutes (at most 10000 matches an extension), static,
-  dynamic (`_dynamic`) and session (`_session`) rules alike, allow rules
-  included. With `declarativeNetRequestFeedback` it answers for every tab;
-  with only `activeTab`, for the tabs the user granted it. Matches are
-  recorded from the extension's first `getMatchedRules` call on (that call
-  answers none): the rules are then compiled again carrying their ids
-  (`_identifier`, `_rulesetIdentifier`), which keeps WebCore from merging
-  their actions, a cost only extensions that ask pay. WebCore reports each match
-  (`ContentRuleListMatchedRule`, through `WebPageProxy` to the extension);
-  WebCore's parser puts the report of an allow rule (a stop action) before
-  it. Loads that are not a tab's (a background page's fetches) are not
-  recorded. A permission granted later takes effect with the next rule update
-  or start. Fixture: `tests/fixtures/extensions/dnr-matched/` (open
-  `http://127.0.0.1:8798/dnr.html` from the downloads-control `serve.py`;
-  call `checks.all()` once first).
-- `onRuleMatchedDebug` (29 Oct, #106) fires Chrome's `MatchedRuleInfoDebug`
-  (`{request: {frameId, parentFrameId, method, requestId, tabId, type, url,
-  initiator?, documentId?, frameType?}, rule: {ruleId, rulesetId}}`) for each
-  match WebCore reports, from the same place `getMatchedRules` records it
-  (`WebExtensionController::declarativeNetRequestRuleMatchedHaiku`). The
-  property exists only with `declarativeNetRequestFeedback` (Chrome further
-  limits it to unpacked extensions; Summit does not). Adding a listener turns
-  on match reporting as a `getMatchedRules` call does, and a non-persistent
-  background's saved listener does at startup. The event is a Haiku enum value
-  (`DeclarativeNetRequestOnRuleMatchedDebugHaiku`, at the end of the list)
-  rather than Cocoa's `DNR_ON_RULE_MATCHED_DEBUG`, whose value sits mid-enum;
-  the saved-listener version went to 8 so backgrounds learn it. Differences
-  from Chrome: `method` is lowercased (before #367 it was the document's
-  for every subresource; WebCore now gets the load's own method from
-  `CachedResourceLoader`, `ResourceLoader` redirects, `PingLoader` and
-  `PolicyChecker`); `initiator` is the
-  frame's origin, and for `sub_frame` loads absent (WebCore reports none);
-  `parentDocumentId` and `documentLifecycle` are absent; `requestId` is a UUID
-  WebCore makes per load, unrelated to `webRequest` ids. Frame ids are the
-  ones `webNavigation` uses (0 for the main frame, a subframe's parent 0 when
-  it is the main frame). Checked on the laptop (29 Oct, engine ext106a) with
-  the ext106 fixture: a blocked image, an allowed fetch (allow rules report
-  too), a blocked iframe (`sub_frame`, `parentFrameId` 0, `documentId`,
-  `frameType`) and a blocked image inside an iframe each fired once per load
-  with the right rule, tab and frame ids; `getMatchedRules` answered the same
-  8 matches.
-- `setExtensionActionOptions({displayActionCountAsBadgeText, tabUpdate})`
-  (#367) shows the action count as the action's badge, as uBlock Origin
-  Lite asks. `displayActionCountAsBadgeText` is saved in the extension's
-  state (`DisplayBlockedResourceCountAsBadgeText`) and applied first, so
-  one call can turn it on and update a tab; turning it off clears every
-  tab's count. While it is on, each request of a tab that one of the
-  extension's rules blocked, redirected, upgraded or changed the headers of
-  counts one (WebCore's `contentRuleListNotification`, per rule list, in
-  `WebPageProxy::contentRuleListNotification` ->
-  `WebExtensionController::handleContentRuleListNotification`); allow rules
-  count nothing. `tabUpdate: {tabId, increment}` adds an integer (negative
-  too) to a tab's count, and rejects without the option on, as Chrome does,
-  or for an unknown tab. The count is per tab and resets when the tab's main
-  frame commits a new document (the action's tab customizations go then).
-  A custom `action.setBadgeText` text wins over the count.
-- `updateStaticRules({rulesetId, disableRuleIds, enableRuleIds})` and
-  `getDisabledRuleIds({rulesetId})` (#367; Chrome 111, Firefox 128) turn
-  single static rules off and on. The ids are saved per ruleset in the
-  extension's state (`DeclarativeNetRequestDisabledStaticRulesHaiku`); the
-  translator leaves those rules out when the ruleset is compiled (their ids
-  still count as the ruleset's). Enabling wins over disabling the same id;
-  at most 5000 ids may be disabled (Chrome's
-  `MAX_NUMBER_OF_DISABLED_STATIC_RULES`); ids the ruleset does not have are
-  kept, as in Chrome. An enabled ruleset is compiled again at once; a
-  disabled one keeps the ids for when it is enabled. If compiling fails the
-  ids go back and the promise rejects. `getDisabledRuleIds` answers the ids
-  sorted.
-- `testMatchOutcome({url, type, method, initiator, tabId}, {includeOtherExtensions})` answers
-  `{matchedRules: [{ruleId, rulesetId}]}`: the UI process runs the
-  extension's compiled rules (`m_nativeDNRRules`) on the request with
-  WebCore's `ContentExtensionsBackend::actionsForResourceLoad`, as for a
-  load (the request's own address as the page's for `main_frame`, else the
-  initiator's), and returns the rules whose report actions matched; an
-  allow rule of higher priority leaves out the rules below it, as in
-  Chrome. The first call has the rules compiled again to report their ids
-  (as `getMatchedRules` does). It needs `declarativeNetRequestFeedback`
-  (Chrome offers it to unpacked extensions only; Summit to every extension
-  with the permission). Checked on the X399 with `dnr-matched.zip`: a
-  matching image gave rule 1, the allowed one only rule 2, a script of that
-  name and another image nothing, and an invalid address an error.
-- Session rules may name tabs, as in Chrome: `tabIds` (only those tabs;
-  -1 for requests that are not a tab's) or `excludedTabIds` (every tab but
-  those). Dynamic rules with either are rejected (`tabIds and excludedTabIds
-  are only allowed in session rules`), as are an empty `tabIds` and both
-  together; static rules with them are skipped. WebCore's rules have no tab
-  condition, so each tab a rule names gets its own copy of the rule list
-  (`translateDeclarativeNetRequestRulesHaiku(..., tab)`: the rules as they
-  apply in that tab), compiled after the shared list; tabs no rule names
-  share the list without the `tabIds` rules. The lists keep the extension's
-  identifier, so the right one replaces the shared one in the tab's page
-  (`attachNativeDeclarativeNetRequestRules`: each page has its own user
-  content controller; a controller that pages of several tabs share gets the
-  shared list), again when tabs change. Priorities across all the
-  extension's rules hold, as each page has one list. A tab named only by
-  rules gets an empty list (no rules). `testMatchOutcome` uses the list of
-  its `tabId` (-1 when not given). Checked on the X399 with `dnr-tab.zip`
-  and `dnrtab.html` (two images marked `summit-dnr-tab` and
-  `summit-dnr-excl`): with rule 1 `tabIds: [A]` and rule 2
-  `excludedTabIds: [A]`, tab A lost the first image and tab B the second; a
-  tab opened afterwards behaved as B; naming the new tab in both rules moved
-  them to it; only `tabIds` rules left other tabs untouched; clearing the
-  rules brought every image back; `testMatchOutcome` gave rule 1 for A and
-  rule 2 for B and for -1. Firefox's second argument
-  `{includeOtherExtensions: true}` (#367) runs every other loaded extension's
-  rules on the request too, and their matches carry Firefox's `extensionId`
-  (the extension's unique identifier); the extension's own matches have none.
-  Other extensions' rules report their ids only when those extensions have
-  `declarativeNetRequestFeedback` or `activeTab`; their first such test
-  compiles them again to report, as the extension's own first call does.
-- `onRuleMatchedDebug` is absent (Chrome offers it to unpacked extensions
-  only).
-- Conditions and resource types added for #367:
-  - `excludedRequestMethods` is accepted (with `requestMethods` too, if
-    they share no method). WebCore matches one method per trigger, so the
-    rule gets one trigger per remaining method of connect, delete, get,
-    head, options, patch, post, put and trace (Chrome's `other`); a method
-    WebCore does not know (PROPFIND) matches neither form.
-  - `responseHeaders` / `excludedResponseHeaders` (Chrome 128) are accepted
-    and checked (`[{header, values?, excludedValues?}]`). WebCore's rules
-    run before the response, so such rules are not applied yet
-    (`applyRulesWithResponseHeaderConditions` is false in
-    `WebExtensionDeclarativeNetRequestRulesHaiku.cpp`); their conditions,
-    verbatim, ride on the rule's WebKit actions as
-    `summit-response-headers` / `summit-excluded-response-headers`, which
-    WebCore's action parser skips (unknown keys are ignored; the compiled
-    list does not keep them). `testMatchOutcome` does not report them.
-  - `resourceTypes`: `object` applies to WebCore's `other` (plugin loads
-    are checked as `other`, so an `object` rule also matches other `other`
-    loads, and excluding `object` excludes nothing). `webtransport` and
-    `webbundle` are accepted and never match (a rule naming only those has
-    no triggers). Firefox's types are accepted for every extension:
-    `beacon`, `web_manifest`, `xml_dtd` and `object_subrequest` as `other`,
-    `imageset` as `image`, `json` as `script`, `xslt` as `stylesheet`,
-    `speculative` never.
-  - `initiatorDomains` / `excludedInitiatorDomains` (and the deprecated
-    `domains` / `excludedDomains`) match the request's initiator, not the
-    frame's document: `ContentExtensionsBackend::processContentRuleListsForLoad`
-    evaluates extension lists with the initiator as their frame URL (a
-    second pass when it differs; Summit's own `summit-*` lists keep the
-    frame). The initiator of a `sub_frame` document is the document that
-    started the navigation (the loader's `NavigationRequester`, else the
-    parent frame's document); of a subresource, the frame's document; a
-    document without a URL of its own (about:blank, srcdoc, blob:, data:)
-    stands as its origin, and an opaque origin as no initiator. `main_frame`
-    keeps the page being left.
-  - `allowAllRequests` with `sub_frame` also matches the frame's own
-    document request (before, only loads inside such a frame).
-  - `regexFilter`: alternatives inside a quantified group are rewritten
-    when WebCore can express them: one character or class per alternative
-    becomes a class (`(a|[0-9])+` -> `[a0-9]+`), `?` and finite counts
-    become the union of their expansions (`(ab|c){2}` -> `abab`, `abc`,
-    `cab`, `cc`). `*`, `+` and `{m,}` over longer alternatives are refused
-    (syntaxError). Counts go up to 64 (memoryLimitExceeded above);
-    `\d`, `\w`, `\s` and their negations become classes. Backreferences
-    and lookarounds are refused, as RE2 does.
-  - Fixture: `tests/fixtures/extensions/dnr-367/` (MV3). Its toolbar
-    button opens `test.html`, which runs every check and ends with the
-    title `DNR-367 passed/total` (results also in `globalThis.dnr367Results`
-    and as `[dnr-367]` console lines). With
-    `test.html?site=http://127.0.0.1:8367/` and its `site/` served there
-    (`python3 -m http.server 8367`) it also checks real loads: the load's
-    method, initiators of a frame and of a srcdoc frame's image, and the
-    badge count and its reset on navigation. `index.html` names port 8367
-    for the other site (`localhost`); on another port, change it there too.
-    X399, 4 Dec (net9): 74/79 (3 INFO). The session rules
-    202-204 match on the page's reload (4 blocked loads counted) but not
-    on its first load in the new tab, where only the script's fetch (201)
-    is blocked: the parser's loads of a new tab's first page race the
-    rules reaching its web process (open).
-- `MAX_NUMBER_OF_REGEX_RULES` (1000) is enforced for the dynamic rules and
-  for the session rules, each, as in Chrome (static rulesets are not
-  checked). Dynamic and session rules share one limit of 30000, counted once
-  (upstream WebKit counted a kind's own rules twice, so more than half the
-  limit in dynamic rules blocked any addition; fixed 26 Oct).
+- The native translator enforces every action: `block`, `allow`,
+  `allowAllRequests`, `upgradeScheme`, `redirect` (`url`, `extensionPath`,
+  `regexSubstitution`, `transform`) and `modifyHeaders` for request and
+  response headers (response headers are changed in the network process
+  before `webRequest.onHeadersReceived` listeners see them).
+- It accepts every condition Chrome has: `urlFilter`, `regexFilter`,
+  `isUrlFilterCaseSensitive`, `resourceTypes`, `excludedResourceTypes`,
+  `domainType`, `initiatorDomains`, `excludedInitiatorDomains`, `domains`,
+  `excludedDomains`, `requestDomains`, `excludedRequestDomains`,
+  `requestMethods`, `excludedRequestMethods`, `tabIds`, `excludedTabIds`,
+  `responseHeaders` and `excludedResponseHeaders`.
+- `regexFilter` has no backreferences or numeric escapes (WebCore's regular
+  expressions); such a rule rejects with that reason.
+- `webtransport`, `webbundle` and `speculative` resource types are accepted
+  and never match: the engine does not make those requests.
+- A session rule added while a tab is open applies on that tab's next load;
+  a tab opened right after the update may miss it on its first load (the
+  rules are still reaching its web process).
 
 ## downloads
 

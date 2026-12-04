@@ -80,8 +80,9 @@ never a hang): no listener → "it is not implemented"; no answer within 30 s �
   Injected style sheets carry an allowlist of the extension's current grants, so
   they stop applying if the tab later navigates somewhere it cannot access
   (upstream attaches them without a URL limit).
-- `scripting.executeScript` reuses the native tab-script executor: isolated
-  world only (`world: "MAIN"` is rejected), `files` run in order and the last
+- `scripting.executeScript` reuses the native tab-script executor: the
+  isolated world by default, the page's own with `world: "MAIN"` (no extension
+  APIs there; `MAIN` with a `worldId` is refused), `files` run in order and the last
   supplies the result, `func`/`args` travel as source text plus JSON, results are
   structured clones with `frameId`/`documentId`, `injectImmediately` maps to
   document-start. `tabs.insertCSS/removeCSS` remain Manifest V2 only.
@@ -97,12 +98,12 @@ never a hang): no listener → "it is not implemented"; no answer within 30 s �
 
 ## Summit behaviour
 
-- Summit is single-window. `windows.create` opens the requested pages as tabs in
-  the existing window and reports that window; `type`, `state` and geometry are
-  ignored. `windows.remove` closes only the tabs Summit opened for that
-  extension's `windows.create` calls and otherwise answers `B_NOT_ALLOWED`: an
-  extension can never close the browser window. `windows.update` supports
-  `focused: true` and `state: normal|minimized`.
+- Summit has several windows (since 26 Sep 2026). `windows.create` opens a
+  window, a toolbar-only popup window for `type: "popup"` (`panel` and
+  `detached_panel` too), with its `state`, geometry, `focused: false` (behind
+  the focused window), `incognito`, `cookieStoreId` and `titlePreface`;
+  `windows.update` and `windows.remove` act on any window. Details are under
+  "Tabs and windows beyond the basics" below.
 - `tabs.remove` goes through the normal asynchronous close handshake
   (`RequestClose` → beforeunload → `CommitClose`), one tab at a time, without
   blocking a looper. The command succeeds when every tab is gone and fails with
@@ -246,12 +247,12 @@ windows (each has its own session), as in Chrome.
 
 ## Not implemented
 
-`tabs.onMoved`, `scripting` in the main world, and real
-native messaging hosts. Navigating an ordinary tab to an extension page (or the
+`tabs.onMoved` (never fired yet). Native messaging hosts are in
+[webextensions-native-messaging.md](webextensions-native-messaging.md). Navigating an ordinary tab to an extension page (or the
 reverse) is refused by Summit because the two use different view types.
 
-The `scripting` namespace is implemented but **not yet exposed**: that needs the
-edits listed in the hand-off report to `WebExtensionAPINamespace.idl/.h/.cpp`.
+The `scripting` namespace is exposed to extensions with the `scripting`
+permission (`WebExtensionAPINamespace.idl`).
 
 ## Tabs and windows beyond the basics (#363, #364, #368, #384)
 

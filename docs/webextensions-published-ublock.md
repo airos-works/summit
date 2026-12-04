@@ -1,5 +1,12 @@
 # Published uBlock Origin runtime baseline
 
+**Status, 4 Dec 2026:** uBlock Origin runs. Its Firefox package filters
+network requests, hides elements and, through `webRequest.filterResponseData`,
+removes elements from a page's HTML (#383, tested on air/OS); its MV2 Chromium
+build starts with only `webRequestBlocking` (#383); the 1.76
+`browser.contentScripts` problem (#202) was fixed in Nov 2026. What follows is the first baseline
+(Sep 2026) and the fixes it led to, kept for the record.
+
 The unmodified uBlock Origin 1.74.0 Chromium CRX installs through Summit's
 native package picker and signed-package consent. Its first runtime test fails:
 the toolbar title remains the static manifest title instead of receiving the
