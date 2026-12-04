@@ -67,6 +67,23 @@ and `userScripts` sees only them.
 - The extension bindings generator now renames static callbacks whose
   JavaScript names are C++ keywords (`register` → `registerCallback`).
 
+- **`userScripts.execute()`** runs through the `scripting.executeScript()`
+  path in the user script world. The web process checks that a content
+  script world is still the extension's before it runs a script; a user
+  script world is not that world, so it is neither checked against it nor
+  recorded as it (`WebExtensionTabScriptExecution.cpp`).
+- **Configurations** live in the UI process, in `UserScriptWorlds.json` in the
+  extension's storage directory, so they survive worker and extension
+  restarts.
+
+**Checked (4 Dec 2026, X399, engine scripts10, fixture
+`tests/fixtures/extensions/scripts/cr`):** the default world has no
+`chrome` and allows `eval`; a `script-src 'self'` world blocks `eval`; a
+`messaging` world has exactly `runtime.id`, `sendMessage` and `connect`, and
+`onUserScriptMessage` / `onUserScriptConnect` answer, also on a page with a
+strict CSP; configurations survive disabling and enabling the extension;
+`execute()` returns results in the default, `messaging` and `MAIN` worlds.
+
 ## Test recipe
 
 `tests/fixtures/extensions/userscripts/` (MV3, `userScripts`, host permission
