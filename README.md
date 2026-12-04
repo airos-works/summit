@@ -64,16 +64,16 @@ Install with `pkgman install <file>`, or copy the file into `/boot/system/packag
 <!-- airos-ci:haiku-builds:start -->
 ## Latest Haiku builds
 
-Built automatically by air/OS CI from commit `5d788ec` on 2026-12-04 ([all files](https://github.com/airos-works/summit/releases/tag/latest-haiku)).
+Built automatically by air/OS CI from commit `fc5d3c3` on 2026-12-04 ([all files](https://github.com/airos-works/summit/releases/tag/latest-haiku)).
 
 | Architecture | Package |
 |---|---|
-| arm64 | [summit-0.1.0.git20261204.1151-1-arm64.hpkg](https://github.com/airos-works/summit/releases/download/latest-haiku/summit-0.1.0.git20261204.1151-1-arm64.hpkg) |
+| arm64 | [summit-0.1.0.git20261204.1608-1-arm64.hpkg](https://github.com/airos-works/summit/releases/download/latest-haiku/summit-0.1.0.git20261204.1608-1-arm64.hpkg) |
 | arm64 | [summit_tor-0.4.9.18-4-arm64.hpkg](https://github.com/airos-works/summit/releases/download/latest-haiku/summit_tor-0.4.9.18-4-arm64.hpkg) |
-| arm64 | [summit_webkit-1.10.1.git20261204.1151-1-arm64.hpkg](https://github.com/airos-works/summit/releases/download/latest-haiku/summit_webkit-1.10.1.git20261204.1151-1-arm64.hpkg) |
-| x86_64 | [summit-0.1.0.git20261204.1151-1-x86_64.hpkg](https://github.com/airos-works/summit/releases/download/latest-haiku/summit-0.1.0.git20261204.1151-1-x86_64.hpkg) |
+| arm64 | [summit_webkit-1.10.1.git20261204.1608-1-arm64.hpkg](https://github.com/airos-works/summit/releases/download/latest-haiku/summit_webkit-1.10.1.git20261204.1608-1-arm64.hpkg) |
+| x86_64 | [summit-0.1.0.git20261204.1608-1-x86_64.hpkg](https://github.com/airos-works/summit/releases/download/latest-haiku/summit-0.1.0.git20261204.1608-1-x86_64.hpkg) |
 | x86_64 | [summit_tor-0.4.9.18-4-x86_64.hpkg](https://github.com/airos-works/summit/releases/download/latest-haiku/summit_tor-0.4.9.18-4-x86_64.hpkg) |
-| x86_64 | [summit_webkit-1.10.1.git20261204.1151-1-x86_64.hpkg](https://github.com/airos-works/summit/releases/download/latest-haiku/summit_webkit-1.10.1.git20261204.1151-1-x86_64.hpkg) |
+| x86_64 | [summit_webkit-1.10.1.git20261204.1608-1-x86_64.hpkg](https://github.com/airos-works/summit/releases/download/latest-haiku/summit_webkit-1.10.1.git20261204.1608-1-x86_64.hpkg) |
 
 For a stock Haiku installation, not air/OS. Install the packages together with `pkgman install ./<file>...`, which also installs what they need from HaikuPorts (on x86_64; the arm64 packages need nothing more). Haiku SDK: x86_64 Haiku R1/beta6 (r1~beta6_hrev59866_79); arm64 Haiku hrev60523 (r1~beta6_hrev60523), not air/OS.
 <!-- airos-ci:haiku-builds:end -->
