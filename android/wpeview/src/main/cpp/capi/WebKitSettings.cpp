@@ -87,9 +87,9 @@ private:
     {
         static WebKitFeature* const feature = [] {
             g_autoptr(WebKitFeatureList) features = webkit_settings_get_all_features();
-            WebKitFeature* found = webkit_feature_list_find(features, "PreferPageRenderingUpdatesNear60FPSEnabled");
+            WebKitFeature* found = webkit_feature_list_find(features, "PreferPageRenderingUpdatesNear60FPS");
             if (!found) {
-                Logging::logError("WebKitSettings: WebKit has no PreferPageRenderingUpdatesNear60FPSEnabled feature");
+                Logging::logError("WebKitSettings: WebKit has no PreferPageRenderingUpdatesNear60FPS feature");
                 return static_cast<WebKitFeature*>(nullptr);
             }
             return webkit_feature_ref(found);
