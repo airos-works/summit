@@ -379,6 +379,14 @@ void Extensions::start(WebKitNetworkSession* session, const fs::path& storage, c
             extension.error = "Turned off";
     }
     loadNextAtStartup();
+    // Tests: SUMMIT_TEST_INSTALL names a package (.zip, .crx, .xpi) added at
+    // startup without the approval dialog (SUMMIT_TEST_INSTALL_PRIVATE=1: and
+    // allowed in private windows). For automated runs only.
+    if (const char* package = g_getenv("SUMMIT_TEST_INSTALL"); package && *package) {
+        fTestInstall = true;
+        g_message("Summit: test install of %s", package);
+        install(package, nullptr);
+    }
 }
 
 void Extensions::sink(const char* text, void*)
@@ -586,6 +594,11 @@ void Extensions::prepareStaged(const json& staged)
         pending.source = store == "Chrome Web Store" ? "chrome" : store == "Firefox Add-ons" ? "firefox" : "";
         fPending = std::move(pending);
         setStatus({ });
+        // Tests (SUMMIT_TEST_INSTALL): added without asking.
+        if (fTestInstall) {
+            approve(true);
+            return;
+        }
         Window* window = windowById(fApprovalWindow);
         if (!window || !window->delegate())
             window = currentWindow();
@@ -648,6 +661,11 @@ void Extensions::approve(bool allow)
             extension->error.clear();
             extension->baseURL = Text(reply, "base_url");
             reportExtensionChange("installed", *extension);
+        }
+        if (fTestInstall) {
+            fTestInstall = false;
+            if (g_getenv("SUMMIT_TEST_INSTALL_PRIVATE"))
+                setAllowedInPrivate(identifier, true);
         }
         // The stores' cards now offer to manage it.
         for (auto& window : fBrowser.windows()) {

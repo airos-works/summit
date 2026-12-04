@@ -234,6 +234,8 @@ private:
     WebKitNetworkSession* fPrivateSession = nullptr;
     // downloads.setUiOptions({enabled: false}), by extension.
     std::map<std::string, bool> fDownloadUIHidden;
+    // SUMMIT_TEST_INSTALL: the package being added without asking.
+    bool fTestInstall = false;
     struct BookmarkReporter;
     std::unique_ptr<BookmarkReporter> fBookmarkReporter;
     std::shared_ptr<bool> fAlive = std::make_shared<bool>(true);
