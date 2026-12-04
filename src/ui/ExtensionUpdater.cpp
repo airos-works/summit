@@ -16,10 +16,11 @@
 #include <cstring>
 #include <ctime>
 #include <set>
+#include <utility>
 
 namespace summit {
 namespace {
-constexpr uint32 tick = 'exut', workDone = 'exuw';
+constexpr uint32 tick = 'exut', workDone = 'exuw', applyNow = 'exua';
 constexpr int64_t day = 24 * 60 * 60;
 std::string field(const BMessage& message, const char* name)
 {
@@ -91,6 +92,11 @@ void ExtensionUpdater::Shutdown()
     }
     fQueue.clear();
     fWaiting.clear();
+    fApplyLater.reset();
+    // Every browser command is answered.
+    auto answers = std::exchange(fAnswers, {});
+    for (auto& entry : answers)
+        for (auto& answer : entry.second) answer("no_update", {});
 }
 bool ExtensionUpdater::HasPendingWork() const
 {
@@ -123,7 +129,47 @@ void ExtensionUpdater::Tick()
     }
     if (fLaunchChecked) Round(false, false);
 }
-void ExtensionUpdater::Round(bool manual, bool launch)
+void ExtensionUpdater::Respond(const std::string& identifier, const std::string& status, const std::string& version)
+{
+    auto found = fAnswers.find(identifier);
+    if (found == fAnswers.end()) return;
+    auto answers = std::move(found->second);
+    fAnswers.erase(found);
+    for (auto& answer : answers) answer(status, version);
+}
+void ExtensionUpdater::RequestCheck(const std::string& identifier, Answer answer)
+{
+    if (fStopping) { answer("no_update", {}); return; }
+    auto entry = std::find_if(fController.Entries().begin(), fController.Entries().end(), [&](const auto& entry) {
+        return entry.installation.identifier == identifier;
+    });
+    // Only extensions from a store have somewhere to look.
+    if (entry == fController.Entries().end() || !entry->installed || !entry->loaded
+        || (entry->installation.source.empty() && identifier != testUpdate().first)) {
+        answer("no_update", {});
+        return;
+    }
+    if (auto waiting = fWaiting.find(identifier); waiting != fWaiting.end()) {
+        answer("update_available", waiting->second.version);
+        return;
+    }
+    if (fAnswers.count(identifier)) {
+        fAnswers[identifier].push_back(std::move(answer));
+        return;
+    }
+    // Chrome throttles extensions that ask often; once a minute here.
+    const auto now = system_time();
+    auto last = fRequested.find(identifier);
+    if ((last != fRequested.end() && now - last->second < 60000000) || IsChecking() || fReady || !fController.IsReady()) {
+        answer("throttled", {});
+        return;
+    }
+    fRequested[identifier] = now;
+    fAnswers[identifier].push_back(std::move(answer));
+    Round(true, false, identifier);
+    if (!fWork) Respond(identifier, "no_update");
+}
+void ExtensionUpdater::Round(bool manual, bool launch, const std::string& only)
 {
     const int64_t now = std::time(nullptr);
     auto work = std::make_shared<Work>();
@@ -132,6 +178,7 @@ void ExtensionUpdater::Round(bool manual, bool launch)
         const auto& installation = entry.installation;
         if (!entry.installed || !entry.loaded || fWaiting.count(installation.identifier)
             || (installation.source.empty() && installation.identifier != test.first)) continue;
+        if (!only.empty() && installation.identifier != only) continue;
         if (!manual && (!installation.autoUpdate || (!launch && now - installation.checked < day))) continue;
         work->candidates.push_back({ installation.identifier, installation.name, installation.version, installation.source });
     }
@@ -228,6 +275,8 @@ void ExtensionUpdater::Collect()
             fQueue.push_back(std::move(found));
         } else
             SUMMIT_EXTENSION_TIMING("%s %s is up to date", identifier.c_str(), found.candidate.version.c_str());
+        // A version found answers once it is checked (Prepared).
+        if (!found.package) Respond(identifier, "no_update");
     }
     if (!newer) fStatus = fFailed ? "Some extensions could not be checked for updates." : fManual ? "All extensions are up to date." : "";
     PrepareNext();
@@ -260,6 +309,7 @@ void ExtensionUpdater::Prepared(const BMessage& message)
         std::fprintf(stderr, "Summit extension %s: update not installed: %s\n", candidate.identifier.c_str(), reason.c_str());
         if (const auto token = field(message, "token"); !token.empty()) fContext->DiscardPreparedExtension(token.c_str());
         fStatus = ExtensionDisplayText(candidate.name) + " could not be updated.";
+        Respond(candidate.identifier, "no_update");
         PrepareNext();
         Changed();
     };
@@ -329,13 +379,25 @@ void ExtensionUpdater::Prepared(const BMessage& message)
         found->version = update->version;
         fStatus = ExtensionDisplayText(candidate.name) + " " + update->version + " waits for your approval.";
         const auto identifier = candidate.identifier;
+        Respond(identifier, "update_available", update->version);
         fWaiting[identifier] = std::move(*found);
         PrepareNext();
         Changed();
         return;
     }
     update->package = std::move(found->package);
+    // runtime.onUpdateAvailable, then the new version installs a few
+    // seconds later (Chrome waits for the extension to be idle; Summit
+    // installs in place, keeping its data).
+    const auto identifier = update->identifier, version = update->version;
     fReady = std::move(update);
+    Respond(identifier, "update_available", version);
+    if (fUpdateAvailable) {
+        fUpdateAvailable(identifier, version);
+        BMessage later(applyNow);
+        fApplyLater = std::make_unique<BMessageRunner>(BMessenger(this), &later, 3000000, 1);
+        if (fApplyLater->InitCheck() == B_OK) return;
+    }
     Apply();
 }
 void ExtensionUpdater::Apply()
@@ -385,6 +447,7 @@ void ExtensionUpdater::MessageReceived(BMessage* message)
     switch (message->what) {
         case tick: Tick(); return;
         case workDone: Collect(); return;
+        case applyNow: Apply(); return;
         case B_WEBKIT_EXTENSION_PACKAGE_PREPARED:
             if (fPreparing && message->GetUInt64("identifier", 0) == fRequest) {
                 Prepared(*message);
