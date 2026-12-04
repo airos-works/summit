@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>webrequest-net tests</title></head>
+<body>
+<p>Helpers for the webrequest-net fixtures: call them with evaluate {tab}.</p>
+<script>
+window.syncXHR = (url) => { const x = new XMLHttpRequest(); try { x.open('GET', url, false); x.send(); return x.status + ':' + x.responseText.slice(0, 200); } catch (e) { return 'error:' + e.name; } };
+window.openSocket = (url) => new Promise(resolve => {
+  const ws = new WebSocket(url);
+  ws.onopen = () => ws.send('hello');
+  ws.onmessage = (e) => { resolve('message:' + e.data); ws.close(); };
+  ws.onerror = () => resolve('error');
+  ws.onclose = (e) => resolve('close:' + e.code);
+});
+window.upload = () => { const f = new FormData(); f.append('name', 'value 1'); f.append('name', 'two'); f.append('file', new Blob(['abc'], {type: 'text/plain'}), 'a.txt'); return fetch('/upload', {method: 'POST', body: f}).then(r => r.text()); };
+window.loadScript = (url) => new Promise(resolve => { const s = document.createElement('script'); s.src = url; s.onload = () => resolve('loaded'); s.onerror = () => resolve('error'); document.head.appendChild(s); });
+window.fetchText = (url, init) => fetch(url, init).then(async r => r.status + ':' + JSON.stringify([...r.headers]) + ':' + (await r.text()).slice(0, 300), e => 'error:' + e.message);
+window.beacon = (url) => navigator.sendBeacon(url, 'b');
+</script>
+</body></html>

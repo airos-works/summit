@@ -1,0 +1,10 @@
+[
+  { "id": 1, "priority": 1,
+    "condition": { "urlFilter": "/resp-headers", "resourceTypes": ["xmlhttprequest", "main_frame", "sub_frame", "other"] },
+    "action": { "type": "modifyHeaders",
+      "responseHeaders": [ { "header": "X-DNR", "operation": "set", "value": "from-dnr" }, { "header": "X-Remove-Me", "operation": "remove" } ] } },
+  { "id": 2, "priority": 1,
+    "condition": { "urlFilter": "/echo?dnrcookie", "resourceTypes": ["xmlhttprequest", "main_frame", "other"] },
+    "action": { "type": "modifyHeaders",
+      "requestHeaders": [ { "header": "Cookie", "operation": "set", "value": "dnr=1" }, { "header": "User-Agent", "operation": "set", "value": "DNR-Agent" } ] } }
+]
