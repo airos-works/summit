@@ -52,6 +52,7 @@ void validate(const InstalledExtension& entry)
         })
         || (entry.source != "" && entry.source != "chrome" && entry.source != "firefox")
         || entry.updateURL.size() > 4096 || entry.updateURL.find('\0') != std::string::npos
+        || entry.uninstallURL.size() > 4096 || entry.uninstallURL.find('\0') != std::string::npos
         || entry.updated < 0 || entry.checked < 0 || entry.permissions.size() > 4096 || entry.origins.size() > 4096
         || !std::all_of(entry.permissions.begin(), entry.permissions.end(), textValid)
         || !std::all_of(entry.origins.begin(), entry.origins.end(), textValid))
@@ -213,6 +214,7 @@ bool ExtensionCatalog::Load(std::vector<InstalledExtension>& result, std::string
             entry.checked = item.value("checked", int64_t(0));
             entry.permissions = item.value("permissions", std::vector<std::string>());
             entry.origins = item.value("origins", std::vector<std::string>());
+            entry.uninstallURL = item.value("uninstall_url", "");
             validate(entry);
             if (!identities.insert(entry.identifier).second || !packages.insert(entry.package).second
                 || !orders.insert(entry.installationOrder).second)
@@ -253,7 +255,7 @@ bool ExtensionCatalog::Save(const std::vector<InstalledExtension>& entries, std:
                 {"allow_file_urls", entry.allowFileURLs}, {"allow_private_browsing", entry.allowPrivateBrowsing},
                 {"installation_order", entry.installationOrder}, {"source", entry.source}, {"update_url", entry.updateURL},
                 {"auto_update", entry.autoUpdate}, {"updated", entry.updated}, {"checked", entry.checked},
-                {"permissions", entry.permissions}, {"origins", entry.origins}});
+                {"permissions", entry.permissions}, {"origins", entry.origins}, {"uninstall_url", entry.uninstallURL}});
         }
         auto data = json{{"format", 1}, {"extensions", std::move(items)}}.dump(2);
         if (data.size() > catalogLimit) throw std::runtime_error("Extension catalog is too large");
