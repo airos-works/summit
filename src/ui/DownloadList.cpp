@@ -363,10 +363,16 @@ void DownloadList::Remove(uint64 identifier)
 
 void DownloadList::ClearFinished(bool privateBrowsing)
 {
+    ClearFinished(privateBrowsing, nullptr);
+}
+
+void DownloadList::ClearFinished(bool privateBrowsing, const std::function<bool(const Entry&)>& selected)
+{
     {
         std::lock_guard lock(fMutex);
         std::erase_if(fEntries, [&](const Entry& entry) {
             if (entry.privateBrowsing != privateBrowsing || InProgress(entry)) return false;
+            if (selected && !selected(entry)) return false;
             RemovePartialFile(entry);
             return true;
         });

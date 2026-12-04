@@ -7853,8 +7853,12 @@ void BrowserWindow::WebKitStateChanged(const BMessage& message)
             // Private windows leave no history. A navigation the window did
             // not start (a link, the page's own) is a link visit.
             const uint32 transition = std::exchange(tab->nextTransition, 0);
-            if (!fPrivate && tab->readerURL != successURL)
-                RecordVisit(visit, transition ? transition : 1);
+            if (!fPrivate && tab->readerURL != successURL) {
+                // A link (not a typed address or a bookmark) came from the tab's last page.
+                const uint32 type = transition ? transition : 1;
+                const int64 recorded = RecordVisit(visit, type, type == 1 ? tab->lastVisit : 0);
+                if (recorded) tab->lastVisit = recorded;
+            }
             internalPageLoaded = stored == kHistoryPage || stored == kBookmarksPage || stored == kReadingListPage
                 || stored == kPrivacyReportPage || stored == kFeedsPage;
         }

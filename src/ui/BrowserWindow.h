@@ -266,6 +266,9 @@ private:
         // type for its history visit: 2 typed (the address field or a
         // suggestion), 3 a bookmark, 9 a reload; 0 a link (the page's own).
         uint32 nextTransition = 0;
+        // The last visit recorded in the tab (microseconds), which a link
+        // followed from it came from (history's referringVisitId).
+        int64 lastVisit = 0;
         // The tab's Developer Tools window, while it is open, and whether it
         // is docked under the page.
         BMessenger devTools { };
@@ -888,7 +891,9 @@ private:
     // Records a visit in the profile's history; outside private windows,
     // extensions hear of it (history.onVisited).
     // transition: the visit's Firefox type (Tab::nextTransition), 0 unknown.
-    void RecordVisit(const PageRecord& visit, uint32 transition = 0);
+    // referrer: the visit (microseconds) it came from, 0 unknown. Answers
+    // the time of the visit recorded, 0 when none was.
+    int64 RecordVisit(const PageRecord& visit, uint32 transition = 0, int64 referrer = 0);
     // An extension's chrome.history call (B_WEBKIT_BROWSER_HISTORY).
     void HistoryCommand(const BMessage& message, uint64 identifier);
     // An extension's chrome.bookmarks call (B_WEBKIT_BROWSER_BOOKMARKS).
@@ -913,6 +918,10 @@ private:
     // (bookmarks.onCreated and the rest), whoever changed them. Windows call
     // it when the bookmarks change; the first report only remembers them.
     void ReportBookmarkChanges();
+public:
+    // Sends extensions the bookmark changes not yet reported (any thread).
+    static void ReportBookmarkChangesFor(const SharedProfile& shared, BWebKitContext& context);
+private:
     void ToggleTabMute(int64 id);
     // Hands tab id to target (another window), which adopts its live view.
     // command: an extension's tabs.move, answered by the window that takes

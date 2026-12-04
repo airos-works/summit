@@ -105,12 +105,25 @@ public:
         const std::function<void(SiteShieldChoices&)>& change, bool create);
     // Forgets every visited page: the history list, the History page written
     // from it and the icons of sites that are not bookmarked.
-    void ClearHistory(const BMessenger& sender);
+    // notifyExtensions: tell extensions (history.onVisitRemoved, through
+    // the hook below); false when an extension's own deleteAll reports it.
+    void ClearHistory(const BMessenger& sender, bool notifyExtensions = true);
+    // Called when history is cleared or pages leave it (all, or the
+    // addresses that went), for extensions' history.onVisitRemoved. Set
+    // once at start; called on the clearing thread.
+    // Called before (true) and after (false) an import of bookmarks, for
+    // extensions' bookmarks.onImportBegan and onImportEnded. Set once at start.
+    void SetBookmarkImportHook(std::function<void(bool began)> hook) { fBookmarkImportHook = std::move(hook); }
+    void NotifyBookmarkImport(bool began) const { if (fBookmarkImportHook) fBookmarkImportHook(began); }
+    void SetHistoryRemovedHook(std::function<void(bool all, const std::vector<std::string>& urls)> hook) { fHistoryRemovedHook = std::move(hook); }
     // Forgets the visits from since on (seconds since the epoch), and the
     // pages visited only then; icons stay.
     void ForgetHistorySince(int64_t since, const BMessenger& sender);
     // Forgets the pages of a site (#328) and its typed form values.
     void ForgetSiteHistory(const std::string& site, const BMessenger& sender);
+    // The history of the pages selected (by address): all of it, or the
+    // visits since then (seconds since the epoch) (browsingData, #386).
+    void ForgetHistoryOf(const std::function<bool(const std::string& url)>& selected, int64_t since, const BMessenger& sender);
     // The hosts of the pages visited from since on.
     std::set<std::string> HostsVisitedSince(int64_t since) const;
     // What was typed in forms (#149), in form-history.json beside the
@@ -230,5 +243,7 @@ private:
     std::condition_variable fSaveWanted;
     bool fSaveRequested = false, fStopping = false;
     std::string fSaveError;
+    std::function<void(bool, const std::vector<std::string>&)> fHistoryRemovedHook;
+    std::function<void(bool)> fBookmarkImportHook;
 };
 }

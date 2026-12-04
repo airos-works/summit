@@ -92,6 +92,7 @@ static json Encode(const std::vector<PageRecord>& pages)
         if (!page.earlier.empty()) item["earlier"] = page.earlier;
         if (!page.visitTimes.empty()) item["visitTimes"] = page.visitTimes;
         if (!page.visitTransitions.empty()) item["visitTransitions"] = page.visitTransitions;
+        if (!page.visitReferrers.empty()) item["visitReferrers"] = page.visitReferrers;
         if (page.bar) item["bar"] = true;
         result.push_back(std::move(item));
     }
@@ -137,6 +138,12 @@ static std::vector<PageRecord> Decode(const json& value, size_t limit)
                 page.visitTransitions.emplace_back(visit[0].get<int64_t>(), visit[1].get<uint32_t>());
             }
         }
+        if (auto referrers = item.find("visitReferrers"); referrers != item.end() && referrers->is_array()
+            && referrers->size() <= kMaxHistoryVisitTimes) {
+            for (const auto& visit : *referrers)
+                if (visit.is_array() && visit.size() == 2 && visit[0].is_number_integer() && visit[1].is_number_integer())
+                    page.visitReferrers.emplace_back(visit[0].get<int64_t>(), visit[1].get<int64_t>());
+        }
         if (item.contains("visitTimes") || item.contains("visitTransitions")) SetHistoryVisitTimes(page, HistoryVisitTimes(page));
         pages.push_back(std::move(page));
     }
@@ -147,7 +154,7 @@ static json EncodeBookmarks(const std::vector<BookmarkNode>& nodes)
 {
     json result = json::array();
     for (const auto& node : nodes) {
-        json item = {{"title", node.title}};
+        json item = {{"title", node.title}, {"id", node.id}};
         if (node.folder) item["children"] = EncodeBookmarks(node.children);
         else if (node.separator) item["separator"] = true;
         else item["url"] = node.url;
@@ -177,6 +184,10 @@ static void DecodeBookmarks(const json& value, BookmarkNode& folder, size_t dept
         if (title == item.end() || !title->is_string() || title->get_ref<const std::string&>().size() > 65536) continue;
         BookmarkNode node;
         node.title = title->get<std::string>();
+        if (auto id = item.find("id"); id != item.end() && id->is_number_integer() && !id->is_number_unsigned())
+            node.id = id->get<int64_t>();
+        else if (id != item.end() && id->is_number_unsigned() && id->get<uint64_t>() < uint64_t(INT64_MAX))
+            node.id = int64_t(id->get<uint64_t>());
         if (auto origin = item.find("origin"); origin != item.end() && origin->is_object()
             && origin->contains("scope") && (*origin)["scope"].is_string()
             && origin->contains("guid") && (*origin)["guid"].is_string()
@@ -331,7 +342,12 @@ Profile Profile::Load(const std::filesystem::path& path, std::string& error)
             size_t bookmarks = 0, folders = 0, separators = 0;
             if (auto items = tree->find("bar"); items != tree->end()) DecodeBookmarks(*items, bar, 0, bookmarks, folders, separators);
             if (auto items = tree->find("other"); items != tree->end()) DecodeBookmarks(*items, other, 0, bookmarks, folders, separators);
-            profile.bookmarks.Assign(std::move(bar), std::move(other));
+            int64_t nextID = 0;
+            if (auto value = tree->find("nextId"); value != tree->end() && value->is_number_integer() && !value->is_number_unsigned())
+                nextID = value->get<int64_t>();
+            else if (value != tree->end() && value->is_number_unsigned() && value->get<uint64_t>() < uint64_t(INT64_MAX))
+                nextID = int64_t(value->get<uint64_t>());
+            profile.bookmarks.Assign(std::move(bar), std::move(other), nextID);
         } else profile.bookmarks.AssignPages(pages);
         profile.history = Decode(j.at("history"), 2000);
         // Reading List (#156).
@@ -909,7 +925,8 @@ bool Profile::Save(const std::filesystem::path& path, std::string& error, int64_
             {"windows", std::move(sessions)},
             {"bookmarks", Encode(bookmarks.Pages())},
             {"bookmarkTree", {{"bar", EncodeBookmarks(bookmarks.Bar().children)}, {"other", EncodeBookmarks(bookmarks.Other().children)},
-                {"barModified", bookmarks.Bar().modified}, {"otherModified", bookmarks.Other().modified}}},
+                {"barModified", bookmarks.Bar().modified}, {"otherModified", bookmarks.Other().modified},
+                {"nextId", bookmarks.NextID()}}},
             {"history", Encode(history)},
             {"readingList", [&] {
                 json list = json::array();
@@ -1006,7 +1023,7 @@ bool Profile::Save(const std::filesystem::path& path, std::string& error, int64_
     } catch (const std::exception&) { }
     return true;
 }
-static bool RecordVisit(Profile& profile, const PageRecord& page, int64_t micros, bool download = false, uint32_t transition = 0)
+static bool RecordVisit(Profile& profile, const PageRecord& page, int64_t micros, bool download = false, uint32_t transition = 0, int64_t referrer = 0)
 {
     if (download) transition = 7;
     const bool counts = transition != 4 && transition != 7 && transition != 8 && transition != 9;
@@ -1017,6 +1034,7 @@ static bool RecordVisit(Profile& profile, const PageRecord& page, int64_t micros
     std::string oldTitle;
     std::vector<int64_t> times;
     std::vector<std::pair<int64_t, uint32_t>> transitions;
+    std::vector<std::pair<int64_t, int64_t>> referrers;
     auto& history = profile.history;
     history.erase(std::remove_if(history.begin(), history.end(), [&](const auto& old) {
         if (old.url != page.url) return false;
@@ -1026,6 +1044,7 @@ static bool RecordVisit(Profile& profile, const PageRecord& page, int64_t micros
         auto oldTimes = HistoryVisitTimes(old);
         times.insert(times.end(), oldTimes.begin(), oldTimes.end());
         transitions.insert(transitions.end(), old.visitTransitions.begin(), old.visitTransitions.end());
+        referrers.insert(referrers.end(), old.visitReferrers.begin(), old.visitReferrers.end());
         return true;
     }), history.end());
     times.push_back(micros);
@@ -1035,6 +1054,12 @@ static bool RecordVisit(Profile& profile, const PageRecord& page, int64_t micros
     if (transition) transitions.emplace_back(micros, transition);
     record.visitTransitions = std::move(transitions);
     SetHistoryVisitTimes(record, std::move(times));
+    // Only those of visits still retained.
+    if (referrer > 0 && referrer != micros) referrers.emplace_back(micros, referrer);
+    std::erase_if(referrers, [&](const auto& visit) {
+        return std::find(record.visitTimes.begin(), record.visitTimes.end(), visit.first) == record.visitTimes.end();
+    });
+    record.visitReferrers = std::move(referrers);
     record.visits = std::min(visits + (counts ? 1 : 0), 1000000);
     record.visitCountKnown = countKnown || !counts;
     record.bar = false;
@@ -1046,9 +1071,46 @@ bool Profile::Visit(const PageRecord& page)
 {
     return RecordVisit(*this, page, HistoryNowMicroseconds());
 }
-bool Profile::VisitWithTransition(const PageRecord& page, uint32_t transition)
+bool Profile::VisitWithTransition(const PageRecord& page, uint32_t transition, int64_t referrer)
 {
-    return RecordVisit(*this, page, HistoryNowMicroseconds(), false, transition <= 9 ? transition : 0);
+    return RecordVisit(*this, page, HistoryNowMicroseconds(), false, transition <= 9 ? transition : 0, referrer);
+}
+bool Profile::VisitWithTransitionAt(const PageRecord& page, uint32_t transition, int64_t micros)
+{
+    return micros > 0 && RecordVisit(*this, page, micros, false, transition <= 9 ? transition : 0);
+}
+bool Profile::ForgetVisitsBetween(int64_t start, int64_t end, std::vector<std::string>& removed,
+    const std::function<bool(const std::string& url)>& selected)
+{
+    bool changed = false;
+    history.erase(std::remove_if(history.begin(), history.end(), [&](PageRecord& page) {
+        if (selected && !selected(page.url)) return false;
+        auto times = HistoryVisitTimes(page);
+        const size_t before = times.size();
+        int counted = 0;
+        auto inRange = [&](int64_t time) { return time >= start && time <= end; };
+        for (auto time : times) if (inRange(time)) {
+            bool known = false, counts = false;
+            for (const auto& visit : page.visitTransitions) if (visit.first == time) {
+                known = true;
+                counts |= visit.second != 4 && visit.second != 7 && visit.second != 8 && visit.second != 9;
+            }
+            if (!known || counts) ++counted;
+        }
+        times.erase(std::remove_if(times.begin(), times.end(), inRange), times.end());
+        if (times.size() == before) return false;
+        changed = true;
+        if (times.empty()) {
+            removed.push_back(page.url);
+            return true;
+        }
+        std::erase_if(page.visitTransitions, [&](const auto& visit) { return inRange(visit.first); });
+        SetHistoryVisitTimes(page, std::move(times));
+        page.visits = std::max(page.visitCountKnown ? 0 : 1, page.visits - counted);
+        return false;
+    }), history.end());
+    std::stable_sort(history.begin(), history.end(), [](const PageRecord& a, const PageRecord& b) { return a.visited > b.visited; });
+    return changed;
 }
 bool Profile::Visit(const PageRecord& page, int64_t now)
 {

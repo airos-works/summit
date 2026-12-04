@@ -26,7 +26,8 @@ nlohmann::json HistoryItemJSONInternal(const PageRecord& page)
         {"title", page.title},
         {"lastVisitTime", last},
         {"visitCount", HistoryVisitCount(page)},
-        {"typedCount", 0},
+        // Visits typed in the address field (Firefox's transition 2).
+        {"typedCount", std::count_if(page.visitTransitions.begin(), page.visitTransitions.end(), [](const auto& visit) { return visit.second == 2; })},
     };
 }
 
@@ -39,7 +40,13 @@ nlohmann::json BookmarkJSON(const BookmarkNode& node, int64_t parent, size_t ind
         {"title", node.separator ? std::string() : node.title},
         {"dateAdded", node.added * 1000.0},
         {"type", node.separator ? "separator" : node.folder ? "folder" : "bookmark"},
+        // Chrome's: no account bookmarks in Summit, nor managed ones.
+        {"syncing", false},
     };
+    // Chrome 114's dateLastUsed: when a bookmark was last opened, which
+    // Summit does not record; the time it was added stands in, as Chrome's
+    // own value starts there.
+    if (!node.folder && !node.separator) item["dateLastUsed"] = node.added * 1000.0;
     if (node.folder) {
         if (node.id == kBookmarksBarFolder) item["folderType"] = "bookmarks-bar";
         else if (node.id == kOtherBookmarksFolder) item["folderType"] = "other";
@@ -57,7 +64,7 @@ nlohmann::json BookmarkJSON(const BookmarkNode& node, int64_t parent, size_t ind
 
 nlohmann::json BookmarkRootJSON(const Bookmarks& bookmarks, int depth)
 {
-    nlohmann::json root = {{"id", "0"}, {"title", ""}, {"dateAdded", 0}, {"type", "folder"}};
+    nlohmann::json root = {{"id", "0"}, {"title", ""}, {"dateAdded", 0}, {"type", "folder"}, {"syncing", false}};
     if (depth)
         root["children"] = {BookmarkJSON(bookmarks.Bar(), 0, 0, depth - 1), BookmarkJSON(bookmarks.Other(), 0, 1, depth - 1)};
     return root;
@@ -141,27 +148,34 @@ BrowserDataAnswer ExtensionHistoryCommand(ProfileStore& store, const std::string
     };
     const double now = HistoryNowMicroseconds() / 1000.0;
     if (method == "search") {
-        std::string text = arguments.value("text", std::string());
-        std::transform(text.begin(), text.end(), text.begin(), [](unsigned char c) { return std::tolower(c); });
+        // Every word of the text in the address or title, as in Chrome.
+        std::vector<std::string> words;
+        {
+            std::istringstream stream(LowerText(arguments.value("text", std::string())));
+            for (std::string word; stream >> word;) words.push_back(word);
+        }
         // Chrome's defaults: the last 24 hours, at most 100 items.
         const double start = arguments.value("startTime", now - 24 * 3600 * 1000.0);
         const double end = arguments.value("endTime", now);
         const size_t limit = static_cast<size_t>(std::clamp(arguments.value("maxResults", 100.0), 0.0, 100000.0));
-        auto items = nlohmann::json::array();
+        std::vector<nlohmann::json> found;
         store.Read([&](const Profile& profile) {
             for (const auto& page : profile.history) {
-                if (items.size() >= limit) break;
                 auto item = HistoryItemJSON(page);
                 const double last = item["lastVisitTime"];
                 if (last < start || last > end) continue;
-                if (!text.empty()) {
-                    std::string haystack = page.url + "\n" + page.title;
-                    std::transform(haystack.begin(), haystack.end(), haystack.begin(), [](unsigned char c) { return std::tolower(c); });
-                    if (haystack.find(text) == std::string::npos) continue;
+                if (!words.empty()) {
+                    const std::string haystack = LowerText(page.url + "\n" + page.title);
+                    if (!std::all_of(words.begin(), words.end(), [&](const std::string& word) { return haystack.find(word) != std::string::npos; }))
+                        continue;
                 }
-                items.push_back(std::move(item));
+                found.push_back(std::move(item));
             }
         });
+        // Most recently visited first.
+        std::stable_sort(found.begin(), found.end(), [](const auto& a, const auto& b) { return a["lastVisitTime"].template get<double>() > b["lastVisitTime"].template get<double>(); });
+        auto items = nlohmann::json::array();
+        for (size_t i = 0; i < found.size() && i < limit; ++i) items.push_back(std::move(found[i]));
         respond(items);
     } else if (method == "getVisits") {
         const std::string url = arguments.value("url", std::string());
@@ -185,8 +199,13 @@ BrowserDataAnswer ExtensionHistoryCommand(ProfileStore& store, const std::string
                     }
                     return "link";
                 };
+                auto referrer = [&](int64_t time) {
+                    for (const auto& [visitTime, from] : page.visitReferrers)
+                        if (visitTime == time) return std::to_string(from);
+                    return std::string("0");
+                };
                 for (auto time : HistoryVisitTimes(page))
-                    visits.push_back({{"id", id}, {"visitId", std::to_string(time)}, {"visitTime", time / 1000.0}, {"referringVisitId", "0"}, {"transition", transition(time)}, {"isLocal", true}});
+                    visits.push_back({{"id", id}, {"visitId", std::to_string(time)}, {"visitTime", time / 1000.0}, {"referringVisitId", referrer(time)}, {"transition", transition(time)}, {"isLocal", true}});
                 if (visits.empty() && page.visited)
                     visits.push_back({{"id", id}, {"visitId", std::to_string(page.visited)}, {"visitTime", page.visited * 1000.0}, {"referringVisitId", "0"}, {"transition", "link"}, {"isLocal", true}});
                 break;
@@ -198,8 +217,14 @@ BrowserDataAnswer ExtensionHistoryCommand(ProfileStore& store, const std::string
         if (page.url.empty()) { return BrowserDataAnswer::Failure(BrowserDataAnswer::Status::BadValue); }
         std::optional<PageRecord> recorded;
         const double time = arguments.value("visitTime", now);
+        // Chrome's TransitionType as Firefox's numbers, which Summit keeps.
+        static const std::map<std::string, uint32_t> transitions {
+            {"link", 1}, {"typed", 2}, {"auto_bookmark", 3}, {"auto_subframe", 4}, {"manual_subframe", 8}, {"reload", 9},
+            {"generated", 2}, {"auto_toplevel", 1}, {"form_submit", 1}, {"keyword", 2}, {"keyword_generated", 2}};
+        const auto transition = transitions.find(arguments.value("transition", std::string("link")));
+        const uint32_t type = transition == transitions.end() ? 1 : transition->second;
         store.Change(ProfileStore::Kind::History, [&](Profile& profile) -> bool {
-            if (!profile.Visit(page, static_cast<int64_t>(time / 1000))) return false;
+            if (!profile.VisitWithTransitionAt(page, type, static_cast<int64_t>(time * 1000))) return false;
             for (const auto& entry : profile.history) {
                 if (entry.url == page.url) { recorded = entry; break; }
             }
@@ -217,17 +242,14 @@ BrowserDataAnswer ExtensionHistoryCommand(ProfileStore& store, const std::string
         if (erased) removed(false, { url });
         respond(nullptr);
     } else if (method == "deleteRange") {
-        // Pages last visited in the range; their earlier visits go with them.
+        // The visits in the range only; a page goes when none is left (and
+        // only those pages are reported, as in Chrome).
         const double start = arguments.value("startTime", 0.0), end = arguments.value("endTime", 0.0);
         std::vector<std::string> urls;
+        bool changed = false;
         store.Change(ProfileStore::Kind::History, [&](Profile& profile) -> bool {
-            std::erase_if(profile.history, [&](const PageRecord& page) {
-                const double last = HistoryItemJSON(page)["lastVisitTime"];
-                if (last < start || last > end) return false;
-                urls.push_back(page.url);
-                return true;
-            });
-            return urls.empty() ? false : true;
+            changed = profile.ForgetVisitsBetween(static_cast<int64_t>(start * 1000), static_cast<int64_t>(end * 1000), urls);
+            return changed;
         });
         removed(false, urls);
         respond(nullptr);
@@ -331,7 +353,14 @@ BrowserDataAnswer ExtensionBookmarksCommand(ProfileStore& store, const std::stri
                 const auto* folder = parent ? bookmarks.Find(*parent) : nullptr;
                 if (!folder || !folder->folder) { error = "Can't find parent bookmark for id."; return false; }
                 const std::string title = arguments.value("title", std::string());
-                if (arguments.contains("url")) {
+                // Firefox's type (#386): "separator" makes a separator, "folder" a folder even with an address.
+                const std::string type = arguments.value("type", std::string());
+                if (type == "separator") {
+                    target = bookmarks.AddSeparator(*parent, index, std::time(nullptr));
+                    if (!target) { error = "Can't create the separator: the folder is full."; return false; }
+                    return true;
+                }
+                if (arguments.contains("url") && type != "folder") {
                     const std::string url = arguments.value("url", std::string());
                     if (!IsBookmarkableURL(url)) { error = "Invalid URL."; return false; }
                     target = bookmarks.Add({url, title}, *parent, index, std::time(nullptr));

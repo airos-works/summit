@@ -1,6 +1,7 @@
 #pragma once
 #if SUMMIT_MODERN_WEBKIT
 #include "core/DownloadHistory.h"
+#include <functional>
 #include <Messenger.h>
 #include <OS.h>
 #include <filesystem>
@@ -90,6 +91,8 @@ public:
     // it is complete; a partial file is removed.
     void Remove(uint64 identifier);
     void ClearFinished(bool privateBrowsing);
+    // Only those selected says so, started since then (seconds) (browsingData).
+    void ClearFinished(bool privateBrowsing, const std::function<bool(const Entry&)>& selected);
     void ForgetPrivate();
     void MarkSeen(bool privateBrowsing);
 
