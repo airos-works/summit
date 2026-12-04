@@ -142,20 +142,52 @@ WebProcess (page)          NetworkProcess                      UIProcess        
 
 ## Limits
 
-* Synchronous XHR is never held (its WebProcess is blocked and could host the
-  listener); it is observed only.
+* Synchronous XHR is held too (#372); the UI process leaves out listeners in
+  the requester's own WebProcess, which is blocked.
+* Requests no tab makes (an extension's background page and its own fetches,
+  pages that are no tab) are reported with `tabId: -1` (#372); an extension's
+  own pages are seen by that extension only.
+* Disk-cache hits (#372) send `onBeforeRequest`/`onSendHeaders`/
+  `onHeadersReceived`/`onResponseStarted`/`onCompleted` with `fromCache`;
+  a blocking `onHeadersReceived` may cancel, redirect or change the cached
+  response's headers. Revalidated (304) responses are not offered.
 * Not intercepted: service-worker handled fetches, speculative/prefetch
-  loads, downloads, and responses served from the disk cache for
-  `onHeadersReceived` (cache hits do pass `onBeforeRequest`/
-  `onBeforeSendHeaders`). `redirectUrl` from `onHeadersReceived` is ignored.
-  Pings and `navigator.sendBeacon` are ordinary keep-alive loads of the
+  loads and downloads.
+* `redirectUrl` (http(s) only) is honoured from `onHeadersReceived` (both
+  families) and `onBeforeSendHeaders` (Firefox packages only); Firefox's
+  `upgradeToSecure` too. `cancel: false` may come with other fields.
+* Request bodies: up to 16 MiB of in-memory bytes (files count by path only);
+  `multipart/form-data` gives `formData` (file fields: the file name).
+* On curl builds `onBeforeSendHeaders` sees the `Cookie` (jar), `Host` and
+  `Accept-Encoding` headers libcurl adds, and may change or remove them
+  (#372). WPE (libsoup) builds do not show them.
+* Event pages: a blocking listener registered by a non-persistent background
+  page outlives its unloading; the next request wakes it and waits for its
+  answer (within the listener timeout; about 270 ms on the X399). A page
+  with an inspector session (the Summit MCP page tools keep one until
+  `page_detach`) never unloads, so detach before testing this.
+* A redirect from a blocking listener is observed as in Chrome: `onBeforeRedirect`
+  (internal `307`), then the new URL's `onBeforeRequest`…`onCompleted` under the
+  same `requestId`.
+* WebSockets: observers get `onBeforeRequest`, `onBeforeSendHeaders`,
+  `onSendHeaders`, `onHeadersReceived` and `onResponseStarted` (`101`, with the
+  handshake's response headers), then `onCompleted`, or `onErrorOccurred`
+  (`net::ERR_BLOCKED_BY_CLIENT` for a cancel); a blocking `onBeforeSendHeaders`
+  changes the handshake's request headers.
+* Pings and `navigator.sendBeacon` are ordinary keep-alive loads of the
   page's `CachedResourceLoader` in this engine (the old `PingLoad` is gone),
   so they pass the same gates as other subresources.
-* Request headers seen/modified in `onBeforeSendHeaders` are WebKit's request
-  headers before libcurl adds `Cookie`, `Accept-Encoding`, `Host` etc.
-* Blocking listeners must be registered in a live extension page (MV2 persistent
-  background page, event page while awake, popup, options). An unloaded event
-  page is not woken for a blocking decision; the request continues.
+* Firefox's `webRequest.filterResponseData()` (#383; `webRequestBlocking`,
+  and in Manifest V3 also `webRequestFilterResponse`, as in Firefox: uBlock
+  Origin's MV2 build has no `webRequestFilterResponse`): the network process
+  holds the body (`NetworkStreamFilterHaiku.cpp`) and exchanges chunks with
+  the extension's WebProcess directly; 1 MiB in flight per filter, `close()`
+  ends the page's body, `disconnect()` (or the extension's process going
+  away) passes the rest through. Filtered responses bypass the disk cache on
+  the way in and lose `Content-Length`. `getSecurityInfo()` answers during a
+  blocking `onHeadersReceived` (certificates from the curl chain: subject,
+  issuer, validity, SHA-1/SHA-256 fingerprints, `rawDER`; curl keeps the
+  chain as PEM, the fingerprints and `rawDER` are of the DER bytes).
 * No `handlerBehaviorChanged` cache flush is needed (listeners are consulted
   for every request) and no DNR header constraints are passed to the merge yet.
 * Each blocking phase costs one round trip per request while any blocking
