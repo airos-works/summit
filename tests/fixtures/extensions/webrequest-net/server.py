@@ -61,6 +61,16 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             chunk = b'x' * 65536
             for _ in range(size // len(chunk)):
                 self.wfile.write(chunk)
+        elif path == '/auth':
+            # Basic authentication user:pass (onAuthRequired, #372).
+            if self.headers.get('Authorization') == 'Basic dXNlcjpwYXNz':
+                self.send_body('authorized', headers=[('Cache-Control', 'no-store')])
+            else:
+                self.send_response(401)
+                self.send_header('WWW-Authenticate', 'Basic realm="net-fixture"')
+                self.send_header('Content-Length', '0')
+                self.send_header('Cache-Control', 'no-store')
+                self.end_headers()
         elif path == '/ws':
             self.websocket()
         else:

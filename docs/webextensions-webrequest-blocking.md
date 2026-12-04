@@ -166,6 +166,10 @@ WebProcess (page)          NetworkProcess                      UIProcess        
   answer (within the listener timeout; about 270 ms on the X399). A page
   with an inspector session (the Summit MCP page tools keep one until
   `page_detach`) never unloads, so detach before testing this.
+* An MV3 service worker's blocking listeners and its `onAuthRequired`
+  (`asyncBlocking` with `webRequestAuthProvider`) answer as a background
+  page's do. Observers do not get the `401` response that asked for the
+  credentials, only the retried request's events.
 * A redirect from a blocking listener is observed as in Chrome: `onBeforeRedirect`
   (internal `307`), then the new URL's `onBeforeRequest`…`onCompleted` under the
   same `requestId`.
