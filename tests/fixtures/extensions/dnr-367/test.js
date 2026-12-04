@@ -15,9 +15,11 @@ function record(name, ok, detail) {
     document.getElementById('results').textContent += line + '\n';
 }
 
-async function outcome(promise) {
+// call: a function making the call. Bindings throw argument errors at once
+// (before any promise), which a try around an awaited promise cannot catch.
+async function outcome(call) {
     try {
-        return {value: await promise};
+        return {value: await call()};
     } catch (error) {
         return {error: String(error?.message ?? error)};
     }
@@ -66,14 +68,14 @@ const rejectedRules = [
 
 async function checkRules() {
     for (const [name, rule] of acceptedRules) {
-        const result = await outcome(setSessionRules([rule]));
+        const result = await outcome(() => setSessionRules([rule]));
         record(`accepts ${name}`, !result.error, result.error);
     }
     for (const [name, rule] of rejectedRules) {
-        const result = await outcome(setSessionRules([rule]));
+        const result = await outcome(() => setSessionRules([rule]));
         record(`rejects ${name}`, !!result.error, result.error);
     }
-    const all = await outcome(setSessionRules(acceptedRules.map(([, rule]) => rule)));
+    const all = await outcome(() => setSessionRules(acceptedRules.map(([, rule]) => rule)));
     record('accepts all together', !all.error, all.error);
     const saved = await dnr.getSessionRules();
     record('getSessionRules keeps the new keys', saved.some(rule => rule.id === 101 && same(rule.condition.excludedRequestMethods, ['post']))
@@ -108,18 +110,18 @@ async function checkMatching() {
         ['regex (ab|c){2} not c', {url: 'https://pair.test/c', type: 'image'}, []],
     ];
     for (const [name, request, expected] of cases) {
-        const result = await outcome(matchedIds(request));
+        const result = await outcome(() => matchedIds(request));
         record(`testMatchOutcome ${name}`, !result.error && same(result.value, expected), result.error ?? result.value);
     }
-    const objectAsOther = await outcome(matchedIds({url: 'https://object.test/a', type: 'other'}));
+    const objectAsOther = await outcome(() => matchedIds({url: 'https://object.test/a', type: 'other'}));
     record('object rules also match other loads (WebCore has no object type)', null, objectAsOther.value ?? objectAsOther.error);
 
-    const other = await outcome(dnr.testMatchOutcome({url: 'https://methods.test/a', type: 'xmlhttprequest'}, {includeOtherExtensions: true}));
+    const other = await outcome(() => dnr.testMatchOutcome({url: 'https://methods.test/a', type: 'xmlhttprequest'}, {includeOtherExtensions: true}));
     record('testMatchOutcome includeOtherExtensions', !other.error && other.value.matchedRules.some(rule => rule.ruleId === 101 && rule.extensionId === undefined),
         other.error ?? other.value);
-    const othersAll = await outcome(dnr.testMatchOutcome({url: 'https://ads.example/ad.js', type: 'script'}, {includeOtherExtensions: true}));
+    const othersAll = await outcome(() => dnr.testMatchOutcome({url: 'https://ads.example/ad.js', type: 'script'}, {includeOtherExtensions: true}));
     record('other extensions\' matches carry extensionId', null, othersAll.error ?? othersAll.value);
-    const badOptions = await outcome(dnr.testMatchOutcome({url: 'https://a.test/', type: 'image'}, {includeOtherExtensions: 'yes'}));
+    const badOptions = await outcome(() => dnr.testMatchOutcome({url: 'https://a.test/', type: 'image'}, {includeOtherExtensions: 'yes'}));
     record('testMatchOutcome rejects a non-boolean includeOtherExtensions', !!badOptions.error, badOptions.error);
 }
 
@@ -135,13 +137,13 @@ async function checkRegexSupport() {
         [{regex: '^https://x\\.test/(\\d+)', requireCapturing: true}, {isSupported: true}],
     ];
     for (const [options, expected] of cases) {
-        const result = await outcome(dnr.isRegexSupported(options));
+        const result = await outcome(() => dnr.isRegexSupported(options));
         record(`isRegexSupported ${JSON.stringify(options)}`, !result.error && same(result.value, expected), result.error ?? result.value);
     }
 }
 
 async function checkStaticRules() {
-    const before = await outcome(dnr.getDisabledRuleIds({rulesetId: 'static_a'}));
+    const before = await outcome(() => dnr.getDisabledRuleIds({rulesetId: 'static_a'}));
     // The last run leaves rule 3 disabled: after a restart this shows it persisted.
     record('disabled static rules from the last run (expect [3] after the first run)', null, before.error ?? before.value);
     await dnr.updateStaticRules({rulesetId: 'static_a', enableRuleIds: [1, 2, 3]});
@@ -160,11 +162,11 @@ async function checkStaticRules() {
     record('enable wins over disable', same(ids, []), ids);
     record('static rule 2 matches again', same(await matchedIds({url: 'https://static-two.test/a.png', type: 'image'}), [2]));
 
-    const badRuleset = await outcome(dnr.updateStaticRules({rulesetId: 'nope', disableRuleIds: [1]}));
+    const badRuleset = await outcome(() => dnr.updateStaticRules({rulesetId: 'nope', disableRuleIds: [1]}));
     record('updateStaticRules rejects an unknown ruleset', !!badRuleset.error, badRuleset.error);
-    const badIds = await outcome(dnr.updateStaticRules({rulesetId: 'static_a', disableRuleIds: ['x']}));
+    const badIds = await outcome(() => dnr.updateStaticRules({rulesetId: 'static_a', disableRuleIds: ['x']}));
     record('updateStaticRules rejects non-integer ids', !!badIds.error, badIds.error);
-    const tooMany = await outcome(dnr.updateStaticRules({rulesetId: 'static_a', disableRuleIds: Array.from({length: 5001}, (_, index) => index + 1000)}));
+    const tooMany = await outcome(() => dnr.updateStaticRules({rulesetId: 'static_a', disableRuleIds: Array.from({length: 5001}, (_, index) => index + 1000)}));
     record('updateStaticRules enforces 5000 disabled rules', !!tooMany.error, tooMany.error);
 
     await dnr.updateStaticRules({rulesetId: 'static_a', disableRuleIds: [3]});
@@ -173,10 +175,10 @@ async function checkStaticRules() {
 async function checkActionCount() {
     const tab = await chrome.tabs.getCurrent();
     await dnr.setExtensionActionOptions({displayActionCountAsBadgeText: false});
-    const refused = await outcome(dnr.setExtensionActionOptions({tabUpdate: {tabId: tab.id, increment: 1}}));
+    const refused = await outcome(() => dnr.setExtensionActionOptions({tabUpdate: {tabId: tab.id, increment: 1}}));
     record('tabUpdate needs displayActionCountAsBadgeText', !!refused.error, refused.error);
 
-    const enabled = await outcome(dnr.setExtensionActionOptions({displayActionCountAsBadgeText: true, tabUpdate: {tabId: tab.id, increment: 2}}));
+    const enabled = await outcome(() => dnr.setExtensionActionOptions({displayActionCountAsBadgeText: true, tabUpdate: {tabId: tab.id, increment: 2}}));
     record('displayActionCountAsBadgeText + tabUpdate in one call', !enabled.error, enabled.error);
     let text = await chrome.action.getBadgeText({tabId: tab.id});
     record('badge shows the count', text === '2', text);
@@ -184,9 +186,9 @@ async function checkActionCount() {
     text = await chrome.action.getBadgeText({tabId: tab.id});
     record('negative increment', text === '1', text);
 
-    const badTab = await outcome(dnr.setExtensionActionOptions({tabUpdate: {tabId: 987654, increment: 1}}));
+    const badTab = await outcome(() => dnr.setExtensionActionOptions({tabUpdate: {tabId: 987654, increment: 1}}));
     record('tabUpdate rejects an unknown tab', !!badTab.error, badTab.error);
-    const badIncrement = await outcome(dnr.setExtensionActionOptions({tabUpdate: {tabId: tab.id, increment: 1.5}}));
+    const badIncrement = await outcome(() => dnr.setExtensionActionOptions({tabUpdate: {tabId: tab.id, increment: 1.5}}));
     record('tabUpdate rejects a fractional increment', !!badIncrement.error, badIncrement.error);
 
     await dnr.setExtensionActionOptions({displayActionCountAsBadgeText: false});
