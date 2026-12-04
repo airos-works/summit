@@ -384,6 +384,26 @@ ExtensionNamespaces::Answer ExtensionNamespaces::Power(const std::string& method
     return {B_NOT_SUPPORTED, "null", "Summit does not support this method."};
 }
 
+// Chrome's names for the processor features system.cpu reports.
+static json CpuFeatures()
+{
+    auto features = json::array();
+#if defined(__x86_64__) || defined(__i386__)
+    __builtin_cpu_init();
+    if (__builtin_cpu_supports("mmx")) features.push_back("mmx");
+    if (__builtin_cpu_supports("sse")) features.push_back("sse");
+    if (__builtin_cpu_supports("sse2")) features.push_back("sse2");
+    if (__builtin_cpu_supports("sse3")) features.push_back("sse3");
+    if (__builtin_cpu_supports("ssse3")) features.push_back("ssse3");
+    if (__builtin_cpu_supports("sse4.1")) features.push_back("sse4_1");
+    if (__builtin_cpu_supports("sse4.2")) features.push_back("sse4_2");
+    if (__builtin_cpu_supports("avx")) features.push_back("avx");
+#elif defined(__aarch64__)
+    features.push_back("neon");
+#endif
+    return features;
+}
+
 // system.cpu, system.memory, system.storage, system.display (#394).
 ExtensionNamespaces::Answer ExtensionNamespaces::System(const std::string& method, const std::string& arguments)
 {
@@ -402,7 +422,7 @@ ExtensionNamespaces::Answer ExtensionNamespaces::System(const std::string& metho
             processors.push_back({{"usage", {{"user", busy}, {"kernel", 0}, {"idle", std::max(0.0, uptime - busy)}, {"total", std::max(uptime, busy)}}}});
         }
         json answer = {{"numOfProcessors", info.cpu_count}, {"archName", ArchName()}, {"modelName", ModelName()},
-            {"features", json::array()}, {"processors", processors}, {"temperatures", json::array()}};
+            {"features", CpuFeatures()}, {"processors", processors}, {"temperatures", json::array()}};
         return {B_OK, answer.dump(), {}};
     }
     if (method == "memory.getInfo") {
