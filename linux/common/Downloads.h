@@ -30,6 +30,8 @@ public:
         int64_t sampleTime = 0;
         uint64_t sampleBytes = 0;
         bool cancelled = false;
+        // When extensions last heard of its progress (ms).
+        int64_t reported = 0;
     };
 
     explicit Downloads(Browser&);
@@ -63,6 +65,8 @@ private:
     Item* findItem(uint64_t id);
     Item* itemFor(WebKitDownload*);
     void finish(Item&);
+    // Tells extensions (chrome.downloads) of a normal window's download.
+    void report(Item&, const char* event);
     void changedSoon();
     void notify();
     void save();

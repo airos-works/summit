@@ -49,6 +49,20 @@ class Tab(val id: Long, val private: Boolean, url: String, title: String = "") {
   var storeOfferShown = false
   var storeOfferDismissed = ""
   var desktopSite by mutableStateOf(false)
+  /** Pinned (tabs.update({pinned})): kept before the other tabs, as Chrome does. */
+  var pinned by mutableStateOf(false)
+  /** What extensions were last told of the tab's pin (BWebKitContext::SetBrowserTabPinned), by its page. */
+  var reportedPinned = ""
+  /**
+   * The window extensions see the tab in: 0 for the app's window (Extensions.WINDOW), or a window of its own for a
+   * tab windows.create({type: "popup"}) opened (an identity.launchWebAuthFlow sign-in page), which windows.remove
+   * then closes.
+   */
+  var extensionWindow = 0L
+  /** Extensions' settings (TABS command): unloaded by the memory budget, Firefox's successorTabId, zoom mode. */
+  var autoDiscardable = true
+  var successorId = 0L
+  var zoomMode = "automatic"
 
   var page: WebPage? = null
     internal set

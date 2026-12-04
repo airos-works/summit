@@ -20,6 +20,37 @@ BrowserWindow* ActiveWindow(GtkApplication* application)
     return window ? static_cast<BrowserWindow*>(g_object_get_data(G_OBJECT(window), "summit-browser-window")) : nullptr;
 }
 
+// downloads.getFileIcon: the icon theme's icon for the file's type, as PNG.
+std::string FileIcon(const std::string& path, int size)
+{
+    gboolean uncertain = FALSE;
+    char* type = g_content_type_guess(path.c_str(), nullptr, 0, &uncertain);
+    GIcon* icon = type ? g_content_type_get_icon(type) : nullptr;
+    g_free(type);
+    if (!icon)
+        return { };
+    GtkIconTheme* theme = gtk_icon_theme_get_for_display(gdk_display_get_default());
+    GtkIconPaintable* paintable = gtk_icon_theme_lookup_by_gicon(theme, icon, size, 1, GTK_TEXT_DIR_LTR, GtkIconLookupFlags(0));
+    g_object_unref(icon);
+    GFile* file = paintable ? gtk_icon_paintable_get_file(paintable) : nullptr;
+    g_clear_object(&paintable);
+    if (!file)
+        return { };
+    GdkTexture* texture = gdk_texture_new_from_file(file, nullptr);
+    g_object_unref(file);
+    if (!texture)
+        return { };
+    GBytes* png = gdk_texture_save_to_png_bytes(texture);
+    g_object_unref(texture);
+    gsize length = 0;
+    const void* data = g_bytes_get_data(png, &length);
+    char* encoded = g_base64_encode(static_cast<const guchar*>(data), length);
+    g_bytes_unref(png);
+    std::string url = std::string("data:image/png;base64,") + encoded;
+    g_free(encoded);
+    return url;
+}
+
 BrowserWindow* NewWindow(GApplication* application, bool isPrivate, const char* url = nullptr)
 {
     auto* window = BrowserWindow::create(ADW_APPLICATION(application), isPrivate);
@@ -41,6 +72,7 @@ void Startup(GApplication* application, gpointer)
         window->present();
         return &window->window();
     };
+    Browser::shared().fileIcon = FileIcon;
 
     struct AppAction {
         const char* name;
@@ -154,7 +186,8 @@ void Activate(GApplication* application, gpointer)
         auto& model = window->window();
         for (size_t i = 0; i < saved.tabs.size(); ++i) {
             auto& tab = model.newTab(saved.tabs[i].url, false);
-            (void)tab;
+            if (i < saved.pinned)
+                Browser::shared().setPinned(tab, true);
         }
         if (saved.selected < model.tabs().size())
             model.select(*model.tabs()[saved.selected]);

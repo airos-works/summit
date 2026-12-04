@@ -147,6 +147,7 @@ void Downloads::track(WebKitDownload* download, bool isPrivate)
                 item->record.filename = std::filesystem::path(path).filename().string();
                 g_free(path);
             }
+            self->report(*item, "progress");
             self->save();
             self->notify();
         }
@@ -170,6 +171,8 @@ void Downloads::track(WebKitDownload* download, bool isPrivate)
             item->sampleTime = now;
             item->sampleBytes = item->record.received;
         }
+        if (now - item->reported >= 1000)
+            self->report(*item, "progress");
         self->changedSoon();
     }), this);
     g_signal_connect(download, "failed", G_CALLBACK(+[](WebKitDownload* download, GError* error, Downloads* self) {
@@ -179,6 +182,8 @@ void Downloads::track(WebKitDownload* download, bool isPrivate)
         bool cancelled = item->cancelled || g_error_matches(error, WEBKIT_DOWNLOAD_ERROR, WEBKIT_DOWNLOAD_ERROR_CANCELLED_BY_USER);
         item->record.state = cancelled ? State::Cancelled : State::Failed;
         item->record.error = cancelled ? std::string() : std::string(error && error->message ? error->message : "The download failed");
+        if (!cancelled)
+            g_message("Summit: download %s failed: %s", item->record.url.c_str(), item->record.error.c_str());
         // The partial file is no use without a way to continue it.
         if (!item->record.path.empty()) {
             std::error_code ignored;
@@ -190,13 +195,15 @@ void Downloads::track(WebKitDownload* download, bool isPrivate)
             self->finish(*item);
     }), this);
 
+    report(*item, "started");
     fItems.insert(fItems.begin(), std::move(item));
     while (fItems.size() > kKept && fItems.back()->record.state != State::Active)
         fItems.pop_back();
     save();
     notify();
-    // The window in use shows its list.
-    if (auto* window = fBrowser.focusedWindow(); window && window->delegate())
+    // The window in use shows its list, unless an extension took over
+    // showing downloads (downloads.setUiOptions).
+    if (auto* window = fBrowser.focusedWindow(); window && window->delegate() && !fBrowser.extensions().downloadUIHidden())
         window->delegate()->downloadStarted();
 }
 
@@ -210,11 +217,19 @@ void Downloads::finish(Item& item)
     }
     item.record.finished = Now();
     item.rate = 0;
+    report(item, "finished");
     g_signal_handlers_disconnect_by_data(item.download, this);
     g_object_unref(item.download);
     item.download = nullptr;
     save();
     notify();
+}
+
+void Downloads::report(Item& item, const char* event)
+{
+    item.reported = NowMs();
+    if (!item.isPrivate)
+        fBrowser.extensions().pageDownload(event, item.id, item.record);
 }
 
 std::string Downloads::statusText(const Item& item) const

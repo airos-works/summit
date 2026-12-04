@@ -24,6 +24,11 @@
       <category android:name="android.intent.category.BROWSABLE" />
       <data android:scheme="https" />
     </intent>
+    <!-- The apps that open each type of file: downloads.getFileIcon draws the icon of the one that opens it. -->
+    <intent>
+      <action android:name="android.intent.action.VIEW" />
+      <data android:mimeType="*/*" />
+    </intent>
   </queries>
 
   <application

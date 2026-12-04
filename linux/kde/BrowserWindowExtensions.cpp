@@ -6,6 +6,7 @@
 #include "WebViewWidget.h"
 
 #include <QDialog>
+#include <QCheckBox>
 #include <QDialogButtonBox>
 #include <QFileDialog>
 #include <QFontMetrics>
@@ -286,8 +287,12 @@ void BrowserWindow::showExtensions()
     auto* add = new QPushButton(QIcon::fromTheme(QStringLiteral("list-add")), QStringLiteral("Add from File…"), dialog);
     auto* remove = new QPushButton(QIcon::fromTheme(QStringLiteral("edit-delete")), QStringLiteral("Remove"), dialog);
     remove->setEnabled(false);
+    // Whether the chosen extension runs in private windows.
+    auto* inPrivate = new QCheckBox(QStringLiteral("Run in private windows"), dialog);
+    inPrivate->setEnabled(false);
     row->addWidget(add);
     row->addWidget(remove);
+    row->addWidget(inPrivate);
     row->addStretch(1);
     layout->addLayout(row);
     auto* stores = new QLabel(QStringLiteral("Summit adds extensions from their store pages: open one and choose Add to Summit. "
@@ -305,8 +310,20 @@ void BrowserWindow::showExtensions()
         m_model->newTab(link.toStdString(), true);
         dialog->close();
     });
-    connect(m_extensionsList, &QListWidget::currentItemChanged, remove, [remove](QListWidgetItem* item) {
-        remove->setEnabled(item && !item->data(Qt::UserRole).toString().isEmpty());
+    connect(m_extensionsList, &QListWidget::currentItemChanged, remove, [remove, inPrivate](QListWidgetItem* item) {
+        bool chosen = item && !item->data(Qt::UserRole).toString().isEmpty();
+        remove->setEnabled(chosen);
+        inPrivate->setEnabled(chosen);
+        QSignalBlocker blocker(inPrivate);
+        inPrivate->setChecked(chosen && item->data(Qt::UserRole + 2).toBool());
+    });
+    connect(inPrivate, &QCheckBox::toggled, this, [this](bool allowed) {
+        auto* item = m_extensionsList ? m_extensionsList->currentItem() : nullptr;
+        if (!item)
+            return;
+        std::string identifier = item->data(Qt::UserRole).toString().toStdString();
+        // Later: the list is rebuilt when the extension changes.
+        QTimer::singleShot(0, this, [identifier, allowed] { browser().extensions().setAllowedInPrivate(identifier, allowed); });
     });
     connect(add, &QPushButton::clicked, this, [this, dialog] {
         QString path = QFileDialog::getOpenFileName(dialog, QStringLiteral("Add Extension"), QString(),
@@ -349,10 +366,32 @@ void BrowserWindow::fillExtensionsList()
             detail += QStringLiteral(" — ") + qt(extension.error);
         else if (!extension.loaded)
             detail += QStringLiteral(" — starting…");
+        if (extension.entry.allowPrivateBrowsing)
+            detail += QStringLiteral(" — runs in private windows");
         auto* item = new QListWidgetItem(qt(extension.name) + QLatin1Char('\n') + detail, m_extensionsList);
         item->setData(Qt::UserRole, qt(extension.identifier));
         item->setData(Qt::UserRole + 1, qt(extension.name));
+        item->setData(Qt::UserRole + 2, extension.entry.allowPrivateBrowsing);
     }
+}
+
+void BrowserWindow::confirm(const std::string& title, const std::string& message, const std::string& accept, std::function<void(bool)> answer)
+{
+    auto* box = new QMessageBox(QMessageBox::Question, qt(title), qt(message), QMessageBox::NoButton, this);
+    box->setAttribute(Qt::WA_DeleteOnClose);
+    auto* yes = box->addButton(qt(accept), QMessageBox::DestructiveRole);
+    box->addButton(QMessageBox::Cancel);
+    box->setDefaultButton(QMessageBox::Cancel);
+    auto shared = std::make_shared<std::function<void(bool)>>(std::move(answer));
+    connect(box, &QMessageBox::finished, this, [box, yes, shared](int) {
+        if (*shared) {
+            auto once = std::move(*shared);
+            *shared = nullptr;
+            once(box->clickedButton() == yes);
+        }
+    });
+    presentWindow();
+    box->open();
 }
 
 // ---------------------------------------------------------------- windows

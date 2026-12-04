@@ -1,0 +1,39 @@
+{
+  "manifest_version": 3,
+  "name": "Summit Android browser commands fixture",
+  "version": "1.0",
+  "description": "The browser commands Summit for Android answers since #399: one console line per step, \"[android399] ...\".",
+  "permissions": [
+    "tabs",
+    "scripting",
+    "sessions",
+    "browsingData",
+    "downloads",
+    "downloads.ui",
+    "management",
+    "notifications",
+    "proxy",
+    "storage"
+  ],
+  "host_permissions": [
+    "https://example.com/*",
+    "<all_urls>"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "android399@fixtures.summitbrowser.works"
+    },
+    "gecko_android": {
+      "strict_min_version": "120.0"
+    }
+  },
+  "action": {
+    "default_title": "Run the #399 checks"
+  },
+  "icons": {
+    "48": "icon.png"
+  }
+}

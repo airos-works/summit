@@ -66,6 +66,9 @@ public:
     void bookmarksChanged() override { updateToolbar(); }
     void downloadsChanged() override;
     void downloadStarted() override;
+    void tabPinnedChanged(summit::desktop::Tab& tab) override { updateTab(tab); }
+    void windowChromeChanged() override;
+    void confirm(const std::string& title, const std::string& message, const std::string& accept, std::function<void(bool)> answer) override;
 
 protected:
     void closeEvent(QCloseEvent*) override;

@@ -52,6 +52,8 @@ object BrowserCodes {
   const val BROWSER_DEVTOOLS = 26
   const val BROWSER_TAB_GROUPS = 27
   const val BROWSER_FAVICON = 28
+  const val BROWSER_MANAGEMENT = 29
+  const val BROWSER_TABS = 30
   const val PERMISSION_REQUESTED = 2003858033
   const val PERMISSION_CANCELLED = 2003854190
   const val NOTIFICATION_SHOW = 2003727208
@@ -60,6 +62,8 @@ object BrowserCodes {
   const val GEOLOCATION_STOP = 2003268464
   const val CONTAINERS_CHANGED = 2003006563
   const val NAVIGATION_BLOCKED = 2003722859
+  const val CONTENT_RULE_LIST_READY = 2003006060
+  const val PROTECTION_EVENT = 2003854710
   const val SPELLING_REPLACE = 0
   const val SPELLING_IGNORE = 1
   const val SPELLING_LEARN = 2
@@ -95,6 +99,7 @@ object BrowserCodes {
   const val BACK_FORWARD_LIST = 2002937452
   const val PAGE_CONTENTS = 2003855203
   const val SHARE_REQUESTED = 2004052082
+  const val ONION_LOCATION = 2003791468
   const val PAGE_ARCHIVE = 0
   const val PAGE_SOURCE = 1
   const val PAGE_TEXT = 2

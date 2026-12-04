@@ -56,7 +56,9 @@ The browser answers (`B_WEBKIT_BROWSER_MANAGEMENT`, app `main.cpp`
 `normal`. `onInstalled` (also for an update), `onUninstalled`, `onEnabled`
 and `onDisabled` reach the other extensions with the permission
 (`BWebKitContext::NotifyExtensionsChanged`). Firefox's `install()` rejects
-(no themes). Linux and Android answer the command "not supported".
+(no themes). Linux and Android answer it from their extension lists as
+air/OS does (setEnabled, uninstall with a confirmation, setUninstallURL;
+requestUpdateCheck is always `no_update` there).
 
 ## runtime (#390)
 

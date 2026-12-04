@@ -7,7 +7,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 using summit::desktop::Browser;
@@ -289,6 +291,26 @@ void BrowserWindow::showExtensionApproval(const Extensions::Pending& pending)
     adw_dialog_present(ADW_DIALOG(dialog), fWindow);
 }
 
+void BrowserWindow::confirm(const std::string& title, const std::string& message, const std::string& accept, std::function<void(bool)> answer)
+{
+    auto* dialog = adw_alert_dialog_new(title.c_str(), message.c_str());
+    adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(dialog), "cancel", "_Cancel", "accept", accept.c_str(), nullptr);
+    adw_alert_dialog_set_response_appearance(ADW_ALERT_DIALOG(dialog), "accept", ADW_RESPONSE_DESTRUCTIVE);
+    adw_alert_dialog_set_close_response(ADW_ALERT_DIALOG(dialog), "cancel");
+    adw_alert_dialog_set_default_response(ADW_ALERT_DIALOG(dialog), "cancel");
+    auto* callback = new std::function<void(bool)>(std::move(answer));
+    g_signal_connect_data(dialog, "response", G_CALLBACK(+[](AdwAlertDialog*, const char* response, gpointer data) {
+        auto& answer = *static_cast<std::function<void(bool)>*>(data);
+        if (answer) {
+            auto once = std::move(answer);
+            answer = nullptr;
+            once(!g_strcmp0(response, "accept"));
+        }
+    }), callback, [](gpointer data, GClosure*) { delete static_cast<std::function<void(bool)>*>(data); }, GConnectFlags(0));
+    present();
+    adw_dialog_present(ADW_DIALOG(dialog), fWindow);
+}
+
 void BrowserWindow::extensionStatus(const std::string& status)
 {
     // The window that asked (or the active one) says it.
@@ -412,6 +434,21 @@ void BrowserWindow::fillExtensionsList()
         }), nullptr);
         adw_action_row_add_suffix(ADW_ACTION_ROW(row), remove);
         adw_preferences_group_add(ADW_PREFERENCES_GROUP(fExtensionsGroup), row);
+        // Whether it runs in private windows (off unless the person allows it).
+        auto* privateRow = adw_switch_row_new();
+        adw_preferences_row_set_title(ADW_PREFERENCES_ROW(privateRow), "Run in private windows");
+        adw_switch_row_set_active(ADW_SWITCH_ROW(privateRow), extension.entry.allowPrivateBrowsing);
+        g_object_set_data_full(G_OBJECT(privateRow), kExtensionKey, g_strdup(extension.identifier.c_str()), g_free);
+        g_signal_connect(privateRow, "notify::active", G_CALLBACK(+[](AdwSwitchRow* row, GParamSpec*, gpointer) {
+            std::string identifier = static_cast<const char*>(g_object_get_data(G_OBJECT(row), kExtensionKey));
+            bool allowed = adw_switch_row_get_active(row);
+            // Later: the list is rebuilt when the extension changes.
+            g_idle_add_once([](gpointer data) {
+                std::unique_ptr<std::pair<std::string, bool>> change(static_cast<std::pair<std::string, bool>*>(data));
+                browser().extensions().setAllowedInPrivate(change->first, change->second);
+            }, new std::pair<std::string, bool>(identifier, allowed));
+        }), nullptr);
+        adw_preferences_group_add(ADW_PREFERENCES_GROUP(fExtensionsGroup), privateRow);
     }
     adw_preferences_page_add(ADW_PREFERENCES_PAGE(fExtensionsPage), ADW_PREFERENCES_GROUP(fExtensionsGroup));
 }

@@ -320,6 +320,46 @@ How it fits together on WPE:
   reload, back, forward, move), `windows.create` (as tabs: the app has one
   window), history, bookmarks, search, language, favicons. Engine events reach
   the app after the sender finishes, as BMessenger delivery does.
+- The rest of the command set (#399), as air/OS's window answers it:
+  - `tabs.setZoom`: the page's zoom (`webkit_summit_web_view_set_page_zoom`,
+    which `tabs.getZoom` reads), not the view's zoom level, which stays the
+    text zoom wpeview sets from Android's font size. A discarded tab's
+    placeholder keeps it for the page it becomes. Summit for Android has no
+    zoom of its own, nor Reader view: `tabs.toggleReaderMode` is refused.
+  - `tabs.update({pinned})` keeps pinned tabs first (`setTabPinned`; not kept
+    across restarts). `tabs.discard` unloads a tab into its placeholder; the
+    shown tab and one playing sound are refused.
+  - `browsingData.remove` and `settings`: the normal tabs' website data
+    (`WebContext.clearWebsiteData`, by site for `hosts` and for `since`, the
+    sites visited since then), history (with `history.onVisitRemoved`) and
+    the finished downloads. `excludeOrigins` is refused: WebKit on Android
+    cannot list the sites that have data. Passwords are refused, as on
+    air/OS.
+  - `sessions`: the tabs closed while Summit runs (25, as on air/OS), with
+    `onChanged`; `restore` opens a new tab.
+  - `management`: the catalog (`core/ExtensionManagement`), turning
+    extensions on and off (kept in the catalog; the Extensions screen has
+    Turn Off and Turn On), `uninstall` with the person's answer in a dialog,
+    `setUninstallURL`, permission warnings. `requestUpdateCheck` answers
+    `no_update`: the app does not update extensions yet.
+  - `windows.create({type: "popup"})` opens a tab that extensions see as a
+    window of its own, which `windows.remove` closes. That is how an
+    interactive `identity.launchWebAuthFlow` ends on Android: the engine
+    opens its sign-in page as such a popup, sees the page go to the
+    extension's redirect address (`summitExtensionsRefuseNavigation`), answers
+    the extension and closes the popup's window, which closes the tab.
+    Closing the tab first cancels the sign-in.
+  - Refused with errors extensions can catch: window state (the one window is
+    placed by Android), sidebars (`isOpen` is false, `close` does nothing),
+    tab groups and developer tools pages.
+  - `runtime.getPlatformInfo().os` is `"android"` (the engine's
+    `OS(ANDROID)`), so extensions take their mobile layouts.
+  - `contextualIdentities` stays refused ("disabled"): the app has no
+    containers, nor has Firefox for Android.
+  - `browser_specific_settings.gecko_android`: the approval dialog says
+    whether a Firefox package was made for Firefox for Android too (it has
+    `gecko_android`) or only for Firefox on computers (only `gecko`). Its
+    version ranges are not checked, as `gecko`'s are not: Summit is not Gecko.
 - Every tab is a tab to extensions: one without a live page (discarded, or
   restored and not shown) keeps an empty placeholder page that never loads and
   costs no web process, reported with its address and title as air/OS's
@@ -352,14 +392,29 @@ for those three). Still to do:
 1. Native messaging has no Android counterpart (as Safari extensions' native
    parts have none). `chrome.downloads` works: extensions' downloads go to
    `extensions/downloads` beside their storage (the engine's download registry,
-   as on air/OS; pages' own downloads stay the app's), and the finished file
+   as on air/OS; pages' own downloads are the app's, reported below), and the finished file
    is also put in the shared Downloads; `open` opens it in the app for its
    type, `show` opens the system's Downloads.
+   Pages' own downloads (not private tabs') are in `chrome.downloads` too
+   (`pageDownload`): started, progress at most twice a second, finished,
+   their file the shared Downloads' copy; `downloads.cancel` stops one
+   (`wxdc`). `downloads.getFileIcon` draws the icon of the app that opens the
+   file's type, and `setUiOptions({enabled: false})` stops the download
+   toasts while the extension is loaded.
+   `proxy.settings` applies the controlling extension's value
+   (`ProxyFromExtension`) to the normal tabs' session, and the private value
+   to the private tabs' session (`webkit_network_session_set_proxy_settings`;
+   PAC scripts and automatic detection are not followed).
+   `notifications` show the extension's `iconUrl` (a file of its package or a
+   `data:` address) as the large icon, and swiping one away is
+   `notifications.onClosed` with `byUser` true.
    `cookies.onChanged` works on libsoup (`USE(SUMMIT_COOKIE_CHANGES)`: the
    jar's changes with their causes, as on air/OS's curl), and the cookies
    API finds soup's cookies (their unpartitioned key is null, not empty).
    `idle` reports what the app sees: its own touches and keys (an idle
-   state while another app is used) and the screen lock. `tabs.captureVisibleTab` (the
+   state while another app is used) and the screen lock. Android gives apps
+   no input of the whole system (only an accessibility service could see
+   it), so this stays: the screen going off is `locked`. `tabs.captureVisibleTab` (the
    page's snapshot) and `chrome.debugger`'s `Input.dispatchMouseEvent` and
    `Input.dispatchKeyEvent` (WPE events, as WebDriver's) work: a test
    extension's click focused an input, its keys typed into it and its

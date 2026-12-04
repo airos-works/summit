@@ -301,6 +301,12 @@ void BrowserWindow::changeEvent(QEvent* event)
     // Extensions act in the window last used.
     if (event->type() == QEvent::ActivationChange && isActiveWindow() && m_model)
         browser().windowFocused(*m_model);
+    // windows.Window.state, as the desktop changes it.
+    if (event->type() == QEvent::WindowStateChange && m_model) {
+        auto state = windowState();
+        m_model->setState(state & Qt::WindowFullScreen ? "fullscreen" : state & Qt::WindowMinimized ? "minimized"
+                : state & Qt::WindowMaximized ? "maximized" : "normal");
+    }
     QMainWindow::changeEvent(event);
 }
 
@@ -559,6 +565,8 @@ void BrowserWindow::updateToolbar()
     QString title = tab ? qt(tab->displayTitle()) : QStringLiteral("Summit");
     if (m_model && m_model->isPrivate())
         title += QStringLiteral(" — Private");
+    if (m_model)
+        title = qt(m_model->titlePreface()) + title;
     setWindowTitle(title);
 }
 
@@ -591,6 +599,11 @@ void BrowserWindow::updateTab(Tab& tab)
     m_tabBar->setTabToolTip(index, qt(tab.displayTitle()));
     QIcon icon = tab.loading() ? QIcon::fromTheme(QStringLiteral("view-refresh")) : iconFor(tab.icon());
     m_tabBar->setTabIcon(index, icon);
+    // A pinned tab: its icon only, and no close button.
+    if (tab.pinned())
+        m_tabBar->setTabText(index, QString());
+    if (auto* close = m_tabBar->tabButton(index, QTabBar::RightSide))
+        close->setVisible(!tab.pinned());
 }
 
 // ---------------------------------------------------------------- address field
@@ -868,6 +881,14 @@ void BrowserWindow::tabMoved(Tab& tab, size_t index)
     m_updatingTabs = false;
 }
 
+void BrowserWindow::windowChromeChanged()
+{
+    // A pop-up window (windows.create type "popup") has no tab strip.
+    if (m_model)
+        m_tabBar->setVisible(m_model->type() != "popup" && !isFullScreen());
+    updateToolbar();
+}
+
 void BrowserWindow::windowEmptied()
 {
     QTimer::singleShot(0, this, &QWidget::close);
@@ -877,7 +898,7 @@ void BrowserWindow::fullscreenChanged(Tab&, bool fullscreen)
 {
     menuBar()->setVisible(!fullscreen);
     m_toolbar->setVisible(!fullscreen);
-    m_tabBar->setVisible(!fullscreen);
+    m_tabBar->setVisible(!fullscreen && (!m_model || m_model->type() != "popup"));
     statusBar()->setVisible(!fullscreen && !statusBar()->currentMessage().isEmpty());
     if (fullscreen)
         setWindowState(windowState() | Qt::WindowFullScreen);
@@ -1141,12 +1162,10 @@ bool BrowserWindow::showContextMenu(ContextMenuInfo& info)
         menu->addSeparator();
         addExtensionMenus(menu, info.extensionMenus);
     }
-    if (!info.tab->isPrivate()) {
-        // menus.onHidden, after the item chosen (if any) was performed.
-        connect(menu, &QMenu::aboutToHide, this, [] {
-            QTimer::singleShot(0, [] { browser().extensions().contextMenuClosed(); });
-        });
-    }
+    // menus.onHidden, after the item chosen (if any) was performed.
+    connect(menu, &QMenu::aboutToHide, this, [] {
+        QTimer::singleShot(0, [] { browser().extensions().contextMenuClosed(); });
+    });
     menu->popup(page->mapToGlobal(page->lastPointer().toPoint()));
     return true;
 }

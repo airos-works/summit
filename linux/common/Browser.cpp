@@ -160,11 +160,18 @@ void Window::select(Tab& tab)
 void Window::close(Tab& tab)
 {
     auto index = indexOf(tab);
-    if (!index)
+    if (!index || fRemoving == &tab)
         return;
+    // A tab the person or an extension closed (not its window's last tabs
+    // as the window goes): sessions.getRecentlyClosed.
+    if (!fPrivate && !fClosing && !fBrowser->fQuitting && !tab.fUrl.empty())
+        fBrowser->recordClosed({ summit::PageRecord { tab.fUrl, tab.fTitle } }, false, *index);
     bool wasSelected = fSelected == &tab;
-    if (fDelegate)
+    if (fDelegate) {
+        fRemoving = &tab;
         fDelegate->tabRemoving(tab);
+        fRemoving = nullptr;
+    }
     fBrowser->destroyPage(tab, false);
     auto owned = std::move(fTabs[*index]);
     fTabs.erase(fTabs.begin() + *index);
@@ -173,8 +180,9 @@ void Window::close(Tab& tab)
         if (!fTabs.empty()) {
             // The tab to the right, as other browsers do, or else the last.
             // A tab its opener made goes back to the opener.
-            Tab* next = nullptr;
-            if (owned->fOpenerId)
+            // An extension's successor (Firefox's successorTabId) first.
+            Tab* next = owned->fSuccessor ? find(owned->fSuccessor) : nullptr;
+            if (!next && owned->fOpenerId)
                 next = find(owned->fOpenerId);
             if (!next)
                 next = fTabs[std::min(*index, fTabs.size() - 1)].get();
@@ -196,12 +204,42 @@ void Window::closeAll()
     fClosing = false;
 }
 
+void Window::setType(const std::string& type)
+{
+    if (type == fType || (type != "normal" && type != "popup"))
+        return;
+    fType = type;
+    if (fDelegate)
+        fDelegate->windowChromeChanged();
+    fBrowser->tabsChanged();
+}
+
+void Window::setState(const std::string& state)
+{
+    if (state == fState)
+        return;
+    fState = state;
+    fBrowser->tabsChanged();
+}
+
+void Window::setTitlePreface(const std::string& preface)
+{
+    if (preface == fTitlePreface)
+        return;
+    fTitlePreface = preface;
+    if (fDelegate)
+        fDelegate->windowChromeChanged();
+}
+
 void Window::move(Tab& tab, size_t index)
 {
     auto from = indexOf(tab);
     if (!from)
         return;
     index = std::min(index, fTabs.size() - 1);
+    // Pinned tabs stay first, the others after them.
+    size_t pinned = std::count_if(fTabs.begin(), fTabs.end(), [](auto& other) { return other->fPinned; });
+    index = tab.fPinned ? std::min(index, pinned - 1) : std::max(index, pinned);
     if (*from == index)
         return;
     auto owned = std::move(fTabs[*from]);
@@ -334,6 +372,10 @@ WebKitNetworkSession* Browser::session(bool isPrivate)
         g_signal_connect(session, "download-started", G_CALLBACK((+[](WebKitNetworkSession* session, WebKitDownload* download, Browser* browser) {
             g_signal_connect(download, "decide-destination", G_CALLBACK((+[](WebKitDownload* download, const char* suggested, Browser* browser) -> gboolean {
                 std::filesystem::path dir = browser->downloadDirectory();
+                // A new account may have no Downloads folder yet: WebKit
+                // fails the download rather than make it.
+                std::error_code ignored;
+                std::filesystem::create_directories(dir, ignored);
                 std::string name = suggested && *suggested ? suggested : "download";
                 // Never over an existing file: "name (2).ext".
                 std::filesystem::path target = dir / name;
@@ -350,6 +392,9 @@ WebKitNetworkSession* Browser::session(bool isPrivate)
         if (!fPrivateSession) {
             fPrivateSession = webkit_network_session_new_ephemeral();
             applyCommon(fPrivateSession);
+            // The extensions allowed in private browsing serve its pages too.
+            if (fExtensions)
+                fExtensions->privateSessionCreated(fPrivateSession);
         }
         return fPrivateSession;
     }
@@ -434,6 +479,8 @@ void Browser::saveSession()
             session.tabs.push_back(page);
             if (tab.get() == window->selected())
                 session.selected = session.tabs.size() - 1;
+            if (tab->fPinned)
+                ++session.pinned;
         }
         windows.push_back(std::move(session));
     }
@@ -485,6 +532,12 @@ void Browser::closeWindow(Window& window)
         }
         saveSession();
     }
+    if (!window.isPrivate() && !fQuitting && !window.tabs().empty()) {
+        std::vector<summit::PageRecord> pages;
+        for (auto& tab : window.tabs())
+            pages.push_back({ tab->url(), tab->title() });
+        recordClosed(std::move(pages), true, 0);
+    }
     if (fExtensions)
         fExtensions->windowClosed(window);
     window.fDelegate = nullptr;
@@ -505,6 +558,8 @@ void Browser::endPrivateBrowsing()
     // The private session goes with its last window, taking its cookies,
     // storage and cache with it.
     g_clear_object(&fPrivateSession);
+    if (fExtensions)
+        fExtensions->privateSessionCreated(nullptr);
 }
 
 Tab& Browser::insertTab(Window& window, std::unique_ptr<Tab> owned, size_t index, bool select)
@@ -569,11 +624,11 @@ WebKitWebView* Browser::makeView(bool isPrivate)
 
 void Browser::ensurePlaceholder(Tab& tab)
 {
-    if (tab.fView || tab.fPlaceholder || tab.fPrivate)
+    if (tab.fView || tab.fPlaceholder)
         return;
     if (fExtensions)
         fExtensions->preparePage(std::string());
-    tab.fPlaceholder = makeView(false);
+    tab.fPlaceholder = makeView(tab.fPrivate);
 }
 
 // ---------------------------------------------------------------- pages
@@ -727,6 +782,116 @@ void Browser::discard(Tab& tab)
     tabsChanged();
 }
 
+void Browser::setPinned(Tab& tab, bool pinned)
+{
+    if (tab.fPinned == pinned)
+        return;
+    Window& window = tab.window();
+    // To the end of the pinned tabs, or to the start of the others.
+    size_t others = std::count_if(window.fTabs.begin(), window.fTabs.end(), [](auto& other) { return other->fPinned; });
+    tab.fPinned = pinned;
+    window.move(tab, pinned ? others : others - 1);
+    if (window.fDelegate)
+        window.fDelegate->tabPinnedChanged(tab);
+    if (fExtensions)
+        fExtensions->tabPinnedChanged(tab);
+    tabsChanged();
+    saveSoon();
+}
+
+bool Browser::transferTab(Tab& tab, Window& target, size_t index)
+{
+    Window& source = tab.window();
+    if (&source == &target)
+        return true;
+    if (source.fPrivate != target.fPrivate || target.fClosing || source.fClosing)
+        return false;
+    auto position = source.indexOf(tab);
+    if (!position)
+        return false;
+    // Out of the source window first (its interface no longer finds it),
+    // keeping the page: the target window's interface shows it.
+    bool wasSelected = source.fSelected == &tab;
+    if (tab.fView && source.fDelegate)
+        source.fDelegate->pageDestroying(tab);
+    auto owned = std::move(source.fTabs[*position]);
+    source.fTabs.erase(source.fTabs.begin() + *position);
+    if (source.fDelegate)
+        source.fDelegate->tabRemoving(tab);
+    tab.interfaceData = nullptr;
+    if (wasSelected) {
+        source.fSelected = nullptr;
+        if (!source.fTabs.empty())
+            source.select(*source.fTabs[std::min(*position, source.fTabs.size() - 1)]);
+    }
+    tab.fWindow = &target;
+    tab.fPinned = false;
+    size_t pinned = std::count_if(target.fTabs.begin(), target.fTabs.end(), [](auto& other) { return other->fPinned; });
+    index = std::clamp(index, pinned, target.fTabs.size());
+    target.fTabs.insert(target.fTabs.begin() + index, std::move(owned));
+    if (target.fDelegate) {
+        target.fDelegate->tabInserted(tab, index);
+        if (tab.fView)
+            target.fDelegate->pageCreated(tab);
+    }
+    if (source.fTabs.empty() && source.fDelegate)
+        source.fDelegate->windowEmptied();
+    tabsChanged();
+    saveSoon();
+    return true;
+}
+
+void Browser::recordClosed(std::vector<summit::PageRecord> tabs, bool window, size_t index)
+{
+    if (tabs.empty())
+        return;
+    fClosed.push_back({ fNextClosed++, NowSeconds(), std::move(tabs), window, index });
+    if (fClosed.size() > 25)
+        fClosed.erase(fClosed.begin());
+    if (fExtensions)
+        fExtensions->sessionsChanged();
+}
+
+std::optional<ClosedSession> Browser::takeClosed(uint64_t id)
+{
+    auto found = std::find_if(fClosed.rbegin(), fClosed.rend(), [&](auto& session) { return !id || session.id == id; });
+    if (found == fClosed.rend())
+        return std::nullopt;
+    ClosedSession taken = *found;
+    fClosed.erase(std::next(found).base());
+    if (fExtensions)
+        fExtensions->sessionsChanged();
+    return taken;
+}
+
+void Browser::reopen(const ClosedSession& session, Window* window)
+{
+    if (session.window) {
+        Window* made = windowFactory ? windowFactory(false) : nullptr;
+        if (!made)
+            return;
+        bool select = true;
+        for (auto& page : session.tabs) {
+            openTab(*made, page.url, select);
+            select = false;
+        }
+        return;
+    }
+    if (!window || window->isPrivate()) {
+        window = fFocused && !fFocused->isPrivate() ? fFocused : nullptr;
+        for (auto& candidate : fWindows) {
+            if (!window && !candidate->isPrivate())
+                window = candidate.get();
+        }
+    }
+    if (!window && windowFactory)
+        window = windowFactory(false);
+    if (!window || session.tabs.empty())
+        return;
+    Tab& tab = openTab(*window, session.tabs.front().url, true);
+    window->move(tab, session.index);
+}
+
 void Browser::enforceBudget(Tab& keep)
 {
     // A page made in the last half minute (a tab a page opened in the
@@ -735,7 +900,9 @@ void Browser::enforceBudget(Tab& keep)
     std::vector<Tab*> live;
     for (auto& window : fWindows) {
         for (auto& tab : window->tabs()) {
-            if (tab->fView && tab.get() != &keep && tab.get() != window->selected() && now - tab->fPageCreated >= kNewPageGraceMs)
+            // tabs.update({autoDiscardable: false}) keeps a tab's page too.
+            if (tab->fView && tab.get() != &keep && tab.get() != window->selected() && now - tab->fPageCreated >= kNewPageGraceMs
+                && tab->fAutoDiscardable)
                 live.push_back(tab.get());
         }
     }
@@ -1239,8 +1406,9 @@ void Browser::configurePage(Tab& tab)
         if (webkit_hit_test_result_context_is_media(hit))
             info.mediaUrl = webkit_hit_test_result_get_media_uri(hit) ?: "";
         info.editable = webkit_hit_test_result_context_is_editable(hit);
-        if (!tab->fPrivate)
-            info.extensionMenus = Browser::shared().fExtensions->contextMenuItems();
+        // Private windows' pages too: the engine leaves out the extensions
+        // not allowed in private browsing.
+        info.extensionMenus = Browser::shared().fExtensions->contextMenuItems();
         // WPE gives the menu's position in its event (WPEEvent); the
         // interface uses the pointer's last position.
         return delegate->showContextMenu(info);

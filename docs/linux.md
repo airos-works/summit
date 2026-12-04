@@ -95,9 +95,34 @@ Add-ons (the Add to Summit card), or from a `.crx`, `.xpi` or `.zip` file
 approves what it asks for. Its toolbar button sits left of the bookmark star,
 and its popup opens under it. Notifications from extensions go through the
 desktop's notification service, and `chrome.idle` follows the desktop's screen
-lock. Extensions see the tabs of normal windows; private windows use a
-session of their own, without extensions. `SUMMIT_EXTENSIONS_DEBUG=1` logs
-the engine's messages.
+lock; a notification the person dismisses fires `onClosed` with `byUser`.
+Private windows use a session of their own: the extensions switched to "Run in
+private windows" in the list see their tabs (as incognito) and may open private
+windows; the others do not. `SUMMIT_EXTENSIONS_DEBUG=1` logs the engine's
+messages.
+
+- Native messaging: a host's manifest is looked for in
+  `~/.config/summit/NativeMessagingHosts` and `/etc/summit/native-messaging-hosts`
+  (either format), then where Chrome and Chromium look for a Chrome package
+  (`~/.config/google-chrome/NativeMessagingHosts`,
+  `~/.config/chromium/NativeMessagingHosts`, `/etc/opt/chrome/...`,
+  `/etc/chromium/...`; `allowed_origins`) and where Firefox looks for a Firefox
+  one (`~/.mozilla/native-messaging-hosts`, `/usr/lib/mozilla/...`,
+  `/usr/lib64/mozilla/...`; `allowed_extensions`). The first manifest found
+  for a name decides; the host gets the origin (Chrome) or the manifest path
+  and add-on ID (Firefox) as arguments.
+- Answered by the browser: tabs (moving between windows of the same kind,
+  pinning; pinned tabs are kept across restarts), sessions (the last 25 tabs
+  and windows closed), browsingData (WebKit's website data, with `since` and
+  host filters; history; the downloads list; no passwords or form data),
+  downloads (pages' downloads appear in `chrome.downloads` and can be
+  cancelled; `getFileIcon` uses the icon theme; `setUiOptions` keeps the
+  downloads panel from opening), proxy.settings (fixed servers and SOCKS
+  through libsoup; not PAC scripts) and management (from the extension list;
+  uninstalling another extension asks first).
+- Refused with an error: Reader view, tab groups, the sidebar, devtools
+  panels and containers (`contextualIdentities`): Summit for Linux has none of
+  these.
 
 ## Sandbox
 
@@ -175,6 +200,17 @@ VP9 video play side by side without dropped frames, decoded on the CPU (about
 two cores). The card's VA-API decoders (H.264, MPEG-2, VC-1) crash GStreamer
 on their own (`vah264dec ! fakesink`), so Summit leaves them out on nouveau
 (above).
+
+Extensions: the fixture `tests/fixtures/extensions/ports-linux-398` (with its
+native messaging hosts, installed by `host/install.sh`) runs in the build
+container under a headless weston with both interfaces, installed at startup
+with `SUMMIT_TEST_INSTALL=<package>` (and `SUMMIT_TEST_INSTALL_PRIVATE=1` to
+allow it in private windows). Its background page reports each step to a
+local server: native messaging in the three places, pinning, moving a tab to
+another window, sessions, browsingData, page downloads and `getFileIcon`,
+management, a proxy, a private window and the refusals. The KDE interface
+needs `qt6-wayland` in the container. Not covered there: notifications (no
+notification service in the container) and `onClosed` with `byUser`.
 
 Not tested yet: VA-API on Intel and AMD, NVDEC with NVIDIA's driver, V4L2 on
 ARM boards.

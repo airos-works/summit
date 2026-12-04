@@ -8,8 +8,11 @@
 #include "core/Address.h"
 #include "core/ExtensionBrowserData.h"
 #include "core/ExtensionIdentity.h"
+#include "core/ExtensionManagement.h"
+#include "core/ExtensionPackage.h"
 #include "core/ExtensionStore.h"
 #include "core/ExtensionStoreDownload.h"
+#include "core/NetworkSettings.h"
 #include "core/StoreOffer.h"
 
 #include <gio/gio.h>
@@ -18,6 +21,8 @@
 #include <algorithm>
 #include <charconv>
 #include <cmath>
+#include <cstring>
+#include <ctime>
 #include <random>
 #include <thread>
 
@@ -28,6 +33,7 @@ typedef void (*WebKitSummitExtensionsSink)(const char* json, void* userData);
 void webkit_summit_extensions_initialize(WebKitNetworkSession*, const char* storageDirectory, WebKitSummitExtensionsSink, void* userData);
 guint64 webkit_summit_extensions_page_identifier(WebKitWebView*);
 char* webkit_summit_extensions_request(const char* json);
+void webkit_summit_extensions_attach_private_session(WebKitNetworkSession*);
 }
 
 namespace summit::desktop {
@@ -52,6 +58,8 @@ constexpr uint32_t kPopupClose = FourCC("wxpc");
 constexpr uint32_t kNotification = FourCC("wxno");
 constexpr uint32_t kContextMenuRefresh = FourCC("wxcm");
 constexpr uint32_t kDownloadOpen = FourCC("wxdo");
+constexpr uint32_t kDownloadCancel = FourCC("wxdc");
+constexpr uint32_t kProxyChanged = FourCC("wxpx");
 // UIProcess/API/haiku/WebKitContext.h.
 constexpr uint32_t kBrowserCommand = FourCC("wbcm");
 constexpr uint32_t kExternalNavigationRequested = 2003138670;
@@ -61,7 +69,8 @@ namespace command {
 enum : int {
     OpenTab = 1, CloseTabs, ActivateTab, NavigateTab, ReloadTab, GoBack, GoForward, OpenWindow, CloseWindow,
     FocusWindow, SetWindowState, MoveTab, SetZoom, SetPinned, SetWindowFrame, History, Bookmarks, Search,
-    BrowsingData, Sessions, DiscardTab, SetReader, DetectLanguage, Sidebar, DownloadsUI, DevTools, TabGroups, Favicon
+    BrowsingData, Sessions, DiscardTab, SetReader, DetectLanguage, Sidebar, DownloadsUI, DevTools, TabGroups, Favicon,
+    Management, Tabs
 };
 }
 static_assert(kBrowserCommand == 2002936685);
@@ -325,6 +334,8 @@ void Extensions::start(WebKitNetworkSession* session, const fs::path& storage, c
     sInstance = this;
     webkit_summit_extensions_initialize(session, storage.c_str(), &Extensions::sink, this);
     fReady = true;
+    if (fPrivateSession)
+        privateSessionCreated(fPrivateSession);
 
     // The secret the store card's links carry (hex, as ParseStoreOfferLink wants).
     std::random_device random;
@@ -354,7 +365,7 @@ void Extensions::start(WebKitNetworkSession* session, const fs::path& storage, c
                     return;
                 guint32 id = 0, reason = 0;
                 g_variant_get(parameters, "(uu)", &id, &reason);
-                static_cast<Extensions*>(self)->fNotifications.erase(id);
+                static_cast<Extensions*>(self)->notificationClosed(id, reason);
             }, this, nullptr));
     }
 
@@ -368,6 +379,14 @@ void Extensions::start(WebKitNetworkSession* session, const fs::path& storage, c
             extension.error = "Turned off";
     }
     loadNextAtStartup();
+    // Tests: SUMMIT_TEST_INSTALL names a package (.zip, .crx, .xpi) added at
+    // startup without the approval dialog (SUMMIT_TEST_INSTALL_PRIVATE=1: and
+    // allowed in private windows). For automated runs only.
+    if (const char* package = g_getenv("SUMMIT_TEST_INSTALL"); package && *package) {
+        fTestInstall = true;
+        g_message("Summit: test install of %s", package);
+        install(package, nullptr);
+    }
 }
 
 void Extensions::sink(const char* text, void*)
@@ -575,6 +594,11 @@ void Extensions::prepareStaged(const json& staged)
         pending.source = store == "Chrome Web Store" ? "chrome" : store == "Firefox Add-ons" ? "firefox" : "";
         fPending = std::move(pending);
         setStatus({ });
+        // Tests (SUMMIT_TEST_INSTALL): added without asking.
+        if (fTestInstall) {
+            approve(true);
+            return;
+        }
         Window* window = windowById(fApprovalWindow);
         if (!window || !window->delegate())
             window = currentWindow();
@@ -635,6 +659,13 @@ void Extensions::approve(bool allow)
         if (auto* extension = findInstalled(identifier)) {
             extension->loaded = true;
             extension->error.clear();
+            extension->baseURL = Text(reply, "base_url");
+            reportExtensionChange("installed", *extension);
+        }
+        if (fTestInstall) {
+            fTestInstall = false;
+            if (g_getenv("SUMMIT_TEST_INSTALL_PRIVATE"))
+                setAllowedInPrivate(identifier, true);
         }
         // The stores' cards now offer to manage it.
         for (auto& window : fBrowser.windows()) {
@@ -750,6 +781,7 @@ void Extensions::loadInstalled(const std::string& identifier, std::function<void
         call(load, [this, identifier, done](const json& reply) {
             if (auto* extension = findInstalled(identifier)) {
                 extension->loaded = !Error(reply);
+                extension->baseURL = Text(reply, "base_url");
                 extension->error = extension->loaded ? std::string() : "Could not be loaded: " + Describe(reply);
                 if (!extension->loaded)
                     g_warning("Summit: extension %s: %s", extension->name.c_str(), extension->error.c_str());
@@ -770,7 +802,9 @@ void Extensions::remove(const std::string& identifier)
     if (!extension)
         return;
     std::string name = extension->name;
-    call({ { "op", "unload" }, { "extension", identifier } }, [this, identifier, name](const json&) {
+    std::string uninstallURL = extension->entry.uninstallURL;
+    fDownloadUIHidden.erase(identifier);
+    call({ { "op", "unload" }, { "extension", identifier } }, [this, identifier, name, uninstallURL](const json&) {
         std::string package, path, error;
         std::vector<summit::InstalledExtension> entries;
         if (fCatalog->Load(entries, error)) {
@@ -788,6 +822,12 @@ void Extensions::remove(const std::string& identifier)
         if (!forgotten) {
             setStatus(name + " could not be removed: " + error);
             return;
+        }
+        // management.onUninstalled, and runtime.setUninstallURL's page.
+        call({ { "op", "extensionsChanged" }, { "event", "uninstalled" }, { "extension", identifier }, { "json", json(identifier).dump() } });
+        if (!uninstallURL.empty()) {
+            if (Window* window = currentWindow())
+                fBrowser.openTab(*window, uninstallURL, true);
         }
         call({ { "op", "removeData" }, { "extension", identifier }, { "package", path } }, [this, name, package](const json& removed) {
             std::string error;
@@ -852,8 +892,9 @@ Window* Extensions::windowNamed(const json& fields, const char* field) const
     const json* value = First(fields, field);
     if (!value || !value->is_object())
         return nullptr;
-    Window* window = windowById(ParseUnsigned(OptionString(*value, "target")));
-    return window && !window->isPrivate() ? window : nullptr;
+    // Private windows too: the engine shows them only to the extensions
+    // allowed in private browsing.
+    return windowById(ParseUnsigned(OptionString(*value, "target")));
 }
 
 Window* Extensions::currentWindow() const
@@ -879,9 +920,10 @@ void Extensions::syncTabsSoon()
     }, this, nullptr);
 }
 
-// Tells the engine which tabs each normal window has (BWebKitContext::SetBrowserWindowTabs).
-// Private windows' pages use the private session, which has no extensions.
-void Extensions::syncTabs()
+// Tells the engine which tabs each window has (BWebKitContext::SetBrowserWindowTabs).
+// Private windows' pages are the private session's, which the extensions
+// allowed in private browsing serve too (privateSessionCreated).
+void Extensions::syncTabs(Window* first)
 {
     if (fSyncSource) {
         g_source_remove(fSyncSource);
@@ -893,9 +935,14 @@ void Extensions::syncTabs()
     // has a placeholder page (never loaded) that names it.
     bool running = std::any_of(fInstalled.begin(), fInstalled.end(), [](auto& extension) { return extension.loaded; });
     Window* focused = currentWindow();
+    std::vector<Window*> order;
+    if (first)
+        order.push_back(first);
     for (auto& window : fBrowser.windows()) {
-        if (window->isPrivate())
-            continue;
+        if (window.get() != first)
+            order.push_back(window.get());
+    }
+    for (Window* window : order) {
         json pages = json::array();
         uint64_t active = 0;
         for (auto& owned : window->tabs()) {
@@ -914,12 +961,26 @@ void Extensions::syncTabs()
                     g_warning("Summit: setTabDiscarded: %s", reply.dump().c_str());
                 tab.fReportedDiscarded = discarded;
             }
+            // BWebKitContext::SetBrowserTabPinned: a page made since (the
+            // tab's page replaced) is told again.
+            if (uint64_t pinned = tab.pinned() ? id : 0; pinned != tab.fReportedPinned) {
+                if (tab.fReportedPinned && tab.fReportedPinned != id)
+                    call({ { "op", "setTabPinned" }, { "page", std::to_string(tab.fReportedPinned) }, { "pinned", false } });
+                call({ { "op", "setTabPinned" }, { "page", std::to_string(id) }, { "pinned", tab.pinned() } });
+                tab.fReportedPinned = pinned;
+            }
             pages.push_back(std::to_string(id));
             if (&tab == window->selected())
                 active = id;
         }
         call({ { "op", "setWindowTabs" }, { "window", std::to_string(window->id()) }, { "pages", pages },
-            { "active", std::to_string(active) }, { "focused", window.get() == focused } });
+            { "active", std::to_string(active) }, { "focused", window == focused } });
+        // BWebKitContext::SetBrowserWindowProperties: windows.Window type and state.
+        if (auto properties = window->type() + "/" + window->state(); properties != window->fReportedProperties) {
+            call({ { "op", "setWindowProperties" }, { "window", std::to_string(window->id()) }, { "type", window->type() },
+                { "state", window->state() } });
+            window->fReportedProperties = properties;
+        }
         // The actions are those of the shown tab.
         if (fReportedActive[window->id()] != active) {
             fReportedActive[window->id()] = active;
@@ -936,7 +997,7 @@ void Extensions::windowClosed(Window& window)
     }
     fActions.erase(window.id());
     fReportedActive.erase(window.id());
-    if (fReady && !window.isPrivate())
+    if (fReady)
         call({ { "op", "setWindowTabs" }, { "window", std::to_string(window.id()) }, { "pages", json::array() } });
 }
 
@@ -1082,10 +1143,8 @@ const std::vector<Extensions::Action>& Extensions::actions(const Window& window)
 
 void Extensions::refreshActions()
 {
-    for (auto& window : fBrowser.windows()) {
-        if (!window->isPrivate())
-            refreshActions(*window);
-    }
+    for (auto& window : fBrowser.windows())
+        refreshActions(*window);
 }
 
 void Extensions::refreshActions(Window& window)
@@ -1128,7 +1187,7 @@ void Extensions::refreshActions(Window& window)
 
 void Extensions::activate(const Action& action, Window& window)
 {
-    if (!fReady || window.isPrivate())
+    if (!fReady)
         return;
     uint64_t page = window.selected() ? pageOf(*window.selected()) : 0;
     call({ { "op", "activateAction" }, { "extension", action.extension }, { "window", std::to_string(window.id()) },
@@ -1140,7 +1199,7 @@ void Extensions::activate(const Action& action, Window& window)
 
 void Extensions::performCommand(const std::string& extension, const std::string& command, Window& window)
 {
-    if (fReady && !window.isPrivate())
+    if (fReady)
         call({ { "op", "performCommand" }, { "extension", extension }, { "command", command }, { "window", std::to_string(window.id()) } });
 }
 
@@ -1503,11 +1562,15 @@ void Extensions::onEvent(const json& event)
     } else if (target == kDownloadsTarget) {
         if (what == kDownloadOpen)
             openDownload(fields);
+        else if (what == kDownloadCancel)
+            fBrowser.downloads().cancel(Unsigned(fields, "download"));
         else if (what == kDownloadFinished && Integer(fields, "result", -1) == kDownloadSucceeded)
             g_message("Summit: an extension downloaded %s", Text(fields, "path").c_str());
     } else if (target == kBrowserTarget) {
         if (what == kBrowserCommand)
             browserCommand(fields);
+        else if (what == kProxyChanged)
+            applyProxy(fields);
         else if (what == kExternalNavigationRequested) {
             // A page made for an extension went to a web page: a normal page shows it.
             uint64_t page = Unsigned(fields, "page_identifier");
@@ -1613,11 +1676,9 @@ void Extensions::browserCommand(const json& fields)
         return;
     }
     case command::OpenWindow: {
-        if (Bool(fields, "private")) {
-            respond("B_NOT_SUPPORTED", { }, "Extensions cannot open private windows in Summit for Linux.");
-            return;
-        }
-        Window* window = fBrowser.windowFactory ? fBrowser.windowFactory(false) : nullptr;
+        // A private window for an extension allowed in private browsing (the
+        // engine refuses the others).
+        Window* window = fBrowser.windowFactory ? fBrowser.windowFactory(Bool(fields, "private")) : nullptr;
         if (!window) {
             respond("B_ERROR", { }, "The window could not be opened.");
             return;
@@ -1635,6 +1696,11 @@ void Extensions::browserCommand(const json& fields)
             created.push_back(&fBrowser.openTab(*window, url, select));
             select = false;
         }
+        // windows.create({type: "popup"}): no tab strip; titlePreface.
+        if (auto type = Text(fields, "type"); type == "popup" || type == "panel")
+            window->setType("popup");
+        if (auto preface = Text(fields, "title_preface"); !preface.empty())
+            window->setTitlePreface(preface);
         double width = Double(fields, "width", NAN), height = Double(fields, "height", NAN);
         if (window->delegate()) {
             if (!std::isnan(width) || !std::isnan(height))
@@ -1680,17 +1746,31 @@ void Extensions::browserCommand(const json& fields)
             return;
         }
         Window* target = windowNamed(fields, "target_window");
+        auto index = Integer(fields, "index", -1);
         if (target && target != &tab->window()) {
-            respond("B_NOT_SUPPORTED", { }, "Summit for Linux cannot move tabs between windows yet.");
+            // Into another window, with its page.
+            if (target->isPrivate() != tab->isPrivate()) {
+                respond("B_NOT_ALLOWED", { }, "Tabs cannot move between private and normal windows.");
+                return;
+            }
+            if (!fBrowser.transferTab(*tab, *target, index < 0 ? target->tabs().size() : static_cast<size_t>(index))) {
+                respond("B_ERROR", { }, "The tab could not be moved to that window.");
+                return;
+            }
+            syncTabs(target);
+            respond("B_OK");
             return;
         }
-        auto index = Integer(fields, "index", -1);
         tab->window().move(*tab, index < 0 ? tab->window().tabs().size() - 1 : static_cast<size_t>(index));
         syncTabs();
         respond("B_OK");
         return;
     }
     case command::SetZoom:
+        if (tab && tab->fZoomMode == "disabled") {
+            respond("B_NOT_ALLOWED", { }, "Zooming is turned off for this tab.");
+            return;
+        }
         if (tab) {
             double zoom = Double(fields, "zoom", 0);
             fBrowser.setZoom(*tab, zoom > 0 ? zoom : 1);
@@ -1747,6 +1827,54 @@ void Extensions::browserCommand(const json& fields)
     case command::DetectLanguage:
         respond("B_OK", { }, { }, summit::ExtensionDetectLanguageAnswer(Text(fields, "text")));
         return;
+    case command::SetPinned:
+        if (!tab) {
+            respond("B_ENTRY_NOT_FOUND", { }, "The tab is not open.");
+            return;
+        }
+        fBrowser.setPinned(*tab, Bool(fields, "pinned"));
+        syncTabs();
+        respond("B_OK");
+        return;
+    case command::SetReader:
+        respond("B_NOT_SUPPORTED", { }, "Summit for Linux has no Reader view.");
+        return;
+    case command::Sidebar:
+        respond("B_NOT_SUPPORTED", { }, "Summit for Linux has no sidebar.");
+        return;
+    case command::TabGroups:
+        respond("B_NOT_SUPPORTED", { }, "Summit for Linux has no tab groups.");
+        return;
+    case command::Tabs:
+        tabsCommand(fields, [this, identifier](const char* status, const std::string& data, const std::string& error) {
+            json request = { { "op", "respond" }, { "identifier", identifier }, { "status", status }, { "error", error }, { "pages", json::array() } };
+            if (!data.empty())
+                request["data"] = data;
+            call(request);
+        });
+        return;
+    case command::Sessions:
+    case command::BrowsingData:
+    case command::DownloadsUI:
+    case command::Management: {
+        // Answered here or later (a prompt, website data removal).
+        auto answer = [this, identifier](const char* status, const std::string& data, const std::string& error) {
+            json request = { { "op", "respond" }, { "identifier", identifier }, { "status", status }, { "error", error }, { "pages", json::array() } };
+            if (!data.empty())
+                request["data"] = data;
+            call(request);
+        };
+        auto which = Integer(fields, "command");
+        if (which == command::Sessions)
+            sessionsCommand(fields, answer);
+        else if (which == command::BrowsingData)
+            browsingDataCommand(fields, answer);
+        else if (which == command::DownloadsUI)
+            downloadsUICommand(fields, answer);
+        else
+            managementCommand(fields, answer);
+        return;
+    }
     // Chrome's favicon permission (chrome-extension://ID/_favicon/?pageUrl=): the icon tabs show.
     case command::Favicon: {
         auto pageUrl = Text(fields, "page_url");
@@ -1770,6 +1898,634 @@ void Extensions::browserCommand(const json& fields)
         respond("B_NOT_SUPPORTED", { }, "not supported on Linux yet");
         return;
     }
+}
+
+// ---------------------------------------------------------------- private windows
+
+void Extensions::privateSessionCreated(WebKitNetworkSession* session)
+{
+    fPrivateSession = session;
+    if (!fReady)
+        return;
+    // NULL: the private windows have gone, and their session.
+    if (!session) {
+        webkit_summit_extensions_attach_private_session(nullptr);
+        return;
+    }
+    webkit_summit_extensions_attach_private_session(session);
+    if (!fProxyPrivate.empty())
+        applyProxyTo(session, fProxyPrivate);
+}
+
+void Extensions::setAllowedInPrivate(const std::string& identifier, bool allowed)
+{
+    auto* extension = findInstalled(identifier);
+    if (!fReady || !extension || extension->entry.allowPrivateBrowsing == allowed)
+        return;
+    std::string error;
+    if (!fCatalog->SetAllowPrivateBrowsing(identifier, allowed, error)) {
+        setStatus(extension->name + ": " + error);
+        return;
+    }
+    extension->entry.allowPrivateBrowsing = allowed;
+    call({ { "op", "setPrivateAccess" }, { "extension", identifier }, { "allowed", allowed } });
+    notifyChanged();
+    syncTabs();
+    refreshActions();
+}
+
+// ---------------------------------------------------------------- tabs, sessions, downloads
+
+void Extensions::tabPinnedChanged(Tab&)
+{
+    syncTabsSoon();
+}
+
+void Extensions::sessionsChanged()
+{
+    if (fReady)
+        call({ { "op", "sessionsChanged" } });
+}
+
+void Extensions::pageDownload(const char* event, uint64_t id, const summit::DownloadRecord& record)
+{
+    if (!fReady || !id)
+        return;
+    using State = summit::DownloadStatus::State;
+    json request = { { "op", "pageDownload" }, { "event", event }, { "download", std::to_string(id) }, { "url", record.requestURL },
+        { "finalUrl", record.url }, { "path", record.path }, { "received", static_cast<double>(record.received) },
+        { "total", static_cast<double>(record.expected) } };
+    if (std::string_view(event) == "finished") {
+        request["result"] = record.state == State::Succeeded ? "succeeded" : record.state == State::Cancelled ? "cancelled" : "failed";
+        request["error"] = record.error;
+    }
+    call(request);
+}
+
+bool Extensions::downloadUIHidden() const
+{
+    return std::any_of(fDownloadUIHidden.begin(), fDownloadUIHidden.end(), [](auto& entry) { return entry.second; });
+}
+
+void Extensions::downloadsUICommand(const json& fields, Respond respond)
+{
+    // downloads.getFileIcon: the desktop's icon for the file's type.
+    if (auto path = Text(fields, "icon_path"); !path.empty()) {
+        int size = static_cast<int>(Integer(fields, "size", 32));
+        std::string dataURL = fBrowser.fileIcon ? fBrowser.fileIcon(path, size == 16 ? 16 : 32) : std::string();
+        respond("B_OK", json { { "dataURL", dataURL } }.dump(), { });
+        return;
+    }
+    // downloads.setUiOptions: while an extension keeps it off, new downloads
+    // do not open the downloads panel (the toolbar button stays).
+    fDownloadUIHidden[Text(fields, "extension_identifier")] = !Bool(fields, "enabled", true);
+    respond("B_OK", "null", { });
+}
+
+namespace {
+
+json SessionJSON(const ClosedSession& session)
+{
+    auto tab = [&](const summit::PageRecord& page, size_t index) {
+        return json { { "sessionId", std::to_string(session.id) }, { "url", page.url }, { "title", page.title }, { "index", index },
+            { "windowId", -1 }, { "active", false }, { "highlighted", false }, { "selected", false }, { "pinned", false },
+            { "incognito", false }, { "discarded", false }, { "autoDiscardable", true }, { "groupId", -1 } };
+    };
+    json result = { { "lastModified", session.time } };
+    if (!session.window) {
+        if (!session.tabs.empty())
+            result["tab"] = tab(session.tabs.front(), session.index);
+        return result;
+    }
+    json tabs = json::array();
+    for (size_t i = 0; i < session.tabs.size(); ++i) {
+        // A window's tabs are restored with it; their ids are the window's.
+        auto item = tab(session.tabs[i], i);
+        item.erase("sessionId");
+        tabs.push_back(std::move(item));
+    }
+    result["window"] = { { "sessionId", std::to_string(session.id) }, { "tabs", std::move(tabs) }, { "type", "normal" },
+        { "state", "normal" }, { "focused", false }, { "incognito", false }, { "alwaysOnTop", false } };
+    return result;
+}
+
+} // namespace
+
+// chrome.sessions: the tabs and windows closed recently (Browser::closedSessions).
+void Extensions::sessionsCommand(const json& fields, Respond respond)
+{
+    auto method = Text(fields, "method");
+    json arguments = json::parse(Text(fields, "arguments").empty() ? "{}" : Text(fields, "arguments"), nullptr, false);
+    if (!arguments.is_object()) {
+        respond("B_BAD_VALUE", { }, "Invalid arguments.");
+        return;
+    }
+    if (method == "getRecentlyClosed") {
+        double wanted = arguments.contains("maxResults") && arguments["maxResults"].is_number() ? arguments["maxResults"].get<double>() : 25;
+        size_t limit = static_cast<size_t>(std::clamp(wanted, 0.0, 25.0));
+        json sessions = json::array();
+        auto& closed = fBrowser.closedSessions();
+        for (auto it = closed.rbegin(); it != closed.rend() && sessions.size() < limit; ++it)
+            sessions.push_back(SessionJSON(*it));
+        respond("B_OK", sessions.dump(), { });
+        return;
+    }
+    if (method != "restore" && method != "forget") {
+        respond("B_NOT_SUPPORTED", { }, "sessions." + method + " is not supported.");
+        return;
+    }
+    std::string wanted = OptionString(arguments, "sessionId");
+    uint64_t id = wanted.empty() ? 0 : ParseUnsigned(wanted);
+    if (!wanted.empty() && !id) {
+        respond("B_BAD_VALUE", "null", "Could not find a session with that id.");
+        return;
+    }
+    auto taken = fBrowser.takeClosed(id);
+    if (!taken) {
+        respond("B_BAD_VALUE", "null", wanted.empty() ? "There are no recently closed sessions." : "Could not find a session with that id.");
+        return;
+    }
+    if (method == "forget") {
+        respond("B_OK", "null", { });
+        return;
+    }
+    fBrowser.reopen(*taken);
+    syncTabs();
+    taken->time = static_cast<int64_t>(std::time(nullptr));
+    respond("B_OK", SessionJSON(*taken).dump(), { });
+}
+
+// chrome.browsingData: the normal session's website data (WebKit's data
+// manager), the history and the downloads list.
+void Extensions::browsingDataCommand(const json& fields, Respond respond)
+{
+    auto method = Text(fields, "method");
+    json arguments = json::parse(Text(fields, "arguments").empty() ? "{}" : Text(fields, "arguments"), nullptr, false);
+    if (!arguments.is_object()) {
+        respond("B_BAD_VALUE", { }, "Invalid arguments.");
+        return;
+    }
+    static const std::map<std::string, unsigned> kSiteData {
+        { "cookies", WEBKIT_WEBSITE_DATA_COOKIES }, { "cache", WEBKIT_WEBSITE_DATA_DISK_CACHE | WEBKIT_WEBSITE_DATA_MEMORY_CACHE },
+        { "appcache", WEBKIT_WEBSITE_DATA_DISK_CACHE }, { "localStorage", WEBKIT_WEBSITE_DATA_LOCAL_STORAGE | WEBKIT_WEBSITE_DATA_SESSION_STORAGE },
+        { "indexedDB", WEBKIT_WEBSITE_DATA_INDEXEDDB_DATABASES }, { "serviceWorkers", WEBKIT_WEBSITE_DATA_SERVICE_WORKER_REGISTRATIONS },
+        { "cacheStorage", WEBKIT_WEBSITE_DATA_DOM_CACHE },
+    };
+    if (method == "settings") {
+        // Summit for Linux keeps no form history and no passwords.
+        json removable = json::object(), none = json::object();
+        for (const char* type : { "appcache", "cache", "cacheStorage", "cookies", "downloads", "fileSystems", "formData", "history",
+                 "indexedDB", "localStorage", "passwords", "pluginData", "serviceWorkers", "webSQL" }) {
+            removable[type] = strcmp(type, "passwords") && strcmp(type, "formData") && strcmp(type, "pluginData")
+                && strcmp(type, "fileSystems") && strcmp(type, "webSQL");
+            none[type] = false;
+        }
+        respond("B_OK", json { { "options", { { "since", 0 } } }, { "dataToRemove", none }, { "dataRemovalPermitted", removable } }.dump(), { });
+        return;
+    }
+    if (method != "remove") {
+        respond("B_NOT_SUPPORTED", { }, "browsingData." + method + " is not supported.");
+        return;
+    }
+    unsigned types = 0;
+    bool history = false, downloads = false;
+    for (auto& type : arguments.value("types", json::array())) {
+        std::string name = type.is_string() ? type.get<std::string>() : std::string();
+        if (name == "passwords") {
+            respond("B_BAD_VALUE", "null", "Summit for Linux keeps no passwords.");
+            return;
+        }
+        if (auto found = kSiteData.find(name); found != kSiteData.end())
+            types |= found->second;
+        history |= name == "history";
+        downloads |= name == "downloads";
+    }
+    std::vector<std::string> hosts, excluded;
+    for (auto& host : arguments.value("hosts", json::array()))
+        if (host.is_string()) hosts.push_back(host);
+    for (auto& host : arguments.value("excludeHosts", json::array()))
+        if (host.is_string()) excluded.push_back(host);
+    bool filtered = !hosts.empty() || !excluded.empty();
+    if (filtered && (history || downloads)) {
+        respond("B_BAD_VALUE", "null", "Origin filters only apply to cookies, caches and site storage.");
+        return;
+    }
+    double since = arguments.contains("since") && arguments["since"].is_number() ? arguments["since"].get<double>() : 0;
+    double now = static_cast<double>(g_get_real_time() / 1000);
+    if (history) {
+        DesktopProfileStore store(fBrowser);
+        auto answer = since > 0 ? summit::ExtensionHistoryCommand(store, "deleteRange", json { { "startTime", since }, { "endTime", now } }.dump())
+                                : summit::ExtensionHistoryCommand(store, "deleteAll", "{}");
+        for (auto& [kind, info] : answer.historyEvents)
+            call({ { "op", "historyChanged" }, { "event", kind }, { "json", info } });
+    }
+    if (downloads)
+        fBrowser.downloads().clear();
+    if (!types) {
+        respond("B_OK", "null", { });
+        return;
+    }
+    auto* manager = webkit_network_session_get_website_data_manager(fBrowser.session(false));
+    struct Removal {
+        std::weak_ptr<bool> alive;
+        Respond respond;
+        WebKitWebsiteDataManager* manager;
+        WebKitWebsiteDataTypes types;
+        std::vector<std::string> hosts, excluded;
+    };
+    auto* removal = new Removal { fAlive, std::move(respond), manager, static_cast<WebKitWebsiteDataTypes>(types), hosts, excluded };
+    auto finished = [](GObject* object, GAsyncResult* result, gpointer data) {
+        std::unique_ptr<Removal> removal(static_cast<Removal*>(data));
+        GError* error = nullptr;
+        // clear and remove finish alike.
+        bool done = webkit_website_data_manager_clear_finish(WEBKIT_WEBSITE_DATA_MANAGER(object), result, &error);
+        std::string message = error && error->message ? error->message : "The data could not be removed.";
+        g_clear_error(&error);
+        if (removal->alive.expired())
+            return;
+        removal->respond(done ? "B_OK" : "B_ERROR", "null", done ? std::string() : message);
+    };
+    if (!filtered) {
+        // Since a time: WebKit removes what changed in that span.
+        GTimeSpan span = since > 0 ? static_cast<GTimeSpan>(std::max(0.0, now - since) * 1000) : 0;
+        webkit_website_data_manager_clear(manager, removal->types, span, nullptr, finished, removal);
+        return;
+    }
+    // Only (or all but) these sites: WebKit names website data by domain.
+    webkit_website_data_manager_fetch(manager, removal->types, nullptr, [](GObject* object, GAsyncResult* result, gpointer data) {
+        auto* removal = static_cast<Removal*>(data);
+        auto* manager = WEBKIT_WEBSITE_DATA_MANAGER(object);
+        GList* records = webkit_website_data_manager_fetch_finish(manager, result, nullptr);
+        auto matches = [](const std::string& domain, const std::vector<std::string>& list) {
+            for (auto entry : list) {
+                if (auto scheme = entry.find("://"); scheme != std::string::npos)
+                    entry = entry.substr(scheme + 3);
+                if (auto slash = entry.find_first_of("/:"); slash != std::string::npos)
+                    entry = entry.substr(0, slash);
+                if (entry == domain || (entry.size() > domain.size() && entry.ends_with("." + domain))
+                    || (domain.size() > entry.size() && domain.ends_with("." + entry)))
+                    return true;
+            }
+            return false;
+        };
+        GList* chosen = nullptr;
+        for (GList* item = records; item; item = item->next) {
+            auto* record = static_cast<WebKitWebsiteData*>(item->data);
+            std::string domain = webkit_website_data_get_name(record) ? webkit_website_data_get_name(record) : "";
+            bool take = !removal->hosts.empty() ? matches(domain, removal->hosts) : !matches(domain, removal->excluded);
+            if (take)
+                chosen = g_list_prepend(chosen, record);
+        }
+        auto removed = [](GObject* object, GAsyncResult* result, gpointer data) {
+            std::unique_ptr<Removal> removal(static_cast<Removal*>(data));
+            GError* error = nullptr;
+            bool done = webkit_website_data_manager_remove_finish(WEBKIT_WEBSITE_DATA_MANAGER(object), result, &error);
+            std::string message = error && error->message ? error->message : "The data could not be removed.";
+            g_clear_error(&error);
+            if (!removal->alive.expired())
+                removal->respond(done ? "B_OK" : "B_ERROR", "null", done ? std::string() : message);
+        };
+        if (chosen)
+            webkit_website_data_manager_remove(manager, removal->types, chosen, nullptr, removed, removal);
+        else {
+            std::unique_ptr<Removal> owned(removal);
+            if (!owned->alive.expired())
+                owned->respond("B_OK", "null", { });
+        }
+        g_list_free(chosen);
+        g_list_free_full(records, reinterpret_cast<GDestroyNotify>(webkit_website_data_unref));
+    }, removal);
+}
+
+// ---------------------------------------------------------------- chrome.management
+
+json Extensions::managementInfo(const Installed& extension) const
+{
+    return summit::ExtensionManagementInfo(extension.entry, extension.path, extension.loaded, extension.loaded ? extension.baseURL : std::string());
+}
+
+void Extensions::reportExtensionChange(const char* event, const Installed& extension)
+{
+    if (fReady)
+        call({ { "op", "extensionsChanged" }, { "event", event }, { "extension", extension.identifier }, { "json", managementInfo(extension).dump() } });
+}
+
+void Extensions::setEnabled(const std::string& identifier, bool enabled, std::function<void(bool)> done)
+{
+    auto* extension = findInstalled(identifier);
+    std::string error;
+    if (!extension || !fCatalog->SetEnabled(identifier, enabled, error)) {
+        done(false);
+        return;
+    }
+    if (!enabled) {
+        fDownloadUIHidden.erase(identifier);
+        call({ { "op", "unload" }, { "extension", identifier } }, [this, identifier, done](const json&) {
+            reloadCatalog();
+            if (auto* extension = findInstalled(identifier)) {
+                extension->loaded = false;
+                extension->error = "Turned off";
+                reportExtensionChange("disabled", *extension);
+            }
+            notifyChanged();
+            refreshActions();
+            done(true);
+        });
+        return;
+    }
+    reloadCatalog();
+    loadInstalled(identifier, [this, identifier, done] {
+        auto* extension = findInstalled(identifier);
+        if (extension && extension->loaded)
+            reportExtensionChange("enabled", *extension);
+        syncTabs();
+        done(extension && extension->loaded);
+    });
+}
+
+// The MANAGEMENT browser command (WebKitContext.h): chrome.management and
+// runtime's update and uninstall functions, from the catalog.
+void Extensions::managementCommand(const json& fields, Respond respond)
+{
+    auto method = Text(fields, "method");
+    auto caller = Text(fields, "extension_identifier");
+    json arguments = json::parse(Text(fields, "arguments").empty() ? "{}" : Text(fields, "arguments"), nullptr, false);
+    if (!arguments.is_object()) {
+        respond("B_BAD_VALUE", { }, "Invalid arguments.");
+        return;
+    }
+    auto notFound = [&](const std::string& id) { respond("B_ENTRY_NOT_FOUND", { }, "Failed to find extension with id " + id + "."); };
+    if (method == "getSelf" || method == "get") {
+        auto id = method == "getSelf" ? caller : OptionString(arguments, "id");
+        if (auto* extension = findInstalled(id))
+            respond("B_OK", managementInfo(*extension).dump(), { });
+        else
+            notFound(id);
+        return;
+    }
+    if (method == "getAll") {
+        json list = json::array();
+        for (auto& extension : fInstalled)
+            list.push_back(managementInfo(extension));
+        respond("B_OK", list.dump(), { });
+        return;
+    }
+    if (method == "setEnabled") {
+        auto id = OptionString(arguments, "id");
+        bool enabled = arguments.value("enabled", true);
+        auto* extension = findInstalled(id);
+        if (!extension) {
+            notFound(id);
+            return;
+        }
+        if (id == caller) {
+            respond("B_NOT_ALLOWED", { }, "An extension cannot change its own enabled state.");
+            return;
+        }
+        if (extension->entry.enabled == enabled && extension->loaded == enabled) {
+            respond("B_OK", "null", { });
+            return;
+        }
+        setEnabled(id, enabled, [respond](bool done) {
+            if (done)
+                respond("B_OK", "null", { });
+            else
+                respond("B_BUSY", { }, "The extensions are busy; try again.");
+        });
+        return;
+    }
+    if (method == "uninstall" || method == "uninstallSelf") {
+        auto id = method == "uninstallSelf" ? caller : OptionString(arguments, "id");
+        auto* extension = findInstalled(id);
+        if (!extension) {
+            notFound(id);
+            return;
+        }
+        bool ask = method == "uninstall" || arguments.value("showConfirmDialog", false);
+        if (!ask) {
+            // Its pages go away with it: answer first.
+            respond("B_OK", "null", { });
+            remove(id);
+            return;
+        }
+        auto* asking = findInstalled(caller);
+        std::string question = method == "uninstall" && asking && asking != extension
+            ? "“" + asking->name + "” would like to remove “" + extension->name + "”."
+            : "Remove “" + extension->name + "”?";
+        Window* window = currentWindow();
+        if (!window || !window->delegate()) {
+            respond("B_CANCELED", { }, "Extension " + id + " uninstall canceled by user.");
+            return;
+        }
+        bool self = id == caller;
+        std::weak_ptr<bool> alive = fAlive;
+        window->delegate()->confirm("Remove extension", question, "Remove", [this, alive, id, self, respond](bool remove) {
+            if (alive.expired())
+                return;
+            if (!remove) {
+                respond("B_CANCELED", { }, "Extension " + id + " uninstall canceled by user.");
+                return;
+            }
+            respond("B_OK", "null", { });
+            (void)self;
+            this->remove(id);
+        });
+        return;
+    }
+    if (method == "getPermissionWarningsById" || method == "getPermissionWarningsByManifest") {
+        json manifest;
+        if (method == "getPermissionWarningsById") {
+            auto id = OptionString(arguments, "id");
+            auto* extension = findInstalled(id);
+            if (!extension) {
+                notFound(id);
+                return;
+            }
+            if (auto data = summit::ReadExtensionPackageFile(extension->path, "manifest.json"))
+                manifest = json::parse(*data, nullptr, false);
+        } else
+            manifest = json::parse(OptionString(arguments, "manifest"), nullptr, false);
+        if (!manifest.is_object()) {
+            respond("B_BAD_VALUE", { }, "Manifest is not valid JSON.");
+            return;
+        }
+        respond("B_OK", json(summit::ExtensionPermissionWarnings(manifest)).dump(), { });
+        return;
+    }
+    if (method == "setUninstallURL") {
+        auto url = OptionString(arguments, "url");
+        std::string error;
+        if (!findInstalled(caller) || !fCatalog->Modify(caller, [&](summit::InstalledExtension& record) { record.uninstallURL = url; }, error)) {
+            respond("B_ENTRY_NOT_FOUND", { }, "The extension is not installed.");
+            return;
+        }
+        if (auto* extension = findInstalled(caller))
+            extension->entry.uninstallURL = url;
+        respond("B_OK", "null", { });
+        return;
+    }
+    if (method == "requestUpdateCheck") {
+        // Summit for Linux does not update extensions by itself yet.
+        respond("B_OK", json { { "status", "no_update" } }.dump(), { });
+        return;
+    }
+    respond("B_NOT_SUPPORTED", { }, "management." + method + " is not supported.");
+}
+
+// ---------------------------------------------------------------- notifications and proxy
+
+void Extensions::notificationClosed(uint32_t id, uint32_t reason)
+{
+    auto it = fNotifications.find(id);
+    if (it == fNotifications.end())
+        return;
+    auto [extension, notification] = it->second;
+    fNotifications.erase(it);
+    // 1: it expired, 2: the person dismissed it, 3: closed by CloseNotification
+    // (the extension's clear(), which had its onClosed), 4: other.
+    if (reason == 3 || !fReady)
+        return;
+    call({ { "op", "notificationClosed" }, { "extension", extension }, { "notification", notification }, { "byUser", reason == 2 } });
+}
+
+void Extensions::applyProxy(const json& fields)
+{
+    fProxyRegular = Text(fields, "regular");
+    fProxyPrivate = Text(fields, "private");
+    applyProxyTo(fBrowser.session(false), fProxyRegular);
+    if (fPrivateSession)
+        applyProxyTo(fPrivateSession, fProxyPrivate);
+    if (!fProxyRegular.empty())
+        g_message("Summit: the proxy is set by %s", Text(fields, "regular_extension").c_str());
+}
+
+// proxy.settings: Chrome's ProxyConfig or Firefox's settings, as far as
+// core/NetworkSettings follows them (fixed servers; not PAC scripts), else the
+// system's proxy.
+void Extensions::applyProxyTo(WebKitNetworkSession* session, const std::string& valueJSON)
+{
+    if (!session)
+        return;
+    std::optional<summit::network::ProxySettings> proxy;
+    if (!valueJSON.empty())
+        proxy = summit::network::ProxyFromExtension(json::parse(valueJSON, nullptr, false));
+    if (!proxy || proxy->mode == "system" || (proxy->mode == "manual" && !proxy->Manual())) {
+        webkit_network_session_set_proxy_settings(session, WEBKIT_NETWORK_PROXY_MODE_DEFAULT, nullptr);
+        return;
+    }
+    if (proxy->mode == "none") {
+        webkit_network_session_set_proxy_settings(session, WEBKIT_NETWORK_PROXY_MODE_NO_PROXY, nullptr);
+        return;
+    }
+    std::vector<std::string> bypass;
+    std::string list = proxy->bypass;
+    for (size_t start = 0; start <= list.size();) {
+        size_t end = list.find(',', start);
+        auto entry = summit::Trim(list.substr(start, end == std::string::npos ? std::string::npos : end - start));
+        if (!entry.empty())
+            bypass.push_back(entry);
+        if (end == std::string::npos)
+            break;
+        start = end + 1;
+    }
+    std::vector<const char*> ignore;
+    for (auto& entry : bypass)
+        ignore.push_back(entry.c_str());
+    ignore.push_back(nullptr);
+    // A SOCKS proxy carries what the HTTP proxies do not (GIO's socks5://
+    // sends host names to it, as Chrome's SOCKS5 does).
+    std::string fallback = proxy->socks.empty() ? std::string() : "socks5://" + proxy->socks;
+    auto* settings = webkit_network_proxy_settings_new(fallback.empty() ? nullptr : fallback.c_str(), ignore.data());
+    std::string scheme = proxy->tls ? "https://" : "http://";
+    if (!proxy->http.empty())
+        webkit_network_proxy_settings_add_proxy_for_scheme(settings, "http", (scheme + proxy->http).c_str());
+    if (!proxy->https.empty())
+        webkit_network_proxy_settings_add_proxy_for_scheme(settings, "https", (scheme + proxy->https).c_str());
+    webkit_network_session_set_proxy_settings(session, WEBKIT_NETWORK_PROXY_MODE_CUSTOM, settings);
+    webkit_network_proxy_settings_free(settings);
+}
+
+// ---------------------------------------------------------------- TABS
+
+// The TABS browser command (WebKitContext.h): what extensions ask of tabs and
+// windows beyond the basic commands, as far as the Linux interfaces have it.
+void Extensions::tabsCommand(const json& fields, Respond respond)
+{
+    auto method = Text(fields, "method");
+    json arguments = json::parse(Text(fields, "arguments").empty() ? "{}" : Text(fields, "arguments"), nullptr, false);
+    if (!arguments.is_object())
+        arguments = json::object();
+    auto views = tabsNamed(fields, "page_identifier");
+    Window* window = windowNamed(fields, "window");
+    if (!window && !views.empty())
+        window = &views.front()->window();
+    if (method == "autoDiscardable") {
+        for (Tab* tab : views)
+            tab->fAutoDiscardable = arguments.value("value", true);
+        respond("B_OK", "null", { });
+        return;
+    }
+    if (method == "successors") {
+        // A parallel "successor" list: the page each view selects when it
+        // closes while shown (0: none).
+        auto successors = Strings(fields, "successor_page_identifier");
+        for (size_t i = 0; i < views.size(); ++i) {
+            Tab* successor = i < successors.size() ? tabForPage(ParseUnsigned(successors[i])) : nullptr;
+            views[i]->fSuccessor = successor && &successor->window() == &views[i]->window() ? successor->id() : 0;
+        }
+        respond("B_OK", "null", { });
+        return;
+    }
+    if (method == "zoomSettings") {
+        auto mode = OptionString(arguments, "mode");
+        if (mode != "automatic" && mode != "manual" && mode != "disabled") {
+            respond("B_BAD_VALUE", { }, "Unknown zoom mode.");
+            return;
+        }
+        for (Tab* tab : views)
+            tab->fZoomMode = mode;
+        respond("B_OK", "null", { });
+        return;
+    }
+    if (method == "titlePreface") {
+        if (!window) {
+            respond("B_ENTRY_NOT_FOUND", { }, "No such window.");
+            return;
+        }
+        window->setTitlePreface(OptionString(arguments, "value"));
+        respond("B_OK", "null", { });
+        return;
+    }
+    if (method == "unfocus") {
+        // windows.update({focused: false}): another window takes the focus.
+        for (auto& other : fBrowser.windows()) {
+            if (other.get() != window && other->delegate()) {
+                other->delegate()->presentWindow();
+                break;
+            }
+        }
+        respond("B_OK", "null", { });
+        return;
+    }
+    if (method == "sessionValue") {
+        // Kept by the engine while Summit runs; Summit for Linux does not
+        // restore extensions' tab and window values after a restart yet.
+        respond("B_OK", "null", { });
+        return;
+    }
+    if (method == "hide" || method == "show") {
+        respond("B_NOT_SUPPORTED", { }, "Summit for Linux cannot hide tabs.");
+        return;
+    }
+    if (method == "print" || method == "printPreview" || method == "saveAsPDF") {
+        respond("B_NOT_SUPPORTED", { }, "Summit for Linux cannot print pages yet.");
+        return;
+    }
+    if (method == "split" || method == "unsplit") {
+        respond("B_NOT_SUPPORTED", { }, "Summit for Linux has no split view.");
+        return;
+    }
+    respond("B_NOT_SUPPORTED", { }, "tabs." + method + " is not supported on Linux.");
 }
 
 } // namespace summit::desktop

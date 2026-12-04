@@ -57,9 +57,16 @@ fun ExtensionsScreen(extensions: Extensions, onAddFromFile: () -> Unit, onDone: 
         Row(Modifier.fillMaxWidth().padding(start = 16.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
           Column(Modifier.weight(1f)) {
             Text(extension.name, style = MaterialTheme.typography.bodyLarge)
-            Text(extension.error ?: if (extension.loaded) "Version ${extension.version}" else "Loading…",
+            Text(extension.error ?: when {
+                !extension.enabled -> "Turned off"
+                extension.loaded -> "Version ${extension.version}"
+                else -> "Loading…"
+              },
               style = MaterialTheme.typography.bodySmall,
               color = if (extension.error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+          }
+          TextButton(onClick = { extensions.setExtensionEnabled(extension, !extension.enabled) }) {
+            Text(if (extension.enabled) "Turn Off" else "Turn On")
           }
           TextButton(onClick = { extensions.remove(extension) }) { Text("Remove") }
         }
@@ -79,6 +86,8 @@ fun ExtensionApprovalDialog(extensions: Extensions) {
       text = {
         Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
           Text("Version ${pending.version}", style = MaterialTheme.typography.bodySmall)
+          // Firefox's browser_specific_settings.gecko_android: whether it was made for Firefox for Android.
+          if (pending.androidNote.isNotEmpty()) Text(pending.androidNote, style = MaterialTheme.typography.bodySmall)
           if (pending.permissions.isNotEmpty() || pending.origins.isNotEmpty()) {
             Text("It can:", modifier = Modifier.padding(top = 8.dp))
             for (p in pending.permissions) Text("• $p", style = MaterialTheme.typography.bodySmall)
@@ -89,6 +98,19 @@ fun ExtensionApprovalDialog(extensions: Extensions) {
       },
       confirmButton = { TextButton(onClick = { extensions.approve(true) }) { Text("Add") } },
       dismissButton = { TextButton(onClick = { extensions.approve(false) }) { Text("Cancel") } },
+    )
+  }
+}
+
+/** An extension asks to remove an extension (management.uninstall): the person decides. */
+@Composable
+fun ExtensionRemovalDialog(extensions: Extensions) {
+  extensions.removalPrompt?.let { prompt ->
+    AlertDialog(
+      onDismissRequest = { prompt.answer(false) },
+      title = { Text(prompt.question) },
+      confirmButton = { TextButton(onClick = { prompt.answer(true) }) { Text("Remove") } },
+      dismissButton = { TextButton(onClick = { prompt.answer(false) }) { Text("Cancel") } },
     )
   }
 }
