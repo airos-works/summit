@@ -70,7 +70,7 @@ enum : int {
     OpenTab = 1, CloseTabs, ActivateTab, NavigateTab, ReloadTab, GoBack, GoForward, OpenWindow, CloseWindow,
     FocusWindow, SetWindowState, MoveTab, SetZoom, SetPinned, SetWindowFrame, History, Bookmarks, Search,
     BrowsingData, Sessions, DiscardTab, SetReader, DetectLanguage, Sidebar, DownloadsUI, DevTools, TabGroups, Favicon,
-    Management
+    Management, Tabs
 };
 }
 static_assert(kBrowserCommand == 2002936685);
@@ -968,6 +968,12 @@ void Extensions::syncTabs()
         }
         call({ { "op", "setWindowTabs" }, { "window", std::to_string(window->id()) }, { "pages", pages },
             { "active", std::to_string(active) }, { "focused", window.get() == focused } });
+        // BWebKitContext::SetBrowserWindowProperties: windows.Window type and state.
+        if (auto properties = window->type() + "/" + window->state(); properties != window->fReportedProperties) {
+            call({ { "op", "setWindowProperties" }, { "window", std::to_string(window->id()) }, { "type", window->type() },
+                { "state", window->state() } });
+            window->fReportedProperties = properties;
+        }
         // The actions are those of the shown tab.
         if (fReportedActive[window->id()] != active) {
             fReportedActive[window->id()] = active;
@@ -1683,6 +1689,11 @@ void Extensions::browserCommand(const json& fields)
             created.push_back(&fBrowser.openTab(*window, url, select));
             select = false;
         }
+        // windows.create({type: "popup"}): no tab strip; titlePreface.
+        if (auto type = Text(fields, "type"); type == "popup" || type == "panel")
+            window->setType("popup");
+        if (auto preface = Text(fields, "title_preface"); !preface.empty())
+            window->setTitlePreface(preface);
         double width = Double(fields, "width", NAN), height = Double(fields, "height", NAN);
         if (window->delegate()) {
             if (!std::isnan(width) || !std::isnan(height))
@@ -1749,6 +1760,10 @@ void Extensions::browserCommand(const json& fields)
         return;
     }
     case command::SetZoom:
+        if (tab && tab->fZoomMode == "disabled") {
+            respond("B_NOT_ALLOWED", { }, "Zooming is turned off for this tab.");
+            return;
+        }
         if (tab) {
             double zoom = Double(fields, "zoom", 0);
             fBrowser.setZoom(*tab, zoom > 0 ? zoom : 1);
@@ -1825,6 +1840,14 @@ void Extensions::browserCommand(const json& fields)
         return;
     case command::DevTools:
         respond("B_NOT_SUPPORTED", { }, "Summit for Linux has no developer tools window for extensions' panels.");
+        return;
+    case command::Tabs:
+        tabsCommand(fields, [this, identifier](const char* status, const std::string& data, const std::string& error) {
+            json request = { { "op", "respond" }, { "identifier", identifier }, { "status", status }, { "error", error }, { "pages", json::array() } };
+            if (!data.empty())
+                request["data"] = data;
+            call(request);
+        });
         return;
     case command::Sessions:
     case command::BrowsingData:
@@ -2410,6 +2433,89 @@ void Extensions::applyProxyTo(WebKitNetworkSession* session, const std::string& 
         webkit_network_proxy_settings_add_proxy_for_scheme(settings, "https", (scheme + proxy->https).c_str());
     webkit_network_session_set_proxy_settings(session, WEBKIT_NETWORK_PROXY_MODE_CUSTOM, settings);
     webkit_network_proxy_settings_free(settings);
+}
+
+// ---------------------------------------------------------------- TABS
+
+// The TABS browser command (WebKitContext.h): what extensions ask of tabs and
+// windows beyond the basic commands, as far as the Linux interfaces have it.
+void Extensions::tabsCommand(const json& fields, Respond respond)
+{
+    auto method = Text(fields, "method");
+    json arguments = json::parse(Text(fields, "arguments").empty() ? "{}" : Text(fields, "arguments"), nullptr, false);
+    if (!arguments.is_object())
+        arguments = json::object();
+    auto views = tabsNamed(fields, "page_identifier");
+    Window* window = windowNamed(fields, "window");
+    if (!window && !views.empty())
+        window = &views.front()->window();
+    if (method == "autoDiscardable") {
+        for (Tab* tab : views)
+            tab->fAutoDiscardable = arguments.value("value", true);
+        respond("B_OK", "null", { });
+        return;
+    }
+    if (method == "successors") {
+        // A parallel "successor" list: the page each view selects when it
+        // closes while shown (0: none).
+        auto successors = Strings(fields, "successor_page_identifier");
+        for (size_t i = 0; i < views.size(); ++i) {
+            Tab* successor = i < successors.size() ? tabForPage(ParseUnsigned(successors[i])) : nullptr;
+            views[i]->fSuccessor = successor && &successor->window() == &views[i]->window() ? successor->id() : 0;
+        }
+        respond("B_OK", "null", { });
+        return;
+    }
+    if (method == "zoomSettings") {
+        auto mode = OptionString(arguments, "mode");
+        if (mode != "automatic" && mode != "manual" && mode != "disabled") {
+            respond("B_BAD_VALUE", { }, "Unknown zoom mode.");
+            return;
+        }
+        for (Tab* tab : views)
+            tab->fZoomMode = mode;
+        respond("B_OK", "null", { });
+        return;
+    }
+    if (method == "titlePreface") {
+        if (!window) {
+            respond("B_ENTRY_NOT_FOUND", { }, "No such window.");
+            return;
+        }
+        window->setTitlePreface(OptionString(arguments, "value"));
+        respond("B_OK", "null", { });
+        return;
+    }
+    if (method == "unfocus") {
+        // windows.update({focused: false}): another window takes the focus.
+        for (auto& other : fBrowser.windows()) {
+            if (other.get() != window && other->delegate()) {
+                other->delegate()->presentWindow();
+                break;
+            }
+        }
+        respond("B_OK", "null", { });
+        return;
+    }
+    if (method == "sessionValue") {
+        // Kept by the engine while Summit runs; Summit for Linux does not
+        // restore extensions' tab and window values after a restart yet.
+        respond("B_OK", "null", { });
+        return;
+    }
+    if (method == "hide" || method == "show") {
+        respond("B_NOT_SUPPORTED", { }, "Summit for Linux cannot hide tabs.");
+        return;
+    }
+    if (method == "print" || method == "printPreview" || method == "saveAsPDF") {
+        respond("B_NOT_SUPPORTED", { }, "Summit for Linux cannot print pages yet.");
+        return;
+    }
+    if (method == "split" || method == "unsplit") {
+        respond("B_NOT_SUPPORTED", { }, "Summit for Linux has no split view.");
+        return;
+    }
+    respond("B_NOT_SUPPORTED", { }, "tabs." + method + " is not supported on Linux.");
 }
 
 } // namespace summit::desktop

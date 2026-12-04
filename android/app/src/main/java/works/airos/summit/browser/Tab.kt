@@ -59,6 +59,10 @@ class Tab(val id: Long, val private: Boolean, url: String, title: String = "") {
    * then closes.
    */
   var extensionWindow = 0L
+  /** Extensions' settings (TABS command): unloaded by the memory budget, Firefox's successorTabId, zoom mode. */
+  var autoDiscardable = true
+  var successorId = 0L
+  var zoomMode = "automatic"
 
   var page: WebPage? = null
     internal set

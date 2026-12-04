@@ -177,8 +177,9 @@ void Window::close(Tab& tab)
         if (!fTabs.empty()) {
             // The tab to the right, as other browsers do, or else the last.
             // A tab its opener made goes back to the opener.
-            Tab* next = nullptr;
-            if (owned->fOpenerId)
+            // An extension's successor (Firefox's successorTabId) first.
+            Tab* next = owned->fSuccessor ? find(owned->fSuccessor) : nullptr;
+            if (!next && owned->fOpenerId)
                 next = find(owned->fOpenerId);
             if (!next)
                 next = fTabs[std::min(*index, fTabs.size() - 1)].get();
@@ -198,6 +199,33 @@ void Window::closeAll()
     while (!fTabs.empty())
         close(*fTabs.back());
     fClosing = false;
+}
+
+void Window::setType(const std::string& type)
+{
+    if (type == fType || (type != "normal" && type != "popup"))
+        return;
+    fType = type;
+    if (fDelegate)
+        fDelegate->windowChromeChanged();
+    fBrowser->tabsChanged();
+}
+
+void Window::setState(const std::string& state)
+{
+    if (state == fState)
+        return;
+    fState = state;
+    fBrowser->tabsChanged();
+}
+
+void Window::setTitlePreface(const std::string& preface)
+{
+    if (preface == fTitlePreface)
+        return;
+    fTitlePreface = preface;
+    if (fDelegate)
+        fDelegate->windowChromeChanged();
 }
 
 void Window::move(Tab& tab, size_t index)
@@ -865,7 +893,9 @@ void Browser::enforceBudget(Tab& keep)
     std::vector<Tab*> live;
     for (auto& window : fWindows) {
         for (auto& tab : window->tabs()) {
-            if (tab->fView && tab.get() != &keep && tab.get() != window->selected() && now - tab->fPageCreated >= kNewPageGraceMs)
+            // tabs.update({autoDiscardable: false}) keeps a tab's page too.
+            if (tab->fView && tab.get() != &keep && tab.get() != window->selected() && now - tab->fPageCreated >= kNewPageGraceMs
+                && tab->fAutoDiscardable)
                 live.push_back(tab.get());
         }
     }

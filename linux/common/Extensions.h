@@ -180,6 +180,7 @@ private:
     void sessionsCommand(const nlohmann::json& fields, Respond);
     void browsingDataCommand(const nlohmann::json& fields, Respond);
     void downloadsUICommand(const nlohmann::json& fields, Respond);
+    void tabsCommand(const nlohmann::json& fields, Respond);
     nlohmann::json managementInfo(const Installed&) const;
     void setEnabled(const std::string& identifier, bool enabled, std::function<void(bool done)>);
     void reportExtensionChange(const char* event, const Installed&);

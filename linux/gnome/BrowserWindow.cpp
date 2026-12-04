@@ -403,6 +403,14 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate)
         }
     }), this);
 
+    // windows.Window.state, as the desktop changes it.
+    auto stateChanged = +[](GObject*, GParamSpec*, BrowserWindow* self) { self->reportWindowState(); };
+    g_signal_connect(fWindow, "notify::maximized", G_CALLBACK(stateChanged), this);
+    g_signal_connect(fWindow, "notify::fullscreened", G_CALLBACK(stateChanged), this);
+    g_signal_connect(fWindow, "realize", G_CALLBACK(+[](GtkWidget* widget, BrowserWindow* self) {
+        if (GdkSurface* surface = gtk_native_get_surface(GTK_NATIVE(widget)))
+            g_signal_connect(surface, "notify::state", G_CALLBACK(+[](GObject*, GParamSpec*, BrowserWindow* self) { self->reportWindowState(); }), self);
+    }), this);
     g_signal_connect(fWindow, "close-request", G_CALLBACK(+[](GtkWindow*, BrowserWindow* self) -> gboolean {
         self->closed();
         return FALSE;
@@ -614,6 +622,8 @@ void BrowserWindow::updateToolbar()
     std::string title = tab ? tab->displayTitle() : std::string("Summit");
     if (fModel && fModel->isPrivate())
         title += " — Private";
+    if (fModel)
+        title = fModel->titlePreface() + title;
     gtk_window_set_title(GTK_WINDOW(fWindow), title.c_str());
 }
 
@@ -884,6 +894,30 @@ void BrowserWindow::tabPinnedChanged(Tab& tab)
 {
     if (auto* page = pageForTab(tab); page && adw_tab_page_get_pinned(page) != tab.pinned())
         adw_tab_view_set_page_pinned(ADW_TAB_VIEW(fTabView), page, tab.pinned());
+}
+
+void BrowserWindow::windowChromeChanged()
+{
+    // A pop-up window (windows.create type "popup") has no tab strip.
+    if (fModel)
+        gtk_widget_set_visible(fTabBar, fModel->type() != "popup");
+    updateToolbar();
+}
+
+void BrowserWindow::reportWindowState()
+{
+    if (!fModel)
+        return;
+    auto* window = GTK_WINDOW(fWindow);
+    std::string state = "normal";
+    GdkSurface* surface = gtk_native_get_surface(GTK_NATIVE(fWindow));
+    if (gtk_window_is_fullscreen(window))
+        state = "fullscreen";
+    else if (surface && GDK_IS_TOPLEVEL(surface) && (gdk_toplevel_get_state(GDK_TOPLEVEL(surface)) & GDK_TOPLEVEL_STATE_MINIMIZED))
+        state = "minimized";
+    else if (gtk_window_is_maximized(window))
+        state = "maximized";
+    fModel->setState(state);
 }
 
 void BrowserWindow::windowEmptied()

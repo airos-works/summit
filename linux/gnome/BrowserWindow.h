@@ -50,6 +50,8 @@ public:
     void downloadsChanged() override;
     void downloadStarted() override;
     void tabPinnedChanged(summit::desktop::Tab&) override;
+    void windowChromeChanged() override;
+    void reportWindowState();
     void confirm(const std::string& title, const std::string& message, const std::string& accept, std::function<void(bool)> answer) override;
 
 private:

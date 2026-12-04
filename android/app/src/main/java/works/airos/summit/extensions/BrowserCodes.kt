@@ -53,6 +53,7 @@ object BrowserCodes {
   const val BROWSER_TAB_GROUPS = 27
   const val BROWSER_FAVICON = 28
   const val BROWSER_MANAGEMENT = 29
+  const val BROWSER_TABS = 30
   const val PERMISSION_REQUESTED = 2003858033
   const val PERMISSION_CANCELLED = 2003854190
   const val NOTIFICATION_SHOW = 2003727208

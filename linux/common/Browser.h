@@ -83,6 +83,11 @@ public:
     int64_t lastShown() const { return fLastShown; }
     // Pinned tabs come first in their window (Browser::setPinned).
     bool pinned() const { return fPinned; }
+    // Extensions' settings (tabs.update autoDiscardable, Firefox's
+    // successorTabId, tabs.setZoomSettings mode).
+    bool fAutoDiscardable = true;
+    uint64_t fSuccessor = 0; // a tab id; 0: none
+    std::string fZoomMode = "automatic";
     // The interface's own data for the tab (its widget).
     void* interfaceData = nullptr;
 
@@ -203,6 +208,8 @@ public:
     virtual void downloadStarted() { }
     // The tab was pinned or unpinned (it has moved already: tabMoved).
     virtual void tabPinnedChanged(Tab&) { }
+    // The window's type ("popup": no tab strip), or its title preface changed.
+    virtual void windowChromeChanged() { }
     // Asks the person (an extension removing another): answer(true) for accept.
     virtual void confirm(const std::string& title, const std::string& message, const std::string& accept, std::function<void(bool)> answer)
     {
@@ -240,6 +247,18 @@ public:
     void go(const std::string& text, Tab* tab = nullptr);
     void closeAll();
 
+    // "normal", or "popup" for a window an extension opened as one (no tab strip).
+    const std::string& type() const { return fType; }
+    void setType(const std::string&);
+    // "normal", "minimized", "maximized" or "fullscreen", as the interface reports it.
+    const std::string& state() const { return fState; }
+    void setState(const std::string&);
+    // Text put before the window's title (Firefox's titlePreface).
+    const std::string& titlePreface() const { return fTitlePreface; }
+    void setTitlePreface(const std::string&);
+    // What extensions were last told of type and state.
+    std::string fReportedProperties;
+
 private:
     friend class Browser;
     Window(Browser& browser, uint64_t id, bool isPrivate, WindowDelegate* delegate)
@@ -251,6 +270,7 @@ private:
     std::vector<std::unique_ptr<Tab>> fTabs;
     Tab* fSelected = nullptr;
     bool fClosing = false;
+    std::string fType = "normal", fState = "normal", fTitlePreface;
 };
 
 class Browser {

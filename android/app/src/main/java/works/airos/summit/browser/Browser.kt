@@ -238,7 +238,9 @@ class Browser private constructor(private val appContext: Context) {
       selected = null
       // The neighbour of the same kind, as Chrome does.
       val sameKind = tabs.filter { it.private == tab.private }
-      val next = sameKind.firstOrNull { tabs.indexOf(it) >= index } ?: sameKind.lastOrNull() ?: tabs.lastOrNull()
+      // An extension's successor (Firefox's successorTabId) first.
+      val next = sameKind.firstOrNull { tab.successorId != 0L && it.id == tab.successorId }
+        ?: sameKind.firstOrNull { tabs.indexOf(it) >= index } ?: sameKind.lastOrNull() ?: tabs.lastOrNull()
       if (next != null) select(next) else newTab(homeUrl())
     }
     if (tabs.none { it.private }) endPrivateBrowsing()
@@ -554,7 +556,8 @@ class Browser private constructor(private val appContext: Context) {
     // opened in the background) is not discarded yet: whoever opened it is
     // likely still working with it.
     val now = SystemClock.uptimeMillis()
-    val live = tabs.filter { it.live && it !== keep && now - it.pageCreated >= NEW_PAGE_GRACE_MS }.sortedBy { it.lastShown }
+    val live = tabs.filter { it.live && it !== keep && it.autoDiscardable && now - it.pageCreated >= NEW_PAGE_GRACE_MS }
+      .sortedBy { it.lastShown }
     var excess = live.size + 1 - maxLivePages
     for (tab in live) {
       if (excess <= 0) break

@@ -472,6 +472,8 @@ class Extensions(private val context: Context, private val browser: Browser) {
 
   /** The popup windows extensions were last told of (Tab.extensionWindow), so that closed ones are reported empty. */
   private val reportedWindows = HashSet<Long>()
+  /** Windows whose type and state extensions were told (setWindowProperties). */
+  private val reportedWindowProperties = HashSet<Long>()
   private var nextPopupWindow = POPUP_WINDOWS
 
   /**
@@ -516,7 +518,14 @@ class Extensions(private val context: Context, private val browser: Browser) {
     for ((window, pages) in windows) {
       call(JSONObject().put("op", "setWindowTabs").put("window", window.toString()).put("pages", pages)
         .put("active", (active[window] ?: 0L).toString()).put("focused", window == focused && pages.length() > 0))
+      // BWebKitContext::SetBrowserWindowProperties: the app's window fills the screen; a sign-in popup is a popup.
+      if (pages.length() > 0 && window !in reportedWindowProperties) {
+        call(JSONObject().put("op", "setWindowProperties").put("window", window.toString())
+          .put("type", if (window == WINDOW) "normal" else "popup").put("state", if (window == WINDOW) "maximized" else "normal"))
+        reportedWindowProperties.add(window)
+      }
     }
+    reportedWindowProperties.retainAll(windows.filter { it.value.length() > 0 }.keys)
     reportedWindows.clear()
     reportedWindows.addAll(windows.filter { it.key != WINDOW && it.value.length() > 0 }.keys)
   }
@@ -1250,6 +1259,7 @@ class Extensions(private val context: Context, private val browser: Browser) {
         val zoom = (fields.first("zoom") as? Number)?.toDouble() ?: 0.0
         when {
           tab == null -> respond("B_ENTRY_NOT_FOUND", error = "The tab is not open.")
+          tab.zoomMode == "disabled" -> respond("B_NOT_ALLOWED", error = "Zooming is turned off for this tab.")
           page == null || !ExtensionsNative.setPageZoom(page.engineHandle, zoom) ->
             respond("B_NOT_SUPPORTED", error = "This version of Summit cannot zoom pages.")
           else -> respond("B_OK")
@@ -1271,6 +1281,7 @@ class Extensions(private val context: Context, private val browser: Browser) {
       BrowserCodes.BROWSER_SESSIONS -> sessionsCommand(fields, ::respond)
       BrowserCodes.BROWSER_DOWNLOADS_UI -> downloadsUICommand(fields, ::respond)
       BrowserCodes.BROWSER_MANAGEMENT -> managementCommand(fields, ::respond)
+      BrowserCodes.BROWSER_TABS -> tabsCommand(fields, ::respond)
       // No counterparts in the Android interface (as Firefox for Android): errors extensions can catch.
       BrowserCodes.BROWSER_SIDEBAR -> when (fields.string("method")) {
         "isOpen" -> respond("B_OK", data = "false")
@@ -1280,6 +1291,45 @@ class Extensions(private val context: Context, private val browser: Browser) {
       BrowserCodes.BROWSER_TAB_GROUPS -> respond("B_NOT_SUPPORTED", error = "Summit for Android has no tab groups.")
       BrowserCodes.BROWSER_DEVTOOLS -> respond("B_NOT_SUPPORTED", error = "Summit for Android has no developer tools.")
       else -> respond("B_NOT_SUPPORTED", error = "not supported on Android")
+    }
+  }
+
+  /**
+   * The TABS browser command (WebKitContext.h): what extensions ask of tabs and windows beyond the basic commands,
+   * as far as the Android interface has it.
+   */
+  private fun tabsCommand(fields: JSONObject, respond: (String, List<Long>, String, String) -> Unit) {
+    val method = fields.string("method")
+    val arguments = runCatching { JSONObject(fields.string("arguments").ifEmpty { "{}" }) }.getOrDefault(JSONObject())
+    val ids = fields.strings("page_identifier").mapNotNull { it.toLongOrNull() }
+    val views = ids.mapNotNull { id -> browser.tabs.firstOrNull { pageIdOf(it) == id } }
+    fun ok() = respond("B_OK", emptyList(), "", "null")
+    fun refuse(error: String) = respond("B_NOT_SUPPORTED", emptyList(), error, "")
+    when (method) {
+      "autoDiscardable" -> { views.forEach { it.autoDiscardable = arguments.optBoolean("value", true) }; ok() }
+      "successors" -> {
+        // A parallel list: the page each view selects when it closes while shown (0: none).
+        val successors = fields.strings("successor_page_identifier").map { it.toLongOrNull() ?: 0L }
+        views.forEachIndexed { i, tab ->
+          val page = successors.getOrElse(i) { 0L }
+          tab.successorId = browser.tabs.firstOrNull { page != 0L && pageIdOf(it) == page && it.private == tab.private }?.id ?: 0L
+        }
+        ok()
+      }
+      "zoomSettings" -> {
+        val mode = arguments.optString("mode")
+        if (mode !in listOf("automatic", "manual", "disabled")) respond("B_BAD_VALUE", emptyList(), "Unknown zoom mode.", "")
+        else { views.forEach { it.zoomMode = mode }; ok() }
+      }
+      // Kept by the engine while Summit runs; not restored after a restart on Android yet.
+      "sessionValue" -> ok()
+      // One window, whose title Android shows nowhere.
+      "titlePreface" -> ok()
+      "unfocus" -> refuse("Summit for Android has one window.")
+      "hide", "show" -> refuse("Summit for Android cannot hide tabs.")
+      "print", "printPreview", "saveAsPDF" -> refuse("Summit for Android cannot print pages yet.")
+      "split", "unsplit" -> refuse("Summit for Android has no split view.")
+      else -> refuse("tabs.$method is not supported on Android.")
     }
   }
 
