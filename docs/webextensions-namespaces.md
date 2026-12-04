@@ -18,7 +18,7 @@ come back in `DispatchHistoryEventHaiku`, so no new IPC messages
 | `fontSettings` | browser: NAMESPACE command | standard, serif, sansserif, fixed and the three sizes map onto the page settings; script must be `Zyyy`; cursive/fantasy/math are not controllable |
 | `pageCapture` | engine: the page's MHTML (`getContentsAsMHTMLData`) | needs access to the tab |
 | `dns` | engine: the system resolver (`getaddrinfo`) | `canonical_name`, `disable_ipv4/6`; `isTRR` is always false: it does not go through Summit's DNS over HTTPS |
-| `browserSettings` | browser: NAMESPACE command | `zoomFullPage` and `overrideDocumentColors` can be set; the others report what Summit does |
+| `browserSettings` | browser: NAMESPACE command | `zoomFullPage` (View › Zoom Text Only, the user's zoom; `tabs.setZoom` stays page zoom) and `overrideDocumentColors` can be set; the others report what Summit does |
 | `captivePortal` | engine | Summit does not probe: state `unknown`, last checked -1 |
 | `contentSettings` | browser: NAMESPACE command, Preferences › Site Permissions | javascript, popups, notifications, location, camera, microphone, one site per pattern; others are not supported |
 | `tabCapture`, `desktopCapture` | web process | refuse: no tab capture source; `getDisplayMedia()` is the way to capture the screen |
@@ -27,4 +27,4 @@ Not provided: `webAuthenticationProxy`, `printerProvider`, `gcm`, `instanceID`,
 `ttsEngine`, `accessibilityFeatures`, Firefox's `pkcs11`.
 
 Linux and Android answer the NAMESPACE browser command with B_NOT_SUPPORTED
-(Android answers `topSites`).
+(Linux and Android answer `topSites`, which is part of HISTORY).
