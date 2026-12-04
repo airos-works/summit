@@ -261,6 +261,16 @@ Limits:
   `onChanged`, as in Chrome.
 - The download directory is set at start-up, so `download()` works before any
   window opens.
+- `onDeterminingFilename` (Chrome) holds a download until every listener has
+  suggested or returned without keeping `suggest` (a minute at most); the
+  item's `filename` is the bare name, the suggestion a path relative to the
+  download directory, and the last-installed extension's suggestion wins.
+  An MV3 worker may add the listener at top level and download from
+  `onInstalled` without any page of its own (checked on the X399, 4 Dec).
+- Interrupted downloads carry Chrome's reasons (`SERVER_BAD_CONTENT` for a
+  404 unless `allowHttpErrors`); `estimatedEndTime`, `referrer`, `danger`
+  and Firefox's `cookieStoreId` are filled in; `orderBy` takes every
+  `DownloadItem` key, `-` for descending.
 
 ## Manual test
 

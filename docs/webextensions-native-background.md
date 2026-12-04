@@ -69,3 +69,14 @@ continues to use its verified extension-disabled bundle.
 
 Subsequent native listener persistence and enum-layout checks are recorded
 in [background listener state](webextensions-native-background-listeners.md).
+
+## Lifetime (#370)
+
+An event page or worker unloads 30 s after its last API call, event or open
+WebSocket. It stays while an extension page, an inspector (MCP evaluate keeps
+one: `page_detach` ends it), a native messaging port or a reply it owes
+(`sendResponse` kept, `onDeterminingFilename`, a sign-in; five minutes each)
+is open. An event page gets `runtime.onSuspend` first and
+`onSuspendCanceled` when an event comes in the 2 s after. Checked on the
+X399: `onSuspend` 30 s after the last call, and 30 s after a 50 s delayed
+`sendResponse` whose asking page had closed.
