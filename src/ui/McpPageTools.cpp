@@ -300,6 +300,14 @@ Json Command(PageConnection& connection, const std::string& method, const Json& 
         if (sChanged.wait_until(lock, deadline) == std::cv_status::timeout && !connection.channel.Answered(id)) {
             const bool target = !connection.channel.PageTarget().empty();
             const bool extension = connection.id.starts_with("extension:");
+            // A background page that was reloaded (an update, a disable and
+            // enable) leaves this session behind: the next call starts anew.
+            if (extension) {
+                if (auto found = sByTab.find(connection.id); found != sByTab.end() && found->second.get() == &connection) {
+                    sByIdentifier.erase(connection.identifier);
+                    sByTab.erase(found);
+                }
+            }
             throw ToolError(method + ": the page did not answer within " + std::to_string(timeout / 1000) + " ms"
                 + (target ? " (its web process may be busy or hung: see threads and engine_report)"
                     : extension ? " (no background page: check the extensions tool for the identifier, that the extension is enabled and that it has a background)"
