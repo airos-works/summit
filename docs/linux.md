@@ -62,8 +62,11 @@ hardware where the machine can:
   boards' stateful and stateless decoders). Decoded frames reach the
   compositor as DMA-BUFs. Fedora's own Mesa leaves out H.264 and HEVC in
   VA-API: install `mesa-va-drivers-freeworld` (and `intel-media-driver` for
-  Intel) from RPM Fusion, and `gstreamer1-plugin-openh264` or
-  `gstreamer1-plugin-libav` for software decoding.
+  Intel) from RPM Fusion. On the CPU, Fedora decodes H.264 with
+  `gstreamer1-plugin-openh264`, which comes with a stub library
+  (`noopenh264`) that decodes nothing: pages then report a missing plug-in.
+  `sudo dnf install openh264` replaces it with Cisco's library, from the
+  `fedora-cisco-openh264` repository that Fedora enables.
 - **Video on nouveau** (NVIDIA cards without NVIDIA's driver): frames reach
   the engine in GL memory, not as DMA-BUFs, because software-decoded frames in
   system-memory DMA-BUFs (GStreamer's udmabuf) show as garbage, seconds late.
@@ -191,6 +194,14 @@ identical to software decoding, and Summit plays it with
 process instead of 0.53 (frames are read back from the GPU and uploaded again,
 as on air/OS; WebKit's DMA-BUF sink, `WEBKIT_GST_DMABUF_SINK_DISABLED=0`, costs
 the same). With Linux 7.4's fix alone, decoding stalls and fails.
+
+Fedora 45 (Linux 7.2, Mesa 26.2, GStreamer 1.28, GNOME 51, Plasma 6.8),
+installed beside Ubuntu on the same workstation: the CI `.rpm`s install with dnf
+without further packages on Workstation, and both interfaces draw pages,
+canvases and WebGL 2 on the GPU at 60 frames a second (GNOME at 100%, Plasma at
+200%). VP9 plays; H.264 failed with a missing plug-in until `dnf install
+openh264` (above), and then a 1080p30 H.264 and a 1080p30 VP9 video play side by
+side without dropped frames, in both interfaces.
 
 Not tested yet: VA-API on Intel and AMD, NVDEC with NVIDIA's driver, V4L2 on
 ARM boards.
