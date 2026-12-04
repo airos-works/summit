@@ -28,4 +28,11 @@ G_DECLARE_FINAL_TYPE(WPEScreenSyncObserverAndroid, wpe_screen_sync_observer_andr
 
 WPEScreenSyncObserver* wpe_screen_sync_observer_android_new(void);
 
+/*
+ * Called with TRUE when the first observer starts (WebKit wants frames: requestAnimationFrame, animations, scrolling)
+ * and FALSE when the last one stops, from the thread that started or stopped it. The views ask the system for the
+ * display's fastest refresh rate while it is TRUE (WebView.java).
+ */
+void wpe_screen_sync_observer_android_set_activity_handler(void (*handler)(gboolean active));
+
 G_END_DECLS

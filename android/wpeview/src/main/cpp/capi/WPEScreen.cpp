@@ -18,7 +18,9 @@
 
 #include "JNI/JNI.h"
 #include "JNIMappings.h"
+#include "Logging.h"
 #include "WPEScreenAndroid.h"
+#include "WPEScreenSyncObserverAndroid.h"
 #include <algorithm>
 #include <cmath>
 #include <wpe/wpe-platform.h>
@@ -31,7 +33,13 @@ class JNIWPEScreenCache final : public JNI::TypedClass<JNIWPEScreen> {
 public:
     JNIWPEScreenCache()
         : JNI::TypedClass<JNIWPEScreen>(true)
+        , m_onScreenSyncActivity(getStaticMethod<void(jboolean)>("onScreenSyncActivity"))
     {
+        // WebKit wanting frames or not (the views ask for the display's fastest refresh rate while it does).
+        wpe_screen_sync_observer_android_set_activity_handler(+[](gboolean active) {
+            if (!getJNIWPEScreenCache().m_onScreenSyncActivity.invoke(static_cast<jboolean>(active ? JNI_TRUE : JNI_FALSE)))
+                Logging::logError("cannot deliver WPEScreen onScreenSyncActivity callback");
+        });
         registerNativeMethods(JNI::NativeMethod<jlong(jint)>("nativeInit", nativeInit),
             JNI::NativeMethod<void(jlong)>("nativeDestroy", nativeDestroy),
             JNI::NativeMethod<jint(jlong)>("nativeGetWidth", nativeGetWidth),
@@ -102,12 +110,22 @@ private:
         auto refreshRateMilliHz = static_cast<guint32>(std::lround(std::max(refreshRateHz, 0.0F) * 1000.0F));
         wpe_screen_set_refresh_rate(JNI::from_jlong<WPEScreen>(nativePtr), refreshRateMilliHz);
     }
+
+    const JNI::StaticMethod<void(jboolean)> m_onScreenSyncActivity;
+
+public:
+    static const JNIWPEScreenCache& getJNIWPEScreenCache();
 };
 
-static const JNIWPEScreenCache& getJNIWPEScreenCache()
+const JNIWPEScreenCache& JNIWPEScreenCache::getJNIWPEScreenCache()
 {
     static const JNIWPEScreenCache s_singleton;
     return s_singleton;
+}
+
+static const JNIWPEScreenCache& getJNIWPEScreenCache()
+{
+    return JNIWPEScreenCache::getJNIWPEScreenCache();
 }
 
 void configureWPEScreenJNIMappings()

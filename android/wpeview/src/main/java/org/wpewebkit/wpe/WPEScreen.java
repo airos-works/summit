@@ -26,6 +26,36 @@ public final class WPEScreen {
     private long mNativePtr = 0;
     public long getNativePtr() { return mNativePtr; }
 
+    /** WebKit started or stopped wanting frames (requestAnimationFrame, animations, scrolling), on the main thread. */
+    public interface SyncActivityListener {
+        void onSyncActivityChanged(boolean active);
+    }
+
+    private static final java.util.concurrent.CopyOnWriteArrayList<SyncActivityListener> syncActivityListeners =
+        new java.util.concurrent.CopyOnWriteArrayList<>();
+    private static boolean syncActive = false;
+    private static final android.os.Handler mainHandler = new android.os.Handler(android.os.Looper.getMainLooper());
+
+    public static void addSyncActivityListener(@androidx.annotation.NonNull SyncActivityListener listener) {
+        syncActivityListeners.add(listener);
+    }
+
+    public static void removeSyncActivityListener(@androidx.annotation.NonNull SyncActivityListener listener) {
+        syncActivityListeners.remove(listener);
+    }
+
+    /** Whether WebKit wants frames now (main thread). */
+    public static boolean isSyncActive() { return syncActive; }
+
+    @androidx.annotation.Keep
+    private static void onScreenSyncActivity(boolean active) {
+        mainHandler.post(() -> {
+            syncActive = active;
+            for (SyncActivityListener listener : syncActivityListeners)
+                listener.onSyncActivityChanged(active);
+        });
+    }
+
     // WebKit takes 0 for no screen, while Android numbers its first display 0: the id of a screen is the id of its
     // display plus one.
     WPEScreen(int displayId) { mNativePtr = nativeInit(displayId + 1); }

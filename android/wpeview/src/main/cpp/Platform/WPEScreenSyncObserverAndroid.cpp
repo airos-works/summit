@@ -23,6 +23,7 @@
 
 #include <android/choreographer.h>
 #include <android/looper.h>
+#include <atomic>
 #include <glib.h>
 #include <pthread.h>
 #include <utility>
@@ -39,6 +40,19 @@ struct _WPEScreenSyncObserverAndroid {
 G_DEFINE_FINAL_TYPE(WPEScreenSyncObserverAndroid, wpe_screen_sync_observer_android, WPE_TYPE_SCREEN_SYNC_OBSERVER)
 
 namespace {
+
+std::atomic<int> activeObservers {0};
+std::atomic<void (*)(gboolean)> activityHandler {nullptr};
+
+// One more or one fewer observer wants frames: the handler hears when the first starts and the last stops.
+void observerActivityChanged(bool started)
+{
+    int before = started ? activeObservers.fetch_add(1) : activeObservers.fetch_sub(1);
+    if ((started && before) || (!started && before != 1))
+        return;
+    if (auto* handler = activityHandler.load())
+        handler(started ? TRUE : FALSE);
+}
 
 bool traceFrames()
 {
@@ -159,6 +173,7 @@ void postFrameCallback(WPEScreenSyncObserverAndroid* observer)
 static void wpeScreenSyncObserverAndroidStart(WPEScreenSyncObserver* observer)
 {
     auto* self = WPE_SCREEN_SYNC_OBSERVER_ANDROID(observer);
+    bool post;
     {
         g_autoptr(GMutexLocker) locker = g_mutex_locker_new(&self->mutex);
         if (self->active)
@@ -167,26 +182,39 @@ static void wpeScreenSyncObserverAndroidStart(WPEScreenSyncObserver* observer)
         if (traceFrames())
             Logging::logDebug("frame: sync start %p pending %d", self, self->callbackPending);
         // A callback still pending from before the last stop() carries on.
-        if (self->callbackPending)
-            return;
+        post = !self->callbackPending;
         self->callbackPending = true;
     }
-    postFrameCallback(self);
+    observerActivityChanged(true);
+    if (post)
+        postFrameCallback(self);
 }
 
 static void wpeScreenSyncObserverAndroidStop(WPEScreenSyncObserver* observer)
 {
     auto* self = WPE_SCREEN_SYNC_OBSERVER_ANDROID(observer);
     // This runs from the frame callback too: the pending callback finds the observer stopped and releases it.
-    g_autoptr(GMutexLocker) locker = g_mutex_locker_new(&self->mutex);
-    if (traceFrames())
-        Logging::logDebug("frame: sync stop %p", self);
-    self->active = false;
+    {
+        g_autoptr(GMutexLocker) locker = g_mutex_locker_new(&self->mutex);
+        if (traceFrames())
+            Logging::logDebug("frame: sync stop %p", self);
+        if (!self->active)
+            return;
+        self->active = false;
+    }
+    observerActivityChanged(false);
+}
+
+void wpe_screen_sync_observer_android_set_activity_handler(void (*handler)(gboolean))
+{
+    activityHandler.store(handler);
 }
 
 static void wpeScreenSyncObserverAndroidFinalize(GObject* object)
 {
     auto* self = WPE_SCREEN_SYNC_OBSERVER_ANDROID(object);
+    if (self->active)
+        observerActivityChanged(false);
     g_mutex_clear(&self->mutex);
     G_OBJECT_CLASS(wpe_screen_sync_observer_android_parent_class)->finalize(object);
 }

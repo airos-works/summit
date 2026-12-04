@@ -2045,9 +2045,63 @@ public class WebView extends FrameLayout {
         }
     }
 
+    // While WebKit wants frames (requestAnimationFrame, animations, scrolling) the view's window asks for the display's
+    // fastest mode, and a second after it stops for none again, as Chrome does. The page's surface already votes for the
+    // fastest rate (WPEViewAndroid.cpp), but some systems only follow windows: ColorOS on the OPPO Find N2's outer
+    // screen held Summit at 60 Hz (Chrome got 90). ColorOS only takes the request of a window that already made one
+    // when it was added, which the app does (MainActivity.onCreate).
+    private static final long RELAX_REFRESH_RATE_MS = 1000;
+    private final Runnable relaxRefreshRate = () -> setWindowRefreshRateFast(false);
+    private final WPEScreen.SyncActivityListener syncActivityListener = active -> {
+        removeCallbacks(relaxRefreshRate);
+        if (active)
+            setWindowRefreshRateFast(true);
+        else
+            postDelayed(relaxRefreshRate, RELAX_REFRESH_RATE_MS);
+    };
+    private boolean askedFastRefreshRate = false;
+
+    private void setWindowRefreshRateFast(boolean fast) {
+        Activity activity = activityOf(getContext());
+        Display display = getDisplay();
+        if (activity == null || activity.getWindow() == null || headless)
+            return;
+        int modeId = 0;
+        if (fast && display != null && isShown()) {
+            Display.Mode current = display.getMode();
+            float best = 0;
+            for (Display.Mode mode : display.getSupportedModes()) {
+                if (mode.getPhysicalWidth() == current.getPhysicalWidth() &&
+                    mode.getPhysicalHeight() == current.getPhysicalHeight() && mode.getRefreshRate() > best) {
+                    best = mode.getRefreshRate();
+                    modeId = mode.getModeId();
+                }
+            }
+        }
+        if (modeId == 0 && !askedFastRefreshRate)
+            return;
+        askedFastRefreshRate = modeId != 0;
+        WindowManager.LayoutParams attributes = activity.getWindow().getAttributes();
+        if (attributes.preferredDisplayModeId == modeId)
+            return;
+        attributes.preferredDisplayModeId = modeId;
+        activity.getWindow().setAttributes(attributes);
+    }
+
+    @Override
+    protected void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        WPEScreen.addSyncActivityListener(syncActivityListener);
+        if (WPEScreen.isSyncActive())
+            setWindowRefreshRateFast(true);
+    }
+
     @Override
     protected void onConfigurationChanged(Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
+        // The display (and its modes) may be another one now (a foldable folded or unfolded).
+        if (askedFastRefreshRate)
+            post(() -> setWindowRefreshRateFast(WPEScreen.isSyncActive()));
         updateScreen();
         // When the window moves to another display (folding or unfolding a foldable), getDisplay() can still be the
         // previous one here: pages kept the other screen's size until the next change. Again once the move is done.
@@ -2078,6 +2132,9 @@ public class WebView extends FrameLayout {
         // and their dialogs, for when it starts again.
         closeDialogsOfPage();
         mouse.leavePage();
+        WPEScreen.removeSyncActivityListener(syncActivityListener);
+        removeCallbacks(relaxRefreshRate);
+        setWindowRefreshRateFast(false);
         super.onDetachedFromWindow();
         // A page of the app outlives the activity, which may end without destroying the view. The view destroys itself
         // when it leaves the window of its destroyed activity, which lets the page go, so that the page neither keeps
