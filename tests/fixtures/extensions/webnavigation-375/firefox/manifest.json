@@ -1,0 +1,20 @@
+{
+  "manifest_version": 2,
+  "name": "webNavigation #375 fixture (Firefox package)",
+  "version": "1.0",
+  "description": "Logs webNavigation events with only the webNavigation permission (no host permissions).",
+  "permissions": [
+    "webNavigation"
+  ],
+  "background": {
+    "scripts": [
+      "background.js"
+    ],
+    "persistent": true
+  },
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "webnavigation-375@summit.test"
+    }
+  }
+}
