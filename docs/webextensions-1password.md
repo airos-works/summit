@@ -103,8 +103,9 @@ is where content-script errors appear.
 8. `runtime.getBrowserInfo` (Firefox only), `runtime.onSuspend`,
    `onSuspendCanceled`, `onUpdateAvailable`, `requestUpdateCheck`,
    `webRequest.handlerBehaviorChanged`, `idle.*`, `management.getSelf/getAll`.
-   `idle` uses the input server's `idle_time()`. `management` only discloses the
-   calling extension.
+   `idle` uses the input server's `idle_time()`. `management` lists every
+   installed extension since #388 (see
+   [webextensions-runtime-management.md](webextensions-runtime-management.md)).
 9. `tabs.create/update/remove/reload/insertCSS/connect`, `windows.create/
    update/remove` and the whole `scripting` namespace were compiled for Cocoa
    only. See [tab commands](webextensions-tab-commands.md).

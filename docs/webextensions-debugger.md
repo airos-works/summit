@@ -126,7 +126,11 @@ From the UI process's pages of the extension: `BACKGROUND`,
 `OFFSCREEN_DOCUMENT`, `POPUP`, `TAB` (with `tabId`/`windowId`), and other
 extension views as `SIDE_PANEL` (the sidebar) or `DEVELOPER_TOOLS`; the
 filter's lists (`contextTypes`, `tabIds`, `documentUrls`...) and `incognito`
-apply. Claude's side panel shows as `sidepanel.html?tabId=N`.
+apply. Claude's side panel shows as `sidepanel.html?tabId=N`. Since #390 each
+page's frames come from its web process: every frame of the extension is a
+context (`frameId` as `sender.frameId`), `documentId` is the document's real
+identifier (the one `sender.documentId` and `runtime.getDocumentId()` give),
+and a side panel has the `windowId` of the window that shows it.
 
 ## Checked (27 Nov 2026, Framework laptop, test copy of 1126 + this engine)
 
