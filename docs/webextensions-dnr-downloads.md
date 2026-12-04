@@ -259,7 +259,8 @@ Limits:
   server without byte ranges) starts a new item.
 - `bytesReceived` updates are visible through `search`, not through
   `onChanged`, as in Chrome.
-- `download()` rejects until a browser window has set the download directory.
+- The download directory is set at start-up, so `download()` works before any
+  window opens.
 
 ## Manual test
 

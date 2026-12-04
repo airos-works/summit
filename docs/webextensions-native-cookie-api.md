@@ -56,7 +56,12 @@ all of these as described, `getAll` with `""` or `null` 2 cookies, with
 `example.com` none). Container stores (`firefox-container-<id>`, the profile's store as
 `firefox-default`) work since 30 October 2026, see
 [webextensions-containers.md](webextensions-containers.md). WebCore still folds an omitted SameSite
-attribute into `None`; explicit `unspecified` is rejected. SameSite metadata
+attribute into `None`; such a cookie reads as `unspecified` when it is not
+Secure (a cookie set with SameSite=None must be), and `set` takes
+`unspecified` back (#387). Store ids follow the package's family: Chrome
+packages see `"0"` (normal) and `"1"` (private), Firefox packages
+`firefox-default` and `firefox-private`; both forms and `ephemeral-N` are
+accepted. SameSite metadata
 storage does not establish SameSite enforcement on network requests (added
 separately on 20 October 2026, [networking.md](networking.md)). Unknown
 query/write dimensions are rejected instead of silently broadening scope.

@@ -3,20 +3,28 @@
 Extensions with the `bookmarks` permission use Summit's own bookmarks (the
 bookmarks bar, Other Bookmarks and the Bookmarks tab). The tree is Chrome's:
 the root `"0"` holds the bookmarks bar (`"1"`, `folderType: "bookmarks-bar"`)
-and Other Bookmarks (`"2"`, `folderType: "other"`). Ids are decimal strings,
-stable while Summit runs (numbered again at each start, as they are not
-saved). Nodes also carry Firefox's `type` (`bookmark`, `folder`,
-`separator`), so separators keep the indexes Summit's folders have.
+and Other Bookmarks (`"2"`, `folderType: "other"`). Ids are decimal strings
+saved with the bookmarks (`"id"` and the tree's `"nextId"` in the profile), so
+they stay the same across restarts. Nodes also carry Firefox's `type`
+(`bookmark`, `folder`, `separator`), so separators keep the indexes Summit's
+folders have, Chrome's `syncing` (false) and, for bookmarks, `dateLastUsed`
+(the date added: Summit records no use). `unmodifiable` is absent, as in
+Chrome for anything but managed bookmarks. Firefox packages may use
+Firefox's root ids (`root________`, `toolbar_____`, `unfiled_____`,
+`menu________` and `mobile______` name Other Bookmarks) and get the roots
+back in that form.
 
 | Call | Answer |
 | --- | --- |
 | `get(id \| [ids])`, `getChildren(id)`, `getSubTree(id)`, `getTree()` | nodes (children for `getSubTree`/`getTree`) |
 | `getRecent(n)` | the newest `n` bookmarks by date added |
 | `search(query \| {query?, url?, title?})` | bookmarks and folders with every word of `query` in title or address; `url`, `title` match exactly |
-| `create({parentId?, index?, title?, url?})` | a bookmark (with `url`) or folder; default parent Other Bookmarks |
+| `create({parentId?, index?, title?, url?, type?})` | a bookmark (with `url`), folder or (Firefox's `type: "separator"`) separator; default parent Other Bookmarks |
 | `move(id, {parentId?, index?})`, `update(id, {title?, url?})` | the changed node |
 | `remove(id)`, `removeTree(id)` | `remove` refuses a non-empty folder |
 | `onCreated`, `onRemoved`, `onChanged`, `onMoved` | every change, the user's own and imports included |
+| `onImportBegan`, `onImportEnded` | around Summit's own import (File › Import Bookmarks and History), its `onCreated` events between them |
+| `onChildrenReordered` | exists; Summit has no command that sorts a folder, so it does not fire |
 
 The bar and Other Bookmarks cannot be renamed, moved or removed; addresses
 Summit does not keep as bookmarks (`data:` and the like) are refused.

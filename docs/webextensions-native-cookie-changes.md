@@ -46,8 +46,9 @@ Expiry uses wall-clock time. The timer targets the earliest persistent cookie,
 rechecks at least once per minute while persistent rows exist, and retries SQL
 failures after one second. Session cookies are excluded. Unregistering the
 observer cancels its timer; changing the accept policy reschedules or stops it.
-Startup session cleanup does not publish fabricated events. No cookie eviction
-policy or eviction cause is implemented.
+Startup session cleanup does not publish fabricated events. Since #387 the curl
+cookie store keeps at most 180 cookies per domain, as Chrome does; the oldest
+go with cause `evicted`.
 
 ## Verification
 

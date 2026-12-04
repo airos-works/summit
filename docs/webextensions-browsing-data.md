@@ -12,7 +12,7 @@ does; private windows' data is untouched.
 | `indexedDB` | IndexedDB |
 | `serviceWorkers`, `cacheStorage` | service worker registrations and their caches |
 | `history` | visits since `since` (all: History › Clear History, reported by `history.onVisitRemoved`) |
-| `downloads` | the finished entries of the download list (all of them, whatever `since`) |
+| `downloads` | the finished entries of the download list started since `since` |
 | `formData`, `fileSystems`, `pluginData`, `webSQL`, `serverBoundCertificates` | nothing: Summit keeps none |
 | `passwords` | refused: saved passwords are removed in Summit's Passwords only |
 
@@ -20,7 +20,10 @@ does; private windows' data is untouched.
 `settings()` are supported. Options: `since` (milliseconds); `origins` or
 Firefox's `hostnames` (only those sites), or `excludeOrigins` (all others).
 Filters work on whole sites (registrable domains, as the Site data list
-names them), ignore `since`, and are refused with `history` or `downloads`.
+names them); for site data they ignore `since`, for `history` and `downloads`
+they apply with it. They are refused with `formData`. Chrome's `originTypes`
+without `unprotectedWeb` removes no site data (Summit has no protected
+origins, and extensions' storage is not browsing data).
 Storage keeps no times, so with `since` it is removed for the sites visited
 since then, as Summit's own time ranges do.
 
