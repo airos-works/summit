@@ -2,7 +2,7 @@
   "manifest_version": 2,
   "name": "Summit devtools fixture",
   "version": "1.0",
-  "description": "devtools_page and devtools.*: a panel in Summit's developer tools, inspectedWindow, network and the Elements selection (#106).",
+  "description": "devtools_page and devtools.*: a panel (icon, status bar button, search), sidebar panes in the Elements and Sources panels, inspectedWindow (eval in the content script's world, resources, reload), network and the Elements selection (#106, #396).",
   "permissions": [
     "tabs"
   ],
@@ -12,5 +12,16 @@
       "background.js"
     ],
     "persistent": true
-  }
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "http://*/*"
+      ],
+      "js": [
+        "content.js"
+      ],
+      "run_at": "document_start"
+    }
+  ]
 }

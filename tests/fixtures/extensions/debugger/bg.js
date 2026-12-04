@@ -91,4 +91,71 @@ globalThis.checks = {
         return { opening: opening && opening.params, handled, closed: closed && closed.params, result: result.result };
     },
     clear: () => { events.length = 0; detached.length = 0; return "ok"; },
+    // A session's command (flat sessions: a worker's, by sessionId).
+    sendSession: (tabId, sessionId, method, params = {}) => call(chrome.debugger.sendCommand({ tabId, sessionId }, method, params)),
+    // The full-page screenshot as extensions take it: the layout's size, a
+    // viewport that tall, a capture beyond the view, the override cleared.
+    // Reports the picture's size and the colour of rows down it (longpage.html
+    // paints a band of a colour every 1000 CSS pixels).
+    fullPage: async (tabId, mode = "metrics") => {
+        const metrics = await send(tabId, "Page.getLayoutMetrics");
+        if (typeof metrics === "string")
+            return metrics;
+        const size = metrics.cssContentSize || metrics.contentSize;
+        const width = Math.ceil(size.width), height = Math.ceil(size.height);
+        let shot;
+        if (mode === "metrics") {
+            const set = await send(tabId, "Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
+            shot = await send(tabId, "Page.captureScreenshot", { format: "png", captureBeyondViewport: true });
+            await send(tabId, "Emulation.clearDeviceMetricsOverride");
+            if (set !== "ok")
+                return { set };
+        } else
+            shot = await send(tabId, "Page.captureScreenshot", { format: "png", captureBeyondViewport: true, clip: { x: 0, y: 0, width, height, scale: 1 } });
+        if (typeof shot === "string")
+            return shot;
+        globalThis.lastShot = shot.data;
+        const image = await createImageBitmap(await (await fetch(`data:image/png;base64,${shot.data}`)).blob());
+        const canvas = new OffscreenCanvas(image.width, image.height);
+        const context = canvas.getContext("2d");
+        context.drawImage(image, 0, 0);
+        const rows = [];
+        for (let y = 500; y < image.height; y += 1000) {
+            const [r, g, b] = context.getImageData(Math.floor(image.width / 2), y, 1, 1).data;
+            rows.push(`${y}:${r},${g},${b}`);
+        }
+        return { layout: { width, height, viewport: metrics.cssLayoutViewport }, width: image.width, height: image.height, bytes: shot.data.length, rows };
+    },
+    // Fetch interception: requests matching pattern are paused; "fulfill"
+    // answers them with body, "modify" sends them on with a header, "fail"
+    // fails them. Each paused request is logged in globalThis.paused.
+    intercept: async (tabId, pattern, action = "fulfill", body = "replaced by the debugger", stage = "Request") => {
+        globalThis.paused = [];
+        globalThis.interception = { tabId, action, body };
+        return send(tabId, "Fetch.enable", { patterns: [{ urlPattern: pattern, requestStage: stage }] });
+    },
+    stopIntercepting: (tabId) => { globalThis.interception = null; return send(tabId, "Fetch.disable"); },
+    // The page's fetch() of a URL: its status and text.
+    pageFetch: (tabId, url) => send(tabId, "Runtime.evaluate", {
+        expression: `fetch(${JSON.stringify(url)}, { cache: "no-store" }).then(async (r) => r.status + " " + await r.text(), (e) => "failed: " + e.message)`,
+        awaitPromise: true, returnByValue: true }),
 };
+// Answers Fetch.requestPaused as checks.intercept() set up.
+chrome.debugger.onEvent.addListener(async (source, method, params) => {
+    const setup = globalThis.interception;
+    if (method !== "Fetch.requestPaused" || !setup || source.tabId !== setup.tabId)
+        return;
+    paused.push({ url: params.request.url, resourceType: params.resourceType, requestId: params.requestId, status: params.responseStatusCode });
+    let result;
+    if (setup.action === "fulfill")
+        result = await send(source.tabId, "Fetch.fulfillRequest", { requestId: params.requestId, responseCode: 200,
+            responseHeaders: [{ name: "Content-Type", value: "text/plain" }, { name: "Access-Control-Allow-Origin", value: "*" }], body: btoa(setup.body) });
+    else if (setup.action === "modify")
+        result = await send(source.tabId, "Fetch.continueRequest", { requestId: params.requestId,
+            headers: Object.entries(params.request.headers).map(([name, value]) => ({ name, value })).concat([{ name: "X-Fixture", value: "1" }]) });
+    else if (setup.action === "fail")
+        result = await send(source.tabId, "Fetch.failRequest", { requestId: params.requestId, errorReason: "BlockedByClient" });
+    else
+        result = await send(source.tabId, params.responseStatusCode ? "Fetch.continueResponse" : "Fetch.continueRequest", { requestId: params.requestId });
+    paused[paused.length - 1].result = result;
+});
