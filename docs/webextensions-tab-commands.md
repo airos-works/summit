@@ -275,7 +275,7 @@ become a `B_WEBKIT_BROWSER_TABS` command, which Summit answers in
 | `warmup` | resolves |
 | MV2 `getAllInWindow`, `sendRequest`, `onActiveChanged`, `onSelectionChanged`, `onHighlightChanged` | as `query`, `sendMessage`, `onActivated`, `onHighlighted` |
 | `find.find/highlightResults/removeHighlighting` (`find`) | text walk in the page, find-bar highlight |
-| `windows.create({type: "popup", state, focused, incognito, titlePreface, cookieStoreId})` | pop-up window without tab strip while it has one tab; Window `type`/`state`/`title` reported |
+| `windows.create({type: "popup", state, focused, incognito, titlePreface, cookieStoreId})` | Summit's pop-up window (toolbar only: no tab strip while it has one tab, no bookmarks bar), opened behind the focused window with `focused: false`; Window `type`/`state`/`title` reported |
 | `windows.update({state: maximized/fullscreen, focused: false, titlePreface})` | zoom to screen, page-area full screen, another window focused |
 | `sessions.set/get/removeTabValue`, `...WindowValue` | kept with the session across restarts |
 
@@ -283,7 +283,9 @@ Tab objects also carry `favIconUrl`, `lastAccessed`, `width`/`height`,
 `pendingUrl`, `mutedInfo.reason/extensionId`, `attention`, `sharingState`,
 `frozen` (false); `onUpdated` reports `audible`, `discarded`, `favIconUrl`,
 `autoDiscardable`, `hidden` and honours Firefox's filter argument.
-Discarding a tab fires `tabs.onReplaced` and `webNavigation.onTabReplaced`.
+Discarding a tab fires `tabs.onReplaced` and `webNavigation.onTabReplaced`;
+the unloaded copy keeps the opener. A tab the extension mutes shows as muted
+in the tab strip and tab menu.
 Not done: `drawAttention` (no Haiku attention API), `setSelfAsOpener`,
 multi-selection.
 
