@@ -104,7 +104,14 @@ four groups, each a set of compiled lists that the engine turns on and off
 per page: **summit** (ads, privacy, security, regional, added lists and My
 filters), **summit-cname** (Brave's first-party CNAME trackers, #341),
 **summit-cookies** (Hide cookie notices) and **summit-annoyances** (the other
-switches). Each group `P` has:
+switches). A group can also carry rules of Summit's own
+(`contentblocker::SummitRules()`), converted with its lists while any of them
+is on: what hiding leaves behind. A hidden cookie notice is never answered,
+so a consent tool that stops the page scrolling while its notice is up never
+lets go; for Fides (Ethyca: nytimes.com, Wirecutter, wetransfer.com...)
+summit-cookies has `##body.fides-no-scroll:style(overflow-y: auto
+!important)`. uBlock Origin's own cookie list answers these notices instead
+(`trusted-click-element` on Reject all). Each group `P` has:
 
 - **P-network-1, -2...** (parts of at most 60 000 blocks, each with every
   exception, since an exception only cancels rules of its own list; the

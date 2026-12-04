@@ -244,6 +244,11 @@ Group GroupOf(Category);
 // "summit", "summit-cname", "summit-cookies", "summit-annoyances": the
 // prefix of the group's list identifiers.
 const char* GroupPrefix(Group);
+// Summit's own rules for the group with this prefix, converted with the
+// group's lists while any of them is on: what hiding leaves behind, such as
+// a consent tool's scroll lock on a page whose notice is hidden and so never
+// answered. Empty for most groups.
+std::string_view SummitRules(std::string_view groupPrefix);
 
 // A filter list Summit knows. Copies of the lists that are on by default
 // come with Summit (resources/content-blocker/NAME.txt), so that blocking

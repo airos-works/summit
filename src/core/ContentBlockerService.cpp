@@ -742,6 +742,10 @@ bool ContentBlockerService::RebuildGroup(std::unique_lock<std::mutex>& lock, con
         texts.push_back(std::move(text));
         trusted.push_back(list.trusted);
     }
+    if (const std::string_view own = contentblocker::SummitRules(prefix); !own.empty() && !texts.empty()) {
+        texts.emplace_back(own);
+        trusted.push_back(false);
+    }
     if (myFilters) {
         std::string text;
         if (ReadFile(fDirectory / "my-filters.txt", text) && !text.empty()) {
