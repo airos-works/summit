@@ -4,6 +4,8 @@
 // pop-ups (#73), app links from redirects (#64), Picture in Picture (#74),
 // spelling (#66), saved passwords (#67) and printing (#65).
 #include "BrowserWindow.h"
+#include "core/ExtensionPrivacy.h"
+#include "core/PrivacyStats.h"
 #include "core/Tor.h"
 #include "Chrome.h"
 #include "DownloadList.h"
@@ -194,7 +196,7 @@ void BrowserWindow::AddPageScripts(BWebKitView* view)
     view->AddScriptMessageHandler("summitPip", BMessenger(this));
     view->AddUserScript(kPictureInPictureScript, true, true);
     // Private windows neither save nor fill passwords.
-    if (!fPrivate && fShared->Read([](const Profile& profile) { return profile.savePasswords; })) {
+    if (!fPrivate && fShared->Read([](const Profile& profile) { return SavePasswordsInForce(profile, false); })) {
         view->AddScriptMessageHandler("summitPasswords", BMessenger(this));
         view->AddUserScript(kPasswordScript, true, true);
     }
@@ -207,7 +209,7 @@ void BrowserWindow::AddPageScripts(BWebKitView* view)
     // AutoFill (#149): private windows fill from what was saved, but never
     // save (BrowserWindowAutoFill.cpp). The same script remembers and offers
     // form history; each is turned off on its own there.
-    if (fShared->Read([](const Profile& profile) { return profile.autoFill || profile.formHistory; })) {
+    if (fShared->Read([this](const Profile& profile) { return AutoFillInForce(profile, fPrivate) || profile.formHistory; })) {
         view->AddScriptMessageHandler("summitAutoFill", BMessenger(this));
         view->AddUserScript(kAutoFillScript, true, true);
     }
@@ -1033,21 +1035,34 @@ void BrowserWindow::WebAppInstalled(const BMessage& message)
 }
 
 // chrome.history (#106). Times are milliseconds since the epoch, as in Chrome.
-void BrowserWindow::RecordVisit(const PageRecord& visit, uint32 transition)
+int64 BrowserWindow::RecordVisit(const PageRecord& visit, uint32 transition, int64 referrer)
 {
     // Onion sites (#331) never go into history, whatever window.
-    if (tor::IsOnionURL(visit.url)) return;
+    if (tor::IsOnionURL(visit.url)) return 0;
     std::optional<PageRecord> recorded;
+    std::optional<std::string> oldTitle;
     fShared->Change([&](Profile& profile) -> uint32 {
-        if (!(transition ? profile.VisitWithTransition(visit, transition) : profile.Visit(visit))) return 0;
+        for (const auto& page : profile.history) {
+            if (page.url == visit.url) { oldTitle = page.title; break; }
+        }
+        if (!(transition ? profile.VisitWithTransition(visit, transition, referrer) : profile.Visit(visit))) return 0;
         for (const auto& page : profile.history) {
             if (page.url == visit.url) { recorded = page; break; }
         }
         return SharedProfile::kHistoryChanged;
     }, BMessenger(this), false);
 #if SUMMIT_MODERN_WEBKIT
-    if (recorded && !fPrivate) fWebKitContext->NotifyHistoryChanged("visited", HistoryItemJSON(*recorded).dump().c_str());
+    if (recorded && !fPrivate) {
+        fWebKitContext->NotifyHistoryChanged("visited", HistoryItemJSON(*recorded).dump().c_str());
+        // history.onTitleChanged (#386): a page of the history got another title.
+        if (oldTitle && *oldTitle != recorded->title) {
+            const auto item = HistoryItemJSON(*recorded);
+            fWebKitContext->NotifyHistoryChanged("titleChanged",
+                nlohmann::json({{"id", item["id"]}, {"url", recorded->url}, {"title", recorded->title}}).dump().c_str());
+        }
+    }
 #endif
+    return recorded && !recorded->visitTimes.empty() ? *std::max_element(recorded->visitTimes.begin(), recorded->visitTimes.end()) : 0;
 }
 
 // The extension APIs' view of the shared profile (core/ExtensionBrowserData,
@@ -1068,7 +1083,7 @@ public:
             return function(profile) ? changed : 0;
         }, fSender, !history);
     }
-    void ClearHistory() override { fShared.ClearHistory(fSender); }
+    void ClearHistory() override { fShared.ClearHistory(fSender, false); }
 
 private:
     SharedProfile& fShared;
@@ -1189,20 +1204,40 @@ void BrowserWindow::BrowsingDataCommand(const BMessage& message, uint64 identifi
     for (const auto& host : arguments.value("excludeHosts", nlohmann::json::array()))
         if (host.is_string()) request.excludeHosts.push_back(host);
     const bool filtered = !request.hosts.empty() || !request.excludeHosts.empty();
-    if (filtered && (history || downloads || formData)) { fail("Origin filters only apply to cookies, caches and site storage."); return; }
+    // Form history is kept by field, not by site.
+    if (filtered && formData) { fail("Origin filters do not apply to form data."); return; }
+    // Chrome's originTypes: no web site's data without unprotectedWeb.
+    if (auto originTypes = arguments.find("originTypes"); originTypes != arguments.end() && originTypes->is_object()
+        && !originTypes->value("unprotectedWeb", false))
+        request.types = 0;
     const int64 since = static_cast<int64>(arguments.value("since", 0.0) / 1000);
+    // Whole sites, as for the site data: a host given names its site.
+    auto selectedSite = [hosts = request.hosts, excluded = request.excludeHosts](const std::string& url) {
+        const std::string site = RegistrableDomain(url);
+        if (site.empty()) return false;
+        auto matches = [&](const std::vector<std::string>& list) {
+            return std::any_of(list.begin(), list.end(), [&](const std::string& host) {
+                return host == site || (host.size() > site.size() && host.ends_with("." + site));
+            });
+        };
+        return hosts.empty() ? !matches(excluded) : matches(hosts);
+    };
     // Storage keeps no times: what changed since then is that of the sites
     // visited since, so read them before the history goes.
     std::set<std::string> visited;
     if (since > 0 && request.types && !filtered) visited = fShared->HostsVisitedSince(since);
     if (history) {
-        if (since > 0) fShared->ForgetHistorySince(since, BMessenger());
-        else {
-            fShared->ClearHistory(BMessenger());
-            fWebKitContext->NotifyHistoryChanged("removed", nlohmann::json({{"allHistory", true}, {"urls", nlohmann::json::array()}}).dump().c_str());
-        }
+        if (filtered) fShared->ForgetHistoryOf(selectedSite, since, BMessenger());
+        else if (since > 0) fShared->ForgetHistorySince(since, BMessenger());
+        else fShared->ClearHistory(BMessenger());
     }
-    if (downloads) DownloadList::Default().ClearFinished(false);
+    if (downloads) {
+        if (filtered || since > 0)
+            DownloadList::Default().ClearFinished(false, [&](const DownloadList::Entry& entry) {
+                return (since <= 0 || entry.started >= since) && (!filtered || selectedSite(entry.url));
+            });
+        else DownloadList::Default().ClearFinished(false);
+    }
     if (formData) fShared->Forms().Clear(since);
     if (!request.types) { fWebKitContext->RespondToBrowserCommandWithData(identifier, B_OK, "null"); return; }
     const uint64 id = ++fNextBrowsingDataRequest;
@@ -1388,17 +1423,22 @@ void BrowserWindow::ReportBookmarkChanges()
 {
     // Private windows can use a context of their own; the main one reports.
     if (fPrivate) return;
+    ReportBookmarkChangesFor(*fShared, *fWebKitContext);
+}
+
+void BrowserWindow::ReportBookmarkChangesFor(const SharedProfile& shared, BWebKitContext& context)
+{
     std::vector<BookmarkChangeReporter::Event> events;
     {
         std::lock_guard lock(sBookmarkReportLock);
-        if (sReportedProfile != fShared.get()) {
+        if (sReportedProfile != &shared) {
             sBookmarkReporter.Reset();
-            sReportedProfile = fShared.get();
+            sReportedProfile = &shared;
         }
-        events = fShared->Read([](const Profile& profile) { return sBookmarkReporter.Changes(profile.bookmarks); });
+        events = shared.Read([](const Profile& profile) { return sBookmarkReporter.Changes(profile.bookmarks); });
     }
     for (const auto& [event, id, info] : events)
-        fWebKitContext->NotifyBookmarksChanged(event, std::to_string(id).c_str(), info.dump().c_str());
+        context.NotifyBookmarksChanged(event, std::to_string(id).c_str(), info.dump().c_str());
 }
 
 

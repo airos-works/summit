@@ -11,6 +11,7 @@
 #include "FeatureMessages.h"
 #include "PasswordStore.h"
 #include "SharedProfile.h"
+#include "core/ExtensionPrivacy.h"
 #include "core/Profile.h"
 #include <algorithm>
 #include <cctype>
@@ -150,7 +151,7 @@ void BrowserWindow::ShowAuthenticationPrompt()
     fields.failed = found->failures > 0;
     fields.canRemember = !fPrivate && !found->origin.empty();
     fields.remember = fields.canRemember && fShared->Read([&](const Profile& profile) {
-        return profile.savePasswords && !profile.passwordNever.contains(found->origin);
+        return SavePasswordsInForce(profile, fPrivate) && !profile.passwordNever.contains(found->origin);
     });
     fields.user = found->user;
     for (const auto& [user, password] : found->accounts)

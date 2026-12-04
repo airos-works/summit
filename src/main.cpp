@@ -41,6 +41,7 @@
 #include "ui/Profiles.h"
 #include "ui/TorService.h"
 #include "core/Tor.h"
+#include "core/ExtensionPrivacy.h"
 #include "core/LinkPrivacy.h"
 #include <Mime.h>
 #include <nlohmann/json.hpp>
@@ -396,6 +397,29 @@ public:
             changed.AddString("private_extension", privateName.c_str());
             messenger.SendMessage(&changed);
         });
+        // Privacy settings extensions control (#378): the user's own values,
+        // and those in force when an extension changes one.
+        BWebKitContext::SetExtensionPrivacyHandler([messenger = BMessenger(this)](const std::string& regular, const std::string& privateValues) {
+            BMessage changed(kExtensionPrivacyChanged);
+            changed.AddString("regular", regular.c_str());
+            changed.AddString("private", privateValues.c_str());
+            messenger.SendMessage(&changed);
+        });
+        GiveExtensionPrivacyDefaults();
+        // history.onVisitRemoved for Summit's own Clear History and for
+        // browsingData (#386).
+        fShared->SetHistoryRemovedHook([context = std::weak_ptr<BWebKitContext>(fWebKitContext)](bool all, const std::vector<std::string>& urls) {
+            if (auto live = context.lock())
+                live->NotifyHistoryChanged("removed", nlohmann::json({{"allHistory", all}, {"urls", urls}}).dump().c_str());
+        });
+        // bookmarks.onImportBegan / onImportEnded around Summit's own
+        // import, with the import's changes reported between them (#386).
+        fShared->SetBookmarkImportHook([shared = fShared.get(), context = std::weak_ptr<BWebKitContext>(fWebKitContext)](bool began) {
+            auto live = context.lock();
+            if (!live) return;
+            if (!began) summit::BrowserWindow::ReportBookmarkChangesFor(*shared, *live);
+            live->NotifyBookmarksChanged(began ? "importBegan" : "importEnded", "", "");
+        });
         summit::Containers::Shared().SetConfigure([this](BWebKitContext& context, uint32 container) {
             GiveSessionSettings(context, false, container);
         });
@@ -408,6 +432,9 @@ public:
         // A failed download keeps its partial file for Retry to continue in;
         // the list of downloads is kept in the profile.
         fWebKitContext->SetKeepFailedDownloads(true);
+        // Before any window (an extension's downloads.download at start-up,
+        // #385); each window sets the same folder again.
+        GiveDownloadDirectory(*fWebKitContext);
         summit::DownloadList::Default().Open(fProfile / "downloads.json");
         fSitePermissions = std::make_unique<summit::SitePermissionService>(fWebKitContext, false, fProfile / "Favicons",
             [this](const std::string& permission, const std::string& origin, std::optional<bool> allowed) {
@@ -784,6 +811,7 @@ public:
                 });
                 summit::ContentBlockerService::Shared().SetLevel(summit::contentblocker::Level::Off);
                 GiveBlockerLevel(summit::contentblocker::Level::Off);
+                GiveExtensionPrivacyDefaults();
             }
             return;
         }
@@ -1084,18 +1112,17 @@ public:
                     if (context) context->SetSitePermission("autoplay", "*", AutoplayValue(setting));
             }
             if (hasSpelling || hasSpellingLanguage) ApplySpellChecking();
-            if (hasPreventTracking)
-                for (const auto& context : {fWebKitContext, fPrivateContext, fTorContext})
-                    if (context) context->SetSitePermission("cross-site-tracking", "*", preventTracking ? 1 : 0);
+            if (hasPreventTracking && fTorContext) fTorContext->SetSitePermission("cross-site-tracking", "*", preventTracking ? 1 : 0);
             // From each page's next load (#322, #323).
-            if (hasFingerprinting)
-                for (const auto& context : {fWebKitContext, fPrivateContext, fTorContext})
-                    if (context) context->SetSitePermission("fingerprinting", "*", fingerprinting ? 1 : 0);
+            if (hasFingerprinting && fTorContext) fTorContext->SetSitePermission("fingerprinting", "*", fingerprinting ? 1 : 0);
+            // The extensions' view of them (#378); applied in the other contexts with what extensions control.
+            if (hasSavePasswords || hasPreventTracking || hasFingerprinting || hasContentBlocking) GiveExtensionPrivacyDefaults();
+            if (hasPreventTracking || hasFingerprinting) ApplyExtensionPrivacy();
             GiveLinkPrivacyChoices();
             if (networkChange) GiveNetworkSettings();
             if (hasContentBlocking) {
-                summit::ContentBlockerService::Shared().SetLevel(*summit::contentblocker::ParseLevel(contentBlocking));
-                GiveBlockerLevel(*summit::contentblocker::ParseLevel(contentBlocking));
+                ApplyExtensionPrivacy();
+                if (fTorContext) fTorContext->SetSitePermission("content-blocker", "*", static_cast<int32>(*summit::contentblocker::ParseLevel(contentBlocking)));
                 CheckBlockerNotice();
             }
 #endif
@@ -1315,6 +1342,11 @@ public:
         }
         if (message->what == kExtensionProxyChanged) {
             ExtensionProxyChanged(*message);
+            return;
+        }
+        if (message->what == kExtensionPrivacyChanged) {
+            summit::SetExtensionPrivacyValues(message->GetString("regular", ""), message->GetString("private", ""));
+            ApplyExtensionPrivacy();
             return;
         }
         if (message->what == kForgettingPulse) {
@@ -1627,6 +1659,7 @@ public:
             summit::LinkPrivacyService::Shared().Stop();
             fForgettingRunner.reset();
             BWebKitContext::SetExtensionProxyHandler(nullptr);
+            BWebKitContext::SetExtensionPrivacyHandler(nullptr);
             summit::SafeBrowsingService::Shared().Stop();
             summit::ContentBlockerService::Shared().Stop();
             summit::PrivacyStatsService::Shared().Stop();
@@ -1831,10 +1864,11 @@ private:
         auto context = std::make_shared<BWebKitContext>(fWebKitContext);
         if (context->InitCheck() != B_OK || ListenForDownloads(context, true) != B_OK) return nullptr;
         context->SetKeepFailedDownloads(true);
+        GiveDownloadDirectory(*context);
         TrustSavedCertificates(*context);
         // Saved site permissions apply in private windows too; what is
         // answered there is forgotten with the session.
-        GiveSitePermissions(*context);
+        GiveSitePermissions(*context, 1);
         if (fPrivateSitePermissions) {
             RemoveHandler(fPrivateSitePermissions.get());
             fPrivateSitePermissions.reset();
@@ -1856,7 +1890,7 @@ private:
         auto context = std::make_shared<BWebKitContext>(nullptr, true);
         if (context->InitCheck() != B_OK || ListenForDownloads(context, true, true) != B_OK) return nullptr;
         context->SetKeepFailedDownloads(true);
-        GiveSitePermissions(*context);
+        GiveSitePermissions(*context, -1);
         GiveFingerprintingScriptSites(*context);
         if (fTorSitePermissions) {
             RemoveHandler(fTorSitePermissions.get());
@@ -2188,6 +2222,7 @@ private:
         return setting == "allow" ? 0 : setting == "block" ? 2 : 1;
     }
     // ---- Link privacy, network settings and forgetting sites (#324-#329, #338) ----
+    static constexpr uint32 kExtensionPrivacyChanged = 'expv';
     static constexpr uint32 kExtensionProxyChanged = 'expx', kForgettingPulse = 'fgpl', kInternalForget = 'fgin';
     // The choices the navigation filter follows (#324, #326).
     void GiveLinkPrivacyChoices()
@@ -2533,7 +2568,9 @@ private:
     std::vector<std::string> fNameServers;
     std::optional<summit::network::ProxySettings> fExtensionProxy, fExtensionPrivateProxy;
     std::string fExtensionProxyName;
-    void GiveSitePermissions(BWebKitContext& context)
+    // windows: 0 normal windows, 1 private ones, -1 Tor windows (no
+    // extensions there, so only the user's own privacy choices apply).
+    void GiveSitePermissions(BWebKitContext& context, int windows = 0)
     {
         if (!fShared) return;
         fShared->Read([&](const summit::Profile& profile) {
@@ -2541,15 +2578,54 @@ private:
                 for (const auto& [origin, allowed] : origins)
                     context.SetSitePermission(permission.c_str(), origin.c_str(), SitePermissionValue(permission, allowed));
             context.SetSitePermission("autoplay", "*", AutoplayValue(profile.autoplay));
-            GiveCrossSiteSettings(context, profile);
+            GiveCrossSiteSettings(context, profile, windows);
+            return 0;
+        });
+    }
+    static void GiveDownloadDirectory(BWebKitContext& context)
+    {
+        BPath path;
+        if (find_directory(B_USER_DIRECTORY, &path) != B_OK || path.Append("Downloads") != B_OK) return;
+        std::error_code ignored;
+        std::filesystem::create_directories(path.Path(), ignored);
+        context.SetDownloadDirectory(path.Path());
+    }
+    // The user's privacy choices extensions see (chrome.privacy, #378).
+    void GiveExtensionPrivacyDefaults()
+    {
+        if (!fShared) return;
+        BWebKitContext::SetExtensionPrivacyDefaults(fShared->Read([](const summit::Profile& profile) {
+            return summit::ExtensionPrivacyDefaults(profile);
+        }));
+    }
+    // What extensions control, over the user's choices (#378): cross-site
+    // tracking prevention, fingerprinting protection and tracker blocking of
+    // normal and private windows. Passwords and AutoFill read theirs when
+    // used (core/ExtensionPrivacy.h).
+    void ApplyExtensionPrivacy()
+    {
+        if (!fShared) return;
+        fShared->Read([&](const summit::Profile& profile) {
+            for (int windows : {0, 1}) {
+                const auto& context = windows ? fPrivateContext : fWebKitContext;
+                if (!context) continue;
+                context->SetSitePermission("cross-site-tracking", "*", summit::PreventCrossSiteTrackingInForce(profile, windows) ? 1 : 0);
+                context->SetSitePermission("fingerprinting", "*", summit::FingerprintingProtectionInForce(profile, windows) ? 1 : 0);
+                const auto level = summit::contentblocker::ParseLevel(summit::ContentBlockingInForce(profile, windows));
+                if (!level) continue;
+                context->SetSitePermission("content-blocker", "*", static_cast<int32>(*level));
+                if (!windows) summit::ContentBlockerService::Shared().SetLevel(*level);
+            }
             return 0;
         });
     }
     // Preferences › Privacy (#141): cross-site tracking prevention and the
     // sites whose third parties keep their cookies.
-    static void GiveCrossSiteSettings(BWebKitContext& context, const summit::Profile& profile)
+    static void GiveCrossSiteSettings(BWebKitContext& context, const summit::Profile& profile, int windows = 0)
     {
-        context.SetSitePermission("cross-site-tracking", "*", profile.preventCrossSiteTracking ? 1 : 0);
+        const bool privateWindows = windows == 1;
+        auto inForce = [&](bool (*function)(const summit::Profile&, bool), bool own) { return windows < 0 ? own : function(profile, privateWindows); };
+        context.SetSitePermission("cross-site-tracking", "*", inForce(summit::PreventCrossSiteTrackingInForce, profile.preventCrossSiteTracking) ? 1 : 0);
         for (const auto& site : profile.crossSiteCookieSites)
             context.SetSitePermission("cross-site-cookies", site.c_str(), 1);
         // The sites Summit's content blocker is off for (#318).
@@ -2557,12 +2633,12 @@ private:
             context.SetSitePermission("content-blocker", site.c_str(), 0);
         // The blocker's level for sites without their own, and every site's
         // shield choices (#319).
-        context.SetSitePermission("content-blocker", "*", BlockerLevelValue(profile.contentBlocking));
+        context.SetSitePermission("content-blocker", "*", BlockerLevelValue(windows < 0 ? profile.contentBlocking : summit::ContentBlockingInForce(profile, privateWindows)));
         for (const auto& site : profile.ShieldSites())
             for (const auto& [policy, state] : summit::ShieldSitePolicies(profile.ShieldChoices(site)))
                 if (state >= 0) context.SetSitePermission(policy.c_str(), site.c_str(), state);
         // Fingerprinting protection and the sites it is off for (#322, #323).
-        context.SetSitePermission("fingerprinting", "*", profile.fingerprintingProtection ? 1 : 0);
+        context.SetSitePermission("fingerprinting", "*", inForce(summit::FingerprintingProtectionInForce, profile.fingerprintingProtection) ? 1 : 0);
         for (const auto& site : profile.fingerprintingOff)
             context.SetSitePermission("fingerprinting", site.c_str(), 0);
     }
