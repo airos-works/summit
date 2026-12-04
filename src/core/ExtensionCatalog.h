@@ -20,6 +20,8 @@ struct InstalledExtension {
     // Where updates come from: "chrome" (the Chrome Web Store, by the identity)
     // or "firefox" (Firefox Add-ons, by the add-on ID); empty for none.
     std::string source;
+    // Installed from a folder (Chrome's "unpacked"): alarms have no minimum.
+    bool unpacked = false;
     // The manifest's update_url, for Chrome packages.
     std::string updateURL;
     bool autoUpdate = true;
