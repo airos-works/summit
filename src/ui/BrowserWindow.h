@@ -1040,6 +1040,9 @@ public:
         bool overrideColors = false;
         // Not an aid, but a page setting from Preferences too: HTTPS-First (#160).
         bool httpsFirst = true;
+        // The fonts and sizes extensions chose (fontSettings, #394;
+        // ExtensionNamespaces::FontSettingsKey), empty when none did.
+        std::string extensionFonts;
         bool operator==(const AccessibilityAids&) const = default;
     };
 private:

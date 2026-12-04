@@ -172,7 +172,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Haiku")
         src/ui/McpPageTools.cpp src/ui/McpEngineTools.cpp src/ui/McpDebugHelper.cpp src/ui/UpdateChecker.cpp src/ui/CrashReporter.cpp
         src/ui/SafeBrowsingService.cpp src/ui/BrowserWindowSafeBrowsing.cpp
         src/ui/ResponsiveDesign.cpp src/ui/BrowserWindowResponsive.cpp src/ui/BrowserWindowMobile.cpp
-        src/ui/Profiles.cpp src/ui/BrowserWindowProfiles.cpp src/ui/BrowserWindowReadingList.cpp
+        src/ui/Profiles.cpp src/ui/BrowserWindowProfiles.cpp src/ui/BrowserWindowReadingList.cpp src/ui/ExtensionNamespaces.cpp
         src/ui/FingerprintingPreferences.cpp src/ui/ScrollingPanel.cpp
         src/ui/LinkPrivacyService.cpp src/ui/AppNetwork.cpp src/ui/LinkPrivacyPreferences.cpp src/ui/NetworkPreferences.cpp
         src/ui/ForgettingPreferences.cpp

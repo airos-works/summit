@@ -35,6 +35,7 @@
 #include "ui/PageTranslation.h"
 #include "ui/SafeBrowsingService.h"
 #include "ui/ContentBlockerService.h"
+#include "ui/ExtensionNamespaces.h"
 #include "ui/PrivacyStatsService.h"
 #include "ui/ContentBlockerPreferences.h"
 // Browser profiles (#157).
@@ -415,6 +416,17 @@ public:
             });
         AddHandler(fSitePermissions.get());
         fWebKitContext->SetPermissionListener(BMessenger(fSitePermissions.get()));
+        // readingList, power, system, fontSettings, browserSettings and
+        // contentSettings for extensions (#394, #395); site choices as
+        // Preferences › Site Permissions makes them.
+        fNamespaces = std::make_unique<summit::ExtensionNamespaces>(fShared, fWebKitContext,
+            [this](const std::string& permission, const std::string& origin, int32 state) {
+                BMessage change(summit::kSitePermissionChange);
+                change.AddString("permission", permission.c_str());
+                change.AddString("origin", origin.c_str());
+                change.AddInt32("state", state);
+                PostMessage(&change);
+            });
         fPermissionPrompts = std::make_unique<summit::ExtensionPermissionPrompt>(
             [context = std::weak_ptr<BWebKitContext>(fWebKitContext)](const std::string& identifier, bool allowed) {
                 if (auto liveContext = context.lock())
@@ -1406,6 +1418,8 @@ public:
         if (message->what == summit::kProfileChanged) {
 #if SUMMIT_MODERN_WEBKIT
             if (message->GetUInt32("changes", 0) & summit::SharedProfile::kSettingsChanged) ApplyMcpSettings();
+            // readingList.onEntryAdded, ... (#394), for every change to the Reading List.
+            if ((message->GetUInt32("changes", 0) & summit::SharedProfile::kReadingListChanged) && fNamespaces) fNamespaces->ReadingListChanged();
             if ((message->GetUInt32("changes", 0) & (summit::SharedProfile::kSettingsChanged | summit::SharedProfile::kShieldsChanged))
                 && !message->GetBool("private", false)) {
                 GiveLinkPrivacyChoices();
@@ -3372,6 +3386,12 @@ private:
         // notification, #148) while Summit runs without windows: its windows
         // first.
         if (fBackground && (command == B_WEBKIT_BROWSER_OPEN_TAB || command == B_WEBKIT_BROWSER_OPEN_WINDOW)) LeaveBackground();
+        if (command == B_WEBKIT_BROWSER_NAMESPACE) {
+            // The namespaces the browser answers for extensions (#393-#395): no window needed.
+            if (fNamespaces && identifier) fNamespaces->Command(*message, identifier);
+            else fail("Summit does not support this API.");
+            return;
+        }
         if (command == B_WEBKIT_BROWSER_DOWNLOADS_UI) {
             // downloads.setUiOptions: the whole browser's, no window needed.
             if (fShared) fShared->SetDownloadUIHidden(message->GetString("extension_identifier", ""), !message->GetBool("enabled", true));
@@ -3751,6 +3771,7 @@ private:
     uint64 fNextDataRequest = 0;
     std::unique_ptr<summit::ExtensionPermissionPrompt> fPermissionPrompts;
     std::unique_ptr<summit::SitePermissionService> fSitePermissions;
+    std::unique_ptr<summit::ExtensionNamespaces> fNamespaces;
     std::unique_ptr<summit::SitePermissionService> fPrivateSitePermissions;
     // Tor windows (#330): their context, Summit's tor, the session's circuit
     // isolation secret and the sites given new circuits, the component's
