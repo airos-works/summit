@@ -10,6 +10,7 @@
 // form history, FormHistory.h), which sent forms add to. Typing filters the
 // list instead of closing it.
 #include "BrowserWindow.h"
+#include "core/ExtensionPrivacy.h"
 #include "FeatureMessages.h"
 #include "Messages.h"
 #include "NoticeBar.h"
@@ -284,8 +285,8 @@ void BrowserWindow::AutoFillScriptMessage(Tab& tab, const BMessage& message)
         }
         // Each is turned off on its own (Preferences › AutoFill); the page
         // script runs while either is on.
-        const auto [autoFill, formHistory] = fShared->Read([](const Profile& profile) {
-            return std::pair(profile.autoFill, profile.formHistory);
+        const auto [autoFill, formHistory] = fShared->Read([this](const Profile& profile) {
+            return std::pair(AutoFillInForce(profile, fPrivate), profile.formHistory);
         });
         fAutoFill.emplace();
         fAutoFill->serial = ++fAutoFillSerial;
@@ -370,8 +371,8 @@ void BrowserWindow::AutoFillScriptMessage(Tab& tab, const BMessage& message)
     if (type != "submit" || fPrivate) return;
     // Private windows never save; nor do pages other than web pages and files.
     if (!origin.starts_with("https://") && !origin.starts_with("http://") && !origin.starts_with("file://")) return;
-    const auto [autoFill, formHistory] = fShared->Read([](const Profile& profile) {
-        return std::pair(profile.autoFill, profile.formHistory);
+    const auto [autoFill, formHistory] = fShared->Read([this](const Profile& profile) {
+        return std::pair(AutoFillInForce(profile, fPrivate), profile.formHistory);
     });
     // What the user typed into the form's other text fields (the script
     // leaves out passwords, autocomplete=off and card fields; FormHistory

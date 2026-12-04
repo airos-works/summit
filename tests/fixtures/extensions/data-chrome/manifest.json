@@ -1,0 +1,34 @@
+{
+  "manifest_version": 2,
+  "name": "Summit data fixture (Chrome)",
+  "version": "1.0",
+  "description": "Background lifetime, alarms, idle, identity.getAuthToken, downloads, privacy, bookmarks, history and cookies (#370, #376, #378, #385, #386, #387). Serve server.py on a port and set SUMMIT_IDENTITY_OAUTH_ENDPOINT to its /auth.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAjtWMxamAbafAlkT9sK23xpJhcQTAbHi3EThHJnv5KXW2fslG3ixqbzNHBykjqF38kauFiA+iUH/7lUdDAvo+sj2Tasjf1PNuGLWY6c0BqTeXeJ+xhxeaRagQdbvxc4qXYVLjKyBMo8uiXX7n/MDkt7VYY0AeJma4c5wdwTZxd9beE2aZPbvZsDZaubKcyMVY1VxR3QT1VP1Lpe4LqthvW8bBd1SMCzZw+RST37HSn6Oq2gBkoLt147P5Wl9+v88/pR5rIwYfZPRxdgnnzvJtIZg8hblz630to9NDFKQFIod0iqI1pFJ2oQmIKkAW+NNx3rIWW5gb1fwjgh/MbBiwuwIDAQAB",
+  "permissions": [
+    "alarms",
+    "idle",
+    "identity",
+    "identity.email",
+    "downloads",
+    "privacy",
+    "bookmarks",
+    "history",
+    "browsingData",
+    "cookies",
+    "storage",
+    "<all_urls>"
+  ],
+  "oauth2": {
+    "client_id": "summit-test-client",
+    "scopes": [
+      "profile",
+      "email"
+    ]
+  },
+  "background": {
+    "scripts": [
+      "background.js"
+    ],
+    "persistent": false
+  }
+}

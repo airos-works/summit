@@ -76,8 +76,10 @@ is where content-script errors appear.
 2. `chrome.privacy` — added by the previous agent but never linked: two
    sources included `WebExtensionPrivacyControllerHaiku.h` without its `haiku/`
    directory. Added the `services` category (`passwordSavingEnabled`,
-   `autofill*`): always `false` / `not_controllable`, because Summit has no
-   built-in password manager for an extension to take over.
+   `autofill*`). Since #378 (4 Dec 2026) they follow Summit's own password
+   manager and autofill, which an extension such as 1Password can turn off
+   (`controllable_by_this_extension`; the app keeps the values in force in
+   `core/ExtensionPrivacy`).
 3. `webRequest.*.addListener(listener, filter, ["blocking"])` — two generator
    bugs. The binding required a dictionary for `extraInfoSpec`, which is an
    array; and with two arguments the right-to-left matching of optional

@@ -66,6 +66,7 @@ struct ExtensionInstaller::ImportWork {
     std::atomic<bool> finished { false }, cancelled { false };
     std::unique_ptr<StagedExtensionPackage> package;
     std::string error, expectedIdentity, storeName;
+    bool unpacked = false;
 };
 struct ExtensionInstaller::Draft {
     std::unique_ptr<StagedExtensionPackage> package;
@@ -148,7 +149,11 @@ bool ExtensionInstaller::BeginImport(const std::filesystem::path& source, std::o
                 work->storeName = store->store == ExtensionStoreItem::Store::Chrome ? "Chrome Web Store" : "Firefox Add-ons";
                 work->package = DownloadStoreExtension(*store, downloadRoot, catalog, work->cancelled,
                     work->expectedIdentity, work->error);
-            } else work->package = catalog.Stage(source, work->error);
+            } else {
+                std::error_code ignored;
+                work->unpacked = std::filesystem::is_directory(source, ignored);
+                work->package = catalog.Stage(source, work->error);
+            }
             if (work->cancelled.load()) work->package.reset();
             work->finished.store(true, std::memory_order_release);
             BMessage ready(pollImport);
@@ -182,6 +187,7 @@ void ExtensionInstaller::Poll()
         fDraft->package = std::move(work->package);
         fDraft->expectedIdentity = std::move(work->expectedIdentity);
         fDraft->storeName = std::move(work->storeName);
+        fDraft->entry.unpacked = work->unpacked;
         fStatus = "Checking extension requirements…";
         Await(B_WEBKIT_EXTENSION_PACKAGE_PREPARED);
         auto status = fContext->PrepareExtension(fDraft->package->Path().c_str(), BMessenger(this), ++fRequest);
@@ -260,6 +266,7 @@ void ExtensionInstaller::Approve(uint64 generation, bool allowFiles, bool allowP
         if (allowFiles || origin.compare(0, 5, "file:") != 0) options.origins.push_back(origin);
     options.allowFileURLs = allowFiles;
     options.allowPrivateBrowsing = allowPrivate;
+    options.unpacked = fDraft->entry.unpacked;
     Await(B_WEBKIT_EXTENSION_LOADED);
     fStatus = "Installing extension…";
     auto status = fContext->LoadPreparedExtension(fDraft->token.c_str(), options, installation, BMessenger(this), ++fRequest);

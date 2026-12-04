@@ -208,6 +208,7 @@ bool ExtensionCatalog::Load(std::vector<InstalledExtension>& result, std::string
             }
             // Update details came later; older catalogs have none.
             entry.source = item.value("source", "");
+            entry.unpacked = item.value("unpacked", false);
             entry.updateURL = item.value("update_url", "");
             entry.autoUpdate = item.value("auto_update", true);
             entry.updated = item.value("updated", int64_t(0));
@@ -255,7 +256,7 @@ bool ExtensionCatalog::Save(const std::vector<InstalledExtension>& entries, std:
                 {"allow_file_urls", entry.allowFileURLs}, {"allow_private_browsing", entry.allowPrivateBrowsing},
                 {"installation_order", entry.installationOrder}, {"source", entry.source}, {"update_url", entry.updateURL},
                 {"auto_update", entry.autoUpdate}, {"updated", entry.updated}, {"checked", entry.checked},
-                {"permissions", entry.permissions}, {"origins", entry.origins}, {"uninstall_url", entry.uninstallURL}});
+                {"permissions", entry.permissions}, {"origins", entry.origins}, {"uninstall_url", entry.uninstallURL}, {"unpacked", entry.unpacked}});
         }
         auto data = json{{"format", 1}, {"extensions", std::move(items)}}.dump(2);
         if (data.size() > catalogLimit) throw std::runtime_error("Extension catalog is too large");

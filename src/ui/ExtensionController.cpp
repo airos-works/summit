@@ -252,6 +252,7 @@ void ExtensionController::LoadUpdate()
         if (entry.installation.allowFileURLs || origin.compare(0, 5, "file:") != 0) options.origins.push_back(origin);
     options.allowFileURLs = entry.installation.allowFileURLs;
     options.allowPrivateBrowsing = entry.installation.allowPrivateBrowsing;
+    options.unpacked = entry.installation.unpacked;
     BWebKitExtensionInstallation installation { fUpdate->package->Path().parent_path().filename().string(), entry.installation.installationOrder };
     fPending = Pending::Load;
     auto status = fContext->LoadPreparedExtension(fUpdate->token.c_str(), options, installation, BMessenger(this), ++fRequest);
@@ -454,6 +455,7 @@ void ExtensionController::MessageReceived(BMessage* message)
         }
         options.allowFileURLs = entry.installation.allowFileURLs;
         options.allowPrivateBrowsing = entry.installation.allowPrivateBrowsing;
+        options.unpacked = entry.installation.unpacked;
         fPending = Pending::Load;
         SUMMIT_EXTENSION_TIMING("prepared %s, loading", entry.installation.identifier.c_str());
         auto status = fContext->LoadPreparedExtension(fToken.c_str(), options, installation, BMessenger(this), ++fRequest);

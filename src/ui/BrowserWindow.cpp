@@ -7975,8 +7975,12 @@ void BrowserWindow::WebKitStateChanged(const BMessage& message)
             // Private windows leave no history. A navigation the window did
             // not start (a link, the page's own) is a link visit.
             const uint32 transition = std::exchange(tab->nextTransition, 0);
-            if (!fPrivate && tab->readerURL != successURL)
-                RecordVisit(visit, transition ? transition : 1);
+            if (!fPrivate && tab->readerURL != successURL) {
+                // A link (not a typed address or a bookmark) came from the tab's last page.
+                const uint32 type = transition ? transition : 1;
+                const int64 recorded = RecordVisit(visit, type, type == 1 ? tab->lastVisit : 0);
+                if (recorded) tab->lastVisit = recorded;
+            }
             internalPageLoaded = stored == kHistoryPage || stored == kBookmarksPage || stored == kReadingListPage
                 || stored == kPrivacyReportPage || stored == kFeedsPage;
         }
@@ -7991,12 +7995,26 @@ void BrowserWindow::WebKitStateChanged(const BMessage& message)
         && tab->historyTitleKey != tab->url + '\n' + tab->title) {
         tab->historyTitleKey = tab->url + '\n' + tab->title;
         const std::string url = tab->url, title = tab->title;
+        std::optional<PageRecord> retitled;
         fShared->Change([&](Profile& profile) -> uint32 {
             uint32 changes = 0;
             for (auto& page : profile.history)
-                if (page.url == url && page.title != title) { page.title = title; changes = SharedProfile::kHistoryChanged; }
+                if (page.url == url && page.title != title) {
+                    // Not for the address shown until the page has a title.
+                    if (!title.empty() && title != url && !retitled) retitled = page;
+                    page.title = title;
+                    changes = SharedProfile::kHistoryChanged;
+                }
             return changes;
         }, BMessenger(this), false, true);
+        // history.onTitleChanged (#386): pages set their title after the
+        // visit is recorded, so it is sent from here, as Firefox does.
+        if (retitled) {
+            retitled->title = title;
+            const auto item = HistoryItemJSON(*retitled);
+            fWebKitContext->NotifyHistoryChanged("titleChanged",
+                nlohmann::json({{"id", item["id"]}, {"url", url}, {"title", title}}).dump().c_str());
+        }
     }
     // The Back and Forward menus' entries, when what they list may have changed.
     std::string backForwardKey = tab->url + '\n' + tab->title + (tab->back ? "\nb" : "\n") + (tab->forward ? "f" : "")

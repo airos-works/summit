@@ -4,6 +4,7 @@
 #include "Messages.h"
 #include "core/Favicon.h"
 #include "core/Zoom.h"
+#include <limits>
 #include <set>
 #include <Message.h>
 #include <algorithm>
@@ -207,7 +208,24 @@ std::optional<SiteShieldChoices> SharedProfile::ChangePrivateShieldChoices(const
     return choices;
 }
 
-void SharedProfile::ClearHistory(const BMessenger& sender)
+// The addresses of history pages, to tell which a forgetting removed.
+static std::set<std::string> HistoryURLs(const Profile& profile)
+{
+    std::set<std::string> urls;
+    for (const auto& page : profile.history) urls.insert(page.url);
+    return urls;
+}
+
+static std::vector<std::string> RemovedURLs(const std::set<std::string>& before, const Profile& profile)
+{
+    std::vector<std::string> removed;
+    const auto after = HistoryURLs(profile);
+    for (const auto& url : before)
+        if (!after.contains(url)) removed.push_back(url);
+    return removed;
+}
+
+void SharedProfile::ClearHistory(const BMessenger& sender, bool notifyExtensions)
 {
     // The privacy statistics (#342) say which sites were visited: they go
     // with the history, before the windows hear of it.
@@ -239,17 +257,22 @@ void SharedProfile::ClearHistory(const BMessenger& sender)
             std::filesystem::remove(entry->path(), ignored);
     }
     Announce(kHistoryChanged | kHistoryCleared | kIconsCleared, sender);
+    if (notifyExtensions && fHistoryRemovedHook) fHistoryRemovedHook(true, {});
 }
 
 void SharedProfile::ForgetHistorySince(int64_t since, const BMessenger& sender)
 {
     PrivacyStatsService::Shared().ForgetSince(since);
+    std::vector<std::string> removed;
     {
         std::lock_guard lock(fMutex);
+        const auto before = HistoryURLs(fProfile);
         fProfile.ForgetVisitsSince(since);
+        removed = RemovedURLs(before, fProfile);
         ++fRevision;
         fUnsavedOtherChanges = true;
     }
+    if (!removed.empty() && fHistoryRemovedHook) fHistoryRemovedHook(false, removed);
     std::string error;
     Save(error);
     std::error_code ignored;
@@ -261,9 +284,38 @@ void SharedProfile::ForgetHistorySince(int64_t since, const BMessenger& sender)
 void SharedProfile::ForgetSiteHistory(const std::string& site, const BMessenger& sender)
 {
     fForms->ForgetSites({ site });
+    std::vector<std::string> removed;
     {
         std::lock_guard lock(fMutex);
+        const auto before = HistoryURLs(fProfile);
         if (!fProfile.ForgetSiteHistory(site)) return;
+        removed = RemovedURLs(before, fProfile);
+        ++fRevision;
+        fUnsavedOtherChanges = true;
+    }
+    if (!removed.empty() && fHistoryRemovedHook) fHistoryRemovedHook(false, removed);
+    std::string error;
+    Save(error);
+    std::error_code ignored;
+    std::filesystem::remove(fPath.parent_path() / "Pages" / "history.html", ignored);
+    Announce(kHistoryChanged | kHistoryCleared, sender);
+}
+
+void SharedProfile::ForgetHistoryOf(const std::function<bool(const std::string& url)>& selected, int64_t since, const BMessenger& sender)
+{
+    std::vector<std::string> removed;
+    {
+        std::lock_guard lock(fMutex);
+        if (since > 0) {
+            if (!fProfile.ForgetVisitsBetween(since * 1000000, std::numeric_limits<int64_t>::max(), removed, selected)) return;
+        } else {
+            std::erase_if(fProfile.history, [&](const PageRecord& page) {
+                if (!selected(page.url)) return false;
+                removed.push_back(page.url);
+                return true;
+            });
+            if (removed.empty()) return;
+        }
         ++fRevision;
         fUnsavedOtherChanges = true;
     }
@@ -272,6 +324,7 @@ void SharedProfile::ForgetSiteHistory(const std::string& site, const BMessenger&
     std::error_code ignored;
     std::filesystem::remove(fPath.parent_path() / "Pages" / "history.html", ignored);
     Announce(kHistoryChanged | kHistoryCleared, sender);
+    if (!removed.empty() && fHistoryRemovedHook) fHistoryRemovedHook(false, removed);
 }
 
 std::set<std::string> SharedProfile::HostsVisitedSince(int64_t since) const

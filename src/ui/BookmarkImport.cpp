@@ -155,6 +155,8 @@ ImportOutcome ImportBookmarksFrom(SharedProfile& shared, const std::filesystem::
     BookmarkImportResult result;
     bool historyChanged = false;
     const size_t found = CountBookmarks(imported.bookmarks);
+    // Extensions hear of the import around its changes (#386).
+    shared.NotifyBookmarkImport(true);
     shared.Change([&](Profile& profile) -> uint32 {
         uint32 changes = 0;
         result = profile.bookmarks.Import(imported.bookmarks, folderTitle, std::time(nullptr));
@@ -165,6 +167,7 @@ ImportOutcome ImportBookmarksFrom(SharedProfile& shared, const std::filesystem::
         }
         return changes;
     });
+    shared.NotifyBookmarkImport(false);
     outcome.ok = true;
     outcome.bookmarks = result.added;
     outcome.folder = result.folder;

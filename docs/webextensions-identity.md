@@ -24,8 +24,21 @@ server that cannot be reached, a blocked port, an address of another kind) or
 its server answers with an HTTP error (400 and above; 204 only ends the load).
 The timeout is at most a minute, and a minute when none is given. Chrome sets
 none when the flow ends with the load and no timeout is given; Summit ends
-such a flow after five minutes if its page never stops loading. `getAuthToken`
-(Google account tokens) is not provided.
+such a flow after five minutes if its page never stops loading.
+
+`getAuthToken({interactive?, scopes?})` (#376) runs OAuth 2's implicit flow
+with the manifest's `oauth2.client_id` and scopes through the same flow
+(Google's authorization endpoint, or `SUMMIT_IDENTITY_OAUTH_ENDPOINT` when
+set, for tests: `tests/fixtures/extensions/data-chrome/server.py` is a fake
+one), with `prompt=none` when not interactive, and keeps the token per
+extension and set of scopes until a minute before it expires.
+`removeCachedAuthToken` and `clearAllCachedAuthTokens` drop them. Summit has
+no browser sign-in: `getProfileUserInfo` answers empty values, `getAccounts`
+none, and `onSignInChanged` never fires. Firefox packages get Firefox's
+redirect address (`https://<sha1 of the id>.extensions.allizom.org/`); the
+flow also accepts its loopback form `http://127.0.0.1[:port]/mozoauth2/<hash>`.
+On WPE (Linux, Android) the engine intercepts the redirect the same way; the
+apps must answer the `OPEN_WINDOW` pop-up command for interactive flows.
 
 ## How
 

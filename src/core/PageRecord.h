@@ -28,6 +28,9 @@ struct PageRecord {
     // An absent pair means unknown, not a link visit. Equal times can have
     // several types after merging sources; no Firefox visit IDs are retained.
     std::vector<std::pair<int64_t, uint32_t>> visitTransitions {};
+    // The visit (its time, microseconds) a retained visit came from, when
+    // known: a link followed in the same tab (history's referringVisitId).
+    std::vector<std::pair<int64_t, int64_t>> visitReferrers {};
     // Firefox excludes downloads/reloads from visit_count. Distinguish its
     // real zero from the unknown zero in older Summit profiles.
     bool visitCountKnown = false;

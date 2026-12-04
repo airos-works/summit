@@ -5,17 +5,19 @@ History tab and address-field suggestions). Private windows leave none.
 
 | Call | Answer |
 | --- | --- |
-| `search({text, startTime?, endTime?, maxResults?})` | pages last visited in the range (default: the last 24 hours, 100 at most) whose address or title contains `text` (empty: all) |
-| `getVisits({url})` | one VisitItem per retained visit time (`transition` is always `link`) |
-| `addUrl({url, title?, visitTime?})` | records a visit |
+| `search({text, startTime?, endTime?, maxResults?})` | pages last visited in the range (default: the last 24 hours, 100 at most) whose address or title contains every word of `text` (empty: all), most recent first |
+| `getVisits({url})` | one VisitItem per retained visit time, with its transition and `referringVisitId` (the tab's previous visit for a link followed in it, else `"0"`) |
+| `addUrl({url, title?, visitTime?, transition?})` | records a visit of that transition |
 | `deleteUrl({url})` | removes the page |
-| `deleteRange({startTime, endTime})` | removes pages last visited in the range, with their earlier visits |
+| `deleteRange({startTime, endTime})` | removes the visits in the range; a page goes when none of its visits is left |
 | `deleteAll()` | clears history, as History › Clear History |
 | `onVisited` | each visit Summit records outside private windows, and `addUrl` |
-| `onVisitRemoved` | `deleteUrl`, `deleteRange`, `deleteAll` (Summit's own Clear History and Preferences do not report yet) |
+| `onVisitRemoved` | `deleteUrl`, `deleteRange` and `deleteAll`, Summit's own Clear History (History, Preferences, Forget a site) and `browsingData` (pages left without visits) |
+| `onTitleChanged` (Firefox) | a page of the history visited again with another title |
 
-Item `id`s are a hash of the address; `typedCount` is 0. Times are
-milliseconds since the epoch.
+Item `id`s are a hash of the address; `typedCount` counts the visits typed in
+the address field. Times are milliseconds since the epoch, or (Firefox) a
+`Date` or a date string.
 
 ## How
 

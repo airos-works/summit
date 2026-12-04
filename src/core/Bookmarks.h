@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <limits>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -57,8 +58,9 @@ std::vector<std::string> ParseBookmarkTags(std::string_view text);
 std::string BookmarkTagsText(const std::vector<std::string>& tags);
 // A bookmark, a separator, or a folder of nodes.
 struct BookmarkNode {
-    // Unique among the profile's bookmarks while Summit runs. Not saved: the
-    // nodes are numbered again when the profile is read.
+    // Unique among the profile's bookmarks, and kept in the profile, so
+    // extensions (chrome.bookmarks) find a bookmark again after a restart.
+    // A node read without one (an older profile, an import) gets a new one.
     int64_t id = 0;
     std::string title;
     // Empty for a folder.
@@ -129,7 +131,10 @@ public:
     bool Empty() const;
 
     // Replaces every bookmark; the nodes' ids are assigned here.
-    void Assign(BookmarkNode bar, BookmarkNode other);
+    // nextID: the identifier after the last one given out (saved with them,
+    // so a deleted bookmark's is not given again); 0 when not known.
+    void Assign(BookmarkNode bar, BookmarkNode other, int64_t nextID = 0);
+    int64_t NextID() const { return fNextID; }
     // From the flat list of older profiles: the bar's, then the others.
     void AssignPages(const std::vector<PageRecord>& pages);
 
@@ -176,7 +181,7 @@ public:
 private:
     BookmarkNode* FindNode(int64_t id);
     BookmarkNode* ParentNode(int64_t id, size_t* index);
-    void Number(BookmarkNode& node);
+    void Number(BookmarkNode& node, std::set<int64_t>& used, bool keepSaved);
     void Reindex();
     BookmarkNode fBar, fOther;
     std::vector<PageRecord> fPages;

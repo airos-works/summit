@@ -254,23 +254,33 @@ Bookmarks::Bookmarks()
 size_t Bookmarks::Count() const { return fPages.size(); }
 bool Bookmarks::Empty() const { return fBar.children.empty() && fOther.children.empty(); }
 
-void Bookmarks::Number(BookmarkNode& node)
+// Saved identifiers are kept when they are usable and unique (the first
+// pass); the other nodes are numbered after them (the second).
+void Bookmarks::Number(BookmarkNode& node, std::set<int64_t>& used, bool keepSaved)
 {
-    node.id = fNextID++;
-    node.modified = std::max(int64_t(0), node.modified);
-    node.origin = NormalizeBookmarkOrigin(std::move(node.origin));
-    for (auto& child : node.children) Number(child);
+    if (keepSaved) {
+        if (node.id > kOtherBookmarksFolder && node.id < INT64_MAX / 2 && used.insert(node.id).second)
+            fNextID = std::max(fNextID, node.id + 1);
+        else
+            node.id = 0;
+        node.modified = std::max(int64_t(0), node.modified);
+        node.origin = NormalizeBookmarkOrigin(std::move(node.origin));
+    } else if (!node.id)
+        node.id = fNextID++;
+    for (auto& child : node.children) Number(child, used, keepSaved);
 }
 
-void Bookmarks::Assign(BookmarkNode bar, BookmarkNode other)
+void Bookmarks::Assign(BookmarkNode bar, BookmarkNode other, int64_t nextID)
 {
-    fNextID = kOtherBookmarksFolder + 1;
+    fNextID = std::max(kOtherBookmarksFolder + 1, nextID < INT64_MAX / 2 ? nextID : 0);
     fBar.children = std::move(bar.children);
     fOther.children = std::move(other.children);
     fBar.modified = std::max(int64_t(0), bar.modified);
     fOther.modified = std::max(int64_t(0), other.modified);
-    for (auto* root : {&fBar, &fOther})
-        for (auto& child : root->children) Number(child);
+    std::set<int64_t> used;
+    for (bool keepSaved : {true, false})
+        for (auto* root : {&fBar, &fOther})
+            for (auto& child : root->children) Number(child, used, keepSaved);
     Reindex();
 }
 

@@ -10,6 +10,7 @@
 #include <map>
 #include <optional>
 #include <set>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -355,7 +356,16 @@ struct Profile {
     // A visit of a known Firefox visit type (1 link, 2 typed, 3 bookmark,
     // 9 reload, …; 0 unknown). As in Firefox, a reload, embed or framed-link
     // visit does not add to the page's visit count.
-    bool VisitWithTransition(const PageRecord& page, uint32_t transition);
+    // referrer: the visit (microseconds) this one came from, 0 unknown.
+    bool VisitWithTransition(const PageRecord& page, uint32_t transition, int64_t referrer = 0);
+    // A visit at a time (microseconds since the epoch) with a Firefox
+    // transition type (history.addUrl).
+    bool VisitWithTransitionAt(const PageRecord& page, uint32_t transition, int64_t micros);
+    // Forgets the visits from start to end (microseconds, both included);
+    // pages left without one go, and their addresses are added to removed.
+    // Only of the pages selected says so, when given.
+    bool ForgetVisitsBetween(int64_t start, int64_t end, std::vector<std::string>& removed,
+        const std::function<bool(const std::string& url)>& selected = nullptr);
     // A download is a history visit of its original URL, but does not add to
     // the page's visit count. Keep an existing title; otherwise use filename.
     // The caller supplies the start time in microseconds, once per download.
