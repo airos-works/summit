@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<title>DNR-367 site</title>
+<!-- Served at http://127.0.0.1:8367/ (the page) and reached as http://localhost:8367/ (the other site). -->
+<p>GET and POST fetches of /m367/a.txt (rule 201 excludes POST):</p>
+<pre id="fetches"></pre>
+<p>A frame of localhost started by this page (rule 203, initiatorDomains 127.0.0.1):</p>
+<iframe src="http://localhost:8367/f367/frame.html" width="200" height="60"></iframe>
+<p>An image of localhost loaded by this page (rule 202) and one from a srcdoc frame (rule 204):</p>
+<img src="http://localhost:8367/i367/y.png" width="16" height="16">
+<iframe srcdoc="<img src='http://localhost:8367/i367/x.png?srcdoc' width=16 height=16>" width="200" height="40"></iframe>
+<script>
+(async () => {
+    const out = [];
+    for (const method of ['GET', 'POST']) {
+        try {
+            const response = await fetch('/m367/a.txt', {method, cache: 'no-store'});
+            out.push(`${method} reached the server (${response.status})`);
+        } catch (error) {
+            out.push(`${method} blocked`);
+        }
+    }
+    document.getElementById('fetches').textContent = out.join('\n');
+    document.title = 'DNR-367 site ' + out.join(', ');
+})();
+</script>

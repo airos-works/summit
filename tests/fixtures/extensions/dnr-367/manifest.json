@@ -1,0 +1,15 @@
+{
+  "manifest_version": 3,
+  "name": "Summit DNR #367 fixture",
+  "version": "1.0",
+  "description": "declarativeNetRequest gaps of #367: condition keys, resource types, initiators, regexFilter, action count, static rule toggles, testMatchOutcome.",
+  "permissions": ["declarativeNetRequest", "declarativeNetRequestFeedback", "tabs"],
+  "host_permissions": ["<all_urls>"],
+  "background": {"service_worker": "background.js"},
+  "action": {"default_title": "DNR #367"},
+  "declarative_net_request": {
+    "rule_resources": [
+      {"id": "static_a", "enabled": true, "path": "rules.json"}
+    ]
+  }
+}
