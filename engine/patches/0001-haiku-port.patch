@@ -61553,7 +61553,7 @@ index 24ac596ad8c9275e9018b351ec61b5fd5037e5ba..21daaffe22c98411e8367ec2b267f6e2
  }
  
 diff --git a/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp b/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp
-index 6e47edaaf1254b58ecef5803cef71d2ea030ffef..13cea5d63e75cbd438dfc65684339361c1fab3f9 100644
+index 6e47edaaf1254b58ecef5803cef71d2ea030ffef..11e499f2349b9503349d869108d47d7b878d4b44 100644
 --- a/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp
 +++ b/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp
 @@ -475,6 +475,14 @@ void MediaPlayerPrivateGStreamer::play()
@@ -61600,7 +61600,26 @@ index 6e47edaaf1254b58ecef5803cef71d2ea030ffef..13cea5d63e75cbd438dfc65684339361
              } else {
                  m_readyState = MediaPlayer::ReadyState::HaveFutureData;
                  m_networkState = MediaPlayer::NetworkState::Loading;
-@@ -3121,7 +3144,7 @@ void MediaPlayerPrivateGStreamer::updateStates()
+@@ -3063,8 +3086,17 @@ void MediaPlayerPrivateGStreamer::updateStates()
+                 m_areVolumeAndMuteInitialized = true;
+             }
+ 
++#if USE(SUMMIT)
++            // A pipeline paused for buffering also restarts when the end of buffering came during its
++            // asynchronous change to PAUSED: that branch ignores it, and a further buffering update before
++            // the change completes (the download done, another 100%) leaves m_wasBuffering false, so the
++            // video stayed at its first frame.
++            bool isBufferingPauseOver = m_playbackRatePausedState == PlaybackRatePausedState::BufferingPaused && !m_isBuffering && !m_isPaused && m_playbackRate;
++#else
++            bool isBufferingPauseOver = false;
++#endif
+             if ((m_wasBuffering && !m_isBuffering && !m_isPaused && m_playbackRatePausedState != PlaybackRatePausedState::ManuallyPaused && m_playbackRate)
+-                || m_playbackRatePausedState == PlaybackRatePausedState::ShouldMoveToPlaying) {
++                || m_playbackRatePausedState == PlaybackRatePausedState::ShouldMoveToPlaying || isBufferingPauseOver) {
+                 m_playbackRatePausedState = PlaybackRatePausedState::Playing;
+                 GST_INFO_OBJECT(pipeline(), "[Buffering] Restarting playback (because of buffering or resuming from zero playback rate)");
+                 changePipelineState(GST_STATE_PLAYING);
+@@ -3121,7 +3153,7 @@ void MediaPlayerPrivateGStreamer::updateStates()
  
          // Delay the m_isBuffering change by returning it to its previous value. Without this, the false --> true change
          // would go unnoticed by the code that should trigger a pause.
@@ -61609,7 +61628,7 @@ index 6e47edaaf1254b58ecef5803cef71d2ea030ffef..13cea5d63e75cbd438dfc65684339361
              GST_TRACE_OBJECT(pipeline(), "[Buffering] Delaying m_isBuffering %s --> %s to force the proper change from not buffering to buffering when the async state change completes.", boolForPrinting(m_wasBuffering), boolForPrinting(m_isBuffering));
              m_isBuffering = m_wasBuffering;
              m_bufferingPercentage = m_previousBufferingPercentage;
-@@ -3483,7 +3506,18 @@ void MediaPlayerPrivateGStreamer::updateDownloadBufferingFlag()
+@@ -3483,7 +3515,18 @@ void MediaPlayerPrivateGStreamer::updateDownloadBufferingFlag()
      };
  
      RefPtr player = m_player.get();
@@ -61628,7 +61647,7 @@ index 6e47edaaf1254b58ecef5803cef71d2ea030ffef..13cea5d63e75cbd438dfc65684339361
          // See also: https://gitlab.freedesktop.org/gstreamer/gstreamer/-/issues/3129
          GST_DEBUG_OBJECT(pipeline(), "Media is looping. Disabling deadlock-prone on-disk buffering");
          disableDownloading();
-@@ -4218,10 +4252,49 @@ void MediaPlayerPrivateGStreamer::setViewportVisibility(ViewportVisibility visib
+@@ -4218,10 +4261,49 @@ void MediaPlayerPrivateGStreamer::setViewportVisibility(ViewportVisibility visib
      managePlayerSuspend();
  }
  
@@ -61678,7 +61697,7 @@ index 6e47edaaf1254b58ecef5803cef71d2ea030ffef..13cea5d63e75cbd438dfc65684339361
  
      RefPtr player = m_player.get();
  
-@@ -4235,6 +4308,9 @@ void MediaPlayerPrivateGStreamer::managePlayerSuspend()
+@@ -4235,6 +4317,9 @@ void MediaPlayerPrivateGStreamer::managePlayerSuspend()
  
      bool muted = isMuted();
      bool shouldBeSuspended = (player && player->isVideoPlayer()) && muted && !m_isVisibleInViewport && !allowPlaybackOfInvisibleVideos;

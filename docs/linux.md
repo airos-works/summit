@@ -184,7 +184,11 @@ A page with two muted, autoplaying 1080p videos (H.264 and VP9), loaded twelve
 times without a cache in an Ubuntu 26.04 container on two cores: before the
 engine took WebKit's buffering fix (325485@main), the VP9 video stayed at its
 first frame in 3 of the 12 loads (paused for buffering, it never resumed); with
-it, both played every time. Give such containers whole cores
+it, both played every time. On the workstation one load in 55 still stuck:
+buffering ended while the pipeline was still pausing for it, and a further
+buffering update before the pause completed hid that it had ended. The engine
+now restarts a pipeline that paused for buffering once buffering is over,
+whatever came between. Give such containers whole cores
 (`--cpuset-cpus`): with a CPU quota (`--cpus`) decoders still see every core of
 the host, start a thread for each, and VP9 falls to a frame a second.
 
