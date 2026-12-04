@@ -842,7 +842,7 @@ private:
     // context for pending (a kExtensionActionMenu or kTabMenu message), then
     // shows that menu with them.
     void RequestExtensionMenu(const BMessage& pending, const char* extension, const char* context, BWebKitView* tab,
-        bool pageAction = false);
+        bool pageAction = false, const char* bookmark = nullptr);
     void ExtensionMenuReceived(const BMessage& reply);
     // The "menu" messages of a MENU reply into menu: under the extension's
     // name unless flat (the toolbar button's own menu) or it has one item.

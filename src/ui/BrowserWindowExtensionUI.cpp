@@ -54,12 +54,12 @@ std::shared_ptr<const BBitmap> MenuIcon(const BMessage& entry)
 }
 
 void BrowserWindow::RequestExtensionMenu(const BMessage& pending, const char* extension, const char* context, BWebKitView* tab,
-    bool pageAction)
+    bool pageAction, const char* bookmark)
 {
     fPendingExtensionMenu = pending;
     const auto status = fExtensionsEnabled && fWebKitContext
         ? fWebKitContext->GetExtensionMenu(extension && *extension ? extension : nullptr, context, tab, BMessenger(this),
-            ++fExtensionMenuRequest, pageAction)
+            ++fExtensionMenuRequest, pageAction, bookmark)
         : B_NOT_SUPPORTED;
     if (status == B_OK) return;
     // No extension items: the menu as it was.
@@ -80,6 +80,12 @@ void BrowserWindow::ExtensionMenuReceived(const BMessage& reply)
     }
     if (pending.what == kTabMenu) ShowTabMenu(pending, items);
     else if (pending.what == kExtensionActionMenu) ShowExtensionActionMenu(pending, items);
+    else if (pending.what == BookmarksBar::kBookmarkBarMenu) {
+        const BMessage closed(kExtensionBrowserMenuClosed);
+        if (!items) fBookmarksBar->ShowContextMenu(pending.GetInt32("index", -1), pending.GetPoint("where", BPoint()));
+        else fBookmarksBar->ShowContextMenu(pending.GetInt32("index", -1), pending.GetPoint("where", BPoint()),
+            [this, items](BMenu* menu) { AddBrowserExtensionMenuItems(menu, *items, this, false); }, &closed);
+    }
     else if (items) fWebKitContext->ExtensionMenuClosed();
 }
 

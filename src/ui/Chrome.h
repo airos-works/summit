@@ -367,13 +367,17 @@ public:
     void MouseMoved(BPoint where, uint32 transit, const BMessage* drag) override;
     void MessageReceived(BMessage* message) override;
     void FrameResized(float width, float height) override;
+    // The menu of the button at index (-1: the bar): extend adds the
+    // extensions' "bookmark" items (#374); closed is sent when it goes.
+    void ShowContextMenu(int32 index, BPoint where, const std::function<void(BMenu*)>& extend = { },
+        const BMessage* closed = nullptr);
+    static constexpr uint32 kBookmarkBarMenu = 'bbxm';
 private:
     const std::vector<BookmarkButton>& Items() const;
     void LayoutItems();
     int32 ItemAt(BPoint where) const;
     void ShowOverflow();
     void ShowFolder(int32 index);
-    void ShowContextMenu(int32 index, BPoint where);
     void Open(int32 index, bool newTab);
     // Where a drop at where goes: before the button at the index (the
     // number of buttons: after the last), or into the folder there.

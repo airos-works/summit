@@ -2099,7 +2099,22 @@ void BookmarksBar::MouseDown(BPoint where)
         message->FindInt32("buttons", reinterpret_cast<int32*>(&buttons));
     const int32 index = ItemAt(where);
     if (index == kOverflowItem) { ShowOverflow(); return; }
-    if (buttons & B_SECONDARY_MOUSE_BUTTON) { ShowContextMenu(index, where); return; }
+    if (buttons & B_SECONDARY_MOUSE_BUTTON) {
+#if SUMMIT_MODERN_WEBKIT
+        // A bookmark's or folder's menu has the extensions' items (#374):
+        // the window asks for them first.
+        if (index >= 0 && !Items()[index].separator && !Items()[index].queryContents && Items()[index].id) {
+            BMessage menu(kBookmarkBarMenu);
+            menu.AddInt32("index", index);
+            menu.AddPoint("where", where);
+            menu.AddInt64("bookmark", Items()[index].id);
+            Window()->PostMessage(&menu);
+            return;
+        }
+#endif
+        ShowContextMenu(index, where);
+        return;
+    }
     if (index < 0) return;
     fPressed = index;
     fPressedButtons = buttons;
@@ -2268,9 +2283,10 @@ void BookmarksBar::ShowFolder(int32 index)
     // Opened by a click, so it stays open once the button is up.
     menu->Go(ConvertToScreen(BPoint(button.left, button.bottom + 1)), true, true, ConvertToScreen(button), true);
 }
-void BookmarksBar::ShowContextMenu(int32 index, BPoint where)
+void BookmarksBar::ShowContextMenu(int32 index, BPoint where, const std::function<void(BMenu*)>& extend, const BMessage* closed)
 {
     HideToolTip();
+    if (index >= static_cast<int32>(Items().size())) return;
     auto* menu = NewMenu("bookmark");
     if (index < 0) {
         menu->AddItem(new BMenuItem("New Folder…", NodeMessage(kNewBookmarkFolder, "folder", kBookmarksBarFolder)));
@@ -2305,6 +2321,14 @@ void BookmarksBar::ShowContextMenu(int32 index, BPoint where)
         menu->AddItem(new BMenuItem("Delete Bookmark", NodeMessage(kDeleteBookmarkNode, "id", item.id)));
     }
     menu->SetTargetForItems(Window());
+    if (extend) {
+        menu->AddSeparatorItem();
+        extend(menu);
+        if (dynamic_cast<BSeparatorItem*>(menu->ItemAt(menu->CountItems() - 1))) delete menu->RemoveItem(menu->CountItems() - 1);
+    }
+    // The closing, for menus.onHidden: only a cancellable menu tells.
+    if (auto* cancellable = dynamic_cast<CancellableMenu*>(menu); cancellable && closed)
+        cancellable->SetNotices(BMessenger(Window()), BMessage(uint32(0)), *closed);
     menu->SetAsyncAutoDestruct(true);
     menu->Go(ConvertToScreen(where), true, false, true);
 }

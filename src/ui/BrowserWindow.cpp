@@ -5806,6 +5806,13 @@ void BrowserWindow::MessageReceived(BMessage* message)
             break;
         }
         case B_WEBKIT_EXTENSION_MENU: ExtensionMenuReceived(*message); break;
+        case BookmarksBar::kBookmarkBarMenu: {
+            // The extensions' "bookmark" items for the bookmark (#374).
+            auto* tab = ActiveTab();
+            const std::string bookmark = std::to_string(message->GetInt64("bookmark", 0));
+            RequestExtensionMenu(*message, nullptr, "bookmark", tab ? tab->view : nullptr, false, bookmark.c_str());
+            break;
+        }
         case B_COLORS_UPDATED:
             // theme.onUpdated (#392): the colours windows draw with changed.
             if (fExtensionsEnabled) fWebKitContext->NotifyExtensionUIEvent(nullptr, "theme.changed", ExtensionThemeColorsJSON().c_str());
