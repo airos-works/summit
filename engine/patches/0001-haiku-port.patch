@@ -169,6 +169,22 @@ index 6dea1389f44d560723d7368ee13f0b44a493cae3..2ccc0cc63772593049ac7facbf94ed47
      }
  };
  
+diff --git a/Source/JavaScriptCore/dfg/DFGOperations.cpp b/Source/JavaScriptCore/dfg/DFGOperations.cpp
+index 234632204e0b7765c941ff7e0a0884b4b8a20234..e5c9d95eacfaaf84c39d16f3e4a5edc3bebf8c18 100644
+--- a/Source/JavaScriptCore/dfg/DFGOperations.cpp
++++ b/Source/JavaScriptCore/dfg/DFGOperations.cpp
+@@ -5632,7 +5632,11 @@ JSC_DEFINE_JIT_OPERATION(operationLoadVarargs, void, (JSGlobalObject* globalObje
+ 
+ JSC_DEFINE_NOEXCEPT_JIT_OPERATION(operationFModOnInts, double, (int32_t a, int32_t b))
+ {
++#if USE(SUMMIT)
++    return Math::fmodDouble(a, b);
++#else
+     return fmod(a, b);
++#endif
+ }
+ 
+ JSC_DEFINE_JIT_OPERATION(operationStringFromCharCode, JSCell*, (JSGlobalObject* globalObject, int32_t op1))
 diff --git a/Source/JavaScriptCore/inspector/remote/RemoteInspector.h b/Source/JavaScriptCore/inspector/remote/RemoteInspector.h
 index 623cbf26b183ffd2cc05484f8a89b06cc9ff3d1e..013697ef81211d3b254c3fb5a0ae44f2270f448b 100644
 --- a/Source/JavaScriptCore/inspector/remote/RemoteInspector.h
@@ -1894,6 +1910,30 @@ index 2ac8b24f00e624acb564a0e11fd2437b5f02a99c..94578295634cfe05af20ee169477506c
  #else
  #error Unknown Architecture
  #endif
+diff --git a/Source/JavaScriptCore/runtime/MathCommon.cpp b/Source/JavaScriptCore/runtime/MathCommon.cpp
+index 2210ac5e7b8510de1b3b6afa84ee275c01095332..c927ce55ca75347e5b8374d83803d838e17f584e 100644
+--- a/Source/JavaScriptCore/runtime/MathCommon.cpp
++++ b/Source/JavaScriptCore/runtime/MathCommon.cpp
+@@ -527,6 +527,19 @@ JSC_DEFINE_NOEXCEPT_JIT_OPERATION(stdPowFloat, float, (float x, float y))
+ 
+ JSC_DEFINE_NOEXCEPT_JIT_OPERATION(fmodDouble, double, (double x, double y))
+ {
++#if USE(SUMMIT)
++    // Integral operands below 2^63: the integer remainder is fmod's exact
++    // result (fmod is always exact, so it converts back without rounding).
++    // libm's fmod shifts one bit per step of exponent difference: a hash or
++    // PRNG step like (134775813 * seed + 1) % 2**32 took ~120 ns in bionic
++    // where V8 takes ~12, and the WebGL aquarium spent ~15 % of its frame on
++    // it (five per fish).
++    constexpr double twoTo63 = 9223372036854775808.0;
++    if (std::trunc(x) == x && std::trunc(y) == y && std::fabs(x) < twoTo63 && std::fabs(y) < twoTo63 && y) {
++        int64_t remainder = static_cast<int64_t>(x) % static_cast<int64_t>(y);
++        return remainder ? static_cast<double>(remainder) : std::copysign(0.0, x);
++    }
++#endif
+     return fmod(x, y);
+ }
+ 
 diff --git a/Source/JavaScriptCore/runtime/ParseInt.h b/Source/JavaScriptCore/runtime/ParseInt.h
 index 3cac4bd5a63c9b917e80e7e1c39f717e4d7aaddb..156e8daae0088e423653f2bd229183091f39ec93 100644
 --- a/Source/JavaScriptCore/runtime/ParseInt.h
@@ -58829,7 +58869,7 @@ index 5481e91ada645efde7dc6b2c4b5664964232d114..323171c5e5d8f80ce1e852b406b1c41c
  
  } // namespace WebCore
 diff --git a/Source/WebCore/platform/graphics/angle/GraphicsContextGLANGLE.h b/Source/WebCore/platform/graphics/angle/GraphicsContextGLANGLE.h
-index b4fef2439283f4d3c986638ec2e8f3f85bd3d859..6dd148528160c0a4e2b9e7160fea8c3d61dd4bbb 100644
+index b4fef2439283f4d3c986638ec2e8f3f85bd3d859..cd334cff82f9ef55b71c2341b0cd279580053490 100644
 --- a/Source/WebCore/platform/graphics/angle/GraphicsContextGLANGLE.h
 +++ b/Source/WebCore/platform/graphics/angle/GraphicsContextGLANGLE.h
 @@ -34,9 +34,13 @@
@@ -58846,7 +58886,7 @@ index b4fef2439283f4d3c986638ec2e8f3f85bd3d859..6dd148528160c0a4e2b9e7160fea8c3d
  
  // Base class for GraphicsContextGL contexts that use ANGLE.
  class WEBCORE_EXPORT GraphicsContextGLANGLE : public GraphicsContextGL {
-@@ -427,6 +431,17 @@ protected:
+@@ -427,6 +431,18 @@ protected:
      bool m_failNextRenderbufferAllocation { false };
      GraphicsContextGLState m_state;
  
@@ -58860,6 +58900,7 @@ index b4fef2439283f4d3c986638ec2e8f3f85bd3d859..6dd148528160c0a4e2b9e7160fea8c3d
 +    // the reset status is asked at most every few milliseconds.
 +    uint8_t m_robustnessHaiku { 0 };
 +    MonotonicTime m_lastResetStatusCheckHaiku;
++    unsigned m_statusChecksBeforeClockHaiku { 0 };
 +#endif
      GCGLDisplay m_displayObj { nullptr };
      GCGLContext m_contextObj { nullptr };
@@ -61954,7 +61995,7 @@ index f2e9fcbce80505145e2639e1bb61b4662a2b57a8..6b4700e3a26fc7981a94eb5d68b7f5d2
      void serverWait() override;
  
 diff --git a/Source/WebCore/platform/graphics/egl/GraphicsContextGLEGL.cpp b/Source/WebCore/platform/graphics/egl/GraphicsContextGLEGL.cpp
-index 24ac596ad8c9275e9018b351ec61b5fd5037e5ba..21daaffe22c98411e8367ec2b267f6e2f44a6079 100644
+index 24ac596ad8c9275e9018b351ec61b5fd5037e5ba..edb3f136058ad2561d59daeb30346fab792bc671 100644
 --- a/Source/WebCore/platform/graphics/egl/GraphicsContextGLEGL.cpp
 +++ b/Source/WebCore/platform/graphics/egl/GraphicsContextGLEGL.cpp
 @@ -26,6 +26,10 @@
@@ -62030,7 +62071,7 @@ index 24ac596ad8c9275e9018b351ec61b5fd5037e5ba..21daaffe22c98411e8367ec2b267f6e2
      auto* texmapContext = static_cast<GraphicsContextGLEGL*>(this);
      if (texmapContext->isCurrent())
          return true;
-@@ -122,6 +145,31 @@ bool GraphicsContextGLANGLE::makeContextCurrent()
+@@ -122,6 +145,38 @@ bool GraphicsContextGLANGLE::makeContextCurrent()
  
  void GraphicsContextGLANGLE::checkGPUStatus()
  {
@@ -62039,10 +62080,17 @@ index 24ac596ad8c9275e9018b351ec61b5fd5037e5ba..21daaffe22c98411e8367ec2b267f6e2
 +    // and the reset status (a call through ANGLE into the driver) took 7-8 %
 +    // of the main thread in WebGL Aquarium (#140). The robustness extension is
 +    // resolved once and the reset status asked at most every 8 ms; a lost
-+    // shared native context is still noticed on every call.
++    // shared native context is still noticed on every call. Reading the
++    // clock on every call was itself 2.3 % of the Aquarium's main thread with
++    // 30,000 fish (a draw every 5 us), so it is read every 32nd call.
 +    GCGLenum resetStatus = GL_NO_ERROR;
-+    auto now = MonotonicTime::now();
-+    if (now - m_lastResetStatusCheckHaiku >= 8_ms && static_cast<GraphicsContextGLEGL*>(this)->isCurrent()) {
++    MonotonicTime now;
++    if (!m_statusChecksBeforeClockHaiku) {
++        m_statusChecksBeforeClockHaiku = 32;
++        now = MonotonicTime::now();
++    }
++    --m_statusChecksBeforeClockHaiku;
++    if (now && now - m_lastResetStatusCheckHaiku >= 8_ms && static_cast<GraphicsContextGLEGL*>(this)->isCurrent()) {
 +        m_lastResetStatusCheckHaiku = now;
 +        if (!m_robustnessHaiku)
 +            m_robustnessHaiku = isExtensionEnabledImpl("GL_KHR_robustness"_s) ? 1 : isExtensionEnabledImpl("GL_EXT_robustness"_s) ? 2 : 3;
@@ -62062,7 +62110,7 @@ index 24ac596ad8c9275e9018b351ec61b5fd5037e5ba..21daaffe22c98411e8367ec2b267f6e2
      if (m_failNextStatusCheck) {
          m_failNextStatusCheck = false;
          forceContextLost();
-@@ -225,6 +273,13 @@ RefPtr<VideoFrame> GraphicsContextGLEGL::surfaceBufferToVideoFrame(SurfaceBuffer
+@@ -225,6 +280,13 @@ RefPtr<VideoFrame> GraphicsContextGLEGL::surfaceBufferToVideoFrame(SurfaceBuffer
          options.isMirrored = true;
          return VideoFrameGStreamer::createFromPixelBuffer(pixelBuffer.releaseNonNull(), { }, 30, options);
      }
@@ -62076,7 +62124,7 @@ index 24ac596ad8c9275e9018b351ec61b5fd5037e5ba..21daaffe22c98411e8367ec2b267f6e2
  #else
      UNUSED_PARAM(buffer);
  #endif
-@@ -263,6 +318,9 @@ bool GraphicsContextGLEGL::platformInitializeContext()
+@@ -263,6 +325,9 @@ bool GraphicsContextGLEGL::platformInitializeContext()
      EGL_ChooseConfig(m_displayObj, configAttributes, &m_configObj, 1, &numberConfigsReturned);
      if (numberConfigsReturned != 1) {
          LOG(WebGL, "EGLConfig Initialization failed.");
@@ -62086,7 +62134,7 @@ index 24ac596ad8c9275e9018b351ec61b5fd5037e5ba..21daaffe22c98411e8367ec2b267f6e2
          return false;
      }
      LOG(WebGL, "Got EGLConfig");
-@@ -296,6 +354,14 @@ bool GraphicsContextGLEGL::platformInitializeContext()
+@@ -296,6 +361,14 @@ bool GraphicsContextGLEGL::platformInitializeContext()
      eglContextAttributes.append(EGL_CONTEXT_WEBGL_COMPATIBILITY_ANGLE);
      eglContextAttributes.append(EGL_TRUE);
      // WebGL requires that all resources are cleared at creation.
@@ -62101,7 +62149,7 @@ index 24ac596ad8c9275e9018b351ec61b5fd5037e5ba..21daaffe22c98411e8367ec2b267f6e2
      eglContextAttributes.append(EGL_ROBUST_RESOURCE_INITIALIZATION_ANGLE);
      eglContextAttributes.append(EGL_TRUE);
      // WebGL doesn't allow client arrays.
-@@ -304,9 +370,26 @@ bool GraphicsContextGLEGL::platformInitializeContext()
+@@ -304,9 +377,26 @@ bool GraphicsContextGLEGL::platformInitializeContext()
      // WebGL doesn't allow implicit creation of objects on bind.
      eglContextAttributes.append(EGL_CONTEXT_BIND_GENERATES_RESOURCE_CHROMIUM);
      eglContextAttributes.append(EGL_FALSE);
@@ -62129,7 +62177,7 @@ index 24ac596ad8c9275e9018b351ec61b5fd5037e5ba..21daaffe22c98411e8367ec2b267f6e2
  #endif
  
      if (WTF::contains(unsafeSpan(displayExtensions), "EGL_ANGLE_power_preference"_span)) {
-@@ -317,23 +400,47 @@ bool GraphicsContextGLEGL::platformInitializeContext()
+@@ -317,23 +407,47 @@ bool GraphicsContextGLEGL::platformInitializeContext()
      }
      eglContextAttributes.append(EGL_NONE);
  
@@ -62179,7 +62227,7 @@ index 24ac596ad8c9275e9018b351ec61b5fd5037e5ba..21daaffe22c98411e8367ec2b267f6e2
          return false;
      }
      LOG(WebGL, "Got EGLContext");
-@@ -407,6 +514,10 @@ GLContextWrapper::Type GraphicsContextGLEGL::type() const
+@@ -407,6 +521,10 @@ GLContextWrapper::Type GraphicsContextGLEGL::type() const
  
  bool GraphicsContextGLEGL::makeCurrentImpl()
  {
@@ -154419,7 +154467,7 @@ index c31803950d4d66cc02796e2cd192d50bb31994e5..640849f11ec62305d51527982cce3b9f
  RefPtr<WebKit::WebExtension> webkitWebExtensionToImpl(WebKitWebExtension*);
  
 diff --git a/Source/WebKit/UIProcess/API/glib/WebKitWebView.cpp b/Source/WebKit/UIProcess/API/glib/WebKitWebView.cpp
-index 997b8ca09f58c40ae9180136cbd2e9cdcc669d2c..9728cba1cc21dd9ea5ae3df236a0088ea430d780 100644
+index 997b8ca09f58c40ae9180136cbd2e9cdcc669d2c..e3210ec0a1f4f779b93b2507e30bd86d3118d27d 100644
 --- a/Source/WebKit/UIProcess/API/glib/WebKitWebView.cpp
 +++ b/Source/WebKit/UIProcess/API/glib/WebKitWebView.cpp
 @@ -71,9 +71,18 @@
@@ -154647,7 +154695,7 @@ index 997b8ca09f58c40ae9180136cbd2e9cdcc669d2c..9728cba1cc21dd9ea5ae3df236a0088e
  
      GRefPtr<WebKitHitTestResult> hitTestResult = adoptGRef(webkitHitTestResultCreate(hitTestResultData));
      gboolean returnValue;
-@@ -3743,6 +3826,95 @@ void webkit_web_view_load_request(WebKitWebView* webView, WebKitURIRequest* requ
+@@ -3743,6 +3826,112 @@ void webkit_web_view_load_request(WebKitWebView* webView, WebKitURIRequest* requ
      getPage(webView).loadRequest(WTF::move(resourceRequest));
  }
  
@@ -154693,6 +154741,23 @@ index 997b8ca09f58c40ae9180136cbd2e9cdcc669d2c..9728cba1cc21dd9ea5ae3df236a0088e
 +{
 +    g_return_if_fail(WEBKIT_IS_WEB_VIEW(webView));
 +    getPage(webView).setPageZoomFactor(zoom > 0 ? zoom : 1);
++}
++
++// The main frame's scroll offset in CSS pixels, each time the page scrolls
++// (wpeview: Summit's toolbars hide as the page scrolls down). Null stops it.
++typedef void (*WebKitSummitScrollFunc)(int x, int y, gpointer userData);
++extern "C" WEBKIT_API void webkit_summit_web_view_set_scroll_handler(WebKitWebView*, WebKitSummitScrollFunc, gpointer userData);
++
++void webkit_summit_web_view_set_scroll_handler(WebKitWebView* webView, WebKitSummitScrollFunc handler, gpointer userData)
++{
++    g_return_if_fail(WEBKIT_IS_WEB_VIEW(webView));
++    if (!handler) {
++        webView->priv->view->setSummitScrollHandler(nullptr);
++        return;
++    }
++    webView->priv->view->setSummitScrollHandler([handler, userData](int x, int y) {
++        handler(x, y, userData);
++    });
 +}
 +
 +#if USE(ATSPI)
@@ -162643,10 +162708,10 @@ index 0000000000000000000000000000000000000000..76c801492fff9daa106e386dcfeb1ae1
 +};
 +
 diff --git a/Source/WebKit/UIProcess/API/wpe/PageClientImpl.cpp b/Source/WebKit/UIProcess/API/wpe/PageClientImpl.cpp
-index 4dcd450d60d9569e0ce97a783ca2ff0623f8d99c..f0eadbd5797f193ec8f21eef848511ccd24a0414 100644
+index 4dcd450d60d9569e0ce97a783ca2ff0623f8d99c..0ee9ec4a15bbcfaf25195c893d5b4c4f3bdbfd06 100644
 --- a/Source/WebKit/UIProcess/API/wpe/PageClientImpl.cpp
 +++ b/Source/WebKit/UIProcess/API/wpe/PageClientImpl.cpp
-@@ -173,6 +173,13 @@ void PageClientImpl::didCommitLoadForMainFrame(const String&, bool)
+@@ -173,6 +173,20 @@ void PageClientImpl::didCommitLoadForMainFrame(const String&, bool)
  {
  }
  
@@ -162657,10 +162722,17 @@ index 4dcd450d60d9569e0ce97a783ca2ff0623f8d99c..f0eadbd5797f193ec8f21eef848511cc
 +}
 +#endif
 +
++#if USE(SUMMIT)
++void PageClientImpl::pageDidScroll(const WebCore::IntPoint& scrollOffset)
++{
++    m_view.summitPageDidScroll(scrollOffset);
++}
++#endif
++
  void PageClientImpl::didChangeContentSize(const WebCore::IntSize&)
  {
  }
-@@ -477,6 +484,13 @@ bool PageClientImpl::isFullScreen()
+@@ -477,6 +491,13 @@ bool PageClientImpl::isFullScreen()
  
  void PageClientImpl::enterFullScreen(WebCore::FloatSize, CompletionHandler<void(bool)>&& completionHandler)
  {
@@ -162675,21 +162747,24 @@ index 4dcd450d60d9569e0ce97a783ca2ff0623f8d99c..f0eadbd5797f193ec8f21eef848511cc
          return completionHandler(false);
  
 diff --git a/Source/WebKit/UIProcess/API/wpe/PageClientImpl.h b/Source/WebKit/UIProcess/API/wpe/PageClientImpl.h
-index c4287bf0f5589e927853d6d9ca4c7d2b91f97061..14dcc22fdbc4f55137c012fb0c64772adb4bb1c6 100644
+index c4287bf0f5589e927853d6d9ca4c7d2b91f97061..1c2b01f1e6eea749a967756256d4f4b478aa60da 100644
 --- a/Source/WebKit/UIProcess/API/wpe/PageClientImpl.h
 +++ b/Source/WebKit/UIProcess/API/wpe/PageClientImpl.h
-@@ -194,6 +194,9 @@ private:
+@@ -194,6 +194,12 @@ private:
      void didChangeWebPageID() const override;
  
      void selectionDidChange() override;
 +#if USE(SUMMIT) && USE(ATSPI)
 +    void accessibilityChangedHaiku(uint64_t focusedNode, const String& announcement, bool assertive, const String& nodes, bool treeChanged) override;
 +#endif
++#if USE(SUMMIT)
++    void pageDidScroll(const WebCore::IntPoint&) override;
++#endif
  
      WebKitWebResourceLoadManager* webResourceLoadManager() override;
  
 diff --git a/Source/WebKit/UIProcess/API/wpe/WPEWebView.h b/Source/WebKit/UIProcess/API/wpe/WPEWebView.h
-index 4a2a4de7deb7917f02e76a6af2f723dee5f23a13..4f6ddd31459dd4e84ced67af564bb914903fb626 100644
+index 4a2a4de7deb7917f02e76a6af2f723dee5f23a13..8320efe8a13ebba36a71a86a441e9ad3f0cde02d 100644
 --- a/Source/WebKit/UIProcess/API/wpe/WPEWebView.h
 +++ b/Source/WebKit/UIProcess/API/wpe/WPEWebView.h
 @@ -80,6 +80,9 @@ public:
@@ -162702,7 +162777,7 @@ index 4a2a4de7deb7917f02e76a6af2f723dee5f23a13..4f6ddd31459dd4e84ced67af564bb914
      void willEnterFullScreen(CompletionHandler<void(bool)>&&);
      void willExitFullScreen(CompletionHandler<void()>&&);
  #endif
-@@ -87,6 +90,19 @@ public:
+@@ -87,6 +90,31 @@ public:
      void selectionDidChange();
      void close();
  
@@ -162719,15 +162794,30 @@ index 4a2a4de7deb7917f02e76a6af2f723dee5f23a13..4f6ddd31459dd4e84ced67af564bb914
 +    }
 +#endif
 +
++#if USE(SUMMIT)
++    // The main frame's scroll position, as the page scrolls (Summit for
++    // Android's toolbars hide and come back with it).
++    using SummitScrollHandler = Function<void(int x, int y)>;
++    void setSummitScrollHandler(SummitScrollHandler&& handler) { m_summitScrollHandler = WTF::move(handler); }
++    void summitPageDidScroll(const WebCore::IntPoint& offset)
++    {
++        if (m_summitScrollHandler)
++            m_summitScrollHandler(offset.x(), offset.y());
++    }
++#endif
++
      WebKit::WebPageProxy& page() { return *m_pageProxy; }
  
  #if ENABLE(DRAG_SUPPORT)
-@@ -130,6 +146,9 @@ protected:
+@@ -130,6 +158,12 @@ protected:
  #endif
      WebKit::InputMethodFilter m_inputMethodFilter;
      WebKit::KeyAutoRepeatHandler m_keyAutoRepeatHandler;
 +#if USE(SUMMIT) && USE(ATSPI)
 +    SummitAccessibilityHandler m_summitAccessibilityHandler;
++#endif
++#if USE(SUMMIT)
++    SummitScrollHandler m_summitScrollHandler;
 +#endif
  };
  
@@ -214903,6 +214993,88 @@ index 8ace95c1b44f471e9072adcce4b7875472a98436..0e6f9b41fa77cc2c123931b5db00d8b9
  
  #if ENABLE(WPE_PLATFORM)
      DidChangeBufferConfiguration(uint32_t bufferCount);
+diff --git a/Source/WebKit/UIProcess/glib/DisplayLinkGLib.cpp b/Source/WebKit/UIProcess/glib/DisplayLinkGLib.cpp
+index b39088824921493a661fa6c644e32322eaa7ef2c..559317c712f2b651c6768a195f18e1292f303a13 100644
+--- a/Source/WebKit/UIProcess/glib/DisplayLinkGLib.cpp
++++ b/Source/WebKit/UIProcess/glib/DisplayLinkGLib.cpp
+@@ -28,6 +28,14 @@
+ #include "Logging.h"
+ #include <wtf/text/StringToIntegerConversion.h>
+ 
++#if USE(SUMMIT)
++#include "WebPageProxy.h"
++#include "WebProcessPool.h"
++#include "WebProcessProxy.h"
++#include <wtf/MonotonicTime.h>
++#include <wtf/RunLoop.h>
++#endif
++
+ namespace WebKit {
+ 
+ using namespace WebCore;
+@@ -36,7 +44,62 @@ void DisplayLink::platformInitialize()
+ {
+     // FIXME: We can get here with displayID == 0 (webkit.org/b/212120), in which case DisplayVBlankMonitor defaults to the main screen.
+     lazyInitialize(m_vblankMonitor, DisplayVBlankMonitor::create(m_displayID));
++#if USE(SUMMIT)
++    // The screen's refresh rate is read once, but the rate the vblank monitor
++    // really ticks at changes under us: a foldable moves to its other screen
++    // (Find N2: inner 120 Hz, outer 60 Hz for this app under ColorOS), or the
++    // system lowers the app's rate. With a stale nominal rate of 120 and real
++    // ticks at 60, every page that renders "near 60 fps" took every second
++    // tick: rAF and WebGL ran at 30 fps where Chrome ran at 90. So the link
++    // measures its ticks and, when they settle at another standard rate,
++    // takes it as the nominal rate and tells the pages on this display.
++    struct Cadence {
++        MonotonicTime windowStart;
++        MonotonicTime lastTick;
++        unsigned ticks { 0 };
++        FramesPerSecond candidate { 0 };
++    };
++    m_vblankMonitor->setHandler([this, cadence = Cadence { }]() mutable {
++        auto now = MonotonicTime::now();
++        // A gap (the monitor stopped, or a long stall) starts a new window.
++        if (!cadence.ticks || now - cadence.lastTick > 50_ms) {
++            cadence.windowStart = now;
++            cadence.ticks = 0;
++        }
++        cadence.lastTick = now;
++        if (++cadence.ticks > 1 && now - cadence.windowStart >= 500_ms && !getenv("WEBKIT_DISPLAY_REFRESH_THROTTLE_FPS")) {
++            double measured = (cadence.ticks - 1) / (now - cadence.windowStart).seconds();
++            cadence.ticks = 0;
++            static constexpr FramesPerSecond standardRates[] = { 30, 48, 50, 60, 72, 90, 96, 120, 144, 165, 240 };
++            FramesPerSecond snapped = 0;
++            for (auto rate : standardRates) {
++                if (std::abs(measured - rate) <= rate * 0.06)
++                    snapped = rate;
++            }
++            // Two windows in a row agree: one window can be a few slow frames.
++            if (snapped && snapped == cadence.candidate && snapped != m_displayNominalFramesPerSecond) {
++                {
++                    Locker locker { m_clientsLock };
++                    RELEASE_LOG(DisplayLink, "[UI] DisplayLink for display %u ticks at %ufps, not %ufps", m_displayID, snapped, m_displayNominalFramesPerSecond);
++                    m_displayNominalFramesPerSecond = snapped;
++                    m_currentUpdate = { 0, snapped };
++                }
++                RunLoop::mainSingleton().dispatch([displayID = m_displayID] {
++                    for (Ref pool : WebProcessPool::allProcessPools()) {
++                        for (Ref process : pool->processes()) {
++                            for (Ref page : process->mainPages()) {
++                                if (page->displayID() == displayID)
++                                    page->windowScreenDidChange(displayID);
++                            }
++                        }
++                    }
++                });
++            }
++            cadence.candidate = snapped;
++        }
++#else
+     m_vblankMonitor->setHandler([this] {
++#endif
+         m_fpsThrottleCallCounter++;
+         if (m_fpsThrottleCallCounter >= m_fpsThrottleRatio) {
+             notifyObserversDisplayDidRefresh();
 diff --git a/Source/WebKit/UIProcess/glib/WebProcessPoolGLib.cpp b/Source/WebKit/UIProcess/glib/WebProcessPoolGLib.cpp
 index 36372174ec09abfb0a8b33f61d41540224a9ada6..0fa7e4fbd66f8297897faaa49db54d17741be192 100644
 --- a/Source/WebKit/UIProcess/glib/WebProcessPoolGLib.cpp
@@ -277619,7 +277791,7 @@ index 79d0d01bad64d238a36b8159489bb510891fc025..be99300ede0e9bd3930d353a5752e959
  
  bool WebCookieJar::isEligibleForCache(WebFrame& frame, const URL& firstPartyForCookies, const URL& resourceURL) const
 diff --git a/Source/WebKit/WebProcess/WebPage/WebPage.cpp b/Source/WebKit/WebProcess/WebPage/WebPage.cpp
-index 11766a98414863026a09ccea0dbbdd432db4444f..0a82334fb8f1090d3c2fbb69f6b837cfb95fac63 100644
+index 11766a98414863026a09ccea0dbbdd432db4444f..26e2899f54bf6d2c2d782e92abdbdd692e486eba 100644
 --- a/Source/WebKit/WebProcess/WebPage/WebPage.cpp
 +++ b/Source/WebKit/WebProcess/WebPage/WebPage.cpp
 @@ -162,6 +162,7 @@
@@ -277992,6 +278164,19 @@ index 11766a98414863026a09ccea0dbbdd432db4444f..0a82334fb8f1090d3c2fbb69f6b837cf
      // This timer can race with loading and clobber the scroll position saved on the current history item.
      m_pageScrolledHysteresis.cancel();
  
+@@ -8976,6 +9157,12 @@ void WebPage::didChangeScrollOffsetForFrame(LocalFrame& frame)
+         return;
+ 
+     updateMainFrameScrollOffsetPinning();
++#if USE(SUMMIT) && OS(ANDROID)
++    // With composited scrolling WebChromeClient::scroll() never runs, so the
++    // UI process never heard of the page scrolling: Summit for Android hides
++    // its toolbars as the page scrolls down, as Chrome and Firefox do.
++    pageDidScroll();
++#endif
+ }
+ 
+ void WebPage::postMessage(const String& messageName, API::Object* messageBody)
 diff --git a/Source/WebKit/WebProcess/WebPage/WebPage.h b/Source/WebKit/WebProcess/WebPage/WebPage.h
 index 5dfb080fb516a2c8bd2ec72245babd8c28d926bf..81d9c619ba2bec36016489fb86ef701314164518 100644
 --- a/Source/WebKit/WebProcess/WebPage/WebPage.h
