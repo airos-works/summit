@@ -111,6 +111,104 @@ this get the `debugger` permission at their next start (the browser passes
 every manifest permission the engine supports); the install prompt describes
 it as "Control pages in tabs: read and change them, click and type in them".
 
+## More of the protocol (4 Dec 2026, #397)
+
+What extensions beyond Claude use, in the order #397 lists it. Commands
+WebKit has nothing for now answer an error (`{code: -32000, message:
+"METHOD is not supported in Summit: why"}`) instead of a success that did
+nothing; `Emulation.setUserAgentOverride`, `Network.setCacheDisabled` and
+`Page.setBypassCSP` are no longer silent no-ops.
+
+- Attaching: the `debugger` permission alone attaches to any web page (as in
+  Chrome; host permissions are not needed), `about:blank`, the extension's
+  own pages and its own background page (`{targetId: "background-ID"}`);
+  `file:` pages with file access; other extensions' pages are refused with
+  Chrome's message. The install prompt's warning is unchanged.
+- `getTargets()`: tabs with `faviconUrl` (the icon the browser shows, as a
+  data address) and `extensionId` for extension pages; extensions'
+  background pages as `background_page` targets.
+- Flat sessions: `Target.setAutoAttach({autoAttach, flatten: true})` reports
+  the page's workers as `Target.attachedToTarget {sessionId, targetInfo}`;
+  `sendCommand({tabId, sessionId}, ...)` goes to that worker (Runtime,
+  Console, Debugger, Network); its events carry `sessionId`.
+  `Target.attachToTarget` of the page itself gives a session handled as the
+  page. `Target.getTargets`/`getTargetInfo`/`setDiscoverTargets`
+  (`targetCreated`/`targetDestroyed`), `activateTarget`, `closeTarget`.
+- Full-page screenshots: `Page.getLayoutMetrics` (`cssContentSize`,
+  `cssLayoutViewport`, `cssVisualViewport`), `Emulation.setDeviceMetricsOverride`
+  (the page laid out at that size; `screenWidth/Height` through
+  `Page.setScreenSizeOverride`) and `Page.captureScreenshot` with
+  `captureBeyondViewport` or a `clip` outside the view: painted by the page
+  (`Page.snapshotRect`) at the device scale, from the top of the page when the
+  override is taller than the view.
+- Emulation: `setUserAgentOverride` (and `acceptLanguage` as a header),
+  `setEmulatedMedia` (`media`, `prefers-color-scheme`,
+  `prefers-reduced-motion`...), `setScriptExecutionDisabled`,
+  `setTouchEmulationEnabled`, `setGeolocationOverride` (a bootstrap script, also
+  run in the loaded document; turning one off takes effect at the next load);
+  `setTimezoneOverride`, `setLocaleOverride`, `setCPUThrottlingRate`,
+  `setDefaultBackgroundColorOverride` and the like answer errors (an empty
+  override, which clears one, is accepted).
+- Network: `setCacheDisabled` (`Network.setResourceCachingDisabled`),
+  `setExtraHTTPHeaders`, `emulateNetworkConditions` (offline blocks
+  requests; throttling is the network session's), `setBlockedURLs` (both
+  forms), `getRequestPostData`, `getCookies`/`getAllCookies`/`setCookie(s)`/
+  `deleteCookies`/`clearBrowserCookies` (the profile's cookie store; also
+  `Storage.*Cookies`), `clearBrowserCache`, `requestWillBeSentExtraInfo`,
+  `responseReceivedExtraInfo`, `requestServedFromCache`, WebSocket events.
+- Fetch (and the old `Network.setRequestInterception`): on the Web
+  Inspector's interception. `Fetch.enable {patterns}` pauses matching
+  requests (request stage) or responses (`requestStage: "Response"`) and
+  reports `Fetch.requestPaused`; `continueRequest` (url, method, headers,
+  postData), `fulfillRequest` (status, headers, body), `failRequest`,
+  `continueResponse` at the response stage (`getResponseBody` there answers
+  an error: WebKit pauses before the body is read). Summit's own
+  developer tools share the interception and answer only what they blocked
+  (app `src/core/DevTools.cpp`).
+- Page: `printToPDF` (the page printed to a PDF, base64), `captureSnapshot`
+  (MHTML), `addScriptToEvaluateOnNewDocument` / `remove...` (bootstrap
+  script; `worldName` runs in the page's world), `reload` with
+  `scriptToEvaluateOnLoad`, `setDocumentContent`, `stopLoading`,
+  `lifecycleEvent`; `createIsolatedWorld` errors (WebKit's inspector cannot
+  make worlds).
+- DOM: `getBoxModel`, `getContentQuads`, `describeNode`,
+  `scrollIntoViewIfNeeded`, `setFileInputFiles` (files read and set as a
+  person choosing them would), `getNodeForLocation`, the DOM events; node
+  identifiers are backend node identifiers. Overlay highlights;
+  `Accessibility.getFullAXTree`/`getPartialAXTree`/`getRootAXNode` from the
+  page's accessibility tree. `Input.dispatchTouchEvent` as the mouse's left
+  button (the engine has no touch events on air/OS).
+- Runtime: `addBinding`/`removeBinding` (`Runtime.bindingCalled`),
+  `callFunctionOn`, `awaitPromise`, `getHeapUsage`, `compileScript`;
+  Debugger (breakpoints, pause/resume, `evaluateOnCallFrame`, scripts;
+  `Debugger.enable` turns on breakpoints and `debugger` statements, which
+  JavaScriptCore keeps off until a frontend asks);
+  `Profiler.start`/`stop` (a CPU profile from the ScriptProfiler's samples;
+  an error on air/OS, whose JavaScriptCore is built without the sampling profiler),
+  `HeapProfiler.collectGarbage`, `Performance.getMetrics`. Tracing and
+  heap snapshots answer errors.
+
+Checked on the X399 on 4 Dec 2026 (fixtures `debugger` and `debugger-nohost`,
+pages served over HTTP): attaching with the `debugger` permission alone; a
+full-page screenshot of a 5000 px page (`fullPage`: all five colour bands,
+also with a `clip`); Fetch at the request stage (fulfil with a new body,
+continue with a header, fail) and the response stage (fulfil,
+continue); getTargets' `faviconUrl` and background pages, attaching to the
+extension's own background page and the refusal for another's; flat
+sessions (`Target.setAutoAttach` reports a page's worker, `Runtime.evaluate`
+in it by `sessionId`, its console events carry the `sessionId`;
+`Target.attachToTarget` of the page); Emulation (user agent, media and
+colour scheme, touch, geolocation, scripts off), cookies, blocked URLs,
+offline, POST bodies, the ExtraInfo events; DOM box model, quads,
+describeNode, setFileInputFiles, DOM change events after
+`getDocument({depth: -1})`; `getFullAXTree`; `printToPDF`; MHTML; touch as
+the mouse; `addBinding`; `debugger` statements pausing; Performance
+metrics; and the errors for setBypassCSP, setTimezoneOverride, Tracing and
+(on air/OS) Profiler. Claude in Chrome's checks (targets, REPL evaluate,
+click, type, key, screenshot, dialogs) still pass. Not seen:
+`Debugger.resumed` after `Debugger.resume` (the page continues; the event
+does not come), WebSocket frame events (no WebSocket server was used).
+
 ## favicon
 
 `chrome-extension://ID/_favicon/?pageUrl=URL&size=N`, for an extension with
