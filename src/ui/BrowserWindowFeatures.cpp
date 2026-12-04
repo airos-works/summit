@@ -30,6 +30,7 @@
 #include <CardLayout.h>
 #include <Clipboard.h>
 #include <File.h>
+#include <Entry.h>
 #include <FilePanel.h>
 #include <LayoutBuilder.h>
 #include <MenuBar.h>
@@ -817,6 +818,11 @@ void BrowserWindow::SaveAsPDF()
 {
     auto* tab = ActiveTab();
     if (!tab || tab->processExited) return;
+#if SUMMIT_MODERN_WEBKIT
+    // The user's own Save as PDF takes the panel of an extension's tabs.saveAsPDF().
+    if (fPDFCommand && !fPDFCommandChosen)
+        fWebKitContext->RespondToBrowserCommandWithData(std::exchange(fPDFCommand, 0), B_OK, "{\"status\":\"canceled\"}");
+#endif
     BMessenger target(this);
     BMessage chosen(kSaveAsPDFChosen);
     chosen.AddInt64("tab", tab->id);
@@ -840,6 +846,18 @@ void BrowserWindow::SaveAsPDFChosen(const BMessage& message)
     const uint64 request = ++fPrintRequest | (uint64(1) << 62);
     fPDFTargets[request] = path.Path();
     const auto paper = PrintJob::DefaultPaper();
+#if SUMMIT_MODERN_WEBKIT
+    // An extension's tabs.saveAsPDF(): its page settings, and the answer once saved.
+    if (fPDFCommand && message.GetBool("command", false)) {
+        fPDFCommandChosen = true;
+        fPDFCommandRequest = request;
+        fPDFCommandReplaces = BEntry(path.Path()).Exists();
+        tab->view->DrawPagesForPrinting(BMessenger(this), request, fPDFPaperWidth > 0 ? fPDFPaperWidth : paper.Width(),
+            fPDFPaperHeight > 0 ? fPDFPaperHeight : paper.Height(), fPDFMargins, fPDFScale, 0, 100000, 0, false);
+        fStatus->SetText("Saving as PDF…");
+        return;
+    }
+#endif
     tab->view->DrawPagesForPrinting(BMessenger(this), request, paper.Width(), paper.Height(), BRect(36, 36, 36, 36),
         1, 0, 100000, 0, false);
     fStatus->SetText("Saving as PDF…");
@@ -852,17 +870,31 @@ void BrowserWindow::PrintPagesReceived(BMessage& message)
     if (target == fPDFTargets.end()) return;
     const std::string path = target->second;
     fPDFTargets.erase(target);
+    // The answer to an extension's tabs.saveAsPDF().
+    auto answer = [&](bool saved) {
+#if SUMMIT_MODERN_WEBKIT
+        if (!fPDFCommand || request != fPDFCommandRequest) return;
+        const char* status = saved ? (fPDFCommandReplaces ? "replaced" : "saved") : (fPDFCommandReplaces ? "not_replaced" : "not_saved");
+        fWebKitContext->RespondToBrowserCommandWithData(std::exchange(fPDFCommand, 0), B_OK,
+            (std::string("{\"status\":\"") + status + "\"}").c_str());
+#else
+        (void)saved;
+#endif
+    };
     const void* data = nullptr;
     ssize_t size = 0;
     if (message.FindData("pdf", B_RAW_TYPE, &data, &size) != B_OK || size <= 0) {
+        answer(false);
         ShowError(std::string("Could not save as PDF: ") + message.GetString("error", "the page has nothing to print."));
         return;
     }
     BFile file(path.c_str(), B_WRITE_ONLY | B_CREATE_FILE | B_ERASE_FILE);
     if (file.InitCheck() != B_OK || file.Write(data, size) != size) {
+        answer(false);
         ShowError("Could not write " + path + ".");
         return;
     }
+    answer(true);
     BNodeInfo(&file).SetType("application/pdf");
     const int32 pages = message.GetInt32("pageCount", 0);
     fStatus->SetText(("Saved " + std::to_string(pages) + (pages == 1 ? " page" : " pages") + " as " + path).c_str());

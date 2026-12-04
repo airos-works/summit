@@ -34,15 +34,16 @@ The listener receives `B_WEBKIT_BROWSER_COMMAND` (`'wbcm'`) with:
 
 | Command | Extra fields | Expected result |
 | --- | --- | --- |
-| `B_WEBKIT_BROWSER_OPEN_TAB` | `url` (absent: new-tab page), `active`, `index` (int32, -1 appends), optional `window`, optional `opener`/`opener_page_identifier` | Exactly one created view. |
+| `B_WEBKIT_BROWSER_OPEN_TAB` | `url` (absent: new-tab page), `active`, `index` (int32, -1 appends), optional `window`, optional `opener`/`opener_page_identifier`, `container`, `discarded` + `title` (open unloaded) | Exactly one created view. |
 | `B_WEBKIT_BROWSER_CLOSE_TABS` | repeated `view`/`window` | `B_OK` only when every tab closed; `B_CANCELED` when the user kept one. |
 | `B_WEBKIT_BROWSER_ACTIVATE_TAB` | `view`, `window` | Select the tab; do not raise the window. |
 | `B_WEBKIT_BROWSER_NAVIGATE_TAB` | `view`, `url` | Start the load. |
 | `B_WEBKIT_BROWSER_RELOAD_TAB` | `view`, `bypass_cache` | Start the reload. |
 | `B_WEBKIT_BROWSER_GO_BACK` / `GO_FORWARD` | `view` | Start the history navigation. |
-| `B_WEBKIT_BROWSER_OPEN_WINDOW` | repeated `url`, repeated `view` (tabs to adopt), `focused`, `type` (`normal`/`popup`), `state`, `private` | One or more created views, all in the new window. |
+| `B_WEBKIT_BROWSER_OPEN_WINDOW` | repeated `url`, repeated `view` (tabs to adopt), `focused`, `type` (`normal`/`popup`), `state`, `private`, `container`, `title_preface` | One or more created views, all in the new window. |
 | `B_WEBKIT_BROWSER_CLOSE_WINDOW` / `FOCUS_WINDOW` | `window` | |
 | `B_WEBKIT_BROWSER_SET_WINDOW_STATE` | `window`, `state` (`normal`, `minimized`, `maximized`, `fullscreen`) | |
+| `B_WEBKIT_BROWSER_TABS` | `method`, `arguments` (JSON), repeated `view`, optional `window` | JSON (`RespondToBrowserCommandWithData`); see "Tabs and windows beyond the basics" below. |
 
 Rules for hosts:
 
@@ -124,10 +125,14 @@ indicator shows it and the zoom is remembered for the site, so the site's other
 tabs follow (`BrowserWindow::SetTabZoom`). Values outside that range throw.
 `tabs.onZoomChange` reports every page zoom change of a tab the extension can
 see (from `WebPageProxy::setPageZoomFactor`), with `zoomSettings`
-`{mode: "automatic", scope: "per-origin"}`, which is how Summit remembers zoom.
+`{mode: "automatic", scope: "per-origin"}`, which is how Summit remembers zoom,
+unless `setZoomSettings` changed the tab's (see below).
 Verified on the X399 (24 Oct, zc106 build): `onZoomChange` fired 1 → 1.5 and
-1.5 → 1 with `automatic/per-origin`. `getZoomSettings()` reports that mode (default zoom 1); `setZoomSettings()`
-accepts it and rejects any other mode or scope. Fixture: `tests/fixtures/extensions/tab-zoom` (open
+1.5 → 1 with `automatic/per-origin`. `getZoomSettings()` reports the tab's mode (default zoom 1). `setZoomSettings()`
+(since #364) takes `automatic`/`manual`/`disabled` and `per-origin`/`per-tab`:
+`per-tab` and `manual` keep the zoom to the tab (not remembered for the site;
+`manual` scales the page like `automatic`), `disabled` resets it to 100 % and
+refuses zoom changes. Fixture: `tests/fixtures/extensions/tab-zoom` (open
 `https://example.com/?zoom`).
 
 ## Pinned tabs (#106)
@@ -209,8 +214,9 @@ frame (`hey … get Frame of Window 0`); width 0 rejected.
 
 `tabs.duplicate()` opens a new tab at the original's address, after it (or at
 `index`), active unless `active: false`, with the original as its opener. It
-goes through the same `OPEN_TAB` command as `tabs.create()`. Unlike Chrome,
-the copy does not get the original's back/forward list.
+goes through the same `OPEN_TAB` command as `tabs.create()`. Since #364 the
+copy gets the original's back/forward list (session state restored into the
+new page).
 
 `openerTabId` (since opener106): the controller remembers which page opened
 which, from `WebPageProxy::createNewPage()` (links with `target`,
@@ -240,13 +246,48 @@ windows (each has its own session), as in Chrome.
 
 ## Not implemented
 
-`tabs.onMoved`, `openerTabId` on `tabs.update`, `maximized`/`fullscreen`
-in Summit, `scripting` in the main world, and real
+`tabs.onMoved`, `scripting` in the main world, and real
 native messaging hosts. Navigating an ordinary tab to an extension page (or the
 reverse) is refused by Summit because the two use different view types.
 
 The `scripting` namespace is implemented but **not yet exposed**: that needs the
 edits listed in the hand-off report to `WebExtensionAPINamespace.idl/.h/.cpp`.
+
+## Tabs and windows beyond the basics (#363, #364, #368, #384)
+
+Requests the upstream messages do not cover travel in `SidebarActionHaiku`
+as `tabs.METHOD` / `find.METHOD` (`WebExtensionTabsExtraHaiku.cpp`); most
+become a `B_WEBKIT_BROWSER_TABS` command, which Summit answers in
+`BrowserWindowExtensionTabs.cpp`. Linux and Android answer it
+`B_NOT_SUPPORTED` (unknown command), so these calls reject there.
+
+| API | Summit |
+| --- | --- |
+| `tabs.hide/show` (`tabHide`), `Tab.hidden`, `query({hidden})` | hidden tabs leave the strip (Ctrl+Tab and Cmd+1-9 pass over them); never the shown, a pinned or a capturing tab; selecting one shows it; kept with the session |
+| `tabs.moveInSuccession`, `update({successorTabId})`, `Tab.successorTabId` | the tab selected when the shown tab closes |
+| `update({autoDiscardable})`, `Tab.autoDiscardable` | memory-pressure unloading leaves the tab |
+| `create({discarded, title})` | unloaded tab, loads when selected |
+| `update({loadReplace})` | `location.replace()` (no new history entry) |
+| `captureTab`, `captureVisibleTab({rect, scale})` | the page painted again (any tab) |
+| `print`, `printPreview`, `saveAsPDF(pageSettings)` | the File menu's Print; Save as PDF panel, answers its status |
+| `createSplit`, `unsplit`, `Tab.splitViewId` | tab tiles (#336), side by side |
+| `highlight({tabs})` | activates the first tab, answers the window (one selection) |
+| `warmup` | resolves |
+| MV2 `getAllInWindow`, `sendRequest`, `onActiveChanged`, `onSelectionChanged`, `onHighlightChanged` | as `query`, `sendMessage`, `onActivated`, `onHighlighted` |
+| `find.find/highlightResults/removeHighlighting` (`find`) | text walk in the page, find-bar highlight |
+| `windows.create({type: "popup", state, focused, incognito, titlePreface, cookieStoreId})` | Summit's pop-up window (toolbar only: no tab strip while it has one tab, no bookmarks bar), opened behind the focused window with `focused: false`; Window `type`/`state`/`title` reported |
+| `windows.update({state: maximized/fullscreen, focused: false, titlePreface})` | zoom to screen, page-area full screen, another window focused |
+| `sessions.set/get/removeTabValue`, `...WindowValue` | kept with the session across restarts |
+
+Tab objects also carry `favIconUrl`, `lastAccessed`, `width`/`height`,
+`pendingUrl`, `mutedInfo.reason/extensionId`, `attention`, `sharingState`,
+`frozen` (false); `onUpdated` reports `audible`, `discarded`, `favIconUrl`,
+`autoDiscardable`, `hidden` and honours Firefox's filter argument.
+Discarding a tab fires `tabs.onReplaced` and `webNavigation.onTabReplaced`;
+the unloaded copy keeps the opener. A tab the extension mutes shows as muted
+in the tab strip and tab menu.
+Not done: `drawAttention` (no Haiku attention API), `setSelfAsOpener`,
+multi-selection.
 
 ## Verification
 
