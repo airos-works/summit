@@ -1,0 +1,65 @@
+{
+ "manifest_version": 3,
+ "name": "Summit browser UI fixture",
+ "version": "1.0",
+ "description": "Page action, toolbar and tab menus, options page, omnibox, notifications, theme, sidebar (#359, #373, #374, #377, #389, #391, #392).",
+ "browser_specific_settings": {
+  "gecko": {
+   "id": "browser-ui@summit.test"
+  }
+ },
+ "permissions": [
+  "menus",
+  "menus.overrideContext",
+  "notifications",
+  "theme",
+  "tabs",
+  "sidePanel"
+ ],
+ "host_permissions": [
+  "<all_urls>"
+ ],
+ "background": {
+  "scripts": [
+   "background.js"
+  ]
+ },
+ "action": {
+  "default_title": "Browser UI fixture",
+  "default_icon": {
+   "16": "blue.png"
+  }
+ },
+ "page_action": {
+  "default_title": "Page action fixture",
+  "default_icon": {
+   "16": "green.png"
+  },
+  "show_matches": [
+   "http://127.0.0.1/*"
+  ],
+  "hide_matches": [
+   "http://127.0.0.1/hidden*"
+  ],
+  "pinned": true
+ },
+ "options_ui": {
+  "page": "options.html",
+  "open_in_tab": false
+ },
+ "omnibox": {
+  "keyword": "uix"
+ },
+ "sidebar_action": {
+  "default_panel": "sidebar.html",
+  "default_title": "UI sidebar",
+  "default_icon": "blue.png"
+ },
+ "commands": {
+  "_execute_page_action": {
+   "suggested_key": {
+    "default": "Ctrl+Shift+U"
+   }
+  }
+ }
+}
