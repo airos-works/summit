@@ -160,15 +160,18 @@ void Window::select(Tab& tab)
 void Window::close(Tab& tab)
 {
     auto index = indexOf(tab);
-    if (!index)
+    if (!index || fRemoving == &tab)
         return;
     // A tab the person or an extension closed (not its window's last tabs
     // as the window goes): sessions.getRecentlyClosed.
     if (!fPrivate && !fClosing && !fBrowser->fQuitting && !tab.fUrl.empty())
         fBrowser->recordClosed({ summit::PageRecord { tab.fUrl, tab.fTitle } }, false, *index);
     bool wasSelected = fSelected == &tab;
-    if (fDelegate)
+    if (fDelegate) {
+        fRemoving = &tab;
         fDelegate->tabRemoving(tab);
+        fRemoving = nullptr;
+    }
     fBrowser->destroyPage(tab, false);
     auto owned = std::move(fTabs[*index]);
     fTabs.erase(fTabs.begin() + *index);
@@ -369,6 +372,10 @@ WebKitNetworkSession* Browser::session(bool isPrivate)
         g_signal_connect(session, "download-started", G_CALLBACK((+[](WebKitNetworkSession* session, WebKitDownload* download, Browser* browser) {
             g_signal_connect(download, "decide-destination", G_CALLBACK((+[](WebKitDownload* download, const char* suggested, Browser* browser) -> gboolean {
                 std::filesystem::path dir = browser->downloadDirectory();
+                // A new account may have no Downloads folder yet: WebKit
+                // fails the download rather than make it.
+                std::error_code ignored;
+                std::filesystem::create_directories(dir, ignored);
                 std::string name = suggested && *suggested ? suggested : "download";
                 // Never over an existing file: "name (2).ext".
                 std::filesystem::path target = dir / name;

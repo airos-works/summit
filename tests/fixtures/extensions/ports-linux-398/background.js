@@ -26,6 +26,9 @@ const expectError = async run => {
     }
 };
 
+chrome.tabs.onRemoved.addListener((id, info) => report(`tabs.onRemoved: ${id} window=${info.windowId} windowClosing=${info.isWindowClosing}`));
+chrome.tabs.onReplaced.addListener((added, removed) => report(`tabs.onReplaced: ${removed} -> ${added}`));
+chrome.windows.onRemoved.addListener(id => report(`windows.onRemoved: ${id}`));
 chrome.downloads.onCreated.addListener(item => report(`downloads.onCreated: ${item.url} state=${item.state}`));
 chrome.downloads.onChanged.addListener(delta => delta.state && report(`downloads.onChanged: ${delta.id} ${delta.state.current}`));
 chrome.sessions.onChanged.addListener(() => report('sessions.onChanged'));
@@ -153,6 +156,10 @@ chrome.management.onInstalled.addListener(info => report(`management.onInstalled
         return `incognito=${window.incognito} tabs=${tabs.length} tabIncognito=${tabs[0] && tabs[0].incognito}`;
     });
 
+    await step('start tab still there', async () => {
+        const all = await chrome.tabs.query({});
+        return `first=${first.id} all=${all.map(tab => `${tab.id}:${tab.windowId}:${tab.url.replace(SERVER, '')}`).join(',')}`;
+    });
     // Refusals that must not hang.
     await step('tabs.toggleReaderMode (must fail)', () => expectError(() => chrome.tabs.toggleReaderMode(first.id)));
     await step('tabs.group (must fail)', () => expectError(() => chrome.tabs.group({ tabIds: [first.id] })));

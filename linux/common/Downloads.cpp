@@ -182,6 +182,8 @@ void Downloads::track(WebKitDownload* download, bool isPrivate)
         bool cancelled = item->cancelled || g_error_matches(error, WEBKIT_DOWNLOAD_ERROR, WEBKIT_DOWNLOAD_ERROR_CANCELLED_BY_USER);
         item->record.state = cancelled ? State::Cancelled : State::Failed;
         item->record.error = cancelled ? std::string() : std::string(error && error->message ? error->message : "The download failed");
+        if (!cancelled)
+            g_message("Summit: download %s failed: %s", item->record.url.c_str(), item->record.error.c_str());
         // The partial file is no use without a way to continue it.
         if (!item->record.path.empty()) {
             std::error_code ignored;

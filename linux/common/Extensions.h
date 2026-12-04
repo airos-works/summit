@@ -113,7 +113,9 @@ public:
     // Tabs, pages and navigation: the engine learns the windows' tabs soon
     // after they change (coalesced), or now.
     void syncTabsSoon();
-    void syncTabs();
+    // first: a window told before the others (one a tab moved into, so that
+    // the engine sees a move rather than a closed tab and a new one).
+    void syncTabs(Window* first = nullptr);
     // A window went: its tabs and actions are forgotten.
     void windowClosed(Window&);
     uint64_t pageIdentifier(WebKitWebView*) const;

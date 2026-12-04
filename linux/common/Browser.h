@@ -270,6 +270,9 @@ private:
     std::vector<std::unique_ptr<Tab>> fTabs;
     Tab* fSelected = nullptr;
     bool fClosing = false;
+    // The tab close() is taking out of the interface: GNOME's tab view asks
+    // to close it again from inside that, which must not close it twice.
+    Tab* fRemoving = nullptr;
     std::string fType = "normal", fState = "normal", fTitlePreface;
 };
 

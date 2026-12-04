@@ -923,7 +923,7 @@ void Extensions::syncTabsSoon()
 // Tells the engine which tabs each window has (BWebKitContext::SetBrowserWindowTabs).
 // Private windows' pages are the private session's, which the extensions
 // allowed in private browsing serve too (privateSessionCreated).
-void Extensions::syncTabs()
+void Extensions::syncTabs(Window* first)
 {
     if (fSyncSource) {
         g_source_remove(fSyncSource);
@@ -935,7 +935,14 @@ void Extensions::syncTabs()
     // has a placeholder page (never loaded) that names it.
     bool running = std::any_of(fInstalled.begin(), fInstalled.end(), [](auto& extension) { return extension.loaded; });
     Window* focused = currentWindow();
+    std::vector<Window*> order;
+    if (first)
+        order.push_back(first);
     for (auto& window : fBrowser.windows()) {
+        if (window.get() != first)
+            order.push_back(window.get());
+    }
+    for (Window* window : order) {
         json pages = json::array();
         uint64_t active = 0;
         for (auto& owned : window->tabs()) {
@@ -967,7 +974,7 @@ void Extensions::syncTabs()
                 active = id;
         }
         call({ { "op", "setWindowTabs" }, { "window", std::to_string(window->id()) }, { "pages", pages },
-            { "active", std::to_string(active) }, { "focused", window.get() == focused } });
+            { "active", std::to_string(active) }, { "focused", window == focused } });
         // BWebKitContext::SetBrowserWindowProperties: windows.Window type and state.
         if (auto properties = window->type() + "/" + window->state(); properties != window->fReportedProperties) {
             call({ { "op", "setWindowProperties" }, { "window", std::to_string(window->id()) }, { "type", window->type() },
@@ -1750,7 +1757,7 @@ void Extensions::browserCommand(const json& fields)
                 respond("B_ERROR", { }, "The tab could not be moved to that window.");
                 return;
             }
-            syncTabs();
+            syncTabs(target);
             respond("B_OK");
             return;
         }
