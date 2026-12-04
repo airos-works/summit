@@ -13,6 +13,12 @@ under one of (the first found wins):
 - `~/config/non-packaged/data`, `~/config/data`
 - `/boot/system/non-packaged/data`, `/boot/system/data` (for packages)
 
+On Linux, Summit's own `~/.config/summit/NativeMessagingHosts` and
+`/etc/summit/native-messaging-hosts` (either list), then Chrome's and
+Chromium's directories for a Chrome package (`allowed_origins` only) and
+Firefox's for a Firefox package (`allowed_extensions` only); see
+`docs/linux.md`. Android has no hosts (apps cannot start other programs).
+
 ```json
 {
   "name": "com.example.host",
