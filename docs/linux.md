@@ -180,6 +180,14 @@ systems (apt with arm64 as a foreign architecture, dnf into an empty aarch64
 root), and the `.deb`s are installed and both interfaces started in a Debian 13
 arm64 virtual machine (QEMU, emulated).
 
+A page with two muted, autoplaying 1080p videos (H.264 and VP9), loaded twelve
+times without a cache in an Ubuntu 26.04 container on two cores: before the
+engine took WebKit's buffering fix (325485@main), the VP9 video stayed at its
+first frame in 3 of the 12 loads (paused for buffering, it never resumed); with
+it, both played every time. Give such containers whole cores
+(`--cpuset-cpus`): with a CPU quota (`--cpus`) decoders still see every core of
+the host, start a thread for each, and VP9 falls to a frame a second.
+
 On hardware: Ubuntu 26.04.1 on a Xeon workstation with a GeForce GT 710 (Mesa
 26.0, nouveau, with NVIDIA's extracted video firmware), the CI packages, in
 GNOME (Wayland, 100%) and Plasma 6 (Wayland, 200%). Pages, canvases and WebGL 2
