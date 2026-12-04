@@ -1,0 +1,9 @@
+{
+  "manifest_version": 2,
+  "name": "Summit webRequest net fixture (Firefox)",
+  "version": "1.0",
+  "description": "filterResponseData, getSecurityInfo and Firefox webRequest details (#371, #383).",
+  "browser_specific_settings": { "gecko": { "id": "webrequest-net-ff@summit.test" } },
+  "permissions": ["webRequest", "webRequestBlocking", "webRequestFilterResponse", "<all_urls>"],
+  "background": { "scripts": ["background.js"], "persistent": true }
+}

@@ -1,0 +1,5 @@
+[
+  {"id": 1, "priority": 1, "action": {"type": "block"}, "condition": {"urlFilter": "||static-one.test^", "resourceTypes": ["image"]}},
+  {"id": 2, "priority": 1, "action": {"type": "block"}, "condition": {"urlFilter": "||static-two.test^", "resourceTypes": ["image"]}},
+  {"id": 3, "priority": 1, "action": {"type": "block"}, "condition": {"urlFilter": "||static-three.test^", "resourceTypes": ["image"]}}
+]

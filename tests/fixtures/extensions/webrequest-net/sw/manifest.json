@@ -1,0 +1,9 @@
+{
+  "manifest_version": 3,
+  "name": "Summit webRequest service worker fixture",
+  "version": "1.0",
+  "description": "An MV3 service worker with blocking webRequest and onAuthRequired listeners (#372).",
+  "permissions": ["webRequest", "webRequestBlocking", "webRequestAuthProvider"],
+  "host_permissions": ["http://127.0.0.1/*"],
+  "background": { "service_worker": "sw.js" }
+}

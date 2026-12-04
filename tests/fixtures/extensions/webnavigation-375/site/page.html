@@ -1,0 +1,22 @@
+<!doctype html>
+<title>webNavigation #375</title>
+<script>
+// DOMContentLoaded must come after this script has run (and after the slow script).
+document.addEventListener('DOMContentLoaded', () => { window.dclAt = Date.now(); });
+</script>
+<script src="slow.js?delay=1500"></script>
+<p>Main page. <a id="hash" href="#section">hash link</a></p>
+<iframe id="child" src="frame.html"></iframe>
+<iframe id="broken" src="http://127.0.0.1:1/unreachable.html"></iframe>
+<button id="push" onclick="history.pushState({}, '', '?pushed')">pushState</button>
+<button id="replace" onclick="history.replaceState({}, '', '?replaced')">replaceState</button>
+<a id="link" href="second.html">second page (link)</a>
+<form id="form" action="second.html"><input name="q" value="x"><button>submit</button></form>
+<script>
+// For the test: run the same-document steps once loaded.
+window.addEventListener('load', () => setTimeout(() => {
+    location.hash = 'section';
+    history.pushState({}, '', '?pushed');
+    history.replaceState({}, '', '?replaced');
+}, 500));
+</script>

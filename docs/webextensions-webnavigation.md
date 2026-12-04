@@ -18,6 +18,10 @@ those sites (SponsorBlock, Vimium, many content filters) listen to
 
 ## How
 
+- **Permissions (#375).** As in Chrome and Firefox, every webNavigation event,
+  `getFrame` and `getAllFrames` need only the `webNavigation` permission, not
+  host access to the frame's URL, and frame URLs are always given. The tab
+  must still be one the extension may see (private windows).
 - **Same-document navigations** are taken from the UI process's
   `WebPageProxy::didSameDocumentNavigationForFrame()` (fragment) and
   `didSameDocumentNavigationForFrameViaJS()` (push, replace, pop), before the
@@ -25,14 +29,42 @@ those sites (SponsorBlock, Vimium, many content filters) listen to
   fragment changes included; a pop that only changes the fragment is followed
   by a fragment report, so it is skipped. The events go through
   `WebExtensionContext::didSameDocumentNavigationForFrameHaiku()`, with the same
-  checks as the other webNavigation events (`webNavigation` permission and
-  access to the URL).
+  checks as the other webNavigation events.
 - **New tabs.** `WebPageProxy::createNewPage()` gives the controller the
   source page, frame and URL of each page it creates. Every context reports
   it just after `tabs.onCreated`, when the browser's tab list first shows the
   page; as in Chrome, that is before the new tab's `onBeforeNavigate`. The
-  extension needs access to the new tab's URL. The source tab only has to be
-  one the extension can see (not a private tab it is kept out of).
+  source tab only has to be one the extension can see (not a private tab it is
+  kept out of).
+
+## Details and timing (#375)
+
+- `onDOMContentLoaded` fires when the frame's document has been parsed
+  (`FrameLoaderClient::dispatchDidFinishDocumentLoad`, after the page's own
+  `DOMContentLoaded` handlers), not at commit.
+- Every event and frame object has Chrome's `frameType` (`outermost_frame` /
+  `sub_frame`), `documentLifecycle` (always `active`: Summit has no
+  prerendering and does not report frames in the back/forward cache),
+  `parentDocumentId` (not on same-document events, whose documents the UI
+  process does not know) and `processId` (the web process' id).
+- `onCommitted` has `transitionType` / `transitionQualifiers` from the frame
+  loader: `reload`, `form_submit`, `typed` (the browser's own loads: address
+  bar, bookmarks, new tabs; there is no `from_address_bar` since which one is
+  not known), `link`, and for frames `auto_subframe` / `manual_subframe` (a
+  user's link or form in the frame); qualifiers `client_redirect`,
+  `server_redirect`, `forward_back`. Same-document events are `link`, with
+  `forward_back` for history traversals.
+- `onErrorOccurred.error` is Chrome's `net::ERR_*` name of the failure
+  (`net::ERR_ABORTED`, `net::ERR_NAME_NOT_RESOLVED`,
+  `net::ERR_CONNECTION_REFUSED`, `net::ERR_BLOCKED_BY_CLIENT`, ...) mapped from
+  libcurl's or libsoup's error; Firefox packages (a `gecko` id in the
+  manifest) get Firefox's `Error code N` with the matching nsresult.
+- `getFrame({documentId})` (Chrome 106) finds the document in the tabs the
+  extension may see; `tabId` / `frameId` are optional then and must match.
+- URL filters accept `cidrBlocks` (Chrome 123): IPv4 and IPv6 blocks, matched
+  when the URL's host is an IP address.
+
+Fixture: `tests/fixtures/extensions/webnavigation-375/` (see its README).
 
 ## Test recipe
 

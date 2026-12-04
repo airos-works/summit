@@ -1,0 +1,9 @@
+{
+  "manifest_version": 2,
+  "name": "Summit webRequest net fixture (Chrome)",
+  "version": "1.0",
+  "description": "Chrome webRequest details, tab-less requests, WebSockets, cookies, cache hits, DNR response headers (#366, #371, #372).",
+  "permissions": ["webRequest", "webRequestBlocking", "declarativeNetRequest", "<all_urls>"],
+  "background": { "scripts": ["background.js"], "persistent": true },
+  "declarative_net_request": { "rule_resources": [ { "id": "rules", "enabled": true, "path": "rules.json" } ] }
+}
