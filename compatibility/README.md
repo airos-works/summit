@@ -3,7 +3,8 @@
 These are unmodified official release packages selected for native Summit
 compatibility testing. Download and archive inspection are complete. The
 Chromium MV2 Dark Reader package passes native installation, theming and popup
-On/Off tests. The other packages still need native runtime verification.
+On/Off tests, and the uBlock Origin packages install and filter
+(`tools/test-modern-ublock.py`). The others are checked by hand on each port.
 They complement the focused API fixtures;
 successful fixtures do not establish compatibility with these extensions.
 The [Dark Reader runtime record](../docs/webextensions-published-darkreader.md)
@@ -25,8 +26,8 @@ Exact release URLs, byte lengths and SHA-256 digests are in
 GitHub release-asset metadata. The corpus downloader checks those bytes without
 verifying embedded signatures. The separate [CRX3 importer tests](../docs/extension-crx.md)
 verify the published uBlock CRX signature, extract all 779 resources and prepare
-it through the public SDK. uBlock execution/filtering and Mozilla signature
-verification remain unverified.
+it through the public SDK. Mozilla signatures of XPI packages are verified at
+installation and on every start ([extension-crx.md](../docs/extension-crx.md)).
 
 ```sh
 python3 tools/fetch-extension-corpus.py
@@ -47,7 +48,7 @@ Reader's background and UI scripts mention `i18n.getMessage` and
 The native integration suite passes 329 checks across background, popup and
 content scripts, including localized CSS and a package without a catalog.
 See [the localization record](../docs/webextensions-localization.md).
-The MV3 package also requires the unfinished service-worker path.
+The MV3 package runs as a service worker.
 
 The pinned MV2 variants need distinct runtime runs. Chromium requests `alarms`,
 `fontSettings`, `storage`, `tabs` and `<all_urls>`; Firefox requests `alarms`,

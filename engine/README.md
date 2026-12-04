@@ -132,9 +132,8 @@ Platform feature switches inherited from the Haiku
 port (including disabled WebGL, WebAudio and media APIs) must be reviewed
 against the full-browser objective.
 
-The [extension integration design](EXTENSIONS.md) records the shared upstream
-runtime, Haiku's missing process infrastructure and the compatibility evidence
-needed for the original three-ecosystem requirement.
+[EXTENSIONS.md](EXTENSIONS.md) describes where the extension runtime lives in the
+engine and how it is tested.
 
 An optional private ICU 78.3 build addresses the older system ICU's Unicode
 and locale data. `engine/icu.lock.json` pins its verified upstream archive;
