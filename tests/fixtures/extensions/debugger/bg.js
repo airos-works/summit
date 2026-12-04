@@ -108,7 +108,7 @@ globalThis.checks = {
             const set = await send(tabId, "Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
             shot = await send(tabId, "Page.captureScreenshot", { format: "png", captureBeyondViewport: true });
             await send(tabId, "Emulation.clearDeviceMetricsOverride");
-            if (set !== "ok")
+            if (typeof set === "string" && set.startsWith("error"))
                 return { set };
         } else
             shot = await send(tabId, "Page.captureScreenshot", { format: "png", captureBeyondViewport: true, clip: { x: 0, y: 0, width, height, scale: 1 } });
