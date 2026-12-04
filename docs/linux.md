@@ -61,12 +61,15 @@ hardware where the machine can:
   elements: Intel, AMD), NVDEC (`nvcodec`, with NVIDIA's driver), V4L2 (ARM
   boards' stateful and stateless decoders). Decoded frames reach the
   compositor as DMA-BUFs. Fedora's own Mesa leaves out H.264 and HEVC in
-  VA-API: install `mesa-va-drivers-freeworld` (and `intel-media-driver` for
-  Intel) from RPM Fusion. On the CPU, Fedora decodes H.264 with
-  `gstreamer1-plugin-openh264`, which comes with a stub library
-  (`noopenh264`) that decodes nothing: pages then report a missing plug-in.
-  `sudo dnf install openh264` replaces it with Cisco's library, from the
-  `fedora-cisco-openh264` repository that Fedora enables.
+  VA-API (on Fedora 45 the workstation's GeForce offers only MPEG-2): for
+  them install `mesa-va-drivers-freeworld` from RPM Fusion. Intel's driver
+  comes with Fedora (`libva-intel-media-driver`, built without Intel's
+  non-free kernels; RPM Fusion's `intel-media-driver` is the full build).
+  On the CPU, Fedora decodes H.264 with `gstreamer1-plugin-openh264`,
+  which comes with a stub library (`noopenh264`) that decodes nothing:
+  pages then report a missing plug-in. `sudo dnf install openh264`
+  replaces it with Cisco's library, from the `fedora-cisco-openh264`
+  repository that Fedora enables.
 - **Video on nouveau** (NVIDIA cards without NVIDIA's driver): frames reach
   the engine in GL memory, not as DMA-BUFs, because software-decoded frames in
   system-memory DMA-BUFs (GStreamer's udmabuf) show as garbage, seconds late.
