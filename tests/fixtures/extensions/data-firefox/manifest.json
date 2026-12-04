@@ -1,0 +1,9 @@
+{
+  "manifest_version": 2,
+  "name": "Summit data fixture (Firefox)",
+  "version": "1.0",
+  "description": "Firefox forms: redirect addresses, bookmark root ids, alarms without a minimum, cookie store ids, privacy settings (#370, #376, #378, #386, #387).",
+  "browser_specific_settings": {"gecko": {"id": "data-fixture@summit.works"}},
+  "permissions": ["alarms", "identity", "privacy", "bookmarks", "history", "cookies", "storage", "downloads", "<all_urls>"],
+  "background": {"scripts": ["background.js"], "persistent": false}
+}
