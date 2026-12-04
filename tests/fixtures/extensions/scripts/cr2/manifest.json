@@ -1,0 +1,14 @@
+{
+  "manifest_version": 3,
+  "name": "Summit scripts fixture (Chrome, both backgrounds)",
+  "version": "1.0",
+  "description": "A Chrome-family package (minimum_chrome_version) with both background service_worker and scripts runs the worker; web_accessible_resources extension_ids (#379).",
+  "minimum_chrome_version": "120",
+  "background": {"service_worker": "sw.js", "scripts": ["bg.js"]},
+  "web_accessible_resources": [
+    {"resources": ["shared.json"], "extension_ids": ["*"]},
+    {"resources": ["private.json"], "extension_ids": ["nobody-else"]}
+  ],
+  "storage": {"managed_schema": "schema.json"},
+  "permissions": ["storage"]
+}

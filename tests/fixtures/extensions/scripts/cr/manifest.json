@@ -1,0 +1,13 @@
+{
+  "manifest_version": 3,
+  "name": "Summit scripts fixture (Chrome)",
+  "version": "1.0",
+  "description": "userScripts worlds, scripting into frames, messaging and hidden Firefox globals (#365, #369, #381, #382). Its key gives the Chrome id melddjfinppjdikinhbgehiennejpfhp.",
+  "key": "MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQC4fysg3HybDNxRYZkNNg/UZogIVYTVOr8rpGSFewwEEz+N9Lw4DUn+a8RasEBTOtdmCQ+eNnQw2ooxTx8UUNfHIJQX3k65V15+CuWyZXqJTrZH/xy9tzgTr0eFhDIz8xdJv+mW0NYUbxONxfwscrqs6n4YU1amg6LOk5PnHw/mDwIDAQAB",
+  "permissions": ["scripting", "userScripts", "tabs", "storage"],
+  "host_permissions": ["http://localhost/*"],
+  "background": {"service_worker": "bg.js"},
+  "content_scripts": [
+    {"matches": ["http://localhost/frames.html", "http://localhost/plain.html"], "js": ["cs.js"], "all_frames": true, "match_origin_as_fallback": true}
+  ]
+}

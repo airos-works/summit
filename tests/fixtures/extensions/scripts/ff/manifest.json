@@ -1,0 +1,17 @@
+{
+  "manifest_version": 2,
+  "name": "Summit scripts fixture (Firefox)",
+  "version": "1.0",
+  "description": "Content scripts, messaging and Firefox content-script globals (#365, #369, #380, #382).",
+  "browser_specific_settings": {"gecko": {"id": "scripts-ff@summit.test"}},
+  "permissions": ["<all_urls>", "tabs", "storage", "cookies"],
+  "background": {"scripts": ["bg.js"]},
+  "web_accessible_resources": ["war.json"],
+  "content_scripts": [
+    {"matches": ["http://*/*"], "include_globs": ["*globs-*"], "exclude_globs": ["*globs-no*"], "js": ["cs-glob.js"]},
+    {"matches": ["http://*/slow.html"], "js": ["cs-idle.js"], "run_at": "document_idle"},
+    {"matches": ["http://*:8905/*"], "js": ["cs-port.js"]},
+    {"matches": ["http://*/*"], "js": ["cs-private.js"], "cookieStoreId": "firefox-private"},
+    {"matches": ["http://*/frames.html", "http://*/plain.html"], "js": ["cs-main.js"], "all_frames": true, "match_about_blank": true}
+  ]
+}

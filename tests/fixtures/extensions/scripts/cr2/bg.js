@@ -1,0 +1,1 @@
+globalThis.kind = 'scripts';

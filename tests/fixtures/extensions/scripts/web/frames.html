@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>frames</title>
+<script>
+window.pageValue = {answer: 42, nested: {list: [1, 2]}};
+window.pageAdd = function (a, b) { return a + b; };
+window.pageCalls = [];
+window.pageTake = function (value) { window.pageCalls.push(value); return typeof value; };
+</script></head>
+<body>
+<h1 id="h">Frames</h1>
+<iframe id="blank" src="about:blank"></iframe>
+<iframe id="srcdoc" srcdoc="<p id=s>srcdoc</p>"></iframe>
+<iframe id="data" src="data:text/html,<p>data frame</p>"></iframe>
+<iframe id="blob"></iframe>
+<iframe id="cross" src="http://127.0.0.1:8905/plain.html"></iframe>
+<script>
+document.getElementById('blank').contentDocument.body.innerHTML = '<p id=b>blank</p>';
+document.getElementById('blob').src = URL.createObjectURL(new Blob(['<p id=bl>blob</p>'], {type: 'text/html'}));
+document.getElementById('h').pageExpando = 'expando';
+</script>
+</body></html>

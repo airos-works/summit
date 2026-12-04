@@ -1,0 +1,7 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>sandbox</title></head><body>
+<script>
+let evalResult;
+try { evalResult = String(eval('6 * 7')); } catch (e) { evalResult = 'eval blocked'; }
+document.title = ['origin=' + location.origin, 'browser=' + typeof browser, 'chrome=' + typeof chrome, 'eval=' + evalResult].join(' ');
+</script></body></html>
