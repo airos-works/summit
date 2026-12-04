@@ -58,11 +58,14 @@ section=$(mktemp)
     echo "\`sudo dnf install ./summit-browser-[0-9]*.rpm ./summit-browser-kde-*.rpm\` ([Summit for Linux](docs/linux.md))."
     echo "<!-- summit-linux:builds:end -->"
 } > "$section"
-python3 - "$section" <<'EOF'
+# Puts the section into the README file given (replacing the old one, or after
+# the Haiku builds when there is none).
+rewrite_readme() {
+    python3 - "$section" "$1" <<'EOF'
 import pathlib, re, sys
-readme = pathlib.Path('README.md')
-text = readme.read_text()
 section = pathlib.Path(sys.argv[1]).read_text().rstrip('\n')
+readme = pathlib.Path(sys.argv[2])
+text = readme.read_text()
 pattern = re.compile(r'<!-- summit-linux:builds:start -->.*?<!-- summit-linux:builds:end -->', re.S)
 if pattern.search(text):
     text = pattern.sub(lambda _: section, text)
@@ -77,19 +80,38 @@ else:
         text = text[:at] + '\n\n' + section + text[at:]
 readme.write_text(text)
 EOF
-if git diff --quiet -- README.md; then
-    echo "README already up to date"
-    exit 0
-fi
-# The bot's name for the commit and for the rebase onto a newer main below
-# (the runner's user has none).
+}
+
+# The bot's name for the commit (the runner's user has none).
 export GIT_AUTHOR_NAME="github-actions[bot]" GIT_COMMITTER_NAME="github-actions[bot]"
 export GIT_AUTHOR_EMAIL="41898282+github-actions[bot]@users.noreply.github.com"
 export GIT_COMMITTER_EMAIL="$GIT_AUTHOR_EMAIL"
-git commit -q -m "README: latest Linux builds ($short) [skip ci]" -- README.md
+# The commit goes on the branch as it is now, not on the built commit: by the
+# time a build is published, main often has newer commits, among them other
+# builds' README updates of these same lines (a queued Linux build, which
+# rebasing could not resolve), or air/OS's and Haiku's. So each attempt takes
+# the README of main's tip, rewrites the section there and commits that on
+# top, without touching the checkout.
+readme=$(mktemp) index=$(mktemp -u)
+trap 'rm -f "$readme" "$index" "$section"' EXIT
 for attempt in 1 2 3 4 5; do
-    git push -q origin "HEAD:$GITHUB_REF_NAME" && exit 0
-    git pull -q --rebase origin "$GITHUB_REF_NAME"
+    git fetch -q --depth=1 origin "$GITHUB_REF_NAME"
+    tip=$(git rev-parse FETCH_HEAD)
+    git show "$tip:README.md" > "$readme"
+    before=$(git hash-object "$readme")
+    rewrite_readme "$readme"
+    blob=$(git hash-object -w "$readme")
+    if [ "$blob" = "$before" ]; then
+        echo "README already up to date"
+        exit 0
+    fi
+    GIT_INDEX_FILE="$index" git read-tree "$tip"
+    GIT_INDEX_FILE="$index" git update-index --cacheinfo "100644,$blob,README.md"
+    tree=$(GIT_INDEX_FILE="$index" git write-tree)
+    rm -f "$index"
+    commit=$(git commit-tree "$tree" -p "$tip" -m "README: latest Linux builds ($short) [skip ci]")
+    git push -q origin "$commit:refs/heads/$GITHUB_REF_NAME" && exit 0
+    sleep $((attempt * 5))
 done
 echo "could not push the README" >&2
 exit 1
