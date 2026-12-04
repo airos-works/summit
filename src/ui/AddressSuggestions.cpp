@@ -7,6 +7,7 @@
 #include <String.h>
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 
 namespace summit {
 namespace {
@@ -83,11 +84,33 @@ public:
             float x = iconFrame.right + padding;
             const float right = frame.right - padding;
             std::string title = row.title.empty() ? row.detail : row.title;
-            BString shown(title.c_str());
-            TruncateString(&shown, B_TRUNCATE_END, std::max(0.0f, (right - x) * (row.title.empty() ? 1 : 0.65f)));
-            SetHighColor(selected ? selectedText : text);
-            DrawString(shown.String(), BPoint(x, baseline));
-            x += StringWidth(shown.String());
+            if (!row.runs.empty()) {
+                // An extension's styled description: matches bold, dim text
+                // dimmer, addresses in the link colour.
+                const float limit = x + std::max(0.0f, (right - x) * 0.65f);
+                BFont plain;
+                GetFont(&plain);
+                for (const auto& run : row.runs) {
+                    if (x >= limit) break;
+                    BFont font(plain);
+                    if (run.style & SuggestionRow::Run::Match) font.SetFace(B_BOLD_FACE);
+                    SetFont(&font, B_FONT_FACE);
+                    BString piece(run.text.c_str());
+                    TruncateString(&piece, B_TRUNCATE_END, limit - x);
+                    SetHighColor(selected ? selectedText
+                        : run.style & SuggestionRow::Run::URL ? link
+                        : run.style & SuggestionRow::Run::Dim ? Mix(background, text, 0.55f) : text);
+                    DrawString(piece.String(), BPoint(x, baseline));
+                    x += StringWidth(piece.String());
+                }
+                SetFont(&plain, B_FONT_FACE);
+            } else {
+                BString shown(title.c_str());
+                TruncateString(&shown, B_TRUNCATE_END, std::max(0.0f, (right - x) * (row.title.empty() ? 1 : 0.65f)));
+                SetHighColor(selected ? selectedText : text);
+                DrawString(shown.String(), BPoint(x, baseline));
+                x += StringWidth(shown.String());
+            }
             if (!row.title.empty() && !row.detail.empty() && x < right) {
                 BString detail = (std::string(" — ") + row.detail).c_str();
                 TruncateString(&detail, B_TRUNCATE_END, right - x);
@@ -145,6 +168,12 @@ private:
             StrokePolygon(points, 10);
             break;
         }
+        case SuggestionRow::Kind::Extension:
+            // A puzzle-like square with a plus: an extension's suggestion.
+            StrokeRoundRect(frame.InsetByCopy(1, 1), 2, 2);
+            StrokeLine(BPoint(center.x - radius * 0.45f, center.y), BPoint(center.x + radius * 0.45f, center.y));
+            StrokeLine(BPoint(center.x, center.y - radius * 0.45f), BPoint(center.x, center.y + radius * 0.45f));
+            break;
         case SuggestionRow::Kind::Visit:
         case SuggestionRow::Kind::History:
             StrokeEllipse(center, radius * 0.85f, radius * 0.85f);
@@ -242,5 +271,56 @@ void AddressSuggestions::Select(int32 index)
         fWindow->View()->SetSelected(index);
         fWindow->Unlock();
     }
+}
+
+std::vector<SuggestionRow::Run> OmniboxMarkup(const std::string& description)
+{
+    std::vector<SuggestionRow::Run> runs;
+    int match = 0, dim = 0, url = 0;
+    std::string pending;
+    auto style = [&] {
+        return uint8_t((match ? SuggestionRow::Run::Match : 0) | (dim ? SuggestionRow::Run::Dim : 0)
+            | (url ? SuggestionRow::Run::URL : 0));
+    };
+    auto flush = [&] {
+        if (pending.empty()) return;
+        if (!runs.empty() && runs.back().style == style()) runs.back().text += pending;
+        else runs.push_back({pending, style()});
+        pending.clear();
+    };
+    for (size_t i = 0; i < description.size();) {
+        const char c = description[i];
+        if (c == '<') {
+            const size_t end = description.find('>', i);
+            if (end == std::string::npos) { pending += description.substr(i); break; }
+            std::string tag = description.substr(i + 1, end - i - 1);
+            const bool closing = !tag.empty() && tag[0] == '/';
+            if (closing) tag.erase(0, 1);
+            if (!tag.empty() && tag.back() == '/') tag.pop_back();
+            flush();
+            int* counter = tag == "match" ? &match : tag == "dim" ? &dim : tag == "url" ? &url : nullptr;
+            if (counter) *counter = std::max(0, *counter + (closing ? -1 : 1));
+            i = end + 1;
+            continue;
+        }
+        if (c == '&') {
+            static const std::pair<const char*, char> entities[] = {
+                {"&lt;", '<'}, {"&gt;", '>'}, {"&amp;", '&'}, {"&quot;", '"'}, {"&apos;", '\''}};
+            bool replaced = false;
+            for (const auto& [name, value] : entities) {
+                if (description.compare(i, std::strlen(name), name) == 0) {
+                    pending += value;
+                    i += std::strlen(name);
+                    replaced = true;
+                    break;
+                }
+            }
+            if (replaced) continue;
+        }
+        pending += c;
+        ++i;
+    }
+    flush();
+    return runs;
 }
 }

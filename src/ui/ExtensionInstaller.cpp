@@ -73,6 +73,8 @@ struct ExtensionInstaller::Draft {
     std::string token, body, baseURL, newTabURL, sidebarURL, sidebarTitle, rollbackError, expectedIdentity, storeName;
     std::vector<std::string> permissions, origins;
     bool ready = false, loaded = false;
+    // The LOADED message (options page, omnibox keyword).
+    BMessage loadedMessage;
 };
 ExtensionInstaller::ExtensionInstaller(std::shared_ptr<BWebKitContext> context, std::filesystem::path root,
     Loaded loaded, std::function<void()> changed)
@@ -269,7 +271,8 @@ void ExtensionInstaller::Approve(uint64 generation, bool allowFiles, bool allowP
 void ExtensionInstaller::RetainUnsavedRuntime(std::string reason)
 {
     // An unload failure must remain visible and owned by normal app shutdown.
-    if (fLoaded) fLoaded(fDraft->entry, fDraft->baseURL, reason, false, fDraft->newTabURL, fDraft->sidebarURL, fDraft->sidebarTitle);
+    if (fLoaded) fLoaded(fDraft->entry, fDraft->baseURL, reason, false, fDraft->newTabURL, fDraft->sidebarURL, fDraft->sidebarTitle,
+        &fDraft->loadedMessage);
     Finish(std::move(reason));
 }
 void ExtensionInstaller::Rollback(std::string reason)
@@ -304,6 +307,7 @@ void ExtensionInstaller::MessageReceived(BMessage* message)
         fDraft->newTabURL = field(*message, "new_tab_url");
         fDraft->sidebarURL = field(*message, "sidebar_url");
         fDraft->sidebarTitle = field(*message, "sidebar_title");
+        fDraft->loadedMessage = *message;
         uint64 installationOrder = 0;
         if (field(*message, "extension_identifier") != fDraft->entry.identifier
             || field(*message, "fingerprint") != fDraft->entry.fingerprint
@@ -317,7 +321,8 @@ void ExtensionInstaller::MessageReceived(BMessage* message)
         if (fStopping || fCancelled) { Rollback("Installation cancelled."); return; }
         std::string error;
         if (!fCatalog.Install(*fDraft->package, fDraft->entry, error)) { Rollback("Could not save the installation: " + error); return; }
-        if (fLoaded) fLoaded(fDraft->entry, fDraft->baseURL, {}, true, fDraft->newTabURL, fDraft->sidebarURL, fDraft->sidebarTitle);
+        if (fLoaded) fLoaded(fDraft->entry, fDraft->baseURL, {}, true, fDraft->newTabURL, fDraft->sidebarURL, fDraft->sidebarTitle,
+            &fDraft->loadedMessage);
         Finish("Extension installed.");
         return;
     }

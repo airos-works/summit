@@ -34,7 +34,7 @@ private:
     BStringView* fHeading;
     BTextView* fDetails;
     BStringView* fStatus;
-    BButton *fAdd, *fToggle, *fRemove, *fInstall, *fCancel;
+    BButton *fAdd, *fToggle, *fRemove, *fInstall, *fCancel, *fOptions;
     // Keyboard Shortcuts…, Check for Updates, and Update (a waiting version
     // that asks for more access).
     BButton *fShortcuts, *fCheckUpdates, *fUpdate;

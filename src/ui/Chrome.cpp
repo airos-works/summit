@@ -522,9 +522,20 @@ void PrivateBadge::Draw(BRect)
 }
 
 #if SUMMIT_MODERN_WEBKIT
-ExtensionActionButton::ExtensionActionButton(const char* identifier)
-    : BButton((std::string("extension-action-") + identifier).c_str(), "", nullptr)
+ExtensionActionButton::ExtensionActionButton(const char* identifier, bool pageAction)
+    : BButton((std::string(pageAction ? "page-action-" : "extension-action-") + identifier).c_str(), "", nullptr)
+    , fIdentifier(identifier), fPageAction(pageAction)
 {
+}
+status_t ExtensionActionButton::Invoke(BMessage* message)
+{
+    BMessage click(message ? *message : Message() ? *Message() : BMessage());
+    click.RemoveName("modifiers");
+    click.RemoveName("button");
+    click.AddInt32("modifiers", static_cast<int32>(modifiers()));
+    click.AddInt32("button", (fClickButtons & B_TERTIARY_MOUSE_BUTTON) ? 1 : 0);
+    fClickButtons = 0;
+    return BButton::Invoke(&click);
 }
 BSize ExtensionActionButton::MinSize() { return ToolButtonSize(); }
 BSize ExtensionActionButton::MaxSize() { return ToolButtonSize(); }
@@ -552,7 +563,9 @@ void ExtensionActionButton::SetAction(const BMessage& action, uint64 snapshot)
     message->AddUInt64("snapshot", snapshot);
     SetMessage(message);
     fPreload = *message;
-    fPreload.what = kPreloadExtensionAction;
+    // A page action's popup is not preloaded (the engine preloads the
+    // toolbar action's).
+    fPreload.what = fPageAction ? 0 : kPreloadExtensionAction;
     fBitmap.reset();
     const void* pixels = nullptr;
     ssize_t length = 0;
@@ -596,13 +609,16 @@ void ExtensionActionButton::MouseDown(BPoint where)
     int32 buttons = 0;
     if (Window() && Window()->CurrentMessage()) Window()->CurrentMessage()->FindInt32("buttons", &buttons);
     if (buttons & B_SECONDARY_MOUSE_BUTTON) {
-        // The button's own menu (Unpin from Toolbar), not the action.
+        // The button's own menu (the extension's items, Options, Unpin from
+        // Toolbar), not the action.
         BMessage menu(kExtensionActionMenu);
-        menu.AddString("extension_identifier", Name() + std::strlen("extension-action-"));
+        menu.AddString("extension_identifier", fIdentifier.c_str());
+        menu.AddBool("page_action", fPageAction);
         menu.AddPoint("where", ConvertToScreen(where));
         Window()->PostMessage(&menu);
         return;
     }
+    fClickButtons = buttons;
     Preload();
     BButton::MouseDown(where);
 }

@@ -48,7 +48,7 @@ public:
     explicit Item(const BMessage& entry)
         : identifier(field(entry, "identifier")), name(field(entry, "name")), version(field(entry, "version"))
         , error(field(entry, "error")), notice(field(entry, "notice")), package(field(entry, "package"))
-        , source(field(entry, "source")), updateNote(field(entry, "update_note"))
+        , source(field(entry, "source")), updateNote(field(entry, "update_note")), optionsURL(field(entry, "options_url"))
     {
         entry.FindBool("enabled", &enabled);
         entry.FindBool("loaded", &loaded);
@@ -109,7 +109,7 @@ public:
         owner->DrawString(label.String(), BPoint(left, frame.top + std::floor((frame.Height() + 1 + height.ascent - height.descent) / 2)));
     }
     static float IconSize() { return std::round(24 * Scale()); }
-    std::string identifier, name, version, error, notice, package, source, updateNote;
+    std::string identifier, name, version, error, notice, package, source, updateNote, optionsURL;
     bool enabled = false, loaded = false, installed = true, pinned = true, privateBrowsing = false;
     bool autoUpdate = true, updateWaiting = false;
     int64 updated = 0;
@@ -170,6 +170,8 @@ ExtensionManager::ExtensionManager(BMessenger owner, std::shared_ptr<std::atomic
     details->SetExplicitMinSize(BSize(420, 260));
     fToggle = new BButton("extension-toggle", "Enable", new BMessage(kExtensionEnable));
     fRemove = new BButton("extension-remove", "Remove", new BMessage(kExtensionRemove));
+    // The extension's options page in a browser tab (#359).
+    fOptions = new BButton("extension-options", "Options", new BMessage(kOpenExtensionOptions));
     fUpdate = new BButton("extension-update", "Update", new BMessage(kExtensionApproveUpdate));
     fUpdate->SetToolTip("Install the new version, with the access it asks for.");
     fAutoUpdate = new BCheckBox("extension-auto-update", "Update automatically", new BMessage(autoUpdateToggled));
@@ -199,7 +201,7 @@ ExtensionManager::ExtensionManager(BMessenger owner, std::shared_ptr<std::atomic
             .Add(list)
             .AddGroup(B_VERTICAL, 8)
                 .Add(fHeading).Add(details)
-                .AddGroup(B_HORIZONTAL, 8).Add(fToggle).Add(fRemove).Add(fUpdate).AddGlue().End()
+                .AddGroup(B_HORIZONTAL, 8).Add(fToggle).Add(fRemove).Add(fUpdate).AddGlue().Add(fOptions).End()
                 .Add(fPinned)
                 .Add(fPrivate)
                 .Add(fAutoUpdate)
@@ -289,6 +291,7 @@ void ExtensionManager::Render()
     fStoreInstall->SetEnabled(fReady && !fBusy);
     fToggle->SetEnabled(fReady && !fBusy && item && item->installed);
     fRemove->SetEnabled(fReady && !fBusy && item);
+    fOptions->SetEnabled(item && item->loaded && !item->optionsURL.empty());
     fToggle->SetLabel(item && (item->loaded || item->enabled) ? "Disable" : "Enable");
     fPinned->SetEnabled(fReady && !fBusy && item);
     fPinned->SetValue(item && item->pinned ? B_CONTROL_ON : B_CONTROL_OFF);
@@ -393,6 +396,14 @@ void ExtensionManager::MessageReceived(BMessage* message)
         BMessage request(message->what);
         request.AddUInt64("generation", fGeneration);
         request.AddBool("allow_files", fFiles->Value() == B_CONTROL_ON);
+        Send(request);
+        return;
+    }
+    if (message->what == kOpenExtensionOptions) {
+        auto* item = dynamic_cast<Item*>(fList->ItemAt(fList->CurrentSelection()));
+        if (!item || item->optionsURL.empty()) return;
+        BMessage request(kOpenExtensionOptions);
+        request.AddString("extension_identifier", item->identifier.c_str());
         Send(request);
         return;
     }

@@ -9,6 +9,9 @@
 
 class BWebKitContext;
 namespace summit {
+// {"colors": ...} with Firefox's theme colours of the browser's windows
+// (theme.getCurrent), for NotifyExtensionUIEvent's "theme.changed".
+std::string ExtensionThemeColorsJSON();
 // Attach to BApplication. The controller serializes extension operations and
 // retains its context until shutdown replies and preparation workers drain.
 class ExtensionController final : public BHandler {
@@ -25,7 +28,15 @@ public:
         std::string sidebarURL, sidebarTitle;
         // How the engine started it again when its saved state was damaged.
         std::string notice;
+        // options_ui (options_page) as an absolute URL, and whether it opens
+        // in a tab (false: options_ui.open_in_tab is false).
+        std::string optionsURL;
+        bool optionsInTab = true;
+        // The address bar keyword of its omnibox, or empty.
+        std::string omniboxKeyword;
     };
+    // The details of a LOADED message an entry keeps.
+    static void ReadLoaded(Entry&, const BMessage& loaded);
     // A new version of an installed extension, downloaded, staged and
     // prepared (ExtensionUpdater).
     struct Update {
@@ -57,7 +68,7 @@ public:
     // What went wrong when an extension was last removed, or empty.
     const std::string& RemovalError() const { return fRemovalError; }
     void AddLoaded(InstalledExtension, std::string baseURL, std::string error = {}, bool installed = true,
-        std::string newTabURL = {}, std::string sidebarURL = {}, std::string sidebarTitle = {});
+        std::string newTabURL = {}, std::string sidebarURL = {}, std::string sidebarTitle = {}, const BMessage* loaded = nullptr);
 private:
     enum class Pending { None, Prepare, Load, Unload, RemoveData };
     enum class Operation { None, Enable, Disable, Remove, Update };

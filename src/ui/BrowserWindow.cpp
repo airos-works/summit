@@ -14,6 +14,9 @@
 #include "Containers.h"
 #include "FaviconCache.h"
 #include "AddressSuggestions.h"
+#if SUMMIT_MODERN_WEBKIT
+#include "ExtensionController.h"
+#endif
 #include "DirectWindowRescue.h"
 #include "Messages.h"
 #include "TorService.h"
@@ -312,6 +315,12 @@ public:
         fTimer = std::make_unique<BMessageRunner>(BMessenger(this), &tick, 50000);
         if (fTimer->InitCheck() != B_OK) *fCancelled = true;
     }
+    ~ExtensionActionsMenu() override
+    {
+        // menus.onHidden for a menu with extension items.
+        if (fClosedTarget.IsValid()) fClosedTarget.SendMessage(&fClosed);
+    }
+    void SetClosedNotice(const BMessenger& target, const BMessage& closed) { fClosedTarget = target; fClosed = closed; }
     void DetachedFromWindow() override
     {
         fTimer.reset();
@@ -364,6 +373,8 @@ private:
     // members. Keep the cancellation flag alive until the menu is destroyed.
     std::shared_ptr<std::atomic<bool>> fCancelled;
     std::unique_ptr<BMessageRunner> fTimer;
+    BMessenger fClosedTarget;
+    BMessage fClosed;
 };
 #endif
 class AddressEnterFilter final : public BMessageFilter {
@@ -380,9 +391,9 @@ public:
         const char* bytes = nullptr;
         if (message->FindString("bytes", &bytes) != B_OK || !bytes || bytes[1] != '\0') return B_DISPATCH_MESSAGE;
         if (bytes[0] != B_ENTER) {
-            const bool listKey = bytes[0] == B_UP_ARROW || bytes[0] == B_DOWN_ARROW || bytes[0] == B_ESCAPE
-                || bytes[0] == B_TAB;
             const int32 modifiers = message->GetInt32("modifiers", 0);
+            const bool listKey = bytes[0] == B_UP_ARROW || bytes[0] == B_DOWN_ARROW || bytes[0] == B_ESCAPE
+                || bytes[0] == B_TAB || (bytes[0] == B_DELETE && (modifiers & B_SHIFT_KEY));
             if (listKey && fKeyHandler && fControl.TextView()->IsFocus() && (modifiers & (B_COMMAND_KEY | B_CONTROL_KEY)) == 0
                 && fKeyHandler(bytes[0]))
                 return B_SKIP_MESSAGE;
@@ -392,7 +403,10 @@ public:
             NavigationTraceBegin(message->GetInt64("when", 0), "Enter in the address field");
             // BTextControl normally suppresses Enter when the text matches its
             // saved value. An address must remain submit-able for retry/reload.
-            fControl.Invoke();
+            // The modifiers go along (an extension's keyword, #391).
+            BMessage invoked(fControl.Message() ? *fControl.Message() : BMessage(kNavigate));
+            invoked.AddInt32("modifiers", message->GetInt32("modifiers", 0));
+            fControl.Invoke(&invoked);
             fControl.TextView()->SelectAll();
         }
         return B_SKIP_MESSAGE;
@@ -1026,8 +1040,9 @@ static void ApplyAccessibilityAids(BWebKitView* view, const BrowserWindow::Acces
 // one shown marked; and Close Sidebar.
 class SidebarMenu final : public BMenu {
 public:
-    SidebarMenu(std::shared_ptr<SharedProfile> shared, std::function<std::string()> shown)
-        : BMenu("Sidebar"), fShared(std::move(shared)), fShown(std::move(shown)) { }
+    SidebarMenu(std::shared_ptr<SharedProfile> shared, std::function<std::string()> shown,
+        std::function<std::shared_ptr<const BBitmap>(const std::string&)> icon = { })
+        : BMenu("Sidebar"), fShared(std::move(shared)), fShown(std::move(shown)), fIcon(std::move(icon)) { }
     void AttachedToWindow() override
     {
         RemoveItems(0, CountItems(), true);
@@ -1037,7 +1052,9 @@ public:
             message->AddString("identifier", sidebar.identifier.c_str());
             message->AddString("url", sidebar.url.c_str());
             message->AddString("title", sidebar.title.c_str());
-            auto* item = new BMenuItem(sidebar.title.c_str(), message);
+            // sidebarAction.setIcon's picture (#389).
+            auto icon = fIcon ? fIcon(sidebar.identifier) : nullptr;
+            auto* item = icon ? NewPageMenuItem(sidebar.title.c_str(), message, icon) : new BMenuItem(sidebar.title.c_str(), message);
             item->SetMarked(sidebar.identifier == shown);
             AddItem(item);
         }
@@ -1056,6 +1073,7 @@ public:
 private:
     std::shared_ptr<SharedProfile> fShared;
     std::function<std::string()> fShown;
+    std::function<std::shared_ptr<const BBitmap>(const std::string&)> fIcon;
 };
 #endif
 
@@ -1283,7 +1301,17 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
     view->AddItem(fOverrideColorsItem);
     view->AddSeparatorItem();
     // Extensions' sidebars (Firefox's sidebar_action), listed when opened.
-    if (!fPrivate && !fPopup) view->AddItem(new SidebarMenu(fShared, [this] { return fSidebarExtension; }));
+    if (!fPrivate && !fPopup) view->AddItem(new SidebarMenu(fShared, [this] { return fSidebarExtension; },
+        [this](const std::string& extension) -> std::shared_ptr<const BBitmap> {
+            // The menu opens with the window locked.
+            auto found = fSidebarIcons.find(extension);
+            if (found == fSidebarIcons.end() || found->second.size() != 16 * 16 * 4) return nullptr;
+            auto bitmap = std::make_shared<BBitmap>(BRect(0, 0, 15, 15), B_RGBA32);
+            if (bitmap->InitCheck() != B_OK) return nullptr;
+            for (int row = 0; row < 16; ++row)
+                std::memcpy(static_cast<uint8*>(bitmap->Bits()) + row * bitmap->BytesPerRow(), found->second.data() + row * 64, 64);
+            return bitmap;
+        }));
     AddItem(view, "View Page Source", kViewPageSource, 'U');
     AddItem(view, "Picture in Picture", kPictureInPicture, 'P', B_SHIFT_KEY);
     auto* translation = new BMessage(kTranslatePage);
@@ -1413,6 +1441,7 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
     fBookmarkButton = new ToolButton("bookmark", "Bookmark this page", Icon::Bookmark, kBookmarkButton);
 #if SUMMIT_MODERN_WEBKIT
     fExtensionActions = new BGroupView("extension-actions", B_HORIZONTAL, 2);
+    fPageActions = new BGroupView("page-actions", B_HORIZONTAL, 2);
     fCertificateButton = static_cast<AddressControl*>(fAddress)->CertificateButton();
     fShieldButton = static_cast<AddressControl*>(fAddress)->Shield();
 #endif
@@ -1549,6 +1578,9 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
         ;
 #if SUMMIT_MODERN_WEBKIT
     fExtensionActions->Hide();
+    // Page actions (#373) at the end of the address field, as Firefox's.
+    fToolbar->GroupLayout()->AddView(fToolbar->GroupLayout()->IndexOfView(fAddress) + 1, fPageActions);
+    fPageActions->Hide();
     // The VPN button (#333), after the downloads button and before the
     // extensions' buttons.
     if (fWebApp.empty() && !fPopup) {
@@ -1686,6 +1718,8 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
             if (fRestoredTabGroups.empty()) NormalizeTabGroups();
             // Its tilings (#336), shown when one of their tabs is selected.
             RestoreTilings(options.session.tilings, restoredIDs);
+            // Its sidebar, once its extension has loaded (#389).
+            fRestoreSidebar = options.session.sidebar;
 #else
             for (const auto& page : options.session.tabs) CreateTab(page.url, false);
 #endif
@@ -3062,6 +3096,10 @@ void BrowserWindow::AddressModified()
 
 void BrowserWindow::ShowSuggestions(const std::string& typed, bool complete)
 {
+#if SUMMIT_MODERN_WEBKIT
+    // An extension's keyword (omnibox, #391): its suggestions instead.
+    if (fAddress->TextView()->IsFocus() && ShowOmniboxSuggestions(typed)) return;
+#endif
     if (Trim(typed).empty() || !fAddress->TextView()->IsFocus()) {
         HideSuggestions();
         return;
@@ -3208,6 +3246,10 @@ bool BrowserWindow::AddressKey(char key)
         return true;
     }
     case B_ESCAPE:
+#if SUMMIT_MODERN_WEBKIT
+        // Escape leaves an extension's keyword mode (onInputCancelled).
+        EndOmnibox(true);
+#endif
         if (fSuggestions->IsShowing()) {
             const bool rowSelected = fSuggestions->Selected() >= 0;
             HideSuggestions();
@@ -3225,6 +3267,21 @@ bool BrowserWindow::AddressKey(char key)
     case B_TAB:
         HideSuggestions();
         return false;
+#if SUMMIT_MODERN_WEBKIT
+    case B_DELETE: {
+        // Shift+Delete on an extension's deletable suggestion (onDeleteSuggestion).
+        const int32 selected = fSuggestions->Selected();
+        if (fOmniboxExtension.empty() || !fSuggestions->IsShowing() || selected < 0) return false;
+        const auto& row = fSuggestions->Rows()[selected];
+        if (row.kind != SuggestionRow::Kind::Extension || !row.deletable) return false;
+        const std::string event = nlohmann::json{{"text", row.content}}.dump();
+        fWebKitContext->NotifyExtensionUIEvent(fOmniboxExtension.c_str(), "omnibox.deleteSuggestion", event.c_str());
+        std::erase_if(fOmniboxSuggestions, [&](const OmniboxSuggestion& suggestion) { return suggestion.content == row.content; });
+        show(fAddressShown, fAddressTyped.size());
+        ShowSuggestions(fAddressTyped);
+        return true;
+    }
+#endif
     }
     return false;
 }
@@ -3599,14 +3656,15 @@ void BrowserWindow::ExtensionActionsReceived(const BMessage& message)
 {
     uint64 request = 0;
     if (!fExtensionsEnabled || message.FindUInt64("identifier", &request) != B_OK || request != fExtensionActionRequest) return;
-    std::vector<BMessage> actions;
+    std::vector<BMessage> actions, pageActions;
     if (message.GetInt32("error", B_ERROR) == B_OK) {
         BMessage action;
         for (int32 index = 0; message.FindMessage("action", index, &action) == B_OK; ++index) {
             const char* identity = nullptr;
             if (action.FindString("extension_identifier", &identity) != B_OK || !*identity
                 || !action.GetUInt64("load_identifier", 0) || !action.GetUInt64("page_identifier", 0)) continue;
-            actions.push_back(action);
+            if (action.GetBool("page_action", false)) pageActions.push_back(action);
+            else actions.push_back(action);
         }
     }
     // Pinned actions come first and get buttons; unpinned ones and those
@@ -3616,14 +3674,21 @@ void BrowserWindow::ExtensionActionsReceived(const BMessage& message)
         return !unpinned.contains(action.GetString("extension_identifier", ""));
     });
     const auto visible = std::min(size_t(4), size_t(firstUnpinned - actions.begin()));
-    bool sameState = actions.size() == fExtensionActionState.size();
+    // Shown page actions that are not pinned are in the overflow menu too.
+    std::vector<BMessage> pageOverflow;
+    for (const auto& action : pageActions)
+        if (action.GetBool("shown", false) && !action.GetBool("pinned", true)) pageOverflow.push_back(action);
+    bool sameState = actions.size() == fExtensionActionState.size() && pageActions.size() == fPageActionState.size();
     for (size_t i = 0; sameState && i < actions.size(); ++i)
         sameState = actions[i].HasSameData(fExtensionActionState[i]);
+    for (size_t i = 0; sameState && i < pageActions.size(); ++i)
+        sameState = pageActions[i].HasSameData(fPageActionState[i]);
     if (!sameState || !fExtensionActionRevision) {
         ++fExtensionActionRevision;
         if (fExtensionMenuCancelled) *fExtensionMenuCancelled = true;
     }
-    bool sameButtons = visible == fExtensionActionButtons.size() && bool(fExtensionActionsOverflow) == (actions.size() > visible);
+    const bool overflow = actions.size() > visible || !pageOverflow.empty();
+    bool sameButtons = visible == fExtensionActionButtons.size() && bool(fExtensionActionsOverflow) == overflow;
     for (size_t i = 0; sameButtons && i < visible; ++i) {
         const char* identity = "";
         actions[i].FindString("extension_identifier", &identity);
@@ -3641,17 +3706,19 @@ void BrowserWindow::ExtensionActionsReceived(const BMessage& message)
             button->SetTarget(this);
             fExtensionActionButtons.push_back(button);
         }
-        if (actions.size() > visible) {
+        if (overflow) {
             fExtensionActionsOverflow = new ToolButton("extension-actions-more", "More extension actions", Icon::More, kShowExtensionActions);
             BLayoutBuilder::Group<>(fExtensionActions).Add(fExtensionActionsOverflow);
             fExtensionActionsOverflow->SetTarget(this);
         }
     }
     fExtensionActionState = std::move(actions);
+    fPageActionOverflow = std::move(pageOverflow);
     fExtensionActionSnapshot = fExtensionActionRevision;
     for (size_t i = 0; i < visible; ++i) fExtensionActionButtons[i]->SetAction(fExtensionActionState[i], fExtensionActionSnapshot);
     if (fExtensionActionsOverflow) fExtensionActionsOverflow->SetEnabled(true);
-    if (fExtensionActionState.empty()) {
+    PageActionsReceived(std::move(pageActions));
+    if (fExtensionActionState.empty() && !fExtensionActionsOverflow) {
         if (!fExtensionActions->IsHidden(fExtensionActions)) fExtensionActions->Hide();
     } else if (fExtensionActions->IsHidden(fExtensionActions)) fExtensionActions->Show();
     // A popup the extension opens itself (openPopup) opens under its button too.
@@ -3668,8 +3735,16 @@ void BrowserWindow::ActivateExtensionAction(const BMessage& message)
     const auto page = message.GetUInt64("page_identifier", 0);
     SUMMIT_EXTENSION_TIMING("action button of %s clicked", identity);
     ReportExtensionAnchors();
+    // A page action's popup opens under its own button.
+    const bool pageAction = message.GetBool("page_action", false);
+    if (pageAction)
+        for (auto* button : fPageActionButtons)
+            if (button->Identifier() == identity && !button->IsHidden())
+                fWebKitContext->SetExtensionActionAnchor(BMessenger(this), identity, button->ConvertToScreen(button->Bounds()));
+    // OnClickData: the click's modifiers and button (#389, #373).
     const auto status = fWebKitContext->ActivateExtensionAction(identity, BMessenger(this), load, page,
-        BMessenger(this), ++fExtensionActionInvocation);
+        BMessenger(this), ++fExtensionActionInvocation, pageAction,
+        static_cast<uint32>(message.GetInt32("modifiers", static_cast<int32>(modifiers()))), message.GetInt32("button", 0));
     if (status != B_OK) {
         fStatus->SetText(("Could not activate extension: " + std::string(std::strerror(status))).c_str());
         RefreshExtensionActions();
@@ -3852,23 +3927,56 @@ void BrowserWindow::ReportExtensionAnchors()
         const bool shown = button && !button->IsHidden();
         fWebKitContext->SetExtensionActionAnchor(BMessenger(this), identity, shown ? button->ConvertToScreen(button->Bounds()) : BRect());
     }
+    // An extension with only a page action: under its page action button.
+    for (auto* button : fPageActionButtons) {
+        const auto& identity = button->Identifier();
+        if (std::any_of(fExtensionActionState.begin(), fExtensionActionState.end(), [&](const BMessage& action) {
+                return identity == action.GetString("extension_identifier", ""); }))
+            continue;
+        const bool shown = !button->IsHidden() && !fPageActions->IsHidden();
+        fWebKitContext->SetExtensionActionAnchor(BMessenger(this), identity.c_str(), shown ? button->ConvertToScreen(button->Bounds()) : BRect());
+    }
 }
 
-void BrowserWindow::ShowExtensionActionMenu(const BMessage& message)
+void BrowserWindow::ShowExtensionActionMenu(const BMessage& message, const BMessage* items)
 {
     const char* identity = nullptr;
     BPoint where;
     if (message.FindString("extension_identifier", &identity) != B_OK || !*identity
         || message.FindPoint("where", &where) != B_OK) return;
+    const bool pageAction = message.GetBool("page_action", false);
     if (fExtensionMenuCancelled) *fExtensionMenuCancelled = true;
     fExtensionMenuCancelled = std::make_shared<std::atomic<bool>>(false);
     auto* menu = new ExtensionActionsMenu(fExtensionMenuCancelled);
-    auto* unpin = new BMessage(kExtensionSetPinned);
-    unpin->AddString("extension_identifier", identity);
-    unpin->AddBool("pinned", false);
-    auto* item = new ExtensionActionMenuItem("Unpin from Toolbar", unpin);
-    item->SetTarget(be_app_messenger);
-    menu->AddItem(item);
+    // The extension's own items first (menus contexts "action",
+    // "browser_action" or "page_action", #374), as in Firefox.
+    if (items) {
+        AddBrowserExtensionMenuItems(menu, *items, this, true);
+        if (menu->CountItems()) {
+            menu->AddSeparatorItem();
+            BMessage closed(kExtensionBrowserMenuClosed);
+            menu->SetClosedNotice(BMessenger(this), closed);
+        }
+    }
+    // Options (#359), when the extension has an options page.
+    std::string optionsURL;
+    for (const auto& info : fShared->ExtensionUI())
+        if (info.identifier == identity) optionsURL = info.optionsURL;
+    if (!optionsURL.empty()) {
+        auto* open = new BMessage(kOpenExtensionOptions);
+        open->AddString("extension_identifier", identity);
+        auto* options = new ExtensionActionMenuItem("Options", open);
+        options->SetTarget(BMessenger(this));
+        menu->AddItem(options);
+    }
+    if (!pageAction) {
+        auto* unpin = new BMessage(kExtensionSetPinned);
+        unpin->AddString("extension_identifier", identity);
+        unpin->AddBool("pinned", false);
+        auto* item = new ExtensionActionMenuItem("Unpin from Toolbar", unpin);
+        item->SetTarget(be_app_messenger);
+        menu->AddItem(item);
+    }
     menu->AddSeparatorItem();
     auto* manage = new ExtensionActionMenuItem("Manage extensions…", new BMessage(kShowExtensions));
     manage->SetTarget(BMessenger(this));
@@ -3899,6 +4007,20 @@ void BrowserWindow::ShowExtensionActions()
         auto* item = new ExtensionActionMenuItem(menuLabel.String(), invocation);
         item->SetTarget(BMessenger(this));
         item->SetEnabled(action.GetBool("enabled", false));
+        menu->AddItem(item);
+    }
+    // Page actions that are shown but not pinned to the address field.
+    for (const auto& action : fPageActionOverflow) {
+        const char* title = "";
+        action.FindString("title", &title);
+        if (!*title) action.FindString("name", &title);
+        BString menuLabel(ExtensionDisplayText(title).c_str());
+        menu->TruncateString(&menuLabel, B_TRUNCATE_END, 360);
+        auto* invocation = new BMessage(action);
+        invocation->what = kActivateExtensionAction;
+        invocation->AddUInt64("snapshot", fExtensionActionSnapshot);
+        auto* item = new ExtensionActionMenuItem(menuLabel.String(), invocation);
+        item->SetTarget(BMessenger(this));
         menu->AddItem(item);
     }
     menu->AddSeparatorItem();
@@ -4138,8 +4260,10 @@ void BrowserWindow::ProfileChanged(const BMessage& message)
     }
 #if SUMMIT_MODERN_WEBKIT
     if (changes & SharedProfile::kExtensionsPinnedChanged) RefreshExtensionActions();
-    if (changes & SharedProfile::kExtensionsInstalledChanged)
+    if (changes & SharedProfile::kExtensionsInstalledChanged) {
         for (auto& tab : fTabs) UpdateStoreOffer(tab);
+        RestoreSidebar();
+    }
 #endif
     if (changes & SharedProfile::kBookmarksChanged) {
 #if SUMMIT_MODERN_WEBKIT
@@ -4209,7 +4333,7 @@ void BrowserWindow::RequestNewWindow(const std::vector<std::string>& urls, bool 
     be_app->PostMessage(&request);
 }
 
-void BrowserWindow::ShowTabMenu(const BMessage& message)
+void BrowserWindow::ShowTabMenu(const BMessage& message, const BMessage* items)
 {
     int64 id = 0;
     BPoint where;
@@ -4306,6 +4430,16 @@ void BrowserWindow::ShowTabMenu(const BMessage& message)
     auto* reopen = new BMenuItem("Reopen Closed Tab", new BMessage(kReopenTab));
     reopen->SetEnabled(!fClosedTabs.empty());
     menu->AddItem(reopen);
+    // The extensions' items for the tab (menus context "tab", #374).
+    if (items) {
+        const int32 before = menu->CountItems();
+        menu->AddSeparatorItem();
+        AddBrowserExtensionMenuItems(menu, *items, this, false);
+        if (menu->CountItems() == before + 1) delete menu->RemoveItem(before);
+        else menu->SetNotices(BMessenger(this), BMessage(uint32(0)), BMessage(kExtensionBrowserMenuClosed));
+    }
+#else
+    (void)items;
 #endif
     menu->SetTargetForItems(this);
     menu->SetAsyncAutoDestruct(true);
@@ -4638,10 +4772,30 @@ void BrowserWindow::ShowSidebar(const std::string& extension, const std::string&
     fSidebar->GetLayout()->AddView(view);
     fSidebarView = view;
     fSidebarExtension = extension;
+    fRestoreSidebar.clear();
     fSidebarTitle->SetText(title.c_str());
     if (fSidebar->IsHidden(fSidebar)) fSidebar->Show();
     UpdateSplitters();
     view->LoadURL(url.c_str());
+    // sidePanel.onOpened (#389).
+    auto* tab = ActiveTab();
+    fWebKitContext->NotifyExtensionUIEvent(extension.c_str(), "sidePanel.opened", nlohmann::json{{"url", url}}.dump().c_str(),
+        tab ? tab->view : nullptr);
+    SaveSession();
+}
+
+void BrowserWindow::RestoreSidebar()
+{
+    // The sidebar open when Summit quit, when its extension has loaded.
+    if (fRestoreSidebar.empty() || !fSidebarExtension.empty() || fPrivate || fPopup || fClosingWindow) return;
+    const auto [url, title] = SidebarPage(fRestoreSidebar);
+    if (url.empty()) return;
+    BMessage open(kOpenSidebarOnApp);
+    open.AddMessenger("window", BMessenger(this));
+    open.AddString("identifier", fRestoreSidebar.c_str());
+    open.AddString("url", url.c_str());
+    open.AddString("title", title.c_str());
+    be_app->PostMessage(&open);
 }
 
 std::pair<std::string, std::string> BrowserWindow::SidebarPage(const std::string& extension) const
@@ -4685,6 +4839,16 @@ void BrowserWindow::SidebarCommand(const BMessage& message, uint64 identifier)
         if (shown) CloseSidebar();
         answer(nullptr);
     } else if (method == "isOpen") answer(shown);
+    else if (method == "getLayout") answer(nlohmann::json{{"side", "left"}});
+    else if (method == "setIcon") {
+        // Firefox's sidebarAction.setIcon: View › Sidebar shows it (#389).
+        const void* pixels = nullptr;
+        ssize_t length = 0;
+        if (message.FindData("icon_bgra", B_RAW_TYPE, &pixels, &length) == B_OK && length == 16 * 16 * 4)
+            fSidebarIcons[extension].assign(static_cast<const uint8*>(pixels), static_cast<const uint8*>(pixels) + length);
+        else fSidebarIcons.erase(extension);
+        answer(nullptr);
+    }
     else if (method == "getPanel") answer(url);
     else if (method == "getTitle") answer(title);
     else if (method == "setPanel" || method == "setTitle") {
@@ -4702,9 +4866,15 @@ void BrowserWindow::SidebarCommand(const BMessage& message, uint64 identifier)
 void BrowserWindow::CloseSidebar()
 {
     if (!fSidebarView) return;
+    const std::string url = SidebarPage(fSidebarExtension).first;
     fSidebarView->RemoveSelf();
     delete std::exchange(fSidebarView, nullptr);
+    // sidePanel.onClosed (#389).
+    auto* tab = ActiveTab();
+    fWebKitContext->NotifyExtensionUIEvent(fSidebarExtension.c_str(), "sidePanel.closed", nlohmann::json{{"url", url}}.dump().c_str(),
+        tab ? tab->view : nullptr);
     fSidebarExtension.clear();
+    if (!fClosingWindow) SaveSession();
     if (!fSidebar->IsHidden(fSidebar)) fSidebar->Hide();
     UpdateSplitters();
 }
@@ -5495,6 +5665,8 @@ void BrowserWindow::SaveSession()
     for (const auto& group : fTabGroups) session.groups.push_back({group.title, group.color, group.collapsed});
     if (session.groups.empty()) session.tabGroups.clear();
     session.tilings = SessionTilings();
+    // An open sidebar opens again with the window (#389).
+    session.sidebar = fSidebarExtension.empty() ? fRestoreSidebar : fSidebarExtension;
 #endif
 #if SUMMIT_MODERN_WEBKIT
     const BRect frame = fMobile ? fDesktopFrame : fFullScreenTab ? fBeforeFullScreen : Frame();
@@ -5626,7 +5798,26 @@ void BrowserWindow::MessageReceived(BMessage* message)
         case kActivateExtensionAction: ActivateExtensionAction(*message); break;
         case kPreloadExtensionAction: PreloadExtensionAction(*message); break;
         case kShowExtensionActions: ShowExtensionActions(); break;
-        case kExtensionActionMenu: ShowExtensionActionMenu(*message); break;
+        case kExtensionActionMenu: {
+            // The extension's own items first (#374).
+            const char* identity = message->GetString("extension_identifier", "");
+            auto* tab = ActiveTab();
+            RequestExtensionMenu(*message, identity, "action", tab ? tab->view : nullptr, message->GetBool("page_action", false));
+            break;
+        }
+        case B_WEBKIT_EXTENSION_MENU: ExtensionMenuReceived(*message); break;
+        case B_COLORS_UPDATED:
+            // theme.onUpdated (#392): the colours windows draw with changed.
+            if (fExtensionsEnabled) fWebKitContext->NotifyExtensionUIEvent(nullptr, "theme.changed", ExtensionThemeColorsJSON().c_str());
+            BrowserWindowBase::MessageReceived(message);
+            break;
+        case kExtensionBrowserMenuItem:
+            // The menu's own window saw the click: its modifiers, a primary button.
+            fWebKitContext->PerformExtensionMenuItem(message->GetUInt64("token", 0), static_cast<uint32>(modifiers()), 0);
+            break;
+        case kExtensionBrowserMenuClosed: fWebKitContext->ExtensionMenuClosed(); break;
+        case kOpenExtensionOptions: OpenExtensionOptions(message->GetString("extension_identifier", "")); break;
+        case kOmniboxUpdate: OmniboxUpdate(*message); break;
         case B_WEBKIT_EXTENSION_ACTION_ACTIVATED:
             if (message->GetUInt64("identifier", 0) == fExtensionActionInvocation) {
                 fExtensionActionResultIdentifier = fExtensionActionInvocation;
@@ -5664,6 +5855,10 @@ void BrowserWindow::MessageReceived(BMessage* message)
             const bool typed = message->FindString("url", &url) != B_OK;
             const std::string target = typed ? AddressTarget() : std::string(url);
             NavigationTrace("window handles the address: %s", target.c_str());
+#if SUMMIT_MODERN_WEBKIT
+            // Enter in an extension's keyword mode: onInputEntered (#391).
+            if (typed && EnterOmnibox(-1, static_cast<uint32>(message->GetInt32("modifiers", 0)))) break;
+#endif
             HideSuggestions();
             if (auto* active = ActiveTab()) active->nextTransition = 2;
             Navigate(target);
@@ -5714,12 +5909,20 @@ void BrowserWindow::MessageReceived(BMessage* message)
             break;
         }
         case kAddressFocusCheck:
-            if (!fAddress->TextView()->IsFocus()) HideSuggestions();
+            if (!fAddress->TextView()->IsFocus()) {
+                HideSuggestions();
+#if SUMMIT_MODERN_WEBKIT
+                EndOmnibox(true);
+#endif
+            }
             if (fMobile) RefreshMobileEditing();
             break;
         case kSuggestionChosen: {
             const char* url = nullptr;
             if (message->FindString("url", &url) != B_OK || !fSuggestions->IsShowing()) break;
+#if SUMMIT_MODERN_WEBKIT
+            if (EnterOmnibox(message->GetInt32("index", -1), static_cast<uint32>(modifiers()))) break;
+#endif
             const std::string target = url;
             HideSuggestions();
             if (auto* active = ActiveTab()) active->nextTransition = 2;
@@ -5758,7 +5961,17 @@ void BrowserWindow::MessageReceived(BMessage* message)
         case kTorStateChanged: TorStateChanged(*message); break;
 #endif
         case kCloseWindow: PostMessage(B_QUIT_REQUESTED); break;
+#if SUMMIT_MODERN_WEBKIT
+        case kTabMenu: {
+            // The extensions' items for the clicked tab (#374), then the menu.
+            const auto* clicked = FindTabByID(message->GetInt64("id", 0));
+            if (fExtensionsEnabled && clicked && clicked->view) RequestExtensionMenu(*message, nullptr, "tab", clicked->view);
+            else ShowTabMenu(*message);
+            break;
+        }
+#else
         case kTabMenu: ShowTabMenu(*message); break;
+#endif
         case kTabListMenu: ShowTabListMenu(*message); break;
 #if SUMMIT_MODERN_WEBKIT
         case kBackForwardMenu: ShowBackForwardMenu(*message); break;
