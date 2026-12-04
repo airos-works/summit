@@ -1445,7 +1445,7 @@ public:
                 if (auto* window = dynamic_cast<summit::BrowserWindow*>(handler))
                     window->OpenDevToolsExtensionPages(message->GetInt64("tab", 0));
             } else if (auto* tools = dynamic_cast<summit::DevToolsWindow*>(handler))
-                tools->AddExtensionPanel(message->GetUInt64("panel", 0), message->GetString("title", ""), message->GetUInt64("command", 0));
+                tools->AddExtensionPanel(*message);
             if (looper) looper->Unlock();
             return;
         }

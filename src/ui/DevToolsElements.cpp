@@ -1089,7 +1089,15 @@ public:
                 if (valid) CopyToClipboard(DeclarationText(style.declarations[declaration]) + ";");
                 break;
             case kCopyRule: CopyToClipboard(RuleText(style)); break;
-            case kShowSource: fDOM.RequestSheetSource(block); break;
+            case kShowSource: {
+                // An extension's open-resource handler takes a sheet with an address.
+                const auto& blocks = fDOM.Styles().blocks;
+                if (fPanel.openResource && block >= 0 && static_cast<size_t>(block) < blocks.size() && !blocks[block].sourceURL.empty()
+                    && fPanel.openResource(blocks[block].sourceURL, std::max(0, blocks[block].line - 1)))
+                    break;
+                fDOM.RequestSheetSource(block);
+                break;
+            }
         }
         fHost.Sync();
     }

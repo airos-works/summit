@@ -10,7 +10,12 @@
 #include <string>
 #include <vector>
 
+class BBitmap;
+class BGroupView;
 class BMessageRunner;
+class BScrollView;
+class BTextControl;
+class BTextView;
 class BTabView;
 class BButton;
 class BWebKitContext;
@@ -40,9 +45,11 @@ public:
     uint64 ToolsIdentifier() const { return fToolsIdentifier; }
     static const char* Theme();
     // On the application thread with this window locked
-    // (kCreateDevToolsPanelOnApp): the page of a panel an extension created,
-    // in a tab of its own; answers the browser command.
-    void AddExtensionPanel(uint64 panel, const std::string& title, uint64 command);
+    // (kCreateDevToolsPanelOnApp: "panel", "title", "command", "icon" the
+    // tab's icon's bytes, "pane" for a sidebar pane's page): the page of a
+    // panel an extension created, in a tab of its own, or of a sidebar
+    // pane (setPage); answers the browser command.
+    void AddExtensionPanel(const BMessage& message);
     // Before Show(): the connection to the tab's page, whose messages are
     // announced to this window, and the page's target ("page-N") if it is
     // known, which the engine tells only the page's first connection.
@@ -75,6 +82,16 @@ private:
     void ExtensionEvents(const devtools::Changes& changes);
     void ExtensionResults();
     void ExtensionPanelState(const BMessage& message);
+    // Sidebar panes shown or hidden (their panel and their tab), the bar of
+    // the shown extension panel (its buttons and the search field).
+    void ExtensionSidebarState();
+    void UpdateExtensionBar();
+    // Answers an extension's sidebar, button and handler commands; false
+    // for other methods.
+    bool ExtensionUICommand(const std::string& method, const std::string& arguments, uint64 identifier);
+    // A resource the tools would open (a style sheet), for an extension's
+    // open-resource handler: true when one has it.
+    bool OpenResourceInExtension(const std::string& url, const std::string& type, int line);
     std::shared_ptr<BWebKitContext> fContext;
     uint64 fToolsIdentifier;
     struct ExtensionPage {
@@ -90,6 +107,41 @@ private:
         bool loaded = false;
     };
     std::vector<ExtensionPanel> fExtensionPanels;
+    // Extensions' sidebar panes: tabs of the Elements panel's side or the
+    // Sources panel's; an object or expression's value as text, or a page.
+    struct ExtensionPane {
+        uint64 pane;
+        std::string title;
+        bool sources;
+        BGroupView* holder;
+        BScrollView* textScroll;
+        BTextView* text;
+        BWebKitView* page = nullptr;
+        bool loaded = false;
+    };
+    std::vector<ExtensionPane> fExtensionPanes;
+    ExtensionPane* FindPane(uint64 pane);
+    std::set<uint64> fShownPanes;
+    // Extension panels' status bar buttons, shown while their panel is.
+    struct ExtensionButton {
+        uint64 button;
+        uint64 panel;
+        BButton* view;
+        bool shown = true;
+        bool icon = false;
+    };
+    std::vector<ExtensionButton> fExtensionButtons;
+    BGroupView* fExtensionBar;
+    BTextControl* fExtensionSearch;
+    bool fExtensionBarShown = true;
+    std::string fSearchTold;
+    // Sidebar panes' expressions being evaluated: the session's serial, the
+    // command's identifier and the pane.
+    std::map<uint64_t, std::pair<uint64, uint64>> fPaneEvaluations;
+    // Extensions with an open-resource handler (panels.setOpenResourceHandler).
+    int fOpenResourceHandlers = 0;
+    std::string fThemeTold;
+    bool fProfilingTold = false;
     BView* fExtensionPageHolder;
     // The panel extensions were told is shown (0: none).
     uint64 fShownExtensionPanel = 0;
@@ -103,6 +155,8 @@ private:
         uint64 command;
         std::string url;
         bigtime_t deadline;
+        int line = 0;
+        int column = 0;
     };
     std::vector<PendingResource> fPendingResources;
     bool OpenResource(const std::string& url, std::string& error);
