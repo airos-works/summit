@@ -1,0 +1,24 @@
+{
+  "manifest_version": 3,
+  "name": "Summit scripts fixture (Firefox MV3)",
+  "version": "1.0",
+  "description": "contentScripts.register() in a Firefox Manifest V3 package, background service_worker+scripts choice, commands without the 4-shortcut limit, incognito not_allowed (#365, #379).",
+  "browser_specific_settings": {"gecko": {"id": "scripts-ff3@summit.test"}},
+  "incognito": "not_allowed",
+  "permissions": ["scripting"],
+  "host_permissions": ["http://localhost/*"],
+  "background": {"scripts": ["bg.js"], "service_worker": "sw.js"},
+  "commands": {
+    "c1": {"suggested_key": {"default": "Ctrl+Shift+1"}, "description": "one"},
+    "c2": {"suggested_key": {"default": "Ctrl+Shift+2"}, "description": "two"},
+    "c3": {"suggested_key": {"default": "Ctrl+Shift+3"}, "description": "three"},
+    "c4": {"suggested_key": {"default": "Ctrl+Shift+4"}, "description": "four"},
+    "c5": {"suggested_key": {"default": "Ctrl+Shift+5"}, "description": "five"}
+  },
+  "sandbox": {"pages": ["sandbox.html"]},
+  "content_security_policy": {"sandbox": "sandbox allow-scripts; script-src 'self' 'unsafe-inline' 'unsafe-eval'"},
+  "cross_origin_embedder_policy": {"value": "require-corp"},
+  "cross_origin_opener_policy": {"value": "same-origin"},
+  "protocol_handlers": [{"protocol": "magnet", "name": "Scripts fixture magnets", "uriTemplate": "/magnet.html?u=%s"}],
+  "chrome_url_overrides": {"history": "history.html"}
+}

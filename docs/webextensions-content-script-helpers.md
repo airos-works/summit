@@ -99,11 +99,33 @@ says.
 - `allowCrossOriginArguments` is ignored: arguments pass as they are.
 - `exportFunction` into a scope that is not the page's (an extension-world
   object) also works, and is pointless.
-- They exist for every extension, not only Firefox packages: the engine does
-  not know where a package came from. A Chrome extension that tests
-  `typeof cloneInto` to detect Firefox will think it runs in Firefox.
-- `wrappedJSObject`'s getter still returns plain values only, so
-  `window.wrappedJSObject.someObject` stays `undefined`.
+- Since #382 they exist only for packages that are not Chrome's
+  (`webExtensionPackageFamily()`: a Chrome ID, a manifest `key`,
+  `minimum_chrome_version` or the Web Store's `update_url` make a Chrome
+  package); Chrome builds test `typeof cloneInto` to detect Firefox.
+
+## wrappedJSObject, XPCNativeWrapper, content (#382)
+
+`window.wrappedJSObject`, and `wrappedJSObject` on every node (documents
+included) and event, is a membrane over the page's own object, built in the
+content script's world by the same factory as the helpers:
+
+- reads give the page's values; its objects and functions come back behind
+  the same membrane (one proxy per object), so `wrappedJSObject.pageFn(1, 2)`
+  and `document.wrappedJSObject.querySelector(...)` work;
+- what goes into the page (written properties, call arguments, `this`)
+  becomes the page's own object: membrane proxies are unwrapped, page-world
+  objects pass, DOM nodes and windows become the page's wrappers, functions
+  become exported functions (one per function, so `removeEventListener`
+  works), anything else is cloned (`cloneInto` with `wrapReflectors`);
+- an exception the page throws comes back behind the membrane.
+
+So nothing of the content script's world reaches the page, as with Firefox's
+waived Xrays plus `exportFunction`. `XPCNativeWrapper(x)` gives this world's
+wrapper of a page node or window, `XPCNativeWrapper.unwrap(x)` its
+`wrappedJSObject`. `content` is the content script's window, whose `fetch`,
+`XMLHttpRequest` and `WebSocket` already act as the page's (WebKit's content
+scripts share the page's origin).
 
 ## Checked
 

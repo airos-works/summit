@@ -1174,7 +1174,20 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
             if (IsClosing()) return false;
             const auto* tab = ActiveTab();
             return !id ? source.empty() : tab && tab->id == id && tab->url == source;
-        }, [this](const std::string& url) { if (ActiveTab()) Navigate(url); else CreateTab(url); },
+        }, [this](const std::string& url) {
+            const auto* tab = ActiveTab();
+            if (!tab) { CreateTab(url); return; }
+#if SUMMIT_MODERN_WEBKIT
+            // An extension's protocol_handlers page (#379) needs the privileged
+            // view an extension page gets: a web tab's view cannot load it.
+            if (summit::IsExtensionPageURL(url) && (!summit::IsExtensionPageURL(tab->url)
+                || url.substr(0, url.find('/', 19)) != tab->url.substr(0, tab->url.find('/', 19)))) {
+                ReplaceTabView(*tab, url);
+                return;
+            }
+#endif
+            Navigate(url);
+        },
         [this](const std::string& error) { ShowError(error); });
     AddHandler(fProtocolHandlers.get());
 #if SUMMIT_MODERN_WEBKIT
@@ -4848,6 +4861,10 @@ std::string BrowserWindow::DisplayURL(const std::string& url) const
 }
 std::string BrowserWindow::HomeAddress() const
 {
+    // An extension's chrome_settings_overrides.homepage (#379).
+    if (!fPrivate) {
+        if (auto page = fShared->GetExtensionOverrides().homepage; !page.empty()) return page;
+    }
     const auto home = fShared->Read([](const Profile& profile) { return profile.homeURL; });
     return home.empty() ? "summit:home" : home;
 }
@@ -6250,8 +6267,18 @@ void BrowserWindow::MessageReceived(BMessage* message)
             break;
         }
 #endif
-        case kShowBookmarks: ShowBookmarkQuery(0); break;
-        case kShowHistory: ShowInternalPage(kHistoryPage); break;
+        case kShowBookmarks: {
+            // An extension's chrome_url_overrides.bookmarks page (#379), outside private windows.
+            const auto page = fPrivate ? std::string() : fShared->GetExtensionOverrides().bookmarks;
+            if (page.empty()) ShowBookmarkQuery(0);
+            else ShowInternalPage(page);
+            break;
+        }
+        case kShowHistory: {
+            const auto page = fPrivate ? std::string() : fShared->GetExtensionOverrides().history;
+            ShowInternalPage(page.empty() ? std::string(kHistoryPage) : page);
+            break;
+        }
         case kShowPrivacyReport: ShowInternalPage(kPrivacyReportPage); break;
         case kShowExtensions: be_app->PostMessage(kShowExtensions); break;
 #if SUMMIT_MODERN_WEBKIT

@@ -1,0 +1,10 @@
+{
+  "manifest_version": 2,
+  "name": "Summit scripts fixture (Chrome MV2)",
+  "version": "1.0",
+  "description": "Chrome's deprecated extension.sendRequest/onRequest/lastError/getExtensionTabs and uncloneable tabs.executeScript results (#365, #369).",
+  "minimum_chrome_version": "90",
+  "permissions": ["tabs", "http://localhost/*"],
+  "background": {"scripts": ["bg.js"], "persistent": true},
+  "content_scripts": [{"matches": ["http://localhost/plain.html"], "js": ["cs.js"]}]
+}

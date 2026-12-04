@@ -30,12 +30,12 @@ bool IsExternalScheme(std::string_view scheme)
 {
     if (URLScheme(std::string(scheme) + ':') != scheme) return false;
     constexpr std::array blocked {"http", "https", "file", "about", "data", "blob", "javascript",
-        "webkit-extension", "chrome-extension", "summit", "filesystem", "view-source"};
+        "webkit-extension", "chrome-extension", "moz-extension", "summit", "filesystem", "view-source"};
     return std::find(blocked.begin(), blocked.end(), scheme) == blocked.end();
 }
 bool IsExtensionPageURL(std::string_view url)
 {
-    return url.starts_with("webkit-extension:") || url.starts_with("chrome-extension:");
+    return url.starts_with("webkit-extension:") || url.starts_with("chrome-extension:") || url.starts_with("moz-extension:");
 }
 bool IsWebHandlerScheme(std::string_view scheme)
 {
@@ -90,6 +90,9 @@ bool ValidProtocolHandler(std::string_view scheme, const ProtocolHandler& handle
     if (!IsExternalScheme(scheme) || handler.target.empty() || handler.target.size() > 65536
         || Controls(handler.target)) return false;
     if (handler.kind == "app") return handler.target.front() == '/' && handler.target.size() <= 4096 && handler.origin.empty();
+    if (handler.kind == "extension")
+        return IsWebHandlerScheme(scheme) && handler.target.find("%s") != std::string::npos
+            && (IsExtensionPageURL(handler.target) || ProtocolOrigin(handler.target).size());
     if (handler.kind != "web" || !IsWebHandlerScheme(scheme) || handler.target.find("%s") == std::string::npos) return false;
     const auto origin = ProtocolOrigin(handler.target);
     return !origin.empty() && origin == handler.origin;
@@ -97,7 +100,7 @@ bool ValidProtocolHandler(std::string_view scheme, const ProtocolHandler& handle
 std::string ProtocolHandlerURL(const ProtocolHandler& handler, std::string_view input)
 {
     const auto scheme = URLScheme(input);
-    if (handler.kind != "web" || !ValidProtocolHandler(scheme, handler)) return {};
+    if ((handler.kind != "web" && handler.kind != "extension") || !ValidProtocolHandler(scheme, handler)) return {};
     std::string url(input);
     // URL credentials must not be passed on to a registered website.
     if (url.substr(scheme.size(), 3) == "://") {

@@ -8,11 +8,12 @@ installed but ran nothing: it found no `chrome.userScripts`.
 
 | API | Behaviour |
 | --- | --- |
-| `userScripts.register(scripts)` | `id`, `matches` (required), `excludeMatches`, `includeGlobs`, `excludeGlobs`, `js` (`{file}` or `{code}` sources, in order), `runAt`, `allFrames`, `world` (`USER_SCRIPT`, the default, or `MAIN`) |
+| `userScripts.register(scripts)` | `id`, `matches` (required), `excludeMatches`, `includeGlobs`, `excludeGlobs`, `js` (`{file}` or `{code}` sources, in order), `runAt`, `allFrames`, `world` (`USER_SCRIPT`, the default, or `MAIN`), `worldId` |
 | `userScripts.update(scripts)` | merges the given fields into existing scripts |
 | `userScripts.unregister(filter?)` / `getScripts(filter?)` | by `ids`, or all user scripts; content scripts of `scripting` are unaffected |
-| `userScripts.configureWorld()` / `resetWorldConfiguration()` / `getWorldConfigurations()` | kept and reported; see the world below |
-| `runtime.onUserScriptMessage` / `onUserScriptConnect` | present, never fired; see the world below |
+| `userScripts.configureWorld()` / `resetWorldConfiguration()` / `getWorldConfigurations()` | kept by the browser process (`UserScriptWorlds.json` in the extension's storage) and applied: `messaging`, and `csp` for `eval` (#381) |
+| `userScripts.execute(injection)` | `target`, `js`, `world`, `worldId`, `injectImmediately`; frame results as `scripting.executeScript()` |
+| `runtime.onUserScriptMessage` / `onUserScriptConnect` | messages and ports from user scripts whose world has `messaging` |
 
 The namespace needs the `userScripts` permission, which Summit now accepts at
 install ("Run user scripts you add on permitted sites"). Chrome additionally
@@ -35,17 +36,25 @@ and `userScripts` sees only them.
   they survive a restart (loaded with the `userScripts` permission).
 - Inline code becomes `WebCore::UserScript` text with a
   `webkit-extension://…/__userscripts__/<id>/<n>.js` URL.
-- **Globs.** User content patterns cannot express globs (`*` any run of
-  characters, `?` one, over the whole URL), so a script with `includeGlobs` or
-  `excludeGlobs` is wrapped in a function that checks `location.href` first.
-  Tampermonkey's `@include` rules arrive as globs.
-- **The `USER_SCRIPT` world is the extension's content script world.** Chrome
-  gives user scripts a world of their own, whose `runtime.sendMessage` reaches
-  `runtime.onUserScriptMessage`. Here their messages reach `runtime.onMessage`
-  and `onConnect`. Tampermonkey registers the same listener on both events, so
-  this is enough for its `GM_*` calls; an extension that listens only to
-  `onUserScriptMessage` would not hear its scripts. `configureWorld({csp})`
-  is not applied.
+- **Globs.** WebCore applies `includeGlobs` and `excludeGlobs` itself (#365):
+  they travel in the user script's allow and block lists as
+  `summit-include-glob:` / `summit-exclude-glob:` entries, which
+  `UserContentURLPattern::matchesPatterns()` matches over the whole URL (`*`
+  any run of characters, `?` one). Tampermonkey's `@include` rules arrive as
+  globs. Manifest `content_scripts` globs use the same path.
+- **USER_SCRIPT worlds (#381).** Each `worldId` (none: the default world) is a
+  content world of its own, named
+  `WebExtensionUserScript-<extension>\n<m|->\n<e|->\n<worldId>`
+  (`Shared/Extensions/WebExtensionUserScriptWorld.h`): the flags are the
+  world's configuration (messaging, eval allowed). The web process gives such
+  a world no extension APIs; with `messaging` it gets `chrome.runtime` /
+  `browser.runtime` with only `id`, `sendMessage()` and `connect()`, bound to
+  a content-script namespace the scripts cannot reach. Their messages carry
+  `sender.userScriptWorldId` and reach `runtime.onUserScriptMessage` /
+  `onUserScriptConnect` only. A `csp` whose `script-src` (or `default-src`)
+  lacks `'unsafe-eval'` turns `eval` off in that world; other directives are
+  not applied. A configuration change re-registers the user scripts, so new
+  documents get the new world; open documents keep the old one.
 - **Service worker startup.** Summit runs extension service workers on the
   main thread, and `importScripts()` cycles the main run loop while the
   worker's script is still running. That cycle used to run the worker's
@@ -57,6 +66,23 @@ and `userScripts` sees only them.
   JavaScript is on the stack.
 - The extension bindings generator now renames static callbacks whose
   JavaScript names are C++ keywords (`register` → `registerCallback`).
+
+- **`userScripts.execute()`** runs through the `scripting.executeScript()`
+  path in the user script world. The web process checks that a content
+  script world is still the extension's before it runs a script; a user
+  script world is not that world, so it is neither checked against it nor
+  recorded as it (`WebExtensionTabScriptExecution.cpp`).
+- **Configurations** live in the UI process, in `UserScriptWorlds.json` in the
+  extension's storage directory, so they survive worker and extension
+  restarts.
+
+**Checked (4 Dec 2026, X399, engine scripts10, fixture
+`tests/fixtures/extensions/scripts/cr`):** the default world has no
+`chrome` and allows `eval`; a `script-src 'self'` world blocks `eval`; a
+`messaging` world has exactly `runtime.id`, `sendMessage` and `connect`, and
+`onUserScriptMessage` / `onUserScriptConnect` answer, also on a page with a
+strict CSP; configurations survive disabling and enabling the extension;
+`execute()` returns results in the default, `messaging` and `MAIN` worlds.
 
 ## Test recipe
 

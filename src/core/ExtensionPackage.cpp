@@ -1,4 +1,5 @@
 #include "ExtensionPackage.h"
+#include "Protocol.h"
 #include <nlohmann/json.hpp>
 #include <algorithm>
 #include <array>
@@ -474,6 +475,58 @@ void ExtractArchiveFolder(const fs::path& path, const std::string& folder, const
     }
     if (!fs::is_regular_file(destination / "manifest.json", error))
         throw std::runtime_error("The Safari extension has no manifest.json");
+}
+
+ExtensionOverrides ParseExtensionOverrides(const std::string& text, const std::string& baseURL)
+{
+    ExtensionOverrides result;
+    std::string source = text;
+    if (source.compare(0, 3, "\xEF\xBB\xBF") == 0) source.erase(0, 3);
+    const auto manifest = nlohmann::json::parse(source, nullptr, false, true);
+    if (!manifest.is_object() || baseURL.empty() || baseURL.back() != '/') return result;
+    // An extension path, or (for the homepage) an http(s) address.
+    auto resolve = [&](const nlohmann::json& value, bool web) -> std::string {
+        if (!value.is_string()) return {};
+        auto text = value.get<std::string>();
+        if (text.empty() || text.size() > 4096 || text.find_first_of("\r\n") != std::string::npos) return {};
+        // Anything with a scheme ("https:", "javascript:") is an address.
+        const auto colon = text.find(':');
+        if (colon != std::string::npos && colon < text.find_first_of("/?#"))
+            return web && (text.starts_with("https://") || text.starts_with("http://")) ? text : std::string();
+        while (!text.empty() && text.front() == '/') text.erase(0, 1);
+        return baseURL + text;
+    };
+    if (const auto overrides = manifest.find("chrome_url_overrides"); overrides != manifest.end() && overrides->is_object()) {
+        if (overrides->contains("bookmarks")) result.bookmarks = resolve(overrides->at("bookmarks"), false);
+        if (overrides->contains("history")) result.history = resolve(overrides->at("history"), false);
+    }
+    if (const auto settings = manifest.find("chrome_settings_overrides"); settings != manifest.end() && settings->is_object()
+        && settings->contains("homepage"))
+        result.homepage = resolve(settings->at("homepage"), true);
+    if (const auto handlers = manifest.find("protocol_handlers"); handlers != manifest.end() && handlers->is_array()) {
+        for (const auto& handler : *handlers) {
+            if (!handler.is_object() || !handler.contains("protocol") || !handler["protocol"].is_string()) continue;
+            auto scheme = handler["protocol"].get<std::string>();
+            std::transform(scheme.begin(), scheme.end(), scheme.begin(), [](unsigned char c) { return std::tolower(c); });
+            auto url = handler.contains("uriTemplate") ? resolve(handler["uriTemplate"], true) : std::string();
+            if (url.find("%s") == std::string::npos || !IsWebHandlerScheme(scheme)) continue;
+            const auto name = handler.contains("name") && handler["name"].is_string() ? handler["name"].get<std::string>() : std::string();
+            result.protocolHandlers.push_back({scheme, name, url});
+        }
+    }
+    return result;
+}
+
+std::string ExtensionManifestString(const fs::path& package, const std::string& key)
+{
+    const auto text = ReadExtensionPackageFile(package, "manifest.json", 1024 * 1024);
+    if (!text) return {};
+    std::string source = *text;
+    if (source.compare(0, 3, "\xEF\xBB\xBF") == 0) source.erase(0, 3);
+    const auto manifest = nlohmann::json::parse(source, nullptr, false, true);
+    if (!manifest.is_object()) return {};
+    const auto value = manifest.find(key);
+    return value != manifest.end() && value->is_string() ? value->get<std::string>() : std::string();
 }
 
 std::string ExtensionIconData(const fs::path& package, int size)

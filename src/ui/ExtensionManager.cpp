@@ -48,7 +48,7 @@ public:
     explicit Item(const BMessage& entry)
         : identifier(field(entry, "identifier")), name(field(entry, "name")), version(field(entry, "version"))
         , error(field(entry, "error")), notice(field(entry, "notice")), package(field(entry, "package"))
-        , source(field(entry, "source")), updateNote(field(entry, "update_note")), optionsURL(field(entry, "options_url"))
+        , source(field(entry, "source")), updateNote(field(entry, "update_note")), optionsURL(field(entry, "options_url")), baseURL(field(entry, "base_url"))
     {
         entry.FindBool("enabled", &enabled);
         entry.FindBool("loaded", &loaded);
@@ -109,9 +109,9 @@ public:
         owner->DrawString(label.String(), BPoint(left, frame.top + std::floor((frame.Height() + 1 + height.ascent - height.descent) / 2)));
     }
     static float IconSize() { return std::round(24 * Scale()); }
-    std::string identifier, name, version, error, notice, package, source, updateNote, optionsURL;
+    std::string identifier, name, version, error, notice, package, source, updateNote, optionsURL, baseURL;
     bool enabled = false, loaded = false, installed = true, pinned = true, privateBrowsing = false;
-    bool autoUpdate = true, updateWaiting = false;
+    bool autoUpdate = true, updateWaiting = false, privateNotAllowed = false;
     int64 updated = 0;
     std::shared_ptr<BBitmap> icon;
 };
@@ -240,6 +240,7 @@ void ExtensionManager::Apply(const BMessage& state)
     BMessage entry;
     int32 selection = -1;
     std::map<std::string, std::shared_ptr<BBitmap>> icons;
+    std::map<std::string, std::string> incognitoModes;
     for (int32 i = 0; state.FindMessage("entry", i, &entry) == B_OK; ++i) {
         auto* item = new Item(entry);
         // Icons are read from the package once (until it is replaced).
@@ -247,10 +248,16 @@ void ExtensionManager::Apply(const BMessage& state)
         auto known = fIcons.find(key);
         item->icon = known != fIcons.end() ? known->second : LoadIcon(item->package);
         icons[key] = item->icon;
+        // "incognito": "not_allowed" (Multi-Account Containers) never runs in private windows.
+        auto incognito = fIncognito.find(key);
+        item->privateNotAllowed = (incognito != fIncognito.end() ? incognito->second
+            : summit::ExtensionManifestString(item->package, "incognito")) == "not_allowed";
+        incognitoModes[key] = item->privateNotAllowed ? "not_allowed" : "";
         fList->AddItem(item);
         if (item->identifier == identifier) selection = i;
     }
     fIcons = std::move(icons);
+    fIncognito = std::move(incognitoModes);
     // Manage Extension on a store page asked for this one.
     bool chosen = false;
     if (!fSelect.empty())
@@ -295,8 +302,8 @@ void ExtensionManager::Render()
     fToggle->SetLabel(item && (item->loaded || item->enabled) ? "Disable" : "Enable");
     fPinned->SetEnabled(fReady && !fBusy && item);
     fPinned->SetValue(item && item->pinned ? B_CONTROL_ON : B_CONTROL_OFF);
-    fPrivate->SetEnabled(fReady && !fBusy && item && item->installed);
-    fPrivate->SetValue(item && item->privateBrowsing ? B_CONTROL_ON : B_CONTROL_OFF);
+    fPrivate->SetEnabled(fReady && !fBusy && item && item->installed && !item->privateNotAllowed);
+    fPrivate->SetValue(item && item->privateBrowsing && !item->privateNotAllowed ? B_CONTROL_ON : B_CONTROL_OFF);
     fAutoUpdate->SetEnabled(fReady && !fBusy && item && item->installed && !item->source.empty());
     fAutoUpdate->SetValue(item && item->autoUpdate && !item->source.empty() ? B_CONTROL_ON : B_CONTROL_OFF);
     fCheckUpdates->SetEnabled(fReady && !fBusy && !fChecking);
@@ -333,6 +340,16 @@ void ExtensionManager::Render()
         if (!item->error.empty()) body += "\n\n" + ExtensionDisplayText(item->error);
         if (!item->notice.empty()) body += "\n\n" + ExtensionDisplayText(item->notice);
         if (!item->updateNote.empty()) body += "\n\n" + item->updateNote;
+        // A Chrome extension installed before Summit gave Chrome IDs
+        // chrome-extension:// addresses keeps the old one, which its saved
+        // data belongs to (#380): reinstalling moves it.
+        if (item->baseURL.starts_with("webkit-extension://")) {
+            const bool chromeID = item->identifier.size() == 32 && std::all_of(item->identifier.begin(), item->identifier.end(),
+                [](char c) { return c >= 'a' && c <= 'p'; });
+            if (chromeID)
+                body += "\n\nThis extension still uses its old address (webkit-extension://). Pages of its own that expect "
+                    "chrome-extension:// may not work. To move it, remove it and add it again; its saved data is not kept.";
+        }
         body += "\n\nRemoving it deletes it with its settings and the data it saved. Disabling it keeps them.";
         fDetails->SetText(body.c_str());
     } else {

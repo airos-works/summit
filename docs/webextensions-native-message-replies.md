@@ -18,6 +18,13 @@ second `toJSON`, and a reentrant reply during serialization cannot replace
 the first response. The function has normal JavaScript function behavior,
 including `call`, `apply`, `bind` and promise fulfillment.
 
+Since #369 (December 2026) a process whose listeners got the message but
+none answered replies `"\x01L"`, and a listener promise that rejects replies
+`"\x01E" + message` (`WebExtensionMessageReplyMarkers.h`). The browser
+process (`RuntimeMessageRepliesHaiku`) rejects the sender with that message,
+or with "Could not establish connection. Receiving end does not exist." when
+no process had a listener; `tabs.sendMessage` does the same.
+
 A null completion string means no listener replied. Explicit `undefined`,
 an unserializable value, or a reply exceeding the upstream limit produces a
 non-null empty string. The limit is 64 × 1024² serialized UTF-16 code units,
@@ -27,8 +34,8 @@ throwing `toJSON` methods.
 
 The thenable adapter retains the receiver and method across allocation,
 creates separate fulfillment/rejection functions, and returns exceptions
-from property access or invocation to the dispatcher. Rejection does not
-produce a message reply. A callback retained by a thenable remains usable
+from property access or invocation to the dispatcher. Rejection now produces the
+error reply above. A callback retained by a thenable remains usable
 even if that thenable subsequently throws. Forced garbage collection of a
 retained bound callback and destruction of an unanswered context are tested.
 

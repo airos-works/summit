@@ -46,8 +46,23 @@ today; hard-coding the scheme does not.
 ## Not covered
 
 Moving an installed extension to the new address (it would need copying its
-website data from one origin to the other), and Firefox's
-`moz-extension://` (Firefox builds compare with `runtime.getURL`).
+website data from one origin to the other). Extensions > details now tells
+the user of a Chrome extension still on `webkit-extension://` to remove and
+re-add it (its data is not kept).
+
+## moz-extension:// (#380)
+
+Firefox packages (`webExtensionPackageFamily()`: a gecko block in
+`browser_specific_settings`/`applications`, or an `@`/`{UUID}` id) get
+`moz-extension://<uuid>/` on their first load, `<uuid>` being the random
+per-install identifier `webkit-extension://` used (lowercased), saved with
+the rest of the base URL so it stays stable for the install
+(`WebExtensionController::restoreNativeBaseURL`). The scheme is registered
+everywhere `chrome-extension` is (WebProcess, WebView/WebKitContext, the
+network process's curl task, `CachedScriptFetcher`) and accepted by match
+patterns; the app treats it as an extension page (`IsExtensionPageURL`,
+`ResolveAddress`, blocked as an external scheme). Firefox packages installed
+before keep `webkit-extension://`.
 
 ## As implemented
 

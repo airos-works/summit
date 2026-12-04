@@ -168,6 +168,8 @@ int main()
         == "webkit-extension://12345678-1234-4234-8234-123456789abc/view.html?kind=tab");
     CHECK(ResolveAddress("WEBKIT-EXTENSION://12345678-1234-4234-8234-123456789abc/options.html").url
         == "webkit-extension://12345678-1234-4234-8234-123456789abc/options.html");
+    CHECK(ResolveAddress("moz-extension://12345678-1234-4234-8234-123456789abc/options.html").url
+        == "moz-extension://12345678-1234-4234-8234-123456789abc/options.html");
     CHECK(ResolveAddress("/boot/home/test.html").url == "file:///boot/home/test.html");
     CHECK(ResolveAddress("/").url == "file:///");
     CHECK(ResolveAddress("/boot/home/a #?%/café.html").url == "file:///boot/home/a%20%23%3F%25/caf%C3%A9.html");
@@ -197,7 +199,8 @@ int main()
     CHECK(URLScheme("1mail:bad").empty() && URLScheme("mail to:bad").empty());
     CHECK(URLScheme("mailto:bad\naddress").empty());
     CHECK(!IsExternalScheme("javascript") && !IsExternalScheme("https") && !IsExternalScheme("file"));
-    CHECK(!IsExternalScheme("chrome-extension") && !IsExternalScheme("webkit-extension"));
+    CHECK(!IsExternalScheme("chrome-extension") && !IsExternalScheme("webkit-extension") && !IsExternalScheme("moz-extension"));
+    CHECK(IsExtensionPageURL("moz-extension://12345678-1234-4234-8234-123456789abc/popup.html"));
     CHECK(IsExtensionPageURL("chrome-extension://abcdefghijklmnopabcdefghijklmnop/ask.html")
         && IsExtensionPageURL("webkit-extension://abc/page.html") && !IsExtensionPageURL("https://chrome-extension.example/"));
     CHECK(ResolveAddress("chrome-extension://abcdefghijklmnopabcdefghijklmnop/ask.html?aid=1").url
@@ -218,6 +221,10 @@ int main()
     CHECK(!ValidProtocolHandler("mailto", {"web", "javascript:alert('%s')", mail.origin}));
     CHECK(!ValidProtocolHandler("mailto", {"web", "https://mail.example/", mail.origin}));
     CHECK(!ValidProtocolHandler("mailto", {"app", "relative", ""}));
+    CHECK(ValidProtocolHandler("magnet", {"extension", "moz-extension://1234/open.html?u=%s", "Torrents"}));
+    CHECK(!ValidProtocolHandler("magnet", {"extension", "moz-extension://1234/open.html", "Torrents"}));
+    CHECK(ProtocolHandlerURL({"extension", "moz-extension://1234/open.html?u=%s", "Torrents"}, "magnet:?xt=1")
+        == "moz-extension://1234/open.html?u=magnet%3A%3Fxt%3D1");
     CHECK(!ValidProtocolHandler("mailto", {"app", "/boot/apps/Mail\n", ""}));
     CHECK(ProtocolHandlerURL(mail, "mailto:café@example.com?subject=A&B")
         == "https://mail.example/compose?url=mailto%3Acaf%C3%A9%40example.com%3Fsubject%3DA%26B&other=%s");

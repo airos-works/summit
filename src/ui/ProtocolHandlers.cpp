@@ -89,16 +89,22 @@ void ProtocolHandlers::Open(const std::string& url, int64 tab, const std::string
         request.handler = *saved;
         entry_ref ref;
         // A link no click asked for is confirmed even for a remembered choice.
-        if (askAlways && (saved->kind == "web" || Application(saved->target, ref))) {
+        if (askAlways && (saved->kind == "web" || saved->kind == "extension" || Application(saved->target, ref))) {
             fRequest = std::move(request);
             Confirm();
             return;
         }
-        if (saved->kind == "web") { Launch(request); return; }
+        if (saved->kind == "web" || saved->kind == "extension") { Launch(request); return; }
         if (Application(saved->target, ref)) { Launch(request); return; }
         // A moved or removed application gets a fresh chooser.
     }
     request.handler = Recommended(scheme);
+    // An extension's protocol_handlers page (#379), outside private windows.
+    if (!fPrivate) {
+        const auto handlers = fProfile->GetExtensionOverrides().protocolHandlers;
+        if (const auto found = handlers.find(scheme); found != handlers.end())
+            request.handler = {"extension", found->second.second, found->second.first};
+    }
     fRequest = std::move(request);
     Confirm();
 }
@@ -145,7 +151,8 @@ void ProtocolHandlers::Confirm()
         auto source = ProtocolOrigin(request.source);
         text = source.empty() ? "Open this link in another application?\n\n" : source + " wants to open a link in another application.\n\n";
         text += request.url.substr(0, 500) + (request.url.size() > 500 ? "…" : "") + "\n\n";
-        if (!request.handler.target.empty()) text += "Application: " + AppName(request.handler.target) + "\n\n";
+        if (request.handler.kind == "extension") text += "Extension: " + request.handler.origin + "\n\n";
+        else if (!request.handler.target.empty()) text += "Application: " + AppName(request.handler.target) + "\n\n";
         else text += "Choose an application for " + request.scheme + ": links.\n\n";
         text += fPrivate ? "Your choice lasts for this private window."
             : "Summit will remember your choice. Change it in Preferences › Link Handlers.";
@@ -173,9 +180,11 @@ void ProtocolHandlers::Choose()
 void ProtocolHandlers::Launch(const Request& request)
 {
     if (!fCheck(request.tab, request.source)) return;
-    if (request.handler.kind == "web") {
+    if (request.handler.kind == "web" || request.handler.kind == "extension") {
         const auto url = ProtocolHandlerURL(request.handler, request.url);
         if (!url.empty()) fNavigate(url);
+        // Opening a link with an extension remembers it like an application.
+        if (!url.empty() && request.handler.kind == "extension") Save(request);
         return;
     }
     entry_ref ref;
