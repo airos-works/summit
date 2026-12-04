@@ -6,6 +6,7 @@
 
 #include "core/Address.h"
 #include "core/HistoryVisits.h"
+#include "core/LinkPrivacy.h"
 #include "core/PageLanguage.h"
 #include <algorithm>
 #include <cctype>
@@ -257,9 +258,153 @@ BrowserDataAnswer ExtensionHistoryCommand(ProfileStore& store, const std::string
         store.ClearHistory();
         removed(true, { });
         respond(nullptr);
+    } else if (method == "topSites") {
+        // chrome.topSites.get and Firefox's topSites.get (#394): the web
+        // pages visited most, then most recently. Firefox's options: limit
+        // (default 12), onePerDomain (default true).
+        const size_t limit = static_cast<size_t>(std::clamp(arguments.value("limit", 12.0), 1.0, 100.0));
+        const bool onePerDomain = arguments.value("onePerDomain", true);
+        std::vector<const PageRecord*> pages;
+        auto items = nlohmann::json::array();
+        store.Read([&](const Profile& profile) {
+            for (const auto& page : profile.history) {
+                if (page.url.rfind("http://", 0) && page.url.rfind("https://", 0)) continue;
+                pages.push_back(&page);
+            }
+            std::stable_sort(pages.begin(), pages.end(), [](const PageRecord* a, const PageRecord* b) {
+                const int aVisits = std::max(a->visits, 1), bVisits = std::max(b->visits, 1);
+                return aVisits != bVisits ? aVisits > bVisits : a->visited > b->visited;
+            });
+            std::set<std::string> hosts;
+            for (const auto* page : pages) {
+                if (items.size() >= limit) break;
+                if (onePerDomain && !hosts.insert(linkprivacy::HostOf(page->url)).second) continue;
+                items.push_back({{"url", page->url}, {"title", page->title.empty() ? page->url : page->title}, {"type", "url"}});
+            }
+        });
+        respond(items);
     } else
         return BrowserDataAnswer::Failure(BrowserDataAnswer::Status::NotSupported);
     return answer;
+}
+
+nlohmann::json ReadingListEntryJSON(const ReadingListItem& item)
+{
+    const int64_t updated = std::max(item.added, item.read);
+    return {{"url", item.url}, {"title", item.title}, {"hasBeenRead", item.read != 0},
+        {"creationTime", item.added * 1000.0}, {"lastUpdateTime", updated * 1000.0}};
+}
+
+ReadingListCommandResult ExtensionReadingListCommand(ProfileStore& store, const std::string& method, const std::string& argumentText, int64_t now)
+{
+    ReadingListCommandResult result;
+    auto& answer = result.answer;
+    const auto arguments = nlohmann::json::parse(argumentText.empty() ? std::string("{}") : argumentText, nullptr, false);
+    if (arguments.is_discarded() || !arguments.is_object()) {
+        answer = BrowserDataAnswer::Failure(BrowserDataAnswer::Status::BadValue);
+        return result;
+    }
+    auto fail = [&](const char* error) {
+        answer.status = BrowserDataAnswer::Status::BadValue;
+        answer.error = error;
+        return result;
+    };
+    auto text = [&](const char* key) -> std::optional<std::string> {
+        const auto found = arguments.find(key);
+        if (found == arguments.end() || !found->is_string()) return std::nullopt;
+        return found->get<std::string>();
+    };
+    auto flag = [&](const char* key) -> std::optional<bool> {
+        const auto found = arguments.find(key);
+        if (found == arguments.end() || !found->is_boolean()) return std::nullopt;
+        return found->get<bool>();
+    };
+    const auto url = text("url");
+    const auto title = text("title");
+    const auto read = flag("hasBeenRead");
+    if (method == "query") {
+        auto entries = nlohmann::json::array();
+        store.Read([&](const Profile& profile) {
+            for (const auto& item : profile.readingList) {
+                if (url && !SameReadingListPage(item.url, *url)) continue;
+                if (title && item.title != *title) continue;
+                if (read && (item.read != 0) != *read) continue;
+                entries.push_back(ReadingListEntryJSON(item));
+            }
+        });
+        answer.data = entries.dump();
+        return result;
+    }
+    if (method != "addEntry" && method != "removeEntry" && method != "updateEntry") {
+        answer = BrowserDataAnswer::Failure(BrowserDataAnswer::Status::NotSupported);
+        return result;
+    }
+    if (!url || !IsReadingListURL(*url)) return fail("URL is not valid.");
+    if (method == "addEntry") {
+        if (!title || !read) return fail("The entry needs a url, a title and hasBeenRead.");
+        bool duplicate = false;
+        std::vector<std::string> dropped;
+        store.Change(ProfileStore::Kind::ReadingList, [&](Profile& profile) -> bool {
+            if (FindReadingListURL(profile.readingList, *url)) {
+                duplicate = true;
+                return false;
+            }
+            const auto id = AddToReadingList(profile.readingList, *url, *title, now, &dropped);
+            if (id.empty()) return false;
+            if (*read)
+                if (auto* item = FindReadingListItem(profile.readingList, id)) item->read = now;
+            return true;
+        });
+        if (duplicate) return fail("Duplicate URL.");
+        result.removed = std::move(dropped);
+        return result;
+    }
+    if (method == "updateEntry" && !title && !read) return fail("At least one of `title` or `hasBeenRead` must be provided.");
+    bool found = false;
+    store.Change(ProfileStore::Kind::ReadingList, [&](Profile& profile) -> bool {
+        auto& list = profile.readingList;
+        const auto item = std::find_if(list.begin(), list.end(), [&](const ReadingListItem& entry) { return SameReadingListPage(entry.url, *url); });
+        if (item == list.end()) return false;
+        found = true;
+        if (method == "removeEntry") {
+            result.removed.push_back(item->id);
+            list.erase(item);
+            return true;
+        }
+        bool changed = false;
+        if (title && item->title != *title) {
+            item->title = *title;
+            changed = true;
+        }
+        if (read && (item->read != 0) != *read) {
+            item->read = *read ? now : 0;
+            changed = true;
+        }
+        return changed;
+    });
+    if (!found) return fail("URL not found.");
+    return result;
+}
+
+std::vector<std::pair<std::string, nlohmann::json>> ReadingListChangeReporter::Changes(const std::vector<ReadingListItem>& list)
+{
+    std::map<std::string, nlohmann::json> current;
+    for (const auto& item : list)
+        current.emplace(item.id, ReadingListEntryJSON(item));
+    std::vector<std::pair<std::string, nlohmann::json>> events;
+    if (fReported) {
+        for (const auto& [id, entry] : *fReported) {
+            if (!current.count(id)) events.emplace_back("removed", entry);
+        }
+        for (const auto& [id, entry] : current) {
+            const auto before = fReported->find(id);
+            if (before == fReported->end()) events.emplace_back("added", entry);
+            // Only what extensions see: the offline copy is not.
+            else if (before->second != entry) events.emplace_back("updated", entry);
+        }
+    }
+    fReported = std::move(current);
+    return events;
 }
 
 BrowserDataAnswer ExtensionBookmarksCommand(ProfileStore& store, const std::string& method, const std::string& argumentText)

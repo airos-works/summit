@@ -33,6 +33,7 @@
 #include "core/ExtensionStoreDownload.h"
 #include "FrameHistory.h"
 #include "McpService.h"
+#include "ExtensionNamespaces.h"
 #include "UpdateChecker.h"
 #include "core/StoreOffer.h"
 #include <WebKit/WebKitInspector.h>
@@ -1017,7 +1018,7 @@ static BrowserWindow::AccessibilityAids ReadAccessibilityAids(SharedProfile& sha
 {
     return shared.Read([](const Profile& profile) {
         return BrowserWindow::AccessibilityAids { profile.caretBrowsing, profile.reduceMotion, profile.increaseContrast, profile.minimumFontSize,
-            profile.overrideColors, profile.httpsFirst };
+            profile.overrideColors, profile.httpsFirst, ExtensionNamespaces::FontSettingsKey() };
     });
 }
 
@@ -1041,6 +1042,9 @@ static void ApplyAccessibilityAids(BWebKitView* view, const BrowserWindow::Acces
     settings.AddBool("increasedContrast", aids.increaseContrast);
     settings.AddInt32("minimumFontSize", std::clamp(aids.minimumFontSize, 0, 72));
     settings.AddBool("httpsFirst", aids.httpsFirst);
+    // Fonts extensions chose (fontSettings, #394), else the engine's own.
+    settings.RemoveName("minimumFontSize");
+    ExtensionNamespaces::AddFontPageSettings(settings, std::clamp(aids.minimumFontSize, 0, 72));
     view->SetPageSettings(settings);
     view->SetUserStyleSheet(aids.overrideColors ? kOverrideColorsStyle : nullptr);
 }

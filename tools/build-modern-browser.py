@@ -427,7 +427,7 @@ def main():
                    'src/ui/ResponsiveDesign.cpp', 'src/ui/BrowserWindowResponsive.cpp', 'src/ui/BrowserWindowMobile.cpp',
                    # Browser profiles (#157).
                    'src/core/BrowserProfiles.cpp', 'src/ui/Profiles.cpp', 'src/ui/BrowserWindowProfiles.cpp',
-                   'src/core/ReadingList.cpp', 'src/ui/BrowserWindowReadingList.cpp',
+                   'src/core/ReadingList.cpp', 'src/ui/BrowserWindowReadingList.cpp', 'src/ui/ExtensionNamespaces.cpp',
                    # The built-in ad and tracker blocker (#318).
                    'src/core/ContentBlocker.cpp', 'src/ui/ContentBlockerService.cpp', 'src/ui/ContentBlockerPreferences.cpp', 'src/ui/ProtectionEvents.cpp',
                    # Block Element… (#320).

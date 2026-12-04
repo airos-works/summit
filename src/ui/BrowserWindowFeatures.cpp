@@ -1111,7 +1111,8 @@ public:
     {
         const bool history = kind == Kind::History;
         fShared.Change([&](Profile& profile) -> uint32 {
-            const uint32 changed = history ? SharedProfile::kHistoryChanged : SharedProfile::kBookmarksChanged;
+            const uint32 changed = history ? SharedProfile::kHistoryChanged
+                : kind == Kind::ReadingList ? SharedProfile::kReadingListChanged : SharedProfile::kBookmarksChanged;
             return function(profile) ? changed : 0;
         }, fSender, !history);
     }

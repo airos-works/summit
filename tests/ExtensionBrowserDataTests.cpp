@@ -94,6 +94,14 @@ int main()
     CHECK(deleted.historyEvents.size() == 1 && deleted.historyEvents[0].first == "removed");
     CHECK(Data(ExtensionHistoryCommand(store, "search", R"({"text": ""})")).empty());
     ExtensionHistoryCommand(store, "addUrl", R"({"url": "https://example.org/"})");
+    // topSites (#394): most visited first, one page per host by default.
+    store.profile.history.push_back({"https://example.net/a", "A", 10, false, 5});
+    store.profile.history.push_back({"https://example.net/b", "B", 20, false, 3});
+    store.profile.history.push_back({"about:blank", "Blank", 30, false, 50});
+    auto top = Data(ExtensionHistoryCommand(store, "topSites", "{}"));
+    CHECK(top.size() == 2 && top[0]["url"] == "https://example.net/a" && top[1]["url"] == "https://example.org/");
+    CHECK(Data(ExtensionHistoryCommand(store, "topSites", R"({"onePerDomain": false, "limit": 2})")).size() == 2);
+    CHECK(Data(ExtensionHistoryCommand(store, "topSites", R"({"onePerDomain": false})")).size() == 3);
     auto cleared = ExtensionHistoryCommand(store, "deleteAll", "{}");
     CHECK(store.profile.history.empty() && cleared.historyEvents.size() == 1
         && nlohmann::json::parse(cleared.historyEvents[0].second)["allHistory"] == true);
@@ -117,6 +125,36 @@ int main()
     auto detected = nlohmann::json::parse(ExtensionDetectLanguageAnswer(
         "The quick brown fox jumps over the lazy dog while the browser loads the page in the background."));
     CHECK(detected.contains("isReliable") && !detected["languages"].empty() && detected["languages"][0]["language"] == "en");
+
+    // readingList (#394): Chrome's entries, errors and events.
+    ReadingListChangeReporter readingReporter;
+    CHECK(readingReporter.Changes(store.profile.readingList).empty());
+    auto reading = [&](const char* method, const nlohmann::json& arguments, int64_t now = 1000) {
+        return ExtensionReadingListCommand(store, method, arguments.dump(), now);
+    };
+    CHECK(reading("addEntry", {{"url", "https://example.com/a"}, {"title", "A"}, {"hasBeenRead", false}}).answer.status == Status::Ok);
+    CHECK(reading("addEntry", {{"url", "https://example.com/b"}, {"title", "B"}, {"hasBeenRead", true}}, 2000).answer.status == Status::Ok);
+    CHECK(reading("addEntry", {{"url", "https://example.com/a#x"}, {"title", "A"}, {"hasBeenRead", false}}).answer.error == "Duplicate URL.");
+    CHECK(reading("addEntry", {{"url", "ftp://example.com/"}, {"title", "F"}, {"hasBeenRead", false}}).answer.error == "URL is not valid.");
+    CHECK(reading("addEntry", {{"url", "https://example.com/c"}}).answer.status == Status::BadValue);
+    auto readingAdded = readingReporter.Changes(store.profile.readingList);
+    CHECK(readingAdded.size() == 2 && readingAdded[0].first == "added");
+    auto entries = Data(reading("query", nlohmann::json::object()).answer);
+    CHECK(entries.size() == 2);
+    auto unread = Data(reading("query", {{"hasBeenRead", false}}).answer);
+    CHECK(unread.size() == 1 && unread[0]["url"] == "https://example.com/a" && unread[0]["creationTime"] == 1000000.0);
+    CHECK(reading("updateEntry", {{"url", "https://example.com/a"}}).answer.status == Status::BadValue);
+    CHECK(reading("updateEntry", {{"url", "https://example.com/a"}, {"hasBeenRead", true}, {"title", "AA"}}, 3000).answer.status == Status::Ok);
+    auto updatedEvents = readingReporter.Changes(store.profile.readingList);
+    CHECK(updatedEvents.size() == 1 && updatedEvents[0].first == "updated" && updatedEvents[0].second["title"] == "AA"
+        && updatedEvents[0].second["hasBeenRead"] == true && updatedEvents[0].second["lastUpdateTime"] == 3000000.0);
+    CHECK(reading("updateEntry", {{"url", "https://example.com/none"}, {"title", "N"}}).answer.error == "URL not found.");
+    auto removedEntry = reading("removeEntry", {{"url", "https://example.com/b"}});
+    CHECK(removedEntry.answer.status == Status::Ok && removedEntry.removed.size() == 1);
+    CHECK(reading("removeEntry", {{"url", "https://example.com/b"}}).answer.error == "URL not found.");
+    auto removedEvents = readingReporter.Changes(store.profile.readingList);
+    CHECK(removedEvents.size() == 1 && removedEvents[0].first == "removed" && removedEvents[0].second["url"] == "https://example.com/b");
+    CHECK(reading("nonsense", nlohmann::json::object()).answer.status == Status::NotSupported);
 
     std::cout << checks - failures << '/' << checks << " checks passed\n";
     return failures ? 1 : 0;
