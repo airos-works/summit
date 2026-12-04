@@ -3,6 +3,7 @@
 #include "SourceView.h"
 #include "core/DevTools.h"
 #include <OutlineListView.h>
+#include <functional>
 #include <View.h>
 #include <map>
 #include <memory>
@@ -230,6 +231,12 @@ public:
     bool TakePicked();
     bool Command(const std::string& action, const std::string& argument, std::string& error);
     std::string StateJSON();
+    // The side's tabs: extensions' sidebar panes are added after Styles,
+    // Computed, Accessibility and Event Listeners.
+    BTabView* SidebarTabs() const { return fSide; }
+    // "Show in Style Sheet": an extension's open-resource handler takes the
+    // sheet's address and line (from 0) when this returns true.
+    std::function<bool(const std::string& url, int line)> openResource;
 
 private:
     class Tree;
@@ -363,9 +370,19 @@ public:
     void SetShown(bool shown);
     bool Command(const std::string& action, const std::string& argument, std::string& error);
     std::string StateJSON();
+    // Extensions' sidebar panes: tabs under the scopes, made with the first.
+    BTabView* SidebarTabs();
+    // After "sources-open": the line (from 0) to show once the script's
+    // source is there (devtools.panels.openResource).
+    void RevealLine(int line, int column);
 
 private:
     class Code;
+    void ApplyReveal();
+    BSplitView* fRight = nullptr;
+    BTabView* fSide = nullptr;
+    int fRevealLine = -1;
+    int fRevealColumn = 0;
     void RebuildScripts();
     void SelectScript(const std::string& id);
     void ShowSource();

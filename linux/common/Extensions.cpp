@@ -1760,6 +1760,12 @@ void Extensions::browserCommand(const json& fields)
         respond("B_OK", { }, { }, json { { "dataURL", dataUrl } }.dump());
         return;
     }
+    case command::DevTools:
+        // devtools.* (panels, inspectedWindow.eval, getHAR...) needs a developer
+        // tools window to host extensions' pages; Summit on Linux has none, so a
+        // devtools_page is never opened and any command is refused at once.
+        respond("B_NOT_SUPPORTED", { }, "Summit on Linux has no developer tools window for extensions");
+        return;
     default:
         respond("B_NOT_SUPPORTED", { }, "not supported on Linux yet");
         return;

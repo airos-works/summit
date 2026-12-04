@@ -791,6 +791,9 @@ class Extensions(private val context: Context, private val browser: Browser) {
         }.orEmpty()
         respond("B_OK", data = JSONObject().put("dataURL", dataURL).toString())
       }
+      // devtools.*: there is no developer tools window to host extensions' pages,
+      // so a devtools_page never opens; a command is refused at once, not left waiting.
+      BrowserCodes.BROWSER_DEVTOOLS -> respond("B_NOT_SUPPORTED", error = "Summit on Android has no developer tools window for extensions")
       else -> respond("B_NOT_SUPPORTED", error = "not supported on Android yet")
     }
   }
