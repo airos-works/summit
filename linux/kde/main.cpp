@@ -22,6 +22,7 @@
 #include <QLineEdit>
 #include <QMessageBox>
 #include <QMimeDatabase>
+#include <QStyle>
 #include <QUrl>
 #include <QVBoxLayout>
 
@@ -272,6 +273,10 @@ int main(int argc, char** argv)
     Browser::shared().fileIcon = [](const std::string& path, int size) -> std::string {
         QMimeType type = QMimeDatabase().mimeTypeForFile(QString::fromStdString(path));
         QIcon icon = QIcon::fromTheme(type.iconName(), QIcon::fromTheme(type.genericIconName()));
+        // Without an icon theme (or one without the type), Qt's own file icon,
+        // as Chrome always answers with an icon.
+        if (icon.isNull())
+            icon = QApplication::style()->standardIcon(QStyle::SP_FileIcon);
         if (icon.isNull())
             return { };
         QByteArray png;

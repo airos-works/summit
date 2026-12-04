@@ -201,6 +201,17 @@ two cores). The card's VA-API decoders (H.264, MPEG-2, VC-1) crash GStreamer
 on their own (`vah264dec ! fakesink`), so Summit leaves them out on nouveau
 (above).
 
+Extensions: the fixture `tests/fixtures/extensions/ports-linux-398` (with its
+native messaging hosts, installed by `host/install.sh`) runs in the build
+container under a headless weston with both interfaces, installed at startup
+with `SUMMIT_TEST_INSTALL=<package>` (and `SUMMIT_TEST_INSTALL_PRIVATE=1` to
+allow it in private windows). Its background page reports each step to a
+local server: native messaging in the three places, pinning, moving a tab to
+another window, sessions, browsingData, page downloads and `getFileIcon`,
+management, a proxy, a private window and the refusals. The KDE interface
+needs `qt6-wayland` in the container. Not covered there: notifications (no
+notification service in the container) and `onClosed` with `byUser`.
+
 Not tested yet: VA-API on Intel and AMD, NVDEC with NVIDIA's driver, V4L2 on
 ARM boards.
 
