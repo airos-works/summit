@@ -2918,8 +2918,18 @@ private:
             , context, bool(fPermissionPrompts)
 #endif
         );
+        // windows.create({focused: false}): behind the window that has the
+        // focus, as in Chrome.
+        BWindow* behind = nullptr;
+        if (!options.focused)
+            for (const auto& other : fWindows)
+                if (other.window && other.window->IsActive()) { behind = other.window; break; }
         fWindows.insert(fWindows.begin(), {BMessenger(window), window, options.key, options.privateBrowsing, options.tor, options.webApp});
         window->Show();
+        if (behind && window->Lock()) {
+            window->SendBehind(behind);
+            window->Unlock();
+        }
 #if SUMMIT_MODERN_WEBKIT
         if (options.tor) {
             // tor starts with the first Tor window, and again after it failed.

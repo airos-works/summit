@@ -161,6 +161,8 @@ public:
     void FrameMoved(BPoint where) override;
     void FrameResized(float width, float height) override;
     void Minimize(bool minimize) override;
+    void Zoom(BPoint origin, float width, float height) override;
+    using BrowserWindowBase::Zoom;
 #if SUMMIT_MODERN_WEBKIT
     // index < 0 appends. A nonzero command is an extension's browser command
     // that is answered once this tab exists or could not be created.
@@ -1058,6 +1060,9 @@ private:
     bool fPopup = false;
     // An extension's pop-up window: no tab strip while it has one tab.
     bool fExtensionPopup = false;
+    // The frame the zoom button (or windows.update({state: "maximized"}))
+    // gave the window; invalid when it was zoomed back.
+    BRect fMaximizedFrame;
     // Extensions: Firefox's titlePreface, the values they keep with the
     // window (JSON as Tab::sessionValues), the state they were last told,
     // a tab to open unloaded (tabs.create({discarded})) with its title, and

@@ -11,7 +11,6 @@
 #include "PrintJob.h"
 #include <WebKit/WebKitView.h>
 #include <FilePanel.h>
-#include <Screen.h>
 #include <nlohmann/json.hpp>
 #include <algorithm>
 #include <cmath>
@@ -218,13 +217,23 @@ std::string BrowserWindow::SetWindowState(const std::string& state)
     return { };
 }
 
+void BrowserWindow::Zoom(BPoint origin, float width, float height)
+{
+    // The zoom button toggles between the screen (less the Deskbar) and the
+    // frame before: a larger frame is the maximized one.
+    const BRect before = Frame();
+    BrowserWindowBase::Zoom(origin, width, height);
+    const BRect after = Frame();
+    fMaximizedFrame = after.Width() * after.Height() > before.Width() * before.Height() ? after : BRect();
+    ReportExtensionTabProperties();
+}
+
 bool BrowserWindow::IsMaximized() const
 {
-    if (IsMinimized() || fFullScreenTab) return false;
-    const BRect screen = BScreen(const_cast<BrowserWindow*>(this)).Frame();
+    if (IsMinimized() || fFullScreenTab || !fMaximizedFrame.IsValid()) return false;
     const BRect frame = Frame();
-    // The frame inside the borders and the title tab.
-    return screen.IsValid() && frame.Width() >= screen.Width() - 16 && frame.Height() >= screen.Height() - 48;
+    return std::fabs(frame.left - fMaximizedFrame.left) < 2 && std::fabs(frame.top - fMaximizedFrame.top) < 2
+        && std::fabs(frame.Width() - fMaximizedFrame.Width()) < 2 && std::fabs(frame.Height() - fMaximizedFrame.Height()) < 2;
 }
 
 void BrowserWindow::ReportExtensionTabProperties()

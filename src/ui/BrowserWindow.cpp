@@ -1714,6 +1714,11 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
                     fWebKitContext->SetBrowserTabProperties(valued->view, properties);
                 }
             fWindowSessionValues = options.session.windowValues;
+            if (!fWindowSessionValues.empty()) {
+                BMessage properties;
+                properties.AddString("session_values", fWindowSessionValues.c_str());
+                fWebKitContext->SetBrowserWindowProperties(BMessenger(this), properties);
+            }
 #else
             for (const auto& page : options.session.tabs) CreateTab(page.url, false);
 #endif
@@ -3292,6 +3297,9 @@ void BrowserWindow::SyncBrowserWindow()
     for (auto& tab : fTabs)
         views.push_back(tab.view);
     auto* active = ActiveTab();
+    // The window's type and state, and its tabs' hidden and split view
+    // state, before the tabs: windows.onCreated and tabs.onCreated see them.
+    ReportExtensionTabProperties();
     fWebKitContext->SetBrowserWindowTabs(BMessenger(this), views, active ? active->view : nullptr, IsActive());
     // Its tab groups, after its tabs (extensions' tabGroups).
     if (!views.empty()) ReportTabGroups();
@@ -5563,8 +5571,9 @@ void BrowserWindow::SaveSession()
 #if SUMMIT_MODERN_WEBKIT
     if (fClosingWindow) return;
 #endif
-    // Private windows are not reopened, nor are web apps' (their launchers do).
-    if (fPrivate || !fWebApp.empty()) return;
+    // Private windows are not reopened, nor are web apps' (their launchers
+    // do), nor extensions' popup windows (a wallet's confirmation).
+    if (fPrivate || !fWebApp.empty() || fExtensionPopup) return;
     WindowSession session;
     for (size_t i = 0; i < fTabs.size(); ++i) {
         // An onion address a normal window refused (#331) is not written
