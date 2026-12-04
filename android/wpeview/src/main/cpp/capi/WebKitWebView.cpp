@@ -93,6 +93,10 @@ extern "C" __attribute__((weak)) void webkit_summit_web_view_get_accessibility_t
 extern "C" __attribute__((weak)) void webkit_summit_web_view_accessibility_action(WebKitWebView*, guint64, guint32);
 extern "C" __attribute__((weak)) void webkit_summit_web_view_set_accessibility_handler(
     WebKitWebView*, SummitAccessibilityChangedFunc, gpointer);
+// The main frame's scroll offset as the page scrolls (Summit's toolbars hide with it). Weak, as above.
+typedef void (*SummitScrollFunc)(int x, int y, gpointer userData);
+extern "C" __attribute__((weak)) void webkit_summit_web_view_set_scroll_handler(
+    WebKitWebView*, SummitScrollFunc, gpointer);
 
 static GQuark webViewBridgeQuark()
 {
@@ -113,6 +117,8 @@ struct WebKitWebViewBridge {
         g_object_set_qdata(G_OBJECT(m_webView), webViewBridgeQuark(), nullptr);
         if (webkit_summit_web_view_set_accessibility_handler)
             webkit_summit_web_view_set_accessibility_handler(m_webView, nullptr, nullptr);
+        if (webkit_summit_web_view_set_scroll_handler)
+            webkit_summit_web_view_set_scroll_handler(m_webView, nullptr, nullptr);
         for (gulong id : m_signalIds)
             g_signal_handler_disconnect(m_webView, id);
         m_signalIds.clear();
@@ -381,6 +387,7 @@ public:
         , m_onContextMenu(getMethod<void(jstring, jstring, jstring, jstring, jboolean, jboolean)>("onContextMenu"))
         , m_onAccessibilityTree(getMethod<void(jstring)>("onAccessibilityTree"))
         , m_onAccessibilityChanged(getMethod<void(jlong, jstring, jboolean, jstring, jboolean)>("onAccessibilityChanged"))
+        , m_onPageScroll(getMethod<void(jint, jint)>("onPageScroll"))
     {
         registerNativeMethods(JNI::NativeMethod<jlong(jlong, jlong, jlong, jlong, jlong)>("nativeInit", nativeInit),
             JNI::NativeMethod<jlong(jlong, jlong)>("nativeInitRelated", nativeInitRelated),
@@ -403,6 +410,7 @@ public:
             JNI::NativeMethod<jdouble(jlong)>("nativeGetMinimumPageScale", nativeGetMinimumPageScale),
             JNI::NativeMethod<void(jlong, jdouble, jint, jint)>("nativeScalePage", nativeScalePage),
             JNI::NativeMethod<jboolean(jlong, jboolean)>("nativeRequestAccessibilityTree", nativeRequestAccessibilityTree),
+            JNI::NativeMethod<jboolean(jlong, jboolean)>("nativeSetScrollHandler", nativeSetScrollHandler),
             JNI::NativeMethod<void(jlong, jlong, jint)>("nativeAccessibilityAction", nativeAccessibilityAction),
             JNI::NativeMethod<void(jlong, jfloat, jfloat, jfloat, jfloat)>(
                 "nativeSetBackgroundColor", nativeSetBackgroundColor),
@@ -470,6 +478,7 @@ public:
     const JNI::Method<void(jstring, jstring, jstring, jstring, jboolean, jboolean)> m_onContextMenu;
     const JNI::Method<void(jstring)> m_onAccessibilityTree;
     const JNI::Method<void(jlong, jstring, jboolean, jstring, jboolean)> m_onAccessibilityChanged;
+    const JNI::Method<void(jint, jint)> m_onPageScroll;
 
 private:
     static void onClose(WebKitWebView*, WebKitWebViewBridge* bridge);
@@ -561,6 +570,8 @@ private:
     static void nativeScalePage(JNIEnv*, jobject, jlong nativePtr, jdouble scale, jint centerX, jint centerY);
     static jboolean nativeRequestAccessibilityTree(JNIEnv*, jobject, jlong nativePtr, jboolean enabled);
     static void nativeAccessibilityAction(JNIEnv*, jobject, jlong nativePtr, jlong node, jint action);
+    static jboolean nativeSetScrollHandler(JNIEnv*, jobject, jlong nativePtr, jboolean enabled);
+    static void onPageScroll(int x, int y, gpointer userData);
     static void onAccessibilityTree(const char* json, gpointer userData);
     static void onAccessibilityChanged(guint64 focusedNode, const char* announcement, gboolean assertive,
         const char* nodes, gboolean treeChanged, gpointer userData);
@@ -2230,6 +2241,27 @@ void JNIWebKitWebViewCache::onAccessibilityChanged(guint64 focusedNode, const ch
             static_cast<jboolean>(assertive), static_cast<jstring>(JNI::String(nodes ? nodes : "")),
             static_cast<jboolean>(treeChanged)))
         Logging::logError("cannot deliver WebKitWebView onAccessibilityChanged callback");
+}
+
+// Summit's toolbars hide as the page scrolls down: the main frame's scroll offset goes to Java's onPageScroll while
+// enabled. The bridge lives as long as the view, and its destructor removes the handler. Returns false without an
+// engine that has it.
+jboolean JNIWebKitWebViewCache::nativeSetScrollHandler(JNIEnv*, jobject, jlong nativePtr, jboolean enabled)
+{
+    if (!webkit_summit_web_view_set_scroll_handler)
+        return JNI_FALSE;
+    auto* bridge = JNI::from_jlong<WebKitWebViewBridge>(nativePtr);
+    webkit_summit_web_view_set_scroll_handler(
+        bridge->m_webView, enabled ? onPageScroll : nullptr, enabled ? bridge : nullptr);
+    return JNI_TRUE;
+}
+
+void JNIWebKitWebViewCache::onPageScroll(int x, int y, gpointer userData)
+{
+    auto* bridge = static_cast<WebKitWebViewBridge*>(userData);
+    if (!getJNIWebKitWebViewCache().m_onPageScroll.invoke(
+            bridge->m_javaRef.get(), static_cast<jint>(x), static_cast<jint>(y)))
+        Logging::logError("cannot deliver WebKitWebView onPageScroll callback");
 }
 
 void JNIWebKitWebViewCache::nativeAccessibilityAction(JNIEnv*, jobject, jlong nativePtr, jlong node, jint action)

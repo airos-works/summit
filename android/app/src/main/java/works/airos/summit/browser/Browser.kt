@@ -58,6 +58,16 @@ class Browser private constructor(private val appContext: Context) {
     const val BACKGROUND_DISCARD_MS = 5 * 60 * 1000L
     private const val PICTURE_WIDTH = 480
     private const val PICTURE_HEIGHT = 960
+    /** CSS pixels the page scrolls down (up) in one direction before the toolbars hide (come back). */
+    private const val TOOLBARS_HIDE_AFTER = 40
+    private const val TOOLBARS_SHOW_AFTER = 30
+    /** Near the top of the page the toolbars are always shown. */
+    private const val TOOLBARS_TOP = 8
+    /**
+     * After the toolbars hide or come back the page's view changes size, which can move its scroll position (at the
+     * bottom of a page, by the toolbars' height): scrolling that soon after is not the person's.
+     */
+    private const val TOOLBARS_SETTLE_MS = 700L
 
     @Volatile private var instance: Browser? = null
 
@@ -77,6 +87,16 @@ class Browser private constructor(private val appContext: Context) {
   /** Whether the shown page has an element in fullscreen. */
   var fullscreen by mutableStateOf(false)
     private set
+  /**
+   * The toolbars are out of the page's way: it scrolled down, as Chrome and Firefox for Android do. Scrolling up, the
+   * top of the page, a new page or another tab bring them back; BrowserScreen also shows them whenever it needs them.
+   */
+  var toolbarsHidden by mutableStateOf(false)
+    private set
+  private var scrollTabId = 0L
+  private var scrollPageY = 0
+  private var scrollRun = 0
+  private var scrollSettledAt = 0L
 
   val downloads = Downloads(appContext)
   /** Summit's WebExtensions (the same engine code as air/OS's). */
@@ -219,7 +239,49 @@ class Browser private constructor(private val appContext: Context) {
     return tab
   }
 
+  fun showToolbars() = hideToolbars(false)
+
+  private fun hideToolbars(hidden: Boolean) {
+    scrollRun = 0
+    if (toolbarsHidden == hidden) return
+    toolbarsHidden = hidden
+    scrollSettledAt = SystemClock.uptimeMillis() + TOOLBARS_SETTLE_MS
+    handler.removeCallbacks(toolbarsSettled)
+    if (hidden) handler.postDelayed(toolbarsSettled, TOOLBARS_SETTLE_MS)
+  }
+
+  // A page that reached its top while the toolbars were settling (its positions were ignored then) shows them.
+  private val toolbarsSettled = Runnable {
+    if (toolbarsHidden && scrollTabId == selected?.id && scrollPageY <= TOOLBARS_TOP) hideToolbars(false)
+  }
+
+  /** The selected page scrolled to y (CSS pixels): far enough down hides the toolbars, far enough up shows them. */
+  private fun pageScrolled(tab: Tab, y: Int) {
+    if (tab !== selected) return
+    if (tab.id != scrollTabId) {
+      scrollTabId = tab.id
+      scrollPageY = y
+      scrollRun = 0
+      return
+    }
+    val dy = y - scrollPageY
+    scrollPageY = y
+    // Screen readers find the toolbars where they were (Chrome keeps them for TalkBack too).
+    if (appContext.getSystemService(android.view.accessibility.AccessibilityManager::class.java)
+        ?.isTouchExplorationEnabled == true) return hideToolbars(false)
+    // While the toolbars move the page is resized, and WebKit reports passing positions (0, then back where it was)
+    // that would bring them straight back: positions are ignored until they settle (toolbarsSettled looks again).
+    if (SystemClock.uptimeMillis() < scrollSettledAt) return
+    if (y <= TOOLBARS_TOP) return hideToolbars(false)
+    if (dy == 0) return
+    if ((dy > 0) != (scrollRun > 0)) scrollRun = 0
+    scrollRun += dy
+    if (scrollRun >= TOOLBARS_HIDE_AFTER) hideToolbars(true)
+    else if (scrollRun <= -TOOLBARS_SHOW_AFTER) hideToolbars(false)
+  }
+
   fun select(tab: Tab) {
+    showToolbars()
     val previous = selected
     if (previous !== tab) {
       previous?.let { capturePicture(it) }
@@ -358,8 +420,10 @@ class Browser private constructor(private val appContext: Context) {
   private fun configure(tab: Tab, page: WebPage) {
     tab.page = page
     applySettings(tab)
+    page.setScrollListener { _, y -> pageScrolled(tab, y) }
     page.setClient(object : WebPageClient() {
       override fun onPageStarted(page: WebPage, url: String) {
+        if (tab === selected) showToolbars()
         tab.loading = true
         tab.crashed = false
         tab.url = url

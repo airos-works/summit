@@ -398,6 +398,18 @@ public final class WebPage {
         return webKitWebView;
     }
 
+    /** The main frame's scroll offset, in CSS pixels, each time the page scrolls. */
+    public interface ScrollListener {
+        void onPageScroll(int x, int y);
+    }
+
+    /** Null stops it. False without an engine that reports scrolling. */
+    public boolean setScrollListener(@Nullable ScrollListener listener) {
+        if (destroyed)
+            return false;
+        return webKitWebView.setScrollListener(listener != null ? listener::onPageScroll : null);
+    }
+
     // The proxies are borrowed from the WebKitWebView. They do nothing once the page is destroyed.
     @NonNull
     WPEView getWPEView() {

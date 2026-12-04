@@ -5,6 +5,12 @@ import android.view.ViewGroup
 import android.widget.FrameLayout
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.layout.Layout
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -93,9 +99,14 @@ fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) 
   LaunchedEffect(browser) { browser.extensions.showExtensions = { panel = Panel.Extensions } }
   var menuOpen by remember { mutableStateOf(false) }
   var editing by remember { mutableStateOf(false) }
-  // What can cover the page in this composition; dialogs and the popup sheet are windows of their own.
+  // The toolbars slide away as the page scrolls down (Browser.toolbarsHidden), unless something needs them.
+  val barsHidden = browser.toolbarsHidden && panel == Panel.Page && !editing && !menuOpen && browser.findMatches == null &&
+    tab != null && !tab.crashed
+  var barsMoving by remember { mutableStateOf(false) }
+  // What can cover the page in this composition; dialogs and the popup sheet are windows of their own. While the
+  // toolbars slide the page's view runs under the bottom one: touches go through Compose then.
   val uncovered = panel == Panel.Page && !menuOpen && !editing && !browser.shieldPanel && tab != null && !tab.crashed &&
-    browser.contextMenu == null && browser.permissionPrompt == null
+    browser.contextMenu == null && browser.permissionPrompt == null && !barsMoving
   SideEffect { browser.pageUncovered = uncovered }
 
   BackHandler(enabled = panel != Panel.Page || menuOpen || editing || browser.shieldPanel || tab?.canGoBack == true || tab != null) {
@@ -136,28 +147,33 @@ fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) 
                 }
               }, onDone = { panel = Panel.Page })
             }
-            Panel.Page -> {
-              if (wide) {
-                Toolbar(browser, tab, wide = true, onEditing = { editing = it },
-                  onTabs = { panel = Panel.Tabs }, onLibrary = { panel = Panel.Library }, onMenu = { menuOpen = true })
-                TabStrip(browser)
-              } else {
-                Toolbar(browser, tab, wide = false, onEditing = { editing = it },
-                  onTabs = { panel = Panel.Tabs }, onLibrary = { panel = Panel.Library }, onMenu = { menuOpen = true })
-              }
-              Progress(tab)
-              Box(Modifier.weight(1f).fillMaxWidth()) {
-                PageHost(browser)
-                if (tab?.crashed == true) Crashed(tab)
-              }
-              if (browser.findMatches != null) FindBar(browser)
-              else if (!wide && !editing) {
-                BottomBar(browser, tab, onTabs = {
-                  tab?.let { browser.capturePicture(it) }
-                  panel = Panel.Tabs
-                }, onLibrary = { panel = Panel.Library }, onMenu = { menuOpen = true })
-              }
-            }
+            Panel.Page -> SlidingBars(
+              hidden = barsHidden,
+              onMoving = { barsMoving = it },
+              top = {
+                Column {
+                  Toolbar(browser, tab, wide = wide, onEditing = { editing = it },
+                    onTabs = { panel = Panel.Tabs }, onLibrary = { panel = Panel.Library }, onMenu = { menuOpen = true })
+                  if (wide) TabStrip(browser)
+                  Progress(tab)
+                }
+              },
+              bottom = {
+                if (browser.findMatches != null) FindBar(browser)
+                else if (!wide && !editing) {
+                  BottomBar(browser, tab, onTabs = {
+                    tab?.let { browser.capturePicture(it) }
+                    panel = Panel.Tabs
+                  }, onLibrary = { panel = Panel.Library }, onMenu = { menuOpen = true })
+                }
+              },
+              page = {
+                Box(Modifier.fillMaxSize()) {
+                  PageHost(browser)
+                  if (tab?.crashed == true) Crashed(tab)
+                }
+              },
+            )
           }
         }
         browser.permissionPrompt?.let { PermissionDialog(browser, it) }
@@ -182,6 +198,51 @@ fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) 
             panel = Panel.Library
           })
         }
+      }
+    }
+  }
+}
+
+/**
+ * The page between the toolbars at the top and the bar at the bottom, which slide out of the way together as the page
+ * scrolls down (hidden) and back as it scrolls up. While they slide the page moves with the top one; its view changes
+ * size only once, when they start to hide (it grows to the whole height, the part not yet uncovered under the bottom
+ * bar) or when they are back (it shrinks between them), so the page lays out again once rather than every frame.
+ */
+@Composable
+private fun SlidingBars(
+  hidden: Boolean,
+  onMoving: (Boolean) -> Unit,
+  top: @Composable () -> Unit,
+  bottom: @Composable () -> Unit,
+  page: @Composable () -> Unit,
+) {
+  val fraction by animateFloatAsState(if (hidden) 1f else 0f, tween(200, easing = FastOutSlowInEasing), label = "toolbars")
+  val moving by remember { derivedStateOf { fraction != 0f && fraction != 1f } }
+  LaunchedEffect(moving) { onMoving(moving) }
+  Layout(contents = listOf(top, bottom, page), modifier = Modifier.fillMaxSize().clipToBounds()) { (tops, bottoms, pages), constraints ->
+    val width = constraints.maxWidth
+    val height = constraints.maxHeight
+    val loose = constraints.copy(minWidth = width, minHeight = 0)
+    val topPlaceables = tops.map { it.measure(loose) }
+    val bottomPlaceables = bottoms.map { it.measure(loose) }
+    val topHeight = topPlaceables.sumOf { it.height }
+    val bottomHeight = bottomPlaceables.sumOf { it.height }
+    val f = fraction
+    val pageHeight = if (hidden || f > 0f) height else (height - topHeight - bottomHeight).coerceAtLeast(0)
+    val pagePlaceables = pages.map { it.measure(constraints.copy(minWidth = width, minHeight = pageHeight, maxHeight = pageHeight)) }
+    layout(width, height) {
+      val topY = -Math.round(topHeight * f)
+      pagePlaceables.forEach { it.placeRelative(0, topY + topHeight) }
+      var y = topY
+      topPlaceables.forEach {
+        it.placeRelative(0, y)
+        y += it.height
+      }
+      y = height - bottomHeight + Math.round(bottomHeight * f)
+      bottomPlaceables.forEach {
+        it.placeRelative(0, y)
+        y += it.height
       }
     }
   }

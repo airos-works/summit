@@ -299,6 +299,27 @@ public final class WebKitWebView {
             nativeAccessibilityAction(mNativePtr, node, action);
     }
 
+    // The main frame's scroll offset in CSS pixels as the page scrolls (Summit's toolbars hide as the page scrolls
+    // down, as Chrome's and Firefox's do).
+    public interface ScrollListener {
+        void onPageScroll(int x, int y);
+    }
+
+    private volatile ScrollListener scrollListener = null;
+
+    // False without an engine that reports scrolling.
+    public boolean setScrollListener(@Nullable ScrollListener listener) {
+        scrollListener = listener;
+        return mNativePtr != 0 && nativeSetScrollHandler(mNativePtr, listener != null);
+    }
+
+    @Keep
+    private void onPageScroll(int x, int y) {
+        ScrollListener currentListener = scrollListener;
+        if (currentListener != null)
+            MainLooperDispatcher.post(() -> currentListener.onPageScroll(x, y));
+    }
+
     @Keep
     private void onAccessibilityTree(String json) {
         AccessibilityListener currentListener = accessibilityListener;
@@ -909,6 +930,7 @@ public final class WebKitWebView {
     private native double nativeGetMinimumPageScale(long nativePtr);
     private native void nativeScalePage(long nativePtr, double scale, int centerX, int centerY);
     private native boolean nativeRequestAccessibilityTree(long nativePtr, boolean enabled);
+    private native boolean nativeSetScrollHandler(long nativePtr, boolean enabled);
     private native void nativeAccessibilityAction(long nativePtr, long node, int action);
     private native void nativeSetBackgroundColor(long nativePtr, float red, float green, float blue, float alpha);
     private native void nativeCaptureSnapshot(long nativePtr, int region, int maxWidth, int maxHeight,
