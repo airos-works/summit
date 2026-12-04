@@ -4614,6 +4614,10 @@ std::string BrowserWindow::DisplayURL(const std::string& url) const
 }
 std::string BrowserWindow::HomeAddress() const
 {
+    // An extension's chrome_settings_overrides.homepage (#379).
+    if (!fPrivate) {
+        if (auto page = fShared->GetExtensionOverrides().homepage; !page.empty()) return page;
+    }
     const auto home = fShared->Read([](const Profile& profile) { return profile.homeURL; });
     return home.empty() ? "summit:home" : home;
 }
@@ -5892,8 +5896,18 @@ void BrowserWindow::MessageReceived(BMessage* message)
             break;
         }
 #endif
-        case kShowBookmarks: ShowBookmarkQuery(0); break;
-        case kShowHistory: ShowInternalPage(kHistoryPage); break;
+        case kShowBookmarks: {
+            // An extension's chrome_url_overrides.bookmarks page (#379), outside private windows.
+            const auto page = fPrivate ? std::string() : fShared->GetExtensionOverrides().bookmarks;
+            if (page.empty()) ShowBookmarkQuery(0);
+            else ShowInternalPage(page);
+            break;
+        }
+        case kShowHistory: {
+            const auto page = fPrivate ? std::string() : fShared->GetExtensionOverrides().history;
+            ShowInternalPage(page.empty() ? std::string(kHistoryPage) : page);
+            break;
+        }
         case kShowPrivacyReport: ShowInternalPage(kPrivacyReportPage); break;
         case kShowExtensions: be_app->PostMessage(kShowExtensions); break;
 #if SUMMIT_MODERN_WEBKIT

@@ -42,6 +42,7 @@
 #include "ui/TorService.h"
 #include "core/Tor.h"
 #include "core/LinkPrivacy.h"
+#include "core/ExtensionPackage.h"
 #include <Mime.h>
 #include <nlohmann/json.hpp>
 #endif
@@ -3554,6 +3555,28 @@ private:
                 if (entry.loaded && !entry.sidebarURL.empty())
                     sidebars.push_back({entry.installation.identifier, entry.sidebarTitle, entry.sidebarURL});
             fShared->SetExtensionSidebars(std::move(sidebars));
+            // Bookmarks and history pages, home page and link handlers the
+            // loaded extensions take over (#379); the most recently
+            // installed one wins, as with the new tab page.
+            std::vector<const summit::ExtensionController::Entry*> ordered;
+            for (const auto& entry : fExtensions->Entries())
+                if (entry.loaded && !entry.baseURL.empty()) ordered.push_back(&entry);
+            std::stable_sort(ordered.begin(), ordered.end(), [](auto* a, auto* b) {
+                return a->installation.installationOrder < b->installation.installationOrder;
+            });
+            summit::SharedProfile::ExtensionOverrides overrides;
+            const summit::ExtensionCatalog catalog(fProfile / "Extensions");
+            for (const auto* entry : ordered) {
+                const auto manifest = summit::ReadExtensionPackageFile(catalog.PackagePath(entry->installation), "manifest.json", 1024 * 1024);
+                if (!manifest) continue;
+                auto parsed = summit::ParseExtensionOverrides(*manifest, entry->baseURL);
+                if (!parsed.bookmarks.empty()) overrides.bookmarks = parsed.bookmarks;
+                if (!parsed.history.empty()) overrides.history = parsed.history;
+                if (!parsed.homepage.empty()) overrides.homepage = parsed.homepage;
+                for (auto& handler : parsed.protocolHandlers)
+                    overrides.protocolHandlers[handler.scheme] = {handler.name.empty() ? entry->installation.name : handler.name, handler.url};
+            }
+            fShared->SetExtensionOverrides(std::move(overrides));
             std::set<std::string> loaded;
             for (const auto& entry : fExtensions->Entries())
                 if (entry.loaded) loaded.insert(entry.installation.identifier);
@@ -3586,6 +3609,7 @@ private:
             item.AddBool("loaded", entry.loaded);
             item.AddBool("installed", entry.installed);
             item.AddBool("private", entry.installation.allowPrivateBrowsing);
+            item.AddString("base_url", entry.baseURL.c_str());
             item.AddString("source", entry.installation.source.c_str());
             item.AddBool("auto_update", entry.installation.autoUpdate);
             item.AddInt64("updated", entry.installation.updated);

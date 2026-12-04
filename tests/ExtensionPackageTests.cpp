@@ -125,5 +125,24 @@ int main(int argc, char** argv)
         check(refused("safari-appex.zip", 100), "size limit");
         fs::remove_all(root);
     }
+    // Manifest keys the browser hands over to an extension (#379).
+    {
+        const auto overrides = ParseExtensionOverrides(R"({
+            "chrome_url_overrides": {"bookmarks": "/b.html", "history": "h.html"},
+            "chrome_settings_overrides": {"homepage": "https://home.example/"},
+            "protocol_handlers": [
+                {"protocol": "magnet", "name": "Torrents", "uriTemplate": "/open.html?u=%s"},
+                {"protocol": "web+demo", "name": "Demo", "uriTemplate": "https://demo.example/?q=%s"},
+                {"protocol": "http", "name": "Bad", "uriTemplate": "/x?%s"},
+                {"protocol": "mailto", "name": "No template", "uriTemplate": "/x"}
+            ]})", "moz-extension://1234/");
+        check(overrides.bookmarks == "moz-extension://1234/b.html" && overrides.history == "moz-extension://1234/h.html", "url overrides");
+        check(overrides.homepage == "https://home.example/", "homepage");
+        check(overrides.protocolHandlers.size() == 2 && overrides.protocolHandlers[0].scheme == "magnet"
+            && overrides.protocolHandlers[0].url == "moz-extension://1234/open.html?u=%s"
+            && overrides.protocolHandlers[1].url == "https://demo.example/?q=%s", "protocol handlers");
+        check(ParseExtensionOverrides(R"json({"chrome_settings_overrides": {"homepage": "javascript:alert(1)"}})json", "moz-extension://1234/").homepage.empty(),
+            "a non-web homepage is refused");
+    }
     std::cout << checks << " extension package checks passed\n";
 }

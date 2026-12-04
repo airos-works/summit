@@ -137,6 +137,23 @@ public:
         std::lock_guard lock(fMutex);
         return fNewTabOverride;
     }
+    // What the loaded extensions' manifests take over (#379): bookmarks and
+    // history pages, the home page, link handlers. Not saved.
+    struct ExtensionOverrides {
+        std::string bookmarks, history, homepage;
+        // scheme, then (extension name, URL template with %s).
+        std::map<std::string, std::pair<std::string, std::string>> protocolHandlers;
+    };
+    void SetExtensionOverrides(ExtensionOverrides overrides)
+    {
+        std::lock_guard lock(fMutex);
+        fExtensionOverrides = std::move(overrides);
+    }
+    ExtensionOverrides GetExtensionOverrides() const
+    {
+        std::lock_guard lock(fMutex);
+        return fExtensionOverrides;
+    }
     // The loaded extensions' sidebars (View › Sidebar), which the application
     // keeps up to date. Not saved.
     struct ExtensionSidebar {
@@ -213,6 +230,7 @@ private:
     int64_t fRestoredTime = 0;
     std::string fNewTabOverride;
     std::vector<ExtensionSidebar> fExtensionSidebars;
+    ExtensionOverrides fExtensionOverrides;
     std::set<std::string> fDownloadUIHiddenBy;
     std::map<std::string, InstalledExtensionInfo> fInstalledExtensions;
     std::map<std::string, double> fPrivateZoom;

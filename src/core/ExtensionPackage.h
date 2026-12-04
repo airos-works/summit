@@ -4,6 +4,7 @@
 #include <filesystem>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace summit {
 // A file of an installed extension package, as the profile keeps it: a CRX3,
@@ -19,6 +20,21 @@ std::optional<std::string> ReadExtensionPackageFile(const std::filesystem::path&
 // else the largest, else its toolbar action's default icon. Empty when the
 // package has none Summit can read.
 std::string ExtensionIconData(const std::filesystem::path& package, int size);
+
+// A top-level string of the package's manifest ("incognito"), or empty.
+std::string ExtensionManifestString(const std::filesystem::path& package, const std::string& key);
+
+// What a loaded extension's manifest asks the browser to hand it (#379):
+// chrome_url_overrides bookmarks and history, chrome_settings_overrides
+// homepage, and Firefox's protocol_handlers, as absolute URLs (paths resolved
+// against baseURL, the extension's address ending in "/"). Handlers keep
+// their %s.
+struct ExtensionOverrides {
+    std::string bookmarks, history, homepage;
+    struct Handler { std::string scheme, name, url; };
+    std::vector<Handler> protocolHandlers;
+};
+ExtensionOverrides ParseExtensionOverrides(const std::string& manifestText, const std::string& baseURL);
 
 // A Safari web extension, as macOS ships it: an app (Name.app) whose
 // Contents/PlugIns has an app extension (Name Extension.appex) with the web
