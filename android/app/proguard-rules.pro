@@ -10,3 +10,5 @@
 # The content blocker's bridge (libsummit ContentBlockerJni.cpp): libsummit calls
 # ContentBlockerNative.onEvent by name, and its native methods are found by their names.
 -keep class works.airos.summit.browser.ContentBlockerNative { *; }
+# Tor's bridge (libsummit TorJni.cpp): native methods found by their names.
+-keep class works.airos.summit.browser.TorNative { *; }
