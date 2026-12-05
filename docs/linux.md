@@ -271,7 +271,11 @@ error), and the CPU decoded H.264 in 0.68 cores of the web process, HEVC in
 three (`nvh264dec`, `nvh265dec`, `nvvp9dec`) in 0.18 to 0.19 cores; GNOME, with
 simpler clips, the same. No frames dropped either way. With the device but the
 registry left by the failed scan, the CPU still decoded: hence Summit's own
-registry.
+registry. The CI packages of a404457 then did the same in both interfaces,
+sandboxed: NVDEC decoded the three clips in 0.20 to 0.21 cores, no frames
+dropped, and again after the shared registry was replaced by one written in
+a sandbox without the device (no NVDEC decoders in it), since Summit read its
+own.
 
 Extensions: the fixture `tests/fixtures/extensions/ports-linux-398` (with its
 native messaging hosts, installed by `host/install.sh`) runs in the build
