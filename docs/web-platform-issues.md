@@ -67,7 +67,22 @@ same-origin HTTP(S) targets. Website registration requires a native approval
 prompt. External links offer Haiku's MIME-recommended application or a file
 chooser; BRoster receives the original URL as one argument, without a shell.
 Preferences › Link Handlers removes saved choices and denials. Private changes
-stay in memory, and stale/background-tab prompt replies do nothing.
+stay in memory, and stale/background-tab prompt replies do nothing. The
+application chosen for a scheme is remembered, but a site opens it without
+asking only after the person ticked "Always allow SITE to open SCHEME: links"
+in the prompt (#437, as Chrome and Firefox): such sites are listed in
+Preferences › Site Permissions ("Opens SCHEME: links in their application"),
+removed there or by Forget This Site, and never remembered from a private or
+Tor window.
+
+JavaScript dialogs (`alert`, `confirm`, `prompt`, `beforeunload`) are modal to
+their tab only (#432): the dialog floats over the browser window, whose tab
+bar, address field and other tabs stay usable, and hides while another tab is
+shown (a background tab's dialog waits until the tab is shown). From a page's
+second dialog on it offers "Don't let this page open more dialogs": then that
+page's (top origin's) `alert()` returns at once and `confirm()`/`prompt()` are
+refused, for the life of the tab. `beforeunload` is never suppressed, and WebKit
+asks it only of pages the person interacted with.
 
 WebUSB exposes the Window interfaces, descriptor/result objects, device
 operations and connection events. The UI process independently checks frame
