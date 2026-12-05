@@ -335,17 +335,25 @@ void ExtensionUpdater::Prepared(const BMessage& message)
         const auto manifest = nlohmann::json::parse(field(message, "manifest_json"));
         const auto verified = field(message, "verified_crx_id");
         identity = ExtensionIdentity(manifest, "summit-" + found->package->Path().parent_path().filename().string(), verified);
-        if (candidate.source == "chrome" && verified != candidate.identifier) { fail("its package is not signed for this extension."); return; }
-        // As at installation: a store package carries the store's publisher
-        // proof, and a Mozilla signature that does not verify is refused.
+        // As at installation (#443): a Chrome Web Store package carries the
+        // store's publisher proof for this extension, an addons.mozilla.org
+        // one Mozilla's signature for this add-on.
+        std::string header;
         if (candidate.source == "chrome") {
             std::ifstream crx(found->package->Path(), std::ios::binary);
-            std::string header(12 + 1024 * 1024, '\0');
+            header.assign(12 + 1024 * 1024, '\0');
             crx.read(header.data(), static_cast<std::streamsize>(header.size()));
             header.resize(static_cast<size_t>(crx.gcount()));
-            if (!CRXHasWebStorePublisherProof(header)) { fail("its package is not signed by the Chrome Web Store."); return; }
         }
-        if (field(message, "xpi_signature") == "invalid") { fail("its Mozilla signature is not valid: " + field(message, "xpi_signature_error") + "."); return; }
+        ExtensionPackageFacts facts;
+        facts.store = candidate.source;
+        facts.identity = candidate.identifier;
+        facts.verifiedCRX = verified;
+        facts.crxHeader = header;
+        facts.xpiSignature = field(message, "xpi_signature");
+        facts.xpiSigner = field(message, "xpi_signer");
+        facts.xpiError = field(message, "xpi_signature_error");
+        if (auto problem = ExtensionPackageProblem(facts); !problem.empty()) { fail(problem); return; }
         update->source = ExtensionUpdateSource(manifest, identity, verified);
         if (manifest.contains("update_url") && manifest["update_url"].is_string()) update->updateURL = manifest["update_url"].get<std::string>();
     } catch (const std::exception& error) {
@@ -362,10 +370,12 @@ void ExtensionUpdater::Prepared(const BMessage& message)
         return;
     }
     // More access than the user approved for the installed version waits
-    // for approval. Unknown approvals (older catalogs) compare as none.
+    // for approval, also when that version asked for nothing (#442: the
+    // controller records what an older catalog's entry was approved for
+    // when it loads, so empty lists mean "no access", not "unknown").
     const auto& approved = installed->installation;
     std::string access;
-    if (!found->approved && (!approved.permissions.empty() || !approved.origins.empty())) {
+    if (!found->approved) {
         for (const auto& permission : update->permissions)
             if (std::find(approved.permissions.begin(), approved.permissions.end(), permission) == approved.permissions.end())
                 access += "  • " + ExtensionDisplayText(permission) + "\n";
@@ -413,7 +423,7 @@ void ExtensionUpdater::Apply()
             fApplying = false;
             if (updated) {
                 ++fUpdated;
-                fNotes[identifier] = "Updated from version " + detail + ".";
+                fNotes[identifier] = "Updated from version " + detail + ". It asks for no access beyond what you approved.";
                 fStatus = ExtensionDisplayText(name) + " was updated to version " + version + ".";
             } else {
                 ++fFailed;

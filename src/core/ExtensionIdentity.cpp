@@ -163,4 +163,20 @@ bool CRXHasWebStorePublisherProof(std::string_view crx)
     });
     return parsed && found;
 }
+std::string ExtensionPackageProblem(const ExtensionPackageFacts& facts)
+{
+    if (facts.xpiSignature == "invalid")
+        return "The package's Mozilla signature is not valid" + (facts.xpiError.empty() ? std::string() : ": " + facts.xpiError) + ".";
+    const bool mozillaSigned = facts.xpiSignature == "verified";
+    if (mozillaSigned && facts.verifiedCRX.empty() && !facts.identity.starts_with("summit-") && facts.identity != facts.xpiSigner)
+        return "The package was signed by Mozilla for another add-on (" + facts.xpiSigner + ").";
+    if (facts.store == "chrome") {
+        if (facts.verifiedCRX.empty()) return "The Chrome Web Store package does not have a valid CRX3 signature.";
+        if (facts.verifiedCRX != facts.identity) return "The package is not signed for this extension.";
+        if (!CRXHasWebStorePublisherProof(facts.crxHeader)) return "The Chrome Web Store package is not signed by the Chrome Web Store.";
+    }
+    if (facts.store == "firefox" && (!mozillaSigned || facts.xpiSigner != facts.identity))
+        return "The Firefox Add-ons package is not signed by Mozilla for this add-on.";
+    return { };
+}
 }

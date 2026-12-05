@@ -72,6 +72,11 @@ const char* ExtensionPermissionDescription(const char* permission)
         { "userScripts", "Run user scripts you add on permitted sites" },
         { "management", "Manage your other extensions" },
         { "privacy", "Change privacy settings" },
+        // The engine asks before an extension turns one of Summit's
+        // protections off (privacy.*.set, #449).
+        { "privacy:websites.trackingProtectionMode", "Turn off Summit's tracker and ad blocking" },
+        { "privacy:websites.resistFingerprinting", "Turn off fingerprinting protection" },
+        { "privacy:websites.thirdPartyCookiesAllowed", "Turn off cross-site tracking prevention (allow third-party cookies)" },
         { "geolocation", "Know your location" },
         { "storage", "Store extension data" },
         // Firefox 140's data collection permissions.

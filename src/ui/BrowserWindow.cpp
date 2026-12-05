@@ -6100,6 +6100,8 @@ void BrowserWindow::MessageReceived(BMessage* message)
             break;
         case kOpenExtensionOptions: OpenExtensionOptions(message->GetString("extension_identifier", "")); break;
         case kOmniboxUpdate: OmniboxUpdate(*message); break;
+        case kExtensionDebuggerNotice: ExtensionDebuggerNotice(*message); break;
+        case kStopExtensionDebugger: StopExtensionDebugger(message->GetInt64("tab", 0)); break;
         case B_WEBKIT_EXTENSION_ACTION_ACTIVATED:
             if (message->GetUInt64("identifier", 0) == fExtensionActionInvocation) {
                 fExtensionActionResultIdentifier = fExtensionActionInvocation;

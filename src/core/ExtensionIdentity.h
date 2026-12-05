@@ -15,4 +15,24 @@ std::string ExtensionIdentity(const nlohmann::json& manifest, std::string_view l
 // checks every proof's signature (a package with one that fails is not
 // prepared); this only finds whose keys they are.
 bool CRXHasWebStorePublisherProof(std::string_view crx);
+
+// What the engine reported about a prepared package, for the store checks.
+struct ExtensionPackageFacts {
+    // "chrome" (the Chrome Web Store), "firefox" (addons.mozilla.org) for a
+    // store install or update, else empty (a package the person chose).
+    std::string store;
+    // The identity it loads under (ExtensionIdentity).
+    std::string identity;
+    // verified_crx_id, and the package's first bytes (its CRX3 header).
+    std::string verifiedCRX;
+    std::string_view crxHeader;
+    // xpi_signature ("verified", "invalid" or empty), xpi_signer, xpi_signature_error.
+    std::string xpiSignature, xpiSigner, xpiError;
+};
+// Why the package must be refused, or empty (#443), on all platforms: a
+// Mozilla signature that does not verify or names another add-on; from the
+// Chrome Web Store, a CRX3 signature for this identity with the store's
+// publisher proof; from addons.mozilla.org, Mozilla's signature for this
+// add-on (Firefox refuses unsigned add-ons).
+std::string ExtensionPackageProblem(const ExtensionPackageFacts&);
 }

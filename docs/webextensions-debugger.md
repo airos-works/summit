@@ -124,6 +124,15 @@ nothing; `Emulation.setUserAgentOverride`, `Network.setCacheDisabled` and
   own pages and its own background page (`{targetId: "background-ID"}`);
   `file:` pages with file access; other extensions' pages are refused with
   Chrome's message. The install prompt's warning is unchanged.
+- Since #444: not the extension galleries (Chrome Web Store,
+  addons.mozilla.org), nor `file:` pages in the profile's folder (Summit's
+  own History, start and other pages, its data). The rule is checked again
+  for every page the tab goes to (start and commit of a main-frame load): a
+  session whose tab goes where it may not ends with `onDetach`
+  `target_closed`. While a session is attached the tab shows "NAME is
+  debugging this tab" in its notice bar with Stop (`onDetach`
+  `canceled_by_user`) (EXTENSION_UI `debugger.notice`, NotifyExtensionUIEvent
+  `debugger.stop`; Linux and Android do not show it yet).
 - `getTargets()`: tabs with `faviconUrl` (the icon the browser shows, as a
   data address) and `extensionId` for extension pages; extensions'
   background pages as `background_page` targets.
@@ -173,7 +182,8 @@ nothing; `Emulation.setUserAgentOverride`, `Network.setCacheDisabled` and
   make worlds).
 - DOM: `getBoxModel`, `getContentQuads`, `describeNode`,
   `scrollIntoViewIfNeeded`, `setFileInputFiles` (files read and set as a
-  person choosing them would), `getNodeForLocation`, the DOM events; node
+  person choosing them would; only with "Allow access to file URLs", else
+  `Not allowed`, #444), `getNodeForLocation`, the DOM events; node
   identifiers are backend node identifiers. Overlay highlights;
   `Accessibility.getFullAXTree`/`getPartialAXTree`/`getRootAXNode` from the
   page's accessibility tree. `Input.dispatchTouchEvent` as the mouse's left

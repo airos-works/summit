@@ -35,6 +35,8 @@ object ExtensionsNative {
   @JvmStatic external fun packageOf(identifier: String): String
   @JvmStatic external fun removePackage(pkg: String): String
   @JvmStatic external fun identity(manifest: String, localIdentity: String, verifiedCRX: String): String
+  @JvmStatic external fun packageProblem(store: String, identity: String, verifiedCRX: String, packagePath: String,
+    xpiSignature: String, xpiSigner: String, xpiError: String): String
   @JvmStatic external fun storeItem(url: String): String
   @JvmStatic external fun storeItemName(title: String): String
   @JvmStatic external fun storeOfferScript(offer: String): String
@@ -316,8 +318,13 @@ class Extensions(private val context: Context, private val browser: Browser) {
         refuse("The downloaded extension's identity does not match the selected store item.")
         return@call
       }
-      if (store == "Chrome Web Store" && reply.string("verified_crx_id").isEmpty()) {
-        refuse("The Chrome Web Store package does not have a valid CRX3 signature.")
+      // The store's signature for this identity, and Mozilla's for this add-on (core, as on air/OS, #443).
+      val problem = ExtensionsNative.packageProblem(
+        when (store) { "Chrome Web Store" -> "chrome"; "Firefox Add-ons" -> "firefox"; else -> "" },
+        identity, reply.string("verified_crx_id"), path,
+        reply.string("xpi_signature"), reply.string("xpi_signer"), reply.string("xpi_signature_error"))
+      if (problem.isNotEmpty()) {
+        refuse(problem)
         return@call
       }
       status = null

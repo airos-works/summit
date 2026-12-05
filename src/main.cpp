@@ -862,6 +862,12 @@ public:
             }
             return;
         }
+        if (message->what == summit::kExtensionOpenDownloadReply) {
+            entry_ref ref;
+            if (message->GetInt32("which", 0) == 1 && get_ref_for_path(message->GetString("path", ""), &ref) == B_OK)
+                be_roster->Launch(&ref);
+            return;
+        }
         if (message->what == summit::kDownloadQuitReply) {
             fDownloadPromptPending = false;
             if (message->GetInt32("which", 0) == 1) {
@@ -1415,6 +1421,7 @@ public:
         if (message->what == kExtensionPrivacyChanged) {
             summit::SetExtensionPrivacyValues(message->GetString("regular", ""), message->GetString("private", ""));
             ApplyExtensionPrivacy();
+            SendPreferencesState(); // Which extension controls what (#449).
             return;
         }
         if (message->what == summit::kLockPrivateWindows) {
@@ -3299,6 +3306,7 @@ private:
             state.AddBool("override_colors", profile.overrideColors);
             AddSitePermissions(state, profile);
             state.AddBool("prevent_cross_site_tracking", profile.preventCrossSiteTracking);
+            state.AddString("extension_privacy_controls", summit::ExtensionPrivacyControlSummary(profile).c_str());
             state.AddBool("https_first", profile.httpsFirst);
             state.AddBool("show_privacy_stats", profile.showPrivacyStats);
             state.AddBool("has_cross_site_cookie_sites", true);
@@ -3809,6 +3817,19 @@ private:
                 update.AddString("arguments", arguments.dump().c_str());
                 for (const auto& window : fWindows) window.messenger.SendMessage(&update);
                 answer();
+            } else if (method == "debugger.notice") {
+                // chrome.debugger attached to the tab or left it (#444): its
+                // window's notice bar says so while it is attached.
+                BMessenger view;
+                if (message->FindMessenger("view", &view) == B_OK) {
+                    BMessage notice(summit::kExtensionDebuggerNotice);
+                    notice.AddMessenger("view", view);
+                    notice.AddString("extension_identifier", extension.c_str());
+                    notice.AddString("extension_name", message->GetString("extension_name", ""));
+                    notice.AddBool("attached", arguments.value("attached", false));
+                    WindowOf(view).SendMessage(&notice);
+                }
+                answer();
             } else if (fWebKitContext && identifier)
                 fWebKitContext->RespondToBrowserCommand(identifier, B_NOT_SUPPORTED);
             return;
@@ -3817,6 +3838,23 @@ private:
             // The namespaces the browser answers for extensions (#393-#395): no window needed.
             if (fNamespaces && identifier) fNamespaces->Command(*message, identifier);
             else fail("Summit does not support this API.");
+            return;
+        }
+        if (command == B_WEBKIT_BROWSER_DOWNLOADS_UI && message->HasString("open_path")) {
+            // downloads.open (#445): the extension's page asked during a
+            // click; the user still says whether the file opens. The answer
+            // does not wait for the question.
+            const std::filesystem::path path = message->GetString("open_path", "");
+            std::string name = message->GetString("extension_name", "");
+            if (name.empty()) name = "An extension";
+            const auto text = summit::ExtensionDisplayText(name) + " wants to open the downloaded file \u201C" + path.filename().string()
+                + "\u201D in its application.\n\nOpen it only if you trust the file and where it came from.";
+            auto* alert = new BAlert("Open Download", text.c_str(), "Cancel", "Open", nullptr, B_WIDTH_AS_USUAL, B_WARNING_ALERT);
+            alert->SetShortcut(0, B_ESCAPE);
+            BMessage reply(summit::kExtensionOpenDownloadReply);
+            reply.AddString("path", path.c_str());
+            alert->Go(new BInvoker(new BMessage(reply), this));
+            if (fWebKitContext && identifier) fWebKitContext->RespondToBrowserCommandWithData(identifier, B_OK, "null");
             return;
         }
         if (command == B_WEBKIT_BROWSER_DOWNLOADS_UI) {

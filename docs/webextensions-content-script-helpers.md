@@ -69,10 +69,11 @@ values only).
 
 When the page calls it:
 
-- arguments and `this` reach `func` as they are (page objects stay page
-  objects, as through waived Xrays), except DOM nodes and windows, which
-  arrive as the content script's own wrappers (`node === document.body` holds
-  in the content script);
+- arguments and `this` reach `func` behind the `wrappedJSObject` membrane
+  (#452): page objects read as the page's, and whatever `func` stores on them
+  reaches the page cloned, never as an object of the extension's world; DOM
+  nodes and windows arrive as the content script's own wrappers
+  (`node === document.body` holds in the content script);
 - the result: primitives and page-world objects as they are; an
   extension-world object is cloned into the page (no functions; DOM objects as
   the page's wrappers); a promise gives the page a page promise that settles
@@ -86,6 +87,10 @@ When the page calls it:
 An empty object of the target world, defined on the target as `defineAs`
 says.
 
+What `cloneInto`, `exportFunction` and `createObjectIn` make in the page is
+returned behind the same membrane (#452), so an object the script then
+stores on it is cloned for the page as through `wrappedJSObject`.
+
 ## Differences from Firefox
 
 - No Xrays: the content script sees page objects (arguments, `cloneInto`
@@ -96,7 +101,7 @@ says.
   page (the same values, no functions); in Firefox the page gets a wrapper
   whose access depends on Xray rules. Returning a function throws in the
   page.
-- `allowCrossOriginArguments` is ignored: arguments pass as they are.
+- `allowCrossOriginArguments` is ignored: arguments pass behind the membrane.
 - `exportFunction` into a scope that is not the page's (an extension-world
   object) also works, and is pointless.
 - Since #382 they exist only for packages that are not Chrome's

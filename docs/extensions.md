@@ -154,8 +154,12 @@ record says more):
 - **contentSettings:** javascript, popups, notifications, location, camera and
   microphone, one site per pattern; the other settings answer that Summit has
   no per-site setting for them.
-- **Settings left behind:** settings an extension controls (`fontSettings`,
-  `browserSettings`, `privacy`) stay after it is uninstalled.
+- **Settings left behind:** `fontSettings` and `browserSettings` values stay
+  after the extension is uninstalled; `privacy` values go back to the user's
+  as soon as it is disabled or removed. Preferences › Privacy names the
+  extension whose value is in force, and the browser asks once before an
+  extension turns tracker blocking, fingerprinting protection or cross-site
+  tracking prevention off (#449).
 - **Not offered:** `webAuthenticationProxy`, `printerProvider`, `gcm` and
   `instanceID`, `ttsEngine`, `accessibilityFeatures`, `pkcs11`, Chrome Apps'
   `management` functions (see `expected-missing.txt`).

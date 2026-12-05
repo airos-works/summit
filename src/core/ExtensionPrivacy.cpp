@@ -12,14 +12,19 @@ namespace summit {
 namespace {
 std::mutex gMutex;
 std::map<std::string, bool> gValues[2];
+std::map<std::string, std::string> gControllers[2];
 
-void Read(std::map<std::string, bool>& values, const std::string& text)
+void Read(std::map<std::string, bool>& values, std::map<std::string, std::string>& controllers, const std::string& text)
 {
     values.clear();
+    controllers.clear();
     const auto json = nlohmann::json::parse(text, nullptr, false);
     if (!json.is_object()) return;
     for (const auto& [name, value] : json.items())
         if (value.is_boolean()) values[name] = value.get<bool>();
+    if (auto found = json.find("controllers"); found != json.end() && found->is_object())
+        for (const auto& [name, value] : found->items())
+            if (value.is_string()) controllers[name] = value.get<std::string>();
 }
 }
 
@@ -42,8 +47,35 @@ std::string ExtensionPrivacyDefaults(const Profile& profile)
 void SetExtensionPrivacyValues(const std::string& regularJSON, const std::string& privateJSON)
 {
     std::lock_guard lock(gMutex);
-    Read(gValues[0], regularJSON);
-    Read(gValues[1], privateJSON);
+    Read(gValues[0], gControllers[0], regularJSON);
+    Read(gValues[1], gControllers[1], privateJSON);
+}
+
+std::string ExtensionPrivacyController(const char* name, bool privateWindow)
+{
+    std::lock_guard lock(gMutex);
+    const auto& controllers = gControllers[privateWindow ? 1 : 0];
+    const auto found = controllers.find(name);
+    return found == controllers.end() ? std::string() : found->second;
+}
+
+std::string ExtensionPrivacyControlSummary(const Profile& profile)
+{
+    struct Setting { const char* name; const char* label; bool on; };
+    const Setting settings[] = {
+        {"websites.trackingProtectionMode", "Tracker and ad blocking", ContentBlockingInForce(profile, false) != "off"},
+        {"websites.thirdPartyCookiesAllowed", "Prevent cross-site tracking", PreventCrossSiteTrackingInForce(profile, false)},
+        {"websites.resistFingerprinting", "Fingerprinting protection", FingerprintingProtectionInForce(profile, false)},
+        {"services.passwordSavingEnabled", "Offer to save passwords", SavePasswordsInForce(profile, false)},
+        {"services.autofillEnabled", "AutoFill", AutoFillInForce(profile, false)},
+    };
+    std::string summary;
+    for (const auto& setting : settings) {
+        const auto controller = ExtensionPrivacyController(setting.name, false);
+        if (controller.empty()) continue;
+        summary += std::string(summary.empty() ? "" : "\n") + setting.label + ": " + (setting.on ? "on" : "off") + ", set by the extension " + controller + ".";
+    }
+    return summary;
 }
 
 bool ExtensionPrivacyValue(const char* name, bool fallback, bool privateWindow)

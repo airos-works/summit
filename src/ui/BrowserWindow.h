@@ -405,6 +405,9 @@ private:
         // A sign-in the page just submitted, waiting for Save or Never (#67).
         struct PendingPassword { std::string origin, username, password; bool update = false; };
         std::optional<PendingPassword> pendingPassword;
+        // Extensions whose debugger is attached to the page (chrome.debugger,
+        // #444): identifier and name, shown in the notice bar with Stop.
+        std::map<std::string, std::string> debuggers;
         // An address or card a form just sent that AutoFill has not saved,
         // waiting for Save or Not Now (#149).
         struct PendingAutoFill {
@@ -914,6 +917,8 @@ private:
     // selected): onInputEntered. True when in keyword mode.
     bool EnterOmnibox(int32 row, uint32 modifiers);
     void OmniboxUpdate(const BMessage&);
+    void ExtensionDebuggerNotice(const BMessage&);
+    void StopExtensionDebugger(int64 tab);
     std::string fOmniboxExtension, fOmniboxKeyword, fOmniboxText;
     uint64 fOmniboxRequest = 0;
     std::vector<OmniboxSuggestion> fOmniboxSuggestions;

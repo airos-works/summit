@@ -12,6 +12,7 @@
 #include "core/ExtensionStoreDownload.h"
 #include "core/StoreOffer.h"
 
+#include <fstream>
 #include <android/log.h>
 #include <dlfcn.h>
 #include <jni.h>
@@ -309,6 +310,30 @@ SUMMIT_EXT_JNI(jstring, identity)(JNIEnv* env, jclass, jstring manifestJson, jst
     if (manifest.is_discarded())
         manifest = json::object();
     return ToJava(env, summit::ExtensionIdentity(manifest, ToString(env, localIdentity), ToString(env, verifiedCRX)));
+}
+
+// Why a prepared package must be refused, or "" (core/ExtensionIdentity,
+// #443): the store's signature for this identity, a Mozilla signature that
+// verifies and names this add-on. store: "chrome", "firefox" or "".
+SUMMIT_EXT_JNI(jstring, packageProblem)(JNIEnv* env, jclass, jstring store, jstring identity, jstring verifiedCRX, jstring packagePath,
+    jstring xpiSignature, jstring xpiSigner, jstring xpiError)
+{
+    summit::ExtensionPackageFacts facts;
+    facts.store = ToString(env, store);
+    facts.identity = ToString(env, identity);
+    facts.verifiedCRX = ToString(env, verifiedCRX);
+    std::string header;
+    if (!facts.verifiedCRX.empty()) {
+        std::ifstream crx(ToString(env, packagePath), std::ios::binary);
+        header.assign(12 + 1024 * 1024, '\0');
+        crx.read(header.data(), static_cast<std::streamsize>(header.size()));
+        header.resize(static_cast<size_t>(crx.gcount()));
+    }
+    facts.crxHeader = header;
+    facts.xpiSignature = ToString(env, xpiSignature);
+    facts.xpiSigner = ToString(env, xpiSigner);
+    facts.xpiError = ToString(env, xpiError);
+    return ToJava(env, summit::ExtensionPackageProblem(facts));
 }
 
 // ---------------------------------------------------------------- the stores

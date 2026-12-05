@@ -350,29 +350,29 @@ void ExtensionInstaller::MessageReceived(BMessage* message)
         draft.entry.identifier = ExtensionIdentity(manifest, draft.entry.identifier, verifiedCRXIdentity);
         if (!draft.expectedIdentity.empty() && draft.entry.identifier != draft.expectedIdentity)
             throw std::runtime_error("The downloaded extension's identity does not match the selected store item.");
-        if (draft.storeName == "Chrome Web Store" && verifiedCRXIdentity.empty())
-            throw std::runtime_error("The Chrome Web Store package does not have a valid CRX3 signature.");
         // The engine verified every proof; one by the store's publisher key
         // shows it came from the Chrome Web Store, which Chrome requires of
-        // the store's packages.
-        bool webStorePublished = false;
+        // the store's packages. Store packages carry their store's
+        // signature for this identity, as Chrome and Firefox require (#443).
+        std::string header;
         if (!verifiedCRXIdentity.empty()) {
             std::ifstream crx(draft.package->Path(), std::ios::binary);
-            std::string header(12 + 1024 * 1024, '\0');
+            header.assign(12 + 1024 * 1024, '\0');
             crx.read(header.data(), static_cast<std::streamsize>(header.size()));
             header.resize(static_cast<size_t>(crx.gcount()));
-            webStorePublished = CRXHasWebStorePublisherProof(header);
         }
-        if (draft.storeName == "Chrome Web Store" && !webStorePublished)
-            throw std::runtime_error("The Chrome Web Store package is not signed by the Chrome Web Store.");
-        // A Firefox package's Mozilla signature, as Firefox checks it: one that
-        // does not verify, or names another add-on, is refused.
+        const bool webStorePublished = !header.empty() && CRXHasWebStorePublisherProof(header);
         const auto xpiSignature = field(*message, "xpi_signature"), xpiSigner = field(*message, "xpi_signer");
-        if (xpiSignature == "invalid")
-            throw std::runtime_error("The package's Mozilla signature is not valid: " + field(*message, "xpi_signature_error") + ".");
         const bool mozillaSigned = xpiSignature == "verified";
-        if (mozillaSigned && verifiedCRXIdentity.empty() && !draft.entry.identifier.starts_with("summit-") && draft.entry.identifier != xpiSigner)
-            throw std::runtime_error("The package was signed by Mozilla for another add-on (" + ExtensionDisplayText(xpiSigner) + ").");
+        ExtensionPackageFacts facts;
+        facts.store = draft.storeName == "Chrome Web Store" ? "chrome" : draft.storeName == "Firefox Add-ons" ? "firefox" : "";
+        facts.identity = draft.entry.identifier;
+        facts.verifiedCRX = verifiedCRXIdentity;
+        facts.crxHeader = header;
+        facts.xpiSignature = xpiSignature;
+        facts.xpiSigner = xpiSigner;
+        facts.xpiError = field(*message, "xpi_signature_error");
+        if (auto problem = ExtensionPackageProblem(facts); !problem.empty()) throw std::runtime_error(problem);
         std::vector<InstalledExtension> entries;
         std::string error;
         if (!fCatalog.Load(entries, error)) throw std::runtime_error(error);
@@ -409,6 +409,8 @@ void ExtensionInstaller::MessageReceived(BMessage* message)
             : !verifiedCRXIdentity.empty() ? "\n\nPackage signature verified. It was not published by the Chrome Web Store."
             : mozillaSigned ? "\n\nSigned by Mozilla (Firefox Add-ons) for " + ExtensionDisplayText(xpiSigner) + "; signature verified."
             : "\n\nThis package has not been signature-verified. Install only packages you trust.";
+        if (!field(*message, "csp_restricted").empty())
+            draft.body += "\nIts pages' security policy allowed code from elsewhere: Summit runs only the package's own scripts (Manifest V3).";
         draft.body += "\nCompatibility with this extension has not been verified.\n\nRequested access:\n";
         if (requested.empty()) draft.body += "  No additional permissions requested.\n";
         // Every API permission is listed; long lists of sites end with a count.

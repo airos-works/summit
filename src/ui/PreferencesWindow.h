@@ -17,6 +17,7 @@ class BMenuField;
 class BRadioButton;
 class BStringView;
 class BTextControl;
+class BTextView;
 
 namespace summit {
 class FingerprintingPreferences;
@@ -85,6 +86,7 @@ private:
     void ShowCrossSiteCookieSites(const std::vector<std::string>&);
     void AddCrossSiteCookieSite();
     BCheckBox* fPreventTracking = nullptr;
+    BTextView* fExtensionControls = nullptr;
     BCheckBox* fHttpsFirst = nullptr;
     BCheckBox* fShowPrivacyStats = nullptr;
     BColumnListView* fCookieSites = nullptr;

@@ -1,0 +1,9 @@
+{
+  "manifest_version": 2,
+  "name": "Privacy audit fixture",
+  "version": "1.0",
+  "browser_specific_settings": { "gecko": { "id": "privacy-audit@summit.test" } },
+  "permissions": ["downloads", "downloads.open", "privacy", "tabs", "<all_urls>"],
+  "background": { "scripts": ["bg.js"], "persistent": true },
+  "content_scripts": [{ "matches": ["http://*/*", "https://*/*"], "js": ["content.js"], "run_at": "document_end" }]
+}

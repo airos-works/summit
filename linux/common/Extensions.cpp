@@ -8,6 +8,7 @@
 #include "core/Address.h"
 #include "core/ExtensionBrowserData.h"
 #include "core/ExtensionIdentity.h"
+#include <fstream>
 #include "core/ExtensionManagement.h"
 #include "core/ExtensionPackage.h"
 #include "core/ExtensionStore.h"
@@ -574,8 +575,25 @@ void Extensions::prepareStaged(const json& staged)
             refuse("The downloaded extension's identity does not match the selected store item.");
             return;
         }
-        if (store == "Chrome Web Store" && Text(reply, "verified_crx_id").empty()) {
-            refuse("The Chrome Web Store package does not have a valid CRX3 signature.");
+        // The store's signature for this identity, and a Mozilla signature
+        // that verifies and names this add-on (core, as on air/OS, #443).
+        summit::ExtensionPackageFacts facts;
+        facts.store = store == "Chrome Web Store" ? "chrome" : store == "Firefox Add-ons" ? "firefox" : "";
+        facts.identity = identity;
+        facts.verifiedCRX = Text(reply, "verified_crx_id");
+        std::string header;
+        if (!facts.verifiedCRX.empty()) {
+            std::ifstream crx(path, std::ios::binary);
+            header.assign(12 + 1024 * 1024, '\0');
+            crx.read(header.data(), static_cast<std::streamsize>(header.size()));
+            header.resize(static_cast<size_t>(crx.gcount()));
+        }
+        facts.crxHeader = header;
+        facts.xpiSignature = Text(reply, "xpi_signature");
+        facts.xpiSigner = Text(reply, "xpi_signer");
+        facts.xpiError = Text(reply, "xpi_signature_error");
+        if (auto problem = summit::ExtensionPackageProblem(facts); !problem.empty()) {
+            refuse(problem);
             return;
         }
         Pending pending;

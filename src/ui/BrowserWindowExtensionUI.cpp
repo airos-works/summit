@@ -316,5 +316,30 @@ void BrowserWindow::OmniboxUpdate(const BMessage& message)
     }
     if (fAddress->TextView()->IsFocus() && !fAddressTyped.empty()) ShowSuggestions(fAddressTyped);
 }
+
+// chrome.debugger attached to a tab or left it: the notice bar says so while
+// any extension debugs the page, as Chrome's bar does, with Stop (#444).
+void BrowserWindow::ExtensionDebuggerNotice(const BMessage& message)
+{
+    BMessenger view;
+    Tab* tab = message.FindMessenger("view", &view) == B_OK ? FindTab(view) : nullptr;
+    const std::string extension = message.GetString("extension_identifier", "");
+    if (!tab || extension.empty()) return;
+    if (message.GetBool("attached", false)) {
+        std::string name = message.GetString("extension_name", "");
+        tab->debuggers[extension] = name.empty() ? std::string("An extension") : name;
+    } else
+        tab->debuggers.erase(extension);
+    if (tab == ActiveTab()) RefreshNoticeBar();
+}
+
+void BrowserWindow::StopExtensionDebugger(int64 id)
+{
+    Tab* tab = FindTabByID(id);
+    if (!tab) return;
+    for (const auto& [extension, name] : std::exchange(tab->debuggers, {}))
+        if (fWebKitContext) fWebKitContext->NotifyExtensionUIEvent(extension.c_str(), "debugger.stop", "{}", tab->view);
+    if (tab == ActiveTab()) RefreshNoticeBar();
+}
 }
 #endif

@@ -9,6 +9,7 @@
 #include "core/Tor.h"
 #include "Chrome.h"
 #include "DownloadList.h"
+#include "ExtensionInstaller.h"
 #include "FeatureMessages.h"
 #include "Messages.h"
 #include "NoticeBar.h"
@@ -671,6 +672,15 @@ void BrowserWindow::RefreshNoticeBar()
     if (tab->unresponsive && !tab->waitedForPage && !tab->processExited) {
         fNoticeBar->SetNotice("This page isn't responding. You can wait, or stop it (its process ends).",
             {{"Wait", with(kWaitForPage, tab->id)}, {"Stop Page", with(kStopPage, tab->id)}});
+        return;
+    }
+    if (!tab->debuggers.empty()) {
+        // chrome.debugger (#444): shown while attached; only Stop ends it.
+        std::string names;
+        for (const auto& [extension, name] : tab->debuggers)
+            names += (names.empty() ? "" : ", ") + ExtensionDisplayText(name);
+        fNoticeBar->SetNotice(names + (tab->debuggers.size() == 1 ? " is" : " are") + " debugging this tab and can read and change everything on it.",
+            {{"Stop", with(kStopExtensionDebugger, tab->id)}});
         return;
     }
     if (tab->pendingPassword) {

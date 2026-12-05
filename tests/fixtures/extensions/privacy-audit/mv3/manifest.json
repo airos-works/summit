@@ -1,0 +1,7 @@
+{
+  "manifest_version": 3,
+  "name": "Privacy audit MV3 fixture",
+  "version": "1.0",
+  "content_security_policy": { "extension_pages": "script-src 'self' https://cdn.example.com 'unsafe-eval'; object-src 'self'" },
+  "action": { "default_title": "Privacy audit MV3" }
+}

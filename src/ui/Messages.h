@@ -145,6 +145,8 @@ constexpr uint32 kOpenFile = 'file';
 constexpr uint32 kShowDownloads = 'down';
 constexpr uint32 kDownloadSave = 'dsav';
 constexpr uint32 kDownloadQuitReply = 'dqre';
+// The answer to "EXTENSION wants to open FILE" (downloads.open, #445).
+constexpr uint32 kExtensionOpenDownloadReply = 'dxor';
 // The toolbar's downloads button and Window › Downloads: opens or closes the
 // window's downloads panel.
 constexpr uint32 kToggleDownloadsPanel = 'dpnl';
@@ -188,6 +190,10 @@ constexpr uint32 kExtensionActionMenu = 'exmn';
 // omnibox.setDefaultSuggestion or omnibox.suggest ("extension_identifier",
 // "method", "arguments": JSON), for the address bar in its keyword mode.
 constexpr uint32 kOmniboxUpdate = 'exom';
+// An extension's debugger attached to or left a tab ("view", "extension_identifier",
+// "extension_name", "attached"), and the notice's Stop ("tab") (#444).
+constexpr uint32 kExtensionDebuggerNotice = 'exdn';
+constexpr uint32 kStopExtensionDebugger = 'exds';
 // Open an extension's options page ("extension_identifier"), or show its
 // tab when it is open (runtime.openOptionsPage, #359).
 constexpr uint32 kOpenExtensionOptions = 'exop';

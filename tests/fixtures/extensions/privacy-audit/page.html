@@ -1,0 +1,17 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>privacy audit</title>
+<div id="privacy-audit-page">Privacy audit fixture page.</div>
+<script>
+// After the content script ran: can the page reach the extension world's Function?
+function reach(object) {
+    try { return object && object.mine ? String(object.mine.constructor.constructor("return typeof browser.downloads")()) : "missing"; }
+    catch (error) { return "error: " + error.message; }
+}
+function report() {
+    const argument = {};
+    const called = typeof exported === "function" ? exported(argument) : "no exported";
+    return window.leaks = { cloneInto: reach(window.cloned), createObjectIn: reach(window.made), exportFunctionArgument: reach(argument), called,
+        marker: document.documentElement.dataset.privacyAudit || "none", helpers: document.documentElement.dataset.helpers || "none" };
+}
+</script>

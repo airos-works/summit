@@ -102,8 +102,10 @@ to an extension only if it has that permission.
   browser resumes from its panel stays the extension's same item when its
   partial file was kept.
 - `open(id)` opens a complete download's file in its preferred application,
-  as Tracker would. It needs the `downloads.open` permission, as in Chrome
-  and Firefox; no user gesture is required.
+  as Tracker would. It needs the `downloads.open` permission and a user
+  action in the extension's page, as in Chrome and Firefox, and the browser
+  asks before it opens the file ("NAME wants to open the downloaded file";
+  on Linux and Android only the user action is required) (#445).
 - `removeFile(id)` deletes a complete download's file and reports
   `exists: false`.
 - `getFileIcon(id, {size})` answers the file's Tracker icon (16 or 32

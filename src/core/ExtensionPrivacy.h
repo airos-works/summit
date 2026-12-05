@@ -17,6 +17,11 @@ std::string ExtensionPrivacyDefaults(const Profile& profile);
 void SetExtensionPrivacyValues(const std::string& regularJSON, const std::string& privateJSON);
 // The value in force, or the user's (fallback) while the engine gave none.
 bool ExtensionPrivacyValue(const char* name, bool fallback, bool privateWindow);
+// The name of the extension whose value is in force for the setting, or "" (#449).
+std::string ExtensionPrivacyController(const char* name, bool privateWindow);
+// One line per setting an extension controls in normal windows ("Tracker and
+// ad blocking: off, set by the extension NAME."), for Preferences; "" for none.
+std::string ExtensionPrivacyControlSummary(const Profile& profile);
 
 // The user's choices with the values in force applied.
 bool SavePasswordsInForce(const Profile& profile, bool privateWindow);

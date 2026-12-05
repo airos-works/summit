@@ -44,6 +44,7 @@
 #include <RadioButton.h>
 #include <StringView.h>
 #include <TextControl.h>
+#include <TextView.h>
 #include <Clipboard.h>
 #include <MessageRunner.h>
 #include <algorithm>
@@ -449,6 +450,18 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
         "cookies: add a site whose sign-in stops working.");
     sitesHint->SetHighUIColor(B_PANEL_TEXT_COLOR, B_DARKEN_2_TINT);
     fFingerprinting = new FingerprintingPreferences(fOwner);
+    // Which protections an extension's value overrides (#449), as Chrome and
+    // Firefox name the controlling extension beside the setting.
+    fExtensionControls = new BTextView("extension-privacy-controls");
+    fExtensionControls->MakeEditable(false);
+    fExtensionControls->MakeSelectable(false);
+    fExtensionControls->SetViewUIColor(B_PANEL_BACKGROUND_COLOR);
+    fExtensionControls->SetLowUIColor(B_PANEL_BACKGROUND_COLOR);
+    {
+        const rgb_color warning = tint_color(ui_color(B_PANEL_TEXT_COLOR), B_DARKEN_1_TINT);
+        fExtensionControls->SetFontAndColor(be_bold_font, B_FONT_ALL, &warning);
+    }
+    fExtensionControls->Hide();
     auto* privacy = new BGroupView("Privacy", B_VERTICAL, 8);
     BLayoutBuilder::Group<>(privacy).SetInsets(18)
         // The built-in ad and tracker blocker (#318).
@@ -459,6 +472,7 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
         .AddStrut(6)
         .Add(SectionTitle("privacy-title", "Privacy"))
         .AddGroup(B_VERTICAL, 6).SetInsets(12, 0, 0, 0)
+            .Add(fExtensionControls)
             .Add(fPreventTracking)
             .Add(trackingHint)
             .Add(trackingAsk)
@@ -1046,6 +1060,14 @@ void PreferencesWindow::MessageReceived(BMessage* message)
                 fHttpsFirst->SetValue(https ? B_CONTROL_ON : B_CONTROL_OFF);
             if (bool prevent = true; fPreventTracking && message->FindBool("prevent_cross_site_tracking", &prevent) == B_OK)
                 fPreventTracking->SetValue(prevent ? B_CONTROL_ON : B_CONTROL_OFF);
+            if (const char* controls = nullptr; fExtensionControls && message->FindString("extension_privacy_controls", &controls) == B_OK) {
+                // Settings an extension's value overrides (privacy API, #449).
+                const std::string text = controls ? controls : "";
+                fExtensionControls->SetText(text.empty() ? "" : (text + "\nDisable or remove the extension in Extensions to use your own choice again.").c_str());
+                if (fExtensionControls->IsHidden() != text.empty()) {
+                    if (text.empty()) fExtensionControls->Hide(); else fExtensionControls->Show();
+                }
+            }
             if (fFingerprinting) fFingerprinting->ShowState(*message);
             if (fLinkPrivacy) fLinkPrivacy->ShowState(*message);
             if (fNetwork) fNetwork->ShowState(*message);
