@@ -144,6 +144,23 @@ O=air/OS, RSA 4096, valid to 2054, certificate SHA-256
 `f363ff5b…79a009`); the keystore and its passwords are on the build server in
 `/data3/airos/summit-android/signing/` (mode 700, never in the repository).
 
+**Published builds.** A build of `main` is published by
+`tools/android/ci-publish.sh` to the rolling GitHub release `latest-android`
+(recreated each time, tag on the built commit): the universal APK (every ABI,
+`-Psummit.universalApk=true`, made only by CI), the per-ABI APKs and the app
+bundle, named after the version (`summit-0.1.0.git20261205.0100-universal.apk`),
+with their SHA-256 in the notes, and a "Latest Android build" section in the
+README. CI numbers each build from its commit as the Haiku packages are:
+`versionName` 0.1.0.git<commit date, UTC> and `versionCode` the commit's Unix
+time in minutes (`SUMMIT_ANDROID_VERSION_NAME`/`_CODE`; local builds stay 1 and
+0.1.0), so every published APK installs over the one before. The workflow then
+brings summitbrowser.works' download page up to it (airos-ci
+`summit/update-website.sh` with `WEBSITE_RELEASE=latest-android`, the deploy
+key `SUMMIT_WEBSITE_DEPLOY_KEY`). A scheduled run of a commit already
+published builds nothing. The published APKs carry the upload key, not Play's
+app signing key, so one installed from them and one from the Play store cannot
+update each other.
+
 ### Release builds
 
 `./gradlew :app:assembleRelease` makes `app-<abi>-release-unsigned.apk` (R8,

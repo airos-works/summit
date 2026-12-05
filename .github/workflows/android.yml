@@ -13,6 +13,13 @@
 #
 # Nightly, or by hand. The runner is the build server at 192.168.1.97 (56 cores),
 # not the machine air/OS's builds use, so the two never compete for memory.
+#
+# A build of main is published (tools/android/ci-publish.sh) to the rolling
+# "latest-android" release, with the universal APK, the per-ABI APKs and the
+# bundle, and a README section; then the download page of summitbrowser.works
+# gets the new links (airos-ci summit/update-website.sh, as the air/OS build
+# does; SUMMIT_WEBSITE_DEPLOY_KEY is a deploy key of airos-works/summit-website).
+# A nightly run of a commit already published builds nothing.
 name: Android build
 
 on:
@@ -38,11 +45,26 @@ jobs:
   apk:
     runs-on: [self-hosted, airos-android]
     timeout-minutes: 720
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
+      - name: Published already
+        id: published
+        if: github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          built=$(gh release view latest-android --repo "$GITHUB_REPOSITORY" --json targetCommitish --jq .targetCommitish 2>/dev/null || true)
+          if [ "$built" = "$GITHUB_SHA" ]; then
+            echo "latest-android has ${GITHUB_SHA:0:10} already: nothing to build"
+            echo "skip=1" >> "$GITHUB_OUTPUT"
+          fi
       - name: Build
+        if: steps.published.outputs.skip != '1'
         run: tools/android/ci-build-apk.sh "$RUNNER_TEMP/apk" ${{ inputs.abis || 'arm64 x86_64' }}
       - name: Sign
+        if: steps.published.outputs.skip != '1'
         env:
           SUMMIT_UPLOAD_KEYSTORE: ${{ secrets.SUMMIT_UPLOAD_KEYSTORE }}
           SUMMIT_UPLOAD_KEYSTORE_PASSWORD: ${{ secrets.SUMMIT_UPLOAD_KEYSTORE_PASSWORD }}
@@ -52,6 +74,25 @@ jobs:
           export ANDROID_HOME="$SUMMIT_ANDROID_SDK_DIR/sdk" PATH="$SUMMIT_ANDROID_SDK_DIR/jdk/bin:$PATH"
           tools/android/ci-sign.sh "$RUNNER_TEMP/apk"
       - uses: actions/upload-artifact@v4
+        if: steps.published.outputs.skip != '1'
         with:
           name: summit-android-apks
           path: ${{ runner.temp }}/apk
+      - name: Publish release and README links
+        id: publish
+        if: steps.published.outputs.skip != '1' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: tools/android/ci-publish.sh "$RUNNER_TEMP/apk"
+      # Publishing recreated the release: the site's links to the build before
+      # are dead until this runs.
+      - name: Update the website's download links
+        if: ${{ !cancelled() && steps.publish.outcome != 'skipped' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WEBSITE_DEPLOY_KEY: ${{ secrets.SUMMIT_WEBSITE_DEPLOY_KEY }}
+          WEBSITE_RELEASE: latest-android
+        run: |
+          rm -rf "$RUNNER_TEMP/airos-ci"
+          git clone -q --depth 1 https://github.com/airos-works/airos-ci.git "$RUNNER_TEMP/airos-ci"
+          "$RUNNER_TEMP/airos-ci/summit/update-website.sh" airos-works/summit-website

@@ -1,0 +1,130 @@
+#!/bin/bash
+# Publishes a CI build's signed Android APKs (tools/android/ci-build-apk.sh, then
+# tools/android/ci-sign.sh):
+#   1. replaces the rolling GitHub release "latest-android" (a prerelease whose
+#      tag moves to the built commit) with the universal APK (every ABI, the
+#      download page's), the per-ABI APKs and the app bundle, named after the
+#      version (summit-0.1.0.git20261205.0100-universal.apk), with their SHA-256
+#      in the notes;
+#   2. rewrites the README's "Latest Android build" section (between its
+#      markers, after the Linux builds) with links to them, and pushes that as a
+#      "[skip ci]" commit.
+# summitbrowser.works reads the release (its scripts/sync.py); the workflow
+# then pushes the site's new snapshot (airos-ci summit/update-website.sh).
+#
+#   tools/android/ci-publish.sh DIR
+#
+# Needs GH_TOKEN (the job's GITHUB_TOKEN with contents: write), GITHUB_SHA,
+# GITHUB_REPOSITORY and GITHUB_REF_NAME, as GitHub Actions sets them. Refuses
+# unsigned APKs: Android installs nothing unsigned, and a different key on every
+# build would stop each one installing over the one before.
+set -euo pipefail
+DIR="${1:?usage: tools/android/ci-publish.sh DIR}"
+: "${GITHUB_REPOSITORY:?}" "${GITHUB_SHA:?}" "${GITHUB_REF_NAME:?}"
+TAG=latest-android
+short=${GITHUB_SHA:0:7}
+date=$(date -u +%Y-%m-%d)
+
+[ -f "$DIR/summit-universal-release.apk" ] || {
+    echo "ci-publish: no signed universal APK in $DIR (summit-universal-release.apk): both ABIs and the upload key are needed" >&2
+    exit 1
+}
+version=$(sed -n 's/^version \([^ ]*\) .*/\1/p' "$DIR/build-info.txt")
+code=$(sed -n 's/^version [^ ]* (\([0-9]*\))/\1/p' "$DIR/build-info.txt")
+[ -n "$version" ] || { echo "ci-publish: no version in $DIR/build-info.txt" >&2; exit 1; }
+
+# The files under their published names.
+stage=$(mktemp -d)
+trap 'rm -rf "$stage" "${notes:-}" "${section:-}"' EXIT
+FILES=()
+for abi in universal arm64-v8a x86_64; do
+    [ -f "$DIR/summit-$abi-release.apk" ] || continue
+    ln "$DIR/summit-$abi-release.apk" "$stage/summit-$version-$abi.apk" 2>/dev/null \
+        || cp "$DIR/summit-$abi-release.apk" "$stage/summit-$version-$abi.apk"
+    FILES+=("$stage/summit-$version-$abi.apk")
+done
+if [ -f "$DIR/summit-release.aab" ]; then
+    cp "$DIR/summit-release.aab" "$stage/summit-$version.aab"
+    FILES+=("$stage/summit-$version.aab")
+fi
+
+notes=$(mktemp)
+{
+    echo "Built by CI from $short on $date."
+    echo
+    echo "Summit for Android 13 and later, version $version (version code $code), signed with Summit's"
+    echo "upload key. The universal APK holds every ABI (arm64-v8a phones and tablets, x86_64"
+    echo "emulators and Chromebooks); the per-ABI APKs are smaller. Each build installs over the one"
+    echo "before. The .aab is the app bundle for Google Play."
+    echo
+    echo "| File | SHA-256 |"
+    echo "|---|---|"
+    for f in "${FILES[@]}"; do
+        echo "| $(basename "$f") | \`$(sha256sum "$f" | cut -d' ' -f1)\` |"
+    done
+} > "$notes"
+gh release delete "$TAG" --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag 2>/dev/null || true
+gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --prerelease --target "$GITHUB_SHA" \
+    --title "Latest Android build ($short)" --notes-file "$notes" "${FILES[@]}"
+
+# The README section.
+base="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG"
+section=$(mktemp)
+{
+    echo "<!-- summit-android:builds:start -->"
+    echo "## Latest Android build"
+    echo
+    echo "Built automatically by CI from commit \`$short\` on $date ([all files](https://github.com/$GITHUB_REPOSITORY/releases/tag/$TAG))."
+    echo
+    echo "| APK | For |"
+    echo "|---|---|"
+    for f in "${FILES[@]}"; do
+        name=$(basename "$f")
+        case $name in
+            *-universal.apk) what="Every Android 13+ device (all ABIs)" ;;
+            *-arm64-v8a.apk) what="ARM64 phones and tablets" ;;
+            *-x86_64.apk) what="x86_64 emulators and Chromebooks" ;;
+            *) continue ;;
+        esac
+        echo "| [$name]($base/$name) | $what |"
+    done
+    echo
+    echo "Open the APK on the device and allow installing from that app, or \`adb install summit-*-universal.apk\` ([Summit for Android](docs/android.md))."
+    echo "<!-- summit-android:builds:end -->"
+} > "$section"
+python3 - "$section" <<'EOF'
+import pathlib, re, sys
+readme = pathlib.Path('README.md')
+text = readme.read_text()
+section = pathlib.Path(sys.argv[1]).read_text().rstrip('\n')
+pattern = re.compile(r'<!-- summit-android:builds:start -->.*?<!-- summit-android:builds:end -->', re.S)
+if pattern.search(text):
+    text = pattern.sub(lambda _: section, text)
+else:
+    for anchor in ('<!-- summit-linux:builds:end -->', '<!-- airos-ci:haiku-builds:end -->'):
+        at = text.find(anchor)
+        if at >= 0:
+            at += len(anchor)
+            text = text[:at] + '\n\n' + section + text[at:]
+            break
+    else:
+        at = text.find('\n## ')
+        text = text[:at] + '\n\n' + section + '\n' + text[at:]
+readme.write_text(text)
+EOF
+if git diff --quiet -- README.md; then
+    echo "README already up to date"
+    exit 0
+fi
+# The bot's name for the commit and for the rebase onto a newer main below
+# (the runner's user has none).
+export GIT_AUTHOR_NAME="github-actions[bot]" GIT_COMMITTER_NAME="github-actions[bot]"
+export GIT_AUTHOR_EMAIL="41898282+github-actions[bot]@users.noreply.github.com"
+export GIT_COMMITTER_EMAIL="$GIT_AUTHOR_EMAIL"
+git commit -q -m "README: latest Android build ($short) [skip ci]" -- README.md
+for attempt in 1 2 3 4 5; do
+    git push -q origin "HEAD:$GITHUB_REF_NAME" && exit 0
+    git pull -q --rebase origin "$GITHUB_REF_NAME"
+done
+echo "could not push the README" >&2
+exit 1

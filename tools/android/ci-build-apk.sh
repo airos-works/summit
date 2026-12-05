@@ -20,7 +20,8 @@
 #   SUMMIT_ANDROID_SDK_DIR      the SDK directory to use when there is no ~/android/env.sh
 #
 # Output: OUT_DIR (default build/android-apk) gets summit-<abi>-debug.apk,
-# summit-<abi>-release-unsigned.apk, summit-release-unsigned.aab (the app bundle the
+# summit-<abi>-release-unsigned.apk, summit-universal-release-unsigned.apk (every
+# ABI, when more than one was built), summit-release-unsigned.aab (the app bundle the
 # Play store takes, with every ABI staged) and build-info.txt (commit, engine patch
 # hash). tools/android/ci-sign.sh signs the release files with the upload key.
 set -euo pipefail
@@ -81,7 +82,14 @@ for abi in "${ABIS[@]}"; do
 done
 
 echo "== APKs"
-(cd "$ROOT/android" && ./gradlew --no-daemon -q :app:assembleDebug :app:assembleRelease :app:bundleRelease)
+# The version, from the commit as the Haiku packages' (0.1.0.git20261204.1608):
+# versionCode counts the commit's minutes, so every later build installs over
+# an earlier one.
+export SUMMIT_ANDROID_VERSION_NAME="0.1.0.git$(TZ=UTC git -C "$ROOT" log -1 --format=%cd --date=format-local:%Y%m%d.%H%M)"
+export SUMMIT_ANDROID_VERSION_CODE="$(( $(git -C "$ROOT" log -1 --format=%ct) / 60 ))"
+echo "== version $SUMMIT_ANDROID_VERSION_NAME ($SUMMIT_ANDROID_VERSION_CODE)"
+(cd "$ROOT/android" && ./gradlew --no-daemon -q -Psummit.universalApk=true \
+    :app:assembleDebug :app:assembleRelease :app:bundleRelease)
 cp "$ROOT/android/app/build/outputs/bundle/release/app-release.aab" "$OUT/summit-release-unsigned.aab"
 
 for abi in "${ABIS[@]}"; do
@@ -89,7 +97,12 @@ for abi in "${ABIS[@]}"; do
     cp "$ROOT/android/app/build/outputs/apk/debug/app-$apkabi-debug.apk" "$OUT/summit-$apkabi-debug.apk"
     cp "$ROOT/android/app/build/outputs/apk/release/app-$apkabi-release-unsigned.apk" "$OUT/summit-$apkabi-release-unsigned.apk"
 done
+# Every ABI in one APK (the download page's): only when all of them were built.
+if [ ${#ABIS[@]} -ge 2 ]; then
+    cp "$ROOT/android/app/build/outputs/apk/release/app-universal-release-unsigned.apk" "$OUT/summit-universal-release-unsigned.apk"
+fi
 {
+    echo "version $SUMMIT_ANDROID_VERSION_NAME ($SUMMIT_ANDROID_VERSION_CODE)"
     echo "commit $(git -C "$ROOT" rev-parse HEAD)"
     echo "engine patch $(sha256sum "$ROOT/engine/patches/0001-haiku-port.patch" | cut -d' ' -f1)"
     echo "pgo ${SUMMIT_ANDROID_PGO_PROFILE:-none}"

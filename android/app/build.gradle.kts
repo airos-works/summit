@@ -16,8 +16,10 @@ android {
     // (https://developer.android.com/google/play/requirements/target-sdk).
     minSdk = 33
     targetSdk = 36
-    versionCode = 1
-    versionName = "0.1.0"
+    // CI numbers each build from its commit (tools/android/ci-build-apk.sh), so a newer
+    // published APK installs over an older one; local builds stay 1 / 0.1.0.
+    versionCode = providers.environmentVariable("SUMMIT_ANDROID_VERSION_CODE").orNull?.toInt() ?: 1
+    versionName = providers.environmentVariable("SUMMIT_ANDROID_VERSION_NAME").orNull ?: "0.1.0"
     externalNativeBuild {
       cmake {
         arguments += listOf("-DANDROID_STL=c++_shared", "-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON")
@@ -67,7 +69,9 @@ android {
       isEnable = true
       reset()
       include(*abis.toTypedArray())
-      isUniversalApk = false
+      // Also one APK with every ABI, for the download page: CI asks for it
+      // (-Psummit.universalApk=true), local builds skip the extra packaging.
+      isUniversalApk = providers.gradleProperty("summit.universalApk").orNull == "true"
     }
   }
 }
