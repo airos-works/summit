@@ -43,6 +43,42 @@ shown as "Cross-site cookies"); see
 - In a **private window** the saved answers apply, and what is answered there
   is forgotten when the last private window closes.
 
+## How long an answer lasts (#344, 6 December 2026)
+
+The question has a **Remember** menu beside its buttons, as Firefox and Safari
+offer: **This visit**, **For 24 hours**, **For a week** and **Always**. Camera,
+microphone and location start on *This visit*; notifications, cross-site
+cookies and the rest on *Always*. In a private window the last choice is
+*Until private windows close* (in a Tor window, *Until Tor windows close*), and
+nothing answered there reaches the profile.
+
+- **This visit** applies to the site's open tabs: once no tab of the window's
+  kind (normal, private, Tor) shows the site (its registrable domain, the top
+  site for cross-site cookies), and the answer is more than 10 seconds old,
+  it ends and the site asks again. Tabs report the sites they show every five
+  seconds (`kOpenSites`, now also from private and Tor windows, with a
+  "kind"); `App::EndSitePermissions` runs on each report and on the 5-second
+  forgetting pulse. It is never written to `profile.json`.
+- **For 24 hours / For a week** are saved with their end:
+  `"sitePermissions": {"geolocation": {"https://example.com": {"allowed": true,
+  "until": 1796600254}}}` (seconds since 1970). A plain `true`/`false` is
+  *Always*, as before; an older Summit that reads a timed entry drops it (it
+  asks again). An answer whose time has passed is dropped when the profile
+  loads and within five seconds while Summit runs, and the engine is told at
+  once (`SetSitePermission(..., -1)`), so `navigator.permissions.query()`
+  says "prompt" again without a reload.
+- **Preferences › Site Permissions** shows "Allowed until 7 Dec, 10:37" for a
+  timed answer and has a menu (For 24 hours, For a week, Always) that sets the
+  selected answer's duration.
+- Screen sharing and the device choosers are still asked every time.
+
+Checked on the X399 (bundle with the 6 December app): *This visit* allowed
+location ended 10-20 s after both tabs left the site; *For 24 hours* showed in
+Preferences with its end and became *Always* from the menu; a profile entry
+due in 40 s was dropped live (and one already past at start-up was dropped
+on load); in a private window the menu offered *Until private windows close*
+and *This visit* ended there too.
+
 ## How it works
 
 Engine (`Source/WebKit/UIProcess/haiku/SitePermissionsHaiku.{h,cpp}`): one

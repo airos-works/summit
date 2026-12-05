@@ -197,7 +197,7 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
     fSites = new BColumnListView("site-permissions", B_NAVIGABLE, B_FANCY_BORDER, true);
     fSites->AddColumn(new BStringColumn("Site", 240, 80, 600, B_TRUNCATE_MIDDLE), kSiteColumn);
     fSites->AddColumn(new BStringColumn("Permission", 120, 60, 300, B_TRUNCATE_END), kPermissionColumn);
-    fSites->AddColumn(new BStringColumn("Setting", 150, 50, 260, B_TRUNCATE_END), kSettingColumn);
+    fSites->AddColumn(new BStringColumn("Setting", 200, 50, 300, B_TRUNCATE_END), kSettingColumn);
     fSites->SetSelectionMessage(new BMessage(siteSelected));
     fSites->SetSelectionMode(B_SINGLE_SELECTION_LIST);
     // Rows stay in fSiteEntries' order, which the buttons rely on.
