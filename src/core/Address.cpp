@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cctype>
+#include <utility>
 
 namespace summit {
 std::string Trim(std::string_view text)
@@ -128,5 +129,113 @@ Address ResolveAddress(std::string_view input)
     const bool onion = bareHost.size() > 6 && bareHost.ends_with(".onion");
     if (!whitespace && (local || domain)) return {(local || onion ? "http://" : "https://") + text, {}, false};
     return {SearchURL(text), {}, true};
+}
+
+namespace {
+// The code point at text[index] and its length in bytes; a byte that does
+// not start a valid sequence counts as U+FFFD, one byte long.
+std::pair<char32_t, size_t> DecodeUTF8(std::string_view text, size_t index)
+{
+    const auto byte = static_cast<unsigned char>(text[index]);
+    if (byte < 0x80) return {byte, 1};
+    const size_t length = byte >= 0xf0 && byte < 0xf5 ? 4 : byte >= 0xe0 ? 3 : byte >= 0xc2 && byte < 0xe0 ? 2 : 0;
+    if (!length || index + length > text.size()) return {0xfffd, 1};
+    char32_t code = byte & (0xff >> (length + 1));
+    for (size_t i = 1; i < length; ++i) {
+        const auto next = static_cast<unsigned char>(text[index + i]);
+        if ((next & 0xc0) != 0x80) return {0xfffd, 1};
+        code = (code << 6) | (next & 0x3f);
+    }
+    return {code, length};
+}
+
+// Characters that change how text around them is shown, or are not seen:
+// bidi embeddings, overrides, isolates and marks; zero-width characters;
+// the soft hyphen; tag characters; variation selectors.
+bool Invisible(char32_t code)
+{
+    return code == 0x00ad || code == 0x061c || code == 0x180e || (code >= 0x200b && code <= 0x200f)
+        || (code >= 0x202a && code <= 0x202e) || (code >= 0x2060 && code <= 0x206f) || code == 0xfeff
+        || (code >= 0xfe00 && code <= 0xfe0f) || (code >= 0xfff9 && code <= 0xfffb) || (code >= 0xe0000 && code <= 0xe0fff);
+}
+
+bool Space(char32_t code)
+{
+    return code == ' ' || code == '\t' || code == '\n' || code == '\r' || code == '\f' || code == '\v' || code == 0x85
+        || code == 0xa0 || code == 0x1680 || (code >= 0x2000 && code <= 0x200a) || code == 0x2028 || code == 0x2029
+        || code == 0x202f || code == 0x205f || code == 0x3000;
+}
+}
+
+std::string DisplayText(std::string_view text, size_t maxCharacters)
+{
+    std::string shown;
+    size_t characters = 0;
+    bool space = false, cut = false;
+    for (size_t index = 0; index < text.size();) {
+        const auto [code, length] = DecodeUTF8(text, index);
+        const std::string_view bytes = code == 0xfffd && length == 1 ? std::string_view("\xef\xbf\xbd") : text.substr(index, length);
+        index += length;
+        if (Space(code)) { space = !shown.empty(); continue; }
+        if (code < 0x20 || (code >= 0x7f && code < 0xa0) || Invisible(code)) continue;
+        if (characters + (space ? 1 : 0) >= maxCharacters) { cut = true; break; }
+        if (space) { shown += ' '; ++characters; space = false; }
+        shown += bytes;
+        ++characters;
+    }
+    if (cut && maxCharacters) {
+        // Room for the ellipsis: the last character goes.
+        while (!shown.empty() && (static_cast<unsigned char>(shown.back()) & 0xc0) == 0x80) shown.pop_back();
+        if (!shown.empty()) shown.pop_back();
+        while (!shown.empty() && shown.back() == ' ') shown.pop_back();
+        shown += "\xe2\x80\xa6";
+    }
+    return shown;
+}
+
+std::string DisplayAddress(std::string_view url)
+{
+    std::string shown;
+    for (size_t index = 0; index < url.size();) {
+        const auto [code, length] = DecodeUTF8(url, index);
+        if (!(code < 0x20 || code == 0x7f || Invisible(code))) shown.append(url.substr(index, length));
+        index += length;
+    }
+    // https://user:password@host/: the host only, as Chrome shows it.
+    const auto scheme = shown.find("://");
+    if (scheme != std::string::npos) {
+        const auto start = scheme + 3;
+        const auto end = shown.find_first_of("/?#", start);
+        const auto at = shown.rfind('@', end == std::string::npos ? std::string::npos : end - 1);
+        if (at != std::string::npos && at >= start && (end == std::string::npos || at < end)) shown.erase(start, at + 1 - start);
+    }
+    return shown;
+}
+
+bool SecureOrigin(std::string_view origin)
+{
+    if (origin.starts_with("https://") || origin.starts_with("file://")) return true;
+    for (std::string_view local : {"http://localhost", "http://127.0.0.1", "http://[::1]"})
+        if (origin == local || (origin.starts_with(local) && origin.size() > local.size() && origin[local.size()] == ':')) return true;
+    return false;
+}
+
+std::string AddressHost(std::string_view url)
+{
+    const auto scheme = url.find("://");
+    if (scheme == std::string_view::npos) return {};
+    auto authority = url.substr(scheme + 3);
+    authority = authority.substr(0, authority.find_first_of("/?#"));
+    if (const auto at = authority.rfind('@'); at != std::string_view::npos) authority.remove_prefix(at + 1);
+    std::string host(authority.starts_with("[") ? authority.substr(0, authority.find(']') + 1) : authority.substr(0, authority.find(':')));
+    std::transform(host.begin(), host.end(), host.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return host;
+}
+
+bool InsecurePage(std::string_view url)
+{
+    if (!url.starts_with("http://")) return false;
+    const auto host = AddressHost(url);
+    return !host.empty() && !SecureOrigin("http://" + host);
 }
 }

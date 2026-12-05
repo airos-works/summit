@@ -66,6 +66,17 @@ BView* Paragraph(const char* name, const std::string& text)
 }
 }
 
+bool ScriptedPromptsAllowed(const BMessage& message)
+{
+    if (!message.IsSourceRemote()) return true;
+    static const bool allowed = [] {
+        const char* value = std::getenv("SUMMIT_SCRIPTED_PROMPTS");
+        return value && *value == '1';
+    }();
+    if (!allowed) std::fprintf(stderr, "Summit: a scripted answer from another application was ignored\n");
+    return allowed;
+}
+
 std::string PasskeyAccountLabel(const std::string& name, const std::string& displayName)
 {
     const std::string shownName = PromptDisplayText(name, 80), shownDisplay = PromptDisplayText(displayName, 80);
@@ -421,6 +432,8 @@ void PasskeyPrompt::MessageReceived(BMessage* message)
             Quit();
             return;
         case kScriptedButton:
+            // Scripting for tests only: another application cannot answer (#422).
+            if (!ScriptedPromptsAllowed(*message)) return;
             if (message->HasInt32("account") && fAccounts) {
                 const int32 account = message->GetInt32("account", 0);
                 if (account >= 0 && account < static_cast<int32>(fFields.accounts.size())) {
@@ -457,6 +470,8 @@ void PasskeyPrompt::Answer(int32 account)
     BMessage answer(kPasskeyAnswer);
     answer.AddUInt64("identifier", fFields.identifier);
     answer.AddInt32("account", account);
+    // A finger the reader knows verified the user; a click is only presence (#422).
+    answer.AddBool("verified", account >= 0 && fFingerprint && fFingerprintMatched);
     fTarget.SendMessage(&answer, static_cast<BHandler*>(nullptr), 0);
 }
 
@@ -529,6 +544,7 @@ void PasskeyAutofill::MessageReceived(BMessage* message)
             if (fList->CurrentSelection() >= 0) Choose(fList->CurrentSelection());
             return;
         case kScriptedButton:
+            if (!ScriptedPromptsAllowed(*message)) return;
             Choose(message->GetInt32("account", 0));
             return;
         default:

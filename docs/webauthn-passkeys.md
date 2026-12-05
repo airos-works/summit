@@ -51,15 +51,22 @@ What the authenticator does:
   `NotSupportedError`. The credential ID is 16 random bytes. Signatures are DER,
   over `authenticatorData || SHA-256(clientDataJSON)`.
 - **Attestation** is always `"none"`, with a zero AAGUID.
-- **Authenticator data.** The RP ID hash, then the flags: UP and UV always,
-  AT on creation; BE and BS are clear, because the passkey never leaves this
+- **Authenticator data.** The RP ID hash, then the flags: UP always, UV only
+  when a finger verified the user (below), AT on creation; BE and BS are clear, because the passkey never leaves this
   computer. The signature counter is always 0, as for synced passkeys (a
   counter that never moves tells the site not to rely on it).
 - **User verification** is the user's fingerprint where the computer has
-  a reader that knows one (air/OS, below), and otherwise the user's
-  confirmation in the browser's own sheet, or the choice of a passkey in its
-  autofill list, neither of which a page can draw or click. That is how the
-  UV flag is earned.
+  a reader that knows one (air/OS, below): only then is the UV flag set (#422).
+  Elsewhere the user's confirmation in the browser's own sheet, or the choice
+  of a passkey in its autofill list, neither of which a page can draw or
+  click, is the user's presence (UP) only, as a click proves nobody's
+  identity. Without a known finger, `isUserVerifyingPlatformAuthenticatorAvailable()`
+  and the `userVerifyingPlatformAuthenticator` capability are false, and a
+  request with `userVerification: "required"` gets no passkey of Summit's (a
+  security key may still answer it, verifying with its PIN; without one it
+  fails with `NotAllowedError`), as Firefox offers no platform passkeys where
+  the system cannot verify the user. `"preferred"` and `"discouraged"`
+  requests are answered with UV clear.
 - **Discoverable credentials.** Every passkey is discoverable: it keeps the
   user handle, name and display name, so `get()` without `allowCredentials`
   (username-less sign-in) offers all of the site's passkeys, and
@@ -161,7 +168,9 @@ passkeys offered in the autofill of its sign-in field, as other browsers do:
 - No passkeys for the site: nothing is shown and the request just waits.
 
 For tests, the list takes `hey Summit 'ALTB' of Window N with
-account=int32(K)` (the window titled "Passkeys").
+account=int32(K)` (the window titled "Passkeys"). Scripted answers from another
+application are taken only when Summit runs with `SUMMIT_SCRIPTED_PROMPTS=1`
+(#422), for the sheets and lists below as well (AutoFill's too).
 
 ### Related origins (WebAuthn Level 3 §5.11, 30 October 2026)
 

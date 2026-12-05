@@ -10,10 +10,13 @@
 // form history, FormHistory.h), which sent forms add to. Typing filters the
 // list instead of closing it.
 #include "BrowserWindow.h"
+#include "core/Address.h"
 #include "core/ExtensionPrivacy.h"
 #include "FeatureMessages.h"
 #include "Messages.h"
 #include "NoticeBar.h"
+#include "PasskeyPrompt.h"
+#include "PasswordStore.h"
 #include "SharedProfile.h"
 #include <Application.h>
 #include <ListView.h>
@@ -45,10 +48,46 @@ bool SecureForCards(const std::string& origin)
         const char* value = std::getenv("SUMMIT_AUTOFILL_INSECURE_CARDS");
         return value && *value == '1';
     }();
-    if (any || origin.starts_with("https://") || origin.starts_with("file://")) return true;
-    for (const char* local : {"http://localhost", "http://127.0.0.1", "http://[::1]"})
-        if (origin == local || origin.starts_with(std::string(local) + ":")) return true;
-    return false;
+    return any || SecureOrigin(origin);
+}
+
+// The origin of an address ("https://example.com:8443/a": https://example.com:8443).
+std::string OriginOfURL(const std::string& url)
+{
+    const auto scheme = url.find("://");
+    if (scheme == std::string::npos) return {};
+    std::string origin = url.substr(0, url.find_first_of("/?#", scheme + 3));
+    std::transform(origin.begin(), origin.end(), origin.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return origin;
+}
+
+// Only the saved fields the form has a field for (keys: the form's, as the
+// page script names them), so a form shows everything it receives.
+std::string ValuesForKeys(const std::string& values, const std::string& kind, const std::vector<std::string>& keys)
+{
+    if (kind != "address" && kind != "card") return values;
+    json all;
+    try {
+        all = json::parse(values);
+    } catch (const std::exception&) {
+        return {};
+    }
+    if (!all.is_object()) return {};
+    auto asked = [&](std::initializer_list<const char*> names) {
+        return std::any_of(keys.begin(), keys.end(), [&](const std::string& key) {
+            return std::any_of(names.begin(), names.end(), [&](const char* name) { return key == name; });
+        });
+    };
+    json kept = json::object();
+    for (auto& [name, value] : all.items()) {
+        const bool wanted = name == "givenName" || name == "familyName" ? asked({"name", name.c_str()})
+            : name == "street" ? asked({"street", "line1", "line2", "line3"})
+            : name == "ccName" ? asked({"ccName", "ccGivenName", "ccFamilyName"})
+            : name == "ccMonth" || name == "ccYear" ? asked({"ccExp", name.c_str()})
+            : asked({name.c_str()});
+        if (wanted) kept[name] = value;
+    }
+    return kept.dump();
 }
 
 // The host of an origin ("https://example.com:8443": example.com), which the
@@ -170,6 +209,11 @@ public:
             | B_NOT_MINIMIZABLE | B_NOT_CLOSABLE | B_ASYNCHRONOUS_CONTROLS),
           fField(field), fSerial(serial), fTarget(target)
     {
+        // Which site the chosen entry goes to (the frame that asked).
+        fSite = new BStringView(BRect(0, 0, 10, 10), "site", "", B_FOLLOW_LEFT_RIGHT | B_FOLLOW_TOP);
+        fSite->SetFont(be_plain_font);
+        fSite->SetHighUIColor(B_LIST_ITEM_TEXT_COLOR, B_LIGHTEN_1_TINT);
+        AddChild(fSite);
         fList = new AutoFillListView(Bounds());
         AddChild(fList);
         SetRows(rows);
@@ -196,6 +240,8 @@ public:
             return;
         }
         case kScriptedChoice:
+            // Tests only: another application cannot pick a card or password.
+            if (!ScriptedPromptsAllowed(*message)) return;
             Choose(message->GetInt32("index", message->GetInt32("account", 0)));
             return;
         default:
@@ -216,11 +262,25 @@ private:
             width = std::max(width, fList->ItemAt(i)->Width());
             height += fList->ItemAt(i)->Height() + 1;
         }
+        float header = 0;
+        if (const char* site = rows.GetString("site", nullptr); site && *site) {
+            fSite->SetText(site);
+            font_height font;
+            fSite->GetFontHeight(&font);
+            header = ceilf(font.ascent + font.descent + font.leading) + 6;
+            width = std::max(width, fSite->StringWidth(site) + 16);
+        }
+        // Without one (form history) it is out of sight.
+        fSite->MoveTo(8, header > 0 ? 2 : -100);
+        fList->MoveTo(0, header);
+        height += header;
         // Below the field, or above it when the screen ends first.
         const BRect screen = BScreen(this).Frame();
         width = std::min(width, screen.Width() / 2);
         height = std::min(height, screen.Height() / 3);
         ResizeTo(width, height);
+        fList->ResizeTo(width, height - header);
+        fSite->ResizeTo(width - 16, std::max(header - 4, 4.0f));
         float top = fField.bottom + 2;
         if (top + height > screen.bottom && fField.top - height - 2 >= screen.top) top = fField.top - height - 2;
         MoveTo(std::clamp(fField.left, screen.left, screen.right - width), std::clamp(top, screen.top, screen.bottom - height));
@@ -235,6 +295,7 @@ private:
         fTarget.SendMessage(&chosen, static_cast<BHandler*>(nullptr), 0);
     }
     BRect fField;
+    BStringView* fSite = nullptr;
     BListView* fList = nullptr;
     uint64 fSerial;
     BMessenger fTarget;
@@ -279,7 +340,11 @@ void BrowserWindow::AutoFillScriptMessage(Tab& tab, const BMessage& message)
         std::vector<std::string> keys;
         if (auto found = body.find("keys"); found != body.end() && found->is_array())
             for (const auto& key : *found) if (key.is_string() && keys.size() < 40) keys.push_back(key.get<std::string>());
-        if (!token || tab.id != fSelected || !field.IsValid() || width <= 0 || !tab.view) {
+        // Only the top document, or a frame of the same site: another
+        // site's frame (an ad) can neither place the list over the page's
+        // fields nor receive what is chosen there.
+        const bool sameSite = message.GetBool("main_frame", false) || origin == OriginOfURL(tab.url);
+        if (!token || tab.id != fSelected || !field.IsValid() || width <= 0 || !tab.view || !sameSite) {
             if (token) BWebKitView::ReplyToScriptMessage(token, "");
             return;
         }
@@ -296,6 +361,8 @@ void BrowserWindow::AutoFillScriptMessage(Tab& tab, const BMessage& message)
         fAutoFill->width = width;
         fAutoFill->text = Text(body, "text").substr(0, 200);
         fAutoFill->kind = kind;
+        fAutoFill->keys = keys;
+        fAutoFill->site = HostOf(origin);
         fAutoFill->cardNumber = kind == "card" && focused == "ccNumber";
         BMessage entries(kAutoFillCardsRead);
         entries.AddUInt64("serial", fAutoFill->serial);
@@ -304,7 +371,7 @@ void BrowserWindow::AutoFillScriptMessage(Tab& tab, const BMessage& message)
                 CloseAutoFill();
                 return;
             }
-            if (!SecureForCards(origin)) {
+            if (!SecureForCards(origin) || !SecureForCards(OriginOfURL(tab.url))) {
                 CloseAutoFill();
                 tab.notice = "Summit fills in payment cards only on secure (https) pages.";
                 tab.noticeUntil = system_time() + 8 * 1000000LL;
@@ -433,6 +500,62 @@ void BrowserWindow::AutoFillScriptMessage(Tab& tab, const BMessage& message)
     }
 }
 
+void BrowserWindow::PasswordFieldEntered(Tab& tab, const BMessage& message)
+{
+    const uint64 token = message.GetUInt64("reply_token", 0);
+    const std::string origin = message.GetString("origin", "");
+    json body = json::object();
+    try {
+        body = json::parse(message.GetString("body", "{}"));
+    } catch (const std::exception&) { }
+    if (!body.is_object()) body = json::object();
+    CloseAutoFill();
+    auto number = [&](const char* key) {
+        auto found = body.find(key);
+        return found != body.end() && found->is_number() ? found->get<double>() : 0.0;
+    };
+    const BRect field(number("left"), number("top"), number("right"), number("bottom"));
+    const double width = number("width");
+    // The top document of the tab, on the site the accounts were saved for.
+    const bool web = origin.starts_with("https://") || origin.starts_with("http://");
+    if (!token || !message.GetBool("main_frame", false) || !web || origin != OriginOfURL(tab.url) || tab.id != fSelected
+        || !field.IsValid() || width <= 0 || !tab.view) {
+        if (token) BWebKitView::ReplyToScriptMessage(token, "");
+        return;
+    }
+    // Plain http (#415): the field is marked, nothing is filled.
+    if (!SecureOrigin(origin)) {
+        BWebKitView::ReplyToScriptMessage(token, "");
+        tab.notice = "Not secure: this page is not encrypted (http), so what you type here can be read on the way. "
+            "Summit does not fill in or save passwords on it.";
+        tab.noticeUntil = system_time() + 10 * 1000000LL;
+        if (tab.id == fSelected) ShowTabStatus(tab);
+        return;
+    }
+    fAutoFill.emplace();
+    fAutoFill->serial = ++fAutoFillSerial;
+    fAutoFill->token = token;
+    fAutoFill->tab = tab.id;
+    fAutoFill->field = field;
+    fAutoFill->width = width;
+    fAutoFill->text = Text(body, "text").substr(0, 200);
+    fAutoFill->kind = "password";
+    fAutoFill->site = HostOf(origin);
+    BMessage entries(kAutoFillCardsRead);
+    entries.AddUInt64("serial", fAutoFill->serial);
+    // The key store may wait for the user (to allow Summit, or unlock the
+    // keyring): it is asked on a thread of its own, never the window's.
+    std::thread([window = BMessenger(this), entries, origin]() mutable {
+        for (const auto& account : PasswordStore::Accounts(origin)) {
+            entries.AddString("label", account.username.empty() ? "(no user name)" : DisplayText(account.username, 80).c_str());
+            entries.AddString("detail", "Saved password");
+            entries.AddString("values", json { {"username", account.username}, {"password", account.password} }.dump().c_str());
+            entries.AddString("match", account.username.c_str());
+        }
+        window.SendMessage(&entries);
+    }).detach();
+}
+
 void BrowserWindow::ShowAutoFillList(const BMessage& entries)
 {
     // An offer that was closed (or replaced) while the key store was read.
@@ -482,10 +605,12 @@ void BrowserWindow::RefreshAutoFillList()
         rows.AddString("label", offer.entries[index].label.c_str());
         rows.AddString("detail", offer.entries[index].detail.c_str());
     }
-    if (offer.history.empty()) {
+    if (offer.history.empty() && offer.kind != "password") {
         rows.AddString("label", kSettingsRow);
         rows.AddString("detail", "");
     }
+    if (offer.history.empty() && !offer.site.empty())
+        rows.AddString("site", ("Fills in on " + DisplayText(offer.site, 80)).c_str());
     if (offer.list.IsValid()) {
         offer.list.SendMessage(&rows);
         return;
@@ -517,14 +642,17 @@ void BrowserWindow::AutoFillChosen(int32 index)
     if (!fAutoFill || index < 0) return;
     if (static_cast<size_t>(index) >= fAutoFill->shown.size()) {
         // The last row: Preferences › AutoFill.
+        const bool settings = fAutoFill->history.empty() && fAutoFill->kind != "password";
         CloseAutoFill();
+        if (!settings) return;
         BMessage show(kShowPreferences);
         show.AddString("tab", "autofill");
         be_app->PostMessage(&show);
         return;
     }
     std::fprintf(stderr, "Summit: AutoFill %s entry %d chosen\n", fAutoFill->kind.c_str(), static_cast<int>(index));
-    BWebKitView::ReplyToScriptMessage(fAutoFill->token, fAutoFill->entries[fAutoFill->shown[index]].values.c_str());
+    const std::string values = ValuesForKeys(fAutoFill->entries[fAutoFill->shown[index]].values, fAutoFill->kind, fAutoFill->keys);
+    BWebKitView::ReplyToScriptMessage(fAutoFill->token, values.c_str());
     CloseAutoFill();
 }
 
@@ -533,7 +661,7 @@ bool BrowserWindow::AutoFillKey(const BMessage& message)
     if (!fAutoFill || !fAutoFill->list.IsValid()) return false;
     const int32 modifiers = message.GetInt32("modifiers", 0);
     if (modifiers & (B_COMMAND_KEY | B_CONTROL_KEY | B_OPTION_KEY)) return false;
-    const int32 count = static_cast<int32>(fAutoFill->shown.size()) + (fAutoFill->history.empty() ? 1 : 0);
+    const int32 count = static_cast<int32>(fAutoFill->shown.size()) + (fAutoFill->history.empty() && fAutoFill->kind != "password" ? 1 : 0);
     auto select = [&](int32 index) {
         fAutoFill->selected = index;
         BMessage selected(kAutoFillSelect);

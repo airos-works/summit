@@ -21,7 +21,8 @@ class Glyph;
 }
 // The passkey sheet's answer, to its browser window: "identifier" and
 // "account" (int32: the passkey chosen, 0 to create one or to acknowledge,
-// negative to decline), as BWebKitView::AnswerPasskeyRequest takes it. A
+// negative to decline), as BWebKitView::AnswerPasskeyRequest takes it, and
+// "verified" (bool: a finger confirmed it, #422). A
 // security key's question is answered with "pin" (string) or "key_account"
 // (int32) instead, as BWebKitView::AnswerSecurityKey takes them.
 constexpr uint32 kPasskeyAnswer = 'pkan';
@@ -149,6 +150,11 @@ private:
 
 // An account as the sheet shows it: "Display Name (name)", or one of them.
 std::string PasskeyAccountLabel(const std::string& name, const std::string& displayName);
+// Whether a scripted answer to a sheet or list ('ALTB') is taken: always from
+// Summit itself, from another application (hey, tests) only with
+// SUMMIT_SCRIPTED_PROMPTS=1 (#422): no other program confirms a passkey or
+// picks a saved card.
+bool ScriptedPromptsAllowed(const BMessage& message);
 }
 
 #endif

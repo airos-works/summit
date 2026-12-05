@@ -456,12 +456,49 @@ private:
     BTextControl& fControl;
 };
 
+// The part of an address the address field emphasises (#434): the host's
+// registrable domain ("evil.example" in accounts.google.com.evil.example),
+// as byte offsets; the whole host for an IP address; nothing (0, 0) for an
+// address without a host.
+std::pair<size_t, size_t> AddressSiteSpan(const std::string& text)
+{
+    const auto scheme = text.find("://");
+    if (scheme == std::string::npos || scheme == 0) return {0, 0};
+    const size_t start = scheme + 3;
+    size_t end = text.find_first_of("/?#", start);
+    if (end == std::string::npos) end = text.size();
+    std::string host = text.substr(start, end - start);
+    if (!host.starts_with("[")) host = host.substr(0, host.find(':'));
+    if (host.empty()) return {0, 0};
+    const std::string site = RegistrableDomain(host);
+    const auto at = site.empty() || site.size() > host.size() ? std::string::npos : host.size() - site.size();
+    if (at == std::string::npos || host.compare(at, site.size(), site) != 0 || (at > 0 && host[at - 1] != '.'))
+        return {start, start + host.size()};
+    return {start + at, start + host.size()};
+}
+
+// Clicks put the address field into editing, which shows it plainly.
+class AddressPlainFilter final : public BMessageFilter {
+public:
+    explicit AddressPlainFilter(std::function<void()> plain) : BMessageFilter(B_MOUSE_DOWN), fPlain(std::move(plain)) { }
+    filter_result Filter(BMessage*, BHandler**) override
+    {
+        fPlain();
+        return B_DISPATCH_MESSAGE;
+    }
+
+private:
+    std::function<void()> fPlain;
+};
+
 class AddressControl final : public BTextControl {
 public:
     AddressControl() : BTextControl("address", nullptr, "", new BMessage(kNavigate))
     {
         fFilter = new AddressEnterFilter(*this);
         TextView()->AddFilter(fFilter);
+        TextView()->SetStylable(true);
+        TextView()->AddFilter(new AddressPlainFilter([this] { Plain(); }));
 #if SUMMIT_MODERN_WEBKIT
         TextView()->AddFilter(new AddressMenuFilter(*this));
 #endif
@@ -495,6 +532,56 @@ public:
     }
 
     void SetKeyHandler(std::function<bool(char)> handler) { fFilter->fKeyHandler = std::move(handler); }
+
+    // While it is not edited, the field dims all but the site's registrable
+    // domain and keeps that in view: a long host loses its start instead
+    // (#434). Editing shows the text plainly.
+    void SetText(const char* text) override
+    {
+        BTextControl::SetText(text);
+        Emphasize();
+    }
+    void MakeFocus(bool focus) override
+    {
+        if (focus) Plain();
+        BTextControl::MakeFocus(focus);
+    }
+    rgb_color FieldTextColor() const
+    {
+        return fMobile ? BMobileKit::CurrentSkin().fieldText : ui_color(B_DOCUMENT_TEXT_COLOR);
+    }
+    void Plain()
+    {
+        BTextView* view = TextView();
+        if (!fEmphasized) return;
+        fEmphasized = false;
+        BFont font;
+        view->GetFontAndColor(0, &font);
+        const rgb_color text = FieldTextColor();
+        view->SetFontAndColor(0, view->TextLength(), &font, B_FONT_ALL, &text);
+        view->SetFontAndColor(&font, B_FONT_ALL, &text);
+    }
+    void Emphasize()
+    {
+        BTextView* view = TextView();
+        fEmphasized = true;
+        Plain();
+        if (view->IsFocus()) return;
+        const std::string text = view->Text() ? view->Text() : "";
+        const auto [start, end] = AddressSiteSpan(text);
+        if (start >= end) return;
+        const rgb_color strong = FieldTextColor();
+        const rgb_color back = fMobile ? BMobileKit::CurrentSkin().fieldBackground : ui_color(B_DOCUMENT_BACKGROUND_COLOR);
+        auto mix = [](uint8 a, uint8 b) { return static_cast<uint8>((a * 55 + b * 45) / 100); };
+        const rgb_color dim = make_color(mix(strong.red, back.red), mix(strong.green, back.green), mix(strong.blue, back.blue));
+        BFont font;
+        view->GetFontAndColor(0, &font);
+        view->SetFontAndColor(0, view->TextLength(), &font, B_FONT_ALL, &dim);
+        view->SetFontAndColor(static_cast<int32>(start), static_cast<int32>(end), &font, B_FONT_ALL, &strong);
+        fEmphasized = true;
+        view->ScrollToOffset(0);
+        view->ScrollToOffset(static_cast<int32>(end));
+    }
 
 #if SUMMIT_MODERN_WEBKIT
     ToolButton* CertificateButton() const { return fCertificate; }
@@ -547,10 +634,12 @@ public:
         fShieldDown = down;
         SetButtonVisible(fShield, visible && !fMobile);
     }
-    void SetCertificate(bool visible, bool verified)
+    // insecure: a plain http page (#415), "Not secure".
+    void SetCertificate(bool visible, bool verified, bool insecure = false)
     {
-        fCertificate->SetIcon(verified ? Icon::Lock : Icon::LockWarning);
-        fCertificate->SetToolTip(verified ? "Encrypted connection — view certificate" : "Connection warning — view certificate");
+        fCertificate->SetIcon(verified && !insecure ? Icon::Lock : Icon::LockWarning);
+        fCertificate->SetToolTip(insecure ? "Not secure: this page's connection is not encrypted"
+            : verified ? "Encrypted connection — view certificate" : "Connection warning — view certificate");
         if (fMobile && (visible != fCertificateShown || verified != fCertificateVerified)) {
             fCertificateShown = visible;
             fCertificateVerified = verified;
@@ -668,6 +757,7 @@ public:
         TextView()->GetFontAndColor(0, &font);
         TextView()->SetFontAndColor(0, TextView()->TextLength(), &font, B_FONT_ALL, &text);
         TextView()->SetFontAndColor(&font, B_FONT_ALL, &text);
+        if (fEmphasized) Emphasize();
         TextView()->Invalidate();
     }
     BRect MobilePlate() const { return BMobileKit::VisibleRect(Bounds()); }
@@ -822,6 +912,7 @@ private:
     bool fOnionLocationShown = false;
     BRect fFullTextFrame;
     bool fMobile = false;
+    bool fEmphasized = false;
     bool fCertificateShown = false, fCertificateVerified = false;
     bool fReaderShown = false, fReaderActive = false, fReaderEnabled = false;
     bool fShieldShown = false, fShieldDown = false;
@@ -2278,8 +2369,9 @@ void BrowserWindow::AttachPageView(Tab& tab, BWebKitView* webView, bool extensio
     // Sites that ask for a name and password get a sign-in sheet (#87).
     if (!extensionPage) webView->SetAuthenticationRequests(true);
     // Summit's own passkeys (#111): a page's WebAuthn request that no
-    // extension takes asks the user (PasskeyPrompt).
-    if (!extensionPage) webView->SetPasskeyRequests(true);
+    // extension takes asks the user (PasskeyPrompt). They are user-verifying
+    // only where a finger confirms them (#422).
+    if (!extensionPage) webView->SetPasskeyRequests(true, fingerprint::KnownAvailable());
     // navigator.share() shows the share menu (#153).
     if (!extensionPage) webView->SetShareRequests(true);
     webView->SetCustomUserAgent(NormalUserAgent(tab));
@@ -4217,9 +4309,11 @@ void BrowserWindow::RefreshChrome()
         && active->connectionCertificate.HasString("sha256");
     RefreshTranslateButton();
     RefreshFeedButton();
-    static_cast<AddressControl*>(fAddress)->SetCertificate(hasCertificate, hasCertificate
+    // A plain http page is marked "Not secure" (#415), as in Chrome and Firefox.
+    const bool insecure = active && !active->processExited && active->loadError.empty() && InsecurePage(active->url);
+    static_cast<AddressControl*>(fAddress)->SetCertificate(hasCertificate || insecure, hasCertificate
         && active->connectionCertificate.GetBool("verified", false)
-        && !active->connectionCertificate.GetBool("mixedContent", false));
+        && !active->connectionCertificate.GetBool("mixedContent", false), insecure);
     // Onion sites in Tor windows, and sites that have one (#331).
     static_cast<AddressControl*>(fAddress)->SetOnionSite(fTor && active && !active->loading && !active->processExited
         && active->loadError.empty() && tor::IsOnionURL(active->url));
@@ -4856,8 +4950,9 @@ void BrowserWindow::ApplyInterfaceStyle()
 std::string BrowserWindow::DisplayURL(const std::string& url) const
 {
     // A feed's preview shows the feed's address (#335).
-    if (auto feed = FeedPreviewTarget(url); !feed.empty()) return feed;
-    return url.rfind("summit:", 0) == 0 ? std::string() : url;
+    if (auto feed = FeedPreviewTarget(url); !feed.empty()) return DisplayAddress(feed);
+    // Without user name and password, bidi or invisible characters (#434).
+    return url.rfind("summit:", 0) == 0 ? std::string() : DisplayAddress(url);
 }
 std::string BrowserWindow::HomeAddress() const
 {
@@ -6497,9 +6592,10 @@ void BrowserWindow::MessageReceived(BMessage* message)
         case kAllowSitePopups: {
             auto* target = FindTabByID(message->GetInt64("tab", 0));
             if (!target) break;
-            const auto url = target->url;
-            const auto scheme = url.find("://");
-            const std::string origin = scheme == std::string::npos ? std::string() : url.substr(0, url.find_first_of("/?#", scheme + 3));
+            // The origin of the document that asked (the engine's word for
+            // it), not whatever the address field shows.
+            const std::string origin = target->blockedPopupOrigin;
+            if (origin.empty()) break;
             if (fPrivate) {
                 // A private window's choice lasts as long as it does.
                 fWebKitContext->SetSitePermission("popups", origin.c_str(), 1);
@@ -6593,6 +6689,25 @@ void BrowserWindow::MessageReceived(BMessage* message)
             break;
         }
         case kPasswordBarAnswer: PasswordBarAnswer(*message); break;
+        case kInsecureFormAnswer: {
+            auto* target = FindTabByID(message->GetInt64("tab", 0));
+            if (!target || !target->insecureFormToken) break;
+            BWebKitView::ReplyToScriptMessage(std::exchange(target->insecureFormToken, 0), message->GetBool("send", false) ? "send" : "");
+            RefreshNoticeBar();
+            break;
+        }
+        case kInsecureDownloadAnswer: {
+            auto* target = FindTabByID(message->GetInt64("tab", 0));
+            if (!target || target->insecureDownloadURL.empty()) break;
+            const auto url = std::exchange(target->insecureDownloadURL, {});
+            target->insecureDownloadName.clear();
+            if (message->GetBool("download", false) && target->view) {
+                target->insecureDownloadAllowed = url;
+                target->view->DownloadURL(url.c_str());
+            }
+            RefreshNoticeBar();
+            break;
+        }
         case kRetryFailedLoad:
             if (auto* target = FindTabByID(message->GetInt64("tab", 0))) RetryFailedLoad(*target);
             break;
@@ -7043,6 +7158,23 @@ void BrowserWindow::MessageReceived(BMessage* message)
         case B_WEBKIT_DOWNLOAD_STARTED: {
             uint64 identifier = 0;
             if (message->FindUInt64("identifier", &identifier) != B_OK || !identifier) break;
+            // #415: an http download that an https page started is stopped
+            // (Chrome and Firefox block these "mixed downloads"); the
+            // notice offers it again.
+            if (BMessenger view; message->FindMessenger("view", &view) == B_OK) {
+                const std::string url = message->GetString("url", "");
+                auto* tab = FindTab(view);
+                if (tab && InsecurePage(url) && tab->url.starts_with("https://")
+                    && std::exchange(tab->insecureDownloadAllowed, {}) != url) {
+                    fWebKitContext->CancelDownload(identifier);
+                    tab->insecureDownloadURL = url;
+                    tab->insecureDownloadName = message->GetString("filename", "");
+                    if (tab->insecureDownloadName.empty()) tab->insecureDownloadName = "a file";
+                    std::fprintf(stderr, "Summit: insecure download from a secure page stopped\n");
+                    if (tab->id == fSelected) RefreshNoticeBar();
+                    break;
+                }
+            }
             fDownloads.insert(identifier);
             if (const char* url = nullptr; message->FindString("url", &url) == B_OK)
                 if (auto target = fSaveAsTargets.find(url); target != fSaveAsTargets.end()) {
@@ -8109,7 +8241,10 @@ void BrowserWindow::WebKitStateChanged(const BMessage& message)
             tab->readerAvailable = false;
             // A new page: the last one's blocked pop-ups and its video are gone.
             tab->blockedPopup.clear();
+            tab->blockedPopupOrigin.clear();
             tab->blockedPopups = 0;
+            if (tab->insecureFormToken) BWebKitView::ReplyToScriptMessage(std::exchange(tab->insecureFormToken, 0), "");
+            tab->insecureDownloadURL.clear();
             tab->drmKeySystem.clear();
             tab->pipToken.clear();
             if (tab->id == fSelected) RefreshNoticeBar();
@@ -8594,6 +8729,15 @@ void BrowserWindow::ShowCertificate()
 {
     auto* tab = ActiveTab();
     if (!tab || fCertificateButton->IsHidden(fCertificateButton)) return;
+    if (InsecurePage(tab->url)) {
+        auto* alert = new BAlert("Not Secure", ("Your connection to " + DisplayText(AddressHost(tab->url), 120) + " is not secure.\n\n"
+            "This page was sent without encryption (http). Others on the network can read and change it, and read what "
+            "you type into it: don't enter passwords, card numbers or other private details. Summit does not save or fill "
+            "in passwords on such pages.").c_str(), "OK");
+        alert->SetFlags(alert->Flags() | B_CLOSE_ON_ESCAPE);
+        alert->Go(nullptr);
+        return;
+    }
     if (fCertificateWindow.IsValid()) { fCertificateWindow.SendMessage(kShowCertificate); return; }
     auto* window = new CertificateInfoWindow(tab->connectionCertificate, Frame());
     fCertificateWindow = BMessenger(window);
@@ -8630,9 +8774,10 @@ void BrowserWindow::AskAboutCertificate(Tab& tab)
         "Continue only if you know this device or site, such as your own router, and trust the network you "
         "are on. Summit will then remember this certificate for " + problem.host + " and not ask again "
         "unless the certificate changes.\n\n";
-    if (!problem.subject.empty()) text += "Issued to: " + problem.subject + "\n";
-    if (!problem.issuer.empty()) text += "Issued by: " + problem.issuer + "\n";
-    if (!problem.names.empty()) text += "Valid for: " + problem.names + "\n";
+    // The certificate's names are the server's text (#440).
+    if (!problem.subject.empty()) text += "Issued to: " + DisplayText(problem.subject, 200) + "\n";
+    if (!problem.issuer.empty()) text += "Issued by: " + DisplayText(problem.issuer, 200) + "\n";
+    if (!problem.names.empty()) text += "Valid for: " + DisplayText(problem.names, 400) + "\n";
     text += "Valid from " + date(problem.validFrom) + " to " + date(problem.validUntil) + "\n";
     if (!fingerprint.empty()) text += "SHA-256: " + fingerprint + "\n";
     auto* alert = new BAlert("Certificate Not Trusted", text.c_str(), "Go Back",

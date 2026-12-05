@@ -111,6 +111,11 @@ constexpr uint32 kOpenSidebarOnApp = 'sboa';
 // The password bar's answers: "tab", "which" (0 save, 1 never for the site,
 // 2 not now).
 constexpr uint32 kPasswordBarAnswer = 'pwba';
+// #415: the answer to the notice about a form that an https page would send
+// over http ("tab", "send" bool), and to the one about an http download an
+// https page started ("tab", "download" bool).
+constexpr uint32 kInsecureFormAnswer = 'pifa';
+constexpr uint32 kInsecureDownloadAnswer = 'pida';
 // File › Install as App… for the current page; a web app window asks to
 // open a link outside its scope in an ordinary window ("url").
 constexpr uint32 kInstallWebApp = 'iwap';

@@ -1,4 +1,5 @@
 #include "SitePermissions.h"
+#include "core/Address.h"
 #include "FaviconCache.h"
 #include "Location.h"
 #include "Messages.h"
@@ -467,15 +468,15 @@ void SitePermissionService::ShowNotification(const BMessage& message)
 {
     const uint64 identifier = message.GetUInt64("identifier", 0);
     const std::string origin = message.GetString("origin", ""), tag = message.GetString("tag", "");
-    std::string title = message.GetString("title", "");
-    std::string body = message.GetString("body", "");
+    // The page's text, filtered and short (#440); the site that sent it
+    // in the title, a slot of its own the page cannot push out of sight.
+    const std::string title = DisplayText(message.GetString("title", ""), 100);
+    const std::string body = DisplayText(message.GetString("body", ""), 300);
     if (!identifier) return;
-    if (title.size() > 200) title.resize(200);
-    if (body.size() > 1000) body.resize(1000);
     BNotification notification(B_INFORMATION_NOTIFICATION);
     notification.SetGroup("Summit");
-    notification.SetTitle(title.empty() ? HostOf(origin).c_str() : title.c_str());
-    notification.SetContent((body.empty() ? HostOf(origin) : body + "\n" + HostOf(origin)).c_str());
+    notification.SetTitle(HostOf(origin).c_str());
+    notification.SetContent((title.empty() ? body : body.empty() ? title : title + "\n" + body).c_str());
     // A notification with the tag of an earlier one replaces it.
     notification.SetMessageID((tag.empty() ? "summit:" + std::to_string(identifier) : "summit:" + origin + "#" + tag).c_str());
     if (const BBitmap* icon = fFavicons->Icon(origin + "/")) notification.SetIcon(icon);

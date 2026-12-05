@@ -391,7 +391,12 @@ private:
         const std::string& ShownTitle() const { return safetyView ? safetyTitle : errorView ? errorTitle : title; }
         // The last pop-up the page tried to open without a click, and how
         // many (#73).
-        std::string blockedPopup;
+        std::string blockedPopup, blockedPopupOrigin;
+        // #415: a form of this https page that would go to an http address
+        // (the page script's reply token and the address's host), and an
+        // http download it started, which Summit stopped.
+        uint64 insecureFormToken = 0;
+        std::string insecureFormHost, insecureDownloadURL, insecureDownloadName, insecureDownloadAllowed;
         int32 blockedPopups = 0;
         // The page asked for a DRM key system Summit cannot use (#194).
         std::string drmKeySystem;
@@ -1263,6 +1268,8 @@ private:
     // the field's form history, under the field, filtered as the user types,
     // and the offer to save what a form sent.
     void AutoFillScriptMessage(Tab& tab, const BMessage& message);
+    // A sign-in field of the tab's page: its saved accounts in AutoFill's list.
+    void PasswordFieldEntered(Tab& tab, const BMessage& message);
     void ShowAutoFillList(const BMessage& entries);
     // Shows the entries that start with what the field holds (or hides the
     // list when none does), opening the list or updating the one showing.
@@ -1302,6 +1309,10 @@ private:
         std::string history;
         // Typing in a card number field: spaces and dashes do not count.
         bool cardNumber = false;
+        // The keys of the form's fields (only those values go to the page),
+        // and the host of the frame that receives the chosen entry.
+        std::vector<std::string> keys;
+        std::string site;
     };
     std::optional<AutoFillOffer> fAutoFill;
     uint64 fAutoFillSerial = 0;

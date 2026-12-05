@@ -242,6 +242,10 @@ document.addEventListener('mouseout', (event) => { if (!event.relatedTarget && s
 })();)js";
 
 const char* const kPasswordScript = R"js((() => {
+// In the browser's own script world: the page cannot see this script, its
+// handler or its replies, nor change the built-ins it uses. Saved accounts
+// are shown in the browser's native list; only the one the user picks
+// there comes back, and it is filled into this form's fields.
 if (window.__summitPasswords) return;
 window.__summitPasswords = true;
 const handlers = window.webkit && window.webkit.messageHandlers;
@@ -251,6 +255,13 @@ const post = (message) => handler.postMessage(JSON.stringify(message));
 const textTypes = ['text', 'email', 'tel', ''];
 const isPassword = (input) => input instanceof HTMLInputElement && input.type === 'password';
 const shown = (input) => !!(input && !input.disabled && (input.offsetWidth || input.offsetHeight || input.getClientRects().length));
+// Filled only into fields the user can see.
+const visible = (input) => {
+  if (!shown(input) || !input.isConnected) return false;
+  const rect = input.getBoundingClientRect();
+  const style = getComputedStyle(input);
+  return rect.width >= 4 && rect.height >= 4 && style.visibility !== 'hidden' && parseFloat(style.opacity || '1') > 0.1;
+};
 const inputsOf = (root) => Array.from((root && root.querySelectorAll ? root : document).querySelectorAll('input'));
 // The account name: a field marked as such, else the last text field
 // before the password.
@@ -280,11 +291,12 @@ const capture = (root) => {
 document.addEventListener('submit', (event) => capture(event.target), true);
 // Pages that sign in with script: a click on a button, or Enter in a field.
 document.addEventListener('click', (event) => {
+  if (!event.isTrusted) return;
   const button = event.target && event.target.closest && event.target.closest('button, input[type=submit], input[type=button], [role=button]');
   if (button) setTimeout(() => capture(button.form || document), 0);
 }, true);
 document.addEventListener('keydown', (event) => {
-  if (event.key === 'Enter' && event.target instanceof HTMLInputElement) capture(event.target.form || document);
+  if (event.isTrusted && event.key === 'Enter' && event.target instanceof HTMLInputElement) capture(event.target.form || document);
 }, true);
 const setValue = (input, value) => {
   const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
@@ -294,7 +306,7 @@ const setValue = (input, value) => {
 };
 let menu = null;
 const closeMenu = () => { if (menu) { menu.remove(); menu = null; } };
-// A small list under a field: saved accounts, or a suggested password.
+// A small list under a new-password field: a suggested password.
 const showMenu = (anchor, items) => {
   closeMenu();
   const host = document.createElement('div');
@@ -320,23 +332,34 @@ const showMenu = (anchor, items) => {
       detail.textContent = item.detail;
       row.appendChild(detail);
     }
-    row.addEventListener('mousedown', (event) => { event.preventDefault(); item.choose(); closeMenu(); });
+    row.addEventListener('mousedown', (event) => {
+      event.preventDefault();
+      if (!event.isTrusted) return;
+      item.choose();
+      closeMenu();
+    });
     list.appendChild(row);
   }
   root.append(style, list);
   (document.body || document.documentElement).appendChild(host);
   menu = host;
 };
-document.addEventListener('focusout', () => setTimeout(closeMenu, 150), true);
-document.addEventListener('scroll', closeMenu, true);
-const fillAccount = (password, account) => {
-  const username = usernameFor(password, false);
-  if (username && account.username) setValue(username, account.username);
-  setValue(password, account.password);
+let offered = null, offers = 0;
+const leave = () => {
+  if (!offered) return;
+  offered = null;
+  ++offers;
+  post({ type: 'leave' }).catch(() => {});
 };
-let accounts = null;
-// Saved accounts are asked for when the user starts on a sign-in form,
-// never when the page loads.
+document.addEventListener('focusout', (event) => {
+  setTimeout(closeMenu, 150);
+  if (event.target === offered) leave();
+}, true);
+document.addEventListener('scroll', closeMenu, true);
+window.addEventListener('resize', leave, { passive: true });
+window.addEventListener('pagehide', leave);
+// The saved accounts are offered when the user starts on a sign-in form,
+// never when the page loads, and in the top document only.
 const offer = (field) => {
   const passwords = inputsOf(field.form || document).filter((input) => isPassword(input) && shown(input));
   const fresh = passwords.filter((input) => (input.autocomplete || '').includes('new-password'));
@@ -348,17 +371,21 @@ const offer = (field) => {
     return;
   }
   const password = passwords.find((input) => !fresh.includes(input));
-  if (!password) return;
-  const show = () => {
-    if (!accounts || !accounts.length) return;
-    if (accounts.length === 1 && !password.value) { fillAccount(password, accounts[0]); return; }
-    showMenu(field, accounts.map((account) => ({ label: account.username || '(no name)', detail: 'Saved password', choose: () => fillAccount(password, account) })));
-  };
-  if (accounts) { show(); return; }
-  post({ type: 'query' }).then((reply) => {
-    try { accounts = JSON.parse(reply || '[]'); } catch (error) { accounts = []; }
-    show();
-  }).catch(() => { accounts = []; });
+  if (!password || window !== window.top || field === offered) return;
+  const serial = ++offers;
+  offered = field;
+  const rect = field.getBoundingClientRect();
+  post({ type: 'field', left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom, width: window.innerWidth,
+    text: isPassword(field) ? '' : String(field.value || '').slice(0, 200) }).then((reply) => {
+    if (!reply || serial !== offers) return;
+    offered = null;
+    let account = null;
+    try { account = JSON.parse(reply); } catch (error) { return; }
+    if (!account || typeof account.password !== 'string' || !visible(password)) return;
+    const username = usernameFor(password, false);
+    if (username && account.username && visible(username)) setValue(username, String(account.username));
+    setValue(password, account.password);
+  }).catch(() => {});
 };
 document.addEventListener('focusin', (event) => {
   const field = event.target;
@@ -367,6 +394,43 @@ document.addEventListener('focusin', (event) => {
       && inputsOf(field.form || document).some(isPassword)))
     offer(field);
 }, true);
+// Typing in the user name narrows the list.
+document.addEventListener('input', (event) => {
+  if (event.isTrusted && event.target === offered && !isPassword(offered))
+    post({ type: 'filter', text: String(offered.value || '').slice(0, 200) }).catch(() => {});
+}, true);
+})();)js";
+
+// #415: a form of an https page that the user sends to an http address is
+// held, and the browser asks first (as Chrome and Firefox do). In the
+// browser's world, top document only. Last among the window's submit
+// listeners: a form the page sends with its own script is left alone.
+const char* const kInsecureFormScript = R"js((() => {
+if (window.__summitForms) return;
+window.__summitForms = true;
+const handlers = window.webkit && window.webkit.messageHandlers;
+const handler = handlers && handlers.summitForms;
+if (!handler || location.protocol !== 'https:') return;
+const allowed = new WeakSet();
+window.addEventListener('submit', (event) => {
+  const form = event.target;
+  if (!event.isTrusted || event.defaultPrevented || !(form instanceof HTMLFormElement)) return;
+  if (allowed.has(form)) { allowed.delete(form); return; }
+  const submitter = event.submitter || null;
+  const target = (submitter && submitter.getAttribute('formtarget')) || form.getAttribute('target') || '';
+  if (target && !/^_(self|top|parent)$/i.test(target)) return;
+  let action;
+  try {
+    action = new URL((submitter && submitter.getAttribute('formaction')) || form.getAttribute('action') || '', document.baseURI);
+  } catch (error) { return; }
+  if (action.protocol !== 'http:' || /^(localhost|127\.0\.0\.1|\[::1\])$/i.test(action.hostname)) return;
+  event.preventDefault();
+  handler.postMessage(JSON.stringify({ type: 'insecureForm', action: action.href })).then((reply) => {
+    if (reply !== 'send' || !form.isConnected) return;
+    allowed.add(form);
+    form.requestSubmit(submitter && submitter.form === form ? submitter : null);
+  }).catch(() => {});
+}, false);
 })();)js";
 
 // The page only says where the field is: the passkeys are offered in a native
@@ -516,6 +580,12 @@ const rules = [
 ];
 const shown = (field) => !!(field && (field.offsetWidth || field.offsetHeight || field.getClientRects().length))
   && getComputedStyle(field).visibility !== 'hidden';
+// Filled only into fields the user can see: not a tiny or transparent one.
+const visible = (field) => {
+  if (!shown(field)) return false;
+  const rect = field.getBoundingClientRect();
+  return rect.width >= 4 && rect.height >= 4 && parseFloat(getComputedStyle(field).opacity || '1') > 0.1;
+};
 const textTypes = ['text', 'email', 'tel', 'number'];
 const eligible = (field) => (field instanceof HTMLInputElement && textTypes.includes(field.type))
   || field instanceof HTMLSelectElement || field instanceof HTMLTextAreaElement;
@@ -709,7 +779,7 @@ const fill = (focused, group, values) => {
   const third = group.some((item) => item.key === 'line3');
   let count = 0;
   for (const { field, key } of group) {
-    if (field.disabled || field.readOnly || !shown(field)) continue;
+    if (field.disabled || field.readOnly || !visible(field)) continue;
     const select = field instanceof HTMLSelectElement;
     if (!select && field !== focused && field.value && !filled.has(field)) continue;
     let value;

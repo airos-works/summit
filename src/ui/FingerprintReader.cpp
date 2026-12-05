@@ -1,11 +1,14 @@
 #include "FingerprintReader.h"
 
 #include <InterfaceDefs.h>
+#include <OS.h>
 #include <algorithm>
 #include <Message.h>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <atomic>
+#include <thread>
 
 #if __has_include(<Fingerprint.h>)
 #include <Fingerprint.h>
@@ -21,6 +24,20 @@ static_assert(summit::fingerprint::kReaderError == B_FINGERPRINT_READER_ERROR);
 #endif
 
 namespace summit::fingerprint {
+bool KnownAvailable()
+{
+    // The first answer is waited for (the server answers at once, and
+    // without a server there is nothing to ask); later ones are refreshed
+    // on a thread at most every 30 s (a finger enrolled meanwhile).
+    static std::atomic<bool> known { Available() }, asking { false };
+    static std::atomic<bigtime_t> asked { system_time() };
+    if (system_time() - asked > 30000000 && !asking.exchange(true)) {
+        asked = system_time();
+        std::thread([] { known = Available(); asking = false; }).detach();
+    }
+    return known;
+}
+
 bool Available()
 {
     if (const char* setting = std::getenv("SUMMIT_PASSKEY_FINGERPRINT"); setting && std::strcmp(setting, "0") == 0) return false;

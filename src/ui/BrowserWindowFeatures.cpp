@@ -196,23 +196,30 @@ void BrowserWindow::AddPageScripts(BWebKitView* view)
     view->AddUserScript(kDrmScript, true, true);
     view->AddScriptMessageHandler("summitPip", BMessenger(this));
     view->AddUserScript(kPictureInPictureScript, true, true);
+    // The helpers that handle the user's saved data run in the browser's
+    // own script world: the page's scripts cannot post to their handlers,
+    // read the replies or change the built-ins they use. (Those above stand
+    // in for page APIs, so they must be in the page's world.)
     // Private windows neither save nor fill passwords.
     if (!fPrivate && fShared->Read([](const Profile& profile) { return SavePasswordsInForce(profile, false); })) {
-        view->AddScriptMessageHandler("summitPasswords", BMessenger(this));
-        view->AddUserScript(kPasswordScript, true, true);
+        view->AddScriptMessageHandler("summitPasswords", BMessenger(this), true);
+        view->AddUserScript(kPasswordScript, true, true, true);
     }
     // Passkey autofill (#111), in private windows too: passkeys are used
     // there, only never made without the user's say. In frames as well: a
     // sign-in frame of another site may offer its passkeys (when the page
     // allows it publickey-credentials-get).
-    view->AddScriptMessageHandler("summitPasskeys", BMessenger(this));
-    view->AddUserScript(kPasskeyFieldScript, true, true);
+    view->AddScriptMessageHandler("summitPasskeys", BMessenger(this), true);
+    view->AddUserScript(kPasskeyFieldScript, true, true, true);
+    // An https page's form sent to http asks first (#415).
+    view->AddScriptMessageHandler("summitForms", BMessenger(this), true);
+    view->AddUserScript(kInsecureFormScript, true, false, true);
     // AutoFill (#149): private windows fill from what was saved, but never
     // save (BrowserWindowAutoFill.cpp). The same script remembers and offers
     // form history; each is turned off on its own there.
     if (fShared->Read([this](const Profile& profile) { return AutoFillInForce(profile, fPrivate) || profile.formHistory; })) {
-        view->AddScriptMessageHandler("summitAutoFill", BMessenger(this));
-        view->AddUserScript(kAutoFillScript, true, true);
+        view->AddScriptMessageHandler("summitAutoFill", BMessenger(this), true);
+        view->AddUserScript(kAutoFillScript, true, true, true);
     }
 }
 
@@ -251,10 +258,26 @@ void BrowserWindow::PageScriptMessage(BMessage& message)
             PasskeyFieldEntered(*tab, BRect(number("left"), number("top"), number("right"), number("bottom")), number("width"), origin);
         else if (text("type") == "leave" && tab->id == fSelected)
             ClosePasskeyAutofill();
+    } else if (tab && name == "summitForms") {
+        // Held until the user answers the notice (kInsecureFormAnswer).
+        const auto action = text("action");
+        if (text("type") == "insecureForm" && mainFrame && token && OriginOf(tab->url) == origin && action.starts_with("http://")) {
+            if (tab->insecureFormToken) BWebKitView::ReplyToScriptMessage(tab->insecureFormToken, "");
+            tab->insecureFormToken = token;
+            tab->insecureFormHost = HostOf(action);
+            RefreshNoticeBar();
+            return;
+        }
     } else if (tab && name == "summitPopups") {
+        // The page's own world posts this, so it is taken as a request only:
+        // from the tab's top document, for a web address, and opened later
+        // as one (never resolved like a typed address).
         const auto url = text("url");
-        if (!url.empty() && url.size() < 8192) {
+        const bool web = url.starts_with("https://") || url.starts_with("http://");
+        const bool plain = std::none_of(url.begin(), url.end(), [](char c) { return static_cast<unsigned char>(c) <= ' ' || c == 0x7f; });
+        if (mainFrame && web && plain && url.size() < 8192 && OriginOf(tab->url) == origin && !HostOf(url).empty()) {
             tab->blockedPopup = url;
+            tab->blockedPopupOrigin = origin;
             ++tab->blockedPopups;
             RefreshNoticeBar();
         }
@@ -273,21 +296,19 @@ void BrowserWindow::PageScriptMessage(BMessage& message)
             fPictureInPicture.SendMessage(B_QUIT_REQUESTED);
     } else if (tab && name == "summitPasswords" && !fPrivate) {
         const auto type = text("type");
-        const bool web = origin.starts_with("https://") || origin.starts_with("http://");
-        // The key store may wait for the user (to allow Summit, or unlock
-        // the keyring): it is asked on a thread of its own, never the window's.
-        if (type == "query" && mainFrame && web && OriginOf(tab->url) == origin && token) {
-            // Only the page's own frame, on the site the account was saved for.
-            std::thread([token, origin] {
-                json accounts = json::array();
-                for (const auto& account : PasswordStore::Accounts(origin))
-                    accounts.push_back({{"username", account.username}, {"password", account.password}});
-                // The page gets the reply as a string, which it parses.
-                BWebKitView::ReplyToScriptMessage(token, accounts.dump().c_str());
-            }).detach();
+        // Saved accounts are offered in the native list (AutoFill's), and
+        // only the one the user picks there goes back to the helper, which
+        // fills it in. Nothing answers a page with saved passwords.
+        if (type == "field") {
+            PasswordFieldEntered(*tab, message);
             return;
         }
-        if (type == "submit" && web) {
+        if (type == "leave" || type == "filter") {
+            AutoFillScriptMessage(*tab, message);
+            return;
+        }
+        // Passwords are neither saved nor filled on plain http (#415).
+        if (type == "submit" && origin.starts_with("http") && SecureOrigin(origin)) {
             const auto password = text("password");
             const auto username = text("username");
             const bool never = fShared->Read([&](const Profile& profile) { return profile.passwordNever.contains(origin); });
@@ -651,7 +672,8 @@ void BrowserWindow::RefreshNoticeBar()
     }
     if (tab->pendingPassword) {
         const auto& pending = *tab->pendingPassword;
-        const std::string who = pending.username.empty() ? std::string() : " for " + pending.username;
+        // The user name is the page's text (#440).
+        const std::string who = pending.username.empty() ? std::string() : " for " + DisplayText(pending.username, 60);
         const std::string text = (pending.update ? "Update the saved password" + who + " on " : "Save the password" + who + " on ")
             + HostOf(pending.origin) + "? Summit keeps it in the Haiku key store.";
         auto answer = [&](int32 which) {
@@ -664,9 +686,35 @@ void BrowserWindow::RefreshNoticeBar()
     }
     // A sent address or card to save (#149).
     if (AutoFillNotice(*tab)) return;
+    // #415: an https page's form to http, an http download it started.
+    if (tab->insecureFormToken) {
+        auto answer = [&](bool send) {
+            auto* message = with(kInsecureFormAnswer, tab->id);
+            message->AddBool("send", send);
+            return message;
+        };
+        fNoticeBar->SetNotice("This form would be sent to " + DisplayText(tab->insecureFormHost, 80)
+            + " without encryption (http): others on the network could read what you entered.",
+            {{"Send Anyway", answer(true)}, {"Don't Send", answer(false)}});
+        return;
+    }
+    if (!tab->insecureDownloadURL.empty()) {
+        auto answer = [&](bool download) {
+            auto* message = with(kInsecureDownloadAnswer, tab->id);
+            message->AddBool("download", download);
+            return message;
+        };
+        fNoticeBar->SetNotice("Summit stopped the insecure download of " + DisplayText(tab->insecureDownloadName, 80)
+            + " from " + DisplayText(HostOf(tab->insecureDownloadURL), 80)
+            + ": this secure page started it over http, where it can be read or changed on the way.",
+            {{"Download Anyway", answer(true)}, {"Close", answer(false)}});
+        return;
+    }
     if (!tab->blockedPopup.empty()) {
+        // Where the last one would go, and the site that asked.
         const std::string text = "Summit blocked " + std::string(tab->blockedPopups > 1
-            ? std::to_string(tab->blockedPopups) + " pop-ups" : "a pop-up") + " from " + HostOf(tab->url) + ".";
+            ? std::to_string(tab->blockedPopups) + " pop-ups" : "a pop-up") + " from " + HostOf(tab->blockedPopupOrigin)
+            + " (to " + DisplayText(HostOf(tab->blockedPopup), 80) + ").";
         auto* dismiss = with(kOpenBlockedPopup, tab->id);
         dismiss->AddBool("dismiss", true);
         fNoticeBar->SetNotice(text, {{"Open Pop-up", with(kOpenBlockedPopup, tab->id)},

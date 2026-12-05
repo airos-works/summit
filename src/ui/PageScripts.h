@@ -1,18 +1,24 @@
 #pragma once
 
 namespace summit {
-// Scripts every web tab gets at document start, in every frame, in the
-// page's own world (BWebKitView::AddUserScript). Each talks to the browser
-// through its script message handler, with JSON text.
+// Scripts every web tab gets at document start, in every frame
+// (BWebKitView::AddUserScript). Each talks to the browser through its script
+// message handler, with JSON text. Pop-ups, DRM and Picture in Picture stand
+// in for page APIs and run in the page's own world, so the browser checks
+// what they post as it would the page's; passwords, passkeys and AutoFill run
+// in the browser's isolated world, out of the page's reach.
 //   summitPopups:    {url, target} for each window.open() the browser refused.
 //   summitPip:       the Picture in Picture API: {type: "enter", token},
 //                    {type: "exit"}, {type: "context", token} (the video under
 //                    a context menu). window.__summitPipLargest() names the
 //                    largest video of the frame. A Picture in Picture button
 //                    shows over the video under the pointer.
-//   summitPasswords: {type: "submit", username, password} after a sign-in,
-//                    {type: "query"} when the user starts on a sign-in form
-//                    (the reply lists the site's saved accounts as JSON).
+//   summitPasswords: {type: "submit", username, password} after a sign-in;
+//                    {type: "field", left, top, right, bottom, width, text}
+//                    when the user starts on a sign-in form of the top
+//                    document: the browser lists the saved accounts natively
+//                    and replies with the chosen one ({username, password})
+//                    only, or empty; {type: "filter", text}, {type: "leave"}.
 extern const char* const kPopupScript;
 // DRM-protected media (#194): where the engine has no Encrypted Media
 // Extensions, navigator.requestMediaKeySystemAccess() is answered as a browser
@@ -27,6 +33,10 @@ extern const char* const kPasswordScript;
 // native menu of the site's passkeys opens under it. Runs in every frame; a
 // frame's field is reported in the page's coordinates.
 extern const char* const kPasskeyFieldScript;
+// #415, through summitForms in the top document of https pages:
+// {type: "insecureForm", action} when the user sends a form to an http
+// address; it is held until the reply, "send" sending it.
+extern const char* const kInsecureFormScript;
 // AutoFill (#149), in every frame, through summitAutoFill:
 //   {type: "field", kind: "address"|"card", field, keys, left, top, right,
 //    bottom, width} when the user goes into a field it recognises (by its

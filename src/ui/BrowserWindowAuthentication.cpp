@@ -502,9 +502,11 @@ void BrowserWindow::PasskeyAnswered(const BMessage& message)
     }
     if (found != fPasskeyRequests.end()) {
         const int32 account = message.GetInt32("account", -1);
+        // Verified only by a finger, as the sheet in this team reports it (#422).
+        const bool verified = message.GetBool("verified", false) && !message.IsSourceRemote();
         std::fprintf(stderr, "Summit: passkey request %llu %s\n", static_cast<unsigned long long>(identifier),
-            account < 0 ? "declined" : "confirmed");
-        BWebKitView::AnswerPasskeyRequest(identifier, account);
+            account < 0 ? "declined" : verified ? "confirmed by fingerprint" : "confirmed");
+        BWebKitView::AnswerPasskeyRequest(identifier, account, verified);
         fPasskeyRequests.erase(found);
     }
     ShowPasskeyPrompt();
@@ -661,7 +663,7 @@ void BrowserWindow::AutofillFingerprintEvent(const BMessage& message)
         status == B_OK ? "recognized" : strerror(status));
     if (found == fConditionalPasskeys.end()) return;
     if (status == B_OK) {
-        BWebKitView::AnswerPasskeyRequest(chosen.identifier, chosen.account);
+        BWebKitView::AnswerPasskeyRequest(chosen.identifier, chosen.account, true);
         fConditionalPasskeys.erase(found);
         return;
     }

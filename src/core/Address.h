@@ -27,4 +27,19 @@ void SetSearchEngine(std::string_view id);
 const SearchEngine& CurrentSearchEngine();
 std::string SearchURL(std::string_view text);
 Address ResolveAddress(std::string_view input);
+// Text a page chose, as Summit's own interface shows it (#440): without
+// control, bidi and invisible characters, whitespace runs as one space, and
+// at most maxCharacters characters (an ellipsis ends a cut). UTF-8 in and out.
+std::string DisplayText(std::string_view text, size_t maxCharacters);
+// An address as the address field shows it while it is not edited (#434):
+// without user name and password, and without bidi and invisible characters.
+std::string DisplayAddress(std::string_view url);
+// Whether a page's origin has a private connection: https, a file, or this
+// computer (http://localhost, 127.0.0.1, [::1]). Passwords are saved and
+// filled only there (#415), cards only there (AutoFill).
+bool SecureOrigin(std::string_view origin);
+// A page sent without encryption: http, not on this computer (#415).
+bool InsecurePage(std::string_view url);
+// The host of an address ("https://user@Example.com:8443/a": example.com).
+std::string AddressHost(std::string_view url);
 }

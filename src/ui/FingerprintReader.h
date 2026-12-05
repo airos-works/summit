@@ -12,6 +12,9 @@
 // messenger is invalid and Summit does without. The values below are that
 // header's, copied so that Summit builds with SDKs that lack it.
 namespace summit::fingerprint {
+// Available(), as last learnt: the first call waits for it, later ones
+// answer at once (and ask again on a thread now and then).
+bool KnownAvailable();
 constexpr const char* kServerSignature = "application/x-vnd.Haiku-fingerprint_server";
 
 // Requests, and what the server sends.
