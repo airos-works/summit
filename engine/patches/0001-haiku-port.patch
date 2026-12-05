@@ -76943,10 +76943,10 @@ index 0000000000000000000000000000000000000000..ff582f23094174fff0cf70369a24713f
 +} // namespace WebCore
 diff --git a/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateHaiku.cpp b/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..6576312a27b99cba95522ee99aab1f04000d2ba4
+index 0000000000000000000000000000000000000000..be3edeb6b65017d0987ae5110facabbda788aafb
 --- /dev/null
 +++ b/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateHaiku.cpp
-@@ -0,0 +1,2310 @@
+@@ -0,0 +1,2320 @@
 +/*
 + * Copyright (C) 2014-2016 Haiku, Inc.
 + *
@@ -77006,6 +77006,8 @@ index 0000000000000000000000000000000000000000..6576312a27b99cba95522ee99aab1f04
 +#include "wtf/NeverDestroyed.h"
 +
 +#include <support/Autolock.h>
++#include <sys/stat.h>
++#include <unistd.h>
 +#include <support/Locker.h>
 +#include <Bitmap.h>
 +#include <DataIO.h>
@@ -77132,6 +77134,65 @@ index 0000000000000000000000000000000000000000..6576312a27b99cba95522ee99aab1f04
 +}
 +#endif
 +
++// Where fetched media is kept while it plays (#428): a temporary file whose
++// name is removed as soon as it is made, so that nothing is left on disk
++// whatever happens to the process; in private and Tor windows, memory only.
++class UnlinkedFileIOHaiku final : public BPositionIO {
++public:
++    explicit UnlinkedFileIOHaiku(int descriptor)
++        : m_descriptor(descriptor)
++    {
++    }
++    ~UnlinkedFileIOHaiku() { close(m_descriptor); }
++    ssize_t ReadAt(off_t position, void* buffer, size_t size) final { return pread(m_descriptor, buffer, size, position); }
++    ssize_t WriteAt(off_t position, const void* buffer, size_t size) final { return pwrite(m_descriptor, buffer, size, position); }
++    off_t Seek(off_t position, uint32 mode) final
++    {
++        off_t base = 0;
++        if (mode == SEEK_CUR)
++            base = m_position;
++        else if (mode == SEEK_END) {
++            if (GetSize(&base) != B_OK)
++                return B_ERROR;
++        } else if (mode != SEEK_SET)
++            return B_BAD_VALUE;
++        if (base + position < 0)
++            return B_BAD_VALUE;
++        return m_position = base + position;
++    }
++    off_t Position() const final { return m_position; }
++    status_t GetSize(off_t* size) const final
++    {
++        struct stat status;
++        if (fstat(m_descriptor, &status))
++            return errno;
++        *size = status.st_size;
++        return B_OK;
++    }
++    status_t SetSize(off_t size) final { return ftruncate(m_descriptor, size) ? errno : B_OK; }
++
++private:
++    int m_descriptor;
++    off_t m_position { 0 };
++};
++
++static constexpr size_t maxMediaBytesHaiku = 256 * 1024 * 1024;
++
++static std::unique_ptr<BPositionIO> createMediaStoreHaiku(bool inMemory)
++{
++    if (inMemory) {
++        auto memory = std::make_unique<BMallocIO>();
++        memory->SetBlockSize(1024 * 1024);
++        return memory;
++    }
++    char name[] = "/tmp/summit-media-XXXXXX";
++    int descriptor = mkstemp(name);
++    if (descriptor < 0)
++        return nullptr;
++    unlink(name);
++    return std::make_unique<UnlinkedFileIOHaiku>(descriptor);
++}
++
 +// blob: and data: URLs name data that only WebCore can read (a blob lives in
 +// the network process); Media Kit's own URL reader cannot open them, and the
 +// media failed as "not supported". Pages make such media themselves: JW
@@ -77141,15 +77202,9 @@ index 0000000000000000000000000000000000000000..6576312a27b99cba95522ee99aab1f04
 +// resource loader into a file that the loading thread opens like a download.
 +class MediaPrefetchClientHaiku final : public PlatformMediaResourceClient {
 +public:
-+    static Ref<MediaPrefetchClientHaiku> create(int descriptor, Function<void(bool)>&& completion)
++    static Ref<MediaPrefetchClientHaiku> create(std::unique_ptr<BPositionIO>&& store, bool inMemory, Function<void(std::unique_ptr<BPositionIO>&&)>&& completion)
 +    {
-+        return adoptRef(*new MediaPrefetchClientHaiku(descriptor, WTF::move(completion)));
-+    }
-+
-+    ~MediaPrefetchClientHaiku()
-+    {
-+        if (m_descriptor >= 0)
-+            close(m_descriptor);
++        return adoptRef(*new MediaPrefetchClientHaiku(WTF::move(store), inMemory, WTF::move(completion)));
 +    }
 +
 +    void responseReceived(PlatformMediaResource&, const ResourceResponse& response, CompletionHandler<void(ShouldContinuePolicyCheck)>&& completionHandler) final
@@ -77161,11 +77216,13 @@ index 0000000000000000000000000000000000000000..6576312a27b99cba95522ee99aab1f04
 +
 +    void dataReceived(PlatformMediaResource&, const SharedBuffer& buffer) final
 +    {
-+        if (m_failed || m_descriptor < 0)
++        if (m_failed || !m_store)
 +            return;
 +        buffer.forEachSegment([&](std::span<const uint8_t> segment) {
++            if (m_inMemory && segment.size() > maxMediaBytesHaiku - std::min<size_t>(m_store->Position(), maxMediaBytesHaiku))
++                m_failed = true;
 +            while (!m_failed && !segment.empty()) {
-+                ssize_t written = write(m_descriptor, segment.data(), segment.size());
++                ssize_t written = m_store->Write(segment.data(), segment.size());
 +                if (written <= 0) {
 +                    m_failed = true;
 +                    break;
@@ -77180,47 +77237,43 @@ index 0000000000000000000000000000000000000000..6576312a27b99cba95522ee99aab1f04
 +    void loadFinished(PlatformMediaResource&, const NetworkLoadMetrics&) final { finish(!m_failed); }
 +
 +private:
-+    MediaPrefetchClientHaiku(int descriptor, Function<void(bool)>&& completion)
-+        : m_descriptor(descriptor)
++    MediaPrefetchClientHaiku(std::unique_ptr<BPositionIO>&& store, bool inMemory, Function<void(std::unique_ptr<BPositionIO>&&)>&& completion)
++        : m_store(WTF::move(store))
++        , m_inMemory(inMemory)
 +        , m_completion(WTF::move(completion))
 +    {
 +    }
 +
 +    void finish(bool succeeded)
 +    {
-+        if (m_descriptor >= 0) {
-+            if (close(m_descriptor))
-+                succeeded = false;
-+            m_descriptor = -1;
-+        }
++        auto store = std::exchange(m_store, nullptr);
++        if (!succeeded || !store || store->Seek(0, SEEK_SET) != 0)
++            store = nullptr;
 +        if (auto completion = std::exchange(m_completion, nullptr))
-+            completion(succeeded);
++            completion(WTF::move(store));
 +    }
 +
-+    int m_descriptor;
++    std::unique_ptr<BPositionIO> m_store;
++    bool m_inMemory;
 +    bool m_failed { false };
-+    Function<void(bool)> m_completion;
++    Function<void(std::unique_ptr<BPositionIO>&&)> m_completion;
 +};
 +
 +// Page thread, holding m_mediaLock.
 +bool MediaPlayerPrivate::startPrefetchHaiku(const URL& url)
 +{
-+    char name[] = "/tmp/summit-media-XXXXXX";
-+    int descriptor = mkstemp(name);
-+    if (descriptor < 0)
++    auto store = createMediaStoreHaiku(m_keepMediaInMemory);
++    if (!store)
 +        return false;
 +    unsigned generation = ++m_prefetchGeneration;
-+    auto client = MediaPrefetchClientHaiku::create(descriptor, [weakThis = WeakPtr { *this }, generation](bool succeeded) {
++    auto client = MediaPrefetchClientHaiku::create(WTF::move(store), m_keepMediaInMemory, [weakThis = WeakPtr { *this }, generation](std::unique_ptr<BPositionIO>&& fetched) {
 +        if (weakThis && weakThis->m_prefetchGeneration == generation)
-+            weakThis->didFinishPrefetchHaiku(succeeded);
++            weakThis->didFinishPrefetchHaiku(WTF::move(fetched));
 +    });
 +    Ref loader = m_player.mediaResourceLoader();
 +    m_prefetchResource = loader->requestResource(ResourceRequest { URL { url } }, PlatformMediaResourceLoader::LoadOption::DisallowCaching);
-+    if (!m_prefetchResource) {
-+        unlink(name);
++    if (!m_prefetchResource)
 +        return false;
-+    }
-+    m_downloadPath = String::fromUTF8(name);
 +    m_prefetchResource->setClient(WTF::move(client));
 +    if (mediaPlaybackTraceEnabled())
 +        std::fprintf(stderr, "Summit media playback: player=%p fetching %s through WebCore\n", this, url.protocol().utf8().legacyCStringPointer());
@@ -77228,8 +77281,9 @@ index 0000000000000000000000000000000000000000..6576312a27b99cba95522ee99aab1f04
 +}
 +
 +// Page thread.
-+void MediaPlayerPrivate::didFinishPrefetchHaiku(bool succeeded)
++void MediaPlayerPrivate::didFinishPrefetchHaiku(std::unique_ptr<BPositionIO>&& fetched)
 +{
++    bool succeeded = !!fetched;
 +    if (RefPtr resource = std::exchange(m_prefetchResource, nullptr))
 +        resource->shutdown();
 +    if (mediaPlaybackTraceEnabled())
@@ -77242,6 +77296,7 @@ index 0000000000000000000000000000000000000000..6576312a27b99cba95522ee99aab1f04
 +        return;
 +    }
 +    m_mediaLock.Lock();
++    m_prefetched = WTF::move(fetched);
 +    m_prefetchedHaiku = true;
 +    m_loadingThread = spawn_thread(loadingThread, "media loader", B_NORMAL_PRIORITY, this);
 +    if (m_loadingThread >= 0)
@@ -77259,6 +77314,7 @@ index 0000000000000000000000000000000000000000..6576312a27b99cba95522ee99aab1f04
 +    m_mediaLock.Lock();
 +    m_abort = false;
 +    m_url = url;
++    m_keepMediaInMemory = m_player.inPrivateBrowsingMode();
 +    m_userAgent = m_player.userAgent().utf8().legacyCStringPointer();
 +    m_referrer = m_player.referrer().utf8().legacyCStringPointer();
 +    // The element's crossorigin attribute: media fetched with it is checked
@@ -77379,14 +77435,7 @@ index 0000000000000000000000000000000000000000..6576312a27b99cba95522ee99aab1f04
 +    m_duration = 0;
 +    m_buffered.clear();
 +    m_ended = false;
-+    if (!m_downloadPath.isEmpty()) {
-+        unlink(m_downloadPath.utf8().legacyCStringPointer());
-+        m_downloadPath = { };
-+    }
-+    if (!m_secondaryDownloadPath.isEmpty()) {
-+        unlink(m_secondaryDownloadPath.utf8().legacyCStringPointer());
-+        m_secondaryDownloadPath = { };
-+    }
++    m_prefetched = nullptr;
 +    m_mediaLock.Unlock();
 +
 +    if (traceLifecycle) {
@@ -78511,30 +78560,24 @@ index 0000000000000000000000000000000000000000..6576312a27b99cba95522ee99aab1f04
 +    void*& activeDownload;
 +};
 +
-+static bool downloadMediaFile(const BUrl& url, MediaDownloadCancellation& cancellation, const MediaRequestContext& context, String& path)
++static bool downloadMediaFile(const BUrl& url, MediaDownloadCancellation& cancellation, const MediaRequestContext& context,
++    std::unique_ptr<BPositionIO>& result, bool inMemory)
 +{
-+    char name[] = "/tmp/summit-media-XXXXXX";
-+    int descriptor = mkstemp(name);
-+    if (descriptor < 0)
++    auto output = createMediaStoreHaiku(inMemory);
++    if (!output)
 +        return false;
-+    FILE* output = fdopen(descriptor, "wb");
-+    if (!output) {
-+        close(descriptor);
-+        unlink(name);
-+        return false;
-+    }
 +
 +    struct Download {
-+        FILE* output;
++        BPositionIO* output;
 +        std::atomic<bool>& abort;
 +        MediaResponseCheck responses;
 +        CURL* request { nullptr };
 +        long status { 0 };
 +        size_t bytes { 0 };
-+    } download { output, cancellation.abort, MediaResponseCheck { context } };
++    } download { output.get(), cancellation.abort, MediaResponseCheck { context } };
 +
 +    CURL* request = curl_easy_init();
-+    CURLcode result = CURLE_FAILED_INIT;
++    CURLcode code = CURLE_FAILED_INIT;
 +    long response = 0;
 +    curl_slist* headers = mediaRequestHeaders(context);
 +    curl_slist* resolve = request ? applyMediaNetworkSettings(request, url.UrlString().String(), headers) : nullptr;
@@ -78572,12 +78615,13 @@ index 0000000000000000000000000000000000000000..6576312a27b99cba95522ee99aab1f04
 +        curl_easy_setopt(request, CURLOPT_WRITEFUNCTION, +[](char* bytes, size_t size, size_t count, void* context) -> size_t {
 +            auto& download = *static_cast<Download*>(context);
 +            size_t length = size * count;
-+            constexpr size_t maxMediaBytes = 256 * 1024 * 1024;
-+            if (download.abort || length > maxMediaBytes - download.bytes)
++            if (download.abort || length > maxMediaBytesHaiku - download.bytes)
 +                return 0;
-+            size_t written = fwrite(bytes, 1, length, download.output);
++            ssize_t written = download.output->Write(bytes, length);
++            if (written < 0)
++                return 0;
 +            download.bytes += written;
-+            return written;
++            return static_cast<size_t>(written);
 +        });
 +        CURLM* multi = curl_multi_init();
 +        if (multi && curl_multi_add_handle(multi, request) == CURLM_OK) {
@@ -78595,12 +78639,12 @@ index 0000000000000000000000000000000000000000..6576312a27b99cba95522ee99aab1f04
 +            }
 +
 +            if (cancellation.abort)
-+                result = CURLE_ABORTED_BY_CALLBACK;
++                code = CURLE_ABORTED_BY_CALLBACK;
 +            else if (multiResult == CURLM_OK) {
 +                int messagesRemaining = 0;
 +                while (CURLMsg* message = curl_multi_info_read(multi, &messagesRemaining)) {
 +                    if (message->msg == CURLMSG_DONE && message->easy_handle == request) {
-+                        result = message->data.result;
++                        code = message->data.result;
 +                        break;
 +                    }
 +                }
@@ -78618,12 +78662,9 @@ index 0000000000000000000000000000000000000000..6576312a27b99cba95522ee99aab1f04
 +    }
 +    curl_slist_free_all(headers);
 +    curl_slist_free_all(resolve);
-+    bool closed = fclose(output) == 0;
-+    if (result != CURLE_OK || response < 200 || response >= 300 || !closed || !download.bytes || cancellation.abort) {
-+        unlink(name);
++    if (code != CURLE_OK || response < 200 || response >= 300 || !download.bytes || cancellation.abort || output->Seek(0, SEEK_SET) != 0)
 +        return false;
-+    }
-+    path = String::fromUTF8(name);
++    result = WTF::move(output);
 +    return true;
 +}
 +
@@ -78688,24 +78729,17 @@ index 0000000000000000000000000000000000000000..6576312a27b99cba95522ee99aab1f04
 +
 +static bool downloadPlaylist(const BUrl& url, MediaDownloadCancellation& cancellation, const MediaRequestContext& context, std::string& playlist)
 +{
-+    String path;
-+    if (!downloadMediaFile(url, cancellation, context, path))
++    // In memory: a playlist is small.
++    std::unique_ptr<BPositionIO> input;
++    if (!downloadMediaFile(url, cancellation, context, input, true))
 +        return false;
-+
-+    auto pathCString = path.utf8();
-+    FILE* input = fopen(pathCString.legacyCStringPointer(), "rb");
++    off_t length = 0;
 +    bool succeeded = false;
-+    if (input && !fseek(input, 0, SEEK_END)) {
-+        long length = ftell(input);
-+        constexpr long maximumPlaylistBytes = 1024 * 1024;
-+        if (length > 0 && length <= maximumPlaylistBytes && !fseek(input, 0, SEEK_SET)) {
-+            playlist.resize(static_cast<size_t>(length));
-+            succeeded = fread(playlist.data(), 1, playlist.size(), input) == playlist.size();
-+        }
++    constexpr off_t maximumPlaylistBytes = 1024 * 1024;
++    if (input->GetSize(&length) == B_OK && length > 0 && length <= maximumPlaylistBytes) {
++        playlist.resize(static_cast<size_t>(length));
++        succeeded = input->ReadAt(0, playlist.data(), playlist.size()) == static_cast<ssize_t>(playlist.size());
 +    }
-+    if (input)
-+        fclose(input);
-+    unlink(pathCString.legacyCStringPointer());
 +    return succeeded && !cancellation.abort;
 +}
 +
@@ -78833,7 +78867,7 @@ index 0000000000000000000000000000000000000000..6576312a27b99cba95522ee99aab1f04
 +}
 +
 +static bool downloadHLSByteRangeMedia(const BUrl& masterURL, MediaDownloadCancellation& cancellation,
-+    const MediaRequestContext& context, String& videoPath, String& audioPath)
++    const MediaRequestContext& context, std::unique_ptr<BPositionIO>& video, std::unique_ptr<BPositionIO>& audio, bool inMemory)
 +{
 +    std::string masterPlaylist;
 +    if (!downloadPlaylist(masterURL, cancellation, context, masterPlaylist))
@@ -78847,17 +78881,15 @@ index 0000000000000000000000000000000000000000..6576312a27b99cba95522ee99aab1f04
 +    if (!videoPlaylistURL)
 +        return false;
 +    auto videoURL = mediaURLForByteRangePlaylist(*videoPlaylistURL, cancellation, context);
-+    if (!videoURL || !downloadMediaFile(*videoURL, cancellation, context, videoPath))
++    if (!videoURL || !downloadMediaFile(*videoURL, cancellation, context, video, inMemory))
 +        return false;
 +
 +    if (!audioRendition)
 +        return true;
 +    auto audioPlaylistURL = resolvePlaylistReference(masterURL, audioRendition->playlist);
 +    auto audioURL = audioPlaylistURL ? mediaURLForByteRangePlaylist(*audioPlaylistURL, cancellation, context) : std::nullopt;
-+    if (!audioURL || !downloadMediaFile(*audioURL, cancellation, context, audioPath)) {
-+        auto videoPathCString = videoPath.utf8();
-+        unlink(videoPathCString.legacyCStringPointer());
-+        videoPath = { };
++    if (!audioURL || !downloadMediaFile(*audioURL, cancellation, context, audio, inMemory)) {
++        video = nullptr;
 +        return false;
 +    }
 +    if (const char* trace = std::getenv("SUMMIT_MEDIA_CODEC_TRACE"); trace && trace[0] == '1' && !trace[1])
@@ -78885,12 +78917,8 @@ index 0000000000000000000000000000000000000000..6576312a27b99cba95522ee99aab1f04
 +    entry_ref ref;
 +    bool hasLocalFile = false;
 +    // Fetched by WebCore already (startPrefetchHaiku()).
-+    if (m_prefetchedHaiku && !m_downloadPath.isEmpty() && !m_downloadFile) {
-+        auto* file = new BFile(m_downloadPath.utf8().legacyCStringPointer(), B_READ_ONLY);
-+        m_downloadFile = file;
-+        if (file->InitCheck() != B_OK)
-+            return;
-+    }
++    if (m_prefetchedHaiku && m_prefetched && !m_downloadFile)
++        m_downloadFile = m_prefetched.release();
 +    if (mediaURL.Protocol() == "file" && (mediaURL.Host().IsEmpty() || mediaURL.Host() == "localhost")) {
 +        BString path = BUrl::UrlDecode(mediaURL.Path());
 +        hasLocalFile = get_ref_for_path(path.String(), &ref) == B_OK;
@@ -78899,27 +78927,20 @@ index 0000000000000000000000000000000000000000..6576312a27b99cba95522ee99aab1f04
 +    if (!hasLocalFile && (mediaURL.Protocol() == "http" || mediaURL.Protocol() == "https")) {
 +        MediaDownloadCancellation cancellation { m_abort, m_downloadLock, m_activeDownload };
 +        MediaRequestContext context { m_corsOrigin, m_corsWithCredentials, m_responseURLs };
++        std::unique_ptr<BPositionIO> downloaded, secondary;
 +        if (isHLSPlaylistURL(mediaURL)) {
-+            if (!downloadHLSByteRangeMedia(mediaURL, cancellation, context, m_downloadPath, m_secondaryDownloadPath))
++            if (!downloadHLSByteRangeMedia(mediaURL, cancellation, context, downloaded, secondary, m_keepMediaInMemory))
 +                return;
 +        } else if (auto stream = mediaStreamingEnabled() ? StreamingMediaIO::open(mediaURL.UrlString().String(), m_abort, m_userAgent, m_referrer, context, &m_didReceiveData) : nullptr)
 +            m_downloadFile = stream.release();
-+        else if (m_abort || !downloadMediaFile(mediaURL, cancellation, context, m_downloadPath))
++        else if (m_abort || !downloadMediaFile(mediaURL, cancellation, context, downloaded, m_keepMediaInMemory))
 +            return;
 +        // Every response so far allowed the page, and later ones that do not
 +        // deliver nothing.
 +        m_didPassCORSAccessCheck = context.corsRequired();
-+        if (!m_downloadFile) {
-+            auto* file = new BFile(m_downloadPath.utf8().legacyCStringPointer(), B_READ_ONLY);
-+            m_downloadFile = file;
-+            if (file->InitCheck() != B_OK)
-+                return;
-+        }
-+        if (!m_secondaryDownloadPath.isEmpty()) {
-+            m_secondaryDownloadFile = new BFile(m_secondaryDownloadPath.utf8().legacyCStringPointer(), B_READ_ONLY);
-+            if (m_secondaryDownloadFile->InitCheck() != B_OK)
-+                return;
-+        }
++        if (!m_downloadFile)
++            m_downloadFile = downloaded.release();
++        m_secondaryDownloadFile = secondary.release();
 +    }
 +#endif
 +    m_mediaFile = m_downloadFile ? new BMediaFile(m_downloadFile)
@@ -79077,17 +79098,6 @@ index 0000000000000000000000000000000000000000..6576312a27b99cba95522ee99aab1f04
 +                    resume_thread(m_videoThread);
 +            }
 +        }
-+    }
-+
-+    // The BFile remains open until after BMediaFile is destroyed. Removing its
-+    // directory entry also cleans up when the WebProcess is killed.
-+    if (!m_downloadPath.isEmpty()) {
-+        unlink(m_downloadPath.utf8().legacyCStringPointer());
-+        m_downloadPath = { };
-+    }
-+    if (!m_secondaryDownloadPath.isEmpty()) {
-+        unlink(m_secondaryDownloadPath.utf8().legacyCStringPointer());
-+        m_secondaryDownloadPath = { };
 +    }
 +}
 +
@@ -79259,10 +79269,10 @@ index 0000000000000000000000000000000000000000..6576312a27b99cba95522ee99aab1f04
 +#endif
 diff --git a/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateHaiku.h b/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateHaiku.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..976621f9ad3fa0e29c170d78ca6b7ee0e4a3fd01
+index 0000000000000000000000000000000000000000..aaf8810d3bee1fea17fb2e2d996588174226b845
 --- /dev/null
 +++ b/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateHaiku.h
-@@ -0,0 +1,327 @@
+@@ -0,0 +1,329 @@
 +/*
 + * Copyright (C) 2014 Haiku, Inc.
 + *
@@ -79491,7 +79501,7 @@ index 0000000000000000000000000000000000000000..976621f9ad3fa0e29c170d78ca6b7ee0
 +        BMediaFile* m_secondaryMediaFile { nullptr };
 +        // A downloaded file, or a StreamingMediaIO that fetches as it is read.
 +        BPositionIO* m_downloadFile { nullptr };
-+        BFile* m_secondaryDownloadFile { nullptr };
++        BPositionIO* m_secondaryDownloadFile { nullptr };
 +        BMediaTrack* m_audioTrack;
 +        BMediaTrack* m_videoTrack;
 +        // Decodes m_videoTrack in place of its own decoder: the Raspberry Pi's
@@ -79573,13 +79583,15 @@ index 0000000000000000000000000000000000000000..976621f9ad3fa0e29c170d78ca6b7ee0
 +        std::atomic<bool> m_didPassCORSAccessCheck { false };
 +        // Where the media's responses came from (isCrossOrigin()).
 +        std::shared_ptr<MediaResponseURLs> m_responseURLs;
-+        String m_downloadPath;
-+        String m_secondaryDownloadPath;
++        // Fetched media is kept in memory in private and Tor windows, else
++        // in a temporary file whose name is removed at once (#428).
++        bool m_keepMediaInMemory { false };
 +
 +        // A blob: or data: URL, fetched whole through WebCore into
-+        // m_downloadPath before the loading thread starts (load()).
++        // m_prefetched before the loading thread starts (load()).
 +        bool startPrefetchHaiku(const URL&);
-+        void didFinishPrefetchHaiku(bool succeeded);
++        void didFinishPrefetchHaiku(std::unique_ptr<BPositionIO>&&);
++        std::unique_ptr<BPositionIO> m_prefetched;
 +        RefPtr<PlatformMediaResource> m_prefetchResource;
 +        unsigned m_prefetchGeneration { 0 };
 +        bool m_prefetchedHaiku { false };
@@ -158915,10 +158927,10 @@ index 0000000000000000000000000000000000000000..574ed16658f0c14b1aa2e63208e990b8
 +#define WEBKIT_ENGINE_VERSION_HAIKU "@WebKit_HAIKU_MAJOR_VERSION@.@WebKit_HAIKU_MINOR_VERSION@.@WebKit_HAIKU_TINY_VERSION@"
 diff --git a/Source/WebKit/UIProcess/API/haiku/WebKitContext.cpp b/Source/WebKit/UIProcess/API/haiku/WebKitContext.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..89123cbdc2c40f08f1d4c5af0034d7a4ff9b5f43
+index 0000000000000000000000000000000000000000..c936dabf9ae559b72439be393819b94947ba274f
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/API/haiku/WebKitContext.cpp
-@@ -0,0 +1,1944 @@
+@@ -0,0 +1,1937 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#include "config.h"
@@ -160440,22 +160452,32 @@ index 0000000000000000000000000000000000000000..89123cbdc2c40f08f1d4c5af0034d7a4
 +        String::fromUTF8(browserName ? browserName : ""), String::fromUTF8(browserVersion ? browserVersion : ""));
 +}
 +
-+// B_WEBKIT_DATA_* as WebKit's types.
-+static OptionSet<WebKit::WebsiteDataType> websiteDataTypesHaiku(uint32 types)
++// B_WEBKIT_DATA_* as WebKit's types: those removed by time (or whole), and
++// the storage removed per origin (so that extensions' own origins can stay).
++static void websiteDataTypesHaiku(uint32 types, OptionSet<WebKit::WebsiteDataType>& timed, OptionSet<WebKit::WebsiteDataType>& byOrigin)
 +{
 +    using WebKit::WebsiteDataType;
-+    OptionSet<WebsiteDataType> result;
++    // Camera and microphone ids' salts and HTTP authentication go with the
++    // cookies, the origin private file system with the storage (#424).
 +    if (types & B_WEBKIT_DATA_COOKIES)
-+        result.add(WebsiteDataType::Cookies);
++        timed.add({ WebsiteDataType::Cookies, WebsiteDataType::DeviceIdHashSalt, WebsiteDataType::Credentials });
 +    if (types & B_WEBKIT_DATA_CACHE)
-+        result.add({ WebsiteDataType::DiskCache, WebsiteDataType::MemoryCache });
++        timed.add({ WebsiteDataType::DiskCache, WebsiteDataType::MemoryCache });
++    if (types & B_WEBKIT_DATA_TRACKING_RECORDS)
++        timed.add(WebsiteDataType::ResourceLoadStatistics);
 +    if (types & B_WEBKIT_DATA_LOCAL_STORAGE)
-+        result.add({ WebsiteDataType::LocalStorage, WebsiteDataType::SessionStorage });
++        byOrigin.add({ WebsiteDataType::LocalStorage, WebsiteDataType::SessionStorage, WebsiteDataType::FileSystem });
 +    if (types & B_WEBKIT_DATA_INDEXED_DB)
-+        result.add(WebsiteDataType::IndexedDBDatabases);
++        byOrigin.add(WebsiteDataType::IndexedDBDatabases);
 +    if (types & B_WEBKIT_DATA_SERVICE_WORKERS)
-+        result.add({ WebsiteDataType::ServiceWorkerRegistrations, WebsiteDataType::DOMCache });
-+    return result;
++        byOrigin.add({ WebsiteDataType::ServiceWorkerRegistrations, WebsiteDataType::DOMCache });
++}
++
++static OptionSet<WebKit::WebsiteDataType> websiteDataTypesHaiku(uint32 types)
++{
++    OptionSet<WebKit::WebsiteDataType> timed, byOrigin;
++    websiteDataTypesHaiku(types, timed, byOrigin);
++    return timed | byOrigin;
 +}
 +
 +// A site's record without extensions' own origins; false when nothing is left.
@@ -160734,16 +160756,7 @@ index 0000000000000000000000000000000000000000..89123cbdc2c40f08f1d4c5af0034d7a4
 +        using WebKit::WebsiteDataType;
 +        OptionSet<WebsiteDataType> timed;
 +        OptionSet<WebsiteDataType> bySite;
-+        if (types & B_WEBKIT_DATA_COOKIES)
-+            timed.add(WebsiteDataType::Cookies);
-+        if (types & B_WEBKIT_DATA_CACHE)
-+            timed.add({ WebsiteDataType::DiskCache, WebsiteDataType::MemoryCache });
-+        if (types & B_WEBKIT_DATA_LOCAL_STORAGE)
-+            bySite.add({ WebsiteDataType::LocalStorage, WebsiteDataType::SessionStorage });
-+        if (types & B_WEBKIT_DATA_INDEXED_DB)
-+            bySite.add(WebsiteDataType::IndexedDBDatabases);
-+        if (types & B_WEBKIT_DATA_SERVICE_WORKERS)
-+            bySite.add({ WebsiteDataType::ServiceWorkerRegistrations, WebsiteDataType::DOMCache });
++        websiteDataTypesHaiku(types, timed, bySite);
 +        Ref store = context->dataStore();
 +        auto pending = std::make_shared<unsigned>(2);
 +        beginContainerDataOperationHaiku(context);
@@ -160803,10 +160816,8 @@ index 0000000000000000000000000000000000000000..89123cbdc2c40f08f1d4c5af0034d7a4
 +        // so that extensions' own origins can be kept.
 +        OptionSet<WebsiteDataType> whole;
 +        OptionSet<WebsiteDataType> byOrigin;
-+        if (types & B_WEBKIT_DATA_COOKIES)
-+            whole.add(WebsiteDataType::Cookies);
++        websiteDataTypesHaiku(types, whole, byOrigin);
 +        if (types & B_WEBKIT_DATA_CACHE) {
-+            whole.add({ WebsiteDataType::DiskCache, WebsiteDataType::MemoryCache });
 +            // The scripts' compiled code (CachedScriptSourceProviderHaiku.cpp).
 +            const char* bytecode = getenv("WEBKIT_HAIKU_BYTECODE_CACHE");
 +            if (context->dataStore().isPersistent() && bytecode && *bytecode == '/') {
@@ -160815,12 +160826,6 @@ index 0000000000000000000000000000000000000000..89123cbdc2c40f08f1d4c5af0034d7a4
 +                })->detach();
 +            }
 +        }
-+        if (types & B_WEBKIT_DATA_LOCAL_STORAGE)
-+            byOrigin.add({ WebsiteDataType::LocalStorage, WebsiteDataType::SessionStorage });
-+        if (types & B_WEBKIT_DATA_INDEXED_DB)
-+            byOrigin.add(WebsiteDataType::IndexedDBDatabases);
-+        if (types & B_WEBKIT_DATA_SERVICE_WORKERS)
-+            byOrigin.add({ WebsiteDataType::ServiceWorkerRegistrations, WebsiteDataType::DOMCache });
 +        if (includeExtensions) {
 +            whole.add(byOrigin);
 +            byOrigin = { };
@@ -162277,10 +162282,10 @@ index 0000000000000000000000000000000000000000..95cdb518170cc380ddb34b14f0b3c643
 +};
 diff --git a/Source/WebKit/UIProcess/API/haiku/WebKitEmbedding.h b/Source/WebKit/UIProcess/API/haiku/WebKitEmbedding.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..f7fe5c8dcba9df0aa191d1bb73461bfb805c0631
+index 0000000000000000000000000000000000000000..cdfa31e1f25c0d7ffa66c3ebd473d7ce6a377546
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/API/haiku/WebKitEmbedding.h
-@@ -0,0 +1,93 @@
+@@ -0,0 +1,94 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#pragma once
@@ -162343,11 +162348,12 @@ index 0000000000000000000000000000000000000000..f7fe5c8dcba9df0aa191d1bb73461bfb
 +
 +// RemoveWebsiteData(): what to remove.
 +enum : uint32 {
-+    B_WEBKIT_DATA_COOKIES = 1 << 0,
++    B_WEBKIT_DATA_COOKIES = 1 << 0,         // with camera/microphone id salts and HTTP authentication
 +    B_WEBKIT_DATA_CACHE = 1 << 1,           // disk and memory cache
-+    B_WEBKIT_DATA_LOCAL_STORAGE = 1 << 2,   // local and session storage
++    B_WEBKIT_DATA_LOCAL_STORAGE = 1 << 2,   // local and session storage, origin private file system
 +    B_WEBKIT_DATA_INDEXED_DB = 1 << 3,
 +    B_WEBKIT_DATA_SERVICE_WORKERS = 1 << 4, // registrations and DOM caches
++    B_WEBKIT_DATA_TRACKING_RECORDS = 1 << 5, // tracking prevention's records of sites visited
 +    B_WEBKIT_DATA_ALL = 0xffffffff
 +};
 +
@@ -162829,10 +162835,10 @@ index 0000000000000000000000000000000000000000..d28a6cad6339adf79b155cf974e85bfd
 +
 diff --git a/Source/WebKit/UIProcess/API/haiku/WebKitView.cpp b/Source/WebKit/UIProcess/API/haiku/WebKitView.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..a010e93316b2dcb08ddf33171b65d712d3d13cc2
+index 0000000000000000000000000000000000000000..9f73be7f7f816f1d879fbcd41fe15c6d6aa45529
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/API/haiku/WebKitView.cpp
-@@ -0,0 +1,1601 @@
+@@ -0,0 +1,1602 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#include "config.h"
@@ -164301,7 +164307,8 @@ index 0000000000000000000000000000000000000000..a010e93316b2dcb08ddf33171b65d712
 +    case javaScriptDialogClosedHaiku: {
 +        uint64 identifier;
 +        if (m_dialogHost && message->FindUInt64("identifier", &identifier) == B_OK)
-+            m_dialogHost->didClose(identifier, Window(), BMessenger(this), Window() && !Window()->IsHidden() && !IsHidden());
++            m_dialogHost->didClose(identifier, Window(), BMessenger(this), Window() && !Window()->IsHidden() && !IsHidden(),
++                message->GetBool("suppress", false));
 +        return;
 +    }
 +    case javaScriptDialogsCancelHaiku:
@@ -165126,10 +165133,10 @@ index 0000000000000000000000000000000000000000..19105903dd6df9e99d61fe3c7de201fd
 +};
 diff --git a/Source/WebKit/UIProcess/API/haiku/WebKitViewEmbedding.cpp b/Source/WebKit/UIProcess/API/haiku/WebKitViewEmbedding.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..7849b9a34c1f9341a046173744381befe7e9ff25
+index 0000000000000000000000000000000000000000..48ea5923d3fd10e567141f672458d45d8e3df883
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/API/haiku/WebKitViewEmbedding.cpp
-@@ -0,0 +1,1420 @@
+@@ -0,0 +1,1422 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +// BWebKitView's embedding interfaces (WebKitEmbedding.h): user scripts,
@@ -166328,11 +166335,13 @@ index 0000000000000000000000000000000000000000..7849b9a34c1f9341a046173744381bef
 +        }
 +        OptionSet<WebsiteDataType> data;
 +        if (types & B_WEBKIT_DATA_COOKIES)
-+            data.add(WebsiteDataType::Cookies);
++            data.add({ WebsiteDataType::Cookies, WebsiteDataType::DeviceIdHashSalt, WebsiteDataType::Credentials });
 +        if (types & B_WEBKIT_DATA_CACHE)
 +            data.add({ WebsiteDataType::DiskCache, WebsiteDataType::MemoryCache });
++        if (types & B_WEBKIT_DATA_TRACKING_RECORDS)
++            data.add(WebsiteDataType::ResourceLoadStatistics);
 +        if (types & B_WEBKIT_DATA_LOCAL_STORAGE)
-+            data.add({ WebsiteDataType::LocalStorage, WebsiteDataType::SessionStorage });
++            data.add({ WebsiteDataType::LocalStorage, WebsiteDataType::SessionStorage, WebsiteDataType::FileSystem });
 +        if (types & B_WEBKIT_DATA_INDEXED_DB)
 +            data.add(WebsiteDataType::IndexedDBDatabases);
 +        if (types & B_WEBKIT_DATA_SERVICE_WORKERS)
@@ -225534,16 +225543,17 @@ index 0000000000000000000000000000000000000000..1ba712e5edf664b57e3a086d452b59c5
 +} // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/haiku/JavaScriptDialogHaiku.h b/Source/WebKit/UIProcess/haiku/JavaScriptDialogHaiku.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..30f60a66f0e3074b1076202a0fc91ec293134b28
+index 0000000000000000000000000000000000000000..5915c23fb034adc64913374c1627cdb362fd4c8b
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/haiku/JavaScriptDialogHaiku.h
-@@ -0,0 +1,299 @@
+@@ -0,0 +1,351 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#pragma once
 +
 +#include "JavaScriptDialogRequestsHaiku.h"
 +#include <Button.h>
++#include <CheckBox.h>
 +#include <GroupView.h>
 +#include <LayoutBuilder.h>
 +#include <Message.h>
@@ -225555,6 +225565,7 @@ index 0000000000000000000000000000000000000000..30f60a66f0e3074b1076202a0fc91ec2
 +#include <atomic>
 +#include <deque>
 +#include <memory>
++#include <set>
 +
 +namespace WebKit {
 +
@@ -225564,7 +225575,9 @@ index 0000000000000000000000000000000000000000..30f60a66f0e3074b1076202a0fc91ec2
 +    javaScriptDialogDismissHaiku = 'jsdi', javaScriptDialogsCancelHaiku = 'jsca',
 +    // A dialog answered from code (chrome.debugger): identifier, accept, value.
 +    javaScriptDialogAnswerHaiku = 'jsan',
-+    javaScriptDialogAcceptHaiku = 'jsok', javaScriptDialogCancelHaiku = 'jsno'
++    javaScriptDialogAcceptHaiku = 'jsok', javaScriptDialogCancelHaiku = 'jsno',
++    // The tab's page was hidden or shown again (another tab chosen).
++    javaScriptDialogHideHaiku = 'jshd', javaScriptDialogUnhideHaiku = 'jsuh'
 +};
 +
 +// BTextControl's internal text view passes inserted text through BString,
@@ -225615,13 +225628,17 @@ index 0000000000000000000000000000000000000000..30f60a66f0e3074b1076202a0fc91ec2
 +
 +// This base order keeps activity nonzero through the BWindow/BLooper
 +// destructors, which still use the native application and app_server.
++// Modal to its tab only (#432): it floats over the browser window, whose tab
++// bar, address field and other tabs stay usable (a page's alert() loop cannot
++// lock the window), and hides while another tab is shown. From a page's
++// second dialog on, it offers to stop the page opening more.
 +class JavaScriptDialogHaiku final : private JavaScriptDialogActivityHaiku, public BWindow {
 +public:
 +    static uint32_t activeCount() { return JavaScriptDialogActivityHaiku::activeCount(); }
 +    JavaScriptDialogHaiku(uint64_t identifier, JavaScriptDialogKindHaiku kind,
 +        const std::string& origin, const std::string& topOrigin, const std::string& message, const std::string& defaultValue,
-+        std::shared_ptr<JavaScriptDialogRequestsHaiku> requests, BMessenger target)
-+        : BWindow(BRect(0, 0, 559, 359), "Web page dialog", B_TITLED_WINDOW_LOOK, B_MODAL_SUBSET_WINDOW_FEEL,
++        std::shared_ptr<JavaScriptDialogRequestsHaiku> requests, BMessenger target, bool offerSuppression = false)
++        : BWindow(BRect(0, 0, 559, 359), "Web page dialog", B_TITLED_WINDOW_LOOK, B_FLOATING_SUBSET_WINDOW_FEEL,
 +            B_ASYNCHRONOUS_CONTROLS | B_NOT_RESIZABLE | B_NOT_ZOOMABLE | B_AUTO_UPDATE_SIZE_LIMITS | B_CLOSE_ON_ESCAPE)
 +        , m_identifier(identifier), m_requests(std::move(requests)), m_target(target)
 +    {
@@ -225641,6 +225658,10 @@ index 0000000000000000000000000000000000000000..30f60a66f0e3074b1076202a0fc91ec2
 +            m_input = new JavaScriptPromptInputHaiku();
 +            m_input->SetText(defaultValue.data(), static_cast<int32>(defaultValue.size()));
 +            layout.Add(new BScrollView("dialog-input-border", m_input, 0, false, false, B_FANCY_BORDER));
++        }
++        if (offerSuppression && kind != JavaScriptDialogKindHaiku::BeforeUnload) {
++            m_suppress = new BCheckBox("dialog-suppress", "Don't let this page open more dialogs", nullptr);
++            layout.Add(m_suppress);
 +        }
 +        auto* buttons = new BGroupView(B_HORIZONTAL, 8);
 +        BLayoutBuilder::Group<> buttonLayout(buttons);
@@ -225683,6 +225704,15 @@ index 0000000000000000000000000000000000000000..30f60a66f0e3074b1076202a0fc91ec2
 +            finish(false);
 +            PostMessage(B_QUIT_REQUESTED);
 +            return;
++        case javaScriptDialogHideHaiku:
++            if (!IsHidden())
++                Hide();
++            return;
++        case javaScriptDialogUnhideHaiku:
++            if (IsHidden())
++                Show();
++            Activate();
++            return;
 +        default:
 +            BWindow::MessageReceived(message);
 +        }
@@ -225713,6 +225743,7 @@ index 0000000000000000000000000000000000000000..30f60a66f0e3074b1076202a0fc91ec2
 +        m_requests->complete(m_identifier, accepted, std::move(value));
 +        BMessage closed(javaScriptDialogClosedHaiku);
 +        closed.AddUInt64("identifier", m_identifier);
++        closed.AddBool("suppress", m_suppress && m_suppress->Value() == B_CONTROL_ON);
 +        m_target.SendMessage(&closed, static_cast<BHandler*>(nullptr), 0);
 +    }
 +
@@ -225720,6 +225751,7 @@ index 0000000000000000000000000000000000000000..30f60a66f0e3074b1076202a0fc91ec2
 +    const std::shared_ptr<JavaScriptDialogRequestsHaiku> m_requests;
 +    const BMessenger m_target;
 +    JavaScriptPromptInputHaiku* m_input { nullptr };
++    BCheckBox* m_suppress { nullptr };
 +    bool m_finished { false };
 +};
 +
@@ -225742,7 +225774,16 @@ index 0000000000000000000000000000000000000000..30f60a66f0e3074b1076202a0fc91ec2
 +
 +    void pump(BWindow* parent, BMessenger target, bool visible)
 +    {
-+        if (!parent || !visible || m_active.IsValid())
++        if (m_active.IsValid()) {
++            // The shown dialog follows its tab (#432).
++            if (visible != m_activeVisible) {
++                m_activeVisible = visible;
++                BMessage change(visible ? javaScriptDialogUnhideHaiku : javaScriptDialogHideHaiku);
++                m_active.SendMessage(&change, static_cast<BHandler*>(nullptr), 0);
++            }
++            return;
++        }
++        if (!parent || !visible)
 +            return;
 +        while (!m_pending.empty()) {
 +            BMessage message = std::move(m_pending.front());
@@ -225761,25 +225802,40 @@ index 0000000000000000000000000000000000000000..30f60a66f0e3074b1076202a0fc91ec2
 +                m_requests->complete(identifier, false);
 +                continue;
 +            }
++            // A page the person stopped opening dialogs (#432): alert() returns,
++            // confirm() and prompt() are refused. Leaving it is always asked.
++            const auto page = text(message, "topOrigin").empty() ? origin : text(message, "topOrigin");
++            const bool beforeUnload = kind == static_cast<int32>(JavaScriptDialogKindHaiku::BeforeUnload);
++            if (!beforeUnload && m_suppressed.contains(page)) {
++                m_requests->complete(identifier, false);
++                continue;
++            }
++            const bool offerSuppression = !beforeUnload && m_shown.contains(page);
++            if (!beforeUnload && m_shown.size() < 1000)
++                m_shown.insert(page);
 +            auto* dialog = new JavaScriptDialogHaiku(identifier, static_cast<JavaScriptDialogKindHaiku>(kind),
 +                origin, text(message, "topOrigin"), text(message, "message"),
-+                text(message, "defaultValue"), m_requests, target);
++                text(message, "defaultValue"), m_requests, target, offerSuppression);
 +            if (dialog->AddToSubset(parent) != B_OK) {
 +                dialog->Quit();
 +                continue;
 +            }
 +            dialog->CenterIn(parent->Frame());
 +            m_identifier = identifier;
++            m_activePage = page;
++            m_activeVisible = true;
 +            m_active = BMessenger(dialog);
 +            dialog->Show();
 +            return;
 +        }
 +    }
 +
-+    void didClose(uint64 identifier, BWindow* parent, BMessenger target, bool visible)
++    void didClose(uint64 identifier, BWindow* parent, BMessenger target, bool visible, bool suppress = false)
 +    {
 +        if (identifier != m_identifier)
 +            return;
++        if (suppress && m_suppressed.size() < 1000)
++            m_suppressed.insert(m_activePage);
 +        m_active = BMessenger();
 +        m_identifier = 0;
 +        pump(parent, target, visible);
@@ -225834,6 +225890,11 @@ index 0000000000000000000000000000000000000000..30f60a66f0e3074b1076202a0fc91ec2
 +    std::deque<BMessage> m_pending;
 +    BMessenger m_active;
 +    uint64_t m_identifier { 0 };
++    // The pages (top origins) that showed a dialog in this view, and those the
++    // person stopped opening more, for the view's life (#432).
++    std::set<std::string> m_shown, m_suppressed;
++    std::string m_activePage;
++    bool m_activeVisible { false };
 +};
 +
 +} // namespace WebKit
