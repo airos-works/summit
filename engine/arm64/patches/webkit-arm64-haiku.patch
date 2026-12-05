@@ -1,8 +1,8 @@
 diff --git a/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextAPITabsHaiku.cpp b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextAPITabsHaiku.cpp
-index 82c5c2f..04da815 100644
+index 2833db35d6477a9aab186b967414d140520b8d55..c3af142157b8fe01332c884381fd5f0f81e985ff 100644
 --- a/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextAPITabsHaiku.cpp
 +++ b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextAPITabsHaiku.cpp
-@@ -60,12 +60,19 @@
+@@ -62,12 +62,19 @@
  #include <cstring>
  #include <limits>
  
@@ -21,8 +21,8 @@ index 82c5c2f..04da815 100644
 +#endif
  
  namespace WebKit {
- void WebExtensionContext::tabsSendMessage(WebExtensionTabIdentifier identifier, const String& messageJSON, const WebExtensionMessageTargetParameters& target, const WebExtensionMessageSenderParameters& sender, bool userGesture, CompletionHandler<void(std::expected<String, WebExtensionError>&&)>&& completion)
-@@ -665,6 +672,7 @@ static void encodeCapturedTabHaiku(Vector<uint8_t>&& pixels, int width, int heig
+ void WebExtensionContext::tabsSendMessage(WebExtensionTabIdentifier identifier, const WebExtensionMessage& message, const WebExtensionMessageTargetParameters& target, const WebExtensionMessageSenderParameters& sender, bool userGesture, CompletionHandler<void(std::expected<WebExtensionMessage, WebExtensionError>&&)>&& completion)
+@@ -678,6 +685,7 @@ void encodeCapturedTabHaiku(Vector<uint8_t>&& pixels, int width, int height, siz
      static constexpr auto apiName = "tabs.captureVisibleTab()"_s;
      static NeverDestroyed<Ref<WorkQueue>> queue { WorkQueue::create("org.webkit.haiku.tabsCaptureVisibleTab"_s) };
      queue.get()->dispatch([pixels = WTF::move(pixels), width, height, rowBytes, rgba, imageFormat, imageQuality, completionHandler = WTF::move(completionHandler)]() mutable {
@@ -30,7 +30,7 @@ index 82c5c2f..04da815 100644
          SkPixmap pixmap(SkImageInfo::Make(width, height, rgba ? kRGBA_8888_SkColorType : kBGRA_8888_SkColorType, kPremul_SkAlphaType), pixels.span().data(), rowBytes);
          SkDynamicMemoryWStream stream;
          bool encoded = false;
-@@ -680,6 +688,26 @@ static void encodeCapturedTabHaiku(Vector<uint8_t>&& pixels, int width, int heig
+@@ -693,6 +701,26 @@ void encodeCapturedTabHaiku(Vector<uint8_t>&& pixels, int width, int height, siz
              auto base64 = base64EncodeToString(std::span { static_cast<const uint8_t*>(data->data()), data->size() });
              dataURL = makeString("data:"_s, imageFormat == WebExtensionTab::ImageFormat::JPEG ? "image/jpeg"_s : "image/png"_s, ";base64,"_s, base64);
          }

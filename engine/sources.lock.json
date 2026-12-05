@@ -1,8 +1,8 @@
 {
-  "checked_at": "2026-10-07",
+  "checked_at": "2026-12-05",
   "upstream": {
     "url": "https://github.com/WebKit/WebKit.git",
-    "commit": "fb054d09146b113aeeabee5f67f4c8b6d9379809"
+    "commit": "d36e87a2582f476571668d723734a54bc3955ef4"
   },
   "haiku": {
     "url": "https://codeberg.org/haiku/haikuwebkit.git",
@@ -11,6 +11,6 @@
   },
   "patch": {
     "path": "engine/patches/0001-haiku-port.patch",
-    "sha256": "853dc4fc5d35ab28ccab7ced2b8c96cf05f575c4524e9a77d6ad664cd655556f"
+    "sha256": "952d8bd15736d1017b645babac5ee7033129ab6b27d5345ae24f29c4f3571f5d"
   }
 }

@@ -1,13 +1,13 @@
 # Current upstream WebKit port
 
-The engine target is upstream WebKit `main`, pinned on October 7, 2026:
-`fb054d09146b113aeeabee5f67f4c8b6d9379809` (upstream timestamp
-2026-10-07 06:34:32 UTC). The modern Haiku port compiles and links on X399.
-Native feature, JavaScriptCore, layout, graphics and extension regressions are
-recorded in [the October work record](../docs/issue-fixes-2026-10-07.md), together
-with the installed bundle. Historical verification results below describe the
-preceding September 13 engine unless a newer revision is explicitly identified;
-the full Test262 run has not been repeated for the October pin.
+The engine target is upstream WebKit `main`, pinned on December 4, 2026:
+`d36e87a2582f476571668d723734a54bc3955ef4` (upstream timestamp
+2026-12-05 01:09:46 UTC), 5,896 commits after the October 7 pin
+(`fb054d09`). The Haiku port builds on x86_64 and arm64 and runs on the X399;
+the move, what changed in the port and what was measured are recorded in
+[the December upstream update](../docs/engine-upstream-2026-12-05.md).
+Historical verification results below describe earlier engines unless a newer
+revision is explicitly identified.
 
 The platform changes originate in Haiku's actively maintained Codeberg port:
 `295ca3199ad0f8563ce664fb15597bc3a2b2e3fe` (August 30, 2026).
