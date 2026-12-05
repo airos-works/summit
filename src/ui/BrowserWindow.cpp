@@ -1345,7 +1345,9 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
     AddItem(file, "Open File…", kOpenFile, 'O');
 #if SUMMIT_MODERN_WEBKIT
     file->AddSeparatorItem();
-    if (fWebApp.empty()) AddItem(file, "Install as App…", kInstallWebApp);
+    // Not in a Tor window: installing fetches the manifest and icons over
+    // the profile's network.
+    if (fWebApp.empty() && !fTor) AddItem(file, "Install as App…", kInstallWebApp);
     else AddItem(file, "Open in Summit", kOpenInBrowser);
     AddItem(file, "Save Page As…", kSavePage, 'S');
     AddItem(file, "Share…", kSharePage);
@@ -2276,7 +2278,7 @@ void BrowserWindow::CreateTab(const std::string& input, bool select, BWebView* a
         fWebKitContext->SetBrowserTabDiscarded(webView, true, address.url.c_str(), created.title.c_str());
     }
     // The site's remembered zoom is set before its page loads.
-    created.zoomKey = ZoomKey(address.url);
+    created.zoomKey = WindowZoomKey(address.url);
     created.pageZoom = fShared->SiteZoom(created.zoomKey, fPrivate);
     if (!IsDefaultZoom(created.pageZoom)) webView->SetZoomFactor(created.pageZoom);
     const int64 createdID = created.id;
@@ -3214,6 +3216,12 @@ void BrowserWindow::FrameResized(float width, float height)
 {
     BrowserWindowBase::FrameResized(width, height);
     HideSuggestions();
+    // A Tor window's page area keeps a rounded size (#462): after the user
+    // resizes or zooms it, the window is fitted again once it stops changing.
+    if (fTor && fTorSized) {
+        BMessage resized(kTorResized);
+        fTorResizeTimer = std::make_unique<BMessageRunner>(BMessenger(this), &resized, 400000, 1);
+    }
     if (fMobile) LayoutMobileChrome();
 #if SUMMIT_MODERN_WEBKIT
     PlaceDockedDeveloperTools();
@@ -5156,7 +5164,7 @@ void BrowserWindow::ShowSearchEngine()
 }
 void BrowserWindow::ApplySiteZoom(Tab& tab)
 {
-    const auto key = ZoomKey(tab.url);
+    const auto key = WindowZoomKey(tab.url);
     // Pages without a site (about:blank) keep the zoom they have, and so
     // do tabs whose zoom an extension made the tab's own (setZoomSettings).
     if (key.empty() || key == tab.zoomKey || tab.zoomPerTab || tab.zoomDisabled) return;
@@ -5197,7 +5205,7 @@ void BrowserWindow::SetTabZoom(Tab& tab, double zoom)
         return;
     }
     // Remembered for the site; its other tabs follow (ProfileChanged).
-    tab.zoomKey = ZoomKey(tab.url);
+    tab.zoomKey = WindowZoomKey(tab.url);
     fShared->SetSiteZoom(tab.zoomKey, zoom, fPrivate, BMessenger(this));
     if (&tab == ActiveTab()) ShowZoom();
 }
@@ -6245,6 +6253,11 @@ void BrowserWindow::MessageReceived(BMessage* message)
         case kOpenOnionLocation: OpenOnionLocation(); break;
         case B_WEBKIT_ONION_LOCATION: OnionLocationReceived(*message); break;
         case kTorStateChanged: TorStateChanged(*message); break;
+        case kTorResized:
+            fTorResizeTimer.reset();
+            fTorSized = false;
+            RoundTorWindowSize();
+            break;
 #endif
         case kCloseWindow: PostMessage(B_QUIT_REQUESTED); break;
 #if SUMMIT_MODERN_WEBKIT
@@ -6785,6 +6798,7 @@ void BrowserWindow::MessageReceived(BMessage* message)
             break;
         }
         case kInstallWebApp:
+            if (fTor) break;
             if (tab && (tab->url.rfind("https://", 0) == 0 || tab->url.rfind("http://", 0) == 0) && !tab->processExited)
                 tab->view->EvaluateJavaScript(kWebAppPageScript, BMessenger(this), kWebAppQuery, true);
             else ShowError("Only web pages can be installed as apps.");
@@ -8569,6 +8583,21 @@ std::string BrowserWindow::StoreItemIdentifier(const ExtensionStoreItem& item)
     return found == fStoreItems.end() ? std::string() : found->second.identifier;
 }
 
+std::string BrowserWindow::WindowZoomKey(const std::string& url) const
+{
+    auto key = ZoomKey(url);
+    // A Tor window's zooms are its session's own (#462): neither the
+    // profile's nor the private windows'.
+    return fTor && !key.empty() ? SharedProfile::kTorZoomPrefix + key : key;
+}
+
+bool BrowserWindow::AppNetworkMatches(const Tab& tab) const
+{
+    if (fPrivate || fTor) return false;
+    if (!tab.container) return true;
+    return fShared->Read([&](const Profile& profile) { return !profile.containerProxies.contains(tab.container); });
+}
+
 void BrowserWindow::UpdateStoreOffer(Tab& tab)
 {
     // A new document has no card; one is put in once it has loaded.
@@ -8576,7 +8605,8 @@ void BrowserWindow::UpdateStoreOffer(Tab& tab)
         tab.storeOffer.clear();
         return;
     }
-    const auto item = fExtensionsEnabled && tab.loadError.empty() && tab.storeOfferDismissed != tab.url
+    // No card in a Tor window, which has no extensions (docs/tor-windows.md).
+    const auto item = fExtensionsEnabled && !fTor && tab.loadError.empty() && tab.storeOfferDismissed != tab.url
         ? ParseExtensionStoreURL(tab.url) : std::nullopt;
     std::optional<StoreOffer> offer;
     std::string wanted;
@@ -8585,7 +8615,9 @@ void BrowserWindow::UpdateStoreOffer(Tab& tab)
         bool known = true;
         if (item->store == ExtensionStoreItem::Store::Firefox) {
             auto& identity = fStoreItems[item->identifier];
-            if (!identity.asked) {
+            // Looked up over the profile's network: only for a tab whose own
+            // requests go that way (a private window's card waits for one).
+            if (!identity.asked && AppNetworkMatches(tab)) {
                 identity.asked = true;
                 std::thread([item = *item, target = BMessenger(this)] {
                     std::string identifier, name, error;
@@ -8796,20 +8828,42 @@ void BrowserWindow::AskAboutCertificate(Tab& tab)
         if (!fingerprint.empty()) fingerprint += i % 32 ? ":" : "\n    ";
         for (char digit : problem.sha256.substr(i, 2)) fingerprint += static_cast<char>(std::toupper(static_cast<unsigned char>(digit)));
     }
-    std::string text = "This connection to " + problem.host + " is not private.\n\n"
-        "Summit could not verify the server's certificate";
-    text += problem.problem.empty() ? "." : ": " + problem.problem + ".";
-    text += " Someone could be impersonating " + problem.host + " to read what you send it.\n\n"
-        "Continue only if you know this device or site, such as your own router, and trust the network you "
-        "are on. Summit will then remember this certificate for " + problem.host + " and not ask again "
-        "unless the certificate changes.\n\n";
+    // A host the user accepted another certificate for (#409): its identity
+    // changed, as SSH says, which is more than a certificate it can't check.
+    auto lower = [](std::string text) {
+        for (auto& character : text) character = static_cast<char>(std::tolower(static_cast<unsigned char>(character)));
+        return text;
+    };
+    const bool changed = !fPrivate && fShared->Read([&](const Profile& profile) {
+        for (const auto& saved : profile.trustedCertificates)
+            if (saved.host == lower(problem.host) && saved.sha256 != lower(problem.sha256)
+                && !TrustedCertificateExpired(saved, std::time(nullptr))) return true;
+        return false;
+    });
+    std::string text;
+    if (changed)
+        text = "The identity of " + problem.host + " has changed.\n\n"
+            "You accepted a different certificate for " + problem.host + " before. The device may have been reset "
+            "or given a new certificate, or someone may be impersonating it to read what you send it.\n\n"
+            "Continue only if you know why the certificate changed.\n\n";
+    else {
+        text = "This connection to " + problem.host + " is not private.\n\n"
+            "Summit could not verify the server's certificate";
+        text += problem.problem.empty() ? "." : ": " + problem.problem + ".";
+        text += " Someone could be impersonating " + problem.host + " to read what you send it.\n\n"
+            "Continue only if you know this device or site, such as your own router, and trust the network you "
+            "are on. Summit will then remember this certificate for " + problem.host + " for a week, and not ask "
+            "again unless the certificate changes.\n\n";
+        if (fPrivate)
+            text.replace(text.find("for a week"), 10, "until this window's session ends");
+    }
     // The certificate's names are the server's text (#440).
     if (!problem.subject.empty()) text += "Issued to: " + DisplayText(problem.subject, 200) + "\n";
     if (!problem.issuer.empty()) text += "Issued by: " + DisplayText(problem.issuer, 200) + "\n";
     if (!problem.names.empty()) text += "Valid for: " + DisplayText(problem.names, 400) + "\n";
     text += "Valid from " + date(problem.validFrom) + " to " + date(problem.validUntil) + "\n";
     if (!fingerprint.empty()) text += "SHA-256: " + fingerprint + "\n";
-    auto* alert = new BAlert("Certificate Not Trusted", text.c_str(), "Go Back",
+    auto* alert = new BAlert(changed ? "Certificate Changed" : "Certificate Not Trusted", text.c_str(), "Go Back",
         ("Continue to " + problem.host).c_str(), nullptr, B_WIDTH_FROM_LABEL, B_STOP_ALERT);
     alert->SetShortcut(0, B_ESCAPE);
     alert->SetDefaultButton(alert->ButtonAt(0));
@@ -8837,6 +8891,7 @@ void BrowserWindow::CertificateDecision(const BMessage& message)
     trust.AddString("host", problem.host.c_str());
     trust.AddString("sha256", problem.sha256.c_str());
     trust.AddString("subject", problem.subject.c_str());
+    // A private or Tor window's choice stays in its own session (#409).
     trust.AddBool("private", fPrivate);
     be_app->PostMessage(&trust);
     found->certificate.reset();

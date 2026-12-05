@@ -175,6 +175,12 @@ void SharedProfile::SetSiteZoom(const std::string& key, double zoom, bool privat
     Announce(kZoomChanged, sender, std::string(), &details);
 }
 
+void SharedProfile::ClearTorSession()
+{
+    std::lock_guard lock(fMutex);
+    std::erase_if(fPrivateZoom, [](const auto& entry) { return entry.first.starts_with(kTorZoomPrefix); });
+}
+
 void SharedProfile::ClearPrivateSession()
 {
     std::lock_guard lock(fMutex);

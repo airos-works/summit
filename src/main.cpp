@@ -1170,9 +1170,8 @@ public:
                     if (context) context->SetSitePermission("autoplay", "*", AutoplayValue(setting));
             }
             if (hasSpelling || hasSpellingLanguage) ApplySpellChecking();
-            if (hasPreventTracking && fTorContext) fTorContext->SetSitePermission("cross-site-tracking", "*", preventTracking ? 1 : 0);
-            // From each page's next load (#322, #323).
-            if (hasFingerprinting && fTorContext) fTorContext->SetSitePermission("fingerprinting", "*", fingerprinting ? 1 : 0);
+            // Tor windows keep tracking prevention and fingerprinting
+            // protection on whatever is chosen here (#462).
             // The extensions' view of them (#378); applied in the other contexts with what extensions control.
             if (hasSavePasswords || hasPreventTracking || hasFingerprinting || hasContentBlocking) GiveExtensionPrivacyDefaults();
             if (hasPreventTracking || hasFingerprinting) ApplyExtensionPrivacy();
@@ -1180,7 +1179,7 @@ public:
             if (networkChange) GiveNetworkSettings();
             if (hasContentBlocking) {
                 ApplyExtensionPrivacy();
-                if (fTorContext) fTorContext->SetSitePermission("content-blocker", "*", static_cast<int32>(*summit::contentblocker::ParseLevel(contentBlocking)));
+                if (fTorContext) fTorContext->SetSitePermission("content-blocker", "*", TorBlockerLevelValue(contentBlocking));
                 CheckBlockerNotice();
             }
 #endif
@@ -1460,10 +1459,13 @@ public:
         if (message->what == summit::kTrustCertificate) {
             const std::string host = message->GetString("host", ""), sha256 = message->GetString("sha256", "");
             if (host.empty() || sha256.empty()) return;
-            for (const auto& context : {fWebKitContext, fPrivateContext, fTorContext})
-                if (context) context->AllowServerCertificate(host.c_str(), sha256.c_str());
-            // A choice made in a private window is forgotten with its session.
+            // A choice made in a private or Tor window is that session's
+            // only (the window gave it to its own context) and forgotten
+            // with it (#409); a normal window's applies to private windows
+            // too, never to Tor windows, and lapses after a week.
             if (!message->GetBool("private", false)) {
+                for (const auto& context : {fWebKitContext, fPrivateContext})
+                    if (context) context->AllowServerCertificate(host.c_str(), sha256.c_str());
                 summit::TrustedCertificate certificate { host, sha256, message->GetString("subject", ""),
                     static_cast<int64_t>(std::time(nullptr)) };
                 fShared->Change([&](summit::Profile& profile) -> uint32 {
@@ -2042,6 +2044,7 @@ private:
     void EndTorSession()
     {
         if (fTor) fTor->Stop();
+        fShared->ClearTorSession();
         if (!fTorContext) return;
         // Its cookies, cache and storage were only in memory.
         if (auto found = fDownloadListeners.find(fTorContext.get()); found != fDownloadListeners.end()) found->second->Deactivate();
@@ -2553,15 +2556,25 @@ private:
         if (site.empty()) return;
         ForgetSitesData({ site });
         fShared->ForgetSiteHistory(site, BMessenger());
+        std::vector<std::string> forgottenHosts;
         fShared->Change([&](summit::Profile& profile) -> uint32 {
             bool changed = profile.siteShields.erase(site) > 0;
             changed |= profile.crossSiteCookieSites.erase(site) > 0;
             changed |= profile.contentBlockingOff.erase(site) > 0;
             changed |= profile.fingerprintingOff.erase(site) > 0;
+            // Its certificate exceptions too (#409).
+            changed |= std::erase_if(profile.trustedCertificates, [&](const auto& certificate) {
+                if (summit::RegistrableDomain(certificate.host) != site) return false;
+                forgottenHosts.push_back(certificate.host);
+                return true;
+            }) > 0;
             for (auto& [permission, origins] : profile.sitePermissions)
                 changed |= std::erase_if(origins, [&](const auto& entry) { return summit::RegistrableDomain(entry.first) == site; }) > 0;
             return changed ? summit::SharedProfile::kSettingsChanged | summit::SharedProfile::kShieldsChanged : 0;
         });
+        for (const auto& context : { fWebKitContext, fPrivateContext, fTorContext })
+            if (context)
+                for (const auto& host : forgottenHosts) context->ForgetServerCertificates(host.c_str());
         for (const auto& context : { fWebKitContext, fPrivateContext, fTorContext })
             if (context)
                 for (const char* policy : { "content-blocker", "cross-site-cookies", "fingerprinting", "cookie-notices", "annoyances",
@@ -2689,18 +2702,21 @@ private:
     std::vector<std::string> fNameServers;
     std::optional<summit::network::ProxySettings> fExtensionProxy, fExtensionPrivateProxy;
     std::string fExtensionProxyName;
-    // windows: 0 normal windows, 1 private ones, -1 Tor windows (no
-    // extensions there, so only the user's own privacy choices apply).
+    // windows: 0 normal windows, 1 private ones, -1 Tor windows: those
+    // start with no saved answers, and every protection on with no site
+    // excepted (#462), as in Tor Browser.
     void GiveSitePermissions(BWebKitContext& context, int windows = 0)
     {
         if (!fShared) return;
         fShared->Read([&](const summit::Profile& profile) {
             // Private windows keep the profile's refusals but not what it
             // allowed (#463): a site asks there again, and nothing saved
-            // tells it the private session is the profile's.
-            for (const auto& [permission, origins] : profile.sitePermissions)
-                for (const auto& [origin, allowed] : origins)
-                    if (windows != 1 || !allowed)
+            // tells it the private session is the profile's. Tor windows
+            // (windows < 0) take none of them (#462).
+            if (windows >= 0)
+                for (const auto& [permission, origins] : profile.sitePermissions)
+                    for (const auto& [origin, allowed] : origins)
+                        if (windows != 1 || !allowed)
                         context.SetSitePermission(permission.c_str(), origin.c_str(), SitePermissionValue(permission, allowed));
             context.SetSitePermission("autoplay", "*", AutoplayValue(profile.autoplay));
             GiveCrossSiteSettings(context, profile, windows);
@@ -2748,6 +2764,12 @@ private:
     // sites whose third parties keep their cookies.
     static void GiveCrossSiteSettings(BWebKitContext& context, const summit::Profile& profile, int windows = 0)
     {
+        if (windows < 0) {
+            context.SetSitePermission("cross-site-tracking", "*", 1);
+            context.SetSitePermission("content-blocker", "*", TorBlockerLevelValue(profile.contentBlocking));
+            context.SetSitePermission("fingerprinting", "*", 1);
+            return;
+        }
         const bool privateWindows = windows == 1;
         auto inForce = [&](bool (*function)(const summit::Profile&, bool), bool own) { return windows < 0 ? own : function(profile, privateWindows); };
         context.SetSitePermission("cross-site-tracking", "*", inForce(summit::PreventCrossSiteTrackingInForce, profile.preventCrossSiteTracking) ? 1 : 0);
@@ -2790,15 +2812,19 @@ private:
     {
         return static_cast<int32>(summit::contentblocker::ParseLevel(level).value_or(summit::contentblocker::Level::Standard));
     }
+    // Tor windows block at the user's level, but never less than Standard.
+    static int32 TorBlockerLevelValue(const std::string& level)
+    {
+        return std::max(BlockerLevelValue(level), static_cast<int32>(summit::contentblocker::Level::Standard));
+    }
     // The blocker's level changed: the contexts block by it on sites
     // without their own (#319).
     void GiveBlockerLevel(summit::contentblocker::Level level)
     {
-        for (const auto& context : {fWebKitContext, fTorContext})
-            if (context) context->SetSitePermission("content-blocker", "*", static_cast<int32>(level));
-        // Private windows block at least at the Standard level (#463).
-        if (fPrivateContext)
-            fPrivateContext->SetSitePermission("content-blocker", "*", std::max(static_cast<int32>(level), static_cast<int32>(summit::contentblocker::Level::Standard)));
+        if (fWebKitContext) fWebKitContext->SetSitePermission("content-blocker", "*", static_cast<int32>(level));
+        // Private and Tor windows block at least at the Standard level (#463, #462).
+        for (const auto& context : {fPrivateContext, fTorContext})
+            if (context) context->SetSitePermission("content-blocker", "*", std::max(static_cast<int32>(level), static_cast<int32>(summit::contentblocker::Level::Standard)));
     }
     // A site's protections changed in a shield panel or in Preferences ›
     // Privacy (#319): the choices after the change are saved and given to
@@ -2813,8 +2839,6 @@ private:
         if (message.GetBool("private", false)) {
             const auto choices = fShared->ChangePrivateShieldChoices(site, change, true);
             if (choices && fPrivateContext) GiveShieldPolicies(*fPrivateContext, site, *choices);
-            // Tor windows are private windows: their choices last the session.
-            if (choices && fTorContext) GiveShieldPolicies(*fTorContext, site, *choices);
             return;
         }
         summit::SiteShieldChoices choices;
@@ -2839,7 +2863,8 @@ private:
             context.SetSitePermission(policy.c_str(), site.c_str(), state);
     }
     // A decision from a prompt or from Preferences: saved, and given to the
-    // normal and private contexts (a private window's own answers are not).
+    // normal and private contexts (a private window's own answers are not;
+    // Tor windows have only their own, #462).
     void SaveSitePermission(const std::string& permission, const std::string& origin, std::optional<bool> allowed)
     {
         fShared->Change([&](summit::Profile& profile) -> uint32 {
@@ -2849,17 +2874,21 @@ private:
         if (fWebKitContext) fWebKitContext->SetSitePermission(permission.c_str(), origin.c_str(), value);
         // Private windows take refusals only (#463).
         if (fPrivateContext && !(allowed && *allowed)) fPrivateContext->SetSitePermission(permission.c_str(), origin.c_str(), value);
-        if (fTorContext) fTorContext->SetSitePermission(permission.c_str(), origin.c_str(), value);
     }
     // Certificates the user trusted despite failed verification (saved in
     // the profile) are given to each context when it is created.
+    // Those older than a week are dropped (#409), as Chrome lets them lapse.
     void TrustSavedCertificates(BWebKitContext& context)
     {
         if (!fShared) return;
-        fShared->Read([&](const summit::Profile& profile) {
+        const auto now = static_cast<int64_t>(std::time(nullptr));
+        fShared->Change([&](summit::Profile& profile) -> uint32 {
+            const bool expired = std::erase_if(profile.trustedCertificates, [&](const auto& certificate) {
+                return summit::TrustedCertificateExpired(certificate, now);
+            }) > 0;
             for (const auto& certificate : profile.trustedCertificates)
                 context.AllowServerCertificate(certificate.host.c_str(), certificate.sha256.c_str());
-            return 0;
+            return expired ? summit::SharedProfile::kSettingsChanged : 0;
         });
     }
 #endif

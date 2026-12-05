@@ -293,7 +293,9 @@ void SitePermissionService::Ask(const BMessage& request)
     const std::string origin = request.GetString("origin", "");
     auto context = fContext.lock();
     if (!context || !identifier) return;
-    if (permission.empty() || origin.empty()) {
+    // No location in a Tor window: the lookup itself goes over the clear
+    // network, and the answer tells the site where the user is.
+    if (permission.empty() || origin.empty() || (fTor && permission == "geolocation")) {
         context->RespondToPermissionRequest(identifier, false);
         return;
     }
@@ -538,6 +540,10 @@ void SitePermissionService::StartLocation(bool)
 {
     fWatching = true;
     auto context = fContext.lock();
+    if (fTor) {
+        if (context) context->GeolocationUnavailable("Location is not available in Tor windows.");
+        return;
+    }
     if (fLast && system_time() - fLast->at < kPositionLifetime && context)
         context->SetGeolocationPosition(fLast->latitude, fLast->longitude, fLast->accuracy, fLast->timestamp);
     else if (!fLookingUp) {

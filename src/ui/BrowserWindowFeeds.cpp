@@ -112,6 +112,9 @@ void BrowserWindow::ProbeFeeds(Tab& tab)
     if (fClosingWindow || tab.closeQueued || tab.closeRequested || tab.closeApproved || tab.loading || tab.processExited
         || !tab.loadError.empty() || tab.readerActive || tab.loadOutcome != "succeeded" || !tab.loadGeneration
         || !(tab.url.starts_with("https://") || tab.url.starts_with("http://"))) return;
+    // No feeds in a Tor window: following one, or previewing a feed
+    // document, fetches it over the profile's network.
+    if (fTor) return;
     auto& probed = fFeedLinks[tab.id];
     if (probed.first == tab.loadGeneration) return;
     probed = {tab.loadGeneration, {}};
@@ -136,7 +139,10 @@ bool BrowserWindow::FeedProbeResult(const BMessage& message)
     fFeedLinks[tab->id] = {tab->loadGeneration, links};
     // A feed document opens as its preview, once: Show the feed file and
     // Back show it as it is.
-    if (result.value("xml", false) && fFeedRawShown[tab->id].insert(tab->url).second) {
+    // The preview fetches the document again over the profile's network and
+    // writes a file: never for a page of a private window or a container
+    // with its own proxy.
+    if (result.value("xml", false) && AppNetworkMatches(*tab) && fFeedRawShown[tab->id].insert(tab->url).second) {
         fFeedDocuments[tab->url] = tab->id;
         Feeds().Preview(tab->url, BMessenger(this));
     }

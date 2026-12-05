@@ -18,12 +18,16 @@ https://192.168.1.1: Peer certificate or SSH remote key was not OK".
 - **Go Back** (the default, and Escape) leaves the tab on the page it showed
   before. **Continue to 192.168.1.1** trusts that certificate for that host
   and loads the page.
-- The choice is remembered. Summit keeps the host and the certificate's
-  SHA-256 in the profile (`trustedCertificates` in `profile.json`), so the
-  site opens directly from then on, also after a restart and in private
-  windows. Only that certificate is trusted: if the site's certificate
-  changes, the warning comes back. A choice made in a private window lasts
-  only for the private session.
+- The choice is remembered for a week (#409, as Chrome). Summit keeps the
+  host, the certificate's SHA-256 and the date in the profile
+  (`trustedCertificates` in `profile.json`), so the site opens directly from
+  then on, also after a restart and in private windows (never in Tor
+  windows); entries older than a week are dropped at start-up. Only that
+  certificate is trusted: if the site's certificate changes, the warning
+  comes back, saying that the identity of the host has changed. A choice
+  made in a private or Tor window applies to that window's session only and
+  ends with it.
+- **Forget This Site** removes the site's exceptions too.
 - A background tab that fails this way asks when it is selected. A request of
   a page that has already loaded (an image, a script, a WebSocket to another
   host) is refused without a question; the status line names the reason.
@@ -41,8 +45,11 @@ port answered none of them, so every such load failed.
 - `WebView.cpp`'s navigation client now answers server-trust challenges. It
   computes the leaf certificate's SHA-256 from the challenge's certificate
   chain; if the page's `BWebKitContext` trusts that certificate for the host,
-  it answers with a credential, and the curl task repeats the request without
-  verification. Otherwise it refuses, and remembers the certificate (subject,
+  it answers with a credential, and the curl task repeats the request with
+  that certificate pinned: the new handshake still checks the chain, and
+  `CurlSSLVerifier` accepts it only when the leaf presented has the SHA-256
+  the user saw (any other certificate fails and is put to the user again).
+  WebSockets do the same. Otherwise it refuses, and remembers the certificate (subject,
   issuer, names, validity, OpenSSL's verification error) for the view.
 - When the main frame's load then fails with curl's certificate error, the
   load error sent with `B_WEBKIT_STATE_CHANGED` carries

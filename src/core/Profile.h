@@ -70,6 +70,13 @@ struct TrustedCertificate {
     std::string subject;
     int64_t added = 0;  // seconds since the epoch
 };
+// A certificate exception lapses a week after it was made (#409), as in
+// Chrome; one without a date (from older versions) has lapsed.
+constexpr int64_t kTrustedCertificateLifetime = 7 * 24 * 3600;
+inline bool TrustedCertificateExpired(const TrustedCertificate& certificate, int64_t now)
+{
+    return certificate.added <= 0 || now - certificate.added > kTrustedCertificateLifetime;
+}
 // A website installed as an app (#75): its own window and launcher.
 struct WebApp {
     std::string id;       // letters and digits, unique

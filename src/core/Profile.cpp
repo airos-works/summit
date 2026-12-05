@@ -826,8 +826,13 @@ bool Profile::TrustCertificate(const TrustedCertificate& certificate)
     TrustedCertificate stored = certificate;
     stored.host = lower(stored.host);
     stored.sha256 = lower(stored.sha256);
-    for (const auto& existing : trustedCertificates)
-        if (existing.host == stored.host && existing.sha256 == stored.sha256) return false;
+    // Accepted again: the week starts again.
+    for (auto& existing : trustedCertificates)
+        if (existing.host == stored.host && existing.sha256 == stored.sha256) {
+            if (existing.added >= stored.added) return false;
+            existing.added = stored.added;
+            return true;
+        }
     trustedCertificates.push_back(std::move(stored));
     return true;
 }

@@ -503,7 +503,12 @@ int main()
     profile.windows[0].tabGroups = {0, 1};
     const std::string routerCertificate(64, 'a');
     CHECK(profile.TrustCertificate({"Router.LAN", std::string(64, 'A'), "/CN=UniFi", 100}));
-    CHECK(!profile.TrustCertificate({"router.lan", routerCertificate, "", 200}));
+    // Accepted again: the same entry, its week from the later date (#409).
+    CHECK(profile.TrustCertificate({"router.lan", routerCertificate, "", 200}));
+    CHECK(!profile.TrustCertificate({"router.lan", routerCertificate, "", 150}));
+    CHECK(!summit::TrustedCertificateExpired(profile.trustedCertificates[0], 200 + summit::kTrustedCertificateLifetime));
+    CHECK(summit::TrustedCertificateExpired(profile.trustedCertificates[0], 201 + summit::kTrustedCertificateLifetime));
+    CHECK(summit::TrustedCertificateExpired({"nas.lan", routerCertificate, "", 0}, 1000));
     CHECK(profile.TrustCertificate({"router.lan", std::string(64, 'b'), "", 300}));
     CHECK(profile.trustedCertificates.size() == 2 && profile.trustedCertificates[0].host == "router.lan"
         && profile.trustedCertificates[0].sha256 == routerCertificate);
@@ -627,7 +632,7 @@ int main()
     }
     CHECK(loaded.unpinnedExtensions == std::set<std::string>({"ext-1", "ext-2"}));
     CHECK(loaded.trustedCertificates.size() == 2 && loaded.trustedCertificates[0].subject == "/CN=UniFi"
-        && loaded.trustedCertificates[0].added == 100 && loaded.trustedCertificates[1].sha256 == std::string(64, 'b'));
+        && loaded.trustedCertificates[0].added == 200 && loaded.trustedCertificates[1].sha256 == std::string(64, 'b'));
     CHECK(loaded.RemoveBookmark("https://bar.example/") && !loaded.RemoveBookmark("https://bar.example/"));
     CHECK(!loaded.bookmarks.Contains("https://bar.example/") && loaded.bookmarks.Contains("https://webkit.org"));
     struct stat mode{};

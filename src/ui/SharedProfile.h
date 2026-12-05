@@ -94,6 +94,10 @@ public:
     double SiteZoom(const std::string& key, bool privateBrowsing) const;
     void SetSiteZoom(const std::string& key, double zoom, bool privateBrowsing, const BMessenger& sender);
     void ClearPrivateSession();
+    // Tor windows' zooms are private ones under keys with this prefix (#462);
+    // ClearTorSession() forgets them when the Tor session ends.
+    static constexpr const char* kTorZoomPrefix = "tor ";
+    void ClearTorSession();
     // A site's shield choices (#319, site as CrossSiteCookieSite() gives it):
     // the saved ones, or in private windows the private session's when it
     // changed them (ChangePrivateShieldChoices).

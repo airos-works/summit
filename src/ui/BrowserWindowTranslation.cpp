@@ -28,6 +28,9 @@ void BrowserWindow::TranslationScript(Tab& tab, const char* action, const std::s
 void BrowserWindow::ProbeTranslation(Tab& tab, bool manual)
 {
     auto& state = tab.translation;
+    // Not in a Tor window: the language models download over the profile's
+    // network.
+    if (fTor) return;
     if (fClosingWindow || tab.closeQueued || tab.closeRequested || tab.closeApproved || tab.loading || tab.processExited
         || !tab.loadError.empty() || tab.readerActive || tab.loadOutcome != "succeeded" || !tab.loadGeneration
         || state.request || (!manual && state.probed == tab.loadGeneration)
@@ -58,7 +61,7 @@ void BrowserWindow::CancelTranslation(Tab& tab, bool invalidated)
 void BrowserWindow::StartTranslation(Tab& tab)
 {
     auto& state = tab.translation;
-    if (tab.loading || state.request || state.from.empty() || state.to.empty()
+    if (fTor || tab.loading || state.request || state.from.empty() || state.to.empty()
         || TranslationRoute(AvailableTranslationModels(), state.from, state.to).empty()) return;
     CancelTranslation(tab, false);
     state.phase = "working"; state.message = "Preparing page…"; state.dismissed = false;

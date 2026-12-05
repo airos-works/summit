@@ -121,6 +121,15 @@ bool BrowserWindow::ShieldMessage(BMessage& message)
         const Tab* tab = FindTabByID(fShieldPanelTab);
         const std::string site = tab ? ShieldSite(*tab) : std::string();
         if (site.empty()) return true;
+        // A Tor window's protections are all on, with no exceptions (#462).
+        if (fTor) {
+            fStatus->SetText("Protections cannot be turned off in Tor windows.");
+            if (fShieldPanel.IsValid()) {
+                BMessage state = ShieldState(*tab);
+                fShieldPanel.SendMessage(&state);
+            }
+            return true;
+        }
         BMessage change(kSitePermissionChange);
         change.AddString("permission", message.GetString("permission", ""));
         change.AddString("origin", site.c_str());
@@ -192,7 +201,7 @@ std::string BrowserWindow::ShieldSite(const Tab& tab) const
 
 SiteShieldChoices BrowserWindow::ShieldChoicesFor(const std::string& site) const
 {
-    return site.empty() ? SiteShieldChoices() : fShared->ShieldChoices(site, fPrivate);
+    return site.empty() || fTor ? SiteShieldChoices() : fShared->ShieldChoices(site, fPrivate);
 }
 
 void BrowserWindow::RefreshShield()

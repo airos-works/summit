@@ -584,6 +584,13 @@ private:
     // The card Summit puts on extension store pages (core/StoreOffer.h):
     // Install Extension, or Manage Extension when it is installed.
     void UpdateStoreOffer(Tab&);
+    // Whether a request of the application's own (AppNetwork: the profile's
+    // proxy and DNS) goes the way the tab's own requests go: not in a Tor or
+    // private window, nor for a container with a proxy of its own. Requests
+    // made for a page without the user asking are made only then.
+    bool AppNetworkMatches(const Tab&) const;
+    // ZoomKey(), apart for a Tor window (SharedProfile::kTorZoomPrefix).
+    std::string WindowZoomKey(const std::string& url) const;
     // A click on one of the card's links; true when url was one.
     bool StoreOfferChosen(Tab&, const std::string& url);
     void StoreItemResolved(const BMessage&);
@@ -1362,6 +1369,8 @@ private:
     // (multiples of 200 x 100), so that it says little about the screen.
     void RoundTorWindowSize();
     bool fTorSized = false;
+    // Rounds the page area again once a resize of a Tor window settles (#462).
+    std::unique_ptr<BMessageRunner> fTorResizeTimer;
     nlohmann::json fTorState;
 #endif
     void PrepareGeneratedPageReload(const Tab& tab);

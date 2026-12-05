@@ -230,6 +230,8 @@ constexpr uint32 kNewTorCircuitOnApp = 'ntca';
 // The application's tor started, connected or failed ("state": JSON of
 // TorService::State), to the Tor windows. Also kTorStateChanged in TorService.h.
 constexpr uint32 kTorPageAction = 'tpga';
+// A Tor window's size settled after a resize: its page area is rounded again (#462).
+constexpr uint32 kTorResized = 'tlbx';
 // The address field's onion button (Onion-Location, #331).
 constexpr uint32 kOpenOnionLocation = 'opol';
 constexpr uint32 kCloseWindow = 'cwin';

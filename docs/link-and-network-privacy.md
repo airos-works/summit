@@ -156,8 +156,11 @@ processes launched later). The network process applies it per request
 (`CurlNetworkSettingsHaiku::apply`, `WebCore/platform/network/curl`):
 
 - **Proxy**: `CURLOPT_PROXY` per request (`socks5h://`, `socks5://`,
-  `http://`; bypassed hosts get `""`); `CURLOPT_HTTPPROXYTUNNEL` for
-  WebSockets. HTTP/3 is not offered on a proxied request. Proxy authentication
+  `http://`; bypassed hosts get `""`); `CURLOPT_NOPROXY ""`, so the
+  environment's `no_proxy` never takes a host around the session's proxy;
+  `CURLOPT_HTTPPROXYTUNNEL` for WebSockets. HTTP/3 is not offered on a
+  proxied request, and WebTransport is refused in a session whose proxy the
+  address would use, and in Tor sessions, by the network process (#412). Proxy authentication
   challenges use the browser's sign-in prompt; credentials are kept for the
   session (`setProxyCredential`) and saved with the other passwords when the
   user chooses to.
@@ -165,7 +168,8 @@ processes launched later). The network process applies it per request
   known addresses (`CURLOPT_RESOLVE`) so that finding the resolver needs no
   lookup. Not used for IP literals, single-label names, `localhost`,
   `.local`, `.internal`, `.home.arpa`, `.lan`, names in the hosts file (read
-  again every ten seconds), nor when the proxy resolves names. Automatic mode
+  again every ten seconds), nor when the proxy resolves names (a `socks5://`
+  proxy, which leaves names to Summit, keeps the provider, #413). Automatic mode
   retries a failed lookup once with the system's resolver; a chosen provider
   fails the load with *Secure DNS is unavailable*
   (`secureDNSUnavailableError`). The content blocker's CNAME uncloaking
@@ -176,8 +180,9 @@ processes launched later). The network process applies it per request
   (`firstPartyForCookies`) gets its own libcurl share for (session, top-level
   site): connections, TLS session tickets and DNS cache are not shared with
   other sites' pages (`CurlPartitionShareHaiku`, at most 48 shares, idle ones
-  dropped after 10 minutes). Alt-Svc (HTTP/3 upgrades) is kept per partition
-  and in memory only. The HTTP cache is keyed by the top-level site
+  dropped after 10 minutes). Alt-Svc (HTTP/3 upgrades) is kept per session
+  and partition, in memory only, and forgotten with the session's site data
+  and when the session ends (#414). The HTTP cache is keyed by the top-level site
   (`ResourceRequestBase::cachePartition`). First-party requests of the
   default session keep the shared pool: no cost to ordinary browsing. Private
   windows and containers have their own sessions, so they share nothing with
@@ -196,9 +201,14 @@ processes launched later). The network process applies it per request
 Requests that do not go through the network process's loaders follow the
 same settings (`CurlNetworkSettingsHaiku::applyToPlainHandle`): the media
 player's own range requests in the web process (the UI process sends each
-web process its session's settings, `WebProcess::SetNetworkSettingsHaiku`),
-DNS prefetch and Web Push in the network process and WebAuthn's
-`.well-known/webauthn` files in the UI process (the default session's). They
+web process its session's settings, `WebProcess::SetNetworkSettingsHaiku`;
+a Tor session's circuit is the top-level site's), Web Push (each session's)
+in the network process, WebAuthn's `.well-known/webauthn` files in the UI
+process (the page's session's; never in a Tor session), and the names
+WebRTC and WebTransport look up themselves (`resolveHaiku`: over DNS over
+HTTPS when the session uses it; none that the session's proxy resolves; none
+in a Tor session). DNS prefetch runs for the profile's own session only
+(#413). A private or Tor session that has no settings loads nothing. They
 cannot retry a failed lookup, so in Automatic mode they use the system's
 resolver (the same provider); a chosen provider is always used. Summit's own
 requests use the same proxy and secure DNS (`summit::network::ApplyToCurl`,

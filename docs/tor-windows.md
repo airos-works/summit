@@ -99,7 +99,23 @@ network process ignores prefetch requests from the session. In the engine
 - **strictest fingerprinting protection** whatever the site's shields say;
   the Safari macOS user agent; the window's page area rounded down to
   multiples of 200 × 100 (at least 600 × 400), as Tor Browser's new
-  windows are.
+  windows are, and again whenever the window is resized or zoomed (the
+  window is fitted once the resize settles, rather than letterboxed).
+- **nothing from the everyday profile** (#462): no saved site permissions
+  (each is asked, and answers last the Tor session), no saved per-site zoom
+  (Tor windows keep their own, apart from private windows'), and tracking
+  prevention, fingerprinting protection and the content blocker (at least
+  Standard) on for every site, with no exceptions; the shield panel cannot
+  turn them off. Location is refused outright.
+- **UTC, en-US and 100 ms timers**: the session's web processes report the
+  UTC time zone and English (en-US) as the only language, and
+  `performance.now()` and event times move in 100 ms steps; its requests
+  send `Accept-Language: en-US,en;q=0.5`.
+- **nothing over the clear network for a page** (helpers that use the
+  application's own connection): no feed detection or feed preview, no
+  extension store card, no Install as App, no translation, and a crash
+  report names no site. Media keep the page's circuit (its top-level site)
+  and send no onion `Referer` to another host.
 - **no extensions**, not even those allowed in private windows: the
   session has an extension controller of its own with nothing loaded. An
   extension's background page runs in the normal session, outside Tor, and
@@ -194,8 +210,8 @@ Checked on the X399 (air/OS x86_64, 4 December 2026), with the CI-built
 
 Not done, compared with Tor Browser:
 
-- The time zone is the system's (Tor Browser reports UTC), and the
-  language list is the system's.
+- Letterboxing: the page area is rounded by resizing the window, not by
+  margins inside it.
 - Requesting bridges through moat or Lox (#332's optional part).
 - An onion site's `fetch()` to a clearnet API that echoes the `Origin`
   back fails CORS (it gets `Origin: null`); `Access-Control-Allow-Origin:

@@ -76,6 +76,8 @@ void BrowserWindow::RoundTorWindowSize()
     const BRect screen = BScreen(this).Frame();
     const auto size = tor::RoundedContentSize({ int(page.Width() + 1), int(page.Height() + 1) },
         { int(screen.Width() + 1 - chromeWidth - 10), int(screen.Height() + 1 - chromeHeight - 40) });
+    // Already rounded: nothing changes (and no resize comes back).
+    if (size.width == int(page.Width() + 1) && size.height == int(page.Height() + 1)) return;
     ResizeTo(size.width - 1 + chromeWidth, size.height - 1 + chromeHeight);
     // Still on the screen, title bar and all.
     const BRect moved = Frame();
