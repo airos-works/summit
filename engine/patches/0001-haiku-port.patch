@@ -130286,20 +130286,23 @@ index be2cb0af1a848dc5be4b412dacb0a22533da318e..a78dcb7808edce40d10c2125848afc46
  
  } // namespace WebKit
 diff --git a/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.cpp b/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.cpp
-index 48bd4d372724d10de347c001b8fde0ce7779c0c2..4f7219cdd1a860c6f71af9c2ef069e50843deb37 100644
+index 48bd4d372724d10de347c001b8fde0ce7779c0c2..0a9c36181d17ae6fc3fabe56bb81c8b42a7dae2b 100644
 --- a/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.cpp
 +++ b/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.cpp
-@@ -29,6 +29,9 @@
+@@ -29,6 +29,12 @@
  #include "BlobDataFileReferenceWithSandboxExtension.h"
  #include "LogInitialization.h"
  #include "Logging.h"
 +#if PLATFORM(HAIKU) && USE(SUMMIT)
 +#include <WebCore/CurlNetworkSettingsHaiku.h>
 +#endif
++#if USE(SOUP) && USE(SUMMIT)
++#include "NetworkSessionSoup.h"
++#endif
  #include "NetworkBroadcastChannelRegistry.h"
  #include "NetworkBroadcastChannelRegistryMessages.h"
  #include "NetworkCache.h"
-@@ -42,6 +45,15 @@
+@@ -42,6 +48,15 @@
  #include "NetworkProcessConnectionParameters.h"
  #include "NetworkProcessMessages.h"
  #include "NetworkProcessProxyMessages.h"
@@ -130315,7 +130318,7 @@ index 48bd4d372724d10de347c001b8fde0ce7779c0c2..4f7219cdd1a860c6f71af9c2ef069e50
  #include "NetworkRTCMonitorMessages.h"
  #include "NetworkRTCProviderMessages.h"
  #include "NetworkResourceLoadParameters.h"
-@@ -92,6 +104,11 @@
+@@ -92,6 +107,11 @@
  #include <WebCore/ResourceLoadStatistics.h>
  #include <WebCore/ResourceRequest.h>
  #include <WebCore/SameSiteInfo.h>
@@ -130327,7 +130330,7 @@ index 48bd4d372724d10de347c001b8fde0ce7779c0c2..4f7219cdd1a860c6f71af9c2ef069e50
  #include <WebCore/SecurityOriginData.h>
  #include <WebCore/SecurityPolicy.h>
  #include <WebCore/SerializedScriptValue.h>
-@@ -307,6 +324,10 @@ bool NetworkConnectionToWebProcess::dispatchMessage(IPC::Connection& connection,
+@@ -307,6 +327,10 @@ bool NetworkConnectionToWebProcess::dispatchMessage(IPC::Connection& connection,
          MESSAGE_CHECK_WITH_RETURN_VALUE(AtomicObjectIdentifier<WebSocketIdentifierType>::isValidIdentifier(decoder.destinationID()), false);
          if (RefPtr channel = m_networkSocketChannels.get(AtomicObjectIdentifier<WebSocketIdentifierType>(decoder.destinationID())))
              channel->didReceiveMessage(connection, decoder);
@@ -130338,7 +130341,7 @@ index 48bd4d372724d10de347c001b8fde0ce7779c0c2..4f7219cdd1a860c6f71af9c2ef069e50
          return true;
      }
  
-@@ -475,6 +496,10 @@ void NetworkConnectionToWebProcess::closeAllEntangledMessagePorts()
+@@ -475,6 +499,10 @@ void NetworkConnectionToWebProcess::closeAllEntangledMessagePorts()
  void NetworkConnectionToWebProcess::didClose(IPC::Connection& connection)
  {
      closeAllEntangledMessagePorts();
@@ -130349,7 +130352,7 @@ index 48bd4d372724d10de347c001b8fde0ce7779c0c2..4f7219cdd1a860c6f71af9c2ef069e50
  
      if (RefPtr connection = std::exchange(m_swContextConnection, nullptr))
          connection->stop();
-@@ -549,9 +574,98 @@ void NetworkConnectionToWebProcess::createSocketChannel(const ResourceRequest& r
+@@ -549,9 +577,98 @@ void NetworkConnectionToWebProcess::createSocketChannel(const ResourceRequest& r
      }
  
      ASSERT(!m_networkSocketChannels.contains(identifier));
@@ -130448,7 +130451,7 @@ index 48bd4d372724d10de347c001b8fde0ce7779c0c2..4f7219cdd1a860c6f71af9c2ef069e50
  
  void NetworkConnectionToWebProcess::removeSocketChannel(WebSocketIdentifier identifier)
  {
-@@ -768,6 +882,14 @@ auto NetworkConnectionToWebProcess::localNetworkAccessFrameRecord(FrameIdentifie
+@@ -768,6 +885,19 @@ auto NetworkConnectionToWebProcess::localNetworkAccessFrameRecord(FrameIdentifie
  
  void NetworkConnectionToWebProcess::prefetchDNS(const String& hostname)
  {
@@ -130460,10 +130463,15 @@ index 48bd4d372724d10de347c001b8fde0ce7779c0c2..4f7219cdd1a860c6f71af9c2ef069e50
 +    if (WebCore::CurlNetworkSettingsHaiku::isOnionHost(hostname))
 +        return;
 +#endif
++#if USE(SOUP) && USE(SUMMIT)
++    // A Tor session's names go only to tor (#357).
++    if (CheckedPtr session = networkSession(); session && static_cast<NetworkSessionSoup&>(*session).isTorSummit())
++        return;
++#endif
      m_networkProcess->prefetchDNS(hostname);
  }
  
-@@ -815,7 +937,7 @@ void NetworkConnectionToWebProcess::preconnectTo(PreconnectRequest&& preconnectR
+@@ -815,7 +945,7 @@ void NetworkConnectionToWebProcess::preconnectTo(PreconnectRequest&& preconnectR
      }
  #endif
  
@@ -130472,7 +130480,7 @@ index 48bd4d372724d10de347c001b8fde0ce7779c0c2..4f7219cdd1a860c6f71af9c2ef069e50
      CheckedPtr session = networkSession();
      if (session && session->allowsServerPreconnect()) {
          NetworkLoadParameters parameters;
-@@ -1030,8 +1152,19 @@ void NetworkConnectionToWebProcess::setRawCookie(const URL& firstParty, const UR
+@@ -1030,8 +1160,19 @@ void NetworkConnectionToWebProcess::setRawCookie(const URL& firstParty, const UR
  {
      auto access = validateCookieAccess("setRawCookie"_s, firstParty, url, nullptr, std::nullopt);
      MESSAGE_CHECK(access != CookieAccess::Terminate);
@@ -130680,7 +130688,7 @@ index 2860a7b91df4fe4b4dce1343124b325599fb9f9f..449b688baa76b96b2c30e85577081969
  };
  
 diff --git a/Source/WebKit/NetworkProcess/NetworkProcess.cpp b/Source/WebKit/NetworkProcess/NetworkProcess.cpp
-index ebe242f01a72f820b093eed6e630d041f21e2657..ab3aa8a6675adf6ee764193d3e1a272c2a857fc0 100644
+index ebe242f01a72f820b093eed6e630d041f21e2657..c42cbbb88ea3879e9fac2f96cee852df5f18c410 100644
 --- a/Source/WebKit/NetworkProcess/NetworkProcess.cpp
 +++ b/Source/WebKit/NetworkProcess/NetworkProcess.cpp
 @@ -140,6 +140,10 @@
@@ -130745,7 +130753,19 @@ index ebe242f01a72f820b093eed6e630d041f21e2657..ab3aa8a6675adf6ee764193d3e1a272c
  #endif
                  }
              }
-@@ -3058,6 +3076,15 @@ void NetworkProcess::setPushAndNotificationsEnabledForOrigin(PAL::SessionID sess
+@@ -2782,6 +2800,11 @@ void NetworkProcess::systemDidWake()
+ 
+ void NetworkProcess::prefetchDNS(const String& hostname)
+ {
++#if USE(SOUP) && USE(SUMMIT)
++    // Onion names are never looked up (RFC 7686, #357).
++    if (NetworkSessionSoup::isOnionHostSummit(hostname))
++        return;
++#endif
+     WebCore::prefetchDNS(hostname);
+ }
+ 
+@@ -3058,6 +3081,15 @@ void NetworkProcess::setPushAndNotificationsEnabledForOrigin(PAL::SessionID sess
          session->notificationManager().setPushAndNotificationsEnabledForOrigin(origin, enabled, WTF::move(callback));
          return;
      }
@@ -130761,7 +130781,7 @@ index ebe242f01a72f820b093eed6e630d041f21e2657..ab3aa8a6675adf6ee764193d3e1a272c
  #endif
      callback();
  }
-@@ -3069,6 +3096,11 @@ void NetworkProcess::removePushSubscriptionsForOrigin(PAL::SessionID sessionID,
+@@ -3069,6 +3101,11 @@ void NetworkProcess::removePushSubscriptionsForOrigin(PAL::SessionID sessionID,
          session->notificationManager().removePushSubscriptionsForOrigin(SecurityOriginData { origin }, WTF::move(callback));
          return;
      }
@@ -130774,7 +130794,7 @@ index ebe242f01a72f820b093eed6e630d041f21e2657..ab3aa8a6675adf6ee764193d3e1a272c
      callback(0);
  }
 diff --git a/Source/WebKit/NetworkProcess/NetworkProcess.h b/Source/WebKit/NetworkProcess/NetworkProcess.h
-index 94308215424329b5c30c041b99aa1993b6d09628..841ba08f35d35a02ba335b80703f092aa4ad07ca 100644
+index 94308215424329b5c30c041b99aa1993b6d09628..433e29612a2ea54fc4dd8a20b5476a9c014632ba 100644
 --- a/Source/WebKit/NetworkProcess/NetworkProcess.h
 +++ b/Source/WebKit/NetworkProcess/NetworkProcess.h
 @@ -42,6 +42,9 @@
@@ -130797,7 +130817,7 @@ index 94308215424329b5c30c041b99aa1993b6d09628..841ba08f35d35a02ba335b80703f092a
  class NetworkStorageManager;
  class ProcessAssertion;
  class RTCDataChannelRemoteManagerProxy;
-@@ -522,6 +528,46 @@ public:
+@@ -522,6 +528,52 @@ public:
      void isEnhancedSecurityLink(const URL&, CompletionHandler<void(bool)>&&);
  #endif
  
@@ -130840,11 +130860,17 @@ index 94308215424329b5c30c041b99aa1993b6d09628..841ba08f35d35a02ba335b80703f092a
 +    // the application set none.
 +    RefPtr<WebCore::CurlNetworkSettingsHaiku> networkSettingsHaiku(PAL::SessionID sessionID) const { return m_networkSettingsHaiku.get(sessionID); }
 +#endif
++#if USE(SOUP) && USE(SUMMIT)
++    // A Tor session's settings (NetworkSessionSoup::setTorSettingsSummit),
++    // kept for a session made after them.
++    void setTorSettingsSoup(PAL::SessionID, String&& json);
++    String torSettingsSoup(PAL::SessionID sessionID) const { return m_torSettingsSoup.get(sessionID); }
++#endif
 +
  private:
      NetworkProcess();
  
-@@ -725,6 +771,17 @@ private:
+@@ -725,6 +777,20 @@ private:
  #if HAVE(ENHANCED_SECURITY_LINKS)
      bool m_isEnhancedSecurityLinksEnabled { false };
  #endif
@@ -130859,14 +130885,28 @@ index 94308215424329b5c30c041b99aa1993b6d09628..841ba08f35d35a02ba335b80703f092a
 +    HashSet<WebPageProxyIdentifier> m_cloakCheckOffPagesHaiku;
 +    HashMap<PAL::SessionID, RefPtr<WebCore::CurlNetworkSettingsHaiku>> m_networkSettingsHaiku;
 +#endif
++#if USE(SOUP) && USE(SUMMIT)
++    HashMap<PAL::SessionID, String> m_torSettingsSoup;
++#endif
  
      struct DeleteWebsiteDataTask {
          std::optional<PAL::SessionID> sessionID;
 diff --git a/Source/WebKit/NetworkProcess/NetworkProcess.messages.in b/Source/WebKit/NetworkProcess/NetworkProcess.messages.in
-index 5a8bebfa4fb03b8ed66afe52ec6ea95d97a987ac..4385d90d5b2269d4926282a810279826b465bb96 100644
+index 5a8bebfa4fb03b8ed66afe52ec6ea95d97a987ac..9a5feeac9f9b1743d01da62a54707eacf0975a4b 100644
 --- a/Source/WebKit/NetworkProcess/NetworkProcess.messages.in
 +++ b/Source/WebKit/NetworkProcess/NetworkProcess.messages.in
-@@ -314,4 +314,23 @@ messages -> NetworkProcess : AuxiliaryProcess WantsAsyncDispatchMessage {
+@@ -43,6 +43,10 @@ messages -> NetworkProcess : AuxiliaryProcess WantsAsyncDispatchMessage {
+     PrefetchDNS(String hostname)
+     SetPersistentCredentialStorageEnabled(PAL::SessionID sessionID, bool enabled)
+ #endif
++#if USE(SOUP) && USE(SUMMIT)
++    // A Tor session (#357): NetworkSessionSoup::setTorSettingsSummit's JSON.
++    SetTorSettingsSoup(PAL::SessionID sessionID, String json)
++#endif
+ 
+ #if USE(CURL)
+     SetNetworkProxySettings(PAL::SessionID sessionID, WebCore::CurlProxySettings settings)
+@@ -314,4 +318,23 @@ messages -> NetworkProcess : AuxiliaryProcess WantsAsyncDispatchMessage {
  #if HAVE(ENHANCED_SECURITY_LINKS)
      IsEnhancedSecurityLink(URL url) -> (bool isEnhancedSecurityLink)
  #endif
@@ -136380,10 +136420,10 @@ index 0000000000000000000000000000000000000000..c154227bed99ae57e87030293a24fd75
 +
 +} // namespace WebKit
 diff --git a/Source/WebKit/NetworkProcess/soup/NetworkDataTaskSoup.cpp b/Source/WebKit/NetworkProcess/soup/NetworkDataTaskSoup.cpp
-index c757917109d1bd73eac5e1321937ffda1597b714..e79aa63cb34527c64d8c4e49fb642780362b7cb7 100644
+index c757917109d1bd73eac5e1321937ffda1597b714..64859c8f777c96004f14e3e4e0842c8681d91fb1 100644
 --- a/Source/WebKit/NetworkProcess/soup/NetworkDataTaskSoup.cpp
 +++ b/Source/WebKit/NetworkProcess/soup/NetworkDataTaskSoup.cpp
-@@ -167,11 +167,13 @@ void NetworkDataTaskSoup::createRequest(ResourceRequest&& request, WasBlockingCo
+@@ -167,14 +167,39 @@ void NetworkDataTaskSoup::createRequest(ResourceRequest&& request, WasBlockingCo
          return;
      }
  
@@ -136397,7 +136437,74 @@ index c757917109d1bd73eac5e1321937ffda1597b714..e79aa63cb34527c64d8c4e49fb642780
  
      restrictRequestReferrerToOriginIfNeeded(m_currentRequest);
  
-@@ -609,6 +611,16 @@ gboolean NetworkDataTaskSoup::authenticateCallback(SoupMessage* soupMessage, Sou
++#if USE(SUMMIT)
++    {
++        // Onion names only in the Tor session, refused before any lookup
++        // (RFC 7686, #357); no Referer from an onion site to another host. In
++        // the Tor session each top-level site has a SoupSession of its own.
++        auto& session = static_cast<NetworkSessionSoup&>(*m_session);
++        if (NetworkSessionSoup::isOnionHostSummit(m_currentRequest.url().host()) && !session.isTorSummit()) {
++            // As scheduleFailure: the task may still be in its constructor.
++            RunLoop::mainSingleton().dispatch([weakThis = ThreadSafeWeakPtr { *this }, error = NetworkSessionSoup::onionBlockedErrorSummit(m_currentRequest.url())] {
++                RefPtr protectedThis = weakThis.get();
++                if (!protectedThis || protectedThis->state() == State::Canceling || protectedThis->state() == State::Completed)
++                    return;
++                protectedThis->clearRequest();
++                if (RefPtr client = protectedThis->m_client.get())
++                    client->didCompleteWithError(error);
++            });
++            return;
++        }
++        NetworkSessionSoup::stripOnionReferrerSummit(m_currentRequest);
++        m_soupSessionSummit = session.isTorSummit() ? session.soupSessionForSummit(m_currentRequest.url(), m_currentRequest.firstPartyForCookies()) : nullptr;
++    }
++#endif
++
+     m_soupMessage = m_currentRequest.createSoupMessage(m_session->blobRegistry());
+     if (!m_soupMessage) {
+         scheduleFailure(FailureType::InvalidURL);
+@@ -243,6 +268,15 @@ void NetworkDataTaskSoup::createRequest(ResourceRequest&& request, WasBlockingCo
+         g_signal_connect(m_soupMessage.get(), "content-sniffed", G_CALLBACK(didSniffContentCallback), this);
+ }
+ 
++SoupSession* NetworkDataTaskSoup::soupSession() const
++{
++#if USE(SUMMIT)
++    if (m_soupSessionSummit)
++        return m_soupSessionSummit.get();
++#endif
++    return static_cast<NetworkSessionSoup&>(*m_session).soupSession();
++}
++
+ void NetworkDataTaskSoup::clearRequest()
+ {
+     if (m_state == State::Completed)
+@@ -286,13 +320,13 @@ void NetworkDataTaskSoup::resume()
+     if (m_soupMessage && !m_cancellable) {
+         m_cancellable = adoptGRef(g_cancellable_new());
+         if (m_shouldPreconnectOnly == PreconnectOnly::Yes) {
+-            soup_session_preconnect_async(static_cast<NetworkSessionSoup&>(*m_session).soupSession(), m_soupMessage.get(), RunLoopSourcePriority::AsyncIONetwork, m_cancellable.get(),
++            soup_session_preconnect_async(soupSession(), m_soupMessage.get(), RunLoopSourcePriority::AsyncIONetwork, m_cancellable.get(),
+                 reinterpret_cast<GAsyncReadyCallback>(preconnectCallback), protectedThis.leakRef());
+         } else {
+             // We need to protect cancellable here, because soup_session_send_async uses it after emitting SoupSession::request-queued, and we
+             // might cancel the operation in a feature callback emitted on request-queued, for example hsts-enforced.
+             GRefPtr<GCancellable> protectCancellable(m_cancellable);
+-            soup_session_send_async(static_cast<NetworkSessionSoup&>(*m_session).soupSession(), m_soupMessage.get(), RunLoopSourcePriority::AsyncIONetwork, m_cancellable.get(),
++            soup_session_send_async(soupSession(), m_soupMessage.get(), RunLoopSourcePriority::AsyncIONetwork, m_cancellable.get(),
+                 reinterpret_cast<GAsyncReadyCallback>(sendRequestCallback), new SendRequestData({ m_soupMessage, WTF::move(protectedThis) }));
+             if (!g_cancellable_is_cancelled(protectCancellable.get()) && !m_networkLoadMetrics.fetchStart) {
+                 auto* metrics = soup_message_get_metrics(m_soupMessage.get());
+@@ -319,7 +353,7 @@ void NetworkDataTaskSoup::resume()
+         else if (m_multipartInputStream)
+             requestNextPartCallback(m_multipartInputStream.get(), pendingResult.get(), protectedThis.leakRef());
+         else if (m_soupMessage) {
+-            sendRequestCallback(static_cast<NetworkSessionSoup&>(*m_session).soupSession(), pendingResult.get(),
++            sendRequestCallback(soupSession(), pendingResult.get(),
+                 static_cast<SendRequestData*>(g_object_steal_data(G_OBJECT(pendingResult.get()), "wk-send-request-data")));
+         } else if (m_file) {
+             if (m_response.expectedContentLength() == -1)
+@@ -609,6 +643,16 @@ gboolean NetworkDataTaskSoup::authenticateCallback(SoupMessage* soupMessage, Sou
      }
      ASSERT(task->m_soupMessage.get() == soupMessage);
  
@@ -136414,7 +136521,7 @@ index c757917109d1bd73eac5e1321937ffda1597b714..e79aa63cb34527c64d8c4e49fb642780
      task->authenticate(AuthenticationChallenge(soupMessage, soupAuth, retrying));
      return TRUE;
  }
-@@ -1510,6 +1522,14 @@ void NetworkDataTaskSoup::restartedCallback(SoupMessage* soupMessage, NetworkDat
+@@ -1510,6 +1554,14 @@ void NetworkDataTaskSoup::restartedCallback(SoupMessage* soupMessage, NetworkDat
  
  void NetworkDataTaskSoup::didRestart()
  {
@@ -136429,8 +136536,31 @@ index c757917109d1bd73eac5e1321937ffda1597b714..e79aa63cb34527c64d8c4e49fb642780
      m_networkLoadMetrics = NetworkLoadMetrics::emptyMetrics();
      auto* metrics = soup_message_get_metrics(m_soupMessage.get());
      m_networkLoadMetrics.fetchStart = MonotonicTime::fromRawSeconds(Seconds::fromMicroseconds(soup_message_metrics_get_fetch_start(metrics)).seconds());
+diff --git a/Source/WebKit/NetworkProcess/soup/NetworkDataTaskSoup.h b/Source/WebKit/NetworkProcess/soup/NetworkDataTaskSoup.h
+index 0a7e52d01dd56d51e8436587c304e53f72d738f6..2c53db4b396c11bd9bfc8d1933783fa96582fb88 100644
+--- a/Source/WebKit/NetworkProcess/soup/NetworkDataTaskSoup.h
++++ b/Source/WebKit/NetworkProcess/soup/NetworkDataTaskSoup.h
+@@ -68,6 +68,7 @@ private:
+     bool shouldBlockCookies(const WebCore::ResourceRequest&, WasBlockingCookies) const;
+     void createRequest(WebCore::ResourceRequest&&, WasBlockingCookies);
+     void clearRequest();
++    SoupSession* soupSession() const;
+ 
+     struct SendRequestData {
+         WTF_DEPRECATED_MAKE_STRUCT_FAST_ALLOCATED(SendRequestData);
+@@ -160,6 +161,10 @@ private:
+     WebCore::ContentSniffingPolicy m_shouldContentSniff;
+     PreconnectOnly m_shouldPreconnectOnly { PreconnectOnly::No };
+     GRefPtr<SoupMessage> m_soupMessage;
++#if USE(SUMMIT)
++    // The Tor session's SoupSession for the request's site (#357).
++    GRefPtr<SoupSession> m_soupSessionSummit;
++#endif
+     GRefPtr<GFile> m_file;
+     GRefPtr<GInputStream> m_inputStream;
+     GRefPtr<SoupMultipartInputStream> m_multipartInputStream;
 diff --git a/Source/WebKit/NetworkProcess/soup/NetworkProcessSoup.cpp b/Source/WebKit/NetworkProcess/soup/NetworkProcessSoup.cpp
-index a21e976b65cc326f4ca8dbddb68d0998f8c898d4..6a102059df71b585e9441e28708f55e91f0036bf 100644
+index a21e976b65cc326f4ca8dbddb68d0998f8c898d4..50a83803858802e8b2ee9faff8c7463db935812c 100644
 --- a/Source/WebKit/NetworkProcess/soup/NetworkProcessSoup.cpp
 +++ b/Source/WebKit/NetworkProcess/soup/NetworkProcessSoup.cpp
 @@ -36,6 +36,7 @@
@@ -136441,6 +136571,325 @@ index a21e976b65cc326f4ca8dbddb68d0998f8c898d4..6a102059df71b585e9441e28708f55e9
  #include <WebCore/SoupNetworkSession.h>
  #include <libsoup/soup.h>
  #include <wtf/CallbackAggregator.h>
+@@ -188,6 +189,18 @@ void NetworkProcess::setNetworkProxySettings(PAL::SessionID sessionID, SoupNetwo
+         static_cast<NetworkSessionSoup&>(*session).setProxySettings(settings);
+ }
+ 
++#if USE(SUMMIT)
++void NetworkProcess::setTorSettingsSoup(PAL::SessionID sessionID, String&& json)
++{
++    if (json.isEmpty())
++        m_torSettingsSoup.remove(sessionID);
++    else
++        m_torSettingsSoup.set(sessionID, json);
++    if (auto* session = networkSession(sessionID))
++        static_cast<NetworkSessionSoup&>(*session).setTorSettingsSummit(json);
++}
++#endif
++
+ void NetworkProcess::setPersistentCredentialStorageEnabled(PAL::SessionID sessionID, bool enabled)
+ {
+     if (auto* session = networkSession(sessionID))
+diff --git a/Source/WebKit/NetworkProcess/soup/NetworkSessionSoup.cpp b/Source/WebKit/NetworkProcess/soup/NetworkSessionSoup.cpp
+index 4e877e4a7611bd20e74d0473a76feef7441aa467..e54e53d5718394a3b017c5560c46dcff422d389e 100644
+--- a/Source/WebKit/NetworkProcess/soup/NetworkSessionSoup.cpp
++++ b/Source/WebKit/NetworkProcess/soup/NetworkSessionSoup.cpp
+@@ -26,6 +26,9 @@
+ #include "config.h"
+ #include "NetworkSessionSoup.h"
+ 
++#if OS(ANDROID)
++#endif
++
+ #include "NetworkProcess.h"
+ #include "NetworkSessionCreationParameters.h"
+ #include "NetworkStorageSession.h"
+@@ -36,6 +39,16 @@
+ #include <WebCore/SoupNetworkSession.h>
+ #include <libsoup/soup.h>
+ #include <wtf/TZoneMallocInlines.h>
++#if USE(SUMMIT)
++#include "Logging.h"
++#include <WebCore/RegistrableDomain.h>
++#include <WebCore/ResourceError.h>
++#include <wtf/JSONValues.h>
++#include <wtf/glib/GUniquePtr.h>
++#include <wtf/text/MakeString.h>
++#include <wtf/text/StringBuilder.h>
++#include <wtf/text/StringToIntegerConversion.h>
++#endif
+ 
+ namespace WebKit {
+ using namespace WebCore;
+@@ -64,6 +77,13 @@ NetworkSessionSoup::NetworkSessionSoup(NetworkProcess& networkProcess, const Net
+ 
+     if (!parameters.hstsStorageDirectory.isEmpty())
+         m_networkSession->setHSTSPersistentStorage(parameters.hstsStorageDirectory);
++
++#if USE(SUMMIT)
++    // The settings may have come before the session (a network process
++    // launched again sends them first).
++    if (auto json = networkProcess.torSettingsSoup(m_sessionID); !json.isEmpty())
++        setTorSettingsSummit(json);
++#endif
+ }
+ 
+ NetworkSessionSoup::~NetworkSessionSoup() = default;
+@@ -98,8 +118,20 @@ void NetworkSessionSoup::clearCredentials(WallTime)
+     soup_auth_manager_clear_cached_credentials(SOUP_AUTH_MANAGER(soup_session_get_feature(soupSession(), SOUP_TYPE_AUTH_MANAGER)));
+ }
+ 
+-RefPtr<WebSocketTask> NetworkSessionSoup::createWebSocketTask(WebPageProxyIdentifier webPageProxyID, std::optional<FrameIdentifier> frameID, std::optional<PageIdentifier> pageID, NetworkSocketChannel& channel, const ResourceRequest& request, const String& protocol, const ClientOrigin&, bool, bool, OptionSet<WebCore::AdvancedPrivacyProtections>, StoredCredentialsPolicy, IsInitiatedByDedicatedWorker isInitiatedByDedicatedWorker)
++RefPtr<WebSocketTask> NetworkSessionSoup::createWebSocketTask(WebPageProxyIdentifier webPageProxyID, std::optional<FrameIdentifier> frameID, std::optional<PageIdentifier> pageID, NetworkSocketChannel& channel, const ResourceRequest& originalRequest, const String& protocol, const ClientOrigin& clientOrigin, bool, bool, OptionSet<WebCore::AdvancedPrivacyProtections>, StoredCredentialsPolicy, IsInitiatedByDedicatedWorker isInitiatedByDedicatedWorker)
+ {
++#if USE(SUMMIT)
++    // Onion names only through tor (#357); no Referer from an onion page to
++    // another host.
++    if (isOnionHostSummit(originalRequest.url().host()) && !isTorSummit())
++        return nullptr;
++    ResourceRequest request = originalRequest;
++    stripOnionReferrerSummit(request);
++    URL topURL = clientOrigin.topOrigin.isNull() ? URL() : clientOrigin.topOrigin.toURL();
++#else
++    UNUSED_PARAM(clientOrigin);
++    const ResourceRequest& request = originalRequest;
++#endif
+     GRefPtr<SoupMessage> soupMessage = request.createSoupMessage(blobRegistry());
+     if (!soupMessage)
+         return nullptr;
+@@ -117,7 +149,11 @@ RefPtr<WebSocketTask> NetworkSessionSoup::createWebSocketTask(WebPageProxyIdenti
+     if (shouldBlockCookies)
+         soup_message_disable_feature(soupMessage.get(), SOUP_TYPE_COOKIE_JAR);
+ 
++#if USE(SUMMIT)
++    return WebSocketTask::create(channel, request, soupSessionForSummit(request.url(), topURL), soupMessage.get(), protocol);
++#else
+     return WebSocketTask::create(channel, request, soupSession(), soupMessage.get(), protocol);
++#endif
+ }
+ 
+ void NetworkSessionSoup::setIgnoreTLSErrors(bool ignoreTLSErrors)
+@@ -132,7 +168,143 @@ void NetworkSessionSoup::allowSpecificHTTPSCertificateForHost(const CertificateI
+ 
+ void NetworkSessionSoup::setProxySettings(const SoupNetworkProxySettings& settings)
+ {
++#if USE(SUMMIT)
++    // A Tor session's own session stays on the closed port (setTorSettingsSummit).
++    if (isTorSummit())
++        return;
++#endif
+     m_networkSession->setProxySettings(settings);
+ }
+ 
++#if USE(SUMMIT)
++// A loopback port nothing listens on: a Tor session's requests fail there
++// while tor is not ready, and anything that would use the session's own
++// SoupSession instead of a site's can never leave outside tor.
++static constexpr uint16_t closedTorPortSummit = 1;
++
++static SoupNetworkProxySettings torProxySummit(uint16_t port, const String& site, const String& password)
++{
++    StringBuilder url;
++    url.append("socks5://"_s);
++    if (!site.isEmpty()) {
++        GUniquePtr<char> user(g_uri_escape_string(site.utf8().legacyCStringPointer(), nullptr, FALSE));
++        GUniquePtr<char> escapedPassword(g_uri_escape_string(password.utf8().legacyCStringPointer(), nullptr, FALSE));
++        url.append(String::fromLatin1(user.get()), ':', String::fromLatin1(escapedPassword.get()), '@');
++    }
++    url.append("127.0.0.1:"_s, port ? port : closedTorPortSummit);
++    // No ignored hosts: localhost goes to tor too, which refuses it.
++    return SoupNetworkProxySettings(SoupNetworkProxySettings::Mode::Custom, url.toString().utf8(), { }, { });
++}
++
++void NetworkSessionSoup::setTorSettingsSummit(const String& json)
++{
++    TorSummit settings;
++    if (auto value = JSON::Value::parseJSON(json)) {
++        if (auto object = value->asObject()) {
++            if (auto tor = object->getObject("tor"_s)) {
++                settings.enabled = true;
++                settings.secret = tor->getString("isolation"_s);
++                if (auto sites = tor->getObject("sites"_s)) {
++                    for (auto& [host, value] : *sites) {
++                        auto generation = value->asString();
++                        if (generation.isNull()) {
++                            if (auto number = value->asInteger())
++                                generation = String::number(*number);
++                        }
++                        // The application names a page's host; circuits are
++                        // per site (the registrable domain), so its key is
++                        // the site's. Later requests have higher numbers: the
++                        // highest wins.
++                        auto site = torSiteSummit(URL { makeString("https://"_s, host, '/') }, { });
++                        auto existing = settings.generations.get(site);
++                        if (existing.isEmpty() || parseInteger<uint64_t>(generation).value_or(0) > parseInteger<uint64_t>(existing).value_or(0))
++                            settings.generations.set(site, generation);
++                    }
++                }
++                if (auto proxy = object->getObject("proxy"_s)) {
++                    auto socks = proxy->getString("socks"_s);
++                    if (size_t colon = socks.reverseFind(':'); colon != notFound)
++                        settings.port = parseInteger<uint16_t>(StringView(socks).substring(colon + 1)).value_or(0);
++                }
++            }
++        }
++    }
++    if (!json.isEmpty() && !settings.enabled)
++        RELEASE_LOG_ERROR(Network, "Summit: Tor settings that are not Tor's; the session stays closed");
++
++    if (!settings.enabled && json.isEmpty()) {
++        bool wasTor = m_torSummit.enabled;
++        m_torSummit = { };
++        if (wasTor)
++            m_networkSession->setProxySettings(SoupNetworkProxySettings(SoupNetworkProxySettings::Mode::NoProxy));
++        return;
++    }
++    // Malformed settings close the session rather than open it.
++    settings.enabled = true;
++
++    if (settings.port == m_torSummit.port && settings.secret == m_torSummit.secret) {
++        // New circuits for the sites whose generation changed ("New Tor
++        // Connection for This Site"): their sessions, and connections, go.
++        settings.sites = WTF::move(m_torSummit.sites);
++        settings.sites.removeIf([&](auto& entry) {
++            return settings.generations.get(entry.key) != m_torSummit.generations.get(entry.key);
++        });
++    }
++    // Otherwise tor restarted (another port) or the session is new: every
++    // site's session is dropped with m_torSummit's.
++    m_torSummit = WTF::move(settings);
++    m_networkSession->setProxySettings(torProxySummit(0, { }, { }));
++    RELEASE_LOG(Network, "Summit: Tor session %" PRIu64 " on port %u, %u sites with circuits", m_sessionID.toUInt64(), m_torSummit.port, m_torSummit.generations.size());
++}
++
++SoupSession* NetworkSessionSoup::soupSessionForSummit(const URL& url, const URL& firstPartyForCookies)
++{
++    if (!m_torSummit.enabled)
++        return soupSession();
++    auto site = torSiteSummit(url, firstPartyForCookies);
++    auto& session = m_torSummit.sites.ensure(site, [&] {
++        auto session = makeUnique<SoupNetworkSession>(m_sessionID);
++        if (CheckedPtr storageSession = networkStorageSession())
++            session->setCookieJar(storageSession->cookieStorage());
++        auto generation = m_torSummit.generations.get(site);
++        session->setProxySettings(torProxySummit(m_torSummit.port, site, makeString(m_torSummit.secret, '-', generation.isEmpty() ? "0"_s : generation)));
++        return session;
++    }).iterator->value;
++    return session->soupSession();
++}
++
++bool NetworkSessionSoup::isOnionHostSummit(StringView host)
++{
++    if (host.endsWith('.'))
++        host = host.left(host.length() - 1);
++    return host.endsWithIgnoringASCIICase(".onion"_s) || equalLettersIgnoringASCIICase(host, "onion"_s);
++}
++
++String NetworkSessionSoup::torSiteSummit(const URL& url, const URL& firstPartyForCookies)
++{
++    const URL& top = firstPartyForCookies.protocolIsInHTTPFamily() && !firstPartyForCookies.host().isEmpty() ? firstPartyForCookies : url;
++    if (top.host().isEmpty())
++        return "--unknown--"_s;
++    RegistrableDomain site { top };
++    return site.isEmpty() ? top.host().convertToASCIILowercase() : site.string();
++}
++
++ResourceError NetworkSessionSoup::onionBlockedErrorSummit(const URL& url)
++{
++    return ResourceError { "SummitOnion"_s, 1, url, "Onion sites open only in Tor tabs"_s };
++}
++
++void NetworkSessionSoup::stripOnionReferrerSummit(ResourceRequest& request)
++{
++    auto leaves = [&](const String& value) {
++        URL from { value };
++        return from.isValid() && isOnionHostSummit(from.host()) && !equalIgnoringASCIICase(from.host(), request.url().host());
++    };
++    if (auto referrer = request.httpReferrer(); !referrer.isEmpty() && leaves(referrer))
++        request.clearHTTPReferrer();
++    if (auto origin = request.httpOrigin(); !origin.isEmpty() && origin != "null"_s && leaves(origin))
++        request.setHTTPOrigin("null"_s);
++}
++#endif
++
+ } // namespace WebKit
+diff --git a/Source/WebKit/NetworkProcess/soup/NetworkSessionSoup.h b/Source/WebKit/NetworkProcess/soup/NetworkSessionSoup.h
+index e8203ae62336fc5ba6bb8ef9396a841960e221ac..9cfb41cab8e8170a99db034e3491ac8791270d95 100644
+--- a/Source/WebKit/NetworkProcess/soup/NetworkSessionSoup.h
++++ b/Source/WebKit/NetworkProcess/soup/NetworkSessionSoup.h
+@@ -29,11 +29,18 @@
+ #include "SoupCookiePersistentStorageType.h"
+ #include "WebPageProxyIdentifier.h"
+ #include <wtf/TZoneMalloc.h>
++#if USE(SUMMIT)
++#include <wtf/HashMap.h>
++#include <wtf/glib/GRefPtr.h>
++#include <wtf/text/StringHash.h>
++#endif
+ 
+ typedef struct _SoupSession SoupSession;
+ 
+ namespace WebCore {
+ class CertificateInfo;
++class ResourceError;
++class ResourceRequest;
+ class SoupNetworkSession;
+ struct SoupNetworkProxySettings;
+ }
+@@ -67,12 +74,53 @@ public:
+     void allowSpecificHTTPSCertificateForHost(const WebCore::CertificateInfo&, const String&);
+     void setProxySettings(const WebCore::SoupNetworkProxySettings&);
+ 
++#if USE(SUMMIT)
++    // Summit's Tor session (Tor tabs on Android and Linux, #357), as
++    // CurlNetworkSettingsHaiku's on air/OS (#330, #331). The settings are
++    // tor::EngineSettingsJSON's: {"proxy": {"socks": "127.0.0.1:PORT"},
++    // "tor": {"isolation": SECRET, "sites": {SITE: GENERATION}}}; empty ends
++    // it. Every request then goes through tor's SOCKS port with the name
++    // resolved by tor, each top-level site with SOCKS credentials of its own
++    // (user: the site, password: the secret and the site's generation), so
++    // that tor gives each site its own circuits (IsolateSOCKSAuth). libsoup
++    // pools connections per host whatever the proxy credentials, so each site
++    // has a SoupSession of its own, sharing the session's cookie jar. Port 0
++    // (tor not ready) is a closed loopback port: nothing loads.
++    void setTorSettingsSummit(const String& json);
++    bool isTorSummit() const { return m_torSummit.enabled; }
++    // The SoupSession a request to url under the top-level firstParty goes
++    // through: the site's in a Tor session, else the session's own.
++    SoupSession* soupSessionForSummit(const URL&, const URL& firstPartyForCookies);
++
++    // A name under .onion (RFC 7686).
++    static bool isOnionHostSummit(StringView host);
++    // The site a request's circuit belongs to: the registrable domain (or
++    // host) of its top-level document, else of the request itself.
++    static String torSiteSummit(const URL&, const URL& firstPartyForCookies);
++    // The error of a request to .onion outside the Tor session (domain
++    // "SummitOnion"), which the browser shows as "Open in a Tor tab".
++    static WebCore::ResourceError onionBlockedErrorSummit(const URL&);
++    // A request from an onion site to another host carries no Referer, and
++    // Origin: null.
++    static void stripOnionReferrerSummit(WebCore::ResourceRequest&);
++#endif
++
+ private:
+     RefPtr<WebSocketTask> createWebSocketTask(WebPageProxyIdentifier, std::optional<WebCore::FrameIdentifier>, std::optional<WebCore::PageIdentifier>, NetworkSocketChannel&, const WebCore::ResourceRequest&, const String& protocol, const WebCore::ClientOrigin&, bool, bool, OptionSet<WebCore::AdvancedPrivacyProtections>, WebCore::StoredCredentialsPolicy, WebCore::IsInitiatedByDedicatedWorker) final;
+     void clearCredentials(WallTime) final;
+ 
+     const std::unique_ptr<WebCore::SoupNetworkSession> m_networkSession;
+     bool m_persistentCredentialStorageEnabled { true };
++#if USE(SUMMIT)
++    struct TorSummit {
++        bool enabled { false };
++        uint16_t port { 0 };
++        String secret;
++        HashMap<String, String> generations;
++        HashMap<String, std::unique_ptr<WebCore::SoupNetworkSession>> sites;
++    };
++    TorSummit m_torSummit;
++#endif
+ };
+ 
+ } // namespace WebKit
 diff --git a/Source/WebKit/NetworkProcess/soup/NetworkStorageSessionSoup.cpp b/Source/WebKit/NetworkProcess/soup/NetworkStorageSessionSoup.cpp
 index a970e757e8feb31ba7c213cb6564b356a9573401..30cad189d55ba46018437cfd4a519916d9bd2b24 100644
 --- a/Source/WebKit/NetworkProcess/soup/NetworkStorageSessionSoup.cpp
@@ -154155,6 +154604,48 @@ index e0a38b76bdc7a0005296f393bf8c4651412ae076..6cb8b22d9c1dbc682693498b73678595
          webkitWebViewMakePolicyDecision(m_webView, decisionType, decision.get());
      }
  
+diff --git a/Source/WebKit/UIProcess/API/glib/WebKitNetworkSession.cpp b/Source/WebKit/UIProcess/API/glib/WebKitNetworkSession.cpp
+index 2bc0db1074fe91e3e24736ef61087e168959de82..4fbac792b82d0446aee1b9011fb7a19a9e5efa28 100644
+--- a/Source/WebKit/UIProcess/API/glib/WebKitNetworkSession.cpp
++++ b/Source/WebKit/UIProcess/API/glib/WebKitNetworkSession.cpp
+@@ -26,6 +26,7 @@
+ #include "FrameInfoData.h"
+ #include "ITPThirdPartyData.h"
+ #include "NetworkProcessMessages.h"
++#include "NetworkProcessProxy.h"
+ #include "WebKitCookieManagerPrivate.h"
+ #include "WebKitDownloadPrivate.h"
+ #include "WebKitInitialize.h"
+@@ -668,4 +669,29 @@ WebKitDownload* webkit_network_session_download_uri(WebKitNetworkSession* sessio
+     return download.leakRef();
+ }
+ 
++
++#if USE(SOUP) && USE(SUMMIT)
++// Summit's Tor tabs (#357): makes the session (an ephemeral one) the Tor
++// session, every request through tor's SOCKS port with a circuit per site.
++// settingsJSON is core/Tor.cpp's tor::EngineSettingsJSON (the port, the
++// isolation secret and the sites' circuit generations); sent again whenever
++// tor's port or a site's generation changes. Network processes launched
++// later get it before anything else. Port 0 while tor connects: nothing loads.
++extern "C" WEBKIT_API void webkit_summit_network_session_set_tor(WebKitNetworkSession*, const char* settingsJSON);
++
++void webkit_summit_network_session_set_tor(WebKitNetworkSession* session, const char* settingsJSON)
++{
++    g_return_if_fail(WEBKIT_IS_NETWORK_SESSION(session));
++    Ref websiteDataStore = webkitWebsiteDataManagerGetDataStore(session->priv->websiteDataManager.get());
++    String json = String::fromUTF8(settingsJSON ? settingsJSON : "");
++    // The session's own proxy is a closed loopback port: it is part of the
++    // session's parameters, so a session that a network process makes again
++    // after a crash cannot load anything before it has the Tor settings too.
++    if (json.isEmpty())
++        websiteDataStore->setNetworkProxySettings({ });
++    else
++        websiteDataStore->setNetworkProxySettings(WebCore::SoupNetworkProxySettings(WebCore::SoupNetworkProxySettings::Mode::Custom, UTF8CString::unsafeFromUTF8("socks5://127.0.0.1:1"), { }, { }));
++    NetworkProcessProxy::setTorSettingsSoup(websiteDataStore->sessionID(), WTF::move(json));
++}
++#endif
+ #endif // ENABLE(2022_GLIB_API)
 diff --git a/Source/WebKit/UIProcess/API/glib/WebKitPolicyDecision.cpp b/Source/WebKit/UIProcess/API/glib/WebKitPolicyDecision.cpp
 index 5715c252cbc46c820e024e0c160e079b1576a102..170f260c591fd21fc40736e2d258e787f5c0e6c0 100644
 --- a/Source/WebKit/UIProcess/API/glib/WebKitPolicyDecision.cpp
@@ -208236,7 +208727,7 @@ index 0000000000000000000000000000000000000000..b4499b6c2b0516b29186c4eabea737cc
 +
 +} // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/Network/NetworkProcessProxy.cpp b/Source/WebKit/UIProcess/Network/NetworkProcessProxy.cpp
-index 059004a544e1f65a3930b8d253f297a0e8e6c043..7c6a1f200e1a6483794327e4ac0aab308b1af42e 100644
+index 059004a544e1f65a3930b8d253f297a0e8e6c043..9365749979737ea3681b29e42afbe3482e73363a 100644
 --- a/Source/WebKit/UIProcess/Network/NetworkProcessProxy.cpp
 +++ b/Source/WebKit/UIProcess/Network/NetworkProcessProxy.cpp
 @@ -31,6 +31,9 @@
@@ -208259,10 +208750,28 @@ index 059004a544e1f65a3930b8d253f297a0e8e6c043..7c6a1f200e1a6483794327e4ac0aab30
  #include "WebProcessProxyMessages.h"
  #include "WebPushMessage.h"
  #include "WebResourceLoadStatisticsStore.h"
-@@ -145,6 +151,12 @@ static WeakHashSet<NetworkProcessProxy>& NODELETE networkProcessesSet()
+@@ -145,6 +151,30 @@ static WeakHashSet<NetworkProcessProxy>& NODELETE networkProcessesSet()
  
  WTF_MAKE_TZONE_ALLOCATED_IMPL(NetworkProcessProxy);
  
++#if USE(SOUP) && USE(SUMMIT)
++static HashMap<PAL::SessionID, String>& torSettingsSoup()
++{
++    static NeverDestroyed<HashMap<PAL::SessionID, String>> settings;
++    return settings;
++}
++
++void NetworkProcessProxy::setTorSettingsSoup(PAL::SessionID sessionID, String&& json)
++{
++    if (json.isEmpty())
++        torSettingsSoup().remove(sessionID);
++    else
++        torSettingsSoup().set(sessionID, json);
++    for (Ref networkProcess : allNetworkProcesses())
++        networkProcess->send(Messages::NetworkProcess::SetTorSettingsSoup(sessionID, json), 0);
++}
++#endif
++
 +#if PLATFORM(HAIKU) && USE(SUMMIT)
 +static Vector<String>& cloakedTrackerHostsHaiku();
 +static HashMap<PAL::SessionID, String>& networkSettingsHaiku();
@@ -208272,7 +208781,7 @@ index 059004a544e1f65a3930b8d253f297a0e8e6c043..7c6a1f200e1a6483794327e4ac0aab30
  Vector<Ref<NetworkProcessProxy>> NetworkProcessProxy::allNetworkProcesses()
  {
      return WTF::map(networkProcessesSet(), [](auto& networkProcess) {
-@@ -218,7 +230,7 @@ void NetworkProcessProxy::sendCreationParametersToNewProcess()
+@@ -218,7 +248,7 @@ void NetworkProcessProxy::sendCreationParametersToNewProcess()
      parameters.urlSchemesRegisteredForCustomProtocols = WebProcessPool::urlSchemesWithCustomProtocolHandlers();
      parameters.localhostAliasesForTesting = LegacyGlobalSettings::singleton().hostnamesToRegisterAsLocal();
  
@@ -208281,7 +208790,7 @@ index 059004a544e1f65a3930b8d253f297a0e8e6c043..7c6a1f200e1a6483794327e4ac0aab30
      parameters.websiteDataStoreParameters = WebsiteDataStore::parametersFromEachWebsiteDataStore();
      WebsiteDataStore::forEachWebsiteDataStore([&](auto& websiteDataStore) {
          addSession(websiteDataStore, SendParametersToNetworkProcess::No);
-@@ -297,6 +309,20 @@ NetworkProcessProxy::NetworkProcessProxy()
+@@ -297,6 +327,24 @@ NetworkProcessProxy::NetworkProcessProxy()
      sendCreationParametersToNewProcess();
      updateProcessAssertion();
      networkProcessesSet().add(*this);
@@ -208299,10 +208808,14 @@ index 059004a544e1f65a3930b8d253f297a0e8e6c043..7c6a1f200e1a6483794327e4ac0aab30
 +    for (auto& [sessionID, json] : networkSettingsHaiku())
 +        send(Messages::NetworkProcess::SetNetworkSettingsHaiku(sessionID, json), 0);
 +#endif
++#if USE(SOUP) && USE(SUMMIT)
++    for (auto& [sessionID, json] : torSettingsSoup())
++        send(Messages::NetworkProcess::SetTorSettingsSoup(sessionID, json), 0);
++#endif
  #if PLATFORM(IOS_FAMILY)
      addBackgroundStateObservers();
  #endif
-@@ -693,8 +719,15 @@ void NetworkProcessProxy::logDiagnosticMessage(WebPageProxyIdentifier pageID, co
+@@ -693,8 +741,15 @@ void NetworkProcessProxy::logDiagnosticMessage(WebPageProxyIdentifier pageID, co
  
  void NetworkProcessProxy::terminateWebProcess(WebCore::ProcessIdentifier webProcessIdentifier, IPC::MessageName invalidMessageName)
  {
@@ -208319,7 +208832,7 @@ index 059004a544e1f65a3930b8d253f297a0e8e6c043..7c6a1f200e1a6483794327e4ac0aab30
  }
  
  void NetworkProcessProxy::processHasUnresponseServiceWorker(WebCore::ProcessIdentifier processIdentifier)
-@@ -1508,6 +1541,12 @@ void NetworkProcessProxy::addSession(WebsiteDataStore& store, SendParametersToNe
+@@ -1508,6 +1563,12 @@ void NetworkProcessProxy::addSession(WebsiteDataStore& store, SendParametersToNe
      // DispatchMessageEvenWhenWaitingForSyncReply flag.
      if (canSendMessage() && sendParametersToNetworkProcess == SendParametersToNetworkProcess::Yes)
          send(Messages::NetworkProcess::AddWebsiteDataStore { store.parameters() }, 0, IPC::SendOption::DispatchMessageEvenWhenWaitingForSyncReply);
@@ -208332,7 +208845,7 @@ index 059004a544e1f65a3930b8d253f297a0e8e6c043..7c6a1f200e1a6483794327e4ac0aab30
  }
  
  void NetworkProcessProxy::removeSession(WebsiteDataStore& websiteDataStore, CompletionHandler<void(String&&)>&& completionHandler)
-@@ -2062,6 +2101,88 @@ void NetworkProcessProxy::cookiesDidChange(PAL::SessionID sessionID)
+@@ -2062,6 +2123,88 @@ void NetworkProcessProxy::cookiesDidChange(PAL::SessionID sessionID)
          protect(websiteDataStore->cookieStore())->cookiesDidChange();
  }
  
@@ -208422,7 +208935,7 @@ index 059004a544e1f65a3930b8d253f297a0e8e6c043..7c6a1f200e1a6483794327e4ac0aab30
  {
      if (!canSendMessage())
 diff --git a/Source/WebKit/UIProcess/Network/NetworkProcessProxy.h b/Source/WebKit/UIProcess/Network/NetworkProcessProxy.h
-index 2ea568fff3e6393a325ffe5f5e59ea5fb281729c..1da40f41c8f9124d5370814fbbdd5ff153b1f19d 100644
+index 2ea568fff3e6393a325ffe5f5e59ea5fb281729c..22f5f2b335448cdf51c87f35a46898346464d774 100644
 --- a/Source/WebKit/UIProcess/Network/NetworkProcessProxy.h
 +++ b/Source/WebKit/UIProcess/Network/NetworkProcessProxy.h
 @@ -79,6 +79,7 @@ class SessionID;
@@ -208462,7 +208975,7 @@ index 2ea568fff3e6393a325ffe5f5e59ea5fb281729c..1da40f41c8f9124d5370814fbbdd5ff1
  
      void didAllowPrivateTokenUsageByThirdPartyForTesting(PAL::SessionID, bool wasAllowed, URL&&);
  
-@@ -369,6 +385,22 @@ public:
+@@ -369,6 +385,27 @@ public:
      void navigateServiceWorkerClient(WebCore::FrameIdentifier, WebCore::ScriptExecutionContextIdentifier, const URL&, CompletionHandler<void(std::optional<WebCore::PageIdentifier>, std::optional<WebCore::FrameIdentifier>)>&&);
  
      void cookiesDidChange(PAL::SessionID);
@@ -208478,6 +208991,11 @@ index 2ea568fff3e6393a325ffe5f5e59ea5fb281729c..1da40f41c8f9124d5370814fbbdd5ff1
 +    static String networkSettingsJSONHaiku(PAL::SessionID);
 +    static void setCloakedTrackerCheckHaiku(WebPageProxyIdentifier, bool checks);
 +    void protectionEventHaiku(WebPageProxyIdentifier, String&& kind, URL&&, String&& canonicalName, String&& type);
++#endif
++#if USE(SOUP) && USE(SUMMIT)
++    // A Tor session's settings (#357, NetworkSessionSoup::setTorSettingsSummit);
++    // kept for network processes launched later, which get them first.
++    static void setTorSettingsSoup(PAL::SessionID, String&& json);
 +#endif
 +#if USE(SUMMIT_COOKIE_CHANGES)
 +    void cookiesDidChangeWithDetails(PAL::SessionID, const Vector<WebCore::CookieChange>&);

@@ -11,7 +11,7 @@ your IP address from the sites, but a browser that is not built for Tor
 from the ground up is easier to fingerprint and to deanonymise than Tor
 Browser. People who need strong anonymity should use Tor Browser.
 
-The Linux and Android builds have no Tor windows yet (#357).
+Android has Tor tabs (#357, below); the Linux build has no Tor windows yet.
 
 ## What the user sees
 
@@ -200,3 +200,43 @@ Not done, compared with Tor Browser:
 - An onion site's `fetch()` to a clearnet API that echoes the `Origin`
   back fails CORS (it gets `Origin: null`); `Access-Control-Allow-Origin:
   *` works.
+
+## Android: Tor tabs (#357)
+
+The menu's **New Tor Tab** (and a link's **Open in Tor tab**) opens a Tor
+tab: a private tab of a third ephemeral session, the Tor session, which every
+Tor tab shares and which ends with the last of them. Tor tabs have a purple
+"Tor" badge in the address field and in the tab switcher (among the private
+tabs) and slate colours. What air/OS's Tor windows do they do: the Tor page
+(`summit:tor`, worded for tabs), pages waiting for tor, DuckDuckGo's onion
+search, **New Tor Connection for This Site** in the menu, onion sites only in
+Tor tabs (the error page's **Open in a Tor Tab**), the Onion-Location
+button, the permission warnings, no extensions, strictest fingerprinting
+protection, and the common user agent (Chrome's reduced Android one, or the
+desktop one with Request Desktop Site). Settings › Tor has the bridges, the
+onion auto-open switch and tor's state. A finished download's notice says
+that an app that opens it may connect outside Tor. Onion-Location is read
+from the header only (not from `<meta http-equiv>`).
+
+- **tor comes with the app.** `tools/android/build-tor.sh <abi>` builds tor
+  (static OpenSSL and libevent) and lyrebird (Go, cgo) for the NDK at the
+  same revisions as `summit_tor`, and stages them as
+  `android/app/src/main/jniLibs/<abi>/libtor.so` and `liblyrebird.so`:
+  Android runs programs only from an app's native library directory.
+  `ci-build-apk.sh` runs it after staging the engine. The built-in bridges
+  are `android/app/src/main/assets/tor/bridges.json`.
+- **TorService.kt** starts tor (fork/exec from `TorJni.cpp`) in
+  `files/tor`, with core's torrc and the same control-port steps and stall
+  rules as air/OS's TorService, and stops it with the last Tor tab.
+- **The engine (WPE, libsoup; `USE(SUMMIT)`)**:
+  `webkit_summit_network_session_set_tor(session, json)` takes the same
+  `tor::EngineSettingsJSON` as air/OS's curl engine. The session's own
+  proxy becomes a closed loopback port, and each top-level site (registrable
+  domain) gets a SoupSession of its own whose SOCKS5 proxy credentials are
+  the site and the secret with its generation (`IsolateSOCKSAuth`); GLib
+  passes host names to the proxy, so nothing is resolved locally. Requests,
+  WebSockets and DNS prefetches for `.onion` hosts outside the Tor session
+  fail with `SummitOnion` (wpeview `ERROR_ONION_BLOCKED`), and onion pages'
+  requests to other hosts carry no Referer and a null Origin. WebRTC
+  (`PeerConnection`) and WebTransport are off in Tor tabs' pages.
+

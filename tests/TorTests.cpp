@@ -161,6 +161,12 @@ int main()
     html = RenderTorPage(page);
     Expect(html.find("duckduckgogg42xjoc72x3sjasowoarfbgcmvfimaftt6twagswzczad.onion/\"") != std::string::npos
             && html.find("not Tor Browser") != std::string::npos, "ready page");
+    page.mobile = true;
+    html = RenderTorPage(page);
+    Expect(html.find("Private Tab with Tor") != std::string::npos && html.find("last Tor tab closes") != std::string::npos
+            && html.find("window") == std::string::npos, "ready page, mobile");
+    page.phase = "failed";
+    Expect(RenderTorPage(page).find("Settings › Tor") != std::string::npos, "failed page, mobile");
     auto link = ParseTorPageLink("summit-tor:retry?token=abc");
     Expect(link && link->action == "retry" && link->token == "abc", "page link");
     Expect(!ParseTorPageLink("summit-tor:rm?token=abc") && !ParseTorPageLink("summit-tor:retry") && !ParseTorPageLink("https://x/"), "bad page links");

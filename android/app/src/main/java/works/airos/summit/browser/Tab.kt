@@ -14,7 +14,7 @@ import org.wpewebkit.wpeview.WebPage
  * Summit unloads tabs when memory is low. A discarded tab loads again when it
  * is shown.
  */
-class Tab(val id: Long, val private: Boolean, url: String, title: String = "") {
+class Tab(val id: Long, val private: Boolean, url: String, title: String = "", val tor: Boolean = false) {
   var url by mutableStateOf(url)
   var title by mutableStateOf(title)
   var progress by mutableIntStateOf(0)
@@ -63,6 +63,15 @@ class Tab(val id: Long, val private: Boolean, url: String, title: String = "") {
   var autoDiscardable = true
   var successorId = 0L
   var zoomMode = "automatic"
+  /**
+   * A Tor tab's address that waits for tor to connect (#357): the tab shows the Tor page (summit:tor) until then, and
+   * nothing it loads goes out before.
+   */
+  var torPending: String? = null
+  /** The onion address the page's Onion-Location header offers (#357), or "". */
+  var onionLocation by mutableStateOf("")
+  /** The onion address the tab could not load outside Tor (its error page's Open in a Tor Tab). */
+  var blockedOnion = ""
   /** Requests Summit's content blocker stopped on the page (the shield's count, #346). */
   var stoppedRequests by mutableIntStateOf(0)
 
@@ -77,5 +86,5 @@ class Tab(val id: Long, val private: Boolean, url: String, title: String = "") {
   val live: Boolean get() = page != null
 
   val displayTitle: String
-    get() = title.ifBlank { url.ifBlank { "New Tab" } }
+    get() = title.ifBlank { url.ifBlank { if (tor) "Tor Tab" else "New Tab" } }
 }

@@ -466,6 +466,7 @@ SUMMIT_JNI(jstring, describeLoadFailure)(JNIEnv* env, jclass, jstring kindString
     else if (kind == "timeout") failure = summit::LoadFailure::TimedOut;
     else if (kind == "offline") failure = summit::LoadFailure::Offline;
     else if (kind == "secure") failure = summit::LoadFailure::Secure;
+    else if (kind == "onion") failure = summit::LoadFailure::Onion;
     auto text = summit::DescribeLoadFailure(failure, ToString(env, url), ToString(env, description));
     json result = {{"title", text.title}, {"explanation", text.explanation}};
     return ToJava(env, result.dump());

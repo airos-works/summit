@@ -178,6 +178,9 @@ struct TorPage {
     // Installing it: what the installer does now, and its error.
     std::string installing, installError;
     std::string token;
+    // Android's Tor tabs (#357): the page speaks of tabs and of the app's
+    // menu and settings, not of windows, File and Preferences.
+    bool mobile = false;
 };
 std::string RenderTorPage(const TorPage&);
 struct TorPageLink {

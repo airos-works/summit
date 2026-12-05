@@ -227,6 +227,11 @@ public final class WebKitWebView {
 
     public boolean canGoBack() { return mNativePtr != 0 && nativeCanGoBack(mNativePtr); }
 
+    /** Summit: a header of the response of the page's main resource, or null. */
+    public @Nullable String getMainResourceHeader(@NonNull String name) {
+        return mNativePtr != 0 ? nativeGetMainResourceHeader(mNativePtr, name) : null;
+    }
+
     public boolean canGoForward() { return mNativePtr != 0 && nativeCanGoForward(mNativePtr); }
 
     public void setMuted(boolean muted) {
@@ -942,6 +947,7 @@ public final class WebKitWebView {
     private native byte[] nativeSaveState(long nativePtr);
     private native boolean nativeRestoreState(long nativePtr, @NonNull byte[] state);
     private native boolean nativeCanGoBack(long nativePtr);
+    private native String nativeGetMainResourceHeader(long nativePtr, String name);
     private native boolean nativeCanGoForward(long nativePtr);
     private native void nativeFileChooserSelect(long requestPtr, @NonNull String[] paths);
     private native void nativeFileChooserCancel(long requestPtr);

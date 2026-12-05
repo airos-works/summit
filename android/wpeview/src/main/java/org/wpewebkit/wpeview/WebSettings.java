@@ -239,6 +239,15 @@ public class WebSettings {
             audiblePlaybackRequiresPageVisibility = require;
     }
 
+    /**
+     * Summit: turns one of WebKit's features on or off for the page, by its identifier as WebKit's GLib API names it
+     * (the preference key without "Enabled", for example {@code "PeerConnection"} for WebRTC). Set it before the page
+     * loads what uses it. False when WebKit has no such feature, or the page is destroyed.
+     */
+    public boolean setFeatureEnabled(@NonNull String identifier, boolean enabled) {
+        return settings != null && settings.setFeatureEnabled(identifier, enabled);
+    }
+
     public boolean getPersonalizedLearningEnabled() { return personalizedLearningEnabled; }
     /**
      * Whether the input method may learn from what the user types in the page's fields, such as new words for its

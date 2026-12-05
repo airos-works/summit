@@ -61,7 +61,8 @@ public:
             JNI::NativeMethod<void(jlong, jboolean)>(
                 "nativeSetAudiblePlaybackRequiresPageVisibility", nativeSetAudiblePlaybackRequiresPageVisibility),
             JNI::NativeMethod<jboolean(jlong)>("nativeGetZoomTextOnly", nativeGetZoomTextOnly),
-            JNI::NativeMethod<void(jlong, jboolean)>("nativeSetZoomTextOnly", nativeSetZoomTextOnly));
+            JNI::NativeMethod<void(jlong, jboolean)>("nativeSetZoomTextOnly", nativeSetZoomTextOnly),
+            JNI::NativeMethod<jboolean(jlong, jstring, jboolean)>("nativeSetFeatureEnabled", nativeSetFeatureEnabled));
     }
 
 private:
@@ -149,6 +150,25 @@ private:
     DEFINE_BOOL_SETTER_GETTER(JavaScriptCanOpenWindowsAutomatically, javascript_can_open_windows_automatically)
     DEFINE_BOOL_SETTER_GETTER(DisableWebSecurity, disable_web_security)
     DEFINE_BOOL_SETTER_GETTER(ZoomTextOnly, zoom_text_only)
+
+    // Summit: turns one of WebKit's features (its glib identifier, as webkit_feature_get_identifier gives it) on or
+    // off for the page, for example WebRTC in Tor tabs (#357). False when WebKit has no such feature.
+    static jboolean nativeSetFeatureEnabled(JNIEnv*, jobject, jlong settingsPtr, jstring identifier, jboolean enabled)
+    {
+        // The JNI::String must outlive its content, whose release uses the Java string.
+        auto javaIdentifier = JNI::String(identifier);
+        auto name = javaIdentifier.getContent();
+        if (!name)
+            return JNI_FALSE;
+        g_autoptr(WebKitFeatureList) features = webkit_settings_get_all_features();
+        WebKitFeature* feature = webkit_feature_list_find(features, name.get());
+        if (!feature) {
+            Logging::logError("WebKitSettings: WebKit has no %s feature", name.get());
+            return JNI_FALSE;
+        }
+        webkit_settings_set_feature_enabled(JNI::from_jlong<WebKitSettings>(settingsPtr), feature, enabled);
+        return JNI_TRUE;
+    }
 
 #undef DEFINE_BOOL_SETTER_GETTER
     // NOLINTEND(cppcoreguidelines-macro-usage)

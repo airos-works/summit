@@ -76,6 +76,7 @@ up as described in `~/android/README.md` (`. ~/android/env.sh`).
 tools/android/build-deps.sh x86_64        # once (~1-2 h): GLib, libsoup, GStreamer, ICU, ... via cerbero
 tools/android/build-engine.sh x86_64      # the engine (incremental); installs into the cerbero prefix
 tools/android/stage-engine.py x86_64      # copies what the engine loads into android/wpeview
+tools/android/build-tor.sh x86_64         # tor and lyrebird for Tor tabs (docs/tor-windows.md); needs Go
 cd android && ./gradlew :app:assembleDebug   # app/build/outputs/apk/debug/app-x86_64-debug.apk
 ```
 

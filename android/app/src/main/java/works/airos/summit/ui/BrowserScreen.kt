@@ -76,6 +76,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import works.airos.summit.browser.Browser
 import works.airos.summit.browser.Tab
@@ -96,7 +97,11 @@ fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) 
   LaunchedEffect(fullscreen) { onFullscreen(fullscreen) }
   var panel by remember { mutableStateOf(Panel.Page) }
   // The stores' card's Manage Extension.
-  LaunchedEffect(browser) { browser.extensions.showExtensions = { panel = Panel.Extensions } }
+  LaunchedEffect(browser) {
+    browser.extensions.showExtensions = { panel = Panel.Extensions }
+    // The Tor page's Tor Settings.
+    browser.showTorSettings = { panel = Panel.Settings }
+  }
   var menuOpen by remember { mutableStateOf(false) }
   var editing by remember { mutableStateOf(false) }
   // The toolbars slide away as the page scrolls down (Browser.toolbarsHidden), unless something needs them.
@@ -122,7 +127,7 @@ fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) 
     }
   }
 
-  SummitTheme(private = tab?.private == true) {
+  SummitTheme(private = tab?.private == true, tor = tab?.tor == true) {
     Surface(color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxSize()) {
       BoxWithConstraints(Modifier.fillMaxSize()) {
         val wide = maxWidth >= 600.dp
@@ -323,7 +328,7 @@ private fun Toolbar(
         BookmarkStar(browser, tab)
         ToolIcon(SummitIcons.Bookmarks, "Bookmarks and history", onClick = onLibrary)
         TabCountButton(browser.tabs.count { it.private == (tab?.private == true) }, onTabs)
-        ToolIcon(SummitIcons.Add, "New tab") { browser.newTab(private = tab?.private == true) }
+        ToolIcon(SummitIcons.Add, "New tab") { browser.newTab(private = tab?.private == true, tor = tab?.tor == true) }
         ToolIcon(SummitIcons.More, "Menu", onClick = onMenu)
       }
     }
@@ -358,8 +363,11 @@ private fun AddressField(browser: Browser, tab: Tab?, modifier: Modifier, onFocu
   var value by remember { mutableStateOf(TextFieldValue("")) }
   val focusManager = LocalFocusManager.current
   val requester = remember { FocusRequester() }
-  val url = tab?.url.orEmpty()
+  val url = tab?.url.orEmpty().let { if (it == Browser.TOR_PAGE) "" else it }
   val secure = url.startsWith("https://")
+  // An onion site's connection is end-to-end encrypted by Tor, http:// too.
+  val onion = tab?.tor == true && runCatching { works.airos.summit.browser.TorNative.isOnionHost(android.net.Uri.parse(url).host.orEmpty()) }
+    .getOrDefault(false)
 
   LaunchedEffect(tab?.id, tab?.focusAddress) {
     // A blank tab the person opened starts with the keyboard up.
@@ -375,11 +383,17 @@ private fun AddressField(browser: Browser, tab: Tab?, modifier: Modifier, onFocu
       .padding(horizontal = 12.dp),
     verticalAlignment = Alignment.CenterVertically,
   ) {
+    if (tab?.tor == true && !focused) {
+      // The Tor badge, as air/OS's Tor windows have.
+      Text("Tor", style = MaterialTheme.typography.labelMedium, color = Color.White,
+        modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(Color(0xFF7D4698)).padding(horizontal = 6.dp, vertical = 1.dp))
+      Spacer(Modifier.width(6.dp))
+    }
     Icon(
-      if (focused || url.isEmpty()) SummitIcons.Search else if (secure) SummitIcons.Lock else SummitIcons.Search,
-      contentDescription = null,
+      if (focused || url.isEmpty()) SummitIcons.Search else if (secure || onion) SummitIcons.Lock else SummitIcons.Search,
+      contentDescription = if (onion) "Onion site: the connection is end-to-end encrypted by Tor" else null,
       modifier = Modifier.size(16.dp),
-      tint = MaterialTheme.colorScheme.onSurfaceVariant,
+      tint = if (onion) Color(0xFFC9A3E6) else MaterialTheme.colorScheme.onSurfaceVariant,
     )
     Spacer(Modifier.width(8.dp))
     Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
@@ -431,6 +445,14 @@ private fun AddressField(browser: Browser, tab: Tab?, modifier: Modifier, onFocu
           modifier = Modifier.fillMaxWidth().clickable { runCatching { requester.requestFocus() } },
         )
       }
+    }
+    if (!focused && tab != null && tab.onionLocation.isNotEmpty()) {
+      // Onion-Location: the site has a .onion address (in this Tor tab, or in a new one).
+      Text(".onion", style = MaterialTheme.typography.labelMedium, color = Color.White,
+        modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(Color(0xFF7D4698))
+          .clickable(onClickLabel = "This site has a .onion address") { browser.openOnionLocation(tab) }
+          .padding(horizontal = 6.dp, vertical = 2.dp))
+      Spacer(Modifier.width(4.dp))
     }
     if (!focused && tab != null && url.startsWith("http")) ShieldButton(browser, tab)
     if (focused && value.text.isNotEmpty()) {
@@ -596,7 +618,8 @@ private fun PageMenu(browser: Browser, tab: Tab, onDismiss: () -> Unit, onSettin
       tab.page?.reload()
       onDismiss()
     }
-    FingerprintingSiteSwitch(browser, tab, onChanged = onDismiss)
+    // Tor tabs always have the strictest protection (their session's own policy).
+    if (!tab.tor) FingerprintingSiteSwitch(browser, tab, onChanged = onDismiss)
     HorizontalDivider()
     SheetAction("New Tab") {
       browser.newTab()
@@ -604,6 +627,14 @@ private fun PageMenu(browser: Browser, tab: Tab, onDismiss: () -> Unit, onSettin
     }
     SheetAction("New Private Tab") {
       browser.newTab(private = true)
+      onDismiss()
+    }
+    if (browser.torAvailable) SheetAction("New Tor Tab") {
+      browser.newTorTab()
+      onDismiss()
+    }
+    if (tab.tor && tab.url.startsWith("http")) SheetAction("New Tor Connection for This Site") {
+      browser.newTorConnection(tab)
       onDismiss()
     }
     // Extensions' toolbar actions, as on the desktop's toolbar.
@@ -668,6 +699,8 @@ private fun PermissionDialog(browser: Browser, prompt: Browser.PermissionPrompt)
   }
   val canRemember = prompt.permissions.isNotEmpty() && !prompt.tab.private
   var remember by remember(prompt) { mutableStateOf(true) }
+  // As air/OS's Tor windows: what is shared can show who you are.
+  val torWarning = if (prompt.tab.tor) "Sharing this can identify you, which Tor otherwise hides." else null
   androidx.compose.material3.AlertDialog(
     onDismissRequest = { browser.answerPermission(allow = false, remember = false) },
     title = { Text("${prompt.site} wants to $what") },
@@ -678,6 +711,8 @@ private fun PermissionDialog(browser: Browser, prompt: Browser.PermissionPrompt)
           Text("Remember for this site")
         }
       }
+    } else if (torWarning != null) {
+      { Text(torWarning) }
     } else null,
     confirmButton = { TextButton(onClick = { browser.answerPermission(true, canRemember && remember) }) { Text("Allow") } },
     dismissButton = { TextButton(onClick = { browser.answerPermission(false, canRemember && remember) }) { Text("Block") } },
@@ -708,8 +743,9 @@ private fun PageContextMenu(browser: Browser, request: Browser.ContextMenu) {
   val actions = buildList<Pair<String, () -> Unit>> {
     if (menu.linkUrl.isNotEmpty()) {
       val url = menu.linkUrl
-      add("Open in new tab" to { browser.newTab(url, private = tab.private, select = false, after = tab); Unit })
+      add("Open in new tab" to { browser.newTab(url, private = tab.private, select = false, after = tab, tor = tab.tor); Unit })
       if (!tab.private) add("Open in private tab" to { browser.newTab(url, private = true, select = true); Unit })
+      if (!tab.tor && browser.torAvailable) add("Open in Tor tab" to { browser.newTorTab(url); Unit })
       add("Copy link" to { copy("Link", url) })
       if (menu.linkText.isNotBlank()) add("Copy link text" to { copy("Link text", menu.linkText.trim()) })
       add("Share link" to { share(url) })
@@ -717,7 +753,7 @@ private fun PageContextMenu(browser: Browser, request: Browser.ContextMenu) {
     }
     if (menu.imageUrl.isNotEmpty()) {
       val url = menu.imageUrl
-      add("Open image in new tab" to { browser.newTab(url, private = tab.private, select = false, after = tab); Unit })
+      add("Open image in new tab" to { browser.newTab(url, private = tab.private, select = false, after = tab, tor = tab.tor); Unit })
       add("Copy image address" to { copy("Image", url) })
       add("Share image" to { share(url) })
       add("Download image" to { browser.downloadFromPage(tab, url) })

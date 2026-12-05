@@ -79,6 +79,9 @@ for abi in "${ABIS[@]}"; do
     fi
     echo "== $abi: staging"
     python3 "$ROOT/tools/android/stage-engine.py" "$abi"
+    # Tor tabs' tor and lyrebird (#357), as lib*.so in the app's jniLibs.
+    echo "== $abi: tor"
+    "$ROOT/tools/android/build-tor.sh" "$abi"
 done
 
 echo "== APKs"

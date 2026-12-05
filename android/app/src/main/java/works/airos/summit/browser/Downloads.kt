@@ -54,7 +54,7 @@ class Downloads(private val context: Context) {
     if (!item.private) onPageDownload?.invoke(event, item)
   }
 
-  fun start(download: WPEDownload, private: Boolean = false) {
+  fun start(download: WPEDownload, private: Boolean = false, tor: Boolean = false) {
     val name = safeName(download.suggestedFileName.ifBlank { download.url.lastPathSegment ?: "download" })
     val dir = File(context.cacheDir, "downloads").apply { mkdirs() }
     val partial = File(dir, "${System.nanoTime()}-$name")
@@ -95,7 +95,9 @@ class Downloads(private val context: Context) {
         } else item.error = "FILE_FAILED"
         partial.delete()
         item.received = maxOf(item.received, item.total)
-        toast(if (item.state == "done") "Downloaded $name" else "Could not save $name")
+        // A Tor tab's file (#357): the app that opens it connects outside Tor if it loads anything.
+        toast(if (item.state != "done") "Could not save $name"
+          else if (tor) "Downloaded $name. An app that opens it may connect outside Tor." else "Downloaded $name")
         report("finished", item)
       }
 

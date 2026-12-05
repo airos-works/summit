@@ -49,9 +49,16 @@ import works.airos.summit.core.SummitCore
  *   Summit holds no web processes. Pages playing sound are kept.
  * - Private tabs live in an ephemeral engine context, destroyed with the last
  *   private tab, taking their cookies, storage and cache with it.
+ * - Tor tabs (#357) are private tabs of a third ephemeral context, the Tor
+ *   session: every request goes through Summit's own tor with circuits per
+ *   site, and tor runs only while there are Tor tabs.
  */
 class Browser private constructor(private val appContext: Context) {
   companion object {
+    /** The address of the page of new Tor tabs (tor's progress, then its search). */
+    const val TOR_PAGE = "summit:tor"
+    /** Tor tabs search with DuckDuckGo's onion service, as Brave's and air/OS's do (core tor::kTorSearchPrefix). */
+    private const val TOR_SEARCH = "https://duckduckgogg42xjoc72x3sjasowoarfbgcmvfimaftt6twagswzczad.onion/?q="
     private const val EXTENSION_SCHEME = "webkit-extension:"
     private const val NEW_PAGE_GRACE_MS = 30_000L
     private const val TAG = "Summit"
@@ -119,6 +126,7 @@ class Browser private constructor(private val appContext: Context) {
   private var host: Activity? = null
   private var normalContext: WebContext? = null
   private var privateContext: WebContext? = null
+  private var torContext: WebContext? = null
   private var nextId = 1L
   private val handler = Handler(Looper.getMainLooper())
   private val backgroundDiscard = Runnable { discardPages(keepSelected = false) }
@@ -229,9 +237,11 @@ class Browser private constructor(private val appContext: Context) {
 
   fun homeUrl(): String = SummitCore.setting("homeURL").ifBlank { "about:blank" }
 
-  fun newTab(url: String = "", private: Boolean = false, select: Boolean = true, after: Tab? = null): Tab {
-    val tab = Tab(nextId++, private, url)
-    tab.focusAddress = select && (url.isEmpty() || url == "about:blank")
+  fun newTab(url: String = "", private: Boolean = false, select: Boolean = true, after: Tab? = null, tor: Boolean = false): Tab {
+    // A Tor tab is private: no history, no session, nothing kept after the last one closes.
+    val tab = Tab(nextId++, private || tor, url, tor = tor)
+    // A new Tor tab shows the Tor page, which has a search field of its own once tor is connected.
+    tab.focusAddress = select && !tor && (url.isEmpty() || url == "about:blank")
     val index = after?.let { tabs.indexOf(it) + 1 } ?: tabs.size
     // After the pinned tabs, as Chrome opens them.
     tabs.add(index.coerceIn(tabs.count { it.pinned }, tabs.size), tab)
@@ -303,13 +313,14 @@ class Browser private constructor(private val appContext: Context) {
     if (selected === tab) {
       selected = null
       // The neighbour of the same kind, as Chrome does.
-      val sameKind = tabs.filter { it.private == tab.private }
+      val sameKind = tabs.filter { it.private == tab.private && it.tor == tab.tor }
       // An extension's successor (Firefox's successorTabId) first.
       val next = sameKind.firstOrNull { tab.successorId != 0L && it.id == tab.successorId }
         ?: sameKind.firstOrNull { tabs.indexOf(it) >= index } ?: sameKind.lastOrNull() ?: tabs.lastOrNull()
       if (next != null) select(next) else newTab(homeUrl())
     }
-    if (tabs.none { it.private }) endPrivateBrowsing()
+    if (tabs.none { it.private && !it.tor }) endPrivateBrowsing()
+    if (tabs.none { it.tor }) endTorBrowsing()
     extensions.syncTabs()
   }
 
@@ -330,8 +341,10 @@ class Browser private constructor(private val appContext: Context) {
   /** Goes where the address field text says: an address, a bookmark keyword or a search. */
   fun go(text: String, tab: Tab? = selected) {
     val target = tab ?: newTab()
-    val url = SummitCore.resolve(text.trim()).url.ifEmpty { return }
+    val url = (if (target.tor) torAddress(text.trim()) else null) ?: SummitCore.resolve(text.trim()).url.ifEmpty { return }
     target.focusAddress = false
+    // A Tor tab waits on the Tor page until tor is connected.
+    if (target.tor && !torState.ready) return waitForTor(target, url)
     target.url = url
     target.state = null
     var page = target.page
@@ -403,13 +416,18 @@ class Browser private constructor(private val appContext: Context) {
     tab.placeholder = null
     val page = if (placeholder != null && !tab.extensionPage) placeholder else {
       placeholder?.destroy()
-      WebPage(contextFor(tab.private))
+      WebPage(contextFor(tab.private, tab.tor))
     }
     configure(tab, page)
     tab.pageCreated = SystemClock.uptimeMillis()
     val state = tab.state
     tab.state = null
-    if (state != null && page.restoreState(state)) {
+    if (tab.tor && (!torState.ready || tab.url.isEmpty() || tab.url == "about:blank" || tab.url == TOR_PAGE)) {
+      // The Tor page: tor's progress, then its search; an address waits there for tor.
+      val wanted = tab.torPending ?: tab.url.takeIf { it.startsWith("http") }
+      tab.torPending = wanted
+      showTorPage(tab)
+    } else if (state != null && page.restoreState(state)) {
       Log.i(TAG, "restored tab ${tab.id} (${tab.url})")
     } else if (tab.url.isNotEmpty() && tab.url != "about:blank") {
       page.loadUrl(tab.url)
@@ -424,6 +442,7 @@ class Browser private constructor(private val appContext: Context) {
     page.setClient(object : WebPageClient() {
       override fun onPageStarted(page: WebPage, url: String) {
         if (tab === selected) showToolbars()
+        if (url != tab.url) tab.onionLocation = ""
         tab.loading = true
         tab.crashed = false
         tab.url = url
@@ -439,11 +458,17 @@ class Browser private constructor(private val appContext: Context) {
         }
         tab.storeOfferShown = false
         extensions.updateStoreOffer(tab)
+        onionLocationReceived(tab, page, url)
       }
 
-      // The stores' card's links (summit-extension:…) are the browser's to act on.
+      // The stores' card's links (summit-extension:…) and the Tor and onion pages' buttons are the browser's to act on.
       override fun shouldOverrideUrlLoading(page: WebPage, request: org.wpewebkit.wpeview.WPEResourceRequest): Boolean {
-        return extensions.storeOfferChosen(tab, request.url.toString())
+        val url = request.url.toString()
+        if (url.startsWith("summit-tor:") || url.startsWith("summit-onion:")) {
+          torPageAction(tab, url)
+          return true
+        }
+        return extensions.storeOfferChosen(tab, url)
       }
 
       override fun doUpdateVisitedHistory(page: WebPage, url: String, isReload: Boolean) {
@@ -457,7 +482,7 @@ class Browser private constructor(private val appContext: Context) {
       }
 
       override fun onDownloadStart(page: WebPage, download: WPEDownload) {
-        downloads.start(download, tab.private)
+        downloads.start(download, tab.private, tab.tor)
       }
 
       override fun onWebProcessTerminated(page: WebPage, reason: Int) {
@@ -504,7 +529,7 @@ class Browser private constructor(private val appContext: Context) {
       }
 
       override fun onCreateWindow(opener: WebPage, request: WindowRequest) {
-        val created = Tab(nextId++, tab.private, "")
+        val created = Tab(nextId++, tab.private, "", tor = tab.tor)
         created.openerId = tab.id
         tabs.add(tabs.indexOf(tab) + 1, created)
         configure(created, request.createPage())
@@ -541,6 +566,17 @@ class Browser private constructor(private val appContext: Context) {
 
   /** The error page, with the words air/OS's Summit uses (core/LoadError). */
   private fun showLoadError(tab: Tab, page: WebPage, url: String, error: WPEResourceError) {
+    if (error.errorCode == WPEResourceError.ERROR_ONION_BLOCKED) {
+      // An onion site outside Tor tabs (the engine refused it before any lookup): it opens in a Tor tab.
+      val text = JSONObject(SummitCore.describeLoadFailure("onion", url, error.description))
+      val explanation = text.optString("explanation").replace("private windows with Tor", "Tor tabs")
+        .replace("other windows", "other tabs")
+      val action = if (torAvailable) "Open in a Tor Tab" to "summit-onion:open?token=$torPageToken" else null
+      tab.blockedOnion = url
+      page.loadAlternateHtml(ErrorPage.html(text.optString("title"), explanation, action), url, url)
+      tab.loading = false
+      return
+    }
     val kind = when (error.errorCode) {
       WPEResourceError.ERROR_HOST_LOOKUP -> if (Network.online(appContext)) "host" else "offline"
       WPEResourceError.ERROR_CONNECT -> if (Network.online(appContext)) "refused" else "offline"
@@ -561,8 +597,10 @@ class Browser private constructor(private val appContext: Context) {
     normalContext?.let { if (it.isTrackingPreventionEnabled != preventTracking) it.isTrackingPreventionEnabled = preventTracking }
     privateContext?.let { if (it.isTrackingPreventionEnabled != preventTracking) it.isTrackingPreventionEnabled = preventTracking }
     val page = tab.page ?: return
+    if (tab.tor) applyTorPageSettings(tab, page)
     val preset = SummitCore.setting("userAgent")
     val agent = when {
+      tab.tor -> torUserAgent(tab)
       tab.desktopSite -> desktopUserAgent()
       preset.isNotEmpty() && preset != "default" -> presetAgent(preset)
       else -> null
@@ -590,7 +628,8 @@ class Browser private constructor(private val appContext: Context) {
   private fun desktopUserAgent(): String = presetAgent("chrome-macos")
     ?: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15"
 
-  private fun contextFor(private: Boolean): WebContext {
+  private fun contextFor(private: Boolean, tor: Boolean = false): WebContext {
+    if (tor) return torContext ?: createTorContext()
     if (private) return privateContext ?: WebContext(appContext, false, true).also {
       privateContext = it
       // Private tabs get tracking prevention as normal ones do (they had none).
@@ -622,6 +661,185 @@ class Browser private constructor(private val appContext: Context) {
     fingerprinting.privateContextEnded()
     if (showingPrivate && selected?.private != true) showingPrivate = false
   }
+
+  // ---- Tor tabs (#357, as air/OS's Tor windows, #330-#332) ----
+
+  /** Summit's own tor, which runs while there are Tor tabs. */
+  private val torService by lazy { TorService(appContext) { torStateChanged(it) } }
+  /** tor's state, for the Tor page, the menu and Settings › Tor. */
+  var torState by mutableStateOf(TorState())
+    private set
+  /** The tokens of the Tor and onion pages' buttons: only Summit's pages know them. */
+  private val torPageToken by lazy { TorNative.newSecret() }
+  /** The Tor session's isolation secret and each host's "New Tor Connection for This Site" count. */
+  private var torSecret = ""
+  private val torGenerations = mutableMapOf<String, Int>()
+  private var torCircuitCounter = 0
+  private val torPreferences by lazy { appContext.getSharedPreferences("tor", Context.MODE_PRIVATE) }
+  /** Opens Settings › Tor (the Tor page's Tor Settings button). Set by BrowserScreen. */
+  var showTorSettings: (() -> Unit)? = null
+  private var torSupported: Boolean? = null
+
+  /** Whether this build has Tor tabs: the engine has the Tor session and the app has tor. */
+  val torAvailable: Boolean
+    get() {
+      torSupported?.let { return it }
+      // The engine is loaded with the first context: until then, it is not known.
+      if (normalContext == null && privateContext == null) return false
+      val supported = runCatching { TorNative.engineSupportsTor() }.getOrDefault(false) &&
+        java.io.File(appContext.applicationInfo.nativeLibraryDir, "libtor.so").canExecute()
+      torSupported = supported
+      return supported
+    }
+
+  /** Settings › Tor: core tor::Settings' JSON (bridges, custom bridge lines, opening onion sites by themselves). */
+  var torSettings: String
+    get() = TorNative.normalizeSettings(torPreferences.getString("settings", null) ?: "{}")
+    set(value) {
+      val normalized = TorNative.normalizeSettings(value)
+      val changed = normalized != torSettings
+      torPreferences.edit().putString("settings", normalized).apply()
+      // New bridges take a new tor, if Tor tabs are open.
+      if (changed && torContext != null) restartTor()
+    }
+
+  fun torBuiltInBridges(): String = torService.builtInBridges()
+
+  /** A new Tor tab, with url (which waits for tor) or the Tor page. */
+  fun newTorTab(url: String = "", after: Tab? = null): Tab? {
+    if (!torAvailable) return null
+    return newTab(url, select = true, after = after, tor = true)
+  }
+
+  private fun createTorContext(): WebContext = WebContext(appContext, false, true).also {
+    torContext = it
+    torSecret = TorNative.newSecret()
+    torGenerations.clear()
+    // Before its first page: nothing it loads goes anywhere but tor (and nowhere before tor is connected).
+    giveTorSettings()
+    it.isTrackingPreventionEnabled = true
+    // The strictest fingerprinting protection, whatever the sites' shields say.
+    FingerprintingNative.setSitePolicy(it.networkSessionHandle, "*", 1)
+    contentBlocker.start()
+    if (!torService.running) torService.start(torSettings)
+  }
+
+  private fun giveTorSettings() {
+    val context = torContext ?: return
+    val port = if (torState.ready) torState.socksPort else 0
+    val generations = JSONObject()
+    for ((host, generation) in torGenerations) generations.put(host, generation)
+    Log.i(TAG, "Tor session: port $port, circuits renewed for ${generations.length()} sites")
+    if (!TorNative.setSessionTor(context.networkSessionHandle, TorNative.engineSettings(port, torSecret, generations.toString())))
+      Log.e(TAG, "the engine did not take the Tor session's settings")
+  }
+
+  private fun restartTor() {
+    torService.start(torSettings)
+  }
+
+  private fun endTorBrowsing() {
+    torContext ?: return
+    // The session's pages are gone: its network settings go with the context.
+    torContext?.destroy()
+    torContext = null
+    torGenerations.clear()
+    torSecret = ""
+    torService.stop()
+  }
+
+  private fun torStateChanged(state: TorState) {
+    val before = torState
+    torState = state
+    if (torContext == null) return
+    if (state.ready != before.ready || state.socksPort != before.socksPort) giveTorSettings()
+    for (tab in tabs.filter { it.tor }) {
+      val pending = tab.torPending
+      if (state.ready && pending != null) {
+        tab.torPending = null
+        go(pending, tab)
+      } else if (tab.url == TOR_PAGE && (state.phase != before.phase || state.progress != before.progress ||
+          state.warning != before.warning || state.error != before.error)) {
+        showTorPage(tab)
+      }
+    }
+  }
+
+  /** Typed text in a Tor tab: an onion site (a bare ….onion is http://), or a search with DuckDuckGo's onion service. */
+  private fun torAddress(text: String): String? {
+    TorNative.onionAddress(text).takeIf { it.isNotEmpty() }?.let { return it }
+    val resolved = SummitCore.resolve(text)
+    if (resolved.search) return TOR_SEARCH + java.net.URLEncoder.encode(text, "UTF-8")
+    return null
+  }
+
+  private fun waitForTor(tab: Tab, url: String) {
+    tab.torPending = url
+    if (!torService.running) restartTor()
+    if (tab.page != null) showTorPage(tab) else if (tab === selected) show(tab)
+  }
+
+  /** The Tor page in a Tor tab: what tor does, its search once it is connected. */
+  private fun showTorPage(tab: Tab) {
+    val page = tab.page ?: return
+    val html = TorNative.page(torState.json(), torPageToken)
+    tab.url = TOR_PAGE
+    tab.title = "Tor Tab"
+    page.loadAlternateHtml(html, TOR_PAGE, TOR_PAGE)
+  }
+
+  /** A button of the Tor page (Try Again, Tor Settings) or of the onion error page (Open in a Tor Tab). */
+  private fun torPageAction(tab: Tab, url: String) {
+    if (url.startsWith("summit-onion:")) {
+      if (url != "summit-onion:open?token=$torPageToken") return
+      val onion = tab.blockedOnion.ifEmpty { return }
+      newTorTab(onion, after = tab)
+      return
+    }
+    val link = TorNative.pageLink(url).ifEmpty { return }
+    val parsed = JSONObject(link)
+    if (parsed.optString("token") != torPageToken) return
+    when (parsed.optString("action")) {
+      "retry" -> restartTor()
+      "settings" -> showTorSettings?.invoke()
+    }
+  }
+
+  /** "New Tor Connection for This Site": the tab's site gets new circuits, and the tab loads again through them. */
+  fun newTorConnection(tab: Tab) {
+    if (!tab.tor || torContext == null) return
+    val host = runCatching { java.net.URI(tab.url).host }.getOrNull()?.lowercase().orEmpty()
+    if (host.isEmpty()) return
+    torGenerations[host] = ++torCircuitCounter
+    giveTorSettings()
+    tab.page?.reload()
+  }
+
+  /** A loaded https page that names its onion service (Onion-Location): the address field offers it. */
+  private fun onionLocationReceived(tab: Tab, page: WebPage, url: String) {
+    if (!url.startsWith("https://") || !torAvailable) return
+    val header = page.getMainResourceHeader("Onion-Location") ?: return
+    val offer = TorNative.onionLocationOffer(url, header)
+    tab.onionLocation = offer
+    if (offer.isEmpty() || !tab.tor) return
+    if (JSONObject(torSettings).optBoolean("openOnionAutomatically")) go(offer, tab)
+  }
+
+  /** The onion button: the site's onion address, in this Tor tab or in a new one. */
+  fun openOnionLocation(tab: Tab) {
+    val offer = tab.onionLocation.ifEmpty { return }
+    if (tab.tor) go(offer, tab) else newTorTab(offer, after = tab)
+  }
+
+  /** What Tor tabs turn off: WebRTC and WebTransport, which could connect outside tor. */
+  private fun applyTorPageSettings(tab: Tab, page: WebPage) {
+    page.settings.setFeatureEnabled("PeerConnection", false)
+    page.settings.setFeatureEnabled("WebTransport", false)
+    page.settings.personalizedLearningEnabled = false
+  }
+
+  /** The common user agent (Chrome's reduced one), whatever Settings › User Agent says. */
+  private fun torUserAgent(tab: Tab): String = if (tab.desktopSite) desktopUserAgent() else SummitCore.mobileUserAgent()
 
   /** Discards the least recently shown pages beyond the budget. */
   private fun enforceBudget(keep: Tab) {

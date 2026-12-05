@@ -53,6 +53,12 @@ public class WPEResourceError {
      */
     public static final int ERROR_LOCAL_NETWORK_ACCESS_DENIED = -100;
 
+    /**
+     * Summit: the page is an onion site (a host under .onion), which Summit's engine loads only in the network session
+     * of Tor tabs and refuses everywhere else before any name lookup. Not in android.webkit.WebViewClient.
+     */
+    public static final int ERROR_ONION_BLOCKED = -101;
+
     private final int errorCode;
     private final String description;
 

@@ -80,6 +80,10 @@ fun SettingsScreen(browser: Browser, onDone: () -> Unit) {
       Toggle("Unload tabs when memory is low", "unloadWhenMemoryIsLow")
       HorizontalDivider(Modifier.padding(vertical = 8.dp))
       FingerprintingSettings(browser)
+      if (browser.torAvailable) {
+        HorizontalDivider(Modifier.padding(vertical = 8.dp))
+        TorSettings(browser)
+      }
       HorizontalDivider(Modifier.padding(vertical = 8.dp))
       Heading("Autoplay")
       var autoplay by remember { mutableStateOf(SummitCore.setting("autoplay")) }
@@ -282,4 +286,65 @@ private fun FilterListsScreen(blocker: works.airos.summit.browser.ContentBlocker
       )
     }
   }
+}
+
+/** Settings › Tor (#357, air/OS's Preferences › Privacy › Tor): bridges, onion addresses, tor's state. */
+@Composable
+private fun TorSettings(browser: Browser) {
+  Heading("Tor")
+  var settings by remember { mutableStateOf(org.json.JSONObject(browser.torSettings)) }
+  fun change(key: String, value: Any) {
+    browser.torSettings = org.json.JSONObject(settings.toString()).put(key, value).toString()
+    settings = org.json.JSONObject(browser.torSettings)
+  }
+  val state = browser.torState
+  val stateText = when (state.phase) {
+    "ready" -> "Connected" + if (state.connection.isNotEmpty()) " through ${state.connection}" else ""
+    "connecting", "starting" -> "Connecting… ${state.progress}%" + if (state.summary.isNotEmpty()) " (${state.summary})" else ""
+    "failed" -> state.error.lineSequence().firstOrNull().orEmpty().ifEmpty { "tor could not connect" }
+    else -> "Not running: tor starts with the first Tor tab"
+  }
+  Text(stateText, style = MaterialTheme.typography.bodySmall, color = if (state.phase == "failed") MaterialTheme.colorScheme.error
+    else MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+  Text("Bridges", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(start = 16.dp, top = 8.dp))
+  val choices = remember {
+    org.json.JSONArray(works.airos.summit.browser.TorNative.bridgeChoices()).let { a ->
+      (0 until a.length()).map { a.getJSONObject(it).let { c -> c.getString("id") to c.getString("label") } }
+    }
+  }
+  val bridges = settings.optString("bridges", "none")
+  for ((id, label) in choices) {
+    Row(Modifier.fillMaxWidth().clickable { change("bridges", id) }.padding(horizontal = 8.dp),
+      verticalAlignment = Alignment.CenterVertically) {
+      RadioButton(selected = bridges == id, onClick = null, modifier = Modifier.padding(8.dp))
+      Text(label)
+    }
+  }
+  if (bridges == "custom") {
+    var lines by remember { mutableStateOf(settings.optString("customBridges")) }
+    val check = remember(lines) { org.json.JSONObject(works.airos.summit.browser.TorNative.checkBridges(lines)) }
+    OutlinedTextField(lines, onValueChange = { lines = it },
+      label = { Text("Bridge lines from bridges.torproject.org") },
+      modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp), minLines = 3)
+    val errors = check.optJSONArray("errors")
+    val summary = if (errors != null && errors.length() > 0) errors.getString(0)
+      else "${check.optInt("count")} bridges"
+    Text(summary, style = MaterialTheme.typography.bodySmall,
+      color = if (errors != null && errors.length() > 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+      modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+    TextButton(onClick = { change("customBridges", lines) }, enabled = lines != settings.optString("customBridges"),
+      modifier = Modifier.padding(horizontal = 8.dp)) { Text("Use These Bridges") }
+  }
+  val automatic = settings.optBoolean("openOnionAutomatically")
+  Row(Modifier.fillMaxWidth().clickable { change("openOnionAutomatically", !automatic) }
+    .padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+    Text("Open sites' .onion addresses automatically in Tor tabs", modifier = Modifier.weight(1f))
+    Switch(checked = automatic, onCheckedChange = { change("openOnionAutomatically", it) })
+  }
+  Text(
+    "Tor tabs hide the sites you visit from your network and your address from the sites. Summit is not Tor " +
+      "Browser: it is easier to fingerprint. If you need strong anonymity, use Tor Browser.",
+    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+  )
 }

@@ -9,3 +9,5 @@ wpeview/src/main/assets/gstreamer-1.0/
 wpeview/src/main/assets/gio/
 wpeview/src/main/assets/injected-bundles/
 wpeview/src/main/java/org/freedesktop/gstreamer/
+# Staged by tools/android/build-tor.sh (tor and lyrebird as lib*.so, #357)
+app/src/main/jniLibs/

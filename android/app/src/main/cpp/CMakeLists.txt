@@ -43,7 +43,7 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${SUMMIT_FP_SITE
 file(READ "${SUMMIT_FP_SITES_FILE}" SUMMIT_FP_SITES)
 file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/generated/FingerprintingScriptSites.inc" "R\"summit(${SUMMIT_FP_SITES})summit\"\n")
 
-add_library(summit SHARED SummitCoreJni.cpp SummitExtensionsJni.cpp FingerprintingJni.cpp ContentBlockerJni.cpp)
+add_library(summit SHARED SummitCoreJni.cpp SummitExtensionsJni.cpp FingerprintingJni.cpp ContentBlockerJni.cpp TorJni.cpp)
 target_include_directories(summit PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
 # android: AAssetManager, for the content blocker's built-in lists.
 target_link_libraries(summit PRIVATE summit_core summit_crypto summit_curl log android)

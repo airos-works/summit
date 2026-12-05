@@ -83,6 +83,12 @@ public final class WebKitSettings {
     public boolean getZoomTextOnly() { return nativeGetZoomTextOnly(mNativePtr); }
     public void setZoomTextOnly(boolean zoomTextOnly) { nativeSetZoomTextOnly(mNativePtr, zoomTextOnly); }
 
+    /** Summit: turns a WebKit feature (its glib identifier) on or off; false when WebKit has no such feature. */
+    public boolean setFeatureEnabled(@NonNull String identifier, boolean enabled) {
+        return nativeSetFeatureEnabled(mNativePtr, identifier, enabled);
+    }
+
+    private native boolean nativeSetFeatureEnabled(long nativePtr, String identifier, boolean enabled);
     private native long nativeInit();
     private native void nativeDestroy(long nativePtr);
     private native String nativeGetUserAgentString(long nativePtr);

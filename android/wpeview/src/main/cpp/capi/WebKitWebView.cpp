@@ -424,6 +424,7 @@ public:
             JNI::NativeMethod<jbyteArray(jlong)>("nativeSaveState", nativeSaveState),
             JNI::NativeMethod<jboolean(jlong, jbyteArray)>("nativeRestoreState", nativeRestoreState),
             JNI::NativeMethod<jboolean(jlong)>("nativeCanGoBack", nativeCanGoBack),
+            JNI::NativeMethod<jstring(jlong, jstring)>("nativeGetMainResourceHeader", nativeGetMainResourceHeader),
             JNI::NativeMethod<jboolean(jlong)>("nativeCanGoForward", nativeCanGoForward),
             JNI::NativeMethod<void(jlong, jstringArray)>("nativeFileChooserSelect", nativeFileChooserSelect),
             JNI::NativeMethod<void(jlong)>("nativeFileChooserCancel", nativeFileChooserCancel),
@@ -587,6 +588,7 @@ private:
     static jbyteArray nativeSaveState(JNIEnv* env, jobject, jlong nativePtr);
     static jboolean nativeRestoreState(JNIEnv* env, jobject, jlong nativePtr, jbyteArray data);
     static jboolean nativeCanGoBack(JNIEnv*, jobject, jlong nativePtr);
+    static jstring nativeGetMainResourceHeader(JNIEnv*, jobject, jlong nativePtr, jstring name);
     static jboolean nativeCanGoForward(JNIEnv*, jobject, jlong nativePtr);
     static void nativeFileChooserSelect(JNIEnv*, jobject, jlong requestPtr, jstringArray pathsArray);
     static void nativeFileChooserCancel(JNIEnv*, jobject, jlong requestPtr);
@@ -1318,6 +1320,8 @@ enum class LoadErrorCode : jint {
     UnsupportedScheme = -10,
     FailedSslHandshake = -11,
     FileNotFound = -14,
+    // Summit: not in android.webkit.WebViewClient (WPEResourceError.ERROR_ONION_BLOCKED).
+    OnionBlocked = -101,
 };
 
 // The WebViewClient error code for a load that failed with this error, or None if the load was cancelled, or handed
@@ -1330,6 +1334,9 @@ static LoadErrorCode loadErrorCode(const GError* error)
         || g_error_matches(error, WEBKIT_MEDIA_ERROR, WEBKIT_MEDIA_ERROR_WILL_HANDLE_LOAD))
         return LoadErrorCode::None;
 
+    // Summit's engine refuses .onion names outside the Tor session (#357), before any lookup.
+    if (error->domain == g_quark_from_static_string("SummitOnion"))
+        return LoadErrorCode::OnionBlocked;
     if (error->domain == G_RESOLVER_ERROR)
         return LoadErrorCode::HostLookup;
     if (error->domain == G_TLS_ERROR)
@@ -2468,6 +2475,20 @@ jboolean JNIWebKitWebViewCache::nativeRestoreState(JNIEnv* env, jobject, jlong n
         return JNI_FALSE;
     webkit_web_view_go_to_back_forward_list_item(webView, item);
     return JNI_TRUE;
+}
+
+// Summit: a header of the page's own response (Onion-Location, #357), or null.
+jstring JNIWebKitWebViewCache::nativeGetMainResourceHeader(JNIEnv* env, jobject, jlong nativePtr, jstring name)
+{
+    auto* resource = webkit_web_view_get_main_resource(JNI::from_jlong<WebKitWebViewBridge>(nativePtr)->m_webView);
+    auto* response = resource ? webkit_web_resource_get_response(resource) : nullptr;
+    auto* headers = response ? webkit_uri_response_get_http_headers(response) : nullptr;
+    // The JNI::String must outlive its content, whose release uses the Java string.
+    auto javaName = JNI::String(name);
+    auto nameContent = javaName.getContent();
+    const char* value = headers && nameContent ? soup_message_headers_get_one(headers, nameContent.get()) : nullptr;
+    // Not a JNI::String: it deletes its reference when it goes away, before Java gets the result.
+    return value ? env->NewStringUTF(value) : nullptr;
 }
 
 jboolean JNIWebKitWebViewCache::nativeCanGoBack(JNIEnv*, jobject, jlong nativePtr)

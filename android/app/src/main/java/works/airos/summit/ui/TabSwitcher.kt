@@ -99,7 +99,8 @@ fun TabSwitcher(browser: Browser, columns: Int, onDone: () -> Unit) {
       TextButton(onClick = { confirmCloseAll = true }, enabled = tabs.isNotEmpty()) { Text("Close All") }
       Spacer(Modifier.weight(1f))
       IconButton(onClick = {
-        browser.newTab(private = private)
+        // In the private list, a Tor tab's switcher opens a Tor tab.
+        browser.newTab(private = private, tor = private && browser.selected?.tor == true)
         onDone()
       }) { Icon(SummitIcons.Add, "New tab") }
       Spacer(Modifier.weight(1f))
@@ -147,6 +148,11 @@ private fun TabCard(tab: Tab, current: Boolean, onOpen: () -> Unit, onClose: () 
       .clickable(onClick = onOpen),
   ) {
     Row(Modifier.fillMaxWidth().height(36.dp).padding(start = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+      if (tab.tor) {
+        Text("Tor", style = MaterialTheme.typography.labelSmall, color = androidx.compose.ui.graphics.Color.White,
+          modifier = Modifier.padding(end = 6.dp).clip(RoundedCornerShape(6.dp))
+            .background(androidx.compose.ui.graphics.Color(0xFF7D4698)).padding(horizontal = 4.dp))
+      }
       Text(tab.displayTitle, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge,
         modifier = Modifier.weight(1f))
       IconButton(onClick = onClose, modifier = Modifier.size(32.dp)) { Icon(SummitIcons.Close, "Close", Modifier.size(16.dp)) }

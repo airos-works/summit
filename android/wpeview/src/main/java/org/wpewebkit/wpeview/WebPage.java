@@ -491,6 +491,15 @@ public final class WebPage {
     public boolean isPlayingAudio() { return playingAudio; }
 
     /**
+     * Summit: a header of the response the page's document came with (for example {@code Onion-Location}), or null when
+     * it had none or the page has no response yet.
+     */
+    public @Nullable String getMainResourceHeader(@NonNull String name) {
+        checkThread();
+        return destroyed ? null : webKitWebView.getMainResourceHeader(name);
+    }
+
+    /**
      * Returns the icon of the page in a bitmap that fits a square of {@code size} by {@code size} pixels, or null while
      * the page has none. The icons of a page are those it declares with {@code <link rel="icon">}, or for a page whose
      * address is http or https and that declares none, the {@code /favicon.ico} of its site, in the sizes they come in:

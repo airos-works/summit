@@ -548,21 +548,24 @@ std::string RenderTorPage(const TorPage& page)
     const std::string link = std::string(kTorPageScheme) + ":";
     const std::string token = "?token=" + EscapeHTML(page.token);
     std::string body;
+    // The words of air/OS's windows, or of Android's tabs.
+    const bool mobile = page.mobile;
+    const std::string title = mobile ? "Private Tab with Tor" : "Private Window with Tor";
     if (page.phase == "ready") {
         const std::string prefix = kTorSearchPrefix;
-        body = R"(<h1>Private Window with Tor</h1>
+        body = "<h1>" + title + R"(</h1>
 <p class="lead">Connected to the Tor network)" + (page.connection.empty() ? std::string() : " (" + EscapeHTML(page.connection) + ")") + R"(.</p>
 <form action=")" + EscapeHTML(prefix.substr(0, prefix.find('?'))) + R"(" method="get">
 <input name="q" type="search" placeholder="Search with )" + kTorSearchName + R"( or type an address" aria-label="Search" autofocus>
 <button type="submit">Search</button>
 </form>
 <p>Tor hides your IP address from the sites you visit, and the sites you visit from your network and internet
-provider: Summit sends every page of this window through three Tor relays, and each site gets circuits of its own.
-Use File › New Tor Connection for This Site when a site does not work or seems to recognise you.</p>
-<p>.onion sites open only in Tor windows. Pages here can be slower, and some sites block Tor or ask you to prove
+provider: Summit sends every page of )" + std::string(mobile ? "your Tor tabs" : "this window") + R"( through three Tor relays, and each site gets circuits of its own.
+Use )" + std::string(mobile ? "New Tor Connection for This Site in the menu" : "File › New Tor Connection for This Site") + R"( when a site does not work or seems to recognise you.</p>
+<p>.onion sites open only in Tor )" + std::string(mobile ? "tabs" : "windows") + R"(. Pages here can be slower, and some sites block Tor or ask you to prove
 you are a person.</p>
-<div class="note"><b>Private windows with Tor are not Tor Browser.</b> They keep your browsing apart from your other
-windows and forget it when the last Tor window closes, and Summit protects them against fingerprinting as well as it can,
+<div class="note"><b>)" + std::string(mobile ? "Private tabs with Tor are not Tor Browser." : "Private windows with Tor are not Tor Browser.") + R"(</b> They keep your browsing apart from your other
+)" + std::string(mobile ? "tabs and forget it when the last Tor tab closes" : "windows and forget it when the last Tor window closes") + R"(, and Summit protects them against fingerprinting as well as it can,
 but they do not make you look like every other Tor user as Tor Browser does. If your safety depends on staying
 anonymous, use <a href="https://www.torproject.org/download/">Tor Browser</a>.</div>
 <script>
@@ -575,7 +578,7 @@ anonymous, use <a href="https://www.torproject.org/download/">Tor Browser</a>.</
 })();
 </script>)";
     } else if (page.phase == "failed" && page.missing) {
-        body = R"(<h1>Private Window with Tor</h1>
+        body = "<h1>" + title + R"(</h1>
 <p class="lead">Tor windows need Summit's Tor component, which is not installed.</p>
 <p>The component is tor, its pluggable transports (obfs4, Snowflake, meek, WebTunnel) and Tor Browser's built-in
 bridges, in the summit_tor package (about 15 MB) of the Summit release this copy updates from. Summit downloads it,
@@ -589,15 +592,16 @@ checks its SHA-256 checksum and installs it with pkgman.</p>)";
         body = R"(<h1>Tor could not connect</h1>
 <pre class="error">)" + EscapeHTML(page.error) + R"(</pre>
 )";
+        const std::string settings = mobile ? "Settings › Tor" : "Preferences › Privacy › Tor";
         // Already through bridges: this network may block those too, so the
         // advice is another kind, not "a bridge".
         if (page.connection.empty() || page.connection == "the public Tor network")
-            body += R"(<p>If your network blocks Tor, choose a bridge in Preferences › Privacy › Tor: Snowflake and obfs4 work
+            body += R"(<p>If your network blocks Tor, choose a bridge in )" + settings + R"(: Snowflake and obfs4 work
 on most networks that block Tor, meek on the most restricted ones.</p>
 )";
         else
             body += "<p>Tor tried to connect through " + EscapeHTML(page.connection) + R"(, which this network may block as
-well. Try another kind in Preferences › Privacy › Tor: Snowflake and meek reach Tor through large content networks
+well. Try another kind in )" + settings + R"(: Snowflake and meek reach Tor through large content networks
 that are hard to block, and bridges from <a href="https://bridges.torproject.org/">bridges.torproject.org</a> are on no
 public list.</p>
 )";
@@ -614,13 +618,13 @@ public list.</p>
             body += R"(<p class="warning">Tor is having trouble: )" + EscapeHTML(page.warning)
                 + R"(. It keeps trying; if your network blocks Tor, a bridge in <a href=")" + link + "settings" + token
                 + R"(">Tor settings</a> may help.</p>)";
-        body += R"(<p>Nothing this window loads goes out before Tor is connected.</p>)";
+        body += "<p>Nothing " + std::string(mobile ? "a Tor tab" : "this window") + " loads goes out before Tor is connected.</p>";
     }
     return R"(<!doctype html>
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Private Window with Tor</title>
+<title>)" + title + R"(</title>
 <style>
 *{box-sizing:border-box}html{background:#1b2030}body{margin:0;color:#ecf0f8;font:16px/1.55 system-ui,sans-serif;
 background:linear-gradient(160deg,#2b2347 0%,#1e2436 55%,#171b28 100%);min-height:100vh}
