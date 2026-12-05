@@ -161123,10 +161123,10 @@ index 0000000000000000000000000000000000000000..a010e93316b2dcb08ddf33171b65d712
 +}
 diff --git a/Source/WebKit/UIProcess/API/haiku/WebKitView.h b/Source/WebKit/UIProcess/API/haiku/WebKitView.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..9c46d0d079e4f68cd488a048e8d96c9a1320a353
+index 0000000000000000000000000000000000000000..19105903dd6df9e99d61fe3c7de201fd213c80f5
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/API/haiku/WebKitView.h
-@@ -0,0 +1,669 @@
+@@ -0,0 +1,684 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#pragma once
@@ -161633,8 +161633,13 @@ index 0000000000000000000000000000000000000000..9c46d0d079e4f68cd488a048e8d96c9a
 +    // B_WEBKIT_PAGE_CONTENTS to reply. Any thread.
 +    void GetPageContents(uint32 format, BMessenger reply, uint64 identifier);
 +
-+    // Embedding: see WebKitEmbedding.h. Scripts run in the pages' own world.
++    // Embedding: see WebKitEmbedding.h. Scripts run in the pages' own world,
++    // or with browserWorld in the browser's isolated one: the pages' scripts
++    // can neither see them, nor their message handlers and replies, nor
++    // change the built-ins they use. A handler answers the scripts of the
++    // world it was added in only.
 +    void AddUserScript(const char* source, bool atDocumentStart = true, bool allFrames = true);
++    void AddUserScript(const char* source, bool atDocumentStart, bool allFrames, bool browserWorld);
 +    void RemoveAllUserScripts();
 +    // A style sheet applied, as the user's, to every page of the views that
 +    // share this view's configuration (Summit's windows do): a user
@@ -161644,6 +161649,7 @@ index 0000000000000000000000000000000000000000..9c46d0d079e4f68cd488a048e8d96c9a
 +    // Offers window.webkit.messageHandlers.<name> to the view's pages; their
 +    // messages reach target as B_WEBKIT_SCRIPT_MESSAGE.
 +    void AddScriptMessageHandler(const char* name, BMessenger target);
++    void AddScriptMessageHandler(const char* name, BMessenger target, bool browserWorld);
 +    void RemoveScriptMessageHandler(const char* name);
 +    // Resolves the page's postMessage() promise with reply, a string the page
 +    // receives unchanged, or rejects it with error when that is not null.
@@ -161706,11 +161712,20 @@ index 0000000000000000000000000000000000000000..9c46d0d079e4f68cd488a048e8d96c9a
 +    // in the key store. Off by default: requests no extension takes fail
 +    // (B_WEBKIT_WEBAUTHN_UNHANDLED).
 +    void SetPasskeyRequests(bool enabled);
++    // verifiesUsers: the host checks who the user is (a fingerprint the
++    // computer knows) before it confirms a passkey. Only then does the view
++    // report a user-verifying platform authenticator, and only answers with
++    // userVerified set the UV flag; requests that require verification fail
++    // (NotAllowedError) otherwise. A click on the browser's sheet is the
++    // user's presence, not their verification.
++    void SetPasskeyRequests(bool enabled, bool verifiesUsers);
 +    // Answers B_WEBKIT_PASSKEY_REQUESTED after the user confirmed: account
 +    // is the index of the passkey chosen (get) or 0 (create); negative
-+    // declines. Any thread; unknown, withdrawn and answered identifiers are
-+    // ignored.
++    // declines. userVerified: the host verified the user for this answer
++    // (see SetPasskeyRequests). Any thread; unknown, withdrawn and answered
++    // identifiers are ignored.
 +    static void AnswerPasskeyRequest(uint64 identifier, int32 account);
++    static void AnswerPasskeyRequest(uint64 identifier, int32 account, bool userVerified);
 +    // Answers a security key's question in B_WEBKIT_PASSKEY_REQUESTED: its
 +    // PIN or the new PIN ("pin", "new_pin"), or the index of the passkey
 +    // chosen ("account"). A null pin or negative account gives up on the
@@ -161798,10 +161813,10 @@ index 0000000000000000000000000000000000000000..9c46d0d079e4f68cd488a048e8d96c9a
 +};
 diff --git a/Source/WebKit/UIProcess/API/haiku/WebKitViewEmbedding.cpp b/Source/WebKit/UIProcess/API/haiku/WebKitViewEmbedding.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..5cdc55f075430a80d2f8ba658b9b3f2686bda5b7
+index 0000000000000000000000000000000000000000..7849b9a34c1f9341a046173744381befe7e9ff25
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/API/haiku/WebKitViewEmbedding.cpp
-@@ -0,0 +1,1382 @@
+@@ -0,0 +1,1420 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +// BWebKitView's embedding interfaces (WebKitEmbedding.h): user scripts,
@@ -162344,18 +162359,35 @@ index 0000000000000000000000000000000000000000..5cdc55f075430a80d2f8ba658b9b3f26
 +    });
 +}
 +
++// The browser's own isolated world (B_WEBKIT_BROWSER_WORLD): one for all
++// views, never reachable from the pages' scripts, with the original
++// prototypes whatever a page overrides.
++static Ref<API::ContentWorld> scriptWorldHaiku(bool browserWorld)
++{
++    if (!browserWorld)
++        return API::ContentWorld::pageContentWorldSingleton();
++    static NeverDestroyed<Ref<API::ContentWorld>> world = API::ContentWorld::sharedWorldWithName("summit-browser"_s,
++        { ContentWorldOption::DisableLegacyBuiltinOverrides });
++    return world.get();
++}
++
 +void BWebKitView::AddUserScript(const char* source, bool atDocumentStart, bool allFrames)
++{
++    AddUserScript(source, atDocumentStart, allFrames, false);
++}
++
++void BWebKitView::AddUserScript(const char* source, bool atDocumentStart, bool allFrames, bool browserWorld)
 +{
 +    if (m_status != B_OK || !source)
 +        return;
-+    WTF::RunLoop::mainSingleton().dispatch([state = m_state, source = copyTextHaiku(source), atDocumentStart, allFrames] {
++    WTF::RunLoop::mainSingleton().dispatch([state = m_state, source = copyTextHaiku(source), atDocumentStart, allFrames, browserWorld] {
 +        auto* page = pageHaiku(state);
 +        if (!page)
 +            return;
 +        WebCore::UserScript script { stringHaiku(source), URL { }, { }, { },
 +            atDocumentStart ? UserScriptInjectionTime::DocumentStart : UserScriptInjectionTime::DocumentEnd,
 +            allFrames ? UserContentInjectedFrames::InjectInAllFrames : UserContentInjectedFrames::InjectInTopFrameOnly };
-+        Ref userScript = API::UserScript::create(WTF::move(script), API::ContentWorld::pageContentWorldSingleton());
++        Ref userScript = API::UserScript::create(WTF::move(script), scriptWorldHaiku(browserWorld));
 +        page->configuration().userContentController().addUserScript(userScript.get(), InjectUserScriptImmediately::No);
 +    });
 +}
@@ -162388,22 +162420,29 @@ index 0000000000000000000000000000000000000000..5cdc55f075430a80d2f8ba658b9b3f26
 +    if (m_status != B_OK)
 +        return;
 +    WTF::RunLoop::mainSingleton().dispatch([state = m_state] {
-+        if (auto* page = pageHaiku(state))
-+            page->configuration().userContentController().removeAllUserScripts(API::ContentWorld::pageContentWorldSingleton());
++        if (auto* page = pageHaiku(state)) {
++            page->configuration().userContentController().removeAllUserScripts(scriptWorldHaiku(false));
++            page->configuration().userContentController().removeAllUserScripts(scriptWorldHaiku(true));
++        }
 +    });
 +}
 +
 +void BWebKitView::AddScriptMessageHandler(const char* name, BMessenger target)
 +{
++    AddScriptMessageHandler(name, target, false);
++}
++
++void BWebKitView::AddScriptMessageHandler(const char* name, BMessenger target, bool browserWorld)
++{
 +    if (m_status != B_OK || !name || !*name)
 +        return;
-+    WTF::RunLoop::mainSingleton().dispatch([state = m_state, name = copyTextHaiku(name), target] {
++    WTF::RunLoop::mainSingleton().dispatch([state = m_state, name = copyTextHaiku(name), target, browserWorld] {
 +        auto* page = pageHaiku(state);
 +        if (!page)
 +            return;
 +        String handlerName = stringHaiku(name);
 +        Ref handler = WebScriptMessageHandler::create(makeUnique<ScriptMessageClientHaiku>(handlerName, target),
-+            handlerName, API::ContentWorld::pageContentWorldSingleton());
++            handlerName, scriptWorldHaiku(browserWorld));
 +        page->configuration().userContentController().addUserScriptMessageHandler(handler.get());
 +    });
 +}
@@ -162413,8 +162452,10 @@ index 0000000000000000000000000000000000000000..5cdc55f075430a80d2f8ba658b9b3f26
 +    if (m_status != B_OK || !name)
 +        return;
 +    WTF::RunLoop::mainSingleton().dispatch([state = m_state, name = copyTextHaiku(name)] {
-+        if (auto* page = pageHaiku(state))
-+            page->configuration().userContentController().removeUserMessageHandlerForName(stringHaiku(name), API::ContentWorld::pageContentWorldSingleton());
++        if (auto* page = pageHaiku(state)) {
++            page->configuration().userContentController().removeUserMessageHandlerForName(stringHaiku(name), scriptWorldHaiku(false));
++            page->configuration().userContentController().removeUserMessageHandlerForName(stringHaiku(name), scriptWorldHaiku(true));
++        }
 +    });
 +}
 +
@@ -162465,15 +162506,27 @@ index 0000000000000000000000000000000000000000..5cdc55f075430a80d2f8ba658b9b3f26
 +    m_state->asksForPasskeys = enabled;
 +}
 +
++void BWebKitView::SetPasskeyRequests(bool enabled, bool verifiesUsers)
++{
++    m_state->asksForPasskeys = enabled;
++    m_state->verifiesPasskeyUsers = verifiesUsers;
++}
++
 +void BWebKitView::AnswerPasskeyRequest(uint64 identifier, int32 account)
 +{
++    AnswerPasskeyRequest(identifier, account, false);
++}
++
++void BWebKitView::AnswerPasskeyRequest(uint64 identifier, int32 account, bool userVerified)
++{
 +#if ENABLE(WEB_AUTHN)
-+    WTF::RunLoop::mainSingleton().dispatch([identifier, account] {
-+        answerPasskeyRequestHaiku(identifier, account);
++    WTF::RunLoop::mainSingleton().dispatch([identifier, account, userVerified] {
++        answerPasskeyRequestHaiku(identifier, account, userVerified);
 +    });
 +#else
 +    UNUSED_PARAM(identifier);
 +    UNUSED_PARAM(account);
++    UNUSED_PARAM(userVerified);
 +#endif
 +}
 +
@@ -212183,10 +212236,10 @@ index 0000000000000000000000000000000000000000..155ba73f40813a5c82f4a2e20d775220
 +#endif // ENABLE(WEB_AUTHN) && PLATFORM(HAIKU)
 diff --git a/Source/WebKit/UIProcess/WebAuthentication/haiku/WebAuthenticatorCoordinatorProxyHaiku.cpp b/Source/WebKit/UIProcess/WebAuthentication/haiku/WebAuthenticatorCoordinatorProxyHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..c2f04a8d1c6a6b4a719fb34ef601efe7ebef75cd
+index 0000000000000000000000000000000000000000..0a93ac658d026b91e3927aa36ac00b4546b21fc3
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/WebAuthentication/haiku/WebAuthenticatorCoordinatorProxyHaiku.cpp
-@@ -0,0 +1,1799 @@
+@@ -0,0 +1,1827 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +// The Web Authentication API on KunanyiOS. It is built because password
@@ -212206,8 +212259,11 @@ index 0000000000000000000000000000000000000000..c2f04a8d1c6a6b4a719fb34ef601efe7
 +// The authenticator makes ES256 (P-256) key pairs with OpenSSL, attests with
 +// "none", and keeps every passkey discoverable (it stores the user handle and
 +// names). The user's confirmation in the browser's own prompt, or the choice
-+// of a passkey in its native autofill menu (conditional mediation), is its
-+// user verification. Passkeys stay on this computer: backup eligibility and
++// of a passkey in its native autofill menu (conditional mediation), is the
++// user's presence (UP); user verification (UV) is claimed only when the host
++// verified the user for that answer (a fingerprint), and requests that
++// require it go elsewhere (or fail) where the host cannot (BWebKitView::
++// SetPasskeyRequests). Passkeys stay on this computer: backup eligibility and
 +// state are not set, and the signature counter is always zero. Each passkey
 +// also has a PRF secret (the prf extension, as CTAP2's hmac-secret) and may
 +// hold a large blob (largeBlob); relying parties' signals hide, show, rename
@@ -212869,6 +212925,11 @@ index 0000000000000000000000000000000000000000..c2f04a8d1c6a6b4a719fb34ef601efe7
 +    // user just signed in with a saved password, and declines otherwise;
 +    // the passkey's flags then claim neither presence nor verification.
 +    bool conditional { false };
++    // The site requires user verification, and the host verified the user
++    // for the answer (a fingerprint): only then is the UV flag set. A click
++    // on the browser's sheet is presence, not verification (#422).
++    bool verificationRequired { false };
++    bool userVerified { false };
 +    // The host was asked (B_WEBKIT_PASSKEY_REQUESTED) and must be told when
 +    // the request goes away without its answer.
 +    bool asked { false };
@@ -213068,7 +213129,7 @@ index 0000000000000000000000000000000000000000..c2f04a8d1c6a6b4a719fb34ef601efe7
 +            // stay clear, as the spec has it for conditional creation.
 +            uint8_t flags = WebAuthn::attestedCredentialDataIncludedFlag;
 +            if (!request->conditional)
-+                flags |= WebAuthn::userPresenceFlag | WebAuthn::userVerifiedFlag;
++                flags |= WebAuthn::userPresenceFlag | (request->userVerified ? WebAuthn::userVerifiedFlag : 0);
 +            auto authData = buildAuthData(String::fromUTF8(request->rpID.c_str()), flags, 0, buildAttestedCredentialData(aaguid, credential, coseKey));
 +            auto attestationObject = buildAttestationObject(WTF::move(authData), String { emptyString() }, { }, AttestationConveyancePreference::None);
 +
@@ -213103,7 +213164,7 @@ index 0000000000000000000000000000000000000000..c2f04a8d1c6a6b4a719fb34ef601efe7
 +void completeGetHaiku(uint64_t identifier, const PasskeyRequestHaiku& request, size_t choice)
 +{
 +    const auto& passkey = request.candidates[choice];
-+    uint8_t flags = WebAuthn::userPresenceFlag | WebAuthn::userVerifiedFlag;
++    uint8_t flags = WebAuthn::userPresenceFlag | (request.userVerified ? WebAuthn::userVerifiedFlag : 0);
 +    auto authData = buildAuthData(String::fromUTF8(request.rpID.c_str()), flags, 0, { });
 +    std::vector<uint8_t> signedData(authData.begin(), authData.end());
 +    signedData.insert(signedData.end(), request.clientDataHash.begin(), request.clientDataHash.end());
@@ -213232,6 +213293,13 @@ index 0000000000000000000000000000000000000000..c2f04a8d1c6a6b4a719fb34ef601efe7
 +{
 +    auto* view = webViewHaiku(page);
 +    return view && view->takesPasskeyRequests();
++}
++
++// The host verifies the user (a fingerprint) before it confirms a passkey.
++static bool hostVerifiesUsersHaiku(WebPageProxy* page)
++{
++    auto* view = webViewHaiku(page);
++    return view && view->verifiesPasskeyUsers();
 +}
 +
 +// Summit's own passkeys are offered for the view.
@@ -213453,7 +213521,7 @@ index 0000000000000000000000000000000000000000..c2f04a8d1c6a6b4a719fb34ef601efe7
 +// Main thread only (BWebKitView::AnswerPasskeyRequest): the user's answer to
 +// a B_WEBKIT_PASSKEY_REQUESTED. account is the passkey chosen (get), 0 to
 +// create one, or negative to decline.
-+void answerPasskeyRequestHaiku(uint64_t identifier, int32_t account)
++void answerPasskeyRequestHaiku(uint64_t identifier, int32_t account, bool userVerified)
 +{
 +    auto found = passkeyRequestsHaiku().find(identifier);
 +    if (found == passkeyRequestsHaiku().end() || found->second.working)
@@ -213469,6 +213537,11 @@ index 0000000000000000000000000000000000000000..c2f04a8d1c6a6b4a719fb34ef601efe7
 +    // confirm.
 +    if (!request.platform)
 +        return decline(notAllowed("The user declined."_s));
++    // A site that requires verification is not told a click verified the
++    // user.
++    if (request.verificationRequired && !userVerified && !(request.create && request.conditional))
++        return decline(notAllowed("Summit could not verify the user, which the site requires."_s));
++    request.userVerified = userVerified;
 +    // The user chose Summit's passkey: the keys stop (they are told to
 +    // cancel what they were asked).
 +    request.securityKeys = nullptr;
@@ -213538,6 +213611,7 @@ index 0000000000000000000000000000000000000000..c2f04a8d1c6a6b4a719fb34ef601efe7
 +    request.handler = WTF::move(handler);
 +    request.create = true;
 +    request.conditional = conditional;
++    request.verificationRequired = options.authenticatorSelection && options.authenticatorSelection->userVerification == UserVerificationRequirement::Required;
 +    request.rpID = utf8Haiku(options.rp.id);
 +    request.origin = utf8Haiku(frameInfo.securityOrigin.toString());
 +    request.clientDataJSON = buildClientDataJson(ClientDataType::Create, options.challenge, frameInfo.securityOrigin.securityOrigin(), WebAuthn::Scope::SameOrigin);
@@ -213622,6 +213696,7 @@ index 0000000000000000000000000000000000000000..c2f04a8d1c6a6b4a719fb34ef601efe7
 +    request.handler = WTF::move(handler);
 +    request.create = false;
 +    request.conditional = mediation == MediationRequirement::Conditional;
++    request.verificationRequired = options.userVerification == UserVerificationRequirement::Required;
 +    request.rpID = utf8Haiku(options.rpId);
 +    request.origin = utf8Haiku(frameInfo.securityOrigin.toString());
 +    // A frame of another origin: clientDataJSON says so (crossOrigin) and
@@ -213722,7 +213797,11 @@ index 0000000000000000000000000000000000000000..c2f04a8d1c6a6b4a719fb34ef601efe7
 +    std::optional<AuthenticatorAttachment> attachment;
 +    if (options.authenticatorSelection)
 +        attachment = options.authenticatorSelection->authenticatorAttachment;
-+    bool platform = platformOffered && es256 && attachment != AuthenticatorAttachment::CrossPlatform;
++    // Where the host cannot verify the user, a site that requires it gets
++    // no passkey of Summit's (a security key verifies with its PIN).
++    const bool verificationRequired = options.authenticatorSelection && options.authenticatorSelection->userVerification == UserVerificationRequirement::Required;
++    bool platform = platformOffered && es256 && attachment != AuthenticatorAttachment::CrossPlatform
++        && (!verificationRequired || conditional || hostVerifiesUsersHaiku(page.get()));
 +    bool securityKeys = securityKeysOffered && attachment != AuthenticatorAttachment::Platform;
 +    if (!platform && !securityKeys) {
 +        if (platformOffered && !es256 && attachment != AuthenticatorAttachment::CrossPlatform)
@@ -213802,7 +213881,8 @@ index 0000000000000000000000000000000000000000..c2f04a8d1c6a6b4a719fb34ef601efe7
 +    // authenticators ("internal", as Summit's passkeys say) no security key.
 +    // Summit's passkeys are looked up by ID whatever transports the list
 +    // names, as before security keys.
-+    bool platform = platformOffered && options.authenticatorAttachment != AuthenticatorAttachment::CrossPlatform;
++    bool platform = platformOffered && options.authenticatorAttachment != AuthenticatorAttachment::CrossPlatform
++        && (options.userVerification != UserVerificationRequirement::Required || hostVerifiesUsersHaiku(page.get()));
 +    bool securityKeys = securityKeysOffered && options.authenticatorAttachment != AuthenticatorAttachment::Platform
 +        && allowListAcceptsHaiku(options.allowCredentials, AuthenticatorTransport::Usb);
 +    if (!platform && !securityKeys) {
@@ -213828,7 +213908,8 @@ index 0000000000000000000000000000000000000000..c2f04a8d1c6a6b4a719fb34ef601efe7
 +
 +void WebAuthenticatorCoordinatorProxy::isUserVerifyingPlatformAuthenticatorAvailable(IPC::Untrusted<SecurityOriginData>&&, QueryCompletionHandler&& handler)
 +{
-+    handler(takesPasskeyRequestsHaiku(m_webPageProxy.get()));
++    // Only where the host verifies the user (a fingerprint), not a click.
++    handler(takesPasskeyRequestsHaiku(m_webPageProxy.get()) && hostVerifiesUsersHaiku(m_webPageProxy.get()));
 +}
 +
 +// The passkeys are offered in the sign-in field's autofill: the host shows
@@ -213851,7 +213932,7 @@ index 0000000000000000000000000000000000000000..c2f04a8d1c6a6b4a719fb34ef601efe7
 +        { "conditionalGet"_s, platform },
 +        { "hybridTransport"_s, false },
 +        { "passkeyPlatformAuthenticator"_s, platform },
-+        { "userVerifyingPlatformAuthenticator"_s, platform },
++        { "userVerifyingPlatformAuthenticator"_s, platform && hostVerifiesUsersHaiku(m_webPageProxy.get()) },
 +        { "relatedOrigins"_s, platform && relatedOriginsEnabledHaiku() },
 +        { "signalAllAcceptedCredentials"_s, platform },
 +        { "signalCurrentUserDetails"_s, platform },
@@ -226698,10 +226779,10 @@ index 0000000000000000000000000000000000000000..638c14c0e12f050e1731766bb41fb0f6
 +} // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/haiku/WebView.cpp b/Source/WebKit/UIProcess/haiku/WebView.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..eae0e58a275721813dff7a6296f369377147b047
+index 0000000000000000000000000000000000000000..6d5129f6e09f7bf303de97ece110d161dd15f9c2
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/haiku/WebView.cpp
-@@ -0,0 +1,4009 @@
+@@ -0,0 +1,4018 @@
 +/*
 + * Copyright (C) 2013 Intel Corporation. All rights reserved.
 + *
@@ -229506,7 +229587,16 @@ index 0000000000000000000000000000000000000000..eae0e58a275721813dff7a6296f36937
 +        return;
 +    const auto& state = m_page->pageLoadState();
 +    BMessage message(what);
-+    message.AddString("url", state.activeURL().string().utf8().legacyCStringPointer());
++    // A navigation the page started itself shows its address only once it
++    // commits: until then the old document is on screen, and a load meant to
++    // stall would put another site's address over it. Those the browser
++    // asked for (typed, bookmarks, history, reload) show theirs at once, as
++    // in the GLib ports (webkitWebViewWillStartLoad).
++    const bool browserLoad = !state.pendingAPIRequestURL().isNull()
++        || (m_state->load.identified && m_state->nativeNavigationIdentifier
++            && m_state->load.navigationIdentifier == m_state->nativeNavigationIdentifier->toUInt64());
++    const URL& shownURL = state.isProvisional() && !browserLoad && state.unreachableURL().isEmpty() ? state.url() : state.activeURL();
++    message.AddString("url", shownURL.string().utf8().legacyCStringPointer());
 +    message.AddString("title", state.title().utf8().legacyCStringPointer());
 +    message.AddBool("loading", state.isLoading());
 +    message.AddDouble("progress", state.estimatedProgress());
@@ -231651,10 +231741,10 @@ index 0000000000000000000000000000000000000000..ed114359b0447e06d0975f96db3d04d4
 +} // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/haiku/WebViewPrivate.h b/Source/WebKit/UIProcess/haiku/WebViewPrivate.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..47303eb75aab621131d285212bba0a6eef4abd71
+index 0000000000000000000000000000000000000000..d920a9d4e95236c5299b47f6f66b17c0c0530d48
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/haiku/WebViewPrivate.h
-@@ -0,0 +1,272 @@
+@@ -0,0 +1,273 @@
 +/*
 +   Copyright (C) 2014 Haiku, inc.
 +
@@ -231724,6 +231814,7 @@ index 0000000000000000000000000000000000000000..47303eb75aab621131d285212bba0a6e
 +    void notifyWebAuthnUnhandled(bool create);
 +    // The host asks the user about passkeys (BWebKitView::SetPasskeyRequests).
 +    bool takesPasskeyRequests() const { return !m_state->closed && m_state->asksForPasskeys; }
++    bool verifiesPasskeyUsers() const { return takesPasskeyRequests() && m_state->verifiesPasskeyUsers; }
 +    // Sends a B_WEBKIT_PASSKEY_REQUESTED with "view" added. False when the
 +    // host takes no passkey requests or cannot be reached.
 +    bool sendPasskeyRequest(BMessage&);
@@ -231929,10 +232020,10 @@ index 0000000000000000000000000000000000000000..47303eb75aab621131d285212bba0a6e
 +} // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/haiku/WebViewStateHaiku.h b/Source/WebKit/UIProcess/haiku/WebViewStateHaiku.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..f4a7643ebdde2a2bb1190640d469d403ba6c87a7
+index 0000000000000000000000000000000000000000..36c6066bb758f9f43484447c1fdceff3b625db07
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/haiku/WebViewStateHaiku.h
-@@ -0,0 +1,293 @@
+@@ -0,0 +1,296 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#pragma once
@@ -232087,6 +232178,9 @@ index 0000000000000000000000000000000000000000..f4a7643ebdde2a2bb1190640d469d403
 +    // The host asks the user about passkeys, Summit's own WebAuthn
 +    // authenticator (BWebKitView::SetPasskeyRequests).
 +    std::atomic<bool> asksForPasskeys { false };
++    // The host verifies the user (a fingerprint) before it confirms a
++    // passkey: only then are its passkeys user-verifying.
++    std::atomic<bool> verifiesPasskeyUsers { false };
 +    const std::shared_ptr<JavaScriptDialogRequestsHaiku> dialogs { std::make_shared<JavaScriptDialogRequestsHaiku>() };
 +    std::shared_ptr<WebViewContextHaiku> context;
 +    // Where on the screen the page goes when the view's window is a direct
@@ -232206,7 +232300,7 @@ index 0000000000000000000000000000000000000000..f4a7643ebdde2a2bb1190640d469d403
 +// Main thread only. Answers a B_WEBKIT_PASSKEY_REQUESTED identifier: the
 +// passkey chosen (get), 0 to create one, or negative to decline
 +// (WebAuthenticatorCoordinatorProxyHaiku.cpp).
-+void answerPasskeyRequestHaiku(uint64_t identifier, int32_t account);
++void answerPasskeyRequestHaiku(uint64_t identifier, int32_t account, bool userVerified = false);
 +// Main thread only. Answers a security key's question about a
 +// B_WEBKIT_PASSKEY_REQUESTED identifier: its PIN or a new PIN (pin), or the
 +// passkey chosen among the key's (account).
