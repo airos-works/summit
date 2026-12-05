@@ -80,8 +80,12 @@ android {
   }
 }
 
+// Java 17 bytecode, compiled by the JDK that runs Gradle (no toolchain: a
+// missing one would be downloaded unverified, #482).
 kotlin {
-  jvmToolchain(17)
+  compilerOptions {
+    jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+  }
 }
 
 // The content blocker's built-in lists, scriptlets and scripts (resources/content-blocker, as air/OS's Summit.rdef

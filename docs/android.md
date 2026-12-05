@@ -145,6 +145,53 @@ O=air/OS, RSA 4096, valid to 2054, certificate SHA-256
 `f363ff5b…79a009`); the keystore and its passwords are on the build server in
 `/data3/airos/summit-android/signing/` (mode 700, never in the repository).
 
+Since 6 Dec 2026 (#482) the signing is a job of its own (`sign` in
+`.github/workflows/android.yml`) on a fresh GitHub-hosted runner: it gets only
+the unsigned files the build job uploaded, installs build tools 36.0.0 with
+`sdkmanager` (`ci-sign.sh` uses the version it is told, never "the newest" of
+a shared SDK) and is the only job that sees the key's secrets. Nothing the
+build runs (cerbero, Gradle plugins, the engine's build) can reach them any
+more. The build job has read-only repository access; publishing runs in the
+signing job. Actions are pinned by commit, and the workflow inputs reach the
+scripts through `env:`, not by interpolation into the script.
+
+**Gradle dependencies are verified** (#482): `android/gradle/verification-metadata.xml`
+holds the SHA-256 of every plugin and library the build resolves (about 400
+components), and Gradle refuses one that does not match. No JDK is downloaded
+(`org.gradle.java.installations.auto-download=false`; the foojay toolchain
+resolver is gone and Kotlin targets Java 17 bytecode with the JDK that runs
+Gradle). After changing a dependency or plugin version, regenerate the file
+where the Android build runs (the SDK on .97) and review the diff:
+
+    cd android && ./gradlew --write-verification-metadata sha256 \
+        :app:assembleRelease :app:bundleRelease :app:assembleDebug
+
+(A full build: tasks that do not run do not resolve their dependencies.)
+
+**Owner steps still open (#482): a side-load key off the build server.** The
+published APKs carry the upload key, which is the permanent identity of every
+side-loaded install. To take it out of the reach of the build server:
+
+1. Delete the keystore copy on the build server
+   (`/data3/airos/summit-android/signing/`) once a copy is kept offline; CI
+   needs only the repository secrets.
+2. Make a side-load key on an offline computer (or a hardware token that
+   keytool can use), never on a shared machine:
+   `keytool -genkeypair -keystore summit-sideload.p12 -storetype PKCS12 -alias sideload -keyalg RSA -keysize 4096 -validity 10000 -dname "CN=Summit Browser, O=air/OS"`.
+3. Rotate the side-loaded identity to it with an APK Signature Scheme v3
+   lineage (once; the upload key signs the lineage, so existing installs
+   accept updates signed by the new key):
+   `apksigner rotate --out summit-sideload.lineage --old-signer --ks upload.p12 --new-signer --ks summit-sideload.p12`.
+4. For each side-load release, on the offline computer: download the
+   unsigned APKs (the run's `summit-android-unsigned` artifact), zipalign
+   them (`zipalign -P 16 -f 4`) and sign with both and the lineage:
+   `apksigner sign --ks upload.p12 --next-signer --ks summit-sideload.p12 --lineage summit-sideload.lineage --out summit-…-release.apk aligned.apk`,
+   then upload them to the release. CI keeps signing the Play bundle with the
+   upload key only.
+
+Play installs and side-loaded installs still cannot update each other: Play
+re-signs with Google's app signing key.
+
 **Published builds.** A build of `main` is published by
 `tools/android/ci-publish.sh` to the rolling GitHub release `latest-android`
 (recreated each time, tag on the built commit): the universal APK (every ABI,

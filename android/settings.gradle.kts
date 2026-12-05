@@ -26,10 +26,6 @@ dependencyResolutionManagement {
   }
 }
 
-plugins {
-  id("org.gradle.toolchains.foojay-resolver-convention") version "1.0.0"
-}
-
 rootProject.name = "Summit"
 
 // The engine's Android embedding (Igalia's WPE Android "wpeview", LGPL 2.1).

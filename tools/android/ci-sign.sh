@@ -27,8 +27,11 @@ fi
 : "${SUMMIT_UPLOAD_KEYSTORE_PASSWORD:?}" "${SUMMIT_UPLOAD_KEY_ALIAS:?}"
 export SUMMIT_UPLOAD_KEY_PASSWORD="${SUMMIT_UPLOAD_KEY_PASSWORD:-$SUMMIT_UPLOAD_KEYSTORE_PASSWORD}"
 
-# The newest build tools of the SDK.
-BUILD_TOOLS="$(ls -d "${ANDROID_HOME:?}"/build-tools/* | sort -V | tail -n 1)"
+# A named version of the SDK's build tools (#482), not whatever is newest in
+# a shared SDK (CI installs it with sdkmanager before signing).
+SUMMIT_BUILD_TOOLS_VERSION="${SUMMIT_BUILD_TOOLS_VERSION:-36.0.0}"
+BUILD_TOOLS="${ANDROID_HOME:?}/build-tools/$SUMMIT_BUILD_TOOLS_VERSION"
+[ -x "$BUILD_TOOLS/apksigner" ] || { echo "ci-sign: no build tools $SUMMIT_BUILD_TOOLS_VERSION in $ANDROID_HOME" >&2; exit 1; }
 
 keystore="${SUMMIT_UPLOAD_KEYSTORE_FILE:-}"
 cleanup() { :; }

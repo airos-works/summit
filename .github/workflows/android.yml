@@ -9,7 +9,10 @@
 # user must be able to run the SDK's tools: the NDK installer leaves its
 # executables without o+x (`find SDK -type f -perm -u+x ! -perm -o+x -exec chmod go+x {} +`).
 # Release APKs and the app bundle are signed with Summit's upload key from the
-# repository's secrets (tools/android/ci-sign.sh; Play App Signing re-signs them).
+# repository's secrets (tools/android/ci-sign.sh; Play App Signing re-signs them)
+# in a job of their own on GitHub's runner, which gets only the finished files:
+# the key never reaches the build machine, nor code the build runs (#482).
+# Actions are pinned by commit.
 #
 # Nightly, or by hand. The runner is the build server at 192.168.1.97 (56 cores),
 # not the machine air/OS's builds use, so the two never compete for memory.
@@ -46,9 +49,11 @@ jobs:
     runs-on: [self-hosted, airos-android]
     timeout-minutes: 720
     permissions:
-      contents: write
+      contents: read
+    outputs:
+      built: ${{ steps.published.outputs.skip != '1' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Published already
         id: published
         if: github.event_name == 'schedule'
@@ -62,25 +67,51 @@ jobs:
           fi
       - name: Build
         if: steps.published.outputs.skip != '1'
-        run: tools/android/ci-build-apk.sh "$RUNNER_TEMP/apk" ${{ inputs.abis || 'arm64 x86_64' }}
-      - name: Sign
-        if: steps.published.outputs.skip != '1'
         env:
+          ABIS: ${{ inputs.abis || 'arm64 x86_64' }}
+        # ABIS unquoted on purpose: one argument per ABI.
+        run: tools/android/ci-build-apk.sh "$RUNNER_TEMP/apk" $ABIS
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: steps.published.outputs.skip != '1'
+        with:
+          name: summit-android-unsigned
+          path: ${{ runner.temp }}/apk
+          retention-days: 2
+
+  # The upload key's secrets only here, on a fresh GitHub runner that runs
+  # nothing of the build: it signs the files the build job left.
+  sign:
+    needs: apk
+    if: needs.apk.outputs.built == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: summit-android-unsigned
+          path: ${{ runner.temp }}/apk
+      - name: Build tools
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "build-tools;36.0.0" > /dev/null
+      - name: Sign
+        env:
+          SUMMIT_BUILD_TOOLS_VERSION: '36.0.0'
           SUMMIT_UPLOAD_KEYSTORE: ${{ secrets.SUMMIT_UPLOAD_KEYSTORE }}
           SUMMIT_UPLOAD_KEYSTORE_PASSWORD: ${{ secrets.SUMMIT_UPLOAD_KEYSTORE_PASSWORD }}
           SUMMIT_UPLOAD_KEY_ALIAS: ${{ secrets.SUMMIT_UPLOAD_KEY_ALIAS }}
           SUMMIT_UPLOAD_KEY_PASSWORD: ${{ secrets.SUMMIT_UPLOAD_KEY_PASSWORD }}
-        run: |
-          export ANDROID_HOME="$SUMMIT_ANDROID_SDK_DIR/sdk" PATH="$SUMMIT_ANDROID_SDK_DIR/jdk/bin:$PATH"
-          tools/android/ci-sign.sh "$RUNNER_TEMP/apk"
-      - uses: actions/upload-artifact@v4
-        if: steps.published.outputs.skip != '1'
+        # The runner image's SDK (ANDROID_HOME) and JDK, the build tools of
+        # the version named here.
+        run: tools/android/ci-sign.sh "$RUNNER_TEMP/apk"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: summit-android-apks
           path: ${{ runner.temp }}/apk
       - name: Publish release and README links
         id: publish
-        if: steps.published.outputs.skip != '1' && github.ref == 'refs/heads/main'
+        if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: tools/android/ci-publish.sh "$RUNNER_TEMP/apk"
