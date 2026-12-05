@@ -39,9 +39,25 @@ All on by default:
   (off: links to and from it keep them), and **When its tabs close:** Default
   / Forget this site / Keep it (stay signed in).
 - **Forget This Site…** (also in the tab menu): asks, then removes the site's
-  cookies, storage and cache from the profile and every container, its pages
-  in History, its typed form values, and its permissions and protection
-  choices. Saved passwords stay. Its open tabs reload.
+  cookies, storage (the origin private file system too), cache, camera and
+  microphone id salts, HTTP sign-ins of the session and tracking prevention's
+  records from the profile and every container, its pages in History, its
+  typed form values, its permissions and protection choices, its zoom,
+  certificate exceptions, icons, downloads list entries, link handlers it
+  registered or was refused, "always open in the application" choices, "never
+  save passwords" and "never translate" entries and its rows in the privacy
+  statistics, and the same records from `profile.json`'s backup copies
+  (#424-#426; `Profile::ForgetSite()`, whose test fails when `profile.json`
+  gains a field not sorted into per-site or not). Saved passwords, bookmarks,
+  the reading list and web apps stay. Its open tabs reload.
+- Clearing site data also removes those salts, sign-ins and tracking
+  prevention's records (`B_WEBKIT_DATA_TRACKING_RECORDS`); Clear History
+  removes tracking prevention's records (they list the sites visited and
+  used), for the time range chosen. Every clearing of history also rewrites
+  `profile.json.1` and the daily `profile-backup-DATE.json` copies without
+  what was cleared, deletes `profile.damaged-*.json` copies (and any older than
+  a week at start), and removes the pages written from history (History,
+  Privacy Report, smart folders, feed previews) (#425).
 
 ### Copy Clean Link
 

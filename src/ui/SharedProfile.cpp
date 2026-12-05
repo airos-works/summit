@@ -244,19 +244,21 @@ void SharedProfile::ClearHistory(const BMessenger& sender, bool notifyExtensions
     }
     std::string error;
     Save(error);
+    ScrubCopies([](Profile& profile) { profile.history.clear(); });
     const auto directory = fPath.parent_path();
     std::error_code ignored;
     // The History page and the Privacy Report are rewritten whenever they
     // are opened; until then they would still list what was just cleared.
-    std::filesystem::remove(directory / "Pages" / "history.html", ignored);
-    std::filesystem::remove(directory / "Pages" / "privacy-report.html", ignored);
+    RemoveHistoryPages();
     for (auto entry = std::filesystem::directory_iterator(directory / "Favicons", ignored);
         !ignored && entry != std::filesystem::directory_iterator(); entry.increment(ignored)) {
         const auto name = entry->path().filename().string();
         if (name.size() > 4 && name.ends_with(".png") && !keep.contains(name.substr(0, name.size() - 4)))
             std::filesystem::remove(entry->path(), ignored);
     }
-    Announce(kHistoryChanged | kHistoryCleared | kIconsCleared, sender);
+    BMessage details;
+    details.AddInt64("history_since", 0);
+    Announce(kHistoryChanged | kHistoryCleared | kIconsCleared, sender, std::string(), &details);
     if (notifyExtensions && fHistoryRemovedHook) fHistoryRemovedHook(true, {});
 }
 
@@ -275,10 +277,11 @@ void SharedProfile::ForgetHistorySince(int64_t since, const BMessenger& sender)
     if (!removed.empty() && fHistoryRemovedHook) fHistoryRemovedHook(false, removed);
     std::string error;
     Save(error);
-    std::error_code ignored;
-    std::filesystem::remove(fPath.parent_path() / "Pages" / "history.html", ignored);
-    std::filesystem::remove(fPath.parent_path() / "Pages" / "privacy-report.html", ignored);
-    Announce(kHistoryChanged | kHistoryCleared, sender);
+    ScrubCopies([since](Profile& profile) { profile.ForgetVisitsSince(since); });
+    RemoveHistoryPages();
+    BMessage details;
+    details.AddInt64("history_since", since);
+    Announce(kHistoryChanged | kHistoryCleared, sender, std::string(), &details);
 }
 
 void SharedProfile::ForgetSiteHistory(const std::string& site, const BMessenger& sender)
@@ -296,9 +299,59 @@ void SharedProfile::ForgetSiteHistory(const std::string& site, const BMessenger&
     if (!removed.empty() && fHistoryRemovedHook) fHistoryRemovedHook(false, removed);
     std::string error;
     Save(error);
-    std::error_code ignored;
-    std::filesystem::remove(fPath.parent_path() / "Pages" / "history.html", ignored);
+    ScrubCopies([site](Profile& profile) { profile.ForgetSiteHistory(site); });
+    RemoveHistoryPages();
     Announce(kHistoryChanged | kHistoryCleared, sender);
+}
+
+void SharedProfile::ForgetSite(const std::string& site, const BMessenger& sender)
+{
+    if (site.empty()) return;
+    PrivacyStatsService::Shared().ForgetSite(site);
+    {
+        std::lock_guard lock(fMutex);
+        std::erase_if(fPrivateZoom, [&](const auto& entry) { return RegistrableDomain(entry.first) == site; });
+        if (fProfile.ForgetSite(site)) {
+            ++fRevision;
+            fUnsavedOtherChanges = true;
+        }
+    }
+    std::string error;
+    Save(error);
+    ScrubCopies([site](Profile& profile) {
+        profile.ForgetSiteHistory(site);
+        profile.ForgetSite(site);
+        std::erase_if(profile.trustedCertificates, [&](const auto& certificate) { return RegistrableDomain(certificate.host) == site; });
+    });
+    // Its icons (named by host, FaviconKey()).
+    std::error_code ignored;
+    for (auto entry = std::filesystem::directory_iterator(fPath.parent_path() / "Favicons", ignored);
+        !ignored && entry != std::filesystem::directory_iterator(); entry.increment(ignored)) {
+        const auto name = entry->path().filename().string();
+        if (name.size() > 4 && name.ends_with(".png") && RegistrableDomain(name.substr(0, name.size() - 4)) == site)
+            std::filesystem::remove(entry->path(), ignored);
+    }
+    RemoveHistoryPages();
+    Announce(kSettingsChanged | kShieldsChanged | kIconsCleared, sender);
+}
+
+void SharedProfile::ScrubCopies(const std::function<void(Profile&)>& removal)
+{
+    std::lock_guard saving(fSaveMutex);
+    Profile::ScrubBackups(fPath, removal);
+}
+
+void SharedProfile::RemoveHistoryPages() const
+{
+    const auto pages = fPath.parent_path() / "Pages";
+    std::error_code ignored;
+    for (auto entry = std::filesystem::directory_iterator(pages, ignored);
+        !ignored && entry != std::filesystem::directory_iterator(); entry.increment(ignored)) {
+        const auto name = entry->path().filename().string();
+        if (name == "history.html" || name == "privacy-report.html" || name.starts_with("bookmarks-query-")
+            || (name.starts_with("feed-") && name.ends_with(".html")))
+            std::filesystem::remove(entry->path(), ignored);
+    }
 }
 
 void SharedProfile::ForgetHistoryOf(const std::function<bool(const std::string& url)>& selected, int64_t since, const BMessenger& sender)
@@ -321,8 +374,14 @@ void SharedProfile::ForgetHistoryOf(const std::function<bool(const std::string& 
     }
     std::string error;
     Save(error);
-    std::error_code ignored;
-    std::filesystem::remove(fPath.parent_path() / "Pages" / "history.html", ignored);
+    ScrubCopies([selected, since](Profile& profile) {
+        if (since <= 0) std::erase_if(profile.history, [&](const PageRecord& page) { return selected(page.url); });
+        else {
+            std::vector<std::string> removed;
+            profile.ForgetVisitsBetween(since * 1000000, std::numeric_limits<int64_t>::max(), removed, selected);
+        }
+    });
+    RemoveHistoryPages();
     Announce(kHistoryChanged | kHistoryCleared, sender);
     if (!removed.empty() && fHistoryRemovedHook) fHistoryRemovedHook(false, removed);
 }

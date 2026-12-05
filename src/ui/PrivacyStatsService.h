@@ -34,6 +34,8 @@ public:
     // Clear History (SharedProfile): the days from since on (seconds since
     // the epoch), or all of them (since <= 0).
     void ForgetSince(int64 since);
+    // Forget This Site (#426).
+    void ForgetSite(const std::string& site);
 
     // The start page's card and the Privacy Report.
     PrivacyStats::Totals Totals();

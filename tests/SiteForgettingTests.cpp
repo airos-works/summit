@@ -1,5 +1,10 @@
 #include "core/SiteForgetting.h"
+#include "core/PrivacyStats.h"
+#include "core/Profile.h"
+#include <filesystem>
+#include <fstream>
 #include <iostream>
+#include <unistd.h>
 
 using namespace summit::forgetting;
 
@@ -46,10 +51,100 @@ int main()
     bounces.Expire(900 + Bounces::kInteractionSeconds + 1);
     Expect(!bounces.InteractedWith("signin.example"), "interactions expire");
 
-    Expect(QuitDataTypes({}) == 0 && QuitDataTypes({ "cache" }) == 2 && QuitDataTypes({ "cookies" }) == (1 | 4 | 8 | 16),
+    Expect(QuitDataTypes({}) == 0 && QuitDataTypes({ "cache" }) == 2 && QuitDataTypes({ "cookies" }) == (1 | 4 | 8 | 16 | 32)
+            && QuitDataTypes({ "history" }) == 32,
         "quit data types");
     Expect(SitesToClear({ "a.example", "mail.kept.example", "kept.example", "b.co.uk" }, { "kept.example" })
             == std::vector<std::string>({ "a.example", "b.co.uk" }), "kept sites stay");
+
+    // Forget This Site (#426): every field of profile.json is either a
+    // per-site record Profile::ForgetSite() (or the history, or the caller for
+    // certificate exceptions) removes, or not about sites. A new field fails
+    // here until it is put in one list or the other.
+    const std::set<std::string> perSite = { "history", "siteZoom", "trustedCertificates", "sitePermissions", "crossSiteCookieSites",
+        "contentBlockingOff", "siteShields", "fingerprintingOff", "protocolHandlers", "declinedProtocolHandlers", "passwordNever",
+        "translation", "externalApplications" };
+    const std::set<std::string> notPerSite = { "version", "windows", "tabs", "selected", "bookmarks", "bookmarkTree", "readingList", "homeURL",
+        "showBookmarksBar", "showVpnButton", "spellingLanguage", "zoomTextOnly", "caretBrowsing", "reduceMotion", "increaseContrast",
+        "minimumFontSize", "overrideColors", "unloadWhenMemoryIsLow", "restoreSession", "backgroundNotifications", "interfaceStyle",
+        "searchEngine", "userAgent", "unpinnedExtensions", "preventCrossSiteTracking", "httpsFirst", "contentBlocking",
+        "contentBlockingNoticeShown", "fingerprintingProtection", "showPrivacyStats", "removeTrackingParameters",
+        "skipTrackingRedirects", "skipAMP", "forgetBounceTrackers", "forgetSitesOnClose", "clearOnQuit", "network",
+        "containerProxies", "mcp", "savePasswords", "autoFill", "autoFillAddresses", "formHistory", "spellChecking", "autoplay",
+        "webApps", "updates", "privateWindows" };
+    const auto directory = std::filesystem::temp_directory_path() / ("summit-forget-test-" + std::to_string(getpid()));
+    std::filesystem::create_directories(directory);
+    const auto path = directory / "profile.json";
+    {
+        summit::Profile empty;
+        std::string error;
+        Expect(empty.Save(path, error, 1700000000), "profile saved: " + error);
+        std::ifstream file(path);
+        const auto saved = nlohmann::json::parse(file);
+        for (const auto& [key, value] : saved.items())
+            Expect(perSite.count(key) || notPerSite.count(key), "profile.json field \"" + key + "\" is classified for Forget This Site");
+    }
+    {
+        summit::Profile profile;
+        profile.siteZoom = { { "www.example.com", 1.5 }, { "other.org", 2 } };
+        profile.sitePermissions["camera"] = { { "https://a.example.com", true }, { "https://other.org", false } };
+        profile.siteShields["example.com"] = {};
+        profile.crossSiteCookieSites = { "example.com" };
+        profile.contentBlockingOff = { "example.com" };
+        profile.fingerprintingOff = { "example.com", "other.org" };
+        profile.passwordNever = { "https://login.example.com" };
+        profile.translation.neverSites = { "example.com" };
+        profile.protocolHandlers["web+x"] = { "web", "https://example.com/?u=%s", "https://example.com" };
+        profile.protocolHandlers["mailto"] = { "app", "/bin/mail", "" };
+        profile.declinedProtocolHandlers["web+y"] = { "https://www.example.com/?%s" };
+        Expect(profile.AllowExternalApplication("zoommtg", "https://us02web.example.com", true)
+                && profile.AllowExternalApplication("zoommtg", "https://other.org", true)
+                && !profile.AllowExternalApplication("http", "https://other.org", true)
+                && !profile.AllowExternalApplication("magnet", "https://other.org/path", true), "external applications per site (#437)");
+        Expect(profile.ExternalApplicationAllowed("zoommtg", "https://other.org")
+                && !profile.ExternalApplicationAllowed("zoommtg", "https://third.net"), "allowed per site only");
+        Expect(profile.ForgetSite("example.com"), "forgetting changed the profile");
+        Expect(profile.siteZoom.size() == 1 && profile.siteZoom.count("other.org"), "zoom forgotten");
+        Expect(profile.sitePermissions["camera"].size() == 1, "permissions forgotten");
+        Expect(profile.siteShields.empty() && profile.crossSiteCookieSites.empty() && profile.contentBlockingOff.empty()
+                && profile.fingerprintingOff.size() == 1, "protection choices forgotten");
+        Expect(profile.passwordNever.empty() && profile.translation.neverSites.empty(), "never-save and never-translate forgotten");
+        Expect(profile.protocolHandlers.size() == 1 && profile.declinedProtocolHandlers.empty(), "the site's handlers forgotten");
+        Expect(profile.externalApplications["zoommtg"] == std::set<std::string>({ "https://other.org" }), "external application forgotten");
+        Expect(!profile.ForgetSite("example.com"), "nothing left to forget");
+    }
+    // Backup copies (#425): a clearing reaches them too.
+    {
+        summit::Profile profile;
+        summit::PageRecord page;
+        page.url = "https://secret.example/";
+        page.title = "Secret";
+        Expect(profile.Visit(page, 1700000000), "visit");
+        std::string error;
+        Expect(profile.Save(path, error, 1700000000), "save with history");
+        Expect(profile.Save(path, error, 1700000100), "second save keeps a copy");
+        const auto damaged = directory / "profile.damaged-2023-11-14-221320.json";
+        std::ofstream(damaged) << "{ \"history\": [\"https://secret.example/\"";
+        Expect(summit::Profile::Backups(path).size() >= 2, "copies kept");
+        profile.history.clear();
+        Expect(profile.Save(path, error, 1700000200), "cleared save");
+        summit::Profile::ScrubBackups(path, [](summit::Profile& copy) { copy.history.clear(); });
+        for (const auto& entry : std::filesystem::directory_iterator(directory)) {
+            std::ifstream file(entry.path());
+            const std::string text((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+            Expect(text.find("secret.example") == std::string::npos, "cleared history gone from " + entry.path().filename().string());
+        }
+        Expect(!std::filesystem::exists(damaged), "damaged copy removed");
+    }
+    std::filesystem::remove_all(directory);
+    {
+        summit::PrivacyStats stats;
+        stats.RecordBlocked(1700000000, "https://tracker.net/x.js", "https://www.example.com/", true, "script");
+        stats.RecordBlocked(1700000000, "https://tracker.net/y.js", "https://other.org/", true, "script");
+        Expect(stats.ForgetSite("example.com") && !stats.ForgetSite("example.com"), "privacy statistics forget a site");
+        const auto report = stats.MakeReport(1700000000, 10);
+        Expect(report.trackers.size() == 1 && report.trackers[0].sites == 1, "tracker seen on the other site only");
+    }
 
     if (failures) {
         std::cerr << failures << " failure(s)\n";

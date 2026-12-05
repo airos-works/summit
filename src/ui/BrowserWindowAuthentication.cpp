@@ -8,6 +8,7 @@
 #include "PasskeyPrompt.h"
 #include "FingerprintReader.h"
 #include "BrowserWindow.h"
+#include "core/Address.h"
 #include "FeatureMessages.h"
 #include "PasswordStore.h"
 #include "SharedProfile.h"
@@ -85,7 +86,8 @@ void BrowserWindow::AuthenticationRequested(const BMessage& message)
         if (auto known = fAuthenticationUsers.find(AuthenticationSpace(request)); known != fAuthenticationUsers.end())
             request.user = known->second;
     std::fprintf(stderr, "Summit: %s asks for a name and password (%s, realm \"%s\", %d refused)\n",
-        DisplayHost(request).c_str(), request.scheme.c_str(), request.realm.c_str(), static_cast<int>(request.failures));
+        LogAddress(DisplayHost(request), fPrivate).c_str(), request.scheme.c_str(), LogAddress(request.realm, fPrivate).c_str(),
+        static_cast<int>(request.failures));
     // Private windows neither fill in nor save passwords. The key store may
     // wait for the user (to allow Summit, or unlock the keyring): it is asked
     // on a thread of its own, never the window's.
@@ -304,13 +306,13 @@ void BrowserWindow::PasskeyRequested(const BMessage& message)
         for (int32 i = 0; message.FindString("account_name", i, &name) == B_OK; ++i)
             request.accounts.emplace_back(name, message.GetString("account_display_name", i, ""));
         std::fprintf(stderr, "Summit: %s offers %zu passkey%s for %s in its sign-in field (request %llu)\n",
-            message.GetString("origin", ""), request.accounts.size(), request.accounts.size() == 1 ? "" : "s",
-            request.site.c_str(), static_cast<unsigned long long>(identifier));
+            LogAddress(message.GetString("origin", ""), fPrivate).c_str(), request.accounts.size(), request.accounts.size() == 1 ? "" : "s",
+            LogAddress(request.site, fPrivate).c_str(), static_cast<unsigned long long>(identifier));
         fConditionalPasskeys.push_back(std::move(request));
         return;
     }
-    std::fprintf(stderr, "Summit: %s asks %s a passkey for %s (request %llu)\n", message.GetString("origin", ""),
-        create ? "to create" : "for", message.GetString("rp_id", ""), static_cast<unsigned long long>(identifier));
+    std::fprintf(stderr, "Summit: %s asks %s a passkey for %s (request %llu)\n", LogAddress(message.GetString("origin", ""), fPrivate).c_str(),
+        create ? "to create" : "for", LogAddress(message.GetString("rp_id", ""), fPrivate).c_str(), static_cast<unsigned long long>(identifier));
     fPasskeyRequests.push_back({identifier, tab->id, message});
     ShowPasskeyPrompt();
 }
@@ -540,7 +542,7 @@ void BrowserWindow::PasskeyFieldEntered(Tab& tab, BRect field, double pageWidth,
         return;
     }
     fPasskeyAutofill = BMessenger(list);
-    std::fprintf(stderr, "Summit: passkey autofill for %s with %zu passkey%s (request %llu)\n", found->site.c_str(),
+    std::fprintf(stderr, "Summit: passkey autofill for %s with %zu passkey%s (request %llu)\n", LogAddress(found->site, fPrivate).c_str(),
         found->accounts.size(), found->accounts.size() == 1 ? "" : "s", static_cast<unsigned long long>(found->identifier));
     list->Show();
 }
@@ -595,8 +597,8 @@ void BrowserWindow::ConditionalCreateRequested(Tab& tab, uint64 identifier, cons
     const std::string userName = message.GetString("user_name", "");
     const bool allowed = !fPrivate && !message.GetBool("exists", false) && !userName.empty()
         && TakePasswordSignIn(site, origin, userName);
-    std::fprintf(stderr, "Summit: %s asks to add a passkey for %s without a prompt (request %llu): %s\n", origin.c_str(),
-        site.c_str(), static_cast<unsigned long long>(identifier), allowed ? "made, after a password sign-in" : "declined, no recent password sign-in");
+    std::fprintf(stderr, "Summit: %s asks to add a passkey for %s without a prompt (request %llu): %s\n", LogAddress(origin, fPrivate).c_str(),
+        LogAddress(site, fPrivate).c_str(), static_cast<unsigned long long>(identifier), allowed ? "made, after a password sign-in" : "declined, no recent password sign-in");
     BWebKitView::AnswerPasskeyRequest(identifier, allowed ? 0 : -1);
     if (!allowed) return;
     tab.notice = "Summit saved a passkey for " + site + " (" + PasskeyAccountLabel(userName, message.GetString("user_display_name", ""))
@@ -696,7 +698,7 @@ void BrowserWindow::PasskeysChanged(const BMessage& message)
     std::string notice = "The site " + site;
     for (size_t i = 0; i < parts.size(); ++i) notice += (i ? ", " : " ") + parts[i];
     notice += " (Preferences › Browsing › Passwords).";
-    std::fprintf(stderr, "Summit: %s\n", notice.c_str());
+    if (!fPrivate) std::fprintf(stderr, "Summit: %s\n", notice.c_str());
     if (!tab) return;
     tab->notice = notice;
     tab->noticeUntil = system_time() + 15 * 1000000LL;

@@ -778,7 +778,8 @@ void Browser::discard(Tab& tab)
     if (!tab.fView || (tab.fPlayingAudio && !tab.fMuted))
         return;
     destroyPage(tab, true);
-    g_message("Summit: discarded tab %" G_GUINT64_FORMAT " (%s)", tab.fId, tab.fUrl.c_str());
+    // No address (#429): the journal keeps it.
+    g_message("Summit: discarded tab %" G_GUINT64_FORMAT, tab.fId);
     tabsChanged();
 }
 

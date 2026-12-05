@@ -1,8 +1,13 @@
 #include "ProtocolHandlers.h"
+#include "AuthenticationPrompt.h"
 #include "DefaultBrowser.h"
 #include "SharedProfile.h"
 #include <Alert.h>
 #include <AppFileInfo.h>
+#include <Button.h>
+#include <CheckBox.h>
+#include <LayoutBuilder.h>
+#include <StringView.h>
 #include <Entry.h>
 #include <File.h>
 #include <FilePanel.h>
@@ -47,6 +52,68 @@ std::string AppName(const std::string& path)
     const auto slash = path.rfind('/');
     return path.substr(slash == std::string::npos ? 0 : slash + 1);
 }
+// "Open this link in another application?", as BAlert asks it (buttons 0
+// Cancel, 1 Choose App…, 2 Open; the reply's "which"), with Chrome's
+// "Always allow site to open links of this type" box (#437): the reply's
+// "always".
+class LinkPrompt final : public BWindow {
+public:
+    LinkPrompt(const std::vector<std::string>& lines, const std::string& always, bool canOpen, BMessenger target, BMessage reply)
+        : BWindow(BRect(0, 0, 420, 120), "Open links — Summit", B_TITLED_WINDOW_LOOK, B_MODAL_APP_WINDOW_FEEL,
+            B_NOT_ZOOMABLE | B_NOT_MINIMIZABLE | B_NOT_RESIZABLE | B_ASYNCHRONOUS_CONTROLS | B_AUTO_UPDATE_SIZE_LIMITS
+            | B_CLOSE_ON_ESCAPE),
+          fTarget(target), fReply(reply)
+    {
+        BLayoutBuilder::Group<> layout(this, B_VERTICAL, B_USE_SMALL_SPACING);
+        layout.SetInsets(B_USE_WINDOW_SPACING);
+        for (size_t i = 0; i < lines.size(); ++i) {
+            auto* line = new BStringView(("line" + std::to_string(i)).c_str(), PromptDisplayText(lines[i], 110).c_str());
+            if (!i) line->SetFont(be_bold_font);
+            layout.Add(line);
+        }
+        if (!always.empty()) {
+            fAlways = new BCheckBox("always", PromptDisplayText(always, 110).c_str(), nullptr);
+            layout.AddStrut(B_USE_SMALL_SPACING).Add(fAlways);
+        }
+        auto button = [&](const char* name, const char* label, int32 which) {
+            auto* message = new BMessage('lpbt');
+            message->AddInt32("which", which);
+            return new BButton(name, label, message);
+        };
+        auto* open = canOpen ? button("open", "Open", 2) : nullptr;
+        auto buttons = layout.AddStrut(B_USE_SMALL_SPACING).AddGroup(B_HORIZONTAL).AddGlue()
+            .Add(button("cancel", "Cancel", 0)).Add(button("choose", "Choose App…", 1));
+        if (open) {
+            buttons.Add(open);
+            SetDefaultButton(open);
+        }
+        CenterOnScreen();
+    }
+    void MessageReceived(BMessage* message) override
+    {
+        if (message->what != 'lpbt') { BWindow::MessageReceived(message); return; }
+        Answer(message->GetInt32("which", 0));
+        Quit();
+    }
+    bool QuitRequested() override
+    {
+        Answer(0);
+        return true;
+    }
+private:
+    void Answer(int32 which)
+    {
+        if (fAnswered) return;
+        fAnswered = true;
+        fReply.AddInt32("which", which);
+        fReply.AddBool("always", which == 2 && fAlways && fAlways->Value() == B_CONTROL_ON);
+        fTarget.SendMessage(&fReply);
+    }
+    BMessenger fTarget;
+    BMessage fReply;
+    BCheckBox* fAlways = nullptr;
+    bool fAnswered = false;
+};
 }
 ProtocolHandlers::ProtocolHandlers(std::shared_ptr<SharedProfile> profile, bool privateBrowsing, SourceCheck check,
     std::function<void(const std::string&)> navigate, std::function<void(const std::string&)> error)
@@ -95,7 +162,18 @@ void ProtocolHandlers::Open(const std::string& url, int64 tab, const std::string
             return;
         }
         if (saved->kind == "web" || saved->kind == "extension") { Launch(request); return; }
-        if (Application(saved->target, ref)) { Launch(request); return; }
+        if (Application(saved->target, ref)) {
+            // The application is remembered for the scheme; launching it
+            // without asking only for the sites the user allowed (#437).
+            const auto origin = ProtocolOrigin(source);
+            const bool allowed = !fPrivate && fProfile->Read([&](const Profile& profile) {
+                return profile.ExternalApplicationAllowed(scheme, origin);
+            });
+            if (allowed) { Launch(request); return; }
+            fRequest = std::move(request);
+            Confirm();
+            return;
+        }
         // A moved or removed application gets a fresh chooser.
     }
     request.handler = Recommended(scheme);
@@ -148,14 +226,24 @@ void ProtocolHandlers::Confirm()
         text += fPrivate ? "Use this website for links in this private window?"
             : "Remember this website? You can remove it in Preferences › Link Handlers.";
     } else {
-        auto source = ProtocolOrigin(request.source);
-        text = source.empty() ? "Open this link in another application?\n\n" : source + " wants to open a link in another application.\n\n";
-        text += request.url.substr(0, 500) + (request.url.size() > 500 ? "…" : "") + "\n\n";
-        if (request.handler.kind == "extension") text += "Extension: " + request.handler.origin + "\n\n";
-        else if (!request.handler.target.empty()) text += "Application: " + AppName(request.handler.target) + "\n\n";
-        else text += "Choose an application for " + request.scheme + ": links.\n\n";
-        text += fPrivate ? "Your choice lasts for this private window."
-            : "Summit will remember your choice. Change it in Preferences › Link Handlers.";
+        const auto source = ProtocolOrigin(request.source);
+        std::vector<std::string> lines;
+        lines.push_back(source.empty() ? "Open this link in another application?" : source + " wants to open a link in another application.");
+        lines.push_back(request.url);
+        if (request.handler.kind == "extension") lines.push_back("Extension: " + request.handler.origin);
+        else if (!request.handler.target.empty()) lines.push_back("Application: " + AppName(request.handler.target));
+        else lines.push_back("Choose an application for " + request.scheme + ": links.");
+        // Remembered for this site only, and only when ticked; never in a
+        // private or Tor window.
+        const std::string always = !fPrivate && !source.empty() && request.handler.kind == "app"
+            ? "Always allow " + source + " to open " + request.scheme + ": links" : std::string();
+        auto* reply = new BMessage(answered);
+        reply->AddUInt64("request", request.id);
+        auto* prompt = new LinkPrompt(lines, always, !request.handler.target.empty(), BMessenger(this), *reply);
+        delete reply;
+        fAlert = BMessenger(prompt);
+        prompt->Show();
+        return;
     }
     const bool hasApp = !request.handler.target.empty();
     auto* alert = new BAlert("Open links — Summit", text.c_str(), request.registration ? "Don't Allow" : "Cancel",
@@ -228,7 +316,17 @@ void ProtocolHandlers::MessageReceived(BMessage* message)
             return targets.insert(request.handler.target).second ? SharedProfile::kSettingsChanged : 0;
         });
     } else if (which == 1) Choose();
-    else if (which == 2) { const auto request = *fRequest; Clear(); Launch(request); }
+    else if (which == 2) {
+        const auto request = *fRequest;
+        Clear();
+        if (message->GetBool("always", false) && !fPrivate && request.handler.kind == "app") {
+            const auto origin = ProtocolOrigin(request.source);
+            fProfile->Change([&](Profile& profile) -> uint32 {
+                return profile.AllowExternalApplication(request.scheme, origin, true) ? SharedProfile::kSettingsChanged : 0;
+            });
+        }
+        Launch(request);
+    }
     else Clear();
 }
 }

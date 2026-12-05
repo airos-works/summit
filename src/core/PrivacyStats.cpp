@@ -189,6 +189,18 @@ bool PrivacyStats::ForgetSince(int64_t since)
     return true;
 }
 
+bool PrivacyStats::ForgetSite(const std::string& site)
+{
+    if (site.empty()) return false;
+    bool changed = false;
+    for (auto& [index, day] : fDays) {
+        changed |= day.sites.erase(site) > 0;
+        changed |= day.blocked.erase(site) > 0;
+        for (auto& [domain, entry] : day.blocked) changed |= entry.sites.erase(site) > 0;
+    }
+    return changed;
+}
+
 bool PrivacyStats::ForgetAll()
 {
     const bool any = !fDays.empty();

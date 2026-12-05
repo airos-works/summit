@@ -14,6 +14,10 @@ std::string PercentEncode(std::string_view text);
 // Convert an absolute native path to a URL, preserving directory separators.
 std::string FileURL(std::string_view path);
 std::string EscapeHTML(std::string_view text);
+// An address, origin or host for a log line (#429): "(private)" for a page of
+// a private, Tor or container tab (hidden), whose addresses stay out of
+// logs (the MCP server's logs tool keeps the last lines).
+std::string LogAddress(std::string_view address, bool hidden);
 // Text that is not an address is searched for with the chosen engine.
 struct SearchEngine {
     const char* id;     // saved in the profile

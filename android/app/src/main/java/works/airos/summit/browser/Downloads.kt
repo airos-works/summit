@@ -107,7 +107,7 @@ class Downloads(private val context: Context) {
         item.cancelled = item.cancelled || errorCode == WPEDownload.ERROR_CANCELLED
         item.error = description
         partial.delete()
-        Log.w("Summit", "download of ${item.url} failed: $description")
+        Log.w("Summit", "a download failed: $description")
         report("finished", item)
       }
     })

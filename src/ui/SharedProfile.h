@@ -122,6 +122,10 @@ public:
     void ForgetHistorySince(int64_t since, const BMessenger& sender);
     // Forgets the pages of a site (#328) and its typed form values.
     void ForgetSiteHistory(const std::string& site, const BMessenger& sender);
+    // Forget This Site's other records (#426): Profile::ForgetSite(), the
+    // site's private zooms, privacy statistics and icons, and the site's
+    // history and records in the profile's backup copies (#425).
+    void ForgetSite(const std::string& site, const BMessenger& sender);
     // The history of the pages selected (by address): all of it, or the
     // visits since then (seconds since the epoch) (browsingData, #386).
     void ForgetHistoryOf(const std::function<bool(const std::string& url)>& selected, int64_t since, const BMessenger& sender);
@@ -271,6 +275,12 @@ public:
 
 private:
     void SaveLoop();
+    // After a clearing has been saved: the same removal in the backup copies
+    // of profile.json (#425).
+    void ScrubCopies(const std::function<void(Profile&)>& removal);
+    // The pages written from history (History, Privacy Report, smart
+    // folders, feed previews): they are written again when next opened.
+    void RemoveHistoryPages() const;
     void Announce(uint32 changes, const BMessenger& sender, const std::string& iconURL = std::string(),
         const BMessage* details = nullptr);
     mutable std::mutex fMutex;

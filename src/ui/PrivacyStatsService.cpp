@@ -144,6 +144,18 @@ void PrivacyStatsService::ForgetSince(int64 since)
     Save(true);
 }
 
+void PrivacyStatsService::ForgetSite(const std::string& site)
+{
+    {
+        std::lock_guard lock(fMutex);
+        if (!fStarted) return;
+        LoadIfNeeded();
+        if (!fStats.ForgetSite(site)) return;
+        fDirty = true;
+    }
+    Save(true);
+}
+
 PrivacyStats::Totals PrivacyStatsService::Totals()
 {
     std::lock_guard lock(fMutex);

@@ -588,7 +588,10 @@ void BrowserWindow::AnswerCrashReport(const BMessage& message)
         if (from) {
             const auto& report = from->crashReport;
             BMessage open(kOpenLinkInNewTab);
-            open.AddString("url", CrashIssueURL(report.title, report.heading, report.frames, OriginOf(from->url), path).c_str());
+            // None from a private or Tor window (#429): the address of the
+            // new-issue form already reaches GitHub.
+            const std::string origin = fPrivate || fTor ? std::string() : OriginOf(from->url);
+            open.AddString("url", CrashIssueURL(report.title, report.heading, report.frames, origin, path).c_str());
             PostMessage(&open);
         }
     }

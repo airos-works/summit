@@ -606,7 +606,9 @@ void PreferencesWindow::ShowSitePermissions(const std::vector<SiteEntry>& entrie
             : entry.permission == "microphone" ? "Microphone"
             : entry.permission == "popups" ? "Pop-ups"
             : entry.permission == "autoplay" ? "Autoplay"
-            : entry.permission == "storage-access" ? "Cross-site cookies" : entry.permission.c_str()), kPermissionColumn);
+            : entry.permission == "storage-access" ? "Cross-site cookies"
+            : entry.permission.starts_with("open-links:") ? ("Opens " + entry.permission.substr(11) + ": links in their application").c_str()
+            : entry.permission.c_str()), kPermissionColumn);
         row->SetField(new BStringField(entry.allowed ? "Allowed" : "Blocked"), kSettingColumn);
         fSites->AddRow(row);
         if (entry.origin == selectedOrigin && entry.permission == selectedPermission) selected = row;

@@ -36,6 +36,11 @@ std::string FileURL(std::string_view path)
     return "file://" + Encode(path, true);
 }
 
+std::string LogAddress(std::string_view address, bool hidden)
+{
+    return hidden ? std::string("(private)") : std::string(address);
+}
+
 std::string EscapeHTML(std::string_view text)
 {
     std::string out;

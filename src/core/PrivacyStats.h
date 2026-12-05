@@ -45,6 +45,10 @@ public:
     // when anything went.
     bool ForgetSince(int64_t since);
     bool ForgetAll();
+    // Forget This Site (#426): the site's rows, and the site in the lists of
+    // sites each tracker was blocked on. The day totals stay (they name no
+    // site). True when anything went.
+    bool ForgetSite(const std::string& site);
     bool Empty() const { return fDays.empty(); }
 
     struct Totals {

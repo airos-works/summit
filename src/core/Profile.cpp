@@ -569,6 +569,13 @@ Profile Profile::Load(const std::filesystem::path& path, std::string& error)
                 }
             }
         }
+        if (auto external = j.find("externalApplications"); external != j.end() && external->is_object() && external->size() <= 1000) {
+            for (const auto& [scheme, origins] : external->items()) {
+                if (!origins.is_array() || origins.size() > 1000) continue;
+                for (const auto& origin : origins)
+                    if (origin.is_string()) profile.AllowExternalApplication(scheme, origin.get<std::string>(), true);
+            }
+        }
         if (auto trusted = j.find("trustedCertificates"); trusted != j.end()) {
             if (!trusted->is_array() || trusted->size() > 1000) throw std::runtime_error("Invalid trusted certificate list");
             for (const auto& item : *trusted) {
@@ -785,8 +792,27 @@ bool Profile::SetProtocolHandler(const std::string& scheme, const ProtocolHandle
 }
 bool Profile::RemoveProtocolHandler(const std::string& scheme)
 {
-    const bool removed = protocolHandlers.erase(scheme) != 0;
+    bool removed = protocolHandlers.erase(scheme) != 0;
+    removed |= externalApplications.erase(scheme) != 0;
     return declinedProtocolHandlers.erase(scheme) != 0 || removed;
+}
+bool Profile::AllowExternalApplication(const std::string& scheme, const std::string& origin, bool allowed)
+{
+    if (!allowed) {
+        auto found = externalApplications.find(scheme);
+        if (found == externalApplications.end() || !found->second.erase(origin)) return false;
+        if (found->second.empty()) externalApplications.erase(found);
+        return true;
+    }
+    if (!IsExternalScheme(scheme) || ProtocolOrigin(origin) != origin || origin.size() > 300) return false;
+    if (!externalApplications.count(scheme) && externalApplications.size() >= 1000) return false;
+    auto& origins = externalApplications[scheme];
+    return origins.size() < 1000 && origins.insert(origin).second;
+}
+bool Profile::ExternalApplicationAllowed(const std::string& scheme, const std::string& origin) const
+{
+    const auto found = externalApplications.find(scheme);
+    return !origin.empty() && found != externalApplications.end() && found->second.count(origin);
 }
 
 bool Profile::TrustCertificate(const TrustedCertificate& certificate)
@@ -861,10 +887,43 @@ std::vector<std::filesystem::path> Profile::Backups(const std::filesystem::path&
     for (const auto& name : daily) result.push_back(path.parent_path() / name);
     return result;
 }
+std::vector<std::filesystem::path> Profile::DamagedCopies(const std::filesystem::path& path)
+{
+    std::vector<std::filesystem::path> result;
+    std::error_code error;
+    const std::string prefix = path.stem().string() + ".damaged-", extension = path.extension().string();
+    for (auto entry = std::filesystem::directory_iterator(path.parent_path(), error);
+        !error && entry != std::filesystem::directory_iterator(); entry.increment(error)) {
+        const auto name = entry->path().filename().string();
+        if (name.size() > prefix.size() + extension.size() && name.starts_with(prefix) && name.ends_with(extension))
+            result.push_back(entry->path());
+    }
+    return result;
+}
+void Profile::ScrubBackups(const std::filesystem::path& path, const std::function<void(Profile&)>& removal)
+{
+    std::error_code ignored;
+    for (const auto& copy : Backups(path)) {
+        std::string error;
+        Profile profile = Load(copy, error);
+        if (error.empty()) {
+            removal(profile);
+            if (profile.Save(copy, error, 0, false)) continue;
+        }
+        std::filesystem::remove(copy, ignored);
+    }
+    for (const auto& damaged : DamagedCopies(path)) std::filesystem::remove(damaged, ignored);
+}
 ProfileLoad Profile::LoadOrRestore(const std::filesystem::path& path, int64_t now)
 {
     ProfileLoad result;
     std::error_code ignored;
+    // Damaged copies older than a week are of no more use (#425).
+    for (const auto& damaged : DamagedCopies(path)) {
+        struct stat status { };
+        if (stat(damaged.c_str(), &status) == 0 && now - status.st_mtime > kDamagedCopySeconds)
+            std::filesystem::remove(damaged, ignored);
+    }
     const bool present = std::filesystem::exists(path, ignored);
     result.profile = Load(path, result.error);
     if (present && result.error.empty()) return result;
@@ -895,7 +954,7 @@ ProfileLoad Profile::LoadOrRestore(const std::filesystem::path& path, int64_t no
     }
     return result;
 }
-bool Profile::Save(const std::filesystem::path& path, std::string& error, int64_t now) const
+bool Profile::Save(const std::filesystem::path& path, std::string& error, int64_t now, bool copies) const
 {
     error.clear();
     std::string data;
@@ -1013,12 +1072,17 @@ bool Profile::Save(const std::filesystem::path& path, std::string& error, int64_
             {"siteZoom", siteZoom}, {"unpinnedExtensions", unpinnedExtensions},
             {"trustedCertificates", trusted}, {"sitePermissions", sitePermissions},
             {"protocolHandlers", handlers}, {"declinedProtocolHandlers", declinedProtocolHandlers},
+            {"externalApplications", externalApplications},
             {"mcp", {{"enabled", mcpEnabled}, {"port", mcpPort}, {"localOnly", mcpLocalOnly}, {"token", mcpToken}}},
             // Without indentation: a third smaller (history is most of it),
             // written in full on every save (#218).
             {"updates", {{"check", checkForUpdates}, {"lastCheck", lastUpdateCheck}}}}.dump();
         if (data.size() > 16 * 1024 * 1024) throw std::runtime_error("Profile is too large");
         // The file this one replaces stays as the newest copy (#93).
+        if (!copies) {
+            WriteFileAtomically(path, data);
+            return true;
+        }
         WriteFileAtomically(path, data, [&] { rename(path.c_str(), PreviousCopy(path).c_str()); });
     } catch (const std::exception& e) {
         error = e.what();
@@ -1159,6 +1223,30 @@ size_t Profile::ForgetSiteHistory(const std::string& site)
         return RegistrableDomain(page.url) == site;
     }), history.end());
     return before - history.size();
+}
+
+bool Profile::ForgetSite(const std::string& site)
+{
+    if (site.empty()) return false;
+    const auto ofSite = [&](const std::string& text) { return RegistrableDomain(text) == site; };
+    bool changed = siteShields.erase(site) > 0;
+    changed |= crossSiteCookieSites.erase(site) > 0;
+    changed |= contentBlockingOff.erase(site) > 0;
+    changed |= fingerprintingOff.erase(site) > 0;
+    for (auto& [permission, origins] : sitePermissions)
+        changed |= std::erase_if(origins, [&](const auto& entry) { return ofSite(entry.first); }) > 0;
+    changed |= std::erase_if(sitePermissions, [](const auto& entry) { return entry.second.empty(); }) > 0;
+    changed |= std::erase_if(siteZoom, [&](const auto& entry) { return ofSite(entry.first); }) > 0;
+    changed |= std::erase_if(passwordNever, ofSite) > 0;
+    changed |= std::erase_if(translation.neverSites, ofSite) > 0;
+    changed |= std::erase_if(protocolHandlers, [&](const auto& entry) {
+        return entry.second.kind == "web" && (ofSite(entry.second.origin) || ofSite(entry.second.target));
+    }) > 0;
+    for (auto& [scheme, targets] : declinedProtocolHandlers) changed |= std::erase_if(targets, ofSite) > 0;
+    changed |= std::erase_if(declinedProtocolHandlers, [](const auto& entry) { return entry.second.empty(); }) > 0;
+    for (auto& [scheme, origins] : externalApplications) changed |= std::erase_if(origins, ofSite) > 0;
+    changed |= std::erase_if(externalApplications, [](const auto& entry) { return entry.second.empty(); }) > 0;
+    return changed;
 }
 
 size_t Profile::ForgetVisitsSince(int64_t since)

@@ -298,7 +298,7 @@ void SitePermissionService::Ask(const BMessage& request)
         return;
     }
     if (Tracing())
-        std::fprintf(stderr, "Summit permissions: %s asks for %s (request %llu)\n", origin.c_str(), permission.c_str(),
+        std::fprintf(stderr, "Summit permissions: %s asks for %s (request %llu)\n", LogAddress(origin, fPrivate).c_str(), permission.c_str(),
             static_cast<unsigned long long>(identifier));
     // Device requests may contain different filter/device sets. Never merge their
     // answers into an existing prompt for the same origin.
@@ -419,7 +419,7 @@ void SitePermissionService::Answered(const BMessage& message)
     const bool allowed = which == 2;
     if (Tracing())
         std::fprintf(stderr, "Summit permissions: %s %s for %s\n", which == 2 ? "allowed" : which == 0 ? "blocked" : "not now",
-            permission.c_str(), origin.c_str());
+            permission.c_str(), LogAddress(origin, fPrivate).c_str());
     // "Not Now" answers this request only; Block and Allow are remembered,
     // a camera-and-microphone answer as both. A shared screen is asked for
     // every time.
@@ -498,7 +498,7 @@ void SitePermissionService::ShowNotification(const BMessage& message)
     fNotifications[identifier] = {view};
     if (Tracing())
         std::fprintf(stderr, "Summit permissions: notification %llu shown for %s (%s)\n",
-            static_cast<unsigned long long>(identifier), origin.c_str(), fPrivate ? "private" : "normal");
+            static_cast<unsigned long long>(identifier), LogAddress(origin, fPrivate).c_str(), fPrivate ? "private" : "normal");
     if (fNotifications.size() > 200) fNotifications.erase(fNotifications.begin());
     // As BNotification::Send() builds it, asking air/OS's notification_server
     // to say when the notification goes away (docs/airos/NOTIFICATIONS.md);

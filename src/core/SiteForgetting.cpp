@@ -79,10 +79,13 @@ Bounces Bounces::FromJSON(const nlohmann::json& value)
 uint32_t QuitDataTypes(const std::set<std::string>& choices)
 {
     // B_WEBKIT_DATA_* (WebKitEmbedding.h), without the engine's header.
-    constexpr uint32_t cookies = 1 << 0, cache = 1 << 1, localStorage = 1 << 2, indexedDB = 1 << 3, serviceWorkers = 1 << 4;
+    constexpr uint32_t cookies = 1 << 0, cache = 1 << 1, localStorage = 1 << 2, indexedDB = 1 << 3, serviceWorkers = 1 << 4,
+        trackingRecords = 1 << 5;
     uint32_t types = 0;
     if (choices.count("cache")) types |= cache;
-    if (choices.count("cookies")) types |= cookies | localStorage | indexedDB | serviceWorkers;
+    if (choices.count("cookies")) types |= cookies | localStorage | indexedDB | serviceWorkers | trackingRecords;
+    // Tracking prevention's records of the sites visited (#424).
+    if (choices.count("history")) types |= trackingRecords;
     return types;
 }
 

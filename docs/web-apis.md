@@ -97,7 +97,9 @@ tests, and what was checked: [speech-recognition.md](speech-recognition.md).
 `createSyncAccessHandle()` in workers. WebKit's implementation is
 cross-platform; its preferences were on only for Cocoa, GTK and WPE. Files are
 kept in the profile's website data (`generalStorageDirectory`), counted by
-`navigator.storage.estimate()` and removed with the site's data.
+`navigator.storage.estimate()` and removed with the site's storage (Clear
+Cookies and Site Data, Forget This Site, clear-on-quit, the Site data list:
+`B_WEBKIT_DATA_LOCAL_STORAGE` includes it since #424).
 `SUMMIT_OPFS=0` hides the API.
 
 ## Smaller features (#147)

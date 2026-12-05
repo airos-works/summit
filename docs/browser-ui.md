@@ -107,7 +107,8 @@ working like Firefox's address bar:
   pages and says whether it did. Every save keeps the file it replaces as
   `profile.json.1` and the day's first save as `profile-backup-DATE.json`
   (three days); a damaged `profile.json` is moved to
-  `profile.damaged-DATE.json` and the newest readable copy loaded
+  `profile.damaged-DATE.json` (deleted after a week, or by a clearing) and
+  the newest readable copy loaded
   (`Profile::LoadOrRestore`), which a bar under the toolbar says until it is
   dismissed. The profile folder's `lock` file is held (`flock`) while Summit
   runs (#93, [issue-fixes-2026-10-20-app.md](issue-fixes-2026-10-20-app.md)).

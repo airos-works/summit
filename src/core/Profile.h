@@ -305,6 +305,13 @@ struct Profile {
     std::map<std::string, ProtocolHandler> protocolHandlers;
     // A declined site registration is not prompted again until removed in Preferences.
     std::map<std::string, std::set<std::string>> declinedProtocolHandlers;
+    // The sites (origins) the user allowed, by ticking "Always allow", to
+    // open a scheme's links in the chosen application without asking, by
+    // scheme (#437, as Chrome and Firefox). Listed and removable in
+    // Preferences › Site Permissions; never from a private or Tor window.
+    std::map<std::string, std::set<std::string>> externalApplications;
+    bool AllowExternalApplication(const std::string& scheme, const std::string& origin, bool allowed);
+    bool ExternalApplicationAllowed(const std::string& scheme, const std::string& origin) const;
     // Summit's built-in debugging server (MCP) for tools such as Claude Code:
     // off unless turned on in Preferences › Developer. The token is made when
     // it is first turned on.
@@ -348,10 +355,19 @@ struct Profile {
     // Writes the profile (a new file, then renamed over the old one). The
     // file it replaces becomes path.1, and the first save of a day is also
     // kept as profile-backup-DATE.json, for the last kDailyBackups days.
-    bool Save(const std::filesystem::path& path, std::string& error, int64_t now = std::time(nullptr)) const;
+    // copies: false writes path alone (a backup copy being rewritten).
+    bool Save(const std::filesystem::path& path, std::string& error, int64_t now = std::time(nullptr), bool copies = true) const;
     static constexpr size_t kDailyBackups = 3;
     // The copies Save() keeps, newest first.
     static std::vector<std::filesystem::path> Backups(const std::filesystem::path& path);
+    // After a clearing (history, a site): applies the same removal to every
+    // copy Save() kept, so that what was cleared cannot be read back from
+    // them (#425). A copy that cannot be read is deleted, and so are the
+    // damaged copies LoadOrRestore() set aside.
+    static void ScrubBackups(const std::filesystem::path& path, const std::function<void(Profile&)>& removal);
+    // Damaged copies are kept this long for whoever wants to look.
+    static constexpr int64_t kDamagedCopySeconds = 7 * 24 * 3600;
+    static std::vector<std::filesystem::path> DamagedCopies(const std::filesystem::path& path);
     // Records a visit to an http(s) page; returns false for other pages.
     bool Visit(const PageRecord& page);
     bool Visit(const PageRecord& page, int64_t now);
@@ -380,6 +396,15 @@ struct Profile {
     // Forgets the pages of a site (registrable domain, #328 Forget This
     // Site); returns how many pages went.
     size_t ForgetSiteHistory(const std::string& site);
+    // Forget This Site (#328, #426): every record the profile keeps about a
+    // site (registrable domain) besides its history: protection choices,
+    // permissions, zoom, protocol handlers it registered or was declined,
+    // "never save passwords here", translation's "never for this site".
+    // Certificate exceptions are removed by the caller, which also tells the
+    // engine (#409). Saved passwords, bookmarks, the reading list and web
+    // apps stay: the user made them. tests/SiteForgettingTests.cpp fails
+    // when profile.json gains a field not classified there.
+    bool ForgetSite(const std::string& site);
     // Adds the page to the bar or Other Bookmarks, or moves an existing
     // bookmark of its address onto the bar (bar true).
     void AddBookmark(const PageRecord& page, bool bar);

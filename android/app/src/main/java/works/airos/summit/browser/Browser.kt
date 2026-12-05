@@ -428,7 +428,7 @@ class Browser private constructor(private val appContext: Context) {
       tab.torPending = wanted
       showTorPage(tab)
     } else if (state != null && page.restoreState(state)) {
-      Log.i(TAG, "restored tab ${tab.id} (${tab.url})")
+      Log.i(TAG, "restored tab ${tab.id}")
     } else if (tab.url.isNotEmpty() && tab.url != "about:blank") {
       page.loadUrl(tab.url)
     }
@@ -886,7 +886,7 @@ class Browser private constructor(private val appContext: Context) {
     tab.page = null
     tab.loading = false
     page.destroy()
-    Log.i(TAG, "discarded tab ${tab.id} (${tab.url})")
+    Log.i(TAG, "discarded tab ${tab.id}")
   }
 
   /** Keeps a small picture of the page for the tab switcher. */

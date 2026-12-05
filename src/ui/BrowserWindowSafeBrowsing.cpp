@@ -4,6 +4,7 @@
 // that could not be loaded is by its error page, with Go Back and Visit This
 // Site Anyway (which allows the site until Summit quits).
 #include "BrowserWindow.h"
+#include "core/Address.h"
 #include "SafeBrowsingService.h"
 #include "core/LoadError.h"
 #include <Button.h>
@@ -170,7 +171,8 @@ bool BrowserWindow::SafeBrowsingMessage(BMessage& message)
         }
         // The user's choice: the site is not checked again until Summit quits.
         const std::string url = tab->safetyURL;
-        std::fprintf(stderr, "Summit: visiting %s despite the %s warning\n", url.c_str(), tab->safetyReason.c_str());
+        std::fprintf(stderr, "Summit: visiting %s despite the %s warning\n", LogAddress(url, fPrivate || tab->container).c_str(),
+            tab->safetyReason.c_str());
         SafeBrowsingService::Shared().AllowHost(url);
         RemoveSafetyWarning(*tab);
         if (PrepareTabNavigation(*tab)) tab->view->LoadURL(url.c_str());
@@ -206,7 +208,7 @@ void BrowserWindow::UpdateSafetyWarning(Tab& tab)
 
 void BrowserWindow::ShowSafetyWarning(Tab& tab, const std::string& url, const std::string& reason)
 {
-    std::fprintf(stderr, "Summit: %s warning for %s\n", reason.c_str(), url.c_str());
+    std::fprintf(stderr, "Summit: %s warning for %s\n", reason.c_str(), LogAddress(url, fPrivate || tab.container).c_str());
     RemoveLoadErrorView(tab, false);
     const auto text = Describe(reason, url);
     auto* old = static_cast<SafetyWarningView*>(tab.safetyView);

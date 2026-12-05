@@ -448,6 +448,15 @@ public:
         // #385); each window sets the same folder again.
         GiveDownloadDirectory(*fWebKitContext);
         summit::DownloadList::Default().Open(fProfile / "downloads.json");
+        // Media that earlier versions' web processes left in /tmp when they
+        // were killed (#428); the engine now removes a media file's name as
+        // soon as it makes it.
+        {
+            std::error_code ignored;
+            for (auto entry = std::filesystem::directory_iterator("/tmp", ignored);
+                !ignored && entry != std::filesystem::directory_iterator(); entry.increment(ignored))
+                if (entry->path().filename().string().starts_with("summit-media-")) std::filesystem::remove(entry->path(), ignored);
+        }
         fSitePermissions = std::make_unique<summit::SitePermissionService>(fWebKitContext, false, fProfile / "Favicons",
             [this](const std::string& permission, const std::string& origin, std::optional<bool> allowed) {
                 SaveSitePermission(permission, origin, allowed);
@@ -1245,6 +1254,16 @@ public:
             // private window's choices ("private") are its session's alone,
             // also fingerprinting protection's (a normal window's is below).
             const bool privateWindow = message->GetBool("private", false);
+            // "Always allow" to open a scheme's links in its application
+            // (#437): only removed here (Allow keeps it, Block removes it).
+            if (permission.starts_with("open-links:")) {
+                if (state != 1)
+                    fShared->Change([&](summit::Profile& profile) -> uint32 {
+                        return profile.AllowExternalApplication(permission.substr(11), origin, false) ? summit::SharedProfile::kSettingsChanged : 0;
+                    });
+                SendPreferencesState();
+                return;
+            }
             if (permission == "shields" || permission == "content-blocker" || permission == "cross-site-cookies"
                 || permission == "cookie-notices" || permission == "javascript" || permission == "https-only"
                 || permission == "link-tracking" || permission == "forget-on-close"
@@ -1347,7 +1366,8 @@ public:
         if (message->what == summit::kClearCacheRequest || message->what == summit::kClearSiteDataRequest) {
             // Extensions keep their own storage; only websites' is removed.
             const uint32 types = message->what == summit::kClearCacheRequest ? B_WEBKIT_DATA_CACHE
-                : B_WEBKIT_DATA_COOKIES | B_WEBKIT_DATA_LOCAL_STORAGE | B_WEBKIT_DATA_INDEXED_DB | B_WEBKIT_DATA_SERVICE_WORKERS;
+                : B_WEBKIT_DATA_COOKIES | B_WEBKIT_DATA_LOCAL_STORAGE | B_WEBKIT_DATA_INDEXED_DB | B_WEBKIT_DATA_SERVICE_WORKERS
+                    | B_WEBKIT_DATA_TRACKING_RECORDS;
             fDataRequests[++fNextDataRequest] = message->what;
             // Chosen sites of the Site data list: all they keep, caches too.
             std::vector<std::string> sites;
@@ -1487,6 +1507,17 @@ public:
                 && !message->GetBool("private", false)) {
                 GiveLinkPrivacyChoices();
                 UpdateClosedSites();
+            }
+            // Clear History: tracking prevention's records of the sites
+            // visited and used are a copy of the history (#424).
+            int64 since = 0;
+            if ((message->GetUInt32("changes", 0) & summit::SharedProfile::kHistoryCleared)
+                && message->FindInt64("history_since", &since) == B_OK && fWebKitContext) {
+                fDataRequests[++fNextDataRequest] = kInternalForget;
+                fStoreRequests.Issue(fNextDataRequest, fWebKitContext, [&](BWebKitContext& context, uint64 identifier) {
+                    if (since > 0) context.RemoveWebsiteDataSince(B_WEBKIT_DATA_TRACKING_RECORDS, since, {}, BMessenger(this), identifier);
+                    else context.RemoveWebsiteData(B_WEBKIT_DATA_TRACKING_RECORDS, BMessenger(this), identifier);
+                });
             }
 #endif
             if (message->GetUInt32("changes", 0) & (summit::SharedProfile::kSettingsChanged | summit::SharedProfile::kHistoryChanged
@@ -2519,6 +2550,13 @@ private:
                     context->SetSitePermission(policy, site.c_str(), -1);
         fBounces.Interacted(site, 0);
         fBounces.Forgotten(site);
+        // Its zoom, handlers, statistics, icons, downloads and the profile's
+        // backup copies (#425, #426).
+        fShared->ForgetSite(site, BMessenger());
+        for (const bool privateBrowsing : { false, true })
+            summit::DownloadList::Default().ClearFinished(privateBrowsing, [&](const summit::DownloadList::Entry& entry) {
+                return summit::RegistrableDomain(entry.url) == site || summit::RegistrableDomain(entry.requestURL) == site;
+            });
         GiveLinkPrivacyChoices();
         SendPreferencesState();
     }
@@ -3145,6 +3183,13 @@ private:
                 state.AddString("site_permission", permission.c_str());
                 state.AddString("site_origin", origin.c_str());
                 state.AddBool("site_allowed", allowed);
+            }
+        // Sites allowed to open a scheme's links in its application (#437).
+        for (const auto& [scheme, origins] : profile.externalApplications)
+            for (const auto& origin : origins) {
+                state.AddString("site_permission", ("open-links:" + scheme).c_str());
+                state.AddString("site_origin", origin.c_str());
+                state.AddBool("site_allowed", true);
             }
     }
     void SendPreferencesState(bool serverOnly = false)
