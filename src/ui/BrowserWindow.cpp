@@ -1744,6 +1744,12 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
     }
     ShowProfile();
 #endif
+#if SUMMIT_MODERN_WEBKIT
+    fRemoteControlBadge = new RemoteControlBadge;
+    BLayoutBuilder::Group<>(fToolbar).Add(fRemoteControlBadge);
+    fRemoteControlBadge->Hide();
+    ShowRemoteControl();
+#endif
     if (fPrivate) {
         BLayoutBuilder::Group<>(fToolbar).Add(new PrivateBadge(fTor));
         // Views that Summit does not draw itself take the private colours too.
@@ -2025,9 +2031,11 @@ status_t BrowserWindow::RunScrollBurst(void* data)
 }
 void BrowserWindow::SimulateScroll(const BMessage& message, BMessage& reply)
 {
-    // The MCP server (BrowserWindowMcp.cpp) may: whoever turned it on allowed it.
+    // The MCP server (BrowserWindowMcp.cpp) may: whoever turned it on allowed
+    // it. Its flag counts only in Summit's own messages (#427).
     const char* enabled = std::getenv("SUMMIT_ENABLE_INPUT_SYNTHESIS");
-    if (!message.GetBool("mcp", false) && (!enabled || std::strcmp(enabled, "1") != 0)) {
+    const bool fromMcp = message.GetBool("mcp", false) && !message.IsSourceRemote();
+    if (!fromMcp && (!enabled || std::strcmp(enabled, "1") != 0)) {
         reply.AddString("error", "input synthesis is disabled");
         return;
     }
@@ -3643,6 +3651,19 @@ void BrowserWindow::OpenTabsForCommand(const BMessage& message, uint64 identifie
     // windows.create({state}), once its first tab is there.
     if (window)
         if (const char* state = message.GetString("state", nullptr); state && std::strcmp(state, "normal") != 0) SetWindowState(state);
+}
+
+void BrowserWindow::ShowRemoteControl()
+{
+    if (!fRemoteControlBadge) return;
+    const std::string description = RemoteControlDescription();
+    if (description.empty()) {
+        if (!fRemoteControlBadge->IsHidden()) fRemoteControlBadge->Hide();
+        return;
+    }
+    fRemoteControlBadge->SetToolTip(("Summit is under remote control: " + description
+        + ". Programs with access can read pages and act in them. Preferences › Developer").c_str());
+    if (fRemoteControlBadge->IsHidden()) fRemoteControlBadge->Show();
 }
 
 void BrowserWindow::MarkAutomated()
@@ -7488,7 +7509,9 @@ void BrowserWindow::MessageReceived(BMessage* message)
             if (CurrentFocus()) PostMessage(message, CurrentFocus());
             break;
 #if SUMMIT_MODERN_WEBKIT
+        case kRemoteControlChanged: ShowRemoteControl(); break;
         case kMcpRequest: {
+            if (!McpRequestFromSummit(*message)) break;
             BMessage reply(B_REPLY);
             reply.AddString("reply", McpRequest(message->GetString("request", "{}")).c_str());
             message->SendReply(&reply);

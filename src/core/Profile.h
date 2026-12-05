@@ -358,11 +358,19 @@ struct Profile {
     bool ExternalApplicationAllowed(const std::string& scheme, const std::string& origin) const;
     // Summit's built-in debugging server (MCP) for tools such as Claude Code:
     // off unless turned on in Preferences › Developer. The token is made when
-    // it is first turned on.
+    // it is first turned on. It listens on this computer only unless the
+    // user unticks "Only from this computer" (#488), and reaches private and
+    // Tor windows only with mcpPrivateWindows.
     bool mcpEnabled = false;
     int mcpPort = 7790;
-    bool mcpLocalOnly = false;
+    bool mcpLocalOnly = true;
+    bool mcpPrivateWindows = false;
     std::string mcpToken;
+    // WebDriver (summitdriver) may drive this profile, the everyday one
+    // included (#488): only Summit's own folder needs it, as Chrome refuses
+    // remote debugging of its default profile and Safari has "Allow Remote
+    // Automation".
+    bool automationAllowed = false;
     // Saved passwords (#67, kept in the Haiku key store, not here): whether
     // Summit offers to save them, and sites it never offers for.
     bool savePasswords = true;

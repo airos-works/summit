@@ -1101,6 +1101,9 @@ private:
     void ShowProfile();
     BMenu* fProfileMenu = nullptr;
     class ProfileBadge* fProfileBadge = nullptr;
+    // While Summit is under remote control (#488, McpService.h).
+    class RemoteControlBadge* fRemoteControlBadge = nullptr;
+    void ShowRemoteControl();
     // " (Work)" after "— Summit" in the title; empty with one profile.
     std::string fProfileTitle;
     // After each state notification: with engines that do not check

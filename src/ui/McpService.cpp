@@ -9,6 +9,7 @@
 #include <fcntl.h>
 #include <unistd.h>
 #include <algorithm>
+#include <atomic>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -16,6 +17,11 @@
 namespace summit {
 namespace {
 std::mutex sWindowsLock;
+std::atomic<bool> sPrivateWindows { false };
+std::mutex sRemoteControlLock;
+std::string sMcpListening, sAutomation;
+
+void NotifyRemoteControl();
 std::vector<McpWindowEntry> sWindows;
 
 const char* kInstructions =
@@ -39,12 +45,14 @@ const char* kInstructions =
     "A looper that does not answer within its timeout is reported as busy or hung: that is itself a finding "
     "(check threads and stacks of that team).";
 
+// Empty when no random bytes could be read: the server then stays off
+// ("No access token") rather than taking a guessable token (#488).
 std::string ReadToken()
 {
     unsigned char bytes[32] = { };
+    size_t got = 0;
     const int fd = open("/dev/urandom", O_RDONLY);
     if (fd >= 0) {
-        size_t got = 0;
         while (got < sizeof(bytes)) {
             const ssize_t count = read(fd, bytes + got, sizeof(bytes) - got);
             if (count <= 0) break;
@@ -52,6 +60,7 @@ std::string ReadToken()
         }
         close(fd);
     }
+    if (got != sizeof(bytes)) return {};
     std::string token;
     char hex[3];
     for (unsigned char byte : bytes) {
@@ -130,7 +139,54 @@ void McpReplyError(BMessage* request, const std::string& error)
 std::vector<McpWindowEntry> McpWindows()
 {
     std::lock_guard lock(sWindowsLock);
-    return sWindows;
+    if (sPrivateWindows) return sWindows;
+    std::vector<McpWindowEntry> windows;
+    for (const auto& window : sWindows)
+        if (!window.privateBrowsing) windows.push_back(window);
+    return windows;
+}
+
+bool McpPrivateWindowsAllowed()
+{
+    return sPrivateWindows;
+}
+
+std::string RemoteControlDescription()
+{
+    std::lock_guard lock(sRemoteControlLock);
+    if (!sMcpListening.empty() && !sAutomation.empty()) return sMcpListening + "; " + sAutomation;
+    return sMcpListening.empty() ? sAutomation : sMcpListening;
+}
+
+void SetAutomationActive(const std::string& address)
+{
+    {
+        std::lock_guard lock(sRemoteControlLock);
+        sAutomation = address.empty() ? std::string() : "WebDriver automation on " + address;
+    }
+    NotifyRemoteControl();
+}
+
+namespace {
+void SetMcpListening(const std::string& text)
+{
+    {
+        std::lock_guard lock(sRemoteControlLock);
+        if (sMcpListening == text) return;
+        sMcpListening = text;
+    }
+    NotifyRemoteControl();
+}
+
+void NotifyRemoteControl()
+{
+    std::vector<McpWindowEntry> windows;
+    {
+        std::lock_guard lock(sWindowsLock);
+        windows = sWindows;
+    }
+    for (const auto& window : windows) window.messenger.SendMessage(kRemoteControlChanged);
+}
 }
 
 void McpRegisterWindow(const McpWindowEntry& entry)
@@ -272,6 +328,8 @@ void McpService::Apply(const McpSettings& requested)
     }
     if (const char* value = std::getenv("SUMMIT_MCP_TOKEN"); value && *value) settings.token = value;
     if (const char* value = std::getenv("SUMMIT_MCP_LOCAL"); value && *value) settings.localOnly = !std::strcmp(value, "1");
+    if (const char* value = std::getenv("SUMMIT_MCP_PRIVATE"); value && *value) settings.privateWindows = !std::strcmp(value, "1");
+    sPrivateWindows = settings.enabled && settings.privateWindows;
     std::lock_guard lock(fLock);
     if (fHttp && fHttp->IsRunning() && settings == fEffective) return;
     if (fHttp) {
@@ -280,6 +338,7 @@ void McpService::Apply(const McpSettings& requested)
         mcplog::Note("Summit MCP: server stopped");
     }
     fEffective = settings;
+    SetMcpListening({});
     if (!settings.enabled) {
         fStatus = "Off";
         return;
@@ -312,6 +371,8 @@ void McpService::Apply(const McpSettings& requested)
         addresses += (addresses.empty() ? "" : ", ") + address;
     fStatus = "Listening on " + addresses + " port " + std::to_string(settings.port) + " ("
         + std::to_string(fServer->ToolCount()) + " tools)";
+    SetMcpListening("Debugging server (MCP) on " + std::string(settings.localOnly ? "this computer" : addresses)
+        + ", port " + std::to_string(settings.port) + (settings.privateWindows ? ", private windows included" : ""));
     mcplog::Note("Summit MCP: " + fStatus);
     std::fprintf(stderr, "Summit MCP: %s\n", fStatus.c_str());
 }

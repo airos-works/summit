@@ -1,6 +1,7 @@
 #pragma once
 #include "core/Mcp.h"
 #include "core/McpHttp.h"
+#include <Message.h>
 #include <Messenger.h>
 #include <OS.h>
 #include <filesystem>
@@ -26,16 +27,21 @@ using mcp::Json;
 struct McpSettings {
     bool enabled = false;
     uint16 port = 7790;
-    // Only connections from this computer (127.0.0.1); otherwise every
-    // network interface, protected by the token.
-    bool localOnly = false;
+    // Only connections from this computer (127.0.0.1, the default: #488);
+    // otherwise every network interface, protected by the token.
+    bool localOnly = true;
     std::string token;
+    // Private and Tor windows are left out unless this is on (#488).
+    bool privateWindows = false;
     bool operator==(const McpSettings&) const = default;
 };
 
 // A request to a looper: kMcpRequest with "request" (JSON text), answered
-// with "reply" (JSON text) or "error".
+// with "reply" (JSON text) or "error". Only the MCP server inside Summit sends
+// it: loopers ignore one from another team (McpRequestFromSummit), so no
+// local program drives Summit without the server's token (#427).
 constexpr uint32 kMcpRequest = 'mcpq';
+inline bool McpRequestFromSummit(const BMessage& message) { return !message.IsSourceRemote(); }
 // To the Preferences window: "status", "endpoint", "token", "running".
 constexpr uint32 kMcpStatus = 'mcps';
 
@@ -52,7 +58,18 @@ struct McpWindowEntry {
     uint64 key = 0;
     bool privateBrowsing = false;
 };
+// The windows MCP clients may reach: private and Tor ones only when the
+// settings allow it (McpPrivateWindowsAllowed).
 std::vector<McpWindowEntry> McpWindows();
+bool McpPrivateWindowsAllowed();
+
+// Whether Summit is under remote control (the MCP server listening, or the
+// WebDriver automation socket open), for the badge every window shows
+// (#488): a short description, empty when it is not. Windows are sent
+// kRemoteControlChanged when it changes.
+std::string RemoteControlDescription();
+void SetAutomationActive(const std::string& address);
+constexpr uint32 kRemoteControlChanged = 'mcrc';
 void McpRegisterWindow(const McpWindowEntry&);
 void McpUnregisterWindow(uint64 key);
 

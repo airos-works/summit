@@ -114,6 +114,10 @@ std::string BrowserWindow::McpRequest(const std::string& text)
     const json request = json::parse(text, nullptr, false);
     auto fail = [](const std::string& error) { return json{{"error", error}}.dump(); };
     if (!request.is_object()) return fail("not a request");
+    // Private and Tor windows only with Preferences › Developer's "Also in
+    // private and Tor windows" (#488).
+    if (fPrivate && !McpPrivateWindowsAllowed())
+        return fail("private and Tor windows are not open to MCP clients (Preferences › Developer)");
     const std::string action = request.value("action", "");
     const int64 tabID = request.value("tab", int64(0));
     Tab* tab = tabID ? FindTabByID(tabID) : ActiveTab();

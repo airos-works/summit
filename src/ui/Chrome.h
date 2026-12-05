@@ -93,6 +93,17 @@ public:
 private:
     bool fHover = false;
 };
+// "Remote control" in orange (Safari's colour for automation) at the end of
+// every window's toolbar while the MCP server listens or WebDriver's
+// automation socket is open (#488); its tooltip says which.
+class RemoteControlBadge : public BView {
+public:
+    RemoteControlBadge();
+    void Draw(BRect update) override;
+    BSize MinSize() override;
+    BSize MaxSize() override;
+    BSize PreferredSize() override;
+};
 // "Private" with a mask, at the end of a private window's toolbar; "Tor"
 // with an onion in a Tor window's.
 class PrivateBadge : public BView {

@@ -467,6 +467,35 @@ void VpnButton::Draw(BRect update)
 }
 #endif
 
+RemoteControlBadge::RemoteControlBadge() : BView("remote-control-badge", B_WILL_DRAW)
+{
+    SetViewColor(B_TRANSPARENT_COLOR);
+}
+BSize RemoteControlBadge::MinSize()
+{
+    BFont font(be_bold_font);
+    return BSize(std::ceil(font.StringWidth("Remote control")) + 20, ToolButtonSize().Height());
+}
+BSize RemoteControlBadge::MaxSize() { return MinSize(); }
+BSize RemoteControlBadge::PreferredSize() { return MinSize(); }
+void RemoteControlBadge::Draw(BRect)
+{
+    SetHighColor(ChromeColorsFor(this).panel);
+    FillRect(Bounds());
+    const BRect pill = Bounds().InsetByCopy(1, 3);
+    SetHighColor(255, 159, 10);
+    FillRoundRect(pill, pill.Height() / 2, pill.Height() / 2);
+    BFont font(be_bold_font);
+    SetFont(&font);
+    font_height metrics;
+    font.GetHeight(&metrics);
+    const float cy = std::floor((pill.top + pill.bottom) / 2) + 0.5f;
+    SetHighColor(30, 30, 30);
+    SetDrawingMode(B_OP_OVER);
+    DrawString("Remote control", BPoint(pill.left + 9, std::floor(cy + (metrics.ascent - metrics.descent) / 2)));
+    SetDrawingMode(B_OP_COPY);
+}
+
 PrivateBadge::PrivateBadge(bool tor) : BView(tor ? "tor-badge" : "private-badge", B_WILL_DRAW), fTor(tor)
 {
     SetViewColor(B_TRANSPARENT_COLOR);

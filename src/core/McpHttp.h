@@ -8,7 +8,7 @@
 
 // The streamable HTTP transport of the MCP server: POST /mcp carries one
 // JSON-RPC message (or batch) and is answered with application/json. Every
-// request needs "Authorization: Bearer <token>"; GET /health does not.
+// request needs "Authorization: Bearer <token>"; so does GET /health.
 // Plain POSIX sockets and threads, so the host tests run it too.
 namespace summit::mcp {
 

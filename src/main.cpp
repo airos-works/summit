@@ -328,6 +328,7 @@ public:
                 return;
             }
             fProfile = path.Path();
+            fDefaultProfile = true;
         }
         std::error_code error;
 #if SUMMIT_MODERN_WEBKIT
@@ -1077,6 +1078,9 @@ public:
             int32 mcpPort = 0;
             const bool hasMcpEnabled = message->FindBool("mcp_enabled", &mcpEnabled) == B_OK;
             const bool hasMcpLocal = message->FindBool("mcp_local_only", &mcpLocal) == B_OK;
+            bool mcpPrivate = false, automationAllowed = false;
+            const bool hasMcpPrivate = message->FindBool("mcp_private_windows", &mcpPrivate) == B_OK;
+            const bool hasAutomationAllowed = message->FindBool("automation_allowed", &automationAllowed) == B_OK;
             const bool hasMcpPort = message->FindInt32("mcp_port", &mcpPort) == B_OK && mcpPort > 0 && mcpPort < 65536;
             const bool newMcpToken = message->GetBool("mcp_new_token", false);
             const char* autoplay = nullptr;
@@ -1148,6 +1152,11 @@ public:
                 }
                 if (hasMcpEnabled && profile.mcpEnabled != mcpEnabled) { profile.mcpEnabled = mcpEnabled; changed = true; }
                 if (hasMcpLocal && profile.mcpLocalOnly != mcpLocal) { profile.mcpLocalOnly = mcpLocal; changed = true; }
+                if (hasMcpPrivate && profile.mcpPrivateWindows != mcpPrivate) { profile.mcpPrivateWindows = mcpPrivate; changed = true; }
+                if (hasAutomationAllowed && profile.automationAllowed != automationAllowed) {
+                    profile.automationAllowed = automationAllowed;
+                    changed = true;
+                }
                 if (hasMcpPort && profile.mcpPort != mcpPort) { profile.mcpPort = mcpPort; changed = true; }
 #if SUMMIT_MODERN_WEBKIT
                 if (newMcpToken) { profile.mcpToken = summit::McpService::NewToken(); changed = true; }
@@ -1594,7 +1603,7 @@ public:
         }
 #if SUMMIT_MODERN_WEBKIT
         if (message->what == summit::kMcpRequest) {
-            McpRequest(message);
+            if (summit::McpRequestFromSummit(*message)) McpRequest(message);
             return;
         }
         if (message->what == summit::kMcpStatus) {
@@ -3365,6 +3374,9 @@ private:
         });
         state.webKitDirectory = fProfile / "WebKit";
         state.backgroundNotifications = fShared->Read([](const summit::Profile& profile) { return profile.backgroundNotifications; });
+        std::tie(state.mcpPrivateWindows, state.automationAllowed) = fShared->Read([](const summit::Profile& profile) {
+            return std::make_pair(profile.mcpPrivateWindows, profile.automationAllowed);
+        });
         state.profile = fShared;
         state.userAgent = fShared->Read([](const summit::Profile& profile) { return profile.userAgent; });
         state.spellingLanguage = fShared->Read([](const summit::Profile& profile) { return profile.spellingLanguage; });
@@ -3441,6 +3453,8 @@ private:
             state.AddBool("mcp_enabled", profile.mcpEnabled);
             state.AddInt32("mcp_port", profile.mcpPort);
             state.AddBool("mcp_local_only", profile.mcpLocalOnly);
+            state.AddBool("mcp_private_windows", profile.mcpPrivateWindows);
+            state.AddBool("automation_allowed", profile.automationAllowed);
             state.AddBool("check_for_updates", profile.checkForUpdates);
             state.AddInt64("last_update_check", profile.lastUpdateCheck);
             state.AddBool("caret_browsing", profile.caretBrowsing);
@@ -3564,7 +3578,8 @@ private:
     {
         if (!fShared) return;
         auto settings = fShared->Read([](const summit::Profile& profile) {
-            return summit::McpSettings { profile.mcpEnabled, static_cast<uint16>(profile.mcpPort), profile.mcpLocalOnly, profile.mcpToken };
+            return summit::McpSettings { profile.mcpEnabled, static_cast<uint16>(profile.mcpPort), profile.mcpLocalOnly, profile.mcpToken,
+                profile.mcpPrivateWindows };
         });
         const char* forced = std::getenv("SUMMIT_MCP");
         const bool wanted = forced && *forced ? !std::strcmp(forced, "1") : settings.enabled;
@@ -4353,12 +4368,32 @@ private:
         if (GetAppInfo(&info) == B_OK && file.SetTo(&info.ref, B_READ_ONLY) == B_OK && appInfo.SetTo(&file) == B_OK
             && appInfo.GetVersionInfo(&versionInfo, B_APP_VERSION_KIND) == B_OK)
             version = std::to_string(versionInfo.major) + "." + std::to_string(versionInfo.middle) + "." + std::to_string(versionInfo.minor);
-        const std::string address = fAutomation.substr(0, colon);
+        std::string address = fAutomation.substr(0, colon);
+        // This computer only (#488): the socket has no authentication.
+        // SUMMIT_REMOTE_AUTOMATION=1 (a testing switch) allows another
+        // address, for a driver on another machine.
+        if (address == "localhost") address = "127.0.0.1";
+        const char* remote = std::getenv("SUMMIT_REMOTE_AUTOMATION");
+        if (address.rfind("127.", 0) != 0 && !(remote && !std::strcmp(remote, "1"))) {
+            std::fprintf(stderr, "Summit: refused remote automation on %s: only 127.0.0.1 is allowed\n", fAutomation.c_str());
+            return;
+        }
+        // The everyday profile only when Preferences › Developer allows it,
+        // as Chrome refuses its default profile and Safari asks for "Allow
+        // Remote Automation"; a profile folder of its own (--profile) is
+        // for tests.
+        if (fDefaultProfile && !fShared->Read([](const summit::Profile& profile) { return profile.automationAllowed; })) {
+            std::fprintf(stderr, "Summit: refused remote automation of your own profile: allow it in Preferences › "
+                "Developer, or start Summit with --profile and another folder\n");
+            return;
+        }
         const status_t status = fWebKitContext->EnableRemoteAutomation(address.c_str(), static_cast<uint16>(port), "Summit", version.c_str());
         if (status != B_OK)
             std::fprintf(stderr, "Summit: could not open the automation socket at %s: %s\n", fAutomation.c_str(), std::strerror(status));
-        else
+        else {
             std::fprintf(stderr, "Summit: remote automation on %s\n", fAutomation.c_str());
+            summit::SetAutomationActive(address + ":" + std::to_string(port));
+        }
     }
 #endif
     // B_BAD_TEAM_ID or B_BAD_PORT_ID: that copy is gone.
@@ -4610,6 +4645,8 @@ private:
     std::vector<std::string> fURLs;
     // --automation ADDRESS:PORT (StartAutomation), empty without it.
     std::string fAutomation;
+    // The profile is Summit's own settings folder (no --profile).
+    bool fDefaultProfile = false;
     // Web apps asked for before the first window opened (#75).
     std::vector<std::string> fPendingWebApps;
     std::unique_ptr<summit::ProfileLock> fProfileLock;

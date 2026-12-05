@@ -554,7 +554,13 @@ Profile Profile::Load(const std::filesystem::path& path, std::string& error)
             if (auto enabled = mcp->find("enabled"); enabled != mcp->end() && enabled->is_boolean()) profile.mcpEnabled = *enabled;
             if (auto port = mcp->find("port"); port != mcp->end() && port->is_number_integer() && *port > 0 && *port < 65536)
                 profile.mcpPort = *port;
-            if (auto local = mcp->find("localOnly"); local != mcp->end() && local->is_boolean()) profile.mcpLocalOnly = *local;
+            // "network" (#488): the old "localOnly" was saved false by
+            // default, so every profile starts again on this computer only.
+            if (auto network = mcp->find("network"); network != mcp->end() && network->is_boolean()) profile.mcpLocalOnly = !*network;
+            if (auto inPrivate = mcp->find("privateWindows"); inPrivate != mcp->end() && inPrivate->is_boolean())
+                profile.mcpPrivateWindows = *inPrivate;
+            if (auto automation = mcp->find("automation"); automation != mcp->end() && automation->is_boolean())
+                profile.automationAllowed = *automation;
             if (auto token = mcp->find("token"); token != mcp->end() && token->is_string() && token->get<std::string>().size() <= 256)
                 profile.mcpToken = *token;
         }
@@ -1093,7 +1099,8 @@ bool Profile::Save(const std::filesystem::path& path, std::string& error, int64_
             {"trustedCertificates", trusted}, {"sitePermissions", sitePermissions},
             {"protocolHandlers", handlers}, {"declinedProtocolHandlers", declinedProtocolHandlers},
             {"externalApplications", externalApplications},
-            {"mcp", {{"enabled", mcpEnabled}, {"port", mcpPort}, {"localOnly", mcpLocalOnly}, {"token", mcpToken}}},
+            {"mcp", {{"enabled", mcpEnabled}, {"port", mcpPort}, {"network", !mcpLocalOnly}, {"privateWindows", mcpPrivateWindows},
+                {"automation", automationAllowed}, {"token", mcpToken}}},
             // Without indentation: a third smaller (history is most of it),
             // written in full on every save (#218).
             {"updates", {{"check", checkForUpdates}, {"lastCheck", lastUpdateCheck}}}}.dump();

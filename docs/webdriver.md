@@ -11,7 +11,9 @@ ships it as `summitdriver`.
 summitdriver --port=4444            # or WebKitWebDriver -p 4444
 ```
 
-`--host=ADDRESS` limits where it listens (default: every interface).
+`--host=ADDRESS` sets where it listens: by default `local` (127.0.0.1, #488);
+`--host=all` for every interface. Requests whose Host or Origin header is not
+this computer's are refused (`--allow-hosts`, `--allow-origins` add more).
 A new session starts Summit itself: the installed `/boot/system/apps/Summit`,
 or the binary named by the session's capabilities or by
 `SUMMIT_WEBDRIVER_BROWSER`, with `--automation 127.0.0.1:PORT` (a free port).
@@ -36,6 +38,17 @@ then opens the automation socket, its session's windows open beside the user's,
 and the driver does not quit it at the end of the session. Use
 `--profile` with another folder and another copy of Summit to keep test runs
 apart from your own browsing.
+
+Since #488 Summit opens the automation socket (which has no authentication)
+only on 127.0.0.1 (`localhost` counts as that; any other address is refused
+unless the testing switch `SUMMIT_REMOTE_AUTOMATION=1` is set), and only for a
+profile of its own (`--profile`): the everyday profile (no `--profile`) is
+automated only when **Preferences › Developer › Allow remote automation
+(WebDriver) of this profile** is ticked, as Safari's "Allow Remote
+Automation"; Chrome refuses its default profile outright. Refusals are written
+to stderr, and the driver reports that the browser did not open its socket.
+While the socket is open every window's toolbar shows the orange **Remote
+control** badge.
 
 ## What a session looks like
 

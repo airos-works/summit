@@ -165,11 +165,9 @@ bool Authorized(const HttpRequest& request, const std::string& token)
 std::string RespondHttp(Server& server, const HttpOptions& options, const HttpRequest& request, bool& keepAlive)
 {
     keepAlive = request.keepAlive;
-    if (request.path == "/health" && request.method == "GET") {
-        const Json health = {{"ok", true}, {"server", "Summit"}, {"tools", server.ToolCount()}};
-        return Response(200, "application/json", health.dump() + "\n", keepAlive);
-    }
-    if (request.path != "/mcp" && request.path != "/") return Response(404, "text/plain", "Summit: POST JSON-RPC to /mcp\n", keepAlive);
+    const bool health = request.path == "/health" && request.method == "GET";
+    if (!health && request.path != "/mcp" && request.path != "/")
+        return Response(404, "text/plain", "Summit: POST JSON-RPC to /mcp\n", keepAlive);
     // A web page cannot reach the server: browsers send an Origin header that
     // the server refuses (DNS rebinding), and the token is required anyway.
     if (auto origin = request.headers.find("origin"); origin != request.headers.end() && !origin->second.empty()
@@ -178,6 +176,11 @@ std::string RespondHttp(Server& server, const HttpOptions& options, const HttpRe
     if (!Authorized(request, options.token))
         return Response(401, "application/json", "{\"error\":\"bearer token required\"}\n", keepAlive,
             "WWW-Authenticate: Bearer\r\n");
+    // With the token too (#488): it says that Summit runs here.
+    if (health) {
+        const Json answer = {{"ok", true}, {"server", "Summit"}, {"tools", server.ToolCount()}};
+        return Response(200, "application/json", answer.dump() + "\n", keepAlive);
+    }
     if (request.method == "GET")
         return Response(405, "text/plain", "Summit: no event stream; POST requests\n", keepAlive, "Allow: POST, DELETE\r\n");
     if (request.method == "DELETE") return Response(200, { }, { }, keepAlive);

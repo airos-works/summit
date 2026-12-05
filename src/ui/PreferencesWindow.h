@@ -42,7 +42,7 @@ struct PreferencesState {
     // Preferences › Developer: the built-in debugging server (McpService.h).
     bool mcpEnabled = false;
     int mcpPort = 7790;
-    bool mcpLocalOnly = false;
+    bool mcpLocalOnly = true;
     // Preferences › General › Updates (UpdateChecker.h).
     bool checkForUpdates = true;
     int64 lastUpdateCheck = 0;
@@ -62,6 +62,10 @@ struct PreferencesState {
     std::shared_ptr<SharedProfile> profile;
     // Keep running without windows for push messages (#148).
     bool backgroundNotifications = true;
+    // Preferences › Developer (#488): the MCP server in private and Tor
+    // windows; WebDriver may drive this profile.
+    bool mcpPrivateWindows = false;
+    bool automationAllowed = false;
 };
 // Edit › Preferences…. One window for the application; changes apply to every
 // browser window as they are made and are saved in the profile.
@@ -108,6 +112,8 @@ private:
     void SendMcpPort();
     BCheckBox* fMcpEnabled;
     BCheckBox* fMcpLocalOnly;
+    BCheckBox* fMcpPrivateWindows;
+    BCheckBox* fAutomationAllowed;
     BTextControl* fMcpPort;
     BStringView* fMcpStatus;
     BStringView* fMcpEndpoint;

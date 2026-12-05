@@ -17,7 +17,12 @@ server).** The first time, Summit makes a random access token (64 hex
 digits) and keeps it in the profile (`profile.json`, `"mcp"`). The tab shows:
 
 - **Port** (default 7790; Enter applies a change) and **Only from this
-  computer** (listen on 127.0.0.1 instead of every interface).
+  computer** (on by default since #488: it listens on 127.0.0.1; untick it to
+  listen on every interface). Profiles saved before #488 start again on this
+  computer only.
+- **Also in private and Tor windows** (off by default): without it the tools
+  do not see private and Tor windows at all (`tabs` leaves them out, a tab
+  id in one is refused, `open_window` does not open one).
 - **Status**: the addresses it listens on, the number of tools, requests
   answered and the last client. A port in use is reported here.
 - **Copy Client Configuration**: the server's address and token, as an
@@ -26,8 +31,14 @@ digits) and keeps it in the profile (`profile.json`, `"mcp"`). The tab shows:
 
 The environment overrides the profile, for test copies started by a script:
 `SUMMIT_MCP=1` (or `0`), `SUMMIT_MCP_PORT`, `SUMMIT_MCP_TOKEN`,
-`SUMMIT_MCP_LOCAL=1`. Preferences then say "(set by SUMMIT_MCP in the
-environment)".
+`SUMMIT_MCP_LOCAL=0` (every interface), `SUMMIT_MCP_PRIVATE=1` (private and
+Tor windows too). Preferences then say "(set by SUMMIT_MCP in the
+environment)". These are testing switches: an installed Summit ignores them
+unless it was started with `--testing` (#411), and then every window says so.
+
+While the server listens, every browser window shows an orange **Remote
+control** badge at the end of its toolbar; its tooltip names the address and
+port (and WebDriver's automation socket, when that is open).
 
 Connecting from the build host:
 
@@ -43,11 +54,21 @@ port as in use.
 
 Whoever has the token can read every page and act in it (run JavaScript,
 type, navigate, kill web processes). The transport is plain HTTP, as for
-`airos_mcp`; use **Only from this computer** on networks that are not your
-own. Requests without the bearer token are refused (constant-time compare),
+`airos_mcp`, so the default is **Only from this computer**; for a client on
+another machine prefer an SSH tunnel (`ssh -L 7790:127.0.0.1:7790 host`) to
+unticking it, and untick it only on a network that is your own. If no random
+token can be made (`/dev/urandom` unreadable) the server stays off. Requests
+without the bearer token are refused (constant-time compare), `GET /health`
+included,
 and requests that carry a browser `Origin` header are refused too, so a web
 page cannot reach the server through DNS rebinding. The token is not echoed
 back by `summit_info` or `environment`.
+
+Only the server inside Summit can ask Summit's windows and application thread
+its questions (#427): the `kMcpRequest` messages, and the input-synthesis
+flag the server sets, are ignored when another program sends them, so no local
+program drives Summit without the token. The engine processes' diagnostics
+port answers only the Summit that started them.
 
 ## Tools
 
@@ -128,7 +149,7 @@ report](resource-usage-2026-10-22.md).
 
 - **Server.** `src/core/Mcp.{h,cpp}` is the protocol (JSON-RPC 2.0, MCP
   2025-06-18 back to 2024-11-05, tools only) and `src/core/McpHttp.{h,cpp}`
-  the streamable HTTP transport (POST `/mcp`, `GET /health` without a token),
+  the streamable HTTP transport (POST `/mcp`, `GET /health`, both with the token),
   on plain sockets and threads; `tests/McpTests.cpp` covers both on the host.
   `src/ui/McpService.{h,cpp}` starts and stops the server for the settings.
   Tools run on the connection's thread.

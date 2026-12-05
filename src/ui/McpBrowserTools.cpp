@@ -273,6 +273,8 @@ void RegisterMcpBrowserTools(mcp::Server& server, const std::shared_ptr<McpConte
             .Enum("kind", "normal (default), private or tor", {"normal", "private", "tor"}),
         [](const Json& arguments) {
             const std::string kind = mcp::HasArgument(arguments, "kind") ? mcp::StringArgument(arguments, "kind") : "normal";
+            if (kind != "normal" && !McpPrivateWindowsAllowed())
+                throw ToolError("private and Tor windows are not open to MCP clients (Preferences › Developer)");
             BMessage request(kNewWindow);
             if (mcp::HasArgument(arguments, "url")) request.AddString("url", mcp::StringArgument(arguments, "url").c_str());
             request.AddBool("private", kind != "normal");

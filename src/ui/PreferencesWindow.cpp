@@ -65,7 +65,7 @@ constexpr uint32 homeEdited = 'phed', useStartPage = 'phsp', bookmarksBarToggled
     searchChosen = 'psrc', userAgentChosen = 'puac', clearHistory = 'pchi', clearHistoryConfirmed = 'pchc', clearCache = 'pcca',
     clearSiteData = 'pcsd', clearSiteDataConfirmed = 'pcsc', cacheMeasured = 'pcms',
     forgetCertificates = 'pfce', forgetCertificatesConfirmed = 'pfcc', siteSelected = 'psse', siteAllow = 'pssa',
-    restoreSessionToggled = 'prss', backgroundNotificationsToggled = 'prbn', mcpToggled = 'pmcp', mcpLocalToggled = 'pmcl', mcpPortEdited = 'pmpe',
+    restoreSessionToggled = 'prss', backgroundNotificationsToggled = 'prbn', mcpToggled = 'pmcp', mcpLocalToggled = 'pmcl', mcpPrivateToggled = 'pmcv', automationToggled = 'paut', mcpPortEdited = 'pmpe',
     mcpCopy = 'pmcc', mcpNewToken = 'pmnt', mcpNewTokenConfirmed = 'pmnc', checkForUpdatesToggled = 'pupd',
     siteBlock = 'pssb', siteRemove = 'pssr', protocolSelected = 'ppse', protocolRemove = 'pprm',
     preventTrackingToggled = 'pptr', httpsFirstToggled = 'phtf', cookieSiteSelected = 'pcss', cookieSiteAdd = 'pcsa', cookieSiteRemove = 'pcsr',
@@ -356,6 +356,14 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
     fMcpPort->TextView()->SetMaxBytes(5);
     fMcpLocalOnly = new BCheckBox("mcp-local", "Only from this computer", new BMessage(mcpLocalToggled));
     fMcpLocalOnly->SetValue(state.mcpLocalOnly ? B_CONTROL_ON : B_CONTROL_OFF);
+    fMcpPrivateWindows = new BCheckBox("mcp-private", "Also in private and Tor windows", new BMessage(mcpPrivateToggled));
+    fMcpPrivateWindows->SetValue(state.mcpPrivateWindows ? B_CONTROL_ON : B_CONTROL_OFF);
+    fAutomationAllowed = new BCheckBox("automation-allowed", "Allow remote automation (WebDriver) of this profile",
+        new BMessage(automationToggled));
+    fAutomationAllowed->SetValue(state.automationAllowed ? B_CONTROL_ON : B_CONTROL_OFF);
+    auto* automationHint = new BStringView("automation-hint", "Without it, only a Summit started with --profile and "
+        "another folder can be automated. Its windows are marked.");
+    automationHint->SetHighUIColor(B_PANEL_TEXT_COLOR, B_DARKEN_2_TINT);
     fMcpStatus = new BStringView("mcp-status", "Status: off");
     fMcpEndpoint = new BStringView("mcp-endpoint", "");
     fMcpEndpoint->SetHighUIColor(B_PANEL_TEXT_COLOR, B_DARKEN_2_TINT);
@@ -372,6 +380,7 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
             .AddGroup(B_HORIZONTAL, 12)
                 .Add(fMcpPort)
                 .Add(fMcpLocalOnly)
+                .Add(fMcpPrivateWindows)
                 .AddGlue()
             .End()
             .AddStrut(4)
@@ -382,6 +391,11 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
                 .Add(fMcpNewToken)
                 .Add(fMcpCopy)
             .End()
+        .End()
+        .Add(SectionTitle("automation-title", "Automation"))
+        .AddGroup(B_VERTICAL, 6).SetInsets(12, 0, 0, 0)
+            .Add(fAutomationAllowed)
+            .Add(automationHint)
         .End()
         .AddGlue();
     fTabs = new BTabView("preferences-tabs", B_WIDTH_FROM_LABEL);
@@ -884,6 +898,18 @@ void PreferencesWindow::MessageReceived(BMessage* message)
             fOwner.SendMessage(&changed);
             break;
         }
+        case mcpPrivateToggled: {
+            BMessage changed(kPreferencesChanged);
+            changed.AddBool("mcp_private_windows", fMcpPrivateWindows->Value() == B_CONTROL_ON);
+            fOwner.SendMessage(&changed);
+            break;
+        }
+        case automationToggled: {
+            BMessage changed(kPreferencesChanged);
+            changed.AddBool("automation_allowed", fAutomationAllowed->Value() == B_CONTROL_ON);
+            fOwner.SendMessage(&changed);
+            break;
+        }
         case mcpPortEdited:
             SendMcpPort();
             break;
@@ -1078,6 +1104,8 @@ void PreferencesWindow::MessageReceived(BMessage* message)
                 fMcpNewToken->SetEnabled(mcp);
             }
             if (message->FindBool("mcp_local_only", &mcp) == B_OK) fMcpLocalOnly->SetValue(mcp ? B_CONTROL_ON : B_CONTROL_OFF);
+            if (message->FindBool("mcp_private_windows", &mcp) == B_OK) fMcpPrivateWindows->SetValue(mcp ? B_CONTROL_ON : B_CONTROL_OFF);
+            if (message->FindBool("automation_allowed", &mcp) == B_OK) fAutomationAllowed->SetValue(mcp ? B_CONTROL_ON : B_CONTROL_OFF);
             if (int32 port = 0; message->FindInt32("mcp_port", &port) == B_OK && !fMcpPort->TextView()->IsFocus())
                 fMcpPort->SetText(std::to_string(port).c_str());
             if (const char* status = nullptr; message->FindString("mcp_status", &status) == B_OK) {

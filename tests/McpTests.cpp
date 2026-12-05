@@ -153,6 +153,8 @@ static void TestHttpResponses()
     HttpRequest health;
     health.method = "GET";
     health.path = "/health";
+    CHECK(RespondHttp(*server, options, health, keepAlive).rfind("HTTP/1.1 401", 0) == 0);
+    health.headers["authorization"] = "Bearer t0k";
     CHECK(RespondHttp(*server, options, health, keepAlive).find("\"tools\":3") != std::string::npos);
 }
 
