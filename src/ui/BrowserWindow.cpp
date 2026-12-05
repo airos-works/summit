@@ -1508,6 +1508,7 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
     AddItem(fWindowMenu, "Next Tab", kNextTab);
     AddItem(fWindowMenu, "Previous Tab", kPreviousTab);
     AddItem(fWindowMenu, "Move Tab to New Window", kMoveTabToNewWindow);
+    AddItem(fWindowMenu, "Lock Private Windows", kLockPrivateWindows);
 #if SUMMIT_MODERN_WEBKIT
     // Tab tiling (#336): for the selected tab (RefreshTilingMenu).
     fTilingMenu = new BMenu("Tiling");
@@ -4294,6 +4295,24 @@ BRect BrowserWindow::TranslateButtonFrame()
 }
 #endif
 
+void BrowserWindow::SetLocked(bool locked)
+{
+    if ((!fPrivate && !fTor) || fLocked == locked) return;
+    fLocked = locked;
+    if (locked) {
+        // Nothing plays on while nobody can see the window (#430).
+        for (auto& tab : fTabs)
+            if (tab.view) tab.view->SendMediaCommand("pause");
+        if (fPictureInPicture.IsValid()) fPictureInPicture.SendMessage(B_QUIT_REQUESTED);
+    }
+    RefreshChrome();
+    if (locked && !IsHidden()) Hide();
+    else if (!locked && IsHidden()) {
+        Show();
+        Activate();
+    }
+}
+
 void BrowserWindow::RefreshChrome()
 {
 #if SUMMIT_MODERN_WEBKIT
@@ -4389,7 +4408,7 @@ void BrowserWindow::RefreshChrome()
         const bool bookmarked = fShared->Read([&](const Profile& profile) { return profile.bookmarks.Contains(tab->url); });
         fBookmarkButton->SetIcon(bookmarked ? Icon::BookmarkFilled : Icon::Bookmark);
         const std::string& shown = tab->ShownTitle();
-        const std::string title =
+        const std::string title = fLocked ? std::string(fTor ? "Summit Private Browsing with Tor (locked)" : "Summit Private Browsing (locked)") :
 #if SUMMIT_MODERN_WEBKIT
             fTitlePreface + // Firefox's windows.update({titlePreface}).
 #endif
@@ -4402,7 +4421,8 @@ void BrowserWindow::RefreshChrome()
         if (title != Title()) {
             SetTitle(title.c_str());
             std::lock_guard lock(sWindowListLock);
-            for (auto& entry : sWindowList) if (entry.key == fKey) entry.title = fTor ? tab->title + " (Tor)" : fPrivate ? tab->title + " (Private)" : tab->title;
+            for (auto& entry : sWindowList) if (entry.key == fKey) entry.title = fLocked ? std::string("(locked)")
+                : fTor ? tab->title + " (Tor)" : fPrivate ? tab->title + " (Private)" : tab->title;
         }
         fBack->SetEnabled(tab->back || (tab->errorView && tab->errorBack) || tab->safetyView); fForward->SetEnabled(tab->forward);
         fReload->SetIcon(tab->loading ? Icon::Stop : Icon::Reload);
@@ -6215,6 +6235,9 @@ void BrowserWindow::MessageReceived(BMessage* message)
             break;
         }
         case kNewWindow: RequestNewWindow({ }, false); break;
+        case kLockPrivateWindows: be_app->PostMessage(kLockPrivateWindows); break;
+        case kLockWindow: SetLocked(true); break;
+        case kUnlockWindow: SetLocked(false); break;
         case kNewPrivateWindow: RequestNewWindow({ }, true); break;
 #if SUMMIT_MODERN_WEBKIT
         case kNewTorWindow: RequestNewWindow({ }, true, true); break;

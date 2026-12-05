@@ -5,6 +5,9 @@
 #include <Button.h>
 #include <CheckBox.h>
 #include <LayoutBuilder.h>
+#include <MenuField.h>
+#include <MenuItem.h>
+#include <PopUpMenu.h>
 #include <StringView.h>
 #include <TextControl.h>
 #include <interface/ColumnListView.h>
@@ -14,7 +17,8 @@ namespace summit {
 
 namespace {
 constexpr uint32 kQuitChanged = 'fpqc', kOnCloseChanged = 'fpoc', kKeepEdited = 'fpke', kKeepAdd = 'fpka', kKeepSelected = 'fpks',
-    kKeepRemove = 'fpkr';
+    kKeepRemove = 'fpkr', kLockChanged = 'fplk';
+constexpr int32 kLockMinutes[] = { 0, 1, 5, 15, 30, 60 };
 }
 
 ForgettingPreferences::ForgettingPreferences(BMessenger owner)
@@ -43,6 +47,16 @@ ForgettingPreferences::ForgettingPreferences(BMessenger owner)
     fKeepAdd->SetEnabled(false);
     fKeepRemove = new BButton("kept-remove", "Remove", new BMessage(kKeepRemove));
     fKeepRemove->SetEnabled(false);
+    auto* lockMenu = new BPopUpMenu("lock-menu");
+    for (const int32 minutes : kLockMinutes) {
+        auto* message = new BMessage(kLockChanged);
+        message->AddInt32("minutes", minutes);
+        const std::string label = !minutes ? "Never" : minutes == 1 ? "After 1 minute without input"
+            : "After " + std::to_string(minutes) + " minutes without input";
+        lockMenu->AddItem(new BMenuItem(label.c_str(), message));
+    }
+    lockMenu->ItemAt(0)->SetMarked(true);
+    fLock = new BMenuField("lock-private", "Lock private and Tor windows:", lockMenu);
     BLayoutBuilder::Group<>(this)
         .Add(new BStringView("quit-title", "When Summit quits, clear:"))
         .AddGroup(B_HORIZONTAL, 12).SetInsets(12, 0, 0, 0)
@@ -64,7 +78,11 @@ ForgettingPreferences::ForgettingPreferences(BMessenger owner)
         .End()
         .Add(hint("forget-hint", "A site's cookies, storage and cache go 30 seconds after its last tab closes; pinned and "
             "restored tabs count as open."))
-        .Add(hint("forget-hint2", "A site's shield panel can also forget only that site, or keep it."));
+        .Add(hint("forget-hint2", "A site's shield panel can also forget only that site, or keep it."))
+        .AddStrut(4)
+        .Add(fLock)
+        .Add(hint("lock-hint", "Locked windows are hidden and their media paused until unlocked (with the fingerprint "
+            "reader where there is one). Window › Lock Private Windows locks them at once."));
 }
 
 void ForgettingPreferences::AttachedToWindow()
@@ -75,6 +93,7 @@ void ForgettingPreferences::AttachedToWindow()
              static_cast<BControl*>(fKeepAdd), static_cast<BControl*>(fKeepRemove) })
         control->SetTarget(this);
     fKept->SetTarget(this);
+    fLock->Menu()->SetTargetForItems(this);
 }
 
 void ForgettingPreferences::SendQuit()
@@ -106,6 +125,12 @@ void ForgettingPreferences::MessageReceived(BMessage* message)
     case kOnCloseChanged: {
         BMessage changed(kPreferencesChanged);
         changed.AddBool("forget_sites_on_close", fOnClose->Value() == B_CONTROL_ON);
+        fOwner.SendMessage(&changed);
+        break;
+    }
+    case kLockChanged: {
+        BMessage changed(kPreferencesChanged);
+        changed.AddInt32("lock_private_windows", message->GetInt32("minutes", 0));
         fOwner.SendMessage(&changed);
         break;
     }
@@ -149,6 +174,9 @@ void ForgettingPreferences::ShowState(const BMessage& state)
     fCookies->SetValue(cookies);
     fDownloads->SetValue(downloads);
     fOnClose->SetValue(state.GetBool("forget_sites_on_close", false));
+    const int32 lock = state.GetInt32("lock_private_windows", 0);
+    for (int32 i = 0; auto* item = fLock->Menu()->ItemAt(i); ++i)
+        item->SetMarked(item->Message() && item->Message()->GetInt32("minutes", -1) == lock);
     std::vector<std::string> sites;
     for (int32 i = 0; state.FindString("kept_site", i, &choice) == B_OK; ++i) sites.push_back(choice);
     if (sites == fKeptSites) return;

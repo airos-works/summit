@@ -71,7 +71,7 @@ int main()
         "contentBlockingNoticeShown", "fingerprintingProtection", "showPrivacyStats", "removeTrackingParameters",
         "skipTrackingRedirects", "skipAMP", "forgetBounceTrackers", "forgetSitesOnClose", "clearOnQuit", "network",
         "containerProxies", "mcp", "savePasswords", "autoFill", "autoFillAddresses", "formHistory", "spellChecking", "autoplay",
-        "webApps", "updates", "privateWindows" };
+        "webApps", "updates", "lockPrivateWindows" };
     const auto directory = std::filesystem::temp_directory_path() / ("summit-forget-test-" + std::to_string(getpid()));
     std::filesystem::create_directories(directory);
     const auto path = directory / "profile.json";

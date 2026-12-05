@@ -318,4 +318,11 @@ constexpr uint32 kFrameStats = 'fsts';
 // their tabs and close those of a removed container. kNewTab and
 // kOpenLinkInNewTab take "container" (uint32) to open the tab in one.
 constexpr uint32 kContainersChanged = 'cnch';
+// Locking private and Tor windows (#430): Window › Lock Private Windows asks
+// the application (kLockPrivateWindows), which tells each such window to hide
+// (kLockWindow: pages paused, a title that names nothing) and to show itself
+// again once unlocked (kUnlockWindow).
+constexpr uint32 kLockPrivateWindows = 'lkpr';
+constexpr uint32 kLockWindow = 'lkwn';
+constexpr uint32 kUnlockWindow = 'ulwn';
 }

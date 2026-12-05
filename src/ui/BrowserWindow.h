@@ -129,6 +129,8 @@ public:
     uint64 Key() const { return fKey; }
     bool IsPrivate() const { return fPrivate; }
     bool IsTor() const { return fTor; }
+    // Locked (#430): hidden, its pages' media paused, its title naming nothing.
+    void SetLocked(bool);
 #if SUMMIT_MODERN_WEBKIT
     // View › Sidebar: an extension's sidebar page beside the tabs. Called on
     // the application thread with the window locked (kOpenSidebarOnApp).
@@ -1420,6 +1422,7 @@ private:
     uint64 fKey = 0;
     bool fPrivate = false;
     bool fTor = false;
+    bool fLocked = false;
     bool fAutomated = false;
     ZoomButton* fZoomButton = nullptr;
     std::string fStartURL;

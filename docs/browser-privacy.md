@@ -23,6 +23,16 @@ Added 28 September 2026, on top of [browser-ui.md](browser-ui.md) and
   window starts empty. Video and audio a page plays there are fetched into
   memory, never to disk (#428); normal windows' go to a file in `/tmp` whose
   name is removed as soon as it is made, so nothing is left after a crash.
+- **Locking** (#430): Window › Lock Private Windows, or Preferences › History
+  and Data › "Lock private and Tor windows" after 1-60 minutes without input
+  (`lockPrivateWindows` in `profile.json`, minutes; idle from the system's
+  `idle_time()`), hides every private and Tor window, pauses their pages'
+  media, closes a picture-in-picture video and gives them a title that names
+  nothing ("Summit Private Browsing (locked)") in the Deskbar and window lists.
+  A small "Private windows locked" window offers Unlock (through the
+  fingerprint reader where air/OS has one with a finger enrolled) or Close
+  Them (ends the sessions). Without a reader Unlock needs no password: the
+  lock hides the pages from a glance, it is not access control.
 - Log lines (stderr, and the MCP server's `logs`) name no address of a private
   or Tor page ("(private)", #429), and a crashed private or Tor tab's "Send
   Report" form leaves the site out.

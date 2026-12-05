@@ -3,6 +3,7 @@
 #include "ui/LinkPrivacyService.h"
 #include "core/SiteForgetting.h"
 #include "ui/CrashReporter.h"
+#include "ui/PrivateWindowLock.h"
 #include "ui/BrowserWindow.h"
 #if SUMMIT_MODERN_WEBKIT
 #include "ui/DevToolsWindow.h"
@@ -1123,6 +1124,11 @@ public:
                 if (hasBar && profile.showBookmarksBar != bar) { profile.showBookmarksBar = bar; changed = true; }
                 if (hasVpnButton && profile.showVpnButton != vpnButton) { profile.showVpnButton = vpnButton; changed = true; }
                 if (hasRestore && profile.restoreSession != restore) { profile.restoreSession = restore; changed = true; }
+                if (int32 lock = 0; message->FindInt32("lock_private_windows", &lock) == B_OK && lock >= 0 && lock <= 24 * 60
+                    && profile.lockPrivateWindowsMinutes != lock) {
+                    profile.lockPrivateWindowsMinutes = lock;
+                    changed = true;
+                }
                 if (hasStyle && profile.interfaceStyle != style) { profile.interfaceStyle = style; changed = true; }
                 if (hasUserAgent && profile.userAgent != summit::FindUserAgentPreset(userAgent).id) {
                     profile.userAgent = summit::FindUserAgentPreset(userAgent).id;
@@ -1410,6 +1416,15 @@ public:
         if (message->what == kExtensionPrivacyChanged) {
             summit::SetExtensionPrivacyValues(message->GetString("regular", ""), message->GetString("private", ""));
             ApplyExtensionPrivacy();
+            return;
+        }
+        if (message->what == summit::kLockPrivateWindows) {
+            LockPrivateWindows();
+            return;
+        }
+        if ((message->what == summit::kUnlockWindow || message->what == summit::kClosePrivateWindows)
+            && !message->IsSourceRemote() && fPrivateLock.IsValid()) {
+            UnlockPrivateWindows(message->what == summit::kClosePrivateWindows);
             return;
         }
         if (message->what == kForgettingPulse) {
@@ -2477,6 +2492,10 @@ private:
     void ForgettingPulse()
     {
         const int64 now = std::time(nullptr);
+        // Private and Tor windows lock after the chosen time without input (#430).
+        if (const int minutes = fShared->Read([](const summit::Profile& profile) { return profile.lockPrivateWindowsMinutes; });
+            minutes > 0 && !fPrivateLock.IsValid() && idle_time() >= static_cast<bigtime_t>(minutes) * 60 * 1000000)
+            LockPrivateWindows();
         if (auto due = fClosedSites.Due(now); !due.empty()) {
             // A site open again in another window meanwhile stays.
             const auto open = OpenSites();
@@ -2648,6 +2667,25 @@ private:
     int64 fLastBounceCheck = 0, fLastNameServerCheck = 0;
     std::map<BMessenger, std::set<std::string>> fOpenSites;
     std::unique_ptr<BMessageRunner> fForgettingRunner;
+    // Shown while private and Tor windows are locked (#430).
+    BMessenger fPrivateLock;
+    void LockPrivateWindows()
+    {
+        bool any = false;
+        for (const auto& record : fWindows)
+            if (record.privateBrowsing || record.tor) {
+                record.messenger.SendMessage(summit::kLockWindow);
+                any = true;
+            }
+        if (any && !fPrivateLock.IsValid()) fPrivateLock = summit::ShowPrivateWindowLock(BMessenger(this));
+    }
+    void UnlockPrivateWindows(bool close)
+    {
+        for (const auto& record : fWindows)
+            if (record.privateBrowsing || record.tor) record.messenger.SendMessage(close ? B_QUIT_REQUESTED : summit::kUnlockWindow);
+        if (fPrivateLock.IsValid()) fPrivateLock.SendMessage(B_QUIT_REQUESTED);
+        fPrivateLock = BMessenger();
+    }
     std::vector<std::string> fNameServers;
     std::optional<summit::network::ProxySettings> fExtensionProxy, fExtensionPrivateProxy;
     std::string fExtensionProxyName;
@@ -3252,6 +3290,7 @@ private:
             state.AddBool("partition_network_state", profile.network.partition);
             state.AddBool("has_forgetting", true);
             state.AddBool("forget_sites_on_close", profile.forgetSitesOnClose);
+            state.AddInt32("lock_private_windows", profile.lockPrivateWindowsMinutes);
             for (const auto& choice : profile.clearOnQuit) state.AddString("clear_on_quit", choice.c_str());
             for (const auto& [site, entry] : profile.siteShields)
                 if (entry.keepSignedIn) state.AddString("kept_site", site.c_str());

@@ -292,6 +292,9 @@ struct Profile {
     // kept (SiteShields::keepSignedIn) when on; otherwise the sites with
     // SiteShields::forgetOnClose.
     bool forgetSitesOnClose = false;
+    // Lock private and Tor windows after this many minutes without input
+    // (#430); 0: never (Window › Lock Private Windows still does).
+    int lockPrivateWindowsMinutes = 0;
     // Preferences › History and Data › When Summit quits, clear (#328):
     // "history", "cache", "cookies" (and site data), "downloads". Sites kept
     // (SiteShields::keepSignedIn) keep their cookies and data.

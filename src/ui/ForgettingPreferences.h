@@ -7,6 +7,7 @@
 class BButton;
 class BCheckBox;
 class BColumnListView;
+class BMenuField;
 class BTextControl;
 
 namespace summit {
@@ -15,7 +16,9 @@ namespace summit {
 // Summit quits ("clear_on_quit": "history", "cache", "cookies",
 // "downloads"), forgetting sites when their tabs close
 // ("forget_sites_on_close") and the sites kept signed in, which neither
-// removes (kSitePermissionChange "forget-on-close" 0 to keep, -1 default).
+// removes (kSitePermissionChange "forget-on-close" 0 to keep, -1 default),
+// and when private and Tor windows lock ("lock_private_windows", minutes
+// without input, 0 never; #430).
 class ForgettingPreferences : public BGroupView {
 public:
     explicit ForgettingPreferences(BMessenger owner);
@@ -36,6 +39,7 @@ private:
     BTextControl* fKeepInput = nullptr;
     BButton* fKeepAdd = nullptr;
     BButton* fKeepRemove = nullptr;
+    BMenuField* fLock = nullptr;
     std::vector<std::string> fKeptSites;
 };
 
