@@ -254,7 +254,7 @@ index 16a9576333e99f772dd754fe49bb5afc9b09fba5..7d44cd2e39297cde6acc065dd53be50b
              // By closing socket here, listen() will be called again at the next loop of worker thread.
              Socket::close(connection->socket);
 diff --git a/Source/JavaScriptCore/inspector/remote/socket/posix/RemoteInspectorSocketPOSIX.cpp b/Source/JavaScriptCore/inspector/remote/socket/posix/RemoteInspectorSocketPOSIX.cpp
-index ef01a259256ac7d938105ec678c4f93ad18d376b..62689989386ba46aa3d531367d871fc3f35d641b 100644
+index ef01a259256ac7d938105ec678c4f93ad18d376b..eeca50e2811db72232ebb667028229395835b63e 100644
 --- a/Source/JavaScriptCore/inspector/remote/socket/posix/RemoteInspectorSocketPOSIX.cpp
 +++ b/Source/JavaScriptCore/inspector/remote/socket/posix/RemoteInspectorSocketPOSIX.cpp
 @@ -29,6 +29,7 @@
@@ -277,7 +277,28 @@ index ef01a259256ac7d938105ec678c4f93ad18d376b..62689989386ba46aa3d531367d871fc3
      if (error < 0) {
          LOG_ERROR("setsockopt() SO_REUSEPORT, errno = %d", errno);
          ::close(fdListen);
-@@ -115,7 +121,10 @@ std::optional<PlatformSocketType> listen(UTF8CStringView addressStr, uint16_t po
+@@ -103,9 +109,18 @@ std::optional<PlatformSocketType> listen(UTF8CStringView addressStr, uint16_t po
+ 
+     // FIXME: Support AF_INET6 connections.
+     address.sin_family = AF_INET;
+-    if (!addressStr.isEmpty())
++    if (!addressStr.isEmpty()) {
++#if USE(SUMMIT)
++        // An address that does not parse is not every interface (#488).
++        if (!inet_aton(addressStr.utf8(), &address.sin_addr)) {
++            LOG_ERROR("listen() address is not an IPv4 address");
++            ::close(fdListen);
++            return std::nullopt;
++        }
++#else
+         inet_aton(addressStr.utf8(), &address.sin_addr);
+-    else
++#endif
++    } else
+         address.sin_addr.s_addr = htonl(INADDR_ANY);
+     address.sin_port = htons(port);
+     error = ::bind(fdListen, (struct sockaddr*)&address, sizeof(address));
+@@ -115,7 +130,10 @@ std::optional<PlatformSocketType> listen(UTF8CStringView addressStr, uint16_t po
          return std::nullopt;
      }
  
@@ -289,7 +310,7 @@ index ef01a259256ac7d938105ec678c4f93ad18d376b..62689989386ba46aa3d531367d871fc3
      if (error < 0) {
          LOG_ERROR("listen() failed, errno = %d", errno);
          ::close(fdListen);
-@@ -125,19 +134,54 @@ std::optional<PlatformSocketType> listen(UTF8CStringView addressStr, uint16_t po
+@@ -125,19 +143,54 @@ std::optional<PlatformSocketType> listen(UTF8CStringView addressStr, uint16_t po
      return fdListen;
  }
  
@@ -348,7 +369,7 @@ index ef01a259256ac7d938105ec678c4f93ad18d376b..62689989386ba46aa3d531367d871fc3
  std::optional<std::array<PlatformSocketType, 2>> createPair()
  {
      std::array<PlatformSocketType, 2> sockets;
-@@ -160,12 +204,14 @@ bool setup(PlatformSocketType socket)
+@@ -160,12 +213,14 @@ bool setup(PlatformSocketType socket)
          return false;
      }
  
@@ -365,7 +386,7 @@ index ef01a259256ac7d938105ec678c4f93ad18d376b..62689989386ba46aa3d531367d871fc3
          LOG_ERROR("setsockopt(SO_SNDBUF) error (errno = %d)", errno);
          return false;
      }
-@@ -180,6 +226,11 @@ bool isValid(PlatformSocketType socket)
+@@ -180,6 +235,11 @@ bool isValid(PlatformSocketType socket)
  
  bool isListening(PlatformSocketType socket)
  {
@@ -4462,7 +4483,7 @@ index f7d6f527b6d08bcd333adb0ef64c415d258aa79f..4e48120c839dae9f6da1c11b1b9c8623
          while (h --> 0) {
              Sk4px::MapDstAlpha(w, dst, mask, fn);
 diff --git a/Source/WTF/Scripts/Preferences/UnifiedWebPreferences.yaml b/Source/WTF/Scripts/Preferences/UnifiedWebPreferences.yaml
-index 82284689701b0a6fe7664539e00d5bbf7991e8f7..788418543810500aee86fd49057537de7ac1eff5 100644
+index 82284689701b0a6fe7664539e00d5bbf7991e8f7..5d36e2fdf93b7f086caea92852b33610cb7ab00a 100644
 --- a/Source/WTF/Scripts/Preferences/UnifiedWebPreferences.yaml
 +++ b/Source/WTF/Scripts/Preferences/UnifiedWebPreferences.yaml
 @@ -545,6 +545,9 @@ AsyncClipboardAPIEnabled:
@@ -4475,7 +4496,15 @@ index 82284689701b0a6fe7664539e00d5bbf7991e8f7..788418543810500aee86fd49057537de
      WebKit:
        "PLATFORM(COCOA) || PLATFORM(GTK) || PLATFORM(WPE) || PLATFORM(WIN)" : true
        default: false
-@@ -1879,6 +1882,10 @@ CursiveFontFamily:
+@@ -800,6 +803,7 @@ BlobFileAccessEnforcementEnabled:
+   sharedPreferenceForWebProcess: true
+   defaultValue:
+     "PLATFORM(COCOA)": true
++    "USE(SUMMIT)": true
+     default: false
+ 
+ BlockMediaLayerRehostingInWebContentProcess:
+@@ -1879,6 +1883,10 @@ CursiveFontFamily:
    defaultValue:
      "PLATFORM(COCOA) && PLATFORM(IOS_FAMILY)": '"Snell Roundhand"_str'
      "PLATFORM(COCOA) && !PLATFORM(IOS_FAMILY)": '"Apple Chancery"_str'
@@ -4486,7 +4515,7 @@ index 82284689701b0a6fe7664539e00d5bbf7991e8f7..788418543810500aee86fd49057537de
      default: '"Comic Sans MS"_str'
      WebKitLegacy:
        "PLATFORM(IOS_FAMILY)": '"Snell Roundhand"_str'
-@@ -1956,7 +1963,7 @@ DamageRectangleThreshold:
+@@ -1956,7 +1964,7 @@ DamageRectangleThreshold:
    category: dom
    humanReadableName: "Damage Rectangle Threshold"
    humanReadableDescription: "Maximum number of damage rectangles to track before damaged regions are unified into their bounding box"
@@ -4495,7 +4524,7 @@ index 82284689701b0a6fe7664539e00d5bbf7991e8f7..788418543810500aee86fd49057537de
    defaultValue: 4
  
  DataDetectorTypes:
-@@ -2198,7 +2205,9 @@ EditableLinkBehavior:
+@@ -2198,7 +2206,9 @@ EditableLinkBehavior:
    status: embedder
    defaultValue:
      default: WebCore::EditableLinkBehavior::NeverLive
@@ -4506,7 +4535,7 @@ index 82284689701b0a6fe7664539e00d5bbf7991e8f7..788418543810500aee86fd49057537de
      WebCore: EditableLinkBehavior::Default
  
  EmbedElementEnabled:
-@@ -2521,6 +2530,7 @@ FantasyFontFamily:
+@@ -2521,6 +2531,7 @@ FantasyFontFamily:
    webcoreImplementation: custom
    defaultValue:
      "PLATFORM(COCOA)": '"Papyrus"_str'
@@ -4514,7 +4543,7 @@ index 82284689701b0a6fe7664539e00d5bbf7991e8f7..788418543810500aee86fd49057537de
      default: '"Impact"_str'
      WebKitLegacy: '"Papyrus"_str'
      WebCore: '""_str'
-@@ -2627,6 +2637,7 @@ FixedFontFamily:
+@@ -2627,6 +2638,7 @@ FixedFontFamily:
    webcoreImplementation: custom
    defaultValue:
      "PLATFORM(COCOA)": '"Courier"_str'
@@ -4522,7 +4551,7 @@ index 82284689701b0a6fe7664539e00d5bbf7991e8f7..788418543810500aee86fd49057537de
      default: '"Courier New"_str'
      WebKitLegacy: '"Courier"_str'
      WebCore: '""_str'
-@@ -2683,6 +2694,24 @@ ForceWebGLUsesLowPower:
+@@ -2683,6 +2695,24 @@ ForceWebGLUsesLowPower:
      default: false
      WebKitLegacy: true
  
@@ -4547,7 +4576,7 @@ index 82284689701b0a6fe7664539e00d5bbf7991e8f7..788418543810500aee86fd49057537de
  FormControlRefreshEnabled:
    type: bool
    status: internal
-@@ -2800,6 +2829,18 @@ GenericCueAPIEnabled:
+@@ -2800,6 +2830,18 @@ GenericCueAPIEnabled:
      default: false
      WebKit: true
  
@@ -4566,7 +4595,7 @@ index 82284689701b0a6fe7664539e00d5bbf7991e8f7..788418543810500aee86fd49057537de
  GeolocationAPIEnabled:
    type: bool
    status: embedder
-@@ -2958,8 +2999,10 @@ HardwareAccelerationEnabled:
+@@ -2958,8 +3000,10 @@ HardwareAccelerationEnabled:
    status: internal
    humanReadableName: "Hardware acceleration"
    humanReadableDescription: "Enable hardware acceleration"
@@ -4579,7 +4608,7 @@ index 82284689701b0a6fe7664539e00d5bbf7991e8f7..788418543810500aee86fd49057537de
  
  HeadingOffsetEnabled:
    type: bool
-@@ -3034,6 +3077,11 @@ HostedBlurMaterialInMediaControlsEnabled:
+@@ -3034,6 +3078,11 @@ HostedBlurMaterialInMediaControlsEnabled:
      default: false
      WebKit: defaultHostedBlurMaterialInMediaControlsEnabled()
  
@@ -4591,7 +4620,7 @@ index 82284689701b0a6fe7664539e00d5bbf7991e8f7..788418543810500aee86fd49057537de
  ICECandidateFilteringEnabled:
    type: bool
    status: internal
-@@ -3296,6 +3344,9 @@ InputTypeColorEnabled:
+@@ -3296,6 +3345,9 @@ InputTypeColorEnabled:
    humanReadableDescription: "Enable input elements of type color"
    defaultValue:
      default: false
@@ -4601,7 +4630,7 @@ index 82284689701b0a6fe7664539e00d5bbf7991e8f7..788418543810500aee86fd49057537de
      WebKit:
        "PLATFORM(COCOA) && !PLATFORM(WATCHOS)": true
        "PLATFORM(GTK) || PLATFORM(WPE)": true
-@@ -3311,7 +3362,7 @@ InputTypeDateEnabled:
+@@ -3311,7 +3363,7 @@ InputTypeDateEnabled:
      "PLATFORM(COCOA) || PLATFORM(GTK) || PLATFORM(WPE)": true
      default: false
      WebKitLegacy:
@@ -4610,7 +4639,7 @@ index 82284689701b0a6fe7664539e00d5bbf7991e8f7..788418543810500aee86fd49057537de
        default: false
      WebCore: false
    sharedPreferenceForWebProcess: true
-@@ -3325,7 +3376,7 @@ InputTypeDateTimeLocalEnabled:
+@@ -3325,7 +3377,7 @@ InputTypeDateTimeLocalEnabled:
      "PLATFORM(COCOA) || PLATFORM(GTK) || PLATFORM(WPE)": true
      default: false
      WebKitLegacy:
@@ -4619,7 +4648,7 @@ index 82284689701b0a6fe7664539e00d5bbf7991e8f7..788418543810500aee86fd49057537de
        default: false
      WebCore: false
    sharedPreferenceForWebProcess: true
-@@ -3673,6 +3724,9 @@ JavaScriptRuntimeFlags:
+@@ -3673,6 +3725,9 @@ JavaScriptRuntimeFlags:
    webKitLegacyPreferenceKey: WebKitJavaScriptRuntimeFlagsPreferenceKey
    defaultValue:
      default: 0
@@ -4629,7 +4658,7 @@ index 82284689701b0a6fe7664539e00d5bbf7991e8f7..788418543810500aee86fd49057537de
      WebCore: '{ }'
  
  JointIterationEnabled:
-@@ -3709,7 +3763,11 @@ LargestContentfulPaintEnabled:
+@@ -3709,7 +3764,11 @@ LargestContentfulPaintEnabled:
    category: dom
    humanReadableName: "Largest Contentful Paint"
    humanReadableDescription: "Enable Largest Contentful Paint performance entries"
@@ -4642,7 +4671,7 @@ index 82284689701b0a6fe7664539e00d5bbf7991e8f7..788418543810500aee86fd49057537de
  
  
  LayerBasedSVGEngineEnabled:
-@@ -4410,7 +4468,7 @@ MediaStreamTrackProcessingEnabled:
+@@ -4410,7 +4469,7 @@ MediaStreamTrackProcessingEnabled:
    humanReadableDescription: "Enable MediaStreamTrack Processing"
    condition: ENABLE(MEDIA_STREAM)
    defaultValue:
@@ -4651,7 +4680,7 @@ index 82284689701b0a6fe7664539e00d5bbf7991e8f7..788418543810500aee86fd49057537de
      default: false
      WebKitLegacy: false
  
-@@ -4674,6 +4732,9 @@ NavigatorWebDriverActivePolicy:
+@@ -4674,6 +4733,9 @@ NavigatorWebDriverActivePolicy:
    status: embedder
    defaultValue:
      default: static_cast<uint32_t>(WebCore::NavigatorWebDriverActivePolicy::Auto)
@@ -4661,7 +4690,7 @@ index 82284689701b0a6fe7664539e00d5bbf7991e8f7..788418543810500aee86fd49057537de
      WebCore: NavigatorWebDriverActivePolicy::Auto
  
  NeedsAdobeFrameReloadingQuirk:
-@@ -5113,6 +5174,10 @@ PitchCorrectionAlgorithm:
+@@ -5113,6 +5175,10 @@ PitchCorrectionAlgorithm:
    defaultValue:
      "PLATFORM(COCOA)": static_cast<uint32_t>(WebCore::MediaPlayerEnums::PitchCorrectionAlgorithm::BestForSpeech)
      default: static_cast<uint32_t>(WebCore::MediaPlayerEnums::PitchCorrectionAlgorithm::BestAllAround)
@@ -4672,7 +4701,7 @@ index 82284689701b0a6fe7664539e00d5bbf7991e8f7..788418543810500aee86fd49057537de
      WebCore: MediaPlayerEnums::PitchCorrectionAlgorithm::BestAllAround
  
  PointerLockEnabled:
-@@ -5263,7 +5328,7 @@ PropagateDamagingInformation:
+@@ -5263,7 +5329,7 @@ PropagateDamagingInformation:
    category: dom
    humanReadableName: "Propagate Damaging Information"
    humanReadableDescription: "Propagate Damaging Information"
@@ -4681,7 +4710,7 @@ index 82284689701b0a6fe7664539e00d5bbf7991e8f7..788418543810500aee86fd49057537de
    defaultValue:
      default: false
      WebKit:
-@@ -5587,6 +5652,7 @@ SansSerifFontFamily:
+@@ -5587,6 +5653,7 @@ SansSerifFontFamily:
    webKitLegacyPreferenceKey: WebKitSansSerifFont
    webcoreImplementation: custom
    defaultValue:
@@ -4689,7 +4718,7 @@ index 82284689701b0a6fe7664539e00d5bbf7991e8f7..788418543810500aee86fd49057537de
      default: '"Helvetica"_str'
      WebCore: '""_str'
  
-@@ -5684,6 +5750,7 @@ ScrollAnimatorEnabled:
+@@ -5684,6 +5751,7 @@ ScrollAnimatorEnabled:
    defaultValue:
      "PLATFORM(MAC)": WebKit::defaultScrollAnimatorEnabled()
      "PLATFORM(GTK) || PLATFORM(WPE)": true
@@ -4697,7 +4726,7 @@ index 82284689701b0a6fe7664539e00d5bbf7991e8f7..788418543810500aee86fd49057537de
      default: false
      WebCore: false
  
-@@ -5823,6 +5890,7 @@ SerifFontFamily:
+@@ -5823,6 +5891,7 @@ SerifFontFamily:
    webKitLegacyPreferenceKey: WebKitSerifFont
    webcoreImplementation: custom
    defaultValue:
@@ -4705,7 +4734,7 @@ index 82284689701b0a6fe7664539e00d5bbf7991e8f7..788418543810500aee86fd49057537de
      default: '"Times"_str'
      WebCore: '""_str'
  
-@@ -5950,7 +6018,9 @@ ShouldConvertInvalidURLsToBlank:
+@@ -5950,7 +6019,9 @@ ShouldConvertInvalidURLsToBlank:
    status: embedder
    defaultValue:
      default: true
@@ -4716,7 +4745,7 @@ index 82284689701b0a6fe7664539e00d5bbf7991e8f7..788418543810500aee86fd49057537de
  
  ShouldConvertPositionStyleOnCopy:
    type: bool
-@@ -6054,7 +6124,9 @@ ShouldRestrictBaseURLSchemes:
+@@ -6054,7 +6125,9 @@ ShouldRestrictBaseURLSchemes:
    status: embedder
    defaultValue:
      default: true
@@ -4727,7 +4756,7 @@ index 82284689701b0a6fe7664539e00d5bbf7991e8f7..788418543810500aee86fd49057537de
  
  ShouldSuppressTextInputFromEditingDuringProvisionalNavigation:
    type: bool
-@@ -6133,7 +6205,9 @@ ShrinksStandaloneImagesToFit:
+@@ -6133,7 +6206,9 @@ ShrinksStandaloneImagesToFit:
    status: embedder
    defaultValue:
      default: true
@@ -4738,7 +4767,7 @@ index 82284689701b0a6fe7664539e00d5bbf7991e8f7..788418543810500aee86fd49057537de
  
  SiteIsolationEnabled:
    type: bool
-@@ -6319,6 +6393,7 @@ StandardFontFamily:
+@@ -6319,6 +6394,7 @@ StandardFontFamily:
    webcoreImplementation: custom
    defaultValue:
      "PLATFORM(WATCHOS)": '"system-ui"_str'
@@ -4746,7 +4775,7 @@ index 82284689701b0a6fe7664539e00d5bbf7991e8f7..788418543810500aee86fd49057537de
      default: '"Times"_str'
      WebKitLegacy: '"Times"_str'
      WebCore: '""_str'
-@@ -6372,7 +6447,9 @@ StorageBlockingPolicy:
+@@ -6372,7 +6448,9 @@ StorageBlockingPolicy:
    webcoreOnChange: storageBlockingPolicyChanged
    defaultValue:
      default: WebCore::StorageBlockingPolicy::BlockThirdParty
@@ -4757,7 +4786,7 @@ index 82284689701b0a6fe7664539e00d5bbf7991e8f7..788418543810500aee86fd49057537de
      WebCore: StorageBlockingPolicy::AllowAll
    sharedPreferenceForWebProcess: true
  
-@@ -6762,7 +6839,7 @@ UnifyDamagedRegions:
+@@ -6762,7 +6840,7 @@ UnifyDamagedRegions:
    category: dom
    humanReadableName: "Unify Damaged Regions"
    humanReadableDescription: "Unify Damaged Regions"
@@ -4766,7 +4795,7 @@ index 82284689701b0a6fe7664539e00d5bbf7991e8f7..788418543810500aee86fd49057537de
    defaultValue:
      default: false
      WebKit:
-@@ -6845,7 +6922,7 @@ UseDamagingInformationForCompositing:
+@@ -6845,7 +6923,7 @@ UseDamagingInformationForCompositing:
    category: dom
    humanReadableName: "Use the Damaging Information to optimize compositing"
    humanReadableDescription: "Use the Damaging Information to optimize compositing"
@@ -4775,7 +4804,7 @@ index 82284689701b0a6fe7664539e00d5bbf7991e8f7..788418543810500aee86fd49057537de
    defaultValue:
      default: false
      WebKit:
-@@ -7386,6 +7463,17 @@ WebAuthenticationEnabled:
+@@ -7386,6 +7464,17 @@ WebAuthenticationEnabled:
    sharedPreferenceForWebProcess: true
    richJavaScript: true
  
@@ -4793,7 +4822,7 @@ index 82284689701b0a6fe7664539e00d5bbf7991e8f7..788418543810500aee86fd49057537de
  WebCodecsAV1Enabled:
    type: bool
    status: preview
-@@ -7394,7 +7482,7 @@ WebCodecsAV1Enabled:
+@@ -7394,7 +7483,7 @@ WebCodecsAV1Enabled:
    humanReadableDescription: "Enable WebCodecs AV1 codec"
    condition: ENABLE(WEB_CODECS)
    defaultValue:
@@ -4802,7 +4831,7 @@ index 82284689701b0a6fe7664539e00d5bbf7991e8f7..788418543810500aee86fd49057537de
      default: false
      WebKitLegacy: false
    disableInLockdownMode: true
-@@ -7419,7 +7507,7 @@ WebCodecsHEVCEnabled:
+@@ -7419,7 +7508,7 @@ WebCodecsHEVCEnabled:
    condition: ENABLE(WEB_CODECS)
    defaultValue:
      "USE(GSTREAMER)": true
@@ -4811,7 +4840,7 @@ index 82284689701b0a6fe7664539e00d5bbf7991e8f7..788418543810500aee86fd49057537de
      default: false
      WebKitLegacy: false
  
-@@ -7453,11 +7541,13 @@ WebCodecsVideoEnabled:
+@@ -7453,11 +7542,13 @@ WebCodecsVideoEnabled:
    defaultValue:
      "USE(LIBWEBRTC) && PLATFORM(COCOA)": WebKit::defaultPeerConnectionEnabledAvailable()
      "USE(GSTREAMER)": true
@@ -4825,7 +4854,7 @@ index 82284689701b0a6fe7664539e00d5bbf7991e8f7..788418543810500aee86fd49057537de
        default: false
    disableInLockdownMode: true
    sharedPreferenceForWebProcess: true
-@@ -7609,6 +7699,15 @@ WebGPUImportLinearHeadroomEnabled:
+@@ -7609,6 +7700,15 @@ WebGPUImportLinearHeadroomEnabled:
    defaultValue: false
    disableInLockdownMode: true
  
@@ -4841,7 +4870,7 @@ index 82284689701b0a6fe7664539e00d5bbf7991e8f7..788418543810500aee86fd49057537de
  WebInspectorEngineeringSettingsAllowed:
    type: bool
    status: internal
-@@ -7728,6 +7827,20 @@ WebRTCH265CodecEnabled:
+@@ -7728,6 +7828,20 @@ WebRTCH265CodecEnabled:
      default: false
      WebKitLegacy: false
  
@@ -4862,7 +4891,7 @@ index 82284689701b0a6fe7664539e00d5bbf7991e8f7..788418543810500aee86fd49057537de
  WebRTCInterfaceMonitoringViaNWEnabled:
    type: bool
    status: internal
-@@ -7926,6 +8039,15 @@ WebTransportEnabled:
+@@ -7926,6 +8040,15 @@ WebTransportEnabled:
    richJavaScript: true
    disableInLockdownMode: true
  
@@ -27624,10 +27653,10 @@ index 6b884b257953dc67da8f86ca346e3b761200754c..d762cb1a4b87fff95283c99296d34539
          , m_cachedScript(cachedScript)
 diff --git a/Source/WebCore/bindings/js/CachedScriptSourceProviderHaiku.cpp b/Source/WebCore/bindings/js/CachedScriptSourceProviderHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..768ac61c84cdf73da34024ffe337d254d6e8e380
+index 0000000000000000000000000000000000000000..d8b7ff889ae75ea3109cd3eff0e307c39d87b9ee
 --- /dev/null
 +++ b/Source/WebCore/bindings/js/CachedScriptSourceProviderHaiku.cpp
-@@ -0,0 +1,434 @@
+@@ -0,0 +1,461 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +#include "config.h"
 +#include "CachedScriptSourceProvider.h"
@@ -27635,6 +27664,7 @@ index 0000000000000000000000000000000000000000..768ac61c84cdf73da34024ffe337d254
 +#if USE(SUMMIT)
 +
 +#include "CommonVM.h"
++#include "RegistrableDomain.h"
 +#include <JavaScriptCore/BytecodeCacheError.h>
 +#include <JavaScriptCore/CachedBytecode.h>
 +#include <JavaScriptCore/CachedTypes.h>
@@ -27680,6 +27710,13 @@ index 0000000000000000000000000000000000000000..768ac61c84cdf73da34024ffe337d254
 +// the persistent profile by WebViewContextHaiku); private sessions keep
 +// nothing. SUMMIT_BYTECODE_CACHE=0 turns it off and
 +// SUMMIT_BYTECODE_CACHE_TRACE=1 reports each load and write.
++//
++// Each top-level site has a folder of its own per session (container),
++// "<site>-<session>" (summit#461), as Chrome keys its code cache: a site
++// cannot time whether another site's script was compiled before (a history
++// leak and a supercookie), and the browser removes a site's folder when the
++// site is forgotten (WebKitContext.cpp). A script shared by many sites is
++// compiled once per site.
 +
 +namespace WebCore {
 +
@@ -27732,19 +27769,31 @@ index 0000000000000000000000000000000000000000..768ac61c84cdf73da34024ffe337d254
 +        Vector<Entry> entries;
 +        uint64_t total = 0;
 +        time_t now = time(nullptr);
-+        for (auto& name : FileSystem::listDirectory(current)) {
-+            auto path = makeUTF8CString(FileSystem::pathByAppendingComponent(current, name));
-+            struct stat info;
-+            if (stat(path.legacyCStringPointer(), &info) || !S_ISREG(info.st_mode))
-+                continue;
-+            // A write that never finished.
-+            if (name.endsWith(".tmp"_s)) {
-+                if (now - info.st_mtime > 60)
-+                    unlink(path.legacyCStringPointer());
++        for (auto& siteName : FileSystem::listDirectory(current)) {
++            auto site = FileSystem::pathByAppendingComponent(current, siteName);
++            // Files of builds before the site folders (summit#461).
++            if (FileSystem::fileType(site) != FileSystem::FileType::Directory) {
++                FileSystem::deleteFile(site);
 +                continue;
 +            }
-+            entries.append({ WTF::move(path), static_cast<uint64_t>(info.st_size), info.st_mtime });
-+            total += info.st_size;
++            unsigned files = 0;
++            for (auto& name : FileSystem::listDirectory(site)) {
++                auto path = makeUTF8CString(FileSystem::pathByAppendingComponent(site, name));
++                struct stat info;
++                if (stat(path.legacyCStringPointer(), &info) || !S_ISREG(info.st_mode))
++                    continue;
++                ++files;
++                // A write that never finished.
++                if (name.endsWith(".tmp"_s)) {
++                    if (now - info.st_mtime > 60)
++                        unlink(path.legacyCStringPointer());
++                    continue;
++                }
++                entries.append({ WTF::move(path), static_cast<uint64_t>(info.st_size), info.st_mtime });
++                total += info.st_size;
++            }
++            if (!files)
++                FileSystem::deleteEmptyDirectory(site);
 +        }
 +        if (total <= directoryLimitHaiku)
 +            return;
@@ -27799,7 +27848,13 @@ index 0000000000000000000000000000000000000000..768ac61c84cdf73da34024ffe337d254
 +    unsigned length = source().length();
 +    if (length < minimumSourceLengthHaiku)
 +        return { };
-+    return FileSystem::pathByAppendingComponent(directory, makeString(hex(hash(), 8), '-', hex(length, 8), isModuleType() ? ".module"_s : ".script"_s));
++    // The top-level site the script was loaded for; none (a file or data
++    // page): nothing kept.
++    RegistrableDomain site { m_cachedScript->resourceRequest().firstPartyForCookies() };
++    if (site.isEmpty() || site.string().contains('/') || site.string().startsWith('.'))
++        return { };
++    auto siteDirectory = FileSystem::pathByAppendingComponent(directory, makeString(site.string(), '-', hex(m_cachedScript->sessionID().toUInt64())));
++    return FileSystem::pathByAppendingComponent(siteDirectory, makeString(hex(hash(), 8), '-', hex(length, 8), isModuleType() ? ".module"_s : ".script"_s));
 +}
 +
 +RefPtr<JSC::CachedBytecode> CachedScriptSourceProvider::cachedBytecode() const
@@ -28025,6 +28080,7 @@ index 0000000000000000000000000000000000000000..768ac61c84cdf73da34024ffe337d254
 +        fprintf(stderr, "bytecode cache: %zu bytes (%zu read, %zu functions, %.1f ms encoding) ready in %.1f ms for %s\n", size, m_cachedBytecodeFileSizeHaiku, functions, m_encodeMillisecondsHaiku, (MonotonicTime::now() - start).milliseconds(), makeUTF8CString(sourceURL()).legacyCStringPointer());
 +    writerQueueHaiku().dispatch([path = path.isolatedCopy(), data = WTF::move(data)] {
 +        auto start = MonotonicTime::now();
++        FileSystem::makeAllDirectories(FileSystem::parentPath(path));
 +        auto pathUTF8 = makeUTF8CString(path);
 +        auto temporary = makeUTF8CString(makeString(path, '.', getpid(), ".tmp"_s));
 +        int fd = open(temporary.legacyCStringPointer(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
@@ -129574,7 +129630,7 @@ index 0000000000000000000000000000000000000000..a76bf51c195cde1e861efeaad8c358cf
 +
 +} // namespace WebDriver
 diff --git a/Source/WebDriver/socket/HTTPServerSocket.cpp b/Source/WebDriver/socket/HTTPServerSocket.cpp
-index 2e50c8ec1d3187e029a40dc978596d55a9940d07..d4b15a3eca14ad5d99795a065d4cbbe96beb0868 100644
+index 2e50c8ec1d3187e029a40dc978596d55a9940d07..46f1e67b5ccd49dddc7779d32e7e466361b26765 100644
 --- a/Source/WebDriver/socket/HTTPServerSocket.cpp
 +++ b/Source/WebDriver/socket/HTTPServerSocket.cpp
 @@ -27,6 +27,7 @@
@@ -129585,7 +129641,24 @@ index 2e50c8ec1d3187e029a40dc978596d55a9940d07..d4b15a3eca14ad5d99795a065d4cbbe9
  #include <wtf/text/StringBuilder.h>
  
  namespace WebDriver {
-@@ -64,15 +65,14 @@ void HTTPServer::didChangeStatus(RemoteInspectorSocketEndpoint&, ConnectionID, R
+@@ -35,7 +36,16 @@ bool HTTPServer::listen(const std::optional<String>& host, unsigned port)
+ {
+     auto& endpoint = RemoteInspectorSocketEndpoint::singleton();
+ 
++#if USE(SUMMIT)
++    // As the soup server: "local" (the default) is this computer only and "all" every interface.
++    // The socket endpoint took an empty or unparsable address as every interface (#488).
++    String address = !host || host->isEmpty() || *host == "local"_s || *host == "localhost"_s ? "127.0.0.1"_s : *host;
++    if (address == "all"_s)
++        address = { };
++    if (auto id = endpoint.listenInet(address.isEmpty() ? UTF8CString { } : makeUTF8CString(address), port, *this)) {
++#else
+     if (auto id = endpoint.listenInet(host ? makeUTF8CString(*host) : UTF8CString { }, port, *this)) {
++#endif
+         m_server = id;
+         return true;
+     }
+@@ -64,15 +74,14 @@ void HTTPServer::didChangeStatus(RemoteInspectorSocketEndpoint&, ConnectionID, R
          m_server = std::nullopt;
  }
  
@@ -129607,7 +129680,7 @@ index 2e50c8ec1d3187e029a40dc978596d55a9940d07..d4b15a3eca14ad5d99795a065d4cbbe9
  }
  
  static String headerValue(const Vector<String>& headers, ASCIILiteral name)
-@@ -84,38 +84,43 @@ static String headerValue(const Vector<String>& headers, ASCIILiteral name)
+@@ -84,38 +93,43 @@ static String headerValue(const Vector<String>& headers, ASCIILiteral name)
      return { };
  }
  
@@ -129665,7 +129738,7 @@ index 2e50c8ec1d3187e029a40dc978596d55a9940d07..d4b15a3eca14ad5d99795a065d4cbbe9
          return;
      }
      default:
-@@ -123,11 +128,12 @@ void HTTPRequestHandler::didReceive(RemoteInspectorSocketEndpoint&, ConnectionID
+@@ -123,11 +137,12 @@ void HTTPRequestHandler::didReceive(RemoteInspectorSocketEndpoint&, ConnectionID
      }
  }
  
@@ -129681,7 +129754,7 @@ index 2e50c8ec1d3187e029a40dc978596d55a9940d07..d4b15a3eca14ad5d99795a065d4cbbe9
  }
  
  String HTTPRequestHandler::packHTTPMessage(HTTPRequestHandler::Response&& response) const
-@@ -151,10 +157,9 @@ String HTTPRequestHandler::packHTTPMessage(HTTPRequestHandler::Response&& respon
+@@ -151,10 +166,9 @@ String HTTPRequestHandler::packHTTPMessage(HTTPRequestHandler::Response&& respon
      return builder.toString();
  }
  
@@ -130321,7 +130394,7 @@ index be2cb0af1a848dc5be4b412dacb0a22533da318e..a78dcb7808edce40d10c2125848afc46
  
  } // namespace WebKit
 diff --git a/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.cpp b/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.cpp
-index 26148b80c1fc311511f16c5a92de4f3b2cc5a577..72f37ab9a80faee99034a2d8576836436531d77b 100644
+index 26148b80c1fc311511f16c5a92de4f3b2cc5a577..ffd32fca76a49d93185b8787c46b5eb5b729c8ce 100644
 --- a/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.cpp
 +++ b/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.cpp
 @@ -29,6 +29,12 @@
@@ -130543,8 +130616,22 @@ index 26148b80c1fc311511f16c5a92de4f3b2cc5a577..72f37ab9a80faee99034a2d857683643
      if (access != CookieAccess::Allow)
          return;
  
+@@ -1432,7 +1579,13 @@ bool NetworkConnectionToWebProcess::isFilePathAllowed(const String& inputPath)
+         path = parentPath;
+         parentPath = FileSystem::parentPath(path);
+     }
++#if USE(SUMMIT)
++    // The loop stops before the root: a process the UI process gave read
++    // access to every file (a file:// page it loaded, summit#454) has "/".
++    return m_allowedFilePaths.contains(path);
++#else
+     return false;
++#endif
+ }
+ 
+ static bool shouldCheckBlobFileAccess()
 diff --git a/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.h b/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.h
-index 57b035337a08eaa595ba148575ecda00ab518f94..7b3558ee942b1cd620c4371f44bf56bf1117c2af 100644
+index 57b035337a08eaa595ba148575ecda00ab518f94..dbeebb072fd06136a1b69ade9ba85ec5a77c42cd 100644
 --- a/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.h
 +++ b/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.h
 @@ -120,11 +120,14 @@ enum class IsInitiatedByWorker : bool;
@@ -130562,7 +130649,21 @@ index 57b035337a08eaa595ba148575ecda00ab518f94..7b3558ee942b1cd620c4371f44bf56bf
  class NetworkOriginAccessPatterns;
  class NetworkSchemeRegistry;
  class NetworkResourceLoader;
-@@ -408,6 +411,13 @@ private:
+@@ -206,6 +209,13 @@ public:
+ 
+     bool usesSingleWebProcess() const { return m_sharedPreferencesForWebProcess.usesSingleWebProcess; }
+     bool blobFileAccessEnforcementEnabled() const { return m_sharedPreferencesForWebProcess.blobFileAccessEnforcementEnabled; }
++#if USE(SUMMIT)
++    // A file:// load for this web process: only what the UI process allowed
++    // it (a file:// page it loaded, a file chosen or dropped), so a
++    // compromised web process cannot read other files through this process
++    // (summit#454).
++    bool isFileLoadAllowed(const String& path) { return !blobFileAccessEnforcementEnabled() || isFilePathAllowed(path); }
++#endif
+     bool compressionDictionaryEnabled();
+     bool localNetworkAccessEnabled() const { return m_sharedPreferencesForWebProcess.localNetworkAccessEnabled; }
+     NODELETE WebCore::CredentiallessSupport credentiallessSupport() const;
+@@ -408,6 +418,13 @@ private:
      void setCaptureExtraNetworkLoadMetricsEnabled(bool);
  
      void createSocketChannel(const WebCore::ResourceRequest&, const String& protocol, WebCore::WebSocketIdentifier, WebPageProxyIdentifier, std::optional<WebCore::FrameIdentifier>, std::optional<WebCore::PageIdentifier>, IPC::Untrusted<WebCore::ClientOrigin>&&, bool hadMainFrameMainResourcePrivateRelayed, bool allowPrivacyProxy, OptionSet<WebCore::AdvancedPrivacyProtections>, WebCore::StoredCredentialsPolicy, WebCore::IsInitiatedByWorker);
@@ -130576,7 +130677,7 @@ index 57b035337a08eaa595ba148575ecda00ab518f94..7b3558ee942b1cd620c4371f44bf56bf
      void queryLocalNetworkAccessPermission(std::optional<WebPageProxyIdentifier>, IPC::Untrusted<WebCore::ClientOrigin>&&, WebCore::IPAddressSpace, CompletionHandler<void(std::optional<WebCore::PermissionState>)>&&);
      void countWebSocketChannelsForTesting(CompletionHandler<void(uint32_t)>&&);
  
-@@ -577,6 +587,10 @@ private:
+@@ -577,6 +594,10 @@ private:
      const PAL::SessionID m_sessionID;
  
      HashMap<WebCore::WebSocketIdentifier, Ref<NetworkSocketChannel>> m_networkSocketChannels;
@@ -130748,7 +130849,7 @@ index 2860a7b91df4fe4b4dce1343124b325599fb9f9f..449b688baa76b96b2c30e85577081969
  };
  
 diff --git a/Source/WebKit/NetworkProcess/NetworkProcess.cpp b/Source/WebKit/NetworkProcess/NetworkProcess.cpp
-index 61607bf0aa293c2022b790d813bb739f322ac9ec..7245500d7526a42e6a6ab60eee469fae96c6f462 100644
+index 61607bf0aa293c2022b790d813bb739f322ac9ec..cdf21af6fd2eaea06f709c487dd3ef4073913c9f 100644
 --- a/Source/WebKit/NetworkProcess/NetworkProcess.cpp
 +++ b/Source/WebKit/NetworkProcess/NetworkProcess.cpp
 @@ -142,6 +142,10 @@
@@ -130935,6 +131036,19 @@ index 61607bf0aa293c2022b790d813bb739f322ac9ec..7245500d7526a42e6a6ab60eee469fae
  #endif
      callback(0);
  }
+@@ -3832,6 +3889,12 @@ void NetworkProcess::allowFileAccessFromWebProcess(WebCore::ProcessIdentifier pr
+             SandboxExtension::consumePermanently(*handle);
+         connection->allowAccessToFile(path);
+     }
++#if USE(SUMMIT)
++    // As for several paths: kept for a web process that is still starting,
++    // or its first file:// load would be refused (summit#454).
++    else
++        return allowFilesAccessFromWebProcess(processID, { path }, WTF::move(completionHandler));
++#endif
+     completionHandler();
+ }
+ 
 diff --git a/Source/WebKit/NetworkProcess/NetworkProcess.h b/Source/WebKit/NetworkProcess/NetworkProcess.h
 index f1c84932a89d0a57fd0342516daffce7fda52e80..8d647861912f1ca6b91a014b70c4db516fc480a9 100644
 --- a/Source/WebKit/NetworkProcess/NetworkProcess.h
@@ -131082,7 +131196,7 @@ index 360345e72bdedb234728bd941755a879a09c82fe..fd8aacceb3903bb4fd9dde98fb760e45
 +#endif
  }
 diff --git a/Source/WebKit/NetworkProcess/NetworkResourceLoader.cpp b/Source/WebKit/NetworkProcess/NetworkResourceLoader.cpp
-index b279f06b03f46f79149ff2978d3f09681f91098a..02723dea0eec6f003773bba5d6ff49739e8a187c 100644
+index b279f06b03f46f79149ff2978d3f09681f91098a..01c285cc0aa8ce8d4ab82019e14c7b1dd933abdd 100644
 --- a/Source/WebKit/NetworkProcess/NetworkResourceLoader.cpp
 +++ b/Source/WebKit/NetworkProcess/NetworkResourceLoader.cpp
 @@ -124,6 +124,14 @@
@@ -131173,7 +131287,21 @@ index b279f06b03f46f79149ff2978d3f09681f91098a..02723dea0eec6f003773bba5d6ff4973
      didRetrieveCacheEntry(WTF::move(entry));
  }
  
-@@ -558,11 +597,28 @@ void NetworkResourceLoader::continueStartNetworkLoad(ResourceRequest&& request,
+@@ -448,6 +487,13 @@ bool NetworkResourceLoader::isLocalFileLoadAllowed(const URL& url)
+ 
+ void NetworkResourceLoader::startNetworkLoad(ResourceRequest&& request, FirstLoad load)
+ {
++#if USE(SUMMIT)
++    if (request.url().protocolIsFile() && !protect(m_connection)->isFileLoadAllowed(request.url().fileSystemPath())) {
++        LOADER_RELEASE_LOG_ERROR("startNetworkLoad: refusing a local file load the web process was not allowed");
++        didFailLoading(internalError(request.url()));
++        return;
++    }
++#endif
+     if (request.url().protocolIsFile() && !m_parameters.resourceSandboxExtension) {
+         // Record when a file-load sandbox extension failed to reach the Networking process.
+         LOADER_RELEASE_LOG_ERROR("startNetworkLoad: local file load, resourceSandboxExtension not provided");
+@@ -558,11 +604,28 @@ void NetworkResourceLoader::continueStartNetworkLoad(ResourceRequest&& request,
      if (shouldSendResourceLoadMessages()) {
          std::optional<IPC::FormDataReference> httpBody;
          if (RefPtr formData = request.httpBody()) {
@@ -131204,7 +131332,7 @@ index b279f06b03f46f79149ff2978d3f09681f91098a..02723dea0eec6f003773bba5d6ff4973
      }
  
      if (networkSession->shouldSendPrivateTokenIPCForTesting())
-@@ -573,6 +629,14 @@ void NetworkResourceLoader::continueStartNetworkLoad(ResourceRequest&& request,
+@@ -573,6 +636,14 @@ void NetworkResourceLoader::continueStartNetworkLoad(ResourceRequest&& request,
          if (requestOrigin->isPotentiallyTrustworthy())
              request.addHTTPHeaderFieldIfNotPresent(HTTPHeaderName::SecGPC, "1"_s);
      }
@@ -131219,7 +131347,7 @@ index b279f06b03f46f79149ff2978d3f09681f91098a..02723dea0eec6f003773bba5d6ff4973
  
      parameters.request = WTF::move(request);
      parameters.isNavigatingToAppBoundDomain = m_parameters.isNavigatingToAppBoundDomain;
-@@ -589,6 +653,254 @@ void NetworkResourceLoader::continueStartNetworkLoad(ResourceRequest&& request,
+@@ -589,6 +660,254 @@ void NetworkResourceLoader::continueStartNetworkLoad(ResourceRequest&& request,
          LOADER_RELEASE_LOG("startNetworkLoad: Going to the network (description=%" PUBLIC_LOG_STRING ")", makeUTF8CString(networkLoad->description()));
  }
  
@@ -131474,7 +131602,7 @@ index b279f06b03f46f79149ff2978d3f09681f91098a..02723dea0eec6f003773bba5d6ff4973
  ResourceLoadInfo NetworkResourceLoader::resourceLoadInfo()
  {
      auto loadedFromCache = [] (const ResourceResponse& response) {
-@@ -680,7 +992,7 @@ ResourceLoadInfo NetworkResourceLoader::resourceLoadInfo()
+@@ -680,7 +999,7 @@ ResourceLoadInfo NetworkResourceLoader::resourceLoadInfo()
          return ResourceLoadInfo::Type::Other;
      };
  
@@ -131483,7 +131611,7 @@ index b279f06b03f46f79149ff2978d3f09681f91098a..02723dea0eec6f003773bba5d6ff4973
          m_resourceLoadID,
          m_parameters.webFrameID,
          m_parameters.parentFrameID,
-@@ -691,7 +1003,60 @@ ResourceLoadInfo NetworkResourceLoader::resourceLoadInfo()
+@@ -691,8 +1010,61 @@ ResourceLoadInfo NetworkResourceLoader::resourceLoadInfo()
          loadedFromCache(m_response),
          resourceType(originalRequest().requester(), m_parameters.options.destination)
      };
@@ -131492,8 +131620,8 @@ index b279f06b03f46f79149ff2978d3f09681f91098a..02723dea0eec6f003773bba5d6ff4973
 +        fillWebRequestDetailsHaiku(info);
 +#endif
 +    return info;
-+}
-+
+ }
+ 
 +#if ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
 +void NetworkResourceLoader::fillWebRequestDetailsHaiku(ResourceLoadInfo& info) const
 +{
@@ -131539,12 +131667,13 @@ index b279f06b03f46f79149ff2978d3f09681f91098a..02723dea0eec6f003773bba5d6ff4973
 +    if (RefPtr body = originalRequest().httpBody())
 +        info.requestSize = body->lengthInBytes();
 +    info.responseSize = m_numBytesReceived;
- }
++}
 +#endif
- 
++
  void NetworkResourceLoader::cleanup(LoadResult result)
  {
-@@ -1308,7 +1673,7 @@ ResourceRequest NetworkResourceLoader::constructPreconnectRequest(const Resource
+     RELEASE_ASSERT(RunLoop::isMain());
+@@ -1308,7 +1680,7 @@ ResourceRequest NetworkResourceLoader::constructPreconnectRequest(const Resource
  
  void NetworkResourceLoader::startPreconnectTask(const URL& baseURL, const LinkHeader& header, const ContentSecurityPolicy& contentSecurityPolicy)
  {
@@ -131553,7 +131682,7 @@ index b279f06b03f46f79149ff2978d3f09681f91098a..02723dea0eec6f003773bba5d6ff4973
      if (!parameters().linkPreconnectEarlyHintsEnabled)
          return;
  
-@@ -1391,6 +1756,82 @@ void NetworkResourceLoader::startPreconnectTaskIgnoringContentRuleLists(NetworkL
+@@ -1391,6 +1763,82 @@ void NetworkResourceLoader::startPreconnectTaskIgnoringContentRuleLists(NetworkL
  
  void NetworkResourceLoader::didReceiveResponse(ResourceResponse&& receivedResponse, PrivateRelayed privateRelayed, ResponseCompletionHandler&& completionHandler)
  {
@@ -131636,7 +131765,7 @@ index b279f06b03f46f79149ff2978d3f09681f91098a..02723dea0eec6f003773bba5d6ff4973
  #if HAVE(BROKEN_MULTIPART_RESPONSE_FLOW_CONTROL)
      if (m_isProcessingResponse) {
          m_deferredMessages.append(DeferredResponse { WTF::move(receivedResponse), privateRelayed, WTF::move(completionHandler) });
-@@ -1792,6 +2233,14 @@ void NetworkResourceLoader::didReceiveBuffer(const WebCore::FragmentedSharedBuff
+@@ -1792,6 +2240,14 @@ void NetworkResourceLoader::didReceiveBuffer(const WebCore::FragmentedSharedBuff
          else
              m_bufferedDataForCache.reset();
      }
@@ -131651,7 +131780,7 @@ index b279f06b03f46f79149ff2978d3f09681f91098a..02723dea0eec6f003773bba5d6ff4973
      if (isCrossOriginPrefetch())
          return;
  
-@@ -1812,6 +2261,14 @@ void NetworkResourceLoader::didFinishLoading(const NetworkLoadMetrics& originalN
+@@ -1812,6 +2268,14 @@ void NetworkResourceLoader::didFinishLoading(const NetworkLoadMetrics& originalN
      }
  #endif
  
@@ -131666,7 +131795,7 @@ index b279f06b03f46f79149ff2978d3f09681f91098a..02723dea0eec6f003773bba5d6ff4973
      // https://fetch.spec.whatwg.org/#navigation-tao-check
      std::optional<NetworkLoadMetrics> navigationMetrics;
      if (parameters().options.mode == FetchOptions::Mode::Navigate && originalNetworkLoadMetrics.hasCrossOriginRedirect
-@@ -1915,6 +2372,12 @@ void NetworkResourceLoader::didFailLoading(const ResourceError& error)
+@@ -1915,6 +2379,12 @@ void NetworkResourceLoader::didFailLoading(const ResourceError& error)
      ASSERT(!error.isNull());
  
      m_cacheEntryForValidation = nullptr;
@@ -131679,7 +131808,7 @@ index b279f06b03f46f79149ff2978d3f09681f91098a..02723dea0eec6f003773bba5d6ff4973
      m_requestForCacheEntryValidation = { };
  
      if (isSynchronous()) {
-@@ -1952,6 +2415,32 @@ void NetworkResourceLoader::didReceiveChallenge(const AuthenticationChallenge& c
+@@ -1952,6 +2422,32 @@ void NetworkResourceLoader::didReceiveChallenge(const AuthenticationChallenge& c
          protect(NetworkProcess::singleton())->parentProcessConnection()->send(Messages::NetworkProcessProxy::ResourceLoadDidReceiveChallenge(webPageProxyID(), resourceLoadInfo(), challenge), 0);
  }
  
@@ -131712,7 +131841,7 @@ index b279f06b03f46f79149ff2978d3f09681f91098a..02723dea0eec6f003773bba5d6ff4973
  std::optional<Seconds> NetworkResourceLoader::validateCacheEntryForMaxAgeCapValidation(const ResourceRequest& request, const ResourceRequest& redirectRequest, const ResourceResponse& redirectResponse)
  {
      bool existingCacheEntryMatchesNewResponse = false;
-@@ -2011,7 +2500,11 @@ void NetworkResourceLoader::continueWillSendRedirectedRequestAfterContentFilteri
+@@ -2011,7 +2507,11 @@ void NetworkResourceLoader::continueWillSendRedirectedRequestAfterContentFilteri
  {
      // A redirect never reaches didReceiveResponse, so this hop needs its own check, judged against the
      // connection that served the 302 rather than the one the request started on.
@@ -131725,7 +131854,7 @@ index b279f06b03f46f79149ff2978d3f09681f91098a..02723dea0eec6f003773bba5d6ff4973
          if (localNetworkAccessError) {
              LOADER_RELEASE_LOG_ERROR("willSendRedirectedRequest: Blocked by Local Network Access check");
              didFailLoading(*localNetworkAccessError);
-@@ -2204,6 +2697,15 @@ void NetworkResourceLoader::restartNetworkLoad(WebCore::ResourceRequest&& newReq
+@@ -2204,6 +2704,15 @@ void NetworkResourceLoader::restartNetworkLoad(WebCore::ResourceRequest&& newReq
  
      completionHandler({ });
  
@@ -131741,7 +131870,7 @@ index b279f06b03f46f79149ff2978d3f09681f91098a..02723dea0eec6f003773bba5d6ff4973
      if (!newRequest.isEmpty())
          startNetworkLoad(WTF::move(newRequest), FirstLoad::No);
  }
-@@ -2297,6 +2799,18 @@ void NetworkResourceLoader::continueWillSendRequest(ResourceRequest&& newRequest
+@@ -2297,6 +2806,18 @@ void NetworkResourceLoader::continueWillSendRequest(ResourceRequest&& newRequest
          LOG(NetworkCache, "(NetworkProcess) Retrieving cached redirect");
          LOADER_RELEASE_LOG("continueWillSendRequest: m_isWaitingContinueWillSendRequestForCachedRedirect was set");
  
@@ -131760,7 +131889,7 @@ index b279f06b03f46f79149ff2978d3f09681f91098a..02723dea0eec6f003773bba5d6ff4973
          if (canUseCachedRedirect(newRequest))
              retrieveCacheEntry(newRequest);
          else
-@@ -2307,6 +2821,27 @@ void NetworkResourceLoader::continueWillSendRequest(ResourceRequest&& newRequest
+@@ -2307,6 +2828,27 @@ void NetworkResourceLoader::continueWillSendRequest(ResourceRequest&& newRequest
      if (m_networkLoad) {
          LOADER_RELEASE_LOG("continueWillSendRequest: Telling NetworkLoad to proceed with the redirect");
  
@@ -131788,7 +131917,7 @@ index b279f06b03f46f79149ff2978d3f09681f91098a..02723dea0eec6f003773bba5d6ff4973
          if (shouldSendResourceLoadMessages() && !newRequest.isNull())
              protect(NetworkProcess::singleton())->parentProcessConnection()->send(Messages::NetworkProcessProxy::ResourceLoadDidPerformHTTPRedirection(webPageProxyID(), resourceLoadInfo(), m_redirectResponse, newRequest), 0);
  
-@@ -2470,6 +3005,12 @@ void NetworkResourceLoader::sendBuffer(const FragmentedSharedBuffer& buffer)
+@@ -2470,6 +3012,12 @@ void NetworkResourceLoader::sendBuffer(const FragmentedSharedBuffer& buffer)
  
  void NetworkResourceLoader::tryStoreAsCacheEntry()
  {
@@ -131801,7 +131930,7 @@ index b279f06b03f46f79149ff2978d3f09681f91098a..02723dea0eec6f003773bba5d6ff4973
      if (!canUseCache(m_networkLoad->currentRequest())) {
          LOADER_RELEASE_LOG("tryStoreAsCacheEntry: Not storing cache entry because request is not eligible");
          return;
-@@ -2480,6 +3021,10 @@ void NetworkResourceLoader::tryStoreAsCacheEntry()
+@@ -2480,6 +3028,10 @@ void NetworkResourceLoader::tryStoreAsCacheEntry()
      }
  
      if (isCrossOriginPrefetch()) {
@@ -131812,7 +131941,7 @@ index b279f06b03f46f79149ff2978d3f09681f91098a..02723dea0eec6f003773bba5d6ff4973
          if (CheckedPtr session = protect(NetworkProcess::singleton())->networkSession(sessionID())) {
              LOADER_RELEASE_LOG("tryStoreAsCacheEntry: Storing entry in prefetch cache");
              session->prefetchCache().store(m_networkLoad->currentRequest().url(), WTF::move(m_response), m_privateRelayed, m_bufferedDataForCache.takeBuffer());
-@@ -2557,6 +3102,10 @@ void NetworkResourceLoader::didRetrieveCacheEntry(std::unique_ptr<NetworkCache::
+@@ -2557,6 +3109,10 @@ void NetworkResourceLoader::didRetrieveCacheEntry(std::unique_ptr<NetworkCache::
  {
      LOADER_RELEASE_LOG("didRetrieveCacheEntry:");
      auto response = entry->response();
@@ -131823,7 +131952,7 @@ index b279f06b03f46f79149ff2978d3f09681f91098a..02723dea0eec6f003773bba5d6ff4973
  
      // A cached response still carries Use-As-Dictionary, and re-fetching a dictionary is how a page
      // renews its registration, so a cache hit has to register it just as a network response does.
-@@ -2589,6 +3138,11 @@ void NetworkResourceLoader::didRetrieveCacheEntry(std::unique_ptr<NetworkCache::
+@@ -2589,6 +3145,11 @@ void NetworkResourceLoader::didRetrieveCacheEntry(std::unique_ptr<NetworkCache::
  void NetworkResourceLoader::continueDidRetrieveCacheEntryAfterLocalNetworkAccessCheck(std::unique_ptr<NetworkCache::Entry> entry)
  {
      auto response = entry->response();
@@ -131835,7 +131964,7 @@ index b279f06b03f46f79149ff2978d3f09681f91098a..02723dea0eec6f003773bba5d6ff4973
      recordLocalNetworkAccessFrame(protect(connectionToWebProcess()), response);
      if (!m_firstResponseURL.isValid())
          m_firstResponseURL = response.url();
-@@ -2650,8 +3204,17 @@ void NetworkResourceLoader::sendResultForCacheEntry(std::unique_ptr<NetworkCache
+@@ -2650,8 +3211,17 @@ void NetworkResourceLoader::sendResultForCacheEntry(std::unique_ptr<NetworkCache
          metrics.responseBodyDecodedSize = 0;
          send(Messages::WebResourceLoader::DidFinishResourceLoad(WTF::move(metrics)));
  
@@ -152257,10 +152386,10 @@ index 0000000000000000000000000000000000000000..91eee9c9b6b28cbf66bf0ee5e0a61717
 +} // namespace WebKit
 diff --git a/Source/WebKit/Shared/haiku/ProcessDiagnosticsHaiku.cpp b/Source/WebKit/Shared/haiku/ProcessDiagnosticsHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..4d7d4233db50ee184686908cca3f7d78926b02f4
+index 0000000000000000000000000000000000000000..98c48747fe2d0a71ede0cfea93d5d9f62091121c
 --- /dev/null
 +++ b/Source/WebKit/Shared/haiku/ProcessDiagnosticsHaiku.cpp
-@@ -0,0 +1,421 @@
+@@ -0,0 +1,427 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#include "config.h"
@@ -152507,6 +152636,12 @@ index 0000000000000000000000000000000000000000..4d7d4233db50ee184686908cca3f7d78
 +            continue;
 +        port_id reply;
 +        memcpy(&reply, buffer.data(), sizeof(reply));
++        // Answered only to the UI process that started this one: any program
++        // can write to the port, and the answers carry page addresses
++        // (private ones too).
++        port_info replyInfo;
++        if (get_port_info(reply, &replyInfo) != B_OK || replyInfo.team != getppid())
++            continue;
 +        std::string request(buffer.data() + sizeof(reply), got - sizeof(reply));
 +        const std::string answer = handle(request);
 +        size_t offset = 0;
@@ -153346,10 +153481,10 @@ index 0000000000000000000000000000000000000000..964df248231137e87da9c37afbb37b84
 +}
 +#endif
 diff --git a/Source/WebKit/Shared/unix/AuxiliaryProcessMain.cpp b/Source/WebKit/Shared/unix/AuxiliaryProcessMain.cpp
-index 55c44d5be0c04091ef77d2a9bc129d8919205f36..237cc15021a7eb886730f0d59cbc04431e615352 100644
+index 55c44d5be0c04091ef77d2a9bc129d8919205f36..b636a2e8c1fd75c5e602dbe43864336fbc1336e5 100644
 --- a/Source/WebKit/Shared/unix/AuxiliaryProcessMain.cpp
 +++ b/Source/WebKit/Shared/unix/AuxiliaryProcessMain.cpp
-@@ -24,6 +24,11 @@
+@@ -24,8 +24,16 @@
   */
  
  #include "config.h"
@@ -153360,8 +153495,13 @@ index 55c44d5be0c04091ef77d2a9bc129d8919205f36..237cc15021a7eb886730f0d59cbc0443
 +#endif
  #include "AuxiliaryProcessMain.h"
  
++#if PLATFORM(HAIKU)
++#include <JavaScriptCore/ExecutableAllocator.h>
++#endif
  #include <JavaScriptCore/Options.h>
-@@ -84,6 +89,32 @@ bool AuxiliaryProcessMainCommon::parseCommandLine(int argc, char** argv)
+ #include <WebCore/ProcessIdentifier.h>
+ #include <signal.h>
+@@ -84,6 +92,48 @@ bool AuxiliaryProcessMainCommon::parseCommandLine(int argc, char** argv)
      if (!m_parameters.processIdentifier->toUInt64() || m_parameters.connectionIdentifier.handle.value() <= 0)
          return false;
  
@@ -153388,6 +153528,22 @@ index 55c44d5be0c04091ef77d2a9bc129d8919205f36..237cc15021a7eb886730f0d59cbc0443
 +    for (auto& arg : argvSpan.subspan(argIndex)) {
 +        if (UTF8CStringView::unsafeFromUTF8(arg) == "--prewarmed"_s)
 +            m_parameters.extraInitializationData.set("is-prewarmed"_s, "1"_s);
++        // Lockdown Mode (Summit's hardened mode, summit#456): JavaScriptCore's
++        // options as the Cocoa ports set them (XPCServiceEntryPoint.mm's
++        // setJSCOptions), before the first VM: no JIT and no WebAssembly.
++        if (UTF8CStringView::unsafeFromUTF8(arg) == "--lockdown"_s) {
++            m_parameters.extraInitializationData.set("enable-lockdown-mode"_s, "1"_s);
++            JSC::Options::initialize([] {
++                JSC::ExecutableAllocator::disableJIT();
++                JSC::Options::useGenerationalGC() = false;
++                JSC::Options::useConcurrentGC() = false;
++                JSC::Options::useLLIntICs() = false;
++                JSC::Options::useWasm() = false;
++                JSC::Options::useZombieMode() = true;
++                JSC::Options::allowDoubleShape() = false;
++                JSC::Options::alwaysHaveABadTime() = true;
++            });
++        }
 +    }
 +#endif
 +
@@ -155460,10 +155616,10 @@ index 0000000000000000000000000000000000000000..574ed16658f0c14b1aa2e63208e990b8
 +#define WEBKIT_ENGINE_VERSION_HAIKU "@WebKit_HAIKU_MAJOR_VERSION@.@WebKit_HAIKU_MINOR_VERSION@.@WebKit_HAIKU_TINY_VERSION@"
 diff --git a/Source/WebKit/UIProcess/API/haiku/WebKitContext.cpp b/Source/WebKit/UIProcess/API/haiku/WebKitContext.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..818e64e804b35b1f0ef5468e3ec38de83e0128b2
+index 0000000000000000000000000000000000000000..9d45bc2043103767d36786fb7bfa73db9074bec2
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/API/haiku/WebKitContext.cpp
-@@ -0,0 +1,1940 @@
+@@ -0,0 +1,1982 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#include "config.h"
@@ -155499,6 +155655,8 @@ index 0000000000000000000000000000000000000000..818e64e804b35b1f0ef5468e3ec38de8
 +#include <wtf/FileSystem.h>
 +#include <wtf/RunLoop.h>
 +#include <wtf/Threading.h>
++#include <wtf/HexNumber.h>
++#include <wtf/text/MakeString.h>
 +#include "WebViewContextHaiku.h"
 +#include "WebProcessPool.h"
 +#include "WebProcessProxy.h"
@@ -156893,7 +157051,8 @@ index 0000000000000000000000000000000000000000..818e64e804b35b1f0ef5468e3ec38de8
 +        || !std::strcmp(permission, "cross-site-tracking") || !std::strcmp(permission, "cross-site-cookies")
 +        || !std::strcmp(permission, "content-blocker") || !std::strcmp(permission, "fingerprinting")
 +#if USE(SUMMIT)
-+        // Summit's shields (#319, #337).
++        // Summit's shields (#319, #337), hardened mode (summit#456).
++        || !std::strcmp(permission, "hardened")
 +        || !std::strcmp(permission, "cookie-notices") || !std::strcmp(permission, "annoyances")
 +        || !std::strcmp(permission, "javascript") || !std::strcmp(permission, "https-only")
 +        // Fingerprinting protection's "Blend in" (#465), for "*".
@@ -157037,6 +157196,41 @@ index 0000000000000000000000000000000000000000..818e64e804b35b1f0ef5468e3ec38de8
 +{
 +    static NeverDestroyed<HashMap<WebKit::WebsiteDataStore*, unsigned>> operations;
 +    return operations;
++}
++
++// The scripts' compiled code (CachedScriptSourceProviderHaiku.cpp keeps it in
++// <WEBKIT_HAIKU_BYTECODE_CACHE>/<build>/<site>-<session>/, summit#461): the
++// folders of these sites, or the files of this store used since a time.
++static void removeBytecodeCacheHaiku(WebKit::WebsiteDataStore& store, const HashSet<String>& sites, std::optional<int64> since)
++{
++    const char* base = getenv("WEBKIT_HAIKU_BYTECODE_CACHE");
++    if (!store.isPersistent() || !base || *base != '/' || (sites.isEmpty() && !since))
++        return;
++    auto suffix = makeString('-', hex(store.sessionID().toUInt64()));
++    Vector<String> siteNames;
++    for (auto& site : sites)
++        siteNames.append(makeString(site, suffix).isolatedCopy());
++    Thread::create("Bytecode cache removal"_s, [base = String::fromUTF8(base), suffix = suffix.isolatedCopy(), siteNames = WTF::move(siteNames), since] {
++        for (auto& build : FileSystem::listDirectory(base)) {
++            auto buildPath = FileSystem::pathByAppendingComponent(base, build);
++            for (auto& site : siteNames)
++                FileSystem::deleteNonEmptyDirectory(FileSystem::pathByAppendingComponent(buildPath, site));
++            if (!since)
++                continue;
++            for (auto& site : FileSystem::listDirectory(buildPath)) {
++                if (!site.endsWith(suffix))
++                    continue;
++                auto sitePath = FileSystem::pathByAppendingComponent(buildPath, site);
++                for (auto& name : FileSystem::listDirectory(sitePath)) {
++                    auto path = FileSystem::pathByAppendingComponent(sitePath, name);
++                    // Written or read since then (a read marks it used).
++                    auto modified = FileSystem::fileModificationTime(path);
++                    if (modified && modified->secondsSinceEpoch().seconds() >= *since)
++                        FileSystem::deleteFile(path);
++                }
++            }
++        }
++    })->detach();
 +}
 +
 +static void beginContainerDataOperationHaiku(const std::shared_ptr<WebKit::WebViewContextHaiku>& context)
@@ -157244,6 +157438,8 @@ index 0000000000000000000000000000000000000000..818e64e804b35b1f0ef5468e3ec38de8
 +    auto operation = [context = m_context, types, names = WTF::move(names), respond] {
 +        Ref store = context->dataStore();
 +        const auto dataTypes = websiteDataTypesHaiku(types);
++        if (types & B_WEBKIT_DATA_CACHE)
++            removeBytecodeCacheHaiku(store, names, std::nullopt);
 +        beginContainerDataOperationHaiku(context);
 +        store->fetchData(dataTypes, { }, [context, store, dataTypes, names, respond](Vector<WebKit::WebsiteDataRecord> records) mutable {
 +            Vector<WebKit::WebsiteDataRecord> removable;
@@ -157294,6 +157490,8 @@ index 0000000000000000000000000000000000000000..818e64e804b35b1f0ef5468e3ec38de8
 +        OptionSet<WebsiteDataType> bySite;
 +        websiteDataTypesHaiku(types, timed, bySite);
 +        Ref store = context->dataStore();
++        if (types & B_WEBKIT_DATA_CACHE)
++            removeBytecodeCacheHaiku(store, { }, std::max<int64>(since, 0));
 +        auto pending = std::make_shared<unsigned>(2);
 +        beginContainerDataOperationHaiku(context);
 +        auto finished = [pending, respond, context] {
@@ -158514,10 +158712,10 @@ index 0000000000000000000000000000000000000000..fa44d01dcea223e1933df3c690e13926
 +};
 diff --git a/Source/WebKit/UIProcess/API/haiku/WebKitDiagnostics.cpp b/Source/WebKit/UIProcess/API/haiku/WebKitDiagnostics.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..d368f1a7784f4db0d285bc418cd982d571a4f004
+index 0000000000000000000000000000000000000000..882d9b037f7a7d057c7ec5c4868ae14c1d3253f2
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/API/haiku/WebKitDiagnostics.cpp
-@@ -0,0 +1,232 @@
+@@ -0,0 +1,233 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#include "config.h"
@@ -158627,7 +158825,8 @@ index 0000000000000000000000000000000000000000..d368f1a7784f4db0d285bc418cd982d5
 +            auto item = JSON::Object::create();
 +            item->setDouble("pageIdentifier"_s, page->webPageIDInMainFrameProcess().toUInt64());
 +            item->setDouble("webPageProxyIdentifier"_s, page->identifier().toUInt64());
-+            item->setString("url"_s, page->currentURL());
++            // Never a private window's address (summit#488).
++            item->setString("url"_s, page->sessionID().isEphemeral() ? "(private window)"_s : page->currentURL());
 +            item->setBoolean("closed"_s, page->isClosed());
 +            pages->pushObject(WTF::move(item));
 +        }
@@ -160989,10 +161188,10 @@ index 0000000000000000000000000000000000000000..9f73be7f7f816f1d879fbcd41fe15c6d
 +}
 diff --git a/Source/WebKit/UIProcess/API/haiku/WebKitView.h b/Source/WebKit/UIProcess/API/haiku/WebKitView.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..19105903dd6df9e99d61fe3c7de201fd213c80f5
+index 0000000000000000000000000000000000000000..307efabb394cb338c59110efe082be9ffd72e081
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/API/haiku/WebKitView.h
-@@ -0,0 +1,684 @@
+@@ -0,0 +1,686 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#pragma once
@@ -161107,6 +161306,8 @@ index 0000000000000000000000000000000000000000..19105903dd6df9e99d61fe3c7de201fd
 +//   "annoyances"       0: "summit-annoyances-" lists off
 +//   "javascript"       0: the site's pages run no scripts
 +//   "https-only"       1: the site's pages load over HTTPS only
++//   "hardened"         1: Lockdown Mode for the site's pages (a web process
++//                      without the JIT, WebAssembly, WebGL...); 0 off
 +// Each applies from the site's next navigation.
 +#define B_WEBKIT_HAS_SHIELDS 1
 +enum : uint32 {
@@ -208244,10 +208445,10 @@ index 0000000000000000000000000000000000000000..8e3594f13706deab22502e0d02692457
 +} // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/Launcher/haiku/ProcessLauncherHaiku.cpp b/Source/WebKit/UIProcess/Launcher/haiku/ProcessLauncherHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..57ba9284b9f401e186366e62614dd45a1d20e640
+index 0000000000000000000000000000000000000000..11bba1e8bd25e2df13364a96389580e9b96418a6
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/Launcher/haiku/ProcessLauncherHaiku.cpp
-@@ -0,0 +1,269 @@
+@@ -0,0 +1,272 @@
 +/*
 + *  Copyright (C) 2019 Haiku, Inc.
 + *
@@ -208468,6 +208669,9 @@ index 0000000000000000000000000000000000000000..57ba9284b9f401e186366e62614dd45a
 +    // their first page (WebProcessHaiku.cpp, #170).
 +    if (m_launchOptions.extraInitializationData.get<HashTranslatorASCIILiteral>("is-prewarmed"_s) == "1"_s)
 +        arguments.emplace_back("--prewarmed");
++    // Lockdown Mode: Summit's hardened mode (summit#456).
++    if (m_launchOptions.extraInitializationData.get<HashTranslatorASCIILiteral>("enable-lockdown-mode"_s) == "1"_s)
++        arguments.emplace_back("--lockdown");
 +    if (const char* trace = getenv("SUMMIT_GPU_DISPLAY_TRACE"); trace && !strcmp(trace, "1") && m_launchOptions.processType == ProcessType::Web)
 +        fprintf(stderr, "Summit GPU display: launching a web process%s (%u keys)\n", arguments.size() && arguments.back() == "--prewarmed" ? " as the spare" : "", m_launchOptions.extraInitializationData.size());
 +    // load_image() returns once the new team has loaded its libraries, a
@@ -213981,7 +214185,7 @@ index bd5821521947833db08566bd29624ffacf958cbb..ddc3601a0d986995b4af57c48323f638
  #if ENABLE(WEBDRIVER_BIDI)
          if (RefPtr page = m_page.get()) {
 diff --git a/Source/WebKit/UIProcess/WebPageProxy.cpp b/Source/WebKit/UIProcess/WebPageProxy.cpp
-index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..0e28447d9061664582b3b7bca845403168d346e5 100644
+index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..997a59d3db2ef21c320cb03ce9942a0367775e76 100644
 --- a/Source/WebKit/UIProcess/WebPageProxy.cpp
 +++ b/Source/WebKit/UIProcess/WebPageProxy.cpp
 @@ -65,7 +65,9 @@
@@ -214191,11 +214395,31 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..0e28447d9061664582b3b7bca8454031
      WEBPAGEPROXY_RELEASE_LOG_ERROR(Process, "tryCloseTimedOut: Timed out waiting for the process to respond to the WebPage::TryClose IPC, closing the page now");
      askClientToClose();
  }
-@@ -4856,6 +4929,24 @@ void WebPageProxy::performDragOperation(DragData& dragData, const String& dragSt
+@@ -2425,8 +2498,15 @@ void WebPageProxy::maybeInitializeSandboxExtensionHandle(WebProcessProxy& proces
+     if (auto sandboxExtensionHandle = createSandboxExtension("/"_s)) {
+         WEBPAGEPROXY_RELEASE_LOG(Sandbox, "maybeInitializeSandboxExtensionHandle: created sandbox extension to root of filesystem");
+         willAcquireUniversalFileReadSandboxExtension(process);
++#if USE(SUMMIT)
++        // Every file, for the network process too (summit#454): it loads
++        // the page's file:// resources only for processes allowed them. (A
++        // path here is no file URL, so nothing was allowed.)
++        String basePath = "file:///"_s;
++#else
+         auto baseURL = url.truncatedForUseAsBase();
+         auto basePath = baseURL.fileSystemPath();
++#endif
+         process.assumeReadAccessToBaseURL(*this, basePath, [sandboxExtensionHandle = WTF::move(*sandboxExtensionHandle), completionHandler = WTF::move(completionHandler)] () mutable {
+             completionHandler(WTF::move(sandboxExtensionHandle));
+         });
+@@ -4856,6 +4936,28 @@ void WebPageProxy::performDragOperation(DragData& dragData, const String& dragSt
      if (!m_mainFrame)
          return;
  
 +#if PLATFORM(HAIKU)
++    // Files dropped on the page (an upload): the network process lets this
++    // web process read them, as GTK grants (summit#454).
++    if (!dragData.fileNames().isEmpty())
++        protect(protect(websiteDataStore())->networkProcess())->sendWithAsyncReply(Messages::NetworkProcess::AllowFilesAccessFromWebProcess(protect(legacyMainFrameProcess())->coreProcessIdentifier(), dragData.fileNames()), [] { });
 +    // A file dropped where the page takes nothing opens in the tab. The web
 +    // process may only navigate to a file it was given read access to, as GTK
 +    // grants here; wait for the grant so the navigation does not race it.
@@ -214216,7 +214440,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..0e28447d9061664582b3b7bca8454031
      sendWithAsyncReplyToProcessContainingFrame(m_mainFrame->frameID(), Messages::WebPage::PerformDragOperation(m_mainFrame->frameID(), WTF::move(dragData), WTF::move(sandboxExtensionHandle), WTF::move(sandboxExtensionsForUpload)), [protectedThis = Ref { *this }, frameID = m_mainFrame->frameID()] (DragOperationResult dragOperationResult) mutable {
          protect(protectedThis->pageClient())->didPerformDragOperation(std::holds_alternative<bool>(dragOperationResult) ? std::get<bool>(dragOperationResult) : false);
      });
-@@ -5879,9 +5970,42 @@ bool WebPageProxy::handleKeyboardEvent(Ref<NativeWebKeyboardEvent>&& event)
+@@ -5879,9 +5981,42 @@ bool WebPageProxy::handleKeyboardEvent(Ref<NativeWebKeyboardEvent>&& event)
  
  const WebPreferencesStore& WebPageProxy::preferencesStore() const
  {
@@ -214259,7 +214483,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..0e28447d9061664582b3b7bca8454031
  #if ENABLE(TOUCH_EVENTS)
  
  static TrackingType mergeTrackingTypes(TrackingType a, TrackingType b)
-@@ -7806,8 +7930,16 @@ bool WebPageProxy::isPageOpenedByDOMShowingInitialEmptyDocument() const
+@@ -7806,8 +7941,16 @@ bool WebPageProxy::isPageOpenedByDOMShowingInitialEmptyDocument() const
  
  void WebPageProxy::setUserAgent(String&& userAgent, IsCustomUserAgent isCustomUserAgent)
  {
@@ -214277,7 +214501,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..0e28447d9061664582b3b7bca8454031
      m_userAgent = WTF::move(userAgent);
      m_hasCustomUserAgent = isCustomUserAgent == IsCustomUserAgent::Yes;
  
-@@ -7847,8 +7979,13 @@ void WebPageProxy::setCustomUserAgent(String&& customUserAgent)
+@@ -7847,8 +7990,13 @@ void WebPageProxy::setCustomUserAgent(String&& customUserAgent)
          return;
      }
  
@@ -214291,7 +214515,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..0e28447d9061664582b3b7bca8454031
  }
  
  void WebPageProxy::resumeActiveDOMObjectsAndAnimations()
-@@ -8025,6 +8162,10 @@ void WebPageProxy::setPageZoomFactor(double zoomFactor)
+@@ -8025,6 +8173,10 @@ void WebPageProxy::setPageZoomFactor(double zoomFactor)
  
      closeOverlayedViews();
  
@@ -214302,7 +214526,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..0e28447d9061664582b3b7bca8454031
      m_pageZoomFactor = zoomFactor;
  
      if (!hasRunningProcess())
-@@ -9574,6 +9715,13 @@ void WebPageProxy::tabCaptureWindowStateDidChange()
+@@ -9574,6 +9726,13 @@ void WebPageProxy::tabCaptureWindowStateDidChange()
  
  void WebPageProxy::preferencesDidChange()
  {
@@ -214316,7 +214540,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..0e28447d9061664582b3b7bca8454031
  #if ENABLE(ADAPTIVE_DARK_MODE)
      // AX custom color mode is toggled through a preference.
      effectivePageAppearanceMightHaveChanged();
-@@ -9643,7 +9791,7 @@ void WebPageProxy::didDestroyFrame(IPC::Connection& connection, FrameIdentifier
+@@ -9643,7 +9802,7 @@ void WebPageProxy::didDestroyFrame(IPC::Connection& connection, FrameIdentifier
  
  void WebPageProxy::frameWasRemoved(FrameIdentifier frameID, WebFrameProxy* frame, IPC::Connection* sender)
  {
@@ -214325,7 +214549,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..0e28447d9061664582b3b7bca8454031
      protect(protect(websiteDataStore())->authenticatorManager())->cancelRequest(webPageIDInMainFrameProcess(), frameID);
  #endif
  #if ENABLE(PHONE_NUMBER_POSSESSION)
-@@ -10198,7 +10346,7 @@ void WebPageProxy::didStartProvisionalLoadForFrameShared(Ref<WebProcessProxy>&&
+@@ -10198,7 +10357,7 @@ void WebPageProxy::didStartProvisionalLoadForFrameShared(Ref<WebProcessProxy>&&
          m_navigationClient->didStartProvisionalLoadForFrame(*this, WTF::move(request), WTF::move(frameInfo));
      }
  
@@ -214334,7 +214558,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..0e28447d9061664582b3b7bca8454031
      protect(protect(websiteDataStore())->authenticatorManager())->cancelRequest(m_webPageID, frameID);
  #endif
  #if ENABLE(PHONE_NUMBER_POSSESSION)
-@@ -10247,6 +10395,10 @@ void WebPageProxy::didExplicitOpenForFrame(IPC::Connection& connection, FrameIde
+@@ -10247,6 +10406,10 @@ void WebPageProxy::didExplicitOpenForFrame(IPC::Connection& connection, FrameIde
          process->didCommitMeaningfulProvisionalLoad();
  
      pageLoadState->commitChanges();
@@ -214345,7 +214569,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..0e28447d9061664582b3b7bca8454031
  
  #if ENABLE(WEBDRIVER_BIDI)
      // https://html.spec.whatwg.org/multipage/dynamic-markup-insertion.html#document-open-steps runs the URL and history
-@@ -10611,6 +10763,11 @@ void WebPageProxy::didCommitLoadForFrame(IPC::Connection& connection, FrameIdent
+@@ -10611,6 +10774,11 @@ void WebPageProxy::didCommitLoadForFrame(IPC::Connection& connection, FrameIdent
          m_inspectorController->mainFrameDidCommitLoad();
          recordFirstPartyVisit(request.url());
          m_usingOverrideHardwareConcurrency = shouldUseOverrideHardwareConcurrency(request.url());
@@ -214357,7 +214581,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..0e28447d9061664582b3b7bca8454031
  
  #if ENABLE(GPU_PROCESS) && (ENABLE(VIDEO) || ENABLE(WEB_AUDIO))
          // The new document has no media sessions, and the GPU process hears that over a connection that is
-@@ -11679,6 +11836,50 @@ void WebPageProxy::didFailLoadForFrame(IPC::Connection& connection, FrameIdentif
+@@ -11679,6 +11847,50 @@ void WebPageProxy::didFailLoadForFrame(IPC::Connection& connection, FrameIdentif
      }
  }
  
@@ -214408,7 +214632,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..0e28447d9061664582b3b7bca8454031
  void WebPageProxy::didSameDocumentNavigationForFrame(IPC::Connection& connection, FrameIdentifier frameID, std::optional<WebCore::NavigationIdentifier> navigationID, SameDocumentNavigationType navigationType, IPC::Untrusted<URL>&& untrustedURL, const UserData& userData)
  {
      auto url = WTF::move(untrustedURL).unsafeExtractWithoutValidation(IPC::UnvalidatedReason::NeedsReview);
-@@ -11713,6 +11914,9 @@ void WebPageProxy::didSameDocumentNavigationForFrame(IPC::Connection& connection
+@@ -11713,6 +11925,9 @@ void WebPageProxy::didSameDocumentNavigationForFrame(IPC::Connection& connection
          protectedPageLoadState->didSameDocumentNavigation(transaction, url);
  
      protectedPageLoadState->clearPendingAPIRequest(transaction);
@@ -214418,7 +214642,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..0e28447d9061664582b3b7bca8454031
  #if ENABLE(WEBDRIVER_BIDI)
      RefPtr automationSession = activeAutomationSession();
      URL previousURL = automationSession ? frame->url() : URL { };
-@@ -11780,6 +11984,9 @@ void WebPageProxy::didSameDocumentNavigationForFrameViaJS(IPC::Connection& conne
+@@ -11780,6 +11995,9 @@ void WebPageProxy::didSameDocumentNavigationForFrameViaJS(IPC::Connection& conne
          protectedPageLoadState->didSameDocumentNavigation(transaction, url);
  
      protectedPageLoadState->clearPendingAPIRequest(transaction);
@@ -214428,7 +214652,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..0e28447d9061664582b3b7bca8454031
  #if ENABLE(WEBDRIVER_BIDI)
      RefPtr automationSession = activeAutomationSession();
      URL previousURL = automationSession ? frame->url() : URL { };
-@@ -11942,6 +12149,10 @@ void WebPageProxy::didReceiveTitleForFrame(IPC::Connection&, FrameIdentifier fra
+@@ -11942,6 +12160,10 @@ void WebPageProxy::didReceiveTitleForFrame(IPC::Connection&, FrameIdentifier fra
  
      if (frame->isMainFrame()) {
          protectedPageLoadState->setTitle(transaction, String { title });
@@ -214439,7 +214663,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..0e28447d9061664582b3b7bca8454031
          // FIXME: Ideally we'd enable this on iPhone as well but this currently regresses PLT.
          bool deviceClassIsSmallScreen = false;
  #if PLATFORM(IOS_FAMILY)
-@@ -12569,6 +12780,15 @@ void WebPageProxy::decidePolicyForNavigationAction(Ref<WebProcessProxy>&& proces
+@@ -12569,6 +12791,15 @@ void WebPageProxy::decidePolicyForNavigationAction(Ref<WebProcessProxy>&& proces
  
  void WebPageProxy::adjustAdvancedPrivacyProtectionsIfNeeded(API::WebsitePolicies& policies, const URL& destinationURL)
  {
@@ -214455,7 +214679,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..0e28447d9061664582b3b7bca8454031
      if (!protect(websiteDataStore())->trackingPreventionEnabled())
          return;
  
-@@ -13205,11 +13425,43 @@ void WebPageProxy::contentRuleListNotification(IPC::Untrusted<URL>&& untrustedUR
+@@ -13205,11 +13436,43 @@ void WebPageProxy::contentRuleListNotification(IPC::Untrusted<URL>&& untrustedUR
  {
      auto url = WTF::move(untrustedURL).unsafeExtractWithoutValidation(IPC::UnvalidatedReason::NeedsReview);
  
@@ -214499,7 +214723,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..0e28447d9061664582b3b7bca8454031
      m_navigationClient->contentRuleListMatchedRule(*this, WTF::move(matchedRule));
  }
  #endif
-@@ -13217,7 +13469,7 @@ void WebPageProxy::contentRuleListMatchedRule(WebCore::ContentRuleListMatchedRul
+@@ -13217,7 +13480,7 @@ void WebPageProxy::contentRuleListMatchedRule(WebCore::ContentRuleListMatchedRul
  #if ENABLE(WK_WEB_EXTENSIONS) && ENABLE(CONTENT_EXTENSIONS)
  void WebPageProxy::contentRuleListDidBlockLoad(WebExtensionContentRuleListBlockedLoadInfo&& info)
  {
@@ -214508,7 +214732,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..0e28447d9061664582b3b7bca8454031
      if (RefPtr webExtensionController = this->webExtensionController())
          webExtensionController->resourceLoadWasBlockedByContentRuleList(identifier(), WTF::move(info));
  #endif
-@@ -13419,6 +13671,9 @@ void WebPageProxy::createNewPage(IPC::Connection& connection, WindowFeatures&& w
+@@ -13419,6 +13682,9 @@ void WebPageProxy::createNewPage(IPC::Connection& connection, WindowFeatures&& w
          shouldOpenExternalURLsPolicy = navigationActionData.shouldOpenExternalURLsPolicy,
          openedBlobURL,
          wantsNoOpener = windowFeatures.wantsNoOpener()
@@ -214518,7 +214742,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..0e28447d9061664582b3b7bca8454031
      ] (RefPtr<WebPageProxy> newPage) mutable {
  
  #if PLATFORM(MAC)
-@@ -13437,6 +13692,17 @@ void WebPageProxy::createNewPage(IPC::Connection& connection, WindowFeatures&& w
+@@ -13437,6 +13703,17 @@ void WebPageProxy::createNewPage(IPC::Connection& connection, WindowFeatures&& w
              pageClient->dismissAnyOpenPicker();
  
          newPage->setOpenedByDOM();
@@ -214536,7 +214760,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..0e28447d9061664582b3b7bca8454031
  
          if (openerAppInitiatedState)
              newPage->m_lastNavigationWasAppInitiated = *openerAppInitiatedState;
-@@ -13739,8 +14005,12 @@ void WebPageProxy::askClientToClose()
+@@ -13739,8 +14016,12 @@ void WebPageProxy::askClientToClose()
          return;
  
      WEBPAGEPROXY_RELEASE_LOG(Process, "askClientToClose:");
@@ -214549,7 +214773,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..0e28447d9061664582b3b7bca8454031
  
  #if ENABLE(DOCUMENT_PIP)
      if (isDocumentPictureInPicture()) {
-@@ -14918,6 +15188,9 @@ void WebPageProxy::didChangeIntrinsicContentSize(const IntSize& intrinsicContent
+@@ -14918,6 +15199,9 @@ void WebPageProxy::didChangeIntrinsicContentSize(const IntSize& intrinsicContent
  #if USE(APPKIT)
      if (RefPtr pageClient = this->pageClient())
          pageClient->intrinsicContentSizeDidChange(intrinsicContentSize);
@@ -214559,7 +214783,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..0e28447d9061664582b3b7bca8454031
  #endif
  }
  
-@@ -15092,7 +15365,7 @@ WebInspectorUIProxy* WebPageProxy::inspector() const
+@@ -15092,7 +15376,7 @@ WebInspectorUIProxy* WebPageProxy::inspector() const
      return m_inspector.get();
  }
  
@@ -214568,7 +214792,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..0e28447d9061664582b3b7bca8454031
  static bool isParentFrameMainFrame(const ResourceLoadInfo& loadInfo, WebFrameProxy* mainFrame)
  {
      return loadInfo.parentFrameID && mainFrame && *loadInfo.parentFrameID == mainFrame->frameID();
-@@ -15101,7 +15374,7 @@ static bool isParentFrameMainFrame(const ResourceLoadInfo& loadInfo, WebFramePro
+@@ -15101,7 +15385,7 @@ static bool isParentFrameMainFrame(const ResourceLoadInfo& loadInfo, WebFramePro
  
  void WebPageProxy::resourceLoadDidSendRequest(ResourceLoadInfo&& loadInfo, WebCore::ResourceRequest&& request)
  {
@@ -214577,7 +214801,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..0e28447d9061664582b3b7bca8454031
      if (RefPtr webExtensionController = this->webExtensionController()) {
          loadInfo.parentFrameIsMainFrame = isParentFrameMainFrame(loadInfo, mainFrame());
          webExtensionController->resourceLoadDidSendRequest(identifier(), loadInfo, request);
-@@ -15114,7 +15387,7 @@ void WebPageProxy::resourceLoadDidSendRequest(ResourceLoadInfo&& loadInfo, WebCo
+@@ -15114,7 +15398,7 @@ void WebPageProxy::resourceLoadDidSendRequest(ResourceLoadInfo&& loadInfo, WebCo
  
  void WebPageProxy::resourceLoadDidPerformHTTPRedirection(ResourceLoadInfo&& loadInfo, WebCore::ResourceResponse&& response, WebCore::ResourceRequest&& request)
  {
@@ -214586,7 +214810,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..0e28447d9061664582b3b7bca8454031
      if (RefPtr webExtensionController = this->webExtensionController()) {
          loadInfo.parentFrameIsMainFrame = isParentFrameMainFrame(loadInfo, mainFrame());
          webExtensionController->resourceLoadDidPerformHTTPRedirection(identifier(), loadInfo, response, request);
-@@ -15127,7 +15400,7 @@ void WebPageProxy::resourceLoadDidPerformHTTPRedirection(ResourceLoadInfo&& load
+@@ -15127,7 +15411,7 @@ void WebPageProxy::resourceLoadDidPerformHTTPRedirection(ResourceLoadInfo&& load
  
  void WebPageProxy::resourceLoadDidReceiveChallenge(ResourceLoadInfo&& loadInfo, WebCore::AuthenticationChallenge&& challenge)
  {
@@ -214595,7 +214819,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..0e28447d9061664582b3b7bca8454031
      if (RefPtr webExtensionController = this->webExtensionController()) {
          loadInfo.parentFrameIsMainFrame = isParentFrameMainFrame(loadInfo, mainFrame());
          webExtensionController->resourceLoadDidReceiveChallenge(identifier(), loadInfo, challenge);
-@@ -15140,7 +15413,7 @@ void WebPageProxy::resourceLoadDidReceiveChallenge(ResourceLoadInfo&& loadInfo,
+@@ -15140,7 +15424,7 @@ void WebPageProxy::resourceLoadDidReceiveChallenge(ResourceLoadInfo&& loadInfo,
  
  void WebPageProxy::resourceLoadDidReceiveResponse(ResourceLoadInfo&& loadInfo, WebCore::ResourceResponse&& response)
  {
@@ -214604,7 +214828,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..0e28447d9061664582b3b7bca8454031
      if (RefPtr webExtensionController = this->webExtensionController()) {
          loadInfo.parentFrameIsMainFrame = isParentFrameMainFrame(loadInfo, mainFrame());
          webExtensionController->resourceLoadDidReceiveResponse(identifier(), loadInfo, response);
-@@ -15153,7 +15426,7 @@ void WebPageProxy::resourceLoadDidReceiveResponse(ResourceLoadInfo&& loadInfo, W
+@@ -15153,7 +15437,7 @@ void WebPageProxy::resourceLoadDidReceiveResponse(ResourceLoadInfo&& loadInfo, W
  
  void WebPageProxy::resourceLoadDidCompleteWithError(ResourceLoadInfo&& loadInfo, WebCore::ResourceResponse&& response, WebCore::ResourceError&& error)
  {
@@ -214613,20 +214837,26 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..0e28447d9061664582b3b7bca8454031
      if (RefPtr webExtensionController = this->webExtensionController()) {
          loadInfo.parentFrameIsMainFrame = isParentFrameMainFrame(loadInfo, mainFrame());
          webExtensionController->resourceLoadDidCompleteWithError(identifier(), loadInfo, response, error);
-@@ -16172,6 +16445,20 @@ void WebPageProxy::checkSpellingOfString(const String& text, CompletionHandler<v
+@@ -16172,6 +16456,26 @@ void WebPageProxy::checkSpellingOfString(const String& text, CompletionHandler<v
      completionHandler(misspellingLocation, misspellingLength);
  }
  
 +#if PLATFORM(HAIKU)
++// Synchronous, with strings from the web process: bounded (summit#476), so
++// no page holds the browser's main thread with a huge one. Text beyond the
++// bound is not checked; a language tag is short.
 +void WebPageProxy::checkSpellingForLanguageHaiku(const String& text, const String& language, CompletionHandler<void(int32_t, int32_t)>&& completion)
 +{
 +    int32_t location = -1, length = 0;
-+    TextChecker::checkSpellingForLanguageHaiku(text, language, location, length);
++    if (language.length() <= 64 && text.length() <= 1024 * 1024)
++        TextChecker::checkSpellingForLanguageHaiku(text, language, location, length);
 +    completion(location, length);
 +}
 +
 +void WebPageProxy::getSpellingGuessesForLanguageHaiku(const String& word, const String& language, CompletionHandler<void(Vector<String>&&)>&& completion)
 +{
++    if (language.length() > 64 || word.length() > 1024)
++        return completion({ });
 +    completion(TextChecker::spellingGuessesForLanguageHaiku(word, language));
 +}
 +#endif
@@ -214634,7 +214864,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..0e28447d9061664582b3b7bca8454031
  void WebPageProxy::checkGrammarOfString(const String& text, CompletionHandler<void(Vector<WebCore::GrammarDetail>&&, int32_t badGrammarLocation, int32_t badGrammarLength)>&& completionHandler)
  {
      Vector<GrammarDetail> grammarDetails;
-@@ -17260,6 +17547,10 @@ void WebPageProxy::resetState(ResetStateReason resetStateReason)
+@@ -17260,6 +17564,10 @@ void WebPageProxy::resetState(ResetStateReason resetStateReason)
      m_webDeviceOrientationUpdateProviderProxy = nullptr;
  #endif
  
@@ -214645,7 +214875,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..0e28447d9061664582b3b7bca8454031
      for (Ref editCommand : std::exchange(m_editCommandSet, { }))
          editCommand->invalidate();
  
-@@ -17286,7 +17577,7 @@ void WebPageProxy::resetState(ResetStateReason resetStateReason)
+@@ -17286,7 +17594,7 @@ void WebPageProxy::resetState(ResetStateReason resetStateReason)
      resetSpeechSynthesizer();
  #endif
  
@@ -214654,7 +214884,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..0e28447d9061664582b3b7bca8454031
      protect(protect(websiteDataStore())->authenticatorManager())->cancelRequest(m_webPageID, std::nullopt);
  #endif
  
-@@ -17339,6 +17630,13 @@ void WebPageProxy::resetStateAfterProcessExited(ProcessTerminationReason termina
+@@ -17339,6 +17647,13 @@ void WebPageProxy::resetStateAfterProcessExited(ProcessTerminationReason termina
  {
      RefPtr protectedPageClient { pageClient() };
  
@@ -214668,7 +214898,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..0e28447d9061664582b3b7bca8454031
  #if ASSERT_ENABLED
      // FIXME: It's weird that resetStateAfterProcessExited() is called even though the process is launching.
      if (terminationReason != ProcessTerminationReason::NavigationSwap)
-@@ -17740,9 +18038,9 @@ WebPageCreationParameters WebPageProxy::creationParameters(WebProcessProxy& proc
+@@ -17740,9 +18055,9 @@ WebPageCreationParameters WebPageProxy::creationParameters(WebProcessProxy& proc
      parameters.hasResourceLoadClient = !!m_resourceLoadClient;
      parameters.portsForUpgradingInsecureSchemeForTesting = m_configuration->portsForUpgradingInsecureSchemeForTesting();
  
@@ -214681,7 +214911,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..0e28447d9061664582b3b7bca8454031
  
      if (RefPtr weakWebExtensionController = m_weakWebExtensionController.get())
          parameters.webExtensionControllerParameters = weakWebExtensionController->parameters(m_configuration, process);
-@@ -18220,6 +18518,16 @@ void WebPageProxy::queryPermission(const ClientOrigin& clientOrigin, const Permi
+@@ -18220,6 +18535,16 @@ void WebPageProxy::queryPermission(const ClientOrigin& clientOrigin, const Permi
          name = "screen-wake-lock"_s;
          shouldChangeDeniedToPrompt = false;
      }
@@ -214698,7 +214928,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..0e28447d9061664582b3b7bca8454031
  
      if (name.isNull()) {
          completionHandler({ });
-@@ -21732,7 +22040,13 @@ void WebPageProxy::decidePolicyForSOAuthorizationLoad(const String& extension, C
+@@ -21732,7 +22057,13 @@ void WebPageProxy::decidePolicyForSOAuthorizationLoad(const String& extension, C
  #if ENABLE(WEB_AUTHN)
  void WebPageProxy::setMockWebAuthenticationConfiguration(MockWebAuthenticationConfiguration&& configuration)
  {
@@ -215653,10 +215883,10 @@ index 6922c7669b35670c0ce6cb4584c0233722e5421f..47a6e364d8b37086f746deffe0f1c9f3
 +#endif // ENABLE(VIDEO) && (USE(GSTREAMER) || PLATFORM(HAIKU)) && ENABLE(SPEECH_SYNTHESIS)
 diff --git a/Source/WebKit/UIProcess/haiku/AcceleratedBackingStore.cpp b/Source/WebKit/UIProcess/haiku/AcceleratedBackingStore.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..82a5e42ce001345bb301b03c0ba9048602632933
+index 0000000000000000000000000000000000000000..f06595630f29680aa7f8a880b22ab386c7107c10
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/haiku/AcceleratedBackingStore.cpp
-@@ -0,0 +1,356 @@
+@@ -0,0 +1,365 @@
 +/*
 + * Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause
 + */
@@ -215861,8 +216091,17 @@ index 0000000000000000000000000000000000000000..82a5e42ce001345bb301b03c0ba90486
 +
 +void AcceleratedBackingStore::didCreateSharedTargetHaiku(RendererBufferIdentifier id, int32_t area, uint32_t offset, WebCore::IntSize size, uint32_t bytesPerRow)
 +{
-+    if (size.isEmpty() || bytesPerRow < static_cast<uint32_t>(size.width()) * 4)
++    // From the web process (summit#476): the area must be one of its own (a
++    // clone within this team needs no B_CLONEABLE_AREA, so naming one of the
++    // browser's areas would show it as the page), and the sizes may not wrap.
++    RefPtr process = m_legacyMainFrameProcess;
++    area_info source;
++    if (!process || size.isEmpty() || static_cast<uint64_t>(bytesPerRow) < static_cast<uint64_t>(size.width()) * 4
++        || get_area_info(area, &source) != B_OK || source.team != process->processID()) {
++        if (process)
++            process->connection().markCurrentlyDispatchedMessageAsInvalid("Summit: a shared frame that is not the web process's own area"_s);
 +        return;
++    }
 +    // A BBitmap is made from an area of this team, which app_server clones
 +    // in turn; the clone lives as long as the BBitmap (the view may hold the
 +    // last frame after the web process let go of the buffer).
@@ -226253,10 +226492,10 @@ index 0000000000000000000000000000000000000000..b12e656b2046acc0f1325d1b28ee8be2
 +#endif
 diff --git a/Source/WebKit/UIProcess/haiku/WebPageProxyHaiku.cpp b/Source/WebKit/UIProcess/haiku/WebPageProxyHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..e6bb2eade34866c6ba1b9e162b8101947eaa0ff2
+index 0000000000000000000000000000000000000000..43395066ddaf1a2574411b07a437d53f0ef4ad40
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/haiku/WebPageProxyHaiku.cpp
-@@ -0,0 +1,196 @@
+@@ -0,0 +1,207 @@
 +/*
 + * Copyright (C) 2014-2021 Haiku, inc.
 + *
@@ -226325,8 +226564,19 @@ index 0000000000000000000000000000000000000000..e6bb2eade34866c6ba1b9e162b810194
 +// listens (summit#226): the node that took the focus (or 0), what the page's
 +// live regions say, the nodes that changed by themselves (JSON) and whether
 +// the tree changed otherwise.
++// The strings come from the web process: bounded (summit#476). What a live
++// region says is cut to what a screen reader reads out; changed nodes beyond
++// the bound are dropped and the tree is read again instead.
 +void WebPageProxy::accessibilityChangedHaiku(uint64_t focusedNode, String&& announcement, bool assertive, String&& nodes, bool treeChanged)
 +{
++    static constexpr unsigned maximumAnnouncement = 4096;
++    static constexpr unsigned maximumNodes = 8 * 1024 * 1024;
++    if (announcement.length() > maximumAnnouncement)
++        announcement = announcement.left(maximumAnnouncement);
++    if (nodes.length() > maximumNodes) {
++        nodes = { };
++        treeChanged = true;
++    }
 +    if (RefPtr client = pageClient())
 +        client->accessibilityChangedHaiku(focusedNode, announcement, assertive, nodes, treeChanged);
 +}
@@ -226705,10 +226955,10 @@ index 0000000000000000000000000000000000000000..638c14c0e12f050e1731766bb41fb0f6
 +} // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/haiku/WebView.cpp b/Source/WebKit/UIProcess/haiku/WebView.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..8f57e5ca9ec3dd42f5fafc4a56ab502f11c8cb37
+index 0000000000000000000000000000000000000000..18853f65c932daf5f42d8290f74649cab06bb58a
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/haiku/WebView.cpp
-@@ -0,0 +1,4109 @@
+@@ -0,0 +1,4115 @@
 +/*
 + * Copyright (C) 2013 Intel Corporation. All rights reserved.
 + *
@@ -227838,6 +228088,9 @@ index 0000000000000000000000000000000000000000..8f57e5ca9ec3dd42f5fafc4a56ab502f
 +        // ("https-only" 1).
 +        int32_t blockingLevel = 1;
 +        bool cookieNoticesShown = false, annoyancesShown = false, scriptsOff = false, httpsOnly = false;
++        // Hardened mode ("hardened" 1, summit#456): Lockdown Mode for the
++        // page, in a web process of its own without the JIT.
++        bool hardened = false;
 +#endif
 +        // Fingerprinting protection ("fingerprinting", #322, #323): WebKit's
 +        // fingerprinting protections for the page, with the noise salt of
@@ -227867,6 +228120,7 @@ index 0000000000000000000000000000000000000000..8f57e5ca9ec3dd42f5fafc4a56ab502f
 +            cookieNoticesShown = policyFor("cookie-notices"_s) == 0;
 +            annoyancesShown = policyFor("annoyances"_s) == 0;
 +            scriptsOff = state->context->sitePolicyForHost("javascript"_s, host) == 0;
++            hardened = policyFor("hardened"_s) == 1;
 +            // "*": HTTPS-Only mode for every site (#343); a site's own 0 is
 +            // the user's Continue to its http pages. Never for this
 +            // computer, the local network (private addresses, .local,
@@ -227927,9 +228181,11 @@ index 0000000000000000000000000000000000000000..8f57e5ca9ec3dd42f5fafc4a56ab502f
 +#endif
 +#endif
 +#if USE(SUMMIT)
-+        if (scriptsOff || httpsOnly) {
++        if (scriptsOff || httpsOnly || hardened) {
 +            if (!policies)
 +                policies = page.configuration().defaultWebsitePolicies().copy();
++            if (hardened)
++                policies->setLockdownModeEnabled(true);
 +            if (scriptsOff)
 +                policies->setAllowsContentJavaScript(AllowsContentJavaScript::No);
 +            if (httpsOnly) {
@@ -275367,7 +275623,7 @@ index 50ffc6b0c8abb0304ba6c8a1b992929c96b76b71..24d3859616bbddc2348b96cb97dd0824
  
  bool WebCookieJar::isEligibleForCache(WebFrame& frame, const URL& firstPartyForCookies, const URL& resourceURL) const
 diff --git a/Source/WebKit/WebProcess/WebPage/WebPage.cpp b/Source/WebKit/WebProcess/WebPage/WebPage.cpp
-index 720fa9189726c3ea79e316505000e728501b51fd..a75a74b261f33ca1946cd449aa147e7c02e54307 100644
+index 720fa9189726c3ea79e316505000e728501b51fd..84cb61aff06a4521ff7a3a60b596cccaa292c873 100644
 --- a/Source/WebKit/WebProcess/WebPage/WebPage.cpp
 +++ b/Source/WebKit/WebProcess/WebPage/WebPage.cpp
 @@ -163,6 +163,7 @@
@@ -275661,7 +275917,25 @@ index 720fa9189726c3ea79e316505000e728501b51fd..a75a74b261f33ca1946cd449aa147e7c
  }
  
  void WebPage::suspendActiveDOMObjectsAndAnimations()
-@@ -5790,7 +5944,7 @@ void WebPage::updateSettings(const WebPreferencesStore& store, Settings& setting
+@@ -5752,6 +5906,17 @@ void WebPage::adjustSettingsForLockdownMode(Settings& settings, const WebPrefere
+     settings.disableUnstableFeaturesForModernWebKit();
+     Settings::disableGlobalUnstableFeaturesForModernWebKit();
+     settings.disableFeaturesForLockdownMode();
++#if USE(SUMMIT)
++    // Summit's hardened mode (summit#456): no USB, HID or Bluetooth devices
++    // either (their settings are Summit's, summit#470).
++#if ENABLE(WEBUSB)
++    settings.setWebUSBEnabled(false);
++    settings.setWebHIDEnabled(false);
++#endif
++#if ENABLE(WEB_BLUETOOTH)
++    settings.setWebBluetoothEnabled(false);
++#endif
++#endif
+ 
+     // Though these settings are still unstable, the web process must stay in sync with the UI process to avoid state mismatches.
+     if (originalSiteIsolationEnabled)
+@@ -5790,7 +5955,7 @@ void WebPage::updateSettings(const WebPreferencesStore& store, Settings& setting
  {
      updateSettingsGenerated(store, settings);
  
@@ -275670,7 +275944,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..a75a74b261f33ca1946cd449aa147e7c
      if (!settings.acceleratedCompositingEnabled()) {
          RELEASE_LOG(Layers, "updateSettings: acceleratedCompositingEnabled setting was false. WebKit cannot function in this mode; changing setting to true");
          settings.setAcceleratedCompositingEnabled(true);
-@@ -6021,10 +6175,11 @@ void WebPage::didUpdateRendering(OptionSet<DidUpdateRenderingFlags> flags)
+@@ -6021,10 +6186,11 @@ void WebPage::didUpdateRendering(OptionSet<DidUpdateRenderingFlags> flags)
  #endif
      }
  
@@ -275686,7 +275960,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..a75a74b261f33ca1946cd449aa147e7c
          m_didUpdateRenderingAfterCommittingLoad = true;
          send(Messages::WebPageProxy::DidUpdateRenderingAfterCommittingLoad());
      }
-@@ -8277,6 +8432,13 @@ void WebPage::didChangeSelection(LocalFrame& frame)
+@@ -8277,6 +8443,13 @@ void WebPage::didChangeSelection(LocalFrame& frame)
  {
      didChangeSelectionOrOverflowScrollPosition();
  
@@ -275700,7 +275974,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..a75a74b261f33ca1946cd449aa147e7c
      if (m_userIsInteracting && frame.selection().isRange())
          m_userInteractionsSincePageTransition.add(UserInteractionFlag::SelectedRange);
  
-@@ -8896,6 +9058,13 @@ void WebPage::didCommitLoad(WebFrame* frame)
+@@ -8896,6 +9069,13 @@ void WebPage::didCommitLoad(WebFrame* frame)
      dismissVolumetricScenesForDetachedElements();
  #endif
  
@@ -275714,7 +275988,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..a75a74b261f33ca1946cd449aa147e7c
      if (frame->isMainFrame())
          m_textManipulationIncludesSubframes = false;
      else if (m_textManipulationIncludesSubframes)
-@@ -8959,6 +9128,15 @@ void WebPage::didCommitLoad(WebFrame* frame)
+@@ -8959,6 +9139,15 @@ void WebPage::didCommitLoad(WebFrame* frame)
              scalePage(1, IntPoint());
      }
  
@@ -275730,7 +276004,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..a75a74b261f33ca1946cd449aa147e7c
      // This timer can race with loading and clobber the scroll position saved on the current history item.
      m_pageScrolledHysteresis.cancel();
  
-@@ -9480,6 +9658,12 @@ void WebPage::didChangeScrollOffsetForFrame(LocalFrame& frame)
+@@ -9480,6 +9669,12 @@ void WebPage::didChangeScrollOffsetForFrame(LocalFrame& frame)
          return;
  
      updateMainFrameScrollOffsetPinning();
@@ -279351,10 +279625,10 @@ index 0000000000000000000000000000000000000000..6549d7f5c9eac54d993817a051d3965d
 +resource app_flags B_MULTIPLE_LAUNCH | B_BACKGROUND_APP;
 diff --git a/Source/WebKit/WebProcess/haiku/WebProcessDiagnosticsHaiku.cpp b/Source/WebKit/WebProcess/haiku/WebProcessDiagnosticsHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..6b1eaef43d367699e6202f1b084bf3f6d6faaed3
+index 0000000000000000000000000000000000000000..c499416dcc1e799a94ea124f3e859e598510c1e4
 --- /dev/null
 +++ b/Source/WebKit/WebProcess/haiku/WebProcessDiagnosticsHaiku.cpp
-@@ -0,0 +1,253 @@
+@@ -0,0 +1,264 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +// What a web process tells the browser's debugging tools about itself
@@ -279410,6 +279684,16 @@ index 0000000000000000000000000000000000000000..6b1eaef43d367699e6202f1b084bf3f6
 +    return object;
 +}
 +
++// The debugging tools never learn a private window's addresses here
++// (summit#488): the MCP server shows those windows only when allowed, and
++// answers from this process go to whoever asks the browser.
++static String shownURL(const Page* page, const URL& url)
++{
++    if (page && page->sessionID().isEphemeral())
++        return "(private window)"_s;
++    return url.string();
++}
++
 +Ref<JSON::Object> pagesReport()
 +{
 +    auto report = JSON::Object::create();
@@ -279420,7 +279704,7 @@ index 0000000000000000000000000000000000000000..6b1eaef43d367699e6202f1b084bf3f6
 +            entry->setDouble("pageIdentifier"_s, webPage->identifier().toUInt64());
 +            entry->setDouble("webPageProxyIdentifier"_s, webPage->webPageProxyIdentifier().toUInt64());
 +        }
-+        entry->setString("url"_s, page.mainFrameURL().string());
++        entry->setString("url"_s, shownURL(&page, page.mainFrameURL()));
 +        entry->setBoolean("visible"_s, page.isVisible());
 +        entry->setBoolean("inWindow"_s, page.isInWindow());
 +        entry->setInteger("renderingUpdates"_s, page.renderingUpdateCount());
@@ -279505,8 +279789,9 @@ index 0000000000000000000000000000000000000000..6b1eaef43d367699e6202f1b084bf3f6
 +        Ref element = weakElement.get();
 +        auto entry = JSON::Object::create();
 +        entry->setString("kind"_s, element->isVideo() ? "video"_s : "audio"_s);
-+        entry->setString("document"_s, element->document().url().string());
-+        entry->setString("src"_s, element->currentSrc().string().left(300));
++        RefPtr page = element->document().page();
++        entry->setString("document"_s, shownURL(page.get(), element->document().url()));
++        entry->setString("src"_s, shownURL(page.get(), element->currentSrc()).left(300));
 +        entry->setInteger("readyState"_s, static_cast<int>(element->readyState()));
 +        entry->setInteger("networkState"_s, static_cast<int>(element->networkState()));
 +        entry->setBoolean("paused"_s, element->paused());
@@ -279554,7 +279839,7 @@ index 0000000000000000000000000000000000000000..6b1eaef43d367699e6202f1b084bf3f6
 +        auto entry = JSON::Object::create();
 +        if (auto* webPage = WebPage::fromCorePage(page))
 +            entry->setDouble("pageIdentifier"_s, webPage->identifier().toUInt64());
-+        entry->setString("url"_s, page.mainFrameURL().string());
++        entry->setString("url"_s, shownURL(&page, page.mainFrameURL()));
 +        if (RefPtr view = page.mainFrame().virtualView()) {
 +            entry->setInteger("contentsWidth"_s, view->contentsWidth());
 +            entry->setInteger("contentsHeight"_s, view->contentsHeight());
@@ -296141,6 +296426,24 @@ index 9626340809303ad97ee5f0066aabc70a49108f14..95ba93d756a2139b98581c104fc78dcc
  
  static inline uint64_t pas_atomic_fetch_add_uint64_relaxed(uint64_t* ptr, uint64_t addend)
  {
+diff --git a/Source/bmalloc/mimalloc/CMakeLists.txt b/Source/bmalloc/mimalloc/CMakeLists.txt
+index 7e4fbbd9ab59c079e5990b2d8a56ff28ed96df07..462e351633c25d101d620f9ff2e77a67a33544ae 100644
+--- a/Source/bmalloc/mimalloc/CMakeLists.txt
++++ b/Source/bmalloc/mimalloc/CMakeLists.txt
+@@ -16,3 +16,13 @@ add_subdirectory(mimalloc EXCLUDE_FROM_ALL)
+ WEBKIT_ADD_TARGET_CXX_FLAGS(mimalloc-obj
+     -Wno-undef
+     -Wno-cast-align)
++
++# Summit (summit#457): mimalloc's secure mode 1 (guard pages around its
++# metadata, pointers checked on free; 3 and up also encode free lists). Level
++# 1 measured no Speedometer 3.1 cost on the X399 (13.15 vs 12.95, ABBA). 0 = off.
++if (NOT DEFINED SUMMIT_MIMALLOC_SECURE)
++    set(SUMMIT_MIMALLOC_SECURE 1)
++endif ()
++if (NOT SUMMIT_MIMALLOC_SECURE STREQUAL "0")
++    target_compile_definitions(mimalloc-obj PRIVATE MI_SECURE=${SUMMIT_MIMALLOC_SECURE})
++endif ()
 diff --git a/Source/bmalloc/mimalloc/mimalloc/include/mimalloc/prim.h b/Source/bmalloc/mimalloc/mimalloc/include/mimalloc/prim.h
 index 75ad758e83d93a07013280ac20632463a5b2ec30..805103060cfc6ac67a843409a6c31010536e7bdd 100644
 --- a/Source/bmalloc/mimalloc/mimalloc/include/mimalloc/prim.h
