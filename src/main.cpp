@@ -1289,8 +1289,8 @@ public:
                         : profile.fingerprintingOff.erase(site) > 0;
                     return changed ? summit::SharedProfile::kSettingsChanged : 0;
                 });
-                for (const auto& context : {fWebKitContext, fPrivateContext, fTorContext})
-                    if (context) context->SetSitePermission("fingerprinting", site.c_str(), state == 0 ? 0 : -1);
+                // Not in private windows (#463), which keep their own choices.
+                if (fWebKitContext) fWebKitContext->SetSitePermission("fingerprinting", site.c_str(), state == 0 ? 0 : -1);
                 SendPreferencesState();
                 return;
             }
@@ -1957,7 +1957,7 @@ private:
         context->SetKeepFailedDownloads(true);
         GiveDownloadDirectory(*context);
         TrustSavedCertificates(*context);
-        // Saved site permissions apply in private windows too; what is
+        // Saved refusals apply in private windows too (#463); what is
         // answered there is forgotten with the session.
         GiveSitePermissions(*context, 1);
         if (fPrivateSitePermissions) {
@@ -2695,9 +2695,13 @@ private:
     {
         if (!fShared) return;
         fShared->Read([&](const summit::Profile& profile) {
+            // Private windows keep the profile's refusals but not what it
+            // allowed (#463): a site asks there again, and nothing saved
+            // tells it the private session is the profile's.
             for (const auto& [permission, origins] : profile.sitePermissions)
                 for (const auto& [origin, allowed] : origins)
-                    context.SetSitePermission(permission.c_str(), origin.c_str(), SitePermissionValue(permission, allowed));
+                    if (windows != 1 || !allowed)
+                        context.SetSitePermission(permission.c_str(), origin.c_str(), SitePermissionValue(permission, allowed));
             context.SetSitePermission("autoplay", "*", AutoplayValue(profile.autoplay));
             GiveCrossSiteSettings(context, profile, windows);
             return 0;
@@ -2747,21 +2751,26 @@ private:
         const bool privateWindows = windows == 1;
         auto inForce = [&](bool (*function)(const summit::Profile&, bool), bool own) { return windows < 0 ? own : function(profile, privateWindows); };
         context.SetSitePermission("cross-site-tracking", "*", inForce(summit::PreventCrossSiteTrackingInForce, profile.preventCrossSiteTracking) ? 1 : 0);
-        for (const auto& site : profile.crossSiteCookieSites)
-            context.SetSitePermission("cross-site-cookies", site.c_str(), 1);
+        // Private windows: no site's protections turned down in normal
+        // windows are down there (#463); the windows' own choices apply.
+        if (!privateWindows)
+            for (const auto& site : profile.crossSiteCookieSites)
+                context.SetSitePermission("cross-site-cookies", site.c_str(), 1);
         // The sites Summit's content blocker is off for (#318).
-        for (const auto& site : profile.contentBlockingOff)
-            context.SetSitePermission("content-blocker", site.c_str(), 0);
+        if (!privateWindows)
+            for (const auto& site : profile.contentBlockingOff)
+                context.SetSitePermission("content-blocker", site.c_str(), 0);
         // The blocker's level for sites without their own, and every site's
         // shield choices (#319).
         context.SetSitePermission("content-blocker", "*", BlockerLevelValue(windows < 0 ? profile.contentBlocking : summit::ContentBlockingInForce(profile, privateWindows)));
         for (const auto& site : profile.ShieldSites())
             for (const auto& [policy, state] : summit::ShieldSitePolicies(profile.ShieldChoices(site)))
-                if (state >= 0) context.SetSitePermission(policy.c_str(), site.c_str(), state);
+                if (state >= 0 && !privateWindows) context.SetSitePermission(policy.c_str(), site.c_str(), state);
         // Fingerprinting protection and the sites it is off for (#322, #323).
         context.SetSitePermission("fingerprinting", "*", inForce(summit::FingerprintingProtectionInForce, profile.fingerprintingProtection) ? 1 : 0);
-        for (const auto& site : profile.fingerprintingOff)
-            context.SetSitePermission("fingerprinting", site.c_str(), 0);
+        if (!privateWindows)
+            for (const auto& site : profile.fingerprintingOff)
+                context.SetSitePermission("fingerprinting", site.c_str(), 0);
     }
     // Known fingerprinting scripts (#323): the list built into Summit
     // (resources/fingerprinting/script-sites.txt), for every context.
@@ -2785,8 +2794,11 @@ private:
     // without their own (#319).
     void GiveBlockerLevel(summit::contentblocker::Level level)
     {
-        for (const auto& context : {fWebKitContext, fPrivateContext, fTorContext})
+        for (const auto& context : {fWebKitContext, fTorContext})
             if (context) context->SetSitePermission("content-blocker", "*", static_cast<int32>(level));
+        // Private windows block at least at the Standard level (#463).
+        if (fPrivateContext)
+            fPrivateContext->SetSitePermission("content-blocker", "*", std::max(static_cast<int32>(level), static_cast<int32>(summit::contentblocker::Level::Standard)));
     }
     // A site's protections changed in a shield panel or in Preferences ›
     // Privacy (#319): the choices after the change are saved and given to
@@ -2817,9 +2829,7 @@ private:
         });
         summit::ContentBlockerService::Shared().SetSitesOff(sitesOff);
         if (fWebKitContext) GiveShieldPolicies(*fWebKitContext, site, choices);
-        const auto privateChoices = fShared->ChangePrivateShieldChoices(site, change, false);
-        if (fPrivateContext) GiveShieldPolicies(*fPrivateContext, site, privateChoices ? *privateChoices : choices);
-        if (fTorContext) GiveShieldPolicies(*fTorContext, site, privateChoices ? *privateChoices : choices);
+        // Private and Tor windows keep their own choices (#463, #462).
     }
     // Every policy of a site's choices, -1 for those it has none of, so that
     // a change back to the default reaches the engine too.
@@ -2835,8 +2845,11 @@ private:
         fShared->Change([&](summit::Profile& profile) -> uint32 {
             return profile.SetSitePermission(permission, origin, allowed) ? summit::SharedProfile::kSettingsChanged : 0;
         });
-        for (const auto& context : {fWebKitContext, fPrivateContext, fTorContext})
-            if (context) context->SetSitePermission(permission.c_str(), origin.c_str(), allowed ? SitePermissionValue(permission, *allowed) : -1);
+        const int32 value = allowed ? SitePermissionValue(permission, *allowed) : -1;
+        if (fWebKitContext) fWebKitContext->SetSitePermission(permission.c_str(), origin.c_str(), value);
+        // Private windows take refusals only (#463).
+        if (fPrivateContext && !(allowed && *allowed)) fPrivateContext->SetSitePermission(permission.c_str(), origin.c_str(), value);
+        if (fTorContext) fTorContext->SetSitePermission(permission.c_str(), origin.c_str(), value);
     }
     // Certificates the user trusted despite failed verification (saved in
     // the profile) are given to each context when it is created.

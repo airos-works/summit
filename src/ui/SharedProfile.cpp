@@ -144,8 +144,12 @@ double SharedProfile::SiteZoom(const std::string& key, bool privateBrowsing) con
 {
     if (key.empty()) return 1;
     std::lock_guard lock(fMutex);
-    if (privateBrowsing)
-        if (auto found = fPrivateZoom.find(key); found != fPrivateZoom.end()) return found->second;
+    // Private windows use only the zooms chosen in them (#463): a saved
+    // level would tell a site the private session is the profile's.
+    if (privateBrowsing) {
+        auto found = fPrivateZoom.find(key);
+        return found == fPrivateZoom.end() ? 1 : found->second;
+    }
     auto found = fProfile.siteZoom.find(key);
     return found == fProfile.siteZoom.end() ? 1 : found->second;
 }
@@ -181,8 +185,12 @@ void SharedProfile::ClearPrivateSession()
 SiteShieldChoices SharedProfile::ShieldChoices(const std::string& site, bool privateBrowsing) const
 {
     std::lock_guard lock(fMutex);
-    if (privateBrowsing)
-        if (auto found = fPrivateShields.find(site); found != fPrivateShields.end()) return found->second;
+    // Private windows start from the defaults (#463): a protection turned
+    // down for a site in normal windows stays on in private ones.
+    if (privateBrowsing) {
+        auto found = fPrivateShields.find(site);
+        return found == fPrivateShields.end() ? SiteShieldChoices() : found->second;
+    }
     return fProfile.ShieldChoices(site);
 }
 
@@ -196,7 +204,7 @@ std::optional<SiteShieldChoices> SharedProfile::ChangePrivateShieldChoices(const
         auto found = fPrivateShields.find(site);
         if (found == fPrivateShields.end()) {
             if (!create) return std::nullopt;
-            found = fPrivateShields.emplace(site, fProfile.ShieldChoices(site)).first;
+            found = fPrivateShields.emplace(site, SiteShieldChoices()).first;
         }
         change(found->second);
         choices = found->second;

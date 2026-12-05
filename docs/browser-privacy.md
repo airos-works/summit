@@ -41,7 +41,19 @@ Added 28 September 2026, on top of [browser-ui.md](browser-ui.md) and
   already known and keep new ones in memory). Recently closed tabs stay in
   that window.
 - Zoom levels chosen in a private window last for the private session only;
-  saved levels from normal windows still apply there, as in Firefox.
+  saved levels from normal windows do not apply there (#463), as in Safari:
+  a site's remembered zoom would tell it the visitor.
+- **Stricter protections** (#463): private windows always prevent cross-site
+  tracking, protect against fingerprinting and block trackers at least at the
+  Standard level, whatever Preferences or an extension says
+  (`*InForce(profile, true)`, `GiveCrossSiteSettings(context, profile, 1)`).
+  Protections turned down for a site in normal windows (shields down,
+  blocker off, cross-site cookies kept, fingerprinting off) stay up in
+  private ones; a private window's shield panel starts from the defaults and
+  its choices last the session. Of the saved site permissions only refusals
+  apply (a site allowed the camera or notifications in normal windows asks
+  again); answers given in a private window are forgotten with it. Private
+  windows preconnect to nothing while an address is typed.
 - Links: the page context menu offers **Open Link in New Private Window**; in
   a private window, "new window" links, pop-ups and Move Tab to New Window stay
   private. File › New Window always opens a normal window.

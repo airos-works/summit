@@ -67,19 +67,25 @@ bool AutoFillInForce(const Profile& profile, bool privateWindow)
         && ExtensionPrivacyValue("services.autofillCreditCardEnabled", profile.autoFill, privateWindow);
 }
 
+// Private windows keep cross-site tracking prevention and fingerprinting
+// protection on, and block at least at the Standard level, whatever the
+// profile or an extension says (#463), as Firefox's private windows are
+// stricter than its normal ones.
 bool PreventCrossSiteTrackingInForce(const Profile& profile, bool privateWindow)
 {
+    if (privateWindow) return true;
     return !ExtensionPrivacyValue("websites.thirdPartyCookiesAllowed", !profile.preventCrossSiteTracking, privateWindow);
 }
 
 bool FingerprintingProtectionInForce(const Profile& profile, bool privateWindow)
 {
+    if (privateWindow) return true;
     return ExtensionPrivacyValue("websites.resistFingerprinting", profile.fingerprintingProtection, privateWindow);
 }
 
 std::string ContentBlockingInForce(const Profile& profile, bool privateWindow)
 {
-    const bool on = ExtensionPrivacyValue("websites.trackingProtectionMode", profile.contentBlocking != "off", privateWindow);
+    const bool on = privateWindow || ExtensionPrivacyValue("websites.trackingProtectionMode", profile.contentBlocking != "off", privateWindow);
     if (!on) return "off";
     return profile.contentBlocking == "off" ? "standard" : profile.contentBlocking;
 }
