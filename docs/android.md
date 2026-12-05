@@ -749,6 +749,26 @@ Measured on 30 November 2026:
   the Find N2 (Adreno); a
   canvas animated on timers, rAF, a CSS animation, a composited and a
   painted image, and Wikipedia while scrolling all went on being shown.
+- WebGL on its own thread (#405): a page's WebGL calls are recorded on the
+  main thread and run on one shared "WebGL" thread, as Chrome runs them in
+  its GPU process. `GraphicsContextGLThreadedSummit` wraps the ANGLE context
+  (made, used and destroyed on that thread, which shares the compositor's
+  context as the main thread did): calls that return nothing go into a
+  queue of 1 MB blocks with a copy of their data, and calls that return
+  something wait for the thread. `Tools/Scripts/generate-webgl-thread-summit`
+  makes the 261 wrappers from the GPU process's list
+  (`RemoteGraphicsContextGLProxy.h`). A frame is presented from the WebGL
+  thread too: `prepareForDisplay` waits only for the frame before, so the
+  page records frame N+1 while the thread draws frame N, and a frame that
+  ends after the layer flush asks the layer to show it
+  (`Client::displayBufferReadySummit`). Main-thread WebGL only (workers'
+  OffscreenCanvas keep their own context). `SUMMIT_WEBGL_THREAD=0` in
+  `files/summit.env` turns it off. On the Find N2, same build, thread off
+  against on, the same minutes: Aquarium 5,000 fish 35-36 → 91-114 fps,
+  10,000 fish 17-21 → 50-62 (Chrome 90 and 75); three.js keyframes
+  52.5 → 62.
+  Waiting for each frame to be presented instead (the first version) made
+  keyframes slower (42), as three.js sends its whole frame at its end.
 - High refresh rates: the page's layer asks SurfaceFlinger for the
   display's highest rate at its size (`Display.getSupportedModes()`), not
   its current one, which kept a display that was at 60 or 90 Hz there. On

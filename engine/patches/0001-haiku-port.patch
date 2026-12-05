@@ -31394,16 +31394,23 @@ index 16a88804a1baa39ccdd9fc2870b6e2524d941298..1a86420e98d4a2aa3bf4b158279ec690
 +    )
 +endif ()
 diff --git a/Source/WebCore/PlatformWPE.cmake b/Source/WebCore/PlatformWPE.cmake
-index a4040989f63b9c83ce2654c7681d8d65d5355993..86a299e8cf9728eb1e7f3871e964ad3ed28e34de 100644
+index a4040989f63b9c83ce2654c7681d8d65d5355993..d4c1f6e82340ac5d0863ba83a53c3897c2bfc6da 100644
 --- a/Source/WebCore/PlatformWPE.cmake
 +++ b/Source/WebCore/PlatformWPE.cmake
-@@ -18,6 +18,11 @@ if (USE_EXTERNAL_HOLEPUNCH)
+@@ -18,6 +18,18 @@ if (USE_EXTERNAL_HOLEPUNCH)
      include(platform/HolePunch.cmake)
  endif ()
  
 +# Summit: compiled scripts kept on disk between visits, as on air/OS.
 +if (USE_SUMMIT)
 +    list(APPEND WebCore_SOURCES bindings/js/CachedScriptSourceProviderHaiku.cpp)
++    # WebGL on a thread of its own (#405).
++    if (ENABLE_WEBGL)
++        list(APPEND WebCore_SOURCES
++            platform/graphics/egl/GraphicsContextGLThreadedSummit.cpp
++            platform/graphics/egl/GraphicsContextGLThreadedSummitFunctions.cpp
++        )
++    endif ()
 +endif ()
 +
  if (USE_TEXTURE_MAPPER)
@@ -42291,7 +42298,7 @@ index 02b7e08be26021d346c42ff30292e1c29f587dc3..2dcee2f3143d237de0aeca8d20dcbc90
  }
  
 diff --git a/Source/WebCore/html/canvas/WebGLRenderingContextBase.cpp b/Source/WebCore/html/canvas/WebGLRenderingContextBase.cpp
-index b97bb426b97dd304a71a440a86935cebec723ec1..e8552332374aefb5f495ee24a80c52aa4d001fe1 100644
+index b97bb426b97dd304a71a440a86935cebec723ec1..26287ba68cc44a2c8c28e4034519588ae564476e 100644
 --- a/Source/WebCore/html/canvas/WebGLRenderingContextBase.cpp
 +++ b/Source/WebCore/html/canvas/WebGLRenderingContextBase.cpp
 @@ -29,6 +29,8 @@
@@ -42406,7 +42413,24 @@ index b97bb426b97dd304a71a440a86935cebec723ec1..e8552332374aefb5f495ee24a80c52aa
      RefPtr<ImageBuffer> imageBuffer;
      // FIXME: When texImage2D is passed an HTMLVideoElement, implementations
      // interoperably use the native RGB color values of the video frame (e.g.
-@@ -5896,6 +5956,7 @@ void WebGLRenderingContextBase::prepareForDisplay()
+@@ -5885,6 +5945,16 @@ Lock& WebGLRenderingContextBase::objectGraphLock()
+     return m_objectGraphLock;
+ }
+ 
++#if USE(SUMMIT)
++void WebGLRenderingContextBase::displayBufferReadySummit()
++{
++    if (RefPtr canvas = htmlCanvas()) {
++        if (CheckedPtr renderBox = canvas->renderBox(); renderBox && renderBox->hasAcceleratedCompositing())
++            renderBox->contentChanged(ContentChangeType::CanvasPixels);
++    }
++}
++#endif
++
+ void WebGLRenderingContextBase::prepareForDisplay()
+ {
+     if (!m_context || !m_compositingResultsNeedUpdating)
+@@ -5896,6 +5966,7 @@ void WebGLRenderingContextBase::prepareForDisplay()
      m_defaultFramebuffer->markAllUnpreservedBuffersDirty();
  
      m_compositingResultsNeedUpdating = false;
@@ -42415,7 +42439,7 @@ index b97bb426b97dd304a71a440a86935cebec723ec1..e8552332374aefb5f495ee24a80c52aa
      m_readDrawingBuffer.clear();
      updateMemoryCost();
 diff --git a/Source/WebCore/html/canvas/WebGLRenderingContextBase.h b/Source/WebCore/html/canvas/WebGLRenderingContextBase.h
-index f3dc9ebcfcff29852bb63e4283c9eace10927b9d..01962a97e39a220b5c40f8737087fdee876ca456 100644
+index f3dc9ebcfcff29852bb63e4283c9eace10927b9d..cfef342ad1220dd30e91f8751f15ff86c3bdc127 100644
 --- a/Source/WebCore/html/canvas/WebGLRenderingContextBase.h
 +++ b/Source/WebCore/html/canvas/WebGLRenderingContextBase.h
 @@ -274,6 +274,12 @@ public:
@@ -42431,7 +42455,17 @@ index f3dc9ebcfcff29852bb63e4283c9eace10927b9d..01962a97e39a220b5c40f8737087fdee
      virtual WebGLAny getTexParameter(GCGLenum target, GCGLenum pname);
      WebGLAny getUniform(WebGLProgram&, WebGLUniformLocation&);
      RefPtr<WebGLUniformLocation> getUniformLocation(WebGLProgram&, const String&);
-@@ -736,6 +742,11 @@ protected:
+@@ -474,6 +480,9 @@ public:
+     void forceContextLost() final;
+     void addDebugMessage(GCGLenum, GCGLenum, GCGLenum, std::span<const char8_t>) final;
+     void didChangeMemoryCost() final;
++#if USE(SUMMIT)
++    void displayBufferReadySummit() final;
++#endif
+ 
+     void recycleContext();
+ 
+@@ -736,6 +745,11 @@ protected:
      int m_numGLErrorsToConsoleAllowed;
  
      bool m_compositingResultsNeedUpdating { false };
@@ -57203,6 +57237,87 @@ index abb9596c50094b7f9f4a201fcae49d8e03d9510a..fb1ecadfaedac112204e878a7e71697a
      mutable WeakHashSet<RenderingResourceObserver> m_observers;
      bool m_isTransient { true };
  };
+diff --git a/Source/WebCore/platform/graphics/GraphicsContextGL.h b/Source/WebCore/platform/graphics/GraphicsContextGL.h
+index f04c5f45b839b9d95d955c78631e66f3fbc766e0..0881f9e3fe6da87b1a82688c97aacf794a35e2bc 100644
+--- a/Source/WebCore/platform/graphics/GraphicsContextGL.h
++++ b/Source/WebCore/platform/graphics/GraphicsContextGL.h
+@@ -1228,6 +1228,11 @@ public:
+         virtual void forceContextLost() = 0;
+         virtual void addDebugMessage(GCGLenum, GCGLenum, GCGLenum, std::span<const char8_t> message) = 0;
+         virtual void didChangeMemoryCost() = 0;
++#if USE(SUMMIT)
++        // A frame that WebGL's thread presented after the layer was last
++        // updated (#405): the layer should display again.
++        virtual void displayBufferReadySummit() { }
++#endif
+     };
+ 
+     WEBCORE_EXPORT GraphicsContextGL(GraphicsContextGLAttributes);
+diff --git a/Source/WebCore/platform/graphics/GraphicsLayerContentsDisplayDelegate.cpp b/Source/WebCore/platform/graphics/GraphicsLayerContentsDisplayDelegate.cpp
+index b12713266fdb72740dd889efc512bb82bef07534..8e9fc03307e6d454edc1c514f7bb559df08c051c 100644
+--- a/Source/WebCore/platform/graphics/GraphicsLayerContentsDisplayDelegate.cpp
++++ b/Source/WebCore/platform/graphics/GraphicsLayerContentsDisplayDelegate.cpp
+@@ -48,13 +48,24 @@ GraphicsLayerCompositingCoordinatesOrientation GraphicsLayerContentsDisplayDeleg
+ #if USE(COORDINATED_GRAPHICS) && USE(SKIA)
+ void GraphicsLayerContentsDisplayDelegate::setThreadSafeGrContext(const sk_sp<GrContextThreadSafeProxy>& threadSafeGrContext)
+ {
++#if USE(SUMMIT)
++    Locker locker { m_threadSafeGrContextLock };
++#endif
+     m_threadSafeGrContext = threadSafeGrContext;
+ }
+ 
++#if USE(SUMMIT)
++sk_sp<GrContextThreadSafeProxy> GraphicsLayerContentsDisplayDelegate::threadSafeGrContext() const
++{
++    Locker locker { m_threadSafeGrContextLock };
++    return m_threadSafeGrContext;
++}
++#else
+ const sk_sp<GrContextThreadSafeProxy>& GraphicsLayerContentsDisplayDelegate::threadSafeGrContext() const
+ {
+     return m_threadSafeGrContext;
+ }
+ #endif
++#endif
+ 
+ } // namespace WebCore
+diff --git a/Source/WebCore/platform/graphics/GraphicsLayerContentsDisplayDelegate.h b/Source/WebCore/platform/graphics/GraphicsLayerContentsDisplayDelegate.h
+index 7d49a76cfc0706ebadebcd904b78e8aa9a1cf06f..3b9dafb652cb85d1e5cb37dc8a9c9b3c60d71b5a 100644
+--- a/Source/WebCore/platform/graphics/GraphicsLayerContentsDisplayDelegate.h
++++ b/Source/WebCore/platform/graphics/GraphicsLayerContentsDisplayDelegate.h
+@@ -27,6 +27,7 @@
+ 
+ #include <WebCore/PlaceholderFrameIdentifier.h>
+ #include <WebCore/PlatformLayerIdentifier.h>
++#include <wtf/Lock.h>
+ #include <wtf/ThreadSafeRefCounted.h>
+ 
+ #if !USE(CA) && !USE(COORDINATED_GRAPHICS)
+@@ -68,8 +69,13 @@ public:
+     virtual void display(CoordinatedPlatformLayer&, std::optional<Damage>&&) = 0;
+ #if USE(SKIA)
+     void setThreadSafeGrContext(const sk_sp<GrContextThreadSafeProxy>&);
++#if USE(SUMMIT)
++    // Also read on WebGL's thread (#405).
++    sk_sp<GrContextThreadSafeProxy> threadSafeGrContext() const;
++#else
+     const sk_sp<GrContextThreadSafeProxy>& threadSafeGrContext() const;
+ #endif
++#endif
+ 
+ #else
+     virtual PlatformLayer* platformLayer() const = 0;
+@@ -78,6 +84,9 @@ public:
+ #if USE(COORDINATED_GRAPHICS) && USE(SKIA)
+ protected:
+     sk_sp<GrContextThreadSafeProxy> m_threadSafeGrContext;
++#if USE(SUMMIT)
++    mutable Lock m_threadSafeGrContextLock;
++#endif
+ #endif
+ };
+ 
 diff --git a/Source/WebCore/platform/graphics/Icon.cpp b/Source/WebCore/platform/graphics/Icon.cpp
 index d768aaad251145c35f954ee9ef8aab51eb60189a..f72cd544e856eb1185036887e2762726f75d47fb 100644
 --- a/Source/WebCore/platform/graphics/Icon.cpp
@@ -60198,6 +60313,64 @@ index 4745321aad95f24fbcbb2da54412e996a3d7a595..41fd760714258634b89f086a3a39b049
  #endif
  
      return true;
+diff --git a/Source/WebCore/platform/graphics/coordinated/GraphicsLayerContentsDisplayDelegateCoordinated.cpp b/Source/WebCore/platform/graphics/coordinated/GraphicsLayerContentsDisplayDelegateCoordinated.cpp
+index 62f3ae1dfdcc1bb9a8e8f0a5a3c566427f8df89c..072140b89b724e053c837d2fd662d11b0df6a7a6 100644
+--- a/Source/WebCore/platform/graphics/coordinated/GraphicsLayerContentsDisplayDelegateCoordinated.cpp
++++ b/Source/WebCore/platform/graphics/coordinated/GraphicsLayerContentsDisplayDelegateCoordinated.cpp
+@@ -38,14 +38,27 @@ GraphicsLayerContentsDisplayDelegateCoordinated::~GraphicsLayerContentsDisplayDe
+ 
+ void GraphicsLayerContentsDisplayDelegateCoordinated::setDisplayBuffer(std::unique_ptr<CoordinatedPlatformLayerBuffer>&& displayBuffer)
+ {
++#if USE(SUMMIT)
++    Locker locker { m_displayBufferLock };
++#endif
+     m_displayBuffer = WTF::move(displayBuffer);
+ }
+ 
+ void GraphicsLayerContentsDisplayDelegateCoordinated::display(CoordinatedPlatformLayer& layer, std::optional<Damage>&& dirtyRegion)
+ {
+     assertIsHeld(layer.lock());
++#if USE(SUMMIT)
++    std::unique_ptr<CoordinatedPlatformLayerBuffer> displayBuffer;
++    {
++        Locker locker { m_displayBufferLock };
++        displayBuffer = WTF::move(m_displayBuffer);
++    }
++    if (displayBuffer)
++        layer.setContentsBuffer(WTF::move(displayBuffer), WTF::move(dirtyRegion));
++#else
+     if (m_displayBuffer)
+         layer.setContentsBuffer(WTF::move(m_displayBuffer), WTF::move(dirtyRegion));
++#endif
+ }
+ 
+ } // namespace WebCore
+diff --git a/Source/WebCore/platform/graphics/coordinated/GraphicsLayerContentsDisplayDelegateCoordinated.h b/Source/WebCore/platform/graphics/coordinated/GraphicsLayerContentsDisplayDelegateCoordinated.h
+index 8cce35bded9d32f9f35daa9c1f8afc8e8caa342a..9d9c57f0c9164cb0b5f05e1025f944ab34627961 100644
+--- a/Source/WebCore/platform/graphics/coordinated/GraphicsLayerContentsDisplayDelegateCoordinated.h
++++ b/Source/WebCore/platform/graphics/coordinated/GraphicsLayerContentsDisplayDelegateCoordinated.h
+@@ -27,6 +27,7 @@
+ 
+ #if USE(COORDINATED_GRAPHICS)
+ #include "GraphicsLayerContentsDisplayDelegate.h"
++#include <wtf/Lock.h>
+ #include <wtf/Ref.h>
+ 
+ namespace WebCore {
+@@ -46,7 +47,13 @@ private:
+ protected:
+     GraphicsLayerContentsDisplayDelegateCoordinated();
+ 
++#if USE(SUMMIT)
++    // WebGL's thread sets the buffer while the main thread displays (#405).
++    Lock m_displayBufferLock;
++    std::unique_ptr<CoordinatedPlatformLayerBuffer> m_displayBuffer WTF_GUARDED_BY_LOCK(m_displayBufferLock);
++#else
+     std::unique_ptr<CoordinatedPlatformLayerBuffer> m_displayBuffer;
++#endif
+ };
+ 
+ } // namespace WebCore
 diff --git a/Source/WebCore/platform/graphics/coordinated/GraphicsLayerCoordinated.cpp b/Source/WebCore/platform/graphics/coordinated/GraphicsLayerCoordinated.cpp
 index be3145e2dc5a248c932f24023c37029290825571..935f094e625fca167c69f136d5d9b69e1c929aca 100644
 --- a/Source/WebCore/platform/graphics/coordinated/GraphicsLayerCoordinated.cpp
@@ -61995,7 +62168,7 @@ index f2e9fcbce80505145e2639e1bb61b4662a2b57a8..6b4700e3a26fc7981a94eb5d68b7f5d2
      void serverWait() override;
  
 diff --git a/Source/WebCore/platform/graphics/egl/GraphicsContextGLEGL.cpp b/Source/WebCore/platform/graphics/egl/GraphicsContextGLEGL.cpp
-index 24ac596ad8c9275e9018b351ec61b5fd5037e5ba..edb3f136058ad2561d59daeb30346fab792bc671 100644
+index 24ac596ad8c9275e9018b351ec61b5fd5037e5ba..a35c345b0db174bd456ae16f05291dc3389a8e56 100644
 --- a/Source/WebCore/platform/graphics/egl/GraphicsContextGLEGL.cpp
 +++ b/Source/WebCore/platform/graphics/egl/GraphicsContextGLEGL.cpp
 @@ -26,6 +26,10 @@
@@ -62009,8 +62182,14 @@ index 24ac596ad8c9275e9018b351ec61b5fd5037e5ba..edb3f136058ad2561d59daeb30346fab
  
  #if ENABLE(WEBGL) && (USE(GRAPHICS_LAYER_WC) || USE(COORDINATED_GRAPHICS))
  
-@@ -40,6 +44,9 @@
+@@ -38,8 +42,15 @@
+ #include <wtf/StdLibExtras.h>
+ #include <wtf/TZoneMallocInlines.h>
  
++#if USE(SUMMIT)
++#include "GraphicsContextGLThreadedSummit.h"
++#endif
++
  #if ENABLE(MEDIA_STREAM) || ENABLE(WEB_CODECS)
  #include "VideoFrame.h"
 +#if USE(SUMMIT)
@@ -62019,7 +62198,7 @@ index 24ac596ad8c9275e9018b351ec61b5fd5037e5ba..edb3f136058ad2561d59daeb30346fab
  #if USE(GSTREAMER)
  #include "VideoFrameContentHint.h"
  #include "VideoFrameGStreamer.h"
-@@ -62,21 +69,30 @@
+@@ -62,21 +73,30 @@
  #include "GraphicsLayerContentsDisplayDelegateCoordinated.h"
  #endif
  
@@ -62057,7 +62236,7 @@ index 24ac596ad8c9275e9018b351ec61b5fd5037e5ba..edb3f136058ad2561d59daeb30346fab
  
      if (m_contextObj) {
          for (auto* image : m_eglImages.values()) {
-@@ -108,6 +124,13 @@ GraphicsContextGLANGLE::~GraphicsContextGLANGLE()
+@@ -108,6 +128,13 @@ GraphicsContextGLANGLE::~GraphicsContextGLANGLE()
  
  bool GraphicsContextGLANGLE::makeContextCurrent()
  {
@@ -62071,7 +62250,7 @@ index 24ac596ad8c9275e9018b351ec61b5fd5037e5ba..edb3f136058ad2561d59daeb30346fab
      auto* texmapContext = static_cast<GraphicsContextGLEGL*>(this);
      if (texmapContext->isCurrent())
          return true;
-@@ -122,6 +145,38 @@ bool GraphicsContextGLANGLE::makeContextCurrent()
+@@ -122,6 +149,38 @@ bool GraphicsContextGLANGLE::makeContextCurrent()
  
  void GraphicsContextGLANGLE::checkGPUStatus()
  {
@@ -62110,7 +62289,25 @@ index 24ac596ad8c9275e9018b351ec61b5fd5037e5ba..edb3f136058ad2561d59daeb30346fab
      if (m_failNextStatusCheck) {
          m_failNextStatusCheck = false;
          forceContextLost();
-@@ -225,6 +280,13 @@ RefPtr<VideoFrame> GraphicsContextGLEGL::surfaceBufferToVideoFrame(SurfaceBuffer
+@@ -150,6 +209,17 @@ RefPtr<PixelBuffer> GraphicsContextGLEGL::readCompositedResults()
+ 
+ RefPtr<GraphicsContextGL> createWebProcessGraphicsContextGL(const GraphicsContextGLAttributes& attributes)
+ {
++#if USE(SUMMIT) && OS(ANDROID) && USE(COORDINATED_GRAPHICS) && !ENABLE(WEBXR)
++    // The page's WebGL runs on the WebGL thread (#405): the main thread only
++    // records the calls. Workers' contexts stay on their threads.
++    if (isMainThread() && GraphicsContextGLThreadedSummit::isEnabled()) {
++        // The compositor's sharing context is made on the main thread.
++        PlatformDisplay::sharedDisplay().sharingGLContext();
++        return GraphicsContextGLThreadedSummit::create(attributes, [](const GraphicsContextGLAttributes& attributes) -> RefPtr<GraphicsContextGL> {
++            return GraphicsContextGLCoordinated::create(GraphicsContextGLAttributes { attributes });
++        });
++    }
++#endif
+ #if OS(ANDROID) && ENABLE(WEBXR)
+     const auto& eglExtensions = PlatformDisplay::sharedDisplay().eglExtensions();
+     if (eglExtensions.ANDROID_get_native_client_buffer && eglExtensions.ANDROID_image_native_buffer) {
+@@ -225,6 +295,13 @@ RefPtr<VideoFrame> GraphicsContextGLEGL::surfaceBufferToVideoFrame(SurfaceBuffer
          options.isMirrored = true;
          return VideoFrameGStreamer::createFromPixelBuffer(pixelBuffer.releaseNonNull(), { }, 30, options);
      }
@@ -62124,7 +62321,7 @@ index 24ac596ad8c9275e9018b351ec61b5fd5037e5ba..edb3f136058ad2561d59daeb30346fab
  #else
      UNUSED_PARAM(buffer);
  #endif
-@@ -263,6 +325,9 @@ bool GraphicsContextGLEGL::platformInitializeContext()
+@@ -263,6 +340,9 @@ bool GraphicsContextGLEGL::platformInitializeContext()
      EGL_ChooseConfig(m_displayObj, configAttributes, &m_configObj, 1, &numberConfigsReturned);
      if (numberConfigsReturned != 1) {
          LOG(WebGL, "EGLConfig Initialization failed.");
@@ -62134,7 +62331,7 @@ index 24ac596ad8c9275e9018b351ec61b5fd5037e5ba..edb3f136058ad2561d59daeb30346fab
          return false;
      }
      LOG(WebGL, "Got EGLConfig");
-@@ -296,6 +361,14 @@ bool GraphicsContextGLEGL::platformInitializeContext()
+@@ -296,6 +376,14 @@ bool GraphicsContextGLEGL::platformInitializeContext()
      eglContextAttributes.append(EGL_CONTEXT_WEBGL_COMPATIBILITY_ANGLE);
      eglContextAttributes.append(EGL_TRUE);
      // WebGL requires that all resources are cleared at creation.
@@ -62149,7 +62346,7 @@ index 24ac596ad8c9275e9018b351ec61b5fd5037e5ba..edb3f136058ad2561d59daeb30346fab
      eglContextAttributes.append(EGL_ROBUST_RESOURCE_INITIALIZATION_ANGLE);
      eglContextAttributes.append(EGL_TRUE);
      // WebGL doesn't allow client arrays.
-@@ -304,9 +377,26 @@ bool GraphicsContextGLEGL::platformInitializeContext()
+@@ -304,9 +392,26 @@ bool GraphicsContextGLEGL::platformInitializeContext()
      // WebGL doesn't allow implicit creation of objects on bind.
      eglContextAttributes.append(EGL_CONTEXT_BIND_GENERATES_RESOURCE_CHROMIUM);
      eglContextAttributes.append(EGL_FALSE);
@@ -62163,7 +62360,7 @@ index 24ac596ad8c9275e9018b351ec61b5fd5037e5ba..edb3f136058ad2561d59daeb30346fab
 +    static std::atomic<EGLint> nextVirtualizationGroup { 0 };
 +    thread_local EGLint virtualizationGroup = ++nextVirtualizationGroup;
 +    thread_local std::weak_ptr<GLContext> virtualizationRoot;
-+    if (isMainThread()) {
++    if (isMainThread() || isWebGLThreadSummit()) {
 +        m_nativeSharingContextHaiku = sharedDisplay.sharingGLContext();
 +        if (virtualizationRoot.lock() != m_nativeSharingContextHaiku) {
 +            virtualizationRoot = m_nativeSharingContextHaiku;
@@ -62177,12 +62374,12 @@ index 24ac596ad8c9275e9018b351ec61b5fd5037e5ba..edb3f136058ad2561d59daeb30346fab
  #endif
  
      if (WTF::contains(unsafeSpan(displayExtensions), "EGL_ANGLE_power_preference"_span)) {
-@@ -317,23 +407,47 @@ bool GraphicsContextGLEGL::platformInitializeContext()
+@@ -317,23 +422,47 @@ bool GraphicsContextGLEGL::platformInitializeContext()
      }
      eglContextAttributes.append(EGL_NONE);
  
 +#if USE(SUMMIT)
-+    if (!isMainThread()) {
++    if (!isMainThread() && !isWebGLThreadSummit()) {
 +        // Worker OffscreenCanvas publishes CPU snapshots/ImageBitmaps. It has
 +        // no reason to make the main-thread compositor's sharing context
 +        // current here; doing that races the compositor's native context.
@@ -62227,7 +62424,7 @@ index 24ac596ad8c9275e9018b351ec61b5fd5037e5ba..edb3f136058ad2561d59daeb30346fab
          return false;
      }
      LOG(WebGL, "Got EGLContext");
-@@ -407,6 +521,10 @@ GLContextWrapper::Type GraphicsContextGLEGL::type() const
+@@ -407,6 +536,10 @@ GLContextWrapper::Type GraphicsContextGLEGL::type() const
  
  bool GraphicsContextGLEGL::makeCurrentImpl()
  {
@@ -62238,6 +62435,3122 @@ index 24ac596ad8c9275e9018b351ec61b5fd5037e5ba..edb3f136058ad2561d59daeb30346fab
      return !!EGL_MakeCurrent(m_displayObj, m_surfaceObj, m_surfaceObj, m_contextObj);
  }
  
+diff --git a/Source/WebCore/platform/graphics/egl/GraphicsContextGLThreadedSummit.cpp b/Source/WebCore/platform/graphics/egl/GraphicsContextGLThreadedSummit.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..c3bbfe8ed985e03acce9ec14026d6845959d7157
+--- /dev/null
++++ b/Source/WebCore/platform/graphics/egl/GraphicsContextGLThreadedSummit.cpp
+@@ -0,0 +1,711 @@
++/*
++ * Copyright (C) 2026 air/OS. All rights reserved.
++ *
++ * Redistribution and use in source and binary forms, with or without
++ * modification, are permitted provided that the following conditions
++ * are met:
++ * 1. Redistributions of source code must retain the above copyright
++ *    notice, this list of conditions and the following disclaimer.
++ * 2. Redistributions in binary form must reproduce the above copyright
++ *    notice, this list of conditions and the following disclaimer in the
++ *    documentation and/or other materials provided with the distribution.
++ *
++ * THIS SOFTWARE IS PROVIDED BY THE AUTHOR ``AS IS'' AND ANY
++ * EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
++ * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR
++ * PURPOSE ARE DISCLAIMED.  IN NO EVENT SHALL THE AUTHOR OR
++ * CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL,
++ * EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO,
++ * PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR
++ * PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY
++ * OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
++ * (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
++ * OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
++ */
++
++#include "config.h"
++#include "GraphicsContextGLThreadedSummit.h"
++
++#if ENABLE(WEBGL) && USE(SUMMIT)
++
++#include "GraphicsLayerContentsDisplayDelegate.h"
++#include "NativeImage.h"
++#include "VideoFrame.h"
++#include <atomic>
++#include <cstdlib>
++#include <wtf/Condition.h>
++#include <wtf/Lock.h>
++#include <wtf/MainThread.h>
++#include <wtf/MonotonicTime.h>
++#include <wtf/NeverDestroyed.h>
++#include <wtf/Threading.h>
++#include <wtf/UniqueRef.h>
++
++WTF_ALLOW_UNSAFE_BUFFER_USAGE_BEGIN
++
++namespace WebCore {
++
++static thread_local bool s_isWebGLThread = false;
++
++bool isWebGLThreadSummit()
++{
++    return s_isWebGLThread;
++}
++
++bool GraphicsContextGLThreadedSummit::isEnabled()
++{
++    static bool enabled = [] {
++        const char* value = getenv("SUMMIT_WEBGL_THREAD");
++        return !value || strcmp(value, "0");
++    }();
++    return enabled;
++}
++
++// The commands, in blocks that the main thread fills and the WebGL thread
++// empties: one writer and one reader, and no lock while both are busy.
++class GraphicsContextGLThreadedSummit::Queue {
++    WTF_MAKE_NONCOPYABLE(Queue);
++public:
++    static Queue& singleton()
++    {
++        static NeverDestroyed<Queue> queue;
++        return queue;
++    }
++
++    Queue()
++    {
++        m_writeBlock = m_readBlock = newBlock(blockSize);
++        m_thread = Thread::create("WebGL"_s, [this] {
++            s_isWebGLThread = true;
++            run();
++        }, ThreadType::Graphics, Thread::QOS::UserInteractive);
++    }
++
++    void* reserve(size_t size)
++    {
++        size = roundUp(size);
++        if (m_writeOffset + size > m_writeBlock->capacity) {
++            // The page records faster than the GPU draws (no frame to wait
++            // for, as in a compute loop): wait for the WebGL thread rather
++            // than queue without end.
++            if (m_blocksInFlight.load(std::memory_order_relaxed) >= maximumBlocksInFlight && !m_draining) {
++                m_draining = true;
++                runAndWait(nullptr, [](GraphicsContextGL*) { });
++                m_draining = false;
++            }
++            auto* next = newBlock(std::max(blockSize, size));
++            m_writeBlock->next = next;
++            m_writeBlock->sealed.store(true, std::memory_order_seq_cst);
++            wakeReader(Wake::Now);
++            m_writeBlock = next;
++            m_writeOffset = 0;
++        }
++        auto* command = m_writeBlock->data + m_writeOffset;
++        reinterpret_cast<Command*>(command)->size = size;
++        return command;
++    }
++
++    // A sleeping WebGL thread is woken for a batch of commands, not each
++    // one: a wake-up costs the main thread a system call, and the two threads
++    // often share a core.
++    enum class Wake : bool { Batched, Now };
++    void commit(void* command, Wake wake = Wake::Batched)
++    {
++        ASSERT(command == m_writeBlock->data + m_writeOffset);
++        auto size = reinterpret_cast<Command*>(command)->size;
++        m_writeOffset += size;
++        m_unwokenBytes += size;
++        m_writeBlock->written.store(m_writeOffset, std::memory_order_seq_cst);
++        wakeReader(wake);
++    }
++
++    // Has everything queued run soon, as when nothing will wait for it.
++    void flush() { wakeReader(Wake::Now); }
++
++    void runAndWait(GraphicsContextGL* context, const Function<void(GraphicsContextGL*)>& function)
++    {
++        struct Record {
++            Command header;
++            const Function<void(GraphicsContextGL*)>* function;
++            std::atomic<bool>* done;
++        };
++        std::atomic<bool> done { false };
++        auto* record = static_cast<Record*>(reserve(sizeof(Record)));
++        record->function = &function;
++        record->done = &done;
++        record->header.context = context;
++        record->header.invoke = [](Command& command, GraphicsContextGL* context) {
++            auto& record = reinterpret_cast<Record&>(command);
++            (*record.function)(context);
++            record.done->store(true, std::memory_order_seq_cst);
++            if (Queue::singleton().m_writerWaiting.load(std::memory_order_seq_cst)) {
++                Locker locker { Queue::singleton().m_lock };
++                Queue::singleton().m_writerCondition.notifyAll();
++            }
++        };
++        commit(record, Wake::Now);
++
++        // The WebGL thread usually answers within microseconds: spin first.
++        auto spinUntil = MonotonicTime::now() + 50_us;
++        while (!done.load(std::memory_order_acquire)) {
++            if (MonotonicTime::now() < spinUntil) {
++                Thread::yield();
++                continue;
++            }
++            Locker locker { m_lock };
++            m_writerWaiting.store(true, std::memory_order_seq_cst);
++            while (!done.load(std::memory_order_seq_cst))
++                m_writerCondition.wait(m_lock);
++            m_writerWaiting.store(false, std::memory_order_relaxed);
++        }
++    }
++
++private:
++    static constexpr size_t blockSize = 1024 * 1024;
++    static constexpr unsigned maximumBlocksInFlight = 16;
++    static constexpr size_t wakeBatchBytes = 32 * 1024;
++    static constexpr size_t alignment = alignof(std::max_align_t);
++    static size_t roundUp(size_t size) { return (size + alignment - 1) & ~(alignment - 1); }
++
++    struct Block {
++        Block* next { nullptr };
++        std::atomic<size_t> written { 0 };
++        std::atomic<bool> sealed { false };
++        size_t capacity { 0 };
++        alignas(std::max_align_t) uint8_t data[1];
++    };
++
++    Block* newBlock(size_t capacity)
++    {
++        m_blocksInFlight.fetch_add(1, std::memory_order_relaxed);
++        if (capacity == blockSize) {
++            Locker locker { m_freeLock };
++            if (!m_freeBlocks.isEmpty()) {
++                auto* block = new (m_freeBlocks.takeLast()) Block { };
++                block->capacity = blockSize;
++                return block;
++            }
++        }
++        auto* memory = fastAlignedMalloc(alignment, sizeof(Block) + capacity);
++        auto* block = new (memory) Block { };
++        block->capacity = capacity;
++        return block;
++    }
++
++    void recycle(Block* block)
++    {
++        m_blocksInFlight.fetch_sub(1, std::memory_order_relaxed);
++        if (block->capacity == blockSize) {
++            Locker locker { m_freeLock };
++            if (m_freeBlocks.size() < 4) {
++                block->~Block();
++                m_freeBlocks.append(block);
++                return;
++            }
++        }
++        block->~Block();
++        fastFree(block);
++    }
++
++    void wakeReader(Wake wake)
++    {
++        if (wake == Wake::Batched && m_unwokenBytes < wakeBatchBytes)
++            return;
++        m_unwokenBytes = 0;
++        if (!m_readerSleeping.load(std::memory_order_seq_cst))
++            return;
++        Locker locker { m_lock };
++        m_readerCondition.notifyOne();
++    }
++
++    bool hasWork()
++    {
++        return m_readOffset < m_readBlock->written.load(std::memory_order_seq_cst) || m_readBlock->sealed.load(std::memory_order_seq_cst);
++    }
++
++    void run()
++    {
++        while (true) {
++            size_t written = m_readBlock->written.load(std::memory_order_acquire);
++            if (m_readOffset < written) {
++                do {
++                    auto& command = *reinterpret_cast<Command*>(m_readBlock->data + m_readOffset);
++                    auto size = command.size;
++                    command.invoke(command, command.context);
++                    m_readOffset += size;
++                } while (m_readOffset < written);
++                continue;
++            }
++            if (m_readBlock->sealed.load(std::memory_order_acquire)) {
++                if (m_readOffset < m_readBlock->written.load(std::memory_order_acquire))
++                    continue;
++                auto* next = m_readBlock->next;
++                recycle(m_readBlock);
++                m_readBlock = next;
++                m_readOffset = 0;
++                continue;
++            }
++            // Nothing to do: spin a little, as the page usually sends more
++            // within a frame, then sleep until it does.
++            auto spinUntil = MonotonicTime::now() + 20_us;
++            bool found = false;
++            while (MonotonicTime::now() < spinUntil) {
++                if (hasWork()) {
++                    found = true;
++                    break;
++                }
++                Thread::yield();
++            }
++            if (found)
++                continue;
++            Locker locker { m_lock };
++            m_readerSleeping.store(true, std::memory_order_seq_cst);
++            while (!hasWork())
++                m_readerCondition.wait(m_lock);
++            m_readerSleeping.store(false, std::memory_order_relaxed);
++        }
++    }
++
++    // The main thread's.
++    Block* m_writeBlock { nullptr };
++    size_t m_writeOffset { 0 };
++    bool m_draining { false };
++    size_t m_unwokenBytes { 0 };
++    std::atomic<unsigned> m_blocksInFlight { 0 };
++    // The WebGL thread's.
++    Block* m_readBlock { nullptr };
++    size_t m_readOffset { 0 };
++
++    Lock m_lock;
++    Condition m_readerCondition;
++    Condition m_writerCondition;
++    std::atomic<bool> m_readerSleeping { false };
++    std::atomic<bool> m_writerWaiting { false };
++
++    Lock m_freeLock;
++    Vector<Block*> m_freeBlocks WTF_GUARDED_BY_LOCK(m_freeLock);
++    RefPtr<Thread> m_thread;
++};
++
++// The ANGLE context's client, on the WebGL thread: it tells the main thread.
++class GraphicsContextGLThreadedSummit::ClientBridge final : public ThreadSafeRefCounted<ClientBridge>, public GraphicsContextGL::Client {
++public:
++    static Ref<ClientBridge> create(GraphicsContextGLThreadedSummit& owner) { return adoptRef(*new ClientBridge(owner)); }
++
++    // Main thread.
++    void detach() { m_owner = nullptr; }
++
++    // WebGL's thread: the frame is presented (its buffer is the layer's).
++    void frameDone(uint64_t frame, const Mirror& mirror)
++    {
++        {
++            Locker locker { m_frameLock };
++            m_framesDone = frame;
++            m_mirror = mirror;
++            m_frameCondition.notifyAll();
++        }
++        callOnMainThread([bridge = Ref { *this }, frame] {
++            if (auto* owner = bridge->m_owner)
++                owner->frameDoneOnWebGLThread(frame);
++        });
++    }
++
++    // Main thread: waits until the frame is presented, and returns the
++    // context's state as of then.
++    Mirror waitForFrame(uint64_t frame)
++    {
++        Locker locker { m_frameLock };
++        while (m_framesDone < frame)
++            m_frameCondition.wait(m_frameLock);
++        return m_mirror;
++    }
++
++    void forceContextLost() final
++    {
++        callOnMainThread([bridge = Ref { *this }] {
++            if (auto* owner = bridge->m_owner)
++                owner->contextLostOnWebGLThread();
++        });
++    }
++
++    void addDebugMessage(GCGLenum type, GCGLenum id, GCGLenum severity, std::span<const char8_t> message) final
++    {
++        callOnMainThread([bridge = Ref { *this }, type, id, severity, message = Vector<char8_t> { message }]() mutable {
++            if (auto* owner = bridge->m_owner)
++                owner->debugMessageOnWebGLThread(type, id, severity, WTF::move(message));
++        });
++    }
++
++    void didChangeMemoryCost() final
++    {
++        callOnMainThread([bridge = Ref { *this }] {
++            if (auto* owner = bridge->m_owner)
++                owner->memoryCostChangedOnWebGLThread();
++        });
++    }
++
++private:
++    explicit ClientBridge(GraphicsContextGLThreadedSummit& owner)
++        : m_owner(&owner)
++    {
++    }
++
++    GraphicsContextGLThreadedSummit* m_owner;
++    Lock m_frameLock;
++    Condition m_frameCondition;
++    uint64_t m_framesDone WTF_GUARDED_BY_LOCK(m_frameLock) { 0 };
++    Mirror m_mirror WTF_GUARDED_BY_LOCK(m_frameLock);
++};
++
++RefPtr<GraphicsContextGL> GraphicsContextGLThreadedSummit::create(const GraphicsContextGLAttributes& attributes, Function<RefPtr<GraphicsContextGL>(const GraphicsContextGLAttributes&)>&& create)
++{
++    Ref context = adoptRef(*new GraphicsContextGLThreadedSummit(attributes));
++    Mirror mirror;
++    std::optional<GraphicsContextGLAttributes> madeAttributes;
++    RefPtr<GraphicsLayerContentsDisplayDelegate> delegate;
++    context->m_queue.runAndWait(nullptr, [&](GraphicsContextGL*) {
++        context->m_context = create(attributes);
++        if (!context->m_context)
++            return;
++        context->m_context->setClient(context->m_bridge.ptr());
++        mirror = mirrorOf(*context->m_context);
++        madeAttributes = context->m_context->contextAttributes();
++        delegate = context->m_context->layerContentsDisplayDelegate();
++    });
++    if (!madeAttributes)
++        return nullptr;
++    context->setContextAttributes(*madeAttributes);
++    context->updateFrom(mirror);
++    context->m_layerContentsDisplayDelegate = WTF::move(delegate);
++    return context;
++}
++
++GraphicsContextGLThreadedSummit::GraphicsContextGLThreadedSummit(const GraphicsContextGLAttributes& attributes)
++    : GraphicsContextGL(attributes)
++    , m_queue(Queue::singleton())
++    , m_bridge(ClientBridge::create(*this))
++{
++}
++
++GraphicsContextGLThreadedSummit::~GraphicsContextGLThreadedSummit()
++{
++    m_bridge->detach();
++    if (!m_context)
++        return;
++    // The ANGLE context goes on the WebGL thread, after its last commands.
++    auto* target = m_context.get();
++    postTo(target, [context = WTF::move(m_context)](GraphicsContextGL&) mutable {
++        context->setClient(nullptr);
++        context = nullptr;
++    });
++    m_queue.flush();
++}
++
++GraphicsContextGLThreadedSummit::Mirror GraphicsContextGLThreadedSummit::mirrorOf(GraphicsContextGL& context)
++{
++    static uint64_t sequence; // WebGL's thread only.
++    auto size = context.getInternalFramebufferSize();
++    return { ++sequence, context.isContextLost(), size.width(), size.height(), context.estimatedMemoryCost() };
++}
++
++void GraphicsContextGLThreadedSummit::updateFrom(const Mirror& mirror)
++{
++    // A frame's state can be older than a later call's that waited.
++    if (mirror.sequence <= m_mirrorSequence)
++        return;
++    m_mirrorSequence = mirror.sequence;
++    m_currentWidth = mirror.width;
++    m_currentHeight = mirror.height;
++    m_estimatedMemoryCost = mirror.estimatedMemoryCost;
++    if (mirror.contextLost && !m_contextLost)
++        contextLostOnWebGLThread();
++}
++
++void* GraphicsContextGLThreadedSummit::reserve(size_t size)
++{
++    return m_queue.reserve(size);
++}
++
++void GraphicsContextGLThreadedSummit::commit(void* command)
++{
++    m_queue.commit(command);
++}
++
++void GraphicsContextGLThreadedSummit::runAndWait(const Function<void(GraphicsContextGL&)>& function)
++{
++    Mirror mirror;
++    m_queue.runAndWait(m_context.get(), [&](GraphicsContextGL* context) {
++        function(*context);
++        mirror = mirrorOf(*context);
++    });
++    updateFrom(mirror);
++}
++
++void GraphicsContextGLThreadedSummit::contextLostOnWebGLThread()
++{
++    if (m_contextLost)
++        return;
++    m_contextLost = true;
++    if (m_client)
++        m_client->forceContextLost();
++}
++
++void GraphicsContextGLThreadedSummit::debugMessageOnWebGLThread(GCGLenum type, GCGLenum id, GCGLenum severity, Vector<char8_t>&& message)
++{
++    if (m_client)
++        m_client->addDebugMessage(type, id, severity, message.span());
++}
++
++void GraphicsContextGLThreadedSummit::memoryCostChangedOnWebGLThread()
++{
++    if (m_client)
++        m_client->didChangeMemoryCost();
++}
++
++RefPtr<GraphicsLayerContentsDisplayDelegate> GraphicsContextGLThreadedSummit::layerContentsDisplayDelegate()
++{
++    return m_layerContentsDisplayDelegate;
++}
++
++std::optional<size_t> GraphicsContextGLThreadedSummit::estimatedMemoryCost()
++{
++    // WebGL asks after every draw: the cost as of the last call that waited
++    // (each frame's prepareForDisplay) is recent enough.
++    return m_estimatedMemoryCost;
++}
++
++GCGLErrorCodeSet GraphicsContextGLThreadedSummit::getErrors()
++{
++    if (isContextLost())
++        return { };
++    return sync([&](GraphicsContextGL& gl) { return gl.getErrors(); });
++}
++
++void GraphicsContextGLThreadedSummit::readPixels(IntRect rect, GCGLenum format, GCGLenum type, std::span<uint8_t> data, GCGLint packAlignment, GCGLint packRowLength, GCGLboolean packReverseRowOrder)
++{
++    if (isContextLost())
++        return;
++    sync([&](GraphicsContextGL& gl) { gl.readPixels(rect, format, type, data, packAlignment, packRowLength, packReverseRowOrder); });
++}
++
++void GraphicsContextGLThreadedSummit::getBufferSubData(GCGLenum target, GCGLintptr offset, std::span<uint8_t> data)
++{
++    if (isContextLost())
++        return;
++    sync([&](GraphicsContextGL& gl) { gl.getBufferSubData(target, offset, data); });
++}
++
++void GraphicsContextGLThreadedSummit::invalidateFramebuffer(GCGLenum target, std::span<const GCGLenum> attachments)
++{
++    if (isContextLost())
++        return;
++    postWithData(attachments, [target](GraphicsContextGL& gl, std::span<const GCGLenum> copied) { gl.invalidateFramebuffer(target, copied); });
++}
++
++void GraphicsContextGLThreadedSummit::invalidateSubFramebuffer(GCGLenum target, std::span<const GCGLenum> attachments, GCGLint x, GCGLint y, GCGLsizei width, GCGLsizei height)
++{
++    if (isContextLost())
++        return;
++    postWithData(attachments, [target, x, y, width, height](GraphicsContextGL& gl, std::span<const GCGLenum> copied) { gl.invalidateSubFramebuffer(target, copied, x, y, width, height); });
++}
++
++void GraphicsContextGLThreadedSummit::drawBuffers(std::span<const GCGLenum> bufs)
++{
++    if (isContextLost())
++        return;
++    postWithData(bufs, [](GraphicsContextGL& gl, std::span<const GCGLenum> copied) { gl.drawBuffers(copied); });
++}
++
++void GraphicsContextGLThreadedSummit::drawBuffersEXT(std::span<const GCGLenum> bufs)
++{
++    if (isContextLost())
++        return;
++    postWithData(bufs, [](GraphicsContextGL& gl, std::span<const GCGLenum> copied) { gl.drawBuffersEXT(copied); });
++}
++
++void GraphicsContextGLThreadedSummit::framebufferDiscard(GCGLenum target, std::span<const GCGLenum> attachments)
++{
++    if (isContextLost())
++        return;
++    postWithData(attachments, [target](GraphicsContextGL& gl, std::span<const GCGLenum> copied) { gl.framebufferDiscard(target, copied); });
++}
++
++#if ENABLE(WEBXR) && USE(OPENXR)
++WTF::UnixFileDescriptor GraphicsContextGLThreadedSummit::exportExternalSync(GCGLExternalSync sync)
++{
++    if (isContextLost())
++        return { };
++    return this->sync([&](GraphicsContextGL& gl) { return gl.exportExternalSync(sync); });
++}
++#endif
++
++// The multi-draw calls are rare: they wait rather than copy several spans.
++void GraphicsContextGLThreadedSummit::multiDrawArraysANGLE(GCGLenum mode, GCGLSpanTuple<const GCGLint, const GCGLsizei> firstsAndCounts)
++{
++    if (isContextLost())
++        return;
++    sync([&](GraphicsContextGL& gl) { gl.multiDrawArraysANGLE(mode, firstsAndCounts); });
++}
++
++void GraphicsContextGLThreadedSummit::multiDrawArraysInstancedANGLE(GCGLenum mode, GCGLSpanTuple<const GCGLint, const GCGLsizei, const GCGLsizei> firstsCountsAndInstanceCounts)
++{
++    if (isContextLost())
++        return;
++    sync([&](GraphicsContextGL& gl) { gl.multiDrawArraysInstancedANGLE(mode, firstsCountsAndInstanceCounts); });
++}
++
++void GraphicsContextGLThreadedSummit::multiDrawElementsANGLE(GCGLenum mode, GCGLSpanTuple<const GCGLsizei, const GCGLsizei> countsAndOffsets, GCGLenum type)
++{
++    if (isContextLost())
++        return;
++    sync([&](GraphicsContextGL& gl) { gl.multiDrawElementsANGLE(mode, countsAndOffsets, type); });
++}
++
++void GraphicsContextGLThreadedSummit::multiDrawElementsInstancedANGLE(GCGLenum mode, GCGLSpanTuple<const GCGLsizei, const GCGLsizei, const GCGLsizei> countsOffsetsAndInstanceCounts, GCGLenum type)
++{
++    if (isContextLost())
++        return;
++    sync([&](GraphicsContextGL& gl) { gl.multiDrawElementsInstancedANGLE(mode, countsOffsetsAndInstanceCounts, type); });
++}
++
++void GraphicsContextGLThreadedSummit::multiDrawArraysInstancedBaseInstanceANGLE(GCGLenum mode, GCGLSpanTuple<const GCGLint, const GCGLsizei, const GCGLsizei, const GCGLuint> firstsCountsInstanceCountsAndBaseInstances)
++{
++    if (isContextLost())
++        return;
++    sync([&](GraphicsContextGL& gl) { gl.multiDrawArraysInstancedBaseInstanceANGLE(mode, firstsCountsInstanceCountsAndBaseInstances); });
++}
++
++void GraphicsContextGLThreadedSummit::multiDrawElementsInstancedBaseVertexBaseInstanceANGLE(GCGLenum mode, GCGLSpanTuple<const GCGLsizei, const GCGLsizei, const GCGLsizei, const GCGLint, const GCGLuint> countsOffsetsInstanceCountsBaseVerticesAndBaseInstances, GCGLenum type)
++{
++    if (isContextLost())
++        return;
++    sync([&](GraphicsContextGL& gl) { gl.multiDrawElementsInstancedBaseVertexBaseInstanceANGLE(mode, countsOffsetsInstanceCountsBaseVerticesAndBaseInstances, type); });
++}
++
++bool GraphicsContextGLThreadedSummit::supportsExtension(GCGLExtension extension)
++{
++    return sync([&](GraphicsContextGL& gl) { return gl.supportsExtension(extension); });
++}
++
++bool GraphicsContextGLThreadedSummit::enableExtension(GCGLExtension extension)
++{
++    return sync([&](GraphicsContextGL& gl) { return gl.enableExtension(extension); });
++}
++
++#define SUMMIT_FORWARD_LIMIT(type, name) \
++    type GraphicsContextGLThreadedSummit::name() \
++    { \
++        return sync([&](GraphicsContextGL& gl) { return gl.name(); }); \
++    }
++
++SUMMIT_FORWARD_LIMIT(GCGLint, maxCombinedTextureImageUnits)
++SUMMIT_FORWARD_LIMIT(GCGLint, maxVertexAttribs)
++SUMMIT_FORWARD_LIMIT(GCGLint, maxTextureSize)
++SUMMIT_FORWARD_LIMIT(GCGLint, maxCubeMapTextureSize)
++SUMMIT_FORWARD_LIMIT(GCGLint, maxRenderbufferSize)
++SUMMIT_FORWARD_LIMIT(GCGLint, maxSamples)
++SUMMIT_FORWARD_LIMIT(GCGLint, maxTransformFeedbackSeparateAttribs)
++SUMMIT_FORWARD_LIMIT(GCGLint, maxUniformBufferBindings)
++SUMMIT_FORWARD_LIMIT(GCGLint, uniformBufferOffsetAlignment)
++SUMMIT_FORWARD_LIMIT(GCGLint, max3DTextureSize)
++SUMMIT_FORWARD_LIMIT(GCGLint, maxArrayTextureLayers)
++
++#undef SUMMIT_FORWARD_LIMIT
++
++std::array<GCGLint, 2> GraphicsContextGLThreadedSummit::maxViewportDims()
++{
++    return sync([&](GraphicsContextGL& gl) { return gl.maxViewportDims(); });
++}
++
++std::array<GCGLint, 2> GraphicsContextGLThreadedSummit::maxDrawingBufferSize()
++{
++    return sync([&](GraphicsContextGL& gl) { return gl.maxDrawingBufferSize(); });
++}
++
++void GraphicsContextGLThreadedSummit::reshape(int width, int height)
++{
++    if (isContextLost())
++        return;
++    sync([&](GraphicsContextGL& gl) { gl.reshape(width, height); });
++}
++
++void GraphicsContextGLThreadedSummit::setDrawingBufferColorSpace(const ColorSpace& colorSpace)
++{
++    if (isContextLost())
++        return;
++    sync([&](GraphicsContextGL& gl) { gl.setDrawingBufferColorSpace(colorSpace); });
++}
++
++void GraphicsContextGLThreadedSummit::prepareForDisplay()
++{
++    if (isContextLost())
++        return;
++    // The frame is presented from WebGL's thread, which hands its buffer to
++    // the layer: the page goes on to its next frame meanwhile, as WebGL's
++    // thread draws this one. Not more than one frame waits: the layer then
++    // shows the frame before this one.
++    waitForFrame(m_framesPosted);
++    auto frame = ++m_framesPosted;
++    post([bridge = m_bridge.copyRef(), frame](GraphicsContextGL& gl) {
++        gl.prepareForDisplay();
++        bridge->frameDone(frame, mirrorOf(gl));
++    });
++    m_queue.flush();
++}
++
++void GraphicsContextGLThreadedSummit::waitForFrame(uint64_t frame)
++{
++    updateFrom(m_bridge->waitForFrame(frame));
++}
++
++void GraphicsContextGLThreadedSummit::frameDoneOnWebGLThread(uint64_t frame)
++{
++    // The layer took the frame before this one, if any: it shows this one
++    // only if asked, which the page's next frame would otherwise do.
++    if (frame == m_framesPosted && m_client)
++        m_client->displayBufferReadySummit();
++}
++
++RefPtr<NativeImage> GraphicsContextGLThreadedSummit::copyNativeImage(SurfaceBuffer buffer)
++{
++    if (isContextLost())
++        return nullptr;
++    return sync([&](GraphicsContextGL& gl) { return gl.copyNativeImage(buffer); });
++}
++
++RefPtr<VideoFrame> GraphicsContextGLThreadedSummit::surfaceBufferToVideoFrame(SurfaceBuffer buffer)
++{
++    if (isContextLost())
++        return nullptr;
++    return sync([&](GraphicsContextGL& gl) { return gl.surfaceBufferToVideoFrame(buffer); });
++}
++
++void GraphicsContextGLThreadedSummit::simulateEventForTesting(SimulatedEventForTesting event)
++{
++    sync([&](GraphicsContextGL& gl) { gl.simulateEventForTesting(event); });
++}
++
++bool GraphicsContextGLThreadedSummit::copyTextureFromVideoFrame(VideoFrame& frame, PlatformGLObject texture, GCGLenum target, GCGLint level, GCGLenum internalFormat, GCGLenum format, GCGLenum type, bool premultiplyAlpha, bool flipY)
++{
++    if (isContextLost())
++        return false;
++    return sync([&](GraphicsContextGL& gl) { return gl.copyTextureFromVideoFrame(frame, texture, target, level, internalFormat, format, type, premultiplyAlpha, flipY); });
++}
++
++RefPtr<NativeImage> GraphicsContextGLThreadedSummit::videoFrameToNativeImage(VideoFrame& frame)
++{
++    if (isContextLost())
++        return nullptr;
++    return sync([&](GraphicsContextGL& gl) { return gl.videoFrameToNativeImage(frame); });
++}
++
++void GraphicsContextGLThreadedSummit::forceContextLost()
++{
++    contextLostOnWebGLThread();
++}
++
++} // namespace WebCore
++
++WTF_ALLOW_UNSAFE_BUFFER_USAGE_END
++
++#endif // ENABLE(WEBGL) && USE(SUMMIT)
+diff --git a/Source/WebCore/platform/graphics/egl/GraphicsContextGLThreadedSummit.h b/Source/WebCore/platform/graphics/egl/GraphicsContextGLThreadedSummit.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..46f0b5fb27ccc641d5a5c971254a142bce693783
+--- /dev/null
++++ b/Source/WebCore/platform/graphics/egl/GraphicsContextGLThreadedSummit.h
+@@ -0,0 +1,247 @@
++/*
++ * Copyright (C) 2026 air/OS. All rights reserved.
++ *
++ * Redistribution and use in source and binary forms, with or without
++ * modification, are permitted provided that the following conditions
++ * are met:
++ * 1. Redistributions of source code must retain the above copyright
++ *    notice, this list of conditions and the following disclaimer.
++ * 2. Redistributions in binary form must reproduce the above copyright
++ *    notice, this list of conditions and the following disclaimer in the
++ *    documentation and/or other materials provided with the distribution.
++ *
++ * THIS SOFTWARE IS PROVIDED BY THE AUTHOR ``AS IS'' AND ANY
++ * EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
++ * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR
++ * PURPOSE ARE DISCLAIMED.  IN NO EVENT SHALL THE AUTHOR OR
++ * CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL,
++ * EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO,
++ * PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR
++ * PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY
++ * OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
++ * (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
++ * OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
++ */
++
++#pragma once
++
++#if ENABLE(WEBGL) && USE(SUMMIT)
++
++#include "GCGLSpan.h"
++#include "GraphicsContextGL.h"
++#include <array>
++#include <wtf/Function.h>
++#include <wtf/ThreadSafeRefCounted.h>
++
++namespace WebCore {
++
++// Summit (#405): WebGL on a thread of its own, as Chrome's command buffer
++// does. The page's main thread records the calls; one WebGL thread, shared by
++// every main-thread WebGL context, replays them on the ANGLE context, which
++// it creates, owns and destroys. Calls that return nothing are queued (with a
++// copy of their input data); calls that return something wait for the WebGL
++// thread, which has run everything queued before them by then. A frame is
++// presented from the WebGL thread too (prepareForDisplay): the page records
++// its next frame meanwhile, and the layer shows each frame one frame later.
++// SUMMIT_WEBGL_THREAD=0 in the environment turns all of it off.
++//
++// The calls are generated from GraphicsContextGL.h's list by
++// Tools/Scripts/generate-webgl-thread-summit
++// (GraphicsContextGLThreadedSummitFunctions.{h,cpp}).
++
++// Whether the current thread is the WebGL thread: its contexts are made as
++// the main thread's are, sharing the compositor's (GraphicsContextGLEGL).
++#if PLATFORM(WPE)
++WEBCORE_EXPORT bool isWebGLThreadSummit();
++#else
++inline bool isWebGLThreadSummit() { return false; }
++#endif
++
++#if PLATFORM(WPE)
++class GraphicsContextGLThreadedSummit final : public GraphicsContextGL {
++public:
++    // Makes the context on the WebGL thread with create(), which runs there.
++    static RefPtr<GraphicsContextGL> create(const GraphicsContextGLAttributes&, Function<RefPtr<GraphicsContextGL>(const GraphicsContextGLAttributes&)>&& create);
++    // SUMMIT_WEBGL_THREAD=0 in the environment turns it off.
++    static bool isEnabled();
++    virtual ~GraphicsContextGLThreadedSummit();
++
++#include "GraphicsContextGLThreadedSummitFunctions.h"
++
++    RefPtr<GraphicsLayerContentsDisplayDelegate> layerContentsDisplayDelegate() final;
++    std::optional<size_t> estimatedMemoryCost() final;
++    GCGLErrorCodeSet getErrors() final;
++    void readPixels(IntRect, GCGLenum format, GCGLenum type, std::span<uint8_t> data, GCGLint packAlignment, GCGLint packRowLength, GCGLboolean packReverseRowOrder) final;
++    void getBufferSubData(GCGLenum target, GCGLintptr offset, std::span<uint8_t> data) final;
++    void invalidateFramebuffer(GCGLenum target, std::span<const GCGLenum> attachments) final;
++    void invalidateSubFramebuffer(GCGLenum target, std::span<const GCGLenum> attachments, GCGLint x, GCGLint y, GCGLsizei width, GCGLsizei height) final;
++    void drawBuffers(std::span<const GCGLenum> bufs) final;
++#if ENABLE(WEBXR) && USE(OPENXR)
++    WTF::UnixFileDescriptor exportExternalSync(GCGLExternalSync) final;
++#endif
++    void multiDrawArraysANGLE(GCGLenum mode, GCGLSpanTuple<const GCGLint, const GCGLsizei> firstsAndCounts) final;
++    void multiDrawArraysInstancedANGLE(GCGLenum mode, GCGLSpanTuple<const GCGLint, const GCGLsizei, const GCGLsizei> firstsCountsAndInstanceCounts) final;
++    void multiDrawElementsANGLE(GCGLenum mode, GCGLSpanTuple<const GCGLsizei, const GCGLsizei> countsAndOffsets, GCGLenum type) final;
++    void multiDrawElementsInstancedANGLE(GCGLenum mode, GCGLSpanTuple<const GCGLsizei, const GCGLsizei, const GCGLsizei> countsOffsetsAndInstanceCounts, GCGLenum type) final;
++    bool supportsExtension(GCGLExtension) final;
++    bool enableExtension(GCGLExtension) final;
++    void drawBuffersEXT(std::span<const GCGLenum> bufs) final;
++    void multiDrawArraysInstancedBaseInstanceANGLE(GCGLenum mode, GCGLSpanTuple<const GCGLint, const GCGLsizei, const GCGLsizei, const GCGLuint> firstsCountsInstanceCountsAndBaseInstances) final;
++    void multiDrawElementsInstancedBaseVertexBaseInstanceANGLE(GCGLenum mode, GCGLSpanTuple<const GCGLsizei, const GCGLsizei, const GCGLsizei, const GCGLint, const GCGLuint> countsOffsetsInstanceCountsBaseVerticesAndBaseInstances, GCGLenum type) final;
++    void framebufferDiscard(GCGLenum, std::span<const GCGLenum>) final;
++    GCGLint maxCombinedTextureImageUnits() final;
++    GCGLint maxVertexAttribs() final;
++    GCGLint maxTextureSize() final;
++    GCGLint maxCubeMapTextureSize() final;
++    GCGLint maxRenderbufferSize() final;
++    std::array<GCGLint, 2> maxViewportDims() final;
++    std::array<GCGLint, 2> maxDrawingBufferSize() final;
++    GCGLint maxSamples() final;
++    GCGLint maxTransformFeedbackSeparateAttribs() final;
++    GCGLint maxUniformBufferBindings() final;
++    GCGLint uniformBufferOffsetAlignment() final;
++    GCGLint max3DTextureSize() final;
++    GCGLint maxArrayTextureLayers() final;
++    void reshape(int width, int height) final;
++    void setDrawingBufferColorSpace(const ColorSpace&) final;
++    void prepareForDisplay() final;
++    RefPtr<NativeImage> copyNativeImage(SurfaceBuffer) final;
++    RefPtr<VideoFrame> surfaceBufferToVideoFrame(SurfaceBuffer) final;
++    void simulateEventForTesting(SimulatedEventForTesting) final;
++    bool copyTextureFromVideoFrame(VideoFrame&, PlatformGLObject texture, GCGLenum target, GCGLint level, GCGLenum internalFormat, GCGLenum format, GCGLenum type, bool premultiplyAlpha, bool flipY) final;
++    RefPtr<NativeImage> videoFrameToNativeImage(VideoFrame&) final;
++    void forceContextLost() final;
++
++    // A command in the WebGL thread's queue. invoke runs it and destroys it.
++    struct Command {
++        void (*invoke)(Command&, GraphicsContextGL*);
++        GraphicsContextGL* context;
++        uint32_t size;
++    };
++
++private:
++    class ClientBridge;
++    class Queue;
++
++    GraphicsContextGLThreadedSummit(const GraphicsContextGLAttributes&);
++
++    // What the main thread keeps of the context's state; the WebGL thread
++    // gives it with each call that waits.
++    struct Mirror {
++        // Made on WebGL's thread in this order: 0 is none.
++        uint64_t sequence { 0 };
++        bool contextLost { false };
++        int width { 0 };
++        int height { 0 };
++        std::optional<size_t> estimatedMemoryCost;
++    };
++    void updateFrom(const Mirror&);
++    static Mirror mirrorOf(GraphicsContextGL&);
++
++    // Space for a command of size bytes in the queue; commit() hands it over.
++    void* reserve(size_t);
++    void commit(void*);
++
++    template<typename F> void post(F&& function)
++    {
++        postTo(m_context.get(), std::forward<F>(function));
++    }
++
++    template<typename F> void postTo(GraphicsContextGL* target, F&& function)
++    {
++        using Function = std::decay_t<F>;
++        struct Record {
++            Command header;
++            Function function;
++        };
++        auto* record = static_cast<Record*>(reserve(sizeof(Record)));
++        new (&record->function) Function(std::forward<F>(function));
++        record->header.invoke = [](Command& command, GraphicsContextGL* context) {
++            auto& record = reinterpret_cast<Record&>(command);
++            record.function(*context);
++            record.function.~Function();
++        };
++        record->header.context = target;
++        commit(record);
++    }
++
++    // The data is copied into the command, after the function.
++WTF_ALLOW_UNSAFE_BUFFER_USAGE_BEGIN
++    template<typename T, size_t Extent, typename F> void postWithData(std::span<T, Extent> data, F&& function)
++    {
++        using Value = std::remove_const_t<T>;
++        using Function = std::decay_t<F>;
++        struct Record {
++            Command header;
++            Function function;
++            size_t count;
++            bool isNull;
++        };
++        constexpr size_t dataOffset = (sizeof(Record) + alignof(std::max_align_t) - 1) & ~(alignof(std::max_align_t) - 1);
++        auto* record = static_cast<Record*>(reserve(dataOffset + data.size_bytes()));
++        new (&record->function) Function(std::forward<F>(function));
++        record->count = data.size();
++        record->isNull = !data.data();
++        if (!data.empty())
++            memcpy(reinterpret_cast<uint8_t*>(record) + dataOffset, data.data(), data.size_bytes());
++        record->header.invoke = [](Command& command, GraphicsContextGL* context) {
++            auto& record = reinterpret_cast<Record&>(command);
++            std::span<const Value> copied;
++            if (!record.isNull)
++                copied = std::span<const Value> { reinterpret_cast<const Value*>(reinterpret_cast<uint8_t*>(&record) + dataOffset), record.count };
++            record.function(*context, copied);
++            record.function.~Function();
++        };
++        record->header.context = m_context.get();
++        commit(record);
++    }
++WTF_ALLOW_UNSAFE_BUFFER_USAGE_END
++
++    // Runs function on the WebGL thread after everything queued, and waits.
++    template<typename F> auto sync(F&& function) -> decltype(function(std::declval<GraphicsContextGL&>()))
++    {
++        using Result = decltype(function(std::declval<GraphicsContextGL&>()));
++        if constexpr (std::is_void_v<Result>) {
++            runAndWait([&](GraphicsContextGL& context) {
++                function(context);
++            });
++        } else {
++            std::optional<Result> result;
++            runAndWait([&](GraphicsContextGL& context) {
++                result.emplace(function(context));
++            });
++            if (!result)
++                return Result { };
++            return WTF::move(*result);
++        }
++    }
++    void runAndWait(const Function<void(GraphicsContextGL&)>&);
++
++    template<typename T, size_t N> static std::array<std::remove_const_t<T>, N> copySpanSummit(std::span<T, N> span)
++    {
++        std::array<std::remove_const_t<T>, N> array;
++        std::copy(span.begin(), span.end(), array.begin());
++        return array;
++    }
++
++    void frameDoneOnWebGLThread(uint64_t frame);
++    void waitForFrame(uint64_t frame);
++    void contextLostOnWebGLThread();
++    void debugMessageOnWebGLThread(GCGLenum, GCGLenum, GCGLenum, Vector<char8_t>&&);
++    void memoryCostChangedOnWebGLThread();
++
++    Queue& m_queue;
++    // Made and destroyed on the WebGL thread; only used there.
++    RefPtr<GraphicsContextGL> m_context;
++    Ref<ClientBridge> m_bridge;
++    RefPtr<GraphicsLayerContentsDisplayDelegate> m_layerContentsDisplayDelegate;
++    std::optional<size_t> m_estimatedMemoryCost;
++    // Frames given to WebGL's thread to present (prepareForDisplay).
++    uint64_t m_framesPosted { 0 };
++    uint64_t m_mirrorSequence { 0 };
++};
++#endif // PLATFORM(WPE)
++
++} // namespace WebCore
++
++#endif // ENABLE(WEBGL) && USE(SUMMIT)
+diff --git a/Source/WebCore/platform/graphics/egl/GraphicsContextGLThreadedSummitFunctions.cpp b/Source/WebCore/platform/graphics/egl/GraphicsContextGLThreadedSummitFunctions.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..ef8fb470c3568a1f25b7b0064d939611f612ac02
+--- /dev/null
++++ b/Source/WebCore/platform/graphics/egl/GraphicsContextGLThreadedSummitFunctions.cpp
+@@ -0,0 +1,1868 @@
++/*
++ * Copyright (C) 2026 air/OS. All rights reserved.
++ *
++ * Redistribution and use in source and binary forms, with or without
++ * modification, are permitted provided that the following conditions
++ * are met:
++ * 1. Redistributions of source code must retain the above copyright
++ *    notice, this list of conditions and the following disclaimer.
++ * 2. Redistributions in binary form must reproduce the above copyright
++ *    notice, this list of conditions and the following disclaimer in the
++ *    documentation and/or other materials provided with the distribution.
++ *
++ * THIS SOFTWARE IS PROVIDED BY THE AUTHOR ``AS IS'' AND ANY
++ * EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
++ * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR
++ * PURPOSE ARE DISCLAIMED.  IN NO EVENT SHALL THE AUTHOR OR
++ * CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL,
++ * EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO,
++ * PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR
++ * PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY
++ * OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
++ * (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
++ * OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
++ */
++
++// Generated by Tools/Scripts/generate-webgl-thread-summit. Do not edit.
++
++#include "config.h"
++#include "GraphicsContextGLThreadedSummit.h"
++
++#if ENABLE(WEBGL) && USE(SUMMIT)
++
++namespace WebCore {
++
++void GraphicsContextGLThreadedSummit::activeTexture(GCGLenum texture)
++{
++    if (isContextLost())
++        return;
++    post([texture](GraphicsContextGL& gl) { gl.activeTexture(texture); });
++}
++
++void GraphicsContextGLThreadedSummit::attachShader(PlatformGLObject program, PlatformGLObject shader)
++{
++    if (isContextLost())
++        return;
++    post([program, shader](GraphicsContextGL& gl) { gl.attachShader(program, shader); });
++}
++
++void GraphicsContextGLThreadedSummit::bindAttribLocation(PlatformGLObject arg0, GCGLuint index, const UTF8CString& name)
++{
++    if (isContextLost())
++        return;
++    post([arg0, index, name](GraphicsContextGL& gl) { gl.bindAttribLocation(arg0, index, name); });
++}
++
++void GraphicsContextGLThreadedSummit::bindBuffer(GCGLenum target, PlatformGLObject arg1)
++{
++    if (isContextLost())
++        return;
++    post([target, arg1](GraphicsContextGL& gl) { gl.bindBuffer(target, arg1); });
++}
++
++void GraphicsContextGLThreadedSummit::bindFramebuffer(GCGLenum target, PlatformGLObject arg1)
++{
++    if (isContextLost())
++        return;
++    post([target, arg1](GraphicsContextGL& gl) { gl.bindFramebuffer(target, arg1); });
++}
++
++void GraphicsContextGLThreadedSummit::bindRenderbuffer(GCGLenum target, PlatformGLObject arg1)
++{
++    if (isContextLost())
++        return;
++    post([target, arg1](GraphicsContextGL& gl) { gl.bindRenderbuffer(target, arg1); });
++}
++
++void GraphicsContextGLThreadedSummit::bindTexture(GCGLenum target, PlatformGLObject arg1)
++{
++    if (isContextLost())
++        return;
++    post([target, arg1](GraphicsContextGL& gl) { gl.bindTexture(target, arg1); });
++}
++
++void GraphicsContextGLThreadedSummit::blendColor(GCGLclampf red, GCGLclampf green, GCGLclampf blue, GCGLclampf alpha)
++{
++    if (isContextLost())
++        return;
++    post([red, green, blue, alpha](GraphicsContextGL& gl) { gl.blendColor(red, green, blue, alpha); });
++}
++
++void GraphicsContextGLThreadedSummit::blendEquation(GCGLenum mode)
++{
++    if (isContextLost())
++        return;
++    post([mode](GraphicsContextGL& gl) { gl.blendEquation(mode); });
++}
++
++void GraphicsContextGLThreadedSummit::blendEquationSeparate(GCGLenum modeRGB, GCGLenum modeAlpha)
++{
++    if (isContextLost())
++        return;
++    post([modeRGB, modeAlpha](GraphicsContextGL& gl) { gl.blendEquationSeparate(modeRGB, modeAlpha); });
++}
++
++void GraphicsContextGLThreadedSummit::blendFunc(GCGLenum sfactor, GCGLenum dfactor)
++{
++    if (isContextLost())
++        return;
++    post([sfactor, dfactor](GraphicsContextGL& gl) { gl.blendFunc(sfactor, dfactor); });
++}
++
++void GraphicsContextGLThreadedSummit::blendFuncSeparate(GCGLenum srcRGB, GCGLenum dstRGB, GCGLenum srcAlpha, GCGLenum dstAlpha)
++{
++    if (isContextLost())
++        return;
++    post([srcRGB, dstRGB, srcAlpha, dstAlpha](GraphicsContextGL& gl) { gl.blendFuncSeparate(srcRGB, dstRGB, srcAlpha, dstAlpha); });
++}
++
++GCGLenum GraphicsContextGLThreadedSummit::checkFramebufferStatus(GCGLenum target)
++{
++    if (isContextLost())
++        return { };
++    return sync([&](GraphicsContextGL& gl) { return gl.checkFramebufferStatus(target); });
++}
++
++void GraphicsContextGLThreadedSummit::clear(GCGLbitfield mask)
++{
++    if (isContextLost())
++        return;
++    post([mask](GraphicsContextGL& gl) { gl.clear(mask); });
++}
++
++void GraphicsContextGLThreadedSummit::clearColor(GCGLclampf red, GCGLclampf green, GCGLclampf blue, GCGLclampf alpha)
++{
++    if (isContextLost())
++        return;
++    post([red, green, blue, alpha](GraphicsContextGL& gl) { gl.clearColor(red, green, blue, alpha); });
++}
++
++void GraphicsContextGLThreadedSummit::clearDepth(GCGLclampf depth)
++{
++    if (isContextLost())
++        return;
++    post([depth](GraphicsContextGL& gl) { gl.clearDepth(depth); });
++}
++
++void GraphicsContextGLThreadedSummit::clearStencil(GCGLint s)
++{
++    if (isContextLost())
++        return;
++    post([s](GraphicsContextGL& gl) { gl.clearStencil(s); });
++}
++
++void GraphicsContextGLThreadedSummit::colorMask(GCGLboolean red, GCGLboolean green, GCGLboolean blue, GCGLboolean alpha)
++{
++    if (isContextLost())
++        return;
++    post([red, green, blue, alpha](GraphicsContextGL& gl) { gl.colorMask(red, green, blue, alpha); });
++}
++
++void GraphicsContextGLThreadedSummit::compileShader(PlatformGLObject arg0)
++{
++    if (isContextLost())
++        return;
++    post([arg0](GraphicsContextGL& gl) { gl.compileShader(arg0); });
++}
++
++void GraphicsContextGLThreadedSummit::copyTexImage2D(GCGLenum target, GCGLint level, GCGLenum internalformat, GCGLint x, GCGLint y, GCGLsizei width, GCGLsizei height, GCGLint border)
++{
++    if (isContextLost())
++        return;
++    post([target, level, internalformat, x, y, width, height, border](GraphicsContextGL& gl) { gl.copyTexImage2D(target, level, internalformat, x, y, width, height, border); });
++}
++
++void GraphicsContextGLThreadedSummit::copyTexSubImage2D(GCGLenum target, GCGLint level, GCGLint xoffset, GCGLint yoffset, GCGLint x, GCGLint y, GCGLsizei width, GCGLsizei height)
++{
++    if (isContextLost())
++        return;
++    post([target, level, xoffset, yoffset, x, y, width, height](GraphicsContextGL& gl) { gl.copyTexSubImage2D(target, level, xoffset, yoffset, x, y, width, height); });
++}
++
++PlatformGLObject GraphicsContextGLThreadedSummit::createBuffer()
++{
++    if (isContextLost())
++        return { };
++    return sync([&](GraphicsContextGL& gl) { return gl.createBuffer(); });
++}
++
++PlatformGLObject GraphicsContextGLThreadedSummit::createFramebuffer()
++{
++    if (isContextLost())
++        return { };
++    return sync([&](GraphicsContextGL& gl) { return gl.createFramebuffer(); });
++}
++
++PlatformGLObject GraphicsContextGLThreadedSummit::createProgram()
++{
++    if (isContextLost())
++        return { };
++    return sync([&](GraphicsContextGL& gl) { return gl.createProgram(); });
++}
++
++PlatformGLObject GraphicsContextGLThreadedSummit::createRenderbuffer()
++{
++    if (isContextLost())
++        return { };
++    return sync([&](GraphicsContextGL& gl) { return gl.createRenderbuffer(); });
++}
++
++PlatformGLObject GraphicsContextGLThreadedSummit::createShader(GCGLenum arg0)
++{
++    if (isContextLost())
++        return { };
++    return sync([&](GraphicsContextGL& gl) { return gl.createShader(arg0); });
++}
++
++PlatformGLObject GraphicsContextGLThreadedSummit::createTexture()
++{
++    if (isContextLost())
++        return { };
++    return sync([&](GraphicsContextGL& gl) { return gl.createTexture(); });
++}
++
++void GraphicsContextGLThreadedSummit::cullFace(GCGLenum mode)
++{
++    if (isContextLost())
++        return;
++    post([mode](GraphicsContextGL& gl) { gl.cullFace(mode); });
++}
++
++void GraphicsContextGLThreadedSummit::deleteBuffer(PlatformGLObject arg0)
++{
++    if (isContextLost())
++        return;
++    post([arg0](GraphicsContextGL& gl) { gl.deleteBuffer(arg0); });
++}
++
++void GraphicsContextGLThreadedSummit::deleteFramebuffer(PlatformGLObject arg0)
++{
++    if (isContextLost())
++        return;
++    post([arg0](GraphicsContextGL& gl) { gl.deleteFramebuffer(arg0); });
++}
++
++void GraphicsContextGLThreadedSummit::deleteProgram(PlatformGLObject arg0)
++{
++    if (isContextLost())
++        return;
++    post([arg0](GraphicsContextGL& gl) { gl.deleteProgram(arg0); });
++}
++
++void GraphicsContextGLThreadedSummit::deleteRenderbuffer(PlatformGLObject arg0)
++{
++    if (isContextLost())
++        return;
++    post([arg0](GraphicsContextGL& gl) { gl.deleteRenderbuffer(arg0); });
++}
++
++void GraphicsContextGLThreadedSummit::deleteShader(PlatformGLObject arg0)
++{
++    if (isContextLost())
++        return;
++    post([arg0](GraphicsContextGL& gl) { gl.deleteShader(arg0); });
++}
++
++void GraphicsContextGLThreadedSummit::deleteTexture(PlatformGLObject arg0)
++{
++    if (isContextLost())
++        return;
++    post([arg0](GraphicsContextGL& gl) { gl.deleteTexture(arg0); });
++}
++
++void GraphicsContextGLThreadedSummit::depthFunc(GCGLenum func)
++{
++    if (isContextLost())
++        return;
++    post([func](GraphicsContextGL& gl) { gl.depthFunc(func); });
++}
++
++void GraphicsContextGLThreadedSummit::depthMask(GCGLboolean flag)
++{
++    if (isContextLost())
++        return;
++    post([flag](GraphicsContextGL& gl) { gl.depthMask(flag); });
++}
++
++void GraphicsContextGLThreadedSummit::depthRange(GCGLclampf zNear, GCGLclampf zFar)
++{
++    if (isContextLost())
++        return;
++    post([zNear, zFar](GraphicsContextGL& gl) { gl.depthRange(zNear, zFar); });
++}
++
++void GraphicsContextGLThreadedSummit::detachShader(PlatformGLObject arg0, PlatformGLObject arg1)
++{
++    if (isContextLost())
++        return;
++    post([arg0, arg1](GraphicsContextGL& gl) { gl.detachShader(arg0, arg1); });
++}
++
++void GraphicsContextGLThreadedSummit::disable(GCGLenum cap)
++{
++    if (isContextLost())
++        return;
++    post([cap](GraphicsContextGL& gl) { gl.disable(cap); });
++}
++
++void GraphicsContextGLThreadedSummit::disableVertexAttribArray(GCGLuint index)
++{
++    if (isContextLost())
++        return;
++    post([index](GraphicsContextGL& gl) { gl.disableVertexAttribArray(index); });
++}
++
++void GraphicsContextGLThreadedSummit::drawArrays(GCGLenum mode, GCGLint first, GCGLsizei count)
++{
++    if (isContextLost())
++        return;
++    post([mode, first, count](GraphicsContextGL& gl) { gl.drawArrays(mode, first, count); });
++}
++
++void GraphicsContextGLThreadedSummit::drawElements(GCGLenum mode, GCGLsizei count, GCGLenum type, GCGLintptr offset)
++{
++    if (isContextLost())
++        return;
++    post([mode, count, type, offset](GraphicsContextGL& gl) { gl.drawElements(mode, count, type, offset); });
++}
++
++void GraphicsContextGLThreadedSummit::enable(GCGLenum cap)
++{
++    if (isContextLost())
++        return;
++    post([cap](GraphicsContextGL& gl) { gl.enable(cap); });
++}
++
++void GraphicsContextGLThreadedSummit::enableVertexAttribArray(GCGLuint index)
++{
++    if (isContextLost())
++        return;
++    post([index](GraphicsContextGL& gl) { gl.enableVertexAttribArray(index); });
++}
++
++void GraphicsContextGLThreadedSummit::finish()
++{
++    if (isContextLost())
++        return;
++    post([](GraphicsContextGL& gl) { gl.finish(); });
++}
++
++void GraphicsContextGLThreadedSummit::flush()
++{
++    if (isContextLost())
++        return;
++    post([](GraphicsContextGL& gl) { gl.flush(); });
++}
++
++void GraphicsContextGLThreadedSummit::framebufferRenderbuffer(GCGLenum target, GCGLenum attachment, GCGLenum renderbuffertarget, PlatformGLObject arg3)
++{
++    if (isContextLost())
++        return;
++    post([target, attachment, renderbuffertarget, arg3](GraphicsContextGL& gl) { gl.framebufferRenderbuffer(target, attachment, renderbuffertarget, arg3); });
++}
++
++void GraphicsContextGLThreadedSummit::framebufferTexture2D(GCGLenum target, GCGLenum attachment, GCGLenum textarget, PlatformGLObject arg3, GCGLint level)
++{
++    if (isContextLost())
++        return;
++    post([target, attachment, textarget, arg3, level](GraphicsContextGL& gl) { gl.framebufferTexture2D(target, attachment, textarget, arg3, level); });
++}
++
++void GraphicsContextGLThreadedSummit::frontFace(GCGLenum mode)
++{
++    if (isContextLost())
++        return;
++    post([mode](GraphicsContextGL& gl) { gl.frontFace(mode); });
++}
++
++void GraphicsContextGLThreadedSummit::generateMipmap(GCGLenum target)
++{
++    if (isContextLost())
++        return;
++    post([target](GraphicsContextGL& gl) { gl.generateMipmap(target); });
++}
++
++Vector<WebCore::GCGLAttribActiveInfo> GraphicsContextGLThreadedSummit::activeAttribs(PlatformGLObject program)
++{
++    if (isContextLost())
++        return { };
++    return sync([&](GraphicsContextGL& gl) { return gl.activeAttribs(program); });
++}
++
++Vector<WebCore::GCGLUniformActiveInfo> GraphicsContextGLThreadedSummit::activeUniforms(PlatformGLObject program)
++{
++    if (isContextLost())
++        return { };
++    return sync([&](GraphicsContextGL& gl) { return gl.activeUniforms(program); });
++}
++
++GCGLint GraphicsContextGLThreadedSummit::getBufferParameteri(GCGLenum target, GCGLenum pname)
++{
++    if (isContextLost())
++        return { };
++    return sync([&](GraphicsContextGL& gl) { return gl.getBufferParameteri(target, pname); });
++}
++
++UTF8CString GraphicsContextGLThreadedSummit::getString(GCGLenum name)
++{
++    if (isContextLost())
++        return { };
++    return sync([&](GraphicsContextGL& gl) { return gl.getString(name); });
++}
++
++void GraphicsContextGLThreadedSummit::getFloatv(GCGLenum pname, std::span<GCGLfloat> value)
++{
++    if (isContextLost())
++        return;
++    sync([&](GraphicsContextGL& gl) { gl.getFloatv(pname, value); });
++}
++
++void GraphicsContextGLThreadedSummit::getIntegerv(GCGLenum pname, std::span<GCGLint> value)
++{
++    if (isContextLost())
++        return;
++    sync([&](GraphicsContextGL& gl) { gl.getIntegerv(pname, value); });
++}
++
++void GraphicsContextGLThreadedSummit::getIntegeri_v(GCGLenum pname, GCGLuint index, std::span<GCGLint, 4> value)
++{
++    if (isContextLost())
++        return;
++    sync([&](GraphicsContextGL& gl) { gl.getIntegeri_v(pname, index, value); });
++}
++
++GCGLint64 GraphicsContextGLThreadedSummit::getInteger64(GCGLenum pname)
++{
++    if (isContextLost())
++        return { };
++    return sync([&](GraphicsContextGL& gl) { return gl.getInteger64(pname); });
++}
++
++GCGLint64 GraphicsContextGLThreadedSummit::getInteger64i(GCGLenum pname, GCGLuint index)
++{
++    if (isContextLost())
++        return { };
++    return sync([&](GraphicsContextGL& gl) { return gl.getInteger64i(pname, index); });
++}
++
++GCGLint GraphicsContextGLThreadedSummit::getProgrami(PlatformGLObject program, GCGLenum pname)
++{
++    if (isContextLost())
++        return { };
++    return sync([&](GraphicsContextGL& gl) { return gl.getProgrami(program, pname); });
++}
++
++void GraphicsContextGLThreadedSummit::getBooleanv(GCGLenum pname, std::span<GCGLboolean> value)
++{
++    if (isContextLost())
++        return;
++    sync([&](GraphicsContextGL& gl) { gl.getBooleanv(pname, value); });
++}
++
++GCGLint GraphicsContextGLThreadedSummit::getFramebufferAttachmentParameteri(GCGLenum target, GCGLenum attachment, GCGLenum pname)
++{
++    if (isContextLost())
++        return { };
++    return sync([&](GraphicsContextGL& gl) { return gl.getFramebufferAttachmentParameteri(target, attachment, pname); });
++}
++
++UTF8CString GraphicsContextGLThreadedSummit::getProgramInfoLog(PlatformGLObject arg0)
++{
++    if (isContextLost())
++        return { };
++    return sync([&](GraphicsContextGL& gl) { return gl.getProgramInfoLog(arg0); });
++}
++
++GCGLint GraphicsContextGLThreadedSummit::getRenderbufferParameteri(GCGLenum target, GCGLenum pname)
++{
++    if (isContextLost())
++        return { };
++    return sync([&](GraphicsContextGL& gl) { return gl.getRenderbufferParameteri(target, pname); });
++}
++
++GCGLint GraphicsContextGLThreadedSummit::getShaderi(PlatformGLObject arg0, GCGLenum pname)
++{
++    if (isContextLost())
++        return { };
++    return sync([&](GraphicsContextGL& gl) { return gl.getShaderi(arg0, pname); });
++}
++
++UTF8CString GraphicsContextGLThreadedSummit::getShaderInfoLog(PlatformGLObject arg0)
++{
++    if (isContextLost())
++        return { };
++    return sync([&](GraphicsContextGL& gl) { return gl.getShaderInfoLog(arg0); });
++}
++
++void GraphicsContextGLThreadedSummit::getShaderPrecisionFormat(GCGLenum shaderType, GCGLenum precisionType, std::span<GCGLint, 2> range, GCGLint* precision)
++{
++    if (isContextLost())
++        return;
++    sync([&](GraphicsContextGL& gl) { gl.getShaderPrecisionFormat(shaderType, precisionType, range, precision); });
++}
++
++GCGLfloat GraphicsContextGLThreadedSummit::getTexParameterf(GCGLenum target, GCGLenum pname)
++{
++    if (isContextLost())
++        return { };
++    return sync([&](GraphicsContextGL& gl) { return gl.getTexParameterf(target, pname); });
++}
++
++GCGLint GraphicsContextGLThreadedSummit::getTexParameteri(GCGLenum target, GCGLenum pname)
++{
++    if (isContextLost())
++        return { };
++    return sync([&](GraphicsContextGL& gl) { return gl.getTexParameteri(target, pname); });
++}
++
++void GraphicsContextGLThreadedSummit::getUniformfv(PlatformGLObject program, GCGLint location, std::span<GCGLfloat> value)
++{
++    if (isContextLost())
++        return;
++    sync([&](GraphicsContextGL& gl) { gl.getUniformfv(program, location, value); });
++}
++
++void GraphicsContextGLThreadedSummit::getUniformiv(PlatformGLObject program, GCGLint location, std::span<GCGLint> value)
++{
++    if (isContextLost())
++        return;
++    sync([&](GraphicsContextGL& gl) { gl.getUniformiv(program, location, value); });
++}
++
++void GraphicsContextGLThreadedSummit::getUniformuiv(PlatformGLObject program, GCGLint location, std::span<GCGLuint> value)
++{
++    if (isContextLost())
++        return;
++    sync([&](GraphicsContextGL& gl) { gl.getUniformuiv(program, location, value); });
++}
++
++GCGLsizeiptr GraphicsContextGLThreadedSummit::getVertexAttribOffset(GCGLuint index, GCGLenum pname)
++{
++    if (isContextLost())
++        return { };
++    return sync([&](GraphicsContextGL& gl) { return gl.getVertexAttribOffset(index, pname); });
++}
++
++void GraphicsContextGLThreadedSummit::hint(GCGLenum target, GCGLenum mode)
++{
++    if (isContextLost())
++        return;
++    post([target, mode](GraphicsContextGL& gl) { gl.hint(target, mode); });
++}
++
++GCGLboolean GraphicsContextGLThreadedSummit::isBuffer(PlatformGLObject arg0)
++{
++    if (isContextLost())
++        return { };
++    return sync([&](GraphicsContextGL& gl) { return gl.isBuffer(arg0); });
++}
++
++GCGLboolean GraphicsContextGLThreadedSummit::isEnabled(GCGLenum cap)
++{
++    if (isContextLost())
++        return { };
++    return sync([&](GraphicsContextGL& gl) { return gl.isEnabled(cap); });
++}
++
++GCGLboolean GraphicsContextGLThreadedSummit::isFramebuffer(PlatformGLObject arg0)
++{
++    if (isContextLost())
++        return { };
++    return sync([&](GraphicsContextGL& gl) { return gl.isFramebuffer(arg0); });
++}
++
++GCGLboolean GraphicsContextGLThreadedSummit::isProgram(PlatformGLObject arg0)
++{
++    if (isContextLost())
++        return { };
++    return sync([&](GraphicsContextGL& gl) { return gl.isProgram(arg0); });
++}
++
++GCGLboolean GraphicsContextGLThreadedSummit::isRenderbuffer(PlatformGLObject arg0)
++{
++    if (isContextLost())
++        return { };
++    return sync([&](GraphicsContextGL& gl) { return gl.isRenderbuffer(arg0); });
++}
++
++GCGLboolean GraphicsContextGLThreadedSummit::isShader(PlatformGLObject arg0)
++{
++    if (isContextLost())
++        return { };
++    return sync([&](GraphicsContextGL& gl) { return gl.isShader(arg0); });
++}
++
++GCGLboolean GraphicsContextGLThreadedSummit::isTexture(PlatformGLObject arg0)
++{
++    if (isContextLost())
++        return { };
++    return sync([&](GraphicsContextGL& gl) { return gl.isTexture(arg0); });
++}
++
++void GraphicsContextGLThreadedSummit::lineWidth(GCGLfloat arg0)
++{
++    if (isContextLost())
++        return;
++    post([arg0](GraphicsContextGL& gl) { gl.lineWidth(arg0); });
++}
++
++void GraphicsContextGLThreadedSummit::linkProgram(PlatformGLObject arg0)
++{
++    if (isContextLost())
++        return;
++    post([arg0](GraphicsContextGL& gl) { gl.linkProgram(arg0); });
++}
++
++void GraphicsContextGLThreadedSummit::pixelStorei(GCGLenum pname, GCGLint param)
++{
++    if (isContextLost())
++        return;
++    post([pname, param](GraphicsContextGL& gl) { gl.pixelStorei(pname, param); });
++}
++
++void GraphicsContextGLThreadedSummit::polygonOffset(GCGLfloat factor, GCGLfloat units)
++{
++    if (isContextLost())
++        return;
++    post([factor, units](GraphicsContextGL& gl) { gl.polygonOffset(factor, units); });
++}
++
++void GraphicsContextGLThreadedSummit::renderbufferStorage(GCGLenum target, GCGLenum internalformat, GCGLsizei width, GCGLsizei height)
++{
++    if (isContextLost())
++        return;
++    post([target, internalformat, width, height](GraphicsContextGL& gl) { gl.renderbufferStorage(target, internalformat, width, height); });
++}
++
++void GraphicsContextGLThreadedSummit::sampleCoverage(GCGLclampf value, GCGLboolean invert)
++{
++    if (isContextLost())
++        return;
++    post([value, invert](GraphicsContextGL& gl) { gl.sampleCoverage(value, invert); });
++}
++
++void GraphicsContextGLThreadedSummit::scissor(GCGLint x, GCGLint y, GCGLsizei width, GCGLsizei height)
++{
++    if (isContextLost())
++        return;
++    post([x, y, width, height](GraphicsContextGL& gl) { gl.scissor(x, y, width, height); });
++}
++
++void GraphicsContextGLThreadedSummit::shaderSource(PlatformGLObject arg0, const UTF8CString& arg1)
++{
++    if (isContextLost())
++        return;
++    post([arg0, arg1](GraphicsContextGL& gl) { gl.shaderSource(arg0, arg1); });
++}
++
++void GraphicsContextGLThreadedSummit::stencilFunc(GCGLenum func, GCGLint ref, GCGLuint mask)
++{
++    if (isContextLost())
++        return;
++    post([func, ref, mask](GraphicsContextGL& gl) { gl.stencilFunc(func, ref, mask); });
++}
++
++void GraphicsContextGLThreadedSummit::stencilFuncSeparate(GCGLenum face, GCGLenum func, GCGLint ref, GCGLuint mask)
++{
++    if (isContextLost())
++        return;
++    post([face, func, ref, mask](GraphicsContextGL& gl) { gl.stencilFuncSeparate(face, func, ref, mask); });
++}
++
++void GraphicsContextGLThreadedSummit::stencilMask(GCGLuint mask)
++{
++    if (isContextLost())
++        return;
++    post([mask](GraphicsContextGL& gl) { gl.stencilMask(mask); });
++}
++
++void GraphicsContextGLThreadedSummit::stencilMaskSeparate(GCGLenum face, GCGLuint mask)
++{
++    if (isContextLost())
++        return;
++    post([face, mask](GraphicsContextGL& gl) { gl.stencilMaskSeparate(face, mask); });
++}
++
++void GraphicsContextGLThreadedSummit::stencilOp(GCGLenum fail, GCGLenum zfail, GCGLenum zpass)
++{
++    if (isContextLost())
++        return;
++    post([fail, zfail, zpass](GraphicsContextGL& gl) { gl.stencilOp(fail, zfail, zpass); });
++}
++
++void GraphicsContextGLThreadedSummit::stencilOpSeparate(GCGLenum face, GCGLenum fail, GCGLenum zfail, GCGLenum zpass)
++{
++    if (isContextLost())
++        return;
++    post([face, fail, zfail, zpass](GraphicsContextGL& gl) { gl.stencilOpSeparate(face, fail, zfail, zpass); });
++}
++
++void GraphicsContextGLThreadedSummit::texParameterf(GCGLenum target, GCGLenum pname, GCGLfloat param)
++{
++    if (isContextLost())
++        return;
++    post([target, pname, param](GraphicsContextGL& gl) { gl.texParameterf(target, pname, param); });
++}
++
++void GraphicsContextGLThreadedSummit::texParameteri(GCGLenum target, GCGLenum pname, GCGLint param)
++{
++    if (isContextLost())
++        return;
++    post([target, pname, param](GraphicsContextGL& gl) { gl.texParameteri(target, pname, param); });
++}
++
++void GraphicsContextGLThreadedSummit::uniform1f(GCGLint location, GCGLfloat x)
++{
++    if (isContextLost())
++        return;
++    post([location, x](GraphicsContextGL& gl) { gl.uniform1f(location, x); });
++}
++
++void GraphicsContextGLThreadedSummit::uniform1fv(GCGLint location, std::span<const GCGLfloat> v)
++{
++    if (isContextLost())
++        return;
++    postWithData(v, [location](GraphicsContextGL& gl, std::span<const GCGLfloat> copied) { gl.uniform1fv(location, copied); });
++}
++
++void GraphicsContextGLThreadedSummit::uniform1i(GCGLint location, GCGLint x)
++{
++    if (isContextLost())
++        return;
++    post([location, x](GraphicsContextGL& gl) { gl.uniform1i(location, x); });
++}
++
++void GraphicsContextGLThreadedSummit::uniform1iv(GCGLint location, std::span<const GCGLint> v)
++{
++    if (isContextLost())
++        return;
++    postWithData(v, [location](GraphicsContextGL& gl, std::span<const GCGLint> copied) { gl.uniform1iv(location, copied); });
++}
++
++void GraphicsContextGLThreadedSummit::uniform2f(GCGLint location, GCGLfloat x, GCGLfloat y)
++{
++    if (isContextLost())
++        return;
++    post([location, x, y](GraphicsContextGL& gl) { gl.uniform2f(location, x, y); });
++}
++
++void GraphicsContextGLThreadedSummit::uniform2fv(GCGLint location, std::span<const GCGLfloat> v)
++{
++    if (isContextLost())
++        return;
++    postWithData(v, [location](GraphicsContextGL& gl, std::span<const GCGLfloat> copied) { gl.uniform2fv(location, copied); });
++}
++
++void GraphicsContextGLThreadedSummit::uniform2i(GCGLint location, GCGLint x, GCGLint y)
++{
++    if (isContextLost())
++        return;
++    post([location, x, y](GraphicsContextGL& gl) { gl.uniform2i(location, x, y); });
++}
++
++void GraphicsContextGLThreadedSummit::uniform2iv(GCGLint location, std::span<const GCGLint> v)
++{
++    if (isContextLost())
++        return;
++    postWithData(v, [location](GraphicsContextGL& gl, std::span<const GCGLint> copied) { gl.uniform2iv(location, copied); });
++}
++
++void GraphicsContextGLThreadedSummit::uniform3f(GCGLint location, GCGLfloat x, GCGLfloat y, GCGLfloat z)
++{
++    if (isContextLost())
++        return;
++    post([location, x, y, z](GraphicsContextGL& gl) { gl.uniform3f(location, x, y, z); });
++}
++
++void GraphicsContextGLThreadedSummit::uniform3fv(GCGLint location, std::span<const GCGLfloat> v)
++{
++    if (isContextLost())
++        return;
++    postWithData(v, [location](GraphicsContextGL& gl, std::span<const GCGLfloat> copied) { gl.uniform3fv(location, copied); });
++}
++
++void GraphicsContextGLThreadedSummit::uniform3i(GCGLint location, GCGLint x, GCGLint y, GCGLint z)
++{
++    if (isContextLost())
++        return;
++    post([location, x, y, z](GraphicsContextGL& gl) { gl.uniform3i(location, x, y, z); });
++}
++
++void GraphicsContextGLThreadedSummit::uniform3iv(GCGLint location, std::span<const GCGLint> v)
++{
++    if (isContextLost())
++        return;
++    postWithData(v, [location](GraphicsContextGL& gl, std::span<const GCGLint> copied) { gl.uniform3iv(location, copied); });
++}
++
++void GraphicsContextGLThreadedSummit::uniform4f(GCGLint location, GCGLfloat x, GCGLfloat y, GCGLfloat z, GCGLfloat w)
++{
++    if (isContextLost())
++        return;
++    post([location, x, y, z, w](GraphicsContextGL& gl) { gl.uniform4f(location, x, y, z, w); });
++}
++
++void GraphicsContextGLThreadedSummit::uniform4fv(GCGLint location, std::span<const GCGLfloat> v)
++{
++    if (isContextLost())
++        return;
++    postWithData(v, [location](GraphicsContextGL& gl, std::span<const GCGLfloat> copied) { gl.uniform4fv(location, copied); });
++}
++
++void GraphicsContextGLThreadedSummit::uniform4i(GCGLint location, GCGLint x, GCGLint y, GCGLint z, GCGLint w)
++{
++    if (isContextLost())
++        return;
++    post([location, x, y, z, w](GraphicsContextGL& gl) { gl.uniform4i(location, x, y, z, w); });
++}
++
++void GraphicsContextGLThreadedSummit::uniform4iv(GCGLint location, std::span<const GCGLint> v)
++{
++    if (isContextLost())
++        return;
++    postWithData(v, [location](GraphicsContextGL& gl, std::span<const GCGLint> copied) { gl.uniform4iv(location, copied); });
++}
++
++void GraphicsContextGLThreadedSummit::uniformMatrix2fv(GCGLint location, GCGLboolean transpose, std::span<const GCGLfloat> value)
++{
++    if (isContextLost())
++        return;
++    postWithData(value, [location, transpose](GraphicsContextGL& gl, std::span<const GCGLfloat> copied) { gl.uniformMatrix2fv(location, transpose, copied); });
++}
++
++void GraphicsContextGLThreadedSummit::uniformMatrix3fv(GCGLint location, GCGLboolean transpose, std::span<const GCGLfloat> value)
++{
++    if (isContextLost())
++        return;
++    postWithData(value, [location, transpose](GraphicsContextGL& gl, std::span<const GCGLfloat> copied) { gl.uniformMatrix3fv(location, transpose, copied); });
++}
++
++void GraphicsContextGLThreadedSummit::uniformMatrix4fv(GCGLint location, GCGLboolean transpose, std::span<const GCGLfloat> value)
++{
++    if (isContextLost())
++        return;
++    postWithData(value, [location, transpose](GraphicsContextGL& gl, std::span<const GCGLfloat> copied) { gl.uniformMatrix4fv(location, transpose, copied); });
++}
++
++void GraphicsContextGLThreadedSummit::useProgram(PlatformGLObject arg0)
++{
++    if (isContextLost())
++        return;
++    post([arg0](GraphicsContextGL& gl) { gl.useProgram(arg0); });
++}
++
++void GraphicsContextGLThreadedSummit::validateProgram(PlatformGLObject arg0)
++{
++    if (isContextLost())
++        return;
++    post([arg0](GraphicsContextGL& gl) { gl.validateProgram(arg0); });
++}
++
++void GraphicsContextGLThreadedSummit::vertexAttrib1f(GCGLuint index, GCGLfloat x)
++{
++    if (isContextLost())
++        return;
++    post([index, x](GraphicsContextGL& gl) { gl.vertexAttrib1f(index, x); });
++}
++
++void GraphicsContextGLThreadedSummit::vertexAttrib1fv(GCGLuint index, std::span<const GCGLfloat, 1> values)
++{
++    if (isContextLost())
++        return;
++    post([index, values = copySpanSummit(values)](GraphicsContextGL& gl) { gl.vertexAttrib1fv(index, std::span<const GCGLfloat, 1> { values }); });
++}
++
++void GraphicsContextGLThreadedSummit::vertexAttrib2f(GCGLuint index, GCGLfloat x, GCGLfloat y)
++{
++    if (isContextLost())
++        return;
++    post([index, x, y](GraphicsContextGL& gl) { gl.vertexAttrib2f(index, x, y); });
++}
++
++void GraphicsContextGLThreadedSummit::vertexAttrib2fv(GCGLuint index, std::span<const GCGLfloat, 2> values)
++{
++    if (isContextLost())
++        return;
++    post([index, values = copySpanSummit(values)](GraphicsContextGL& gl) { gl.vertexAttrib2fv(index, std::span<const GCGLfloat, 2> { values }); });
++}
++
++void GraphicsContextGLThreadedSummit::vertexAttrib3f(GCGLuint index, GCGLfloat x, GCGLfloat y, GCGLfloat z)
++{
++    if (isContextLost())
++        return;
++    post([index, x, y, z](GraphicsContextGL& gl) { gl.vertexAttrib3f(index, x, y, z); });
++}
++
++void GraphicsContextGLThreadedSummit::vertexAttrib3fv(GCGLuint index, std::span<const GCGLfloat, 3> values)
++{
++    if (isContextLost())
++        return;
++    post([index, values = copySpanSummit(values)](GraphicsContextGL& gl) { gl.vertexAttrib3fv(index, std::span<const GCGLfloat, 3> { values }); });
++}
++
++void GraphicsContextGLThreadedSummit::vertexAttrib4f(GCGLuint index, GCGLfloat x, GCGLfloat y, GCGLfloat z, GCGLfloat w)
++{
++    if (isContextLost())
++        return;
++    post([index, x, y, z, w](GraphicsContextGL& gl) { gl.vertexAttrib4f(index, x, y, z, w); });
++}
++
++void GraphicsContextGLThreadedSummit::vertexAttrib4fv(GCGLuint index, std::span<const GCGLfloat, 4> values)
++{
++    if (isContextLost())
++        return;
++    post([index, values = copySpanSummit(values)](GraphicsContextGL& gl) { gl.vertexAttrib4fv(index, std::span<const GCGLfloat, 4> { values }); });
++}
++
++void GraphicsContextGLThreadedSummit::vertexAttribPointer(GCGLuint index, GCGLint size, GCGLenum type, GCGLboolean normalized, GCGLsizei stride, GCGLintptr offset)
++{
++    if (isContextLost())
++        return;
++    post([index, size, type, normalized, stride, offset](GraphicsContextGL& gl) { gl.vertexAttribPointer(index, size, type, normalized, stride, offset); });
++}
++
++void GraphicsContextGLThreadedSummit::viewport(GCGLint x, GCGLint y, GCGLsizei width, GCGLsizei height)
++{
++    if (isContextLost())
++        return;
++    post([x, y, width, height](GraphicsContextGL& gl) { gl.viewport(x, y, width, height); });
++}
++
++void GraphicsContextGLThreadedSummit::bufferData(GCGLenum target, GCGLsizeiptr arg1, GCGLenum usage)
++{
++    if (isContextLost())
++        return;
++    post([target, arg1, usage](GraphicsContextGL& gl) { gl.bufferData(target, arg1, usage); });
++}
++
++void GraphicsContextGLThreadedSummit::bufferData(GCGLenum target, std::span<const uint8_t> data, GCGLenum usage)
++{
++    if (isContextLost())
++        return;
++    postWithData(data, [target, usage](GraphicsContextGL& gl, std::span<const uint8_t> copied) { gl.bufferData(target, copied, usage); });
++}
++
++void GraphicsContextGLThreadedSummit::bufferSubData(GCGLenum target, GCGLintptr offset, std::span<const uint8_t> data)
++{
++    if (isContextLost())
++        return;
++    postWithData(data, [target, offset](GraphicsContextGL& gl, std::span<const uint8_t> copied) { gl.bufferSubData(target, offset, copied); });
++}
++
++void GraphicsContextGLThreadedSummit::readPixelsBufferObject(WebCore::IntRect arg0, GCGLenum format, GCGLenum type, GCGLintptr offset, GCGLint alignment, GCGLint rowLength)
++{
++    if (isContextLost())
++        return;
++    post([arg0, format, type, offset, alignment, rowLength](GraphicsContextGL& gl) { gl.readPixelsBufferObject(arg0, format, type, offset, alignment, rowLength); });
++}
++
++void GraphicsContextGLThreadedSummit::texImage2D(GCGLenum target, GCGLint level, GCGLenum internalformat, GCGLsizei width, GCGLsizei height, GCGLint border, GCGLenum format, GCGLenum type, std::span<const uint8_t> pixels)
++{
++    if (isContextLost())
++        return;
++    postWithData(pixels, [target, level, internalformat, width, height, border, format, type](GraphicsContextGL& gl, std::span<const uint8_t> copied) { gl.texImage2D(target, level, internalformat, width, height, border, format, type, copied); });
++}
++
++void GraphicsContextGLThreadedSummit::texImage2D(GCGLenum target, GCGLint level, GCGLenum internalformat, GCGLsizei width, GCGLsizei height, GCGLint border, GCGLenum format, GCGLenum type, GCGLintptr offset)
++{
++    if (isContextLost())
++        return;
++    post([target, level, internalformat, width, height, border, format, type, offset](GraphicsContextGL& gl) { gl.texImage2D(target, level, internalformat, width, height, border, format, type, offset); });
++}
++
++void GraphicsContextGLThreadedSummit::texSubImage2D(GCGLenum target, GCGLint level, GCGLint xoffset, GCGLint yoffset, GCGLsizei width, GCGLsizei height, GCGLenum format, GCGLenum type, std::span<const uint8_t> pixels)
++{
++    if (isContextLost())
++        return;
++    postWithData(pixels, [target, level, xoffset, yoffset, width, height, format, type](GraphicsContextGL& gl, std::span<const uint8_t> copied) { gl.texSubImage2D(target, level, xoffset, yoffset, width, height, format, type, copied); });
++}
++
++void GraphicsContextGLThreadedSummit::texSubImage2D(GCGLenum target, GCGLint level, GCGLint xoffset, GCGLint yoffset, GCGLsizei width, GCGLsizei height, GCGLenum format, GCGLenum type, GCGLintptr offset)
++{
++    if (isContextLost())
++        return;
++    post([target, level, xoffset, yoffset, width, height, format, type, offset](GraphicsContextGL& gl) { gl.texSubImage2D(target, level, xoffset, yoffset, width, height, format, type, offset); });
++}
++
++void GraphicsContextGLThreadedSummit::compressedTexImage2D(GCGLenum target, GCGLint level, GCGLenum internalformat, GCGLsizei width, GCGLsizei height, GCGLint border, std::span<const uint8_t> data)
++{
++    if (isContextLost())
++        return;
++    postWithData(data, [target, level, internalformat, width, height, border](GraphicsContextGL& gl, std::span<const uint8_t> copied) { gl.compressedTexImage2D(target, level, internalformat, width, height, border, copied); });
++}
++
++void GraphicsContextGLThreadedSummit::compressedTexImage2D(GCGLenum target, GCGLint level, GCGLenum internalformat, GCGLsizei width, GCGLsizei height, GCGLint border, GCGLsizei imageSize, GCGLintptr offset)
++{
++    if (isContextLost())
++        return;
++    post([target, level, internalformat, width, height, border, imageSize, offset](GraphicsContextGL& gl) { gl.compressedTexImage2D(target, level, internalformat, width, height, border, imageSize, offset); });
++}
++
++void GraphicsContextGLThreadedSummit::compressedTexSubImage2D(GCGLenum target, GCGLint level, GCGLint xoffset, GCGLint yoffset, GCGLsizei width, GCGLsizei height, GCGLenum format, std::span<const uint8_t> data)
++{
++    if (isContextLost())
++        return;
++    postWithData(data, [target, level, xoffset, yoffset, width, height, format](GraphicsContextGL& gl, std::span<const uint8_t> copied) { gl.compressedTexSubImage2D(target, level, xoffset, yoffset, width, height, format, copied); });
++}
++
++void GraphicsContextGLThreadedSummit::compressedTexSubImage2D(GCGLenum target, GCGLint level, GCGLint xoffset, GCGLint yoffset, GCGLsizei width, GCGLsizei height, GCGLenum format, GCGLsizei imageSize, GCGLintptr offset)
++{
++    if (isContextLost())
++        return;
++    post([target, level, xoffset, yoffset, width, height, format, imageSize, offset](GraphicsContextGL& gl) { gl.compressedTexSubImage2D(target, level, xoffset, yoffset, width, height, format, imageSize, offset); });
++}
++
++void GraphicsContextGLThreadedSummit::drawArraysInstanced(GCGLenum mode, GCGLint first, GCGLsizei count, GCGLsizei primcount)
++{
++    if (isContextLost())
++        return;
++    post([mode, first, count, primcount](GraphicsContextGL& gl) { gl.drawArraysInstanced(mode, first, count, primcount); });
++}
++
++void GraphicsContextGLThreadedSummit::drawElementsInstanced(GCGLenum mode, GCGLsizei count, GCGLenum type, GCGLintptr offset, GCGLsizei primcount)
++{
++    if (isContextLost())
++        return;
++    post([mode, count, type, offset, primcount](GraphicsContextGL& gl) { gl.drawElementsInstanced(mode, count, type, offset, primcount); });
++}
++
++void GraphicsContextGLThreadedSummit::vertexAttribDivisor(GCGLuint index, GCGLuint divisor)
++{
++    if (isContextLost())
++        return;
++    post([index, divisor](GraphicsContextGL& gl) { gl.vertexAttribDivisor(index, divisor); });
++}
++
++PlatformGLObject GraphicsContextGLThreadedSummit::createVertexArray()
++{
++    if (isContextLost())
++        return { };
++    return sync([&](GraphicsContextGL& gl) { return gl.createVertexArray(); });
++}
++
++void GraphicsContextGLThreadedSummit::deleteVertexArray(PlatformGLObject arg0)
++{
++    if (isContextLost())
++        return;
++    post([arg0](GraphicsContextGL& gl) { gl.deleteVertexArray(arg0); });
++}
++
++GCGLboolean GraphicsContextGLThreadedSummit::isVertexArray(PlatformGLObject arg0)
++{
++    if (isContextLost())
++        return { };
++    return sync([&](GraphicsContextGL& gl) { return gl.isVertexArray(arg0); });
++}
++
++void GraphicsContextGLThreadedSummit::bindVertexArray(PlatformGLObject arg0)
++{
++    if (isContextLost())
++        return;
++    post([arg0](GraphicsContextGL& gl) { gl.bindVertexArray(arg0); });
++}
++
++void GraphicsContextGLThreadedSummit::copyBufferSubData(GCGLenum readTarget, GCGLenum writeTarget, GCGLintptr readOffset, GCGLintptr writeOffset, GCGLsizeiptr arg4)
++{
++    if (isContextLost())
++        return;
++    post([readTarget, writeTarget, readOffset, writeOffset, arg4](GraphicsContextGL& gl) { gl.copyBufferSubData(readTarget, writeTarget, readOffset, writeOffset, arg4); });
++}
++
++void GraphicsContextGLThreadedSummit::blitFramebuffer(GCGLint srcX0, GCGLint srcY0, GCGLint srcX1, GCGLint srcY1, GCGLint dstX0, GCGLint dstY0, GCGLint dstX1, GCGLint dstY1, GCGLbitfield mask, GCGLenum filter)
++{
++    if (isContextLost())
++        return;
++    post([srcX0, srcY0, srcX1, srcY1, dstX0, dstY0, dstX1, dstY1, mask, filter](GraphicsContextGL& gl) { gl.blitFramebuffer(srcX0, srcY0, srcX1, srcY1, dstX0, dstY0, dstX1, dstY1, mask, filter); });
++}
++
++void GraphicsContextGLThreadedSummit::framebufferTextureLayer(GCGLenum target, GCGLenum attachment, PlatformGLObject texture, GCGLint level, GCGLint layer)
++{
++    if (isContextLost())
++        return;
++    post([target, attachment, texture, level, layer](GraphicsContextGL& gl) { gl.framebufferTextureLayer(target, attachment, texture, level, layer); });
++}
++
++void GraphicsContextGLThreadedSummit::readBuffer(GCGLenum src)
++{
++    if (isContextLost())
++        return;
++    post([src](GraphicsContextGL& gl) { gl.readBuffer(src); });
++}
++
++void GraphicsContextGLThreadedSummit::renderbufferStorageMultisample(GCGLenum target, GCGLsizei samples, GCGLenum internalformat, GCGLsizei width, GCGLsizei height)
++{
++    if (isContextLost())
++        return;
++    post([target, samples, internalformat, width, height](GraphicsContextGL& gl) { gl.renderbufferStorageMultisample(target, samples, internalformat, width, height); });
++}
++
++void GraphicsContextGLThreadedSummit::texStorage2D(GCGLenum target, GCGLsizei levels, GCGLenum internalformat, GCGLsizei width, GCGLsizei height)
++{
++    if (isContextLost())
++        return;
++    post([target, levels, internalformat, width, height](GraphicsContextGL& gl) { gl.texStorage2D(target, levels, internalformat, width, height); });
++}
++
++void GraphicsContextGLThreadedSummit::texStorage3D(GCGLenum target, GCGLsizei levels, GCGLenum internalformat, GCGLsizei width, GCGLsizei height, GCGLsizei depth)
++{
++    if (isContextLost())
++        return;
++    post([target, levels, internalformat, width, height, depth](GraphicsContextGL& gl) { gl.texStorage3D(target, levels, internalformat, width, height, depth); });
++}
++
++void GraphicsContextGLThreadedSummit::texImage3D(GCGLenum target, GCGLint level, GCGLint internalformat, GCGLsizei width, GCGLsizei height, GCGLsizei depth, GCGLint border, GCGLenum format, GCGLenum type, std::span<const uint8_t> pixels)
++{
++    if (isContextLost())
++        return;
++    postWithData(pixels, [target, level, internalformat, width, height, depth, border, format, type](GraphicsContextGL& gl, std::span<const uint8_t> copied) { gl.texImage3D(target, level, internalformat, width, height, depth, border, format, type, copied); });
++}
++
++void GraphicsContextGLThreadedSummit::texImage3D(GCGLenum target, GCGLint level, GCGLint internalformat, GCGLsizei width, GCGLsizei height, GCGLsizei depth, GCGLint border, GCGLenum format, GCGLenum type, GCGLintptr offset)
++{
++    if (isContextLost())
++        return;
++    post([target, level, internalformat, width, height, depth, border, format, type, offset](GraphicsContextGL& gl) { gl.texImage3D(target, level, internalformat, width, height, depth, border, format, type, offset); });
++}
++
++void GraphicsContextGLThreadedSummit::texSubImage3D(GCGLenum target, GCGLint level, GCGLint xoffset, GCGLint yoffset, GCGLint zoffset, GCGLsizei width, GCGLsizei height, GCGLsizei depth, GCGLenum format, GCGLenum type, std::span<const uint8_t> pixels)
++{
++    if (isContextLost())
++        return;
++    postWithData(pixels, [target, level, xoffset, yoffset, zoffset, width, height, depth, format, type](GraphicsContextGL& gl, std::span<const uint8_t> copied) { gl.texSubImage3D(target, level, xoffset, yoffset, zoffset, width, height, depth, format, type, copied); });
++}
++
++void GraphicsContextGLThreadedSummit::texSubImage3D(GCGLenum target, GCGLint level, GCGLint xoffset, GCGLint yoffset, GCGLint zoffset, GCGLsizei width, GCGLsizei height, GCGLsizei depth, GCGLenum format, GCGLenum type, GCGLintptr offset)
++{
++    if (isContextLost())
++        return;
++    post([target, level, xoffset, yoffset, zoffset, width, height, depth, format, type, offset](GraphicsContextGL& gl) { gl.texSubImage3D(target, level, xoffset, yoffset, zoffset, width, height, depth, format, type, offset); });
++}
++
++void GraphicsContextGLThreadedSummit::copyTexSubImage3D(GCGLenum target, GCGLint level, GCGLint xoffset, GCGLint yoffset, GCGLint zoffset, GCGLint x, GCGLint y, GCGLsizei width, GCGLsizei height)
++{
++    if (isContextLost())
++        return;
++    post([target, level, xoffset, yoffset, zoffset, x, y, width, height](GraphicsContextGL& gl) { gl.copyTexSubImage3D(target, level, xoffset, yoffset, zoffset, x, y, width, height); });
++}
++
++void GraphicsContextGLThreadedSummit::compressedTexImage3D(GCGLenum target, GCGLint level, GCGLenum internalformat, GCGLsizei width, GCGLsizei height, GCGLsizei depth, GCGLint border, std::span<const uint8_t> data)
++{
++    if (isContextLost())
++        return;
++    postWithData(data, [target, level, internalformat, width, height, depth, border](GraphicsContextGL& gl, std::span<const uint8_t> copied) { gl.compressedTexImage3D(target, level, internalformat, width, height, depth, border, copied); });
++}
++
++void GraphicsContextGLThreadedSummit::compressedTexImage3D(GCGLenum target, GCGLint level, GCGLenum internalformat, GCGLsizei width, GCGLsizei height, GCGLsizei depth, GCGLint border, GCGLsizei imageSize, GCGLintptr offset)
++{
++    if (isContextLost())
++        return;
++    post([target, level, internalformat, width, height, depth, border, imageSize, offset](GraphicsContextGL& gl) { gl.compressedTexImage3D(target, level, internalformat, width, height, depth, border, imageSize, offset); });
++}
++
++void GraphicsContextGLThreadedSummit::compressedTexSubImage3D(GCGLenum target, GCGLint level, GCGLint xoffset, GCGLint yoffset, GCGLint zoffset, GCGLsizei width, GCGLsizei height, GCGLsizei depth, GCGLenum format, std::span<const uint8_t> data)
++{
++    if (isContextLost())
++        return;
++    postWithData(data, [target, level, xoffset, yoffset, zoffset, width, height, depth, format](GraphicsContextGL& gl, std::span<const uint8_t> copied) { gl.compressedTexSubImage3D(target, level, xoffset, yoffset, zoffset, width, height, depth, format, copied); });
++}
++
++void GraphicsContextGLThreadedSummit::compressedTexSubImage3D(GCGLenum target, GCGLint level, GCGLint xoffset, GCGLint yoffset, GCGLint zoffset, GCGLsizei width, GCGLsizei height, GCGLsizei depth, GCGLenum format, GCGLsizei imageSize, GCGLintptr offset)
++{
++    if (isContextLost())
++        return;
++    post([target, level, xoffset, yoffset, zoffset, width, height, depth, format, imageSize, offset](GraphicsContextGL& gl) { gl.compressedTexSubImage3D(target, level, xoffset, yoffset, zoffset, width, height, depth, format, imageSize, offset); });
++}
++
++GCGLint GraphicsContextGLThreadedSummit::getFragDataLocation(PlatformGLObject program, const UTF8CString& name)
++{
++    if (isContextLost())
++        return { };
++    return sync([&](GraphicsContextGL& gl) { return gl.getFragDataLocation(program, name); });
++}
++
++void GraphicsContextGLThreadedSummit::uniform1ui(GCGLint location, GCGLuint v0)
++{
++    if (isContextLost())
++        return;
++    post([location, v0](GraphicsContextGL& gl) { gl.uniform1ui(location, v0); });
++}
++
++void GraphicsContextGLThreadedSummit::uniform2ui(GCGLint location, GCGLuint v0, GCGLuint v1)
++{
++    if (isContextLost())
++        return;
++    post([location, v0, v1](GraphicsContextGL& gl) { gl.uniform2ui(location, v0, v1); });
++}
++
++void GraphicsContextGLThreadedSummit::uniform3ui(GCGLint location, GCGLuint v0, GCGLuint v1, GCGLuint v2)
++{
++    if (isContextLost())
++        return;
++    post([location, v0, v1, v2](GraphicsContextGL& gl) { gl.uniform3ui(location, v0, v1, v2); });
++}
++
++void GraphicsContextGLThreadedSummit::uniform4ui(GCGLint location, GCGLuint v0, GCGLuint v1, GCGLuint v2, GCGLuint v3)
++{
++    if (isContextLost())
++        return;
++    post([location, v0, v1, v2, v3](GraphicsContextGL& gl) { gl.uniform4ui(location, v0, v1, v2, v3); });
++}
++
++void GraphicsContextGLThreadedSummit::uniform1uiv(GCGLint location, std::span<const GCGLuint> data)
++{
++    if (isContextLost())
++        return;
++    postWithData(data, [location](GraphicsContextGL& gl, std::span<const GCGLuint> copied) { gl.uniform1uiv(location, copied); });
++}
++
++void GraphicsContextGLThreadedSummit::uniform2uiv(GCGLint location, std::span<const GCGLuint> data)
++{
++    if (isContextLost())
++        return;
++    postWithData(data, [location](GraphicsContextGL& gl, std::span<const GCGLuint> copied) { gl.uniform2uiv(location, copied); });
++}
++
++void GraphicsContextGLThreadedSummit::uniform3uiv(GCGLint location, std::span<const GCGLuint> data)
++{
++    if (isContextLost())
++        return;
++    postWithData(data, [location](GraphicsContextGL& gl, std::span<const GCGLuint> copied) { gl.uniform3uiv(location, copied); });
++}
++
++void GraphicsContextGLThreadedSummit::uniform4uiv(GCGLint location, std::span<const GCGLuint> data)
++{
++    if (isContextLost())
++        return;
++    postWithData(data, [location](GraphicsContextGL& gl, std::span<const GCGLuint> copied) { gl.uniform4uiv(location, copied); });
++}
++
++void GraphicsContextGLThreadedSummit::uniformMatrix2x3fv(GCGLint location, GCGLboolean transpose, std::span<const GCGLfloat> data)
++{
++    if (isContextLost())
++        return;
++    postWithData(data, [location, transpose](GraphicsContextGL& gl, std::span<const GCGLfloat> copied) { gl.uniformMatrix2x3fv(location, transpose, copied); });
++}
++
++void GraphicsContextGLThreadedSummit::uniformMatrix3x2fv(GCGLint location, GCGLboolean transpose, std::span<const GCGLfloat> data)
++{
++    if (isContextLost())
++        return;
++    postWithData(data, [location, transpose](GraphicsContextGL& gl, std::span<const GCGLfloat> copied) { gl.uniformMatrix3x2fv(location, transpose, copied); });
++}
++
++void GraphicsContextGLThreadedSummit::uniformMatrix2x4fv(GCGLint location, GCGLboolean transpose, std::span<const GCGLfloat> data)
++{
++    if (isContextLost())
++        return;
++    postWithData(data, [location, transpose](GraphicsContextGL& gl, std::span<const GCGLfloat> copied) { gl.uniformMatrix2x4fv(location, transpose, copied); });
++}
++
++void GraphicsContextGLThreadedSummit::uniformMatrix4x2fv(GCGLint location, GCGLboolean transpose, std::span<const GCGLfloat> data)
++{
++    if (isContextLost())
++        return;
++    postWithData(data, [location, transpose](GraphicsContextGL& gl, std::span<const GCGLfloat> copied) { gl.uniformMatrix4x2fv(location, transpose, copied); });
++}
++
++void GraphicsContextGLThreadedSummit::uniformMatrix3x4fv(GCGLint location, GCGLboolean transpose, std::span<const GCGLfloat> data)
++{
++    if (isContextLost())
++        return;
++    postWithData(data, [location, transpose](GraphicsContextGL& gl, std::span<const GCGLfloat> copied) { gl.uniformMatrix3x4fv(location, transpose, copied); });
++}
++
++void GraphicsContextGLThreadedSummit::uniformMatrix4x3fv(GCGLint location, GCGLboolean transpose, std::span<const GCGLfloat> data)
++{
++    if (isContextLost())
++        return;
++    postWithData(data, [location, transpose](GraphicsContextGL& gl, std::span<const GCGLfloat> copied) { gl.uniformMatrix4x3fv(location, transpose, copied); });
++}
++
++void GraphicsContextGLThreadedSummit::vertexAttribI4i(GCGLuint index, GCGLint x, GCGLint y, GCGLint z, GCGLint w)
++{
++    if (isContextLost())
++        return;
++    post([index, x, y, z, w](GraphicsContextGL& gl) { gl.vertexAttribI4i(index, x, y, z, w); });
++}
++
++void GraphicsContextGLThreadedSummit::vertexAttribI4iv(GCGLuint index, std::span<const GCGLint, 4> values)
++{
++    if (isContextLost())
++        return;
++    post([index, values = copySpanSummit(values)](GraphicsContextGL& gl) { gl.vertexAttribI4iv(index, std::span<const GCGLint, 4> { values }); });
++}
++
++void GraphicsContextGLThreadedSummit::vertexAttribI4ui(GCGLuint index, GCGLuint x, GCGLuint y, GCGLuint z, GCGLuint w)
++{
++    if (isContextLost())
++        return;
++    post([index, x, y, z, w](GraphicsContextGL& gl) { gl.vertexAttribI4ui(index, x, y, z, w); });
++}
++
++void GraphicsContextGLThreadedSummit::vertexAttribI4uiv(GCGLuint index, std::span<const GCGLuint, 4> values)
++{
++    if (isContextLost())
++        return;
++    post([index, values = copySpanSummit(values)](GraphicsContextGL& gl) { gl.vertexAttribI4uiv(index, std::span<const GCGLuint, 4> { values }); });
++}
++
++void GraphicsContextGLThreadedSummit::vertexAttribIPointer(GCGLuint index, GCGLint size, GCGLenum type, GCGLsizei stride, GCGLintptr offset)
++{
++    if (isContextLost())
++        return;
++    post([index, size, type, stride, offset](GraphicsContextGL& gl) { gl.vertexAttribIPointer(index, size, type, stride, offset); });
++}
++
++void GraphicsContextGLThreadedSummit::drawRangeElements(GCGLenum mode, GCGLuint start, GCGLuint end, GCGLsizei count, GCGLenum type, GCGLintptr offset)
++{
++    if (isContextLost())
++        return;
++    post([mode, start, end, count, type, offset](GraphicsContextGL& gl) { gl.drawRangeElements(mode, start, end, count, type, offset); });
++}
++
++void GraphicsContextGLThreadedSummit::clearBufferiv(GCGLenum buffer, GCGLint drawbuffer, std::span<const GCGLint> values)
++{
++    if (isContextLost())
++        return;
++    postWithData(values, [buffer, drawbuffer](GraphicsContextGL& gl, std::span<const GCGLint> copied) { gl.clearBufferiv(buffer, drawbuffer, copied); });
++}
++
++void GraphicsContextGLThreadedSummit::clearBufferuiv(GCGLenum buffer, GCGLint drawbuffer, std::span<const GCGLuint> values)
++{
++    if (isContextLost())
++        return;
++    postWithData(values, [buffer, drawbuffer](GraphicsContextGL& gl, std::span<const GCGLuint> copied) { gl.clearBufferuiv(buffer, drawbuffer, copied); });
++}
++
++void GraphicsContextGLThreadedSummit::clearBufferfv(GCGLenum buffer, GCGLint drawbuffer, std::span<const GCGLfloat> values)
++{
++    if (isContextLost())
++        return;
++    postWithData(values, [buffer, drawbuffer](GraphicsContextGL& gl, std::span<const GCGLfloat> copied) { gl.clearBufferfv(buffer, drawbuffer, copied); });
++}
++
++void GraphicsContextGLThreadedSummit::clearBufferfi(GCGLenum buffer, GCGLint drawbuffer, GCGLfloat depth, GCGLint stencil)
++{
++    if (isContextLost())
++        return;
++    post([buffer, drawbuffer, depth, stencil](GraphicsContextGL& gl) { gl.clearBufferfi(buffer, drawbuffer, depth, stencil); });
++}
++
++PlatformGLObject GraphicsContextGLThreadedSummit::createQuery()
++{
++    if (isContextLost())
++        return { };
++    return sync([&](GraphicsContextGL& gl) { return gl.createQuery(); });
++}
++
++void GraphicsContextGLThreadedSummit::deleteQuery(PlatformGLObject query)
++{
++    if (isContextLost())
++        return;
++    post([query](GraphicsContextGL& gl) { gl.deleteQuery(query); });
++}
++
++GCGLboolean GraphicsContextGLThreadedSummit::isQuery(PlatformGLObject query)
++{
++    if (isContextLost())
++        return { };
++    return sync([&](GraphicsContextGL& gl) { return gl.isQuery(query); });
++}
++
++void GraphicsContextGLThreadedSummit::beginQuery(GCGLenum target, PlatformGLObject query)
++{
++    if (isContextLost())
++        return;
++    post([target, query](GraphicsContextGL& gl) { gl.beginQuery(target, query); });
++}
++
++void GraphicsContextGLThreadedSummit::endQuery(GCGLenum target)
++{
++    if (isContextLost())
++        return;
++    post([target](GraphicsContextGL& gl) { gl.endQuery(target); });
++}
++
++GCGLint GraphicsContextGLThreadedSummit::getQuery(GCGLenum target, GCGLenum pname)
++{
++    if (isContextLost())
++        return { };
++    return sync([&](GraphicsContextGL& gl) { return gl.getQuery(target, pname); });
++}
++
++GCGLuint GraphicsContextGLThreadedSummit::getQueryObjectui(PlatformGLObject query, GCGLenum pname)
++{
++    if (isContextLost())
++        return { };
++    return sync([&](GraphicsContextGL& gl) { return gl.getQueryObjectui(query, pname); });
++}
++
++PlatformGLObject GraphicsContextGLThreadedSummit::createSampler()
++{
++    if (isContextLost())
++        return { };
++    return sync([&](GraphicsContextGL& gl) { return gl.createSampler(); });
++}
++
++void GraphicsContextGLThreadedSummit::deleteSampler(PlatformGLObject sampler)
++{
++    if (isContextLost())
++        return;
++    post([sampler](GraphicsContextGL& gl) { gl.deleteSampler(sampler); });
++}
++
++GCGLboolean GraphicsContextGLThreadedSummit::isSampler(PlatformGLObject sampler)
++{
++    if (isContextLost())
++        return { };
++    return sync([&](GraphicsContextGL& gl) { return gl.isSampler(sampler); });
++}
++
++void GraphicsContextGLThreadedSummit::bindSampler(GCGLuint unit, PlatformGLObject sampler)
++{
++    if (isContextLost())
++        return;
++    post([unit, sampler](GraphicsContextGL& gl) { gl.bindSampler(unit, sampler); });
++}
++
++void GraphicsContextGLThreadedSummit::samplerParameteri(PlatformGLObject sampler, GCGLenum pname, GCGLint param)
++{
++    if (isContextLost())
++        return;
++    post([sampler, pname, param](GraphicsContextGL& gl) { gl.samplerParameteri(sampler, pname, param); });
++}
++
++void GraphicsContextGLThreadedSummit::samplerParameterf(PlatformGLObject sampler, GCGLenum pname, GCGLfloat param)
++{
++    if (isContextLost())
++        return;
++    post([sampler, pname, param](GraphicsContextGL& gl) { gl.samplerParameterf(sampler, pname, param); });
++}
++
++GCGLfloat GraphicsContextGLThreadedSummit::getSamplerParameterf(PlatformGLObject sampler, GCGLenum pname)
++{
++    if (isContextLost())
++        return { };
++    return sync([&](GraphicsContextGL& gl) { return gl.getSamplerParameterf(sampler, pname); });
++}
++
++GCGLint GraphicsContextGLThreadedSummit::getSamplerParameteri(PlatformGLObject sampler, GCGLenum pname)
++{
++    if (isContextLost())
++        return { };
++    return sync([&](GraphicsContextGL& gl) { return gl.getSamplerParameteri(sampler, pname); });
++}
++
++GCGLsync GraphicsContextGLThreadedSummit::fenceSync(GCGLenum condition, GCGLbitfield flags)
++{
++    if (isContextLost())
++        return { };
++    return sync([&](GraphicsContextGL& gl) { return gl.fenceSync(condition, flags); });
++}
++
++GCGLboolean GraphicsContextGLThreadedSummit::isSync(GCGLsync arg0)
++{
++    if (isContextLost())
++        return { };
++    return sync([&](GraphicsContextGL& gl) { return gl.isSync(arg0); });
++}
++
++void GraphicsContextGLThreadedSummit::deleteSync(GCGLsync arg0)
++{
++    if (isContextLost())
++        return;
++    post([arg0](GraphicsContextGL& gl) { gl.deleteSync(arg0); });
++}
++
++GCGLenum GraphicsContextGLThreadedSummit::clientWaitSync(GCGLsync arg0, GCGLbitfield flags, GCGLuint64 timeout)
++{
++    if (isContextLost())
++        return { };
++    return sync([&](GraphicsContextGL& gl) { return gl.clientWaitSync(arg0, flags, timeout); });
++}
++
++void GraphicsContextGLThreadedSummit::waitSync(GCGLsync arg0, GCGLbitfield flags, GCGLint64 timeout)
++{
++    if (isContextLost())
++        return;
++    post([arg0, flags, timeout](GraphicsContextGL& gl) { gl.waitSync(arg0, flags, timeout); });
++}
++
++GCGLint GraphicsContextGLThreadedSummit::getSynci(GCGLsync arg0, GCGLenum pname)
++{
++    if (isContextLost())
++        return { };
++    return sync([&](GraphicsContextGL& gl) { return gl.getSynci(arg0, pname); });
++}
++
++PlatformGLObject GraphicsContextGLThreadedSummit::createTransformFeedback()
++{
++    if (isContextLost())
++        return { };
++    return sync([&](GraphicsContextGL& gl) { return gl.createTransformFeedback(); });
++}
++
++void GraphicsContextGLThreadedSummit::deleteTransformFeedback(PlatformGLObject id)
++{
++    if (isContextLost())
++        return;
++    post([id](GraphicsContextGL& gl) { gl.deleteTransformFeedback(id); });
++}
++
++GCGLboolean GraphicsContextGLThreadedSummit::isTransformFeedback(PlatformGLObject id)
++{
++    if (isContextLost())
++        return { };
++    return sync([&](GraphicsContextGL& gl) { return gl.isTransformFeedback(id); });
++}
++
++void GraphicsContextGLThreadedSummit::bindTransformFeedback(GCGLenum target, PlatformGLObject id)
++{
++    if (isContextLost())
++        return;
++    post([target, id](GraphicsContextGL& gl) { gl.bindTransformFeedback(target, id); });
++}
++
++void GraphicsContextGLThreadedSummit::beginTransformFeedback(GCGLenum primitiveMode)
++{
++    if (isContextLost())
++        return;
++    post([primitiveMode](GraphicsContextGL& gl) { gl.beginTransformFeedback(primitiveMode); });
++}
++
++void GraphicsContextGLThreadedSummit::endTransformFeedback()
++{
++    if (isContextLost())
++        return;
++    post([](GraphicsContextGL& gl) { gl.endTransformFeedback(); });
++}
++
++void GraphicsContextGLThreadedSummit::transformFeedbackVaryings(PlatformGLObject program, const Vector<UTF8CString>& varyings, GCGLenum bufferMode)
++{
++    if (isContextLost())
++        return;
++    post([program, varyings, bufferMode](GraphicsContextGL& gl) { gl.transformFeedbackVaryings(program, varyings, bufferMode); });
++}
++
++std::optional<WebCore::GCGLTransformFeedbackActiveInfo> GraphicsContextGLThreadedSummit::getTransformFeedbackVarying(PlatformGLObject program, GCGLuint index)
++{
++    if (isContextLost())
++        return { };
++    return sync([&](GraphicsContextGL& gl) { return gl.getTransformFeedbackVarying(program, index); });
++}
++
++void GraphicsContextGLThreadedSummit::pauseTransformFeedback()
++{
++    if (isContextLost())
++        return;
++    post([](GraphicsContextGL& gl) { gl.pauseTransformFeedback(); });
++}
++
++void GraphicsContextGLThreadedSummit::resumeTransformFeedback()
++{
++    if (isContextLost())
++        return;
++    post([](GraphicsContextGL& gl) { gl.resumeTransformFeedback(); });
++}
++
++void GraphicsContextGLThreadedSummit::bindBufferBase(GCGLenum target, GCGLuint index, PlatformGLObject buffer)
++{
++    if (isContextLost())
++        return;
++    post([target, index, buffer](GraphicsContextGL& gl) { gl.bindBufferBase(target, index, buffer); });
++}
++
++void GraphicsContextGLThreadedSummit::bindBufferRange(GCGLenum target, GCGLuint index, PlatformGLObject buffer, GCGLintptr offset, GCGLsizeiptr arg4)
++{
++    if (isContextLost())
++        return;
++    post([target, index, buffer, offset, arg4](GraphicsContextGL& gl) { gl.bindBufferRange(target, index, buffer, offset, arg4); });
++}
++
++GCGLuint GraphicsContextGLThreadedSummit::getUniformBlockIndex(PlatformGLObject program, const UTF8CString& uniformBlockName)
++{
++    if (isContextLost())
++        return { };
++    return sync([&](GraphicsContextGL& gl) { return gl.getUniformBlockIndex(program, uniformBlockName); });
++}
++
++UTF8CString GraphicsContextGLThreadedSummit::getActiveUniformBlockName(PlatformGLObject program, GCGLuint uniformBlockIndex)
++{
++    if (isContextLost())
++        return { };
++    return sync([&](GraphicsContextGL& gl) { return gl.getActiveUniformBlockName(program, uniformBlockIndex); });
++}
++
++void GraphicsContextGLThreadedSummit::uniformBlockBinding(PlatformGLObject program, GCGLuint uniformBlockIndex, GCGLuint uniformBlockBinding)
++{
++    if (isContextLost())
++        return;
++    post([program, uniformBlockIndex, uniformBlockBinding](GraphicsContextGL& gl) { gl.uniformBlockBinding(program, uniformBlockIndex, uniformBlockBinding); });
++}
++
++void GraphicsContextGLThreadedSummit::getActiveUniformBlockiv(PlatformGLObject program, GCGLuint uniformBlockIndex, GCGLenum pname, std::span<GCGLint> params)
++{
++    if (isContextLost())
++        return;
++    sync([&](GraphicsContextGL& gl) { gl.getActiveUniformBlockiv(program, uniformBlockIndex, pname, params); });
++}
++
++UTF8CString GraphicsContextGLThreadedSummit::getTranslatedShaderSourceANGLE(PlatformGLObject arg0)
++{
++    if (isContextLost())
++        return { };
++    return sync([&](GraphicsContextGL& gl) { return gl.getTranslatedShaderSourceANGLE(arg0); });
++}
++
++PlatformGLObject GraphicsContextGLThreadedSummit::createQueryEXT()
++{
++    if (isContextLost())
++        return { };
++    return sync([&](GraphicsContextGL& gl) { return gl.createQueryEXT(); });
++}
++
++void GraphicsContextGLThreadedSummit::deleteQueryEXT(PlatformGLObject query)
++{
++    if (isContextLost())
++        return;
++    post([query](GraphicsContextGL& gl) { gl.deleteQueryEXT(query); });
++}
++
++GCGLboolean GraphicsContextGLThreadedSummit::isQueryEXT(PlatformGLObject query)
++{
++    if (isContextLost())
++        return { };
++    return sync([&](GraphicsContextGL& gl) { return gl.isQueryEXT(query); });
++}
++
++void GraphicsContextGLThreadedSummit::beginQueryEXT(GCGLenum target, PlatformGLObject query)
++{
++    if (isContextLost())
++        return;
++    post([target, query](GraphicsContextGL& gl) { gl.beginQueryEXT(target, query); });
++}
++
++void GraphicsContextGLThreadedSummit::endQueryEXT(GCGLenum target)
++{
++    if (isContextLost())
++        return;
++    post([target](GraphicsContextGL& gl) { gl.endQueryEXT(target); });
++}
++
++void GraphicsContextGLThreadedSummit::queryCounterEXT(PlatformGLObject query, GCGLenum target)
++{
++    if (isContextLost())
++        return;
++    post([query, target](GraphicsContextGL& gl) { gl.queryCounterEXT(query, target); });
++}
++
++GCGLint GraphicsContextGLThreadedSummit::getQueryiEXT(GCGLenum target, GCGLenum pname)
++{
++    if (isContextLost())
++        return { };
++    return sync([&](GraphicsContextGL& gl) { return gl.getQueryiEXT(target, pname); });
++}
++
++GCGLint GraphicsContextGLThreadedSummit::getQueryObjectiEXT(PlatformGLObject query, GCGLenum pname)
++{
++    if (isContextLost())
++        return { };
++    return sync([&](GraphicsContextGL& gl) { return gl.getQueryObjectiEXT(query, pname); });
++}
++
++GCGLuint64 GraphicsContextGLThreadedSummit::getQueryObjectui64EXT(PlatformGLObject query, GCGLenum pname)
++{
++    if (isContextLost())
++        return { };
++    return sync([&](GraphicsContextGL& gl) { return gl.getQueryObjectui64EXT(query, pname); });
++}
++
++GCGLint64 GraphicsContextGLThreadedSummit::getInteger64EXT(GCGLenum pname)
++{
++    if (isContextLost())
++        return { };
++    return sync([&](GraphicsContextGL& gl) { return gl.getInteger64EXT(pname); });
++}
++
++void GraphicsContextGLThreadedSummit::enableiOES(GCGLenum target, GCGLuint index)
++{
++    if (isContextLost())
++        return;
++    post([target, index](GraphicsContextGL& gl) { gl.enableiOES(target, index); });
++}
++
++void GraphicsContextGLThreadedSummit::disableiOES(GCGLenum target, GCGLuint index)
++{
++    if (isContextLost())
++        return;
++    post([target, index](GraphicsContextGL& gl) { gl.disableiOES(target, index); });
++}
++
++void GraphicsContextGLThreadedSummit::blendEquationiOES(GCGLuint buf, GCGLenum mode)
++{
++    if (isContextLost())
++        return;
++    post([buf, mode](GraphicsContextGL& gl) { gl.blendEquationiOES(buf, mode); });
++}
++
++void GraphicsContextGLThreadedSummit::blendEquationSeparateiOES(GCGLuint buf, GCGLenum modeRGB, GCGLenum modeAlpha)
++{
++    if (isContextLost())
++        return;
++    post([buf, modeRGB, modeAlpha](GraphicsContextGL& gl) { gl.blendEquationSeparateiOES(buf, modeRGB, modeAlpha); });
++}
++
++void GraphicsContextGLThreadedSummit::blendFunciOES(GCGLuint buf, GCGLenum src, GCGLenum dst)
++{
++    if (isContextLost())
++        return;
++    post([buf, src, dst](GraphicsContextGL& gl) { gl.blendFunciOES(buf, src, dst); });
++}
++
++void GraphicsContextGLThreadedSummit::blendFuncSeparateiOES(GCGLuint buf, GCGLenum srcRGB, GCGLenum dstRGB, GCGLenum srcAlpha, GCGLenum dstAlpha)
++{
++    if (isContextLost())
++        return;
++    post([buf, srcRGB, dstRGB, srcAlpha, dstAlpha](GraphicsContextGL& gl) { gl.blendFuncSeparateiOES(buf, srcRGB, dstRGB, srcAlpha, dstAlpha); });
++}
++
++void GraphicsContextGLThreadedSummit::colorMaskiOES(GCGLuint buf, GCGLboolean red, GCGLboolean green, GCGLboolean blue, GCGLboolean alpha)
++{
++    if (isContextLost())
++        return;
++    post([buf, red, green, blue, alpha](GraphicsContextGL& gl) { gl.colorMaskiOES(buf, red, green, blue, alpha); });
++}
++
++void GraphicsContextGLThreadedSummit::drawArraysInstancedBaseInstanceANGLE(GCGLenum mode, GCGLint first, GCGLsizei count, GCGLsizei instanceCount, GCGLuint baseInstance)
++{
++    if (isContextLost())
++        return;
++    post([mode, first, count, instanceCount, baseInstance](GraphicsContextGL& gl) { gl.drawArraysInstancedBaseInstanceANGLE(mode, first, count, instanceCount, baseInstance); });
++}
++
++void GraphicsContextGLThreadedSummit::drawElementsInstancedBaseVertexBaseInstanceANGLE(GCGLenum mode, GCGLsizei count, GCGLenum type, GCGLintptr offset, GCGLsizei instanceCount, GCGLint baseVertex, GCGLuint baseInstance)
++{
++    if (isContextLost())
++        return;
++    post([mode, count, type, offset, instanceCount, baseVertex, baseInstance](GraphicsContextGL& gl) { gl.drawElementsInstancedBaseVertexBaseInstanceANGLE(mode, count, type, offset, instanceCount, baseVertex, baseInstance); });
++}
++
++void GraphicsContextGLThreadedSummit::clipControlEXT(GCGLenum origin, GCGLenum depth)
++{
++    if (isContextLost())
++        return;
++    post([origin, depth](GraphicsContextGL& gl) { gl.clipControlEXT(origin, depth); });
++}
++
++void GraphicsContextGLThreadedSummit::provokingVertexANGLE(GCGLenum provokeMode)
++{
++    if (isContextLost())
++        return;
++    post([provokeMode](GraphicsContextGL& gl) { gl.provokingVertexANGLE(provokeMode); });
++}
++
++void GraphicsContextGLThreadedSummit::polygonModeANGLE(GCGLenum face, GCGLenum mode)
++{
++    if (isContextLost())
++        return;
++    post([face, mode](GraphicsContextGL& gl) { gl.polygonModeANGLE(face, mode); });
++}
++
++void GraphicsContextGLThreadedSummit::polygonOffsetClampEXT(GCGLfloat factor, GCGLfloat units, GCGLfloat clamp)
++{
++    if (isContextLost())
++        return;
++    post([factor, units, clamp](GraphicsContextGL& gl) { gl.polygonOffsetClampEXT(factor, units, clamp); });
++}
++
++void GraphicsContextGLThreadedSummit::renderbufferStorageMultisampleANGLE(GCGLenum target, GCGLsizei samples, GCGLenum internalformat, GCGLsizei width, GCGLsizei height)
++{
++    if (isContextLost())
++        return;
++    post([target, samples, internalformat, width, height](GraphicsContextGL& gl) { gl.renderbufferStorageMultisampleANGLE(target, samples, internalformat, width, height); });
++}
++
++void GraphicsContextGLThreadedSummit::getInternalformativ(GCGLenum target, GCGLenum internalformat, GCGLenum pname, std::span<GCGLint> params)
++{
++    if (isContextLost())
++        return;
++    sync([&](GraphicsContextGL& gl) { gl.getInternalformativ(target, internalformat, pname, params); });
++}
++
++#if ENABLE(WEBXR)
++
++GCGLExternalImage GraphicsContextGLThreadedSummit::createExternalImage(WebCore::GraphicsContextGL::ExternalImageSource&& arg0, GCGLenum internalFormat, GCGLint layer)
++{
++    if (isContextLost())
++        return { };
++    return sync([&](GraphicsContextGL& gl) { return gl.createExternalImage(arg0, internalFormat, layer); });
++}
++
++void GraphicsContextGLThreadedSummit::deleteExternalImage(GCGLExternalImage handle)
++{
++    if (isContextLost())
++        return;
++    post([handle](GraphicsContextGL& gl) { gl.deleteExternalImage(handle); });
++}
++
++void GraphicsContextGLThreadedSummit::bindExternalImage(GCGLenum target, GCGLExternalImage arg1)
++{
++    if (isContextLost())
++        return;
++    post([target, arg1](GraphicsContextGL& gl) { gl.bindExternalImage(target, arg1); });
++}
++
++GCGLExternalSync GraphicsContextGLThreadedSummit::createExternalSync(WebCore::GraphicsContextGL::ExternalSyncSource&& arg0)
++{
++    if (isContextLost())
++        return { };
++    return sync([&](GraphicsContextGL& gl) { return gl.createExternalSync(arg0); });
++}
++
++void GraphicsContextGLThreadedSummit::deleteExternalSync(GCGLExternalSync arg0)
++{
++    if (isContextLost())
++        return;
++    post([arg0](GraphicsContextGL& gl) { gl.deleteExternalSync(arg0); });
++}
++
++bool GraphicsContextGLThreadedSummit::enableRequiredWebXRExtensions()
++{
++    if (isContextLost())
++        return { };
++    return sync([&](GraphicsContextGL& gl) { return gl.enableRequiredWebXRExtensions(); });
++}
++
++bool GraphicsContextGLThreadedSummit::addFoveation(WebCore::IntSize physicalSizeLeft, WebCore::IntSize physicalSizeRight, WebCore::IntSize screenSize, std::span<const GCGLfloat> horizontalSamplesLeft, std::span<const GCGLfloat> verticalSamples, std::span<const GCGLfloat> horizontalSamplesRight)
++{
++    if (isContextLost())
++        return { };
++    return sync([&](GraphicsContextGL& gl) { return gl.addFoveation(physicalSizeLeft, physicalSizeRight, screenSize, horizontalSamplesLeft, verticalSamples, horizontalSamplesRight); });
++}
++
++void GraphicsContextGLThreadedSummit::enableFoveation(PlatformGLObject arg0)
++{
++    if (isContextLost())
++        return;
++    post([arg0](GraphicsContextGL& gl) { gl.enableFoveation(arg0); });
++}
++
++void GraphicsContextGLThreadedSummit::disableFoveation()
++{
++    if (isContextLost())
++        return;
++    post([](GraphicsContextGL& gl) { gl.disableFoveation(); });
++}
++
++void GraphicsContextGLThreadedSummit::framebufferResolveRenderbuffer(GCGLenum target, GCGLenum attachment, GCGLenum renderbuffertarget, PlatformGLObject arg3)
++{
++    if (isContextLost())
++        return;
++    post([target, attachment, renderbuffertarget, arg3](GraphicsContextGL& gl) { gl.framebufferResolveRenderbuffer(target, attachment, renderbuffertarget, arg3); });
++}
++
++#endif
++
++} // namespace WebCore
++
++#endif // ENABLE(WEBGL) && USE(SUMMIT)
+diff --git a/Source/WebCore/platform/graphics/egl/GraphicsContextGLThreadedSummitFunctions.h b/Source/WebCore/platform/graphics/egl/GraphicsContextGLThreadedSummitFunctions.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..c0b0e1b3232298dfd84300cf1707bcaac7f79e64
+--- /dev/null
++++ b/Source/WebCore/platform/graphics/egl/GraphicsContextGLThreadedSummitFunctions.h
+@@ -0,0 +1,266 @@
++// Generated by Tools/Scripts/generate-webgl-thread-summit. Do not edit.
++// Included in GraphicsContextGLThreadedSummit's class body.
++
++void activeTexture(GCGLenum texture) final;
++void attachShader(PlatformGLObject program, PlatformGLObject shader) final;
++void bindAttribLocation(PlatformGLObject arg0, GCGLuint index, const UTF8CString& name) final;
++void bindBuffer(GCGLenum target, PlatformGLObject arg1) final;
++void bindFramebuffer(GCGLenum target, PlatformGLObject arg1) final;
++void bindRenderbuffer(GCGLenum target, PlatformGLObject arg1) final;
++void bindTexture(GCGLenum target, PlatformGLObject arg1) final;
++void blendColor(GCGLclampf red, GCGLclampf green, GCGLclampf blue, GCGLclampf alpha) final;
++void blendEquation(GCGLenum mode) final;
++void blendEquationSeparate(GCGLenum modeRGB, GCGLenum modeAlpha) final;
++void blendFunc(GCGLenum sfactor, GCGLenum dfactor) final;
++void blendFuncSeparate(GCGLenum srcRGB, GCGLenum dstRGB, GCGLenum srcAlpha, GCGLenum dstAlpha) final;
++GCGLenum checkFramebufferStatus(GCGLenum target) final;
++void clear(GCGLbitfield mask) final;
++void clearColor(GCGLclampf red, GCGLclampf green, GCGLclampf blue, GCGLclampf alpha) final;
++void clearDepth(GCGLclampf depth) final;
++void clearStencil(GCGLint s) final;
++void colorMask(GCGLboolean red, GCGLboolean green, GCGLboolean blue, GCGLboolean alpha) final;
++void compileShader(PlatformGLObject arg0) final;
++void copyTexImage2D(GCGLenum target, GCGLint level, GCGLenum internalformat, GCGLint x, GCGLint y, GCGLsizei width, GCGLsizei height, GCGLint border) final;
++void copyTexSubImage2D(GCGLenum target, GCGLint level, GCGLint xoffset, GCGLint yoffset, GCGLint x, GCGLint y, GCGLsizei width, GCGLsizei height) final;
++PlatformGLObject createBuffer() final;
++PlatformGLObject createFramebuffer() final;
++PlatformGLObject createProgram() final;
++PlatformGLObject createRenderbuffer() final;
++PlatformGLObject createShader(GCGLenum arg0) final;
++PlatformGLObject createTexture() final;
++void cullFace(GCGLenum mode) final;
++void deleteBuffer(PlatformGLObject arg0) final;
++void deleteFramebuffer(PlatformGLObject arg0) final;
++void deleteProgram(PlatformGLObject arg0) final;
++void deleteRenderbuffer(PlatformGLObject arg0) final;
++void deleteShader(PlatformGLObject arg0) final;
++void deleteTexture(PlatformGLObject arg0) final;
++void depthFunc(GCGLenum func) final;
++void depthMask(GCGLboolean flag) final;
++void depthRange(GCGLclampf zNear, GCGLclampf zFar) final;
++void detachShader(PlatformGLObject arg0, PlatformGLObject arg1) final;
++void disable(GCGLenum cap) final;
++void disableVertexAttribArray(GCGLuint index) final;
++void drawArrays(GCGLenum mode, GCGLint first, GCGLsizei count) final;
++void drawElements(GCGLenum mode, GCGLsizei count, GCGLenum type, GCGLintptr offset) final;
++void enable(GCGLenum cap) final;
++void enableVertexAttribArray(GCGLuint index) final;
++void finish() final;
++void flush() final;
++void framebufferRenderbuffer(GCGLenum target, GCGLenum attachment, GCGLenum renderbuffertarget, PlatformGLObject arg3) final;
++void framebufferTexture2D(GCGLenum target, GCGLenum attachment, GCGLenum textarget, PlatformGLObject arg3, GCGLint level) final;
++void frontFace(GCGLenum mode) final;
++void generateMipmap(GCGLenum target) final;
++Vector<WebCore::GCGLAttribActiveInfo> activeAttribs(PlatformGLObject program) final;
++Vector<WebCore::GCGLUniformActiveInfo> activeUniforms(PlatformGLObject program) final;
++GCGLint getBufferParameteri(GCGLenum target, GCGLenum pname) final;
++UTF8CString getString(GCGLenum name) final;
++void getFloatv(GCGLenum pname, std::span<GCGLfloat> value) final;
++void getIntegerv(GCGLenum pname, std::span<GCGLint> value) final;
++void getIntegeri_v(GCGLenum pname, GCGLuint index, std::span<GCGLint, 4> value) final;
++GCGLint64 getInteger64(GCGLenum pname) final;
++GCGLint64 getInteger64i(GCGLenum pname, GCGLuint index) final;
++GCGLint getProgrami(PlatformGLObject program, GCGLenum pname) final;
++void getBooleanv(GCGLenum pname, std::span<GCGLboolean> value) final;
++GCGLint getFramebufferAttachmentParameteri(GCGLenum target, GCGLenum attachment, GCGLenum pname) final;
++UTF8CString getProgramInfoLog(PlatformGLObject arg0) final;
++GCGLint getRenderbufferParameteri(GCGLenum target, GCGLenum pname) final;
++GCGLint getShaderi(PlatformGLObject arg0, GCGLenum pname) final;
++UTF8CString getShaderInfoLog(PlatformGLObject arg0) final;
++void getShaderPrecisionFormat(GCGLenum shaderType, GCGLenum precisionType, std::span<GCGLint, 2> range, GCGLint* precision) final;
++GCGLfloat getTexParameterf(GCGLenum target, GCGLenum pname) final;
++GCGLint getTexParameteri(GCGLenum target, GCGLenum pname) final;
++void getUniformfv(PlatformGLObject program, GCGLint location, std::span<GCGLfloat> value) final;
++void getUniformiv(PlatformGLObject program, GCGLint location, std::span<GCGLint> value) final;
++void getUniformuiv(PlatformGLObject program, GCGLint location, std::span<GCGLuint> value) final;
++GCGLsizeiptr getVertexAttribOffset(GCGLuint index, GCGLenum pname) final;
++void hint(GCGLenum target, GCGLenum mode) final;
++GCGLboolean isBuffer(PlatformGLObject arg0) final;
++GCGLboolean isEnabled(GCGLenum cap) final;
++GCGLboolean isFramebuffer(PlatformGLObject arg0) final;
++GCGLboolean isProgram(PlatformGLObject arg0) final;
++GCGLboolean isRenderbuffer(PlatformGLObject arg0) final;
++GCGLboolean isShader(PlatformGLObject arg0) final;
++GCGLboolean isTexture(PlatformGLObject arg0) final;
++void lineWidth(GCGLfloat arg0) final;
++void linkProgram(PlatformGLObject arg0) final;
++void pixelStorei(GCGLenum pname, GCGLint param) final;
++void polygonOffset(GCGLfloat factor, GCGLfloat units) final;
++void renderbufferStorage(GCGLenum target, GCGLenum internalformat, GCGLsizei width, GCGLsizei height) final;
++void sampleCoverage(GCGLclampf value, GCGLboolean invert) final;
++void scissor(GCGLint x, GCGLint y, GCGLsizei width, GCGLsizei height) final;
++void shaderSource(PlatformGLObject arg0, const UTF8CString& arg1) final;
++void stencilFunc(GCGLenum func, GCGLint ref, GCGLuint mask) final;
++void stencilFuncSeparate(GCGLenum face, GCGLenum func, GCGLint ref, GCGLuint mask) final;
++void stencilMask(GCGLuint mask) final;
++void stencilMaskSeparate(GCGLenum face, GCGLuint mask) final;
++void stencilOp(GCGLenum fail, GCGLenum zfail, GCGLenum zpass) final;
++void stencilOpSeparate(GCGLenum face, GCGLenum fail, GCGLenum zfail, GCGLenum zpass) final;
++void texParameterf(GCGLenum target, GCGLenum pname, GCGLfloat param) final;
++void texParameteri(GCGLenum target, GCGLenum pname, GCGLint param) final;
++void uniform1f(GCGLint location, GCGLfloat x) final;
++void uniform1fv(GCGLint location, std::span<const GCGLfloat> v) final;
++void uniform1i(GCGLint location, GCGLint x) final;
++void uniform1iv(GCGLint location, std::span<const GCGLint> v) final;
++void uniform2f(GCGLint location, GCGLfloat x, GCGLfloat y) final;
++void uniform2fv(GCGLint location, std::span<const GCGLfloat> v) final;
++void uniform2i(GCGLint location, GCGLint x, GCGLint y) final;
++void uniform2iv(GCGLint location, std::span<const GCGLint> v) final;
++void uniform3f(GCGLint location, GCGLfloat x, GCGLfloat y, GCGLfloat z) final;
++void uniform3fv(GCGLint location, std::span<const GCGLfloat> v) final;
++void uniform3i(GCGLint location, GCGLint x, GCGLint y, GCGLint z) final;
++void uniform3iv(GCGLint location, std::span<const GCGLint> v) final;
++void uniform4f(GCGLint location, GCGLfloat x, GCGLfloat y, GCGLfloat z, GCGLfloat w) final;
++void uniform4fv(GCGLint location, std::span<const GCGLfloat> v) final;
++void uniform4i(GCGLint location, GCGLint x, GCGLint y, GCGLint z, GCGLint w) final;
++void uniform4iv(GCGLint location, std::span<const GCGLint> v) final;
++void uniformMatrix2fv(GCGLint location, GCGLboolean transpose, std::span<const GCGLfloat> value) final;
++void uniformMatrix3fv(GCGLint location, GCGLboolean transpose, std::span<const GCGLfloat> value) final;
++void uniformMatrix4fv(GCGLint location, GCGLboolean transpose, std::span<const GCGLfloat> value) final;
++void useProgram(PlatformGLObject arg0) final;
++void validateProgram(PlatformGLObject arg0) final;
++void vertexAttrib1f(GCGLuint index, GCGLfloat x) final;
++void vertexAttrib1fv(GCGLuint index, std::span<const GCGLfloat, 1> values) final;
++void vertexAttrib2f(GCGLuint index, GCGLfloat x, GCGLfloat y) final;
++void vertexAttrib2fv(GCGLuint index, std::span<const GCGLfloat, 2> values) final;
++void vertexAttrib3f(GCGLuint index, GCGLfloat x, GCGLfloat y, GCGLfloat z) final;
++void vertexAttrib3fv(GCGLuint index, std::span<const GCGLfloat, 3> values) final;
++void vertexAttrib4f(GCGLuint index, GCGLfloat x, GCGLfloat y, GCGLfloat z, GCGLfloat w) final;
++void vertexAttrib4fv(GCGLuint index, std::span<const GCGLfloat, 4> values) final;
++void vertexAttribPointer(GCGLuint index, GCGLint size, GCGLenum type, GCGLboolean normalized, GCGLsizei stride, GCGLintptr offset) final;
++void viewport(GCGLint x, GCGLint y, GCGLsizei width, GCGLsizei height) final;
++void bufferData(GCGLenum target, GCGLsizeiptr arg1, GCGLenum usage) final;
++void bufferData(GCGLenum target, std::span<const uint8_t> data, GCGLenum usage) final;
++void bufferSubData(GCGLenum target, GCGLintptr offset, std::span<const uint8_t> data) final;
++void readPixelsBufferObject(WebCore::IntRect arg0, GCGLenum format, GCGLenum type, GCGLintptr offset, GCGLint alignment, GCGLint rowLength) final;
++void texImage2D(GCGLenum target, GCGLint level, GCGLenum internalformat, GCGLsizei width, GCGLsizei height, GCGLint border, GCGLenum format, GCGLenum type, std::span<const uint8_t> pixels) final;
++void texImage2D(GCGLenum target, GCGLint level, GCGLenum internalformat, GCGLsizei width, GCGLsizei height, GCGLint border, GCGLenum format, GCGLenum type, GCGLintptr offset) final;
++void texSubImage2D(GCGLenum target, GCGLint level, GCGLint xoffset, GCGLint yoffset, GCGLsizei width, GCGLsizei height, GCGLenum format, GCGLenum type, std::span<const uint8_t> pixels) final;
++void texSubImage2D(GCGLenum target, GCGLint level, GCGLint xoffset, GCGLint yoffset, GCGLsizei width, GCGLsizei height, GCGLenum format, GCGLenum type, GCGLintptr offset) final;
++void compressedTexImage2D(GCGLenum target, GCGLint level, GCGLenum internalformat, GCGLsizei width, GCGLsizei height, GCGLint border, std::span<const uint8_t> data) final;
++void compressedTexImage2D(GCGLenum target, GCGLint level, GCGLenum internalformat, GCGLsizei width, GCGLsizei height, GCGLint border, GCGLsizei imageSize, GCGLintptr offset) final;
++void compressedTexSubImage2D(GCGLenum target, GCGLint level, GCGLint xoffset, GCGLint yoffset, GCGLsizei width, GCGLsizei height, GCGLenum format, std::span<const uint8_t> data) final;
++void compressedTexSubImage2D(GCGLenum target, GCGLint level, GCGLint xoffset, GCGLint yoffset, GCGLsizei width, GCGLsizei height, GCGLenum format, GCGLsizei imageSize, GCGLintptr offset) final;
++void drawArraysInstanced(GCGLenum mode, GCGLint first, GCGLsizei count, GCGLsizei primcount) final;
++void drawElementsInstanced(GCGLenum mode, GCGLsizei count, GCGLenum type, GCGLintptr offset, GCGLsizei primcount) final;
++void vertexAttribDivisor(GCGLuint index, GCGLuint divisor) final;
++PlatformGLObject createVertexArray() final;
++void deleteVertexArray(PlatformGLObject arg0) final;
++GCGLboolean isVertexArray(PlatformGLObject arg0) final;
++void bindVertexArray(PlatformGLObject arg0) final;
++void copyBufferSubData(GCGLenum readTarget, GCGLenum writeTarget, GCGLintptr readOffset, GCGLintptr writeOffset, GCGLsizeiptr arg4) final;
++void blitFramebuffer(GCGLint srcX0, GCGLint srcY0, GCGLint srcX1, GCGLint srcY1, GCGLint dstX0, GCGLint dstY0, GCGLint dstX1, GCGLint dstY1, GCGLbitfield mask, GCGLenum filter) final;
++void framebufferTextureLayer(GCGLenum target, GCGLenum attachment, PlatformGLObject texture, GCGLint level, GCGLint layer) final;
++void readBuffer(GCGLenum src) final;
++void renderbufferStorageMultisample(GCGLenum target, GCGLsizei samples, GCGLenum internalformat, GCGLsizei width, GCGLsizei height) final;
++void texStorage2D(GCGLenum target, GCGLsizei levels, GCGLenum internalformat, GCGLsizei width, GCGLsizei height) final;
++void texStorage3D(GCGLenum target, GCGLsizei levels, GCGLenum internalformat, GCGLsizei width, GCGLsizei height, GCGLsizei depth) final;
++void texImage3D(GCGLenum target, GCGLint level, GCGLint internalformat, GCGLsizei width, GCGLsizei height, GCGLsizei depth, GCGLint border, GCGLenum format, GCGLenum type, std::span<const uint8_t> pixels) final;
++void texImage3D(GCGLenum target, GCGLint level, GCGLint internalformat, GCGLsizei width, GCGLsizei height, GCGLsizei depth, GCGLint border, GCGLenum format, GCGLenum type, GCGLintptr offset) final;
++void texSubImage3D(GCGLenum target, GCGLint level, GCGLint xoffset, GCGLint yoffset, GCGLint zoffset, GCGLsizei width, GCGLsizei height, GCGLsizei depth, GCGLenum format, GCGLenum type, std::span<const uint8_t> pixels) final;
++void texSubImage3D(GCGLenum target, GCGLint level, GCGLint xoffset, GCGLint yoffset, GCGLint zoffset, GCGLsizei width, GCGLsizei height, GCGLsizei depth, GCGLenum format, GCGLenum type, GCGLintptr offset) final;
++void copyTexSubImage3D(GCGLenum target, GCGLint level, GCGLint xoffset, GCGLint yoffset, GCGLint zoffset, GCGLint x, GCGLint y, GCGLsizei width, GCGLsizei height) final;
++void compressedTexImage3D(GCGLenum target, GCGLint level, GCGLenum internalformat, GCGLsizei width, GCGLsizei height, GCGLsizei depth, GCGLint border, std::span<const uint8_t> data) final;
++void compressedTexImage3D(GCGLenum target, GCGLint level, GCGLenum internalformat, GCGLsizei width, GCGLsizei height, GCGLsizei depth, GCGLint border, GCGLsizei imageSize, GCGLintptr offset) final;
++void compressedTexSubImage3D(GCGLenum target, GCGLint level, GCGLint xoffset, GCGLint yoffset, GCGLint zoffset, GCGLsizei width, GCGLsizei height, GCGLsizei depth, GCGLenum format, std::span<const uint8_t> data) final;
++void compressedTexSubImage3D(GCGLenum target, GCGLint level, GCGLint xoffset, GCGLint yoffset, GCGLint zoffset, GCGLsizei width, GCGLsizei height, GCGLsizei depth, GCGLenum format, GCGLsizei imageSize, GCGLintptr offset) final;
++GCGLint getFragDataLocation(PlatformGLObject program, const UTF8CString& name) final;
++void uniform1ui(GCGLint location, GCGLuint v0) final;
++void uniform2ui(GCGLint location, GCGLuint v0, GCGLuint v1) final;
++void uniform3ui(GCGLint location, GCGLuint v0, GCGLuint v1, GCGLuint v2) final;
++void uniform4ui(GCGLint location, GCGLuint v0, GCGLuint v1, GCGLuint v2, GCGLuint v3) final;
++void uniform1uiv(GCGLint location, std::span<const GCGLuint> data) final;
++void uniform2uiv(GCGLint location, std::span<const GCGLuint> data) final;
++void uniform3uiv(GCGLint location, std::span<const GCGLuint> data) final;
++void uniform4uiv(GCGLint location, std::span<const GCGLuint> data) final;
++void uniformMatrix2x3fv(GCGLint location, GCGLboolean transpose, std::span<const GCGLfloat> data) final;
++void uniformMatrix3x2fv(GCGLint location, GCGLboolean transpose, std::span<const GCGLfloat> data) final;
++void uniformMatrix2x4fv(GCGLint location, GCGLboolean transpose, std::span<const GCGLfloat> data) final;
++void uniformMatrix4x2fv(GCGLint location, GCGLboolean transpose, std::span<const GCGLfloat> data) final;
++void uniformMatrix3x4fv(GCGLint location, GCGLboolean transpose, std::span<const GCGLfloat> data) final;
++void uniformMatrix4x3fv(GCGLint location, GCGLboolean transpose, std::span<const GCGLfloat> data) final;
++void vertexAttribI4i(GCGLuint index, GCGLint x, GCGLint y, GCGLint z, GCGLint w) final;
++void vertexAttribI4iv(GCGLuint index, std::span<const GCGLint, 4> values) final;
++void vertexAttribI4ui(GCGLuint index, GCGLuint x, GCGLuint y, GCGLuint z, GCGLuint w) final;
++void vertexAttribI4uiv(GCGLuint index, std::span<const GCGLuint, 4> values) final;
++void vertexAttribIPointer(GCGLuint index, GCGLint size, GCGLenum type, GCGLsizei stride, GCGLintptr offset) final;
++void drawRangeElements(GCGLenum mode, GCGLuint start, GCGLuint end, GCGLsizei count, GCGLenum type, GCGLintptr offset) final;
++void clearBufferiv(GCGLenum buffer, GCGLint drawbuffer, std::span<const GCGLint> values) final;
++void clearBufferuiv(GCGLenum buffer, GCGLint drawbuffer, std::span<const GCGLuint> values) final;
++void clearBufferfv(GCGLenum buffer, GCGLint drawbuffer, std::span<const GCGLfloat> values) final;
++void clearBufferfi(GCGLenum buffer, GCGLint drawbuffer, GCGLfloat depth, GCGLint stencil) final;
++PlatformGLObject createQuery() final;
++void deleteQuery(PlatformGLObject query) final;
++GCGLboolean isQuery(PlatformGLObject query) final;
++void beginQuery(GCGLenum target, PlatformGLObject query) final;
++void endQuery(GCGLenum target) final;
++GCGLint getQuery(GCGLenum target, GCGLenum pname) final;
++GCGLuint getQueryObjectui(PlatformGLObject query, GCGLenum pname) final;
++PlatformGLObject createSampler() final;
++void deleteSampler(PlatformGLObject sampler) final;
++GCGLboolean isSampler(PlatformGLObject sampler) final;
++void bindSampler(GCGLuint unit, PlatformGLObject sampler) final;
++void samplerParameteri(PlatformGLObject sampler, GCGLenum pname, GCGLint param) final;
++void samplerParameterf(PlatformGLObject sampler, GCGLenum pname, GCGLfloat param) final;
++GCGLfloat getSamplerParameterf(PlatformGLObject sampler, GCGLenum pname) final;
++GCGLint getSamplerParameteri(PlatformGLObject sampler, GCGLenum pname) final;
++GCGLsync fenceSync(GCGLenum condition, GCGLbitfield flags) final;
++GCGLboolean isSync(GCGLsync arg0) final;
++void deleteSync(GCGLsync arg0) final;
++GCGLenum clientWaitSync(GCGLsync arg0, GCGLbitfield flags, GCGLuint64 timeout) final;
++void waitSync(GCGLsync arg0, GCGLbitfield flags, GCGLint64 timeout) final;
++GCGLint getSynci(GCGLsync arg0, GCGLenum pname) final;
++PlatformGLObject createTransformFeedback() final;
++void deleteTransformFeedback(PlatformGLObject id) final;
++GCGLboolean isTransformFeedback(PlatformGLObject id) final;
++void bindTransformFeedback(GCGLenum target, PlatformGLObject id) final;
++void beginTransformFeedback(GCGLenum primitiveMode) final;
++void endTransformFeedback() final;
++void transformFeedbackVaryings(PlatformGLObject program, const Vector<UTF8CString>& varyings, GCGLenum bufferMode) final;
++std::optional<WebCore::GCGLTransformFeedbackActiveInfo> getTransformFeedbackVarying(PlatformGLObject program, GCGLuint index) final;
++void pauseTransformFeedback() final;
++void resumeTransformFeedback() final;
++void bindBufferBase(GCGLenum target, GCGLuint index, PlatformGLObject buffer) final;
++void bindBufferRange(GCGLenum target, GCGLuint index, PlatformGLObject buffer, GCGLintptr offset, GCGLsizeiptr arg4) final;
++GCGLuint getUniformBlockIndex(PlatformGLObject program, const UTF8CString& uniformBlockName) final;
++UTF8CString getActiveUniformBlockName(PlatformGLObject program, GCGLuint uniformBlockIndex) final;
++void uniformBlockBinding(PlatformGLObject program, GCGLuint uniformBlockIndex, GCGLuint uniformBlockBinding) final;
++void getActiveUniformBlockiv(PlatformGLObject program, GCGLuint uniformBlockIndex, GCGLenum pname, std::span<GCGLint> params) final;
++UTF8CString getTranslatedShaderSourceANGLE(PlatformGLObject arg0) final;
++PlatformGLObject createQueryEXT() final;
++void deleteQueryEXT(PlatformGLObject query) final;
++GCGLboolean isQueryEXT(PlatformGLObject query) final;
++void beginQueryEXT(GCGLenum target, PlatformGLObject query) final;
++void endQueryEXT(GCGLenum target) final;
++void queryCounterEXT(PlatformGLObject query, GCGLenum target) final;
++GCGLint getQueryiEXT(GCGLenum target, GCGLenum pname) final;
++GCGLint getQueryObjectiEXT(PlatformGLObject query, GCGLenum pname) final;
++GCGLuint64 getQueryObjectui64EXT(PlatformGLObject query, GCGLenum pname) final;
++GCGLint64 getInteger64EXT(GCGLenum pname) final;
++void enableiOES(GCGLenum target, GCGLuint index) final;
++void disableiOES(GCGLenum target, GCGLuint index) final;
++void blendEquationiOES(GCGLuint buf, GCGLenum mode) final;
++void blendEquationSeparateiOES(GCGLuint buf, GCGLenum modeRGB, GCGLenum modeAlpha) final;
++void blendFunciOES(GCGLuint buf, GCGLenum src, GCGLenum dst) final;
++void blendFuncSeparateiOES(GCGLuint buf, GCGLenum srcRGB, GCGLenum dstRGB, GCGLenum srcAlpha, GCGLenum dstAlpha) final;
++void colorMaskiOES(GCGLuint buf, GCGLboolean red, GCGLboolean green, GCGLboolean blue, GCGLboolean alpha) final;
++void drawArraysInstancedBaseInstanceANGLE(GCGLenum mode, GCGLint first, GCGLsizei count, GCGLsizei instanceCount, GCGLuint baseInstance) final;
++void drawElementsInstancedBaseVertexBaseInstanceANGLE(GCGLenum mode, GCGLsizei count, GCGLenum type, GCGLintptr offset, GCGLsizei instanceCount, GCGLint baseVertex, GCGLuint baseInstance) final;
++void clipControlEXT(GCGLenum origin, GCGLenum depth) final;
++void provokingVertexANGLE(GCGLenum provokeMode) final;
++void polygonModeANGLE(GCGLenum face, GCGLenum mode) final;
++void polygonOffsetClampEXT(GCGLfloat factor, GCGLfloat units, GCGLfloat clamp) final;
++void renderbufferStorageMultisampleANGLE(GCGLenum target, GCGLsizei samples, GCGLenum internalformat, GCGLsizei width, GCGLsizei height) final;
++void getInternalformativ(GCGLenum target, GCGLenum internalformat, GCGLenum pname, std::span<GCGLint> params) final;
++#if ENABLE(WEBXR)
++GCGLExternalImage createExternalImage(WebCore::GraphicsContextGL::ExternalImageSource&& arg0, GCGLenum internalFormat, GCGLint layer) final;
++void deleteExternalImage(GCGLExternalImage handle) final;
++void bindExternalImage(GCGLenum target, GCGLExternalImage arg1) final;
++GCGLExternalSync createExternalSync(WebCore::GraphicsContextGL::ExternalSyncSource&& arg0) final;
++void deleteExternalSync(GCGLExternalSync arg0) final;
++bool enableRequiredWebXRExtensions() final;
++bool addFoveation(WebCore::IntSize physicalSizeLeft, WebCore::IntSize physicalSizeRight, WebCore::IntSize screenSize, std::span<const GCGLfloat> horizontalSamplesLeft, std::span<const GCGLfloat> verticalSamples, std::span<const GCGLfloat> horizontalSamplesRight) final;
++void enableFoveation(PlatformGLObject arg0) final;
++void disableFoveation() final;
++void framebufferResolveRenderbuffer(GCGLenum target, GCGLenum attachment, GCGLenum renderbuffertarget, PlatformGLObject arg3) final;
++#endif
 diff --git a/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp b/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp
 index 6e47edaaf1254b58ecef5803cef71d2ea030ffef..ae2f4dcea361403fa31af684ebdc36dce052c076 100644
 --- a/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp
@@ -307995,6 +311308,191 @@ index 0000000000000000000000000000000000000000..d20ca9f34e49e90c63fd4e5cbab48991
 +          '    return item != std::end(resources) && item->path == path ? item : nullptr;', '}', '}']
 +args.output.parent.mkdir(parents=True, exist_ok=True)
 +args.output.write_text('\n'.join(lines) + '\n')
+diff --git a/Tools/Scripts/generate-webgl-thread-summit b/Tools/Scripts/generate-webgl-thread-summit
+new file mode 100755
+index 0000000000000000000000000000000000000000..e3996dffa811031bb3508f3767a3f920605968dd
+--- /dev/null
++++ b/Tools/Scripts/generate-webgl-thread-summit
+@@ -0,0 +1,179 @@
++#!/usr/bin/env python3
++#
++# Summit (#405): generates GraphicsContextGLThreadedSummitFunctions.cpp, the
++# calls of GraphicsContextGLThreadedSummit that WebGL makes on the main thread
++# and a WebGL thread replays on the ANGLE context.
++#
++# The list of calls and their C++ types come from generate-gpup-webgl, which
++# makes the GPU process proxy from the same list in
++# RemoteGraphicsContextGLProxy.h. A call that returns nothing and only takes
++# values (and at most one span of input) is queued; any other waits for the
++# WebGL thread (GraphicsContextGLThreadedSummit::sync).
++
++import importlib.machinery
++import importlib.util
++import pathlib
++import re
++import sys
++
++scripts = pathlib.Path(__file__).resolve().parent
++loader = importlib.machinery.SourceFileLoader("gpup", str(scripts / "generate-gpup-webgl"))
++spec = importlib.util.spec_from_loader("gpup", loader)
++gpup = importlib.util.module_from_spec(spec)
++loader.exec_module(gpup)
++
++output = gpup.root_dir / "Source" / "WebCore" / "platform" / "graphics" / "egl" / "GraphicsContextGLThreadedSummitFunctions.cpp"
++declarations = gpup.root_dir / "Source" / "WebCore" / "platform" / "graphics" / "egl" / "GraphicsContextGLThreadedSummitFunctions.h"
++
++preamble = """/*
++ * Copyright (C) 2026 air/OS. All rights reserved.
++ *
++ * Redistribution and use in source and binary forms, with or without
++ * modification, are permitted provided that the following conditions
++ * are met:
++ * 1. Redistributions of source code must retain the above copyright
++ *    notice, this list of conditions and the following disclaimer.
++ * 2. Redistributions in binary form must reproduce the above copyright
++ *    notice, this list of conditions and the following disclaimer in the
++ *    documentation and/or other materials provided with the distribution.
++ *
++ * THIS SOFTWARE IS PROVIDED BY THE AUTHOR ``AS IS'' AND ANY
++ * EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
++ * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR
++ * PURPOSE ARE DISCLAIMED.  IN NO EVENT SHALL THE AUTHOR OR
++ * CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL,
++ * EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO,
++ * PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR
++ * PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY
++ * OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
++ * (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
++ * OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
++ */
++
++// Generated by Tools/Scripts/generate-webgl-thread-summit. Do not edit.
++
++#include "config.h"
++#include "GraphicsContextGLThreadedSummit.h"
++
++#if ENABLE(WEBGL) && USE(SUMMIT)
++
++namespace WebCore {
++"""
++
++postamble = """
++} // namespace WebCore
++
++#endif // ENABLE(WEBGL) && USE(SUMMIT)
++"""
++
++
++def parse_functions():
++    funcs = []
++    cond = ""
++    for fn in gpup.functions_input_fns:
++        with open(fn) as f:
++            lines = iter(f.readlines())
++            for _ in gpup.read_lines_until(lines, "// Functions with a generated implementation. This list is used by generate-gpup-webgl script."):
++                pass
++            for line in gpup.read_lines_until(lines, "// End of list used by generate-gpup-webgl script."):
++                m = re.match(r"\s*#\s*if\s+(.*\S)\s*$", line)
++                if m:
++                    cond = m[1]
++                    continue
++                if re.match(r"\s*#\s*endif", line):
++                    cond = ""
++                    continue
++                m = re.match(r"\s*(\S+)\s+(\w+)\((.*?)\)\s+(IPC_ENABLED_BY_AND_MESSAGE_CHECK\((\S+?)\s*,\s*(\S+?)\)\s+)?final;", line)
++                if m:
++                    funcs.append(gpup.create_cpp_func(name=m[2], return_spec=m[1], args_specs=gpup.cpp_split_args_specs(m[3]),
++                        enabled_by=m[5], message_check=m[6], cond=cond))
++    return funcs
++
++
++def is_const_span(t):
++    return isinstance(t, gpup.cpp_type_container) and (t.is_span() or t.is_dynamic_span()) and t.get_contained_type().is_const()
++
++
++def emit(func):
++    _, out_args = func.get_args_categories()
++    args = func.args.args
++    spans = [a for a in args if is_const_span(a.type)]
++    dynamic = [a for a in spans if a.type.is_dynamic_span()]
++    fixed = [a for a in spans if not a.type.is_dynamic_span()]
++    queued = func.return_type.is_void() and not out_args and len(dynamic) <= 1 \
++        and not any(a.type.container_name == "GCGLSpanTuple" for a in dynamic) \
++        and not any(a.type.is_rvalue_reference() or a.type.is_reference() and not a.type.is_const_reference() for a in args)
++    signature = f"{func.return_type} GraphicsContextGLThreadedSummit::{func.name}({func.args})"
++    names = [a.name for a in args]
++    lost = "return;" if func.return_type.is_void() else "return { };"
++    if not queued:
++        call = f"gl.{func.name}({', '.join(names)})"
++        returns = "" if func.return_type.is_void() else "return "
++        return f"""
++{signature}
++{{
++    if (isContextLost())
++        {lost}
++    {returns}sync([&](GraphicsContextGL& gl) {{ {'' if func.return_type.is_void() else 'return '}{call}; }});
++}}
++"""
++    captures = []
++    call_args = []
++    for a in args:
++        if a in dynamic:
++            call_args.append("copied")
++        elif a in fixed:
++            captures.append(f"{a.name} = copySpanSummit({a.name})")
++            call_args.append(f"{a.type} {{ {a.name} }}")
++        else:
++            captures.append(a.name)
++            call_args.append(a.name)
++    capture = ", ".join(captures)
++    call = f"gl.{func.name}({', '.join(call_args)})"
++    if dynamic:
++        span = dynamic[0]
++        return f"""
++{signature}
++{{
++    if (isContextLost())
++        return;
++    postWithData({span.name}, [{capture}](GraphicsContextGL& gl, {span.type} copied) {{ {call}; }});
++}}
++"""
++    return f"""
++{signature}
++{{
++    if (isContextLost())
++        return;
++    post([{capture}](GraphicsContextGL& gl) {{ {call}; }});
++}}
++"""
++
++
++def main():
++    funcs = [f for f in parse_functions() if f.is_implemented()]
++    body = []
++    decls = []
++    cond = ""
++    for f in funcs:
++        if f.cond != cond:
++            if cond:
++                body.append("\n#endif\n")
++                decls.append("#endif\n")
++            if f.cond:
++                body.append(f"\n#if {f.cond}\n")
++                decls.append(f"#if {f.cond}\n")
++            cond = f.cond
++        body.append(emit(f))
++        decls.append(f"{f.return_type} {f.name}({f.args}) final;\n")
++    if cond:
++        body.append("\n#endif\n")
++        decls.append("#endif\n")
++    gpup.write_file(output, preamble + "".join(body) + postamble)
++    # Included in GraphicsContextGLThreadedSummit's class body.
++    gpup.write_file(declarations, "// Generated by Tools/Scripts/generate-webgl-thread-summit. Do not edit.\n// Included in GraphicsContextGLThreadedSummit's class body.\n\n" + "".join(decls))
++    return 0
++
++
++if __name__ == "__main__":
++    sys.exit(main())
 diff --git a/Tools/Scripts/webkitdirs.pm b/Tools/Scripts/webkitdirs.pm
 index f9899937f779344c4e777286a505c06fe5cfc871..60af2e20884c48b7508dc0b3af386fd4ea262b5f 100755
 --- a/Tools/Scripts/webkitdirs.pm
