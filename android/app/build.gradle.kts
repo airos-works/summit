@@ -54,6 +54,10 @@ android {
     jniLibs {
       // GStreamer and the engine find their modules on disk.
       useLegacyPackaging = true
+      // Summit has 64-bit engines only. Libraries (Compose's graphics-path) also bring 32-bit
+      // copies, which would let a 32-bit device install the universal APK (or Play offer the
+      // bundle to one) and then fail with no engine for its ABI.
+      excludes += listOf("lib/armeabi-v7a/**", "lib/x86/**")
     }
     resources {
       excludes += "/META-INF/{AL2.0,LGPL2.1}"
