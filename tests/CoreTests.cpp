@@ -154,6 +154,18 @@ int main()
             "{\"state\":\"failed\"},{\"state\":\"succeeded\",\"url\":\"https://e.com/f\",\"received\":-5},7]}");
         CHECK(mixed.size() == 1 && mixed[0].received == 0 && mixed[0].url == "https://e.com/f");
     }
+    // Page text in Summit's interface, the address field's text, secure
+    // origins (#415, #434, #440).
+    CHECK(DisplayText("  Hello \t\n world  ", 100) == "Hello world");
+    CHECK(DisplayText("pay\xe2\x80\xaelatot\x07", 100) == "paylatot");
+    CHECK(DisplayText("abcdefghij", 5) == "abcd\xe2\x80\xa6");
+    CHECK(DisplayAddress("https://accounts.google.com@evil.example/a?b@c") == "https://evil.example/a?b@c");
+    CHECK(DisplayAddress("https://host/a@b") == "https://host/a@b");
+    CHECK(DisplayAddress("https://ex\xe2\x80\x8b" "ample.com/") == "https://example.com/");
+    CHECK(SecureOrigin("https://example.com") && SecureOrigin("http://localhost:8000") && SecureOrigin("http://[::1]"));
+    CHECK(!SecureOrigin("http://example.com") && !SecureOrigin("http://localhost.example.com"));
+    CHECK(InsecurePage("http://example.com/") && !InsecurePage("http://127.0.0.1:80/") && !InsecurePage("https://example.com/"));
+    CHECK(AddressHost("https://u:p@Example.COM:8443/a") == "example.com");
     CHECK(ResolveAddress("").url == "summit:home");
     CHECK(ResolveAddress("  example.com  ").url == "https://example.com");
     CHECK(ResolveAddress("localhost:8080/test").url == "http://localhost:8080/test");
