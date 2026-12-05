@@ -588,9 +588,20 @@ checks its SHA-256 checksum and installs it with pkgman.</p>)";
     } else if (page.phase == "failed") {
         body = R"(<h1>Tor could not connect</h1>
 <pre class="error">)" + EscapeHTML(page.error) + R"(</pre>
-<p>If your network blocks Tor, choose a bridge in Preferences › Privacy › Tor: Snowflake and obfs4 work on most networks
-that block Tor, meek on the most restricted ones.</p>
-<p><a class="button" href=")" + link + "retry" + token + R"(">Try Again</a>
+)";
+        // Already through bridges: this network may block those too, so the
+        // advice is another kind, not "a bridge".
+        if (page.connection.empty() || page.connection == "the public Tor network")
+            body += R"(<p>If your network blocks Tor, choose a bridge in Preferences › Privacy › Tor: Snowflake and obfs4 work
+on most networks that block Tor, meek on the most restricted ones.</p>
+)";
+        else
+            body += "<p>Tor tried to connect through " + EscapeHTML(page.connection) + R"(, which this network may block as
+well. Try another kind in Preferences › Privacy › Tor: Snowflake and meek reach Tor through large content networks
+that are hard to block, and bridges from <a href="https://bridges.torproject.org/">bridges.torproject.org</a> are on no
+public list.</p>
+)";
+        body += R"(<p><a class="button" href=")" + link + "retry" + token + R"(">Try Again</a>
 <a class="button secondary" href=")" + link + "settings" + token + R"(">Tor Settings…</a></p>)";
     } else {
         const int progress = std::clamp(page.progress, 0, 100);

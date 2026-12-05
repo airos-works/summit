@@ -148,6 +148,12 @@ int main()
     page.error = "tor stopped";
     html = RenderTorPage(page);
     Expect(html.find("summit-tor:retry?token=t0k") != std::string::npos && html.find("summit-tor:settings?token=t0k") != std::string::npos, "failed page");
+    Expect(html.find("choose a bridge") != std::string::npos, "failed page without bridges");
+    page.connection = "obfs4 bridges (built-in)";
+    html = RenderTorPage(page);
+    Expect(html.find("through obfs4 bridges (built-in)") != std::string::npos && html.find("Try another kind") != std::string::npos
+            && html.find("choose a bridge") == std::string::npos, "failed page with bridges");
+    page.connection.clear();
     page.missing = true;
     Expect(RenderTorPage(page).find("summit-tor:install?token=t0k") != std::string::npos, "missing component page");
     page = TorPage {};

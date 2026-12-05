@@ -175,6 +175,20 @@ Checked on the X399 (air/OS x86_64, 4 December 2026), with the CI-built
   (25 s), and a pasted obfs4 line, each confirmed by check.torproject.org.
   WebTunnel is built into lyrebird but was not tried: Tor Browser has no
   built-in WebTunnel bridges, and getting one needs bridges.torproject.org.
+- A censored network, 5 December 2026: the router (a UDM Pro) dropped the
+  X399's traffic to every relay address Onionoo had seen that week plus
+  tor's authorities and fallbacks (7,877 IPv4, 3,461 IPv6). Without
+  bridges tor stayed at 5 % and the window showed "Tor could not connect"
+  after 180 s. Built-in obfs4 (its 6 bridges), Snowflake (20 s: the broker
+  through Fastly and cdn77, STUN, then UDP to volunteer proxies), meek
+  (14 s, cdn77 only) and a pasted obfs4 line each connected and passed
+  check.torproject.org; the router's capture showed no packet to a relay
+  address. With the built-in obfs4 bridges blocked as well, obfs4 failed
+  at 2 % (the page now suggests another kind of bridge), and switching to
+  Snowflake reconnected and opened the page the tab had waited for. A
+  single pasted bridge (45.145.95.6) that answered but stalled at 10 % is
+  the bridge's, not Summit's. tor gives no warning when its packets are
+  dropped, so failure takes the full 180 s.
 - Closing the last Tor window ended tor and lyrebird. No onion address in
   the profile's history, session, favicons or link-privacy files.
 
