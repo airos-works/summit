@@ -50,10 +50,38 @@ std::string FirstRenderNode()
     return first < 0 ? std::string() : "/dev/dri/renderD" + std::to_string(first);
 }
 
+// GStreamer's registry in Summit's cache folder, unless GST_REGISTRY names one.
+// The folder is made first: the sandbox gives web processes the registry's
+// folder only if it exists, and without it GStreamer scans every plug-in
+// again in each web process.
+void UseOwnGStreamerRegistry()
+{
+    if (g_getenv("GST_REGISTRY_1_0") || g_getenv("GST_REGISTRY"))
+        return;
+#if defined(__x86_64__)
+    const char* arch = "x86_64";
+#elif defined(__aarch64__)
+    const char* arch = "aarch64";
+#else
+    const char* arch = "other";
+#endif
+    char* dir = g_build_filename(g_get_user_cache_dir(), "summit", "gstreamer-1.0", nullptr);
+    if (!g_mkdir_with_parents(dir, 0700)) {
+        char* name = g_strdup_printf("registry.%s.bin", arch);
+        char* path = g_build_filename(dir, name, nullptr);
+        g_setenv("GST_REGISTRY", path, FALSE);
+        g_free(path);
+        g_free(name);
+    }
+    g_free(dir);
+}
+
 } // namespace
 
 void ConfigureVideoForDisplay(WPEDisplay* display)
 {
+    UseOwnGStreamerRegistry();
+
     WPEDRMDevice* device = display ? wpe_display_get_drm_device(display) : nullptr;
     if (!device)
         return; // pages are drawn on the CPU: the engine uses no DMA-BUFs for video

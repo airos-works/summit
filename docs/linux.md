@@ -85,6 +85,19 @@ hardware where the machine can:
     stalls 30 s on its first CPU wait and fails.
   - Mesa 26.1, and ad784a5ac2f and f6f4f55b302 (nv50/nvc0 clears, on Mesa's
     main branch, in no release yet).
+- **Video with NVIDIA's driver**: GStreamer's NVDEC decoders (`nvcodec`, in
+  `gstreamer1.0-plugins-bad` and Fedora's `gstreamer1-plugins-bad-free`)
+  decode what the card can (Pascal: H.264, HEVC and VP9; AV1 from Ampere on)
+  through CUDA. CUDA needs `/dev/nvidia-uvm`, which the web process sandbox
+  now includes; without it video decodes on the CPU. Frames reach the engine
+  through system memory: NVDEC hands frames over in GL memory only to desktop
+  OpenGL contexts, and the engine draws with OpenGL ES. Summit keeps its own
+  GStreamer registry (`~/.cache/summit/gstreamer-1.0`). GStreamer records
+  there what each plug-in offers, and keeps a plug-in that found no hardware
+  empty until the plug-in's file changes. Builds before the sandbox fix
+  scanned NVDEC in the sandbox and recorded that in the registry that every
+  GStreamer application shares; if other applications no longer decode on an
+  NVIDIA card, delete `~/.cache/gstreamer-1.0` and GStreamer rebuilds it.
 - **WebRTC** uses the same encoders and decoders, and PipeWire for cameras and
   screen sharing (through the desktop portal).
 
@@ -145,7 +158,8 @@ messages.
 Web content runs in bubblewrap sandboxes (`bubblewrap`, `xdg-dbus-proxy`,
 dependencies of the packages). Ubuntu 23.10 and later let only programs with
 an AppArmor profile make the user namespaces that needs: the `.deb` installs
-`/etc/apparmor.d/summit` and loads it.
+`/etc/apparmor.d/summit` and loads it. With NVIDIA's driver the sandbox also
+gets `/dev/nvidia-uvm`, for CUDA (video decoding).
 
 ## Building
 
@@ -245,6 +259,20 @@ canvases and WebGL 2 on the GPU at 60 frames a second (GNOME at 100%, Plasma at
 openh264` (above), and then a 1080p30 H.264 and a 1080p30 VP9 video play side by
 side without dropped frames, in both interfaces.
 
+NVIDIA's driver: the build server's Tesla P4 (Pascal) on NVIDIA's 580.196.07
+driver, passed into an Ubuntu 26.04 container with the CI packages and
+NVIDIA's user-space libraries, each interface under a headless weston drawing
+on the card. Pages and WebGL draw on the GPU in the web process, and NVDEC
+alone decodes 450 pictures of 1080p H.264, HEVC and VP9 in 1.4 to 1.7 s.
+In Plasma, Summit played 1080p30 clips of moving noise at 8 Mbit/s, one at a
+time, in the sandbox. With the released engine CUDA failed (`cuInit`: unknown
+error), and the CPU decoded H.264 in 0.68 cores of the web process, HEVC in
+1.02 and VP9 in 1.29. With `/dev/nvidia-uvm` in the sandbox, NVDEC decoded all
+three (`nvh264dec`, `nvh265dec`, `nvvp9dec`) in 0.18 to 0.19 cores; GNOME, with
+simpler clips, the same. No frames dropped either way. With the device but the
+registry left by the failed scan, the CPU still decoded: hence Summit's own
+registry.
+
 Extensions: the fixture `tests/fixtures/extensions/ports-linux-398` (with its
 native messaging hosts, installed by `host/install.sh`) runs in the build
 container under a headless weston with both interfaces, installed at startup
@@ -256,8 +284,7 @@ management, a proxy, a private window and the refusals. The KDE interface
 needs `qt6-wayland` in the container. Not covered there: notifications (no
 notification service in the container) and `onClosed` with `byUser`.
 
-Not tested yet: VA-API on Intel and AMD, NVDEC with NVIDIA's driver, V4L2 on
-ARM boards.
+Not tested yet: VA-API on Intel and AMD, V4L2 on ARM boards.
 
 ## Layout
 

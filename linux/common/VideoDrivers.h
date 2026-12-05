@@ -18,6 +18,15 @@ namespace summit::desktop {
 // 7.4 for one of two kernel fixes, Mesa after 26.0: docs/linux.md); without
 // them they fault the GPU and crash the process that decodes. So video is
 // decoded on the CPU; SUMMIT_NOUVEAU_VIDEO=1 uses the VA-API decoders.
+//
+// GStreamer records what each plug-in offers in a registry that, by default,
+// every GStreamer application of the user shares (~/.cache/gstreamer-1.0). A
+// plug-in that asks the hardware when it loads registers nothing when that
+// fails, and the registry keeps the result until the plug-in's file changes:
+// NVIDIA's decoders (nvcodec) found no GPU in the web process sandbox until
+// the engine gave it /dev/nvidia-uvm, which CUDA needs, and the registry
+// written there left them out of every application. Summit keeps its own
+// registry (~/.cache/summit/gstreamer-1.0; a set GST_REGISTRY wins).
 void ConfigureVideoForDisplay(WPEDisplay*);
 
 } // namespace summit::desktop
