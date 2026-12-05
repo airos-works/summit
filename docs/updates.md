@@ -124,6 +124,68 @@ nor Haiku, tested on the host in `summit_update_tests`;
   answered; without a network the daily check tries again an hour later.
   Automatic checks never show errors (they go to stderr).
 
+## Signed releases (#410)
+
+The SHA-256 sums above prove only that the files are the ones GitHub serves.
+Someone who can publish a release (a stolen token, a compromised runner) could
+publish other packages with matching sums. So Summit also checks a
+**signature** made with a key that never touches GitHub or a build server.
+
+- **Format.** [minisign](https://jedisct1.github.io/minisign/) (Ed25519).
+  The release has `SHA256SUMS` ("HASH  FILE" lines; airos-ci `apps/publish.sh`
+  attaches it) and `SHA256SUMS.minisig`, made by the owner offline. Summit
+  verifies the signature (`src/core/ReleaseSignature.{h,cpp}`, OpenSSL's
+  Ed25519, both the prehashed "ED" and legacy "Ed" forms, and the trusted
+  comment's global signature), then requires every package it installs to be
+  listed in the signed file with the hash it downloaded. Tests:
+  `summit_release_signature_tests` (fixtures from minisign 0.12 with a
+  throw-away key).
+- **Which key.** The public keys compiled in, `ReleaseSigningKeys()` in
+  `src/core/ReleaseSignature.h` (more than one, for a change of key).
+  `SUMMIT_UPDATE_KEY` adds one only together with `SUMMIT_UPDATE_API` (tests).
+- **While the list is empty** (until the owner adds the key) nothing changes:
+  updates install as before. Once it has a key, an unsigned release is not
+  offered ("The newest release (…) is not signed with Summit's release key
+  yet. Summit installs only signed releases."), and a bad signature stops
+  the install ("The release's signature is not valid (…)"). The Tor
+  component (#330), installed from the same release, goes through the same
+  check.
+- **Not signed yet:** the lists Summit downloads at run time (Safe Browsing,
+  the content blocker's filter lists, link-privacy rules). They come from
+  their publishers over HTTPS; signing them would need a mirror that re-signs
+  them with an online key, which is a separate decision.
+
+### Owner steps (once, then per release)
+
+These must be done by the owner on their own machine, never on airos-summit
+or a CI runner, and the secret key must never be committed or uploaded.
+
+1. On an offline or trusted machine, install minisign (`brew install
+   minisign`, `apt install minisign`, or a release from GitHub) and create
+   the key: `minisign -G -p summit-release.pub -s ~/.minisign/summit-release.key`.
+   Choose a strong password. Keep a backup of the `.key` file and its
+   password somewhere offline (a second USB stick).
+2. Put the public key in Summit: the second line of `summit-release.pub`
+   (it starts with `RW`) goes into `ReleaseSigningKeys()` in
+   `src/core/ReleaseSignature.h`, as `"RW…",`, and is committed. Summit builds
+   from then on refuse unsigned releases, so sign the next release (step 3)
+   before people update to it.
+3. For each release CI publishes (`latest`, `latest-haiku`), on the same
+   machine with `gh` signed in: `tools/release/sign-release.sh latest
+   ~/.minisign/summit-release.key`. The script downloads `SHA256SUMS`, checks
+   it against GitHub's digests of the release's packages, shows what it will
+   sign, signs it with the trusted comment "summit release TAG COMMIT DATE"
+   and uploads `SHA256SUMS.minisig` to the release.
+4. Losing the key: add a new public key to `ReleaseSigningKeys()` and keep
+   the old one until installed copies have updated; a compromised key is
+   removed at once (installed copies then need a manual update).
+
+Checked on the X399 against a stand-in release server (`SUMMIT_UPDATE_API`,
+`SUMMIT_UPDATE_KEY`, `SUMMIT_UPDATE_DRY_RUN`): a signed release installed (test
+mode) after "SHA256SUMS signed (summit release latest … test)"; an unsigned
+one was not offered; one signed with another key and one whose `SHA256SUMS`
+was changed after signing both failed with the messages above.
+
 ## Testing
 
 Three environment variables make a test copy behave like an installed one
