@@ -112,6 +112,8 @@ struct ReleaseBuild {
     std::string commit;
     // The SHA256SUMS file of the release, if it has one (checked before installing).
     std::optional<ReleaseAsset> checksumFile;
+    // Its minisign signature, SHA256SUMS.minisig (#410), if the release has one.
+    std::optional<ReleaseAsset> signatureFile;
 };
 // The summit and summit_webkit packages of one architecture: both, from the
 // same build, at https:// addresses (plain HTTP too without requireHTTPS, for

@@ -2,6 +2,7 @@
 #include "Messages.h"
 #include "core/BuildTarget.h"
 #include "core/DownloadText.h"
+#include "core/ReleaseSignature.h"
 #include <Alert.h>
 #include <Application.h>
 #include <Button.h>
@@ -427,6 +428,46 @@ void Download(const ReleasePackage& package, const std::filesystem::path& path, 
     progress(transfer.received);
 }
 
+// The release keys Summit accepts (#410): the ones compiled in and, for a
+// test server only (SUMMIT_UPDATE_API), SUMMIT_UPDATE_KEY.
+std::vector<std::string> SigningKeys()
+{
+    auto keys = ReleaseSigningKeys();
+    if (std::getenv("SUMMIT_UPDATE_API"))
+        if (const char* key = std::getenv("SUMMIT_UPDATE_KEY"); key && *key) keys.emplace_back(key);
+    return keys;
+}
+
+// The release's SHA256SUMS, added to the packages' checksums. With a release
+// key (#410) it must be there with a valid SHA256SUMS.minisig, and must list
+// every package that is installed: the signature, made offline, is what
+// vouches for the files, not GitHub.
+void CheckReleaseSums(ReleaseBuild& build, const std::vector<const ReleasePackage*>& packages)
+{
+    const auto keys = SigningKeys();
+    if (!keys.empty() && (!build.checksumFile || !build.signatureFile))
+        throw std::runtime_error("The release is not signed with Summit's release key: Summit installs only signed releases.");
+    if (!build.checksumFile) return;
+    const Response sums = Get(build.checksumFile->url, 1024 * 1024, false);
+    if (!sums.error.empty() || sums.status != 200)
+        throw std::runtime_error("The release's SHA256SUMS could not be downloaded" + (sums.error.empty() ? "." : ": " + sums.error + "."));
+    const auto parsed = ParseChecksums(sums.body);
+    if (!keys.empty()) {
+        const Response signature = Get(build.signatureFile->url, 64 * 1024, false);
+        if (!signature.error.empty() || signature.status != 200)
+            throw std::runtime_error("The release's signature could not be downloaded"
+                + (signature.error.empty() ? "." : ": " + signature.error + "."));
+        std::string problem, comment;
+        if (!VerifyMinisign(sums.body, signature.body, keys, problem, &comment))
+            throw std::runtime_error("The release's signature is not valid (" + problem + "): it was not published by Summit's makers.");
+        std::fprintf(stderr, "Summit update: SHA256SUMS signed (%s)\n", comment.c_str());
+        for (const auto* package : packages)
+            if (!parsed.count(package->fileName))
+                throw std::runtime_error("The release's signed SHA256SUMS does not list " + package->fileName + ".");
+    }
+    AddChecksums(build, parsed);
+}
+
 struct TemporaryDirectory {
     std::filesystem::path path;
     ~TemporaryDirectory()
@@ -506,6 +547,14 @@ void RunCheck(UpdateChecker::Job& job)
     }
     if (!job.installed.FromPackages()) {
         job.outcome = Outcome::NotInstalled;
+        return;
+    }
+    // Not offered until the owner signed it (#410); checked again, with the
+    // signature itself, before installing.
+    if (!SigningKeys().empty() && (!job.build->checksumFile || !job.build->signatureFile)) {
+        job.error = "The newest release (" + job.build->summit.version.ToString()
+            + ") is not signed with Summit's release key yet. Summit installs only signed releases.";
+        job.build.reset();
         return;
     }
     switch (CompareBuilds(job.installed, *job.build)) {
@@ -600,13 +649,8 @@ void InstallBuild(Offer offer, BMessenger window, std::shared_ptr<std::atomic<bo
                 throw std::runtime_error("There is not enough free space on the disk: the update needs " + FormatByteSize(needed)
                     + " and " + FormatByteSize(available) + " is free.");
         }
-        if (build.checksumFile) {
-            Report(window, "Downloading the checksums…", 0);
-            const Response sums = Get(build.checksumFile->url, 1024 * 1024, false);
-            if (!sums.error.empty() || sums.status != 200)
-                throw std::runtime_error("The release's SHA256SUMS could not be downloaded" + (sums.error.empty() ? "." : ": " + sums.error + "."));
-            AddChecksums(build, ParseChecksums(sums.body));
-        }
+        Report(window, "Checking the release's signature…", 0);
+        CheckReleaseSums(build, packages);
         uint64_t done = 0;
         std::vector<std::filesystem::path> files;
         for (const auto* package : packages) {
@@ -722,11 +766,7 @@ void InstallTorComponent(BMessenger target)
             auto& package = *build->tor;
             if (!std::getenv("SUMMIT_UPDATE_API") && package.asset.url.rfind(kDownloadPrefix, 0) != 0)
                 throw std::runtime_error("GitHub gave an unexpected address for " + package.fileName + ".");
-            if (build->checksumFile) {
-                const Response sums = Get(build->checksumFile->url, 1024 * 1024, false);
-                if (!sums.error.empty() || sums.status != 200) throw std::runtime_error("The release's SHA256SUMS could not be downloaded.");
-                AddChecksums(*build, ParseChecksums(sums.body));
-            }
+            CheckReleaseSums(*build, {&package});
             const std::string checksum = ExpectedChecksum(package, problem);
             if (!problem.empty()) throw std::runtime_error(problem);
             if (checksum.empty()) throw std::runtime_error("The release gives no SHA-256 checksum for " + package.fileName + ".");

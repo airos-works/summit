@@ -346,11 +346,15 @@ std::optional<ReleaseBuild> ChooseReleaseBuild(const Release& release, std::stri
     std::map<std::string, std::string> fileOfAsset;
     for (const auto& [file, hash] : notes) fileOfAsset[AssetName(file)] = file;
     std::optional<ReleasePackage> summit, webkit, tor;
-    std::optional<ReleaseAsset> checksumFile;
+    std::optional<ReleaseAsset> checksumFile, signatureFile;
     for (const auto& asset : release.assets) {
         const auto lower = LowerText(asset.name);
         if (lower == "sha256sums" || lower == "sha256sums.txt") {
             checksumFile = asset;
+            continue;
+        }
+        if (lower == "sha256sums.minisig" || lower == "sha256sums.txt.minisig") {
+            signatureFile = asset;
             continue;
         }
         const auto known = fileOfAsset.find(asset.name);
@@ -387,7 +391,8 @@ std::optional<ReleaseBuild> ChooseReleaseBuild(const Release& release, std::stri
     // The Tor component is optional: one without a size or a secure address is left out.
     if (tor && (!tor->asset.size || !(StartsWith(tor->asset.url, "https://") || (!requireHTTPS && StartsWith(tor->asset.url, "http://")))))
         tor.reset();
-    ReleaseBuild build { std::move(*summit), std::move(*webkit), std::move(tor), release.commit, std::move(checksumFile) };
+    ReleaseBuild build { std::move(*summit), std::move(*webkit), std::move(tor), release.commit, std::move(checksumFile),
+        std::move(signatureFile) };
     return build;
 }
 
