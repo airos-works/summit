@@ -1,0 +1,15 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>dialogs</title>
+<!-- #432: an alert() loop. The dialog is modal to the tab only; from the second
+     one it offers "Don't let this page open more dialogs". -->
+<p id="count">0</p>
+<button id="go" onclick="loop()">Start alert loop</button>
+<script>
+let n = 0;
+function loop() {
+  for (let i = 0; i < 50; ++i) { alert('Dialog ' + (++n)); document.getElementById('count').textContent = n; }
+  document.title = 'done ' + n;
+}
+if (location.search.includes('auto')) setTimeout(loop, 300);
+</script>

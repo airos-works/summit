@@ -1,0 +1,6 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>media</title>
+<!-- #428: plays a progressive file; nothing named summit-media-* should stay in /tmp. -->
+<video id="v" src="clip.webm" controls autoplay muted loop></video>
+<script>v.addEventListener('playing', () => document.title = 'playing');</script>

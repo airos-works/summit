@@ -1,0 +1,53 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>site stores</title>
+<!-- #424: writes a value to every store a site can reach (?write) and reports
+     which still hold it. After Clear Cookies and Site Data, Forget This Site or
+     clear-on-quit every entry should read false. -->
+<pre id="out">…</pre>
+<script>
+const write = location.search.includes('write');
+async function idb(mode) {
+  return new Promise(resolve => {
+    const open = indexedDB.open('summit-test', 1);
+    open.onupgradeneeded = () => open.result.createObjectStore('s');
+    open.onerror = () => resolve(false);
+    open.onsuccess = () => {
+      const db = open.result;
+      const tx = db.transaction('s', mode === 'write' ? 'readwrite' : 'readonly');
+      const store = tx.objectStore('s');
+      if (mode === 'write') { store.put('marker', 'k'); tx.oncomplete = () => resolve(true); }
+      else { const get = store.get('k'); get.onsuccess = () => resolve(get.result === 'marker'); get.onerror = () => resolve(false); }
+    };
+  });
+}
+async function run() {
+  const result = {};
+  try {
+    if (write) {
+      document.cookie = 'summitmarker=1; max-age=86400; path=/';
+      localStorage.setItem('summitmarker', '1');
+      await idb('write');
+      const cache = await caches.open('summit-test');
+      await cache.put('/marker', new Response('marker'));
+      const root = await navigator.storage.getDirectory();
+      const file = await root.getFileHandle('marker.txt', { create: true });
+      const writable = await file.createWritable();
+      await writable.write('marker');
+      await writable.close();
+    }
+    result.cookie = document.cookie.includes('summitmarker=1');
+    result.localStorage = localStorage.getItem('summitmarker') === '1';
+    result.indexedDB = await idb('read');
+    result.cacheStorage = !!(await (await caches.open('summit-test')).match('/marker'));
+    try {
+      const root = await navigator.storage.getDirectory();
+      await root.getFileHandle('marker.txt');
+      result.opfs = true;
+    } catch (e) { result.opfs = false; }
+  } catch (e) { result.error = String(e); }
+  document.getElementById('out').textContent = JSON.stringify(result);
+  document.title = 'stores ' + JSON.stringify(result);
+}
+run();
+</script>
