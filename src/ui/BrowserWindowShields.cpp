@@ -12,6 +12,7 @@
 #include "ShieldPanel.h"
 #include "core/ContentBlocker.h"
 #include "core/Profile.h"
+#include <StringView.h>
 #include <Alert.h>
 #include <Application.h>
 #include <Invoker.h>
