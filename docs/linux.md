@@ -60,7 +60,15 @@ hardware where the machine can:
 - **Video**: GStreamer, with the system's hardware decoders: VA-API (`va`
   elements: Intel, AMD), NVDEC (`nvcodec`, with NVIDIA's driver), V4L2 (ARM
   boards' stateful and stateless decoders). Decoded frames reach the
-  compositor as DMA-BUFs. Fedora's own Mesa leaves out H.264 and HEVC in
+  compositor as DMA-BUFs. A plain `<video src>` plays through GStreamer's
+  playbin, which shows a decoder's output to the video sink only after the
+  decoder has chosen its format, and until then answers the decoder's
+  questions about the sink's formats but not about its buffers. V4L2
+  stateless and VA-API decoders that chose DMA-BUFs then refused to go on
+  without being told that frames may carry their own layout (`GstVideoMeta`),
+  and H.264, HEVC, AV1 and MPEG-2 videos failed to load. The engine now says
+  so for the sink, which reads it (MSE, through playbin3, was not affected).
+  Fedora's own Mesa leaves out H.264 and HEVC in
   VA-API (on Fedora 45 the workstation's GeForce offers only MPEG-2): for
   them install `mesa-va-drivers-freeworld` from RPM Fusion. Intel's driver
   comes with Fedora (`libva-intel-media-driver`, built without Intel's
@@ -277,6 +285,29 @@ dropped, and again after the shared registry was replaced by one written in
 a sandbox without the device (no NVDEC decoders in it), since Summit read its
 own.
 
+V4L2 stateless decoding, without an ARM board: Linux's virtual stateless
+decoder (`visl`, in Ubuntu's and Fedora's kernels: `modprobe visl`) on the
+workstation's Fedora 45, in Plasma, with the CI packages. It takes the same
+requests as Allwinner's, Rockchip's and the Raspberry Pi 5's decoders and
+returns test pictures (colour bars with the decoder's state), so it tests
+everything between the page and the driver, not a driver: GStreamer offers
+it as `v4l2slh264dec`, `v4l2slvp9dec` and the others at rank primary + 1,
+ahead of the CPU decoders; the sandbox lets the web process open
+`/dev/video0` and `/dev/media0`; GStreamer alone decodes the 600 pictures
+of 1080p H.264 and of VP9 in under a second. In Summit the H.264 video
+failed to load (media error 4), with the GL sink and with the DMA-BUF sink,
+until the playbin fix above; MSE (playbin3) played both. With the fix, the
+two 1080p videos (H.264 and VP9) play through it side by side without
+dropped frames. VP9 then stayed at its first frame in about one load in
+six, with the released packages too (VP9 on `visl` beside H.264 on the
+CPU): once the whole file was on disk, the download buffer still reported
+a low level, and the pause for buffering that followed never ended
+(the level counts only what follows the read position in the downloaded
+range being read, and a paused pipeline stops reading). The engine now
+takes download buffering as complete once the file is: no load in 24 stuck
+since, with either sink, pausing, playing again and seeking behave as
+before, and with `visl` unloaded the CPU decodes as before.
+
 Extensions: the fixture `tests/fixtures/extensions/ports-linux-398` (with its
 native messaging hosts, installed by `host/install.sh`) runs in the build
 container under a headless weston with both interfaces, installed at startup
@@ -288,7 +319,8 @@ management, a proxy, a private window and the refusals. The KDE interface
 needs `qt6-wayland` in the container. Not covered there: notifications (no
 notification service in the container) and `onClosed` with `byUser`.
 
-Not tested yet: VA-API on Intel and AMD, V4L2 on ARM boards.
+Not tested on hardware yet: VA-API on Intel and AMD, and V4L2 decoders on
+ARM boards (the V4L2 stateless path is tested with `visl`, above).
 
 ## Layout
 

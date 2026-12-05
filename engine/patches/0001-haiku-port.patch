@@ -62239,7 +62239,7 @@ index 24ac596ad8c9275e9018b351ec61b5fd5037e5ba..edb3f136058ad2561d59daeb30346fab
  }
  
 diff --git a/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp b/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp
-index 6e47edaaf1254b58ecef5803cef71d2ea030ffef..11e499f2349b9503349d869108d47d7b878d4b44 100644
+index 6e47edaaf1254b58ecef5803cef71d2ea030ffef..ae2f4dcea361403fa31af684ebdc36dce052c076 100644
 --- a/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp
 +++ b/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp
 @@ -475,6 +475,14 @@ void MediaPlayerPrivateGStreamer::play()
@@ -62268,7 +62268,76 @@ index 6e47edaaf1254b58ecef5803cef71d2ea030ffef..11e499f2349b9503349d869108d47d7b
  
          return MediaTime::createWithDouble(MonotonicTime::now().secondsSinceEpoch().value()) - m_startTime;
      }
-@@ -3042,6 +3054,17 @@ void MediaPlayerPrivateGStreamer::updateStates()
+@@ -2344,6 +2356,12 @@ void MediaPlayerPrivateGStreamer::handleMessage(GstMessage* message)
+         if (!messageSourceIsPlaybin || m_isDelayingLoad)
+             break;
+ 
++#if USE(SUMMIT)
++        // The download buffer drops its file in READY.
++        if (newState <= GST_STATE_READY)
++            m_isWholeFileDownloaded = false;
++#endif
++
+         GST_DEBUG_OBJECT(pipeline(), "Changed state from %s to %s", gst_state_get_name(currentState), gst_state_get_name(newState));
+ 
+         if (!m_isLegacyPlaybin && currentState == GST_STATE_PAUSED && newState == GST_STATE_PLAYING)
+@@ -2449,6 +2467,9 @@ void MediaPlayerPrivateGStreamer::handleMessage(GstMessage* message)
+         } else if (gst_structure_has_name(structure, "GstCacheDownloadComplete")) {
+             GST_INFO_OBJECT(pipeline(), "Stream is fully downloaded, stopping monitoring downloading progress.");
+             m_fillTimer.stop();
++#if USE(SUMMIT)
++            m_isWholeFileDownloaded = true;
++#endif
+             m_bufferingPercentage = 100;
+             updateStates();
+         } else if (gst_structure_has_name(structure, "webkit-web-src-has-eos")) {
+@@ -2534,6 +2555,18 @@ void MediaPlayerPrivateGStreamer::updateBufferingStatus(GstBufferingMode mode, d
+     m_wasBuffering = m_isBuffering;
+     m_previousBufferingPercentage = m_bufferingPercentage;
+ 
++#if USE(SUMMIT)
++    // The download buffer's level is what follows the read position in the downloaded range being
++    // read, and only a range that reaches the end of the file counts as full. A file fetched in
++    // pieces (a demuxer reading an index at its end first) can therefore read low with all of it on
++    // disk: a video that paused for that stayed at its first frame, as nothing more arrives and a
++    // paused pipeline stops reading. A downloaded file needs no buffering.
++    if (mode == GST_BUFFERING_DOWNLOAD && m_isWholeFileDownloaded && percentage < 100) {
++        GST_DEBUG_OBJECT(pipeline(), "[Buffering] %f%% taken as 100%%: the whole file is downloaded", percentage);
++        percentage = 100;
++    }
++#endif
++
+ #ifndef GST_DISABLE_GST_DEBUG
+     auto modeString = GMallocString::unsafeAdoptFromUTF8(g_enum_to_string(GST_TYPE_BUFFERING_MODE, mode));
+     GST_DEBUG_OBJECT(pipeline(), "[Buffering] mode: %s, status: %f%%", modeString.utf8(), percentage);
+@@ -2769,6 +2802,26 @@ void MediaPlayerPrivateGStreamer::configureUriDecodebin2(GstElement* element)
+         return TRUE;
+     }), this);
+ 
++#if USE(SUMMIT) && GST_CHECK_VERSION(1, 24, 0)
++    // Before decodebin exposes a decoder's pad, playbin answers the decoder's caps queries from
++    // the video sink but not its allocation query. A decoder that settles on DMA-BUF caps then
++    // sees no GstVideoMeta support and stops ("DMABuf caps negotiated without the mandatory
++    // support of VideoMeta": V4L2 stateless and VA-API decoders, for H.264, HEVC, AV1 and
++    // MPEG-2), and the video fails to load. The video sinks here all read frames through their
++    // GstVideoMeta, as they do when playbin3 plays MSE through the same decoders.
++    g_signal_connect(element, "autoplug-query", G_CALLBACK(+[](GstElement*, GstPad*, GstElement*, GstQuery* query, gpointer) -> gboolean {
++        if (GST_QUERY_TYPE(query) != GST_QUERY_ALLOCATION)
++            return FALSE;
++        GstCaps* caps = nullptr;
++        gst_query_parse_allocation(query, &caps, nullptr);
++        if (!caps || !gst_video_is_dma_drm_caps(caps))
++            return FALSE;
++        if (!gst_query_find_allocation_meta(query, GST_VIDEO_META_API_TYPE, nullptr))
++            gst_query_add_allocation_meta(query, GST_VIDEO_META_API_TYPE, nullptr);
++        return TRUE;
++    }), nullptr);
++#endif
++
+ #if ENABLE(ENCRYPTED_MEDIA) && ENABLE(THUNDER)
+     if (CDMFactoryThunder::singleton().supportedKeySystems().isEmpty())
+         return;
+@@ -3042,6 +3095,17 @@ void MediaPlayerPrivateGStreamer::updateStates()
              } else if (m_didDownloadFinish || isLooping) {
                  m_readyState = MediaPlayer::ReadyState::HaveEnoughData;
                  m_networkState = MediaPlayer::NetworkState::Loaded;
@@ -62286,7 +62355,7 @@ index 6e47edaaf1254b58ecef5803cef71d2ea030ffef..11e499f2349b9503349d869108d47d7b
              } else {
                  m_readyState = MediaPlayer::ReadyState::HaveFutureData;
                  m_networkState = MediaPlayer::NetworkState::Loading;
-@@ -3063,8 +3086,17 @@ void MediaPlayerPrivateGStreamer::updateStates()
+@@ -3063,8 +3127,17 @@ void MediaPlayerPrivateGStreamer::updateStates()
                  m_areVolumeAndMuteInitialized = true;
              }
  
@@ -62305,7 +62374,7 @@ index 6e47edaaf1254b58ecef5803cef71d2ea030ffef..11e499f2349b9503349d869108d47d7b
                  m_playbackRatePausedState = PlaybackRatePausedState::Playing;
                  GST_INFO_OBJECT(pipeline(), "[Buffering] Restarting playback (because of buffering or resuming from zero playback rate)");
                  changePipelineState(GST_STATE_PLAYING);
-@@ -3121,7 +3153,7 @@ void MediaPlayerPrivateGStreamer::updateStates()
+@@ -3121,7 +3194,7 @@ void MediaPlayerPrivateGStreamer::updateStates()
  
          // Delay the m_isBuffering change by returning it to its previous value. Without this, the false --> true change
          // would go unnoticed by the code that should trigger a pause.
@@ -62314,7 +62383,7 @@ index 6e47edaaf1254b58ecef5803cef71d2ea030ffef..11e499f2349b9503349d869108d47d7b
              GST_TRACE_OBJECT(pipeline(), "[Buffering] Delaying m_isBuffering %s --> %s to force the proper change from not buffering to buffering when the async state change completes.", boolForPrinting(m_wasBuffering), boolForPrinting(m_isBuffering));
              m_isBuffering = m_wasBuffering;
              m_bufferingPercentage = m_previousBufferingPercentage;
-@@ -3483,7 +3515,18 @@ void MediaPlayerPrivateGStreamer::updateDownloadBufferingFlag()
+@@ -3483,7 +3556,18 @@ void MediaPlayerPrivateGStreamer::updateDownloadBufferingFlag()
      };
  
      RefPtr player = m_player.get();
@@ -62333,7 +62402,7 @@ index 6e47edaaf1254b58ecef5803cef71d2ea030ffef..11e499f2349b9503349d869108d47d7b
          // See also: https://gitlab.freedesktop.org/gstreamer/gstreamer/-/issues/3129
          GST_DEBUG_OBJECT(pipeline(), "Media is looping. Disabling deadlock-prone on-disk buffering");
          disableDownloading();
-@@ -4218,10 +4261,49 @@ void MediaPlayerPrivateGStreamer::setViewportVisibility(ViewportVisibility visib
+@@ -4218,10 +4302,49 @@ void MediaPlayerPrivateGStreamer::setViewportVisibility(ViewportVisibility visib
      managePlayerSuspend();
  }
  
@@ -62383,7 +62452,7 @@ index 6e47edaaf1254b58ecef5803cef71d2ea030ffef..11e499f2349b9503349d869108d47d7b
  
      RefPtr player = m_player.get();
  
-@@ -4235,6 +4317,9 @@ void MediaPlayerPrivateGStreamer::managePlayerSuspend()
+@@ -4235,6 +4358,9 @@ void MediaPlayerPrivateGStreamer::managePlayerSuspend()
  
      bool muted = isMuted();
      bool shouldBeSuspended = (player && player->isVideoPlayer()) && muted && !m_isVisibleInViewport && !allowPlaybackOfInvisibleVideos;
@@ -62394,7 +62463,7 @@ index 6e47edaaf1254b58ecef5803cef71d2ea030ffef..11e499f2349b9503349d869108d47d7b
  
      if (shouldBeSuspended && !isSuspended()) {
 diff --git a/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.h b/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.h
-index ab89ad367a4ec99611218d1d6e5144124c1924c7..47eb8897834e2b8f32c57da0f1d8cd821e55478e 100644
+index ab89ad367a4ec99611218d1d6e5144124c1924c7..2c2d21d0994d257732884d7e3ac2fa8c89f42c90 100644
 --- a/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.h
 +++ b/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.h
 @@ -160,6 +160,10 @@ public:
@@ -62408,7 +62477,18 @@ index ab89ad367a4ec99611218d1d6e5144124c1924c7..47eb8897834e2b8f32c57da0f1d8cd82
      void setPresentationSize(const IntSize&) final;
      MediaTime duration() const override;
      MediaTime currentTime() const override;
-@@ -622,6 +626,9 @@ private:
+@@ -375,6 +379,10 @@ protected:
+     bool m_canFallBackToLastFinishedSeekPosition { false };
+     bool m_isChangingRate { false };
+     bool m_didDownloadFinish { false };
++#if USE(SUMMIT)
++    // The download buffer holds the whole file (GstCacheDownloadComplete), until the pipeline goes back to READY.
++    bool m_isWholeFileDownloaded { false };
++#endif
+     bool m_didErrorOccur { false };
+     mutable bool m_isEndReached { false };
+     mutable std::optional<bool> m_isLiveStream;
+@@ -622,6 +630,9 @@ private:
      bool m_isMuted { false };
  
      bool m_isVisibleInViewport { true };
@@ -62418,7 +62498,7 @@ index ab89ad367a4ec99611218d1d6e5144124c1924c7..47eb8897834e2b8f32c57da0f1d8cd82
  
      // Whether the page containing the HTMLMediaElement is visible, reflects: setPageIsVisible()
      bool m_pageIsVisible { false };
-@@ -689,6 +696,11 @@ private:
+@@ -689,6 +700,11 @@ private:
      // Specific to MediaStream playback.
      MediaTime m_startTime;
      std::optional<MediaTime> m_pausedTime;
