@@ -156013,10 +156013,10 @@ index 0000000000000000000000000000000000000000..044f19490c6180dd203b068487a7c8a8
 +}
 diff --git a/Source/WebKit/UIProcess/API/haiku/WebKitContext.h b/Source/WebKit/UIProcess/API/haiku/WebKitContext.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..3bc861ad4770f511cf54e4fc5a8d3f2d4ba4568d
+index 0000000000000000000000000000000000000000..fa44d01dcea223e1933df3c690e139264d351bf8
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/API/haiku/WebKitContext.h
-@@ -0,0 +1,1092 @@
+@@ -0,0 +1,1102 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#pragma once
@@ -156197,6 +156197,10 @@ index 0000000000000000000000000000000000000000..3bc861ad4770f511cf54e4fc5a8d3f2d
 +//                  16 or 32) instead of enabled, for downloads.getFileIcon:
 +//                  answer {"dataURL": "data:image/png;base64,..."} with the
 +//                  desktop's icon for that file, or "" when there is none.
++//                  With open_path instead (downloads.open, during a click in
++//                  the extension's page): ask the user before opening that
++//                  completed download in its application; answer null at
++//                  once.
 +//   DETECT_LANGUAGE  text (UTF-8), for i18n.detectLanguage and tabs.detectLanguage
 +//                  on a page that declares no language. Answer with JSON
 +//                  {isReliable, languages: [{language, percentage}]}, at most
@@ -156376,7 +156380,11 @@ index 0000000000000000000000000000000000000000..3bc861ad4770f511cf54e4fc5a8d3f2d
 +//                  "theme.reset" {}: an extension's theme for the browser's
 +//                  windows (the browser may only keep it; report the colours
 +//                  it shows with "theme.changed"); "openShortcutSettings" {}:
-+//                  show the extensions' keyboard shortcuts. Answer null
++//                  show the extensions' keyboard shortcuts; "debugger.notice"
++//                  {attached} with view: the extension's chrome.debugger
++//                  attached to that tab or left it, shown on the tab until
++//                  detached ("debugger.stop" of NotifyExtensionUIEvent ends
++//                  it). Answer null
 +//                  (RespondToBrowserCommandWithData); B_NOT_SUPPORTED for a
 +//                  method the browser does not have.
 +// Answer every command exactly once with RespondToBrowserCommand, after the
@@ -156845,6 +156853,8 @@ index 0000000000000000000000000000000000000000..3bc861ad4770f511cf54e4fc5a8d3f2d
 +    //       ("currentTab", "newForegroundTab", "newBackgroundTab")},
 +    //       "omnibox.inputCancelled" {}, "omnibox.deleteSuggestion" {text}:
 +    //       the address bar in the extension's keyword mode.
++    //   "debugger.stop" {}: the user's Stop on the tab's "is debugging this
++    //       tab" notice; the extension's debugger leaves tab.
 +    //   "sidePanel.opened" / "sidePanel.closed" {}: the extension's sidebar
 +    //       in tab's window (tab: its shown tab).
 +    //   "theme.changed" {colors: Firefox's theme colours of the browser's
@@ -163212,7 +163222,7 @@ index 26536cf23b72090c55ae3f6ea9d22c12c31f1b72..d332b06cb4fe2a5ea3ad1de8f8b33bac
      updateDeclarativeNetRequestRulesInStorage(declarativeNetRequestSessionRulesStore(), "session"_s, apiName, rulesToAdd, copyToVector(ruleIDsToDelete), WTF::move(completionHandler));
  }
 diff --git a/Source/WebKit/UIProcess/Extensions/API/WebExtensionContextAPIEvent.cpp b/Source/WebKit/UIProcess/Extensions/API/WebExtensionContextAPIEvent.cpp
-index d8075345b68da0bd1531c3e86732c52a9e8b9bec..ad9d761e5f6c2e606757d8af62644d573f7bea2d 100644
+index d8075345b68da0bd1531c3e86732c52a9e8b9bec..d68ad49888618eddce1664233119de45862d9575 100644
 --- a/Source/WebKit/UIProcess/Extensions/API/WebExtensionContextAPIEvent.cpp
 +++ b/Source/WebKit/UIProcess/Extensions/API/WebExtensionContextAPIEvent.cpp
 @@ -28,8 +28,16 @@
@@ -163269,7 +163279,7 @@ index d8075345b68da0bd1531c3e86732c52a9e8b9bec..ad9d761e5f6c2e606757d8af62644d57
      if (!isTestEventListener(listenerType) || !hasTestEventListeners(listenerType))
          return;
  
-@@ -126,8 +147,224 @@ void WebExtensionContext::removeListener(WebCore::FrameIdentifier frameIdentifie
+@@ -126,8 +147,226 @@ void WebExtensionContext::removeListener(WebCore::FrameIdentifier frameIdentifie
          ASSERT_NOT_REACHED();
          break;
      }
@@ -163292,6 +163302,7 @@ index d8075345b68da0bd1531c3e86732c52a9e8b9bec..ad9d761e5f6c2e606757d8af62644d57
 +#if USE(SUMMIT_EXTENSIONS)
 +    if (tab && frameParameters.frameIdentifier && isMainFrame(*frameParameters.frameIdentifier)) {
 +        closeNativeActionPopupForTab(*tab);
++        debuggerTabNavigatedHaiku(*tab, *frameParameters.url);
 +        // tabs.onUpdated: Summit reports tab changes from the engine.
 +        didChangeTabProperties(*tab, { WebExtensionTab::ChangedProperties::Loading, WebExtensionTab::ChangedProperties::URL });
 +    }
@@ -163332,6 +163343,7 @@ index d8075345b68da0bd1531c3e86732c52a9e8b9bec..ad9d761e5f6c2e606757d8af62644d57
 +#endif
 +
 +#if USE(SUMMIT_EXTENSIONS)
++        debuggerTabNavigatedHaiku(*tab, *frameParameters.url);
 +        // As Firefox: a page action shown for the page is hidden again.
 +        if (RefPtr pageAction = m_pageActionTabMap.get(*tab))
 +            pageAction->clearCustomizations();
@@ -163837,10 +163849,10 @@ index 0000000000000000000000000000000000000000..71f69e3f79f6ea09be5ff6c2fd2b7dfa
 +#endif // ENABLE(WK_WEB_EXTENSIONS)
 diff --git a/Source/WebKit/UIProcess/Extensions/API/WebExtensionContextAPIRuntime.cpp b/Source/WebKit/UIProcess/Extensions/API/WebExtensionContextAPIRuntime.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..f12d9335db9a092591823951fcbf2eba6efe8880
+index 0000000000000000000000000000000000000000..b6ceb7565207e23f45355c88d34fe25a48865b50
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/Extensions/API/WebExtensionContextAPIRuntime.cpp
-@@ -0,0 +1,623 @@
+@@ -0,0 +1,651 @@
 +/*
 + * Copyright (C) 2023-2024 Apple Inc. All rights reserved.
 + *
@@ -163970,6 +163982,13 @@ index 0000000000000000000000000000000000000000..f12d9335db9a092591823951fcbf2eba
 +{
 +    static constexpr auto apiName = "runtime.sendMessage()"_s;
 +
++#if USE(SUMMIT_EXTENSIONS)
++    // Checked against the sending process (#441).
++    if (!validateSenderParametersHaiku(senderParameters)) {
++        completionHandler(toWebExtensionError(apiName, nullString(), "Could not establish connection. Receiving end does not exist."_s));
++        return;
++    }
++#endif
 +    if (!extensionID.isEmpty() && uniqueIdentifier() != extensionID) {
 +#if USE(SUMMIT_EXTENSIONS)
 +        // Another extension, if it is loaded and its externally_connectable
@@ -164186,6 +164205,13 @@ index 0000000000000000000000000000000000000000..f12d9335db9a092591823951fcbf2eba
 +    static constexpr auto apiName = "runtime.connect()"_s;
 +
 +#if USE(SUMMIT_EXTENSIONS)
++    // Checked against the sending process (#441).
++    if (!validateSenderParametersHaiku(senderParameters)) {
++        completionHandler(toWebExtensionError(apiName, nullString(), "Could not establish connection. Receiving end does not exist."_s));
++        return;
++    }
++#endif
++#if USE(SUMMIT_EXTENSIONS)
 +    if (!extensionID.isEmpty() && uniqueIdentifier() != extensionID) {
 +        connectToExtensionHaiku(extensionID, channelIdentifier, name, senderParameters, WTF::move(completionHandler));
 +        return;
@@ -164269,6 +164295,13 @@ index 0000000000000000000000000000000000000000..f12d9335db9a092591823951fcbf2eba
 +void WebExtensionContext::runtimeWebPageSendMessage(const String& extensionID, const WebExtensionMessage& message, const WebExtensionMessageSenderParameters& senderParameters, CompletionHandler<void(std::expected<WebExtensionMessage, WebExtensionError>&&)>&& completionHandler)
 +{
 +    RefPtr extensionController = this->extensionController();
++#if USE(SUMMIT_EXTENSIONS)
++    // Checked against the sending process (#441).
++    if (!validateSenderParametersHaiku(senderParameters)) {
++        completionHandler({ });
++        return;
++    }
++#endif
 +    if (!extensionController) {
 +        completionHandler({ });
 +        return;
@@ -164355,6 +164388,13 @@ index 0000000000000000000000000000000000000000..f12d9335db9a092591823951fcbf2eba
 +{
 +    static constexpr auto apiName = "runtime.connect()"_s;
 +
++#if USE(SUMMIT_EXTENSIONS)
++    // Checked against the sending process (#441).
++    if (!validateSenderParametersHaiku(senderParameters)) {
++        completionHandler(toWebExtensionError(apiName, nullString(), "Could not establish connection. Receiving end does not exist."_s));
++        return;
++    }
++#endif
 +    constexpr auto sourceContentWorldType = WebExtensionContentWorldType::WebPage;
 +    constexpr auto targetContentWorldType = WebExtensionContentWorldType::Main;
 +
@@ -166393,7 +166433,7 @@ index 196d421d1aabac7b946e3ac99b05d73477b91b3c..aa573a81e8ef515448672340f94ee634
  // MARK: Inspector
  
 diff --git a/Source/WebKit/UIProcess/Extensions/WebExtension.cpp b/Source/WebKit/UIProcess/Extensions/WebExtension.cpp
-index 488de525f8cd7fa8058ea727227ddb6065246f6d..95301913815b67042684b34679d028175e5a0711 100644
+index 488de525f8cd7fa8058ea727227ddb6065246f6d..4b3dcd71144ed7142b5dc5e3fccf4c9ccca1a517 100644
 --- a/Source/WebKit/UIProcess/Extensions/WebExtension.cpp
 +++ b/Source/WebKit/UIProcess/Extensions/WebExtension.cpp
 @@ -34,6 +34,12 @@
@@ -166578,7 +166618,98 @@ index 488de525f8cd7fa8058ea727227ddb6065246f6d..95301913815b67042684b34679d02817
          if (mimeTypePosition != notFound)
              return path.substring(dataPrefix.length(), mimeTypePosition - dataPrefix.length());
          return defaultMIMEType();
-@@ -1266,6 +1338,15 @@ void WebExtension::populateBackgroundPropertiesIfNeeded()
+@@ -1011,6 +1083,79 @@ const String& WebExtension::contentSecurityPolicy() LIFETIME_BOUND
+     return m_contentSecurityPolicy;
+ }
+ 
++#if USE(SUMMIT_EXTENSIONS)
++// Manifest V3 has no remote code (#448): as Chrome requires, the script,
++// worker and object sources of extension pages may only be 'self', 'none',
++// 'wasm-unsafe-eval' and a local development server (localhost,
++// 127.0.0.1). Other sources are taken out (restricted is set) and a
++// directive left empty becomes 'self'. Without script-src, scripts follow
++// default-src: script-src gets default-src's allowed sources (or 'self'),
++// so default-src keeps serving the other kinds of request.
++static bool isAllowedManifestV3ScriptSourceHaiku(StringView source)
++{
++    if (equalLettersIgnoringASCIICase(source, "'self'"_s) || equalLettersIgnoringASCIICase(source, "'none'"_s) || equalLettersIgnoringASCIICase(source, "'wasm-unsafe-eval'"_s))
++        return true;
++    for (auto host : { "localhost"_s, "127.0.0.1"_s }) {
++        for (auto scheme : { "http://"_s, "https://"_s }) {
++            auto prefix = makeString(scheme, host);
++            if (source.length() >= prefix.length() && equalIgnoringASCIICase(source.left(prefix.length()), prefix)) {
++                auto rest = source.substring(prefix.length());
++                if (rest.isEmpty() || rest[0] == ':' || rest[0] == '/')
++                    return true;
++            }
++        }
++    }
++    return false;
++}
++
++static String restrictManifestV3PolicyHaiku(const String& policy, bool& restricted)
++{
++    StringBuilder result;
++    bool hasScriptSource = false;
++    bool defaultRemote = false;
++    String defaultSources;
++    for (auto directive : StringView(policy).split(';')) {
++        Vector<StringView> tokens;
++        for (auto token : directive.split(' ')) {
++            auto trimmed = token.trim(isASCIIWhitespace<char16_t>);
++            if (!trimmed.isEmpty())
++                tokens.append(trimmed);
++        }
++        if (tokens.isEmpty())
++            continue;
++        auto name = tokens[0].convertToASCIILowercase();
++        if (name == "script-src"_s)
++            hasScriptSource = true;
++        bool scriptLike = name == "script-src"_s || name == "script-src-elem"_s || name == "script-src-attr"_s || name == "worker-src"_s || name == "object-src"_s;
++        if (!result.isEmpty())
++            result.append("; "_s);
++        result.append(name);
++        bool kept = false;
++        for (size_t index = 1; index < tokens.size(); ++index) {
++            if (name == "default-src"_s && isAllowedManifestV3ScriptSourceHaiku(tokens[index]))
++                defaultSources = makeString(defaultSources, ' ', tokens[index]);
++            else if (name == "default-src"_s)
++                defaultRemote = true;
++            if (scriptLike && !isAllowedManifestV3ScriptSourceHaiku(tokens[index])) {
++                restricted = true;
++                continue;
++            }
++            result.append(' ', tokens[index]);
++            kept = true;
++        }
++        if (scriptLike && !kept)
++            result.append(" 'self'"_s);
++    }
++    if (!hasScriptSource) {
++        if (!defaultRemote && !defaultSources.isEmpty())
++            return result.toString(); // default-src already allows only the package's own code.
++        restricted = restricted || defaultRemote;
++        result.append(result.isEmpty() ? ""_s : "; "_s, "script-src"_s, defaultSources.isEmpty() ? String(" 'self'"_s) : defaultSources);
++    }
++    return result.toString();
++}
++#endif
++
+ void WebExtension::populateContentSecurityPolicyStringsIfNeeded()
+ {
+     if (m_parsedManifestContentSecurityPolicyStrings)
+@@ -1038,6 +1183,10 @@ void WebExtension::populateContentSecurityPolicyStringsIfNeeded()
+ 
+     if (!m_contentSecurityPolicy)
+         m_contentSecurityPolicy = "script-src 'self'"_s;
++#if USE(SUMMIT_EXTENSIONS)
++    else if (supportsManifestVersion(3))
++        m_contentSecurityPolicy = restrictManifestV3PolicyHaiku(m_contentSecurityPolicy, m_contentSecurityPolicyRestrictedHaiku);
++#endif
+ }
+ 
+ bool WebExtension::usesStructuredCloneMessageSerialization()
+@@ -1266,6 +1415,15 @@ void WebExtension::populateBackgroundPropertiesIfNeeded()
          }
      }
  
@@ -166594,7 +166725,7 @@ index 488de525f8cd7fa8058ea727227ddb6065246f6d..95301913815b67042684b34679d02817
      if (!preferredEnvironments.size()) {
          // Page takes precedence over scripts and service worker.
          if (!m_backgroundPagePath.isEmpty()) {
-@@ -1583,7 +1664,7 @@ void WebExtension::populateContentScriptPropertiesIfNeeded()
+@@ -1583,7 +1741,7 @@ void WebExtension::populateContentScriptPropertiesIfNeeded()
              includeGlobPatternStrings = JSON::Array::create();
  
          includeGlobPatternStrings = filterObjects(*includeGlobPatternStrings, [](auto& value) {
@@ -166603,7 +166734,7 @@ index 488de525f8cd7fa8058ea727227ddb6065246f6d..95301913815b67042684b34679d02817
          });
  
          // Optional. Applied after matches to exclude URLs that match this glob.
-@@ -1592,7 +1673,7 @@ void WebExtension::populateContentScriptPropertiesIfNeeded()
+@@ -1592,7 +1750,7 @@ void WebExtension::populateContentScriptPropertiesIfNeeded()
              excludeGlobPatternStrings = JSON::Array::create();
  
          excludeGlobPatternStrings = filterObjects(*excludeGlobPatternStrings, [](auto& value) -> bool {
@@ -166612,7 +166743,7 @@ index 488de525f8cd7fa8058ea727227ddb6065246f6d..95301913815b67042684b34679d02817
          });
  
          // Optional. The "all_frames" field allows the extension to specify if JavaScript and CSS files should be injected into all frames matching the specified URL requirements or only into the
-@@ -1641,6 +1722,22 @@ void WebExtension::populateContentScriptPropertiesIfNeeded()
+@@ -1641,6 +1799,22 @@ void WebExtension::populateContentScriptPropertiesIfNeeded()
          injectedContentData.styleSheetPaths = makeStringVector(*styleSheetPaths);
          injectedContentData.includeGlobPatternStrings = makeStringVector(*includeGlobPatternStrings);
          injectedContentData.excludeGlobPatternStrings = makeStringVector(*excludeGlobPatternStrings);
@@ -166635,7 +166766,7 @@ index 488de525f8cd7fa8058ea727227ddb6065246f6d..95301913815b67042684b34679d02817
  
          m_staticInjectedContents.append(WTF::move(injectedContentData));
      };
-@@ -1742,6 +1839,73 @@ const WebExtension::PermissionsSet& WebExtension::supportedPermissions()
+@@ -1742,6 +1916,73 @@ const WebExtension::PermissionsSet& WebExtension::supportedPermissions()
          WebExtensionPermission::contextMenus(), WebExtensionPermission::cookies(), WebExtensionPermission::declarativeNetRequest(), WebExtensionPermission::declarativeNetRequestFeedback(),
          WebExtensionPermission::declarativeNetRequestWithHostAccess(), WebExtensionPermission::menus(), WebExtensionPermission::nativeMessaging(), WebExtensionPermission::notifications(), WebExtensionPermission::scripting(),
          WebExtensionPermission::storage(), WebExtensionPermission::tabs(), WebExtensionPermission::unlimitedStorage(), WebExtensionPermission::webNavigation(), WebExtensionPermission::webRequest(),
@@ -166709,7 +166840,7 @@ index 488de525f8cd7fa8058ea727227ddb6065246f6d..95301913815b67042684b34679d02817
  #if ENABLE(WK_WEB_EXTENSIONS_SIDEBAR)
          WebExtensionPermission::sidePanel(),
  #endif
-@@ -1782,6 +1946,16 @@ const WebExtension::MatchPatternSet& WebExtension::optionalPermissionMatchPatter
+@@ -1782,6 +2023,16 @@ const WebExtension::MatchPatternSet& WebExtension::optionalPermissionMatchPatter
      return m_optionalPermissionMatchPatterns;
  }
  
@@ -166726,7 +166857,7 @@ index 488de525f8cd7fa8058ea727227ddb6065246f6d..95301913815b67042684b34679d02817
  const WebExtension::MatchPatternSet& WebExtension::externallyConnectableMatchPatterns() LIFETIME_BOUND
  {
      populateExternallyConnectableIfNeeded();
-@@ -1826,6 +2000,9 @@ void WebExtension::populateExternallyConnectableIfNeeded()
+@@ -1826,6 +2077,9 @@ void WebExtension::populateExternallyConnectableIfNeeded()
      RefPtr externallyConnectableObject = manifestObject->getObject(externallyConnectableManifestKey);
      if (!externallyConnectableObject)
          return;
@@ -166736,7 +166867,7 @@ index 488de525f8cd7fa8058ea727227ddb6065246f6d..95301913815b67042684b34679d02817
  
      if (!externallyConnectableObject->size()) {
          recordError(createError(Error::InvalidExternallyConnectable));
-@@ -1859,6 +2036,10 @@ void WebExtension::populateExternallyConnectableIfNeeded()
+@@ -1859,6 +2113,10 @@ void WebExtension::populateExternallyConnectableIfNeeded()
          extensionIDs = filterObjects(*extensionIDs, [](auto& value) {
              return !value.asString().isEmpty();
          });
@@ -166747,7 +166878,7 @@ index 488de525f8cd7fa8058ea727227ddb6065246f6d..95301913815b67042684b34679d02817
      }
  
      if (shouldReportError || (m_externallyConnectableMatchPatterns.isEmpty() && (!extensionIDs || (extensionIDs && !extensionIDs->length()))))
-@@ -1936,6 +2117,29 @@ void WebExtension::populatePermissionsPropertiesIfNeeded()
+@@ -1936,6 +2194,29 @@ void WebExtension::populatePermissionsPropertiesIfNeeded()
          }
      }
  
@@ -166777,7 +166908,7 @@ index 488de525f8cd7fa8058ea727227ddb6065246f6d..95301913815b67042684b34679d02817
      // Documentation: https://github.com/w3c/webextensions/issues/119
  
      if (!findMatchPatternsInPermissions) {
-@@ -2094,6 +2298,31 @@ RefPtr<WebCore::Icon> WebExtension::actionIcon(WebCore::FloatSize size)
+@@ -2094,6 +2375,31 @@ RefPtr<WebCore::Icon> WebExtension::actionIcon(WebCore::FloatSize size)
          else
              localizedErrorDescription = WEB_UI_STRING("Failed to load images in `default_icon` for the `browser_action` or `page_action` manifest entry.", "WKWebExtensionErrorInvalidActionIcon description for failing to load images for browser_action or page_action");
  
@@ -166809,7 +166940,7 @@ index 488de525f8cd7fa8058ea727227ddb6065246f6d..95301913815b67042684b34679d02817
          if (RefPtr result = bestIconForManifestKey(*actionObject, defaultIconManifestKey, size, m_actionIconsCache, Error::InvalidActionIcon, localizedErrorDescription))
              return result;
      }
-@@ -2345,6 +2574,12 @@ using ModifierFlags = WebExtension::ModifierFlags;
+@@ -2345,6 +2651,12 @@ using ModifierFlags = WebExtension::ModifierFlags;
  
  static bool parseCommandShortcut(const String& shortcut, OptionSet<ModifierFlags>& modifierFlags, String& key)
  {
@@ -166822,7 +166953,7 @@ index 488de525f8cd7fa8058ea727227ddb6065246f6d..95301913815b67042684b34679d02817
      modifierFlags = { };
      key = emptyString();
  
-@@ -2429,6 +2664,7 @@ static bool parseCommandShortcut(const String& shortcut, OptionSet<ModifierFlags
+@@ -2429,6 +2741,7 @@ static bool parseCommandShortcut(const String& shortcut, OptionSet<ModifierFlags
          return false;
  
      return true;
@@ -166830,7 +166961,7 @@ index 488de525f8cd7fa8058ea727227ddb6065246f6d..95301913815b67042684b34679d02817
  }
  
  void WebExtension::populateCommandsIfNeeded()
-@@ -2484,6 +2720,13 @@ void WebExtension::populateCommandsIfNeeded()
+@@ -2484,6 +2797,13 @@ void WebExtension::populateCommandsIfNeeded()
  
              // Descriptions are required for standard commands, but are optional for action commands.
              auto description = commandObject->getString(commandsDescriptionKeyManifestKey);
@@ -166844,7 +166975,7 @@ index 488de525f8cd7fa8058ea727227ddb6065246f6d..95301913815b67042684b34679d02817
              if (description.isEmpty() && !isActionCommand) {
                  error = WEB_UI_STRING("Empty or invalid `description` in the `commands` manifest entry.", "WKWebExtensionErrorInvalidManifestEntry description for invalid command description");
                  continue;
-@@ -2497,11 +2740,30 @@ void WebExtension::populateCommandsIfNeeded()
+@@ -2497,11 +2817,30 @@ void WebExtension::populateCommandsIfNeeded()
  
              commandData.description = description;
  
@@ -166876,7 +167007,7 @@ index 488de525f8cd7fa8058ea727227ddb6065246f6d..95301913815b67042684b34679d02817
                  const auto linuxPlatform = "linux"_s;
  #endif
                  const auto defaultPlatform = "default"_s;
-@@ -2511,7 +2773,7 @@ void WebExtension::populateCommandsIfNeeded()
+@@ -2511,7 +2850,7 @@ void WebExtension::populateCommandsIfNeeded()
                  platformShortcut = !suggestedKeyObject->getString(macPlatform).isEmpty() ? suggestedKeyObject->getString(macPlatform) : suggestedKeyObject->getString(iosPlatform);
  #elif PLATFORM(IOS_FAMILY)
                  platformShortcut = !suggestedKeyObject->getString(iosPlatform).isEmpty() ? suggestedKeyObject->getString(iosPlatform) : suggestedKeyObject->getString(macPlatform);
@@ -166885,7 +167016,7 @@ index 488de525f8cd7fa8058ea727227ddb6065246f6d..95301913815b67042684b34679d02817
                  platformShortcut = suggestedKeyObject->getString(linuxPlatform);
  #endif
                  if (platformShortcut.isEmpty())
-@@ -2522,7 +2784,13 @@ void WebExtension::populateCommandsIfNeeded()
+@@ -2522,7 +2861,13 @@ void WebExtension::populateCommandsIfNeeded()
                      continue;
                  }
  
@@ -166901,7 +167032,7 @@ index 488de525f8cd7fa8058ea727227ddb6065246f6d..95301913815b67042684b34679d02817
                      commandData.activationKey = emptyString();
                      commandData.modifierFlags = { };
 diff --git a/Source/WebKit/UIProcess/Extensions/WebExtension.h b/Source/WebKit/UIProcess/Extensions/WebExtension.h
-index 75ae3d84116a6d336b8f5d541c99e51b416690a9..b1f71e4b151bd3aadcfdae31eb278833c54d8d4f 100644
+index 75ae3d84116a6d336b8f5d541c99e51b416690a9..b5ca597ec25f33931da89dc776086636708b8ae9 100644
 --- a/Source/WebKit/UIProcess/Extensions/WebExtension.h
 +++ b/Source/WebKit/UIProcess/Extensions/WebExtension.h
 @@ -29,6 +29,7 @@
@@ -166976,13 +167107,16 @@ index 75ae3d84116a6d336b8f5d541c99e51b416690a9..b1f71e4b151bd3aadcfdae31eb278833
      };
  
      struct DeclarativeNetRequestRulesetData {
-@@ -242,11 +257,21 @@ public:
+@@ -242,11 +257,24 @@ public:
      NSData *bundleHash() const;
  #endif
  
 +#if USE(SUMMIT_EXTENSIONS)
 +    const String& nativeResourceFingerprint() const { return m_nativeResourceFingerprint; }
 +    const String& nativeVerifiedCRXIdentifier() const { return m_nativeVerifiedCRXIdentifier; }
++    // Manifest V3: the manifest's policy allowed code from elsewhere (or
++    // eval), which Summit took out as Chrome refuses it (#448).
++    bool contentSecurityPolicyWasRestrictedHaiku() { populateContentSecurityPolicyStringsIfNeeded(); return m_contentSecurityPolicyRestrictedHaiku; }
 +#endif
 +
  #if PLATFORM(MAC)
@@ -166998,7 +167132,7 @@ index 75ae3d84116a6d336b8f5d541c99e51b416690a9..b1f71e4b151bd3aadcfdae31eb278833
  
      bool hasResourceForPath(const String&);
      String resourceMIMETypeForPath(const String&);
-@@ -346,6 +371,11 @@ public:
+@@ -346,6 +374,11 @@ public:
      // Permission patterns requested by the extension in their manifest.
      // These determine which websites the extension can communicate with.
      const MatchPatternSet& externallyConnectableMatchPatterns() LIFETIME_BOUND;
@@ -167010,7 +167144,7 @@ index 75ae3d84116a6d336b8f5d541c99e51b416690a9..b1f71e4b151bd3aadcfdae31eb278833
  
      // Combined pattern set that includes permission patterns and injected content patterns from the manifest.
      MatchPatternSet allRequestedMatchPatterns();
-@@ -411,12 +441,22 @@ private:
+@@ -411,12 +444,22 @@ private:
      PermissionsSet m_optionalPermissions;
  
      MatchPatternSet m_externallyConnectableMatchPatterns;
@@ -167033,6 +167167,16 @@ index 75ae3d84116a6d336b8f5d541c99e51b416690a9..b1f71e4b151bd3aadcfdae31eb278833
      URL m_resourceBaseURL;
      bool m_resourcesAreTemporary { false };
      Ref<const JSON::Value> m_manifestJSON;
+@@ -450,6 +493,9 @@ private:
+ #endif
+ 
+     String m_contentSecurityPolicy;
++#if USE(SUMMIT_EXTENSIONS)
++    bool m_contentSecurityPolicyRestrictedHaiku { false };
++#endif
+ 
+     Vector<String> m_backgroundScriptPaths;
+     String m_backgroundPagePath;
 diff --git a/Source/WebKit/UIProcess/Extensions/WebExtension.serialization.in b/Source/WebKit/UIProcess/Extensions/WebExtension.serialization.in
 index 608fa3eb6484e2b867d225a7e83483ff28039e3f..d5754ea24b48b5140a26fef458558715c29e5ea9 100644
 --- a/Source/WebKit/UIProcess/Extensions/WebExtension.serialization.in
@@ -167264,10 +167408,10 @@ index 230485f499000ca1ec5e25c48c8a6211590ba3aa..7cb1719567a06b9e6b330eb9c49fef75
  
      OptionSet<ModifierFlags> modifierFlags() const { return !m_activationKey.isEmpty() ? m_modifierFlags : OptionSet<ModifierFlags> { }; }
 diff --git a/Source/WebKit/UIProcess/Extensions/WebExtensionContext.cpp b/Source/WebKit/UIProcess/Extensions/WebExtensionContext.cpp
-index 7a0140c89168d6282e31551e69ba9d327dd35b23..b86f821a41c1498a2d07a2d0fa4eaeaf880f25f0 100644
+index 7a0140c89168d6282e31551e69ba9d327dd35b23..2675652e30d2e0ba3780c52a4a92fe49cc0a2c53 100644
 --- a/Source/WebKit/UIProcess/Extensions/WebExtensionContext.cpp
 +++ b/Source/WebKit/UIProcess/Extensions/WebExtensionContext.cpp
-@@ -34,12 +34,29 @@
+@@ -34,12 +34,30 @@
  #include "InjectUserScriptImmediately.h"
  #include "Logging.h"
  #include "WebExtensionConstants.h"
@@ -167291,13 +167435,14 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..b86f821a41c1498a2d07a2d0fa4eaeaf
 +#include "ExtensionPermissionPromptHaiku.h"
 +#include "haiku/ExtensionActionPopupHaiku.h"
 +#include "haiku/WebExtensionTestMessageQueueHaiku.h"
++#include <wtf/CryptographicallyRandomNumber.h>
 +#endif
  #include <WebCore/LocalizedStrings.h>
 +#include <WebCore/UserContentURLPattern.h>
  #include <WebCore/TextResourceDecoder.h>
  #include <wtf/Borrow.h>
  #include <wtf/HashMap.h>
-@@ -52,6 +69,299 @@ namespace WebKit {
+@@ -52,6 +70,299 @@ namespace WebKit {
  
  using namespace WebCore;
  
@@ -167597,7 +167742,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..b86f821a41c1498a2d07a2d0fa4eaeaf
  int WebExtensionContext::toAPIError(WebExtensionContext::Error error)
  {
      switch (error) {
-@@ -269,10 +579,30 @@ URL WebExtensionContext::overrideNewTabPageURL() const
+@@ -269,10 +580,30 @@ URL WebExtensionContext::overrideNewTabPageURL() const
  
  void WebExtensionContext::setHasAccessToPrivateData(bool hasAccess)
  {
@@ -167628,7 +167773,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..b86f821a41c1498a2d07a2d0fa4eaeaf
  
  #if PLATFORM(COCOA)
      // The delegate leaves out private windows while access is off, so ask for the open windows again.
-@@ -310,6 +640,15 @@ void WebExtensionContext::setHasAccessToFileURLs(bool hasAccess)
+@@ -310,6 +641,15 @@ void WebExtensionContext::setHasAccessToFileURLs(bool hasAccess)
          return;
  
      m_hasAccessToFileURLs = hasAccess;
@@ -167644,7 +167789,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..b86f821a41c1498a2d07a2d0fa4eaeaf
  
      if (!safeToInjectContent())
          return;
-@@ -331,6 +670,10 @@ const WebExtensionContext::PermissionsMap& WebExtensionContext::grantedPermissio
+@@ -331,6 +671,10 @@ const WebExtensionContext::PermissionsMap& WebExtensionContext::grantedPermissio
  
  void WebExtensionContext::setGrantedPermissions(PermissionsMap&& grantedPermissions)
  {
@@ -167655,7 +167800,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..b86f821a41c1498a2d07a2d0fa4eaeaf
      PermissionsSet removedPermissions;
      for (auto& entry : m_grantedPermissions)
          removedPermissions.add(entry.key);
-@@ -397,6 +740,10 @@ const WebExtensionContext::PermissionMatchPatternsMap& WebExtensionContext::gran
+@@ -397,6 +741,10 @@ const WebExtensionContext::PermissionMatchPatternsMap& WebExtensionContext::gran
  
  void WebExtensionContext::setGrantedPermissionMatchPatterns(PermissionMatchPatternsMap&& grantedPermissionMatchPatterns, EqualityOnly equalityOnly)
  {
@@ -167666,7 +167811,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..b86f821a41c1498a2d07a2d0fa4eaeaf
      MatchPatternSet removedMatchPatterns;
      for (auto& entry : m_grantedPermissionMatchPatterns)
          removedMatchPatterns.add(entry.key);
-@@ -625,7 +972,23 @@ bool WebExtensionContext::removePermissionMatchPatterns(PermissionMatchPatternsM
+@@ -625,7 +973,23 @@ bool WebExtensionContext::removePermissionMatchPatterns(PermissionMatchPatternsM
  
  bool WebExtensionContext::removeGrantedPermissionMatchPatterns(MatchPatternSet& matchPatternsToRemove, EqualityOnly equalityOnly)
  {
@@ -167691,7 +167836,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..b86f821a41c1498a2d07a2d0fa4eaeaf
      // Clear activeTab permissions if the patterns match.
      for (Ref tab : openTabs()) {
          auto temporaryPattern = tab->temporaryPermissionMatchPattern();
-@@ -643,8 +1006,13 @@ bool WebExtensionContext::removeGrantedPermissionMatchPatterns(MatchPatternSet&
+@@ -643,8 +1007,13 @@ bool WebExtensionContext::removeGrantedPermissionMatchPatterns(MatchPatternSet&
      }
  #endif
  
@@ -167706,7 +167851,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..b86f821a41c1498a2d07a2d0fa4eaeaf
  
      removeInjectedContent(matchPatternsToRemove);
  
-@@ -653,6 +1021,10 @@ bool WebExtensionContext::removeGrantedPermissionMatchPatterns(MatchPatternSet&
+@@ -653,6 +1022,10 @@ bool WebExtensionContext::removeGrantedPermissionMatchPatterns(MatchPatternSet&
  
  bool WebExtensionContext::removeGrantedPermissions(PermissionsSet& permissionsToRemove)
  {
@@ -167717,7 +167862,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..b86f821a41c1498a2d07a2d0fa4eaeaf
      return removePermissions(m_grantedPermissions, permissionsToRemove, m_nextGrantedPermissionsExpirationDate, WebExtensionContext::PermissionNotification::GrantedPermissionsWereRemoved);
  }
  
-@@ -676,14 +1048,14 @@ WebExtensionContext::PermissionsMap& WebExtensionContext::removeExpired(Permissi
+@@ -676,14 +1049,14 @@ WebExtensionContext::PermissionsMap& WebExtensionContext::removeExpired(Permissi
      WallTime currentTime = WallTime::now();
  
      // If the next expiration date hasn't passed yet, there is nothing to remove.
@@ -167734,7 +167879,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..b86f821a41c1498a2d07a2d0fa4eaeaf
              removedPermissions.add(entry.key);
              return true;
          }
-@@ -697,7 +1069,7 @@ WebExtensionContext::PermissionsMap& WebExtensionContext::removeExpired(Permissi
+@@ -697,7 +1070,7 @@ WebExtensionContext::PermissionsMap& WebExtensionContext::removeExpired(Permissi
      if (removedPermissions.isEmpty() || notification == PermissionNotification::None)
          return permissionMap;
  
@@ -167743,7 +167888,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..b86f821a41c1498a2d07a2d0fa4eaeaf
      permissionsDidChange(notification, removedPermissions);
  #endif
  
-@@ -709,14 +1081,14 @@ WebExtensionContext::PermissionMatchPatternsMap& WebExtensionContext::removeExpi
+@@ -709,14 +1082,14 @@ WebExtensionContext::PermissionMatchPatternsMap& WebExtensionContext::removeExpi
      WallTime currentTime = WallTime::now();
  
      // If the next expiration date hasn't passed yet, there is nothing to remove.
@@ -167760,7 +167905,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..b86f821a41c1498a2d07a2d0fa4eaeaf
              removedMatchPatterns.add(entry.key);
              return true;
          }
-@@ -730,7 +1102,7 @@ WebExtensionContext::PermissionMatchPatternsMap& WebExtensionContext::removeExpi
+@@ -730,7 +1103,7 @@ WebExtensionContext::PermissionMatchPatternsMap& WebExtensionContext::removeExpi
      if (removedMatchPatterns.isEmpty() || notification == PermissionNotification::None)
          return matchPatternMap;
  
@@ -167769,7 +167914,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..b86f821a41c1498a2d07a2d0fa4eaeaf
      permissionsDidChange(notification, removedMatchPatterns);
  #endif
  
-@@ -889,7 +1261,11 @@ WebExtensionContext::PermissionState WebExtensionContext::permissionState(const
+@@ -889,7 +1262,11 @@ WebExtensionContext::PermissionState WebExtensionContext::permissionState(const
  {
      ASSERT(!permission.isEmpty());
  
@@ -167782,7 +167927,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..b86f821a41c1498a2d07a2d0fa4eaeaf
      if (tab && permission == WebExtensionPermission::tabs()) {
          if (tab->extensionHasTemporaryPermission())
              return PermissionState::GrantedExplicitly;
-@@ -920,8 +1296,21 @@ WebExtensionContext::PermissionState WebExtensionContext::permissionState(const
+@@ -920,25 +1297,49 @@ WebExtensionContext::PermissionState WebExtensionContext::permissionState(const
      return PermissionState::Unknown;
  }
  
@@ -167805,7 +167950,18 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..b86f821a41c1498a2d07a2d0fa4eaeaf
      if (url.isEmpty())
          return PermissionState::Unknown;
  
-@@ -934,11 +1323,16 @@ WebExtensionContext::PermissionState WebExtensionContext::permissionState(const
+     if (isURLForThisExtension(url))
+         return PermissionState::GrantedImplicitly;
+ 
++#if USE(SUMMIT_EXTENSIONS)
++    // Not even <all_urls> reaches the extension galleries (#451).
++    if (isRestrictedURLHaiku(url))
++        return PermissionState::DeniedImplicitly;
++#endif
++
+     if (!WebExtensionMatchPattern::validSchemes().contains(url.protocol().toStringWithoutCopying()))
+         return PermissionState::Unknown;
+ 
      if (url.protocolIsFile() && !m_hasAccessToFileURLs)
          return PermissionState::Unknown;
  
@@ -167822,7 +167978,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..b86f821a41c1498a2d07a2d0fa4eaeaf
  
      bool skipRequestedPermissions = options.contains(PermissionStateOptions::SkipRequestedPermissions);
  
-@@ -1054,6 +1448,10 @@ WebExtensionContext::PermissionState WebExtensionContext::permissionState(const
+@@ -1054,6 +1455,10 @@ WebExtensionContext::PermissionState WebExtensionContext::permissionState(const
  
  WebExtensionContext::PermissionState WebExtensionContext::permissionState(const WebExtensionMatchPattern& pattern, WebExtensionTab* tab, OptionSet<PermissionStateOptions> options)
  {
@@ -167833,7 +167989,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..b86f821a41c1498a2d07a2d0fa4eaeaf
      if (!pattern.isValid())
          return PermissionState::Unknown;
  
-@@ -1066,11 +1464,15 @@ WebExtensionContext::PermissionState WebExtensionContext::permissionState(const
+@@ -1066,11 +1471,15 @@ WebExtensionContext::PermissionState WebExtensionContext::permissionState(const
      if (!pattern.matchesAllURLs() && pattern.scheme() == "file"_s && !m_hasAccessToFileURLs)
          return PermissionState::Unknown;
  
@@ -167849,7 +168005,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..b86f821a41c1498a2d07a2d0fa4eaeaf
  
      // Access the maps here to remove any expired entries, and only do it once for this call.
      auto& grantedPermissionMatchPatterns = this->grantedPermissionMatchPatterns();
-@@ -1244,6 +1646,13 @@ WebExtensionContext::InjectedContentVector WebExtensionContext::injectedContents
+@@ -1244,6 +1653,13 @@ WebExtensionContext::InjectedContentVector WebExtensionContext::injectedContents
  bool WebExtensionContext::hasInjectedContentForURL(const URL& url)
  {
      for (auto& injectedContent : injectedContents()) {
@@ -167863,7 +168019,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..b86f821a41c1498a2d07a2d0fa4eaeaf
          if (injectedContent.matchesURL(url))
              return true;
      }
-@@ -1316,7 +1725,8 @@ NODELETE static WebCore::UserScriptInjectionTime toImpl(WebExtension::InjectionT
+@@ -1316,7 +1732,8 @@ NODELETE static WebCore::UserScriptInjectionTime toImpl(WebExtension::InjectionT
      case WebExtension::InjectionTime::DocumentStart:
          return WebCore::UserScriptInjectionTime::DocumentStart;
      case WebExtension::InjectionTime::DocumentIdle:
@@ -167873,11 +168029,18 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..b86f821a41c1498a2d07a2d0fa4eaeaf
      case WebExtension::InjectionTime::DocumentEnd:
          return WebCore::UserScriptInjectionTime::DocumentEnd;
      }
-@@ -1390,6 +1800,22 @@ void WebExtensionContext::addInjectedContent(const InjectedContentVector& inject
+@@ -1390,6 +1807,29 @@ void WebExtensionContext::addInjectedContent(const InjectedContentVector& inject
  
      auto& userContentControllers = this->userContentControllers();
  
 +#if USE(SUMMIT_EXTENSIONS)
++    // No content script or style in the extension galleries (#451).
++    for (auto scheme : { "http"_s, "https"_s }) {
++        baseExcludeMatchPatternsSet.add(makeString(scheme, "://chromewebstore.google.com/*"_s));
++        baseExcludeMatchPatternsSet.add(makeString(scheme, "://addons.mozilla.org/*"_s));
++        baseExcludeMatchPatternsSet.add(makeString(scheme, "://chrome.google.com/webstore*"_s));
++    }
++
 +    // The granted pattern's host, keeping the port a script's pattern names
 +    // ("http://*:8080/*", #365).
 +    auto restrictedHost = [&](const WebExtensionMatchPattern& includeMatchPattern) {
@@ -167896,7 +168059,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..b86f821a41c1498a2d07a2d0fa4eaeaf
      for (auto& injectedContentData : borrow(injectedContents)) {
          HashSet<String> includeMatchPatternsSet;
  
-@@ -1400,7 +1826,7 @@ void WebExtensionContext::addInjectedContent(const InjectedContentVector& inject
+@@ -1400,7 +1840,7 @@ void WebExtensionContext::addInjectedContent(const InjectedContentVector& inject
              // When the include pattern matches all hosts, we can generate a restricted patten here and skip
              // the more expensive calls to matchesPattern() below since we know they will match.
              if (includeMatchPattern->matchesAllHosts()) {
@@ -167905,7 +168068,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..b86f821a41c1498a2d07a2d0fa4eaeaf
                  if (!restrictedPattern)
                      continue;
  
-@@ -1420,7 +1846,7 @@ void WebExtensionContext::addInjectedContent(const InjectedContentVector& inject
+@@ -1420,7 +1860,7 @@ void WebExtensionContext::addInjectedContent(const InjectedContentVector& inject
              // In that case we need to use the include pattern scheme and path, but with the granted pattern host.
              RefPtr restrictedPattern = includeMatchPattern.ptr();
              if (includeMatchPattern->matchesPattern(pattern, { WebExtensionMatchPattern::Options::IgnoreSchemes, WebExtensionMatchPattern::Options::IgnorePaths }))
@@ -167914,7 +168077,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..b86f821a41c1498a2d07a2d0fa4eaeaf
              if (!restrictedPattern)
                  continue;
  
-@@ -1439,9 +1865,38 @@ void WebExtensionContext::addInjectedContent(const InjectedContentVector& inject
+@@ -1439,9 +1879,38 @@ void WebExtensionContext::addInjectedContent(const InjectedContentVector& inject
  
          auto excludeMatchPatterns = copyToVector(excludeMatchPatternsSet);
  
@@ -167953,7 +168116,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..b86f821a41c1498a2d07a2d0fa4eaeaf
          auto styleLevel = injectedContentData.styleLevel;
          auto matchParentFrame = injectedContentData.matchParentFrame;
  
-@@ -1485,6 +1940,19 @@ void WebExtensionContext::addInjectedContent(const InjectedContentVector& inject
+@@ -1485,6 +1954,19 @@ void WebExtensionContext::addInjectedContent(const InjectedContentVector& inject
              }
          }
  
@@ -167973,7 +168136,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..b86f821a41c1498a2d07a2d0fa4eaeaf
          for (auto& styleSheetPath : borrow(injectedContentData.styleSheetPaths)) {
              auto styleSheetStringResult = extension->resourceStringForPath(styleSheetPath, WebExtension::CacheResult::Yes);
              if (!styleSheetStringResult) {
-@@ -1729,6 +2197,29 @@ bool WebExtensionContext::purgeMatchedRulesFromBefore(const WallTime& startTime)
+@@ -1729,6 +2211,29 @@ bool WebExtensionContext::purgeMatchedRulesFromBefore(const WallTime& startTime)
  
  void WebExtensionContext::addDeclarativeNetRequestRules(WebUserContentControllerProxy& controllerProxy)
  {
@@ -168003,7 +168166,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..b86f821a41c1498a2d07a2d0fa4eaeaf
      API::ContentRuleListStore::defaultStoreSingleton().lookupContentRuleListFile(declarativeNetRequestContentRuleListFilePath(), uniqueIdentifier().isolatedCopy(), [this, protectedThis = Ref { *this }, controllerProxy = Ref { controllerProxy }](RefPtr<API::ContentRuleList> ruleList, std::error_code) {
          if (!ruleList)
              return;
-@@ -1739,10 +2230,17 @@ void WebExtensionContext::addDeclarativeNetRequestRules(WebUserContentController
+@@ -1739,10 +2244,17 @@ void WebExtensionContext::addDeclarativeNetRequestRules(WebUserContentController
  
          controllerProxy->addContentRuleList(*ruleList, m_baseURL);
      });
@@ -168021,7 +168184,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..b86f821a41c1498a2d07a2d0fa4eaeaf
      API::ContentRuleListStore::defaultStoreSingleton().lookupContentRuleListFile(declarativeNetRequestContentRuleListFilePath(), uniqueIdentifier().isolatedCopy(), [this, protectedThis = Ref { *this }](RefPtr<API::ContentRuleList> ruleList, std::error_code) {
          if (!ruleList)
              return;
-@@ -1754,6 +2252,7 @@ void WebExtensionContext::addDeclarativeNetRequestRulesToPrivateUserContentContr
+@@ -1754,6 +2266,7 @@ void WebExtensionContext::addDeclarativeNetRequestRulesToPrivateUserContentContr
          for (Ref controller : extensionController()->allPrivateUserContentControllers())
              controller->addContentRuleList(*ruleList, m_baseURL);
      });
@@ -168029,7 +168192,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..b86f821a41c1498a2d07a2d0fa4eaeaf
  }
  
  NODELETE static HashMap<WebExtensionContextIdentifier, WeakRef<WebExtensionContext>>& webExtensionContexts()
-@@ -1773,8 +2272,16 @@ WebExtensionContext::WebExtensionContext()
+@@ -1773,14 +2286,33 @@ WebExtensionContext::WebExtensionContext()
      webExtensionContexts().add(identifier(), *this);
  }
  
@@ -168048,7 +168211,148 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..b86f821a41c1498a2d07a2d0fa4eaeaf
  #endif
  
  WebExtensionContextIdentifier WebExtensionContext::privilegedIdentifier() const
-@@ -1800,6 +2307,9 @@ WebExtensionContextParameters WebExtensionContext::parameters(IncludePrivilegedI
+ {
+-    if (!m_privilegedIdentifier)
++    if (!m_privilegedIdentifier) {
++#if USE(SUMMIT_EXTENSIONS)
++        // Random rather than the next number in sequence, so that a web
++        // process that was never given it cannot guess it (#441). The IPC
++        // destination is 64 bits; the sending process is checked as well.
++        uint64_t value = 0;
++        while (!value || value == std::numeric_limits<uint64_t>::max())
++            value = cryptographicallyRandomNumber<uint64_t>();
++        m_privilegedIdentifier = WebExtensionContextIdentifier { value };
++#else
+         m_privilegedIdentifier = WebExtensionContextIdentifier::generate();
++#endif
++    }
+     return *m_privilegedIdentifier;
+ }
+ 
+@@ -1791,6 +2323,122 @@ bool WebExtensionContext::isPrivilegedMessage(IPC::Decoder& message) const
+     return m_privilegedIdentifier.value().toUInt64() == message.destinationID();
+ }
+ 
++#if USE(SUMMIT_EXTENSIONS)
++class WebExtensionContext::MessageGateHaiku final : public IPC::MessageReceiver, public RefCounted<MessageGateHaiku> {
++public:
++    static Ref<MessageGateHaiku> create(WebExtensionContext& context, bool privileged) { return adoptRef(*new MessageGateHaiku(context, privileged)); }
++
++    void ref() const final { RefCounted::ref(); }
++    void deref() const final { RefCounted::deref(); }
++
++    void didReceiveMessage(IPC::Connection& connection, IPC::Decoder& decoder) final
++    {
++        RefPtr context = m_context.get();
++        if (!context)
++            return;
++        RefPtr process = dynamicDowncast<WebProcessProxy>(AuxiliaryProcessProxy::fromConnection(connection));
++        if (!process || (m_privileged && !context->isExtensionProcessHaiku(*process))) {
++            // Only processes showing this extension's own pages were given the
++            // privileged identifier: anything else is a misbehaving process.
++            RELEASE_LOG_ERROR(Extensions, "Privileged extension message %" PUBLIC_LOG_STRING " from a process without the extension's pages", IPC::description(decoder.messageName()).characters());
++            decoder.markInvalid();
++            return;
++        }
++        auto previous = std::exchange(context->m_messageSenderProcessHaiku, WeakPtr { *process });
++        context->didReceiveMessage(connection, decoder);
++        context->m_messageSenderProcessHaiku = WTF::move(previous);
++    }
++
++private:
++    MessageGateHaiku(WebExtensionContext& context, bool privileged)
++        : m_context(context)
++        , m_privileged(privileged)
++    {
++    }
++
++    WeakPtr<WebExtensionContext> m_context;
++    bool m_privileged;
++};
++
++IPC::MessageReceiver& WebExtensionContext::messageGateHaiku(bool privileged)
++{
++    auto& gate = m_messageGatesHaiku[privileged ? 1 : 0];
++    if (!gate)
++        gate = MessageGateHaiku::create(*this, privileged);
++    return *gate;
++}
++
++bool WebExtensionContext::isRestrictedURLHaiku(const URL& url)
++{
++    if (!url.protocolIsInHTTPFamily() && !url.protocolIs("ws"_s) && !url.protocolIs("wss"_s))
++        return false;
++    auto host = url.host();
++    if (equalLettersIgnoringASCIICase(host, "chromewebstore.google.com"_s) || equalLettersIgnoringASCIICase(host, "addons.mozilla.org"_s))
++        return true;
++    auto path = url.path();
++    return equalLettersIgnoringASCIICase(host, "chrome.google.com"_s) && (path == "/webstore"_s || path.startsWith("/webstore/"_s));
++}
++
++bool WebExtensionContext::isExtensionProcessHaiku(WebProcessProxy& process) const
++{
++    for (Ref page : process.pages()) {
++        if (!page->isClosed() && isURLForThisExtension(page->configuration().requiredWebExtensionBaseURL()))
++            return true;
++    }
++    return false;
++}
++
++bool WebExtensionContext::validateSenderParametersHaiku(const WebExtensionMessageSenderParameters& sender) const
++{
++    RefPtr process = m_messageSenderProcessHaiku.get();
++    if (!process)
++        return true; // Not from a web process.
++
++    if (isExtensionProcessHaiku(*process))
++        return true; // The extension's own pages: whatever they report is the extension's own word.
++
++    // A tab's process: a content script, a web page or one of the
++    // extension's own frames inside a web page, in a page and frame that
++    // process really shows, with the address the UI process recorded.
++    bool extensionFrame = sender.contentWorldType == WebExtensionContentWorldType::Main;
++    if (!extensionFrame && sender.contentWorldType != WebExtensionContentWorldType::ContentScript && sender.contentWorldType != WebExtensionContentWorldType::WebPage)
++        return false;
++    if (sender.extensionUniqueIdentifier && *sender.extensionUniqueIdentifier != uniqueIdentifier())
++        return false;
++
++    RefPtr page = WebPageProxy::fromIdentifier(sender.pageProxyIdentifier);
++    if (!page)
++        return false;
++    bool pageInProcess = false;
++    page->forEachWebContentProcess([&](auto& webProcess, auto) {
++        if (&webProcess == process.get())
++            pageInProcess = true;
++    });
++    if (!pageInProcess)
++        return false;
++
++    RefPtr<WebFrameProxy> frame;
++    if (!sender.frameIdentifier || isMainFrame(sender.frameIdentifier))
++        frame = page->mainFrame();
++    else if (!isNone(sender.frameIdentifier))
++        frame = WebFrameProxy::webFrame(WebCore::FrameIdentifier { sender.frameIdentifier->toUInt64() });
++    if (!frame || frame->page() != page.get())
++        return false;
++    if (extensionFrame && !isURLForThisExtension(frame->url()))
++        return false;
++
++    // The reported address must be on the frame's site. Documents that take
++    // their origin from their parent (about:blank, srcdoc, data:, blob:) are
++    // not compared.
++    const URL& recorded = frame->url();
++    if (recorded.isValid() && !recorded.protocolIsAbout() && !recorded.protocolIsData() && !recorded.protocolIsBlob() && !protocolHostAndPortAreEqual(recorded, sender.url)) {
++        RELEASE_LOG_ERROR(Extensions, "Extension message sender address did not match its frame");
++        return false;
++    }
++    return true;
++}
++#endif
++
+ WebExtensionContextParameters WebExtensionContext::parameters(IncludePrivilegedIdentifier includePrivilegedIdentifier, WebProcessProxy& destinationProcess) const
+ {
+     RefPtr extension = m_extension;
+@@ -1800,6 +2448,9 @@ WebExtensionContextParameters WebExtensionContext::parameters(IncludePrivilegedI
          includePrivilegedIdentifier == IncludePrivilegedIdentifier::Yes ? std::optional(privilegedIdentifier()) : std::nullopt,
          baseURL(),
          uniqueIdentifier(),
@@ -168058,7 +168362,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..b86f821a41c1498a2d07a2d0fa4eaeaf
          unsupportedAPIs(),
          m_grantedPermissions,
          extension->serializeLocalization(),
-@@ -1809,7 +2319,7 @@ WebExtensionContextParameters WebExtensionContext::parameters(IncludePrivilegedI
+@@ -1809,7 +2460,7 @@ WebExtensionContextParameters WebExtensionContext::parameters(IncludePrivilegedI
          m_storageAccessLevels,
          protect(extensionController()->configuration())->defaultWebsiteDataStore().sessionID(),
          backgroundPageIdentifier(destinationProcess),
@@ -168067,7 +168371,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..b86f821a41c1498a2d07a2d0fa4eaeaf
          inspectorPageIdentifiers(),
          inspectorBackgroundPageIdentifiers(),
  #endif
-@@ -1913,9 +2423,17 @@ void WebExtensionContext::loadBackgroundContent(CompletionHandler<void(RefPtr<AP
+@@ -1913,9 +2564,17 @@ void WebExtensionContext::loadBackgroundContent(CompletionHandler<void(RefPtr<AP
          return;
      }
  
@@ -168088,7 +168392,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..b86f821a41c1498a2d07a2d0fa4eaeaf
      });
  }
  
-@@ -2000,6 +2518,9 @@ void WebExtensionContext::wakeUpBackgroundContentIfNecessary(Function<void()>&&
+@@ -2000,6 +2659,9 @@ void WebExtensionContext::wakeUpBackgroundContentIfNecessary(Function<void()>&&
          return;
      }
  
@@ -168098,7 +168402,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..b86f821a41c1498a2d07a2d0fa4eaeaf
      scheduleBackgroundContentToUnload();
  
      if (backgroundContentIsLoaded()) {
-@@ -2139,6 +2660,128 @@ Ref<WebExtensionRegisteredScriptsSQLiteStore> WebExtensionContext::registeredCon
+@@ -2139,6 +2801,128 @@ Ref<WebExtensionRegisteredScriptsSQLiteStore> WebExtensionContext::registeredCon
      return *m_registeredContentScriptsStorage;
  }
  
@@ -168227,7 +168531,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..b86f821a41c1498a2d07a2d0fa4eaeaf
  void WebExtensionContext::reloadBackgroundContentForTesting()
  {
      ASSERT(isLoaded() && inTestingMode());
-@@ -2247,6 +2890,34 @@ void WebExtensionContext::addTestMessageToQueue(const String& message, const Str
+@@ -2247,6 +3031,34 @@ void WebExtensionContext::addTestMessageToQueue(const String& message, const Str
  
  void WebExtensionContext::sendQueuedTestMessagesIfNeeded(WebExtensionEventListenerType type)
  {
@@ -168262,7 +168566,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..b86f821a41c1498a2d07a2d0fa4eaeaf
      switch (type) {
      case WebExtensionEventListenerType::TestOnMessage:
          while (!m_testMessageQueue.isEmpty()) {
-@@ -2273,10 +2944,16 @@ void WebExtensionContext::sendQueuedTestMessagesIfNeeded(WebExtensionEventListen
+@@ -2273,10 +3085,16 @@ void WebExtensionContext::sendQueuedTestMessagesIfNeeded(WebExtensionEventListen
          ASSERT_NOT_REACHED();
          return;
      }
@@ -168279,7 +168583,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..b86f821a41c1498a2d07a2d0fa4eaeaf
      switch (type) {
      case WebExtensionEventListenerType::TestOnMessage:
          return m_testMessageListenersCount;
-@@ -2288,6 +2965,7 @@ bool WebExtensionContext::hasTestEventListeners(WebExtensionEventListenerType ty
+@@ -2288,6 +3106,7 @@ bool WebExtensionContext::hasTestEventListeners(WebExtensionEventListenerType ty
      default:
          return false;
      }
@@ -168288,7 +168592,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..b86f821a41c1498a2d07a2d0fa4eaeaf
  
  } // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/Extensions/WebExtensionContext.h b/Source/WebKit/UIProcess/Extensions/WebExtensionContext.h
-index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..4591e438f9b02f8c6765727e63a742292fd0b105 100644
+index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..f2249e95a3b0d91e3a628f86f91769cd5f281417 100644
 --- a/Source/WebKit/UIProcess/Extensions/WebExtensionContext.h
 +++ b/Source/WebKit/UIProcess/Extensions/WebExtensionContext.h
 @@ -42,6 +42,9 @@
@@ -169138,10 +169442,38 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..4591e438f9b02f8c6765727e63a74229
  
      // IPC::MessageReceiver.
      void didReceiveMessage(IPC::Connection&, IPC::Decoder&) override;
-@@ -1189,12 +1679,44 @@ private:
+@@ -1189,12 +1679,72 @@ private:
  
      mutable Markable<WebExtensionContextIdentifier> m_privilegedIdentifier;
  
++#if USE(SUMMIT_EXTENSIONS)
++public:
++    // The receivers the controller registers for this context's two
++    // identifiers (#441). They note the sending web process while a message
++    // is handled, and refuse a message to the privileged identifier from a
++    // process that hosts none of this extension's own pages.
++    IPC::MessageReceiver& messageGateHaiku(bool privileged);
++    // The extension galleries (Chrome Web Store, addons.mozilla.org), which no
++    // extension may script, debug or watch (#451), as in Chrome and Firefox.
++    static bool isRestrictedURLHaiku(const URL&);
++    // A debugger session's tab started or committed a load of url (#444).
++    void debuggerTabNavigatedHaiku(WebExtensionTab&, const URL&);
++    // The user's Stop on the browser's "is debugging this tab" notice.
++    void debuggerStoppedByUserHaiku(WebPageProxyIdentifier);
++    bool isExtensionProcessHaiku(WebProcessProxy&) const;
++    // Sender details a web process reported, checked against the UI
++    // process's records of the sending process, page and frame.
++    bool validateSenderParametersHaiku(const WebExtensionMessageSenderParameters&) const;
++
++private:
++    class MessageGateHaiku;
++    friend class MessageGateHaiku;
++    RefPtr<MessageGateHaiku> m_messageGatesHaiku[2];
++    WeakPtr<WebProcessProxy> m_messageSenderProcessHaiku;
++    // privacy settings the user let this extension turn off this session (#449).
++    HashSet<String> m_privacyWeakeningAllowedHaiku;
++#endif
++
 +#if USE(SUMMIT_EXTENSIONS)
 +    // sessions.setTabValue/setWindowValue, as JSON, by "t<tab>:<key>" or
 +    // "w<window>:<key>", while Summit runs.
@@ -169184,7 +169516,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..4591e438f9b02f8c6765727e63a74229
  #endif
      Vector<Ref<API::Error>> m_errors;
  
-@@ -1213,6 +1735,15 @@ private:
+@@ -1213,6 +1763,15 @@ private:
  
      RefPtr<API::ContentWorld> m_contentScriptWorld;
  
@@ -169200,7 +169532,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..4591e438f9b02f8c6765727e63a74229
      PermissionsMap m_grantedPermissions;
      PermissionsMap m_deniedPermissions;
  
-@@ -1240,6 +1771,17 @@ private:
+@@ -1240,6 +1799,17 @@ private:
      EventListenerTypeCountedSet m_backgroundContentEventListeners;
      EventListenerTypeFrameMap m_eventListenerFrames;
  
@@ -169218,7 +169550,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..4591e438f9b02f8c6765727e63a74229
      bool m_shouldFireStartupEvent { false };
      InstallReason m_installReason { InstallReason::None };
      String m_previousVersion;
-@@ -1259,9 +1801,19 @@ private:
+@@ -1259,9 +1829,19 @@ private:
  #endif
  
      const RetainPtr<_WKWebExtensionContextDelegate> m_delegate;
@@ -169239,7 +169571,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..4591e438f9b02f8c6765727e63a74229
  #endif
      Variant<std::monostate, Ref<ProcessThrottlerActivity>, Ref<ProcessActivityGroup>> m_backgroundWebViewActivity;
      RefPtr<API::Error> m_backgroundContentLoadError;
-@@ -1270,6 +1822,23 @@ private:
+@@ -1270,6 +1850,23 @@ private:
  
      std::unique_ptr<RunLoop::Timer> m_unloadBackgroundWebViewTimer;
      MonotonicTime m_lastBackgroundPortActivityTime;
@@ -169263,7 +169595,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..4591e438f9b02f8c6765727e63a74229
      MonotonicTime m_backgroundContentLoadStartTime;
      bool m_backgroundContentIsLoaded { false };
      bool m_backgroundContentHasLoadedOnce { false };
-@@ -1284,6 +1853,7 @@ private:
+@@ -1284,6 +1881,7 @@ private:
      HashMap<Ref<WebExtensionMatchPattern>, UserScriptVector> m_injectedScriptsPerPatternMap;
      HashMap<Ref<WebExtensionMatchPattern>, UserStyleSheetVector> m_injectedStyleSheetsPerPatternMap;
  
@@ -169271,7 +169603,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..4591e438f9b02f8c6765727e63a74229
      HashMap<String, Ref<WebExtensionDynamicScripts::WebExtensionRegisteredScript>> m_registeredScriptsMap;
      RefPtr<WebExtensionRegisteredScriptsSQLiteStore> m_registeredContentScriptsStorage;
  
-@@ -1294,21 +1864,44 @@ private:
+@@ -1294,21 +1892,44 @@ private:
      WeakHashMap<WebExtensionWindow, Ref<WebExtensionAction>> m_actionWindowMap;
      WeakHashMap<WebExtensionTab, Ref<WebExtensionAction>> m_actionTabMap;
      RefPtr<WebExtensionAction> m_defaultAction;
@@ -169317,7 +169649,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..4591e438f9b02f8c6765727e63a74229
      mutable WindowIdentifierVector m_windowOrderVector;
      mutable std::optional<WebExtensionWindowIdentifier> m_focusedWindowIdentifier;
  
-@@ -1324,6 +1917,30 @@ private:
+@@ -1324,6 +1945,30 @@ private:
      bool m_populatedCommands { false };
  
      String m_declarativeNetRequestContentRuleListFilePath;
@@ -169348,7 +169680,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..4591e438f9b02f8c6765727e63a74229
      DeclarativeNetRequestMatchedRuleVector m_matchedRules;
      RefPtr<WebExtensionDeclarativeNetRequestSQLiteStore> m_declarativeNetRequestDynamicRulesStore;
      RefPtr<WebExtensionDeclarativeNetRequestSQLiteStore> m_declarativeNetRequestSessionRulesStore;
-@@ -1331,6 +1948,9 @@ private:
+@@ -1331,6 +1976,9 @@ private:
      HashSet<double> m_sessionRulesIDs;
      HashSet<double> m_dynamicRulesIDs;
  
@@ -169358,7 +169690,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..4591e438f9b02f8c6765727e63a74229
      MenuItemMap m_menuItems;
      MenuItemVector m_mainMenuItems;
  
-@@ -1353,9 +1973,11 @@ private:
+@@ -1353,9 +2001,11 @@ private:
          String argument;
      };
  
@@ -170040,7 +170372,7 @@ index 0000000000000000000000000000000000000000..5ccd3c18ecd9155fcb614f9ca54a3acb
 +
 +#endif // ENABLE(WK_WEB_EXTENSIONS)
 diff --git a/Source/WebKit/UIProcess/Extensions/WebExtensionController.cpp b/Source/WebKit/UIProcess/Extensions/WebExtensionController.cpp
-index e667eda5a5c2201dfc6ffbbf3663386b50c8ae58..e97398da2fdd5c80de3b1233dd9f85ee6699d93a 100644
+index e667eda5a5c2201dfc6ffbbf3663386b50c8ae58..bcea0456a458c5d5ba55ff81e1946dbacfd73a57 100644
 --- a/Source/WebKit/UIProcess/Extensions/WebExtensionController.cpp
 +++ b/Source/WebKit/UIProcess/Extensions/WebExtensionController.cpp
 @@ -25,11 +25,19 @@
@@ -170063,7 +170395,7 @@ index e667eda5a5c2201dfc6ffbbf3663386b50c8ae58..e97398da2fdd5c80de3b1233dd9f85ee
  #include "WebExtensionContextMessages.h"
  #include "WebExtensionControllerMessages.h"
  #include "WebExtensionControllerParameters.h"
-@@ -42,20 +50,13 @@
+@@ -42,20 +50,17 @@
  #include <wtf/HashMap.h>
  #include <wtf/NeverDestroyed.h>
  
@@ -170081,11 +170413,15 @@ index e667eda5a5c2201dfc6ffbbf3663386b50c8ae58..e97398da2fdd5c80de3b1233dd9f85ee
  static void addContextMessageReceivers(WebProcessPool& processPool, WebExtensionContext& context)
  {
 -#if PLATFORM(COCOA)
-+#if PLATFORM(COCOA) || USE(SUMMIT_EXTENSIONS)
++#if USE(SUMMIT_EXTENSIONS)
++    // Through gates that note the sending process and check it for the privileged identifier (#441).
++    processPool.addMessageReceiver(Messages::WebExtensionContext::messageReceiverName(), context.identifier(), context.messageGateHaiku(false));
++    processPool.addMessageReceiver(Messages::WebExtensionContext::messageReceiverName(), context.privilegedIdentifier(), context.messageGateHaiku(true));
++#elif PLATFORM(COCOA)
      processPool.addMessageReceiver(Messages::WebExtensionContext::messageReceiverName(), context.identifier(), context);
      processPool.addMessageReceiver(Messages::WebExtensionContext::messageReceiverName(), context.privilegedIdentifier(), context);
  #else
-@@ -66,7 +67,7 @@ static void addContextMessageReceivers(WebProcessPool& processPool, WebExtension
+@@ -66,7 +71,7 @@ static void addContextMessageReceivers(WebProcessPool& processPool, WebExtension
  
  static void removeContextMessageReceivers(WebProcessPool& processPool, WebExtensionContext& context)
  {
@@ -170094,7 +170430,7 @@ index e667eda5a5c2201dfc6ffbbf3663386b50c8ae58..e97398da2fdd5c80de3b1233dd9f85ee
      processPool.removeMessageReceiver(Messages::WebExtensionContext::messageReceiverName(), context.identifier());
      processPool.removeMessageReceiver(Messages::WebExtensionContext::messageReceiverName(), context.privilegedIdentifier());
  #else
-@@ -96,22 +97,27 @@ WebExtensionController::WebExtensionController(Ref<WebExtensionControllerConfigu
+@@ -96,22 +101,27 @@ WebExtensionController::WebExtensionController(Ref<WebExtensionControllerConfigu
  
      // A freshly created extension controller will be used to determine if the startup event
      // should be fired for any loaded extensions during a brief time window. Start a timer
@@ -170127,7 +170463,7 @@ index e667eda5a5c2201dfc6ffbbf3663386b50c8ae58..e97398da2fdd5c80de3b1233dd9f85ee
      // Unload first, since closing extension pages can call removePage(), which removes the message
      // receiver and process pool when no other pages use the same process pool.
      unloadAll();
-@@ -148,6 +154,15 @@ WebExtensionController::WebProcessProxySet WebExtensionController::allProcesses(
+@@ -148,6 +158,15 @@ WebExtensionController::WebProcessProxySet WebExtensionController::allProcesses(
  
  std::expected<bool, RefPtr<API::Error>> WebExtensionController::load(WebExtensionContext& extensionContext)
  {
@@ -170143,7 +170479,7 @@ index e667eda5a5c2201dfc6ffbbf3663386b50c8ae58..e97398da2fdd5c80de3b1233dd9f85ee
      if (!m_extensionContexts.add(extensionContext)) {
          RELEASE_LOG_ERROR(Extensions, "Extension context already loaded");
          return makeUnexpected(extensionContext.createError(WebExtensionContext::Error::AlreadyLoaded));
-@@ -187,6 +202,9 @@ std::expected<bool, RefPtr<API::Error>> WebExtensionController::load(WebExtensio
+@@ -187,6 +206,9 @@ std::expected<bool, RefPtr<API::Error>> WebExtensionController::load(WebExtensio
          return makeUnexpected(loadResult.error());
      }
  
@@ -170153,7 +170489,7 @@ index e667eda5a5c2201dfc6ffbbf3663386b50c8ae58..e97398da2fdd5c80de3b1233dd9f85ee
      return true;
  }
  
-@@ -209,6 +227,9 @@ std::expected<bool, RefPtr<API::Error>> WebExtensionController::unload(WebExtens
+@@ -209,6 +231,9 @@ std::expected<bool, RefPtr<API::Error>> WebExtensionController::unload(WebExtens
          removeContextMessageReceivers(processPool, extensionContext);
  
      auto unloadResult = extensionContext.unload();
@@ -170163,7 +170499,7 @@ index e667eda5a5c2201dfc6ffbbf3663386b50c8ae58..e97398da2fdd5c80de3b1233dd9f85ee
      if (!unloadResult)
          return makeUnexpected(unloadResult.error());
  
-@@ -249,12 +270,19 @@ void WebExtensionController::addPage(WebPageProxy& page)
+@@ -249,12 +274,19 @@ void WebExtensionController::addPage(WebPageProxy& page)
      Ref controller = page.userContentController();
      bool isOwnStore = !dataStore->isPersistent() && (&dataStore.get() == &m_configuration->defaultWebsiteDataStore());
      addUserContentController(controller, (dataStore->isPersistent() || isOwnStore) ? ForPrivateBrowsing::No : ForPrivateBrowsing::Yes);
@@ -170183,7 +170519,7 @@ index e667eda5a5c2201dfc6ffbbf3663386b50c8ae58..e97398da2fdd5c80de3b1233dd9f85ee
  
      Ref pool = page.configuration().processPool();
      removeProcessPool(pool);
-@@ -267,6 +295,9 @@ void WebExtensionController::removePage(WebPageProxy& page)
+@@ -267,6 +299,9 @@ void WebExtensionController::removePage(WebPageProxy& page)
  
      for (Ref context : m_extensionContexts)
          context->removePage(page);
@@ -170193,7 +170529,7 @@ index e667eda5a5c2201dfc6ffbbf3663386b50c8ae58..e97398da2fdd5c80de3b1233dd9f85ee
  }
  
  void WebExtensionController::addProcessPool(WebProcessPool& processPool)
-@@ -344,6 +375,22 @@ RefPtr<WebsiteDataStore> WebExtensionController::websiteDataStore(std::optional<
+@@ -344,6 +379,22 @@ RefPtr<WebsiteDataStore> WebExtensionController::websiteDataStore(std::optional<
      Ref configuration = m_configuration;
      if (!sessionID || configuration->defaultWebsiteDataStore().sessionID() == sessionID.value())
          return configuration->defaultWebsiteDataStore();
@@ -170216,7 +170552,7 @@ index e667eda5a5c2201dfc6ffbbf3663386b50c8ae58..e97398da2fdd5c80de3b1233dd9f85ee
  
      for (auto& dataStore : allWebsiteDataStores()) {
          if (dataStore.sessionID() == sessionID.value())
-@@ -406,14 +453,165 @@ void WebExtensionController::didFailLoadForFrame(WebPageProxyIdentifier pageID,
+@@ -406,14 +457,165 @@ void WebExtensionController::didFailLoadForFrame(WebPageProxyIdentifier pageID,
          context->didFailLoadForFrame(pageID, frameParameters, timestamp);
  }
  
@@ -170383,7 +170719,7 @@ index e667eda5a5c2201dfc6ffbbf3663386b50c8ae58..e97398da2fdd5c80de3b1233dd9f85ee
  RefPtr<WebExtensionContext> WebExtensionController::extensionContext(const WebExtension& extension) const
  {
      for (auto& context : m_extensionContexts) {
-@@ -465,6 +663,50 @@ String WebExtensionController::stateFilePath(const String& uniqueIdentifier) con
+@@ -465,6 +667,50 @@ String WebExtensionController::stateFilePath(const String& uniqueIdentifier) con
      return FileSystem::pathByAppendingComponent(storageDirectory(uniqueIdentifier), WebExtensionContext::stateFileName());
  }
  
@@ -175150,10 +175486,10 @@ index 0000000000000000000000000000000000000000..6e7705890aea2f4f47ef18b4b6f04258
 +#endif
 diff --git a/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextAPIDebuggerHaiku.cpp b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextAPIDebuggerHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..13ea424535bcc214030135c9942c7c266490f4c2
+index 0000000000000000000000000000000000000000..1f8ffa0c28585247fbcc401daa9f5997c80e2d17
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextAPIDebuggerHaiku.cpp
-@@ -0,0 +1,5788 @@
+@@ -0,0 +1,5868 @@
 +/* Copyright (C) 2026 Summit contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +// chrome.debugger and runtime.getContexts.
@@ -175773,11 +176109,30 @@ index 0000000000000000000000000000000000000000..13ea424535bcc214030135c9942c7c26
 +    return nullptr;
 +}
 +
++// The browser's notice on a tab while an extension debugs it, with a Stop
++// button (#444): EXTENSION_UI "debugger.notice" {attached}.
++static void noticeDebuggingHaiku(WebExtensionContext& context, WebExtensionTabIdentifier tabIdentifier, bool attached)
++{
++    if (tabIdentifier == WebExtensionTabConstants::NoneIdentifier)
++        return;
++    RefPtr tab = context.getTab(tabIdentifier);
++    if (!tab)
++        return;
++    BMessage message(B_WEBKIT_BROWSER_COMMAND);
++    if (message.AddUInt32("command", B_WEBKIT_BROWSER_EXTENSION_UI) != B_OK || message.AddString("method", "debugger.notice") != B_OK
++        || message.AddString("arguments", attached ? "{\"attached\":true}" : "{\"attached\":false}") != B_OK
++        || !context.addNativeBrowserCommandTab(message, *tab, "view", "page_identifier"))
++        return;
++    context.sendNativeBrowserQueryHaiku(WTF::move(message), "debugger"_s, [](std::expected<String, WebExtensionError>&&) { });
++}
++
 +static void removeDebuggerSessionHaiku(WebExtensionDebuggerSessionHaiku& session)
 +{
 +    Ref protectedSession { session };
 +    debuggerSessionsHaiku().removeFirstMatching([&](auto& entry) { return entry.ptr() == &session; });
 +    session.disconnect();
++    if (RefPtr context = session.context(); context && session.targetId().isEmpty())
++        noticeDebuggingHaiku(*context, session.tab(), false);
 +}
 +
 +static void fireDebuggerEventHaiku(WebExtensionContext& context, WebExtensionEventListenerType type, Ref<JSON::Array>&& arguments)
@@ -176639,19 +176994,32 @@ index 0000000000000000000000000000000000000000..13ea424535bcc214030135c9942c7c26
 +}
 +
 +// The pages an extension may debug: with the debugger permission, as in
-+// Chrome, any web page, about:blank and its own pages; file: pages with
-+// access to them; not other extensions' pages nor the browser's own.
-+static bool canDebugTabHaiku(WebExtensionContext& context, WebExtensionTab& tab, String& error)
++// Chrome, any web page but the extension galleries, about:blank and its own
++// pages; file: pages with access to them, but not the browser's own pages
++// and data (the profile's folder); not other extensions' pages. Checked at
++// attach and again for every page the tab goes to (#444).
++static bool canDebugURLHaiku(WebExtensionContext& context, WebExtensionTab* tab, const URL& url, String& error)
 +{
-+    auto url = tab.url();
 +    if (url.isEmpty() || url.isAboutBlank())
 +        return true;
 +    if (context.isURLForThisExtension(url))
 +        return true;
++    if (WebExtensionContext::isRestrictedURLHaiku(url)) {
++        error = "Cannot access contents of the page. The extensions gallery cannot be scripted."_s;
++        return false;
++    }
 +    if (url.protocolIsInHTTPFamily())
 +        return true;
 +    if (url.protocolIsFile()) {
-+        if (tab.extensionHasPermission())
++        bool browserOwn = false;
++        if (RefPtr controller = context.extensionController()) {
++            // The profile holds the extensions' storage (WebExtensions) and the browser's pages (Pages).
++            auto storage = controller->configuration().storageDirectory();
++            auto profile = storage.isEmpty() ? String() : FileSystem::parentPath(storage);
++            auto path = url.fileSystemPath();
++            browserOwn = !profile.isEmpty() && (path == profile || path.startsWith(makeString(profile, '/')));
++        }
++        if (!browserOwn && context.hasAccessToFileURLs() && context.hasPermission(url, tab))
 +            return true;
 +        error = "Cannot attach to this target."_s;
 +        return false;
@@ -176661,6 +177029,11 @@ index 0000000000000000000000000000000000000000..13ea424535bcc214030135c9942c7c26
 +    else
 +        error = makeString("Cannot access contents of url \""_s, url.string(), "\". Extension manifest must request permission to access this host."_s);
 +    return false;
++}
++
++static bool canDebugTabHaiku(WebExtensionContext& context, WebExtensionTab& tab, String& error)
++{
++    return canDebugURLHaiku(context, &tab, tab.url(), error);
 +}
 +
 +// ---- Runtime.evaluate's REPL mode ----
@@ -179350,6 +179723,12 @@ index 0000000000000000000000000000000000000000..13ea424535bcc214030135c9942c7c26
 +        size_t total = 0;
 +        for (Ref value : *files) {
 +            auto path = value->asString();
++            // Local files only with the extension's "Allow access to file URLs" (#444).
++            RefPtr context = session->context();
++            if (!context || !context->hasAccessToFileURLs()) {
++                errorAnswerHaiku(WTF::move(completion), "Not allowed"_s);
++                return true;
++            }
 +            auto data = path.isEmpty() ? std::nullopt : FileSystem::readEntireFile(path);
 +            if (!data) {
 +                errorAnswerHaiku(WTF::move(completion), makeString("Cannot read file: "_s, path));
@@ -180399,6 +180778,7 @@ index 0000000000000000000000000000000000000000..13ea424535bcc214030135c9942c7c26
 +        Ref newSession = WebExtensionDebuggerSessionHaiku::create(*this, *tabIdentifier, *page);
 +        debuggerSessionsHaiku().append(newSession);
 +        newSession->connect();
++        noticeDebuggingHaiku(*this, *tabIdentifier, true);
 +        completion(String { "null"_s });
 +        return;
 +    }
@@ -180456,6 +180836,42 @@ index 0000000000000000000000000000000000000000..13ea424535bcc214030135c9942c7c26
 +    arguments->pushObject(WTF::move(source));
 +    arguments->pushString("target_closed"_s);
 +    fireDebuggerEventHaiku(*context, WebExtensionEventListenerType::DebuggerOnDetachHaiku, WTF::move(arguments));
++}
++
++// A tab with this extension's debugger goes to a page it may not debug: the
++// session ends before that page can be reached through it, as in Chrome.
++void WebExtensionContext::debuggerTabNavigatedHaiku(WebExtensionTab& tab, const URL& url)
++{
++    RefPtr session = debuggerSessionHaiku(tab.identifier());
++    if (!session || session->context() != this)
++        return;
++    String error;
++    if (canDebugURLHaiku(*this, &tab, url, error))
++        return;
++    Ref source = session->debuggee();
++    removeDebuggerSessionHaiku(*session);
++    Ref arguments = JSON::Array::create();
++    arguments->pushObject(WTF::move(source));
++    arguments->pushString("target_closed"_s);
++    fireDebuggerEventHaiku(*this, WebExtensionEventListenerType::DebuggerOnDetachHaiku, WTF::move(arguments));
++}
++
++void WebExtensionContext::debuggerStoppedByUserHaiku(WebPageProxyIdentifier pageIdentifier)
++{
++    Vector<Ref<WebExtensionDebuggerSessionHaiku>> stopped;
++    for (auto& session : debuggerSessionsHaiku()) {
++        RefPtr page = session->page();
++        if (session->context() == this && session->targetId().isEmpty() && page && page->identifier() == pageIdentifier)
++            stopped.append(session);
++    }
++    for (auto& session : stopped) {
++        Ref source = session->debuggee();
++        removeDebuggerSessionHaiku(session);
++        Ref arguments = JSON::Array::create();
++        arguments->pushObject(WTF::move(source));
++        arguments->pushString("canceled_by_user"_s);
++        fireDebuggerEventHaiku(*this, WebExtensionEventListenerType::DebuggerOnDetachHaiku, WTF::move(arguments));
++    }
 +}
 +
 +void WebExtensionContext::detachDebuggersHaiku()
@@ -182181,10 +182597,10 @@ index 0000000000000000000000000000000000000000..94575567c5b7faf43b44b8b3b8d4ea8a
 +#endif // ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
 diff --git a/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextAPIDownloadsHaiku.cpp b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextAPIDownloadsHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..9f974384bbc1c412c084c6b79ef1f9cdfe1a8128
+index 0000000000000000000000000000000000000000..3f2c8cbc5497ff4b842def8d17dc8de6545dd4ce
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextAPIDownloadsHaiku.cpp
-@@ -0,0 +1,582 @@
+@@ -0,0 +1,603 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +#include "config.h"
 +#include "WebExtensionContext.h"
@@ -182655,6 +183071,27 @@ index 0000000000000000000000000000000000000000..9f974384bbc1c412c084c6b79ef1f9cd
 +            completionHandler(toWebExtensionError(apiName, nullString(), path.error()));
 +            return;
 +        }
++#if PLATFORM(HAIKU)
++        // The extension's page asked for it during a click (checked there,
++        // #445), and the browser asks the user before it opens the file in
++        // its preferred application, as from Tracker: DOWNLOADS_UI with
++        // open_path. (The direct launch below is no longer reached.)
++        {
++            BMessage message(B_WEBKIT_BROWSER_COMMAND);
++            if (message.AddUInt32("command", B_WEBKIT_BROWSER_DOWNLOADS_UI) != B_OK || message.AddString("open_path", *path) != B_OK) {
++                completionHandler(toWebExtensionError(apiName, nullString(), "out of memory"_s));
++                return;
++            }
++            sendNativeBrowserQueryHaiku(WTF::move(message), apiName, [completionHandler = WTF::move(completionHandler)](std::expected<String, WebExtensionError>&& result) mutable {
++                if (!result) {
++                    completionHandler(makeUnexpected(result.error()));
++                    return;
++                }
++                completionHandler(String { emptyString() });
++            });
++            return;
++        }
++#endif
 +#if !PLATFORM(HAIKU)
 +        if (auto result = askEmbedderToOpen("open"_s, *path); !result) {
 +#else
@@ -185590,10 +186027,10 @@ index 0000000000000000000000000000000000000000..2a8ba17f5236a14ac7ca2578215cf15e
 +#endif
 diff --git a/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextAPIPrivacyHaiku.cpp b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextAPIPrivacyHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..4abf1a23d23c0ea8eb0158743bf93734d1743fa1
+index 0000000000000000000000000000000000000000..cc364e861e4e5d5df7fd7d4e6fab96b980aa7d33
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextAPIPrivacyHaiku.cpp
-@@ -0,0 +1,166 @@
+@@ -0,0 +1,201 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +#include "config.h"
 +#include "WebExtensionContext.h"
@@ -185603,6 +186040,8 @@ index 0000000000000000000000000000000000000000..4abf1a23d23c0ea8eb0158743bf93734
 +#include "WebExtensionPermissionState.h"
 +#include "WebExtensionPrivacyControllerHaiku.h"
 +#include "WebExtensionStateHaiku.h"
++#include "ExtensionPermissionPromptHaiku.h"
++#include <wtf/text/MakeString.h>
 +
 +namespace WebKit {
 +static String privacyAccessError(WebExtensionContext& context, const String& setting)
@@ -185729,6 +186168,39 @@ index 0000000000000000000000000000000000000000..4abf1a23d23c0ea8eb0158743bf93734
 +    if (webExtensionPrivacySettingIsAppliedByBrowserHaiku(setting) && privacy.details(*this, setting, false)->getString("levelOfControl"_s) == "not_controllable"_s) {
 +        completion(false, "This browser does not let extensions change this setting."_s);
 +        return;
++    }
++    // Turning off one of Summit's own protections in normal windows needs the
++    // user's yes (#449), asked once: not again this session, nor when the
++    // extension's saved value is already this one. Private windows keep
++    // their protections whatever an extension says.
++    bool weakens = value && ((setting == WebExtensionPrivacySettingHaiku::ThirdPartyCookies && *value)
++        || (setting == WebExtensionPrivacySettingHaiku::ResistFingerprinting && !*value)
++        || (setting == WebExtensionPrivacySettingHaiku::TrackingProtection && !*value));
++    if (weakens && (scope == WebExtensionPrivacyScopeHaiku::Regular || scope == WebExtensionPrivacyScopeHaiku::RegularOnly)
++        && !m_privacyWeakeningAllowedHaiku.contains(settingName)) {
++        auto saved = m_nativePrivacySettings.effective(setting, false);
++        auto prompts = extensionController()->nativePermissionPrompts();
++        if (!(saved && saved->value == *value) && prompts) {
++            ExtensionPermissionPromptHaiku::Details request;
++            request.extensionIdentifier = uniqueIdentifier();
++            request.extensionName = protect(extension())->displayName();
++            request.permissions.append(makeString("privacy:"_s, settingName));
++            auto loadIdentifier = privilegedIdentifier();
++            prompts->request(loadIdentifier.toUInt64(), WTF::move(request), [this, protectedThis = Ref { *this }, loadIdentifier, settingName, operation, detailsJSON, completion = WTF::move(completion)](std::expected<bool, status_t> consent) mutable {
++                if (!isLoaded() || !m_privilegedIdentifier || *m_privilegedIdentifier != loadIdentifier) {
++                    completion(false, "The extension was unloaded."_s);
++                    return;
++                }
++                // A browser without a prompt (no listener) keeps the old behaviour.
++                if (consent ? !*consent : consent.error() != B_NO_INIT) {
++                    completion(false, "The user kept this protection on."_s);
++                    return;
++                }
++                m_privacyWeakeningAllowedHaiku.add(settingName);
++                privacyUpdate(settingName, operation, detailsJSON, WTF::move(completion));
++            });
++            return;
++        }
 +    }
 +    if (scope == WebExtensionPrivacyScopeHaiku::IncognitoSessionOnly) {
 +        if (operation == "set"_s && !privacy.hasPrivatePages()) {
@@ -193530,10 +194002,10 @@ index 0000000000000000000000000000000000000000..677359f410ef335a7bd059a616d86a58
 +#endif // ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
 diff --git a/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextUIHaiku.cpp b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextUIHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..b107e376a779f6c038bd27cbba03f1b5744d1b4c
+index 0000000000000000000000000000000000000000..6a8772280913d24baa83fe347c422b7ad036a754
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextUIHaiku.cpp
-@@ -0,0 +1,1030 @@
+@@ -0,0 +1,1036 @@
 +/* Copyright (C) 2026 Summit contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +// The browser's own parts that extensions reach, in the UI process:
@@ -194487,6 +194959,12 @@ index 0000000000000000000000000000000000000000..b107e376a779f6c038bd27cbba03f1b5
 +    if (!arguments)
 +        arguments = JSON::Object::create();
 +    auto& state = summitUIStateHaiku(*this);
++    if (event == "debugger.stop"_s) {
++        // Stop on the tab's "is debugging this tab" notice (#444).
++        if (page)
++            debuggerStoppedByUserHaiku(*page);
++        return;
++    }
 +    if (event == "action.userSettings"_s) {
 +        auto pinned = arguments->getBoolean("isOnToolbar"_s);
 +        if (!pinned)
@@ -200928,10 +201406,10 @@ index 0000000000000000000000000000000000000000..b61c026df8f411f542d9b914fd8daed1
 +#endif // ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
 diff --git a/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionPrivacyControllerHaiku.cpp b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionPrivacyControllerHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..dd98d19109579bbe1dc821cd8545b52d89359750
+index 0000000000000000000000000000000000000000..dd4f96ede6ba5d59bcb7beb2792834cc80b642e0
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionPrivacyControllerHaiku.cpp
-@@ -0,0 +1,321 @@
+@@ -0,0 +1,328 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +#include "config.h"
 +#include "WebExtensionPrivacyControllerHaiku.h"
@@ -201055,10 +201533,17 @@ index 0000000000000000000000000000000000000000..dd98d19109579bbe1dc821cd8545b52d
 +    std::array<String, 2> json;
 +    for (size_t incognito = 0; incognito < 2; ++incognito) {
 +        Ref object = JSON::Object::create();
++        // The extension whose value is in force, by name, for the browser to
++        // show beside the setting (#449); booleans are the values.
++        Ref controllers = JSON::Object::create();
 +        for (size_t setting = 2; setting < webExtensionPrivacySettingCountHaiku; ++setting) {
 +            auto& winner = winners[setting][incognito];
-+            object->setBoolean(webExtensionPrivacySettingNameHaiku(static_cast<WebExtensionPrivacySettingHaiku>(setting)), winner.value ? winner.value->value : m_defaults[setting]);
++            auto name = webExtensionPrivacySettingNameHaiku(static_cast<WebExtensionPrivacySettingHaiku>(setting));
++            object->setBoolean(name, winner.value ? winner.value->value : m_defaults[setting]);
++            if (winner.value && winner.context)
++                controllers->setString(name, protect(winner.context->extension())->displayName());
 +        }
++        object->setObject("controllers"_s, WTF::move(controllers));
 +        json[incognito] = object->toJSONString();
 +    }
 +    auto state = makeString(json[0], '\n', json[1]);
@@ -218416,10 +218901,10 @@ index 0000000000000000000000000000000000000000..790cb1763b562cb3a9465fe1ade786e5
 +} // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/haiku/ExtensionPackageRegistryHaiku.cpp b/Source/WebKit/UIProcess/haiku/ExtensionPackageRegistryHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..282b8acd66a426a763882c6c85012b8ad7fec550
+index 0000000000000000000000000000000000000000..9ca06fb248fc2a46314c278d0a351dc8a49fa17e
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/haiku/ExtensionPackageRegistryHaiku.cpp
-@@ -0,0 +1,1180 @@
+@@ -0,0 +1,1191 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +#include "config.h"
 +#include "ExtensionPackageRegistryHaiku.h"
@@ -218622,6 +219107,14 @@ index 0000000000000000000000000000000000000000..282b8acd66a426a763882c6c85012b8a
 +        reply(target, B_WEBKIT_EXTENSION_PACKAGE_PREPARED, identifier, B_BAD_DATA, &details);
 +        return;
 +    }
++    // A Mozilla signature that does not verify means the package was changed
++    // after signing: refused on every platform, as Firefox does (#443).
++    if (xpiSignature.status == WebExtensionXPISignatureHaiku::Status::Invalid) {
++        BMessage details;
++        details.AddString("description", (std::string("The package's Mozilla signature is not valid: ") + xpiSignature.error.c_str()).c_str());
++        reply(target, B_WEBKIT_EXTENSION_PACKAGE_PREPARED, identifier, B_BAD_DATA, &details);
++        return;
++    }
 +    auto token = WTF::UUID::createVersion4().toString();
 +    BMessage details;
 +    status_t error = B_OK;
@@ -218647,6 +219140,9 @@ index 0000000000000000000000000000000000000000..282b8acd66a426a763882c6c85012b8a
 +    // permission sets omit names it does not recognize; that omission must not
 +    // hide a package requirement from the host's compatibility/consent UI.
 +    add("manifest_json", extension->manifestObject()->toJSONString());
++    // Manifest V3 pages' policy, which allowed code from elsewhere, was restricted (#448).
++    if (extension->contentSecurityPolicyWasRestrictedHaiku())
++        add("csp_restricted", "1"_s);
 +    Vector<String> permissions, origins;
 +    for (auto& permission : extension->requestedPermissions())
 +        permissions.append(permission);
@@ -241348,10 +241844,10 @@ index 0000000000000000000000000000000000000000..67d102c8f2272acead7ae5c3c38ab9cf
 +#endif // ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
 diff --git a/Source/WebKit/WebProcess/Extensions/API/WebExtensionAPIDownloads.cpp b/Source/WebKit/WebProcess/Extensions/API/WebExtensionAPIDownloads.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..3df90bd5174c857c374cade3b6ddbd3a8bcc3630
+index 0000000000000000000000000000000000000000..3bb146a91e0ffde06985cac050abc9f1ce6896ec
 --- /dev/null
 +++ b/Source/WebKit/WebProcess/Extensions/API/WebExtensionAPIDownloads.cpp
-@@ -0,0 +1,301 @@
+@@ -0,0 +1,308 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +#include "config.h"
 +#include "WebExtensionAPIDownloads.h"
@@ -241364,6 +241860,7 @@ index 0000000000000000000000000000000000000000..3df90bd5174c857c374cade3b6ddbd3a
 +#include "WebExtensionPermission.h"
 +#include "WebExtensionUtilities.h"
 +#include "WebProcess.h"
++#include <WebCore/UserGestureIndicator.h>
 +#include <cmath>
 +#include <limits>
 +
@@ -241456,6 +241953,12 @@ index 0000000000000000000000000000000000000000..3df90bd5174c857c374cade3b6ddbd3a
 +{
 +    if (!isValidDownloadIdentifier(downloadIdentifier)) {
 +        outExceptionString = toErrorString(nullString(), "downloadId"_s, "it must be a non-negative integer"_s);
++        return;
++    }
++    // As in Chrome and Firefox, a file opens only in answer to the user's
++    // click or key press in the extension's page (#445).
++    if (StringView { action } == "open"_s && !WebCore::UserGestureIndicator::processingUserGesture()) {
++        callback->reportError(toWebExtensionError("downloads.open()"_s, nullString(), "it may only be called in response to a user action"_s).error());
 +        return;
 +    }
 +    WebProcess::singleton().sendWithAsyncReply(Messages::WebExtensionContext::DownloadsItemAction(action, downloadIdentifier, optionsJSON), [protectedThis = Ref { *this }, callback = WTF::move(callback)](std::expected<String, WebExtensionError>&& result) {
@@ -262305,7 +262808,7 @@ index ad99d13ee86ab5b1bfa76125a069813f66f59613..315a636175e399596a475029518a88d1
      // Windows
      DispatchWindowsEvent(WebKit::WebExtensionEventListenerType type, std::optional<WebKit::WebExtensionWindowParameters> windowParameters)
 diff --git a/Source/WebKit/WebProcess/Extensions/WebExtensionControllerProxy.cpp b/Source/WebKit/WebProcess/Extensions/WebExtensionControllerProxy.cpp
-index 58cdfc7e19c0c71bb78d0d29cc110f0dac2d7149..6d8cdc2caad5588bd28edc2d4fa385c3dace0c07 100644
+index 58cdfc7e19c0c71bb78d0d29cc110f0dac2d7149..36159ebf61d79f924f85372cd1a9d21278a2910d 100644
 --- a/Source/WebKit/WebProcess/Extensions/WebExtensionControllerProxy.cpp
 +++ b/Source/WebKit/WebProcess/Extensions/WebExtensionControllerProxy.cpp
 @@ -36,10 +36,15 @@
@@ -262362,7 +262865,7 @@ index 58cdfc7e19c0c71bb78d0d29cc110f0dac2d7149..6d8cdc2caad5588bd28edc2d4fa385c3
  #include <wtf/HashMap.h>
  #include <wtf/NeverDestroyed.h>
  #include <wtf/TZoneMallocInlines.h>
-@@ -158,29 +194,632 @@ RefPtr<WebExtensionContextProxy> WebExtensionControllerProxy::extensionContext(W
+@@ -158,29 +194,640 @@ RefPtr<WebExtensionContextProxy> WebExtensionControllerProxy::extensionContext(W
  
          auto prefixLength = prefix.length();
          auto uniqueIdentifier = world.name().substring(prefixLength);
@@ -262883,10 +263386,18 @@ index 58cdfc7e19c0c71bb78d0d29cc110f0dac2d7149..6d8cdc2caad5588bd28edc2d4fa385c3
 +        "  if (typeof Event === 'function') Object.defineProperty(Event.prototype, 'wrappedJSObject', wrappedGetter);"
 +        "  function XPCNativeWrapper(value) { const page = real.get(value); if (!page) return value; const own = helper(5, page); return own === undefined ? value : own; }"
 +        "  XPCNativeWrapper.unwrap = value => { if (real.has(value)) return value; const page = helper(4, value); return page === undefined ? value : wrap(page); };"
++        // What the three helpers make in the page, and the page's arguments
++        // to an exported function, reach the script behind the membrane too
++        // (#452), as Firefox's Xrays: nothing of this world gets to the page.
++        "  const unproxy = v => (isObject(v) && real.has(v)) ? real.get(v) : v;"
++        "  const exportable = func => typeof func !== 'function' ? func : function (...args) {"
++        "    const result = func.apply(wrap(this), args.map(wrap));"
++        "    return result instanceof Promise ? result.then(unproxy) : unproxy(result);"
++        "  };"
 +        "  return ["
-+        "    function cloneInto(obj, targetScope, options) { return helper(0, obj, scope(targetScope), options); },"
-+        "    function exportFunction(func, targetScope, options) { return helper(1, func, scope(targetScope), options); },"
-+        "    function createObjectIn(targetScope, options) { return helper(2, undefined, scope(targetScope), options); },"
++        "    function cloneInto(obj, targetScope, options) { return wrap(helper(0, obj, scope(targetScope), options)); },"
++        "    function exportFunction(func, targetScope, options) { return wrap(helper(1, exportable(func), scope(targetScope), options)); },"
++        "    function createObjectIn(targetScope, options) { return wrap(helper(2, undefined, scope(targetScope), options)); },"
 +        "    XPCNativeWrapper,"
 +        "    pageWindow === undefined ? undefined : wrap(pageWindow),"
 +        "  ];"
@@ -262996,7 +263507,7 @@ index 58cdfc7e19c0c71bb78d0d29cc110f0dac2d7149..6d8cdc2caad5588bd28edc2d4fa385c3
      if (!browserString)
          return;
  
-@@ -210,9 +849,17 @@ void WebExtensionControllerProxy::globalObjectIsAvailableForFrame(WebPage& page,
+@@ -210,9 +857,17 @@ void WebExtensionControllerProxy::globalObjectIsAvailableForFrame(WebPage& page,
  
      JSObjectSetProperty(context, globalObject, browserString.get(), namespaceObject, kJSPropertyAttributeNone, nullptr);
  
@@ -263015,7 +263526,7 @@ index 58cdfc7e19c0c71bb78d0d29cc110f0dac2d7149..6d8cdc2caad5588bd28edc2d4fa385c3
      if (auto* domGlobalObject = dynamicDowncast<JSDOMGlobalObject>(toJS(context))) {
          domGlobalObject->addScriptErrorCallback([extension = Ref { *extension }, contentWorldType](const String& message, const String& sourceURL, unsigned lineNumber, unsigned columnNumber) {
              extension->didEncounterScriptError(message, sourceURL, lineNumber, columnNumber, contentWorldType);
-@@ -231,7 +878,7 @@ void WebExtensionControllerProxy::serviceWorkerGlobalObjectIsAvailableForFrame(W
+@@ -231,7 +886,7 @@ void WebExtensionControllerProxy::serviceWorkerGlobalObjectIsAvailableForFrame(W
      auto context = frame.jsContextForServiceWorkerWorld(world);
      auto globalObject = JSContextGetGlobalObject(context);
  
@@ -263024,7 +263535,7 @@ index 58cdfc7e19c0c71bb78d0d29cc110f0dac2d7149..6d8cdc2caad5588bd28edc2d4fa385c3
      if (!browserString)
          return;
  
-@@ -244,7 +891,7 @@ void WebExtensionControllerProxy::serviceWorkerGlobalObjectIsAvailableForFrame(W
+@@ -244,7 +899,7 @@ void WebExtensionControllerProxy::serviceWorkerGlobalObjectIsAvailableForFrame(W
      namespaceObject = toJS(context, WebExtensionAPINamespace::create(WebExtensionContentWorldType::Main, *extension).ptr());
  
      JSObjectSetProperty(context, globalObject, browserString.get(), namespaceObject, kJSPropertyAttributeNone, nullptr);
@@ -263033,7 +263544,7 @@ index 58cdfc7e19c0c71bb78d0d29cc110f0dac2d7149..6d8cdc2caad5588bd28edc2d4fa385c3
          JSObjectSetProperty(context, globalObject, chromeString.get(), namespaceObject, kJSPropertyAttributeNone, nullptr);
  
      if (auto* domGlobalObject = dynamicDowncast<JSDOMGlobalObject>(toJS(context))) {
-@@ -254,12 +901,34 @@ void WebExtensionControllerProxy::serviceWorkerGlobalObjectIsAvailableForFrame(W
+@@ -254,12 +909,34 @@ void WebExtensionControllerProxy::serviceWorkerGlobalObjectIsAvailableForFrame(W
      }
  }
  
@@ -263069,7 +263580,7 @@ index 58cdfc7e19c0c71bb78d0d29cc110f0dac2d7149..6d8cdc2caad5588bd28edc2d4fa385c3
      if (!browserString)
          return;
  
-@@ -277,6 +946,20 @@ void WebExtensionControllerProxy::addBindingsToWebPageFrameIfNecessary(WebFrame&
+@@ -277,6 +954,20 @@ void WebExtensionControllerProxy::addBindingsToWebPageFrameIfNecessary(WebFrame&
          namespaceObject = toJS(context, WebExtensionAPIWebPageNamespace::create(WebExtensionContentWorldType::WebPage).ptr());
  
          JSObjectSetProperty(context, globalObject, browserString.get(), namespaceObject, kJSPropertyAttributeNone, nullptr);
@@ -263090,7 +263601,7 @@ index 58cdfc7e19c0c71bb78d0d29cc110f0dac2d7149..6d8cdc2caad5588bd28edc2d4fa385c3
      }
  
      // For each loaded extension, install a callback that fires only when an error's sourceURL
-@@ -329,16 +1012,152 @@ void WebExtensionControllerProxy::addTestListenersToContext(WebExtensionContextP
+@@ -329,16 +1020,152 @@ void WebExtensionControllerProxy::addTestListenersToContext(WebExtensionContextP
  static WebExtensionFrameParameters toFrameParameters(WebFrame& frame, const URL& url, bool includeDocumentIdentifier = true)
  {
      auto parentFrameIdentifier = WebExtensionFrameConstants::NoneIdentifier;
@@ -263245,7 +263756,7 @@ index 58cdfc7e19c0c71bb78d0d29cc110f0dac2d7149..6d8cdc2caad5588bd28edc2d4fa385c3
  
  void WebExtensionControllerProxy::didStartProvisionalLoadForFrame(WebPage& page, WebFrame& frame, const URL& url)
  {
-@@ -353,7 +1172,11 @@ void WebExtensionControllerProxy::didCommitLoadForFrame(WebPage& page, WebFrame&
+@@ -353,7 +1180,11 @@ void WebExtensionControllerProxy::didCommitLoadForFrame(WebPage& page, WebFrame&
      if (!hasLoadedContexts())
          return;
  
@@ -263258,7 +263769,7 @@ index 58cdfc7e19c0c71bb78d0d29cc110f0dac2d7149..6d8cdc2caad5588bd28edc2d4fa385c3
  }
  
  void WebExtensionControllerProxy::didFinishLoadForFrame(WebPage& page, WebFrame& frame, const URL& url)
-@@ -364,6 +1187,27 @@ void WebExtensionControllerProxy::didFinishLoadForFrame(WebPage& page, WebFrame&
+@@ -364,6 +1195,27 @@ void WebExtensionControllerProxy::didFinishLoadForFrame(WebPage& page, WebFrame&
      WebProcess::singleton().send(Messages::WebExtensionController::DidFinishLoadForFrame(page.webPageProxyIdentifier(), toFrameParameters(frame, url), WallTime::now()), identifier());
  }
  
@@ -263286,7 +263797,7 @@ index 58cdfc7e19c0c71bb78d0d29cc110f0dac2d7149..6d8cdc2caad5588bd28edc2d4fa385c3
  void WebExtensionControllerProxy::didFailLoadForFrame(WebPage& page, WebFrame& frame, const URL& url)
  {
      if (!hasLoadedContexts())
-@@ -371,6 +1215,7 @@ void WebExtensionControllerProxy::didFailLoadForFrame(WebPage& page, WebFrame& f
+@@ -371,6 +1223,7 @@ void WebExtensionControllerProxy::didFailLoadForFrame(WebPage& page, WebFrame& f
  
      WebProcess::singleton().send(Messages::WebExtensionController::DidFailLoadForFrame(page.webPageProxyIdentifier(), toFrameParameters(frame, url), WallTime::now()), identifier());
  }
