@@ -126,3 +126,29 @@ not WebView.cpp).
   non-executable stack note (libroot's crt objects lack `.note.GNU-stack`). CET
   and PAC/BTI need kernel support Haiku does not have. Linux builds' flags are
   the Linux port's (tools/linux).
+
+## Bundled-library watch (#460)
+
+Summit carries its own copies of many libraries (the engine's dependencies
+from the airos-works forks, OpenSSL, curl, nghttp2/3, ngtcp2, ICU, libzip,
+FFmpeg headers, image codecs, and the Android build's cerbero recipes). A copy
+nobody watches keeps its holes after upstream fixed them.
+
+- `tools/security/library-watch.py` lists each library and the version
+  Summit builds (from airos-ci `forks/forks.json` + `forks.lock.json`,
+  `deps/recipes/*/VERSION`, `engine/*.lock.json` and, with `--cerbero DIR`,
+  the Android recipes), asks [OSV.dev](https://osv.dev) for known
+  vulnerabilities of that upstream release (the "GIT" ecosystem, by
+  repository and tag) and looks up the newest release tag (`git ls-remote`).
+  It prints a table; `--json FILE` writes it; `--issues REPO` opens or updates
+  one issue per vulnerable library (label `bundled-library`) and one summary
+  issue, "Bundled libraries: versions, known vulnerabilities and newer
+  releases", and closes the issue of a library that no longer has any.
+- `.github/workflows/library-watch.yml` runs it every night at 04:41 UTC and
+  on demand (Actions › Library watch › Run workflow), on a GitHub-hosted
+  runner, with only `issues: write`.
+- Android recipes are watched only for the libraries in the script's
+  `KNOWN` table (others are build tools or have no release tags); add a
+  library's repository and tag pattern there to watch it.
+- Not covered: the Linux packages' distribution libraries (the Debian/Fedora
+  base image is updated by the Linux build) and an SBOM in the release notes.
