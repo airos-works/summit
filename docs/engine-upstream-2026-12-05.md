@@ -69,10 +69,11 @@ the functions upstream changed. The new profile has counters for 822 of 899
 WebCore objects (791 with the old profile) and 188 of 194 JavaScriptCore
 objects.
 
-Speedometer 3.1 on the X399, one browser at a time, interleaved, fresh
-profiles: the new engine with the new profile 12.33 (12.1, 12.1, 12.8); the
-CI engine of December 5 (old pin, November 10 profile) 11.07 (11.0, 11.2,
-11.0), about 11 % faster.
+Speedometer 3.1 on the X399, interleaved, fresh profiles: the new engine with
+the new profile 12.33 (12.1, 12.1, 12.8); the CI engine of December 5 (old
+pin, November 10 profile) 11.07 (11.0, 11.2, 11.0), about 11 % faster. The
+first pair ran one browser at a time (12.1 against 11.0); in the two later
+rounds the earlier test browsers stayed open, idle.
 
 The arm64 profile (`summit-pgo-arm64-20261110`, trained on the ROCK 5) has not
 been retrained for the new engine yet: arm64 builds use it for the functions
