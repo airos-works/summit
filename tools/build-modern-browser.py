@@ -398,7 +398,9 @@ def main():
         original_paths += [(SYSTEM_LIBRARIES / name).resolve(strict=True) for name in TEXT_LIBRARIES]
     build.mkdir(parents=True, exist_ok=True)
     work = pathlib.Path(tempfile.mkdtemp(prefix='compile-', dir=build))
-    flags = ['c++', '-std=c++23', '-O2', '-Wall', '-Wextra', '-Wno-multichar',
+    # -fstack-protector-strong (#458): libroot has the guard and
+    # __stack_chk_fail; CI's build (airos-ci apps/build-app-packages.sh) too.
+    flags = ['c++', '-std=c++23', '-O2', '-fstack-protector-strong', '-Wall', '-Wextra', '-Wno-multichar',
              '-DBUILDING_HAIKU__=1', '-I' + str(ROOT / 'include')]
     sources = ['tests/ModernBrowser.cpp']
     if browser:

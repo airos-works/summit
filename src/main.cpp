@@ -3635,7 +3635,10 @@ private:
                 window.SendMessage(&start);
             } else if (what == "clear") downloads.ClearFinished(false);
             else if (what != "list") {
-                if (!entry) { summit::McpReplyError(message, "no download " + std::to_string(identifier) + " (ids are in list)"); return; }
+                if (!entry || (entry->privateBrowsing && !summit::McpPrivateWindowsAllowed())) {
+                    summit::McpReplyError(message, "no download " + std::to_string(identifier) + " (ids are in list)");
+                    return;
+                }
                 if (what == "pause" || what == "cancel") {
                     BMessage stop(what == "pause" ? summit::kDownloadPause : summit::kDownloadCancel);
                     stop.AddUInt64("identifier", identifier);
@@ -3654,6 +3657,8 @@ private:
             json list = json::array();
             for (bool privateBrowsing : {false, true})
                 for (const auto& item : downloads.Entries(privateBrowsing)) {
+                    // Private windows' downloads only when MCP may see them (#488).
+                    if (privateBrowsing && !summit::McpPrivateWindowsAllowed()) continue;
                     static const char* const states[] = {"active", "paused", "succeeded", "failed", "cancelled"};
                     json record = {{"id", item.identifier}, {"engine", item.engine}, {"state", states[int(item.state)]},
                         {"url", item.url}, {"requestURL", item.requestURL}, {"path", item.path}, {"filename", item.filename},
