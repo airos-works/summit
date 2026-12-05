@@ -173,9 +173,18 @@ processes launched later). The network process applies it per request
   retries a failed lookup once with the system's resolver; a chosen provider
   fails the load with *Secure DNS is unavailable*
   (`secureDNSUnavailableError`). The content blocker's CNAME uncloaking
-  (#341) cannot see the CNAME chain of a DoH answer through libcurl; it is
-  skipped for names resolved over DoH or by the proxy (follow-up: query the
-  DoH server for the chain directly). ECH is a follow-up.
+  (#341) asks the same DoH server for the chain itself (#353; see
+  content-blocker.md), so names resolved over DoH are checked too; only a
+  proxy that resolves names still skips it.
+- **Encrypted Client Hello (ECH, #353)** is not available: the TLS name of
+  each connection (SNI) is still sent in the clear. ECH needs OpenSSL 4.0 or
+  later (or BoringSSL/wolfSSL) and libcurl built with `--enable-ech` and
+  `--enable-httpsrr` (curl reads the ECH config from the HTTPS record of a DoH
+  answer). The image's OpenSSL is 3.5 (airos-ci `deps/recipes/openssl`, and
+  the HaikuPorts `openssl3` package for the stock Haiku build), which has no
+  ECH. Once the image moves to OpenSSL 4.x, the curl fork's recipe gains the
+  two configure options and the network process sets `CURLOPT_ECH` to
+  `"true"` (use ECH when the HTTPS record offers it) for DoH-resolved names.
 - **Partitioning**: a request to another site than its top-level page's
   (`firstPartyForCookies`) gets its own libcurl share for (session, top-level
   site): connections, TLS session tickets and DNS cache are not shared with
@@ -256,11 +265,22 @@ challenges as it answers servers'. `chrome.proxy.onProxyError` and
 `browser.proxy.onError` exist so that extensions listening to them load; the
 browser reports proxy failures itself.
 
-Not supported, by decision: PAC scripts and WPAD (`pac_script`,
-`autoConfig`, `autoDetect`: `set` fails with a message) and Firefox's
-`proxy.onRequest` (a blocking per-request decision in the extension's
-background page): both would need a JavaScript evaluator in the network
-process. Extensions that only offer them (FoxyProxy's pattern mode) work in
+All four of Chrome's scopes (`regular`, `regular_only`,
+`incognito_persistent`, `incognito_session_only`) are accepted; one value
+serves every window (#352).
+
+Not supported yet (#352): PAC scripts and WPAD (`pac_script`, `autoConfig`,
+`autoDetect`: `set` fails with a message), and Firefox's `proxy.onRequest`,
+a blocking per-request decision in the extension's background page.
+`browser.proxy.onRequest` exists so that extensions which add a listener at
+start-up run (Multi-Account Containers, once its optional `proxy` permission
+is granted, called it unguarded and stopped), but it never fires: requests use
+the proxy setting only, so a container's own proxy is not applied. Both need
+a per-request proxy in the network process: a proxy field in the webRequest
+gate's answer (`WebExtensionWebRequestGateResultHaiku`), set on the curl
+handle, and for PAC a sandboxed evaluator of `FindProxyForURL` (JavaScriptCore
+in the UI process, no network access, the PAC helpers, answers cached per
+host). Extensions that only offer them (FoxyProxy's pattern mode) work in
 their fixed-server modes.
 
 ## Tests

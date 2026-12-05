@@ -265,6 +265,16 @@ preconnects are not checked; nor are pages whose blocker is off (the UI
 process tells the network process per page), nor any request when a proxy
 resolves names (#330).
 
+With secure DNS (DoH) on, the system's resolver would leak the name and may
+answer differently, so the canonical name comes from the DoH server itself
+(#353): `CurlNetworkSettingsHaiku::canonicalNameOverSecureDNSHaiku` posts a
+DNS query (type A, RFC 8484 wire format) to the session's DoH address through
+the same bootstrap addresses and proxy as libcurl's own DoH, and follows the
+CNAME records of the answer (compressed names, up to 16 aliases). In
+Automatic mode a failed DoH query falls back to the system's resolver, as the
+load does; with a chosen provider it does not (the request is then not
+checked, as before #353).
+
 Cookies set by a response from a name of the page's site that is an alias
 of another site's host last at most 7 days (`Max-Age=604800` added when they
 would last longer), as Safari's ITP caps them.
