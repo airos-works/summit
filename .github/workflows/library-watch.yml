@@ -1,0 +1,43 @@
+# Nightly check of the libraries Summit bundles against OSV.dev and their
+# upstream releases (#460): tools/security/library-watch.py reads the pins
+# (airos-ci's forks and recipes, engine/*.lock.json, the Android build's
+# cerbero recipes at its pinned revision) and opens or updates one issue per
+# library with known vulnerabilities (label "bundled-library") plus a summary
+# issue with the whole table. No build; GitHub's own runner.
+name: Bundled library watch
+
+on:
+  schedule:
+    - cron: '41 4 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: airos-works/airos-ci
+          path: airos-ci
+      - name: Android's cerbero recipes
+        run: |
+          url=$(sed -n 's/^CERBERO_URL=//p' tools/android/build-deps.sh)
+          rev=$(sed -n 's/^CERBERO_REV=//p' tools/android/build-deps.sh)
+          git clone -q --filter=blob:none --no-checkout "$url" "$RUNNER_TEMP/cerbero"
+          git -C "$RUNNER_TEMP/cerbero" checkout -q "$rev" -- recipes
+      - name: Check and file issues
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 tools/security/library-watch.py --airos-ci airos-ci --cerbero "$RUNNER_TEMP/cerbero" \
+            --json "$RUNNER_TEMP/libraries.json" --issues "$GITHUB_REPOSITORY" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: bundled-libraries
+          path: ${{ runner.temp }}/libraries.json
