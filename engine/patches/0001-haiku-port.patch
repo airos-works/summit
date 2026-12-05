@@ -266492,16 +266492,17 @@ index 4d49fe5b195aee7fa27ffeff9c14b0f2dc16f4d3..94141d14b7aff1dac25757e4c8d762fa
 +
  } // namespace WebKit
 diff --git a/Source/WebKit/WebProcess/Network/WebTransportSession.cpp b/Source/WebKit/WebProcess/Network/WebTransportSession.cpp
-index d4fd7a0e25a757be79d08261bc938e351483d0a9..901d7be10217342f64cee6906452e95c66cced11 100644
+index d4fd7a0e25a757be79d08261bc938e351483d0a9..01a4aea862fd13fdec45bdb5497bd6d4cd5d68d4 100644
 --- a/Source/WebKit/WebProcess/Network/WebTransportSession.cpp
 +++ b/Source/WebKit/WebProcess/Network/WebTransportSession.cpp
-@@ -33,6 +33,13 @@
+@@ -33,6 +33,14 @@
  #include "WebProcess.h"
  #include <WebCore/ContentSecurityPolicy.h>
  #include <WebCore/Document.h>
 +#if USE(SUMMIT) && ENABLE(CONTENT_EXTENSIONS)
 +#include <WebCore/ContentRuleListResults.h>
 +#include <WebCore/DocumentLoader.h>
++#include <WebCore/FrameDestructionObserverInlines.h>
 +#include <WebCore/LocalFrame.h>
 +#include <WebCore/Page.h>
 +#include <WebCore/UserContentProvider.h>
@@ -266509,7 +266510,7 @@ index d4fd7a0e25a757be79d08261bc938e351483d0a9..901d7be10217342f64cee6906452e95c
  #include <WebCore/Exception.h>
  #include <WebCore/NetworkLoadPolicy.h>
  #include <WebCore/ScriptExecutionContext.h>
-@@ -143,6 +150,18 @@ Ref<WebCore::WebTransportSessionInitializationPromise> WebTransportSession::init
+@@ -143,6 +151,18 @@ Ref<WebCore::WebTransportSessionInitializationPromise> WebTransportSession::init
          return WebCore::WebTransportSessionInitializationPromise::createAndReject();
      if (!context.networkLoadPolicy().allowsLoadFromURL(url, WebCore::MainFrameMainResource::No))
          return WebCore::WebTransportSessionInitializationPromise::createAndReject();
