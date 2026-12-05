@@ -768,6 +768,12 @@ public:
     }
     void Draw(BRect update) override
     {
+        // The text view's focus changed (it invalidates the control): plain
+        // while edited, emphasised again once left.
+        if (const bool focused = TextView()->IsFocus(); focused != fWasFocused) {
+            fWasFocused = focused;
+            if (focused) Plain(); else Emphasize();
+        }
         if (fMobile) {
             const auto& skin = BMobileKit::CurrentSkin();
             if (TextView()->ViewColor() != skin.fieldBackground) ApplyMobileColors();
@@ -912,7 +918,7 @@ private:
     bool fOnionLocationShown = false;
     BRect fFullTextFrame;
     bool fMobile = false;
-    bool fEmphasized = false;
+    bool fEmphasized = false, fWasFocused = false;
     bool fCertificateShown = false, fCertificateVerified = false;
     bool fReaderShown = false, fReaderActive = false, fReaderEnabled = false;
     bool fShieldShown = false, fShieldDown = false;

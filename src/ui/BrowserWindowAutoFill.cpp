@@ -546,7 +546,9 @@ void BrowserWindow::PasswordFieldEntered(Tab& tab, const BMessage& message)
     // The key store may wait for the user (to allow Summit, or unlock the
     // keyring): it is asked on a thread of its own, never the window's.
     std::thread([window = BMessenger(this), entries, origin]() mutable {
-        for (const auto& account : PasswordStore::Accounts(origin)) {
+        const auto accounts = PasswordStore::Accounts(origin);
+        std::fprintf(stderr, "Summit: %zu saved account%s for this sign-in field\n", accounts.size(), accounts.size() == 1 ? "" : "s");
+        for (const auto& account : accounts) {
             entries.AddString("label", account.username.empty() ? "(no user name)" : DisplayText(account.username, 80).c_str());
             entries.AddString("detail", "Saved password");
             entries.AddString("values", json { {"username", account.username}, {"password", account.password} }.dump().c_str());
