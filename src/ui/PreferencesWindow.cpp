@@ -59,7 +59,8 @@
 namespace summit {
 namespace {
 constexpr uint32 vpnButtonToggled = 'pvpn';
-constexpr uint32 httpsOnlyToggled = 'phto', preloadPagesToggled = 'pprl', vpnLockToggled = 'pvlk';
+constexpr uint32 httpsOnlyToggled = 'phto', preloadPagesToggled = 'pprl', vpnLockToggled = 'pvlk', deviceAccessToggled = 'pdev',
+    webrtcPolicyChosen = 'pwrt';
 constexpr uint32 homeEdited = 'phed', useStartPage = 'phsp', bookmarksBarToggled = 'pbar', styleChosen = 'psty',
     searchChosen = 'psrc', userAgentChosen = 'puac', clearHistory = 'pchi', clearHistoryConfirmed = 'pchc', clearCache = 'pcca',
     clearSiteData = 'pcsd', clearSiteDataConfirmed = 'pcsc', cacheMeasured = 'pcms',
@@ -438,6 +439,28 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
     fPreloadPages->SetValue(B_CONTROL_ON);
     auto* preloadHint = new BStringView("preload-pages-hint", "Faster pages; sites may see a connection for a page you "
         "never open. Always off in private windows and with Strict blocking.");
+    // WebUSB, WebHID and Web Bluetooth (#470).
+    fDeviceAccess = new BCheckBox("device-access", "Let websites ask to use USB, HID and Bluetooth devices", new BMessage(deviceAccessToggled));
+    fDeviceAccess->SetValue(B_CONTROL_ON);
+    auto* deviceHint = new BStringView("device-access-hint", "For keyboards, headsets (WebHID) and device tools; a site "
+        "asks for each device. Always off in private and Tor windows.");
+    deviceHint->SetHighUIColor(B_PANEL_TEXT_COLOR, B_DARKEN_2_TINT);
+    // WebRTC IP handling policy (#339).
+    fWebRTCPolicy = new BPopUpMenu("webrtc-ip-policy");
+    for (const auto& [id, name] : std::initializer_list<std::pair<const char*, const char*>> {
+             {"default", "Every network connection"},
+             {"default_public_and_private_interfaces", "The main connection (recommended)"},
+             {"default_public_interface_only", "Only the public address"},
+             {"disable_non_proxied_udp", "Only through relay servers"}}) {
+        auto* choice = new BMessage(webrtcPolicyChosen);
+        choice->AddString("webrtc_ip_policy", id);
+        auto* item = new BMenuItem(name, choice);
+        item->SetMarked(!std::strcmp(id, "default_public_and_private_interfaces"));
+        fWebRTCPolicy->AddItem(item);
+    }
+    auto* webrtcHint = new BStringView("webrtc-ip-policy-hint", "Calls and other WebRTC connections: which of this "
+        "computer's addresses sites and the other side may learn. With a proxy, relay servers only.");
+    webrtcHint->SetHighUIColor(B_PANEL_TEXT_COLOR, B_DARKEN_2_TINT);
     preloadHint->SetHighUIColor(B_PANEL_TEXT_COLOR, B_DARKEN_2_TINT);
     // The start page's privacy statistics (#342); its Hide link turns this off.
     fShowPrivacyStats = new BCheckBox("show-privacy-stats", "Show privacy statistics on the start page",
@@ -493,6 +516,12 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
             .Add(fHttpsOnly)
             .Add(fPreloadPages)
             .Add(preloadHint)
+            .Add(fDeviceAccess)
+            .Add(deviceHint)
+            .AddGroup(B_HORIZONTAL, 0)
+                .Add(new BMenuField("webrtc-ip-policy-field", "WebRTC may use:", fWebRTCPolicy)).AddGlue()
+            .End()
+            .Add(webrtcHint)
             .Add(fShowPrivacyStats)
             .Add(statsHint)
         .End()
@@ -636,6 +665,8 @@ void PreferencesWindow::ShowSitePermissions(const std::vector<SiteEntry>& entrie
             : entry.permission == "popups" ? "Pop-ups"
             : entry.permission == "autoplay" ? "Autoplay"
             : entry.permission == "storage-access" ? "Cross-site cookies"
+            : entry.permission == "local-network" ? "Local network devices"
+            : entry.permission == "loopback-network" ? "Programs on this computer"
             : entry.permission.starts_with("open-links:") ? ("Opens " + entry.permission.substr(11) + ": links in their application").c_str()
             : entry.permission.c_str()), kPermissionColumn);
         row->SetField(new BStringField(entry.allowed ? "Allowed" : "Blocked"), kSettingColumn);
@@ -764,10 +795,17 @@ void PreferencesWindow::MessageReceived(BMessage* message)
             fHome->SetText("");
             PostMessage(homeEdited);
             break;
-        case httpsOnlyToggled: case preloadPagesToggled: case vpnLockToggled: {
+        case webrtcPolicyChosen: {
+            BMessage changed(kPreferencesChanged);
+            changed.AddString("webrtc_ip_policy", message->GetString("webrtc_ip_policy", "default_public_and_private_interfaces"));
+            fOwner.SendMessage(&changed);
+            break;
+        }
+        case httpsOnlyToggled: case preloadPagesToggled: case vpnLockToggled: case deviceAccessToggled: {
             BMessage changed(kPreferencesChanged);
             if (message->what == httpsOnlyToggled) changed.AddBool("https_only", fHttpsOnly->Value() == B_CONTROL_ON);
             if (message->what == preloadPagesToggled) changed.AddBool("preload_pages", fPreloadPages->Value() == B_CONTROL_ON);
+            if (message->what == deviceAccessToggled) changed.AddBool("device_access", fDeviceAccess->Value() == B_CONTROL_ON);
             if (message->what == vpnLockToggled && fVpnLock) changed.AddBool("vpn_network_lock", fVpnLock->Value() == B_CONTROL_ON);
             fOwner.SendMessage(&changed);
             break;
@@ -1085,6 +1123,11 @@ void PreferencesWindow::MessageReceived(BMessage* message)
                 fHttpsOnly->SetValue(only ? B_CONTROL_ON : B_CONTROL_OFF);
             if (bool preload = true; fPreloadPages && message->FindBool("preload_pages", &preload) == B_OK)
                 fPreloadPages->SetValue(preload ? B_CONTROL_ON : B_CONTROL_OFF);
+            if (bool devices = true; fDeviceAccess && message->FindBool("device_access", &devices) == B_OK)
+                fDeviceAccess->SetValue(devices ? B_CONTROL_ON : B_CONTROL_OFF);
+            if (const char* policy = nullptr; fWebRTCPolicy && message->FindString("webrtc_ip_policy", &policy) == B_OK)
+                for (int32 i = 0; auto* item = fWebRTCPolicy->ItemAt(i); ++i)
+                    item->SetMarked(!std::strcmp(item->Message()->GetString("webrtc_ip_policy", ""), policy));
             if (bool lock = false; fVpnLock && message->FindBool("vpn_network_lock", &lock) == B_OK)
                 fVpnLock->SetValue(lock ? B_CONTROL_ON : B_CONTROL_OFF);
             if (bool prevent = true; fPreventTracking && message->FindBool("prevent_cross_site_tracking", &prevent) == B_OK)

@@ -1180,6 +1180,11 @@ public:
         // Preload pages and connect ahead (#416): the profile's choice, off
         // with Strict blocking and in private windows.
         bool preloadPages = true;
+        // Websites may ask for USB, HID and Bluetooth devices (#470): off
+        // in private and Tor windows.
+        bool deviceAccess = true;
+        // The WebRTC IP handling policy (#339; Profile::WebRTCIPPolicyValue).
+        int webrtcIPPolicy = 1;
         // The fonts and sizes extensions chose (fontSettings, #394;
         // ExtensionNamespaces::FontSettingsKey), empty when none did.
         std::string extensionFonts;

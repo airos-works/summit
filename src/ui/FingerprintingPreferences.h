@@ -28,6 +28,7 @@ private:
     void AddSite();
     BMessenger fOwner;
     BCheckBox* fEnabled = nullptr;
+    BCheckBox* fBlendIn = nullptr;
     BColumnListView* fSites = nullptr;
     BTextControl* fSiteInput = nullptr;
     BButton* fSiteAdd = nullptr;

@@ -1117,7 +1117,8 @@ static BrowserWindow::AccessibilityAids ReadAccessibilityAids(SharedProfile& sha
     return shared.Read([&](const Profile& profile) {
         return BrowserWindow::AccessibilityAids { profile.caretBrowsing, profile.reduceMotion, profile.increaseContrast, profile.minimumFontSize,
             profile.overrideColors, profile.httpsFirst,
-            profile.preloadPages && !privateWindow && profile.contentBlocking != "aggressive", ExtensionNamespaces::FontSettingsKey() };
+            profile.preloadPages && !privateWindow && profile.contentBlocking != "aggressive",
+            profile.deviceAccess && !privateWindow, profile.WebRTCIPPolicyValue(), ExtensionNamespaces::FontSettingsKey() };
     });
 }
 
@@ -1142,6 +1143,8 @@ static void ApplyAccessibilityAids(BWebKitView* view, const BrowserWindow::Acces
     settings.AddInt32("minimumFontSize", std::clamp(aids.minimumFontSize, 0, 72));
     settings.AddBool("httpsFirst", aids.httpsFirst);
     settings.AddBool("networkPrediction", aids.preloadPages);
+    settings.AddBool("deviceAPIs", aids.deviceAccess);
+    settings.AddInt32("webrtcIPPolicy", aids.webrtcIPPolicy);
     // Fonts extensions chose (fontSettings, #394), else the engine's own.
     settings.RemoveName("minimumFontSize");
     ExtensionNamespaces::AddFontPageSettings(settings, std::clamp(aids.minimumFontSize, 0, 72));

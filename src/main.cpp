@@ -1091,11 +1091,17 @@ public:
             const bool hasPreventTracking = message->FindBool("prevent_cross_site_tracking", &preventTracking) == B_OK;
             bool fingerprinting = true;
             const bool hasFingerprinting = message->FindBool("fingerprinting_protection", &fingerprinting) == B_OK;
+            bool blendIn = true;
+            const bool hasBlendIn = message->FindBool("fingerprinting_blend_in", &blendIn) == B_OK;
             bool httpsFirst = true;
             const bool hasHttpsFirst = message->FindBool("https_first", &httpsFirst) == B_OK;
             bool httpsOnly = false, preloadPages = true, vpnLock = false;
             const bool hasHttpsOnly = message->FindBool("https_only", &httpsOnly) == B_OK;
             const bool hasPreloadPages = message->FindBool("preload_pages", &preloadPages) == B_OK;
+            bool deviceAccess = true;
+            const bool hasDeviceAccess = message->FindBool("device_access", &deviceAccess) == B_OK;
+            const char* webrtcPolicy = nullptr;
+            const bool hasWebRTCPolicy = message->FindString("webrtc_ip_policy", &webrtcPolicy) == B_OK && webrtcPolicy;
             const bool hasVpnLock = message->FindBool("vpn_network_lock", &vpnLock) == B_OK;
             const char* contentBlocking = nullptr;
             const bool hasContentBlocking = message->FindString("content_blocking", &contentBlocking) == B_OK && contentBlocking
@@ -1177,7 +1183,17 @@ public:
                 if (hasHttpsFirst && profile.httpsFirst != httpsFirst) { profile.httpsFirst = httpsFirst; changed = true; }
                 if (hasHttpsOnly && profile.httpsOnly != httpsOnly) { profile.httpsOnly = httpsOnly; changed = true; }
                 if (hasPreloadPages && profile.preloadPages != preloadPages) { profile.preloadPages = preloadPages; changed = true; }
+                if (hasDeviceAccess && profile.deviceAccess != deviceAccess) { profile.deviceAccess = deviceAccess; changed = true; }
+                if (hasWebRTCPolicy && profile.webrtcIPPolicy != webrtcPolicy) {
+                    const std::string value = webrtcPolicy;
+                    if (value == "default" || value == "default_public_and_private_interfaces" || value == "default_public_interface_only"
+                        || value == "disable_non_proxied_udp") {
+                        profile.webrtcIPPolicy = value;
+                        changed = true;
+                    }
+                }
                 if (hasVpnLock && profile.vpnNetworkLock != vpnLock) { profile.vpnNetworkLock = vpnLock; changed = true; }
+                if (hasBlendIn && profile.fingerprintingBlendIn != blendIn) { profile.fingerprintingBlendIn = blendIn; changed = true; }
                 if (hasFingerprinting && profile.fingerprintingProtection != fingerprinting) {
                     profile.fingerprintingProtection = fingerprinting;
                     changed = true;
@@ -1205,7 +1221,7 @@ public:
             // protection on whatever is chosen here (#462).
             // The extensions' view of them (#378); applied in the other contexts with what extensions control.
             if (hasSavePasswords || hasPreventTracking || hasFingerprinting || hasContentBlocking) GiveExtensionPrivacyDefaults();
-            if (hasPreventTracking || hasFingerprinting) ApplyExtensionPrivacy();
+            if (hasPreventTracking || hasFingerprinting || hasBlendIn) ApplyExtensionPrivacy();
             GiveLinkPrivacyChoices();
             if (networkChange) GiveNetworkSettings();
             if (hasVpnLock) WatchVpnForNetworkLock();
@@ -2886,6 +2902,7 @@ private:
                 if (!context) continue;
                 context->SetSitePermission("cross-site-tracking", "*", summit::PreventCrossSiteTrackingInForce(profile, windows) ? 1 : 0);
                 context->SetSitePermission("fingerprinting", "*", summit::FingerprintingProtectionInForce(profile, windows) ? 1 : 0);
+                context->SetSitePermission("fingerprinting-blend", "*", profile.fingerprintingBlendIn ? 1 : 0);
                 const auto level = summit::contentblocker::ParseLevel(summit::ContentBlockingInForce(profile, windows));
                 if (!level) continue;
                 context->SetSitePermission("content-blocker", "*", static_cast<int32>(*level));
@@ -2924,6 +2941,7 @@ private:
                 if (state >= 0 && !privateWindows) context.SetSitePermission(policy.c_str(), site.c_str(), state);
         // Fingerprinting protection and the sites it is off for (#322, #323).
         context.SetSitePermission("fingerprinting", "*", inForce(summit::FingerprintingProtectionInForce, profile.fingerprintingProtection) ? 1 : 0);
+        context.SetSitePermission("fingerprinting-blend", "*", profile.fingerprintingBlendIn ? 1 : 0);
         if (!privateWindows)
             for (const auto& site : profile.fingerprintingOff)
                 context.SetSitePermission("fingerprinting", site.c_str(), 0);
@@ -3437,11 +3455,14 @@ private:
             state.AddBool("https_first", profile.httpsFirst);
             state.AddBool("https_only", profile.httpsOnly);
             state.AddBool("preload_pages", profile.preloadPages);
+            state.AddBool("device_access", profile.deviceAccess);
+            state.AddString("webrtc_ip_policy", profile.webrtcIPPolicy.c_str());
             state.AddBool("vpn_network_lock", profile.vpnNetworkLock);
             state.AddBool("show_privacy_stats", profile.showPrivacyStats);
             state.AddBool("has_cross_site_cookie_sites", true);
             for (const auto& site : profile.crossSiteCookieSites) state.AddString("cross_site_cookie_site", site.c_str());
             state.AddBool("fingerprinting_protection", profile.fingerprintingProtection);
+            state.AddBool("fingerprinting_blend_in", profile.fingerprintingBlendIn);
             state.AddBool("has_fingerprinting_off", true);
             for (const auto& site : profile.fingerprintingOff) state.AddString("fingerprinting_off", site.c_str());
             // The sites with protection choices of their own (#319), one

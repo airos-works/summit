@@ -261,6 +261,24 @@ struct Profile {
     // connection while typing. Off in private windows and with the
     // blocker set to strict, whatever this says.
     bool preloadPages = true;
+    // Let websites ask to use USB, HID and Bluetooth devices (#470):
+    // navigator.usb, .hid and .bluetooth. Never in private or Tor windows.
+    bool deviceAccess = true;
+    // WebRTC IP handling policy (#339), Chrome's names:
+    // "default" (every interface), "default_public_and_private_interfaces"
+    // (the default route, host addresses behind mDNS names until camera or
+    // microphone access: Summit's default), "default_public_interface_only"
+    // (host addresses never shown), "disable_non_proxied_udp" (relay only).
+    // A manual proxy makes the default relay only.
+    std::string webrtcIPPolicy = "default_public_and_private_interfaces";
+    // The engine's value of it (0-3) for a window.
+    int WebRTCIPPolicyValue() const
+    {
+        if (webrtcIPPolicy == "default") return 0;
+        if (webrtcIPPolicy == "default_public_interface_only") return 2;
+        if (webrtcIPPolicy == "disable_non_proxied_udp" || network.proxy.Manual()) return 3;
+        return 1;
+    }
     // Network lock (#419): when Proton VPN goes down, pages stop loading
     // until it is back or the user goes on without it.
     bool vpnNetworkLock = false;
@@ -289,6 +307,10 @@ struct Profile {
     // session and see reduced machine details; and the sites it is off for
     // (host names, CrossSiteCookieSite(); a site covers its subdomains).
     bool fingerprintingProtection = true;
+    // Blend in (#465): protected pages get the Safari-on-macOS user agent
+    // (and navigator.platform) instead of Summit's, which names Haiku.
+    // Tor windows always do.
+    bool fingerprintingBlendIn = true;
     std::set<std::string> fingerprintingOff;
     // The start page shows what the protections blocked in the last 30 days
     // (#342; the counts are in privacy-stats.json, PrivacyStats.h). Its Hide

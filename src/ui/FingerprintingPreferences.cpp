@@ -14,6 +14,7 @@ namespace summit {
 
 namespace {
 constexpr uint32 kToggled = 'fpto';
+constexpr uint32 kBlendToggled = 'fpbl';
 constexpr uint32 kSiteEdited = 'fpse';
 constexpr uint32 kSiteAdd = 'fpsa';
 constexpr uint32 kSiteSelected = 'fpss';
@@ -31,6 +32,8 @@ FingerprintingPreferences::FingerprintingPreferences(BMessenger owner)
     };
     fEnabled = new BCheckBox("fingerprinting-protection", "Protect against fingerprinting", new BMessage(kToggled));
     fEnabled->SetValue(B_CONTROL_ON);
+    fBlendIn = new BCheckBox("fingerprinting-blend-in", "Blend in: tell protected sites this is Safari on a Mac", new BMessage(kBlendToggled));
+    fBlendIn->SetValue(B_CONTROL_ON);
     fSites = new BColumnListView("fingerprinting-sites", B_NAVIGABLE, B_FANCY_BORDER, true);
     fSites->AddColumn(new BStringColumn("Site", 440, 80, 800, B_TRUNCATE_MIDDLE), 0);
     fSites->SetSelectionMessage(new BMessage(kSiteSelected));
@@ -49,6 +52,9 @@ FingerprintingPreferences::FingerprintingPreferences(BMessenger owner)
             "your window as the screen,"))
         .Add(hint("fingerprinting-hint2", "only Summit's fonts, one language and a common processor count and graphics "
             "card, so they cannot tell this computer apart."))
+        .Add(fBlendIn)
+        .Add(hint("fingerprinting-blend-hint", "Few browsers say \"Haiku\": with this, sites see the browser most "
+            "WebKit users have. Always on in Tor windows."))
         .AddStrut(2)
         .Add(new BStringView("fingerprinting-sites-title", "Sites where it is off:"))
         .Add(fSites)
@@ -65,6 +71,7 @@ void FingerprintingPreferences::AttachedToWindow()
 {
     BGroupView::AttachedToWindow();
     fEnabled->SetTarget(this);
+    fBlendIn->SetTarget(this);
     fSites->SetTarget(this);
     fSiteInput->SetTarget(this);
     fSiteAdd->SetTarget(this);
@@ -75,6 +82,8 @@ void FingerprintingPreferences::ShowState(const BMessage& state)
 {
     if (bool enabled = true; state.FindBool("fingerprinting_protection", &enabled) == B_OK)
         fEnabled->SetValue(enabled ? B_CONTROL_ON : B_CONTROL_OFF);
+    if (bool blend = true; state.FindBool("fingerprinting_blend_in", &blend) == B_OK)
+        fBlendIn->SetValue(blend ? B_CONTROL_ON : B_CONTROL_OFF);
     if (!state.GetBool("has_fingerprinting_off", false)) return;
     std::vector<std::string> entries;
     const char* site = nullptr;
@@ -109,6 +118,12 @@ void FingerprintingPreferences::MessageReceived(BMessage* message)
     case kToggled: {
         BMessage changed(kPreferencesChanged);
         changed.AddBool("fingerprinting_protection", fEnabled->Value() == B_CONTROL_ON);
+        fOwner.SendMessage(&changed);
+        break;
+    }
+    case kBlendToggled: {
+        BMessage changed(kPreferencesChanged);
+        changed.AddBool("fingerprinting_blend_in", fBlendIn->Value() == B_CONTROL_ON);
         fOwner.SendMessage(&changed);
         break;
     }

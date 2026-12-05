@@ -62,6 +62,19 @@ Salt 0 means "no noise" to the canvas code, so it is never used.
 WebKit's own noise was random on each read; seeding it is what makes the result
 stable per site.
 
+Read-back noise (#464) covers every read, not only the usual one: WebGL
+`readPixels` from any framebuffer (the page's own included), with any
+`PACK_ROW_LENGTH`, in any format and type (8-, 16- and 32-bit integers, half
+and single floats: about one non-zero element in sixteen moves by one step,
+the lowest bit of an integer or 1/1024 of a float), through a pixel-pack
+buffer (`getBufferSubData`, also after `copyBufferSubData`), and WebGPU
+textures of every uncompressed format copied to a buffer (also after
+`copyBufferToBuffer`). Only small reads of a framebuffer the page made, at
+most 8 × 8 pixels and 1024 pixels a second, come back exact: GPU picking
+under the pointer stays exact, and reading a picture a few pixels at a time
+takes minutes. WebGPU compute-shader output (storage buffers) stays exact:
+it is how machine-learning pages get their results.
+
 ### Reduced values (#323)
 
 | Value | Protected page sees |
@@ -75,6 +88,9 @@ stable per site.
 | WebGL `getSupportedExtensions()` / `getExtension()` | a fixed common set of 25 WebGL 1 and 2 extensions, where the GPU has them |
 | WebGPU `GPUAdapterInfo` | empty vendor, architecture, device and description |
 | `navigator.platform`, `navigator.vendor` | the user agent's: a Chrome-on-Windows preset (#123) reports `Win32` and `Google Inc.`, Firefox on macOS `MacIntel` and an empty vendor, Summit's own agent `Haiku` and `Apple Computer, Inc.` (in workers too; also without protection, because they must agree with the user agent anyway) |
+| WebGL limits (#465): `MAX_TEXTURE_SIZE`, `MAX_VIEWPORT_DIMS`, uniform and varying vectors, texture units, point and line ranges, WebGL 2's block, sample and component limits | Safari-on-Apple-silicon values (16384, 1024, 30, 16/32, [1, 511], [1, 1]; WebGL 2 mostly its guaranteed minimums), or the GPU's own where lower |
+| `getShaderPrecisionFormat` (#465) | 127/127/23 for floats and 31/30/0 for integers, every precision |
+| WebGPU features, limits, subgroup sizes (#465) | 9 common features; each limit rounded down to a power of two but not under its default (Chrome's tiers do the same); alignments 256; subgroups 4 to 128 |
 | Generic Sensor API, `devicemotion`, `deviceorientation` | readings rounded as Chromium rounds them: 0.1 m/s², 0.1 °/s, 1 µT, 0.001 of a quaternion, so a sensor's calibration error does not identify the device |
 
 Already so without protection: `navigator.deviceMemory` and `userAgentData`
@@ -258,8 +274,14 @@ cool-downs:
   still learn something about the fonts installed.
 - `devicePixelRatio`, the time zone and the window size are real values, as in
   Brave and Safari.
-- Summit's own user agent says Haiku. Only a user agent preset (#123) hides
-  the system, and then `platform` and `vendor` follow it.
+- Summit's own user agent says Haiku. **Blend in** (#465, on by default,
+  under the protection switch; always in Tor windows) gives protected pages
+  Safari's user agent on macOS instead, and `platform` (`MacIntel`) follows
+  it; a user agent preset (#123) is left as chosen. Fonts, the time zone and
+  the window are not made Mac-like: a script that checks for Mac fonts can
+  still tell Summit from Safari, but not one Summit user from another.
+  Sites that offer downloads by system will offer the Mac one; turning
+  protection off for the site (shield) brings Haiku back there.
 - The noise is per session: a site that sees the same Summit in two sessions
   gets two fingerprints, but within a session it can link tabs, as in Brave.
 - A page's own cookies, the IP address and server-side signals are not
@@ -280,6 +302,9 @@ cool-downs:
   CoreTests (profile round trip).
 - tests/fixtures/fingerprinting.html: every value above in `window.fpState`.
   Load it from two sites, reload it, and with protection off for the site.
+  `webgl2.*` and `webgpu.r32float` are the reads #464 closed: under
+  protection each differs between sites, except `webgl2.small` (a picking
+  read), which stays the same.
 - tests/fixtures/fingerprinting-script.html: FingerprintJS from openfpcdn.io
   draws its canvas pictures; under protection they come back in one colour
   (`libraryColours` [1, 1]) while the page's own drawing keeps its colours.

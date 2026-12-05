@@ -305,3 +305,67 @@ between these sites saves nothing visible.
 The privacytests.org suite was not run: it needs its own WebDriver harness
 against its servers (a follow-up). The partitioning check above is the one
 its "state partitioning" tests make for the HTTP cache and connections.
+
+## Referrers, ad attribution, devices, WebRTC and :visited (#466-#468, #470, #339)
+
+From the privacy audit of 5 December 2026 (#406).
+
+- **Referrers across sites** (#467): a request to another site, top-level
+  navigations included, carries at most the referring page's origin, whatever
+  `Referrer-Policy` the page set (`unsafe-url`, `no-referrer-when-downgrade`
+  and `origin-when-cross-origin` count as `strict-origin-when-cross-origin`
+  there), as in Firefox and Safari. WebCore's `SecurityPolicy::generateReferrerHeader`
+  does it, so `document.referrer` agrees; the network process trims the
+  header of any cross-site request again (`NetworkDataTask::restrictRequestReferrerToOriginIfNeeded`),
+  redirects included. Same-site requests keep the page's policy.
+- **Private Click Measurement** (#466): off. WebKit's ad attribution
+  (`attributionsourceid` on links, reports sent later from the user's
+  address) serves advertisers; the attributes are ignored, as in LibreWolf.
+- **USB, HID and Bluetooth devices** (#470): Preferences › Privacy › *Let
+  websites ask to use USB, HID and Bluetooth devices* (on, for WebHID
+  keyboards and headsets and Zoom). Off, `navigator.usb`, `navigator.hid` and
+  `navigator.bluetooth` (and their interfaces) are not there at all. Private
+  and Tor windows never have them (preferences `WebUSBEnabled`,
+  `WebHIDEnabled`, `WebBluetoothEnabled`; page setting `deviceAPIs`).
+- **WebRTC IP handling** (#339): Preferences › Privacy › *WebRTC may use*:
+  *Every network connection* (every interface), *The main connection* (the
+  default: the default route, with host addresses behind random `.local`
+  names until the page has camera or microphone access), *Only the public
+  address* (host addresses never shown, even after that access), *Only
+  through relay servers* (TURN relay candidates only: neither the page nor
+  the other side learns this machine's address). A manual proxy makes the
+  default relay only. On stock Haiku, which has no mDNS responder, the
+  `.local` names are not answered (peers use the reflexive and relay
+  candidates); before, the real LAN address went to every page. Tor windows
+  have no WebRTC (#330). Not yet: TURN over TCP through the session's proxy
+  (relays are reached directly, so the relay server sees the real address),
+  and the extensions' `privacy.network.webRTCIPHandlingPolicy` (the
+  privacy settings controller takes booleans only).
+- **`:visited` per site within a tab** (#468): the tab's visited-link store
+  holds the links visited while it showed the current top-level site (links
+  followed from it and its own pages). A later site in the same tab cannot
+  test where the user went before; coming back to a search page still shows
+  the result that was clicked.
+- **The web process's memory cache** (#468) keys third-party resources by
+  top-level site when partitioning (#327) is on, as the network process's
+  caches do.
+
+- **Local network and this computer** (#340): a page of a public site that
+  connects to an address on the local network (RFC 1918, link-local,
+  unique-local IPv6, `.local`) or on this computer (loopback) is held until
+  the user answers "*site* wants to connect to devices on your local network"
+  (or "to programs on this computer"); the answer is kept per top-level
+  origin in Site Permissions (`local-network`, `loopback-network`). WebKit's
+  Local Network Access does the check in the network process on the address
+  the request actually connected to (DNS rebinding cannot hide a local
+  server behind a public name), for fetch/XHR, subresources, frames,
+  service-worker fetches and redirects; the curl backend now reports that
+  address's space (`ResourceResponseCurl.cpp`; through a proxy the URL's
+  host decides). Any public site may ask (as in Chrome; Brave asks only for
+  sites on a list). Pages on the local network or this computer, `file:`
+  and Summit's own pages reach local addresses as before; so do extension
+  pages, which do not have the check. A public page that is not a secure
+  context (http) cannot reach them at all. Not covered yet: WebSocket and
+  WebTransport (they do not go through the resource loader), and the check
+  is made when the response arrives, so the request itself has been sent.
+  `SUMMIT_LOCAL_NETWORK_ACCESS=0` turns it off.

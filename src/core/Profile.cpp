@@ -428,6 +428,13 @@ Profile Profile::Load(const std::filesystem::path& path, std::string& error)
         if (auto https = j.find("httpsFirst"); https != j.end() && https->is_boolean()) profile.httpsFirst = *https;
         if (auto only = j.find("httpsOnly"); only != j.end() && only->is_boolean()) profile.httpsOnly = *only;
         if (auto preload = j.find("preloadPages"); preload != j.end() && preload->is_boolean()) profile.preloadPages = *preload;
+        if (auto devices = j.find("deviceAccess"); devices != j.end() && devices->is_boolean()) profile.deviceAccess = *devices;
+        if (auto policy = j.find("webrtcIPPolicy"); policy != j.end() && policy->is_string()) {
+            const std::string value = *policy;
+            if (value == "default" || value == "default_public_and_private_interfaces" || value == "default_public_interface_only"
+                || value == "disable_non_proxied_udp")
+                profile.webrtcIPPolicy = value;
+        }
         if (auto lock = j.find("vpnNetworkLock"); lock != j.end() && lock->is_boolean()) profile.vpnNetworkLock = *lock;
         if (auto prevent = j.find("preventCrossSiteTracking"); prevent != j.end() && prevent->is_boolean())
             profile.preventCrossSiteTracking = *prevent;
@@ -446,6 +453,8 @@ Profile Profile::Load(const std::filesystem::path& path, std::string& error)
             profile.contentBlockingNoticeShown = *shown;
         if (auto protection = j.find("fingerprintingProtection"); protection != j.end() && protection->is_boolean())
             profile.fingerprintingProtection = *protection;
+        if (auto blend = j.find("fingerprintingBlendIn"); blend != j.end() && blend->is_boolean())
+            profile.fingerprintingBlendIn = *blend;
         if (auto sites = j.find("fingerprintingOff"); sites != j.end() && sites->is_array() && sites->size() <= 10000)
             for (const auto& site : *sites)
                 if (site.is_string())
@@ -620,7 +629,7 @@ const WebApp* Profile::FindWebApp(const std::string& id) const
 const std::vector<std::string>& SitePermissionNames()
 {
     static const std::vector<std::string> names = {"notifications", "geolocation", "camera", "microphone", "popups", "autoplay",
-        "storage-access"};
+        "storage-access", "local-network", "loopback-network"};
     return names;
 }
 
@@ -1029,10 +1038,10 @@ bool Profile::Save(const std::filesystem::path& path, std::string& error, int64_
             {"backgroundNotifications", backgroundNotifications},
             {"savePasswords", savePasswords}, {"passwordNever", passwordNever}, {"spellChecking", spellChecking},
             {"preventCrossSiteTracking", preventCrossSiteTracking}, {"crossSiteCookieSites", crossSiteCookieSites},
-            {"httpsFirst", httpsFirst}, {"httpsOnly", httpsOnly}, {"preloadPages", preloadPages}, {"vpnNetworkLock", vpnNetworkLock},
+            {"httpsFirst", httpsFirst}, {"httpsOnly", httpsOnly}, {"preloadPages", preloadPages}, {"deviceAccess", deviceAccess}, {"webrtcIPPolicy", webrtcIPPolicy}, {"vpnNetworkLock", vpnNetworkLock},
             {"contentBlocking", contentBlocking}, {"contentBlockingOff", contentBlockingOff},
             {"contentBlockingNoticeShown", contentBlockingNoticeShown},
-            {"fingerprintingProtection", fingerprintingProtection}, {"fingerprintingOff", fingerprintingOff},
+            {"fingerprintingProtection", fingerprintingProtection}, {"fingerprintingBlendIn", fingerprintingBlendIn}, {"fingerprintingOff", fingerprintingOff},
             {"showPrivacyStats", showPrivacyStats},
             {"removeTrackingParameters", removeTrackingParameters}, {"skipTrackingRedirects", skipTrackingRedirects},
             {"skipAMP", skipAMP}, {"forgetBounceTrackers", forgetBounceTrackers}, {"forgetSitesOnClose", forgetSitesOnClose},

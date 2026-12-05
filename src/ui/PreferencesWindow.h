@@ -10,6 +10,7 @@
 
 class BButton;
 class BMessageRunner;
+class BPopUpMenu;
 class BColumnListView;
 class BTabView;
 class BCheckBox;
@@ -90,6 +91,8 @@ private:
     BCheckBox* fHttpsFirst = nullptr;
     BCheckBox* fHttpsOnly = nullptr;
     BCheckBox* fPreloadPages = nullptr;
+    BCheckBox* fDeviceAccess = nullptr;
+    BPopUpMenu* fWebRTCPolicy = nullptr;
     BCheckBox* fVpnLock = nullptr;
     BCheckBox* fShowPrivacyStats = nullptr;
     BColumnListView* fCookieSites = nullptr;
