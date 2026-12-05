@@ -34,7 +34,8 @@ LoadFailure ClassifyLoadFailure(const std::string& domain, int code)
     if (domain == "SummitSecureDNS") return LoadFailure::SecureDNS;
     if (domain == "SummitOnion") return LoadFailure::Onion;
     if (domain == "SummitNetworkLock") return LoadFailure::NetworkLock;
-    if (domain == "WebKitNetworkError" && code == 305) return LoadFailure::HttpsOnly;
+    // The port reports WebKit's network errors in WebKitErrorDomain.
+    if ((domain == "WebKitNetworkError" || domain == "WebKitErrorDomain") && code == 305) return LoadFailure::HttpsOnly;
     if (IsMediaTakeover(domain, code)) return LoadFailure::None;
     // WebKit's own: 100 a type it hands to a download, 102 a policy change
     // (a download or another application took the address over).

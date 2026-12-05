@@ -49,6 +49,10 @@ void BrowserWindow::VpnChanged(const BMessage& message)
     // the new way; a page open before keeps what it loaded.
     if (state.Up())
         fVpnNotice = VpnSummary(state) + ". Pages now load through Proton VPN; reload a page to load it again that way.";
+    else if (fShared->Read([](const Profile& profile) { return profile.vpnNetworkLock; }))
+        // The network lock (#419) paused loading: the application's notice
+        // says so and offers to go on without the VPN.
+        fVpnNotice.clear();
     else
         fVpnNotice = "Proton VPN is off. Pages now load over your own connection, from your own address.";
     RefreshNoticeBar();

@@ -928,6 +928,7 @@ int main()
     CHECK(ClassifyLoadFailure("SummitSecureDNS", 6) == LoadFailure::SecureDNS);
     CHECK(ClassifyLoadFailure("SummitOnion", 1) == LoadFailure::Onion);
     CHECK(ClassifyLoadFailure("WebKitNetworkError", 305) == LoadFailure::HttpsOnly);
+    CHECK(ClassifyLoadFailure("WebKitErrorDomain", 305) == LoadFailure::HttpsOnly);
     CHECK(ClassifyLoadFailure("SummitNetworkLock", 1) == LoadFailure::NetworkLock);
     CHECK(DescribeLoadFailure(LoadFailure::NetworkLock, "https://a.example/", "The VPN is off").explanation == "The VPN is off");
     CHECK(DescribeLoadFailure(LoadFailure::Onion, "http://duckduckgogg42xjoc72x3sjasowoarfbgcmvfimaftt6twagswzczad.onion/", "").title == "This is an onion site");
