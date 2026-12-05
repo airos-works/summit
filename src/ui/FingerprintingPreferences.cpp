@@ -33,7 +33,6 @@ FingerprintingPreferences::FingerprintingPreferences(BMessenger owner)
     fEnabled = new BCheckBox("fingerprinting-protection", "Protect against fingerprinting", new BMessage(kToggled));
     fEnabled->SetValue(B_CONTROL_ON);
     fBlendIn = new BCheckBox("fingerprinting-blend-in", "Blend in: tell protected sites this is Safari on a Mac", new BMessage(kBlendToggled));
-    fBlendIn->SetValue(B_CONTROL_ON);
     fSites = new BColumnListView("fingerprinting-sites", B_NAVIGABLE, B_FANCY_BORDER, true);
     fSites->AddColumn(new BStringColumn("Site", 440, 80, 800, B_TRUNCATE_MIDDLE), 0);
     fSites->SetSelectionMessage(new BMessage(kSiteSelected));
@@ -54,7 +53,8 @@ FingerprintingPreferences::FingerprintingPreferences(BMessenger owner)
             "card, so they cannot tell this computer apart."))
         .Add(fBlendIn)
         .Add(hint("fingerprinting-blend-hint", "Few browsers say \"Haiku\": with this, sites see the browser most "
-            "WebKit users have. Always on in Tor windows."))
+            "WebKit users have, but web apps then expect Mac shortcuts (⌘ rather than Ctrl). "
+            "Always on in Tor windows."))
         .AddStrut(2)
         .Add(new BStringView("fingerprinting-sites-title", "Sites where it is off:"))
         .Add(fSites)
@@ -82,7 +82,7 @@ void FingerprintingPreferences::ShowState(const BMessage& state)
 {
     if (bool enabled = true; state.FindBool("fingerprinting_protection", &enabled) == B_OK)
         fEnabled->SetValue(enabled ? B_CONTROL_ON : B_CONTROL_OFF);
-    if (bool blend = true; state.FindBool("fingerprinting_blend_in", &blend) == B_OK)
+    if (bool blend = false; state.FindBool("fingerprinting_blend_in", &blend) == B_OK)
         fBlendIn->SetValue(blend ? B_CONTROL_ON : B_CONTROL_OFF);
     if (!state.GetBool("has_fingerprinting_off", false)) return;
     std::vector<std::string> entries;

@@ -274,10 +274,14 @@ cool-downs:
   still learn something about the fonts installed.
 - `devicePixelRatio`, the time zone and the window size are real values, as in
   Brave and Safari.
-- Summit's own user agent says Haiku. **Blend in** (#465, on by default,
+- Summit's own user agent says Haiku. **Blend in** (#465, off by default,
   under the protection switch; always in Tor windows) gives protected pages
   Safari's user agent on macOS instead, and `platform` (`MacIntel`) follows
-  it; a user agent preset (#123) is left as chosen. Fonts, the time zone and
+  it; a user agent preset (#123) is left as chosen. It is off by default
+  because pages told "Mac" take shortcuts from the Command key (`metaKey`),
+  while Summit gives pages Ctrl for Haiku's Command key: in Google Docs,
+  Slack or Figma the app's own shortcuts stop working. Protection is on for
+  every site, so on by default would mean everywhere. Fonts, the time zone and
   the window are not made Mac-like: a script that checks for Mac fonts can
   still tell Summit from Safari, but not one Summit user from another.
   Sites that offer downloads by system will offer the Mac one; turning

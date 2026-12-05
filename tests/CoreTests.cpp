@@ -555,8 +555,8 @@ int main()
     CHECK(profile.fingerprintingProtection && profile.fingerprintingOff.empty());
     profile.fingerprintingProtection = false;
     profile.fingerprintingOff.insert("maps.example");
-    CHECK(profile.fingerprintingBlendIn && profile.deviceAccess && profile.WebRTCIPPolicyValue() == 1);
-    profile.fingerprintingBlendIn = false;
+    CHECK(!profile.fingerprintingBlendIn && profile.deviceAccess && profile.WebRTCIPPolicyValue() == 1);
+    profile.fingerprintingBlendIn = true;
     profile.deviceAccess = false;
     profile.webrtcIPPolicy = "default_public_interface_only";
     CHECK(profile.SetProtocolHandler("mailto", mail));
@@ -616,7 +616,7 @@ int main()
     CHECK(loaded.contentBlocking == "aggressive" && loaded.contentBlockingOff == std::set<std::string>({"news.example"})
         && loaded.contentBlockingNoticeShown);
     CHECK(!loaded.fingerprintingProtection && loaded.fingerprintingOff == std::set<std::string>({"maps.example"}));
-    CHECK(!loaded.fingerprintingBlendIn && !loaded.deviceAccess && loaded.WebRTCIPPolicyValue() == 2);
+    CHECK(loaded.fingerprintingBlendIn && !loaded.deviceAccess && loaded.WebRTCIPPolicyValue() == 2);
     CHECK(!loaded.preventCrossSiteTracking && loaded.crossSiteCookieSites == std::set<std::string>({"teams.microsoft.com"})
         && loaded.sitePermissions.at("storage-access").at("news.example comments.example"));
     CHECK(loaded.sitePermissions.size() == 5 && loaded.sitePermissions["notifications"].size() == 1

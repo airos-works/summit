@@ -309,8 +309,9 @@ struct Profile {
     bool fingerprintingProtection = true;
     // Blend in (#465): protected pages get the Safari-on-macOS user agent
     // (and navigator.platform) instead of Summit's, which names Haiku.
-    // Tor windows always do.
-    bool fingerprintingBlendIn = true;
+    // Off by default: pages told "Mac" expect Command (metaKey) shortcuts,
+    // and Summit gives pages Ctrl for the Command key. Tor windows always do.
+    bool fingerprintingBlendIn = false;
     std::set<std::string> fingerprintingOff;
     // The start page shows what the protections blocked in the last 30 days
     // (#342; the counts are in privacy-stats.json, PrivacyStats.h). Its Hide
