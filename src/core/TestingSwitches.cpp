@@ -26,7 +26,9 @@ constexpr std::string_view kSwitches[] = {
     "SUMMIT_NET_TRACE", "SUMMIT_NAV_TRACE", "SUMMIT_DRM_TRACE", "SUMMIT_PERMISSION_TRACE",
     "SUMMIT_WEBREQUEST_TRACE", "SUMMIT_DEVTOOLS_TRACE",
 };
-constexpr std::string_view kPrefixes[] = { "SUMMIT_SAFE_BROWSING_", "SUMMIT_WEBAUTHN_" };
+// JSC_*: JavaScriptCore's options (the JIT among them) in every web process
+// (#456).
+constexpr std::string_view kPrefixes[] = { "SUMMIT_SAFE_BROWSING_", "SUMMIT_WEBAUTHN_", "JSC_" };
 
 std::vector<std::string> gActive;
 std::vector<std::string> gIgnored;

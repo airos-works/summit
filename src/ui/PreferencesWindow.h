@@ -94,6 +94,7 @@ private:
     BTextView* fExtensionControls = nullptr;
     BCheckBox* fHttpsFirst = nullptr;
     BCheckBox* fHttpsOnly = nullptr;
+    BCheckBox* fHardened = nullptr;
     BCheckBox* fPreloadPages = nullptr;
     BCheckBox* fDeviceAccess = nullptr;
     BPopUpMenu* fWebRTCPolicy = nullptr;

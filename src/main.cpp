@@ -1125,7 +1125,9 @@ public:
                 { "remove_tracking_parameters", &summit::Profile::removeTrackingParameters },
                 { "skip_tracking_redirects", &summit::Profile::skipTrackingRedirects }, { "skip_amp", &summit::Profile::skipAMP },
                 { "forget_bounce_trackers", &summit::Profile::forgetBounceTrackers },
-                { "forget_sites_on_close", &summit::Profile::forgetSitesOnClose } };
+                { "forget_sites_on_close", &summit::Profile::forgetSitesOnClose },
+                // Hardened mode everywhere (#456).
+                { "hardened_everywhere", &summit::Profile::hardenedEverywhere } };
             // Preferences › Network and the network side of Privacy (#325,
             // #327, #329, #338), and History and Data's clear-on-quit (#328).
             const bool networkChange = ReadNetworkPreferences(*message);
@@ -1234,7 +1236,7 @@ public:
             GiveLinkPrivacyChoices();
             if (networkChange) GiveNetworkSettings();
             if (hasVpnLock) WatchVpnForNetworkLock();
-            if (hasHttpsOnly && !networkChange) GiveNetworkSettings();
+            if ((hasHttpsOnly || message->HasBool("hardened_everywhere")) && !networkChange) GiveNetworkSettings();
             if (hasContentBlocking) {
                 ApplyExtensionPrivacy();
                 if (fTorContext) fTorContext->SetSitePermission("content-blocker", "*", TorBlockerLevelValue(contentBlocking));
@@ -1328,7 +1330,7 @@ public:
                 return;
             }
             if (permission == "shields" || permission == "content-blocker" || permission == "cross-site-cookies"
-                || permission == "cookie-notices" || permission == "javascript" || permission == "https-only"
+                || permission == "cookie-notices" || permission == "javascript" || permission == "https-only" || permission == "hardened"
                 || permission == "link-tracking" || permission == "forget-on-close"
                 || permission == "forget" || (permission == "fingerprinting" && privateWindow)) {
                 ChangeShieldChoice(*message, permission, origin, state);
@@ -2060,6 +2062,9 @@ private:
         fTorContext->SetNavigationFilter(summit::LinkPrivacyService::Shared().Filter(true));
         // HTTPS-Only (#343): always in Tor windows (onion sites are exempt).
         fTorContext->SetSitePermission("https-only", "*", 1);
+        // Hardened mode (#456): no JIT, WebAssembly, WebGL or WebGPU, as Tor
+        // Browser's "Safer" level.
+        fTorContext->SetSitePermission("hardened", "*", 1);
         return fTorContext;
     }
     // tor's SOCKS port once it is connected; until then a loopback port
@@ -2427,6 +2432,10 @@ private:
         // to a site's http pages (its own 0, BrowserWindow::ContinueOverHttp).
         const bool httpsOnly = fShared->Read([](const summit::Profile& profile) { return profile.httpsOnly; });
         context.SetSitePermission("https-only", "*", httpsOnly ? 1 : -1);
+        // Hardened mode everywhere (#456); always in Tor windows, as Tor
+        // Browser's "Safer" level.
+        const bool hardened = fShared->Read([](const summit::Profile& profile) { return profile.hardenedEverywhere; });
+        if (&context != fTorContext.get()) context.SetSitePermission("hardened", "*", hardened ? 1 : -1);
     }
     // The HSTS preload list (#407), from the application's resources to a
     // file the network process reads; written again only when it changed.
@@ -2733,7 +2742,7 @@ private:
         for (const auto& context : { fWebKitContext, fPrivateContext, fTorContext })
             if (context)
                 for (const char* policy : { "content-blocker", "cross-site-cookies", "fingerprinting", "cookie-notices", "annoyances",
-                         "javascript", "https-only" })
+                         "javascript", "https-only", "hardened" })
                     context->SetSitePermission(policy, site.c_str(), -1);
         fBounces.Interacted(site, 0);
         fBounces.Forgotten(site);
@@ -3468,6 +3477,7 @@ private:
             state.AddString("extension_privacy_controls", summit::ExtensionPrivacyControlSummary(profile).c_str());
             state.AddBool("https_first", profile.httpsFirst);
             state.AddBool("https_only", profile.httpsOnly);
+            state.AddBool("hardened_everywhere", profile.hardenedEverywhere);
             state.AddBool("preload_pages", profile.preloadPages);
             state.AddBool("device_access", profile.deviceAccess);
             state.AddString("webrtc_ip_policy", profile.webrtcIPPolicy.c_str());

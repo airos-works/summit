@@ -122,8 +122,13 @@ struct SiteShields {
     // stay signed in to (keepSignedIn).
     bool forgetOnClose = false;
     bool keepSignedIn = false;
+    // #456: hardened mode (Lockdown Mode: no JIT, WebAssembly, WebGL, WebGPU
+    // and the rest) for the site, or not even when it is on everywhere.
+    // Shields down leave it as it is: it protects the computer, not privacy.
+    bool hardened = false;
+    bool hardenedOff = false;
     bool empty() const { return !off && blocking.empty() && !scriptsOff && !httpsOnly && !cookieNoticesShown && !linkTrackingKept
-        && !forgetOnClose && !keepSignedIn; }
+        && !forgetOnClose && !keepSignedIn && !hardened && !hardenedOff; }
     bool operator==(const SiteShields&) const = default;
 };
 // Everything the shield panel shows for a site: its SiteShields and its
@@ -140,7 +145,8 @@ struct SiteShieldChoices {
 // permission and state) to a site's choices: "shields" 0 down, -1 up;
 // "content-blocker" 0 off, 1 Standard, 2 Aggressive, -1 the default level;
 // "cross-site-cookies" 1 kept, -1 withheld; "fingerprinting" 0 off, -1 on;
-// "javascript" 0 off, -1 on; "https-only" 1, -1; "cookie-notices" 0 shown,
+// "javascript" 0 off, -1 on; "https-only" 1, -1; "hardened" 1 on, 0 off even
+// when it is on everywhere, -1 the default; "cookie-notices" 0 shown,
 // -1 hidden; "link-tracking" 0 parameters kept, -1 removed; "forget-on-close" 1
 // forgotten when its tabs close, 0 kept (stay signed in), -1 the default;
 // "forget" every choice gone. False for other permissions.
@@ -256,6 +262,9 @@ struct Profile {
     // HTTPS-Only (#343): a page that cannot be loaded over https is not
     // loaded over http without asking (the warning's Continue).
     bool httpsOnly = false;
+    // Hardened mode for every site (#456, Preferences › Privacy); a site's
+    // own choice (SiteShields::hardenedOff) still counts.
+    bool hardenedEverywhere = false;
     // Preload pages and connect ahead (#416): rel=prefetch and preconnect,
     // speculation rules, DNS prefetching and the address field's
     // connection while typing. Off in private windows and with the

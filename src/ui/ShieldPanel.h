@@ -86,6 +86,8 @@ private:
     BCheckBox* fScripts;
     BCheckBox* fFingerprinting;
     BCheckBox* fHttpsOnly;
+    BCheckBox* fHardened;
+    bool fHardenedEverywhere = false;
     BCheckBox* fLinkTracking;
     BMenuField* fForget;
     BButton* fForgetSite;

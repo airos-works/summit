@@ -279,6 +279,9 @@ BMessage BrowserWindow::ShieldState(const Tab& tab) const
     state.AddBool("fingerprinting_off", choices.fingerprintingOff);
     state.AddBool("fingerprinting_choices", SiteFingerprintingChoices());
     state.AddBool("https_only", choices.shields.httpsOnly);
+    // #456: the site's choice and everywhere's (Tor windows: always).
+    state.AddInt32("hardened", choices.shields.hardened ? 1 : choices.shields.hardenedOff ? 0 : -1);
+    state.AddBool("hardened_everywhere", fTor || fShared->Read([](const Profile& profile) { return profile.hardenedEverywhere; }));
     state.AddBool("cookie_notices_shown", choices.shields.cookieNoticesShown);
     state.AddInt32("stopped", int32(page.Stopped()));
     state.AddInt32("cookies", int32(page.cookies));

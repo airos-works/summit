@@ -427,6 +427,8 @@ Profile Profile::Load(const std::filesystem::path& path, std::string& error)
         if (auto spelling = j.find("spellChecking"); spelling != j.end() && spelling->is_boolean()) profile.spellChecking = *spelling;
         if (auto https = j.find("httpsFirst"); https != j.end() && https->is_boolean()) profile.httpsFirst = *https;
         if (auto only = j.find("httpsOnly"); only != j.end() && only->is_boolean()) profile.httpsOnly = *only;
+        if (auto hardened = j.find("hardenedEverywhere"); hardened != j.end() && hardened->is_boolean())
+            profile.hardenedEverywhere = *hardened;
         if (auto preload = j.find("preloadPages"); preload != j.end() && preload->is_boolean()) profile.preloadPages = *preload;
         if (auto devices = j.find("deviceAccess"); devices != j.end() && devices->is_boolean()) profile.deviceAccess = *devices;
         if (auto policy = j.find("webrtcIPPolicy"); policy != j.end() && policy->is_string()) {
@@ -493,7 +495,8 @@ Profile Profile::Load(const std::filesystem::path& path, std::string& error)
                 for (auto [key, field] : { std::pair { "off", &entry.off }, std::pair { "scriptsOff", &entry.scriptsOff },
                         std::pair { "httpsOnly", &entry.httpsOnly }, std::pair { "cookieNoticesShown", &entry.cookieNoticesShown },
                         std::pair { "linkTrackingKept", &entry.linkTrackingKept }, std::pair { "forgetOnClose", &entry.forgetOnClose },
-                        std::pair { "keepSignedIn", &entry.keepSignedIn } })
+                        std::pair { "keepSignedIn", &entry.keepSignedIn }, std::pair { "hardened", &entry.hardened },
+                        std::pair { "hardenedOff", &entry.hardenedOff } })
                     if (auto value = item.find(key); value != item.end() && value->is_boolean()) *field = value->get<bool>();
                 if (auto blocking = item.find("blocking"); blocking != item.end() && blocking->is_string()
                     && (*blocking == "standard" || *blocking == "aggressive"))
@@ -687,6 +690,10 @@ bool ApplyShieldChange(SiteShieldChoices& choices, const std::string& permission
     else if (permission == "fingerprinting") choices.fingerprintingOff = state == 0;
     else if (permission == "javascript") shields.scriptsOff = state == 0;
     else if (permission == "https-only") shields.httpsOnly = state > 0;
+    else if (permission == "hardened") {
+        shields.hardened = state > 0;
+        shields.hardenedOff = state == 0;
+    }
     else if (permission == "cookie-notices") shields.cookieNoticesShown = state == 0;
     else if (permission == "link-tracking") shields.linkTrackingKept = state == 0;
     else if (permission == "forget-on-close") {
@@ -707,7 +714,8 @@ std::vector<std::pair<std::string, int32_t>> ShieldSitePolicies(const SiteShield
     return {{"content-blocker", level}, {"cross-site-cookies", down || choices.crossSiteCookies ? 1 : -1},
         {"fingerprinting", down || choices.fingerprintingOff ? 0 : -1},
         {"cookie-notices", down || shields.cookieNoticesShown ? 0 : -1}, {"annoyances", down ? 0 : -1},
-        {"javascript", shields.scriptsOff ? 0 : -1}, {"https-only", shields.httpsOnly ? 1 : -1}};
+        {"javascript", shields.scriptsOff ? 0 : -1}, {"https-only", shields.httpsOnly ? 1 : -1},
+        {"hardened", shields.hardened ? 1 : shields.hardenedOff ? 0 : -1}};
 }
 
 namespace {
@@ -1044,7 +1052,7 @@ bool Profile::Save(const std::filesystem::path& path, std::string& error, int64_
             {"backgroundNotifications", backgroundNotifications},
             {"savePasswords", savePasswords}, {"passwordNever", passwordNever}, {"spellChecking", spellChecking},
             {"preventCrossSiteTracking", preventCrossSiteTracking}, {"crossSiteCookieSites", crossSiteCookieSites},
-            {"httpsFirst", httpsFirst}, {"httpsOnly", httpsOnly}, {"preloadPages", preloadPages}, {"deviceAccess", deviceAccess}, {"webrtcIPPolicy", webrtcIPPolicy}, {"vpnNetworkLock", vpnNetworkLock},
+            {"httpsFirst", httpsFirst}, {"httpsOnly", httpsOnly}, {"hardenedEverywhere", hardenedEverywhere}, {"preloadPages", preloadPages}, {"deviceAccess", deviceAccess}, {"webrtcIPPolicy", webrtcIPPolicy}, {"vpnNetworkLock", vpnNetworkLock},
             {"contentBlocking", contentBlocking}, {"contentBlockingOff", contentBlockingOff},
             {"contentBlockingNoticeShown", contentBlockingNoticeShown},
             {"fingerprintingProtection", fingerprintingProtection}, {"fingerprintingBlendIn", fingerprintingBlendIn}, {"fingerprintingOff", fingerprintingOff},
@@ -1073,6 +1081,8 @@ bool Profile::Save(const std::filesystem::path& path, std::string& error, int64_
                     if (entry.linkTrackingKept) item["linkTrackingKept"] = true;
                     if (entry.forgetOnClose) item["forgetOnClose"] = true;
                     if (entry.keepSignedIn) item["keepSignedIn"] = true;
+                    if (entry.hardened) item["hardened"] = true;
+                    if (entry.hardenedOff) item["hardenedOff"] = true;
                     sites[site] = std::move(item);
                 }
                 return sites;

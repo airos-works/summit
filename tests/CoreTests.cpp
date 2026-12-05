@@ -710,23 +710,38 @@ int main()
         // chose; scripts and HTTPS-only keep their choice.
         auto policies = ShieldSitePolicies(choices);
         std::map<std::string, int32_t> policy(policies.begin(), policies.end());
-        CHECK(policy.size() == 7 && policy["content-blocker"] == 0 && policy["cross-site-cookies"] == 1 && policy["fingerprinting"] == 0
+        CHECK(policy.size() == 8 && policy["hardened"] == -1 && policy["content-blocker"] == 0 && policy["cross-site-cookies"] == 1 && policy["fingerprinting"] == 0
             && policy["cookie-notices"] == 0 && policy["annoyances"] == 0 && policy["javascript"] == 0 && policy["https-only"] == 1);
         CHECK(ApplyShieldChange(choices, "shields", -1) && !choices.shields.off);
         policies = ShieldSitePolicies(choices);
         policy = std::map<std::string, int32_t>(policies.begin(), policies.end());
         CHECK(policy["content-blocker"] == 2 && policy["annoyances"] == -1 && policy["fingerprinting"] == -1 && policy["cookie-notices"] == 0);
         for (const auto& item : ShieldSitePolicies(SiteShieldChoices())) CHECK(item.second == -1);
+        // Hardened mode (#456): on for the site, off despite everywhere, the default.
+        {
+            SiteShieldChoices hardened;
+            CHECK(ApplyShieldChange(hardened, "hardened", 1) && hardened.shields.hardened && !hardened.empty());
+            const auto hardenedPolicy = [](const SiteShieldChoices& item) {
+                for (const auto& [name, state] : ShieldSitePolicies(item))
+                    if (name == "hardened") return state;
+                return -2;
+            };
+            CHECK(hardenedPolicy(hardened) == 1);
+            CHECK(ApplyShieldChange(hardened, "hardened", 0) && hardened.shields.hardenedOff && !hardened.shields.hardened);
+            CHECK(hardenedPolicy(hardened) == 0);
+            CHECK(ApplyShieldChange(hardened, "hardened", -1) && hardened.empty());
+            CHECK(ApplyShieldChange(hardened, "hardened", 1) && shields.SetShieldChoices("hard.example", hardened));
+        }
         CHECK(shields.Save(path, error));
         auto read = Profile::Load(path, error);
         CHECK(error.empty() && read.siteShields == shields.siteShields
             && read.ShieldChoices("news.example") == shields.ShieldChoices("news.example"));
         CHECK(read.ShieldChoices("news.example").shields.off && read.ShieldChoices("tracker-heavy.example").blockerOff
-            && read.ShieldChoices("other.example").empty());
+            && read.ShieldChoices("other.example").empty() && read.ShieldChoices("hard.example").shields.hardened);
         // Forgetting a site takes every choice of it.
         SiteShieldChoices forgotten = read.ShieldChoices("news.example");
         CHECK(ApplyShieldChange(forgotten, "forget", -1) && forgotten.empty());
-        CHECK(read.SetShieldChoices("news.example", forgotten) && read.ShieldSites() == std::set<std::string>({"tracker-heavy.example"})
+        CHECK(read.SetShieldChoices("news.example", forgotten) && read.ShieldSites() == std::set<std::string>({"hard.example", "tracker-heavy.example"})
             && read.crossSiteCookieSites.empty());
         // Unusable sites and values, and fields a newer Summit may add, do
         // not fail the profile.
@@ -1009,6 +1024,32 @@ int main()
         CHECK(forms.Count() == 0);
         for (int i = 0; i < 5100; ++i) forms.Remember("x", {{"f" + std::to_string(i), "v"}}, i);
         CHECK(forms.Count() == FormHistory::kTotal && forms.Values("f0", "").empty() && forms.Values("f5099", "").size() == 1);
+    }
+    // The MCP server and automation (#488): this computer only by default,
+    // also for profiles saved with the old "localOnly": false; private
+    // windows and automation of the profile only when chosen.
+    {
+        const auto file = std::filesystem::temp_directory_path() / ("summit-mcp-" + std::to_string(::getpid()) + ".json");
+        std::string error;
+        CHECK(Profile().Save(file, error));
+        {
+            std::ifstream in(file);
+            std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+            const auto at = text.find("\"mcp\":{");
+            const auto end = text.find('}', at);
+            CHECK(at != std::string::npos && end != std::string::npos);
+            text.replace(at, end + 1 - at, R"("mcp":{"enabled":true,"port":7791,"localOnly":false,"token":"abc"})");
+            std::ofstream(file) << text;
+        }
+        auto old = Profile::Load(file, error);
+        CHECK(error.empty() && old.mcpEnabled && old.mcpLocalOnly && !old.mcpPrivateWindows && !old.automationAllowed);
+        old.mcpLocalOnly = false;
+        old.mcpPrivateWindows = old.automationAllowed = true;
+        CHECK(old.Save(file, error));
+        auto read = Profile::Load(file, error);
+        CHECK(error.empty() && !read.mcpLocalOnly && read.mcpPrivateWindows && read.automationAllowed && read.mcpToken == "abc");
+        CHECK(Profile().mcpLocalOnly && !Profile().hardenedEverywhere);
+        std::filesystem::remove(file);
     }
     std::filesystem::remove_all(created);
     std::cout << checks << " checks, " << failures << " failures\n";

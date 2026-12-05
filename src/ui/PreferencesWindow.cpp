@@ -59,6 +59,7 @@
 namespace summit {
 namespace {
 constexpr uint32 vpnButtonToggled = 'pvpn';
+constexpr uint32 hardenedToggled = 'phrd';
 constexpr uint32 httpsOnlyToggled = 'phto', preloadPagesToggled = 'pprl', vpnLockToggled = 'pvlk', deviceAccessToggled = 'pdev',
     webrtcPolicyChosen = 'pwrt';
 constexpr uint32 homeEdited = 'phed', useStartPage = 'phsp', bookmarksBarToggled = 'pbar', styleChosen = 'psty',
@@ -449,6 +450,11 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
     httpsHint->SetHighUIColor(B_PANEL_TEXT_COLOR, B_DARKEN_2_TINT);
     // HTTPS-Only (#343) and one switch for loading ahead (#416).
     fHttpsOnly = new BCheckBox("https-only", "Always use HTTPS: warn before loading a page over http", new BMessage(httpsOnlyToggled));
+    // Hardened mode (#456), as Safari's Lockdown Mode.
+    fHardened = new BCheckBox("hardened-everywhere", "Hardened mode for every site", new BMessage(hardenedToggled));
+    auto* hardenedHint = new BStringView("hardened-hint", "No JIT, WebAssembly, WebGL or WebGPU, fewer fonts and formats: "
+        "much less to attack, slower scripts. One site at a time: the shield panel.");
+    hardenedHint->SetHighUIColor(B_PANEL_TEXT_COLOR, B_DARKEN_2_TINT);
     fPreloadPages = new BCheckBox("preload-pages", "Preload pages and connect to sites ahead of time", new BMessage(preloadPagesToggled));
     fPreloadPages->SetValue(B_CONTROL_ON);
     auto* preloadHint = new BStringView("preload-pages-hint", "Faster pages; sites may see a connection for a page you "
@@ -528,6 +534,8 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
             .Add(fHttpsFirst)
             .Add(httpsHint)
             .Add(fHttpsOnly)
+            .Add(fHardened)
+            .Add(hardenedHint)
             .Add(fPreloadPages)
             .Add(preloadHint)
             .Add(fDeviceAccess)
@@ -812,6 +820,12 @@ void PreferencesWindow::MessageReceived(BMessage* message)
         case webrtcPolicyChosen: {
             BMessage changed(kPreferencesChanged);
             changed.AddString("webrtc_ip_policy", message->GetString("webrtc_ip_policy", "default_public_and_private_interfaces"));
+            fOwner.SendMessage(&changed);
+            break;
+        }
+        case hardenedToggled: {
+            BMessage changed(kPreferencesChanged);
+            changed.AddBool("hardened_everywhere", fHardened->Value() == B_CONTROL_ON);
             fOwner.SendMessage(&changed);
             break;
         }
@@ -1149,6 +1163,8 @@ void PreferencesWindow::MessageReceived(BMessage* message)
                 fHttpsFirst->SetValue(https ? B_CONTROL_ON : B_CONTROL_OFF);
             if (bool only = false; fHttpsOnly && message->FindBool("https_only", &only) == B_OK)
                 fHttpsOnly->SetValue(only ? B_CONTROL_ON : B_CONTROL_OFF);
+            if (bool hardened = false; fHardened && message->FindBool("hardened_everywhere", &hardened) == B_OK)
+                fHardened->SetValue(hardened ? B_CONTROL_ON : B_CONTROL_OFF);
             if (bool preload = true; fPreloadPages && message->FindBool("preload_pages", &preload) == B_OK)
                 fPreloadPages->SetValue(preload ? B_CONTROL_ON : B_CONTROL_OFF);
             if (bool devices = true; fDeviceAccess && message->FindBool("device_access", &devices) == B_OK)

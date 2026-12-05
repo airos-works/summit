@@ -28,7 +28,7 @@ namespace summit {
 namespace {
 // The panel's own controls (to the panel).
 constexpr uint32 kSwitchToggled = 'sdsw', kAdvancedToggled = 'sdad', kBlockingChosen = 'sdbl', kCookiesChosen = 'sdck',
-    kScriptsToggled = 'sdjs', kFingerprintingToggled = 'sdfp', kHttpsOnlyToggled = 'sdhs', kShowCookieNotice = 'sdcn',
+    kScriptsToggled = 'sdjs', kFingerprintingToggled = 'sdfp', kHttpsOnlyToggled = 'sdhs', kHardenedToggled = 'sdhd', kShowCookieNotice = 'sdcn',
     kPrivacySettings = 'sdpv', kLinkTrackingToggled = 'sdlt', kForgetChosen = 'sdfc', kForgetSiteAsked = 'sdfs';
 // The list shows this many rows before it scrolls.
 constexpr int kShownRows = 9;
@@ -298,6 +298,9 @@ ShieldPanel::ShieldPanel(BWindow* owner, BRect anchor, const BMessage& state, fl
     fScripts = new BCheckBox("shield-scripts", "Block scripts", new BMessage(kScriptsToggled));
     fFingerprinting = new BCheckBox("shield-fingerprinting", "Fingerprinting protection", new BMessage(kFingerprintingToggled));
     fHttpsOnly = new BCheckBox("shield-https-only", "Only HTTPS", new BMessage(kHttpsOnlyToggled));
+    fHardened = new BCheckBox("shield-hardened", "Hardened mode (no JIT, WebAssembly, WebGL)", new BMessage(kHardenedToggled));
+    fHardened->SetToolTip("Lockdown Mode for this site: much less of the engine to attack; scripts run slower. "
+        "Applies from the next page load.");
     fLinkTracking = new BCheckBox("shield-link-tracking", "Remove tracking parameters from links", new BMessage(kLinkTrackingToggled));
     auto* forgetMenu = new BPopUpMenu("forget");
     forgetMenu->AddItem(ChoiceItem("Default", kForgetChosen, -1));
@@ -316,6 +319,7 @@ ShieldPanel::ShieldPanel(BWindow* owner, BRect anchor, const BMessage& state, fl
         .Add(fScripts)
         .Add(fFingerprinting)
         .Add(fHttpsOnly)
+        .Add(fHardened)
         .Add(fLinkTracking);
     fPrivateNote = new BStringView("shield-private", "Changes here last until the private windows close.");
     BFont small(be_plain_font);
@@ -410,6 +414,10 @@ void ShieldPanel::ShowState(const BMessage& state)
     fScripts->SetValue(state.GetBool("scripts_off", false) ? B_CONTROL_ON : B_CONTROL_OFF);
     fFingerprinting->SetValue(state.GetBool("fingerprinting_off", false) ? B_CONTROL_OFF : B_CONTROL_ON);
     fHttpsOnly->SetValue(state.GetBool("https_only", false) ? B_CONTROL_ON : B_CONTROL_OFF);
+    // #456: the site's choice, else everywhere's (always on in Tor windows).
+    fHardenedEverywhere = state.GetBool("hardened_everywhere", false);
+    const int32 hardened = state.GetInt32("hardened", -1);
+    fHardened->SetValue(hardened == 1 || (hardened == -1 && fHardenedEverywhere) ? B_CONTROL_ON : B_CONTROL_OFF);
     // #324: on unless the site keeps its parameters; off everywhere in
     // Privacy settings is shown as such.
     const bool linkOff = state.GetBool("link_tracking_off", false);
@@ -489,6 +497,11 @@ void ShieldPanel::MessageReceived(BMessage* message)
     }
     case kHttpsOnlyToggled:
         Change("https-only", fHttpsOnly->Value() == B_CONTROL_ON ? 1 : -1);
+        break;
+    case kHardenedToggled:
+        // Back to the default where that is what was asked for.
+        if (fHardened->Value() == B_CONTROL_ON) Change("hardened", fHardenedEverywhere ? -1 : 1);
+        else Change("hardened", fHardenedEverywhere ? 0 : -1);
         break;
     case kShowCookieNotice:
         Change("cookie-notices", 0);
