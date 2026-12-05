@@ -20,7 +20,12 @@ Added 28 September 2026, on top of [browser-ui.md](browser-ui.md) and
   cookies, cache, local storage, IndexedDB and service workers live only in
   memory, apart from normal windows (neither can see the other's cookies).
   When the last private window closes, all of it is gone; the next private
-  window starts empty.
+  window starts empty. Video and audio a page plays there are fetched into
+  memory, never to disk (#428); normal windows' go to a file in `/tmp` whose
+  name is removed as soon as it is made, so nothing is left after a crash.
+- Log lines (stderr, and the MCP server's `logs`) name no address of a private
+  or Tor page ("(private)", #429), and a crashed private or Tor tab's "Send
+  Report" form leaves the site out.
 - Private windows record no history (nor history title updates), are never
   reopened with the session, and store no site icons on disk (they show icons
   already known and keep new ones in memory). Recently closed tabs stay in
