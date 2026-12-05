@@ -1,0 +1,14 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><meta name="referrer" content="unsafe-url"><title>Referrer source</title></head>
+<body>
+<!-- #467: this page asks for unsafe-url. Open it as
+     http://127.0.0.1:PORT/ref-a.html?secret=1 and follow both links: the
+     same-site page gets the whole address, the other site (the machine's
+     LAN address) only http://127.0.0.1:PORT/. -->
+<p><a id="same" href="ref-b.html">same site</a></p>
+<p><a id="cross" href="#">other site</a></p>
+<script>
+const cross = document.getElementById('cross');
+cross.href = location.href.replace('127.0.0.1', new URLSearchParams(location.search).get('other') || '127.0.0.1').replace(/ref-a\.html.*/, 'ref-b.html');
+</script>
+</body></html>
