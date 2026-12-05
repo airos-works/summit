@@ -253,6 +253,17 @@ struct Profile {
     bool preventCrossSiteTracking = true;
     // HTTPS-First (#160): http:// pages are tried over https first.
     bool httpsFirst = true;
+    // HTTPS-Only (#343): a page that cannot be loaded over https is not
+    // loaded over http without asking (the warning's Continue).
+    bool httpsOnly = false;
+    // Preload pages and connect ahead (#416): rel=prefetch and preconnect,
+    // speculation rules, DNS prefetching and the address field's
+    // connection while typing. Off in private windows and with the
+    // blocker set to strict, whatever this says.
+    bool preloadPages = true;
+    // Network lock (#419): when Proton VPN goes down, pages stop loading
+    // until it is back or the user goes on without it.
+    bool vpnNetworkLock = false;
     std::set<std::string> crossSiteCookieSites;
     // Preferences › Privacy › Block trackers and ads (#318): "off",
     // "standard" or "aggressive" (contentblocker::Level), and the sites it

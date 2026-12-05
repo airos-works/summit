@@ -96,7 +96,6 @@ bool Post(const std::string& body, std::string& response, std::string& error)
     summit::network::ApplyToCurl(curl, std::string("https://") + kHost + "/v1/geolocate");
     curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
     curl_easy_setopt(curl, CURLOPT_POSTFIELDS, body.c_str());
-    curl_easy_setopt(curl, CURLOPT_USERAGENT, "Summit (Haiku web browser)");
     curl_easy_setopt(curl, CURLOPT_TIMEOUT, 20L);
     curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
     curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, Collect);

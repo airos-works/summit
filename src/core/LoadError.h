@@ -19,6 +19,11 @@ enum class LoadFailure {
     // An .onion address outside a Tor window (SummitOnion, #331): never
     // looked up or connected to; the page offers a Tor window.
     Onion,
+    // HTTPS-Only (#343, WebKitNetworkError 305): an http page in a window or
+    // site that loads only https; the page offers to go on to it.
+    HttpsOnly,
+    // The network lock (SummitNetworkLock, #419): the VPN went down.
+    NetworkLock,
     Other,
 };
 // The kind of the engine's error: its domain and code as the engine reports

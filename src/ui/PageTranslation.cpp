@@ -127,7 +127,6 @@ void FetchModel(const TranslationModelFile& model, const std::filesystem::path& 
     auto* handle = curl.get();
     curl_easy_setopt(handle, CURLOPT_URL, model.url.c_str());
     summit::network::ApplyToCurl(handle, model.url);
-    curl_easy_setopt(handle, CURLOPT_USERAGENT, "Summit language models");
     curl_easy_setopt(handle, CURLOPT_PROTOCOLS_STR, "https");
     curl_easy_setopt(handle, CURLOPT_REDIR_PROTOCOLS_STR, "https");
     curl_easy_setopt(handle, CURLOPT_FOLLOWLOCATION, 1L);

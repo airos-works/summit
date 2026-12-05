@@ -426,6 +426,9 @@ Profile Profile::Load(const std::filesystem::path& path, std::string& error)
         }
         if (auto spelling = j.find("spellChecking"); spelling != j.end() && spelling->is_boolean()) profile.spellChecking = *spelling;
         if (auto https = j.find("httpsFirst"); https != j.end() && https->is_boolean()) profile.httpsFirst = *https;
+        if (auto only = j.find("httpsOnly"); only != j.end() && only->is_boolean()) profile.httpsOnly = *only;
+        if (auto preload = j.find("preloadPages"); preload != j.end() && preload->is_boolean()) profile.preloadPages = *preload;
+        if (auto lock = j.find("vpnNetworkLock"); lock != j.end() && lock->is_boolean()) profile.vpnNetworkLock = *lock;
         if (auto prevent = j.find("preventCrossSiteTracking"); prevent != j.end() && prevent->is_boolean())
             profile.preventCrossSiteTracking = *prevent;
         if (auto sites = j.find("crossSiteCookieSites"); sites != j.end() && sites->is_array() && sites->size() <= 10000)
@@ -1026,7 +1029,7 @@ bool Profile::Save(const std::filesystem::path& path, std::string& error, int64_
             {"backgroundNotifications", backgroundNotifications},
             {"savePasswords", savePasswords}, {"passwordNever", passwordNever}, {"spellChecking", spellChecking},
             {"preventCrossSiteTracking", preventCrossSiteTracking}, {"crossSiteCookieSites", crossSiteCookieSites},
-            {"httpsFirst", httpsFirst},
+            {"httpsFirst", httpsFirst}, {"httpsOnly", httpsOnly}, {"preloadPages", preloadPages}, {"vpnNetworkLock", vpnNetworkLock},
             {"contentBlocking", contentBlocking}, {"contentBlockingOff", contentBlockingOff},
             {"contentBlockingNoticeShown", contentBlockingNoticeShown},
             {"fingerprintingProtection", fingerprintingProtection}, {"fingerprintingOff", fingerprintingOff},

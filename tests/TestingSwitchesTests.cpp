@@ -1,0 +1,27 @@
+// The environment's test switches in a release install (#411).
+#include "core/TestingSwitches.h"
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+extern char** environ;
+static int failures = 0;
+#define CHECK(x) do { if (!(x)) { std::fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #x); ++failures; } } while (0)
+int main()
+{
+    using namespace summit::testing;
+    CHECK(IsTestingSwitch("SUMMIT_MCP") && IsTestingSwitch("SUMMIT_SAFE_BROWSING_PHISHING_FEED") && !IsTestingSwitch("SUMMIT_DIRECT_PRESENT"));
+    setenv("SUMMIT_MCP", "1", 1); setenv("SUMMIT_TRACKING_PREVENTION", "0", 1); setenv("SUMMIT_DIRECT_PRESENT", "1", 1);
+    setenv("WEBKIT_EXEC_PATH", "/apps/Summit/lib/summit-webkit", 1);
+    // A copy of its own: nothing changes.
+    CHECK(GateEnvironment(false, false, environ, "/apps/Summit").empty() && getenv("SUMMIT_MCP"));
+    // Release with --testing: kept and listed (not the bundle's own helpers).
+    auto active = GateEnvironment(true, true, environ, "/apps/Summit");
+    CHECK(active.size() == 2 && getenv("SUMMIT_MCP") && ActiveSwitches().size() == 2);
+    // Release without: removed, except the other switches and the own helpers.
+    setenv("WEBKIT_EXEC_PATH", "/tmp/evil", 1);
+    GateEnvironment(true, false, environ, "/apps/Summit");
+    CHECK(!getenv("SUMMIT_MCP") && !getenv("SUMMIT_TRACKING_PREVENTION") && !getenv("WEBKIT_EXEC_PATH") && getenv("SUMMIT_DIRECT_PRESENT"));
+    CHECK(IgnoredSwitches().size() == 3);
+    if (!failures) std::puts("TestingSwitches OK");
+    return failures ? 1 : 0;
+}

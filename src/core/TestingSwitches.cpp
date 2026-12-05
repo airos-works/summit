@@ -1,0 +1,78 @@
+#include "core/TestingSwitches.h"
+
+#include <cstdlib>
+#include <stdlib.h>
+#include <cstring>
+
+namespace summit::testing {
+namespace {
+
+constexpr std::string_view kSwitches[] = {
+    // Protections.
+    "SUMMIT_TRACKING_PREVENTION", "SUMMIT_FINGERPRINTING_PROTECTION", "SUMMIT_HTTPS_FIRST",
+    "SUMMIT_CONTENT_BLOCKER", "SUMMIT_CONTENT_BLOCKER_LISTS", "SUMMIT_AUTOFILL_INSECURE_CARDS",
+    "SUMMIT_PASSKEY_FINGERPRINT", "SUMMIT_INSECURE_MEDIA_CAPTURE", "SUMMIT_WEBRTC_MDNS",
+    "SUMMIT_XPI_SIGNATURE_CACHE", "WEBKIT_TLS_CAFILE_PEM", "CURL_COOKIE_JAR_PATH",
+    // Other servers and binaries.
+    "SUMMIT_UPDATE_API", "SUMMIT_UPDATE_INSTALLED", "SUMMIT_UPDATE_HAIKU_VERSION", "SUMMIT_UPDATE_DRY_RUN",
+    "SUMMIT_TOR_DIR", "SUMMIT_IDENTITY_OAUTH_ENDPOINT", "SUMMIT_EXTENSION_DEVELOPER_MODE",
+    "SUMMIT_EXTENSION_TEST_UPDATE", "SUMMIT_TEST_INSTALL", "SUMMIT_BLUETOOTH_TEST_BACKEND",
+    "WEBKIT_EXEC_PATH", "WEBKIT_INJECTED_BUNDLE_PATH",
+    // Remote control.
+    "SUMMIT_MCP", "SUMMIT_MCP_TOKEN", "SUMMIT_MCP_PORT", "SUMMIT_MCP_LOCAL", "SUMMIT_ENABLE_INPUT_SYNTHESIS",
+    "SUMMIT_SCRIPTED_PROMPTS", "SUMMIT_INSPECTOR", "WEBKIT_INSPECTOR_SERVER", "WEBKIT_INSPECTOR_HTTP_SERVER",
+    // Traces that write addresses out.
+    "SUMMIT_NET_TRACE", "SUMMIT_NAV_TRACE", "SUMMIT_DRM_TRACE", "SUMMIT_PERMISSION_TRACE",
+    "SUMMIT_WEBREQUEST_TRACE", "SUMMIT_DEVTOOLS_TRACE",
+};
+constexpr std::string_view kPrefixes[] = { "SUMMIT_SAFE_BROWSING_", "SUMMIT_WEBAUTHN_" };
+
+std::vector<std::string> gActive;
+std::vector<std::string> gIgnored;
+
+bool Inside(const std::string& path, const std::string& folder)
+{
+    if (folder.empty() || path.size() < folder.size() || path.compare(0, folder.size(), folder)) return false;
+    return path.size() == folder.size() || path[folder.size()] == '/' || folder.back() == '/';
+}
+
+} // namespace
+
+bool IsTestingSwitch(std::string_view name)
+{
+    for (auto known : kSwitches)
+        if (name == known) return true;
+    for (auto prefix : kPrefixes)
+        if (name.substr(0, prefix.size()) == prefix) return true;
+    return false;
+}
+
+std::vector<std::string> GateEnvironment(bool releaseInstall, bool testingFlag, char** environment,
+    const std::string& ownFolder)
+{
+    if (!releaseInstall || !environment) return {};
+    std::vector<std::string> found;
+    for (char** entry = environment; *entry; ++entry) {
+        std::string_view text(*entry);
+        const auto equals = text.find('=');
+        if (equals == std::string_view::npos || !equals) continue;
+        const std::string name(text.substr(0, equals));
+        if (!IsTestingSwitch(name)) continue;
+        // The engine's own helpers beside the binary are no other binaries.
+        if (name == "WEBKIT_EXEC_PATH" && Inside(std::string(text.substr(equals + 1)), ownFolder)) continue;
+        found.push_back(name);
+    }
+    if (testingFlag) {
+        gActive = found;
+        return found;
+    }
+    // unsetenv changes environ: collected first.
+    for (const auto& name : found) unsetenv(name.c_str());
+    gIgnored = found;
+    return {};
+}
+
+const std::vector<std::string>& ActiveSwitches() { return gActive; }
+const std::vector<std::string>& IgnoredSwitches() { return gIgnored; }
+
+} // namespace summit::testing

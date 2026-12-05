@@ -53,7 +53,6 @@ std::string Download(const std::string& url)
     auto* handle = curl.get();
     curl_easy_setopt(handle, CURLOPT_URL, url.c_str());
     summit::network::ApplyToCurl(handle, url);
-    curl_easy_setopt(handle, CURLOPT_USERAGENT, "Summit web app installer");
     curl_easy_setopt(handle, CURLOPT_FOLLOWLOCATION, 1L);
     curl_easy_setopt(handle, CURLOPT_MAXREDIRS, 5L);
     curl_easy_setopt(handle, CURLOPT_PROTOCOLS_STR, "http,https");

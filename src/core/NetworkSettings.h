@@ -106,6 +106,9 @@ std::optional<ProxySettings> ProxyFromExtension(const nlohmann::json&);
 // easy handle is given to ApplyToCurl before it is performed. Without a hook
 // it does nothing.
 using CurlHook = void (*)(void* curl, const char* url);
+// The user agent of those requests (#417): Safari's, as on a Mac, so that
+// they say nothing of Summit, its build or the system it runs on.
+inline constexpr const char* kBackgroundUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15";
 void SetCurlHook(CurlHook);
 void ApplyToCurl(void* curl, const std::string& url);
 

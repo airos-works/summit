@@ -5,6 +5,7 @@
 #if SUMMIT_MODERN_WEBKIT
 #include "ExtensionShortcuts.h"
 #include "core/Protocol.h"
+#include "core/TestingSwitches.h"
 #endif
 #include "ProtocolHandlers.h"
 #include "ExtensionTiming.h"
@@ -1111,11 +1112,12 @@ BMessenger BrowserWindow::OtherWindow(bool privateBrowsing) const
 #if SUMMIT_MODERN_WEBKIT
 // View › Caret Browsing, Reduce Motion and Increase Contrast, and the
 // minimum font size from Preferences: the profile's, for every tab (#118).
-static BrowserWindow::AccessibilityAids ReadAccessibilityAids(SharedProfile& shared)
+static BrowserWindow::AccessibilityAids ReadAccessibilityAids(SharedProfile& shared, bool privateWindow)
 {
-    return shared.Read([](const Profile& profile) {
+    return shared.Read([&](const Profile& profile) {
         return BrowserWindow::AccessibilityAids { profile.caretBrowsing, profile.reduceMotion, profile.increaseContrast, profile.minimumFontSize,
-            profile.overrideColors, profile.httpsFirst, ExtensionNamespaces::FontSettingsKey() };
+            profile.overrideColors, profile.httpsFirst,
+            profile.preloadPages && !privateWindow && profile.contentBlocking != "aggressive", ExtensionNamespaces::FontSettingsKey() };
     });
 }
 
@@ -1139,6 +1141,7 @@ static void ApplyAccessibilityAids(BWebKitView* view, const BrowserWindow::Acces
     settings.AddBool("increasedContrast", aids.increaseContrast);
     settings.AddInt32("minimumFontSize", std::clamp(aids.minimumFontSize, 0, 72));
     settings.AddBool("httpsFirst", aids.httpsFirst);
+    settings.AddBool("networkPrediction", aids.preloadPages);
     // Fonts extensions chose (fontSettings, #394), else the engine's own.
     settings.RemoveName("minimumFontSize");
     ExtensionNamespaces::AddFontPageSettings(settings, std::clamp(aids.minimumFontSize, 0, 72));
@@ -1417,7 +1420,7 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
 #if SUMMIT_MODERN_WEBKIT
     // F7, as in Firefox and Chrome; a menu shortcut cannot be a function key.
     fCaretBrowsingItem = new BMenuItem("Caret Browsing (F7)", new BMessage(kToggleCaretBrowsing));
-    fAids = ReadAccessibilityAids(*fShared);
+    fAids = ReadAccessibilityAids(*fShared, fPrivate);
     fCaretBrowsingItem->SetMarked(fAids.caretBrowsing);
     view->AddItem(fCaretBrowsingItem);
     // Pages' prefers-reduced-motion and prefers-contrast media queries.
@@ -1628,6 +1631,13 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
     fStatusProgress->Hide();
 #if SUMMIT_MODERN_WEBKIT
     fNoticeBar = new NoticeBar();
+    // An installed Summit started with --testing keeps the environment's
+    // test switches (#411): every window says so until dismissed.
+    if (const auto& switches = summit::testing::ActiveSwitches(); !switches.empty()) {
+        std::string names;
+        for (const auto& name : switches) names += (names.empty() ? "" : ", ") + name;
+        fWindowNotice = "Summit was started for testing, with protections or control changed by: " + names + ".";
+    }
     fResponsiveBar = new ResponsiveBar();
     fResponsiveBar->Hide();
     // The sidebar: its title and a close button over the extension's page.
@@ -3373,8 +3383,9 @@ void BrowserWindow::HideSuggestions()
 void BrowserWindow::PreconnectTo(const std::string& url)
 {
 #if SUMMIT_MODERN_WEBKIT
-    // Private windows tell no server what is being typed.
-    if (fPrivate || url.rfind("https://", 0) != 0) return;
+    // Private windows tell no server what is being typed, nor does the
+    // profile that preloads nothing (#416).
+    if (fPrivate || !fAids.preloadPages || url.rfind("https://", 0) != 0) return;
     auto* tab = ActiveTab();
     if (!tab || !tab->view) return;
     const std::string origin = url.substr(0, url.find_first_of("/?#", 8));
@@ -4521,7 +4532,7 @@ void BrowserWindow::ProfileChanged(const BMessage& message)
     if (changes & SharedProfile::kSettingsChanged) {
         ShowSearchEngine();
 #if SUMMIT_MODERN_WEBKIT
-        if (const auto aids = ReadAccessibilityAids(*fShared); aids != fAids) {
+        if (const auto aids = ReadAccessibilityAids(*fShared, fPrivate); aids != fAids) {
             fAids = aids;
             for (auto& tab : fTabs) ApplyAccessibilityAids(tab.view, fAids);
             if (fCaretBrowsingItem) fCaretBrowsingItem->SetMarked(fAids.caretBrowsing);
@@ -6754,6 +6765,9 @@ void BrowserWindow::MessageReceived(BMessage* message)
         }
         case kRetryFailedLoad:
             if (auto* target = FindTabByID(message->GetInt64("tab", 0))) RetryFailedLoad(*target);
+            break;
+        case kContinueOverHttp:
+            if (auto* target = FindTabByID(message->GetInt64("tab", 0))) ContinueOverHttp(*target, message->GetString("url", ""));
             break;
         case kCheckNetwork: CheckNetworkForErrorPages(); break;
         case kWindowNotice: case kDismissWindowNotice: {

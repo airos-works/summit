@@ -96,7 +96,9 @@ BStringView* TextLine(const char* name, const std::string& text, uint32 truncati
 class LoadErrorView : public BView {
 public:
     // torURL: an onion site's address, which the page offers to open in a Tor window (#331).
-    LoadErrorView(int64 tab, const LoadFailureText& text, const std::string& address, const std::string& torURL = {})
+    // httpURL: HTTPS-Only's page (#343) offers to go on to it over http.
+    LoadErrorView(int64 tab, const LoadFailureText& text, const std::string& address, const std::string& torURL = {},
+        const std::string& httpURL = {})
         : BView("load-error", B_WILL_DRAW), fTitle(text.title), fExplanation(text.explanation), fAddress(address)
     {
         SetViewUIColor(B_DOCUMENT_BACKGROUND_COLOR);
@@ -126,6 +128,21 @@ public:
             buttons->SetViewUIColor(B_DOCUMENT_BACKGROUND_COLOR);
             BLayoutBuilder::Group<>(buttons).AddGlue().Add(fTorButton).Add(fRetry).AddGlue();
             action = buttons;
+        } else if (!httpURL.empty()) {
+            auto* go = new BMessage(kContinueOverHttp);
+            go->AddInt64("tab", tab);
+            go->AddString("url", httpURL.c_str());
+            fTorButton = new BButton("continue-over-http", "Continue to http Site", go);
+            fTorButton->SetExplicitAlignment(BAlignment(B_ALIGN_HORIZONTAL_CENTER, B_ALIGN_MIDDLE));
+            // Go Back instead of Try Again (https will not answer either),
+            // first: the safe choice has the focus.
+            fRetry->SetLabel("Go Back");
+            fRetry->SetMessage(new BMessage(kBack));
+            auto* buttons = new BGroupView(B_HORIZONTAL, 8);
+            buttons->SetViewUIColor(B_DOCUMENT_BACKGROUND_COLOR);
+            BLayoutBuilder::Group<>(buttons).AddGlue().Add(fRetry).Add(fTorButton).AddGlue();
+            action = buttons;
+            fSafeFirst = true;
         }
         BLayoutBuilder::Group<>(this, B_VERTICAL, 12)
             .AddGlue(1)
@@ -165,11 +182,11 @@ public:
     }
     void SetLoading(bool loading)
     {
-        const char* label = loading ? "Trying Again…" : "Try Again";
+        const char* label = fSafeFirst ? "Go Back" : loading ? "Trying Again…" : "Try Again";
         if (std::strcmp(fRetry->Label(), label)) fRetry->SetLabel(label);
         fRetry->SetEnabled(!loading);
     }
-    void FocusButton() { (fTorButton ? fTorButton : fRetry)->MakeFocus(); }
+    void FocusButton() { (fTorButton && !fSafeFirst ? fTorButton : fRetry)->MakeFocus(); }
     bool HasFocus(BView* focus) const
     {
         for (; focus; focus = focus->Parent()) if (focus == this) return true;
@@ -179,6 +196,7 @@ private:
     const std::string fTitle, fExplanation, fAddress;
     BButton* fRetry;
     BButton* fTorButton = nullptr;
+    bool fSafeFirst = false;
 };
 
 LoadFailure FailureOf(const std::string& domain, int32 code, bool offline)
@@ -248,7 +266,11 @@ void BrowserWindow::ShowLoadErrorView(Tab& tab)
         const std::string address = DisplayURL(tab.errorURL);
         if (!view || !view->Shows(text, address)) {
             // Made afresh for another failure, where it was.
-            auto* made = new LoadErrorView(tab.id, text, address, failure == LoadFailure::Onion && !fTor ? tab.errorURL : std::string());
+            // HTTPS-Only (#343): the http address, never in Tor windows.
+            std::string httpURL;
+            if (failure == LoadFailure::HttpsOnly && !fTor && tab.errorURL.rfind("http://", 0) == 0) httpURL = tab.errorURL;
+            auto* made = new LoadErrorView(tab.id, text, address, failure == LoadFailure::Onion && !fTor ? tab.errorURL : std::string(),
+                httpURL);
             const bool hadFocus = view && view->HasFocus(CurrentFocus());
             const int32 index = view ? fCards->IndexOfView(view) : -1;
             if (view) {
@@ -311,6 +333,15 @@ void BrowserWindow::RetryFailedLoad(Tab& tab)
     if (!tab.errorView || tab.loading || !PrepareTabNavigation(tab)) return;
     static_cast<LoadErrorView*>(tab.errorView)->SetLoading(true);
     tab.view->LoadURL(LoadableURL(tab.errorURL).c_str());
+}
+
+void BrowserWindow::ContinueOverHttp(Tab& tab, const std::string& url)
+{
+    if (url.rfind("http://", 0) != 0 || !tab.view || !fWebKitContext || fTor || !PrepareTabNavigation(tab)) return;
+    // For this session only: the site's 0 overrides the window's HTTPS-Only.
+    const std::string host = LoadFailureHost(url);
+    fWebKitContext->SetSitePermission("https-only", host.c_str(), 0);
+    tab.view->LoadURL(url.c_str());
 }
 
 void BrowserWindow::CheckNetworkForErrorPages()

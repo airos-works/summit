@@ -107,7 +107,6 @@ Download Fetch(const std::string& url, const std::string& etag, const std::strin
     const char* protocols = plainHTTP ? "http,https" : "https";
     curl_easy_setopt(handle, CURLOPT_URL, url.c_str());
     summit::network::ApplyToCurl(handle, url);
-    curl_easy_setopt(handle, CURLOPT_USERAGENT, "Summit (" SUMMIT_TARGET_NAME "; block list update)");
     curl_easy_setopt(handle, CURLOPT_FOLLOWLOCATION, 1L);
     curl_easy_setopt(handle, CURLOPT_MAXREDIRS, 5L);
     curl_easy_setopt(handle, CURLOPT_PROTOCOLS_STR, protocols);

@@ -52,6 +52,16 @@ says so in its notice bar, until **OK**:
 - "Proton VPN is off. Pages now load over your own connection, from your own
   address." (also when the app quits while connected)
 
+**Network lock** (#419, Preferences › Appearance under the VPN button: *Stop
+loading pages when Proton VPN disconnects*): when the VPN goes down while
+Summit runs, every session but Tor's gets `"paused"` in its network settings,
+so requests, WebSocket streams and WebRTC/WebTransport lookups fail with
+*Loading is paused* (`SummitNetworkLock`), except to this computer. The
+notice offers **Load Without VPN** (until the VPN next comes up) and **Wait**;
+loading resumes when the VPN is back. Summit polls the app, so a drop is seen
+within the poll interval: the system's own kill switch, in the VPN app, is
+still the only way to stop every packet at once.
+
 The network process reacts to any route, VPN or not, without asking the app
 (engine, below): new loads never reuse a connection or a DNS answer from
 before the change.

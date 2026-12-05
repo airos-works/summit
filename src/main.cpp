@@ -59,6 +59,9 @@
 #include "core/ProfileLock.h"
 #include "core/Protocol.h"
 #include "core/Spelling.h"
+#include "core/TestingSwitches.h"
+#include "ui/Vpn.h"
+#include <fs_info.h>
 #include <Accelerant.h>
 #include <Alert.h>
 #include <Application.h>
@@ -114,6 +117,9 @@ static constexpr const char* kRestoreSessionArgument = "--restore-session";
 static constexpr const char* kExtensionNotificationClickArgument = "--summit-extension-notification-click";
 static constexpr uint32 kExtensionNotificationChoice = 'senc';
 static constexpr uint32 kReleaseDownloadContexts = 'srdc';
+// The network lock's notice (#419): go on without the VPN, or wait for it.
+static constexpr uint32 kNetworkLockContinue = 'nlgo';
+static constexpr uint32 kNetworkLockWait = 'nlwt';
 // A download that lost its connection is continued (DownloadRetry).
 static constexpr uint32 kRetryDownload = 'srdr';
 // The user's answer to management.uninstall()'s or uninstallSelf()'s question.
@@ -243,6 +249,7 @@ public:
                 continue;
             }
 #endif
+            if (argument == summit::testing::kTestingArgument) continue; // GateTestingSwitches
             if (argument == kRestoreSessionArgument) {
                 if (fWindows.empty()) fRestoreAfterUpdate = true;
                 continue;
@@ -437,6 +444,7 @@ public:
             GiveSessionSettings(context, false, container);
         });
         GiveNetworkSettings();
+        WatchVpnForNetworkLock();
         initialization = ListenForDownloads(fWebKitContext, false);
         if (initialization != B_OK) {
             StartupError("Could not initialize downloads: " + std::string(std::strerror(initialization)));
@@ -632,6 +640,16 @@ public:
     void MessageReceived(BMessage* message) override
     {
 #if SUMMIT_MODERN_WEBKIT
+        if (message->what == summit::VpnService::kVpnChanged) {
+            VpnChangedForNetworkLock(*message);
+            return;
+        }
+        if (message->what == kNetworkLockContinue) {
+            fNetworkLockWaived = true;
+            SetNetworkPaused({});
+            return;
+        }
+        if (message->what == kNetworkLockWait) return;
         if (summit::HandleTranslationContextMessage(message)) return;
         if (ProfilesMessage(message)) return;
         if (message->what == summit::kCrashReportReady || message->what == summit::kCrashReportAnswered) {
@@ -1075,6 +1093,10 @@ public:
             const bool hasFingerprinting = message->FindBool("fingerprinting_protection", &fingerprinting) == B_OK;
             bool httpsFirst = true;
             const bool hasHttpsFirst = message->FindBool("https_first", &httpsFirst) == B_OK;
+            bool httpsOnly = false, preloadPages = true, vpnLock = false;
+            const bool hasHttpsOnly = message->FindBool("https_only", &httpsOnly) == B_OK;
+            const bool hasPreloadPages = message->FindBool("preload_pages", &preloadPages) == B_OK;
+            const bool hasVpnLock = message->FindBool("vpn_network_lock", &vpnLock) == B_OK;
             const char* contentBlocking = nullptr;
             const bool hasContentBlocking = message->FindString("content_blocking", &contentBlocking) == B_OK && contentBlocking
                 && summit::contentblocker::ParseLevel(contentBlocking);
@@ -1153,6 +1175,9 @@ public:
                     changed = true;
                 }
                 if (hasHttpsFirst && profile.httpsFirst != httpsFirst) { profile.httpsFirst = httpsFirst; changed = true; }
+                if (hasHttpsOnly && profile.httpsOnly != httpsOnly) { profile.httpsOnly = httpsOnly; changed = true; }
+                if (hasPreloadPages && profile.preloadPages != preloadPages) { profile.preloadPages = preloadPages; changed = true; }
+                if (hasVpnLock && profile.vpnNetworkLock != vpnLock) { profile.vpnNetworkLock = vpnLock; changed = true; }
                 if (hasFingerprinting && profile.fingerprintingProtection != fingerprinting) {
                     profile.fingerprintingProtection = fingerprinting;
                     changed = true;
@@ -1183,6 +1208,8 @@ public:
             if (hasPreventTracking || hasFingerprinting) ApplyExtensionPrivacy();
             GiveLinkPrivacyChoices();
             if (networkChange) GiveNetworkSettings();
+            if (hasVpnLock) WatchVpnForNetworkLock();
+            if (hasHttpsOnly && !networkChange) GiveNetworkSettings();
             if (hasContentBlocking) {
                 ApplyExtensionPrivacy();
                 if (fTorContext) fTorContext->SetSitePermission("content-blocker", "*", TorBlockerLevelValue(contentBlocking));
@@ -2006,6 +2033,8 @@ private:
         fTorGenerations.clear();
         GiveTorNetworkSettings();
         fTorContext->SetNavigationFilter(summit::LinkPrivacyService::Shared().Filter(true));
+        // HTTPS-Only (#343): always in Tor windows (onion sites are exempt).
+        fTorContext->SetSitePermission("https-only", "*", 1);
         return fTorContext;
     }
     // tor's SOCKS port once it is connected; until then a loopback port
@@ -2015,7 +2044,10 @@ private:
         if (!fTorContext) return;
         uint16 port = 0;
         if (fTor && fTor->Current().phase == summit::TorService::Phase::Ready) port = fTor->Current().socksPort;
-        fTorContext->SetNetworkSettings(summit::tor::EngineSettingsJSON(port ? port : 9, fTorSecret, fTorGenerations).c_str());
+        auto json = nlohmann::json::parse(summit::tor::EngineSettingsJSON(port ? port : 9, fTorSecret, fTorGenerations));
+        // The preload list only: what a Tor window learns stays in memory (#407).
+        if (const auto preload = HSTSPreloadFile(); !preload.empty()) json["hsts"] = {{"preload", preload}};
+        fTorContext->SetNetworkSettings(json.dump().c_str());
     }
     bool HasTorWindows() const
     {
@@ -2354,8 +2386,99 @@ private:
             return choices;
         });
         if (const auto& extension = privateSession ? fExtensionPrivateProxy : fExtensionProxy) choices.proxy = *extension;
-        context.SetNetworkSettings(summit::network::EngineSettingsJSON(choices, fNameServers, privateSession, !privateSession && !container).c_str());
+        auto json = nlohmann::json::parse(summit::network::EngineSettingsJSON(choices, fNameServers, privateSession, !privateSession && !container));
+        // HSTS (#407): the profile's and each container's hosts in a file,
+        // a private session's in memory only.
+        nlohmann::json hsts;
+        if (const auto preload = HSTSPreloadFile(); !preload.empty()) hsts["preload"] = preload;
+        if (!privateSession)
+            hsts["store"] = (fProfile / (container ? "hsts-container-" + std::to_string(container) + ".txt" : std::string("hsts.txt"))).string();
+        json["hsts"] = hsts;
+        // The network lock (#419).
+        if (!fNetworkPaused.empty()) json["paused"] = fNetworkPaused;
+        context.SetNetworkSettings(json.dump().c_str());
         context.SetNavigationFilter(summit::LinkPrivacyService::Shared().Filter(privateSession));
+        // HTTPS-Only mode (#343): every site's pages, unless the user went on
+        // to a site's http pages (its own 0, BrowserWindow::ContinueOverHttp).
+        const bool httpsOnly = fShared->Read([](const summit::Profile& profile) { return profile.httpsOnly; });
+        context.SetSitePermission("https-only", "*", httpsOnly ? 1 : -1);
+    }
+    // The HSTS preload list (#407), from the application's resources to a
+    // file the network process reads; written again only when it changed.
+    std::string HSTSPreloadFile()
+    {
+        if (fHSTSPreloadChecked) return fHSTSPreload;
+        fHSTSPreloadChecked = true;
+        app_info info;
+        if (GetAppInfo(&info) != B_OK) return {};
+        BFile executable(&info.ref, B_READ_ONLY);
+        BResources resources(&executable);
+        size_t size = 0;
+        const auto* data = static_cast<const char*>(resources.LoadResource('RAWT', "hsts-preload", &size));
+        if (!data || !size) return {};
+        const auto path = fProfile / "hsts-preload.bin";
+        std::string existing;
+        if (std::ifstream in(path, std::ios::binary); in) existing.assign(std::istreambuf_iterator<char>(in), {});
+        if (existing.size() != size || std::memcmp(existing.data(), data, size)) {
+            const auto temporary = fProfile / "hsts-preload.bin.new";
+            std::ofstream out(temporary, std::ios::binary | std::ios::trunc);
+            if (!out.write(data, size)) return {};
+            out.close();
+            std::error_code error;
+            std::filesystem::rename(temporary, path, error);
+            if (error) return {};
+        }
+        fHSTSPreload = path.string();
+        return fHSTSPreload;
+    }
+    // The network lock (#419): Proton VPN went down while the lock is on, so
+    // every session but Tor's stops loading until it is back, or the user
+    // goes on without it (kNetworkLockContinue).
+    void WatchVpnForNetworkLock()
+    {
+        const bool lock = fShared && fShared->Read([](const summit::Profile& profile) { return profile.vpnNetworkLock; });
+        if (lock == fWatchingVpn) {
+            if (!lock && !fNetworkPaused.empty()) SetNetworkPaused({});
+            return;
+        }
+        fWatchingVpn = lock;
+        if (lock) summit::VpnService::Default().AddListener(BMessenger(this));
+        else {
+            summit::VpnService::Default().RemoveListener(BMessenger(this));
+            SetNetworkPaused({});
+        }
+    }
+    void VpnChangedForNetworkLock(const BMessage& message)
+    {
+        if (!fWatchingVpn) return;
+        const auto state = summit::VpnService::Default().State();
+        if (state.Up()) {
+            fNetworkLockWaived = false;
+            if (!fNetworkPaused.empty()) SetNetworkPaused({});
+            return;
+        }
+        if (message.GetBool("exit_changed", false) && !fNetworkLockWaived)
+            SetNetworkPaused("Proton VPN is off: Summit paused loading pages until it is connected again.");
+    }
+    void SetNetworkPaused(const std::string& reason)
+    {
+        if (reason == fNetworkPaused) return;
+        fNetworkPaused = reason;
+        GiveNetworkSettings();
+        BMessage notice(summit::kWindowNotice);
+        if (!reason.empty()) {
+            notice.AddString("text", reason.c_str());
+            notice.AddString("button", "Load Without VPN");
+            BMessage go(kNetworkLockContinue);
+            notice.AddMessage("reply", &go);
+            notice.AddString("button", "Wait");
+            BMessage wait(kNetworkLockWait);
+            notice.AddMessage("reply", &wait);
+        } else {
+            notice.what = summit::kDismissWindowNotice;
+        }
+        for (int32 i = 0; BWindow* window = WindowAt(i); ++i)
+            if (dynamic_cast<summit::BrowserWindow*>(window)) BMessenger(window).SendMessage(&notice);
     }
     void GiveNetworkSettings()
     {
@@ -2708,6 +2831,10 @@ private:
     }
     std::vector<std::string> fNameServers;
     std::optional<summit::network::ProxySettings> fExtensionProxy, fExtensionPrivateProxy;
+    std::string fHSTSPreload;
+    bool fHSTSPreloadChecked = false;
+    std::string fNetworkPaused;
+    bool fWatchingVpn = false, fNetworkLockWaived = false;
     std::string fExtensionProxyName;
     // windows: 0 normal windows, 1 private ones, -1 Tor windows: those
     // start with no saved answers, and every protection on with no site
@@ -3308,6 +3435,9 @@ private:
             state.AddBool("prevent_cross_site_tracking", profile.preventCrossSiteTracking);
             state.AddString("extension_privacy_controls", summit::ExtensionPrivacyControlSummary(profile).c_str());
             state.AddBool("https_first", profile.httpsFirst);
+            state.AddBool("https_only", profile.httpsOnly);
+            state.AddBool("preload_pages", profile.preloadPages);
+            state.AddBool("vpn_network_lock", profile.vpnNetworkLock);
             state.AddBool("show_privacy_stats", profile.showPrivacyStats);
             state.AddBool("has_cross_site_cookie_sites", true);
             for (const auto& site : profile.crossSiteCookieSites) state.AddString("cross_site_cookie_site", site.c_str());
@@ -4596,6 +4726,38 @@ static int RunApplication()
 // libnetwork is fixed, every Summit process makes its first lookup before it
 // has other threads, and the file is kept newer than the directories a torn
 // path can name, so that a later look at either finds nothing new to parse.
+// #411: the installed package (on packagefs) takes the environment's test
+// switches only with --testing; a bundle of its own keeps them.
+extern char** environ;
+static void GateTestingSwitches(int argc, char** argv)
+{
+    bool testing = false;
+    for (int i = 1; i < argc; ++i)
+        if (argv[i] == summit::testing::kTestingArgument) testing = true;
+    std::string binary, folder;
+    image_info image;
+    int32 cookie = 0;
+    while (get_next_image_info(B_CURRENT_TEAM, &cookie, &image) == B_OK) {
+        if (image.type != B_APP_IMAGE) continue;
+        binary = image.name;
+        break;
+    }
+    bool release = false;
+    if (!binary.empty()) {
+        folder = std::filesystem::path(binary).parent_path().string();
+        fs_info info;
+        struct stat status;
+        if (stat(binary.c_str(), &status) == 0 && fs_stat_dev(status.st_dev, &info) == 0)
+            release = !std::strcmp(info.fsh_name, "packagefs");
+    }
+    summit::testing::GateEnvironment(release, testing, environ, folder);
+    if (const auto& ignored = summit::testing::IgnoredSwitches(); !ignored.empty()) {
+        std::string names;
+        for (const auto& name : ignored) names += (names.empty() ? "" : ", ") + name;
+        std::fprintf(stderr, "Summit: ignoring %s (start with --testing to keep them)\n", names.c_str());
+    }
+}
+
 static void PrepareResolver()
 {
     static const char* const file = "/boot/system/settings/network/nsswitch.conf";
@@ -4636,6 +4798,7 @@ int main(int argc, char** argv)
     // Started by the system for a web link or a page (Summit is the default
     // browser), not by its launcher: take the launcher's environment.
     summit::ApplyLaunchEnvironment();
+    GateTestingSwitches(argc, argv);
     PrepareResolver();
     WaitForExitingInstance(StartProfileFolder(argc, argv));
     // Pages get 10 frames in error.stack, as in Chrome, not JavaScriptCore's

@@ -140,6 +140,8 @@ namespace summit {
 // A page that could not be loaded (#89): its error page's Try Again ("tab"),
 // and the window's look at whether the network is back.
 constexpr uint32 kRetryFailedLoad = 'lerr';
+// HTTPS-Only's error page (#343): go on to the site's http page ("tab", "url").
+constexpr uint32 kContinueOverHttp = 'lhtp';
 constexpr uint32 kCheckNetwork = 'lenc';
 // The application to a window: show "text" in the notice bar until the user
 // dismisses it (kDismissWindowNotice). A damaged profile was restored (#93).

@@ -101,3 +101,6 @@ resource(1201, "link-privacy-query-filter") #'RAWT' import "link-privacy/query-f
 resource(1202, "link-privacy-summit-query-filter") #'RAWT' import "link-privacy/summit-query-filter.json";
 resource(1203, "link-privacy-clean-urls") #'RAWT' import "link-privacy/clean-urls.json";
 resource(1204, "link-privacy-debounce") #'RAWT' import "link-privacy/debounce.json";
+
+// HSTS preload list (#407; resources/hsts/README.md, tools/hsts-preload.py).
+resource(1301, "hsts-preload") #'RAWT' import "hsts/preload.bin";

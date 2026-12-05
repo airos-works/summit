@@ -191,8 +191,30 @@ processes launched later). The network process applies it per request
   total limits in the transfer's own pool, which is the partition's share,
   so one site cannot fill another's connection slots to a third party
   (EventSource uses the same loads; the port has no shared WebSocket limit).
-  The curl port keeps no HSTS store (HTTPS-First, #160, upgrades by
-  trying), so there is no HSTS super-cookie to partition.
+  HSTS (#407, `CurlHSTSHaiku`): Chromium's preload list ships with Summit
+  (`resources/hsts/preload.bin`, made by `tools/hsts-preload.py`), and a
+  `Strict-Transport-Security` header counts only over https with a trusted
+  certificate (not an accepted exception) and from the top-level site's own
+  responses, so a third party cannot set HSTS bits to recognise a browser
+  later (the super-cookie). Each session keeps its hosts apart: the
+  profile's and each container's in a file (`hsts.txt`,
+  `hsts-container-N.txt`), private and Tor sessions in memory. An http
+  request to an HSTS host gets a 307 internal redirect to https, a ws stream
+  goes over TLS, and a certificate error there is final (no question, no
+  stored exception). Cleared with cookies (HSTSCache).
+- **TLS** (#418, #408, `CurlSSLVerifier::hardenContextHaiku`, every TLS
+  context: requests, streams, the engine's own handles): TLS 1.2 at least;
+  the ClientHello keeps Chrome's cipher list (its JA4 cipher hash, see the
+  Reddit block of 27 Oct), but a server that picks RSA key exchange or a
+  CBC-SHA1 suite is refused (OpenSSL security callback,
+  `SSL_SECOP_CIPHER_CHECK`). The hello asks for a stapled OCSP response (as
+  Firefox's and Chrome's do); a valid one saying *revoked* fails the
+  handshake, and a must-staple certificate without a valid one fails too.
+  Summit never asks a CA about a site itself. Not done: pushed revocation
+  lists (CRLite/CRLSet) and Certificate Transparency, which need a list
+  served and refreshed by Summit's list updater. Summit's own requests
+  (update checks, lists) use TLS 1.2 at least and one Safari user agent
+  (#417).
 - **GPC**: the network process adds `Sec-GPC: 1` to every request of a
   session that sends it (`NetworkResourceLoader`, `NetworkDataTaskCurl`,
   `WebSocketTaskCurl`); the property comes from website policies

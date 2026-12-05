@@ -1072,6 +1072,7 @@ private:
     // state notification of the tab.
     void UpdateLoadErrorView(Tab& tab);
     void ShowLoadErrorView(Tab& tab);
+    void ContinueOverHttp(Tab& tab, const std::string& url);
     // focus: the page takes the focus again.
     void RemoveLoadErrorView(Tab& tab, bool focus = true);
     // Back from the error page: the page before it, which is still loaded;
@@ -1176,6 +1177,9 @@ public:
         bool overrideColors = false;
         // Not an aid, but a page setting from Preferences too: HTTPS-First (#160).
         bool httpsFirst = true;
+        // Preload pages and connect ahead (#416): the profile's choice, off
+        // with Strict blocking and in private windows.
+        bool preloadPages = true;
         // The fonts and sizes extensions chose (fontSettings, #394;
         // ExtensionNamespaces::FontSettingsKey), empty when none did.
         std::string extensionFonts;

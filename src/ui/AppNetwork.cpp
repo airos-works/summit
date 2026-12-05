@@ -20,6 +20,11 @@ void Apply(void* handle, const char* url)
         proxy = gChoices.proxy;
         dns = gDNS;
     }
+    // Summit's own requests (#417, #418): one user agent for all of them,
+    // the same in every copy (no build, system or purpose in it), and TLS
+    // 1.2 at least.
+    curl_easy_setopt(curl, CURLOPT_USERAGENT, network::kBackgroundUserAgent);
+    curl_easy_setopt(curl, CURLOPT_SSLVERSION, static_cast<long>(CURL_SSLVERSION_TLSv1_2));
     const auto chosen = network::ProxyFor(proxy, url ? url : "");
     if (chosen) {
         curl_easy_setopt(curl, CURLOPT_PROXY, chosen->c_str());

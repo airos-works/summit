@@ -88,6 +88,9 @@ private:
     BCheckBox* fPreventTracking = nullptr;
     BTextView* fExtensionControls = nullptr;
     BCheckBox* fHttpsFirst = nullptr;
+    BCheckBox* fHttpsOnly = nullptr;
+    BCheckBox* fPreloadPages = nullptr;
+    BCheckBox* fVpnLock = nullptr;
     BCheckBox* fShowPrivacyStats = nullptr;
     BColumnListView* fCookieSites = nullptr;
     FingerprintingPreferences* fFingerprinting = nullptr;

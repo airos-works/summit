@@ -33,6 +33,8 @@ LoadFailure ClassifyLoadFailure(const std::string& domain, int code)
     }
     if (domain == "SummitSecureDNS") return LoadFailure::SecureDNS;
     if (domain == "SummitOnion") return LoadFailure::Onion;
+    if (domain == "SummitNetworkLock") return LoadFailure::NetworkLock;
+    if (domain == "WebKitNetworkError" && code == 305) return LoadFailure::HttpsOnly;
     if (IsMediaTakeover(domain, code)) return LoadFailure::None;
     // WebKit's own: 100 a type it hands to a download, 102 a policy change
     // (a download or another application took the address over).
@@ -102,6 +104,12 @@ LoadFailureText DescribeLoadFailure(LoadFailure failure, const std::string& url,
         return {"This is an onion site", host + " is a Tor onion service, which only the Tor network reaches. Summit "
             "opens onion sites in private windows with Tor and never looks them up or connects to them from other "
             "windows."};
+    case LoadFailure::HttpsOnly:
+        return {"This site doesn't offer a secure connection", "Summit loads pages only over HTTPS, and " + host
+            + " didn't answer over HTTPS. Over http, others on the network could read or change the page and what you "
+            "send to it."};
+    case LoadFailure::NetworkLock:
+        return {"Loading is paused", description.empty() ? std::string("Summit paused loading pages.") : description};
     case LoadFailure::None:
     case LoadFailure::Other:
         break;

@@ -40,6 +40,7 @@
 #include <mutex>
 #include <stdexcept>
 #include <sys/statvfs.h>
+#include <random>
 #include <thread>
 #include <unistd.h>
 
@@ -323,13 +324,6 @@ int TransferProgress(void* context, curl_off_t, curl_off_t, curl_off_t, curl_off
     return transfer.cancelled && *transfer.cancelled ? 1 : 0;
 }
 
-std::string UserAgent()
-{
-    const auto& build = CurrentBuild();
-    return "Summit/" + (build.summit ? build.summit->ToString() : std::string("development")) + " (" SUMMIT_TARGET_NAME "; "
-        + PackageArchitecture() + "; update check)";
-}
-
 // One GET: the API's JSON (api true) or a file. Status and body come back
 // whatever the status; error says why there was no answer at all.
 void Fetch(const std::string& url, bool api, Transfer& transfer)
@@ -343,12 +337,10 @@ void Fetch(const std::string& url, bool api, Transfer& transfer)
         return;
     }
     auto* handle = curl.get();
-    const std::string agent = UserAgent();
     // A test server named by SUMMIT_UPDATE_API may be plain HTTP; GitHub never is.
     const char* protocols = std::getenv("SUMMIT_UPDATE_API") ? "http,https" : "https";
     curl_easy_setopt(handle, CURLOPT_URL, url.c_str());
     summit::network::ApplyToCurl(handle, url);
-    curl_easy_setopt(handle, CURLOPT_USERAGENT, agent.c_str());
     curl_easy_setopt(handle, CURLOPT_FOLLOWLOCATION, 1L);
     curl_easy_setopt(handle, CURLOPT_MAXREDIRS, 8L);
     curl_easy_setopt(handle, CURLOPT_PROTOCOLS_STR, protocols);
@@ -1186,9 +1178,14 @@ UpdateChecker::~UpdateChecker() = default;
 
 void UpdateChecker::Start()
 {
-    // A while after starting, then every hour: is the day's check due?
-    fFirst = std::make_unique<BMessageRunner>(BMessenger(this), BMessage(kTick), 30000000, 1);
-    fHourly = std::make_unique<BMessageRunner>(BMessenger(this), BMessage(kTick), 3600000000LL);
+    // A random while after starting (2 to 60 minutes, so that the check
+    // says nothing about when Summit started, #417), then every hour plus up
+    // to ten minutes: is the day's check due?
+    std::random_device random;
+    const bigtime_t first = 120000000LL + static_cast<bigtime_t>(random() % 3480) * 1000000LL;
+    const bigtime_t hourly = 3600000000LL + static_cast<bigtime_t>(random() % 600) * 1000000LL;
+    fFirst = std::make_unique<BMessageRunner>(BMessenger(this), BMessage(kTick), first, 1);
+    fHourly = std::make_unique<BMessageRunner>(BMessenger(this), BMessage(kTick), hourly);
 }
 
 void UpdateChecker::Check(bool manual)

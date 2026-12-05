@@ -59,6 +59,7 @@
 namespace summit {
 namespace {
 constexpr uint32 vpnButtonToggled = 'pvpn';
+constexpr uint32 httpsOnlyToggled = 'phto', preloadPagesToggled = 'pprl', vpnLockToggled = 'pvlk';
 constexpr uint32 homeEdited = 'phed', useStartPage = 'phsp', bookmarksBarToggled = 'pbar', styleChosen = 'psty',
     searchChosen = 'psrc', userAgentChosen = 'puac', clearHistory = 'pchi', clearHistoryConfirmed = 'pchc', clearCache = 'pcca',
     clearSiteData = 'pcsd', clearSiteDataConfirmed = 'pcsc', cacheMeasured = 'pcms',
@@ -142,6 +143,9 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
     fVpnButton = new BCheckBox("show-vpn-button", "Show the VPN button in the toolbar (Proton VPN)",
         new BMessage(vpnButtonToggled));
     fVpnButton->SetValue(B_CONTROL_ON);
+    // The network lock (#419).
+    fVpnLock = new BCheckBox("vpn-network-lock", "Stop loading pages when Proton VPN disconnects",
+        new BMessage(vpnLockToggled));
 #endif
     auto styleMessage = [](const char* style) {
         auto* message = new BMessage(styleChosen);
@@ -258,6 +262,7 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
 #if SUMMIT_MODERN_WEBKIT
             .AddStrut(2)
             .Add(fVpnButton)
+            .Add(fVpnLock)
 #endif
         .End()
         .AddStrut(6)
@@ -427,6 +432,13 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
     auto* httpsHint = new BStringView("https-first-hint", "http:// addresses are tried over https first; a site without "
         "HTTPS loads as before (#160).");
     httpsHint->SetHighUIColor(B_PANEL_TEXT_COLOR, B_DARKEN_2_TINT);
+    // HTTPS-Only (#343) and one switch for loading ahead (#416).
+    fHttpsOnly = new BCheckBox("https-only", "Always use HTTPS: warn before loading a page over http", new BMessage(httpsOnlyToggled));
+    fPreloadPages = new BCheckBox("preload-pages", "Preload pages and connect to sites ahead of time", new BMessage(preloadPagesToggled));
+    fPreloadPages->SetValue(B_CONTROL_ON);
+    auto* preloadHint = new BStringView("preload-pages-hint", "Faster pages; sites may see a connection for a page you "
+        "never open. Always off in private windows and with Strict blocking.");
+    preloadHint->SetHighUIColor(B_PANEL_TEXT_COLOR, B_DARKEN_2_TINT);
     // The start page's privacy statistics (#342); its Hide link turns this off.
     fShowPrivacyStats = new BCheckBox("show-privacy-stats", "Show privacy statistics on the start page",
         new BMessage(privacyStatsToggled));
@@ -478,6 +490,9 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
             .Add(trackingAsk)
             .Add(fHttpsFirst)
             .Add(httpsHint)
+            .Add(fHttpsOnly)
+            .Add(fPreloadPages)
+            .Add(preloadHint)
             .Add(fShowPrivacyStats)
             .Add(statsHint)
         .End()
@@ -749,6 +764,14 @@ void PreferencesWindow::MessageReceived(BMessage* message)
             fHome->SetText("");
             PostMessage(homeEdited);
             break;
+        case httpsOnlyToggled: case preloadPagesToggled: case vpnLockToggled: {
+            BMessage changed(kPreferencesChanged);
+            if (message->what == httpsOnlyToggled) changed.AddBool("https_only", fHttpsOnly->Value() == B_CONTROL_ON);
+            if (message->what == preloadPagesToggled) changed.AddBool("preload_pages", fPreloadPages->Value() == B_CONTROL_ON);
+            if (message->what == vpnLockToggled && fVpnLock) changed.AddBool("vpn_network_lock", fVpnLock->Value() == B_CONTROL_ON);
+            fOwner.SendMessage(&changed);
+            break;
+        }
         case httpsFirstToggled: {
             BMessage changed(kPreferencesChanged);
             changed.AddBool("https_first", fHttpsFirst->Value() == B_CONTROL_ON);
@@ -1058,6 +1081,12 @@ void PreferencesWindow::MessageReceived(BMessage* message)
             if (message->FindInt32("trusted_certificates", &count) == B_OK) ShowTrustedCertificates(count);
             if (bool https = true; fHttpsFirst && message->FindBool("https_first", &https) == B_OK)
                 fHttpsFirst->SetValue(https ? B_CONTROL_ON : B_CONTROL_OFF);
+            if (bool only = false; fHttpsOnly && message->FindBool("https_only", &only) == B_OK)
+                fHttpsOnly->SetValue(only ? B_CONTROL_ON : B_CONTROL_OFF);
+            if (bool preload = true; fPreloadPages && message->FindBool("preload_pages", &preload) == B_OK)
+                fPreloadPages->SetValue(preload ? B_CONTROL_ON : B_CONTROL_OFF);
+            if (bool lock = false; fVpnLock && message->FindBool("vpn_network_lock", &lock) == B_OK)
+                fVpnLock->SetValue(lock ? B_CONTROL_ON : B_CONTROL_OFF);
             if (bool prevent = true; fPreventTracking && message->FindBool("prevent_cross_site_tracking", &prevent) == B_OK)
                 fPreventTracking->SetValue(prevent ? B_CONTROL_ON : B_CONTROL_OFF);
             if (const char* controls = nullptr; fExtensionControls && message->FindString("extension_privacy_controls", &controls) == B_OK) {
