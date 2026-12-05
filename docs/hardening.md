@@ -91,7 +91,9 @@ JavaScriptCore up), and WebKit's Lockdown Mode settings (`disableInLockdownMode`
 in `UnifiedWebPreferences.yaml`): WebGL, WebGPU, Web Audio, WebRTC, IndexedDB,
 service workers and the Cache API, notifications and push, MathML, gamepads,
 speech, XSLT and the PDF viewer, among others. Many sites lose features, which
-is why it is per site; Tor windows have it with no exceptions (#462). The site policy is `"hardened"` (1 on, 0 off even
+is why it is per site; Tor windows have it with no exceptions (#462). WebUSB,
+WebHID and Web Bluetooth (Summit's settings, #470) are off in hardened pages
+too (`WebPage::adjustSettingsForLockdownMode`). The site policy is `"hardened"` (1 on, 0 off even
 when on everywhere), given to the engine as `WebsitePolicies::lockdownMode`
 for main-frame navigations. `JSC_*` environment variables are testing
 switches: an installed Summit drops them unless started with `--testing`.
@@ -100,3 +102,27 @@ FreeType counterpart), hardened by default for sites the user never visited
 (Edge's idea), WebGPU off by default outside hardened mode (an owner's
 decision), and the Linux and Android ports (their navigation policy code is
 not WebView.cpp).
+
+## Allocator and compiler hardening (#457, #458)
+
+- mimalloc (the engine's allocator) is built with `MI_SECURE=1`: guard pages
+  around its metadata and pointers checked on free
+  (`Source/bmalloc/mimalloc/CMakeLists.txt`, `SUMMIT_MIMALLOC_SECURE`).
+  Speedometer 3.1 on the X399, ABBA in fresh profiles: 12.95 without, 13.15
+  with (noise; no measurable cost). mimalloc's options are compile-time and it
+  is one object library inside the engine, so it cannot be on for web
+  processes only; levels 3 and 4 (encoded free lists, double-free checks) are
+  not measured.
+- The browser app is built with `-fstack-protector-strong` (here
+  `tools/build-modern-browser.py`, in CI airos-ci
+  `apps/build-app-packages.sh`); Haiku's libroot has the guard and
+  `__stack_chk_fail` (checked with GCC 13.3 for x86_64). The engine is not:
+  rebuilding it whole to measure the cost did not fit this session; it is the
+  next step (`CMAKE_C(XX)_FLAGS_RELEASE` in
+  `engine/arm64/rpi4-gl/init-cache-rtc.cmake`).
+- Not possible on air/OS without system work (owner): `_FORTIFY_SOURCE`
+  (libroot has no `__*_chk` functions, so GCC's checked calls are never made),
+  RELRO (the runtime loader does not make `PT_GNU_RELRO` read-only), and a
+  non-executable stack note (libroot's crt objects lack `.note.GNU-stack`). CET
+  and PAC/BTI need kernel support Haiku does not have. Linux builds' flags are
+  the Linux port's (tools/linux).
