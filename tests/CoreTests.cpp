@@ -537,6 +537,17 @@ int main()
     CHECK(profile.SetSitePermission("notifications", "http://old.example", true));
     CHECK(profile.SetSitePermission("notifications", "http://old.example", std::nullopt));
     CHECK(!profile.SetSitePermission("notifications", "http://old.example", std::nullopt));
+    // Answers for a time (#344): replaced by a lasting one, dropped when due.
+    CHECK(profile.SetSitePermission("camera", "https://call.example", true, 2000));
+    CHECK(profile.SitePermissionUntil("camera", "https://call.example") == 2000);
+    CHECK(!profile.SetSitePermission("camera", "https://call.example", true, 2000));
+    CHECK(profile.SetSitePermission("camera", "https://call.example", true, 3000));
+    CHECK(profile.DropExpiredSitePermissions(2999).empty());
+    CHECK(profile.DropExpiredSitePermissions(3000).size() == 1 && !profile.sitePermissions["camera"].count("https://call.example"));
+    CHECK(profile.SetSitePermission("camera", "https://call.example", false, 4000));
+    CHECK(profile.SetSitePermission("camera", "https://call.example", false));
+    CHECK(profile.SitePermissionUntil("camera", "https://call.example") == 0 && profile.DropExpiredSitePermissions(5000).empty());
+    CHECK(profile.SetSitePermission("camera", "https://call.example", std::nullopt));
     // Storage access is answered for a site pair (#141).
     CHECK(profile.SetSitePermission("storage-access", "news.example comments.example", true));
     CHECK(!profile.SetSitePermission("storage-access", "https://news.example", true));

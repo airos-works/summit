@@ -5,6 +5,7 @@
 #include "Protocol.h"
 #include "ReadingList.h"
 #include <cstdint>
+#include <tuple>
 #include <ctime>
 #include <filesystem>
 #include <map>
@@ -252,6 +253,12 @@ struct Profile {
     // (StorageAccessPair()): whether a frame of the embedded site may have
     // its cookies on the top site's pages.
     std::map<std::string, std::map<std::string, bool>> sitePermissions;
+    // When a sitePermissions answer lapses (#344): seconds since 1970, for
+    // answers given "for 24 hours" or "for a week"; answers not listed last
+    // until removed. Expired ones are dropped when the profile is read and by
+    // DropExpiredSitePermissions(). Saved inside sitePermissions as
+    // {"allowed": bool, "until": seconds}, which older versions drop.
+    std::map<std::string, std::map<std::string, int64_t>> sitePermissionUntil;
     // Preferences › Privacy (#141): cross-site tracking prevention, as in
     // Safari (third-party cookies are blocked unless a frame is granted
     // storage access), and the sites whose embedded third parties keep
@@ -478,7 +485,13 @@ struct Profile {
     bool TrustCertificate(const TrustedCertificate&);
     // Records (allowed or denied) or forgets (nullopt) a site's permission;
     // false when nothing changed or the names are not usable.
-    bool SetSitePermission(const std::string& permission, const std::string& origin, std::optional<bool> allowed);
+    // until: when it lapses (seconds since 1970), 0 for never.
+    bool SetSitePermission(const std::string& permission, const std::string& origin, std::optional<bool> allowed, int64_t until = 0);
+    // When a saved answer lapses, 0 for never (or none saved).
+    int64_t SitePermissionUntil(const std::string& permission, const std::string& origin) const;
+    // Forgets the answers whose time is up at now; returns them
+    // (permission, origin, allowed).
+    std::vector<std::tuple<std::string, std::string, bool>> DropExpiredSitePermissions(int64_t now);
 };
 // What Profile::LoadOrRestore() found.
 struct ProfileLoad {

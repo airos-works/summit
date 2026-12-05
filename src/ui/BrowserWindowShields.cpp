@@ -372,9 +372,9 @@ std::string BrowserWindow::ProtectionsJSON(const Tab& tab) const
 
 void BrowserWindow::ReportOpenSites(bool closing)
 {
-    // Private windows' sites go with their session; web apps' windows are
-    // tabs too.
-    if (fPrivate) return;
+    // Web apps' windows are tabs too. Private and Tor windows' sites are
+    // reported for their "this visit" permissions only (#344, "kind"); they
+    // are not forgotten when closed (their session goes with them).
     std::set<std::string> sites;
     if (!closing)
         for (const auto& tab : fTabs)
@@ -386,6 +386,7 @@ void BrowserWindow::ReportOpenSites(bool closing)
     fReportedSites = sites;
     BMessage report(kOpenSites);
     report.AddMessenger("window", fSitesMessenger);
+    report.AddInt32("kind", fTor ? 2 : fPrivate ? 1 : 0);
     if (closing) report.AddBool("closed", true);
     for (const auto& site : sites) report.AddString("site", site.c_str());
     be_app->PostMessage(&report);

@@ -68,7 +68,7 @@ constexpr uint32 homeEdited = 'phed', useStartPage = 'phsp', bookmarksBarToggled
     forgetCertificates = 'pfce', forgetCertificatesConfirmed = 'pfcc', siteSelected = 'psse', siteAllow = 'pssa',
     restoreSessionToggled = 'prss', backgroundNotificationsToggled = 'prbn', mcpToggled = 'pmcp', mcpLocalToggled = 'pmcl', mcpPrivateToggled = 'pmcv', automationToggled = 'paut', mcpPortEdited = 'pmpe',
     mcpCopy = 'pmcc', mcpNewToken = 'pmnt', mcpNewTokenConfirmed = 'pmnc', checkForUpdatesToggled = 'pupd',
-    siteBlock = 'pssb', siteRemove = 'pssr', protocolSelected = 'ppse', protocolRemove = 'pprm',
+    siteBlock = 'pssb', siteRemove = 'pssr', siteDurationChosen = 'pssd', protocolSelected = 'ppse', protocolRemove = 'pprm',
     preventTrackingToggled = 'pptr', httpsFirstToggled = 'phtf', cookieSiteSelected = 'pcss', cookieSiteAdd = 'pcsa', cookieSiteRemove = 'pcsr',
     cookieSiteEdited = 'pcse', privacyStatsToggled = 'ppst';
 enum SiteColumn { kSiteColumn, kPermissionColumn, kSettingColumn };
@@ -197,7 +197,7 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
     fSites = new BColumnListView("site-permissions", B_NAVIGABLE, B_FANCY_BORDER, true);
     fSites->AddColumn(new BStringColumn("Site", 240, 80, 600, B_TRUNCATE_MIDDLE), kSiteColumn);
     fSites->AddColumn(new BStringColumn("Permission", 120, 60, 300, B_TRUNCATE_END), kPermissionColumn);
-    fSites->AddColumn(new BStringColumn("Setting", 90, 50, 200, B_TRUNCATE_END), kSettingColumn);
+    fSites->AddColumn(new BStringColumn("Setting", 150, 50, 260, B_TRUNCATE_END), kSettingColumn);
     fSites->SetSelectionMessage(new BMessage(siteSelected));
     fSites->SetSelectionMode(B_SINGLE_SELECTION_LIST);
     // Rows stay in fSiteEntries' order, which the buttons rely on.
@@ -206,6 +206,11 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
     fSiteAllow = new BButton("site-allow", "Allow", new BMessage(siteAllow));
     fSiteBlock = new BButton("site-block", "Block", new BMessage(siteBlock));
     fSiteRemove = new BButton("site-remove", "Remove", new BMessage(siteRemove));
+    fSiteDurations = new BPopUpMenu("site-duration");
+    for (const char* label : {"For 24 hours", "For a week", "Always"})
+        fSiteDurations->AddItem(new BMenuItem(label, new BMessage(siteDurationChosen)));
+    fSiteDurations->ItemAt(2)->SetMarked(true);
+    auto* siteDuration = new BMenuField("site-duration", nullptr, fSiteDurations);
     auto* sitesIntro = new BStringView("sites-intro", "Sites you have allowed or blocked. Other sites ask first.");
     auto* sitesRemoveHint = new BStringView("sites-remove-hint", "A removed site asks again the next time it wants to.");
     sitesRemoveHint->SetHighUIColor(B_PANEL_TEXT_COLOR, B_DARKEN_2_TINT);
@@ -319,6 +324,7 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
         .AddGroup(B_HORIZONTAL, 8)
             .Add(sitesRemoveHint)
             .AddGlue()
+            .Add(siteDuration)
             .Add(fSiteAllow)
             .Add(fSiteBlock)
             .Add(fSiteRemove)
@@ -691,7 +697,18 @@ void PreferencesWindow::ShowSitePermissions(const std::vector<SiteEntry>& entrie
             : entry.permission == "loopback-network" ? "Programs on this computer"
             : entry.permission.starts_with("open-links:") ? ("Opens " + entry.permission.substr(11) + ": links in their application").c_str()
             : entry.permission.c_str()), kPermissionColumn);
-        row->SetField(new BStringField(entry.allowed ? "Allowed" : "Blocked"), kSettingColumn);
+        std::string setting = entry.allowed ? "Allowed" : "Blocked";
+        if (entry.until > 0) {
+            // A timed answer (#344): when it lapses.
+            static const char* months[] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
+            const time_t until = static_cast<time_t>(entry.until);
+            struct tm local = {};
+            localtime_r(&until, &local);
+            char text[64];
+            std::snprintf(text, sizeof(text), " until %d %s, %02d:%02d", local.tm_mday, months[local.tm_mon], local.tm_hour, local.tm_min);
+            setting += text;
+        }
+        row->SetField(new BStringField(setting.c_str()), kSettingColumn);
         fSites->AddRow(row);
         if (entry.origin == selectedOrigin && entry.permission == selectedPermission) selected = row;
     }
@@ -700,6 +717,14 @@ void PreferencesWindow::ShowSitePermissions(const std::vector<SiteEntry>& entrie
     fSiteAllow->SetEnabled(hasSelection);
     fSiteBlock->SetEnabled(hasSelection);
     fSiteRemove->SetEnabled(hasSelection);
+}
+
+int64 PreferencesWindow::SiteDurationUntil() const
+{
+    BMenuItem* marked = fSiteDurations->FindMarked();
+    const int32 index = marked ? fSiteDurations->IndexOf(marked) : 2;
+    const int64 now = std::time(nullptr);
+    return index == 0 ? now + 24 * 3600 : index == 1 ? now + 7 * 24 * 3600 : 0;
 }
 
 void PreferencesWindow::ShowCrossSiteCookieSites(const std::vector<std::string>& sites)
@@ -1203,8 +1228,11 @@ void PreferencesWindow::MessageReceived(BMessage* message)
                 bool allowed = false;
                 for (int32 i = 0; message->FindString("site_permission", i, &permission) == B_OK
                     && message->FindString("site_origin", i, &origin) == B_OK
-                    && message->FindBool("site_allowed", i, &allowed) == B_OK; ++i)
-                    entries.push_back({permission, origin, allowed});
+                    && message->FindBool("site_allowed", i, &allowed) == B_OK; ++i) {
+                    int64 until = 0;
+                    message->FindInt64("site_until", i, &until);
+                    entries.push_back({permission, origin, allowed, until});
+                }
                 ShowSitePermissions(entries);
             }
             break;
@@ -1261,6 +1289,11 @@ void PreferencesWindow::MessageReceived(BMessage* message)
         }
         case siteSelected: {
             auto* row = fSites->CurrentSelection();
+            // The menu shows the selected answer's time (#344).
+            if (const auto index = row ? fSites->IndexOf(row) : -1; index >= 0 && static_cast<size_t>(index) < fSiteEntries.size()) {
+                const int64 left = fSiteEntries[index].until - static_cast<int64>(std::time(nullptr));
+                fSiteDurations->ItemAt(fSiteEntries[index].until <= 0 ? 2 : left <= 24 * 3600 ? 0 : 1)->SetMarked(true);
+            }
             fSiteAllow->SetEnabled(row != nullptr);
             fSiteBlock->SetEnabled(row != nullptr);
             fSiteRemove->SetEnabled(row != nullptr);
@@ -1268,7 +1301,8 @@ void PreferencesWindow::MessageReceived(BMessage* message)
         }
         case siteAllow:
         case siteBlock:
-        case siteRemove: {
+        case siteRemove:
+        case siteDurationChosen: {
             auto* row = fSites->CurrentSelection();
             if (!row) break;
             const auto index = fSites->IndexOf(row);
@@ -1277,7 +1311,9 @@ void PreferencesWindow::MessageReceived(BMessage* message)
             BMessage change(kSitePermissionChange);
             change.AddString("permission", entry.permission.c_str());
             change.AddString("origin", entry.origin.c_str());
-            change.AddInt32("state", message->what == siteAllow ? 1 : message->what == siteBlock ? 0 : -1);
+            change.AddInt32("state", message->what == siteAllow ? 1 : message->what == siteBlock ? 0
+                : message->what == siteDurationChosen ? (entry.allowed ? 1 : 0) : -1);
+            change.AddInt64("until", SiteDurationUntil());
             fOwner.SendMessage(&change);
             break;
         }

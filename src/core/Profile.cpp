@@ -548,8 +548,17 @@ Profile Profile::Load(const std::filesystem::path& path, std::string& error)
             for (const auto& [permission, origins] : permissions->items()) {
                 if (!origins.is_object() || origins.size() > 10000) throw std::runtime_error("Invalid site permissions");
                 // Unusable entries are dropped rather than failing the profile.
-                for (const auto& [origin, allowed] : origins.items())
+                for (const auto& [origin, allowed] : origins.items()) {
                     if (allowed.is_boolean()) profile.SetSitePermission(permission, origin, allowed.get<bool>());
+                    // A timed answer (#344): dropped once its time is up,
+                    // also when that was while Summit was not running.
+                    else if (allowed.is_object() && allowed.contains("allowed") && allowed["allowed"].is_boolean()
+                        && allowed.contains("until") && allowed["until"].is_number_integer()) {
+                        const int64_t until = allowed["until"].get<int64_t>();
+                        if (until > static_cast<int64_t>(std::time(nullptr)))
+                            profile.SetSitePermission(permission, origin, allowed["allowed"].get<bool>(), until);
+                    }
+                }
             }
         }
         if (auto mcp = j.find("mcp"); mcp != j.end() && mcp->is_object()) {
@@ -788,7 +797,7 @@ std::set<std::string> Profile::ShieldSites() const
     return sites;
 }
 
-bool Profile::SetSitePermission(const std::string& permission, const std::string& origin, std::optional<bool> allowed)
+bool Profile::SetSitePermission(const std::string& permission, const std::string& origin, std::optional<bool> allowed, int64_t until)
 {
     const auto& names = SitePermissionNames();
     if (std::find(names.begin(), names.end(), permission) == names.end()) return false;
@@ -800,15 +809,56 @@ bool Profile::SetSitePermission(const std::string& permission, const std::string
         : !web || origin.size() <= host || origin.size() > 300 || origin.find_first_of(std::string_view("/?#\\ \0", 6), host) != std::string::npos)
         return false;
     auto& origins = sitePermissions[permission];
+    auto& untils = sitePermissionUntil[permission];
+    const int64_t before = SitePermissionUntil(permission, origin);
+    if (!allowed || until <= 0) untils.erase(origin);
+    else untils[origin] = until;
+    if (untils.empty()) sitePermissionUntil.erase(permission);
     if (!allowed) {
         const bool erased = origins.erase(origin) > 0;
         if (origins.empty()) sitePermissions.erase(permission);
         return erased;
     }
     auto [entry, inserted] = origins.try_emplace(origin, *allowed);
-    if (!inserted && entry->second == *allowed) return false;
+    if (!inserted && entry->second == *allowed && before == std::max<int64_t>(until, 0)) return false;
     entry->second = *allowed;
     return true;
+}
+
+int64_t Profile::SitePermissionUntil(const std::string& permission, const std::string& origin) const
+{
+    // Only for an answer that is saved: ForgetSite() and others remove
+    // answers from sitePermissions alone.
+    const auto origins = sitePermissions.find(permission);
+    if (origins == sitePermissions.end() || !origins->second.count(origin)) return 0;
+    const auto untils = sitePermissionUntil.find(permission);
+    if (untils == sitePermissionUntil.end()) return 0;
+    const auto found = untils->second.find(origin);
+    return found == untils->second.end() ? 0 : found->second;
+}
+
+std::vector<std::tuple<std::string, std::string, bool>> Profile::DropExpiredSitePermissions(int64_t now)
+{
+    std::vector<std::tuple<std::string, std::string, bool>> dropped;
+    for (auto& [permission, untils] : sitePermissionUntil)
+        for (const auto& [origin, until] : untils) {
+            if (until > now) continue;
+            auto origins = sitePermissions.find(permission);
+            if (origins == sitePermissions.end()) continue;
+            if (auto entry = origins->second.find(origin); entry != origins->second.end()) {
+                dropped.emplace_back(permission, origin, entry->second);
+                origins->second.erase(entry);
+            }
+        }
+    for (const auto& [permission, origin, allowed] : dropped) {
+        sitePermissionUntil[permission].erase(origin);
+        if (sitePermissions[permission].empty()) sitePermissions.erase(permission);
+    }
+    std::erase_if(sitePermissionUntil, [&](auto& entry) {
+        std::erase_if(entry.second, [&](const auto& item) { return item.second <= now; });
+        return entry.second.empty();
+    });
+    return dropped;
 }
 
 bool Profile::SetProtocolHandler(const std::string& scheme, const ProtocolHandler& handler)
@@ -1106,7 +1156,16 @@ bool Profile::Save(const std::filesystem::path& path, std::string& error, int64_
             }()},
             {"interfaceStyle", interfaceStyle}, {"searchEngine", searchEngine},
             {"siteZoom", siteZoom}, {"unpinnedExtensions", unpinnedExtensions},
-            {"trustedCertificates", trusted}, {"sitePermissions", sitePermissions},
+            {"trustedCertificates", trusted}, {"sitePermissions", [&] {
+                json sites = json::object();
+                for (const auto& [permission, origins] : sitePermissions)
+                    for (const auto& [origin, allowed] : origins) {
+                        const int64_t until = SitePermissionUntil(permission, origin);
+                        if (until > 0) sites[permission][origin] = {{"allowed", allowed}, {"until", until}};
+                        else sites[permission][origin] = allowed;
+                    }
+                return sites;
+            }()},
             {"protocolHandlers", handlers}, {"declinedProtocolHandlers", declinedProtocolHandlers},
             {"externalApplications", externalApplications},
             {"mcp", {{"enabled", mcpEnabled}, {"port", mcpPort}, {"network", !mcpLocalOnly}, {"privateWindows", mcpPrivateWindows},

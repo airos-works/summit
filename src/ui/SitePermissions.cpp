@@ -1,5 +1,6 @@
 #include "SitePermissions.h"
 #include "core/Address.h"
+#include "core/Profile.h"
 #include "FaviconCache.h"
 #include "Location.h"
 #include "Messages.h"
@@ -17,6 +18,10 @@
 #include <Resources.h>
 #include <LayoutBuilder.h>
 #include <ListView.h>
+#include <MenuField.h>
+#include <MenuItem.h>
+#include <PopUpMenu.h>
+#include <TextView.h>
 #include <ScrollView.h>
 #include <StringView.h>
 #include <Invoker.h>
@@ -28,6 +33,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <dlfcn.h>
 
 namespace summit {
@@ -231,6 +237,129 @@ void PlaceOverView(BWindow* window, const BMessage& request)
     window->MoveTo(frame.left + (frame.Width() - size.Width()) / 2, frame.top + 90);
     window->Unlock();
 }
+
+// How long an answer lasts by default (#344): the shortest for what lets a
+// site see, hear or locate the user, as Brave and Firefox do; until removed
+// for the rest.
+int32 DefaultDuration(const std::string& permission)
+{
+    return permission == "camera" || permission == "microphone" || permission == "camera-microphone" || permission == "geolocation"
+        ? SitePermissionService::kThisVisit : SitePermissionService::kAlways;
+}
+
+// The site a temporary answer belongs to: the top site for storage access
+// ("top embedded"), the origin's site otherwise.
+std::string VisitSite(const std::string& permission, const std::string& origin)
+{
+    if (permission == "storage-access") return origin.substr(0, origin.find(' '));
+    return CrossSiteCookieSite(origin);
+}
+
+class PromptIconView final : public BView {
+public:
+    explicit PromptIconView(BBitmap* icon)
+        : BView("icon", B_WILL_DRAW), fIcon(icon)
+    {
+        SetExplicitSize(BSize(fIcon->Bounds().Width(), fIcon->Bounds().Height()));
+    }
+    void AttachedToWindow() override { SetViewUIColor(B_PANEL_BACKGROUND_COLOR); }
+    void Draw(BRect) override
+    {
+        SetDrawingMode(B_OP_ALPHA);
+        DrawBitmap(fIcon.get(), BPoint(0, 0));
+    }
+
+private:
+    std::unique_ptr<BBitmap> fIcon;
+};
+
+// A site's question (#344): Block, Not Now or Allow, and for how long the
+// answer lasts. Answers the service with kPromptAnswered ("which" 0 block,
+// 1 not now, 2 allow, and "duration"). Floats over the browser rather than
+// blocking it; Escape and closing answer Not Now.
+class PermissionPrompt final : public BWindow {
+public:
+    PermissionPrompt(const std::string& text, BBitmap* icon, int32 duration, const char* longest, BMessage answer, BMessenger service)
+        : BWindow(BRect(0, 0, 420, 160), "Summit", B_MODAL_WINDOW_LOOK, B_FLOATING_APP_WINDOW_FEEL,
+            B_NOT_ZOOMABLE | B_NOT_RESIZABLE | B_AUTO_UPDATE_SIZE_LIMITS | B_CLOSE_ON_ESCAPE)
+        , fAnswer(std::move(answer))
+        , fService(service)
+    {
+        auto* question = new BTextView("question");
+        question->MakeEditable(false);
+        question->MakeSelectable(false);
+        question->SetWordWrap(true);
+        question->SetViewUIColor(B_PANEL_BACKGROUND_COLOR);
+        question->SetText(text.c_str());
+        BFont font(be_plain_font);
+        question->SetExplicitMinSize(BSize(font.StringWidth("m") * 30, B_SIZE_UNSET));
+        question->SetExplicitPreferredSize(BSize(font.StringWidth("m") * 34, B_SIZE_UNSET));
+        fDurations = new BPopUpMenu("duration");
+        const char* labels[] = {"This visit", "For 24 hours", "For a week", longest};
+        for (int32 index = 0; index < 4; ++index) {
+            BMessage* choice = new BMessage(kDurationChosen);
+            choice->AddInt32("duration", index);
+            auto* item = new BMenuItem(labels[index], choice);
+            fDurations->AddItem(item);
+            if (index == duration) item->SetMarked(true);
+        }
+        auto* remember = new BMenuField("remember", "Remember:", fDurations);
+        auto* block = new BButton("block", "Block", new BMessage(kBlock));
+        auto* notNow = new BButton("not-now", "Not Now", new BMessage(B_QUIT_REQUESTED));
+        auto* allow = new BButton("allow", "Allow", new BMessage(kAllow));
+        BLayoutBuilder::Group<> layout(this, B_VERTICAL, B_USE_DEFAULT_SPACING);
+        layout.SetInsets(B_USE_WINDOW_INSETS);
+        auto top = layout.AddGroup(B_HORIZONTAL, B_USE_DEFAULT_SPACING);
+        if (icon) top.Add(new PromptIconView(icon));
+        top.Add(question).End();
+        layout.AddGroup(B_HORIZONTAL)
+                .Add(remember)
+                .AddGlue()
+            .End()
+            .AddGroup(B_HORIZONTAL)
+                .AddGlue()
+                .Add(block)
+                .Add(notNow)
+                .Add(allow)
+            .End();
+        SetDefaultButton(allow);
+    }
+
+    void MessageReceived(BMessage* message) override
+    {
+        switch (message->what) {
+        case kBlock: Answer(0); Quit(); break;
+        case kAllow: Answer(2); Quit(); break;
+        case kDurationChosen: break;
+        default: BWindow::MessageReceived(message); break;
+        }
+    }
+
+    bool QuitRequested() override
+    {
+        Answer(1);
+        return true;
+    }
+
+private:
+    static constexpr uint32 kBlock = 'sppb', kAllow = 'sppw', kDurationChosen = 'sppd';
+
+    void Answer(int32 which)
+    {
+        if (fAnswered) return;
+        fAnswered = true;
+        fAnswer.AddInt32("which", which);
+        BMenuItem* marked = fDurations->FindMarked();
+        fAnswer.AddInt32("duration", marked ? fDurations->IndexOf(marked) : SitePermissionService::kThisVisit);
+        fService.SendMessage(&fAnswer);
+    }
+
+    BMessage fAnswer;
+    BMessenger fService;
+    BPopUpMenu* fDurations = nullptr;
+    bool fAnswered = false;
+};
+
 }
 
 SitePermissionService::SitePermissionService(std::shared_ptr<BWebKitContext> context, bool privateBrowsing,
@@ -361,36 +490,24 @@ void SitePermissionService::Ask(const BMessage& request)
     else if (fTor && (permission.find("camera") != std::string::npos || permission.find("microphone") != std::string::npos))
         text += "\n\nThis is a Tor window: your camera and microphone can show the site who and where you are, "
             "which Tor otherwise hides.";
-    if (fPrivate) text += "\n\nIn a private window, the answer is forgotten when the window closes.";
-    auto* alert = new BAlert("Summit", text.c_str(), "Block", "Not Now", "Allow", B_WIDTH_FROM_LABEL, B_IDEA_ALERT);
-    if (auto* icon = PromptIcon(permission)) alert->SetIcon(icon);
-    alert->SetShortcut(1, B_ESCAPE);
-    alert->SetFeel(B_FLOATING_APP_WINDOW_FEEL);
-    BMessenger view;
-    if (request.FindMessenger("view", &view) == B_OK) {
-        BLooper* looper = nullptr;
-        view.Target(&looper);
-        if (auto* window = dynamic_cast<BWindow*>(looper); window && window->LockWithTimeout(100000) == B_OK) {
-            const BRect frame = window->Frame();
-            window->Unlock();
-            alert->Lock();
-            // Its real size: before Go() an alert is a 100-pixel placeholder,
-            // which left the question off-centre.
-            alert->ResizeToPreferred();
-            const BRect size = alert->Frame();
-            alert->MoveTo(frame.left + (frame.Width() - size.Width()) / 2, frame.top + 90);
-            alert->Unlock();
-        }
-    }
-    auto* answer = new BMessage(kPromptAnswered);
-    answer->AddString("permission", permission.c_str());
-    answer->AddString("origin", origin.c_str());
-    answer->AddUInt64("identifier", identifier);
-    fPromptWindows[{permission, origin}].window = BMessenger(alert);
-    alert->Go(new BInvoker(answer, this));
+    if (fPrivate) text += fTor ? "\n\nIn a Tor window, the answer is forgotten when the Tor windows close."
+        : "\n\nIn a private window, the answer is forgotten when the window closes.";
+    BMessage answer(kPromptAnswered);
+    answer.AddString("permission", permission.c_str());
+    answer.AddString("origin", origin.c_str());
+    answer.AddUInt64("identifier", identifier);
+    auto* prompt = new PermissionPrompt(text, PromptIcon(permission), DefaultDuration(permission),
+        fTor ? "Until Tor windows close" : fPrivate ? "Until private windows close" : "Always", answer, BMessenger(this));
+    prompt->Lock();
+    prompt->Layout(true);
+    prompt->ResizeToPreferred();
+    prompt->Unlock();
+    PlaceOverView(prompt, request);
+    fPromptWindows[{permission, origin}].window = BMessenger(prompt);
+    prompt->Show();
 }
 
-bool SitePermissionService::AnswerOpenPrompt(int32 which, int32 deviceIndex, bool shareAudio)
+bool SitePermissionService::AnswerOpenPrompt(int32 which, int32 deviceIndex, bool shareAudio, int32 duration)
 {
     if (fPrompts.empty()) return false;
     const auto& [permission, origin] = fPrompts.begin()->first;
@@ -399,6 +516,7 @@ bool SitePermissionService::AnswerOpenPrompt(int32 which, int32 deviceIndex, boo
     answer.AddString("origin", origin.c_str());
     answer.AddUInt64("identifier", fPrompts.begin()->second.front());
     answer.AddInt32("which", which);
+    if (duration >= kThisVisit && duration <= kAlways) answer.AddInt32("duration", duration);
     if ((permission == "screen" || DeviceChooser(permission)) && which == 2) {
         const auto shown = fPromptWindows.find(fPrompts.begin()->first);
         if (shown == fPromptWindows.end() || shown->second.devices.empty()) return false;
@@ -436,13 +554,26 @@ void SitePermissionService::Answered(const BMessage& message)
     std::vector<std::string> saved;
     if (permission == "camera-microphone") saved = {"camera", "microphone"};
     else if (permission != "screen" && !DeviceChooser(permission)) saved = {permission};
-    if (which != 1) {
-        for (const auto& name : saved) fSave(name, origin, allowed);
+    // For how long (#344): "this visit" and, in private and Tor windows,
+    // every answer stay with this service's context; a normal window's
+    // timed or lasting answers are saved.
+    const int32 duration = std::clamp<int32>(message.GetInt32("duration", DefaultDuration(permission)), kThisVisit, kAlways);
+    const int64 now = std::time(nullptr);
+    const int64 until = duration == kDay ? now + 24 * 3600 : duration == kWeek ? now + 7 * 24 * 3600 : 0;
+    const bool temporary = duration != kAlways;
+    if (which != 1 && !fPrivate && duration != kThisVisit) {
+        for (const auto& name : saved) fSave(name, origin, allowed, until);
     }
     const std::string device = message.GetString("device_id", "");
     if (auto context = fContext.lock()) {
-        if (which != 1 && fPrivate) {
-            for (const auto& name : saved) context->SetSitePermission(name.c_str(), origin.c_str(), allowed ? 1 : 0);
+        if (which != 1 && (fPrivate || duration == kThisVisit)) {
+            for (const auto& name : saved) {
+                context->SetSitePermission(name.c_str(), origin.c_str(), allowed ? 1 : 0);
+                if (temporary) fTemporary[{name, origin}] = {VisitSite(name, origin), until, system_time()};
+                else fTemporary.erase({name, origin});
+            }
+        } else if (which != 1) {
+            for (const auto& name : saved) fTemporary.erase({name, origin});
         }
         for (const uint64 identifier : identifiers) {
             if (permission == "screen")
@@ -453,6 +584,24 @@ void SitePermissionService::Answered(const BMessage& message)
             else
                 context->RespondToPermissionRequest(identifier, allowed);
         }
+    }
+}
+
+void SitePermissionService::EndVisits(const std::set<std::string>& openSites, int64 now)
+{
+    auto context = fContext.lock();
+    for (auto entry = fTemporary.begin(); entry != fTemporary.end();) {
+        const auto& [key, visit] = *entry;
+        const bool over = visit.until > 0 ? now >= visit.until
+            : !openSites.count(visit.site) && system_time() - visit.given > 10 * 1000000LL;
+        if (!over) {
+            ++entry;
+            continue;
+        }
+        if (Tracing())
+            std::fprintf(stderr, "Summit permissions: %s for %s ended\n", key.first.c_str(), LogAddress(key.second, fPrivate).c_str());
+        if (context) context->SetSitePermission(key.first.c_str(), key.second.c_str(), fSaved ? fSaved(key.first, key.second) : -1);
+        entry = fTemporary.erase(entry);
     }
 }
 

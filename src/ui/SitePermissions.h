@@ -24,17 +24,31 @@ class SitePermissionService final : public BHandler {
 public:
     // Saves (or, with nullopt, forgets) a decision: the application stores it
     // in the profile and gives it to every context.
-    using DecisionSaver = std::function<void(const std::string& permission, const std::string& origin, std::optional<bool> allowed)>;
+    // until: when it lapses (seconds since 1970), 0 for never (#344).
+    using DecisionSaver = std::function<void(const std::string& permission, const std::string& origin, std::optional<bool> allowed,
+        int64 until)>;
+    // The state the context has for a permission without this service's
+    // temporary answers (a saved decision, or -1): given back when one ends.
+    using SavedValue = std::function<int32(const std::string& permission, const std::string& origin)>;
     SitePermissionService(std::shared_ptr<BWebKitContext>, bool privateBrowsing, std::filesystem::path favicons, DecisionSaver);
     ~SitePermissionService() override;
     void SetTor(bool tor) { fTor = tor; }
+    void SetSavedValue(SavedValue saved) { fSaved = std::move(saved); }
+    // Ends the temporary answers (#344) that are over: "this visit" ones
+    // whose site (CrossSiteCookieSite) no tab of this context shows any
+    // more, and timed ones (private and Tor windows keep those here) whose
+    // time is up.
+    void EndVisits(const std::set<std::string>& openSites, int64 now);
+    // How long an answer lasts, as the prompt offers it.
+    enum Duration : int32 { kThisVisit = 0, kDay = 1, kWeek = 2, kAlways = 3 };
     void MessageReceived(BMessage*) override;
     // A click on one of this context's notifications (from ArgvReceived).
     void NotificationClicked(uint64 identifier);
     // Answers the oldest open prompt as its window would, and closes the
     // window (kAnswerPermissionPrompt). False when none is open. shareAudio:
     // a shared screen takes the computer's sound with it when offered.
-    bool AnswerOpenPrompt(int32 which, int32 deviceIndex, bool shareAudio = true);
+    // duration: a Duration, -1 for the prompt's default.
+    bool AnswerOpenPrompt(int32 which, int32 deviceIndex, bool shareAudio = true, int32 duration = -1);
     bool IsPrivate() const { return fPrivate; }
 
 private:
@@ -51,6 +65,17 @@ private:
     bool fTor = false;
     std::unique_ptr<FaviconCache> fFavicons;
     DecisionSaver fSave;
+    SavedValue fSaved;
+    // Answers given to the context for a while only (#344): "this visit"
+    // (until 0) for the site's tabs, and in private and Tor windows timed
+    // ones too. given: when, so that a tab that has not reported its site
+    // yet (windows report every 5 seconds) does not end it at once.
+    struct Temporary {
+        std::string site;
+        int64 until = 0;
+        bigtime_t given = 0;
+    };
+    std::map<std::pair<std::string, std::string>, Temporary> fTemporary;
     // Open prompts by permission and origin; requests that arrive while one
     // is open wait for its answer.
     std::map<std::pair<std::string, std::string>, std::vector<uint64>> fPrompts;

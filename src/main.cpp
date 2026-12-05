@@ -468,9 +468,18 @@ public:
                 if (entry->path().filename().string().starts_with("summit-media-")) std::filesystem::remove(entry->path(), ignored);
         }
         fSitePermissions = std::make_unique<summit::SitePermissionService>(fWebKitContext, false, fProfile / "Favicons",
-            [this](const std::string& permission, const std::string& origin, std::optional<bool> allowed) {
-                SaveSitePermission(permission, origin, allowed);
+            [this](const std::string& permission, const std::string& origin, std::optional<bool> allowed, int64 until) {
+                SaveSitePermission(permission, origin, allowed, until);
             });
+        // A "this visit" answer that ends (#344) gives back the saved one.
+        fSitePermissions->SetSavedValue([this](const std::string& permission, const std::string& origin) {
+            return fShared->Read([&](const summit::Profile& profile) {
+                const auto origins = profile.sitePermissions.find(permission);
+                if (origins == profile.sitePermissions.end()) return int32(-1);
+                const auto found = origins->second.find(origin);
+                return found == origins->second.end() ? int32(-1) : SitePermissionValue(permission, found->second);
+            });
+        });
         AddHandler(fSitePermissions.get());
         fWebKitContext->SetPermissionListener(BMessenger(fSitePermissions.get()));
         // readingList, power, system, fontSettings, browserSettings and
@@ -1353,7 +1362,8 @@ public:
                 SendPreferencesState();
                 return;
             }
-            SaveSitePermission(permission, origin, state < 0 ? std::nullopt : std::optional<bool>(state > 0));
+            // "until" (#344): when it lapses, seconds since 1970; 0 or none for never.
+            SaveSitePermission(permission, origin, state < 0 ? std::nullopt : std::optional<bool>(state > 0), message->GetInt64("until", 0));
             SendPreferencesState();
             return;
         }
@@ -1375,9 +1385,11 @@ public:
         if (message->what == summit::kAnswerPermissionPrompt) {
             const int32 which = message->GetInt32("which", 1), device = message->GetInt32("device_index", 0);
             const bool shareAudio = message->GetBool("share_audio", true);
+            // "duration" (#344): SitePermissionService::Duration, -1 the prompt's default.
+            const int32 duration = message->GetInt32("duration", -1);
             bool answered = false;
-            for (auto* service : { fSitePermissions.get(), fPrivateSitePermissions.get() }) {
-                if (!answered && service) answered = service->AnswerOpenPrompt(which, device, shareAudio);
+            for (auto* service : { fSitePermissions.get(), fPrivateSitePermissions.get(), fTorSitePermissions.get() }) {
+                if (!answered && service) answered = service->AnswerOpenPrompt(which, device, shareAudio, duration);
             }
             BMessage reply(B_REPLY);
             reply.AddBool("answered", answered);
@@ -1503,14 +1515,20 @@ public:
         if (message->what == summit::kOpenSites) {
             BMessenger window;
             if (message->FindMessenger("window", &window) != B_OK) return;
-            if (message->GetBool("closed", false)) fOpenSites.erase(window);
+            // "kind": 0 a normal window, 1 private, 2 Tor; only normal
+            // windows' sites are forgotten when closed (#328), every
+            // window's end "this visit" permissions (#344).
+            const int32 kind = message->GetInt32("kind", 0);
+            auto& open = kind == 0 ? fOpenSites : fOtherOpenSites[kind];
+            if (message->GetBool("closed", false)) open.erase(window);
             else {
                 std::set<std::string> sites;
                 const char* site = nullptr;
                 for (int32 i = 0; message->FindString("site", i, &site) == B_OK; ++i) sites.insert(site);
-                fOpenSites[window] = std::move(sites);
+                open[window] = std::move(sites);
             }
-            UpdateClosedSites();
+            if (kind == 0) UpdateClosedSites();
+            EndSitePermissions();
             return;
         }
         if (message->what == summit::kForgetSite) {
@@ -2028,7 +2046,16 @@ private:
             fPrivateSitePermissions.reset();
         }
         fPrivateSitePermissions = std::make_unique<summit::SitePermissionService>(context, true, fProfile / "Favicons",
-            [](const std::string&, const std::string&, std::optional<bool>) { });
+            [](const std::string&, const std::string&, std::optional<bool>, int64) { });
+        // Private windows keep the profile's refusals (GiveSitePermissions).
+        fPrivateSitePermissions->SetSavedValue([this](const std::string& permission, const std::string& origin) {
+            return fShared->Read([&](const summit::Profile& profile) {
+                const auto origins = profile.sitePermissions.find(permission);
+                if (origins == profile.sitePermissions.end()) return int32(-1);
+                const auto found = origins->second.find(origin);
+                return found == origins->second.end() || found->second ? int32(-1) : SitePermissionValue(permission, false);
+            });
+        });
         AddHandler(fPrivateSitePermissions.get());
         context->SetPermissionListener(BMessenger(fPrivateSitePermissions.get()));
         GiveSessionSettings(*context, true, 0);
@@ -2051,7 +2078,7 @@ private:
             fTorSitePermissions.reset();
         }
         fTorSitePermissions = std::make_unique<summit::SitePermissionService>(context, true, fProfile / "Favicons",
-            [](const std::string&, const std::string&, std::optional<bool>) { });
+            [](const std::string&, const std::string&, std::optional<bool>, int64) { });
         fTorSitePermissions->SetTor(true);
         AddHandler(fTorSitePermissions.get());
         context->SetPermissionListener(BMessenger(fTorSitePermissions.get()));
@@ -2627,11 +2654,42 @@ private:
         std::error_code ignored;
         std::filesystem::rename(temporary, path, ignored);
     }
-    std::set<std::string> OpenSites() const
+    std::set<std::string> OpenSites(int32 kind = 0) const
     {
         std::set<std::string> open;
-        for (const auto& [window, sites] : fOpenSites) open.insert(sites.begin(), sites.end());
+        if (kind == 0)
+            for (const auto& [window, sites] : fOpenSites) open.insert(sites.begin(), sites.end());
+        else if (auto other = fOtherOpenSites.find(kind); other != fOtherOpenSites.end())
+            for (const auto& [window, sites] : other->second) open.insert(sites.begin(), sites.end());
         return open;
+    }
+    // Permissions that end (#344): timed answers saved in the profile whose
+    // time is up (also while Summit was not running: Profile::Load drops
+    // those), and each service's "this visit" ones whose site's tabs closed.
+    void EndSitePermissions()
+    {
+        const int64 now = std::time(nullptr);
+        const bool due = fShared->Read([&](const summit::Profile& profile) {
+            for (const auto& [permission, untils] : profile.sitePermissionUntil)
+                for (const auto& [origin, until] : untils)
+                    if (until <= now) return true;
+            return false;
+        });
+        if (due) {
+            std::vector<std::tuple<std::string, std::string, bool>> ended;
+            fShared->Change([&](summit::Profile& profile) -> uint32 {
+                ended = profile.DropExpiredSitePermissions(now);
+                return ended.empty() ? 0 : summit::SharedProfile::kSettingsChanged;
+            });
+            for (const auto& [permission, origin, allowed] : ended) {
+                if (fWebKitContext) fWebKitContext->SetSitePermission(permission.c_str(), origin.c_str(), -1);
+                if (fPrivateContext && !allowed) fPrivateContext->SetSitePermission(permission.c_str(), origin.c_str(), -1);
+            }
+            if (!ended.empty()) SendPreferencesState();
+        }
+        if (fSitePermissions) fSitePermissions->EndVisits(OpenSites(0), now);
+        if (fPrivateSitePermissions) fPrivateSitePermissions->EndVisits(OpenSites(1), now);
+        if (fTorSitePermissions) fTorSitePermissions->EndVisits(OpenSites(2), now);
     }
     void UpdateClosedSites()
     {
@@ -2659,6 +2717,7 @@ private:
     void ForgettingPulse()
     {
         const int64 now = std::time(nullptr);
+        EndSitePermissions();
         // Private and Tor windows lock after the chosen time without input (#430).
         if (const int minutes = fShared->Read([](const summit::Profile& profile) { return profile.lockPrivateWindowsMinutes; });
             minutes > 0 && !fPrivateLock.IsValid() && idle_time() >= static_cast<bigtime_t>(minutes) * 60 * 1000000)
@@ -2843,6 +2902,8 @@ private:
     bool fBouncesDirty = false;
     int64 fLastBounceCheck = 0, fLastNameServerCheck = 0;
     std::map<BMessenger, std::set<std::string>> fOpenSites;
+    // Private (1) and Tor (2) windows' sites, for their "this visit" permissions (#344).
+    std::map<int32, std::map<BMessenger, std::set<std::string>>> fOtherOpenSites;
     std::unique_ptr<BMessageRunner> fForgettingRunner;
     // Shown while private and Tor windows are locked (#430).
     BMessenger fPrivateLock;
@@ -3035,10 +3096,10 @@ private:
     // A decision from a prompt or from Preferences: saved, and given to the
     // normal and private contexts (a private window's own answers are not;
     // Tor windows have only their own, #462).
-    void SaveSitePermission(const std::string& permission, const std::string& origin, std::optional<bool> allowed)
+    void SaveSitePermission(const std::string& permission, const std::string& origin, std::optional<bool> allowed, int64 until = 0)
     {
         fShared->Change([&](summit::Profile& profile) -> uint32 {
-            return profile.SetSitePermission(permission, origin, allowed) ? summit::SharedProfile::kSettingsChanged : 0;
+            return profile.SetSitePermission(permission, origin, allowed, until) ? summit::SharedProfile::kSettingsChanged : 0;
         });
         const int32 value = allowed ? SitePermissionValue(permission, *allowed) : -1;
         if (fWebKitContext) fWebKitContext->SetSitePermission(permission.c_str(), origin.c_str(), value);
@@ -3436,6 +3497,8 @@ private:
                 state.AddString("site_permission", permission.c_str());
                 state.AddString("site_origin", origin.c_str());
                 state.AddBool("site_allowed", allowed);
+                // When it lapses (#344), 0 for never.
+                state.AddInt64("site_until", profile.SitePermissionUntil(permission, origin));
             }
         // Sites allowed to open a scheme's links in its application (#437).
         for (const auto& [scheme, origins] : profile.externalApplications)
@@ -3765,8 +3828,13 @@ private:
         if (action == "preferences") {
             json preferences = fShared->Read([](const summit::Profile& profile) {
                 json sites = json::object();
+                // Timed answers (#344) as {"allowed", "until"}.
                 for (const auto& [permission, origins] : profile.sitePermissions)
-                    for (const auto& [origin, allowed] : origins) sites[permission][origin] = allowed;
+                    for (const auto& [origin, allowed] : origins) {
+                        const int64 until = profile.SitePermissionUntil(permission, origin);
+                        if (until > 0) sites[permission][origin] = {{"allowed", allowed}, {"until", until}};
+                        else sites[permission][origin] = allowed;
+                    }
                 json handlers = json::object();
                 for (const auto& [scheme, handler] : profile.protocolHandlers) handlers[scheme] = handler.target;
                 json certificates = json::array();

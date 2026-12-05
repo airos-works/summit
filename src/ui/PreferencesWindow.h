@@ -84,6 +84,8 @@ private:
     struct SiteEntry {
         std::string permission, origin;
         bool allowed = false;
+        // When it lapses (#344), seconds since 1970; 0 for never.
+        int64 until = 0;
     };
     void ShowSitePermissions(const std::vector<SiteEntry>&);
     void ShowProtocolHandlers(const std::vector<std::pair<std::string, std::string>>&);
@@ -135,6 +137,10 @@ private:
     BButton* fSiteAllow;
     BButton* fSiteBlock;
     BButton* fSiteRemove;
+    // How long Allow and Block last (#344): 24 hours, a week or always;
+    // choosing one changes the selected answer's time.
+    BPopUpMenu* fSiteDurations = nullptr;
+    int64 SiteDurationUntil() const;
     // The rows of fSites, in order.
     std::vector<SiteEntry> fSiteEntries;
     BMessenger fOwner;
