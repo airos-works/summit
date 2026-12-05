@@ -4462,7 +4462,7 @@ index f7d6f527b6d08bcd333adb0ef64c415d258aa79f..4e48120c839dae9f6da1c11b1b9c8623
          while (h --> 0) {
              Sk4px::MapDstAlpha(w, dst, mask, fn);
 diff --git a/Source/WTF/Scripts/Preferences/UnifiedWebPreferences.yaml b/Source/WTF/Scripts/Preferences/UnifiedWebPreferences.yaml
-index 82284689701b0a6fe7664539e00d5bbf7991e8f7..f2d563bd90accc6759626f82d99d3a88c960f1b4 100644
+index 82284689701b0a6fe7664539e00d5bbf7991e8f7..788418543810500aee86fd49057537de7ac1eff5 100644
 --- a/Source/WTF/Scripts/Preferences/UnifiedWebPreferences.yaml
 +++ b/Source/WTF/Scripts/Preferences/UnifiedWebPreferences.yaml
 @@ -545,6 +545,9 @@ AsyncClipboardAPIEnabled:
@@ -4775,7 +4775,25 @@ index 82284689701b0a6fe7664539e00d5bbf7991e8f7..f2d563bd90accc6759626f82d99d3a88
    defaultValue:
      default: false
      WebKit:
-@@ -7394,7 +7471,7 @@ WebCodecsAV1Enabled:
+@@ -7386,6 +7463,17 @@ WebAuthenticationEnabled:
+   sharedPreferenceForWebProcess: true
+   richJavaScript: true
+ 
++# Summit (#470): navigator.usb, navigator.hid and navigator.bluetooth, the
++# native brokers' APIs. The host turns them off in private and Tor windows and
++# with Preferences › Privacy's device switch.
++WebBluetoothEnabled:
++  type: bool
++  status: embedder
++  humanReadableName: "Web Bluetooth"
++  humanReadableDescription: "Enable navigator.bluetooth"
++  condition: ENABLE(WEB_BLUETOOTH)
++  defaultValue: true
++
+ WebCodecsAV1Enabled:
+   type: bool
+   status: preview
+@@ -7394,7 +7482,7 @@ WebCodecsAV1Enabled:
    humanReadableDescription: "Enable WebCodecs AV1 codec"
    condition: ENABLE(WEB_CODECS)
    defaultValue:
@@ -4784,7 +4802,7 @@ index 82284689701b0a6fe7664539e00d5bbf7991e8f7..f2d563bd90accc6759626f82d99d3a88
      default: false
      WebKitLegacy: false
    disableInLockdownMode: true
-@@ -7419,7 +7496,7 @@ WebCodecsHEVCEnabled:
+@@ -7419,7 +7507,7 @@ WebCodecsHEVCEnabled:
    condition: ENABLE(WEB_CODECS)
    defaultValue:
      "USE(GSTREAMER)": true
@@ -4793,7 +4811,7 @@ index 82284689701b0a6fe7664539e00d5bbf7991e8f7..f2d563bd90accc6759626f82d99d3a88
      default: false
      WebKitLegacy: false
  
-@@ -7453,11 +7530,13 @@ WebCodecsVideoEnabled:
+@@ -7453,11 +7541,13 @@ WebCodecsVideoEnabled:
    defaultValue:
      "USE(LIBWEBRTC) && PLATFORM(COCOA)": WebKit::defaultPeerConnectionEnabledAvailable()
      "USE(GSTREAMER)": true
@@ -4807,6 +4825,59 @@ index 82284689701b0a6fe7664539e00d5bbf7991e8f7..f2d563bd90accc6759626f82d99d3a88
        default: false
    disableInLockdownMode: true
    sharedPreferenceForWebProcess: true
+@@ -7609,6 +7699,15 @@ WebGPUImportLinearHeadroomEnabled:
+   defaultValue: false
+   disableInLockdownMode: true
+ 
++# Summit (#470): navigator.hid.
++WebHIDEnabled:
++  type: bool
++  status: embedder
++  humanReadableName: "WebHID"
++  humanReadableDescription: "Enable navigator.hid"
++  condition: ENABLE(WEBUSB)
++  defaultValue: true
++
+ WebInspectorEngineeringSettingsAllowed:
+   type: bool
+   status: internal
+@@ -7728,6 +7827,20 @@ WebRTCH265CodecEnabled:
+     default: false
+     WebKitLegacy: false
+ 
++# Summit (#339): which addresses WebRTC may give pages and peers. 0 every
++# network interface; 1 the default route's (WebKit's own behaviour, host
++# addresses behind mDNS names until camera or microphone access); 2 the
++# public address only (host addresses never shown); 3 relay candidates only
++# (TURN), so that no page or peer learns this machine's address.
++WebRTCIPHandlingPolicySummit:
++  type: uint32_t
++  status: embedder
++  humanReadableName: "WebRTC IP handling policy"
++  humanReadableDescription: "Which addresses WebRTC may use and show"
++  condition: ENABLE(WEB_RTC)
++  excludeFrom: [ WebKitLegacy ]
++  defaultValue: 1
++
+ WebRTCInterfaceMonitoringViaNWEnabled:
+   type: bool
+   status: internal
+@@ -7926,6 +8039,15 @@ WebTransportEnabled:
+   richJavaScript: true
+   disableInLockdownMode: true
+ 
++# Summit (#470): navigator.usb.
++WebUSBEnabled:
++  type: bool
++  status: embedder
++  humanReadableName: "WebUSB"
++  humanReadableDescription: "Enable navigator.usb"
++  condition: ENABLE(WEBUSB)
++  defaultValue: true
++
+ WebXRAnchorsModuleEnabled:
+   type: bool
+   status: testable
 diff --git a/Source/WTF/Scripts/generate-unified-source-bundles.py b/Source/WTF/Scripts/generate-unified-source-bundles.py
 index c63a2d3332205daa3f9904b901c3d862fa18228f..5a55c84edb983d26166fbf654f50e603b13ffe4b 100644
 --- a/Source/WTF/Scripts/generate-unified-source-bundles.py
@@ -13136,22 +13207,84 @@ index d9d6a5016394096869f21edb473a51529ff5d890..dcaca67cde77dbd720a8b21c5f50e027
  
  }
 diff --git a/Source/WebCore/Modules/WebGPU/GPUAdapter.cpp b/Source/WebCore/Modules/WebGPU/GPUAdapter.cpp
-index 438bb27707f02f39b65e4b61cf129d1ecb9010ec..aec860b76c15f79c006aed8a841b3484ebcbaf46 100644
+index 438bb27707f02f39b65e4b61cf129d1ecb9010ec..9cc79d5770720361ad9120fe7fb9378690b31d3d 100644
 --- a/Source/WebCore/Modules/WebGPU/GPUAdapter.cpp
 +++ b/Source/WebCore/Modules/WebGPU/GPUAdapter.cpp
-@@ -56,6 +56,19 @@ GPUAdapter::GPUAdapter(Ref<WebGPU::Adapter>&& backing, Ref<WebGPUIntegration>&&
+@@ -56,6 +56,81 @@ GPUAdapter::GPUAdapter(Ref<WebGPU::Adapter>&& backing, Ref<WebGPUIntegration>&&
  {
  }
  
 +#if USE(SUMMIT)
++// Fingerprinting protection (Summit #465): a protected page sees the
++// features most GPUs have, not the GPU's own list (as for WebGL's
++// extensions)...
++static Vector<::WebGPU::FeatureName> commonFeaturesSummit(Vector<::WebGPU::FeatureName>&& features)
++{
++    features.removeAllMatching([](auto feature) {
++        switch (feature) {
++        case ::WebGPU::FeatureName::CoreFeaturesAndLimits:
++        case ::WebGPU::FeatureName::DepthClipControl:
++        case ::WebGPU::FeatureName::Depth32floatStencil8:
++        case ::WebGPU::FeatureName::TextureCompressionBc:
++        case ::WebGPU::FeatureName::IndirectFirstInstance:
++        case ::WebGPU::FeatureName::ShaderF16:
++        case ::WebGPU::FeatureName::Rg11b10ufloatRenderable:
++        case ::WebGPU::FeatureName::Bgra8unormStorage:
++        case ::WebGPU::FeatureName::Float32Filterable:
++            return false;
++        default:
++            return true;
++        }
++    });
++    return WTF::move(features);
++}
++
++// ...and limits in steps, as Chrome's limit tiers do: each maximum rounded
++// down to a power of two but never under the default every adapter has,
++// the alignments at their defaults. Never more than the GPU can do.
++static ::WebGPU::Limits bucketedLimitsSummit(const ::WebGPU::Limits& limits)
++{
++    auto result = limits;
++    constexpr auto defaults = ::WebGPU::defaultLimits();
++    auto bucket = [](auto value, auto minimum) -> decltype(value) {
++        if (value <= minimum)
++            return value;
++        decltype(value) power = 1;
++        while (power <= value / 2)
++            power *= 2;
++        return std::max<decltype(value)>(power, minimum);
++    };
++#define SUMMIT_BUCKET(name) result.name = bucket(limits.name, defaults.name);
++    SUMMIT_BUCKET(maxTextureDimension1D) SUMMIT_BUCKET(maxTextureDimension2D) SUMMIT_BUCKET(maxTextureDimension3D)
++    SUMMIT_BUCKET(maxTextureArrayLayers) SUMMIT_BUCKET(maxBindGroups) SUMMIT_BUCKET(maxBindGroupsPlusVertexBuffers)
++    SUMMIT_BUCKET(maxBindingsPerBindGroup) SUMMIT_BUCKET(maxDynamicUniformBuffersPerPipelineLayout)
++    SUMMIT_BUCKET(maxDynamicStorageBuffersPerPipelineLayout) SUMMIT_BUCKET(maxSampledTexturesPerShaderStage)
++    SUMMIT_BUCKET(maxSamplersPerShaderStage) SUMMIT_BUCKET(maxStorageBuffersPerShaderStage)
++    SUMMIT_BUCKET(maxStorageTexturesPerShaderStage) SUMMIT_BUCKET(maxUniformBuffersPerShaderStage)
++    SUMMIT_BUCKET(maxUniformBufferBindingSize) SUMMIT_BUCKET(maxStorageBufferBindingSize) SUMMIT_BUCKET(maxVertexBuffers)
++    SUMMIT_BUCKET(maxBufferSize) SUMMIT_BUCKET(maxVertexAttributes) SUMMIT_BUCKET(maxVertexBufferArrayStride)
++    SUMMIT_BUCKET(maxInterStageShaderVariables) SUMMIT_BUCKET(maxColorAttachments) SUMMIT_BUCKET(maxColorAttachmentBytesPerSample)
++    SUMMIT_BUCKET(maxComputeWorkgroupStorageSize) SUMMIT_BUCKET(maxComputeInvocationsPerWorkgroup)
++    SUMMIT_BUCKET(maxComputeWorkgroupSizeX) SUMMIT_BUCKET(maxComputeWorkgroupSizeY) SUMMIT_BUCKET(maxComputeWorkgroupSizeZ)
++    SUMMIT_BUCKET(maxComputeWorkgroupsPerDimension) SUMMIT_BUCKET(maxStorageBuffersInFragmentStage)
++    SUMMIT_BUCKET(maxStorageTexturesInFragmentStage) SUMMIT_BUCKET(maxStorageBuffersInVertexStage)
++    SUMMIT_BUCKET(maxStorageTexturesInVertexStage)
++#undef SUMMIT_BUCKET
++    result.minUniformBufferOffsetAlignment = std::max(limits.minUniformBufferOffsetAlignment, defaults.minUniformBufferOffsetAlignment);
++    result.minStorageBufferOffsetAlignment = std::max(limits.minStorageBufferOffsetAlignment, defaults.minStorageBufferOffsetAlignment);
++    return result;
++}
++
++// Subgroup sizes: the widest range any GPU has (4 to 128), which code
++// written against the bounds handles on every GPU.
 +GPUAdapter::GPUAdapter(Ref<WebGPU::Adapter>&& backing, Ref<WebGPUIntegration>&& gpu, bool hidesInfo)
 +    : m_hidesInfo(hidesInfo)
 +    , m_backing(WTF::move(backing))
 +    , m_gpu(WTF::move(gpu))
 +    , m_adapterInfo(m_backing->info())
-+    , m_features(GPUSupportedFeatures::create(m_backing->features()))
-+    , m_limits(GPUSupportedLimits::create(WebGPUSupportedLimits::create(m_backing->limits())))
-+    , m_info(GPUAdapterInfo::create(infoName(), m_adapterInfo.subgroupMinSize, m_adapterInfo.subgroupMaxSize))
++    , m_features(GPUSupportedFeatures::create(hidesInfo ? commonFeaturesSummit(m_backing->features()) : m_backing->features()))
++    , m_limits(GPUSupportedLimits::create(WebGPUSupportedLimits::create(hidesInfo ? bucketedLimitsSummit(m_backing->limits()) : m_backing->limits())))
++    , m_info(GPUAdapterInfo::create(infoName(), hidesInfo ? 4 : m_adapterInfo.subgroupMinSize, hidesInfo ? 128 : m_adapterInfo.subgroupMaxSize))
 +{
 +}
 +#endif
@@ -13159,7 +13292,7 @@ index 438bb27707f02f39b65e4b61cf129d1ecb9010ec..aec860b76c15f79c006aed8a841b3484
  Ref<GPUSupportedFeatures> GPUAdapter::features() const
  {
      return m_features;
-@@ -299,7 +312,13 @@ void GPUAdapter::requestDevice(ScriptExecutionContext& scriptExecutionContext, c
+@@ -299,7 +374,13 @@ void GPUAdapter::requestDevice(ScriptExecutionContext& scriptExecutionContext, c
                  promise.reject(Exception(ExceptionCode::OperationError));
              else {
                  auto queueLabel = deviceDescriptor->defaultQueue.label;
@@ -13206,7 +13339,7 @@ index 0337c9f106c828c752a7435f646b86e059270954..6e658be20d2581d190561e023d872542
      const Ref<::WebGPU::Adapter> m_backing;
      // The root, which has the commands that take WebCore sources.
 diff --git a/Source/WebCore/Modules/WebGPU/GPUBuffer.cpp b/Source/WebCore/Modules/WebGPU/GPUBuffer.cpp
-index dc6e77a5b835147a9656d0841ca428d46e8f8665..21d61ee8bd84897c089874c7fb22cf37c0e2de15 100644
+index dc6e77a5b835147a9656d0841ca428d46e8f8665..9637d2ca8ac7c60295ee6f0a4b5f5e87bddfaf4d 100644
 --- a/Source/WebCore/Modules/WebGPU/GPUBuffer.cpp
 +++ b/Source/WebCore/Modules/WebGPU/GPUBuffer.cpp
 @@ -28,6 +28,11 @@
@@ -13221,7 +13354,7 @@ index dc6e77a5b835147a9656d0841ca428d46e8f8665..21d61ee8bd84897c089874c7fb22cf37
  #include "JSDOMConvertNull.h"
  #include "JSDOMPromiseDeferred.h"
  #include "JSGPUBufferMapState.h"
-@@ -223,6 +228,20 @@ ExceptionOr<Ref<JSC::ArrayBuffer>> GPUBuffer::getMappedRange(GPUSize64 offset, s
+@@ -223,6 +228,24 @@ ExceptionOr<Ref<JSC::ArrayBuffer>> GPUBuffer::getMappedRange(GPUSize64 offset, s
      if (!result)
          return Exception { ExceptionCode::OperationError, "getMappedRange failed"_s };
  
@@ -13232,8 +13365,12 @@ index dc6e77a5b835147a9656d0841ca428d46e8f8665..21d61ee8bd84897c089874c7fb22cf37
 +    if (m_holdsTexturePixels && result->byteLength()) {
 +        if (RefPtr device = m_device.get()) {
 +            if (RefPtr context = device->scriptExecutionContext(); context && context->noiseInjectionPolicies().contains(NoiseInjectionPolicy::Minimal)) {
-+                if (auto salt = context->noiseInjectionHashSalt())
-+                    CanvasNoiseInjection::addReadbackNoise(result->mutableSpan(), *salt);
++                if (auto salt = context->noiseInjectionHashSalt()) {
++                    if (m_texturePixelElement)
++                        CanvasNoiseInjection::addReadbackNoise(result->mutableSpan(), static_cast<ReadbackElement>(*m_texturePixelElement), *salt, offset);
++                    else
++                        CanvasNoiseInjection::addReadbackNoise(result->mutableSpan(), *salt);
++                }
 +            }
 +        }
 +    }
@@ -13243,54 +13380,100 @@ index dc6e77a5b835147a9656d0841ca428d46e8f8665..21d61ee8bd84897c089874c7fb22cf37
  }
  
 diff --git a/Source/WebCore/Modules/WebGPU/GPUBuffer.h b/Source/WebCore/Modules/WebGPU/GPUBuffer.h
-index 5e83c9dd7329e698e5d9e0fe280f65cbc199305d..54332ebcc39041482089d3101a3424204d454b1e 100644
+index 5e83c9dd7329e698e5d9e0fe280f65cbc199305d..92357134487fcb8dde68527908db93fb82977789 100644
 --- a/Source/WebCore/Modules/WebGPU/GPUBuffer.h
 +++ b/Source/WebCore/Modules/WebGPU/GPUBuffer.h
-@@ -51,6 +51,11 @@ template<typename> class ExceptionOr;
+@@ -51,6 +51,14 @@ template<typename> class ExceptionOr;
  
  class GPUBuffer : public RefCountedAndCanMakeWeakPtr<GPUBuffer> {
  public:
 +#if USE(SUMMIT)
-+    // Fingerprinting protection (Summit #322): an 8-bit RGBA or BGRA
-+    // texture was copied into this buffer, so its mapped reads get noise.
-+    void setHoldsTexturePixels() { m_holdsTexturePixels = true; }
++    // Fingerprinting protection (Summit #322, #464): a texture was copied
++    // into this buffer, so its mapped reads get noise; element is its
++    // ReadbackElement, none for 8-bit RGBA or BGRA.
++    void setHoldsTexturePixels(std::optional<uint8_t> element = std::nullopt) { m_holdsTexturePixels = true; m_texturePixelElement = element; }
++    bool holdsTexturePixels() const { return m_holdsTexturePixels; }
++    std::optional<uint8_t> texturePixelElement() const { return m_texturePixelElement; }
 +#endif
      static Ref<GPUBuffer> create(Ref<::WebGPU::Buffer>&& backing, size_t bufferSize, GPUBufferUsageFlags usage, bool mappedAtCreation, String&& label, GPUDevice& device)
      {
          return adoptRef(*new GPUBuffer(WTF::move(backing), bufferSize, usage, mappedAtCreation, WTF::move(label), device));
-@@ -108,6 +113,9 @@ private:
+@@ -108,6 +116,10 @@ private:
      bool m_destroyed { false };
      bool m_mappedAtCreation { false };
      std::atomic<size_t> m_memoryCost { 0 }; // Atomic, accessed from arbitrary thread by GC.
 +#if USE(SUMMIT)
 +    bool m_holdsTexturePixels { false };
++    std::optional<uint8_t> m_texturePixelElement;
 +#endif
  };
  
  }
 diff --git a/Source/WebCore/Modules/WebGPU/GPUCommandEncoder.cpp b/Source/WebCore/Modules/WebGPU/GPUCommandEncoder.cpp
-index 1ba2e2f52b0e7b12b13dae32173667044cd71fe5..e243276c5e35b282202c51da2f38ce1451f5088c 100644
+index 1ba2e2f52b0e7b12b13dae32173667044cd71fe5..5b3879e95ae8bda270cdc6768f6b7bc04d9638c2 100644
 --- a/Source/WebCore/Modules/WebGPU/GPUCommandEncoder.cpp
 +++ b/Source/WebCore/Modules/WebGPU/GPUCommandEncoder.cpp
-@@ -31,6 +31,7 @@
+@@ -31,6 +31,10 @@
  #include "GPUCommandBuffer.h"
  #include "GPUDevice.h"
  #include "GPUQuerySet.h"
 +#include "GPUTexture.h"
++#if USE(SUMMIT)
++#include "CanvasNoiseInjection.h"
++#endif
  #include <wtf/Borrow.h>
  
  namespace WebCore {
-@@ -138,6 +139,18 @@ void GPUCommandEncoder::copyTextureToBuffer(
+@@ -122,6 +126,11 @@ void GPUCommandEncoder::copyBufferToBuffer(
+     std::optional<GPUSize64> size)
+ {
+     protect(backing())->copyBufferToBuffer(source.backing(), sourceOffset, destination.backing(), destinationOffset, size.value_or(sourceOffset < source.size() ? source.size() - sourceOffset : 0u));
++#if USE(SUMMIT)
++    // Texture pixels keep their noise when copied to another buffer (#464).
++    if (source.holdsTexturePixels())
++        destination.setHoldsTexturePixels(source.texturePixelElement());
++#endif
+ }
+ 
+ void GPUCommandEncoder::copyBufferToTexture(
+@@ -138,6 +147,45 @@ void GPUCommandEncoder::copyTextureToBuffer(
      const GPUExtent3D& copySize)
  {
      protect(backing())->copyTextureToBuffer(source.convertToBacking(), destination.convertToBacking(), convertToBacking(copySize));
 +#if USE(SUMMIT)
++    // Every format a texture can be copied out in (#464); compressed
++    // formats are left exact.
++    auto element = [](ReadbackElement element) { return std::optional<uint8_t> { static_cast<uint8_t>(element) }; };
 +    switch (source.texture->format()) {
 +    case GPUTextureFormat::Rgba8unorm:
 +    case GPUTextureFormat::Rgba8unormSRGB:
 +    case GPUTextureFormat::Bgra8unorm:
 +    case GPUTextureFormat::Bgra8unormSRGB:
 +        destination.buffer->setHoldsTexturePixels();
++        break;
++    case GPUTextureFormat::R8unorm: case GPUTextureFormat::R8snorm: case GPUTextureFormat::R8uint: case GPUTextureFormat::R8sint:
++    case GPUTextureFormat::Rg8unorm: case GPUTextureFormat::Rg8snorm: case GPUTextureFormat::Rg8uint: case GPUTextureFormat::Rg8sint:
++    case GPUTextureFormat::Rgba8snorm: case GPUTextureFormat::Rgba8uint: case GPUTextureFormat::Rgba8sint:
++    case GPUTextureFormat::Stencil8:
++        destination.buffer->setHoldsTexturePixels(element(ReadbackElement::Byte));
++        break;
++    case GPUTextureFormat::R16unorm: case GPUTextureFormat::R16snorm: case GPUTextureFormat::R16uint: case GPUTextureFormat::R16sint:
++    case GPUTextureFormat::Rg16unorm: case GPUTextureFormat::Rg16snorm: case GPUTextureFormat::Rg16uint: case GPUTextureFormat::Rg16sint:
++    case GPUTextureFormat::Rgba16unorm: case GPUTextureFormat::Rgba16snorm: case GPUTextureFormat::Rgba16uint: case GPUTextureFormat::Rgba16sint:
++    case GPUTextureFormat::Depth16unorm:
++        destination.buffer->setHoldsTexturePixels(element(ReadbackElement::Short));
++        break;
++    case GPUTextureFormat::R16float: case GPUTextureFormat::Rg16float: case GPUTextureFormat::Rgba16float:
++        destination.buffer->setHoldsTexturePixels(element(ReadbackElement::Half));
++        break;
++    case GPUTextureFormat::R32float: case GPUTextureFormat::Rg32float: case GPUTextureFormat::Rgba32float:
++    case GPUTextureFormat::Depth32float: case GPUTextureFormat::Depth32floatStencil8:
++        destination.buffer->setHoldsTexturePixels(element(ReadbackElement::Float));
++        break;
++    case GPUTextureFormat::R32uint: case GPUTextureFormat::R32sint: case GPUTextureFormat::Rg32uint: case GPUTextureFormat::Rg32sint:
++    case GPUTextureFormat::Rgba32uint: case GPUTextureFormat::Rgba32sint:
++    case GPUTextureFormat::Rgb9e5ufloat: case GPUTextureFormat::Rgb10a2uint: case GPUTextureFormat::Rgb10a2unorm: case GPUTextureFormat::Rg11b10ufloat:
++        destination.buffer->setHoldsTexturePixels(element(ReadbackElement::Int));
 +        break;
 +    default:
 +        break;
@@ -13535,6 +13718,21 @@ index c4793687ab376298ecbab3c6e63721da469f70c3..a29db149ea87952d7d26e39954a82c00
              RefPtr document = pendingActivity->object().document();
              if (result.hasException()) {
                  pendingActivity->object().m_error = result.releaseException();
+diff --git a/Source/WebCore/Modules/fetch/LocalNetworkAccess.h b/Source/WebCore/Modules/fetch/LocalNetworkAccess.h
+index c2c83063476585b2eaa21c01d86ab149169a30a0..0c0ff6dad4b819bb7181e304b4ce4438f58767ad 100644
+--- a/Source/WebCore/Modules/fetch/LocalNetworkAccess.h
++++ b/Source/WebCore/Modules/fetch/LocalNetworkAccess.h
+@@ -41,7 +41,9 @@ struct ClientOrigin;
+ // would block nearly every cross-origin subresource, so the check is skipped instead.
+ constexpr bool canDetermineConnectionAddressSpace()
+ {
+-#if PLATFORM(COCOA) || USE(SOUP)
++#if PLATFORM(COCOA) || USE(SOUP) || (PLATFORM(HAIKU) && USE(SUMMIT))
++    // Summit's curl backend reports it from the connection's address
++    // (ResourceResponseCurl.cpp, #340).
+     return true;
+ #else
+     return false;
 diff --git a/Source/WebCore/Modules/identity/CredentialRequestCoordinator.cpp b/Source/WebCore/Modules/identity/CredentialRequestCoordinator.cpp
 index 54df5218f4f96d410b8d5a2ec103087912cd0356..1a7be37af56a6ae6fee4989f940e5641b9f8df16 100644
 --- a/Source/WebCore/Modules/identity/CredentialRequestCoordinator.cpp
@@ -14040,6 +14238,34 @@ index 1f428e33440376ad0b2f5a3ba3e0c4c5f10f0f89..a25785b3e1d2c40bef70530cef689946
  
  #if PLATFORM(WPE) || PLATFORM(GTK)
      String m_jsonFilePath;
+diff --git a/Source/WebCore/Modules/mediastream/RTCController.cpp b/Source/WebCore/Modules/mediastream/RTCController.cpp
+index 34eeb2231c26c6efa22a51c906da74975c06f9e9..644a008ea3bf5fb022dce1d66696e19b21233411 100644
+--- a/Source/WebCore/Modules/mediastream/RTCController.cpp
++++ b/Source/WebCore/Modules/mediastream/RTCController.cpp
+@@ -31,6 +31,10 @@
+ #include "RTCNetworkManager.h"
+ #include "RTCPeerConnection.h"
+ #include "WebRTCProvider.h"
++#if USE(SUMMIT)
++#include "Document.h"
++#include "Settings.h"
++#endif
+ 
+ #if USE(LIBWEBRTC)
+ #include "LibWebRTCLogSink.h"
+@@ -115,6 +119,12 @@ void RTCController::disableICECandidateFilteringForDocument(Document& document)
+ {
+     if (!WebRTCProvider::webRTCAvailable())
+         return;
++#if USE(SUMMIT)
++    // WebRTC IP handling policy "public address only" or "relay only"
++    // (#339): host addresses stay hidden after camera or microphone access.
++    if (document.settings().webRTCIPHandlingPolicySummit() >= 2)
++        return;
++#endif
+ 
+     if (RefPtr networkManager = document.rtcNetworkManager())
+         networkManager->setICECandidateFiltering(false);
 diff --git a/Source/WebCore/Modules/mediastream/RTCEncodedAudioFrame.cpp b/Source/WebCore/Modules/mediastream/RTCEncodedAudioFrame.cpp
 index 04d105e4800d0c299bd6577b277c4f578f690773..4bb42bd69770567b4730d3548f4b29cedec7c4c9 100644
 --- a/Source/WebCore/Modules/mediastream/RTCEncodedAudioFrame.cpp
@@ -15594,10 +15820,22 @@ index 6a9c7864add53e69952566785f5c2e47f30214b4..8a74220247fb931f07f11e5671da4a07
      const RefPtr<LibWebRTCIceTransportBackendObserver> m_observer;
  };
 diff --git a/Source/WebCore/Modules/mediastream/libwebrtc/LibWebRTCMediaEndpoint.cpp b/Source/WebCore/Modules/mediastream/libwebrtc/LibWebRTCMediaEndpoint.cpp
-index 2633274905f6f16a3e48fbb0229fa934d25099b7..f72e22984b330dcbb46cf97c0616ee5fab73fe48 100644
+index 2633274905f6f16a3e48fbb0229fa934d25099b7..eb7c1c6a7242fa6ccfea523f04daf6add2547df1 100644
 --- a/Source/WebCore/Modules/mediastream/libwebrtc/LibWebRTCMediaEndpoint.cpp
 +++ b/Source/WebCore/Modules/mediastream/libwebrtc/LibWebRTCMediaEndpoint.cpp
-@@ -187,22 +187,6 @@ bool LibWebRTCMediaEndpoint::isNegotiationNeeded(uint32_t eventId) const
+@@ -159,6 +159,11 @@ bool LibWebRTCMediaEndpoint::setConfiguration(webrtc::PeerConnectionInterface::R
+ 
+     auto oldConfiguration = m_backend->GetConfiguration();
+     configuration.certificates = oldConfiguration.certificates;
++#if USE(SUMMIT)
++    // Relay only stays relay only (the WebRTC IP handling policy, #339).
++    if (oldConfiguration.type == webrtc::PeerConnectionInterface::kRelay)
++        configuration.type = webrtc::PeerConnectionInterface::kRelay;
++#endif
+     return m_backend->SetConfiguration(WTF::move(configuration)).ok();
+ }
+ 
+@@ -187,22 +192,6 @@ bool LibWebRTCMediaEndpoint::isNegotiationNeeded(uint32_t eventId) const
      return !m_isStopped ? m_backend->ShouldFireNegotiationNeededEvent(eventId) : false;
  }
  
@@ -15620,7 +15858,7 @@ index 2633274905f6f16a3e48fbb0229fa934d25099b7..f72e22984b330dcbb46cf97c0616ee5f
  void LibWebRTCMediaEndpoint::doSetLocalDescription(const RTCSessionDescription* description)
  {
      ASSERT(m_backend);
-@@ -213,7 +197,7 @@ void LibWebRTCMediaEndpoint::doSetLocalDescription(const RTCSessionDescription*
+@@ -213,7 +202,7 @@ void LibWebRTCMediaEndpoint::doSetLocalDescription(const RTCSessionDescription*
      }
  
      webrtc::SdpParseError error;
@@ -15629,7 +15867,7 @@ index 2633274905f6f16a3e48fbb0229fa934d25099b7..f72e22984b330dcbb46cf97c0616ee5f
  
      if (!sessionDescription) {
          protect(m_peerConnectionBackend)->setLocalDescriptionFailed(Exception { ExceptionCode::OperationError, fromStdString(error.description) });
-@@ -234,7 +218,7 @@ void LibWebRTCMediaEndpoint::doSetRemoteDescription(const RTCSessionDescription&
+@@ -234,7 +223,7 @@ void LibWebRTCMediaEndpoint::doSetRemoteDescription(const RTCSessionDescription&
      ASSERT(!m_isStopped);
  
      webrtc::SdpParseError error;
@@ -22049,12 +22287,12 @@ index 0000000000000000000000000000000000000000..30e37fcd4f62c1fee5cac92c9966fe67
 +#endif
 diff --git a/Source/WebCore/Modules/webbluetooth/Bluetooth.idl b/Source/WebCore/Modules/webbluetooth/Bluetooth.idl
 new file mode 100644
-index 0000000000000000000000000000000000000000..c2025e38f90e83426e2d1d3eec4759a0e7e841bd
+index 0000000000000000000000000000000000000000..a09f0511e772e148fc7b61c9b37f34ebbe5b5d5d
 --- /dev/null
 +++ b/Source/WebCore/Modules/webbluetooth/Bluetooth.idl
 @@ -0,0 +1,11 @@
 +/* Copyright (C) 2026 Summit contributors. SPDX-License-Identifier: BSD-2-Clause */
-+[Conditional=WEB_BLUETOOTH, Exposed=Window, SecureContext, ActiveDOMObject]
++[Conditional=WEB_BLUETOOTH, EnabledBySetting=WebBluetoothEnabled, Exposed=Window, SecureContext, ActiveDOMObject]
 +interface Bluetooth : EventTarget {
 +    Promise<boolean> getAvailability();
 +    attribute EventHandler onavailabilitychanged;
@@ -22939,12 +23177,12 @@ index 0000000000000000000000000000000000000000..4c08a1563de82819d270741abc3bb7f3
 +};
 diff --git a/Source/WebCore/Modules/webbluetooth/Navigator+Bluetooth.idl b/Source/WebCore/Modules/webbluetooth/Navigator+Bluetooth.idl
 new file mode 100644
-index 0000000000000000000000000000000000000000..67f3798d65d2703b22fda36245d4825a800ea4c4
+index 0000000000000000000000000000000000000000..cb40d3f25016c3f7b07e274a48618a8264a79069
 --- /dev/null
 +++ b/Source/WebCore/Modules/webbluetooth/Navigator+Bluetooth.idl
 @@ -0,0 +1,4 @@
 +/* Copyright (C) 2026 Summit contributors. SPDX-License-Identifier: BSD-2-Clause */
-+[Conditional=WEB_BLUETOOTH] partial interface Navigator {
++[Conditional=WEB_BLUETOOTH, EnabledBySetting=WebBluetoothEnabled] partial interface Navigator {
 +    [SecureContext, SameObject] readonly attribute Bluetooth bluetooth;
 +};
 diff --git a/Source/WebCore/Modules/webbluetooth/RequestDeviceOptions.h b/Source/WebCore/Modules/webbluetooth/RequestDeviceOptions.h
@@ -23365,12 +23603,12 @@ index 0000000000000000000000000000000000000000..d92d43db381c0e34685a9b6358b3c7d7
 +#endif
 diff --git a/Source/WebCore/Modules/webhid/HID.idl b/Source/WebCore/Modules/webhid/HID.idl
 new file mode 100644
-index 0000000000000000000000000000000000000000..9840ee4a21d9b194ba14c2db7f9a7ceba16fd4c1
+index 0000000000000000000000000000000000000000..e86b3a76971e7fb18e6cc8c7ed12dfb6b58d3eed
 --- /dev/null
 +++ b/Source/WebCore/Modules/webhid/HID.idl
 @@ -0,0 +1,8 @@
 +/* Copyright (C) 2026 Summit contributors. SPDX-License-Identifier: BSD-2-Clause */
-+[Conditional=WEBUSB, Exposed=Window, SecureContext, ActiveDOMObject]
++[Conditional=WEBUSB, EnabledBySetting=WebHIDEnabled, Exposed=Window, SecureContext, ActiveDOMObject]
 +interface HID : EventTarget {
 +    attribute EventHandler onconnect;
 +    attribute EventHandler ondisconnect;
@@ -23868,13 +24106,13 @@ index 0000000000000000000000000000000000000000..47e31ff0077ca65d7ba95f8f2234fe4d
 +};
 diff --git a/Source/WebCore/Modules/webhid/Navigator+HID.idl b/Source/WebCore/Modules/webhid/Navigator+HID.idl
 new file mode 100644
-index 0000000000000000000000000000000000000000..8366de63811528120da6ed4ae7133e3d594432b8
+index 0000000000000000000000000000000000000000..936e6889a985bf2b0bbd9515846024d66bd1e016
 --- /dev/null
 +++ b/Source/WebCore/Modules/webhid/Navigator+HID.idl
 @@ -0,0 +1,6 @@
 +/* Copyright (C) 2026 Summit contributors. SPDX-License-Identifier: BSD-2-Clause */
 +// WebHID (https://wicg.github.io/webhid/) shares the native USB broker.
-+[Conditional=WEBUSB]
++[Conditional=WEBUSB, EnabledBySetting=WebHIDEnabled]
 +partial interface Navigator {
 +    [SecureContext, SameObject] readonly attribute HID hid;
 +};
@@ -23905,12 +24143,12 @@ index 370d73c707c8b34bf0c6e9f8b4b8e8b82597c353..86c6fe70080f9d0d1ebaa4c65e8de459
      }
 diff --git a/Source/WebCore/Modules/webusb/Navigator+USB.idl b/Source/WebCore/Modules/webusb/Navigator+USB.idl
 new file mode 100644
-index 0000000000000000000000000000000000000000..5317e62f9b5e744486d130bdcfab2cdbdcde8532
+index 0000000000000000000000000000000000000000..8c1d0ac4baf5a83835b37aedb54dd1a9323a3f5d
 --- /dev/null
 +++ b/Source/WebCore/Modules/webusb/Navigator+USB.idl
 @@ -0,0 +1,5 @@
 +/* Copyright (C) 2026 Summit contributors. SPDX-License-Identifier: BSD-2-Clause */
-+[Conditional=WEBUSB]
++[Conditional=WEBUSB, EnabledBySetting=WebUSBEnabled]
 +partial interface Navigator {
 +    [SecureContext, SameObject] readonly attribute USB usb;
 +};
@@ -24241,12 +24479,12 @@ index 0000000000000000000000000000000000000000..e0686525a32746eae64d661a28beea16
 +#endif
 diff --git a/Source/WebCore/Modules/webusb/USB.idl b/Source/WebCore/Modules/webusb/USB.idl
 new file mode 100644
-index 0000000000000000000000000000000000000000..45c1587d0ec42502028331aa3b979d00b389cf35
+index 0000000000000000000000000000000000000000..0e6565007aa686bf90edcc77b75757a4eb691dc1
 --- /dev/null
 +++ b/Source/WebCore/Modules/webusb/USB.idl
 @@ -0,0 +1,8 @@
 +/* Copyright (C) 2026 Summit contributors. SPDX-License-Identifier: BSD-2-Clause */
-+[Conditional=WEBUSB, Exposed=Window, SecureContext, ActiveDOMObject]
++[Conditional=WEBUSB, EnabledBySetting=WebUSBEnabled, Exposed=Window, SecureContext, ActiveDOMObject]
 +interface USB : EventTarget {
 +    attribute EventHandler onconnect;
 +    attribute EventHandler ondisconnect;
@@ -33706,10 +33944,18 @@ index cc3d5d80a5b71f4e5a650878d09d83e009b90385..464a3d92feb533d6eee5dbf1d4ba0335
  
      RefPtr<ImageBuffer> createImageForNoiseInjection() const;
 diff --git a/Source/WebCore/html/CanvasNoiseInjection.cpp b/Source/WebCore/html/CanvasNoiseInjection.cpp
-index 5783cb619fa542ed04c8f58b879f8f00a5f384cd..2e5c739a427a62081694d18a7cd38dadff7b309e 100644
+index 5783cb619fa542ed04c8f58b879f8f00a5f384cd..afb5e659b118b9b8d4c0f5b4ea81ae9a2b5585fb 100644
 --- a/Source/WebCore/html/CanvasNoiseInjection.cpp
 +++ b/Source/WebCore/html/CanvasNoiseInjection.cpp
-@@ -247,6 +247,43 @@ NODELETE static void adjustNeighborColorBounds(std::array<int, 4>& neighborColor
+@@ -31,6 +31,7 @@
+ #include "PixelBuffer.h"
+ #include "TypedArrayPixelBuffer.h"
+ #include <algorithm>
++#include <cstring>
+ 
+ namespace WebCore {
+ 
+@@ -247,6 +248,43 @@ NODELETE static void adjustNeighborColorBounds(std::array<int, 4>& neighborColor
      neighborColor2[3] = alphaUpperBound;
  }
  
@@ -33753,7 +33999,7 @@ index 5783cb619fa542ed04c8f58b879f8f00a5f384cd..2e5c739a427a62081694d18a7cd38dad
  bool CanvasNoiseInjection::postProcessPixelBufferResults(PixelBuffer& pixelBuffer, NoiseInjectionHashSalt salt) const
  {
      ASSERT(pixelBuffer.format().pixelFormat == PixelFormat::RGBA8);
-@@ -259,7 +296,22 @@ bool CanvasNoiseInjection::postProcessPixelBufferResults(PixelBuffer& pixelBuffe
+@@ -259,7 +297,22 @@ bool CanvasNoiseInjection::postProcessPixelBufferResults(PixelBuffer& pixelBuffe
      if (!salt)
          return true;
  
@@ -33776,7 +34022,7 @@ index 5783cb619fa542ed04c8f58b879f8f00a5f384cd..2e5c739a427a62081694d18a7cd38dad
          auto& redChannel = bytes[i];
          auto& greenChannel = bytes[i + 1];
          auto& blueChannel = bytes[i + 2];
-@@ -269,6 +321,13 @@ bool CanvasNoiseInjection::postProcessPixelBufferResults(PixelBuffer& pixelBuffe
+@@ -269,6 +322,13 @@ bool CanvasNoiseInjection::postProcessPixelBufferResults(PixelBuffer& pixelBuffe
          if (!alphaChannel)
              continue;
  
@@ -33790,7 +34036,7 @@ index 5783cb619fa542ed04c8f58b879f8f00a5f384cd..2e5c739a427a62081694d18a7cd38dad
          const auto clampedColorComponentOffset = [](int colorComponentOffset, int originalComponentValue, int minValue, int maxValue) {
              if (originalComponentValue > maxValue)
                  maxValue = 255;
-@@ -314,4 +373,34 @@ bool CanvasNoiseInjection::postProcessPixelBufferResults(PixelBuffer& pixelBuffe
+@@ -314,4 +374,89 @@ bool CanvasNoiseInjection::postProcessPixelBufferResults(PixelBuffer& pixelBuffe
      return wasPixelBufferModified;
  }
  
@@ -33814,6 +34060,61 @@ index 5783cb619fa542ed04c8f58b879f8f00a5f384cd..2e5c739a427a62081694d18a7cd38dad
 +    }
 +}
 +
++void CanvasNoiseInjection::addReadbackNoise(std::span<uint8_t> bytes, ReadbackElement element, NoiseInjectionHashSalt salt, uint64_t firstByteOffset)
++{
++    if (!salt)
++        return;
++    size_t size = 1;
++    switch (element) {
++    case ReadbackElement::Byte: size = 1; break;
++    case ReadbackElement::Short: case ReadbackElement::Half: size = 2; break;
++    case ReadbackElement::Int: case ReadbackElement::Float: size = 4; break;
++    }
++    // Whole elements only, at their places in the buffer read.
++    size_t start = (size - firstByteOffset % size) % size;
++    for (size_t i = start; i + size <= bytes.size(); i += size) {
++        uint32_t value = 0;
++        std::memcpy(&value, bytes.data() + i, size);
++        if (!value)
++            continue;
++        unsigned hash = computeHash(salt, (firstByteOffset + i) / size, value);
++        if (hash & 15)
++            continue;
++        bool down = hash & 0x100;
++        switch (element) {
++        case ReadbackElement::Byte:
++        case ReadbackElement::Short:
++        case ReadbackElement::Int: {
++            uint32_t maximum = size == 4 ? 0xffffffffu : (1u << (8 * size)) - 1;
++            value = (value == maximum || down) ? value - 1 : value + 1;
++            break;
++        }
++        case ReadbackElement::Half: {
++            // Not infinities or NaNs (exponent all ones); zero was skipped.
++            if ((value & 0x7c00) == 0x7c00)
++                continue;
++            uint32_t changed = down && (value & 0x7fff) > 1 ? value - 1 : value + 1;
++            if ((changed & 0x7c00) == 0x7c00)
++                continue;
++            value = changed;
++            break;
++        }
++        case ReadbackElement::Float: {
++            if ((value & 0x7f800000) == 0x7f800000 || !(value & 0x7fffffff))
++                continue;
++            // The tenth bit of the mantissa: 1/1024 of the value.
++            constexpr uint32_t step = 1u << 13;
++            uint32_t changed = down && (value & 0x7fffffff) > step ? value - step : value + step;
++            if ((changed & 0x7f800000) == 0x7f800000)
++                continue;
++            value = changed;
++            break;
++        }
++        }
++        std::memcpy(bytes.data() + i, &value, size);
++    }
++}
++
 +float CanvasNoiseInjection::measurementNoiseFactor(NoiseInjectionHashSalt salt)
 +{
 +    if (!salt)
@@ -33826,7 +34127,7 @@ index 5783cb619fa542ed04c8f58b879f8f00a5f384cd..2e5c739a427a62081694d18a7cd38dad
 +
  } // namespace WebCore
 diff --git a/Source/WebCore/html/CanvasNoiseInjection.h b/Source/WebCore/html/CanvasNoiseInjection.h
-index a2a0cf0a69d1cea0a954c916078d7a0e18be3959..14ab3bf323a57747e4d46e5588284a85ef6602e2 100644
+index a2a0cf0a69d1cea0a954c916078d7a0e18be3959..1d2158ba33ebe54ec9ea01d9dde54f018fe261cc 100644
 --- a/Source/WebCore/html/CanvasNoiseInjection.h
 +++ b/Source/WebCore/html/CanvasNoiseInjection.h
 @@ -26,6 +26,7 @@
@@ -33837,7 +34138,19 @@ index a2a0cf0a69d1cea0a954c916078d7a0e18be3959..14ab3bf323a57747e4d46e5588284a85
  
  namespace WebCore {
  
-@@ -43,6 +44,17 @@ public:
+@@ -34,6 +35,11 @@ class ImageBuffer;
+ class PixelBuffer;
+ 
+ enum class CanvasNoiseInjectionPostProcessArea : bool { DirtyRect, FullBuffer };
++#if USE(SUMMIT)
++// The element a read-back is made of (Summit #464): 8-, 16- and 32-bit
++// integers (packed formats too) and half and single floats.
++enum class ReadbackElement : uint8_t { Byte, Short, Int, Half, Float };
++#endif
+ using NoiseInjectionHashSalt = uint64_t;
+ 
+ class CanvasNoiseInjection {
+@@ -43,6 +49,23 @@ public:
      NODELETE void updateDirtyRect(const IntRect&);
      NODELETE void clearDirtyRect();
      bool haveDirtyRects() const { return !m_postProcessDirtyRect.isEmpty(); }
@@ -33849,6 +34162,12 @@ index a2a0cf0a69d1cea0a954c916078d7a0e18be3959..14ab3bf323a57747e4d46e5588284a85
 +    // the same result for a salt; transparent pixels never change. Cheap
 +    // enough for large reads (a hash a pixel), unlike the 2D canvas noise.
 +    static void addReadbackNoise(std::span<uint8_t> rgba, NoiseInjectionHashSalt);
++    // The same for any format (#464): about one non-zero element in
++    // sixteen changes by one step, the lowest bit of an integer and about
++    // 1/1000 of a float's value, so that rounding the result cannot take it
++    // all out. firstByteOffset is where the bytes start in the buffer or
++    // image read, so that the same element gets the same noise in every read.
++    static void addReadbackNoise(std::span<uint8_t> bytes, ReadbackElement, NoiseInjectionHashSalt, uint64_t firstByteOffset = 0);
 +    // A factor near 1 (within 0.003 %) for text measurements of a salt.
 +    static float measurementNoiseFactor(NoiseInjectionHashSalt);
 +#endif
@@ -35898,10 +36217,36 @@ index 261276a6e5e617b82e4c159c357d881dc61661d8..ba28a8853d1d21ed6cd7a09e48565537
      if (auto fontCascade = Style::resolveForUnresolvedFont(*unresolvedFont, WTF::move(fontDescription), context)) {
          ASSERT(context->cssFontSelector());
 diff --git a/Source/WebCore/html/canvas/WebGL2RenderingContext.cpp b/Source/WebCore/html/canvas/WebGL2RenderingContext.cpp
-index de6cca63570655ef705a4a31611590d9058adee1..a78028332a5bd480d603150d99ce2227c5f562d4 100644
+index de6cca63570655ef705a4a31611590d9058adee1..9a233c3e302d1631ee7667901583b02a1d8a98b4 100644
 --- a/Source/WebCore/html/canvas/WebGL2RenderingContext.cpp
 +++ b/Source/WebCore/html/canvas/WebGL2RenderingContext.cpp
-@@ -2659,6 +2659,10 @@ std::optional<WebGLExtensionAny> WebGL2RenderingContext::getExtension(const Stri
+@@ -583,6 +583,11 @@ void WebGL2RenderingContext::copyBufferSubData(GCGLenum readTarget, GCGLenum wri
+     }
+ 
+     protect(graphicsContextGL())->copyBufferSubData(readTarget, writeTarget, checkedReadOffset, checkedWriteOffset, checkedSize);
++#if USE(SUMMIT)
++    // Read-back pixels keep their noise when copied to another buffer (#464).
++    if (auto element = readBuffer->readbackElement())
++        writeBuffer->setReadbackElement(*element);
++#endif
+ }
+ 
+ void WebGL2RenderingContext::getBufferSubData(GCGLenum target, long long srcByteOffset, RefPtr<ArrayBufferView>&& dstData, uint64_t dstOffset, GCGLuint length)
+@@ -638,6 +643,13 @@ void WebGL2RenderingContext::getBufferSubData(GCGLenum target, long long srcByte
+ 
+     // FIXME: Coalesce multiple getBufferSubData() calls to use a single map() call
+     protect(graphicsContextGL())->getBufferSubData(target, srcByteOffset, dstData->mutableSpan().subspan(dstElementOffset * elementSize, copyLength * elementSize));
++#if USE(SUMMIT)
++    // Pixels readPixels put in this buffer (#464).
++    if (auto element = buffer->readbackElement()) {
++        if (auto salt = canvasBase().noiseInjectionSalt())
++            CanvasNoiseInjection::addReadbackNoise(dstData->mutableSpan().subspan(dstElementOffset * elementSize, copyLength * elementSize), static_cast<ReadbackElement>(*element), *salt, srcByteOffset);
++    }
++#endif
+ }
+ 
+ void WebGL2RenderingContext::bindFramebuffer(GCGLenum target, WebGLFramebuffer* buffer)
+@@ -2659,6 +2671,10 @@ std::optional<WebGLExtensionAny> WebGL2RenderingContext::getExtension(const Stri
  {
      if (isContextLost())
          return std::nullopt;
@@ -35912,7 +36257,7 @@ index de6cca63570655ef705a4a31611590d9058adee1..a78028332a5bd480d603150d99ce2227
  
      RefPtr executionContext = scriptExecutionContext();
      // When adding extensions that use enableDraftExtensions, add them to the webgl-draft-extensions-flag.js test.
-@@ -2773,6 +2777,9 @@ std::optional<Vector<String>> WebGL2RenderingContext::getSupportedExtensions()
+@@ -2773,6 +2789,9 @@ std::optional<Vector<String>> WebGL2RenderingContext::getSupportedExtensions()
      APPEND_IF_SUPPORTED("WEBGL_render_shared_exponent", WebGLRenderSharedExponent::supported(*context))
      APPEND_IF_SUPPORTED("WEBGL_stencil_texturing", WebGLStencilTexturing::supported(*context))
  
@@ -35922,6 +36267,110 @@ index de6cca63570655ef705a4a31611590d9058adee1..a78028332a5bd480d603150d99ce2227
      return result;
  }
  
+@@ -3174,6 +3193,55 @@ WebGLAny WebGL2RenderingContext::getParameter(GCGLenum pname)
+     if (isContextLost())
+         return nullptr;
+ 
++#if USE(SUMMIT)
++    // Fingerprinting protection (#465): WebGL 2's limits capped at common
++    // values (mostly the minimums WebGL 2 guarantees), as the WebGL 1
++    // limits are in WebGLRenderingContextBase::getParameter.
++    if (isFingerprintingProtectedSummit()) {
++        auto cap = [](GCGLint value, GCGLint maximum) -> WebGLAny { return std::min(value, maximum); };
++        auto cap64 = [](long long value, long long maximum) -> WebGLAny { return std::min(value, maximum); };
++        switch (pname) {
++        case GraphicsContextGL::MAX_3D_TEXTURE_SIZE:
++        case GraphicsContextGL::MAX_ARRAY_TEXTURE_LAYERS:
++            return cap(getIntParameter(pname), 2048);
++        case GraphicsContextGL::MAX_COLOR_ATTACHMENTS:
++            return cap(maxColorAttachments(), 8);
++        case GraphicsContextGL::MAX_DRAW_BUFFERS:
++            return cap(maxDrawBuffers(), 8);
++        case GraphicsContextGL::MAX_SAMPLES:
++            return cap(maxSamples(), 4);
++        case GraphicsContextGL::MAX_COMBINED_UNIFORM_BLOCKS:
++        case GraphicsContextGL::MAX_UNIFORM_BUFFER_BINDINGS:
++            return cap(getIntParameter(pname), 24);
++        case GraphicsContextGL::MAX_VERTEX_UNIFORM_BLOCKS:
++        case GraphicsContextGL::MAX_FRAGMENT_UNIFORM_BLOCKS:
++            return cap(getIntParameter(pname), 12);
++        case GraphicsContextGL::MAX_VARYING_COMPONENTS:
++        case GraphicsContextGL::MAX_FRAGMENT_INPUT_COMPONENTS:
++            return cap(getIntParameter(pname), 60);
++        case GraphicsContextGL::MAX_VERTEX_OUTPUT_COMPONENTS:
++        case GraphicsContextGL::MAX_TRANSFORM_FEEDBACK_INTERLEAVED_COMPONENTS:
++            return cap(getIntParameter(pname), 64);
++        case GraphicsContextGL::MAX_TRANSFORM_FEEDBACK_SEPARATE_ATTRIBS:
++        case GraphicsContextGL::MAX_TRANSFORM_FEEDBACK_SEPARATE_COMPONENTS:
++            return cap(getIntParameter(pname), 4);
++        case GraphicsContextGL::MAX_VERTEX_UNIFORM_COMPONENTS:
++        case GraphicsContextGL::MAX_FRAGMENT_UNIFORM_COMPONENTS:
++            return cap(getIntParameter(pname), 4096);
++        case GraphicsContextGL::MAX_ELEMENTS_INDICES:
++        case GraphicsContextGL::MAX_ELEMENTS_VERTICES:
++            return cap(getIntParameter(pname), 1048576);
++        case GraphicsContextGL::MAX_UNIFORM_BLOCK_SIZE:
++            return cap64(getInt64Parameter(pname), 65536);
++        case GraphicsContextGL::MAX_COMBINED_VERTEX_UNIFORM_COMPONENTS:
++        case GraphicsContextGL::MAX_COMBINED_FRAGMENT_UNIFORM_COMPONENTS:
++            return cap64(getInt64Parameter(pname), 4096 + 12 * 65536 / 4);
++        default:
++            break;
++        }
++    }
++#endif
++
+     switch (pname) {
+     case GraphicsContextGL::SHADING_LANGUAGE_VERSION:
+         return "WebGL GLSL ES 3.00"_str;
+@@ -3559,6 +3627,12 @@ void WebGL2RenderingContext::readPixels(GCGLint x, GCGLint y, GCGLsizei width, G
+         clearIfComposited(CallerTypeOther);
+     }
+ 
++#if USE(SUMMIT)
++    // Fingerprinting protection (#464): the buffer's pixels get the noise
++    // when the page reads them (getBufferSubData).
++    if (readbackNoiseSalt(width, height, isDefaultFramebufferBoundForRead()))
++        m_boundPixelPackBuffer->setReadbackElement(static_cast<uint8_t>(readbackElementForType(type)));
++#endif
+     auto restoreReadBinding = prepareDefaultFramebufferForReadIfBound(rect);
+     protect(graphicsContextGL())->readPixelsBufferObject(rect, format, type, offsetAndSkip.value(), m_packParameters.alignment, m_packParameters.rowLength);
+ }
+diff --git a/Source/WebCore/html/canvas/WebGLBuffer.h b/Source/WebCore/html/canvas/WebGLBuffer.h
+index a8dfaddba2c87e1e5dcb5bc5e2653ae2d814b62d..6554842838b0619f8ee6ff5e808eddf8ad819f35 100644
+--- a/Source/WebCore/html/canvas/WebGLBuffer.h
++++ b/Source/WebCore/html/canvas/WebGLBuffer.h
+@@ -28,6 +28,7 @@
+ #if ENABLE(WEBGL)
+ 
+ #include <WebCore/WebGLObject.h>
++#include <optional>
+ #include <wtf/RefPtr.h>
+ 
+ namespace JSC {
+@@ -47,6 +48,12 @@ public:
+     void didBind(GCGLenum target);
+     bool isUsable() const { return object() && !isDeleted(); }
+     bool isInitialized() const { return m_target; }
++#if USE(SUMMIT)
++    // Pixels were read into this buffer (PIXEL_PACK_BUFFER, Summit #464):
++    // their ReadbackElement, for the noise getBufferSubData adds.
++    std::optional<uint8_t> readbackElement() const { return m_readbackElement; }
++    void setReadbackElement(uint8_t element) { m_readbackElement = element; }
++#endif
+ private:
+     WebGLBuffer(WebGLRenderingContextBase&, PlatformGLObject);
+     WebGLBuffer();
+@@ -54,6 +61,9 @@ private:
+     void deleteObjectImpl(const AbstractLocker&, GraphicsContextGL*, PlatformGLObject) override;
+ 
+     GCGLenum m_target { 0 };
++#if USE(SUMMIT)
++    std::optional<uint8_t> m_readbackElement;
++#endif
+ };
+ 
+ inline void WebGLBuffer::didBind(GCGLenum target)
 diff --git a/Source/WebCore/html/canvas/WebGLRenderingContext.cpp b/Source/WebCore/html/canvas/WebGLRenderingContext.cpp
 index 02b7e08be26021d346c42ff30292e1c29f587dc3..2dcee2f3143d237de0aeca8d20dcbc9072217e18 100644
 --- a/Source/WebCore/html/canvas/WebGLRenderingContext.cpp
@@ -35948,7 +36397,7 @@ index 02b7e08be26021d346c42ff30292e1c29f587dc3..2dcee2f3143d237de0aeca8d20dcbc90
  }
  
 diff --git a/Source/WebCore/html/canvas/WebGLRenderingContextBase.cpp b/Source/WebCore/html/canvas/WebGLRenderingContextBase.cpp
-index ae30489bc640c6fd06977c247ed19457319e6f29..d99af04cfaa360bc8b667bcacbe40ef3a51e842a 100644
+index ae30489bc640c6fd06977c247ed19457319e6f29..c8cb10d9811d2b5f8c6a7e7ce103dc04745a7b34 100644
 --- a/Source/WebCore/html/canvas/WebGLRenderingContextBase.cpp
 +++ b/Source/WebCore/html/canvas/WebGLRenderingContextBase.cpp
 @@ -29,6 +29,8 @@
@@ -35984,15 +36433,86 @@ index ae30489bc640c6fd06977c247ed19457319e6f29..d99af04cfaa360bc8b667bcacbe40ef3
      willUpdateCanvasContents();
  }
  
-@@ -3145,6 +3151,36 @@ void WebGLRenderingContextBase::polygonOffset(GCGLfloat factor, GCGLfloat units)
+@@ -2051,6 +2057,50 @@ WebGLAny WebGLRenderingContextBase::getParameter(GCGLenum pname)
+     if (isContextLost())
+         return nullptr;
+ 
++#if USE(SUMMIT)
++    // Fingerprinting protection (Summit #465): a protected page sees the
++    // limits of the "Apple GPU" it is told about (Safari on Apple silicon)
++    // or the GPU's own where they are lower, not the GPU's exact numbers.
++    if (isFingerprintingProtectedSummit()) {
++        auto cap = [](GCGLint value, GCGLint maximum) -> WebGLAny { return std::min(value, maximum); };
++        switch (pname) {
++        case GraphicsContextGL::MAX_COMBINED_TEXTURE_IMAGE_UNITS:
++            return cap(static_cast<GCGLint>(m_textureUnits.size()), 32);
++        case GraphicsContextGL::MAX_CUBE_MAP_TEXTURE_SIZE:
++            return cap(m_maxCubeMapTextureSize, 16384);
++        case GraphicsContextGL::MAX_RENDERBUFFER_SIZE:
++            return cap(m_maxRenderbufferSize, 16384);
++        case GraphicsContextGL::MAX_TEXTURE_SIZE:
++            return cap(m_maxTextureSize, 16384);
++        case GraphicsContextGL::MAX_VERTEX_ATTRIBS:
++            return cap(static_cast<GCGLint>(maxVertexAttribs()), 16);
++        case GraphicsContextGL::MAX_TEXTURE_IMAGE_UNITS:
++        case GraphicsContextGL::MAX_VERTEX_TEXTURE_IMAGE_UNITS:
++            return cap(getIntParameter(pname), 16);
++        case GraphicsContextGL::MAX_VARYING_VECTORS:
++            return cap(getIntParameter(pname), 30);
++        case GraphicsContextGL::MAX_FRAGMENT_UNIFORM_VECTORS:
++        case GraphicsContextGL::MAX_VERTEX_UNIFORM_VECTORS:
++            return cap(getIntParameter(pname), 1024);
++        case GraphicsContextGL::MAX_VIEWPORT_DIMS: {
++            auto dimensions = getWebGLIntArrayParameter(pname);
++            for (size_t i = 0; dimensions && i < dimensions->length(); ++i)
++                dimensions->setNative(i, std::min(dimensions->item(i), 16384));
++            return toWebGLAny(WTF::move(dimensions));
++        }
++        case GraphicsContextGL::ALIASED_POINT_SIZE_RANGE:
++        case GraphicsContextGL::ALIASED_LINE_WIDTH_RANGE: {
++            auto range = getWebGLFloatArrayParameter(pname);
++            if (range && range->length() == 2)
++                range->setNative(1, std::min(range->item(1), pname == GraphicsContextGL::ALIASED_POINT_SIZE_RANGE ? 511.f : 1.f));
++            return toWebGLAny(WTF::move(range));
++        }
++        default:
++            break;
++        }
++    }
++#endif
++
+     switch (pname) {
+     case GraphicsContextGL::ACTIVE_TEXTURE:
+         return getUnsignedIntParameter(pname);
+@@ -2548,6 +2598,14 @@ RefPtr<WebGLShaderPrecisionFormat> WebGLRenderingContextBase::getShaderPrecision
+         return nullptr;
+     }
+ 
++#if USE(SUMMIT)
++    // Fingerprinting protection (#465): what desktop GPUs report for every
++    // precision, a 32-bit float and a 32-bit integer.
++    if (isFingerprintingProtectedSummit()) {
++        bool isFloat = precisionType == GraphicsContextGL::LOW_FLOAT || precisionType == GraphicsContextGL::MEDIUM_FLOAT || precisionType == GraphicsContextGL::HIGH_FLOAT;
++        return isFloat ? WebGLShaderPrecisionFormat::create(127, 127, 23) : WebGLShaderPrecisionFormat::create(31, 30, 0);
++    }
++#endif
+     std::array<GCGLint, 2> range = { };
+     GCGLint precision = 0;
+     protect(graphicsContextGL())->getShaderPrecisionFormat(shaderType, precisionType, range, &precision);
+@@ -3145,6 +3203,41 @@ void WebGLRenderingContextBase::polygonOffset(GCGLfloat factor, GCGLfloat units)
      protect(graphicsContextGL())->polygonOffset(factor, units);
  }
  
 +#if USE(SUMMIT)
-+bool WebGLRenderingContextBase::hidesExtensionForFingerprintingProtection(const String& name) const
++bool WebGLRenderingContextBase::isFingerprintingProtectedSummit() const
 +{
 +    RefPtr context = scriptExecutionContext();
-+    if (!context || !context->advancedPrivacyProtections().contains(AdvancedPrivacyProtections::FingerprintingProtections))
++    return context && context->advancedPrivacyProtections().contains(AdvancedPrivacyProtections::FingerprintingProtections);
++}
++
++bool WebGLRenderingContextBase::hidesExtensionForFingerprintingProtection(const String& name) const
++{
++    if (!isFingerprintingProtectedSummit())
 +        return false;
 +    static constexpr ASCIILiteral commonExtensions[] = {
 +        "ANGLE_instanced_arrays"_s, "EXT_blend_minmax"_s, "EXT_color_buffer_float"_s, "EXT_color_buffer_half_float"_s,
@@ -36021,7 +36541,7 @@ index ae30489bc640c6fd06977c247ed19457319e6f29..d99af04cfaa360bc8b667bcacbe40ef3
  void WebGLRenderingContextBase::readPixels(GCGLint x, GCGLint y, GCGLsizei width, GCGLsizei height, GCGLenum format, GCGLenum type, RefPtr<ArrayBufferView>&& maybePixels)
  {
      if (isContextLost())
-@@ -3187,10 +3223,24 @@ void WebGLRenderingContextBase::readPixels(GCGLint x, GCGLint y, GCGLsizei width
+@@ -3187,11 +3280,74 @@ void WebGLRenderingContextBase::readPixels(GCGLint x, GCGLint y, GCGLsizei width
              return;
          clearIfComposited(CallerTypeOther);
      }
@@ -36033,20 +36553,70 @@ index ae30489bc640c6fd06977c247ed19457319e6f29..d99af04cfaa360bc8b667bcacbe40ef3
      const bool packReverseRowOrder = false;
      protect(graphicsContextGL())->readPixels(rect, format, type, data, m_packParameters.alignment, m_packParameters.rowLength, packReverseRowOrder);
 +#if USE(SUMMIT)
-+    // Fingerprinting protection (Summit #322): the usual read of a rendered
-+    // test image (the canvas's own pixels, RGBA, unsigned bytes, rows packed)
-+    // comes back with the page's noise. Reads of a framebuffer the page made
-+    // (GPU picking, results of a computation) and other formats come back exact.
-+    if (readsCanvas && format == GraphicsContextGL::RGBA && type == GraphicsContextGL::UNSIGNED_BYTE
-+        && (!m_packParameters.rowLength || m_packParameters.rowLength == width)) {
-+        if (auto salt = canvasBase().noiseInjectionSalt())
++    // Fingerprinting protection (Summit #322, #464): pixels read back come
++    // with the page's noise, from any framebuffer, in any format and row
++    // layout. Only small reads of a framebuffer the page made (GPU picking)
++    // come back exact, a few a second (readbackNoiseSalt).
++    if (auto salt = readbackNoiseSalt(width, height, readsCanvas)) {
++        if (readsCanvas && format == GraphicsContextGL::RGBA && type == GraphicsContextGL::UNSIGNED_BYTE
++            && (!m_packParameters.rowLength || m_packParameters.rowLength == width))
 +            CanvasNoiseInjection::addReadbackNoise(data, *salt);
++        else
++            CanvasNoiseInjection::addReadbackNoise(data, readbackElementForType(type), *salt);
 +    }
 +#endif
++}
++
++#if USE(SUMMIT)
++std::optional<NoiseInjectionHashSalt> WebGLRenderingContextBase::readbackNoiseSalt(GCGLsizei width, GCGLsizei height, bool readsCanvas)
++{
++    auto salt = canvasBase().noiseInjectionSalt();
++    if (!salt || readsCanvas)
++        return salt;
++    // At most 8 x 8 pixels a read and 1024 pixels a second come back exact:
++    // a picking read under the pointer each frame stays exact, a picture
++    // read a few pixels at a time takes minutes.
++    constexpr uint64_t smallRead = 64, exemptPerSecond = 1024;
++    uint64_t pixels = static_cast<uint64_t>(std::max(width, 0)) * static_cast<uint64_t>(std::max(height, 0));
++    if (pixels > smallRead)
++        return salt;
++    auto now = MonotonicTime::now();
++    if (now - m_exemptReadbackWindowStart > 1_s) {
++        m_exemptReadbackWindowStart = now;
++        m_exemptReadbackPixels = 0;
++    }
++    if (m_exemptReadbackPixels + pixels > exemptPerSecond)
++        return salt;
++    m_exemptReadbackPixels += pixels;
++    return std::nullopt;
++}
++
++ReadbackElement WebGLRenderingContextBase::readbackElementForType(GCGLenum type)
++{
++    switch (type) {
++    case GraphicsContextGL::UNSIGNED_BYTE:
++    case GraphicsContextGL::BYTE:
++        return ReadbackElement::Byte;
++    case GraphicsContextGL::UNSIGNED_SHORT:
++    case GraphicsContextGL::SHORT:
++    case GraphicsContextGL::UNSIGNED_SHORT_5_6_5:
++    case GraphicsContextGL::UNSIGNED_SHORT_4_4_4_4:
++    case GraphicsContextGL::UNSIGNED_SHORT_5_5_5_1:
++        return ReadbackElement::Short;
++    case GraphicsContextGL::HALF_FLOAT:
++    case GraphicsContextGL::HALF_FLOAT_OES:
++        return ReadbackElement::Half;
++    case GraphicsContextGL::FLOAT:
++        return ReadbackElement::Float;
++    default:
++        return ReadbackElement::Int;
++    }
  }
++#endif
  
  void WebGLRenderingContextBase::renderbufferStorage(GCGLenum target, GCGLenum internalformat, GCGLsizei width, GCGLsizei height)
-@@ -4624,6 +4674,16 @@ RefPtr<NativeImage> WebGLRenderingContextBase::drawImageIntoBuffer(const SizedIm
+ {
+@@ -4624,6 +4780,16 @@ RefPtr<NativeImage> WebGLRenderingContextBase::drawImageIntoBuffer(const SizedIm
  
  RefPtr<NativeImage> WebGLRenderingContextBase::videoFrameToNativeImage(HTMLVideoElement& video, ASCIILiteral functionName)
  {
@@ -36063,7 +36633,7 @@ index ae30489bc640c6fd06977c247ed19457319e6f29..d99af04cfaa360bc8b667bcacbe40ef3
      RefPtr<ImageBuffer> imageBuffer;
      // FIXME: When texImage2D is passed an HTMLVideoElement, implementations
      // interoperably use the native RGB color values of the video frame (e.g.
-@@ -6169,6 +6229,16 @@ Lock& WebGLRenderingContextBase::objectGraphLock()
+@@ -6169,6 +6335,16 @@ Lock& WebGLRenderingContextBase::objectGraphLock()
      return m_objectGraphLock;
  }
  
@@ -36080,7 +36650,7 @@ index ae30489bc640c6fd06977c247ed19457319e6f29..d99af04cfaa360bc8b667bcacbe40ef3
  void WebGLRenderingContextBase::prepareForDisplay()
  {
      if (!m_context || !m_compositingResultsNeedUpdating)
-@@ -6182,6 +6252,7 @@ void WebGLRenderingContextBase::prepareForDisplay()
+@@ -6182,6 +6358,7 @@ void WebGLRenderingContextBase::prepareForDisplay()
      m_defaultFramebuffer->markAllUnpreservedBuffersDirty();
  
      m_compositingResultsNeedUpdating = false;
@@ -36089,10 +36659,10 @@ index ae30489bc640c6fd06977c247ed19457319e6f29..d99af04cfaa360bc8b667bcacbe40ef3
      m_readDrawingBuffer.clear();
      updateMemoryCost();
 diff --git a/Source/WebCore/html/canvas/WebGLRenderingContextBase.h b/Source/WebCore/html/canvas/WebGLRenderingContextBase.h
-index b20be1f3f3a47b1dcaed55caed34c316b881abe5..94dda9dfb3c764a9386db8a7bf2132deee5d8683 100644
+index b20be1f3f3a47b1dcaed55caed34c316b881abe5..0b5a031076218e8e97fbb17380bc6238ca3281a1 100644
 --- a/Source/WebCore/html/canvas/WebGLRenderingContextBase.h
 +++ b/Source/WebCore/html/canvas/WebGLRenderingContextBase.h
-@@ -276,6 +276,12 @@ public:
+@@ -276,6 +276,13 @@ public:
      RefPtr<WebGLShaderPrecisionFormat> getShaderPrecisionFormat(GCGLenum shaderType, GCGLenum precisionType);
      String getShaderSource(WebGLShader&);
      virtual std::optional<Vector<String>> getSupportedExtensions() = 0;
@@ -36100,22 +36670,31 @@ index b20be1f3f3a47b1dcaed55caed34c316b881abe5..94dda9dfb3c764a9386db8a7bf2132de
 +    // Fingerprinting protection (Summit #323): pages see only extensions
 +    // that nearly every WebGL implementation has, not the GPU's own list.
 +    bool hidesExtensionForFingerprintingProtection(const String& name) const;
++    bool isFingerprintingProtectedSummit() const;
 +    void removeHiddenExtensions(Vector<String>&) const;
 +#endif
      virtual WebGLAny getTexParameter(GCGLenum target, GCGLenum pname);
      WebGLAny getUniform(WebGLProgram&, WebGLUniformLocation&);
      RefPtr<WebGLUniformLocation> getUniformLocation(WebGLProgram&, const String&);
-@@ -508,6 +514,9 @@ public:
+@@ -508,6 +515,17 @@ public:
      void forceContextLost() final;
      void addDebugMessage(GCGLenum, GCGLenum, GCGLenum, std::span<const char8_t>) final;
      void didChangeMemoryCost() final;
 +#if USE(SUMMIT)
 +    void displayBufferReadySummit() final;
++    // Fingerprinting protection for read-backs (Summit #464): the salt to
++    // noise a read of width x height pixels with, or nothing when it is
++    // exempt (a few pixels of a framebuffer the page made, as GPU picking
++    // reads, up to a budget a second); and the element of a GL type.
++    std::optional<NoiseInjectionHashSalt> readbackNoiseSalt(GCGLsizei width, GCGLsizei height, bool readsCanvas);
++    static ReadbackElement readbackElementForType(GCGLenum type);
++    MonotonicTime m_exemptReadbackWindowStart;
++    uint64_t m_exemptReadbackPixels { 0 };
 +#endif
  
      void recycleContext();
  
-@@ -770,6 +779,11 @@ protected:
+@@ -770,6 +788,11 @@ protected:
      int m_numGLErrorsToConsoleAllowed;
  
      bool m_compositingResultsNeedUpdating { false };
@@ -42027,6 +42606,37 @@ index ed45f09dd970491855af26a8c6a233e8ee820fa1..9cd4d7e395f6d31abc16bc86e2a675ff
      return false;
  }
  
+diff --git a/Source/WebCore/page/SecurityPolicy.cpp b/Source/WebCore/page/SecurityPolicy.cpp
+index 7f615a344f9d16f36337d4c742f98ce90bf0b2ba..76beb1802978cacd2e3a9154823f0e1eb33c00da 100644
+--- a/Source/WebCore/page/SecurityPolicy.cpp
++++ b/Source/WebCore/page/SecurityPolicy.cpp
+@@ -31,6 +31,9 @@
+ 
+ #include "OriginAccessEntry.h"
+ #include "OriginAccessPatterns.h"
++#if USE(SUMMIT)
++#include "RegistrableDomain.h"
++#endif
+ #include "SecurityOrigin.h"
+ #include "UserContentURLPattern.h"
+ #include <memory>
+@@ -95,6 +98,16 @@ String SecurityPolicy::generateReferrerHeader(ReferrerPolicy referrerPolicy, con
+     if (!referrer.protocolIsInHTTPFamily())
+         return String();
+ 
++#if USE(SUMMIT)
++    // Summit (#467): policies that would send the whole address (path and
++    // query) to another site count as strict-origin-when-cross-origin
++    // there, as in Firefox and Safari: a cross-site navigation or load
++    // learns at most the origin of the page it came from.
++    if ((referrerPolicy == ReferrerPolicy::UnsafeUrl || referrerPolicy == ReferrerPolicy::NoReferrerWhenDowngrade || referrerPolicy == ReferrerPolicy::OriginWhenCrossOrigin)
++        && RegistrableDomain { url } != RegistrableDomain { referrer })
++        referrerPolicy = ReferrerPolicy::StrictOriginWhenCrossOrigin;
++#endif
++
+     switch (referrerPolicy) {
+     case ReferrerPolicy::EmptyString:
+         ASSERT_NOT_REACHED();
 diff --git a/Source/WebCore/page/Settings.yaml b/Source/WebCore/page/Settings.yaml
 index a1341edd695bb0feafe9275570e26768556af24a..2f2fdb0cd8aca9b04cae0230976d2dbcae0b563d 100644
 --- a/Source/WebCore/page/Settings.yaml
@@ -116783,10 +117393,39 @@ index b054c8fcec81e249da178db6712bad5f8953d56e..aa7a6fef7cb0856dee51980cbde788f8
      friend class ResourceResponseBase;
  
 diff --git a/Source/WebCore/platform/network/curl/ResourceResponseCurl.cpp b/Source/WebCore/platform/network/curl/ResourceResponseCurl.cpp
-index 2010a901037683c6ab001b4227b49676c9a78d9a..6ce723570d2a66cc7ddc4b6122fb582448a61c5d 100644
+index 2010a901037683c6ab001b4227b49676c9a78d9a..6817a6bbdf4c777e0f8c74044e8b7855080b2e56 100644
 --- a/Source/WebCore/platform/network/curl/ResourceResponseCurl.cpp
 +++ b/Source/WebCore/platform/network/curl/ResourceResponseCurl.cpp
-@@ -140,6 +140,24 @@ String ResourceResponse::platformSuggestedFilename() const
+@@ -31,6 +31,10 @@
+ #include "CurlContext.h"
+ #include "CurlResponse.h"
+ #include "HTTPParsers.h"
++#if PLATFORM(HAIKU) && USE(SUMMIT)
++#include "IPAddressSpace.h"
++#include <wtf/text/MakeString.h>
++#endif
+ #include <array>
+ 
+ namespace WebCore {
+@@ -111,6 +115,17 @@ ResourceResponse::ResourceResponse(CurlResponse& response)
+     setTextEncodingName(extractCharsetFromMediaType(httpHeaderField(HTTPHeaderName::ContentType)).toString());
+     setCertificateInfo(WTF::move(response.certificateInfo));
+     setSource(ResourceResponse::Source::Network);
++#if PLATFORM(HAIKU) && USE(SUMMIT)
++    // Local Network Access (#340): the address space of the address the
++    // request connected to (DNS rebinding cannot hide a local server behind
++    // a public name). Through a proxy that address is the proxy's, so the
++    // URL's host decides (address literals, localhost, .local; else public).
++    if (!response.primaryIPHaiku.isEmpty() && response.proxyUrl.isEmpty()) {
++        auto& address = response.primaryIPHaiku;
++        setIPAddressSpace(determineIPAddressSpace(URL { makeString("http://"_s, address.contains(':') ? "["_s : ""_s, address, address.contains(':') ? "]"_s : ""_s, '/') }));
++    } else
++        setIPAddressSpace(determineIPAddressSpace(url()));
++#endif
+ }
+ 
+ void ResourceResponse::appendHTTPHeaderField(const String& header)
+@@ -140,6 +155,24 @@ String ResourceResponse::platformSuggestedFilename() const
      return contentDisposition.toString();
  }
  
@@ -129967,6 +130606,25 @@ index 4f022b1261692e9fad1f0d98a71e08241bd8edb8..948ad8fa45ab1d20721282960e99aa8f
  #if ENABLE(IPC_TESTING_API)
      TakeInvalidMessageStringForTesting() -> (String error) Synchronous
      AddSyntheticParkedLoaderForTesting(WebKit::NetworkResourceLoadIdentifier identifier, WebCore::ProcessIdentifier destination) -> (bool added) Synchronous
+diff --git a/Source/WebKit/NetworkProcess/NetworkDataTask.cpp b/Source/WebKit/NetworkProcess/NetworkDataTask.cpp
+index 539858a327c1b2eca3e965d291979e581f2a671b..79e518eed5079173991e0063b555c7f519ded8a0 100644
+--- a/Source/WebKit/NetworkProcess/NetworkDataTask.cpp
++++ b/Source/WebKit/NetworkProcess/NetworkDataTask.cpp
+@@ -228,6 +228,14 @@ void NetworkDataTask::restrictRequestReferrerToOriginIfNeeded(WebCore::ResourceR
+ 
+     if ((session->sessionID().isEphemeral() || session->isTrackingPreventionEnabled()) && session->shouldDowngradeReferrer() && request.isThirdParty())
+         request.setExistingHTTPReferrerToOriginString();
++#if USE(SUMMIT)
++    // Summit (#467): a request to another site, top-level navigations
++    // included, carries at most the referring page's origin, whatever
++    // referrer policy the page set (SecurityPolicy::generateReferrerHeader
++    // does the same in the web process, so document.referrer agrees).
++    else if (request.hasHTTPReferrer() && WebCore::RegistrableDomain { request.url() } != WebCore::RegistrableDomain { URL { request.httpReferrer() } })
++        request.setExistingHTTPReferrerToOriginString();
++#endif
+ }
+ 
+ String NetworkDataTask::attributedBundleIdentifier(WebPageProxyIdentifier pageID)
 diff --git a/Source/WebKit/NetworkProcess/NetworkDataTask.h b/Source/WebKit/NetworkProcess/NetworkDataTask.h
 index 3513dd7eed92fab4e79f067aa0f3463675bb7488..795e424fefc9991439cce78e58195552cb8b3d53 100644
 --- a/Source/WebKit/NetworkProcess/NetworkDataTask.h
@@ -143605,10 +144263,10 @@ index 0000000000000000000000000000000000000000..88b97346b6cd837b94b9019b44f7b74d
 +#endif
 diff --git a/Source/WebKit/Platform/summit/SummitWebPagePreferences.cpp b/Source/WebKit/Platform/summit/SummitWebPagePreferences.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..f223d942c0ebe1b3e9e881c0ae2facba718cc688
+index 0000000000000000000000000000000000000000..b7273dfd16571a0e37ba8381d8f0d631eae45009
 --- /dev/null
 +++ b/Source/WebKit/Platform/summit/SummitWebPagePreferences.cpp
-@@ -0,0 +1,250 @@
+@@ -0,0 +1,255 @@
 +/*
 + * Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause
 + */
@@ -143698,6 +144356,11 @@ index 0000000000000000000000000000000000000000..f223d942c0ebe1b3e9e881c0ae2facba
 +    // click on a link posts to nobody but the link's destination. An
 +    // extension may turn it on (privacy.websites.hyperlinkAuditingEnabled).
 +    preferences.setHyperlinkAuditingEnabled(false);
++    // Private Click Measurement (ad attribution) off, as in LibreWolf and
++    // Brave (#466): attribution attributes on links are ignored, so no
++    // attribution report is ever sent. It serves advertisers, whose ads
++    // the content blocker removes anyway.
++    preferences.setPrivateClickMeasurementEnabled(false);
 +    // Developer extras keep a page's console messages (and failed loads) for
 +    // developer tools opened later, as other browsers' tools show them;
 +    // SUMMIT_DEVELOPER_EXTRAS=0 keeps them off until the tools attach.
@@ -154797,10 +155460,10 @@ index 0000000000000000000000000000000000000000..574ed16658f0c14b1aa2e63208e990b8
 +#define WEBKIT_ENGINE_VERSION_HAIKU "@WebKit_HAIKU_MAJOR_VERSION@.@WebKit_HAIKU_MINOR_VERSION@.@WebKit_HAIKU_TINY_VERSION@"
 diff --git a/Source/WebKit/UIProcess/API/haiku/WebKitContext.cpp b/Source/WebKit/UIProcess/API/haiku/WebKitContext.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..a1f098691e4960ee9d639ae61dc4921a3a2fac9d
+index 0000000000000000000000000000000000000000..818e64e804b35b1f0ef5468e3ec38de83e0128b2
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/API/haiku/WebKitContext.cpp
-@@ -0,0 +1,1938 @@
+@@ -0,0 +1,1940 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#include "config.h"
@@ -156233,6 +156896,8 @@ index 0000000000000000000000000000000000000000..a1f098691e4960ee9d639ae61dc4921a
 +        // Summit's shields (#319, #337).
 +        || !std::strcmp(permission, "cookie-notices") || !std::strcmp(permission, "annoyances")
 +        || !std::strcmp(permission, "javascript") || !std::strcmp(permission, "https-only")
++        // Fingerprinting protection's "Blend in" (#465), for "*".
++        || !std::strcmp(permission, "fingerprinting-blend")
 +#endif
 +        ) {
 +        auto operation = [context = m_context, policy = String::fromUTF8(permission).isolatedCopy(),
@@ -161014,10 +161679,10 @@ index 0000000000000000000000000000000000000000..19105903dd6df9e99d61fe3c7de201fd
 +};
 diff --git a/Source/WebKit/UIProcess/API/haiku/WebKitViewEmbedding.cpp b/Source/WebKit/UIProcess/API/haiku/WebKitViewEmbedding.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..37f964c959943eb6fdd89922c4703131a74c9523
+index 0000000000000000000000000000000000000000..cf1fd74e70dee0b11aafb7eebb599d0a4a1dd76b
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/API/haiku/WebKitViewEmbedding.cpp
-@@ -0,0 +1,1432 @@
+@@ -0,0 +1,1456 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +// BWebKitView's embedding interfaces (WebKitEmbedding.h): user scripts,
@@ -161912,7 +162577,8 @@ index 0000000000000000000000000000000000000000..37f964c959943eb6fdd89922c4703131
 +        { "javascriptEnabled", B_BOOL_TYPE }, { "userAgent", B_STRING_TYPE },
 +        { "minimumFontSize", B_INT32_TYPE }, { "caretBrowsing", B_BOOL_TYPE },
 +        { "reducedMotion", B_BOOL_TYPE }, { "increasedContrast", B_BOOL_TYPE },
-+        { "httpsFirst", B_BOOL_TYPE }, { "networkPrediction", B_BOOL_TYPE }
++        { "httpsFirst", B_BOOL_TYPE }, { "networkPrediction", B_BOOL_TYPE },
++        { "deviceAPIs", B_BOOL_TYPE }, { "webrtcIPPolicy", B_INT32_TYPE }
 +    };
 +    int32 supplied = 0;
 +    for (const auto& field : fields) {
@@ -161929,6 +162595,11 @@ index 0000000000000000000000000000000000000000..37f964c959943eb6fdd89922c4703131
 +                return B_BAD_VALUE;
 +        } else if (type == B_INT32_TYPE) {
 +            int32 value = settings.GetInt32(field.name, 0);
++            if (!strcmp(field.name, "webrtcIPPolicy")) {
++                if (value < 0 || value > 3)
++                    return B_BAD_VALUE;
++                continue;
++            }
 +            bool minimum = !strcmp(field.name, "minimumFontSize");
 +            if (value < (minimum ? 0 : 1) || value > (minimum ? 72 : 512))
 +                return B_BAD_VALUE;
@@ -161986,6 +162657,24 @@ index 0000000000000000000000000000000000000000..37f964c959943eb6fdd89922c4703131
 +        preferences->setLinkPreconnect(enabled);
 +        preferences->setLinkPreconnectEarlyHintsEnabled(enabled);
 +    }
++    // Preferences › Privacy › websites may ask to use USB, HID and Bluetooth
++    // devices (#470); the host sends false in private windows. Tor windows
++    // never have them (WebView::initialize).
++    if (settings.FindBool("deviceAPIs", &enabled) == B_OK) {
++#if ENABLE(WEBUSB)
++        preferences->setWebUSBEnabled(enabled);
++        preferences->setWebHIDEnabled(enabled);
++#endif
++#if ENABLE(WEB_BLUETOOTH)
++        preferences->setWebBluetoothEnabled(enabled);
++#endif
++    }
++#if ENABLE(WEB_RTC)
++    // Preferences › Privacy › WebRTC may use (#339): 0 every interface, 1
++    // the default route, 2 the public address only, 3 relays only.
++    if (settings.FindInt32("webrtcIPPolicy", &size) == B_OK)
++        preferences->setWebRTCIPHandlingPolicySummit(size);
++#endif
 +    page.setPreferences(preferences);
 +    if (settings.FindString("userAgent", &value) == B_OK)
 +        page.setCustomUserAgent(String::fromUTF8(value));
@@ -209189,6 +209878,114 @@ index b3cb9d83183a9b7832c14f6b342eb88b64ef063b..18dee2ea8e602225424944eee7186795
      Vector<String> audioDeviceUIDs() const;
      bool hasAudioDevice() const { return !m_eligibleAudioDevices.isEmpty(); }
      bool hasVideoDevice() const { return !m_eligibleVideoDevices.isEmpty(); }
+diff --git a/Source/WebKit/UIProcess/VisitedLinkStore.cpp b/Source/WebKit/UIProcess/VisitedLinkStore.cpp
+index 883a5c2ac7474bc092030f5703a6e7f44d5e82c3..1209ddbc4e38813883488d0090e8c6fd9a156f7f 100644
+--- a/Source/WebKit/UIProcess/VisitedLinkStore.cpp
++++ b/Source/WebKit/UIProcess/VisitedLinkStore.cpp
+@@ -77,9 +77,41 @@ void VisitedLinkStore::removeProcess(WebProcessProxy& process)
+ 
+ void VisitedLinkStore::addVisitedLinkHash(SharedStringHash linkHash)
+ {
++#if USE(SUMMIT)
++    if (!m_siteSummit.isNull() && HashSet<SharedStringHash>::isValidValue(linkHash))
++        m_linksBySiteSummit.ensure(m_siteSummit, [] { return HashSet<SharedStringHash> { }; }).iterator->value.add(linkHash);
++#endif
+     m_linkHashStore->scheduleAddition(linkHash);
+ }
+ 
++#if USE(SUMMIT)
++void VisitedLinkStore::didCommitTopLevelSiteSummit(const String& site, SharedStringHash link)
++{
++    if (!HashSet<SharedStringHash>::isValidValue(link))
++        link = 0;
++    if (!m_siteSummit.isNull() && link)
++        m_linksBySiteSummit.ensure(m_siteSummit, [] { return HashSet<SharedStringHash> { }; }).iterator->value.add(link);
++    if (site == m_siteSummit)
++        return;
++    bool first = m_siteSummit.isNull();
++    m_siteSummit = site.isNull() ? emptyString() : site;
++    auto& links = m_linksBySiteSummit.ensure(m_siteSummit, [] { return HashSet<SharedStringHash> { }; }).iterator->value;
++    if (link)
++        links.add(link);
++    if (!first)
++        clearTableSummit();
++    for (auto hash : links)
++        m_linkHashStore->scheduleAddition(hash);
++}
++
++void VisitedLinkStore::clearTableSummit()
++{
++    m_linkHashStore->clear();
++    for (Ref process : m_processes)
++        process->send(Messages::VisitedLinkTableController::RemoveAllVisitedLinks(), identifier());
++}
++#endif
++
+ bool VisitedLinkStore::containsVisitedLinkHash(WebCore::SharedStringHash linkHash)
+ {
+     return m_linkHashStore->contains(linkHash);
+@@ -87,11 +119,20 @@ bool VisitedLinkStore::containsVisitedLinkHash(WebCore::SharedStringHash linkHas
+ 
+ void VisitedLinkStore::removeVisitedLinkHash(WebCore::SharedStringHash linkHash)
+ {
++#if USE(SUMMIT)
++    if (HashSet<SharedStringHash>::isValidValue(linkHash)) {
++        for (auto& links : m_linksBySiteSummit.values())
++            links.remove(linkHash);
++    }
++#endif
+     m_linkHashStore->scheduleRemoval(linkHash);
+ }
+ 
+ void VisitedLinkStore::removeAll()
+ {
++#if USE(SUMMIT)
++    m_linksBySiteSummit.clear();
++#endif
+     m_linkHashStore->clear();
+ 
+     for (Ref process : m_processes) {
+diff --git a/Source/WebKit/UIProcess/VisitedLinkStore.h b/Source/WebKit/UIProcess/VisitedLinkStore.h
+index 9315e8702b857819392df070a67f0dbf65e4a735..0f7bbd1b72a056252739f62396c3a0ac9007ef3d 100644
+--- a/Source/WebKit/UIProcess/VisitedLinkStore.h
++++ b/Source/WebKit/UIProcess/VisitedLinkStore.h
+@@ -31,6 +31,9 @@
+ #include "VisitedLinkTableIdentifier.h"
+ #include "WebPageProxyIdentifier.h"
+ #include <wtf/Forward.h>
++#include <wtf/HashMap.h>
++#include <wtf/HashSet.h>
++#include <wtf/text/WTFString.h>
+ #include <wtf/Identified.h>
+ #include <wtf/RefCounted.h>
+ #include <wtf/WeakHashSet.h>
+@@ -56,6 +59,14 @@ public:
+     bool containsVisitedLinkHash(WebCore::SharedStringHash);
+     void removeVisitedLinkHash(WebCore::SharedStringHash);
+     void removeAll();
++#if USE(SUMMIT)
++    // :visited partitioned by top-level site (Summit #468): the store holds
++    // the links visited while the tab showed this site (links followed from
++    // it, and its own pages), so a later site in the same tab cannot test
++    // where the user went before. link is the committed page's address,
++    // counted as visited from the site it was followed from as well.
++    void didCommitTopLevelSiteSummit(const String& site, WebCore::SharedStringHash link);
++#endif
+ 
+ private:
+     // IPC::MessageReceiver
+@@ -70,6 +81,11 @@ private:
+     void sendStoreHandleToProcess(WebProcessProxy&);
+ 
+     WeakHashSet<WebProcessProxy> m_processes;
++#if USE(SUMMIT)
++    void clearTableSummit();
++    HashMap<String, HashSet<WebCore::SharedStringHash>> m_linksBySiteSummit;
++    String m_siteSummit;
++#endif
+     const UniqueRef<SharedStringHashStore> m_linkHashStore;
+ };
+ 
 diff --git a/Source/WebKit/UIProcess/WebAuthentication/AuthenticatorTransportService.cpp b/Source/WebKit/UIProcess/WebAuthentication/AuthenticatorTransportService.cpp
 index 4cfb2bca47ff3c06780951d98a943d8eed306c8b..8b74234a280fd7319cdf43b08c179dc669b9ce2d 100644
 --- a/Source/WebKit/UIProcess/WebAuthentication/AuthenticatorTransportService.cpp
@@ -213184,7 +213981,7 @@ index bd5821521947833db08566bd29624ffacf958cbb..ddc3601a0d986995b4af57c48323f638
  #if ENABLE(WEBDRIVER_BIDI)
          if (RefPtr page = m_page.get()) {
 diff --git a/Source/WebKit/UIProcess/WebPageProxy.cpp b/Source/WebKit/UIProcess/WebPageProxy.cpp
-index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..b3da457c9650b6d8850661ecac3508dd7822865b 100644
+index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..0e28447d9061664582b3b7bca845403168d346e5 100644
 --- a/Source/WebKit/UIProcess/WebPageProxy.cpp
 +++ b/Source/WebKit/UIProcess/WebPageProxy.cpp
 @@ -65,7 +65,9 @@
@@ -213548,7 +214345,19 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..b3da457c9650b6d8850661ecac3508dd
  
  #if ENABLE(WEBDRIVER_BIDI)
      // https://html.spec.whatwg.org/multipage/dynamic-markup-insertion.html#document-open-steps runs the URL and history
-@@ -11679,6 +11831,50 @@ void WebPageProxy::didFailLoadForFrame(IPC::Connection& connection, FrameIdentif
+@@ -10611,6 +10763,11 @@ void WebPageProxy::didCommitLoadForFrame(IPC::Connection& connection, FrameIdent
+         m_inspectorController->mainFrameDidCommitLoad();
+         recordFirstPartyVisit(request.url());
+         m_usingOverrideHardwareConcurrency = shouldUseOverrideHardwareConcurrency(request.url());
++#if USE(SUMMIT)
++        // :visited per top-level site within the tab (#468).
++        if (m_addsVisitedLinks && request.url().protocolIsInHTTPFamily())
++            m_visitedLinkStore->didCommitTopLevelSiteSummit(RegistrableDomain { request.url() }.string(), computeSharedStringHash(request.url().string()));
++#endif
+ 
+ #if ENABLE(GPU_PROCESS) && (ENABLE(VIDEO) || ENABLE(WEB_AUDIO))
+         // The new document has no media sessions, and the GPU process hears that over a connection that is
+@@ -11679,6 +11836,50 @@ void WebPageProxy::didFailLoadForFrame(IPC::Connection& connection, FrameIdentif
      }
  }
  
@@ -213599,7 +214408,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..b3da457c9650b6d8850661ecac3508dd
  void WebPageProxy::didSameDocumentNavigationForFrame(IPC::Connection& connection, FrameIdentifier frameID, std::optional<WebCore::NavigationIdentifier> navigationID, SameDocumentNavigationType navigationType, IPC::Untrusted<URL>&& untrustedURL, const UserData& userData)
  {
      auto url = WTF::move(untrustedURL).unsafeExtractWithoutValidation(IPC::UnvalidatedReason::NeedsReview);
-@@ -11713,6 +11909,9 @@ void WebPageProxy::didSameDocumentNavigationForFrame(IPC::Connection& connection
+@@ -11713,6 +11914,9 @@ void WebPageProxy::didSameDocumentNavigationForFrame(IPC::Connection& connection
          protectedPageLoadState->didSameDocumentNavigation(transaction, url);
  
      protectedPageLoadState->clearPendingAPIRequest(transaction);
@@ -213609,7 +214418,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..b3da457c9650b6d8850661ecac3508dd
  #if ENABLE(WEBDRIVER_BIDI)
      RefPtr automationSession = activeAutomationSession();
      URL previousURL = automationSession ? frame->url() : URL { };
-@@ -11780,6 +11979,9 @@ void WebPageProxy::didSameDocumentNavigationForFrameViaJS(IPC::Connection& conne
+@@ -11780,6 +11984,9 @@ void WebPageProxy::didSameDocumentNavigationForFrameViaJS(IPC::Connection& conne
          protectedPageLoadState->didSameDocumentNavigation(transaction, url);
  
      protectedPageLoadState->clearPendingAPIRequest(transaction);
@@ -213619,7 +214428,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..b3da457c9650b6d8850661ecac3508dd
  #if ENABLE(WEBDRIVER_BIDI)
      RefPtr automationSession = activeAutomationSession();
      URL previousURL = automationSession ? frame->url() : URL { };
-@@ -11942,6 +12144,10 @@ void WebPageProxy::didReceiveTitleForFrame(IPC::Connection&, FrameIdentifier fra
+@@ -11942,6 +12149,10 @@ void WebPageProxy::didReceiveTitleForFrame(IPC::Connection&, FrameIdentifier fra
  
      if (frame->isMainFrame()) {
          protectedPageLoadState->setTitle(transaction, String { title });
@@ -213630,7 +214439,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..b3da457c9650b6d8850661ecac3508dd
          // FIXME: Ideally we'd enable this on iPhone as well but this currently regresses PLT.
          bool deviceClassIsSmallScreen = false;
  #if PLATFORM(IOS_FAMILY)
-@@ -12569,6 +12775,15 @@ void WebPageProxy::decidePolicyForNavigationAction(Ref<WebProcessProxy>&& proces
+@@ -12569,6 +12780,15 @@ void WebPageProxy::decidePolicyForNavigationAction(Ref<WebProcessProxy>&& proces
  
  void WebPageProxy::adjustAdvancedPrivacyProtectionsIfNeeded(API::WebsitePolicies& policies, const URL& destinationURL)
  {
@@ -213646,7 +214455,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..b3da457c9650b6d8850661ecac3508dd
      if (!protect(websiteDataStore())->trackingPreventionEnabled())
          return;
  
-@@ -13205,11 +13420,43 @@ void WebPageProxy::contentRuleListNotification(IPC::Untrusted<URL>&& untrustedUR
+@@ -13205,11 +13425,43 @@ void WebPageProxy::contentRuleListNotification(IPC::Untrusted<URL>&& untrustedUR
  {
      auto url = WTF::move(untrustedURL).unsafeExtractWithoutValidation(IPC::UnvalidatedReason::NeedsReview);
  
@@ -213690,7 +214499,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..b3da457c9650b6d8850661ecac3508dd
      m_navigationClient->contentRuleListMatchedRule(*this, WTF::move(matchedRule));
  }
  #endif
-@@ -13217,7 +13464,7 @@ void WebPageProxy::contentRuleListMatchedRule(WebCore::ContentRuleListMatchedRul
+@@ -13217,7 +13469,7 @@ void WebPageProxy::contentRuleListMatchedRule(WebCore::ContentRuleListMatchedRul
  #if ENABLE(WK_WEB_EXTENSIONS) && ENABLE(CONTENT_EXTENSIONS)
  void WebPageProxy::contentRuleListDidBlockLoad(WebExtensionContentRuleListBlockedLoadInfo&& info)
  {
@@ -213699,7 +214508,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..b3da457c9650b6d8850661ecac3508dd
      if (RefPtr webExtensionController = this->webExtensionController())
          webExtensionController->resourceLoadWasBlockedByContentRuleList(identifier(), WTF::move(info));
  #endif
-@@ -13419,6 +13666,9 @@ void WebPageProxy::createNewPage(IPC::Connection& connection, WindowFeatures&& w
+@@ -13419,6 +13671,9 @@ void WebPageProxy::createNewPage(IPC::Connection& connection, WindowFeatures&& w
          shouldOpenExternalURLsPolicy = navigationActionData.shouldOpenExternalURLsPolicy,
          openedBlobURL,
          wantsNoOpener = windowFeatures.wantsNoOpener()
@@ -213709,7 +214518,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..b3da457c9650b6d8850661ecac3508dd
      ] (RefPtr<WebPageProxy> newPage) mutable {
  
  #if PLATFORM(MAC)
-@@ -13437,6 +13687,17 @@ void WebPageProxy::createNewPage(IPC::Connection& connection, WindowFeatures&& w
+@@ -13437,6 +13692,17 @@ void WebPageProxy::createNewPage(IPC::Connection& connection, WindowFeatures&& w
              pageClient->dismissAnyOpenPicker();
  
          newPage->setOpenedByDOM();
@@ -213727,7 +214536,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..b3da457c9650b6d8850661ecac3508dd
  
          if (openerAppInitiatedState)
              newPage->m_lastNavigationWasAppInitiated = *openerAppInitiatedState;
-@@ -13739,8 +14000,12 @@ void WebPageProxy::askClientToClose()
+@@ -13739,8 +14005,12 @@ void WebPageProxy::askClientToClose()
          return;
  
      WEBPAGEPROXY_RELEASE_LOG(Process, "askClientToClose:");
@@ -213740,7 +214549,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..b3da457c9650b6d8850661ecac3508dd
  
  #if ENABLE(DOCUMENT_PIP)
      if (isDocumentPictureInPicture()) {
-@@ -14918,6 +15183,9 @@ void WebPageProxy::didChangeIntrinsicContentSize(const IntSize& intrinsicContent
+@@ -14918,6 +15188,9 @@ void WebPageProxy::didChangeIntrinsicContentSize(const IntSize& intrinsicContent
  #if USE(APPKIT)
      if (RefPtr pageClient = this->pageClient())
          pageClient->intrinsicContentSizeDidChange(intrinsicContentSize);
@@ -213750,7 +214559,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..b3da457c9650b6d8850661ecac3508dd
  #endif
  }
  
-@@ -15092,7 +15360,7 @@ WebInspectorUIProxy* WebPageProxy::inspector() const
+@@ -15092,7 +15365,7 @@ WebInspectorUIProxy* WebPageProxy::inspector() const
      return m_inspector.get();
  }
  
@@ -213759,7 +214568,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..b3da457c9650b6d8850661ecac3508dd
  static bool isParentFrameMainFrame(const ResourceLoadInfo& loadInfo, WebFrameProxy* mainFrame)
  {
      return loadInfo.parentFrameID && mainFrame && *loadInfo.parentFrameID == mainFrame->frameID();
-@@ -15101,7 +15369,7 @@ static bool isParentFrameMainFrame(const ResourceLoadInfo& loadInfo, WebFramePro
+@@ -15101,7 +15374,7 @@ static bool isParentFrameMainFrame(const ResourceLoadInfo& loadInfo, WebFramePro
  
  void WebPageProxy::resourceLoadDidSendRequest(ResourceLoadInfo&& loadInfo, WebCore::ResourceRequest&& request)
  {
@@ -213768,7 +214577,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..b3da457c9650b6d8850661ecac3508dd
      if (RefPtr webExtensionController = this->webExtensionController()) {
          loadInfo.parentFrameIsMainFrame = isParentFrameMainFrame(loadInfo, mainFrame());
          webExtensionController->resourceLoadDidSendRequest(identifier(), loadInfo, request);
-@@ -15114,7 +15382,7 @@ void WebPageProxy::resourceLoadDidSendRequest(ResourceLoadInfo&& loadInfo, WebCo
+@@ -15114,7 +15387,7 @@ void WebPageProxy::resourceLoadDidSendRequest(ResourceLoadInfo&& loadInfo, WebCo
  
  void WebPageProxy::resourceLoadDidPerformHTTPRedirection(ResourceLoadInfo&& loadInfo, WebCore::ResourceResponse&& response, WebCore::ResourceRequest&& request)
  {
@@ -213777,7 +214586,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..b3da457c9650b6d8850661ecac3508dd
      if (RefPtr webExtensionController = this->webExtensionController()) {
          loadInfo.parentFrameIsMainFrame = isParentFrameMainFrame(loadInfo, mainFrame());
          webExtensionController->resourceLoadDidPerformHTTPRedirection(identifier(), loadInfo, response, request);
-@@ -15127,7 +15395,7 @@ void WebPageProxy::resourceLoadDidPerformHTTPRedirection(ResourceLoadInfo&& load
+@@ -15127,7 +15400,7 @@ void WebPageProxy::resourceLoadDidPerformHTTPRedirection(ResourceLoadInfo&& load
  
  void WebPageProxy::resourceLoadDidReceiveChallenge(ResourceLoadInfo&& loadInfo, WebCore::AuthenticationChallenge&& challenge)
  {
@@ -213786,7 +214595,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..b3da457c9650b6d8850661ecac3508dd
      if (RefPtr webExtensionController = this->webExtensionController()) {
          loadInfo.parentFrameIsMainFrame = isParentFrameMainFrame(loadInfo, mainFrame());
          webExtensionController->resourceLoadDidReceiveChallenge(identifier(), loadInfo, challenge);
-@@ -15140,7 +15408,7 @@ void WebPageProxy::resourceLoadDidReceiveChallenge(ResourceLoadInfo&& loadInfo,
+@@ -15140,7 +15413,7 @@ void WebPageProxy::resourceLoadDidReceiveChallenge(ResourceLoadInfo&& loadInfo,
  
  void WebPageProxy::resourceLoadDidReceiveResponse(ResourceLoadInfo&& loadInfo, WebCore::ResourceResponse&& response)
  {
@@ -213795,7 +214604,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..b3da457c9650b6d8850661ecac3508dd
      if (RefPtr webExtensionController = this->webExtensionController()) {
          loadInfo.parentFrameIsMainFrame = isParentFrameMainFrame(loadInfo, mainFrame());
          webExtensionController->resourceLoadDidReceiveResponse(identifier(), loadInfo, response);
-@@ -15153,7 +15421,7 @@ void WebPageProxy::resourceLoadDidReceiveResponse(ResourceLoadInfo&& loadInfo, W
+@@ -15153,7 +15426,7 @@ void WebPageProxy::resourceLoadDidReceiveResponse(ResourceLoadInfo&& loadInfo, W
  
  void WebPageProxy::resourceLoadDidCompleteWithError(ResourceLoadInfo&& loadInfo, WebCore::ResourceResponse&& response, WebCore::ResourceError&& error)
  {
@@ -213804,7 +214613,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..b3da457c9650b6d8850661ecac3508dd
      if (RefPtr webExtensionController = this->webExtensionController()) {
          loadInfo.parentFrameIsMainFrame = isParentFrameMainFrame(loadInfo, mainFrame());
          webExtensionController->resourceLoadDidCompleteWithError(identifier(), loadInfo, response, error);
-@@ -16172,6 +16440,20 @@ void WebPageProxy::checkSpellingOfString(const String& text, CompletionHandler<v
+@@ -16172,6 +16445,20 @@ void WebPageProxy::checkSpellingOfString(const String& text, CompletionHandler<v
      completionHandler(misspellingLocation, misspellingLength);
  }
  
@@ -213825,7 +214634,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..b3da457c9650b6d8850661ecac3508dd
  void WebPageProxy::checkGrammarOfString(const String& text, CompletionHandler<void(Vector<WebCore::GrammarDetail>&&, int32_t badGrammarLocation, int32_t badGrammarLength)>&& completionHandler)
  {
      Vector<GrammarDetail> grammarDetails;
-@@ -17260,6 +17542,10 @@ void WebPageProxy::resetState(ResetStateReason resetStateReason)
+@@ -17260,6 +17547,10 @@ void WebPageProxy::resetState(ResetStateReason resetStateReason)
      m_webDeviceOrientationUpdateProviderProxy = nullptr;
  #endif
  
@@ -213836,7 +214645,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..b3da457c9650b6d8850661ecac3508dd
      for (Ref editCommand : std::exchange(m_editCommandSet, { }))
          editCommand->invalidate();
  
-@@ -17286,7 +17572,7 @@ void WebPageProxy::resetState(ResetStateReason resetStateReason)
+@@ -17286,7 +17577,7 @@ void WebPageProxy::resetState(ResetStateReason resetStateReason)
      resetSpeechSynthesizer();
  #endif
  
@@ -213845,7 +214654,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..b3da457c9650b6d8850661ecac3508dd
      protect(protect(websiteDataStore())->authenticatorManager())->cancelRequest(m_webPageID, std::nullopt);
  #endif
  
-@@ -17339,6 +17625,13 @@ void WebPageProxy::resetStateAfterProcessExited(ProcessTerminationReason termina
+@@ -17339,6 +17630,13 @@ void WebPageProxy::resetStateAfterProcessExited(ProcessTerminationReason termina
  {
      RefPtr protectedPageClient { pageClient() };
  
@@ -213859,7 +214668,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..b3da457c9650b6d8850661ecac3508dd
  #if ASSERT_ENABLED
      // FIXME: It's weird that resetStateAfterProcessExited() is called even though the process is launching.
      if (terminationReason != ProcessTerminationReason::NavigationSwap)
-@@ -17740,9 +18033,9 @@ WebPageCreationParameters WebPageProxy::creationParameters(WebProcessProxy& proc
+@@ -17740,9 +18038,9 @@ WebPageCreationParameters WebPageProxy::creationParameters(WebProcessProxy& proc
      parameters.hasResourceLoadClient = !!m_resourceLoadClient;
      parameters.portsForUpgradingInsecureSchemeForTesting = m_configuration->portsForUpgradingInsecureSchemeForTesting();
  
@@ -213872,7 +214681,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..b3da457c9650b6d8850661ecac3508dd
  
      if (RefPtr weakWebExtensionController = m_weakWebExtensionController.get())
          parameters.webExtensionControllerParameters = weakWebExtensionController->parameters(m_configuration, process);
-@@ -18220,6 +18513,16 @@ void WebPageProxy::queryPermission(const ClientOrigin& clientOrigin, const Permi
+@@ -18220,6 +18518,16 @@ void WebPageProxy::queryPermission(const ClientOrigin& clientOrigin, const Permi
          name = "screen-wake-lock"_s;
          shouldChangeDeniedToPrompt = false;
      }
@@ -213889,7 +214698,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..b3da457c9650b6d8850661ecac3508dd
  
      if (name.isNull()) {
          completionHandler({ });
-@@ -21732,7 +22035,13 @@ void WebPageProxy::decidePolicyForSOAuthorizationLoad(const String& extension, C
+@@ -21732,7 +22040,13 @@ void WebPageProxy::decidePolicyForSOAuthorizationLoad(const String& extension, C
  #if ENABLE(WEB_AUTHN)
  void WebPageProxy::setMockWebAuthenticationConfiguration(MockWebAuthenticationConfiguration&& configuration)
  {
@@ -223379,10 +224188,10 @@ index 0000000000000000000000000000000000000000..a1df802a24259059253fe0d7e648aee7
 +};
 diff --git a/Source/WebKit/UIProcess/haiku/SitePermissionsHaiku.cpp b/Source/WebKit/UIProcess/haiku/SitePermissionsHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..76255dfc90b1016158d112e5dc185d0589817298
+index 0000000000000000000000000000000000000000..e521ec636f43f05cd4a903776309b6f4eb33d127
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/haiku/SitePermissionsHaiku.cpp
-@@ -0,0 +1,627 @@
+@@ -0,0 +1,635 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#include "config.h"
@@ -223603,6 +224412,10 @@ index 0000000000000000000000000000000000000000..76255dfc90b1016158d112e5dc185d05
 +        return Kind::Microphone;
 +    if (name == "storage-access"_s)
 +        return Kind::StorageAccess;
++    if (name == "local-network"_s)
++        return Kind::LocalNetwork;
++    if (name == "loopback-network"_s)
++        return Kind::Loopback;
 +    return std::nullopt;
 +}
 +
@@ -223619,6 +224432,10 @@ index 0000000000000000000000000000000000000000..76255dfc90b1016158d112e5dc185d05
 +        return "microphone"_s;
 +    case Kind::StorageAccess:
 +        return "storage-access"_s;
++    case Kind::LocalNetwork:
++        return "local-network"_s;
++    case Kind::Loopback:
++        return "loopback-network"_s;
 +    }
 +    return "notifications"_s;
 +}
@@ -224012,10 +224829,10 @@ index 0000000000000000000000000000000000000000..76255dfc90b1016158d112e5dc185d05
 +} // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/haiku/SitePermissionsHaiku.h b/Source/WebKit/UIProcess/haiku/SitePermissionsHaiku.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..78e76132f56811d0d532da26a819b8599b5c1ad9
+index 0000000000000000000000000000000000000000..faa6f2a18138cd052dd7450be146fa8733158c62
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/haiku/SitePermissionsHaiku.h
-@@ -0,0 +1,126 @@
+@@ -0,0 +1,129 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#pragma once
@@ -224051,8 +224868,11 @@ index 0000000000000000000000000000000000000000..78e76132f56811d0d532da26a819b859
 +    // are for a site pair, "top-site embedded-site" (registrable domains):
 +    // whether a frame of the embedded site may have its cookies under the
 +    // top site when it asks (document.requestStorageAccess(), Summit #141).
-+    enum class Kind : uint8_t { Notifications, Geolocation, Camera, Microphone, StorageAccess };
-+    static constexpr size_t kindCount = 5;
++    // LocalNetwork and Loopback (Summit #340): a page of a public site may
++    // connect to devices on the local network, or to programs on this
++    // computer (Local Network Access); decided for the top-level origin.
++    enum class Kind : uint8_t { Notifications, Geolocation, Camera, Microphone, StorageAccess, LocalNetwork, Loopback };
++    static constexpr size_t kindCount = 7;
 +    static std::shared_ptr<SitePermissionsHaiku> create(WebProcessPool&, bool privateBrowsing);
 +    ~SitePermissionsHaiku();
 +
@@ -225885,10 +226705,10 @@ index 0000000000000000000000000000000000000000..638c14c0e12f050e1731766bb41fb0f6
 +} // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/haiku/WebView.cpp b/Source/WebKit/UIProcess/haiku/WebView.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..5e9192c91b5601372687470eb4ac7dca54557e5c
+index 0000000000000000000000000000000000000000..8f57e5ca9ec3dd42f5fafc4a56ab502f11c8cb37
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/haiku/WebView.cpp
-@@ -0,0 +1,4070 @@
+@@ -0,0 +1,4109 @@
 +/*
 + * Copyright (C) 2013 Intel Corporation. All rights reserved.
 + *
@@ -225945,6 +226765,7 @@ index 0000000000000000000000000000000000000000..5e9192c91b5601372687470eb4ac7dca
 +#include "APIUIClient.h"
 +#include "DrawingAreaProxyHaiku.h"
 +#include "MDNSResponderHaiku.h"
++#include <WebCore/IPAddressSpace.h>
 +#if USE(COORDINATED_GRAPHICS)
 +#include "AcceleratedBackingStore.h"
 +#endif
@@ -227133,6 +227954,12 @@ index 0000000000000000000000000000000000000000..5e9192c91b5601372687470eb4ac7dca
 +            policies->setAdvancedPrivacyProtections(policies->advancedPrivacyProtections()
 +                | AdvancedPrivacyProtections::FingerprintingProtections | AdvancedPrivacyProtections::ScriptTrackingPrivacy);
 +            policies->setNoiseInjectionHashSalt(*fingerprintingSalt);
++            // Blend in (#465): Summit's own user agent names Haiku, which
++            // alone makes a browser all but unique; a protected page gets
++            // Safari's on macOS (navigator.platform follows it). A user
++            // agent the user chose (a preset, #123) is left alone.
++            if (auto state = m_state.lock(); state && state->context && state->context->blendsInHaiku() && page.userAgent().contains("Haiku"_s))
++                policies->setCustomUserAgent("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15"_s);
 +        }
 +#endif
 +#if ENABLE(WK_WEB_EXTENSIONS)
@@ -228108,6 +228935,28 @@ index 0000000000000000000000000000000000000000..5e9192c91b5601372687470eb4ac7dca
 +    }
 +#endif
 +
++#if USE(SUMMIT)
++    // Local Network Access (Summit #340): a page of a public site connecting
++    // to the local network or to this computer (checked by the network
++    // process on the address it connected to) asks once per top-level
++    // origin; the answer is kept with the site's permissions.
++    void decidePolicyForLocalNetworkAccessPermissionRequest(WebPageProxy&, API::SecurityOrigin&, API::SecurityOrigin& topOrigin, WebCore::IPAddressSpace space, CompletionHandler<void(bool)>&& completion) override
++    {
++        auto state = m_state.lock();
++        if (!m_hostsNewPages || !state || state->closed || !state->context || !state->context->sitePermissions()) {
++            completion(false);
++            return;
++        }
++        BMessenger view;
++        {
++            std::lock_guard guard(state->mutex);
++            view = state->view;
++        }
++        auto kind = space == WebCore::IPAddressSpace::Loopback ? SitePermissionsHaiku::Kind::Loopback : SitePermissionsHaiku::Kind::LocalNetwork;
++        state->context->sitePermissions()->request(kind, topOrigin.securityOrigin().toString(), view, WTF::move(completion));
++    }
++#endif
++
 +    void queryPermission(const String& name, API::SecurityOrigin& origin, CompletionHandler<void(std::optional<WebCore::PermissionState>)>&& completion) override
 +    {
 +        auto state = m_state.lock();
@@ -228362,15 +229211,10 @@ index 0000000000000000000000000000000000000000..5e9192c91b5601372687470eb4ac7dca
 +{
 +    applySummitWebPagePreferences(preferences);
 +#if ENABLE(MEDIA_STREAM)
-+#if USE(LIBWEBRTC)
-+    // Host candidates hidden behind random .local names need an mDNS
-+    // responder to answer for them. air/OS has one (mdns_server); stock Haiku
-+    // has none, so neither this machine nor the other peer could resolve
-+    // them: there the default route's address is given instead, as browsers
-+    // did before mDNS candidates. SUMMIT_WEBRTC_MDNS=0 does the same on air/OS.
-+    if (!isMDNSResponderAvailable())
-+        preferences.setICECandidateFilteringEnabled(false);
-+#endif
++    // Host candidates stay behind random .local names until the page has
++    // camera or microphone access, also where no mDNS responder answers for
++    // them (stock Haiku): peers then use the reflexive and relay candidates
++    // (#339; LibWebRTCProvider).
 +    // SpeechRecognition (Summit #159) on the system's recogniser, a Whisper
 +    // model the Neural Kit runs on this machine, through the microphone
 +    // permission (WebCore/Modules/speech/haiku). The interface is there
@@ -228450,6 +229294,13 @@ index 0000000000000000000000000000000000000000..5e9192c91b5601372687470eb4ac7dca
 +#endif
 +    applyHaikuWebPagePreferences(configuration->preferences());
 +#if USE(SUMMIT)
++    // Local Network Access (#340): a public site's page asks before it
++    // reaches the local network or this computer (network process,
++    // NetworkResourceLoader::checkLocalNetworkAccess; the question:
++    // decidePolicyForLocalNetworkAccessPermissionRequest). Web pages only,
++    // not extension pages. SUMMIT_LOCAL_NETWORK_ACCESS=0 turns it off.
++    if (const char* localNetwork = std::getenv("SUMMIT_LOCAL_NETWORK_ACCESS"); !localNetwork || std::strcmp(localNetwork, "0"))
++        configuration->preferences().setLocalNetworkAccessEnabled(true);
 +    if (m_state->context->isTorHaiku()) {
 +        // Tor windows (#330): WebRTC would connect around tor and tell the
 +        // page the machine's addresses (DNS prefetch is refused by the
@@ -228460,6 +229311,14 @@ index 0000000000000000000000000000000000000000..5e9192c91b5601372687470eb4ac7dca
 +#endif
 +        // WebTransport is QUIC, which a SOCKS proxy does not carry.
 +        preferences->setWebTransportEnabled(false);
++        // No USB, HID or Bluetooth devices: they identify the machine (#470).
++#if ENABLE(WEBUSB)
++        preferences->setWebUSBEnabled(false);
++        preferences->setWebHIDEnabled(false);
++#endif
++#if ENABLE(WEB_BLUETOOTH)
++        preferences->setWebBluetoothEnabled(false);
++#endif
 +        configuration->setPreferences(WTF::move(preferences));
 +    }
 +#endif
@@ -229961,10 +230820,10 @@ index 0000000000000000000000000000000000000000..5e9192c91b5601372687470eb4ac7dca
 +}
 diff --git a/Source/WebKit/UIProcess/haiku/WebViewContextHaiku.cpp b/Source/WebKit/UIProcess/haiku/WebViewContextHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..3c9965240761181d51ca3da65cfd145a674c32f1
+index 0000000000000000000000000000000000000000..14f06eca481346bf810c4988db607bfc9dd9d55b
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/haiku/WebViewContextHaiku.cpp
-@@ -0,0 +1,750 @@
+@@ -0,0 +1,758 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#include "config.h"
@@ -230429,6 +231288,14 @@ index 0000000000000000000000000000000000000000..3c9965240761181d51ca3da65cfd145a
 +    return summitFingerprintingSalt(*m_fingerprintingSecret, url);
 +}
 +
++bool WebViewContextHaiku::blendsInHaiku() const
++{
++    if (m_isTorHaiku)
++        return true;
++    auto value = sitePolicy("fingerprinting-blend"_s, "*"_s);
++    return value && *value > 0;
++}
++
 +WebsiteDataStore& WebViewContextHaiku::dataStore() const
 +{
 +    return m_dataStore.get();
@@ -230717,10 +231584,10 @@ index 0000000000000000000000000000000000000000..3c9965240761181d51ca3da65cfd145a
 +} // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/haiku/WebViewContextHaiku.h b/Source/WebKit/UIProcess/haiku/WebViewContextHaiku.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..ed114359b0447e06d0975f96db3d04d4f18f245e
+index 0000000000000000000000000000000000000000..2ac6f643c3f2a939720153032cc0809c224e90de
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/haiku/WebViewContextHaiku.h
-@@ -0,0 +1,176 @@
+@@ -0,0 +1,180 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#pragma once
@@ -230842,6 +231709,10 @@ index 0000000000000000000000000000000000000000..ed114359b0447e06d0975f96db3d04d4
 +    // Application thread only.
 +    bool fingerprintingProtectionFor(const String& host) const;
 +    std::optional<uint64_t> fingerprintingSaltFor(const URL&) const;
++    // "Blend in" (#465): protected pages get the Safari-on-macOS user agent
++    // instead of Summit's Haiku one. Always in Tor windows; else the host's
++    // "fingerprinting-blend" policy for "*".
++    bool blendsInHaiku() const;
 +    // Known fingerprinting scripts (#323): sites (registrable domains)
 +    // whose scripts, as third parties on a protected page, get WebKit's
 +    // script tracking privacy. The list is the same for every context:
@@ -266530,7 +267401,7 @@ index d4fd7a0e25a757be79d08261bc938e351483d0a9..01a4aea862fd13fdec45bdb5497bd6d4
          if (result && *result)
              return WebCore::WebTransportSessionInitializationPromise::createAndResolve(WTF::move(**result));
 diff --git a/Source/WebKit/WebProcess/Network/webrtc/LibWebRTCProvider.cpp b/Source/WebKit/WebProcess/Network/webrtc/LibWebRTCProvider.cpp
-index 5fa15714d895aab7e1ef77a66e2535b3d06b6206..84816946753c1d0915c7d6f9b93e630475c333dd 100644
+index 5fa15714d895aab7e1ef77a66e2535b3d06b6206..edd87f00719eadaee4aefe6fecf4528ed8a3f4c1 100644
 --- a/Source/WebKit/WebProcess/Network/webrtc/LibWebRTCProvider.cpp
 +++ b/Source/WebKit/WebProcess/Network/webrtc/LibWebRTCProvider.cpp
 @@ -39,6 +39,9 @@
@@ -266543,23 +267414,41 @@ index 5fa15714d895aab7e1ef77a66e2535b3d06b6206..84816946753c1d0915c7d6f9b93e6304
  #include <WebCore/Page.h>
  #include <WebCore/RegistrableDomain.h>
  #include <WebCore/Settings.h>
-@@ -60,7 +63,16 @@ LibWebRTCProvider::LibWebRTCProvider(WebPage& webPage)
+@@ -60,6 +63,12 @@ LibWebRTCProvider::LibWebRTCProvider(WebPage& webPage)
      : m_webPage(webPage)
  {
      m_useNetworkThreadWithSocketServer = false;
-+#if PLATFORM(HAIKU)
-+    // Host candidates hide behind mDNS names only where the network process
-+    // can answer for them (Avahi on GTK and WPE, Bonjour on Cocoa, mdns_server
-+    // on air/OS). Stock Haiku has no mDNS responder: a name nobody answers
-+    // would leave peers without host candidates, so they are given as they
-+    // are, as browsers did before mDNS.
-+    m_supportsMDNS = isMDNSResponderAvailable();
-+#else
++    // Host candidates hide behind mDNS names (mdns_server on air/OS, Avahi
++    // on GTK and WPE, Bonjour on Cocoa). Stock Haiku has no mDNS responder:
++    // there the names are not answered, so peers connect through the
++    // server-reflexive or relay candidates until camera or microphone
++    // access shows the real host addresses, as in Safari (#339). The page
++    // never learns the address without that grant.
      m_supportsMDNS = true;
-+#endif
  }
  
- LibWebRTCProvider::~LibWebRTCProvider() = default;
+@@ -77,6 +86,21 @@ webrtc::scoped_refptr<webrtc::PeerConnectionInterface> LibWebRTCProvider::create
+ 
+     networkManager->setEnumeratingAllNetworkInterfacesEnabled(isEnumeratingAllNetworkInterfacesEnabled());
+     networkManager->setEnumeratingVisibleNetworkInterfacesEnabled(isEnumeratingVisibleNetworkInterfacesEnabled());
++#if USE(SUMMIT)
++    // The WebRTC IP handling policy (#339; WebCore::Settings).
++    if (RefPtr page = m_webPage->corePage()) {
++        switch (page->settings().webRTCIPHandlingPolicySummit()) {
++        case 0: // Every interface.
++            networkManager->setEnumeratingAllNetworkInterfacesEnabled(true);
++            break;
++        case 3: // Relay only: no host or server-reflexive candidate.
++            configuration.type = webrtc::PeerConnectionInterface::kRelay;
++            break;
++        default:
++            break;
++        }
++    }
++#endif
+ 
+     return WebCore::LibWebRTCProvider::createPeerConnection(observer, *networkManager, *socketFactory, WTF::move(configuration), makeUnique<LibWebRTCDnsResolverFactory>(identifier));
+ }
 diff --git a/Source/WebKit/WebProcess/Network/webrtc/LibWebRTCProvider.h b/Source/WebKit/WebProcess/Network/webrtc/LibWebRTCProvider.h
 index 063e6a1b0f47203ce11412d537ad0f39a276109e..2ae7ee4b92d808161e008bdffe703d9fab8740c9 100644
 --- a/Source/WebKit/WebProcess/Network/webrtc/LibWebRTCProvider.h
@@ -278738,10 +279627,10 @@ index 0000000000000000000000000000000000000000..a150bd67553ae6f1864c655cd04be661
 +} // namespace WebKit
 diff --git a/Source/WebKit/WebProcess/haiku/WebProcessHaiku.cpp b/Source/WebKit/WebProcess/haiku/WebProcessHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..eab3f3a3ebc7e72644b3037e21c828edebcf3cf1
+index 0000000000000000000000000000000000000000..41a2b26be6882d481a29c11dbba9274e7da61d3e
 --- /dev/null
 +++ b/Source/WebKit/WebProcess/haiku/WebProcessHaiku.cpp
-@@ -0,0 +1,363 @@
+@@ -0,0 +1,368 @@
 +/*
 + * Copyright (C) 2014,2019 Haiku, Inc.
 + *
@@ -279100,6 +279989,11 @@ index 0000000000000000000000000000000000000000..eab3f3a3ebc7e72644b3037e21c828ed
 +        overrideUserPreferredLanguages({ "en-US"_s });
 +        WebCore::setPerformanceTimePrecisionHaiku(100_ms);
 +    }
++    // The memory cache keys third-party resources by top-level site as
++    // the network process's caches do (#327, #468): two sites sharing this
++    // process (a cross-site pop-up that keeps its opener) see no entry of
++    // the other's.
++    WebCore::CurlNetworkSettingsHaiku::setAnyPartitioningHaiku(settings && settings->partitionsNetworkState());
 +    WebCore::CurlNetworkSettingsHaiku::setProcessDefaultHaiku(WTF::move(settings));
 +}
 +#endif
