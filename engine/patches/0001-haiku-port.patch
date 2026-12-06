@@ -108965,7 +108965,7 @@ index 4f56aac50ae6a24ec376d4753db70a00dc2e54f8..4058fc0389076e3737d34ede3eeb952f
  };
  
 diff --git a/Source/WebCore/platform/network/ResourceRequestBase.cpp b/Source/WebCore/platform/network/ResourceRequestBase.cpp
-index fdac072074151efe5ceff59dffb9b02aa7c37c27..f8575d9da5ed0be39c98694f28e3ba0fda10e53e 100644
+index fdac072074151efe5ceff59dffb9b02aa7c37c27..cf50eaa1f648795f8e1b8e4c3ba1cdc82f48453a 100644
 --- a/Source/WebCore/platform/network/ResourceRequestBase.cpp
 +++ b/Source/WebCore/platform/network/ResourceRequestBase.cpp
 @@ -32,6 +32,9 @@
@@ -109001,7 +109001,7 @@ index fdac072074151efe5ceff59dffb9b02aa7c37c27..f8575d9da5ed0be39c98694f28e3ba0f
      if (isHostLocalhostOrIPaddress && shouldUpgradeLocalhostAndIPAddress == ShouldUpgradeLocalhostAndIPAddress::No)
          return false;
  
-@@ -871,7 +883,21 @@ unsigned initializeMaximumHTTPConnectionCountPerHost()
+@@ -871,7 +883,31 @@ unsigned initializeMaximumHTTPConnectionCountPerHost()
  
  String ResourceRequestBase::cachePartition() const
  {
@@ -109020,6 +109020,16 @@ index fdac072074151efe5ceff59dffb9b02aa7c37c27..f8575d9da5ed0be39c98694f28e3ba0f
 +        return domain.string();
 +    }
 +    return emptyString();
++#elif USE(SOUP) && USE(SUMMIT)
++    // The same on Linux and Android (#484): a third party's HTTP cache
++    // entries are kept per top-level site (Safari's partitioning; Chrome and
++    // Firefox key the cache by top-level site too).
++    if (firstPartyForCookies().isEmpty() || !firstPartyForCookies().protocolIsInHTTPFamily())
++        return emptyString();
++    RegistrableDomain domain(firstPartyForCookies());
++    if (domain.isEmpty() || domain.matches(url()))
++        return emptyString();
++    return domain.string();
 +#elif ENABLE(CACHE_PARTITIONING)
      if (!m_shouldBlockThirdPartyStorage)
          return emptyString();
@@ -137045,7 +137055,7 @@ index 0000000000000000000000000000000000000000..c154227bed99ae57e87030293a24fd75
 +
 +} // namespace WebKit
 diff --git a/Source/WebKit/NetworkProcess/soup/NetworkDataTaskSoup.cpp b/Source/WebKit/NetworkProcess/soup/NetworkDataTaskSoup.cpp
-index ac14b02a6c9f3af5d145bfa7efcde034b8cdaf17..eb2a06249eb077eaec59aa544e731699d6a82252 100644
+index ac14b02a6c9f3af5d145bfa7efcde034b8cdaf17..0d12d9132eb555f58e341b8c66d3e9ae40d5bd56 100644
 --- a/Source/WebKit/NetworkProcess/soup/NetworkDataTaskSoup.cpp
 +++ b/Source/WebKit/NetworkProcess/soup/NetworkDataTaskSoup.cpp
 @@ -169,16 +169,40 @@ void NetworkDataTaskSoup::createRequest(ResourceRequest&& request, WasBlockingCo
@@ -137089,7 +137099,24 @@ index ac14b02a6c9f3af5d145bfa7efcde034b8cdaf17..eb2a06249eb077eaec59aa544e731699
  
      m_soupMessage = m_currentRequest.createSoupMessage(m_session->blobRegistry());
      if (!m_soupMessage) {
-@@ -248,6 +272,15 @@ void NetworkDataTaskSoup::createRequest(ResourceRequest&& request, WasBlockingCo
+@@ -186,6 +210,16 @@ void NetworkDataTaskSoup::createRequest(ResourceRequest&& request, WasBlockingCo
+         return;
+     }
+ 
++#if USE(SUMMIT)
++    // HSTS only for the top-level site's own requests (#484, as Safari limits
++    // it): a third party's Strict-Transport-Security neither sets the
++    // session's HSTS state nor is upgraded by it, so the state cannot carry
++    // an identifier across sites (the HSTS supercookie). Pages upgrade or
++    // block their insecure subresources themselves (mixed content).
++    if (RegistrableDomain firstParty(m_currentRequest.firstPartyForCookies()); !firstParty.isEmpty() && !firstParty.matches(m_currentRequest.url()))
++        soup_message_disable_feature(m_soupMessage.get(), SOUP_TYPE_HSTS_ENFORCER);
++#endif
++
+ #if HAVE(SOUP_COMPRESSION_DICTIONARY_SUPPORT)
+     // libsoup writes Available-Dictionary and Dictionary-ID, extends Accept-Encoding, and asks for
+     // the dictionary itself only if the server answers with dcb or dcz.
+@@ -248,6 +282,15 @@ void NetworkDataTaskSoup::createRequest(ResourceRequest&& request, WasBlockingCo
          g_signal_connect(m_soupMessage.get(), "content-sniffed", G_CALLBACK(didSniffContentCallback), this);
  }
  
@@ -137105,7 +137132,7 @@ index ac14b02a6c9f3af5d145bfa7efcde034b8cdaf17..eb2a06249eb077eaec59aa544e731699
  void NetworkDataTaskSoup::clearRequest()
  {
      if (m_state == State::Completed)
-@@ -291,13 +324,13 @@ void NetworkDataTaskSoup::resume()
+@@ -291,13 +334,13 @@ void NetworkDataTaskSoup::resume()
      if (m_soupMessage && !m_cancellable) {
          m_cancellable = adoptGRef(g_cancellable_new());
          if (m_shouldPreconnectOnly == PreconnectOnly::Yes) {
@@ -137121,7 +137148,7 @@ index ac14b02a6c9f3af5d145bfa7efcde034b8cdaf17..eb2a06249eb077eaec59aa544e731699
                  reinterpret_cast<GAsyncReadyCallback>(sendRequestCallback), new SendRequestData({ m_soupMessage, WTF::move(protectedThis) }));
              if (!g_cancellable_is_cancelled(protectCancellable.get()) && !m_networkLoadMetrics.fetchStart) {
                  auto* metrics = soup_message_get_metrics(m_soupMessage.get());
-@@ -324,7 +357,7 @@ void NetworkDataTaskSoup::resume()
+@@ -324,7 +367,7 @@ void NetworkDataTaskSoup::resume()
          else if (m_multipartInputStream)
              requestNextPartCallback(m_multipartInputStream.get(), pendingResult.get(), protectedThis.leakRef());
          else if (m_soupMessage) {
@@ -137130,7 +137157,7 @@ index ac14b02a6c9f3af5d145bfa7efcde034b8cdaf17..eb2a06249eb077eaec59aa544e731699
                  static_cast<SendRequestData*>(g_object_steal_data(G_OBJECT(pendingResult.get()), "wk-send-request-data")));
          } else if (m_file) {
              if (m_response.expectedContentLength() == -1)
-@@ -635,6 +668,16 @@ gboolean NetworkDataTaskSoup::authenticateCallback(SoupMessage* soupMessage, Sou
+@@ -635,6 +678,16 @@ gboolean NetworkDataTaskSoup::authenticateCallback(SoupMessage* soupMessage, Sou
      }
      ASSERT(task->m_soupMessage.get() == soupMessage);
  
@@ -137147,7 +137174,7 @@ index ac14b02a6c9f3af5d145bfa7efcde034b8cdaf17..eb2a06249eb077eaec59aa544e731699
      task->authenticate(AuthenticationChallenge(soupMessage, soupAuth, retrying));
      return TRUE;
  }
-@@ -1543,6 +1586,14 @@ void NetworkDataTaskSoup::restartedCallback(SoupMessage* soupMessage, NetworkDat
+@@ -1543,6 +1596,14 @@ void NetworkDataTaskSoup::restartedCallback(SoupMessage* soupMessage, NetworkDat
  
  void NetworkDataTaskSoup::didRestart()
  {
