@@ -21945,10 +21945,21 @@ index 4754f37e4dcba8741fbe2af8334bf833fa48012c..dcf04ac56b20d2dd11da4fe180bb34aa
  
  } // namespace WebCore
 diff --git a/Source/WebCore/Modules/webaudio/OfflineAudioContext.cpp b/Source/WebCore/Modules/webaudio/OfflineAudioContext.cpp
-index 885b240fc35c6650aa3dae2668a96bcd95da27bc..bacd48cbb0946bb5eb6f05059ee2dc302daba12a 100644
+index 885b240fc35c6650aa3dae2668a96bcd95da27bc..fc7c9527fe64e60d37bf734b973c4b1f8147a11e 100644
 --- a/Source/WebCore/Modules/webaudio/OfflineAudioContext.cpp
 +++ b/Source/WebCore/Modules/webaudio/OfflineAudioContext.cpp
-@@ -54,8 +54,12 @@ OfflineAudioContext::OfflineAudioContext(Document& document, const OfflineAudioC
+@@ -29,6 +29,10 @@
+ 
+ #include "OfflineAudioContext.h"
+ 
++#if USE(SUMMIT)
++#include "FingerprintingLedgerSummit.h"
++#endif
++
+ #include "AudioBuffer.h"
+ #include "AudioNodeOutput.h"
+ #include "AudioUtilities.h"
+@@ -54,8 +58,12 @@ OfflineAudioContext::OfflineAudioContext(Document& document, const OfflineAudioC
  {
      if (!renderTarget())
          document.addConsoleMessage(MessageSource::Media, MessageLevel::Warning, makeString("Failed to construct internal AudioBuffer with "_s, options.numberOfChannels, " channel(s), a sample rate of "_s, options.sampleRate, " and a length of "_s, options.length, '.'));
@@ -21962,6 +21973,19 @@ index 885b240fc35c6650aa3dae2668a96bcd95da27bc..bacd48cbb0946bb5eb6f05059ee2dc30
  }
  
  ExceptionOr<Ref<OfflineAudioContext>> OfflineAudioContext::create(ScriptExecutionContext& context, const OfflineAudioContextOptions& options)
+@@ -152,6 +160,12 @@ void OfflineAudioContext::startRendering(Ref<DeferredPromise>&& promise)
+         promise->reject(Exception { ExceptionCode::NotSupportedError, "Failed to create audio buffer"_s });
+         return;
+     }
++#if USE(SUMMIT)
++    // The ledger (#471): rendering sound off-line is how scripts read the
++    // audio stack's fingerprint.
++    if (RefPtr context = scriptExecutionContext())
++        noteFingerprintingReadSummit(*context, "audio"_s);
++#endif
+ 
+     lazyInitialize();
+ 
 diff --git a/Source/WebCore/Modules/webaudio/RealtimeAnalyser.cpp b/Source/WebCore/Modules/webaudio/RealtimeAnalyser.cpp
 index 6d2625fb7e343aa76bacaeffc04f56e08b66e495..6c49a2cc48481ecb72f4c12005a871670a19c187 100644
 --- a/Source/WebCore/Modules/webaudio/RealtimeAnalyser.cpp
@@ -33354,7 +33378,7 @@ index 5bd19da08814da738a864487872adf9d3f598e07..10f307c843d055be7dc5de2d99b78d1b
  
          for (; textBox; ++textBox) {
 diff --git a/Source/WebCore/dom/ScriptExecutionContext.cpp b/Source/WebCore/dom/ScriptExecutionContext.cpp
-index 568a6bca095c828aa0516919c7bf00141fce667c..405bb2e08cf0d9998be632b61356fef3ed81d27e 100644
+index 568a6bca095c828aa0516919c7bf00141fce667c..6f6abde0e63181169337798a186dc8127d155145 100644
 --- a/Source/WebCore/dom/ScriptExecutionContext.cpp
 +++ b/Source/WebCore/dom/ScriptExecutionContext.cpp
 @@ -28,6 +28,8 @@
@@ -33366,7 +33390,100 @@ index 568a6bca095c828aa0516919c7bf00141fce667c..405bb2e08cf0d9998be632b61356fef3
  #include "CSSValuePool.h"
  #include "CachedScript.h"
  #include "ClientOrigin.h"
-@@ -1085,6 +1087,14 @@ bool ScriptExecutionContext::requiresScriptTrackingPrivacyProtection(ScriptTrack
+@@ -44,6 +46,14 @@
+ #include "EmptyScriptExecutionContext.h"
+ #include "ErrorEvent.h"
+ #include "FontLoadRequest.h"
++#if USE(SUMMIT)
++#include "Chrome.h"
++#include "ChromeClient.h"
++#include "ContentRuleListResults.h"
++#include "FingerprintingLedgerSummit.h"
++#include <JavaScriptCore/ScriptCallStackFactory.h>
++#include <wtf/WeakHashMap.h>
++#endif
+ #include "FrameDestructionObserverInlines.h"
+ #include "JSDOMExceptionHandling.h"
+ #include "JSDOMGlobalObject.h"
+@@ -1066,8 +1076,77 @@ GuaranteedSerialFunctionDispatcher& ScriptExecutionContext::nativePromiseDispatc
+     return *m_nativePromiseDispatcher;
+ }
+ 
++#if USE(SUMMIT)
++namespace {
++// What one document's scripts read (#471): each surface and script host is
++// told once; the stack is walked at most kMaxWalks times per surface.
++struct FingerprintingLedgerSummit {
++    HashSet<String> told;
++    HashMap<String, unsigned> walks;
++};
++static constexpr unsigned kMaxLedgerWalksSummit = 24;
++static constexpr unsigned kMaxLedgerEntriesSummit = 48;
++}
++
++static WeakHashMap<Document, FingerprintingLedgerSummit, WeakPtrImplWithEventTargetData>& fingerprintingLedgersSummit()
++{
++    static NeverDestroyed<WeakHashMap<Document, FingerprintingLedgerSummit, WeakPtrImplWithEventTargetData>> ledgers;
++    return ledgers.get();
++}
++
++void noteFingerprintingReadSummit(ScriptExecutionContext& context, ASCIILiteral surface)
++{
++    RefPtr document = dynamicDowncast<Document>(context);
++    if (!document || !isMainThread())
++        return;
++    RefPtr page = document->page();
++    if (!page || !document->url().protocolIsInHTTPFamily())
++        return;
++    auto& ledger = fingerprintingLedgersSummit().ensure(*document, [] { return FingerprintingLedgerSummit { }; }).iterator->value;
++    if (ledger.told.size() >= kMaxLedgerEntriesSummit)
++        return;
++    auto& walks = ledger.walks.add(String { surface }, 0).iterator->value;
++    if (walks >= kMaxLedgerWalksSummit)
++        return;
++    ++walks;
++    URL scriptURL;
++    if (auto* globalObject = document->globalObject(); globalObject && globalObject->vm().topCallFrame) {
++        Ref stack = Inspector::createScriptCallStack(globalObject, 4);
++        if (auto* frame = stack->firstNonNativeCallFrame(); frame && !frame->sourceURL().isEmpty())
++            scriptURL = URL { frame->sourceURL() };
++    }
++    // Inline and evaluated code: the document's own.
++    if (!scriptURL.isValid() || !scriptURL.protocolIsInHTTPFamily())
++        scriptURL = document->url();
++    if (!ledger.told.add(makeString(surface, ' ', scriptURL.host())).isNewEntry)
++        return;
++    ContentRuleListResults results;
++    results.summary.hasNotifications = true;
++    ContentRuleListResults::Result result;
++    result.notifications.append(makeString("summit:read:"_s, surface));
++    results.results.append({ "summit-fingerprinting"_s, WTF::move(result) });
++    page->chrome().client().contentRuleListNotification(scriptURL, results);
++}
++#endif
++
+ bool ScriptExecutionContext::requiresScriptTrackingPrivacyProtection(ScriptTrackingPrivacyCategory category, IncludeConsoleLog includeConsoleLog)
+ {
++#if USE(SUMMIT)
++    // The ledger (#471) counts reads by every script, protected or not.
++    switch (category) {
++    case ScriptTrackingPrivacyCategory::Canvas:
++        noteFingerprintingReadSummit(*this, "canvas"_s);
++        break;
++    case ScriptTrackingPrivacyCategory::HardwareConcurrency:
++        noteFingerprintingReadSummit(*this, "hardware"_s);
++        break;
++    case ScriptTrackingPrivacyCategory::Speech:
++        noteFingerprintingReadSummit(*this, "voices"_s);
++        break;
++    default:
++        break;
++    }
++#endif
+     RefPtr vm = vmIfExists();
+     if (!vm)
+         return false;
+@@ -1085,6 +1164,14 @@ bool ScriptExecutionContext::requiresScriptTrackingPrivacyProtection(ScriptTrack
          break;
      }
  
@@ -36453,10 +36570,17 @@ index 02b7e08be26021d346c42ff30292e1c29f587dc3..2dcee2f3143d237de0aeca8d20dcbc90
  }
  
 diff --git a/Source/WebCore/html/canvas/WebGLRenderingContextBase.cpp b/Source/WebCore/html/canvas/WebGLRenderingContextBase.cpp
-index ae30489bc640c6fd06977c247ed19457319e6f29..c8cb10d9811d2b5f8c6a7e7ce103dc04745a7b34 100644
+index ae30489bc640c6fd06977c247ed19457319e6f29..b637f33214c97c17073fa775849b40d104ba3e5e 100644
 --- a/Source/WebCore/html/canvas/WebGLRenderingContextBase.cpp
 +++ b/Source/WebCore/html/canvas/WebGLRenderingContextBase.cpp
-@@ -29,6 +29,8 @@
+@@ -26,9 +26,15 @@
+ #include "config.h"
+ #include "WebGLRenderingContextBase.h"
+ 
++#if USE(SUMMIT)
++#include "FingerprintingLedgerSummit.h"
++#endif
++
  #if ENABLE(WEBGL)
  
  #include "ANGLEInstancedArrays.h"
@@ -36465,7 +36589,7 @@ index ae30489bc640c6fd06977c247ed19457319e6f29..c8cb10d9811d2b5f8c6a7e7ce103dc04
  #include "BufferSource.h"
  #include "CachedImage.h"
  #include "CanvasDrawImageSizing.h"
-@@ -538,6 +540,7 @@ void WebGLRenderingContextBase::initializeContextState()
+@@ -538,6 +544,7 @@ void WebGLRenderingContextBase::initializeContextState()
      m_readDisplayBuffer.clear();
      m_readDrawingBuffer.clear();
      m_compositingResultsNeedUpdating = false;
@@ -36473,7 +36597,7 @@ index ae30489bc640c6fd06977c247ed19457319e6f29..c8cb10d9811d2b5f8c6a7e7ce103dc04
      m_activeTextureUnit = 0;
      m_packParameters = { };
      m_unpackParameters = { };
-@@ -720,11 +723,14 @@ void WebGLRenderingContextBase::willUpdateDrawingBufferContents(WebGLRenderingCo
+@@ -720,11 +727,14 @@ void WebGLRenderingContextBase::willUpdateDrawingBufferContents(WebGLRenderingCo
      if (m_framebufferBinding)
          return;
  
@@ -36489,7 +36613,7 @@ index ae30489bc640c6fd06977c247ed19457319e6f29..c8cb10d9811d2b5f8c6a7e7ce103dc04
      willUpdateCanvasContents();
  }
  
-@@ -2051,6 +2057,50 @@ WebGLAny WebGLRenderingContextBase::getParameter(GCGLenum pname)
+@@ -2051,6 +2061,50 @@ WebGLAny WebGLRenderingContextBase::getParameter(GCGLenum pname)
      if (isContextLost())
          return nullptr;
  
@@ -36540,7 +36664,22 @@ index ae30489bc640c6fd06977c247ed19457319e6f29..c8cb10d9811d2b5f8c6a7e7ce103dc04
      switch (pname) {
      case GraphicsContextGL::ACTIVE_TEXTURE:
          return getUnsignedIntParameter(pname);
-@@ -2548,6 +2598,14 @@ RefPtr<WebGLShaderPrecisionFormat> WebGLRenderingContextBase::getShaderPrecision
+@@ -2273,8 +2327,13 @@ WebGLAny WebGLRenderingContextBase::getParameter(GCGLenum pname)
+         synthesizeGLError(GraphicsContextGL::INVALID_ENUM, "getParameter"_s, "invalid parameter name, OES_standard_derivatives not enabled"_s);
+         return nullptr;
+     case WebGLDebugRendererInfo::UNMASKED_RENDERER_WEBGL:
+-        if (m_webglDebugRendererInfo)
++        if (m_webglDebugRendererInfo) {
++#if USE(SUMMIT)
++            if (RefPtr context = scriptExecutionContext())
++                noteFingerprintingReadSummit(*context, "webgl"_s);
++#endif
+             return "Apple GPU"_str;
++        }
+         synthesizeGLError(GraphicsContextGL::INVALID_ENUM, "getParameter"_s, "invalid parameter name, WEBGL_debug_renderer_info not enabled"_s);
+         return nullptr;
+     case WebGLDebugRendererInfo::UNMASKED_VENDOR_WEBGL:
+@@ -2548,6 +2607,14 @@ RefPtr<WebGLShaderPrecisionFormat> WebGLRenderingContextBase::getShaderPrecision
          return nullptr;
      }
  
@@ -36555,7 +36694,7 @@ index ae30489bc640c6fd06977c247ed19457319e6f29..c8cb10d9811d2b5f8c6a7e7ce103dc04
      std::array<GCGLint, 2> range = { };
      GCGLint precision = 0;
      protect(graphicsContextGL())->getShaderPrecisionFormat(shaderType, precisionType, range, &precision);
-@@ -3145,6 +3203,41 @@ void WebGLRenderingContextBase::polygonOffset(GCGLfloat factor, GCGLfloat units)
+@@ -3145,6 +3212,41 @@ void WebGLRenderingContextBase::polygonOffset(GCGLfloat factor, GCGLfloat units)
      protect(graphicsContextGL())->polygonOffset(factor, units);
  }
  
@@ -36597,12 +36736,17 @@ index ae30489bc640c6fd06977c247ed19457319e6f29..c8cb10d9811d2b5f8c6a7e7ce103dc04
  void WebGLRenderingContextBase::readPixels(GCGLint x, GCGLint y, GCGLsizei width, GCGLsizei height, GCGLenum format, GCGLenum type, RefPtr<ArrayBufferView>&& maybePixels)
  {
      if (isContextLost())
-@@ -3187,11 +3280,74 @@ void WebGLRenderingContextBase::readPixels(GCGLint x, GCGLint y, GCGLsizei width
+@@ -3187,12 +3289,80 @@ void WebGLRenderingContextBase::readPixels(GCGLint x, GCGLint y, GCGLsizei width
              return;
          clearIfComposited(CallerTypeOther);
      }
 +#if USE(SUMMIT)
 +    const bool readsCanvas = isDefaultFramebufferBoundForRead();
++    // The ledger (#471): what the page drew, read back.
++    if (readsCanvas) {
++        if (RefPtr context = scriptExecutionContext())
++            noteFingerprintingReadSummit(*context, "canvas"_s);
++    }
 +#endif
      auto restoreReadBinding = prepareDefaultFramebufferForReadIfBound(rect);
      auto data = pixels->mutableSpan().subspan(packSizes->initialSkipBytes, packSizes->imageBytes);
@@ -36645,8 +36789,8 @@ index ae30489bc640c6fd06977c247ed19457319e6f29..c8cb10d9811d2b5f8c6a7e7ce103dc04
 +        return salt;
 +    m_exemptReadbackPixels += pixels;
 +    return std::nullopt;
-+}
-+
+ }
+ 
 +ReadbackElement WebGLRenderingContextBase::readbackElementForType(GCGLenum type)
 +{
 +    switch (type) {
@@ -36667,12 +36811,13 @@ index ae30489bc640c6fd06977c247ed19457319e6f29..c8cb10d9811d2b5f8c6a7e7ce103dc04
 +    default:
 +        return ReadbackElement::Int;
 +    }
- }
++}
 +#endif
- 
++
  void WebGLRenderingContextBase::renderbufferStorage(GCGLenum target, GCGLenum internalformat, GCGLsizei width, GCGLsizei height)
  {
-@@ -4624,6 +4780,16 @@ RefPtr<NativeImage> WebGLRenderingContextBase::drawImageIntoBuffer(const SizedIm
+     auto functionName = "renderbufferStorage"_s;
+@@ -4624,6 +4794,16 @@ RefPtr<NativeImage> WebGLRenderingContextBase::drawImageIntoBuffer(const SizedIm
  
  RefPtr<NativeImage> WebGLRenderingContextBase::videoFrameToNativeImage(HTMLVideoElement& video, ASCIILiteral functionName)
  {
@@ -36689,7 +36834,7 @@ index ae30489bc640c6fd06977c247ed19457319e6f29..c8cb10d9811d2b5f8c6a7e7ce103dc04
      RefPtr<ImageBuffer> imageBuffer;
      // FIXME: When texImage2D is passed an HTMLVideoElement, implementations
      // interoperably use the native RGB color values of the video frame (e.g.
-@@ -6169,6 +6335,16 @@ Lock& WebGLRenderingContextBase::objectGraphLock()
+@@ -6169,6 +6349,16 @@ Lock& WebGLRenderingContextBase::objectGraphLock()
      return m_objectGraphLock;
  }
  
@@ -36706,7 +36851,7 @@ index ae30489bc640c6fd06977c247ed19457319e6f29..c8cb10d9811d2b5f8c6a7e7ce103dc04
  void WebGLRenderingContextBase::prepareForDisplay()
  {
      if (!m_context || !m_compositingResultsNeedUpdating)
-@@ -6182,6 +6358,7 @@ void WebGLRenderingContextBase::prepareForDisplay()
+@@ -6182,6 +6372,7 @@ void WebGLRenderingContextBase::prepareForDisplay()
      m_defaultFramebuffer->markAllUnpreservedBuffersDirty();
  
      m_compositingResultsNeedUpdating = false;
@@ -40139,6 +40284,38 @@ index 031a751429cb1e8ecf2ab50d545f98834f81bc02..1b9dc6172d2595098fdc3d591e2dc172
      Timer m_fakeMouseMoveEventTimer;
  #endif
  
+diff --git a/Source/WebCore/page/FingerprintingLedgerSummit.h b/Source/WebCore/page/FingerprintingLedgerSummit.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..8e86748d483b13458e9c7f87540915c5f80ce8d6
+--- /dev/null
++++ b/Source/WebCore/page/FingerprintingLedgerSummit.h
+@@ -0,0 +1,26 @@
++/*
++ * Copyright (C) 2026 Summit contributors. SPDX-License-Identifier: BSD-2-Clause
++ */
++
++#pragma once
++
++#if USE(SUMMIT)
++
++#include <wtf/text/ASCIILiteral.h>
++
++namespace WebCore {
++
++class ScriptExecutionContext;
++
++// Summit's access ledger (#471): a script read a fingerprinting surface
++// ("canvas", "webgl", "audio", "voices", "hardware"). The first read of each
++// surface by each script host on a document goes to the application as a
++// content rule list notification ("summit-fingerprinting", "summit:read:"
++// SURFACE, with the script's address), which its shield panel lists. Reads
++// are counted whether or not the page is protected; the caller's script is
++// found on the stack only until the document's ledger is full.
++void noteFingerprintingReadSummit(ScriptExecutionContext&, ASCIILiteral surface);
++
++} // namespace WebCore
++
++#endif
 diff --git a/Source/WebCore/page/IntersectionObserver.cpp b/Source/WebCore/page/IntersectionObserver.cpp
 index c6fe96af29765f194870e24555a614ef0b185249..86df772c53dc25e0845856752033b28647655527 100644
 --- a/Source/WebCore/page/IntersectionObserver.cpp
@@ -228325,10 +228502,10 @@ index 0000000000000000000000000000000000000000..638c14c0e12f050e1731766bb41fb0f6
 +} // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/haiku/WebView.cpp b/Source/WebKit/UIProcess/haiku/WebView.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..6252d5537faa11aa84de3a5c9857b9834fea6594
+index 0000000000000000000000000000000000000000..ddb19cc296e55c31914be1d3bd745b72f95d6f90
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/haiku/WebView.cpp
-@@ -0,0 +1,4122 @@
+@@ -0,0 +1,4126 @@
 +/*
 + * Copyright (C) 2013 Intel Corporation. All rights reserved.
 + *
@@ -229784,13 +229961,17 @@ index 0000000000000000000000000000000000000000..6252d5537faa11aa84de3a5c9857b983
 +                else if (notification.startsWith("summit:cloaked:"_s)) {
 +                    kind = "cloaked"_s;
 +                    cname = notification.substring(15);
++                } else if (notification.startsWith("summit:read:"_s)) {
++                    // The access ledger (#471): url is the script's, type the surface.
++                    kind = "read"_s;
++                    type = notification.substring(12);
 +                }
 +            }
 +            if (kind.isEmpty())
 +                kind = result.redirected ? "redirected"_s : result.blockedLoad ? "blocked"_s : String();
 +            if (kind.isEmpty())
 +                continue;
-+            if (kind != "hidden"_s && kind != "cookies"_s && !counted) {
++            if (kind != "hidden"_s && kind != "cookies"_s && kind != "read"_s && !counted) {
 +                ++state->blockedRequests;
 +                counted = true;
 +            }
