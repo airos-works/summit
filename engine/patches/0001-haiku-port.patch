@@ -267802,10 +267802,10 @@ index d7751fadf02bf7a0dc7542d087b546d5e4bc2606..65850cb3e1a90687caba411bc6001667
  };
 diff --git a/Source/WebKit/WebProcess/Extensions/WebExtensionBackgroundActivityHaiku.cpp b/Source/WebKit/WebProcess/Extensions/WebExtensionBackgroundActivityHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..2ed928ce859b2af8614449bc94be52dca7616c63
+index 0000000000000000000000000000000000000000..bfbb76a2784740aeeec6bb83e71b82b380e8e9db
 --- /dev/null
 +++ b/Source/WebKit/WebProcess/Extensions/WebExtensionBackgroundActivityHaiku.cpp
-@@ -0,0 +1,109 @@
+@@ -0,0 +1,123 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +// A non-persistent background (an event page or service worker) stays
@@ -267840,15 +267840,25 @@ index 0000000000000000000000000000000000000000..2ed928ce859b2af8614449bc94be52dc
 +
 +static Lock activityLock;
 +
++// By the contexts' unprivileged identifiers, which WebExtensionContextProxy::get() takes.
 +static HashMap<WebExtensionContextIdentifier, MonotonicTime>& lastActivity() WTF_REQUIRES_LOCK(activityLock)
 +{
 +    static NeverDestroyed<HashMap<WebExtensionContextIdentifier, MonotonicTime>> times;
 +    return times;
 +}
 +
-+static void sendActivity(WebExtensionContextIdentifier identifier)
++static void sendActivity(const WebExtensionContextProxy& context)
 +{
-+    WebProcess::singleton().send(Messages::WebExtensionContext::BackgroundActivityHaiku(), identifier);
++    // Only processes of the extension's own pages have the privileged
++    // identifier; the UI process ends any other process that sends this.
++    if (auto identifier = context.privilegedIdentifier())
++        WebProcess::singleton().send(Messages::WebExtensionContext::BackgroundActivityHaiku(), *identifier);
++}
++
++static void sendActivity(WebExtensionContextIdentifier unprivilegedIdentifier)
++{
++    if (RefPtr context = WebExtensionContextProxy::get(unprivilegedIdentifier))
++        sendActivity(*context);
 +}
 +
 +static bool hasOpenWebSocket(const WebExtensionContextProxy& context)
@@ -267874,7 +267884,7 @@ index 0000000000000000000000000000000000000000..2ed928ce859b2af8614449bc94be52dc
 +            continue;
 +        }
 +        if (hasOpenWebSocket(*context))
-+            sendActivity(identifier);
++            sendActivity(*context);
 +    }
 +}
 +
@@ -267890,7 +267900,11 @@ index 0000000000000000000000000000000000000000..2ed928ce859b2af8614449bc94be52dc
 +    // Content scripts' calls are the page's, not the extension's work.
 +    if (!object.isForMainWorld() || !object.hasExtensionContext())
 +        return;
-+    auto identifier = object.extensionContext().identifier();
++    // Nor are those of an extension's frame in a web page (a password
++    // manager's inline menu): it runs in the page's process.
++    if (!object.extensionContext().privilegedIdentifier())
++        return;
++    auto identifier = object.extensionContext().unprivilegedIdentifier();
 +    auto now = MonotonicTime::now();
 +    {
 +        Locker locker { activityLock };
