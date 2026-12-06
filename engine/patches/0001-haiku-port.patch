@@ -114025,7 +114025,7 @@ index 0000000000000000000000000000000000000000..57a31b24acabd0b7e84c1891ec145b59
 +
 +#endif // PLATFORM(HAIKU) && USE(SUMMIT)
 diff --git a/Source/WebCore/platform/network/curl/CurlRequest.cpp b/Source/WebCore/platform/network/curl/CurlRequest.cpp
-index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..4a5d34dd4eb3e5ae9269b893463db72891cac2f2 100644
+index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..349f04f7b2daaba5d2538ec726b949b7c39654ff 100644
 --- a/Source/WebCore/platform/network/curl/CurlRequest.cpp
 +++ b/Source/WebCore/platform/network/curl/CurlRequest.cpp
 @@ -25,30 +25,477 @@
@@ -114644,7 +114644,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..4a5d34dd4eb3e5ae9269b893463db728
  /* `this` is protected inside this method. */
  void CurlRequest::callClient(Function<void(CurlRequest&, CurlRequestClient&)>&& task)
  {
-@@ -173,25 +700,137 @@ void CurlRequest::callClient(Function<void(CurlRequest&, CurlRequestClient&)>&&
+@@ -173,25 +700,155 @@ void CurlRequest::callClient(Function<void(CurlRequest&, CurlRequestClient&)>&&
  
  void CurlRequest::runOnMainThread(Function<void()>&& task)
  {
@@ -114698,6 +114698,11 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..4a5d34dd4eb3e5ae9269b893463db728
 +    // it). With DNS over HTTPS the session's provider is asked for the alias
 +    // chain (#353), not the system's resolver.
 +    bool namesStayInsideHaiku = m_networkSettingsHaiku && m_networkSettingsHaiku->proxyResolvesNames(m_request.url());
++    // A Tor session's requests never take an extension's proxy (#352).
++    if (m_proxyOverrideHaiku && m_networkSettingsHaiku && m_networkSettingsHaiku->isTorHaiku())
++        m_proxyOverrideHaiku = std::nullopt;
++    if (m_proxyOverrideHaiku)
++        namesStayInsideHaiku = !m_proxyOverrideHaiku->isEmpty() && !m_proxyOverrideHaiku->startsWith("socks5://"_s) && !m_proxyOverrideHaiku->startsWith("socks4://"_s);
 +    bool overSecureDNS = m_networkSettingsHaiku && !m_secureDNSFallbackHaiku && m_networkSettingsHaiku->usesSecureDNS(m_request.url());
 +    if (m_checksCloakedTrackersHaiku && !m_preconnectOnlyHaiku && !m_request.isTopSite() && m_request.url().protocolIsInHTTPFamily()
 +        && CloakedTrackersHaiku::enabled() && !namesStayInsideHaiku) {
@@ -114750,6 +114755,19 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..4a5d34dd4eb3e5ae9269b893463db728
 +    if (m_networkSettingsHaiku)
 +        m_usedSecureDNSHaiku = m_networkSettingsHaiku->apply(*m_curlHandle, m_request.url(), m_partitionHaiku, CurlNetworkSettingsHaiku::Use::Request, m_secureDNSFallbackHaiku,
 +            m_networkSettingsHaiku->isTorHaiku() ? CurlNetworkSettingsHaiku::isolationSiteFor(m_request.url(), m_request.firstPartyForCookies()) : String());
++    // proxy.onRequest (#352) replaces the session's proxy for this request.
++    // A proxy that resolves names gets them: no DNS over HTTPS around it.
++    if (m_proxyOverrideHaiku) {
++        if (m_proxyOverrideHaiku->isEmpty())
++            m_curlHandle->setNoProxyHaiku();
++        else {
++            m_curlHandle->setProxyHaiku(*m_proxyOverrideHaiku, { }, { });
++            if (namesStayInsideHaiku && m_usedSecureDNSHaiku) {
++                curl_easy_setopt(m_curlHandle->handle(), CURLOPT_DOH_URL, static_cast<const char*>(nullptr));
++                m_usedSecureDNSHaiku = false;
++            }
++        }
++    }
 +#endif
 +
 +#if PLATFORM(HAIKU)
@@ -114784,7 +114802,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..4a5d34dd4eb3e5ae9269b893463db728
  
      m_curlHandle->appendRequestHeaders(httpHeaderFields);
  
-@@ -209,18 +848,90 @@ CURL* CurlRequest::setupTransfer()
+@@ -209,18 +866,90 @@ CURL* CurlRequest::setupTransfer()
          setupPUT();
      }
  
@@ -114876,7 +114894,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..4a5d34dd4eb3e5ae9269b893463db728
      m_performStartTime = MonotonicTime::now();
  
      return m_curlHandle->handle();
-@@ -262,6 +973,10 @@ size_t CurlRequest::willSendData(char* buffer, size_t blockSize, size_t numberOf
+@@ -262,6 +991,10 @@ size_t CurlRequest::willSendData(char* buffer, size_t blockSize, size_t numberOf
          // Something went wrong so error the job.
          return CURL_READFUNC_ABORT;
      }
@@ -114887,7 +114905,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..4a5d34dd4eb3e5ae9269b893463db728
  
      callClient([totalReadSize = m_formDataStream.totalReadSize(), totalSize = m_formDataStream.totalSize()](CurlRequest& request, CurlRequestClient& client) {
          client.curlDidSendData(request, totalReadSize, totalSize);
-@@ -270,6 +985,27 @@ size_t CurlRequest::willSendData(char* buffer, size_t blockSize, size_t numberOf
+@@ -270,6 +1003,27 @@ size_t CurlRequest::willSendData(char* buffer, size_t blockSize, size_t numberOf
      return *sendBytes;
  }
  
@@ -114915,7 +114933,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..4a5d34dd4eb3e5ae9269b893463db728
  // This is being called for each HTTP header in the response. This includes '\r\n'
  // for the last line of the header.
  
-@@ -294,12 +1030,24 @@ size_t CurlRequest::didReceiveHeader(String&& header)
+@@ -294,12 +1048,24 @@ size_t CurlRequest::didReceiveHeader(String&& header)
          m_didReceiveResponse = false;
          m_response = CurlResponse { };
          m_multipartHandle = nullptr;
@@ -114940,7 +114958,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..4a5d34dd4eb3e5ae9269b893463db728
          m_response.headers.append(WTF::move(header));
          return receiveBytes;
      }
-@@ -333,6 +1081,12 @@ size_t CurlRequest::didReceiveHeader(String&& header)
+@@ -333,6 +1099,12 @@ size_t CurlRequest::didReceiveHeader(String&& header)
      if (auto version = m_curlHandle->getHttpVersion())
          m_response.httpVersion = *version;
  
@@ -114953,7 +114971,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..4a5d34dd4eb3e5ae9269b893463db728
      if (m_response.availableProxyAuth)
          CurlContext::singleton().setProxyAuthMethod(m_response.availableProxyAuth);
  
-@@ -343,6 +1097,40 @@ size_t CurlRequest::didReceiveHeader(String&& header)
+@@ -343,6 +1115,40 @@ size_t CurlRequest::didReceiveHeader(String&& header)
  
      m_multipartHandle = CurlMultipartHandle::createIfNeeded(*this, m_response);
  
@@ -114994,7 +115012,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..4a5d34dd4eb3e5ae9269b893463db728
      // Response will send at didReceiveData() or didCompleteTransfer()
      // to receive continueDidRceiveResponse() for asynchronously.
  
-@@ -368,15 +1156,33 @@ size_t CurlRequest::didReceiveData(std::span<const uint8_t> receivedData)
+@@ -368,15 +1174,33 @@ size_t CurlRequest::didReceiveData(std::span<const uint8_t> receivedData)
                      return;
  
                  // Unpause a connection
@@ -115028,7 +115046,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..4a5d34dd4eb3e5ae9269b893463db728
      if (receivedData.size()) {
          if (m_multipartHandle) {
              m_multipartHandle->didReceiveMessage(receivedData);
-@@ -393,7 +1199,7 @@ size_t CurlRequest::didReceiveData(std::span<const uint8_t> receivedData)
+@@ -393,7 +1217,7 @@ size_t CurlRequest::didReceiveData(std::span<const uint8_t> receivedData)
          }
      }
  
@@ -115037,7 +115055,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..4a5d34dd4eb3e5ae9269b893463db728
  }
  
  void CurlRequest::didReceiveHeaderFromMultipart(Vector<String>&& headers)
-@@ -446,6 +1252,69 @@ void CurlRequest::didCompleteTransfer(CURLcode result)
+@@ -446,6 +1270,69 @@ void CurlRequest::didCompleteTransfer(CURLcode result)
          return;
      }
  
@@ -115107,7 +115125,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..4a5d34dd4eb3e5ae9269b893463db728
      // Newer versions of curl/OpenSSL report CURLE_RECV_ERROR or CURLE_PARTIAL_FILE
      // when a server closes the connection to signal end-of-body on responses with
      // no Content-Length and no chunked encoding. This is valid HTTP/1.1 behavior,
-@@ -475,6 +1344,19 @@ void CurlRequest::didCompleteTransfer(CURLcode result)
+@@ -475,6 +1362,19 @@ void CurlRequest::didCompleteTransfer(CURLcode result)
          }
  
          auto metrics = networkLoadMetrics();
@@ -115127,7 +115145,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..4a5d34dd4eb3e5ae9269b893463db728
  
          finalizeTransfer();
          callClient([networkLoadMetrics = WTF::move(metrics)](CurlRequest& request, CurlRequestClient& client) mutable {
-@@ -484,8 +1366,35 @@ void CurlRequest::didCompleteTransfer(CURLcode result)
+@@ -484,8 +1384,35 @@ void CurlRequest::didCompleteTransfer(CURLcode result)
              client.curlDidComplete(request, WTF::move(networkLoadMetrics));
          });
      } else {
@@ -115163,7 +115181,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..4a5d34dd4eb3e5ae9269b893463db728
  
          CertificateInfo certificateInfo;
          if (auto info = m_curlHandle->certificateInfo())
-@@ -503,13 +1412,108 @@ void CurlRequest::didCompleteTransfer(CURLcode result)
+@@ -503,13 +1430,108 @@ void CurlRequest::didCompleteTransfer(CURLcode result)
      }
  }
  
@@ -115272,7 +115290,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..4a5d34dd4eb3e5ae9269b893463db728
      m_formDataStream.clean();
      m_multipartHandle = nullptr;
      m_curlHandle = nullptr;
-@@ -553,10 +1557,13 @@ void CurlRequest::appendAcceptLanguageHeaderIfNeeded(HTTPHeaderMap& header)
+@@ -553,10 +1575,13 @@ void CurlRequest::appendAcceptLanguageHeaderIfNeeded(HTTPHeaderMap& header)
  
  void CurlRequest::setupPUT()
  {
@@ -115287,7 +115305,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..4a5d34dd4eb3e5ae9269b893463db728
  
      // Disable a "Expect: 100-continue" header
      m_curlHandle->removeRequestHeader("Expect"_s);
-@@ -564,10 +1571,11 @@ void CurlRequest::setupPUT()
+@@ -564,10 +1589,11 @@ void CurlRequest::setupPUT()
  
  void CurlRequest::setupPOST()
  {
@@ -115300,7 +115318,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..4a5d34dd4eb3e5ae9269b893463db728
  
      // Override the default POST Content-Type: header
      if (!m_request.hasHTTPHeader(HTTPHeaderName::ContentType) && !totalSize)
-@@ -632,6 +1640,88 @@ void CurlRequest::completeDidReceiveResponse()
+@@ -632,6 +1658,88 @@ void CurlRequest::completeDidReceiveResponse()
          responseCompletionHandler();
  }
  
@@ -115389,7 +115407,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..4a5d34dd4eb3e5ae9269b893463db728
  NetworkLoadMetrics CurlRequest::networkLoadMetrics()
  {
      ASSERT(m_curlHandle);
-@@ -653,6 +1743,57 @@ NetworkLoadMetrics CurlRequest::networkLoadMetrics()
+@@ -653,6 +1761,57 @@ NetworkLoadMetrics CurlRequest::networkLoadMetrics()
      return WTF::move(*networkLoadMetrics);
  }
  
@@ -115447,7 +115465,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..4a5d34dd4eb3e5ae9269b893463db728
  std::optional<long long> CurlRequest::getContentLength()
  {
      for (const auto& header : m_response.headers) {
-@@ -668,6 +1809,17 @@ std::optional<long long> CurlRequest::getContentLength()
+@@ -668,6 +1827,17 @@ std::optional<long long> CurlRequest::getContentLength()
      return std::nullopt;
  }
  
@@ -115466,7 +115484,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..4a5d34dd4eb3e5ae9269b893463db728
  {
      return static_cast<CurlRequest*>(userData)->willSendData(ptr, blockSize, numberOfBlocks);
 diff --git a/Source/WebCore/platform/network/curl/CurlRequest.h b/Source/WebCore/platform/network/curl/CurlRequest.h
-index 3b060605bbff32f845804a848610eca23dea834c..36c8cc873833b921276a06f266afa8d1082a6c0f 100644
+index 3b060605bbff32f845804a848610eca23dea834c..5eee1ec23596a473809852d7e1c39d4764d09fe3 100644
 --- a/Source/WebCore/platform/network/curl/CurlRequest.h
 +++ b/Source/WebCore/platform/network/curl/CurlRequest.h
 @@ -28,20 +28,35 @@
@@ -115532,7 +115550,7 @@ index 3b060605bbff32f845804a848610eca23dea834c..36c8cc873833b921276a06f266afa8d1
  
      const ResourceRequest& resourceRequest() const LIFETIME_BOUND { return m_request; }
      bool isCancelled();
-@@ -81,6 +102,55 @@ public:
+@@ -81,6 +102,58 @@ public:
      // Processing for DidReceiveResponse
      WEBCORE_EXPORT void completeDidReceiveResponse();
  
@@ -115554,6 +115572,9 @@ index 3b060605bbff32f845804a848610eca23dea834c..36c8cc873833b921276a06f266afa8d1
 +    }
 +    // A session that should have settings has none (#413): nothing loads.
 +    void refuseWithoutNetworkSettingsHaiku() { m_noNetworkSettingsHaiku = true; }
++    // An extension's proxy.onRequest choice for this request (#352): a
++    // libcurl proxy URL, empty for DIRECT; std::nullopt: the session's.
++    void setProxyOverrideHaiku(std::optional<String>&& proxy) { m_proxyOverrideHaiku = proxy ? std::optional { proxy->isolatedCopy() } : std::nullopt; }
 +    // The canonical name of the tracker the request was stopped for.
 +    const String& cloakedByHaiku() const LIFETIME_BOUND { return m_cloakedByHaiku; }
 +    // Local Network Access before the request is sent (#340): a connection
@@ -115588,7 +115609,7 @@ index 3b060605bbff32f845804a848610eca23dea834c..36c8cc873833b921276a06f266afa8d1
  private:
      WEBCORE_EXPORT CurlRequest(const ResourceRequest&, CurlRequestClient*, CaptureNetworkLoadMetrics);
  
-@@ -113,6 +183,7 @@ private:
+@@ -113,6 +186,7 @@ private:
      void didCompleteTransfer(CURLcode) override;
      void didCancelTransfer() override;
      void finalizeTransfer();
@@ -115596,7 +115617,7 @@ index 3b060605bbff32f845804a848610eca23dea834c..36c8cc873833b921276a06f266afa8d1
  
      int didReceiveDebugInfo(curl_infotype, std::span<const char>);
  
-@@ -126,15 +197,38 @@ private:
+@@ -126,15 +200,38 @@ private:
      bool needToInvokeDidCancelTransfer() const { return m_didNotifyResponse && !m_didReturnFromNotify && m_mustInvokeCancelTransfer; }
      void invokeDidReceiveResponseForFile(const URL&);
      void invokeDidReceiveResponse(const CurlResponse&, Function<void()>&& completionHandler = { });
@@ -115635,7 +115656,7 @@ index 3b060605bbff32f845804a848610eca23dea834c..36c8cc873833b921276a06f266afa8d1
  
  
      CurlRequestClient* m_client { };
-@@ -147,25 +241,93 @@ private:
+@@ -147,25 +244,94 @@ private:
      String m_password;
      unsigned long m_authType { CURLAUTH_ANY };
      bool m_shouldDisableServerTrustEvaluation { false };
@@ -115705,6 +115726,7 @@ index 3b060605bbff32f845804a848610eca23dea834c..36c8cc873833b921276a06f266afa8d1
 +    bool m_onionBlockedHaiku { false };
 +    bool m_pausedHaiku { false };
 +    bool m_noNetworkSettingsHaiku { false };
++    std::optional<String> m_proxyOverrideHaiku;
 +#endif
 +    // The response's Content-Encoding, undone here: libcurl decodes only
 +    // gzip and deflate, and the system's libcurl has no brotli or zstd.
@@ -131294,10 +131316,21 @@ index 539858a327c1b2eca3e965d291979e581f2a671b..79e518eed5079173991e0063b555c7f5
  
  String NetworkDataTask::attributedBundleIdentifier(WebPageProxyIdentifier pageID)
 diff --git a/Source/WebKit/NetworkProcess/NetworkDataTask.h b/Source/WebKit/NetworkProcess/NetworkDataTask.h
-index 3513dd7eed92fab4e79f067aa0f3463675bb7488..795e424fefc9991439cce78e58195552cb8b3d53 100644
+index 3513dd7eed92fab4e79f067aa0f3463675bb7488..6a546f92f9634e5c726e749817150c6e43602951 100644
 --- a/Source/WebKit/NetworkProcess/NetworkDataTask.h
 +++ b/Source/WebKit/NetworkProcess/NetworkDataTask.h
-@@ -145,6 +145,10 @@ public:
+@@ -83,6 +83,10 @@ public:
+     virtual bool shouldCaptureExtraNetworkLoadMetrics() const { return false; }
+ 
+     virtual void didNegotiateModernTLS(const URL&) { }
++#if ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
++    // NetworkLoadClient::proxyOverrideHaiku (#352).
++    virtual std::optional<String> proxyOverrideHaiku() const { return std::nullopt; }
++#endif
+ 
+ #if ENABLE(INSPECTOR_NETWORK_THROTTLING)
+     virtual void emulatedConditionsDidChange() { }
+@@ -145,6 +149,10 @@ public:
      bool isInitiatedByWorker() const { return m_isInitiatedByWorker; }
  
      virtual String description() const;
@@ -131309,10 +131342,25 @@ index 3513dd7eed92fab4e79f067aa0f3463675bb7488..795e424fefc9991439cce78e58195552
  
      virtual void setPriority(WebCore::ResourceLoadPriority) { }
 diff --git a/Source/WebKit/NetworkProcess/NetworkLoad.cpp b/Source/WebKit/NetworkProcess/NetworkLoad.cpp
-index ac7b5517260e4029ddec9ee7a057e29bd9478b24..8957793ccd63e98d2a59553753ba4d71a489529a 100644
+index ac7b5517260e4029ddec9ee7a057e29bd9478b24..a164cb96ab409a1097aadc07877a431eed3b4b9b 100644
 --- a/Source/WebKit/NetworkProcess/NetworkLoad.cpp
 +++ b/Source/WebKit/NetworkProcess/NetworkLoad.cpp
-@@ -455,6 +455,18 @@ void NetworkLoad::didReceiveChallenge(AuthenticationChallenge&& challenge, Negot
+@@ -345,6 +345,14 @@ bool NetworkLoad::shouldCaptureExtraNetworkLoadMetrics() const
+     return client && client->shouldCaptureExtraNetworkLoadMetrics();
+ }
+ 
++#if ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
++std::optional<String> NetworkLoad::proxyOverrideHaiku() const
++{
++    CheckedPtr client = m_client.get();
++    return client ? client->proxyOverrideHaiku() : std::nullopt;
++}
++#endif
++
+ bool NetworkLoad::isAllowedToAskUserForCredentials() const
+ {
+     CheckedPtr client = m_client.get();
+@@ -455,6 +463,18 @@ void NetworkLoad::didReceiveChallenge(AuthenticationChallenge&& challenge, Negot
      auto scheme = challenge.protectionSpace().authenticationScheme();
      bool isTLSHandshake = scheme == ProtectionSpace::AuthenticationScheme::ServerTrustEvaluationRequested
          || scheme == ProtectionSpace::AuthenticationScheme::ClientCertificateRequested;
@@ -131331,7 +131379,7 @@ index ac7b5517260e4029ddec9ee7a057e29bd9478b24..8957793ccd63e98d2a59553753ba4d71
      if (!isAllowedToAskUserForCredentials() && !isTLSHandshake && !challenge.protectionSpace().isProxy()) {
          client->didBlockAuthenticationChallenge();
          completionHandler(AuthenticationChallengeDisposition::UseCredential, { });
-@@ -469,6 +481,28 @@ void NetworkLoad::didReceiveChallenge(AuthenticationChallenge&& challenge, Negot
+@@ -469,6 +489,28 @@ void NetworkLoad::didReceiveChallenge(AuthenticationChallenge&& challenge, Negot
          protect(NetworkProcess::singleton().authenticationManager())->didReceiveAuthenticationChallenge(m_task->sessionID(), m_parameters.webPageProxyID, m_parameters.topOrigin ? &m_parameters.topOrigin->data() : nullptr, challenge, negotiatedLegacyTLS, WTF::move(completionHandler));
  }
  
@@ -131361,10 +131409,10 @@ index ac7b5517260e4029ddec9ee7a057e29bd9478b24..8957793ccd63e98d2a59553753ba4d71
  {
      if (RefPtr client = m_client.get())
 diff --git a/Source/WebKit/NetworkProcess/NetworkLoad.h b/Source/WebKit/NetworkProcess/NetworkLoad.h
-index 2558ffa7baa2a03b6af5100120ef438521bfcce9..675e689dff784a661306a6629f8c8803367245a7 100644
+index 2558ffa7baa2a03b6af5100120ef438521bfcce9..696137f6e3886a4c5a1410c95818e8b0d8ed5116 100644
 --- a/Source/WebKit/NetworkProcess/NetworkLoad.h
 +++ b/Source/WebKit/NetworkProcess/NetworkLoad.h
-@@ -82,6 +82,9 @@ public:
+@@ -82,8 +82,14 @@ public:
      void setPendingDownloadLocation(const String& path, SandboxExtension::Handle&&, bool allowOverwrite);
      NODELETE void setPendingDownload(PendingDownload&);
      std::optional<DownloadID> pendingDownloadID() { return m_task->pendingDownloadID(); }
@@ -131373,8 +131421,13 @@ index 2558ffa7baa2a03b6af5100120ef438521bfcce9..675e689dff784a661306a6629f8c8803
 +#endif
  
      bool shouldCaptureExtraNetworkLoadMetrics() const final;
++#if ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
++    std::optional<String> proxyOverrideHaiku() const final;
++#endif
  
-@@ -118,6 +121,9 @@ private:
+     String description() const;
+     void setH2PingCallback(const URL&, CompletionHandler<void(std::expected<WTF::Seconds, WebCore::ResourceError>&&)>&&);
+@@ -118,6 +124,9 @@ private:
  #endif // ENABLE(INSPECTOR_NETWORK_THROTTLING)
  
      void notifyDidReceiveResponse(WebCore::ResourceResponse&&, NegotiatedLegacyTLS, PrivateRelayed, ResponseCompletionHandler&&);
@@ -131385,7 +131438,7 @@ index 2558ffa7baa2a03b6af5100120ef438521bfcce9..675e689dff784a661306a6629f8c8803
      WeakPtr<NetworkLoadClient> m_client;
      const NetworkLoadParameters m_parameters;
 diff --git a/Source/WebKit/NetworkProcess/NetworkLoadClient.h b/Source/WebKit/NetworkProcess/NetworkLoadClient.h
-index 2860a7b91df4fe4b4dce1343124b325599fb9f9f..449b688baa76b96b2c30e8557708196920db91f8 100644
+index 2860a7b91df4fe4b4dce1343124b325599fb9f9f..a656f224bc1b2c56bb9c01df655836969320fdf1 100644
 --- a/Source/WebKit/NetworkProcess/NetworkLoadClient.h
 +++ b/Source/WebKit/NetworkProcess/NetworkLoadClient.h
 @@ -29,6 +29,12 @@
@@ -131401,7 +131454,7 @@ index 2860a7b91df4fe4b4dce1343124b325599fb9f9f..449b688baa76b96b2c30e85577081969
  namespace WebCore {
  class AuthenticationChallenge;
  class NetworkLoadMetrics;
-@@ -63,6 +69,13 @@ public:
+@@ -63,6 +69,17 @@ public:
      virtual void didFailLoading(const WebCore::ResourceError&) = 0;
      virtual void didBlockAuthenticationChallenge() { };
      virtual void didReceiveChallenge(const WebCore::AuthenticationChallenge&) { };
@@ -131411,6 +131464,10 @@ index 2860a7b91df4fe4b4dce1343124b325599fb9f9f..449b688baa76b96b2c30e85577081969
 +    // credential (including an empty one, which proceeds without credentials and
 +    // exposes the 401/407 response) answers the challenge directly.
 +    virtual void decideAuthenticationChallengeHaiku(const WebCore::AuthenticationChallenge&, CompletionHandler<void(std::optional<WebCore::Credential>&&)>&& completionHandler) { completionHandler(std::nullopt); }
++    // The proxy an extension's proxy.onRequest chose for the request about to
++    // go out (#352): a libcurl proxy URL, empty for DIRECT; std::nullopt: the
++    // session's proxy settings.
++    virtual std::optional<String> proxyOverrideHaiku() const { return std::nullopt; }
 +#endif
      virtual bool shouldCaptureExtraNetworkLoadMetrics() const { return false; }
  };
@@ -131789,7 +131846,7 @@ index 360345e72bdedb234728bd941755a879a09c82fe..fd8aacceb3903bb4fd9dde98fb760e45
 +#endif
  }
 diff --git a/Source/WebKit/NetworkProcess/NetworkResourceLoader.cpp b/Source/WebKit/NetworkProcess/NetworkResourceLoader.cpp
-index b279f06b03f46f79149ff2978d3f09681f91098a..e5ad7b3aa97fa7284c48a11c6ab710463876f6dd 100644
+index b279f06b03f46f79149ff2978d3f09681f91098a..4e77ed8bd5a9109ffb8b1a1d224ea0a305f2107e 100644
 --- a/Source/WebKit/NetworkProcess/NetworkResourceLoader.cpp
 +++ b/Source/WebKit/NetworkProcess/NetworkResourceLoader.cpp
 @@ -124,6 +124,14 @@
@@ -131950,7 +132007,7 @@ index b279f06b03f46f79149ff2978d3f09681f91098a..e5ad7b3aa97fa7284c48a11c6ab71046
  
      parameters.request = WTF::move(request);
      parameters.isNavigatingToAppBoundDomain = m_parameters.isNavigatingToAppBoundDomain;
-@@ -589,6 +663,254 @@ void NetworkResourceLoader::continueStartNetworkLoad(ResourceRequest&& request,
+@@ -589,6 +663,275 @@ void NetworkResourceLoader::continueStartNetworkLoad(ResourceRequest&& request,
          LOADER_RELEASE_LOG("startNetworkLoad: Going to the network (description=%" PUBLIC_LOG_STRING ")", makeUTF8CString(networkLoad->description()));
  }
  
@@ -132028,7 +132085,7 @@ index b279f06b03f46f79149ff2978d3f09681f91098a..e5ad7b3aa97fa7284c48a11c6ab71046
 +void NetworkResourceLoader::applyBeforeRequestWebRequestHaiku(ResourceRequest&& request, Function<void(ResourceRequest&&)>&& proceed, Function<void()>&& abandon)
 +{
 +    if (!shouldConsultWebRequestHaiku(webExtensionWebRequestBeforeRequestPhaseHaiku)) {
-+        applyBeforeSendHeadersWebRequestHaiku(WTF::move(request), WTF::move(proceed), WTF::move(abandon));
++        applyProxyRequestHaiku(WTF::move(request), WTF::move(proceed), WTF::move(abandon));
 +        return;
 +    }
 +
@@ -132054,6 +132111,27 @@ index b279f06b03f46f79149ff2978d3f09681f91098a..e5ad7b3aa97fa7284c48a11c6ab71046
 +            abandon();
 +            protectedThis->startWebRequestRedirectHaiku(WTF::move(request), *result.redirectURL);
 +            return;
++        }
++        protectedThis->applyProxyRequestHaiku(WTF::move(request), WTF::move(proceed), WTF::move(abandon));
++    });
++}
++
++void NetworkResourceLoader::applyProxyRequestHaiku(ResourceRequest&& request, Function<void(ResourceRequest&&)>&& proceed, Function<void()>&& abandon)
++{
++    // Each request is asked anew (redirects included), as in Firefox.
++    m_proxyOverrideHaiku = std::nullopt;
++    if (!shouldConsultWebRequestHaiku(webExtensionWebRequestProxyPhaseHaiku)) {
++        applyBeforeSendHeadersWebRequestHaiku(WTF::move(request), WTF::move(proceed), WTF::move(abandon));
++        return;
++    }
++    auto requestForExtensions = request;
++    consultWebRequestHaiku(webExtensionWebRequestProxyPhaseHaiku, requestForExtensions, nullptr, nullptr, [weakThis = WeakPtr { *this }, request = WTF::move(request), proceed = WTF::move(proceed), abandon = WTF::move(abandon)](WebExtensionWebRequestGateResultHaiku&& result) mutable {
++        RefPtr protectedThis = weakThis.get();
++        if (!protectedThis)
++            return abandon();
++        if (result.proxy) {
++            LOADER_RELEASE_LOG_WITH_THIS(protectedThis, "applyProxyRequestHaiku: proxy.onRequest chose %" PUBLIC_LOG_STRING, result.proxy->isEmpty() ? "DIRECT" : "a proxy");
++            protectedThis->m_proxyOverrideHaiku = WTF::move(result.proxy);
 +        }
 +        protectedThis->applyBeforeSendHeadersWebRequestHaiku(WTF::move(request), WTF::move(proceed), WTF::move(abandon));
 +    });
@@ -132205,7 +132283,7 @@ index b279f06b03f46f79149ff2978d3f09681f91098a..e5ad7b3aa97fa7284c48a11c6ab71046
  ResourceLoadInfo NetworkResourceLoader::resourceLoadInfo()
  {
      auto loadedFromCache = [] (const ResourceResponse& response) {
-@@ -680,7 +1002,7 @@ ResourceLoadInfo NetworkResourceLoader::resourceLoadInfo()
+@@ -680,7 +1023,7 @@ ResourceLoadInfo NetworkResourceLoader::resourceLoadInfo()
          return ResourceLoadInfo::Type::Other;
      };
  
@@ -132214,7 +132292,7 @@ index b279f06b03f46f79149ff2978d3f09681f91098a..e5ad7b3aa97fa7284c48a11c6ab71046
          m_resourceLoadID,
          m_parameters.webFrameID,
          m_parameters.parentFrameID,
-@@ -691,7 +1013,60 @@ ResourceLoadInfo NetworkResourceLoader::resourceLoadInfo()
+@@ -691,7 +1034,60 @@ ResourceLoadInfo NetworkResourceLoader::resourceLoadInfo()
          loadedFromCache(m_response),
          resourceType(originalRequest().requester(), m_parameters.options.destination)
      };
@@ -132275,7 +132353,7 @@ index b279f06b03f46f79149ff2978d3f09681f91098a..e5ad7b3aa97fa7284c48a11c6ab71046
  
  void NetworkResourceLoader::cleanup(LoadResult result)
  {
-@@ -1079,6 +1454,67 @@ void NetworkResourceLoader::checkLocalNetworkAccess(const ResourceRequest& reque
+@@ -1079,6 +1475,67 @@ void NetworkResourceLoader::checkLocalNetworkAccess(const ResourceRequest& reque
      });
  }
  
@@ -132343,7 +132421,7 @@ index b279f06b03f46f79149ff2978d3f09681f91098a..e5ad7b3aa97fa7284c48a11c6ab71046
  void NetworkResourceLoader::processClearSiteDataHeader(const WebCore::ResourceResponse& response, CompletionHandler<void()>&& completionHandler)
  {
      if (!m_parameters.isClearSiteDataHeaderEnabled)
-@@ -1308,7 +1744,7 @@ ResourceRequest NetworkResourceLoader::constructPreconnectRequest(const Resource
+@@ -1308,7 +1765,7 @@ ResourceRequest NetworkResourceLoader::constructPreconnectRequest(const Resource
  
  void NetworkResourceLoader::startPreconnectTask(const URL& baseURL, const LinkHeader& header, const ContentSecurityPolicy& contentSecurityPolicy)
  {
@@ -132352,7 +132430,7 @@ index b279f06b03f46f79149ff2978d3f09681f91098a..e5ad7b3aa97fa7284c48a11c6ab71046
      if (!parameters().linkPreconnectEarlyHintsEnabled)
          return;
  
-@@ -1391,6 +1827,82 @@ void NetworkResourceLoader::startPreconnectTaskIgnoringContentRuleLists(NetworkL
+@@ -1391,6 +1848,82 @@ void NetworkResourceLoader::startPreconnectTaskIgnoringContentRuleLists(NetworkL
  
  void NetworkResourceLoader::didReceiveResponse(ResourceResponse&& receivedResponse, PrivateRelayed privateRelayed, ResponseCompletionHandler&& completionHandler)
  {
@@ -132435,7 +132513,7 @@ index b279f06b03f46f79149ff2978d3f09681f91098a..e5ad7b3aa97fa7284c48a11c6ab71046
  #if HAVE(BROKEN_MULTIPART_RESPONSE_FLOW_CONTROL)
      if (m_isProcessingResponse) {
          m_deferredMessages.append(DeferredResponse { WTF::move(receivedResponse), privateRelayed, WTF::move(completionHandler) });
-@@ -1792,6 +2304,14 @@ void NetworkResourceLoader::didReceiveBuffer(const WebCore::FragmentedSharedBuff
+@@ -1792,6 +2325,14 @@ void NetworkResourceLoader::didReceiveBuffer(const WebCore::FragmentedSharedBuff
          else
              m_bufferedDataForCache.reset();
      }
@@ -132450,7 +132528,7 @@ index b279f06b03f46f79149ff2978d3f09681f91098a..e5ad7b3aa97fa7284c48a11c6ab71046
      if (isCrossOriginPrefetch())
          return;
  
-@@ -1812,6 +2332,14 @@ void NetworkResourceLoader::didFinishLoading(const NetworkLoadMetrics& originalN
+@@ -1812,6 +2353,14 @@ void NetworkResourceLoader::didFinishLoading(const NetworkLoadMetrics& originalN
      }
  #endif
  
@@ -132465,7 +132543,7 @@ index b279f06b03f46f79149ff2978d3f09681f91098a..e5ad7b3aa97fa7284c48a11c6ab71046
      // https://fetch.spec.whatwg.org/#navigation-tao-check
      std::optional<NetworkLoadMetrics> navigationMetrics;
      if (parameters().options.mode == FetchOptions::Mode::Navigate && originalNetworkLoadMetrics.hasCrossOriginRedirect
-@@ -1903,6 +2431,10 @@ void NetworkResourceLoader::didFailLoading(const ResourceError& error)
+@@ -1903,6 +2452,10 @@ void NetworkResourceLoader::didFailLoading(const ResourceError& error)
      }
  #endif
  
@@ -132476,7 +132554,7 @@ index b279f06b03f46f79149ff2978d3f09681f91098a..e5ad7b3aa97fa7284c48a11c6ab71046
      bool wasServiceWorkerLoad = false;
      wasServiceWorkerLoad = !!m_serviceWorkerFetchTask;
      LOADER_RELEASE_LOG_ERROR("didFailLoading: (wasServiceWorkerLoad=%d, isTimeout=%d, isCancellation=%d, isAccessControl=%d, errorCode=%d)", wasServiceWorkerLoad, error.isTimeout(), error.isCancellation(), error.isAccessControl(), error.errorCode());
-@@ -1915,6 +2447,12 @@ void NetworkResourceLoader::didFailLoading(const ResourceError& error)
+@@ -1915,6 +2468,12 @@ void NetworkResourceLoader::didFailLoading(const ResourceError& error)
      ASSERT(!error.isNull());
  
      m_cacheEntryForValidation = nullptr;
@@ -132489,7 +132567,7 @@ index b279f06b03f46f79149ff2978d3f09681f91098a..e5ad7b3aa97fa7284c48a11c6ab71046
      m_requestForCacheEntryValidation = { };
  
      if (isSynchronous()) {
-@@ -1952,6 +2490,32 @@ void NetworkResourceLoader::didReceiveChallenge(const AuthenticationChallenge& c
+@@ -1952,6 +2511,32 @@ void NetworkResourceLoader::didReceiveChallenge(const AuthenticationChallenge& c
          protect(NetworkProcess::singleton())->parentProcessConnection()->send(Messages::NetworkProcessProxy::ResourceLoadDidReceiveChallenge(webPageProxyID(), resourceLoadInfo(), challenge), 0);
  }
  
@@ -132522,7 +132600,7 @@ index b279f06b03f46f79149ff2978d3f09681f91098a..e5ad7b3aa97fa7284c48a11c6ab71046
  std::optional<Seconds> NetworkResourceLoader::validateCacheEntryForMaxAgeCapValidation(const ResourceRequest& request, const ResourceRequest& redirectRequest, const ResourceResponse& redirectResponse)
  {
      bool existingCacheEntryMatchesNewResponse = false;
-@@ -2011,7 +2575,11 @@ void NetworkResourceLoader::continueWillSendRedirectedRequestAfterContentFilteri
+@@ -2011,7 +2596,11 @@ void NetworkResourceLoader::continueWillSendRedirectedRequestAfterContentFilteri
  {
      // A redirect never reaches didReceiveResponse, so this hop needs its own check, judged against the
      // connection that served the 302 rather than the one the request started on.
@@ -132535,7 +132613,7 @@ index b279f06b03f46f79149ff2978d3f09681f91098a..e5ad7b3aa97fa7284c48a11c6ab71046
          if (localNetworkAccessError) {
              LOADER_RELEASE_LOG_ERROR("willSendRedirectedRequest: Blocked by Local Network Access check");
              didFailLoading(*localNetworkAccessError);
-@@ -2204,6 +2772,15 @@ void NetworkResourceLoader::restartNetworkLoad(WebCore::ResourceRequest&& newReq
+@@ -2204,6 +2793,15 @@ void NetworkResourceLoader::restartNetworkLoad(WebCore::ResourceRequest&& newReq
  
      completionHandler({ });
  
@@ -132551,7 +132629,7 @@ index b279f06b03f46f79149ff2978d3f09681f91098a..e5ad7b3aa97fa7284c48a11c6ab71046
      if (!newRequest.isEmpty())
          startNetworkLoad(WTF::move(newRequest), FirstLoad::No);
  }
-@@ -2297,6 +2874,18 @@ void NetworkResourceLoader::continueWillSendRequest(ResourceRequest&& newRequest
+@@ -2297,6 +2895,18 @@ void NetworkResourceLoader::continueWillSendRequest(ResourceRequest&& newRequest
          LOG(NetworkCache, "(NetworkProcess) Retrieving cached redirect");
          LOADER_RELEASE_LOG("continueWillSendRequest: m_isWaitingContinueWillSendRequestForCachedRedirect was set");
  
@@ -132570,7 +132648,7 @@ index b279f06b03f46f79149ff2978d3f09681f91098a..e5ad7b3aa97fa7284c48a11c6ab71046
          if (canUseCachedRedirect(newRequest))
              retrieveCacheEntry(newRequest);
          else
-@@ -2307,6 +2896,27 @@ void NetworkResourceLoader::continueWillSendRequest(ResourceRequest&& newRequest
+@@ -2307,6 +2917,27 @@ void NetworkResourceLoader::continueWillSendRequest(ResourceRequest&& newRequest
      if (m_networkLoad) {
          LOADER_RELEASE_LOG("continueWillSendRequest: Telling NetworkLoad to proceed with the redirect");
  
@@ -132598,7 +132676,7 @@ index b279f06b03f46f79149ff2978d3f09681f91098a..e5ad7b3aa97fa7284c48a11c6ab71046
          if (shouldSendResourceLoadMessages() && !newRequest.isNull())
              protect(NetworkProcess::singleton())->parentProcessConnection()->send(Messages::NetworkProcessProxy::ResourceLoadDidPerformHTTPRedirection(webPageProxyID(), resourceLoadInfo(), m_redirectResponse, newRequest), 0);
  
-@@ -2470,6 +3080,12 @@ void NetworkResourceLoader::sendBuffer(const FragmentedSharedBuffer& buffer)
+@@ -2470,6 +3101,12 @@ void NetworkResourceLoader::sendBuffer(const FragmentedSharedBuffer& buffer)
  
  void NetworkResourceLoader::tryStoreAsCacheEntry()
  {
@@ -132611,7 +132689,7 @@ index b279f06b03f46f79149ff2978d3f09681f91098a..e5ad7b3aa97fa7284c48a11c6ab71046
      if (!canUseCache(m_networkLoad->currentRequest())) {
          LOADER_RELEASE_LOG("tryStoreAsCacheEntry: Not storing cache entry because request is not eligible");
          return;
-@@ -2480,6 +3096,10 @@ void NetworkResourceLoader::tryStoreAsCacheEntry()
+@@ -2480,6 +3117,10 @@ void NetworkResourceLoader::tryStoreAsCacheEntry()
      }
  
      if (isCrossOriginPrefetch()) {
@@ -132622,7 +132700,7 @@ index b279f06b03f46f79149ff2978d3f09681f91098a..e5ad7b3aa97fa7284c48a11c6ab71046
          if (CheckedPtr session = protect(NetworkProcess::singleton())->networkSession(sessionID())) {
              LOADER_RELEASE_LOG("tryStoreAsCacheEntry: Storing entry in prefetch cache");
              session->prefetchCache().store(m_networkLoad->currentRequest().url(), WTF::move(m_response), m_privateRelayed, m_bufferedDataForCache.takeBuffer());
-@@ -2557,6 +3177,10 @@ void NetworkResourceLoader::didRetrieveCacheEntry(std::unique_ptr<NetworkCache::
+@@ -2557,6 +3198,10 @@ void NetworkResourceLoader::didRetrieveCacheEntry(std::unique_ptr<NetworkCache::
  {
      LOADER_RELEASE_LOG("didRetrieveCacheEntry:");
      auto response = entry->response();
@@ -132633,7 +132711,7 @@ index b279f06b03f46f79149ff2978d3f09681f91098a..e5ad7b3aa97fa7284c48a11c6ab71046
  
      // A cached response still carries Use-As-Dictionary, and re-fetching a dictionary is how a page
      // renews its registration, so a cache hit has to register it just as a network response does.
-@@ -2589,6 +3213,11 @@ void NetworkResourceLoader::didRetrieveCacheEntry(std::unique_ptr<NetworkCache::
+@@ -2589,6 +3234,11 @@ void NetworkResourceLoader::didRetrieveCacheEntry(std::unique_ptr<NetworkCache::
  void NetworkResourceLoader::continueDidRetrieveCacheEntryAfterLocalNetworkAccessCheck(std::unique_ptr<NetworkCache::Entry> entry)
  {
      auto response = entry->response();
@@ -132645,7 +132723,7 @@ index b279f06b03f46f79149ff2978d3f09681f91098a..e5ad7b3aa97fa7284c48a11c6ab71046
      recordLocalNetworkAccessFrame(protect(connectionToWebProcess()), response);
      if (!m_firstResponseURL.isValid())
          m_firstResponseURL = response.url();
-@@ -2650,8 +3279,17 @@ void NetworkResourceLoader::sendResultForCacheEntry(std::unique_ptr<NetworkCache
+@@ -2650,8 +3300,17 @@ void NetworkResourceLoader::sendResultForCacheEntry(std::unique_ptr<NetworkCache
          metrics.responseBodyDecodedSize = 0;
          send(Messages::WebResourceLoader::DidFinishResourceLoad(WTF::move(metrics)));
  
@@ -132665,7 +132743,7 @@ index b279f06b03f46f79149ff2978d3f09681f91098a..e5ad7b3aa97fa7284c48a11c6ab71046
  
      LOADER_RELEASE_LOG("sendResultForCacheEntry:");
 diff --git a/Source/WebKit/NetworkProcess/NetworkResourceLoader.h b/Source/WebKit/NetworkProcess/NetworkResourceLoader.h
-index 887d43d4c8830c8916362bec720100368dd1a991..701403c463e05427f8843ab1d769cdd199e85ccc 100644
+index 887d43d4c8830c8916362bec720100368dd1a991..367de03e41181218bc263c630c2361424e837090 100644
 --- a/Source/WebKit/NetworkProcess/NetworkResourceLoader.h
 +++ b/Source/WebKit/NetworkProcess/NetworkResourceLoader.h
 @@ -35,6 +35,16 @@
@@ -132685,17 +132763,18 @@ index 887d43d4c8830c8916362bec720100368dd1a991..701403c463e05427f8843ab1d769cdd1
  #include <WebCore/ContentFilterClient.h>
  #include <WebCore/ContentFilterUnblockHandler.h>
  #include <WebCore/ContentSecurityPolicyClient.h>
-@@ -162,6 +172,9 @@ public:
+@@ -162,6 +172,10 @@ public:
      void didFailLoading(const WebCore::ResourceError&) final;
      void didBlockAuthenticationChallenge() final;
      void didReceiveChallenge(const WebCore::AuthenticationChallenge&) final;
 +#if ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
 +    void decideAuthenticationChallengeHaiku(const WebCore::AuthenticationChallenge&, CompletionHandler<void(std::optional<WebCore::Credential>&&)>&&) final;
++    std::optional<String> proxyOverrideHaiku() const final { return m_proxyOverrideHaiku; }
 +#endif
      bool shouldCaptureExtraNetworkLoadMetrics() const final;
  
  #if HAVE(BROKEN_MULTIPART_RESPONSE_FLOW_CONTROL)
-@@ -210,6 +223,10 @@ public:
+@@ -210,6 +224,10 @@ public:
      std::optional<WebCore::ResourceError> doCrossOriginEmbedderPolicyHandlingOfNavigationResponse(const WebCore::ResourceResponse&);
      void recordLocalNetworkAccessFrame(NetworkConnectionToWebProcess&, const WebCore::ResourceResponse&);
      void checkLocalNetworkAccess(const WebCore::ResourceRequest&, const URL& currentURL, WebCore::IPAddressSpace connectionAddressSpace, CompletionHandler<void(std::optional<WebCore::ResourceError>)>&&);
@@ -132706,7 +132785,7 @@ index 887d43d4c8830c8916362bec720100368dd1a991..701403c463e05427f8843ab1d769cdd1
      void continueDidReceiveResponseAfterLocalNetworkAccessCheck(PrivateRelayed, ResourceLoadInfo&&, ResponseCompletionHandler&&);
      void continueDidRetrieveCacheEntryAfterLocalNetworkAccessCheck(std::unique_ptr<NetworkCache::Entry>);
      void sendDidReceiveResponseWithPotentialProcessSwap(const WebCore::ResourceResponse&, PrivateRelayed, bool needsContinueDidReceiveResponseMessage);
-@@ -274,6 +291,42 @@ private:
+@@ -274,6 +292,44 @@ private:
      void startNetworkLoad(WebCore::ResourceRequest&&, FirstLoad);
      bool shouldFetchWithCompressionDictionary(const WebCore::ResourceRequest&) const;
      void continueStartNetworkLoad(WebCore::ResourceRequest&&, NetworkLoadParameters&&);
@@ -132721,6 +132800,8 @@ index 887d43d4c8830c8916362bec720100368dd1a991..701403c463e05427f8843ab1d769cdd1
 +    // redirect instead; proceed is then never called.
 +    void applyBeforeRequestWebRequestHaiku(WebCore::ResourceRequest&&, Function<void(WebCore::ResourceRequest&&)>&& proceed, Function<void()>&& abandon);
 +    void applyBeforeSendHeadersWebRequestHaiku(WebCore::ResourceRequest&&, Function<void(WebCore::ResourceRequest&&)>&& proceed, Function<void()>&& abandon);
++    // proxy.onRequest (#352), between onBeforeRequest and onBeforeSendHeaders.
++    void applyProxyRequestHaiku(WebCore::ResourceRequest&&, Function<void(WebCore::ResourceRequest&&)>&& proceed, Function<void()>&& abandon);
 +    void startWebRequestRedirectHaiku(WebCore::ResourceRequest&&, const URL&);
 +    void serveWebRequestSurrogateHaiku(const WebCore::ResourceRequest&, std::pair<String, Vector<uint8_t>>&&);
 +    void continueStartRequestHaiku(WebCore::ResourceRequest&&);
@@ -132749,7 +132830,7 @@ index 887d43d4c8830c8916362bec720100368dd1a991..701403c463e05427f8843ab1d769cdd1
      void restartNetworkLoad(WebCore::ResourceRequest&&, CompletionHandler<void(WebCore::ResourceRequest&&)>&&);
      void continueDidReceiveResponse();
      void didReceiveMainResourceResponse(const WebCore::ResourceResponse&);
-@@ -394,6 +447,29 @@ private:
+@@ -394,6 +450,31 @@ private:
      WebCore::ResourceRequest m_requestForCacheEntryValidation;
      std::unique_ptr<NetworkCache::Entry> m_cacheEntryForMaxAgeCapValidation;
      bool m_isWaitingContinueWillSendRequestForCachedRedirect { false };
@@ -132769,6 +132850,8 @@ index 887d43d4c8830c8916362bec720100368dd1a991..701403c463e05427f8843ab1d769cdd1
 +    // The Cookie header extensions decided on (empty: none) for the next
 +    // network request to this URL, instead of the cookie jar's (#366, #372).
 +    std::optional<std::pair<URL, String>> m_webRequestCookieHeaderHaiku;
++    // proxy.onRequest's answer for the request going out (#352).
++    std::optional<String> m_proxyOverrideHaiku;
 +    // The headers shown to onBeforeSendHeaders that libcurl adds itself.
 +    String m_webRequestJarCookieHaiku;
 +    String m_webRequestShownCookieHaiku;
@@ -134374,12 +134457,14 @@ index 90452b7cd6f91948e7f52310b865e448c16bc2d9..176023630effaa8ad1a1818ca7a6b5d1
      if (metaData.headerHash != computeSHA1(headerData, salt)) {
          LOG(NetworkCacheStorage, "(NetworkProcess) header checksum mismatch");
 diff --git a/Source/WebKit/NetworkProcess/curl/NetworkDataTaskCurl.cpp b/Source/WebKit/NetworkProcess/curl/NetworkDataTaskCurl.cpp
-index 52b2e8fcbecc7505e701542515ea89c7102b989b..8ee1f3359a0eb202d71e735b0b5a4e7f2f3d4b02 100644
+index 52b2e8fcbecc7505e701542515ea89c7102b989b..d3ffbfc9c6e4f5a1c2c36811e5a15a962a6f67fa 100644
 --- a/Source/WebKit/NetworkProcess/curl/NetworkDataTaskCurl.cpp
 +++ b/Source/WebKit/NetworkProcess/curl/NetworkDataTaskCurl.cpp
-@@ -36,11 +36,31 @@
+@@ -35,12 +35,33 @@
+ #include "NetworkStorageSession.h"
  #include "PrivateRelayed.h"
  #include "WebErrors.h"
++#include "WebExtensionWebRequestGateResultHaiku.h"
  #include <WebCore/AuthenticationChallenge.h>
 +#include <WebCore/Cookie.h>
  #include <WebCore/CookieJar.h>
@@ -134409,7 +134494,7 @@ index 52b2e8fcbecc7505e701542515ea89c7102b989b..8ee1f3359a0eb202d71e735b0b5a4e7f
  #include <WebCore/ResourceError.h>
  #include <WebCore/SameSiteInfo.h>
  #include <WebCore/SharedBuffer.h>
-@@ -48,15 +68,30 @@
+@@ -48,15 +69,30 @@
  #include <WebCore/TimingAllowOrigin.h>
  #include <pal/text/TextEncoding.h>
  #include <wtf/FileSystem.h>
@@ -134440,7 +134525,7 @@ index 52b2e8fcbecc7505e701542515ea89c7102b989b..8ee1f3359a0eb202d71e735b0b5a4e7f
      , m_sourceOrigin(parameters.sourceOrigin)
  {
      auto request = parameters.request;
-@@ -79,11 +114,37 @@ NetworkDataTaskCurl::NetworkDataTaskCurl(NetworkSession& session, NetworkDataTas
+@@ -79,11 +115,43 @@ NetworkDataTaskCurl::NetworkDataTaskCurl(NetworkSession& session, NetworkDataTas
          blockCookies();
      restrictRequestReferrerToOriginIfNeeded(request);
  
@@ -134452,6 +134537,12 @@ index 52b2e8fcbecc7505e701542515ea89c7102b989b..8ee1f3359a0eb202d71e735b0b5a4e7f
 +    // Nothing to gain (plain http, or a server seen to use HTTP/1.1): the
 +    // preconnect completes as soon as it is resumed.
 +    if (m_preconnectOnlyHaiku && !CurlRequest::canPreconnectHaiku(request.url()))
++        return;
++#endif
++#if ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
++    // A preconnect would go around the proxy a proxy.onRequest listener
++    // picks for the request that follows (#352): none while one listens.
++    if (m_preconnectOnlyHaiku && (NetworkProcess::singleton().webRequestBlockingPhasesHaiku() & webExtensionWebRequestPhaseBitHaiku(webExtensionWebRequestProxyPhaseHaiku)))
 +        return;
 +#endif
 +#if PLATFORM(HAIKU) && USE(SUMMIT)
@@ -134478,7 +134569,7 @@ index 52b2e8fcbecc7505e701542515ea89c7102b989b..8ee1f3359a0eb202d71e735b0b5a4e7f
  }
  
  NetworkDataTaskCurl::~NetworkDataTaskCurl()
-@@ -101,6 +162,25 @@ void NetworkDataTaskCurl::resume()
+@@ -101,6 +169,25 @@ void NetworkDataTaskCurl::resume()
  
      if (m_curlRequest)
          m_curlRequest->resume();
@@ -134504,7 +134595,7 @@ index 52b2e8fcbecc7505e701542515ea89c7102b989b..8ee1f3359a0eb202d71e735b0b5a4e7f
  }
  
  void NetworkDataTaskCurl::cancel()
-@@ -113,8 +193,15 @@ void NetworkDataTaskCurl::cancel()
+@@ -113,8 +200,15 @@ void NetworkDataTaskCurl::cancel()
      if (m_curlRequest)
          m_curlRequest->cancel();
  
@@ -134521,7 +134612,7 @@ index 52b2e8fcbecc7505e701542515ea89c7102b989b..8ee1f3359a0eb202d71e735b0b5a4e7f
  }
  
  void NetworkDataTaskCurl::invalidateAndCancel()
-@@ -132,8 +219,25 @@ NetworkDataTask::State NetworkDataTaskCurl::state() const
+@@ -132,8 +226,25 @@ NetworkDataTask::State NetworkDataTaskCurl::state() const
  
  Ref<CurlRequest> NetworkDataTaskCurl::createCurlRequest(ResourceRequest&& request, RequestStatus status)
  {
@@ -134548,7 +134639,7 @@ index 52b2e8fcbecc7505e701542515ea89c7102b989b..8ee1f3359a0eb202d71e735b0b5a4e7f
  
      // Creates a CurlRequest in suspended state.
      // Then, NetworkDataTaskCurl::resume() will be called and communication resumes.
-@@ -142,10 +246,64 @@ Ref<CurlRequest> NetworkDataTaskCurl::createCurlRequest(ResourceRequest&& reques
+@@ -142,10 +253,69 @@ Ref<CurlRequest> NetworkDataTaskCurl::createCurlRequest(ResourceRequest&& reques
  
      if (protect(NetworkProcess::singleton())->localhostAliasesForTesting().contains<StringViewHashTranslator>(curlRequest->resourceRequest().url().host()))
          curlRequest->enableLocalhostAlias();
@@ -134559,6 +134650,11 @@ index 52b2e8fcbecc7505e701542515ea89c7102b989b..8ee1f3359a0eb202d71e735b0b5a4e7f
 +#if PLATFORM(HAIKU) && USE(SUMMIT)
 +    curlRequest->setChecksCloakedTrackersHaiku(NetworkProcess::singleton().checksCloakedTrackersHaiku(m_webPageProxyID.asOptional()));
 +    curlRequest->setLocalNetworkGuardHaiku(m_localNetworkGuardHaiku);
++#if ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
++    // The proxy an extension's proxy.onRequest chose for it (#352).
++    if (m_client && !preconnectOnly)
++        curlRequest->setProxyOverrideHaiku(m_client->proxyOverrideHaiku());
++#endif
 +    if (RefPtr settings = NetworkProcess::singleton().networkSettingsHaiku(m_session->sessionID())) {
 +        auto partition = settings->partitionFor(curlRequest->resourceRequest().url(), curlRequest->resourceRequest().firstPartyForCookies());
 +        curlRequest->setNetworkSettingsHaiku(settings.releaseNonNull(), partition);
@@ -134613,7 +134709,7 @@ index 52b2e8fcbecc7505e701542515ea89c7102b989b..8ee1f3359a0eb202d71e735b0b5a4e7f
  void NetworkDataTaskCurl::curlDidSendData(CurlRequest&, unsigned long long totalBytesSent, unsigned long long totalBytesExpectedToSend)
  {
      Ref protectedThis { *this };
-@@ -155,6 +313,16 @@ void NetworkDataTaskCurl::curlDidSendData(CurlRequest&, unsigned long long total
+@@ -155,6 +325,16 @@ void NetworkDataTaskCurl::curlDidSendData(CurlRequest&, unsigned long long total
      m_client->didSendData(totalBytesSent, totalBytesExpectedToSend);
  }
  
@@ -134630,7 +134726,7 @@ index 52b2e8fcbecc7505e701542515ea89c7102b989b..8ee1f3359a0eb202d71e735b0b5a4e7f
  void NetworkDataTaskCurl::curlDidReceiveResponse(CurlRequest& request, CurlResponse&& receivedResponse)
  {
      Ref protectedThis { *this };
-@@ -162,17 +330,42 @@ void NetworkDataTaskCurl::curlDidReceiveResponse(CurlRequest& request, CurlRespo
+@@ -162,17 +342,42 @@ void NetworkDataTaskCurl::curlDidReceiveResponse(CurlRequest& request, CurlRespo
          return;
  
      m_response = ResourceResponse(receivedResponse);
@@ -134674,7 +134770,7 @@ index 52b2e8fcbecc7505e701542515ea89c7102b989b..8ee1f3359a0eb202d71e735b0b5a4e7f
      if (m_response.isUnauthorized() && receivedResponse.availableHttpAuth) {
          tryHttpAuthentication(AuthenticationChallenge(receivedResponse, m_authFailureCount, m_response));
          m_authFailureCount++;
-@@ -184,6 +377,15 @@ void NetworkDataTaskCurl::curlDidReceiveResponse(CurlRequest& request, CurlRespo
+@@ -184,6 +389,15 @@ void NetworkDataTaskCurl::curlDidReceiveResponse(CurlRequest& request, CurlRespo
          return;
      }
  
@@ -134690,7 +134786,7 @@ index 52b2e8fcbecc7505e701542515ea89c7102b989b..8ee1f3359a0eb202d71e735b0b5a4e7f
      invokeDidReceiveResponse();
  }
  
-@@ -193,6 +395,15 @@ void NetworkDataTaskCurl::curlDidReceiveData(CurlRequest&, Ref<SharedBuffer>&& b
+@@ -193,6 +407,15 @@ void NetworkDataTaskCurl::curlDidReceiveData(CurlRequest&, Ref<SharedBuffer>&& b
      if (state() == State::Canceling || state() == State::Completed || (!m_client && !isDownload()))
          return;
  
@@ -134706,7 +134802,7 @@ index 52b2e8fcbecc7505e701542515ea89c7102b989b..8ee1f3359a0eb202d71e735b0b5a4e7f
      if (isDownload()) {
          auto* download = protect(NetworkProcess::singleton())->downloadManager().download(*m_pendingDownloadID);
          RELEASE_ASSERT(download);
-@@ -218,6 +429,15 @@ void NetworkDataTaskCurl::curlDidComplete(CurlRequest&, NetworkLoadMetrics&& net
+@@ -218,6 +441,15 @@ void NetworkDataTaskCurl::curlDidComplete(CurlRequest&, NetworkLoadMetrics&& net
      if (state() == State::Canceling || state() == State::Completed || (!m_client && !isDownload()))
          return;
  
@@ -134722,7 +134818,7 @@ index 52b2e8fcbecc7505e701542515ea89c7102b989b..8ee1f3359a0eb202d71e735b0b5a4e7f
      if (isDownload()) {
          auto* download = protect(NetworkProcess::singleton())->downloadManager().download(*m_pendingDownloadID);
          RELEASE_ASSERT(download);
-@@ -236,13 +456,47 @@ void NetworkDataTaskCurl::curlDidFailWithError(CurlRequest& request, ResourceErr
+@@ -236,13 +468,47 @@ void NetworkDataTaskCurl::curlDidFailWithError(CurlRequest& request, ResourceErr
      if (state() == State::Canceling || state() == State::Completed || (!m_client && !isDownload()))
          return;
  
@@ -134771,7 +134867,7 @@ index 52b2e8fcbecc7505e701542515ea89c7102b989b..8ee1f3359a0eb202d71e735b0b5a4e7f
          if (m_client)
              m_client->didCompleteWithError(resourceError);
          else {
-@@ -256,22 +510,6 @@ void NetworkDataTaskCurl::curlDidFailWithError(CurlRequest& request, ResourceErr
+@@ -256,22 +522,6 @@ void NetworkDataTaskCurl::curlDidFailWithError(CurlRequest& request, ResourceErr
      m_client->didCompleteWithError(resourceError);
  }
  
@@ -134794,7 +134890,7 @@ index 52b2e8fcbecc7505e701542515ea89c7102b989b..8ee1f3359a0eb202d71e735b0b5a4e7f
  bool NetworkDataTaskCurl::shouldRedirectAsGET(const ResourceRequest& request, bool crossOrigin)
  {
      if (request.httpMethod() == "GET"_s || request.httpMethod() == "HEAD"_s)
-@@ -300,6 +538,12 @@ void NetworkDataTaskCurl::invokeDidReceiveResponse()
+@@ -300,6 +550,12 @@ void NetworkDataTaskCurl::invokeDidReceiveResponse()
  
          switch (policyAction) {
          case PolicyAction::Use:
@@ -134807,7 +134903,7 @@ index 52b2e8fcbecc7505e701542515ea89c7102b989b..8ee1f3359a0eb202d71e735b0b5a4e7f
              if (m_curlRequest)
                  m_curlRequest->completeDidReceiveResponse();
              break;
-@@ -307,6 +551,30 @@ void NetworkDataTaskCurl::invokeDidReceiveResponse()
+@@ -307,6 +563,30 @@ void NetworkDataTaskCurl::invokeDidReceiveResponse()
              invalidateAndCancel();
              break;
          case PolicyAction::Download: {
@@ -134838,7 +134934,7 @@ index 52b2e8fcbecc7505e701542515ea89c7102b989b..8ee1f3359a0eb202d71e735b0b5a4e7f
              m_downloadDestinationFile = FileSystem::openFile(m_pendingDownloadLocation, FileSystem::FileOpenMode::Truncate, FileSystem::FileAccessPermission::All, { }, !m_allowOverwriteDownload);
              if (!m_downloadDestinationFile) {
                  if (m_client)
-@@ -319,6 +587,23 @@ void NetworkDataTaskCurl::invokeDidReceiveResponse()
+@@ -319,6 +599,23 @@ void NetworkDataTaskCurl::invokeDidReceiveResponse()
              Ref download = Download::create(downloadManager, *m_pendingDownloadID, *this, *m_session, suggestedFilename());
              downloadManager->dataTaskBecameDownloadTask(*m_pendingDownloadID, download.copyRef());
              download->didCreateDestination(m_pendingDownloadLocation);
@@ -134862,7 +134958,7 @@ index 52b2e8fcbecc7505e701542515ea89c7102b989b..8ee1f3359a0eb202d71e735b0b5a4e7f
              if (m_curlRequest)
                  m_curlRequest->completeDidReceiveResponse();
              break;
-@@ -330,6 +615,118 @@ void NetworkDataTaskCurl::invokeDidReceiveResponse()
+@@ -330,6 +627,118 @@ void NetworkDataTaskCurl::invokeDidReceiveResponse()
      });
  }
  
@@ -134981,7 +135077,7 @@ index 52b2e8fcbecc7505e701542515ea89c7102b989b..8ee1f3359a0eb202d71e735b0b5a4e7f
  void NetworkDataTaskCurl::willPerformHTTPRedirection()
  {
      static const int maxRedirects = 20;
-@@ -346,6 +743,12 @@ void NetworkDataTaskCurl::willPerformHTTPRedirection()
+@@ -346,6 +755,12 @@ void NetworkDataTaskCurl::willPerformHTTPRedirection()
      }
  
      ResourceRequest request = m_firstRequest;
@@ -134994,7 +135090,7 @@ index 52b2e8fcbecc7505e701542515ea89c7102b989b..8ee1f3359a0eb202d71e735b0b5a4e7f
      if (!redirectedURL.hasFragmentIdentifier() && request.url().hasFragmentIdentifier())
          redirectedURL.setFragmentIdentifier(request.url().fragmentIdentifier());
      request.setURL(WTF::move(redirectedURL));
-@@ -402,6 +805,14 @@ void NetworkDataTaskCurl::willPerformHTTPRedirection()
+@@ -402,6 +817,14 @@ void NetworkDataTaskCurl::willPerformHTTPRedirection()
          if (m_curlRequest)
              m_curlRequest->cancel();
  
@@ -135009,7 +135105,7 @@ index 52b2e8fcbecc7505e701542515ea89c7102b989b..8ee1f3359a0eb202d71e735b0b5a4e7f
          auto requestCopy = newRequest;
          restrictRequestReferrerToOriginIfNeeded(requestCopy);
          m_curlRequest = createCurlRequest(WTF::move(requestCopy));
-@@ -409,6 +820,7 @@ void NetworkDataTaskCurl::willPerformHTTPRedirection()
+@@ -409,6 +832,7 @@ void NetworkDataTaskCurl::willPerformHTTPRedirection()
              m_curlRequest->setUserPass(m_initialCredential.user(), m_initialCredential.password());
              m_curlRequest->setAuthenticationScheme(ProtectionSpace::AuthenticationScheme::HTTPBasic);
          }
@@ -135017,7 +135113,7 @@ index 52b2e8fcbecc7505e701542515ea89c7102b989b..8ee1f3359a0eb202d71e735b0b5a4e7f
  
          if (m_state != State::Suspended) {
              m_state = State::Suspended;
-@@ -489,8 +901,16 @@ void NetworkDataTaskCurl::tryProxyAuthentication(WebCore::AuthenticationChalleng
+@@ -489,8 +913,16 @@ void NetworkDataTaskCurl::tryProxyAuthentication(WebCore::AuthenticationChalleng
          }
  
          if (disposition == AuthenticationChallengeDisposition::UseCredential && !credential.isEmpty()) {
@@ -135036,7 +135132,7 @@ index 52b2e8fcbecc7505e701542515ea89c7102b989b..8ee1f3359a0eb202d71e735b0b5a4e7f
  
              auto requestCredential = m_curlRequest ? Credential(m_curlRequest->user(), m_curlRequest->password(), CredentialPersistence::None) : Credential();
              restartWithCredential(challenge.protectionSpace(), requestCredential);
-@@ -501,6 +921,25 @@ void NetworkDataTaskCurl::tryProxyAuthentication(WebCore::AuthenticationChalleng
+@@ -501,6 +933,25 @@ void NetworkDataTaskCurl::tryProxyAuthentication(WebCore::AuthenticationChalleng
      });
  }
  
@@ -135062,7 +135158,7 @@ index 52b2e8fcbecc7505e701542515ea89c7102b989b..8ee1f3359a0eb202d71e735b0b5a4e7f
  void NetworkDataTaskCurl::tryServerTrustEvaluation(AuthenticationChallenge&& challenge)
  {
      m_client->didReceiveChallenge(AuthenticationChallenge(challenge), NegotiatedLegacyTLS::No, [this, protectedThis = Ref { *this }, challenge](AuthenticationChallengeDisposition disposition, const Credential& credential) {
-@@ -523,14 +962,40 @@ void NetworkDataTaskCurl::restartWithCredential(const ProtectionSpace& protectio
+@@ -523,14 +974,40 @@ void NetworkDataTaskCurl::restartWithCredential(const ProtectionSpace& protectio
      ASSERT(m_curlRequest);
  
      auto previousRequest = m_curlRequest->resourceRequest();
@@ -135103,7 +135199,7 @@ index 52b2e8fcbecc7505e701542515ea89c7102b989b..8ee1f3359a0eb202d71e735b0b5a4e7f
  
      if (m_state != State::Suspended) {
          m_state = State::Suspended;
-@@ -538,11 +1003,72 @@ void NetworkDataTaskCurl::restartWithCredential(const ProtectionSpace& protectio
+@@ -538,11 +1015,72 @@ void NetworkDataTaskCurl::restartWithCredential(const ProtectionSpace& protectio
      }
  }
  
@@ -135177,7 +135273,7 @@ index 52b2e8fcbecc7505e701542515ea89c7102b989b..8ee1f3359a0eb202d71e735b0b5a4e7f
          if (!cookieHeaderField.isEmpty())
              request.addHTTPHeaderField(HTTPHeaderName::Cookie, cookieHeaderField);
      }
-@@ -552,14 +1078,77 @@ void NetworkDataTaskCurl::handleCookieHeaders(const WebCore::ResourceRequest& re
+@@ -552,14 +1090,77 @@ void NetworkDataTaskCurl::handleCookieHeaders(const WebCore::ResourceRequest& re
  {
      static constexpr auto setCookieHeader = "set-cookie: "_s;
  
@@ -135255,7 +135351,7 @@ index 52b2e8fcbecc7505e701542515ea89c7102b989b..8ee1f3359a0eb202d71e735b0b5a4e7f
  }
  
  void NetworkDataTaskCurl::blockCookies()
-@@ -572,12 +1161,22 @@ void NetworkDataTaskCurl::unblockCookies()
+@@ -572,12 +1173,22 @@ void NetworkDataTaskCurl::unblockCookies()
      m_blockingCookies = false;
  }
  
@@ -151680,10 +151776,10 @@ index 0000000000000000000000000000000000000000..b487b8622392262c1f17318c6f3d6f22
 +#endif
 diff --git a/Source/WebKit/Shared/Extensions/WebExtensionWebRequestGateResultHaiku.h b/Source/WebKit/Shared/Extensions/WebExtensionWebRequestGateResultHaiku.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..4fdab978cec15602e7b8cc3176a65af60e653622
+index 0000000000000000000000000000000000000000..6dfe216aee68d1009057f8d6e8759a09953f9122
 --- /dev/null
 +++ b/Source/WebKit/Shared/Extensions/WebExtensionWebRequestGateResultHaiku.h
-@@ -0,0 +1,53 @@
+@@ -0,0 +1,60 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +#pragma once
 +#if ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
@@ -151703,6 +151799,11 @@ index 0000000000000000000000000000000000000000..4fdab978cec15602e7b8cc3176a65af6
 +constexpr uint8_t webExtensionWebRequestHeadersReceivedPhaseHaiku = 2;
 +constexpr uint8_t webExtensionWebRequestAuthRequiredPhaseHaiku = 3;
 +constexpr uint8_t webExtensionWebRequestLastPhaseHaiku = webExtensionWebRequestAuthRequiredPhaseHaiku;
++// Firefox's proxy.onRequest (#352): asked like a blocking phase, right after
++// onBeforeRequest; its answer picks the request's proxy. Not a webRequest
++// phase (no merge, no observation).
++constexpr uint8_t webExtensionWebRequestProxyPhaseHaiku = 4;
++constexpr bool isWebExtensionWebRequestGatePhaseHaiku(uint8_t phase) { return phase <= webExtensionWebRequestLastPhaseHaiku || phase == webExtensionWebRequestProxyPhaseHaiku; }
 +
 +constexpr uint8_t webExtensionWebRequestPhaseBitHaiku(uint8_t phase) { return static_cast<uint8_t>(1u << phase); }
 +constexpr uint8_t webExtensionWebRequestAllPhasesHaiku = 0x0f;
@@ -151731,18 +151832,20 @@ index 0000000000000000000000000000000000000000..4fdab978cec15602e7b8cc3176a65af6
 +    // (uBlock Origin's redirect= surrogates), which the network process cannot
 +    // load: the MIME type and body it answers the original request with.
 +    std::optional<std::pair<String, Vector<uint8_t>>> surrogate;
++    // proxy.onRequest's choice, as a libcurl proxy URL; empty: DIRECT.
++    std::optional<String> proxy;
 +
-+    bool isEmpty() const { return !cancel && !redirectURL && !headers && !credentials && !surrogate; }
++    bool isEmpty() const { return !cancel && !redirectURL && !headers && !credentials && !surrogate && !proxy; }
 +};
 +
 +}
 +#endif
 diff --git a/Source/WebKit/Shared/Extensions/WebExtensionWebRequestGateResultHaiku.serialization.in b/Source/WebKit/Shared/Extensions/WebExtensionWebRequestGateResultHaiku.serialization.in
 new file mode 100644
-index 0000000000000000000000000000000000000000..7a271c85e64c55ddce8460df81d86c76c1ae2961
+index 0000000000000000000000000000000000000000..cbf964dbfe67601494e91ebfd029d6d8dc037eb5
 --- /dev/null
 +++ b/Source/WebKit/Shared/Extensions/WebExtensionWebRequestGateResultHaiku.serialization.in
-@@ -0,0 +1,11 @@
+@@ -0,0 +1,12 @@
 +# Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause
 +
 +#if ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
@@ -151752,6 +151855,7 @@ index 0000000000000000000000000000000000000000..7a271c85e64c55ddce8460df81d86c76
 +    std::optional<Vector<std::pair<String, String>>> headers;
 +    std::optional<std::pair<String, String>> credentials;
 +    std::optional<std::pair<String, Vector<uint8_t>>> surrogate;
++    std::optional<String> proxy;
 +};
 +#endif
 diff --git a/Source/WebKit/Shared/Extensions/WebExtensionWebRequestMergeHaiku.cpp b/Source/WebKit/Shared/Extensions/WebExtensionWebRequestMergeHaiku.cpp
@@ -198257,10 +198361,10 @@ index 0000000000000000000000000000000000000000..3c1d5ccd68996bc5b5c059d20b791bb9
 +#endif // ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
 diff --git a/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextWebRequestBlockingHaiku.cpp b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextWebRequestBlockingHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..fa343cf2cd0a92ccfd571ddb04dd6a762c110321
+index 0000000000000000000000000000000000000000..e2fe5de7150d82856dba52ae51e3c97fb96eed4e
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextWebRequestBlockingHaiku.cpp
-@@ -0,0 +1,240 @@
+@@ -0,0 +1,258 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#include "config.h"
@@ -198300,6 +198404,8 @@ index 0000000000000000000000000000000000000000..fa343cf2cd0a92ccfd571ddb04dd6a76
 +        return WebExtensionEventListenerType::WebRequestOnHeadersReceived;
 +    case webExtensionWebRequestAuthRequiredPhaseHaiku:
 +        return WebExtensionEventListenerType::WebRequestOnAuthRequired;
++    case webExtensionWebRequestProxyPhaseHaiku:
++        return WebExtensionEventListenerType::ProxyOnRequestHaiku;
 +    default:
 +        return std::nullopt;
 +    }
@@ -198310,7 +198416,8 @@ index 0000000000000000000000000000000000000000..fa343cf2cd0a92ccfd571ddb04dd6a76
 +    return type == WebExtensionEventListenerType::WebRequestOnBeforeRequest
 +        || type == WebExtensionEventListenerType::WebRequestOnBeforeSendHeaders
 +        || type == WebExtensionEventListenerType::WebRequestOnHeadersReceived
-+        || type == WebExtensionEventListenerType::WebRequestOnAuthRequired;
++        || type == WebExtensionEventListenerType::WebRequestOnAuthRequired
++        || type == WebExtensionEventListenerType::ProxyOnRequestHaiku;
 +}
 +
 +std::optional<WebCore::FrameIdentifier> mainFrameIdentifierForBlockingWebRequest(WebPageProxyIdentifier pageIdentifier, const ResourceLoadInfo& resource)
@@ -198424,8 +198531,23 @@ index 0000000000000000000000000000000000000000..fa343cf2cd0a92ccfd571ddb04dd6a76
 +    if (!nativeInstallationOrder() || nativeInstallationIdentifier().isEmpty())
 +        return false;
 +
-+    // Same live tab/profile/host checks as observation, plus webRequestBlocking.
 +    RefPtr tab = getTab(pageIdentifier);
++    // proxy.onRequest (#352), as in Firefox: the proxy permission and host
++    // permission for the request; private windows only when allowed there.
++    if (phase == webExtensionWebRequestProxyPhaseHaiku) {
++        if (!isLoaded() || !hasPermission(String { "proxy"_s }, tab.get()))
++            return false;
++        if (tab && (!isValidTab(*tab) || !tab->extensionHasAccess()))
++            return false;
++        if (!tab) {
++            RefPtr page = WebProcessProxy::webPage(pageIdentifier);
++            if (!page || page->isClosed() || (page->sessionID().isEphemeral() && !hasAccessToPrivateData()))
++                return false;
++        }
++        return resourceURL.isValid() && hasPermission(resourceURL, tab.get());
++    }
++
++    // Same live tab/profile/host checks as observation, plus webRequestBlocking.
 +    if (tab ? !hasPermissionToSendWebRequestEvent(tab.get(), resourceURL, loadInfo) : !canSeeTablessWebRequestHaiku(*this, pageIdentifier, resourceURL, loadInfo))
 +        return false;
 +    if (hasPermission(String { "webRequestBlocking"_s }, tab.get()))
@@ -199154,10 +199276,10 @@ index 0000000000000000000000000000000000000000..6f954ec2f5ebca6d0f0ca06d60d97a93
 +#endif // ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
 diff --git a/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionControllerWebRequestBlockingHaiku.cpp b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionControllerWebRequestBlockingHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..6e5d0e92527274e03eef6cfc4667ebf18de77ef7
+index 0000000000000000000000000000000000000000..3a84854a6c6a879387f8b7a78c74050ae13704b7
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionControllerWebRequestBlockingHaiku.cpp
-@@ -0,0 +1,528 @@
+@@ -0,0 +1,622 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#include "config.h"
@@ -199195,6 +199317,9 @@ index 0000000000000000000000000000000000000000..6e5d0e92527274e03eef6cfc4667ebf1
 +#include <wtf/NeverDestroyed.h>
 +#include <wtf/RunLoop.h>
 +#include <wtf/StdLibExtras.h>
++#include <wtf/text/MakeString.h>
++#include <wtf/text/StringBuilder.h>
++#include <wtf/text/StringToIntegerConversion.h>
 +
 +namespace WebKit {
 +
@@ -199205,12 +199330,78 @@ index 0000000000000000000000000000000000000000..6e5d0e92527274e03eef6cfc4667ebf1
 +
 +namespace {
 +
-+constexpr std::array<WebExtensionEventListenerType, 4> blockingListenerTypes {
++constexpr std::array<WebExtensionEventListenerType, 5> blockingListenerTypes {
 +    WebExtensionEventListenerType::WebRequestOnBeforeRequest,
 +    WebExtensionEventListenerType::WebRequestOnBeforeSendHeaders,
 +    WebExtensionEventListenerType::WebRequestOnHeadersReceived,
 +    WebExtensionEventListenerType::WebRequestOnAuthRequired,
++    WebExtensionEventListenerType::ProxyOnRequestHaiku,
 +};
++static_assert(webExtensionWebRequestProxyPhaseHaiku == webExtensionWebRequestLastPhaseHaiku + 1);
++
++// A proxy.onRequest answer (#352): Firefox's ProxyInfo, or an array of them
++// (a failover list: the first is used), as the libcurl proxy URL; an empty
++// string is DIRECT. std::nullopt: not a usable answer.
++std::optional<String> proxyFromProxyInfoHaiku(const String& json)
++{
++    RefPtr value = JSON::Value::parseJSON(json);
++    if (!value)
++        return std::nullopt;
++    RefPtr object = value->asObject();
++    if (!object) {
++        if (RefPtr array = value->asArray(); array && array->length())
++            object = array->get(0)->asObject();
++    }
++    if (!object)
++        return std::nullopt;
++    auto type = object->getString("type"_s).convertToASCIILowercase();
++    if (type == "direct"_s)
++        return emptyString();
++    bool proxyDNS = object->getBoolean("proxyDNS"_s).value_or(false);
++    ASCIILiteral scheme;
++    if (type == "http"_s)
++        scheme = "http"_s;
++    else if (type == "https"_s)
++        scheme = "https"_s;
++    else if (type == "socks"_s || type == "socks5"_s)
++        scheme = proxyDNS ? "socks5h"_s : "socks5"_s;
++    else if (type == "socks4"_s)
++        scheme = proxyDNS ? "socks4a"_s : "socks4"_s;
++    else
++        return std::nullopt;
++    auto host = object->getString("host"_s);
++    if (host.isEmpty() || host.length() > 255)
++        return std::nullopt;
++    for (auto character : StringView(host).codeUnits()) {
++        if (!isASCIIAlphanumeric(character) && character != '.' && character != '-' && character != '_' && character != ':' && character != '[' && character != ']')
++            return std::nullopt;
++    }
++    if (host.contains(':') && !host.startsWith('['))
++        host = makeString('[', host, ']');
++    std::optional<int> port;
++    if (auto number = object->getInteger("port"_s))
++        port = *number;
++    else if (auto text = object->getString("port"_s); !text.isEmpty())
++        port = parseInteger<int>(text);
++    if (!port || *port < 1 || *port > 65535)
++        return std::nullopt;
++    // Credentials travel inside the URL, percent-encoded (libcurl decodes them).
++    auto encode = [](const String& text) {
++        StringBuilder builder;
++        for (auto byte : makeUTF8CString(text).span()) {
++            auto c = static_cast<uint8_t>(byte);
++            if (isASCIIAlphanumeric(c) || c == '-' || c == '.' || c == '_' || c == '~')
++                builder.append(static_cast<char>(c));
++            else
++                builder.append('%', upperNibbleToASCIIHexDigit(c), lowerNibbleToASCIIHexDigit(c));
++        }
++        return builder.toString();
++    };
++    String userInfo;
++    if (auto user = object->getString("username"_s); !user.isEmpty())
++        userInfo = makeString(encode(user), ':', encode(object->getString("password"_s)), '@');
++    return makeString(scheme, "://"_s, userInfo, host, ':', *port);
++}
 +
 +uint8_t& processWideBlockingPhases()
 +{
@@ -199293,6 +199484,21 @@ index 0000000000000000000000000000000000000000..6e5d0e92527274e03eef6cfc4667ebf1
 +    {
 +        if (m_finished)
 +            return;
++        if (m_phase == webExtensionWebRequestProxyPhaseHaiku) {
++            // The most recently installed extension's first usable answer.
++            for (auto& [listenerOrder, json] : replies) {
++                auto proxy = proxyFromProxyInfoHaiku(json);
++                if (!proxy) {
++                    RELEASE_LOG_ERROR(Extensions, "Ignoring an invalid proxy.onRequest answer");
++                    continue;
++                }
++                if (!m_proxyAnswer || installationOrder > m_proxyAnswer->first || (installationOrder == m_proxyAnswer->first && listenerOrder < m_proxyListenerOrder)) {
++                    m_proxyAnswer = std::pair { installationOrder, WTF::move(*proxy) };
++                    m_proxyListenerOrder = listenerOrder;
++                }
++            }
++            return;
++        }
 +        for (auto& [listenerOrder, json] : replies) {
 +            // Invalid replies are ignored, as in Chrome: they never mutate the load.
 +            auto decision = parseWebExtensionWebRequestDecisionHaiku(json);
@@ -199355,6 +199561,11 @@ index 0000000000000000000000000000000000000000..6e5d0e92527274e03eef6cfc4667ebf1
 +    WebExtensionWebRequestGateResultHaiku resolve()
 +    {
 +        WebExtensionWebRequestGateResultHaiku result;
++        if (m_phase == webExtensionWebRequestProxyPhaseHaiku) {
++            if (m_proxyAnswer)
++                result.proxy = WTF::move(m_proxyAnswer->second);
++            return result;
++        }
 +        if (m_replies.isEmpty())
 +            return result;
 +
@@ -199428,6 +199639,8 @@ index 0000000000000000000000000000000000000000..6e5d0e92527274e03eef6cfc4667ebf1
 +    const Vector<WebExtensionWebRequestHeaderHaiku> m_originalHeaders;
 +    SurrogateResolverHaiku m_surrogateResolver;
 +    Vector<WebExtensionWebRequestReplyHaiku> m_replies;
++    std::optional<std::pair<uint64_t, String>> m_proxyAnswer;
++    uint64_t m_proxyListenerOrder { 0 };
 +    CompletionHandler<void(WebExtensionWebRequestGateResultHaiku&&)> m_completionHandler;
 +    RunLoop::Timer m_timeout;
 +    bool m_finished { false };
@@ -199438,7 +199651,7 @@ index 0000000000000000000000000000000000000000..6e5d0e92527274e03eef6cfc4667ebf1
 +void WebExtensionController::decideWebRequestHaiku(WebPageProxyIdentifier pageIdentifier, uint8_t phase, ResourceLoadInfo&& loadInfo, WebCore::ResourceRequest&& request,
 +    std::optional<WebCore::ResourceResponse>&& response, std::optional<WebCore::AuthenticationChallenge>&& challenge, CompletionHandler<void(WebExtensionWebRequestGateResultHaiku&&)>&& completionHandler)
 +{
-+    if (phase > webExtensionWebRequestLastPhaseHaiku)
++    if (!isWebExtensionWebRequestGatePhaseHaiku(phase))
 +        return completionHandler({ });
 +    auto listenerType = blockingListenerTypes[phase];
 +
@@ -199504,6 +199717,9 @@ index 0000000000000000000000000000000000000000..6e5d0e92527274e03eef6cfc4667ebf1
 +    for (Ref context : m_extensionContexts) {
 +        if (context->extensionController() != this)
 +            continue;
++        // proxy.onRequest (#352) needs the proxy permission only.
++        if (context->hasPermission(String { "proxy"_s }) && context->hasBlockingWebRequestListenersHaiku(WebExtensionEventListenerType::ProxyOnRequestHaiku))
++            phases |= webExtensionWebRequestPhaseBitHaiku(webExtensionWebRequestProxyPhaseHaiku);
 +        bool blocking = context->hasPermission(String { "webRequestBlocking"_s });
 +        bool authProvider = context->hasPermission(String { "webRequestAuthProvider"_s });
 +        if (!blocking && !authProvider)
@@ -199589,7 +199805,7 @@ index 0000000000000000000000000000000000000000..6e5d0e92527274e03eef6cfc4667ebf1
 +    std::optional<IPC::FormDataReference>&& httpBody, std::optional<WebCore::ResourceResponse>&& response, std::optional<WebCore::AuthenticationChallenge>&& challenge,
 +    CompletionHandler<void(WebExtensionWebRequestGateResultHaiku&&)>&& completionHandler)
 +{
-+    MESSAGE_CHECK_COMPLETION_BASE(phase <= webExtensionWebRequestLastPhaseHaiku, connection(), completionHandler({ }));
++    MESSAGE_CHECK_COMPLETION_BASE(isWebExtensionWebRequestGatePhaseHaiku(phase), connection(), completionHandler({ }));
 +
 +    // Every early return continues the load unmodified (fail open).
 +    RefPtr page = WebProcessProxy::webPage(pageIdentifier);
@@ -252161,10 +252377,10 @@ index 0000000000000000000000000000000000000000..de67c7877dc0852b16e06e2bb6430f5a
 +#endif
 diff --git a/Source/WebKit/WebProcess/Extensions/API/WebExtensionAPIProxy.cpp b/Source/WebKit/WebProcess/Extensions/API/WebExtensionAPIProxy.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..08a1a9a764cb080136f59919c1781d9711762146
+index 0000000000000000000000000000000000000000..8e73fdb34104f600ed81d798848a8f8fb55a05dc
 --- /dev/null
 +++ b/Source/WebKit/WebProcess/Extensions/API/WebExtensionAPIProxy.cpp
-@@ -0,0 +1,41 @@
+@@ -0,0 +1,43 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +#include "config.h"
 +#include "WebExtensionAPIProxy.h"
@@ -252193,10 +252409,12 @@ index 0000000000000000000000000000000000000000..08a1a9a764cb080136f59919c1781d97
 +        m_onError = WebExtensionAPIEvent::create(*this, WebExtensionEventListenerType::ProxyOnErrorHaiku);
 +    return *m_onError;
 +}
-+WebExtensionAPIEvent& WebExtensionAPIProxy::onRequest()
++WebExtensionAPIWebRequestEvent& WebExtensionAPIProxy::onRequest()
 +{
++    // Firefox's per-request proxy decision (#352), asked like a blocking
++    // webRequest listener (WebExtensionAPIWebRequest.cpp).
 +    if (!m_onRequest)
-+        m_onRequest = WebExtensionAPIEvent::create(*this, WebExtensionEventListenerType::ProxyOnRequestHaiku);
++        m_onRequest = WebExtensionAPIWebRequestEvent::create(*this, WebExtensionEventListenerType::ProxyOnRequestHaiku);
 +    return *m_onRequest;
 +}
 +void WebExtensionAPIProxy::dispatchChanged(const String& detailsJSON)
@@ -252208,16 +252426,17 @@ index 0000000000000000000000000000000000000000..08a1a9a764cb080136f59919c1781d97
 +#endif
 diff --git a/Source/WebKit/WebProcess/Extensions/API/WebExtensionAPIProxy.h b/Source/WebKit/WebProcess/Extensions/API/WebExtensionAPIProxy.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..622ef8b246c4a3763e7faa9d7cf64c81088d37be
+index 0000000000000000000000000000000000000000..939aca2ede2153b0151aba31e03f19a4de9eb955
 --- /dev/null
 +++ b/Source/WebKit/WebProcess/Extensions/API/WebExtensionAPIProxy.h
-@@ -0,0 +1,30 @@
+@@ -0,0 +1,31 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +#pragma once
 +#if ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
 +#include "JSWebExtensionAPIProxy.h"
 +#include "WebExtensionAPIEvent.h"
 +#include "WebExtensionAPIPrivacySetting.h"
++#include "WebExtensionAPIWebRequestEvent.h"
 +
 +namespace WebKit {
 +class WebExtensionAPIProxy final : public WebExtensionAPIObject, public JSWebExtensionWrappable {
@@ -252231,13 +252450,13 @@ index 0000000000000000000000000000000000000000..622ef8b246c4a3763e7faa9d7cf64c81
 +    WebExtensionAPIPrivacySetting& settings();
 +    WebExtensionAPIEvent& onProxyError();
 +    WebExtensionAPIEvent& onError();
-+    WebExtensionAPIEvent& onRequest();
++    WebExtensionAPIWebRequestEvent& onRequest();
 +    void dispatchChanged(const String& detailsJSON);
 +private:
 +    RefPtr<WebExtensionAPIPrivacySetting> m_settings;
 +    RefPtr<WebExtensionAPIEvent> m_onProxyError;
 +    RefPtr<WebExtensionAPIEvent> m_onError;
-+    RefPtr<WebExtensionAPIEvent> m_onRequest;
++    RefPtr<WebExtensionAPIWebRequestEvent> m_onRequest;
 +};
 +}
 +SPECIALIZE_TYPE_TRAITS_WEB_EXTENSION(WebExtensionAPIProxy, proxy);
@@ -259324,10 +259543,10 @@ index b28f9e90cd329803acdbcc3178ad1883532291aa..356b12464fe97718659957dec7ea8a0c
  } // namespace WebKit
 diff --git a/Source/WebKit/WebProcess/Extensions/API/WebExtensionAPIWebRequest.cpp b/Source/WebKit/WebProcess/Extensions/API/WebExtensionAPIWebRequest.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..2edbf2e157c7d80b401cce154d4b2250fdfc6565
+index 0000000000000000000000000000000000000000..7bb78e11dfa28bfd5ebe4270206ffb7907e01a26
 --- /dev/null
 +++ b/Source/WebKit/WebProcess/Extensions/API/WebExtensionAPIWebRequest.cpp
-@@ -0,0 +1,711 @@
+@@ -0,0 +1,716 @@
 +/*
 + * Copyright (C) 2024 Apple Inc. All rights reserved.
 + *
@@ -259847,7 +260066,7 @@ index 0000000000000000000000000000000000000000..2edbf2e157c7d80b401cce154d4b2250
 +    const std::optional<IPC::FormDataReference>& formData, const std::optional<WebCore::ResourceResponse>& response, const std::optional<WebCore::AuthenticationChallenge>& challenge,
 +    std::optional<WebCore::FrameIdentifier> mainFrameIdentifier, CompletionHandler<void(Vector<String>&&)>&& completionHandler)
 +{
-+    if (phase > webExtensionWebRequestLastPhaseHaiku
++    if (!isWebExtensionWebRequestGatePhaseHaiku(phase)
 +        || ((phase == webExtensionWebRequestHeadersReceivedPhaseHaiku || phase == webExtensionWebRequestAuthRequiredPhaseHaiku) && !response)
 +        || (phase == webExtensionWebRequestAuthRequiredPhaseHaiku && !challenge))
 +        return completionHandler({ });
@@ -259869,6 +260088,7 @@ index 0000000000000000000000000000000000000000..2edbf2e157c7d80b401cce154d4b2250
 +        contentType = request.httpContentType();
 +        break;
 +    case webExtensionWebRequestBeforeSendHeadersPhaseHaiku:
++    case webExtensionWebRequestProxyPhaseHaiku:
 +        details = webExtensionWebRequestDetails(resource, tab, mainFrameIdentifier, webExtensionIsFirefoxPackageHaiku(manifest().get()));
 +        headerKey = "requestHeaders"_s;
 +        headers = webRequestHeaders(request.httpHeaderFields());
@@ -259916,6 +260136,10 @@ index 0000000000000000000000000000000000000000..2edbf2e157c7d80b401cce154d4b2250
 +    };
 +
 +    enumerateNamespaceObjects([&](auto& object) {
++        if (phase == webExtensionWebRequestProxyPhaseHaiku) {
++            deliverWebRequest(object.proxy().onRequest(), *details, tab, window, resource, headerKey, headers, body, contentType, WebRequestListenerSelectionHaiku::Blocking, &invoker);
++            return;
++        }
 +        if (auto* event = blockingEventForPhase(object.webRequest(), phase))
 +            deliverWebRequest(*event, *details, tab, window, resource, headerKey, headers, body, contentType, WebRequestListenerSelectionHaiku::Blocking, &invoker);
 +    });
@@ -260102,10 +260326,10 @@ index ee01be2ba3cb56da3c1bfc41c7718350ec3d2ecb..fa7235523dda4b879b39132f4d826687
  } // namespace WebKit
 diff --git a/Source/WebKit/WebProcess/Extensions/API/WebExtensionAPIWebRequestEvent.cpp b/Source/WebKit/WebProcess/Extensions/API/WebExtensionAPIWebRequestEvent.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..e5830f6369091dd2727a26cd31016a03ce409dcc
+index 0000000000000000000000000000000000000000..ae9d9e7eb3063b21cd7e9c2f3d9f2858b526486e
 --- /dev/null
 +++ b/Source/WebKit/WebProcess/Extensions/API/WebExtensionAPIWebRequestEvent.cpp
-@@ -0,0 +1,207 @@
+@@ -0,0 +1,220 @@
 +/*
 + * Copyright (C) 2024 Apple Inc. All rights reserved.
 + *
@@ -260196,6 +260420,16 @@ index 0000000000000000000000000000000000000000..e5830f6369091dd2727a26cd31016a03
 +        for (auto& value : *array) {
 +            auto name = value->asString();
 +#if USE(SUMMIT_EXTENSIONS)
++            // proxy.onRequest (#352): Firefox's extraInfoSpec is requestHeaders only.
++            if (m_type == WebExtensionEventListenerType::ProxyOnRequestHaiku) {
++                if (name != "requestHeaders"_s) {
++                    outExceptionString = "proxy.onRequest supports the requestHeaders extraInfoSpec only."_s;
++                    return;
++                }
++                if (!extraInfo.contains(name))
++                    extraInfo.append(name);
++                continue;
++            }
 +            // Blocking listeners hold the request until they answer (see
 +            // WebExtensionWebRequestGateResultHaiku.h). extraHeaders only
 +            // changes which headers Chrome exposes; every header is exposed here.
@@ -260248,6 +260482,9 @@ index 0000000000000000000000000000000000000000..e5830f6369091dd2727a26cd31016a03
 +        outExceptionString = "The blocking and asyncBlocking extraInfoSpec values are mutually exclusive."_s;
 +        return;
 +    }
++    // Every proxy.onRequest listener decides.
++    if (m_type == WebExtensionEventListenerType::ProxyOnRequestHaiku)
++        extraInfo.append("blocking"_s);
 +    bool isBlocking = isBlockingListenerHaiku(extraInfo);
 +#endif
 +    m_frameIdentifier = frame;
@@ -265140,7 +265377,7 @@ index 0000000000000000000000000000000000000000..56290af91f7eec2eb9a056c0a43a165c
 +};
 diff --git a/Source/WebKit/WebProcess/Extensions/Interfaces/WebExtensionAPIProxy.idl b/Source/WebKit/WebProcess/Extensions/Interfaces/WebExtensionAPIProxy.idl
 new file mode 100644
-index 0000000000000000000000000000000000000000..0c524ae68315cfd45690a82753149529a4c1b72a
+index 0000000000000000000000000000000000000000..49a2e4e19254e46a2fb7c2a4e284a0a9c7589a15
 --- /dev/null
 +++ b/Source/WebKit/WebProcess/Extensions/Interfaces/WebExtensionAPIProxy.idl
 @@ -0,0 +1,22 @@
@@ -265161,10 +265398,10 @@ index 0000000000000000000000000000000000000000..0c524ae68315cfd45690a82753149529
 +    // that listen for proxy failures load; the browser shows failures itself.
 +    readonly attribute WebExtensionAPIEvent onProxyError;
 +    readonly attribute WebExtensionAPIEvent onError;
-+    // Firefox's per-request proxy decision (#352): registered so that
-+    // extensions which add a listener at start-up (Multi-Account Containers)
-+    // run, but never fired: requests use the proxy setting only.
-+    readonly attribute WebExtensionAPIEvent onRequest;
++    // Firefox's per-request proxy decision (#352): addListener(listener,
++    // filter, extraInfoSpec); the listener's ProxyInfo (or a Promise for it)
++    // picks the request's proxy.
++    readonly attribute WebExtensionAPIWebRequestEvent onRequest;
 +};
 diff --git a/Source/WebKit/WebProcess/Extensions/Interfaces/WebExtensionAPIPublicSuffix.idl b/Source/WebKit/WebProcess/Extensions/Interfaces/WebExtensionAPIPublicSuffix.idl
 new file mode 100644
