@@ -221965,10 +221965,10 @@ index 0000000000000000000000000000000000000000..4bacf045a2c597f0e182667aa572dc93
 +} // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/haiku/DownloadRegistryHaiku.cpp b/Source/WebKit/UIProcess/haiku/DownloadRegistryHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..902b0e74a26fc6e0f0ad5daf460c648d35f2973c
+index 0000000000000000000000000000000000000000..61046437fb14f0f769b9c1aefa58039d95f1388d
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/haiku/DownloadRegistryHaiku.cpp
-@@ -0,0 +1,826 @@
+@@ -0,0 +1,831 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#include "config.h"
@@ -221978,7 +221978,9 @@ index 0000000000000000000000000000000000000000..902b0e74a26fc6e0f0ad5daf460c648d
 +#include "DownloadFilenameHaiku.h"
 +#include "DownloadProxy.h"
 +#include "WebPageProxy.h"
++#if PLATFORM(HAIKU)
 +#include "WebViewPrivate.h"
++#endif
 +#include "WebKitContext.h"
 +#include "SummitHaikuTypes.h"
 +#include <WebCore/HTTPHeaderNames.h>
@@ -222340,12 +222342,15 @@ index 0000000000000000000000000000000000000000..902b0e74a26fc6e0f0ad5daf460c648d
 +    // data: address) reaches the registry before any navigation client
 +    // names its view: the page it came from does, so the host can hold a
 +    // page's repeated downloads (#436).
++    // (Haiku's page client; on WPE the embedder names the view.)
++#if PLATFORM(HAIKU)
 +    if (!item->view.IsValid()) {
 +        if (RefPtr page = download.originatingPage()) {
 +            if (auto* client = static_cast<WebView*>(page->pageClient()); client && client->page() == page.get())
 +                item->view = client->nativeView();
 +        }
 +    }
++#endif
 +    item->requestedFilename = filename;
 +    item->choice = choice;
 +    if (resume)
