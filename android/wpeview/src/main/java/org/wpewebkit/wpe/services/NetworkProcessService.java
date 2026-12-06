@@ -33,6 +33,9 @@ import androidx.annotation.Nullable;
 import org.wpewebkit.wpe.WPEProcessType;
 
 import java.io.File;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
 
 public class NetworkProcessService extends WPEService {
     private static final String LOGTAG = "WPENetworkProcess";
@@ -54,11 +57,18 @@ public class NetworkProcessService extends WPEService {
         Context context = getApplicationContext();
         // TMPDIR: Android has no /tmp, GLib's default; Blobs stored in IndexedDB go through a temporary file.
         String cachePath = context.getCacheDir().getAbsolutePath();
-        String[] envStringsArray = {"XDG_RUNTIME_DIR", cachePath, "GIO_EXTRA_MODULES",
-                                    new File(context.getFilesDir(), "gio").getAbsolutePath(),
-                                    "TMPDIR", cachePath, "TMP", cachePath, "TEMP", cachePath};
+        List<String> envStrings = new ArrayList<>(
+            Arrays.asList("XDG_RUNTIME_DIR", cachePath, "GIO_EXTRA_MODULES",
+                          new File(context.getFilesDir(), "gio").getAbsolutePath(), "TMPDIR", cachePath, "TMP",
+                          cachePath, "TEMP", cachePath));
+        // Summit (#480): the certificate authorities that pages trust are Android's own (TrustAnchors).
+        File anchors = TrustAnchors.write(context);
+        if (anchors != null) {
+            envStrings.add("SUMMIT_TLS_ANCHORS");
+            envStrings.add(anchors.getAbsolutePath());
+        }
 
-        setupNativeEnvironment(envStringsArray);
+        setupNativeEnvironment(envStrings.toArray(new String[0]));
 
         WifiManager wifi = (WifiManager)context.getSystemService(Context.WIFI_SERVICE);
         if (wifi != null) {

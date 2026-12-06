@@ -91,6 +91,15 @@ class Browser private constructor(private val appContext: Context) {
   var showingPrivate by mutableStateOf(false)
   /** The shield's panel (the content blocker on the shown page, #346) is open. */
   var shieldPanel by mutableStateOf(false)
+  /** The tab whose connection (#415) the certificate sheet shows. */
+  var connectionInfo by mutableStateOf<Tab?>(null)
+  /** Private tabs wait for the device's unlock (AndroidSettings.LOCK_PRIVATE_TABS, #479). */
+  var privateLocked by mutableStateOf(false)
+  /** A newer Summit for Android (#481), offered in the page menu. */
+  var updateOffer by mutableStateOf<UpdateCheck.Offer?>(null)
+  val updateCheck = UpdateCheck(appContext) { updateOffer = it }
+  /** Summit's window is under a file picker or permission question it opened: leaving it so does not lock. */
+  var leftForResult = false
   /** Whether the shown page has an element in fullscreen. */
   var fullscreen by mutableStateOf(false)
     private set
@@ -147,6 +156,9 @@ class Browser private constructor(private val appContext: Context) {
   init {
     val result = JSONObject(SummitCore.open(appContext.filesDir.resolve("profile").absolutePath))
     if (result.optString("error").isNotEmpty()) Log.w(TAG, "profile: ${result.optString("error")}")
+    // Before the network process starts: it reads the file once (#480).
+    UserCertificates.update(appContext)
+    Uploads.clear(appContext)
     Log.i(TAG, "keeping at most $maxLivePages pages")
   }
 
@@ -187,12 +199,19 @@ class Browser private constructor(private val appContext: Context) {
   /** The app went to the background: save, and let go of pages after a while. */
   fun onBackground() {
     saveSession()
+    // Private tabs open with the device's unlock after Summit was left (#479).
+    if (AndroidSettings.flag(appContext, AndroidSettings.LOCK_PRIVATE_TABS) && tabs.any { it.private } && !leftForResult &&
+      deviceSecure()) privateLocked = true
     handler.removeCallbacks(backgroundDiscard)
     handler.postDelayed(backgroundDiscard, BACKGROUND_DISCARD_MS)
   }
 
+  /** Whether the device has a screen lock, which unlocks locked private tabs (#479). */
+  fun deviceSecure(): Boolean = appContext.getSystemService(android.app.KeyguardManager::class.java)?.isDeviceSecure == true
+
   fun onForeground() {
     handler.removeCallbacks(backgroundDiscard)
+    updateCheck.checkIfDue()
     selected?.let { show(it) }
   }
 
@@ -310,6 +329,7 @@ class Browser private constructor(private val appContext: Context) {
     destroyPage(tab, keepState = false)
     tabs.removeAt(index)
     notifications.closeFor(tab.id)
+    Uploads.release(appContext, tab.id)
     if (selected === tab) {
       selected = null
       // The neighbour of the same kind, as Chrome does.
@@ -319,6 +339,7 @@ class Browser private constructor(private val appContext: Context) {
         ?: sameKind.firstOrNull { tabs.indexOf(it) >= index } ?: sameKind.lastOrNull() ?: tabs.lastOrNull()
       if (next != null) select(next) else newTab(homeUrl())
     }
+    if (tabs.none { it.private }) privateLocked = false
     if (tabs.none { it.private && !it.tor }) endPrivateBrowsing()
     if (tabs.none { it.tor }) endTorBrowsing()
     extensions.syncTabs()
@@ -356,6 +377,12 @@ class Browser private constructor(private val appContext: Context) {
       page = null
     }
     if (page != null) page.loadUrl(url) else if (target === selected) show(target)
+  }
+
+  /** An address or text another app sent (#478): a new tab with the http(s) address or a search, nothing else. */
+  fun openFromOtherApp(text: String) {
+    val url = SummitCore.resolveExternal(text).url
+    if (url.startsWith("http://") || url.startsWith("https://")) go(url, newTab())
   }
 
   /** Gives the page view the keyboard focus (from the address field); false when it could not take it. */
@@ -443,6 +470,7 @@ class Browser private constructor(private val appContext: Context) {
       override fun onPageStarted(page: WebPage, url: String) {
         if (tab === selected) showToolbars()
         if (url != tab.url) tab.onionLocation = ""
+        tab.connection = null
         tab.loading = true
         tab.crashed = false
         tab.url = url
@@ -450,6 +478,7 @@ class Browser private constructor(private val appContext: Context) {
       }
 
       override fun onPageFinished(page: WebPage, url: String) {
+        tab.connection = Connection.parse(page.getTLSInfo())
         tab.loading = false
         tab.progress = 100
         if (!tab.private && url.startsWith("http")) {
@@ -510,6 +539,8 @@ class Browser private constructor(private val appContext: Context) {
 
       override fun onReceivedTitle(page: WebPage, title: String) {
         tab.title = title
+        // The document is committed: the lock can show before the page has finished loading.
+        if (tab.connection == null) tab.connection = Connection.parse(page.getTLSInfo())
         // The card names the extension from the store page's title.
         if (!tab.loading) extensions.updateStoreOffer(tab)
         tab.canGoBack = page.canGoBack()
@@ -549,13 +580,13 @@ class Browser private constructor(private val appContext: Context) {
         val picker = filePicker ?: return false
         val multiple = fileChooserParams.mode == FileChooserParams.MODE_OPEN_MULTIPLE
         picker.pick(fileChooserParams.acceptTypes.toList(), multiple) { uris ->
-          filePathCallback.onResult(if (uris.isNullOrEmpty()) null else Uploads.copy(appContext, uris).toTypedArray())
+          filePathCallback.onResult(if (uris.isNullOrEmpty()) null else Uploads.copy(appContext, uris, tab.id).toTypedArray())
         }
         return true
       }
 
       override fun onShowNotification(page: WebPage, notification: WPENotification) {
-        notifications.show(tab, notification)
+        notifications.show(tab, notification, private = tab.private)
       }
 
       override fun onCloseNotification(page: WebPage, notification: WPENotification) {
@@ -598,6 +629,10 @@ class Browser private constructor(private val appContext: Context) {
     privateContext?.let { if (it.isTrackingPreventionEnabled != preventTracking) it.isTrackingPreventionEnabled = preventTracking }
     val page = tab.page ?: return
     if (tab.tor) applyTorPageSettings(tab, page)
+    // Settings › Secure connections first (#480): WebKit's HTTPS-First, which the engine turns on for every page.
+    page.settings.setFeatureEnabled("HTTPSByDefault", SummitCore.flag("httpsFirst"))
+    // The keyboard does not learn what is typed in private tabs (#479), as Chrome's incognito keyboard.
+    if (tab.private) page.settings.personalizedLearningEnabled = false
     val preset = SummitCore.setting("userAgent")
     val agent = when {
       tab.tor -> torUserAgent(tab)

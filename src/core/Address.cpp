@@ -136,6 +136,19 @@ Address ResolveAddress(std::string_view input)
     return {SearchURL(text), {}, true};
 }
 
+Address ResolveExternalAddress(std::string_view input)
+{
+    const auto text = Trim(input);
+    if (text.empty()) return {{}, "There is nothing to open.", false};
+    auto address = ResolveAddress(text);
+    if (address.search || address.url.starts_with("http://") || address.url.starts_with("https://")) return address;
+    // Too long, or control characters: refused, not searched for.
+    if (address.url.empty() && !address.error.empty() && !address.error.starts_with("There is no Summit page")
+        && !address.error.starts_with("This address type"))
+        return address;
+    return {SearchURL(text), {}, true};
+}
+
 namespace {
 // The code point at text[index] and its length in bytes; a byte that does
 // not start a valid sequence counts as U+FFFD, one byte long.

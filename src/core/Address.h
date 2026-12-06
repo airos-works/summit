@@ -31,6 +31,12 @@ void SetSearchEngine(std::string_view id);
 const SearchEngine& CurrentSearchEngine();
 std::string SearchURL(std::string_view text);
 Address ResolveAddress(std::string_view input);
+// An address another app gave (Android's VIEW, SEND and WEB_SEARCH intents,
+// #478): only http and https addresses are opened. Anything else (file:,
+// extension pages, summit: pages, local paths, other schemes) is searched
+// for as text, so other apps cannot make Summit open local files or an
+// extension's internal pages. Bookmark keywords are not applied.
+Address ResolveExternalAddress(std::string_view input);
 // Text a page chose, as Summit's own interface shows it (#440): without
 // control, bidi and invisible characters, whitespace runs as one space, and
 // at most maxCharacters characters (an ellipsis ends a cut). UTF-8 in and out.

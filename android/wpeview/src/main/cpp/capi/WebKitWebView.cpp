@@ -425,6 +425,7 @@ public:
             JNI::NativeMethod<jboolean(jlong, jbyteArray)>("nativeRestoreState", nativeRestoreState),
             JNI::NativeMethod<jboolean(jlong)>("nativeCanGoBack", nativeCanGoBack),
             JNI::NativeMethod<jstring(jlong, jstring)>("nativeGetMainResourceHeader", nativeGetMainResourceHeader),
+            JNI::NativeMethod<jstring(jlong)>("nativeGetTLSInfo", nativeGetTLSInfo),
             JNI::NativeMethod<jboolean(jlong)>("nativeCanGoForward", nativeCanGoForward),
             JNI::NativeMethod<void(jlong, jstringArray)>("nativeFileChooserSelect", nativeFileChooserSelect),
             JNI::NativeMethod<void(jlong)>("nativeFileChooserCancel", nativeFileChooserCancel),
@@ -589,6 +590,7 @@ private:
     static jboolean nativeRestoreState(JNIEnv* env, jobject, jlong nativePtr, jbyteArray data);
     static jboolean nativeCanGoBack(JNIEnv*, jobject, jlong nativePtr);
     static jstring nativeGetMainResourceHeader(JNIEnv*, jobject, jlong nativePtr, jstring name);
+    static jstring nativeGetTLSInfo(JNIEnv*, jobject, jlong nativePtr);
     static jboolean nativeCanGoForward(JNIEnv*, jobject, jlong nativePtr);
     static void nativeFileChooserSelect(JNIEnv*, jobject, jlong requestPtr, jstringArray pathsArray);
     static void nativeFileChooserCancel(JNIEnv*, jobject, jlong requestPtr);
@@ -2489,6 +2491,29 @@ jstring JNIWebKitWebViewCache::nativeGetMainResourceHeader(JNIEnv* env, jobject,
     const char* value = headers && nameContent ? soup_message_headers_get_one(headers, nameContent.get()) : nullptr;
     // Not a JNI::String: it deletes its reference when it goes away, before Java gets the result.
     return value ? env->NewStringUTF(value) : nullptr;
+}
+
+// Summit (#415): the connection of the page's document, as webkit_web_view_get_tls_info() tells it: the TLS errors
+// (GTlsCertificateFlags) on the first line, then the certificate chain in PEM, the server's first. Null when the
+// page did not come over TLS (http, an error page, a page loaded from a string).
+jstring JNIWebKitWebViewCache::nativeGetTLSInfo(JNIEnv* env, jobject, jlong nativePtr)
+{
+    GTlsCertificate* certificate = nullptr;
+    GTlsCertificateFlags errors = static_cast<GTlsCertificateFlags>(0);
+    if (!webkit_web_view_get_tls_info(JNI::from_jlong<WebKitWebViewBridge>(nativePtr)->m_webView, &certificate, &errors)
+        || !certificate)
+        return nullptr;
+    std::string result = std::to_string(static_cast<unsigned>(errors)) + "\n";
+    // A chain sent in the wrong order or with a loop stops after a few certificates.
+    for (int depth = 0; certificate && depth < 10; ++depth) {
+        gchar* pem = nullptr;
+        g_object_get(certificate, "certificate-pem", &pem, nullptr);
+        if (pem)
+            result += pem;
+        g_free(pem);
+        certificate = g_tls_certificate_get_issuer(certificate);
+    }
+    return env->NewStringUTF(result.c_str());
 }
 
 jboolean JNIWebKitWebViewCache::nativeCanGoBack(JNIEnv*, jobject, jlong nativePtr)

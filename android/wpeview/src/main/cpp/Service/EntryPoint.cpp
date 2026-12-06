@@ -25,6 +25,7 @@
 #include "Multicast.h"
 
 #include <cassert>
+#include <gio/gio.h>
 #include <cinttypes>
 #include <cstdio>
 #include <cstdlib>
@@ -44,6 +45,25 @@ void tuneJavaScriptHeap() noexcept
     long pageSize = sysconf(_SC_PAGESIZE);
     if (pages > 0 && pageSize > 0 && static_cast<unsigned long long>(pages) * static_cast<unsigned long long>(pageSize) >= (7ULL << 30))
         setenv("JSC_smallHeapGrowthFactor", "3", 0);
+}
+
+// Summit (#480): the certificate authorities Android trusts, which NetworkProcessService wrote to a file
+// (TrustAnchors.java), become the TLS backend's default database, which libsoup's sessions use. Without the file
+// (it could not be written) OpenSSL's own default, /system/etc/security/cacerts, stays.
+void useAndroidTrustAnchors() noexcept
+{
+    const char* path = getenv("SUMMIT_TLS_ANCHORS");
+    if (!path || !*path)
+        return;
+    GError* error = nullptr;
+    GTlsDatabase* database = g_tls_file_database_new(path, &error);
+    if (!database) {
+        Logging::logError("Cannot use the TLS anchors in %s: %s", path, error ? error->message : "unknown error");
+        g_clear_error(&error);
+        return;
+    }
+    g_tls_backend_set_default_database(g_tls_backend_get_default(), database);
+    g_object_unref(database);
 }
 
 void setupNativeEnvironment(JNIEnv* /*env*/, jclass /*klass*/, jstringArray envStringsArray) noexcept
@@ -80,6 +100,7 @@ void initializeNativeMain(JNIEnv* /*env*/, jclass /*klass*/, jlong pid, jint typ
         processName[static_cast<int>(processType)], fileDesc, entrypoint);
 
     if (processType == ProcessType::NetworkProcess) {
+        useAndroidTrustAnchors();
         LocalNetwork::watchConnections();
         Multicast::installHandler();
     }

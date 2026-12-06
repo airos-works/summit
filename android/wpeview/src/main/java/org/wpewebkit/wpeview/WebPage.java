@@ -491,6 +491,17 @@ public final class WebPage {
     public boolean isPlayingAudio() { return playingAudio; }
 
     /**
+     * Summit (#415): how the page's document came, for the address field's lock and the certificate viewer. The first
+     * line is the TLS errors WebKit found ({@code GTlsCertificateFlags}, 0 for none), and the certificate chain follows in
+     * PEM, the server's certificate first. Null when the document did not come over TLS: an http page, an error page or a
+     * page loaded from a string.
+     */
+    public @Nullable String getTLSInfo() {
+        checkThread();
+        return destroyed ? null : webKitWebView.getTLSInfo();
+    }
+
+    /**
      * Summit: a header of the response the page's document came with (for example {@code Onion-Location}), or null when
      * it had none or the page has no response yet.
      */

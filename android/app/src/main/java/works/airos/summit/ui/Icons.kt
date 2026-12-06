@@ -59,6 +59,7 @@ object SummitIcons {
     "M12,1L3,5v6c0,5.55 3.84,10.74 9,12 5.16,-1.26 9,-6.45 9,-12V5L12,1zM19,11c0,4.52 -2.98,8.69 -7,9.93" +
       " -4.02,-1.24 -7,-5.41 -7,-9.93V6.3l7,-3.11 7,3.11V11z",
   )
+  val Warning = icon("warning", "M1,21h22L12,2 1,21zM13,18h-2v-2h2v2zM13,14h-2v-4h2v4z")
   val Home = icon("home", "M10,20v-6h4v6h5v-8h3L12,3 2,12h3v8z")
   val Search = icon(
     "search",

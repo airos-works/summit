@@ -171,6 +171,22 @@ int main()
     CHECK(ResolveAddress("localhost:8080/test").url == "http://localhost:8080/test");
     CHECK(ResolveAddress("duckduckgogg42xjoc72x3sjasowoarfbgcmvfimaftt6twagswzczad.ONION/about").url == "http://duckduckgogg42xjoc72x3sjasowoarfbgcmvfimaftt6twagswzczad.ONION/about");
     CHECK(ResolveAddress("summit:tor").url == "summit:tor");
+    // #478: addresses from other apps are http(s) or a search.
+    CHECK(ResolveExternalAddress("https://example.com/a").url == "https://example.com/a");
+    CHECK(ResolveExternalAddress("HTTP://example.com").url == "http://example.com");
+    CHECK(ResolveExternalAddress("example.com").url == "https://example.com");
+    CHECK(ResolveExternalAddress("file:///sdcard/Download/x.html").search);
+    CHECK(ResolveExternalAddress("/data/data/works.airos.summit/files/profile.json").search);
+    CHECK(ResolveExternalAddress("webkit-extension://abc/options.html?x").search);
+    CHECK(ResolveExternalAddress("chrome-extension://abc/popup.html").search);
+    CHECK(ResolveExternalAddress("summit:history").search);
+    CHECK(ResolveExternalAddress("summit:nothing").search);
+    CHECK(ResolveExternalAddress("javascript:alert(1)").search);
+    CHECK(ResolveExternalAddress("about:blank").search);
+    CHECK(ResolveExternalAddress("intent://x#Intent;end").search);
+    CHECK(ResolveExternalAddress("hello world").search);
+    CHECK(ResolveExternalAddress("").url.empty());
+    CHECK(ResolveExternalAddress("a\x01b").url.empty());
     CHECK(ResolveAddress("[::1]:8000/test").url == "http://[::1]:8000/test");
     CHECK(ResolveAddress("example.com:8443/a").url == "https://example.com:8443/a");
     CHECK(ResolveAddress("HTTPS://example.com/a").url == "https://example.com/a");

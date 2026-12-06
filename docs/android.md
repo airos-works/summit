@@ -285,6 +285,57 @@ profile format matches the compiler's.
   pages, and a page for a web process that ended.
 - **Resource use**: see *Tabs and memory* below.
 
+### Privacy and security (December 2026 audit)
+
+- **Links from other apps** (#478): `VIEW`, `SEND` and `WEB_SEARCH` intents
+  open a new tab only with an http or https address
+  (`core::ResolveExternalAddress`). `file:`, extension and `summit:`
+  addresses, local paths and other schemes are searched for as text, so no
+  app can make Summit open a local file or an extension's internal page.
+- **Certificates** (#480, #415): pages trust the authorities Android trusts:
+  when the network process starts it writes the `AndroidCAStore` key store's
+  system authorities (the updatable Conscrypt module's roots,
+  `/apex/com.android.conscrypt/cacerts`, where Android has them, without any
+  the person turned off) to `cache/tls-anchors.pem` (wpeview's
+  `TrustAnchors`), and its native start makes that the TLS backend's default
+  database (`g_tls_backend_set_default_database`, `EntryPoint.cpp`). Before,
+  the engine's OpenSSL read the frozen `/system/etc/security/cacerts`;
+  `SSL_CERT_DIR` cannot change that, as OpenSSL ignores the variable in app
+  processes (they run with `AT_SECURE`). Certificate authorities the person
+  installed are not trusted for pages (as in Firefox and Chrome) unless
+  Settings › Security › *Trust certificate authorities you installed* is on
+  (the marker `files/tls/trust-user-cas`); the network process reads it when
+  it starts, so the change applies when Summit starts again. The address field's lock comes from
+  the page's TLS state (`WebPage.getTLSInfo`, `webkit_web_view_get_tls_info`),
+  not from the address: an http page or a certificate problem shows a warning,
+  and tapping the lock or warning shows the connection and its certificates.
+- **Settings**: *Secure connections first* switches WebKit's HTTPS-First per
+  page (`HTTPSByDefault` feature). There is no password store on Android yet
+  (#487), so there is no *Save passwords* switch.
+- **Private tabs** (#479): while a private tab or the private tab list is
+  shown the window is `FLAG_SECURE` (no screenshots or screen recording, a
+  blank picture in Recents) unless Settings › Security allows screenshots.
+  The keyboard is asked not to learn (`IME_FLAG_NO_PERSONALIZED_LEARNING`) in
+  pages and in the browser's own fields. With *Lock private tabs when you
+  leave Summit* on, private tabs need the device's unlock (`BiometricPrompt`,
+  biometrics or screen lock) after Summit went to the background, except for
+  Summit's own file pickers and permission questions. A private tab's
+  notifications show nothing on the lock screen; files copied for uploads
+  are removed when their tab closes (and all of them when Summit starts).
+  `data_extraction_rules.xml` keeps everything out of cloud backups and
+  device-to-device transfer (`allowBackup="false"` alone does not stop the
+  transfer).
+- **Site permissions** (#485): *Remember for this site* starts unticked;
+  Settings › Site Permissions lists the saved answers and removes them.
+  Screen sharing and clipboard answers are never saved (the profile takes
+  only `SitePermissionNames()`).
+- **Updates** (#481): side-loaded release builds look at the
+  `latest-android` release once a day (Settings › Security › *Check for
+  updates*) and offer a newer build in the page menu, which opens the
+  release page with the APKs and their SHA-256. Play installs and local
+  builds (version code 1) do not check. Installing the APK from Summit itself
+  would need `REQUEST_INSTALL_PACKAGES`, which Google Play restricts.
+
 ### Tabs and memory
 
 Summit keeps at most a few pages loaded: 2 on low-memory devices and under
@@ -406,7 +457,7 @@ How it fits together on WPE:
     extensions on and off (kept in the catalog; the Extensions screen has
     Turn Off and Turn On), `uninstall` with the person's answer in a dialog,
     `setUninstallURL`, permission warnings. `requestUpdateCheck` answers
-    `no_update`: the app does not update extensions yet.
+    `no_update`: the app does not update extensions yet (#481).
   - `windows.create({type: "popup"})` opens a tab that extensions see as a
     window of its own, which `windows.remove` closes. That is how an
     interactive `identity.launchWebAuthFlow` ends on Android: the engine

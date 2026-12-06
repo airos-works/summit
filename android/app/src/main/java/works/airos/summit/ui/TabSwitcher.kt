@@ -71,7 +71,9 @@ fun TabSwitcher(browser: Browser, columns: Int, onDone: () -> Unit) {
           shape = SegmentedButtonDefaults.itemShape(1, 2)) { Text("Private") }
       }
     }
-    if (tabs.isEmpty() && private) {
+    if (private && browser.privateLocked && tabs.isNotEmpty()) {
+      Box(Modifier.weight(1f).fillMaxWidth()) { PrivateLock(browser) }
+    } else if (tabs.isEmpty() && private) {
       Box(Modifier.weight(1f).fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
         Text(
           "Private tabs keep no history, and their cookies, storage and cache are gone when the last private tab closes.",

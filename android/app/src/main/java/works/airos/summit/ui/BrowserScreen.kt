@@ -79,6 +79,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import works.airos.summit.browser.Browser
+import kotlinx.coroutines.flow.first
 import works.airos.summit.browser.Tab
 import works.airos.summit.core.SummitCore
 
@@ -91,10 +92,13 @@ private enum class Panel { Page, Tabs, Library, Settings, Extensions }
  * the top, like the desktop.
  */
 @Composable
-fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) -> Unit) {
+fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) -> Unit, onPrivateShown: (Boolean) -> Unit = {}) {
   val tab = browser.selected
   val fullscreen = browser.fullscreen
   LaunchedEffect(fullscreen) { onFullscreen(fullscreen) }
+  // Private tabs on screen: no screenshots, screen recording or Recents picture (#479).
+  val privateShown = browser.showingPrivate || tab?.private == true
+  LaunchedEffect(privateShown) { onPrivateShown(privateShown) }
   var panel by remember { mutableStateOf(Panel.Page) }
   // The stores' card's Manage Extension.
   LaunchedEffect(browser) {
@@ -127,7 +131,7 @@ fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) 
     }
   }
 
-  SummitTheme(private = tab?.private == true, tor = tab?.tor == true) {
+  SummitTheme(private = tab?.private == true, tor = tab?.tor == true) { IncognitoKeyboard(privateShown) {
     Surface(color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxSize()) {
       BoxWithConstraints(Modifier.fillMaxSize()) {
         val wide = maxWidth >= 600.dp
@@ -174,14 +178,18 @@ fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) 
               },
               page = {
                 Box(Modifier.fillMaxSize()) {
-                  PageHost(browser)
-                  if (tab?.crashed == true) Crashed(tab)
+                  if (browser.privateLocked && tab?.private == true) PrivateLock(browser)
+                  else {
+                    PageHost(browser)
+                    if (tab?.crashed == true) Crashed(tab)
+                  }
                 }
               },
             )
           }
         }
         browser.permissionPrompt?.let { PermissionDialog(browser, it) }
+        browser.connectionInfo?.let { ConnectionSheet(browser, it) }
         browser.contextMenu?.let { PageContextMenu(browser, it) }
         ExtensionApprovalDialog(browser.extensions)
         ExtensionRemovalDialog(browser.extensions)
@@ -205,7 +213,7 @@ fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) 
         }
       }
     }
-  }
+  } }
 }
 
 /**
@@ -363,8 +371,12 @@ private fun AddressField(browser: Browser, tab: Tab?, modifier: Modifier, onFocu
   var value by remember { mutableStateOf(TextFieldValue("")) }
   val focusManager = LocalFocusManager.current
   val requester = remember { FocusRequester() }
-  val url = tab?.url.orEmpty().let { if (it == Browser.TOR_PAGE) "" else it }
-  val secure = url.startsWith("https://")
+  // A locked private tab (#479) shows nothing of its site.
+  val url = tab?.url.orEmpty().let { if (it == Browser.TOR_PAGE || (browser.privateLocked && tab?.private == true)) "" else it }
+  // The lock is the connection's (#415), not the address's: an error page for an https address has none.
+  val connection = if (url.isEmpty()) null else tab?.connection
+  val secure = connection?.secure == true && url.startsWith("https://")
+  val notSecure = connection?.secure == false || (url.startsWith("http://") && !(tab?.loading == true && connection == null))
   // An onion site's connection is end-to-end encrypted by Tor, http:// too.
   val onion = tab?.tor == true && runCatching { works.airos.summit.browser.TorNative.isOnionHost(android.net.Uri.parse(url).host.orEmpty()) }
     .getOrDefault(false)
@@ -389,11 +401,30 @@ private fun AddressField(browser: Browser, tab: Tab?, modifier: Modifier, onFocu
         modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(Color(0xFF7D4698)).padding(horizontal = 6.dp, vertical = 1.dp))
       Spacer(Modifier.width(6.dp))
     }
+    val badConnection = connection?.secure == false
     Icon(
-      if (focused || url.isEmpty()) SummitIcons.Search else if (secure || onion) SummitIcons.Lock else SummitIcons.Search,
-      contentDescription = if (onion) "Onion site: the connection is end-to-end encrypted by Tor" else null,
-      modifier = Modifier.size(16.dp),
-      tint = if (onion) Color(0xFFC9A3E6) else MaterialTheme.colorScheme.onSurfaceVariant,
+      when {
+        focused || url.isEmpty() -> SummitIcons.Search
+        secure || onion -> SummitIcons.Lock
+        notSecure -> SummitIcons.Warning
+        else -> SummitIcons.Search
+      },
+      contentDescription = when {
+        focused || url.isEmpty() -> null
+        onion -> "Onion site: the connection is end-to-end encrypted by Tor"
+        secure -> "Secure connection"
+        notSecure -> "Not secure"
+        else -> null
+      },
+      modifier = Modifier.size(16.dp).then(
+        if (!focused && tab != null && (secure || notSecure) && !onion) Modifier.clickable { browser.connectionInfo = tab }
+        else Modifier
+      ),
+      tint = when {
+        onion -> Color(0xFFC9A3E6)
+        badConnection && !focused -> MaterialTheme.colorScheme.error
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
+      },
     )
     Spacer(Modifier.width(8.dp))
     Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
@@ -422,7 +453,7 @@ private fun AddressField(browser: Browser, tab: Tab?, modifier: Modifier, onFocu
           onFocus(focused)
           value = if (focused) {
             // The tab's address now (this handler can run before a recomposition).
-            val current = tab?.url.orEmpty()
+            val current = if (browser.privateLocked && tab?.private == true) "" else tab?.url.orEmpty()
             val text = if (current == "about:blank") "" else current
             TextFieldValue(text, TextRange(0, text.length))
           } else TextFieldValue("")
@@ -434,6 +465,7 @@ private fun AddressField(browser: Browser, tab: Tab?, modifier: Modifier, onFocu
         // An extension's page has no site: its title, as Firefox for Android shows it.
         Text(
           when {
+            browser.privateLocked && tab?.private == true -> "Private tab"
             url.isEmpty() || url == "about:blank" -> "Search or enter address"
             url.startsWith("webkit-extension:") -> tab?.title.orEmpty().ifEmpty { "Extension" }
             else -> SummitCore.shortAddress(url).substringBefore('/')
@@ -593,6 +625,14 @@ private fun PageMenu(browser: Browser, tab: Tab, onDismiss: () -> Unit, onSettin
   val context = LocalContext.current
   val bookmarked = remember(tab.url) { SummitCore.isBookmarked(tab.url) }
   ActionSheet(onDismiss) {
+    browser.updateOffer?.let { offer ->
+      // #481: a newer build was published; its release page has the APKs.
+      SheetAction("Update Summit to ${offer.version}") {
+        browser.go(offer.pageUrl, browser.newTab())
+        onDismiss()
+      }
+      HorizontalDivider()
+    }
     SheetAction(if (bookmarked) "Remove Bookmark" else "Add Bookmark") {
       SummitCore.toggleBookmark(tab.url, tab.title)
       browser.extensions.bookmarksChanged()
@@ -698,7 +738,9 @@ private fun PermissionDialog(browser: Browser, prompt: Browser.PermissionPrompt)
     else -> kinds.firstNotNullOfOrNull { permissionWords[it] } ?: "use a feature of this device"
   }
   val canRemember = prompt.permissions.isNotEmpty() && !prompt.tab.private
-  var remember by remember(prompt) { mutableStateOf(true) }
+  // Off until the person ticks it (#485), as Chrome and Firefox; screen sharing and the clipboard are never kept
+  // (the profile does not take them).
+  var remember by remember(prompt) { mutableStateOf(false) }
   // As air/OS's Tor windows: what is shared can show who you are.
   val torWarning = if (prompt.tab.tor) "Sharing this can identify you, which Tor otherwise hides." else null
   androidx.compose.material3.AlertDialog(
@@ -865,3 +907,105 @@ private fun FindBar(browser: Browser) {
     }
   }
 }
+
+/**
+ * Text fields in private tabs ask the keyboard not to learn what is typed (#479), as Chrome's and Firefox's incognito
+ * keyboards: EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING, which Compose's keyboard options cannot set.
+ */
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
+@Composable
+private fun IncognitoKeyboard(private: Boolean, content: @Composable () -> Unit) {
+  // Always the same tree, so that switching between normal and private tabs keeps the fields and the page's view.
+  val incognito by androidx.compose.runtime.rememberUpdatedState(private)
+  androidx.compose.ui.platform.InterceptPlatformTextInput(
+    interceptor = { request, next ->
+      if (!incognito) next.startInputMethod(request)
+      next.startInputMethod(object : androidx.compose.ui.platform.PlatformTextInputMethodRequest by request {
+        override fun createInputConnection(outAttributes: android.view.inputmethod.EditorInfo): android.view.inputmethod.InputConnection {
+          val connection = request.createInputConnection(outAttributes)
+          outAttributes.imeOptions = outAttributes.imeOptions or android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+          return connection
+        }
+      })
+    },
+    content = content,
+  )
+}
+
+/** Private tabs after Summit was left, with Settings › Lock private tabs on (#479): the device's unlock opens them. */
+@Composable
+fun PrivateLock(browser: Browser) {
+  val context = LocalContext.current
+  fun unlock() {
+    val activity = context as? android.app.Activity ?: return
+    val prompt = android.hardware.biometrics.BiometricPrompt.Builder(activity)
+      .setTitle("Unlock private tabs")
+      .setAllowedAuthenticators(android.hardware.biometrics.BiometricManager.Authenticators.BIOMETRIC_WEAK or
+        android.hardware.biometrics.BiometricManager.Authenticators.DEVICE_CREDENTIAL)
+      .build()
+    prompt.authenticate(android.os.CancellationSignal(), activity.mainExecutor,
+      object : android.hardware.biometrics.BiometricPrompt.AuthenticationCallback() {
+        override fun onAuthenticationSucceeded(result: android.hardware.biometrics.BiometricPrompt.AuthenticationResult) {
+          browser.privateLocked = false
+        }
+      })
+  }
+  // Once Summit is in front again (Compose also runs while the window is stopped); after a cancel, Unlock asks again.
+  val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+  LaunchedEffect(lifecycle) {
+    lifecycle.currentStateFlow.first { it.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED) }
+    unlock()
+  }
+  Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
+    Icon(SummitIcons.Lock, contentDescription = null, modifier = Modifier.size(48.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+    Spacer(Modifier.height(16.dp))
+    Text("Private tabs are locked", style = MaterialTheme.typography.titleMedium)
+    Spacer(Modifier.height(8.dp))
+    TextButton(onClick = { unlock() }) { Text("Unlock") }
+    TextButton(onClick = { browser.closeAll(private = true) }) { Text("Close Private Tabs") }
+  }
+}
+
+/** The address field's lock or warning (#415): how the page came, and its certificates. */
+@Composable
+private fun ConnectionSheet(browser: Browser, tab: Tab) {
+  val connection = tab.connection
+  val site = SummitCore.shortAddress(tab.url).substringBefore('/')
+  val dismiss = { browser.connectionInfo = null }
+  androidx.compose.material3.AlertDialog(
+    onDismissRequest = dismiss,
+    title = {
+      Text(when {
+        connection?.secure == true -> "Connection to $site is secure"
+        connection != null -> "Connection to $site is not secure"
+        else -> "$site is not secure"
+      })
+    },
+    text = {
+      Column(Modifier.verticalScroll(rememberScrollState())) {
+        when {
+          connection == null -> Text("The page did not come over an encrypted connection: what you send or see on it " +
+            "can be read or changed on the way. Don't enter passwords or card numbers here.")
+          connection.secure -> Text("What you send and see on this page is encrypted on the way, and the site proved " +
+            "who it is with a certificate from an authority Summit trusts.")
+          else -> Text("The site's certificate has a problem: " + connection.problems.joinToString(" "))
+        }
+        val format = java.text.DateFormat.getDateInstance(java.text.DateFormat.MEDIUM)
+        connection?.certificates?.forEachIndexed { index, certificate ->
+          Spacer(Modifier.height(12.dp))
+          Text(if (index == 0) "Certificate" else "Issued by", style = MaterialTheme.typography.titleSmall)
+          Text(certificate.subjectX500Principal.getName(javax.security.auth.x500.X500Principal.RFC1779),
+            style = MaterialTheme.typography.bodySmall)
+          if (index == 0) Text("Issuer: " + certificate.issuerX500Principal.getName(javax.security.auth.x500.X500Principal.RFC1779),
+            style = MaterialTheme.typography.bodySmall)
+          Text("Valid ${format.format(certificate.notBefore)} to ${format.format(certificate.notAfter)}",
+            style = MaterialTheme.typography.bodySmall)
+          Text("SHA-256: " + works.airos.summit.browser.Connection.sha256(certificate),
+            style = MaterialTheme.typography.bodySmall.copy(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace))
+        }
+      }
+    },
+    confirmButton = { TextButton(onClick = dismiss) { Text("Done") } },
+  )
+}
+

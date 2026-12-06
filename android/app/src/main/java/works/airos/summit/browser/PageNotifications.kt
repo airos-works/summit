@@ -38,7 +38,7 @@ class PageNotifications(private val context: Context) {
     context.registerReceiver(receiver, IntentFilter(ACTION_CLICK), Context.RECEIVER_NOT_EXPORTED)
   }
 
-  fun show(tab: Tab, notification: WPENotification) {
+  fun show(tab: Tab, notification: WPENotification, private: Boolean = false) {
     notification.replaced?.let { close(it) }
     val id = nextId++
     shown[id] = tab.id to notification
@@ -52,6 +52,8 @@ class PageNotifications(private val context: Context) {
       .setSubText(SummitCore.shortAddress(notification.origin.toString()))
       .setContentIntent(click)
       .setAutoCancel(true)
+      // A private tab's notification shows nothing on the lock screen (#479); it goes when the tab closes.
+      .setVisibility(if (private) Notification.VISIBILITY_SECRET else Notification.VISIBILITY_PRIVATE)
       .build()
     runCatching { manager.notify(id, built) }
   }

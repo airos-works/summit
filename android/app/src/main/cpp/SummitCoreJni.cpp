@@ -128,6 +128,16 @@ SUMMIT_JNI(jstring, resolveAddress)(JNIEnv* env, jclass, jstring input)
     return ToJava(env, result.dump());
 }
 
+// An address from another app (#478): http(s) or a search, never a local
+// file, an extension's page or a summit: page; bookmark keywords do not apply.
+SUMMIT_JNI(jstring, resolveExternalAddress)(JNIEnv* env, jclass, jstring input)
+{
+    std::lock_guard lock(gLock);
+    summit::Address address = summit::ResolveExternalAddress(ToString(env, input));
+    json result = {{"url", address.url}, {"search", address.search}, {"error", address.error}};
+    return ToJava(env, result.dump());
+}
+
 // Type-ahead: {"fill": {"text", "url"}, "pages": [{"url", "title", "bookmark"}]}.
 SUMMIT_JNI(jstring, matchAddress)(JNIEnv* env, jclass, jstring typed, jint limit, jboolean complete)
 {
@@ -385,6 +395,19 @@ SUMMIT_JNI(jstring, sitePermission)(JNIEnv* env, jclass, jstring permissionStrin
     if (entry == permission->second.end())
         return ToJava(env, "");
     return ToJava(env, entry->second ? "allow" : "deny");
+}
+
+// Every saved answer, for Settings › Site Permissions (#485): [{"permission",
+// "origin", "allowed", "until"}], as air/OS's Preferences list them.
+SUMMIT_JNI(jstring, sitePermissions)(JNIEnv* env, jclass)
+{
+    std::lock_guard lock(gLock);
+    json list = json::array();
+    for (const auto& [permission, origins] : gProfile.sitePermissions)
+        for (const auto& [origin, allowed] : origins)
+            list.push_back({{"permission", permission}, {"origin", origin}, {"allowed", allowed},
+                {"until", gProfile.SitePermissionUntil(permission, origin)}});
+    return ToJava(env, list.dump());
 }
 
 // Saves (or, with "", forgets) an answer. Returns false for permissions and

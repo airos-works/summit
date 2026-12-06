@@ -20,14 +20,17 @@ class MainActivity : ComponentActivity() {
   private var permissionsDone: ((Boolean) -> Unit)? = null
   private var filesDone: ((List<android.net.Uri>?) -> Unit)? = null
   private val pickOne = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+    browser.leftForResult = false
     filesDone?.invoke(uri?.let { listOf(it) })
     filesDone = null
   }
   private val pickMany = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+    browser.leftForResult = false
     filesDone?.invoke(uris)
     filesDone = null
   }
   private val permissionLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
+    browser.leftForResult = false
     val done = permissionsDone
     permissionsDone = null
     // Location is enough when the person gives an approximate one.
@@ -92,6 +95,7 @@ class MainActivity : ComponentActivity() {
       filesDone?.invoke(null)
       filesDone = done
       val types = mimeTypes.filter { it.contains('/') }.ifEmpty { listOf("*/*") }.toTypedArray()
+      browser.leftForResult = true
       if (multiple) pickMany.launch(types) else pickOne.launch(types)
     }
     browser.systemPermissions = Browser.SystemPermissions { permissions, done ->
@@ -103,6 +107,7 @@ class MainActivity : ComponentActivity() {
         permissionsDone = done
         val ask = if (android.Manifest.permission.ACCESS_FINE_LOCATION in missing)
           missing + android.Manifest.permission.ACCESS_COARSE_LOCATION else missing
+        browser.leftForResult = true
         permissionLauncher.launch(ask.toTypedArray())
       }
     }
@@ -128,9 +133,20 @@ class MainActivity : ComponentActivity() {
     ProcessLifecycleOwner.get().lifecycle.addObserver(appLifecycle)
     setContent {
       SummitTheme {
-        BrowserScreen(browser, onExit = { moveTaskToBack(true) }, onFullscreen = ::setFullscreen)
+        BrowserScreen(browser, onExit = { moveTaskToBack(true) }, onFullscreen = ::setFullscreen, onPrivateShown = ::setPrivateShown)
       }
     }
+  }
+
+  /**
+   * Private tabs on screen (#479): the window is secure (no screenshots or screen recording, a blank picture in Recents),
+   * as Chrome, Firefox and Brave do, unless Settings allows screenshots of private tabs.
+   */
+  private fun setPrivateShown(shown: Boolean) {
+    val secure = shown && !works.airos.summit.browser.AndroidSettings.flag(this, works.airos.summit.browser.AndroidSettings.PRIVATE_SCREENSHOTS)
+    if (secure) window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+    else window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+    setRecentsScreenshotEnabled(!secure)
   }
 
   /** Pages in fullscreen (video, games) get the whole screen, system bars included. */
@@ -165,13 +181,19 @@ class MainActivity : ComponentActivity() {
     super.onDestroy()
   }
 
-  /** Links from other apps open in a new tab; shared text is searched for. */
+  /**
+   * Links from other apps open in a new tab; shared text is searched for. Any app can send these (explicit intents to
+   * this exported activity are not filtered), so only http and https addresses are opened: file:, extension and
+   * summit: addresses and local paths are searched for as text (#478).
+   */
   private fun handleIntent(intent: Intent?) {
     intent ?: return
-    when (intent.action) {
-      Intent.ACTION_VIEW -> intent.dataString?.let { browser.go(it, browser.newTab()) }
-      Intent.ACTION_WEB_SEARCH -> intent.getStringExtra(SearchManager.QUERY)?.let { browser.go(it, browser.newTab()) }
-      Intent.ACTION_SEND -> intent.getStringExtra(Intent.EXTRA_TEXT)?.let { browser.go(it, browser.newTab()) }
-    }
+    val text = when (intent.action) {
+      Intent.ACTION_VIEW -> intent.dataString
+      Intent.ACTION_WEB_SEARCH -> intent.getStringExtra(SearchManager.QUERY)
+      Intent.ACTION_SEND -> intent.getStringExtra(Intent.EXTRA_TEXT)
+      else -> null
+    } ?: return
+    browser.openFromOtherApp(text)
   }
 }

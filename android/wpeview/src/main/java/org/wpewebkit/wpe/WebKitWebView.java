@@ -232,6 +232,9 @@ public final class WebKitWebView {
         return mNativePtr != 0 ? nativeGetMainResourceHeader(mNativePtr, name) : null;
     }
 
+    /** Summit: the TLS errors and certificate chain of the page's document (see WebPage.getTLSInfo), or null. */
+    public @Nullable String getTLSInfo() { return mNativePtr != 0 ? nativeGetTLSInfo(mNativePtr) : null; }
+
     public boolean canGoForward() { return mNativePtr != 0 && nativeCanGoForward(mNativePtr); }
 
     public void setMuted(boolean muted) {
@@ -948,6 +951,7 @@ public final class WebKitWebView {
     private native boolean nativeRestoreState(long nativePtr, @NonNull byte[] state);
     private native boolean nativeCanGoBack(long nativePtr);
     private native String nativeGetMainResourceHeader(long nativePtr, String name);
+    private native String nativeGetTLSInfo(long nativePtr);
     private native boolean nativeCanGoForward(long nativePtr);
     private native void nativeFileChooserSelect(long requestPtr, @NonNull String[] paths);
     private native void nativeFileChooserCancel(long requestPtr);

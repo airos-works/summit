@@ -18,6 +18,7 @@ object SummitCore {
   /** Writes the profile; returns an error message or "". */
   @JvmStatic external fun save(): String
   @JvmStatic external fun resolveAddress(input: String): String
+  @JvmStatic external fun resolveExternalAddress(input: String): String
   @JvmStatic external fun matchAddress(typed: String, limit: Int, complete: Boolean): String
   @JvmStatic external fun visit(url: String, title: String)
   @JvmStatic external fun history(limit: Int): String
@@ -46,6 +47,7 @@ object SummitCore {
   /** "allow", "deny" or "" for a permission (notifications, geolocation, camera, microphone, ...) and an origin. */
   @JvmStatic external fun sitePermission(permission: String, origin: String): String
   @JvmStatic external fun setSitePermission(permission: String, origin: String, answer: String): Boolean
+  @JvmStatic external fun sitePermissions(): String
   @JvmStatic external fun describeLoadFailure(kind: String, url: String, description: String): String
   // Fingerprinting protection (core/Fingerprinting, #350): the engine's choices [[site, value]], a site's switch
   // ({"site", "value"}) and the sites it is off for.
@@ -66,6 +68,12 @@ object SummitCore {
 
   fun resolve(input: String): Resolved {
     val o = JSONObject(resolveAddress(input))
+    return Resolved(o.optString("url"), o.optBoolean("search"), o.optString("error"))
+  }
+
+  /** An address another app gave (#478): an http(s) address or a search, never a file, extension or summit: page. */
+  fun resolveExternal(input: String): Resolved {
+    val o = JSONObject(resolveExternalAddress(input))
     return Resolved(o.optString("url"), o.optBoolean("search"), o.optString("error"))
   }
 

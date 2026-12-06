@@ -72,6 +72,8 @@ class Tab(val id: Long, val private: Boolean, url: String, title: String = "", v
   var onionLocation by mutableStateOf("")
   /** The onion address the tab could not load outside Tor (its error page's Open in a Tor Tab). */
   var blockedOnion = ""
+  /** How the document came (#415): the address field's lock and the certificate sheet; null for http or unknown. */
+  var connection by mutableStateOf<Connection?>(null)
   /** Requests Summit's content blocker stopped on the page (the shield's count, #346). */
   var stoppedRequests by mutableIntStateOf(0)
 
