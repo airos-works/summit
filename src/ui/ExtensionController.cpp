@@ -2,6 +2,7 @@
 #include "ExtensionTiming.h"
 #if SUMMIT_MODERN_WEBKIT
 #include "core/ExtensionUpdate.h"
+#include "core/ExtensionUpdateCheck.h"
 #include <WebKit/WebKitContext.h>
 #include <InterfaceDefs.h>
 #include <Message.h>
@@ -246,18 +247,27 @@ bool ExtensionController::ApplyUpdate(std::unique_ptr<Update> update, std::funct
     Next();
     return true;
 }
+void ExtensionController::UnloadForUpdate()
+{
+    fPending = Pending::Unload;
+    auto status = fContext->UnloadExtension(fEntries[fIndex].installation.identifier.c_str(), BMessenger(this), ++fRequest);
+    if (status != B_OK) {
+        fPending = Pending::None;
+        UpdateFailed(std::strerror(status));
+    }
+}
 void ExtensionController::LoadUpdate()
 {
     auto& entry = fEntries[fIndex];
     BWebKitExtensionLoadOptions options;
     options.uniqueIdentifier = entry.installation.identifier;
     options.expectedFingerprint = fUpdate->fingerprint;
-    // It keeps the replaced version's state, data and grants; these are the
-    // new version's own, which the user approved.
+    // It keeps the replaced version's state, data and grants; only what is
+    // new in it, which the user approved, is added (#446).
     options.purpose = BWebKitExtensionLoadOptions::Purpose::ExtensionUpdate;
-    options.permissions = fUpdate->permissions;
-    for (const auto& origin : fUpdate->origins)
-        if (entry.installation.allowFileURLs || origin.compare(0, 5, "file:") != 0) options.origins.push_back(origin);
+    auto grants = ExtensionGrantsForUpdate(entry.installation, fUpdate->permissions, fUpdate->origins, fUpdateSites);
+    options.permissions = std::move(grants.permissions);
+    options.origins = std::move(grants.origins);
     options.allowFileURLs = entry.installation.allowFileURLs;
     options.allowPrivateBrowsing = entry.installation.allowPrivateBrowsing;
     options.unpacked = entry.installation.unpacked;
@@ -336,13 +346,12 @@ void ExtensionController::Next()
             return;
         }
         if (fOperation == Operation::Update) {
+            fUpdateSites.clear();
             if (!entry.loaded) { LoadUpdate(); return; }
-            fPending = Pending::Unload;
-            auto status = fContext->UnloadExtension(entry.installation.identifier.c_str(), BMessenger(this), ++fRequest);
-            if (status != B_OK) {
-                fPending = Pending::None;
-                UpdateFailed(std::strerror(status));
-            }
+            // The sites it may use now decide what the new version gets.
+            fPending = Pending::SiteAccess;
+            if (fContext->SetExtensionHostAccess(entry.installation.identifier.c_str(), "{}", BMessenger(this), ++fRequest) != B_OK)
+                UnloadForUpdate();
             return;
         }
         if (fOperation == Operation::Disable || fOperation == Operation::Remove) {
@@ -367,6 +376,7 @@ void ExtensionController::MessageReceived(BMessage* message)
     uint32 expected = fPending == Pending::Prepare ? B_WEBKIT_EXTENSION_PACKAGE_PREPARED
         : fPending == Pending::Load ? B_WEBKIT_EXTENSION_LOADED
         : fPending == Pending::Unload ? B_WEBKIT_EXTENSION_UNLOADED
+        : fPending == Pending::SiteAccess ? B_WEBKIT_EXTENSION_HOST_ACCESS
         : fPending == Pending::RemoveData ? uint32(B_WEBKIT_EXTENSION_DATA_REMOVED) : 0;
     if (!expected || message->what != expected) {
         BHandler::MessageReceived(message);
@@ -412,6 +422,11 @@ void ExtensionController::MessageReceived(BMessage* message)
     if (fOperation == Operation::Update && fUpdate) {
         auto reason = field(*message, "description");
         if (reason.empty()) reason = std::strerror(error);
+        if (pending == Pending::SiteAccess) {
+            if (error == B_OK) fUpdateSites = ExtensionGrantedSites(field(*message, "json"));
+            UnloadForUpdate();
+            return;
+        }
         if (pending == Pending::Unload) {
             if (error != B_OK && error != B_NAME_NOT_FOUND) {
                 // The installed version still runs.
@@ -458,11 +473,13 @@ void ExtensionController::MessageReceived(BMessage* message)
         options.purpose = BWebKitExtensionLoadOptions::Purpose::BrowserStartup;
         // The install consent listed every required manifest permission, including ones an
         // older engine lacked. Name the currently supported ones so an engine update can add them.
+        // Not userScripts, which stays as the user left it (#446).
         const char* permission = nullptr;
         for (int32 i = 0; i < 256 && message->FindString("permission", i, &permission) == B_OK; ++i) {
             if (permission && *permission && std::strlen(permission) <= 4096)
                 options.permissions.emplace_back(permission);
         }
+        options.permissions = ExtensionStartupPermissions(std::move(options.permissions));
         options.allowFileURLs = entry.installation.allowFileURLs;
         options.allowPrivateBrowsing = entry.installation.allowPrivateBrowsing;
         options.unpacked = entry.installation.unpacked;

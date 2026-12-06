@@ -4,6 +4,7 @@
 #include "core/ExtensionIdentity.h"
 #include "core/ExtensionManagement.h"
 #include "core/ExtensionUpdate.h"
+#include "core/ExtensionUpdateCheck.h"
 #include <cstdio>
 #include <filesystem>
 #include <string>
@@ -58,6 +59,54 @@ int main()
         "a subdomain pattern covers its scheme only");
     check(summit::ExtensionSiteGrantPatterns(V { "https://other.org/*" }, "example.com").empty(), "a site it does not ask for");
     check(summit::ExtensionSiteGrantPatterns(V { "<all_urls>" }, "a/b").empty(), "a malformed host");
+
+    // Updates never widen what the user allowed.
+    using Sites = std::vector<std::pair<std::string, double>>;
+    auto update = [](V oldPermissions, V oldOrigins, V permissions, V origins, Sites granted, bool files = false) {
+        summit::InstalledExtension replaced;
+        replaced.permissions = oldPermissions;
+        replaced.origins = oldOrigins;
+        replaced.allowFileURLs = files;
+        return summit::ExtensionGrantsForUpdate(replaced, permissions, origins, granted);
+    };
+    const V all { "<all_urls>" }, web { "*://*/*" };
+    const double later = 4e12;
+    auto g = update({ "storage" }, all, { "storage" }, all, { });
+    check(g.permissions.empty() && g.origins.empty(), "a silent update leaves withheld sites withheld");
+    g = update({ "storage" }, all, { "storage", "tabs" }, all, { { "http://127.0.0.1/*", later }, { "https://127.0.0.1/*", later } });
+    check(g.permissions == V { "tabs" } && g.origins.empty(), "approving a permission grants no site over a day grant");
+    g = update({ }, all, { }, all, { { "https://a.com/*", 0 } });
+    check(g.origins.empty(), "specific sites stay specific");
+    g = update({ }, all, { }, { "<all_urls>", "https://bank.com/*" }, { { "https://a.com/*", 0 } });
+    check(g.origins.empty(), "a new site under a withheld pattern stays withheld");
+    g = update({ "storage", "userScripts" }, { }, { "storage", "userScripts" }, { }, { });
+    check(g.permissions.empty(), "userScripts stays off");
+    g = update({ "storage" }, { }, { "storage", "userScripts", "tabs" }, { }, { });
+    check(g.permissions == V { "tabs" }, "a new userScripts permission starts off, as at installation");
+    check(summit::ExtensionStartupPermissions({ "tabs", "userScripts" }) == V { "tabs" }, "starting does not turn userScripts on");
+    check(update({ }, all, { }, all, { { "<all_urls>", 0 } }).origins.empty(), "all sites carry over by themselves");
+    check(update({ }, all, { }, web, { { "<all_urls>", 0 } }).origins == web, "all sites stay all sites when the pattern narrows");
+    check(update({ }, all, { }, web, { }).origins.empty(), "a narrowed pattern stays withheld");
+    check(update({ }, all, { }, { "https://*.a.com/x*", "https://b.com/*" }, { { "<all_urls>", 0 } }).origins == V { "https://*.a.com/x*", "https://b.com/*" },
+        "all sites become the sites the new version asks for");
+    check(update({ }, all, { }, web, { { "<all_urls>", later } }).origins.empty(), "a day grant is not made lasting");
+    check(update({ }, web, { }, all, { { "*://*/*", 0 } }).origins == all, "approved <all_urls> over granted *://*/*");
+    check(update({ }, web, { }, all, { { "https://a.com/*", 0 } }).origins.empty(), "approved <all_urls> does not give withheld sites");
+    check(update({ }, { "https://a.com/*" }, { }, { "https://a.com/*", "https://b.com/*" }, { }).origins == V { "https://b.com/*" },
+        "a new approved site is granted, the withheld one is not");
+    check(update({ }, { "https://a.com/*" }, { }, { "https://a.com/*", "https://b.com/*" }, { { "https://a.com/*", later } }).origins == V { "https://b.com/*" },
+        "a day grant stays as it is beside a new approved site");
+    check(update({ }, { "https://*.a.com/*" }, { }, { "https://www.a.com/*" }, { }).origins.empty(), "a part of a withheld pattern is not new");
+    check(update({ }, { "https://a.com/x/*" }, { }, { "https://a.com/y/*" }, { }).origins.empty(), "another path of a withheld site is not new");
+    check(update({ }, { }, { }, all, { }).origins == all, "the first sites, approved, are granted");
+    check(update({ }, { }, { }, { "file:///*" }, { }).origins.empty(), "no file access without the switch");
+    check(update({ }, { }, { }, { "file:///*" }, { }, true).origins == V { "file:///*" }, "approved file access with the switch");
+    check(update({ }, { "https://a.com/*" }, { }, { "https://a.com.evil.org/*", "https://nota.com/*" }, { { "https://*.a.com/*", 0 } }).origins.size() == 2,
+        "look-alike hosts are other sites");
+    check(summit::ExtensionGrantedSites(R"({"granted":[{"origin":"https://a.com/*","expires":5},{"origin":"<all_urls>"},3]})")
+        == Sites { { "https://a.com/*", 5 }, { "<all_urls>", 0 } }, "the engine's answer is read");
+    check(summit::ExtensionGrantedSites("").empty() && summit::ExtensionGrantedSites(R"({"granted":{}})").empty(), "no answer means no sites");
+
     check(summit::ExtensionSiteAccessMode(V { "<all_urls>" }, V { }) == "click", "nothing granted is on click");
     check(summit::ExtensionSiteAccessMode(V { "<all_urls>" }, V { "<all_urls>" }) == "all", "all URLs granted");
     check(summit::ExtensionSiteAccessMode(V { "<all_urls>" }, V { "https://example.com/*" }) == "sites", "one site granted");

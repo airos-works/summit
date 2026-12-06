@@ -547,6 +547,19 @@ static std::vector<std::string> StringList(JNIEnv* env, jstring text)
     return items;
 }
 
+// What an update is loaded with (core ExtensionGrantsForUpdate): its required
+// permissions and origins, and setHostAccess's answer for the version it
+// replaces ("" when there is none). {"permissions": [], "origins": []}.
+SUMMIT_EXT_JNI(jstring, updateGrants)(JNIEnv* env, jclass, jstring identifier, jstring permissionsJson, jstring originsJson, jstring accessJson)
+{
+    std::lock_guard lock(gCatalogLock);
+    summit::ExtensionUpdateGrants grants;
+    if (auto entry = FindEntry(ToString(env, identifier)))
+        grants = summit::ExtensionGrantsForUpdate(*entry, StringList(env, permissionsJson), StringList(env, originsJson),
+            summit::ExtensionGrantedSites(ToString(env, accessJson)));
+    return ToJava(env, json({ { "permissions", grants.permissions }, { "origins", grants.origins } }).dump());
+}
+
 // "click", "sites" or "all" (core ExtensionSiteAccessMode).
 SUMMIT_EXT_JNI(jstring, siteAccessMode)(JNIEnv* env, jclass, jstring requestedJson, jstring grantedJson)
 {

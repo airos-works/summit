@@ -75,7 +75,7 @@ public:
     void AddLoaded(InstalledExtension, std::string baseURL, std::string error = {}, bool installed = true,
         std::string newTabURL = {}, std::string sidebarURL = {}, std::string sidebarTitle = {}, const BMessage* loaded = nullptr);
 private:
-    enum class Pending { None, Prepare, Load, Unload, RemoveData };
+    enum class Pending { None, Prepare, Load, Unload, RemoveData, SiteAccess };
     enum class Operation { None, Enable, Disable, Remove, Update };
     void Next();
     void Fail(const std::string&);
@@ -86,6 +86,7 @@ private:
     void FinishRemoval(status_t);
     void RecordPackageDetails(Entry&, const BMessage& prepared);
     void LoadUpdate();
+    void UnloadForUpdate();
     void UpdateFailed(const std::string&);
     // Give the prepared update up; the updater hears why.
     void DropUpdate(const std::string&);
@@ -99,6 +100,8 @@ private:
     std::vector<Entry> fEntries;
     std::string fCatalogError, fToken, fRemovalError;
     std::unique_ptr<Update> fUpdate;
+    // The sites the version being replaced may use (origin, expiry in ms or 0).
+    std::vector<std::pair<std::string, double>> fUpdateSites;
     std::function<void(bool, std::string)> fUpdateDone;
     size_t fIndex = 0;
     uint64 fRequest = 0;

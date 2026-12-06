@@ -57,6 +57,7 @@ object ExtensionsNative {
   @JvmStatic external fun compareVersions(a: String, b: String): Int
   @JvmStatic external fun discardUpdate(identifier: String)
   @JvmStatic external fun accessBeyond(identifier: String, permissions: String, origins: String): String
+  @JvmStatic external fun updateGrants(identifier: String, permissions: String, origins: String, access: String): String
   @JvmStatic external fun replaceInstalled(identifier: String, entry: String): String
   @JvmStatic external fun modifyInstalled(identifier: String, changes: String): String
   @JvmStatic external fun siteAccessMode(requested: String, granted: String): String
@@ -451,7 +452,8 @@ class Extensions(private val context: Context, private val browser: Browser) {
         .put("purpose", "startup")
         .put("uniqueIdentifier", extension.identifier)
         .put("expectedFingerprint", e.optString("fingerprint"))
-        .put("permissions", JSONArray(prepared.strings("permission")))
+        // Not userScripts, which stays as the person left it (#446).
+        .put("permissions", JSONArray(prepared.strings("permission").filter { it != "userScripts" }))
         .put("installation", e.optString("package")).put("order", e.optLong("installationOrder").toString())
         .put("allowFileURLs", e.optBoolean("allowFileURLs"))
         .put("allowPrivateBrowsing", e.optBoolean("allowPrivateBrowsing"))
@@ -1069,11 +1071,18 @@ class Extensions(private val context: Context, private val browser: Browser) {
       approvedUpdates -= found.identifier
       respondUpdate(found.identifier, "update_available", version)
       // In place of the running version, which keeps its storage and grants (the engine's extensionUpdate load).
+      // Only what is new and approved is added, as its site access now allows (#446).
+      fun grantsFor(access: String) =
+        JSONObject(ExtensionsNative.updateGrants(found.identifier, JSONArray(permissions).toString(), JSONArray(origins).toString(), access))
+      var grants = grantsFor("")
+      call(JSONObject().put("op", "setHostAccess").put("extension", found.identifier).put("changes", "{}")) { access ->
+        if (access.error() == 0) grants = grantsFor(access.string("json"))
+      }
       call(JSONObject().put("op", "unload").put("extension", found.identifier)) {
         extension.loaded = false
         val load = JSONObject().put("op", "load").put("token", reply.string("token")).put("purpose", "extensionUpdate")
           .put("uniqueIdentifier", found.identifier).put("expectedFingerprint", reply.string("fingerprint"))
-          .put("permissions", JSONArray(permissions)).put("origins", JSONArray(origins))
+          .put("permissions", grants.getJSONArray("permissions")).put("origins", grants.getJSONArray("origins"))
           .put("allowFileURLs", entry.optBoolean("allowFileURLs")).put("allowPrivateBrowsing", entry.optBoolean("allowPrivateBrowsing"))
           .put("installation", found.pkg).put("order", entry.optLong("installationOrder").toString())
         call(load) { loaded ->
@@ -1095,6 +1104,8 @@ class Extensions(private val context: Context, private val browser: Browser) {
             it.baseURL = loaded.string("base_url")
             reportExtensionChange("installed", it)
           }
+          // Asking also saves what the update was granted.
+          changeSiteAccess(found.identifier)
           refreshActions()
           updateStatus = "${found.name} was updated to version $version."
           done(if (error.isEmpty()) "Updated from version $previous." else "Version $version runs until Summit quits, but the update could not be saved: $error")

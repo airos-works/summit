@@ -857,7 +857,7 @@ void Extensions::loadInstalled(const std::string& identifier, std::function<void
         }
         json load = { { "op", "load" }, { "token", Text(prepared, "token") }, { "purpose", "startup" },
             { "uniqueIdentifier", identifier }, { "expectedFingerprint", entry.fingerprint },
-            { "permissions", Strings(prepared, "permission") }, { "installation", entry.package },
+            { "permissions", summit::ExtensionStartupPermissions(Strings(prepared, "permission")) }, { "installation", entry.package },
             { "order", std::to_string(entry.installationOrder) }, { "allowFileURLs", entry.allowFileURLs },
             { "allowPrivateBrowsing", entry.allowPrivateBrowsing } };
         call(load, [this, identifier, done](const json& reply) {
@@ -1715,11 +1715,18 @@ void Extensions::installNextUpdate()
         const auto fingerprint = Text(reply, "fingerprint");
         const auto name = Text(reply, "name");
         const auto source = summit::ExtensionUpdateSource(manifest, identity, Text(reply, "verified_crx_id"));
+        // The replaced version's grants carry over; only what is new and
+        // approved is added, as its site access now allows (#446).
+        auto grants = std::make_shared<summit::ExtensionUpdateGrants>(summit::ExtensionGrantsForUpdate(entry, permissions, origins, { }));
+        call({ { "op", "setHostAccess" }, { "extension", found.identifier }, { "changes", "{}" } }, [=](const json& access) {
+            if (!Error(access))
+                *grants = summit::ExtensionGrantsForUpdate(entry, permissions, origins, summit::ExtensionGrantedSites(Text(access, "json")));
+        });
         call({ { "op", "unload" }, { "extension", found.identifier } }, [=, this](const json&) {
             if (auto* extension = findInstalled(found.identifier))
                 extension->loaded = false;
             json load = { { "op", "load" }, { "token", token }, { "purpose", "extensionUpdate" }, { "uniqueIdentifier", found.identifier },
-                { "expectedFingerprint", fingerprint }, { "permissions", permissions }, { "origins", origins },
+                { "expectedFingerprint", fingerprint }, { "permissions", grants->permissions }, { "origins", grants->origins },
                 { "installation", package }, { "order", std::to_string(entry.installationOrder) },
                 { "allowFileURLs", entry.allowFileURLs }, { "allowPrivateBrowsing", entry.allowPrivateBrowsing } };
             call(load, [=, this](const json& loaded) {
@@ -1755,6 +1762,8 @@ void Extensions::installNextUpdate()
                     reportExtensionChange("installed", *extension);
                 }
                 setStatus(found.name + " was updated to version " + version);
+                // Asking also saves what the update was granted.
+                changeSiteAccess(found.identifier, json::object());
                 notifyChanged();
                 syncTabs();
                 refreshActions();

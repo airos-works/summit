@@ -34,6 +34,13 @@ port. How the engine side is built is in
   that tab's site until the tab leaves it, and its content scripts for the
   site run then (`BWebKitContext::SetExtensionHostAccess`). `userScripts`
   has its own switch, off when installed, as in Chrome and Firefox.
+- **Updates never widen access.** An update, silent or approved, keeps the
+  sites (day grants with their expiry) and switches as the user left them.
+  Only permissions and sites that are new in it and were approved are added,
+  except `userScripts` (off until switched on) and patterns that overlap a
+  site the user had withheld. "All sites" stays all sites when the new version
+  words its pattern differently (`ExtensionGrantsForUpdate` in
+  `src/core/ExtensionUpdateCheck.cpp`, on air/OS, Linux and Android).
 - **Web-accessible resources (#450).** `use_dynamic_url` works: each start (or
   reload) of an extension gives it a random alias host; resources listed with
   `use_dynamic_url` load in pages only through it, and `runtime.getURL()` in
