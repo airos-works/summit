@@ -124,8 +124,17 @@ not WebView.cpp).
   (libroot has no `__*_chk` functions, so GCC's checked calls are never made),
   RELRO (the runtime loader does not make `PT_GNU_RELRO` read-only), and a
   non-executable stack note (libroot's crt objects lack `.note.GNU-stack`). CET
-  and PAC/BTI need kernel support Haiku does not have. Linux builds' flags are
-  the Linux port's (tools/linux).
+  and PAC/BTI need kernel support Haiku does not have.
+- Linux (`tools/linux/env.sh`, details in `linux.md` › Building): the engine,
+  the interfaces and the libraries built from source have the stack protector,
+  stack clash protection, `_FORTIFY_SOURCE=3`, full RELRO (BIND_NOW) and a
+  non-executable stack, and the interfaces and libraries zeroed automatic
+  variables (in the engine they cost 2 to 4 % of Speedometer); on arm64 the engine signs
+  return addresses (pac-ret) and the rest has BTI too. The engine is not marked
+  for BTI or CET: JavaScriptCore's interpreter (LLInt) is assembly without
+  landing pads. `tools/linux/package.sh` fails the build when a packaged binary
+  loses them. Speedometer 3.1 on the Linux workstation: 3 % less in the
+  slower of its two score bands, under 1 % in the faster.
 
 ## Bundled-library watch (#460)
 

@@ -40,6 +40,13 @@ TARGETS=("$@")
 grep -q SUMMIT_LINUX "$SUMMIT_ENGINE_SOURCE/Source/cmake/OptionsWPE.cmake" ||
     { echo "$SUMMIT_ENGINE_SOURCE has no SUMMIT_LINUX option (older engine patch?)" >&2; exit 1; }
 
+# The hardening flags (env.sh): a build made with others is configured again,
+# which rebuilds it.
+CFLAGS_="$SUMMIT_HARDEN_CFLAGS $SUMMIT_HARDEN_ENGINE_ARCH_CFLAGS"
+LDFLAGS_="-fuse-ld=lld $SUMMIT_HARDEN_LDFLAGS"
+FLAGS_STAMP="$SUMMIT_ENGINE_BUILD/.summit-flags"
+[ "$(cat "$FLAGS_STAMP" 2>/dev/null)" = "$CFLAGS_ | $LDFLAGS_" ] || RECONFIGURE=1
+
 if [ $RECONFIGURE = 1 ] || [ ! -f "$SUMMIT_ENGINE_BUILD/build.ninja" ]; then
     mkdir -p "$SUMMIT_ENGINE_BUILD"
     OPTIONS=(
@@ -47,6 +54,11 @@ if [ $RECONFIGURE = 1 ] || [ ! -f "$SUMMIT_ENGINE_BUILD/build.ninja" ]; then
         -S "$SUMMIT_ENGINE_SOURCE" -B "$SUMMIT_ENGINE_BUILD"
         -DCMAKE_TOOLCHAIN_FILE="$SUMMIT_TOOLCHAIN"
         -DCMAKE_BUILD_TYPE=Release
+        -DCMAKE_C_FLAGS="$CFLAGS_"
+        -DCMAKE_CXX_FLAGS="$CFLAGS_"
+        -DCMAKE_EXE_LINKER_FLAGS="$LDFLAGS_"
+        -DCMAKE_SHARED_LINKER_FLAGS="$LDFLAGS_"
+        -DCMAKE_MODULE_LINKER_FLAGS="$LDFLAGS_"
         -DCMAKE_C_COMPILER_LAUNCHER=ccache
         -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
         -DCMAKE_INSTALL_PREFIX="$SUMMIT_PREFIX"
@@ -107,6 +119,7 @@ if [ $RECONFIGURE = 1 ] || [ ! -f "$SUMMIT_ENGINE_BUILD/build.ninja" ]; then
     # shellcheck disable=SC2206
     OPTIONS+=(${SUMMIT_ENGINE_CMAKE_EXTRA:-})
     cmake "${OPTIONS[@]}"
+    echo "$CFLAGS_ | $LDFLAGS_" > "$FLAGS_STAMP"
 fi
 
 build() {

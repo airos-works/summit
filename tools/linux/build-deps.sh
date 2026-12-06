@@ -40,7 +40,8 @@ mkdir -p "$SOURCES" "$WORK"
 PREFIX="$SUMMIT_DEPS_PREFIX"
 export DESTDIR="$SUMMIT_SYSROOT"
 export CC="$SUMMIT_CC" CXX="$SUMMIT_CXX" AR=llvm-ar RANLIB=llvm-ranlib NM=llvm-nm
-export CFLAGS="-O2 -fPIC" CXXFLAGS="-O2 -fPIC" LDFLAGS="-fuse-ld=lld"
+export CFLAGS="-O2 -fPIC $SUMMIT_HARDEN_CFLAGS $SUMMIT_HARDEN_ZERO_CFLAGS $SUMMIT_HARDEN_ARCH_CFLAGS" LDFLAGS="-fuse-ld=lld $SUMMIT_HARDEN_LDFLAGS"
+export CXXFLAGS="$CFLAGS"
 HOST_ARGS=()
 [ "$SUMMIT_ARCH" = arm64 ] && HOST_ARGS=(--host=aarch64-linux-gnu)
 
@@ -57,8 +58,10 @@ unpack() { # TARBALL DIR
     rm -rf "$2"; mkdir -p "$2"
     tar -xf "$1" -C "$2" --strip-components=1
 }
-built() { [ -f "$SUMMIT_DEPS/.stamp-$1" ]; }
-done_() { touch "$SUMMIT_DEPS/.stamp-$1"; echo "== $1 built for $SUMMIT_ARCH"; }
+# A library's stamp holds the flags it was built with (env.sh's hardening):
+# with others it is built again.
+built() { [ "$(cat "$SUMMIT_DEPS/.stamp-$1" 2>/dev/null)" = "$CFLAGS | $LDFLAGS" ]; }
+done_() { echo "$CFLAGS | $LDFLAGS" > "$SUMMIT_DEPS/.stamp-$1"; echo "== $1 built for $SUMMIT_ARCH"; }
 cmake_lib() { # SRC BUILD options...
     local src=$1 build=$2; shift 2
     cmake -G Ninja -S "$src" -B "$build" -DCMAKE_TOOLCHAIN_FILE="$SUMMIT_TOOLCHAIN" \

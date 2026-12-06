@@ -195,6 +195,31 @@ at 192.168.1.97; it publishes the `latest-linux` release).
   private. `tools/linux/package.sh` copies any other library that is not on
   its list of system libraries into `/opt/summit/lib`, and makes the packages
   depend on the system ones.
+- Hardening (#458, `tools/linux/env.sh`), as Debian's, Ubuntu's and Fedora's
+  own packages are built: the libraries built from source, the engine and the
+  interfaces are compiled with `-fstack-protector-strong
+  -fstack-clash-protection -D_FORTIFY_SOURCE=3` and linked with `-z relro
+  -z now -z noexecstack`; the libraries and the interfaces also start
+  automatic variables zeroed (`-ftrivial-auto-var-init=zero`). On arm64 the engine signs
+  return addresses (`-mbranch-protection=pac-ret`) and the rest has BTI too
+  (`standard`). The engine is not marked for BTI or CET: JavaScriptCore's
+  interpreter (LLInt) is assembly without landing pads, so a marked engine
+  would fault on CPUs that enforce them; and CET is only enforced in a process
+  whose every object is marked, while every Summit process loads the engine.
+  Each build keeps the flags it was made with (`.summit-flags` in the engine's
+  and the interfaces' build folders, the libraries' stamps), and other flags
+  rebuild it. `package.sh` fails when a packaged binary built here lacks full
+  RELRO or has an executable stack, or when the engine or an interface makes
+  no stack-protector or FORTIFY-checked calls. Speedometer 3.1 on the
+  workstation's Fedora 45 (Plasma), the x86_64 engine built from the same tree
+  three ways, ABBA: its scores fall in two bands run to run (about 6.3 and
+  7.2), compared band by band. Without hardening 6.33 / 7.24 (12 runs); with
+  these flags 6.14 / 7.20 (3 % and 0.6 % less; 7 runs, only one in the upper
+  band); with zeroed automatic variables in the engine too 6.00 / 6.90 (5 %
+  less in both; 7 runs), which is why the engine does not zero them (2 to 4 %
+  on their own): WebKit keeps large inline buffers on the stack. The hardened
+  packages ran Speedometer, the `visl` and WebGL tests and five busy sites
+  without a FORTIFY abort or any crash.
 - Engine builds on the build server hold its engine build lock
   (`/data2/airos/locks/webkit-build.lock`, which air/OS's CI takes too) from
   configuring to installing, however small, and use 16 jobs unless

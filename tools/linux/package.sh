@@ -128,6 +128,7 @@ elves() { # ROOT...: the ELF files under them
 echo "== libraries"
 SEARCH=("$SUMMIT_DEPS/lib" "$SUMMIT_SYSROOT/usr/lib/$SUMMIT_TRIPLE" "$SUMMIT_SYSROOT/usr/lib")
 declare -A SEEN
+FROM_SYSTEM=()
 mapfile -t QUEUE < <(elves "$STAGE/common" "$STAGE/gnome" "$STAGE/kde")
 for f in "${QUEUE[@]}"; do SEEN[$(basename "$f")]=1; done
 BUNDLED=()
@@ -148,6 +149,7 @@ while [ $i -lt ${#QUEUE[@]} ]; do
         chmod 644 "$OPT/lib/$lib"
         patchelf --set-rpath '$ORIGIN' "$OPT/lib/$lib"
         BUNDLED+=("$lib")
+        [[ $found == "$SUMMIT_DEPS/lib/"* ]] || FROM_SYSTEM+=("$lib")
         QUEUE+=("$OPT/lib/$lib")
     done
 done
@@ -190,6 +192,37 @@ while IFS= read -r f; do
     fi
 done < <(elves "$STAGE/common" "$STAGE/gnome" "$STAGE/kde")
 tar -C "$STAGE/debug" -cJf "$OUT/summit-browser-debug-$PKG_VERSION-$SUMMIT_ARCH.tar.xz" .
+
+# ---------------------------------------------------------------- hardening
+
+# env.sh's hardening, checked on what is packaged (#458): every binary built
+# here (the engine, the interfaces, the libraries built from source) has full
+# RELRO and a stack that is not executable, and the engine and the interfaces
+# use the stack protector and FORTIFY's checked functions. Libraries copied
+# from the build system's distribution are as their distribution built them.
+echo "== hardening"
+hardening_ok=1
+while IFS= read -r f; do
+    name=$(basename "$f")
+    case " ${FROM_SYSTEM[*]:-} " in *" $name "*) continue ;; esac
+    headers=$(readelf -lW "$f") dynamic=$(readelf -dW "$f")
+    problems=()
+    grep -q GNU_RELRO <<<"$headers" || problems+=("no RELRO")
+    grep -q BIND_NOW <<<"$dynamic" || problems+=("no BIND_NOW")
+    grep GNU_STACK <<<"$headers" | grep -q RWE && problems+=("executable stack")
+    case "$name" in
+        libWPEWebKit-*.so*|summit-gnome|summit-kde)
+            symbols=$(readelf --dyn-syms -W "$f")
+            grep -q __stack_chk_fail <<<"$symbols" || problems+=("no stack protector")
+            grep -q -E ' __[a-z0-9_]+_chk(@|$)' <<<"$symbols" || problems+=("no FORTIFY")
+            ;;
+    esac
+    if [ ${#problems[@]} -gt 0 ]; then
+        echo "${f#$STAGE/*/}: ${problems[*]}" >&2
+        hardening_ok=0
+    fi
+done < <(elves "$STAGE/common" "$STAGE/gnome" "$STAGE/kde")
+[ $hardening_ok = 1 ] || { echo "packaged binaries lack env.sh's hardening (above)" >&2; exit 1; }
 
 # ---------------------------------------------------------------- .deb
 

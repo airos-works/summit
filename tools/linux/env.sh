@@ -26,6 +26,21 @@ SUMMIT_BUILD_LOCK="${SUMMIT_BUILD_LOCK-/data2/airos/locks/webkit-build.lock}"
 # and injected bundle by these compiled-in paths.
 SUMMIT_PREFIX=/opt/summit
 
+# Hardening (#458), as Debian's, Ubuntu's and Fedora's own packages are built:
+# the stack protector, stack clash protection, FORTIFY, full RELRO (BIND_NOW)
+# and a stack that is not executable, for the libraries built from source, the
+# engine and the interfaces. Control-flow protection depends on the
+# architecture (summit_linux_arch). package.sh checks the packaged binaries for
+# them. Each build keeps the flags it was made with: different flags rebuild the
+# libraries and reconfigure the engine's and the interfaces' builds.
+SUMMIT_HARDEN_CFLAGS="-fstack-protector-strong -fstack-clash-protection -D_FORTIFY_SOURCE=3"
+SUMMIT_HARDEN_LDFLAGS="-Wl,-z,relro,-z,now -Wl,-z,noexecstack"
+# Automatic variables that start zeroed: the libraries and the interfaces only.
+# In the engine they cost 2 to 4 % of Speedometer 3.1 on their own (the
+# workstation, 6 Dec 2026): WebKit keeps large inline buffers (Vector's,
+# StringBuilder's) on the stack, which would be zeroed on every call.
+SUMMIT_HARDEN_ZERO_CFLAGS="-ftrivial-auto-var-init=zero"
+
 summit_in_container() {
     [ -f /.dockerenv ] || [ -n "${SUMMIT_LINUX_CONTAINER:-}" ]
 }
@@ -51,6 +66,18 @@ summit_linux_arch() {
     SUMMIT_APP_BUILD="${SUMMIT_APP_BUILD_DIR:-$SUMMIT_LINUX_ROOT/build/app-$SUMMIT_ARCH}"
     SUMMIT_STAGE="$SUMMIT_LINUX_ROOT/stage/$SUMMIT_ARCH"
     SUMMIT_TOOLCHAIN="$SUMMIT_REPO/tools/linux/toolchain-$SUMMIT_ARCH.cmake"
+    # Control flow. JavaScriptCore's interpreter (LLInt, written in offlineasm)
+    # is assembly without landing pads (no BTI, no ENDBR64), so the engine is
+    # not marked for BTI or CET, which would enforce them on the whole library:
+    # on arm64 it signs return addresses (pac-ret), which needs no marks and
+    # changes only compiled functions; the libraries and the interfaces get BTI
+    # too. CET (x86_64) is left out: the kernel enforces it only in processes
+    # whose every object is marked, and every Summit process loads the engine.
+    SUMMIT_HARDEN_ARCH_CFLAGS= SUMMIT_HARDEN_ENGINE_ARCH_CFLAGS=
+    if [ "$SUMMIT_ARCH" = arm64 ]; then
+        SUMMIT_HARDEN_ARCH_CFLAGS=-mbranch-protection=standard
+        SUMMIT_HARDEN_ENGINE_ARCH_CFLAGS=-mbranch-protection=pac-ret
+    fi
     # pkg-config sees only the target's libraries, ours first; arm64's paths
     # get the sysroot put in front (PKG_CONFIG_SYSROOT_DIR).
     export PKG_CONFIG_LIBDIR="$SUMMIT_SYSROOT/usr/lib/$SUMMIT_TRIPLE/pkgconfig:$SUMMIT_SYSROOT/usr/share/pkgconfig"
