@@ -2410,6 +2410,10 @@ const char* GroupPrefix(Group group)
 
 std::string_view SummitRules(std::string_view groupPrefix)
 {
+    if (groupPrefix == GroupPrefix(Group::Main)) {
+        // Pulse reserves space and draws a label even when its ad request is blocked.
+        return "pulsetasmania.com.au##.pulse-ad\n";
+    }
     if (groupPrefix == GroupPrefix(Group::CookieNotices)) {
         // A hidden notice is never answered (Brave's way), so a consent tool
         // that stops the page scrolling while its notice is up never lets go.

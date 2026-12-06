@@ -436,8 +436,15 @@ int main(int argc, char** argv)
                 && notices.hiding.json.find("\"summit:generic\"") == std::string::npos && notices.aggressive.json.empty(),
             "cookie notices: " + notices.hiding.json);
         Expect(GenericMap(notices) == ".cookie-banner\x1f.cookie-banner\x1f", "cookie notice map " + GenericMap(notices));
+        const auto main = Convert({ SummitRules(GroupPrefix(Group::Main)) }, Standard());
+        bool pulseHidden = false;
+        for (const auto& rule : json::parse(main.hiding.json)) {
+            if (rule["action"].value("selector", "") == ".pulse-ad")
+                pulseHidden = rule["action"]["type"] == "css-display-none" && rule["trigger"]["if-domain"] == json::array({ "*pulsetasmania.com.au" });
+        }
+        Expect(pulseHidden, "Pulse ad containers hidden only on the publisher's site");
         // Summit's own cookie notice rules: a hidden Fides notice leaves no scroll lock.
-        Expect(SummitRules(GroupPrefix(Group::Main)).empty() && SummitRules(GroupPrefix(Group::Annoyances)).empty(), "no own rules for other groups");
+        Expect(SummitRules(GroupPrefix(Group::Annoyances)).empty(), "no own rules for annoyances");
         const Converted own = Convert({ "##.cookie-banner\n", SummitRules(GroupPrefix(Group::CookieNotices)) }, cookies);
         Expect(own.hiding.json.find("summit:css:") != std::string::npos
                 && own.hiding.json.find("body.fides-no-scroll") != std::string::npos

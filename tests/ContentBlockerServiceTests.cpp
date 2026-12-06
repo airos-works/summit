@@ -1,5 +1,5 @@
 // ContentBlockerService on a fake engine (#346): what the shared service asks
-// of a platform (air/OS, Android) when it starts. Two processes, as two starts
+// of a platform (air/OS, Android) when it starts. Separate processes, as starts
 // of the browser (the service is a singleton that starts once):
 //   summit_content_blocker_service_tests RESOURCES STATE first
 //     a fresh profile: the built-in lists are converted and compiled, and the
@@ -7,6 +7,8 @@
 //   summit_content_blocker_service_tests RESOURCES STATE second
 //     the same profile again: the lists compiled before are looked up and put
 //     in use, and nothing is compiled.
+//   summit_content_blocker_service_tests RESOURCES STATE start-off
+//     the cached profile starts with blocking off, then enables Aggressive.
 // RESOURCES is resources/content-blocker; STATE a directory the test owns.
 
 #include "core/ContentBlockerService.h"
@@ -132,7 +134,7 @@ bool Has(const std::vector<std::string>& lists, const std::string& prefix)
 bool Complete(const std::vector<std::string>& lists)
 {
     return Has(lists, "summit-network-") && Has(lists, "summit-hiding") && Has(lists, "summit-cname-network-")
-        && Has(lists, "summit-cookies-network-") && Has(lists, "summit-cookies-hiding");
+        && Has(lists, "summit-cookies-network-") && Has(lists, "summit-cookies-hiding") && Has(lists, "summit-annoyances-network-");
 }
 
 // The set of lists in use, once a complete one (or, withLists false, an empty
@@ -151,7 +153,7 @@ bool WaitForActive(Record& record, bool withLists, size_t after, std::chrono::se
 int main(int argc, char** argv)
 {
     if (argc < 4) {
-        std::cerr << "usage: " << argv[0] << " RESOURCES STATE first|second\n";
+        std::cerr << "usage: " << argv[0] << " RESOURCES STATE first|second|start-off\n";
         return 2;
     }
     const fs::path resources = argv[1], state = argv[2];
@@ -159,15 +161,24 @@ int main(int argc, char** argv)
     if (phase == "first") {
         std::error_code code;
         fs::remove_all(state, code);
+        // Match the shipping platforms, where click-to-load is on and all
+        // four groups have compiled lists to reactivate after Off.
+        fs::create_directories(state);
+        std::ofstream(state / "settings.json") << R"({"choices":{"summit-embeds":true}})";
     }
 
     Record record;
     auto& service = ContentBlockerService::Shared();
     service.SetPlatform(std::make_unique<FakePlatform>(resources, record));
     const auto started = std::chrono::steady_clock::now();
-    service.Start(state, contentblocker::Level::Standard);
-
     std::vector<std::string> lists;
+    if (phase == "start-off") {
+        service.Start(state, contentblocker::Level::Off);
+        Expect(WaitForActive(record, false, 0, std::chrono::seconds(30), lists), "start-off: no active lists");
+        service.SetLevel(contentblocker::Level::Aggressive);
+    } else
+        service.Start(state, contentblocker::Level::Standard);
+
     const bool active = WaitForActive(record, true, 0, std::chrono::seconds(300), lists);
     const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
     Expect(active, phase + ": lists put in use");
@@ -185,10 +196,10 @@ int main(int argc, char** argv)
                 Expect(std::find(record.compiled.begin(), record.compiled.end(), list) != record.compiled.end(),
                     "first: " + list + " in use was compiled");
         } else {
-            Expect(record.compiled.empty(), "second: nothing compiled again");
+            Expect(record.compiled.empty(), phase + ": nothing compiled again");
             for (const auto& list : lists)
                 Expect(std::find(record.lookedUp.begin(), record.lookedUp.end(), list) != record.lookedUp.end(),
-                    "second: " + list + " in use was looked up");
+                    phase + ": " + list + " in use was looked up");
         }
         // Downloads wait (ten minutes after start): none on the start's path.
         Expect(record.fetched.empty(), phase + ": no download at start");

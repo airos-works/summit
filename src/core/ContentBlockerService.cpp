@@ -950,6 +950,9 @@ bool ContentBlockerService::Rebuild(std::unique_lock<std::mutex>& lock)
         if (!RebuildGroup(lock, contentblocker::GroupPrefix(spec.group), lists, spec.group == Group::Main, options, pageExceptions))
             succeeded = false;
     }
+    // Turning blocking back on can reuse every group without compiling any
+    // of them. The engine still needs the identifiers removed by Off.
+    if (!fActive && !fCompiled.empty()) Apply();
     // Compiled lists are in the pages before the compile answers: a
     // placeholder's Load may go ahead now.
     fEmbedApplied = std::max(fEmbedApplied, embedChanges);
@@ -1126,41 +1129,50 @@ bool ContentBlockerService::UpdateLists(bool all, const std::string& only)
 
 bool ContentBlockerService::UseCompiled(std::unique_lock<std::mutex>& lock)
 {
-    std::vector<std::string> identifiers;
-    for (const auto& [prefix, compiled] : fCompiled)
-        identifiers.insert(identifiers.end(), compiled.identifiers.begin(), compiled.identifiers.end());
-    if (identifiers.empty()) return false;
-    for (const auto& identifier : identifiers) {
-        const uint64_t request = fNextRequest++;
-        lock.unlock();
-        fPlatform->LookUp((fDirectory / "Store").string(), identifier, request);
-        lock.lock();
-        std::string error;
-        if (!WaitForEngine(lock, request, error)) {
-            std::fprintf(stderr, "Summit: content blocker: %s not found (%s)\n", identifier.c_str(), error.c_str());
-            // Compiled again at the next rebuild.
-            for (auto& [prefix, compiled] : fCompiled)
-                if (std::find(compiled.identifiers.begin(), compiled.identifiers.end(), identifier) != compiled.identifiers.end()) compiled.key.clear();
-            return false;
+    bool complete = true;
+    for (auto group = fCompiled.begin(); group != fCompiled.end();) {
+        bool found = !group->second.identifiers.empty();
+        for (const auto& identifier : group->second.identifiers) {
+            const uint64_t request = fNextRequest++;
+            lock.unlock();
+            fPlatform->LookUp((fDirectory / "Store").string(), identifier, request);
+            lock.lock();
+            std::string error;
+            if (!WaitForEngine(lock, request, error)) {
+                if (fStopping) return false;
+                std::fprintf(stderr, "Summit: content blocker: %s not found (%s)\n", identifier.c_str(), error.c_str());
+                found = false;
+                break;
+            }
+        }
+        if (found)
+            ++group;
+        else {
+            group = fCompiled.erase(group);
+            complete = false;
         }
     }
     Apply();
-    return true;
+    return complete && fActive;
 }
 
 void ContentBlockerService::Run()
 {
     std::unique_lock lock(fMutex);
-    // What was compiled at an earlier start applies from the first page; the
-    // check below then makes sure it was made from the lists Summit has, a
-    // little later, off the start's path.
-    const bool inUse = fLevel.load() != Level::Off && UseCompiled(lock);
-    // The tracker hosts for CNAME uncloaking from the first pages on too.
-    if (inUse) IndexLists(lock);
-    int64_t rebuildAt = Now() + (inUse ? kStartRebuildDelay : 0);
+    bool restorePending = true;
+    int64_t rebuildAt = Now();
     bool rebuild = true;
     int64_t next = Now() + kFirstCheckDelay;
     while (!fStopping) {
+        // Load the saved lists into this engine on first use, including
+        // when the browser started with blocking off.
+        if (restorePending && fLevel.load() != Level::Off) {
+            restorePending = false;
+            if (UseCompiled(lock)) {
+                IndexLists(lock);
+                rebuildAt = Now() + kStartRebuildDelay;
+            }
+        }
         if (rebuild && Now() >= rebuildAt) {
             rebuild = false;
             if (fLevel.load() == Level::Off) {
