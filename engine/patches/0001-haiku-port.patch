@@ -110032,10 +110032,18 @@ index fea7c8ba3d80f93e8186881c916223c806326e14..51e1a4863bfe06e1e4274f23d57df5ba
      bool checkCookieAcceptPolicy(const URL& firstParty, const URL&);
      bool hasCookies(const URL&);
 diff --git a/Source/WebCore/platform/network/curl/CookieUtil.cpp b/Source/WebCore/platform/network/curl/CookieUtil.cpp
-index 01a56bf0ed6737a79231e54e96e777c2ce78f506..ccb4be7dafea7f99aea8d607f0b72dfbd7f820fe 100644
+index 01a56bf0ed6737a79231e54e96e777c2ce78f506..fafc709e492bd0bd832c7e5da1e0724fff8faf58 100644
 --- a/Source/WebCore/platform/network/curl/CookieUtil.cpp
 +++ b/Source/WebCore/platform/network/curl/CookieUtil.cpp
-@@ -55,30 +55,24 @@ namespace CookieUtil {
+@@ -29,6 +29,7 @@
+ 
+ #include "Cookie.h"
+ 
++#include <cmath>
+ #include <wtf/DateMath.h>
+ #include <wtf/WallTime.h>
+ #include <wtf/text/MakeString.h>
+@@ -55,30 +56,24 @@ namespace CookieUtil {
  
  bool isIPAddress(const String& hostname)
  {
@@ -110057,16 +110065,16 @@ index 01a56bf0ed6737a79231e54e96e777c2ce78f506..ccb4be7dafea7f99aea8d607f0b72dfb
 -    // Check if host is a subdomain of the domain in the cookie.
 -    // Curl uses a '.' in front of domains to indicate it's valid on subdomains.
 -    if (tailMatch && index > 0 && host[index] == '.')
+-        return true;
+-
+-    // Check the special case where host equals the cookie domain, except for a leading '.' in the cookie domain.
+-    // E.g. cookie domain is .apple.com and host is apple.com.
+-    if (cookieDomain[0] == '.' && cookieDomain.find(host) == 1)
 +    if (cookieDomain.isEmpty() || host.isEmpty())
 +        return false;
 +    if (cookieDomain == host)
          return true;
  
--    // Check the special case where host equals the cookie domain, except for a leading '.' in the cookie domain.
--    // E.g. cookie domain is .apple.com and host is apple.com.
--    if (cookieDomain[0] == '.' && cookieDomain.find(host) == 1)
--        return true;
--
 -    return false;
 +    // Curl stores domain cookies with a leading dot; host-only cookies must
 +    // match exactly. Both domain cases must consume the complete suffix.
@@ -110077,7 +110085,7 @@ index 01a56bf0ed6737a79231e54e96e777c2ce78f506..ccb4be7dafea7f99aea8d607f0b72dfb
  }
  
  static std::optional<double> parseExpiresMS(std::span<const Latin1Character> expires)
-@@ -90,7 +84,7 @@ static std::optional<double> parseExpiresMS(std::span<const Latin1Character> exp
+@@ -90,7 +85,7 @@ static std::optional<double> parseExpiresMS(std::span<const Latin1Character> exp
      return std::optional<double> {tmp};
  }
  
@@ -110086,7 +110094,7 @@ index 01a56bf0ed6737a79231e54e96e777c2ce78f506..ccb4be7dafea7f99aea8d607f0b72dfb
  {
      size_t assignmentPosition = attribute.find('=');
  
-@@ -107,6 +101,8 @@ static void parseCookieAttributes(const String& attribute, bool& hasMaxAge, Cook
+@@ -107,6 +102,8 @@ static void parseCookieAttributes(const String& attribute, bool& hasMaxAge, Cook
          result.httpOnly = true;
      else if (equalLettersIgnoringASCIICase(attributeName, "secure"_s))
          result.secure = true;
@@ -110095,7 +110103,7 @@ index 01a56bf0ed6737a79231e54e96e777c2ce78f506..ccb4be7dafea7f99aea8d607f0b72dfb
      else if (equalLettersIgnoringASCIICase(attributeName, "samesite"_s)) {
          if (equalLettersIgnoringASCIICase(attributeValue, "lax"_s))
              result.sameSite = Cookie::SameSitePolicy::Lax;
-@@ -153,8 +149,10 @@ static void parseCookieAttributes(const String& attribute, bool& hasMaxAge, Cook
+@@ -153,8 +150,10 @@ static void parseCookieAttributes(const String& attribute, bool& hasMaxAge, Cook
      }
  }
  
@@ -110107,7 +110115,7 @@ index 01a56bf0ed6737a79231e54e96e777c2ce78f506..ccb4be7dafea7f99aea8d607f0b72dfb
      if (cookieLine.length() >= MAX_COOKIE_LINE)
          return std::nullopt;
  
-@@ -182,13 +180,17 @@ std::optional<Cookie> parseCookieHeader(const String& cookieLine)
+@@ -182,16 +181,51 @@ std::optional<Cookie> parseCookieHeader(const String& cookieLine)
      cookie.value = cookieValue.trim(deprecatedIsSpaceOrNewline);
  
      bool hasMaxAge = false;
@@ -110126,11 +110134,53 @@ index 01a56bf0ed6737a79231e54e96e777c2ce78f506..ccb4be7dafea7f99aea8d607f0b72dfb
      return cookie;
  }
  
++#if PLATFORM(HAIKU)
++// Expires is a time on the server's clock. Read against this machine's, a
++// clock that runs five minutes fast drops every cookie the server gives five
++// minutes or less (BrowserAudit's cookie tests, #489), and one that runs
++// slow keeps cookies too long. Chrome and Firefox take the lifetime from the
++// response's Date instead; Max-Age needs no clock, so the cookie gets that.
++String adjustExpiresToServerClock(const String& setCookie, std::optional<WallTime> serverDate)
++{
++    if (!serverDate || !serverDate->secondsSinceEpoch().value())
++        return setCookie;
++    // Clocks within a few seconds of each other agree well enough.
++    if (std::abs((WallTime::now() - *serverDate).seconds()) < 5)
++        return setCookie;
++    size_t separator = setCookie.find(';');
++    if (separator == notFound)
++        return setCookie;
++    // A Max-Age wins over Expires (RFC 6265 5.3 step 3) and is already relative.
++    for (auto attribute : setCookie.substring(separator + 1).splitAllowingEmptyEntries(';')) {
++        if (equalLettersIgnoringASCIICase(attribute.left(attribute.find('=')).trim(deprecatedIsSpaceOrNewline), "max-age"_s))
++            return setCookie;
++    }
++    auto cookie = parseCookieHeader(setCookie);
++    if (!cookie || cookie->session || !cookie->expires)
++        return setCookie;
++    double lifetime = std::floor((*cookie->expires - serverDate->secondsSinceEpoch().milliseconds()) / msPerSecond);
++    // An expiry before the server's now stays a deletion.
++    lifetime = std::clamp(lifetime, -1e12, 1e12);
++    return makeString(setCookie.trim(deprecatedIsSpaceOrNewline), "; Max-Age="_s, static_cast<int64_t>(lifetime));
++}
++#endif
++
+ } // namespace CookieUtil
+ 
+ } // namespace WebCore
 diff --git a/Source/WebCore/platform/network/curl/CookieUtil.h b/Source/WebCore/platform/network/curl/CookieUtil.h
-index 7dc22680ab7447786be9fed7f40cf422810c053b..097c16b749fd890e2524e40b936792cf65358af4 100644
+index 7dc22680ab7447786be9fed7f40cf422810c053b..2b2549554149e7e3cd42709fb2112b6b65867a00 100644
 --- a/Source/WebCore/platform/network/curl/CookieUtil.h
 +++ b/Source/WebCore/platform/network/curl/CookieUtil.h
-@@ -34,7 +34,7 @@ struct Cookie;
+@@ -26,6 +26,7 @@
+ 
+ #include <wtf/Forward.h>
+ #include <wtf/URL.h>
++#include <wtf/WallTime.h>
+ #include <wtf/text/WTFString.h>
+ 
+ namespace WebCore {
+@@ -34,12 +35,19 @@ struct Cookie;
  
  namespace CookieUtil {
  
@@ -110139,6 +110189,18 @@ index 7dc22680ab7447786be9fed7f40cf422810c053b..097c16b749fd890e2524e40b936792cf
  
  bool isIPAddress(const String&);
  
+ bool domainMatch(const String& cookieDomain, const String& host);
+ 
++#if PLATFORM(HAIKU)
++// A Set-Cookie whose Expires is read against the response's Date, the
++// server's clock, as Chrome and Firefox do: rewritten with the Max-Age it
++// means when this machine's clock disagrees with the server's.
++String adjustExpiresToServerClock(const String& setCookie, std::optional<WallTime> serverDate);
++#endif
++
+ } // namespace CookieUtil
+ 
+ } // namespace WebCore
 diff --git a/Source/WebCore/platform/network/curl/CurlCacheEntry.cpp b/Source/WebCore/platform/network/curl/CurlCacheEntry.cpp
 new file mode 100644
 index 0000000000000000000000000000000000000000..d729b1d71e7b094de6ac79b6aabe6728c1848ba7
@@ -133867,16 +133929,17 @@ index 90452b7cd6f91948e7f52310b865e448c16bc2d9..176023630effaa8ad1a1818ca7a6b5d1
      if (metaData.headerHash != computeSHA1(headerData, salt)) {
          LOG(NetworkCacheStorage, "(NetworkProcess) header checksum mismatch");
 diff --git a/Source/WebKit/NetworkProcess/curl/NetworkDataTaskCurl.cpp b/Source/WebKit/NetworkProcess/curl/NetworkDataTaskCurl.cpp
-index 52b2e8fcbecc7505e701542515ea89c7102b989b..4b9c3f9e1332bf4618baa900dc51e065629762cc 100644
+index 52b2e8fcbecc7505e701542515ea89c7102b989b..8bf593876b2f7682cbfb1a5eea794c8739923649 100644
 --- a/Source/WebKit/NetworkProcess/curl/NetworkDataTaskCurl.cpp
 +++ b/Source/WebKit/NetworkProcess/curl/NetworkDataTaskCurl.cpp
-@@ -36,11 +36,30 @@
+@@ -36,11 +36,31 @@
  #include "PrivateRelayed.h"
  #include "WebErrors.h"
  #include <WebCore/AuthenticationChallenge.h>
 +#include <WebCore/Cookie.h>
  #include <WebCore/CookieJar.h>
 +#include <WebCore/CookieUtil.h>
++#include <WebCore/HTTPParsers.h>
  #include <WebCore/CurlRequest.h>
 +#if USE(SUMMIT)
 +#include <WebCore/CurlSSLVerifier.h>
@@ -133901,7 +133964,7 @@ index 52b2e8fcbecc7505e701542515ea89c7102b989b..4b9c3f9e1332bf4618baa900dc51e065
  #include <WebCore/ResourceError.h>
  #include <WebCore/SameSiteInfo.h>
  #include <WebCore/SharedBuffer.h>
-@@ -48,15 +67,30 @@
+@@ -48,15 +68,30 @@
  #include <WebCore/TimingAllowOrigin.h>
  #include <pal/text/TextEncoding.h>
  #include <wtf/FileSystem.h>
@@ -133932,7 +133995,7 @@ index 52b2e8fcbecc7505e701542515ea89c7102b989b..4b9c3f9e1332bf4618baa900dc51e065
      , m_sourceOrigin(parameters.sourceOrigin)
  {
      auto request = parameters.request;
-@@ -79,11 +113,34 @@ NetworkDataTaskCurl::NetworkDataTaskCurl(NetworkSession& session, NetworkDataTas
+@@ -79,11 +114,34 @@ NetworkDataTaskCurl::NetworkDataTaskCurl(NetworkSession& session, NetworkDataTas
          blockCookies();
      restrictRequestReferrerToOriginIfNeeded(request);
  
@@ -133967,7 +134030,7 @@ index 52b2e8fcbecc7505e701542515ea89c7102b989b..4b9c3f9e1332bf4618baa900dc51e065
  }
  
  NetworkDataTaskCurl::~NetworkDataTaskCurl()
-@@ -101,6 +158,25 @@ void NetworkDataTaskCurl::resume()
+@@ -101,6 +159,25 @@ void NetworkDataTaskCurl::resume()
  
      if (m_curlRequest)
          m_curlRequest->resume();
@@ -133993,7 +134056,7 @@ index 52b2e8fcbecc7505e701542515ea89c7102b989b..4b9c3f9e1332bf4618baa900dc51e065
  }
  
  void NetworkDataTaskCurl::cancel()
-@@ -113,8 +189,15 @@ void NetworkDataTaskCurl::cancel()
+@@ -113,8 +190,15 @@ void NetworkDataTaskCurl::cancel()
      if (m_curlRequest)
          m_curlRequest->cancel();
  
@@ -134010,7 +134073,7 @@ index 52b2e8fcbecc7505e701542515ea89c7102b989b..4b9c3f9e1332bf4618baa900dc51e065
  }
  
  void NetworkDataTaskCurl::invalidateAndCancel()
-@@ -132,8 +215,25 @@ NetworkDataTask::State NetworkDataTaskCurl::state() const
+@@ -132,8 +216,25 @@ NetworkDataTask::State NetworkDataTaskCurl::state() const
  
  Ref<CurlRequest> NetworkDataTaskCurl::createCurlRequest(ResourceRequest&& request, RequestStatus status)
  {
@@ -134037,7 +134100,7 @@ index 52b2e8fcbecc7505e701542515ea89c7102b989b..4b9c3f9e1332bf4618baa900dc51e065
  
      // Creates a CurlRequest in suspended state.
      // Then, NetworkDataTaskCurl::resume() will be called and communication resumes.
-@@ -142,10 +242,63 @@ Ref<CurlRequest> NetworkDataTaskCurl::createCurlRequest(ResourceRequest&& reques
+@@ -142,10 +243,63 @@ Ref<CurlRequest> NetworkDataTaskCurl::createCurlRequest(ResourceRequest&& reques
  
      if (protect(NetworkProcess::singleton())->localhostAliasesForTesting().contains<StringViewHashTranslator>(curlRequest->resourceRequest().url().host()))
          curlRequest->enableLocalhostAlias();
@@ -134101,7 +134164,7 @@ index 52b2e8fcbecc7505e701542515ea89c7102b989b..4b9c3f9e1332bf4618baa900dc51e065
  void NetworkDataTaskCurl::curlDidSendData(CurlRequest&, unsigned long long totalBytesSent, unsigned long long totalBytesExpectedToSend)
  {
      Ref protectedThis { *this };
-@@ -155,6 +308,16 @@ void NetworkDataTaskCurl::curlDidSendData(CurlRequest&, unsigned long long total
+@@ -155,6 +309,16 @@ void NetworkDataTaskCurl::curlDidSendData(CurlRequest&, unsigned long long total
      m_client->didSendData(totalBytesSent, totalBytesExpectedToSend);
  }
  
@@ -134118,7 +134181,7 @@ index 52b2e8fcbecc7505e701542515ea89c7102b989b..4b9c3f9e1332bf4618baa900dc51e065
  void NetworkDataTaskCurl::curlDidReceiveResponse(CurlRequest& request, CurlResponse&& receivedResponse)
  {
      Ref protectedThis { *this };
-@@ -162,17 +325,42 @@ void NetworkDataTaskCurl::curlDidReceiveResponse(CurlRequest& request, CurlRespo
+@@ -162,17 +326,42 @@ void NetworkDataTaskCurl::curlDidReceiveResponse(CurlRequest& request, CurlRespo
          return;
  
      m_response = ResourceResponse(receivedResponse);
@@ -134162,7 +134225,7 @@ index 52b2e8fcbecc7505e701542515ea89c7102b989b..4b9c3f9e1332bf4618baa900dc51e065
      if (m_response.isUnauthorized() && receivedResponse.availableHttpAuth) {
          tryHttpAuthentication(AuthenticationChallenge(receivedResponse, m_authFailureCount, m_response));
          m_authFailureCount++;
-@@ -184,6 +372,15 @@ void NetworkDataTaskCurl::curlDidReceiveResponse(CurlRequest& request, CurlRespo
+@@ -184,6 +373,15 @@ void NetworkDataTaskCurl::curlDidReceiveResponse(CurlRequest& request, CurlRespo
          return;
      }
  
@@ -134178,7 +134241,7 @@ index 52b2e8fcbecc7505e701542515ea89c7102b989b..4b9c3f9e1332bf4618baa900dc51e065
      invokeDidReceiveResponse();
  }
  
-@@ -193,6 +390,15 @@ void NetworkDataTaskCurl::curlDidReceiveData(CurlRequest&, Ref<SharedBuffer>&& b
+@@ -193,6 +391,15 @@ void NetworkDataTaskCurl::curlDidReceiveData(CurlRequest&, Ref<SharedBuffer>&& b
      if (state() == State::Canceling || state() == State::Completed || (!m_client && !isDownload()))
          return;
  
@@ -134194,7 +134257,7 @@ index 52b2e8fcbecc7505e701542515ea89c7102b989b..4b9c3f9e1332bf4618baa900dc51e065
      if (isDownload()) {
          auto* download = protect(NetworkProcess::singleton())->downloadManager().download(*m_pendingDownloadID);
          RELEASE_ASSERT(download);
-@@ -218,6 +424,15 @@ void NetworkDataTaskCurl::curlDidComplete(CurlRequest&, NetworkLoadMetrics&& net
+@@ -218,6 +425,15 @@ void NetworkDataTaskCurl::curlDidComplete(CurlRequest&, NetworkLoadMetrics&& net
      if (state() == State::Canceling || state() == State::Completed || (!m_client && !isDownload()))
          return;
  
@@ -134210,7 +134273,7 @@ index 52b2e8fcbecc7505e701542515ea89c7102b989b..4b9c3f9e1332bf4618baa900dc51e065
      if (isDownload()) {
          auto* download = protect(NetworkProcess::singleton())->downloadManager().download(*m_pendingDownloadID);
          RELEASE_ASSERT(download);
-@@ -236,13 +451,47 @@ void NetworkDataTaskCurl::curlDidFailWithError(CurlRequest& request, ResourceErr
+@@ -236,13 +452,47 @@ void NetworkDataTaskCurl::curlDidFailWithError(CurlRequest& request, ResourceErr
      if (state() == State::Canceling || state() == State::Completed || (!m_client && !isDownload()))
          return;
  
@@ -134259,7 +134322,7 @@ index 52b2e8fcbecc7505e701542515ea89c7102b989b..4b9c3f9e1332bf4618baa900dc51e065
          if (m_client)
              m_client->didCompleteWithError(resourceError);
          else {
-@@ -256,22 +505,6 @@ void NetworkDataTaskCurl::curlDidFailWithError(CurlRequest& request, ResourceErr
+@@ -256,22 +506,6 @@ void NetworkDataTaskCurl::curlDidFailWithError(CurlRequest& request, ResourceErr
      m_client->didCompleteWithError(resourceError);
  }
  
@@ -134282,7 +134345,7 @@ index 52b2e8fcbecc7505e701542515ea89c7102b989b..4b9c3f9e1332bf4618baa900dc51e065
  bool NetworkDataTaskCurl::shouldRedirectAsGET(const ResourceRequest& request, bool crossOrigin)
  {
      if (request.httpMethod() == "GET"_s || request.httpMethod() == "HEAD"_s)
-@@ -300,6 +533,12 @@ void NetworkDataTaskCurl::invokeDidReceiveResponse()
+@@ -300,6 +534,12 @@ void NetworkDataTaskCurl::invokeDidReceiveResponse()
  
          switch (policyAction) {
          case PolicyAction::Use:
@@ -134295,7 +134358,7 @@ index 52b2e8fcbecc7505e701542515ea89c7102b989b..4b9c3f9e1332bf4618baa900dc51e065
              if (m_curlRequest)
                  m_curlRequest->completeDidReceiveResponse();
              break;
-@@ -307,6 +546,30 @@ void NetworkDataTaskCurl::invokeDidReceiveResponse()
+@@ -307,6 +547,30 @@ void NetworkDataTaskCurl::invokeDidReceiveResponse()
              invalidateAndCancel();
              break;
          case PolicyAction::Download: {
@@ -134326,7 +134389,7 @@ index 52b2e8fcbecc7505e701542515ea89c7102b989b..4b9c3f9e1332bf4618baa900dc51e065
              m_downloadDestinationFile = FileSystem::openFile(m_pendingDownloadLocation, FileSystem::FileOpenMode::Truncate, FileSystem::FileAccessPermission::All, { }, !m_allowOverwriteDownload);
              if (!m_downloadDestinationFile) {
                  if (m_client)
-@@ -319,6 +582,23 @@ void NetworkDataTaskCurl::invokeDidReceiveResponse()
+@@ -319,6 +583,23 @@ void NetworkDataTaskCurl::invokeDidReceiveResponse()
              Ref download = Download::create(downloadManager, *m_pendingDownloadID, *this, *m_session, suggestedFilename());
              downloadManager->dataTaskBecameDownloadTask(*m_pendingDownloadID, download.copyRef());
              download->didCreateDestination(m_pendingDownloadLocation);
@@ -134350,7 +134413,7 @@ index 52b2e8fcbecc7505e701542515ea89c7102b989b..4b9c3f9e1332bf4618baa900dc51e065
              if (m_curlRequest)
                  m_curlRequest->completeDidReceiveResponse();
              break;
-@@ -330,6 +610,118 @@ void NetworkDataTaskCurl::invokeDidReceiveResponse()
+@@ -330,6 +611,118 @@ void NetworkDataTaskCurl::invokeDidReceiveResponse()
      });
  }
  
@@ -134469,7 +134532,7 @@ index 52b2e8fcbecc7505e701542515ea89c7102b989b..4b9c3f9e1332bf4618baa900dc51e065
  void NetworkDataTaskCurl::willPerformHTTPRedirection()
  {
      static const int maxRedirects = 20;
-@@ -346,6 +738,12 @@ void NetworkDataTaskCurl::willPerformHTTPRedirection()
+@@ -346,6 +739,12 @@ void NetworkDataTaskCurl::willPerformHTTPRedirection()
      }
  
      ResourceRequest request = m_firstRequest;
@@ -134482,7 +134545,7 @@ index 52b2e8fcbecc7505e701542515ea89c7102b989b..4b9c3f9e1332bf4618baa900dc51e065
      if (!redirectedURL.hasFragmentIdentifier() && request.url().hasFragmentIdentifier())
          redirectedURL.setFragmentIdentifier(request.url().fragmentIdentifier());
      request.setURL(WTF::move(redirectedURL));
-@@ -402,6 +800,14 @@ void NetworkDataTaskCurl::willPerformHTTPRedirection()
+@@ -402,6 +801,14 @@ void NetworkDataTaskCurl::willPerformHTTPRedirection()
          if (m_curlRequest)
              m_curlRequest->cancel();
  
@@ -134497,7 +134560,7 @@ index 52b2e8fcbecc7505e701542515ea89c7102b989b..4b9c3f9e1332bf4618baa900dc51e065
          auto requestCopy = newRequest;
          restrictRequestReferrerToOriginIfNeeded(requestCopy);
          m_curlRequest = createCurlRequest(WTF::move(requestCopy));
-@@ -409,6 +815,7 @@ void NetworkDataTaskCurl::willPerformHTTPRedirection()
+@@ -409,6 +816,7 @@ void NetworkDataTaskCurl::willPerformHTTPRedirection()
              m_curlRequest->setUserPass(m_initialCredential.user(), m_initialCredential.password());
              m_curlRequest->setAuthenticationScheme(ProtectionSpace::AuthenticationScheme::HTTPBasic);
          }
@@ -134505,7 +134568,7 @@ index 52b2e8fcbecc7505e701542515ea89c7102b989b..4b9c3f9e1332bf4618baa900dc51e065
  
          if (m_state != State::Suspended) {
              m_state = State::Suspended;
-@@ -489,8 +896,16 @@ void NetworkDataTaskCurl::tryProxyAuthentication(WebCore::AuthenticationChalleng
+@@ -489,8 +897,16 @@ void NetworkDataTaskCurl::tryProxyAuthentication(WebCore::AuthenticationChalleng
          }
  
          if (disposition == AuthenticationChallengeDisposition::UseCredential && !credential.isEmpty()) {
@@ -134524,7 +134587,7 @@ index 52b2e8fcbecc7505e701542515ea89c7102b989b..4b9c3f9e1332bf4618baa900dc51e065
  
              auto requestCredential = m_curlRequest ? Credential(m_curlRequest->user(), m_curlRequest->password(), CredentialPersistence::None) : Credential();
              restartWithCredential(challenge.protectionSpace(), requestCredential);
-@@ -501,6 +916,25 @@ void NetworkDataTaskCurl::tryProxyAuthentication(WebCore::AuthenticationChalleng
+@@ -501,6 +917,25 @@ void NetworkDataTaskCurl::tryProxyAuthentication(WebCore::AuthenticationChalleng
      });
  }
  
@@ -134550,7 +134613,7 @@ index 52b2e8fcbecc7505e701542515ea89c7102b989b..4b9c3f9e1332bf4618baa900dc51e065
  void NetworkDataTaskCurl::tryServerTrustEvaluation(AuthenticationChallenge&& challenge)
  {
      m_client->didReceiveChallenge(AuthenticationChallenge(challenge), NegotiatedLegacyTLS::No, [this, protectedThis = Ref { *this }, challenge](AuthenticationChallengeDisposition disposition, const Credential& credential) {
-@@ -523,14 +957,40 @@ void NetworkDataTaskCurl::restartWithCredential(const ProtectionSpace& protectio
+@@ -523,14 +958,40 @@ void NetworkDataTaskCurl::restartWithCredential(const ProtectionSpace& protectio
      ASSERT(m_curlRequest);
  
      auto previousRequest = m_curlRequest->resourceRequest();
@@ -134591,7 +134654,7 @@ index 52b2e8fcbecc7505e701542515ea89c7102b989b..4b9c3f9e1332bf4618baa900dc51e065
  
      if (m_state != State::Suspended) {
          m_state = State::Suspended;
-@@ -538,11 +998,72 @@ void NetworkDataTaskCurl::restartWithCredential(const ProtectionSpace& protectio
+@@ -538,11 +999,72 @@ void NetworkDataTaskCurl::restartWithCredential(const ProtectionSpace& protectio
      }
  }
  
@@ -134665,7 +134728,7 @@ index 52b2e8fcbecc7505e701542515ea89c7102b989b..4b9c3f9e1332bf4618baa900dc51e065
          if (!cookieHeaderField.isEmpty())
              request.addHTTPHeaderField(HTTPHeaderName::Cookie, cookieHeaderField);
      }
-@@ -552,14 +1073,66 @@ void NetworkDataTaskCurl::handleCookieHeaders(const WebCore::ResourceRequest& re
+@@ -552,14 +1074,77 @@ void NetworkDataTaskCurl::handleCookieHeaders(const WebCore::ResourceRequest& re
  {
      static constexpr auto setCookieHeader = "set-cookie: "_s;
  
@@ -134688,10 +134751,21 @@ index 52b2e8fcbecc7505e701542515ea89c7102b989b..4b9c3f9e1332bf4618baa900dc51e065
 +    bool checkedAlias = false;
 +#endif
      if (auto* storageSession = m_session->networkStorageSession()) {
++#if PLATFORM(HAIKU)
++        // The server's clock, which the cookies' Expires are times on (#489).
++        std::optional<WallTime> serverDate;
++        for (const auto& header : response.headers) {
++            if (header.startsWithIgnoringASCIICase("date:"_s)) {
++                serverDate = parseHTTPDate(header.substring(5).trim(deprecatedIsSpaceOrNewline));
++                break;
++            }
++        }
++#endif
          for (auto header : response.headers) {
              if (header.startsWithIgnoringASCIICase(setCookieHeader)) {
                  String setCookieString = header.right(header.length() - setCookieHeader.length());
 +#if PLATFORM(HAIKU)
++                setCookieString = CookieUtil::adjustExpiresToServerClock(setCookieString, serverDate);
 +                if (!maySetSameSiteCookies) {
 +                    auto cookie = CookieUtil::parseCookieHeader(setCookieString);
 +                    if (cookie && cookie->sameSite != Cookie::SameSitePolicy::None)
@@ -134732,7 +134806,7 @@ index 52b2e8fcbecc7505e701542515ea89c7102b989b..4b9c3f9e1332bf4618baa900dc51e065
  }
  
  void NetworkDataTaskCurl::blockCookies()
-@@ -572,12 +1145,22 @@ void NetworkDataTaskCurl::unblockCookies()
+@@ -572,12 +1157,22 @@ void NetworkDataTaskCurl::unblockCookies()
      m_blockingCookies = false;
  }
  
@@ -135418,10 +135492,10 @@ index 70c853b2ea04fd32cb024d10a3a1d57bc1430b42..314636a3353110426ff92f4b3953c492
  
  void NetworkStorageSession::setProxySettings(const CurlProxySettings& proxySettings)
 diff --git a/Source/WebKit/NetworkProcess/curl/WebSocketTaskCurl.cpp b/Source/WebKit/NetworkProcess/curl/WebSocketTaskCurl.cpp
-index 7e5950fd8a266c007da3c9004230035c29fdabd5..334a6552fd47164ffd8c9742524f54af777a9bd2 100644
+index 7e5950fd8a266c007da3c9004230035c29fdabd5..f7f74b6ba2fc3fb40931d583ba06f564ec9230cd 100644
 --- a/Source/WebKit/NetworkProcess/curl/WebSocketTaskCurl.cpp
 +++ b/Source/WebKit/NetworkProcess/curl/WebSocketTaskCurl.cpp
-@@ -31,7 +31,11 @@
+@@ -31,7 +31,12 @@
  #include "NetworkSessionCurl.h"
  #include "NetworkSocketChannel.h"
  #include <WebCore/AuthenticationChallenge.h>
@@ -135430,10 +135504,11 @@ index 7e5950fd8a266c007da3c9004230035c29fdabd5..334a6552fd47164ffd8c9742524f54af
 +#endif
  #include <WebCore/ClientOrigin.h>
 +#include <WebCore/CookieUtil.h>
++#include <WebCore/HTTPParsers.h>
  #include <WebCore/CurlStreamScheduler.h>
  #include <WebCore/WebSocketHandshake.h>
  #include <wtf/TZoneMallocInlines.h>
-@@ -40,14 +44,16 @@
+@@ -40,14 +45,16 @@
  namespace WebKit {
  WTF_MAKE_TZONE_ALLOCATED_IMPL(WebSocketTask);
  
@@ -135453,7 +135528,7 @@ index 7e5950fd8a266c007da3c9004230035c29fdabd5..334a6552fd47164ffd8c9742524f54af
      , m_request(request.isolatedCopy())
      , m_protocol(protocol)
      , m_scheduler(WebCore::CurlContext::singleton().streamScheduler())
-@@ -61,9 +67,45 @@ WebSocketTask::WebSocketTask(NetworkSocketChannel& channel, WebPageProxyIdentifi
+@@ -61,9 +68,45 @@ WebSocketTask::WebSocketTask(NetworkSocketChannel& channel, WebPageProxyIdentifi
      if (networkSession() && protect(NetworkProcess::singleton())->localhostAliasesForTesting().contains<StringViewHashTranslator>(m_request.url().host()))
          localhostAlias = WebCore::CurlStream::LocalhostAlias::Enable;
  
@@ -135500,7 +135575,7 @@ index 7e5950fd8a266c007da3c9004230035c29fdabd5..334a6552fd47164ffd8c9742524f54af
  WebSocketTask::~WebSocketTask()
  {
      destructStream();
-@@ -122,6 +164,14 @@ void WebSocketTask::didOpen(WebCore::CurlStreamID)
+@@ -122,6 +165,14 @@ void WebSocketTask::didOpen(WebCore::CurlStreamID)
  
      m_state = State::Handshaking;
  
@@ -135515,7 +135590,7 @@ index 7e5950fd8a266c007da3c9004230035c29fdabd5..334a6552fd47164ffd8c9742524f54af
      m_handshake = makeUnique<WebCore::WebSocketHandshake>(m_request.url(), m_protocol, m_request.httpUserAgent(), m_request.httpHeaderField(WebCore::HTTPHeaderName::Origin), m_request.allowCookies(), false);
      m_handshake->reset();
      m_handshake->addExtensionProcessor(m_deflateFramer.createExtensionProcessor());
-@@ -131,7 +181,19 @@ void WebSocketTask::didOpen(WebCore::CurlStreamID)
+@@ -131,7 +182,19 @@ void WebSocketTask::didOpen(WebCore::CurlStreamID)
      if (m_request.allowCookies()) {
          if (CheckedPtr storageSession = networkSession() ? networkSession()->networkStorageSession() : nullptr) {
              auto includeSecureCookies = m_request.url().protocolIs("wss"_s) ? WebCore::IncludeSecureCookies::Yes : WebCore::IncludeSecureCookies::No;
@@ -135536,7 +135611,7 @@ index 7e5950fd8a266c007da3c9004230035c29fdabd5..334a6552fd47164ffd8c9742524f54af
          }
      }
  
-@@ -271,13 +333,36 @@ void WebSocketTask::didFail(WebCore::CurlStreamID, CURLcode errorCode, WebCore::
+@@ -271,13 +334,36 @@ void WebSocketTask::didFail(WebCore::CurlStreamID, CURLcode errorCode, WebCore::
  
  void WebSocketTask::tryServerTrustEvaluation(WebCore::AuthenticationChallenge&& challenge, String&& errorReason)
  {
@@ -135573,11 +135648,14 @@ index 7e5950fd8a266c007da3c9004230035c29fdabd5..334a6552fd47164ffd8c9742524f54af
          } else
              didFail(WTF::move(errorReason));
      });
-@@ -326,6 +411,13 @@ std::expected<bool, String> WebSocketTask::validateOpeningHandshake()
+@@ -326,6 +412,16 @@ std::expected<bool, String> WebSocketTask::validateOpeningHandshake()
      }
  
      auto serverSetCookie = m_handshake->serverSetCookie();
 +#if PLATFORM(HAIKU)
++    // Expires read against the server's clock (#489).
++    if (!serverSetCookie.isEmpty())
++        serverSetCookie = WebCore::CookieUtil::adjustExpiresToServerClock(serverSetCookie, WebCore::parseHTTPDate(m_handshake->serverHandshakeResponse().httpHeaderField(WebCore::HTTPHeaderName::Date)));
 +    if (m_blockingCookies && !serverSetCookie.isEmpty()) {
 +        bool partitioned = false;
 +        if (!WebCore::CookieUtil::parseCookieHeader(serverSetCookie, &partitioned) || !partitioned)
