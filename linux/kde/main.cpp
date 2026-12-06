@@ -29,6 +29,8 @@
 #include <QVBoxLayout>
 
 #include <gio/gio.h>
+#include <glib-unix.h>
+#include <signal.h>
 
 #include <algorithm>
 #include <cstring>
@@ -139,6 +141,10 @@ void showPreferences(QWidget* parent)
     startingForm->addRow(QStringLiteral("Home page:"), home);
     startingForm->addRow(updateCheckBox(starting));
     layout->addWidget(starting);
+    auto* developer = new QGroupBox(QStringLiteral("Developer"), dialog);
+    auto* developerForm = new QFormLayout(developer);
+    developerForm->addRow(developerModeBox(developer));
+    layout->addWidget(developer);
 
     auto* browsing = new QGroupBox(QStringLiteral("Browsing"), dialog);
     auto* browsingForm = new QFormLayout(browsing);
@@ -354,6 +360,17 @@ int main(int argc, char** argv)
         openUrls(urls);
 
     QObject::connect(&app, &QCoreApplication::aboutToQuit, [] { Browser::shared().quit(); });
+    // Logging out (SIGTERM) or Ctrl+C quits as File › Quit does: the session
+    // is saved and what Preferences say to clear when Summit quits is
+    // cleared. (Qt's event loop here is GLib's.)
+    for (int signal : { SIGTERM, SIGINT, SIGHUP }) {
+        g_unix_signal_add(signal, [](gpointer) -> gboolean {
+            Browser::shared().quit();
+            QApplication::closeAllWindows();
+            QApplication::quit();
+            return G_SOURCE_CONTINUE;
+        }, nullptr);
+    }
     int status = app.exec();
     g_object_unref(application);
     return status;

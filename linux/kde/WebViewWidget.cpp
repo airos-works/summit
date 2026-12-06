@@ -301,6 +301,9 @@ static void sendEvent(WPEView* view, WPEEvent* event)
     summit::desktop::UpdateKeymapModifiers(wpe_view_get_display(view), wpe_event_get_modifiers(event));
     // chrome.idle: input is activity.
     summit::desktop::Browser::shared().extensions().noteUserActivity();
+    // A click or key press: the page's next download is the user's (#436).
+    if (auto type = wpe_event_get_event_type(event); type == WPE_EVENT_POINTER_DOWN || type == WPE_EVENT_KEYBOARD_KEY_DOWN)
+        summit::desktop::Browser::shared().noteUserGesture();
     wpe_view_event(view, event);
     wpe_event_unref(event);
 }

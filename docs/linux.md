@@ -109,6 +109,39 @@ hardware where the machine can:
 - **WebRTC** uses the same encoders and decoders, and PipeWire for cameras and
   screen sharing (through the desktop portal).
 
+## Privacy
+
+The protections are air/OS's, on the WPE engine (#483,
+`linux/common/Protections.cpp`, `Browser.cpp`): the built-in ad and tracker
+blocker, fingerprinting protection, link tracking protection (Brave's lists,
+fetched again weekly into `~/.local/share/summit/link-privacy`, the built-in
+copies until then), Global Privacy Control and hardened mode.
+
+- **The shield** (a button left of the bookmark star, with the count of
+  trackers and ads stopped on the page) opens a panel for the page's site, as
+  air/OS's: shields for this site (off: nothing blocked or changed there), the
+  blocker's level, fingerprinting protection, hiding cookie notices, removing
+  tracking parameters, hardened mode, "Stay signed in" (the site keeps its
+  cookies when Summit clears data as it quits) and **Forget This Site**
+  (its cookies, storage and cache, history, downloads list entries and every
+  choice the profile keeps for it; saved passwords stay). Changes are saved in
+  the profile (`siteShields` and the lists beside it) and the site's pages
+  load again. Private windows show the counts but their site's choices are
+  made in a normal window. Not on Linux yet: per-site cross-site cookies,
+  scripts and HTTPS-Only (the Linux engine has no per-site switch for them).
+- **Copy Clean Link** (page menu on GNOME, View menu on KDE, and on links'
+  context menu when the link has tracking parameters) copies the address
+  without them.
+- **When Summit quits, clear** (Preferences › Privacy): history, cookies and
+  website data, cache, the downloads list. Quitting waits up to two seconds for
+  the network process; what it could not finish is cleared at the next start
+  (`clear-on-quit.json`). Logging out (SIGTERM), SIGINT and SIGHUP quit as Quit
+  does.
+- **Click to load** (#469): embedded YouTube, Vimeo, X, Facebook, Instagram
+  and TikTok players and posts are stopped and replaced by air/OS's
+  placeholder (`kEmbedsScript`, in a script world of Summit's own), with Load
+  and Always for this site; Preferences › Privacy has the switch.
+
 ## Downloads
 
 Downloads go to the desktop's Downloads folder (`XDG_DOWNLOAD_DIR`). The
@@ -119,6 +152,15 @@ file or show it in the file manager. The list is kept in
 `~/.local/share/summit/downloads.json` in air/OS's format, without private
 windows' downloads. The engine cannot continue a download of an earlier run,
 so one that Summit's quitting cut off comes back as failed, to be tried again.
+
+As on air/OS (#436): a page's second download without a click or key press in
+between (a typed address counts as one) waits for "SITE wants to download
+multiple files" (Allow: this one and the site's next ones until Summit quits);
+opening a program, script, package or web page from the list asks first and
+names the site it came from; a finished file of a normal window gets the
+`user.xdg.origin.url` and `user.xdg.referrer.url` attributes that file
+managers show (Preferences' `recordDownloadOrigin`); file names lose bidi
+controls, leading dots and trailing dots and spaces.
 
 ## Extensions
 
@@ -138,6 +180,15 @@ private windows" in the list see their tabs (as incognito) and may open private
 windows; the others do not. `SUMMIT_EXTENSIONS_DEBUG=1` logs the engine's
 messages.
 
+- Safety (#443, #447), as on air/OS: a package neither the Chrome Web Store
+  (its publisher proof) nor Mozilla signed installs only with Preferences ›
+  General › Developer › "Extension developer mode" on. The list of malicious
+  extensions (`core/ExtensionBlocklist`) is fetched once a day into
+  `~/.local/share/summit/extensions/blocklist.txt`; a listed extension is not
+  installed, and an installed one is turned off with a desktop notification
+  and the reason in the extension list. Linux's list has no on/off switch yet,
+  so it cannot be turned on again there; it can be removed. Not on Linux yet:
+  per-site access choices (#446).
 - Native messaging: a host's manifest is looked for in
   `~/.config/summit/NativeMessagingHosts` and `/etc/summit/native-messaging-hosts`
   (either format), then where Chrome and Chromium look for a Chrome package
@@ -171,7 +222,7 @@ gets `/dev/nvidia-uvm`, for CUDA (video decoding).
 
 Hardened mode (#456, `hardening.md`) is WebKit's Lockdown Mode, as on air/OS:
 Preferences › Privacy › "Hardened mode for every site", and "Hardened Mode
-for This Site" in the page menu (GNOME) or the View menu (KDE), which turns it
+for This Site" in the page menu (GNOME), the View menu (KDE) and the shield panel, which turns it
 on for a site or, when it is on everywhere, off. The choices are the profile's
 (`hardenedEverywhere`, `siteShields`); private windows follow them but cannot
 change a site's. `linux/common/Browser.cpp` gives them to both network sessions

@@ -4,8 +4,10 @@
 #include "common/Browser.h"
 #include "core/DownloadText.h"
 #include "core/LoadError.h"
+#include "core/Address.h"
 
 #include <gio/gio.h>
+#include <sys/xattr.h>
 
 #include <algorithm>
 #include <ctime>
@@ -135,6 +137,10 @@ void Downloads::track(WebKitDownload* download, bool isPrivate)
         const char* uri = webkit_uri_request_get_uri(request);
         item->record.url = item->record.requestURL = uri ? uri : "";
     }
+    if (auto* view = webkit_download_get_web_view(download); view && !isPrivate) {
+        const char* page = webkit_web_view_get_uri(view);
+        item->referrer = page ? page : "";
+    }
     item->record.started = Now();
     item->sampleTime = NowMs();
 
@@ -217,6 +223,25 @@ void Downloads::finish(Item& item)
     }
     item.record.finished = Now();
     item.rate = 0;
+    // Where the file came from (#436), as Chrome and Firefox record it on
+    // Linux (the freedesktop.org xattr names file managers show): normal
+    // windows only, unless Preferences turned it off.
+    if (item.record.state == State::Succeeded && !item.isPrivate && fBrowser.profile().recordDownloadOrigin && !item.record.path.empty()) {
+        auto plain = [](const std::string& url) {
+            if (url.rfind("https://", 0) && url.rfind("http://", 0))
+                return std::string();
+            // Without user name and password.
+            const size_t start = url.find("//") + 2;
+            const size_t end = url.find_first_of("/?#", start);
+            const size_t at = url.rfind('@', end == std::string::npos ? url.size() : end);
+            return at != std::string::npos && at >= start ? url.substr(0, start) + url.substr(at + 1) : url;
+        };
+        const std::string origin = plain(item.record.url), referrer = plain(item.referrer);
+        if (!origin.empty())
+            setxattr(item.record.path.c_str(), "user.xdg.origin.url", origin.data(), origin.size(), 0);
+        if (!referrer.empty())
+            setxattr(item.record.path.c_str(), "user.xdg.referrer.url", referrer.data(), referrer.size(), 0);
+    }
     report(item, "finished");
     g_signal_handlers_disconnect_by_data(item.download, this);
     g_object_unref(item.download);
@@ -278,10 +303,29 @@ void Downloads::open(uint64_t id)
     auto* item = findItem(id);
     if (!item || item->record.state != State::Succeeded || item->record.path.empty())
         return;
-    gchar* uri = g_filename_to_uri(item->record.path.c_str(), nullptr, nullptr);
-    if (uri)
-        g_app_info_launch_default_for_uri(uri, nullptr, nullptr);
-    g_free(uri);
+    auto launch = [path = item->record.path] {
+        gchar* uri = g_filename_to_uri(path.c_str(), nullptr, nullptr);
+        if (uri)
+            g_app_info_launch_default_for_uri(uri, nullptr, nullptr);
+        g_free(uri);
+    };
+    // Programs, scripts, packages and web pages ask first, naming the site
+    // (#436, as Chrome and Firefox warn on dangerous types).
+    Window* window = fBrowser.focusedWindow();
+    if (!summit::RiskyToOpen(item->record.filename.empty() ? item->record.path : item->record.filename) || !window || !window->delegate()) {
+        launch();
+        return;
+    }
+    std::string site = summit::AddressHost(item->record.url);
+    if (site.empty())
+        site = "an unknown site";
+    const std::string name = std::filesystem::path(item->record.path).filename().string();
+    window->delegate()->confirm("Open “" + name + "”?",
+        "It came from " + site + ". Files like this can run programs, install software or open as a local web page. "
+        "Open it only if you trust where it came from.", "Open", [launch](bool open) {
+            if (open)
+                launch();
+        });
 }
 
 void Downloads::show(uint64_t id)

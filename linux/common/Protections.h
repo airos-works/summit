@@ -3,7 +3,8 @@
 // core/ContentBlockerService over the engine's webkit_summit_content_blocker_*,
 // as Android's ContentBlockerJni.cpp), fingerprinting protection (#322, #323:
 // webkit_summit_fingerprinting_*), and link tracking protection (#324, #326:
-// core/LinkPrivacy's rules applied to the tabs' navigations).
+// core/LinkPrivacy's rules applied to the tabs' navigations, Brave's lists
+// updated weekly as air/OS's LinkPrivacyService does).
 #pragma once
 
 #include <wpe/webkit.h>
@@ -48,10 +49,25 @@ public:
     std::optional<std::string> filterNavigation(const std::string& url, const std::string& source, bool isPrivate) const;
     // Copy Clean Link.
     std::string cleanForSharing(const std::string& url) const;
+    // A site's shield choices changed (or were forgotten): the engine gets
+    // them for its next pages.
+    void siteChanged(const std::string& site);
+    // A tab's page was made: click-to-load placeholders for the embedded
+    // players and posts the "summit-embeds" list stops (#469).
+    void pageCreated(WebKitWebView*);
 
 private:
+    void loadLinkRules();
+    void scheduleLinkListUpdate(unsigned seconds);
+    void updateLinkLists();
+    static void embedsMessage(WebKitUserContentManager*, JSCValue*, WebKitScriptMessageReply*, gpointer self);
+    static void protectionEvent(guint64 page, const char* kind, const char* url, const char* list, const char* type, const char* cname,
+        const char* pageURL, gpointer self);
+
     Browser& fBrowser;
     std::shared_ptr<summit::linkprivacy::Rules> fRules;
+    std::filesystem::path fLinkListDirectory;
+    guint fLinkListSource = 0;
     bool fStarted = false;
 };
 

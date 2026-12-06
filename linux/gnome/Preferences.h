@@ -8,6 +8,8 @@ namespace summit::gnome {
 
 // Protections and History and Data groups, on the Privacy page.
 void AddProtectionPreferences(AdwPreferencesPage* privacy);
+// Preferences › General › Developer: extension developer mode (#443).
+void AddDeveloperPreferences(AdwPreferencesPage*);
 void AddSitePermissionsPage(AdwPreferencesDialog*);
 void AddNetworkPage(AdwPreferencesDialog*);
 void AddUpdateCheckRow(AdwPreferencesGroup*);

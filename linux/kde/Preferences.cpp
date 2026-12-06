@@ -4,6 +4,7 @@
 #include "BrowserWindow.h"
 
 #include "core/Address.h"
+#include "core/ContentBlockerService.h"
 #include "core/NetworkSettings.h"
 #include "core/Profile.h"
 
@@ -83,6 +84,14 @@ QWidget* protectionPreferences(QWidget* parent)
         Browser::shared().saveSoon();
     });
     form->addRow(QStringLiteral("Block trackers and ads:"), blocking);
+    // Click to load (#469): the blocker stops embedded players and posts
+    // and the page shows a placeholder.
+    auto* embeds = new QCheckBox(QStringLiteral("Click to load embedded videos and posts"), group);
+    embeds->setToolTip(QStringLiteral("YouTube, Vimeo, X, Facebook, Instagram and TikTok players and posts load when you click their "
+                                      "placeholder, so those sites do not learn which pages you read."));
+    embeds->setChecked(summit::ContentBlockerService::Shared().SwitchOn("embeds"));
+    QObject::connect(embeds, &QCheckBox::toggled, group, [](bool on) { summit::ContentBlockerService::Shared().SetSwitch("embeds", on); });
+    form->addRow(embeds);
     form->addRow(flagBox(group, "Protect against fingerprinting",
         "Pages read canvas, WebGL and audio with a little noise, and see fewer details of this computer.",
         &summit::Profile::fingerprintingProtection));
@@ -101,7 +110,39 @@ QWidget* protectionPreferences(QWidget* parent)
     auto* clear = new QPushButton(QStringLiteral("Clear History and Website Data…"), group);
     QObject::connect(clear, &QPushButton::clicked, group, [group] { showClearDataDialog(group->window()); });
     form->addRow(clear);
+    // When Summit quits, clear (#328): sites kept signed in (the shield's
+    // "Stay signed in") keep their cookies and data.
+    auto* quit = new QWidget(group);
+    auto* quitLayout = new QVBoxLayout(quit);
+    quitLayout->setContentsMargins(0, 0, 0, 0);
+    static const std::pair<const char*, const char*> kinds[] = { { "history", "Browsing history" },
+        { "cookies", "Cookies and website data (sites you stay signed in to keep theirs)" }, { "cache", "Cached pages and images" },
+        { "downloads", "The downloads list" } };
+    for (const auto& [kind, title] : kinds) {
+        auto* box = new QCheckBox(QString::fromUtf8(title), quit);
+        box->setChecked(profile.clearOnQuit.contains(kind));
+        const char* name = kind;
+        QObject::connect(box, &QCheckBox::toggled, quit, [name](bool on) {
+            auto& choices = Browser::shared().profile().clearOnQuit;
+            if (on)
+                choices.insert(name);
+            else
+                choices.erase(name);
+            Browser::shared().saveSoon();
+        });
+        quitLayout->addWidget(box);
+    }
+    form->addRow(QStringLiteral("When Summit quits, clear:"), quit);
     return group;
+}
+
+QCheckBox* developerModeBox(QWidget* parent)
+{
+    // #443: packages no store signed (a folder, a ZIP file, a package sent
+    // by someone) install only with this on.
+    return flagBox(parent, "Extension developer mode: install extensions no store has signed",
+        "Install extensions that neither the Chrome Web Store nor Mozilla has signed. Only for extensions you trust.",
+        &summit::Profile::extensionDeveloperMode);
 }
 
 QWidget* sitePermissionsPage(QWidget* parent)

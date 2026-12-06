@@ -5,6 +5,7 @@
 
 #include "common/Browser.h"
 #include "core/Address.h"
+#include "core/ContentBlockerService.h"
 #include "core/NetworkSettings.h"
 #include "core/Profile.h"
 
@@ -157,6 +158,17 @@ void AddProtectionPreferences(AdwPreferencesPage* privacy)
     })), nullptr);
     adw_preferences_group_add(ADW_PREFERENCES_GROUP(group), blocking);
 
+    // Click to load (#469): the blocker stops embedded players and posts
+    // and the page shows a placeholder.
+    auto* embeds = adw_switch_row_new();
+    adw_preferences_row_set_title(ADW_PREFERENCES_ROW(embeds), "Click to load embedded videos and posts");
+    adw_action_row_set_subtitle(ADW_ACTION_ROW(embeds), "YouTube, Vimeo, X, Facebook, Instagram and TikTok players and posts "
+        "load when you click their placeholder, so those sites do not learn which pages you read.");
+    adw_switch_row_set_active(ADW_SWITCH_ROW(embeds), summit::ContentBlockerService::Shared().SwitchOn("embeds"));
+    g_signal_connect(embeds, "notify::active", G_CALLBACK(+[](AdwSwitchRow* row, GParamSpec*, gpointer) {
+        summit::ContentBlockerService::Shared().SetSwitch("embeds", adw_switch_row_get_active(row));
+    }), nullptr);
+    adw_preferences_group_add(ADW_PREFERENCES_GROUP(group), embeds);
     AddSwitch(ADW_PREFERENCES_GROUP(group), "Protect against fingerprinting",
         "Pages read canvas, WebGL and audio with a little noise, and see fewer details of this computer.", &Profile::fingerprintingProtection);
     AddSwitch(ADW_PREFERENCES_GROUP(group), "Remove tracking parameters from links",
@@ -184,7 +196,42 @@ void AddProtectionPreferences(AdwPreferencesPage* privacy)
         ShowClearDataDialog(GTK_WIDGET(row));
     }), nullptr);
     adw_preferences_group_add(ADW_PREFERENCES_GROUP(data), clear);
+
+    // When Summit quits, clear (#328): sites kept signed in (the shield's
+    // "Stay signed in") keep their cookies and data.
+    auto* quit = adw_expander_row_new();
+    adw_preferences_row_set_title(ADW_PREFERENCES_ROW(quit), "When Summit quits, clear");
+    adw_expander_row_set_subtitle(ADW_EXPANDER_ROW(quit), "Sites you stay signed in to (the shield) keep their cookies.");
+    static const std::pair<const char*, const char*> kinds[] = { { "history", "Browsing history" },
+        { "cookies", "Cookies and website data" }, { "cache", "Cached pages and images" }, { "downloads", "The downloads list" } };
+    for (const auto& [kind, title] : kinds) {
+        auto* row = adw_switch_row_new();
+        adw_preferences_row_set_title(ADW_PREFERENCES_ROW(row), title);
+        adw_switch_row_set_active(ADW_SWITCH_ROW(row), profile.clearOnQuit.contains(kind));
+        g_signal_connect(row, "notify::active", G_CALLBACK(+[](AdwSwitchRow* row, GParamSpec*, gpointer kind) {
+            auto& choices = Browser::shared().profile().clearOnQuit;
+            if (adw_switch_row_get_active(row))
+                choices.insert(static_cast<const char*>(kind));
+            else
+                choices.erase(static_cast<const char*>(kind));
+            Browser::shared().saveSoon();
+        }), const_cast<char*>(kind));
+        adw_expander_row_add_row(ADW_EXPANDER_ROW(quit), row);
+    }
+    adw_preferences_group_add(ADW_PREFERENCES_GROUP(data), quit);
     adw_preferences_page_add(privacy, ADW_PREFERENCES_GROUP(data));
+}
+
+void AddDeveloperPreferences(AdwPreferencesPage* page)
+{
+    auto* group = adw_preferences_group_new();
+    adw_preferences_group_set_title(ADW_PREFERENCES_GROUP(group), "Developer");
+    // #443: packages no store signed (a folder, a ZIP file, a package sent
+    // by someone) install only with this on.
+    AddSwitch(ADW_PREFERENCES_GROUP(group), "Extension developer mode",
+        "Install extensions that neither the Chrome Web Store nor Mozilla has signed. Only for extensions you trust.",
+        &Profile::extensionDeveloperMode);
+    adw_preferences_page_add(page, ADW_PREFERENCES_GROUP(group));
 }
 
 void AddSitePermissionsPage(AdwPreferencesDialog* dialog)

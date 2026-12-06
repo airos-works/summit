@@ -79,6 +79,10 @@ private:
     void installExtensionActions();
     void fillExtensionsList();
     void toast(const std::string&, int seconds = 4);
+    // The shield (BrowserWindowShield.cpp, #483).
+    GtkWidget* buildShieldButton();
+    GtkWidget* buildShieldPanel();
+    void updateShield();
     // Downloads (BrowserWindowDownloads.cpp).
     GtkWidget* buildDownloadsButton();
     void fillDownloads();
@@ -111,6 +115,9 @@ private:
     GtkWidget* fExtensionsDialog = nullptr; // AdwDialog
     GtkWidget* fExtensionsPage = nullptr; // AdwPreferencesPage
     GtkWidget* fExtensionsGroup = nullptr; // AdwPreferencesGroup
+    GtkWidget* fShield = nullptr; // GtkMenuButton
+    GtkWidget* fShieldIcon = nullptr;
+    GtkWidget* fShieldCount = nullptr;
     GtkWidget* fDownloadsButton = nullptr; // GtkMenuButton
     GtkWidget* fDownloadsList = nullptr; // GtkListBox in its popover
 };

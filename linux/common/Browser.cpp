@@ -5,6 +5,8 @@
 
 #include "core/Address.h"
 #include "core/LoadError.h"
+#include "core/DownloadText.h"
+#include "core/PrivacyStats.h"
 #include "core/Suggest.h"
 #include "core/UpdateCheck.h"
 #include "core/UserAgent.h"
@@ -16,11 +18,15 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <nlohmann/json.hpp>
+
 #include <algorithm>
 #include <tuple>
 #include <cmath>
 #include <cstring>
 #include <ctime>
+#include <fstream>
+#include <sstream>
 
 // The engine's hardened mode (#456, Platform/summit/SummitFingerprintingWPE.cpp).
 extern "C" void webkit_summit_hardened_set_site_policy(WebKitNetworkSession*, const char* site, gint32 value);
@@ -39,6 +45,47 @@ int64_t NowSeconds()
 int64_t NowMs()
 {
     return g_get_monotonic_time() / 1000;
+}
+
+// The engine's types for clearing (Clear History and Website Data, clear on quit).
+unsigned DataTypes(bool cookies, bool cache)
+{
+    unsigned types = 0;
+    if (cookies)
+        types |= WEBKIT_WEBSITE_DATA_COOKIES | WEBKIT_WEBSITE_DATA_LOCAL_STORAGE | WEBKIT_WEBSITE_DATA_SESSION_STORAGE
+            | WEBKIT_WEBSITE_DATA_INDEXEDDB_DATABASES | WEBKIT_WEBSITE_DATA_SERVICE_WORKER_REGISTRATIONS | WEBKIT_WEBSITE_DATA_DOM_CACHE
+            | WEBKIT_WEBSITE_DATA_HSTS_CACHE | WEBKIT_WEBSITE_DATA_ITP | WEBKIT_WEBSITE_DATA_DEVICE_ID_HASH_SALT;
+    if (cache)
+        types |= WEBKIT_WEBSITE_DATA_MEMORY_CACHE | WEBKIT_WEBSITE_DATA_DISK_CACHE | WEBKIT_WEBSITE_DATA_OFFLINE_APPLICATION_CACHE;
+    return types;
+}
+
+// A downloaded file's name (#436): no bidi controls (which can make
+// "exe.fdp" read as "pdf.exe"), no folder separators, no leading dots
+// (hidden files) and no trailing dots or spaces.
+std::string SafeFileName(const std::string& suggested)
+{
+    std::string name;
+    for (size_t i = 0; i < suggested.size(); ++i) {
+        const auto c = static_cast<unsigned char>(suggested[i]);
+        if (c == 0xE2 && i + 2 < suggested.size()) {
+            const auto b = static_cast<unsigned char>(suggested[i + 1]), d = static_cast<unsigned char>(suggested[i + 2]);
+            // U+200E, U+200F, U+202A-U+202E, U+2066-U+2069.
+            if ((b == 0x80 && (d == 0x8E || d == 0x8F || (d >= 0xAA && d <= 0xAE))) || (b == 0x81 && d >= 0xA6 && d <= 0xA9)) {
+                i += 2;
+                continue;
+            }
+        }
+        if (c == 0xD8 && i + 1 < suggested.size() && static_cast<unsigned char>(suggested[i + 1]) == 0x9C) { // U+061C
+            ++i;
+            continue;
+        }
+        name += (c == '/' || c < 0x20) ? '_' : static_cast<char>(c);
+    }
+    const size_t start = name.find_first_not_of(". ");
+    const size_t end = name.find_last_not_of(". ");
+    name = start == std::string::npos ? std::string() : name.substr(start, end - start + 1);
+    return name.empty() ? std::string("download") : name;
 }
 
 std::filesystem::path XdgDirectory(const char* base)
@@ -271,6 +318,8 @@ void Window::go(const std::string& text, Tab* target)
     if (url.empty())
         return;
     Tab& tab = target ? *target : (fSelected ? *fSelected : newTab(url));
+    // A typed address is the user's: a download it starts is not the page's.
+    fBrowser->noteUserGesture();
     fBrowser->navigate(tab, url);
 }
 
@@ -396,6 +445,8 @@ std::string Browser::open(WPEDisplay* display)
     fExtensions->start(session(false), fDataDir / "extensions" / "storage", fDataDir / "extensions" / "catalog");
     // Preferences' proxy unless an extension sets one (#484).
     fExtensions->reapplyProxy();
+    // What the last quit could not finish clearing (#328).
+    resumeQuitClearing();
     checkForUpdates();
     return load.error.empty() || load.writable ? std::string() : load.error;
 }
@@ -425,13 +476,17 @@ WebKitNetworkSession* Browser::session(bool isPrivate)
         if (fProtections)
             fProtections->sessionCreated(session);
         g_signal_connect(session, "download-started", G_CALLBACK((+[](WebKitNetworkSession* session, WebKitDownload* download, Browser* browser) {
+            if (browser->holdDownload(download)) {
+                webkit_download_cancel(download);
+                return;
+            }
             g_signal_connect(download, "decide-destination", G_CALLBACK((+[](WebKitDownload* download, const char* suggested, Browser* browser) -> gboolean {
                 std::filesystem::path dir = browser->downloadDirectory();
                 // A new account may have no Downloads folder yet: WebKit
                 // fails the download rather than make it.
                 std::error_code ignored;
                 std::filesystem::create_directories(dir, ignored);
-                std::string name = suggested && *suggested ? suggested : "download";
+                std::string name = SafeFileName(suggested ? suggested : "");
                 // Never over an existing file: "name (2).ext".
                 std::filesystem::path target = dir / name;
                 std::filesystem::path stem = std::filesystem::path(name).stem(), extension = std::filesystem::path(name).extension();
@@ -551,6 +606,7 @@ void Browser::quit()
     }
     saveSession();
     fQuitting = true;
+    clearOnQuit();
 }
 
 Window& Browser::newWindow(bool isPrivate, WindowDelegate* delegate)
@@ -1352,6 +1408,7 @@ void Browser::handlePermission(Tab& tab, WebKitPermissionRequest* request)
 void Browser::configurePage(Tab& tab)
 {
     auto* view = tab.fView;
+    fProtections->pageCreated(view);
     auto connect = [&](const char* signal, GCallback callback) {
         tab.fSignals.push_back(g_signal_connect(view, signal, callback, &tab));
     };
@@ -1363,7 +1420,8 @@ void Browser::configurePage(Tab& tab)
         case WEBKIT_LOAD_STARTED:
             tab->fLoading = true;
             tab->fCrashed = false;
-            changes |= CrashedChanged;
+            tab->fProtections.Clear();
+            changes |= CrashedChanged | ProtectionsChanged;
             break;
         case WEBKIT_LOAD_COMMITTED: {
             GTlsCertificate* certificate = nullptr;
@@ -1624,13 +1682,7 @@ void Browser::clearBrowsingData(int64_t since, const ClearChoices& choices, std:
     }
     if (choices.downloads)
         fDownloads->clear();
-    unsigned types = 0;
-    if (choices.cookies)
-        types |= WEBKIT_WEBSITE_DATA_COOKIES | WEBKIT_WEBSITE_DATA_LOCAL_STORAGE | WEBKIT_WEBSITE_DATA_SESSION_STORAGE
-            | WEBKIT_WEBSITE_DATA_INDEXEDDB_DATABASES | WEBKIT_WEBSITE_DATA_SERVICE_WORKER_REGISTRATIONS | WEBKIT_WEBSITE_DATA_DOM_CACHE
-            | WEBKIT_WEBSITE_DATA_HSTS_CACHE | WEBKIT_WEBSITE_DATA_ITP | WEBKIT_WEBSITE_DATA_DEVICE_ID_HASH_SALT;
-    if (choices.cache)
-        types |= WEBKIT_WEBSITE_DATA_MEMORY_CACHE | WEBKIT_WEBSITE_DATA_DISK_CACHE | WEBKIT_WEBSITE_DATA_OFFLINE_APPLICATION_CACHE;
+    const unsigned types = DataTypes(choices.cookies, choices.cache);
     if (!types) {
         if (done)
             done({ });
@@ -1682,6 +1734,269 @@ void Browser::removeAllSavedPermissions()
     for (const auto& saved : savedPermissions())
         fProfile.SetSitePermission(saved.permission, saved.origin, std::nullopt);
     saveSoon();
+}
+
+// ---------------------------------------------------------------- shields, forgetting (#483)
+
+std::string Browser::shieldSite(const Tab& tab)
+{
+    if (tab.fUrl.rfind("http://", 0) && tab.fUrl.rfind("https://", 0))
+        return { };
+    return summit::CrossSiteCookieSite(tab.fUrl);
+}
+
+bool Browser::shieldEditable(const Tab& tab) const
+{
+    return !tab.fPrivate && !shieldSite(tab).empty();
+}
+
+void Browser::changeShield(Tab& tab, const std::string& permission, int32_t state)
+{
+    if (!shieldEditable(tab))
+        return;
+    const std::string site = shieldSite(tab);
+    auto choices = fProfile.ShieldChoices(site);
+    if (!summit::ApplyShieldChange(choices, permission, state) || !fProfile.SetShieldChoices(site, choices))
+        return;
+    fProtections->siteChanged(site);
+    applyHardened();
+    saveSoon();
+    // Its pages load again with the change (the blocker's lists, hardened
+    // mode and fingerprinting are decided as a page loads).
+    for (auto& window : fWindows) {
+        for (auto& other : window->tabs()) {
+            if (!other->fPrivate && shieldSite(*other) == site && other->fView)
+                reload(*other);
+        }
+    }
+}
+
+void Browser::clearWebsiteData(unsigned types, std::set<std::string> kept, std::vector<std::string> sites, std::function<void()> done)
+{
+    auto* manager = webkit_network_session_get_website_data_manager(session(false));
+    auto* callback = new std::function<void()>(std::move(done));
+    auto finished = [](GObject* object, GAsyncResult* result, gpointer data) {
+        std::unique_ptr<std::function<void()>> done(static_cast<std::function<void()>*>(data));
+        GError* error = nullptr;
+        if (!webkit_website_data_manager_clear_finish(WEBKIT_WEBSITE_DATA_MANAGER(object), result, &error) && error)
+            g_warning("Summit: clearing website data: %s", error->message);
+        g_clear_error(&error);
+        if (*done)
+            (*done)();
+    };
+    if (sites.empty() && kept.empty()) {
+        webkit_website_data_manager_clear(manager, static_cast<WebKitWebsiteDataTypes>(types), 0, nullptr, finished, callback);
+        return;
+    }
+    // Only some sites (forgotten), or all but some (kept signed in): which
+    // have data first, by registrable domain.
+    struct Request {
+        unsigned types;
+        std::set<std::string> kept, sites;
+        std::function<void()>* done;
+    };
+    auto* request = new Request { types, std::move(kept), { sites.begin(), sites.end() }, callback };
+    webkit_website_data_manager_fetch(manager, static_cast<WebKitWebsiteDataTypes>(types), nullptr,
+        [](GObject* object, GAsyncResult* result, gpointer data) {
+            std::unique_ptr<Request> request(static_cast<Request*>(data));
+            auto* manager = WEBKIT_WEBSITE_DATA_MANAGER(object);
+            GList* all = webkit_website_data_manager_fetch_finish(manager, result, nullptr);
+            GList* chosen = nullptr;
+            for (GList* item = all; item; item = item->next) {
+                auto* data = static_cast<WebKitWebsiteData*>(item->data);
+                const char* name = webkit_website_data_get_name(data);
+                const std::string site = summit::RegistrableDomain(name ? name : "");
+                const bool remove = request->sites.empty() ? !request->kept.contains(site) : request->sites.contains(site);
+                if (remove)
+                    chosen = g_list_prepend(chosen, data);
+            }
+            if (!chosen) {
+                g_list_free_full(all, reinterpret_cast<GDestroyNotify>(webkit_website_data_unref));
+                std::unique_ptr<std::function<void()>> done(request->done);
+                if (*done)
+                    (*done)();
+                return;
+            }
+            webkit_website_data_manager_remove(manager, static_cast<WebKitWebsiteDataTypes>(request->types), chosen, nullptr,
+                [](GObject* object, GAsyncResult* result, gpointer data) {
+                    std::unique_ptr<std::function<void()>> done(static_cast<std::function<void()>*>(data));
+                    GError* error = nullptr;
+                    if (!webkit_website_data_manager_remove_finish(WEBKIT_WEBSITE_DATA_MANAGER(object), result, &error) && error)
+                        g_warning("Summit: removing website data: %s", error->message);
+                    g_clear_error(&error);
+                    if (*done)
+                        (*done)();
+                }, request->done);
+            g_list_free(chosen);
+            g_list_free_full(all, reinterpret_cast<GDestroyNotify>(webkit_website_data_unref));
+        }, request);
+}
+
+void Browser::forgetSite(const std::string& site)
+{
+    if (site.empty())
+        return;
+    clearWebsiteData(WEBKIT_WEBSITE_DATA_ALL, { }, { site }, nullptr);
+    // Its history and everything the profile keeps about it, also in the
+    // profile's backup copies; certificate exceptions too.
+    auto forget = [site](summit::Profile& profile) {
+        profile.ForgetSiteHistory(site);
+        profile.ForgetSite(site);
+        std::erase_if(profile.trustedCertificates, [&](const auto& certificate) { return summit::RegistrableDomain(certificate.host) == site; });
+    };
+    forget(fProfile);
+    summit::Profile::ScrubBackups(fProfilePath, forget);
+    std::erase_if(fClosed, [&](ClosedSession& closed) {
+        std::erase_if(closed.tabs, [&](const summit::PageRecord& page) { return summit::RegistrableDomain(page.url) == site; });
+        return closed.tabs.empty();
+    });
+    std::vector<uint64_t> downloads;
+    for (const auto& item : fDownloads->items()) {
+        if (item->record.state != summit::DownloadStatus::State::Active
+            && (summit::RegistrableDomain(item->record.url) == site || summit::RegistrableDomain(item->record.requestURL) == site))
+            downloads.push_back(item->id);
+    }
+    for (uint64_t id : downloads)
+        fDownloads->remove(id);
+    fDownloadSites.erase(site);
+    fProtections->siteChanged(site);
+    applyHardened();
+    saveProfile();
+    for (auto& window : fWindows) {
+        for (auto& tab : window->tabs()) {
+            if (!tab->fPrivate && shieldSite(*tab) == site && tab->fView)
+                reload(*tab);
+        }
+    }
+}
+
+void Browser::clearOnQuit()
+{
+    if (fQuitCleared)
+        return;
+    fQuitCleared = true;
+    const auto choices = fProfile.clearOnQuit;
+    if (choices.empty())
+        return;
+    if (choices.contains("history")) {
+        fProfile.ForgetVisitsSince(0);
+        summit::Profile::ScrubBackups(fProfilePath, [](summit::Profile& profile) { profile.ForgetVisitsSince(0); });
+        fClosed.clear();
+    }
+    if (choices.contains("downloads"))
+        fDownloads->clear();
+    saveProfile();
+    const unsigned types = DataTypes(choices.contains("cookies"), choices.contains("cache"));
+    if (!types)
+        return;
+    // Sites kept signed in keep their cookies and data.
+    std::set<std::string> kept;
+    for (const auto& [site, shields] : fProfile.siteShields) {
+        if (shields.keepSignedIn)
+            kept.insert(site);
+    }
+    // Written first: what the engine has not finished when Summit is gone
+    // is cleared at the next start.
+    const auto pending = fConfigDir / "clear-on-quit.json";
+    {
+        std::ofstream file(pending, std::ios::binary | std::ios::trunc);
+        file << nlohmann::json { { "types", types }, { "kept", kept } }.dump();
+    }
+    auto finished = std::make_shared<bool>(false);
+    clearWebsiteData(types, kept, { }, [finished, pending] {
+        *finished = true;
+        std::error_code ignored;
+        std::filesystem::remove(pending, ignored);
+    });
+    // Up to two seconds for the network process.
+    const int64_t deadline = NowMs() + 2000;
+    while (!*finished && NowMs() < deadline) {
+        if (!g_main_context_iteration(nullptr, FALSE))
+            g_usleep(5000);
+    }
+    if (!*finished)
+        g_message("Summit: website data is cleared at the next start");
+}
+
+void Browser::resumeQuitClearing()
+{
+    const auto pending = fConfigDir / "clear-on-quit.json";
+    std::ifstream file(pending, std::ios::binary);
+    if (!file)
+        return;
+    std::stringstream text;
+    text << file.rdbuf();
+    auto json = nlohmann::json::parse(text.str(), nullptr, false);
+    const unsigned types = json.is_object() ? json.value("types", 0u) & static_cast<unsigned>(WEBKIT_WEBSITE_DATA_ALL) : 0u;
+    std::set<std::string> kept;
+    if (json.is_object() && json.contains("kept") && json["kept"].is_array()) {
+        for (const auto& site : json["kept"])
+            if (site.is_string())
+                kept.insert(site.get<std::string>());
+    }
+    if (!types) {
+        std::error_code ignored;
+        std::filesystem::remove(pending, ignored);
+        return;
+    }
+    clearWebsiteData(types, kept, { }, [pending] {
+        std::error_code ignored;
+        std::filesystem::remove(pending, ignored);
+    });
+}
+
+// ---------------------------------------------------------------- repeated downloads (#436)
+
+bool Browser::holdDownload(WebKitDownload* download)
+{
+    auto* view = webkit_download_get_web_view(download);
+    Tab* tab = nullptr;
+    for (auto& window : fWindows) {
+        for (auto& candidate : window->tabs()) {
+            if (view && candidate->fView == view)
+                tab = candidate.get();
+        }
+    }
+    if (!tab)
+        return false;
+    std::string site = summit::RegistrableDomain(tab->fUrl);
+    if (site.empty())
+        site = summit::AddressHost(tab->fUrl);
+    if (site.empty())
+        return false;
+    // The page's first download after a click or key press (or with none
+    // yet) goes ahead; the next one without a new one is the page's own.
+    auto& last = fLastDownloadGesture[tab->fId];
+    const bool repeated = last == fGestures;
+    last = fGestures;
+    if (!repeated)
+        return false;
+    if (auto known = fDownloadSites.find(site); known != fDownloadSites.end())
+        return !known->second;
+    auto* request = webkit_download_get_request(download);
+    const char* uri = request ? webkit_uri_request_get_uri(request) : nullptr;
+    auto& held = fHeldDownloads[site];
+    if (uri && held.size() < 20)
+        held.emplace_back(tab->fId, uri);
+    if (held.size() > 1 || !tab->fWindow->delegate())
+        return true;
+    g_message("Summit: %s wants to download multiple files: held", site.c_str());
+    tab->fWindow->delegate()->confirm(site + " wants to download multiple files",
+        "The page started another download without you clicking or pressing a key. Allow this site to download multiple files "
+        "until Summit quits?", "Allow", [this, site](bool allow) {
+            fDownloadSites[site] = allow;
+            auto held = std::move(fHeldDownloads[site]);
+            fHeldDownloads.erase(site);
+            if (!allow)
+                return;
+            for (const auto& [id, url] : held) {
+                for (auto& window : fWindows) {
+                    if (Tab* tab = window->find(id); tab && tab->fView)
+                        webkit_web_view_download_uri(tab->fView, url.c_str());
+                }
+            }
+        });
+    return true;
 }
 
 void Browser::checkForUpdates(bool now)

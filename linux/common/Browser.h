@@ -15,6 +15,7 @@
 #include "common/Downloads.h"
 #include "common/Extensions.h"
 #include "common/Protections.h"
+#include "core/PageProtections.h"
 #include "core/Profile.h"
 
 #include <wpe/webkit.h>
@@ -22,6 +23,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <map>
 #include <memory>
 #include <optional>
 #include <set>
@@ -46,6 +48,8 @@ enum TabChange : unsigned {
     ZoomChanged = 1 << 8,
     HoverChanged = 1 << 9, // the link under the pointer (status text)
     CrashedChanged = 1 << 10,
+    // What the protections did on the page (Tab::protections()): the shield.
+    ProtectionsChanged = 1 << 11,
 };
 
 // A tab's favicon: premultiplied BGRA (Cairo's ARGB32) rows.
@@ -79,6 +83,9 @@ public:
     double zoom() const { return fZoom; }
     const Icon& icon() const { return fIcon; }
     const std::string& hoveredLink() const { return fHoveredLink; }
+    // What Summit's protections did on the page since it started loading
+    // (#319, #483): the shield button's count and its panel's summary.
+    const summit::PageProtections& protections() const { return fProtections; }
     // The tab whose page opened this one (window.open, a link to a new tab), 0 for none.
     uint64_t openerId() const { return fOpenerId; }
     // When the tab was last shown (g_get_monotonic_time, ms).
@@ -97,6 +104,7 @@ private:
     friend class Browser;
     friend class Window;
     friend class Extensions;
+    friend class Protections;
     Tab(Window& window, uint64_t id, bool isPrivate) : fWindow(&window), fId(id), fPrivate(isPrivate) { }
 
     Window* fWindow;
@@ -123,6 +131,7 @@ private:
     bool fExtensionPage = false;
     bool fStoreOfferShown = false;
     std::string fStoreOfferDismissed;
+    summit::PageProtections fProtections;
 };
 
 // A request a page made that needs the user's answer.
@@ -351,6 +360,25 @@ public:
     };
     void clearBrowsingData(int64_t since, const ClearChoices&, std::function<void(const std::string& error)> done);
 
+    // The shield panel (#319, #483). The site its choices are kept for
+    // (registrable domain of a web page, "" for other pages).
+    static std::string shieldSite(const Tab&);
+    // Whether the tab's site choices can be changed: web pages of normal
+    // windows (a private window's choices would be written to the profile).
+    bool shieldEditable(const Tab&) const;
+    // A change from the panel (Profile.h ApplyShieldChange: permission and
+    // state) for the tab's site: saved, given to the engine, and the page
+    // loads again with it.
+    void changeShield(Tab&, const std::string& permission, int32_t state);
+    // Forget This Site (#328): its cookies, storage and cache, its history,
+    // downloads list entries and every choice the profile keeps for it
+    // (saved passwords stay); its open pages load again.
+    void forgetSite(const std::string& site);
+
+    // A click or key press in a page, or an address typed: what tells a
+    // page's own downloads from those the user asked for (#436).
+    void noteUserGesture() { ++fGestures; }
+
     // Preferences › Site Permissions (#485): the saved answers, and removing one.
     struct SavedPermission {
         std::string permission, origin;
@@ -458,6 +486,21 @@ private:
     void giveHardened(WebKitNetworkSession*);
     void applyHardened();
     std::set<std::string> fHardenedSites;
+    // When Summit quits (#328): the profile's clearOnQuit choices; the
+    // website data part waits for the engine briefly and is finished at the
+    // next start when it could not (clear-on-quit.json).
+    void clearOnQuit();
+    void resumeQuitClearing();
+    void clearWebsiteData(unsigned types, std::set<std::string> kept, std::vector<std::string> sites, std::function<void()> done);
+    bool fQuitCleared = false;
+    // Downloads a page starts by itself (#436): the second one without a
+    // click or key press in between waits for the user's answer, per site
+    // for the session.
+    bool holdDownload(WebKitDownload*);
+    uint64_t fGestures = 1;
+    std::map<std::string, bool> fDownloadSites; // site: allowed
+    std::map<uint64_t, uint64_t> fLastDownloadGesture; // tab id: fGestures then
+    std::map<std::string, std::vector<std::pair<uint64_t, std::string>>> fHeldDownloads; // site: tab id, address
 
     static Browser* sShared;
     summit::Profile fProfile;

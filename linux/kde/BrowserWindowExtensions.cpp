@@ -362,7 +362,9 @@ void BrowserWindow::fillExtensionsList()
     }
     for (auto& extension : extensions.installed()) {
         QString detail = qt(extension.version);
-        if (!extension.error.empty())
+        if (!extension.entry.blockReason.empty() && !extension.entry.blockOverridden)
+            detail += QStringLiteral(" — ") + qt(extension.entry.blockReason);
+        else if (!extension.error.empty())
             detail += QStringLiteral(" — ") + qt(extension.error);
         else if (!extension.loaded)
             detail += QStringLiteral(" — starting…");

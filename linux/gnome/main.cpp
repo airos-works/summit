@@ -8,6 +8,8 @@
 #include "core/Address.h"
 #include "core/UserAgent.h"
 
+#include <glib-unix.h>
+#include <signal.h>
 #include <sys/stat.h>
 #include <string>
 
@@ -301,6 +303,7 @@ void ShowPreferences(GtkApplication* application)
     }), nullptr);
     adw_preferences_group_add(ADW_PREFERENCES_GROUP(searching), spelling);
     adw_preferences_page_add(ADW_PREFERENCES_PAGE(general), ADW_PREFERENCES_GROUP(searching));
+    summit::gnome::AddDeveloperPreferences(ADW_PREFERENCES_PAGE(general));
     adw_preferences_dialog_add(ADW_PREFERENCES_DIALOG(dialog), ADW_PREFERENCES_PAGE(general));
 
     auto* privacy = adw_preferences_page_new();
@@ -405,6 +408,14 @@ int main(int argc, char** argv)
     g_signal_connect(application, "shutdown", G_CALLBACK(+[](GApplication*, gpointer) {
         Browser::shared().quit();
     }), nullptr);
+    // Logging out (SIGTERM) or Ctrl+C quits as Quit does: the session is
+    // saved and what Preferences say to clear when Summit quits is cleared.
+    for (int signal : { SIGTERM, SIGINT, SIGHUP }) {
+        g_unix_signal_add(signal, [](gpointer application) -> gboolean {
+            g_action_group_activate_action(G_ACTION_GROUP(application), "quit", nullptr);
+            return G_SOURCE_CONTINUE;
+        }, application);
+    }
     int status = g_application_run(G_APPLICATION(application), argc, argv);
     g_object_unref(application);
     return status;

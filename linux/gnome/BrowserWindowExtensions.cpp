@@ -430,7 +430,9 @@ void BrowserWindow::fillExtensionsList()
         adw_preferences_row_set_title(ADW_PREFERENCES_ROW(row), title);
         g_free(title);
         std::string subtitle = extension.version;
-        if (!extension.error.empty())
+        if (!extension.entry.blockReason.empty() && !extension.entry.blockOverridden)
+            subtitle += " — " + extension.entry.blockReason;
+        else if (!extension.error.empty())
             subtitle += " — " + extension.error;
         else if (!extension.loaded)
             subtitle += " — starting…";

@@ -115,6 +115,7 @@ BrowserWindow::BrowserWindow(bool isPrivate)
     actionLayout->setContentsMargins(0, 0, 0, 0);
     actionLayout->setSpacing(0);
     m_toolbar->addWidget(m_actionBar);
+    buildShieldButton();
     m_toolbar->addAction(m_bookmark);
     m_downloadsButton = new QToolButton(m_toolbar);
     m_downloadsButton->setIcon(QIcon::fromTheme(QStringLiteral("download")));
@@ -387,8 +388,10 @@ void BrowserWindow::buildMenus()
         [this] { focusAddressField(); });
     file->addSeparator();
     add(file, QStringLiteral("&Save Page As…"), { QKeySequence::Save }, [this] {
-        if (auto* tab = selectedTab(); tab && tab->view())
+        if (auto* tab = selectedTab(); tab && tab->view()) {
+            browser().noteUserGesture();
             webkit_web_view_download_uri(tab->view(), tab->url().c_str());
+        }
     }, "document-save-as");
     add(file, QStringLiteral("&Print…"), { QKeySequence::Print }, [this] {
         if (auto* tab = selectedTab(); tab && tab->view())
@@ -436,6 +439,11 @@ void BrowserWindow::buildMenus()
         setWindowState(windowState() ^ Qt::WindowFullScreen);
     }, "view-fullscreen");
     view->addSeparator();
+    add(view, QStringLiteral("Copy &Clean Link"), {}, [this] {
+        // The page's address without its tracking parameters (#324).
+        if (auto* tab = selectedTab(); tab && !tab->url().empty())
+            QGuiApplication::clipboard()->setText(qt(browser().protections().cleanForSharing(tab->url())));
+    }, "edit-copy");
     // Hardened mode for the selected page's site (#456), checked as the
     // profile says (updateToolbar).
     m_hardened = add(view, QStringLiteral("&Hardened Mode for This Site"), {}, [this](bool on) {
@@ -587,6 +595,7 @@ void BrowserWindow::updateToolbar()
     if (m_model)
         title = qt(m_model->titlePreface()) + title;
     setWindowTitle(title);
+    updateShield();
 }
 
 void BrowserWindow::updateAddress(bool force)
@@ -856,6 +865,8 @@ void BrowserWindow::tabChanged(Tab& tab, unsigned changes)
         updateAddress();
     if (changes & (TitleChanged | LoadingChanged | ProgressChanged | HistoryChanged | AddressChanged | SecurityChanged))
         updateToolbar();
+    if (changes & ProtectionsChanged)
+        updateShield();
     if (changes & HoverChanged) {
         m_status->setText(qt(tab.hoveredLink()));
         m_status->adjustSize();
@@ -1135,8 +1146,16 @@ bool BrowserWindow::showContextMenu(ContextMenuInfo& info)
         menu->addAction(open, this, [this, address] { m_model->newTab(address.toStdString(), false, selectedTab()); });
         if (open.contains(QLatin1String("Link")))
             menu->addAction(QStringLiteral("Open Link in New Window"), this, [this, address] { openInNewWindow(address); });
-        menu->addAction(save, this, [view, address] { webkit_web_view_download_uri(view, address.toUtf8().constData()); });
+        menu->addAction(save, this, [view, address] {
+            browser().noteUserGesture();
+            webkit_web_view_download_uri(view, address.toUtf8().constData());
+        });
         menu->addAction(copy, this, [address] { QGuiApplication::clipboard()->setText(address); });
+        // The link without its tracking parameters (#324).
+        if (open.contains(QLatin1String("Link"))) {
+            if (QString clean = qt(browser().protections().cleanForSharing(url)); clean != address)
+                menu->addAction(QStringLiteral("Copy Clean Link"), this, [clean] { QGuiApplication::clipboard()->setText(clean); });
+        }
         menu->addSeparator();
     };
     if (!info.linkUrl.empty())

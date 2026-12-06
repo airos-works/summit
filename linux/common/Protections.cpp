@@ -9,6 +9,9 @@
 #include "core/NetworkSettings.h"
 #include "core/PrivacyStats.h"
 #include "core/Profile.h"
+#include "ui/PageScripts.h"
+
+#include <nlohmann/json.hpp>
 
 #include <curl/curl.h>
 #include <glib.h>
@@ -17,8 +20,13 @@
 #include <algorithm>
 #include <atomic>
 #include <cctype>
+#include <chrono>
 #include <cstring>
+#include <ctime>
+#include <fstream>
 #include <mutex>
+#include <sstream>
+#include <thread>
 #include <vector>
 
 // The engine's Summit functions (Platform/summit/SummitContentBlockerWPE.cpp,
@@ -32,6 +40,9 @@ void webkit_summit_content_blocker_look_up(const char* storePath, const char* id
 void webkit_summit_content_blocker_remove(const char* storePath, const char* identifier);
 void webkit_summit_content_blocker_set_lists(const char* const* identifiers, gsize count);
 void webkit_summit_content_blocker_set_site_policy(const char* policy, const char* site, gint32 value);
+typedef void (*WebKitSummitProtectionEventFunc)(guint64 page, const char* kind, const char* url, const char* list, const char* type,
+    const char* cname, const char* pageURL, gpointer userData);
+void webkit_summit_content_blocker_set_event_handler(WebKitSummitProtectionEventFunc, gpointer userData);
 void webkit_summit_fingerprinting_set_site_policy(WebKitNetworkSession*, const char* site, gint32 value);
 void webkit_summit_fingerprinting_set_script_hosts(const char* const* sites);
 }
@@ -141,6 +152,12 @@ public:
     Download Fetch(const std::string& url, const std::string& etag, const std::string& lastModified, bool plainHTTP,
         const std::atomic<bool>& stopping, std::string& error) override
     {
+        return FetchList(url, etag, lastModified, plainHTTP, stopping, error);
+    }
+
+    static Download FetchList(const std::string& url, const std::string& etag, const std::string& lastModified, bool plainHTTP,
+        const std::atomic<bool>& stopping, std::string& error)
+    {
         static std::once_flag initialized;
         std::call_once(initialized, [] { curl_global_init(CURL_GLOBAL_DEFAULT); });
         Transfer transfer { stopping };
@@ -212,6 +229,42 @@ int32_t LevelValue(const std::string& level)
     return level == "off" ? 0 : level == "aggressive" ? 2 : 1;
 }
 
+// Link tracking protection's lists (#324, #326): Brave's (MPL-2.0), as
+// air/OS's LinkPrivacyService fetches them, once a week.
+constexpr const char* kLinkListBase = "https://raw.githubusercontent.com/brave/adblock-lists/master/brave-lists/";
+constexpr const char* kLinkLists[] = { "query-filter.json", "clean-urls.json", "debounce.json" };
+constexpr int64_t kLinkListInterval = 7 * 24 * 3600;
+
+bool AddLinkList(summit::linkprivacy::Rules& rules, const std::string& name, const std::string& json, std::string* error)
+{
+    if (name == "query-filter.json")
+        return rules.AddQueryFilter(json, error);
+    if (name == "clean-urls.json")
+        return rules.AddCleanURLs(json, error);
+    return rules.AddDebounce(json, error);
+}
+
+std::string ReadText(const std::filesystem::path& path)
+{
+    std::ifstream file(path, std::ios::binary);
+    std::stringstream text;
+    if (file)
+        text << file.rdbuf();
+    return text.str();
+}
+
+// When the saved lists were fetched (seconds since the epoch; 0: never).
+int64_t LinkListsUpdated(const std::filesystem::path& directory)
+{
+    std::error_code error;
+    const auto time = std::filesystem::last_write_time(directory / kLinkLists[0], error);
+    if (error)
+        return 0;
+    return std::chrono::duration_cast<std::chrono::seconds>(std::chrono::file_clock::to_sys(time).time_since_epoch()).count();
+}
+
+Protections* gProtections = nullptr;
+
 bool BlockerSwitchedOff()
 {
     // SUMMIT_CONTENT_BLOCKER=0: none at all, for comparisons.
@@ -224,24 +277,232 @@ bool BlockerSwitchedOff()
 Protections::Protections(Browser& browser)
     : fBrowser(browser)
 {
-    // Link tracking protection's rules, as air/OS's LinkPrivacyService loads
-    // its built-in copies (the updated copies are air/OS's for now).
-    auto rules = std::make_shared<summit::linkprivacy::Rules>();
-    std::string error;
-    if (!rules->AddQueryFilter(BuiltInResource("link-privacy/query-filter.json"), &error))
-        g_warning("Summit: link privacy query filter: %s", error.c_str());
-    if (!rules->AddCleanURLs(BuiltInResource("link-privacy/clean-urls.json"), &error))
-        g_warning("Summit: link privacy clean URLs: %s", error.c_str());
-    if (!rules->AddDebounce(BuiltInResource("link-privacy/debounce.json"), &error))
-        g_warning("Summit: link privacy debounce rules: %s", error.c_str());
-    rules->AddQueryFilter(BuiltInResource("link-privacy/summit-query-filter.json"));
-    fRules = std::move(rules);
+    gProtections = this;
+    loadLinkRules();
 }
 
 Protections::~Protections()
 {
-    if (fStarted)
+    gProtections = nullptr;
+    if (fLinkListSource)
+        g_source_remove(fLinkListSource);
+    if (fStarted) {
+        webkit_summit_content_blocker_set_event_handler(nullptr, nullptr);
         summit::ContentBlockerService::Shared().Stop();
+    }
+}
+
+void Protections::loadLinkRules()
+{
+    // Link tracking protection's rules: the updated copy of each list when
+    // it parses, else the built-in one (as air/OS's LinkPrivacyService).
+    auto rules = std::make_shared<summit::linkprivacy::Rules>();
+    for (const char* name : kLinkLists) {
+        std::string error;
+        if (!fLinkListDirectory.empty()) {
+            std::string text = ReadText(fLinkListDirectory / name);
+            summit::linkprivacy::Rules probe;
+            if (!text.empty() && AddLinkList(probe, name, text, &error)) {
+                AddLinkList(*rules, name, text, nullptr);
+                continue;
+            }
+            if (!text.empty())
+                g_warning("Summit: updated link privacy list %s is not usable (%s); using the built-in one", name, error.c_str());
+        }
+        if (!AddLinkList(*rules, name, std::string(BuiltInResource(std::string("link-privacy/") + name)), &error))
+            g_warning("Summit: built-in link privacy list %s: %s", name, error.c_str());
+    }
+    rules->AddQueryFilter(BuiltInResource("link-privacy/summit-query-filter.json"));
+    fRules = std::move(rules);
+}
+
+void Protections::scheduleLinkListUpdate(unsigned seconds)
+{
+    if (fLinkListSource)
+        g_source_remove(fLinkListSource);
+    fLinkListSource = g_timeout_add_seconds_once(seconds, [](gpointer data) {
+        auto* self = static_cast<Protections*>(data);
+        self->fLinkListSource = 0;
+        self->updateLinkLists();
+    }, this);
+}
+
+void Protections::updateLinkLists()
+{
+    const int64_t now = static_cast<int64_t>(time(nullptr));
+    const int64_t updated = LinkListsUpdated(fLinkListDirectory);
+    if (updated && now - updated < kLinkListInterval && now >= updated) {
+        scheduleLinkListUpdate(static_cast<unsigned>(std::min<int64_t>(kLinkListInterval - (now - updated) + 60, 24 * 3600)));
+        return;
+    }
+    // Downloaded off the main loop; the rules change on it.
+    std::thread([directory = fLinkListDirectory] {
+        static const std::atomic<bool> never { false };
+        std::string error;
+        std::vector<std::pair<std::string, std::string>> lists;
+        for (const char* name : kLinkLists) {
+            auto download = PlatformLinux::FetchList(std::string(kLinkListBase) + name, { }, { }, false, never, error);
+            if (error.empty() && download.status != 200)
+                error = "HTTP " + std::to_string(download.status);
+            summit::linkprivacy::Rules probe;
+            if (error.empty() && !AddLinkList(probe, name, download.body, &error))
+                error = std::string(name) + ": " + error;
+            if (!error.empty())
+                break;
+            lists.emplace_back(name, std::move(download.body));
+        }
+        // All three or none.
+        bool saved = error.empty();
+        std::error_code ignored;
+        std::filesystem::create_directories(directory, ignored);
+        for (const auto& [name, text] : saved ? lists : decltype(lists) { }) {
+            const auto path = directory / name;
+            {
+                std::ofstream file(path.string() + ".new", std::ios::binary | std::ios::trunc);
+                file << text;
+                saved = saved && file.good();
+            }
+            std::error_code renamed;
+            std::filesystem::rename(path.string() + ".new", path, renamed);
+            saved = saved && !renamed;
+        }
+        auto* message = new std::string(saved ? std::string() : error.empty() ? std::string("could not save the lists") : error);
+        g_idle_add_once([](gpointer data) {
+            std::unique_ptr<std::string> error(static_cast<std::string*>(data));
+            if (!gProtections)
+                return;
+            if (error->empty()) {
+                g_message("Summit: link privacy lists updated");
+                gProtections->loadLinkRules();
+                gProtections->scheduleLinkListUpdate(24 * 3600);
+            } else {
+                g_message("Summit: link privacy lists not updated: %s", error->c_str());
+                gProtections->scheduleLinkListUpdate(6 * 3600);
+            }
+        }, message);
+    }).detach();
+}
+
+void Protections::siteChanged(const std::string& site)
+{
+    const auto choices = fBrowser.profile().ShieldChoices(site);
+    for (const auto& [policy, value] : summit::ShieldSitePolicies(choices)) {
+        if (policy == "fingerprinting") {
+            for (bool isPrivate : { false, true }) {
+                if (auto* session = fBrowser.existingSession(isPrivate))
+                    webkit_summit_fingerprinting_set_site_policy(session, site.c_str(), value);
+            }
+        } else if (fStarted)
+            webkit_summit_content_blocker_set_site_policy(policy.c_str(), site.c_str(), value);
+    }
+}
+
+// Click to load (#469): air/OS's placeholder script (src/ui/PageScripts.cpp)
+// in Summit's own script world, which the page cannot reach; its messages
+// ask whether the page's embeds are stopped, and a placeholder's Load or
+// "Always for this site" lets them through. As air/OS's BrowserWindow
+// answers "summitEmbeds".
+constexpr const char* kEmbedsWorld = "summit-embeds";
+
+void Protections::pageCreated(WebKitWebView* view)
+{
+    auto* manager = webkit_web_view_get_user_content_manager(view);
+    // A page opened by another shares its manager.
+    if (!manager || g_object_get_data(G_OBJECT(manager), "summit-embeds"))
+        return;
+    g_object_set_data(G_OBJECT(manager), "summit-embeds", GINT_TO_POINTER(1));
+    if (!webkit_user_content_manager_register_script_message_handler_with_reply(manager, "summitEmbeds", kEmbedsWorld))
+        return;
+    g_signal_connect(manager, "script-message-with-reply-received::summitEmbeds", G_CALLBACK(embedsMessage), this);
+    auto* script = webkit_user_script_new_for_world(summit::kEmbedsScript, WEBKIT_USER_CONTENT_INJECT_TOP_FRAME,
+        WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_END, kEmbedsWorld, nullptr, nullptr);
+    webkit_user_content_manager_add_script(manager, script);
+    webkit_user_script_unref(script);
+}
+
+void Protections::embedsMessage(WebKitUserContentManager* manager, JSCValue* value, WebKitScriptMessageReply* reply, gpointer data)
+{
+    auto* self = static_cast<Protections*>(data);
+    auto answer = [reply, value](const char* text) {
+        JSCValue* result = jsc_value_new_string(jsc_value_get_context(value), text);
+        webkit_script_message_reply_return_value(reply, result);
+        g_object_unref(result);
+    };
+    Tab* tab = nullptr;
+    for (auto& window : self->fBrowser.windows()) {
+        for (auto& candidate : window->tabs()) {
+            if (candidate->fView && webkit_web_view_get_user_content_manager(candidate->fView) == manager)
+                tab = candidate.get();
+        }
+    }
+    gchar* text = jsc_value_is_string(value) ? jsc_value_to_string(value) : nullptr;
+    auto body = nlohmann::json::parse(text ? text : "", nullptr, false);
+    g_free(text);
+    const std::string site = tab && gProtections == self ? Browser::shieldSite(*tab) : std::string();
+    if (!body.is_object() || site.empty()) {
+        answer("off");
+        return;
+    }
+    auto& blocker = summit::ContentBlockerService::Shared();
+    const std::string type = body.value("type", "");
+    if (type == "load" || type == "always") {
+        bool changed = false;
+        // "Always" in a private window loads this page's embeds only.
+        if (type == "always" && !tab->isPrivate()) {
+            blocker.SetEmbedsAllowed(site, true);
+            g_message("Summit: embeds always load on %s", site.c_str());
+            changed = true;
+        }
+        if (auto frames = body.find("frames"); frames != body.end() && frames->is_array()) {
+            size_t count = 0;
+            for (const auto& frame : *frames) {
+                if (frame.is_string() && count++ < 50)
+                    changed = blocker.AllowEmbedFrame(site, frame.get<std::string>()) || changed;
+            }
+        }
+        // The page goes ahead once the engine has the exceptions.
+        webkit_script_message_reply_ref(reply);
+        g_object_ref(value);
+        std::thread([reply, value, changed] {
+            const bool applied = changed && summit::ContentBlockerService::Shared().WaitForEmbedRules(std::chrono::seconds(15));
+            struct Answer {
+                WebKitScriptMessageReply* reply;
+                JSCValue* value;
+                bool applied;
+            };
+            g_idle_add_once([](gpointer data) {
+                std::unique_ptr<Answer> answer(static_cast<Answer*>(data));
+                JSCValue* result = jsc_value_new_string(jsc_value_get_context(answer->value), answer->applied ? "ok" : "no");
+                webkit_script_message_reply_return_value(answer->reply, result);
+                g_object_unref(result);
+                g_object_unref(answer->value);
+                webkit_script_message_reply_unref(answer->reply);
+            }, new Answer { reply, value, applied });
+        }).detach();
+        return;
+    }
+    const bool on = self->fStarted && blocker.CurrentLevel() != blocker::Level::Off && blocker.SwitchOn("embeds")
+        && !blocker.EmbedsAllowed(site) && !self->fBrowser.profile().ShieldChoices(site).shields.off;
+    answer(on ? "on" : "off");
+}
+
+void Protections::protectionEvent(guint64 page, const char* kind, const char* url, const char* list, const char*, const char* cname,
+    const char*, gpointer data)
+{
+    // What the blocker did on a page (#319): the tab's shield counts it.
+    auto* self = static_cast<Protections*>(data);
+    if (!page || !kind || self != gProtections)
+        return;
+    for (auto& window : self->fBrowser.windows()) {
+        for (auto& tab : window->tabs()) {
+            if (!tab->fView || self->fBrowser.extensions().pageIdentifier(tab->fView) != page)
+                continue;
+            g_debug("Summit: %s %s (%s) on tab %" G_GUINT64_FORMAT, kind, url ? url : "", list ? list : "", tab->fId);
+            if (tab->fProtections.Add(kind, url ? url : "", list ? list : "", cname ? cname : "") && window->delegate())
+                window->delegate()->tabChanged(*tab, ProtectionsChanged);
+            return;
+        }
+    }
 }
 
 bool Protections::blockerAvailable() const
@@ -251,6 +512,12 @@ bool Protections::blockerAvailable() const
 
 void Protections::start(const std::filesystem::path& directory)
 {
+    // Link tracking protection's lists: the copies fetched earlier now, an
+    // update a few minutes after the start when they are a week old.
+    fLinkListDirectory = directory.parent_path() / "link-privacy";
+    loadLinkRules();
+    scheduleLinkListUpdate(180);
+
     // Known fingerprinting scripts' sites, for every web process.
     {
         const auto sites = summit::fingerprinting::ParseScriptSites(BuiltInResource("fingerprinting/script-sites.txt"));
@@ -281,6 +548,7 @@ void Protections::start(const std::filesystem::path& directory)
     std::filesystem::create_directories(directory, ignored);
     service.Start(directory, blocker::ParseLevel(profile.contentBlocking).value_or(blocker::Level::Standard));
     fStarted = true;
+    webkit_summit_content_blocker_set_event_handler(protectionEvent, this);
     // The default level and every site's own choices, as Android gives them
     // (fingerprinting's go to each session: sessionCreated).
     webkit_summit_content_blocker_set_site_policy("content-blocker", "*", LevelValue(profile.contentBlocking));
@@ -328,7 +596,8 @@ std::optional<std::string> Protections::filterNavigation(const std::string& url,
         if (site.empty())
             return false;
         auto found = profile.siteShields.find(site);
-        return found != profile.siteShields.end() && found->second.linkTrackingKept;
+        // Shields down keep them too.
+        return found != profile.siteShields.end() && (found->second.linkTrackingKept || found->second.off);
     };
     if (kept(url) || (!source.empty() && kept(source)))
         return std::nullopt;

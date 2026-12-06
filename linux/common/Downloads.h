@@ -32,6 +32,8 @@ public:
         bool cancelled = false;
         // When extensions last heard of its progress (ms).
         int64_t reported = 0;
+        // The page it was downloaded from (normal windows; #436).
+        std::string referrer;
     };
 
     explicit Downloads(Browser&);
@@ -55,6 +57,7 @@ public:
     // Starts a failed or cancelled download again.
     void retry(uint64_t id);
     // The file with its application, or the folder with the file selected.
+    // A program, script, package or web page asks first (#436).
     void open(uint64_t id);
     void show(uint64_t id);
     void remove(uint64_t id);

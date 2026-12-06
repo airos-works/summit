@@ -161,6 +161,7 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate)
     g_menu_append(section, "Find…", "win.find");
     g_menu_append(section, "Print…", "win.print");
     g_menu_append(section, "Save Page As…", "win.save-page");
+    g_menu_append(section, "Copy Clean Link", "win.copy-clean-link");
     g_menu_append(section, "Hardened Mode for This Site", "win.hardened");
     g_menu_append_section(menu, nullptr, G_MENU_MODEL(section));
     g_object_unref(section);
@@ -195,6 +196,8 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate)
     gtk_widget_set_tooltip_text(fBookmark, "Bookmark This Page");
     gtk_actionable_set_action_name(GTK_ACTIONABLE(fBookmark), "win.bookmark");
     adw_header_bar_pack_end(ADW_HEADER_BAR(header), fBookmark);
+    // The shield (#483), left of the star.
+    adw_header_bar_pack_end(ADW_HEADER_BAR(header), buildShieldButton());
     // The extensions' actions, left of the bookmark star.
     fActionButtons = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
     adw_header_bar_pack_end(ADW_HEADER_BAR(header), fActionButtons);
@@ -539,8 +542,10 @@ void BrowserWindow::installActions()
             gdk_clipboard_set_text(gtk_widget_get_clipboard(self->fWindow), g_variant_get_string(parameter, nullptr));
         }, "s" },
         { "download", [](BrowserWindow* self, GVariant* parameter) {
-            if (auto* tab = self->selectedTab(); tab && tab->view())
+            if (auto* tab = self->selectedTab(); tab && tab->view()) {
+                browser().noteUserGesture();
                 webkit_web_view_download_uri(tab->view(), g_variant_get_string(parameter, nullptr));
+            }
         }, "s" },
         { "search", [](BrowserWindow* self, GVariant* parameter) {
             self->fModel->newTab(summit::SearchURL(g_variant_get_string(parameter, nullptr)), true, self->selectedTab());
@@ -574,9 +579,16 @@ void BrowserWindow::installActions()
             if (auto* tab = self->selectedTab(); tab && tab->view())
                 webkit_web_view_evaluate_javascript(tab->view(), "window.print()", -1, nullptr, nullptr, nullptr, nullptr, nullptr);
         } },
+        { "copy-clean-link", [](BrowserWindow* self, GVariant*) {
+            // The page's address without its tracking parameters (#324).
+            if (auto* tab = self->selectedTab(); tab && !tab->url().empty())
+                gdk_clipboard_set_text(gtk_widget_get_clipboard(self->fWindow), browser().protections().cleanForSharing(tab->url()).c_str());
+        } },
         { "save-page", [](BrowserWindow* self, GVariant*) {
-            if (auto* tab = self->selectedTab(); tab && tab->view())
+            if (auto* tab = self->selectedTab(); tab && tab->view()) {
+                browser().noteUserGesture();
                 webkit_web_view_download_uri(tab->view(), tab->url().c_str());
+            }
         } },
         { "downloads", [](BrowserWindow* self, GVariant*) { self->showDownloads(); } },
         { "fullscreen", [](BrowserWindow* self, GVariant*) {
@@ -645,6 +657,7 @@ void BrowserWindow::updateToolbar()
     else if (tab && g_str_has_prefix(tab->url().c_str(), "http:"))
         security = "channel-insecure-symbolic";
     gtk_entry_set_icon_from_icon_name(GTK_ENTRY(fAddress), GTK_ENTRY_ICON_PRIMARY, security);
+    updateShield();
     std::string title = tab ? tab->displayTitle() : std::string("Summit");
     if (fModel && fModel->isPrivate())
         title += " — Private";
@@ -869,6 +882,8 @@ void BrowserWindow::tabChanged(Tab& tab, unsigned changes)
         updateAddress();
     if (changes & (TitleChanged | LoadingChanged | ProgressChanged | HistoryChanged | AddressChanged | SecurityChanged))
         updateToolbar();
+    if (changes & ProtectionsChanged)
+        updateShield();
     if (changes & HoverChanged) {
         gtk_label_set_text(GTK_LABEL(fStatus), tab.hoveredLink().c_str());
         gtk_widget_set_visible(fStatus, !tab.hoveredLink().empty());
@@ -1204,6 +1219,8 @@ bool BrowserWindow::showContextMenu(ContextMenuInfo& info)
         AppendItem(part, "Open Link in New Window", "win.open-new-window", info.linkUrl);
         AppendItem(part, "Download Linked File", "win.download", info.linkUrl);
         AppendItem(part, "Copy Link", "win.copy-text", info.linkUrl);
+        if (auto clean = browser().protections().cleanForSharing(info.linkUrl); clean != info.linkUrl)
+            AppendItem(part, "Copy Clean Link", "win.copy-text", clean);
     }
     if (!info.imageUrl.empty()) {
         auto* part = section();

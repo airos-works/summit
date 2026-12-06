@@ -6,6 +6,7 @@
 
 #include "common/Browser.h"
 #include "core/Address.h"
+#include "core/ExtensionBlocklist.h"
 #include "core/ExtensionBrowserData.h"
 #include "core/ExtensionIdentity.h"
 #include <fstream>
@@ -314,6 +315,8 @@ Extensions::~Extensions()
         sInstance = nullptr;
     if (fSyncSource)
         g_source_remove(fSyncSource);
+    if (fBlocklistSource)
+        g_source_remove(fBlocklistSource);
     if (fBus) {
         for (guint id : fBusSignals)
             g_dbus_connection_signal_unsubscribe(fBus, id);
@@ -331,6 +334,7 @@ void Extensions::start(WebKitNetworkSession* session, const fs::path& storage, c
     fs::create_directories(storage, ignored);
     fs::create_directories(catalog, ignored);
     fCatalog = std::make_unique<summit::ExtensionCatalog>(catalog);
+    fRoot = catalog.parent_path();
     fTemporary = fBrowser.cacheDirectory() / "extension-downloads";
     sInstance = this;
     webkit_summit_extensions_initialize(session, storage.c_str(), &Extensions::sink, this);
@@ -371,6 +375,17 @@ void Extensions::start(WebKitNetworkSession* session, const fs::path& storage, c
     }
 
     reloadCatalog();
+    // Listed as malicious (#447, the copy fetched earlier): turned off
+    // before anything loads; the list is fetched again daily.
+    enforceBlocks();
+    fBlocklistSource = g_timeout_add_seconds(6 * 3600, +[](gpointer self) -> gboolean {
+        static_cast<Extensions*>(self)->checkBlocklist();
+        return G_SOURCE_CONTINUE;
+    }, this);
+    g_timeout_add_seconds_once(120, [](gpointer) {
+        if (sInstance)
+            sInstance->checkBlocklist();
+    }, nullptr);
     // The bookmarks as they are now; their later changes are reported.
     fBookmarkReporter->reporter.Changes(fBrowser.profile().bookmarks);
     for (auto& extension : fInstalled) {
@@ -592,6 +607,13 @@ void Extensions::prepareStaged(const json& staged)
         facts.xpiSignature = Text(reply, "xpi_signature");
         facts.xpiSigner = Text(reply, "xpi_signer");
         facts.xpiError = Text(reply, "xpi_signature_error");
+        // Outside extension developer mode a package must be the Chrome Web
+        // Store's or Mozilla's (#443).
+        facts.storeSignatureRequired = !fBrowser.profile().extensionDeveloperMode;
+        if (summit::LoadExtensionBlocklist(fRoot).contains(identity)) {
+            refuse("Summit will not install this extension: it is on " + std::string(summit::kExtensionBlocklistCredit) + ".");
+            return;
+        }
         if (auto problem = summit::ExtensionPackageProblem(facts); !problem.empty()) {
             refuse(problem);
             return;
@@ -1441,6 +1463,82 @@ void Extensions::watchScreenLock()
 // (org.freedesktop.Notifications, which GNOME Shell and Plasma serve): a
 // click on one, or on one of its buttons, is the extension's
 // notifications.onClicked or onButtonClicked.
+void Extensions::checkBlocklist()
+{
+    const int64_t now = static_cast<int64_t>(time(nullptr));
+    if (fBlocklistFetching || fInstalled.empty() || !summit::ExtensionBlocklistDue(fRoot, now))
+        return;
+    fBlocklistFetching = true;
+    std::thread([root = fRoot, cancelled = fStoreCancelled] {
+        std::string text, error;
+        bool saved = summit::FetchStoreText(summit::ExtensionBlocklistURL(), 8u << 20, *cancelled, text, error)
+            && summit::SaveExtensionBlocklist(root, text, error);
+        auto* result = new std::string(saved ? std::string() : error);
+        g_idle_add_once([](gpointer data) {
+            std::unique_ptr<std::string> error(static_cast<std::string*>(data));
+            if (!sInstance)
+                return;
+            sInstance->fBlocklistFetching = false;
+            if (!error->empty()) {
+                g_message("Summit: list of malicious extensions not fetched: %s", error->c_str());
+                return;
+            }
+            sInstance->enforceBlocks();
+        }, result);
+    }).detach();
+}
+
+void Extensions::enforceBlocks()
+{
+    if (!fCatalog)
+        return;
+    const auto list = summit::LoadExtensionBlocklist(fRoot);
+    if (list.empty())
+        return;
+    bool changed = false;
+    for (auto& extension : fInstalled) {
+        const auto& entry = extension.entry;
+        if (entry.blockOverridden)
+            continue;
+        auto listed = list.find(extension.identifier);
+        if (listed == list.end())
+            continue;
+        std::string error;
+        if (entry.blockReason.empty()) {
+            const auto reason = summit::ExtensionBlocklistReason(listed->second);
+            g_message("Summit extension %s: on the list of malicious extensions", extension.identifier.c_str());
+            fCatalog->Modify(extension.identifier, [&](summit::InstalledExtension& record) { record.blockReason = reason; }, error);
+            changed = true;
+        }
+        if (!entry.enabled)
+            continue;
+        // Turned off, and the person told, as Chrome and Firefox do.
+        const std::string name = extension.name.empty() ? extension.identifier : extension.name;
+        notifyDesktop("Extension turned off", "Summit turned off " + name + ": it is on a list of malicious extensions.");
+        setStatus("Summit turned off " + name + ": it is on a list of malicious extensions.");
+        if (extension.loaded)
+            setEnabled(extension.identifier, false, [](bool) { });
+        else
+            fCatalog->SetEnabled(extension.identifier, false, error);
+        changed = true;
+    }
+    if (changed)
+        reloadCatalog();
+}
+
+void Extensions::notifyDesktop(const std::string& title, const std::string& body)
+{
+    if (!fBus)
+        return;
+    GVariantBuilder actions, hints;
+    g_variant_builder_init(&actions, G_VARIANT_TYPE("as"));
+    g_variant_builder_init(&hints, G_VARIANT_TYPE("a{sv}"));
+    g_variant_builder_add(&hints, "{sv}", "desktop-entry", g_variant_new_string("works.airos.Summit"));
+    g_dbus_connection_call(fBus, "org.freedesktop.Notifications", "/org/freedesktop/Notifications", "org.freedesktop.Notifications", "Notify",
+        g_variant_new("(susssasa{sv}i)", "Summit", 0u, "works.airos.Summit", title.c_str(), body.c_str(), &actions, &hints, -1), nullptr,
+        G_DBUS_CALL_FLAGS_NONE, -1, nullptr, nullptr, nullptr);
+}
+
 void Extensions::showNotification(const json& fields)
 {
     auto extension = Text(fields, "extension_identifier");

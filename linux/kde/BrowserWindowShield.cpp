@@ -1,0 +1,223 @@
+// Summit for KDE: the shield of a browser window (#319, #483), a toolbar
+// button with what the protections did on the page, and a panel under it with
+// the site's own choices, as air/OS's shield panel (src/ui/ShieldPanel.cpp)
+// has them where the Linux engine applies them: the blocker's level,
+// fingerprinting protection, cookie notices, tracking parameters, hardened
+// mode, staying signed in when Summit clears data on quit, and Forget This
+// Site.
+#include "BrowserWindow.h"
+
+#include <QCheckBox>
+#include <QComboBox>
+#include <QFrame>
+#include <QHBoxLayout>
+#include <QIcon>
+#include <QLabel>
+#include <QPushButton>
+#include <QToolBar>
+#include <QToolButton>
+#include <QVBoxLayout>
+
+#include <vector>
+
+using summit::desktop::Browser;
+using summit::desktop::Tab;
+
+namespace summit::kde {
+
+namespace {
+
+Browser& browser()
+{
+    return Browser::shared();
+}
+
+QString qt(const std::string& text)
+{
+    return QString::fromUtf8(text.data(), static_cast<qsizetype>(text.size()));
+}
+
+QString Blocked(size_t count)
+{
+    return QString::number(count) + (count == 1 ? QStringLiteral(" tracker or ad blocked on this page")
+                                                : QStringLiteral(" trackers and ads blocked on this page"));
+}
+
+} // namespace
+
+void BrowserWindow::buildShieldButton()
+{
+    m_shield = new QToolButton(m_toolbar);
+    m_shield->setAutoRaise(true);
+    m_shield->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    m_shield->setIcon(QIcon::fromTheme(QStringLiteral("security-high")));
+    connect(m_shield, &QToolButton::clicked, this, [this] { showShieldPanel(); });
+    m_toolbar->addWidget(m_shield);
+}
+
+void BrowserWindow::updateShield()
+{
+    if (!m_shield)
+        return;
+    Tab* tab = selectedTab();
+    const std::string site = tab ? Browser::shieldSite(*tab) : std::string();
+    const bool down = !site.empty() && browser().profile().ShieldChoices(site).shields.off;
+    const size_t count = tab ? tab->protections().Stopped() : 0;
+    m_shield->setIcon(QIcon::fromTheme(down ? QStringLiteral("security-low") : QStringLiteral("security-high")));
+    m_shield->setText(count ? QString::number(count) : QString());
+    m_shield->setToolButtonStyle(count ? Qt::ToolButtonTextBesideIcon : Qt::ToolButtonIconOnly);
+    m_shield->setToolTip(down ? QStringLiteral("Shields are down for this site")
+            : count ? QStringLiteral("Shields — ") + Blocked(count) : QStringLiteral("Shields — nothing blocked on this page"));
+}
+
+void BrowserWindow::showShieldPanel()
+{
+    Tab* tab = selectedTab();
+    auto* panel = new QFrame(this, Qt::Popup);
+    panel->setAttribute(Qt::WA_DeleteOnClose);
+    panel->setFrameShape(QFrame::StyledPanel);
+    auto* layout = new QVBoxLayout(panel);
+    auto label = [&](const QString& text, bool heading = false) {
+        auto* widget = new QLabel(text, panel);
+        widget->setWordWrap(true);
+        if (heading) {
+            QFont font = widget->font();
+            font.setBold(true);
+            font.setPointSizeF(font.pointSizeF() * 1.2);
+            widget->setFont(font);
+        }
+        layout->addWidget(widget);
+        return widget;
+    };
+    const std::string site = tab ? Browser::shieldSite(*tab) : std::string();
+    auto show = [&] {
+        panel->setMinimumWidth(360);
+        panel->adjustSize();
+        QPoint origin = m_shield->mapToGlobal(QPoint(m_shield->width() - panel->width(), m_shield->height()));
+        panel->move(origin);
+        panel->show();
+    };
+    if (!tab || site.empty()) {
+        label(QStringLiteral("Shields"), true);
+        label(QStringLiteral("Summit's protections apply to websites; this page is not one."));
+        show();
+        return;
+    }
+    auto& profile = browser().profile();
+    const auto choices = profile.ShieldChoices(site);
+    const auto& protections = tab->protections();
+    label(qt(site), true);
+    QString summary;
+    if (choices.shields.off)
+        summary = QStringLiteral("Shields are down: nothing is blocked on this site.");
+    else if (profile.contentBlocking == "off")
+        summary = QStringLiteral("Blocking trackers and ads is off in Preferences.");
+    else if (!browser().protections().blockerAvailable())
+        summary = QStringLiteral("The blocker is off (SUMMIT_CONTENT_BLOCKER=0).");
+    else
+        summary = protections.Stopped() ? Blocked(protections.Stopped()) + QLatin1Char('.') : QStringLiteral("Nothing was blocked on this page.");
+    if (!choices.shields.off && protections.cookieNoticeHidden)
+        summary += QStringLiteral(" A cookie notice was hidden.");
+    label(summary);
+    if (!browser().shieldEditable(*tab)) {
+        label(QStringLiteral("The site's choices are made in a normal window."));
+        show();
+        return;
+    }
+
+    // Each control changes one choice; the page loads again with it.
+    const uint64_t id = tab->id();
+    auto change = [this, id](const char* permission, int32_t state) {
+        for (auto& window : browser().windows()) {
+            if (Tab* tab = window->find(id)) {
+                browser().changeShield(*tab, permission, state);
+                break;
+            }
+        }
+        updateShield();
+    };
+    std::vector<QWidget*> dependent;
+    auto* shields = new QCheckBox(QStringLiteral("Shields for this site"), panel);
+    shields->setChecked(!choices.shields.off);
+    layout->addWidget(shields);
+
+    auto* blockingRow = new QWidget(panel);
+    auto* blockingLayout = new QHBoxLayout(blockingRow);
+    blockingLayout->setContentsMargins(0, 0, 0, 0);
+    blockingLayout->addWidget(new QLabel(QStringLiteral("Trackers and ads:"), blockingRow));
+    auto* blocking = new QComboBox(blockingRow);
+    const QString level = profile.contentBlocking == "aggressive" ? QStringLiteral("Aggressive")
+        : profile.contentBlocking == "off" ? QStringLiteral("Off") : QStringLiteral("Standard");
+    blocking->addItem(QStringLiteral("Default (") + level + QLatin1Char(')'), -1);
+    blocking->addItem(QStringLiteral("Standard"), 1);
+    blocking->addItem(QStringLiteral("Aggressive"), 2);
+    blocking->addItem(QStringLiteral("Off"), 0);
+    blocking->setCurrentIndex(choices.blockerOff ? 3 : choices.shields.blocking == "standard" ? 1 : choices.shields.blocking == "aggressive" ? 2 : 0);
+    blockingLayout->addWidget(blocking, 1);
+    layout->addWidget(blockingRow);
+    dependent.push_back(blockingRow);
+    connect(blocking, &QComboBox::currentIndexChanged, panel, [blocking, change](int) {
+        change("content-blocker", blocking->currentData().toInt());
+    });
+
+    struct Toggle {
+        const char* title;
+        bool active;
+        const char* permission;
+    };
+    const Toggle toggles[] = {
+        { "Fingerprinting protection", !choices.fingerprintingOff, "fingerprinting" },
+        { "Hide cookie notices", !choices.shields.cookieNoticesShown, "cookie-notices" },
+        { "Remove tracking parameters from links", !choices.shields.linkTrackingKept, "link-tracking" },
+    };
+    for (const auto& toggle : toggles) {
+        auto* box = new QCheckBox(QString::fromUtf8(toggle.title), panel);
+        box->setChecked(toggle.active);
+        layout->addWidget(box);
+        dependent.push_back(box);
+        const char* permission = toggle.permission;
+        connect(box, &QCheckBox::toggled, panel, [change, permission](bool on) { change(permission, on ? -1 : 0); });
+    }
+    for (auto* widget : dependent)
+        widget->setEnabled(!choices.shields.off);
+    connect(shields, &QCheckBox::toggled, panel, [change, dependent](bool on) {
+        for (auto* widget : dependent)
+            widget->setEnabled(on);
+        change("shields", on ? -1 : 0);
+    });
+
+    // Hardened mode protects the computer, not privacy: shields down leave it.
+    auto* hardened = new QCheckBox(QStringLiteral("Hardened mode (no JIT, WebAssembly, WebGL or WebRTC)"), panel);
+    hardened->setChecked(browser().siteHardened(tab->url()));
+    layout->addWidget(hardened);
+    connect(hardened, &QCheckBox::toggled, panel, [this, id](bool on) {
+        for (auto& window : browser().windows()) {
+            if (Tab* tab = window->find(id)) {
+                browser().setSiteHardened(*tab, on);
+                break;
+            }
+        }
+        updateToolbar();
+    });
+    auto* signedIn = new QCheckBox(QStringLiteral("Stay signed in (keep its cookies when Summit clears data as it quits)"), panel);
+    signedIn->setChecked(choices.shields.keepSignedIn);
+    layout->addWidget(signedIn);
+    connect(signedIn, &QCheckBox::toggled, panel, [change](bool on) { change("forget-on-close", on ? 0 : -1); });
+
+    auto* forget = new QPushButton(QIcon::fromTheme(QStringLiteral("edit-clear-history")), QStringLiteral("Forget This Site…"), panel);
+    layout->addWidget(forget, 0, Qt::AlignLeft);
+    connect(forget, &QPushButton::clicked, this, [this, panel, site] {
+        panel->close();
+        confirm("Forget " + site + "?",
+            "Its cookies, stored data and cache, its pages in History, its downloads in the list and its permissions and protection "
+            "choices are removed. Saved passwords stay.", "Forget", [site](bool forget) {
+                if (forget)
+                    browser().forgetSite(site);
+            });
+    });
+    auto* note = label(QStringLiteral("Changes apply as the page loads again."));
+    note->setEnabled(false);
+    show();
+}
+
+} // namespace summit::kde

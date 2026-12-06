@@ -29,6 +29,7 @@ QWidget* protectionPreferences(QWidget* parent);
 QWidget* sitePermissionsPage(QWidget* parent);
 QWidget* networkPage(QWidget* parent);
 QCheckBox* updateCheckBox(QWidget* parent);
+QCheckBox* developerModeBox(QWidget* parent);
 void showClearDataDialog(QWidget* parent);
 
 class BrowserWindow final : public QMainWindow, public summit::desktop::WindowDelegate {
@@ -104,6 +105,10 @@ private:
     // Extensions (BrowserWindowExtensions.cpp).
     void fillExtensionsList();
     void showNotice(const QString&);
+    // The shield (BrowserWindowShield.cpp, #483).
+    void buildShieldButton();
+    void updateShield();
+    void showShieldPanel();
     // Downloads (BrowserWindowDownloads.cpp).
     void showDownloads();
     void fillDownloads();
@@ -137,6 +142,7 @@ private:
     QWidget* m_popupClosing = nullptr; // the popup this window closes (not the person)
     QPointer<class QDialog> m_extensionsDialog;
     QListWidget* m_extensionsList = nullptr;
+    QToolButton* m_shield = nullptr; // the shield (#483)
     QToolButton* m_downloadsButton = nullptr;
     QAction* m_downloadsAction = nullptr; // the button's place in the toolbar
     QPointer<QWidget> m_downloadsPanel;

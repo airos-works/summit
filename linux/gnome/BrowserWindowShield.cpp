@@ -1,0 +1,257 @@
+// Summit for GNOME: the shield of a browser window (#319, #483), a header
+// bar button with what the protections did on the page, and a popover with
+// the site's own choices, as air/OS's shield panel (src/ui/ShieldPanel.cpp)
+// has them where the Linux engine applies them: the blocker's level,
+// fingerprinting protection, cookie notices, tracking parameters, hardened
+// mode, staying signed in when Summit clears data on quit, and Forget This
+// Site.
+#include "BrowserWindow.h"
+
+#include <algorithm>
+#include <string>
+#include <vector>
+
+using summit::desktop::Browser;
+using summit::desktop::Tab;
+
+namespace summit::gnome {
+
+namespace {
+
+Browser& browser()
+{
+    return Browser::shared();
+}
+
+std::string Blocked(size_t count)
+{
+    return std::to_string(count) + (count == 1 ? " tracker or ad blocked on this page" : " trackers and ads blocked on this page");
+}
+
+// Rows of the panel that shields down turn off.
+struct ShieldRows {
+    BrowserWindow* window;
+    uint64_t tab;
+    std::vector<GtkWidget*> dependent;
+};
+
+GtkWidget* SwitchRow(const char* title, const char* subtitle, bool active)
+{
+    auto* row = adw_switch_row_new();
+    adw_preferences_row_set_title(ADW_PREFERENCES_ROW(row), title);
+    if (subtitle)
+        adw_action_row_set_subtitle(ADW_ACTION_ROW(row), subtitle);
+    adw_switch_row_set_active(ADW_SWITCH_ROW(row), active);
+    return row;
+}
+
+} // namespace
+
+GtkWidget* BrowserWindow::buildShieldButton()
+{
+    fShield = gtk_menu_button_new();
+    auto* box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
+    fShieldIcon = gtk_image_new_from_icon_name("security-high-symbolic");
+    fShieldCount = gtk_label_new("");
+    gtk_widget_add_css_class(fShieldCount, "caption");
+    gtk_widget_add_css_class(fShieldCount, "numeric");
+    gtk_box_append(GTK_BOX(box), fShieldIcon);
+    gtk_box_append(GTK_BOX(box), fShieldCount);
+    gtk_menu_button_set_child(GTK_MENU_BUTTON(fShield), box);
+    // The panel is made each time it opens, for the page shown then.
+    gtk_menu_button_set_create_popup_func(GTK_MENU_BUTTON(fShield), [](GtkMenuButton* button, gpointer data) {
+        auto* self = static_cast<BrowserWindow*>(data);
+        gtk_menu_button_set_popover(button, self->buildShieldPanel());
+    }, this, nullptr);
+    return fShield;
+}
+
+void BrowserWindow::updateShield()
+{
+    if (!fShield)
+        return;
+    Tab* tab = selectedTab();
+    const std::string site = tab ? Browser::shieldSite(*tab) : std::string();
+    const bool down = !site.empty() && browser().profile().ShieldChoices(site).shields.off;
+    const size_t count = tab ? tab->protections().Stopped() : 0;
+    gtk_image_set_from_icon_name(GTK_IMAGE(fShieldIcon), down ? "security-low-symbolic" : "security-high-symbolic");
+    gtk_label_set_text(GTK_LABEL(fShieldCount), count ? std::to_string(count).c_str() : "");
+    gtk_widget_set_visible(fShieldCount, count > 0);
+    std::string tooltip = down ? "Shields are down for this site" : count ? "Shields — " + Blocked(count) : "Shields — nothing blocked on this page";
+    gtk_widget_set_tooltip_text(fShield, tooltip.c_str());
+}
+
+GtkWidget* BrowserWindow::buildShieldPanel()
+{
+    auto* popover = gtk_popover_new();
+    auto* box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
+    gtk_widget_set_margin_start(box, 6);
+    gtk_widget_set_margin_end(box, 6);
+    gtk_widget_set_margin_top(box, 6);
+    gtk_widget_set_margin_bottom(box, 6);
+    gtk_widget_set_size_request(box, 360, -1);
+    gtk_popover_set_child(GTK_POPOVER(popover), box);
+
+    Tab* tab = selectedTab();
+    const std::string site = tab ? Browser::shieldSite(*tab) : std::string();
+    auto label = [box](const std::string& text, const char* style) {
+        auto* widget = gtk_label_new(text.c_str());
+        gtk_label_set_wrap(GTK_LABEL(widget), TRUE);
+        gtk_label_set_xalign(GTK_LABEL(widget), 0);
+        gtk_label_set_max_width_chars(GTK_LABEL(widget), 44);
+        if (style)
+            gtk_widget_add_css_class(widget, style);
+        gtk_box_append(GTK_BOX(box), widget);
+        return widget;
+    };
+    if (!tab || site.empty()) {
+        label("Shields", "heading");
+        label("Summit's protections apply to websites; this page is not one.", "dim-label");
+        return popover;
+    }
+    auto& profile = browser().profile();
+    const auto choices = profile.ShieldChoices(site);
+    const auto& protections = tab->protections();
+    label(site, "title-4");
+    std::string summary;
+    if (choices.shields.off)
+        summary = "Shields are down: nothing is blocked on this site.";
+    else if (profile.contentBlocking == "off")
+        summary = "Blocking trackers and ads is off in Preferences.";
+    else if (!browser().protections().blockerAvailable())
+        summary = "The blocker is off (SUMMIT_CONTENT_BLOCKER=0).";
+    else
+        summary = protections.Stopped() ? Blocked(protections.Stopped()) + "." : std::string("Nothing was blocked on this page.");
+    if (!choices.shields.off && protections.cookieNoticeHidden)
+        summary += " A cookie notice was hidden.";
+    label(summary, nullptr);
+    if (!browser().shieldEditable(*tab)) {
+        label("The site's choices are made in a normal window.", "dim-label");
+        return popover;
+    }
+
+    auto* list = gtk_list_box_new();
+    gtk_list_box_set_selection_mode(GTK_LIST_BOX(list), GTK_SELECTION_NONE);
+    gtk_widget_add_css_class(list, "boxed-list");
+    gtk_box_append(GTK_BOX(box), list);
+    auto* rows = new ShieldRows { this, tab->id(), { } };
+    g_object_set_data_full(G_OBJECT(popover), "summit-shield", rows, [](gpointer data) { delete static_cast<ShieldRows*>(data); });
+
+    // Each row changes one choice; the page loads again with it.
+    auto change = [](GObject* row, const char* permission, int32_t state) {
+        auto* rows = static_cast<ShieldRows*>(g_object_get_data(G_OBJECT(g_object_get_data(row, "summit-popover")), "summit-shield"));
+        for (auto& window : browser().windows()) {
+            if (Tab* tab = window->find(rows->tab)) {
+                browser().changeShield(*tab, permission, state);
+                break;
+            }
+        }
+        rows->window->updateShield();
+    };
+    auto add = [&](GtkWidget* row, bool dependent) {
+        g_object_set_data(G_OBJECT(row), "summit-popover", popover);
+        gtk_list_box_append(GTK_LIST_BOX(list), row);
+        if (dependent) {
+            rows->dependent.push_back(row);
+            gtk_widget_set_sensitive(row, !choices.shields.off);
+        }
+        return row;
+    };
+
+    auto* shields = add(SwitchRow("Shields for this site", "Off: nothing is blocked or changed here.", !choices.shields.off), false);
+    g_signal_connect(shields, "notify::active", G_CALLBACK(+[](AdwSwitchRow* row, GParamSpec*, gpointer) {
+        const bool on = adw_switch_row_get_active(row);
+        auto* rows = static_cast<ShieldRows*>(g_object_get_data(G_OBJECT(g_object_get_data(G_OBJECT(row), "summit-popover")), "summit-shield"));
+        for (auto* dependent : rows->dependent)
+            gtk_widget_set_sensitive(dependent, on);
+        for (auto& window : browser().windows()) {
+            if (Tab* tab = window->find(rows->tab)) {
+                browser().changeShield(*tab, "shields", on ? -1 : 0);
+                break;
+            }
+        }
+        rows->window->updateShield();
+    }), nullptr);
+
+    auto* blocking = adw_combo_row_new();
+    adw_preferences_row_set_title(ADW_PREFERENCES_ROW(blocking), "Trackers and ads");
+    const std::string level = profile.contentBlocking == "aggressive" ? "Aggressive" : profile.contentBlocking == "off" ? "Off" : "Standard";
+    const std::string fallback = "Default (" + level + ")";
+    const char* levels[] = { fallback.c_str(), "Standard", "Aggressive", "Off", nullptr };
+    auto* model = gtk_string_list_new(levels);
+    adw_combo_row_set_model(ADW_COMBO_ROW(blocking), G_LIST_MODEL(model));
+    g_object_unref(model);
+    adw_combo_row_set_selected(ADW_COMBO_ROW(blocking), choices.blockerOff ? 3 : choices.shields.blocking == "standard" ? 1
+        : choices.shields.blocking == "aggressive" ? 2 : 0);
+    add(blocking, true);
+    g_signal_connect(blocking, "notify::selected", G_CALLBACK((+[](AdwComboRow* row, GParamSpec*, gpointer data) {
+        static const int32_t states[] = { -1, 1, 2, 0 };
+        reinterpret_cast<void (*)(GObject*, const char*, int32_t)>(data)(G_OBJECT(row), "content-blocker",
+            states[std::min<guint>(adw_combo_row_get_selected(row), 3)]);
+    })), reinterpret_cast<gpointer>(+change));
+
+    struct Toggle {
+        const char* title;
+        const char* subtitle;
+        bool active;
+        const char* permission;
+        int32_t on, off;
+    };
+    const Toggle toggles[] = {
+        { "Fingerprinting protection", "Canvas, WebGL and audio read with noise; fewer machine details.", !choices.fingerprintingOff,
+            "fingerprinting", -1, 0 },
+        { "Hide cookie notices", nullptr, !choices.shields.cookieNoticesShown, "cookie-notices", -1, 0 },
+        { "Remove tracking parameters from links", nullptr, !choices.shields.linkTrackingKept, "link-tracking", -1, 0 },
+    };
+    for (const auto& toggle : toggles) {
+        auto* row = add(SwitchRow(toggle.title, toggle.subtitle, toggle.active), true);
+        g_object_set_data(G_OBJECT(row), "summit-permission", const_cast<char*>(toggle.permission));
+        g_object_set_data(G_OBJECT(row), "summit-on", GINT_TO_POINTER(toggle.on));
+        g_object_set_data(G_OBJECT(row), "summit-off", GINT_TO_POINTER(toggle.off));
+        g_signal_connect(row, "notify::active", G_CALLBACK(+[](AdwSwitchRow* row, GParamSpec*, gpointer data) {
+            const char* key = adw_switch_row_get_active(row) ? "summit-on" : "summit-off";
+            reinterpret_cast<void (*)(GObject*, const char*, int32_t)>(data)(G_OBJECT(row),
+                static_cast<const char*>(g_object_get_data(G_OBJECT(row), "summit-permission")), GPOINTER_TO_INT(g_object_get_data(G_OBJECT(row), key)));
+        }), reinterpret_cast<gpointer>(+change));
+    }
+
+    // Hardened mode protects the computer, not privacy: shields down leave it.
+    auto* hardened = add(SwitchRow("Hardened mode", "No JIT, WebAssembly, WebGL or WebRTC on this site; scripts run slower.",
+        browser().siteHardened(tab->url())), false);
+    g_signal_connect(hardened, "notify::active", G_CALLBACK(+[](AdwSwitchRow* row, GParamSpec*, gpointer) {
+        auto* rows = static_cast<ShieldRows*>(g_object_get_data(G_OBJECT(g_object_get_data(G_OBJECT(row), "summit-popover")), "summit-shield"));
+        for (auto& window : browser().windows()) {
+            if (Tab* tab = window->find(rows->tab)) {
+                browser().setSiteHardened(*tab, adw_switch_row_get_active(row));
+                break;
+            }
+        }
+        rows->window->updateToolbar();
+    }), nullptr);
+
+    auto* signedIn = add(SwitchRow("Stay signed in", "Keep its cookies when Summit clears data as it quits.", choices.shields.keepSignedIn), false);
+    g_signal_connect(signedIn, "notify::active", G_CALLBACK(+[](AdwSwitchRow* row, GParamSpec*, gpointer data) {
+        reinterpret_cast<void (*)(GObject*, const char*, int32_t)>(data)(G_OBJECT(row), "forget-on-close", adw_switch_row_get_active(row) ? 0 : -1);
+    }), reinterpret_cast<gpointer>(+change));
+
+    auto* forget = gtk_button_new_with_label("Forget This Site…");
+    gtk_widget_add_css_class(forget, "destructive-action");
+    gtk_widget_set_halign(forget, GTK_ALIGN_START);
+    g_object_set_data_full(G_OBJECT(forget), "summit-site", g_strdup(site.c_str()), g_free);
+    g_object_set_data(G_OBJECT(forget), "summit-popover", popover);
+    g_signal_connect(forget, "clicked", G_CALLBACK(+[](GtkButton* button, BrowserWindow* self) {
+        std::string site = static_cast<const char*>(g_object_get_data(G_OBJECT(button), "summit-site"));
+        gtk_popover_popdown(GTK_POPOVER(g_object_get_data(G_OBJECT(button), "summit-popover")));
+        self->confirm("Forget " + site + "?",
+            "Its cookies, stored data and cache, its pages in History, its downloads in the list and its permissions and protection "
+            "choices are removed. Saved passwords stay.", "Forget", [site](bool forget) {
+                if (forget)
+                    browser().forgetSite(site);
+            });
+    }), this);
+    gtk_box_append(GTK_BOX(box), forget);
+    label("Changes apply as the page loads again.", "dim-label");
+    return popover;
+}
+
+} // namespace summit::gnome

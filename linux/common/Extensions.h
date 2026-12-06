@@ -156,6 +156,10 @@ public:
     void noteUserActivity();
     void setScreenLocked(bool);
 
+    // Known-malicious extensions (#447): the list is fetched once a day; a
+    // listed extension cannot be installed and an installed one is turned
+    // off (its Installed::entry.blockReason says why).
+    void checkBlocklist();
     // Status of the last installation or removal, for the interface.
     const std::string& status() const { return fStatus; }
 
@@ -197,6 +201,8 @@ private:
     void reportCatalog();
     void setStatus(const std::string&);
     void notifyChanged();
+    void enforceBlocks();
+    void notifyDesktop(const std::string& title, const std::string& body);
     void forwardBookmarkEvents(const nlohmann::json& events);
     Tab* tabForPage(uint64_t page) const;
     std::vector<Tab*> tabsNamed(const nlohmann::json& fields, const char* field) const;
@@ -213,6 +219,10 @@ private:
     Browser& fBrowser;
     bool fReady = false;
     std::unique_ptr<summit::ExtensionCatalog> fCatalog;
+    // The extensions folder (catalog's parent): the blocklist's copy (#447).
+    std::filesystem::path fRoot;
+    guint fBlocklistSource = 0;
+    bool fBlocklistFetching = false;
     // The package being added (the worker of a store download makes it).
     std::shared_ptr<summit::StagedExtensionPackage> fStaged;
     std::vector<Installed> fInstalled;
