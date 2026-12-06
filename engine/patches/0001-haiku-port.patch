@@ -160075,10 +160075,10 @@ index 0000000000000000000000000000000000000000..d28a6cad6339adf79b155cf974e85bfd
 +
 diff --git a/Source/WebKit/UIProcess/API/haiku/WebKitView.cpp b/Source/WebKit/UIProcess/API/haiku/WebKitView.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..9f73be7f7f816f1d879fbcd41fe15c6d6aa45529
+index 0000000000000000000000000000000000000000..cb2245afb96a21f62071b8c451ebd73ea0f62790
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/API/haiku/WebKitView.cpp
-@@ -0,0 +1,1602 @@
+@@ -0,0 +1,1617 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#include "config.h"
@@ -160874,8 +160874,10 @@ index 0000000000000000000000000000000000000000..9f73be7f7f816f1d879fbcd41fe15c6d
 +    if (changed)
 +        SendCommand(viewGeometryHaiku);
 +    noteDirectViewHaiku(*this, m_state, current.attached);
-+    if (m_dialogHost)
++    if (m_dialogHost) {
++        m_dialogHost->setPage(current.attached ? ConvertToScreen(Bounds()) : BRect());
 +        m_dialogHost->pump(Window(), BMessenger(this), current.visible);
++    }
 +}
 +
 +void BWebKitView::AttachedToWindow()
@@ -161540,8 +161542,21 @@ index 0000000000000000000000000000000000000000..9f73be7f7f816f1d879fbcd41fe15c6d
 +        UpdateGeometry();
 +        return;
 +    case javaScriptDialogShowHaiku:
-+        if (!m_dialogHost)
-+            m_dialogHost = std::make_unique<JavaScriptDialogHostHaiku>(m_state->dialogs);
++        if (!m_dialogHost) {
++            // A tab with a dialog shown or waiting: the host marks it (#432).
++            m_dialogHost = std::make_unique<JavaScriptDialogHostHaiku>(m_state->dialogs,
++                [state = std::weak_ptr { m_state }, view = BMessenger(this)](bool waiting) {
++                    auto strong = state.lock();
++                    if (!strong)
++                        return;
++                    BMessage notice(B_WEBKIT_DIALOG_WAITING);
++                    notice.AddMessenger("view", view);
++                    notice.AddBool("waiting", waiting);
++                    strong->target.SendMessage(&notice, static_cast<BHandler*>(nullptr), 0);
++                });
++        }
++        if (Window())
++            m_dialogHost->setPage(ConvertToScreen(Bounds()));
 +        m_dialogHost->show(*message, Window(), BMessenger(this), Window() && !Window()->IsHidden() && !IsHidden());
 +        return;
 +    case javaScriptDialogClosedHaiku: {
@@ -161683,10 +161698,10 @@ index 0000000000000000000000000000000000000000..9f73be7f7f816f1d879fbcd41fe15c6d
 +}
 diff --git a/Source/WebKit/UIProcess/API/haiku/WebKitView.h b/Source/WebKit/UIProcess/API/haiku/WebKitView.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..e1caee62b91abc6ac6b626b0af5ae620d155364d
+index 0000000000000000000000000000000000000000..491ba1a5e6366daa6fd9237e69d631de631829b3
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/API/haiku/WebKitView.h
-@@ -0,0 +1,706 @@
+@@ -0,0 +1,711 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#pragma once
@@ -162052,8 +162067,13 @@ index 0000000000000000000000000000000000000000..e1caee62b91abc6ac6b626b0af5ae620
 +    // site's onion service (the Onion-Location header, Summit #331): "view",
 +    // "url" (the response's) and "onion" (an http or https URL whose host
 +    // ends in .onion). Sent before the page commits; the host offers it.
-+    B_WEBKIT_ONION_LOCATION = 'wonl'
++    B_WEBKIT_ONION_LOCATION = 'wonl',
++    // The page has a JavaScript dialog (alert, confirm, prompt, leave page)
++    // shown or waiting for its tab to be shown, or no longer has one:
++    // "view", "waiting" (bool). Hosts mark a background tab with one.
++    B_WEBKIT_DIALOG_WAITING = 'wdlg'
 +};
++#define B_WEBKIT_HAS_DIALOG_WAITING 1
 +
 +// GetPageContents formats.
 +enum : uint32 {
@@ -220696,10 +220716,10 @@ index 0000000000000000000000000000000000000000..4bacf045a2c597f0e182667aa572dc93
 +} // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/haiku/DownloadRegistryHaiku.cpp b/Source/WebKit/UIProcess/haiku/DownloadRegistryHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..9859e32203f0facf76d629a543c879e2a5f13c4c
+index 0000000000000000000000000000000000000000..902b0e74a26fc6e0f0ad5daf460c648d35f2973c
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/haiku/DownloadRegistryHaiku.cpp
-@@ -0,0 +1,814 @@
+@@ -0,0 +1,826 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#include "config.h"
@@ -220708,6 +220728,8 @@ index 0000000000000000000000000000000000000000..9859e32203f0facf76d629a543c879e2
 +#include "APIDownloadClient.h"
 +#include "DownloadFilenameHaiku.h"
 +#include "DownloadProxy.h"
++#include "WebPageProxy.h"
++#include "WebViewPrivate.h"
 +#include "WebKitContext.h"
 +#include "SummitHaikuTypes.h"
 +#include <WebCore/HTTPHeaderNames.h>
@@ -221065,6 +221087,16 @@ index 0000000000000000000000000000000000000000..9859e32203f0facf76d629a543c879e2
 +    auto [directory, filename] = splitRequestedFilename(m_directory, requestedFilename);
 +    auto item = std::make_unique<Entry>(download, m_listener, directory);
 +    item->view = view;
++    // A download the page started itself (an <a download> to a blob: or
++    // data: address) reaches the registry before any navigation client
++    // names its view: the page it came from does, so the host can hold a
++    // page's repeated downloads (#436).
++    if (!item->view.IsValid()) {
++        if (RefPtr page = download.originatingPage()) {
++            if (auto* client = static_cast<WebView*>(page->pageClient()); client && client->page() == page.get())
++                item->view = client->nativeView();
++        }
++    }
 +    item->requestedFilename = filename;
 +    item->choice = choice;
 +    if (resume)
@@ -223576,10 +223608,10 @@ index 0000000000000000000000000000000000000000..dbbe69b4e723b127ab07f06c41a1b11d
 +} // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/haiku/JavaScriptDialogHaiku.h b/Source/WebKit/UIProcess/haiku/JavaScriptDialogHaiku.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..5915c23fb034adc64913374c1627cdb362fd4c8b
+index 0000000000000000000000000000000000000000..daddc4b4799ff64c7229d89851d5a83ad3cdb44f
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/haiku/JavaScriptDialogHaiku.h
-@@ -0,0 +1,351 @@
+@@ -0,0 +1,419 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#pragma once
@@ -223595,8 +223627,11 @@ index 0000000000000000000000000000000000000000..5915c23fb034adc64913374c1627cdb3
 +#include <StringView.h>
 +#include <TextView.h>
 +#include <Window.h>
++#include <algorithm>
 +#include <atomic>
++#include <cmath>
 +#include <deque>
++#include <functional>
 +#include <memory>
 +#include <set>
 +
@@ -223610,7 +223645,9 @@ index 0000000000000000000000000000000000000000..5915c23fb034adc64913374c1627cdb3
 +    javaScriptDialogAnswerHaiku = 'jsan',
 +    javaScriptDialogAcceptHaiku = 'jsok', javaScriptDialogCancelHaiku = 'jsno',
 +    // The tab's page was hidden or shown again (another tab chosen).
-+    javaScriptDialogHideHaiku = 'jshd', javaScriptDialogUnhideHaiku = 'jsuh'
++    javaScriptDialogHideHaiku = 'jshd', javaScriptDialogUnhideHaiku = 'jsuh',
++    // The page area moved or changed size: "page" (BRect, screen).
++    javaScriptDialogPlaceHaiku = 'jspl'
 +};
 +
 +// BTextControl's internal text view passes inserted text through BString,
@@ -223661,17 +223698,19 @@ index 0000000000000000000000000000000000000000..5915c23fb034adc64913374c1627cdb3
 +
 +// This base order keeps activity nonzero through the BWindow/BLooper
 +// destructors, which still use the native application and app_server.
-+// Modal to its tab only (#432): it floats over the browser window, whose tab
-+// bar, address field and other tabs stay usable (a page's alert() loop cannot
-+// lock the window), and hides while another tab is shown. From a page's
-+// second dialog on, it offers to stop the page opening more.
++// Modal to its tab only (#432): a sheet at the top of the tab's page area
++// (Haiku's alert look, no title bar, following the window as it moves),
++// while the browser window's tab bar, address field and other tabs stay
++// usable (a page's alert() loop cannot lock the window); it hides while
++// another tab is shown. From a page's second dialog on, it offers to stop
++// the page opening more.
 +class JavaScriptDialogHaiku final : private JavaScriptDialogActivityHaiku, public BWindow {
 +public:
 +    static uint32_t activeCount() { return JavaScriptDialogActivityHaiku::activeCount(); }
 +    JavaScriptDialogHaiku(uint64_t identifier, JavaScriptDialogKindHaiku kind,
 +        const std::string& origin, const std::string& topOrigin, const std::string& message, const std::string& defaultValue,
 +        std::shared_ptr<JavaScriptDialogRequestsHaiku> requests, BMessenger target, bool offerSuppression = false)
-+        : BWindow(BRect(0, 0, 559, 359), "Web page dialog", B_TITLED_WINDOW_LOOK, B_FLOATING_SUBSET_WINDOW_FEEL,
++        : BWindow(BRect(0, 0, 559, 359), "Web page dialog", B_MODAL_WINDOW_LOOK, B_FLOATING_SUBSET_WINDOW_FEEL,
 +            B_ASYNCHRONOUS_CONTROLS | B_NOT_RESIZABLE | B_NOT_ZOOMABLE | B_AUTO_UPDATE_SIZE_LIMITS | B_CLOSE_ON_ESCAPE)
 +        , m_identifier(identifier), m_requests(std::move(requests)), m_target(target)
 +    {
@@ -223746,9 +223785,26 @@ index 0000000000000000000000000000000000000000..5915c23fb034adc64913374c1627cdb3
 +                Show();
 +            Activate();
 +            return;
++        case javaScriptDialogPlaceHaiku: {
++            BRect page;
++            if (message->FindRect("page", &page) == B_OK)
++                place(page);
++            return;
++        }
 +        default:
 +            BWindow::MessageReceived(message);
 +        }
++    }
++
++    // Centred at the top of the page area, as a sheet hangs from it.
++    void place(BRect page)
++    {
++        if (!page.IsValid()) {
++            CenterOnScreen();
++            return;
++        }
++        BRect frame = Frame();
++        MoveTo(std::floor(page.left + std::max(0.0f, (page.Width() - frame.Width()) / 2)), std::floor(page.top));
 +    }
 +
 +private:
@@ -223792,9 +223848,29 @@ index 0000000000000000000000000000000000000000..5915c23fb034adc64913374c1627cdb3
 +// their own native loopers; this queue keeps one sheet visible per web view.
 +class JavaScriptDialogHostHaiku {
 +public:
-+    explicit JavaScriptDialogHostHaiku(std::shared_ptr<JavaScriptDialogRequestsHaiku> requests)
-+        : m_requests(std::move(requests)) { }
-+    ~JavaScriptDialogHostHaiku() { cancelAll(); }
++    // waiting: told whenever the view comes to have a dialog shown or
++    // waiting, or no longer has one (the host marks a background tab, #432).
++    JavaScriptDialogHostHaiku(std::shared_ptr<JavaScriptDialogRequestsHaiku> requests, std::function<void(bool)> waiting)
++        : m_requests(std::move(requests)), m_waiting(std::move(waiting)) { }
++    ~JavaScriptDialogHostHaiku()
++    {
++        cancelAll();
++        if (m_notedWaiting && m_waiting)
++            m_waiting(false);
++    }
++
++    // The page area on screen, where the sheet hangs.
++    void setPage(BRect page)
++    {
++        if (page == m_page)
++            return;
++        m_page = page;
++        if (m_active.IsValid()) {
++            BMessage place(javaScriptDialogPlaceHaiku);
++            place.AddRect("page", page);
++            m_active.SendMessage(&place, static_cast<BHandler*>(nullptr), 0);
++        }
++    }
 +
 +    void show(BMessage message, BWindow* parent, BMessenger target, bool visible)
 +    {
@@ -223806,6 +223882,23 @@ index 0000000000000000000000000000000000000000..5915c23fb034adc64913374c1627cdb3
 +    }
 +
 +    void pump(BWindow* parent, BMessenger target, bool visible)
++    {
++        pumpDialogs(parent, target, visible);
++        noteWaiting();
++    }
++
++private:
++    void noteWaiting()
++    {
++        const bool waiting = m_active.IsValid() || !m_pending.empty();
++        if (waiting == m_notedWaiting)
++            return;
++        m_notedWaiting = waiting;
++        if (m_waiting)
++            m_waiting(waiting);
++    }
++
++    void pumpDialogs(BWindow* parent, BMessenger target, bool visible)
 +    {
 +        if (m_active.IsValid()) {
 +            // The shown dialog follows its tab (#432).
@@ -223853,7 +223946,7 @@ index 0000000000000000000000000000000000000000..5915c23fb034adc64913374c1627cdb3
 +                dialog->Quit();
 +                continue;
 +            }
-+            dialog->CenterIn(parent->Frame());
++            dialog->place(m_page.IsValid() ? m_page : parent->Frame());
 +            m_identifier = identifier;
 +            m_activePage = page;
 +            m_activeVisible = true;
@@ -223863,6 +223956,7 @@ index 0000000000000000000000000000000000000000..5915c23fb034adc64913374c1627cdb3
 +        }
 +    }
 +
++public:
 +    void didClose(uint64 identifier, BWindow* parent, BMessenger target, bool visible, bool suppress = false)
 +    {
 +        if (identifier != m_identifier)
@@ -223883,8 +223977,10 @@ index 0000000000000000000000000000000000000000..5915c23fb034adc64913374c1627cdb3
 +            return message.FindUInt64("identifier", &pending) == B_OK && pending == identifier;
 +        });
 +        m_requests->complete(identifier, accepted, std::move(value));
-+        if (identifier != m_identifier)
++        if (identifier != m_identifier) {
++            noteWaiting();
 +            return;
++        }
 +        BMessage dismiss(javaScriptDialogDismissHaiku);
 +        m_active.SendMessage(&dismiss, static_cast<BHandler*>(nullptr), 0);
 +        m_active = BMessenger();
@@ -223905,6 +224001,7 @@ index 0000000000000000000000000000000000000000..5915c23fb034adc64913374c1627cdb3
 +        m_active.SendMessage(&dismiss, static_cast<BHandler*>(nullptr), 0);
 +        m_active = BMessenger();
 +        m_identifier = 0;
++        noteWaiting();
 +    }
 +
 +private:
@@ -223920,6 +224017,9 @@ index 0000000000000000000000000000000000000000..5915c23fb034adc64913374c1627cdb3
 +    }
 +
 +    const std::shared_ptr<JavaScriptDialogRequestsHaiku> m_requests;
++    const std::function<void(bool)> m_waiting;
++    bool m_notedWaiting { false };
++    BRect m_page;
 +    std::deque<BMessage> m_pending;
 +    BMessenger m_active;
 +    uint64_t m_identifier { 0 };
