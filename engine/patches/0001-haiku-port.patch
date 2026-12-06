@@ -38949,6 +38949,27 @@ index 563d7fadb072c9de0887159209a49bd2d948e448..1d36a3d093304277500f60b0cba26236
          return;
  
      if (!url.isValid())
+diff --git a/Source/WebCore/loader/DocumentWriter.cpp b/Source/WebCore/loader/DocumentWriter.cpp
+index 4fce0c19e406305473076d00ede7c7bdb0cb534b..0ec9b9b729b192e5d23c0f63f00d2481021f9ebf 100644
+--- a/Source/WebCore/loader/DocumentWriter.cpp
++++ b/Source/WebCore/loader/DocumentWriter.cpp
+@@ -233,6 +233,16 @@ bool DocumentWriter::begin(const URL& urlReference, bool dispatch, Document* own
+ 
+         if (documentLoader->isLoadingErrorDocument())
+             document->enforceSandboxFlags(SandboxFlag::Origin);
++#if USE(SUMMIT) && (ENABLE(WEB_ARCHIVE) || ENABLE(MHTML))
++        // A saved page (MHTML: Summit's Reading List copies, #438) is a
++        // snapshot: no scripts, forms or plug-ins, and an origin of its own,
++        // as Chrome opens MHTML. Its frames inherit the sandbox.
++        if (documentLoader->parsedArchiveData()) {
++            auto flags = SandboxFlags::all();
++            flags.remove({ SandboxFlag::Popups, SandboxFlag::PropagatesToAuxiliaryBrowsingContexts, SandboxFlag::TopNavigationByUserActivation });
++            document->enforceSandboxFlags(flags);
++        }
++#endif
+     }
+ 
+     // FIXME: Do we need to consult the content security policy here about blocked plug-ins?
 diff --git a/Source/WebCore/loader/FrameLoader.cpp b/Source/WebCore/loader/FrameLoader.cpp
 index b607f92d7cbffbf3cf202dd334536a0aca80810e..18625e8f1119875d65fae194a23ef9345620644e 100644
 --- a/Source/WebCore/loader/FrameLoader.cpp
@@ -152131,10 +152152,10 @@ index 0000000000000000000000000000000000000000..ccf742682b96c829d26b231a37510f66
 +} // namespace WebKit
 diff --git a/Source/WebKit/Shared/haiku/DownloadFilenameHaiku.h b/Source/WebKit/Shared/haiku/DownloadFilenameHaiku.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..0a77eb50068e3e8fc13ee1d28b60c453f4a99b20
+index 0000000000000000000000000000000000000000..628e6d9bb8ebf72abd4281d664423631d76b5ff8
 --- /dev/null
 +++ b/Source/WebKit/Shared/haiku/DownloadFilenameHaiku.h
-@@ -0,0 +1,58 @@
+@@ -0,0 +1,79 @@
 +/*
 + * Copyright (c) 2026 KunanyiOS contributors
 + * SPDX-License-Identifier: MIT
@@ -152166,7 +152187,28 @@ index 0000000000000000000000000000000000000000..0a77eb50068e3e8fc13ee1d28b60c453
 +        if (byte < 32 || byte == 127)
 +            name.SetByteAt(i, '_');
 +    }
++    // Bidirectional controls go (Summit #436): "report\u202Efdp.exe" would
++    // show as "reportexe.pdf". U+200E/F, U+202A-E, U+2066-9, U+061C.
++    for (int32 i = 0; i + 1 < name.Length();) {
++        auto byte = [&](int32 at) { return static_cast<unsigned char>(name.ByteAt(at)); };
++        int32 length = 0;
++        if (byte(i) == 0xd8 && byte(i + 1) == 0x9c)
++            length = 2;
++        else if (i + 2 < name.Length() && byte(i) == 0xe2 && ((byte(i + 1) == 0x80 && (byte(i + 2) == 0x8e || byte(i + 2) == 0x8f
++            || (byte(i + 2) >= 0xaa && byte(i + 2) <= 0xae))) || (byte(i + 1) == 0x81 && byte(i + 2) >= 0xa6 && byte(i + 2) <= 0xa9)))
++            length = 3;
++        if (length)
++            name.Remove(i, length);
++        else
++            ++i;
++    }
 +    name.Trim();
++    // No hidden file (a leading dot) and no name that ends in dots or
++    // spaces, which hide its real extension.
++    while (name.Length() && name.ByteAt(0) == '.')
++        name.Remove(0, 1);
++    while (name.Length() && (name.ByteAt(name.Length() - 1) == '.' || name.ByteAt(name.Length() - 1) == ' '))
++        name.Truncate(name.Length() - 1);
 +
 +    // Leave room for a collision counter, and never split a UTF-8 character.
 +    constexpr int32 maximumLength = B_FILE_NAME_LENGTH - 1 - 12;
@@ -161376,10 +161418,10 @@ index 0000000000000000000000000000000000000000..9f73be7f7f816f1d879fbcd41fe15c6d
 +}
 diff --git a/Source/WebKit/UIProcess/API/haiku/WebKitView.h b/Source/WebKit/UIProcess/API/haiku/WebKitView.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..307efabb394cb338c59110efe082be9ffd72e081
+index 0000000000000000000000000000000000000000..e1caee62b91abc6ac6b626b0af5ae620d155364d
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/API/haiku/WebKitView.h
-@@ -0,0 +1,686 @@
+@@ -0,0 +1,706 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#pragma once
@@ -161429,7 +161471,8 @@ index 0000000000000000000000000000000000000000..307efabb394cb338c59110efe082be9f
 +// The fallback dictionary ("" when none was found or checking is off).
 +WK_EXPORT const char* BWebKitSpellCheckingLanguage();
 +// Fraudulent and malicious website warnings (Summit #150). Every main-frame
-+// navigation to an http or https address, and each of its redirects, is
++// and frame (#435; the notification's "frame" is true) navigation to an http
++// or https address, and each of its redirects, is
 +// shown to check before its request is made. check runs on the engine's
 +// thread, so it must be quick and thread-safe and must never wait for a
 +// window. It returns null (or "") to let the navigation go, or a reason that
@@ -161439,11 +161482,22 @@ index 0000000000000000000000000000000000000000..307efabb394cb338c59110efe082be9f
 +#define B_WEBKIT_HAS_NAVIGATION_CHECK 1
 +typedef const char* (*BWebKitNavigationCheck)(const char* url, void* cookie);
 +WK_EXPORT void BWebKitSetNavigationCheck(BWebKitNavigationCheck check, void* cookie);
++// Summit's passkeys keep their private keys and PRF secrets sealed by the
++// host (Summit #420): with a sealer set, the engine passes those secrets, as
++// a flattened BMessage, to sealer(true, ...) before they reach the key store
++// and the stored value to sealer(false, ...) to read them back. context names
++// the passkey ("passkey\n<rp id>\n<credential id in hex>"). It returns false
++// when it cannot (the host's vault is locked): the operation then fails.
++// Called on the engine's key-store queue; must be thread-safe and never wait
++// for a window. Records saved before a sealer was set are still read.
++#define B_WEBKIT_HAS_SECRET_SEALER 1
++typedef bool (*BWebKitSecretSealer)(bool seal, const void* data, size_t size, const char* context, std::vector<uint8_t>& output);
++WK_EXPORT void BWebKitSetSecretSealer(BWebKitSecretSealer sealer);
 +enum : uint32 {
 +    // A navigation BWebKitSetNavigationCheck stopped: "view", "url" (without
 +    // credentials), "reason" (the check's), "source_url" (the address the
 +    // page had, may be empty) and "redirect" (bool: a server redirect led
-+    // there).
++    // there), "frame" (bool: a frame of the page, not the page, #435).
 +    B_WEBKIT_NAVIGATION_BLOCKED = 'wnbk'
 +};
 +
@@ -161841,6 +161895,14 @@ index 0000000000000000000000000000000000000000..307efabb394cb338c59110efe082be9f
 +    void PerformSpellingCommand(uint32 command, const char* word = nullptr);
 +    // Silences every sound of the page (its media keep playing).
 +    void SetAudioMuted(bool);
++    // The page's camera, microphone or screen capture (Summit #439), as the
++    // state's "capturingCamera", "capturingMicrophone" and "capturingScreen"
++    // say: StopCapture ends it (the page's tracks end, as when the user stops
++    // sharing in Safari); SetCaptureMuted pauses it (the tracks stay, muted).
++    enum : uint32 { CAPTURE_CAMERA = 1, CAPTURE_MICROPHONE = 2, CAPTURE_SCREEN = 4 };
++#define B_WEBKIT_HAS_CAPTURE_CONTROL 1
++    void StopCapture(uint32 kinds);
++    void SetCaptureMuted(uint32 kinds, bool muted);
 +    // Sends the view's notifications to target from now on: the view was
 +    // moved to another window (RemoveSelf, then AddChild there). A state
 +    // notification follows.
@@ -162068,10 +162130,10 @@ index 0000000000000000000000000000000000000000..307efabb394cb338c59110efe082be9f
 +};
 diff --git a/Source/WebKit/UIProcess/API/haiku/WebKitViewEmbedding.cpp b/Source/WebKit/UIProcess/API/haiku/WebKitViewEmbedding.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..cf1fd74e70dee0b11aafb7eebb599d0a4a1dd76b
+index 0000000000000000000000000000000000000000..2f390c97f7fac370ff6ed13115573e0b0723b003
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/API/haiku/WebKitViewEmbedding.cpp
-@@ -0,0 +1,1456 @@
+@@ -0,0 +1,1507 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +// BWebKitView's embedding interfaces (WebKitEmbedding.h): user scripts,
@@ -162443,6 +162505,57 @@ index 0000000000000000000000000000000000000000..cf1fd74e70dee0b11aafb7eebb599d0a
 +            flags.add(WebCore::MediaProducerMutedState::AudioIsMuted);
 +        else
 +            flags.remove(WebCore::MediaProducerMutedState::AudioIsMuted);
++        page->setMuted(flags, WebPageProxy::FromApplication::Yes);
++        if (state->client)
++            state->client->notifyState();
++    });
++}
++
++void BWebKitView::StopCapture(uint32 kinds)
++{
++    if (m_status != B_OK)
++        return;
++    WTF::RunLoop::mainSingleton().dispatch([state = m_state, kinds] {
++        auto* page = pageHaiku(state);
++        if (!page)
++            return;
++        using Kind = WebCore::MediaProducerMediaCaptureKind;
++        if (kinds & CAPTURE_CAMERA)
++            page->stopMediaCapture(Kind::Camera);
++        if (kinds & CAPTURE_MICROPHONE)
++            page->stopMediaCapture(Kind::Microphone);
++        if (kinds & CAPTURE_SCREEN)
++            page->stopMediaCapture(Kind::Display);
++        if (state->client)
++            state->client->notifyState();
++    });
++}
++
++void BWebKitView::SetCaptureMuted(uint32 kinds, bool muted)
++{
++    if (m_status != B_OK)
++        return;
++    WTF::RunLoop::mainSingleton().dispatch([state = m_state, kinds, muted] {
++        auto* page = pageHaiku(state);
++        if (!page)
++            return;
++        using State = WebCore::MediaProducerMutedState;
++        auto flags = page->mutedStateFlags();
++        auto apply = [&](uint32 kind, State flag) {
++            if (!(kinds & kind))
++                return;
++            if (muted)
++                flags.add(flag);
++            else
++                flags.remove(flag);
++        };
++        apply(CAPTURE_CAMERA, State::VideoCaptureIsMuted);
++        apply(CAPTURE_MICROPHONE, State::AudioCaptureIsMuted);
++        // A shared screen or window, and the sound shared with it: WebKit
++        // keeps them muted together (one flag left set mutes them all again).
++        apply(CAPTURE_SCREEN, State::ScreenCaptureIsMuted);
++        apply(CAPTURE_SCREEN, State::WindowCaptureIsMuted);
++        apply(CAPTURE_SCREEN, State::SystemAudioCaptureIsMuted);
 +        page->setMuted(flags, WebPageProxy::FromApplication::Yes);
 +        if (state->client)
 +            state->client->notifyState();
@@ -212444,10 +212557,10 @@ index 0000000000000000000000000000000000000000..155ba73f40813a5c82f4a2e20d775220
 +#endif // ENABLE(WEB_AUTHN) && PLATFORM(HAIKU)
 diff --git a/Source/WebKit/UIProcess/WebAuthentication/haiku/WebAuthenticatorCoordinatorProxyHaiku.cpp b/Source/WebKit/UIProcess/WebAuthentication/haiku/WebAuthenticatorCoordinatorProxyHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..c2cde201241f417502572cad48894ea91a21ab14
+index 0000000000000000000000000000000000000000..7698ac3cde63b59fc5dd05c2eedce51b5cbd5f69
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/WebAuthentication/haiku/WebAuthenticatorCoordinatorProxyHaiku.cpp
-@@ -0,0 +1,1868 @@
+@@ -0,0 +1,1957 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +// The Web Authentication API on KunanyiOS. It is built because password
@@ -212548,6 +212661,7 @@ index 0000000000000000000000000000000000000000..c2cde201241f417502572cad48894ea9
 +#include <Message.h>
 +#include <OS.h>
 +#include <algorithm>
++#include <atomic>
 +#include <limits>
 +#include <cstdlib>
 +#include <cstdio>
@@ -212665,7 +212779,14 @@ index 0000000000000000000000000000000000000000..c2cde201241f417502572cad48894ea9
 +// Runs on the passkey queue only: keystore_server may stop to ask the user
 +// whether Summit may use the keyring, which must not hold up the main thread.
 +
-+constexpr const char* passkeyKeyringHaiku = "Summit passkeys";
++// SUMMIT_KEYRING_SUFFIX (testing): keyrings of their own, so that a test copy
++// never touches the user's passkeys.
++const char* passkeyKeyringNameHaiku()
++{
++    static const std::string name = std::string("Summit passkeys") + (std::getenv("SUMMIT_KEYRING_SUFFIX") ? std::getenv("SUMMIT_KEYRING_SUFFIX") : "");
++    return name.c_str();
++}
++#define passkeyKeyringHaiku passkeyKeyringNameHaiku()
 +
 +// The largest blob a site may keep with a passkey (largeBlob). The spec asks
 +// authenticators for at least 1024 bytes.
@@ -212716,6 +212837,15 @@ index 0000000000000000000000000000000000000000..c2cde201241f417502572cad48894ea9
 +    return std::vector<uint8_t>(bytes, bytes + size);
 +}
 +
++std::atomic<BWebKitSecretSealer> secretSealerHaiku { nullptr };
++
++const char* const secretFieldsHaiku[] = { "private_key", "prf_secret", "large_blob" };
++
++std::string secretContextHaiku(const BKey& key)
++{
++    return std::string("passkey\n") + (key.Identifier() ? key.Identifier() : "") + "\n" + (key.SecondaryIdentifier() ? key.SecondaryIdentifier() : "");
++}
++
 +bool readRecordHaiku(const BKey& key, BMessage& record)
 +{
 +    if (!key.Data())
@@ -212724,10 +212854,73 @@ index 0000000000000000000000000000000000000000..c2cde201241f417502572cad48894ea9
 +    return record.Unflatten(&input) == B_OK;
 +}
 +
++// The record's sealed secrets (Summit #420) back in their fields; true when
++// there were none to open.
++bool openSecretsHaiku(const BKey& key, BMessage& record)
++{
++    const void* data = nullptr;
++    ssize_t size = 0;
++    if (record.FindData("sealed", B_RAW_TYPE, &data, &size) != B_OK)
++        return true;
++    auto sealer = secretSealerHaiku.load();
++    std::vector<uint8_t> flat;
++    if (!sealer || !sealer(false, data, size, secretContextHaiku(key).c_str(), flat))
++        return false;
++    BMessage secrets;
++    BMemoryIO input(flat.data(), flat.size());
++    const bool ok = secrets.Unflatten(&input) == B_OK;
++    OPENSSL_cleanse(flat.data(), flat.size());
++    if (!ok)
++        return false;
++    for (const char* name : secretFieldsHaiku) {
++        const void* field = nullptr;
++        ssize_t fieldSize = 0;
++        if (secrets.FindData(name, B_RAW_TYPE, &field, &fieldSize) == B_OK) {
++            record.RemoveName(name);
++            record.AddData(name, B_RAW_TYPE, field, fieldSize);
++        }
++    }
++    secrets.MakeEmpty();
++    record.RemoveName("sealed");
++    return true;
++}
++
++// The secret fields moved into one sealed field, when there is a sealer.
++bool sealSecretsHaiku(const std::string& rpID, const std::string& credentialHex, BMessage& record)
++{
++    auto sealer = secretSealerHaiku.load();
++    if (!sealer)
++        return true;
++    BMessage secrets;
++    for (const char* name : secretFieldsHaiku) {
++        const void* field = nullptr;
++        ssize_t fieldSize = 0;
++        if (record.FindData(name, B_RAW_TYPE, &field, &fieldSize) == B_OK)
++            secrets.AddData(name, B_RAW_TYPE, field, fieldSize);
++        record.RemoveName(name);
++    }
++    if (secrets.IsEmpty())
++        return true;
++    BMallocIO flat;
++    if (secrets.Flatten(&flat) != B_OK)
++        return false;
++    secrets.MakeEmpty();
++    std::vector<uint8_t> sealed;
++    const bool ok = sealer(true, flat.Buffer(), flat.BufferLength(), ("passkey\n" + rpID + "\n" + credentialHex).c_str(), sealed);
++    OPENSSL_cleanse(const_cast<void*>(flat.Buffer()), flat.BufferLength());
++    if (!ok || sealed.empty())
++        return false;
++    record.RemoveName("sealed");
++    record.AddData("sealed", B_RAW_TYPE, sealed.data(), sealed.size());
++    return true;
++}
++
 +bool readPasskeyHaiku(const BKey& key, StoredPasskeyHaiku& passkey, bool withSecrets)
 +{
 +    BMessage record;
 +    if (!readRecordHaiku(key, record))
++        return false;
++    if (withSecrets && !openSecretsHaiku(key, record))
 +        return false;
 +    passkey.credentialID = dataFieldHaiku(record, "credential_id");
 +    passkey.userHandle = dataFieldHaiku(record, "user_handle");
@@ -212792,8 +212985,10 @@ index 0000000000000000000000000000000000000000..c2cde201241f417502572cad48894ea9
 +    return B_OK;
 +}
 +
-+BKey* keyForRecordHaiku(const std::string& rpID, const std::vector<uint8_t>& credentialID, const BMessage& record)
++BKey* keyForRecordHaiku(const std::string& rpID, const std::vector<uint8_t>& credentialID, BMessage& record)
 +{
++    if (!sealSecretsHaiku(rpID, hexHaiku(credentialID), record))
++        return nullptr;
 +    BMallocIO flat;
 +    if (record.Flatten(&flat) != B_OK)
 +        return nullptr;
@@ -212817,12 +213012,14 @@ index 0000000000000000000000000000000000000000..c2cde201241f417502572cad48894ea9
 +    BMessage record;
 +    if (!readRecordHaiku(old, record))
 +        return B_BAD_DATA;
++    if (!openSecretsHaiku(old, record))
++        return B_NOT_ALLOWED;
 +    if (!change(record))
 +        return B_OK;
 +    std::unique_ptr<BKey> updated(keyForRecordHaiku(rpID, credentialID, record));
 +    record.MakeEmpty();
 +    if (!updated)
-+        return B_NO_MEMORY;
++        return B_NOT_ALLOWED;
 +    status_t status = store.RemoveKey(passkeyKeyringHaiku, old);
 +    if (status != B_OK)
 +        return status;
@@ -212859,7 +213056,7 @@ index 0000000000000000000000000000000000000000..c2cde201241f417502572cad48894ea9
 +    std::unique_ptr<BKey> key(keyForRecordHaiku(rpID, passkey.credentialID, record));
 +    record.MakeEmpty();
 +    if (!key)
-+        return B_NO_MEMORY;
++        return B_NOT_ALLOWED;
 +
 +    BKeyStore store;
 +    // The keyring is made on first use; it exists from then on.
@@ -214312,6 +214509,11 @@ index 0000000000000000000000000000000000000000..c2cde201241f417502572cad48894ea9
 +}
 +
 +} // namespace WebKit
++
++void BWebKitSetSecretSealer(BWebKitSecretSealer sealer)
++{
++    WebKit::secretSealerHaiku.store(sealer);
++}
 +
 +#undef EXTRACT_WITH_MESSAGE_CHECK_COMPLETION
 +
@@ -227145,10 +227347,10 @@ index 0000000000000000000000000000000000000000..638c14c0e12f050e1731766bb41fb0f6
 +} // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/haiku/WebView.cpp b/Source/WebKit/UIProcess/haiku/WebView.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..18853f65c932daf5f42d8290f74649cab06bb58a
+index 0000000000000000000000000000000000000000..6252d5537faa11aa84de3a5c9857b9834fea6594
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/haiku/WebView.cpp
-@@ -0,0 +1,4115 @@
+@@ -0,0 +1,4122 @@
 +/*
 + * Copyright (C) 2013 Intel Corporation. All rights reserved.
 + *
@@ -228208,11 +228410,12 @@ index 0000000000000000000000000000000000000000..18853f65c932daf5f42d8290f74649ca
 +            }
 +        }
 +#endif
-+        if (action->targetFrame() && action->targetFrame()->isMainFrame() && url.protocolIsInHTTPFamily()) {
++        if (action->targetFrame() && url.protocolIsInHTTPFamily()) {
 +            // A site on the host's list of fraudulent and malicious sites
 +            // (Summit #150): its request is never made, and the host shows a
 +            // warning where the page would be. Like an external scheme, the
-+            // navigation is not tracked as a load.
++            // navigation is not tracked as a load. A frame's (#435) is
++            // stopped the same way; "frame" tells the host.
 +            if (auto reason = blockedNavigationReasonHaiku(url); !reason.empty()) {
 +                if (traceMainFrame)
 +                    SUMMIT_NAV_TRACE("navigation blocked by the host (%s)", reason.c_str());
@@ -228224,6 +228427,7 @@ index 0000000000000000000000000000000000000000..18853f65c932daf5f42d8290f74649ca
 +                    message.AddString("reason", reason.c_str());
 +                    message.AddString("source_url", makeUTF8CString(page.pageLoadState().activeURL().string()).legacyCStringPointer());
 +                    message.AddBool("redirect", action->isRedirect());
++                    message.AddBool("frame", !action->targetFrame()->isMainFrame());
 +                    sendToHostHaiku(state, message);
 +                }
 +                listener->ignore();
@@ -230141,6 +230345,11 @@ index 0000000000000000000000000000000000000000..18853f65c932daf5f42d8290f74649ca
 +    message.AddBool("capturingScreen", mediaState.containsAny({ WebCore::MediaProducerMediaState::HasActiveScreenCaptureDevice, WebCore::MediaProducerMediaState::HasActiveWindowCaptureDevice,
 +        WebCore::MediaProducerMediaState::HasMutedScreenCaptureDevice, WebCore::MediaProducerMediaState::HasMutedWindowCaptureDevice,
 +        WebCore::MediaProducerMediaState::HasActiveSystemAudioCaptureDevice, WebCore::MediaProducerMediaState::HasMutedSystemAudioCaptureDevice }));
++    // Paused by the user (BWebKitView::SetCaptureMuted, Summit #439).
++    auto muted = m_page->mutedStateFlags();
++    message.AddBool("cameraMuted", muted.contains(WebCore::MediaProducerMutedState::VideoCaptureIsMuted));
++    message.AddBool("microphoneMuted", muted.contains(WebCore::MediaProducerMutedState::AudioCaptureIsMuted));
++    message.AddBool("screenMuted", muted.containsAny({ WebCore::MediaProducerMutedState::ScreenCaptureIsMuted, WebCore::MediaProducerMutedState::WindowCaptureIsMuted }));
 +#endif
 +    const auto& load = m_state->load;
 +    message.AddUInt64("loadGeneration", load.generation);
