@@ -86,9 +86,14 @@ for (const root of [Same, Different, Third]) {
     merged.values.push(item.value); merged.passed.push(item.passed);
   }
 }
+// The suite passes a probe that differs between sites (randomized) or that
+// is the same across machines; one machine cannot tell the second, so the
+// others are listed with their values, without a verdict.
 for (const [name, merged] of Object.entries(results.device_fingerprinting)) {
   merged.randomized = new Set(merged.values.map(v => JSON.stringify(v))).size > 1;
-  merged.passed = merged.randomized || merged.passed.every(Boolean);
+  merged.value = merged.randomized ? merged.values : merged.values[0];
+  merged.passed = merged.randomized ? true : undefined;
+  delete merged.values;
 }
 await tool('tab_control', { tab: readTab, action: 'close' }).catch(() => {});
 await tool('tab_control', { tab, action: 'close' }).catch(() => {});
@@ -98,7 +103,8 @@ for (const [category, tests] of Object.entries(results)) {
   if (typeof tests !== 'object' || tests === null) continue;
   for (const [name, test] of Object.entries(tests)) {
     if (test && typeof test === 'object' && 'passed' in test)
-      console.log(`${test.passed === false ? 'FAIL' : test.passed === undefined ? ' n/a' : '  ok'}  ${category}: ${name}`);
+      console.log(`${test.passed === false ? 'FAIL' : test.passed === undefined ? 'info' : '  ok'}  ${category}: ${name}`
+        + (test.passed === undefined && 'value' in test ? ' = ' + JSON.stringify(test.value) : ''));
   }
 }
 process.exit(0);

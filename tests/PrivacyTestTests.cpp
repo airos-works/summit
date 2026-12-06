@@ -12,7 +12,8 @@ static std::string Get(privacytest::Run& run, const std::string& host, const std
 {
     mcp::HttpRequest request;
     request.method = method;
-    request.path = path;
+    request.path = path.substr(0, path.find('?'));
+    if (path.find('?') != std::string::npos) request.query = path.substr(path.find('?') + 1);
     request.body = body;
     request.headers = std::move(headers);
     request.headers["host"] = host;

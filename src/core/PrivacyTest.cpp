@@ -206,11 +206,7 @@ std::string Run::Respond(const mcp::HttpRequest& request, bool& keepAlive)
     const char site = hostName == "127.0.0.1" + port ? 'A' : hostName == "localhost" + port ? 'B' : 0;
     const std::string prefix = "/" + fToken + "/";
     if (!site || request.path.rfind(prefix, 0) != 0) return Answer(404, "text/plain", "Not found\n", keepAlive);
-    std::string rest = request.path.substr(prefix.size()), query;
-    if (auto mark = rest.find('?'); mark != std::string::npos) {
-        query = rest.substr(mark + 1);
-        rest.erase(mark);
-    }
+    std::string rest = request.path.substr(prefix.size()), query = request.query;
     std::lock_guard lock(fLock);
     if (fRecords.size() < 200) {
         Record record { site, rest, query, { } };

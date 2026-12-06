@@ -28,6 +28,8 @@ struct HttpOptions {
 
 struct HttpRequest {
     std::string method, path, version, body;
+    // What followed "?" in the target (path has none).
+    std::string query;
     // Lower-case names.
     std::map<std::string, std::string> headers;
     bool keepAlive = true;

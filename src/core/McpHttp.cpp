@@ -103,7 +103,10 @@ int ParseHttpRequest(std::string& buffer, HttpRequest& request)
         if (colon == std::string::npos) continue;
         parsed.headers[Lower(Trim(line.substr(0, colon)))] = Trim(line.substr(colon + 1));
     }
-    if (const size_t query = parsed.path.find('?'); query != std::string::npos) parsed.path.erase(query);
+    if (const size_t query = parsed.path.find('?'); query != std::string::npos) {
+        parsed.query = parsed.path.substr(query + 1);
+        parsed.path.erase(query);
+    }
     parsed.keepAlive = parsed.version == "HTTP/1.1";
     if (auto connection = parsed.headers.find("connection"); connection != parsed.headers.end()) {
         const std::string value = Lower(connection->second);
