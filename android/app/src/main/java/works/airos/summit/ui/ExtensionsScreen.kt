@@ -46,6 +46,12 @@ fun ExtensionsScreen(extensions: Extensions, onAddFromFile: () -> Unit, onDone: 
       Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
     }
+    // Updates from the Chrome Web Store and Firefox Add-ons (#481): daily by themselves, or now.
+    Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+      Text(extensions.updateStatus ?: "", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.weight(1f).padding(horizontal = 12.dp))
+      if (extensions.installed.isNotEmpty()) TextButton(onClick = { extensions.checkForUpdates() }) { Text("Check for Updates") }
+    }
     LazyColumn(Modifier.weight(1f)) {
       if (extensions.installed.isEmpty()) {
         item {
@@ -64,7 +70,12 @@ fun ExtensionsScreen(extensions: Extensions, onAddFromFile: () -> Unit, onDone: 
               },
               style = MaterialTheme.typography.bodySmall,
               color = if (extension.error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+            extensions.updateNotes[extension.identifier]?.let {
+              Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
           }
+          if (extension.identifier in extensions.waitingUpdates)
+            TextButton(onClick = { extensions.approveUpdate(extension.identifier) }) { Text("Update") }
           TextButton(onClick = { extensions.setExtensionEnabled(extension, !extension.enabled) }) {
             Text(if (extension.enabled) "Turn Off" else "Turn On")
           }

@@ -6,6 +6,7 @@
 #include "core/ExtensionBlocklist.h"
 #include "core/ExtensionIdentity.h"
 #include "core/ExtensionUpdate.h"
+#include "core/ExtensionUpdateCheck.h"
 #include <WebKit/WebKitContext.h>
 #include <MessageRunner.h>
 #include <Notification.h>
@@ -46,16 +47,6 @@ std::pair<std::string, std::string> testUpdate()
     const auto equals = text.find('=');
     if (equals == std::string::npos || equals == 0 || text.size() <= equals + 2 || text[equals + 1] != '/') return {};
     return { text.substr(0, equals), text.substr(equals + 1) };
-}
-// Whether a site the new version asks for was approved already, alone or
-// under a pattern for every site.
-bool covered(const std::vector<std::string>& approved, const std::string& origin)
-{
-    if (std::find(approved.begin(), approved.end(), origin) != approved.end()) return true;
-    const bool web = origin.rfind("http", 0) == 0 || origin.rfind("ws", 0) == 0 || origin.rfind("*://", 0) == 0;
-    return web && std::any_of(approved.begin(), approved.end(), [](const std::string& pattern) {
-        return pattern == "<all_urls>" || pattern == "*://*/*";
-    });
 }
 }
 
@@ -228,8 +219,7 @@ void ExtensionUpdater::Round(bool manual, bool launch, const std::string& only)
                 if (work->cancelled) break;
                 Found found;
                 found.candidate = candidate;
-                std::string text, error, expected;
-                long status = 0;
+                std::string error;
                 if (candidate.identifier == test.first) {
                     found.package = catalog.Stage(test.second, error);
                     if (!found.package) found.error = error;
@@ -237,45 +227,14 @@ void ExtensionUpdater::Round(bool manual, bool launch, const std::string& only)
                     work->results.push_back(std::move(found));
                     continue;
                 }
-                if (candidate.source == "chrome") {
-                    if (!FetchStoreText(ChromeUpdateCheckURL(candidate.identifier, candidate.version), 256 * 1024, work->cancelled, text, error))
-                        found.error = error;
-                    else {
-                        found.verdict = ChromeUpdateCheckVerdict(text, candidate.identifier);
-                        if (auto version = ChromeUpdateCheckVersion(text, candidate.identifier))
-                            found.version = *version;
-                    }
-                } else if (!FetchStoreText(FirefoxAddonURL(candidate.identifier), 2 * 1024 * 1024, work->cancelled, text, error, &status)) {
-                    if (status == 404) {
-                        found.unlisted = true;
-                        found.verdict = "removed";
-                    }
-                    else found.error = "Firefox Add-ons did not answer (" + error + ")";
-                } else {
-                    try {
-                        const auto addon = nlohmann::json::parse(text);
-                        if (addon.at("guid").get<std::string>() != candidate.identifier) found.error = "Firefox Add-ons answered for another add-on";
-                        else if (addon.value("is_disabled", false) || addon.value("status", std::string()) == "disabled")
-                            found.verdict = "disabled";
-                        else found.version = addon.at("current_version").at("version").get<std::string>();
-                    } catch (const std::exception&) {
-                        found.error = "Firefox Add-ons sent an answer Summit cannot read";
-                    }
-                }
-                if (found.error.empty() && !found.version.empty() && CompareExtensionVersions(found.version, candidate.version) > 0) {
-                    ExtensionStoreItem item { candidate.source == "chrome" ? ExtensionStoreItem::Store::Chrome : ExtensionStoreItem::Store::Firefox,
-                        candidate.identifier, candidate.source == "chrome"
-                            ? "https://clients2.google.com/service/update2/crx?response=redirect&prodversion=130.0&acceptformat=crx3&x=id%3D"
-                                + candidate.identifier + "%26uc"
-                            : FirefoxAddonURL(candidate.identifier) };
-                    found.package = DownloadStoreExtension(item, downloadRoot, catalog, work->cancelled, expected, error);
-                    if (!found.package) found.error = error;
-                    else if (expected != candidate.identifier) {
-                        found.package.reset();
-                        found.error = "The store's package is for another extension";
-                    }
-                } else if (found.error.empty())
-                    found.version.clear();
+                // The store's answer and the newer version's download (core, as on Linux and Android, #481).
+                ExtensionUpdateCheck check { candidate.identifier, candidate.source, candidate.version };
+                CheckExtensionStoreUpdate(check, catalog, downloadRoot, work->cancelled);
+                found.version = check.newVersion;
+                found.error = check.error;
+                found.verdict = check.verdict;
+                found.unlisted = check.unlisted;
+                found.package = std::move(check.package);
                 work->results.push_back(std::move(found));
             }
             BMessage done(workDone);
@@ -467,11 +426,8 @@ void ExtensionUpdater::Prepared(const BMessage& message)
     const auto& approved = installed->installation;
     std::string access;
     if (!found->approved) {
-        for (const auto& permission : update->permissions)
-            if (std::find(approved.permissions.begin(), approved.permissions.end(), permission) == approved.permissions.end())
-                access += "  • " + ExtensionDisplayText(permission) + "\n";
-        for (const auto& origin : update->origins)
-            if (!covered(approved.origins, origin)) access += "  • " + ExtensionDisplayText(origin) + "\n";
+        for (const auto& item : ExtensionAccessBeyond(approved, update->permissions, update->origins))
+            access += "  • " + ExtensionDisplayText(item) + "\n";
     }
     if (!access.empty()) {
         fContext->DiscardPreparedExtension(update->token.c_str());

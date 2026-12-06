@@ -15,6 +15,8 @@ add_library(summit_cld2 STATIC ${SUMMIT_CLD2_SOURCES})
 target_compile_options(summit_cld2 PRIVATE -w -Wno-c++11-narrowing)
 
 file(GLOB SUMMIT_CORE_SOURCES CONFIGURE_DEPENDS "${SUMMIT_ROOT}/src/core/*.cpp")
+# air/OS's page scripts (plain text): the click-to-load placeholders (#469).
+list(APPEND SUMMIT_CORE_SOURCES "${SUMMIT_ROOT}/src/ui/PageScripts.cpp")
 add_library(summit_core STATIC ${SUMMIT_CORE_SOURCES})
 target_include_directories(summit_core PUBLIC "${SUMMIT_ROOT}/src" "${SUMMIT_ROOT}/vendor" "${SUMMIT_IMPORTED}/include")
 target_compile_options(summit_core PRIVATE -Wall -Wno-unused-parameter)

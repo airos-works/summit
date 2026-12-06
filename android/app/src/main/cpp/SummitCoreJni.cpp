@@ -6,6 +6,7 @@
 // JSON strings.
 #include "core/Address.h"
 #include "core/ContentBlocker.h"
+#include "core/DownloadText.h"
 #include "core/ExtensionBrowserData.h"
 #include "core/Fingerprinting.h"
 #include "core/LoadError.h"
@@ -26,10 +27,11 @@
 
 using nlohmann::json;
 
-namespace {
-
+// Also SummitExtensionsJni.cpp's: the proxy Settings chose (#484).
 std::mutex gLock;
 summit::Profile gProfile;
+
+namespace {
 std::filesystem::path gProfilePath;
 bool gOpen = false;
 bool gWritable = true;
@@ -322,6 +324,8 @@ SUMMIT_JNI(jstring, setting)(JNIEnv* env, jclass, jstring keyString)
     else if (key == "minimumFontSize") value = std::to_string(gProfile.minimumFontSize);
     else if (key == "fingerprintingProtection") value = flag(gProfile.fingerprintingProtection);
     else if (key == "contentBlocking") value = gProfile.contentBlocking;
+    else if (key == "extensionDeveloperMode") value = flag(gProfile.extensionDeveloperMode);
+    else if (key == "recordDownloadOrigin") value = flag(gProfile.recordDownloadOrigin);
     return ToJava(env, value);
 }
 
@@ -346,6 +350,8 @@ SUMMIT_JNI(jboolean, setSetting)(JNIEnv* env, jclass, jstring keyString, jstring
     else if (key == "spellChecking") gProfile.spellChecking = on;
     else if (key == "minimumFontSize") gProfile.minimumFontSize = std::atoi(value.c_str());
     else if (key == "fingerprintingProtection") gProfile.fingerprintingProtection = on;
+    else if (key == "extensionDeveloperMode") gProfile.extensionDeveloperMode = on;
+    else if (key == "recordDownloadOrigin") gProfile.recordDownloadOrigin = on;
     else if (key == "contentBlocking") {
         // Preferences › Privacy › Block trackers and ads (#318, #346).
         auto level = summit::contentblocker::ParseLevel(value);
@@ -376,6 +382,49 @@ SUMMIT_JNI(jstring, userAgentPresets)(JNIEnv* env, jclass)
 SUMMIT_JNI(jstring, mobileUserAgent)(JNIEnv* env, jclass)
 {
     return ToJava(env, summit::MobileUserAgent());
+}
+
+// Settings › Proxy (#484), as Linux's Preferences › Network: {"mode":
+// "system" | "none" | "manual", "http", "https", "socks", "bypass"}.
+SUMMIT_JNI(jstring, proxySettings)(JNIEnv* env, jclass)
+{
+    std::lock_guard lock(gLock);
+    const auto& proxy = gProfile.network.proxy;
+    return ToJava(env, json({ { "mode", proxy.mode }, { "http", proxy.http }, { "https", proxy.https }, { "socks", proxy.socks },
+        { "bypass", proxy.bypass } }).dump());
+}
+
+// Changes them; "" or why not (a server that is not host:port).
+SUMMIT_JNI(jstring, setProxySettings)(JNIEnv* env, jclass, jstring settingsJson)
+{
+    json value = json::parse(ToString(env, settingsJson), nullptr, false);
+    if (!value.is_object())
+        return ToJava(env, "not JSON");
+    summit::network::ProxySettings proxy;
+    proxy.mode = value.value("mode", "system");
+    if (proxy.mode != "system" && proxy.mode != "none" && proxy.mode != "manual")
+        return ToJava(env, "unknown mode");
+    for (auto [key, field] : { std::pair { "http", &proxy.http }, std::pair { "https", &proxy.https }, std::pair { "socks", &proxy.socks } }) {
+        *field = value.value(key, "");
+        while (!field->empty() && field->back() == ' ')
+            field->pop_back();
+        while (!field->empty() && field->front() == ' ')
+            field->erase(0, 1);
+        if (!field->empty() && !summit::network::ValidHostPort(*field))
+            return ToJava(env, std::string(key == std::string("socks") ? "SOCKS" : key == std::string("http") ? "HTTP" : "HTTPS")
+                + " proxy: give a host and port, such as proxy.example.com:8080");
+    }
+    proxy.bypass = value.value("bypass", proxy.bypass);
+    std::lock_guard lock(gLock);
+    gProfile.network.proxy = proxy;
+    return ToJava(env, "");
+}
+
+// Whether opening a downloaded file of this name runs, installs or opens it as
+// a local page (core DownloadText, #436): asked before opening.
+SUMMIT_JNI(jboolean, riskyToOpen)(JNIEnv* env, jclass, jstring name)
+{
+    return summit::RiskyToOpen(ToString(env, name));
 }
 
 SUMMIT_JNI(jstring, shortAddress)(JNIEnv* env, jclass, jstring url)

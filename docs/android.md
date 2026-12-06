@@ -325,6 +325,25 @@ profile format matches the compiler's.
   `data_extraction_rules.xml` keeps everything out of cloud backups and
   device-to-device transfer (`allowBackup="false"` alone does not stop the
   transfer).
+- **Extensions from elsewhere** (#443): outside Settings › Developer ›
+  *Extension developer mode* (the profile's `extensions.developerMode`, as
+  air/OS and Linux) a package needs the Chrome Web Store's or Mozilla's
+  signature (`ExtensionPackageFacts::storeSignatureRequired`).
+- **Click to load** (#469): YouTube, Vimeo, X, Facebook, Instagram and TikTok
+  embeds get air/OS's placeholders (see `docs/content-blocker.md`).
+- **Downloads** (#436): a page's second download without a tap in between
+  waits behind "SITE wants to download multiple files" (Allow lets the site
+  until Summit quits); file names lose bidi controls, leading dots and
+  trailing dots or spaces; files in the shared Downloads record their address
+  and page (`DOWNLOAD_URI`, `REFERER_URI`; never for private tabs; Settings ›
+  *Record where downloads came from*); `downloads.open()` of a program,
+  package, script or HTML file asks first, naming its site
+  (`core::RiskyToOpen`). Android has no downloads list of its own.
+- **Proxy** (#484): Settings › Proxy: the network's proxy (Android's Wi-Fi
+  proxy, `ConnectivityManager.getDefaultProxy`, followed when it changes; a
+  PAC address is not), none, or manual HTTP/HTTPS/SOCKS 5 with exceptions
+  (the profile's `network.proxy`, as Linux's Preferences). An extension's
+  `proxy.settings` takes precedence; Tor tabs keep Tor.
 - **Site permissions** (#485): *Remember for this site* starts unticked;
   Settings › Site Permissions lists the saved answers and removes them.
   Screen sharing and clipboard answers are never saved (the profile takes
@@ -456,8 +475,20 @@ How it fits together on WPE:
   - `management`: the catalog (`core/ExtensionManagement`), turning
     extensions on and off (kept in the catalog; the Extensions screen has
     Turn Off and Turn On), `uninstall` with the person's answer in a dialog,
-    `setUninstallURL`, permission warnings. `requestUpdateCheck` answers
-    `no_update`: the app does not update extensions yet (#481).
+    `setUninstallURL`, permission warnings, `requestUpdateCheck` (below).
+  - Updates (#481), as air/OS's `ExtensionUpdater`: extensions from the
+    Chrome Web Store and Firefox Add-ons (`source`, recorded at install, and
+    for older installs at their first start) look for a newer version a minute
+    after start and then daily (`core/ExtensionUpdateCheck`, on a thread; the
+    Extensions screen's *Check for Updates* does it now, and
+    `runtime.requestUpdateCheck` for one, at most once a minute). The download
+    is checked as a store installation is (identity, the store's signature),
+    must be newer, and is loaded in place of the running version (`unload`,
+    then `load` with purpose `extensionUpdate`, which keeps its storage and
+    grants); the catalog takes the new package (`replaceInstalled`). A version
+    that asks for more access (`core::ExtensionAccessBeyond`) waits for
+    *Update* on the Extensions screen. `runtime.onUpdateAvailable` is not
+    sent.
   - `windows.create({type: "popup"})` opens a tab that extensions see as a
     window of its own, which `windows.remove` closes. That is how an
     interactive `identity.launchWebAuthFlow` ends on Android: the engine

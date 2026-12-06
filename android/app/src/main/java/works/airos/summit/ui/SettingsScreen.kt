@@ -87,10 +87,14 @@ fun SettingsScreen(browser: Browser, onDone: () -> Unit) {
       Toggle("Secure connections first (HTTPS)", "httpsFirst")
       Toggle("Reduce motion", "reduceMotion")
       Toggle("Unload tabs when memory is low", "unloadWhenMemoryIsLow")
+      Toggle("Record where downloads came from", "recordDownloadOrigin",
+        "Apps that list your Downloads can show the address of each file (never for private tabs).")
       HorizontalDivider(Modifier.padding(vertical = 8.dp))
       TextButton(onClick = { sitePermissions = true }, modifier = Modifier.padding(horizontal = 8.dp)) { Text("Site Permissions") }
       HorizontalDivider(Modifier.padding(vertical = 8.dp))
       SecuritySettings(browser)
+      HorizontalDivider(Modifier.padding(vertical = 8.dp))
+      ProxySettings(browser)
       HorizontalDivider(Modifier.padding(vertical = 8.dp))
       FingerprintingSettings(browser)
       if (browser.torAvailable) {
@@ -110,6 +114,12 @@ fun SettingsScreen(browser: Browser, onDone: () -> Unit) {
         }
       }
       HorizontalDivider(Modifier.padding(vertical = 8.dp))
+      // The same switch as air/OS's Preferences › Developer (#443).
+      Heading("Developer")
+      Toggle("Extension developer mode", "extensionDeveloperMode",
+        "Lets you add extensions that neither the Chrome Web Store nor Mozilla signed (a folder, a ZIP file, a package " +
+          "you were sent). Such a package can claim another extension's identity: turn this on only for your own.")
+      HorizontalDivider(Modifier.padding(vertical = 8.dp))
       Text(
         "Summit keeps up to ${browser.maxLivePages} pages loaded on this device; other tabs keep their place " +
           "and load again when you go back to them.",
@@ -128,13 +138,16 @@ private fun Heading(text: String) {
 }
 
 @Composable
-private fun Toggle(label: String, key: String) {
+private fun Toggle(label: String, key: String, detail: String? = null) {
   var on by remember { mutableStateOf(SummitCore.flag(key)) }
   Row(Modifier.fillMaxWidth().clickable {
     on = !on
     SummitCore.setSetting(key, on.toString())
   }.padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-    Text(label, modifier = Modifier.weight(1f))
+    Column(Modifier.weight(1f)) {
+      Text(label)
+      if (detail != null) Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
     Switch(checked = on, onCheckedChange = {
       on = it
       SummitCore.setSetting(key, it.toString())
@@ -169,6 +182,8 @@ private fun TrackersAndAds(browser: Browser, onFilterLists: () -> Unit) {
     "social" to "Hide social media buttons and sign-in prompts",
     "notices" to "Hide newsletter and open-in-app pop-ups",
     "chat" to "Hide chat widgets",
+    // Click to load (#469): placeholders in place of YouTube, Vimeo, X, Facebook, Instagram and TikTok embeds.
+    "embeds" to "Click to load embedded videos and posts",
   )) {
     var on by remember { mutableStateOf(blocker.switchOn(name)) }
     Row(Modifier.fillMaxWidth().clickable {
@@ -381,6 +396,58 @@ private fun AndroidToggle(label: String, key: String, detail: String? = null, de
     }
     Switch(checked = on && enabled, onCheckedChange = { set(it) }, enabled = enabled)
   }
+}
+
+/**
+ * Settings › Proxy (#484), as air/OS's and Linux's: the network's proxy (Android's Wi-Fi settings), none, or manual
+ * HTTP, HTTPS and SOCKS 5 servers with exceptions. An extension's proxy.settings takes precedence. Tor tabs keep Tor.
+ */
+@Composable
+private fun ProxySettings(browser: Browser) {
+  Heading("Proxy")
+  val saved = remember { org.json.JSONObject(SummitCore.proxySettings()) }
+  var mode by remember { mutableStateOf(saved.optString("mode", "system")) }
+  var http by remember { mutableStateOf(saved.optString("http")) }
+  var https by remember { mutableStateOf(saved.optString("https")) }
+  var socks by remember { mutableStateOf(saved.optString("socks")) }
+  var bypass by remember { mutableStateOf(saved.optString("bypass")) }
+  var message by remember { mutableStateOf("") }
+  fun apply() {
+    val error = SummitCore.setProxySettings(org.json.JSONObject().put("mode", mode).put("http", http).put("https", https)
+      .put("socks", socks).put("bypass", bypass).toString())
+    message = error.ifEmpty { if (mode == "manual") "Applied." else "" }
+    if (error.isEmpty()) {
+      SummitCore.save()
+      browser.extensions.reapplyProxy()
+    }
+  }
+  for ((id, label) in listOf("system" to "The network's proxy (Android's Wi-Fi settings)", "none" to "No proxy",
+    "manual" to "Manual")) {
+    Row(Modifier.fillMaxWidth().clickable {
+      mode = id
+      apply()
+    }.padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+      RadioButton(selected = mode == id, onClick = null, modifier = Modifier.padding(8.dp))
+      Text(label)
+    }
+  }
+  if (mode == "manual") {
+    for ((label, value, set) in listOf<Triple<String, String, (String) -> Unit>>(
+      Triple("HTTP proxy (host:port)", http) { http = it },
+      Triple("HTTPS proxy (host:port)", https) { https = it },
+      Triple("SOCKS 5 proxy (host:port)", socks) { socks = it },
+      Triple("No proxy for", bypass) { bypass = it },
+    )) {
+      OutlinedTextField(value, onValueChange = set, singleLine = true, label = { Text(label) },
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp))
+    }
+    TextButton(onClick = { apply() }, modifier = Modifier.padding(horizontal = 8.dp)) { Text("Apply") }
+  }
+  if (message.isNotEmpty()) Text(message, style = MaterialTheme.typography.bodySmall,
+    color = if (message == "Applied.") MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
+    modifier = Modifier.padding(horizontal = 16.dp))
+  Text("An extension that sets a proxy takes precedence. Tor tabs always use Tor.", style = MaterialTheme.typography.bodySmall,
+    color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
 }
 
 /** Private tabs' lock and screenshots (#479), and the certificate authorities pages trust (#480). */

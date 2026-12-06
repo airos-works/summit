@@ -189,6 +189,15 @@ fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) 
           }
         }
         browser.permissionPrompt?.let { PermissionDialog(browser, it) }
+        browser.question?.let { question ->
+          androidx.compose.material3.AlertDialog(
+            onDismissRequest = { browser.answerQuestion(false) },
+            title = { Text(question.title) },
+            text = { Text(question.text) },
+            confirmButton = { TextButton(onClick = { browser.answerQuestion(true) }) { Text(question.yes) } },
+            dismissButton = { TextButton(onClick = { browser.answerQuestion(false) }) { Text(question.no) } },
+          )
+        }
         browser.connectionInfo?.let { ConnectionSheet(browser, it) }
         browser.contextMenu?.let { PageContextMenu(browser, it) }
         ExtensionApprovalDialog(browser.extensions)

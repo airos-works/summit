@@ -147,6 +147,21 @@ struct WebKitWebViewBridge {
             g_object_unref(notification);
         }
         m_notifications.clear();
+        // The scripts' messages that Java did not answer fail, and the handlers go: a page opened by this one shares its
+        // content manager, and its messages would come to a bridge that is gone.
+        for (auto& [id, message] : m_scriptReplies) {
+            webkit_script_message_reply_return_error_message(message.first, "The page is closed");
+            webkit_script_message_reply_unref(message.first);
+            g_object_unref(message.second);
+        }
+        m_scriptReplies.clear();
+        if (m_scriptManager) {
+            for (gulong id : m_scriptSignalIds)
+                g_signal_handler_disconnect(m_scriptManager, id);
+            for (auto& [name, world] : m_scriptHandlers)
+                webkit_user_content_manager_unregister_script_message_handler(m_scriptManager, name.c_str(), world.c_str());
+            g_object_unref(m_scriptManager);
+        }
         if (m_backForwardListChangedId)
             g_signal_handler_disconnect(webkit_web_view_get_back_forward_list(m_webView), m_backForwardListChangedId);
         if (m_downloadStartedId)
@@ -245,6 +260,14 @@ struct WebKitWebViewBridge {
     // the old document itself (endDocumentNotifications).
     std::unordered_map<jlong, WebKitNotification*> m_notifications;
     jlong m_lastNotificationId {0};
+    // The app's scripts in worlds of their own (nativeAddWorldScript): the content manager of the page, the message
+    // handlers registered with it (name, world), and the messages that wait for Java's answer by the id it was given,
+    // with the message's value, whose context the answer is made in.
+    WebKitUserContentManager* m_scriptManager {nullptr};
+    std::vector<std::pair<std::string, std::string>> m_scriptHandlers;
+    std::vector<gulong> m_scriptSignalIds;
+    std::unordered_map<jlong, std::pair<WebKitScriptMessageReply*, JSCValue*>> m_scriptReplies;
+    jlong m_lastScriptReplyId {0};
     // The navigations of the page and its frames since the page committed, with and without a user gesture, by the key
     // of their address (navigationKey). WebKit does not tell whether a user gesture started a download, so a download
     // takes it from the navigations to its address.
@@ -388,6 +411,7 @@ public:
         , m_onAccessibilityTree(getMethod<void(jstring)>("onAccessibilityTree"))
         , m_onAccessibilityChanged(getMethod<void(jlong, jstring, jboolean, jstring, jboolean)>("onAccessibilityChanged"))
         , m_onPageScroll(getMethod<void(jint, jint)>("onPageScroll"))
+        , m_onScriptMessage(getMethod<void(jlong, jstring, jstring)>("onScriptMessage"))
     {
         registerNativeMethods(JNI::NativeMethod<jlong(jlong, jlong, jlong, jlong, jlong)>("nativeInit", nativeInit),
             JNI::NativeMethod<jlong(jlong, jlong)>("nativeInitRelated", nativeInitRelated),
@@ -420,6 +444,8 @@ public:
                 "nativeCaptureSnapshot", nativeCaptureSnapshot),
             JNI::NativeMethod<void(jlong, jlong, jboolean, jstring)>(
                 "nativeScriptDialogAnswer", nativeScriptDialogAnswer),
+            JNI::NativeMethod<jboolean(jlong, jstring, jstring, jstring)>("nativeAddWorldScript", nativeAddWorldScript),
+            JNI::NativeMethod<void(jlong, jlong, jstring)>("nativeScriptMessageReply", nativeScriptMessageReply),
             JNI::NativeMethod<void(jlong)>("nativeTerminateWebProcess", nativeTerminateWebProcess),
             JNI::NativeMethod<jbyteArray(jlong)>("nativeSaveState", nativeSaveState),
             JNI::NativeMethod<jboolean(jlong, jbyteArray)>("nativeRestoreState", nativeRestoreState),
@@ -481,6 +507,7 @@ public:
     const JNI::Method<void(jstring)> m_onAccessibilityTree;
     const JNI::Method<void(jlong, jstring, jboolean, jstring, jboolean)> m_onAccessibilityChanged;
     const JNI::Method<void(jint, jint)> m_onPageScroll;
+    const JNI::Method<void(jlong, jstring, jstring)> m_onScriptMessage;
 
 private:
     static void onClose(WebKitWebView*, WebKitWebViewBridge* bridge);
@@ -585,6 +612,11 @@ private:
         JNIWebKitWebViewSnapshotCallbackHolder callbackHolder);
     static void nativeScriptDialogAnswer(
         JNIEnv*, jobject, jlong nativePtr, jlong dialogId, jboolean confirm, jstring text);
+    static jboolean nativeAddWorldScript(JNIEnv*, jobject, jlong nativePtr, jstring world, jstring name, jstring script);
+    static gboolean onScriptMessage(
+        WebKitUserContentManager*, JSCValue* value, WebKitScriptMessageReply* reply, gpointer handler);
+    static void nativeScriptMessageReply(JNIEnv*, jobject, jlong nativePtr, jlong replyId, jstring value);
+    static void answerScriptMessage(WebKitWebViewBridge* bridge, jlong replyId, const char* value);
     static void nativeTerminateWebProcess(JNIEnv*, jobject, jlong nativePtr);
     static jbyteArray nativeSaveState(JNIEnv* env, jobject, jlong nativePtr);
     static jboolean nativeRestoreState(JNIEnv* env, jobject, jlong nativePtr, jbyteArray data);
@@ -2417,6 +2449,94 @@ void JNIWebKitWebViewCache::nativeScriptDialogAnswer(
     auto javaText = JNI::String(text);
     answerScriptDialog(JNI::from_jlong<WebKitWebViewBridge>(nativePtr), dialogId, static_cast<gboolean>(confirm),
         javaText.getContent().get());
+}
+
+// A script of the app that runs in every page of the view at the end of its loading, in a world of its own, which the
+// page's scripts cannot reach, with a message handler of that world (window.webkit.messageHandlers.NAME), whose
+// postMessage() promise gets Java's answer (onScriptMessage, nativeScriptMessageReply).
+namespace {
+struct ScriptMessageHandler {
+    WebKitWebViewBridge* bridge;
+    std::string name;
+};
+} // namespace
+
+jboolean JNIWebKitWebViewCache::nativeAddWorldScript(
+    JNIEnv*, jobject, jlong nativePtr, jstring worldName, jstring handlerName, jstring scriptText)
+{
+    auto* bridge = JNI::from_jlong<WebKitWebViewBridge>(nativePtr);
+    auto world = JNI::String(worldName);
+    auto name = JNI::String(handlerName);
+    auto script = JNI::String(scriptText);
+    auto worldContent = world.getContent();
+    auto nameContent = name.getContent();
+    auto scriptContent = script.getContent();
+    if (!bridge || !worldContent || !nameContent || !scriptContent || !*worldContent.get() || !*nameContent.get())
+        return JNI_FALSE;
+    auto* manager = webkit_web_view_get_user_content_manager(bridge->m_webView);
+    if (!manager || (bridge->m_scriptManager && bridge->m_scriptManager != manager))
+        return JNI_FALSE;
+    if (!webkit_user_content_manager_register_script_message_handler_with_reply(
+            manager, nameContent.get(), worldContent.get()))
+        return JNI_FALSE;
+    if (!bridge->m_scriptManager)
+        bridge->m_scriptManager = WEBKIT_USER_CONTENT_MANAGER(g_object_ref(manager));
+    bridge->m_scriptHandlers.emplace_back(nameContent.get(), worldContent.get());
+    std::string signal = std::string("script-message-with-reply-received::") + nameContent.get();
+    bridge->m_scriptSignalIds.push_back(g_signal_connect_data(manager, signal.c_str(), G_CALLBACK(onScriptMessage),
+        new ScriptMessageHandler {bridge, nameContent.get()},
+        +[](gpointer data, GClosure*) { delete static_cast<ScriptMessageHandler*>(data); }, static_cast<GConnectFlags>(0)));
+    auto* userScript = webkit_user_script_new_for_world(scriptContent.get(), WEBKIT_USER_CONTENT_INJECT_TOP_FRAME,
+        WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_END, worldContent.get(), nullptr, nullptr);
+    webkit_user_content_manager_add_script(manager, userScript);
+    webkit_user_script_unref(userScript);
+    return JNI_TRUE;
+}
+
+gboolean JNIWebKitWebViewCache::onScriptMessage(
+    WebKitUserContentManager*, JSCValue* value, WebKitScriptMessageReply* reply, gpointer data)
+{
+    auto* handler = static_cast<ScriptMessageHandler*>(data);
+    auto* bridge = handler->bridge;
+    WebKitWebView* webView = bridge->m_webView;
+    jlong replyId = ++bridge->m_lastScriptReplyId;
+    bridge->m_scriptReplies.emplace(
+        replyId, std::make_pair(webkit_script_message_reply_ref(reply), JSC_VALUE(g_object_ref(value))));
+    g_autofree gchar* text = jsc_value_is_string(value) ? jsc_value_to_string(value) : jsc_value_to_json(value, 0);
+    auto jName = JNI::String(handler->name.c_str());
+    auto jBody = JNI::String(text ? text : "");
+    if (!getJNIWebKitWebViewCache().m_onScriptMessage.invoke(
+            bridge->m_javaRef.get(), replyId, static_cast<jstring>(jName), static_cast<jstring>(jBody))) {
+        Logging::logError("cannot deliver WebKitWebView onScriptMessage callback");
+        bridge = webViewBridge(webView);
+        if (bridge)
+            answerScriptMessage(bridge, replyId, nullptr);
+    }
+    return TRUE;
+}
+
+// Answers a message once: with a string, or with an error (null).
+void JNIWebKitWebViewCache::answerScriptMessage(WebKitWebViewBridge* bridge, jlong replyId, const char* value)
+{
+    auto it = bridge->m_scriptReplies.find(replyId);
+    if (it == bridge->m_scriptReplies.end())
+        return;
+    auto [reply, message] = it->second;
+    bridge->m_scriptReplies.erase(it);
+    if (value) {
+        JSCValue* result = jsc_value_new_string(jsc_value_get_context(message), value);
+        webkit_script_message_reply_return_value(reply, result);
+        g_object_unref(result);
+    } else
+        webkit_script_message_reply_return_error_message(reply, "No answer");
+    webkit_script_message_reply_unref(reply);
+    g_object_unref(message);
+}
+
+void JNIWebKitWebViewCache::nativeScriptMessageReply(JNIEnv*, jobject, jlong nativePtr, jlong replyId, jstring value)
+{
+    auto javaValue = JNI::String(value);
+    answerScriptMessage(JNI::from_jlong<WebKitWebViewBridge>(nativePtr), replyId, javaValue.getContent().get());
 }
 
 void JNIWebKitWebViewCache::nativeTerminateWebProcess(JNIEnv*, jobject, jlong nativePtr)

@@ -27,6 +27,12 @@ class Tab(val id: Long, val private: Boolean, url: String, title: String = "", v
   var playingAudio by mutableStateOf(false)
   /** The page's web process ended while the tab was shown. */
   var crashed by mutableStateOf(false)
+  /**
+   * Downloads the tab's page started by itself on this site since the last one a tap started (#436): a second one
+   * waits for the person's leave.
+   */
+  var autoDownloadSite = ""
+  var autoDownloads = 0
   /** The tab whose page opened this one; Back on the first page closes this tab and returns there. */
   var openerId: Long = 0
   /** A blank tab the person opened: the address field takes the focus (and the keyboard comes up). */

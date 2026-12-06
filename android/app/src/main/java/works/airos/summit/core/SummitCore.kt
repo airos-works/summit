@@ -44,6 +44,11 @@ object SummitCore {
   @JvmStatic external fun userAgentPresets(): String
   @JvmStatic external fun mobileUserAgent(): String
   @JvmStatic external fun shortAddress(url: String): String
+  @JvmStatic external fun riskyToOpen(name: String): Boolean
+  /** Settings › Proxy (#484): {"mode": "system" | "none" | "manual", "http", "https", "socks", "bypass"}. */
+  @JvmStatic external fun proxySettings(): String
+  /** "" or why the settings were refused. */
+  @JvmStatic external fun setProxySettings(settings: String): String
   /** "allow", "deny" or "" for a permission (notifications, geolocation, camera, microphone, ...) and an origin. */
   @JvmStatic external fun sitePermission(permission: String, origin: String): String
   @JvmStatic external fun setSitePermission(permission: String, origin: String, answer: String): Boolean

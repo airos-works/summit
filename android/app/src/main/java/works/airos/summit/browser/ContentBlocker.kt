@@ -30,6 +30,10 @@ object ContentBlockerNative {
   @JvmStatic external fun answerRegionalOffer(accept: Boolean)
   @JvmStatic external fun pageStarted(page: Long, url: String)
   @JvmStatic external fun pageProtections(page: Long): String
+  @JvmStatic external fun embedsScript(): String
+  @JvmStatic external fun embedsStopped(site: String): Boolean
+  @JvmStatic external fun allowEmbeds(site: String, always: Boolean, frames: Array<String>): Boolean
+  @JvmStatic external fun forgetEmbeds(site: String)
 
   /** The lists stopped another request of a page (stopped: its count now), on the main thread. */
   @JvmStatic fun onEvent(page: Long, stopped: Int) {
@@ -107,6 +111,8 @@ class ContentBlocker(private val context: Context, private val browser: Browser)
     val site = answer.optString("site")
     if (site.isEmpty()) return false
     SummitCore.save()
+    // Forget This Site forgets "Always for this site" of the embeds too (#469).
+    if (permission == "forget") ContentBlockerNative.forgetEmbeds(site)
     val policies = answer.optJSONArray("policies") ?: JSONArray()
     for (i in 0 until policies.length()) {
       val entry = policies.getJSONArray(i)
@@ -120,6 +126,35 @@ class ContentBlocker(private val context: Context, private val browser: Browser)
   fun shieldChoices(url: String): JSONObject = JSONObject(SummitCore.shieldChoices(url))
 
   // ----------------------------------------------------------------- per page
+
+  private val embedsScript by lazy { ContentBlockerNative.embedsScript() }
+
+  /**
+   * Click to load (#469), as on air/OS and Linux: air/OS's placeholder script runs in Summit's own world of each page
+   * (the page cannot reach it) and asks here whether the page's embeds are stopped; a placeholder's Load lets its frame
+   * through on this site until Summit quits, "Always for this site" saves the site (a private tab loads the page's
+   * embeds only). The page goes ahead once the engine has the new exceptions.
+   */
+  fun attachEmbeds(tab: Tab, page: org.wpewebkit.wpeview.WebPage) {
+    page.addWorldScript("summit-embeds", "summitEmbeds", embedsScript) { body, reply ->
+      val message = try { JSONObject(body) } catch (e: org.json.JSONException) { null }
+      val url = tab.url
+      val choices = if (url.startsWith("http")) shieldChoices(url) else JSONObject()
+      val site = choices.optString("site")
+      val type = message?.optString("type").orEmpty()
+      if (message == null || site.isEmpty() || !started) {
+        reply.reply("off")
+      } else if (type == "load" || type == "always") {
+        val list = message.optJSONArray("frames") ?: JSONArray()
+        val frames = Array(minOf(list.length(), 50)) { list.optString(it) }
+        Thread {
+          reply.reply(if (ContentBlockerNative.allowEmbeds(site, type == "always" && !tab.private, frames)) "ok" else "no")
+        }.start()
+      } else {
+        reply.reply(if (!choices.optBoolean("off") && ContentBlockerNative.embedsStopped(site)) "on" else "off")
+      }
+    }
+  }
 
   /** A new main-frame load of the tab's page starts its count again. */
   fun pageStarted(tab: Tab, url: String) {

@@ -208,6 +208,16 @@ messages.
   downloads panel from opening), proxy.settings (fixed servers and SOCKS
   through libsoup; not PAC scripts) and management (from the extension list;
   uninstalling another extension asks first).
+- Updates (#481), as air/OS's `ExtensionUpdater`: extensions from the Chrome
+  Web Store and Firefox Add-ons (`source` in the catalog; for one added from a
+  file, worked out from its package at its first start) look for a newer
+  version three minutes after start and then daily (`core/ExtensionUpdateCheck`
+  on a thread; `runtime.requestUpdateCheck` for one, at most once a minute).
+  The download is checked as a store installation is, must be newer, and is
+  loaded in place of the running version (purpose `extensionUpdate`, which
+  keeps its storage and grants). A version asking for more access is not
+  installed: a desktop notification says so (there is no approval for an
+  update in the interfaces yet, nor a Check for Updates button).
 - Refused with an error: Reader view, tab groups, the sidebar, devtools
   panels and containers (`contextualIdentities`): Summit for Linux has none of
   these.

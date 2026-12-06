@@ -7,6 +7,7 @@
 // works.airos.summit.browser.ContentBlockerNative.
 #include "core/ContentBlockerService.h"
 #include "core/PageProtections.h"
+#include "ui/PageScripts.h"
 
 #include <android/asset_manager.h>
 #include <android/asset_manager_jni.h>
@@ -17,7 +18,9 @@
 #include <nlohmann/json.hpp>
 #include <unistd.h>
 
+#include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cctype>
 #include <cstdlib>
 #include <memory>
@@ -410,6 +413,51 @@ SUMMIT_BLOCKER_JNI(jboolean, switchOn)(JNIEnv* env, jclass, jstring name)
 SUMMIT_BLOCKER_JNI(void, setSwitch)(JNIEnv* env, jclass, jstring name, jboolean on)
 {
     summit::ContentBlockerService::Shared().SetSwitch(ToString(env, name), on);
+}
+
+// Click to load (#469): air/OS's placeholder script (src/ui/PageScripts.cpp),
+// which the app runs in a world of its own with the "summitEmbeds" handler.
+SUMMIT_BLOCKER_JNI(jstring, embedsScript)(JNIEnv* env, jclass)
+{
+    return ToJava(env, summit::kEmbedsScript);
+}
+
+// Whether a site's embeds are stopped (placeholders), when the blocker runs and
+// the site's shields are up: the switch is on and the site is not allowed.
+SUMMIT_BLOCKER_JNI(jboolean, embedsStopped)(JNIEnv* env, jclass, jstring site)
+{
+    auto& blocker = summit::ContentBlockerService::Shared();
+    return blocker.CurrentLevel() != summit::contentblocker::Level::Off && blocker.SwitchOn("embeds")
+        && !blocker.EmbedsAllowed(ToString(env, site));
+}
+
+// A placeholder's Load (frames: the addresses it lets through on site) or
+// "Always for this site" (always, not for private windows). Waits up to 15 s
+// for the engine to have the new exceptions: call it off the main thread.
+// True when the page may go ahead.
+SUMMIT_BLOCKER_JNI(jboolean, allowEmbeds)(JNIEnv* env, jclass, jstring siteString, jboolean always, jobjectArray frames)
+{
+    auto& blocker = summit::ContentBlockerService::Shared();
+    const std::string site = ToString(env, siteString);
+    bool changed = false;
+    if (always) {
+        blocker.SetEmbedsAllowed(site, true);
+        changed = true;
+    }
+    const jsize count = frames ? std::min<jsize>(env->GetArrayLength(frames), 50) : 0;
+    for (jsize i = 0; i < count; ++i) {
+        auto* frame = static_cast<jstring>(env->GetObjectArrayElement(frames, i));
+        if (frame)
+            changed = blocker.AllowEmbedFrame(site, ToString(env, frame)) || changed;
+        env->DeleteLocalRef(frame);
+    }
+    return changed && blocker.WaitForEmbedRules(std::chrono::seconds(15));
+}
+
+// Forgets "Always for this site" (the shield panel's Forget This Site).
+SUMMIT_BLOCKER_JNI(void, forgetEmbeds)(JNIEnv* env, jclass, jstring site)
+{
+    summit::ContentBlockerService::Shared().SetEmbedsAllowed(ToString(env, site), false);
 }
 
 SUMMIT_BLOCKER_JNI(jstring, myFilters)(JNIEnv* env, jclass)

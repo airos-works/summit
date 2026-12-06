@@ -31,6 +31,7 @@ import androidx.annotation.UiThread;
 import org.json.JSONObject;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Set;
 
@@ -653,6 +654,49 @@ public final class WebKitWebView {
             nativeScriptDialogAnswer(mNativePtr, dialogId, confirm, text);
     }
 
+    /** Answers a message of a world script ({@link #addWorldScript}): null fails the page's promise. Any thread. */
+    public interface ScriptMessageReply {
+        void reply(@Nullable String value);
+    }
+
+    /** Hears the messages of a world script's handler, on the main thread, and answers each once. */
+    public interface ScriptMessageHandler {
+        void onScriptMessage(@NonNull String body, @NonNull ScriptMessageReply reply);
+    }
+
+    private final HashMap<String, ScriptMessageHandler> scriptMessageHandlers = new HashMap<>();
+
+    /**
+     * Runs {@code script} at the end of the loading of every page of this view (the main frame only), in the world
+     * {@code world}, which the page's own scripts cannot reach. There {@code window.webkit.messageHandlers[name]
+     * .postMessage(body)} returns a promise of the string {@code handler} answers with. False if the view's pages do not
+     * use its own content manager (a window another page opened) or the name is taken.
+     */
+    public boolean addWorldScript(@NonNull String world, @NonNull String name, @NonNull String script,
+                                  @NonNull ScriptMessageHandler handler) {
+        if (mNativePtr == 0 || scriptMessageHandlers.containsKey(name) ||
+            !nativeAddWorldScript(mNativePtr, world, name, script))
+            return false;
+        scriptMessageHandlers.put(name, handler);
+        return true;
+    }
+
+    @Keep
+    private void onScriptMessage(long replyId, String name, String body) {
+        ScriptMessageHandler handler = scriptMessageHandlers.get(name);
+        if (handler == null) {
+            scriptMessageReply(replyId, null);
+            return;
+        }
+        ScriptMessageReply reply = value -> MainLooperDispatcher.post(() -> scriptMessageReply(replyId, value));
+        MainLooperDispatcher.post(() -> handler.onScriptMessage(body != null ? body : "", reply));
+    }
+
+    private void scriptMessageReply(long replyId, @Nullable String value) {
+        if (mNativePtr != 0)
+            nativeScriptMessageReply(mNativePtr, replyId, value);
+    }
+
     // Called by WebKit on the main thread, where its main loop runs. The request is taken first, so that it is
     // cancelled if anything fails.
     @Keep
@@ -946,6 +990,8 @@ public final class WebKitWebView {
     private native void nativeEvaluateJavascript(long nativePtr, String script, @Nullable String worldName,
                                                  @Nullable EvalCallbackHolder callbackHolder);
     private native void nativeScriptDialogAnswer(long nativePtr, long dialogId, boolean confirm, @Nullable String text);
+    private native boolean nativeAddWorldScript(long nativePtr, String world, String name, String script);
+    private native void nativeScriptMessageReply(long nativePtr, long replyId, @Nullable String value);
     private native void nativeTerminateWebProcess(long nativePtr);
     private native byte[] nativeSaveState(long nativePtr);
     private native boolean nativeRestoreState(long nativePtr, @NonNull byte[] state);

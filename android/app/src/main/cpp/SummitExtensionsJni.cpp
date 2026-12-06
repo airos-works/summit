@@ -10,7 +10,12 @@
 #include "core/NetworkSettings.h"
 #include "core/ExtensionStore.h"
 #include "core/ExtensionStoreDownload.h"
+#include "core/ExtensionUpdate.h"
+#include "core/ExtensionUpdateCheck.h"
+#include <ctime>
+#include <map>
 #include "core/StoreOffer.h"
+#include "core/Profile.h"
 
 #include <fstream>
 #include <android/log.h>
@@ -26,6 +31,10 @@
 #include <vector>
 
 using nlohmann::json;
+
+// The profile (SummitCoreJni.cpp), for the proxy Settings chose.
+extern summit::Profile gProfile;
+extern std::mutex gLock;
 
 namespace {
 
@@ -120,7 +129,8 @@ json EntryJson(const summit::InstalledExtension& e)
     return { { "identifier", e.identifier }, { "name", e.name }, { "version", e.version }, { "fingerprint", e.fingerprint },
         { "package", e.package }, { "enabled", e.enabled }, { "allowFileURLs", e.allowFileURLs },
         { "allowPrivateBrowsing", e.allowPrivateBrowsing }, { "installationOrder", e.installationOrder }, { "source", e.source },
-        { "permissions", e.permissions }, { "origins", e.origins }, { "uninstallURL", e.uninstallURL } };
+        { "permissions", e.permissions }, { "origins", e.origins }, { "uninstallURL", e.uninstallURL },
+        { "autoUpdate", e.autoUpdate }, { "checked", e.checked }, { "updated", e.updated } };
 }
 
 // The catalog's entry of an installed extension (with gCatalogLock held).
@@ -314,9 +324,10 @@ SUMMIT_EXT_JNI(jstring, identity)(JNIEnv* env, jclass, jstring manifestJson, jst
 
 // Why a prepared package must be refused, or "" (core/ExtensionIdentity,
 // #443): the store's signature for this identity, a Mozilla signature that
-// verifies and names this add-on. store: "chrome", "firefox" or "".
+// verifies and names this add-on, and outside developer mode one of the two
+// stores' signatures. store: "chrome", "firefox" or "".
 SUMMIT_EXT_JNI(jstring, packageProblem)(JNIEnv* env, jclass, jstring store, jstring identity, jstring verifiedCRX, jstring packagePath,
-    jstring xpiSignature, jstring xpiSigner, jstring xpiError)
+    jstring xpiSignature, jstring xpiSigner, jstring xpiError, jboolean storeSignatureRequired)
 {
     summit::ExtensionPackageFacts facts;
     facts.store = ToString(env, store);
@@ -333,6 +344,9 @@ SUMMIT_EXT_JNI(jstring, packageProblem)(JNIEnv* env, jclass, jstring store, jstr
     facts.xpiSignature = ToString(env, xpiSignature);
     facts.xpiSigner = ToString(env, xpiSigner);
     facts.xpiError = ToString(env, xpiError);
+    // Outside extension developer mode, a new installation must be the Chrome
+    // Web Store's or Mozilla's.
+    facts.storeSignatureRequired = storeSignatureRequired;
     return ToJava(env, summit::ExtensionPackageProblem(facts));
 }
 
@@ -432,6 +446,144 @@ SUMMIT_EXT_JNI(jstring, downloadStoreItem)(JNIEnv* env, jclass, jstring url, jst
     return ToJava(env, result.dump());
 }
 
+// ---------------------------------------------------------------- updates (#481)
+// As air/OS's ExtensionUpdater, with core/ExtensionUpdateCheck: the store's
+// newer version is downloaded and staged here until it is installed in place
+// of the running one (replaceInstalled) or dropped (discardUpdate).
+
+namespace {
+std::map<std::string, std::unique_ptr<summit::StagedExtensionPackage>> gUpdates;
+std::atomic<bool> gUpdatesCancelled { false };
+}
+
+// Where an extension's updates come from ("chrome", "firefox" or ""), from its
+// package (core ExtensionUpdateSource).
+SUMMIT_EXT_JNI(jstring, updateSource)(JNIEnv* env, jclass, jstring manifestJson, jstring identity, jstring verifiedCRX)
+{
+    json manifest = json::parse(ToString(env, manifestJson), nullptr, false);
+    if (!manifest.is_object())
+        return ToJava(env, "");
+    return ToJava(env, summit::ExtensionUpdateSource(manifest, ToString(env, identity), ToString(env, verifiedCRX)));
+}
+
+// Looks for a newer version of an installed extension in its store and
+// downloads it. Blocks for the network: call it off the main thread.
+// {"newVersion", "error", "verdict", "unlisted", "path"} (path: the staged new version).
+SUMMIT_EXT_JNI(jstring, checkUpdate)(JNIEnv* env, jclass, jstring identifierString, jstring temporaryDirectory)
+{
+    const std::string identifier = ToString(env, identifierString);
+    summit::ExtensionUpdateCheck check;
+    summit::ExtensionCatalog* catalog = nullptr;
+    {
+        std::lock_guard lock(gCatalogLock);
+        auto entry = FindEntry(identifier);
+        if (!entry || !gCatalog)
+            return ToJava(env, json({ { "error", "the extension is not installed" } }).dump());
+        check.identifier = entry->identifier;
+        check.source = entry->source;
+        check.version = entry->version;
+        catalog = gCatalog.get();
+    }
+    gUpdatesCancelled = false;
+    std::filesystem::path temporary = ToString(env, temporaryDirectory);
+    std::error_code ignored;
+    std::filesystem::create_directories(temporary, ignored);
+    summit::CheckExtensionStoreUpdate(check, *catalog, temporary, gUpdatesCancelled);
+    json result = { { "newVersion", check.newVersion }, { "error", check.error }, { "verdict", check.verdict },
+        { "unlisted", check.unlisted } };
+    if (check.package) {
+        std::lock_guard lock(gCatalogLock);
+        result["path"] = check.package->Path().string();
+        result["package"] = check.package->Path().parent_path().filename().string();
+        gUpdates[identifier] = std::move(check.package);
+    }
+    return ToJava(env, result.dump());
+}
+
+// Below zero when version a is older than b (core CompareExtensionVersions).
+SUMMIT_EXT_JNI(jint, compareVersions)(JNIEnv* env, jclass, jstring a, jstring b)
+{
+    return summit::CompareExtensionVersions(ToString(env, a), ToString(env, b));
+}
+
+SUMMIT_EXT_JNI(void, discardUpdate)(JNIEnv* env, jclass, jstring identifier)
+{
+    std::lock_guard lock(gCatalogLock);
+    gUpdates.erase(ToString(env, identifier));
+}
+
+// What a new version asks for beyond what was approved for the installed one
+// (core ExtensionAccessBeyond): a JSON array, empty when it may install.
+SUMMIT_EXT_JNI(jstring, accessBeyond)(JNIEnv* env, jclass, jstring identifier, jstring permissionsJson, jstring originsJson)
+{
+    std::lock_guard lock(gCatalogLock);
+    auto entry = FindEntry(ToString(env, identifier));
+    auto list = [&](jstring text) {
+        json value = json::parse(ToString(env, text), nullptr, false);
+        std::vector<std::string> items;
+        if (value.is_array())
+            for (auto& item : value)
+                if (item.is_string())
+                    items.push_back(item.get<std::string>());
+        return items;
+    };
+    if (!entry)
+        return ToJava(env, json(list(permissionsJson)).dump());
+    return ToJava(env, json(summit::ExtensionAccessBeyond(*entry, list(permissionsJson), list(originsJson))).dump());
+}
+
+// The new version runs: its staged package becomes the installed one (entry:
+// name, version, fingerprint, source, permissions, origins), and the old
+// package is removed. "" or the error.
+SUMMIT_EXT_JNI(jstring, replaceInstalled)(JNIEnv* env, jclass, jstring identifierString, jstring entryJson)
+{
+    std::lock_guard lock(gCatalogLock);
+    const std::string identifier = ToString(env, identifierString);
+    auto staged = gUpdates.find(identifier);
+    auto entry = FindEntry(identifier);
+    json in = json::parse(ToString(env, entryJson), nullptr, false);
+    if (staged == gUpdates.end() || !entry || !gCatalog || !in.is_object())
+        return ToJava(env, "nothing to install");
+    auto record = *entry;
+    const auto oldPackage = record.package;
+    record.name = in.value("name", record.name);
+    record.version = in.value("version", record.version);
+    record.fingerprint = in.value("fingerprint", record.fingerprint);
+    record.source = in.value("source", record.source);
+    record.updateURL = in.value("updateURL", std::string());
+    record.permissions = in.value("permissions", std::vector<std::string> {});
+    record.origins = in.value("origins", std::vector<std::string> {});
+    record.updated = record.checked = std::time(nullptr);
+    std::string error;
+    const bool saved = gCatalog->Replace(*staged->second, record, error);
+    gUpdates.erase(staged);
+    if (!saved)
+        return ToJava(env, error.empty() ? "the update could not be saved" : error);
+    std::string ignored;
+    gCatalog->RemovePackage(oldPackage, ignored);
+    return ToJava(env, "");
+}
+
+// Changes an installation's record: "source", "checked" (seconds since the
+// epoch), "autoUpdate". "" or the error.
+SUMMIT_EXT_JNI(jstring, modifyInstalled)(JNIEnv* env, jclass, jstring identifier, jstring changesJson)
+{
+    std::lock_guard lock(gCatalogLock);
+    json changes = json::parse(ToString(env, changesJson), nullptr, false);
+    if (!gCatalog || !changes.is_object())
+        return ToJava(env, "no catalog");
+    std::string error;
+    gCatalog->Modify(ToString(env, identifier), [&](summit::InstalledExtension& record) {
+        if (auto value = changes.find("source"); value != changes.end() && value->is_string())
+            record.source = value->get<std::string>();
+        if (auto value = changes.find("checked"); value != changes.end() && value->is_number())
+            record.checked = value->get<int64_t>();
+        if (auto value = changes.find("autoUpdate"); value != changes.end() && value->is_boolean())
+            record.autoUpdate = value->get<bool>();
+    }, error);
+    return ToJava(env, error);
+}
+
 SUMMIT_EXT_JNI(void, cancelStoreDownload)(JNIEnv*, jclass)
 {
     gStoreCancelled = true;
@@ -470,11 +622,13 @@ SUMMIT_EXT_JNI(jstring, applyProxy)(JNIEnv* env, jclass, jlong session, jstring 
     // WebKitNetworkProxyMode.
     constexpr int modeDefault = 0, modeNoProxy = 1, modeCustom = 2;
     auto text = ToString(env, valueJson);
+    std::optional<summit::network::ProxySettings> proxy;
     if (text.empty()) {
-        setProxy(reinterpret_cast<void*>(session), modeDefault, nullptr);
-        return ToJava(env, "");
-    }
-    auto proxy = summit::network::ProxyFromExtension(json::parse(text, nullptr, false));
+        // No extension controls it: Settings › Proxy (#484), the system's unless the person chose one.
+        std::lock_guard lock(gLock);
+        proxy = gProfile.network.proxy;
+    } else
+        proxy = summit::network::ProxyFromExtension(json::parse(text, nullptr, false));
     if (!proxy)
         return ToJava(env, "PAC scripts and automatic detection are not supported");
     if (proxy->mode == "none" || proxy->mode == "system" || !proxy->Manual()) {

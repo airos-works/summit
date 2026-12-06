@@ -95,6 +95,9 @@ public:
     void setAllowedInPrivate(const std::string& identifier, bool allowed);
 
     const std::vector<Installed>& installed() const { return fInstalled; }
+    // Looks for newer versions of the extensions from the Chrome Web Store and
+    // Firefox Add-ons now (also done a few minutes after start, then daily).
+    void checkForUpdates() { updateRound(true); }
     // The actions of a window's shown tab, as the engine last reported them.
     const std::vector<Action>& actions(const Window&) const;
     const std::optional<Pending>& pending() const { return fPending; }
@@ -187,6 +190,14 @@ private:
     void applyProxyTo(WebKitNetworkSession*, const std::string& valueJSON);
     // Browser commands answered here: respond(status, data, error).
     using Respond = std::function<void(const char* status, const std::string& data, const std::string& error)>;
+    // Updates (#481), as air/OS's ExtensionUpdater with core/ExtensionUpdateCheck.
+    struct FoundUpdate {
+        std::string identifier, name, version;
+        std::shared_ptr<summit::StagedExtensionPackage> staged;
+    };
+    void updateRound(bool manual, const std::string& only = { });
+    void installNextUpdate();
+    void answerUpdate(const std::string& identifier, const char* status, const std::string& version = { });
     void managementCommand(const nlohmann::json& fields, Respond);
     void sessionsCommand(const nlohmann::json& fields, Respond);
     void browsingDataCommand(const nlohmann::json& fields, Respond);
@@ -222,6 +233,11 @@ private:
     // The extensions folder (catalog's parent): the blocklist's copy (#447).
     std::filesystem::path fRoot;
     guint fBlocklistSource = 0;
+    guint fUpdateSource = 0;
+    bool fUpdating = false;
+    std::vector<FoundUpdate> fUpdateQueue;
+    std::map<std::string, std::vector<Respond>> fUpdateAnswers;
+    std::map<std::string, int64_t> fUpdateRequested;
     bool fBlocklistFetching = false;
     // The package being added (the worker of a store download makes it).
     std::shared_ptr<summit::StagedExtensionPackage> fStaged;

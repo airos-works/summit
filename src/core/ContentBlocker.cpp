@@ -2214,10 +2214,9 @@ const std::vector<FilterList>& Catalogue()
             [&] {
                 FilterList list = make(std::string(kEmbedsList), "Summit – Click to load embeds", { }, "MIT (Summit's own rules)", C::Social,
                     "https://summitbrowser.works/");
-                // Only where the placeholders exist (air/OS's page script,
-                // which Linux injects too): on Android the embeds would
-                // vanish without a word.
-#if defined(__HAIKU__) || defined(SUMMIT_LINUX_DESKTOP)
+                // Where the placeholders exist: air/OS's page script, which
+                // Linux and Android inject too.
+#if defined(__HAIKU__) || defined(SUMMIT_LINUX_DESKTOP) || defined(__ANDROID__)
                 list.defaultOn = true;
 #endif
                 list.generated = true;

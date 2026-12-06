@@ -36,7 +36,7 @@ object ExtensionsNative {
   @JvmStatic external fun removePackage(pkg: String): String
   @JvmStatic external fun identity(manifest: String, localIdentity: String, verifiedCRX: String): String
   @JvmStatic external fun packageProblem(store: String, identity: String, verifiedCRX: String, packagePath: String,
-    xpiSignature: String, xpiSigner: String, xpiError: String): String
+    xpiSignature: String, xpiSigner: String, xpiError: String, storeSignatureRequired: Boolean): String
   @JvmStatic external fun storeItem(url: String): String
   @JvmStatic external fun storeItemName(title: String): String
   @JvmStatic external fun storeOfferScript(offer: String): String
@@ -51,6 +51,14 @@ object ExtensionsNative {
   @JvmStatic external fun setEnabled(identifier: String, enabled: Boolean): String
   @JvmStatic external fun setUninstallURL(identifier: String, url: String): String
   @JvmStatic external fun packageFile(identifier: String, name: String): ByteArray?
+  // Updates (#481): core/ExtensionUpdateCheck, as air/OS's ExtensionUpdater.
+  @JvmStatic external fun updateSource(manifest: String, identity: String, verifiedCRX: String): String
+  @JvmStatic external fun checkUpdate(identifier: String, temporaryDirectory: String): String
+  @JvmStatic external fun compareVersions(a: String, b: String): Int
+  @JvmStatic external fun discardUpdate(identifier: String)
+  @JvmStatic external fun accessBeyond(identifier: String, permissions: String, origins: String): String
+  @JvmStatic external fun replaceInstalled(identifier: String, entry: String): String
+  @JvmStatic external fun modifyInstalled(identifier: String, changes: String): String
 
   /** Engine events (JSON), on the main thread. */
   @JvmStatic fun onEvent(json: String) {
@@ -228,11 +236,13 @@ class Extensions(private val context: Context, private val browser: Browser) {
   fun start(sessionHandle: Long) {
     if (ready) return
     instance = this
+    // Settings › Proxy until an extension sets one (#484).
+    normalSession = sessionHandle
+    applyProxy(sessionHandle, proxyRegular, "")
     val storage = File(context.filesDir, "extensions/storage").apply { mkdirs() }
     val catalog = File(context.filesDir, "extensions/catalog").apply { mkdirs() }
     ready = ExtensionsNative.initialize(sessionHandle, storage.absolutePath, catalog.absolutePath)
     if (!ready) return
-    normalSession = sessionHandle
     watchScreenLock()
     // Pages' own downloads in chrome.downloads, and downloads.setUiOptions.
     browser.downloads.onPageDownload = { event, item -> pageDownload(event, item) }
@@ -248,6 +258,8 @@ class Extensions(private val context: Context, private val browser: Browser) {
     // One turned off (management.setEnabled) stays installed and unloaded.
     startupQueue.addAll(installed.filter { it.enabled })
     loadNextAtStartup()
+    // Updates a minute after start, then every hour for those not checked for a day (#481).
+    handler.postDelayed(updateTick, 60_000)
   }
 
   private fun reloadCatalog() {
@@ -322,9 +334,11 @@ class Extensions(private val context: Context, private val browser: Browser) {
       val problem = ExtensionsNative.packageProblem(
         when (store) { "Chrome Web Store" -> "chrome"; "Firefox Add-ons" -> "firefox"; else -> "" },
         identity, reply.string("verified_crx_id"), path,
-        reply.string("xpi_signature"), reply.string("xpi_signer"), reply.string("xpi_signature_error"))
+        reply.string("xpi_signature"), reply.string("xpi_signer"), reply.string("xpi_signature_error"),
+        // Outside extension developer mode only the stores' signed packages install (#443).
+        !SummitCore.flag("extensionDeveloperMode"))
       if (problem.isNotEmpty()) {
-        refuse(problem)
+        refuse(problem.replace("Preferences › Developer", "Settings › Developer"))
         return@call
       }
       status = null
@@ -365,6 +379,8 @@ class Extensions(private val context: Context, private val browser: Browser) {
         .put("package", p.pkg).put("installationOrder", p.order)
         .put("fingerprint", p.details.string("fingerprint")).put("permissions", JSONArray(p.permissions))
         .put("origins", JSONArray(p.origins))
+        // Where its updates come from (#481): its store, by the identity its package proves.
+        .put("source", ExtensionsNative.updateSource(p.details.string("manifest_json"), identifier, p.details.string("verified_crx_id")))
       val error = ExtensionsNative.installStaged(entry.toString())
       if (error.isNotEmpty()) Log.w(TAG, "recording ${p.name}: $error")
       reloadCatalog()
@@ -411,6 +427,14 @@ class Extensions(private val context: Context, private val browser: Browser) {
         extension.error = "The package could not be read"
         done()
         return@call
+      }
+      // Installed before Summit for Android updated extensions (#481): where its updates come from.
+      if (e.optString("source").isEmpty()) {
+        val source = ExtensionsNative.updateSource(prepared.string("manifest_json"), extension.identifier, prepared.string("verified_crx_id"))
+        if (source.isNotEmpty()) {
+          ExtensionsNative.modifyInstalled(extension.identifier, JSONObject().put("source", source).toString())
+          e.put("source", source)
+        }
       }
       if (prepared.string("fingerprint") != e.optString("fingerprint")) {
         call(JSONObject().put("op", "discard").put("token", prepared.string("token")))
@@ -741,12 +765,40 @@ class Extensions(private val context: Context, private val browser: Browser) {
   /** The private tabs' session was made (0: it ended): it gets the proxy an extension set for private browsing. */
   fun privateSessionCreated(sessionHandle: Long) {
     privateSession = sessionHandle
-    if (sessionHandle != 0L && proxyPrivate.isNotEmpty()) applyProxy(sessionHandle, proxyPrivate, "")
+    if (sessionHandle != 0L) applyProxy(sessionHandle, proxyPrivate, "")
+  }
+
+  private var watchingSystemProxy = false
+
+  /**
+   * With Settings › Proxy at "Android's" (the default): the network's proxy (Wi-Fi settings) as a proxy.settings value,
+   * else "" (the profile's choice; GLib has no system proxy on Android). A PAC address is not followed.
+   */
+  private fun systemProxy(): String {
+    if (JSONObject(SummitCore.proxySettings()).optString("mode", "system") != "system") return ""
+    if (!watchingSystemProxy) {
+      watchingSystemProxy = true
+      androidx.core.content.ContextCompat.registerReceiver(context.applicationContext, object : android.content.BroadcastReceiver() {
+        override fun onReceive(receiverContext: Context, intent: android.content.Intent) = reapplyProxy()
+      }, android.content.IntentFilter(android.net.Proxy.PROXY_CHANGE_ACTION), androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED)
+    }
+    val info = context.getSystemService(android.net.ConnectivityManager::class.java)?.defaultProxy ?: return ""
+    val host = info.host
+    if (host.isNullOrEmpty() || info.port <= 0) return ""
+    return JSONObject().put("mode", "fixed_servers").put("rules", JSONObject()
+      .put("singleProxy", JSONObject().put("scheme", "http").put("host", host).put("port", info.port))
+      .put("bypassList", JSONArray(info.exclusionList.orEmpty().filter { it.isNotBlank() }))).toString()
+  }
+
+  /** Settings › Proxy changed (#484): the sessions an extension's proxy.settings does not control follow it. */
+  fun reapplyProxy() {
+    applyProxy(normalSession, proxyRegular, "")
+    applyProxy(privateSession, proxyPrivate, "")
   }
 
   private fun applyProxy(session: Long, value: String, extension: String) {
     if (session == 0L) return
-    val error = ExtensionsNative.applyProxy(session, value)
+    val error = ExtensionsNative.applyProxy(session, value.ifEmpty { systemProxy() })
     if (error.isNotEmpty()) Log.w(TAG, "proxy.settings of ${extension.ifEmpty { "an extension" }} not applied: $error")
   }
 
@@ -764,6 +816,218 @@ class Extensions(private val context: Context, private val browser: Browser) {
   private fun catalogEntry(identifier: String): JSONObject? {
     val list = JSONArray(ExtensionsNative.catalog())
     return (0 until list.length()).map { list.getJSONObject(it) }.firstOrNull { it.optString("identifier") == identifier }
+  }
+
+  // ---------------------------------------------------------------- updates (#481)
+  // As air/OS's ExtensionUpdater: the extensions from the Chrome Web Store and Firefox Add-ons look for a newer version a
+  // minute after start, once a day and when asked (core/ExtensionUpdateCheck), which is checked as a store installation
+  // is and installed in place of the running version, keeping its data. A version that asks for more access waits for
+  // the person's approval.
+
+  /** A new version that asks for more access than was approved: [approveUpdate] installs it. */
+  class WaitingUpdate(val version: String, val access: List<String>)
+
+  val waitingUpdates = androidx.compose.runtime.mutableStateMapOf<String, WaitingUpdate>()
+  /** What the last look found, per extension ("Updated from version 1.2.", "Could not look for updates: …"). */
+  val updateNotes = androidx.compose.runtime.mutableStateMapOf<String, String>()
+  var updateStatus by mutableStateOf<String?>(null)
+    private set
+
+  private class FoundUpdate(val identifier: String, val name: String, val version: String, val path: String, val pkg: String)
+
+  private var updating = false
+  private val updateQueue = ArrayDeque<FoundUpdate>()
+  private val waitingPaths = HashMap<String, FoundUpdate>()
+  private val approvedUpdates = HashSet<String>()
+  private val updateAnswers = HashMap<String, MutableList<(String, String) -> Unit>>()
+  private val updateRequested = HashMap<String, Long>()
+  private val updateTick = object : Runnable {
+    override fun run() {
+      updateRound(manual = false)
+      handler.postDelayed(this, 3_600_000)
+    }
+  }
+
+  private fun respondUpdate(identifier: String, status: String, version: String = "") {
+    updateAnswers.remove(identifier)?.forEach { it(status, version) }
+  }
+
+  /** Check for Updates: every extension from a store, also with automatic updates off. */
+  fun checkForUpdates() = updateRound(manual = true)
+
+  private fun requestUpdateCheck(identifier: String, answer: (String, String) -> Unit) {
+    val extension = installed.firstOrNull { it.identifier == identifier }
+    if (extension == null || !extension.loaded || catalogEntry(identifier)?.optString("source").isNullOrEmpty()) {
+      answer("no_update", "")
+      return
+    }
+    waitingUpdates[identifier]?.let { answer("update_available", it.version); return }
+    val now = android.os.SystemClock.uptimeMillis()
+    if (updating || now - (updateRequested[identifier] ?: -60_000L) < 60_000) {
+      answer("throttled", "")
+      return
+    }
+    updateRequested[identifier] = now
+    updateAnswers.getOrPut(identifier) { mutableListOf() } += answer
+    updateRound(manual = true, only = identifier)
+  }
+
+  private fun updateRound(manual: Boolean, only: String? = null) {
+    if (!ready || updating || updateQueue.isNotEmpty()) {
+      if (manual && only == null) updateStatus = "Already looking for updates…"
+      return
+    }
+    val now = System.currentTimeMillis() / 1000
+    val candidates = installed.filter { extension ->
+      val entry = catalogEntry(extension.identifier) ?: return@filter false
+      extension.loaded && extension.enabled && entry.optString("source").isNotEmpty() && extension.identifier !in waitingUpdates &&
+        (only == null || extension.identifier == only) &&
+        (manual || (entry.optBoolean("autoUpdate", true) && now - entry.optLong("checked") >= 24 * 3600))
+    }
+    if (candidates.isEmpty()) {
+      if (manual && only == null) updateStatus = "No installed extension comes from the Chrome Web Store or Firefox Add-ons."
+      only?.let { respondUpdate(it, "no_update") }
+      return
+    }
+    updating = true
+    if (manual && only == null) updateStatus = "Looking for updates…"
+    val temporary = File(context.cacheDir, "extension-updates").path
+    val list = candidates.map { it.identifier to it.name }
+    Thread {
+      val results = list.map { (identifier, name) -> Triple(identifier, name, JSONObject(ExtensionsNative.checkUpdate(identifier, temporary))) }
+      handler.post { collectUpdates(results, manual && only == null) }
+    }.apply { priority = Thread.MIN_PRIORITY }.start()
+  }
+
+  private fun collectUpdates(results: List<Triple<String, String, JSONObject>>, manual: Boolean) {
+    updating = false
+    val now = System.currentTimeMillis() / 1000
+    var failed = 0
+    for ((identifier, name, result) in results) {
+      ExtensionsNative.modifyInstalled(identifier, JSONObject().put("checked", now).toString())
+      val verdict = result.optString("verdict")
+      val error = result.optString("error")
+      val path = result.optString("path")
+      when {
+        verdict == "malware" -> updateNotes[identifier] = "The Chrome Web Store marks it as malware. Remove it."
+        verdict == "disabled" -> updateNotes[identifier] = "Mozilla has disabled it on Firefox Add-ons, which it does for add-ons " +
+          "that break its policies or harm their users. Remove it unless you are sure it is safe."
+        verdict == "removed" -> updateNotes[identifier] = "Its store no longer offers it, so it cannot be updated, and may be unsafe."
+        error.isNotEmpty() -> {
+          failed++
+          updateNotes[identifier] = "Could not look for updates: $error."
+          Log.w(TAG, "extension $identifier: update check failed: $error")
+        }
+        path.isNotEmpty() -> {
+          updateNotes[identifier] = "Version ${result.optString("newVersion")} is downloaded; installing it…"
+          updateQueue.addLast(FoundUpdate(identifier, name, result.optString("newVersion"), path, result.optString("package")))
+        }
+        else -> updateNotes.remove(identifier)
+      }
+      if (path.isEmpty()) respondUpdate(identifier, "no_update")
+    }
+    if (updateQueue.isEmpty())
+      updateStatus = if (failed > 0) "Some extensions could not be checked for updates." else if (manual) "All extensions are up to date." else updateStatus
+    installNextUpdate()
+  }
+
+  /** Install the waiting version of an extension that asks for more access (the person approved it). */
+  fun approveUpdate(identifier: String) {
+    val found = waitingPaths.remove(identifier) ?: return
+    waitingUpdates.remove(identifier)
+    approvedUpdates += identifier
+    updateNotes[identifier] = "Installing version ${found.version}…"
+    updateQueue.addLast(found)
+    if (updateQueue.size == 1 && !updating) installNextUpdate()
+  }
+
+  private fun installNextUpdate() {
+    val found = updateQueue.firstOrNull() ?: return
+    val extension = installed.firstOrNull { it.identifier == found.identifier }
+    val entry = catalogEntry(found.identifier)
+    fun done(note: String?, failedReason: String? = null) {
+      updateQueue.removeFirstOrNull()
+      if (note != null) updateNotes[found.identifier] = note
+      if (failedReason != null) {
+        ExtensionsNative.discardUpdate(found.identifier)
+        updateStatus = "${found.name} could not be updated."
+        Log.w(TAG, "extension ${found.identifier}: update not installed: $failedReason")
+        respondUpdate(found.identifier, "no_update")
+      }
+      installNextUpdate()
+    }
+    if (extension == null || entry == null || !extension.loaded) {
+      done("Version ${found.version} was not installed: the extension is not running.", "not running")
+      return
+    }
+    updateStatus = "Checking the new version of ${found.name}…"
+    call(JSONObject().put("op", "prepare").put("path", found.path)) { reply ->
+      fun fail(reason: String) {
+        if (reply.string("token").isNotEmpty()) call(JSONObject().put("op", "discard").put("token", reply.string("token")))
+        done("Version ${found.version} was not installed: $reason", reason)
+      }
+      if (reply.error() != 0) return@call fail(reply.string("description").ifEmpty { "its package could not be read." })
+      val source = entry.optString("source")
+      val identity = ExtensionsNative.identity(reply.string("manifest_json"), "summit-${found.pkg}", reply.string("verified_crx_id"))
+      if (identity != found.identifier) return@call fail("the package is for another extension.")
+      // The store's signature for this identity, and Mozilla's for this add-on (core, as on air/OS, #443).
+      val problem = ExtensionsNative.packageProblem(source, identity, reply.string("verified_crx_id"), found.path,
+        reply.string("xpi_signature"), reply.string("xpi_signer"), reply.string("xpi_signature_error"), true)
+      if (problem.isNotEmpty()) return@call fail(problem)
+      val version = reply.string("version")
+      if (ExtensionsNative.compareVersions(version, entry.optString("version")) <= 0)
+        return@call fail("it is not newer than version ${entry.optString("version")}.")
+      val permissions = reply.strings("permission")
+      val origins = reply.strings("origin").filter { !it.startsWith("file:") || entry.optBoolean("allowFileURLs") }
+      // More access than the person approved for the installed version waits for approval.
+      val beyond = JSONArray(ExtensionsNative.accessBeyond(found.identifier, JSONArray(permissions).toString(), JSONArray(origins).toString()))
+      if (beyond.length() > 0 && found.identifier !in approvedUpdates) {
+        call(JSONObject().put("op", "discard").put("token", reply.string("token")))
+        val access = (0 until beyond.length()).map { beyond.getString(it) }
+        waitingUpdates[found.identifier] = WaitingUpdate(version, access)
+        waitingPaths[found.identifier] = found
+        updateNotes[found.identifier] = "Version $version is ready. It asks for more access: ${access.joinToString(", ")}."
+        updateStatus = "${found.name} $version waits for your approval."
+        respondUpdate(found.identifier, "update_available", version)
+        updateQueue.removeFirstOrNull()
+        installNextUpdate()
+        return@call
+      }
+      approvedUpdates -= found.identifier
+      respondUpdate(found.identifier, "update_available", version)
+      // In place of the running version, which keeps its storage and grants (the engine's extensionUpdate load).
+      call(JSONObject().put("op", "unload").put("extension", found.identifier)) {
+        extension.loaded = false
+        val load = JSONObject().put("op", "load").put("token", reply.string("token")).put("purpose", "extensionUpdate")
+          .put("uniqueIdentifier", found.identifier).put("expectedFingerprint", reply.string("fingerprint"))
+          .put("permissions", JSONArray(permissions)).put("origins", JSONArray(origins))
+          .put("allowFileURLs", entry.optBoolean("allowFileURLs")).put("allowPrivateBrowsing", entry.optBoolean("allowPrivateBrowsing"))
+          .put("installation", found.pkg).put("order", entry.optLong("installationOrder").toString())
+        call(load) { loaded ->
+          if (loaded.error() != 0) {
+            val reason = loaded.string("description").ifEmpty { "error ${loaded.error()}" }
+            // The installed version runs again.
+            loadInstalled(extension) { refreshActions() }
+            return@call done("Version ${found.version} did not start ($reason). Version ${entry.optString("version")} runs again.", reason)
+          }
+          val previous = entry.optString("version")
+          val error = ExtensionsNative.replaceInstalled(found.identifier, JSONObject().put("name", reply.string("name"))
+            .put("version", version).put("fingerprint", reply.string("fingerprint"))
+            .put("source", ExtensionsNative.updateSource(reply.string("manifest_json"), identity, reply.string("verified_crx_id")).ifEmpty { source })
+            .put("permissions", JSONArray(permissions)).put("origins", JSONArray(origins)).toString())
+          installed.removeAll { it.identifier == found.identifier }
+          reloadCatalog()
+          installed.firstOrNull { it.identifier == found.identifier }?.let {
+            it.loaded = true
+            it.baseURL = loaded.string("base_url")
+            reportExtensionChange("installed", it)
+          }
+          refreshActions()
+          updateStatus = "${found.name} was updated to version $version."
+          done(if (error.isEmpty()) "Updated from version $previous." else "Version $version runs until Summit quits, but the update could not be saved: $error")
+        }
+      }
+    }
   }
 
   /** management.onInstalled, onEnabled, onDisabled (NotifyExtensionsChanged). */
@@ -1068,8 +1332,10 @@ class Extensions(private val context: Context, private val browser: Browser) {
         val error = ExtensionsNative.setUninstallURL(caller, arguments.optString("url"))
         if (error.isNotEmpty()) fail("B_ERROR", error) else answer("null")
       }
-      // Summit for Android does not update extensions by itself yet: there is never one waiting.
-      "requestUpdateCheck" -> answer(JSONObject().put("status", "no_update").toString())
+      // runtime.requestUpdateCheck (#481): a look at its store now, at most once a minute.
+      "requestUpdateCheck" -> requestUpdateCheck(caller) { status, version ->
+        answer(JSONObject().put("status", status).apply { if (version.isNotEmpty()) put("version", version) }.toString())
+      }
       else -> fail("B_NOT_SUPPORTED", "management.$method is not supported.")
     }
   }

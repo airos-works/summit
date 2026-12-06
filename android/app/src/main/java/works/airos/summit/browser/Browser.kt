@@ -154,6 +154,11 @@ class Browser private constructor(private val appContext: Context) {
   }
 
   init {
+    downloads.confirmOpen = { name, site, open ->
+      ask(Question("Open $name?", (if (site.isNotEmpty()) "It came from $site. " else "") +
+        "Files of this kind can install or run programs, or open as web pages with access to your device's files.",
+        "Open", "Cancel") { if (it) open() })
+    }
     val result = JSONObject(SummitCore.open(appContext.filesDir.resolve("profile").absolutePath))
     if (result.optString("error").isNotEmpty()) Log.w(TAG, "profile: ${result.optString("error")}")
     // Before the network process starts: it reads the file once (#480).
@@ -465,6 +470,7 @@ class Browser private constructor(private val appContext: Context) {
   private fun configure(tab: Tab, page: WebPage) {
     tab.page = page
     applySettings(tab)
+    contentBlocker.attachEmbeds(tab, page)
     page.setScrollListener { _, y -> pageScrolled(tab, y) }
     page.setClient(object : WebPageClient() {
       override fun onPageStarted(page: WebPage, url: String) {
@@ -511,7 +517,7 @@ class Browser private constructor(private val appContext: Context) {
       }
 
       override fun onDownloadStart(page: WebPage, download: WPEDownload) {
-        downloads.start(download, tab.private, tab.tor)
+        pageDownload(tab, download)
       }
 
       override fun onWebProcessTerminated(page: WebPage, reason: Int) {
@@ -987,6 +993,63 @@ class Browser private constructor(private val appContext: Context) {
   /** Downloads an address from the context menu, as the page would (its cookies, its referrer). */
   fun downloadFromPage(tab: Tab, url: String) {
     tab.page?.downloadUrl(url)
+  }
+
+  /** A question with two answers for the person (repeated downloads, risky files), one at a time. */
+  class Question(val title: String, val text: String, val yes: String, val no: String, val answer: (Boolean) -> Unit)
+
+  var question by mutableStateOf<Question?>(null)
+    private set
+  private val questions = ArrayDeque<Question>()
+
+  fun ask(next: Question) {
+    if (question == null) question = next else questions.addLast(next)
+  }
+
+  /** The interface answered [question]. */
+  fun answerQuestion(yes: Boolean) {
+    val current = question ?: return
+    question = questions.removeFirstOrNull()
+    current.answer(yes)
+  }
+
+  // Sites allowed to download several files by themselves, until Summit quits, and the downloads waiting for an answer.
+  private val multipleDownloadSites = HashSet<String>()
+  private val heldDownloads = HashMap<String, MutableList<Pair<Tab, WPEDownload>>>()
+
+  /**
+   * A page's download (#436), as air/OS and Linux: a page's second download without a tap in between waits behind
+   * "SITE wants to download multiple files"; Allow saves the waiting ones and lets the site do it until Summit quits,
+   * Block cancels them.
+   */
+  private fun pageDownload(tab: Tab, download: WPEDownload) {
+    val site = (if (tab.url.startsWith("http")) contentBlocker.shieldChoices(tab.url).optString("site") else "")
+      .ifEmpty { download.url.host.orEmpty() }
+    if (download.hasGesture()) {
+      tab.autoDownloadSite = site
+      tab.autoDownloads = 0
+    } else {
+      if (tab.autoDownloadSite != site) {
+        tab.autoDownloadSite = site
+        tab.autoDownloads = 0
+      }
+      tab.autoDownloads++
+      if (tab.autoDownloads > 1 && site !in multipleDownloadSites) {
+        val held = heldDownloads.getOrPut(site) { mutableListOf() }
+        held += tab to download
+        Log.i(TAG, "download held: $site wants to download multiple files")
+        if (held.size == 1) ask(Question("$site wants to download multiple files",
+          "It started another download by itself, without a tap.", "Allow", "Block") { allow ->
+          val waiting = heldDownloads.remove(site).orEmpty()
+          if (allow) multipleDownloadSites += site
+          for ((owner, item) in waiting) {
+            if (allow) downloads.start(item, owner.private, owner.tor, owner.url) else item.cancel()
+          }
+        })
+        return
+      }
+    }
+    downloads.start(download, tab.private, tab.tor, tab.url)
   }
 
   // ---------------------------------------------------------------- permissions

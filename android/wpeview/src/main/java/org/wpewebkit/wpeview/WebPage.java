@@ -719,6 +719,15 @@ public final class WebPage {
      * Runs a script in the page and gives its result to {@code callback}, if any, on the main thread, as a JSON value.
      * Does nothing once the page is destroyed: the script does not run, and the callback is not called.
      */
+    /**
+     * Runs {@code script} in every page this one loads from now on, in the world {@code world}, which the page cannot
+     * reach, with the message handler {@code name} answered by {@code handler} (WebKitWebView#addWorldScript).
+     */
+    public boolean addWorldScript(@NonNull String world, @NonNull String name, @NonNull String script,
+                                  @NonNull WebKitWebView.ScriptMessageHandler handler) {
+        return !destroyed && webKitWebView.addWorldScript(world, name, script, handler);
+    }
+
     public void evaluateJavascript(@NonNull String script, @Nullable JavascriptCallback callback) {
         checkThread();
         if (!destroyed)

@@ -93,8 +93,10 @@ names what it is and the site it would come from, with **Load** (this one;
 a YouTube player then comes from `youtube-nocookie.com`) and **Always for
 this site** (all of the site's embeds from now on; in a private window it
 loads the page's embeds and saves nothing). The shield panel's Forget this site's choices forgets it. On Linux the same placeholder script runs in a
-script world of Summit's own (`linux/common/Protections.cpp`); Android has no
-placeholders yet, so the list is off there.
+script world of Summit's own (`linux/common/Protections.cpp`), and on Android
+too: wpeview's `WebPage.addWorldScript` registers the `summitEmbeds` handler
+with a reply in that world (`ContentBlocker.attachEmbeds`,
+`ContentBlockerJni.cpp`), and Settings › Trackers and Ads has the switch.
 
 - Rules: `contentblocker::EmbedRules()`, the generated list `summit-embeds`
   (no file, no download) in the annoyance group: third-party frames and

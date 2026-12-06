@@ -54,7 +54,15 @@ class Downloads(private val context: Context) {
     if (!item.private) onPageDownload?.invoke(event, item)
   }
 
-  fun start(download: WPEDownload, private: Boolean = false, tor: Boolean = false) {
+  /**
+   * Asks the person before opening a risky file (#436), naming the site it came from: Browser.ask, set by Browser.
+   */
+  var confirmOpen: (name: String, site: String, open: () -> Unit) -> Unit = { _, _, open -> open() }
+
+  /** Where a file came from (the address it was downloaded from), for the shared Downloads and the open question. */
+  private val origins = HashMap<String, String>()
+
+  fun start(download: WPEDownload, private: Boolean = false, tor: Boolean = false, referrer: String = "") {
     val name = safeName(download.suggestedFileName.ifBlank { download.url.lastPathSegment ?: "download" })
     val dir = File(context.cacheDir, "downloads").apply { mkdirs() }
     val partial = File(dir, "${System.nanoTime()}-$name")
@@ -86,12 +94,17 @@ class Downloads(private val context: Context) {
 
       override fun onFinished(download: WPEDownload) {
         item.download = null
-        val uri = publishUri(partial, name, download.mimeType)
+        // Where it came from (#436), for apps that show it (the Downloads collection's DOWNLOAD_URI and REFERER_URI);
+        // never for private tabs, and not when Settings › Downloads turns it off.
+        val record = !private && works.airos.summit.core.SummitCore.flag("recordDownloadOrigin")
+        val uri = publishUri(partial, name, download.mimeType,
+          if (record) download.url.toString() else null, if (record) referrer else null)
         item.state = if (uri != null) "done" else "failed"
         if (uri != null) {
           item.path = sharedPath(uri) ?: nominal
           // downloads.open() and show() of this file use the shared copy.
           published[item.path] = uri
+          if (!private) origins[item.path] = item.finalUrl
         } else item.error = "FILE_FAILED"
         partial.delete()
         item.received = maxOf(item.received, item.total)
@@ -152,8 +165,17 @@ class Downloads(private val context: Context) {
     return uri
   }
 
-  /** downloads.open(): the file in the app that handles its type. */
+  /** downloads.open(): the file in the app that handles its type; a risky one only once the person agrees (#436). */
   fun open(file: File) {
+    if (works.airos.summit.core.SummitCore.riskyToOpen(file.name)) {
+      val from = origins[file.path]?.let { android.net.Uri.parse(it).host }.orEmpty()
+      confirmOpen(file.name, from) { openNow(file) }
+      return
+    }
+    openNow(file)
+  }
+
+  private fun openNow(file: File) {
     val uri = publishExtensionDownload(file) ?: return
     val intent = android.content.Intent(android.content.Intent.ACTION_VIEW).setDataAndType(uri, mimeTypeOf(file))
       .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -173,8 +195,10 @@ class Downloads(private val context: Context) {
   fun mimeTypeOf(file: File) =
     java.net.URLConnection.guessContentTypeFromName(file.name) ?: "application/octet-stream"
 
-  private fun publishUri(file: File, name: String, mimeType: String): android.net.Uri? = runCatching {
+  private fun publishUri(file: File, name: String, mimeType: String, from: String? = null, referrer: String? = null): android.net.Uri? = runCatching {
     val values = ContentValues().apply {
+      if (from != null && from.startsWith("http")) put(MediaStore.Downloads.DOWNLOAD_URI, from)
+      if (referrer != null && referrer.startsWith("http")) put(MediaStore.Downloads.REFERER_URI, referrer)
       put(MediaStore.Downloads.DISPLAY_NAME, name)
       put(MediaStore.Downloads.MIME_TYPE, mimeType.ifBlank { "application/octet-stream" })
       put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
@@ -192,5 +216,11 @@ class Downloads(private val context: Context) {
     null
   }
 
-  private fun safeName(name: String) = name.replace(Regex("[/\\\\:*?\"<>|\\u0000-\\u001f]"), "_").take(200)
+  /**
+   * A downloaded file's name (#436), as on air/OS and Linux: no bidi controls (which can make "exe.fdp" read as
+   * "pdf.exe"), no folder separators or characters Android's storage refuses, no leading dots (hidden files) and no
+   * trailing dots or spaces.
+   */
+  private fun safeName(name: String) = name.replace(Regex("[\\u200e\\u200f\\u202a-\\u202e\\u2066-\\u2069\\u061c]"), "")
+    .replace(Regex("[/\\\\:*?\"<>|\\u0000-\\u001f]"), "_").trim('.', ' ').take(200).trimEnd('.', ' ').ifEmpty { "download" }
 }
