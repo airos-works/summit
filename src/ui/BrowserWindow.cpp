@@ -6943,10 +6943,15 @@ void BrowserWindow::MessageReceived(BMessage* message)
                 if (target->view)
                     for (const auto& url : held) {
                         target->releasedDownloads.insert(url);
+                        if (auto path = fHeldDownloadPaths.find(url); path != fHeldDownloadPaths.end()) {
+                            std::error_code error;
+                            if (!std::filesystem::exists(path->second, error)) fSaveAsTargets[url] = path->second;
+                        }
                         target->view->DownloadURL(url.c_str());
                     }
             } else
                 fAutomaticDownloadsBlocked.insert(site);
+            for (const auto& url : held) fHeldDownloadPaths.erase(url);
             RefreshNoticeBar();
             break;
         }
@@ -7478,6 +7483,7 @@ void BrowserWindow::MessageReceived(BMessage* message)
                     const bool released = tab->releasedDownloads.erase(url) > 0;
                     if (!released && tab->downloadsSinceInput >= 1 && !fAutomaticDownloadsAllowed.contains(site)) {
                         fWebKitContext->CancelDownload(identifier);
+                        if (fHeldDownloads.size() < 1000) fHeldDownloads.insert(identifier);
                         if (!fAutomaticDownloadsBlocked.contains(site) && tab->heldDownloads.size() < 20) tab->heldDownloads.push_back(url);
                         std::fprintf(stderr, "Summit: automatic download held (%zu waiting)\n", tab->heldDownloads.size());
                         if (tab->id == fSelected) RefreshNoticeBar();
@@ -7520,6 +7526,23 @@ void BrowserWindow::MessageReceived(BMessage* message)
             if (message->FindUInt64("identifier", &identifier) != B_OK || !identifier) break;
             fDownloads.erase(identifier);
             message->FindUInt32("result", &result);
+            // A held download (#436) that was quicker than its cancel (a
+            // page's blob: or data: file is there at once): its file goes,
+            // and so does its entry; Allow downloads it again.
+            if (fHeldDownloads.erase(identifier)) {
+                if (result != B_WEBKIT_DOWNLOAD_PAUSED) {
+                    if (const char* path = message->GetString("path", nullptr); path && *path && result == B_WEBKIT_DOWNLOAD_SUCCEEDED) {
+                        std::error_code error;
+                        std::filesystem::remove(path, error);
+                        // Allow saves it under the page's name again.
+                        if (const char* url = message->GetString("url", nullptr); url && *url && fHeldDownloadPaths.size() < 100)
+                            fHeldDownloadPaths[url] = path;
+                    }
+                    if (auto entry = DownloadList::Default().FindByEngine(identifier)) DownloadList::Default().Remove(entry->identifier);
+                }
+                fDownloadPages.erase(identifier);
+                break;
+            }
             if (auto page = fDownloadPages.find(identifier); page != fDownloadPages.end()) {
                 if (result == B_WEBKIT_DOWNLOAD_SUCCEEDED) RecordDownloadOrigin(*message, page->second);
                 if (result != B_WEBKIT_DOWNLOAD_PAUSED) fDownloadPages.erase(page);

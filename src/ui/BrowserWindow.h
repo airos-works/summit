@@ -548,6 +548,11 @@ private:
     bigtime_t fFrequentSitesAt = 0;
     // A download's page, for its SUMMIT:referrer attribute (#436).
     std::map<uint64, std::string> fDownloadPages;
+    // Downloads held as automatic (#436) and cancelled: a blob: or data:
+    // one may have finished before the cancel; its file is removed then.
+    std::set<uint64> fHeldDownloads;
+    // Where those would have been saved (by address), for Allow.
+    std::map<std::string, std::string> fHeldDownloadPaths;
     // The toolbar's downloads button and its panel (DownloadsPanel.h).
     void ToggleDownloadsPanel(bool open = false);
     void RefreshDownloadsButton();

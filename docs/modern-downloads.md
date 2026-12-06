@@ -198,8 +198,11 @@ each run. Exact results are recorded in [STATUS.md](STATUS.md).
   have them.
 - Downloads a page starts itself (`<a download>` to a `blob:` or `data:`
   address) are held like others: the engine names the page they came from
-  (`DownloadProxy::originatingPage`). A held `blob:` download can be let
-  through only while the page still has its blob.
+  (`DownloadProxy::originatingPage`). Such a download is often written
+  before the cancel reaches it: the file is then removed and its entry
+  dropped, and Allow saves it again under the same name
+  (`fHeldDownloadPaths`). A held `blob:` download can be let through only
+  while the page still has its blob.
 - File names: bidirectional controls (U+202E and the others, which make
   "report‮fdp.exe" show as "reportexe.pdf"), a leading dot and trailing
   dots or spaces are removed (`DownloadFilenameHaiku.h`).
