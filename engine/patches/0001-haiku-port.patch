@@ -145962,7 +145962,7 @@ index 0000000000000000000000000000000000000000..9c07f8e0c8c862d8144fa5b9b3a0b9b3
 +
 +#endif /* WKBaseEfl_h */
 diff --git a/Source/WebKit/Shared/AuxiliaryProcess.cpp b/Source/WebKit/Shared/AuxiliaryProcess.cpp
-index dabc78b784f7b15e2f2de4e6100887c02d409304..ab9cb4dc704a180db8e838246bd4d2504ae8f0eb 100644
+index dabc78b784f7b15e2f2de4e6100887c02d409304..f29d394a315419c72843bf6bef379ec18539bfa8 100644
 --- a/Source/WebKit/Shared/AuxiliaryProcess.cpp
 +++ b/Source/WebKit/Shared/AuxiliaryProcess.cpp
 @@ -40,6 +40,10 @@
@@ -145985,7 +145985,20 @@ index dabc78b784f7b15e2f2de4e6100887c02d409304..ab9cb4dc704a180db8e838246bd4d250
  #endif
  
  namespace WebKit {
-@@ -234,6 +240,10 @@ void AuxiliaryProcess::stopRunLoop()
+@@ -145,6 +151,12 @@ void AuxiliaryProcess::initializeConnection(IPC::Connection* connection)
+     // When bubblewrap sandbox is used isInsideFlatpak() also returns true in the web process.
+     if (isInsideFlatpak())
+         connection->sendCredentials();
++#if USE(SUMMIT)
++    // Summit's sandboxed network process has no /.flatpak-info (#486), so
++    // the launcher marks it; the UI process waits for its credentials.
++    else if (const char* sandboxed = getenv("SUMMIT_SANDBOXED_NETWORK_PROCESS"); sandboxed && !strcmp(sandboxed, "1"))
++        connection->sendCredentials();
++#endif
+ #else
+     UNUSED_PARAM(connection);
+ #endif
+@@ -234,6 +246,10 @@ void AuxiliaryProcess::stopRunLoop()
  #if !PLATFORM(COCOA)
  void AuxiliaryProcess::platformStopRunLoop()
  {
@@ -145996,7 +146009,7 @@ index dabc78b784f7b15e2f2de4e6100887c02d409304..ab9cb4dc704a180db8e838246bd4d250
      RunLoop::mainSingleton().stop();
  }
  #endif
-@@ -296,7 +306,7 @@ void AuxiliaryProcess::didReceiveInvalidMessage(IPC::Connection&, IPC::MessageNa
+@@ -296,7 +312,7 @@ void AuxiliaryProcess::didReceiveInvalidMessage(IPC::Connection&, IPC::MessageNa
      CRASH();
  }
  
@@ -209068,7 +209081,7 @@ index ad27a3a825c89c5ad26127b06563360ec1348ef1..63bc6247ca6ecf227d4c933012d21531
      ReadOnly,
      ReadWrite,
 diff --git a/Source/WebKit/UIProcess/Launcher/glib/BubblewrapLauncher.cpp b/Source/WebKit/UIProcess/Launcher/glib/BubblewrapLauncher.cpp
-index 78fc83c2919e8cc91376e39d7581a91414e63d27..a31e6a605a83e58c3d961035e2546584423d2da2 100644
+index 78fc83c2919e8cc91376e39d7581a91414e63d27..b7c39d1f75e5a09c3bb55c50a518109f4f51c12c 100644
 --- a/Source/WebKit/UIProcess/Launcher/glib/BubblewrapLauncher.cpp
 +++ b/Source/WebKit/UIProcess/Launcher/glib/BubblewrapLauncher.cpp
 @@ -473,6 +473,11 @@ static void bindOpenGL(Vector<UTF8CString>& args)
@@ -209083,6 +209096,154 @@ index 78fc83c2919e8cc91376e39d7581a91414e63d27..a31e6a605a83e58c3d961035e2546584
          // Adreno
          "--dev-bind-try"_s, "/dev/kgsl-3d0"_s, "/dev/kgsl-3d0"_s,
          "--dev-bind-try"_s, "/dev/ion"_s, "/dev/ion"_s,
+@@ -740,6 +745,12 @@ static bool shouldUnshareNetwork(ProcessLauncher::ProcessType processType, Vecto
+     }
+ #endif
+ 
++#if USE(SUMMIT)
++    // Summit's network process is sandboxed too (#486), with the network.
++    if (processType == ProcessLauncher::ProcessType::Network)
++        return false;
++#endif
++
+     // Otherwise, only the network process should have network access. If we are the network
+     // process, then we are not sandboxed and have already bailed out before this point.
+     return true;
+@@ -766,6 +777,52 @@ static std::optional<UTF8CString> directoryContainingDBusSocket(StringView dbusA
+     return std::nullopt;
+ }
+ 
++#if USE(SUMMIT)
++// What Summit's network process needs beyond a web process's system files (#486).
++static void bindSummitNetworkProcessPaths(Vector<UTF8CString>& args, const char* writablePaths)
++{
++    // Files a page uploads are read here, from wherever the user picked
++    // them: the user's files and removable drives, read-only.
++    bindIfExists(args, g_get_home_dir());
++    bindIfExists(args, "/media");
++    bindIfExists(args, "/mnt");
++    bindIfExists(args, "/run/media");
++
++    // The browser's folders: its data (cookies, HSTS, storage), cache and
++    // downloads.
++    for (auto path : String::fromUTF8(writablePaths).split(':')) {
++        if (path.startsWith('/'))
++            bindIfExists(args, makeUTF8CString(path), BindFlags::ReadWrite);
++    }
++
++    // Name lookup beyond /etc: systemd-resolved's varlink socket and stub
++    // resolver files, nscd, Avahi (mDNS).
++    bindIfExists(args, "/run/systemd/resolve", BindFlags::ReadWrite);
++    bindIfExists(args, "/run/nscd", BindFlags::ReadWrite);
++    bindIfExists(args, "/run/avahi-daemon/socket", BindFlags::ReadWrite);
++
++    // The desktop's proxy settings: GNOME's through GSettings (dconf's
++    // database and its runtime file), KDE's through libproxy (kioslaverc).
++    const char* configDir = g_get_user_config_dir();
++    const char* runtimeDir = g_get_user_runtime_dir();
++    GUniquePtr<char> dconfDatabase(g_build_filename(configDir, "dconf", nullptr));
++    bindIfExists(args, dconfDatabase.get());
++    GUniquePtr<char> dconfRuntime(g_build_filename(runtimeDir, "dconf", nullptr));
++    bindIfExists(args, dconfRuntime.get(), BindFlags::ReadWrite);
++    GUniquePtr<char> kioConfig(g_build_filename(configDir, "kioslaverc", nullptr));
++    bindIfExists(args, kioConfig.get());
++
++    // Client certificates through p11-kit: the user's module settings, the
++    // p11-kit server and GNOME Keyring's PKCS #11 socket (not its others).
++    GUniquePtr<char> pkcs11Config(g_build_filename(configDir, "pkcs11", nullptr));
++    bindIfExists(args, pkcs11Config.get());
++    GUniquePtr<char> p11kitServer(g_build_filename(runtimeDir, "p11-kit", nullptr));
++    bindIfExists(args, p11kitServer.get(), BindFlags::ReadWrite);
++    GUniquePtr<char> keyringPkcs11(g_build_filename(runtimeDir, "keyring", "pkcs11", nullptr));
++    bindIfExists(args, keyringPkcs11.get(), BindFlags::ReadWrite);
++}
++#endif
++
+ static void addExtraPaths(const HashMap<UTF8CString, SandboxPermission>& paths, Vector<UTF8CString>& args)
+ {
+     for (const auto& pathAndPermission : paths) {
+@@ -780,11 +837,26 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
+ {
+     ASSERT(launcher);
+ 
++#if USE(SUMMIT)
++    // Summit confines its network process as well (#486): it parses all TLS
++    // and HTTP. It gets the network, the system's files a web process gets
++    // (/etc for DNS and the trusted roots, the libraries, GIO's modules),
++    // what name lookup, proxy settings and client certificates need, and
++    // write access only to the folders the browser names in
++    // SUMMIT_NETWORK_PROCESS_PATHS (its data, cache and downloads folders,
++    // colon-separated); the user's files only to read (uploads), and no
++    // session bus, display or other runtime sockets. An embedder that names
++    // none keeps WebKit's unconfined network process.
++    const char* summitNetworkPaths = launchOptions.processType == ProcessLauncher::ProcessType::Network ? g_getenv("SUMMIT_NETWORK_PROCESS_PATHS") : nullptr;
++    if (launchOptions.processType == ProcessLauncher::ProcessType::Network && (!summitNetworkPaths || !*summitNetworkPaths))
++        return adoptGRef(g_subprocess_launcher_spawnv(launcher, argv.span().data(), error));
++#else
+     // For now we are just considering the network process trusted as it
+     // requires a lot of access but doesn't execute arbitrary code like
+     // the WebProcess where our focus lies.
+     if (launchOptions.processType == ProcessLauncher::ProcessType::Network)
+         return adoptGRef(g_subprocess_launcher_spawnv(launcher, argv.span().data(), error));
++#endif
+ 
+     auto runDir = UTF8CString::unsafeFromUTF8(g_get_user_runtime_dir());
+     Vector<UTF8CString> sandboxArgs = {
+@@ -872,6 +944,14 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
+                 "--bind"_s, *a11yBusDirectory, *a11yBusDirectory,
+             });
+         }
++#endif
++#if USE(SUMMIT)
++        // The system bus, for the network process's Avahi-only proxy.
++        if (auto systemBusDirectory = directoryContainingDBusSocket(launchOptions.extraInitializationData.get("summitSystemBusAddress"_s))) {
++            sandboxArgs.appendList<UTF8CString>({
++                "--bind"_s, *systemBusDirectory, *systemBusDirectory,
++            });
++        }
+ #endif
+     }
+ 
+@@ -898,7 +978,13 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
+     // The easiest method is for us to pretend to be a flatpak and if that
+     // fails just blocking portals entirely as it just becomes a sandbox escape.
+     GUniquePtr<char> instanceID(g_strdup_printf("webkit-%d-%" PRIu64, getpid(), launchOptions.processIdentifier.toUInt64()));
++#if USE(SUMMIT)
++    // Not for the network process: GLib would take it for a Flatpak and ask
++    // the proxy portal over a D-Bus it does not have.
++    int flatpakInfoFd = launchOptions.processType == ProcessLauncher::ProcessType::Network ? -1 : createFlatpakInfo(instanceID.get());
++#else
+     int flatpakInfoFd = createFlatpakInfo(instanceID.get());
++#endif
+     if (flatpakInfoFd != -1) {
+         g_subprocess_launcher_take_fd(launcher, flatpakInfoFd, flatpakInfoFd);
+         sandboxArgs.appendList<UTF8CString>({
+@@ -958,6 +1044,25 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
+     } else {
+         // Only X11 users need this for XShm which is only the Web process.
+         sandboxArgs.append("--unshare-ipc"_s);
++#if USE(SUMMIT)
++        if (summitNetworkPaths) {
++            bindSummitNetworkProcessPaths(sandboxArgs, summitNetworkPaths);
++            // Without /.flatpak-info it would not send the credentials the
++            // launcher waits for (AuxiliaryProcess::initializeConnection).
++            sandboxArgs.appendList<UTF8CString>({ "--setenv"_s, "SUMMIT_SANDBOXED_NETWORK_PROCESS"_s, "1"_s });
++            // Avahi over the system bus, through a proxy that lets nothing
++            // else through: WebRTC publishes its host candidates' .local
++            // names there (NetworkMDNSRegisterGLib.cpp).
++            if (auto systemBusProxyPath = dbusProxy.systemBusProxy(BASE_DIRECTORY)) {
++                auto sandboxedSystemBusPath = FileSystem::pathByAppendingComponent(String { sandboxedUserRuntimeDirectory() }, "system-bus"_s);
++                sandboxArgs.appendList<UTF8CString>({
++                    "--ro-bind"_s, *systemBusProxyPath, makeUTF8CString(sandboxedSystemBusPath),
++                    "--setenv"_s, "DBUS_SYSTEM_BUS_ADDRESS"_s, makeUTF8CString(makeString("unix:path="_s, sandboxedSystemBusPath))
++                });
++                dbusProxy.launch(launchOptions);
++            }
++        }
++#endif
+     }
+ 
+ #if ENABLE(DEVELOPER_MODE)
 diff --git a/Source/WebKit/UIProcess/Launcher/glib/ProcessLauncherGLib.cpp b/Source/WebKit/UIProcess/Launcher/glib/ProcessLauncherGLib.cpp
 index 712700e62fafc5cc14f44ada42953142a9da0acb..7404560dff99b448725713ec3efae73292b95eb9 100644
 --- a/Source/WebKit/UIProcess/Launcher/glib/ProcessLauncherGLib.cpp
@@ -209115,6 +209276,85 @@ index 712700e62fafc5cc14f44ada42953142a9da0acb..7404560dff99b448725713ec3efae732
  #if ENABLE(DEVELOPER_MODE)
      if (configureJSCForTesting)
          argv[i++] = const_cast<char*>("--configure-jsc-for-testing");
+diff --git a/Source/WebKit/UIProcess/Launcher/glib/XDGDBusProxy.cpp b/Source/WebKit/UIProcess/Launcher/glib/XDGDBusProxy.cpp
+index 3d4ddda5b5e7f5977de8a6f2564e3266043ebdcc..ec85298ce121f78eb125ca499311dd6e4bc8de34 100644
+--- a/Source/WebKit/UIProcess/Launcher/glib/XDGDBusProxy.cpp
++++ b/Source/WebKit/UIProcess/Launcher/glib/XDGDBusProxy.cpp
+@@ -126,6 +126,36 @@ std::optional<UTF8CString> XDGDBusProxy::accessibilityProxy(const char* baseDire
+ }
+ #endif
+ 
++#if USE(SUMMIT)
++std::optional<UTF8CString> XDGDBusProxy::systemBusProxy(const char* baseDirectory)
++{
++    if (!m_systemBusProxyPath.isNull())
++        return m_systemBusProxyPath;
++
++    const char* address = g_getenv("DBUS_SYSTEM_BUS_ADDRESS");
++    String systemBusAddress = address && *address ? String::fromUTF8(address) : "unix:path=/run/dbus/system_bus_socket"_s;
++    if (systemBusAddress == "unix:path=/run/dbus/system_bus_socket"_s && !g_file_test("/run/dbus/system_bus_socket", G_FILE_TEST_EXISTS))
++        return std::nullopt;
++
++    m_systemBusProxyPath = makeProxy(baseDirectory, "system-bus-proxy-XXXXXX");
++    if (m_systemBusProxyPath.isNull())
++        return std::nullopt;
++    m_systemBusAddress = systemBusAddress;
++
++    // Avahi only: publishing and resolving the .local names of WebRTC's
++    // host candidates (NetworkMDNSRegisterGLib.cpp).
++    m_args.appendList<UTF8CString>({
++        makeUTF8CString(systemBusAddress), m_systemBusProxyPath,
++        "--filter"_s,
++        "--talk=org.freedesktop.Avahi"_s,
++    });
++    if (!g_strcmp0(g_getenv("WEBKIT_ENABLE_DBUS_PROXY_LOGGING"), "1"))
++        m_args.append("--log"_s);
++
++    return m_systemBusProxyPath;
++}
++#endif
++
+ static void waitUntilSyncedOrDie(GSubprocess* subprocess, int syncFd)
+ {
+     GRefPtr<GMainContext> context = adoptGRef(g_main_context_new());
+@@ -227,6 +257,10 @@ void XDGDBusProxy::launch(const ProcessLaunchOptions& webProcessLaunchOptions)
+ #else
+     UNUSED_PARAM(webProcessLaunchOptions);
+ #endif
++#if USE(SUMMIT)
++    if (!m_systemBusAddress.isNull())
++        launchOptions.extraInitializationData.set("summitSystemBusAddress"_s, m_systemBusAddress);
++#endif
+ 
+     GUniqueOutPtr<GError> error;
+     GRefPtr<GSubprocess> subprocess = bubblewrapSpawn(launcher.get(), launchOptions, *this, argv, &error.outPtr());
+diff --git a/Source/WebKit/UIProcess/Launcher/glib/XDGDBusProxy.h b/Source/WebKit/UIProcess/Launcher/glib/XDGDBusProxy.h
+index bdc5ff8f68bbcfe7a5715c20ba23b28bd6602ec7..c2cb80df0632c2a09cd2b42de2e8da0de3056ef0 100644
+--- a/Source/WebKit/UIProcess/Launcher/glib/XDGDBusProxy.h
++++ b/Source/WebKit/UIProcess/Launcher/glib/XDGDBusProxy.h
+@@ -48,6 +48,11 @@ public:
+ #if USE(ATSPI)
+     std::optional<UTF8CString> accessibilityProxy(const char* baseDirectory, const String& sandboxedAccessibilityBusPath, const String& accessibilityBusName);
+ #endif
++#if USE(SUMMIT)
++    // The system bus for Summit's sandboxed network process, filtered to
++    // Avahi (#486: WebRTC's mDNS host candidates).
++    std::optional<UTF8CString> systemBusProxy(const char* baseDirectory);
++#endif
+ 
+     void launch(const ProcessLaunchOptions&);
+ 
+@@ -58,6 +63,10 @@ private:
+     UTF8CString m_dbusSessionProxyPath;
+ #if USE(ATSPI)
+     UTF8CString m_accessibilityProxyPath;
++#endif
++#if USE(SUMMIT)
++    UTF8CString m_systemBusProxyPath;
++    String m_systemBusAddress;
+ #endif
+     UnixFileDescriptor m_syncFD;
+ };
 diff --git a/Source/WebKit/UIProcess/Launcher/haiku/HaikuProcess.h b/Source/WebKit/UIProcess/Launcher/haiku/HaikuProcess.h
 new file mode 100644
 index 0000000000000000000000000000000000000000..8e3594f13706deab22502e0d02692457760d1dbd
@@ -209495,7 +209735,7 @@ index 0000000000000000000000000000000000000000..11bba1e8bd25e2df13364a96389580e9
 +
 +} // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/Network/NetworkProcessProxy.cpp b/Source/WebKit/UIProcess/Network/NetworkProcessProxy.cpp
-index 18bbe940e7fb60afc54447e77f715b61938fef36..968fe5cdfd2301bae8e81a12efc3a6f69ef20df8 100644
+index 18bbe940e7fb60afc54447e77f715b61938fef36..f54dfd01089f6d6396db748b0407fef8e9a4d257 100644
 --- a/Source/WebKit/UIProcess/Network/NetworkProcessProxy.cpp
 +++ b/Source/WebKit/UIProcess/Network/NetworkProcessProxy.cpp
 @@ -31,6 +31,9 @@
@@ -209583,7 +209823,24 @@ index 18bbe940e7fb60afc54447e77f715b61938fef36..968fe5cdfd2301bae8e81a12efc3a6f6
  #if PLATFORM(IOS_FAMILY)
      addBackgroundStateObservers();
  #endif
-@@ -711,8 +759,15 @@ void NetworkProcessProxy::logDiagnosticMessage(WebPageProxyIdentifier pageID, co
+@@ -331,6 +379,16 @@ void NetworkProcessProxy::getLaunchOptions(ProcessLauncher::LaunchOptions& launc
+ {
+     launchOptions.processType = ProcessLauncher::ProcessType::Network;
+     AuxiliaryProcessProxy::getLaunchOptions(launchOptions);
++#if USE(SUMMIT) && ENABLE(BUBBLEWRAP_SANDBOX)
++    // Summit's network process goes into the sandbox with its web processes
++    // when the browser names the folders it writes (#486; BubblewrapLauncher.cpp
++    // decides what it gets).
++    const char* writablePaths = getenv("SUMMIT_NETWORK_PROCESS_PATHS");
++    bool sandboxed = false;
++    for (Ref pool : WebProcessPool::allProcessPools())
++        sandboxed = sandboxed || pool->sandboxEnabled();
++    launchOptions.extraInitializationData.set("enable-sandbox"_s, sandboxed && writablePaths && *writablePaths ? "true"_s : "false"_s);
++#endif
+ 
+     if (WebsiteDataStore::shouldMakeNextNetworkProcessLaunchFailForTesting())
+         launchOptions.shouldMakeProcessLaunchFailForTesting = true;
+@@ -711,8 +769,15 @@ void NetworkProcessProxy::logDiagnosticMessage(WebPageProxyIdentifier pageID, co
  
  void NetworkProcessProxy::terminateWebProcess(WebCore::ProcessIdentifier webProcessIdentifier, IPC::MessageName invalidMessageName)
  {
@@ -209600,7 +209857,7 @@ index 18bbe940e7fb60afc54447e77f715b61938fef36..968fe5cdfd2301bae8e81a12efc3a6f6
  }
  
  void NetworkProcessProxy::processHasUnresponseServiceWorker(WebCore::ProcessIdentifier processIdentifier)
-@@ -1560,6 +1615,12 @@ void NetworkProcessProxy::addSession(WebsiteDataStore& store, SendParametersToNe
+@@ -1560,6 +1625,12 @@ void NetworkProcessProxy::addSession(WebsiteDataStore& store, SendParametersToNe
      // DispatchMessageEvenWhenWaitingForSyncReply flag.
      if (canSendMessage() && sendParametersToNetworkProcess == SendParametersToNetworkProcess::Yes)
          send(Messages::NetworkProcess::AddWebsiteDataStore { store.parameters() }, 0, IPC::SendOption::DispatchMessageEvenWhenWaitingForSyncReply);
@@ -209613,7 +209870,7 @@ index 18bbe940e7fb60afc54447e77f715b61938fef36..968fe5cdfd2301bae8e81a12efc3a6f6
  }
  
  void NetworkProcessProxy::removeSession(WebsiteDataStore& websiteDataStore, CompletionHandler<void(String&&)>&& completionHandler)
-@@ -2124,6 +2185,88 @@ void NetworkProcessProxy::cookiesDidChange(PAL::SessionID sessionID)
+@@ -2124,6 +2195,88 @@ void NetworkProcessProxy::cookiesDidChange(PAL::SessionID sessionID)
          protect(websiteDataStore->cookieStore())->cookiesDidChange();
  }
  
