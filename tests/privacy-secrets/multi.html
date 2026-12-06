@@ -1,0 +1,6 @@
+<!doctype html><meta charset="utf-8"><title>Multi</title>
+<button id="go" onclick="go()">Download</button>
+<script>
+function dl(n){const a=document.createElement('a');a.href=n;a.download=n;document.body.append(a);a.click();}
+function go(){dl('one.txt'); setTimeout(()=>dl('two.txt'),300); setTimeout(()=>dl('run.sh'),600);}
+</script>

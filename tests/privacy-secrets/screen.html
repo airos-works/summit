@@ -1,0 +1,5 @@
+<!doctype html><meta charset="utf-8"><title>Screen</title><video id="v" autoplay muted width="320"></video>
+<button id="go" onclick="go()">Share</button>
+<script>let s;async function go(){try{s=await navigator.mediaDevices.getDisplayMedia({video:true});}catch(e){document.title='error:'+e.name;return;}v.srcObject=s;
+document.title='live';s.getTracks().forEach(t=>t.onended=()=>{document.title='ended:'+t.kind});
+setInterval(()=>{document.body.dataset.state=s.getTracks().map(t=>t.kind+':'+t.readyState+':'+t.muted+':'+t.enabled).join(',')},200);}</script>

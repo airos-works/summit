@@ -1,15 +1,24 @@
 #include "PasswordStore.h"
+#include "SecretVault.h"
+#include <openssl/crypto.h>
 #include <Key.h>
 #include <KeyStore.h>
 #include <DataIO.h>
 #include <Message.h>
 #include <algorithm>
+#include <memory>
 #include <cstring>
 #include <sstream>
 
 namespace summit {
 namespace {
-constexpr const char* kKeyring = "Summit";
+#define kKeyring KeyringName("Summit")
+
+// What a sealed password is bound to (#420): it opens for its own record only.
+std::string PasswordContext(const std::string& origin, const std::string& username)
+{
+    return "password\n" + origin + "\n" + username;
+}
 
 std::string OriginOfURL(const std::string& url)
 {
@@ -69,8 +78,15 @@ std::vector<SavedAccount> Accounts(const std::string& origin)
     while (store.GetNextKey(kKeyring, B_KEY_TYPE_PASSWORD, B_KEY_PURPOSE_WEB, cookie, key) == B_OK) {
         const char* identifier = key.Identifier();
         if (!identifier || (!origin.empty() && origin != identifier)) continue;
-        accounts.push_back({identifier, key.SecondaryIdentifier() ? key.SecondaryIdentifier() : "",
-            key.Password() ? key.Password() : ""});
+        SavedAccount account { identifier, key.SecondaryIdentifier() ? key.SecondaryIdentifier() : "",
+            key.Password() ? key.Password() : "" };
+        if (vault::IsSealed(account.password)) {
+            std::string password;
+            account.locked = !vault::Open(account.password, PasswordContext(account.origin, account.username), password);
+            OPENSSL_cleanse(account.password.data(), account.password.size());
+            account.password = std::move(password);
+        }
+        accounts.push_back(std::move(account));
         if (accounts.size() >= 10000) break;
     }
     return accounts;
@@ -81,11 +97,14 @@ std::string Save(const std::string& origin, const std::string& username, const s
     // A proxy's account (#329) is kept as "proxy://host:port".
     const bool proxy = origin.starts_with("proxy://") && origin.size() > 8 && origin.find_first_of("/?#@ ", 8) == std::string::npos;
     if ((!proxy && OriginOfURL(origin) != origin) || password.empty()) return "That is not a web site's address.";
+    // Sealed before it reaches the key store (#420); never stored in the clear.
+    const std::string sealed = vault::Seal(password, PasswordContext(origin, username));
+    if (sealed.empty()) return vault::Locked() ? "Saved passwords are locked: enter your primary password first." : "The password could not be encrypted.";
     BKeyStore store;
     // The keyring is made on first use; it exists from then on.
     store.AddKeyring(kKeyring);
     Remove(origin, username);
-    BPasswordKey key(password.c_str(), B_KEY_PURPOSE_WEB, origin.c_str(), username.c_str());
+    BPasswordKey key(sealed.c_str(), B_KEY_PURPOSE_WEB, origin.c_str(), username.c_str());
     const status_t status = store.AddKey(kKeyring, key);
     return status == B_OK ? std::string() : std::string(strerror(status));
 }
@@ -96,6 +115,25 @@ bool Remove(const std::string& origin, const std::string& username)
     BPasswordKey key;
     if (store.GetKey(kKeyring, B_KEY_TYPE_PASSWORD, origin.c_str(), username.c_str(), false, key) != B_OK) return false;
     return store.RemoveKey(kKeyring, key) == B_OK;
+}
+
+size_t SealLegacy()
+{
+    std::vector<SavedAccount> clear;
+    {
+        BKeyStore store;
+        uint32 cookie = 0;
+        BPasswordKey key;
+        while (store.GetNextKey(kKeyring, B_KEY_TYPE_PASSWORD, B_KEY_PURPOSE_WEB, cookie, key) == B_OK)
+            if (key.Identifier() && key.Password() && *key.Password() && !vault::IsSealed(key.Password()))
+                clear.push_back({key.Identifier(), key.SecondaryIdentifier() ? key.SecondaryIdentifier() : "", key.Password()});
+    }
+    size_t sealed = 0;
+    for (auto& account : clear) {
+        if (Save(account.origin, account.username, account.password).empty()) ++sealed;
+        OPENSSL_cleanse(account.password.data(), account.password.size());
+    }
+    return sealed;
 }
 
 std::string ExportCSV()
@@ -134,7 +172,7 @@ size_t ImportCSV(const std::string& text, std::string& error)
 
 namespace PasskeyStore {
 namespace {
-constexpr const char* kPasskeyKeyring = "Summit passkeys";
+#define kPasskeyKeyring KeyringName("Summit passkeys")
 }
 
 std::vector<SavedPasskey> Passkeys()
@@ -155,6 +193,58 @@ std::vector<SavedPasskey> Passkeys()
         if (passkeys.size() >= 10000) break;
     }
     return passkeys;
+}
+
+size_t SealLegacy()
+{
+    // The engine's format (WebAuthenticatorCoordinatorProxyHaiku.cpp): the
+    // secret fields move into a flattened message, sealed for the passkey,
+    // in the record's "sealed" field.
+    struct Clear { std::unique_ptr<BKey> key; std::unique_ptr<BMessage> record; };
+    std::vector<Clear> clear;
+    BKeyStore store;
+    {
+        uint32 cookie = 0;
+        BKey key;
+        while (store.GetNextKey(kPasskeyKeyring, B_KEY_TYPE_GENERIC, B_KEY_PURPOSE_WEB, cookie, key) == B_OK) {
+            if (!key.Identifier() || !key.SecondaryIdentifier() || !key.Data()) continue;
+            BMemoryIO input(key.Data(), key.DataLength());
+            auto record = std::make_unique<BMessage>();
+            if (record->Unflatten(&input) == B_OK && record->HasData("private_key", B_RAW_TYPE))
+                clear.push_back({std::make_unique<BKey>(key), std::move(record)});
+        }
+    }
+    size_t sealed = 0;
+    for (auto& [oldKey, recordPointer] : clear) {
+        BKey& old = *oldKey;
+        BMessage& record = *recordPointer;
+        BMessage secrets;
+        for (const char* name : { "private_key", "prf_secret", "large_blob" }) {
+            const void* data = nullptr;
+            ssize_t size = 0;
+            if (record.FindData(name, B_RAW_TYPE, &data, &size) == B_OK) secrets.AddData(name, B_RAW_TYPE, data, size);
+            record.RemoveName(name);
+        }
+        BMallocIO flat;
+        if (secrets.Flatten(&flat) != B_OK) continue;
+        secrets.MakeEmpty();
+        const std::string box = vault::Seal(std::string_view(static_cast<const char*>(flat.Buffer()), flat.BufferLength()),
+            std::string("passkey\n") + old.Identifier() + "\n" + old.SecondaryIdentifier());
+        OPENSSL_cleanse(const_cast<void*>(flat.Buffer()), flat.BufferLength());
+        if (box.empty()) continue;
+        record.AddData("sealed", B_RAW_TYPE, box.data(), box.size());
+        BMallocIO data;
+        if (record.Flatten(&data) != B_OK) continue;
+        BKey key(B_KEY_PURPOSE_WEB, old.Identifier(), old.SecondaryIdentifier(), static_cast<const uint8*>(data.Buffer()), data.BufferLength());
+        if (store.RemoveKey(kPasskeyKeyring, old) != B_OK) continue;
+        if (store.AddKey(kPasskeyKeyring, key) == B_OK) ++sealed;
+        else store.AddKey(kPasskeyKeyring, old);
+    }
+    for (auto& [old, record] : clear) {
+        if (old->Data()) OPENSSL_cleanse(const_cast<uint8*>(old->Data()), old->DataLength());
+        record->MakeEmpty();
+    }
+    return sealed;
 }
 
 bool Remove(const std::string& site, const std::string& credential)

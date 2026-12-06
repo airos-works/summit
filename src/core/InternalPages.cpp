@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <ctime>
 #include <map>
+#include <random>
 
 namespace summit {
 static std::tm LocalTime(int64_t seconds)
@@ -148,7 +149,7 @@ public:
         page += "</main>\n";
         if (!empty) page += kFilterScript;
         page += "</html>\n";
-        return page;
+        return WithPagePolicy(std::move(page), {kFilterScript});
     }
 
     std::string Icon(const std::string& url)
@@ -175,6 +176,26 @@ private:
     std::string fIconStyles;
     std::string fBody;
 };
+}
+
+std::string WithPagePolicy(std::string page, std::initializer_list<const char*> scripts)
+{
+    static constexpr char digits[] = "0123456789abcdef";
+    std::random_device random;
+    std::string nonce;
+    for (int i = 0; i < 24; ++i) nonce += digits[random() % 16];
+    for (const char* script : scripts) {
+        const std::string_view text(script);
+        const size_t at = page.find(text);
+        if (!text.starts_with("<script>") || at == std::string::npos) continue;
+        page.replace(at, 8, "<script nonce=\"" + nonce + "\">");
+    }
+    const std::string policy = "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; script-src 'nonce-" + nonce
+        + "'; style-src 'unsafe-inline'; img-src data:; form-action http: https:; base-uri 'none'; object-src 'none'\">\n";
+    constexpr std::string_view charset = "<meta charset=\"utf-8\">";
+    if (const size_t at = page.find(charset); at != std::string::npos) page.insert(at + charset.size(), "\n" + policy);
+    else page.insert(0, policy);
+    return page;
 }
 
 std::string RenderHistoryPage(const std::vector<PageRecord>& history, int64_t now, const IconSource& icons)
@@ -665,7 +686,7 @@ std::string RenderBookmarksPage(const Bookmarks& bookmarks, const IconSource& ic
     page += "</main>\n";
     page += kBookmarksScript;
     page += "</html>\n";
-    return page;
+    return WithPagePolicy(std::move(page), {kBookmarksScript});
 }
 
 std::string RenderBookmarkQueryPage(const Bookmarks& bookmarks, const std::vector<PageRecord>& history, int64_t id,
@@ -718,7 +739,7 @@ std::string RenderBookmarkQueryPage(const Bookmarks& bookmarks, const std::vecto
     else if (result.items.empty()) page += "<p class=\"empty\">No matching pages.</p>\n";
     else page += writer.Body();
     if (available) page += "<p class=\"hint\">" + EscapeHTML(target.node.url) + "</p>\n";
-    return page + "</main></html>\n";
+    return WithPagePolicy(page + "</main></html>\n");
 }
 
 namespace {
@@ -804,7 +825,7 @@ std::string RenderReadingListPage(const std::vector<ReadingListItem>& list, int6
     page += "</main>\n";
     if (!empty) page += kFilterScript;
     page += "</html>\n";
-    return page;
+    return WithPagePolicy(std::move(page), {kFilterScript});
 }
 
 std::optional<ReadingListPageLink> ParseReadingListPageLink(std::string_view url)
@@ -886,6 +907,6 @@ Translation runs on this computer: no page text leaves it, and the Translate win
 </main>
 </html>
 )";
-    return page;
+    return WithPagePolicy(std::move(page));
 }
 }

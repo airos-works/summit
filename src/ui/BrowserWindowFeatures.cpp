@@ -5,6 +5,8 @@
 // spelling (#66), saved passwords (#67) and printing (#65).
 #include "BrowserWindow.h"
 #include "core/ExtensionPrivacy.h"
+#include "core/LinkPrivacy.h"
+#include "core/PasswordHealth.h"
 #include "core/PrivacyStats.h"
 #include "core/Tor.h"
 #include "Chrome.h"
@@ -319,9 +321,27 @@ void BrowserWindow::PageScriptMessage(BMessage& message)
                     for (const auto& account : PasswordStore::Accounts(origin)) {
                         if (account.username != username) continue;
                         known = true;
-                        same = account.password == password;
+                        // Sealed and locked (#420): not asked about again.
+                        same = account.locked || account.password == password;
+                    }
+                    // A password saved for another site, typed on one whose
+                    // name looks like that site's (#423): the user was
+                    // probably fooled, and should change it there.
+                    std::string reusedFor;
+                    if (!known) {
+                        const std::string here = RegistrableDomain(origin);
+                        std::vector<std::string> sites;
+                        for (auto& account : PasswordStore::Accounts()) {
+                            if (!account.locked && account.password == password) {
+                                const std::string site = RegistrableDomain(account.origin);
+                                if (!site.empty() && site != here) sites.push_back(site);
+                            }
+                            std::fill(account.password.begin(), account.password.end(), '\0');
+                        }
+                        if (!sites.empty()) reusedFor = LookAlikeOf(linkprivacy::HostOf(origin), sites);
                     }
                     BMessage checked(kPasswordChecked);
+                    if (!reusedFor.empty()) checked.AddString("reusedFor", reusedFor.c_str());
                     checked.AddInt64("tab", id);
                     checked.AddString("origin", origin.c_str());
                     checked.AddString("username", username.c_str());
@@ -723,6 +743,28 @@ void BrowserWindow::RefreshNoticeBar()
             {{"Download Anyway", answer(true)}, {"Close", answer(false)}});
         return;
     }
+    if (!tab->lookAlike.empty()) {
+        auto answer = [&](bool go) {
+            auto* message = with(kLookAlikeAnswer, tab->id);
+            message->AddBool("go", go);
+            return message;
+        };
+        fNoticeBar->SetNotice("Check the address: " + DisplayText(RegistrableDomain(tab->url), 60) + " is not "
+            + DisplayText(tab->lookAlike, 60) + ", a site you visit often. Sites like this one copy a real site to steal passwords.",
+            {{"Go to " + DisplayText(tab->lookAlike, 40), answer(true)}, {"Dismiss", answer(false)}});
+        return;
+    }
+    if (!tab->heldDownloads.empty()) {
+        auto answer = [&](bool allow) {
+            auto* message = with(kAutomaticDownloadsAnswer, tab->id);
+            message->AddBool("allow", allow);
+            return message;
+        };
+        const size_t count = tab->heldDownloads.size();
+        fNoticeBar->SetNotice(DisplayText(HostOf(tab->url), 80) + " wants to download multiple files (" + std::to_string(count)
+            + " more " + (count == 1 ? "file" : "files") + " waiting).", {{"Allow", answer(true)}, {"Block", answer(false)}});
+        return;
+    }
     if (!tab->blockedPopup.empty()) {
         // Where the last one would go, and the site that asked.
         const std::string text = "Summit blocked " + std::string(tab->blockedPopups > 1
@@ -734,6 +776,8 @@ void BrowserWindow::RefreshNoticeBar()
             {"Always Allow", with(kAllowSitePopups, tab->id)}, {"Close", dismiss}});
         return;
     }
+    // Camera, microphone or screen in use, here or in another tab (#439).
+    if (CaptureNotice(*tab)) return;
     // Protected video (#194): Summit has no DRM system a streaming service
     // accepts (Widevine, FairPlay, PlayReady), so say so instead of leaving
     // the site's "format not supported".
@@ -769,6 +813,66 @@ void BrowserWindow::RefreshNoticeBar()
         return;
     }
     fNoticeBar->Clear();
+}
+
+// What a tab captures, with buttons to pause and stop it (#439): the
+// selected tab's, or else another tab's of this window, which Show selects.
+bool BrowserWindow::CaptureNotice(const Tab& selected)
+{
+    auto captures = [](const Tab& tab) { return tab.capturingCamera || tab.capturingMicrophone || tab.capturingScreen; };
+    const Tab* tab = captures(selected) ? &selected : nullptr;
+    if (!tab)
+        for (const auto& other : fTabs)
+            if (captures(other)) { tab = &other; break; }
+    if (!tab) return false;
+    std::vector<std::string> what;
+    auto add = [&](bool on, bool muted, const char* name) { if (on) what.push_back(std::string(name) + (muted ? " (paused)" : "")); };
+    add(tab->capturingCamera, tab->cameraMuted, "camera");
+    add(tab->capturingMicrophone, tab->microphoneMuted, "microphone");
+    add(tab->capturingScreen, tab->screenMuted, "screen");
+    std::string list;
+    for (size_t i = 0; i < what.size(); ++i) list += (i ? (i + 1 == what.size() ? " and " : ", ") : "") + what[i];
+    const bool here = tab == &selected;
+    const std::string site = DisplayText(HostOf(tab->url), 80);
+    const std::string text = here ? site + " is using your " + list + "."
+        : "Another tab (" + DisplayText(tab->ShownTitle(), 40) + ", " + site + ") is using your " + list + ".";
+    auto action = [&](const char* name) {
+        auto* message = new BMessage(kCaptureControl);
+        message->AddInt64("tab", tab->id);
+        message->AddString("action", name);
+        return message;
+    };
+    const bool paused = (!tab->capturingCamera || tab->cameraMuted) && (!tab->capturingMicrophone || tab->microphoneMuted)
+        && (!tab->capturingScreen || tab->screenMuted);
+    std::vector<std::pair<std::string, BMessage*>> buttons;
+    if (!here) buttons.emplace_back("Show Tab", action("show"));
+    buttons.emplace_back(paused ? "Resume" : "Pause", action(paused ? "resume" : "pause"));
+    buttons.emplace_back(tab->capturingScreen && !tab->capturingCamera && !tab->capturingMicrophone ? "Stop Sharing" : "Stop", action("stop"));
+    fNoticeBar->SetNotice(text, std::move(buttons));
+    return true;
+}
+
+void BrowserWindow::CaptureControl(const BMessage& message)
+{
+    Tab* tab = FindTabByID(message.GetInt64("tab", 0));
+    if (!tab || !tab->view) return;
+    const std::string action = message.GetString("action", "");
+    uint32 kinds = 0;
+    if (tab->capturingCamera) kinds |= BWebKitView::CAPTURE_CAMERA;
+    if (tab->capturingMicrophone) kinds |= BWebKitView::CAPTURE_MICROPHONE;
+    if (tab->capturingScreen) kinds |= BWebKitView::CAPTURE_SCREEN;
+    if (action == "show") SelectTab(tab->id);
+    else if (action == "stop") tab->view->StopCapture(kinds);
+    else if (action == "pause" || action == "resume") {
+        const bool pause = action == "pause";
+        tab->view->SetCaptureMuted(kinds, pause);
+        // The bar says so now; the engine's state confirms it.
+        if (tab->capturingCamera) tab->cameraMuted = pause;
+        if (tab->capturingMicrophone) tab->microphoneMuted = pause;
+        if (tab->capturingScreen) tab->screenMuted = pause;
+        RefreshNoticeBar();
+    }
+    std::fprintf(stderr, "Summit: capture %s (kinds %u)\n", action.c_str(), static_cast<unsigned>(kinds));
 }
 
 void BrowserWindow::SchemeOpenRequested(const BMessage& message, Tab& tab)

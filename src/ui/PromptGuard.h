@@ -1,0 +1,138 @@
+#pragma once
+#include <Alert.h>
+#include <Button.h>
+#include <MessageRunner.h>
+#include <Messenger.h>
+#include <View.h>
+#include <Window.h>
+#include <memory>
+#include <vector>
+
+namespace summit {
+// Prompts a page can cause (permissions, opening another application) take
+// no input in their first moments (#433): a click or key press the page
+// timed to land there is not an answer. Firefox and Chrome wait about as
+// long. The pause starts again when the prompt is activated, and when the
+// browser window it floats over is (a prompt that was hidden with it shows
+// again then).
+constexpr bigtime_t kPromptInputDelay = 700000;
+constexpr uint32 kPromptArm = 'pgar';
+constexpr uint32 kPromptOwner = 'pgow';
+constexpr uint32 kPromptWatch = 'pgwt';
+
+// The buttons of a guarded window: disabled until kPromptArm with the
+// current serial arrives.
+class PromptGuard {
+public:
+    void Add(BButton* button) { fButtons.push_back(button); }
+    bool Armed() const { return fArmed; }
+    // Call (window locked) after Show and from WindowActivated. Losing the
+    // activation changes nothing: an inactive window's first click only
+    // activates it, which starts the pause again.
+    void Disarm(BWindow* window, bool active)
+    {
+        if (!active) return;
+        fArmed = false;
+        for (auto* button : fButtons) button->SetEnabled(false);
+        BMessage arm(kPromptArm);
+        arm.AddInt32("serial", ++fSerial);
+        BMessageRunner::StartSending(BMessenger(window), &arm, kPromptInputDelay, 1);
+    }
+    // True when message was the guard's (handled).
+    bool Handle(BWindow* window, BMessage* message)
+    {
+        switch (message->what) {
+        case kPromptArm:
+            if (message->GetInt32("serial", 0) == fSerial) {
+                fArmed = true;
+                for (auto* button : fButtons) button->SetEnabled(true);
+            }
+            return true;
+        case kPromptOwner: {
+            // AnchorPrompt: watch the browser window's activation.
+            message->FindMessenger("owner", &fOwner);
+            BMessage watch(kPromptWatch);
+            fWatch = std::make_unique<BMessageRunner>(BMessenger(window), &watch, 100000);
+            return true;
+        }
+        case kPromptWatch: {
+            if (fOwner.LockTargetWithTimeout(0) != B_OK) return true;
+            BLooper* looper = nullptr;
+            fOwner.Target(&looper);
+            auto* owner = dynamic_cast<BWindow*>(looper);
+            const bool active = owner && owner->IsActive();
+            if (looper) looper->Unlock();
+            if (active && !fOwnerActive) Disarm(window, true);
+            fOwnerActive = active;
+            return true;
+        }
+        }
+        return false;
+    }
+
+private:
+    std::vector<BButton*> fButtons;
+    BMessenger fOwner;
+    std::unique_ptr<BMessageRunner> fWatch;
+    int32 fSerial = 0;
+    bool fArmed = false, fOwnerActive = true;
+};
+
+// A BAlert with the guard and no default button: Return does not answer it.
+class GuardedAlert final : public BAlert {
+public:
+    GuardedAlert(const char* title, const char* text, const char* button0, const char* button1, const char* button2,
+        button_width width, alert_type type)
+        : BAlert(title, text, button0, button1, button2, width, type)
+    {
+        for (int32 i = 0; BButton* button = ButtonAt(i); ++i) fGuard.Add(button);
+        SetDefaultButton(nullptr);
+    }
+    void Show() override
+    {
+        BAlert::Show();
+        if (Lock()) {
+            fGuard.Disarm(this, true);
+            Unlock();
+        }
+    }
+    void WindowActivated(bool active) override
+    {
+        BAlert::WindowActivated(active);
+        fGuard.Disarm(this, active);
+    }
+    void MessageReceived(BMessage* message) override
+    {
+        if (fGuard.Handle(this, message)) return;
+        // BAlert's button message ('ALTB'): ignored until armed.
+        if (message->what == 'ALTB' && !fGuard.Armed()) return;
+        BAlert::MessageReceived(message);
+    }
+
+private:
+    PromptGuard fGuard;
+};
+
+// Puts a prompt at the top left of the asking page's view (under the
+// address field, as Chrome's and Firefox's are), floating over that window
+// only. view: the page's BWebKitView messenger.
+inline void AnchorPrompt(BWindow* prompt, BMessenger view)
+{
+    BLooper* looper = nullptr;
+    auto* target = dynamic_cast<BView*>(view.Target(&looper));
+    auto* owner = dynamic_cast<BWindow*>(looper);
+    if (!owner || owner->LockWithTimeout(100000) != B_OK) return;
+    BRect frame = owner->Frame();
+    if (target && target->Window() == owner) frame = target->ConvertToScreen(target->Bounds());
+    prompt->Lock();
+    prompt->SetFeel(B_FLOATING_SUBSET_WINDOW_FEEL);
+    prompt->AddToSubset(owner);
+    prompt->ResizeToPreferred();
+    prompt->MoveTo(frame.left + 24, frame.top + 8);
+    BMessage watch(kPromptOwner);
+    watch.AddMessenger("owner", BMessenger(owner));
+    prompt->PostMessage(&watch);
+    prompt->Unlock();
+    owner->Unlock();
+}
+}

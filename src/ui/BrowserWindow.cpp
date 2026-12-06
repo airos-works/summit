@@ -40,6 +40,11 @@
 #include <WebKit/WebKitInspector.h>
 #endif
 #include "core/Address.h"
+#include "core/PasswordHealth.h"
+#include "core/PrivacyStats.h"
+#include "PrivacyStatsService.h"
+#include "SafeBrowsingService.h"
+#include <Node.h>
 #include "core/UserAgent.h"
 #include "core/BuildTarget.h"
 #include "core/BookmarkIO.h"
@@ -4003,11 +4008,39 @@ bool BrowserWindow::RunExtensionShortcut(const BMessage& message)
     return true;
 }
 
+void BrowserWindow::ShowFullScreenNotice(const std::string& text)
+{
+    auto* active = ActiveTab();
+    if (!active || !fFullScreenTab) return;
+    // The origin (scheme, host and port), never the whole address.
+    const auto& url = active->url;
+    const size_t scheme = url.find("://");
+    std::string origin = scheme == std::string::npos ? url.substr(0, url.find_first_of("?#"))
+        : url.substr(0, url.find_first_of("/?#", scheme + 3));
+    // A user name in the address is not the site.
+    if (const size_t at = origin.rfind('@'); scheme != std::string::npos && at != std::string::npos && at > scheme)
+        origin = origin.substr(0, scheme + 3) + origin.substr(at + 1);
+    fFullScreenNotice->SetText((DisplayText(origin, 120) + text).c_str());
+    if (fFullScreenNotice->IsHidden(fFullScreenNotice)) fFullScreenNotice->Show();
+    BMessage hide('fsnh');
+    hide.AddInt32("serial", ++fFullScreenNoticeSerial);
+    fFullScreenNoticeTimer = std::make_unique<BMessageRunner>(BMessenger(this), &hide, 4000000, 1);
+}
+
 void BrowserWindow::DispatchMessage(BMessage* message, BHandler* handler)
 {
     summit::StallScope scope("window", message ? message->what : 0);
 #if SUMMIT_MODERN_WEBKIT
+    // The user clicked or typed: the page's next download is theirs (#436).
+    if (message && (message->what == B_MOUSE_DOWN || message->what == B_KEY_DOWN) && dynamic_cast<BWebKitView*>(handler))
+        if (auto* tab = ActiveTab(); tab && handler == tab->view) tab->downloadsSinceInput = 0;
     if (message && message->what == B_KEY_DOWN && RunExtensionShortcut(*message)) return;
+    // The first key typed in full screen: the notice again, so that a page
+    // asking for a password in full screen is seen to be the page (#439).
+    if (message && message->what == B_KEY_DOWN && fFullScreenTab && !fFullScreenKeySeen) {
+        fFullScreenKeySeen = true;
+        ShowFullScreenNotice(" is full screen. Press Esc to exit.");
+    }
     // The AutoFill list's keys (#149), while the page's field has the focus.
     if (message && message->what == B_KEY_DOWN && fAutoFill && !dynamic_cast<BTextView*>(handler) && AutoFillKey(*message)) return;
     if (message && message->what == B_MOUSE_DOWN) {
@@ -5899,14 +5932,12 @@ bool BrowserWindow::SetPageFullScreen(int64 tab, bool enter, bool byExtension)
         SetWindowFlags(this, Flags() | B_NOT_MOVABLE | B_NOT_RESIZABLE);
         MoveTo(screen.LeftTop());
         ResizeTo(screen.Width(), screen.Height());
-        // Show the real URL in native chrome briefly so a page cannot enter
-        // fullscreen without identifying itself and explaining how to leave.
+        // Name the page's site in native chrome briefly so a page cannot enter
+        // fullscreen without identifying itself and explaining how to leave:
+        // its origin, which a long address cannot push out of sight (#439).
         auto* active = ActiveTab();
-        std::string notice = (active ? active->url : std::string()) + " — Full screen. Press Esc to exit.";
-        fFullScreenNotice->SetText(notice.c_str());
-        fFullScreenNotice->Show();
-        BMessage hide('fsnh');
-        fFullScreenNoticeTimer = std::make_unique<BMessageRunner>(BMessenger(this), &hide, 3000000, 1);
+        fFullScreenKeySeen = false;
+        ShowFullScreenNotice(" is now full screen. Press Esc to exit.");
         if (active) active->view->MakeFocus();
         // The page alone: the tiles beside it go (#336).
         ApplyTiling();
@@ -6540,8 +6571,12 @@ void BrowserWindow::MessageReceived(BMessage* message)
         case B_WEBKIT_POINTER_LOCK_CHANGED: {
             // A game or 3D view took the mouse (#143): say how to get it back.
             BMessenger view;
-            if (message->FindMessenger("view", &view) == B_OK && FindTab(view) == ActiveTab())
-                fStatus->SetText(message->GetBool("locked", false) ? "Press Esc to show your mouse pointer." : "");
+            if (message->FindMessenger("view", &view) == B_OK && FindTab(view) == ActiveTab()) {
+                const bool locked = message->GetBool("locked", false);
+                fStatus->SetText(locked ? "Press Esc to show your mouse pointer." : "");
+                // Full screen hides the status bar: the notice says it (#439).
+                if (locked && fFullScreenTab) ShowFullScreenNotice(" has hidden your mouse pointer. Press Esc to show it.");
+            }
             break;
         }
         case B_WEBKIT_PRINT_REQUESTED: {
@@ -6775,6 +6810,33 @@ void BrowserWindow::MessageReceived(BMessage* message)
             RefreshNoticeBar();
             break;
         }
+        case kLookAlikeAnswer: {
+            auto* target = FindTabByID(message->GetInt64("tab", 0));
+            if (!target) break;
+            const std::string site = std::exchange(target->lookAlike, {});
+            target->lookAlikeSite.clear();
+            if (message->GetBool("go", false) && !site.empty() && target->view && PrepareTabNavigation(*target))
+                target->view->LoadURL(("https://" + site + "/").c_str());
+            RefreshNoticeBar();
+            break;
+        }
+        case kAutomaticDownloadsAnswer: {
+            auto* target = FindTabByID(message->GetInt64("tab", 0));
+            if (!target) break;
+            const std::string site = linkprivacy::HostOf(target->url);
+            auto held = std::exchange(target->heldDownloads, {});
+            if (message->GetBool("allow", false)) {
+                fAutomaticDownloadsAllowed.insert(site);
+                if (target->view)
+                    for (const auto& url : held) {
+                        target->releasedDownloads.insert(url);
+                        target->view->DownloadURL(url.c_str());
+                    }
+            } else
+                fAutomaticDownloadsBlocked.insert(site);
+            RefreshNoticeBar();
+            break;
+        }
         case kInsecureDownloadAnswer: {
             auto* target = FindTabByID(message->GetInt64("tab", 0));
             if (!target || target->insecureDownloadURL.empty()) break;
@@ -6857,6 +6919,17 @@ void BrowserWindow::MessageReceived(BMessage* message)
             if (target && message->GetBool("same", false))
                 NotePasswordSignIn(message->GetString("origin", ""), message->GetString("username", ""));
             if (!target || message->GetBool("same", false)) break;
+            if (const std::string reused = message->GetString("reusedFor", ""); !reused.empty()) {
+                // Not offered for saving here: the user is told instead.
+                target->notice = "You entered your " + DisplayText(reused, 80) + " password on "
+                    + DisplayText(linkprivacy::HostOf(message->GetString("origin", "")), 80)
+                    + ", which is not " + DisplayText(reused, 80) + ". If you did not mean to, change your "
+                    + DisplayText(reused, 80) + " password now.";
+                target->noticeUntil = system_time() + 60 * 1000000LL;
+                std::fprintf(stderr, "Summit: a saved password was typed on a look-alike of %s\n", reused.c_str());
+                RefreshNoticeBar();
+                break;
+            }
             target->pendingPassword = Tab::PendingPassword { message->GetString("origin", ""), message->GetString("username", ""),
                 message->GetString("password", ""), message->GetBool("update", false) };
             RefreshNoticeBar();
@@ -6881,6 +6954,9 @@ void BrowserWindow::MessageReceived(BMessage* message)
         case kAutoFillChosen:
             if (fAutoFill && fAutoFill->serial == message->GetUInt64("serial", 0)) AutoFillChosen(message->GetInt32("index", -1));
             break;
+        case kAutoFillAllowed: AutoFillAllowed(*message); break;
+        case kCaptureControl: CaptureControl(*message); break;
+        case kAutoFillSecretRead: AutoFillSecretRead(*message); break;
         case kAutoFillCardChecked: AutoFillCardChecked(*message); break;
         case kAutoFillBarAnswer: AutoFillBarAnswer(*message); break;
         case kAutoFillSaved: {
@@ -7258,6 +7334,46 @@ void BrowserWindow::MessageReceived(BMessage* message)
                     break;
                 }
             }
+            // A download from a listed site (#435): stopped, as Chrome's
+            // Safe Browsing stops one.
+            if (const std::string url = message->GetString("url", ""); !url.empty()) {
+                const auto threat = SafeBrowsingService::Shared().Check(url);
+                if (threat != safebrowsing::Threat::None) {
+                    fWebKitContext->CancelDownload(identifier);
+                    if (!fPrivate) PrivacyStatsService::Shared().RecordDangerousBlocked();
+                    BMessenger view;
+                    Tab* tab = message->FindMessenger("view", &view) == B_OK ? FindTab(view) : nullptr;
+                    if (!tab) tab = ActiveTab();
+                    if (tab) {
+                        tab->notice = "Summit stopped a download from " + DisplayText(linkprivacy::HostOf(url), 80)
+                            + (threat == safebrowsing::Threat::Malware ? ", a site known to spread malware." : ", a site known for phishing.");
+                        tab->noticeUntil = system_time() + 15 * 1000000LL;
+                        if (tab->id == fSelected) ShowTabStatus(*tab);
+                    }
+                    std::fprintf(stderr, "Summit: download from a listed site stopped\n");
+                    break;
+                }
+            }
+            // Automatic downloads (#436): a page's second download without a
+            // click or key press in between waits for the user, as Chrome's
+            // "download multiple files" question.
+            if (BMessenger view; message->FindMessenger("view", &view) == B_OK && !fSaveAsTargets.contains(message->GetString("url", ""))) {
+                if (auto* tab = FindTab(view)) {
+                    const std::string url = message->GetString("url", "");
+                    const std::string site = linkprivacy::HostOf(tab->url);
+                    const bool released = tab->releasedDownloads.erase(url) > 0;
+                    if (!released && tab->downloadsSinceInput >= 1 && !fAutomaticDownloadsAllowed.contains(site)) {
+                        fWebKitContext->CancelDownload(identifier);
+                        if (!fAutomaticDownloadsBlocked.contains(site) && tab->heldDownloads.size() < 20) tab->heldDownloads.push_back(url);
+                        std::fprintf(stderr, "Summit: automatic download held (%zu waiting)\n", tab->heldDownloads.size());
+                        if (tab->id == fSelected) RefreshNoticeBar();
+                        break;
+                    }
+                    ++tab->downloadsSinceInput;
+                    if (!fPrivate && fShared->Read([](const Profile& profile) { return profile.recordDownloadOrigin; }))
+                        fDownloadPages[identifier] = tab->url;
+                }
+            }
             fDownloads.insert(identifier);
             if (const char* url = nullptr; message->FindString("url", &url) == B_OK)
                 if (auto target = fSaveAsTargets.find(url); target != fSaveAsTargets.end()) {
@@ -7290,6 +7406,10 @@ void BrowserWindow::MessageReceived(BMessage* message)
             if (message->FindUInt64("identifier", &identifier) != B_OK || !identifier) break;
             fDownloads.erase(identifier);
             message->FindUInt32("result", &result);
+            if (auto page = fDownloadPages.find(identifier); page != fDownloadPages.end()) {
+                if (result == B_WEBKIT_DOWNLOAD_SUCCEEDED) RecordDownloadOrigin(*message, page->second);
+                if (result != B_WEBKIT_DOWNLOAD_PAUSED) fDownloadPages.erase(page);
+            }
             if (fSaveAsDownloads.contains(identifier)) DownloadFinishedForSave(*message);
             else if (fShared->DownloadUIHidden()) break;
             else if (result == B_WEBKIT_DOWNLOAD_SUCCEEDED)
@@ -7372,6 +7492,7 @@ void BrowserWindow::MessageReceived(BMessage* message)
             break;
         }
         case 'fsnh':
+            if (message->GetInt32("serial", 0) != fFullScreenNoticeSerial) break;
             if (fFullScreenTab && !fFullScreenNotice->IsHidden(fFullScreenNotice))
                 fFullScreenNotice->Hide();
             break;
@@ -8145,6 +8266,65 @@ void BrowserWindow::SaveLinkAs(const std::string& url, const std::string& filena
     fSavePanel->Show();
 }
 
+// Where a download came from (#436), on the file as BFS attributes, as the
+// Mac's quarantine and "where from" and Windows' zone mark: SUMMIT:origin (the
+// file's address) and SUMMIT:referrer (the page), without user names, queries
+// or fragments. The Downloads panel asks before opening a risky file that has
+// them, naming the site.
+// A site whose name is one letter or one look-alike away from a site the
+// user visits often (#423: "paypa1.com" for "paypal.com"), on its first
+// visits: a notice says so. Computed here, from the history; nothing is
+// looked up anywhere.
+void BrowserWindow::CheckLookAlike(Tab& tab)
+{
+    if (!tab.lookAlike.empty() && linkprivacy::HostOf(tab.url) != tab.lookAlikeSite) {
+        tab.lookAlike.clear();
+        tab.lookAlikeSite.clear();
+        if (tab.id == fSelected) RefreshNoticeBar();
+    }
+    if (fPrivate || !(tab.url.starts_with("https://") || tab.url.starts_with("http://"))) return;
+    if (!fFrequentSitesAt || system_time() - fFrequentSitesAt > 10 * 60 * 1000000LL) {
+        fFrequentSitesAt = system_time();
+        std::map<std::string, int> visits;
+        fShared->Read([&](const Profile& profile) {
+            for (const auto& page : profile.history) visits[RegistrableDomain(page.url)] += std::max(page.visits, 1);
+        });
+        fFrequentSites.clear();
+        for (const auto& [site, count] : visits)
+            if (count >= 3 && !site.empty()) fFrequentSites.push_back(site);
+    }
+    const std::string host = linkprivacy::HostOf(tab.url);
+    const std::string similar = LookAlikeOf(host, fFrequentSites);
+    if (similar.empty()) return;
+    std::fprintf(stderr, "Summit: look-alike site notice shown\n");
+    tab.lookAlike = similar;
+    tab.lookAlikeSite = host;
+    if (tab.id == fSelected) RefreshNoticeBar();
+}
+
+void BrowserWindow::RecordDownloadOrigin(const BMessage& finished, const std::string& page)
+{
+    const char* path = finished.GetString("path", nullptr);
+    if (!path || !*path) return;
+    auto plain = [](std::string url) {
+        url = url.substr(0, url.find_first_of("?#"));
+        const size_t scheme = url.find("://");
+        if (scheme == std::string::npos) return url.starts_with("data:") || url.starts_with("blob:") ? url.substr(0, 5) : url;
+        const size_t end = url.find('/', scheme + 3);
+        if (const size_t at = url.rfind('@', end); at != std::string::npos && at > scheme)
+            url.erase(scheme + 3, at + 1 - scheme - 3);
+        return url;
+    };
+    BNode node(path);
+    if (node.InitCheck() != B_OK) return;
+    const BString origin(plain(finished.GetString("url", finished.GetString("request_url", ""))).c_str());
+    node.WriteAttrString("SUMMIT:origin", &origin);
+    if (!page.empty()) {
+        const BString referrer(plain(page).c_str());
+        node.WriteAttrString("SUMMIT:referrer", &referrer);
+    }
+}
+
 void BrowserWindow::DownloadFinishedForSave(const BMessage& message)
 {
     const uint64 identifier = message.GetUInt64("identifier", 0);
@@ -8403,9 +8583,11 @@ void BrowserWindow::WebKitStateChanged(const BMessage& message)
     }
     if (message.FindString("url", &value) == B_OK && value && *value) {
         tab->readerActive = !tab->readerURL.empty() && tab->readerURL == value;
+        const std::string before = tab->url;
         tab->url = StoredURL(value);
         UpdateBookmarkQueryLocation(*tab, value);
         ApplySiteZoom(*tab);
+        if (linkprivacy::HostOf(before) != linkprivacy::HostOf(tab->url)) CheckLookAlike(*tab);
     }
     // An unloaded tab keeps the title it had until its page loads.
     if (message.FindString("title", &value) == B_OK && value && (*value || tab->deferredURL.empty())) {
@@ -8426,6 +8608,20 @@ void BrowserWindow::WebKitStateChanged(const BMessage& message)
     message.FindBool("capturingCamera", &tab->capturingCamera);
     message.FindBool("capturingMicrophone", &tab->capturingMicrophone);
     message.FindBool("capturingScreen", &tab->capturingScreen);
+    const bool mutedBefore[] = { tab->cameraMuted, tab->microphoneMuted, tab->screenMuted };
+    message.FindBool("cameraMuted", &tab->cameraMuted);
+    message.FindBool("microphoneMuted", &tab->microphoneMuted);
+    message.FindBool("screenMuted", &tab->screenMuted);
+    {
+        // The capture bar follows what the page captures and what is paused (#439).
+        const bool captures = tab->capturingCamera || tab->capturingMicrophone || tab->capturingScreen;
+        const bool mutedChanged = mutedBefore[0] != tab->cameraMuted || mutedBefore[1] != tab->microphoneMuted
+            || mutedBefore[2] != tab->screenMuted;
+        if (captures != tab->captureShown || (captures && mutedChanged)) {
+            tab->captureShown = captures;
+            RefreshNoticeBar();
+        }
+    }
     const bool wasPlaying = tab->playingAudio;
     message.FindBool("playingAudio", &tab->playingAudio);
     // What it plays, for the tab menu (#144): asked again when it starts

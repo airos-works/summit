@@ -4,6 +4,8 @@
 // that could not be loaded is by its error page, with Go Back and Visit This
 // Site Anyway (which allows the site until Summit quits).
 #include "BrowserWindow.h"
+#include "PrivacyStatsService.h"
+#include "core/LinkPrivacy.h"
 #include "core/Address.h"
 #include "SafeBrowsingService.h"
 #include "core/LoadError.h"
@@ -156,8 +158,19 @@ bool BrowserWindow::SafeBrowsingMessage(BMessage& message)
     case B_WEBKIT_NAVIGATION_BLOCKED: {
         BMessenger sender;
         if (message.FindMessenger("view", &sender) != B_OK) return true;
-        if (auto* tab = FindTab(sender))
-            ShowSafetyWarning(*tab, message.GetString("url", ""), message.GetString("reason", "phishing"));
+        auto* tab = FindTab(sender);
+        if (!tab) return true;
+        if (!fPrivate && !tab->container) PrivacyStatsService::Shared().RecordDangerousBlocked();
+        if (message.GetBool("frame", false)) {
+            // A frame of the page (#435): stopped, the page stays.
+            const std::string reason = message.GetString("reason", "phishing");
+            tab->notice = "Summit stopped a frame of this page from loading " + DisplayText(linkprivacy::HostOf(message.GetString("url", "")), 80)
+                + (reason == "malware" ? ", a site known to spread malware." : ", a site known for phishing.");
+            tab->noticeUntil = system_time() + 15 * 1000000LL;
+            if (tab->id == fSelected) ShowTabStatus(*tab);
+            return true;
+        }
+        ShowSafetyWarning(*tab, message.GetString("url", ""), message.GetString("reason", "phishing"));
         return true;
     }
 #endif

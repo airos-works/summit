@@ -158,8 +158,9 @@ desktops and laptops) and arm64 boards (ROCK 5, Raspberry Pi 4, Cubie A7S).
   source or the text), a [Share menu](docs/browser-ui.md#web-share-153), an
   autoplay setting, and blocked pop-up notices.
 - [AutoFill](docs/form-controls.md#autofill-contact-info-addresses-and-payment-cards-149)
-  for contact details, addresses, payment cards and form history; saved
-  passwords in the Haiku key store; [passkeys](docs/webauthn-passkeys.md) kept
+  for contact details, addresses, payment cards and form history;
+  [saved passwords](docs/saved-passwords.md), encrypted in the Haiku key store
+  (with an optional primary password); [passkeys](docs/webauthn-passkeys.md) kept
   by Summit and USB security keys.
 - [Page translation](docs/page-translation.md) that runs on the computer,
   [Reader mode](docs/reader-mode.md), a bundled [PDF viewer](docs/pdf-viewer.md),

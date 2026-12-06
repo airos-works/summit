@@ -5,6 +5,7 @@
 #include "Location.h"
 #include "Messages.h"
 #include "Profiles.h"
+#include "PromptGuard.h"
 #include <WebKit/WebKitContext.h>
 #include <Alert.h>
 #include <AppFileInfo.h>
@@ -173,15 +174,33 @@ public:
                 .Add(cancel)
                 .Add(share)
             .End();
-        SetDefaultButton(share);
+        // No default button, and Share waits out the input delay (#433).
+        fGuard.Add(share);
+    }
+
+    void Show() override
+    {
+        BWindow::Show();
+        if (Lock()) {
+            fGuard.Disarm(this, true);
+            Unlock();
+        }
+    }
+
+    void WindowActivated(bool active) override
+    {
+        BWindow::WindowActivated(active);
+        fGuard.Disarm(this, active);
     }
 
     void MessageReceived(BMessage* message) override
     {
+        if (fGuard.Handle(this, message)) return;
         if (message->what != kShare) {
             BWindow::MessageReceived(message);
             return;
         }
+        if (!fGuard.Armed()) return;
         const int32 selected = fList->CurrentSelection();
         if (selected < 0 || selected >= int32(fIds.size())) return;
         Answer(2, fIds[selected]);
@@ -219,24 +238,8 @@ private:
     BCheckBox* fShareAudio = nullptr;
     std::vector<std::string> fIds;
     bool fAnswered = false;
+    PromptGuard fGuard;
 };
-
-// Centres a window on the asking page's window, near its top.
-void PlaceOverView(BWindow* window, const BMessage& request)
-{
-    BMessenger view;
-    if (request.FindMessenger("view", &view) != B_OK) return;
-    BLooper* looper = nullptr;
-    view.Target(&looper);
-    auto* owner = dynamic_cast<BWindow*>(looper);
-    if (!owner || owner->LockWithTimeout(100000) != B_OK) return;
-    const BRect frame = owner->Frame();
-    owner->Unlock();
-    window->Lock();
-    const BRect size = window->Frame();
-    window->MoveTo(frame.left + (frame.Width() - size.Width()) / 2, frame.top + 90);
-    window->Unlock();
-}
 
 // How long an answer lasts by default (#344): the shortest for what lets a
 // site see, hear or locate the user, as Brave and Firefox do; until removed
@@ -322,14 +325,34 @@ public:
                 .Add(notNow)
                 .Add(allow)
             .End();
-        SetDefaultButton(allow);
+        // Guarded (#433): no default button, and Block and Allow take no
+        // answer in the first 700 ms or just after the prompt or its browser
+        // window is activated.
+        fGuard.Add(block);
+        fGuard.Add(allow);
+    }
+
+    void Show() override
+    {
+        BWindow::Show();
+        if (Lock()) {
+            fGuard.Disarm(this, true);
+            Unlock();
+        }
+    }
+
+    void WindowActivated(bool active) override
+    {
+        BWindow::WindowActivated(active);
+        fGuard.Disarm(this, active);
     }
 
     void MessageReceived(BMessage* message) override
     {
+        if (fGuard.Handle(this, message)) return;
         switch (message->what) {
-        case kBlock: Answer(0); Quit(); break;
-        case kAllow: Answer(2); Quit(); break;
+        case kBlock: if (fGuard.Armed()) { Answer(0); Quit(); } break;
+        case kAllow: if (fGuard.Armed()) { Answer(2); Quit(); } break;
         case kDurationChosen: break;
         default: BWindow::MessageReceived(message); break;
         }
@@ -358,6 +381,7 @@ private:
     BMessenger fService;
     BPopUpMenu* fDurations = nullptr;
     bool fAnswered = false;
+    PromptGuard fGuard;
 };
 
 }
@@ -443,7 +467,7 @@ void SitePermissionService::Ask(const BMessage& request)
     waiting.push_back(identifier);
     if (waiting.size() > 1) return;
     if (permission == "screen" || DeviceChooser(permission)) {
-        std::string question = HostOf(origin) + (permission == "bluetooth" ? " wants to connect to a Bluetooth device."
+        std::string question = origin + (permission == "bluetooth" ? " wants to connect to a Bluetooth device."
             : permission == "usb" ? " wants to connect to a USB device."
             : permission == "hid" ? " wants to connect to a HID device."
             : " wants to see your screen.");
@@ -454,7 +478,7 @@ void SitePermissionService::Ask(const BMessage& request)
         picker->Layout(true);
         picker->ResizeToPreferred();
         picker->Unlock();
-        PlaceOverView(picker, request);
+        if (BMessenger view; request.FindMessenger("view", &view) == B_OK) AnchorPrompt(picker, view);
         auto& shown = fPromptWindows[{permission, origin}];
         shown.window = BMessenger(picker);
         shown.audio = permission == "screen" && request.GetBool("audio", false);
@@ -464,7 +488,9 @@ void SitePermissionService::Ask(const BMessage& request)
         picker->Show();
         return;
     }
-    std::string text = HostOf(origin) + " " + Question(permission);
+    // The whole origin, scheme and port too (#433): http://bank.example is
+    // not https://bank.example.
+    std::string text = origin + " " + Question(permission);
     if (permission == "storage-access") {
         // A frame of another site (a sign-in or comments box) wants the
         // cookies it has on its own site (#141); as Safari asks.
@@ -502,7 +528,7 @@ void SitePermissionService::Ask(const BMessage& request)
     prompt->Layout(true);
     prompt->ResizeToPreferred();
     prompt->Unlock();
-    PlaceOverView(prompt, request);
+    if (BMessenger view; request.FindMessenger("view", &view) == B_OK) AnchorPrompt(prompt, view);
     fPromptWindows[{permission, origin}].window = BMessenger(prompt);
     prompt->Show();
 }

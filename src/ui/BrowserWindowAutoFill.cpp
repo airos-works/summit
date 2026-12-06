@@ -17,6 +17,7 @@
 #include "NoticeBar.h"
 #include "PasskeyPrompt.h"
 #include "PasswordStore.h"
+#include "SecretVault.h"
 #include "SharedProfile.h"
 #include <Application.h>
 #include <ListView.h>
@@ -316,7 +317,9 @@ void BrowserWindow::AutoFillScriptMessage(Tab& tab, const BMessage& message)
     const std::string type = Text(body, "type");
     if (type == "leave") {
         if (token) BWebKitView::ReplyToScriptMessage(token, "");
-        if (fAutoFill && fAutoFill->tab == tab.id) CloseAutoFill();
+        // The confirmation's window took the focus: the chosen entry is
+        // filled once the user is confirmed.
+        if (fAutoFill && fAutoFill->tab == tab.id && !fAutoFill->confirming) CloseAutoFill();
         return;
     }
     if (type == "filter") {
@@ -380,19 +383,21 @@ void BrowserWindow::AutoFillScriptMessage(Tab& tab, const BMessage& message)
             }
             // The key store may wait for the user: read it on a thread.
             std::thread([window = BMessenger(this), entries, focused]() mutable {
-                for (const auto& card : CardStore::Cards()) {
+                for (auto& card : CardStore::Cards()) {
                     entries.AddString("label", MaskedCard(card).c_str());
                     // Typing a name or number filters by it; other fields
                     // (the expiry) show the cards only while empty.
                     entries.AddString("match", focused == "ccNumber" ? card.number.c_str()
                         : focused == "ccName" ? card.name.c_str() : "");
+                    std::fill(card.number.begin(), card.number.end(), '\0');
                     std::string detail = card.name;
                     if (const auto expiry = CardExpiry(card); !expiry.empty())
                         detail += (detail.empty() ? "Expires " : ", expires ") + expiry;
                     entries.AddString("detail", detail.c_str());
                     char month[8];
                     std::snprintf(month, sizeof(month), "%02d", card.month);
-                    entries.AddString("values", json { {"ccName", card.name}, {"ccNumber", card.number},
+                    // The number is read again once the user confirms (#421).
+                    entries.AddString("values", json { {"cardId", card.id}, {"ccName", card.name},
                         {"ccMonth", card.month ? month : ""}, {"ccYear", card.year ? std::to_string(card.year) : ""} }.dump().c_str());
                 }
                 window.SendMessage(&entries);
@@ -478,6 +483,8 @@ void BrowserWindow::AutoFillScriptMessage(Tab& tab, const BMessage& message)
         std::thread([window = BMessenger(this), id = tab.id, card]() mutable {
             bool update = false;
             for (const auto& saved : CardStore::Cards()) {
+                // Locked (#420): a card ending the same way is taken as known.
+                if (saved.locked && card.number.ends_with(saved.last4)) return;
                 if (saved.number != card.number) continue;
                 if (saved.name == card.name && (!card.month || saved.month == card.month) && (!card.year || saved.year == card.year)) return;
                 // The same card with a new expiry or name: it replaces the old one.
@@ -541,6 +548,7 @@ void BrowserWindow::PasswordFieldEntered(Tab& tab, const BMessage& message)
     fAutoFill->text = Text(body, "text").substr(0, 200);
     fAutoFill->kind = "password";
     fAutoFill->site = HostOf(origin);
+    fAutoFill->origin = origin;
     BMessage entries(kAutoFillCardsRead);
     entries.AddUInt64("serial", fAutoFill->serial);
     // The key store may wait for the user (to allow Summit, or unlock the
@@ -551,7 +559,10 @@ void BrowserWindow::PasswordFieldEntered(Tab& tab, const BMessage& message)
         for (const auto& account : accounts) {
             entries.AddString("label", account.username.empty() ? "(no user name)" : DisplayText(account.username, 80).c_str());
             entries.AddString("detail", "Saved password");
-            entries.AddString("values", json { {"username", account.username}, {"password", account.password} }.dump().c_str());
+            // Sealed and locked (#420): the password is read once the
+            // primary password is given.
+            entries.AddString("values", (account.locked ? json { {"username", account.username}, {"locked", true} }
+                : json { {"username", account.username}, {"password", account.password} }).dump().c_str());
             entries.AddString("match", account.username.c_str());
         }
         window.SendMessage(&entries);
@@ -577,7 +588,7 @@ void BrowserWindow::ShowAutoFillList(const BMessage& entries)
 
 void BrowserWindow::RefreshAutoFillList()
 {
-    if (!fAutoFill) return;
+    if (!fAutoFill || fAutoFill->confirming) return;
     auto& offer = *fAutoFill;
     std::string typed = offer.text;
     if (offer.cardNumber) std::erase_if(typed, [](char c) { return c == ' ' || c == '-'; });
@@ -641,6 +652,11 @@ void BrowserWindow::RefreshAutoFillList()
 
 void BrowserWindow::AutoFillChosen(int32 index)
 {
+    // -2: the confirmation for a chosen card or password was cancelled.
+    if (fAutoFill && index == -2 && fAutoFill->confirming) {
+        CloseAutoFill();
+        return;
+    }
     if (!fAutoFill || index < 0) return;
     if (static_cast<size_t>(index) >= fAutoFill->shown.size()) {
         // The last row: Preferences › AutoFill.
@@ -653,7 +669,72 @@ void BrowserWindow::AutoFillChosen(int32 index)
         return;
     }
     std::fprintf(stderr, "Summit: AutoFill %s entry %d chosen\n", fAutoFill->kind.c_str(), static_cast<int>(index));
+    const auto& entry = fAutoFill->entries[fAutoFill->shown[index]];
+    const bool card = fAutoFill->kind == "card";
+    if (card || (fAutoFill->kind == "password" && entry.values.find("\"locked\":true") != std::string::npos)) {
+        // A card number, or a password while the vault is locked: the user
+        // confirms first (#421), then it is read from the key store.
+        if (fAutoFill->confirming) return;
+        fAutoFill->confirming = true;
+        if (fAutoFill->list.IsValid()) fAutoFill->list.SendMessage(B_QUIT_REQUESTED);
+        fAutoFill->list = BMessenger();
+        BMessage allowed(kAutoFillAllowed);
+        allowed.AddUInt64("serial", fAutoFill->serial);
+        allowed.AddInt32("entry", static_cast<int32>(fAutoFill->shown[index]));
+        BMessage cancelled(kAutoFillChosen);
+        cancelled.AddUInt64("serial", fAutoFill->serial);
+        cancelled.AddInt32("index", -2);
+        vault::RunWhenAllowed(BMessenger(this), allowed, cancelled,
+            (card ? "fill in a payment card on " : "fill in a saved password on ") + DisplayText(fAutoFill->site, 80), card);
+        return;
+    }
     const std::string values = ValuesForKeys(fAutoFill->entries[fAutoFill->shown[index]].values, fAutoFill->kind, fAutoFill->keys);
+    BWebKitView::ReplyToScriptMessage(fAutoFill->token, values.c_str());
+    CloseAutoFill();
+}
+
+void BrowserWindow::AutoFillAllowed(const BMessage& message)
+{
+    if (!fAutoFill || !fAutoFill->confirming || fAutoFill->serial != message.GetUInt64("serial", 0)) return;
+    const int32 index = message.GetInt32("entry", -1);
+    if (index < 0 || static_cast<size_t>(index) >= fAutoFill->entries.size()) return;
+    json values;
+    try {
+        values = json::parse(fAutoFill->entries[index].values);
+    } catch (const std::exception&) {
+        CloseAutoFill();
+        return;
+    }
+    // The key store may wait: read on a thread.
+    std::thread([window = BMessenger(this), serial = fAutoFill->serial, kind = fAutoFill->kind, origin = fAutoFill->origin, values]() mutable {
+        BMessage read(kAutoFillSecretRead);
+        read.AddUInt64("serial", serial);
+        if (kind == "card") {
+            const std::string id = values.value("cardId", "");
+            for (auto& card : CardStore::Cards()) {
+                if (card.id == id && !card.locked && !card.number.empty()) {
+                    values.erase("cardId");
+                    values["ccNumber"] = card.number;
+                    read.AddString("values", values.dump().c_str());
+                }
+                std::fill(card.number.begin(), card.number.end(), '\0');
+            }
+        } else {
+            const std::string username = values.value("username", "");
+            for (auto& account : PasswordStore::Accounts(origin)) {
+                if (account.username == username && !account.locked)
+                    read.AddString("values", json { {"username", account.username}, {"password", account.password} }.dump().c_str());
+                std::fill(account.password.begin(), account.password.end(), '\0');
+            }
+        }
+        window.SendMessage(&read);
+    }).detach();
+}
+
+void BrowserWindow::AutoFillSecretRead(const BMessage& message)
+{
+    if (!fAutoFill || !fAutoFill->confirming || fAutoFill->serial != message.GetUInt64("serial", 0)) return;
+    const std::string values = message.HasString("values") ? ValuesForKeys(message.GetString("values", ""), fAutoFill->kind, fAutoFill->keys) : std::string();
     BWebKitView::ReplyToScriptMessage(fAutoFill->token, values.c_str());
     CloseAutoFill();
 }

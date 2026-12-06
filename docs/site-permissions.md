@@ -154,3 +154,24 @@ Checked on the X399 on 2 October 2026:
   Summit sent the 18 Wi-Fi networks in the X399's scan list; BeaconDB did not
   know them and answered from the network address (`fallback: ipf`, accuracy
   25 km).
+
+## Prompts a page cannot answer, and what is in use (#433, #439, 6 December 2026)
+
+- Permission prompts, the device and screen pickers and the "open in another
+  application" prompt (`src/ui/PromptGuard.h`) take no click or key in their
+  first 0.7 s, and again for 0.7 s after they or the browser window they float
+  over are activated: a click the page timed to land there is not an answer
+  (Firefox and Chrome wait as long). None has a default button, so Return does
+  not answer one either. They float over the asking tab's page, under the
+  address field, and name the full origin (scheme and port too).
+- Camera, microphone and screen sharing: a bar over the page says what the
+  tab uses ("127.0.0.1:8918 is using your camera and microphone"), with
+  **Pause**/**Resume** (the tracks are muted, the page sees `mute` events) and
+  **Stop** / **Stop Sharing** (the tracks end). From another tab it offers
+  **Show Tab**. Engine: `BWebKitView::StopCapture` and `SetCaptureMuted`
+  (`B_WEBKIT_HAS_CAPTURE_CONTROL`); the view's state reports `cameraMuted`,
+  `microphoneMuted` and `screenMuted`.
+- Full screen names the site (origin without user name) for 4 s when it
+  starts, and again at the first key press in full screen; pointer lock in full
+  screen says the pointer is hidden and how to get it back.
+- Not done: icons in the address field and in the Deskbar for what is in use.

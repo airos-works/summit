@@ -1,0 +1,18 @@
+<!doctype html><meta charset="utf-8"><title>Passkey</title>
+<button id="make" onclick="make()">Create</button> <button id="use" onclick="use()">Sign in</button>
+<script>
+const rand = (n) => crypto.getRandomValues(new Uint8Array(n));
+async function make() {
+  try {
+    const c = await navigator.credentials.create({ publicKey: { rp: { name: "Secret Bank" }, user: { id: rand(16), name: "dave", displayName: "Dave" },
+      challenge: rand(32), pubKeyCredParams: [{ type: "public-key", alg: -7 }], authenticatorSelection: { residentKey: "required", userVerification: "preferred" } } });
+    document.title = "created:" + c.id.slice(0, 8);
+  } catch (e) { document.title = "create error:" + e.name; }
+}
+async function use() {
+  try {
+    const a = await navigator.credentials.get({ publicKey: { challenge: rand(32), userVerification: "preferred" } });
+    document.title = "signed:" + a.id.slice(0, 8) + ":" + a.response.signature.byteLength;
+  } catch (e) { document.title = "get error:" + e.name; }
+}
+</script>

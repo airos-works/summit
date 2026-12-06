@@ -1,6 +1,7 @@
 #include "ProtocolHandlers.h"
 #include "AuthenticationPrompt.h"
 #include "DefaultBrowser.h"
+#include "PromptGuard.h"
 #include "SharedProfile.h"
 #include <Alert.h>
 #include <AppFileInfo.h>
@@ -78,20 +79,37 @@ public:
         auto button = [&](const char* name, const char* label, int32 which) {
             auto* message = new BMessage('lpbt');
             message->AddInt32("which", which);
-            return new BButton(name, label, message);
+            auto* control = new BButton(name, label, message);
+            // Choosing or opening waits out the input delay (#433); Cancel
+            // does not need to.
+            if (which) fGuard.Add(control);
+            return control;
         };
         auto* open = canOpen ? button("open", "Open", 2) : nullptr;
         auto buttons = layout.AddStrut(B_USE_SMALL_SPACING).AddGroup(B_HORIZONTAL).AddGlue()
             .Add(button("cancel", "Cancel", 0)).Add(button("choose", "Choose App…", 1));
-        if (open) {
-            buttons.Add(open);
-            SetDefaultButton(open);
-        }
+        // No default button: Return typed into the page does not open it.
+        if (open) buttons.Add(open);
         CenterOnScreen();
+    }
+    void Show() override
+    {
+        BWindow::Show();
+        if (Lock()) {
+            fGuard.Disarm(this, true);
+            Unlock();
+        }
+    }
+    void WindowActivated(bool active) override
+    {
+        BWindow::WindowActivated(active);
+        fGuard.Disarm(this, active);
     }
     void MessageReceived(BMessage* message) override
     {
+        if (fGuard.Handle(this, message)) return;
         if (message->what != 'lpbt') { BWindow::MessageReceived(message); return; }
+        if (message->GetInt32("which", 0) && !fGuard.Armed()) return;
         Answer(message->GetInt32("which", 0));
         Quit();
     }
@@ -113,6 +131,7 @@ private:
     BMessage fReply;
     BCheckBox* fAlways = nullptr;
     bool fAnswered = false;
+    PromptGuard fGuard;
 };
 }
 ProtocolHandlers::ProtocolHandlers(std::shared_ptr<SharedProfile> profile, bool privateBrowsing, SourceCheck check,
@@ -246,7 +265,7 @@ void ProtocolHandlers::Confirm()
         return;
     }
     const bool hasApp = !request.handler.target.empty();
-    auto* alert = new BAlert("Open links — Summit", text.c_str(), request.registration ? "Don't Allow" : "Cancel",
+    auto* alert = new GuardedAlert("Open links — Summit", text.c_str(), request.registration ? "Don't Allow" : "Cancel",
         request.registration ? "Allow" : "Choose App…", !request.registration && hasApp ? "Open" : nullptr,
         B_WIDTH_AS_USUAL, B_INFO_ALERT);
     alert->SetShortcut(0, B_ESCAPE);

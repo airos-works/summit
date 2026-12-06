@@ -1,4 +1,5 @@
 #pragma once
+#include <initializer_list>
 #include "Profile.h"
 #include "ReadingList.h"
 #include <functional>
@@ -29,6 +30,12 @@ std::vector<HistoryDay> GroupHistoryByDay(const std::vector<PageRecord>& history
 
 // Returns an image URL (normally data:) for a page's favicon, or empty.
 using IconSource = std::function<std::string(const std::string& pageURL)>;
+// A built-in page's Content-Security-Policy (#438): put after its first
+// <meta charset>. Only the page's own scripts (each of scripts, a "<script>…"
+// constant of the page's) run, by a nonce made for this page; nothing is
+// loaded from anywhere (images: data: only), forms go to http(s) only.
+// Escaping stays the first defence; this is the second.
+std::string WithPagePolicy(std::string page, std::initializer_list<const char*> scripts = {});
 std::string RenderHistoryPage(const std::vector<PageRecord>& history, int64_t now, const IconSource& icons);
 // Both folders of bookmarks with their folders, to open, edit, delete and
 // drag around. The page asks the browser for changes by navigating to

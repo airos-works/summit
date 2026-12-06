@@ -396,6 +396,7 @@ Profile Profile::Load(const std::filesystem::path& path, std::string& error)
         for (auto [name, field] : { std::pair { "caretBrowsing", &profile.caretBrowsing }, std::pair { "reduceMotion", &profile.reduceMotion },
                 std::pair { "increaseContrast", &profile.increaseContrast }, std::pair { "unloadWhenMemoryIsLow", &profile.unloadWhenMemoryIsLow },
                 std::pair { "overrideColors", &profile.overrideColors },
+                std::pair { "recordDownloadOrigin", &profile.recordDownloadOrigin },
                 std::pair { "backgroundNotifications", &profile.backgroundNotifications } })
             if (auto value = j.find(name); value != j.end() && value->is_boolean()) *field = value->get<bool>();
         if (auto size = j.find("minimumFontSize"); size != j.end() && size->is_number_integer())
@@ -1098,7 +1099,7 @@ bool Profile::Save(const std::filesystem::path& path, std::string& error, int64_
             }()},
             {"homeURL", homeURL}, {"showBookmarksBar", showBookmarksBar}, {"showVpnButton", showVpnButton}, {"translation", TranslationToJSON(translation)}, {"zoomTextOnly", zoomTextOnly},
             {"caretBrowsing", caretBrowsing}, {"reduceMotion", reduceMotion}, {"increaseContrast", increaseContrast},
-            {"minimumFontSize", minimumFontSize}, {"unloadWhenMemoryIsLow", unloadWhenMemoryIsLow}, {"overrideColors", overrideColors}, {"spellingLanguage", spellingLanguage}, {"restoreSession", restoreSession},
+            {"minimumFontSize", minimumFontSize}, {"unloadWhenMemoryIsLow", unloadWhenMemoryIsLow}, {"recordDownloadOrigin", recordDownloadOrigin}, {"overrideColors", overrideColors}, {"spellingLanguage", spellingLanguage}, {"restoreSession", restoreSession},
             {"backgroundNotifications", backgroundNotifications},
             {"savePasswords", savePasswords}, {"passwordNever", passwordNever}, {"spellChecking", spellChecking},
             {"preventCrossSiteTracking", preventCrossSiteTracking}, {"crossSiteCookieSites", crossSiteCookieSites},

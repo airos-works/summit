@@ -1,4 +1,5 @@
 #include "ui/Containers.h"
+#include "ui/SecretVault.h"
 #include "ui/AppNetwork.h"
 #include "ui/LinkPrivacyService.h"
 #include "core/SiteForgetting.h"
@@ -380,6 +381,9 @@ public:
             StartupError("Could not open the WebKit profile: " + std::string(std::strerror(fWebKitContext->InitCheck())));
             return;
         }
+        // Saved passwords, cards and passkeys are sealed (#420): the vault's
+        // state is read now, on a thread, and older clear records sealed.
+        summit::vault::Start();
         // Fraudulent and malicious website warnings (#150): the block lists
         // check navigations from the first page on.
         summit::SafeBrowsingService::Shared().Start(fProfile / "SafeBrowsing");
@@ -1126,6 +1130,7 @@ public:
                 { "caret_browsing", &summit::Profile::caretBrowsing }, { "reduce_motion", &summit::Profile::reduceMotion },
                 { "increase_contrast", &summit::Profile::increaseContrast }, { "unload_when_memory_is_low", &summit::Profile::unloadWhenMemoryIsLow },
                 { "override_colors", &summit::Profile::overrideColors },
+                { "record_download_origin", &summit::Profile::recordDownloadOrigin },
                 { "background_notifications", &summit::Profile::backgroundNotifications },
                 // Preferences › Privacy: the start page's privacy statistics (#342).
                 { "show_privacy_stats", &summit::Profile::showPrivacyStats },
@@ -3452,7 +3457,7 @@ private:
         state.spellingLanguage = fShared->Read([](const summit::Profile& profile) { return profile.spellingLanguage; });
         state.aids = fShared->Read([](const summit::Profile& profile) {
             return summit::BrowsingAids { profile.caretBrowsing, profile.reduceMotion, profile.increaseContrast,
-                profile.minimumFontSize, profile.unloadWhenMemoryIsLow, profile.overrideColors };
+                profile.minimumFontSize, profile.unloadWhenMemoryIsLow, profile.overrideColors, profile.recordDownloadOrigin };
         });
         state.dictionaries = summit::SpellingDictionaries(SpellingDirectories());
         fShared->Read([&](const summit::Profile& profile) {
@@ -3535,6 +3540,7 @@ private:
             state.AddInt32("minimum_font_size", profile.minimumFontSize);
             state.AddBool("unload_when_memory_is_low", profile.unloadWhenMemoryIsLow);
             state.AddBool("override_colors", profile.overrideColors);
+            state.AddBool("record_download_origin", profile.recordDownloadOrigin);
             AddSitePermissions(state, profile);
             state.AddBool("prevent_cross_site_tracking", profile.preventCrossSiteTracking);
             state.AddString("extension_privacy_controls", summit::ExtensionPrivacyControlSummary(profile).c_str());

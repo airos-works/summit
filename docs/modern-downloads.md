@@ -178,3 +178,22 @@ browser exit and partial-file removal. Test downloads use unique names; cleanup
 removes only the verified fixture content. The HTTP servers use separate random
 ports and tokens. Frozen inputs and binary hashes are checked before and after
 each run. Exact results are recorded in [STATUS.md](STATUS.md).
+
+## Protections (#436, #435, 6 December 2026)
+
+- Automatic downloads: a page's second download without a click or key press
+  in the page since the first is held, and a bar asks "SITE wants to download
+  multiple files (N more files waiting)" with **Allow** (the held files
+  download, and later ones from that site for this session) and **Block**.
+- Opening a downloaded program, script, package or document with macros
+  (`RiskyToOpen` in `src/core/DownloadText.cpp`) from the downloads panel asks
+  first and names the site it came from.
+- Where a file came from: the attributes `SUMMIT:origin` (the page) and
+  `SUMMIT:referrer` (the address of the file), without query, fragment or user
+  name, as macOS's quarantine and Windows' zone identifier record it. Not in
+  private windows; Preferences › Browsing › Downloads › "Remember where
+  downloaded files came from" turns it off.
+- File names: bidirectional controls (U+202E and the others, which make
+  "report‮fdp.exe" show as "reportexe.pdf"), a leading dot and trailing
+  dots or spaces are removed (`DownloadFilenameHaiku.h`).
+- A download from a site on the Safe Browsing lists is stopped with a notice.

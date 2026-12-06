@@ -171,6 +171,11 @@ void PrivacyStats::RecordHttpsUpgrade(int64_t now, uint32_t count)
     DayOf(now).httpsUpgrades += count;
 }
 
+void PrivacyStats::RecordDangerousBlocked(int64_t now, uint32_t count)
+{
+    DayOf(now).dangerousBlocked += count;
+}
+
 bool PrivacyStats::Prune(int64_t now)
 {
     const auto first = fDays.lower_bound(DayIndex(now) - (kDays - 1));
@@ -225,6 +230,7 @@ PrivacyStats::Totals PrivacyStats::TotalsFor(int64_t now, int days) const
         totals.cookiesRefused += day.cookiesRefused;
         totals.parametersStripped += day.parametersStripped;
         totals.httpsUpgrades += day.httpsUpgrades;
+        totals.dangerousBlocked += day.dangerousBlocked;
     });
     return totals;
 }
@@ -315,7 +321,7 @@ std::string PrivacyStats::ToJSON() const
         }
         nlohmann::json entry = {{"day", index}, {"trackers", day.trackers}, {"ads", day.ads}, {"bytesSaved", day.bytesSaved},
             {"cookiesRefused", day.cookiesRefused}, {"parametersStripped", day.parametersStripped},
-            {"httpsUpgrades", day.httpsUpgrades}, {"blocked", std::move(blocked)}, {"sites", std::move(sites)}};
+            {"httpsUpgrades", day.httpsUpgrades}, {"dangerousBlocked", day.dangerousBlocked}, {"blocked", std::move(blocked)}, {"sites", std::move(sites)}};
         days.push_back(std::move(entry));
     }
     nlohmann::json file = {{"version", kVersion}, {"days", std::move(days)}};
@@ -348,6 +354,7 @@ bool PrivacyStats::FromJSON(std::string_view text, std::string& error)
         day.cookiesRefused = Count(item, "cookiesRefused");
         day.parametersStripped = Count(item, "parametersStripped");
         day.httpsUpgrades = Count(item, "httpsUpgrades");
+        day.dangerousBlocked = Count(item, "dangerousBlocked");
         if (const auto blocked = item.find("blocked"); blocked != item.end() && blocked->is_object()) {
             for (const auto& [name, entry] : blocked->items()) {
                 if (day.blocked.size() >= kMaxDomainsPerDay) break;
@@ -517,6 +524,8 @@ std::string RenderPrivacyReportPage(const PrivacyStats::Report& report, int64_t 
     // Only once link tracking protection (#324) has removed something.
     if (totals.parametersStripped) tile(FormatCount(totals.parametersStripped), "Tracking parameters removed");
     tile(FormatCount(totals.httpsUpgrades), "Pages upgraded to HTTPS");
+    // Only once Safe Browsing has stopped something (#435).
+    if (totals.dangerousBlocked) tile(FormatCount(totals.dangerousBlocked), "Dangerous sites and downloads stopped");
     page += "</div>\n";
     if (report.trackers.empty() && report.sites.empty())
         page += "<p class=\"empty\">Nothing was blocked in the last " + std::to_string(PrivacyStats::kDays)
@@ -548,7 +557,7 @@ std::string RenderPrivacyReportPage(const PrivacyStats::Report& report, int64_t 
         + PageLink(shownOnStartPage ? "hide" : "show", token) + "\">"
         + (shownOnStartPage ? "Hide from the start page" : "Show on the start page") + "</a></p>\n";
     page += "</main>\n</html>\n";
-    return page;
+    return WithPagePolicy(std::move(page));
 }
 
 std::string RenderPrivacyStatsCard(const PrivacyStats::Totals& totals, const std::string& token)

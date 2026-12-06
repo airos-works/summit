@@ -116,6 +116,10 @@ constexpr uint32 kPasswordBarAnswer = 'pwba';
 // https page started ("tab", "download" bool).
 constexpr uint32 kInsecureFormAnswer = 'pifa';
 constexpr uint32 kInsecureDownloadAnswer = 'pida';
+// The held automatic downloads' bar (#436): "tab", "allow" (bool).
+constexpr uint32 kAutomaticDownloadsAnswer = 'pada';
+// The look-alike site notice (#423): "tab", "go" (bool).
+constexpr uint32 kLookAlikeAnswer = 'plaa';
 // File › Install as App… for the current page; a web app window asks to
 // open a link outside its scope in an ordinary window ("url").
 constexpr uint32 kInstallWebApp = 'iwap';
@@ -183,6 +187,15 @@ constexpr uint32 kAutoFillChosen = 'afch';
 constexpr uint32 kAutoFillSelect = 'afsl';
 constexpr uint32 kAutoFillCardChecked = 'afck';
 constexpr uint32 kAutoFillBarAnswer = 'afba';
+// A card or a locked password was chosen and the user confirmed (#421):
+// "serial", "entry" (an index into the offer's entries). kAutoFillSecretRead:
+// its values read back from the key store ("serial", "values"; none when it
+// could not be read).
+constexpr uint32 kAutoFillAllowed = 'afal';
+// The capture bar's buttons (#439): "tab", "action" (stop, pause, resume,
+// show).
+constexpr uint32 kCaptureControl = 'cpct';
+constexpr uint32 kAutoFillSecretRead = 'afsr';
 constexpr uint32 kAutoFillSaved = 'afsv';
 // To the list window: its rows now ("label" and "detail", repeated), as
 // typing filters them.

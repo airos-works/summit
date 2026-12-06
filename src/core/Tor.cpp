@@ -1,5 +1,6 @@
 #include "core/Tor.h"
 #include "core/Address.h"
+#include "core/InternalPages.h"
 #include "core/LinkPrivacy.h"
 #include <algorithm>
 #include <cctype>
@@ -620,7 +621,8 @@ public list.</p>
                 + R"(">Tor settings</a> may help.</p>)";
         body += "<p>Nothing " + std::string(mobile ? "a Tor tab" : "this window") + " loads goes out before Tor is connected.</p>";
     }
-    return R"(<!doctype html>
+    // Its one script runs by nonce; nothing else does (#438).
+    return WithPagePolicy(R"(<!doctype html>
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -655,7 +657,7 @@ margin-right:8px;animation:spin 1s linear infinite}@keyframes spin{to{transform:
 )" + body + R"(
 </main>
 </html>
-)";
+)", {"<script>\n// The address this tab waited for"});
 }
 
 std::optional<TorPageLink> ParseTorPageLink(std::string_view url)

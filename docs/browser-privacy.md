@@ -371,3 +371,18 @@ Clear History removes counts (a new file renamed over the old one).
 `tests/PrivacyStatsTests.cpp` (`summit_privacy_stats_tests`): registrable
 domains, estimates and formatting, counting, the 30-day window, Clear
 History's ranges, the file (and names it drops), the report and the card.
+
+## Built-in pages' Content-Security-Policy (#438, 6 December 2026)
+
+History, Bookmarks, the bookmark queries, Reading List, the Privacy Report,
+the private and Tor start pages carry `default-src 'none'; script-src
+'nonce-…'` with a new nonce each time they are written (`WithPagePolicy` in
+`src/core/InternalPages.cpp`): only their own script runs, so a title or
+address that escaped wrongly would still be text. Reading List copies (MHTML)
+open sandboxed (no scripts, forms or plug-ins, an origin of their own: the
+engine's `DocumentWriter`). A feed's channel link is used only when it is
+http(s).
+
+Not done: the pages are still `file://` documents in `<profile>/Pages` with
+their action token in the file; serving them from a custom scheme with the
+token kept in memory (as the reader view and feeds are) remains to do.

@@ -29,6 +29,7 @@ public:
     void RecordBlocked(const std::string& url, const std::string& pageURL, bool tracker, const std::string& type);
     void RecordCookiesRefused();
     void RecordHttpsUpgrade();
+    void RecordDangerousBlocked();
     void RecordParametersStripped(uint32 count);
 
     // Clear History (SharedProfile): the days from since on (seconds since

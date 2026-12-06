@@ -289,6 +289,8 @@ std::optional<ParsedFeed> ParseRSS(const XmlNode& root, const std::string& base,
         feed.posts.push_back(std::move(post));
     }
     if (!feed.link.empty()) feed.link = ResolveURL(base, feed.link);
+    // As a post's link: web addresses only (#438), never file: or javascript:.
+    if (!feed.link.starts_with("http://") && !feed.link.starts_with("https://")) feed.link.clear();
     return feed;
 }
 
@@ -308,6 +310,8 @@ std::optional<ParsedFeed> ParseAtom(const XmlNode& root, const std::string& base
     if (const auto* title = root.Child("title")) feed.title = Plain(AtomHTML(*title));
     feed.link = alternate(root);
     if (!feed.link.empty()) feed.link = ResolveURL(base, feed.link);
+    // As a post's link: web addresses only (#438), never file: or javascript:.
+    if (!feed.link.starts_with("http://") && !feed.link.starts_with("https://")) feed.link.clear();
     if (const auto* subtitle = root.Child("subtitle")) feed.description = Plain(AtomHTML(*subtitle));
     for (const auto* entry : root.Children("entry")) {
         if (feed.posts.size() >= 500) break;
@@ -348,6 +352,8 @@ std::optional<ParsedFeed> ParseJSONFeed(std::string_view body, const std::string
     feed.title = Plain(text(data, "title"));
     feed.link = text(data, "home_page_url");
     if (!feed.link.empty()) feed.link = ResolveURL(base, feed.link);
+    // As a post's link: web addresses only (#438), never file: or javascript:.
+    if (!feed.link.starts_with("http://") && !feed.link.starts_with("https://")) feed.link.clear();
     feed.description = Plain(text(data, "description"));
     for (const auto& item : data["items"]) {
         if (!item.is_object() || feed.posts.size() >= 500) continue;

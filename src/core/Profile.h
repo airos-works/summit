@@ -225,6 +225,9 @@ struct Profile {
     // Preferences › Browsing: unload long-unseen background tabs when memory
     // is low (#116).
     bool unloadWhenMemoryIsLow = true;
+    // Downloads carry where they came from (#436): the SUMMIT:origin and
+    // SUMMIT:referrer attributes, never in private windows.
+    bool recordDownloadOrigin = true;
     // Whether Summit starts with the windows and tabs open when it last quit
     // (or the system shut down), where they were; otherwise with one window.
     bool restoreSession = true;

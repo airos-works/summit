@@ -28,6 +28,11 @@ struct DownloadStatus {
     // itself shortly (DownloadRetryDelay).
     bool reconnecting = false;
 };
+// Whether opening a downloaded file by name runs or installs something, or
+// opens it as a local web page (#436): packages, programs, scripts, HTML and
+// desktop files. Such files are confirmed before the Downloads panel opens
+// them, as Chrome and Firefox warn on dangerous types.
+bool RiskyToOpen(const std::string& filename);
 // "512 bytes", "12.4 KiB", "3.1 MiB", "1.25 GiB".
 std::string FormatByteSize(uint64_t bytes);
 // "3.1 of 15.2 MiB": both in the unit of total.

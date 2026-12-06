@@ -21,6 +21,7 @@ struct BrowsingAids {
     int minimumFontSize = 0;
     bool unloadWhenMemoryIsLow = true;
     bool overrideColors = false;
+    bool recordDownloadOrigin = true;
 };
 
 // Preferences › Browsing (#66, #67, #70): media that play by themselves,
@@ -58,6 +59,7 @@ private:
     BCheckBox* fOverrideColors;
     BMenuField* fMinimumFontSize;
     BCheckBox* fUnload;
+    BCheckBox* fDownloadOrigin = nullptr;
     std::vector<std::string> fAppIDs;
     // The list's passkey rows (PasskeyStore): row, site and credential.
     struct PasskeyRow {

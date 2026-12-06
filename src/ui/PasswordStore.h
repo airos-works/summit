@@ -6,10 +6,13 @@ namespace summit {
 // Saved website passwords (#67), kept in the Haiku key store
 // (keystore_server) in the keyring "Summit": a password key per account,
 // with the site's origin as its identifier and the account name as the
-// secondary one. Nothing is written to the profile. The key store may ask
+// secondary one, and the password sealed by SecretVault (#420). Nothing is
+// written to the profile. The key store may ask
 // the user to allow Summit, or to unlock the keyring.
 struct SavedAccount {
     std::string origin, username, password;
+    // The password is sealed (#420) and the vault is locked: password is "".
+    bool locked = false;
 };
 namespace PasswordStore {
 // Every saved account, or those of one origin ("https://host[:port]", or
@@ -21,6 +24,8 @@ bool Remove(const std::string& origin, const std::string& username);
 // CSV as Firefox and Chrome export it: url,username,password with a header
 // line. Import returns how many accounts were added or changed.
 std::string ExportCSV();
+// Seals passwords that older versions saved in the clear; how many.
+size_t SealLegacy();
 size_t ImportCSV(const std::string& text, std::string& error);
 }
 
@@ -38,6 +43,9 @@ struct SavedPasskey {
 };
 namespace PasskeyStore {
 std::vector<SavedPasskey> Passkeys();
+// Seals the private keys and PRF secrets older versions kept in the clear
+// (SecretVault.h, the engine's format); how many passkeys.
+size_t SealLegacy();
 bool Remove(const std::string& site, const std::string& credential);
 }
 }

@@ -103,7 +103,8 @@ std::string BrowserWindow::StartPageURL()
     const std::string card = show ? RenderPrivacyStatsCard(PrivacyStatsService::Shared().Totals(), PrivacyPageSecret())
         : std::string();
     const auto path = GeneratedStartPagePath();
-    return WritePage(path, InsertPrivacyStatsCard(start, card)) ? FileURL(path.string()) : fStartURL;
+    // The built-in start page has no script of its own (#438).
+    return WritePage(path, WithPagePolicy(InsertPrivacyStatsCard(start, card))) ? FileURL(path.string()) : fStartURL;
 }
 
 std::string BrowserWindow::PrivacyReportPageHTML()

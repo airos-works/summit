@@ -345,10 +345,13 @@ const showMenu = (anchor, items) => {
   menu = host;
 };
 let offered = null, offers = 0;
+// The window losing the focus (another window, or Summit's confirmation
+// before a card or password is filled, #421) closes the list but keeps the
+// offer's answer: only the user's choice in the list sends one.
 const leave = () => {
   if (!offered) return;
   offered = null;
-  ++offers;
+  if (document.hasFocus()) ++offers;
   post({ type: 'leave' }).catch(() => {});
 };
 document.addEventListener('focusout', (event) => {
@@ -809,10 +812,13 @@ const fill = (focused, group, values) => {
   return count;
 };
 let offered = null, offers = 0, offeredAt = 0;
+// The window losing the focus (another window, or Summit's confirmation
+// before a card or password is filled, #421) closes the list but keeps the
+// offer's answer: only the user's choice in the list sends one.
 const leave = () => {
   if (!offered) return;
   offered = null;
-  ++offers;
+  if (document.hasFocus()) ++offers;
   post({ type: 'leave' }).catch(() => {});
 };
 const offer = (field) => {

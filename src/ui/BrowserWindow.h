@@ -228,6 +228,8 @@ private:
         bool loading = false, back = false, forward = false;
         // The page captures the camera, microphone or a screen.
         bool capturingCamera = false, capturingMicrophone = false, capturingScreen = false;
+        // Paused from the capture bar (#439).
+        bool cameraMuted = false, microphoneMuted = false, screenMuted = false, captureShown = false;
         float progress = 0;
         // For summit:history and summit:bookmarks, the page revision shown.
         uint64 pageRevision = 0;
@@ -399,6 +401,14 @@ private:
         // http download it started, which Summit stopped.
         uint64 insecureFormToken = 0;
         std::string insecureFormHost, insecureDownloadURL, insecureDownloadName, insecureDownloadAllowed;
+        // Automatic downloads (#436): how many the page started since the
+        // user last clicked or typed in it; the later ones it started without
+        // that are held (their addresses) until the user allows the site.
+        int downloadsSinceInput = 0;
+        // The site this one looks like (#423), while its notice shows.
+        std::string lookAlike, lookAlikeSite;
+        std::vector<std::string> heldDownloads;
+        std::set<std::string> releasedDownloads;
         int32 blockedPopups = 0;
         // The page asked for a DRM key system Summit cannot use (#194).
         std::string drmKeySystem;
@@ -527,6 +537,15 @@ private:
     int64 fClosePromptTab = 0;
     std::optional<CloseFocusState> fWindowCloseFocus;
     std::set<uint64> fDownloads;
+    // Sites allowed or refused automatic downloads in this session (#436).
+    std::set<std::string> fAutomaticDownloadsAllowed, fAutomaticDownloadsBlocked;
+    // Look-alike sites (#423): the sites the user visits often, by
+    // registrable domain, read from the history now and then.
+    void CheckLookAlike(Tab& tab);
+    std::vector<std::string> fFrequentSites;
+    bigtime_t fFrequentSitesAt = 0;
+    // A download's page, for its SUMMIT:referrer attribute (#436).
+    std::map<uint64, std::string> fDownloadPages;
     // The toolbar's downloads button and its panel (DownloadsPanel.h).
     void ToggleDownloadsPanel(bool open = false);
     void RefreshDownloadsButton();
@@ -679,6 +698,7 @@ private:
     void LinkHovered(const BMessage&);
     void SaveLinkAs(const std::string& url, const std::string& filename);
     void DownloadFinishedForSave(const BMessage&);
+    void RecordDownloadOrigin(const BMessage& finished, const std::string& page);
     // Save panels waiting for a chosen place, and downloads to move there.
     std::map<std::string, std::string> fSaveAsTargets;
     std::map<uint64, std::string> fSaveAsDownloads;
@@ -1301,6 +1321,10 @@ private:
     // list when none does), opening the list or updating the one showing.
     void RefreshAutoFillList();
     void AutoFillChosen(int32 index);
+    void AutoFillAllowed(const BMessage& message);
+    bool CaptureNotice(const Tab& tab);
+    void CaptureControl(const BMessage& message);
+    void AutoFillSecretRead(const BMessage& message);
     // Up, Down, Return and Escape while the list shows, and Shift+Delete on
     // a remembered value (DispatchMessage).
     bool AutoFillKey(const BMessage& message);
@@ -1338,7 +1362,9 @@ private:
         // The keys of the form's fields (only those values go to the page),
         // and the host of the frame that receives the chosen entry.
         std::vector<std::string> keys;
-        std::string site;
+        std::string site, origin;
+        // Waiting for the user to confirm a card or unlock a password (#421).
+        bool confirming = false;
     };
     std::optional<AutoFillOffer> fAutoFill;
     uint64 fAutoFillSerial = 0;
@@ -1429,6 +1455,11 @@ private:
     std::vector<BView*> fFullScreenHidden;
     BStringView* fFullScreenNotice = nullptr;
     std::unique_ptr<BMessageRunner> fFullScreenNoticeTimer;
+    // The full-screen notice names the page's site (#439); it shows again on
+    // the first key press in full screen and when the page locks the pointer.
+    void ShowFullScreenNotice(const std::string& text);
+    bool fFullScreenKeySeen = false;
+    int32 fFullScreenNoticeSerial = 0;
     // Keeps the screen blanker away while the current tab asks (#88).
     void UpdateKeepScreenAwake();
     void KeepScreenAwake();

@@ -122,6 +122,15 @@ void PrivacyStatsService::RecordHttpsUpgrade()
     Changed();
 }
 
+void PrivacyStatsService::RecordDangerousBlocked()
+{
+    std::lock_guard lock(fMutex);
+    if (!fStarted || fStopping) return;
+    LoadIfNeeded();
+    fStats.RecordDangerousBlocked(std::time(nullptr));
+    Changed();
+}
+
 void PrivacyStatsService::RecordParametersStripped(uint32 count)
 {
     std::lock_guard lock(fMutex);

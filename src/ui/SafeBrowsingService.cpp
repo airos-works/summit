@@ -25,10 +25,11 @@ namespace summit {
 namespace {
 using safebrowsing::Threat;
 
-// How often the lists are brought up to date: Phishing Army's list says it
-// expires in 4 hours, malware-filter's in 12. Unchanged lists cost a request
-// each (If-None-Match / If-Modified-Since).
-constexpr int64 kUpdateInterval = 4 * 60 * 60;
+// How often the lists are brought up to date: hourly (#435), so that a list
+// republished between its stated expiries (Phishing Army's 4 hours,
+// malware-filter's 12) is picked up within the hour. Unchanged lists cost a
+// small request each (If-None-Match / If-Modified-Since: 304).
+constexpr int64 kUpdateInterval = 60 * 60;
 // After a failed update, the next try.
 constexpr int64 kRetryInterval = 30 * 60;
 // A list with fewer entries than this is not the real one (a captive portal's
@@ -443,7 +444,7 @@ SecurityPreferences::SecurityPreferences()
         .AddGroup(B_VERTICAL, 6).SetInsets(12, 0, 0, 0)
             .Add(fEnabled)
             .Add(hint("safe-browsing-hint", "Summit warns before opening a page on a list of phishing or malware sites."))
-            .Add(hint("safe-browsing-privacy", "The lists are downloaded every few hours and checked on this computer."))
+            .Add(hint("safe-browsing-privacy", "The lists are brought up to date every hour and checked on this computer."))
             .Add(hint("safe-browsing-privacy2", "The addresses you visit are not sent anywhere."))
             .AddStrut(4)
             .AddGroup(B_HORIZONTAL, 8)

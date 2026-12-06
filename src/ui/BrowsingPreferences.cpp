@@ -2,6 +2,14 @@
 #include "Messages.h"
 #include "FeatureMessages.h"
 #include "PasswordStore.h"
+#include "SecretVault.h"
+#include "core/NetworkSettings.h"
+#include "core/PasswordHealth.h"
+#include <curl/curl.h>
+#include <openssl/crypto.h>
+#include <openssl/sha.h>
+#include <map>
+#include <set>
 #include <WebKit/WebKitView.h>
 #include <Alert.h>
 #include <Button.h>
@@ -30,7 +38,7 @@ namespace {
 constexpr uint32 autoplayChosen = 'bpau', spellingToggled = 'bpsp', passwordsToggled = 'bppw',
     accountSelected = 'bpas', showPassword = 'bpsh', removeAccount = 'bprm', importPasswords = 'bpim',
     exportPasswords = 'bpex', importChosen = 'bpic', exportChosen = 'bpec', accountsRead = 'bpar',
-    appSelected = 'bpap', removeApp = 'bpra', spellingLanguageChosen = 'bpsl', aidToggled = 'bpai', minimumFontChosen = 'bpmf';
+    appSelected = 'bpap', showAllowed = 'bpsa', checkPasswords = 'bpck', checkAllowed = 'bpca', checkDone = 'bpcd', exportAllowed = 'bpea', primaryPassword = 'bppp', removeApp = 'bpra', spellingLanguageChosen = 'bpsl', aidToggled = 'bpai', minimumFontChosen = 'bpmf';
 constexpr std::array<int, 10> kMinimumFontSizes { 0, 9, 10, 11, 12, 14, 16, 18, 20, 24 };
 BStringView* Title(const char* name, const char* text)
 {
@@ -81,6 +89,8 @@ BrowsingPreferences::BrowsingPreferences(BMessenger owner, const std::string& au
     fMinimumFontSize = new BMenuField("minimum-font-size", "Smallest text size:", sizes);
     fUnload = aid("unload-tabs", "Unload tabs left in the background for 5 minutes when memory runs low", "unload_when_memory_is_low",
         aids.unloadWhenMemoryIsLow);
+    fDownloadOrigin = aid("download-origin", "Record where downloaded files came from (Tracker shows it; Summit asks before opening risky ones)",
+        "record_download_origin", aids.recordDownloadOrigin);
     auto* choices = new BPopUpMenu("autoplay");
     for (const auto& [value, label] : std::initializer_list<std::pair<const char*, const char*>> {
             {"allow", "Allow audio and video"}, {"block-audio", "Block audio (video without sound plays)"},
@@ -166,14 +176,22 @@ BrowsingPreferences::BrowsingPreferences(BMessenger owner, const std::string& au
             .Add(Hint("memory-hint", "An unloaded tab keeps its place and loads again when you select it."))
         .End()
         .AddStrut(6)
+        .Add(Title("downloads-title", "Downloads"))
+        .AddGroup(B_VERTICAL, 6).SetInsets(12, 0, 0, 0)
+            .Add(fDownloadOrigin)
+        .End()
+        .AddStrut(6)
         .Add(Title("passwords-title", "Passwords"))
         .AddGroup(B_VERTICAL, 6).SetInsets(12, 0, 0, 0)
             .Add(fSavePasswords)
-            .Add(Hint("passwords-hint", "Saved passwords and passkeys are kept in the Haiku key store, not in Summit's settings."))
+            .Add(Hint("passwords-hint", "Saved passwords, cards and passkeys are encrypted in the Haiku key store."))
+            .Add(Hint("passwords-hint-2", "A primary password protects them from other programs and from copies of the disk."))
             .Add(fAccounts)
             .AddGroup(B_HORIZONTAL, 8)
                 .Add(new BButton("import-passwords", "Import…", new BMessage(importPasswords)))
                 .Add(new BButton("export-passwords", "Export…", new BMessage(exportPasswords)))
+                .Add(new BButton("primary-password", "Primary Password…", new BMessage(primaryPassword)))
+                .Add(new BButton("check-passwords", "Check Passwords…", new BMessage(checkPasswords)))
                 .AddGlue()
                 .Add(fShow)
                 .Add(fRemove)
@@ -195,7 +213,7 @@ void BrowsingPreferences::ShowState(const BMessage& state)
     bool value = false;
     for (auto [name, box] : { std::pair { "caret_browsing", fCaretBrowsing }, std::pair { "reduce_motion", fReduceMotion },
             std::pair { "increase_contrast", fIncreaseContrast }, std::pair { "unload_when_memory_is_low", fUnload },
-            std::pair { "override_colors", fOverrideColors } })
+            std::pair { "override_colors", fOverrideColors }, std::pair { "record_download_origin", fDownloadOrigin } })
         if (state.FindBool(name, &value) == B_OK) box->SetValue(value ? B_CONTROL_ON : B_CONTROL_OFF);
     int32 size = 0;
     if (state.FindInt32("minimum_font_size", &size) == B_OK)
@@ -210,9 +228,9 @@ void BrowsingPreferences::AttachedToWindow()
     for (BView* view : { static_cast<BView*>(fSpelling), static_cast<BView*>(fSavePasswords),
             static_cast<BView*>(fShow), static_cast<BView*>(fRemove), static_cast<BView*>(fCaretBrowsing),
             static_cast<BView*>(fReduceMotion), static_cast<BView*>(fIncreaseContrast), static_cast<BView*>(fOverrideColors),
-            static_cast<BView*>(fUnload) })
+            static_cast<BView*>(fUnload), static_cast<BView*>(fDownloadOrigin) })
         if (auto* control = dynamic_cast<BControl*>(view)) control->SetTarget(this);
-    for (const char* name : { "import-passwords", "export-passwords" })
+    for (const char* name : { "import-passwords", "export-passwords", "primary-password", "check-passwords" })
         if (auto* button = dynamic_cast<BButton*>(FindView(name))) button->SetTarget(this);
     fAutoplay->Menu()->SetTargetForItems(this);
     fSpellingLanguage->Menu()->SetTargetForItems(this);
@@ -351,11 +369,116 @@ void BrowsingPreferences::MessageReceived(BMessage* message)
                 "\u201cSummit passkeys\u201d) and is never shown.").c_str(), "OK"))->Go(nullptr);
             return;
         }
-        if (auto account = selected())
-            (new BAlert("Saved password — Summit", ("Site: " + account->origin + "\nAccount: " + account->username
-                + "\nPassword: " + account->password).c_str(), "OK"))->Go(nullptr);
+        // Shown only after the user is confirmed (#421): fingerprint or
+        // primary password.
+        if (auto* row = fAccounts->CurrentSelection(); row && !selectedPasskey()) {
+            BMessage allowed(showAllowed);
+            allowed.AddPointer("row", row);
+            vault::RunWhenAllowed(BMessenger(this), allowed, BMessage(), "show a saved password", true);
+        }
         return;
     }
+    case showAllowed: {
+        if (fAccounts->CurrentSelection() != message->GetPointer("row", nullptr)) return;
+        if (auto account = selected()) {
+            (new BAlert("Saved password — Summit", ("Site: " + account->origin + "\nAccount: " + account->username
+                + "\nPassword: " + (account->locked ? std::string("(locked)") : account->password)).c_str(), "OK"))->Go(nullptr);
+            std::fill(account->password.begin(), account->password.end(), '\0');
+        }
+        return;
+    }
+    case primaryPassword: vault::ShowPrimaryPasswordWindow(); return;
+    case checkPasswords: {
+        // Password health (#423): weak and reused passwords are found here;
+        // the breach check asks Have I Been Pwned, only when the user says so.
+        const int32 answer = (new BAlert("Check passwords — Summit", "Summit looks for weak and reused passwords on this "
+            "computer.\n\nIt can also check them against passwords known from data breaches with Have I Been Pwned "
+            "(haveibeenpwned.com): only the first 5 characters of each password's SHA-1 hash are sent, never the password "
+            "or the site.", "Cancel", "Check Here Only", "Also Check Breaches", B_WIDTH_AS_USUAL, B_IDEA_ALERT))->Go();
+        if (answer < 1) return;
+        BMessage allowed(checkAllowed);
+        allowed.AddBool("breaches", answer == 2);
+        vault::RunWhenAllowed(BMessenger(this), allowed, BMessage(), "check your saved passwords", false);
+        return;
+    }
+    case checkAllowed: {
+        std::thread([target = BMessenger(this), breaches = message->GetBool("breaches", false)] {
+            auto accounts = PasswordStore::Accounts();
+            std::map<std::string, std::vector<std::string>> byPassword;
+            std::vector<std::string> weak;
+            for (const auto& account : accounts) {
+                if (account.locked || account.password.empty()) continue;
+                const std::string label = (account.origin.starts_with("https://") ? account.origin.substr(8) : account.origin)
+                    + (account.username.empty() ? "" : " (" + account.username + ")");
+                byPassword[account.password].push_back(label);
+                if (WeakPassword(account.password)) weak.push_back(label);
+            }
+            std::vector<std::string> reused, breached;
+            std::string error;
+            for (const auto& [password, labels] : byPassword) {
+                if (labels.size() > 1)
+                    for (const auto& label : labels) reused.push_back(label);
+                if (!breaches || !error.empty()) continue;
+                unsigned char digest[SHA_DIGEST_LENGTH];
+                SHA1(reinterpret_cast<const unsigned char*>(password.data()), password.size(), digest);
+                static constexpr char hex[] = "0123456789ABCDEF";
+                std::string sha1;
+                for (unsigned char byte : digest) { sha1 += hex[byte >> 4]; sha1 += hex[byte & 15]; }
+                const std::string url = "https://api.pwnedpasswords.com/range/" + sha1.substr(0, 5);
+                std::string body;
+                CURL* curl = curl_easy_init();
+                if (!curl) { error = "libcurl did not start"; continue; }
+                curl_slist* headers = curl_slist_append(nullptr, "Add-Padding: true");
+                curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
+                network::ApplyToCurl(curl, url);
+                curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
+                curl_easy_setopt(curl, CURLOPT_USERAGENT, "Summit");
+                curl_easy_setopt(curl, CURLOPT_PROTOCOLS_STR, "https");
+                curl_easy_setopt(curl, CURLOPT_TIMEOUT, 30L);
+                curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
+                curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, +[](char* data, size_t size, size_t count, void* out) {
+                    auto* text = static_cast<std::string*>(out);
+                    if (text->size() < 4 * 1024 * 1024) text->append(data, size * count);
+                    return size * count;
+                });
+                curl_easy_setopt(curl, CURLOPT_WRITEDATA, &body);
+                const CURLcode result = curl_easy_perform(curl);
+                long status = 0;
+                curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status);
+                curl_slist_free_all(headers);
+                curl_easy_cleanup(curl);
+                if (result != CURLE_OK || status != 200) {
+                    error = result != CURLE_OK ? curl_easy_strerror(result) : "the server answered " + std::to_string(status);
+                    continue;
+                }
+                if (const unsigned long count = BreachCount(body, sha1))
+                    for (const auto& label : labels) breached.push_back(label + ", seen " + std::to_string(count) + " times");
+            }
+            for (auto& account : accounts) OPENSSL_cleanse(account.password.data(), account.password.size());
+            std::string text;
+            auto section = [&](const char* title, const std::vector<std::string>& labels) {
+                if (labels.empty()) return;
+                text += std::string(title) + "\n";
+                for (size_t i = 0; i < labels.size() && i < 12; ++i) text += "  \u2022 " + labels[i] + "\n";
+                if (labels.size() > 12) text += "  and " + std::to_string(labels.size() - 12) + " more\n";
+                text += "\n";
+            };
+            section("Found in data breaches (change these first):", breached);
+            section("Used on more than one site:", reused);
+            section("Weak (easy to guess):", weak);
+            if (text.empty()) text = accounts.empty() ? "No passwords are saved." : "No weak or reused passwords were found"
+                + std::string(breaches && error.empty() ? ", and none is known from a data breach." : ".");
+            if (breaches && !error.empty()) text += "\nThe breach check did not finish: " + error + ".";
+            BMessage done(checkDone);
+            done.AddString("text", text.c_str());
+            target.SendMessage(&done);
+        }).detach();
+        return;
+    }
+    case checkDone:
+        (new BAlert("Check passwords — Summit", message->GetString("text", ""), "OK", nullptr, nullptr, B_WIDTH_AS_USUAL,
+            B_INFO_ALERT))->Go(nullptr);
+        return;
     case removeAccount: {
         // A removed passkey cannot sign in again; the site keeps its public
         // key until the account's settings remove it there too.
@@ -364,7 +487,15 @@ void BrowsingPreferences::MessageReceived(BMessage* message)
         ShowAccounts();
         return;
     }
-    case importPasswords: case exportPasswords: {
+    case exportPasswords: {
+        // Warned before anything is written, and the user confirmed (#421).
+        const int32 answer = (new BAlert("Export passwords — Summit", "The file will hold your saved passwords unencrypted: "
+            "anyone and any program that can read it gets them. Keep it safe, and delete it when you no longer need it.",
+            "Cancel", "Export…", nullptr, B_WIDTH_AS_USUAL, B_WARNING_ALERT))->Go();
+        if (answer == 1) vault::RunWhenAllowed(BMessenger(this), BMessage(exportAllowed), BMessage(), "export your saved passwords", true);
+        return;
+    }
+    case importPasswords: case exportAllowed: {
         BMessenger target(this);
         const bool import = message->what == importPasswords;
         BMessage chosen(import ? importChosen : exportChosen);
@@ -394,13 +525,14 @@ void BrowsingPreferences::MessageReceived(BMessage* message)
         if (message->FindRef("directory", &directory) != B_OK || message->FindString("name", &name) != B_OK) return;
         BPath path(&directory);
         path.Append(name);
-        const auto csv = PasswordStore::ExportCSV();
+        auto csv = PasswordStore::ExportCSV();
         BFile file(path.Path(), B_WRITE_ONLY | B_CREATE_FILE | B_ERASE_FILE);
-        if (file.InitCheck() == B_OK && file.Write(csv.data(), csv.size()) == ssize_t(csv.size())) {
-            BNodeInfo(&file).SetType("text/csv");
-            (new BAlert("Export passwords — Summit", "The file holds your passwords unencrypted. Keep it safe, "
-                "and delete it when you no longer need it.", "OK", nullptr, nullptr, B_WIDTH_AS_USUAL, B_WARNING_ALERT))->Go(nullptr);
-        }
+        // Readable by the user only, before anything is in it.
+        const bool written = file.InitCheck() == B_OK && file.SetPermissions(0600) == B_OK
+            && file.Write(csv.data(), csv.size()) == ssize_t(csv.size());
+        std::fill(csv.begin(), csv.end(), '\0');
+        if (written) BNodeInfo(&file).SetType("text/csv");
+        else (new BAlert("Export passwords — Summit", "The file could not be written.", "OK"))->Go(nullptr);
         return;
     }
     }

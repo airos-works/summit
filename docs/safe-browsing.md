@@ -18,8 +18,8 @@ Chrome and Firefox (Google Safe Browsing) do.
 
 ## The lists
 
-Downloaded in the background every 4 hours (conditional requests: an
-unchanged list costs one request), 10 seconds after the first start, and kept
+Brought up to date in the background every hour (#435; conditional requests:
+an unchanged list costs one small request), 10 seconds after the first start, and kept
 in the profile's `SafeBrowsing` folder. Nothing about the pages visited leaves
 the computer.
 
@@ -63,10 +63,21 @@ Not used, as checked on 1 November 2026:
 - The engine (`BWebKitSetNavigationCheck`, `B_WEBKIT_HAS_NAVIGATION_CHECK` in
   `WebKitView.h`) asks the browser about every main-frame http(s)
   navigation and each of its server redirects in
-  `decidePolicyForNavigationAction`, before the request is made. A listed one
-  is ignored and the view's target gets `B_WEBKIT_NAVIGATION_BLOCKED`
-  ("url", "reason", "source_url", "redirect"); the window shows the warning
+  `decidePolicyForNavigationAction`, before the request is made, and (#435)
+  every frame's too. A listed one is ignored and the view's target gets
+  `B_WEBKIT_NAVIGATION_BLOCKED` ("url", "reason", "source_url", "redirect",
+  "frame"); the window shows the warning for a page and a notice for a frame
   (`src/ui/BrowserWindowSafeBrowsing.cpp`).
+- Downloads (#435): a download whose address is listed is cancelled when it
+  starts, with a notice. Pages, frames and downloads stopped are counted in
+  the Privacy Report ("Dangerous sites and downloads stopped").
+- Not done (#435): subresources (scripts, images) are not checked, and the
+  phishing list is by domain, so a phishing page on a shared host
+  (sites.google.com, pages.dev) is missed. Closing that gap needs a URL-level
+  hash-prefix service: Google Safe Browsing v5 through an Oblivious HTTP relay
+  (what Chrome's standard protection does) needs a Google API key and a relay
+  operator, which the owner must arrange. Summit's look-alike notice (#423,
+  docs/saved-passwords.md) covers part of it locally.
 - With an engine without the check, the window stops a listed page when the
   tab's state first names it (before it commits) and shows the same warning.
 

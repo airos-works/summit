@@ -322,12 +322,14 @@ it. The private key is never shown or exported.
   computed; those copies are cleared (`OPENSSL_cleanse`). Web processes never
   see them: they get the public key, the attestation, signatures and PRF
   outputs.
-- The key store is what protects them at rest, exactly as for Summit's saved
-  passwords (#67). Haiku's keystore_server does not encrypt keyrings yet (its
-  `_EncryptToFlatBuffer` is a TODO), so
-  `~/config/settings/system/keystore/keystore_database` holds them readable to
-  anything running as the user. A keyring unlock password (keystore_server
-  supports one) is the place to add protection; Summit does not set one.
+- At rest they are sealed (#420): the engine hands the private key, PRF
+  secret and large blob to the browser's sealer (`BWebKitSetSecretSealer`),
+  which encrypts them with the vault key that also protects saved passwords
+  and cards; the record keeps them in its "sealed" field. Haiku's
+  keystore_server does not encrypt its database, so this is what protects
+  them; how much depends on the primary password
+  ([saved passwords](saved-passwords.md)). Passkeys made before #420 are
+  sealed at the next start.
 - Which site may use a passkey is WebKit's RP ID rule, checked in the browser
   process against the frame's real origin (a web process that lies about its
   frame's origin is marked invalid).

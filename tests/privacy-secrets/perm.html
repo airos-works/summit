@@ -1,0 +1,3 @@
+<!doctype html><meta charset="utf-8"><title>Permission</title>
+<button id="ask" onclick="navigator.geolocation.getCurrentPosition(p=>document.title='granted',e=>document.title='denied:'+e.code)">Ask</button>
+<script>if (location.hash=='#auto') setTimeout(()=>document.getElementById('ask').click(), 100);</script>

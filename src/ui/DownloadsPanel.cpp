@@ -1,4 +1,9 @@
 #include "DownloadsPanel.h"
+#include "core/Address.h"
+#include "core/DownloadText.h"
+#include <sys/stat.h>
+#include <filesystem>
+#include <Node.h>
 #if SUMMIT_MODERN_WEBKIT
 #include "Messages.h"
 #include "Chrome.h"
@@ -478,6 +483,27 @@ void DownloadsPanel::Act(uint32 what, uint64 identifier)
     if (!entry) return;
     switch (what) {
     case kOpenDownload: {
+        // A program, package, script or HTML file (#436): confirmed first,
+        // naming where it came from (its SUMMIT:origin attribute) and
+        // whether it can run (its executable bit).
+        {
+            BNode node(entry->path.c_str());
+            BString origin;
+            node.ReadAttrString("SUMMIT:origin", &origin);
+            struct stat info {};
+            const bool executable = node.GetStat(&info) == B_OK && S_ISREG(info.st_mode) && (info.st_mode & 0111);
+            const std::string name = std::filesystem::path(entry->path).filename().string();
+            if (!fTor && (RiskyToOpen(name) || executable)) {
+                const std::string from = origin.Length() ? "It was downloaded from " + DisplayText(origin.String(), 120) + ".\n\n"
+                    : std::string();
+                auto* alert = new BAlert("Open Download", ("\u201c" + DisplayText(name, 80) + "\u201d can run programs or "
+                    "change your system when it is opened (a program, package, script or web page).\n\n" + from
+                    + "Open it only if you trust where it came from.").c_str(),
+                    "Cancel", "Open", nullptr, B_WIDTH_AS_USUAL, B_WARNING_ALERT);
+                alert->SetShortcut(0, B_ESCAPE);
+                if (alert->Go() != 1) return;
+            }
+        }
         if (fTor) {
             auto* alert = new BAlert("Open Download",
                 "Another application opens this file outside Tor. If the file loads anything from the internet (a "

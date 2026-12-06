@@ -11,6 +11,7 @@
 #include "core/Address.h"
 #include "FeatureMessages.h"
 #include "PasswordStore.h"
+#include "SecretVault.h"
 #include "SharedProfile.h"
 #include "core/ExtensionPrivacy.h"
 #include "core/Profile.h"
@@ -290,6 +291,26 @@ void BrowserWindow::PasskeyRequested(const BMessage& message)
         return;
     }
     const bool create = message.GetBool("create", false);
+    if (message.GetBool("vault_cancelled", false)) {
+        BWebKitView::AnswerPasskeyRequest(identifier, -1);
+        return;
+    }
+    // Passkey secrets are sealed (#420): with the primary password not yet
+    // given, it is asked for first, then the request goes on. A passkey
+    // offered in the sign-in field asks when one is chosen; a silent create
+    // is declined.
+    if (vault::Locked() && !message.GetBool("vault_asked", false) && !message.GetBool("conditional", false)) {
+        BMessage then(message), cancelled(message);
+        then.AddBool("vault_asked", true);
+        cancelled.AddBool("vault_cancelled", true);
+        vault::RunWhenAllowed(BMessenger(this), then, cancelled, (create ? "create a passkey for " : "sign in with a passkey to ")
+            + PromptDisplayText(message.GetString("rp_id", ""), 80), false);
+        return;
+    }
+    if (create && message.GetBool("conditional", false) && vault::Locked()) {
+        BWebKitView::AnswerPasskeyRequest(identifier, -1);
+        return;
+    }
     if (create && message.GetBool("conditional", false)) {
         ConditionalCreateRequested(*tab, identifier, message);
         return;
@@ -624,6 +645,14 @@ void BrowserWindow::ConditionalPasskeyChosen(const BMessage& message)
     std::fprintf(stderr, "Summit: passkey %d chosen in the sign-in field (request %llu)\n", static_cast<int>(account),
         static_cast<unsigned long long>(identifier));
     ClosePasskeyAutofill();
+    // Sealed passkey secrets (#420): the primary password first, then the
+    // choice again.
+    if (vault::Locked() && !message.GetBool("vault_asked", false)) {
+        BMessage then(message);
+        then.AddBool("vault_asked", true);
+        vault::RunWhenAllowed(BMessenger(this), then, BMessage(), "sign in to " + PromptDisplayText(found->site, 80) + " with a passkey", false);
+        return;
+    }
     // A finger the reader knows confirms the choice, in the system's
     // fingerprint window (there is no sheet here); the page waits on. Without
     // a reader, or when it cannot be asked, the choice is the confirmation.

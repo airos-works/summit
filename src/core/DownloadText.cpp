@@ -1,4 +1,5 @@
 #include "DownloadText.h"
+#include <cctype>
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -32,6 +33,22 @@ std::string Plural(long count, const char* singular)
 {
     return std::to_string(count) + " " + singular + (count == 1 ? "" : "s");
 }
+}
+
+bool RiskyToOpen(const std::string& filename)
+{
+    const size_t dot = filename.rfind('.');
+    if (dot == std::string::npos || dot + 1 >= filename.size()) return false;
+    std::string extension = filename.substr(dot + 1);
+    for (auto& character : extension) character = static_cast<char>(std::tolower(static_cast<unsigned char>(character)));
+    static const char* const risky[] = {
+        "hpkg", "pkg", "deb", "rpm", "apk", "appimage", "flatpak", "snap", "msi", "exe", "com", "bat", "cmd", "scr", "ps1", "vbs",
+        "jar", "sh", "bash", "zsh", "csh", "ksh", "fish", "command", "py", "pyw", "pl", "rb", "php", "lua", "tcl", "js", "mjs",
+        "html", "htm", "xhtml", "shtml", "mht", "mhtml", "svg", "xml", "hta", "desktop", "url", "webloc", "lnk", "dmg", "run", "bin",
+    };
+    for (const char* known : risky)
+        if (extension == known) return true;
+    return false;
 }
 
 std::string FormatByteSize(uint64_t bytes)
