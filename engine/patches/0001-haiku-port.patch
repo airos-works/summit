@@ -7259,7 +7259,7 @@ index 8ed9f8928808fe52763fa80860d7225c98d70cde..ea5ee216fe1556bf48fdf015f1f42f44
      $(WebCore)/Modules/mediastream/RTCRtpParameters.idl \
      $(WebCore)/Modules/mediastream/RTCRtpReceiver.idl \
 diff --git a/Source/WebCore/Headers.cmake b/Source/WebCore/Headers.cmake
-index 2da660923977168498c60c51ea120a2ff8350ded..9f7c70d97ebb11ebc08b091800ae3fa8f7c219a5 100644
+index 2da660923977168498c60c51ea120a2ff8350ded..d587a6b2549c996e77e12b5f073de24f460624c3 100644
 --- a/Source/WebCore/Headers.cmake
 +++ b/Source/WebCore/Headers.cmake
 @@ -466,6 +466,7 @@ set(WebCore_PRIVATE_FRAMEWORK_HEADERS
@@ -7280,7 +7280,15 @@ index 2da660923977168498c60c51ea120a2ff8350ded..9f7c70d97ebb11ebc08b091800ae3fa8
      Modules/speech/SpeechRecognitionCaptureSource.h
      Modules/speech/SpeechRecognitionCaptureSourceImpl.h
      Modules/speech/SpeechRecognitionConnection.h
-@@ -905,6 +909,7 @@ set(WebCore_PRIVATE_FRAMEWORK_HEADERS
+@@ -811,6 +815,7 @@ set(WebCore_PRIVATE_FRAMEWORK_HEADERS
+     bindings/js/CachedModuleScriptLoader.h
+     bindings/js/CachedScriptFetcher.h
+     bindings/js/CommonVM.h
++    bindings/js/ScriptBytecodeCacheStore.h
+     bindings/js/DOMWrapperWorld.h
+     bindings/js/ExceptionDetails.h
+     bindings/js/GarbageCollectionController.h
+@@ -905,6 +910,7 @@ set(WebCore_PRIVATE_FRAMEWORK_HEADERS
      contentextensions/ContentExtensionRule.h
      contentextensions/ContentExtensionStringSerialization.h
      contentextensions/ContentExtensionStyleSheet.h
@@ -7288,7 +7296,7 @@ index 2da660923977168498c60c51ea120a2ff8350ded..9f7c70d97ebb11ebc08b091800ae3fa8
      contentextensions/ContentExtensionsBackend.h
      contentextensions/ContentExtensionsDebugging.h
      contentextensions/ContentRuleListBlockedLoadInfo.h
-@@ -2153,6 +2158,7 @@ set(WebCore_PRIVATE_FRAMEWORK_HEADERS
+@@ -2153,6 +2159,7 @@ set(WebCore_PRIVATE_FRAMEWORK_HEADERS
      platform/ContextMenu.h
      platform/ContextMenuItem.h
      platform/Cookie.h
@@ -7296,7 +7304,7 @@ index 2da660923977168498c60c51ea120a2ff8350ded..9f7c70d97ebb11ebc08b091800ae3fa8
      platform/CountedUserActivity.h
      platform/Cursor.h
      platform/DataListSuggestionPicker.h
-@@ -2852,6 +2858,7 @@ set(WebCore_PRIVATE_FRAMEWORK_HEADERS
+@@ -2852,6 +2859,7 @@ set(WebCore_PRIVATE_FRAMEWORK_HEADERS
      platform/mediastream/RTCPeerConnectionHandlerClient.h
      platform/mediastream/RTCPriorityType.h
      platform/mediastream/RTCRtpCapabilities.h
@@ -7304,7 +7312,7 @@ index 2da660923977168498c60c51ea120a2ff8350ded..9f7c70d97ebb11ebc08b091800ae3fa8
      platform/mediastream/RealtimeIncomingVideoSource.h
      platform/mediastream/RealtimeMediaSource.h
      platform/mediastream/RealtimeMediaSourceCapabilities.h
-@@ -2876,6 +2883,8 @@ set(WebCore_PRIVATE_FRAMEWORK_HEADERS
+@@ -2876,6 +2884,8 @@ set(WebCore_PRIVATE_FRAMEWORK_HEADERS
      platform/mediastream/libwebrtc/LibWebRTCVideoFrameUtilities.h
      platform/mediastream/libwebrtc/VideoFrameLibWebRTC.h
  
@@ -21872,6 +21880,45 @@ index 7dd56f94de69f35759bf020adc813dcc61c7df25..1668375ea5c20003a4c1a37a9c55a9f0
  };
  
  } // WebCore
+diff --git a/Source/WebCore/Modules/webaudio/DefaultAudioDestinationNode.cpp b/Source/WebCore/Modules/webaudio/DefaultAudioDestinationNode.cpp
+index 4795877e7a5f12ee0c62eeb6084a237be96c6e5d..8cbd79735e631225f56a41aa88816f523872c4a7 100644
+--- a/Source/WebCore/Modules/webaudio/DefaultAudioDestinationNode.cpp
++++ b/Source/WebCore/Modules/webaudio/DefaultAudioDestinationNode.cpp
+@@ -29,6 +29,7 @@
+ 
+ #include "DefaultAudioDestinationNode.h"
+ 
++#include "AdvancedPrivacyProtections.h"
+ #include "AudioContext.h"
+ #include "AudioDestination.h"
+ #include "AudioNodeInput.h"
+@@ -52,8 +53,26 @@ namespace WebCore {
+ 
+ WTF_MAKE_TZONE_ALLOCATED_IMPL(DefaultAudioDestinationNode);
+ 
++#if USE(SUMMIT)
++// Fingerprinting protection: the output device's own rate (192 kHz on some
++// sound cards) tells machines apart, so a protected page's context runs at the
++// commonest rate, 48 kHz, unless the page asks for one; the destination
++// resamples to the device (AudioDestinationResampler).
++static float defaultSampleRateSummit(AudioContext& context)
++{
++    RefPtr scriptExecutionContext = context.scriptExecutionContext();
++    if (scriptExecutionContext && scriptExecutionContext->advancedPrivacyProtections().contains(AdvancedPrivacyProtections::FingerprintingProtections))
++        return 48000;
++    return AudioDestination::hardwareSampleRate();
++}
++#endif
++
+ DefaultAudioDestinationNode::DefaultAudioDestinationNode(AudioContext& context, std::optional<float> sampleRate)
++#if USE(SUMMIT)
++    : AudioDestinationNode(context, sampleRate.value_or(defaultSampleRateSummit(context)))
++#else
+     : AudioDestinationNode(context, sampleRate.value_or(AudioDestination::hardwareSampleRate()))
++#endif
+ {
+     ASSERT(BaseAudioContext::isSupportedSampleRate(AudioDestination::hardwareSampleRate()));
+     initializeDefaultNodeOptions(2, ChannelCountMode::Explicit, ChannelInterpretation::Speakers);
 diff --git a/Source/WebCore/Modules/webaudio/MediaStreamAudioSource.cpp b/Source/WebCore/Modules/webaudio/MediaStreamAudioSource.cpp
 index 75c1c3a44c13404d144e2e1ef184529b2ed77939..678f80ebb34ec5e16c8e69db8293f5526ddaea54 100644
 --- a/Source/WebCore/Modules/webaudio/MediaStreamAudioSource.cpp
@@ -27629,10 +27676,20 @@ index 26a342781ab495b1d72a8f0dcf795ec23c6b9f96..fabb19a4075807b3211272992b365cb3
      request.setCharset(m_charset);
      request.setInternalPriority(WTF::move(resourceLoadPriority));
 diff --git a/Source/WebCore/bindings/js/CachedScriptSourceProvider.h b/Source/WebCore/bindings/js/CachedScriptSourceProvider.h
-index 6b884b257953dc67da8f86ca346e3b761200754c..d762cb1a4b87fff95283c99296d34539b50b275c 100644
+index 6b884b257953dc67da8f86ca346e3b761200754c..e46a793536488fba63653ef489808f67498d3678 100644
 --- a/Source/WebCore/bindings/js/CachedScriptSourceProvider.h
 +++ b/Source/WebCore/bindings/js/CachedScriptSourceProvider.h
-@@ -40,6 +40,9 @@ public:
+@@ -30,6 +30,9 @@
+ #include "CachedScript.h"
+ #include "CachedScriptFetcher.h"
+ #include <JavaScriptCore/SourceProvider.h>
++#if USE(SUMMIT)
++#include "RegistrableDomain.h"
++#endif
+ 
+ namespace WebCore {
+ 
+@@ -40,6 +43,9 @@ public:
  
      virtual ~CachedScriptSourceProvider()
      {
@@ -27642,7 +27699,7 @@ index 6b884b257953dc67da8f86ca346e3b761200754c..d762cb1a4b87fff95283c99296d34539
          protect(m_cachedScript)->removeClient(*this);
      }
  
-@@ -56,7 +59,32 @@ public:
+@@ -56,7 +62,36 @@ public:
          SUPPRESS_UNCOUNTED_ARG m_cachedScript->withScriptConcurrently(isModuleType() ? CachedScript::ShouldDecodeAsUTF8Only::Yes : CachedScript::ShouldDecodeAsUTF8Only::No, function);
      }
  
@@ -27657,7 +27714,11 @@ index 6b884b257953dc67da8f86ca346e3b761200754c..d762cb1a4b87fff95283c99296d34539
  private:
 +#if USE(SUMMIT)
 +    struct PendingFunctionsHaiku;
-+    String bytecodeCachePathHaiku() const;
++    struct BytecodeCacheKeyHaiku {
++        RegistrableDomain site;
++        String name;
++    };
++    std::optional<BytecodeCacheKeyHaiku> bytecodeCacheKeyHaiku() const;
 +    void scheduleBytecodeCommitHaiku() const;
 +    bool encodePendingFunctionsHaiku(double budgetMilliseconds) const;
 +    void commitStepHaiku() const;
@@ -27677,10 +27738,10 @@ index 6b884b257953dc67da8f86ca346e3b761200754c..d762cb1a4b87fff95283c99296d34539
          , m_cachedScript(cachedScript)
 diff --git a/Source/WebCore/bindings/js/CachedScriptSourceProviderHaiku.cpp b/Source/WebCore/bindings/js/CachedScriptSourceProviderHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..d8b7ff889ae75ea3109cd3eff0e307c39d87b9ee
+index 0000000000000000000000000000000000000000..e979d1ba919b0e2071416bff7c0bbabb2258e8d0
 --- /dev/null
 +++ b/Source/WebCore/bindings/js/CachedScriptSourceProviderHaiku.cpp
-@@ -0,0 +1,461 @@
+@@ -0,0 +1,345 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +#include "config.h"
 +#include "CachedScriptSourceProvider.h"
@@ -27689,10 +27750,10 @@ index 0000000000000000000000000000000000000000..d8b7ff889ae75ea3109cd3eff0e307c3
 +
 +#include "CommonVM.h"
 +#include "RegistrableDomain.h"
++#include "ScriptBytecodeCacheStore.h"
 +#include <JavaScriptCore/BytecodeCacheError.h>
 +#include <JavaScriptCore/CachedBytecode.h>
 +#include <JavaScriptCore/CachedTypes.h>
-+#include <JavaScriptCore/JSCBytecodeCacheVersion.h>
 +#include <JavaScriptCore/StrongInlines.h>
 +#include <JavaScriptCore/UnlinkedFunctionCodeBlock.h>
 +#include <JavaScriptCore/UnlinkedFunctionExecutable.h>
@@ -27702,11 +27763,9 @@ index 0000000000000000000000000000000000000000..d8b7ff889ae75ea3109cd3eff0e307c3
 +#include <cstdlib>
 +#include <cstring>
 +#include <ctime>
-+#include <dlfcn.h>
 +#include <fcntl.h>
 +#include <sys/stat.h>
 +#include <unistd.h>
-+#include <utime.h>
 +#include <wtf/Deque.h>
 +#include <wtf/FileHandle.h>
 +#include <wtf/FileSystem.h>
@@ -27718,7 +27777,6 @@ index 0000000000000000000000000000000000000000..d8b7ff889ae75ea3109cd3eff0e307c3
 +#include <wtf/SetForScope.h>
 +#include <wtf/StdLibExtras.h>
 +#include <wtf/Threading.h>
-+#include <wtf/WorkQueue.h>
 +#include <wtf/text/MakeString.h>
 +
 +// A site's scripts are compiled again on every visit: parsed in full once to
@@ -27730,10 +27788,14 @@ index 0000000000000000000000000000000000000000..d8b7ff889ae75ea3109cd3eff0e307c3
 +// jsc shell uses it through its own SourceProvider; here the scripts a page
 +// loads do the same.
 +//
-+// The directory comes from the browser (WEBKIT_HAIKU_BYTECODE_CACHE, set for
-+// the persistent profile by WebViewContextHaiku); private sessions keep
-+// nothing. SUMMIT_BYTECODE_CACHE=0 turns it off and
-+// SUMMIT_BYTECODE_CACHE_TRACE=1 reports each load and write.
++// The network process owns the files (WebKit's SummitBytecodeCache.cpp, set
++// up by setScriptBytecodeCacheStore): a web process gets a read-only descriptor of
++// its site's file and sends what it compiled back, so a compromised web
++// process cannot plant bytecode for another site (summit#461). The directory
++// comes from the browser (WEBKIT_HAIKU_BYTECODE_CACHE, set for the persistent
++// profile by WebViewContextHaiku); private sessions keep nothing.
++// SUMMIT_BYTECODE_CACHE=0 turns it off and SUMMIT_BYTECODE_CACHE_TRACE=1
++// reports each load and write.
 +//
 +// Each top-level site has a folder of its own per session (container),
 +// "<site>-<session>" (summit#461), as Chrome keys its code cache: a site
@@ -27762,8 +27824,6 @@ index 0000000000000000000000000000000000000000..d8b7ff889ae75ea3109cd3eff0e307c3
 +// The program and the functions compiled in its first seconds are written
 +// once, this long after the script first ran.
 +static constexpr Seconds commitDelayHaiku = 5_s;
-+static constexpr uint64_t directoryLimitHaiku = 320 * MB;
-+static constexpr uint64_t directoryTargetHaiku = 240 * MB;
 +
 +static bool traceHaiku()
 +{
@@ -27774,111 +27834,35 @@ index 0000000000000000000000000000000000000000..d8b7ff889ae75ea3109cd3eff0e307c3
 +    return trace;
 +}
 +
-+// Oldest files first, until the directory is under its target; other
-+// builds' directories go whole. Once per process, well after it starts.
-+static void pruneDirectoriesHaiku(const String& base, const String& current)
++static std::optional<ScriptBytecodeCacheStore>& storeHaiku()
 +{
-+    Thread::create("Bytecode cache pruning"_s, [base = base.isolatedCopy(), current = current.isolatedCopy()] {
-+        sleep(30_s);
-+        for (auto& name : FileSystem::listDirectory(base)) {
-+            auto path = FileSystem::pathByAppendingComponent(base, name);
-+            if (path != current && FileSystem::fileType(path) == FileSystem::FileType::Directory)
-+                FileSystem::deleteNonEmptyDirectory(path);
-+        }
-+        struct Entry {
-+            UTF8CString path;
-+            uint64_t size;
-+            time_t time;
-+        };
-+        Vector<Entry> entries;
-+        uint64_t total = 0;
-+        time_t now = time(nullptr);
-+        for (auto& siteName : FileSystem::listDirectory(current)) {
-+            auto site = FileSystem::pathByAppendingComponent(current, siteName);
-+            // Files of builds before the site folders (summit#461).
-+            if (FileSystem::fileType(site) != FileSystem::FileType::Directory) {
-+                FileSystem::deleteFile(site);
-+                continue;
-+            }
-+            unsigned files = 0;
-+            for (auto& name : FileSystem::listDirectory(site)) {
-+                auto path = makeUTF8CString(FileSystem::pathByAppendingComponent(site, name));
-+                struct stat info;
-+                if (stat(path.legacyCStringPointer(), &info) || !S_ISREG(info.st_mode))
-+                    continue;
-+                ++files;
-+                // A write that never finished.
-+                if (name.endsWith(".tmp"_s)) {
-+                    if (now - info.st_mtime > 60)
-+                        unlink(path.legacyCStringPointer());
-+                    continue;
-+                }
-+                entries.append({ WTF::move(path), static_cast<uint64_t>(info.st_size), info.st_mtime });
-+                total += info.st_size;
-+            }
-+            if (!files)
-+                FileSystem::deleteEmptyDirectory(site);
-+        }
-+        if (total <= directoryLimitHaiku)
-+            return;
-+        std::sort(entries.begin(), entries.end(), [](auto& a, auto& b) { return a.time < b.time; });
-+        for (auto& entry : entries) {
-+            if (total <= directoryTargetHaiku)
-+                break;
-+            if (!unlink(entry.path.legacyCStringPointer()))
-+                total -= entry.size;
-+        }
-+    }, ThreadType::Unknown, ThreadQOS::Background)->detach();
++    static NeverDestroyed<std::optional<ScriptBytecodeCacheStore>> store;
++    return store.get();
 +}
 +
-+// Cached bytecode can only be read by the JavaScriptCore that wrote it. Its
-+// own check (computeJSCBytecodeCacheVersion()) uses the library's build ID,
-+// which these libraries do not have, so the library's size and time name
-+// the directory as well.
-+static const String& directoryHaiku()
++void setScriptBytecodeCacheStore(ScriptBytecodeCacheStore&& store)
 +{
-+    static NeverDestroyed<String> directory = [] -> String {
-+        const char* base = getenv("WEBKIT_HAIKU_BYTECODE_CACHE");
-+        if (!base || *base != '/')
-+            return { };
-+        if (const char* setting = getenv("SUMMIT_BYTECODE_CACHE"); setting && !strcmp(setting, "0"))
-+            return { };
-+        Dl_info info { };
-+        struct stat library;
-+        if (!dladdr(reinterpret_cast<void*>(&JSC::computeJSCBytecodeCacheVersion), &info) || !info.dli_fname || stat(info.dli_fname, &library))
-+            return { };
-+        uint64_t key = (static_cast<uint64_t>(JSC::computeJSCBytecodeCacheVersion()) << 32)
-+            ^ static_cast<uint64_t>(library.st_size) ^ (static_cast<uint64_t>(library.st_mtime) << 24);
-+        auto baseDirectory = String::fromUTF8(base);
-+        auto directory = FileSystem::pathByAppendingComponent(baseDirectory, makeString(hex(key, 16)));
-+        if (!FileSystem::makeAllDirectories(directory))
-+            return { };
-+        pruneDirectoriesHaiku(baseDirectory, directory);
-+        return directory;
-+    }();
-+    return directory.get();
++    storeHaiku() = WTF::move(store);
 +}
 +
-+String CachedScriptSourceProvider::bytecodeCachePathHaiku() const
++auto CachedScriptSourceProvider::bytecodeCacheKeyHaiku() const -> std::optional<BytecodeCacheKeyHaiku>
 +{
-+    auto& directory = directoryHaiku();
-+    if (directory.isNull())
-+        return { };
++    if (!storeHaiku())
++        return std::nullopt;
 +    // JavaScriptCore encodes programs and modules only.
 +    if (sourceType() != JSC::SourceProviderSourceType::Program && sourceType() != JSC::SourceProviderSourceType::Module)
-+        return { };
++        return std::nullopt;
 +    if (m_cachedScript->sessionID().isEphemeral())
-+        return { };
++        return std::nullopt;
 +    unsigned length = source().length();
 +    if (length < minimumSourceLengthHaiku)
-+        return { };
++        return std::nullopt;
 +    // The top-level site the script was loaded for; none (a file or data
 +    // page): nothing kept.
 +    RegistrableDomain site { m_cachedScript->resourceRequest().firstPartyForCookies() };
 +    if (site.isEmpty() || site.string().contains('/') || site.string().startsWith('.'))
-+        return { };
-+    auto siteDirectory = FileSystem::pathByAppendingComponent(directory, makeString(site.string(), '-', hex(m_cachedScript->sessionID().toUInt64())));
-+    return FileSystem::pathByAppendingComponent(siteDirectory, makeString(hex(hash(), 8), '-', hex(length, 8), isModuleType() ? ".module"_s : ".script"_s));
++        return std::nullopt;
++    return BytecodeCacheKeyHaiku { WTF::move(site), makeString(hex(hash(), 8), '-', hex(length, 8), isModuleType() ? ".module"_s : ".script"_s) };
 +}
 +
 +RefPtr<JSC::CachedBytecode> CachedScriptSourceProvider::cachedBytecode() const
@@ -27886,19 +27870,17 @@ index 0000000000000000000000000000000000000000..d8b7ff889ae75ea3109cd3eff0e307c3
 +    if (m_triedBytecodeLoadHaiku)
 +        return m_cachedBytecodeHaiku;
 +    m_triedBytecodeLoadHaiku = true;
-+    auto path = bytecodeCachePathHaiku();
-+    if (path.isNull())
++    auto key = bytecodeCacheKeyHaiku();
++    if (!key)
 +        return nullptr;
-+    auto handle = FileSystem::openFile(path, FileSystem::FileOpenMode::Read);
-+    if (!handle)
++    auto handle = storeHaiku()->open(key->site, key->name);
++    if (!handle || !*handle)
 +        return nullptr;
-+    auto data = handle.map(FileSystem::MappedFileMode::Private);
++    auto data = handle->map(FileSystem::MappedFileMode::Private);
 +    if (!data || !data->size())
 +        return nullptr;
 +    m_cachedBytecodeFileSizeHaiku = data->size();
 +    m_cachedBytecodeHaiku = JSC::CachedBytecode::create(WTF::move(*data));
-+    // Recently used, for pruning.
-+    utime(makeUTF8CString(path).legacyCStringPointer(), nullptr);
 +    if (traceHaiku())
 +        fprintf(stderr, "bytecode cache: read %zu bytes for %s\n", m_cachedBytecodeFileSizeHaiku, makeUTF8CString(sourceURL()).legacyCStringPointer());
 +    scheduleBytecodeCommitHaiku();
@@ -27912,7 +27894,7 @@ index 0000000000000000000000000000000000000000..d8b7ff889ae75ea3109cd3eff0e307c3
 +    m_triedBytecodeLoadHaiku = true;
 +    m_cachedBytecodeHaiku = nullptr;
 +    m_cachedBytecodeFileSizeHaiku = 0;
-+    if (bytecodeCachePathHaiku().isNull())
++    if (!bytecodeCacheKeyHaiku())
 +        return;
 +    auto start = MonotonicTime::now();
 +    auto update = generator();
@@ -27970,26 +27952,6 @@ index 0000000000000000000000000000000000000000..d8b7ff889ae75ea3109cd3eff0e307c3
 +void CachedScriptSourceProvider::discardPendingBytecodeHaiku()
 +{
 +    delete std::exchange(m_pendingFunctionsHaiku, nullptr);
-+}
-+
-+static bool writeAllHaiku(int fd, std::span<const uint8_t> data)
-+{
-+    while (!data.empty()) {
-+        ssize_t written = write(fd, data.data(), data.size());
-+        if (written <= 0)
-+            return false;
-+        data = data.subspan(written);
-+    }
-+    return true;
-+}
-+
-+// Writes go to a thread of their own: the file is synced before it replaces
-+// the old one, since BFS journals only metadata and after a power cut a
-+// renamed file could hold stale blocks, which JavaScriptCore would decode.
-+static WorkQueue& writerQueueHaiku()
-+{
-+    static NeverDestroyed<Ref<WorkQueue>> queue = WorkQueue::create("Bytecode cache writer"_s, WorkQueue::QOS::Utility);
-+    return queue.get();
 +}
 +
 +// Main thread: providers whose functions are being encoded a few
@@ -28067,18 +28029,15 @@ index 0000000000000000000000000000000000000000..d8b7ff889ae75ea3109cd3eff0e307c3
 +    RefPtr bytecode = std::exchange(m_cachedBytecodeHaiku, nullptr);
 +    if (!bytecode || !bytecode->hasUpdates())
 +        return;
-+    auto path = bytecodeCachePathHaiku();
-+    if (path.isNull())
++    auto key = bytecodeCacheKeyHaiku();
++    if (!key)
 +        return;
 +    auto start = MonotonicTime::now();
-+    // Another process may have replaced the file since this one read it.
-+    struct stat current;
-+    if (m_cachedBytecodeFileSizeHaiku && (stat(makeUTF8CString(path).legacyCStringPointer(), &current) || static_cast<size_t>(current.st_size) != m_cachedBytecodeFileSizeHaiku))
-+        return;
 +    // Function updates change the old file's bytes as well as adding to it,
 +    // and processes (this one too) may be decoding from the old file as
-+    // mapped: the whole new file is put together here and written beside the
-+    // old one, then replaces it.
++    // mapped: the whole new file is put together here, and the network
++    // process writes it beside the old one, then replaces it, unless another
++    // process replaced the file since this one read it.
 +    size_t size = bytecode->sizeForUpdate();
 +    // A visit that compiled little that was not in the file already: not
 +    // worth rewriting it (YouTube's is 44 MB, 30 ms to put together).
@@ -28087,8 +28046,10 @@ index 0000000000000000000000000000000000000000..d8b7ff889ae75ea3109cd3eff0e307c3
 +            fprintf(stderr, "bytecode cache: %zu new bytes not written for %s\n", size - m_cachedBytecodeFileSizeHaiku, makeUTF8CString(sourceURL()).legacyCStringPointer());
 +        return;
 +    }
-+    auto data = MallocSpan<uint8_t>::malloc(size);
-+    auto file = data.mutableSpan();
++    RefPtr memory = SharedMemory::allocate(size);
++    if (!memory)
++        return;
++    auto file = memory->mutableSpan();
 +    memcpySpan(file, bytecode->span());
 +    bool fits = true;
 +    bytecode->commitUpdates([&](off_t offset, std::span<const uint8_t> update) {
@@ -28102,23 +28063,7 @@ index 0000000000000000000000000000000000000000..d8b7ff889ae75ea3109cd3eff0e307c3
 +        return;
 +    if (traceHaiku())
 +        fprintf(stderr, "bytecode cache: %zu bytes (%zu read, %zu functions, %.1f ms encoding) ready in %.1f ms for %s\n", size, m_cachedBytecodeFileSizeHaiku, functions, m_encodeMillisecondsHaiku, (MonotonicTime::now() - start).milliseconds(), makeUTF8CString(sourceURL()).legacyCStringPointer());
-+    writerQueueHaiku().dispatch([path = path.isolatedCopy(), data = WTF::move(data)] {
-+        auto start = MonotonicTime::now();
-+        FileSystem::makeAllDirectories(FileSystem::parentPath(path));
-+        auto pathUTF8 = makeUTF8CString(path);
-+        auto temporary = makeUTF8CString(makeString(path, '.', getpid(), ".tmp"_s));
-+        int fd = open(temporary.legacyCStringPointer(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
-+        if (fd < 0)
-+            return;
-+        bool written = writeAllHaiku(fd, data.span()) && !fsync(fd);
-+        close(fd);
-+        if (!written || rename(temporary.legacyCStringPointer(), pathUTF8.legacyCStringPointer())) {
-+            unlink(temporary.legacyCStringPointer());
-+            return;
-+        }
-+        if (traceHaiku())
-+            fprintf(stderr, "bytecode cache: wrote %zu bytes in %.1f ms to %s\n", data.span().size(), (MonotonicTime::now() - start).milliseconds(), pathUTF8.legacyCStringPointer());
-+    });
++    storeHaiku()->write(key->site, key->name, m_cachedBytecodeFileSizeHaiku, memory.releaseNonNull());
 +}
 +
 +void CachedScriptSourceProvider::scheduleBytecodeCommitHaiku() const
@@ -28288,6 +28233,39 @@ index 312fb7c4fe1a7f21b96ec2fe49ea9e2e1d0b5d47..cd47e5943d517ad882ef9926e439d1bd
  }
  
  bool BindingSecurity::shouldAllowAccessToDOMWindow(JSC::JSGlobalObject* lexicalGlobalObject, LocalDOMWindow* target, SecurityReportingOption reportingOption)
+diff --git a/Source/WebCore/bindings/js/ScriptBytecodeCacheStore.h b/Source/WebCore/bindings/js/ScriptBytecodeCacheStore.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..a69347a55557780a08109deff61edc822d487183
+--- /dev/null
++++ b/Source/WebCore/bindings/js/ScriptBytecodeCacheStore.h
+@@ -0,0 +1,27 @@
++/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
++
++#pragma once
++
++#if USE(SUMMIT)
++
++#include <WebCore/RegistrableDomain.h>
++#include <WebCore/SharedMemory.h>
++#include <wtf/FileHandle.h>
++#include <wtf/Function.h>
++
++namespace WebCore {
++
++// Where compiled scripts are kept between visits (CachedScriptSourceProviderHaiku.cpp):
++// the network process owns the files (summit#461; WebKit's SummitBytecodeCache.cpp
++// installs this in web processes). open() gives a read-only file of the site's;
++// write() replaces one when its size is still `replacing` (0 for a new file).
++struct ScriptBytecodeCacheStore {
++    Function<std::optional<FileSystem::FileHandle>(const RegistrableDomain& site, const String& name)> open;
++    Function<void(const RegistrableDomain& site, const String& name, uint64_t replacing, Ref<SharedMemory>&&)> write;
++};
++
++WEBCORE_EXPORT void setScriptBytecodeCacheStore(ScriptBytecodeCacheStore&&);
++
++} // namespace WebCore
++
++#endif
 diff --git a/Source/WebCore/bindings/js/ScriptController.cpp b/Source/WebCore/bindings/js/ScriptController.cpp
 index 58b2959989f8fe0b618f2ca3e1c7f7d404f6bf14..a0957b851e4afe8f912b6d05257abe5cfb2d3cde 100644
 --- a/Source/WebCore/bindings/js/ScriptController.cpp
@@ -130983,10 +130961,17 @@ index be2cb0af1a848dc5be4b412dacb0a22533da318e..a78dcb7808edce40d10c2125848afc46
  
  } // namespace WebKit
 diff --git a/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.cpp b/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.cpp
-index 26148b80c1fc311511f16c5a92de4f3b2cc5a577..ffd32fca76a49d93185b8787c46b5eb5b729c8ce 100644
+index 26148b80c1fc311511f16c5a92de4f3b2cc5a577..63755df4d8f0587df39830014bdd89a8d1b73dc5 100644
 --- a/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.cpp
 +++ b/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.cpp
-@@ -29,6 +29,12 @@
+@@ -26,9 +26,19 @@
+ #include "config.h"
+ #include "NetworkConnectionToWebProcess.h"
+ 
++#if USE(SUMMIT)
++#include "SummitBytecodeCache.h"
++#endif
++
  #include "BlobDataFileReferenceWithSandboxExtension.h"
  #include "LogInitialization.h"
  #include "Logging.h"
@@ -130999,7 +130984,7 @@ index 26148b80c1fc311511f16c5a92de4f3b2cc5a577..ffd32fca76a49d93185b8787c46b5eb5
  #include "NetworkBroadcastChannelRegistry.h"
  #include "NetworkBroadcastChannelRegistryMessages.h"
  #include "NetworkCache.h"
-@@ -42,6 +48,15 @@
+@@ -42,6 +52,15 @@
  #include "NetworkProcessConnectionParameters.h"
  #include "NetworkProcessMessages.h"
  #include "NetworkProcessProxyMessages.h"
@@ -131015,7 +131000,7 @@ index 26148b80c1fc311511f16c5a92de4f3b2cc5a577..ffd32fca76a49d93185b8787c46b5eb5
  #include "NetworkRTCMonitorMessages.h"
  #include "NetworkRTCProviderMessages.h"
  #include "NetworkResourceLoadParameters.h"
-@@ -93,6 +108,11 @@
+@@ -93,6 +112,11 @@
  #include <WebCore/ResourceLoadStatistics.h>
  #include <WebCore/ResourceRequest.h>
  #include <WebCore/SameSiteInfo.h>
@@ -131027,7 +131012,7 @@ index 26148b80c1fc311511f16c5a92de4f3b2cc5a577..ffd32fca76a49d93185b8787c46b5eb5
  #include <WebCore/SecurityOriginData.h>
  #include <WebCore/SecurityPolicy.h>
  #include <WebCore/SerializedScriptValue.h>
-@@ -321,6 +341,10 @@ bool NetworkConnectionToWebProcess::dispatchMessage(IPC::Connection& connection,
+@@ -321,6 +345,10 @@ bool NetworkConnectionToWebProcess::dispatchMessage(IPC::Connection& connection,
          MESSAGE_CHECK_WITH_RETURN_VALUE(AtomicObjectIdentifier<WebSocketIdentifierType>::isValidIdentifier(decoder.destinationID()), false);
          if (RefPtr channel = m_networkSocketChannels.get(AtomicObjectIdentifier<WebSocketIdentifierType>(decoder.destinationID())))
              channel->didReceiveMessage(connection, decoder);
@@ -131038,7 +131023,7 @@ index 26148b80c1fc311511f16c5a92de4f3b2cc5a577..ffd32fca76a49d93185b8787c46b5eb5
          return true;
      }
  
-@@ -489,6 +513,10 @@ void NetworkConnectionToWebProcess::closeAllEntangledMessagePorts()
+@@ -489,6 +517,10 @@ void NetworkConnectionToWebProcess::closeAllEntangledMessagePorts()
  void NetworkConnectionToWebProcess::didClose(IPC::Connection& connection)
  {
      closeAllEntangledMessagePorts();
@@ -131049,7 +131034,7 @@ index 26148b80c1fc311511f16c5a92de4f3b2cc5a577..ffd32fca76a49d93185b8787c46b5eb5
  
      if (RefPtr connection = std::exchange(m_swContextConnection, nullptr))
          connection->stop();
-@@ -574,9 +602,98 @@ void NetworkConnectionToWebProcess::createSocketChannel(const ResourceRequest& r
+@@ -574,9 +606,130 @@ void NetworkConnectionToWebProcess::createSocketChannel(const ResourceRequest& r
      }
  
      ASSERT(!m_networkSocketChannels.contains(identifier));
@@ -131145,10 +131130,42 @@ index 26148b80c1fc311511f16c5a92de4f3b2cc5a577..ffd32fca76a49d93185b8787c46b5eb5
          m_networkSocketChannels.add(identifier, channel.releaseNonNull());
  }
 +#endif
++
++#if USE(SUMMIT)
++// The compiled-script cache (SummitBytecodeCache.cpp, summit#461): only the
++// folders of sites this web process has loaded pages of, as for cookies.
++bool NetworkConnectionToWebProcess::bytecodeCacheSiteAllowedSummit(const RegistrableDomain& site) const
++{
++    return !m_sessionID.isEphemeral() && !site.isEmpty() && NetworkProcess::singleton().allowsFirstPartyForCookies(m_webProcessIdentifier, site);
++}
++
++void NetworkConnectionToWebProcess::openBytecodeCacheSummit(IPC::Untrusted<RegistrableDomain>&& untrustedSite, const String& name, CompletionHandler<void(UnixFileDescriptor&&)>&& completion)
++{
++    // Checked right below against the sites this web process has loaded.
++    auto site = WTF::move(untrustedSite).unsafeExtractWithoutValidation(IPC::UnvalidatedReason::ValidatedElsewhere);
++    if (!bytecodeCacheSiteAllowedSummit(site)) {
++        RELEASE_LOG_ERROR(IPC, "openBytecodeCacheSummit: process %" PRIu64 " asked for a site it has not loaded", m_webProcessIdentifier.toUInt64());
++        completion({ });
++        return;
++    }
++    completion(SummitBytecodeCache::open(m_sessionID, site, name));
++}
++
++void NetworkConnectionToWebProcess::writeBytecodeCacheSummit(IPC::Untrusted<RegistrableDomain>&& untrustedSite, const String& name, uint64_t replacing, WebCore::SharedMemory::Handle&& data)
++{
++    // Checked right below against the sites this web process has loaded.
++    auto site = WTF::move(untrustedSite).unsafeExtractWithoutValidation(IPC::UnvalidatedReason::ValidatedElsewhere);
++    if (!bytecodeCacheSiteAllowedSummit(site)) {
++        RELEASE_LOG_ERROR(IPC, "writeBytecodeCacheSummit: process %" PRIu64 " wrote for a site it has not loaded", m_webProcessIdentifier.toUInt64());
++        return;
++    }
++    SummitBytecodeCache::write(m_sessionID, site, name, replacing, WTF::move(data));
++}
++#endif
  
  void NetworkConnectionToWebProcess::removeSocketChannel(WebSocketIdentifier identifier)
  {
-@@ -935,6 +1052,25 @@ auto NetworkConnectionToWebProcess::localNetworkAccessFrameRecord(FrameIdentifie
+@@ -935,6 +1088,25 @@ auto NetworkConnectionToWebProcess::localNetworkAccessFrameRecord(FrameIdentifie
  
  void NetworkConnectionToWebProcess::prefetchDNS(const String& hostname)
  {
@@ -131174,7 +131191,7 @@ index 26148b80c1fc311511f16c5a92de4f3b2cc5a577..ffd32fca76a49d93185b8787c46b5eb5
      if (CheckedPtr networkSession = this->networkSession(); networkSession && networkSession->canPrefetchDNS())
          WebCore::prefetchDNS(hostname);
  }
-@@ -984,7 +1120,7 @@ void NetworkConnectionToWebProcess::preconnectTo(PreconnectRequest&& preconnectR
+@@ -984,7 +1156,7 @@ void NetworkConnectionToWebProcess::preconnectTo(PreconnectRequest&& preconnectR
      }
  #endif
  
@@ -131183,7 +131200,7 @@ index 26148b80c1fc311511f16c5a92de4f3b2cc5a577..ffd32fca76a49d93185b8787c46b5eb5
      CheckedPtr session = networkSession();
      if (session && session->allowsServerPreconnect()) {
          NetworkLoadParameters parameters;
-@@ -1248,8 +1384,19 @@ void NetworkConnectionToWebProcess::setRawCookie(const URL& firstParty, const UR
+@@ -1248,8 +1420,19 @@ void NetworkConnectionToWebProcess::setRawCookie(const URL& firstParty, const UR
  {
      auto access = validateCookieAccess("setRawCookie"_s, firstParty, url, nullptr, std::nullopt);
      MESSAGE_CHECK(access != CookieAccess::Terminate);
@@ -131205,7 +131222,7 @@ index 26148b80c1fc311511f16c5a92de4f3b2cc5a577..ffd32fca76a49d93185b8787c46b5eb5
      if (access != CookieAccess::Allow)
          return;
  
-@@ -1432,7 +1579,13 @@ bool NetworkConnectionToWebProcess::isFilePathAllowed(const String& inputPath)
+@@ -1432,7 +1615,13 @@ bool NetworkConnectionToWebProcess::isFilePathAllowed(const String& inputPath)
          path = parentPath;
          parentPath = FileSystem::parentPath(path);
      }
@@ -131220,7 +131237,7 @@ index 26148b80c1fc311511f16c5a92de4f3b2cc5a577..ffd32fca76a49d93185b8787c46b5eb5
  
  static bool shouldCheckBlobFileAccess()
 diff --git a/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.h b/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.h
-index 57b035337a08eaa595ba148575ecda00ab518f94..dbeebb072fd06136a1b69ade9ba85ec5a77c42cd 100644
+index 57b035337a08eaa595ba148575ecda00ab518f94..b49e00fe61f3681ce1fb5ea4b39970ddaf14c842 100644
 --- a/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.h
 +++ b/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.h
 @@ -120,11 +120,14 @@ enum class IsInitiatedByWorker : bool;
@@ -131252,10 +131269,15 @@ index 57b035337a08eaa595ba148575ecda00ab518f94..dbeebb072fd06136a1b69ade9ba85ec5
      bool compressionDictionaryEnabled();
      bool localNetworkAccessEnabled() const { return m_sharedPreferencesForWebProcess.localNetworkAccessEnabled; }
      NODELETE WebCore::CredentiallessSupport credentiallessSupport() const;
-@@ -408,6 +418,13 @@ private:
+@@ -408,6 +418,18 @@ private:
      void setCaptureExtraNetworkLoadMetricsEnabled(bool);
  
      void createSocketChannel(const WebCore::ResourceRequest&, const String& protocol, WebCore::WebSocketIdentifier, WebPageProxyIdentifier, std::optional<WebCore::FrameIdentifier>, std::optional<WebCore::PageIdentifier>, IPC::Untrusted<WebCore::ClientOrigin>&&, bool hadMainFrameMainResourcePrivateRelayed, bool allowPrivacyProxy, OptionSet<WebCore::AdvancedPrivacyProtections>, WebCore::StoredCredentialsPolicy, WebCore::IsInitiatedByWorker);
++#if USE(SUMMIT)
++    void openBytecodeCacheSummit(IPC::Untrusted<WebCore::RegistrableDomain>&&, const String& name, CompletionHandler<void(UnixFileDescriptor&&)>&&);
++    void writeBytecodeCacheSummit(IPC::Untrusted<WebCore::RegistrableDomain>&&, const String& name, uint64_t replacing, WebCore::SharedMemory::Handle&&);
++    bool bytecodeCacheSiteAllowedSummit(const WebCore::RegistrableDomain&) const;
++#endif
 +#if ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
 +    void streamFilterWriteHaiku(uint64_t filterIdentifier, IPC::SharedBufferReference&&);
 +    void streamFilterCommandHaiku(uint64_t filterIdentifier, uint8_t command);
@@ -131266,7 +131288,7 @@ index 57b035337a08eaa595ba148575ecda00ab518f94..dbeebb072fd06136a1b69ade9ba85ec5
      void queryLocalNetworkAccessPermission(std::optional<WebPageProxyIdentifier>, IPC::Untrusted<WebCore::ClientOrigin>&&, WebCore::IPAddressSpace, CompletionHandler<void(std::optional<WebCore::PermissionState>)>&&);
      void countWebSocketChannelsForTesting(CompletionHandler<void(uint32_t)>&&);
  
-@@ -577,6 +594,10 @@ private:
+@@ -577,6 +599,10 @@ private:
      const PAL::SessionID m_sessionID;
  
      HashMap<WebCore::WebSocketIdentifier, Ref<NetworkSocketChannel>> m_networkSocketChannels;
@@ -131278,7 +131300,7 @@ index 57b035337a08eaa595ba148575ecda00ab518f94..dbeebb072fd06136a1b69ade9ba85ec5
      HashSet<WebCore::ResourceLoaderIdentifier> m_loadsWaitingForServiceWorkerImport;
      Vector<ResourceNetworkActivityTracker> m_networkActivityTrackers;
 diff --git a/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.messages.in b/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.messages.in
-index 4f022b1261692e9fad1f0d98a71e08241bd8edb8..948ad8fa45ab1d20721282960e99aa8fa4bd60e5 100644
+index 4f022b1261692e9fad1f0d98a71e08241bd8edb8..2314c80551059310dc2002181759e5297d91da78 100644
 --- a/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.messages.in
 +++ b/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.messages.in
 @@ -174,6 +174,14 @@ messages -> NetworkConnectionToWebProcess WantsDispatchMessage {
@@ -131296,6 +131318,17 @@ index 4f022b1261692e9fad1f0d98a71e08241bd8edb8..948ad8fa45ab1d20721282960e99aa8f
  #if ENABLE(IPC_TESTING_API)
      TakeInvalidMessageStringForTesting() -> (String error) Synchronous
      AddSyntheticParkedLoaderForTesting(WebKit::NetworkResourceLoadIdentifier identifier, WebCore::ProcessIdentifier destination) -> (bool added) Synchronous
+@@ -182,4 +190,10 @@ messages -> NetworkConnectionToWebProcess WantsDispatchMessage {
+     WebProcessAuditTokenForTesting() -> (Vector<uint32_t> auditTokenValues) Synchronous
+ #endif
+ #endif
++
++#if USE(SUMMIT)
++    // Compiled scripts kept between visits (SummitBytecodeCache.cpp, summit#461).
++    OpenBytecodeCacheSummit(IPC::Untrusted<WebCore::RegistrableDomain> site, String name) -> (UnixFileDescriptor file) Synchronous
++    WriteBytecodeCacheSummit(IPC::Untrusted<WebCore::RegistrableDomain> site, String name, uint64_t replacing, WebCore::SharedMemory::Handle data)
++#endif
+ }
 diff --git a/Source/WebKit/NetworkProcess/NetworkDataTask.cpp b/Source/WebKit/NetworkProcess/NetworkDataTask.cpp
 index 539858a327c1b2eca3e965d291979e581f2a671b..79e518eed5079173991e0063b555c7f519ded8a0 100644
 --- a/Source/WebKit/NetworkProcess/NetworkDataTask.cpp
@@ -144384,6 +144417,310 @@ index 0000000000000000000000000000000000000000..9028ac92d50c26aa2ccbbb2d773a06e1
 +} // namespace WebKit
 +
 +#endif
+diff --git a/Source/WebKit/Platform/summit/SummitBytecodeCache.cpp b/Source/WebKit/Platform/summit/SummitBytecodeCache.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..59e78bc67781de1108c52cf32ef74c4d52a48bd6
+--- /dev/null
++++ b/Source/WebKit/Platform/summit/SummitBytecodeCache.cpp
+@@ -0,0 +1,251 @@
++/*
++ * Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause
++ */
++
++#include "config.h"
++#include "SummitBytecodeCache.h"
++
++#include "NetworkConnectionToWebProcessMessages.h"
++#include "NetworkProcessConnection.h"
++#include "WebProcess.h"
++#include <JavaScriptCore/JSCBytecodeCacheVersion.h>
++#include <WebCore/ScriptBytecodeCacheStore.h>
++#include <WebCore/RegistrableDomain.h>
++#include <algorithm>
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
++#include <ctime>
++#include <dlfcn.h>
++#include <fcntl.h>
++#include <pal/SessionID.h>
++#include <sys/stat.h>
++#include <unistd.h>
++#include <utime.h>
++#include <wtf/FileSystem.h>
++#include <wtf/NeverDestroyed.h>
++#include <wtf/Threading.h>
++#include <wtf/WorkQueue.h>
++#include <wtf/text/MakeString.h>
++
++namespace WebKit {
++namespace SummitBytecodeCache {
++
++using namespace WebCore;
++
++static constexpr uint64_t directoryLimit = 320 * MB;
++static constexpr uint64_t directoryTarget = 240 * MB;
++// YouTube's file is 44 MB.
++static constexpr uint64_t fileLimit = 128 * MB;
++
++static bool trace()
++{
++    static bool trace = [] {
++        const char* value = getenv("SUMMIT_BYTECODE_CACHE_TRACE");
++        return value && *value && strcmp(value, "0");
++    }();
++    return trace;
++}
++
++static bool enabled()
++{
++    const char* base = getenv("WEBKIT_HAIKU_BYTECODE_CACHE");
++    const char* setting = getenv("SUMMIT_BYTECODE_CACHE");
++    return base && *base == '/' && !(setting && !strcmp(setting, "0"));
++}
++
++// Oldest files first, until the directory is under its target; other
++// builds' directories go whole. Once per process, well after it starts.
++static void pruneDirectories(const String& base, const String& current)
++{
++    Thread::create("Bytecode cache pruning"_s, [base = base.isolatedCopy(), current = current.isolatedCopy()] {
++        sleep(30_s);
++        for (auto& name : FileSystem::listDirectory(base)) {
++            auto path = FileSystem::pathByAppendingComponent(base, name);
++            if (path != current && FileSystem::fileType(path) == FileSystem::FileType::Directory)
++                FileSystem::deleteNonEmptyDirectory(path);
++        }
++        struct Entry {
++            UTF8CString path;
++            uint64_t size;
++            time_t time;
++        };
++        Vector<Entry> entries;
++        uint64_t total = 0;
++        time_t now = time(nullptr);
++        for (auto& siteName : FileSystem::listDirectory(current)) {
++            auto site = FileSystem::pathByAppendingComponent(current, siteName);
++            // Files of builds before the site folders (summit#461).
++            if (FileSystem::fileType(site) != FileSystem::FileType::Directory) {
++                FileSystem::deleteFile(site);
++                continue;
++            }
++            unsigned files = 0;
++            for (auto& name : FileSystem::listDirectory(site)) {
++                auto path = makeUTF8CString(FileSystem::pathByAppendingComponent(site, name));
++                struct stat info;
++                if (stat(path.legacyCStringPointer(), &info) || !S_ISREG(info.st_mode))
++                    continue;
++                ++files;
++                // A write that never finished.
++                if (name.endsWith(".tmp"_s)) {
++                    if (now - info.st_mtime > 60)
++                        unlink(path.legacyCStringPointer());
++                    continue;
++                }
++                entries.append({ WTF::move(path), static_cast<uint64_t>(info.st_size), info.st_mtime });
++                total += info.st_size;
++            }
++            if (!files)
++                FileSystem::deleteEmptyDirectory(site);
++        }
++        if (total <= directoryLimit)
++            return;
++        std::sort(entries.begin(), entries.end(), [](auto& a, auto& b) { return a.time < b.time; });
++        for (auto& entry : entries) {
++            if (total <= directoryTarget)
++                break;
++            if (!unlink(entry.path.legacyCStringPointer()))
++                total -= entry.size;
++        }
++    }, ThreadType::Unknown, ThreadQOS::Background)->detach();
++}
++
++// Cached bytecode can only be read by the JavaScriptCore that wrote it. Its
++// own check (computeJSCBytecodeCacheVersion()) uses the library's build ID,
++// which these libraries do not have, so the library's size and time name
++// the directory as well.
++static const String& directory()
++{
++    static NeverDestroyed<String> directory = [] -> String {
++        if (!enabled())
++            return { };
++        Dl_info info { };
++        struct stat library;
++        if (!dladdr(reinterpret_cast<void*>(&JSC::computeJSCBytecodeCacheVersion), &info) || !info.dli_fname || stat(info.dli_fname, &library))
++            return { };
++        uint64_t key = (static_cast<uint64_t>(JSC::computeJSCBytecodeCacheVersion()) << 32)
++            ^ static_cast<uint64_t>(library.st_size) ^ (static_cast<uint64_t>(library.st_mtime) << 24);
++        auto baseDirectory = String::fromUTF8(getenv("WEBKIT_HAIKU_BYTECODE_CACHE"));
++        auto directory = FileSystem::pathByAppendingComponent(baseDirectory, makeString(hex(key, 16)));
++        if (!FileSystem::makeAllDirectories(directory))
++            return { };
++        pruneDirectories(baseDirectory, directory);
++        return directory;
++    }();
++    return directory.get();
++}
++
++// "<8 hex digits>-<8 hex digits>.script" or ".module", as the provider names them.
++bool isValidName(const String& name)
++{
++    if (name.length() != 24)
++        return false;
++    if (!name.endsWith(".script"_s) && !name.endsWith(".module"_s))
++        return false;
++    for (unsigned i = 0; i < 17; ++i) {
++        if (i == 8 ? name[i] != '-' : !isASCIIHexDigit(name[i]))
++            return false;
++    }
++    return true;
++}
++
++static String pathFor(PAL::SessionID sessionID, const RegistrableDomain& site, const String& name)
++{
++    auto& base = directory();
++    if (base.isNull() || sessionID.isEphemeral() || site.isEmpty() || site.string().contains('/') || site.string().startsWith('.') || !isValidName(name))
++        return { };
++    auto siteDirectory = FileSystem::pathByAppendingComponent(base, makeString(site.string(), '-', hex(sessionID.toUInt64())));
++    return FileSystem::pathByAppendingComponent(siteDirectory, name);
++}
++
++UnixFileDescriptor open(PAL::SessionID sessionID, const RegistrableDomain& site, const String& name)
++{
++    auto path = pathFor(sessionID, site, name);
++    if (path.isNull())
++        return { };
++    auto pathUTF8 = makeUTF8CString(path);
++    int fd = ::open(pathUTF8.legacyCStringPointer(), O_RDONLY | O_CLOEXEC);
++    if (fd < 0)
++        return { };
++    // Recently used, for pruning.
++    utime(pathUTF8.legacyCStringPointer(), nullptr);
++    if (trace())
++        fprintf(stderr, "bytecode cache: network process opened %s\n", pathUTF8.legacyCStringPointer());
++    return UnixFileDescriptor { fd, UnixFileDescriptor::Adopt };
++}
++
++static bool writeAll(int fd, std::span<const uint8_t> data)
++{
++    while (!data.empty()) {
++        ssize_t written = ::write(fd, data.data(), data.size());
++        if (written <= 0)
++            return false;
++        data = data.subspan(written);
++    }
++    return true;
++}
++
++// Writes go to a thread of their own: the file is synced before it replaces
++// the old one, since BFS journals only metadata and after a power cut a
++// renamed file could hold stale blocks, which JavaScriptCore would decode.
++static WorkQueue& writerQueue()
++{
++    static NeverDestroyed<Ref<WorkQueue>> queue = WorkQueue::create("Bytecode cache writer"_s, WorkQueue::QOS::Utility);
++    return queue.get();
++}
++
++void write(PAL::SessionID sessionID, const RegistrableDomain& site, const String& name, uint64_t replacing, SharedMemory::Handle&& handle)
++{
++    auto path = pathFor(sessionID, site, name);
++    if (path.isNull() || !handle.size() || handle.size() > fileLimit)
++        return;
++    RefPtr memory = SharedMemory::map(WTF::move(handle), SharedMemory::Protection::ReadOnly);
++    if (!memory)
++        return;
++    writerQueue().dispatch([path = path.isolatedCopy(), memory = memory.releaseNonNull(), replacing] {
++        auto start = MonotonicTime::now();
++        auto pathUTF8 = makeUTF8CString(path);
++        // Another web process may have replaced the file since this one read it.
++        struct stat current;
++        if (replacing && (stat(pathUTF8.legacyCStringPointer(), &current) || static_cast<uint64_t>(current.st_size) != replacing))
++            return;
++        FileSystem::makeAllDirectories(FileSystem::parentPath(path));
++        auto temporary = makeUTF8CString(makeString(path, '.', getpid(), ".tmp"_s));
++        int fd = ::open(temporary.legacyCStringPointer(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
++        if (fd < 0)
++            return;
++        bool written = writeAll(fd, memory->span()) && !fsync(fd);
++        close(fd);
++        if (!written || rename(temporary.legacyCStringPointer(), pathUTF8.legacyCStringPointer())) {
++            unlink(temporary.legacyCStringPointer());
++            return;
++        }
++        if (trace())
++            fprintf(stderr, "bytecode cache: network process wrote %zu bytes in %.1f ms to %s\n", memory->size(), (MonotonicTime::now() - start).milliseconds(), pathUTF8.legacyCStringPointer());
++    });
++}
++
++void installInWebProcess()
++{
++    if (!enabled())
++        return;
++    setScriptBytecodeCacheStore({
++        [](const RegistrableDomain& site, const String& name) -> std::optional<FileSystem::FileHandle> {
++            auto result = WebProcess::singleton().ensureNetworkProcessConnection().connection().sendSync(Messages::NetworkConnectionToWebProcess::OpenBytecodeCacheSummit(site, name), 0);
++            if (!result.succeeded())
++                return std::nullopt;
++            auto [file] = result.takeReply();
++            if (!file)
++                return std::nullopt;
++            return FileSystem::FileHandle::adopt(file.release());
++        },
++        [](const RegistrableDomain& site, const String& name, uint64_t replacing, Ref<SharedMemory>&& memory) {
++            if (auto handle = memory->createHandle(SharedMemory::Protection::ReadOnly))
++                WebProcess::singleton().ensureNetworkProcessConnection().connection().send(Messages::NetworkConnectionToWebProcess::WriteBytecodeCacheSummit(site, name, replacing, WTF::move(*handle)), 0);
++        },
++    });
++}
++
++} // namespace SummitBytecodeCache
++} // namespace WebKit
+diff --git a/Source/WebKit/Platform/summit/SummitBytecodeCache.h b/Source/WebKit/Platform/summit/SummitBytecodeCache.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..b7e61c20f49444f022e88f07ca5e038208720fda
+--- /dev/null
++++ b/Source/WebKit/Platform/summit/SummitBytecodeCache.h
+@@ -0,0 +1,41 @@
++/*
++ * Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause
++ */
++
++#pragma once
++
++#include <WebCore/SharedMemory.h>
++#include <wtf/Forward.h>
++#include <wtf/unix/UnixFileDescriptor.h>
++
++namespace PAL {
++class SessionID;
++}
++
++namespace WebCore {
++class RegistrableDomain;
++}
++
++namespace WebKit {
++
++// Compiled scripts kept between visits (WebCore's
++// CachedScriptSourceProviderHaiku.cpp; summit#461): the network process owns
++// the files, <WEBKIT_HAIKU_BYTECODE_CACHE>/<build>/<site>-<session>/<name>.
++// A web process asks for a read-only descriptor of its site's file and sends
++// the bytecode it compiled back; the network process takes only sites the
++// web process has loaded pages of (as for cookies) and names of the cache's
++// own form, so a compromised web process cannot plant bytecode for another
++// site.
++namespace SummitBytecodeCache {
++
++// Network process.
++bool isValidName(const String&);
++WTF::UnixFileDescriptor open(PAL::SessionID, const WebCore::RegistrableDomain&, const String& name);
++void write(PAL::SessionID, const WebCore::RegistrableDomain&, const String& name, uint64_t replacing, WebCore::SharedMemory::Handle&&);
++
++// Web process: gives WebCore the store above, over IPC.
++void installInWebProcess();
++
++} // namespace SummitBytecodeCache
++
++} // namespace WebKit
 diff --git a/Source/WebKit/Platform/summit/SummitContentBlockerWPE.cpp b/Source/WebKit/Platform/summit/SummitContentBlockerWPE.cpp
 new file mode 100644
 index 0000000000000000000000000000000000000000..ed488c89dba23ce874f909885d95770de9297ce3
@@ -145803,10 +146140,10 @@ index 0000000000000000000000000000000000000000..36d23b0de3f0b8dbc7e6bf295f652f8a
 +} // namespace WebKit
 diff --git a/Source/WebKit/PlatformHaiku.cmake b/Source/WebKit/PlatformHaiku.cmake
 new file mode 100644
-index 0000000000000000000000000000000000000000..633d12247fe1a18a8241daf7f3ab45cc54042454
+index 0000000000000000000000000000000000000000..c6262473a1cbbe0772c0d857b5de710a1b3198a3
 --- /dev/null
 +++ b/Source/WebKit/PlatformHaiku.cmake
-@@ -0,0 +1,479 @@
+@@ -0,0 +1,490 @@
 +include(Headers.cmake)
 +include(Platform/Curl.cmake)
 +
@@ -145834,6 +146171,9 @@ index 0000000000000000000000000000000000000000..633d12247fe1a18a8241daf7f3ab45cc
 +    # Fingerprinting protection's noise salt and known-scripts list (#322,
 +    # #323), shared with Android.
 +    Platform/summit/SummitFingerprinting.cpp
++    # The compiled-script cache, owned by the network process (#461); shared
++    # with Android.
++    Platform/summit/SummitBytecodeCache.cpp
 +
 +    NetworkProcess/NetworkDataTaskDataURL.cpp
 +    NetworkProcess/Classifier/WebResourceLoadStatisticsStore.cpp
@@ -145898,10 +146238,18 @@ index 0000000000000000000000000000000000000000..633d12247fe1a18a8241daf7f3ab45cc
 +    WebProcess/WebPage/haiku/WebPageHaiku.cpp
 +    WebProcess/WebPage/haiku/WebPageAccessibilityHaiku.cpp
 +    WebProcess/WebPage/haiku/PDFPrintingHaiku.cpp
++    WebProcess/WebPage/haiku/IPCFuzzHaiku.cpp
 +    WebProcess/haiku/WebProcessDiagnosticsHaiku.cpp
 +    WebProcess/haiku/WebProcessHaiku.cpp
 +    WebProcess/haiku/WebProcessMainHaiku.cpp
 +)
++
++# The web process's IPC fuzz harness (summit#476, docs/hardening.md): a test
++# build only; without it the file has empty functions.
++option(SUMMIT_IPC_FUZZ "Build the web process's IPC fuzz harness (testing only)" OFF)
++if (SUMMIT_IPC_FUZZ)
++    set_source_files_properties(WebProcess/WebPage/haiku/IPCFuzzHaiku.cpp PROPERTIES COMPILE_DEFINITIONS SUMMIT_IPC_FUZZ=1)
++endif ()
 +
 +# The WebExtensions implementation, shared with the WPE build for Android.
 +include(SummitExtensions.cmake)
@@ -146287,7 +146635,7 @@ index 0000000000000000000000000000000000000000..633d12247fe1a18a8241daf7f3ab45cc
 +    set_source_files_properties(NetworkProcess/webtransport/haiku/WebTransportQuicConnectionHaiku.cpp PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
 +endif ()
 diff --git a/Source/WebKit/PlatformWPE.cmake b/Source/WebKit/PlatformWPE.cmake
-index e8079f7ae7982427dca11003c126bf11871f0eb1..8fe7895db43ae25d93ee317b1229afd8b28275b4 100644
+index e8079f7ae7982427dca11003c126bf11871f0eb1..9f344a930e0269e7ddbbddafd294697337c5e52d 100644
 --- a/Source/WebKit/PlatformWPE.cmake
 +++ b/Source/WebKit/PlatformWPE.cmake
 @@ -8,6 +8,11 @@ include(InspectorGResources.cmake)
@@ -146302,7 +146650,7 @@ index e8079f7ae7982427dca11003c126bf11871f0eb1..8fe7895db43ae25d93ee317b1229afd8
  if (ENABLE_PDFJS)
      include(PdfJSGResources.cmake)
  endif ()
-@@ -446,6 +451,65 @@ endif ()
+@@ -446,6 +451,67 @@ endif ()
  
  if (ANDROID)
      list(APPEND WebKit_PRIVATE_LIBRARIES Intl::Intl)
@@ -146328,6 +146676,8 @@ index e8079f7ae7982427dca11003c126bf11871f0eb1..8fe7895db43ae25d93ee317b1229afd8
 +    # known-scripts list shared with air/OS, and the webkit_summit_fingerprinting_*
 +    # API that applies it to navigations.
 +    list(APPEND WebKit_SOURCES Platform/summit/SummitFingerprinting.cpp Platform/summit/SummitFingerprintingWPE.cpp)
++    # The compiled-script cache, owned by the network process (#461).
++    list(APPEND WebKit_SOURCES Platform/summit/SummitBytecodeCache.cpp)
 +    list(APPEND WebKit_PRIVATE_INCLUDE_DIRECTORIES "${WEBKIT_DIR}/Platform/summit")
 +    # The page's accessibility tree as air/OS's screen reader gets it
 +    # (summit#315: Android's screen readers). WebPage and WebChromeClient call
@@ -146590,7 +146940,7 @@ index 84b6408645e1186ebadf35af8561a6aac278d65c..2d3a7275629bae45f427cd89e910414e
              result.append('#endif\n')
      result.append('    MessageDescription { "<invalid message name>"_s, ReceiverName::Invalid%s, false, ProcessName::Unknown, ProcessName::Unknown }\n' % (", false" * len(attributes_to_generate_validators)))
 diff --git a/Source/WebKit/Scripts/webkit/opaque_ipc_types.tracking.in b/Source/WebKit/Scripts/webkit/opaque_ipc_types.tracking.in
-index 3b5e74aaadd8fcb976b1340ebe78bea0cc8f7a53..00bbd4db2a2c8c1dbe84348918b7e845b8671c72 100644
+index 3b5e74aaadd8fcb976b1340ebe78bea0cc8f7a53..24e375ec3d9400916903fee66f864bfc0034e0e9 100644
 --- a/Source/WebKit/Scripts/webkit/opaque_ipc_types.tracking.in
 +++ b/Source/WebKit/Scripts/webkit/opaque_ipc_types.tracking.in
 @@ -446,6 +446,7 @@
@@ -146601,7 +146951,7 @@ index 3b5e74aaadd8fcb976b1340ebe78bea0cc8f7a53..00bbd4db2a2c8c1dbe84348918b7e845
      [Legacy] MessageParamReply RemoteMediaResourceLoader.DataReceived remoteData
      [Legacy] MessageParam RemoteBuffer.Copy data
      [Legacy] MessageParam RemoteQueue.WriteBuffer data
-@@ -579,3 +580,24 @@
+@@ -579,3 +580,29 @@
  [NeedsReview] MessageParam NetworkTransportSession.ExportKeyingMaterial label std::span<const uint8_t>
  [NeedsReview] MessageParam NetworkTransportSession.ExportKeyingMaterial context std::span<const uint8_t>
  [NeedsReview] MessageParamReply NetworkTransportSession.ExportKeyingMaterial keyingMaterial std::optional<Vector<uint8_t>>
@@ -146626,6 +146976,11 @@ index 3b5e74aaadd8fcb976b1340ebe78bea0cc8f7a53..00bbd4db2a2c8c1dbe84348918b7e845
 +# the filter belongs to the sending process); never parsed in the network process.
 +[UnsafeWrapper, Docs='NetworkStreamFilterChainHaiku forwards the bytes to the page unparsed and only for filters the sending WebProcess owns'] MessageParam NetworkConnectionToWebProcess.StreamFilterWriteHaiku data IPC::SharedBufferReference
 +[NotSentFromWebContent] MessageParam NetworkProcessConnection.StreamFilterEventHaiku data IPC::SharedBufferReference
++
++# Summit's compiled-script cache (#461): bytecode a web process compiled for a
++# site it has loaded, written to that site's file as bytes; the network process
++# never decodes it (the web processes of that site do, as before).
++[UnsafeWrapper, Docs='SummitBytecodeCache writes the bytes unparsed (at most 128 MB) and only to the folder of a site the sending WebProcess may use'] MessageParam NetworkConnectionToWebProcess.WriteBytecodeCacheSummit data WebCore::SharedMemory::Handle
 diff --git a/Source/WebKit/Shared/API/c/WKBase.h b/Source/WebKit/Shared/API/c/WKBase.h
 index e576a9d2c619fdd9102ef5b80c843a90a0134cd8..eef59220899706a429bdce1d7a5af169da247b02 100644
 --- a/Source/WebKit/Shared/API/c/WKBase.h
@@ -163171,10 +163526,10 @@ index 0000000000000000000000000000000000000000..491ba1a5e6366daa6fd9237e69d631de
 +};
 diff --git a/Source/WebKit/UIProcess/API/haiku/WebKitViewEmbedding.cpp b/Source/WebKit/UIProcess/API/haiku/WebKitViewEmbedding.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..2f390c97f7fac370ff6ed13115573e0b0723b003
+index 0000000000000000000000000000000000000000..6aad9ae9cb598d4ed0677907fad2edc386d34749
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/API/haiku/WebKitViewEmbedding.cpp
-@@ -0,0 +1,1507 @@
+@@ -0,0 +1,1513 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +// BWebKitView's embedding interfaces (WebKitEmbedding.h): user scripts,
@@ -163672,6 +164027,12 @@ index 0000000000000000000000000000000000000000..2f390c97f7fac370ff6ed13115573e0b
 +                if (rasterScale <= 0)
 +                    message.AddData("pdf", B_RAW_TYPE, bytes.data(), bytes.size(), false);
 +                else {
++                    // The size comes from the web process (summit#476): pages
++                    // of a size whose bytes wrap would be read past by the app.
++                    if (size.width() <= 0 || size.height() <= 0 || size.width() > 32768 || size.height() > 32768) {
++                        fail("The page could not be drawn for printing");
++                        return;
++                    }
 +                    const size_t pageBytes = static_cast<size_t>(size.width()) * size.height() * 4;
 +                    message.AddInt32("width", size.width());
 +                    message.AddInt32("height", size.height());
@@ -165838,8 +166199,24 @@ index 14ce883e2551a3091b89d7a154f7be009148f756..3af7c207209a5d7f09879c6ce7ffaada
      wpe_view_event(view, event.get());
  #endif
  }
+diff --git a/Source/WebKit/UIProcess/DrawingAreaProxy.cpp b/Source/WebKit/UIProcess/DrawingAreaProxy.cpp
+index 6defa226f595778b02d7201baef12a42014e37f4..583d85397c338f18913d64ba51030bc372ff9844 100644
+--- a/Source/WebKit/UIProcess/DrawingAreaProxy.cpp
++++ b/Source/WebKit/UIProcess/DrawingAreaProxy.cpp
+@@ -179,4 +179,11 @@ void DrawingAreaProxy::flushOutstandingPresentationUpdateCallbacks(IPC::Connecti
+     }
+ }
+ 
++#if PLATFORM(HAIKU)
++void DrawingAreaProxy::updateBitmapHaiku(uint64_t, uint64_t, const WebCore::IntSize&, float, WebCore::ShareableBitmapHandle&&)
++{
++    m_webProcessProxy->connection().markCurrentlyDispatchedMessageAsInvalid("Summit: a bitmap frame for a drawing area that does not take them"_s);
++}
++#endif
++
+ } // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/DrawingAreaProxy.h b/Source/WebKit/UIProcess/DrawingAreaProxy.h
-index 0a25f067d7ed95f2f7b32f66a0feeb5600957039..cd09dd79c31dce1474ebd9c1bd382740e375fa49 100644
+index 0a25f067d7ed95f2f7b32f66a0feeb5600957039..ec87b1679dd63ae2c4a292d6780dd83b9e0d5c32 100644
 --- a/Source/WebKit/UIProcess/DrawingAreaProxy.h
 +++ b/Source/WebKit/UIProcess/DrawingAreaProxy.h
 @@ -51,6 +51,7 @@ class MachSendRight;
@@ -165850,12 +166227,14 @@ index 0a25f067d7ed95f2f7b32f66a0feeb5600957039..cd09dd79c31dce1474ebd9c1bd382740
  enum class DelegatedScrollingMode : uint8_t;
  using FramesPerSecond = unsigned;
  using PlatformDisplayID = uint32_t;
-@@ -174,6 +175,10 @@ private:
+@@ -174,6 +175,12 @@ private:
      virtual void updateAcceleratedCompositingMode(uint64_t /* backingStoreStateID */, const LayerTreeContext&) { }
  #endif
  
 +#if PLATFORM(HAIKU)
-+    virtual void updateBitmapHaiku(uint64_t, uint64_t, const WebCore::IntSize&, float, WebCore::ShareableBitmapHandle&&) { }
++    // Only the software drawing area takes bitmap frames: any other ends the
++    // web process that sends one (summit#476).
++    virtual void updateBitmapHaiku(uint64_t, uint64_t, const WebCore::IntSize&, float, WebCore::ShareableBitmapHandle&&);
 +#endif
 +
  #if !USE(ACCELERATED_SURFACE) && (USE(COORDINATED_GRAPHICS) || USE(TEXTURE_MAPPER))
@@ -229178,10 +229557,10 @@ index 0000000000000000000000000000000000000000..638c14c0e12f050e1731766bb41fb0f6
 +} // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/haiku/WebView.cpp b/Source/WebKit/UIProcess/haiku/WebView.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..ddb19cc296e55c31914be1d3bd745b72f95d6f90
+index 0000000000000000000000000000000000000000..40d52f603e16d43ff14713076f2fde4941a3c6c2
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/haiku/WebView.cpp
-@@ -0,0 +1,4126 @@
+@@ -0,0 +1,4129 @@
 +/*
 + * Copyright (C) 2013 Intel Corporation. All rights reserved.
 + *
@@ -232401,7 +232780,10 @@ index 0000000000000000000000000000000000000000..ddb19cc296e55c31914be1d3bd745b72
 +                // Also when there is no tree (or no web process): the
 +                // mirror waits for an answer before it asks again.
 +                BMessage tree(viewAccessibilityTreeHaiku);
-+                tree.AddString("json", json.isNull() ? "" : makeUTF8CString(json).legacyCStringPointer());
++                // From the web process (summit#476): a page's tree is at most
++                // 6000 nodes; anything far larger is not a tree.
++                static constexpr unsigned maximumTreeLength = 32 * 1024 * 1024;
++                tree.AddString("json", json.isNull() || json.length() > maximumTreeLength ? "" : makeUTF8CString(json).legacyCStringPointer());
 +                tree.AddUInt32("generation", generation);
 +                BMessenger view;
 +                {
@@ -271058,15 +271440,16 @@ index 0000000000000000000000000000000000000000..abc82f6d26d2b1374740dc304282ae75
 +
 +}
 diff --git a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/AcceleratedSurface.cpp b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/AcceleratedSurface.cpp
-index f2cad013bc742143a5fd80da8eb72c796dd846cd..cd35abf3fff28b1abb3bdccba4ed0fe40650850d 100644
+index f2cad013bc742143a5fd80da8eb72c796dd846cd..70a05fe35ae27c664c4ef5b0428604c811182601 100644
 --- a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/AcceleratedSurface.cpp
 +++ b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/AcceleratedSurface.cpp
-@@ -26,6 +26,30 @@
+@@ -26,6 +26,31 @@
  #include "config.h"
  #include "AcceleratedSurface.h"
  
 +#if PLATFORM(HAIKU)
 +#include "DirectPresentHaiku.h"
++#include "IPCFuzzHaiku.h"
 +#include "PresentStatsHaiku.h"
 +#include <dlfcn.h>
 +#include <image.h>
@@ -271092,7 +271475,7 @@ index f2cad013bc742143a5fd80da8eb72c796dd846cd..cd35abf3fff28b1abb3bdccba4ed0fe4
  #if USE(COORDINATED_GRAPHICS)
  #include "WebPage.h"
  #include "WebProcess.h"
-@@ -51,12 +75,18 @@ WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_BEGIN
+@@ -51,12 +76,18 @@ WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_BEGIN
  #include <skia/gpu/ganesh/GrBackendSurface.h>
  #include <skia/gpu/ganesh/SkSurfaceGanesh.h>
  #include <skia/gpu/ganesh/gl/GrGLBackendSurface.h>
@@ -271112,7 +271495,7 @@ index f2cad013bc742143a5fd80da8eb72c796dd846cd..cd35abf3fff28b1abb3bdccba4ed0fe4
  #include <epoxy/egl.h>
  #endif
  
-@@ -94,6 +124,19 @@ using namespace WebCore;
+@@ -94,6 +125,19 @@ using namespace WebCore;
  
  WTF_MAKE_TZONE_ALLOCATED_IMPL(AcceleratedSurface);
  
@@ -271132,7 +271515,7 @@ index f2cad013bc742143a5fd80da8eb72c796dd846cd..cd35abf3fff28b1abb3bdccba4ed0fe4
  Ref<AcceleratedSurface> AcceleratedSurface::create(WebPage& webPage, Function<void()>&& frameCompleteHandler, RenderingPurpose renderingPurpose)
  {
      return adoptRef(*new AcceleratedSurface(webPage, WTF::move(frameCompleteHandler), renderingPurpose));
-@@ -115,18 +158,1050 @@ static bool useExplicitSync()
+@@ -115,18 +159,1053 @@ static bool useExplicitSync()
  AcceleratedSurface::AcceleratedSurface(WebPage& webPage, Function<void()>&& frameCompleteHandler, RenderingPurpose renderingPurpose)
      : m_webPage(webPage)
      , m_frameCompleteHandler(WTF::move(frameCompleteHandler))
@@ -271161,6 +271544,9 @@ index f2cad013bc742143a5fd80da8eb72c796dd846cd..cd35abf3fff28b1abb3bdccba4ed0fe4
      , m_damageTracker(m_swapChain, !usesGL())
 +#endif
 +{
++#if PLATFORM(HAIKU)
++    IPCFuzzHaiku::surfaceCreated(m_id);
++#endif
 +}
 +
 +#if PLATFORM(HAIKU)
@@ -272129,7 +272515,7 @@ index f2cad013bc742143a5fd80da8eb72c796dd846cd..cd35abf3fff28b1abb3bdccba4ed0fe4
 +}
 +
 +bool AcceleratedSurface::deferDirectFrameHaiku(RendererBufferIdentifier targetID, uint64_t sequence)
-+{
+ {
 +    if (!m_directPresenter || m_directPresenter->copyCompleted(sequence))
 +        return false;
 +    // Frames go to the UI process in order.
@@ -272140,7 +272526,7 @@ index f2cad013bc742143a5fd80da8eb72c796dd846cd..cd35abf3fff28b1abb3bdccba4ed0fe4
 +}
 +
 +void AcceleratedSurface::directCopyCompletedHaiku()
- {
++{
 +    if (m_deferredDirectFrameHaiku && (!m_directPresenter || m_directPresenter->copyCompleted(m_deferredDirectSequenceHaiku)))
 +        sendDeferredDirectFrameHaiku();
 +}
@@ -272184,7 +272570,7 @@ index f2cad013bc742143a5fd80da8eb72c796dd846cd..cd35abf3fff28b1abb3bdccba4ed0fe4
  
  AcceleratedSurface::~AcceleratedSurface() = default;
  
-@@ -137,6 +1212,10 @@ AcceleratedSurface::RenderTarget::RenderTarget(AcceleratedSurface& surface, cons
+@@ -137,6 +1216,10 @@ AcceleratedSurface::RenderTarget::RenderTarget(AcceleratedSurface& surface, cons
      , m_surface(surface)
      , m_size(size)
  {
@@ -272195,7 +272581,7 @@ index f2cad013bc742143a5fd80da8eb72c796dd846cd..cd35abf3fff28b1abb3bdccba4ed0fe4
  }
  
  AcceleratedSurface::RenderTarget::~RenderTarget() = default;
-@@ -167,7 +1246,7 @@ void AcceleratedSurface::RenderTarget::createSkiaSurfaceForFramebuffer(unsigned
+@@ -167,7 +1250,7 @@ void AcceleratedSurface::RenderTarget::createSkiaSurfaceForFramebuffer(unsigned
      m_skiaSurface = SkSurfaces::WrapBackendRenderTarget(display.skiaGrContext(), backendRenderTarget, origin, kRGBA_8888_SkColorType, SkColorSpace::MakeSRGB(), &properties);
  }
  
@@ -272204,7 +272590,7 @@ index f2cad013bc742143a5fd80da8eb72c796dd846cd..cd35abf3fff28b1abb3bdccba4ed0fe4
  WTF_MAKE_TZONE_ALLOCATED_IMPL(AcceleratedSurface::RenderTargetShareableBuffer);
  
  AcceleratedSurface::RenderTargetShareableBuffer::RenderTargetShareableBuffer(AcceleratedSurface& surface, const IntSize& size)
-@@ -191,14 +1270,23 @@ AcceleratedSurface::RenderTargetShareableBuffer::~RenderTargetShareableBuffer()
+@@ -191,14 +1274,23 @@ AcceleratedSurface::RenderTargetShareableBuffer::~RenderTargetShareableBuffer()
  {
      m_skiaSurface = nullptr;
  
@@ -272236,7 +272622,7 @@ index f2cad013bc742143a5fd80da8eb72c796dd846cd..cd35abf3fff28b1abb3bdccba4ed0fe4
  
      WebProcess::singleton().parentProcessConnection()->send(Messages::AcceleratedBackingStore::DidDestroyBuffer(m_id), m_surface->surfaceID());
  }
-@@ -209,15 +1297,59 @@ void AcceleratedSurface::RenderTargetShareableBuffer::initializeColorBuffer(EGLI
+@@ -209,15 +1301,59 @@ void AcceleratedSurface::RenderTargetShareableBuffer::initializeColorBuffer(EGLI
      glBindRenderbuffer(GL_RENDERBUFFER, m_colorBuffer);
      if (image)
          glEGLImageTargetRenderbufferStorageOES(GL_RENDERBUFFER, image);
@@ -272297,7 +272683,7 @@ index f2cad013bc742143a5fd80da8eb72c796dd846cd..cd35abf3fff28b1abb3bdccba4ed0fe4
      WebProcess::singleton().parentProcessConnection()->send(Messages::AcceleratedBackingStore::Frame(m_id, WTF::move(damageRects), WTF::move(m_renderingFenceFD)), m_surface->surfaceID());
  }
  
-@@ -227,6 +1359,15 @@ void AcceleratedSurface::RenderTargetShareableBuffer::willRenderFrame()
+@@ -227,6 +1363,15 @@ void AcceleratedSurface::RenderTargetShareableBuffer::willRenderFrame()
          if (auto fence = GLFence::importFD(PlatformDisplay::sharedDisplay().glDisplay(), WTF::move(m_releaseFenceFD)))
              fence->serverWait();
      }
@@ -272313,7 +272699,7 @@ index f2cad013bc742143a5fd80da8eb72c796dd846cd..cd35abf3fff28b1abb3bdccba4ed0fe4
  }
  
  std::unique_ptr<GLFence> AcceleratedSurface::RenderTargetShareableBuffer::createRenderingFence(bool useExplicitSync) const
-@@ -246,6 +1387,10 @@ void AcceleratedSurface::RenderTargetShareableBuffer::sync(bool useExplicitSync)
+@@ -246,6 +1391,10 @@ void AcceleratedSurface::RenderTargetShareableBuffer::sync(bool useExplicitSync)
          if (!m_renderingFenceFD)
              fence->clientWait();
      }
@@ -272324,7 +272710,7 @@ index f2cad013bc742143a5fd80da8eb72c796dd846cd..cd35abf3fff28b1abb3bdccba4ed0fe4
  }
  
  void AcceleratedSurface::RenderTargetShareableBuffer::setReleaseFenceFD(UnixFileDescriptor&& releaseFence)
-@@ -393,15 +1538,94 @@ AcceleratedSurface::RenderTargetEGLImage::~RenderTargetEGLImage()
+@@ -393,15 +1542,94 @@ AcceleratedSurface::RenderTargetEGLImage::~RenderTargetEGLImage()
  }
  #endif // USE(GBM) || OS(ANDROID)
  
@@ -272419,7 +272805,7 @@ index f2cad013bc742143a5fd80da8eb72c796dd846cd..cd35abf3fff28b1abb3bdccba4ed0fe4
      if (!bufferHandle) {
          WTFLogAlways("Failed to create handle for shared memory buffer");
          return nullptr;
-@@ -422,13 +1646,552 @@ AcceleratedSurface::RenderTargetSHMImage::RenderTargetSHMImage(AcceleratedSurfac
+@@ -422,13 +1650,552 @@ AcceleratedSurface::RenderTargetSHMImage::RenderTargetSHMImage(AcceleratedSurfac
      WebProcess::singleton().parentProcessConnection()->send(Messages::AcceleratedBackingStore::DidCreateSHMBuffer(m_id, WTF::move(bitmapHandle)), m_surface->surfaceID());
  }
  
@@ -272972,7 +273358,7 @@ index f2cad013bc742143a5fd80da8eb72c796dd846cd..cd35abf3fff28b1abb3bdccba4ed0fe4
      SkImageInfo info = SkImageInfo::Make(m_bitmap->size().width(), m_bitmap->size().height(), SkColorType::kBGRA_8888_SkColorType, SkAlphaType::kPremul_SkAlphaType);
  
      if (m_surface->usesGL()) {
-@@ -438,6 +2201,7 @@ void AcceleratedSurface::RenderTargetSHMImage::didRenderFrame()
+@@ -438,6 +2205,7 @@ void AcceleratedSurface::RenderTargetSHMImage::didRenderFrame()
          m_skiaSurface->readPixels(info, m_bitmap->mutableSpan().data(), m_bitmap->bytesPerRow(), 0, 0);
  }
  
@@ -272980,7 +273366,7 @@ index f2cad013bc742143a5fd80da8eb72c796dd846cd..cd35abf3fff28b1abb3bdccba4ed0fe4
  std::unique_ptr<AcceleratedSurface::RenderTarget> AcceleratedSurface::RenderTargetTexture::create(AcceleratedSurface& surface, const IntSize& size)
  {
      auto texture = BitmapTexture::create(size);
-@@ -492,8 +2256,9 @@ AcceleratedSurface::RenderTargetTexture::RenderTargetTexture(AcceleratedSurface&
+@@ -492,8 +2260,9 @@ AcceleratedSurface::RenderTargetTexture::RenderTargetTexture(AcceleratedSurface&
  }
  
  AcceleratedSurface::RenderTargetTexture::~RenderTargetTexture() = default;
@@ -272991,7 +273377,7 @@ index f2cad013bc742143a5fd80da8eb72c796dd846cd..cd35abf3fff28b1abb3bdccba4ed0fe4
  
  #if USE(WPE_RENDERER)
  std::unique_ptr<AcceleratedSurface::RenderTarget> AcceleratedSurface::RenderTargetWPEBackend::create(AcceleratedSurface& surface, const IntSize& initialSize, UnixFileDescriptor&& hostFD)
-@@ -571,7 +2336,7 @@ void AcceleratedSurface::RenderTargetWPEBackend::didRenderFrame()
+@@ -571,7 +2340,7 @@ void AcceleratedSurface::RenderTargetWPEBackend::didRenderFrame()
  AcceleratedSurface::SwapChain::SwapChain(AcceleratedSurface& surface)
      : m_surface(surface)
  {
@@ -273000,7 +273386,7 @@ index f2cad013bc742143a5fd80da8eb72c796dd846cd..cd35abf3fff28b1abb3bdccba4ed0fe4
      if (!m_surface->hardwareAccelerationEnabled()) {
          m_type = Type::SharedMemory;
          return;
-@@ -609,7 +2374,7 @@ AcceleratedSurface::SwapChain::SwapChain(AcceleratedSurface& surface)
+@@ -609,7 +2378,7 @@ AcceleratedSurface::SwapChain::SwapChain(AcceleratedSurface& surface)
      case PlatformDisplay::Type::GBM:
  #endif
          break;
@@ -273009,7 +273395,7 @@ index f2cad013bc742143a5fd80da8eb72c796dd846cd..cd35abf3fff28b1abb3bdccba4ed0fe4
  #if USE(WPE_RENDERER)
      case PlatformDisplay::Type::WPE:
          m_type = Type::WPEBackend;
-@@ -623,11 +2388,19 @@ AcceleratedSurface::SwapChain::SwapChain(AcceleratedSurface& surface)
+@@ -623,11 +2392,19 @@ AcceleratedSurface::SwapChain::SwapChain(AcceleratedSurface& surface)
      case PlatformDisplay::Type::Default:
          break;
  #endif // PLATFORM(GTK)
@@ -273030,7 +273416,7 @@ index f2cad013bc742143a5fd80da8eb72c796dd846cd..cd35abf3fff28b1abb3bdccba4ed0fe4
  void AcceleratedSurface::SwapChain::setupBufferFormat()
  {
      if (m_type != Type::EGLImage)
-@@ -726,7 +2499,7 @@ bool AcceleratedSurface::SwapChain::resize(const IntSize& size)
+@@ -726,7 +2503,7 @@ bool AcceleratedSurface::SwapChain::resize(const IntSize& size)
  
  bool AcceleratedSurface::SwapChain::handleBufferFormatChangeIfNeeded()
  {
@@ -273039,7 +273425,7 @@ index f2cad013bc742143a5fd80da8eb72c796dd846cd..cd35abf3fff28b1abb3bdccba4ed0fe4
      if (m_type == Type::EGLImage) {
          Locker locker { m_bufferFormatLock };
          if (m_bufferFormatChanged) {
-@@ -742,7 +2515,7 @@ bool AcceleratedSurface::SwapChain::handleBufferFormatChangeIfNeeded()
+@@ -742,7 +2519,7 @@ bool AcceleratedSurface::SwapChain::handleBufferFormatChangeIfNeeded()
  std::unique_ptr<AcceleratedSurface::RenderTarget> AcceleratedSurface::SwapChain::createTarget() const
  {
      switch (m_type) {
@@ -273048,7 +273434,7 @@ index f2cad013bc742143a5fd80da8eb72c796dd846cd..cd35abf3fff28b1abb3bdccba4ed0fe4
  #if USE(GBM) || OS(ANDROID)
      case Type::EGLImage: {
          Locker locker { m_bufferFormatLock };
-@@ -750,7 +2523,11 @@ std::unique_ptr<AcceleratedSurface::RenderTarget> AcceleratedSurface::SwapChain:
+@@ -750,7 +2527,11 @@ std::unique_ptr<AcceleratedSurface::RenderTarget> AcceleratedSurface::SwapChain:
      }
  #endif
      case Type::Texture:
@@ -273060,7 +273446,7 @@ index f2cad013bc742143a5fd80da8eb72c796dd846cd..cd35abf3fff28b1abb3bdccba4ed0fe4
      case Type::SharedMemory:
          return RenderTargetSHMImage::create(m_surface.get(), m_size);
  #endif
-@@ -789,6 +2566,11 @@ AcceleratedSurface::RenderTarget* AcceleratedSurface::SwapChain::nextTarget()
+@@ -789,6 +2570,11 @@ AcceleratedSurface::RenderTarget* AcceleratedSurface::SwapChain::nextTarget()
              if (auto target = createTarget())
                  m_freeTargets.append(WTF::move(target));
          }
@@ -273072,7 +273458,7 @@ index f2cad013bc742143a5fd80da8eb72c796dd846cd..cd35abf3fff28b1abb3bdccba4ed0fe4
  
  #if ENABLE(WPE_PLATFORM)
          if (m_freeTargets.size() != targetsToCreate)
-@@ -818,7 +2600,27 @@ void AcceleratedSurface::SwapChain::releaseTarget(RendererBufferIdentifier targe
+@@ -818,7 +2604,27 @@ void AcceleratedSurface::SwapChain::releaseTarget(RendererBufferIdentifier targe
          m_freeTargets.insert(0, WTF::move(m_lockedTargets[index]));
          m_lockedTargets.removeAt(index);
      }
@@ -273100,7 +273486,7 @@ index f2cad013bc742143a5fd80da8eb72c796dd846cd..cd35abf3fff28b1abb3bdccba4ed0fe4
  
  void AcceleratedSurface::SwapChain::reset()
  {
-@@ -836,6 +2638,11 @@ void AcceleratedSurface::SwapChain::releaseUnusedBuffers()
+@@ -836,6 +2642,11 @@ void AcceleratedSurface::SwapChain::releaseUnusedBuffers()
  #if USE(WPE_RENDERER)
      ASSERT(m_type != Type::WPEBackend);
  #endif
@@ -273112,7 +273498,7 @@ index f2cad013bc742143a5fd80da8eb72c796dd846cd..cd35abf3fff28b1abb3bdccba4ed0fe4
  
  #if ENABLE(WPE_PLATFORM)
      WebProcess::singleton().parentProcessConnection()->send(Messages::AcceleratedBackingStore::DidChangeBufferConfiguration(m_lockedTargets.size()), m_surface->surfaceID());
-@@ -877,6 +2684,17 @@ Vector<IntRect, 1> AcceleratedSurface::SwapChainDamageTracker::takeFrameDamageRe
+@@ -877,6 +2688,17 @@ Vector<IntRect, 1> AcceleratedSurface::SwapChainDamageTracker::takeFrameDamageRe
      if (frameDamage.mode() != Damage::Mode::Rectangles || m_swapChain.size().isEmpty())
          return frameDamage.rects();
  
@@ -273130,7 +273516,7 @@ index f2cad013bc742143a5fd80da8eb72c796dd846cd..cd35abf3fff28b1abb3bdccba4ed0fe4
      // The frame damage is fine-grained, because the compositing restriction needs it that way, but the
      // platform only wants a bounded number of rects. Merge it down to the threshold here, which is the
      // only thing the threshold bounds.
-@@ -904,7 +2722,7 @@ bool AcceleratedSurface::shouldPaintMirrored() const
+@@ -904,7 +2726,7 @@ bool AcceleratedSurface::shouldPaintMirrored() const
      switch (m_swapChain.type()) {
      case SwapChain::Type::Invalid:
          return false;
@@ -273139,7 +273525,7 @@ index f2cad013bc742143a5fd80da8eb72c796dd846cd..cd35abf3fff28b1abb3bdccba4ed0fe4
      case SwapChain::Type::Texture:
  #if USE(GBM) || OS(ANDROID)
      case SwapChain::Type::EGLImage:
-@@ -935,6 +2753,10 @@ void AcceleratedSurface::preferredBufferFormatsDidChange()
+@@ -935,6 +2757,10 @@ void AcceleratedSurface::preferredBufferFormatsDidChange()
  
  void AcceleratedSurface::visibilityDidChange(bool isVisible)
  {
@@ -273150,7 +273536,7 @@ index f2cad013bc742143a5fd80da8eb72c796dd846cd..cd35abf3fff28b1abb3bdccba4ed0fe4
      if (m_isVisible == isVisible)
          return;
  
-@@ -985,7 +2807,7 @@ void AcceleratedSurface::backgroundColorDidChange()
+@@ -985,7 +2811,7 @@ void AcceleratedSurface::backgroundColorDidChange()
      if (isOpaque == wasOpaque)
          return;
  
@@ -273159,7 +273545,7 @@ index f2cad013bc742143a5fd80da8eb72c796dd846cd..cd35abf3fff28b1abb3bdccba4ed0fe4
      m_swapChain.setupBufferFormat();
  #endif
  }
-@@ -1003,7 +2825,7 @@ void AcceleratedSurface::didCreateCompositingRunLoop(RunLoop& runLoop)
+@@ -1003,7 +2829,7 @@ void AcceleratedSurface::didCreateCompositingRunLoop(RunLoop& runLoop)
  #endif
  
      m_compositingRunLoop = &runLoop;
@@ -273168,7 +273554,7 @@ index f2cad013bc742143a5fd80da8eb72c796dd846cd..cd35abf3fff28b1abb3bdccba4ed0fe4
      WebProcess::singleton().parentProcessConnection()->addMessageReceiver(runLoop, *this, Messages::AcceleratedSurface::messageReceiverName(), m_id);
  #endif
  }
-@@ -1011,6 +2833,10 @@ void AcceleratedSurface::didCreateCompositingRunLoop(RunLoop& runLoop)
+@@ -1011,6 +2837,10 @@ void AcceleratedSurface::didCreateCompositingRunLoop(RunLoop& runLoop)
  void AcceleratedSurface::willDestroyCompositingRunLoop()
  {
      m_frameCompleteHandler = nullptr;
@@ -273179,7 +273565,7 @@ index f2cad013bc742143a5fd80da8eb72c796dd846cd..cd35abf3fff28b1abb3bdccba4ed0fe4
  
  #if USE(WPE_RENDERER)
      if (m_swapChain.type() == SwapChain::Type::WPEBackend)
-@@ -1018,7 +2844,7 @@ void AcceleratedSurface::willDestroyCompositingRunLoop()
+@@ -1018,7 +2848,7 @@ void AcceleratedSurface::willDestroyCompositingRunLoop()
  #endif
  
      m_compositingRunLoop = nullptr;
@@ -273188,7 +273574,7 @@ index f2cad013bc742143a5fd80da8eb72c796dd846cd..cd35abf3fff28b1abb3bdccba4ed0fe4
      WebProcess::singleton().parentProcessConnection()->removeMessageReceiver(Messages::AcceleratedSurface::messageReceiverName(), m_id);
  #endif
  }
-@@ -1029,6 +2855,14 @@ void AcceleratedSurface::willDestroyGLContext()
+@@ -1029,6 +2859,14 @@ void AcceleratedSurface::willDestroyGLContext()
      m_pendingFrameNotifyTargets.clear();
      m_target = nullptr;
      m_swapChain.reset();
@@ -273203,7 +273589,7 @@ index f2cad013bc742143a5fd80da8eb72c796dd846cd..cd35abf3fff28b1abb3bdccba4ed0fe4
  }
  
  uint64_t AcceleratedSurface::window()
-@@ -1049,6 +2883,11 @@ bool AcceleratedSurface::isOpaque() const
+@@ -1049,6 +2887,11 @@ bool AcceleratedSurface::isOpaque() const
  
  SkCanvas* AcceleratedSurface::canvas()
  {
@@ -273215,7 +273601,7 @@ index f2cad013bc742143a5fd80da8eb72c796dd846cd..cd35abf3fff28b1abb3bdccba4ed0fe4
      if (auto* surface = m_target ? m_target->skiaSurface() : nullptr)
          return surface->getCanvas();
  
-@@ -1067,6 +2906,11 @@ void AcceleratedSurface::willRenderFrame(const IntSize& size)
+@@ -1067,6 +2910,11 @@ void AcceleratedSurface::willRenderFrame(const IntSize& size)
      m_target = m_swapChain.nextTarget();
      if (m_target)
          m_target->willRenderFrame();
@@ -273227,7 +273613,7 @@ index f2cad013bc742143a5fd80da8eb72c796dd846cd..cd35abf3fff28b1abb3bdccba4ed0fe4
  }
  
  std::optional<Color> AcceleratedSurface::backgroundColor()
-@@ -1084,9 +2928,45 @@ std::optional<SkColor> AcceleratedSurface::skiaClearColor(const OptionSet<WebCor
+@@ -1084,9 +2932,45 @@ std::optional<SkColor> AcceleratedSurface::skiaClearColor(const OptionSet<WebCor
      if (reasons.contains(CompositionReason::AsyncScrolling))
          return backgroundColor ? SkColor(*backgroundColor) : SK_ColorWHITE;
  
@@ -273273,7 +273659,7 @@ index f2cad013bc742143a5fd80da8eb72c796dd846cd..cd35abf3fff28b1abb3bdccba4ed0fe4
  void AcceleratedSurface::didRenderFrame(TargetContents targetContents)
  {
  #if PLATFORM(GTK) || PLATFORM(WPE)
-@@ -1096,18 +2976,170 @@ void AcceleratedSurface::didRenderFrame(TargetContents targetContents)
+@@ -1096,18 +2980,170 @@ void AcceleratedSurface::didRenderFrame(TargetContents targetContents)
      if (!m_target)
          return;
  
@@ -273444,7 +273830,7 @@ index f2cad013bc742143a5fd80da8eb72c796dd846cd..cd35abf3fff28b1abb3bdccba4ed0fe4
  void AcceleratedSurface::sendFrame()
  {
      if (m_pendingFrameNotifyTargets.isEmpty())
-@@ -1123,13 +3155,17 @@ const std::optional<Damage>& AcceleratedSurface::renderTargetDamage()
+@@ -1123,13 +3159,17 @@ const std::optional<Damage>& AcceleratedSurface::renderTargetDamage()
      return m_target ? m_damageTracker.damageSinceTargetWasLastCurrent(*m_target) : nulloptDamage;
  }
  
@@ -279339,6 +279725,602 @@ index 0000000000000000000000000000000000000000..3fbdb891367700b88586c40ced6315b4
 +};
 +
 +} // namespace WebKit
+diff --git a/Source/WebKit/WebProcess/WebPage/haiku/IPCFuzzHaiku.cpp b/Source/WebKit/WebProcess/WebPage/haiku/IPCFuzzHaiku.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..6642b92a62f621412fb924e4a526cab141a6b0ab
+--- /dev/null
++++ b/Source/WebKit/WebProcess/WebPage/haiku/IPCFuzzHaiku.cpp
+@@ -0,0 +1,560 @@
++/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
++
++#include "config.h"
++#include "IPCFuzzHaiku.h"
++
++#if defined(SUMMIT_IPC_FUZZ)
++
++#include "AcceleratedBackingStoreMessages.h"
++#include "DrawingArea.h"
++#include "DrawingAreaProxyMessages.h"
++#include "MessageInfo.h"
++#include "MessageSenderInlines.h"
++#include "NetworkConnectionToWebProcessMessages.h"
++#include "NetworkProcessConnection.h"
++#include "RendererBufferFormat.h"
++#include "SharedBufferReference.h"
++#include "WebFrame.h"
++#include "WebPage.h"
++#include "WebPageProxyMessages.h"
++#include "WebProcess.h"
++#include "WebSensorProviderProxyMessages.h"
++#include <OS.h>
++#include <WebCore/PasteboardCustomData.h>
++#include <WebCore/ShareableBitmap.h>
++#include <WebCore/SharedBuffer.h>
++#include <WebCore/SharedMemory.h>
++#include <atomic>
++#include <cmath>
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
++#include <fcntl.h>
++#include <limits>
++#include <random>
++#include <sys/socket.h>
++#include <sys/stat.h>
++#include <unistd.h>
++#include <wtf/RunLoop.h>
++#include <wtf/text/StringBuilder.h>
++
++namespace WebKit {
++namespace IPCFuzzHaiku {
++
++using namespace WebCore;
++
++namespace {
++
++std::atomic<uint64_t> lastSurfaceID;
++
++struct Config {
++    String name;
++    uint64_t seed { 1 };
++};
++
++const Config* config()
++{
++    static const Config* result = [] () -> const Config* {
++        const char* value = getenv("SUMMIT_IPC_FUZZ");
++        if (!value || !*value)
++            return nullptr;
++        auto* config = new Config;
++        auto text = String::fromUTF8(value);
++        auto colon = text.find(':');
++        config->name = colon == notFound ? text : text.left(colon);
++        if (const char* seed = strchr(value, ':'))
++            config->seed = std::strtoull(seed + 1, nullptr, 10);
++        return config;
++    }();
++    return result;
++}
++
++void log(const char* format, auto... arguments)
++{
++    std::fprintf(stderr, "Summit IPC fuzz [%d]: ", static_cast<int>(getpid()));
++    std::fprintf(stderr, format, arguments...);
++    std::fputc('\n', stderr);
++    std::fflush(stderr);
++}
++
++void log(const char* text)
++{
++    log("%s", text);
++}
++
++struct Random {
++    std::mt19937_64 engine;
++    explicit Random(uint64_t seed) : engine(seed) { }
++    uint64_t next() { return engine(); }
++    uint64_t below(uint64_t bound) { return bound ? next() % bound : 0; }
++    bool coin() { return next() & 1; }
++
++    uint64_t integer()
++    {
++        static constexpr uint64_t edges[] = { 0, 1, 2, 0x7f, 0x80, 0xff, 0xffff, 0x7fffffff, 0x80000000, 0xffffffff,
++            0x100000000, 0x7fffffffffffffff, 0x8000000000000000, 0xfffffffffffffffe, 0xffffffffffffffff };
++        return coin() ? edges[below(std::size(edges))] : next();
++    }
++
++    double real()
++    {
++        static const double edges[] = { 0, -0.0, 1, -1, 1e-300, 1e300, -1e300, std::numeric_limits<double>::infinity(),
++            -std::numeric_limits<double>::infinity(), std::numeric_limits<double>::quiet_NaN(), 4.9e-324 };
++        return coin() ? edges[below(std::size(edges))] : static_cast<double>(static_cast<int64_t>(next())) / 1e6;
++    }
++
++    String string(size_t maximumLength)
++    {
++        static const size_t lengths[] = { 0, 1, 63, 64, 65, 1023, 1024, 1025, 4095, 4096, 4097, 65536, 1u << 20, (1u << 20) + 1 };
++        size_t length = std::min(maximumLength, coin() ? lengths[below(std::size(lengths))] : static_cast<size_t>(below(4096)));
++        StringBuilder builder;
++        builder.reserveCapacity(length);
++        for (size_t i = 0; i < length; ++i) {
++            switch (below(6)) {
++            case 0: builder.append(static_cast<char16_t>(0xd800 + below(0x800))); break; // unpaired surrogates
++            case 1: builder.append(static_cast<char16_t>(below(32))); break; // controls and NUL
++            case 2: builder.append(static_cast<char16_t>(below(0x10000))); break;
++            default: builder.append(static_cast<char16_t>('a' + below(26))); break;
++            }
++        }
++        return builder.toString();
++    }
++
++    // JSON a screen-reader mirror or a device request might parse: junk,
++    // cycles, huge numbers, deep nesting, wrong types.
++    String json()
++    {
++        StringBuilder builder;
++        switch (below(7)) {
++        case 0:
++            return string(1u << 16);
++        case 1:
++            for (unsigned i = 0; i < 100000; ++i)
++                builder.append('[');
++            return builder.toString();
++        case 2:
++            builder.append("{\"nodes\":["_s);
++            for (unsigned i = 0; i < 2000; ++i) {
++                uint64_t id = 1 + below(50);
++                builder.append("{\"id\":"_s, id, ",\"parent\":"_s, coin() ? id : 1 + below(50), ",\"children\":["_s, id, ',', 1 + below(50), "],\"role\":\""_s,
++                    coin() ? "Landmark"_s : "Button"_s, "\",\"level\":"_s, static_cast<int64_t>(integer()), ",\"states\":"_s, integer(), "},"_s);
++            }
++            builder.append("{}],\"focus\":7,\"truncated\":true}"_s);
++            return builder.toString();
++        case 3:
++            return "{\"nodes\":[{\"id\":1e999,\"parent\":-1,\"children\":[1e999,-5,\"x\",null,{}]},{\"id\":18446744073709551615,\"parent\":18446744073709551615}],\"focus\":-1}"_s;
++        case 4:
++            return "{\"operation\":\"requestDevice\",\"filters\":[{\"vendorId\":-1}],\"optionalServices\":[1e999]}"_s;
++        case 5:
++            return "{\"operation\":\"transferIn\",\"device\":\"../../../../boot/system\",\"endpoint\":4294967296,\"length\":1e18}"_s;
++        default:
++            return emptyString();
++        }
++    }
++};
++
++Vector<area_id> foreignAreas(team_id team)
++{
++    Vector<area_id> areas;
++    area_info info;
++    ssize_t cookie = 0;
++    while (get_next_area_info(team, &cookie, &info) == B_OK && areas.size() < 64)
++        areas.append(info.area);
++    return areas;
++}
++
++// Every SOCK_SEQPACKET socket of this process: its connections to the UI and
++// network processes (Haiku's IPC transport, MessagePacketHaiku).
++Vector<int> ipcSockets()
++{
++    Vector<int> sockets;
++    for (int descriptor = 0; descriptor < 4096; ++descriptor) {
++        struct stat status;
++        if (fstat(descriptor, &status) || !S_ISSOCK(status.st_mode))
++            continue;
++        int type = 0;
++        socklen_t length = sizeof(type);
++        if (!getsockopt(descriptor, SOL_SOCKET, SO_TYPE, &type, &length) && type == SOCK_SEQPACKET)
++            sockets.append(descriptor);
++    }
++    return sockets;
++}
++
++int sharedMemoryDescriptor(size_t size)
++{
++    char name[64];
++    std::snprintf(name, sizeof(name), "/SummitIPCFuzz.%d", static_cast<int>(getpid()));
++    int descriptor = shm_open(name, O_CREAT | O_RDWR, 0600);
++    shm_unlink(name);
++    if (descriptor >= 0 && ftruncate(descriptor, size))
++        std::fprintf(stderr, "ftruncate failed\n");
++    return descriptor;
++}
++
++// A packet as MessagePacketHaiku reads it: MessageInfo, one metadata byte per
++// attachment, the body; descriptors as SCM_RIGHTS.
++bool sendPacket(int socket, std::span<const uint8_t> bytes, std::span<const int> descriptors)
++{
++    iovec vector { const_cast<uint8_t*>(bytes.data()), bytes.size() };
++    msghdr message { };
++    message.msg_iov = &vector;
++    message.msg_iovlen = 1;
++    alignas(cmsghdr) uint8_t control[CMSG_SPACE(sizeof(int) * 32)] { };
++    if (!descriptors.empty()) {
++        auto count = std::min<size_t>(descriptors.size(), 32);
++        message.msg_control = control;
++        message.msg_controllen = CMSG_SPACE(count * sizeof(int));
++        auto* header = CMSG_FIRSTHDR(&message);
++        header->cmsg_level = SOL_SOCKET;
++        header->cmsg_type = SCM_RIGHTS;
++        header->cmsg_len = CMSG_LEN(count * sizeof(int));
++        memcpy(CMSG_DATA(header), descriptors.data(), count * sizeof(int));
++    }
++    return sendmsg(socket, &message, MSG_NOSIGNAL) >= 0;
++}
++
++Vector<uint8_t> packet(size_t bodySize, size_t attachmentCount, bool outOfLine, std::span<const uint8_t> metadata, std::span<const uint8_t> body)
++{
++    IPC::MessageInfo info(bodySize, attachmentCount);
++    if (outOfLine)
++        info.setBodyOutOfLine();
++    Vector<uint8_t> bytes;
++    bytes.append(asByteSpan(info));
++    bytes.append(metadata);
++    bytes.append(body);
++    return bytes;
++}
++
++// Malformed transport packets, one variant per web process (the first one
++// ends the connection): SEED picks it.
++void fuzzTransport(Random& random, uint64_t seed)
++{
++    auto sockets = ipcSockets();
++    Vector<uint8_t> junk(64);
++    for (auto& byte : junk)
++        byte = random.below(256);
++    unsigned variant = seed % 13;
++    log("transport variant %u to %zu sockets", variant, sockets.size());
++    for (int socket : sockets) {
++        int directory = open("/boot", O_RDONLY);
++        int pipes[2] = { -1, -1 };
++        if (pipe(pipes))
++            pipes[0] = pipes[1] = -1;
++        int small = sharedMemoryDescriptor(16);
++        uint8_t zero = 0, bad = 7;
++        Vector<uint8_t> bytes;
++        Vector<int> descriptors;
++        switch (variant) {
++        case 0: break; // an empty packet
++        case 1: bytes.append(junk.span().first(3)); break;
++        case 2: bytes = packet(0, 0, false, { }, { }); break;
++        case 3: bytes = packet(junk.size(), 1000, false, { }, junk.span()); break;
++        case 4: bytes = packet(100, 0, false, { }, junk.span().first(10)); break;
++        case 5: bytes = packet(1 << 20, 0, true, singleElementSpan(zero), { }); break;
++        case 6: bytes = packet(1 << 20, 0, true, singleElementSpan(zero), { }); descriptors.append(small); break;
++        case 7: bytes = packet(junk.size(), 1, false, singleElementSpan(zero), junk.span()); descriptors.append(directory); break;
++        case 8: bytes = packet(junk.size(), 1, false, singleElementSpan(bad), junk.span()); descriptors.append(pipes[0]); break;
++        case 9: bytes.resize(32 * 1024); for (auto& byte : bytes) byte = random.below(256); break;
++        case 10: {
++            Vector<uint8_t> metadata;
++            metadata.fill(0, 32);
++            bytes = packet(junk.size(), 32, false, metadata.span(), junk.span());
++            for (unsigned i = 0; i < 32; ++i)
++                descriptors.append(directory);
++            break;
++        }
++        case 11: bytes = packet(junk.size(), 0, false, { }, junk.span()); break; // a well-formed packet with a junk body
++        default: bytes = packet(16, 1, false, singleElementSpan(zero), junk.span().first(16)); descriptors.append(small); break;
++        }
++        bool sent = sendPacket(socket, bytes.span(), descriptors.span());
++        log("transport variant %u: %zu bytes, %zu descriptors to socket %d: %s", variant, bytes.size(), descriptors.size(), socket, sent ? "sent" : strerror(errno));
++        close(directory);
++        close(pipes[0]);
++        close(pipes[1]);
++        close(small);
++    }
++}
++
++// A real message envelope (name and destination) with a random body: the
++// generated decoders of the Haiku port's messages read junk.
++void fuzzBodies(Random& random, WebPage& page)
++{
++    struct Target {
++        IPC::MessageName name;
++        uint64_t destination;
++        bool network;
++    };
++    uint64_t pageID = page.identifier().toUInt64();
++    uint64_t drawingArea = page.drawingArea() ? page.drawingArea()->identifier().toUInt64() : 0;
++    uint64_t surface = lastSurfaceID.load();
++    Target targets[] = {
++        { IPC::MessageName::WebPageProxy_AccessibilityChangedHaiku, pageID, false },
++        { IPC::MessageName::WebPageProxy_CheckSpellingForLanguageHaiku, pageID, false },
++        { IPC::MessageName::WebPageProxy_GetSpellingGuessesForLanguageHaiku, pageID, false },
++        { IPC::MessageName::WebPageProxy_DidFallBackToSoftwareRenderingHaiku, pageID, false },
++        { IPC::MessageName::WebPageProxy_UsbRequest, pageID, false },
++        { IPC::MessageName::WebPageProxy_BluetoothRequest, pageID, false },
++        { IPC::MessageName::WebPageProxy_ProtocolHandlerRequested, pageID, false },
++        { IPC::MessageName::WebPageProxy_StartDragHaiku, pageID, false },
++        { IPC::MessageName::DrawingAreaProxy_UpdateBitmapHaiku, drawingArea, false },
++        { IPC::MessageName::AcceleratedBackingStore_DidCreateSharedTargetHaiku, surface, false },
++        { IPC::MessageName::AcceleratedBackingStore_DirectFrame, surface, false },
++        { IPC::MessageName::AcceleratedBackingStore_Frame, surface, false },
++        { IPC::MessageName::AcceleratedBackingStore_DidCreateSHMBuffer, surface, false },
++        { IPC::MessageName::WebSensorProviderProxy_StartSensor, pageID, false },
++        { IPC::MessageName::WebSensorProviderProxy_StopSensor, pageID, false },
++        { IPC::MessageName::NetworkConnectionToWebProcess_StreamFilterWriteHaiku, 0, true },
++        { IPC::MessageName::NetworkConnectionToWebProcess_StreamFilterCommandHaiku, 0, true },
++        { IPC::MessageName::NetworkConnectionToWebProcess_StreamFilterAcknowledgeHaiku, 0, true },
++    };
++    for (unsigned i = 0; i < 40; ++i) {
++        auto& target = targets[random.below(std::size(targets))];
++        auto encoder = makeUniqueRef<IPC::Encoder>(target.name, target.destination);
++        size_t length = random.below(4) ? random.below(64) : random.below(4096);
++        for (size_t j = 0; j < length; ++j)
++            encoder.get() << static_cast<uint8_t>(random.coin() ? random.below(256) : 0);
++        log("body %u: %s, %zu random bytes", i, IPC::description(target.name).characters(), length);
++        Ref connection = target.network ? WebProcess::singleton().ensureNetworkProcessConnection().connection() : *WebProcess::singleton().parentProcessConnection();
++        connection->sendMessage(WTF::move(encoder), { });
++    }
++}
++
++void fuzzSurface(Random& random, uint64_t seed)
++{
++    uint64_t surface = lastSurfaceID.load();
++    if (!surface) {
++        log("no accelerated surface in this web process: skipped");
++        return;
++    }
++    Ref connection = *WebProcess::singleton().parentProcessConnection();
++    auto randomBuffer = [&] {
++        uint64_t value = random.integer();
++        return RendererBufferIdentifier(value && value != std::numeric_limits<uint64_t>::max() ? value : 1);
++    };
++    // Frames and releases of buffers that do not exist.
++    for (unsigned i = 0; i < 300; ++i) {
++        connection->send(Messages::AcceleratedBackingStore::DirectFrame(random.coin() ? std::optional { randomBuffer() } : std::nullopt), surface);
++        // Damage anywhere, also far outside the view (a rect whose far edge
++        // overflows is refused by its decoder and ends the web process).
++        Vector<IntRect, 1> damage { IntRect(static_cast<int>(random.below(1 << 24)) - (1 << 23), static_cast<int>(random.below(1 << 24)) - (1 << 23),
++            static_cast<int>(random.below(1 << 24)), static_cast<int>(random.below(1 << 24))) };
++        connection->send(Messages::AcceleratedBackingStore::Frame(randomBuffer(), damage, UnixFileDescriptor { }), surface);
++        connection->send(Messages::AcceleratedBackingStore::DidDestroyBuffer(randomBuffer()), surface);
++    }
++    log("surface: 900 frames, direct frames and destroys of unknown buffers sent");
++    // A bitmap handle whose memory is smaller than its configuration says.
++    for (unsigned i = 0; i < 20; ++i) {
++        IntSize size(static_cast<int>(random.below(1 << 15)), static_cast<int>(random.below(1 << 15)));
++        SharedMemory::Handle memory { UnixFileDescriptor { sharedMemoryDescriptor(4096), UnixFileDescriptor::Adopt }, 4096 };
++        ShareableBitmapHandle handle(WTF::move(memory), ShareableBitmapConfiguration(size));
++        connection->send(Messages::AcceleratedBackingStore::DidCreateSHMBuffer(RendererBufferIdentifier::generate(), WTF::move(handle)), surface);
++    }
++    log("surface: 20 undersized bitmap handles sent");
++    // Shared targets in an area of this process that do not fit it: ignored.
++    void* address = nullptr;
++    area_id own = create_area("Summit IPC fuzz", &address, B_ANY_ADDRESS, 65536, B_NO_LOCK, B_READ_AREA | B_WRITE_AREA);
++    struct Fit { uint32_t offset; IntSize size; uint32_t bytesPerRow; } fits[] = {
++        { 65536 + 1, { 16, 16 }, 64 }, { 0xffffffff, { 1, 1 }, 4 }, { 0, { 16, 2000 }, 64 }, { 60000, { 16, 100 }, 64 },
++        { 0, { 1, 0x7fffffff }, 0xffffffff }, { 0, { 0x3fffffff, 1 }, 0xfffffffc },
++    };
++    for (auto& fit : fits)
++        connection->send(Messages::AcceleratedBackingStore::DidCreateSharedTargetHaiku(RendererBufferIdentifier::generate(), own, fit.offset, fit.size, fit.bytesPerRow), surface);
++    log("surface: %zu shared targets that do not fit area %d sent", std::size(fits), static_cast<int>(own));
++    // Then one that must end this web process, by SEED: another team's area
++    // (the UI process's own), a width whose bytes wrap, an empty size, no area.
++    auto areas = foreignAreas(getppid());
++    unsigned variant = seed % 4;
++    area_id area = own;
++    IntSize size(16, 16);
++    uint32_t bytesPerRow = 64;
++    switch (variant) {
++    case 0: area = areas.isEmpty() ? -1 : areas[random.below(areas.size())]; break;
++    case 1: size = { 0x40000001, 1 }; bytesPerRow = 4; break;
++    case 2: size = { -16, 16 }; break;
++    default: area = -1; break;
++    }
++    log("surface: shared target variant %u (area %d, %dx%d, %u bytes a row): the UI process must end this web process", variant, static_cast<int>(area), size.width(), size.height(), bytesPerRow);
++    connection->send(Messages::AcceleratedBackingStore::DidCreateSharedTargetHaiku(RendererBufferIdentifier::generate(), area, 0, size, bytesPerRow), surface);
++}
++
++void fuzzPage(WebPage& page, const Config& config)
++{
++    Random random(config.seed);
++    auto& name = config.name;
++    auto all = name == "all"_s;
++    log("case %s, seed %llu, page %llu", makeUTF8CString(name).legacyCStringPointer(), static_cast<unsigned long long>(config.seed), static_cast<unsigned long long>(page.identifier().toUInt64()));
++    Ref mainFrame = page.mainWebFrame();
++    auto frameID = mainFrame->frameID();
++
++    if (all || name == "a11y"_s) {
++        for (unsigned i = 0; i < 100; ++i)
++            page.send(Messages::WebPageProxy::AccessibilityChangedHaiku(random.integer(), random.string(1u << 22), random.coin(), random.json(), random.coin()));
++        log("a11y: 100 sent");
++    }
++    if (all || name == "spell"_s) {
++        unsigned answered = 0;
++        for (unsigned i = 0; i < 60; ++i) {
++            String language = random.coin() ? random.string(200) : String("../../../../../boot/home/config/settings/x"_s);
++            auto check = page.sendSync(Messages::WebPageProxy::CheckSpellingForLanguageHaiku(random.string(1u << 21), language));
++            auto guesses = page.sendSync(Messages::WebPageProxy::GetSpellingGuessesForLanguageHaiku(random.string(2048), language));
++            answered += check.succeeded() + guesses.succeeded();
++        }
++        log("spell: %u of 120 synchronous messages answered", answered);
++    }
++    if (all || name == "sensor"_s) {
++        for (unsigned i = 0; i < 200; ++i) {
++            page.send(Messages::WebSensorProviderProxy::StartSensor(static_cast<uint8_t>(random.below(256)), random.real()));
++            page.send(Messages::WebSensorProviderProxy::StopSensor(static_cast<uint8_t>(random.below(256))));
++        }
++        log("sensor: 400 sent");
++    }
++    if (all || name == "device"_s) {
++        for (unsigned i = 0; i < 40; ++i) {
++            auto frame = random.coin() ? frameID : FrameIdentifier::generate();
++            Vector<uint8_t> bytes(random.coin() ? static_cast<size_t>(random.below(1024)) : (16u << 20) + 1);
++            auto reply = [i](const char* kind) {
++                return [i, kind](String&& response, Vector<uint8_t>&& data) {
++                    log("device: %s %u answered %s (%zu bytes)", kind, i, makeUTF8CString(response.left(80)).legacyCStringPointer(), data.size());
++                };
++            };
++            page.sendWithAsyncReply(Messages::WebPageProxy::UsbRequest(frame, random.json(), bytes), reply("usb"));
++            page.sendWithAsyncReply(Messages::WebPageProxy::BluetoothRequest(frame, random.json(), bytes), reply("bluetooth"));
++        }
++        log("device: 80 sent");
++    }
++    if (all || name == "protocol"_s) {
++        static constexpr ASCIILiteral schemes[] = { "web+summit"_s, "mailto"_s, "javascript"_s, "http"_s, "file"_s, ""_s, "web+\n"_s };
++        static constexpr ASCIILiteral urls[] = { "javascript:alert(1)//%s"_s, "data:text/html,%s"_s, "https://example.com/?%s"_s,
++            "file:///boot/home/%s"_s, "http://127.0.0.1/%s"_s, "https://[::1/%s"_s, "about:blank#%s"_s };
++        for (unsigned i = 0; i < 100; ++i) {
++            auto frame = random.coin() ? frameID : FrameIdentifier::generate();
++            page.send(Messages::WebPageProxy::ProtocolHandlerRequested(frame, random.coin() ? String(schemes[random.below(std::size(schemes))]) : random.string(300),
++                URL { String(urls[random.below(std::size(urls))]) }, random.coin()));
++        }
++        log("protocol: 100 sent");
++    }
++    if (all || name == "fallback"_s) {
++        for (unsigned i = 0; i < 100; ++i)
++            page.send(Messages::WebPageProxy::DidFallBackToSoftwareRenderingHaiku());
++        log("fallback: 100 sent");
++    }
++    if (name == "drag"_s) {
++        // Not in "all": a drag the view accepts follows the mouse on screen.
++        for (unsigned i = 0; i < 3; ++i) {
++            PasteboardCustomData data;
++            data.writeString("text/plain"_s, random.string(1u << 20));
++            data.writeString("text/uri-list"_s, random.string(4096));
++            data.writeStringInCustomData(random.string(64), random.string(1u << 20));
++            IntSize size(static_cast<int>(random.below(4096)), static_cast<int>(random.below(4096)));
++            SharedMemory::Handle memory { UnixFileDescriptor { sharedMemoryDescriptor(64), UnixFileDescriptor::Adopt }, 64 };
++            std::optional<ShareableBitmapHandle> image { ShareableBitmapHandle(WTF::move(memory), ShareableBitmapConfiguration(size)) };
++            page.send(Messages::WebPageProxy::StartDragHaiku(data, OptionSet<DragOperation>::fromRaw(random.below(256)), WTF::move(image),
++                IntPoint(static_cast<int>(random.integer()), static_cast<int>(random.integer())), random.string(1u << 16)));
++        }
++        log("drag: 3 sent");
++    }
++    if (all || name == "filter"_s) {
++        Ref network = WebProcess::singleton().ensureNetworkProcessConnection().connection();
++        for (unsigned i = 0; i < 200; ++i) {
++            uint64_t filter = random.integer();
++            network->send(Messages::NetworkConnectionToWebProcess::StreamFilterWriteHaiku(filter, IPC::SharedBufferReference(SharedBuffer::create(Vector<uint8_t>(random.below(70000))))), 0);
++            network->send(Messages::NetworkConnectionToWebProcess::StreamFilterCommandHaiku(filter, static_cast<uint8_t>(random.below(3))), 0);
++            network->send(Messages::NetworkConnectionToWebProcess::StreamFilterAcknowledgeHaiku(filter, random.integer()), 0);
++        }
++        log("filter: 600 sent for filters this process does not have");
++        if (!all) {
++            log("filter: an unknown command: the network process must end this connection");
++            network->send(Messages::NetworkConnectionToWebProcess::StreamFilterCommandHaiku(1, 200), 0);
++        }
++    }
++    if (name == "bytecode"_s) {
++        // The compiled-script cache (summit#461): files of sites this web
++        // process never loaded are neither given nor written.
++        Ref network = WebProcess::singleton().ensureNetworkProcessConnection().connection();
++        static constexpr ASCIILiteral sites[] = { "victim.example"_s, "google.com"_s, ""_s, "../.."_s, "a/b"_s };
++        static constexpr ASCIILiteral names[] = { "0000ABCD-00010000.script"_s, "../../../x.script"_s, "0000ABCD-00010000.module"_s, ""_s };
++        unsigned given = 0;
++        for (auto site : sites) {
++            for (auto fileName : names) {
++                auto reply = network->sendSync(Messages::NetworkConnectionToWebProcess::OpenBytecodeCacheSummit(RegistrableDomain::fromRawString(String(site)), String(fileName)), 0);
++                if (reply.succeeded()) {
++                    auto [file] = reply.takeReply();
++                    given += !!file;
++                }
++                RefPtr memory = SharedMemory::allocate(4096);
++                if (auto handle = memory ? memory->createHandle(SharedMemory::Protection::ReadOnly) : std::nullopt)
++                    network->send(Messages::NetworkConnectionToWebProcess::WriteBytecodeCacheSummit(RegistrableDomain::fromRawString(String(site)), String(fileName), 0, WTF::move(*handle)), 0);
++            }
++        }
++        log("bytecode: %u of %zu files of other sites given (must be 0); %zu writes for them sent", given, std::size(sites) * std::size(names), std::size(sites) * std::size(names));
++    }
++    // The cases below end the web process (the receiver marks the message
++    // invalid): one of them per run, never in "all".
++    if (name == "bitmap"_s) {
++        RefPtr drawingArea = page.drawingArea();
++        if (!drawingArea) {
++            log("bitmap: no drawing area");
++            return;
++        }
++        auto destination = drawingArea->identifier();
++        IntSize view = page.size();
++        unsigned variant = config.seed % 4;
++        IntSize size = variant == 1 ? IntSize(view.width() + 1, view.height()) : view;
++        size_t bytes = variant == 2 ? 4096 : static_cast<size_t>(size.width()) * size.height() * 4;
++        SharedMemory::Handle memory { UnixFileDescriptor { sharedMemoryDescriptor(bytes), UnixFileDescriptor::Adopt }, bytes };
++        ShareableBitmapHandle handle(WTF::move(memory), ShareableBitmapConfiguration(size));
++        uint64_t geometry = variant == 0 ? std::numeric_limits<uint64_t>::max() : 1;
++        uint64_t frame = variant == 3 ? 0 : std::numeric_limits<uint64_t>::max() - 1;
++        log("bitmap: variant %u (geometry %llu, frame %llu, %dx%d, %zu bytes): the UI process must end this web process", variant,
++            static_cast<unsigned long long>(geometry), static_cast<unsigned long long>(frame), size.width(), size.height(), bytes);
++        WebProcess::singleton().parentProcessConnection()->send(Messages::DrawingAreaProxy::UpdateBitmapHaiku(geometry, frame, view, 1, WTF::move(handle)), destination);
++    }
++    if (name == "surface"_s)
++        fuzzSurface(random, config.seed);
++    if (name == "transport"_s)
++        fuzzTransport(random, config.seed);
++    if (name == "body"_s)
++        fuzzBodies(random, page);
++    log("case %s: done", makeUTF8CString(name).legacyCStringPointer());
++}
++
++} // namespace
++
++void pageCreated(WebPage& page)
++{
++    auto* config = IPCFuzzHaiku::config();
++    if (!config)
++        return;
++    // Once the page has drawn (so the view and its surface exist).
++    RunLoop::mainSingleton().dispatchAfter(4_s, [weakPage = WeakPtr { page }, config] {
++        if (RefPtr page = weakPage.get())
++            fuzzPage(*page, *config);
++    });
++}
++
++void surfaceCreated(uint64_t surfaceID)
++{
++    if (config())
++        lastSurfaceID = surfaceID;
++}
++
++} // namespace IPCFuzzHaiku
++} // namespace WebKit
++
++#else
++
++namespace WebKit {
++namespace IPCFuzzHaiku {
++
++void pageCreated(WebPage&)
++{
++}
++
++void surfaceCreated(uint64_t)
++{
++}
++
++} // namespace IPCFuzzHaiku
++} // namespace WebKit
++
++#endif
+diff --git a/Source/WebKit/WebProcess/WebPage/haiku/IPCFuzzHaiku.h b/Source/WebKit/WebProcess/WebPage/haiku/IPCFuzzHaiku.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..8e27ff35699a80bf8ba14b384c12941ec1fe12c3
+--- /dev/null
++++ b/Source/WebKit/WebProcess/WebPage/haiku/IPCFuzzHaiku.h
+@@ -0,0 +1,24 @@
++/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
++
++#pragma once
++
++#include <cstdint>
++
++namespace WebKit {
++
++class WebPage;
++
++// A test harness for the IPC the Haiku port added (summit#476): a web process
++// that sends hostile versions of its messages to the UI and network
++// processes, as a compromised one could. Built only with the engine
++// configured -DSUMMIT_IPC_FUZZ=ON (release builds have empty functions), and
++// run with SUMMIT_IPC_FUZZ=CASE[:SEED] in the browser's environment.
++// tools/ipc-fuzz-haiku.sh runs every case; docs/security.md describes them.
++namespace IPCFuzzHaiku {
++
++void pageCreated(WebPage&);
++void surfaceCreated(uint64_t surfaceID);
++
++}
++
++} // namespace WebKit
 diff --git a/Source/WebKit/WebProcess/WebPage/haiku/LayerTreeHostHaiku.cpp b/Source/WebKit/WebProcess/WebPage/haiku/LayerTreeHostHaiku.cpp
 new file mode 100644
 index 0000000000000000000000000000000000000000..fc2d7744ec505dff43f9f25850de1ae077265007
@@ -280863,10 +281845,10 @@ index 0000000000000000000000000000000000000000..afae0c4d4395a7cb0aecad4dd5fb7552
 +} // namespace WebKit
 diff --git a/Source/WebKit/WebProcess/WebPage/haiku/WebPageHaiku.cpp b/Source/WebKit/WebProcess/WebPage/haiku/WebPageHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..67995456e82543194e6a58408386fe16b0493ccf
+index 0000000000000000000000000000000000000000..dda407fbd07cd68df3d79f9850c3c7d3d14cb128
 --- /dev/null
 +++ b/Source/WebKit/WebProcess/WebPage/haiku/WebPageHaiku.cpp
-@@ -0,0 +1,593 @@
+@@ -0,0 +1,595 @@
 +/*
 + * Copyright (C) 2014 Haiku, inc.
 + *
@@ -280895,6 +281877,7 @@ index 0000000000000000000000000000000000000000..67995456e82543194e6a58408386fe16
 +#include "config.h"
 +#include "WebPage.h"
 +#include "EditingCommandsHaiku.h"
++#include "IPCFuzzHaiku.h"
 +#include "StartupTraceHaiku.h"
 +#include "PrintInfo.h"
 +#include "PDFPrintingHaiku.h"
@@ -280960,6 +281943,7 @@ index 0000000000000000000000000000000000000000..67995456e82543194e6a58408386fe16
 +void WebPage::platformInitialize(WebKit::WebPageCreationParameters const&)
 +{
 +    SUMMIT_STARTUP_TRACE("page created");
++    IPCFuzzHaiku::pageCreated(*this);
 +}
 +
 +void WebPage::platformReinitializeAccessibilityToken()
@@ -281461,10 +282445,21 @@ index 0000000000000000000000000000000000000000..67995456e82543194e6a58408386fe16
 +
 +} // namespace WebKit
 diff --git a/Source/WebKit/WebProcess/WebProcess.cpp b/Source/WebKit/WebProcess/WebProcess.cpp
-index 6eb0e1d77f9c5c8d7d793408da07f25a12f2ba67..1d333d8671be092566e910ecb34814d061b09307 100644
+index 6eb0e1d77f9c5c8d7d793408da07f25a12f2ba67..3675938b0877f9682367d9be32215e8585d234f9 100644
 --- a/Source/WebKit/WebProcess/WebProcess.cpp
 +++ b/Source/WebKit/WebProcess/WebProcess.cpp
-@@ -186,6 +186,9 @@
+@@ -26,6 +26,10 @@
+ #include "config.h"
+ #include "WebProcess.h"
+ 
++#if USE(SUMMIT)
++#include "SummitBytecodeCache.h"
++#endif
++
+ #include "APIFrameHandle.h"
+ #include "APIPageHandle.h"
+ #include "AudioMediaStreamTrackRendererInternalUnitManager.h"
+@@ -186,6 +190,9 @@
  
  #if !OS(WINDOWS)
  #include <unistd.h>
@@ -281474,7 +282469,7 @@ index 6eb0e1d77f9c5c8d7d793408da07f25a12f2ba67..1d333d8671be092566e910ecb34814d0
  #endif
  
  #if ENABLE(MEDIA_STREAM)
-@@ -317,6 +320,50 @@ static const Seconds nonVisibleProcessEarlyMemoryCleanupDelay { 10_s };
+@@ -317,6 +324,50 @@ static const Seconds nonVisibleProcessEarlyMemoryCleanupDelay { 10_s };
  static const Seconds nonVisibleProcessMemoryCleanupDelay { 120_s };
  #endif
  
@@ -281525,7 +282520,7 @@ index 6eb0e1d77f9c5c8d7d793408da07f25a12f2ba67..1d333d8671be092566e910ecb34814d0
  namespace WebKit {
  using namespace WebCore;
  
-@@ -325,10 +372,130 @@ WTF_MAKE_TZONE_ALLOCATED_IMPL(WebProcess);
+@@ -325,10 +376,130 @@ WTF_MAKE_TZONE_ALLOCATED_IMPL(WebProcess);
  #if !PLATFORM(GTK) && !PLATFORM(WPE)
  [[noreturn]] static void callExit(IPC::Connection*)
  {
@@ -281656,7 +282651,7 @@ index 6eb0e1d77f9c5c8d7d793408da07f25a12f2ba67..1d333d8671be092566e910ecb34814d0
  #if PLATFORM(GTK) || PLATFORM(WPE)
  static void crashAfter10Seconds(IPC::Connection*)
  {
-@@ -414,7 +581,7 @@ WebProcess::WebProcess()
+@@ -414,7 +585,7 @@ WebProcess::WebProcess()
      addSupplement<WebMediaKeyStorageManager>();
  #endif
  
@@ -281665,7 +282660,18 @@ index 6eb0e1d77f9c5c8d7d793408da07f25a12f2ba67..1d333d8671be092566e910ecb34814d0
      addSupplementWithoutRefCountedCheck<UserMediaCaptureManager>();
  #endif
  
-@@ -544,6 +711,12 @@ void WebProcess::initializeWebProcess(WebProcessCreationParameters&& parameters,
+@@ -522,6 +693,10 @@ void WebProcess::initializeWebProcess(WebProcessCreationParameters&& parameters,
+ 
+     m_isPrintProcess = parameters.isPrintProcess;
+ 
++#if USE(SUMMIT)
++    SummitBytecodeCache::installInWebProcess();
++#endif
++
+     if (parameters.websiteDataStoreParameters)
+         setWebsiteDataStoreParameters(WTF::move(*parameters.websiteDataStoreParameters));
+ 
+@@ -544,6 +719,12 @@ void WebProcess::initializeWebProcess(WebProcessCreationParameters&& parameters,
      // Match the QoS of the UIProcess and the scrolling thread but use a slightly lower priority.
      WTF::Thread::setCurrentThreadIsUserInteractive(-1);
  
@@ -281678,7 +282684,7 @@ index 6eb0e1d77f9c5c8d7d793408da07f25a12f2ba67..1d333d8671be092566e910ecb34814d0
      m_suppressMemoryPressureHandler = parameters.shouldSuppressMemoryPressureHandler;
      if (!m_suppressMemoryPressureHandler) {
          auto& memoryPressureHandler = MemoryPressureHandler::singleton();
-@@ -551,7 +724,12 @@ void WebProcess::initializeWebProcess(WebProcessCreationParameters&& parameters,
+@@ -551,7 +732,12 @@ void WebProcess::initializeWebProcess(WebProcessCreationParameters&& parameters,
              // If this process contains only non-visible content (e.g. only contains background
              // tabs), then treat the memory warning as if it was a critical warning to maximize the
              // amount of memory released for foreground apps to use.
@@ -281691,7 +282697,7 @@ index 6eb0e1d77f9c5c8d7d793408da07f25a12f2ba67..1d333d8671be092566e910ecb34814d0
                  critical = Critical::Yes;
  
              if (JSC::Options::dumpHeapOnLowMemory()) [[unlikely]]
-@@ -1105,6 +1283,12 @@ WebPage* WebProcess::webPage(PageIdentifier pageID) const
+@@ -1105,6 +1291,12 @@ WebPage* WebProcess::webPage(PageIdentifier pageID) const
  
  void WebProcess::createWebPage(PageIdentifier pageID, WebPageCreationParameters&& parameters)
  {
@@ -281704,7 +282710,7 @@ index 6eb0e1d77f9c5c8d7d793408da07f25a12f2ba67..1d333d8671be092566e910ecb34814d0
      m_hasEverHadAnyWebPages = true;
  
      // Read before the parameters are moved from.
-@@ -1136,6 +1320,12 @@ void WebProcess::createWebPage(PageIdentifier pageID, WebPageCreationParameters&
+@@ -1136,6 +1328,12 @@ void WebProcess::createWebPage(PageIdentifier pageID, WebPageCreationParameters&
  
  #if OS(LINUX)
          HighPriorityThreads::singleton().setEnabled(hasVisibleWebPage());
@@ -281717,7 +282723,7 @@ index 6eb0e1d77f9c5c8d7d793408da07f25a12f2ba67..1d333d8671be092566e910ecb34814d0
  #endif
      } else
          page->reinitializeWebPage(WTF::move(parameters));
-@@ -1169,6 +1359,12 @@ void WebProcess::removeWebPage(PageIdentifier pageID)
+@@ -1169,6 +1367,12 @@ void WebProcess::removeWebPage(PageIdentifier pageID)
  
  #if OS(LINUX)
      HighPriorityThreads::singleton().setEnabled(hasVisibleWebPage());
@@ -281730,7 +282736,7 @@ index 6eb0e1d77f9c5c8d7d793408da07f25a12f2ba67..1d333d8671be092566e910ecb34814d0
  #endif
  }
  
-@@ -1939,8 +2135,18 @@ void WebProcess::pageActivityStateDidChange(PageIdentifier, OptionSet<WebCore::A
+@@ -1939,8 +2143,18 @@ void WebProcess::pageActivityStateDidChange(PageIdentifier, OptionSet<WebCore::A
          updateCPUMonitorState(CPUMonitorUpdateReason::VisibilityHasChanged);
  #if OS(LINUX)
          HighPriorityThreads::singleton().setEnabled(hasVisibleWebPage());
