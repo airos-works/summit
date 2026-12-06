@@ -220,10 +220,19 @@ at 192.168.1.97; it publishes the `latest-linux` release).
   -fstack-clash-protection -D_FORTIFY_SOURCE=3` and linked with `-z relro
   -z now -z noexecstack`; the libraries and the interfaces also start
   automatic variables zeroed (`-ftrivial-auto-var-init=zero`). On arm64 the engine signs
-  return addresses (`-mbranch-protection=pac-ret`) and the rest has BTI too
-  (`standard`). The engine is not marked for BTI or CET: JavaScriptCore's
-  interpreter (LLInt) is assembly without landing pads, so a marked engine
-  would fault on CPUs that enforce them; and CET is only enforced in a process
+  return addresses (`-mbranch-protection=pac-ret`) and the rest is compiled
+  with `standard` (return addresses signed, BTI landing pads). No arm64 binary
+  is marked for BTI, so BTI is not enforced: the sysroot's glibc start files
+  (`crt1.o`, `Scrt1.o`, `crti.o`, `crtn.o` from Ubuntu 24.04, whose glibc is built
+  without branch protection) carry no BTI note, and the linker marks a binary
+  only when every object in it does (checked in the CI packages of 8044653:
+  `paciasp` and `bti` throughout the interfaces and libraries, no
+  `AArch64 feature: BTI` note). Forcing the mark (`-z force-bti`) would fault,
+  as ld.so calls `crti.o`'s `_init`, which has no landing pad, through a
+  register; it needs start files built with branch protection. The engine
+  could not be marked anyway: JavaScriptCore's interpreter (LLInt) is assembly
+  without landing pads, so a marked engine would fault on CPUs that enforce
+  BTI; nor for CET; and CET is only enforced in a process
   whose every object is marked, while every Summit process loads the engine.
   Each build keeps the flags it was made with (`.summit-flags` in the engine's
   and the interfaces' build folders, the libraries' stamps), and other flags

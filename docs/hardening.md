@@ -135,9 +135,11 @@ process launcher pass `--lockdown`. There are no Tor windows on Linux.
   stack clash protection, `_FORTIFY_SOURCE=3`, full RELRO (BIND_NOW) and a
   non-executable stack, and the interfaces and libraries zeroed automatic
   variables (in the engine they cost 2 to 4 % of Speedometer); on arm64 the engine signs
-  return addresses (pac-ret) and the rest has BTI too. The engine is not marked
-  for BTI or CET: JavaScriptCore's interpreter (LLInt) is assembly without
-  landing pads. `tools/linux/package.sh` fails the build when a packaged binary
+  return addresses (pac-ret) and the rest too, with BTI landing pads compiled
+  in. BTI is not enforced: no binary is marked for it, since the arm64
+  sysroot's glibc start files (Ubuntu 24.04's `crt1.o`, `crti.o`, `crtn.o`) have
+  no BTI note; the engine could not be marked anyway (JavaScriptCore's
+  interpreter, LLInt, is assembly without landing pads), nor for CET. `tools/linux/package.sh` fails the build when a packaged binary
   loses them. Speedometer 3.1 on the Linux workstation: 3 % less in the
   slower of its two score bands, under 1 % in the faster.
 

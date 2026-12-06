@@ -70,8 +70,13 @@ summit_linux_arch() {
     # is assembly without landing pads (no BTI, no ENDBR64), so the engine is
     # not marked for BTI or CET, which would enforce them on the whole library:
     # on arm64 it signs return addresses (pac-ret), which needs no marks and
-    # changes only compiled functions; the libraries and the interfaces get BTI
-    # too. CET (x86_64) is left out: the kernel enforces it only in processes
+    # changes only compiled functions; the libraries and the interfaces are
+    # compiled for BTI too (landing pads and pac-ret), but not marked for it:
+    # the arm64 sysroot's glibc start files (crt1.o, Scrt1.o, crti.o, crtn.o;
+    # Ubuntu 24.04 builds glibc without branch protection) have no BTI note, so
+    # the linker leaves every binary unmarked and BTI is not enforced. Forcing
+    # the mark (-z force-bti) would fault: ld.so calls crti.o's _init, which has
+    # no landing pad, through a register. CET (x86_64) is left out: the kernel enforces it only in processes
     # whose every object is marked, and every Summit process loads the engine.
     SUMMIT_HARDEN_ARCH_CFLAGS= SUMMIT_HARDEN_ENGINE_ARCH_CFLAGS=
     if [ "$SUMMIT_ARCH" = arm64 ]; then
