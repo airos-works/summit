@@ -1836,7 +1836,17 @@ void Browser::forgetSite(const std::string& site)
 {
     if (site.empty())
         return;
-    clearWebsiteData(WEBKIT_WEBSITE_DATA_ALL, { }, { site }, nullptr);
+    // The site's pages load again once its data is gone: sooner, they read
+    // the old cookies and storage, and a page that writes as it loads
+    // stores them again.
+    clearWebsiteData(WEBKIT_WEBSITE_DATA_ALL, { }, { site }, [this, site] {
+        for (auto& window : fWindows) {
+            for (auto& tab : window->tabs()) {
+                if (!tab->fPrivate && shieldSite(*tab) == site && tab->fView)
+                    reload(*tab);
+            }
+        }
+    });
     // Its history and everything the profile keeps about it, also in the
     // profile's backup copies; certificate exceptions too.
     auto forget = [site](summit::Profile& profile) {
@@ -1862,12 +1872,6 @@ void Browser::forgetSite(const std::string& site)
     fProtections->siteChanged(site);
     applyHardened();
     saveProfile();
-    for (auto& window : fWindows) {
-        for (auto& tab : window->tabs()) {
-            if (!tab->fPrivate && shieldSite(*tab) == site && tab->fView)
-                reload(*tab);
-        }
-    }
 }
 
 void Browser::clearOnQuit()

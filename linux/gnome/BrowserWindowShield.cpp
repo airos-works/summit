@@ -28,6 +28,26 @@ std::string Blocked(size_t count)
     return std::to_string(count) + (count == 1 ? " tracker or ad blocked on this page" : " trackers and ads blocked on this page");
 }
 
+// The panel's line under the site's name: what was blocked on the page shown.
+std::string Summary(Tab& tab, const std::string& site)
+{
+    auto& profile = browser().profile();
+    const auto choices = profile.ShieldChoices(site);
+    const auto& protections = tab.protections();
+    std::string summary;
+    if (choices.shields.off)
+        summary = "Shields are down: nothing is blocked on this site.";
+    else if (profile.contentBlocking == "off")
+        summary = "Blocking trackers and ads is off in Preferences.";
+    else if (!browser().protections().blockerAvailable())
+        summary = "The blocker is off (SUMMIT_CONTENT_BLOCKER=0).";
+    else
+        summary = protections.Stopped() ? Blocked(protections.Stopped()) + "." : std::string("Nothing was blocked on this page.");
+    if (!choices.shields.off && protections.cookieNoticeHidden)
+        summary += " A cookie notice was hidden.";
+    return summary;
+}
+
 // Rows of the panel that shields down turn off.
 struct ShieldRows {
     BrowserWindow* window;
@@ -79,6 +99,13 @@ void BrowserWindow::updateShield()
     gtk_widget_set_visible(fShieldCount, count > 0);
     std::string tooltip = down ? "Shields are down for this site" : count ? "Shields — " + Blocked(count) : "Shields — nothing blocked on this page";
     gtk_widget_set_tooltip_text(fShield, tooltip.c_str());
+    // The open panel follows the page (a reload after a change in it).
+    if (GtkPopover* panel = gtk_menu_button_get_popover(GTK_MENU_BUTTON(fShield)); panel && tab && gtk_widget_get_visible(GTK_WIDGET(panel))) {
+        auto* summary = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(panel), "summit-summary"));
+        auto* panelSite = static_cast<const char*>(g_object_get_data(G_OBJECT(panel), "summit-site"));
+        if (summary && panelSite && site == panelSite)
+            gtk_label_set_text(GTK_LABEL(summary), Summary(*tab, site).c_str());
+    }
 }
 
 GtkWidget* BrowserWindow::buildShieldPanel()
@@ -111,20 +138,9 @@ GtkWidget* BrowserWindow::buildShieldPanel()
     }
     auto& profile = browser().profile();
     const auto choices = profile.ShieldChoices(site);
-    const auto& protections = tab->protections();
     label(site, "title-4");
-    std::string summary;
-    if (choices.shields.off)
-        summary = "Shields are down: nothing is blocked on this site.";
-    else if (profile.contentBlocking == "off")
-        summary = "Blocking trackers and ads is off in Preferences.";
-    else if (!browser().protections().blockerAvailable())
-        summary = "The blocker is off (SUMMIT_CONTENT_BLOCKER=0).";
-    else
-        summary = protections.Stopped() ? Blocked(protections.Stopped()) + "." : std::string("Nothing was blocked on this page.");
-    if (!choices.shields.off && protections.cookieNoticeHidden)
-        summary += " A cookie notice was hidden.";
-    label(summary, nullptr);
+    g_object_set_data(G_OBJECT(popover), "summit-summary", label(Summary(*tab, site), nullptr));
+    g_object_set_data_full(G_OBJECT(popover), "summit-site", g_strdup(site.c_str()), g_free);
     if (!browser().shieldEditable(*tab)) {
         label("The site's choices are made in a normal window.", "dim-label");
         return popover;

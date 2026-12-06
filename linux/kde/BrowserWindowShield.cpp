@@ -43,6 +43,26 @@ QString Blocked(size_t count)
                                                 : QStringLiteral(" trackers and ads blocked on this page"));
 }
 
+// The panel's line under the site's name: what was blocked on the page shown.
+QString Summary(Tab& tab, const std::string& site)
+{
+    auto& profile = browser().profile();
+    const auto choices = profile.ShieldChoices(site);
+    const auto& protections = tab.protections();
+    QString summary;
+    if (choices.shields.off)
+        summary = QStringLiteral("Shields are down: nothing is blocked on this site.");
+    else if (profile.contentBlocking == "off")
+        summary = QStringLiteral("Blocking trackers and ads is off in Preferences.");
+    else if (!browser().protections().blockerAvailable())
+        summary = QStringLiteral("The blocker is off (SUMMIT_CONTENT_BLOCKER=0).");
+    else
+        summary = protections.Stopped() ? Blocked(protections.Stopped()) + QLatin1Char('.') : QStringLiteral("Nothing was blocked on this page.");
+    if (!choices.shields.off && protections.cookieNoticeHidden)
+        summary += QStringLiteral(" A cookie notice was hidden.");
+    return summary;
+}
+
 } // namespace
 
 void BrowserWindow::buildShieldButton()
@@ -68,6 +88,9 @@ void BrowserWindow::updateShield()
     m_shield->setToolButtonStyle(count ? Qt::ToolButtonTextBesideIcon : Qt::ToolButtonIconOnly);
     m_shield->setToolTip(down ? QStringLiteral("Shields are down for this site")
             : count ? QStringLiteral("Shields — ") + Blocked(count) : QStringLiteral("Shields — nothing blocked on this page"));
+    // The open panel follows the page (a reload after a change in it).
+    if (m_shieldSummary && tab && site == m_shieldPanelSite)
+        m_shieldSummary->setText(Summary(*tab, site));
 }
 
 void BrowserWindow::showShieldPanel()
@@ -105,20 +128,9 @@ void BrowserWindow::showShieldPanel()
     }
     auto& profile = browser().profile();
     const auto choices = profile.ShieldChoices(site);
-    const auto& protections = tab->protections();
     label(qt(site), true);
-    QString summary;
-    if (choices.shields.off)
-        summary = QStringLiteral("Shields are down: nothing is blocked on this site.");
-    else if (profile.contentBlocking == "off")
-        summary = QStringLiteral("Blocking trackers and ads is off in Preferences.");
-    else if (!browser().protections().blockerAvailable())
-        summary = QStringLiteral("The blocker is off (SUMMIT_CONTENT_BLOCKER=0).");
-    else
-        summary = protections.Stopped() ? Blocked(protections.Stopped()) + QLatin1Char('.') : QStringLiteral("Nothing was blocked on this page.");
-    if (!choices.shields.off && protections.cookieNoticeHidden)
-        summary += QStringLiteral(" A cookie notice was hidden.");
-    label(summary);
+    m_shieldSummary = label(Summary(*tab, site));
+    m_shieldPanelSite = site;
     if (!browser().shieldEditable(*tab)) {
         label(QStringLiteral("The site's choices are made in a normal window."));
         show();

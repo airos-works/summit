@@ -143,6 +143,8 @@ private:
     QPointer<class QDialog> m_extensionsDialog;
     QListWidget* m_extensionsList = nullptr;
     QToolButton* m_shield = nullptr; // the shield (#483)
+    QPointer<QLabel> m_shieldSummary; // the open panel's count line
+    std::string m_shieldPanelSite;
     QToolButton* m_downloadsButton = nullptr;
     QAction* m_downloadsAction = nullptr; // the button's place in the toolbar
     QPointer<QWidget> m_downloadsPanel;

@@ -433,6 +433,22 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate)
     }), this);
 }
 
+// Drops every handler of WIDGET, its event controllers and its descendants
+// (popovers included) that was connected with DATA.
+static void disconnectHandlers(GtkWidget* widget, gpointer data)
+{
+    g_signal_handlers_disconnect_by_data(widget, data);
+    GListModel* controllers = gtk_widget_observe_controllers(widget);
+    for (guint i = 0, count = g_list_model_get_n_items(controllers); i < count; ++i) {
+        GObject* controller = G_OBJECT(g_list_model_get_item(controllers, i));
+        g_signal_handlers_disconnect_by_data(controller, data);
+        g_object_unref(controller);
+    }
+    g_object_unref(controllers);
+    for (GtkWidget* child = gtk_widget_get_first_child(widget); child; child = gtk_widget_get_next_sibling(child))
+        disconnectHandlers(child, data);
+}
+
 void BrowserWindow::closed()
 {
     if (!fModel)
@@ -442,6 +458,21 @@ void BrowserWindow::closed()
     // The model's tabs go now; the window's widgets with the window.
     browser().closeWindow(*model);
     g_object_set_data(G_OBJECT(fWindow), "summit-browser-window", nullptr);
+    // GTK destroys the window after this returns, and that fires signals
+    // connected with this object: the surface's state, focus leaving the
+    // address field, the tab view's selected page. This object is gone by
+    // then (quitting on SIGTERM crashed in reportWindowState).
+    if (GdkSurface* surface = gtk_native_get_surface(GTK_NATIVE(fWindow)))
+        g_signal_handlers_disconnect_by_data(surface, this);
+    disconnectHandlers(fWindow, this);
+    // And the window's actions (a shortcut while it goes).
+    if (gchar** names = g_action_group_list_actions(G_ACTION_GROUP(fWindow))) {
+        for (gchar** name = names; *name; ++name) {
+            if (GAction* action = g_action_map_lookup_action(G_ACTION_MAP(fWindow), *name))
+                g_signal_handlers_disconnect_by_data(action, this);
+        }
+        g_strfreev(names);
+    }
     delete this;
 }
 
