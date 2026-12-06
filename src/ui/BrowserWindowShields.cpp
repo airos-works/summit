@@ -350,8 +350,9 @@ BMessage BrowserWindow::ShieldState(const Tab& tab) const
         BMessage row;
         row.AddString("site", "Read by scripts");
         for (const auto& reader : page.readers) {
-            std::string text = reader.site + ": " + SurfacesText(reader.surfaces);
-            if (reader.Fingerprinting()) text += " (like fingerprinting)";
+            // The label first: the panel's rows are narrow.
+            const std::string text = reader.site + (reader.Fingerprinting() ? ", like fingerprinting: " : ": ")
+                + SurfacesText(reader.surfaces);
             row.AddString("reason", text.c_str());
             row.AddInt32("reason_count", 0);
         }

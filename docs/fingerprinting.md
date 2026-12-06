@@ -83,7 +83,6 @@ it is how machine-learning pages get their results.
 | `navigator.hardwareConcurrency` | 8 |
 | `screen.*`, `outerWidth/Height`, `screenX/Y`, `availLeft/Top`, `device-width` media queries | the page's window: the screen is the window's size, at 0,0 (WebKit's screen fingerprinting protections) |
 | `navigator.languages`, `Accept-Language` | the first language only (`en-AU,en;q=0.9` for an `en-AU` user). WebKit already reported one language to scripts; the header used to list them all. Private windows send the same: a generic `en-US` would give sites the wrong language and is itself rare outside the US |
-| `AudioContext.baseLatency` (#354) | 128 frames at the context's rate (Safari on macOS), not Haiku's 32-frame mixer buffer |
 | `speechSynthesis.getVoices()` | the voices of the user's language (else the default voice) |
 | WebGL `VENDOR`/`RENDERER`, `UNMASKED_*` | "WebKit", "WebKit WebGL", "Apple Inc.", "Apple GPU" (as WebKit reports everywhere) |
 | WebGL `getSupportedExtensions()` / `getExtension()` | a fixed common set of 25 WebGL 1 and 2 extensions, where the GPU has them |
@@ -134,7 +133,7 @@ unrestricted on a protected one.
 ## The access ledger (#471)
 
 The shield panel lists what scripts read that tells machines apart, under
-"Read by scripts": `fp.example: canvas, WebGL, audio (like fingerprinting)`,
+"Read by scripts": `fp.example, like fingerprinting: canvas, WebGL, audio`,
 by the script's site, whether or not the page is protected. The MCP tool
 `page_protections` has the same as `reads` (site, surfaces, fingerprinting)
 and `fingerprinters`. The Privacy Report counts "Fingerprinting attempts seen" (normal windows): each script site that reaches three surfaces on a page, once.
