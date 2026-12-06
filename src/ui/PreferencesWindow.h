@@ -12,7 +12,7 @@ class BButton;
 class BMessageRunner;
 class BPopUpMenu;
 class BColumnListView;
-class BTabView;
+class BCardLayout;
 class BCheckBox;
 class BMenuField;
 class BRadioButton;
@@ -130,7 +130,9 @@ private:
     BColumnListView* fProtocols;
     BButton* fProtocolRemove;
     std::vector<std::pair<std::string, std::string>> fProtocolEntries;
-    BTabView* fTabs;
+    void AddSection(const char* id, BView* content);
+    BPopUpMenu* fSections;
+    BCardLayout* fPages;
     BColumnListView* fSites;
     // Preferences › History and Data › Site data: sites and their sizes.
     BColumnListView* fSiteData;

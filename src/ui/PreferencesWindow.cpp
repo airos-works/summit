@@ -33,7 +33,8 @@
 #include <interface/ColumnListView.h>
 #include <interface/ColumnTypes.h>
 #include <GroupView.h>
-#include <TabView.h>
+#include <CardLayout.h>
+#include <CardView.h>
 #include <Button.h>
 #include <CheckBox.h>
 #include <Invoker.h>
@@ -92,8 +93,8 @@ BStringView* SectionTitle(const char* name, const char* text)
 }
 
 PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& state)
-    : BWindow(BRect(180, 150, 700, 400), "Preferences — Summit", B_TITLED_WINDOW,
-        B_NOT_ZOOMABLE | B_NOT_RESIZABLE | B_ASYNCHRONOUS_CONTROLS | B_AUTO_UPDATE_SIZE_LIMITS | B_CLOSE_ON_ESCAPE)
+    : BWindow(BRect(180, 150, 940, 730), "Preferences — Summit", B_TITLED_WINDOW,
+        B_ASYNCHRONOUS_CONTROLS | B_AUTO_UPDATE_SIZE_LIMITS | B_CLOSE_ON_ESCAPE)
     , fOwner(owner)
     , fWebKitDirectory(state.webKitDirectory)
 {
@@ -416,17 +417,19 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
             .Add(extensionDeveloperHint)
         .End()
         .AddGlue();
-    fTabs = new BTabView("preferences-tabs", B_WIDTH_FROM_LABEL);
-    fTabs->AddTab(general);
+    fSections = new BPopUpMenu("preference-sections");
+    auto* pages = new BCardView("preference-pages");
+    fPages = pages->CardLayout();
+    AddSection("general", general);
 #if SUMMIT_MODERN_WEBKIT
     // Preferences › Profiles (#157).
-    fTabs->AddTab(new ProfilesPreferences());
-    fTabs->AddTab(new BrowsingPreferences(fOwner, state.autoplay, state.spellChecking, state.spellingLanguage, state.dictionaries,
+    AddSection("profiles", new ProfilesPreferences());
+    AddSection("browsing", new BrowsingPreferences(fOwner, state.autoplay, state.spellChecking, state.spellingLanguage, state.dictionaries,
         state.savePasswords, state.webApps, state.aids));
     // Preferences › AutoFill (#149).
-    fTabs->AddTab(new AutoFillPreferences(state.profile));
+    AddSection("autofill", new AutoFillPreferences(state.profile));
     // Preferences › Languages (#334).
-    fTabs->AddTab(new LanguagePreferences(state.profile));
+    AddSection("languages", new LanguagePreferences(state.profile));
     auto* compatibility = new BGroupView("Compatibility", B_VERTICAL, 10);
     auto* agents = new BPopUpMenu("user-agents");
     for (const auto& preset : UserAgentPresets()) {
@@ -449,7 +452,7 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
             .Add(new BStringView("user-agent-engine", "Sites still run in WebKit. Try Summit (default) if a site stops working."))
         .End()
         .AddGlue();
-    fTabs->AddTab(compatibility);
+    AddSection("compatibility", compatibility);
     // Privacy (#141): Safari's cross-site tracking prevention, and the sites
     // where it is relaxed so that a sign-in that needs cookies works.
     fPreventTracking = new BCheckBox("prevent-tracking", "Prevent cross-site tracking", new BMessage(preventTrackingToggled));
@@ -594,21 +597,24 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
             .Add(sitesHint)
         .End()
         .AddGlue();
-    // Three site lists are taller than a 1080-line screen: the tab scrolls.
-    fTabs->AddTab(MakeScrollingPanel(privacy));
+    AddSection("privacy", privacy);
     // Fraudulent and malicious website warnings (#150).
-    fTabs->AddTab(new SecurityPreferences());
+    AddSection("security", new SecurityPreferences());
     // Proxy and secure DNS (#329, #338).
-    fTabs->AddTab(MakeScrollingPanel(fNetwork = new NetworkPreferences(fOwner)));
+    AddSection("network", fNetwork = new NetworkPreferences(fOwner));
 #endif
-    fTabs->AddTab(data);
-    fTabs->AddTab(sites);
-    fTabs->AddTab(protocols);
-    fTabs->AddTab(developer);
-    fTabs->SetBorder(B_NO_BORDER);
+    AddSection("data", data);
+    AddSection("sites", sites);
+    AddSection("links", protocols);
+    AddSection("developer", developer);
+    fSections->ItemAt(0)->SetMarked(true);
     BLayoutBuilder::Group<>(this, B_VERTICAL, 0)
-        .SetInsets(0, B_USE_SMALL_SPACING, 0, 0)
-        .Add(fTabs);
+        .AddGroup(B_HORIZONTAL)
+            .SetInsets(B_USE_WINDOW_SPACING, B_USE_SMALL_SPACING, B_USE_WINDOW_SPACING, 0)
+            .Add(new BMenuField("section", "Section:", fSections))
+            .AddGlue()
+        .End()
+        .Add(pages);
     ShowTrustedCertificates(state.trustedCertificates);
     ShowHomeHint();
     MeasureCache();
@@ -619,6 +625,14 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
     // itself; ask the application for it now and then.
     BMessage refresh(kMcpStatus);
     fMcpRefresh = std::make_unique<BMessageRunner>(fOwner, &refresh, 3000000);
+}
+
+void PreferencesWindow::AddSection(const char* id, BView* content)
+{
+    auto* show = new BMessage(kShowPreferences);
+    show->AddString("tab", id);
+    fSections->AddItem(new BMenuItem(content->Name(), show));
+    fPages->AddView(MakeScrollingPanel(content));
 }
 
 void PreferencesWindow::SendMcpPort()
@@ -1281,15 +1295,16 @@ void PreferencesWindow::MessageReceived(BMessage* message)
 #endif
         case kShowPreferences:
             if (const char* tab = nullptr; message->FindString("tab", &tab) == B_OK && tab) {
-                // By label: the Browsing tab exists only with the modern engine.
-                const std::string name = tab;
-                const char* label = name == "browsing" ? "Browsing" : name == "data" ? "History and Data"
-                    : name == "sites" ? "Site Permissions" : name == "links" ? "Link Handlers"
-                    : name == "developer" ? "Developer" : name == "compatibility" ? "Compatibility"
-                    : name == "privacy" || name == "tor" ? "Privacy" : name == "autofill" ? "AutoFill"
-                    : name == "security" ? "Security" : name == "languages" ? "Languages" : name == "profiles" ? "Profiles" : name == "network" ? "Network" : "General";
-                for (int32 i = 0; i < fTabs->CountTabs(); ++i)
-                    if (fTabs->TabAt(i) && fTabs->TabAt(i)->Label() && !std::strcmp(fTabs->TabAt(i)->Label(), label)) fTabs->Select(i);
+                if (std::strcmp(tab, "tor") == 0) tab = "privacy";
+                int32 index = 0;
+                for (int32 i = 0; auto* item = fSections->ItemAt(i); ++i) {
+                    if (std::strcmp(item->Message()->GetString("tab", ""), tab) == 0) {
+                        index = i;
+                        break;
+                    }
+                }
+                fSections->ItemAt(index)->SetMarked(true);
+                fPages->SetVisibleItem(index);
             }
             Activate();
             break;

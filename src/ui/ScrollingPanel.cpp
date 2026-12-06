@@ -7,38 +7,19 @@ namespace summit {
 
 namespace {
 
-// The scroll view's target: small enough for any screen, with the contents as
-// its only child at their full height.
 class ScrollingTarget : public BView {
 public:
-    ScrollingTarget(BView* content, float maxHeight)
-        : BView("scrolling-panel", B_FRAME_EVENTS | B_SUPPORTS_LAYOUT)
+    explicit ScrollingTarget(BView* content)
+        : BView("scrolling-panel", B_FRAME_EVENTS | B_SUPPORTS_LAYOUT | B_SCROLL_VIEW_AWARE | B_DRAW_ON_CHILDREN)
         , fContent(content)
-        , fMaxHeight(maxHeight)
     {
         SetViewUIColor(B_PANEL_BACKGROUND_COLOR);
         AddChild(content);
     }
 
-    BSize MinSize() override
-    {
-        const BSize size = fContent->MinSize();
-        return BSize(size.width, std::min(size.height, 160.0f));
-    }
-
-    BSize PreferredSize() override
-    {
-        const BSize size = fContent->PreferredSize();
-        return BSize(size.width, std::min(std::max(size.height, fContent->MinSize().height), fMaxHeight));
-    }
-
+    BSize MinSize() override { return BSize(240, 140); }
+    BSize PreferredSize() override { return fContent->PreferredSize(); }
     BSize MaxSize() override { return BSize(B_SIZE_UNLIMITED, B_SIZE_UNLIMITED); }
-
-    void AttachedToWindow() override
-    {
-        BView::AttachedToWindow();
-        Arrange();
-    }
 
     void FrameResized(float width, float height) override
     {
@@ -48,35 +29,47 @@ public:
 
     void DoLayout() override { Arrange(); }
 
+    void ScrollTo(BPoint where) override
+    {
+        const BPoint before = Bounds().LeftTop();
+        BView::ScrollTo(where);
+        // Nested list views can leave stale pixels when scrolled into view.
+        if (Bounds().LeftTop() != before) Invalidate();
+    }
+
 private:
     void Arrange()
     {
         const BRect bounds = Bounds();
-        const float visible = bounds.Height();
-        const float height = std::max(visible, fContent->MinSize().height);
-        // Frames are in this view's coordinates, whatever it is scrolled to.
+        const BSize minimum = fContent->MinSize();
+        const float width = std::max(bounds.Width(), minimum.width);
+        float minHeight = minimum.height;
+        if (fContent->HasHeightForWidth())
+            fContent->GetHeightForWidth(width, &minHeight, nullptr, nullptr);
+        const float height = std::max(bounds.Height(), minHeight);
         fContent->MoveTo(0, 0);
-        fContent->ResizeTo(bounds.Width(), height);
-        if (BScrollBar* bar = ScrollBar(B_VERTICAL)) {
-            const float range = std::max(0.0f, height - visible);
-            bar->SetRange(0, range);
-            bar->SetProportion(height > 0 ? std::min(1.0f, (visible + 1) / (height + 1)) : 1);
+        fContent->ResizeTo(width, height);
+        UpdateBar(B_HORIZONTAL, bounds.Width(), width);
+        UpdateBar(B_VERTICAL, bounds.Height(), height);
+    }
+
+    void UpdateBar(orientation direction, float visible, float extent)
+    {
+        if (auto* bar = ScrollBar(direction)) {
+            bar->SetRange(0, extent - visible);
+            bar->SetProportion(extent > 0 ? (visible + 1) / (extent + 1) : 1);
             bar->SetSteps(24, std::max(24.0f, visible - 24));
-            if (bounds.top > range) ScrollTo(bounds.left, range);
         }
     }
 
     BView* fContent;
-    float fMaxHeight;
 };
 
 } // namespace
 
-BScrollView* MakeScrollingPanel(BView* content, float maxHeight)
+BScrollView* MakeScrollingPanel(BView* content)
 {
-    auto* scroll = new BScrollView(content->Name(), new ScrollingTarget(content, maxHeight), 0, false, true, B_NO_BORDER);
-    scroll->SetViewUIColor(B_PANEL_BACKGROUND_COLOR);
-    return scroll;
+    return new BScrollView("section-scroll", new ScrollingTarget(content), 0, true, true, B_NO_BORDER);
 }
 
 } // namespace summit

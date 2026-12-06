@@ -3571,6 +3571,12 @@ private:
         }
         fPreferences = BMessenger(window);
         window->Show();
+        // Once visible, MoveOnScreen fits to the browser's monitor even if
+        // the pointer is on another one.
+        if (fPreferences.LockTarget()) {
+            window->MoveOnScreen();
+            window->Unlock();
+        }
         if (tab) fPreferences.SendMessage(&show);
         BMessage browser = DefaultBrowserState();
         fPreferences.SendMessage(&browser);
