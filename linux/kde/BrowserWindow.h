@@ -115,6 +115,7 @@ private:
     QAction* m_forward = nullptr;
     QAction* m_reload = nullptr;
     QAction* m_bookmark = nullptr;
+    QAction* m_hardened = nullptr; // View › Hardened Mode for This Site (#456)
     bool m_updatingTabs = false;
     bool m_editingAddress = false;
     bool m_settingAddress = false;

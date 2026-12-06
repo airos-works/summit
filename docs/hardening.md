@@ -100,8 +100,13 @@ switches: an installed Summit drops them unless started with `--testing`.
 Not done: web fonts limited (the Cocoa ports' safe font parser has no
 FreeType counterpart), hardened by default for sites the user never visited
 (Edge's idea), WebGPU off by default outside hardened mode (an owner's
-decision), and the Linux and Android ports (their navigation policy code is
-not WebView.cpp).
+decision), and Android (its process manager cannot start a web process with
+`--lockdown` yet, so the engine leaves its navigations alone).
+
+On Linux (`linux.md` › Sandbox): the same Preferences switch and a per-site
+menu item, the same profile fields; the engine's WPE navigation policies
+(`summitHardenedNavigationPolicies`, beside fingerprinting's) and the GLib
+process launcher pass `--lockdown`. There are no Tor windows on Linux.
 
 ## Allocator and compiler hardening (#457, #458)
 

@@ -23,6 +23,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -323,6 +324,14 @@ public:
 
     // Settings shown in Preferences (profile fields) applied to every page.
     void applySettings();
+    // Hardened mode (#456, WebKit's Lockdown Mode: no JIT, WebAssembly, WebGL,
+    // WebGPU, Web Audio, WebRTC and more) for url's site, as the profile says
+    // (Preferences › Privacy "Hardened mode for every site" and the site's own
+    // choice); false for pages that are not http(s).
+    bool siteHardened(const std::string& url) const;
+    // Turns it on or off for the site of the tab's page (normal windows only:
+    // the choice is kept in the profile) and loads the page again.
+    void setSiteHardened(Tab&, bool on);
     // Zoom of a tab's page (and remembered for its site in normal windows).
     void setZoom(Tab&, double zoom);
     void zoom(Tab&, int direction); // +1 in, -1 out, 0 back to 100 %
@@ -400,6 +409,11 @@ private:
     // The windows' tabs changed (extensions learn of it soon).
     void tabsChanged();
     WebKitSettings* settings();
+    // Hardened mode's choices (#456) given to the session, and to both
+    // sessions again after a change (sites no longer chosen are forgotten).
+    void giveHardened(WebKitNetworkSession*);
+    void applyHardened();
+    std::set<std::string> fHardenedSites;
 
     static Browser* sShared;
     summit::Profile fProfile;

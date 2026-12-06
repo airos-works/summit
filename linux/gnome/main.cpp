@@ -312,6 +312,23 @@ void ShowPreferences(GtkApplication* application)
     adw_preferences_group_add(ADW_PREFERENCES_GROUP(tracking), crossSite);
     adw_preferences_page_add(ADW_PREFERENCES_PAGE(privacy), ADW_PREFERENCES_GROUP(tracking));
 
+    // Hardened mode (#456): every site, apart from those the page menu's
+    // "Hardened Mode for This Site" turns it off for.
+    auto* security = adw_preferences_group_new();
+    adw_preferences_group_set_title(ADW_PREFERENCES_GROUP(security), "Security");
+    auto* hardened = adw_switch_row_new();
+    adw_preferences_row_set_title(ADW_PREFERENCES_ROW(hardened), "Hardened mode for every site");
+    adw_action_row_set_subtitle(ADW_ACTION_ROW(hardened), "Pages run without the JavaScript JIT, WebAssembly, WebGL, WebGPU, "
+        "Web Audio, WebRTC and other features attacks use. Many sites lose features; turn it off for one in the page menu.");
+    adw_switch_row_set_active(ADW_SWITCH_ROW(hardened), profile.hardenedEverywhere);
+    g_signal_connect(hardened, "notify::active", G_CALLBACK(+[](AdwSwitchRow* row, GParamSpec*, gpointer) {
+        Browser::shared().profile().hardenedEverywhere = adw_switch_row_get_active(row);
+        Browser::shared().applySettings();
+        Browser::shared().saveSoon();
+    }), nullptr);
+    adw_preferences_group_add(ADW_PREFERENCES_GROUP(security), hardened);
+    adw_preferences_page_add(ADW_PREFERENCES_PAGE(privacy), ADW_PREFERENCES_GROUP(security));
+
     auto* compatibility = adw_preferences_group_new();
     adw_preferences_group_set_title(ADW_PREFERENCES_GROUP(compatibility), "Compatibility");
     auto* agents = gtk_string_list_new(nullptr);

@@ -176,6 +176,18 @@ void showPreferences(QWidget* parent)
         Browser::shared().saveSoon();
     });
     privacyForm->addRow(crossSite);
+    // Hardened mode (#456): every site, apart from those View › "Hardened
+    // Mode for This Site" turns it off for.
+    auto* hardened = new QCheckBox(QStringLiteral("Hardened mode for every site"), privacy);
+    hardened->setToolTip(QStringLiteral("Pages run without the JavaScript JIT, WebAssembly, WebGL, WebGPU, Web Audio, "
+        "WebRTC and other features attacks use. Many sites lose features; turn it off for one in the View menu."));
+    hardened->setChecked(profile.hardenedEverywhere);
+    QObject::connect(hardened, &QCheckBox::toggled, dialog, [](bool on) {
+        Browser::shared().profile().hardenedEverywhere = on;
+        Browser::shared().applySettings();
+        Browser::shared().saveSoon();
+    });
+    privacyForm->addRow(hardened);
     auto* agent = new QComboBox(privacy);
     for (auto& preset : summit::UserAgentPresets()) {
         agent->addItem(QString::fromUtf8(preset.name));

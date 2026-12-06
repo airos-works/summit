@@ -160,6 +160,7 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate)
     g_menu_append(section, "Find…", "win.find");
     g_menu_append(section, "Print…", "win.print");
     g_menu_append(section, "Save Page As…", "win.save-page");
+    g_menu_append(section, "Hardened Mode for This Site", "win.hardened");
     g_menu_append_section(menu, nullptr, G_MENU_MODEL(section));
     g_object_unref(section);
     section = g_menu_new();
@@ -595,6 +596,22 @@ void BrowserWindow::installActions()
         g_action_map_add_action(G_ACTION_MAP(fWindow), G_ACTION(simple));
         g_object_unref(simple);
     }
+    // Hardened mode for the selected page's site (#456): a check item, its
+    // state the profile's (updateToolbar).
+    GSimpleAction* hardened = g_simple_action_new_stateful("hardened", nullptr, g_variant_new_boolean(FALSE));
+    g_signal_connect(hardened, "activate", G_CALLBACK(+[](GSimpleAction* action, GVariant*, BrowserWindow* self) {
+        if (!self->fModel)
+            return;
+        if (auto* tab = self->selectedTab()) {
+            GVariant* state = g_action_get_state(G_ACTION(action));
+            bool on = !g_variant_get_boolean(state);
+            g_variant_unref(state);
+            browser().setSiteHardened(*tab, on);
+            self->updateToolbar();
+        }
+    }), this);
+    g_action_map_add_action(G_ACTION_MAP(fWindow), G_ACTION(hardened));
+    g_object_unref(hardened);
 }
 
 void BrowserWindow::updateToolbar()
@@ -606,6 +623,13 @@ void BrowserWindow::updateToolbar()
     };
     enable("back", tab && tab->canGoBack());
     enable("forward", tab && tab->canGoForward());
+    // Hardened mode's check item: web pages of normal windows (a private
+    // window's choice would be written to the profile).
+    if (auto* action = g_action_map_lookup_action(G_ACTION_MAP(fWindow), "hardened")) {
+        bool web = tab && (g_str_has_prefix(tab->url().c_str(), "https:") || g_str_has_prefix(tab->url().c_str(), "http:"));
+        g_simple_action_set_enabled(G_SIMPLE_ACTION(action), web && !tab->isPrivate());
+        g_simple_action_set_state(G_SIMPLE_ACTION(action), g_variant_new_boolean(web && browser().siteHardened(tab->url())));
+    }
     bool loading = tab && tab->loading();
     gtk_button_set_icon_name(GTK_BUTTON(fReload), loading ? "process-stop-symbolic" : "view-refresh-symbolic");
     gtk_widget_set_tooltip_text(fReload, loading ? "Stop" : "Reload");

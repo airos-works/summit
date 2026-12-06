@@ -18,6 +18,9 @@
 #include <cstring>
 #include <ctime>
 
+// The engine's hardened mode (#456, Platform/summit/SummitFingerprintingWPE.cpp).
+extern "C" void webkit_summit_hardened_set_site_policy(WebKitNetworkSession*, const char* site, gint32 value);
+
 namespace summit::desktop {
 
 namespace {
@@ -369,6 +372,7 @@ WebKitNetworkSession* Browser::session(bool isPrivate)
         auto* cookies = webkit_network_session_get_cookie_manager(session);
         webkit_cookie_manager_set_accept_policy(cookies, fProfile.preventCrossSiteTracking
             ? WEBKIT_COOKIE_POLICY_ACCEPT_NO_THIRD_PARTY : WEBKIT_COOKIE_POLICY_ACCEPT_ALWAYS);
+        giveHardened(session);
         g_signal_connect(session, "download-started", G_CALLBACK((+[](WebKitNetworkSession* session, WebKitDownload* download, Browser* browser) {
             g_signal_connect(download, "decide-destination", G_CALLBACK((+[](WebKitDownload* download, const char* suggested, Browser* browser) -> gboolean {
                 std::filesystem::path dir = browser->downloadDirectory();
@@ -668,8 +672,72 @@ void Browser::applySettings()
             fProfile.preventCrossSiteTracking ? WEBKIT_COOKIE_POLICY_ACCEPT_NO_THIRD_PARTY : WEBKIT_COOKIE_POLICY_ACCEPT_ALWAYS);
     }
     webkit_web_context_set_spell_checking_enabled(fContext, fProfile.spellChecking);
+    applyHardened();
     // Pages share fSettings, so they have the rest already; the autoplay
-    // policy (a page's website policies) applies to pages made from now on.
+    // policy (a page's website policies) applies to pages made from now on,
+    // hardened mode from each page's next load.
+}
+
+void Browser::giveHardened(WebKitNetworkSession* session)
+{
+    // As air/OS gives its contexts "hardened": "*" for every site, then each
+    // site's own choice (1 on, 0 off even when on everywhere). The engine
+    // applies them to main-frame http(s) navigations.
+    webkit_summit_hardened_set_site_policy(session, "*", fProfile.hardenedEverywhere ? 1 : -1);
+    for (const auto& [site, shields] : fProfile.siteShields) {
+        if (shields.hardened || shields.hardenedOff) {
+            webkit_summit_hardened_set_site_policy(session, site.c_str(), shields.hardened ? 1 : 0);
+            fHardenedSites.insert(site);
+        }
+    }
+}
+
+void Browser::applyHardened()
+{
+    for (auto* session : { fSession, fPrivateSession }) {
+        if (!session)
+            continue;
+        for (const auto& site : fHardenedSites) {
+            auto found = fProfile.siteShields.find(site);
+            if (found == fProfile.siteShields.end() || (!found->second.hardened && !found->second.hardenedOff))
+                webkit_summit_hardened_set_site_policy(session, site.c_str(), -1);
+        }
+    }
+    fHardenedSites.clear();
+    for (auto* session : { fSession, fPrivateSession }) {
+        if (session)
+            giveHardened(session);
+    }
+}
+
+bool Browser::siteHardened(const std::string& url) const
+{
+    if (url.rfind("http://", 0) && url.rfind("https://", 0))
+        return false;
+    std::string site = summit::CrossSiteCookieSite(url);
+    if (site.empty())
+        return false;
+    // The site's entry covers its subdomains, as the engine reads it.
+    const auto shields = fProfile.ShieldChoices(site).shields;
+    return fProfile.hardenedEverywhere ? !shields.hardenedOff : shields.hardened;
+}
+
+void Browser::setSiteHardened(Tab& tab, bool on)
+{
+    if (tab.fPrivate || (tab.fUrl.rfind("http://", 0) && tab.fUrl.rfind("https://", 0)))
+        return;
+    std::string site = summit::CrossSiteCookieSite(tab.fUrl);
+    if (site.empty())
+        return;
+    // As the shield panel on air/OS: "hardened" 1 on, 0 off even when on
+    // everywhere, -1 the default.
+    auto choices = fProfile.ShieldChoices(site);
+    summit::ApplyShieldChange(choices, "hardened", on ? (fProfile.hardenedEverywhere ? -1 : 1) : (fProfile.hardenedEverywhere ? 0 : -1));
+    if (!fProfile.SetShieldChoices(site, choices))
+        return;
+    applyHardened();
+    saveSoon();
+    reload(tab);
 }
 
 void Browser::ensurePage(Tab& tab)

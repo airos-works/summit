@@ -169,6 +169,25 @@ an AppArmor profile make the user namespaces that needs: the `.deb` installs
 `/etc/apparmor.d/summit` and loads it. With NVIDIA's driver the sandbox also
 gets `/dev/nvidia-uvm`, for CUDA (video decoding).
 
+Hardened mode (#456, `hardening.md`) is WebKit's Lockdown Mode, as on air/OS:
+Preferences › Privacy › "Hardened mode for every site", and "Hardened Mode
+for This Site" in the page menu (GNOME) or the View menu (KDE), which turns it
+on for a site or, when it is on everywhere, off. The choices are the profile's
+(`hardenedEverywhere`, `siteShields`); private windows follow them but cannot
+change a site's. `linux/common/Browser.cpp` gives them to both network sessions
+(`webkit_summit_hardened_set_site_policy`); the engine puts a hardened site's
+main-frame http(s) navigations in Lockdown Mode, in a web process of its own
+started with `--lockdown` (`ProcessLauncherGLib.cpp`), which turns off the JIT
+and WebAssembly before JavaScriptCore starts (`AuxiliaryProcessMain.cpp`).
+Checked on the workstation (Fedora 45, x86_64 packages, both interfaces, a
+test page that reports what it can use): off, the page has WebAssembly, WebGL,
+IndexedDB, Web Audio and WebRTC and a 3·10⁷-step loop takes 95 ms; hardened
+(everywhere, or for the site) it has none of them, the loop takes 1.1 s and
+its web process runs with `--lockdown`; everywhere with the site turned off it
+is as without; one tab going from a site to a hardened one and back swaps
+processes both ways. The menu items and the Preferences switch change the
+profile and reload the page as they should (driven over the KVM).
+
 ## Building
 
 Everything builds in a Docker container (`tools/linux/Dockerfile`: Ubuntu

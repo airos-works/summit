@@ -144203,10 +144203,10 @@ index 0000000000000000000000000000000000000000..24f54f9575bad428a5eaf2a131ee9bca
 +} // namespace WebKit
 diff --git a/Source/WebKit/Platform/summit/SummitFingerprintingWPE.cpp b/Source/WebKit/Platform/summit/SummitFingerprintingWPE.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..7fcc938d5c6f5034bee1cecf405cf430b5aab4ee
+index 0000000000000000000000000000000000000000..efb4a4f32ca2e0ebd4ad512ddbba36df0b3293da
 --- /dev/null
 +++ b/Source/WebKit/Platform/summit/SummitFingerprintingWPE.cpp
-@@ -0,0 +1,182 @@
+@@ -0,0 +1,263 @@
 +/*
 + * Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause
 + */
@@ -144267,6 +144267,23 @@ index 0000000000000000000000000000000000000000..7fcc938d5c6f5034bee1cecf405cf430
 +    return state;
 +}
 +
++// A site's choice (its own entry or a parent domain's: 1 on, 0 off), else
++// the default ("*"), else off.
++bool chosenFor(const HashMap<String, int32_t>& sites, const String& host)
++{
++    String name = host.convertToASCIILowercase();
++    while (!name.isEmpty()) {
++        if (auto found = sites.find(name); found != sites.end())
++            return found->value > 0;
++        auto dot = name.find('.');
++        if (dot == notFound)
++            break;
++        name = name.substring(dot + 1);
++    }
++    auto fallback = sites.find("*"_s);
++    return fallback != sites.end() && fallback->value > 0;
++}
++
 +// The site's choice (its own entry or a parent domain's), else the
 +// default; as WebViewContextHaiku::fingerprintingProtectionFor.
 +bool protects(const SessionFingerprinting& state, const String& host)
@@ -144281,17 +144298,30 @@ index 0000000000000000000000000000000000000000..7fcc938d5c6f5034bee1cecf405cf430
 +    }();
 +    if (forced)
 +        return *forced;
-+    String name = host.convertToASCIILowercase();
-+    while (!name.isEmpty()) {
-+        if (auto found = state.sites.find(name); found != state.sites.end())
-+            return found->value > 0;
-+        auto dot = name.find('.');
-+        if (dot == notFound)
-+            break;
-+        name = name.substring(dot + 1);
++    return chosenFor(state.sites, host);
++}
++
++// Hardened mode (summit#456): a network session's choices, as
++// SessionFingerprinting's sites ("*" the default; 1 hardened, 0 not).
++struct SessionHardened {
++    WTF_DEPRECATED_MAKE_FAST_ALLOCATED(SessionHardened);
++public:
++    HashMap<String, int32_t> sites;
++};
++
++SessionHardened* sessionHardened(WebKitNetworkSession* session, bool create)
++{
++    static GQuark quark = g_quark_from_static_string("summit-hardened");
++    if (!session)
++        return nullptr;
++    auto* state = static_cast<SessionHardened*>(g_object_get_qdata(G_OBJECT(session), quark));
++    if (!state && create) {
++        state = new SessionHardened;
++        g_object_set_qdata_full(G_OBJECT(session), quark, state, [](gpointer data) {
++            delete static_cast<SessionHardened*>(data);
++        });
 +    }
-+    auto fallback = state.sites.find("*"_s);
-+    return fallback != state.sites.end() && fallback->value > 0;
++    return state;
 +}
 +
 +bool isExtensionPage(WebPageProxy& page)
@@ -144334,6 +144364,35 @@ index 0000000000000000000000000000000000000000..7fcc938d5c6f5034bee1cecf405cf430
 +    return policies;
 +}
 +
++RefPtr<API::WebsitePolicies> summitHardenedNavigationPolicies(WebKitNetworkSession* session, WebPageProxy& page, API::NavigationAction& action, API::WebsitePolicies* given)
++{
++    ASSERT(RunLoop::isMain());
++    RefPtr<API::WebsitePolicies> policies = given;
++#if OS(ANDROID)
++    // Not on Android yet: its process manager (WPEProcessManagerAndroid)
++    // cannot start a web process with --lockdown, which would then keep the
++    // JIT and WebAssembly.
++    UNUSED_PARAM(session);
++    UNUSED_PARAM(page);
++    UNUSED_PARAM(action);
++    return policies;
++#else
++    // Main-frame http(s) navigations of pages that are not an extension's, as
++    // on air/OS (WebView.cpp); frames go where their page's restrictions say.
++    if (!action.targetFrame() || !action.targetFrame()->isMainFrame() || isExtensionPage(page))
++        return policies;
++    const auto& url = action.request().url();
++    auto host = url.host().toString();
++    auto* state = sessionHardened(session, false);
++    if (!url.protocolIsInHTTPFamily() || host.isEmpty() || !state || !chosenFor(state->sites, host))
++        return policies;
++    // A copy: the policies the application gave may be shared.
++    policies = policies ? policies->copy() : page.configuration().defaultWebsitePolicies().copy();
++    policies->setLockdownModeEnabled(true);
++    return policies;
++#endif
++}
++
 +} // namespace WebKit
 +
 +using namespace WebKit;
@@ -144351,6 +144410,28 @@ index 0000000000000000000000000000000000000000..7fcc938d5c6f5034bee1cecf405cf430
 +    g_return_if_fail(WEBKIT_IS_NETWORK_SESSION(session));
 +    g_return_if_fail(site && *site);
 +    auto* state = sessionFingerprinting(session, true);
++    auto name = String::fromUTF8(site).trim(isASCIIWhitespace<char16_t>).convertToASCIILowercase();
++    if (name.isEmpty())
++        return;
++    if (value < 0)
++        state->sites.remove(name);
++    else
++        state->sites.set(name, value);
++}
++
++// Hardened mode (summit#456) for the pages of a network session, from their
++// next main-frame http(s) navigation: WebKit's Lockdown Mode, in a web process
++// of its own without the JIT and WebAssembly (ProcessLauncherGLib.cpp's
++// --lockdown) and without WebGL, WebGPU, Web Audio, WebRTC, IndexedDB and the
++// rest of Lockdown's settings. Site "*" sets the default (1 hardened, 0 not;
++// none: not), a site (a host name, which covers its subdomains) its own choice
++// (1 or 0, 0 also when the default is 1); a negative value forgets the choice.
++// As BWebKitContext::SetSitePermission("hardened", ...) on air/OS. Main thread.
++WEBKIT_API void webkit_summit_hardened_set_site_policy(WebKitNetworkSession* session, const char* site, gint32 value)
++{
++    g_return_if_fail(WEBKIT_IS_NETWORK_SESSION(session));
++    g_return_if_fail(site && *site);
++    auto* state = sessionHardened(session, true);
 +    auto name = String::fromUTF8(site).trim(isASCIIWhitespace<char16_t>).convertToASCIILowercase();
 +    if (name.isEmpty())
 +        return;
@@ -144391,10 +144472,10 @@ index 0000000000000000000000000000000000000000..7fcc938d5c6f5034bee1cecf405cf430
 +#endif // USE(SUMMIT) && PLATFORM(WPE) && ENABLE(2022_GLIB_API)
 diff --git a/Source/WebKit/Platform/summit/SummitFingerprintingWPE.h b/Source/WebKit/Platform/summit/SummitFingerprintingWPE.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..b7737ece76bd595fd45943f196190b411989809a
+index 0000000000000000000000000000000000000000..f1b852abf6caf103b5c48c3aa103041f1bb59886
 --- /dev/null
 +++ b/Source/WebKit/Platform/summit/SummitFingerprintingWPE.h
-@@ -0,0 +1,35 @@
+@@ -0,0 +1,41 @@
 +/*
 + * Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause
 + */
@@ -144426,6 +144507,12 @@ index 0000000000000000000000000000000000000000..b7737ece76bd595fd45943f196190b41
 +// script tracking privacy and its site's noise salt in its website policies.
 +// Main thread only.
 +RefPtr<API::WebsitePolicies> summitFingerprintingNavigationPolicies(WebKitNetworkSession*, WebPageProxy&, API::NavigationAction&, API::WebsitePolicies* given);
++
++// Summit's hardened mode on WPE (Linux, summit#456), as air/OS's WebView.cpp:
++// a main-frame http(s) navigation of a page that is not an extension's, to a
++// site the session's choices harden (webkit_summit_hardened_set_site_policy),
++// gets Lockdown Mode in its website policies. Main thread only.
++RefPtr<API::WebsitePolicies> summitHardenedNavigationPolicies(WebKitNetworkSession*, WebPageProxy&, API::NavigationAction&, API::WebsitePolicies* given);
 +
 +} // namespace WebKit
 +
@@ -153702,7 +153789,7 @@ index 0000000000000000000000000000000000000000..964df248231137e87da9c37afbb37b84
 +}
 +#endif
 diff --git a/Source/WebKit/Shared/unix/AuxiliaryProcessMain.cpp b/Source/WebKit/Shared/unix/AuxiliaryProcessMain.cpp
-index 55c44d5be0c04091ef77d2a9bc129d8919205f36..b636a2e8c1fd75c5e602dbe43864336fbc1336e5 100644
+index 55c44d5be0c04091ef77d2a9bc129d8919205f36..55a796c4c2357e84a01f1d69c43b3df6ad234fcd 100644
 --- a/Source/WebKit/Shared/unix/AuxiliaryProcessMain.cpp
 +++ b/Source/WebKit/Shared/unix/AuxiliaryProcessMain.cpp
 @@ -24,8 +24,16 @@
@@ -153716,13 +153803,13 @@ index 55c44d5be0c04091ef77d2a9bc129d8919205f36..b636a2e8c1fd75c5e602dbe43864336f
 +#endif
  #include "AuxiliaryProcessMain.h"
  
-+#if PLATFORM(HAIKU)
++#if PLATFORM(HAIKU) || USE(SUMMIT)
 +#include <JavaScriptCore/ExecutableAllocator.h>
 +#endif
  #include <JavaScriptCore/Options.h>
  #include <WebCore/ProcessIdentifier.h>
  #include <signal.h>
-@@ -84,6 +92,48 @@ bool AuxiliaryProcessMainCommon::parseCommandLine(int argc, char** argv)
+@@ -84,6 +92,51 @@ bool AuxiliaryProcessMainCommon::parseCommandLine(int argc, char** argv)
      if (!m_parameters.processIdentifier->toUInt64() || m_parameters.connectionIdentifier.handle.value() <= 0)
          return false;
  
@@ -153743,13 +153830,16 @@ index 55c44d5be0c04091ef77d2a9bc129d8919205f36..b636a2e8c1fd75c5e602dbe43864336f
 +    }
 +#endif
 +
-+#if PLATFORM(HAIKU)
-+    // The spare (prewarmed) web process (ProcessLauncherHaiku.cpp); the Cocoa
-+    // ports hand the same key over through XPC.
++#if PLATFORM(HAIKU) || USE(SUMMIT)
 +    for (auto& arg : argvSpan.subspan(argIndex)) {
++#if PLATFORM(HAIKU)
++        // The spare (prewarmed) web process (ProcessLauncherHaiku.cpp); the
++        // Cocoa ports hand the same key over through XPC.
 +        if (UTF8CStringView::unsafeFromUTF8(arg) == "--prewarmed"_s)
 +            m_parameters.extraInitializationData.set("is-prewarmed"_s, "1"_s);
-+        // Lockdown Mode (Summit's hardened mode, summit#456): JavaScriptCore's
++#endif
++        // Lockdown Mode (Summit's hardened mode, summit#456; ProcessLauncherHaiku.cpp
++        // and ProcessLauncherGLib.cpp pass --lockdown): JavaScriptCore's
 +        // options as the Cocoa ports set them (XPCServiceEntryPoint.mm's
 +        // setJSCOptions), before the first VM: no JIT and no WebAssembly.
 +        if (UTF8CStringView::unsafeFromUTF8(arg) == "--lockdown"_s) {
@@ -154842,7 +154932,7 @@ index 0000000000000000000000000000000000000000..23ef0de7f5c5892922479a85b153ca94
 +#endif /* WKView_h */
 +
 diff --git a/Source/WebKit/UIProcess/API/glib/WebKitNavigationClient.cpp b/Source/WebKit/UIProcess/API/glib/WebKitNavigationClient.cpp
-index 35975d90dc3962ed5354a1f4d8bf8f7154365313..4db05ecb2868f42f48ec24069067cd1560fb239a 100644
+index 35975d90dc3962ed5354a1f4d8bf8f7154365313..f926bd18da90744496c7c6ba58f4595b35d3dc8d 100644
 --- a/Source/WebKit/UIProcess/API/glib/WebKitNavigationClient.cpp
 +++ b/Source/WebKit/UIProcess/API/glib/WebKitNavigationClient.cpp
 @@ -32,6 +32,19 @@
@@ -154892,7 +154982,7 @@ index 35975d90dc3962ed5354a1f4d8bf8f7154365313..4db05ecb2868f42f48ec24069067cd15
      void didFinishNavigation(WebPageProxy&, API::Navigation*, API::Object* /* userData */) override
      {
          webkitWebViewLoadChanged(m_webView, WEBKIT_LOAD_FINISHED);
-@@ -144,10 +171,37 @@ private:
+@@ -144,10 +171,39 @@ private:
          webkitWebViewSetIsWebProcessResponsive(m_webView, false);
      }
  
@@ -154915,8 +155005,9 @@ index 35975d90dc3962ed5354a1f4d8bf8f7154365313..4db05ecb2868f42f48ec24069067cd15
 +#if USE(SUMMIT) && PLATFORM(WPE) && ENABLE(2022_GLIB_API)
 +        // Summit's protections for the site, as the navigation is allowed (the
 +        // site's choices can change while the application decides): the
-+        // content blocker's lists (#346), then fingerprinting (#350) on what
-+        // it gives. A new window's page decides on its own navigation.
++        // content blocker's lists (#346), then fingerprinting (#350) and
++        // hardened mode (#456) on what it gives. A new window's page decides
++        // on its own navigation.
 +        if (decisionType == WEBKIT_POLICY_DECISION_TYPE_NAVIGATION_ACTION) {
 +            GRefPtr<WebKitNetworkSession> session = webkit_web_view_get_network_session(m_webView);
 +            webkitPolicyDecisionSetSummitPolicies(decision.get(), [page = Ref { page }, action = WTF::move(action), session = WTF::move(session)](API::WebsitePolicies* given) {
@@ -154924,7 +155015,8 @@ index 35975d90dc3962ed5354a1f4d8bf8f7154365313..4db05ecb2868f42f48ec24069067cd15
 +#if ENABLE(CONTENT_EXTENSIONS)
 +                policies = SummitContentBlockerWPE::singleton().navigationPolicies(page, action, policies.get());
 +#endif
-+                return summitFingerprintingNavigationPolicies(session.get(), page, action, policies.get());
++                policies = summitFingerprintingNavigationPolicies(session.get(), page, action, policies.get());
++                return summitHardenedNavigationPolicies(session.get(), page, action, policies.get());
 +            });
 +        }
 +#endif
@@ -208636,6 +208728,38 @@ index 78fc83c2919e8cc91376e39d7581a91414e63d27..a31e6a605a83e58c3d961035e2546584
          // Adreno
          "--dev-bind-try"_s, "/dev/kgsl-3d0"_s, "/dev/kgsl-3d0"_s,
          "--dev-bind-try"_s, "/dev/ion"_s, "/dev/ion"_s,
+diff --git a/Source/WebKit/UIProcess/Launcher/glib/ProcessLauncherGLib.cpp b/Source/WebKit/UIProcess/Launcher/glib/ProcessLauncherGLib.cpp
+index 712700e62fafc5cc14f44ada42953142a9da0acb..7404560dff99b448725713ec3efae73292b95eb9 100644
+--- a/Source/WebKit/UIProcess/Launcher/glib/ProcessLauncherGLib.cpp
++++ b/Source/WebKit/UIProcess/Launcher/glib/ProcessLauncherGLib.cpp
+@@ -166,6 +166,16 @@ void ProcessLauncher::launchProcess()
+     realExecutablePath = FileSystem::fileSystemRepresentation(executablePath);
+     unsigned nargs = 4; // size of the argv array for g_spawn_async()
+ 
++#if USE(SUMMIT)
++    // Lockdown Mode (Summit's hardened mode, summit#456): the web process sets
++    // JavaScriptCore up without the JIT and WebAssembly before its first VM
++    // (Shared/unix/AuxiliaryProcessMain.cpp), as ProcessLauncherHaiku.cpp asks.
++    bool lockdown = m_launchOptions.processType == ProcessLauncher::ProcessType::Web
++        && m_launchOptions.extraInitializationData.get<HashTranslatorASCIILiteral>("enable-lockdown-mode"_s) == "1"_s;
++    if (lockdown)
++        nargs++;
++#endif
++
+ #if ENABLE(DEVELOPER_MODE)
+     Vector<UTF8CString> prefixArgs;
+     if (!m_launchOptions.processCmdPrefix.isNull()) {
+@@ -191,6 +201,10 @@ void ProcessLauncher::launchProcess()
+     argv[i++] = const_cast<char*>(realExecutablePath.legacyCStringPointer());
+     argv[i++] = processIdentifier.get();
+     argv[i++] = webkitSocket.get();
++#if USE(SUMMIT)
++    if (lockdown)
++        argv[i++] = const_cast<char*>("--lockdown");
++#endif
+ #if ENABLE(DEVELOPER_MODE)
+     if (configureJSCForTesting)
+         argv[i++] = const_cast<char*>("--configure-jsc-for-testing");
 diff --git a/Source/WebKit/UIProcess/Launcher/haiku/HaikuProcess.h b/Source/WebKit/UIProcess/Launcher/haiku/HaikuProcess.h
 new file mode 100644
 index 0000000000000000000000000000000000000000..8e3594f13706deab22502e0d02692457760d1dbd

@@ -434,6 +434,15 @@ void BrowserWindow::buildMenus()
     add(view, QStringLiteral("&Full Screen"), { QKeySequence(Qt::Key_F11) }, [this] {
         setWindowState(windowState() ^ Qt::WindowFullScreen);
     }, "view-fullscreen");
+    view->addSeparator();
+    // Hardened mode for the selected page's site (#456), checked as the
+    // profile says (updateToolbar).
+    m_hardened = add(view, QStringLiteral("&Hardened Mode for This Site"), {}, [this](bool on) {
+        if (auto* tab = selectedTab())
+            browser().setSiteHardened(*tab, on);
+        updateToolbar();
+    }, "security-high");
+    m_hardened->setCheckable(true);
 
     auto* go = menuBar()->addMenu(QStringLiteral("&Go"));
     go->addAction(m_back);
@@ -552,6 +561,13 @@ void BrowserWindow::updateToolbar()
     Tab* tab = selectedTab();
     m_back->setEnabled(tab && tab->canGoBack());
     m_forward->setEnabled(tab && tab->canGoForward());
+    if (m_hardened) {
+        // Web pages of normal windows (a private window's choice would be
+        // written to the profile).
+        bool web = tab && (tab->url().rfind("https:", 0) == 0 || tab->url().rfind("http:", 0) == 0);
+        m_hardened->setEnabled(web && !tab->isPrivate());
+        m_hardened->setChecked(web && browser().siteHardened(tab->url()));
+    }
     bool loading = tab && tab->loading();
     m_reload->setIcon(QIcon::fromTheme(loading ? QStringLiteral("process-stop") : QStringLiteral("view-refresh")));
     m_reload->setText(loading ? QStringLiteral("Stop") : QStringLiteral("Reload"));
