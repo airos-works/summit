@@ -366,6 +366,15 @@ management, a proxy, a private window and the refusals. The KDE interface
 needs `qt6-wayland` in the container. Not covered there: notifications (no
 notification service in the container) and `onClosed` with `byUser`.
 
+WebTransport, on the workstation's Fedora 45 and Ubuntu 26.04 in both
+interfaces: sessions open to Cloudflare's Media over QUIC relay and
+`cdn.moq.dev`, the servers' certificates verified against the distribution's
+authorities (Fedora's `/etc/ssl/cert.pem`, Debian's
+`/etc/ssl/certs/ca-certificates.crt`), and the same servers reached by IP
+address are refused (the names do not match). Before, the engine looked for
+the Android app's bundle in the home folder and refused every server as
+untrusted.
+
 Not tested on hardware yet: VA-API on Intel and AMD, and V4L2 decoders on
 ARM boards (the V4L2 stateless path is tested with `visl`, above).
 

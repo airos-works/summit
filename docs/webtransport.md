@@ -45,8 +45,11 @@ Engine side, in `Source/WebKit/NetworkProcess/webtransport/haiku/`:
 - `WebTransportQuicConnectionHaiku` is one session's QUIC connection on a
   thread of its own: a connected UDP socket, `poll()` on it and a wake pipe,
   ngtcp2's timers. TLS 1.3 comes from OpenSSL 3.5's QUIC TLS interface
-  through `ngtcp2_crypto_ossl` (ALPN `h3`, CA bundle
-  `/boot/system/data/ssl/CARootCertificates.pem`).
+  through `ngtcp2_crypto_ossl` (ALPN `h3`; trusted authorities from
+  `/boot/system/data/ssl/CARootCertificates.pem` on air/OS, the bundle the
+  app ships on Android, and on Linux OpenSSL's default paths (`SSL_CERT_FILE`,
+  `/etc/ssl`) plus the distribution's bundle: `/etc/ssl/certs/ca-certificates.crt`
+  on Debian and Ubuntu, `/etc/pki/tls/certs/ca-bundle.crt` on Fedora).
 - HTTP/3 is the port's own, small part of it: a control stream with
   SETTINGS (`H3_DATAGRAM`, the draft-04 datagram setting,
   `ENABLE_WEBTRANSPORT` and `WEBTRANSPORT_MAX_SESSIONS` of the drafts

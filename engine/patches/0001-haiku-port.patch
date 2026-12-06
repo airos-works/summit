@@ -139270,10 +139270,10 @@ index 0000000000000000000000000000000000000000..0ffc6490863eae088199d9c0467b1182
 +} // namespace WebKit
 diff --git a/Source/WebKit/NetworkProcess/webtransport/haiku/WebTransportQuicConnectionHaiku.cpp b/Source/WebKit/NetworkProcess/webtransport/haiku/WebTransportQuicConnectionHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..89d382427fa31a85c3f4883c76982b868d9c5d92
+index 0000000000000000000000000000000000000000..1df2e7bf5647adfdd129b5550073e0e5ca9f593b
 --- /dev/null
 +++ b/Source/WebKit/NetworkProcess/webtransport/haiku/WebTransportQuicConnectionHaiku.cpp
-@@ -0,0 +1,1856 @@
+@@ -0,0 +1,1875 @@
 +/*
 + * Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause
 + */
@@ -139528,13 +139528,14 @@ index 0000000000000000000000000000000000000000..89d382427fa31a85c3f4883c76982b86
 +    return static_cast<uint64_t>(now.tv_sec) * NGTCP2_SECONDS + static_cast<uint64_t>(now.tv_nsec);
 +}
 +
-+const char* caBundlePath()
++// The certificate authorities verification trusts.
++void loadTrustedCertificates(SSL_CTX* context)
 +{
 +#if PLATFORM(HAIKU)
 +    // OpenSSL's own OPENSSLDIR has no cert.pem on Haiku; libcurl uses this.
-+    return "/boot/system/data/ssl/CARootCertificates.pem";
-+#else
-+    // Android: the bundle the app ships for GStreamer and glib-networking
++    SSL_CTX_load_verify_locations(context, "/boot/system/data/ssl/CARootCertificates.pem", nullptr);
++#elif OS(ANDROID)
++    // The bundle the app ships for GStreamer and glib-networking
 +    // (wpeview's GStreamer.copyCaCertificates), in the files directory, which
 +    // is HOME in the app's processes.
 +    static NeverDestroyed<UTF8CString> path = [] {
@@ -139542,7 +139543,25 @@ index 0000000000000000000000000000000000000000..89d382427fa31a85c3f4883c76982b86
 +        GUniquePtr<char> bundle(g_build_filename(home ? home : ".", "ssl", "certs", "ca-certificates.crt", nullptr));
 +        return UTF8CString(bundle.get());
 +    }();
-+    return path.get().legacyCStringPointer();
++    SSL_CTX_load_verify_locations(context, path.get().legacyCStringPointer(), nullptr);
++#else
++    // Linux: the distribution's authorities, which glib-networking trusts for
++    // page loads. OpenSSL's defaults first (SSL_CERT_FILE and SSL_CERT_DIR,
++    // else OPENSSLDIR, /etc/ssl in Summit's build: cert.pem on Fedora, the
++    // hashed certs folder on Debian), then the bundle the distribution keeps.
++    SSL_CTX_set_default_verify_paths(context);
++    static constexpr const char* bundles[] = {
++        "/etc/ssl/certs/ca-certificates.crt", // Debian, Ubuntu
++        "/etc/pki/tls/certs/ca-bundle.crt", // Fedora, RHEL
++        "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem", // Fedora, RHEL
++        "/etc/ssl/ca-bundle.pem", // openSUSE
++    };
++    for (auto* bundle : bundles) {
++        if (!access(bundle, R_OK)) {
++            SSL_CTX_load_verify_locations(context, bundle, nullptr);
++            break;
++        }
++    }
 +#endif
 +}
 +
@@ -139826,7 +139845,7 @@ index 0000000000000000000000000000000000000000..89d382427fa31a85c3f4883c76982b86
 +        if (!sslContext)
 +            return false;
 +        SSL_CTX_set_min_proto_version(sslContext, TLS1_3_VERSION);
-+        SSL_CTX_load_verify_locations(sslContext, caBundlePath(), nullptr);
++        loadTrustedCertificates(sslContext);
 +        // Verification runs in full, but its result is looked at once the
 +        // handshake is done: a failure may still be trusted by the user, as
 +        // for page loads, or by serverCertificateHashes.
