@@ -4,6 +4,7 @@
 // (summit::network::ApplyToCurl). The engine's requests get the same settings
 // per session (BWebKitContext::SetNetworkSettings).
 #include "core/NetworkSettings.h"
+#include <Messenger.h>
 #include <string>
 #include <vector>
 
@@ -12,4 +13,18 @@ namespace summit {
 void SetAppNetwork(const network::NetworkChoices&, const std::vector<std::string>& systemNameServers);
 // The system's name servers (resolv.conf), for automatic secure DNS.
 std::vector<std::string> SystemNameServers();
+
+// Captive portals (#343). The probe is Safari's (Summit's own requests say
+// they are Safari's): a network that answers it with anything but its
+// "Success" page (a redirect, a sign-in page) holds the connection until the
+// user signs in. Asked only after a page failed to load, and not under a
+// manual or PAC proxy (the portal is not on the way); SUMMIT_CAPTIVE_PORTAL=0
+// turns it off.
+inline constexpr const char* kCaptivePortalProbeURL = "http://captive.apple.com/hotspot-detect.html";
+// Sent to the window that asked when a portal answers, once until the probe
+// gets its "Success" page again.
+inline constexpr uint32 kCaptivePortalFound = 'cpfd';
+// Probes in a thread, at most every 20 seconds (always when force: the
+// portal's tab finished a load and may have signed in).
+void CheckForCaptivePortal(BMessenger target, bool force = false);
 }

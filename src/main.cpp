@@ -2637,8 +2637,13 @@ private:
         auto readProxy = [&](summit::network::ProxySettings& proxy) {
             const char* text = nullptr;
             if (message.FindString("proxy_mode", &text) == B_OK && text
-                && (!std::strcmp(text, "system") || !std::strcmp(text, "none") || !std::strcmp(text, "manual")))
+                && (!std::strcmp(text, "system") || !std::strcmp(text, "none") || !std::strcmp(text, "manual") || !std::strcmp(text, "pac")))
                 proxy.mode = text;
+            if (message.FindString("proxy_pac", &text) == B_OK && text && std::strlen(text) < 4096) {
+                proxy.pacURL = summit::Trim(text);
+                proxy.pacScript.clear();
+            }
+            if (proxy.mode == "pac" && proxy.pacURL.empty() && proxy.pacScript.empty()) proxy.mode = "system";
             for (auto [name, field] : { std::pair { "proxy_http", &summit::network::ProxySettings::http },
                      std::pair { "proxy_https", &summit::network::ProxySettings::https },
                      std::pair { "proxy_socks", &summit::network::ProxySettings::socks },
@@ -3685,6 +3690,7 @@ private:
                 into.AddString("proxy_socks", proxy.socks.c_str());
                 into.AddString("proxy_bypass", proxy.bypass.c_str());
                 into.AddBool("proxy_socks_resolves", proxy.socksResolves);
+                into.AddString("proxy_pac", proxy.pacURL.c_str());
             };
             addProxy(state, profile.network.proxy);
             for (const auto& info : summit::Containers::Shared().List()) {

@@ -55,6 +55,7 @@ NetworkPreferences::NetworkPreferences(BMessenger owner)
     fSystem = new BRadioButton("proxy-system", "Use the system's proxy settings", new BMessage(kModeChanged));
     fNone = new BRadioButton("proxy-none", "No proxy", new BMessage(kModeChanged));
     fManual = new BRadioButton("proxy-manual", "Manual proxy:", new BMessage(kModeChanged));
+    fPac = new BRadioButton("proxy-pac", "Automatic proxy configuration (PAC) address:", new BMessage(kModeChanged));
     fSystem->SetValue(B_CONTROL_ON);
     auto text = [](const char* name, const char* label) {
         auto* control = new BTextControl(name, label, "", new BMessage(kApply));
@@ -65,6 +66,7 @@ NetworkPreferences::NetworkPreferences(BMessenger owner)
     fHttps = text("proxy-https", "HTTPS proxy:");
     fSocks = text("proxy-socks", "SOCKS5 host:");
     fBypass = text("proxy-bypass", "No proxy for:");
+    fPacURL = text("proxy-pac-url", "");
     fSocksResolves = new BCheckBox("proxy-socks-dns", "Proxy DNS lookups when using SOCKS5", new BMessage(kEdited));
     fSocksResolves->SetValue(B_CONTROL_ON);
     fApply = new BButton("proxy-apply", "Apply", new BMessage(kApply));
@@ -110,6 +112,12 @@ NetworkPreferences::NetworkPreferences(BMessenger owner)
                 .Add(fSocksResolves, 1, 3)
                 .AddTextControl(fBypass, 0, 4)
             .End()
+            .Add(fPac)
+            .AddGroup(B_VERTICAL, 4).SetInsets(20, 0, 0, 0)
+                .Add(fPacURL)
+                .Add(Hint("proxy-pac-hint", "Fetched without a proxy; http://wpad/wpad.dat finds the network's own (WPAD). "
+                    "Summit's own downloads go direct."))
+            .End()
             .AddGroup(B_HORIZONTAL, 8).SetInsets(20, 0, 0, 0)
                 .Add(fProxyNote)
                 .AddGlue()
@@ -139,7 +147,7 @@ void NetworkPreferences::AttachedToWindow()
 {
     BGroupView::AttachedToWindow();
     for (BControl* control : { static_cast<BControl*>(fUseProfile), static_cast<BControl*>(fSystem), static_cast<BControl*>(fNone),
-             static_cast<BControl*>(fManual), static_cast<BControl*>(fHttp), static_cast<BControl*>(fHttps),
+             static_cast<BControl*>(fManual), static_cast<BControl*>(fPac), static_cast<BControl*>(fPacURL), static_cast<BControl*>(fHttp), static_cast<BControl*>(fHttps),
              static_cast<BControl*>(fSocks), static_cast<BControl*>(fBypass), static_cast<BControl*>(fSocksResolves),
              static_cast<BControl*>(fApply), static_cast<BControl*>(fNextDNS), static_cast<BControl*>(fCustom) })
         control->SetTarget(this);
@@ -150,7 +158,8 @@ void NetworkPreferences::AttachedToWindow()
 void NetworkPreferences::ShowProxy()
 {
     const Proxy& proxy = fProxies[fShown];
-    (proxy.mode == "none" ? fNone : proxy.mode == "manual" ? fManual : fSystem)->SetValue(B_CONTROL_ON);
+    (proxy.mode == "none" ? fNone : proxy.mode == "manual" ? fManual : proxy.mode == "pac" ? fPac : fSystem)->SetValue(B_CONTROL_ON);
+    fPacURL->SetText(proxy.pac.c_str());
     fHttp->SetText(proxy.http.c_str());
     fHttps->SetText(proxy.https.c_str());
     fSocks->SetText(proxy.socks.c_str());
@@ -166,8 +175,9 @@ void NetworkPreferences::UpdateEnabled()
 {
     const bool usesProfile = fShown && fUseProfile->Value() == B_CONTROL_ON;
     const bool editable = !fControlledByExtension && !usesProfile;
-    for (BControl* control : { static_cast<BControl*>(fSystem), static_cast<BControl*>(fNone), static_cast<BControl*>(fManual) })
+    for (BControl* control : { static_cast<BControl*>(fSystem), static_cast<BControl*>(fNone), static_cast<BControl*>(fManual), static_cast<BControl*>(fPac) })
         control->SetEnabled(editable);
+    fPacURL->SetEnabled(editable && fPac->Value() == B_CONTROL_ON);
     const bool manual = editable && fManual->Value() == B_CONTROL_ON;
     for (BControl* control : { static_cast<BControl*>(fHttp), static_cast<BControl*>(fHttps), static_cast<BControl*>(fSocks),
              static_cast<BControl*>(fBypass), static_cast<BControl*>(fSocksResolves) })
@@ -192,7 +202,14 @@ void NetworkPreferences::SendProxy()
     }
     fProxyNote->SetText("host:port. Without an HTTPS proxy, secure sites go through the SOCKS5 host, else the HTTP proxy.");
     Proxy& proxy = fProxies[fShown];
-    proxy.mode = fNone->Value() == B_CONTROL_ON ? "none" : fManual->Value() == B_CONTROL_ON ? "manual" : "system";
+    const std::string pac = fPacURL->Text();
+    if (fPac->Value() == B_CONTROL_ON && pac.rfind("http://", 0) != 0 && pac.rfind("https://", 0) != 0 && pac.rfind("file://", 0) != 0) {
+        fProxyNote->SetText("The PAC address must start with http://, https:// or file://.");
+        fPacURL->MakeFocus(true);
+        return;
+    }
+    proxy.mode = fNone->Value() == B_CONTROL_ON ? "none" : fManual->Value() == B_CONTROL_ON ? "manual" : fPac->Value() == B_CONTROL_ON ? "pac" : "system";
+    proxy.pac = pac;
     proxy.http = fHttp->Text();
     proxy.https = fHttps->Text();
     proxy.socks = fSocks->Text();
@@ -210,6 +227,7 @@ void NetworkPreferences::SendProxy()
     changed.AddString("proxy_socks", proxy.socks.c_str());
     changed.AddString("proxy_bypass", proxy.bypass.c_str());
     changed.AddBool("proxy_socks_resolves", proxy.socksResolves);
+    changed.AddString("proxy_pac", proxy.pac.c_str());
     fOwner.SendMessage(&changed);
     fApply->SetEnabled(false);
 }
@@ -239,7 +257,7 @@ void NetworkPreferences::MessageReceived(BMessage* message)
         fApply->SetEnabled(true);
         UpdateEnabled();
         // Choosing system or none needs nothing else: applied at once.
-        if (message->what == kModeChanged && fManual->Value() != B_CONTROL_ON) SendProxy();
+        if (message->what == kModeChanged && fManual->Value() != B_CONTROL_ON && fPac->Value() != B_CONTROL_ON) SendProxy();
         break;
     case kUseProfile:
         UpdateEnabled();
@@ -276,6 +294,7 @@ void NetworkPreferences::ShowState(const BMessage& state)
         proxy.socks = from.GetString("proxy_socks", "");
         proxy.bypass = from.GetString("proxy_bypass", "");
         proxy.socksResolves = from.GetBool("proxy_socks_resolves", true);
+        proxy.pac = from.GetString("proxy_pac", "");
     };
     read(state, fProxies[0]);
     // Containers: their own proxy, or the profile's.

@@ -1,6 +1,11 @@
 #include "AppNetwork.h"
 #include <curl/curl.h>
+#include <OS.h>
+#include <atomic>
+#include <cstdlib>
+#include <cstring>
 #include <fstream>
+#include <thread>
 #include <mutex>
 #include <sstream>
 
@@ -78,5 +83,66 @@ std::vector<std::string> SystemNameServers()
         return network::NameServers(text.str());
     }
     return {};
+}
+
+namespace {
+std::atomic<bool> gProbing { false };
+std::atomic<bigtime_t> gLastProbe { 0 };
+// A portal was reported and the probe has not been answered normally since.
+std::atomic<bool> gPortalReported { false };
+std::atomic<bigtime_t> gReportedAt { 0 };
+
+size_t KeepBody(char* data, size_t size, size_t count, void* body)
+{
+    auto& text = *static_cast<std::string*>(body);
+    if (text.size() < 4096) text.append(data, std::min(size * count, 4096 - text.size()));
+    return size * count;
+}
+}
+
+void CheckForCaptivePortal(BMessenger target, bool force)
+{
+    if (const char* off = std::getenv("SUMMIT_CAPTIVE_PORTAL"); off && !std::strcmp(off, "0")) return;
+    {
+        std::lock_guard lock(gMutex);
+        if (gChoices.proxy.mode == "pac" || gChoices.proxy.Manual()) return;
+    }
+    const bigtime_t now = system_time();
+    if (!force && now - gLastProbe.load() < 20000000) return;
+    if (gProbing.exchange(true)) return;
+    gLastProbe = now;
+    std::thread([target] {
+        std::string body;
+        long status = 0;
+        CURLcode result = CURLE_FAILED_INIT;
+        if (CURL* curl = curl_easy_init()) {
+            curl_easy_setopt(curl, CURLOPT_URL, kCaptivePortalProbeURL);
+            network::ApplyToCurl(curl, kCaptivePortalProbeURL);
+            // The portal's own name server answers, not secure DNS (which a
+            // portal blocks until sign-in); redirects are the answer.
+            curl_easy_setopt(curl, CURLOPT_DOH_URL, nullptr);
+            curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 0L);
+            curl_easy_setopt(curl, CURLOPT_PROTOCOLS_STR, "http");
+            curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 10L);
+            curl_easy_setopt(curl, CURLOPT_TIMEOUT, 15L);
+            curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
+            curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, KeepBody);
+            curl_easy_setopt(curl, CURLOPT_WRITEDATA, &body);
+            result = curl_easy_perform(curl);
+            curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status);
+            curl_easy_cleanup(curl);
+        }
+        // No answer at all says nothing: offline, or the site is down.
+        if (result == CURLE_OK) {
+            if (status == 200 && body.find("<TITLE>Success</TITLE>") != std::string::npos) gPortalReported = false;
+            else if (!gPortalReported.exchange(true) || system_time() - gReportedAt.load() > 300000000) {
+                // Again after five minutes, should its tab have been closed.
+                gReportedAt = system_time();
+                BMessage found(kCaptivePortalFound);
+                target.SendMessage(&found);
+            }
+        }
+        gProbing = false;
+    }).detach();
 }
 }

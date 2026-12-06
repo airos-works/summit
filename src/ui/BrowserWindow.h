@@ -377,6 +377,9 @@ private:
         std::string errorURL, errorTitle;
         uint64 errorGeneration = 0;
         bool errorBack = false, errorOffline = false;
+        // The tab a captive portal's sign-in page opened in (#343): plain
+        // http, never stopped by HTTPS-Only.
+        bool captivePortal = false;
         // The load whose media document took over (#95), recorded in history once.
         uint64 mediaGeneration = 0;
         // The warning shown in place of a page on a block list (#150,
@@ -1104,6 +1107,7 @@ private:
     void UpdateLoadErrorView(Tab& tab);
     void ShowLoadErrorView(Tab& tab);
     void ContinueOverHttp(Tab& tab, const std::string& url);
+    void OpenCaptivePortalTab();
     // The hosts Continue to http Site was chosen for in this window's
     // context this session (#343), and forgetting one.
     bool ContinuedOverHttp(const std::string& host) const;

@@ -13,8 +13,11 @@ namespace summit::network {
 
 struct ProxySettings {
     // "system": libcurl's default (the environment's proxy variables, else
-    // none); "none": never a proxy; "manual": the hosts below.
+    // none); "none": never a proxy; "manual": the hosts below; "pac": a proxy
+    // auto-configuration script (#352) from pacURL (http://wpad/wpad.dat for
+    // WPAD), or pacScript's text (an extension's pacScript.data).
     std::string mode = "system";
+    std::string pacURL, pacScript;
     // "host:port"; empty for none. A SOCKS proxy alone carries everything; with
     // an HTTP proxy too, it carries only what the others do not.
     std::string http, https, socks;
@@ -91,13 +94,14 @@ std::string EngineSettingsJSON(const NetworkChoices&, const std::vector<std::str
 // The proxy for one of Summit's own requests (update checks, filter list and
 // Safe Browsing downloads, translation models): a libcurl proxy URL
 // ("socks5h://host:port", "http://host:port"), "" for none, nullopt for the
-// system default.
+// system default (also under a PAC script, which only the engine runs).
 std::optional<std::string> ProxyFor(const ProxySettings&, std::string_view url);
 
 // An extension's proxy.settings value (#329): Chrome's ({"mode": "direct" |
 // "system" | "fixed_servers", "rules": {...}}) or Firefox's ({"proxyType":
-// "none" | "system" | "manual", "http": "host:port", ...}). nullopt for what
-// cannot be followed (PAC scripts, auto-detection, nothing usable).
+// "none" | "system" | "manual" | "autoConfig" | "autoDetect", "http":
+// "host:port", ...}); PAC scripts and WPAD become mode "pac". nullopt for
+// what cannot be followed (nothing usable).
 std::optional<ProxySettings> ProxyFromExtension(const nlohmann::json&);
 
 // Summit's own requests (update checks, list downloads, the extension store,

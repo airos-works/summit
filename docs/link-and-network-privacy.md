@@ -86,10 +86,13 @@ it.
 ### Preferences › Network (#329, #338)
 
 - **Proxy**: Use the system's proxy settings (libcurl's: the `http_proxy`,
-  `https_proxy`, `all_proxy` and `no_proxy` variables), No proxy, or Manual:
+  `https_proxy`, `all_proxy` and `no_proxy` variables, read by the network
+  process as libcurl reads them so that WebRTC, HTTP/3 and name lookups
+  follow them too), No proxy, Manual:
   HTTP proxy, HTTPS proxy, SOCKS5 host, **Proxy DNS lookups when using SOCKS5**
   (on: `socks5h`, no name lookup leaves the computer), **No proxy for:**
-  (`localhost, .lan, 10.0.0.1`). **Settings for:** a container: its own proxy
+  (`localhost, .lan, 10.0.0.1`), or **Automatic proxy configuration (PAC)
+  address** (#352, below; `http://wpad/wpad.dat` is WPAD over DNS, opt-in). **Settings for:** a container: its own proxy
   or that of all windows. Applies to normal and private windows of the
   profile, to every container, and to Summit's own requests (update checks,
   filter lists, Safe Browsing, the extension stores, translation models,
@@ -289,11 +292,42 @@ registered there are no preconnects (they would go around the proxy it
 picks). Not covered: WebSocket and WebTransport connections, WebRTC,
 `proxyAuthorizationHeader`, `failoverTimeout`, `proxy.onError` reports.
 
-Not supported yet (#352): PAC scripts and WPAD (`pac_script`, `autoConfig`,
-`autoDetect`: `set` fails with a message). PAC needs a sandboxed evaluator of
-`FindProxyForURL` (JavaScriptCore in the UI process, no network access, the
-PAC helpers, answers cached per host) feeding the same per-request proxy.
-Extensions that only offer it work in their fixed-server or pattern modes.
+### PAC scripts and WPAD (#352, air/OS)
+
+Preferences › Network › *Automatic proxy configuration (PAC) address*, an
+extension's `proxy.settings` `{mode: "pac_script", pacScript: {url | data}}`
+(Chrome) or `{proxyType: "autoConfig", autoConfigUrl}` (Firefox; a `data:`
+address is the script itself), and `auto_detect` / `autoDetect`, which mean
+the PAC script at `http://wpad/wpad.dat` (WPAD by DNS, as Chrome asks it; no
+DHCP). The session's settings carry mode `pac` with the script's `url` or its
+text (`script`); the network process (`CurlProxyAutoConfigHaiku`):
+
+- fetches the script once, without any proxy and without cookies (http,
+  https or file; redirects to http(s) only; 1 MB at most), at the moment the
+  settings arrive; the first request waits for it (20 s at most). A script
+  that cannot be fetched or that throws means no proxy (DIRECT), as in
+  Firefox and Chrome, and is fetched again 30 s later;
+- runs it in a JavaScriptCore context of its own (no DOM, no `fetch`, no
+  network; a 2 s time limit per call) with the standard helpers
+  (`dnsDomainIs`, `shExpMatch`, `isInNet`, `isPlainHostName`,
+  `localHostOrDomainIs`, `dnsDomainLevels`, `isResolvable`, `isValidIpAddress`,
+  `weekdayRange`, `dateRange`, `timeRange`, `alert` as a no-op); `dnsResolve`
+  and `myIpAddress` use the system's resolver and the default route's
+  address;
+- gives `FindProxyForURL` the scheme, host and port only (`https://host/`,
+  as Chrome does for https; ws/wss as http/https), and keeps each answer for
+  that scheme, host and port for a minute;
+- uses the answer's first entry: `DIRECT`, `PROXY`/`HTTP` (http), `HTTPS`
+  (TLS to the proxy), `SOCKS5` (names resolved by the proxy) or
+  `SOCKS`/`SOCKS4`. Failover to the following entries is not done.
+  `localhost` and loopback addresses never go through it.
+
+An extension's `proxy.onRequest` answer still wins over the script for its
+requests. WebRTC relays, WebTransport, name lookups and secure DNS follow
+the script's answer for the relay's or page's host as they follow a manual
+proxy. Summit's own background requests (updates, lists) do not run the
+script: they use the environment's proxy, if any. Linux and Android: not
+supported (the network process there has no PAC evaluator).
 
 ## Tests
 
@@ -378,10 +412,12 @@ From the privacy audit of 5 December 2026 (#406).
   lookup through the local DNS).
   Tested against coturn through a logging proxy: HTTP, SOCKS5 and a relay
   name all connected, with no packet from this machine reaching the relay.
-  Not yet: the *System* proxy mode (proxy environment variables), which
-  still reaches relays directly, and the extensions'
-  `privacy.network.webRTCIPHandlingPolicy` (the privacy settings
-  controller takes booleans only).
+  The *System* proxy mode (the proxy environment variables) and PAC
+  scripts are followed the same way (#339, #352). Relay names are never
+  looked up on this machine while a proxy is in use, even a plain
+  `socks5://` one (names of pages resolved locally): HTTP `CONNECT` and the
+  SOCKS5 `CONNECT` both carry the name to the proxy. A SOCKS4 proxy cannot
+  carry TCP for WebRTC here: relays are refused under it.
 - **`:visited` per site within a tab** (#468): the tab's visited-link store
   holds the links visited while it showed the current top-level site (links
   followed from it and its own pages). A later site in the same tab cannot

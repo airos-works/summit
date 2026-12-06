@@ -1,4 +1,5 @@
 #include "BrowserWindow.h"
+#include "AppNetwork.h"
 // Summit carries its own Mobile Kit (version 3), ahead of the system's.
 #include "compat/MobileKit.h"
 
@@ -4719,7 +4720,14 @@ void BrowserWindow::ProfileChanged(const BMessage& message)
 #if SUMMIT_MODERN_WEBKIT
         if (const auto aids = ReadAccessibilityAids(*fShared, fPrivate); aids != fAids) {
             fAids = aids;
-            for (auto& tab : fTabs) ApplyAccessibilityAids(tab.view, fAids);
+            for (auto& tab : fTabs) {
+                ApplyAccessibilityAids(tab.view, fAids);
+                if (tab.captivePortal) {
+                    BMessage plain;
+                    plain.AddBool("httpsFirst", false);
+                    tab.view->SetPageSettings(plain);
+                }
+            }
             if (fCaretBrowsingItem) fCaretBrowsingItem->SetMarked(fAids.caretBrowsing);
             if (fReducedMotionItem) fReducedMotionItem->SetMarked(fAids.reduceMotion);
             if (fIncreasedContrastItem) fIncreasedContrastItem->SetMarked(fAids.increaseContrast);
@@ -7060,6 +7068,7 @@ void BrowserWindow::MessageReceived(BMessage* message)
             if (auto* target = FindTabByID(message->GetInt64("tab", 0))) ContinueOverHttp(*target, message->GetString("url", ""));
             break;
         case kCheckNetwork: CheckNetworkForErrorPages(); break;
+        case summit::kCaptivePortalFound: OpenCaptivePortalTab(); break;
         case kWindowNotice: case kDismissWindowNotice: {
             // A button of the notice's own answers the application.
             if (BMessage reply; message->what == kDismissWindowNotice && message->FindMessage("reply", &reply) == B_OK)

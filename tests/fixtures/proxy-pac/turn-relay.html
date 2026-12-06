@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<title>TURN relay check</title>
+<!-- #339: a relay-only data channel between two peers in this page through a
+TURN server over TCP. ?turn=turn:HOST:3478?transport=tcp&user=U&pass=P.
+Shows the gathered candidates and "echo ok" when the channel carried data. -->
+<pre id="out"></pre>
+<script>
+const params = new URLSearchParams(location.search);
+const out = document.getElementById("out");
+const log = (t) => { out.textContent += t + "\n"; };
+const config = { iceTransportPolicy: params.get("policy") || "relay",
+    iceServers: [{ urls: params.get("turn"), username: params.get("user"), credential: params.get("pass") }] };
+window.result = "running";
+(async () => {
+    const a = new RTCPeerConnection(config), b = new RTCPeerConnection(config);
+    for (const [pc, other, name] of [[a, b, "a"], [b, a, "b"]])
+        pc.onicecandidate = (e) => { if (e.candidate) { log(name + " " + e.candidate.candidate); other.addIceCandidate(e.candidate); } };
+    b.ondatachannel = (e) => { e.channel.onmessage = (m) => e.channel.send("echo " + m.data); };
+    const channel = a.createDataChannel("t");
+    channel.onopen = () => channel.send("ok");
+    channel.onmessage = (m) => { log(m.data); window.result = m.data; };
+    await a.setLocalDescription(); await b.setRemoteDescription(a.localDescription);
+    await b.setLocalDescription(); await a.setRemoteDescription(b.localDescription);
+    setTimeout(() => { if (window.result == "running") { window.result = "timeout " + a.iceConnectionState; log(window.result); } }, 20000);
+})().catch((e) => { window.result = "error " + e; log(window.result); });
+</script>

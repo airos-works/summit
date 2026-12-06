@@ -1,4 +1,5 @@
 #include "NetworkSettings.h"
+#include "LinkPrivacy.h"
 #include <nlohmann/json.hpp>
 #include <algorithm>
 #include <atomic>
@@ -181,7 +182,7 @@ ResolvedDNS ResolveSecureDNS(const SecureDNSSettings& settings, const std::vecto
 
 std::optional<std::string> ProxyFor(const ProxySettings& proxy, std::string_view url)
 {
-    if (proxy.mode == "system") return std::nullopt;
+    if (proxy.mode == "system" || proxy.mode == "pac") return std::nullopt;
     if (proxy.mode != "manual" || !proxy.Manual() || Bypasses(proxy, url)) return std::string();
     const bool secure = url.rfind("https:", 0) == 0 || url.rfind("wss:", 0) == 0;
     const std::string socks = (proxy.socksResolves ? "socks5h://" : "socks5://") + Trim(proxy.socks);
@@ -205,6 +206,9 @@ std::string EngineSettingsJSON(const NetworkChoices& choices, const std::vector<
         proxy["socksResolves"] = choices.proxy.socksResolves;
         proxy["bypass"] = choices.proxy.bypass;
         if (choices.proxy.tls) proxy["tls"] = true;
+    } else if (choices.proxy.mode == "pac") {
+        if (!choices.proxy.pacScript.empty()) proxy["script"] = choices.proxy.pacScript;
+        else proxy["url"] = Trim(choices.proxy.pacURL);
     }
     settings["proxy"] = proxy;
     // A proxy that resolves names gets them all; the engine also checks per
@@ -268,6 +272,33 @@ std::string BypassText(const nlohmann::json& list)
 }
 }
 
+namespace {
+// A PAC script's address; a data: address is the script itself.
+std::optional<ProxySettings> PacFromURL(std::string url)
+{
+    url = Trim(url);
+    ProxySettings proxy;
+    proxy.mode = "pac";
+    if (url.rfind("data:", 0) == 0) {
+        const size_t comma = url.find(',');
+        if (comma == std::string::npos) return std::nullopt;
+        const std::string_view header = std::string_view(url).substr(5, comma - 5);
+        const std::string_view body = std::string_view(url).substr(comma + 1);
+        if (header.size() >= 7 && header.substr(header.size() - 7) == ";base64") {
+            auto decoded = linkprivacy::Base64Decode(linkprivacy::PercentDecode(body));
+            if (!decoded) return std::nullopt;
+            proxy.pacScript = *decoded;
+        } else
+            proxy.pacScript = linkprivacy::PercentDecode(body);
+        if (proxy.pacScript.empty()) return std::nullopt;
+        return proxy;
+    }
+    if (url.rfind("http://", 0) != 0 && url.rfind("https://", 0) != 0 && url.rfind("file://", 0) != 0) return std::nullopt;
+    proxy.pacURL = url;
+    return proxy;
+}
+}
+
 std::optional<ProxySettings> ProxyFromExtension(const nlohmann::json& value)
 {
     if (!value.is_object()) return std::nullopt;
@@ -275,6 +306,15 @@ std::optional<ProxySettings> ProxyFromExtension(const nlohmann::json& value)
     if (const auto mode = value.find("mode"); mode != value.end() && mode->is_string()) {
         if (*mode == "direct") { proxy.mode = "none"; return proxy; }
         if (*mode == "system") { proxy.mode = "system"; return proxy; }
+        if (*mode == "auto_detect") { proxy.mode = "pac"; proxy.pacURL = "http://wpad/wpad.dat"; return proxy; }
+        if (*mode == "pac_script") {
+            const auto script = value.find("pacScript");
+            if (script == value.end() || !script->is_object()) return std::nullopt;
+            proxy.mode = "pac";
+            proxy.pacScript = script->value("data", std::string());
+            if (proxy.pacScript.empty()) return PacFromURL(script->value("url", std::string()));
+            return proxy;
+        }
         if (*mode != "fixed_servers") return std::nullopt;
         const auto rules = value.find("rules");
         if (rules == value.end() || !rules->is_object()) return std::nullopt;
@@ -326,6 +366,8 @@ std::optional<ProxySettings> ProxyFromExtension(const nlohmann::json& value)
     if (const auto type = value.find("proxyType"); type != value.end() && type->is_string()) {
         if (*type == "none") { proxy.mode = "none"; return proxy; }
         if (*type == "system") { proxy.mode = "system"; return proxy; }
+        if (*type == "autoDetect") { proxy.mode = "pac"; proxy.pacURL = "http://wpad/wpad.dat"; return proxy; }
+        if (*type == "autoConfig") return PacFromURL(value.value("autoConfigUrl", std::string()));
         if (*type != "manual") return std::nullopt;
         proxy.mode = "manual";
         auto strip = [](std::string text) {
@@ -351,7 +393,7 @@ nlohmann::json ToJSON(const NetworkChoices& choices)
     return {
         { "proxy", { { "mode", choices.proxy.mode }, { "http", choices.proxy.http }, { "https", choices.proxy.https },
             { "socks", choices.proxy.socks }, { "socksResolves", choices.proxy.socksResolves }, { "bypass", choices.proxy.bypass },
-            { "tls", choices.proxy.tls } } },
+            { "tls", choices.proxy.tls }, { "pacURL", choices.proxy.pacURL }, { "pacScript", choices.proxy.pacScript } } },
         { "secureDNS", { { "mode", choices.dns.mode }, { "provider", choices.dns.provider }, { "nextDNSId", choices.dns.nextDNSId },
             { "customURL", choices.dns.customURL } } },
         { "partition", choices.partition },
@@ -373,7 +415,11 @@ NetworkChoices FromJSON(const nlohmann::json& value)
     };
     if (const auto proxy = value.find("proxy"); proxy != value.end() && proxy->is_object()) {
         choices.proxy.mode = text(*proxy, "mode", "system");
-        if (choices.proxy.mode != "system" && choices.proxy.mode != "none" && choices.proxy.mode != "manual") choices.proxy.mode = "system";
+        if (choices.proxy.mode != "system" && choices.proxy.mode != "none" && choices.proxy.mode != "manual" && choices.proxy.mode != "pac")
+            choices.proxy.mode = "system";
+        choices.proxy.pacURL = text(*proxy, "pacURL", "");
+        choices.proxy.pacScript = text(*proxy, "pacScript", "");
+        if (choices.proxy.mode == "pac" && choices.proxy.pacURL.empty() && choices.proxy.pacScript.empty()) choices.proxy.mode = "system";
         choices.proxy.http = text(*proxy, "http", "");
         choices.proxy.https = text(*proxy, "https", "");
         choices.proxy.socks = text(*proxy, "socks", "");

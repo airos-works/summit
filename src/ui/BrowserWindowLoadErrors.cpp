@@ -4,6 +4,7 @@
 // that failed for want of a network loads again by itself when it is back.
 // Also the media document that takes a load over (#95).
 #include "BrowserWindow.h"
+#include "AppNetwork.h"
 #include "Messages.h"
 #include "FeatureMessages.h"
 #include "core/Protocol.h"
@@ -258,6 +259,21 @@ void BrowserWindow::UpdateLoadErrorView(Tab& tab)
 void BrowserWindow::ShowLoadErrorView(Tab& tab)
 {
     auto* view = static_cast<LoadErrorView*>(tab.errorView);
+    if (tab.errorGeneration == tab.loadGeneration && !tab.loading) {
+        const auto failure = FailureOf(tab.loadErrorDomain, tab.loadErrorCode, tab.errorOffline);
+        // A captive portal's sign-in pages are http: its tab goes on to them.
+        if (tab.captivePortal && failure == LoadFailure::HttpsOnly && !fTor && tab.errorURL.rfind("http://", 0) == 0) {
+            ContinueOverHttp(tab, tab.errorURL);
+            return;
+        }
+        // A page that could not be reached may be held by a captive portal
+        // (#343): asked in normal windows, at most every 20 seconds.
+        if (!fPrivate && !fTor && fWebApp.empty()
+            && (failure == LoadFailure::Refused || failure == LoadFailure::Reset || failure == LoadFailure::TimedOut
+                || failure == LoadFailure::Secure || failure == LoadFailure::HttpsOnly || failure == LoadFailure::HostNotFound
+                || failure == LoadFailure::SecureDNS))
+            CheckForCaptivePortal(BMessenger(this));
+    }
     // What failed is in the tab's error fields only while that load is the
     // latest: a newer one (Try Again) clears them, and the page stays as it is.
     if (!view || tab.errorGeneration == tab.loadGeneration) {
@@ -352,6 +368,27 @@ void BrowserWindow::ContinueOverHttp(Tab& tab, const std::string& url)
         sContinuedOverHttp.emplace(fWebKitContext.get(), host);
     }
     tab.view->LoadURL(url.c_str());
+}
+
+// A captive portal answered (#343): its sign-in page in a tab of its own,
+// over plain http (no HTTPS-First, HTTPS-Only goes on to it), selected.
+void BrowserWindow::OpenCaptivePortalTab()
+{
+    if (fPrivate || fTor || !fWebApp.empty() || fClosingWindow) return;
+    for (auto& tab : fTabs) {
+        if (!tab.captivePortal || !tab.view) continue;
+        SelectTab(tab.id);
+        tab.view->LoadURL(kCaptivePortalProbeURL);
+        return;
+    }
+    CreateTab("about:blank", true, nullptr, -1, 0, 0, 0, 0);
+    Tab* tab = fTabs.empty() ? nullptr : FindTabByID(fNextID - 1);
+    if (!tab || !tab->view) return;
+    tab->captivePortal = true;
+    BMessage plain;
+    plain.AddBool("httpsFirst", false);
+    tab->view->SetPageSettings(plain);
+    tab->view->LoadURL(kCaptivePortalProbeURL);
 }
 
 bool BrowserWindow::ContinuedOverHttp(const std::string& host) const

@@ -17,7 +17,8 @@ namespace summit {
 // profile's, or a container's own ("Settings for"); an extension's proxy
 // (chrome.proxy.settings) overrides them and is named here. Changes go to the
 // application as kPreferencesChanged ("proxy_mode", "proxy_http",
-// "proxy_https", "proxy_socks", "proxy_socks_resolves", "proxy_bypass", with
+// "proxy_https", "proxy_socks", "proxy_socks_resolves", "proxy_bypass",
+// "proxy_pac" (a PAC script's address, #352), with
 // "container_proxy_id" and "container_proxy_default" for a container;
 // "secure_dns_mode", "secure_dns_provider", "secure_dns_nextdns",
 // "secure_dns_custom"); ShowState() takes them back from kPreferencesState.
@@ -30,7 +31,7 @@ public:
 
 private:
     struct Proxy {
-        std::string mode = "system", http, https, socks, bypass = "localhost, 127.0.0.1, ::1";
+        std::string mode = "system", http, https, socks, bypass = "localhost, 127.0.0.1, ::1", pac;
         bool socksResolves = true, useProfile = true;
     };
     void ShowProxy();
@@ -43,6 +44,8 @@ private:
     BRadioButton* fSystem = nullptr;
     BRadioButton* fNone = nullptr;
     BRadioButton* fManual = nullptr;
+    BRadioButton* fPac = nullptr;
+    BTextControl* fPacURL = nullptr;
     BTextControl* fHttp = nullptr;
     BTextControl* fHttps = nullptr;
     BTextControl* fSocks = nullptr;
