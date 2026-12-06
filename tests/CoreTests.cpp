@@ -794,6 +794,19 @@ int main()
         CHECK(page.Add("redirect", "redirectingat.com", "", ""));
         CHECK(page.parameters == 2 && page.redirectsSkipped.size() == 1 && page.Stopped() == 0 && !page.Empty());
     }
+    // The access ledger (#471): surfaces per script site, once each; three make the label.
+    {
+        PageProtections page;
+        CHECK(page.AddRead("https://cdn.fp.example/agent.js", "canvas"));
+        CHECK(page.AddRead("https://api.fp.example/v3.js", "canvas"));
+        CHECK(page.AddRead("https://cdn.fp.example/agent.js", "webgl"));
+        CHECK(!page.AddRead("https://cdn.fp.example/agent.js", "battery"));
+        CHECK(page.Fingerprinters() == 0);
+        CHECK(page.AddRead("https://cdn.fp.example/agent.js", "audio"));
+        CHECK(page.AddRead("https://news.example/app.js", "hardware"));
+        CHECK(page.readers.size() == 2 && page.readers[0].surfaces.size() == 3 && page.Fingerprinters() == 1);
+        CHECK(page.Stopped() == 0 && !page.Empty());
+    }
     // Site choices of #324 and #328 survive the profile and the shield change messages.
     {
         SiteShieldChoices choices;

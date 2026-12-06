@@ -339,7 +339,9 @@ shows what its protections did in the last 30 days.
   (`ui/ProtectionEvents.h`, `ui/PrivacyStatsService.cpp`).
 - Per UTC day, for the last 30 days (older days are dropped): trackers and
   ads blocked, the data saved estimate, cross-site cookies refused,
-  parameters stripped, HTTPS upgrades; per blocked registrable domain its
+  parameters stripped, HTTPS upgrades, dangerous pages stopped (`dangerousBlocked`), fingerprinting
+  attempts (`fingerprinting`: script sites that read three or more fingerprinting surfaces on a page,
+  #471, the shield's access ledger; shown once there is one); per blocked registrable domain its
   tracker and ad counts and the sites it was seen on; per site its tracker
   and ad counts. A day keeps at most 5000 domains and 5000 sites (and 2000
   sites per domain); its totals count everything.
@@ -392,3 +394,42 @@ http(s).
 Not done: the pages are still `file://` documents in `<profile>/Pages` with
 their action token in the file; serving them from a custom scheme with the
 token kept in memory (as the reader view and feeds are) remains to do.
+
+## Privacy self-test (#473, 6 December 2026)
+
+`summit:privacy-test` (typed in the address field) checks Summit's own
+protections without a third-party test site. Summit starts a test server of
+its own on the loopback interface only (`127.0.0.1`, a port the system
+chooses, a random path; `src/core/PrivacyTest.{h,cpp}`, on the MCP server's
+plumbing with a handler of its own) and serves it as two sites,
+`http://127.0.0.1:PORT` and `http://localhost:PORT`. The tab goes through
+five pages, top-level on one site and then the other, and ends on a table:
+
+| Check | Protected when |
+| --- | --- |
+| Global Privacy Control | every request carried `Sec-GPC: 1` and `navigator.globalPrivacyControl` is true |
+| Tracking parameters | the navigation to the other site arrived without `fbclid`/`gclid` (`keep=1` stays) |
+| Referrer | the other site's page and frame got no path of the first site's page |
+| Third-party cookies | the embedded site's frame, image and credentialed fetch sent no cookie it had set as a first party, and its frame read none |
+| Storage partitioning | the embedded site's frame saw neither its first-party `localStorage` nor IndexedDB value, and its own page later did not see the frame's |
+| Cache partitioning | a cacheable script loaded first-party and then as a third party was fetched twice |
+| Fingerprinting | canvas and audio read-back differ between the two sites; WebGL names the generic GPU; no installed font beyond the shared ones is found by width; the processor count is 8 |
+| WebRTC | ICE host candidates are mDNS names only |
+
+It also shows what a site sees (time zone, languages, `Accept-Language`,
+screen, platform, user agent). A check whose setting is off says so instead
+of failing. The page names what it cannot test here: HTTPS upgrades (a
+certificate Summit trusts for a test name), requests outside the proxy or
+Tor (Tor windows cannot reach a server on this computer, so the page says
+so there), HSTS/Alt-Svc/HTTP/3 memory, state left after clearing, bounce
+tracking. The test's cookies and storage are removed by its last pages; the
+server stops a minute after the run, after ten minutes, or at the next run.
+
+Headless: the MCP tool `privacy_test` (`kind` normal or private) opens it,
+waits and returns the checks with `failures` (protections the settings turn
+on that did not hold); `tools/privacy-selftest.py --url … --token …` runs it
+and exits 1 on a failure. CI builds Summit but runs no browser, so no CI job
+calls it yet; a lab or a future VM job can. Host test:
+`tests/PrivacyTestTests.cpp` (a protected and an unprotected browser's
+requests).
+

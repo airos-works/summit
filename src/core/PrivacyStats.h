@@ -39,6 +39,9 @@ public:
     void RecordHttpsUpgrade(int64_t now, uint32_t count = 1);
     // A page, frame or download Safe Browsing stopped (#435).
     void RecordDangerousBlocked(int64_t now, uint32_t count = 1);
+    // A script site that read three or more fingerprinting surfaces on a
+    // page (#471, the shield's access ledger).
+    void RecordFingerprinting(int64_t now, uint32_t count = 1);
 
     // Drops the days before the last kDays (as of now); true when any went.
     bool Prune(int64_t now);
@@ -55,7 +58,7 @@ public:
 
     struct Totals {
         uint64_t trackers = 0, ads = 0, bytesSaved = 0;
-        uint64_t cookiesRefused = 0, parametersStripped = 0, httpsUpgrades = 0, dangerousBlocked = 0;
+        uint64_t cookiesRefused = 0, parametersStripped = 0, httpsUpgrades = 0, dangerousBlocked = 0, fingerprinting = 0;
         uint64_t Blocked() const { return trackers + ads; }
     };
     // The sums of the last days days, today (UTC) included.
@@ -115,7 +118,7 @@ private:
     };
     struct Day {
         uint64_t trackers = 0, ads = 0, bytesSaved = 0;
-        uint64_t cookiesRefused = 0, parametersStripped = 0, httpsUpgrades = 0, dangerousBlocked = 0;
+        uint64_t cookiesRefused = 0, parametersStripped = 0, httpsUpgrades = 0, dangerousBlocked = 0, fingerprinting = 0;
         std::map<std::string, Domain> blocked;
         std::map<std::string, Site> sites;
     };

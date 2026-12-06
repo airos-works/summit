@@ -36,10 +36,24 @@ struct PageProtections {
     std::vector<std::string> redirectsSkipped;
     // By site, the one with the most requests first.
     std::vector<Site> sites;
+    // The access ledger (#471): the fingerprinting surfaces ("canvas",
+    // "webgl", "audio", "voices", "hardware") each script site read on the
+    // page, in the order first read, whether or not the page was protected.
+    struct Reader {
+        std::string site;
+        std::vector<std::string> surfaces;
+        // Three or more different surfaces: what a fingerprinting script
+        // reads. Only a label: anti-fraud and bot defence read the same.
+        bool Fingerprinting() const { return surfaces.size() >= 3; }
+    };
+    std::vector<Reader> readers;
+    // A script at url read surface; false for an unknown surface.
+    bool AddRead(const std::string& url, const std::string& surface);
+    size_t Fingerprinters() const;
 
     // Requests stopped on the page: what the shield button's badge shows.
     size_t Stopped() const { return blocked + redirected + cloaked; }
-    bool Empty() const { return Stopped() + cookies + https + hidden + parameters + redirectsSkipped.size() == 0; }
+    bool Empty() const { return Stopped() + cookies + https + hidden + parameters + redirectsSkipped.size() + readers.size() == 0; }
     // Adds an event ("blocked", "redirected", "cloaked", "cookies", "https",
     // "hidden"; "parameters" with list the count removed, "redirect" with url
     // the redirector's site); false for an unknown kind, which is not counted.

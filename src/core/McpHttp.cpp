@@ -212,7 +212,7 @@ HttpServer::~HttpServer()
 std::string HttpServer::Start()
 {
     if (IsRunning()) return { };
-    if (fOptions.token.empty()) return "no access token";
+    if (fOptions.token.empty() && !fOptions.handler) return "no access token";
     const int fd = socket(AF_INET, SOCK_STREAM, 0);
     if (fd < 0) return std::strerror(errno);
     // Processes Summit starts (the engine's, a restarted Summit) must not
@@ -290,7 +290,9 @@ std::string HttpServer::Start()
                         state->lastPeer = peerName;
                     }
                     ++state->requests;
-                    if (!SendAll(connection, RespondHttp(*server, options, request, keepAlive))) break;
+                    const std::string answer = options.handler ? options.handler(request, keepAlive)
+                        : RespondHttp(*server, options, request, keepAlive);
+                    if (!SendAll(connection, answer)) break;
                 }
                 close(connection);
             }).detach();

@@ -83,6 +83,7 @@ it is how machine-learning pages get their results.
 | `navigator.hardwareConcurrency` | 8 |
 | `screen.*`, `outerWidth/Height`, `screenX/Y`, `availLeft/Top`, `device-width` media queries | the page's window: the screen is the window's size, at 0,0 (WebKit's screen fingerprinting protections) |
 | `navigator.languages`, `Accept-Language` | the first language only (`en-AU,en;q=0.9` for an `en-AU` user). WebKit already reported one language to scripts; the header used to list them all. Private windows send the same: a generic `en-US` would give sites the wrong language and is itself rare outside the US |
+| `AudioContext.baseLatency` (#354) | 128 frames at the context's rate (Safari on macOS), not Haiku's 32-frame mixer buffer |
 | `speechSynthesis.getVoices()` | the voices of the user's language (else the default voice) |
 | WebGL `VENDOR`/`RENDERER`, `UNMASKED_*` | "WebKit", "WebKit WebGL", "Apple Inc.", "Apple GPU" (as WebKit reports everywhere) |
 | WebGL `getSupportedExtensions()` / `getExtension()` | a fixed common set of 25 WebGL 1 and 2 extensions, where the GPU has them |
@@ -129,6 +130,37 @@ script of a listed site, whatever the page's protections
 `ScriptExecutionContext::requiresScriptTrackingPrivacyProtection` checks the
 page that runs it. Otherwise a script cached on an excepted site would run
 unrestricted on a protected one.
+
+## The access ledger (#471)
+
+The shield panel lists what scripts read that tells machines apart, under
+"Read by scripts": `fp.example: canvas, WebGL, audio (like fingerprinting)`,
+by the script's site, whether or not the page is protected. The MCP tool
+`page_protections` has the same as `reads` (site, surfaces, fingerprinting)
+and `fingerprinters`. The Privacy Report counts "Fingerprinting attempts seen" (normal windows): each script site that reaches three surfaces on a page, once.
+
+- **Surfaces**: `canvas` (2D `getImageData`, `toDataURL`, `toBlob`,
+  `OffscreenCanvas.convertToBlob`, WebGL `readPixels` of the canvas),
+  `webgl` (`UNMASKED_RENDERER_WEBGL`), `audio` (`OfflineAudioContext`
+  rendering), `voices` (`getVoices()`), `hardware`
+  (`hardwareConcurrency`). Font probing is not counted: it is layout, with
+  no read to hook.
+- **Engine** (`USE(SUMMIT)`): `noteFingerprintingReadSummit`
+  (`page/FingerprintingLedgerSummit.h`, in `ScriptExecutionContext.cpp`)
+  is called where WebKit already asks `requiresScriptTrackingPrivacyProtection`
+  (canvas, hardware, voices) and at the WebGL and audio reads. The first
+  read of each surface by each script host on a document is sent to the
+  application as a content rule list notification (`summit-fingerprinting`,
+  `summit:read:SURFACE`, with the script's address from the stack; inline
+  code counts as the page's). The stack is walked at most 24 times per
+  surface and document, and a document's ledger holds 48 entries, so a game
+  that reads its canvas every frame costs nothing after the first frames.
+  `UIProcess/haiku/WebView.cpp` turns it into the protection event `read`.
+- **"Like fingerprinting"**: a script site that read three or more
+  surfaces. This is only a label: such a site does not get the known-script
+  treatment, because anti-fraud and bot defence (reCAPTCHA, Turnstile,
+  banks' scripts) read the same surfaces and are deliberately left off the
+  list.
 
 ## How it works
 

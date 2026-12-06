@@ -131,6 +131,15 @@ void PrivacyStatsService::RecordDangerousBlocked()
     Changed();
 }
 
+void PrivacyStatsService::RecordFingerprinting()
+{
+    std::lock_guard lock(fMutex);
+    if (!fStarted || fStopping) return;
+    LoadIfNeeded();
+    fStats.RecordFingerprinting(std::time(nullptr));
+    Changed();
+}
+
 void PrivacyStatsService::RecordParametersStripped(uint32 count)
 {
     std::lock_guard lock(fMutex);

@@ -13,7 +13,7 @@ add_library(summit_core src/core/Address.cpp src/core/Protocol.cpp src/core/Hist
     src/core/ExtensionPackage.cpp src/core/StoreOffer.cpp src/core/DownloadText.cpp src/core/DownloadHistory.cpp src/core/FormHistory.cpp src/core/Favicon.cpp src/core/InternalPages.cpp src/core/Zoom.cpp src/core/Suggest.cpp src/core/DevTools.cpp src/core/DevToolsFormat.cpp src/core/DevToolsElements.cpp src/core/PageSource.cpp
     src/core/Mcp.cpp src/core/McpHttp.cpp src/core/McpInspector.cpp src/core/WebAppManifest.cpp src/core/Feeds.cpp src/core/FeedPages.cpp src/core/TabTiling.cpp src/core/UpdateCheck.cpp src/core/ReleaseSignature.cpp src/core/Spelling.cpp src/core/PageLanguage.cpp src/core/TranslationModels.cpp src/core/LoadError.cpp src/core/TestingSwitches.cpp src/core/ProfileLock.cpp src/core/BrowserProfiles.cpp
     src/core/SafeBrowsing.cpp src/core/PasswordHealth.cpp src/core/ReadingList.cpp src/core/ContentBlocker.cpp src/core/ContentBlockerService.cpp src/core/Fingerprinting.cpp src/core/PrivacyStats.cpp src/core/LinkPrivacy.cpp src/core/NetworkSettings.cpp src/core/SiteForgetting.cpp
-    src/core/PageProtections.cpp src/core/Tor.cpp)
+    src/core/PageProtections.cpp src/core/Tor.cpp src/core/PrivacyTest.cpp)
 target_compile_features(summit_core PUBLIC cxx_std_20)
 target_link_libraries(summit_core PUBLIC OpenSSL::Crypto Threads::Threads ${CMAKE_DL_LIBS})
 target_link_libraries(summit_core PRIVATE summit_cld2)
@@ -23,6 +23,9 @@ enable_testing()
 add_executable(summit_tests tests/CoreTests.cpp)
 target_link_libraries(summit_tests PRIVATE summit_core)
 add_test(NAME summit_core COMMAND summit_tests)
+add_executable(summit_privacy_test_tests tests/PrivacyTestTests.cpp)
+target_link_libraries(summit_privacy_test_tests PRIVATE summit_core)
+add_test(NAME summit_privacy_test COMMAND summit_privacy_test_tests)
 add_executable(summit_testing_switches_tests tests/TestingSwitchesTests.cpp)
 target_link_libraries(summit_testing_switches_tests PRIVATE summit_core)
 add_test(NAME summit_testing_switches COMMAND summit_testing_switches_tests)

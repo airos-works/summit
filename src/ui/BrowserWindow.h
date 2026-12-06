@@ -1403,6 +1403,7 @@ private:
     std::filesystem::path GeneratedStartPagePath() const;
     std::string StartPageURL();
     std::string PrivacyReportPageHTML();
+    std::string PrivacyTestURL();
     bool PrivacyPageRequest(Tab& tab, const std::string& source, const std::string& url);
 #if SUMMIT_MODERN_WEBKIT
     // Tor windows (#330, BrowserWindowTor.cpp): the page of new tabs

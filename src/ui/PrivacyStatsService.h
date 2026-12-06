@@ -30,6 +30,7 @@ public:
     void RecordCookiesRefused();
     void RecordHttpsUpgrade();
     void RecordDangerousBlocked();
+    void RecordFingerprinting();
     void RecordParametersStripped(uint32 count);
 
     // Clear History (SharedProfile): the days from since on (seconds since

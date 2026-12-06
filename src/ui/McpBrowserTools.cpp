@@ -7,6 +7,7 @@
 #include "Messages.h"
 #include <Application.h>
 #include "core/BuildTarget.h"
+#include "core/PrivacyTest.h"
 #include <WebKit/WebKitInfo.h>
 #include <WebKit/WebKitView.h>
 #include <Accelerant.h>
@@ -22,6 +23,8 @@
 #include <image.h>
 #include <sys/utsname.h>
 #include <unistd.h>
+#include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <fstream>
@@ -250,6 +253,54 @@ void RegisterMcpBrowserTools(mcp::Server& server, const std::shared_ptr<McpConte
         "start with each page load.",
         Schema().String("tab", kTabArgument),
         [](const Json& arguments) { return ToolResult::Data(AskTab(McpResolveTab(arguments), {{"action", "protections"}})); }});
+
+    server.Add({"privacy_test",
+        "Runs Summit's privacy self-test (#473, summit:privacy-test) in a new tab of the front window (or a new private "
+        "window) against Summit's own test server on 127.0.0.1 and localhost, and returns its verdicts: each check "
+        "(Global Privacy Control, tracking parameters, referrer, third-party cookies, storage and cache partitioning, "
+        "fingerprinting noise and reduced values, WebRTC addresses) is protected, exposed (the setting is on but the "
+        "protection did not hold), off (the setting is off) or untested; failures lists the exposed ones. Takes about "
+        "ten seconds.",
+        Schema().Enum("kind", "normal (default) or private", {"normal", "private"})
+            .Integer("timeout", "Seconds to wait for the run (default 60)")
+            .Boolean("close", "Close the test's tab afterwards (default true; a private window stays)"),
+        [](const Json& arguments) {
+            const bool privateWindow = mcp::HasArgument(arguments, "kind") && mcp::StringArgument(arguments, "kind") == "private";
+            const auto before = privacytest::Service::Shared().Current();
+            std::string opened;
+            if (privateWindow) {
+                if (!McpPrivateWindowsAllowed())
+                    throw ToolError("private windows are not open to MCP clients (Preferences › Developer)");
+                BMessage request(kNewWindow);
+                request.AddString("url", privacytest::kPage);
+                request.AddBool("private", true);
+                be_app->PostMessage(&request);
+            } else {
+                const Json answer = McpAsk(McpResolveTab(Json::object()).window, {{"action", "open"},
+                    {"url", privacytest::kPage}, {"select", true}}, 3000000, "The window");
+                opened = answer.value("opened", "");
+            }
+            const auto deadline = std::chrono::steady_clock::now()
+                + std::chrono::seconds(std::clamp<int64_t>(mcp::IntegerArgument(arguments, "timeout", 60), 5, 600));
+            std::shared_ptr<privacytest::Run> run;
+            while (std::chrono::steady_clock::now() < deadline) {
+                run = privacytest::Service::Shared().Current();
+                if (run && run != before && run->Finished()) break;
+                std::this_thread::sleep_for(std::chrono::milliseconds(250));
+            }
+            if (!run || run == before) throw ToolError("the privacy test did not start (see the tab)");
+            Json results = run->Results();
+            if (!opened.empty()) results["tab"] = opened;
+            if (!opened.empty() && mcp::BooleanArgument(arguments, "close", true) && run->Finished()) {
+                // The results page's frame removes what the test stored.
+                std::this_thread::sleep_for(std::chrono::milliseconds(1500));
+                try {
+                    AskTab(McpResolveTab({{"tab", opened}}), {{"action", "close"}});
+                } catch (const ToolError&) {
+                }
+            }
+            return ToolResult::Data(results);
+        }, false});
 
     server.Add({"open_tab",
         "Opens a tab (in the front window, or the given window) with an address or search text.",

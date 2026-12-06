@@ -60,4 +60,27 @@ bool PageProtections::Add(const std::string& kind, const std::string& url, const
     }
     return true;
 }
+
+bool PageProtections::AddRead(const std::string& url, const std::string& surface)
+{
+    static const char* const kSurfaces[] = {"canvas", "webgl", "audio", "voices", "hardware"};
+    if (std::find(std::begin(kSurfaces), std::end(kSurfaces), surface) == std::end(kSurfaces)) return false;
+    std::string name = RegistrableDomain(url);
+    if (name.empty()) name = CrossSiteCookieSite(url);
+    if (name.empty()) return false;
+    auto found = std::find_if(readers.begin(), readers.end(), [&](const Reader& reader) { return reader.site == name; });
+    if (found == readers.end()) {
+        if (readers.size() >= kMaxSites) return true;
+        readers.push_back({name, { }});
+        found = readers.end() - 1;
+    }
+    if (std::find(found->surfaces.begin(), found->surfaces.end(), surface) == found->surfaces.end())
+        found->surfaces.push_back(surface);
+    return true;
+}
+
+size_t PageProtections::Fingerprinters() const
+{
+    return size_t(std::count_if(readers.begin(), readers.end(), [](const Reader& reader) { return reader.Fingerprinting(); }));
+}
 }

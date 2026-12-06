@@ -9,6 +9,7 @@
 #include "SharedProfile.h"
 #include "core/Address.h"
 #include "core/PrivacyStats.h"
+#include "core/PrivacyTest.h"
 #include <OS.h>
 #include <cctype>
 #include <cstdio>
@@ -105,6 +106,36 @@ std::string BrowserWindow::StartPageURL()
     const auto path = GeneratedStartPagePath();
     // The built-in start page has no script of its own (#438).
     return WritePage(path, WithPagePolicy(InsertPrivacyStatsCard(start, card))) ? FileURL(path.string()) : fStartURL;
+}
+
+// The privacy self-test (#473): a run of the test server with this window's
+// settings; its first page, or a page saying why there is none.
+std::string BrowserWindow::PrivacyTestURL()
+{
+    privacytest::Settings settings;
+    fShared->Read([&settings](const Profile& profile) {
+        settings.gpc = profile.network.gpc;
+        settings.partition = profile.network.partition;
+        settings.preventCrossSiteTracking = profile.preventCrossSiteTracking;
+        settings.removeTrackingParameters = profile.removeTrackingParameters;
+        settings.fingerprinting = profile.fingerprintingProtection && !profile.fingerprintingOff.contains("127.0.0.1")
+            && !profile.fingerprintingOff.contains("localhost");
+        settings.webrtcPolicy = profile.network.proxy.Manual() ? "disable_non_proxied_udp" : profile.webrtcIPPolicy;
+    });
+    settings.privateWindow = fPrivate;
+    std::string error;
+    // Tor windows reach no server on this computer (tor refuses it).
+    const std::string url = fTor ? std::string() : privacytest::Service::Shared().Start(settings, &error);
+    if (!url.empty()) return url;
+    const auto path = fShared->Path().parent_path() / "Pages" / "privacy-test.html";
+    const std::string why = fTor ? "The privacy test cannot run in a Tor window: its test server is on this computer, which Tor "
+        "does not connect to. Run it in a normal or private window."
+        : "The privacy test's server could not start: " + error;
+    std::string text;
+    for (char c : why) text += c == '<' ? std::string("&lt;") : c == '&' ? std::string("&amp;") : std::string(1, c);
+    return WritePage(path, WithPagePolicy("<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Privacy test</title></head>"
+        "<body style=\"font:15px sans-serif;margin:3em auto;max-width:40em\"><h1>Privacy test</h1><p>" + text + "</p></body></html>"))
+        ? FileURL(path.string()) : std::string("about:blank");
 }
 
 std::string BrowserWindow::PrivacyReportPageHTML()

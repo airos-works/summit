@@ -7,6 +7,7 @@
 #include "core/ContentBlockerService.h"
 #include "LinkPrivacyService.h"
 #include "Messages.h"
+#include "PrivacyStatsService.h"
 #include "ProtectionEvents.h"
 #include "SharedProfile.h"
 #include "ShieldPanel.h"
@@ -38,6 +39,21 @@ std::string ReasonText(const PageProtections::Reason& reason)
     return title.empty() ? "Blocked" : "Blocked by " + title;
 }
 
+// "canvas, WebGL, audio" for the ledger's surfaces (#471).
+std::string SurfacesText(const std::vector<std::string>& surfaces)
+{
+    std::string text;
+    for (size_t i = 0; i < surfaces.size(); ++i) {
+        const std::string& surface = surfaces[i];
+        const char* name = surface == "canvas" ? "canvas" : surface == "webgl" ? "WebGL"
+            : surface == "audio" ? "audio" : surface == "voices" ? "speech voices"
+            : surface == "hardware" ? "processor count" : surface.c_str();
+        if (i) text += ", ";
+        text += name;
+    }
+    return text;
+}
+
 const char* LevelLabel(const std::string& level)
 {
     return level == "off" ? "Off" : level == "aggressive" ? "Aggressive" : "Standard";
@@ -58,7 +74,13 @@ bool BrowserWindow::ShieldMessage(BMessage& message)
         if (!fPrivate) RecordForStatistics(event);
         // Late requests of the page the tab is leaving are not the new one's.
         if (!tab->protectionsLeft.empty() && event.pageURL == tab->protectionsLeft && event.kind != "https") return true;
-        if (tab->protections.Add(event.kind, event.url, event.list, event.cname) && tab->id == fSelected) RefreshShield();
+        // The access ledger (#471): what a script read, not a request stopped.
+        const size_t fingerprinters = tab->protections.Fingerprinters();
+        const bool added = event.kind == "read" ? tab->protections.AddRead(event.url, event.type)
+            : tab->protections.Add(event.kind, event.url, event.list, event.cname);
+        // The Privacy Report's count (#471), normal windows only.
+        if (!fPrivate && tab->protections.Fingerprinters() > fingerprinters) PrivacyStatsService::Shared().RecordFingerprinting();
+        if (added && tab->id == fSelected) RefreshShield();
         return true;
     }
 #endif
@@ -323,6 +345,18 @@ BMessage BrowserWindow::ShieldState(const Tab& tab) const
         }
         state.AddMessage("row", &row);
     }
+    // The access ledger (#471): what scripts read that tells machines apart.
+    if (!page.readers.empty()) {
+        BMessage row;
+        row.AddString("site", "Read by scripts");
+        for (const auto& reader : page.readers) {
+            std::string text = reader.site + ": " + SurfacesText(reader.surfaces);
+            if (reader.Fingerprinting()) text += " (like fingerprinting)";
+            row.AddString("reason", text.c_str());
+            row.AddInt32("reason_count", 0);
+        }
+        state.AddMessage("row", &row);
+    }
     // Hiding rules other than cookie notices': the lists that hid part of
     // the page (once per page each, so without a count).
     if (!page.hidingLists.empty()) {
@@ -360,6 +394,12 @@ std::string BrowserWindow::ProtectionsJSON(const Tab& tab) const
         {"hidden", page.hidden}, {"badge", page.Stopped()}, {"cookieNoticeHidden", page.cookieNoticeHidden},
         {"hidingLists", page.hidingLists}, {"by_site", bySite}, {"parametersRemoved", page.parameters},
         {"redirectsSkipped", page.redirectsSkipped}};
+    // The access ledger (#471).
+    json reads = json::array();
+    for (const auto& reader : page.readers)
+        reads.push_back({{"site", reader.site}, {"surfaces", reader.surfaces}, {"fingerprinting", reader.Fingerprinting()}});
+    report["reads"] = reads;
+    report["fingerprinters"] = page.Fingerprinters();
     if (!site.empty())
         report["choices"] = {{"shieldsDown", choices.shields.off},
             {"blocking", choices.blockerOff ? "off" : choices.shields.blocking.empty() ? "default" : choices.shields.blocking},

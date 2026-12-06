@@ -171,6 +171,11 @@ void PrivacyStats::RecordHttpsUpgrade(int64_t now, uint32_t count)
     DayOf(now).httpsUpgrades += count;
 }
 
+void PrivacyStats::RecordFingerprinting(int64_t now, uint32_t count)
+{
+    DayOf(now).fingerprinting += count;
+}
+
 void PrivacyStats::RecordDangerousBlocked(int64_t now, uint32_t count)
 {
     DayOf(now).dangerousBlocked += count;
@@ -231,6 +236,7 @@ PrivacyStats::Totals PrivacyStats::TotalsFor(int64_t now, int days) const
         totals.parametersStripped += day.parametersStripped;
         totals.httpsUpgrades += day.httpsUpgrades;
         totals.dangerousBlocked += day.dangerousBlocked;
+        totals.fingerprinting += day.fingerprinting;
     });
     return totals;
 }
@@ -321,7 +327,7 @@ std::string PrivacyStats::ToJSON() const
         }
         nlohmann::json entry = {{"day", index}, {"trackers", day.trackers}, {"ads", day.ads}, {"bytesSaved", day.bytesSaved},
             {"cookiesRefused", day.cookiesRefused}, {"parametersStripped", day.parametersStripped},
-            {"httpsUpgrades", day.httpsUpgrades}, {"dangerousBlocked", day.dangerousBlocked}, {"blocked", std::move(blocked)}, {"sites", std::move(sites)}};
+            {"httpsUpgrades", day.httpsUpgrades}, {"dangerousBlocked", day.dangerousBlocked}, {"fingerprinting", day.fingerprinting}, {"blocked", std::move(blocked)}, {"sites", std::move(sites)}};
         days.push_back(std::move(entry));
     }
     nlohmann::json file = {{"version", kVersion}, {"days", std::move(days)}};
@@ -355,6 +361,7 @@ bool PrivacyStats::FromJSON(std::string_view text, std::string& error)
         day.parametersStripped = Count(item, "parametersStripped");
         day.httpsUpgrades = Count(item, "httpsUpgrades");
         day.dangerousBlocked = Count(item, "dangerousBlocked");
+        day.fingerprinting = Count(item, "fingerprinting");
         if (const auto blocked = item.find("blocked"); blocked != item.end() && blocked->is_object()) {
             for (const auto& [name, entry] : blocked->items()) {
                 if (day.blocked.size() >= kMaxDomainsPerDay) break;
@@ -526,6 +533,8 @@ std::string RenderPrivacyReportPage(const PrivacyStats::Report& report, int64_t 
     tile(FormatCount(totals.httpsUpgrades), "Pages upgraded to HTTPS");
     // Only once Safe Browsing has stopped something (#435).
     if (totals.dangerousBlocked) tile(FormatCount(totals.dangerousBlocked), "Dangerous sites and downloads stopped");
+    // Scripts that read like fingerprinting (#471), once seen.
+    if (totals.fingerprinting) tile(FormatCount(totals.fingerprinting), "Fingerprinting attempts seen");
     page += "</div>\n";
     if (report.trackers.empty() && report.sites.empty())
         page += "<p class=\"empty\">Nothing was blocked in the last " + std::to_string(PrivacyStats::kDays)

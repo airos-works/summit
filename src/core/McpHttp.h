@@ -2,6 +2,7 @@
 #include "Mcp.h"
 #include <atomic>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <string>
@@ -12,6 +13,7 @@
 // Plain POSIX sockets and threads, so the host tests run it too.
 namespace summit::mcp {
 
+struct HttpRequest;
 struct HttpOptions {
     // "0.0.0.0" accepts connections from other computers, "127.0.0.1" only
     // from this one.
@@ -19,6 +21,9 @@ struct HttpOptions {
     uint16_t port = 7790;
     // Required; an empty token refuses every request.
     std::string token;
+    // Another server on the same plumbing (the privacy self-test, #473):
+    // answers every request instead of the MCP transport, without a token.
+    std::function<std::string(const HttpRequest&, bool& keepAlive)> handler;
 };
 
 struct HttpRequest {

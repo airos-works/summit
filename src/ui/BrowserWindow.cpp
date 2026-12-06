@@ -5480,6 +5480,7 @@ std::string BrowserWindow::LoadableURL(const std::string& url)
     }
     // With the privacy statistics' card (#342), written for each load.
     if (url == "summit:home") return StartPageURL();
+    if (url == "summit:privacy-test") return PrivacyTestURL();
 #if SUMMIT_MODERN_WEBKIT
     if (const auto feed = FeedPreviewTarget(url); !feed.empty()) return FeedPreviewFile(feed);
 #endif
