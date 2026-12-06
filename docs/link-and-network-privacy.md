@@ -269,19 +269,31 @@ All four of Chrome's scopes (`regular`, `regular_only`,
 `incognito_persistent`, `incognito_session_only`) are accepted; one value
 serves every window (#352).
 
+Firefox's `proxy.onRequest` (#352) picks the proxy of each request (air/OS).
+`addListener(listener, filter, extraInfoSpec)` takes webRequest's filter and
+`["requestHeaders"]`; every listener decides. The network process asks it
+like a blocking webRequest phase, after `onBeforeRequest` and before
+`onBeforeSendHeaders`, for every http(s) request of pages the extension may
+see (the `proxy` permission and host permission for the request's address;
+private windows only when the extension is allowed there), redirects included.
+The listener returns Firefox's `ProxyInfo` (`type` `direct`, `http`, `https`,
+`socks`/`socks5`, `socks4`, `host`, `port`, `username`, `password`,
+`proxyDNS`), an array of them (the first is used: no failover yet), or a
+Promise for either. Of several extensions the most recently installed one's
+answer wins; no answer (or none within the webRequest timeout) keeps the
+session's proxy setting. The choice goes in the network process' answer
+(`WebExtensionWebRequestGateResultHaiku::proxy`) to the request's curl handle
+(`CurlRequest::setProxyOverrideHaiku`); a proxy that resolves names gets them
+(no DNS over HTTPS around it). Tor windows never take it. While a listener is
+registered there are no preconnects (they would go around the proxy it
+picks). Not covered: WebSocket and WebTransport connections, WebRTC,
+`proxyAuthorizationHeader`, `failoverTimeout`, `proxy.onError` reports.
+
 Not supported yet (#352): PAC scripts and WPAD (`pac_script`, `autoConfig`,
-`autoDetect`: `set` fails with a message), and Firefox's `proxy.onRequest`,
-a blocking per-request decision in the extension's background page.
-`browser.proxy.onRequest` exists so that extensions which add a listener at
-start-up run (Multi-Account Containers, once its optional `proxy` permission
-is granted, called it unguarded and stopped), but it never fires: requests use
-the proxy setting only, so a container's own proxy is not applied. Both need
-a per-request proxy in the network process: a proxy field in the webRequest
-gate's answer (`WebExtensionWebRequestGateResultHaiku`), set on the curl
-handle, and for PAC a sandboxed evaluator of `FindProxyForURL` (JavaScriptCore
-in the UI process, no network access, the PAC helpers, answers cached per
-host). Extensions that only offer them (FoxyProxy's pattern mode) work in
-their fixed-server modes.
+`autoDetect`: `set` fails with a message). PAC needs a sandboxed evaluator of
+`FindProxyForURL` (JavaScriptCore in the UI process, no network access, the
+PAC helpers, answers cached per host) feeding the same per-request proxy.
+Extensions that only offer it work in their fixed-server or pattern modes.
 
 ## Tests
 
