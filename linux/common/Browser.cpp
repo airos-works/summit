@@ -355,6 +355,17 @@ std::string Browser::open(WPEDisplay* display)
             close(listener);
     }
 
+    // The network process's sandbox (#486, the engine's BubblewrapLauncher):
+    // it may write only to these folders. SUMMIT_NETWORK_SANDBOX=0 leaves it
+    // unconfined; WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS turns it off with
+    // the web processes' sandbox.
+    if (const char* network = g_getenv("SUMMIT_NETWORK_SANDBOX"); !network || strcmp(network, "0")) {
+        std::filesystem::path downloads = downloadDirectory();
+        std::error_code ignored;
+        std::filesystem::create_directories(downloads, ignored);
+        std::string paths = fDataDir.string() + ":" + fCacheDir.string() + ":" + downloads.string();
+        g_setenv("SUMMIT_NETWORK_PROCESS_PATHS", paths.c_str(), TRUE);
+    }
     if (const char* disabled = g_getenv("WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS"); disabled && strcmp(disabled, "0"))
         g_warning("Summit: the sandbox is off (WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS): web pages run with your rights");
     fContext = webkit_web_context_new();
