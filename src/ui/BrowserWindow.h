@@ -1100,6 +1100,10 @@ private:
     void UpdateLoadErrorView(Tab& tab);
     void ShowLoadErrorView(Tab& tab);
     void ContinueOverHttp(Tab& tab, const std::string& url);
+    // The hosts Continue to http Site was chosen for in this window's
+    // context this session (#343), and forgetting one.
+    bool ContinuedOverHttp(const std::string& host) const;
+    void ForgetContinuedOverHttp(const std::string& host);
     // focus: the page takes the focus again.
     void RemoveLoadErrorView(Tab& tab, bool focus = true);
     // Back from the error page: the page before it, which is still loaded;
@@ -1392,6 +1396,14 @@ private:
     int64 BookmarkQueryForURL(const BString& url, unsigned* section = nullptr) const;
     void UpdateBookmarkQueryLocation(Tab&, const BString& url);
     bool WriteInternalPage(const std::string& url, int64 bookmarkQuery = 0, unsigned section = 0);
+    // Where the page loads from (#438): summit-page:///NAME, served from
+    // fInternalPageHTML (InternalPageResource), so neither the pages nor
+    // their action token are written to disk. file:// on the old engine.
+    std::string InternalPageLocation(const std::string& url, int64 bookmarkQuery = 0, unsigned section = 0) const;
+#if SUMMIT_MODERN_WEBKIT
+    void InternalPageResource(const BMessage&);
+    std::map<std::string, std::string> fInternalPageHTML;
+#endif
     void ShowBookmarkQuery(int64 id, unsigned section = 0);
     void ShowInternalPage(const std::string& url);
     void RefreshInternalPage(Tab& tab, bool force = false, bool navigate = false);

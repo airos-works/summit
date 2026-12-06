@@ -31,6 +31,7 @@
 #include "DownloadList.h"
 #include "DownloadsPanel.h"
 #include "core/ExtensionBrowserData.h"
+#include "core/ExtensionPrivacy.h"
 #include "core/ExtensionStoreDownload.h"
 #include "FrameHistory.h"
 #include "McpService.h"
@@ -1174,7 +1175,7 @@ static BrowserWindow::AccessibilityAids ReadAccessibilityAids(SharedProfile& sha
         return BrowserWindow::AccessibilityAids { profile.caretBrowsing, profile.reduceMotion, profile.increaseContrast, profile.minimumFontSize,
             profile.overrideColors, profile.httpsFirst,
             profile.preloadPages && !privateWindow && profile.contentBlocking != "aggressive",
-            profile.deviceAccess && !privateWindow, profile.WebRTCIPPolicyValue(), ExtensionNamespaces::FontSettingsKey() };
+            profile.deviceAccess && !privateWindow, WebRTCIPPolicyInForce(profile, privateWindow), ExtensionNamespaces::FontSettingsKey() };
     });
 }
 
@@ -2222,7 +2223,7 @@ std::string BrowserWindow::StoredURL(const BString& url) const
     if (fPrivate && matches(FileURL((fShared->Path().parent_path() / "Pages" / "private.html").string()))) return "summit:home";
     if (matches(FileURL(GeneratedStartPagePath().string()))) return "summit:home";
     for (const char* page : {kHistoryPage, kBookmarksPage, kReadingListPage, kPrivacyReportPage, kFeedsPage})
-        if (matches(FileURL(InternalPagePath(page).string()))) return page;
+        if (matches(InternalPageLocation(page)) || matches(FileURL(InternalPagePath(page).string()))) return page;
 #if SUMMIT_MODERN_WEBKIT
     if (auto preview = FeedPreviewForFile(value); !preview.empty()) return preview;
 #endif
@@ -2451,6 +2452,8 @@ void BrowserWindow::AttachPageView(Tab& tab, BWebKitView* webView, bool extensio
     tab.frames = new FrameHistory();
     webView->AddFilter(tab.frames);
     webView->SetURLSchemeHandler("summit-reader", BMessenger(this));
+    // Local: web pages cannot link to it, and its History rows can open file:// pages.
+    webView->SetURLSchemeHandler("summit-page", BMessenger(this), B_WEBKIT_SCHEME_LOCAL);
     if (!extensionPage) AddPageScripts(webView);
     // Sites that ask for a name and password get a sign-in sheet (#87).
     if (!extensionPage) webView->SetAuthenticationRequests(true);
@@ -5389,7 +5392,11 @@ void BrowserWindow::ShowZoom()
 int64 BrowserWindow::BookmarkQueryForURL(const BString& url, unsigned* section) const
 {
     if (section) *section = 0;
+#if SUMMIT_MODERN_WEBKIT
+    std::string prefix = "summit-page:///";
+#else
     auto prefix = FileURL((fShared->Path().parent_path() / "Pages").string()) + "/";
+#endif
     const std::string value = url.String();
     if (value.rfind(prefix, 0) != 0 && prefix.rfind("file:///", 0) == 0) prefix = "file:" + prefix.substr(7);
     if (value.rfind(prefix, 0) != 0) return 0;
@@ -5417,6 +5424,38 @@ std::filesystem::path BrowserWindow::InternalPagePath(const std::string& url, in
         : url == kFeedsPage ? "feeds.html"
         : bookmarkQuery ? BookmarkQueryPageName(bookmarkQuery, section) : "bookmarks.html");
 }
+std::string BrowserWindow::InternalPageLocation(const std::string& url, int64 bookmarkQuery, unsigned section) const
+{
+#if SUMMIT_MODERN_WEBKIT
+    return "summit-page:///" + InternalPagePath(url, bookmarkQuery, section).filename().string();
+#else
+    return FileURL(InternalPagePath(url, bookmarkQuery, section).string());
+#endif
+}
+#if SUMMIT_MODERN_WEBKIT
+// A built-in page, from memory (#438): only the window's own tabs, main
+// frames, GET.
+void BrowserWindow::InternalPageResource(const BMessage& message)
+{
+    const auto identifier = message.GetUInt64("identifier", 0);
+    BMessenger view;
+    const std::string url = message.GetString("url", "");
+    const std::string name = url.rfind("summit-page:///", 0) == 0 ? url.substr(15, url.find_first_of("?#", 15) - 15) : std::string();
+    const auto found = fInternalPageHTML.find(name);
+    if (message.FindMessenger("view", &view) != B_OK || !FindTab(view) || !message.GetBool("main_frame", false)
+        || std::strcmp(message.GetString("method", ""), "GET") || found == fInternalPageHTML.end()) {
+        BWebKitView::FailURLSchemeRequest(identifier, "This page is no longer available.");
+        return;
+    }
+    BMessage headers;
+    for (auto [name, value] : { std::pair { "Cache-Control", "no-store" }, { "Content-Security-Policy", "frame-ancestors 'none'" },
+            { "Referrer-Policy", "no-referrer" }, { "X-Content-Type-Options", "nosniff" } }) {
+        headers.AddString("name", name);
+        headers.AddString("value", value);
+    }
+    BWebKitView::RespondToURLSchemeRequest(identifier, 200, "text/html; charset=utf-8", &headers, found->second.data(), found->second.size());
+}
+#endif
 bool BrowserWindow::WriteInternalPage(const std::string& url, int64 bookmarkQuery, unsigned section)
 {
     const auto icons = [this](const std::string& page) { return fFavicons->DataURL(page); };
@@ -5439,6 +5478,12 @@ bool BrowserWindow::WriteInternalPage(const std::string& url, int64 bookmarkQuer
     }
     const auto path = InternalPagePath(url, bookmarkQuery, section);
     std::error_code error;
+#if SUMMIT_MODERN_WEBKIT
+    // In memory only; a copy an older Summit wrote goes.
+    std::filesystem::remove(path, error);
+    fInternalPageHTML[path.filename().string()] = std::move(html);
+    return true;
+#endif
     std::filesystem::create_directories(path.parent_path(), error);
     const auto temporary = path.string() + ".tmp";
     {
@@ -5486,7 +5531,7 @@ std::string BrowserWindow::LoadableURL(const std::string& url)
 #endif
     if (url == kHistoryPage || url == kBookmarksPage || url == kReadingListPage || url == kPrivacyReportPage || url == kFeedsPage) {
         WriteInternalPage(url);
-        return FileURL(InternalPagePath(url).string());
+        return InternalPageLocation(url);
     }
     return url;
 }
@@ -5522,7 +5567,7 @@ void BrowserWindow::RefreshInternalPage(Tab& tab, bool force, bool navigate)
 #endif
     if (!WriteInternalPage(tab.url, tab.bookmarkQuery, tab.bookmarkQuerySection)) return;
     tab.pageRevision = fPagesRevision;
-    if (navigate) tab.view->LoadURL(FileURL(InternalPagePath(tab.url, tab.bookmarkQuery, tab.bookmarkQuerySection).string()).c_str());
+    if (navigate) tab.view->LoadURL(InternalPageLocation(tab.url, tab.bookmarkQuery, tab.bookmarkQuerySection).c_str());
     else tab.view->Reload();
 }
 void BrowserWindow::PagesChanged()
@@ -7085,7 +7130,10 @@ void BrowserWindow::MessageReceived(BMessage* message)
             else fStatus->SetText("The card was saved for AutoFill.");
             break;
         }
-        case B_WEBKIT_URL_SCHEME_REQUEST: ReaderResource(*message); break;
+        case B_WEBKIT_URL_SCHEME_REQUEST:
+            if (!std::strncmp(message->GetString("url", ""), "summit-page:", 12)) InternalPageResource(*message);
+            else ReaderResource(*message);
+            break;
         case B_WEBKIT_URL_SCHEME_REQUEST_STOPPED: break;
         case kExtensionStoreInstall: {
             const auto item = fExtensionsEnabled && tab ? ParseExtensionStoreURL(tab->url) : std::nullopt;
