@@ -3202,6 +3202,11 @@ void BrowserWindow::Navigate(const std::string& text)
     if (!PrepareNavigation()) return;
 #endif
     if (auto* tab = ActiveTab()) {
+#if SUMMIT_MODERN_WEBKIT
+        // An address the user entered is theirs: a download it starts is not
+        // the page's automatic one (#436), as Chrome counts only page-started ones.
+        tab->downloadsSinceInput = 0;
+#endif
         fAddress->SetText(DisplayURL(address.url).c_str());
         if (NavigationTraceEnabled()) {
             // Navigations that did not come from the key (a suggestion, the
