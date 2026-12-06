@@ -25,5 +25,4 @@ chrome webRequest.onActionIgnored Chrome reports a listener change it overrode w
 firefox contentScriptGlobalScope.* MDN's pseudo-namespace for content-script globals; Summit's content scripts have cloneInto, exportFunction and createObjectIn, checked by probe.py (#365)
 firefox cookies.sameSiteStatus MDN's type name for Cookie.sameSite; Summit reports the values and has cookies.SameSiteStatus (#387)
 firefox pkcs11.* Needs PKCS#11 modules loaded into the TLS stack; Summit's curl/OpenSSL has no module loading. Not planned (docs/webextensions-namespaces.md, #395)
-firefox proxy.onRequest Per-request proxy decisions need a curl proxy callback per transfer; proxy.settings (PAC and fixed proxies) works instead (#375, #338)
 firefox userScripts_legacy.* Firefox's MV2 user_scripts API (onBeforeScript); the MV3 userScripts namespace is supported (#381)
