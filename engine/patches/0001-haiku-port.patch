@@ -137037,7 +137037,7 @@ index 13d10d2ddbbf9b58898a9ecc2d2ac6124a84f8eb..756deafc51caa5f010a62e97beddb9bf
  {
      if (auto* session = networkSession(sessionID))
 diff --git a/Source/WebKit/NetworkProcess/soup/NetworkSessionSoup.cpp b/Source/WebKit/NetworkProcess/soup/NetworkSessionSoup.cpp
-index 133b427cde4272debe1596142ebbd7dfca065e40..d17709ec5278b66834955d6c0db697df102e9bdd 100644
+index 133b427cde4272debe1596142ebbd7dfca065e40..1cfd435735fc442c1e7b7d5281407d653275b9f3 100644
 --- a/Source/WebKit/NetworkProcess/soup/NetworkSessionSoup.cpp
 +++ b/Source/WebKit/NetworkProcess/soup/NetworkSessionSoup.cpp
 @@ -26,6 +26,9 @@
@@ -137075,7 +137075,7 @@ index 133b427cde4272debe1596142ebbd7dfca065e40..d17709ec5278b66834955d6c0db697df
 +#if USE(SUMMIT)
 +    // The settings may have come before the session (a network process
 +    // launched again sends them first).
-+    if (auto json = networkProcess.torSettingsSoup(m_sessionID); !json.isEmpty())
++    if (auto json = NetworkProcess::singleton().torSettingsSoup(m_sessionID); !json.isEmpty())
 +        setTorSettingsSummit(json);
 +#endif
  }
@@ -137138,13 +137138,13 @@ index 133b427cde4272debe1596142ebbd7dfca065e40..d17709ec5278b66834955d6c0db697df
 +    StringBuilder url;
 +    url.append("socks5://"_s);
 +    if (!site.isEmpty()) {
-+        GUniquePtr<char> user(g_uri_escape_string(site.utf8().legacyCStringPointer(), nullptr, FALSE));
-+        GUniquePtr<char> escapedPassword(g_uri_escape_string(password.utf8().legacyCStringPointer(), nullptr, FALSE));
++        GUniquePtr<char> user(g_uri_escape_string(makeUTF8CString(site).legacyCStringPointer(), nullptr, FALSE));
++        GUniquePtr<char> escapedPassword(g_uri_escape_string(makeUTF8CString(password).legacyCStringPointer(), nullptr, FALSE));
 +        url.append(String::fromLatin1(user.get()), ':', String::fromLatin1(escapedPassword.get()), '@');
 +    }
 +    url.append("127.0.0.1:"_s, port ? port : closedTorPortSummit);
 +    // No ignored hosts: localhost goes to tor too, which refuses it.
-+    return SoupNetworkProxySettings(SoupNetworkProxySettings::Mode::Custom, url.toString().utf8(), { }, { });
++    return SoupNetworkProxySettings(SoupNetworkProxySettings::Mode::Custom, makeUTF8CString(url.toString()), { }, { });
 +}
 +
 +void NetworkSessionSoup::setTorSettingsSummit(const String& json)
@@ -138449,10 +138449,10 @@ index baa2340f08a014af5f40d583a75d237c8db6a6d0..b47084faed873a4b793c2252c3e7c7fe
  #endif
 diff --git a/Source/WebKit/NetworkProcess/webtransport/haiku/NetworkTransportSessionHaiku.cpp b/Source/WebKit/NetworkProcess/webtransport/haiku/NetworkTransportSessionHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..b49e50ef22023341b5c2c6a984cf8eb41dc65ac7
+index 0000000000000000000000000000000000000000..4a625d06558487e6bc620415a1707071824da1ec
 --- /dev/null
 +++ b/Source/WebKit/NetworkProcess/webtransport/haiku/NetworkTransportSessionHaiku.cpp
-@@ -0,0 +1,309 @@
+@@ -0,0 +1,317 @@
 +/*
 + * Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause
 + */
@@ -138472,7 +138472,9 @@ index 0000000000000000000000000000000000000000..b49e50ef22023341b5c2c6a984cf8eb4
 +#include <WebCore/CertificateInfo.h>
 +#include <WebCore/ClientOrigin.h>
 +#include <WebCore/Credential.h>
++#if PLATFORM(HAIKU) && USE(SUMMIT)
 +#include <WebCore/CurlNetworkSettingsHaiku.h>
++#endif
 +#include <WebCore/Exception.h>
 +#include <WebCore/ExceptionCode.h>
 +#include <WebCore/HTTPParsers.h>
@@ -138498,7 +138500,7 @@ index 0000000000000000000000000000000000000000..b49e50ef22023341b5c2c6a984cf8eb4
 +        return nullptr;
 +
 +    WebTransportQuicConnectionHaiku::Configuration configuration;
-+#if USE(SUMMIT)
++#if PLATFORM(HAIKU) && USE(SUMMIT)
 +    // QUIC goes straight to the server over UDP: never for a Tor session or
 +    // one whose proxy the address would use (the page would learn the real
 +    // address), nor for a session without settings (#412). Decided here, not
@@ -138507,6 +138509,12 @@ index 0000000000000000000000000000000000000000..b49e50ef22023341b5c2c6a984cf8eb4
 +    if (!settings || settings->isTorHaiku() || settings->usesProxy(url) || WebCore::CurlNetworkSettingsHaiku::isOnionHost(url.host()))
 +        return nullptr;
 +    configuration.networkSettings = WTF::move(settings);
++#elif USE(SOUP) && USE(SUMMIT)
++    // The same for a Tor session on Linux and Android (#357), whose requests
++    // go only through tor's SOCKS port: QUIC over UDP would go around it.
++    if (CheckedPtr session = connectionToWebProcess.networkSession(); !session || static_cast<NetworkSessionSoup&>(*session).isTorSummit()
++        || NetworkSessionSoup::isOnionHostSummit(url.host()))
++        return nullptr;
 +#endif
 +    auto host = url.host().toString();
 +    if (host.startsWith('[') && host.endsWith(']'))
@@ -138977,17 +138985,19 @@ index 0000000000000000000000000000000000000000..0ffc6490863eae088199d9c0467b1182
 +} // namespace WebKit
 diff --git a/Source/WebKit/NetworkProcess/webtransport/haiku/WebTransportQuicConnectionHaiku.cpp b/Source/WebKit/NetworkProcess/webtransport/haiku/WebTransportQuicConnectionHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..12cd1f8497662014b0702de642e4807a67ee0a4c
+index 0000000000000000000000000000000000000000..89d382427fa31a85c3f4883c76982b868d9c5d92
 --- /dev/null
 +++ b/Source/WebKit/NetworkProcess/webtransport/haiku/WebTransportQuicConnectionHaiku.cpp
-@@ -0,0 +1,1852 @@
+@@ -0,0 +1,1856 @@
 +/*
 + * Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause
 + */
 +
 +#include "config.h"
 +#include "WebTransportQuicConnectionHaiku.h"
++#if PLATFORM(HAIKU) && USE(SUMMIT)
 +#include <WebCore/CurlNetworkSettingsHaiku.h>
++#endif
 +
 +#include "NetworkTransportSession.h"
 +#include <wtf/CrossThreadCopier.h>
@@ -139407,6 +139417,7 @@ index 0000000000000000000000000000000000000000..12cd1f8497662014b0702de642e4807a
 +    // (an IPv6 address on a network without IPv6), as curl does.
 +    bool connect()
 +    {
++#if PLATFORM(HAIKU) && USE(SUMMIT)
 +        if (configuration.networkSettings) {
 +            for (auto& [storage, length] : configuration.networkSettings->resolveHaiku(String::fromUTF8(configuration.host.legacyCStringPointer()), configuration.port))
 +                addresses.emplace_back(storage, length);
@@ -139416,6 +139427,7 @@ index 0000000000000000000000000000000000000000..12cd1f8497662014b0702de642e4807a
 +            }
 +            return connectToNextAddress();
 +        }
++#endif
 +        struct addrinfo hints { };
 +        hints.ai_family = AF_UNSPEC;
 +        hints.ai_socktype = SOCK_DGRAM;
@@ -140835,10 +140847,10 @@ index 0000000000000000000000000000000000000000..12cd1f8497662014b0702de642e4807a
 +} // namespace WebKit
 diff --git a/Source/WebKit/NetworkProcess/webtransport/haiku/WebTransportQuicConnectionHaiku.h b/Source/WebKit/NetworkProcess/webtransport/haiku/WebTransportQuicConnectionHaiku.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..4607fc78fd1a58a73d66d1622346622411847534
+index 0000000000000000000000000000000000000000..293cbf16340394bcb705883c8802ec46229951eb
 --- /dev/null
 +++ b/Source/WebKit/NetworkProcess/webtransport/haiku/WebTransportQuicConnectionHaiku.h
-@@ -0,0 +1,94 @@
+@@ -0,0 +1,98 @@
 +/*
 + * Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause
 + */
@@ -140858,9 +140870,11 @@ index 0000000000000000000000000000000000000000..4607fc78fd1a58a73d66d16223466224
 +#include <wtf/text/CString.h>
 +#include <wtf/text/WTFString.h>
 +
++#if PLATFORM(HAIKU) && USE(SUMMIT)
 +namespace WebCore {
 +class CurlNetworkSettingsHaiku;
 +}
++#endif
 +
 +namespace WebKit {
 +
@@ -140890,9 +140904,11 @@ index 0000000000000000000000000000000000000000..4607fc78fd1a58a73d66d16223466224
 +        Vector<Vector<uint8_t>> certificateHashes; // SHA-256 values of serverCertificateHashes.
 +        uint64_t maxIncomingBidirectionalStreams { 100 };
 +        uint64_t maxIncomingUnidirectionalStreams { 100 };
++#if PLATFORM(HAIKU) && USE(SUMMIT)
 +        // The session's: the host is looked up as its requests look names
 +        // up (DNS over HTTPS when they use it, #412).
 +        RefPtr<const WebCore::CurlNetworkSettingsHaiku> networkSettings;
++#endif
 +    };
 +
 +    static RefPtr<WebTransportQuicConnectionHaiku> create(Configuration&&);
@@ -267619,16 +267635,17 @@ index 4d49fe5b195aee7fa27ffeff9c14b0f2dc16f4d3..94141d14b7aff1dac25757e4c8d762fa
 +
  } // namespace WebKit
 diff --git a/Source/WebKit/WebProcess/Network/WebTransportSession.cpp b/Source/WebKit/WebProcess/Network/WebTransportSession.cpp
-index d4fd7a0e25a757be79d08261bc938e351483d0a9..01a4aea862fd13fdec45bdb5497bd6d4cd5d68d4 100644
+index d4fd7a0e25a757be79d08261bc938e351483d0a9..83f8940f25d802a13e9a483f674f5c83d64ff1b6 100644
 --- a/Source/WebKit/WebProcess/Network/WebTransportSession.cpp
 +++ b/Source/WebKit/WebProcess/Network/WebTransportSession.cpp
-@@ -33,6 +33,14 @@
+@@ -33,6 +33,15 @@
  #include "WebProcess.h"
  #include <WebCore/ContentSecurityPolicy.h>
  #include <WebCore/Document.h>
 +#if USE(SUMMIT) && ENABLE(CONTENT_EXTENSIONS)
 +#include <WebCore/ContentRuleListResults.h>
 +#include <WebCore/DocumentLoader.h>
++#include <WebCore/DocumentPage.h>
 +#include <WebCore/FrameDestructionObserverInlines.h>
 +#include <WebCore/LocalFrame.h>
 +#include <WebCore/Page.h>
@@ -267637,7 +267654,7 @@ index d4fd7a0e25a757be79d08261bc938e351483d0a9..01a4aea862fd13fdec45bdb5497bd6d4
  #include <WebCore/Exception.h>
  #include <WebCore/NetworkLoadPolicy.h>
  #include <WebCore/ScriptExecutionContext.h>
-@@ -143,6 +151,18 @@ Ref<WebCore::WebTransportSessionInitializationPromise> WebTransportSession::init
+@@ -143,6 +152,18 @@ Ref<WebCore::WebTransportSessionInitializationPromise> WebTransportSession::init
          return WebCore::WebTransportSessionInitializationPromise::createAndReject();
      if (!context.networkLoadPolicy().allowsLoadFromURL(url, WebCore::MainFrameMainResource::No))
          return WebCore::WebTransportSessionInitializationPromise::createAndReject();

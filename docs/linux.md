@@ -306,7 +306,10 @@ a low level, and the pause for buffering that followed never ended
 range being read, and a paused pipeline stops reading). The engine now
 takes download buffering as complete once the file is: no load in 24 stuck
 since, with either sink, pausing, playing again and seeking behave as
-before, and with `visl` unloaded the CPU decodes as before.
+before, and with `visl` unloaded the CPU decodes as before. The CI packages
+with both fixes (91ce3dc) then played the two videos through `visl` in 12
+cold loads of 12, six with each sink, none stuck and no errors, with only the
+V4L2 decoders loaded in the web process.
 
 Extensions: the fixture `tests/fixtures/extensions/ports-linux-398` (with its
 native messaging hosts, installed by `host/install.sh`) runs in the build
