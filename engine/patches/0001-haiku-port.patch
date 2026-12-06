@@ -133857,7 +133857,7 @@ index 90452b7cd6f91948e7f52310b865e448c16bc2d9..176023630effaa8ad1a1818ca7a6b5d1
      if (metaData.headerHash != computeSHA1(headerData, salt)) {
          LOG(NetworkCacheStorage, "(NetworkProcess) header checksum mismatch");
 diff --git a/Source/WebKit/NetworkProcess/curl/NetworkDataTaskCurl.cpp b/Source/WebKit/NetworkProcess/curl/NetworkDataTaskCurl.cpp
-index 52b2e8fcbecc7505e701542515ea89c7102b989b..f630be4e6894be8cf3fee1f07eb061e115028a6d 100644
+index 52b2e8fcbecc7505e701542515ea89c7102b989b..4b9c3f9e1332bf4618baa900dc51e065629762cc 100644
 --- a/Source/WebKit/NetworkProcess/curl/NetworkDataTaskCurl.cpp
 +++ b/Source/WebKit/NetworkProcess/curl/NetworkDataTaskCurl.cpp
 @@ -36,11 +36,30 @@
@@ -134152,7 +134152,7 @@ index 52b2e8fcbecc7505e701542515ea89c7102b989b..f630be4e6894be8cf3fee1f07eb061e1
      if (m_response.isUnauthorized() && receivedResponse.availableHttpAuth) {
          tryHttpAuthentication(AuthenticationChallenge(receivedResponse, m_authFailureCount, m_response));
          m_authFailureCount++;
-@@ -184,14 +372,32 @@ void NetworkDataTaskCurl::curlDidReceiveResponse(CurlRequest& request, CurlRespo
+@@ -184,6 +372,15 @@ void NetworkDataTaskCurl::curlDidReceiveResponse(CurlRequest& request, CurlRespo
          return;
      }
  
@@ -134168,49 +134168,40 @@ index 52b2e8fcbecc7505e701542515ea89c7102b989b..f630be4e6894be8cf3fee1f07eb061e1
      invokeDidReceiveResponse();
  }
  
- void NetworkDataTaskCurl::curlDidReceiveData(CurlRequest&, Ref<SharedBuffer>&& buffer)
- {
-     Ref protectedThis { *this };
--    if (state() == State::Canceling || state() == State::Completed || (!m_client && !isDownload()))
-+    if (state() == State::Canceling || state() == State::Completed || !m_client)
-+        return;
-+
+@@ -193,6 +390,15 @@ void NetworkDataTaskCurl::curlDidReceiveData(CurlRequest&, Ref<SharedBuffer>&& b
+     if (state() == State::Canceling || state() == State::Completed || (!m_client && !isDownload()))
+         return;
+ 
 +#if PLATFORM(HAIKU)
 +    if (m_sniffStateHaiku != SniffStateHaiku::None) {
 +        m_sniffBufferHaiku.append(buffer.get());
 +        if (m_sniffStateHaiku == SniffStateHaiku::Buffering && m_sniffBufferHaiku.size() >= 1445)
 +            finishSniffingHaiku();
-         return;
++        return;
 +    }
 +#endif
- 
++
      if (isDownload()) {
          auto* download = protect(NetworkProcess::singleton())->downloadManager().download(*m_pendingDownloadID);
-@@ -215,8 +421,17 @@ void NetworkDataTaskCurl::curlDidReceiveData(CurlRequest&, Ref<SharedBuffer>&& b
+         RELEASE_ASSERT(download);
+@@ -218,6 +424,15 @@ void NetworkDataTaskCurl::curlDidComplete(CurlRequest&, NetworkLoadMetrics&& net
+     if (state() == State::Canceling || state() == State::Completed || (!m_client && !isDownload()))
+         return;
  
- void NetworkDataTaskCurl::curlDidComplete(CurlRequest&, NetworkLoadMetrics&& networkLoadMetrics)
- {
--    if (state() == State::Canceling || state() == State::Completed || (!m_client && !isDownload()))
-+    if (state() == State::Canceling || state() == State::Completed || !m_client)
-+        return;
-+
 +#if PLATFORM(HAIKU)
 +    if (m_sniffStateHaiku != SniffStateHaiku::None) {
 +        m_sniffCompletionHaiku = WTF::move(networkLoadMetrics);
 +        if (m_sniffStateHaiku == SniffStateHaiku::Buffering)
 +            finishSniffingHaiku();
-         return;
++        return;
 +    }
 +#endif
- 
++
      if (isDownload()) {
          auto* download = protect(NetworkProcess::singleton())->downloadManager().download(*m_pendingDownloadID);
-@@ -233,16 +448,50 @@ void NetworkDataTaskCurl::curlDidComplete(CurlRequest&, NetworkLoadMetrics&& net
- 
- void NetworkDataTaskCurl::curlDidFailWithError(CurlRequest& request, ResourceError&& resourceError, CertificateInfo&& certificateInfo)
- {
--    if (state() == State::Canceling || state() == State::Completed || (!m_client && !isDownload()))
-+    if (state() == State::Canceling || state() == State::Completed || !m_client)
+         RELEASE_ASSERT(download);
+@@ -236,13 +451,47 @@ void NetworkDataTaskCurl::curlDidFailWithError(CurlRequest& request, ResourceErr
+     if (state() == State::Canceling || state() == State::Completed || (!m_client && !isDownload()))
          return;
  
 -    if (resourceError.isCertificationVerificationError()) {
