@@ -136944,7 +136944,7 @@ index ed515ef168044269fe14d343e628f57246ebec6e..8b70bfc95c4156d3593eb12d6b63c09b
      String m_protocol;
      WebCore::SecurityOriginData m_topOrigin;
 diff --git a/Source/WebKit/NetworkProcess/glib/NetworkMDNSRegisterGLib.cpp b/Source/WebKit/NetworkProcess/glib/NetworkMDNSRegisterGLib.cpp
-index 4aed5e1f468e3190eb35996e1854f4a7fe0c9b00..40fdc96753b14e96e08062b5f9f19037e00cb92b 100644
+index 4aed5e1f468e3190eb35996e1854f4a7fe0c9b00..6b3bb672739bb58791426943f6a5135aa8ad66d7 100644
 --- a/Source/WebKit/NetworkProcess/glib/NetworkMDNSRegisterGLib.cpp
 +++ b/Source/WebKit/NetworkProcess/glib/NetworkMDNSRegisterGLib.cpp
 @@ -30,6 +30,10 @@
@@ -136972,7 +136972,7 @@ index 4aed5e1f468e3190eb35996e1854f4a7fe0c9b00..40fdc96753b14e96e08062b5f9f19037
 +
 +NetworkMDNSRegister::~NetworkMDNSRegister()
 +{
-+    for (auto& name : m_registeredNames)
++    for (auto& name : m_registeredNames.keys())
 +        MDNSResponderSummit::unregisterName(name);
 +}
 +
@@ -136988,7 +136988,7 @@ index 4aed5e1f468e3190eb35996e1854f4a7fe0c9b00..40fdc96753b14e96e08062b5f9f19037
 +        return;
 +    }
 +
-+    m_registeredNames.add(name);
++    m_registeredNames.add(name, ipAddress);
 +    m_perDocumentRegisteredNames.ensure(documentIdentifier, [] {
 +        return Vector<String>();
 +    }).iterator->value.append(name);
@@ -138974,7 +138974,7 @@ index 3a4733c2fcabcee4f4474a21e30a4c297fb680f9..d518d62cef4cfacfdcfafc73b182705c
      completionHandler();
 diff --git a/Source/WebKit/NetworkProcess/webrtc/MDNSResponderSummit.cpp b/Source/WebKit/NetworkProcess/webrtc/MDNSResponderSummit.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..eb9b94dbfcb1502534b56daf0a063540e760cb4e
+index 0000000000000000000000000000000000000000..0c354922db36b3c149516353596ccefb39e5cb89
 --- /dev/null
 +++ b/Source/WebKit/NetworkProcess/webrtc/MDNSResponderSummit.cpp
 @@ -0,0 +1,543 @@
@@ -139143,7 +139143,7 @@ index 0000000000000000000000000000000000000000..eb9b94dbfcb1502534b56daf0a063540
 +            return std::nullopt;
 +        if (!name.isEmpty())
 +            name.append('.');
-+        name.append(String(packet.subspan(position + 1, length)));
++        name.append(String(byteCast<Latin1Character>(packet.subspan(position + 1, length))));
 +        position += 1 + length;
 +    }
 +    return std::nullopt;
