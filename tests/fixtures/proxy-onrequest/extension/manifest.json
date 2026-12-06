@@ -1,0 +1,8 @@
+{
+  "manifest_version": 2,
+  "name": "proxy onRequest test",
+  "version": "1.0",
+  "browser_specific_settings": { "gecko": { "id": "proxy-onrequest-test@summit" } },
+  "permissions": ["proxy", "<all_urls>"],
+  "background": { "scripts": ["bg.js"] }
+}
