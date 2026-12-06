@@ -110986,10 +110986,10 @@ index 0000000000000000000000000000000000000000..6b5fc0f78f205ca35494521f2ebefe65
 +} // namespace WebCore
 diff --git a/Source/WebCore/platform/network/curl/CurlCloakedTrackersHaiku.cpp b/Source/WebCore/platform/network/curl/CurlCloakedTrackersHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..be0215b44f1caf734f034123b63246c1a54f7894
+index 0000000000000000000000000000000000000000..b5ff15d5bf26a4e322dbd10174c3bf82af0cefd9
 --- /dev/null
 +++ b/Source/WebCore/platform/network/curl/CurlCloakedTrackersHaiku.cpp
-@@ -0,0 +1,260 @@
+@@ -0,0 +1,274 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#include "config.h"
@@ -110998,6 +110998,7 @@ index 0000000000000000000000000000000000000000..be0215b44f1caf734f034123b63246c1
 +#if PLATFORM(HAIKU) && USE(SUMMIT)
 +
 +#include "CurlContext.h"
++#include "CurlNetworkSettingsHaiku.h"
 +#include "PublicSuffixStore.h"
 +#include "ResourceError.h"
 +#include <netdb.h>
@@ -111038,7 +111039,9 @@ index 0000000000000000000000000000000000000000..be0215b44f1caf734f034123b63246c1
 +    Condition answered;
 +    HashSet<String> hosts WTF_GUARDED_BY_LOCK(lock);
 +    HashMap<String, Entry> entries WTF_GUARDED_BY_LOCK(lock);
-+    Deque<String> queue WTF_GUARDED_BY_LOCK(lock);
++    // Hosts to look up, and the session whose DNS over HTTPS provider is
++    // asked (null: the system's resolver).
++    Deque<std::pair<String, RefPtr<const CurlNetworkSettingsHaiku>>> queue WTF_GUARDED_BY_LOCK(lock);
 +    unsigned threads WTF_GUARDED_BY_LOCK(lock) { 0 };
 +};
 +
@@ -111090,20 +111093,31 @@ index 0000000000000000000000000000000000000000..be0215b44f1caf734f034123b63246c1
 +    return fromEnvironment;
 +}
 +
-+void lookUp(const String& host)
++void lookUp(const String& host, const CurlNetworkSettingsHaiku* secureDNS)
 +{
 +    auto name = makeUTF8CString(host);
-+    addrinfo hints { };
-+    hints.ai_flags = AI_CANONNAME;
-+    hints.ai_family = AF_UNSPEC;
-+    hints.ai_socktype = SOCK_STREAM;
-+    addrinfo* result = nullptr;
 +    String canonicalName;
-+    bool answered = !getaddrinfo(name.legacyCStringPointer(), nullptr, &hints, &result) && result;
-+    if (answered) {
-+        if (result->ai_canonname)
-+            canonicalName = String::fromLatin1(result->ai_canonname).convertToASCIILowercase();
-+        freeaddrinfo(result);
++    bool answered = false;
++    bool system = true;
++    if (secureDNS) {
++        // The session's provider (#353). In automatic mode, as the request
++        // itself, the system's resolver when the provider does not answer.
++        canonicalName = secureDNS->canonicalNameOverSecureDNSHaiku(host);
++        answered = !canonicalName.isNull();
++        system = !answered && secureDNS->dnsMode() != CurlNetworkSettingsHaiku::DNSMode::Secure;
++    }
++    if (system) {
++        addrinfo hints { };
++        hints.ai_flags = AI_CANONNAME;
++        hints.ai_family = AF_UNSPEC;
++        hints.ai_socktype = SOCK_STREAM;
++        addrinfo* result = nullptr;
++        answered = !getaddrinfo(name.legacyCStringPointer(), nullptr, &hints, &result) && result;
++        if (answered) {
++            if (result->ai_canonname)
++                canonicalName = String::fromLatin1(result->ai_canonname).convertToASCIILowercase();
++            freeaddrinfo(result);
++        }
 +    }
 +    if (canonicalName.endsWith('.'))
 +        canonicalName = canonicalName.left(canonicalName.length() - 1);
@@ -111129,25 +111143,25 @@ index 0000000000000000000000000000000000000000..be0215b44f1caf734f034123b63246c1
 +    cache.answered.notifyAll();
 +}
 +
-+void startLookUp(Cache& cache, const String& host) WTF_REQUIRES_LOCK(cache.lock)
++void startLookUp(Cache& cache, const String& host, RefPtr<const CurlNetworkSettingsHaiku>&& secureDNS) WTF_REQUIRES_LOCK(cache.lock)
 +{
-+    cache.queue.append(host.isolatedCopy());
++    cache.queue.append({ host.isolatedCopy(), WTF::move(secureDNS) });
 +    if (cache.threads >= maximumThreads)
 +        return;
 +    ++cache.threads;
 +    Thread::create("Summit CNAME lookups"_s, [] {
 +        auto& cache = WebCore::cache();
 +        while (true) {
-+            String host;
++            std::pair<String, RefPtr<const CurlNetworkSettingsHaiku>> next;
 +            {
 +                Locker locker { cache.lock };
 +                if (cache.queue.isEmpty()) {
 +                    --cache.threads;
 +                    return;
 +                }
-+                host = cache.queue.takeFirst();
++                next = cache.queue.takeFirst();
 +            }
-+            lookUp(host);
++            lookUp(next.first, next.second.get());
 +        }
 +    })->detach();
 +}
@@ -111186,7 +111200,7 @@ index 0000000000000000000000000000000000000000..be0215b44f1caf734f034123b63246c1
 +    return !proxyResolvesNames();
 +}
 +
-+auto CloakedTrackersHaiku::check(const String& host, String& canonicalName) -> State
++auto CloakedTrackersHaiku::check(const String& host, String& canonicalName, RefPtr<const CurlNetworkSettingsHaiku>&& secureDNS) -> State
 +{
 +    if (host.isEmpty() || URL::hostIsIPAddress(host) || host == "localhost"_s || !host.contains('.'))
 +        return State::Clean;
@@ -111202,7 +111216,7 @@ index 0000000000000000000000000000000000000000..be0215b44f1caf734f034123b63246c1
 +    if (cache.entries.size() >= maximumEntries)
 +        cache.entries.removeIf([](auto& entry) { return entry.value.done; });
 +    cache.entries.set(key.isolatedCopy(), Entry { });
-+    startLookUp(cache, key);
++    startLookUp(cache, key, WTF::move(secureDNS));
 +    return State::Unknown;
 +}
 +
@@ -111252,10 +111266,10 @@ index 0000000000000000000000000000000000000000..be0215b44f1caf734f034123b63246c1
 +#endif // PLATFORM(HAIKU) && USE(SUMMIT)
 diff --git a/Source/WebCore/platform/network/curl/CurlCloakedTrackersHaiku.h b/Source/WebCore/platform/network/curl/CurlCloakedTrackersHaiku.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..16df2c2dc368d1fb68fba79765f3434cc6459673
+index 0000000000000000000000000000000000000000..90da2ec9320e827bcf0740c7125e0d6ebbf4a846
 --- /dev/null
 +++ b/Source/WebCore/platform/network/curl/CurlCloakedTrackersHaiku.h
-@@ -0,0 +1,54 @@
+@@ -0,0 +1,58 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#pragma once
@@ -111268,6 +111282,7 @@ index 0000000000000000000000000000000000000000..16df2c2dc368d1fb68fba79765f3434c
 +
 +namespace WebCore {
 +
++class CurlNetworkSettingsHaiku;
 +class ResourceError;
 +
 +// CNAME uncloaking (#341). Some trackers hide behind a name of the site
@@ -111285,7 +111300,9 @@ index 0000000000000000000000000000000000000000..16df2c2dc368d1fb68fba79765f3434c
 +// first: the request itself is not sent.
 +//
 +// Not when a proxy resolves names (it would not be the name the proxy
-+// connects to, and the lookup would go around the proxy).
++// connects to, and the lookup would go around the proxy). A session with DNS
++// over HTTPS asks its provider for the alias chain (#353) instead of the
++// system's resolver, which would learn the names.
 +class CloakedTrackersHaiku {
 +public:
 +    WEBCORE_EXPORT static void setHosts(Vector<String>&&);
@@ -111294,8 +111311,9 @@ index 0000000000000000000000000000000000000000..16df2c2dc368d1fb68fba79765f3434c
 +
 +    enum class State : uint8_t { Clean, Cloaked, Unknown };
 +    // A request to host is about to start: what the cache knows (and its
-+    // canonical name when cloaked); Unknown starts a lookup.
-+    static State check(const String& host, String& canonicalName);
++    // canonical name when cloaked); Unknown starts a lookup, over secureDNS's
++    // DNS over HTTPS provider when given.
++    static State check(const String& host, String& canonicalName, RefPtr<const CurlNetworkSettingsHaiku>&& secureDNS = nullptr);
 +    // Waits up to timeout for the lookup check() started.
 +    static State wait(const String& host, Seconds timeout, String& canonicalName);
 +    // The canonical name of host when it is on another site than host (the
@@ -112685,10 +112703,10 @@ index 0000000000000000000000000000000000000000..d625abe118f86f78fcf71cd8cc714e8b
 +#endif // PLATFORM(HAIKU) && USE(SUMMIT)
 diff --git a/Source/WebCore/platform/network/curl/CurlNetworkSettingsHaiku.cpp b/Source/WebCore/platform/network/curl/CurlNetworkSettingsHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..5558b4d1f1d7b9639d8934694cb68c891e9c8138
+index 0000000000000000000000000000000000000000..94c262eab133f1aaf1daee98512342038ae76615
 --- /dev/null
 +++ b/Source/WebCore/platform/network/curl/CurlNetworkSettingsHaiku.cpp
-@@ -0,0 +1,645 @@
+@@ -0,0 +1,786 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#include "config.h"
@@ -112711,6 +112729,7 @@ index 0000000000000000000000000000000000000000..5558b4d1f1d7b9639d8934694cb68c89
 +#include <wtf/MonotonicTime.h>
 +#include <wtf/NeverDestroyed.h>
 +#include <wtf/text/MakeString.h>
++#include <wtf/text/StringBuilder.h>
 +#include <wtf/text/StringToIntegerConversion.h>
 +
 +namespace WebCore {
@@ -113213,6 +113232,146 @@ index 0000000000000000000000000000000000000000..5558b4d1f1d7b9639d8934694cb68c89
 +    return addresses;
 +}
 +
++namespace {
++// A name in a DNS message at offset (following compression pointers);
++// false when the message is malformed.
++bool readDNSName(std::span<const uint8_t> message, size_t& offset, StringBuilder& name)
++{
++    size_t at = offset;
++    bool jumped = false;
++    for (unsigned steps = 0; steps < 128; ++steps) {
++        if (at >= message.size())
++            return false;
++        uint8_t length = message[at];
++        if (!length) {
++            if (!jumped)
++                offset = at + 1;
++            return true;
++        }
++        if ((length & 0xc0) == 0xc0) {
++            if (at + 1 >= message.size())
++                return false;
++            if (!jumped)
++                offset = at + 2;
++            jumped = true;
++            at = ((length & 0x3f) << 8) | message[at + 1];
++            continue;
++        }
++        if ((length & 0xc0) || at + 1 + length > message.size())
++            return false;
++        if (!name.isEmpty())
++            name.append('.');
++        for (size_t index = 0; index < length; ++index)
++            name.append(toASCIILower(static_cast<char>(message[at + 1 + index])));
++        at += 1 + length;
++    }
++    return false;
++}
++}
++
++String CurlNetworkSettingsHaiku::canonicalNameOverSecureDNSHaiku(const String& host) const
++{
++    if (m_dohURL.isEmpty() || host.isEmpty() || !host.containsOnlyASCII())
++        return { };
++    // The query: id 0 (RFC 8484), recursion desired, one question, type A.
++    Vector<uint8_t> query { 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0 };
++    for (auto label : StringView(host).split('.')) {
++        if (label.isEmpty() || label.length() > 63)
++            return { };
++        query.append(static_cast<uint8_t>(label.length()));
++        for (auto character : label.codeUnits())
++            query.append(static_cast<uint8_t>(toASCIILower(character)));
++    }
++    for (uint8_t byte : { 0, 0, 1, 0, 1 })
++        query.append(byte);
++    if (query.size() > 300)
++        return { };
++
++    CURL* handle = curl_easy_init();
++    if (!handle)
++        return { };
++    URL provider { m_dohURL };
++    curl_slist* headers = nullptr;
++    // The session's proxy and TLS checks. The provider is reached by its
++    // known addresses, not through itself.
++    curl_slist* resolve = applyToPlainHandle(handle, provider, headers);
++    curl_easy_setopt(handle, CURLOPT_DOH_URL, nullptr);
++    if (!resolve && !m_dohBootstrap.isEmpty()) {
++        resolve = curl_slist_append(nullptr, makeUTF8CString(m_dohBootstrap).legacyCStringPointer());
++        curl_easy_setopt(handle, CURLOPT_RESOLVE, resolve);
++    }
++    headers = curl_slist_append(headers, "Content-Type: application/dns-message");
++    headers = curl_slist_append(headers, "Accept: application/dns-message");
++    Vector<uint8_t> answer;
++    curl_easy_setopt(handle, CURLOPT_URL, makeUTF8CString(m_dohURL).legacyCStringPointer());
++    curl_easy_setopt(handle, CURLOPT_PROTOCOLS_STR, "https");
++    curl_easy_setopt(handle, CURLOPT_HTTPHEADER, headers);
++    curl_easy_setopt(handle, CURLOPT_POSTFIELDS, query.span().data());
++    curl_easy_setopt(handle, CURLOPT_POSTFIELDSIZE, static_cast<long>(query.size()));
++    curl_easy_setopt(handle, CURLOPT_NOSIGNAL, 1L);
++    curl_easy_setopt(handle, CURLOPT_TIMEOUT, 5L);
++    curl_easy_setopt(handle, CURLOPT_WRITEDATA, &answer);
++    curl_easy_setopt(handle, CURLOPT_WRITEFUNCTION, +[](char* data, size_t size, size_t count, void* userData) -> size_t {
++        auto& answer = *static_cast<Vector<uint8_t>*>(userData);
++        if (answer.size() + size * count > 65535)
++            return 0;
++        answer.append(std::span { reinterpret_cast<const uint8_t*>(data), size * count });
++        return size * count;
++    });
++    long status = 0;
++    bool done = curl_easy_perform(handle) == CURLE_OK && curl_easy_getinfo(handle, CURLINFO_RESPONSE_CODE, &status) == CURLE_OK && status == 200;
++    curl_easy_cleanup(handle);
++    curl_slist_free_all(headers);
++    curl_slist_free_all(resolve);
++    if (!done || answer.size() < 12)
++        return { };
++
++    auto message = answer.span();
++    unsigned rcode = message[3] & 0x0f;
++    // NXDOMAIN still carries the aliases up to the name that does not exist
++    // (an alias of a tracker host that is gone); without any, the host.
++    if (rcode && rcode != 3)
++        return { };
++    unsigned questions = (message[4] << 8) | message[5];
++    unsigned answers = (message[6] << 8) | message[7];
++    size_t offset = 12;
++    for (unsigned index = 0; index < questions; ++index) {
++        StringBuilder ignored;
++        if (!readDNSName(message, offset, ignored) || offset + 4 > message.size())
++            return { };
++        offset += 4;
++    }
++    HashMap<String, String> aliases;
++    for (unsigned index = 0; index < answers; ++index) {
++        StringBuilder owner;
++        if (!readDNSName(message, offset, owner) || offset + 10 > message.size())
++            return { };
++        unsigned type = (message[offset] << 8) | message[offset + 1];
++        unsigned length = (message[offset + 8] << 8) | message[offset + 9];
++        offset += 10;
++        if (offset + length > message.size())
++            return { };
++        if (type == 5) {
++            size_t at = offset;
++            StringBuilder target;
++            if (!readDNSName(message, at, target))
++                return { };
++            aliases.set(owner.toString(), target.toString());
++        }
++        offset += length;
++    }
++    String name = host.convertToASCIILowercase();
++    if (name.endsWith('.'))
++        name = name.left(name.length() - 1);
++    for (unsigned hops = 0; hops < 16; ++hops) {
++        auto next = aliases.get(name);
++        if (next.isEmpty())
++            break;
++        name = next;
++    }
++    return name;
++}
++
 +static Lock s_processDefaultLock;
 +static RefPtr<CurlNetworkSettingsHaiku>& processDefault() WTF_REQUIRES_LOCK(s_processDefaultLock)
 +{
@@ -113336,10 +113495,10 @@ index 0000000000000000000000000000000000000000..5558b4d1f1d7b9639d8934694cb68c89
 +#endif // PLATFORM(HAIKU) && USE(SUMMIT)
 diff --git a/Source/WebCore/platform/network/curl/CurlNetworkSettingsHaiku.h b/Source/WebCore/platform/network/curl/CurlNetworkSettingsHaiku.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..3494fc82ac142f43ba84a13a52b81e4eea3c514f
+index 0000000000000000000000000000000000000000..57a31b24acabd0b7e84c1891ec145b59466fd9a4
 --- /dev/null
 +++ b/Source/WebCore/platform/network/curl/CurlNetworkSettingsHaiku.h
-@@ -0,0 +1,213 @@
+@@ -0,0 +1,220 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#pragma once
@@ -113461,6 +113620,13 @@ index 0000000000000000000000000000000000000000..3494fc82ac142f43ba84a13a52b81e4e
 +    // them; blocks: never on the main thread. Empty when not found.
 +    using ResolvedAddress = std::pair<sockaddr_storage, socklen_t>;
 +    WEBCORE_EXPORT Vector<ResolvedAddress> resolveHaiku(const String& host, uint16_t port) const;
++    // The canonical name of host (the end of its alias chain) as the
++    // session's DNS over HTTPS provider answers (#353): a query of its own
++    // (RFC 8484, type A), whose answer carries the CNAME records, for the
++    // content blocker's uncloaking, which libcurl's own DoH lookups do not
++    // show. host itself when it has no alias or does not exist; null when
++    // the provider did not answer. Blocks: never on the main thread.
++    WEBCORE_EXPORT String canonicalNameOverSecureDNSHaiku(const String& host) const;
 +
 +    // Credentials the user gave for the proxy (407).
 +    WEBCORE_EXPORT void setProxyCredential(const String& user, const String& password);
@@ -113554,7 +113720,7 @@ index 0000000000000000000000000000000000000000..3494fc82ac142f43ba84a13a52b81e4e
 +
 +#endif // PLATFORM(HAIKU) && USE(SUMMIT)
 diff --git a/Source/WebCore/platform/network/curl/CurlRequest.cpp b/Source/WebCore/platform/network/curl/CurlRequest.cpp
-index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..09433af70688e7bc38fdfd0c68e067dbf6b4f954 100644
+index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..f2f4089d6ae30f25149417a60ab82c7d2df0a7cc 100644
 --- a/Source/WebCore/platform/network/curl/CurlRequest.cpp
 +++ b/Source/WebCore/platform/network/curl/CurlRequest.cpp
 @@ -25,30 +25,453 @@
@@ -114149,7 +114315,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..09433af70688e7bc38fdfd0c68e067db
  /* `this` is protected inside this method. */
  void CurlRequest::callClient(Function<void(CurlRequest&, CurlRequestClient&)>&& task)
  {
-@@ -173,25 +676,135 @@ void CurlRequest::callClient(Function<void(CurlRequest&, CurlRequestClient&)>&&
+@@ -173,25 +676,137 @@ void CurlRequest::callClient(Function<void(CurlRequest&, CurlRequestClient&)>&&
  
  void CurlRequest::runOnMainThread(Function<void()>&& task)
  {
@@ -114200,13 +114366,15 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..09433af70688e7bc38fdfd0c68e067db
 +    // uBlock Origin), nor preconnects (nothing is sent).
 +    bool checksCloakAtConnection = false;
 +    // Not through a proxy that resolves names (the lookup would go around
-+    // it), nor with DNS over HTTPS (it would tell the system resolver).
-+    bool namesStayInsideHaiku = m_networkSettingsHaiku && (m_networkSettingsHaiku->proxyResolvesNames(m_request.url())
-+        || (!m_secureDNSFallbackHaiku && m_networkSettingsHaiku->usesSecureDNS(m_request.url())));
++    // it). With DNS over HTTPS the session's provider is asked for the alias
++    // chain (#353), not the system's resolver.
++    bool namesStayInsideHaiku = m_networkSettingsHaiku && m_networkSettingsHaiku->proxyResolvesNames(m_request.url());
++    bool overSecureDNS = m_networkSettingsHaiku && !m_secureDNSFallbackHaiku && m_networkSettingsHaiku->usesSecureDNS(m_request.url());
 +    if (m_checksCloakedTrackersHaiku && !m_preconnectOnlyHaiku && !m_request.isTopSite() && m_request.url().protocolIsInHTTPFamily()
 +        && CloakedTrackersHaiku::enabled() && !namesStayInsideHaiku) {
 +        String canonicalName;
-+        auto state = CloakedTrackersHaiku::check(m_request.url().host().toString(), canonicalName);
++        auto state = CloakedTrackersHaiku::check(m_request.url().host().toString(), canonicalName,
++            overSecureDNS ? RefPtr { m_networkSettingsHaiku } : nullptr);
 +        if (netTraceHaiku() && state != CloakedTrackersHaiku::State::Clean)
 +            fprintf(stderr, "Summit net: canonical name id=%p %s %s\n", this, state == CloakedTrackersHaiku::State::Cloaked ? "of a tracker" : "not known yet", makeUTF8CString(canonicalName).legacyCStringPointer());
 +        switch (state) {
@@ -114287,7 +114455,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..09433af70688e7bc38fdfd0c68e067db
  
      m_curlHandle->appendRequestHeaders(httpHeaderFields);
  
-@@ -209,18 +822,90 @@ CURL* CurlRequest::setupTransfer()
+@@ -209,18 +824,90 @@ CURL* CurlRequest::setupTransfer()
          setupPUT();
      }
  
@@ -114379,7 +114547,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..09433af70688e7bc38fdfd0c68e067db
      m_performStartTime = MonotonicTime::now();
  
      return m_curlHandle->handle();
-@@ -262,6 +947,10 @@ size_t CurlRequest::willSendData(char* buffer, size_t blockSize, size_t numberOf
+@@ -262,6 +949,10 @@ size_t CurlRequest::willSendData(char* buffer, size_t blockSize, size_t numberOf
          // Something went wrong so error the job.
          return CURL_READFUNC_ABORT;
      }
@@ -114390,7 +114558,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..09433af70688e7bc38fdfd0c68e067db
  
      callClient([totalReadSize = m_formDataStream.totalReadSize(), totalSize = m_formDataStream.totalSize()](CurlRequest& request, CurlRequestClient& client) {
          client.curlDidSendData(request, totalReadSize, totalSize);
-@@ -270,6 +959,27 @@ size_t CurlRequest::willSendData(char* buffer, size_t blockSize, size_t numberOf
+@@ -270,6 +961,27 @@ size_t CurlRequest::willSendData(char* buffer, size_t blockSize, size_t numberOf
      return *sendBytes;
  }
  
@@ -114418,7 +114586,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..09433af70688e7bc38fdfd0c68e067db
  // This is being called for each HTTP header in the response. This includes '\r\n'
  // for the last line of the header.
  
-@@ -294,12 +1004,24 @@ size_t CurlRequest::didReceiveHeader(String&& header)
+@@ -294,12 +1006,24 @@ size_t CurlRequest::didReceiveHeader(String&& header)
          m_didReceiveResponse = false;
          m_response = CurlResponse { };
          m_multipartHandle = nullptr;
@@ -114443,7 +114611,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..09433af70688e7bc38fdfd0c68e067db
          m_response.headers.append(WTF::move(header));
          return receiveBytes;
      }
-@@ -333,6 +1055,12 @@ size_t CurlRequest::didReceiveHeader(String&& header)
+@@ -333,6 +1057,12 @@ size_t CurlRequest::didReceiveHeader(String&& header)
      if (auto version = m_curlHandle->getHttpVersion())
          m_response.httpVersion = *version;
  
@@ -114456,7 +114624,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..09433af70688e7bc38fdfd0c68e067db
      if (m_response.availableProxyAuth)
          CurlContext::singleton().setProxyAuthMethod(m_response.availableProxyAuth);
  
-@@ -343,6 +1071,40 @@ size_t CurlRequest::didReceiveHeader(String&& header)
+@@ -343,6 +1073,40 @@ size_t CurlRequest::didReceiveHeader(String&& header)
  
      m_multipartHandle = CurlMultipartHandle::createIfNeeded(*this, m_response);
  
@@ -114497,7 +114665,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..09433af70688e7bc38fdfd0c68e067db
      // Response will send at didReceiveData() or didCompleteTransfer()
      // to receive continueDidRceiveResponse() for asynchronously.
  
-@@ -368,15 +1130,33 @@ size_t CurlRequest::didReceiveData(std::span<const uint8_t> receivedData)
+@@ -368,15 +1132,33 @@ size_t CurlRequest::didReceiveData(std::span<const uint8_t> receivedData)
                      return;
  
                  // Unpause a connection
@@ -114531,7 +114699,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..09433af70688e7bc38fdfd0c68e067db
      if (receivedData.size()) {
          if (m_multipartHandle) {
              m_multipartHandle->didReceiveMessage(receivedData);
-@@ -393,7 +1173,7 @@ size_t CurlRequest::didReceiveData(std::span<const uint8_t> receivedData)
+@@ -393,7 +1175,7 @@ size_t CurlRequest::didReceiveData(std::span<const uint8_t> receivedData)
          }
      }
  
@@ -114540,7 +114708,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..09433af70688e7bc38fdfd0c68e067db
  }
  
  void CurlRequest::didReceiveHeaderFromMultipart(Vector<String>&& headers)
-@@ -446,6 +1226,57 @@ void CurlRequest::didCompleteTransfer(CURLcode result)
+@@ -446,6 +1228,57 @@ void CurlRequest::didCompleteTransfer(CURLcode result)
          return;
      }
  
@@ -114598,7 +114766,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..09433af70688e7bc38fdfd0c68e067db
      // Newer versions of curl/OpenSSL report CURLE_RECV_ERROR or CURLE_PARTIAL_FILE
      // when a server closes the connection to signal end-of-body on responses with
      // no Content-Length and no chunked encoding. This is valid HTTP/1.1 behavior,
-@@ -475,6 +1306,19 @@ void CurlRequest::didCompleteTransfer(CURLcode result)
+@@ -475,6 +1308,19 @@ void CurlRequest::didCompleteTransfer(CURLcode result)
          }
  
          auto metrics = networkLoadMetrics();
@@ -114618,7 +114786,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..09433af70688e7bc38fdfd0c68e067db
  
          finalizeTransfer();
          callClient([networkLoadMetrics = WTF::move(metrics)](CurlRequest& request, CurlRequestClient& client) mutable {
-@@ -484,8 +1328,35 @@ void CurlRequest::didCompleteTransfer(CURLcode result)
+@@ -484,8 +1330,35 @@ void CurlRequest::didCompleteTransfer(CURLcode result)
              client.curlDidComplete(request, WTF::move(networkLoadMetrics));
          });
      } else {
@@ -114654,7 +114822,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..09433af70688e7bc38fdfd0c68e067db
  
          CertificateInfo certificateInfo;
          if (auto info = m_curlHandle->certificateInfo())
-@@ -503,13 +1374,108 @@ void CurlRequest::didCompleteTransfer(CURLcode result)
+@@ -503,13 +1376,108 @@ void CurlRequest::didCompleteTransfer(CURLcode result)
      }
  }
  
@@ -114763,7 +114931,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..09433af70688e7bc38fdfd0c68e067db
      m_formDataStream.clean();
      m_multipartHandle = nullptr;
      m_curlHandle = nullptr;
-@@ -553,10 +1519,13 @@ void CurlRequest::appendAcceptLanguageHeaderIfNeeded(HTTPHeaderMap& header)
+@@ -553,10 +1521,13 @@ void CurlRequest::appendAcceptLanguageHeaderIfNeeded(HTTPHeaderMap& header)
  
  void CurlRequest::setupPUT()
  {
@@ -114778,7 +114946,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..09433af70688e7bc38fdfd0c68e067db
  
      // Disable a "Expect: 100-continue" header
      m_curlHandle->removeRequestHeader("Expect"_s);
-@@ -564,10 +1533,11 @@ void CurlRequest::setupPUT()
+@@ -564,10 +1535,11 @@ void CurlRequest::setupPUT()
  
  void CurlRequest::setupPOST()
  {
@@ -114791,7 +114959,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..09433af70688e7bc38fdfd0c68e067db
  
      // Override the default POST Content-Type: header
      if (!m_request.hasHTTPHeader(HTTPHeaderName::ContentType) && !totalSize)
-@@ -632,6 +1602,88 @@ void CurlRequest::completeDidReceiveResponse()
+@@ -632,6 +1604,88 @@ void CurlRequest::completeDidReceiveResponse()
          responseCompletionHandler();
  }
  
@@ -114880,7 +115048,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..09433af70688e7bc38fdfd0c68e067db
  NetworkLoadMetrics CurlRequest::networkLoadMetrics()
  {
      ASSERT(m_curlHandle);
-@@ -653,6 +1705,57 @@ NetworkLoadMetrics CurlRequest::networkLoadMetrics()
+@@ -653,6 +1707,57 @@ NetworkLoadMetrics CurlRequest::networkLoadMetrics()
      return WTF::move(*networkLoadMetrics);
  }
  
@@ -114938,7 +115106,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..09433af70688e7bc38fdfd0c68e067db
  std::optional<long long> CurlRequest::getContentLength()
  {
      for (const auto& header : m_response.headers) {
-@@ -668,6 +1771,17 @@ std::optional<long long> CurlRequest::getContentLength()
+@@ -668,6 +1773,17 @@ std::optional<long long> CurlRequest::getContentLength()
      return std::nullopt;
  }
  
@@ -146950,10 +147118,10 @@ index e1e00f448cdfe28b28e6ac184bdb9025666411de..1272a5701d907d015e8fdadcc3606733
  
  [Nested] enum class WebKit::WebExtension::InjectionTime : uint8_t {
 diff --git a/Source/WebKit/Shared/Extensions/WebExtensionEventListenerType.h b/Source/WebKit/Shared/Extensions/WebExtensionEventListenerType.h
-index c6ffb3e89eeaffe26af5d76690da641e7b65c4c0..657d5bbbc80c550aecb707915667b2eb532a0436 100644
+index c6ffb3e89eeaffe26af5d76690da641e7b65c4c0..1ee009a2e4b4f233c01759572adb0aeeaf1ced04 100644
 --- a/Source/WebKit/Shared/Extensions/WebExtensionEventListenerType.h
 +++ b/Source/WebKit/Shared/Extensions/WebExtensionEventListenerType.h
-@@ -99,11 +99,239 @@ enum class WebExtensionEventListenerType : uint8_t {
+@@ -99,11 +99,242 @@ enum class WebExtensionEventListenerType : uint8_t {
      WindowsOnCreated,
      WindowsOnFocusChanged,
      WindowsOnRemoved,
@@ -146998,6 +147166,7 @@ index c6ffb3e89eeaffe26af5d76690da641e7b65c4c0..657d5bbbc80c550aecb707915667b2eb
 +    DebuggerOnEventHaiku,
 +    DebuggerOnDetachHaiku,
 +    ProxyOnErrorHaiku,
++    ProxyOnRequestHaiku,
 +    DownloadsOnDeterminingFilename,
 +    BookmarksOnChildrenReordered,
 +    BookmarksOnImportBegan,
@@ -147119,6 +147288,8 @@ index c6ffb3e89eeaffe26af5d76690da641e7b65c4c0..657d5bbbc80c550aecb707915667b2eb
 +        return "onDetach"_s;
 +    case WebExtensionEventListenerType::ProxyOnErrorHaiku:
 +        return "onProxyError"_s;
++    case WebExtensionEventListenerType::ProxyOnRequestHaiku:
++        return "onRequest"_s;
 +    case WebExtensionEventListenerType::DownloadsOnDeterminingFilename:
 +        return "onDeterminingFilename"_s;
 +    case WebExtensionEventListenerType::BookmarksOnChildrenReordered:
@@ -147194,10 +147365,10 @@ index c6ffb3e89eeaffe26af5d76690da641e7b65c4c0..657d5bbbc80c550aecb707915667b2eb
          return nullString();
      case WebExtensionEventListenerType::ActionOnClicked:
 diff --git a/Source/WebKit/Shared/Extensions/WebExtensionEventListenerType.serialization.in b/Source/WebKit/Shared/Extensions/WebExtensionEventListenerType.serialization.in
-index 66271809620c823d465be4cee34c1806ab422cbe..94206a22d1726ce789293f675b852bd742f8bae8 100644
+index 66271809620c823d465be4cee34c1806ab422cbe..4828065b07b480df8fe18a0487fe1da9b1b3967f 100644
 --- a/Source/WebKit/Shared/Extensions/WebExtensionEventListenerType.serialization.in
 +++ b/Source/WebKit/Shared/Extensions/WebExtensionEventListenerType.serialization.in
-@@ -90,6 +90,80 @@ enum class WebKit::WebExtensionEventListenerType : uint8_t {
+@@ -90,6 +90,81 @@ enum class WebKit::WebExtensionEventListenerType : uint8_t {
      WindowsOnCreated,
      WindowsOnFocusChanged,
      WindowsOnRemoved,
@@ -147239,6 +147410,7 @@ index 66271809620c823d465be4cee34c1806ab422cbe..94206a22d1726ce789293f675b852bd7
 +    DebuggerOnEventHaiku,
 +    DebuggerOnDetachHaiku,
 +    ProxyOnErrorHaiku,
++    ProxyOnRequestHaiku,
 +    DownloadsOnDeterminingFilename,
 +    BookmarksOnChildrenReordered,
 +    BookmarksOnImportBegan,
@@ -187877,10 +188049,10 @@ index 0000000000000000000000000000000000000000..cc364e861e4e5d5df7fd7d4e6fab96b9
 +#endif
 diff --git a/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextAPIProxyHaiku.cpp b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextAPIProxyHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..f56d25d65e634affb53735914f4f284949a6d2bc
+index 0000000000000000000000000000000000000000..abb0bab486882e260d4da5ee722184c3255ef2e6
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextAPIProxyHaiku.cpp
-@@ -0,0 +1,229 @@
+@@ -0,0 +1,231 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +// chrome.proxy.settings / browser.proxy.settings (Summit #329). The value is
 +// kept with the extension's state ("ProxySettings") and given to the browser
@@ -187982,9 +188154,11 @@ index 0000000000000000000000000000000000000000..f56d25d65e634affb53735914f4f2849
 +        return;
 +    }
 +    // Chrome's scopes: "regular" (also private windows, for an extension
-+    // allowed in them) and "incognito_persistent"; one value serves both here.
-+    if (auto scope = (*details)->getString("scope"_s); !scope.isNull() && scope != "regular"_s && scope != "incognito_persistent"_s) {
-+        completion(false, "Proxy settings support the regular and incognito_persistent scopes only."_s);
++    // allowed in them), "regular_only", "incognito_persistent" and
++    // "incognito_session_only"; one value serves them all here (#352).
++    if (auto scope = (*details)->getString("scope"_s); !scope.isNull() && scope != "regular"_s && scope != "regular_only"_s
++        && scope != "incognito_persistent"_s && scope != "incognito_session_only"_s) {
++        completion(false, "Unknown proxy setting scope."_s);
 +        return;
 +    }
 +    RefPtr<JSON::Object> value;
@@ -250159,10 +250333,10 @@ index 0000000000000000000000000000000000000000..de67c7877dc0852b16e06e2bb6430f5a
 +#endif
 diff --git a/Source/WebKit/WebProcess/Extensions/API/WebExtensionAPIProxy.cpp b/Source/WebKit/WebProcess/Extensions/API/WebExtensionAPIProxy.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..85d512f4aae23de0df46e6b33fc92a1a91809774
+index 0000000000000000000000000000000000000000..08a1a9a764cb080136f59919c1781d9711762146
 --- /dev/null
 +++ b/Source/WebKit/WebProcess/Extensions/API/WebExtensionAPIProxy.cpp
-@@ -0,0 +1,35 @@
+@@ -0,0 +1,41 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +#include "config.h"
 +#include "WebExtensionAPIProxy.h"
@@ -250191,6 +250365,12 @@ index 0000000000000000000000000000000000000000..85d512f4aae23de0df46e6b33fc92a1a
 +        m_onError = WebExtensionAPIEvent::create(*this, WebExtensionEventListenerType::ProxyOnErrorHaiku);
 +    return *m_onError;
 +}
++WebExtensionAPIEvent& WebExtensionAPIProxy::onRequest()
++{
++    if (!m_onRequest)
++        m_onRequest = WebExtensionAPIEvent::create(*this, WebExtensionEventListenerType::ProxyOnRequestHaiku);
++    return *m_onRequest;
++}
 +void WebExtensionAPIProxy::dispatchChanged(const String& detailsJSON)
 +{
 +    if (m_settings)
@@ -250200,10 +250380,10 @@ index 0000000000000000000000000000000000000000..85d512f4aae23de0df46e6b33fc92a1a
 +#endif
 diff --git a/Source/WebKit/WebProcess/Extensions/API/WebExtensionAPIProxy.h b/Source/WebKit/WebProcess/Extensions/API/WebExtensionAPIProxy.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..dbb878436eca8dc7a1549aadb238048a41d85d2f
+index 0000000000000000000000000000000000000000..622ef8b246c4a3763e7faa9d7cf64c81088d37be
 --- /dev/null
 +++ b/Source/WebKit/WebProcess/Extensions/API/WebExtensionAPIProxy.h
-@@ -0,0 +1,28 @@
+@@ -0,0 +1,30 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +#pragma once
 +#if ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
@@ -250223,11 +250403,13 @@ index 0000000000000000000000000000000000000000..dbb878436eca8dc7a1549aadb238048a
 +    WebExtensionAPIPrivacySetting& settings();
 +    WebExtensionAPIEvent& onProxyError();
 +    WebExtensionAPIEvent& onError();
++    WebExtensionAPIEvent& onRequest();
 +    void dispatchChanged(const String& detailsJSON);
 +private:
 +    RefPtr<WebExtensionAPIPrivacySetting> m_settings;
 +    RefPtr<WebExtensionAPIEvent> m_onProxyError;
 +    RefPtr<WebExtensionAPIEvent> m_onError;
++    RefPtr<WebExtensionAPIEvent> m_onRequest;
 +};
 +}
 +SPECIALIZE_TYPE_TRAITS_WEB_EXTENSION(WebExtensionAPIProxy, proxy);
@@ -263080,10 +263262,10 @@ index 0000000000000000000000000000000000000000..56290af91f7eec2eb9a056c0a43a165c
 +};
 diff --git a/Source/WebKit/WebProcess/Extensions/Interfaces/WebExtensionAPIProxy.idl b/Source/WebKit/WebProcess/Extensions/Interfaces/WebExtensionAPIProxy.idl
 new file mode 100644
-index 0000000000000000000000000000000000000000..d0abd2092d0e636161ece3d134f17bdc40f1f86a
+index 0000000000000000000000000000000000000000..0c524ae68315cfd45690a82753149529a4c1b72a
 --- /dev/null
 +++ b/Source/WebKit/WebProcess/Extensions/Interfaces/WebExtensionAPIProxy.idl
-@@ -0,0 +1,18 @@
+@@ -0,0 +1,22 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +// chrome.proxy / browser.proxy (Summit #329): the browser's proxy settings as a
 +// ChromeSetting, answered by the browser (WebExtensionContextAPIProxyHaiku.cpp).
@@ -263101,6 +263283,10 @@ index 0000000000000000000000000000000000000000..d0abd2092d0e636161ece3d134f17bdc
 +    // that listen for proxy failures load; the browser shows failures itself.
 +    readonly attribute WebExtensionAPIEvent onProxyError;
 +    readonly attribute WebExtensionAPIEvent onError;
++    // Firefox's per-request proxy decision (#352): registered so that
++    // extensions which add a listener at start-up (Multi-Account Containers)
++    // run, but never fired: requests use the proxy setting only.
++    readonly attribute WebExtensionAPIEvent onRequest;
 +};
 diff --git a/Source/WebKit/WebProcess/Extensions/Interfaces/WebExtensionAPIPublicSuffix.idl b/Source/WebKit/WebProcess/Extensions/Interfaces/WebExtensionAPIPublicSuffix.idl
 new file mode 100644
