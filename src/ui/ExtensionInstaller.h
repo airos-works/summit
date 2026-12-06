@@ -21,6 +21,10 @@ public:
     // The entry, base URL, error, installed, then the new tab page and the sidebar's page and title.
     using Loaded = std::function<void(InstalledExtension, std::string, std::string, bool, std::string, std::string, std::string, const BMessage*)>;
     ExtensionInstaller(std::shared_ptr<BWebKitContext>, std::filesystem::path, Loaded, std::function<void()> changed);
+    // Whether extension developer mode is on (#443): without it, packages no
+    // store signed are refused. The MCP server's installs count as developer
+    // installs.
+    void SetDeveloperMode(std::function<bool()> query) { fDeveloperMode = std::move(query); }
     ~ExtensionInstaller() override;
     void Start();
     bool Import(const std::filesystem::path&);
@@ -65,6 +69,8 @@ private:
     bigtime_t fPendingSince = 0;
     bool fStopping = false, fCancelled = false, fHadWork = false;
     std::optional<std::pair<bool, bool>> fAutoApprove;
+    std::function<bool()> fDeveloperMode;
+    bool fDeveloperImport = false;
 };
 }
 #endif

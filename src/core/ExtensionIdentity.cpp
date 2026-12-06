@@ -177,6 +177,11 @@ std::string ExtensionPackageProblem(const ExtensionPackageFacts& facts)
     }
     if (facts.store == "firefox" && (!mozillaSigned || facts.xpiSigner != facts.identity))
         return "The Firefox Add-ons package is not signed by Mozilla for this add-on.";
+    // An unsigned package could carry another extension's key and so its
+    // identity, address and the trust others give it.
+    if (facts.storeSignatureRequired && !mozillaSigned && !(!facts.verifiedCRX.empty() && CRXHasWebStorePublisherProof(facts.crxHeader)))
+        return "Neither the Chrome Web Store nor Mozilla has signed this package. To install extensions from elsewhere "
+            "(a folder, a ZIP file, a package you were sent), turn on extension developer mode in Preferences › Developer.";
     return { };
 }
 }

@@ -28,11 +28,15 @@ struct ExtensionPackageFacts {
     std::string_view crxHeader;
     // xpi_signature ("verified", "invalid" or empty), xpi_signer, xpi_signature_error.
     std::string xpiSignature, xpiSigner, xpiError;
+    // A new installation outside developer mode: the package needs the
+    // Chrome Web Store's or Mozilla's signature (#443).
+    bool storeSignatureRequired = false;
 };
 // Why the package must be refused, or empty (#443), on all platforms: a
 // Mozilla signature that does not verify or names another add-on; from the
 // Chrome Web Store, a CRX3 signature for this identity with the store's
 // publisher proof; from addons.mozilla.org, Mozilla's signature for this
-// add-on (Firefox refuses unsigned add-ons).
+// add-on (Firefox refuses unsigned add-ons); outside developer mode
+// (storeSignatureRequired), one of those two signatures.
 std::string ExtensionPackageProblem(const ExtensionPackageFacts&);
 }

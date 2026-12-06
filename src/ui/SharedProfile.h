@@ -203,6 +203,8 @@ public:
     struct ExtensionUIInfo {
         std::string identifier, name, optionsURL, omniboxKeyword;
         bool optionsInTab = true;
+        // The sites it asks for (its toolbar menu's site access, #446).
+        std::vector<std::string> origins;
     };
     void SetExtensionUI(std::vector<ExtensionUIInfo> extensions)
     {

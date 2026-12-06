@@ -1,0 +1,21 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>WAR probe</title>
+<p>Web-accessible resource probes (#450). Results in <code>window.results</code>.</p>
+<script>
+const id = "melddjfinppjdikinhbgehiennejpfhp";
+window.results = {};
+window.addEventListener("message", event => { if (event.data && event.data.warFrame) window.results.frame = event.data; });
+async function probe(name, url) {
+  try { const response = await fetch(url); window.results[name] = response.ok ? "ok" : "status " + response.status; }
+  catch (error) { window.results[name] = "error"; }
+}
+probe("static", `chrome-extension://${id}/static.png`);
+probe("dynamicThroughStatic", `chrome-extension://${id}/dyn.png`);
+probe("notListed", `chrome-extension://${id}/content.js`);
+probe("notInstalled", "chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/static.png");
+setTimeout(() => {
+  const dynamic = document.documentElement.dataset.warDynamic;
+  if (dynamic) probe("dynamicFromPage", dynamic);
+}, 1500);
+</script>

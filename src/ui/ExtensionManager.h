@@ -6,6 +6,7 @@
 #include <map>
 #include <memory>
 #include <string>
+#include <vector>
 
 class BBitmap;
 class BButton;
@@ -13,6 +14,7 @@ class BCheckBox;
 class BFilePanel;
 class BGroupView;
 class BListView;
+class BMenuField;
 class BStringView;
 class BTextView;
 class BTextControl;
@@ -27,6 +29,10 @@ private:
     void Render();
     void Send(BMessage&);
     void Apply(const BMessage&);
+    // Site access and user scripts of the selected extension (#446).
+    void RequestSiteAccess(const std::string& changes);
+    void ApplySiteAccess(const BMessage&);
+    void RenderSiteAccess();
     BMessenger fOwner;
     std::shared_ptr<std::atomic<unsigned>> fWindows;
     std::unique_ptr<BFilePanel> fPanel;
@@ -46,6 +52,19 @@ private:
     BCheckBox* fPrivate;
     BCheckBox* fAutoUpdate;
     BGroupView* fApproval;
+    BMenuField* fSiteMode;
+    BListView* fSites;
+    BTextControl* fSiteHost;
+    BCheckBox* fSiteOneDay;
+    BButton *fSiteAllow, *fSiteRemove;
+    BCheckBox* fUserScripts;
+    BStringView* fSiteNote;
+    // The engine's answer for fSiteFor: requested and granted patterns
+    // (with expiry, ms), granted permissions.
+    std::string fSiteFor, fSiteError;
+    std::vector<std::string> fSiteRequested, fSiteGranted, fSitePermissions;
+    std::vector<double> fSiteExpires;
+    bool fSiteUserScriptsRequested = false;
     std::string fDraftName, fDraftBody, fStatusText;
     // Icons of the listed extensions, by identifier and package.
     std::map<std::string, std::shared_ptr<BBitmap>> fIcons;

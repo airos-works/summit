@@ -577,6 +577,9 @@ Profile Profile::Load(const std::filesystem::path& path, std::string& error)
             if (auto token = mcp->find("token"); token != mcp->end() && token->is_string() && token->get<std::string>().size() <= 256)
                 profile.mcpToken = *token;
         }
+        if (auto extensions = j.find("extensions"); extensions != j.end() && extensions->is_object())
+            if (auto developer = extensions->find("developerMode"); developer != extensions->end() && developer->is_boolean())
+                profile.extensionDeveloperMode = *developer;
         if (auto updates = j.find("updates"); updates != j.end() && updates->is_object()) {
             if (auto check = updates->find("check"); check != updates->end() && check->is_boolean()) profile.checkForUpdates = *check;
             if (auto last = updates->find("lastCheck"); last != updates->end() && last->is_number_integer() && *last >= 0)
@@ -1171,6 +1174,7 @@ bool Profile::Save(const std::filesystem::path& path, std::string& error, int64_
             {"externalApplications", externalApplications},
             {"mcp", {{"enabled", mcpEnabled}, {"port", mcpPort}, {"network", !mcpLocalOnly}, {"privateWindows", mcpPrivateWindows},
                 {"automation", automationAllowed}, {"token", mcpToken}}},
+            {"extensions", {{"developerMode", extensionDeveloperMode}}},
             // Without indentation: a third smaller (history is most of it),
             // written in full on every save (#218).
             {"updates", {{"check", checkForUpdates}, {"lastCheck", lastUpdateCheck}}}}.dump();

@@ -1,6 +1,8 @@
 #include "ExtensionInstaller.h"
 #if SUMMIT_MODERN_WEBKIT
+#include "core/ExtensionBlocklist.h"
 #include "core/ExtensionIdentity.h"
+#include "core/ExtensionManagement.h"
 #include "core/Protocol.h"
 #include "core/ExtensionUpdate.h"
 #include "core/ExtensionStoreDownload.h"
@@ -119,10 +121,12 @@ BMessage ExtensionInstaller::Snapshot() const
 bool ExtensionInstaller::Import(const std::filesystem::path& source)
 {
     fAutoApprove.reset();
+    fDeveloperImport = fDeveloperMode && fDeveloperMode();
     return BeginImport(source);
 }
 bool ExtensionInstaller::ImportApproved(const std::filesystem::path& source, bool allowFiles, bool allowPrivate)
 {
+    fDeveloperImport = true;
     if (!BeginImport(source)) return false;
     fAutoApprove = std::make_pair(allowFiles, allowPrivate);
     return true;
@@ -257,7 +261,10 @@ void ExtensionInstaller::Approve(uint64 generation, bool allowFiles, bool allowP
     options.uniqueIdentifier = fDraft->entry.identifier;
     options.expectedFingerprint = fDraft->entry.fingerprint;
     BWebKitExtensionInstallation installation { fDraft->entry.package, fDraft->entry.installationOrder };
-    options.permissions = fDraft->permissions;
+    // userScripts has its own switch in the Extensions window, off at first,
+    // as in Chrome and Firefox (#446): it is turned off once loaded.
+    for (const auto& permission : fDraft->permissions)
+        if (permission != "userScripts") options.permissions.push_back(permission);
     // Content scripts and host permissions commonly list file:///* next to web
     // origins (Bitwarden, Vimium). Local-file access is a separate opt-in, as in
     // Chrome: without it, install the extension and leave those origins
@@ -328,6 +335,8 @@ void ExtensionInstaller::MessageReceived(BMessage* message)
         if (fStopping || fCancelled) { Rollback("Installation cancelled."); return; }
         std::string error;
         if (!fCatalog.Install(*fDraft->package, fDraft->entry, error)) { Rollback("Could not save the installation: " + error); return; }
+        if (std::find(fDraft->permissions.begin(), fDraft->permissions.end(), "userScripts") != fDraft->permissions.end())
+            fContext->SetExtensionHostAccess(fDraft->entry.identifier.c_str(), R"({"revokePermissions":["userScripts"]})", BMessenger(this), ++fRequest);
         if (fLoaded) fLoaded(fDraft->entry, fDraft->baseURL, {}, true, fDraft->newTabURL, fDraft->sidebarURL, fDraft->sidebarTitle,
             &fDraft->loadedMessage);
         Finish("Extension installed.");
@@ -372,7 +381,12 @@ void ExtensionInstaller::MessageReceived(BMessage* message)
         facts.xpiSignature = xpiSignature;
         facts.xpiSigner = xpiSigner;
         facts.xpiError = field(*message, "xpi_signature_error");
+        facts.storeSignatureRequired = !fDeveloperImport;
         if (auto problem = ExtensionPackageProblem(facts); !problem.empty()) throw std::runtime_error(problem);
+        // Known-malicious extensions are not installed (#447).
+        if (LoadExtensionBlocklist(fDownloadRoot.parent_path()).contains(draft.entry.identifier))
+            throw std::runtime_error("Summit will not install this extension: it is on " + std::string(kExtensionBlocklistCredit)
+                + ". Such extensions steal data, inject ads or take over searches.");
         std::vector<InstalledExtension> entries;
         std::string error;
         if (!fCatalog.Load(entries, error)) throw std::runtime_error(error);
@@ -404,14 +418,26 @@ void ExtensionInstaller::MessageReceived(BMessage* message)
         requested.insert(draft.permissions.begin(), draft.permissions.end());
         requested.insert(draft.origins.begin(), draft.origins.end());
         draft.body = ExtensionDisplayText(draft.entry.name) + "\nVersion " + ExtensionDisplayText(draft.entry.version);
+        if (auto publisher = ExtensionPublisher(manifest); !publisher.empty())
+            draft.body += "\nBy " + ExtensionDisplayText(publisher) + " (as the extension says)";
         if (!draft.storeName.empty()) draft.body += "\nDownloaded from " + draft.storeName + " over HTTPS.";
         draft.body += webStorePublished ? "\n\nPackage signature verified; published by the Chrome Web Store."
             : !verifiedCRXIdentity.empty() ? "\n\nPackage signature verified. It was not published by the Chrome Web Store."
             : mozillaSigned ? "\n\nSigned by Mozilla (Firefox Add-ons) for " + ExtensionDisplayText(xpiSigner) + "; signature verified."
-            : "\n\nThis package has not been signature-verified. Install only packages you trust.";
+            : "\n\nNo store signed this package (developer mode). Install only packages you trust.";
         if (!field(*message, "csp_restricted").empty())
             draft.body += "\nIts pages' security policy allowed code from elsewhere: Summit runs only the package's own scripts (Manifest V3).";
-        draft.body += "\nCompatibility with this extension has not been verified.\n\nRequested access:\n";
+        draft.body += "\nCompatibility with this extension has not been verified.\n\nIt will be able to:\n";
+        // In plain words, the riskiest first (#446).
+        const auto warnings = ExtensionPermissionWarnings(manifest);
+        for (const auto& warning : warnings) draft.body += "  • " + ExtensionDisplayText(warning) + "\n";
+        if (warnings.empty()) draft.body += "  Nothing that needs your permission.\n";
+        if (requested.count("userScripts"))
+            draft.body += "User scripts stay off until you allow them in the Extensions window.\n";
+        if (!draft.origins.empty())
+            draft.body += "You can limit its sites afterwards (Extensions window, or its toolbar button's menu): "
+                "only when you click it, on some sites, for one day.\n";
+        draft.body += "\nRequested permissions, as the extension names them:\n";
         if (requested.empty()) draft.body += "  No additional permissions requested.\n";
         // Every API permission is listed; long lists of sites end with a count.
         auto isSite = [](const std::string& value) { return value == "<all_urls>" || value.find("://") != std::string::npos; };

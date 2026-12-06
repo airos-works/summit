@@ -11,7 +11,36 @@ port. How the engine side is built is in
 
 - Install from the Chrome Web Store or Firefox Add-ons (the Add to Summit card
   on the store page), or from a `.crx`, `.xpi`, `.zip` or folder (Extensions
-  window). CRX3 signatures and Mozilla's signatures are checked.
+  window). CRX3 signatures and Mozilla's signatures are checked. On air/OS,
+  a package that neither the Chrome Web Store nor Mozilla signed (a folder, a
+  ZIP, a self-signed CRX, an unsigned XPI) installs only with extension
+  developer mode on (Preferences › Developer, #443): such a package can carry
+  another extension's `key`, and with it its identity. The MCP server's
+  `install_extension` counts as a developer install.
+- **Safety (#447, air/OS).** Once a day Summit fetches the chrome-mal-ids list
+  of malicious extensions (The Privacy Commons Institute, CC BY 4.0;
+  `[divergent]` entries left out; `src/core/ExtensionBlocklist.cpp`). A listed
+  extension is not installed, and an installed one is turned off with the
+  reason shown in the Extensions window; the user may turn it on again, and it
+  then stays on. The same happens when the Chrome Web Store's update answer
+  marks an extension `_malware` or Mozilla has disabled an add-on; an
+  extension its store no longer offers gets a warning.
+- **Site access (#446, air/OS).** The Extensions window shows what each
+  extension can do in plain words (the riskiest first) and which sites it may
+  read and change: when you click it, on specific sites (each removable, for
+  ever or for one day) or on all the sites it asks for; its toolbar button's
+  menu has the same for the current site. A site it asks for but was not
+  given is "on click": using its button, menu item or shortcut there grants
+  that tab's site until the tab leaves it, and its content scripts for the
+  site run then (`BWebKitContext::SetExtensionHostAccess`). `userScripts`
+  has its own switch, off when installed, as in Chrome and Firefox.
+- **Web-accessible resources (#450).** `use_dynamic_url` works: each start (or
+  reload) of an extension gives it a random alias host; resources listed with
+  `use_dynamic_url` load in pages only through it, and `runtime.getURL()` in
+  content scripts returns the alias address for them. A frame opened through
+  the alias is redirected to the extension's own address, so it keeps its
+  APIs and storage. Probes of resources a page may not load fail exactly like
+  probes of extensions that are not installed.
 - A package follows the browser it was built for, its *family*: Chrome for a
   Chrome identity (a CRX, or a manifest `key`), Firefox for a Gecko identity or
   a manifest naming one (`browser_specific_settings.gecko`). Where Chrome and
@@ -148,7 +177,7 @@ record says more):
   `setBypassCSP`, timezone override, Tracing and the Profiler domain answer
   errors (WebKit has no equivalent).
 - **Content scripts and manifest:** messages cross processes as JSON, not
-  structured clones; no `use_dynamic_url`, `search_provider`, `startup_pages`,
+  structured clones; no `search_provider`, `startup_pages`,
   `commands.global` (Haiku has no global hotkeys), `incognito: split`,
   `content_security_policy.isolated_world`, Firefox's MV2 `user_scripts`.
 - **contentSettings:** javascript, popups, notifications, location, camera and

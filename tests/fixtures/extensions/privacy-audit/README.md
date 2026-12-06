@@ -17,3 +17,13 @@ http.server 8914` on the X399) and load `page.html`.
 - `mv3/`: a Manifest V3 extension whose `extension_pages` policy names a
   remote script host and `'unsafe-eval'`; `page.html`'s `report()` shows that
   neither applies (#448).
+- `war/` and `war.html` (#450): a keyed MV3 extension (Chrome ID
+  `melddjfinppjdikinhbgehiennejpfhp`) with one plain web-accessible resource
+  (`static.png`) and `use_dynamic_url` ones (`dyn.png`, `frame.html`). Its
+  content script on `war.html` records `runtime.getURL()` (the dynamic
+  address for `dyn.png`), loads that image and opens `frame.html` in a frame.
+  `war.html`'s `window.results`: `static` "ok", `dynamicThroughStatic`,
+  `notListed` and `notInstalled` "error" (the same failure),
+  `dynamicFromPage` "ok", `frame` `{warFrame: "chrome-extension://melddj…/frame.html", api: "yes"}`.
+  With site access "when you click" (#446), the content script runs only
+  after its toolbar button is clicked on the page.

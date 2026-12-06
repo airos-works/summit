@@ -3,10 +3,12 @@
 #include "ExtensionInstaller.h"
 #include "core/ExtensionStoreDownload.h"
 #include "ExtensionTiming.h"
+#include "core/ExtensionBlocklist.h"
 #include "core/ExtensionIdentity.h"
 #include "core/ExtensionUpdate.h"
 #include <WebKit/WebKitContext.h>
 #include <MessageRunner.h>
+#include <Notification.h>
 #include <OS.h>
 #include <fstream>
 #include <nlohmann/json.hpp>
@@ -60,6 +62,9 @@ bool covered(const std::vector<std::string>& approved, const std::string& origin
 struct ExtensionUpdater::Work {
     std::vector<Candidate> candidates;
     std::vector<Found> results;
+    // The list of malicious extensions, when a new copy is due.
+    bool fetchBlocklist = false;
+    std::string blocklist, blocklistError;
     std::atomic<bool> cancelled { false };
 };
 
@@ -121,6 +126,8 @@ void ExtensionUpdater::Tick()
 {
     if (fStopping) return;
     if (fReady && !fApplying) Apply();
+    if (!fController.IsReady()) return;
+    EnforceBlocks();
     if (IsChecking() || !fController.IsReady()) return;
     if (!fLaunchChecked && system_time() - fStarted >= 60000000) {
         fLaunchChecked = true;
@@ -184,6 +191,24 @@ void ExtensionUpdater::Round(bool manual, bool launch, const std::string& only)
     }
     fManual = manual;
     fUpdated = fFailed = 0;
+    const auto root = fDownloadRoot.parent_path();
+    work->fetchBlocklist = only.empty() && now - fBlocklistTried >= 3600 && ExtensionBlocklistDue(root, now) && !fController.Entries().empty();
+    if (work->fetchBlocklist) fBlocklistTried = now;
+    if (work->candidates.empty() && work->fetchBlocklist) {
+        // Only the list is due: fetch it without a status line.
+        fWork = work;
+        try {
+            fThread = std::thread([work, target = BMessenger(this)] {
+                if (!FetchStoreText(ExtensionBlocklistURL(), 8 * 1024 * 1024, work->cancelled, work->blocklist, work->blocklistError))
+                    work->blocklist.clear();
+                BMessage done(workDone);
+                target.SendMessage(&done, static_cast<BHandler*>(nullptr), 0);
+            });
+        } catch (const std::exception&) {
+            fWork.reset();
+        }
+        if (!manual) return;
+    }
     if (work->candidates.empty()) {
         if (manual) {
             fStatus = "No installed extension comes from the Chrome Web Store or Firefox Add-ons.";
@@ -196,6 +221,9 @@ void ExtensionUpdater::Round(bool manual, bool launch, const std::string& only)
     fWork = work;
     try {
         fThread = std::thread([work, catalog = fCatalog, downloadRoot = fDownloadRoot, test, target = BMessenger(this)] {
+            if (work->fetchBlocklist
+                && !FetchStoreText(ExtensionBlocklistURL(), 8 * 1024 * 1024, work->cancelled, work->blocklist, work->blocklistError))
+                work->blocklist.clear();
             for (const auto& candidate : work->candidates) {
                 if (work->cancelled) break;
                 Found found;
@@ -212,15 +240,23 @@ void ExtensionUpdater::Round(bool manual, bool launch, const std::string& only)
                 if (candidate.source == "chrome") {
                     if (!FetchStoreText(ChromeUpdateCheckURL(candidate.identifier, candidate.version), 256 * 1024, work->cancelled, text, error))
                         found.error = error;
-                    else if (auto version = ChromeUpdateCheckVersion(text, candidate.identifier))
-                        found.version = *version;
+                    else {
+                        found.verdict = ChromeUpdateCheckVerdict(text, candidate.identifier);
+                        if (auto version = ChromeUpdateCheckVersion(text, candidate.identifier))
+                            found.version = *version;
+                    }
                 } else if (!FetchStoreText(FirefoxAddonURL(candidate.identifier), 2 * 1024 * 1024, work->cancelled, text, error, &status)) {
-                    if (status == 404) found.unlisted = true;
+                    if (status == 404) {
+                        found.unlisted = true;
+                        found.verdict = "removed";
+                    }
                     else found.error = "Firefox Add-ons did not answer (" + error + ")";
                 } else {
                     try {
                         const auto addon = nlohmann::json::parse(text);
                         if (addon.at("guid").get<std::string>() != candidate.identifier) found.error = "Firefox Add-ons answered for another add-on";
+                        else if (addon.value("is_disabled", false) || addon.value("status", std::string()) == "disabled")
+                            found.verdict = "disabled";
                         else found.version = addon.at("current_version").at("version").get<std::string>();
                     } catch (const std::exception&) {
                         found.error = "Firefox Add-ons sent an answer Summit cannot read";
@@ -258,12 +294,33 @@ void ExtensionUpdater::Collect()
     auto work = std::exchange(fWork, {});
     if (fStopping) return;
     const int64_t now = std::time(nullptr);
+    if (!work->blocklist.empty()) {
+        std::string error;
+        if (SaveExtensionBlocklist(fDownloadRoot.parent_path(), work->blocklist, error)) fBlocklistLoaded = false;
+        else std::fprintf(stderr, "Summit: the list of malicious extensions was not saved: %s\n", error.c_str());
+    } else if (work->fetchBlocklist)
+        std::fprintf(stderr, "Summit: could not fetch the list of malicious extensions: %s\n", work->blocklistError.c_str());
     unsigned newer = 0;
     for (auto& found : work->results) {
         const auto& identifier = found.candidate.identifier;
         fController.ModifyInstallation(identifier, [now](InstalledExtension& record) { record.checked = now; });
-        if (found.unlisted) {
-            fNotes[identifier] = "Firefox Add-ons does not list it, so it cannot be updated from there.";
+        // The store condemns it: off, and say why (#447).
+        if (found.verdict == "malware" || found.verdict == "disabled") {
+            const std::string reason = found.verdict == "malware"
+                ? "Summit turned it off: the Chrome Web Store marks it as malware. Remove it."
+                : "Summit turned it off: Mozilla has disabled it on Firefox Add-ons, which it does for add-ons that break its policies "
+                  "or harm their users. Remove it, or turn it on again only if you are sure it is safe.";
+            fController.ModifyInstallation(identifier, [&](InstalledExtension& record) {
+                if (record.blockReason.empty() && !record.blockOverridden) record.blockReason = reason;
+            });
+            continue;
+        }
+        if (found.verdict == "removed" && found.candidate.source == "chrome") {
+            fNotes[identifier] = "The Chrome Web Store no longer offers it: stores take extensions down when they break their rules "
+                "or turn harmful. It cannot be updated, and may be unsafe.";
+        } else if (found.unlisted) {
+            fNotes[identifier] = "Firefox Add-ons no longer lists it, so it cannot be updated from there. Mozilla removes add-ons "
+                "that break its rules or turn harmful; it may be unsafe.";
             SUMMIT_EXTENSION_TIMING("%s is not on Firefox Add-ons", identifier.c_str());
         } else if (!found.error.empty()) {
             ++fFailed;
@@ -281,6 +338,40 @@ void ExtensionUpdater::Collect()
     if (!newer) fStatus = fFailed ? "Some extensions could not be checked for updates." : fManual ? "All extensions are up to date." : "";
     PrepareNext();
     Changed();
+}
+void ExtensionUpdater::EnforceBlocks()
+{
+    if (fStopping) return;
+    if (!fBlocklistLoaded) {
+        fBlocklist = LoadExtensionBlocklist(fDownloadRoot.parent_path());
+        fBlocklistLoaded = true;
+    }
+    for (const auto& entry : fController.Entries()) {
+        const auto& installation = entry.installation;
+        if (!entry.installed || installation.blockOverridden) continue;
+        if (installation.blockReason.empty()) {
+            auto listed = fBlocklist.find(installation.identifier);
+            if (listed == fBlocklist.end()) continue;
+            const auto reason = ExtensionBlocklistReason(listed->second);
+            std::fprintf(stderr, "Summit extension %s: on the list of malicious extensions\n", installation.identifier.c_str());
+            fController.ModifyInstallation(installation.identifier, [&](InstalledExtension& record) { record.blockReason = reason; });
+        }
+        if (entry.loaded || installation.enabled) {
+            // Tell the user, as Chrome and Firefox do; the Extensions window
+            // says why and lets them turn it back on.
+            BNotification notification(B_IMPORTANT_NOTIFICATION);
+            notification.SetGroup("Summit");
+            notification.SetTitle("Extension turned off");
+            notification.SetContent(("Summit turned off " + ExtensionDisplayText(installation.name)
+                + ": it is on a list of malicious extensions. See Window › Extensions.").c_str());
+            notification.SetMessageID(("summit:extension-block:" + installation.identifier).c_str());
+            notification.Send();
+            // One at a time: the controller does one operation.
+            fController.SetEnabled(installation.identifier, false);
+            Changed();
+            return;
+        }
+    }
 }
 void ExtensionUpdater::PrepareNext()
 {

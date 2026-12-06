@@ -608,6 +608,9 @@ public:
                     fExtensions->AddLoaded(std::move(entry), std::move(baseURL), std::move(error), installed, std::move(newTabURL),
                         std::move(sidebarURL), std::move(sidebarTitle), loaded);
                 }, [this] { RefreshExtensions(); });
+            fInstaller->SetDeveloperMode([this] {
+                return fShared->Read([](const summit::Profile& profile) { return profile.extensionDeveloperMode; });
+            });
             AddHandler(fInstaller.get());
             fInstaller->Start();
             // New versions from the extensions' stores (Extensions › Check for Updates).
@@ -791,6 +794,25 @@ public:
             if (auto window = FrontNormalWindow(); window.IsValid()) window.SendMessage(message);
             return;
         }
+        if (message->what == summit::kExtensionSiteAccess) {
+            const char* identifier = nullptr;
+            const char* changes = nullptr;
+            static uint64 siteAccessRequest = 0;
+            if (fWebKitContext && message->FindString("extension_identifier", &identifier) == B_OK
+                && message->FindString("changes", &changes) == B_OK)
+                fWebKitContext->SetExtensionHostAccess(identifier, changes, BMessenger(this), ++siteAccessRequest);
+            return;
+        }
+        if (message->what == B_WEBKIT_EXTENSION_HOST_ACCESS) {
+            if (fExtensionWindow.IsValid()) {
+                BMessage state(summit::kExtensionSiteAccessState);
+                state.AddString("extension_identifier", message->GetString("extension_identifier", ""));
+                state.AddString("json", message->GetString("json", ""));
+                state.AddInt32("error", message->GetInt32("error", B_ERROR));
+                fExtensionWindow.SendMessage(&state, static_cast<BHandler*>(nullptr), 0);
+            }
+            return;
+        }
         if (message->what == summit::kExtensionSetPinned) {
             // From a toolbar button's menu or the Extensions window.
             const char* identifier = nullptr;
@@ -862,7 +884,14 @@ public:
                     }
                     else {
                         bool enabled = false;
-                        if (message->FindBool("enabled", &enabled) == B_OK) fExtensions->SetEnabled(identifier, enabled);
+                        if (message->FindBool("enabled", &enabled) == B_OK) {
+                            // Turned on again by the user after Summit turned it off (#447): stays on.
+                            if (enabled)
+                                fExtensions->ModifyInstallation(identifier, [](summit::InstalledExtension& record) {
+                                    if (!record.blockReason.empty()) record.blockOverridden = true;
+                                });
+                            fExtensions->SetEnabled(identifier, enabled);
+                        }
                     }
                 }
             }
@@ -1094,6 +1123,8 @@ public:
             bool mcpPrivate = false, automationAllowed = false;
             const bool hasMcpPrivate = message->FindBool("mcp_private_windows", &mcpPrivate) == B_OK;
             const bool hasAutomationAllowed = message->FindBool("automation_allowed", &automationAllowed) == B_OK;
+            bool extensionDeveloperMode = false;
+            const bool hasExtensionDeveloperMode = message->FindBool("extension_developer_mode", &extensionDeveloperMode) == B_OK;
             const bool hasMcpPort = message->FindInt32("mcp_port", &mcpPort) == B_OK && mcpPort > 0 && mcpPort < 65536;
             const bool newMcpToken = message->GetBool("mcp_new_token", false);
             const char* autoplay = nullptr;
@@ -1171,6 +1202,10 @@ public:
                 if (hasMcpPrivate && profile.mcpPrivateWindows != mcpPrivate) { profile.mcpPrivateWindows = mcpPrivate; changed = true; }
                 if (hasAutomationAllowed && profile.automationAllowed != automationAllowed) {
                     profile.automationAllowed = automationAllowed;
+                    changed = true;
+                }
+                if (hasExtensionDeveloperMode && profile.extensionDeveloperMode != extensionDeveloperMode) {
+                    profile.extensionDeveloperMode = extensionDeveloperMode;
                     changed = true;
                 }
                 if (hasMcpPort && profile.mcpPort != mcpPort) { profile.mcpPort = mcpPort; changed = true; }
@@ -3452,6 +3487,7 @@ private:
         std::tie(state.mcpPrivateWindows, state.automationAllowed) = fShared->Read([](const summit::Profile& profile) {
             return std::make_pair(profile.mcpPrivateWindows, profile.automationAllowed);
         });
+        state.extensionDeveloperMode = fShared->Read([](const summit::Profile& profile) { return profile.extensionDeveloperMode; });
         state.profile = fShared;
         state.userAgent = fShared->Read([](const summit::Profile& profile) { return profile.userAgent; });
         state.spellingLanguage = fShared->Read([](const summit::Profile& profile) { return profile.spellingLanguage; });
@@ -3532,6 +3568,7 @@ private:
             state.AddBool("mcp_local_only", profile.mcpLocalOnly);
             state.AddBool("mcp_private_windows", profile.mcpPrivateWindows);
             state.AddBool("automation_allowed", profile.automationAllowed);
+            state.AddBool("extension_developer_mode", profile.extensionDeveloperMode);
             state.AddBool("check_for_updates", profile.checkForUpdates);
             state.AddInt64("last_update_check", profile.lastUpdateCheck);
             state.AddBool("caret_browsing", profile.caretBrowsing);
@@ -4310,7 +4347,7 @@ private:
             for (const auto& entry : fExtensions->Entries())
                 if (entry.loaded)
                     extensionUI.push_back({entry.installation.identifier, entry.installation.name, entry.optionsURL,
-                        entry.omniboxKeyword, entry.optionsInTab});
+                        entry.omniboxKeyword, entry.optionsInTab, entry.installation.origins});
             fShared->SetExtensionUI(std::move(extensionUI));
             if (fWebKitContext) {
                 // action.getUserSettings (#389): whether the button is pinned.
@@ -4374,6 +4411,8 @@ private:
             item.AddString("version", entry.installation.version.c_str());
             item.AddString("error", entry.error.c_str());
             item.AddString("notice", entry.notice.c_str());
+            item.AddString("block_reason", entry.installation.blockReason.c_str());
+            item.AddBool("block_overridden", entry.installation.blockOverridden);
             item.AddString("options_url", entry.loaded ? entry.optionsURL.c_str() : "");
             item.AddBool("enabled", entry.installation.enabled);
             item.AddBool("loaded", entry.loaded);

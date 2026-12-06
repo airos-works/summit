@@ -216,6 +216,12 @@ constexpr uint32 kShowExtensionShortcuts = 'exks';
 constexpr uint32 kExtensionShortcutsState = 'exkt';
 constexpr uint32 kExtensionSetShortcut = 'exsc';
 constexpr uint32 kExtensionShortcutsClosed = 'exkc';
+// Site access (#446): to the application, changes ("extension_identifier",
+// "changes": BWebKitContext::SetExtensionHostAccess's JSON, "{}" to ask);
+// to the Extensions window, the engine's answer ("extension_identifier",
+// "json", "error" int32).
+constexpr uint32 kExtensionSiteAccess = 'exsa';
+constexpr uint32 kExtensionSiteAccessState = 'exss';
 constexpr uint32 kBrowserState = 'stat';
 // Windows. kNewWindow goes to the application ("url": repeated, optional;
 // "new_page"/"new_page_url": a page opened by another page; "popup": bool;

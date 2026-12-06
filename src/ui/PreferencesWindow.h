@@ -66,6 +66,8 @@ struct PreferencesState {
     // windows; WebDriver may drive this profile.
     bool mcpPrivateWindows = false;
     bool automationAllowed = false;
+    // Install extension packages no store signed (#443).
+    bool extensionDeveloperMode = false;
 };
 // Edit › Preferences…. One window for the application; changes apply to every
 // browser window as they are made and are saved in the profile.
@@ -117,6 +119,7 @@ private:
     BCheckBox* fMcpLocalOnly;
     BCheckBox* fMcpPrivateWindows;
     BCheckBox* fAutomationAllowed;
+    BCheckBox* fExtensionDeveloperMode;
     BTextControl* fMcpPort;
     BStringView* fMcpStatus;
     BStringView* fMcpEndpoint;

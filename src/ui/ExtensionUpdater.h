@@ -59,6 +59,9 @@ private:
         std::unique_ptr<StagedExtensionPackage> package;
         // Approved access beyond the installed version's; not on Firefox Add-ons.
         bool approved = false, unlisted = false;
+        // The store's verdict on it (#447): "malware", "disabled" (Mozilla
+        // turned it off), "removed" (no longer in the store), or empty.
+        std::string verdict;
     };
     struct Work;
     void Tick();
@@ -69,6 +72,9 @@ private:
     void Prepared(const BMessage&);
     void Apply();
     void Changed();
+    // Turns off, one at a time, the extensions Summit's list of malicious
+    // ones or their store condemns, unless the user turned them on again (#447).
+    void EnforceBlocks();
     std::shared_ptr<BWebKitContext> fContext;
     ExtensionCatalog fCatalog;
     std::filesystem::path fDownloadRoot;
@@ -86,6 +92,10 @@ private:
     // Versions that ask for more access, until approved.
     std::map<std::string, Found> fWaiting;
     std::map<std::string, std::string> fNotes;
+    std::map<std::string, std::string> fBlocklist;
+    bool fBlocklistLoaded = false;
+    // When the list was last asked for: a failure is tried again an hour later.
+    int64_t fBlocklistTried = 0;
     // runtime.requestUpdateCheck's answers waiting for the check, and when each extension last asked.
     std::map<std::string, std::vector<Answer>> fAnswers;
     std::map<std::string, bigtime_t> fRequested;

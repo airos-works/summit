@@ -35,6 +35,10 @@ struct InstalledExtension {
     // runtime.setUninstallURL's page (http or https), opened when the
     // extension is removed; empty for none.
     std::string uninstallURL;
+    // Why Summit turned it off (#447: a list of malicious extensions, or its
+    // store's verdict), and whether the user turned it on again since.
+    std::string blockReason;
+    bool blockOverridden = false;
 };
 
 // An import owns a private copy until Install commits it to the catalog. Pass

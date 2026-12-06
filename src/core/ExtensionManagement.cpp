@@ -1,5 +1,6 @@
 #include "core/ExtensionManagement.h"
 #include "core/ExtensionPackage.h"
+#include "core/LinkPrivacy.h"
 #include <algorithm>
 #include <cctype>
 #include <cstring>
@@ -136,6 +137,14 @@ std::vector<std::string> ExtensionPermissionWarnings(const json& manifest)
             if (auto matches = script.find("matches"); script.is_object() && matches != script.end() && matches->is_array())
                 for (auto& item : *matches)
                     if (item.is_string()) addHost(item.get<std::string>());
+    // The riskiest first (#446); the rest keep the table's order.
+    static constexpr const char* risky[] { "debugger", "nativeMessaging", "proxy", "privacy", "management", "userScripts", "webRequest" };
+    auto rank = [](const std::string& text) {
+        for (size_t i = 0; i < std::size(risky); ++i)
+            if (auto* description = ExtensionPermissionDescription(risky[i]); description && text == description) return i;
+        return std::size(risky);
+    };
+    std::stable_sort(warnings.begin(), warnings.end(), [&](const auto& a, const auto& b) { return rank(a) < rank(b); });
     std::vector<std::string> result;
     if (allSites) result.emplace_back("Read and change all your data on all websites");
     else if (hosts.size() == 1) result.push_back("Read and change your data on " + hosts[0]);
@@ -209,5 +218,55 @@ json ExtensionManagementInfo(const InstalledExtension& installation, const std::
         for (auto& item : *permissions)
             if (item.is_string()) info["hostPermissions"].push_back(item);
     return info;
+}
+
+std::vector<std::string> ExtensionSiteGrantPatterns(const std::vector<std::string>& requested, const std::string& host)
+{
+    std::vector<std::string> result;
+    if (host.empty() || host.find_first_of("/*: ") != std::string::npos) return result;
+    for (const char* scheme : { "https", "http" }) {
+        const std::string url = std::string(scheme) + "://" + host + "/";
+        if (std::any_of(requested.begin(), requested.end(), [&](const std::string& pattern) {
+                auto parsed = linkprivacy::ParseMatchPattern(pattern);
+                if (!parsed) return false;
+                parsed->path = "/*";
+                return parsed->Matches(url);
+            }))
+            result.push_back(std::string(scheme) + "://" + host + "/*");
+    }
+    return result;
+}
+
+std::string ExtensionSiteAccessMode(const std::vector<std::string>& requested, const std::vector<std::string>& granted)
+{
+    auto web = [](const std::string& pattern) { return pattern.rfind("file:", 0) != 0; };
+    if (std::none_of(granted.begin(), granted.end(), web)) return "click";
+    auto everything = [](const std::string& pattern) {
+        return pattern == "<all_urls>" || pattern == "*://*/*";
+    };
+    if (std::any_of(granted.begin(), granted.end(), everything)) return "all";
+    // Granted patterns are whole origins ("https://example.com/*").
+    auto origin = [](std::string pattern) {
+        if (auto slash = pattern.find('/', pattern.find("://") == std::string::npos ? 0 : pattern.find("://") + 3); slash != std::string::npos)
+            pattern = pattern.substr(0, slash) + "/*";
+        return pattern;
+    };
+    for (const auto& pattern : requested)
+        if (web(pattern) && std::find(granted.begin(), granted.end(), origin(pattern)) == granted.end()) return "sites";
+    return "all";
+}
+
+std::string ExtensionPublisher(const json& manifest)
+{
+    std::string name;
+    if (auto developer = manifest.find("developer"); developer != manifest.end() && developer->is_object())
+        name = stringField(*developer, "name");
+    if (name.empty()) {
+        if (auto author = manifest.find("author"); author != manifest.end()) {
+            if (author->is_string()) name = author->get<std::string>();
+            else if (author->is_object()) name = stringField(*author, "email");
+        }
+    }
+    return name.size() > 200 ? name.substr(0, 200) : name;
 }
 }

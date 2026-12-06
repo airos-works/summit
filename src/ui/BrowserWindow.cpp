@@ -55,6 +55,7 @@
 #include "core/Tor.h"
 #include "core/Suggest.h"
 #include "core/Zoom.h"
+#include "core/ExtensionManagement.h"
 #include "core/PageLanguage.h"
 #include <Alert.h>
 #include <Input.h>
@@ -4234,8 +4235,49 @@ void BrowserWindow::ShowExtensionActionMenu(const BMessage& message, const BMess
     }
     // Options (#359), when the extension has an options page.
     std::string optionsURL;
+    std::vector<std::string> origins;
     for (const auto& info : fShared->ExtensionUI())
-        if (info.identifier == identity) optionsURL = info.optionsURL;
+        if (info.identifier == identity) {
+            optionsURL = info.optionsURL;
+            origins = info.origins;
+        }
+    // Site access for this page's site (#446), as Chrome's and Safari's menus.
+    if (auto* tab = ActiveTab()) {
+        const auto& url = tab->ShownURL();
+        std::string host;
+        if (url.rfind("https://", 0) == 0 || url.rfind("http://", 0) == 0) {
+            host = url.substr(url.find("://") + 3);
+            host = host.substr(0, host.find_first_of("/:?#"));
+            if (auto at = host.rfind('@'); at != std::string::npos) host = host.substr(at + 1);
+        }
+        const auto patterns = ExtensionSiteGrantPatterns(origins, host);
+        if (!patterns.empty()) {
+            auto* access = new BMenu("Site Access");
+            auto add = [&](const std::string& label, nlohmann::json changes) {
+                auto* change = new BMessage(kExtensionSiteAccess);
+                change->AddString("extension_identifier", identity);
+                change->AddString("changes", changes.dump().c_str());
+                auto* item = new BMenuItem(label.c_str(), change);
+                item->SetTarget(be_app_messenger);
+                access->AddItem(item);
+            };
+            auto grant = [&](double expires) {
+                nlohmann::json changes;
+                for (const auto& pattern : patterns) changes["grant"].push_back({ { "origin", pattern }, { "expires", expires } });
+                return changes;
+            };
+            const auto shownHost = ExtensionDisplayText(host);
+            add("Allow on " + shownHost, grant(0));
+            add("Allow on " + shownHost + " for One Day", grant((static_cast<double>(std::time(nullptr)) + 86400) * 1000));
+            access->AddSeparatorItem();
+            nlohmann::json all;
+            for (const auto& origin : origins)
+                if (origin.rfind("file:", 0) != 0) all["grant"].push_back({ { "origin", origin } });
+            add("Allow on All Sites It Asks For", all);
+            add("Only When Clicked, on Every Site", { { "revokeAll", true } });
+            menu->AddItem(access);
+        }
+    }
     if (!optionsURL.empty()) {
         auto* open = new BMessage(kOpenExtensionOptions);
         open->AddString("extension_identifier", identity);

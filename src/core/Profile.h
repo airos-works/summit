@@ -390,6 +390,10 @@ struct Profile {
     // remote debugging of its default profile and Safari has "Allow Remote
     // Automation".
     bool automationAllowed = false;
+    // Extension developer mode (#443): packages that no store signed (ZIPs,
+    // folders, self-signed CRX3, unsigned XPIs) install only with it on, as
+    // in Chrome.
+    bool extensionDeveloperMode = false;
     // Saved passwords (#67, kept in the Haiku key store, not here): whether
     // Summit offers to save them, and sites it never offers for.
     bool savePasswords = true;

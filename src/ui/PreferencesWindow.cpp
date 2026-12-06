@@ -66,7 +66,7 @@ constexpr uint32 homeEdited = 'phed', useStartPage = 'phsp', bookmarksBarToggled
     searchChosen = 'psrc', userAgentChosen = 'puac', clearHistory = 'pchi', clearHistoryConfirmed = 'pchc', clearCache = 'pcca',
     clearSiteData = 'pcsd', clearSiteDataConfirmed = 'pcsc', cacheMeasured = 'pcms',
     forgetCertificates = 'pfce', forgetCertificatesConfirmed = 'pfcc', siteSelected = 'psse', siteAllow = 'pssa',
-    restoreSessionToggled = 'prss', backgroundNotificationsToggled = 'prbn', mcpToggled = 'pmcp', mcpLocalToggled = 'pmcl', mcpPrivateToggled = 'pmcv', automationToggled = 'paut', mcpPortEdited = 'pmpe',
+    restoreSessionToggled = 'prss', backgroundNotificationsToggled = 'prbn', mcpToggled = 'pmcp', mcpLocalToggled = 'pmcl', mcpPrivateToggled = 'pmcv', automationToggled = 'paut', extensionDeveloperToggled = 'pexd', mcpPortEdited = 'pmpe',
     mcpCopy = 'pmcc', mcpNewToken = 'pmnt', mcpNewTokenConfirmed = 'pmnc', checkForUpdatesToggled = 'pupd',
     siteBlock = 'pssb', siteRemove = 'pssr', siteDurationChosen = 'pssd', protocolSelected = 'ppse', protocolRemove = 'pprm',
     preventTrackingToggled = 'pptr', httpsFirstToggled = 'phtf', cookieSiteSelected = 'pcss', cookieSiteAdd = 'pcsa', cookieSiteRemove = 'pcsr',
@@ -371,6 +371,12 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
     auto* automationHint = new BStringView("automation-hint", "Without it, only a Summit started with --profile and "
         "another folder can be automated. Its windows are marked.");
     automationHint->SetHighUIColor(B_PANEL_TEXT_COLOR, B_DARKEN_2_TINT);
+    fExtensionDeveloperMode = new BCheckBox("extension-developer-mode", "Extension developer mode: install extensions no store has signed",
+        new BMessage(extensionDeveloperToggled));
+    fExtensionDeveloperMode->SetValue(state.extensionDeveloperMode ? B_CONTROL_ON : B_CONTROL_OFF);
+    auto* extensionDeveloperHint = new BStringView("extension-developer-hint", "Folders, ZIP files and packages from outside the "
+        "Chrome Web Store and Firefox Add-ons can claim another extension's identity. Turn this on only to develop or test one.");
+    extensionDeveloperHint->SetHighUIColor(B_PANEL_TEXT_COLOR, B_DARKEN_2_TINT);
     fMcpStatus = new BStringView("mcp-status", "Status: off");
     fMcpEndpoint = new BStringView("mcp-endpoint", "");
     fMcpEndpoint->SetHighUIColor(B_PANEL_TEXT_COLOR, B_DARKEN_2_TINT);
@@ -403,6 +409,11 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
         .AddGroup(B_VERTICAL, 6).SetInsets(12, 0, 0, 0)
             .Add(fAutomationAllowed)
             .Add(automationHint)
+        .End()
+        .Add(SectionTitle("extension-developer-title", "Extensions"))
+        .AddGroup(B_VERTICAL, 6).SetInsets(12, 0, 0, 0)
+            .Add(fExtensionDeveloperMode)
+            .Add(extensionDeveloperHint)
         .End()
         .AddGlue();
     fTabs = new BTabView("preferences-tabs", B_WIDTH_FROM_LABEL);
@@ -949,6 +960,12 @@ void PreferencesWindow::MessageReceived(BMessage* message)
             fOwner.SendMessage(&changed);
             break;
         }
+        case extensionDeveloperToggled: {
+            BMessage changed(kPreferencesChanged);
+            changed.AddBool("extension_developer_mode", fExtensionDeveloperMode->Value() == B_CONTROL_ON);
+            fOwner.SendMessage(&changed);
+            break;
+        }
         case mcpPortEdited:
             SendMcpPort();
             break;
@@ -1145,6 +1162,8 @@ void PreferencesWindow::MessageReceived(BMessage* message)
             if (message->FindBool("mcp_local_only", &mcp) == B_OK) fMcpLocalOnly->SetValue(mcp ? B_CONTROL_ON : B_CONTROL_OFF);
             if (message->FindBool("mcp_private_windows", &mcp) == B_OK) fMcpPrivateWindows->SetValue(mcp ? B_CONTROL_ON : B_CONTROL_OFF);
             if (message->FindBool("automation_allowed", &mcp) == B_OK) fAutomationAllowed->SetValue(mcp ? B_CONTROL_ON : B_CONTROL_OFF);
+            if (message->FindBool("extension_developer_mode", &mcp) == B_OK)
+                fExtensionDeveloperMode->SetValue(mcp ? B_CONTROL_ON : B_CONTROL_OFF);
             if (int32 port = 0; message->FindInt32("mcp_port", &port) == B_OK && !fMcpPort->TextView()->IsFocus())
                 fMcpPort->SetText(std::to_string(port).c_str());
             if (const char* status = nullptr; message->FindString("mcp_status", &status) == B_OK) {

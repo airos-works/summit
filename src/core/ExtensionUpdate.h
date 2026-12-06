@@ -18,6 +18,10 @@ int CompareExtensionVersions(const std::string& a, const std::string& b);
 std::string ChromeUpdateCheckURL(const std::string& identifier, const std::string& version);
 // Its answer (XML): the version it offers, or nothing when there is no newer one.
 std::optional<std::string> ChromeUpdateCheckVersion(const std::string& response, const std::string& identifier);
+// What its answer says of the extension itself (#447): "malware" when the
+// store marks it so (_malware="true", as Chrome reads it), "removed" when the
+// store does not know it (any longer), else empty.
+std::string ChromeUpdateCheckVerdict(const std::string& response, const std::string& identifier);
 // Mozilla's add-on API for an add-on ID.
 std::string FirefoxAddonURL(const std::string& identifier);
 }

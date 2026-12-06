@@ -2,7 +2,12 @@
 #if SUMMIT_MODERN_WEBKIT
 #include "ExtensionInstaller.h"
 #include "Messages.h"
+#include "core/ExtensionManagement.h"
 #include "core/ExtensionPackage.h"
+#include <nlohmann/json.hpp>
+#include <MenuField.h>
+#include <MenuItem.h>
+#include <PopUpMenu.h>
 #include <WebKit/WebKitView.h>
 #include <Alert.h>
 #include <Bitmap.h>
@@ -30,7 +35,8 @@
 namespace summit {
 namespace {
 constexpr uint32 choosePackage = 'exfp', selectEntry = 'exse', pinnedToggled = 'expt', privateToggled = 'exvt',
-    autoUpdateToggled = 'exat', removeConfirmed = 'exrc';
+    autoUpdateToggled = 'exat', removeConfirmed = 'exrc', siteModeChosen = 'exsm', siteAllow = 'exsw', siteRemove = 'exsx',
+    userScriptsToggled = 'exus', siteSelected = 'exsz';
 std::string field(const BMessage& message, const char* name)
 {
     const char* value = nullptr;
@@ -49,7 +55,9 @@ public:
         : identifier(field(entry, "identifier")), name(field(entry, "name")), version(field(entry, "version"))
         , error(field(entry, "error")), notice(field(entry, "notice")), package(field(entry, "package"))
         , source(field(entry, "source")), updateNote(field(entry, "update_note")), optionsURL(field(entry, "options_url")), baseURL(field(entry, "base_url"))
+        , blockReason(field(entry, "block_reason"))
     {
+        entry.FindBool("block_overridden", &blockOverridden);
         entry.FindBool("enabled", &enabled);
         entry.FindBool("loaded", &loaded);
         entry.FindBool("installed", &installed);
@@ -109,7 +117,8 @@ public:
         owner->DrawString(label.String(), BPoint(left, frame.top + std::floor((frame.Height() + 1 + height.ascent - height.descent) / 2)));
     }
     static float IconSize() { return std::round(24 * Scale()); }
-    std::string identifier, name, version, error, notice, package, source, updateNote, optionsURL, baseURL;
+    std::string identifier, name, version, error, notice, package, source, updateNote, optionsURL, baseURL, blockReason;
+    bool blockOverridden = false;
     bool enabled = false, loaded = false, installed = true, pinned = true, privateBrowsing = false;
     bool autoUpdate = true, updateWaiting = false, privateNotAllowed = false;
     int64 updated = 0;
@@ -181,6 +190,30 @@ ExtensionManager::ExtensionManager(BMessenger owner, std::shared_ptr<std::atomic
     fPrivate = new BCheckBox("extension-private", "Allow in private windows", new BMessage(privateToggled));
     fPrivate->SetToolTip("The extension can then see and change the pages of private windows, "
         "and knows what you do there. Its own data is the same as in other windows.");
+    // Site access (#446): Chrome's three choices; Safari's "for one day".
+    auto* modes = new BPopUpMenu("site-access");
+    for (auto [label, mode] : { std::pair { "When you click the extension", "click" }, std::pair { "On specific sites", "sites" },
+             std::pair { "On all sites it asks for", "all" } }) {
+        auto* choose = new BMessage(siteModeChosen);
+        choose->AddString("mode", mode);
+        modes->AddItem(new BMenuItem(label, choose));
+    }
+    fSiteMode = new BMenuField("extension-site-access", "Can read and change sites:", modes);
+    fSites = new BListView("extension-sites");
+    fSites->SetSelectionMessage(new BMessage(siteSelected));
+    auto* sites = new BScrollView("extension-sites-scroll", fSites, 0, false, true);
+    sites->SetExplicitMinSize(BSize(200, 64));
+    sites->SetExplicitPreferredSize(BSize(B_SIZE_UNSET, 80));
+    fSiteHost = new BTextControl("extension-site-host", "Site:", "", new BMessage(siteAllow));
+    fSiteHost->SetToolTip("A site's name, like example.com");
+    fSiteOneDay = new BCheckBox("extension-site-day", "For one day", new BMessage());
+    fSiteAllow = new BButton("extension-site-allow", "Allow", new BMessage(siteAllow));
+    fSiteRemove = new BButton("extension-site-remove", "Remove site", new BMessage(siteRemove));
+    fUserScripts = new BCheckBox("extension-user-scripts", "Allow user scripts", new BMessage(userScriptsToggled));
+    fUserScripts->SetToolTip("Lets it run scripts you add to it (userScripts), as Chrome's and Firefox's switch does. "
+        "They can read and change the sites it has access to.");
+    fSiteNote = new BStringView("extension-site-note", "");
+    fSiteNote->SetHighUIColor(B_PANEL_TEXT_COLOR, B_DARKEN_2_TINT);
     fStatus = new BStringView("extension-status", "");
     fStatus->SetTruncation(B_TRUNCATE_END);
     fFiles = new BCheckBox("extension-files", "Allow access to local files", new BMessage());
@@ -205,6 +238,11 @@ ExtensionManager::ExtensionManager(BMessenger owner, std::shared_ptr<std::atomic
                 .Add(fPinned)
                 .Add(fPrivate)
                 .Add(fAutoUpdate)
+                .Add(fUserScripts)
+                .Add(fSiteMode)
+                .Add(sites)
+                .AddGroup(B_HORIZONTAL, 8).Add(fSiteHost).Add(fSiteOneDay).Add(fSiteAllow).Add(fSiteRemove).End()
+                .Add(fSiteNote)
                 .Add(fApproval)
             .End()
         .End()
@@ -337,6 +375,9 @@ void ExtensionManager::Render()
         else if (item->source == "firefox") body += "\nFrom Firefox Add-ons";
         body += "\nIdentifier: " + ExtensionDisplayText(item->identifier);
         if (!item->installed) body += "\nThis temporary runtime could not be saved as an installation.";
+        if (!item->blockReason.empty())
+            body += "\n\n" + ExtensionDisplayText(item->blockReason)
+                + (item->blockOverridden ? "\nYou turned it on again." : "");
         if (!item->error.empty()) body += "\n\n" + ExtensionDisplayText(item->error);
         if (!item->notice.empty()) body += "\n\n" + ExtensionDisplayText(item->notice);
         if (!item->updateNote.empty()) body += "\n\n" + item->updateNote;
@@ -350,6 +391,19 @@ void ExtensionManager::Render()
                 body += "\n\nThis extension still uses its old address (webkit-extension://). Pages of its own that expect "
                     "chrome-extension:// may not work. To move it, remove it and add it again; its saved data is not kept.";
         }
+        // What it may do, in plain words (#446).
+        if (auto manifest = ReadExtensionPackageFile(item->package, "manifest.json", 1024 * 1024)) {
+            try {
+                const auto parsed = nlohmann::json::parse(*manifest);
+                const auto warnings = ExtensionPermissionWarnings(parsed);
+                if (auto publisher = ExtensionPublisher(parsed); !publisher.empty())
+                    body += "\nBy " + ExtensionDisplayText(publisher) + " (as the extension says)";
+                body += "\n\nIt can:";
+                for (const auto& warning : warnings) body += "\n  • " + ExtensionDisplayText(warning);
+                if (warnings.empty()) body += "\n  Nothing that needs your permission.";
+                body += "\nWhich sites it may read and change is set below.";
+            } catch (const std::exception&) { }
+        }
         body += "\n\nRemoving it deletes it with its settings and the data it saved. Disabling it keeps them.";
         fDetails->SetText(body.c_str());
     } else {
@@ -358,6 +412,98 @@ void ExtensionManager::Render()
     }
     fStatus->SetText(ExtensionDisplayText(fStatusText).c_str());
     fStatus->SetToolTip(fStatusText.c_str());
+    // The engine knows a running extension's sites: ask when another is shown.
+    const std::string shown = item && item->loaded && !fBusy ? item->identifier : std::string();
+    if (shown != fSiteFor) {
+        fSiteFor = shown;
+        fSiteRequested.clear();
+        fSiteGranted.clear();
+        fSiteExpires.clear();
+        fSitePermissions.clear();
+        fSiteError.clear();
+        fSiteUserScriptsRequested = false;
+        if (item && !shown.empty()) {
+            if (auto manifest = ReadExtensionPackageFile(item->package, "manifest.json", 1024 * 1024)) {
+                try {
+                    const auto parsed = nlohmann::json::parse(*manifest);
+                    for (const char* key : { "permissions", "optional_permissions" })
+                        if (auto list = parsed.find(key); list != parsed.end() && list->is_array())
+                            for (const auto& name : *list)
+                                if (name == "userScripts") fSiteUserScriptsRequested = true;
+                } catch (const std::exception&) { }
+            }
+            RequestSiteAccess("{}");
+        }
+    }
+    RenderSiteAccess();
+}
+void ExtensionManager::RequestSiteAccess(const std::string& changes)
+{
+    if (fSiteFor.empty()) return;
+    BMessage request(kExtensionSiteAccess);
+    request.AddString("extension_identifier", fSiteFor.c_str());
+    request.AddString("changes", changes.c_str());
+    Send(request);
+}
+void ExtensionManager::ApplySiteAccess(const BMessage& message)
+{
+    if (field(message, "extension_identifier") != fSiteFor) return;
+    const int32 error = message.GetInt32("error", B_ERROR);
+    if (error == B_NOT_ALLOWED) fSiteError = "It does not ask for that site.";
+    else if (error != B_OK) fSiteError = "Its sites could not be changed or read.";
+    else fSiteError.clear();
+    if (error == B_OK) {
+        try {
+            const auto state = nlohmann::json::parse(field(message, "json"));
+            fSiteRequested = state.value("requested", std::vector<std::string>());
+            fSitePermissions = state.value("permissions", std::vector<std::string>());
+            fSiteGranted.clear();
+            fSiteExpires.clear();
+            for (const auto& granted : state.value("granted", nlohmann::json::array())) {
+                fSiteGranted.push_back(granted.value("origin", std::string()));
+                fSiteExpires.push_back(granted.value("expires", 0.0));
+            }
+        } catch (const std::exception&) {
+            fSiteError = "Its sites could not be read.";
+        }
+    }
+    RenderSiteAccess();
+}
+void ExtensionManager::RenderSiteAccess()
+{
+    const bool known = !fSiteFor.empty() && !fSiteRequested.empty();
+    const auto mode = ExtensionSiteAccessMode(fSiteRequested, fSiteGranted);
+    fSiteMode->SetEnabled(known && fReady);
+    if (auto* menu = fSiteMode->Menu()) {
+        for (int32 i = 0; i < menu->CountItems(); ++i) {
+            auto* entry = menu->ItemAt(i);
+            entry->SetMarked(known && entry->Message() && entry->Message()->GetString("mode", "") == mode);
+        }
+        if (!known) fSiteMode->MenuItem()->SetLabel(fSiteFor.empty() ? "(not running)" : "(asks for no sites)");
+    }
+    while (auto* entry = fSites->RemoveItem(int32(0))) delete entry;
+    const auto now = static_cast<double>(std::time(nullptr)) * 1000;
+    for (size_t i = 0; i < fSiteGranted.size(); ++i) {
+        std::string label = fSiteGranted[i];
+        if (i < fSiteExpires.size() && fSiteExpires[i] > 0) {
+            const double hours = std::max(0.0, (fSiteExpires[i] - now) / 3600000);
+            label += hours < 1 ? "  (less than an hour left)" : "  (" + std::to_string(int(std::ceil(hours))) + " hours left)";
+        }
+        fSites->AddItem(new BStringItem(ExtensionDisplayText(label).c_str()));
+    }
+    fSiteHost->SetEnabled(known && fReady);
+    fSiteOneDay->SetEnabled(known && fReady);
+    fSiteAllow->SetEnabled(known && fReady);
+    fSiteRemove->SetEnabled(known && fReady && fSites->CurrentSelection() >= 0);
+    fUserScripts->SetEnabled(!fSiteFor.empty() && fSiteUserScriptsRequested && fReady);
+    fUserScripts->SetValue(std::find(fSitePermissions.begin(), fSitePermissions.end(), "userScripts") != fSitePermissions.end()
+        ? B_CONTROL_ON : B_CONTROL_OFF);
+    std::string note = fSiteError;
+    if (note.empty() && known)
+        note = mode == "click" ? "It gets a site when you click its button there, until you leave the site."
+            : mode == "sites" ? "Only on the sites listed. On others, click its button to let it in."
+            : "On every site it asks for.";
+    fSiteNote->SetText(note.c_str());
 }
 void ExtensionManager::MessageReceived(BMessage* message)
 {
@@ -469,6 +615,53 @@ void ExtensionManager::MessageReceived(BMessage* message)
         request.AddString("extension_identifier", item->identifier.c_str());
         request.AddBool(pinned ? "pinned" : "allowed", (pinned ? fPinned : fPrivate)->Value() == B_CONTROL_ON);
         Send(request);
+        return;
+    }
+    if (message->what == kExtensionSiteAccessState) {
+        ApplySiteAccess(*message);
+        return;
+    }
+    if (message->what == siteSelected) {
+        // Rebuilding the list here would drop the selection.
+        fSiteRemove->SetEnabled(!fSiteFor.empty() && !fSiteRequested.empty() && fReady && fSites->CurrentSelection() >= 0);
+        return;
+    }
+    if (message->what == siteModeChosen || message->what == siteAllow || message->what == siteRemove
+        || message->what == userScriptsToggled) {
+        if (fSiteFor.empty() || !fReady) return;
+        nlohmann::json changes = nlohmann::json::object();
+        if (message->what == userScriptsToggled)
+            changes[fUserScripts->Value() == B_CONTROL_ON ? "grantPermissions" : "revokePermissions"] = { "userScripts" };
+        else if (message->what == siteRemove) {
+            const int32 index = fSites->CurrentSelection();
+            if (index < 0 || index >= int32(fSiteGranted.size())) return;
+            changes["revoke"] = { fSiteGranted[index] };
+        } else if (message->what == siteAllow) {
+            std::string host = fSiteHost->Text();
+            if (auto scheme = host.find("://"); scheme != std::string::npos) host = host.substr(scheme + 3);
+            host = host.substr(0, host.find_first_of("/:?#"));
+            std::transform(host.begin(), host.end(), host.begin(), [](unsigned char c) { return std::tolower(c); });
+            const auto patterns = ExtensionSiteGrantPatterns(fSiteRequested, host);
+            if (patterns.empty()) {
+                fSiteError = host.empty() ? "Enter a site, like example.com." : "It does not ask for " + host + ".";
+                RenderSiteAccess();
+                return;
+            }
+            // Leaving "all sites" for a list starts the list.
+            if (ExtensionSiteAccessMode(fSiteRequested, fSiteGranted) == "all") changes["revokeAll"] = true;
+            const double expires = fSiteOneDay->Value() == B_CONTROL_ON ? (static_cast<double>(std::time(nullptr)) + 86400) * 1000 : 0;
+            for (const auto& pattern : patterns) changes["grant"].push_back({ { "origin", pattern }, { "expires", expires } });
+            fSiteHost->SetText("");
+        } else {
+            const std::string mode = message->GetString("mode", "");
+            changes["revokeAll"] = true;
+            if (mode == "all") {
+                for (const auto& pattern : fSiteRequested)
+                    if (pattern.rfind("file:", 0) != 0) changes["grant"].push_back({ { "origin", pattern } });
+            } else if (mode == "sites")
+                fSiteError = "Add the sites it may read and change.";
+        }
+        RequestSiteAccess(changes.dump());
         return;
     }
     if (message->what == kExtensionEnable) {

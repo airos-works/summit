@@ -116,6 +116,25 @@ std::optional<std::string> ChromeUpdateCheckVersion(const std::string& response,
     return std::nullopt;
 }
 
+std::string ChromeUpdateCheckVerdict(const std::string& response, const std::string& identifier)
+{
+    for (size_t at = response.find("<app"); at != std::string::npos; at = response.find("<app", at + 4)) {
+        const auto end = response.find('>', at);
+        if (end == std::string::npos) return {};
+        const auto app = response.substr(at, end - at);
+        if (attribute(app, "appid") != identifier) continue;
+        if (auto status = attribute(app, "status"); status && status->starts_with("error-unknownApplication")) return "removed";
+        const auto close = response.find("</app>", end);
+        const auto check = response.find("<updatecheck", end);
+        if (check == std::string::npos || (close != std::string::npos && check > close)) return {};
+        const auto checkEnd = response.find('>', check);
+        if (checkEnd == std::string::npos) return {};
+        if (attribute(response.substr(check, checkEnd - check), "_malware") == std::string("true")) return "malware";
+        return {};
+    }
+    return {};
+}
+
 std::string FirefoxAddonURL(const std::string& identifier)
 {
     return "https://addons.mozilla.org/api/v5/addons/addon/" + percentEncode(identifier) + "/";
