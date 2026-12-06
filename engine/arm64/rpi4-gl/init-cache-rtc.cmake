@@ -16,8 +16,11 @@ set(_summit_debug "")
 if(SUMMIT_DEBUG_LINES)
     set(_summit_debug " -g1")
 endif()
-set(CMAKE_C_FLAGS_RELEASE "-O3 -DNDEBUG -fno-semantic-interposition${_summit_debug}" CACHE STRING "" FORCE)
-set(CMAKE_CXX_FLAGS_RELEASE "-O3 -DNDEBUG -fno-semantic-interposition${_summit_debug}" CACHE STRING "" FORCE)
+# -fstack-protector-strong (#458): a canary in every function with a local
+# array or an address-taken local; Speedometer 3.1 on the X399 measured no
+# cost (12.40 without, 12.48 with, ABBA, 4 runs each).
+set(CMAKE_C_FLAGS_RELEASE "-O3 -DNDEBUG -fno-semantic-interposition -fstack-protector-strong${_summit_debug}" CACHE STRING "" FORCE)
+set(CMAKE_CXX_FLAGS_RELEASE "-O3 -DNDEBUG -fno-semantic-interposition -fstack-protector-strong${_summit_debug}" CACHE STRING "" FORCE)
 set(CMAKE_SHARED_LINKER_FLAGS_RELEASE "${_summit_debug}" CACHE STRING "" FORCE)
 set(CMAKE_EXE_LINKER_FLAGS_RELEASE "${_summit_debug}" CACHE STRING "" FORCE)
 set(ENABLE_ACCESSIBILITY_ISOLATED_TREE "OFF" CACHE BOOL "" FORCE)

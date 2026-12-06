@@ -68,6 +68,11 @@ public class NetworkProcessService extends WPEService {
             envStrings.add(anchors.getAbsolutePath());
         }
 
+        // Summit (#461): the network process owns the compiled-script cache; web processes read their site's
+        // files through it and send it what they compile (SummitBytecodeCache.cpp in the engine).
+        envStrings.add("WEBKIT_HAIKU_BYTECODE_CACHE");
+        envStrings.add(WebProcessService.bytecodeCacheDirectory(context).getAbsolutePath());
+
         setupNativeEnvironment(envStrings.toArray(new String[0]));
 
         WifiManager wifi = (WifiManager)context.getSystemService(Context.WIFI_SERVICE);

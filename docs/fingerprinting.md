@@ -81,6 +81,7 @@ it is how machine-learning pages get their results.
 | --- | --- |
 | Fonts | only the Noto families of Haiku's own font packages (`/boot/system/data/fonts`) and Summit's emoji fonts, plus the generic families, which resolve to their Noto candidates. Applies to CSS, `local()` in `@font-face`, `document.fonts.check()` and canvas text (also on canvases outside the document and in workers). Web fonts work as before. |
 | `navigator.hardwareConcurrency` | 8 |
+| `AudioContext.sampleRate` (unless the page asks for a rate) | 48000; the output is resampled to the device's own rate (192 kHz on the X399's card) |
 | `screen.*`, `outerWidth/Height`, `screenX/Y`, `availLeft/Top`, `device-width` media queries | the page's window: the screen is the window's size, at 0,0 (WebKit's screen fingerprinting protections) |
 | `navigator.languages`, `Accept-Language` | the first language only (`en-AU,en;q=0.9` for an `en-AU` user). WebKit already reported one language to scripts; the header used to list them all. Private windows send the same: a generic `en-US` would give sites the wrong language and is itself rare outside the US |
 | `speechSynthesis.getVoices()` | the voices of the user's language (else the default voice) |

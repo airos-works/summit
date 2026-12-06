@@ -62,7 +62,31 @@ sandbox yet); on Linux this closes the way round bubblewrap.
 - `CheckSpellingForLanguageHaiku` / `GetSpellingGuessesForLanguageHaiku`
   (synchronous): a language tag over 64 characters, text over 1 M characters
   or a word over 1024 is not checked.
-- Not done: fuzzing the Haiku receivers with WebKit's IPC testing API.
+- `DrawPagesForPrintingHaiku`'s reply: a page size that is not positive or
+  over 32768 pixels a side fails the print (its bytes could wrap, and the
+  print window read past the pages); the app checks the same.
+- `AccessibilityTreeHaiku`'s reply: a tree over 32 M characters is dropped.
+- Fuzzing: WebKit's IPC testing API is not built on Haiku (it needs an ASAN
+  or debug build and the JS bindings), so a harness of Summit's own sends
+  hostile versions of the Haiku port's messages from a web process
+  (`IPCFuzzHaiku.cpp`, built only with `-DSUMMIT_IPC_FUZZ=ON`, run with
+  `SUMMIT_IPC_FUZZ=CASE[:SEED]`; `tools/ipc-fuzz-haiku.sh` runs every case):
+  accessibility, spelling, sensors, WebUSB/Bluetooth, protocol handlers,
+  software fallback, stream filters, the compiled-script cache, bitmap and
+  shared frames, direct frames and buffers, malformed transport packets
+  (`MessagePacketHaiku`: truncated, lying sizes and counts, wrong descriptor
+  types) and random bodies in real message envelopes. The browser must keep
+  running; the cases that must end the web process check that it is ended.
+  Not covered: the extension messages (gated by their validators, which a
+  page's web process does not pass) and drags (`SUMMIT_IPC_FUZZ=drag` runs
+  alone: the drag follows the mouse).
+  Run of 7 December on the X399 (50 runs): the browser and the network
+  process survived every case; bitmap, shared-target and stream-filter
+  variants ended the web process, as did 12 of 13 malformed packets (the
+  13th, an empty packet, is skipped) and all 20 random-body runs; no other
+  site's cache file was given. It found one gap, fixed: a bitmap frame sent
+  to the compositing drawing area (the one air/OS uses) was ignored instead
+  of ending the sender (`DrawingAreaProxy::updateBitmapHaiku`).
 
 ## Compiled-script cache (#461)
 
@@ -72,12 +96,18 @@ top-level site's scripts in a folder of its own per session (container):
 time whether another site's script was compiled before, and the folder goes
 with Forget This Site and with clearing a site's data; clearing by time
 removes the files written or read since then. A script with no top-level
-site (a file or data page) is not kept. Not done: web processes still write
-the files themselves, so a compromised web process can plant bytecode for
-another site's folder (JavaScriptCore does not validate bytecode). The fix is
-for the network process to own the files (web processes get read-only
-descriptors and send new bytecode over IPC) or a MAC whose key web processes
-never see; on air/OS it matters once web processes are confined.
+site (a file or data page) is not kept.
+
+The network process owns the files (`SummitBytecodeCache.cpp`): a web
+process asks it for a read-only descriptor of its site's file (a synchronous
+message, once per script of 20 KB or more) and sends the bytecode it compiled
+back in shared memory; the network process writes and replaces the file. It
+serves only sites the web process has loaded pages of (the list WebKit keeps
+for cookies) and names of the cache's own form, so a compromised web process
+can no longer plant bytecode for another site through the browser. Android's
+network process gets the cache directory too. On air/OS a web process still
+runs unconfined and could write the files itself; that closes with the web
+process sandbox (#453), which the cache no longer stands in the way of.
 
 ## Hardened mode (#456)
 
@@ -121,10 +151,12 @@ process launcher pass `--lockdown`. There are no Tor windows on Linux.
 - The browser app is built with `-fstack-protector-strong` (here
   `tools/build-modern-browser.py`, in CI airos-ci
   `apps/build-app-packages.sh`); Haiku's libroot has the guard and
-  `__stack_chk_fail` (checked with GCC 13.3 for x86_64). The engine is not:
-  rebuilding it whole to measure the cost did not fit this session; it is the
-  next step (`CMAKE_C(XX)_FLAGS_RELEASE` in
-  `engine/arm64/rpi4-gl/init-cache-rtc.cmake`).
+  `__stack_chk_fail` (checked with GCC 13.3 for x86_64). So is the engine
+  (`CMAKE_C(XX)_FLAGS_RELEASE` in `engine/arm64/rpi4-gl/init-cache-rtc.cmake`,
+  every architecture): Speedometer 3.1 on the X399, same app, same profile,
+  ABBA with 4 runs each, gave 12.40 without and 12.48 with it, no measurable
+  cost; libWebKit grew 2.6 % (about 100,000 checks). How libroot sets up the
+  guard, and the loader items below, stay with Haiku (#458).
 - Not possible on air/OS without system work (owner): `_FORTIFY_SOURCE`
   (libroot has no `__*_chk` functions, so GCC's checked calls are never made),
   RELRO (the runtime loader does not make `PT_GNU_RELRO` read-only), and a

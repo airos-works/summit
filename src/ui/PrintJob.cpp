@@ -180,7 +180,7 @@ void PrintJob::PageReceived(BMessage* message)
     const void* pixels = nullptr;
     ssize_t size = 0;
     if (fNext >= fPageCount || message->FindData("page", B_RAW_TYPE, &pixels, &size) != B_OK
-        || width <= 0 || height <= 0 || size < ssize_t(width) * height * 4) {
+        || width <= 0 || height <= 0 || width > 32768 || height > 32768 || size < ssize_t(width) * height * 4) {
         Finish(fNext > fFirst);
         return;
     }

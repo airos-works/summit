@@ -104,7 +104,8 @@ public class WebProcessService extends WPEService {
         envStrings.add(cachePath);
 
         // Summit: compiled scripts kept between visits (CachedScriptSourceProviderHaiku.cpp in the engine, shared
-        // with air/OS, whose variable this is). Private sessions keep none.
+        // with air/OS, whose variable this is). Private sessions keep none. The network process owns the files
+        // (#461); here the variable only turns the cache on.
         envStrings.add("WEBKIT_HAIKU_BYTECODE_CACHE");
         envStrings.add(bytecodeCacheDirectory(context).getAbsolutePath());
 
