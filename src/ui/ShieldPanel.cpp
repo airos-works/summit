@@ -298,6 +298,8 @@ ShieldPanel::ShieldPanel(BWindow* owner, BRect anchor, const BMessage& state, fl
     fScripts = new BCheckBox("shield-scripts", "Block scripts", new BMessage(kScriptsToggled));
     fFingerprinting = new BCheckBox("shield-fingerprinting", "Fingerprinting protection", new BMessage(kFingerprintingToggled));
     fHttpsOnly = new BCheckBox("shield-https-only", "Only HTTPS", new BMessage(kHttpsOnlyToggled));
+    // #343: what this page's connection is, under the switch.
+    fHttpsState = new BStringView("shield-https-state", "");
     fHardened = new BCheckBox("shield-hardened", "Hardened mode (no JIT, WebAssembly, WebGL)", new BMessage(kHardenedToggled));
     fHardened->SetToolTip("Lockdown Mode for this site: much less of the engine to attack; scripts run slower. "
         "Applies from the next page load.");
@@ -319,12 +321,15 @@ ShieldPanel::ShieldPanel(BWindow* owner, BRect anchor, const BMessage& state, fl
         .Add(fScripts)
         .Add(fFingerprinting)
         .Add(fHttpsOnly)
+        .Add(fHttpsState)
         .Add(fHardened)
         .Add(fLinkTracking);
     fPrivateNote = new BStringView("shield-private", "Changes here last until the private windows close.");
     BFont small(be_plain_font);
     small.SetSize(std::ceil(be_plain_font->Size() * 0.9f));
     fPrivateNote->SetFont(&small);
+    fHttpsState->SetFont(&small);
+    fHttpsState->SetHighUIColor(B_PANEL_TEXT_COLOR, B_DARKEN_2_TINT);
     auto* settings = new BButton("shield-settings", "Privacy settings…", new BMessage(kPrivacySettings));
 
     BLayoutBuilder::Group<>(this, B_VERTICAL, B_USE_SMALL_SPACING)
@@ -413,7 +418,14 @@ void ShieldPanel::ShowState(const BMessage& state)
     MarkChoice(fCookies, fCookiesState);
     fScripts->SetValue(state.GetBool("scripts_off", false) ? B_CONTROL_ON : B_CONTROL_OFF);
     fFingerprinting->SetValue(state.GetBool("fingerprinting_off", false) ? B_CONTROL_OFF : B_CONTROL_ON);
-    fHttpsOnly->SetValue(state.GetBool("https_only", false) ? B_CONTROL_ON : B_CONTROL_OFF);
+    // #343: the site's choice, else every site's (always on in Tor windows).
+    fHttpsEverywhere = state.GetBool("https_everywhere", false);
+    const int32 httpsOnly = state.GetInt32("https_only_state", state.GetBool("https_only", false) ? 1 : -1);
+    const bool continued = state.GetBool("https_continued", false);
+    fHttpsOnly->SetValue(!continued && (httpsOnly == 1 || (httpsOnly == -1 && fHttpsEverywhere)) ? B_CONTROL_ON : B_CONTROL_OFF);
+    fHttpsState->SetText(state.GetBool("secure", false) ? "This page came over a secure connection (HTTPS)."
+        : continued ? "Not secure: http allowed for this site until Summit quits."
+        : "Not secure: this page came over http.");
     // #456: the site's choice, else everywhere's (always on in Tor windows).
     fHardenedEverywhere = state.GetBool("hardened_everywhere", false);
     const int32 hardened = state.GetInt32("hardened", -1);
@@ -496,7 +508,9 @@ void ShieldPanel::MessageReceived(BMessage* message)
         break;
     }
     case kHttpsOnlyToggled:
-        Change("https-only", fHttpsOnly->Value() == B_CONTROL_ON ? 1 : -1);
+        // Back to the default where that is what was asked for.
+        if (fHttpsOnly->Value() == B_CONTROL_ON) Change("https-only", fHttpsEverywhere ? -1 : 1);
+        else Change("https-only", fHttpsEverywhere ? 0 : -1);
         break;
     case kHardenedToggled:
         // Back to the default where that is what was asked for.

@@ -22,6 +22,8 @@
 #include <cmath>
 #include <cstring>
 #include <functional>
+#include <mutex>
+#include <set>
 #include <vector>
 #include <net/if.h>
 #include <netinet/in.h>
@@ -335,13 +337,36 @@ void BrowserWindow::RetryFailedLoad(Tab& tab)
     tab.view->LoadURL(LoadableURL(tab.errorURL).c_str());
 }
 
+// Per context (normal windows share one; each private session has its own).
+static std::mutex sContinuedOverHttpLock;
+static std::set<std::pair<const void*, std::string>> sContinuedOverHttp;
+
 void BrowserWindow::ContinueOverHttp(Tab& tab, const std::string& url)
 {
     if (url.rfind("http://", 0) != 0 || !tab.view || !fWebKitContext || fTor || !PrepareTabNavigation(tab)) return;
     // For this session only: the site's 0 overrides the window's HTTPS-Only.
     const std::string host = LoadFailureHost(url);
     fWebKitContext->SetSitePermission("https-only", host.c_str(), 0);
+    {
+        std::lock_guard lock(sContinuedOverHttpLock);
+        sContinuedOverHttp.emplace(fWebKitContext.get(), host);
+    }
     tab.view->LoadURL(url.c_str());
+}
+
+bool BrowserWindow::ContinuedOverHttp(const std::string& host) const
+{
+    std::lock_guard lock(sContinuedOverHttpLock);
+    return fWebKitContext && sContinuedOverHttp.count({ fWebKitContext.get(), host }) > 0;
+}
+
+void BrowserWindow::ForgetContinuedOverHttp(const std::string& host)
+{
+    {
+        std::lock_guard lock(sContinuedOverHttpLock);
+        if (!fWebKitContext || !sContinuedOverHttp.erase({ fWebKitContext.get(), host })) return;
+    }
+    fWebKitContext->SetSitePermission("https-only", host.c_str(), -1);
 }
 
 void BrowserWindow::CheckNetworkForErrorPages()

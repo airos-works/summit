@@ -13,11 +13,13 @@
 #include "ShieldPanel.h"
 #include "core/ContentBlocker.h"
 #include "core/Profile.h"
+#include "core/LoadError.h"
 #include <StringView.h>
 #include <Alert.h>
 #include <Application.h>
 #include <Invoker.h>
 #include <MessageRunner.h>
+#include <cstring>
 #include <nlohmann/json.hpp>
 
 namespace summit {
@@ -153,6 +155,9 @@ bool BrowserWindow::ShieldMessage(BMessage& message)
             }
             return true;
         }
+        // Only HTTPS turned on again ends this session's Continue to http.
+        if (!strcmp(message.GetString("permission", ""), "https-only") && message.GetInt32("state", -1) != 0)
+            ForgetContinuedOverHttp(LoadFailureHost(tab->url));
         BMessage change(kSitePermissionChange);
         change.AddString("permission", message.GetString("permission", ""));
         change.AddString("origin", site.c_str());
@@ -301,6 +306,13 @@ BMessage BrowserWindow::ShieldState(const Tab& tab) const
     state.AddBool("fingerprinting_off", choices.fingerprintingOff);
     state.AddBool("fingerprinting_choices", SiteFingerprintingChoices());
     state.AddBool("https_only", choices.shields.httpsOnly);
+    // #343: the site's choice (1 on, 0 off, -1 default), the setting for
+    // every site, whether this page came over https, and whether the user
+    // chose Continue to http Site for its host this session.
+    state.AddInt32("https_only_state", choices.shields.httpsOnly ? 1 : choices.shields.httpsOnlyOff ? 0 : -1);
+    state.AddBool("https_everywhere", fTor || fShared->Read([](const Profile& profile) { return profile.httpsOnly; }));
+    state.AddBool("secure", tab.url.rfind("https://", 0) == 0);
+    state.AddBool("https_continued", tab.url.rfind("http://", 0) == 0 && ContinuedOverHttp(LoadFailureHost(tab.url)));
     // #456: the site's choice and everywhere's (Tor windows: always).
     state.AddInt32("hardened", choices.shields.hardened ? 1 : choices.shields.hardenedOff ? 0 : -1);
     state.AddBool("hardened_everywhere", fTor || fShared->Read([](const Profile& profile) { return profile.hardenedEverywhere; }));

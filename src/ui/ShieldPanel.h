@@ -86,6 +86,8 @@ private:
     BCheckBox* fScripts;
     BCheckBox* fFingerprinting;
     BCheckBox* fHttpsOnly;
+    BStringView* fHttpsState;
+    bool fHttpsEverywhere = false;
     BCheckBox* fHardened;
     bool fHardenedEverywhere = false;
     BCheckBox* fLinkTracking;

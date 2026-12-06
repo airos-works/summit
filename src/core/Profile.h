@@ -114,6 +114,8 @@ struct SiteShields {
     // Block scripts: no JavaScript on the site's pages.
     bool scriptsOff = false;
     bool httpsOnly = false;
+    // #343: http pages allowed on the site even with HTTPS-Only everywhere.
+    bool httpsOnlyOff = false;
     // #337: cookie notices are not hidden on the site.
     bool cookieNoticesShown = false;
     // #324: links to and from the site keep their tracking parameters.
@@ -129,7 +131,7 @@ struct SiteShields {
     bool hardened = false;
     bool hardenedOff = false;
     bool empty() const { return !off && blocking.empty() && !scriptsOff && !httpsOnly && !cookieNoticesShown && !linkTrackingKept
-        && !forgetOnClose && !keepSignedIn && !hardened && !hardenedOff; }
+        && !forgetOnClose && !keepSignedIn && !hardened && !hardenedOff && !httpsOnlyOff; }
     bool operator==(const SiteShields&) const = default;
 };
 // Everything the shield panel shows for a site: its SiteShields and its

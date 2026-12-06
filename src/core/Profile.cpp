@@ -501,7 +501,7 @@ Profile Profile::Load(const std::filesystem::path& path, std::string& error)
                         std::pair { "httpsOnly", &entry.httpsOnly }, std::pair { "cookieNoticesShown", &entry.cookieNoticesShown },
                         std::pair { "linkTrackingKept", &entry.linkTrackingKept }, std::pair { "forgetOnClose", &entry.forgetOnClose },
                         std::pair { "keepSignedIn", &entry.keepSignedIn }, std::pair { "hardened", &entry.hardened },
-                        std::pair { "hardenedOff", &entry.hardenedOff } })
+                        std::pair { "hardenedOff", &entry.hardenedOff }, std::pair { "httpsOnlyOff", &entry.httpsOnlyOff } })
                     if (auto value = item.find(key); value != item.end() && value->is_boolean()) *field = value->get<bool>();
                 if (auto blocking = item.find("blocking"); blocking != item.end() && blocking->is_string()
                     && (*blocking == "standard" || *blocking == "aggressive"))
@@ -706,7 +706,10 @@ bool ApplyShieldChange(SiteShieldChoices& choices, const std::string& permission
     } else if (permission == "cross-site-cookies") choices.crossSiteCookies = state > 0;
     else if (permission == "fingerprinting") choices.fingerprintingOff = state == 0;
     else if (permission == "javascript") shields.scriptsOff = state == 0;
-    else if (permission == "https-only") shields.httpsOnly = state > 0;
+    else if (permission == "https-only") {
+        shields.httpsOnly = state > 0;
+        shields.httpsOnlyOff = state == 0;
+    }
     else if (permission == "hardened") {
         shields.hardened = state > 0;
         shields.hardenedOff = state == 0;
@@ -731,7 +734,7 @@ std::vector<std::pair<std::string, int32_t>> ShieldSitePolicies(const SiteShield
     return {{"content-blocker", level}, {"cross-site-cookies", down || choices.crossSiteCookies ? 1 : -1},
         {"fingerprinting", down || choices.fingerprintingOff ? 0 : -1},
         {"cookie-notices", down || shields.cookieNoticesShown ? 0 : -1}, {"annoyances", down ? 0 : -1},
-        {"javascript", shields.scriptsOff ? 0 : -1}, {"https-only", shields.httpsOnly ? 1 : -1},
+        {"javascript", shields.scriptsOff ? 0 : -1}, {"https-only", shields.httpsOnly ? 1 : shields.httpsOnlyOff ? 0 : -1},
         {"hardened", shields.hardened ? 1 : shields.hardenedOff ? 0 : -1}};
 }
 
@@ -1143,6 +1146,7 @@ bool Profile::Save(const std::filesystem::path& path, std::string& error, int64_
                     if (entry.keepSignedIn) item["keepSignedIn"] = true;
                     if (entry.hardened) item["hardened"] = true;
                     if (entry.hardenedOff) item["hardenedOff"] = true;
+                    if (entry.httpsOnlyOff) item["httpsOnlyOff"] = true;
                     sites[site] = std::move(item);
                 }
                 return sites;
