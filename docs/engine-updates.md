@@ -1,0 +1,93 @@
+# Engine updates and WebKit security fixes
+
+Summit's engine is upstream WebKit at one pinned commit plus the port patch
+(`engine/sources.lock.json`, `engine/patches/0001-haiku-port.patch`). Fixes
+WebKit publishes reach Summit only when the pin moves or a fix is back-ported,
+and on air/OS web content has no sandbox behind it (#453), so a public WebKit
+bug stays exploitable in Summit until then. This page is the policy (#459).
+
+| Pin | Upstream date | Moved |
+|---|---|---|
+| `00991b6c` | 13 September 2026 | first modern pin |
+| `fb054d09` | 7 October 2026 | 7 October |
+| `d36e87a2` | 4 December 2026 | 6 December ([how](engine-upstream-2026-12-05.md)) |
+
+## Policy
+
+- **Move the pin at least once a month.** No release ships an engine more
+  than 35 days older than upstream `main` without a reason written in the
+  engine-watch issue (below). Safari and WebKitGTK/WPE ship security updates
+  about monthly; a smaller, more frequent move is also cheaper than the
+  5,896-commit move of December.
+- **Within a week of a security advisory** (a WebKitGTK and WPE WebKit
+  Security Advisory, WSA, or an Apple security release for Safari, iOS or
+  macOS) that names a fix the pin lacks: back-port the fix, or move the pin if
+  a move is due within that week anyway.
+- **Back-ports are temporary.** A back-ported upstream commit goes into the
+  port patch with the upstream hash and the CVE in the Summit commit message
+  (`Engine: back-port upstream 1a2b3c4d5e (CVE-2026-12345)`); the next move
+  drops it when the merge meets upstream's own copy of the change.
+
+## Watching for fixes
+
+`tools/security/engine-watch.py` (weekly, `.github/workflows/engine-watch.yml`)
+reads the pin and the two newest WSAs from webkitgtk.org. For every WebKit bug
+an advisory names it finds the upstream commit whose message names the bug
+(GitHub's commit search) and asks GitHub whether the pin contains it. It
+reports the pin's age and how far upstream `main` is ahead, and keeps one issue
+(label `engine-security`) open while the pin is older than 35 days or misses a
+fix, with the table of CVEs, bugs, commits and status; it closes the issue
+when neither holds.
+
+- **"in pin"**: nothing to do.
+- **"missing"**: the fix is on `main` after the pin: back-port it or move the
+  pin.
+- **"no public commit"**: no commit on `main` names the bug (the fix landed
+  under a different message, or only on a release branch). Check by hand: the
+  WSA's "Versions affected" names the WebKitGTK release that has it; its
+  release branch (`webkitglib/2.NN` upstream) and `git log --grep` of the bug
+  number or the CVE in a WebKit clone find the commit. In the run of
+  6 December, 18 of WSA-2026-0007's 26 fixes were found in the pin and 8 had no
+  commit on `main` naming them.
+
+Apple's security notes (support.apple.com, "Apple security releases") list the
+same WebKit bug numbers for Safari; WebKitGTK's advisory for the same fixes
+usually follows within days, so the weekly run covers them. A Safari release
+marked as fixing an exploited bug is checked by hand on the day.
+
+Bundled libraries (FFmpeg, OpenSSL, curl, libxml2, ...) have their own nightly
+watch (`tools/security/library-watch.py`, #460; `hardening.md`).
+
+## Moving the pin
+
+The December move is the template (`engine-upstream-2026-12-05.md`; its kit is
+in `/data3/airos/summit-upstream`):
+
+1. Merge upstream `main` into the port as a three-way merge (base = the old
+   pin, ours = old pin + port patch, theirs = the new pin) in a sparse WebKit
+   tree; resolve conflicts by area (the kit groups them and records follow-ups).
+2. Bring across Summit engine changes that landed on `main` while the merge
+   was in progress (`tools/catchup.sh FROM TO` of the kit; run it again right
+   before landing).
+3. Write the new patch and `engine/sources.lock.json` (`tools/mkpatch.sh`;
+   it checks that the patch applied to the new pin reproduces the merged tree),
+   and the airos-ci fork branch `summit-<pin>`.
+4. Build x86_64 and arm64 in full on airos-summit; run the browser on the
+   X399 (the sites and media of the December check); retrain the x86_64 PGO
+   profile (`engine/pgo.json`); Speedometer 3.1 ABBA against the old engine;
+   the Interop kit when layout or DOM code moved a lot.
+5. Land; CI builds air/OS, Linux and Android from it. Note the move in the
+   table above.
+
+## Who does what
+
+- **Owner**: decides when a move starts and approves landing it; decides
+  whether a release may ship past the 35 days.
+- **An engine session** (an agent session given the kit, as for December):
+  does the merge, the catch-up, the builds and the checks, and lands.
+- **Whoever triages Summit issues**: reads the `engine-security` issue each
+  week, back-ports "missing" fixes that cannot wait for the next move, and
+  resolves "no public commit" rows by hand.
+
+Not done yet: showing the engine's date in About Summit and on the website,
+and marking a release build whose pin is over 35 days old.

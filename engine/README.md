@@ -8,6 +8,8 @@ the move, what changed in the port and what was measured are recorded in
 [the December upstream update](../docs/engine-upstream-2026-12-05.md).
 Historical verification results below describe earlier engines unless a newer
 revision is explicitly identified.
+How often the pin moves and how security fixes are back-ported between moves:
+[engine updates](../docs/engine-updates.md).
 
 The platform changes originate in Haiku's actively maintained Codeberg port:
 `295ca3199ad0f8563ce664fb15597bc3a2b2e3fe` (August 30, 2026).

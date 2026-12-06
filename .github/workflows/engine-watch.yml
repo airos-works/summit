@@ -1,0 +1,33 @@
+# Weekly check of the WebKit pin against WebKitGTK and WPE WebKit security
+# advisories (#459, docs/engine-updates.md): tools/security/engine-watch.py
+# finds the upstream commit for each WebKit bug the two newest advisories
+# name, asks GitHub whether the pin contains it, and keeps one issue (label
+# "engine-security") open while the pin is older than 35 days or misses a
+# fix. No build; GitHub's own runner.
+name: Engine security watch
+
+on:
+  schedule:
+    - cron: '17 5 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Check and file the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 tools/security/engine-watch.py --advisories 2 --json "$RUNNER_TEMP/engine.json" \
+            --issues "$GITHUB_REPOSITORY" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: engine-security
+          path: ${{ runner.temp }}/engine.json
