@@ -28,6 +28,14 @@ int main()
     CHECK(LookAlikeOf("google.de", known).empty());
     CHECK(LookAlikeOf("wikipedia.org", known).empty());
     CHECK(LookAlikeOf("ab.com", { "ac.com" }).empty());
+    // Unicode look-alikes, as the engine gives hosts (IDNA, #423).
+    CHECK(LookAlikeOf("www.xn--pypl-53dc.com", known) == "paypal.com");
+    CHECK(LookAlikeOf("xn--paypl-uqa.com", known) == "paypal.com");
+    CHECK(LookAlikeOf("xn--githu-10e.com", known) == "github.com");
+    CHECK(LookAlikeOf("xn--ggle-55da.com", { "google.com" }) == "google.com");
+    CHECK(LookAlikeOf("xn--pple-43d.com", { "apple.com" }) == "apple.com");
+    CHECK(LookAlikeOf("xn--bcher-kva.com", { "apple.com", "github.com" }).empty());
+    CHECK(LookAlikeOf("xn--invalid-.com", known).empty());
 
     // SHA-1 of "password": 5BAA6 1E4C9B93F3F0682250B6CF8331B7EE68FD8.
     const std::string answer = "003D68EB55068C33ACE09247EE4C639306B:3\r\n1E4C9B93F3F0682250B6CF8331B7EE68FD8:10434004\r\n"

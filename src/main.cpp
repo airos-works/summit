@@ -75,6 +75,7 @@
 #include <FindDirectory.h>
 #include <Path.h>
 #include <Roster.h>
+#include <strings.h>
 #include <Screen.h>
 #include <OS.h>
 #include <image.h>
@@ -1223,6 +1224,16 @@ public:
                     profile.lockPrivateWindowsMinutes = lock;
                     changed = true;
                 }
+                if (bool saver = true; message->FindBool("lock_private_on_saver", &saver) == B_OK
+                    && profile.lockPrivateWindowsOnScreenSaver != saver) {
+                    profile.lockPrivateWindowsOnScreenSaver = saver;
+                    changed = true;
+                }
+                if (int32 close = 0; message->FindInt32("close_private_windows", &close) == B_OK && close >= 0 && close <= 7 * 24 * 60
+                    && profile.closePrivateWindowsMinutes != close) {
+                    profile.closePrivateWindowsMinutes = close;
+                    changed = true;
+                }
                 if (hasStyle && profile.interfaceStyle != style) { profile.interfaceStyle = style; changed = true; }
                 if (hasUserAgent && profile.userAgent != summit::FindUserAgentPreset(userAgent).id) {
                     profile.userAgent = summit::FindUserAgentPreset(userAgent).id;
@@ -1532,6 +1543,16 @@ public:
         }
         if (message->what == summit::kLockPrivateWindows) {
             LockPrivateWindows();
+            return;
+        }
+        if (message->what == B_SOME_APP_LAUNCHED) {
+            if (const char* signature = message->GetString("be:signature", "");
+                !strcasecmp(signature, "application/x-vnd.Haiku.screenblanker")
+                && fShared->Read([](const summit::Profile& profile) { return profile.lockPrivateWindowsOnScreenSaver; })
+                && !fPrivateLock.IsValid()) {
+                std::fprintf(stderr, "Summit: the screen saver started: locking private windows\n");
+                LockPrivateWindows();
+            }
             return;
         }
         if ((message->what == summit::kUnlockWindow || message->what == summit::kClosePrivateWindows)
@@ -1870,6 +1891,7 @@ public:
             SaveBounces();
             summit::LinkPrivacyService::Shared().Stop();
             fForgettingRunner.reset();
+            be_roster->StopWatching(BMessenger(this));
             BWebKitContext::SetExtensionProxyHandler(nullptr);
             BWebKitContext::SetExtensionPrivacyHandler(nullptr);
             summit::SafeBrowsingService::Shared().Stop();
@@ -2670,6 +2692,8 @@ private:
         fBounces.Expire(std::time(nullptr));
         BMessage pulse(kForgettingPulse);
         fForgettingRunner = std::make_unique<BMessageRunner>(BMessenger(this), &pulse, 5000000);
+        // The screen saver starting locks private and Tor windows (#430).
+        be_roster->StartWatching(BMessenger(this), B_REQUEST_LAUNCHED);
         // What the last quit could not finish (#328).
         ResumeQuitClearing();
     }
@@ -2758,9 +2782,18 @@ private:
     {
         const int64 now = std::time(nullptr);
         EndSitePermissions();
-        // Private and Tor windows lock after the chosen time without input (#430).
-        if (const int minutes = fShared->Read([](const summit::Profile& profile) { return profile.lockPrivateWindowsMinutes; });
-            minutes > 0 && !fPrivateLock.IsValid() && idle_time() >= static_cast<bigtime_t>(minutes) * 60 * 1000000)
+        // Private and Tor windows lock after the chosen time without input,
+        // and close after the longer one (#430).
+        const auto [lockMinutes, closeMinutes] = fShared->Read([](const summit::Profile& profile) {
+            return std::pair { profile.lockPrivateWindowsMinutes, profile.closePrivateWindowsMinutes };
+        });
+        const bigtime_t idle = idle_time();
+        if (closeMinutes > 0 && idle >= static_cast<bigtime_t>(closeMinutes) * 60 * 1000000) {
+            if (std::any_of(fWindows.begin(), fWindows.end(), [](const auto& record) { return record.privateBrowsing || record.tor; })) {
+                std::fprintf(stderr, "Summit: closing private windows after %d minutes without input\n", closeMinutes);
+                UnlockPrivateWindows(true);
+            }
+        } else if (lockMinutes > 0 && !fPrivateLock.IsValid() && idle >= static_cast<bigtime_t>(lockMinutes) * 60 * 1000000)
             LockPrivateWindows();
         if (auto due = fClosedSites.Due(now); !due.empty()) {
             // A site open again in another window meanwhile stays.
@@ -3123,6 +3156,9 @@ private:
             return changed ? summit::SharedProfile::kSettingsChanged | summit::SharedProfile::kShieldsChanged : 0;
         });
         summit::ContentBlockerService::Shared().SetSitesOff(sitesOff);
+        // "Forget this site's choices" forgets "Always for this site" of its
+        // embedded players and posts too (#469).
+        if (permission == "forget") summit::ContentBlockerService::Shared().SetEmbedsAllowed(site, false);
         if (fWebKitContext) GiveShieldPolicies(*fWebKitContext, site, choices);
         // Private and Tor windows keep their own choices (#463, #462).
     }
@@ -3622,6 +3658,8 @@ private:
             state.AddBool("has_forgetting", true);
             state.AddBool("forget_sites_on_close", profile.forgetSitesOnClose);
             state.AddInt32("lock_private_windows", profile.lockPrivateWindowsMinutes);
+            state.AddBool("lock_private_on_saver", profile.lockPrivateWindowsOnScreenSaver);
+            state.AddInt32("close_private_windows", profile.closePrivateWindowsMinutes);
             for (const auto& choice : profile.clearOnQuit) state.AddString("clear_on_quit", choice.c_str());
             for (const auto& [site, entry] : profile.siteShields)
                 if (entry.keepSignedIn) state.AddString("kept_site", site.c_str());

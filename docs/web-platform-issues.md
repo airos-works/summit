@@ -76,9 +76,12 @@ removed there or by Forget This Site, and never remembered from a private or
 Tor window.
 
 JavaScript dialogs (`alert`, `confirm`, `prompt`, `beforeunload`) are modal to
-their tab only (#432): the dialog floats over the browser window, whose tab
-bar, address field and other tabs stay usable, and hides while another tab is
-shown (a background tab's dialog waits until the tab is shown). From a page's
+their tab only (#432): the dialog is a sheet hanging from the top of the tab's
+page area (Haiku's alert look, without a title bar, following the window as
+it moves or resizes), while the tab bar, address field and other tabs stay
+usable, and it hides while another tab is shown (a background tab's dialog
+waits until the tab is shown, and an amber dot on the tab's icon says one is
+waiting: `B_WEBKIT_DIALOG_WAITING`). From a page's
 second dialog on it offers "Don't let this page open more dialogs": then that
 page's (top origin's) `alert()` returns at once and `confirm()`/`prompt()` are
 refused, for the life of the tab. `beforeunload` is never suppressed, and WebKit

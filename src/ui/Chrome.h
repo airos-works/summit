@@ -19,7 +19,10 @@ namespace summit {
 class Bookmarks;
 struct BookmarkNode;
 struct PageRecord;
-enum class Icon { Back, Forward, Reload, Stop, Plus, Bookmark, BookmarkFilled, Downloads, Home, More, Go, Lock, LockWarning, Reader, ReaderActive, Translate, TranslateActive, Feed, Onion };
+enum class Icon { Back, Forward, Reload, Stop, Plus, Bookmark, BookmarkFilled, Downloads, Home, More, Go, Lock, LockWarning, Reader, ReaderActive, Translate, TranslateActive, Feed, Onion,
+    // The address field's capture icons (#439): Camera and Microphone use the
+    // permission prompts' icons (resources 221, 222).
+    Screen, Camera, Microphone };
 // The look of the browser's own controls, for every window: true draws them
 // like other Haiku applications (BControlLook buttons and tabs), false keeps
 // the flat, Safari-like look.
@@ -59,6 +62,8 @@ public:
     BSize MaxSize() override;
     BSize PreferredSize() override;
     void SetIcon(Icon icon) { if (fIcon != icon) { fIcon = icon; Invalidate(); } }
+    // Drawn in red: something live (the capture icons, #439).
+    void SetAlert(bool alert) { if (fAlert != alert) { fAlert = alert; Invalidate(); } }
     // A secondary click, or the primary button held for half a second, sends
     // message (with "where", the screen point under the button's left edge
     // where its menu goes, and "button", the button's screen frame) to the
@@ -78,6 +83,7 @@ private:
     Icon fBitmapIcon = Icon::More;
     Icon fIcon;
     bool fHover = false;
+    bool fAlert = false;
 };
 // The page's zoom, shown in the toolbar while it is not 100%; clicking it
 // resets the zoom, as in Firefox.
@@ -174,13 +180,14 @@ private:
     std::function<void(BMenu*, const BMessage&)> fRefreshHook;
 };
 // capturing: the page uses the camera, microphone or a screen (a red dot).
+// dialog: a background tab's page waits with a dialog (an amber dot, #432).
 // pinned: a small tab with only the icon, at the start of the strip.
 // audio: the page plays sound (a speaker, which mutes it) or is muted.
 // url: the page's address, for dropping the tab on the bookmarks bar.
 enum class TabAudio { None, Playing, Muted };
 struct TabLabel {
     int64 id; std::string title; bool loading; const BBitmap* icon = nullptr; bool capturing = false;
-    bool pinned = false; TabAudio audio = TabAudio::None; std::string url;
+    bool pinned = false; TabAudio audio = TabAudio::None; std::string url; bool dialog = false;
     // A tab of a container (Containers.h): a line of its colour under it.
     bool container = false; rgb_color containerColor = {0, 0, 0, 255}; std::string containerName;
     // The tab group it is in (TabGroupLabel::id), 0 for none.
@@ -193,7 +200,7 @@ struct TabLabel {
     {
         return id == other.id && title == other.title && loading == other.loading && icon == other.icon
             && tiling == other.tiling && tileShown == other.tileShown
-            && capturing == other.capturing && pinned == other.pinned && audio == other.audio && url == other.url
+            && capturing == other.capturing && dialog == other.dialog && pinned == other.pinned && audio == other.audio && url == other.url
             && container == other.container && containerName == other.containerName && group == other.group
             && containerColor.red == other.containerColor.red && containerColor.green == other.containerColor.green
             && containerColor.blue == other.containerColor.blue && containerColor.alpha == other.containerColor.alpha;

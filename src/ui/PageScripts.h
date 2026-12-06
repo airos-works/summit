@@ -49,4 +49,12 @@ extern const char* const kInsecureFormScript;
 //   {type: "leave"} when the field is left, typed in or scrolled away.
 //   {type: "submit", address, card} when a form with any is sent.
 extern const char* const kAutoFillScript;
+// Click to load (#469), in the top document, in the browser's world, through
+// summitEmbeds: {type: "state"} answers "on" when the blocker stops this
+// page's embedded players and posts (contentblocker::EmbedRules); the script
+// then puts a placeholder with Load and "Always for this site" in place of
+// each, and Load gives the frame its address again with the load marker
+// (a YouTube player as youtube-nocookie.com). {type: "always"} allows the
+// site's embeds from now on (not saved for private windows).
+extern const char* const kEmbedsScript;
 }

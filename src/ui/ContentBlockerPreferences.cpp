@@ -64,6 +64,8 @@ constexpr Switch kSwitches[] = {
         "“Sign in with Google” or Facebook prompts. Sign-in pages still work." },
     { "notices", "Hide newsletter and open-in-app pop-ups", "Newsletter sign-up pop-ups, “Open in the app” banners and "
         "requests to show notifications." },
+    { "embeds", "Click to load embedded videos and posts", "YouTube, Vimeo, X, Facebook, Instagram and TikTok players and posts "
+        "in other sites wait for a click, so those sites do not learn what you read (#469)." },
 };
 
 // "152,158".
@@ -871,6 +873,7 @@ ContentBlockerPreferences::ContentBlockerPreferences(BMessenger owner)
             .Add(fSwitches["chat"], 1, 0)
             .Add(fSwitches["social"], 0, 1)
             .Add(fSwitches["notices"], 1, 1)
+            .Add(fSwitches["embeds"], 0, 2)
         .End()
         .AddGroup(B_HORIZONTAL, 8)
             .Add(fStatus, 1)

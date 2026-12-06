@@ -2210,6 +2210,18 @@ const std::vector<FilterList>& Catalogue()
                 uboLicence, C::CookieNotices, uAssets, false, true),
             make("easylist-social", "EasyList – Social Widgets", thirdParty("easylist-social", { "https://secure.fanboy.co.nz/fanboy-social_ubo.txt" }),
                 easylistLicence, C::Social, "https://easylist.to/"),
+            // Click to load embedded players and posts (#469), Summit's own.
+            [&] {
+                FilterList list = make(std::string(kEmbedsList), "Summit – Click to load embeds", { }, "MIT (Summit's own rules)", C::Social,
+                    "https://summitbrowser.works/");
+                // Only where the placeholders exist (air/OS's page script):
+                // on other ports the embeds would vanish without a word.
+#ifdef __HAIKU__
+                list.defaultOn = true;
+#endif
+                list.generated = true;
+                return list;
+            }(),
             make("easylist-newsletters", "EasyList – Newsletter Notices", thirdParty("easylist-newsletters", { }), easylistLicence, C::Notices,
                 "https://easylist.to/"),
             make("easylist-notifications", "EasyList – Notifications", thirdParty("easylist-notifications", { }), easylistLicence, C::Notices,
@@ -2298,7 +2310,7 @@ std::vector<FilterList> DefaultLists()
 {
     std::vector<FilterList> lists;
     for (const auto& list : Catalogue()) {
-        if (list.defaultOn)
+        if (list.defaultOn && !list.generated)
             lists.push_back(list);
     }
     return lists;
@@ -2337,6 +2349,8 @@ std::vector<const FilterList*> ListsForSwitch(std::string_view name)
         add("easylist-cookies");
     else if (name == "social")
         add("easylist-social");
+    else if (name == "embeds")
+        add(kEmbedsList);
     else if (name == "notices") {
         add("easylist-newsletters");
         add("easylist-notifications");
@@ -2406,6 +2420,55 @@ std::string_view SummitRules(std::string_view groupPrefix)
         return "##body.fides-no-scroll:style(overflow-y: auto !important)\n";
     }
     return { };
+}
+
+bool EmbedAddressUsable(std::string_view address)
+{
+    if (!address.starts_with("https://") && !address.starts_with("http://")) return false;
+    if (address.size() > 2048) return false;
+    return std::none_of(address.begin(), address.end(), [](char c) {
+        return static_cast<unsigned char>(c) <= ' ' || static_cast<unsigned char>(c) >= 0x7f || std::string_view("|$^*,#\\").find(c) != std::string_view::npos;
+    });
+}
+
+std::string EmbedRules(const std::vector<std::string>& allowedSites, const std::vector<std::pair<std::string, std::string>>& allowedFrames)
+{
+    // Third-party frames and scripts only: each site's own pages stay.
+    static constexpr std::string_view blocks[] = {
+        "||youtube.com/embed/$subdocument,third-party",
+        "||youtube-nocookie.com/embed/$subdocument,third-party",
+        "||player.vimeo.com/video/$subdocument,third-party",
+        "||platform.twitter.com/embed/$subdocument,third-party",
+        "||platform.twitter.com/widgets.js$script,third-party",
+        "||platform.x.com/widgets.js$script,third-party",
+        "||facebook.com/plugins/post.php$subdocument,third-party",
+        "||facebook.com/plugins/video.php$subdocument,third-party",
+        "||instagram.com/p/$subdocument,third-party",
+        "||instagram.com/reel/$subdocument,third-party",
+        "||instagram.com/embed.js$script,third-party",
+        "||tiktok.com/embed/$subdocument,third-party",
+        "||tiktok.com/player/$subdocument,third-party",
+        "||tiktok.com/embed.js$script,third-party",
+    };
+    std::string text = "! Title: Summit – Click to load embeds (#469)\n";
+    for (auto block : blocks)
+        text.append(block).append("\n");
+    // The placeholder's Load: that address, on that site.
+    for (const auto& [site, address] : allowedFrames) {
+        if (site.empty() || site.find_first_of("|,$#/ ") != std::string::npos || !EmbedAddressUsable(address))
+            continue;
+        text.append("@@|").append(address).append("|$subdocument,domain=").append(site).append("\n");
+    }
+    std::string domains;
+    for (const auto& site : allowedSites) {
+        if (site.empty() || site.find_first_of("|,$#/ ") != std::string::npos)
+            continue;
+        domains.append(domains.empty() ? "" : "|").append(site);
+    }
+    if (!domains.empty())
+        for (auto block : blocks)
+            text.append("@@").append(block).append(",domain=").append(domains).append("\n");
+    return text;
 }
 
 std::string CustomListName(std::string_view url)

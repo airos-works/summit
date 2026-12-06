@@ -81,6 +81,35 @@ When uBlock Origin is installed and enabled while the blocker is on, Summit
 says once that both are on and offers to turn its own blocker off ("Turn Off
 Summit's Blocker" / "Keep Both"). Both work together: a request either blocks.
 
+### Click to load embeds (#469)
+
+Preferences › Privacy › **Click to load embedded videos and posts** (on by
+default, with the blocker) stops other sites' embedded YouTube and Vimeo
+players and X/Twitter, Facebook, Instagram and TikTok posts and their embed
+scripts, which otherwise tell those companies (with their cookies) which
+pages the user reads, as Firefox's SmartBlock placeholders, DuckDuckGo's Click
+to Load and Brave's social embed switches do. In their place a placeholder
+names what it is and the site it would come from, with **Load** (this one;
+a YouTube player then comes from `youtube-nocookie.com`) and **Always for
+this site** (all of the site's embeds from now on; in a private window it
+loads the page's embeds and saves nothing). The shield panel's Forget this site's choices forgets it.
+
+- Rules: `contentblocker::EmbedRules()`, the generated list `summit-embeds`
+  (no file, no download) in the annoyance group: third-party frames and
+  scripts of those players and posts; the allowed sites (`embedSites` in
+  the blocker's `settings.json`) get `$domain=` exceptions, and a
+  placeholder's Load an exception for that one frame address on that site
+  until Summit quits (`AllowEmbedFrame`). The page's script waits for the
+  browser's answer, which comes once the converted list is in the engine
+  (`WaitForEmbedRules`), and only then gives the frame its address. (A
+  marker in the frame's address would not do: WebKit matches the rules
+  against the address without its fragment.)
+- Placeholders: `kEmbedsScript` (`src/ui/PageScripts.cpp`), in the top
+  document, in Summit's script world; it asks the browser (`summitEmbeds`)
+  whether the page's embeds are stopped (blocker on, switch on, site not
+  allowed, shields up) before it puts any placeholder up. Only clicks of the
+  user load (`isTrusted`).
+
 ## How it works
 
 | Part | Where |

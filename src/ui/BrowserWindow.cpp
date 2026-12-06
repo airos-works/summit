@@ -77,6 +77,7 @@
 #include <MessageRunner.h>
 #include <MessageFilter.h>
 #include <NodeInfo.h>
+#include <Mime.h>
 #include <OS.h>
 #include <Path.h>
 #include <PopUpMenu.h>
@@ -131,6 +132,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <thread>
 #include <utility>
 
@@ -535,6 +537,20 @@ public:
             kOpenOnionLocation);
         AddChild(fOnionLocation);
         fOnionLocation->Hide();
+        // What the page captures (#439), in red; paused in the field's ink.
+        // Each opens a menu to pause, stop or forget the site's answer.
+        auto capture = [this](const char* name, Icon icon, uint32 kind) {
+            auto* message = new BMessage(kCaptureIcon);
+            message->AddUInt32("kind", kind);
+            auto* button = new ToolButton(name, "", icon, 0);
+            button->SetMessage(message);
+            AddChild(button);
+            button->Hide();
+            return button;
+        };
+        fScreen = capture("capture-screen", Icon::Screen, BWebKitView::CAPTURE_SCREEN);
+        fMicrophone = capture("capture-microphone", Icon::Microphone, BWebKitView::CAPTURE_MICROPHONE);
+        fCamera = capture("capture-camera", Icon::Camera, BWebKitView::CAPTURE_CAMERA);
 #endif
     }
 
@@ -609,6 +625,25 @@ public:
         fCertificateShown = true;
         fCertificateVerified = true;
         SetButtonVisible(fCertificate, !fMobile);
+    }
+    // The capture icons (#439): on, paused for camera, microphone, screen.
+    void SetCapture(const std::array<std::pair<bool, bool>, 3>& state)
+    {
+        ToolButton* buttons[] = { fCamera, fMicrophone, fScreen };
+        static const char* names[] = { "camera", "microphone", "screen" };
+        for (size_t i = 0; i < 3; ++i) {
+            const auto [on, paused] = state[i];
+            fCaptureShown[i] = on;
+            buttons[i]->SetAlert(!paused);
+            buttons[i]->SetToolTip(on ? (std::string("This page is using your ") + names[i]
+                + (paused ? " (paused)" : "")).c_str() : nullptr);
+            SetButtonVisible(buttons[i], on && !fMobile);
+        }
+    }
+    ToolButton* CaptureButton(uint32 kind) const
+    {
+        return kind == BWebKitView::CAPTURE_CAMERA ? fCamera : kind == BWebKitView::CAPTURE_MICROPHONE ? fMicrophone
+            : kind == BWebKitView::CAPTURE_SCREEN ? fScreen : nullptr;
     }
     void SetFeed(bool visible, const std::string& tip)
     {
@@ -744,6 +779,9 @@ public:
         SetButtonVisible(fTranslate, fTranslateShown && !mobile);
         SetButtonVisible(fFeed, fFeedShown && !mobile);
         SetButtonVisible(fOnionLocation, fOnionLocationShown && !mobile);
+        SetButtonVisible(fCamera, fCaptureShown[0] && !mobile);
+        SetButtonVisible(fMicrophone, fCaptureShown[1] && !mobile);
+        SetButtonVisible(fScreen, fCaptureShown[2] && !mobile);
         ApplyMobileColors();
         InvalidateLayout();
         Invalidate();
@@ -831,7 +869,8 @@ public:
             return;
         }
         if (!HasButton(fShield) && !HasButton(fCertificate) && !HasButton(fReader) && !HasButton(fTranslate)
-            && !HasButton(fFeed) && !HasButton(fOnionLocation)) {
+            && !HasButton(fFeed) && !HasButton(fOnionLocation) && !HasButton(fCamera) && !HasButton(fMicrophone)
+            && !HasButton(fScreen)) {
             BTextControl::Draw(update);
             return;
         }
@@ -876,8 +915,15 @@ public:
             fCertificate->ResizeTo(width, fFullTextFrame.Height());
             text.left += width + 4;
         }
+        // The capture icons at the right end, as in Chrome and Safari.
+        for (ToolButton* button : { fCamera, fMicrophone, fScreen }) {
+            if (!HasButton(button)) continue;
+            button->MoveTo(text.right - width, fFullTextFrame.top);
+            button->ResizeTo(width, fFullTextFrame.Height());
+            text.right -= width + 2;
+        }
         if (HasButton(fReader)) {
-            fReader->MoveTo(fFullTextFrame.right - width, fFullTextFrame.top);
+            fReader->MoveTo(text.right - width, fFullTextFrame.top);
             fReader->ResizeTo(width, fFullTextFrame.Height());
             text.right -= width + 4;
         }
@@ -923,6 +969,10 @@ private:
     bool fFeedShown = false;
     ToolButton* fOnionLocation = nullptr;
     bool fOnionLocationShown = false;
+    ToolButton* fCamera = nullptr;
+    ToolButton* fMicrophone = nullptr;
+    ToolButton* fScreen = nullptr;
+    bool fCaptureShown[3] = {};
     BRect fFullTextFrame;
     bool fMobile = false;
     bool fEmphasized = false, fWasFocused = false;
@@ -4452,6 +4502,9 @@ void BrowserWindow::RefreshChrome()
     static_cast<AddressControl*>(fAddress)->SetReader(active && !active->processExited
         && active->loadError.empty() && (active->readerActive || active->readerAvailable),
         active && active->readerActive, active && !active->loading && !active->readerExtracting && !active->processExited);
+    static_cast<AddressControl*>(fAddress)->SetCapture({ std::pair { active && active->capturingCamera, active && active->cameraMuted },
+        std::pair { active && active->capturingMicrophone, active && active->microphoneMuted },
+        std::pair { active && active->capturingScreen, active && active->screenMuted } });
     const bool hasCertificate = active && !active->loading && !active->processExited && active->loadError.empty()
         && active->url == active->connectionCertificate.GetString("url", "")
         && active->connectionCertificate.HasString("sha256");
@@ -4492,6 +4545,7 @@ void BrowserWindow::RefreshChrome()
         labels.push_back({tab.id, tab.ShownTitle(), tab.loading, tab.errorView ? nullptr : fFavicons->Icon(tab.url),
             tab.capturingCamera || tab.capturingMicrophone || tab.capturingScreen});
         labels.back().url = tab.url;
+        labels.back().dialog = tab.dialogWaiting && tab.id != fSelected;
 #if SUMMIT_MODERN_WEBKIT
         labels.back().pinned = tab.pinned;
         labels.back().group = tab.group;
@@ -6367,6 +6421,18 @@ void BrowserWindow::MessageReceived(BMessage* message)
         case kNewTorCircuit: NewTorCircuit(*message); break;
         case kOpenOnionLocation: OpenOnionLocation(); break;
         case B_WEBKIT_ONION_LOCATION: OnionLocationReceived(*message); break;
+#ifdef B_WEBKIT_HAS_DIALOG_WAITING
+        case B_WEBKIT_DIALOG_WAITING: {
+            // A background tab with a dialog waiting is marked (#432).
+            BMessenger view;
+            if (message->FindMessenger("view", &view) != B_OK) break;
+            if (auto* tab = FindTab(view); tab && tab->dialogWaiting != message->GetBool("waiting", false)) {
+                tab->dialogWaiting = !tab->dialogWaiting;
+                RefreshChrome();
+            }
+            break;
+        }
+#endif
         case kTorStateChanged: TorStateChanged(*message); break;
         case kTorResized:
             fTorResizeTimer.reset();
@@ -7003,6 +7069,7 @@ void BrowserWindow::MessageReceived(BMessage* message)
             break;
         case kAutoFillAllowed: AutoFillAllowed(*message); break;
         case kCaptureControl: CaptureControl(*message); break;
+        case kCaptureIcon: CaptureIconMenu(*message); break;
         case kAutoFillSecretRead: AutoFillSecretRead(*message); break;
         case kAutoFillCardChecked: AutoFillCardChecked(*message); break;
         case kAutoFillBarAnswer: AutoFillBarAnswer(*message); break;
@@ -8370,6 +8437,50 @@ void BrowserWindow::RecordDownloadOrigin(const BMessage& finished, const std::st
         const BString referrer(plain(page).c_str());
         node.WriteAttrString("SUMMIT:referrer", &referrer);
     }
+    // Tracker shows a type's attributes that its file type lists (as
+    // columns, and in air/OS's details pane, which leaves out empty ones):
+    // the downloaded file's type lists the two, once (registrar calls, off
+    // the window's thread).
+    std::thread([path = std::string(path)] {
+        static std::mutex lock;
+        static std::set<std::string> done;
+        char type[B_MIME_TYPE_LENGTH] = {};
+        BNode file(path.c_str());
+        BNodeInfo info(&file);
+        if (file.InitCheck() != B_OK || info.InitCheck() != B_OK) return;
+        if (info.GetType(type) != B_OK || !*type) {
+            update_mime_info(path.c_str(), false, true, false);
+            if (info.GetType(type) != B_OK || !*type) return;
+        }
+        std::lock_guard guard(lock);
+        if (!done.insert(type).second) return;
+        BMimeType mime(type);
+        if (mime.InitCheck() != B_OK || !mime.IsInstalled() || !strcmp(type, B_FILE_MIME_TYPE)) return;
+        BMessage attributes;
+        if (mime.GetAttrInfo(&attributes) != B_OK) attributes.MakeEmpty();
+        for (int32 i = 0; const char* name = attributes.GetString("attr:name", i, nullptr); ++i)
+            if (!strcmp(name, "SUMMIT:origin")) return;
+        int32 count = 0;
+        type_code code;
+        attributes.GetInfo("attr:name", &code, &count);
+        // Each field is a column of the table; add to those every entry has.
+        auto complete = [&](const char* field) {
+            int32 have = 0;
+            return count == 0 || (attributes.GetInfo(field, &code, &have) == B_OK && have == count);
+        };
+        for (const auto& [name, label] : { std::pair { "SUMMIT:origin", "Downloaded from" }, std::pair { "SUMMIT:referrer", "Download page" } }) {
+            attributes.AddString("attr:name", name);
+            if (complete("attr:public_name")) attributes.AddString("attr:public_name", label);
+            if (complete("attr:type")) attributes.AddInt32("attr:type", B_STRING_TYPE);
+            if (complete("attr:viewable")) attributes.AddBool("attr:viewable", true);
+            if (complete("attr:editable")) attributes.AddBool("attr:editable", false);
+            if (complete("attr:extra")) attributes.AddBool("attr:extra", false);
+            if (complete("attr:alignment")) attributes.AddInt32("attr:alignment", B_ALIGN_LEFT);
+            if (complete("attr:width")) attributes.AddInt32("attr:width", 200);
+            ++count;
+        }
+        mime.SetAttrInfo(&attributes);
+    }).detach();
 }
 
 void BrowserWindow::DownloadFinishedForSave(const BMessage& message)
@@ -8652,6 +8763,7 @@ void BrowserWindow::WebKitStateChanged(const BMessage& message)
     else if (!tab->loading && wasLoading) tab->loadFinishedAt = system_time();
     message.FindBool("canGoBack", &tab->back);
     message.FindBool("canGoForward", &tab->forward);
+    const bool capturingBefore[] = { tab->capturingCamera, tab->capturingMicrophone, tab->capturingScreen };
     message.FindBool("capturingCamera", &tab->capturingCamera);
     message.FindBool("capturingMicrophone", &tab->capturingMicrophone);
     message.FindBool("capturingScreen", &tab->capturingScreen);
@@ -8664,10 +8776,14 @@ void BrowserWindow::WebKitStateChanged(const BMessage& message)
         const bool captures = tab->capturingCamera || tab->capturingMicrophone || tab->capturingScreen;
         const bool mutedChanged = mutedBefore[0] != tab->cameraMuted || mutedBefore[1] != tab->microphoneMuted
             || mutedBefore[2] != tab->screenMuted;
+        const bool kindsChanged = capturingBefore[0] != tab->capturingCamera || capturingBefore[1] != tab->capturingMicrophone
+            || capturingBefore[2] != tab->capturingScreen;
         if (captures != tab->captureShown || (captures && mutedChanged)) {
             tab->captureShown = captures;
             RefreshNoticeBar();
         }
+        // The address field's capture icons.
+        if (tab->id == fSelected && (kindsChanged || mutedChanged)) RefreshChrome();
     }
     const bool wasPlaying = tab->playingAudio;
     message.FindBool("playingAudio", &tab->playingAudio);

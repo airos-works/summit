@@ -976,4 +976,120 @@ document.addEventListener('keydown', (event) => {
   if (event.isTrusted && typedSinceCapture && event.key === 'Enter' && event.target instanceof HTMLInputElement) capture(event.target.form || document);
 }, true);
 })();)js";
+const char* const kEmbedsScript = R"js((() => {
+if (window.top !== window || window.__summitEmbeds) return;
+window.__summitEmbeds = true;
+const handlers = window.webkit && window.webkit.messageHandlers;
+const handler = handlers && handlers.summitEmbeds;
+if (!handler) return;
+const providers = [
+  [/^https?:\/\/([a-z0-9-]+\.)*(youtube\.com|youtube-nocookie\.com)\/embed\//i, 'YouTube video'],
+  [/^https?:\/\/player\.vimeo\.com\/video\//i, 'Vimeo video'],
+  [/^https?:\/\/platform\.(twitter|x)\.com\/embed\//i, 'Post on X'],
+  [/^https?:\/\/([a-z0-9-]+\.)*facebook\.com\/plugins\/(post|video)\.php/i, 'Facebook post'],
+  [/^https?:\/\/([a-z0-9-]+\.)*instagram\.com\/(p|reel)\//i, 'Instagram post'],
+  [/^https?:\/\/([a-z0-9-]+\.)*tiktok\.com\/(embed|player)\//i, 'TikTok video'],
+];
+// Placeholder -> its frame; frames with a placeholder, and the display each
+// had before (state of this world only: the page cannot reach it).
+const boxes = new Map();
+const handled = new WeakSet();
+const displays = new WeakMap();
+let on = null;
+const kindOf = (src) => { for (const [pattern, label] of providers) if (pattern.test(src)) return label; return null; };
+// Without the fragment: the browser lets exactly this address through.
+const loadURL = (src) => src.replace(/#.*$/, '').replace(/^(https?:\/\/)(www\.)?youtube\.com\/embed\//i, '$1www.youtube-nocookie.com/embed/');
+const loading = new WeakSet();
+const allowed = new WeakMap();
+// The browser answers once its exceptions are in force.
+const load = (targets, type) => {
+  targets = targets.filter((box) => boxes.has(box) && !loading.has(box));
+  if (!targets.length) return;
+  for (const box of targets) loading.add(box);
+  const urls = targets.map((box) => loadURL(boxes.get(box).src));
+  handler.postMessage(JSON.stringify({ type, frames: urls })).catch(() => '').then(() => {
+    targets.forEach((box, index) => {
+      const frame = boxes.get(box);
+      if (!frame) return;
+      boxes.delete(box);
+      frame.style.display = displays.has(frame) ? displays.get(frame) : '';
+      box.remove();
+      allowed.set(frame, urls[index]);
+      frame.src = urls[index];
+    });
+  });
+};
+const button = (text, action) => {
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.textContent = text;
+  b.style.cssText = 'all:initial;font:13px system-ui,sans-serif;color:#202124;background:#fff;border-radius:4px;padding:5px 12px;margin:0 4px;cursor:pointer';
+  b.addEventListener('click', (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.isTrusted) action();
+  }, true);
+  return b;
+};
+const placeholder = (frame, label) => {
+  if (handled.has(frame)) return;
+  handled.add(frame);
+  let host = '';
+  try { host = new URL(frame.src).hostname.replace(/^www\./, ''); } catch (error) { return; }
+  const width = frame.offsetWidth || parseInt(frame.getAttribute('width')) || 560;
+  const height = frame.offsetHeight || parseInt(frame.getAttribute('height')) || 315;
+  const box = document.createElement('div');
+  // WebKit collapses a frame whose load a rule blocked (display: none
+  // !important): that is not the page's own display.
+  const collapsed = frame.style.display === 'none' && frame.style.getPropertyPriority('display') === 'important';
+  if (!displays.has(frame)) displays.set(frame, collapsed ? '' : frame.style.display);
+  box.setAttribute('data-summit-embed', label);
+  box.style.cssText = 'all:initial;box-sizing:border-box;display:inline-flex;vertical-align:top;flex-direction:column;align-items:center;justify-content:center;'
+    + 'text-align:center;background:#2b2d31;color:#f1f1f1;font:14px system-ui,sans-serif;border-radius:8px;padding:12px;max-width:100%;overflow:hidden';
+  box.style.width = width + 'px';
+  box.style.height = Math.max(height, 120) + 'px';
+  const title = document.createElement('div');
+  title.textContent = label;
+  title.style.cssText = 'all:initial;font:bold 15px system-ui,sans-serif;color:#f1f1f1;margin-bottom:6px';
+  const note = document.createElement('div');
+  note.textContent = 'Summit stopped it loading: ' + host + ' would learn that you read this page.';
+  note.style.cssText = 'all:initial;font:12px system-ui,sans-serif;color:#c8c8c8;margin-bottom:10px;max-width:90%';
+  const row = document.createElement('div');
+  row.style.cssText = 'all:initial;display:flex;justify-content:center';
+  row.append(button('Load', () => load([box], 'load')), button('Always for this site', () => load([...boxes.keys()], 'always')));
+  box.append(title, note, row);
+  frame.style.display = 'none';
+  frame.parentNode.insertBefore(box, frame);
+  boxes.set(box, frame);
+};
+const scan = (root) => {
+  if (on !== true) return;
+  const frames = root.tagName === 'IFRAME' ? [root] : root.querySelectorAll ? root.querySelectorAll('iframe') : [];
+  for (const frame of frames) {
+    const label = frame.src && frame.parentNode && kindOf(frame.src);
+    if (label) placeholder(frame, label);
+  }
+};
+const observer = new MutationObserver((records) => {
+  for (const record of records) {
+    if (record.type === 'attributes') {
+      // A frame given another address by the page: a placeholder again
+      // (not when Load gave it its address).
+      const frame = record.target;
+      if (frame.src === allowed.get(frame)) continue;
+      if (handled.has(frame) && ![...boxes.values()].includes(frame)) handled.delete(frame);
+      scan(frame);
+      continue;
+    }
+    for (const node of record.addedNodes) if (node.nodeType === 1) scan(node);
+  }
+});
+handler.postMessage(JSON.stringify({ type: 'state' })).then((reply) => {
+  on = reply === 'on';
+  if (!on) return;
+  observer.observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ['src'] });
+  scan(document);
+}).catch(() => {});
+})();)js";
+
 }

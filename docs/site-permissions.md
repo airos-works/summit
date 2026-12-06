@@ -174,4 +174,10 @@ Checked on the X399 on 2 October 2026:
 - Full screen names the site (origin without user name) for 4 s when it
   starts, and again at the first key press in full screen; pointer lock in full
   screen says the pointer is hidden and how to get it back.
-- Not done: icons in the address field and in the Deskbar for what is in use.
+- Icons at the right end of the address field show what the tab uses: a
+  camera, a microphone, a screen, red while live and in the field's ink while
+  paused. Each opens a menu: **Pause**/**Resume**, **Stop** (**Stop Sharing**)
+  for that one only, and for the camera and microphone **Always Ask on This
+  Site** (forgets the site's remembered answer; not in private windows).
+- Not done: a Deskbar indicator for what is in use while the window is
+  hidden (air/OS has no tray API for it yet).

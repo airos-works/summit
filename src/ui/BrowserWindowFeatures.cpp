@@ -4,6 +4,7 @@
 // pop-ups (#73), app links from redirects (#64), Picture in Picture (#74),
 // spelling (#66), saved passwords (#67) and printing (#65).
 #include "BrowserWindow.h"
+#include "core/ContentBlockerService.h"
 #include "core/ExtensionPrivacy.h"
 #include "core/LinkPrivacy.h"
 #include "core/PasswordHealth.h"
@@ -40,6 +41,7 @@
 #include <LayoutBuilder.h>
 #include <MenuBar.h>
 #include <MenuItem.h>
+#include <PopUpMenu.h>
 #include <NodeInfo.h>
 #include <Path.h>
 #include <Roster.h>
@@ -217,6 +219,9 @@ void BrowserWindow::AddPageScripts(BWebKitView* view)
     // An https page's form sent to http asks first (#415).
     view->AddScriptMessageHandler("summitForms", BMessenger(this), true);
     view->AddUserScript(kInsecureFormScript, true, false, true);
+    // Click to load embedded players and posts (#469).
+    view->AddScriptMessageHandler("summitEmbeds", BMessenger(this), true);
+    view->AddUserScript(kEmbedsScript, true, false, true);
     // AutoFill (#149): private windows fill from what was saved, but never
     // save (BrowserWindowAutoFill.cpp). The same script remembers and offers
     // form history; each is turned off on its own there.
@@ -271,6 +276,38 @@ void BrowserWindow::PageScriptMessage(BMessage& message)
             RefreshNoticeBar();
             return;
         }
+    } else if (tab && name == "summitEmbeds") {
+        // Click to load (#469): whether the blocker stops this page's
+        // embeds; a placeholder's Load (that frame address, until quit) and
+        // "Always for this site" (saved; in a private window it acts as
+        // Load for the page's embeds). The page goes ahead once the engine
+        // has the exceptions.
+        const std::string site = ShieldSite(*tab);
+        auto& blocker = ContentBlockerService::Shared();
+        const std::string type = text("type");
+        if ((type == "load" || type == "always") && mainFrame && OriginOf(tab->url) == origin && !site.empty()) {
+            bool changed = false;
+            if (type == "always" && !fPrivate) {
+                blocker.SetEmbedsAllowed(site, true);
+                std::fprintf(stderr, "Summit: embeds always load on %s\n", site.c_str());
+                changed = true;
+            }
+            if (body.contains("frames") && body["frames"].is_array()) {
+                size_t count = 0;
+                for (const auto& frame : body["frames"])
+                    if (frame.is_string() && count++ < 50) changed = blocker.AllowEmbedFrame(site, frame.get<std::string>()) || changed;
+            }
+            if (token) {
+                std::thread([token, changed] {
+                    const bool applied = changed && ContentBlockerService::Shared().WaitForEmbedRules(std::chrono::seconds(15));
+                    BWebKitView::ReplyToScriptMessage(token, applied ? "ok" : "no");
+                }).detach();
+            }
+            return;
+        }
+        const bool on = mainFrame && !site.empty() && blocker.CurrentLevel() != contentblocker::Level::Off && blocker.SwitchOn("embeds")
+            && !blocker.EmbedsAllowed(site) && !ShieldChoicesFor(site).shields.off;
+        reply = on ? "on" : "off";
     } else if (tab && name == "summitPopups") {
         // The page's own world posts this, so it is taken as a request only:
         // from the tab's top document, for a web address, and opened later
@@ -331,13 +368,23 @@ void BrowserWindow::PageScriptMessage(BMessage& message)
                     if (!known) {
                         const std::string here = RegistrableDomain(origin);
                         std::vector<std::string> sites;
-                        for (auto& account : PasswordStore::Accounts()) {
+                        auto accounts = PasswordStore::Accounts();
+                        bool anyLocked = false;
+                        for (auto& account : accounts) {
+                            anyLocked |= account.locked;
                             if (!account.locked && account.password == password) {
                                 const std::string site = RegistrableDomain(account.origin);
                                 if (!site.empty() && site != here) sites.push_back(site);
                             }
-                            std::fill(account.password.begin(), account.password.end(), '\0');
                         }
+                        // A locked vault (#420): the accounts' reuse hints
+                        // say which may have this password (#423).
+                        if (anyLocked) {
+                            for (const auto& candidate : PasswordStore::ReuseCandidates(password))
+                                if (const std::string site = RegistrableDomain(candidate); !site.empty() && site != here) sites.push_back(site);
+                        } else
+                            PasswordStore::NoteReuseHints(accounts);
+                        for (auto& account : accounts) std::fill(account.password.begin(), account.password.end(), '\0');
                         if (!sites.empty()) reusedFor = LookAlikeOf(linkprivacy::HostOf(origin), sites);
                     }
                     BMessage checked(kPasswordChecked);
@@ -861,18 +908,76 @@ void BrowserWindow::CaptureControl(const BMessage& message)
     if (tab->capturingCamera) kinds |= BWebKitView::CAPTURE_CAMERA;
     if (tab->capturingMicrophone) kinds |= BWebKitView::CAPTURE_MICROPHONE;
     if (tab->capturingScreen) kinds |= BWebKitView::CAPTURE_SCREEN;
+    // The address field's menu acts on one kind (#439).
+    if (uint32 only = 0; message.FindUInt32("kinds", &only) == B_OK) kinds &= only;
     if (action == "show") SelectTab(tab->id);
     else if (action == "stop") tab->view->StopCapture(kinds);
     else if (action == "pause" || action == "resume") {
         const bool pause = action == "pause";
         tab->view->SetCaptureMuted(kinds, pause);
         // The bar says so now; the engine's state confirms it.
-        if (tab->capturingCamera) tab->cameraMuted = pause;
-        if (tab->capturingMicrophone) tab->microphoneMuted = pause;
-        if (tab->capturingScreen) tab->screenMuted = pause;
+        if (kinds & BWebKitView::CAPTURE_CAMERA) tab->cameraMuted = pause;
+        if (kinds & BWebKitView::CAPTURE_MICROPHONE) tab->microphoneMuted = pause;
+        if (kinds & BWebKitView::CAPTURE_SCREEN) tab->screenMuted = pause;
         RefreshNoticeBar();
+        if (tab->id == fSelected) RefreshChrome();
+    } else if (action == "forget" && !fPrivate) {
+        // Ask again next time: the site's remembered camera or microphone
+        // answer is forgotten (a shared screen is asked for every time).
+        const std::string& url = tab->url;
+        const size_t scheme = url.find("://");
+        const std::string origin = scheme == std::string::npos ? std::string()
+            : url.substr(0, url.find_first_of("/?#", scheme + 3));
+        for (const auto& [kind, name] : { std::pair { BWebKitView::CAPTURE_CAMERA, "camera" },
+                 std::pair { BWebKitView::CAPTURE_MICROPHONE, "microphone" } }) {
+            if (!(kinds & kind) || origin.empty()) continue;
+            BMessage change(kSitePermissionChange);
+            change.AddString("permission", name);
+            change.AddString("origin", origin.c_str());
+            change.AddInt32("state", -1);
+            be_app->PostMessage(&change);
+        }
     }
     std::fprintf(stderr, "Summit: capture %s (kinds %u)\n", action.c_str(), static_cast<unsigned>(kinds));
+}
+
+// An address field capture icon's menu (#439).
+void BrowserWindow::CaptureIconMenu(const BMessage& message)
+{
+    Tab* tab = ActiveTab();
+    const uint32 kind = message.GetUInt32("kind", 0);
+    auto* button = static_cast<ToolButton*>(nullptr);
+    if (BView* view = nullptr; message.FindPointer("source", reinterpret_cast<void**>(&view)) == B_OK)
+        button = dynamic_cast<ToolButton*>(view);
+    if (!tab || !button) return;
+    const bool on = kind == BWebKitView::CAPTURE_CAMERA ? tab->capturingCamera
+        : kind == BWebKitView::CAPTURE_MICROPHONE ? tab->capturingMicrophone : tab->capturingScreen;
+    if (!on) return;
+    const bool paused = kind == BWebKitView::CAPTURE_CAMERA ? tab->cameraMuted
+        : kind == BWebKitView::CAPTURE_MICROPHONE ? tab->microphoneMuted : tab->screenMuted;
+    const char* name = kind == BWebKitView::CAPTURE_CAMERA ? "camera" : kind == BWebKitView::CAPTURE_MICROPHONE ? "microphone" : "screen";
+    auto action = [&](const char* what) {
+        auto* item = new BMessage(kCaptureControl);
+        item->AddInt64("tab", tab->id);
+        item->AddString("action", what);
+        item->AddUInt32("kinds", kind);
+        return item;
+    };
+    auto* menu = new BPopUpMenu("capture", false, false);
+    auto* title = new BMenuItem((DisplayText(HostOf(tab->url), 60) + " is using your " + name + (paused ? " (paused)" : "")).c_str(), nullptr);
+    title->SetEnabled(false);
+    menu->AddItem(title);
+    menu->AddSeparatorItem();
+    menu->AddItem(new BMenuItem(paused ? "Resume" : "Pause", action(paused ? "resume" : "pause")));
+    menu->AddItem(new BMenuItem(kind == BWebKitView::CAPTURE_SCREEN ? "Stop Sharing" : "Stop", action("stop")));
+    if (kind != BWebKitView::CAPTURE_SCREEN && !fPrivate) {
+        menu->AddSeparatorItem();
+        menu->AddItem(new BMenuItem("Always Ask on This Site", action("forget")));
+    }
+    menu->SetTargetForItems(this);
+    const BRect frame = button->ConvertToScreen(button->Bounds());
+    menu->SetAsyncAutoDestruct(true);
+    menu->Go(frame.LeftBottom() + BPoint(0, 2), true, false, frame, true);
 }
 
 void BrowserWindow::SchemeOpenRequested(const BMessage& message, Tab& tab)

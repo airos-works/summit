@@ -297,6 +297,23 @@ int main(int argc, char** argv)
     }
     // Page exceptions.
     {
+        // Click to load (#469): the blocks, an allowed site, and one frame
+        // a placeholder's Load let through on its site.
+        const std::string embeds = EmbedRules({ "allowed.example" },
+            { { "news.example", "https://www.youtube-nocookie.com/embed/abc?start=5" }, { "news.example", "https://x.example/a|b" } });
+        Expect(embeds.find("@@|https://www.youtube-nocookie.com/embed/abc?start=5|$subdocument,domain=news.example\n") != std::string::npos,
+            "embed frame exception: " + embeds);
+        Expect(embeds.find("x.example") == std::string::npos, "no exception for an address with filter syntax");
+        Expect(!EmbedAddressUsable("javascript:alert(1)") && !EmbedAddressUsable("https://a.example/#x") && EmbedAddressUsable("https://a.example/p?q=1"),
+            "embed addresses");
+        Converted embedRules = Convert({ embeds }, Standard());
+        Expect(embedRules.network.size() == 1, "embed rules convert");
+        const std::string& embedJson = embedRules.network.at(0).json;
+        Expect(embedJson.find("if-domain\":[\"*news.example\"]") != std::string::npos && embedJson.find("*allowed.example") != std::string::npos,
+            "embed exceptions: " + embedJson);
+        const auto frameRule = One("@@|https://www.youtube-nocookie.com/embed/abc?start=5|$subdocument,domain=news.example", Standard());
+        Expect(Matches(frameRule, "https://www.youtube-nocookie.com/embed/abc?start=5") && !Matches(frameRule, "https://www.youtube-nocookie.com/embed/abcd?start=5"),
+            "embed frame exception matches that address only: " + frameRule.dump());
         const auto rules = ConvertRule("@@||example.com^$document", Standard());
         Expect(rules.size() == 2, "a page exception goes to both lists");
         const json page = json::parse(rules[0]);

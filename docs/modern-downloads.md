@@ -188,11 +188,18 @@ each run. Exact results are recorded in [STATUS.md](STATUS.md).
 - Opening a downloaded program, script, package or document with macros
   (`RiskyToOpen` in `src/core/DownloadText.cpp`) from the downloads panel asks
   first and names the site it came from.
-- Where a file came from: the attributes `SUMMIT:origin` (the page) and
-  `SUMMIT:referrer` (the address of the file), without query, fragment or user
+- Where a file came from: the attributes `SUMMIT:origin` (the address of the
+  file) and `SUMMIT:referrer` (the page), without query, fragment or user
   name, as macOS's quarantine and Windows' zone identifier record it. Not in
   private windows; Preferences › Browsing › Downloads › "Remember where
-  downloaded files came from" turns it off.
+  downloaded files came from" turns it off. The file's type lists them in its
+  attribute information ("Downloaded from", "Download page"), so Tracker
+  offers them as columns and air/OS's details pane shows them for files that
+  have them.
+- Downloads a page starts itself (`<a download>` to a `blob:` or `data:`
+  address) are held like others: the engine names the page they came from
+  (`DownloadProxy::originatingPage`). A held `blob:` download can be let
+  through only while the page still has its blob.
 - File names: bidirectional controls (U+202E and the others, which make
   "report‮fdp.exe" show as "reportexe.pdf"), a leading dot and trailing
   dots or spaces are removed (`DownloadFilenameHaiku.h`).

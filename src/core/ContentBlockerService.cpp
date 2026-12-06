@@ -223,7 +223,8 @@ std::vector<ContentBlockerService::ListState> ContentBlockerService::Lists() con
         }
         std::error_code code;
         const bool downloaded = std::filesystem::exists(fDirectory / "Lists" / (name + ".txt"), code);
-        state.source = downloaded ? (state.list.urls.empty() ? "file" : "downloaded") : state.list.bundled ? "built-in" : "none";
+        state.source = state.list.generated ? "built-in" : downloaded ? (state.list.urls.empty() ? "file" : "downloaded")
+            : state.list.bundled ? "built-in" : "none";
         if (auto rules = fListRules.find(name); rules != fListRules.end() && state.enabled) state.rules = rules->second;
     };
     for (const auto& list : contentblocker::Catalogue()) {
@@ -446,6 +447,57 @@ void ContentBlockerService::SetSwitch(const std::string& name, bool on)
     for (const auto* list : contentblocker::ListsForSwitch(name)) SetListEnabled(list->name, on);
 }
 
+std::vector<std::string> ContentBlockerService::EmbedSites() const
+{
+    std::lock_guard lock(fMutex);
+    return { fEmbedSites.begin(), fEmbedSites.end() };
+}
+
+bool ContentBlockerService::EmbedsAllowed(const std::string& site) const
+{
+    std::lock_guard lock(fMutex);
+    return fEmbedSites.contains(site);
+}
+
+void ContentBlockerService::SetEmbedsAllowed(const std::string& site, bool allowed)
+{
+    if (site.empty() || site.size() > 253 || site.find_first_of("|,$#/ \n") != std::string::npos) return;
+    {
+        std::lock_guard lock(fMutex);
+        // "Always Ask" forgets this session's single frames too.
+        const size_t frames = allowed ? 0 : std::erase_if(fEmbedFrames, [&](const auto& frame) { return frame.first == site; });
+        const bool changed = allowed ? fEmbedSites.insert(site).second : fEmbedSites.erase(site) > 0;
+        if (!changed && !frames) return;
+        if (changed) SaveSettings();
+        ++fEmbedChanges;
+        fListsChanged = true;
+    }
+    fWake.notify_all();
+}
+
+bool ContentBlockerService::AllowEmbedFrame(const std::string& site, const std::string& address)
+{
+    if (site.empty() || site.size() > 253 || site.find_first_of("|,$#/ \n") != std::string::npos
+        || !contentblocker::EmbedAddressUsable(address))
+        return false;
+    {
+        std::lock_guard lock(fMutex);
+        if (fEmbedFrames.size() >= 1000) fEmbedFrames.clear();
+        if (!fEmbedFrames.emplace(site, address).second) return true;
+        ++fEmbedChanges;
+        fListsChanged = true;
+    }
+    fWake.notify_all();
+    return true;
+}
+
+bool ContentBlockerService::WaitForEmbedRules(std::chrono::milliseconds timeout)
+{
+    std::unique_lock lock(fMutex);
+    const uint64_t wanted = fEmbedChanges;
+    return fWake.wait_for(lock, timeout, [&] { return fStopping || fEmbedApplied >= wanted; }) && !fStopping;
+}
+
 std::vector<FilterList> ContentBlockerService::RegionalOffer() const
 {
     std::lock_guard lock(fMutex);
@@ -614,6 +666,9 @@ void ContentBlockerService::LoadSettings()
     if (const auto choices = settings.find("choices"); choices != settings.end() && choices->is_object())
         for (const auto& [name, enabled] : choices->items())
             if (enabled.is_boolean() && contentblocker::FindList(name)) fChoices[name] = enabled;
+    if (const auto embeds = settings.find("embedSites"); embeds != settings.end() && embeds->is_array())
+        for (const auto& site : *embeds)
+            if (site.is_string() && fEmbedSites.size() < 10000) fEmbedSites.insert(site.get<std::string>());
     if (const auto custom = settings.find("custom"); custom != settings.end() && custom->is_array()) {
         for (const auto& item : *custom) {
             if (!item.is_object()) continue;
@@ -654,13 +709,20 @@ void ContentBlockerService::SaveSettings()
         custom.push_back({ { "name", list.name }, { "title", list.title }, { "url", list.url }, { "enabled", list.enabled }, { "file", list.file } });
     const json settings = { { "version", 2 }, { "lastCheck", fLastCheck }, { "lastError", fError }, { "lists", lists }, { "groups", groups },
         { "choices", choices }, { "custom", custom }, { "regionalAnswered", fRegionalAnswered }, { "convertSeconds", fConvertSeconds },
-        { "compileSeconds", fCompileSeconds } };
+        { "compileSeconds", fCompileSeconds }, { "embedSites", fEmbedSites } };
     WriteFile(fDirectory / "settings.json", settings.dump(2) + "\n");
 }
 
 std::string ContentBlockerService::ListText(const FilterList& list, std::string& source) const
 {
     std::string text;
+    // Summit's own (#469): made from the sites allowed.
+    if (list.generated) {
+        source = "built-in";
+        return list.name == contentblocker::kEmbedsList
+            ? contentblocker::EmbedRules({ fEmbedSites.begin(), fEmbedSites.end() }, { fEmbedFrames.begin(), fEmbedFrames.end() })
+            : std::string();
+    }
     // SUMMIT_CONTENT_BLOCKER_LISTS=folder: lists from there (tests).
     if (const char* folder = std::getenv("SUMMIT_CONTENT_BLOCKER_LISTS"); folder && *folder) {
         if (ReadFile(std::filesystem::path(folder) / (list.name + ".txt"), text)) {
@@ -872,6 +934,7 @@ bool ContentBlockerService::RebuildGroup(std::unique_lock<std::mutex>& lock, con
 bool ContentBlockerService::Rebuild(std::unique_lock<std::mutex>& lock)
 {
     fListsChanged = false;
+    const uint64_t embedChanges = fEmbedChanges;
     const std::vector<FilterList> enabled = EnabledLists();
     bool succeeded = true;
     fConvertSeconds = fCompileSeconds = 0;
@@ -887,6 +950,10 @@ bool ContentBlockerService::Rebuild(std::unique_lock<std::mutex>& lock)
         if (!RebuildGroup(lock, contentblocker::GroupPrefix(spec.group), lists, spec.group == Group::Main, options, pageExceptions))
             succeeded = false;
     }
+    // Compiled lists are in the pages before the compile answers: a
+    // placeholder's Load may go ahead now.
+    fEmbedApplied = std::max(fEmbedApplied, embedChanges);
+    fWake.notify_all();
     if (succeeded) fError.clear();
     SaveSettings();
     IndexLists(lock);

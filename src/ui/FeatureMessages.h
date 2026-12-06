@@ -195,6 +195,12 @@ constexpr uint32 kAutoFillAllowed = 'afal';
 // The capture bar's buttons (#439): "tab", "action" (stop, pause, resume,
 // show).
 constexpr uint32 kCaptureControl = 'cpct';
+// An address field capture icon was clicked (#439): "kind" (BWebKitView::
+// CAPTURE_*); the window shows its menu (pause, stop, always ask). The
+// capture bar and that menu send kCaptureControl, with "kinds" (uint32) to
+// act on some of the tab's captures only and action "forget" to forget the
+// site's answer for them.
+constexpr uint32 kCaptureIcon = 'cpic';
 constexpr uint32 kAutoFillSecretRead = 'afsr';
 constexpr uint32 kAutoFillSaved = 'afsv';
 // To the list window: its rows now ("label" and "detail", repeated), as

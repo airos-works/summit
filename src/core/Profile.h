@@ -355,6 +355,11 @@ struct Profile {
     // Lock private and Tor windows after this many minutes without input
     // (#430); 0: never (Window › Lock Private Windows still does).
     int lockPrivateWindowsMinutes = 0;
+    // Also lock them when the screen saver starts (#430).
+    bool lockPrivateWindowsOnScreenSaver = true;
+    // Close private and Tor windows after this many minutes without input
+    // (#430); 0: never.
+    int closePrivateWindowsMinutes = 0;
     // Preferences › History and Data › When Summit quits, clear (#328):
     // "history", "cache", "cookies" (and site data), "downloads". Sites kept
     // (SiteShields::keepSignedIn) keep their cookies and data.

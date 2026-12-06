@@ -250,6 +250,23 @@ const char* GroupPrefix(Group);
 // answered. Empty for most groups.
 std::string_view SummitRules(std::string_view groupPrefix);
 
+// Click to load (#469): the list "summit-embeds" (Preferences › Privacy ›
+// "Click to load embedded videos and posts", on by default) blocks the
+// players and posts of YouTube, Vimeo, X/Twitter, Facebook, Instagram and
+// TikTok embedded in other sites, as Firefox's SmartBlock placeholders and
+// DuckDuckGo's Click to Load do; the page script (PageScripts.h,
+// kEmbedsScript) puts a placeholder in their place. The sites the user
+// allowed ("Always for this site") get exceptions, and so does each frame
+// address a placeholder's Load let through on its site (site, address).
+// (A marker in the frame's address cannot do it: WebKit matches the rules
+// against the address without its fragment.)
+constexpr std::string_view kEmbedsList = "summit-embeds";
+std::string EmbedRules(const std::vector<std::string>& allowedSites,
+    const std::vector<std::pair<std::string, std::string>>& allowedFrames = { });
+// Whether address can be an exception of its own (EmbedRules): a web
+// address without the characters filter rules give a meaning.
+bool EmbedAddressUsable(std::string_view address);
+
 // A filter list Summit knows. Copies of the lists that are on by default
 // come with Summit (resources/content-blocker/NAME.txt), so that blocking
 // works offline from the first start; the updater downloads newer ones.
@@ -266,6 +283,8 @@ struct FilterList {
     bool bundled = false;
     // May use uBlock Origin's trusted scriptlets (uBlock Origin's own lists).
     bool trusted = false;
+    // Summit's own rules, made in code (EmbedRules): no copy, no download.
+    bool generated = false;
     std::string homepage;
     // Regional lists: the languages (ISO 639-1) it is for.
     std::vector<std::string> languages;

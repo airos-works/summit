@@ -1,6 +1,12 @@
 #include "PasswordStore.h"
 #include "SecretVault.h"
 #include <openssl/crypto.h>
+#include <openssl/evp.h>
+#include <openssl/rand.h>
+#include <map>
+#include <mutex>
+#include <optional>
+#include <set>
 #include <Key.h>
 #include <KeyStore.h>
 #include <DataIO.h>
@@ -39,6 +45,77 @@ std::string Field(const std::string& value)
         quoted += character;
     }
     return quoted + "\"";
+}
+
+// Reuse hints (#423): for each saved account, 20 bits of a salted, slow hash
+// of its password, kept beside the accounts (generic key "summit-reuse") so
+// that a saved password typed on a look-alike site is noticed while the vault
+// is locked. 20 bits say "maybe the same" for the warning and nothing useful
+// to someone with the key store: about a million other passwords share each
+// hint. Updated whenever passwords are saved, removed or read in the clear.
+constexpr const char* kReuseKey = "summit-reuse";
+constexpr uint32 kHintMask = (1u << 20) - 1;
+std::mutex gHintLock;
+
+struct Hints {
+    std::string salt;
+    std::map<std::pair<std::string, std::string>, uint32> entries;
+};
+
+Hints ReadHints()
+{
+    Hints hints;
+    BKeyStore store;
+    BKey key;
+    BMessage record;
+    if (store.GetKey(kKeyring, B_KEY_TYPE_GENERIC, kReuseKey, key) == B_OK && key.Data()) {
+        BMemoryIO input(key.Data(), key.DataLength());
+        if (record.Unflatten(&input) == B_OK) {
+            hints.salt = record.GetString("salt", "");
+            const char* origin = nullptr;
+            for (int32 i = 0; record.FindString("origin", i, &origin) == B_OK; ++i)
+                hints.entries[{origin, record.GetString("username", i, "")}] = record.GetUInt32("hint", i, 0) & kHintMask;
+        }
+    }
+    if (hints.salt.size() != 32) {
+        unsigned char salt[16];
+        if (RAND_bytes(salt, sizeof(salt)) == 1) {
+            static const char* digits = "0123456789abcdef";
+            hints.salt.clear();
+            for (unsigned char byte : salt) { hints.salt += digits[byte >> 4]; hints.salt += digits[byte & 15]; }
+        }
+        hints.entries.clear();
+    }
+    return hints;
+}
+
+void WriteHints(const Hints& hints)
+{
+    BMessage record;
+    record.AddString("salt", hints.salt.c_str());
+    for (const auto& [account, hint] : hints.entries) {
+        record.AddString("origin", account.first.c_str());
+        record.AddString("username", account.second.c_str());
+        record.AddUInt32("hint", hint);
+    }
+    BMallocIO flat;
+    if (record.Flatten(&flat) != B_OK) return;
+    BKey key(B_KEY_PURPOSE_GENERIC, kReuseKey, nullptr, static_cast<const uint8*>(flat.Buffer()), flat.BufferLength());
+    BKeyStore store;
+    store.AddKeyring(kKeyring);
+    BKey old;
+    if (store.GetKey(kKeyring, B_KEY_TYPE_GENERIC, kReuseKey, old) == B_OK) store.RemoveKey(kKeyring, old);
+    store.AddKey(kKeyring, key);
+}
+
+std::optional<uint32> Hint(const std::string& password, const std::string& salt)
+{
+    if (salt.empty()) return std::nullopt;
+    unsigned char out[4];
+    if (PKCS5_PBKDF2_HMAC(password.data(), static_cast<int>(password.size()), reinterpret_cast<const unsigned char*>(salt.data()),
+            static_cast<int>(salt.size()), 20000, EVP_sha256(), sizeof(out), out) != 1)
+        return std::nullopt;
+    return ((uint32(out[0]) << 16) | (uint32(out[1]) << 8) | out[2]) & kHintMask;
 }
 
 std::vector<std::vector<std::string>> ParseCSV(const std::string& text)
@@ -106,7 +183,47 @@ std::string Save(const std::string& origin, const std::string& username, const s
     Remove(origin, username);
     BPasswordKey key(sealed.c_str(), B_KEY_PURPOSE_WEB, origin.c_str(), username.c_str());
     const status_t status = store.AddKey(kKeyring, key);
+    if (status == B_OK) {
+        std::lock_guard guard(gHintLock);
+        Hints hints = ReadHints();
+        if (auto hint = Hint(password, hints.salt)) {
+            hints.entries[{origin, username}] = *hint;
+            WriteHints(hints);
+        }
+    }
     return status == B_OK ? std::string() : std::string(strerror(status));
+}
+
+std::vector<std::string> ReuseCandidates(const std::string& password)
+{
+    std::vector<std::string> origins;
+    std::lock_guard guard(gHintLock);
+    Hints hints = ReadHints();
+    const auto hint = Hint(password, hints.salt);
+    if (!hint) return origins;
+    for (const auto& [account, value] : hints.entries)
+        if (value == *hint) origins.push_back(account.first);
+    return origins;
+}
+
+void NoteReuseHints(const std::vector<SavedAccount>& accounts)
+{
+    std::lock_guard guard(gHintLock);
+    Hints hints = ReadHints();
+    bool changed = false;
+    std::set<std::pair<std::string, std::string>> present;
+    for (const auto& account : accounts) {
+        present.insert({account.origin, account.username});
+        if (account.locked || account.password.empty() || hints.entries.contains({account.origin, account.username})) continue;
+        if (auto hint = Hint(account.password, hints.salt)) {
+            hints.entries[{account.origin, account.username}] = *hint;
+            changed = true;
+        }
+    }
+    // A key store that could not be read lists nothing: keep the hints then.
+    if (!accounts.empty())
+        changed |= std::erase_if(hints.entries, [&](const auto& entry) { return !present.contains(entry.first); }) > 0;
+    if (changed) WriteHints(hints);
 }
 
 bool Remove(const std::string& origin, const std::string& username)
@@ -114,7 +231,11 @@ bool Remove(const std::string& origin, const std::string& username)
     BKeyStore store;
     BPasswordKey key;
     if (store.GetKey(kKeyring, B_KEY_TYPE_PASSWORD, origin.c_str(), username.c_str(), false, key) != B_OK) return false;
-    return store.RemoveKey(kKeyring, key) == B_OK;
+    if (store.RemoveKey(kKeyring, key) != B_OK) return false;
+    std::lock_guard guard(gHintLock);
+    Hints hints = ReadHints();
+    if (hints.entries.erase({origin, username})) WriteHints(hints);
+    return true;
 }
 
 size_t SealLegacy()

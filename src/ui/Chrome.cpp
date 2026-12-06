@@ -243,6 +243,8 @@ void ToolButton::Draw(BRect update)
             ink = dark ? rgb_color{255, 208, 112, 255} : rgb_color{151, 96, 0, 255};
         else if (fIcon == Icon::ReaderActive || fIcon == Icon::TranslateActive)
             ink = dark ? rgb_color{131, 222, 191, 255} : rgb_color{30, 111, 85, 255};
+        else if (fAlert)
+            ink = dark ? rgb_color{255, 120, 110, 255} : rgb_color{200, 32, 32, 255};
     }
     UpdateIconBitmap(ink);
     if (fBitmap) {
@@ -326,6 +328,17 @@ void ToolButton::Draw(BRect update)
             StrokeEllipse(BPoint(c.x, c.y + 1), 4, 4);
             FillEllipse(BPoint(c.x, c.y + 1), 1.5f, 1.5f);
             line(0, -6, 3, -9); break;
+        case Icon::Screen:
+            // A display on its stand.
+            StrokeRoundRect(BRect(c.x - 8, c.y - 7, c.x + 8, c.y + 4), 1.5f, 1.5f);
+            line(0, 4, 0, 7); line(-4, 7, 4, 7); break;
+        case Icon::Camera:
+            StrokeRoundRect(BRect(c.x - 8, c.y - 5, c.x + 3, c.y + 5), 2, 2);
+            line(3, -1, 8, -4); line(8, -4, 8, 4); line(8, 4, 3, 1); break;
+        case Icon::Microphone:
+            StrokeRoundRect(BRect(c.x - 3, c.y - 8, c.x + 3, c.y + 2), 3, 3);
+            StrokeArc(BRect(c.x - 6, c.y - 4, c.x + 6, c.y + 5), 180, 180);
+            line(0, 5, 0, 8); line(-3, 8, 3, 8); break;
     }
     SetPenSize(1);
     SetDrawingMode(B_OP_COPY);
@@ -1323,6 +1336,11 @@ void TabStrip::DrawHaiku(BRect update)
             SetHighColor(214, 40, 40);
             FillEllipse(icon + BPoint(15, 1), 3, 3);
         }
+        if (fTabs[i].dialog) {
+            // The page waits with a dialog: an amber dot on the lower left.
+            SetHighColor(232, 150, 20);
+            FillEllipse(icon + BPoint(1, 15), 3, 3);
+        }
         DrawAudio(AudioRect(i), fTabs[i].audio, selected ? text : Mix(text, base, 0.25f));
         if (pinned) continue;
         BString title(fTabs[i].title.empty() ? "New Tab" : fTabs[i].title.c_str());
@@ -1408,6 +1426,12 @@ void TabStrip::DrawSafari(BRect)
             // Camera, microphone or screen in use: a red dot on the other corner.
             SetHighColor(214, 40, 40);
             FillEllipse(icon + BPoint(15, 1), 3, 3);
+            SetHighColor(selected ? selectedText : otherText);
+        }
+        if (fTabs[i].dialog) {
+            // The page waits with a dialog (#432): an amber dot on the lower left.
+            SetHighColor(232, 150, 20);
+            FillEllipse(icon + BPoint(1, 15), 3, 3);
             SetHighColor(selected ? selectedText : otherText);
         }
         DrawAudio(AudioRect(i), fTabs[i].audio, selected ? selectedText : otherText);

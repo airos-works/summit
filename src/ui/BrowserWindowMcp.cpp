@@ -156,6 +156,7 @@ std::string BrowserWindow::McpRequest(const std::string& text)
             if (item.capturingCamera || item.capturingMicrophone || item.capturingScreen)
                 entry["capturing"] = {{"camera", item.capturingCamera}, {"microphone", item.capturingMicrophone},
                     {"screen", item.capturingScreen}};
+            if (item.dialogWaiting) entry["dialogWaiting"] = true;
             if (item.devTools.IsValid()) entry["developerToolsOpen"] = true;
             if (item.readerActive) entry["readerMode"] = true;
             if (item.container) entry["container"] = item.container;

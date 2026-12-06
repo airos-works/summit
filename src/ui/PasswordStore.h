@@ -21,6 +21,14 @@ std::vector<SavedAccount> Accounts(const std::string& origin = {});
 // Adds the account, or replaces its password. An error message, or empty.
 std::string Save(const std::string& origin, const std::string& username, const std::string& password);
 bool Remove(const std::string& origin, const std::string& username);
+// Reuse hints (#423): the origins of saved accounts whose password may be
+// this one, from short salted hashes kept beside them, for a vault that is
+// locked (a few false matches; check the passwords themselves when the vault
+// is open). NoteReuseHints brings the hints up to date from accounts read
+// with the vault open (it adds missing ones and drops those of removed
+// accounts). Both are slow (a key derivation each): not on a window thread.
+std::vector<std::string> ReuseCandidates(const std::string& password);
+void NoteReuseHints(const std::vector<SavedAccount>& accounts);
 // CSV as Firefox and Chrome export it: url,username,password with a header
 // line. Import returns how many accounts were added or changed.
 std::string ExportCSV();

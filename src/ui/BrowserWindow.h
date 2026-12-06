@@ -230,6 +230,8 @@ private:
         bool capturingCamera = false, capturingMicrophone = false, capturingScreen = false;
         // Paused from the capture bar (#439).
         bool cameraMuted = false, microphoneMuted = false, screenMuted = false, captureShown = false;
+        // A JavaScript dialog is shown or waits for the tab (#432).
+        bool dialogWaiting = false;
         float progress = 0;
         // For summit:history and summit:bookmarks, the page revision shown.
         uint64 pageRevision = 0;
@@ -1324,6 +1326,7 @@ private:
     void AutoFillAllowed(const BMessage& message);
     bool CaptureNotice(const Tab& tab);
     void CaptureControl(const BMessage& message);
+    void CaptureIconMenu(const BMessage& message);
     void AutoFillSecretRead(const BMessage& message);
     // Up, Down, Return and Escape while the list shows, and Shift+Delete on
     // a remembered value (DispatchMessage).

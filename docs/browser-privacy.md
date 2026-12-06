@@ -29,10 +29,16 @@ Added 28 September 2026, on top of [browser-ui.md](browser-ui.md) and
   `idle_time()`), hides every private and Tor window, pauses their pages'
   media, closes a picture-in-picture video and gives them a title that names
   nothing ("Summit Private Browsing (locked)") in the Deskbar and window lists.
-  A small "Private windows locked" window offers Unlock (through the
-  fingerprint reader where air/OS has one with a finger enrolled) or Close
-  Them (ends the sessions). Without a reader Unlock needs no password: the
-  lock hides the pages from a glance, it is not access control.
+  They also lock when the screen saver starts ("Also when the screen saver
+  starts", on by default, `lockPrivateWindowsOnScreenSaver`; the registrar's
+  launch notice for `application/x-vnd.Haiku.screenblanker`), and can close
+  instead after 1-24 hours without input ("Close private and Tor windows",
+  `closePrivateWindows`, minutes). A small "Private windows locked" window
+  offers Unlock or Close Them (ends the sessions). Unlock needs the
+  fingerprint reader where air/OS has one with a finger enrolled, or the
+  primary password (#420, checked against the vault's Argon2id key) where one
+  is set; with neither, Unlock needs nothing: the lock then hides the pages
+  from a glance, it is not access control (air/OS has no login password).
 - Log lines (stderr, and the MCP server's `logs`) name no address of a private
   or Tor page ("(private)", #429), and a crashed private or Tor tab's "Send
   Report" form leaves the site out.

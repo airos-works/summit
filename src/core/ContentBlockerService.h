@@ -145,6 +145,19 @@ public:
     // lists (ListsForSwitch) on or off.
     bool SwitchOn(const std::string& name) const;
     void SetSwitch(const std::string& name, bool on);
+    // Click to load (#469; switch "embeds"): the sites (registrable domains)
+    // whose embedded players and posts load without a click ("Always for
+    // this site"), kept in settings.json ("embedSites"). Changing them
+    // converts the annoyance lists again.
+    std::vector<std::string> EmbedSites() const;
+    bool EmbedsAllowed(const std::string& site) const;
+    void SetEmbedsAllowed(const std::string& site, bool allowed);
+    // A placeholder's Load: lets the frame address load on site until
+    // Summit quits (not saved). False when the address cannot be one.
+    bool AllowEmbedFrame(const std::string& site, const std::string& address);
+    // Waits (up to timeout) until the engine has the embed rules changed so
+    // far; true when it has.
+    bool WaitForEmbedRules(std::chrono::milliseconds timeout);
 
     // The regional lists for the system's language that the first start
     // offers (none when the user already answered or none exists), and the
@@ -267,6 +280,10 @@ private:
     // Catalogue lists turned on or off against their default.
     std::map<std::string, bool> fChoices;
     std::vector<Custom> fCustom;
+    std::set<std::string> fEmbedSites;
+    std::set<std::pair<std::string, std::string>> fEmbedFrames;
+    // Embed rule changes asked for, and those converted and applied.
+    uint64_t fEmbedChanges = 0, fEmbedApplied = 0;
     bool fRegionalAnswered = false;
     std::set<std::string> fSitesOff;
     std::unique_ptr<contentblocker::Resources> fResources;

@@ -472,6 +472,10 @@ Profile Profile::Load(const std::filesystem::path& path, std::string& error)
             if (auto value = j.find(key); value != j.end() && value->is_boolean()) *field = value->get<bool>();
         if (auto lock = j.find("lockPrivateWindows"); lock != j.end() && lock->is_number_integer())
             profile.lockPrivateWindowsMinutes = std::clamp(lock->get<int>(), 0, 24 * 60);
+        if (auto saver = j.find("lockPrivateWindowsOnScreenSaver"); saver != j.end() && saver->is_boolean())
+            profile.lockPrivateWindowsOnScreenSaver = saver->get<bool>();
+        if (auto close = j.find("closePrivateWindows"); close != j.end() && close->is_number_integer())
+            profile.closePrivateWindowsMinutes = std::clamp(close->get<int>(), 0, 7 * 24 * 60);
         if (auto clear = j.find("clearOnQuit"); clear != j.end() && clear->is_array())
             for (const auto& item : *clear)
                 if (item.is_string() && (item == "history" || item == "cache" || item == "cookies" || item == "downloads"))
@@ -1114,6 +1118,8 @@ bool Profile::Save(const std::filesystem::path& path, std::string& error, int64_
             {"removeTrackingParameters", removeTrackingParameters}, {"skipTrackingRedirects", skipTrackingRedirects},
             {"skipAMP", skipAMP}, {"forgetBounceTrackers", forgetBounceTrackers}, {"forgetSitesOnClose", forgetSitesOnClose},
             {"lockPrivateWindows", lockPrivateWindowsMinutes},
+            {"lockPrivateWindowsOnScreenSaver", lockPrivateWindowsOnScreenSaver},
+            {"closePrivateWindows", closePrivateWindowsMinutes},
             {"clearOnQuit", clearOnQuit}, {"network", network::ToJSON(network)},
             {"containerProxies", [&] {
                 json proxies = json::object();

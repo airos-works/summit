@@ -17,8 +17,9 @@ namespace summit {
 
 namespace {
 constexpr uint32 kQuitChanged = 'fpqc', kOnCloseChanged = 'fpoc', kKeepEdited = 'fpke', kKeepAdd = 'fpka', kKeepSelected = 'fpks',
-    kKeepRemove = 'fpkr', kLockChanged = 'fplk';
+    kKeepRemove = 'fpkr', kLockChanged = 'fplk', kLockSaverChanged = 'fpls', kCloseChanged = 'fpcl';
 constexpr int32 kLockMinutes[] = { 0, 1, 5, 15, 30, 60 };
+constexpr int32 kCloseMinutes[] = { 0, 60, 2 * 60, 4 * 60, 8 * 60, 24 * 60 };
 }
 
 ForgettingPreferences::ForgettingPreferences(BMessenger owner)
@@ -57,6 +58,18 @@ ForgettingPreferences::ForgettingPreferences(BMessenger owner)
     }
     lockMenu->ItemAt(0)->SetMarked(true);
     fLock = new BMenuField("lock-private", "Lock private and Tor windows:", lockMenu);
+    fLockOnSaver = new BCheckBox("lock-private-saver", "Also when the screen saver starts", new BMessage(kLockSaverChanged));
+    fLockOnSaver->SetValue(B_CONTROL_ON);
+    auto* closeMenu = new BPopUpMenu("close-menu");
+    for (const int32 minutes : kCloseMinutes) {
+        auto* message = new BMessage(kCloseChanged);
+        message->AddInt32("minutes", minutes);
+        const std::string label = !minutes ? "Never" : minutes == 60 ? "After 1 hour without input"
+            : "After " + std::to_string(minutes / 60) + " hours without input";
+        closeMenu->AddItem(new BMenuItem(label.c_str(), message));
+    }
+    closeMenu->ItemAt(0)->SetMarked(true);
+    fClose = new BMenuField("close-private", "Close private and Tor windows:", closeMenu);
     BLayoutBuilder::Group<>(this)
         .Add(new BStringView("quit-title", "When Summit quits, clear:"))
         .AddGroup(B_HORIZONTAL, 12).SetInsets(12, 0, 0, 0)
@@ -81,8 +94,10 @@ ForgettingPreferences::ForgettingPreferences(BMessenger owner)
         .Add(hint("forget-hint2", "A site's shield panel can also forget only that site, or keep it."))
         .AddStrut(4)
         .Add(fLock)
-        .Add(hint("lock-hint", "Locked windows are hidden and their media paused until unlocked (with the fingerprint "
-            "reader where there is one). Window › Lock Private Windows locks them at once."));
+        .Add(fLockOnSaver)
+        .Add(fClose)
+        .Add(hint("lock-hint", "Locked windows are hidden and their media paused until unlocked with the fingerprint "
+            "reader or the primary password (Passwords). Window › Lock Private Windows locks them at once."));
 }
 
 void ForgettingPreferences::AttachedToWindow()
@@ -90,10 +105,11 @@ void ForgettingPreferences::AttachedToWindow()
     BGroupView::AttachedToWindow();
     for (BControl* control : { static_cast<BControl*>(fHistory), static_cast<BControl*>(fCache), static_cast<BControl*>(fCookies),
              static_cast<BControl*>(fDownloads), static_cast<BControl*>(fOnClose), static_cast<BControl*>(fKeepInput),
-             static_cast<BControl*>(fKeepAdd), static_cast<BControl*>(fKeepRemove) })
+             static_cast<BControl*>(fKeepAdd), static_cast<BControl*>(fKeepRemove), static_cast<BControl*>(fLockOnSaver) })
         control->SetTarget(this);
     fKept->SetTarget(this);
     fLock->Menu()->SetTargetForItems(this);
+    fClose->Menu()->SetTargetForItems(this);
 }
 
 void ForgettingPreferences::SendQuit()
@@ -131,6 +147,18 @@ void ForgettingPreferences::MessageReceived(BMessage* message)
     case kLockChanged: {
         BMessage changed(kPreferencesChanged);
         changed.AddInt32("lock_private_windows", message->GetInt32("minutes", 0));
+        fOwner.SendMessage(&changed);
+        break;
+    }
+    case kLockSaverChanged: {
+        BMessage changed(kPreferencesChanged);
+        changed.AddBool("lock_private_on_saver", fLockOnSaver->Value() == B_CONTROL_ON);
+        fOwner.SendMessage(&changed);
+        break;
+    }
+    case kCloseChanged: {
+        BMessage changed(kPreferencesChanged);
+        changed.AddInt32("close_private_windows", message->GetInt32("minutes", 0));
         fOwner.SendMessage(&changed);
         break;
     }
@@ -177,6 +205,10 @@ void ForgettingPreferences::ShowState(const BMessage& state)
     const int32 lock = state.GetInt32("lock_private_windows", 0);
     for (int32 i = 0; auto* item = fLock->Menu()->ItemAt(i); ++i)
         item->SetMarked(item->Message() && item->Message()->GetInt32("minutes", -1) == lock);
+    fLockOnSaver->SetValue(state.GetBool("lock_private_on_saver", true) ? B_CONTROL_ON : B_CONTROL_OFF);
+    const int32 close = state.GetInt32("close_private_windows", 0);
+    for (int32 i = 0; auto* item = fClose->Menu()->ItemAt(i); ++i)
+        item->SetMarked(item->Message() && item->Message()->GetInt32("minutes", -1) == close);
     std::vector<std::string> sites;
     for (int32 i = 0; state.FindString("kept_site", i, &choice) == B_OK; ++i) sites.push_back(choice);
     if (sites == fKeptSites) return;

@@ -18,7 +18,8 @@ namespace summit {
 // ("forget_sites_on_close") and the sites kept signed in, which neither
 // removes (kSitePermissionChange "forget-on-close" 0 to keep, -1 default),
 // and when private and Tor windows lock ("lock_private_windows", minutes
-// without input, 0 never; #430).
+// without input, 0 never; "lock_private_on_saver") or close
+// ("close_private_windows", minutes without input, 0 never; #430).
 class ForgettingPreferences : public BGroupView {
 public:
     explicit ForgettingPreferences(BMessenger owner);
@@ -40,6 +41,8 @@ private:
     BButton* fKeepAdd = nullptr;
     BButton* fKeepRemove = nullptr;
     BMenuField* fLock = nullptr;
+    BCheckBox* fLockOnSaver = nullptr;
+    BMenuField* fClose = nullptr;
     std::vector<std::string> fKeptSites;
 };
 
