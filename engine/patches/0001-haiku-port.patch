@@ -120474,16 +120474,33 @@ index 0000000000000000000000000000000000000000..69b54e60d6ab5063bba15c0845dc7afb
 +
 +#endif // ResourceResponse_h
 diff --git a/Source/WebCore/platform/network/soup/ResourceErrorSoup.cpp b/Source/WebCore/platform/network/soup/ResourceErrorSoup.cpp
-index d09d720d991f74d59bb1b9d5f5e110a4aa163fa6..bfefd5629a9bfda4064fea532eb7146dec6dac03 100644
+index d09d720d991f74d59bb1b9d5f5e110a4aa163fa6..ef3cf01966cad34731ed01485d242db9af0f3491 100644
 --- a/Source/WebCore/platform/network/soup/ResourceErrorSoup.cpp
 +++ b/Source/WebCore/platform/network/soup/ResourceErrorSoup.cpp
-@@ -135,6 +135,11 @@ ResourceError::ErrorRecoveryMethod ResourceError::errorRecoveryMethod() const
+@@ -122,8 +122,7 @@ ResourceError::ErrorRecoveryMethod ResourceError::errorRecoveryMethod() const
+     static const NeverDestroyed<String> ioErrorDomain = String::fromLatin1(g_quark_to_string(G_IO_ERROR));
+ 
+     // Only failures that suggest the host does not serve HTTPS at all are
+-    // recoverable. G_TLS_ERROR is deliberately absent: a TLS failure means
+-    // there is an HTTPS server, so retrying over cleartext is never right.
++    // recoverable.
+     bool isRecoverableError = false;
+     if (m_domain == ioErrorDomain.get()) {
+         switch (m_errorCode) {
+@@ -135,6 +134,18 @@ ResourceError::ErrorRecoveryMethod ResourceError::errorRecoveryMethod() const
          }
      } else if (m_domain == errorDomainWebKitNetwork)
          isRecoverableError = m_errorCode == errorCodeHTTPSUpgradeRedirectLoop || m_errorCode == errorCodeTimeout;
-+    else if (m_domain == String::fromLatin1(g_quark_to_string(G_TLS_ERROR)) && m_errorCode == G_TLS_ERROR_NOT_TLS) {
-+        // Summit (as ResourceErrorCurl.cpp): the port answered in plain HTTP,
-+        // so there is no HTTPS server to prefer.
++    else if (m_domain == String::fromLatin1(g_quark_to_string(G_TLS_ERROR))) {
++        // Summit, as the curl port (ResourceErrorCurl.cpp: any TLS connect
++        // error and a certificate that fails verification) and Chrome's HTTPS
++        // upgrades: no usable HTTPS server for this address. A plain HTTP
++        // server on the port fails the handshake (GnuTLS reads its reply as
++        // an unexpected TLS packet, G_TLS_ERROR_MISC; OpenSSL as NOT_TLS); a
++        // host whose port 443 serves another site's certificate fails with
++        // BAD_CERTIFICATE. Only loads WebKit upgraded from http fall back
++        // (FrameLoader asks for no others), so an https address still shows
++        // its error, and soup upgrades an HSTS host's http load again.
 +        isRecoverableError = true;
 +    }
  

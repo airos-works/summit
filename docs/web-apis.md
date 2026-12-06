@@ -138,3 +138,16 @@ https itself still gets the usual certificate error.
 curl backend copies every request). Preferences › Privacy has the switch
 (page setting `httpsFirst`); `SUMMIT_HTTPS_FIRST=0` keeps it off;
 `SUMMIT_HTTPS_FIRST_TRACE=1` logs requests with their upgrade state.
+
+On soup (Linux and Android) the same failures fall back: refused, closed or
+timed-out connections, and any TLS failure of the upgraded load
+(`ResourceErrorSoup.cpp`). Before, only a port that answered in plain HTTP
+with a recognisable reply did: GnuTLS reads a plain-HTTP server's
+`400 Bad Request` as an unexpected TLS packet, a generic TLS error, so
+`http://host:8091` showed "Secure connection failed", and a host whose port
+443 serves another site's certificate showed the certificate error. Checked
+on Ubuntu 26.04 in both Linux interfaces: a plain-HTTP port, a self-signed
+certificate for another name, a refused 443 and a dropped 443 (the 3 s
+timeout) all load over http, in 1.1 to 4.2 s; an `https://` address with that
+certificate, and an HSTS host with it (soup upgrades the http load again),
+still show the error.
