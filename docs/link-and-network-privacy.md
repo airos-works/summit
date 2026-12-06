@@ -329,6 +329,21 @@ proxy. Summit's own background requests (updates, lists) do not run the
 script: they use the environment's proxy, if any. Linux and Android: not
 supported (the network process there has no PAC evaluator).
 
+### Captive portals (#343, air/OS)
+
+When a page in a normal window cannot be reached (refused, reset, timed
+out, a TLS or name failure, an HTTPS-Only stop), Summit asks Safari's probe
+`http://captive.apple.com/hotspot-detect.html` (at most every 20 s; no
+redirects followed; the system's resolver, not secure DNS; not under a
+manual or PAC proxy; `SUMMIT_CAPTIVE_PORTAL=0` turns it off). Any answer but
+its *Success* page means a portal holds the network: the probe address opens
+in a tab of its own, selected, which the portal redirects to its sign-in
+page. That tab has HTTPS-First off, and in HTTPS-Only mode it goes on to the
+portal's http pages by itself (the session's Continue for that host). The
+tab is opened once until the probe passes again (or after five minutes).
+Not done: watching for network changes (the probe only follows failures),
+and the extensions' `captivePortal` API still answers `unknown`.
+
 ## Tests
 
 - `tests/LinkPrivacyTests.cpp` (host): match patterns, parameter removal
