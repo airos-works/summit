@@ -318,6 +318,19 @@ void BrowserWindow::extensionStatus(const std::string& status)
         toast(status);
 }
 
+void BrowserWindow::updateAvailable(const std::string& version, const std::string& page)
+{
+    // Until dismissed (#481): the release page has the packages.
+    auto* toast = adw_toast_new(("Summit " + version + " is out").c_str());
+    adw_toast_set_timeout(toast, 0);
+    adw_toast_set_button_label(toast, "Download");
+    g_object_set_data_full(G_OBJECT(toast), "summit-page", g_strdup(page.c_str()), g_free);
+    g_signal_connect(toast, "button-clicked", G_CALLBACK(+[](AdwToast* toast, BrowserWindow* self) {
+        self->window().newTab(static_cast<const char*>(g_object_get_data(G_OBJECT(toast), "summit-page")));
+    }), this);
+    adw_toast_overlay_add_toast(ADW_TOAST_OVERLAY(g_object_get_data(G_OBJECT(fWindow), "summit-toasts")), toast);
+}
+
 void BrowserWindow::extensionsChanged()
 {
     if (fExtensionsDialog)

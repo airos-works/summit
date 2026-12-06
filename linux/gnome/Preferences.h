@@ -1,0 +1,16 @@
+// Summit for GNOME: Preferences' privacy, site permission, network and update
+// parts (Preferences.cpp), and Clear History and Website Data.
+#pragma once
+
+#include <adwaita.h>
+
+namespace summit::gnome {
+
+// Protections and History and Data groups, on the Privacy page.
+void AddProtectionPreferences(AdwPreferencesPage* privacy);
+void AddSitePermissionsPage(AdwPreferencesDialog*);
+void AddNetworkPage(AdwPreferencesDialog*);
+void AddUpdateCheckRow(AdwPreferencesGroup*);
+void ShowClearDataDialog(GtkWidget* parent);
+
+} // namespace summit::gnome

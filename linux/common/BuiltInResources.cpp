@@ -1,0 +1,86 @@
+// The files of resources/ that Summit for Linux builds in (as air/OS's
+// Summit.rdef and Android's assets carry them): the content blocker's lists
+// and scripts, link privacy's rules and the known fingerprinting scripts.
+// SUMMIT_RESOURCES is the repository's resources folder (CMakeLists.txt,
+// which also rebuilds this file when one of them changes).
+#include "Protections.h"
+
+#include <array>
+
+#define SUMMIT_INCBIN(symbol, file)                                                         \
+    __asm__(".section .rodata\n"                                                           \
+            ".balign 16\n"                                                                 \
+            ".local " #symbol "_start\n" #symbol "_start:\n"                               \
+            ".incbin \"" SUMMIT_RESOURCES "/" file "\"\n"                                  \
+            ".local " #symbol "_end\n" #symbol "_end:\n"                                   \
+            ".byte 0\n"                                                                    \
+            ".previous\n");                                                                \
+    extern "C" const char symbol##_start[] __asm__(#symbol "_start");                      \
+    extern "C" const char symbol##_end[] __asm__(#symbol "_end");
+
+SUMMIT_INCBIN(summit_cb_cname, "content-blocker/brave-firstparty-cname.txt")
+SUMMIT_INCBIN(summit_cb_cookies, "content-blocker/easylist-cookies.txt")
+SUMMIT_INCBIN(summit_cb_easylist, "content-blocker/easylist.txt")
+SUMMIT_INCBIN(summit_cb_easyprivacy, "content-blocker/easyprivacy.txt")
+SUMMIT_INCBIN(summit_cb_generic, "content-blocker/generic.js")
+SUMMIT_INCBIN(summit_cb_picker, "content-blocker/picker.js")
+SUMMIT_INCBIN(summit_cb_procedural, "content-blocker/procedural.js")
+SUMMIT_INCBIN(summit_cb_redirects, "content-blocker/redirects.json")
+SUMMIT_INCBIN(summit_cb_scriptlets, "content-blocker/scriptlets.json")
+SUMMIT_INCBIN(summit_cb_badware, "content-blocker/ublock-badware.txt")
+SUMMIT_INCBIN(summit_cb_filters, "content-blocker/ublock-filters.txt")
+SUMMIT_INCBIN(summit_cb_privacy, "content-blocker/ublock-privacy.txt")
+SUMMIT_INCBIN(summit_cb_quickfixes, "content-blocker/ublock-quick-fixes.txt")
+SUMMIT_INCBIN(summit_cb_unbreak, "content-blocker/ublock-unbreak.txt")
+SUMMIT_INCBIN(summit_lp_query, "link-privacy/query-filter.json")
+SUMMIT_INCBIN(summit_lp_clean, "link-privacy/clean-urls.json")
+SUMMIT_INCBIN(summit_lp_debounce, "link-privacy/debounce.json")
+SUMMIT_INCBIN(summit_lp_summit, "link-privacy/summit-query-filter.json")
+SUMMIT_INCBIN(summit_fp_sites, "fingerprinting/script-sites.txt")
+
+namespace summit::desktop {
+
+namespace {
+
+struct Resource {
+    std::string_view path;
+    const char* start;
+    const char* end;
+};
+
+#define SUMMIT_RESOURCE(symbol, file) Resource { file, symbol##_start, symbol##_end }
+
+const std::array kResources {
+    SUMMIT_RESOURCE(summit_cb_cname, "content-blocker/brave-firstparty-cname.txt"),
+    SUMMIT_RESOURCE(summit_cb_cookies, "content-blocker/easylist-cookies.txt"),
+    SUMMIT_RESOURCE(summit_cb_easylist, "content-blocker/easylist.txt"),
+    SUMMIT_RESOURCE(summit_cb_easyprivacy, "content-blocker/easyprivacy.txt"),
+    SUMMIT_RESOURCE(summit_cb_generic, "content-blocker/generic.js"),
+    SUMMIT_RESOURCE(summit_cb_picker, "content-blocker/picker.js"),
+    SUMMIT_RESOURCE(summit_cb_procedural, "content-blocker/procedural.js"),
+    SUMMIT_RESOURCE(summit_cb_redirects, "content-blocker/redirects.json"),
+    SUMMIT_RESOURCE(summit_cb_scriptlets, "content-blocker/scriptlets.json"),
+    SUMMIT_RESOURCE(summit_cb_badware, "content-blocker/ublock-badware.txt"),
+    SUMMIT_RESOURCE(summit_cb_filters, "content-blocker/ublock-filters.txt"),
+    SUMMIT_RESOURCE(summit_cb_privacy, "content-blocker/ublock-privacy.txt"),
+    SUMMIT_RESOURCE(summit_cb_quickfixes, "content-blocker/ublock-quick-fixes.txt"),
+    SUMMIT_RESOURCE(summit_cb_unbreak, "content-blocker/ublock-unbreak.txt"),
+    SUMMIT_RESOURCE(summit_lp_query, "link-privacy/query-filter.json"),
+    SUMMIT_RESOURCE(summit_lp_clean, "link-privacy/clean-urls.json"),
+    SUMMIT_RESOURCE(summit_lp_debounce, "link-privacy/debounce.json"),
+    SUMMIT_RESOURCE(summit_lp_summit, "link-privacy/summit-query-filter.json"),
+    SUMMIT_RESOURCE(summit_fp_sites, "fingerprinting/script-sites.txt"),
+};
+
+} // namespace
+
+std::string_view BuiltInResource(std::string_view path)
+{
+    for (const auto& resource : kResources) {
+        if (resource.path == path)
+            return { resource.start, static_cast<size_t>(resource.end - resource.start) };
+    }
+    return { };
+}
+
+} // namespace summit::desktop

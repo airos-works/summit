@@ -1,19 +1,23 @@
 // Summit for Linux: the browser both desktop interfaces share (Browser.h).
 #include "Browser.h"
+#include "UpdateCheck.h"
 #include "VideoDrivers.h"
 
 #include "core/Address.h"
 #include "core/LoadError.h"
 #include "core/Suggest.h"
+#include "core/UpdateCheck.h"
 #include "core/UserAgent.h"
 #include "core/Zoom.h"
 
 #include <glib/gi18n.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include <algorithm>
+#include <tuple>
 #include <cmath>
 #include <cstring>
 #include <ctime>
@@ -270,6 +274,25 @@ void Window::go(const std::string& text, Tab* target)
     fBrowser->navigate(tab, url);
 }
 
+std::string PermissionLabel(const std::string& permission)
+{
+    static const std::pair<const char*, const char*> names[] = { { "geolocation", "Location" }, { "notifications", "Notifications" },
+        { "camera", "Camera" }, { "microphone", "Microphone" }, { "popups", "Pop-up windows" }, { "storage-access", "Cookies in other sites" },
+        { "local-network", "Local network" }, { "loopback-network", "Apps on this computer" } };
+    for (const auto& [name, label] : names) {
+        if (permission == name)
+            return label;
+    }
+    return permission;
+}
+
+const std::vector<ClearRange>& ClearRanges()
+{
+    static const std::vector<ClearRange> ranges = { { "The last hour", 3600 }, { "The last 24 hours", 86400 },
+        { "The last 7 days", 7 * 86400 }, { "The last 4 weeks", 28 * 86400 }, { "Everything", 0 } };
+    return ranges;
+}
+
 // ---------------------------------------------------------------- browser
 
 Browser& Browser::shared()
@@ -293,9 +316,16 @@ std::string Browser::open(WPEDisplay* display)
     fConfigDir = XdgDirectory(g_get_user_config_dir());
     fDataDir = XdgDirectory(g_get_user_data_dir());
     fCacheDir = XdgDirectory(g_get_user_cache_dir());
+    // The profile's folders are the user's alone (#431, as Chrome's and
+    // Firefox's): made 0700, and tightened when an earlier Summit made them
+    // readable by others (the files in them then are out of reach too).
     std::error_code ignored;
-    for (auto* dir : { &fConfigDir, &fDataDir, &fCacheDir })
+    for (auto* dir : { &fConfigDir, &fDataDir, &fCacheDir }) {
         std::filesystem::create_directories(*dir, ignored);
+        struct stat info;
+        if (!lstat(dir->c_str(), &info) && S_ISDIR(info.st_mode) && info.st_uid == geteuid() && (info.st_mode & 077))
+            chmod(dir->c_str(), 0700);
+    }
     fProfilePath = fConfigDir / "profile.json";
     summit::ProfileLoad load = summit::Profile::LoadOrRestore(fProfilePath);
     fProfile = std::move(load.profile);
@@ -325,7 +355,12 @@ std::string Browser::open(WPEDisplay* display)
             close(listener);
     }
 
+    if (const char* disabled = g_getenv("WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS"); disabled && strcmp(disabled, "0"))
+        g_warning("Summit: the sandbox is off (WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS): web pages run with your rights");
     fContext = webkit_web_context_new();
+    // The protections, before the first session and page (#483).
+    fProtections = std::make_unique<Protections>(*this);
+    fProtections->start(fDataDir / "content-blocker");
     // Spelling as the profile says, in the system's languages.
     webkit_web_context_set_spell_checking_enabled(fContext, fProfile.spellChecking);
     const char* const* languages = g_get_language_names();
@@ -348,6 +383,9 @@ std::string Browser::open(WPEDisplay* display)
     // Extensions start with the normal session, before its first page.
     fExtensions = std::make_unique<Extensions>(*this);
     fExtensions->start(session(false), fDataDir / "extensions" / "storage", fDataDir / "extensions" / "catalog");
+    // Preferences' proxy unless an extension sets one (#484).
+    fExtensions->reapplyProxy();
+    checkForUpdates();
     return load.error.empty() || load.writable ? std::string() : load.error;
 }
 
@@ -373,6 +411,8 @@ WebKitNetworkSession* Browser::session(bool isPrivate)
         webkit_cookie_manager_set_accept_policy(cookies, fProfile.preventCrossSiteTracking
             ? WEBKIT_COOKIE_POLICY_ACCEPT_NO_THIRD_PARTY : WEBKIT_COOKIE_POLICY_ACCEPT_ALWAYS);
         giveHardened(session);
+        if (fProtections)
+            fProtections->sessionCreated(session);
         g_signal_connect(session, "download-started", G_CALLBACK((+[](WebKitNetworkSession* session, WebKitDownload* download, Browser* browser) {
             g_signal_connect(download, "decide-destination", G_CALLBACK((+[](WebKitDownload* download, const char* suggested, Browser* browser) -> gboolean {
                 std::filesystem::path dir = browser->downloadDirectory();
@@ -613,12 +653,20 @@ void Browser::navigate(Tab& tab, const std::string& url)
     changed(tab, AddressChanged);
 }
 
-WebKitWebView* Browser::makeView(bool isPrivate)
+WebKitWebsitePolicies* Browser::websitePolicies()
 {
-    WebKitWebsitePolicies* policies = webkit_website_policies_new_with_policies("autoplay",
+    // Autoplay, and Global Privacy Control (#325, #483: Sec-GPC and
+    // navigator.globalPrivacyControl, Preferences › Privacy).
+    return webkit_website_policies_new_with_policies("autoplay",
         fProfile.autoplay == "allow" ? WEBKIT_AUTOPLAY_ALLOW
             : fProfile.autoplay == "block" ? WEBKIT_AUTOPLAY_DENY : WEBKIT_AUTOPLAY_ALLOW_WITHOUT_SOUND,
+        "global-privacy-control", fProfile.network.gpc ? WEBKIT_GLOBAL_PRIVACY_CONTROL_POLICY_ENABLED : WEBKIT_GLOBAL_PRIVACY_CONTROL_POLICY_UNSET,
         nullptr);
+}
+
+WebKitWebView* Browser::makeView(bool isPrivate)
+{
+    WebKitWebsitePolicies* policies = websitePolicies();
     auto* view = WEBKIT_WEB_VIEW(g_object_new(WEBKIT_TYPE_WEB_VIEW, "display", fDisplay, "web-context", fContext,
         "network-session", session(isPrivate), "settings", settings(), "website-policies", policies, nullptr));
     g_object_unref(policies);
@@ -673,9 +721,13 @@ void Browser::applySettings()
     }
     webkit_web_context_set_spell_checking_enabled(fContext, fProfile.spellChecking);
     applyHardened();
+    if (fProtections)
+        fProtections->apply();
+    if (fExtensions)
+        fExtensions->reapplyProxy();
     // Pages share fSettings, so they have the rest already; the autoplay
-    // policy (a page's website policies) applies to pages made from now on,
-    // hardened mode from each page's next load.
+    // and GPC policies (a page's website policies) apply to pages made from
+    // now on, hardened mode from each page's next load.
 }
 
 void Browser::giveHardened(WebKitNetworkSession* session)
@@ -750,10 +802,7 @@ void Browser::createPage(Tab& tab, WebKitWebView* related)
 {
     WebKitWebView* view;
     if (related) {
-        WebKitWebsitePolicies* policies = webkit_website_policies_new_with_policies("autoplay",
-            fProfile.autoplay == "allow" ? WEBKIT_AUTOPLAY_ALLOW
-                : fProfile.autoplay == "block" ? WEBKIT_AUTOPLAY_DENY : WEBKIT_AUTOPLAY_ALLOW_WITHOUT_SOUND,
-            nullptr);
+        WebKitWebsitePolicies* policies = websitePolicies();
         if (fExtensions)
             fExtensions->preparePage(std::string());
         view = WEBKIT_WEB_VIEW(g_object_new(WEBKIT_TYPE_WEB_VIEW, "related-view", related, "settings", settings(),
@@ -1226,7 +1275,10 @@ void Browser::handlePermission(Tab& tab, WebKitPermissionRequest* request)
         }
     }
 
-    // Saved answers (Profile::sitePermissions, as air/OS and Android keep them).
+    // Saved answers (Profile::sitePermissions, as air/OS and Android keep
+    // them); answers given for a time lapse (#344).
+    if (!fProfile.DropExpiredSitePermissions(NowSeconds()).empty())
+        saveSoon();
     bool allAllowed = !permissions.empty(), anyDenied = false;
     for (auto& permission : permissions) {
         auto list = fProfile.sitePermissions.find(permission);
@@ -1260,6 +1312,10 @@ void Browser::handlePermission(Tab& tab, WebKitPermissionRequest* request)
     prompt->origin = origin;
     prompt->permissions = permissions;
     prompt->site = summit::ShortAddress(origin);
+    const auto& saveable = summit::SitePermissionNames();
+    prompt->rememberable = !tab.fPrivate && std::all_of(permissions.begin(), permissions.end(), [&](const std::string& permission) {
+        return std::find(saveable.begin(), saveable.end(), permission) != saveable.end();
+    });
     PermissionPrompt* raw = prompt.get();
     prompt->answer = [this, raw](bool allow, bool remember) {
         auto it = std::find_if(fPrompts.begin(), fPrompts.end(), [&](auto& p) { return p.get() == raw; });
@@ -1267,7 +1323,7 @@ void Browser::handlePermission(Tab& tab, WebKitPermissionRequest* request)
             return;
         auto owned = std::move(*it);
         fPrompts.erase(it);
-        if (remember && !owned->tab->isPrivate()) {
+        if (remember && owned->rememberable) {
             for (auto& permission : owned->permissions)
                 fProfile.SetSitePermission(permission, owned->origin, allow);
             saveSoon();
@@ -1482,7 +1538,7 @@ void Browser::configurePage(Tab& tab)
         // interface uses the pointer's last position.
         return delegate->showContextMenu(info);
     }));
-    connect("decide-policy", G_CALLBACK(+[](WebKitWebView*, WebKitPolicyDecision* decision, WebKitPolicyDecisionType type, Tab* tab) -> gboolean {
+    connect("decide-policy", G_CALLBACK(+[](WebKitWebView* view, WebKitPolicyDecision* decision, WebKitPolicyDecisionType type, Tab* tab) -> gboolean {
         if (type == WEBKIT_POLICY_DECISION_TYPE_NEW_WINDOW_ACTION) {
             // A link with target=_blank, or a middle click: a new tab.
             auto* action = webkit_navigation_policy_decision_get_navigation_action(WEBKIT_NAVIGATION_POLICY_DECISION(decision));
@@ -1510,10 +1566,26 @@ void Browser::configurePage(Tab& tab)
         if (type == WEBKIT_POLICY_DECISION_TYPE_NAVIGATION_ACTION) {
             auto* action = webkit_navigation_policy_decision_get_navigation_action(WEBKIT_NAVIGATION_POLICY_DECISION(decision));
             // The links of the card on an extension's store page.
-            const char* target = webkit_uri_request_get_uri(webkit_navigation_action_get_request(action));
+            auto* request = webkit_navigation_action_get_request(action);
+            const char* target = webkit_uri_request_get_uri(request);
             if (target && Browser::shared().fExtensions->storeOfferChosen(*tab, target)) {
                 webkit_policy_decision_ignore(decision);
                 return TRUE;
+            }
+            // Link tracking protection (#324, #326): a page's own navigation
+            // skips known tracking redirectors and loses the tracking
+            // parameters on its way to another site. Not form submissions.
+            auto* frame = webkit_navigation_action_get_target_frame_info(action);
+            auto type = webkit_navigation_action_get_navigation_type(action);
+            const char* method = webkit_uri_request_get_http_method(request);
+            if (target && (!frame || webkit_frame_info_is_main_frame(frame)) && type != WEBKIT_NAVIGATION_TYPE_FORM_SUBMITTED
+                && type != WEBKIT_NAVIGATION_TYPE_FORM_RESUBMITTED && (!method || !strcmp(method, "GET"))) {
+                const char* current = webkit_web_view_get_uri(view);
+                if (auto replacement = Browser::shared().fProtections->filterNavigation(target, current ? current : "", tab->fPrivate)) {
+                    webkit_policy_decision_ignore(decision);
+                    webkit_web_view_load_uri(view, replacement->c_str());
+                    return TRUE;
+                }
             }
             unsigned modifiers = webkit_navigation_action_get_modifiers(action);
             unsigned button = webkit_navigation_action_get_mouse_button(action);
@@ -1529,6 +1601,109 @@ void Browser::configurePage(Tab& tab)
         }
         return FALSE;
     }));
+}
+
+void Browser::clearBrowsingData(int64_t since, const ClearChoices& choices, std::function<void(const std::string&)> done)
+{
+    if (choices.history) {
+        fProfile.ForgetVisitsSince(since);
+        fClosed.clear();
+        saveSoon();
+        saveProfile();
+    }
+    if (choices.downloads)
+        fDownloads->clear();
+    unsigned types = 0;
+    if (choices.cookies)
+        types |= WEBKIT_WEBSITE_DATA_COOKIES | WEBKIT_WEBSITE_DATA_LOCAL_STORAGE | WEBKIT_WEBSITE_DATA_SESSION_STORAGE
+            | WEBKIT_WEBSITE_DATA_INDEXEDDB_DATABASES | WEBKIT_WEBSITE_DATA_SERVICE_WORKER_REGISTRATIONS | WEBKIT_WEBSITE_DATA_DOM_CACHE
+            | WEBKIT_WEBSITE_DATA_HSTS_CACHE | WEBKIT_WEBSITE_DATA_ITP | WEBKIT_WEBSITE_DATA_DEVICE_ID_HASH_SALT;
+    if (choices.cache)
+        types |= WEBKIT_WEBSITE_DATA_MEMORY_CACHE | WEBKIT_WEBSITE_DATA_DISK_CACHE | WEBKIT_WEBSITE_DATA_OFFLINE_APPLICATION_CACHE;
+    if (!types) {
+        if (done)
+            done({ });
+        return;
+    }
+    auto* manager = webkit_network_session_get_website_data_manager(session(false));
+    // WebKit removes what changed in the span up to now.
+    const int64_t now = NowSeconds();
+    GTimeSpan span = since > 0 && since < now ? static_cast<GTimeSpan>(now - since) * G_TIME_SPAN_SECOND : 0;
+    auto* callback = new std::function<void(const std::string&)>(std::move(done));
+    webkit_website_data_manager_clear(manager, static_cast<WebKitWebsiteDataTypes>(types), span, nullptr,
+        [](GObject* object, GAsyncResult* result, gpointer data) {
+            std::unique_ptr<std::function<void(const std::string&)>> done(static_cast<std::function<void(const std::string&)>*>(data));
+            GError* error = nullptr;
+            webkit_website_data_manager_clear_finish(WEBKIT_WEBSITE_DATA_MANAGER(object), result, &error);
+            std::string message = error && error->message ? error->message : "";
+            g_clear_error(&error);
+            if (*done)
+                (*done)(message);
+        }, callback);
+}
+
+std::vector<Browser::SavedPermission> Browser::savedPermissions()
+{
+    if (!fProfile.DropExpiredSitePermissions(NowSeconds()).empty())
+        saveSoon();
+    std::vector<SavedPermission> list;
+    for (const auto& [permission, origins] : fProfile.sitePermissions) {
+        // Autoplay answers are Preferences' own (the site's media policy).
+        if (permission == "autoplay")
+            continue;
+        for (const auto& [origin, allowed] : origins)
+            list.push_back({ permission, origin, allowed, fProfile.SitePermissionUntil(permission, origin) });
+    }
+    std::sort(list.begin(), list.end(), [](const SavedPermission& a, const SavedPermission& b) {
+        return std::tie(a.origin, a.permission) < std::tie(b.origin, b.permission);
+    });
+    return list;
+}
+
+void Browser::removeSavedPermission(const std::string& permission, const std::string& origin)
+{
+    if (fProfile.SetSitePermission(permission, origin, std::nullopt))
+        saveSoon();
+}
+
+void Browser::removeAllSavedPermissions()
+{
+    for (const auto& saved : savedPermissions())
+        fProfile.SetSitePermission(saved.permission, saved.origin, std::nullopt);
+    saveSoon();
+}
+
+void Browser::checkForUpdates(bool now)
+{
+    if (!now && (!fProfile.checkForUpdates || !summit::UpdateCheckDue(fProfile.lastUpdateCheck, NowSeconds())))
+        return;
+    const std::string installed = InstalledPackageVersion();
+    if (installed.empty())
+        return;
+    // Not on the start's path: a minute after starting, or at once when asked.
+    auto* version = new std::string(installed);
+    g_timeout_add_seconds_once(now ? 0 : 60, [](gpointer data) {
+        std::unique_ptr<std::string> installed(static_cast<std::string*>(data));
+        CheckForLinuxUpdate(*installed, [](const std::string& version, const std::string& page, const std::string& error) {
+            if (!sShared)
+                return;
+            auto& browser = *sShared;
+            if (!error.empty()) {
+                g_message("Summit: update check: %s", error.c_str());
+                return;
+            }
+            browser.fProfile.lastUpdateCheck = NowSeconds();
+            browser.saveSoon();
+            if (version.empty())
+                return;
+            g_message("Summit %s is out", version.c_str());
+            Window* window = browser.fFocused;
+            if (!window && !browser.fWindows.empty())
+                window = browser.fWindows.front().get();
+            if (window && window->delegate())
+                window->delegate()->updateAvailable(version, page);
+        });
+    }, version);
 }
 
 } // namespace summit::desktop

@@ -1,5 +1,6 @@
 // Summit for GNOME: a browser window (BrowserWindow.h).
 #include "BrowserWindow.h"
+#include "common/Secrets.h"
 
 #include "WebViewWidget.h"
 #include "core/Address.h"
@@ -166,6 +167,7 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate)
     section = g_menu_new();
     g_menu_append(section, "Downloads", "win.downloads");
     g_menu_append(section, "Extensions", "win.extensions");
+    g_menu_append(section, "Clear History and Website Data…", "app.clear-data");
     g_menu_append(section, "Web Inspector", "win.inspector");
     g_menu_append_section(menu, nullptr, G_MENU_MODEL(section));
     g_object_unref(section);
@@ -970,9 +972,10 @@ void BrowserWindow::showPermissionPrompt(PermissionPrompt& prompt)
     adw_alert_dialog_set_default_response(ADW_ALERT_DIALOG(dialog), "allow");
     adw_alert_dialog_set_close_response(ADW_ALERT_DIALOG(dialog), "deny");
     GtkWidget* remember = nullptr;
-    if (!prompt.tab->isPrivate()) {
+    if (prompt.rememberable) {
+        // Unticked (#485): one click must not grant a site a device for ever.
         remember = gtk_check_button_new_with_label("Remember for this site");
-        gtk_check_button_set_active(GTK_CHECK_BUTTON(remember), TRUE);
+        gtk_check_button_set_active(GTK_CHECK_BUTTON(remember), FALSE);
         gtk_widget_set_halign(remember, GTK_ALIGN_CENTER);
         adw_alert_dialog_set_extra_child(ADW_ALERT_DIALOG(dialog), remember);
     }
@@ -1323,7 +1326,7 @@ bool BrowserWindow::showColorChooser(Tab&, WebKitColorChooserRequest* request)
     return true;
 }
 
-bool BrowserWindow::authenticate(Tab&, WebKitAuthenticationRequest* request)
+bool BrowserWindow::authenticate(Tab& tab, WebKitAuthenticationRequest* request)
 {
     std::string host = webkit_authentication_request_get_host(request);
     const char* realm = webkit_authentication_request_get_realm(request);
@@ -1346,9 +1349,31 @@ bool BrowserWindow::authenticate(Tab&, WebKitAuthenticationRequest* request)
     }
     gtk_box_append(GTK_BOX(box), user);
     gtk_box_append(GTK_BOX(box), password);
+    // Sign-ins kept in the desktop's keyring (#487), never from private windows.
+    GtkWidget* remember = nullptr;
+    auto* signIn = new summit::desktop::HttpSignIn { host, webkit_authentication_request_get_port(request), realm ? realm : "" };
+    g_object_set_data_full(G_OBJECT(dialog), "summit-sign-in", signIn, [](gpointer data) { delete static_cast<summit::desktop::HttpSignIn*>(data); });
+    if (!tab.isPrivate() && summit::desktop::SecretsAvailable()) {
+        remember = gtk_check_button_new_with_label("Remember in the keyring");
+        gtk_box_append(GTK_BOX(box), remember);
+        // Kept until the keyring answers, however the dialog went.
+        for (GObject* object : { G_OBJECT(dialog), G_OBJECT(user), G_OBJECT(password), G_OBJECT(remember) })
+            g_object_ref(object);
+        summit::desktop::LookUpSignIn(*signIn, [dialog, user, password, remember](const std::string& name, const std::string& secret) {
+            if (!name.empty() && !*gtk_editable_get_text(GTK_EDITABLE(password))) {
+                gtk_editable_set_text(GTK_EDITABLE(user), name.c_str());
+                gtk_editable_set_text(GTK_EDITABLE(password), secret.c_str());
+                gtk_check_button_set_active(GTK_CHECK_BUTTON(remember), TRUE);
+                g_object_set_data(G_OBJECT(dialog), "summit-saved", GINT_TO_POINTER(1));
+            }
+            for (GObject* object : { G_OBJECT(dialog), G_OBJECT(user), G_OBJECT(password), G_OBJECT(remember) })
+                g_object_unref(object);
+        });
+    }
     adw_alert_dialog_set_extra_child(ADW_ALERT_DIALOG(dialog), box);
     g_object_set_data(G_OBJECT(dialog), "summit-user", user);
     g_object_set_data(G_OBJECT(dialog), "summit-password", password);
+    g_object_set_data(G_OBJECT(dialog), "summit-remember", remember);
     g_object_set_data_full(G_OBJECT(dialog), "summit-request", g_object_ref(request), g_object_unref);
     g_signal_connect(dialog, "response", G_CALLBACK(+[](AdwAlertDialog* dialog, const char* response, gpointer) {
         auto* request = WEBKIT_AUTHENTICATION_REQUEST(g_object_get_data(G_OBJECT(dialog), "summit-request"));
@@ -1358,6 +1383,12 @@ bool BrowserWindow::authenticate(Tab&, WebKitAuthenticationRequest* request)
         }
         auto* user = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(dialog), "summit-user"));
         auto* password = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(dialog), "summit-password"));
+        auto* remember = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(dialog), "summit-remember"));
+        auto* signIn = static_cast<summit::desktop::HttpSignIn*>(g_object_get_data(G_OBJECT(dialog), "summit-sign-in"));
+        if (remember && gtk_check_button_get_active(GTK_CHECK_BUTTON(remember)))
+            summit::desktop::SaveSignIn(*signIn, gtk_editable_get_text(GTK_EDITABLE(user)), gtk_editable_get_text(GTK_EDITABLE(password)));
+        else if (remember && g_object_get_data(G_OBJECT(dialog), "summit-saved"))
+            summit::desktop::SaveSignIn(*signIn, { }, { });
         auto* credential = webkit_credential_new(gtk_editable_get_text(GTK_EDITABLE(user)),
             gtk_editable_get_text(GTK_EDITABLE(password)), WEBKIT_CREDENTIAL_PERSISTENCE_FOR_SESSION);
         webkit_authentication_request_authenticate(request, credential);

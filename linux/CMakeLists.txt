@@ -47,9 +47,15 @@ target_link_libraries(summit_core PUBLIC "${SUMMIT_CURL_LIBRARY}" OpenSSL::SSL O
 
 # ---------------------------------------------------------------- the shared browser
 
-add_library(summit_desktop STATIC common/Browser.cpp common/Downloads.cpp common/Extensions.cpp common/Keymap.cpp
-    common/VideoDrivers.cpp)
+add_library(summit_desktop STATIC common/Browser.cpp common/BuiltInResources.cpp common/Downloads.cpp common/Extensions.cpp
+    common/Keymap.cpp common/Protections.cpp common/Secrets.cpp common/UpdateCheck.cpp common/VideoDrivers.cpp)
 target_include_directories(summit_desktop PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+# The resources built into Summit (common/BuiltInResources.cpp: .incbin).
+file(GLOB SUMMIT_BUILT_IN_RESOURCES CONFIGURE_DEPENDS "${SUMMIT_ROOT}/resources/content-blocker/*"
+    "${SUMMIT_ROOT}/resources/link-privacy/*.json" "${SUMMIT_ROOT}/resources/fingerprinting/*")
+set_source_files_properties(common/BuiltInResources.cpp PROPERTIES OBJECT_DEPENDS "${SUMMIT_BUILT_IN_RESOURCES}"
+    COMPILE_DEFINITIONS "SUMMIT_RESOURCES=\"${SUMMIT_ROOT}/resources\"")
+target_compile_definitions(summit_desktop PRIVATE SUMMIT_VERSION="${SUMMIT_VERSION}")
 target_compile_options(summit_desktop PRIVATE -Wall -Wno-unused-parameter)
 target_link_libraries(summit_desktop PUBLIC summit_core PkgConfig::SUMMIT_ENGINE PkgConfig::SUMMIT_GLIB)
 
@@ -62,7 +68,8 @@ set(CMAKE_BUILD_WITH_INSTALL_RPATH ON)
 
 if (SUMMIT_GNOME)
     pkg_check_modules(SUMMIT_ADWAITA REQUIRED IMPORTED_TARGET gtk4>=4.14 libadwaita-1>=1.5)
-    add_executable(summit-gnome gnome/main.cpp gnome/BrowserWindow.cpp gnome/BrowserWindowDownloads.cpp gnome/BrowserWindowExtensions.cpp gnome/WebViewWidget.cpp)
+    add_executable(summit-gnome gnome/main.cpp gnome/BrowserWindow.cpp gnome/BrowserWindowDownloads.cpp gnome/BrowserWindowExtensions.cpp
+    gnome/Preferences.cpp gnome/WebViewWidget.cpp)
     target_compile_definitions(summit-gnome PRIVATE SUMMIT_VERSION="${SUMMIT_VERSION}")
     target_compile_options(summit-gnome PRIVATE -Wall -Wno-unused-parameter -Wno-missing-field-initializers)
     target_link_libraries(summit-gnome PRIVATE summit_desktop PkgConfig::SUMMIT_ADWAITA)
@@ -76,7 +83,8 @@ if (SUMMIT_KDE)
     # every later Qt 6 (Plasma 6 has 6.6 and later).
     find_package(Qt6 6.4 REQUIRED COMPONENTS Widgets OpenGL OpenGLWidgets)
     set(CMAKE_AUTOMOC ON)
-    add_executable(summit-kde kde/main.cpp kde/BrowserWindow.cpp kde/BrowserWindowDownloads.cpp kde/BrowserWindowExtensions.cpp kde/WebViewWidget.cpp kde/WPEDisplayQt.cpp)
+    add_executable(summit-kde kde/main.cpp kde/BrowserWindow.cpp kde/BrowserWindowDownloads.cpp kde/BrowserWindowExtensions.cpp
+    kde/Preferences.cpp kde/WebViewWidget.cpp kde/WPEDisplayQt.cpp)
     target_compile_definitions(summit-kde PRIVATE SUMMIT_VERSION="${SUMMIT_VERSION}" QT_NO_KEYWORDS)
     target_compile_options(summit-kde PRIVATE -Wall -Wno-unused-parameter -Wno-missing-field-initializers)
     target_link_libraries(summit-kde PRIVATE summit_desktop Qt6::Widgets Qt6::OpenGL Qt6::OpenGLWidgets)

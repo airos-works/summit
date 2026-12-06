@@ -8,6 +8,7 @@
 #include <QPointer>
 
 class QAction;
+class QCheckBox;
 class QLabel;
 class QLineEdit;
 class QListWidget;
@@ -21,8 +22,14 @@ class QToolButton;
 
 namespace summit::kde {
 
-// The profile's settings (main.cpp).
+// The profile's settings (main.cpp), and their privacy, site permission,
+// network and update parts (Preferences.cpp).
 void showPreferences(QWidget* parent);
+QWidget* protectionPreferences(QWidget* parent);
+QWidget* sitePermissionsPage(QWidget* parent);
+QWidget* networkPage(QWidget* parent);
+QCheckBox* updateCheckBox(QWidget* parent);
+void showClearDataDialog(QWidget* parent);
 
 class BrowserWindow final : public QMainWindow, public summit::desktop::WindowDelegate {
     Q_OBJECT
@@ -53,6 +60,7 @@ public:
     void extensionsChanged() override;
     void extensionActionsChanged() override;
     void extensionStatus(const std::string&) override;
+    void updateAvailable(const std::string& version, const std::string& page) override;
     void showExtensionPopup(const summit::desktop::Extensions::Popup&) override;
     void closeExtensionPopup(const summit::desktop::Extensions::Popup&) override;
     void resizeExtensionPopup(const summit::desktop::Extensions::Popup&, int width, int height) override;

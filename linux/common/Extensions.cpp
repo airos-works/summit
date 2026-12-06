@@ -1951,8 +1951,14 @@ void Extensions::privateSessionCreated(WebKitNetworkSession* session)
         return;
     }
     webkit_summit_extensions_attach_private_session(session);
-    if (!fProxyPrivate.empty())
-        applyProxyTo(session, fProxyPrivate);
+    applyProxyTo(session, fProxyPrivate);
+}
+
+void Extensions::reapplyProxy()
+{
+    applyProxyTo(fBrowser.session(false), fProxyRegular);
+    if (fPrivateSession)
+        applyProxyTo(fPrivateSession, fProxyPrivate);
 }
 
 void Extensions::setAllowedInPrivate(const std::string& identifier, bool allowed)
@@ -2438,8 +2444,8 @@ void Extensions::applyProxy(const json& fields)
 }
 
 // proxy.settings: Chrome's ProxyConfig or Firefox's settings, as far as
-// core/NetworkSettings follows them (fixed servers; not PAC scripts), else the
-// system's proxy.
+// core/NetworkSettings follows them (fixed servers; not PAC scripts), else
+// Preferences' proxy (#484: the system's unless the user chose one).
 void Extensions::applyProxyTo(WebKitNetworkSession* session, const std::string& valueJSON)
 {
     if (!session)
@@ -2447,6 +2453,8 @@ void Extensions::applyProxyTo(WebKitNetworkSession* session, const std::string& 
     std::optional<summit::network::ProxySettings> proxy;
     if (!valueJSON.empty())
         proxy = summit::network::ProxyFromExtension(json::parse(valueJSON, nullptr, false));
+    else
+        proxy = fBrowser.profile().network.proxy;
     if (!proxy || proxy->mode == "system" || (proxy->mode == "manual" && !proxy->Manual())) {
         webkit_network_session_set_proxy_settings(session, WEBKIT_NETWORK_PROXY_MODE_DEFAULT, nullptr);
         return;

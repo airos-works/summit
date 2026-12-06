@@ -1,5 +1,6 @@
 // Summit for KDE: a browser window (BrowserWindow.h).
 #include "BrowserWindow.h"
+#include "common/Secrets.h"
 
 #include "WebViewWidget.h"
 #include "core/Address.h"
@@ -506,6 +507,8 @@ void BrowserWindow::buildMenus()
     }, "tools-report-bug");
 
     auto* settings = menuBar()->addMenu(QStringLiteral("&Settings"));
+    add(settings, QStringLiteral("Clear &History and Website Data…"), { QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Delete) },
+        [this] { showClearDataDialog(this); }, "edit-clear-history");
     add(settings, QStringLiteral("Configure &Summit…"), { QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Comma) }, [this] { showPreferences(this); }, "configure");
 
     auto* help = menuBar()->addMenu(QStringLiteral("&Help"));
@@ -931,9 +934,10 @@ void BrowserWindow::showPermissionPrompt(PermissionPrompt& prompt)
     box->addButton(QStringLiteral("Don't Allow"), QMessageBox::RejectRole);
     box->setDefaultButton(allow);
     QCheckBox* remember = nullptr;
-    if (!prompt.tab->isPrivate()) {
+    if (prompt.rememberable) {
+        // Unticked (#485): one click must not grant a site a device for ever.
         remember = new QCheckBox(QStringLiteral("Remember for this site"), box);
-        remember->setChecked(true);
+        remember->setChecked(false);
         box->setCheckBox(remember);
     }
     box->setAttribute(Qt::WA_DeleteOnClose);
@@ -946,6 +950,21 @@ void BrowserWindow::showPermissionPrompt(PermissionPrompt& prompt)
             m_prompt = nullptr;
         if (!cancelled && answer)
             answer(box->clickedButton() == allow, remember && remember->isChecked());
+    });
+    box->open();
+}
+
+void BrowserWindow::updateAvailable(const std::string& version, const std::string& page)
+{
+    // Once a day at most (#481): the release page has the packages.
+    auto* box = new QMessageBox(QMessageBox::Information, QStringLiteral("Summit"),
+        QStringLiteral("Summit %1 is out.").arg(qt(version)), QMessageBox::NoButton, this);
+    auto* download = box->addButton(QStringLiteral("Open Download Page"), QMessageBox::AcceptRole);
+    box->addButton(QStringLiteral("Not Now"), QMessageBox::RejectRole);
+    box->setAttribute(Qt::WA_DeleteOnClose);
+    connect(box, &QMessageBox::finished, this, [this, box, download, page](int) {
+        if (box->clickedButton() == download)
+            m_model->newTab(page);
     });
     box->open();
 }
@@ -1207,7 +1226,7 @@ bool BrowserWindow::showColorChooser(Tab&, WebKitColorChooserRequest* request)
     return true;
 }
 
-bool BrowserWindow::authenticate(Tab&, WebKitAuthenticationRequest* request)
+bool BrowserWindow::authenticate(Tab& tab, WebKitAuthenticationRequest* request)
 {
     auto* dialog = new QDialog(this);
     dialog->setAttribute(Qt::WA_DeleteOnClose);
@@ -1225,6 +1244,25 @@ bool BrowserWindow::authenticate(Tab&, WebKitAuthenticationRequest* request)
     }
     form->addRow(QStringLiteral("User name:"), user);
     form->addRow(QStringLiteral("Password:"), password);
+    // Sign-ins kept in the desktop's keyring (#487), never from private windows.
+    const char* realm = webkit_authentication_request_get_realm(request);
+    summit::desktop::HttpSignIn signIn { webkit_authentication_request_get_host(request), webkit_authentication_request_get_port(request),
+        realm ? realm : "" };
+    QCheckBox* remember = nullptr;
+    auto saved = std::make_shared<bool>(false);
+    if (!tab.isPrivate() && summit::desktop::SecretsAvailable()) {
+        remember = new QCheckBox(QStringLiteral("Remember in the keyring"), dialog);
+        form->addRow(remember);
+        summit::desktop::LookUpSignIn(signIn, [dialog = QPointer<QDialog>(dialog), user, password, remember, saved](const std::string& name,
+                                                  const std::string& secret) {
+            if (!dialog || name.empty() || !password->text().isEmpty())
+                return;
+            user->setText(QString::fromStdString(name));
+            password->setText(QString::fromStdString(secret));
+            remember->setChecked(true);
+            *saved = true;
+        });
+    }
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, dialog);
     buttons->button(QDialogButtonBox::Ok)->setText(QStringLiteral("Sign In"));
     form->addRow(buttons);
@@ -1232,9 +1270,13 @@ bool BrowserWindow::authenticate(Tab&, WebKitAuthenticationRequest* request)
     connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
     g_object_ref(request);
     gulong cancelledId = g_signal_connect_swapped(request, "cancelled", G_CALLBACK(+[](QDialog* dialog) { dialog->reject(); }), dialog);
-    connect(dialog, &QDialog::finished, this, [request, user, password, cancelledId](int result) {
+    connect(dialog, &QDialog::finished, this, [request, user, password, cancelledId, remember, saved, signIn](int result) {
         g_signal_handler_disconnect(request, cancelledId);
         if (result == QDialog::Accepted) {
+            if (remember && remember->isChecked())
+                summit::desktop::SaveSignIn(signIn, user->text().toStdString(), password->text().toStdString());
+            else if (remember && *saved)
+                summit::desktop::SaveSignIn(signIn, { }, { });
             auto* credential = webkit_credential_new(user->text().toUtf8().constData(), password->text().toUtf8().constData(),
                 WEBKIT_CREDENTIAL_PERSISTENCE_FOR_SESSION);
             webkit_authentication_request_authenticate(request, credential);

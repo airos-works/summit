@@ -14,6 +14,7 @@
 
 #include "common/Downloads.h"
 #include "common/Extensions.h"
+#include "common/Protections.h"
 #include "core/Profile.h"
 
 #include <wpe/webkit.h>
@@ -133,7 +134,11 @@ struct PermissionPrompt {
     // "clipboard", "storage-access", "midi", "pointer-lock", ...
     std::vector<std::string> permissions;
     std::string site; // the origin's short address
-    // The interface's answer. remember: keep it for the site (not in private windows).
+    // Whether the answer may be kept for the site (#485): never in private
+    // windows, nor for screen sharing and clipboard reads (Profile keeps only
+    // SitePermissionNames()). The interface's "Remember" box starts unticked.
+    bool rememberable = false;
+    // The interface's answer. remember: keep it for the site.
     std::function<void(bool allow, bool remember)> answer;
 };
 
@@ -211,6 +216,9 @@ public:
     virtual void tabPinnedChanged(Tab&) { }
     // The window's type ("popup": no tab strip), or its title preface changed.
     virtual void windowChromeChanged() { }
+    // A newer Summit is out (#481): offer its release page (page), where the
+    // packages are.
+    virtual void updateAvailable(const std::string& version, const std::string& page) { }
     // Asks the person (an extension removing another): answer(true) for accept.
     virtual void confirm(const std::string& title, const std::string& message, const std::string& accept, std::function<void(bool)> answer)
     {
@@ -277,6 +285,16 @@ private:
     std::string fType = "normal", fState = "normal", fTitlePreface;
 };
 
+// A saved permission's name as Preferences shows it ("Camera").
+std::string PermissionLabel(const std::string& permission);
+// The ranges Clear History and Website Data offers: label and seconds back
+// (0: everything).
+struct ClearRange {
+    const char* label;
+    int64_t seconds;
+};
+const std::vector<ClearRange>& ClearRanges();
+
 class Browser {
 public:
     // The browser of this process, made by start().
@@ -320,6 +338,32 @@ public:
 
     WebKitWebContext* context() const { return fContext; }
     WebKitNetworkSession* session(bool isPrivate);
+    // The session when it was made already (null otherwise).
+    WebKitNetworkSession* existingSession(bool isPrivate) const { return isPrivate ? fPrivateSession : fSession; }
+    // Summit's privacy protections (#483).
+    Protections& protections() { return *fProtections; }
+
+    // Preferences › Privacy › Clear History and Website Data (#483): what was
+    // recorded since (seconds since the epoch; 0: everything) in the normal
+    // session. done(error) on the main loop ("" when it went).
+    struct ClearChoices {
+        bool history = true, cookies = true, cache = true, downloads = false;
+    };
+    void clearBrowsingData(int64_t since, const ClearChoices&, std::function<void(const std::string& error)> done);
+
+    // Preferences › Site Permissions (#485): the saved answers, and removing one.
+    struct SavedPermission {
+        std::string permission, origin;
+        bool allowed = false;
+        int64_t until = 0; // seconds since the epoch; 0: until removed
+    };
+    std::vector<SavedPermission> savedPermissions();
+    void removeSavedPermission(const std::string& permission, const std::string& origin);
+    void removeAllSavedPermissions();
+
+    // The once-a-day update check (#481), when Preferences allow it; now:
+    // at once (Help › Check for Updates).
+    void checkForUpdates(bool now = false);
     WPEDisplay* display() const { return fDisplay; }
 
     // Settings shown in Preferences (profile fields) applied to every page.
@@ -435,6 +479,8 @@ private:
     Window* fFocused = nullptr;
     std::unique_ptr<Extensions> fExtensions;
     std::unique_ptr<Downloads> fDownloads;
+    std::unique_ptr<Protections> fProtections;
+    WebKitWebsitePolicies* websitePolicies();
     std::vector<ClosedSession> fClosed;
     uint64_t fNextClosed = 1;
 };

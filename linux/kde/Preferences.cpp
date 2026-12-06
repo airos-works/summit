@@ -1,0 +1,238 @@
+// Summit for KDE: the parts of Preferences for Summit's privacy protections
+// (#483), saved site permissions (#485), the proxy (#484), update checks
+// (#481) and Clear History and Website Data.
+#include "BrowserWindow.h"
+
+#include "core/Address.h"
+#include "core/NetworkSettings.h"
+#include "core/Profile.h"
+
+#include <QCheckBox>
+#include <QComboBox>
+#include <QDateTime>
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QFormLayout>
+#include <QGroupBox>
+#include <QHBoxLayout>
+#include <QLabel>
+#include <QLineEdit>
+#include <QPushButton>
+#include <QTreeWidget>
+#include <QVBoxLayout>
+
+#include <algorithm>
+#include <ctime>
+
+using summit::desktop::Browser;
+
+namespace summit::kde {
+
+namespace {
+
+QString qt(const std::string& text)
+{
+    return QString::fromStdString(text);
+}
+
+QCheckBox* flagBox(QWidget* parent, const char* text, const char* tip, bool summit::Profile::*field)
+{
+    auto* box = new QCheckBox(QString::fromUtf8(text), parent);
+    if (tip)
+        box->setToolTip(QString::fromUtf8(tip));
+    box->setChecked(Browser::shared().profile().*field);
+    QObject::connect(box, &QCheckBox::toggled, parent, [field](bool on) {
+        Browser::shared().profile().*field = on;
+        Browser::shared().applySettings();
+        Browser::shared().saveSoon();
+    });
+    return box;
+}
+
+void fillPermissions(QTreeWidget* tree)
+{
+    tree->clear();
+    for (const auto& saved : Browser::shared().savedPermissions()) {
+        QString state = QString::fromUtf8(saved.allowed ? "Allowed" : "Blocked");
+        if (saved.until)
+            state += QStringLiteral(" until ")
+                + QDateTime::fromSecsSinceEpoch(saved.until).toString(QStringLiteral("d MMM HH:mm"));
+        auto* item = new QTreeWidgetItem(tree, { qt(saved.origin), qt(summit::desktop::PermissionLabel(saved.permission)), state });
+        item->setData(0, Qt::UserRole, qt(saved.permission));
+    }
+}
+
+} // namespace
+
+QWidget* protectionPreferences(QWidget* parent)
+{
+    auto& browser = Browser::shared();
+    auto& profile = browser.profile();
+    auto* group = new QGroupBox(QStringLiteral("Protections"), parent);
+    auto* form = new QFormLayout(group);
+    auto* blocking = new QComboBox(group);
+    blocking->addItems({ QStringLiteral("Off"), QStringLiteral("Standard"), QStringLiteral("Aggressive") });
+    blocking->setCurrentIndex(profile.contentBlocking == "off" ? 0 : profile.contentBlocking == "aggressive" ? 2 : 1);
+    blocking->setToolTip(browser.protections().blockerAvailable()
+            ? QStringLiteral("Summit's lists (EasyList, EasyPrivacy, uBlock filters) stop trackers and ads, and hide cookie notices.")
+            : QStringLiteral("Off: started with SUMMIT_CONTENT_BLOCKER=0."));
+    QObject::connect(blocking, &QComboBox::currentIndexChanged, group, [](int index) {
+        static const char* values[] = { "off", "standard", "aggressive" };
+        Browser::shared().profile().contentBlocking = values[std::clamp(index, 0, 2)];
+        Browser::shared().applySettings();
+        Browser::shared().saveSoon();
+    });
+    form->addRow(QStringLiteral("Block trackers and ads:"), blocking);
+    form->addRow(flagBox(group, "Protect against fingerprinting",
+        "Pages read canvas, WebGL and audio with a little noise, and see fewer details of this computer.",
+        &summit::Profile::fingerprintingProtection));
+    form->addRow(flagBox(group, "Remove tracking parameters from links", "On the way to another site, as in private windows.",
+        &summit::Profile::removeTrackingParameters));
+    form->addRow(flagBox(group, "Skip tracking redirects", "Links through known redirectors go straight to where they lead.",
+        &summit::Profile::skipTrackingRedirects));
+    auto* gpc = new QCheckBox(QStringLiteral("Tell websites not to sell or share my data"), group);
+    gpc->setToolTip(QStringLiteral("Global Privacy Control, for the pages loaded from now on."));
+    gpc->setChecked(profile.network.gpc);
+    QObject::connect(gpc, &QCheckBox::toggled, group, [](bool on) {
+        Browser::shared().profile().network.gpc = on;
+        Browser::shared().saveSoon();
+    });
+    form->addRow(gpc);
+    auto* clear = new QPushButton(QStringLiteral("Clear History and Website Data…"), group);
+    QObject::connect(clear, &QPushButton::clicked, group, [group] { showClearDataDialog(group->window()); });
+    form->addRow(clear);
+    return group;
+}
+
+QWidget* sitePermissionsPage(QWidget* parent)
+{
+    auto* page = new QWidget(parent);
+    auto* layout = new QVBoxLayout(page);
+    auto* text = new QLabel(QStringLiteral("What sites may use without asking again, or may not ask for. Screen sharing and clipboard "
+                                           "reading are never remembered."),
+        page);
+    text->setWordWrap(true);
+    layout->addWidget(text);
+    auto* tree = new QTreeWidget(page);
+    tree->setHeaderLabels({ QStringLiteral("Site"), QStringLiteral("Permission"), QStringLiteral("Answer") });
+    tree->setRootIsDecorated(false);
+    tree->setSelectionMode(QAbstractItemView::ExtendedSelection);
+    layout->addWidget(tree);
+    auto* buttons = new QHBoxLayout;
+    auto* remove = new QPushButton(QStringLiteral("Remove"), page);
+    auto* removeAll = new QPushButton(QStringLiteral("Remove All"), page);
+    buttons->addStretch();
+    buttons->addWidget(remove);
+    buttons->addWidget(removeAll);
+    layout->addLayout(buttons);
+    fillPermissions(tree);
+    QObject::connect(remove, &QPushButton::clicked, page, [tree] {
+        for (auto* item : tree->selectedItems())
+            Browser::shared().removeSavedPermission(item->data(0, Qt::UserRole).toString().toStdString(), item->text(0).toStdString());
+        fillPermissions(tree);
+    });
+    QObject::connect(removeAll, &QPushButton::clicked, page, [tree] {
+        Browser::shared().removeAllSavedPermissions();
+        fillPermissions(tree);
+    });
+    return page;
+}
+
+QWidget* networkPage(QWidget* parent)
+{
+    auto* page = new QWidget(parent);
+    auto* layout = new QVBoxLayout(page);
+    auto* group = new QGroupBox(QStringLiteral("Proxy"), page);
+    auto* form = new QFormLayout(group);
+    const auto& proxy = Browser::shared().profile().network.proxy;
+    auto* mode = new QComboBox(group);
+    mode->addItems({ QStringLiteral("With the system's proxy settings"), QStringLiteral("Directly, without a proxy"),
+        QStringLiteral("Through the proxy below") });
+    mode->setCurrentIndex(proxy.mode == "none" ? 1 : proxy.mode == "manual" ? 2 : 0);
+    QObject::connect(mode, &QComboBox::currentIndexChanged, group, [](int index) {
+        static const char* values[] = { "system", "none", "manual" };
+        Browser::shared().profile().network.proxy.mode = values[std::clamp(index, 0, 2)];
+        Browser::shared().applySettings();
+        Browser::shared().saveSoon();
+    });
+    form->addRow(QStringLiteral("Connect:"), mode);
+    auto field = [&](const char* label, std::string summit::network::ProxySettings::*member) {
+        auto* edit = new QLineEdit(qt(proxy.*member), group);
+        if (member != &summit::network::ProxySettings::bypass)
+            edit->setPlaceholderText(QStringLiteral("host:port"));
+        QObject::connect(edit, &QLineEdit::editingFinished, group, [edit, member] {
+            std::string text = summit::Trim(edit->text().toStdString());
+            bool valid = member == &summit::network::ProxySettings::bypass || text.empty() || summit::network::ValidHostPort(text);
+            edit->setStyleSheet(valid ? QString() : QStringLiteral("color: red"));
+            if (!valid)
+                return;
+            Browser::shared().profile().network.proxy.*member = text;
+            Browser::shared().applySettings();
+            Browser::shared().saveSoon();
+        });
+        form->addRow(QString::fromUtf8(label), edit);
+    };
+    field("HTTP proxy:", &summit::network::ProxySettings::http);
+    field("HTTPS proxy:", &summit::network::ProxySettings::https);
+    field("SOCKS 5 proxy:", &summit::network::ProxySettings::socks);
+    field("No proxy for:", &summit::network::ProxySettings::bypass);
+    layout->addWidget(group);
+    auto* note = new QLabel(QStringLiteral("An extension that sets a proxy (proxy.settings) takes precedence while it is installed."), page);
+    note->setWordWrap(true);
+    layout->addWidget(note);
+    layout->addStretch();
+    return page;
+}
+
+QCheckBox* updateCheckBox(QWidget* parent)
+{
+    return flagBox(parent, "Check for updates", "Once a day, Summit asks GitHub whether a newer Summit for Linux is out.",
+        &summit::Profile::checkForUpdates);
+}
+
+void showClearDataDialog(QWidget* parent)
+{
+    auto* dialog = new QDialog(parent);
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    dialog->setWindowTitle(QStringLiteral("Clear History and Website Data"));
+    auto* layout = new QVBoxLayout(dialog);
+    auto* form = new QFormLayout;
+    auto* range = new QComboBox(dialog);
+    for (const auto& entry : summit::desktop::ClearRanges())
+        range->addItem(QString::fromUtf8(entry.label));
+    form->addRow(QStringLiteral("Clear:"), range);
+    layout->addLayout(form);
+    auto check = [&](const char* label, bool on) {
+        auto* box = new QCheckBox(QString::fromUtf8(label), dialog);
+        box->setChecked(on);
+        layout->addWidget(box);
+        return box;
+    };
+    auto* history = check("Browsing history", true);
+    auto* cookies = check("Cookies and website data (signs you out)", true);
+    auto* cache = check("Cached pages and images", true);
+    auto* downloads = check("The downloads list", false);
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Cancel, dialog);
+    auto* clear = buttons->addButton(QStringLiteral("Clear"), QDialogButtonBox::DestructiveRole);
+    buttons->button(QDialogButtonBox::Cancel)->setDefault(true);
+    layout->addWidget(buttons);
+    QObject::connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
+    QObject::connect(clear, &QPushButton::clicked, dialog, [=] {
+        Browser::ClearChoices choices;
+        choices.history = history->isChecked();
+        choices.cookies = cookies->isChecked();
+        choices.cache = cache->isChecked();
+        choices.downloads = downloads->isChecked();
+        const auto& ranges = summit::desktop::ClearRanges();
+        int64_t seconds = ranges[std::clamp<size_t>(range->currentIndex(), 0, ranges.size() - 1)].seconds;
+        int64_t since = seconds ? static_cast<int64_t>(time(nullptr)) - seconds : 0;
+        Browser::shared().clearBrowsingData(since, choices, [](const std::string& error) {
+            if (!error.empty())
+                g_warning("Summit: clearing website data: %s", error.c_str());
+        });
+        dialog->accept();
+    });
+    dialog->open();
+}
+
+} // namespace summit::kde

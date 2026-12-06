@@ -2,11 +2,13 @@
 // browser window; launching Summit again opens a window in the running one
 // (GApplication's D-Bus uniqueness).
 #include "BrowserWindow.h"
+#include "Preferences.h"
 #include "WebViewWidget.h"
 
 #include "core/Address.h"
 #include "core/UserAgent.h"
 
+#include <sys/stat.h>
 #include <string>
 
 using summit::desktop::Browser;
@@ -91,6 +93,9 @@ void Startup(GApplication* application, gpointer)
             g_application_quit(app);
         } },
         { "preferences", [](GApplication* app) { ShowPreferences(GTK_APPLICATION(app)); } },
+        { "clear-data", [](GApplication* app) {
+            summit::gnome::ShowClearDataDialog(GTK_WIDGET(gtk_application_get_active_window(GTK_APPLICATION(app))));
+        } },
         { "about", [](GApplication* app) {
             auto* about = adw_about_dialog_new();
             adw_about_dialog_set_application_name(ADW_ABOUT_DIALOG(about), "Summit");
@@ -124,6 +129,7 @@ void Startup(GApplication* application, gpointer)
         { "app.new-private-window", { "<Control><Shift>n", "<Control><Shift>p" } },
         { "app.quit", { "<Control>q" } },
         { "app.preferences", { "<Control>comma" } },
+        { "app.clear-data", { "<Control><Shift>Delete" } },
         { "win.new-tab", { "<Control>t" } },
         { "win.close-tab", { "<Control>w", "<Control>F4" } },
         { "win.back", { "<Alt>Left", "Back" } },
@@ -242,6 +248,7 @@ void ShowPreferences(GtkApplication* application)
         Browser::shared().saveSoon();
     }), nullptr);
     adw_preferences_group_add(ADW_PREFERENCES_GROUP(startup), home);
+    summit::gnome::AddUpdateCheckRow(ADW_PREFERENCES_GROUP(startup));
     adw_preferences_page_add(ADW_PREFERENCES_PAGE(general), ADW_PREFERENCES_GROUP(startup));
 
     auto* searching = adw_preferences_group_new();
@@ -311,6 +318,7 @@ void ShowPreferences(GtkApplication* application)
     }), nullptr);
     adw_preferences_group_add(ADW_PREFERENCES_GROUP(tracking), crossSite);
     adw_preferences_page_add(ADW_PREFERENCES_PAGE(privacy), ADW_PREFERENCES_GROUP(tracking));
+    summit::gnome::AddProtectionPreferences(ADW_PREFERENCES_PAGE(privacy));
 
     // Hardened mode (#456): every site, apart from those the page menu's
     // "Hardened Mode for This Site" turns it off for.
@@ -357,6 +365,8 @@ void ShowPreferences(GtkApplication* application)
     adw_preferences_group_add(ADW_PREFERENCES_GROUP(compatibility), agent);
     adw_preferences_page_add(ADW_PREFERENCES_PAGE(privacy), ADW_PREFERENCES_GROUP(compatibility));
     adw_preferences_dialog_add(ADW_PREFERENCES_DIALOG(dialog), ADW_PREFERENCES_PAGE(privacy));
+    summit::gnome::AddSitePermissionsPage(ADW_PREFERENCES_DIALOG(dialog));
+    summit::gnome::AddNetworkPage(ADW_PREFERENCES_DIALOG(dialog));
 
     adw_dialog_present(ADW_DIALOG(dialog), GTK_WIDGET(gtk_application_get_active_window(application)));
 }
@@ -365,6 +375,9 @@ void ShowPreferences(GtkApplication* application)
 
 int main(int argc, char** argv)
 {
+    // Everything Summit and its engine's processes make (the profile,
+    // cookies, caches, downloads) is the user's alone (#431).
+    umask(0077);
     // Pages' own scroll bars and menus look like the desktop's.
     g_set_prgname("works.airos.Summit");
     g_set_application_name("Summit");

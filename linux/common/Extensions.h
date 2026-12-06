@@ -159,6 +159,11 @@ public:
     // Status of the last installation or removal, for the interface.
     const std::string& status() const { return fStatus; }
 
+    // The proxy of each session again: an extension's (proxy.settings) when
+    // one controls it, else Preferences' (#484). After a session is made or
+    // Preferences change.
+    void reapplyProxy();
+
 private:
     using Reply = std::function<void(const nlohmann::json& fields)>;
     nlohmann::json call(nlohmann::json request, Reply = nullptr);

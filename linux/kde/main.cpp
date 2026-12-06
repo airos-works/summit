@@ -8,6 +8,7 @@
 #include "core/Address.h"
 #include "core/UserAgent.h"
 
+#include <sys/stat.h>
 #include <QApplication>
 #include <QBuffer>
 #include <QCheckBox>
@@ -23,6 +24,7 @@
 #include <QMessageBox>
 #include <QMimeDatabase>
 #include <QStyle>
+#include <QTabWidget>
 #include <QUrl>
 #include <QVBoxLayout>
 
@@ -108,7 +110,15 @@ void showPreferences(QWidget* parent)
     auto* dialog = new QDialog(parent);
     dialog->setAttribute(Qt::WA_DeleteOnClose);
     dialog->setWindowTitle(QStringLiteral("Summit Settings"));
-    auto* layout = new QVBoxLayout(dialog);
+    auto* dialogLayout = new QVBoxLayout(dialog);
+    auto* tabs = new QTabWidget(dialog);
+    dialogLayout->addWidget(tabs);
+    auto* generalPage = new QWidget(tabs);
+    auto* layout = new QVBoxLayout(generalPage);
+    tabs->addTab(generalPage, QStringLiteral("General"));
+    auto* privacyPage = new QWidget(tabs);
+    auto* privacyLayout = new QVBoxLayout(privacyPage);
+    tabs->addTab(privacyPage, QStringLiteral("Privacy"));
 
     auto* starting = new QGroupBox(QStringLiteral("Starting"), dialog);
     auto* startingForm = new QFormLayout(starting);
@@ -127,6 +137,7 @@ void showPreferences(QWidget* parent)
         Browser::shared().saveSoon();
     });
     startingForm->addRow(QStringLiteral("Home page:"), home);
+    startingForm->addRow(updateCheckBox(starting));
     layout->addWidget(starting);
 
     auto* browsing = new QGroupBox(QStringLiteral("Browsing"), dialog);
@@ -203,11 +214,16 @@ void showPreferences(QWidget* parent)
         Browser::shared().saveSoon();
     });
     privacyForm->addRow(QStringLiteral("Identify as:"), agent);
-    layout->addWidget(privacy);
+    privacyLayout->addWidget(privacy);
+    privacyLayout->addWidget(protectionPreferences(privacyPage));
+    privacyLayout->addStretch();
+    layout->addStretch();
+    tabs->addTab(sitePermissionsPage(tabs), QStringLiteral("Site Permissions"));
+    tabs->addTab(networkPage(tabs), QStringLiteral("Network"));
 
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close, dialog);
     QObject::connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::close);
-    layout->addWidget(buttons);
+    dialogLayout->addWidget(buttons);
     dialog->show();
 }
 
@@ -215,6 +231,9 @@ void showPreferences(QWidget* parent)
 
 int main(int argc, char** argv)
 {
+    // Everything Summit and its engine's processes make (the profile,
+    // cookies, caches, downloads) is the user's alone (#431).
+    umask(0077);
     // --new-window and --private-window (the desktop entry's actions).
     bool newWindowAsked = false, privateWindowAsked = false;
     int kept = 1;

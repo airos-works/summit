@@ -38,6 +38,7 @@ public:
     void extensionsChanged() override;
     void extensionActionsChanged() override;
     void extensionStatus(const std::string&) override;
+    void updateAvailable(const std::string& version, const std::string& page) override;
     void showExtensionPopup(const summit::desktop::Extensions::Popup&) override;
     void closeExtensionPopup(const summit::desktop::Extensions::Popup&) override;
     void resizeExtensionPopup(const summit::desktop::Extensions::Popup&, int width, int height) override;
