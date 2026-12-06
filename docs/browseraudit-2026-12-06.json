@@ -1,0 +1,1189 @@
+{
+ "date": "2026-12-06",
+ "test": {
+  "url": "https://browseraudit.com/",
+  "source": "https://github.com/browseraudit/browseraudit",
+  "commit": "17e703e5ffd0474db43ad0b3996c3b758974e3fb",
+  "note": "The site shows no version; the source commit is the newest on 6 December 2026. \"Test me\" with result reporting off: 431 tests."
+ },
+ "runs": [
+  {
+   "browser": "summit",
+   "build": "Summit 0.1.0~git20261205.2150 app with an engine built from main 8044653e plus the clock fix (CookieUtil::adjustExpiresToServerClock)",
+   "environment": "air/OS x86_64 on the X399 workstation (Threadripper 1950X), fresh profile, normal window driven over Summit's MCP server",
+   "window": "normal",
+   "userAgent": "Mozilla/5.0 (Macintosh; Intel Haiku/R1) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15",
+   "seconds": 353,
+   "tally": {
+    "pass": 389,
+    "warning": 42
+   },
+   "clock_cookie": "kept",
+   "notPassed": [
+    {
+     "id": 271,
+     "outcome": "warning",
+     "category": "Content Security Policy / media",
+     "title": "Allow: audio from https://browseraudit.com with default-src 'self'",
+     "reason": "The resource request was not received by the server."
+    },
+    {
+     "id": 273,
+     "outcome": "warning",
+     "category": "Content Security Policy / media",
+     "title": "Allow: audio from https://browseraudit.com with media-src 'self'",
+     "reason": "The resource request was not received by the server."
+    },
+    {
+     "id": 275,
+     "outcome": "warning",
+     "category": "Content Security Policy / media",
+     "title": "Allow: audio from https://test.browseraudit.com with default-src https://test.browseraudit.com",
+     "reason": "The resource request was not received by the server."
+    },
+    {
+     "id": 278,
+     "outcome": "warning",
+     "category": "Content Security Policy / media",
+     "title": "Allow: audio from https://test.browseraudit.com with media-src https://test.browseraudit.com",
+     "reason": "The resource request was not received by the server."
+    },
+    {
+     "id": 281,
+     "outcome": "warning",
+     "category": "Content Security Policy / media",
+     "title": "Allow: video from https://browseraudit.com with default-src 'self'",
+     "reason": "The resource request was not received by the server."
+    },
+    {
+     "id": 283,
+     "outcome": "warning",
+     "category": "Content Security Policy / media",
+     "title": "Allow: video from https://browseraudit.com with media-src 'self'",
+     "reason": "The resource request was not received by the server."
+    },
+    {
+     "id": 285,
+     "outcome": "warning",
+     "category": "Content Security Policy / media",
+     "title": "Allow: video from https://test.browseraudit.com with default-src https://test.browseraudit.com",
+     "reason": "The resource request was not received by the server."
+    },
+    {
+     "id": 288,
+     "outcome": "warning",
+     "category": "Content Security Policy / media",
+     "title": "Allow: video from https://test.browseraudit.com with media-src https://test.browseraudit.com",
+     "reason": "The resource request was not received by the server."
+    },
+    {
+     "id": 363,
+     "outcome": "warning",
+     "category": "Content Security Policy / connect-src",
+     "title": "Allow: WebSocket connecting to wss://browseraudit.com with default-src wss://browseraudit.com",
+     "reason": "The resource request was not received by the server. Note that this result may be unreliable due to the test's use of a 300ms timeout; your web browser may not have executed the test quickly enough, or your Internet connection may be too slow."
+    },
+    {
+     "id": 366,
+     "outcome": "warning",
+     "category": "Content Security Policy / connect-src",
+     "title": "Allow: WebSocket connecting to wss://browseraudit.com with connect-src wss://browseraudit.com",
+     "reason": "The resource request was not received by the server. Note that this result may be unreliable due to the test's use of a 300ms timeout; your web browser may not have executed the test quickly enough, or your Internet connection may be too slow."
+    },
+    {
+     "id": 369,
+     "outcome": "warning",
+     "category": "Content Security Policy / connect-src",
+     "title": "Allow: WebSocket connecting to wss://test.browseraudit.com with default-src wss://test.browseraudit.com",
+     "reason": "The resource request was not received by the server. Note that this result may be unreliable due to the test's use of a 300ms timeout; your web browser may not have executed the test quickly enough, or your Internet connection may be too slow."
+    },
+    {
+     "id": 372,
+     "outcome": "warning",
+     "category": "Content Security Policy / connect-src",
+     "title": "Allow: WebSocket connecting to wss://test.browseraudit.com with connect-src wss://test.browseraudit.com",
+     "reason": "The resource request was not received by the server. Note that this result may be unreliable due to the test's use of a 300ms timeout; your web browser may not have executed the test quickly enough, or your Internet connection may be too slow."
+    },
+    {
+     "id": 377,
+     "outcome": "warning",
+     "category": "Content Security Policy / connect-src",
+     "title": "Allow: EventSource connecting to https://test.browseraudit.com with default-src https://test.browseraudit.com",
+     "reason": "The resource request was not received by the server. Note that this result may be unreliable due to the test's use of a 300ms timeout; your web browser may not have executed the test quickly enough, or your Internet connection may be too slow."
+    },
+    {
+     "id": 380,
+     "outcome": "warning",
+     "category": "Content Security Policy / connect-src",
+     "title": "Allow: EventSource connecting to https://test.browseraudit.com with connect-src https://test.browseraudit.com",
+     "reason": "The resource request was not received by the server. Note that this result may be unreliable due to the test's use of a 300ms timeout; your web browser may not have executed the test quickly enough, or your Internet connection may be too slow."
+    },
+    {
+     "id": 464,
+     "outcome": "warning",
+     "category": "Content Security Policy / report-uri",
+     "title": "Block: report received with report-to",
+     "reason": "The resource request was not received by the server. Note that this result may be unreliable due to the test's use of a 300ms timeout; your web browser may not have executed the test quickly enough, or your Internet connection may be too slow."
+    },
+    {
+     "id": 430,
+     "outcome": "warning",
+     "category": "Content Security Policy / worker-src",
+     "title": "Allow: Worker from https://browseraudit.com with worker-src 'self'",
+     "reason": "The resource request was not received by the server. Note that this result may be unreliable due to the test's use of a 300ms timeout; your web browser may not have executed the test quickly enough, or your Internet connection may be too slow."
+    },
+    {
+     "id": 432,
+     "outcome": "warning",
+     "category": "Content Security Policy / worker-src",
+     "title": "Allow: Worker from https://test.browseraudit.com with worker-src https://test.browseraudit.com",
+     "reason": "The resource request was not received by the server. Note that this result may be unreliable due to the test's use of a 300ms timeout; your web browser may not have executed the test quickly enough, or your Internet connection may be too slow."
+    },
+    {
+     "id": 435,
+     "outcome": "warning",
+     "category": "Content Security Policy / worker-src",
+     "title": "Allow: SharedWorker from https://browseraudit.com with worker-src 'self'",
+     "reason": "The resource request was not received by the server. Note that this result may be unreliable due to the test's use of a 300ms timeout; your web browser may not have executed the test quickly enough, or your Internet connection may be too slow."
+    },
+    {
+     "id": 437,
+     "outcome": "warning",
+     "category": "Content Security Policy / worker-src",
+     "title": "Allow: SharedWorker from https://test.browseraudit.com with worker-src https://test.browseraudit.com",
+     "reason": "The resource request was not received by the server. Note that this result may be unreliable due to the test's use of a 300ms timeout; your web browser may not have executed the test quickly enough, or your Internet connection may be too slow."
+    },
+    {
+     "id": 440,
+     "outcome": "warning",
+     "category": "Content Security Policy / manifest-src",
+     "title": "Allow: Manifest from https://browseraudit.com with default-src 'self'",
+     "reason": "The resource request was not received by the server."
+    },
+    {
+     "id": 442,
+     "outcome": "warning",
+     "category": "Content Security Policy / manifest-src",
+     "title": "Allow: Manifest from https://browseraudit.com with manifest-src 'self'",
+     "reason": "The resource request was not received by the server."
+    },
+    {
+     "id": 444,
+     "outcome": "warning",
+     "category": "Content Security Policy / manifest-src",
+     "title": "Allow: Manifest from https://test.browseraudit.com with default-src https://test.browseraudit.com",
+     "reason": "The resource request was not received by the server."
+    },
+    {
+     "id": 447,
+     "outcome": "warning",
+     "category": "Content Security Policy / manifest-src",
+     "title": "Allow: Manifest from https://test.browseraudit.com with manifest-src https://test.browseraudit.com",
+     "reason": "The resource request was not received by the server."
+    },
+    {
+     "id": 459,
+     "outcome": "warning",
+     "category": "Content Security Policy / form-action",
+     "title": "Allow: Form with action from https://browseraudit.com and form-action 'self'",
+     "reason": "The resource request was not received by the server."
+    },
+    {
+     "id": 461,
+     "outcome": "warning",
+     "category": "Content Security Policy / form-action",
+     "title": "Allow: Form with action from https://test.browseraudit.com and form-action https://test.browseraudit.com",
+     "reason": "The resource request was not received by the server."
+    },
+    {
+     "id": 466,
+     "outcome": "warning",
+     "category": "Content Security Policy / frame-ancestors",
+     "title": "Allow: Framing https://browseraudit.com with frame-ancestors 'self'",
+     "reason": "The resource request was not received by the server."
+    },
+    {
+     "id": 467,
+     "outcome": "warning",
+     "category": "Content Security Policy / frame-ancestors",
+     "title": "Allow: Framing https://browseraudit.com with frame-ancestors 'https://browseraudit.com'",
+     "reason": "The resource request was not received by the server."
+    },
+    {
+     "id": 468,
+     "outcome": "warning",
+     "category": "Content Security Policy / frame-ancestors",
+     "title": "Allow: Framing https://browseraudit.com with frame-ancestors scheme source 'https:'",
+     "reason": "The resource request was not received by the server."
+    },
+    {
+     "id": 140,
+     "outcome": "warning",
+     "category": "Cross-Origin Resource Sharing / Access-Control-Expose-Headers",
+     "title": "Allow: Caller can access Content-Type with no Access-Control-Expose-Headers header",
+     "reason": "The Content-Type header was not exposed in the XMLHttpRequest response."
+    },
+    {
+     "id": 149,
+     "outcome": "warning",
+     "category": "Cross-Origin Resource Sharing / Access-Control-Expose-Headers",
+     "title": "Block: Caller can't access Content-Length with no Access-Control-Expose-Headers header",
+     "reason": "The Content-Length header was exposed in the XMLHttpRequest response."
+    },
+    {
+     "id": 152,
+     "outcome": "warning",
+     "category": "Cross-Origin Resource Sharing / Access-Control-Expose-Headers",
+     "title": "Block: Caller can't access Content-Length with Access-Control-Expose-Headers: Connection",
+     "reason": "The Content-Length header was exposed in the XMLHttpRequest response."
+    },
+    {
+     "id": 153,
+     "outcome": "warning",
+     "category": "Cross-Origin Resource Sharing / Access-Control-Expose-Headers",
+     "title": "Block: Caller can't access Content-Length with Access-Control-Expose-Headers: Date, Connection",
+     "reason": "The Content-Length header was exposed in the XMLHttpRequest response."
+    },
+    {
+     "id": 451,
+     "outcome": "warning",
+     "category": "Request Headers / Referrer-Policy",
+     "title": "Allow: Referrer-Policy 'origin' from https://browseraudit.com",
+     "reason": "The Referer header was not set correctly by the browser."
+    },
+    {
+     "id": 452,
+     "outcome": "warning",
+     "category": "Request Headers / Referrer-Policy",
+     "title": "Block: Referrer-Policy 'no-referrer' from https://test.browseraudit.com",
+     "reason": "The Referer header was not set correctly by the browser."
+    },
+    {
+     "id": 453,
+     "outcome": "warning",
+     "category": "Request Headers / Referrer-Policy",
+     "title": "Allow: Referrer-Policy 'origin' from https://test.browseraudit.com",
+     "reason": "The Referer header was not set correctly by the browser."
+    },
+    {
+     "id": 454,
+     "outcome": "warning",
+     "category": "Request Headers / Referrer-Policy",
+     "title": "Allow: Referrer-Policy 'same-origin' from https://browseraudit.com",
+     "reason": "The Referer header was not set correctly by the browser."
+    },
+    {
+     "id": 456,
+     "outcome": "warning",
+     "category": "Request Headers / Referrer-Policy",
+     "title": "Allow: Referrer-Policy 'origin-when-cross-origin' from https://browseraudit.com",
+     "reason": "The Referer header was not set correctly by the browser."
+    },
+    {
+     "id": 457,
+     "outcome": "warning",
+     "category": "Request Headers / Referrer-Policy",
+     "title": "Block: Referrer-Policy 'origin-when-cross-origin' from https://test.browseraudit.com",
+     "reason": "The Referer header was not set correctly by the browser."
+    },
+    {
+     "id": 458,
+     "outcome": "warning",
+     "category": "Request Headers / Referrer-Policy",
+     "title": "Allow: Referrer-Policy 'unsafe-url'",
+     "reason": "The Referer header was not set correctly by the browser."
+    },
+    {
+     "id": 180,
+     "outcome": "warning",
+     "category": "Response Headers / Strict-Transport-Security",
+     "title": "Allow: HSTS policy should not apply to subdomains when includeSubDomains is omitted",
+     "reason": "The image was not served using the http protocol."
+    },
+    {
+     "id": 182,
+     "outcome": "warning",
+     "category": "Response Headers / Strict-Transport-Security",
+     "title": "Allow: should be ignored if sent over plain HTTP",
+     "reason": "The image was not served using the http protocol."
+    },
+    {
+     "id": 183,
+     "outcome": "warning",
+     "category": "Response Headers / Strict-Transport-Security",
+     "title": "Block: should expire after max-age",
+     "reason": "The image was not served using the http protocol. Note that this result may be unreliable due to the test's use of a 3000ms timeout; your web browser may not have executed the test quickly enough, or your Internet connection may be too slow."
+    }
+   ]
+  },
+  {
+   "browser": "summit",
+   "build": "Summit 0.1.0~git20261205.2150 (summit_webkit 1.10.1~git20261205.2150, CI package)",
+   "environment": "air/OS x86_64 on the X399 workstation, fresh profile, normal window driven over Summit's MCP server",
+   "window": "normal",
+   "userAgent": "Mozilla/5.0 (Macintosh; Intel Haiku/R1) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15",
+   "seconds": 353,
+   "tally": {
+    "pass": 389,
+    "warning": 42
+   },
+   "clock_cookie": "dropped",
+   "notPassed": [
+    {
+     "id": 271,
+     "outcome": "warning",
+     "category": "Content Security Policy / media",
+     "title": "Allow: audio from https://browseraudit.com with default-src 'self'",
+     "reason": "The resource request was not received by the server."
+    },
+    {
+     "id": 273,
+     "outcome": "warning",
+     "category": "Content Security Policy / media",
+     "title": "Allow: audio from https://browseraudit.com with media-src 'self'",
+     "reason": "The resource request was not received by the server."
+    },
+    {
+     "id": 275,
+     "outcome": "warning",
+     "category": "Content Security Policy / media",
+     "title": "Allow: audio from https://test.browseraudit.com with default-src https://test.browseraudit.com",
+     "reason": "The resource request was not received by the server."
+    },
+    {
+     "id": 278,
+     "outcome": "warning",
+     "category": "Content Security Policy / media",
+     "title": "Allow: audio from https://test.browseraudit.com with media-src https://test.browseraudit.com",
+     "reason": "The resource request was not received by the server."
+    },
+    {
+     "id": 281,
+     "outcome": "warning",
+     "category": "Content Security Policy / media",
+     "title": "Allow: video from https://browseraudit.com with default-src 'self'",
+     "reason": "The resource request was not received by the server."
+    },
+    {
+     "id": 283,
+     "outcome": "warning",
+     "category": "Content Security Policy / media",
+     "title": "Allow: video from https://browseraudit.com with media-src 'self'",
+     "reason": "The resource request was not received by the server."
+    },
+    {
+     "id": 285,
+     "outcome": "warning",
+     "category": "Content Security Policy / media",
+     "title": "Allow: video from https://test.browseraudit.com with default-src https://test.browseraudit.com",
+     "reason": "The resource request was not received by the server."
+    },
+    {
+     "id": 288,
+     "outcome": "warning",
+     "category": "Content Security Policy / media",
+     "title": "Allow: video from https://test.browseraudit.com with media-src https://test.browseraudit.com",
+     "reason": "The resource request was not received by the server."
+    },
+    {
+     "id": 363,
+     "outcome": "warning",
+     "category": "Content Security Policy / connect-src",
+     "title": "Allow: WebSocket connecting to wss://browseraudit.com with default-src wss://browseraudit.com",
+     "reason": "The resource request was not received by the server. Note that this result may be unreliable due to the test's use of a 300ms timeout; your web browser may not have executed the test quickly enough, or your Internet connection may be too slow."
+    },
+    {
+     "id": 366,
+     "outcome": "warning",
+     "category": "Content Security Policy / connect-src",
+     "title": "Allow: WebSocket connecting to wss://browseraudit.com with connect-src wss://browseraudit.com",
+     "reason": "The resource request was not received by the server. Note that this result may be unreliable due to the test's use of a 300ms timeout; your web browser may not have executed the test quickly enough, or your Internet connection may be too slow."
+    },
+    {
+     "id": 369,
+     "outcome": "warning",
+     "category": "Content Security Policy / connect-src",
+     "title": "Allow: WebSocket connecting to wss://test.browseraudit.com with default-src wss://test.browseraudit.com",
+     "reason": "The resource request was not received by the server. Note that this result may be unreliable due to the test's use of a 300ms timeout; your web browser may not have executed the test quickly enough, or your Internet connection may be too slow."
+    },
+    {
+     "id": 372,
+     "outcome": "warning",
+     "category": "Content Security Policy / connect-src",
+     "title": "Allow: WebSocket connecting to wss://test.browseraudit.com with connect-src wss://test.browseraudit.com",
+     "reason": "The resource request was not received by the server. Note that this result may be unreliable due to the test's use of a 300ms timeout; your web browser may not have executed the test quickly enough, or your Internet connection may be too slow."
+    },
+    {
+     "id": 377,
+     "outcome": "warning",
+     "category": "Content Security Policy / connect-src",
+     "title": "Allow: EventSource connecting to https://test.browseraudit.com with default-src https://test.browseraudit.com",
+     "reason": "The resource request was not received by the server. Note that this result may be unreliable due to the test's use of a 300ms timeout; your web browser may not have executed the test quickly enough, or your Internet connection may be too slow."
+    },
+    {
+     "id": 380,
+     "outcome": "warning",
+     "category": "Content Security Policy / connect-src",
+     "title": "Allow: EventSource connecting to https://test.browseraudit.com with connect-src https://test.browseraudit.com",
+     "reason": "The resource request was not received by the server. Note that this result may be unreliable due to the test's use of a 300ms timeout; your web browser may not have executed the test quickly enough, or your Internet connection may be too slow."
+    },
+    {
+     "id": 464,
+     "outcome": "warning",
+     "category": "Content Security Policy / report-uri",
+     "title": "Block: report received with report-to",
+     "reason": "The resource request was not received by the server. Note that this result may be unreliable due to the test's use of a 300ms timeout; your web browser may not have executed the test quickly enough, or your Internet connection may be too slow."
+    },
+    {
+     "id": 430,
+     "outcome": "warning",
+     "category": "Content Security Policy / worker-src",
+     "title": "Allow: Worker from https://browseraudit.com with worker-src 'self'",
+     "reason": "The resource request was not received by the server. Note that this result may be unreliable due to the test's use of a 300ms timeout; your web browser may not have executed the test quickly enough, or your Internet connection may be too slow."
+    },
+    {
+     "id": 432,
+     "outcome": "warning",
+     "category": "Content Security Policy / worker-src",
+     "title": "Allow: Worker from https://test.browseraudit.com with worker-src https://test.browseraudit.com",
+     "reason": "The resource request was not received by the server. Note that this result may be unreliable due to the test's use of a 300ms timeout; your web browser may not have executed the test quickly enough, or your Internet connection may be too slow."
+    },
+    {
+     "id": 435,
+     "outcome": "warning",
+     "category": "Content Security Policy / worker-src",
+     "title": "Allow: SharedWorker from https://browseraudit.com with worker-src 'self'",
+     "reason": "The resource request was not received by the server. Note that this result may be unreliable due to the test's use of a 300ms timeout; your web browser may not have executed the test quickly enough, or your Internet connection may be too slow."
+    },
+    {
+     "id": 437,
+     "outcome": "warning",
+     "category": "Content Security Policy / worker-src",
+     "title": "Allow: SharedWorker from https://test.browseraudit.com with worker-src https://test.browseraudit.com",
+     "reason": "The resource request was not received by the server. Note that this result may be unreliable due to the test's use of a 300ms timeout; your web browser may not have executed the test quickly enough, or your Internet connection may be too slow."
+    },
+    {
+     "id": 440,
+     "outcome": "warning",
+     "category": "Content Security Policy / manifest-src",
+     "title": "Allow: Manifest from https://browseraudit.com with default-src 'self'",
+     "reason": "The resource request was not received by the server."
+    },
+    {
+     "id": 442,
+     "outcome": "warning",
+     "category": "Content Security Policy / manifest-src",
+     "title": "Allow: Manifest from https://browseraudit.com with manifest-src 'self'",
+     "reason": "The resource request was not received by the server."
+    },
+    {
+     "id": 444,
+     "outcome": "warning",
+     "category": "Content Security Policy / manifest-src",
+     "title": "Allow: Manifest from https://test.browseraudit.com with default-src https://test.browseraudit.com",
+     "reason": "The resource request was not received by the server."
+    },
+    {
+     "id": 447,
+     "outcome": "warning",
+     "category": "Content Security Policy / manifest-src",
+     "title": "Allow: Manifest from https://test.browseraudit.com with manifest-src https://test.browseraudit.com",
+     "reason": "The resource request was not received by the server."
+    },
+    {
+     "id": 459,
+     "outcome": "warning",
+     "category": "Content Security Policy / form-action",
+     "title": "Allow: Form with action from https://browseraudit.com and form-action 'self'",
+     "reason": "The resource request was not received by the server."
+    },
+    {
+     "id": 461,
+     "outcome": "warning",
+     "category": "Content Security Policy / form-action",
+     "title": "Allow: Form with action from https://test.browseraudit.com and form-action https://test.browseraudit.com",
+     "reason": "The resource request was not received by the server."
+    },
+    {
+     "id": 466,
+     "outcome": "warning",
+     "category": "Content Security Policy / frame-ancestors",
+     "title": "Allow: Framing https://browseraudit.com with frame-ancestors 'self'",
+     "reason": "The resource request was not received by the server."
+    },
+    {
+     "id": 467,
+     "outcome": "warning",
+     "category": "Content Security Policy / frame-ancestors",
+     "title": "Allow: Framing https://browseraudit.com with frame-ancestors 'https://browseraudit.com'",
+     "reason": "The resource request was not received by the server."
+    },
+    {
+     "id": 468,
+     "outcome": "warning",
+     "category": "Content Security Policy / frame-ancestors",
+     "title": "Allow: Framing https://browseraudit.com with frame-ancestors scheme source 'https:'",
+     "reason": "The resource request was not received by the server."
+    },
+    {
+     "id": 140,
+     "outcome": "warning",
+     "category": "Cross-Origin Resource Sharing / Access-Control-Expose-Headers",
+     "title": "Allow: Caller can access Content-Type with no Access-Control-Expose-Headers header",
+     "reason": "The Content-Type header was not exposed in the XMLHttpRequest response."
+    },
+    {
+     "id": 149,
+     "outcome": "warning",
+     "category": "Cross-Origin Resource Sharing / Access-Control-Expose-Headers",
+     "title": "Block: Caller can't access Content-Length with no Access-Control-Expose-Headers header",
+     "reason": "The Content-Length header was exposed in the XMLHttpRequest response."
+    },
+    {
+     "id": 152,
+     "outcome": "warning",
+     "category": "Cross-Origin Resource Sharing / Access-Control-Expose-Headers",
+     "title": "Block: Caller can't access Content-Length with Access-Control-Expose-Headers: Connection",
+     "reason": "The Content-Length header was exposed in the XMLHttpRequest response."
+    },
+    {
+     "id": 153,
+     "outcome": "warning",
+     "category": "Cross-Origin Resource Sharing / Access-Control-Expose-Headers",
+     "title": "Block: Caller can't access Content-Length with Access-Control-Expose-Headers: Date, Connection",
+     "reason": "The Content-Length header was exposed in the XMLHttpRequest response."
+    },
+    {
+     "id": 451,
+     "outcome": "warning",
+     "category": "Request Headers / Referrer-Policy",
+     "title": "Allow: Referrer-Policy 'origin' from https://browseraudit.com",
+     "reason": "The Referer header was not set correctly by the browser."
+    },
+    {
+     "id": 452,
+     "outcome": "warning",
+     "category": "Request Headers / Referrer-Policy",
+     "title": "Block: Referrer-Policy 'no-referrer' from https://test.browseraudit.com",
+     "reason": "The Referer header was not set correctly by the browser."
+    },
+    {
+     "id": 453,
+     "outcome": "warning",
+     "category": "Request Headers / Referrer-Policy",
+     "title": "Allow: Referrer-Policy 'origin' from https://test.browseraudit.com",
+     "reason": "The Referer header was not set correctly by the browser."
+    },
+    {
+     "id": 454,
+     "outcome": "warning",
+     "category": "Request Headers / Referrer-Policy",
+     "title": "Allow: Referrer-Policy 'same-origin' from https://browseraudit.com",
+     "reason": "The Referer header was not set correctly by the browser."
+    },
+    {
+     "id": 456,
+     "outcome": "warning",
+     "category": "Request Headers / Referrer-Policy",
+     "title": "Allow: Referrer-Policy 'origin-when-cross-origin' from https://browseraudit.com",
+     "reason": "The Referer header was not set correctly by the browser."
+    },
+    {
+     "id": 457,
+     "outcome": "warning",
+     "category": "Request Headers / Referrer-Policy",
+     "title": "Block: Referrer-Policy 'origin-when-cross-origin' from https://test.browseraudit.com",
+     "reason": "The Referer header was not set correctly by the browser."
+    },
+    {
+     "id": 458,
+     "outcome": "warning",
+     "category": "Request Headers / Referrer-Policy",
+     "title": "Allow: Referrer-Policy 'unsafe-url'",
+     "reason": "The Referer header was not set correctly by the browser."
+    },
+    {
+     "id": 180,
+     "outcome": "warning",
+     "category": "Response Headers / Strict-Transport-Security",
+     "title": "Allow: HSTS policy should not apply to subdomains when includeSubDomains is omitted",
+     "reason": "The image was not served using the http protocol."
+    },
+    {
+     "id": 182,
+     "outcome": "warning",
+     "category": "Response Headers / Strict-Transport-Security",
+     "title": "Allow: should be ignored if sent over plain HTTP",
+     "reason": "The image was not served using the http protocol."
+    },
+    {
+     "id": 183,
+     "outcome": "warning",
+     "category": "Response Headers / Strict-Transport-Security",
+     "title": "Block: should expire after max-age",
+     "reason": "The image was not served using the http protocol. Note that this result may be unreliable due to the test's use of a 3000ms timeout; your web browser may not have executed the test quickly enough, or your Internet connection may be too slow."
+    }
+   ]
+  },
+  {
+   "browser": "summit",
+   "build": "Summit 0.1.0~git20261204.1608 (CI package, the build #489 reports on)",
+   "environment": "air/OS x86_64 on the X399 workstation, fresh profile, private window driven over Summit's MCP server",
+   "window": "private",
+   "userAgent": "Mozilla/5.0 (Macintosh; Intel Haiku/R1) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15",
+   "seconds": 353,
+   "tally": {
+    "pass": 390,
+    "warning": 41
+   },
+   "notPassed": [
+    {
+     "id": 271,
+     "outcome": "warning",
+     "category": "Content Security Policy / media",
+     "title": "Allow: audio from https://browseraudit.com with default-src 'self'",
+     "reason": "The resource request was not received by the server."
+    },
+    {
+     "id": 273,
+     "outcome": "warning",
+     "category": "Content Security Policy / media",
+     "title": "Allow: audio from https://browseraudit.com with media-src 'self'",
+     "reason": "The resource request was not received by the server."
+    },
+    {
+     "id": 275,
+     "outcome": "warning",
+     "category": "Content Security Policy / media",
+     "title": "Allow: audio from https://test.browseraudit.com with default-src https://test.browseraudit.com",
+     "reason": "The resource request was not received by the server."
+    },
+    {
+     "id": 278,
+     "outcome": "warning",
+     "category": "Content Security Policy / media",
+     "title": "Allow: audio from https://test.browseraudit.com with media-src https://test.browseraudit.com",
+     "reason": "The resource request was not received by the server."
+    },
+    {
+     "id": 281,
+     "outcome": "warning",
+     "category": "Content Security Policy / media",
+     "title": "Allow: video from https://browseraudit.com with default-src 'self'",
+     "reason": "The resource request was not received by the server."
+    },
+    {
+     "id": 283,
+     "outcome": "warning",
+     "category": "Content Security Policy / media",
+     "title": "Allow: video from https://browseraudit.com with media-src 'self'",
+     "reason": "The resource request was not received by the server."
+    },
+    {
+     "id": 285,
+     "outcome": "warning",
+     "category": "Content Security Policy / media",
+     "title": "Allow: video from https://test.browseraudit.com with default-src https://test.browseraudit.com",
+     "reason": "The resource request was not received by the server."
+    },
+    {
+     "id": 288,
+     "outcome": "warning",
+     "category": "Content Security Policy / media",
+     "title": "Allow: video from https://test.browseraudit.com with media-src https://test.browseraudit.com",
+     "reason": "The resource request was not received by the server."
+    },
+    {
+     "id": 363,
+     "outcome": "warning",
+     "category": "Content Security Policy / connect-src",
+     "title": "Allow: WebSocket connecting to wss://browseraudit.com with default-src wss://browseraudit.com",
+     "reason": "The resource request was not received by the server. Note that this result may be unreliable due to the test's use of a 300ms timeout; your web browser may not have executed the test quickly enough, or your Internet connection may be too slow."
+    },
+    {
+     "id": 366,
+     "outcome": "warning",
+     "category": "Content Security Policy / connect-src",
+     "title": "Allow: WebSocket connecting to wss://browseraudit.com with connect-src wss://browseraudit.com",
+     "reason": "The resource request was not received by the server. Note that this result may be unreliable due to the test's use of a 300ms timeout; your web browser may not have executed the test quickly enough, or your Internet connection may be too slow."
+    },
+    {
+     "id": 369,
+     "outcome": "warning",
+     "category": "Content Security Policy / connect-src",
+     "title": "Allow: WebSocket connecting to wss://test.browseraudit.com with default-src wss://test.browseraudit.com",
+     "reason": "The resource request was not received by the server. Note that this result may be unreliable due to the test's use of a 300ms timeout; your web browser may not have executed the test quickly enough, or your Internet connection may be too slow."
+    },
+    {
+     "id": 372,
+     "outcome": "warning",
+     "category": "Content Security Policy / connect-src",
+     "title": "Allow: WebSocket connecting to wss://test.browseraudit.com with connect-src wss://test.browseraudit.com",
+     "reason": "The resource request was not received by the server. Note that this result may be unreliable due to the test's use of a 300ms timeout; your web browser may not have executed the test quickly enough, or your Internet connection may be too slow."
+    },
+    {
+     "id": 377,
+     "outcome": "warning",
+     "category": "Content Security Policy / connect-src",
+     "title": "Allow: EventSource connecting to https://test.browseraudit.com with default-src https://test.browseraudit.com",
+     "reason": "The resource request was not received by the server. Note that this result may be unreliable due to the test's use of a 300ms timeout; your web browser may not have executed the test quickly enough, or your Internet connection may be too slow."
+    },
+    {
+     "id": 380,
+     "outcome": "warning",
+     "category": "Content Security Policy / connect-src",
+     "title": "Allow: EventSource connecting to https://test.browseraudit.com with connect-src https://test.browseraudit.com",
+     "reason": "The resource request was not received by the server. Note that this result may be unreliable due to the test's use of a 300ms timeout; your web browser may not have executed the test quickly enough, or your Internet connection may be too slow."
+    },
+    {
+     "id": 464,
+     "outcome": "warning",
+     "category": "Content Security Policy / report-uri",
+     "title": "Block: report received with report-to",
+     "reason": "The resource request was not received by the server. Note that this result may be unreliable due to the test's use of a 300ms timeout; your web browser may not have executed the test quickly enough, or your Internet connection may be too slow."
+    },
+    {
+     "id": 430,
+     "outcome": "warning",
+     "category": "Content Security Policy / worker-src",
+     "title": "Allow: Worker from https://browseraudit.com with worker-src 'self'",
+     "reason": "The resource request was not received by the server. Note that this result may be unreliable due to the test's use of a 300ms timeout; your web browser may not have executed the test quickly enough, or your Internet connection may be too slow."
+    },
+    {
+     "id": 432,
+     "outcome": "warning",
+     "category": "Content Security Policy / worker-src",
+     "title": "Allow: Worker from https://test.browseraudit.com with worker-src https://test.browseraudit.com",
+     "reason": "The resource request was not received by the server. Note that this result may be unreliable due to the test's use of a 300ms timeout; your web browser may not have executed the test quickly enough, or your Internet connection may be too slow."
+    },
+    {
+     "id": 435,
+     "outcome": "warning",
+     "category": "Content Security Policy / worker-src",
+     "title": "Allow: SharedWorker from https://browseraudit.com with worker-src 'self'",
+     "reason": "The resource request was not received by the server. Note that this result may be unreliable due to the test's use of a 300ms timeout; your web browser may not have executed the test quickly enough, or your Internet connection may be too slow."
+    },
+    {
+     "id": 437,
+     "outcome": "warning",
+     "category": "Content Security Policy / worker-src",
+     "title": "Allow: SharedWorker from https://test.browseraudit.com with worker-src https://test.browseraudit.com",
+     "reason": "The resource request was not received by the server. Note that this result may be unreliable due to the test's use of a 300ms timeout; your web browser may not have executed the test quickly enough, or your Internet connection may be too slow."
+    },
+    {
+     "id": 440,
+     "outcome": "warning",
+     "category": "Content Security Policy / manifest-src",
+     "title": "Allow: Manifest from https://browseraudit.com with default-src 'self'",
+     "reason": "The resource request was not received by the server."
+    },
+    {
+     "id": 442,
+     "outcome": "warning",
+     "category": "Content Security Policy / manifest-src",
+     "title": "Allow: Manifest from https://browseraudit.com with manifest-src 'self'",
+     "reason": "The resource request was not received by the server."
+    },
+    {
+     "id": 444,
+     "outcome": "warning",
+     "category": "Content Security Policy / manifest-src",
+     "title": "Allow: Manifest from https://test.browseraudit.com with default-src https://test.browseraudit.com",
+     "reason": "The resource request was not received by the server."
+    },
+    {
+     "id": 447,
+     "outcome": "warning",
+     "category": "Content Security Policy / manifest-src",
+     "title": "Allow: Manifest from https://test.browseraudit.com with manifest-src https://test.browseraudit.com",
+     "reason": "The resource request was not received by the server."
+    },
+    {
+     "id": 459,
+     "outcome": "warning",
+     "category": "Content Security Policy / form-action",
+     "title": "Allow: Form with action from https://browseraudit.com and form-action 'self'",
+     "reason": "The resource request was not received by the server."
+    },
+    {
+     "id": 466,
+     "outcome": "warning",
+     "category": "Content Security Policy / frame-ancestors",
+     "title": "Allow: Framing https://browseraudit.com with frame-ancestors 'self'",
+     "reason": "The resource request was not received by the server."
+    },
+    {
+     "id": 467,
+     "outcome": "warning",
+     "category": "Content Security Policy / frame-ancestors",
+     "title": "Allow: Framing https://browseraudit.com with frame-ancestors 'https://browseraudit.com'",
+     "reason": "The resource request was not received by the server."
+    },
+    {
+     "id": 468,
+     "outcome": "warning",
+     "category": "Content Security Policy / frame-ancestors",
+     "title": "Allow: Framing https://browseraudit.com with frame-ancestors scheme source 'https:'",
+     "reason": "The resource request was not received by the server."
+    },
+    {
+     "id": 140,
+     "outcome": "warning",
+     "category": "Cross-Origin Resource Sharing / Access-Control-Expose-Headers",
+     "title": "Allow: Caller can access Content-Type with no Access-Control-Expose-Headers header",
+     "reason": "The Content-Type header was not exposed in the XMLHttpRequest response."
+    },
+    {
+     "id": 149,
+     "outcome": "warning",
+     "category": "Cross-Origin Resource Sharing / Access-Control-Expose-Headers",
+     "title": "Block: Caller can't access Content-Length with no Access-Control-Expose-Headers header",
+     "reason": "The Content-Length header was exposed in the XMLHttpRequest response."
+    },
+    {
+     "id": 152,
+     "outcome": "warning",
+     "category": "Cross-Origin Resource Sharing / Access-Control-Expose-Headers",
+     "title": "Block: Caller can't access Content-Length with Access-Control-Expose-Headers: Connection",
+     "reason": "The Content-Length header was exposed in the XMLHttpRequest response."
+    },
+    {
+     "id": 153,
+     "outcome": "warning",
+     "category": "Cross-Origin Resource Sharing / Access-Control-Expose-Headers",
+     "title": "Block: Caller can't access Content-Length with Access-Control-Expose-Headers: Date, Connection",
+     "reason": "The Content-Length header was exposed in the XMLHttpRequest response."
+    },
+    {
+     "id": 451,
+     "outcome": "warning",
+     "category": "Request Headers / Referrer-Policy",
+     "title": "Allow: Referrer-Policy 'origin' from https://browseraudit.com",
+     "reason": "The Referer header was not set correctly by the browser."
+    },
+    {
+     "id": 452,
+     "outcome": "warning",
+     "category": "Request Headers / Referrer-Policy",
+     "title": "Block: Referrer-Policy 'no-referrer' from https://test.browseraudit.com",
+     "reason": "The Referer header was not set correctly by the browser."
+    },
+    {
+     "id": 453,
+     "outcome": "warning",
+     "category": "Request Headers / Referrer-Policy",
+     "title": "Allow: Referrer-Policy 'origin' from https://test.browseraudit.com",
+     "reason": "The Referer header was not set correctly by the browser."
+    },
+    {
+     "id": 454,
+     "outcome": "warning",
+     "category": "Request Headers / Referrer-Policy",
+     "title": "Allow: Referrer-Policy 'same-origin' from https://browseraudit.com",
+     "reason": "The Referer header was not set correctly by the browser."
+    },
+    {
+     "id": 456,
+     "outcome": "warning",
+     "category": "Request Headers / Referrer-Policy",
+     "title": "Allow: Referrer-Policy 'origin-when-cross-origin' from https://browseraudit.com",
+     "reason": "The Referer header was not set correctly by the browser."
+    },
+    {
+     "id": 457,
+     "outcome": "warning",
+     "category": "Request Headers / Referrer-Policy",
+     "title": "Block: Referrer-Policy 'origin-when-cross-origin' from https://test.browseraudit.com",
+     "reason": "The Referer header was not set correctly by the browser."
+    },
+    {
+     "id": 458,
+     "outcome": "warning",
+     "category": "Request Headers / Referrer-Policy",
+     "title": "Allow: Referrer-Policy 'unsafe-url'",
+     "reason": "The Referer header was not set correctly by the browser."
+    },
+    {
+     "id": 180,
+     "outcome": "warning",
+     "category": "Response Headers / Strict-Transport-Security",
+     "title": "Allow: HSTS policy should not apply to subdomains when includeSubDomains is omitted",
+     "reason": "The image was not served using the http protocol."
+    },
+    {
+     "id": 182,
+     "outcome": "warning",
+     "category": "Response Headers / Strict-Transport-Security",
+     "title": "Allow: should be ignored if sent over plain HTTP",
+     "reason": "The image was not served using the http protocol."
+    },
+    {
+     "id": 183,
+     "outcome": "warning",
+     "category": "Response Headers / Strict-Transport-Security",
+     "title": "Block: should expire after max-age",
+     "reason": "The image was not served using the http protocol. Note that this result may be unreliable due to the test's use of a 3000ms timeout; your web browser may not have executed the test quickly enough, or your Internet connection may be too slow."
+    }
+   ]
+  },
+  {
+   "browser": "chrome",
+   "build": "Google Chrome for Testing 158.0.8127.107 (current stable)",
+   "environment": "Ubuntu 26.04 x86_64 build host on the same network, headless (--headless=new), driven over the DevTools protocol by browseraudit-chrome.mjs",
+   "window": "headless",
+   "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36",
+   "seconds": 367,
+   "tally": {
+    "pass": 396,
+    "warning": 35
+   },
+   "notPassed": [
+    {
+     "id": 363,
+     "outcome": "warning",
+     "category": "Content Security Policy / connect-src",
+     "title": "Allow: WebSocket connecting to wss://browseraudit.com with default-src wss://browseraudit.com",
+     "reason": "The resource request was not received by the server. Note that this result may be unreliable due to the test's use of a 300ms timeout; your web browser may not have executed the test quickly enough, or your Internet connection may be too slow."
+    },
+    {
+     "id": 366,
+     "outcome": "warning",
+     "category": "Content Security Policy / connect-src",
+     "title": "Allow: WebSocket connecting to wss://browseraudit.com with connect-src wss://browseraudit.com",
+     "reason": "The resource request was not received by the server. Note that this result may be unreliable due to the test's use of a 300ms timeout; your web browser may not have executed the test quickly enough, or your Internet connection may be too slow."
+    },
+    {
+     "id": 369,
+     "outcome": "warning",
+     "category": "Content Security Policy / connect-src",
+     "title": "Allow: WebSocket connecting to wss://test.browseraudit.com with default-src wss://test.browseraudit.com",
+     "reason": "The resource request was not received by the server. Note that this result may be unreliable due to the test's use of a 300ms timeout; your web browser may not have executed the test quickly enough, or your Internet connection may be too slow."
+    },
+    {
+     "id": 372,
+     "outcome": "warning",
+     "category": "Content Security Policy / connect-src",
+     "title": "Allow: WebSocket connecting to wss://test.browseraudit.com with connect-src wss://test.browseraudit.com",
+     "reason": "The resource request was not received by the server. Note that this result may be unreliable due to the test's use of a 300ms timeout; your web browser may not have executed the test quickly enough, or your Internet connection may be too slow."
+    },
+    {
+     "id": 395,
+     "outcome": "warning",
+     "category": "Content Security Policy / sandbox",
+     "title": "Allow: Script execution via <script> element with sandbox allow-scripts",
+     "reason": "The resource request was not received by the server."
+    },
+    {
+     "id": 397,
+     "outcome": "warning",
+     "category": "Content Security Policy / sandbox",
+     "title": "Allow: Script execution via onload event with sandbox allow-scripts",
+     "reason": "The resource request was not received by the server. Note that this result may be unreliable due to the test's use of a 300ms timeout; your web browser may not have executed the test quickly enough, or your Internet connection may be too slow."
+    },
+    {
+     "id": 399,
+     "outcome": "warning",
+     "category": "Content Security Policy / sandbox",
+     "title": "Allow: Submission of form via GET with sandbox allow-forms",
+     "reason": "The resource request was not received by the server. Note that this result may be unreliable due to the test's use of a 300ms timeout; your web browser may not have executed the test quickly enough, or your Internet connection may be too slow."
+    },
+    {
+     "id": 401,
+     "outcome": "warning",
+     "category": "Content Security Policy / sandbox",
+     "title": "Allow: Submission of form via POST with sandbox allow-forms",
+     "reason": "The resource request was not received by the server. Note that this result may be unreliable due to the test's use of a 300ms timeout; your web browser may not have executed the test quickly enough, or your Internet connection may be too slow."
+    },
+    {
+     "id": 464,
+     "outcome": "warning",
+     "category": "Content Security Policy / report-uri",
+     "title": "Block: report received with report-to",
+     "reason": "The resource request was not received by the server. Note that this result may be unreliable due to the test's use of a 300ms timeout; your web browser may not have executed the test quickly enough, or your Internet connection may be too slow."
+    },
+    {
+     "id": 430,
+     "outcome": "warning",
+     "category": "Content Security Policy / worker-src",
+     "title": "Allow: Worker from https://browseraudit.com with worker-src 'self'",
+     "reason": "The resource request was not received by the server. Note that this result may be unreliable due to the test's use of a 300ms timeout; your web browser may not have executed the test quickly enough, or your Internet connection may be too slow."
+    },
+    {
+     "id": 432,
+     "outcome": "warning",
+     "category": "Content Security Policy / worker-src",
+     "title": "Allow: Worker from https://test.browseraudit.com with worker-src https://test.browseraudit.com",
+     "reason": "The resource request was not received by the server. Note that this result may be unreliable due to the test's use of a 300ms timeout; your web browser may not have executed the test quickly enough, or your Internet connection may be too slow."
+    },
+    {
+     "id": 435,
+     "outcome": "warning",
+     "category": "Content Security Policy / worker-src",
+     "title": "Allow: SharedWorker from https://browseraudit.com with worker-src 'self'",
+     "reason": "The resource request was not received by the server. Note that this result may be unreliable due to the test's use of a 300ms timeout; your web browser may not have executed the test quickly enough, or your Internet connection may be too slow."
+    },
+    {
+     "id": 437,
+     "outcome": "warning",
+     "category": "Content Security Policy / worker-src",
+     "title": "Allow: SharedWorker from https://test.browseraudit.com with worker-src https://test.browseraudit.com",
+     "reason": "The resource request was not received by the server. Note that this result may be unreliable due to the test's use of a 300ms timeout; your web browser may not have executed the test quickly enough, or your Internet connection may be too slow."
+    },
+    {
+     "id": 440,
+     "outcome": "warning",
+     "category": "Content Security Policy / manifest-src",
+     "title": "Allow: Manifest from https://browseraudit.com with default-src 'self'",
+     "reason": "The resource request was not received by the server."
+    },
+    {
+     "id": 442,
+     "outcome": "warning",
+     "category": "Content Security Policy / manifest-src",
+     "title": "Allow: Manifest from https://browseraudit.com with manifest-src 'self'",
+     "reason": "The resource request was not received by the server."
+    },
+    {
+     "id": 444,
+     "outcome": "warning",
+     "category": "Content Security Policy / manifest-src",
+     "title": "Allow: Manifest from https://test.browseraudit.com with default-src https://test.browseraudit.com",
+     "reason": "The resource request was not received by the server."
+    },
+    {
+     "id": 447,
+     "outcome": "warning",
+     "category": "Content Security Policy / manifest-src",
+     "title": "Allow: Manifest from https://test.browseraudit.com with manifest-src https://test.browseraudit.com",
+     "reason": "The resource request was not received by the server."
+    },
+    {
+     "id": 459,
+     "outcome": "warning",
+     "category": "Content Security Policy / form-action",
+     "title": "Allow: Form with action from https://browseraudit.com and form-action 'self'",
+     "reason": "The resource request was not received by the server."
+    },
+    {
+     "id": 461,
+     "outcome": "warning",
+     "category": "Content Security Policy / form-action",
+     "title": "Allow: Form with action from https://test.browseraudit.com and form-action https://test.browseraudit.com",
+     "reason": "The resource request was not received by the server."
+    },
+    {
+     "id": 466,
+     "outcome": "warning",
+     "category": "Content Security Policy / frame-ancestors",
+     "title": "Allow: Framing https://browseraudit.com with frame-ancestors 'self'",
+     "reason": "The resource request was not received by the server."
+    },
+    {
+     "id": 467,
+     "outcome": "warning",
+     "category": "Content Security Policy / frame-ancestors",
+     "title": "Allow: Framing https://browseraudit.com with frame-ancestors 'https://browseraudit.com'",
+     "reason": "The resource request was not received by the server."
+    },
+    {
+     "id": 468,
+     "outcome": "warning",
+     "category": "Content Security Policy / frame-ancestors",
+     "title": "Allow: Framing https://browseraudit.com with frame-ancestors scheme source 'https:'",
+     "reason": "The resource request was not received by the server."
+    },
+    {
+     "id": 140,
+     "outcome": "warning",
+     "category": "Cross-Origin Resource Sharing / Access-Control-Expose-Headers",
+     "title": "Allow: Caller can access Content-Type with no Access-Control-Expose-Headers header",
+     "reason": "The Content-Type header was not exposed in the XMLHttpRequest response."
+    },
+    {
+     "id": 149,
+     "outcome": "warning",
+     "category": "Cross-Origin Resource Sharing / Access-Control-Expose-Headers",
+     "title": "Block: Caller can't access Content-Length with no Access-Control-Expose-Headers header",
+     "reason": "The Content-Length header was exposed in the XMLHttpRequest response."
+    },
+    {
+     "id": 152,
+     "outcome": "warning",
+     "category": "Cross-Origin Resource Sharing / Access-Control-Expose-Headers",
+     "title": "Block: Caller can't access Content-Length with Access-Control-Expose-Headers: Connection",
+     "reason": "The Content-Length header was exposed in the XMLHttpRequest response."
+    },
+    {
+     "id": 153,
+     "outcome": "warning",
+     "category": "Cross-Origin Resource Sharing / Access-Control-Expose-Headers",
+     "title": "Block: Caller can't access Content-Length with Access-Control-Expose-Headers: Date, Connection",
+     "reason": "The Content-Length header was exposed in the XMLHttpRequest response."
+    },
+    {
+     "id": 451,
+     "outcome": "warning",
+     "category": "Request Headers / Referrer-Policy",
+     "title": "Allow: Referrer-Policy 'origin' from https://browseraudit.com",
+     "reason": "The Referer header was not set correctly by the browser."
+    },
+    {
+     "id": 453,
+     "outcome": "warning",
+     "category": "Request Headers / Referrer-Policy",
+     "title": "Allow: Referrer-Policy 'origin' from https://test.browseraudit.com",
+     "reason": "The Referer header was not set correctly by the browser."
+    },
+    {
+     "id": 454,
+     "outcome": "warning",
+     "category": "Request Headers / Referrer-Policy",
+     "title": "Allow: Referrer-Policy 'same-origin' from https://browseraudit.com",
+     "reason": "The Referer header was not set correctly by the browser."
+    },
+    {
+     "id": 456,
+     "outcome": "warning",
+     "category": "Request Headers / Referrer-Policy",
+     "title": "Allow: Referrer-Policy 'origin-when-cross-origin' from https://browseraudit.com",
+     "reason": "The Referer header was not set correctly by the browser."
+    },
+    {
+     "id": 457,
+     "outcome": "warning",
+     "category": "Request Headers / Referrer-Policy",
+     "title": "Block: Referrer-Policy 'origin-when-cross-origin' from https://test.browseraudit.com",
+     "reason": "The Referer header was not set correctly by the browser."
+    },
+    {
+     "id": 458,
+     "outcome": "warning",
+     "category": "Request Headers / Referrer-Policy",
+     "title": "Allow: Referrer-Policy 'unsafe-url'",
+     "reason": "The Referer header was not set correctly by the browser."
+    },
+    {
+     "id": 180,
+     "outcome": "warning",
+     "category": "Response Headers / Strict-Transport-Security",
+     "title": "Allow: HSTS policy should not apply to subdomains when includeSubDomains is omitted",
+     "reason": "The image was not served using the http protocol."
+    },
+    {
+     "id": 182,
+     "outcome": "warning",
+     "category": "Response Headers / Strict-Transport-Security",
+     "title": "Allow: should be ignored if sent over plain HTTP",
+     "reason": "The image was not served using the http protocol."
+    },
+    {
+     "id": 183,
+     "outcome": "warning",
+     "category": "Response Headers / Strict-Transport-Security",
+     "title": "Block: should expire after max-age",
+     "reason": "The image was not served using the http protocol. Note that this result may be unreliable due to the test's use of a 3000ms timeout; your web browser may not have executed the test quickly enough, or your Internet connection may be too slow."
+    }
+   ]
+  }
+ ]
+}

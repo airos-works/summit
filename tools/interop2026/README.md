@@ -33,6 +33,8 @@ Results and open issues: [#279](https://github.com/airos-works/summit/issues/279
 | `x399/size.sh` | Fallback for releases that need Haiku window scripting to set the viewport |
 | `x399/noblank.sh` | Keeps screen_blanker away while tests run |
 | `sp3.sh BUILD RUNS` | Speedometer 3.1 (browserbench.org) in a test copy, each run in a fresh Summit and profile, scores read over MCP; `SP3_ENV` adds settings, `SP3_PROFILE=SECONDS` takes a system profile 40 s in |
+| `browseraudit.py BUILD` | BrowserAudit (browseraudit.com, security rules: same-origin policy, cookies, CSP, CORS, headers) in a test copy, fresh profile, read over MCP; first checks that a cookie survives a server clock 10 min behind ([#489](https://github.com/airos-works/summit/issues/489)); `--window private\|tor`; results in [docs/browseraudit-2026-12-06.md](../../docs/browseraudit-2026-12-06.md) |
+| `browseraudit-chrome.mjs CHROME OUT` | The same BrowserAudit report for a Chrome binary (headless, DevTools protocol; Node 22) |
 
 ## Setting up
 

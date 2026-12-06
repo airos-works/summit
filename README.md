@@ -119,6 +119,7 @@ Open the APK on the device and allow installing from that app, or `adb install s
 | Interop 2025, same run | **96.85** | |
 | Interop 2024 (25 Nov) | **99.13** | Safari Technology Preview 257: 98.35 on the same tests |
 | [HTML5test](docs/html5test-2026-11-18.md) (18 Nov) | **565 / 588**; 577 with [sensors](docs/sensors.md#html5test) (28 Nov) | Chrome 158: 572, Firefox 160: 547 |
+| [BrowserAudit](docs/browseraudit-2026-12-06.md) security tests (6 Dec) | **389 passed, 0 critical** of 431 | Chrome 158: 396 passed, 0 critical |
 | [Speedometer 3.1](docs/performance.md) with profile-guided optimization (7 Nov) | 10.2 on a Threadripper 1950X; 5.89 on a ROCK 5 | 8.6 and 4.8 without it |
 
 The Interop runs and what is left are in
@@ -302,7 +303,7 @@ cmake --build build-host -j6
 ctest --test-dir build-host --output-on-failure
 ```
 
-The Interop and Speedometer kit that produced the numbers above is in
+The Interop, Speedometer and BrowserAudit kit that produced the numbers above is in
 [tools/interop2026](tools/interop2026/README.md).
 
 ## Using Summit
