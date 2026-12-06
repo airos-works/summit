@@ -59923,7 +59923,7 @@ index 0000000000000000000000000000000000000000..c0b0e1b3232298dfd84300cf1707bcaa
 +void framebufferResolveRenderbuffer(GCGLenum target, GCGLenum attachment, GCGLenum renderbuffertarget, PlatformGLObject arg3) final;
 +#endif
 diff --git a/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp b/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp
-index cc63fecd36798b1c47283c25cfbc38d3dfcb0969..57b7aef8524e7d46b0bc2d5f6d640538115b1971 100644
+index cc63fecd36798b1c47283c25cfbc38d3dfcb0969..303d2e96dc76d536ab4e3573d44a12e040203267 100644
 --- a/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp
 +++ b/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp
 @@ -483,6 +483,14 @@ void MediaPlayerPrivateGStreamer::play()
@@ -60077,7 +60077,25 @@ index cc63fecd36798b1c47283c25cfbc38d3dfcb0969..57b7aef8524e7d46b0bc2d5f6d640538
          // See also: https://gitlab.freedesktop.org/gstreamer/gstreamer/-/issues/3129
          GST_DEBUG_OBJECT(pipeline(), "Media is looping. Disabling deadlock-prone on-disk buffering");
          disableDownloading();
-@@ -4348,6 +4432,28 @@ void MediaPlayerPrivateGStreamer::setViewportVisibility(ViewportVisibility visib
+@@ -3634,8 +3718,17 @@ void MediaPlayerPrivateGStreamer::setPlaybackFlags(bool isMediaStream)
+     hasNativeAudio &= additionalFlags;
+ 
+     if (!m_isUsingFallbackVideoSink) {
++#if USE(SUMMIT)
++        // Summit keeps playsink's converter (native-video stays off). glupload takes only what the GL
++        // driver can upload: without a GPU (llvmpipe) 10- and 12-bit 4:2:2 and 4:4:4 are not among
++        // them, so a VP9 profile 1 or 3 video failed to negotiate (media error 4) once nothing converted
++        // it. The converter passes the formats glupload takes through unchanged and steps aside for
++        // DMA-BUF and GL memory, so hardware decoders stay zero-copy.
++        GST_INFO_OBJECT(pipeline(), "Hardware-accelerated video rendering is enabled; playsink's converter stays for formats GL cannot upload");
++#else
+         GST_INFO_OBJECT(pipeline(), "Hardware-accelerated video rendering is enabled, so enabling native-video as well");
+         hasNativeVideo = getGstPlayFlag("native-video");
++#endif
+         hasSoftwareColorBalance = 0;
+         hasDeinterlace = 0;
+     }
+@@ -4348,6 +4441,28 @@ void MediaPlayerPrivateGStreamer::setViewportVisibility(ViewportVisibility visib
      managePlayerSuspend();
  }
  
@@ -60106,7 +60124,7 @@ index cc63fecd36798b1c47283c25cfbc38d3dfcb0969..57b7aef8524e7d46b0bc2d5f6d640538
  void MediaPlayerPrivateGStreamer::managePlayerSuspend()
  {
      if (!m_pipeline || isMediaStreamPlayer())
-@@ -4365,6 +4471,9 @@ void MediaPlayerPrivateGStreamer::managePlayerSuspend()
+@@ -4365,6 +4480,9 @@ void MediaPlayerPrivateGStreamer::managePlayerSuspend()
  
      bool muted = isMuted();
      bool shouldBeSuspended = (player && player->isVideoPlayer()) && muted && !m_isVisibleInViewport && !allowPlaybackOfInvisibleVideos;
