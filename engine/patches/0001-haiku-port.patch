@@ -112986,10 +112986,10 @@ index 0000000000000000000000000000000000000000..d625abe118f86f78fcf71cd8cc714e8b
 +#endif // PLATFORM(HAIKU) && USE(SUMMIT)
 diff --git a/Source/WebCore/platform/network/curl/CurlNetworkSettingsHaiku.cpp b/Source/WebCore/platform/network/curl/CurlNetworkSettingsHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..94c262eab133f1aaf1daee98512342038ae76615
+index 0000000000000000000000000000000000000000..6a1ce09a55d7ead22158875a3a54fb972600a8ba
 --- /dev/null
 +++ b/Source/WebCore/platform/network/curl/CurlNetworkSettingsHaiku.cpp
-@@ -0,0 +1,786 @@
+@@ -0,0 +1,797 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#include "config.h"
@@ -113209,6 +113209,17 @@ index 0000000000000000000000000000000000000000..94c262eab133f1aaf1daee9851234203
 +bool CurlNetworkSettingsHaiku::usesProxy(const URL& url) const
 +{
 +    return !proxyFor(url).isEmpty();
++}
++
++String CurlNetworkSettingsHaiku::tunnelProxyHaiku(const URL& url, String& user, String& password) const
++{
++    auto proxy = proxyFor(url);
++    if (!proxy.isEmpty()) {
++        Locker locker { m_credentialLock };
++        user = m_proxyUser;
++        password = m_proxyPassword;
++    }
++    return proxy;
 +}
 +
 +bool CurlNetworkSettingsHaiku::proxyResolvesNames(const URL& url) const
@@ -113778,10 +113789,10 @@ index 0000000000000000000000000000000000000000..94c262eab133f1aaf1daee9851234203
 +#endif // PLATFORM(HAIKU) && USE(SUMMIT)
 diff --git a/Source/WebCore/platform/network/curl/CurlNetworkSettingsHaiku.h b/Source/WebCore/platform/network/curl/CurlNetworkSettingsHaiku.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..57a31b24acabd0b7e84c1891ec145b59466fd9a4
+index 0000000000000000000000000000000000000000..d5456cb4fba0c918fe71e3e3ed4a09b4a9a4a6c4
 --- /dev/null
 +++ b/Source/WebCore/platform/network/curl/CurlNetworkSettingsHaiku.h
-@@ -0,0 +1,220 @@
+@@ -0,0 +1,225 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#pragma once
@@ -113891,6 +113902,11 @@ index 0000000000000000000000000000000000000000..57a31b24acabd0b7e84c1891ec145b59
 +    bool isProcessDefaultHaiku() const { return m_isProcessDefault; }
 +    bool sendsGlobalPrivacyControl() const { return m_sendsGPC; }
 +    WEBCORE_EXPORT bool usesProxy(const URL&) const;
++    // The proxy a connection of the session's own to url's host tunnels
++    // through (WebRTC's TURN over TCP, #339): "http://", "https://",
++    // "socks5://" or "socks5h://" and host:port, with the credentials the
++    // user gave. Null when it connects directly.
++    WEBCORE_EXPORT String tunnelProxyHaiku(const URL&, String& user, String& password) const;
 +    WEBCORE_EXPORT bool proxyResolvesNames(const URL&) const;
 +    DNSMode dnsMode() const { return m_dnsMode; }
 +    // Whether a request to host would use DNS over HTTPS (not single-label
@@ -139152,7 +139168,7 @@ index 5857430d3a2431e7f88187c0ce81a0f8c244bcbd..ecd1a78a2b1e35d9f71c9dfd6790689c
          auto address = addressFromInterface(*iterator);
          if (!address)
 diff --git a/Source/WebKit/NetworkProcess/webrtc/NetworkRTCProvider.cpp b/Source/WebKit/NetworkProcess/webrtc/NetworkRTCProvider.cpp
-index d2b0c92f157f060b814cb614386771179c9311fa..6ebb16aac9c5febe70e94c64a116af16227e7bd1 100644
+index d2b0c92f157f060b814cb614386771179c9311fa..9ad1d6ebc9f26889a4c6212a0f2e5d3f0b294bb5 100644
 --- a/Source/WebKit/NetworkProcess/webrtc/NetworkRTCProvider.cpp
 +++ b/Source/WebKit/NetworkProcess/webrtc/NetworkRTCProvider.cpp
 @@ -32,6 +32,9 @@
@@ -139178,7 +139194,324 @@ index d2b0c92f157f060b814cb614386771179c9311fa..6ebb16aac9c5febe70e94c64a116af16
  
  #if PLATFORM(COCOA)
  #include "NetworkRTCTCPSocketCocoa.h"
-@@ -216,6 +225,27 @@ void NetworkRTCProvider::createResolver(LibWebRTCResolverIdentifier identifier,
+@@ -52,12 +61,316 @@
+ WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_BEGIN
+ #include <webrtc/api/environment/environment_factory.h>
+ #include <webrtc/rtc_base/async_packet_socket.h>
++#if PLATFORM(HAIKU) && USE(SUMMIT)
++#include <webrtc/p2p/base/async_stun_tcp_socket.h>
++#include <webrtc/rtc_base/async_tcp_socket.h>
++#include <webrtc/rtc_base/socket_adapters.h>
++#include <webrtc/rtc_base/socket_server.h>
++#include <webrtc/rtc_base/ssl_adapter.h>
++#endif
+ WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_END
+ #endif // !PLATFORM(COCOA)
+ 
++#if PLATFORM(HAIKU) && USE(SUMMIT)
++#include <wtf/text/Base64.h>
++#endif
++
+ namespace WebKit {
+ using namespace WebCore;
+ 
++#if PLATFORM(HAIKU) && USE(SUMMIT) && !PLATFORM(COCOA)
++namespace {
++
++// The session's proxy for WebRTC's own TCP connections (#339): a TURN
++// server over TCP or TLS is reached through an HTTP CONNECT or SOCKS5
++// tunnel, never directly, so a page behind a proxy or a VPN extension
++// cannot make the browser reveal the real address. libwebrtc dropped its
++// proxy sockets; this is the part of them Summit needs.
++struct RTCTunnelSummit {
++    enum class Kind : uint8_t { HTTP, SOCKS5 };
++    Kind kind { Kind::HTTP };
++    bool tlsToProxy { false };
++    bool proxyResolves { true };
++    std::string host;
++    uint16_t port { 0 };
++    std::string user;
++    std::string password;
++};
++
++// What a connection to remote does in session settings: nullopt to
++// connect directly, a tunnel, or refused (Tor sessions, a proxy that
++// cannot be parsed).
++enum class RTCRouteSummit : uint8_t { Direct, Tunnel, Refused };
++
++static RTCRouteSummit rtcRouteSummit(const WebCore::CurlNetworkSettingsHaiku* settings, const webrtc::SocketAddress& remote, RTCTunnelSummit& tunnel)
++{
++    if (!settings)
++        return RTCRouteSummit::Direct;
++    if (settings->isTorHaiku())
++        return RTCRouteSummit::Refused;
++    auto host = remote.IsUnresolvedIP() ? String::fromUTF8(remote.hostname().c_str()) : String::fromUTF8(remote.ipaddr().ToString().c_str());
++    if (host.contains(':'))
++        host = makeString('[', host, ']');
++    URL probe { makeString("https://"_s, host, ':', remote.port(), '/') };
++    if (!probe.isValid())
++        return RTCRouteSummit::Refused;
++    String user, password;
++    auto proxy = settings->tunnelProxyHaiku(probe, user, password);
++    if (proxy.isEmpty())
++        return RTCRouteSummit::Direct;
++    URL proxyURL { proxy };
++    if (!proxyURL.isValid() || proxyURL.host().isEmpty())
++        return RTCRouteSummit::Refused;
++    if (proxyURL.protocolIs("socks5"_s) || proxyURL.protocolIs("socks5h"_s)) {
++        tunnel.kind = RTCTunnelSummit::Kind::SOCKS5;
++        tunnel.proxyResolves = proxyURL.protocolIs("socks5h"_s);
++        tunnel.port = proxyURL.port().value_or(1080);
++    } else if (proxyURL.protocolIs("http"_s) || proxyURL.protocolIs("https"_s)) {
++        tunnel.tlsToProxy = proxyURL.protocolIs("https"_s);
++        tunnel.port = proxyURL.port().value_or(tunnel.tlsToProxy ? 443 : 80);
++    } else
++        return RTCRouteSummit::Refused;
++    auto proxyHost = proxyURL.host().toString();
++    if (proxyHost.startsWith('[') && proxyHost.endsWith(']'))
++        proxyHost = proxyHost.substring(1, proxyHost.length() - 2);
++    tunnel.host = std::string(makeUTF8CString(proxyHost).legacyCStringPointer());
++    tunnel.user = std::string(makeUTF8CString(user).legacyCStringPointer());
++    tunnel.password = std::string(makeUTF8CString(password).legacyCStringPointer());
++    return RTCRouteSummit::Tunnel;
++}
++
++// Connects to the proxy, asks it for a tunnel to the address given to
++// Connect(), and only then tells the socket above that it is connected.
++class RTCTunnelSocketSummit final : public webrtc::BufferedReadAdapter {
++public:
++    RTCTunnelSocketSummit(webrtc::Socket* socket, const RTCTunnelSummit& tunnel)
++        : BufferedReadAdapter(socket, 2048)
++        , m_tunnel(tunnel)
++    {
++    }
++
++    int Connect(const webrtc::SocketAddress& destination) override
++    {
++        m_destination = destination;
++        BufferInput(true);
++        return BufferedReadAdapter::Connect(webrtc::SocketAddress(m_tunnel.host, m_tunnel.port));
++    }
++
++    webrtc::SocketAddress GetRemoteAddress() const override { return m_destination; }
++
++    ConnState GetState() const override
++    {
++        auto state = BufferedReadAdapter::GetState();
++        return state == CS_CONNECTED && m_step != Step::Open ? CS_CONNECTING : state;
++    }
++
++protected:
++    void OnConnectEvent(webrtc::Socket*) override
++    {
++        if (m_tunnel.kind == RTCTunnelSummit::Kind::HTTP) {
++            auto target = destinationHost() + ":" + std::to_string(m_destination.port());
++            std::string request = "CONNECT " + target + " HTTP/1.1\r\nHost: " + target + "\r\n";
++            if (!m_tunnel.user.empty()) {
++                auto credential = base64EncodeToString(std::span { reinterpret_cast<const uint8_t*>((m_tunnel.user + ":" + m_tunnel.password).data()), m_tunnel.user.size() + 1 + m_tunnel.password.size() });
++                request += "Proxy-Authorization: Basic " + std::string(makeUTF8CString(credential).legacyCStringPointer()) + "\r\n";
++            }
++            request += "\r\n";
++            m_step = Step::HTTPResponse;
++            sendOrFail(request);
++            return;
++        }
++        // SOCKS5 greeting: no authentication, or user and password (RFC 1929).
++        m_step = Step::SOCKSMethod;
++        sendOrFail(m_tunnel.user.empty() ? std::string("\x05\x01\x00", 3) : std::string("\x05\x02\x00\x02", 4));
++    }
++
++    void ProcessInput(char* data, size_t* length) override
++    {
++        auto consume = [&](size_t count) {
++            *length -= count;
++            if (*length)
++                memmove(data, data + count, *length);
++        };
++        switch (m_step) {
++        case Step::HTTPResponse: {
++            std::string_view text(data, *length);
++            auto end = text.find("\r\n\r\n");
++            if (end == std::string_view::npos) {
++                if (*length > 1800)
++                    fail();
++                return;
++            }
++            // "HTTP/1.x 200 ..."
++            auto space = text.find(' ');
++            if (space == std::string_view::npos || text.substr(space + 1, 3) != "200") {
++                RELEASE_LOG_ERROR(WebRTC, "WebRTC proxy tunnel: the proxy refused the CONNECT");
++                fail();
++                return;
++            }
++            consume(end + 4);
++            open(*length > 0);
++            return;
++        }
++        case Step::SOCKSMethod: {
++            if (*length < 2)
++                return;
++            uint8_t method = data[1];
++            consume(2);
++            if (method == 0x02 && !m_tunnel.user.empty()) {
++                std::string request("\x01", 1);
++                request += static_cast<char>(std::min<size_t>(m_tunnel.user.size(), 255));
++                request += m_tunnel.user.substr(0, 255);
++                request += static_cast<char>(std::min<size_t>(m_tunnel.password.size(), 255));
++                request += m_tunnel.password.substr(0, 255);
++                m_step = Step::SOCKSAuthentication;
++                sendOrFail(request);
++                return;
++            }
++            if (method != 0x00) {
++                fail();
++                return;
++            }
++            sendSOCKSConnect();
++            return;
++        }
++        case Step::SOCKSAuthentication:
++            if (*length < 2)
++                return;
++            if (data[1]) {
++                RELEASE_LOG_ERROR(WebRTC, "WebRTC proxy tunnel: the SOCKS proxy refused the credentials");
++                fail();
++                return;
++            }
++            consume(2);
++            sendSOCKSConnect();
++            return;
++        case Step::SOCKSConnect: {
++            if (*length < 5)
++                return;
++            if (data[1]) {
++                RELEASE_LOG_ERROR(WebRTC, "WebRTC proxy tunnel: the SOCKS proxy refused the connection (%d)", data[1]);
++                fail();
++                return;
++            }
++            size_t size = 0;
++            switch (static_cast<uint8_t>(data[3])) {
++            case 0x01: size = 4 + 4 + 2; break;
++            case 0x04: size = 4 + 16 + 2; break;
++            case 0x03: size = 4 + 1 + static_cast<uint8_t>(data[4]) + 2; break;
++            default:
++                fail();
++                return;
++            }
++            if (*length < size)
++                return;
++            consume(size);
++            open(*length > 0);
++            return;
++        }
++        case Step::Connecting:
++        case Step::Open:
++            return;
++        }
++    }
++
++private:
++    enum class Step : uint8_t { Connecting, HTTPResponse, SOCKSMethod, SOCKSAuthentication, SOCKSConnect, Open };
++
++    std::string destinationHost() const
++    {
++        // A name goes to the proxy unresolved; an address as it is.
++        if (m_destination.IsUnresolvedIP())
++            return m_destination.hostname();
++        auto address = m_destination.ipaddr().ToString();
++        return m_destination.family() == AF_INET6 ? "[" + address + "]" : address;
++    }
++
++    void sendSOCKSConnect()
++    {
++        std::string request("\x05\x01\x00", 3);
++        if (m_destination.IsUnresolvedIP()) {
++            auto name = m_destination.hostname().substr(0, 255);
++            request += '\x03';
++            request += static_cast<char>(name.size());
++            request += name;
++        } else if (m_destination.family() == AF_INET6) {
++            auto address = m_destination.ipaddr().ipv6_address();
++            request += '\x04';
++            request.append(reinterpret_cast<const char*>(&address), 16);
++        } else {
++            auto address = m_destination.ipaddr().ipv4_address();
++            request += '\x01';
++            request.append(reinterpret_cast<const char*>(&address), 4);
++        }
++        request += static_cast<char>(m_destination.port() >> 8);
++        request += static_cast<char>(m_destination.port() & 0xff);
++        m_step = Step::SOCKSConnect;
++        sendOrFail(request);
++    }
++
++    void sendOrFail(const std::string& bytes)
++    {
++        if (DirectSend(bytes.data(), bytes.size()) != static_cast<int>(bytes.size()))
++            fail();
++    }
++
++    void open(bool remainder)
++    {
++        m_step = Step::Open;
++        BufferInput(false);
++        NotifyConnectEvent(this);
++        if (remainder)
++            NotifyReadEvent(this);
++    }
++
++    void fail()
++    {
++        Close();
++        NotifyCloseEvent(this, ECONNREFUSED);
++    }
++
++    RTCTunnelSummit m_tunnel;
++    webrtc::SocketAddress m_destination;
++    Step m_step { Step::Connecting };
++};
++
++// The client TCP socket of a TURN server through the tunnel, framed as
++// BasicPacketSocketFactory frames it (TLS for turns:, STUN or TCP framing).
++static std::unique_ptr<webrtc::AsyncPacketSocket> createTunnelledTCPSocketSummit(webrtc::SocketFactory& factory, const RTCTunnelSummit& tunnel, const webrtc::SocketAddress& remote, int options)
++{
++    webrtc::IPAddress proxyAddress;
++    int family = webrtc::IPFromString(tunnel.host, &proxyAddress) ? proxyAddress.family() : AF_INET;
++    std::unique_ptr<webrtc::Socket> socket = factory.Create(family, SOCK_STREAM);
++    if (!socket)
++        return nullptr;
++    socket->SetOption(webrtc::Socket::OPT_NODELAY, 1);
++    if (tunnel.tlsToProxy) {
++        std::unique_ptr<webrtc::SSLAdapter> adapter(webrtc::SSLAdapter::Create(socket.release()));
++        if (!adapter || adapter->StartSSL(tunnel.host))
++            return nullptr;
++        socket = WTF::move(adapter);
++    }
++    socket = std::make_unique<RTCTunnelSocketSummit>(socket.release(), tunnel);
++    if (options & (webrtc::PacketSocketFactory::OPT_TLS | webrtc::PacketSocketFactory::OPT_TLS_INSECURE)) {
++        std::unique_ptr<webrtc::SSLAdapter> adapter(webrtc::SSLAdapter::Create(socket.release()));
++        if (!adapter)
++            return nullptr;
++        if (options & webrtc::PacketSocketFactory::OPT_TLS_INSECURE)
++            adapter->SetIgnoreBadCert(true);
++        if (adapter->StartSSL(remote.hostname()))
++            return nullptr;
++        socket = WTF::move(adapter);
++    }
++    if (socket->Connect(remote) < 0)
++        return nullptr;
++    if (options & webrtc::PacketSocketFactory::OPT_STUN)
++        return std::make_unique<webrtc::AsyncStunTCPSocket>(webrtc::CreateEnvironment(), WTF::move(socket));
++    return std::make_unique<webrtc::AsyncTCPSocket>(webrtc::CreateEnvironment(), WTF::move(socket));
++}
++
++} // namespace
++#endif
++
+ #define RTC_RELEASE_LOG(fmt, ...) RELEASE_LOG(Network, "%p - NetworkRTCProvider::" fmt, this, ##__VA_ARGS__)
+ #define RTC_RELEASE_LOG_ERROR(fmt, ...) RELEASE_LOG_ERROR(Network, "%p - NetworkRTCProvider::" fmt, this, ##__VA_ARGS__)
+ 
+@@ -216,6 +529,27 @@ void NetworkRTCProvider::createResolver(LibWebRTCResolverIdentifier identifier,
          return;
      }
  
@@ -139206,7 +139539,7 @@ index d2b0c92f157f060b814cb614386771179c9311fa..6ebb16aac9c5febe70e94c64a116af16
      RefPtr connection = m_connection.get();
      auto registeredAddress = connection ? protect(connection->mdnsRegister())->registeredAddress(address) : String { };
      if (!registeredAddress.isNull()) {
-@@ -231,6 +261,7 @@ void NetworkRTCProvider::createResolver(LibWebRTCResolverIdentifier identifier,
+@@ -231,6 +565,7 @@ void NetworkRTCProvider::createResolver(LibWebRTCResolverIdentifier identifier,
          return;
      }
  
@@ -139214,7 +139547,7 @@ index d2b0c92f157f060b814cb614386771179c9311fa..6ebb16aac9c5febe70e94c64a116af16
      WebCore::DNSCompletionHandler completionHandler = [connection = m_connection, identifier](auto&& result) {
          RELEASE_ASSERT(isMainRunLoop());
          if (!connection)
-@@ -248,6 +279,37 @@ void NetworkRTCProvider::createResolver(LibWebRTCResolverIdentifier identifier,
+@@ -248,6 +583,37 @@ void NetworkRTCProvider::createResolver(LibWebRTCResolverIdentifier identifier,
          protectedConnection->connection().send(Messages::WebRTCResolver::SetResolvedAddress(ipAddresses), identifier);
      };
  
@@ -139252,6 +139585,74 @@ index d2b0c92f157f060b814cb614386771179c9311fa..6ebb16aac9c5febe70e94c64a116af16
      WebCore::resolveDNS(address, identifier.toUInt64(), WTF::move(completionHandler));
  }
  
+@@ -379,8 +745,29 @@ void NetworkRTCProvider::createUDPSocket(LibWebRTCSocketIdentifier identifier, c
+ {
+     assertIsRTCNetworkThread();
+ 
++#if PLATFORM(HAIKU) && USE(SUMMIT)
++    // UDP cannot go through the session's proxy: none while it has one, so
++    // a page behind a proxy or a VPN extension only gets relay candidates
++    // through it (TURN over TCP, below), never the real address (#339).
++    callOnMainRunLoop([this, protectedThis = Ref { *this }, identifier, address, minPort, maxPort]() mutable {
++        if (!m_connection)
++            return;
++        RefPtr settings = NetworkProcess::singleton().networkSettingsHaiku(m_connection->sessionID());
++        bool refused = settings && (settings->isTorHaiku() || settings->usesProxy(URL { "https://webrtc.invalid/"_s }));
++        callOnRTCNetworkThread([this, protectedThis = WTF::move(protectedThis), identifier, address = address.rtcAddress(), minPort, maxPort, refused]() mutable {
++            if (refused) {
++                RTC_RELEASE_LOG("createUDPSocket refused: the session uses a proxy");
++                m_ipcConnection->send(Messages::LibWebRTCNetwork::SignalClose(identifier, 1), 0);
++                return;
++            }
++            std::unique_ptr<webrtc::AsyncPacketSocket> socket(m_packetSocketFactory->CreateUdpSocket(webrtc::CreateEnvironment(), address, minPort, maxPort));
++            createSocket(identifier, WTF::move(socket), Socket::Type::UDP, m_ipcConnection.copyRef());
++        });
++    });
++#else
+     std::unique_ptr<webrtc::AsyncPacketSocket> socket(m_packetSocketFactory->CreateUdpSocket(webrtc::CreateEnvironment(), address.rtcAddress(), minPort, maxPort));
+     createSocket(identifier, WTF::move(socket), Socket::Type::UDP, m_ipcConnection.copyRef());
++#endif
+ }
+ 
+ void NetworkRTCProvider::createClientTCPSocket(LibWebRTCSocketIdentifier identifier, const RTCNetwork::SocketAddress& localAddress, const RTCNetwork::SocketAddress& remoteAddress, String&& userAgent, int options, WebPageProxyIdentifier pageIdentifier, RTCSocketCreationFlags, IPC::Untrusted<WebCore::RegistrableDomain>&&)
+@@ -400,13 +787,36 @@ void NetworkRTCProvider::createClientTCPSocket(LibWebRTCSocketIdentifier identif
+             signalSocketIsClosed(identifier);
+             return;
+         }
+-        callOnRTCNetworkThread([this, protectedThis = Ref { *this }, identifier, localAddress = localAddress.rtcAddress(), remoteAddress = remoteAddress.rtcAddress(), options]() mutable {
++#if PLATFORM(HAIKU) && USE(SUMMIT)
++        // Through the session's proxy when it has one (#339).
++        RTCTunnelSummit tunnel;
++        RefPtr settings = NetworkProcess::singleton().networkSettingsHaiku(m_connection->sessionID());
++        auto route = rtcRouteSummit(settings.get(), remoteAddress.rtcAddress(), tunnel);
++        // A name nobody resolved (the session's lookup refused it) is only
++        // looked up by a proxy, never by the system's resolver here.
++        if (route == RTCRouteSummit::Refused || (route == RTCRouteSummit::Direct && remoteAddress.rtcAddress().IsUnresolvedIP())) {
++            signalSocketIsClosed(identifier);
++            return;
++        }
++#endif
++        callOnRTCNetworkThread([this, protectedThis = Ref { *this }, identifier, localAddress = localAddress.rtcAddress(), remoteAddress = remoteAddress.rtcAddress(), options
++#if PLATFORM(HAIKU) && USE(SUMMIT)
++            , route, tunnel = WTF::move(tunnel)
++#endif
++            ]() mutable {
+ 
+             if (m_sockets.contains(identifier)) {
+                 RELEASE_LOG_ERROR(WebRTC, "NetworkRTCProvider::createClientTCPSocket duplicate identifier");
+                 return;
+             }
+ 
++#if PLATFORM(HAIKU) && USE(SUMMIT)
++            if (route == RTCRouteSummit::Tunnel) {
++                RTC_RELEASE_LOG("createClientTCPSocket through the session's proxy");
++                createSocket(identifier, createTunnelledTCPSocketSummit(*rtcNetworkThread().socketserver(), tunnel, remoteAddress, options), Socket::Type::ClientTCP, m_ipcConnection.copyRef());
++                return;
++            }
++#endif
+             webrtc::PacketSocketTcpOptions tcpOptions;
+             tcpOptions.opts = options;
+             std::unique_ptr<webrtc::AsyncPacketSocket> socket(m_packetSocketFactory->CreateClientTcpSocket(webrtc::CreateEnvironment(), localAddress, remoteAddress, tcpOptions));
 diff --git a/Source/WebKit/NetworkProcess/webtransport/NetworkTransportSession.cpp b/Source/WebKit/NetworkProcess/webtransport/NetworkTransportSession.cpp
 index 7561cff6b58a8ca4bd2bfab302b5c66617b4f216..26c861c9e8a26de3954099c2d5161de820eccd86 100644
 --- a/Source/WebKit/NetworkProcess/webtransport/NetworkTransportSession.cpp
@@ -153566,24 +153967,46 @@ index 0000000000000000000000000000000000000000..628e6d9bb8ebf72abd4281d664423631
 +} // namespace WebKit
 diff --git a/Source/WebKit/Shared/haiku/EditingCommandsHaiku.h b/Source/WebKit/Shared/haiku/EditingCommandsHaiku.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..e1531920fb9a5369a7bd708f8e888cf3a5309bac
+index 0000000000000000000000000000000000000000..012d15906feee8169200209c9ef73859764ed050
 --- /dev/null
 +++ b/Source/WebKit/Shared/haiku/EditingCommandsHaiku.h
-@@ -0,0 +1,73 @@
+@@ -0,0 +1,95 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#pragma once
 +
++#include <WebCore/Document.h>
++#include <WebCore/FrameLoader.h>
++#include <WebCore/LocalFrame.h>
 +#include <WebCore/PlatformKeyboardEvent.h>
 +#include <WebCore/WindowsKeyboardCodes.h>
 +
 +namespace WebKit {
 +
-+inline const char* editingCommandHaiku(const WebCore::PlatformKeyboardEvent& event, bool characterEvent)
++// Pages whose user agent names a Mac (fingerprinting protection's Blend in,
++// #465, or a Mac user agent preset) take their shortcuts from metaKey, so
++// there Haiku's Command key is the Mac Command key (metaKey), Control is
++// ctrlKey and Option is altKey (WebPage::keyEvent). Elsewhere Command is
++// ctrlKey, Control altKey and Option metaKey (NativeWebEventsHaiku.cpp).
++inline bool frameSeesMacHaiku(WebCore::LocalFrame* frame)
 +{
-+    if (event.altKey() || event.metaKey())
++    if (!frame)
++        return false;
++    RefPtr document = frame->document();
++    if (!document)
++        return false;
++    auto agent = frame->loader().userAgent(document->url());
++    return agent.contains("Macintosh"_s) && !agent.contains("Haiku"_s);
++}
++
++// The editing command of a key event. With commandIsMeta (frameSeesMacHaiku)
++// the Command key arrives as metaKey and plays the part Control plays below,
++// so the same keys edit text in either mapping.
++inline const char* editingCommandHaiku(const WebCore::PlatformKeyboardEvent& event, bool characterEvent, bool commandIsMeta = false)
++{
++    if (commandIsMeta ? (event.altKey() || event.controlKey()) : (event.altKey() || event.metaKey()))
 +        return nullptr;
-+    bool control = event.controlKey();
++    bool control = commandIsMeta ? event.metaKey() : event.controlKey();
 +    bool shift = event.shiftKey();
 +    unsigned key = event.windowsVirtualKeyCode();
 +    if (characterEvent) {
@@ -162809,10 +163232,10 @@ index 0000000000000000000000000000000000000000..cb2245afb96a21f62071b8c451ebd73e
 +}
 diff --git a/Source/WebKit/UIProcess/API/haiku/WebKitView.h b/Source/WebKit/UIProcess/API/haiku/WebKitView.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..491ba1a5e6366daa6fd9237e69d631de631829b3
+index 0000000000000000000000000000000000000000..239f665fc8e1ce601b1ddd168ec94ab334e41e08
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/API/haiku/WebKitView.h
-@@ -0,0 +1,711 @@
+@@ -0,0 +1,718 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#pragma once
@@ -163182,9 +163605,16 @@ index 0000000000000000000000000000000000000000..491ba1a5e6366daa6fd9237e69d631de
 +    // The page has a JavaScript dialog (alert, confirm, prompt, leave page)
 +    // shown or waiting for its tab to be shown, or no longer has one:
 +    // "view", "waiting" (bool). Hosts mark a background tab with one.
-+    B_WEBKIT_DIALOG_WAITING = 'wdlg'
++    B_WEBKIT_DIALOG_WAITING = 'wdlg',
++    // A key press with the Command key that the page did not use (neither
++    // its scripts nor its editing): "view" and "message" (the B_KEY_DOWN
++    // the view was given). BWindow eats Command keys for its shortcuts, so
++    // a host that gives them to the page first (Summit #465: sites' own
++    // shortcuts) runs its own shortcut for the key on this message.
++    B_WEBKIT_KEY_NOT_HANDLED = 'wknh'
 +};
 +#define B_WEBKIT_HAS_DIALOG_WAITING 1
++#define B_WEBKIT_HAS_KEY_NOT_HANDLED 1
 +
 +// GetPageContents formats.
 +enum : uint32 {
@@ -229562,10 +229992,10 @@ index 0000000000000000000000000000000000000000..638c14c0e12f050e1731766bb41fb0f6
 +} // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/haiku/WebView.cpp b/Source/WebKit/UIProcess/haiku/WebView.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..40d52f603e16d43ff14713076f2fde4941a3c6c2
+index 0000000000000000000000000000000000000000..22078260ba8c5cc82436606dc04d22bdeaffa2ce
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/haiku/WebView.cpp
-@@ -0,0 +1,4129 @@
+@@ -0,0 +1,4143 @@
 +/*
 + * Copyright (C) 2013 Intel Corporation. All rights reserved.
 + *
@@ -232340,6 +232770,20 @@ index 0000000000000000000000000000000000000000..40d52f603e16d43ff14713076f2fde49
 +}
 +#endif
 +
++// A Command key press the page left alone goes back to the host, which
++// gave it to the page before its own shortcuts (B_WEBKIT_KEY_NOT_HANDLED).
++void WebView::doneWithKeyEvent(const NativeWebKeyboardEvent& event, bool handled)
++{
++    if (handled || event.type() != WebEventType::KeyDown || m_state->closed)
++        return;
++    const BMessage* native = event.nativeEvent();
++    if (!native || native->what != B_KEY_DOWN || !(native->GetInt32("modifiers", 0) & B_COMMAND_KEY))
++        return;
++    BMessage message(B_WEBKIT_KEY_NOT_HANDLED);
++    message.AddMessage("message", native);
++    sendToHostHaiku(m_state, message);
++}
++
 +void WebView::sendToView(BMessage& message) const
 +{
 +    BMessenger view;
@@ -234647,7 +235091,7 @@ index 0000000000000000000000000000000000000000..2ac6f643c3f2a939720153032cc0809c
 +} // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/haiku/WebViewPrivate.h b/Source/WebKit/UIProcess/haiku/WebViewPrivate.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..d920a9d4e95236c5299b47f6f66b17c0c0530d48
+index 0000000000000000000000000000000000000000..2e7e95995d52a29282a42dc1452d340a3e65e338
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/haiku/WebViewPrivate.h
 @@ -0,0 +1,273 @@
@@ -234806,7 +235250,7 @@ index 0000000000000000000000000000000000000000..d920a9d4e95236c5299b47f6f66b17c0
 +    WebCore::IntRect rootViewToScreen(const WebCore::IntRect&) override;
 +    WebCore::IntPoint accessibilityScreenToRootView(const WebCore::IntPoint& point) override { return screenToRootView(point); }
 +    WebCore::IntRect rootViewToAccessibilityScreen(const WebCore::IntRect& rect) override { return rootViewToScreen(rect); }
-+    void doneWithKeyEvent(const NativeWebKeyboardEvent&, bool) override { }
++    void doneWithKeyEvent(const NativeWebKeyboardEvent&, bool) override;
 +    RefPtr<WebPopupMenuProxy> createPopupMenuProxy(WebPageProxy&) override;
 +#if ENABLE(CONTEXT_MENUS)
 +    Ref<WebContextMenuProxy> createContextMenuProxy(WebPageProxy&, FrameInfoData&&, ContextMenuContextData&&, const UserData&) override;
@@ -278353,7 +278797,7 @@ index 50ffc6b0c8abb0304ba6c8a1b992929c96b76b71..24d3859616bbddc2348b96cb97dd0824
  
  bool WebCookieJar::isEligibleForCache(WebFrame& frame, const URL& firstPartyForCookies, const URL& resourceURL) const
 diff --git a/Source/WebKit/WebProcess/WebPage/WebPage.cpp b/Source/WebKit/WebProcess/WebPage/WebPage.cpp
-index 720fa9189726c3ea79e316505000e728501b51fd..84cb61aff06a4521ff7a3a60b596cccaa292c873 100644
+index 720fa9189726c3ea79e316505000e728501b51fd..c0ad1be4c2260bf459ab5d497934e5c66953e5ba 100644
 --- a/Source/WebKit/WebProcess/WebPage/WebPage.cpp
 +++ b/Source/WebKit/WebProcess/WebPage/WebPage.cpp
 @@ -163,6 +163,7 @@
@@ -278381,18 +278825,21 @@ index 720fa9189726c3ea79e316505000e728501b51fd..84cb61aff06a4521ff7a3a60b596ccca
  #include "WebExtensionControllerProxy.h"
  #endif
  
-@@ -544,6 +546,10 @@
+@@ -544,6 +546,13 @@
  #include <WebKitAdditions/WebPreferencesDefaultValuesAdditions.h>
  #endif
  
 +#if USE(SUMMIT)
 +#include "StartupTraceHaiku.h"
 +#endif
++#if USE(SUMMIT) && PLATFORM(HAIKU)
++#include "EditingCommandsHaiku.h"
++#endif
 +
  namespace WebKit {
  using namespace WebCore;
  
-@@ -876,7 +882,7 @@ WebPage::WebPage(PageIdentifier pageID, WebPageCreationParameters&& parameters)
+@@ -876,7 +885,7 @@ WebPage::WebPage(PageIdentifier pageID, WebPageCreationParameters&& parameters)
      pageConfiguration.deviceOrientationUpdateProvider = WebDeviceOrientationUpdateProvider::create(*this);
  #endif
  
@@ -278401,7 +278848,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..84cb61aff06a4521ff7a3a60b596ccca
      if (parameters.webExtensionControllerParameters)
          lazyInitialize(m_webExtensionController, WebExtensionControllerProxy::getOrCreate(parameters.webExtensionControllerParameters.value(), this));
  #endif
-@@ -959,6 +965,9 @@ WebPage::WebPage(PageIdentifier pageID, WebPageCreationParameters&& parameters)
+@@ -959,6 +968,9 @@ WebPage::WebPage(PageIdentifier pageID, WebPageCreationParameters&& parameters)
  
      Ref page = Page::create(WTF::move(pageConfiguration));
      m_page = page.copyRef();
@@ -278411,7 +278858,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..84cb61aff06a4521ff7a3a60b596ccca
      m_mainFrameOpenerURL = parameters.mainFrameOpenerURL;
  
      updateAfterDrawingAreaCreation(parameters);
-@@ -2223,8 +2232,26 @@ void WebPage::platformDidSelectAll()
+@@ -2223,8 +2235,26 @@ void WebPage::platformDidSelectAll()
  #endif // !PLATFORM(IOS_FAMILY)
  
  #if !PLATFORM(COCOA)
@@ -278440,7 +278887,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..84cb61aff06a4521ff7a3a60b596ccca
      return { url, WebCore::DidFilterLinkDecoration::No };
  }
  
-@@ -2660,6 +2687,9 @@ void WebPage::tryClose(CompletionHandler<void(bool)>&& completionHandler)
+@@ -2660,6 +2690,9 @@ void WebPage::tryClose(CompletionHandler<void(bool)>&& completionHandler)
          completionHandler(false);
          return;
      }
@@ -278450,7 +278897,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..84cb61aff06a4521ff7a3a60b596ccca
      completionHandler(coreFrame->loader().shouldClose());
  }
  
-@@ -3190,11 +3220,78 @@ WebPage* WebPage::fromCorePage(Page& page)
+@@ -3190,11 +3223,78 @@ WebPage* WebPage::fromCorePage(Page& page)
      return client.isEmptyChromeClient() ? nullptr : downcast<WebChromeClient>(client).page();
  }
  
@@ -278529,7 +278976,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..84cb61aff06a4521ff7a3a60b596ccca
      m_viewSize = viewSize;
      RefPtr view = protect(protect(corePage())->mainFrame())->virtualView();
      if (!view) {
-@@ -3205,6 +3302,16 @@ void WebPage::setSize(const WebCore::IntSize& viewSize)
+@@ -3205,6 +3305,16 @@ void WebPage::setSize(const WebCore::IntSize& viewSize)
      view->resize(viewSize);
      protect(drawingArea())->setNeedsDisplay();
  
@@ -278546,7 +278993,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..84cb61aff06a4521ff7a3a60b596ccca
  #if ENABLE(ACCESSIBILITY_ISOLATED_TREE)
      cacheAXSize(m_viewSize);
  #endif
-@@ -3225,6 +3332,15 @@ void WebPage::drawRect(GraphicsContext& graphicsContext, const IntRect& rect)
+@@ -3225,6 +3335,15 @@ void WebPage::drawRect(GraphicsContext& graphicsContext, const IntRect& rect)
  
      protect(m_mainFrame->coreLocalFrame()->view())->paint(graphicsContext, rect);
  
@@ -278562,7 +279009,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..84cb61aff06a4521ff7a3a60b596ccca
  #if PLATFORM(GTK) || PLATFORM(WIN) || PLATFORM(PLAYSTATION) || PLATFORM(WPE)
      if (!m_page->settings().acceleratedCompositingEnabled() && m_page->inspectorController().enabled() && m_page->inspectorController().shouldShowOverlay()) {
          graphicsContext.beginTransparencyLayer(1);
-@@ -3379,9 +3495,17 @@ void WebPage::didScalePageInViewCoordinates(double scale, const IntPoint& origin
+@@ -3379,9 +3498,17 @@ void WebPage::didScalePageInViewCoordinates(double scale, const IntPoint& origin
      RefPtr frameView = localMainFrameView();
      if (!frameView)
          return;
@@ -278580,7 +279027,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..84cb61aff06a4521ff7a3a60b596ccca
  
      didScalePage(scale, adjustedOrigin);
  }
-@@ -3530,6 +3654,10 @@ void WebPage::setUseFixedLayout(bool fixed)
+@@ -3530,6 +3657,10 @@ void WebPage::setUseFixedLayout(bool fixed)
      view->setUseFixedLayout(fixed);
      if (!fixed)
          setFixedLayoutSize(IntSize());
@@ -278591,7 +279038,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..84cb61aff06a4521ff7a3a60b596ccca
  
      send(Messages::WebPageProxy::UseFixedLayoutDidChange(fixed));
  }
-@@ -3656,7 +3784,14 @@ void WebPage::viewportPropertiesDidChange(const ViewportArguments& viewportArgum
+@@ -3656,7 +3787,14 @@ void WebPage::viewportPropertiesDidChange(const ViewportArguments& viewportArgum
          int minimumLayoutFallbackWidth = std::max<int>(settings.layoutFallbackWidth(), m_viewSize.width());
          ViewportAttributes attr = computeViewportAttributes(viewportArguments, minimumLayoutFallbackWidth, deviceWidth, deviceHeight, 1, m_viewSize);
          setFixedLayoutSize(roundedIntSize(attr.layoutSize));
@@ -278606,7 +279053,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..84cb61aff06a4521ff7a3a60b596ccca
      }
  #else
      UNUSED_PARAM(viewportArguments);
-@@ -4184,6 +4319,12 @@ void WebPage::pageDidScroll()
+@@ -4184,6 +4322,12 @@ void WebPage::pageDidScroll()
  
  void WebPage::pageStoppedScrolling()
  {
@@ -278619,7 +279066,33 @@ index 720fa9189726c3ea79e316505000e728501b51fd..84cb61aff06a4521ff7a3a60b596ccca
      // Maintain the current history item's scroll position up-to-date.
      if (RefPtr frame = m_mainFrame->coreLocalFrame())
          frame->loader().history().saveScrollPositionAndViewStateToItem(protect(frame->loader().history().currentItem()).get());
-@@ -5021,6 +5162,9 @@ void WebPage::connectInspector(Inspector::FrontendChannel::ConnectionType connec
+@@ -4682,6 +4826,25 @@ void WebPage::dispatchWheelEventWithoutScrolling(FrameIdentifier frameID, Ref<We
+ 
+ void WebPage::keyEvent(FrameIdentifier frameID, Ref<WebKeyboardEvent>&& keyboardEventRef, CompletionHandler<void(bool)>&& completionHandler)
+ {
++#if USE(SUMMIT) && PLATFORM(HAIKU)
++    // A page told it runs on a Mac (Blend in, #465) gets the Mac modifiers:
++    // Command is metaKey, Control ctrlKey, Option altKey
++    // (EditingCommandsHaiku.h). The UI process keeps the event it sent, so
++    // an unhandled key still reaches Summit's own shortcuts unchanged.
++    if (RefPtr webFrame = WebProcess::singleton().webFrame(frameID); webFrame && frameSeesMacHaiku(webFrame->coreLocalFrame())) {
++        auto native = keyboardEventRef->modifiers();
++        auto data = keyboardEventRef->eventData();
++        data.modifiers = native & OptionSet { WebEventModifier::ShiftKey, WebEventModifier::CapsLockKey };
++        if (native.contains(WebEventModifier::ControlKey))
++            data.modifiers.add(WebEventModifier::MetaKey);
++        if (native.contains(WebEventModifier::AltKey))
++            data.modifiers.add(WebEventModifier::ControlKey);
++        if (native.contains(WebEventModifier::MetaKey))
++            data.modifiers.add(WebEventModifier::AltKey);
++        auto keyboard = keyboardEventRef->keyboardData();
++        keyboardEventRef = WebKeyboardEvent::create(WTF::move(data), WTF::move(keyboard));
++    }
++#endif
+     const auto& keyboardEvent = keyboardEventRef.get();
+     SetForScope userIsInteractingChange { m_userIsInteracting, true };
+ 
+@@ -5021,6 +5184,9 @@ void WebPage::connectInspector(Inspector::FrontendChannel::ConnectionType connec
  void WebPage::disconnectInspector()
  {
      ensureInspectorTarget()->disconnect();
@@ -278629,7 +279102,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..84cb61aff06a4521ff7a3a60b596ccca
  }
  
  void WebPage::sendMessageToTargetBackend(const String& message)
-@@ -5331,7 +5475,17 @@ void WebPage::setUserAgent(String&& userAgent)
+@@ -5331,7 +5497,17 @@ void WebPage::setUserAgent(String&& userAgent)
  
  void WebPage::setHasCustomUserAgent(bool hasCustomUserAgent)
  {
@@ -278647,7 +279120,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..84cb61aff06a4521ff7a3a60b596ccca
  }
  
  void WebPage::suspendActiveDOMObjectsAndAnimations()
-@@ -5752,6 +5906,17 @@ void WebPage::adjustSettingsForLockdownMode(Settings& settings, const WebPrefere
+@@ -5752,6 +5928,17 @@ void WebPage::adjustSettingsForLockdownMode(Settings& settings, const WebPrefere
      settings.disableUnstableFeaturesForModernWebKit();
      Settings::disableGlobalUnstableFeaturesForModernWebKit();
      settings.disableFeaturesForLockdownMode();
@@ -278665,7 +279138,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..84cb61aff06a4521ff7a3a60b596ccca
  
      // Though these settings are still unstable, the web process must stay in sync with the UI process to avoid state mismatches.
      if (originalSiteIsolationEnabled)
-@@ -5790,7 +5955,7 @@ void WebPage::updateSettings(const WebPreferencesStore& store, Settings& setting
+@@ -5790,7 +5977,7 @@ void WebPage::updateSettings(const WebPreferencesStore& store, Settings& setting
  {
      updateSettingsGenerated(store, settings);
  
@@ -278674,7 +279147,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..84cb61aff06a4521ff7a3a60b596ccca
      if (!settings.acceleratedCompositingEnabled()) {
          RELEASE_LOG(Layers, "updateSettings: acceleratedCompositingEnabled setting was false. WebKit cannot function in this mode; changing setting to true");
          settings.setAcceleratedCompositingEnabled(true);
-@@ -6021,10 +6186,11 @@ void WebPage::didUpdateRendering(OptionSet<DidUpdateRenderingFlags> flags)
+@@ -6021,10 +6208,11 @@ void WebPage::didUpdateRendering(OptionSet<DidUpdateRenderingFlags> flags)
  #endif
      }
  
@@ -278690,7 +279163,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..84cb61aff06a4521ff7a3a60b596ccca
          m_didUpdateRenderingAfterCommittingLoad = true;
          send(Messages::WebPageProxy::DidUpdateRenderingAfterCommittingLoad());
      }
-@@ -8277,6 +8443,13 @@ void WebPage::didChangeSelection(LocalFrame& frame)
+@@ -8277,6 +8465,13 @@ void WebPage::didChangeSelection(LocalFrame& frame)
  {
      didChangeSelectionOrOverflowScrollPosition();
  
@@ -278704,7 +279177,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..84cb61aff06a4521ff7a3a60b596ccca
      if (m_userIsInteracting && frame.selection().isRange())
          m_userInteractionsSincePageTransition.add(UserInteractionFlag::SelectedRange);
  
-@@ -8896,6 +9069,13 @@ void WebPage::didCommitLoad(WebFrame* frame)
+@@ -8896,6 +9091,13 @@ void WebPage::didCommitLoad(WebFrame* frame)
      dismissVolumetricScenesForDetachedElements();
  #endif
  
@@ -278718,7 +279191,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..84cb61aff06a4521ff7a3a60b596ccca
      if (frame->isMainFrame())
          m_textManipulationIncludesSubframes = false;
      else if (m_textManipulationIncludesSubframes)
-@@ -8959,6 +9139,15 @@ void WebPage::didCommitLoad(WebFrame* frame)
+@@ -8959,6 +9161,15 @@ void WebPage::didCommitLoad(WebFrame* frame)
              scalePage(1, IntPoint());
      }
  
@@ -278734,7 +279207,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..84cb61aff06a4521ff7a3a60b596ccca
      // This timer can race with loading and clobber the scroll position saved on the current history item.
      m_pageScrolledHysteresis.cancel();
  
-@@ -9480,6 +9669,12 @@ void WebPage::didChangeScrollOffsetForFrame(LocalFrame& frame)
+@@ -9480,6 +9691,12 @@ void WebPage::didChangeScrollOffsetForFrame(LocalFrame& frame)
          return;
  
      updateMainFrameScrollOffsetPinning();
@@ -281850,10 +282323,10 @@ index 0000000000000000000000000000000000000000..afae0c4d4395a7cb0aecad4dd5fb7552
 +} // namespace WebKit
 diff --git a/Source/WebKit/WebProcess/WebPage/haiku/WebPageHaiku.cpp b/Source/WebKit/WebProcess/WebPage/haiku/WebPageHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..dda407fbd07cd68df3d79f9850c3c7d3d14cb128
+index 0000000000000000000000000000000000000000..a7e395fd00c66b2a58b92b1567fbb9463870b769
 --- /dev/null
 +++ b/Source/WebKit/WebProcess/WebPage/haiku/WebPageHaiku.cpp
-@@ -0,0 +1,595 @@
+@@ -0,0 +1,598 @@
 +/*
 + * Copyright (C) 2014 Haiku, inc.
 + *
@@ -281891,6 +282364,7 @@ index 0000000000000000000000000000000000000000..dda407fbd07cd68df3d79f9850c3c7d3
 +
 +#include <WebCore/BackForwardController.h>
 +#include <WebCore/Document.h>
++#include <WebCore/FrameDestructionObserverInlines.h>
 +#include <WebCore/Editor.h>
 +#include <WebCore/EventHandler.h>
 +#include <WebCore/EventNames.h>
@@ -282392,7 +282866,9 @@ index 0000000000000000000000000000000000000000..dda407fbd07cd68df3d79f9850c3c7d3
 +{
 +    if (!event || !event->underlyingPlatformEvent())
 +        return nullptr;
-+    return editingCommandHaiku(*event->underlyingPlatformEvent(), event->type() == eventNames().keypressEvent);
++    RefPtr node = dynamicDowncast<Node>(event->target());
++    bool commandIsMeta = node && frameSeesMacHaiku(node->document().frame());
++    return editingCommandHaiku(*event->underlyingPlatformEvent(), event->type() == eventNames().keypressEvent, commandIsMeta);
 +}
 +
 +String WebPage::platformUserAgent(const URL& url) const
