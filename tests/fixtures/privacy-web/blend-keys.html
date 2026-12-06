@@ -1,0 +1,22 @@
+<!DOCTYPE html><html><head><title>keys</title></head><body>
+<p id="plat"></p>
+<textarea id="t" rows="4" cols="60">hello world</textarea>
+<div id="ed" contenteditable="true" style="border:1px solid #888;min-height:2em">edit me</div>
+<pre id="log"></pre>
+<script>
+plat.textContent = navigator.platform + ' | ' + navigator.userAgent;
+window.keylog = [];
+function rec(e) {
+  const r = {type: e.type, key: e.key, code: e.code, ctrl: e.ctrlKey, meta: e.metaKey, alt: e.altKey, shift: e.shiftKey,
+             getMeta: e.getModifierState && e.getModifierState('Meta')};
+  keylog.push(r);
+  log.textContent = keylog.slice(-12).map(x => JSON.stringify(x)).join('\n');
+  // Mac-style site shortcut: Cmd+K handled by the page
+  if (e.type == 'keydown' && e.key.toLowerCase() == 'k' && (navigator.platform.startsWith('Mac') ? e.metaKey : e.ctrlKey)) {
+    e.preventDefault(); window.cmdK = (window.cmdK || 0) + 1;
+  }
+}
+for (const t of ['keydown', 'keyup', 'keypress']) document.addEventListener(t, rec, true);
+document.addEventListener('copy', () => { window.copied = (window.copied || 0) + 1; });
+document.addEventListener('paste', e => { window.pasted = e.clipboardData.getData('text/plain'); });
+</script></body></html>

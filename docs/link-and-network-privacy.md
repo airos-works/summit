@@ -369,10 +369,19 @@ From the privacy audit of 5 December 2026 (#406).
   default relay only. On stock Haiku, which has no mDNS responder, the
   `.local` names are not answered (peers use the reflexive and relay
   candidates); before, the real LAN address went to every page. Tor windows
-  have no WebRTC (#330). Not yet: TURN over TCP through the session's proxy
-  (relays are reached directly, so the relay server sees the real address),
-  and the extensions' `privacy.network.webRTCIPHandlingPolicy` (the
-  privacy settings controller takes booleans only).
+  have no WebRTC (#330). Under a manual proxy, WebRTC's UDP is refused
+  and TURN goes over TCP through that proxy: the network process opens an
+  HTTP `CONNECT` (with the proxy's user name and password) or a SOCKS5
+  `CONNECT` tunnel to the relay (`turns:` adds TLS inside it), so the relay
+  server sees the proxy's address, not this machine's. A relay given by
+  name reaches an HTTP or SOCKS5-with-remote-names proxy unresolved (no
+  lookup through the local DNS).
+  Tested against coturn through a logging proxy: HTTP, SOCKS5 and a relay
+  name all connected, with no packet from this machine reaching the relay.
+  Not yet: the *System* proxy mode (proxy environment variables), which
+  still reaches relays directly, and the extensions'
+  `privacy.network.webRTCIPHandlingPolicy` (the privacy settings
+  controller takes booleans only).
 - **`:visited` per site within a tab** (#468): the tab's visited-link store
   holds the links visited while it showed the current top-level site (links
   followed from it and its own pages). A later site in the same tab cannot

@@ -448,7 +448,9 @@ void BrowserWindow::ReportOpenSites(bool closing)
 void BrowserWindow::AskToForgetSite(const std::string& site)
 {
     if (site.empty() || fPrivate) return;
-    const std::string text = "Forget " + site + "?\n\nIts cookies, stored data and cache, its pages in History, the values typed "
+    // The whole site goes (main.cpp ForgetSite): name it, not the host.
+    const std::string domain = RegistrableDomain(site);
+    const std::string text = "Forget " + (domain.empty() ? site : domain) + "?\n\nIts cookies, stored data and cache, its pages in History, the values typed "
         "into its forms and its permissions and protection choices are removed. Saved passwords stay.";
     auto* alert = new BAlert("Forget This Site", text.c_str(), "Cancel", "Forget", nullptr, B_WIDTH_AS_USUAL, B_WARNING_ALERT);
     alert->SetShortcut(0, B_ESCAPE);

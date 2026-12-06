@@ -409,6 +409,10 @@ private:
         int downloadsSinceInput = 0;
         // The site this one looks like (#423), while its notice shows.
         std::string lookAlike, lookAlikeSite;
+        // The host last checked for a look-alike: a tab that opens on its
+        // address (a link from another program, the session's first page)
+        // is checked when that page arrives too (#423).
+        std::string lookAlikeCheckedHost;
         std::vector<std::string> heldDownloads;
         std::set<std::string> releasedDownloads;
         int32 blockedPopups = 0;

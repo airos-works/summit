@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>TURN relay call</title></head>
+<body><pre id="out"></pre>
+<!-- #339: two peer connections in this page call each other through a TURN
+     server over TCP, relay candidates only (?turn=host:port&user=&pass=).
+     window.turnState.open turns true when the data channel carries a
+     message both ways. Behind a proxy the TURN connection must show up in
+     the proxy's log (CONNECT or SOCKS5), and no UDP leaves the computer. -->
+<script>
+const query = new URLSearchParams(location.search);
+const server = { urls: 'turn:' + (query.get('turn') || '127.0.0.1:3478') + '?transport=tcp',
+                 username: query.get('user') || 'test', credential: query.get('pass') || 'test' };
+const config = { iceServers: [server], iceTransportPolicy: query.get('policy') || 'relay' };
+window.turnState = { open: false, echoed: false, candidates: { a: [], b: [] }, error: null, states: [] };
+const show = () => document.getElementById('out').textContent = JSON.stringify(turnState, null, 1);
+(async () => {
+    try {
+        const a = new RTCPeerConnection(config), b = new RTCPeerConnection(config);
+        for (const [pc, other, name] of [[a, b, 'a'], [b, a, 'b']]) {
+            pc.onicecandidate = event => {
+                if (!event.candidate) return;
+                const parts = event.candidate.candidate.split(' ');
+                turnState.candidates[name].push(parts[7] + ' ' + parts[2] + ' ' + parts[4] + ':' + parts[5]);
+                other.addIceCandidate(event.candidate).catch(e => turnState.error = String(e));
+                show();
+            };
+            pc.onconnectionstatechange = () => { turnState.states.push(name + ':' + pc.connectionState); show(); };
+        }
+        const channel = a.createDataChannel('x');
+        channel.onopen = () => { turnState.open = true; channel.send('ping'); show(); };
+        channel.onmessage = event => { turnState.echoed = event.data === 'pong'; document.title = 'echoed'; show(); };
+        b.ondatachannel = event => { event.channel.onmessage = e => event.channel.send(e.data === 'ping' ? 'pong' : '?'); };
+        await a.setLocalDescription(await a.createOffer());
+        await b.setRemoteDescription(a.localDescription);
+        await b.setLocalDescription(await b.createAnswer());
+        await a.setRemoteDescription(b.localDescription);
+    } catch (e) { turnState.error = String(e); show(); }
+})();
+</script>
+</body></html>

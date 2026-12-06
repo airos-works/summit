@@ -4102,6 +4102,30 @@ void BrowserWindow::DispatchMessage(BMessage* message, BHandler* handler)
     }
     // The AutoFill list's keys (#149), while the page's field has the focus.
     if (message && message->what == B_KEY_DOWN && fAutoFill && !dynamic_cast<BTextView*>(handler) && AutoFillKey(*message)) return;
+#ifdef B_WEBKIT_HAS_KEY_NOT_HANDLED
+    // Command keys go to the page first, as other browsers give sites their
+    // shortcuts (Docs, Slack, Figma: Command+B, K, C, V...; #465): BWindow
+    // would run its shortcut, or eat the key when it has none. What the page
+    // does not use comes back (B_WEBKIT_KEY_NOT_HANDLED) and runs Summit's
+    // shortcut then. New window, tab, closing, quitting and tab switching
+    // stay Summit's, as in Chrome and Firefox.
+    if (message && message->what == B_KEY_DOWN && !message->GetBool("summit:page-passed", false)
+        && (message->GetInt32("modifiers", 0) & B_COMMAND_KEY)) {
+        auto* tab = ActiveTab();
+        const char* bytes = message->GetString("bytes", "");
+        const unsigned char key = static_cast<unsigned char>(bytes[0]);
+        const bool reserved = !key || std::strchr("nNtTwWqQ", key) || (key >= '1' && key <= '9') || key == B_TAB;
+        if (tab && tab->view && handler == tab->view && !reserved && !fFullScreenTab) {
+            tab->view->KeyDown(bytes, static_cast<int32>(std::strlen(bytes)));
+            return;
+        }
+    }
+    // Back from the page: Summit's shortcut only. With no shortcut BWindow
+    // would give it to the focused page again; the window ignores it.
+    if (message && message->what == B_KEY_DOWN && message->GetBool("summit:page-passed", false)
+        && dynamic_cast<BWebKitView*>(handler))
+        handler = this;
+#endif
     if (message && message->what == B_MOUSE_DOWN) {
         // A click in a tile focuses it before the page has the click (#336).
         FocusTileUnder(handler);
@@ -6467,6 +6491,22 @@ void BrowserWindow::MessageReceived(BMessage* message)
         case kNewTorCircuit: NewTorCircuit(*message); break;
         case kOpenOnionLocation: OpenOnionLocation(); break;
         case B_WEBKIT_ONION_LOCATION: OnionLocationReceived(*message); break;
+#ifdef B_WEBKIT_HAS_KEY_NOT_HANDLED
+        case B_WEBKIT_KEY_NOT_HANDLED: {
+            // A Command key the page did not use: Summit's shortcut for it
+            // (DispatchMessage gave it to the page first, #465).
+            BMessenger view;
+            BMessage key;
+            if (message->FindMessenger("view", &view) != B_OK || message->FindMessage("message", &key) != B_OK
+                || key.what != B_KEY_DOWN || key.GetBool("summit:page-passed", false) || !FindTab(view))
+                break;
+            key.AddBool("summit:page-passed", true);
+            // To the preferred handler, as typed: BWindow runs shortcuts only
+            // for focus messages (PostMessage(&key) would target the window).
+            PostMessage(&key, nullptr);
+            break;
+        }
+#endif
 #ifdef B_WEBKIT_HAS_DIALOG_WAITING
         case B_WEBKIT_DIALOG_WAITING: {
             // A background tab with a dialog waiting is marked (#432).
@@ -8817,7 +8857,11 @@ void BrowserWindow::WebKitStateChanged(const BMessage& message)
         tab->url = StoredURL(value);
         UpdateBookmarkQueryLocation(*tab, value);
         ApplySiteZoom(*tab);
-        if (linkprivacy::HostOf(before) != linkprivacy::HostOf(tab->url)) CheckLookAlike(*tab);
+        if (const std::string host = linkprivacy::HostOf(tab->url);
+            host != linkprivacy::HostOf(before) || host != tab->lookAlikeCheckedHost) {
+            tab->lookAlikeCheckedHost = host;
+            CheckLookAlike(*tab);
+        }
     }
     // An unloaded tab keeps the title it had until its page loads.
     if (message.FindString("title", &value) == B_OK && value && (*value || tab->deferredURL.empty())) {

@@ -2849,17 +2849,28 @@ private:
     // Forget This Site… (#328): all the site keeps, its history and typed
     // values, and its permissions and protection choices. Saved passwords
     // stay (they are not site data).
-    void ForgetSite(const std::string& site)
+    void ForgetSite(const std::string& host)
     {
+        // The shield names the page's host ("mail.example.com"); its data,
+        // history and exceptions are kept by site (example.com), and all of
+        // the site's go, as in Firefox's Forget About This Site (#407: its
+        // HSTS entries were left behind).
+        const std::string site = summit::RegistrableDomain(host);
         if (site.empty()) return;
         ForgetSitesData({ site });
         fShared->ForgetSiteHistory(site, BMessenger());
         std::vector<std::string> forgottenHosts;
+        std::set<std::string> shieldHosts { host, site };
         fShared->Change([&](summit::Profile& profile) -> uint32 {
-            bool changed = profile.siteShields.erase(site) > 0;
-            changed |= profile.crossSiteCookieSites.erase(site) > 0;
-            changed |= profile.contentBlockingOff.erase(site) > 0;
-            changed |= profile.fingerprintingOff.erase(site) > 0;
+            auto ofSite = [&](const std::string& key) {
+                if (summit::RegistrableDomain(key) != site) return false;
+                shieldHosts.insert(key);
+                return true;
+            };
+            bool changed = std::erase_if(profile.siteShields, [&](const auto& entry) { return ofSite(entry.first); }) > 0;
+            changed |= std::erase_if(profile.crossSiteCookieSites, ofSite) > 0;
+            changed |= std::erase_if(profile.contentBlockingOff, ofSite) > 0;
+            changed |= std::erase_if(profile.fingerprintingOff, ofSite) > 0;
             // Its certificate exceptions too (#409).
             changed |= std::erase_if(profile.trustedCertificates, [&](const auto& certificate) {
                 if (summit::RegistrableDomain(certificate.host) != site) return false;
@@ -2877,7 +2888,8 @@ private:
             if (context)
                 for (const char* policy : { "content-blocker", "cross-site-cookies", "fingerprinting", "cookie-notices", "annoyances",
                          "javascript", "https-only", "hardened" })
-                    context->SetSitePermission(policy, site.c_str(), -1);
+                    for (const auto& name : shieldHosts)
+                        context->SetSitePermission(policy, name.c_str(), -1);
         fBounces.Interacted(site, 0);
         fBounces.Forgotten(site);
         // Its zoom, handlers, statistics, icons, downloads and the profile's

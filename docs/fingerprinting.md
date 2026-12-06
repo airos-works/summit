@@ -309,11 +309,16 @@ cool-downs:
 - Summit's own user agent says Haiku. **Blend in** (#465, off by default,
   under the protection switch; always in Tor windows) gives protected pages
   Safari's user agent on macOS instead, and `platform` (`MacIntel`) follows
-  it; a user agent preset (#123) is left as chosen. It is off by default
-  because pages told "Mac" take shortcuts from the Command key (`metaKey`),
-  while Summit gives pages Ctrl for Haiku's Command key: in Google Docs,
-  Slack or Figma the app's own shortcuts stop working. Protection is on for
-  every site, so on by default would mean everywhere. Fonts, the time zone and
+  it; a user agent preset (#123) is left as chosen. Pages told "Mac" take
+  shortcuts from the Command key (`metaKey`), so on every page whose user
+  agent names a Mac (Blend in or a Mac preset) Haiku's keys arrive as a
+  Mac's: Command as `metaKey`, Control as `ctrlKey`, Option as `altKey`
+  (`WebPage::keyEvent`, `frameSeesMacHaiku` in `EditingCommandsHaiku.h`);
+  elsewhere Command stays `ctrlKey` as before. Text editing (copy, paste,
+  undo, word moves) uses the same physical keys either way, and Summit's own
+  shortcuts are untouched (the browser keeps the event it sent). That
+  removes the reason Blend in was off by default; whether to turn it on is
+  the owner's decision. Fonts, the time zone and
   the window are not made Mac-like: a script that checks for Mac fonts can
   still tell Summit from Safari, but not one Summit user from another.
   Sites that offer downloads by system will offer the Mac one; turning
