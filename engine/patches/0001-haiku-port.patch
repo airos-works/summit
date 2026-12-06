@@ -44472,16 +44472,17 @@ index 3fcebfac332695024b9f3f078e6d8bc2e5478acd..2d8c0c93132cb3a507e8ece42305b9e7
      )
  
 diff --git a/Source/WebCore/platform/Curl.cmake b/Source/WebCore/platform/Curl.cmake
-index 6f41d983e804e857f5a4359c695301cc7f4b39bc..a461bb812d235cd9d5c54b15a4045ba3efa28e27 100644
+index 6f41d983e804e857f5a4359c695301cc7f4b39bc..c2dc4209cd4e8de3d938da62ffd00cd3e1fe50c9 100644
 --- a/Source/WebCore/platform/Curl.cmake
 +++ b/Source/WebCore/platform/Curl.cmake
-@@ -7,12 +7,17 @@ list(APPEND WebCore_SOURCES
+@@ -7,12 +7,18 @@ list(APPEND WebCore_SOURCES
      platform/network/curl/CertificateInfoCurl.cpp
      platform/network/curl/CookieJarDB.cpp
      platform/network/curl/CookieUtil.cpp
 +    platform/network/curl/CurlCloakedTrackersHaiku.cpp
 +    platform/network/curl/CurlHSTSHaiku.cpp
 +    platform/network/curl/CurlNetworkSettingsHaiku.cpp
++    platform/network/curl/CurlProxyAutoConfigHaiku.cpp
      platform/network/curl/CurlContext.cpp
 +    platform/network/curl/CurlDownload.cpp
      platform/network/curl/CurlFormDataStream.cpp
@@ -44493,7 +44494,7 @@ index 6f41d983e804e857f5a4359c695301cc7f4b39bc..a461bb812d235cd9d5c54b15a4045ba3
      platform/network/curl/CurlSSLHandle.cpp
      platform/network/curl/CurlSSLVerifier.cpp
      platform/network/curl/CurlStream.cpp
-@@ -22,8 +27,10 @@ list(APPEND WebCore_SOURCES
+@@ -22,8 +28,10 @@ list(APPEND WebCore_SOURCES
      platform/network/curl/ProtectionSpaceCurl.cpp
      platform/network/curl/PublicSuffixStoreCurl.cpp
      platform/network/curl/ResourceErrorCurl.cpp
@@ -44504,7 +44505,7 @@ index 6f41d983e804e857f5a4359c695301cc7f4b39bc..a461bb812d235cd9d5c54b15a4045ba3
  )
  
  list(APPEND WebCore_PRIVATE_FRAMEWORK_HEADERS
-@@ -31,7 +38,13 @@ list(APPEND WebCore_PRIVATE_FRAMEWORK_HEADERS
+@@ -31,7 +39,14 @@ list(APPEND WebCore_PRIVATE_FRAMEWORK_HEADERS
      platform/network/curl/CertificateInfo.h
      platform/network/curl/CookieJarDB.h
      platform/network/curl/CookieUtil.h
@@ -44513,12 +44514,13 @@ index 6f41d983e804e857f5a4359c695301cc7f4b39bc..a461bb812d235cd9d5c54b15a4045ba3
 +    platform/network/curl/CurlCloakedTrackersHaiku.h
 +    platform/network/curl/CurlHSTSHaiku.h
 +    platform/network/curl/CurlNetworkSettingsHaiku.h
++    platform/network/curl/CurlProxyAutoConfigHaiku.h
      platform/network/curl/CurlContext.h
 +    platform/network/curl/CurlDownload.h
      platform/network/curl/CurlFormDataStream.h
      platform/network/curl/CurlMultipartHandle.h
      platform/network/curl/CurlMultipartHandleClient.h
-@@ -40,6 +53,7 @@ list(APPEND WebCore_PRIVATE_FRAMEWORK_HEADERS
+@@ -40,6 +55,7 @@ list(APPEND WebCore_PRIVATE_FRAMEWORK_HEADERS
      platform/network/curl/CurlRequestClient.h
      platform/network/curl/CurlRequestScheduler.h
      platform/network/curl/CurlRequestSchedulerClient.h
@@ -44526,7 +44528,7 @@ index 6f41d983e804e857f5a4359c695301cc7f4b39bc..a461bb812d235cd9d5c54b15a4045ba3
      platform/network/curl/CurlResponse.h
      platform/network/curl/CurlSSLHandle.h
      platform/network/curl/CurlSSLVerifier.h
-@@ -56,5 +70,5 @@ list(APPEND WebCore_PRIVATE_FRAMEWORK_HEADERS
+@@ -56,5 +72,5 @@ list(APPEND WebCore_PRIVATE_FRAMEWORK_HEADERS
  list(APPEND WebCore_LIBRARIES
      CURL::libcurl
      LibPSL::LibPSL
@@ -113004,10 +113006,10 @@ index 0000000000000000000000000000000000000000..d625abe118f86f78fcf71cd8cc714e8b
 +#endif // PLATFORM(HAIKU) && USE(SUMMIT)
 diff --git a/Source/WebCore/platform/network/curl/CurlNetworkSettingsHaiku.cpp b/Source/WebCore/platform/network/curl/CurlNetworkSettingsHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..6a1ce09a55d7ead22158875a3a54fb972600a8ba
+index 0000000000000000000000000000000000000000..0af49a839432a030771d076ffbfed207ce6f3e8b
 --- /dev/null
 +++ b/Source/WebCore/platform/network/curl/CurlNetworkSettingsHaiku.cpp
-@@ -0,0 +1,797 @@
+@@ -0,0 +1,886 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#include "config.h"
@@ -113016,6 +113018,7 @@ index 0000000000000000000000000000000000000000..6a1ce09a55d7ead22158875a3a54fb97
 +#if PLATFORM(HAIKU) && USE(SUMMIT)
 +
 +#include "CurlContext.h"
++#include "CurlProxyAutoConfigHaiku.h"
 +#include "CurlSSLVerifier.h"
 +#include "HTTPHeaderMap.h"
 +#include "HTTPHeaderNames.h"
@@ -113023,6 +113026,7 @@ index 0000000000000000000000000000000000000000..6a1ce09a55d7ead22158875a3a54fb97
 +#include "ResourceError.h"
 +#include <atomic>
 +#include <netdb.h>
++#include <stdlib.h>
 +#include <sys/stat.h>
 +#include <wtf/HashMap.h>
 +#include <wtf/HashSet.h>
@@ -113101,6 +113105,15 @@ index 0000000000000000000000000000000000000000..6a1ce09a55d7ead22158875a3a54fb97
 +            settings->m_proxyPassword = proxy->getString("password"_s);
 +            if (settings->m_httpProxy.isEmpty() && settings->m_httpsProxy.isEmpty() && settings->m_socksProxy.isEmpty())
 +                settings->m_proxyMode = ProxyMode::None;
++        } else if (mode == "pac"_s) {
++            // A proxy auto-configuration script (#352): its address, or its
++            // text (an extension's pacScript.data).
++            auto url = proxy->getString("url"_s);
++            auto script = proxy->getString("script"_s);
++            if (!url.isEmpty() || !script.isEmpty()) {
++                settings->m_proxyMode = ProxyMode::PAC;
++                settings->m_pac = CurlProxyAutoConfigHaiku::create(url, script);
++            }
 +        }
 +    }
 +
@@ -113205,8 +113218,63 @@ index 0000000000000000000000000000000000000000..6a1ce09a55d7ead22158875a3a54fb97
 +    return false;
 +}
 +
++// The proxy libcurl would take from the environment for url (System mode),
++// read the way libcurl reads it: no_proxy first, then <scheme>_proxy (only
++// lower case for http), then all_proxy. A value without a scheme is http.
++static String environmentProxyFor(const URL& url)
++{
++    auto variable = [](const char* name) -> String {
++        auto* value = getenv(name);
++        return value && *value ? String::fromUTF8(value).trim(isASCIIWhitespace<char16_t>) : String { };
++    };
++    auto host = url.host().convertToASCIILowercase();
++    if (host.startsWith('[') && host.endsWith(']'))
++        host = host.substring(1, host.length() - 2);
++    auto noProxy = variable("no_proxy");
++    if (noProxy.isEmpty())
++        noProxy = variable("NO_PROXY");
++    for (auto entry : StringView(noProxy).split(',')) {
++        auto name = entry.trim(isASCIIWhitespace<char16_t>).convertToASCIILowercase();
++        if (name == "*"_s)
++            return { };
++        if (name.startsWith('.'))
++            name = name.substring(1);
++        if (!name.isEmpty() && (host == name || host.endsWith(makeString('.', name))))
++            return { };
++    }
++    auto scheme = url.protocol().convertToASCIILowercase();
++    if (scheme == "wss"_s)
++        scheme = "https"_s;
++    else if (scheme == "ws"_s)
++        scheme = "http"_s;
++    auto proxy = variable(makeUTF8CString(makeString(scheme, "_proxy"_s)).legacyCStringPointer());
++    if (proxy.isEmpty() && scheme != "http"_s)
++        proxy = variable(makeUTF8CString(makeString(scheme.convertToASCIIUppercase(), "_PROXY"_s)).legacyCStringPointer());
++    if (proxy.isEmpty())
++        proxy = variable("all_proxy");
++    if (proxy.isEmpty())
++        proxy = variable("ALL_PROXY");
++    if (proxy.isEmpty())
++        return { };
++    return proxy.contains("://"_s) ? proxy : makeString("http://"_s, proxy);
++}
++
 +String CurlNetworkSettingsHaiku::proxyFor(const URL& url) const
 +{
++    // System mode: the environment's proxy, so the session's own checks
++    // (WebRTC relays, name lookups, HTTP/3) see it as well (#339).
++    if (m_proxyMode == ProxyMode::System && !m_tor) {
++        auto host = url.host().convertToASCIILowercase();
++        if (host == "localhost"_s || host == "127.0.0.1"_s || host == "[::1]"_s)
++            return { };
++        return environmentProxyFor(url);
++    }
++    if (m_proxyMode == ProxyMode::PAC && m_pac && !m_tor) {
++        auto host = url.host().convertToASCIILowercase();
++        if (host == "localhost"_s || host == "127.0.0.1"_s || host == "[::1]"_s)
++            return { };
++        return m_pac->proxyFor(url);
++    }
 +    if (m_proxyMode != ProxyMode::Manual || bypassesProxy(url))
 +        return { };
 +    // A SOCKS proxy carries everything; otherwise https (and wss) go to the
@@ -113233,6 +113301,14 @@ index 0000000000000000000000000000000000000000..6a1ce09a55d7ead22158875a3a54fb97
 +{
 +    auto proxy = proxyFor(url);
 +    if (!proxy.isEmpty()) {
++        // Credentials in the proxy's address (an environment variable's
++        // user:password@) come first, as libcurl takes them.
++        URL proxyURL { proxy };
++        if (proxyURL.isValid() && proxyURL.hasCredentials()) {
++            user = proxyURL.user();
++            password = proxyURL.password();
++            return proxy;
++        }
 +        Locker locker { m_credentialLock };
 +        user = m_proxyUser;
 +        password = m_proxyPassword;
@@ -113405,11 +113481,25 @@ index 0000000000000000000000000000000000000000..6a1ce09a55d7ead22158875a3a54fb97
 +
 +    switch (m_proxyMode) {
 +    case ProxyMode::System:
++        // The environment's proxy, named on the handle so that it is known
++        // to use one (no HTTP/3 around it, WebSockets in a tunnel).
++        if (auto proxy = proxyFor(url); !proxy.isEmpty()) {
++            String user, password;
++            if (!URL { proxy }.hasCredentials()) {
++                Locker locker { m_credentialLock };
++                user = m_proxyUser;
++                password = m_proxyPassword;
++            }
++            handle.setProxyHaiku(proxy, user, password);
++            if (use == Use::Stream && (proxy.startsWith("http://"_s) || proxy.startsWith("https://"_s)))
++                curl_easy_setopt(handle.handle(), CURLOPT_HTTPPROXYTUNNEL, 1L);
++        }
 +        break;
 +    case ProxyMode::None:
 +        handle.setNoProxyHaiku();
 +        break;
 +    case ProxyMode::Manual:
++    case ProxyMode::PAC:
 +        if (auto proxy = proxyFor(url); !proxy.isEmpty()) {
 +            String user, password;
 +            {
@@ -113455,6 +113545,7 @@ index 0000000000000000000000000000000000000000..6a1ce09a55d7ead22158875a3a54fb97
 +        curl_easy_setopt(handle, CURLOPT_PROXY, "");
 +        break;
 +    case ProxyMode::Manual:
++    case ProxyMode::PAC:
 +        if (auto proxy = proxyFor(url); !proxy.isEmpty()) {
 +            // libcurl copies the strings it is given. No environment no_proxy.
 +            curl_easy_setopt(handle, CURLOPT_PROXY, makeUTF8CString(proxy).legacyCStringPointer());
@@ -113807,16 +113898,17 @@ index 0000000000000000000000000000000000000000..6a1ce09a55d7ead22158875a3a54fb97
 +#endif // PLATFORM(HAIKU) && USE(SUMMIT)
 diff --git a/Source/WebCore/platform/network/curl/CurlNetworkSettingsHaiku.h b/Source/WebCore/platform/network/curl/CurlNetworkSettingsHaiku.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..d5456cb4fba0c918fe71e3e3ed4a09b4a9a4a6c4
+index 0000000000000000000000000000000000000000..6215212607a11641a46f26882d6559510bf2eb52
 --- /dev/null
 +++ b/Source/WebCore/platform/network/curl/CurlNetworkSettingsHaiku.h
-@@ -0,0 +1,225 @@
+@@ -0,0 +1,227 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#pragma once
 +
 +#if PLATFORM(HAIKU) && USE(SUMMIT)
 +
++#include "CurlProxyAutoConfigHaiku.h"
 +#include <wtf/HashMap.h>
 +#include <wtf/Lock.h>
 +#include <wtf/ThreadSafeRefCounted.h>
@@ -113870,7 +113962,7 @@ index 0000000000000000000000000000000000000000..d5456cb4fba0c918fe71e3e3ed4a09b4
 +public:
 +    WEBCORE_EXPORT static RefPtr<CurlNetworkSettingsHaiku> create(uint64_t sessionKey, bool isDefaultSession, const String& json);
 +
-+    enum class ProxyMode : uint8_t { System, None, Manual };
++    enum class ProxyMode : uint8_t { System, None, Manual, PAC };
 +    enum class DNSMode : uint8_t { System, Automatic, Secure };
 +    enum class Use : uint8_t { Request, Stream };
 +
@@ -113988,6 +114080,7 @@ index 0000000000000000000000000000000000000000..d5456cb4fba0c918fe71e3e3ed4a09b4
 +    // extension sets them, #333).
 +    bool m_proxyTLS { false };
 +    Vector<String> m_bypass;
++    RefPtr<CurlProxyAutoConfigHaiku> m_pac;
 +    mutable Lock m_credentialLock;
 +    String m_proxyUser WTF_GUARDED_BY_LOCK(m_credentialLock);
 +    String m_proxyPassword WTF_GUARDED_BY_LOCK(m_credentialLock);
@@ -114031,6 +114124,448 @@ index 0000000000000000000000000000000000000000..d5456cb4fba0c918fe71e3e3ed4a09b4
 +
 +    CURLSH* m_share { nullptr };
 +    Lock m_locks[CURL_LOCK_DATA_LAST];
++};
++
++} // namespace WebCore
++
++#endif // PLATFORM(HAIKU) && USE(SUMMIT)
+diff --git a/Source/WebCore/platform/network/curl/CurlProxyAutoConfigHaiku.cpp b/Source/WebCore/platform/network/curl/CurlProxyAutoConfigHaiku.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..cfe584684263b70efee25abaf9e46c697326a37a
+--- /dev/null
++++ b/Source/WebCore/platform/network/curl/CurlProxyAutoConfigHaiku.cpp
+@@ -0,0 +1,369 @@
++/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
++
++#include "config.h"
++#include "CurlProxyAutoConfigHaiku.h"
++
++#if PLATFORM(HAIKU) && USE(SUMMIT)
++
++#include "CurlContext.h"
++#include "CurlSSLHandle.h"
++#include <JavaScriptCore/JSContextRef.h>
++#include <JavaScriptCore/JSContextRefPrivate.h>
++#include <JavaScriptCore/JSObjectRef.h>
++#include <JavaScriptCore/JSStringRef.h>
++#include <JavaScriptCore/JSValueRef.h>
++#include <arpa/inet.h>
++#include <curl/curl.h>
++#include <netdb.h>
++#include <netinet/in.h>
++#include <sys/socket.h>
++#include <unistd.h>
++#include <wtf/Threading.h>
++#include <wtf/text/MakeString.h>
++#include <wtf/text/StringBuilder.h>
++
++namespace WebCore {
++
++// The standard PAC helpers, written for this file. dnsResolve and
++// myIpAddress are native (below).
++static constexpr auto pacHelpers = R"PAC(
++function dnsDomainIs(host, domain) { host = String(host).toLowerCase(); domain = String(domain).toLowerCase(); return host.length >= domain.length && host.substring(host.length - domain.length) == domain; }
++function dnsDomainLevels(host) { return String(host).split('.').length - 1; }
++function isPlainHostName(host) { return String(host).indexOf('.') < 0; }
++function localHostOrDomainIs(host, hostdom) { host = String(host).toLowerCase(); hostdom = String(hostdom).toLowerCase(); return host == hostdom || (host.indexOf('.') < 0 && hostdom.lastIndexOf(host + '.', 0) == 0); }
++function isValidIpAddress(ip) { return /^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(String(ip)) && String(ip).split('.').every(function (o) { return +o < 256; }); }
++function convert_addr(ip) { var p = String(ip).split('.'); return ((p[0] << 24) | (p[1] << 16) | (p[2] << 8) | (p[3] | 0)) >>> 0; }
++function isResolvable(host) { return dnsResolve(host) !== null; }
++function isInNet(host, pattern, mask) {
++    var ip = isValidIpAddress(host) ? host : dnsResolve(host);
++    if (ip === null || !isValidIpAddress(ip)) return false;
++    return ((convert_addr(ip) & convert_addr(mask)) >>> 0) === ((convert_addr(pattern) & convert_addr(mask)) >>> 0);
++}
++function shExpMatch(str, shexp) {
++    var re = String(shexp).replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.');
++    return new RegExp('^' + re + '$').test(String(str));
++}
++function weekdayRange(a, b, c) {
++    var days = 'SUNMONTUEWEDTHUFRISAT', gmt = b === 'GMT' || c === 'GMT';
++    if (b === 'GMT') b = undefined;
++    var now = new Date(), t = gmt ? now.getUTCDay() : now.getDay();
++    var x = days.indexOf(String(a).toUpperCase()), y = b === undefined ? x : days.indexOf(String(b).toUpperCase());
++    if (x < 0 || y < 0 || x % 3 || y % 3) return false;
++    x /= 3; y /= 3;
++    return x <= y ? (t >= x && t <= y) : (t >= x || t <= y);
++}
++function dateRange() {
++    var a = Array.prototype.slice.call(arguments), gmt = false;
++    if (a.length && a[a.length - 1] === 'GMT') { gmt = true; a.pop(); }
++    var months = 'JANFEBMARAPRMAYJUNJULAUGSEPOCTNOVDEC', now = new Date();
++    function month(v) { var i = typeof v === 'string' ? months.indexOf(v.toUpperCase()) : -1; return i % 3 ? -1 : i / 3; }
++    var cur = { d: gmt ? now.getUTCDate() : now.getDate(), m: gmt ? now.getUTCMonth() : now.getMonth(), y: gmt ? now.getUTCFullYear() : now.getFullYear() };
++    var kinds = a.map(function (v) { return month(v) >= 0 ? 'm' : (+v > 31 ? 'y' : 'd'); });
++    if (a.length == 1) return cur[kinds[0]] == (kinds[0] == 'm' ? month(a[0]) : +a[0]);
++    if (!a.length || a.length % 2 || a.length > 6) return false;
++    var half = a.length / 2, fields = kinds.slice(0, half);
++    function key(get) { var r = { y: 0, m: 0, d: 0 }; fields.forEach(function (k, i) { r[k] = get(k, i); }); return r.y * 10000 + r.m * 100 + r.d; }
++    var lo = key(function (k, i) { return k == 'm' ? month(a[i]) : +a[i]; });
++    var hi = key(function (k, i) { return k == 'm' ? month(a[half + i]) : +a[half + i]; });
++    var c = key(function (k) { return cur[k]; });
++    return lo <= hi ? (c >= lo && c <= hi) : (c >= lo || c <= hi);
++}
++function timeRange() {
++    var a = Array.prototype.slice.call(arguments), gmt = false;
++    if (a.length && a[a.length - 1] === 'GMT') { gmt = true; a.pop(); }
++    var now = new Date(), h = gmt ? now.getUTCHours() : now.getHours(), mi = gmt ? now.getUTCMinutes() : now.getMinutes(), s = gmt ? now.getUTCSeconds() : now.getSeconds();
++    a = a.map(Number);
++    if (a.length == 1) return h == a[0];
++    if (!a.length || a.length % 2 || a.length > 6) return false;
++    var half = a.length / 2;
++    if (half == 1) return a[0] <= a[1] ? (h >= a[0] && h < a[1]) : (h >= a[0] || h < a[1]);
++    function sec(o) { return a[o] * 3600 + a[o + 1] * 60 + (half > 2 ? a[o + 2] : 0); }
++    var lo = sec(0), hi = sec(half), c = h * 3600 + mi * 60 + (half > 2 ? s : 0);
++    return lo <= hi ? (c >= lo && c <= hi) : (c >= lo || c <= hi);
++}
++function alert() { }
++)PAC";
++
++static String jsString(JSContextRef context, JSValueRef value)
++{
++    JSStringRef string = JSValueToStringCopy(context, value, nullptr);
++    if (!string)
++        return { };
++    size_t size = JSStringGetMaximumUTF8CStringSize(string);
++    Vector<char> buffer(size);
++    size_t written = JSStringGetUTF8CString(string, buffer.mutableSpan().data(), size);
++    JSStringRelease(string);
++    return String::fromUTF8(buffer.span().first(written ? written - 1 : 0));
++}
++
++static JSValueRef jsValue(JSContextRef context, const String& value)
++{
++    JSStringRef string = JSStringCreateWithUTF8CString(makeUTF8CString(value).legacyCStringPointer());
++    JSValueRef result = JSValueMakeString(context, string);
++    JSStringRelease(string);
++    return result;
++}
++
++static JSValueRef dnsResolveCallback(JSContextRef context, JSObjectRef, JSObjectRef, size_t count, const JSValueRef arguments[], JSValueRef*)
++{
++    if (!count)
++        return JSValueMakeNull(context);
++    auto host = jsString(context, arguments[0]);
++    if (host.isEmpty() || host.endsWith(".onion"_s))
++        return JSValueMakeNull(context);
++    struct addrinfo hints { };
++    hints.ai_family = AF_INET;
++    hints.ai_socktype = SOCK_STREAM;
++    struct addrinfo* resolved = nullptr;
++    if (getaddrinfo(makeUTF8CString(host).legacyCStringPointer(), nullptr, &hints, &resolved) || !resolved)
++        return JSValueMakeNull(context);
++    char text[INET_ADDRSTRLEN] { };
++    bool found = resolved->ai_family == AF_INET
++        && inet_ntop(AF_INET, &reinterpret_cast<struct sockaddr_in*>(resolved->ai_addr)->sin_addr, text, sizeof(text));
++    freeaddrinfo(resolved);
++    return found ? jsValue(context, String::fromLatin1(text)) : JSValueMakeNull(context);
++}
++
++static JSValueRef myIpAddressCallback(JSContextRef context, JSObjectRef, JSObjectRef, size_t, const JSValueRef[], JSValueRef*)
++{
++    // The address of the default route's interface: a UDP socket connected
++    // to a public address (nothing is sent) says which one it would use.
++    String address = "127.0.0.1"_s;
++    int fd = socket(AF_INET, SOCK_DGRAM, 0);
++    if (fd >= 0) {
++        struct sockaddr_in remote { };
++        remote.sin_family = AF_INET;
++        remote.sin_port = htons(53);
++        inet_pton(AF_INET, "192.0.2.1", &remote.sin_addr);
++        struct sockaddr_in local { };
++        socklen_t length = sizeof(local);
++        char text[INET_ADDRSTRLEN] { };
++        if (!connect(fd, reinterpret_cast<struct sockaddr*>(&remote), sizeof(remote))
++            && !getsockname(fd, reinterpret_cast<struct sockaddr*>(&local), &length)
++            && local.sin_addr.s_addr && inet_ntop(AF_INET, &local.sin_addr, text, sizeof(text)))
++            address = String::fromLatin1(text);
++        close(fd);
++    }
++    return jsValue(context, address);
++}
++
++static bool terminateCallback(JSContextRef, void*)
++{
++    return true;
++}
++
++static size_t appendBody(char* data, size_t size, size_t count, void* userData)
++{
++    auto& body = *static_cast<Vector<uint8_t>*>(userData);
++    size_t length = size * count;
++    if (body.size() + length > 1024 * 1024)
++        return 0;
++    body.append(std::span { reinterpret_cast<const uint8_t*>(data), length });
++    return length;
++}
++
++// The script, fetched without any proxy (it would be asked for its own
++// address otherwise) and without the session's cookies.
++static String fetchScript(const String& url)
++{
++    CURL* handle = curl_easy_init();
++    if (!handle)
++        return { };
++    Vector<uint8_t> body;
++    auto address = makeUTF8CString(url);
++    curl_easy_setopt(handle, CURLOPT_URL, address.legacyCStringPointer());
++    curl_easy_setopt(handle, CURLOPT_PROXY, "");
++    curl_easy_setopt(handle, CURLOPT_PROTOCOLS_STR, "http,https,file");
++    curl_easy_setopt(handle, CURLOPT_REDIR_PROTOCOLS_STR, "http,https");
++    curl_easy_setopt(handle, CURLOPT_FOLLOWLOCATION, 1L);
++    curl_easy_setopt(handle, CURLOPT_MAXREDIRS, 5L);
++    curl_easy_setopt(handle, CURLOPT_CONNECTTIMEOUT, 10L);
++    curl_easy_setopt(handle, CURLOPT_TIMEOUT, 20L);
++    curl_easy_setopt(handle, CURLOPT_FAILONERROR, 1L);
++    curl_easy_setopt(handle, CURLOPT_NOSIGNAL, 1L);
++    curl_easy_setopt(handle, CURLOPT_WRITEFUNCTION, appendBody);
++    curl_easy_setopt(handle, CURLOPT_WRITEDATA, &body);
++    const auto& caInfo = CurlContext::singleton().sslHandle().getCACertInfo();
++    if (auto* path = std::get_if<String>(&caInfo))
++        curl_easy_setopt(handle, CURLOPT_CAINFO, makeUTF8CString(*path).legacyCStringPointer());
++    else if (auto* data = std::get_if<CertificateInfo::Certificate>(&caInfo)) {
++        curl_blob blob { const_cast<uint8_t*>(data->span().data()), data->size(), CURL_BLOB_COPY };
++        curl_easy_setopt(handle, CURLOPT_CAINFO_BLOB, &blob);
++    }
++    auto result = curl_easy_perform(handle);
++    curl_easy_cleanup(handle);
++    if (result != CURLE_OK) {
++        WTFLogAlways("Summit: proxy auto-configuration script not loaded (%s)", curl_easy_strerror(result));
++        return { };
++    }
++    return String::fromUTF8WithLatin1Fallback(byteCast<char8_t>(body.span()));
++}
++
++Ref<CurlProxyAutoConfigHaiku> CurlProxyAutoConfigHaiku::create(const String& url, const String& script)
++{
++    Ref configuration = adoptRef(*new CurlProxyAutoConfigHaiku(url, script));
++    {
++        Locker locker { configuration->m_lock };
++        if (configuration->m_state == State::Loading)
++            configuration->startFetch();
++    }
++    return configuration;
++}
++
++CurlProxyAutoConfigHaiku::CurlProxyAutoConfigHaiku(const String& url, const String& script)
++    : m_url(url.isolatedCopy())
++{
++    Locker locker { m_lock };
++    if (!script.isEmpty()) {
++        m_script = script.isolatedCopy();
++        m_state = State::Ready;
++    }
++}
++
++CurlProxyAutoConfigHaiku::~CurlProxyAutoConfigHaiku()
++{
++    Locker locker { m_lock };
++    if (m_context)
++        JSGlobalContextRelease(m_context);
++    if (m_group)
++        JSContextGroupRelease(m_group);
++}
++
++void CurlProxyAutoConfigHaiku::startFetch()
++{
++    m_state = State::Loading;
++    if (m_url.isEmpty()) {
++        m_state = State::Failed;
++        m_failedAt = MonotonicTime::now();
++        return;
++    }
++    Thread::create("PAC fetch"_s, [protectedThis = Ref { *this }] {
++        auto script = fetchScript(protectedThis->m_url);
++        Locker locker { protectedThis->m_lock };
++        protectedThis->m_script = WTF::move(script);
++        protectedThis->m_state = protectedThis->m_script.isEmpty() ? State::Failed : State::Ready;
++        protectedThis->m_failedAt = MonotonicTime::now();
++        protectedThis->m_condition.notifyAll();
++    })->detach();
++}
++
++bool CurlProxyAutoConfigHaiku::prepareContext()
++{
++    if (m_context)
++        return true;
++    if (m_scriptFailed)
++        return false;
++    m_group = JSContextGroupCreate();
++    JSContextGroupSetExecutionTimeLimit(m_group, 2, terminateCallback, nullptr);
++    m_context = JSGlobalContextCreateInGroup(m_group, nullptr);
++    JSObjectRef global = JSContextGetGlobalObject(m_context);
++    auto install = [&](const char* name, JSObjectCallAsFunctionCallback callback) {
++        JSStringRef string = JSStringCreateWithUTF8CString(name);
++        JSObjectSetProperty(m_context, global, string, JSObjectMakeFunctionWithCallback(m_context, string, callback), kJSPropertyAttributeReadOnly, nullptr);
++        JSStringRelease(string);
++    };
++    install("dnsResolve", dnsResolveCallback);
++    install("myIpAddress", myIpAddressCallback);
++    for (auto* source : { static_cast<const char*>(pacHelpers), static_cast<const char*>(nullptr) }) {
++        JSStringRef string = JSStringCreateWithUTF8CString(source ? source : makeUTF8CString(m_script).legacyCStringPointer());
++        JSValueRef exception = nullptr;
++        JSEvaluateScript(m_context, string, nullptr, nullptr, 1, &exception);
++        JSStringRelease(string);
++        if (exception) {
++            WTFLogAlways("Summit: proxy auto-configuration script failed: %s", makeUTF8CString(jsString(m_context, exception)).legacyCStringPointer());
++            m_scriptFailed = true;
++            JSGlobalContextRelease(m_context);
++            m_context = nullptr;
++            return false;
++        }
++    }
++    return true;
++}
++
++// The first entry of a PAC answer that libcurl can use ("PROXY h:p; DIRECT").
++static String proxyFromAnswer(const String& answer)
++{
++    for (auto entry : StringView(answer).split(';')) {
++        auto trimmed = entry.trim(isASCIIWhitespace<char16_t>);
++        auto space = trimmed.find(isASCIIWhitespace<char16_t>);
++        auto type = (space == notFound ? trimmed : trimmed.left(space)).convertToASCIIUppercase();
++        if (type == "DIRECT"_s)
++            return emptyString();
++        if (space == notFound)
++            continue;
++        auto server = trimmed.substring(space + 1).trim(isASCIIWhitespace<char16_t>).toString();
++        if (server.isEmpty() || server.contains('/') || server.contains('@'))
++            continue;
++        if (type == "PROXY"_s || type == "HTTP"_s)
++            return makeString("http://"_s, server);
++        if (type == "HTTPS"_s)
++            return makeString("https://"_s, server);
++        // As Chrome: SOCKS5 proxies get the names, SOCKS (v4) gets addresses.
++        if (type == "SOCKS5"_s)
++            return makeString("socks5h://"_s, server);
++        if (type == "SOCKS"_s || type == "SOCKS4"_s)
++            return makeString("socks4://"_s, server);
++    }
++    return { };
++}
++
++String CurlProxyAutoConfigHaiku::evaluate(const URL& url)
++{
++    if (!prepareContext())
++        return emptyString();
++    auto host = url.host().toString();
++    if (host.startsWith('[') && host.endsWith(']'))
++        host = host.substring(1, host.length() - 2);
++    // The script sees the scheme, host and port only, as Chrome gives it for
++    // https: paths and queries stay out of it, and answers are per host.
++    auto scheme = url.protocol().convertToASCIILowercase();
++    if (scheme == "wss"_s)
++        scheme = "https"_s;
++    else if (scheme == "ws"_s)
++        scheme = "http"_s;
++    auto portText = url.port() ? makeString(':', *url.port()) : String();
++    auto address = makeString(scheme, "://"_s, url.host(), portText, '/');
++
++    JSObjectRef global = JSContextGetGlobalObject(m_context);
++    JSStringRef name = JSStringCreateWithUTF8CString("FindProxyForURL");
++    JSValueRef function = JSObjectGetProperty(m_context, global, name, nullptr);
++    JSStringRelease(name);
++    if (!JSValueIsObject(m_context, function) || !JSObjectIsFunction(m_context, JSValueToObject(m_context, function, nullptr))) {
++        WTFLogAlways("Summit: proxy auto-configuration script has no FindProxyForURL");
++        return emptyString();
++    }
++    JSValueRef arguments[] = { jsValue(m_context, address), jsValue(m_context, host) };
++    JSValueRef exception = nullptr;
++    JSValueRef answer = JSObjectCallAsFunction(m_context, JSValueToObject(m_context, function, nullptr), nullptr, 2, arguments, &exception);
++    if (exception || !answer) {
++        WTFLogAlways("Summit: FindProxyForURL failed for %s", makeUTF8CString(host).legacyCStringPointer());
++        return emptyString();
++    }
++    return proxyFromAnswer(jsString(m_context, answer));
++}
++
++String CurlProxyAutoConfigHaiku::proxyFor(const URL& url)
++{
++    Locker locker { m_lock };
++    if (m_state == State::Loading)
++        m_condition.waitFor(m_lock, 20_s, [&] { assertIsHeld(m_lock); return m_state != State::Loading; });
++    if (m_state != State::Ready) {
++        // As Firefox and Chrome: no script, no proxy. Asked again later.
++        if (m_state == State::Failed && MonotonicTime::now() - m_failedAt > 30_s)
++            startFetch();
++        return { };
++    }
++    auto key = makeString(url.protocol().convertToASCIILowercase(), "://"_s, url.host().convertToASCIILowercase(), ':', url.port().value_or(0));
++    auto now = MonotonicTime::now();
++    if (auto cached = m_cache.find(key); cached != m_cache.end() && now - cached->value.time < 60_s)
++        return cached->value.proxy;
++    auto proxy = evaluate(url);
++    if (m_cache.size() > 1000)
++        m_cache.clear();
++    m_cache.set(key, CachedAnswer { proxy.isolatedCopy(), now });
++    return proxy;
++}
++
++} // namespace WebCore
++
++#endif // PLATFORM(HAIKU) && USE(SUMMIT)
+diff --git a/Source/WebCore/platform/network/curl/CurlProxyAutoConfigHaiku.h b/Source/WebCore/platform/network/curl/CurlProxyAutoConfigHaiku.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..25440214ccb2489d434a896d0aaf6a37a5b9fbf0
+--- /dev/null
++++ b/Source/WebCore/platform/network/curl/CurlProxyAutoConfigHaiku.h
+@@ -0,0 +1,61 @@
++/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
++
++#pragma once
++
++#if PLATFORM(HAIKU) && USE(SUMMIT)
++
++#include <wtf/Condition.h>
++#include <wtf/HashMap.h>
++#include <wtf/Lock.h>
++#include <wtf/MonotonicTime.h>
++#include <wtf/ThreadSafeRefCounted.h>
++#include <wtf/URL.h>
++#include <wtf/text/StringHash.h>
++#include <wtf/text/WTFString.h>
++
++typedef const struct OpaqueJSContextGroup* JSContextGroupRef;
++typedef struct OpaqueJSContext* JSGlobalContextRef;
++
++namespace WebCore {
++
++// A proxy auto-configuration script (#352): fetched once from its address
++// without any proxy (or given as text), run in a JavaScript context of its
++// own that has no DOM and no network (the PAC helpers only, dnsResolve and
++// myIpAddress through the system's resolver), with a time limit. Answers are
++// cached per scheme, host and port for a minute.
++class CurlProxyAutoConfigHaiku : public ThreadSafeRefCounted<CurlProxyAutoConfigHaiku> {
++public:
++    static Ref<CurlProxyAutoConfigHaiku> create(const String& url, const String& script);
++    ~CurlProxyAutoConfigHaiku();
++
++    // The libcurl proxy for url ("http://h:p", "https://h:p", "socks5h://h:p",
++    // "socks4://h:p"), empty for DIRECT. Waits for the script on first use.
++    String proxyFor(const URL&);
++
++private:
++    CurlProxyAutoConfigHaiku(const String& url, const String& script);
++    void startFetch() WTF_REQUIRES_LOCK(m_lock);
++    String evaluate(const URL&) WTF_REQUIRES_LOCK(m_lock);
++    bool prepareContext() WTF_REQUIRES_LOCK(m_lock);
++
++    enum class State : uint8_t { Loading, Ready, Failed };
++    struct CachedAnswer {
++        String proxy;
++        MonotonicTime time;
++    };
++
++    const String m_url;
++    Lock m_lock;
++    Condition m_condition;
++    State m_state WTF_GUARDED_BY_LOCK(m_lock) { State::Loading };
++    MonotonicTime m_failedAt WTF_GUARDED_BY_LOCK(m_lock);
++    String m_script WTF_GUARDED_BY_LOCK(m_lock);
++    JSContextGroupRef m_group WTF_GUARDED_BY_LOCK(m_lock) { nullptr };
++    JSGlobalContextRef m_context WTF_GUARDED_BY_LOCK(m_lock) { nullptr };
++    bool m_scriptFailed WTF_GUARDED_BY_LOCK(m_lock) { false };
++    HashMap<String, CachedAnswer> m_cache WTF_GUARDED_BY_LOCK(m_lock);
 +};
 +
 +} // namespace WebCore
@@ -139186,7 +139721,7 @@ index 5857430d3a2431e7f88187c0ce81a0f8c244bcbd..ecd1a78a2b1e35d9f71c9dfd6790689c
          auto address = addressFromInterface(*iterator);
          if (!address)
 diff --git a/Source/WebKit/NetworkProcess/webrtc/NetworkRTCProvider.cpp b/Source/WebKit/NetworkProcess/webrtc/NetworkRTCProvider.cpp
-index d2b0c92f157f060b814cb614386771179c9311fa..9ad1d6ebc9f26889a4c6212a0f2e5d3f0b294bb5 100644
+index d2b0c92f157f060b814cb614386771179c9311fa..856e5d10ff92e08c59752c920d7ee97ef3d1ebaa 100644
 --- a/Source/WebKit/NetworkProcess/webrtc/NetworkRTCProvider.cpp
 +++ b/Source/WebKit/NetworkProcess/webrtc/NetworkRTCProvider.cpp
 @@ -32,6 +32,9 @@
@@ -139565,18 +140100,21 @@ index d2b0c92f157f060b814cb614386771179c9311fa..9ad1d6ebc9f26889a4c6212a0f2e5d3f
      WebCore::DNSCompletionHandler completionHandler = [connection = m_connection, identifier](auto&& result) {
          RELEASE_ASSERT(isMainRunLoop());
          if (!connection)
-@@ -248,6 +583,37 @@ void NetworkRTCProvider::createResolver(LibWebRTCResolverIdentifier identifier,
+@@ -248,6 +583,40 @@ void NetworkRTCProvider::createResolver(LibWebRTCResolverIdentifier identifier,
          protectedConnection->connection().send(Messages::WebRTCResolver::SetResolvedAddress(ipAddresses), identifier);
      };
  
 +#if PLATFORM(HAIKU) && USE(SUMMIT)
 +    // Names are looked up as the session's requests look them up (#413):
-+    // none in a Tor session or one without settings, none that its proxy
-+    // resolves, and over DNS over HTTPS when the session uses it.
++    // none in a Tor session or one without settings, and over DNS over
++    // HTTPS when the session uses it. None under a proxy, even a plain
++    // socks5:// one that leaves page names to this machine: WebRTC only
++    // reaches a relay through it (UDP is refused), and both HTTP CONNECT
++    // and SOCKS5 CONNECT carry the relay's name to the proxy (#339).
 +    {
 +        RefPtr settings = connection ? NetworkProcess::singleton().networkSettingsHaiku(connection->sessionID()) : nullptr;
 +        URL probe { makeString("https://"_s, address.contains(':') ? makeString('[', address, ']') : address, '/') };
-+        if (!settings || settings->isTorHaiku() || settings->proxyResolvesNames(probe)) {
++        if (!settings || settings->isTorHaiku() || settings->usesProxy(probe)) {
 +            completionHandler(makeUnexpected(WebCore::DNSError::CannotResolve));
 +            return;
 +        }
@@ -139603,7 +140141,7 @@ index d2b0c92f157f060b814cb614386771179c9311fa..9ad1d6ebc9f26889a4c6212a0f2e5d3f
      WebCore::resolveDNS(address, identifier.toUInt64(), WTF::move(completionHandler));
  }
  
-@@ -379,8 +745,29 @@ void NetworkRTCProvider::createUDPSocket(LibWebRTCSocketIdentifier identifier, c
+@@ -379,8 +748,29 @@ void NetworkRTCProvider::createUDPSocket(LibWebRTCSocketIdentifier identifier, c
  {
      assertIsRTCNetworkThread();
  
@@ -139633,7 +140171,7 @@ index d2b0c92f157f060b814cb614386771179c9311fa..9ad1d6ebc9f26889a4c6212a0f2e5d3f
  }
  
  void NetworkRTCProvider::createClientTCPSocket(LibWebRTCSocketIdentifier identifier, const RTCNetwork::SocketAddress& localAddress, const RTCNetwork::SocketAddress& remoteAddress, String&& userAgent, int options, WebPageProxyIdentifier pageIdentifier, RTCSocketCreationFlags, IPC::Untrusted<WebCore::RegistrableDomain>&&)
-@@ -400,13 +787,36 @@ void NetworkRTCProvider::createClientTCPSocket(LibWebRTCSocketIdentifier identif
+@@ -400,13 +790,36 @@ void NetworkRTCProvider::createClientTCPSocket(LibWebRTCSocketIdentifier identif
              signalSocketIsClosed(identifier);
              return;
          }
@@ -190155,10 +190693,10 @@ index 0000000000000000000000000000000000000000..6ed02e6d09356582d9edce672fc19dd1
 +#endif
 diff --git a/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextAPIProxyHaiku.cpp b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextAPIProxyHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..abb0bab486882e260d4da5ee722184c3255ef2e6
+index 0000000000000000000000000000000000000000..2b0930121add610114455091774a218a558cd8df
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextAPIProxyHaiku.cpp
-@@ -0,0 +1,231 @@
+@@ -0,0 +1,238 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +// chrome.proxy.settings / browser.proxy.settings (Summit #329). The value is
 +// kept with the extension's state ("ProxySettings") and given to the browser
@@ -190274,10 +190812,17 @@ index 0000000000000000000000000000000000000000..abb0bab486882e260d4da5ee722184c3
 +            completion(false, "The proxy setting requires an object value."_s);
 +            return;
 +        }
-+        // PAC scripts are not supported by the browser's network stack.
++        // PAC scripts (#352) need an address or the script itself; WPAD
++        // auto-detection asks http://wpad/wpad.dat (DNS only, no DHCP).
 +        auto mode = value->getString("mode"_s), type = value->getString("proxyType"_s);
-+        if (mode == "pac_script"_s || type == "autoConfig"_s || mode == "auto_detect"_s || type == "autoDetect"_s) {
-+            completion(false, "Proxy auto-configuration (PAC, WPAD) is not supported; use fixed servers."_s);
++        if (mode == "pac_script"_s) {
++            RefPtr pacScript = value->getObject("pacScript"_s);
++            if (!pacScript || (pacScript->getString("url"_s).isEmpty() && pacScript->getString("data"_s).isEmpty())) {
++                completion(false, "A pac_script proxy setting needs pacScript.url or pacScript.data."_s);
++                return;
++            }
++        } else if (type == "autoConfig"_s && value->getString("autoConfigUrl"_s).isEmpty()) {
++            completion(false, "An autoConfig proxy setting needs autoConfigUrl."_s);
 +            return;
 +        }
 +    }
