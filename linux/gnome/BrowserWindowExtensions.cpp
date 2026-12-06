@@ -7,7 +7,10 @@
 
 #include <algorithm>
 #include <cmath>
+#include <ctime>
+#include <functional>
 #include <memory>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -102,6 +105,141 @@ void AppendItems(GMenu* menu, const std::vector<Extensions::MenuItem>& items)
     }
     flush();
     g_object_unref(part);
+}
+
+// Runs after the signal being handled: the list it changes is rebuilt.
+void Later(std::function<void()> work)
+{
+    g_idle_add_once([](gpointer data) {
+        std::unique_ptr<std::function<void()>> work(static_cast<std::function<void()>*>(data));
+        (*work)();
+    }, new std::function<void()>(std::move(work)));
+}
+
+const char* Identifier(gpointer widget)
+{
+    return static_cast<const char*>(g_object_get_data(G_OBJECT(widget), kExtensionKey));
+}
+
+void SetIdentifier(GtkWidget* widget, const std::string& identifier)
+{
+    g_object_set_data_full(G_OBJECT(widget), kExtensionKey, g_strdup(identifier.c_str()), g_free);
+}
+
+std::string Escaped(const std::string& text)
+{
+    gchar* escaped = g_markup_escape_text(text.c_str(), -1);
+    std::string result = escaped;
+    g_free(escaped);
+    return result;
+}
+
+// The extensions whose site access the person opened in the list (kept
+// while the list is rebuilt).
+std::set<std::string> sSiteAccessOpen;
+
+constexpr const char* kSiteModes[] = { "click", "sites", "all" };
+
+// "Site access" (#446) of a running extension, as air/OS's Extensions window:
+// when it may read and change sites, the sites it has (for a day or always),
+// a site to add, and its user scripts.
+void AddSiteAccessRows(GtkWidget* group, const Extensions::Installed& extension, const Extensions::SiteAccess& state)
+{
+    const auto mode = state.mode();
+    const bool asks = !state.requested.empty();
+    auto* expander = adw_expander_row_new();
+    adw_preferences_row_set_title(ADW_PREFERENCES_ROW(expander), "Site access");
+    std::string summary = !state.error.empty() ? state.error
+        : !asks ? "It asks for no sites."
+        : mode == "click" ? "When you click it: it gets a site when you click its button there, until you leave the site."
+        : mode == "sites" ? "Only on the sites listed. On others, click its button to let it in."
+        : "On every site it asks for.";
+    adw_expander_row_set_subtitle(ADW_EXPANDER_ROW(expander), Escaped(summary).c_str());
+    adw_expander_row_set_expanded(ADW_EXPANDER_ROW(expander), sSiteAccessOpen.contains(extension.identifier));
+    SetIdentifier(expander, extension.identifier);
+    g_signal_connect(expander, "notify::expanded", G_CALLBACK(+[](AdwExpanderRow* row, GParamSpec*, gpointer) {
+        if (adw_expander_row_get_expanded(row))
+            sSiteAccessOpen.insert(Identifier(row));
+        else
+            sSiteAccessOpen.erase(Identifier(row));
+    }), nullptr);
+    if (asks) {
+        auto* choices = gtk_string_list_new(nullptr);
+        for (const char* label : { "When you click it", "On specific sites", "On all sites it asks for" })
+            gtk_string_list_append(choices, label);
+        auto* modeRow = adw_combo_row_new();
+        adw_preferences_row_set_title(ADW_PREFERENCES_ROW(modeRow), "Can read and change sites");
+        adw_combo_row_set_model(ADW_COMBO_ROW(modeRow), G_LIST_MODEL(choices));
+        g_object_unref(choices);
+        for (guint i = 0; i < std::size(kSiteModes); ++i) {
+            if (mode == kSiteModes[i])
+                adw_combo_row_set_selected(ADW_COMBO_ROW(modeRow), i);
+        }
+        SetIdentifier(modeRow, extension.identifier);
+        g_signal_connect(modeRow, "notify::selected", G_CALLBACK(+[](AdwComboRow* row, GParamSpec*, gpointer) {
+            guint selected = adw_combo_row_get_selected(row);
+            if (selected >= std::size(kSiteModes))
+                return;
+            std::string identifier = Identifier(row);
+            Later([identifier, selected] { browser().extensions().setSiteAccessMode(identifier, kSiteModes[selected]); });
+        }), nullptr);
+        adw_expander_row_add_row(ADW_EXPANDER_ROW(expander), modeRow);
+        const double now = static_cast<double>(std::time(nullptr)) * 1000;
+        for (auto& [origin, expires] : state.granted) {
+            auto* site = adw_action_row_new();
+            adw_preferences_row_set_title(ADW_PREFERENCES_ROW(site), Escaped(origin).c_str());
+            if (expires > 0) {
+                double hours = std::max(0.0, (expires - now) / 3600000);
+                adw_action_row_set_subtitle(ADW_ACTION_ROW(site),
+                    hours < 1 ? "Less than an hour left" : (std::to_string(static_cast<int>(std::ceil(hours))) + " hours left").c_str());
+            }
+            auto* remove = gtk_button_new_from_icon_name("list-remove-symbolic");
+            gtk_widget_set_tooltip_text(remove, "Remove This Site");
+            gtk_widget_set_valign(remove, GTK_ALIGN_CENTER);
+            gtk_widget_add_css_class(remove, "flat");
+            SetIdentifier(remove, extension.identifier);
+            g_object_set_data_full(G_OBJECT(remove), "summit-origin", g_strdup(origin.c_str()), g_free);
+            g_signal_connect(remove, "clicked", G_CALLBACK(+[](GtkButton* button, gpointer) {
+                std::string identifier = Identifier(button);
+                std::string origin = static_cast<const char*>(g_object_get_data(G_OBJECT(button), "summit-origin"));
+                Later([identifier, origin] { browser().extensions().revokeSite(identifier, origin); });
+            }), nullptr);
+            adw_action_row_add_suffix(ADW_ACTION_ROW(site), remove);
+            adw_expander_row_add_row(ADW_EXPANDER_ROW(expander), site);
+        }
+        // A site to allow, always or for one day (as Safari).
+        auto* add = adw_entry_row_new();
+        adw_preferences_row_set_title(ADW_PREFERENCES_ROW(add), "Allow on a site (example.com)");
+        adw_entry_row_set_show_apply_button(ADW_ENTRY_ROW(add), TRUE);
+        auto* oneDay = gtk_check_button_new_with_label("For one day");
+        gtk_widget_set_valign(oneDay, GTK_ALIGN_CENTER);
+        adw_entry_row_add_suffix(ADW_ENTRY_ROW(add), oneDay);
+        g_object_set_data(G_OBJECT(add), "summit-one-day", oneDay);
+        SetIdentifier(add, extension.identifier);
+        g_signal_connect(add, "apply", G_CALLBACK(+[](AdwEntryRow* row, gpointer) {
+            std::string identifier = Identifier(row);
+            std::string site = gtk_editable_get_text(GTK_EDITABLE(row));
+            bool oneDay = gtk_check_button_get_active(GTK_CHECK_BUTTON(g_object_get_data(G_OBJECT(row), "summit-one-day")));
+            Later([identifier, site, oneDay] { browser().extensions().allowSite(identifier, site, oneDay); });
+        }), nullptr);
+        adw_expander_row_add_row(ADW_EXPANDER_ROW(expander), add);
+    }
+    // userScripts: off until the person turns it on, as in Chrome and Firefox.
+    if (state.userScriptsRequested) {
+        auto* scripts = adw_switch_row_new();
+        adw_preferences_row_set_title(ADW_PREFERENCES_ROW(scripts), "Allow user scripts");
+        adw_action_row_set_subtitle(ADW_ACTION_ROW(scripts), "Lets it run scripts you add to it on the sites it may change.");
+        adw_switch_row_set_active(ADW_SWITCH_ROW(scripts),
+            std::find(state.permissions.begin(), state.permissions.end(), "userScripts") != state.permissions.end());
+        SetIdentifier(scripts, extension.identifier);
+        g_signal_connect(scripts, "notify::active", G_CALLBACK(+[](AdwSwitchRow* row, GParamSpec*, gpointer) {
+            std::string identifier = Identifier(row);
+            bool allowed = adw_switch_row_get_active(row);
+            Later([identifier, allowed] { browser().extensions().setUserScriptsAllowed(identifier, allowed); });
+        }), nullptr);
+        adw_expander_row_add_row(ADW_EXPANDER_ROW(expander), scripts);
+    }
+    adw_preferences_group_add(ADW_PREFERENCES_GROUP(group), expander);
 }
 
 } // namespace
@@ -313,7 +451,15 @@ void BrowserWindow::confirm(const std::string& title, const std::string& message
 
 void BrowserWindow::extensionStatus(const std::string& status)
 {
-    // The window that asked (or the active one) says it.
+    // With the Extensions dialog open, it says it (the dialog covers the
+    // window's toasts, and the window is not active right after a file
+    // chooser closed); the line stays until the next status or Dismiss.
+    if (fExtensionsBanner) {
+        adw_banner_set_title(ADW_BANNER(fExtensionsBanner), status.c_str());
+        adw_banner_set_revealed(ADW_BANNER(fExtensionsBanner), !status.empty());
+        return;
+    }
+    // Else the active window says it.
     if (!status.empty() && gtk_window_is_active(GTK_WINDOW(fWindow)))
         toast(status);
 }
@@ -377,7 +523,19 @@ void BrowserWindow::showExtensions()
         g_object_unref(chooser);
     }), this);
     adw_header_bar_pack_start(ADW_HEADER_BAR(header), add);
+    // Updates from the Chrome Web Store and Firefox Add-ons (#481): daily by themselves, or now.
+    auto* check = gtk_button_new_with_mnemonic("_Check for Updates");
+    g_signal_connect(check, "clicked", G_CALLBACK(+[](GtkButton*, gpointer) { browser().extensions().checkForUpdates(); }), nullptr);
+    adw_header_bar_pack_end(ADW_HEADER_BAR(header), check);
     adw_toolbar_view_add_top_bar(ADW_TOOLBAR_VIEW(toolbar), header);
+    // What adding, removing or updating an extension came to.
+    fExtensionsBanner = adw_banner_new("");
+    adw_banner_set_use_markup(ADW_BANNER(fExtensionsBanner), FALSE);
+    adw_banner_set_button_label(ADW_BANNER(fExtensionsBanner), "_Dismiss");
+    g_signal_connect(fExtensionsBanner, "button-clicked", G_CALLBACK(+[](AdwBanner* banner, gpointer) {
+        adw_banner_set_revealed(banner, FALSE);
+    }), nullptr);
+    adw_toolbar_view_add_top_bar(ADW_TOOLBAR_VIEW(toolbar), fExtensionsBanner);
     fExtensionsPage = adw_preferences_page_new();
     adw_toolbar_view_set_content(ADW_TOOLBAR_VIEW(toolbar), fExtensionsPage);
 
@@ -406,6 +564,7 @@ void BrowserWindow::showExtensions()
         self->fExtensionsDialog = nullptr;
         self->fExtensionsPage = nullptr;
         self->fExtensionsGroup = nullptr;
+        self->fExtensionsBanner = nullptr;
     }), this);
     fillExtensionsList();
     adw_dialog_present(ADW_DIALOG(dialog), fWindow);
@@ -464,6 +623,29 @@ void BrowserWindow::fillExtensionsList()
             }, new std::pair<std::string, bool>(identifier, allowed));
         }), nullptr);
         adw_preferences_group_add(ADW_PREFERENCES_GROUP(fExtensionsGroup), privateRow);
+        // A newer version that asks for more access waits for Update (#481).
+        if (auto* waiting = extensions.waitingUpdate(extension.identifier)) {
+            auto* updateRow = adw_action_row_new();
+            adw_preferences_row_set_title(ADW_PREFERENCES_ROW(updateRow), Escaped("Version " + waiting->version + " is ready").c_str());
+            std::string access;
+            for (auto& item : waiting->access)
+                access += (access.empty() ? "" : ", ") + item;
+            adw_action_row_set_subtitle(ADW_ACTION_ROW(updateRow), Escaped("It asks for more access: " + access + ".").c_str());
+            auto* update = gtk_button_new_with_label("Update");
+            gtk_widget_set_valign(update, GTK_ALIGN_CENTER);
+            gtk_widget_add_css_class(update, "suggested-action");
+            SetIdentifier(update, extension.identifier);
+            g_signal_connect(update, "clicked", G_CALLBACK(+[](GtkButton* button, gpointer) {
+                std::string identifier = Identifier(button);
+                Later([identifier] { browser().extensions().approveUpdate(identifier); });
+            }), nullptr);
+            adw_action_row_add_suffix(ADW_ACTION_ROW(updateRow), update);
+            adw_preferences_group_add(ADW_PREFERENCES_GROUP(fExtensionsGroup), updateRow);
+        }
+        if (extension.loaded) {
+            if (auto* state = extensions.siteAccess(extension.identifier))
+                AddSiteAccessRows(fExtensionsGroup, extension, *state);
+        }
     }
     adw_preferences_page_add(ADW_PREFERENCES_PAGE(fExtensionsPage), ADW_PREFERENCES_GROUP(fExtensionsGroup));
 }

@@ -489,6 +489,12 @@ How it fits together on WPE:
     that asks for more access (`core::ExtensionAccessBeyond`) waits for
     *Update* on the Extensions screen. `runtime.onUpdateAvailable` is not
     sent.
+  - Site access (#446), as on air/OS and Linux: tapping an extension on the
+    Extensions screen shows when it may read and change the sites it asks for
+    (when you tap it, on the sites listed, always or for one day, or on all of
+    them), the sites it has (each removable), and a switch for `userScripts`
+    (off at install), through the engine's `setHostAccess` request and
+    `core`'s rules (`ExtensionsNative.siteAccessMode`, `siteGrantPatterns`).
   - `windows.create({type: "popup"})` opens a tab that extensions see as a
     window of its own, which `windows.remove` closes. That is how an
     interactive `identity.launchWebAuthFlow` ends on Android: the engine

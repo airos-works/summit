@@ -59,6 +59,8 @@ object ExtensionsNative {
   @JvmStatic external fun accessBeyond(identifier: String, permissions: String, origins: String): String
   @JvmStatic external fun replaceInstalled(identifier: String, entry: String): String
   @JvmStatic external fun modifyInstalled(identifier: String, changes: String): String
+  @JvmStatic external fun siteAccessMode(requested: String, granted: String): String
+  @JvmStatic external fun siteGrantPatterns(requested: String, host: String): String
 
   /** Engine events (JSON), on the main thread. */
   @JvmStatic fun onEvent(json: String) {
@@ -391,6 +393,9 @@ class Extensions(private val context: Context, private val browser: Browser) {
       }
       // Its chrome.notifications are Android notifications, which need the person's leave.
       if ("notifications" in p.permissions) browser.requestSystemPermission("notifications")
+      // userScripts has a switch of its own, off until the person turns it on (#446), as on air/OS.
+      siteAccess.remove(identifier)
+      if ("userScripts" in p.permissions) setUserScriptsAllowed(identifier, false)
       // The stores' cards now offer to manage it.
       browser.tabs.forEach { updateStoreOffer(it) }
       status = "${p.name} was added"
@@ -823,6 +828,74 @@ class Extensions(private val context: Context, private val browser: Browser) {
   // minute after start, once a day and when asked (core/ExtensionUpdateCheck), which is checked as a store installation
   // is and installed in place of the running version, keeping its data. A version that asks for more access waits for
   // the person's approval.
+
+  // ---------------------------------------------------------------- site access (#446)
+  // As air/OS's Extensions window: when an extension may read and change the sites it asks for (when the person clicks
+  // it, on the sites listed, for a day or always, or on all of them), and its user scripts (off at install). The engine
+  // keeps the grants (BWebKitContext::SetExtensionHostAccess, op "setHostAccess"); the rules are core's.
+
+  /** What an extension asks for ([requested]), the sites it has ([granted]: origin and expiry in ms, 0 = always). */
+  class SiteAccess(val requested: List<String>, val granted: List<Pair<String, Double>>, val permissions: List<String>,
+    val userScriptsRequested: Boolean, val note: String?) {
+    /** "click", "sites" or "all". */
+    val mode: String get() = ExtensionsNative.siteAccessMode(JSONArray(requested).toString(), JSONArray(granted.map { it.first }).toString())
+  }
+
+  val siteAccess = androidx.compose.runtime.mutableStateMapOf<String, SiteAccess>()
+
+  /** Asks the engine for an extension's site access, or changes it ([changes]: setHostAccess's JSON). */
+  fun changeSiteAccess(identifier: String, changes: JSONObject = JSONObject(), note: String? = null) {
+    if (!ready || installed.none { it.identifier == identifier && it.loaded }) return
+    val request = JSONObject().put("op", "setHostAccess").put("extension", identifier).put("changes", changes.toString())
+    call(request) { reply ->
+      val extension = installed.firstOrNull { it.identifier == identifier } ?: return@call
+      val asks = extension.entry.optJSONArray("permissions")?.let { list -> (0 until list.length()).any { list.optString(it) == "userScripts" } } ?: false
+      val answer = if (reply.error() == 0) runCatching { JSONObject(reply.string("json")) }.getOrNull() else null
+      val previous = siteAccess[identifier]
+      siteAccess[identifier] = if (answer == null) {
+        SiteAccess(previous?.requested.orEmpty(), previous?.granted.orEmpty(), previous?.permissions.orEmpty(), asks,
+          if (reply.error() != 0) "Its sites could not be changed (error ${reply.error()})." else "Its sites could not be read.")
+      } else {
+        val granted = answer.optJSONArray("granted")
+        SiteAccess(answer.strings("requested"),
+          (0 until (granted?.length() ?: 0)).mapNotNull { i -> granted?.optJSONObject(i)?.let { it.optString("origin") to it.optDouble("expires", 0.0) } },
+          answer.strings("permissions"), asks, note)
+      }
+    }
+  }
+
+  fun setSiteAccessMode(identifier: String, mode: String) {
+    val state = siteAccess[identifier] ?: return
+    // Every choice starts from no sites.
+    val changes = JSONObject().put("revokeAll", true)
+    if (mode == "all") {
+      val grant = JSONArray()
+      state.requested.filterNot { it.startsWith("file:") }.forEach { grant.put(JSONObject().put("origin", it)) }
+      changes.put("grant", grant)
+    }
+    changeSiteAccess(identifier, changes, if (mode == "sites") "Add the sites it may read and change." else null)
+  }
+
+  /** A site the person typed (example.com, or an address), always or for a day; the problem, or null. */
+  fun allowSite(identifier: String, site: String, oneDay: Boolean): String? {
+    val state = siteAccess[identifier] ?: return null
+    val host = site.trim().substringAfter("://").substringBefore('/').substringBefore(':').substringBefore('?').substringBefore('#').lowercase()
+    val patterns = JSONArray(ExtensionsNative.siteGrantPatterns(JSONArray(state.requested).toString(), host))
+    if (patterns.length() == 0) return if (host.isEmpty()) "Enter a site, like example.com." else "It does not ask for $host."
+    val changes = JSONObject()
+    // Leaving "all sites" for a list starts the list.
+    if (state.mode == "all") changes.put("revokeAll", true)
+    val expires = if (oneDay) (System.currentTimeMillis() + 86_400_000L).toDouble() else 0.0
+    val grant = JSONArray()
+    for (i in 0 until patterns.length()) grant.put(JSONObject().put("origin", patterns.getString(i)).put("expires", expires))
+    changeSiteAccess(identifier, changes.put("grant", grant))
+    return null
+  }
+
+  fun revokeSite(identifier: String, origin: String) = changeSiteAccess(identifier, JSONObject().put("revoke", JSONArray().put(origin)))
+
+  fun setUserScriptsAllowed(identifier: String, allowed: Boolean) =
+    changeSiteAccess(identifier, JSONObject().put(if (allowed) "grantPermissions" else "revokePermissions", JSONArray().put("userScripts")))
 
   /** A new version that asks for more access than was approved: [approveUpdate] installs it. */
   class WaitingUpdate(val version: String, val access: List<String>)

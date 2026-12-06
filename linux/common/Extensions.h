@@ -98,6 +98,38 @@ public:
     // Looks for newer versions of the extensions from the Chrome Web Store and
     // Firefox Add-ons now (also done a few minutes after start, then daily).
     void checkForUpdates() { updateRound(true); }
+    // A newer version that asks for more access than the person approved
+    // waits for approveUpdate() (#481); access says what it adds, in words.
+    struct WaitingUpdate {
+        std::string identifier, name, version;
+        std::vector<std::string> access;
+        std::shared_ptr<summit::StagedExtensionPackage> staged;
+    };
+    const std::vector<WaitingUpdate>& waitingUpdates() const { return fWaitingUpdates; }
+    const WaitingUpdate* waitingUpdate(const std::string& identifier) const;
+    void approveUpdate(const std::string& identifier);
+
+    // Site access (#446), as air/OS's Extensions window: the sites an
+    // extension asks for (requested), those it may read and change now
+    // (granted: origin, expiry in ms since 1970 or 0 for always), and its
+    // permissions (userScripts has a switch of its own, off at install).
+    struct SiteAccess {
+        std::vector<std::string> requested, permissions;
+        std::vector<std::pair<std::string, double>> granted;
+        bool userScriptsRequested = false;
+        std::string error;
+        // "click" (when the person clicks it), "sites" (the granted ones), "all".
+        std::string mode() const;
+    };
+    // The last state the engine gave; nullptr until it answers (asked here
+    // for a running extension). The interfaces hear extensionsChanged().
+    const SiteAccess* siteAccess(const std::string& identifier);
+    void setSiteAccessMode(const std::string& identifier, const std::string& mode);
+    // A site the person typed (example.com, or an address): it may read and
+    // change it, for a day or always.
+    void allowSite(const std::string& identifier, const std::string& site, bool oneDay);
+    void revokeSite(const std::string& identifier, const std::string& origin);
+    void setUserScriptsAllowed(const std::string& identifier, bool allowed);
     // The actions of a window's shown tab, as the engine last reported them.
     const std::vector<Action>& actions(const Window&) const;
     const std::optional<Pending>& pending() const { return fPending; }
@@ -194,6 +226,8 @@ private:
     struct FoundUpdate {
         std::string identifier, name, version;
         std::shared_ptr<summit::StagedExtensionPackage> staged;
+        // The person approved its new access (approveUpdate).
+        bool approved = false;
     };
     void updateRound(bool manual, const std::string& only = { });
     void installNextUpdate();
@@ -236,6 +270,12 @@ private:
     guint fUpdateSource = 0;
     bool fUpdating = false;
     std::vector<FoundUpdate> fUpdateQueue;
+    std::vector<WaitingUpdate> fWaitingUpdates;
+    // note: what the list says once the engine answered (else nothing).
+    void changeSiteAccess(const std::string& identifier, const nlohmann::json& changes, const std::string& note = { });
+    void forgetSiteAccess(const std::string& identifier);
+    std::map<std::string, SiteAccess> fSiteAccess;
+    std::map<std::string, bool> fSiteAccessAsked;
     std::map<std::string, std::vector<Respond>> fUpdateAnswers;
     std::map<std::string, int64_t> fUpdateRequested;
     bool fBlocklistFetching = false;
@@ -270,6 +310,8 @@ private:
     std::map<std::string, bool> fDownloadUIHidden;
     // SUMMIT_TEST_INSTALL: the package being added without asking.
     bool fTestInstall = false;
+    // SUMMIT_TEST_SITE_ACCESS: the change for the test-installed extension.
+    std::pair<std::string, std::string> fTestSiteAccess;
     struct BookmarkReporter;
     std::unique_ptr<BookmarkReporter> fBookmarkReporter;
     std::shared_ptr<bool> fAlive = std::make_shared<bool>(true);

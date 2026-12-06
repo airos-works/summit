@@ -187,8 +187,21 @@ messages.
   `~/.local/share/summit/extensions/blocklist.txt`; a listed extension is not
   installed, and an installed one is turned off with a desktop notification
   and the reason in the extension list. Linux's list has no on/off switch yet,
-  so it cannot be turned on again there; it can be removed. Not on Linux yet:
-  per-site access choices (#446).
+  so it cannot be turned on again there; it can be removed.
+- Site access (#446), as air/OS's Extensions window: each running extension
+  in the list has *Site access* (GNOME: a row that opens; KDE: under the list,
+  for the chosen one): it can read and change sites when you click it, on the
+  sites listed (added by name, always or for one day, each removable), or on
+  all sites it asks for, through the engine's `setHostAccess` request
+  (`BWebKitContext::SetExtensionHostAccess`) and `core`'s
+  `ExtensionSiteAccessMode`/`ExtensionSiteGrantPatterns`. Clicking its button
+  on a withheld site lets it in for that tab. `userScripts` has its own switch,
+  off at install. Tests: `SUMMIT_TEST_SITE_ACCESS` (with `SUMMIT_TEST_INSTALL`)
+  applies `click`, `all`, a site (`SUMMIT_TEST_SITE_ACCESS_DAY=1`: for a day)
+  or `setHostAccess` JSON after the test install.
+- Status: what adding, removing or updating an extension came to shows in the
+  Extensions dialog while it is open (GNOME: a banner, KDE: a line above the
+  list), else in the active window.
 - Native messaging: a host's manifest is looked for in
   `~/.config/summit/NativeMessagingHosts` and `/etc/summit/native-messaging-hosts`
   (either format), then where Chrome and Chromium look for a Chrome package
@@ -215,9 +228,10 @@ messages.
   on a thread; `runtime.requestUpdateCheck` for one, at most once a minute).
   The download is checked as a store installation is, must be newer, and is
   loaded in place of the running version (purpose `extensionUpdate`, which
-  keeps its storage and grants). A version asking for more access is not
-  installed: a desktop notification says so (there is no approval for an
-  update in the interfaces yet, nor a Check for Updates button).
+  keeps its storage and grants). A version asking for more access waits: a
+  desktop notification says so, and the extension list offers *Update*, which
+  installs it with its new access. The Extensions dialog's *Check for Updates*
+  looks now.
 - Refused with an error: Reader view, tab groups, the sidebar, devtools
   panels and containers (`contextualIdentities`): Summit for Linux has none of
   these.

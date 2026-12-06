@@ -1,5 +1,6 @@
 package works.airos.summit.ui
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -11,7 +12,12 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Switch
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -19,7 +25,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -60,7 +72,10 @@ fun ExtensionsScreen(extensions: Extensions, onAddFromFile: () -> Unit, onDone: 
         }
       }
       items(extensions.installed, key = { it.identifier }) { extension ->
-        Row(Modifier.fillMaxWidth().padding(start = 16.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        // Tapping an extension shows its site access (#446).
+        var open by rememberSaveable(extension.identifier) { mutableStateOf(false) }
+        Row(Modifier.fillMaxWidth().clickable { open = !open }.padding(start = 16.dp, top = 8.dp, bottom = 8.dp),
+          verticalAlignment = Alignment.CenterVertically) {
           Column(Modifier.weight(1f)) {
             Text(extension.name, style = MaterialTheme.typography.bodyLarge)
             Text(extension.error ?: when {
@@ -81,10 +96,89 @@ fun ExtensionsScreen(extensions: Extensions, onAddFromFile: () -> Unit, onDone: 
           }
           TextButton(onClick = { extensions.remove(extension) }) { Text("Remove") }
         }
+        if (open) SiteAccessSection(extensions, extension)
       }
     }
   }
 
+}
+
+private val siteModes = listOf("click" to "When you click it", "sites" to "On specific sites", "all" to "On all sites it asks for")
+
+/**
+ * An extension's site access (#446), as air/OS's Extensions window: when it may read and change the sites it asks for,
+ * the sites it has (always or for a day, each removable), a site to add, and its user scripts.
+ */
+@Composable
+private fun SiteAccessSection(extensions: Extensions, extension: Extensions.Installed) {
+  LaunchedEffect(extension.identifier, extension.loaded) { if (extension.loaded) extensions.changeSiteAccess(extension.identifier) }
+  val state = extensions.siteAccess[extension.identifier]
+  val small = MaterialTheme.typography.bodySmall
+  val muted = MaterialTheme.colorScheme.onSurfaceVariant
+  Column(Modifier.fillMaxWidth().padding(start = 24.dp, end = 16.dp, bottom = 12.dp)) {
+    if (state == null) {
+      Text(if (extension.loaded) "Reading its sites…" else "Its sites show while it runs.", style = small, color = muted)
+      return@Column
+    }
+    var problem by remember(extension.identifier) { mutableStateOf<String?>(null) }
+    val mode = state.mode
+    val asks = state.requested.isNotEmpty()
+    Text("Can read and change sites", style = MaterialTheme.typography.titleSmall)
+    if (asks) {
+      for ((value, label) in siteModes) {
+        Row(Modifier.fillMaxWidth().selectable(selected = mode == value, onClick = {
+            problem = null
+            extensions.setSiteAccessMode(extension.identifier, value)
+          }), verticalAlignment = Alignment.CenterVertically) {
+          RadioButton(selected = mode == value, onClick = null)
+          Text(label, modifier = Modifier.padding(start = 8.dp))
+        }
+      }
+    }
+    Text(problem ?: state.note ?: when {
+        !asks -> "It asks for no sites."
+        mode == "click" -> "It gets a site when you tap its button there, until you leave the site."
+        mode == "sites" -> "Only on the sites listed. On others, tap its button to let it in."
+        else -> "On every site it asks for."
+      }, style = small, color = if (problem != null) MaterialTheme.colorScheme.error else muted)
+    if (asks) {
+      val now = System.currentTimeMillis()
+      for ((origin, expires) in state.granted) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+          Column(Modifier.weight(1f)) {
+            Text(origin, style = MaterialTheme.typography.bodyMedium)
+            if (expires > 0) {
+              val hours = ((expires - now) / 3_600_000).coerceAtLeast(0.0)
+              Text(if (hours < 1) "Less than an hour left" else "${kotlin.math.ceil(hours).toInt()} hours left", style = small, color = muted)
+            }
+          }
+          TextButton(onClick = { extensions.revokeSite(extension.identifier, origin) }) { Text("Remove") }
+        }
+      }
+      var site by remember(extension.identifier) { mutableStateOf("") }
+      var oneDay by remember(extension.identifier) { mutableStateOf(false) }
+      OutlinedTextField(value = site, onValueChange = { site = it }, singleLine = true, label = { Text("Allow on a site (example.com)") },
+        modifier = Modifier.fillMaxWidth().padding(top = 4.dp))
+      Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Checkbox(checked = oneDay, onCheckedChange = { oneDay = it })
+        Text("For one day", modifier = Modifier.weight(1f))
+        TextButton(onClick = {
+          problem = extensions.allowSite(extension.identifier, site, oneDay)
+          if (problem == null) site = ""
+        }) { Text("Allow") }
+      }
+    }
+    // userScripts: off until the person turns it on, as in Chrome and Firefox.
+    if (state.userScriptsRequested) {
+      Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+          Text("Allow user scripts")
+          Text("Scripts you add to it, on the sites it may change.", style = small, color = muted)
+        }
+        Switch(checked = "userScripts" in state.permissions, onCheckedChange = { extensions.setUserScriptsAllowed(extension.identifier, it) })
+      }
+    }
+  }
 }
 
 /** Asks the person to approve an extension being added, wherever they are. */

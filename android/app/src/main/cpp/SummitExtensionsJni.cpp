@@ -532,6 +532,34 @@ SUMMIT_EXT_JNI(jstring, accessBeyond)(JNIEnv* env, jclass, jstring identifier, j
     return ToJava(env, json(summit::ExtensionAccessBeyond(*entry, list(permissionsJson), list(originsJson))).dump());
 }
 
+// Site access (#446), core's rules as air/OS and Linux use them. A JSON
+// array of strings, as a list.
+static std::vector<std::string> StringList(JNIEnv* env, jstring text)
+{
+    json value = json::parse(ToString(env, text), nullptr, false);
+    std::vector<std::string> items;
+    if (value.is_array()) {
+        for (auto& item : value) {
+            if (item.is_string())
+                items.push_back(item.get<std::string>());
+        }
+    }
+    return items;
+}
+
+// "click", "sites" or "all" (core ExtensionSiteAccessMode).
+SUMMIT_EXT_JNI(jstring, siteAccessMode)(JNIEnv* env, jclass, jstring requestedJson, jstring grantedJson)
+{
+    return ToJava(env, summit::ExtensionSiteAccessMode(StringList(env, requestedJson), StringList(env, grantedJson)));
+}
+
+// The patterns to grant for a host the person typed (JSON array, empty when
+// the extension does not ask for it; core ExtensionSiteGrantPatterns).
+SUMMIT_EXT_JNI(jstring, siteGrantPatterns)(JNIEnv* env, jclass, jstring requestedJson, jstring host)
+{
+    return ToJava(env, json(summit::ExtensionSiteGrantPatterns(StringList(env, requestedJson), ToString(env, host))).dump());
+}
+
 // The new version runs: its staged package becomes the installed one (entry:
 // name, version, fingerprint, source, permissions, origins), and the old
 // package is removed. "" or the error.

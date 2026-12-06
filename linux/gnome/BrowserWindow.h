@@ -115,6 +115,7 @@ private:
     GtkWidget* fExtensionsDialog = nullptr; // AdwDialog
     GtkWidget* fExtensionsPage = nullptr; // AdwPreferencesPage
     GtkWidget* fExtensionsGroup = nullptr; // AdwPreferencesGroup
+    GtkWidget* fExtensionsBanner = nullptr; // AdwBanner: the last extension status
     GtkWidget* fShield = nullptr; // GtkMenuButton
     GtkWidget* fShieldIcon = nullptr;
     GtkWidget* fShieldCount = nullptr;

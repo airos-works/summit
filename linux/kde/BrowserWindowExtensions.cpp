@@ -7,7 +7,10 @@
 
 #include <QDialog>
 #include <QCheckBox>
+#include <QComboBox>
 #include <QDialogButtonBox>
+#include <QGroupBox>
+#include <QLineEdit>
 #include <QFileDialog>
 #include <QFontMetrics>
 #include <QFrame>
@@ -26,6 +29,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <ctime>
 
 using summit::desktop::Browser;
 using summit::desktop::Extensions;
@@ -122,6 +126,68 @@ void addItems(QMenu* menu, const std::vector<Extensions::MenuItem>& items)
         uint64_t token = item.token;
         QObject::connect(action, &QAction::triggered, [token] { browser().extensions().performContextMenuItem(token); });
     }
+}
+
+constexpr const char* kSiteModes[] = { "click", "sites", "all" };
+
+// "Site access" (#446) of the chosen extension, as air/OS's Extensions
+// window shows it: when it may read and change sites, the sites it has (for
+// a day or always), a site to add, and its user scripts.
+void FillSiteAccess(QDialog* dialog, const std::string& identifier)
+{
+    auto* box = dialog->findChild<QGroupBox*>(QStringLiteral("siteAccess"));
+    auto* mode = dialog->findChild<QComboBox*>(QStringLiteral("siteMode"));
+    auto* note = dialog->findChild<QLabel*>(QStringLiteral("siteNote"));
+    auto* sites = dialog->findChild<QListWidget*>(QStringLiteral("siteList"));
+    auto* scripts = dialog->findChild<QCheckBox*>(QStringLiteral("siteUserScripts"));
+    if (!box || !mode || !note || !sites || !scripts)
+        return;
+    auto& extensions = Browser::shared().extensions();
+    const Extensions::Installed* extension = nullptr;
+    for (auto& installed : extensions.installed()) {
+        if (installed.identifier == identifier)
+            extension = &installed;
+    }
+    const Extensions::SiteAccess* state = extension && extension->loaded ? extensions.siteAccess(identifier) : nullptr;
+    const bool asks = state && !state->requested.empty();
+    const auto chosen = state ? state->mode() : std::string();
+    box->setEnabled(state != nullptr);
+    for (auto* widget : box->findChildren<QWidget*>()) {
+        if (widget != note && widget != scripts)
+            widget->setEnabled(asks);
+    }
+    {
+        QSignalBlocker blocker(mode);
+        for (int i = 0; i < 3; ++i) {
+            if (chosen == kSiteModes[i])
+                mode->setCurrentIndex(i);
+        }
+    }
+    sites->clear();
+    const double now = static_cast<double>(std::time(nullptr)) * 1000;
+    if (state) {
+        for (auto& [origin, expires] : state->granted) {
+            QString label = qt(origin);
+            if (expires > 0) {
+                double hours = std::max(0.0, (expires - now) / 3600000);
+                label += hours < 1 ? QStringLiteral("  (less than an hour left)")
+                                   : QStringLiteral("  (%1 hours left)").arg(static_cast<int>(std::ceil(hours)));
+            }
+            auto* item = new QListWidgetItem(label, sites);
+            item->setData(Qt::UserRole, qt(origin));
+        }
+    }
+    QString text = !state ? (extension && extension->loaded ? QStringLiteral("…") : QStringLiteral("It is not running."))
+        : !state->error.empty() ? qt(state->error)
+        : !asks ? QStringLiteral("It asks for no sites.")
+        : chosen == "click" ? QStringLiteral("It gets a site when you click its button there, until you leave the site.")
+        : chosen == "sites" ? QStringLiteral("Only on the sites listed. On others, click its button to let it in.")
+        : QStringLiteral("On every site it asks for.");
+    note->setText(text);
+    scripts->setVisible(state && state->userScriptsRequested);
+    scripts->setEnabled(state && state->userScriptsRequested);
+    QSignalBlocker blocker(scripts);
+    scripts->setChecked(state && std::find(state->permissions.begin(), state->permissions.end(), "userScripts") != state->permissions.end());
 }
 
 } // namespace
@@ -258,7 +324,16 @@ void BrowserWindow::showExtensionApproval(const Extensions::Pending& pending)
 
 void BrowserWindow::extensionStatus(const std::string& status)
 {
-    // The window in use says it.
+    // With the Extensions dialog open, it says it: the dialog is the active
+    // window then, and covers the notice over the page.
+    if (m_extensionsDialog) {
+        if (auto* label = m_extensionsDialog->findChild<QLabel*>(QStringLiteral("extensionsStatus"))) {
+            label->setText(qt(status));
+            label->setVisible(!status.empty());
+            return;
+        }
+    }
+    // Else the window in use says it.
     if (!status.empty() && isActiveWindow())
         showNotice(qt(status));
 }
@@ -280,6 +355,15 @@ void BrowserWindow::showExtensions()
     dialog->setWindowTitle(QStringLiteral("Extensions"));
     dialog->resize(540, 460);
     auto* layout = new QVBoxLayout(dialog);
+    // What adding, removing or updating an extension came to.
+    auto* status = new QLabel(dialog);
+    status->setObjectName(QStringLiteral("extensionsStatus"));
+    status->setWordWrap(true);
+    status->setFrameShape(QFrame::StyledPanel);
+    status->setMargin(6);
+    status->setText(qt(browser().extensions().status()));
+    status->setVisible(!browser().extensions().status().empty());
+    layout->addWidget(status);
     m_extensionsList = new QListWidget(dialog);
     m_extensionsList->setAlternatingRowColors(true);
     layout->addWidget(m_extensionsList, 1);
@@ -290,11 +374,53 @@ void BrowserWindow::showExtensions()
     // Whether the chosen extension runs in private windows.
     auto* inPrivate = new QCheckBox(QStringLiteral("Run in private windows"), dialog);
     inPrivate->setEnabled(false);
+    // A newer version that asks for more access waits for Update (#481).
+    auto* update = new QPushButton(QStringLiteral("Update"), dialog);
+    update->setEnabled(false);
+    // Updates from the Chrome Web Store and Firefox Add-ons: daily by themselves, or now.
+    auto* check = new QPushButton(QIcon::fromTheme(QStringLiteral("view-refresh")), QStringLiteral("Check for Updates"), dialog);
     row->addWidget(add);
     row->addWidget(remove);
+    row->addWidget(update);
     row->addWidget(inPrivate);
     row->addStretch(1);
+    row->addWidget(check);
     layout->addLayout(row);
+
+    auto* siteBox = new QGroupBox(QStringLiteral("Site access"), dialog);
+    siteBox->setObjectName(QStringLiteral("siteAccess"));
+    auto* siteLayout = new QVBoxLayout(siteBox);
+    auto* modeRow = new QHBoxLayout;
+    modeRow->addWidget(new QLabel(QStringLiteral("Can read and change sites:"), siteBox));
+    auto* mode = new QComboBox(siteBox);
+    mode->setObjectName(QStringLiteral("siteMode"));
+    mode->addItems({ QStringLiteral("When you click it"), QStringLiteral("On specific sites"), QStringLiteral("On all sites it asks for") });
+    modeRow->addWidget(mode, 1);
+    siteLayout->addLayout(modeRow);
+    auto* note = new QLabel(siteBox);
+    note->setObjectName(QStringLiteral("siteNote"));
+    note->setWordWrap(true);
+    siteLayout->addWidget(note);
+    auto* sites = new QListWidget(siteBox);
+    sites->setObjectName(QStringLiteral("siteList"));
+    sites->setMaximumHeight(96);
+    siteLayout->addWidget(sites);
+    auto* addRow = new QHBoxLayout;
+    auto* host = new QLineEdit(siteBox);
+    host->setPlaceholderText(QStringLiteral("example.com"));
+    auto* oneDay = new QCheckBox(QStringLiteral("For one day"), siteBox);
+    auto* allow = new QPushButton(QStringLiteral("Allow"), siteBox);
+    auto* removeSite = new QPushButton(QStringLiteral("Remove Site"), siteBox);
+    addRow->addWidget(host, 1);
+    addRow->addWidget(oneDay);
+    addRow->addWidget(allow);
+    addRow->addWidget(removeSite);
+    siteLayout->addLayout(addRow);
+    // userScripts: off until the person turns it on, as in Chrome and Firefox.
+    auto* scripts = new QCheckBox(QStringLiteral("Allow user scripts (scripts you add to it, on the sites it may change)"), siteBox);
+    scripts->setObjectName(QStringLiteral("siteUserScripts"));
+    siteLayout->addWidget(scripts);
+    layout->addWidget(siteBox);
     auto* stores = new QLabel(QStringLiteral("Summit adds extensions from their store pages: open one and choose Add to Summit. "
                                              "<a href=\"%1\">Chrome Web Store</a> · <a href=\"%2\">Firefox Add-ons</a>")
                                   .arg(QLatin1String(kChromeWebStore), QLatin1String(kFirefoxAddons)),
@@ -310,12 +436,52 @@ void BrowserWindow::showExtensions()
         m_model->newTab(link.toStdString(), true);
         dialog->close();
     });
-    connect(m_extensionsList, &QListWidget::currentItemChanged, remove, [remove, inPrivate](QListWidgetItem* item) {
+    connect(m_extensionsList, &QListWidget::currentItemChanged, remove, [remove, inPrivate, update, dialog](QListWidgetItem* item) {
         bool chosen = item && !item->data(Qt::UserRole).toString().isEmpty();
         remove->setEnabled(chosen);
         inPrivate->setEnabled(chosen);
+        std::string identifier = chosen ? item->data(Qt::UserRole).toString().toStdString() : std::string();
+        update->setEnabled(chosen && browser().extensions().waitingUpdate(identifier));
+        FillSiteAccess(dialog, identifier);
         QSignalBlocker blocker(inPrivate);
         inPrivate->setChecked(chosen && item->data(Qt::UserRole + 2).toBool());
+    });
+    // The chosen extension, for the buttons below (the list is rebuilt when it changes).
+    auto chosen = [this] {
+        auto* item = m_extensionsList ? m_extensionsList->currentItem() : nullptr;
+        return item ? item->data(Qt::UserRole).toString().toStdString() : std::string();
+    };
+    connect(update, &QPushButton::clicked, this, [this, chosen] {
+        if (auto identifier = chosen(); !identifier.empty())
+            QTimer::singleShot(0, this, [identifier] { browser().extensions().approveUpdate(identifier); });
+    });
+    connect(check, &QPushButton::clicked, this, [] { browser().extensions().checkForUpdates(); });
+    connect(mode, &QComboBox::activated, this, [this, chosen](int index) {
+        if (auto identifier = chosen(); !identifier.empty() && index >= 0 && index < 3)
+            QTimer::singleShot(0, this, [identifier, index] { browser().extensions().setSiteAccessMode(identifier, kSiteModes[index]); });
+    });
+    auto allowSite = [this, chosen, host, oneDay] {
+        auto identifier = chosen();
+        std::string site = host->text().trimmed().toStdString();
+        bool day = oneDay->isChecked();
+        if (identifier.empty())
+            return;
+        host->clear();
+        QTimer::singleShot(0, this, [identifier, site, day] { browser().extensions().allowSite(identifier, site, day); });
+    };
+    connect(allow, &QPushButton::clicked, this, allowSite);
+    connect(host, &QLineEdit::returnPressed, this, allowSite);
+    connect(removeSite, &QPushButton::clicked, this, [this, chosen, sites] {
+        auto* item = sites->currentItem();
+        auto identifier = chosen();
+        if (!item || identifier.empty())
+            return;
+        std::string origin = item->data(Qt::UserRole).toString().toStdString();
+        QTimer::singleShot(0, this, [identifier, origin] { browser().extensions().revokeSite(identifier, origin); });
+    });
+    connect(scripts, &QCheckBox::clicked, this, [this, chosen](bool allowed) {
+        if (auto identifier = chosen(); !identifier.empty())
+            QTimer::singleShot(0, this, [identifier, allowed] { browser().extensions().setUserScriptsAllowed(identifier, allowed); });
     });
     connect(inPrivate, &QCheckBox::toggled, this, [this](bool allowed) {
         auto* item = m_extensionsList ? m_extensionsList->currentItem() : nullptr;
@@ -344,6 +510,8 @@ void BrowserWindow::showExtensions()
     connect(dialog, &QObject::destroyed, this, [this] { m_extensionsList = nullptr; });
     m_extensionsDialog = dialog;
     fillExtensionsList();
+    if (!m_extensionsList->currentItem())
+        FillSiteAccess(dialog, { });
     dialog->show();
 }
 
@@ -351,6 +519,8 @@ void BrowserWindow::fillExtensionsList()
 {
     if (!m_extensionsList)
         return;
+    // The chosen extension stays chosen.
+    QString current = m_extensionsList->currentItem() ? m_extensionsList->currentItem()->data(Qt::UserRole).toString() : QString();
     m_extensionsList->clear();
     auto& extensions = browser().extensions();
     if (!extensions.ready() || extensions.installed().empty()) {
@@ -370,10 +540,19 @@ void BrowserWindow::fillExtensionsList()
             detail += QStringLiteral(" — starting…");
         if (extension.entry.allowPrivateBrowsing)
             detail += QStringLiteral(" — runs in private windows");
+        if (auto* waiting = extensions.waitingUpdate(extension.identifier)) {
+            std::string access;
+            for (auto& item : waiting->access)
+                access += (access.empty() ? "" : ", ") + item;
+            detail += QStringLiteral("\nVersion %1 is ready and asks for more access: %2. Choose Update to install it.")
+                          .arg(qt(waiting->version), qt(access));
+        }
         auto* item = new QListWidgetItem(qt(extension.name) + QLatin1Char('\n') + detail, m_extensionsList);
         item->setData(Qt::UserRole, qt(extension.identifier));
         item->setData(Qt::UserRole + 1, qt(extension.name));
         item->setData(Qt::UserRole + 2, extension.entry.allowPrivateBrowsing);
+        if (!current.isEmpty() && current == qt(extension.identifier))
+            m_extensionsList->setCurrentItem(item);
     }
 }
 

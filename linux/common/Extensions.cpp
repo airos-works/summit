@@ -23,6 +23,7 @@
 #include <zlib.h>
 
 #include <algorithm>
+#include <cctype>
 #include <charconv>
 #include <cmath>
 #include <cstring>
@@ -410,7 +411,8 @@ void Extensions::start(WebKitNetworkSession* session, const fs::path& storage, c
     loadNextAtStartup();
     // Tests: SUMMIT_TEST_INSTALL names a package (.zip, .crx, .xpi) added at
     // startup without the approval dialog (SUMMIT_TEST_INSTALL_PRIVATE=1: and
-    // allowed in private windows). For automated runs only.
+    // allowed in private windows; SUMMIT_TEST_SITE_ACCESS: its site access
+    // then, "click", "all", a site, or setHostAccess JSON). For automated runs only.
     if (const char* package = g_getenv("SUMMIT_TEST_INSTALL"); package && *package) {
         fTestInstall = true;
         g_message("Summit: test install of %s", package);
@@ -709,6 +711,11 @@ void Extensions::approve(bool allow)
             g_warning("Summit: recording %s: %s", pending.name.c_str(), error.c_str());
         fStaged.reset();
         reloadCatalog();
+        forgetSiteAccess(identifier);
+        // userScripts has a switch of its own, off until the person turns it
+        // on (#446), as on air/OS.
+        if (std::find(pending.permissions.begin(), pending.permissions.end(), "userScripts") != pending.permissions.end())
+            changeSiteAccess(identifier, { { "revokePermissions", json::array({ "userScripts" }) } });
         if (auto* extension = findInstalled(identifier)) {
             extension->loaded = true;
             extension->error.clear();
@@ -716,6 +723,12 @@ void Extensions::approve(bool allow)
             reportExtensionChange("installed", *extension);
         }
         if (fTestInstall) {
+            // SUMMIT_TEST_SITE_ACCESS: site-access changes (setHostAccess
+            // JSON, or "click"/"all"/a site) applied after the test install.
+            if (const char* changes = g_getenv("SUMMIT_TEST_SITE_ACCESS"); changes && *changes) {
+                fTestSiteAccess = { identifier, changes };
+                changeSiteAccess(identifier, json::object());
+            }
             fTestInstall = false;
             if (g_getenv("SUMMIT_TEST_INSTALL_PRIVATE"))
                 setAllowedInPrivate(identifier, true);
@@ -848,6 +861,7 @@ void Extensions::loadInstalled(const std::string& identifier, std::function<void
             { "order", std::to_string(entry.installationOrder) }, { "allowFileURLs", entry.allowFileURLs },
             { "allowPrivateBrowsing", entry.allowPrivateBrowsing } };
         call(load, [this, identifier, done](const json& reply) {
+            forgetSiteAccess(identifier);
             if (auto* extension = findInstalled(identifier)) {
                 extension->loaded = !Error(reply);
                 extension->baseURL = Text(reply, "base_url");
@@ -873,6 +887,8 @@ void Extensions::remove(const std::string& identifier)
     std::string name = extension->name;
     std::string uninstallURL = extension->entry.uninstallURL;
     fDownloadUIHidden.erase(identifier);
+    forgetSiteAccess(identifier);
+    std::erase_if(fWaitingUpdates, [&](auto& waiting) { return waiting.identifier == identifier; });
     call({ { "op", "unload" }, { "extension", identifier } }, [this, identifier, name, uninstallURL](const json&) {
         std::string package, path, error;
         std::vector<summit::InstalledExtension> entries;
@@ -1676,17 +1692,21 @@ void Extensions::installNextUpdate()
             if (origin.rfind("file:", 0) != 0 || entry.allowFileURLs)
                 origins.push_back(origin);
         }
-        if (auto beyond = summit::ExtensionAccessBeyond(entry, permissions, origins); !beyond.empty()) {
+        if (auto beyond = summit::ExtensionAccessBeyond(entry, permissions, origins); !beyond.empty() && !found.approved) {
+            // It waits in the Extensions list for the person's Update (#481).
             discard();
             std::string list;
             for (auto& item : beyond)
                 list += (list.empty() ? "" : ", ") + item;
+            std::erase_if(fWaitingUpdates, [&](auto& waiting) { return waiting.identifier == found.identifier; });
+            fWaitingUpdates.push_back({ found.identifier, found.name, version, beyond, found.staged });
             notifyDesktop("Extension update needs approval", found.name + " " + version + " asks for more access (" + list
-                + "). It was not installed; remove the extension and add it again from its store to approve it.");
-            setStatus(found.name + " " + version + " asks for more access: " + list);
+                + "). Open Extensions and choose Update to install it.");
+            setStatus(found.name + " " + version + " asks for more access: " + list + ". Choose Update to install it.");
             answerUpdate(found.identifier, "update_available", version);
             if (!fUpdateQueue.empty())
                 fUpdateQueue.erase(fUpdateQueue.begin());
+            notifyChanged();
             installNextUpdate();
             return;
         }
@@ -1727,6 +1747,7 @@ void Extensions::installNextUpdate()
                         found.identifier.c_str(), version.c_str(), error.c_str());
                 }
                 reloadCatalog();
+                forgetSiteAccess(found.identifier);
                 if (auto* extension = findInstalled(found.identifier)) {
                     extension->loaded = true;
                     extension->error.clear();
@@ -1741,6 +1762,152 @@ void Extensions::installNextUpdate()
             });
         });
     });
+}
+
+const Extensions::WaitingUpdate* Extensions::waitingUpdate(const std::string& identifier) const
+{
+    auto it = std::find_if(fWaitingUpdates.begin(), fWaitingUpdates.end(), [&](auto& waiting) { return waiting.identifier == identifier; });
+    return it != fWaitingUpdates.end() ? &*it : nullptr;
+}
+
+// The person chose Update for a version that asks for more access: it
+// installs as any update (checked again), its new access approved.
+void Extensions::approveUpdate(const std::string& identifier)
+{
+    auto it = std::find_if(fWaitingUpdates.begin(), fWaitingUpdates.end(), [&](auto& waiting) { return waiting.identifier == identifier; });
+    if (it == fWaitingUpdates.end())
+        return;
+    FoundUpdate found { it->identifier, it->name, it->version, it->staged, true };
+    fWaitingUpdates.erase(it);
+    bool idle = fUpdateQueue.empty() && !fUpdating;
+    fUpdateQueue.push_back(std::move(found));
+    setStatus("Updating " + fUpdateQueue.back().name + "…");
+    notifyChanged();
+    // Else the update round or the update being installed goes on to it.
+    if (idle)
+        installNextUpdate();
+}
+
+// ---------------------------------------------------------------- site access (#446)
+
+std::string Extensions::SiteAccess::mode() const
+{
+    std::vector<std::string> patterns;
+    for (auto& [origin, expires] : granted)
+        patterns.push_back(origin);
+    return summit::ExtensionSiteAccessMode(requested, patterns);
+}
+
+const Extensions::SiteAccess* Extensions::siteAccess(const std::string& identifier)
+{
+    if (auto it = fSiteAccess.find(identifier); it != fSiteAccess.end())
+        return &it->second;
+    auto* extension = findInstalled(identifier);
+    if (fReady && extension && extension->loaded && !fSiteAccessAsked[identifier])
+        changeSiteAccess(identifier, json::object());
+    return nullptr;
+}
+
+void Extensions::forgetSiteAccess(const std::string& identifier)
+{
+    fSiteAccess.erase(identifier);
+    fSiteAccessAsked.erase(identifier);
+}
+
+// BWebKitContext::SetExtensionHostAccess's request: changes, or {} to ask.
+void Extensions::changeSiteAccess(const std::string& identifier, const json& changes, const std::string& note)
+{
+    if (!fReady || !changes.is_object())
+        return;
+    fSiteAccessAsked[identifier] = true;
+    call({ { "op", "setHostAccess" }, { "extension", identifier }, { "changes", changes.dump() } }, [this, identifier, note](const json& reply) {
+        auto* extension = findInstalled(identifier);
+        if (!extension)
+            return;
+        auto& state = fSiteAccess[identifier];
+        state.userScriptsRequested = std::find(extension->entry.permissions.begin(), extension->entry.permissions.end(), "userScripts")
+            != extension->entry.permissions.end();
+        state.error = note;
+        json answer = Error(reply) ? json() : json::parse(Text(reply, "json"), nullptr, false);
+        if (!answer.is_object())
+            state.error = Error(reply) ? "Its sites could not be changed (" + Describe(reply) + ")." : "Its sites could not be read.";
+        else {
+            state.requested = answer.value("requested", std::vector<std::string>());
+            state.permissions = answer.value("permissions", std::vector<std::string>());
+            state.granted.clear();
+            if (auto granted = answer.find("granted"); granted != answer.end() && granted->is_array()) {
+                for (auto& item : *granted) {
+                    if (item.is_object())
+                        state.granted.emplace_back(item.value("origin", std::string()), item.value("expires", 0.0));
+                }
+            }
+            g_message("Summit: site access of %s: %s, granted %s, permissions %s", identifier.c_str(), state.mode().c_str(),
+                answer.value("granted", json::array()).dump().c_str(), answer.value("permissions", json::array()).dump().c_str());
+        }
+        notifyChanged();
+        if (!fTestSiteAccess.first.empty() && fTestSiteAccess.first == identifier) {
+            std::string text = std::move(fTestSiteAccess.second);
+            fTestSiteAccess.first.clear();
+            if (text == "click" || text == "all" || text == "sites")
+                setSiteAccessMode(identifier, text);
+            else if (text.front() == '{')
+                changeSiteAccess(identifier, json::parse(text, nullptr, false));
+            else
+                allowSite(identifier, text, g_getenv("SUMMIT_TEST_SITE_ACCESS_DAY"));
+        }
+    });
+}
+
+void Extensions::setSiteAccessMode(const std::string& identifier, const std::string& mode)
+{
+    auto it = fSiteAccess.find(identifier);
+    if (it == fSiteAccess.end())
+        return;
+    // As air/OS's Extensions window: every choice starts from no sites.
+    json changes = { { "revokeAll", true } };
+    if (mode == "all") {
+        for (auto& pattern : it->second.requested) {
+            if (pattern.rfind("file:", 0) != 0)
+                changes["grant"].push_back({ { "origin", pattern } });
+        }
+    }
+    changeSiteAccess(identifier, changes, mode == "sites" ? "Add the sites it may read and change." : "");
+}
+
+void Extensions::allowSite(const std::string& identifier, const std::string& site, bool oneDay)
+{
+    auto it = fSiteAccess.find(identifier);
+    if (it == fSiteAccess.end())
+        return;
+    std::string host = site;
+    if (auto scheme = host.find("://"); scheme != std::string::npos)
+        host = host.substr(scheme + 3);
+    host = host.substr(0, host.find_first_of("/:?#"));
+    std::transform(host.begin(), host.end(), host.begin(), [](unsigned char c) { return std::tolower(c); });
+    auto patterns = summit::ExtensionSiteGrantPatterns(it->second.requested, host);
+    if (patterns.empty()) {
+        it->second.error = host.empty() ? "Enter a site, like example.com." : "It does not ask for " + host + ".";
+        notifyChanged();
+        return;
+    }
+    json changes = json::object();
+    // Leaving "all sites" for a list starts the list.
+    if (it->second.mode() == "all")
+        changes["revokeAll"] = true;
+    double expires = oneDay ? (static_cast<double>(time(nullptr)) + 86400) * 1000 : 0;
+    for (auto& pattern : patterns)
+        changes["grant"].push_back({ { "origin", pattern }, { "expires", expires } });
+    changeSiteAccess(identifier, changes);
+}
+
+void Extensions::revokeSite(const std::string& identifier, const std::string& origin)
+{
+    changeSiteAccess(identifier, { { "revoke", json::array({ origin }) } });
+}
+
+void Extensions::setUserScriptsAllowed(const std::string& identifier, bool allowed)
+{
+    changeSiteAccess(identifier, { { allowed ? "grantPermissions" : "revokePermissions", json::array({ "userScripts" }) } });
 }
 
 void Extensions::enforceBlocks()
