@@ -31,5 +31,8 @@ bool FingerprintingProtectionInForce(const Profile& profile, bool privateWindow)
 // "off", "standard" or "aggressive": an extension can turn tracker blocking
 // off, or on at the standard level.
 std::string ContentBlockingInForce(const Profile& profile, bool privateWindow);
+// The engine's WebRTC IP handling policy (0-3, Profile::WebRTCIPPolicyValue)
+// with an extension's privacy.network.webRTCIPHandlingPolicy applied (#339).
+int WebRTCIPPolicyInForce(const Profile& profile, bool privateWindow);
 
 } // namespace summit

@@ -1291,7 +1291,7 @@ public:
             // Tor windows keep tracking prevention and fingerprinting
             // protection on whatever is chosen here (#462).
             // The extensions' view of them (#378); applied in the other contexts with what extensions control.
-            if (hasSavePasswords || hasPreventTracking || hasFingerprinting || hasContentBlocking) GiveExtensionPrivacyDefaults();
+            if (hasSavePasswords || hasPreventTracking || hasFingerprinting || hasContentBlocking || hasWebRTCPolicy) GiveExtensionPrivacyDefaults();
             if (hasPreventTracking || hasFingerprinting || hasBlendIn) ApplyExtensionPrivacy();
             GiveLinkPrivacyChoices();
             if (networkChange) GiveNetworkSettings();
@@ -1538,6 +1538,8 @@ public:
         if (message->what == kExtensionPrivacyChanged) {
             summit::SetExtensionPrivacyValues(message->GetString("regular", ""), message->GetString("private", ""));
             ApplyExtensionPrivacy();
+            // Windows read the WebRTC policy in force again (#339).
+            fShared->Change([](summit::Profile&) -> uint32 { return summit::SharedProfile::kSettingsChanged; });
             SendPreferencesState(); // Which extension controls what (#449).
             return;
         }
