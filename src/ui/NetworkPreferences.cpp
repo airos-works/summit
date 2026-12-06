@@ -115,8 +115,8 @@ NetworkPreferences::NetworkPreferences(BMessenger owner)
             .Add(fPac)
             .AddGroup(B_VERTICAL, 4).SetInsets(20, 0, 0, 0)
                 .Add(fPacURL)
-                .Add(Hint("proxy-pac-hint", "Fetched without a proxy; http://wpad/wpad.dat finds the network's own (WPAD). "
-                    "Summit's own downloads go direct."))
+                .Add(Hint("proxy-pac-hint", "Fetched without a proxy. http://wpad/wpad.dat: the network's own (WPAD). "
+                    "Summit's own downloads ignore it."))
             .End()
             .AddGroup(B_HORIZONTAL, 8).SetInsets(20, 0, 0, 0)
                 .Add(fProxyNote)
