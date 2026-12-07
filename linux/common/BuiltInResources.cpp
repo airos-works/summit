@@ -36,6 +36,10 @@ SUMMIT_INCBIN(summit_lp_query, "link-privacy/query-filter.json")
 SUMMIT_INCBIN(summit_lp_clean, "link-privacy/clean-urls.json")
 SUMMIT_INCBIN(summit_lp_debounce, "link-privacy/debounce.json")
 SUMMIT_INCBIN(summit_lp_summit, "link-privacy/summit-query-filter.json")
+SUMMIT_INCBIN(summit_reader_probe, "reader/Readability-readerable.js")
+SUMMIT_INCBIN(summit_reader_parse, "reader/Readability.js")
+SUMMIT_INCBIN(summit_reader_purify, "reader/purify.js")
+SUMMIT_INCBIN(summit_reader_extract, "reader/extract.js")
 SUMMIT_INCBIN(summit_fp_sites, "fingerprinting/script-sites.txt")
 
 namespace summit::desktop {
@@ -69,6 +73,10 @@ const std::array kResources {
     SUMMIT_RESOURCE(summit_lp_clean, "link-privacy/clean-urls.json"),
     SUMMIT_RESOURCE(summit_lp_debounce, "link-privacy/debounce.json"),
     SUMMIT_RESOURCE(summit_lp_summit, "link-privacy/summit-query-filter.json"),
+    SUMMIT_RESOURCE(summit_reader_probe, "reader/Readability-readerable.js"),
+    SUMMIT_RESOURCE(summit_reader_parse, "reader/Readability.js"),
+    SUMMIT_RESOURCE(summit_reader_purify, "reader/purify.js"),
+    SUMMIT_RESOURCE(summit_reader_extract, "reader/extract.js"),
     SUMMIT_RESOURCE(summit_fp_sites, "fingerprinting/script-sites.txt"),
 };
 

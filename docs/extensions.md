@@ -221,8 +221,11 @@ container on GNOME and KDE (#398). Beyond air/OS's limits:
   `theme`.
 - **Privacy:** the settings air/OS maps to its preferences read
   `not_controllable`.
-- Not yet tested on Linux: `notifications.onClosed` and the interactive
-  `identity.launchWebAuthFlow`.
+- On GNOME and KDE, dismissing a desktop notification fires
+  `notifications.onClosed` with `byUser` set to true. Interactive
+  `identity.launchWebAuthFlow` returns the URL of the extension callback.
+  `tabs.toggleReaderMode` opens an article in Reader view and returns to
+  its source on the next call.
 
 ## Android
 

@@ -159,6 +159,7 @@ public:
     bool preparePage(const std::string& url, bool popup = false);
     // After a page loaded: the store card on an extension's store page.
     void updateStoreOffer(Tab&);
+    void readerPageChanged(Tab&, bool finished);
     // A link of the store card (summit-extension:...); true when it was one.
     bool storeOfferChosen(Tab&, const std::string& url);
     void historyVisited(const std::string& url);
@@ -249,6 +250,8 @@ private:
     void enforceBlocks();
     void notifyDesktop(const std::string& title, const std::string& body);
     void forwardBookmarkEvents(const nlohmann::json& events);
+    void evaluateReader(Tab&, bool extract, std::function<void(const std::string&)> done = {});
+    void reportReader(Tab&, bool available, bool active);
     Tab* tabForPage(uint64_t page) const;
     std::vector<Tab*> tabsNamed(const nlohmann::json& fields, const char* field) const;
     Window* windowById(uint64_t) const;

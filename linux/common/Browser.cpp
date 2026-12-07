@@ -219,7 +219,7 @@ void Window::close(Tab& tab)
     // A tab the person or an extension closed (not its window's last tabs
     // as the window goes): sessions.getRecentlyClosed.
     if (!fPrivate && !fClosing && !fBrowser->fQuitting && !tab.fUrl.empty())
-        fBrowser->recordClosed({ summit::PageRecord { tab.fUrl, tab.fTitle } }, false, *index);
+        fBrowser->recordClosed({ summit::PageRecord { tab.restorableURL(), tab.fTitle } }, false, *index);
     bool wasSelected = fSelected == &tab;
     if (fDelegate) {
         fRemoving = &tab;
@@ -418,6 +418,22 @@ std::string Browser::open(WPEDisplay* display)
     if (const char* disabled = g_getenv("WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS"); disabled && strcmp(disabled, "0"))
         g_warning("Summit: the sandbox is off (WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS): web pages run with your rights");
     fContext = webkit_web_context_new();
+    webkit_web_context_register_uri_scheme(fContext, "summit-reader", [](WebKitURISchemeRequest* request, gpointer data) {
+        auto* view = webkit_uri_scheme_request_get_web_view(request);
+        const char* uri = webkit_uri_scheme_request_get_uri(request);
+        for (const auto& window : static_cast<Browser*>(data)->windows()) {
+            for (const auto& tab : window->tabs()) {
+                if (!view || tab->view() != view || tab->fReaderHTML.empty() || tab->fReaderURL != uri)
+                    continue;
+                g_autoptr(GBytes) bytes = g_bytes_new(tab->fReaderHTML.data(), tab->fReaderHTML.size());
+                g_autoptr(GInputStream) stream = g_memory_input_stream_new_from_bytes(bytes);
+                webkit_uri_scheme_request_finish(request, stream, tab->fReaderHTML.size(), "text/html; charset=utf-8");
+                return;
+            }
+        }
+        g_autoptr(GError) error = g_error_new_literal(G_IO_ERROR, G_IO_ERROR_NOT_FOUND, "The Reader article is no longer available.");
+        webkit_uri_scheme_request_finish_error(request, error);
+    }, this, nullptr);
     // The protections, before the first session and page (#483).
     fProtections = std::make_unique<Protections>(*this);
     fProtections->start(fDataDir / "content-blocker");
@@ -584,7 +600,7 @@ void Browser::saveSession()
         summit::WindowSession session;
         for (auto& tab : window->tabs()) {
             summit::PageRecord page;
-            page.url = tab->url();
+            page.url = tab->restorableURL();
             page.title = tab->title();
             session.tabs.push_back(page);
             if (tab.get() == window->selected())
@@ -646,7 +662,7 @@ void Browser::closeWindow(Window& window)
     if (!window.isPrivate() && !fQuitting && !window.tabs().empty()) {
         std::vector<summit::PageRecord> pages;
         for (auto& tab : window.tabs())
-            pages.push_back({ tab->url(), tab->title() });
+            pages.push_back({ tab->restorableURL(), tab->title() });
         recordClosed(std::move(pages), true, 0);
     }
     if (fExtensions)
@@ -1420,6 +1436,7 @@ void Browser::configurePage(Tab& tab)
         case WEBKIT_LOAD_STARTED:
             tab->fLoading = true;
             tab->fCrashed = false;
+            browser.fExtensions->readerPageChanged(*tab, false);
             tab->fProtections.Clear();
             changes |= CrashedChanged | ProtectionsChanged;
             break;
@@ -1453,6 +1470,7 @@ void Browser::configurePage(Tab& tab)
                     browser.saveSoon();
                 browser.fExtensions->historyVisited(uri);
             }
+            browser.fExtensions->readerPageChanged(*tab, true);
             browser.fExtensions->updateStoreOffer(*tab);
             break;
         }

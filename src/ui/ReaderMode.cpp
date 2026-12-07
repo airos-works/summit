@@ -1,4 +1,5 @@
 #include "ReaderMode.h"
+#include "core/ReaderScripts.h"
 #include <Application.h>
 #include <File.h>
 #include <Resources.h>
@@ -23,24 +24,12 @@ std::string Resource(int32 identifier)
 }
 const std::string& ReaderProbeScript()
 {
-    static const auto source = [] {
-        auto library = Resource(601);
-        return library.empty() ? std::string() : "(() => {\n" + library + R"(
-if (!['http:', 'https:'].includes(location.protocol)
-    || !['text/html', 'application/xhtml+xml'].includes(document.contentType)
-    || document.getElementsByTagName('*').length > 50000) return false;
-return isProbablyReaderable(document);
-})())";
-    }();
+    static const auto source = MakeReaderProbeScript(Resource(601));
     return source;
 }
 const std::string& ReaderExtractScript()
 {
-    static const auto source = [] {
-        auto readability = Resource(602), purify = Resource(603), extract = Resource(604);
-        return readability.empty() || purify.empty() || extract.empty() ? std::string()
-            : readability + "\n;\n" + purify + "\n;\n" + extract;
-    }();
+    static const auto source = MakeReaderExtractScript(Resource(602), Resource(603), Resource(604));
     return source;
 }
 std::string NewReaderURL()

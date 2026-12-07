@@ -17,6 +17,7 @@
 #include "core/ExtensionUpdate.h"
 #include "core/ExtensionUpdateCheck.h"
 #include "core/NetworkSettings.h"
+#include "core/ReaderScripts.h"
 #include "core/StoreOffer.h"
 
 #include <gio/gio.h>
@@ -991,6 +992,74 @@ Window* Extensions::currentWindow() const
             return window.get();
     }
     return nullptr;
+}
+
+void Extensions::reportReader(Tab& tab, bool available, bool active)
+{
+    if (fReady && tab.view())
+        call({ { "op", "setTabReader" }, { "page", std::to_string(pageOf(tab)) }, { "available", available }, { "active", active } });
+}
+
+void Extensions::readerPageChanged(Tab& tab, bool finished)
+{
+    const char* uri = webkit_web_view_get_uri(tab.view());
+    bool readerPage = uri && !tab.fReaderURL.empty() && tab.fReaderURL == uri;
+    if (!finished) {
+        ++tab.fReaderGeneration;
+        reportReader(tab, readerPage, readerPage);
+        return;
+    }
+    if (readerPage) {
+        reportReader(tab, true, true);
+        return;
+    }
+    if (uri && (g_str_has_prefix(uri, "https://") || g_str_has_prefix(uri, "http://")))
+        evaluateReader(tab, false);
+}
+
+void Extensions::evaluateReader(Tab& tab, bool extract, std::function<void(const std::string&)> done)
+{
+    static const auto probe = MakeReaderProbeScript(BuiltInResource("reader/Readability-readerable.js"));
+    static const auto extraction = MakeReaderExtractScript(BuiltInResource("reader/Readability.js"),
+        BuiltInResource("reader/purify.js"), BuiltInResource("reader/extract.js"));
+    struct Request {
+        uint64_t page, generation;
+        bool extract;
+        std::function<void(const std::string&)> done;
+    };
+    const auto& script = extract ? extraction : probe;
+    webkit_web_view_evaluate_javascript(tab.view(), script.c_str(), script.size(), "summit-reader", nullptr, nullptr,
+        [](GObject* object, GAsyncResult* result, gpointer data) {
+            std::unique_ptr<Request> request(static_cast<Request*>(data));
+            auto* view = WEBKIT_WEB_VIEW(object);
+            g_autoptr(JSCValue) value = webkit_web_view_evaluate_javascript_finish(view, result, nullptr);
+            if (!sInstance)
+                return;
+            auto* tab = sInstance->tabForPage(request->page);
+            if (!tab || tab->view() != view || tab->fReaderGeneration != request->generation) {
+                if (request->done)
+                    request->done("The article changed while entering Reader view.");
+                return;
+            }
+            if (!request->extract) {
+                sInstance->reportReader(*tab, value && jsc_value_is_boolean(value) && jsc_value_to_boolean(value), false);
+                return;
+            }
+            g_autofree char* text = value && jsc_value_is_string(value) ? jsc_value_to_string(value) : nullptr;
+            const char* uri = webkit_web_view_get_uri(view);
+            auto article = text && strlen(text) <= 4000000 ? json::parse(text, nullptr, false) : json();
+            auto html = article.is_object() ? Text(article, "html") : std::string();
+            if (!uri || html.empty() || html.size() > 3500000 || Text(article, "url") != uri) {
+                request->done("The page has no article for Reader view.");
+                return;
+            }
+            g_autofree char* uuid = g_uuid_string_random();
+            tab->fReaderSource = uri;
+            tab->fReaderURL = std::string("summit-reader://") + uuid + "/";
+            tab->fReaderHTML = std::move(html);
+            webkit_web_view_load_uri(view, tab->fReaderURL.c_str());
+            request->done({});
+        }, new Request { pageOf(tab), tab.fReaderGeneration, extract, std::move(done) });
 }
 
 void Extensions::syncTabsSoon()
@@ -2392,7 +2461,20 @@ void Extensions::browserCommand(const json& fields)
         respond("B_OK");
         return;
     case command::SetReader:
-        respond("B_NOT_SUPPORTED", { }, "Summit for Linux has no Reader view.");
+        if (!tab || !tab->view()) {
+            respond("B_ENTRY_NOT_FOUND", {}, "The tab is not open.");
+            return;
+        }
+        if (Bool(fields, "active")) {
+            evaluateReader(*tab, true, [this, identifier](const std::string& error) {
+                call({ { "op", "respond" }, { "identifier", identifier }, { "status", error.empty() ? "B_OK" : "B_NOT_ALLOWED" }, { "error", error } });
+            });
+        } else if (!tab->fReaderSource.empty()) {
+            auto source = tab->fReaderSource;
+            fBrowser.navigate(*tab, source);
+            respond("B_OK");
+        } else
+            respond("B_NOT_ALLOWED", {}, "The tab has no original article.");
         return;
     case command::Sidebar:
         respond("B_NOT_SUPPORTED", { }, "Summit for Linux has no sidebar.");

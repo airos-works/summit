@@ -128,6 +128,9 @@ private:
     std::string fReportedDiscarded;
     // The page the engine was last told is pinned (0: none).
     uint64_t fReportedPinned = 0;
+    uint64_t fReaderGeneration = 0;
+    std::string fReaderSource, fReaderURL, fReaderHTML;
+    const std::string& restorableURL() const { return !fReaderURL.empty() && fUrl == fReaderURL ? fReaderSource : fUrl; }
     bool fExtensionPage = false;
     bool fStoreOfferShown = false;
     std::string fStoreOfferDismissed;

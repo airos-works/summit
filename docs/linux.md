@@ -232,7 +232,10 @@ messages.
   desktop notification says so, and the extension list offers *Update*, which
   installs it with its new access. The Extensions dialog's *Check for Updates*
   looks now.
-- Refused with an error: Reader view, tab groups, the sidebar, devtools
+- Extensions can open a readable article with `tabs.toggleReaderMode`.
+  GNOME and KDE use the same article extraction and sanitization as air/OS.
+  Toggling again returns to the original page.
+- Refused with an error: tab groups, the sidebar, devtools
   panels and containers (`contextualIdentities`): Summit for Linux has none of
   these.
 
