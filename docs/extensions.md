@@ -163,7 +163,9 @@ record says more):
 
 - **Capture:** `tabCapture` and `desktopCapture` refuse ("Capturing a tab is not
   supported in Summit yet"); `captureVisibleTab`, Firefox's `captureTab` and
-  `pageCapture.saveAsMHTML` work.
+  `pageCapture.saveAsMHTML` work. A `getUserMedia()` request with a Chrome tab or
+  desktop stream selector requires a selected browser stream. Summit rejects
+  an unavailable stream before opening the camera or microphone picker.
 - **Never-firing events and stubs:** `notifications.onPermissionLevelChanged`
   and `onShowSettings`, `bookmarks.onChildrenReordered`,
   `identity.onSignInChanged`, the `system.storage` attach/detach events and

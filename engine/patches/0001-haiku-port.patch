@@ -6988,7 +6988,7 @@ index dd7e7a0b813f5c3d26f5b12d8a938a1ab1aaadc4..518fae3419cff271a8f74de860fce613
  
  std::optional<MemoryPressureHandler::ReliefLogger::MemoryUsage> MemoryPressureHandler::ReliefLogger::platformMemoryUsage()
 diff --git a/Source/WebCore/CMakeLists.txt b/Source/WebCore/CMakeLists.txt
-index af458103109f135b58daec5e9a8299f8844a3651..cf0eac89463e403dce9801cb7b838930622f1297 100644
+index af458103109f135b58daec5e9a8299f8844a3651..fc0997d114d46ba8904dfc760418bd0f3b992574 100644
 --- a/Source/WebCore/CMakeLists.txt
 +++ b/Source/WebCore/CMakeLists.txt
 @@ -68,6 +68,7 @@ set(WebCore_PRIVATE_INCLUDE_DIRECTORIES
@@ -7194,7 +7194,17 @@ index af458103109f135b58daec5e9a8299f8844a3651..cf0eac89463e403dce9801cb7b838930
  set(WebCore_IDL_FILES
      ${WebCore_NON_SVG_IDL_FILES}
      ${WebCore_SVG_IDL_FILES}
-@@ -3337,6 +3418,19 @@ list(APPEND WebCore_SOURCES ${WebCore_DERIVED_SOURCES_DIR}/Namespace.cpp)
+@@ -3113,6 +3194,9 @@ if (WebCore_USER_AGENT_SCRIPTS)
+ endif ()
+ 
+ set(FEATURE_DEFINES_JAVASCRIPT "LANGUAGE_JAVASCRIPT ${FEATURE_DEFINES_WITH_SPACE_SEPARATOR}")
++if (USE_SUMMIT)
++    string(APPEND FEATURE_DEFINES_JAVASCRIPT " USE_SUMMIT")
++endif ()
+ 
+ set(SETTINGS_TEMPLATES
+     ${WEBCORE_DIR}/Scripts/SettingsTemplates/InternalSettingsGenerated.cpp.erb
+@@ -3337,6 +3421,19 @@ list(APPEND WebCore_SOURCES ${WebCore_DERIVED_SOURCES_DIR}/Namespace.cpp)
  
  WEBKIT_COMPUTE_SOURCES(WebCore)
  
@@ -7214,7 +7224,7 @@ index af458103109f135b58daec5e9a8299f8844a3651..cf0eac89463e403dce9801cb7b838930
  WEBKIT_DEFINE_SUBTARGET_WITH_PREFIX(WebCore WebCoreJSBindings
      PREFIX WebCoreJSBindingsPrefix.h
      PREFIX_LANGUAGES CXX
-@@ -3367,6 +3461,7 @@ WEBKIT_DEFINE_SUBTARGET_WITH_PREFIX(WebCore WebCoreAVFoundation
+@@ -3367,6 +3464,7 @@ WEBKIT_DEFINE_SUBTARGET_WITH_PREFIX(WebCore WebCoreAVFoundation
  WEBKIT_ADD_PREFIX_HEADER(WebCore WebCorePrefix.h PREFIX_LANGUAGES CXX OBJCXX)
  
  list(APPEND WebCore_PRIVATE_FRAMEWORK_HEADERS
@@ -14328,10 +14338,31 @@ index a04ed5c130a331fd13d39ed966874d5a9c78d87a..f62d8193c55e84c801c2023fdb566d54
  
  #if !RELEASE_LOG_DISABLED
 diff --git a/Source/WebCore/Modules/mediastream/MediaDevices.cpp b/Source/WebCore/Modules/mediastream/MediaDevices.cpp
-index c2797a98dd9afd5e499afde716a726aa61f76891..2e2e3618e1bd31f28d00085bbe3efe7cf96da4b5 100644
+index c2797a98dd9afd5e499afde716a726aa61f76891..71d0284d261d1233a2d11157b25a1b258a29e71a 100644
 --- a/Source/WebCore/Modules/mediastream/MediaDevices.cpp
 +++ b/Source/WebCore/Modules/mediastream/MediaDevices.cpp
-@@ -315,7 +315,20 @@ void MediaDevices::getDisplayMedia(DisplayMediaStreamConstraints&& constraints,
+@@ -165,6 +165,20 @@ void MediaDevices::getUserMedia(StreamConstraints&& constraints, Promise&& promi
+         return;
+     }
+ 
++#if USE(SUMMIT)
++    // A browser capture selector names a tab or desktop stream. Until a
++    // selected stream is available, never send it to camera/microphone selection.
++    auto requestsBrowserCapture = [](const Variant<bool, MediaTrackConstraints>& track) {
++        auto* constraints = std::get_if<MediaTrackConstraints>(&track);
++        return constraints && constraints->mandatory
++            && (!constraints->mandatory->chromeMediaSource.isNull() || !constraints->mandatory->chromeMediaSourceId.isNull());
++    };
++    if (requestsBrowserCapture(constraints.audio) || requestsBrowserCapture(constraints.video)) {
++        promise.reject(Exception { ExceptionCode::NotAllowedError, "No selected browser capture stream is available."_s });
++        return;
++    }
++#endif
++
+ #if USE(AUDIO_SESSION)
+     if (audioConstraints.isValid) {
+         auto categoryOverride = AudioSession::singleton().categoryOverride();
+@@ -315,7 +329,20 @@ void MediaDevices::getDisplayMedia(DisplayMediaStreamConstraints&& constraints,
          return;
      }
  
@@ -14376,6 +14407,57 @@ index e68fb19a6dbdba739ebc64e4332bd0b977f59c19..e13d4a5cdf47415f11e20dc3a8bc2c7e
      case CaptureDevice::DeviceType::Speaker:
      case CaptureDevice::DeviceType::Unknown:
          ASSERT_NOT_REACHED();
+diff --git a/Source/WebCore/Modules/mediastream/MediaTrackConstraints.h b/Source/WebCore/Modules/mediastream/MediaTrackConstraints.h
+index a7763cddb7a51a79e8cacea03922ce3cda0cb11d..be8ee0599974a28bed8afe0f9aa90a56be0b0261 100644
+--- a/Source/WebCore/Modules/mediastream/MediaTrackConstraints.h
++++ b/Source/WebCore/Modules/mediastream/MediaTrackConstraints.h
+@@ -83,8 +83,18 @@ struct MediaTrackConstraintSet {
+     std::optional<ConstrainBoolean> powerEfficient;
+ };
+ 
++#if USE(SUMMIT)
++struct ChromeMediaSourceConstraints {
++    String chromeMediaSource;
++    String chromeMediaSourceId;
++};
++#endif
++
+ struct MediaTrackConstraints : MediaTrackConstraintSet {
+     std::optional<Vector<MediaTrackConstraintSet>> advanced;
++#if USE(SUMMIT)
++    std::optional<ChromeMediaSourceConstraints> mandatory;
++#endif
+ };
+ 
+ MediaConstraints createMediaConstraints(const MediaTrackConstraints&);
+diff --git a/Source/WebCore/Modules/mediastream/MediaTrackConstraints.idl b/Source/WebCore/Modules/mediastream/MediaTrackConstraints.idl
+index 5d935c5a13416b1d042d737ec4c9728e095ffec6..1ff5a724b655c84a6d65d5ef5a38927e47d40210 100644
+--- a/Source/WebCore/Modules/mediastream/MediaTrackConstraints.idl
++++ b/Source/WebCore/Modules/mediastream/MediaTrackConstraints.idl
+@@ -29,8 +29,23 @@
+     JSGenerateToNativeObject,
+ ] dictionary MediaTrackConstraints : MediaTrackConstraintSet {
+     sequence<MediaTrackConstraintSet> advanced;
++#if defined(USE_SUMMIT) && USE_SUMMIT
++    ChromeMediaSourceConstraints mandatory;
++#endif
+ };
+ 
++#if defined(USE_SUMMIT) && USE_SUMMIT
++[
++    Conditional=MEDIA_STREAM,
++    JSGenerateToJSObject,
++    JSGenerateToNativeObject,
++    ImplementedAs=ChromeMediaSourceConstraints,
++] dictionary ChromeMediaSourceConstraints {
++    DOMString chromeMediaSource;
++    DOMString chromeMediaSourceId;
++};
++#endif
++
+ // https://w3c.github.io/mediacapture-main/#dom-mediatrackconstraintset
+ [
+     Conditional=MEDIA_STREAM,
 diff --git a/Source/WebCore/Modules/mediastream/PeerConnectionBackend.cpp b/Source/WebCore/Modules/mediastream/PeerConnectionBackend.cpp
 index 65640bf1ffd504bf19cc51155b6e23c9cf9b6d6d..6e718974f44549671f1964c3d264d02562397968 100644
 --- a/Source/WebCore/Modules/mediastream/PeerConnectionBackend.cpp
