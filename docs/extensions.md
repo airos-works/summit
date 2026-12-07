@@ -235,7 +235,15 @@ record says more):
   The install prompt names the page, and an update that adds or changes it needs
   approval. Opening a link directly keeps the usual link-opening behavior.
   Disabling all startup-page extensions restores the usual startup behavior.
-- **Content scripts and manifest:** no `commands.global` (Haiku has no global hotkeys), `incognito: split`,
+- **Private browsing.** A package declaring `"incognito": "split"` runs in
+  normal windows. Summit keeps it out of private windows while separate
+  extension backgrounds are unavailable. An update from `spanning` to
+  `split` clears the previous private-window grant. Firefox uses the same
+  fallback. Firefox packages read `not_allowed` from `runtime.getManifest()` for
+  a split request and `spanning` when the key is omitted. Chrome starts a separate private extension process for split
+  mode. [Firefox manifest reference](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/manifest.json/incognito)
+  [Chrome manifest reference](https://developer.chrome.com/docs/extensions/reference/manifest/incognito)
+- **Content scripts and manifest:** no `commands.global` (Haiku has no global hotkeys)
   or Firefox's MV2 `user_scripts`.
 - Chrome and Summit ignore the MV3 manifest field `content_security_policy.isolated_world`.
   On Chrome for Testing 149.0.7827.55 and Summit on the X399, a packaged

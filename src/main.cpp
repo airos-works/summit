@@ -4608,6 +4608,7 @@ private:
             item.AddBool("loaded", entry.loaded);
             item.AddBool("installed", entry.installed);
             item.AddBool("private", entry.installation.allowPrivateBrowsing);
+            item.AddBool("private_restricted", entry.installation.restrictPrivateBrowsing.value_or(false));
             item.AddString("base_url", entry.baseURL.c_str());
             item.AddString("source", entry.installation.source.c_str());
             item.AddBool("auto_update", entry.installation.autoUpdate);

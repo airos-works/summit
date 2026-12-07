@@ -678,6 +678,7 @@ void BrowserWindow::fillExtensionsList()
         auto* privateRow = adw_switch_row_new();
         adw_preferences_row_set_title(ADW_PREFERENCES_ROW(privateRow), "Run in private windows");
         adw_switch_row_set_active(ADW_SWITCH_ROW(privateRow), extension.entry.allowPrivateBrowsing);
+        gtk_widget_set_sensitive(privateRow, !extension.entry.restrictPrivateBrowsing.value_or(false));
         g_object_set_data_full(G_OBJECT(privateRow), kExtensionKey, g_strdup(extension.identifier.c_str()), g_free);
         g_signal_connect(privateRow, "notify::active", G_CALLBACK(+[](AdwSwitchRow* row, GParamSpec*, gpointer) {
             std::string identifier = static_cast<const char*>(g_object_get_data(G_OBJECT(row), kExtensionKey));

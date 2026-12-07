@@ -258,6 +258,7 @@ void ExtensionInstaller::Approve(uint64 generation, bool allowFiles, bool allowP
     fDraft->ready = false;
     fDraft->entry.allowFileURLs = allowFiles;
     fDraft->entry.allowPrivateBrowsing = allowPrivate;
+    fDraft->entry.ReadPrivateBrowsingMode(fDraft->package->Path());
     BWebKitExtensionLoadOptions options;
     options.uniqueIdentifier = fDraft->entry.identifier;
     options.expectedFingerprint = fDraft->entry.fingerprint;
@@ -275,7 +276,7 @@ void ExtensionInstaller::Approve(uint64 generation, bool allowFiles, bool allowP
     for (const auto& origin : fDraft->origins)
         if (allowFiles || origin.compare(0, 5, "file:") != 0) options.origins.push_back(origin);
     options.allowFileURLs = allowFiles;
-    options.allowPrivateBrowsing = allowPrivate;
+    options.allowPrivateBrowsing = fDraft->entry.allowPrivateBrowsing;
     options.unpacked = fDraft->entry.unpacked;
     Await(B_WEBKIT_EXTENSION_LOADED);
     fStatus = "Installing extension…";

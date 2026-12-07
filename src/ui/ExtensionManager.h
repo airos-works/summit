@@ -78,7 +78,6 @@ private:
     std::string fDraftName, fDraftBody, fStatusText;
     // Icons of the listed extensions, by identifier and package.
     std::map<std::string, std::shared_ptr<BBitmap>> fIcons;
-    std::map<std::string, std::string> fIncognito;
     // An extension to select once the list has it (Manage Extension).
     std::string fSelect;
     uint64 fGeneration = 0;

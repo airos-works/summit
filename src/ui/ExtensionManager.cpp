@@ -66,6 +66,7 @@ public:
         entry.FindBool("installed", &installed);
         entry.FindBool("pinned", &pinned);
         entry.FindBool("private", &privateBrowsing);
+        entry.FindBool("private_restricted", &privateNotAllowed);
         entry.FindBool("auto_update", &autoUpdate);
         entry.FindBool("update_waiting", &updateWaiting);
         entry.FindInt64("updated", &updated);
@@ -327,7 +328,6 @@ void ExtensionManager::Apply(const BMessage& state)
     BMessage entry;
     int32 selection = -1;
     std::map<std::string, std::shared_ptr<BBitmap>> icons;
-    std::map<std::string, std::string> incognitoModes;
     for (int32 i = 0; state.FindMessage("entry", i, &entry) == B_OK; ++i) {
         auto* item = new Item(entry);
         // Icons are read from the package once (until it is replaced).
@@ -335,11 +335,6 @@ void ExtensionManager::Apply(const BMessage& state)
         auto known = fIcons.find(key);
         item->icon = known != fIcons.end() ? known->second : LoadIcon(item->package);
         icons[key] = item->icon;
-        // "incognito": "not_allowed" (Multi-Account Containers) never runs in private windows.
-        auto incognito = fIncognito.find(key);
-        item->privateNotAllowed = (incognito != fIncognito.end() ? incognito->second
-            : summit::ExtensionManifestString(item->package, "incognito")) == "not_allowed";
-        incognitoModes[key] = item->privateNotAllowed ? "not_allowed" : "";
         fList->AddItem(item);
         if (item->identifier == identifier) selection = i;
     }
@@ -355,7 +350,6 @@ void ExtensionManager::Apply(const BMessage& state)
         if (!loaded) CloseOptions();
     }
     fIcons = std::move(icons);
-    fIncognito = std::move(incognitoModes);
     // Manage Extension on a store page asked for this one.
     bool chosen = false;
     if (!fSelect.empty())

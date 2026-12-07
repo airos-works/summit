@@ -478,7 +478,7 @@ void BrowserWindow::showExtensions()
     connect(m_extensionsList, &QListWidget::currentItemChanged, remove, [remove, inPrivate, update, dialog](QListWidgetItem* item) {
         bool chosen = item && !item->data(Qt::UserRole).toString().isEmpty();
         remove->setEnabled(chosen);
-        inPrivate->setEnabled(chosen);
+        inPrivate->setEnabled(chosen && !item->data(Qt::UserRole + 3).toBool());
         std::string identifier = chosen ? item->data(Qt::UserRole).toString().toStdString() : std::string();
         update->setEnabled(chosen && browser().extensions().waitingUpdate(identifier));
         FillSiteAccess(dialog, identifier);
@@ -622,6 +622,7 @@ void BrowserWindow::fillExtensionsList()
         item->setData(Qt::UserRole, qt(extension.identifier));
         item->setData(Qt::UserRole + 1, qt(extension.name));
         item->setData(Qt::UserRole + 2, extension.entry.allowPrivateBrowsing);
+        item->setData(Qt::UserRole + 3, extension.entry.restrictPrivateBrowsing.value_or(false));
         if (!current.isEmpty() && current == qt(extension.identifier))
             m_extensionsList->setCurrentItem(item);
     }

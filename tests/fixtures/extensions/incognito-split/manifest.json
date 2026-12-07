@@ -1,0 +1,8 @@
+{
+  "manifest_version": 2,
+  "name": "Private window isolation fixture",
+  "version": "1.0",
+  "browser_specific_settings": { "gecko": { "id": "split-mode@summit.test" } },
+  "incognito": "split",
+  "background": { "scripts": ["background.js"] }
+}

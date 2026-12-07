@@ -51,6 +51,41 @@ int main()
     CHECK(fs::exists(staged->Path()));
     InstalledExtension entry { "fixture@example.test", "Native extension — 测试", "1.2.3", std::string(64, 'a'), "", true, true, false };
     {
+        const auto source = root / "private-extension";
+        const auto directory = root / "Private";
+        fs::create_directory(source);
+        ExtensionCatalog privateCatalog(directory);
+        put(source / "manifest.json", R"({"incognito":"spanning"})");
+        auto package = privateCatalog.Stage(source, error);
+        auto granted = entry;
+        granted.allowPrivateBrowsing = true;
+        CHECK(package && privateCatalog.Install(*package, granted, error));
+        std::vector<InstalledExtension> restored;
+        CHECK(privateCatalog.Load(restored, error) && restored.at(0).allowPrivateBrowsing);
+
+        // An update can withdraw a previously granted private-window capability.
+        for (const auto* mode : { "split", "not_allowed" }) {
+            put(source / "manifest.json", nlohmann::json({{"incognito", mode}}).dump());
+            auto update = privateCatalog.Stage(source, error);
+            CHECK(update && privateCatalog.Replace(*update, granted, error));
+            CHECK(privateCatalog.Load(restored, error) && !restored.at(0).allowPrivateBrowsing);
+            CHECK(!privateCatalog.SetAllowPrivateBrowsing(entry.identifier, true, error));
+            CHECK(privateCatalog.SetAllowPrivateBrowsing(entry.identifier, false, error));
+
+            auto legacy = nlohmann::json::parse(read(directory / "catalog.json"));
+            legacy["extensions"][0].erase("restrict_private_browsing");
+            legacy["extensions"][0]["allow_private_browsing"] = true;
+            put(directory / "catalog.json", legacy.dump());
+            CHECK(privateCatalog.Load(restored, error) && !restored.at(0).allowPrivateBrowsing);
+        }
+        put(source / "manifest.json", "{}");
+        auto update = privateCatalog.Stage(source, error);
+        CHECK(update && privateCatalog.Replace(*update, restored.at(0), error));
+        CHECK(privateCatalog.Load(restored, error) && !restored.at(0).allowPrivateBrowsing);
+        CHECK(privateCatalog.SetAllowPrivateBrowsing(entry.identifier, true, error));
+        CHECK(privateCatalog.Load(restored, error) && restored.at(0).allowPrivateBrowsing);
+    }
+    {
         ExtensionCatalog startup(root / "Startup");
         const auto package = root / "provider";
         fs::create_directory(package);

@@ -152,6 +152,14 @@ StagedExtensionPackage::~StagedExtensionPackage()
 ExtensionCatalog::ExtensionCatalog(fs::path root)
     : fRoot(fs::absolute(std::move(root)).lexically_normal()) { }
 
+void InstalledExtension::ReadPrivateBrowsingMode(const fs::path& packagePath)
+{
+    const auto mode = ExtensionManifestString(packagePath, "incognito");
+    restrictPrivateBrowsing = mode == "not_allowed" || mode == "split";
+    if (*restrictPrivateBrowsing)
+        allowPrivateBrowsing = false;
+}
+
 bool ExtensionCatalog::Load(std::vector<InstalledExtension>& result, std::string& error) const
 {
     error.clear();
@@ -221,6 +229,12 @@ bool ExtensionCatalog::Load(std::vector<InstalledExtension>& result, std::string
             entry.blockReason = item.value("block_reason", "");
             entry.blockOverridden = item.value("block_overridden", false);
             validate(entry);
+            if (item.contains("restrict_private_browsing")) {
+                entry.restrictPrivateBrowsing = item.at("restrict_private_browsing").get<bool>();
+                if (*entry.restrictPrivateBrowsing)
+                    entry.allowPrivateBrowsing = false;
+            } else
+                entry.ReadPrivateBrowsingMode(PackagePath(entry));
             if (!identities.insert(entry.identifier).second || !packages.insert(entry.package).second
                 || !orders.insert(entry.installationOrder).second)
                 throw std::runtime_error("Duplicate extension catalog entry");
@@ -263,6 +277,7 @@ bool ExtensionCatalog::Save(const std::vector<InstalledExtension>& entries, std:
                 {"permissions", entry.permissions}, {"origins", entry.origins}, {"uninstall_url", entry.uninstallURL}, {"unpacked", entry.unpacked},
                 {"block_reason", entry.blockReason}, {"block_overridden", entry.blockOverridden}});
             if (entry.declaresStartupPage.has_value()) items.back()["declares_startup_page"] = *entry.declaresStartupPage;
+            if (entry.restrictPrivateBrowsing.has_value()) items.back()["restrict_private_browsing"] = *entry.restrictPrivateBrowsing;
         }
         auto data = json{{"format", 1}, {"extensions", std::move(items)}}.dump(2);
         if (data.size() > catalogLimit) throw std::runtime_error("Extension catalog is too large");
@@ -359,6 +374,7 @@ bool ExtensionCatalog::Install(StagedExtensionPackage& staged, InstalledExtensio
             throw std::runtime_error("Prepared import no longer exists");
         entry.package = staged.fDirectory.filename().string();
         entry.declaresStartupPage = declaresStartupPage(staged.Path());
+        entry.ReadPrivateBrowsingMode(staged.Path());
         validate(entry);
         std::vector<InstalledExtension> entries;
         if (!Load(entries, error)) return false;
@@ -393,6 +409,10 @@ bool ExtensionCatalog::SetAllowPrivateBrowsing(const std::string& identifier, bo
     if (!Load(entries, error)) return false;
     auto found = std::find_if(entries.begin(), entries.end(), [&](const auto& entry) { return entry.identifier == identifier; });
     if (found == entries.end()) { error = "Extension is not installed"; return false; }
+    if (allowed && found->restrictPrivateBrowsing.value_or(false)) {
+        error = "This extension cannot share its normal background with private windows";
+        return false;
+    }
     found->allowPrivateBrowsing = allowed;
     return Save(entries, error);
 }
@@ -435,6 +455,7 @@ bool ExtensionCatalog::Replace(StagedExtensionPackage& staged, const InstalledEx
         auto replacement = entry;
         replacement.package = staged.fDirectory.filename().string();
         replacement.declaresStartupPage = declaresStartupPage(staged.Path());
+        replacement.ReadPrivateBrowsingMode(staged.Path());
         replacement.installationOrder = found->installationOrder;
         if (replacement.package == found->package) throw std::runtime_error("The update is the installed package");
         *found = std::move(replacement);

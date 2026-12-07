@@ -310,6 +310,7 @@ void ExtensionController::CommitUpdate(const BMessage& loaded)
     record.name = fUpdate->name;
     record.version = fUpdate->version;
     record.fingerprint = fUpdate->fingerprint;
+    record.ReadPrivateBrowsingMode(fUpdate->package->Path());
     record.source = fUpdate->source.empty() ? record.source : fUpdate->source;
     record.updateURL = fUpdate->updateURL;
     record.permissions = fUpdate->permissions;
