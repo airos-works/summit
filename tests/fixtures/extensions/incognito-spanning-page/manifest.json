@@ -1,0 +1,8 @@
+{
+  "manifest_version": 2,
+  "name": "Private package tabs fixture",
+  "version": "1.0",
+  "browser_specific_settings": { "gecko": { "id": "private-page@summit.test" } },
+  "incognito": "spanning",
+  "permissions": ["storage"]
+}

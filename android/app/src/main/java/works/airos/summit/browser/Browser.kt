@@ -505,16 +505,17 @@ class Browser private constructor(private val appContext: Context) {
 
   private fun createPage(tab: Tab): WebPage {
     // An extension's own page (its popup or options in a tab) gets that
-    // extension's configuration; private tabs' pages never do.
+    // extension's configuration in the tab's own session.
     val openerCommand = tab.openerCommand
     tab.openerCommand = ""
-    tab.extensionPage = extensions.preparePage(if (tab.private) "" else tab.url, openerCommand = openerCommand)
+    val context = contextFor(tab.private, tab.tor)
+    tab.extensionPage = extensions.preparePage(if (tab.tor) "" else tab.url, openerCommand = openerCommand, privateTab = tab.private)
     // The placeholder is a normal page: an extension's page needs one made for it.
     val placeholder = tab.placeholder
     tab.placeholder = null
     val page = if (placeholder != null && !tab.extensionPage) placeholder else {
       placeholder?.destroy()
-      WebPage(contextFor(tab.private, tab.tor))
+      WebPage(context)
     }
     configure(tab, page)
     tab.pageCreated = SystemClock.uptimeMillis()

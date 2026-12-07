@@ -253,6 +253,12 @@ record says more):
   access was granted and used private DOM local storage for it. On GNOME and
   KDE, Summit refuses private package tabs for both families. [Firefox manifest reference](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/manifest.json/incognito)
   [Chrome manifest reference](https://developer.chrome.com/docs/extensions/reference/manifest/incognito)
+  With private access enabled, a Firefox spanning extension can open its own
+  page in a private tab. The page reports `extension.inIncognitoContext` as
+  true. Its `localStorage` belongs to the private session and its
+  `storage.local` belongs to the extension. Revoking access closes its open
+  private package pages. On Android the switch is **Allow in private tabs**
+  in the extension’s settings.
 - Firefox Manifest V2 packages can register user scripts after the user enables
   **Allow user scripts** and grants access to the matching sites. Closing the
   registering document releases its scripts. See [user scripts](webextensions-userscripts.md).

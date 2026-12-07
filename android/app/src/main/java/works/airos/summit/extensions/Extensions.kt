@@ -30,6 +30,8 @@ object ExtensionsNative {
   @JvmStatic external fun initialize(session: Long, storage: String, catalogDirectory: String): Boolean
   @JvmStatic external fun request(json: String): String
   @JvmStatic external fun pageId(webView: Long): Long
+  @JvmStatic external fun attachPrivateSession(session: Long)
+  @JvmStatic external fun setPrivateAccess(identifier: String, allowed: Boolean): String
   @JvmStatic external fun catalog(): String
   @JvmStatic external fun stage(source: String): String
   @JvmStatic external fun installStaged(entry: String): String
@@ -118,6 +120,7 @@ class Extensions(private val context: Context, private val browser: Browser) {
 
   /** An installed extension, as the catalog records it, and whether it runs. */
   class Installed(val identifier: String, val name: String, val version: String, val path: String, val entry: JSONObject) {
+    var allowPrivateBrowsing by mutableStateOf(entry.optBoolean("allowPrivateBrowsing"))
     var startupURL = ""
     var loaded by mutableStateOf(false)
     var error by mutableStateOf<String?>(null)
@@ -274,6 +277,7 @@ class Extensions(private val context: Context, private val browser: Browser) {
     val catalog = File(context.filesDir, "extensions/catalog").apply { mkdirs() }
     ready = ExtensionsNative.initialize(sessionHandle, storage.absolutePath, catalog.absolutePath)
     if (!ready) return
+    if (privateSession != 0L) ExtensionsNative.attachPrivateSession(privateSession)
     watchScreenLock()
     // Pages' own downloads in chrome.downloads, and downloads.setUiOptions.
     browser.downloads.onPageDownload = { event, item -> pageDownload(event, item) }
@@ -766,8 +770,8 @@ class Extensions(private val context: Context, private val browser: Browser) {
    * Names the URL the next page made will show (see SummitExtensionsWPE's
    * "pageFor"); true when it is an extension's page, made for that extension.
    */
-  fun preparePage(url: String, popup: Boolean = false, openerCommand: String = ""): Boolean =
-    ready && call(JSONObject().put("op", "pageFor").put("url", url).put("purpose", if (popup) "popup" else "tab").put("windowCommand", openerCommand))
+  fun preparePage(url: String, popup: Boolean = false, openerCommand: String = "", privateTab: Boolean = false): Boolean =
+    ready && call(JSONObject().put("op", "pageFor").put("url", url).put("purpose", if (popup) "popup" else "tab").put("private", privateTab).put("windowCommand", openerCommand))
       .optString("extension").isNotEmpty()
 
   class Options(val extension: String, val title: String, val url: String, val page: WebPage) {
@@ -890,6 +894,7 @@ class Extensions(private val context: Context, private val browser: Browser) {
   /** The private tabs' session was made (0: it ended): it gets the proxy an extension set for private browsing. */
   fun privateSessionCreated(sessionHandle: Long) {
     privateSession = sessionHandle
+    if (ready) ExtensionsNative.attachPrivateSession(sessionHandle)
     if (sessionHandle != 0L) applyProxy(sessionHandle, proxyPrivate, "")
   }
 
@@ -1013,6 +1018,21 @@ class Extensions(private val context: Context, private val browser: Browser) {
   }
 
   fun revokeSite(identifier: String, origin: String) = changeSiteAccess(identifier, JSONObject().put("revoke", JSONArray().put(origin)))
+
+  fun setPrivateAccess(extension: Installed, allowed: Boolean) {
+    val error = ExtensionsNative.setPrivateAccess(extension.identifier, allowed)
+    if (error.isNotEmpty()) {
+      status = error
+      return
+    }
+    extension.allowPrivateBrowsing = allowed
+    extension.entry.put("allowPrivateBrowsing", allowed)
+    if (extension.loaded) {
+      call(JSONObject().put("op", "setPrivateAccess").put("extension", extension.identifier).put("allowed", allowed))
+      syncTabs()
+      refreshActions()
+    }
+  }
 
   fun setUserScriptsAllowed(identifier: String, allowed: Boolean) =
     changeSiteAccess(identifier, JSONObject().put(if (allowed) "grantPermissions" else "revokePermissions", JSONArray().put("userScripts")))

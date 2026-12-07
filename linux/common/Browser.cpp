@@ -758,7 +758,7 @@ void Browser::navigate(Tab& tab, const std::string& url)
         return;
     // Whether url is an extension's page (asked, then forgotten: the page is
     // made below, if at all).
-    bool extensionPage = !tab.fPrivate && fExtensions && fExtensions->preparePage(url);
+    bool extensionPage = fExtensions && fExtensions->preparePage(url, false, 0, tab.fPrivate);
     if (extensionPage)
         fExtensions->preparePage(std::string());
     tab.fUrl = url;
@@ -936,10 +936,12 @@ void Browser::createPage(Tab& tab, WebKitWebView* related)
         tab.fExtensionPage = false;
     } else {
         // An extension's own page (its options in a tab) gets that
-        // extension's configuration; private tabs' pages never do. A web page
+        // extension's configuration in the window's own session. A web page
         // takes over the tab's placeholder, so extensions keep seeing one page.
         const auto openerCommand = std::exchange(tab.fOpenerCommand, 0);
-        tab.fExtensionPage = fExtensions && fExtensions->preparePage(tab.fPrivate ? std::string() : tab.fUrl, false, openerCommand);
+        if (tab.fPrivate)
+            session(true);
+        tab.fExtensionPage = fExtensions && fExtensions->preparePage(tab.fUrl, false, openerCommand, tab.fPrivate);
         if (tab.fPlaceholder && !tab.fExtensionPage)
             view = std::exchange(tab.fPlaceholder, nullptr);
         else {
