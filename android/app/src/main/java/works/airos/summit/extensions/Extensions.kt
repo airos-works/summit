@@ -101,8 +101,6 @@ class Extensions(private val context: Context, private val browser: Browser) {
     // (summitProxyChangedWPE, to the browser target).
     private val DOWNLOAD_CANCEL = fourCharCode("wxdc")
     private val PROXY_CHANGED = fourCharCode("wxpx")
-    // chrome.sessions keeps this many recently closed tabs, as air/OS.
-    private const val MAX_CLOSED_SESSIONS = 25
     private const val STARTUP_LOADS_AT_ONCE = 4
     // The app has one browser window. A tab windows.create({type: "popup"}) opened is a window of its own to
     // extensions (Tab.extensionWindow), numbered from POPUP_WINDOWS.
@@ -1329,25 +1327,13 @@ class Extensions(private val context: Context, private val browser: Browser) {
       .mapNotNull { android.net.Uri.parse(it.optString("url")).host }.distinct()
   }
 
-  // chrome.sessions (SESSIONS), as air/OS's: the tabs closed while Summit runs, newest last.
-  private class ClosedSession(val id: Long, var time: Long, val url: String, val title: String, val index: Int)
-
-  private val closedSessions = ArrayList<ClosedSession>()
-  private var nextClosedSession = 0L
-
   /** A normal tab is closing (Browser.close): recently closed for chrome.sessions. */
   fun tabClosed(tab: Tab, index: Int) {
     // A popup's tab (a sign-in page) is not reopened, nor an empty one.
     if (tab.url.isEmpty() || tab.url == "about:blank" || tab.extensionWindow != 0L || tab.extensionPage) return
-    closedSessions += ClosedSession(++nextClosedSession, System.currentTimeMillis() / 1000, tab.url, tab.title, index)
-    if (closedSessions.size > MAX_CLOSED_SESSIONS) closedSessions.removeAt(0)
+    SummitCore.recordClosedTab(tab.url, tab.title, index)
     if (ready) call(JSONObject().put("op", "sessionsChanged"))
   }
-
-  private fun sessionJSON(session: ClosedSession): JSONObject = JSONObject().put("lastModified", session.time)
-    .put("tab", JSONObject().put("sessionId", session.id.toString()).put("url", session.url).put("title", session.title)
-      .put("index", session.index).put("windowId", -1).put("active", false).put("highlighted", false).put("selected", false)
-      .put("pinned", false).put("incognito", false).put("discarded", false).put("autoDiscardable", true).put("groupId", -1))
 
   private fun sessionsCommand(fields: JSONObject, respond: Respond) {
     val method = fields.string("method")
@@ -1355,23 +1341,24 @@ class Extensions(private val context: Context, private val browser: Browser) {
       ?: return respond("B_BAD_VALUE", emptyList(), "invalid arguments", "")
     if (method == "getRecentlyClosed") {
       val limit = arguments.optDouble("maxResults", 25.0).let { if (it.isNaN()) 25.0 else it }.coerceIn(0.0, 25.0).toInt()
-      val sessions = JSONArray()
-      closedSessions.asReversed().take(limit).forEach { sessions.put(sessionJSON(it)) }
-      respond("B_OK", emptyList(), "", sessions.toString())
+      respond("B_OK", emptyList(), "", SummitCore.recentlyClosed(limit))
       return
     }
     if (method != "restore" && method != "forget") return respond("B_NOT_SUPPORTED", emptyList(), "sessions.$method is not supported.", "")
     val wanted = arguments.optString("sessionId")
-    val taken = closedSessions.lastOrNull { wanted.isEmpty() || it.id.toString() == wanted }
-      ?: return respond("B_BAD_VALUE", emptyList(),
-        if (wanted.isEmpty()) "There are no recently closed sessions." else "Could not find a session with that id.", "null")
-    closedSessions.remove(taken)
+    val stored = SummitCore.takeClosedSession(wanted)
+    if (stored.isEmpty()) return respond("B_BAD_VALUE", emptyList(),
+      if (wanted.isEmpty()) "There are no recently closed sessions." else "Could not find a session with that id.", "null")
+    SummitCore.save()
+    val taken = JSONObject(stored)
     call(JSONObject().put("op", "sessionsChanged"))
     if (method == "forget") return respond("B_OK", emptyList(), "", "null")
-    browser.openTab(taken.url, true)
+    val tabs = taken.optJSONObject("window")?.optJSONArray("tabs")
+    if (tabs == null) browser.openTab(taken.getJSONObject("tab").getString("url"), true)
+    else for (i in 0 until tabs.length()) browser.openTab(tabs.getJSONObject(i).getString("url"), i == 0)
     syncTabs()
-    taken.time = System.currentTimeMillis() / 1000
-    respond("B_OK", emptyList(), "", sessionJSON(taken).toString())
+    taken.put("lastModified", System.currentTimeMillis() / 1000)
+    respond("B_OK", emptyList(), "", taken.toString())
   }
 
   // chrome.management (MANAGEMENT), as air/OS's ManagementCommand (src/main.cpp).

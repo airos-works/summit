@@ -3,6 +3,7 @@
 #include "core/ExtensionBrowserData.h"
 #include "core/HistoryVisits.h"
 #include <iostream>
+#include <unistd.h>
 
 static int checks = 0, failures = 0;
 #define CHECK(x) do { ++checks; if (!(x)) { ++failures; std::cerr << __FILE__ << ':' << __LINE__ << ": " #x "\n"; } } while (0)
@@ -35,6 +36,33 @@ nlohmann::json Data(const BrowserDataAnswer& answer)
 
 int main()
 {
+    {
+        Profile profile;
+        for (size_t i = 0; i < 26; ++i)
+            profile.RecordClosedSession({{"https://example.com/" + std::to_string(i), "Closed tab"}}, false, i);
+        CHECK(profile.closedSessions.size() == 25 && profile.closedSessions.front().index == 1);
+        const auto path = std::filesystem::temp_directory_path() / ("summit-closed-sessions-" + std::to_string(getpid()) + ".json");
+        std::string error;
+        CHECK(profile.Save(path, error, 0, false));
+        auto reopened = Profile::Load(path, error);
+        CHECK(error.empty() && reopened.closedSessions.size() == 25);
+        auto latest = reopened.TakeClosedSession("");
+        CHECK(latest && latest->id == 26 && latest->tabs.front().url == "https://example.com/25");
+        CHECK(!reopened.TakeClosedSession("26"));
+        CHECK(reopened.ForgetSiteHistory("example.com") == 0);
+        CHECK(reopened.closedSessions.empty());
+        reopened.RecordClosedSession({{"https://example.org/", "New tab"}}, false, 0);
+        CHECK(reopened.closedSessions.back().id == 27);
+        reopened.ForgetVisitsSince(0);
+        CHECK(reopened.closedSessions.empty());
+        reopened.RecordClosedSession({{"https://example.com/", std::string(65537, 'x')}}, false, 0);
+        CHECK(reopened.closedSessions.empty());
+        std::vector<PageRecord> window(10, {"https://example.com/", std::string(65536, 'x')});
+        reopened.RecordClosedSession(window, true, 0);
+        reopened.RecordClosedSession(window, true, 0);
+        CHECK(reopened.closedSessions.size() == 1 && reopened.closedSessions.front().tabs.size() == 10);
+        std::filesystem::remove(path);
+    }
     MemoryStore store;
     BookmarkChangeReporter reporter;
     CHECK(reporter.Changes(store.profile.bookmarks).empty());

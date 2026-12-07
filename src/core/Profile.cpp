@@ -249,6 +249,24 @@ Profile Profile::Load(const std::filesystem::path& path, std::string& error)
         std::ifstream stream(path);
         auto j = json::parse(stream);
         if (j.at("version") != 1) throw std::runtime_error(kUnknownVersion);
+        profile.lastClosedSessionID = j.value("lastClosedSessionID", uint64_t { 0 });
+        if (auto closed = j.find("closedSessions"); closed != j.end()) {
+            if (!closed->is_array() || closed->size() > 25) throw std::runtime_error("Invalid closed session list");
+            uint64_t previous = 0;
+            for (const auto& item : *closed) {
+                ClosedSession session;
+                session.id = item.at("id").get<uint64_t>();
+                session.time = item.at("time").get<int64_t>();
+                session.tabs = Decode(item.at("tabs"), 512);
+                session.index = item.at("index").get<size_t>();
+                session.window = item.at("window").get<bool>();
+                if (session.id <= previous || session.id > profile.lastClosedSessionID || session.tabs.empty()
+                    || (!session.window && session.tabs.size() != 1))
+                    throw std::runtime_error("Invalid closed session");
+                previous = session.id;
+                profile.closedSessions.push_back(std::move(session));
+            }
+        }
         if (auto windows = j.find("windows"); windows != j.end()) {
             if (!windows->is_array() || windows->size() > 64) throw std::runtime_error("Invalid window list");
             for (const auto& item : *windows) {
@@ -1085,6 +1103,10 @@ bool Profile::Save(const std::filesystem::path& path, std::string& error, int64_
             if (window.HasFrame()) item["frame"] = {window.frame[0], window.frame[1], window.frame[2], window.frame[3]};
             sessions.push_back(std::move(item));
         }
+        json closed = json::array();
+        for (const auto& session : closedSessions)
+            closed.push_back({{"id", session.id}, {"time", session.time}, {"tabs", Encode(session.tabs)},
+                {"index", session.index}, {"window", session.window}});
         json trusted = json::array();
         for (const auto& certificate : trustedCertificates)
             trusted.push_back({{"host", certificate.host}, {"sha256", certificate.sha256},
@@ -1094,7 +1116,7 @@ bool Profile::Save(const std::filesystem::path& path, std::string& error, int64_
             handlers[scheme] = {{"kind", handler.kind}, {"target", handler.target}, {"origin", handler.origin}};
         const WindowSession first = windows.empty() ? WindowSession() : windows.front();
         data = json{{"version", 1}, {"tabs", Encode(first.tabs)}, {"selected", first.selected},
-            {"windows", std::move(sessions)},
+            {"windows", std::move(sessions)}, {"closedSessions", std::move(closed)}, {"lastClosedSessionID", lastClosedSessionID},
             {"bookmarks", Encode(bookmarks.Pages())},
             {"bookmarkTree", {{"bar", EncodeBookmarks(bookmarks.Bar().children)}, {"other", EncodeBookmarks(bookmarks.Other().children)},
                 {"barModified", bookmarks.Bar().modified}, {"otherModified", bookmarks.Other().modified},
@@ -1273,10 +1295,59 @@ bool Profile::VisitWithTransitionAt(const PageRecord& page, uint32_t transition,
 {
     return micros > 0 && RecordVisit(*this, page, micros, false, transition <= 9 ? transition : 0);
 }
+void Profile::RecordClosedSession(std::vector<PageRecord> tabs, bool window, size_t index)
+{
+    // Use the same limits as the on-disk tab decoder. A large page title
+    // or a window with too many tabs must not make the profile unreadable.
+    if (tabs.empty() || tabs.size() > 512 || lastClosedSessionID == UINT64_MAX) return;
+    // Closed windows can contain hundreds of tabs. Reserve at most 1 MiB
+    // of URL and title text for this optional part of the profile.
+    constexpr size_t textLimit = 1024 * 1024;
+    size_t bytes = 0;
+    for (const auto& page : tabs) {
+        if (page.url.size() > 65536 || page.title.size() > 65536 || page.url.find('\0') != std::string::npos)
+            return;
+        bytes += page.url.size() + page.title.size();
+    }
+    if (bytes > textLimit) return;
+    size_t firstKept = closedSessions.size();
+    while (firstKept && closedSessions.size() - firstKept < 24) {
+        for (const auto& tab : closedSessions[firstKept - 1].tabs)
+            bytes += tab.url.size() + tab.title.size();
+        if (bytes > textLimit) break;
+        --firstKept;
+    }
+    closedSessions.erase(closedSessions.begin(), closedSessions.begin() + firstKept);
+    closedSessions.push_back({++lastClosedSessionID, static_cast<int64_t>(std::time(nullptr)), std::move(tabs), window, index});
+}
+
+std::optional<ClosedSession> Profile::TakeClosedSession(std::string_view id)
+{
+    auto found = std::find_if(closedSessions.rbegin(), closedSessions.rend(), [&](const ClosedSession& session) {
+        return id.empty() || std::to_string(session.id) == id;
+    });
+    if (found == closedSessions.rend()) return std::nullopt;
+    auto result = std::move(*found);
+    closedSessions.erase(std::next(found).base());
+    return result;
+}
+
+size_t Profile::ForgetClosedPages(const std::function<bool(const PageRecord&, int64_t)>& matches)
+{
+    size_t removed = 0;
+    std::erase_if(closedSessions, [&](ClosedSession& session) {
+        removed += std::erase_if(session.tabs, [&](const PageRecord& tab) { return matches(tab, session.time); });
+        return session.tabs.empty();
+    });
+    return removed;
+}
+
 bool Profile::ForgetVisitsBetween(int64_t start, int64_t end, std::vector<std::string>& removed,
     const std::function<bool(const std::string& url)>& selected)
 {
-    bool changed = false;
+    bool changed = ForgetClosedPages([&](const PageRecord& page, int64_t time) {
+        return time >= start / 1000000 && time <= end / 1000000 && (!selected || selected(page.url));
+    }) != 0;
     history.erase(std::remove_if(history.begin(), history.end(), [&](PageRecord& page) {
         if (selected && !selected(page.url)) return false;
         auto times = HistoryVisitTimes(page);
@@ -1329,6 +1400,7 @@ bool Profile::SetDownloadTitle(const std::string& url, int64_t startedMicros, co
 size_t Profile::ForgetSiteHistory(const std::string& site)
 {
     if (site.empty()) return 0;
+    ForgetClosedPages([&](const PageRecord& page, int64_t) { return RegistrableDomain(page.url) == site; });
     const size_t before = history.size();
     history.erase(std::remove_if(history.begin(), history.end(), [&](const PageRecord& page) {
         return RegistrableDomain(page.url) == site;
@@ -1362,6 +1434,7 @@ bool Profile::ForgetSite(const std::string& site)
 
 size_t Profile::ForgetVisitsSince(int64_t since)
 {
+    std::erase_if(closedSessions, [&](const ClosedSession& session) { return session.time >= since; });
     size_t forgotten = 0;
     history.erase(std::remove_if(history.begin(), history.end(), [&](PageRecord& page) {
         auto times = HistoryVisitTimes(page);

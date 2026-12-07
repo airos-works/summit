@@ -15,6 +15,29 @@
 #include <sstream>
 
 namespace summit {
+nlohmann::json ClosedSessionJSON(const ClosedSession& session)
+{
+    auto tab = [&](const PageRecord& page, size_t index, uint64_t id) {
+        return nlohmann::json({{"sessionId", std::to_string(id)}, {"url", page.url}, {"title", page.title},
+            {"index", index}, {"windowId", -1}, {"active", false}, {"highlighted", false}, {"selected", false},
+            {"pinned", false}, {"incognito", false}, {"discarded", false}, {"autoDiscardable", true}, {"groupId", -1}});
+    };
+    nlohmann::json result = {{"lastModified", session.time}};
+    if (!session.window) {
+        if (!session.tabs.empty()) result["tab"] = tab(session.tabs.front(), session.index, session.id);
+        return result;
+    }
+    auto tabs = nlohmann::json::array();
+    for (size_t i = 0; i < session.tabs.size(); ++i) {
+        // A window's tabs are restored with it; their ids are the window's.
+        auto item = tab(session.tabs[i], i, session.id);
+        item.erase("sessionId");
+        tabs.push_back(std::move(item));
+    }
+    result["window"] = {{"sessionId", std::to_string(session.id)}, {"tabs", std::move(tabs)}, {"type", "normal"},
+        {"state", "normal"}, {"focused", false}, {"incognito", false}, {"alwaysOnTop", false}};
+    return result;
+}
 
 namespace {
 nlohmann::json HistoryItemJSONInternal(const PageRecord& page)
@@ -237,8 +260,9 @@ BrowserDataAnswer ExtensionHistoryCommand(ProfileStore& store, const std::string
         const std::string url = arguments.value("url", std::string());
         bool erased = false;
         store.Change(ProfileStore::Kind::History, [&](Profile& profile) -> bool {
+            auto removedSessions = profile.ForgetClosedPages([&](const PageRecord& page, int64_t) { return page.url == url; });
             erased = std::erase_if(profile.history, [&](const PageRecord& page) { return page.url == url; }) > 0;
-            return erased ? true : false;
+            return erased || removedSessions;
         });
         if (erased) removed(false, { url });
         respond(nullptr);

@@ -15,6 +15,8 @@
 
 namespace summit {
 
+nlohmann::json ClosedSessionJSON(const ClosedSession&);
+
 // The profile as the browser keeps it: air/OS's SharedProfile, Android's in
 // SummitCoreJni.
 class ProfileStore {

@@ -1047,20 +1047,17 @@ void Browser::recordClosed(std::vector<summit::PageRecord> tabs, bool window, si
 {
     if (tabs.empty())
         return;
-    fClosed.push_back({ fNextClosed++, NowSeconds(), std::move(tabs), window, index });
-    if (fClosed.size() > 25)
-        fClosed.erase(fClosed.begin());
+    fProfile.RecordClosedSession(std::move(tabs), window, index);
+    saveSoon();
     if (fExtensions)
         fExtensions->sessionsChanged();
 }
 
 std::optional<ClosedSession> Browser::takeClosed(uint64_t id)
 {
-    auto found = std::find_if(fClosed.rbegin(), fClosed.rend(), [&](auto& session) { return !id || session.id == id; });
-    if (found == fClosed.rend())
-        return std::nullopt;
-    ClosedSession taken = *found;
-    fClosed.erase(std::next(found).base());
+    auto taken = fProfile.TakeClosedSession(id ? std::to_string(id) : std::string());
+    if (!taken) return std::nullopt;
+    saveSoon();
     if (fExtensions)
         fExtensions->sessionsChanged();
     return taken;
@@ -1695,7 +1692,6 @@ void Browser::clearBrowsingData(int64_t since, const ClearChoices& choices, std:
 {
     if (choices.history) {
         fProfile.ForgetVisitsSince(since);
-        fClosed.clear();
         saveSoon();
         saveProfile();
     }
@@ -1875,10 +1871,6 @@ void Browser::forgetSite(const std::string& site)
     };
     forget(fProfile);
     summit::Profile::ScrubBackups(fProfilePath, forget);
-    std::erase_if(fClosed, [&](ClosedSession& closed) {
-        std::erase_if(closed.tabs, [&](const summit::PageRecord& page) { return summit::RegistrableDomain(page.url) == site; });
-        return closed.tabs.empty();
-    });
     std::vector<uint64_t> downloads;
     for (const auto& item : fDownloads->items()) {
         if (item->record.state != summit::DownloadStatus::State::Active
@@ -1904,7 +1896,6 @@ void Browser::clearOnQuit()
     if (choices.contains("history")) {
         fProfile.ForgetVisitsSince(0);
         summit::Profile::ScrubBackups(fProfilePath, [](summit::Profile& profile) { profile.ForgetVisitsSince(0); });
-        fClosed.clear();
     }
     if (choices.contains("downloads"))
         fDownloads->clear();

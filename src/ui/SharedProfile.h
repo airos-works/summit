@@ -47,6 +47,7 @@ public:
         // A site's shield choices changed (#319): saved ones, or a private
         // window's for the private session ("site", "private").
         kShieldsChanged = 1 << 11,
+        kClosedSessionsChanged = 1 << 12,
     };
     // An extension in the Extensions window, for the cards on store pages.
     struct InstalledExtensionInfo {

@@ -17,6 +17,9 @@ object SummitCore {
   @JvmStatic external fun open(directory: String): String
   /** Writes the profile; returns an error message or "". */
   @JvmStatic external fun save(): String
+  @JvmStatic external fun recordClosedTab(url: String, title: String, index: Int)
+  @JvmStatic external fun recentlyClosed(limit: Int): String
+  @JvmStatic external fun takeClosedSession(id: String): String
   @JvmStatic external fun resolveAddress(input: String): String
   @JvmStatic external fun resolveExternalAddress(input: String): String
   @JvmStatic external fun matchAddress(typed: String, limit: Int, complete: Boolean): String

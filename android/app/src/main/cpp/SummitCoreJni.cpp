@@ -116,6 +116,29 @@ SUMMIT_JNI(jstring, save)(JNIEnv* env, jclass)
     return ToJava(env, error);
 }
 
+SUMMIT_JNI(void, recordClosedTab)(JNIEnv* env, jclass, jstring url, jstring title, jint index)
+{
+    std::lock_guard lock(gLock);
+    gProfile.RecordClosedSession({ { ToString(env, url), ToString(env, title) } }, false, static_cast<size_t>(std::max(0, index)));
+}
+
+SUMMIT_JNI(jstring, recentlyClosed)(JNIEnv* env, jclass, jint limit)
+{
+    std::lock_guard lock(gLock);
+    json result = json::array();
+    const auto count = static_cast<size_t>(std::clamp(limit, 0, 25));
+    for (auto it = gProfile.closedSessions.rbegin(); it != gProfile.closedSessions.rend() && result.size() < count; ++it)
+        result.push_back(summit::ClosedSessionJSON(*it));
+    return ToJava(env, result.dump());
+}
+
+SUMMIT_JNI(jstring, takeClosedSession)(JNIEnv* env, jclass, jstring id)
+{
+    std::lock_guard lock(gLock);
+    auto session = gProfile.TakeClosedSession(ToString(env, id));
+    return ToJava(env, session ? summit::ClosedSessionJSON(*session).dump() : std::string());
+}
+
 // {"url": ..., "search": bool, "error": ...} for what was typed in the address field.
 SUMMIT_JNI(jstring, resolveAddress)(JNIEnv* env, jclass, jstring input)
 {
@@ -187,6 +210,7 @@ SUMMIT_JNI(void, removeHistory)(JNIEnv* env, jclass, jstring url)
     std::lock_guard lock(gLock);
     std::string target = ToString(env, url);
     std::erase_if(gProfile.history, [&](const summit::PageRecord& page) { return page.url == target; });
+    gProfile.ForgetClosedPages([&](const summit::PageRecord& page, int64_t) { return page.url == target; });
 }
 
 // Forgets visits since `since` (seconds since the epoch; 0 clears everything).
@@ -196,6 +220,7 @@ SUMMIT_JNI(jint, clearHistory)(JNIEnv*, jclass, jlong since)
     if (since <= 0) {
         jint count = static_cast<jint>(gProfile.history.size());
         gProfile.history.clear();
+        gProfile.closedSessions.clear();
         return count;
     }
     return static_cast<jint>(gProfile.ForgetVisitsSince(since));
@@ -570,6 +595,7 @@ public:
     {
         std::lock_guard lock(gLock);
         gProfile.history.clear();
+        gProfile.closedSessions.clear();
         if (gOpen && gWritable) {
             std::string error;
             gProfile.Save(gProfilePath, error);

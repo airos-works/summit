@@ -13,6 +13,7 @@
 #include <set>
 #include <functional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace summit {
@@ -192,11 +193,26 @@ enum class TranslationOffer { None, Offer, Automatic };
 // the language, then whether pages are offered at all.
 TranslationOffer DecideTranslation(const TranslationPreferences&, const std::string& language, const std::string& site);
 
+struct ClosedSession {
+    uint64_t id = 0;
+    int64_t time = 0;
+    std::vector<PageRecord> tabs;
+    bool window = false;
+    size_t index = 0;
+};
+
 struct ProfileLoad;
 struct Profile {
     // Open windows, front to back as they were created. Older builds only
     // read "tabs" and "selected", which hold the first window.
     std::vector<WindowSession> windows;
+    // Most recently closed last. Keep the sequence across restarts, including
+    // after the last session is restored, so old IDs cannot name a new close.
+    std::vector<ClosedSession> closedSessions;
+    uint64_t lastClosedSessionID = 0;
+    void RecordClosedSession(std::vector<PageRecord>, bool window, size_t index);
+    std::optional<ClosedSession> TakeClosedSession(std::string_view id);
+    size_t ForgetClosedPages(const std::function<bool(const PageRecord&, int64_t)>&);
     // In folders: the bookmarks bar and Other Bookmarks. profile.json keeps
     // the folders in "bookmarkTree" and every bookmark in "bookmarks" too, the
     // flat list older builds read (they ignore the folders).

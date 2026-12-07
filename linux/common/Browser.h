@@ -238,16 +238,6 @@ public:
     }
 };
 
-// A tab or window closed recently (sessions.getRecentlyClosed): not of private
-// windows, newest last.
-struct ClosedSession {
-    uint64_t id = 0;
-    int64_t time = 0; // seconds since the epoch
-    std::vector<summit::PageRecord> tabs;
-    bool window = false;
-    size_t index = 0; // a tab's place in its window
-};
-
 class Window {
 public:
     // The window's identifier, unique in the process (extensions name windows by it).
@@ -427,7 +417,7 @@ public:
     bool transferTab(Tab&, Window& target, size_t index);
 
     // Tabs and windows closed recently (at most 25), newest last.
-    const std::vector<ClosedSession>& closedSessions() const { return fClosed; }
+    const std::vector<ClosedSession>& closedSessions() const { return fProfile.closedSessions; }
     // Takes one out of the list (id 0: the newest).
     std::optional<ClosedSession> takeClosed(uint64_t id);
     // Opens a closed tab (in window, else the focused normal window) or window again.
@@ -527,8 +517,6 @@ private:
     std::unique_ptr<Downloads> fDownloads;
     std::unique_ptr<Protections> fProtections;
     WebKitWebsitePolicies* websitePolicies();
-    std::vector<ClosedSession> fClosed;
-    uint64_t fNextClosed = 1;
 };
 
 } // namespace summit::desktop

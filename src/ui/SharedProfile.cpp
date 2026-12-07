@@ -248,6 +248,7 @@ void SharedProfile::ClearHistory(const BMessenger& sender, bool notifyExtensions
     {
         std::lock_guard lock(fMutex);
         fProfile.history.clear();
+        fProfile.closedSessions.clear();
         for (const auto& bookmark : fProfile.bookmarks.Pages()) {
             const auto key = FaviconKey(bookmark.url);
             keep.insert(key);
@@ -258,7 +259,7 @@ void SharedProfile::ClearHistory(const BMessenger& sender, bool notifyExtensions
     }
     std::string error;
     Save(error);
-    ScrubCopies([](Profile& profile) { profile.history.clear(); });
+    ScrubCopies([](Profile& profile) { profile.history.clear(); profile.closedSessions.clear(); });
     const auto directory = fPath.parent_path();
     std::error_code ignored;
     // The History page and the Privacy Report are rewritten whenever they
@@ -305,7 +306,7 @@ void SharedProfile::ForgetSiteHistory(const std::string& site, const BMessenger&
     {
         std::lock_guard lock(fMutex);
         const auto before = HistoryURLs(fProfile);
-        if (!fProfile.ForgetSiteHistory(site)) return;
+        fProfile.ForgetSiteHistory(site);
         removed = RemovedURLs(before, fProfile);
         ++fRevision;
         fUnsavedOtherChanges = true;
@@ -381,7 +382,8 @@ void SharedProfile::ForgetHistoryOf(const std::function<bool(const std::string& 
                 removed.push_back(page.url);
                 return true;
             });
-            if (removed.empty()) return;
+            auto closedPages = fProfile.ForgetClosedPages([&](const PageRecord& page, int64_t) { return selected(page.url); });
+            if (removed.empty() && !closedPages) return;
         }
         ++fRevision;
         fUnsavedOtherChanges = true;
@@ -389,7 +391,10 @@ void SharedProfile::ForgetHistoryOf(const std::function<bool(const std::string& 
     std::string error;
     Save(error);
     ScrubCopies([selected, since](Profile& profile) {
-        if (since <= 0) std::erase_if(profile.history, [&](const PageRecord& page) { return selected(page.url); });
+        if (since <= 0) {
+            std::erase_if(profile.history, [&](const PageRecord& page) { return selected(page.url); });
+            profile.ForgetClosedPages([&](const PageRecord& page, int64_t) { return selected(page.url); });
+        }
         else {
             std::vector<std::string> removed;
             profile.ForgetVisitsBetween(since * 1000000, std::numeric_limits<int64_t>::max(), removed, selected);

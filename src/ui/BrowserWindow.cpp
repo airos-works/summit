@@ -3051,7 +3051,7 @@ void BrowserWindow::WebKitCloseCommitted(const BMessage& message)
         {
             std::vector<PageRecord> closed;
             for (const auto& tab : fTabs) closed.push_back({tab.url, tab.title});
-            RecordClosedSession(closed, closed.size() > 1, 0);
+            if (!fQuittingApp) RecordClosedSession(closed, closed.size() > 1, 0);
         }
 #endif
         for (auto& tab : fTabs) {

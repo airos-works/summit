@@ -292,6 +292,7 @@ public:
     void ClearHistory() override
     {
         fBrowser.profile().history.clear();
+        fBrowser.profile().closedSessions.clear();
         fBrowser.saveSoon();
     }
 
@@ -2640,35 +2641,6 @@ void Extensions::downloadsUICommand(const json& fields, Respond respond)
     respond("B_OK", "null", { });
 }
 
-namespace {
-
-json SessionJSON(const ClosedSession& session)
-{
-    auto tab = [&](const summit::PageRecord& page, size_t index) {
-        return json { { "sessionId", std::to_string(session.id) }, { "url", page.url }, { "title", page.title }, { "index", index },
-            { "windowId", -1 }, { "active", false }, { "highlighted", false }, { "selected", false }, { "pinned", false },
-            { "incognito", false }, { "discarded", false }, { "autoDiscardable", true }, { "groupId", -1 } };
-    };
-    json result = { { "lastModified", session.time } };
-    if (!session.window) {
-        if (!session.tabs.empty())
-            result["tab"] = tab(session.tabs.front(), session.index);
-        return result;
-    }
-    json tabs = json::array();
-    for (size_t i = 0; i < session.tabs.size(); ++i) {
-        // A window's tabs are restored with it; their ids are the window's.
-        auto item = tab(session.tabs[i], i);
-        item.erase("sessionId");
-        tabs.push_back(std::move(item));
-    }
-    result["window"] = { { "sessionId", std::to_string(session.id) }, { "tabs", std::move(tabs) }, { "type", "normal" },
-        { "state", "normal" }, { "focused", false }, { "incognito", false }, { "alwaysOnTop", false } };
-    return result;
-}
-
-} // namespace
-
 // chrome.sessions: the tabs and windows closed recently (Browser::closedSessions).
 void Extensions::sessionsCommand(const json& fields, Respond respond)
 {
@@ -2684,7 +2656,7 @@ void Extensions::sessionsCommand(const json& fields, Respond respond)
         json sessions = json::array();
         auto& closed = fBrowser.closedSessions();
         for (auto it = closed.rbegin(); it != closed.rend() && sessions.size() < limit; ++it)
-            sessions.push_back(SessionJSON(*it));
+            sessions.push_back(ClosedSessionJSON(*it));
         respond("B_OK", sessions.dump(), { });
         return;
     }
@@ -2710,7 +2682,7 @@ void Extensions::sessionsCommand(const json& fields, Respond respond)
     fBrowser.reopen(*taken);
     syncTabs();
     taken->time = static_cast<int64_t>(std::time(nullptr));
-    respond("B_OK", SessionJSON(*taken).dump(), { });
+    respond("B_OK", ClosedSessionJSON(*taken).dump(), { });
 }
 
 // chrome.browsingData: the normal session's website data (WebKit's data

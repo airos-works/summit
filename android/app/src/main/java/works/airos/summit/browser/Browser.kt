@@ -325,7 +325,7 @@ class Browser private constructor(private val appContext: Context) {
     show(tab)
   }
 
-  fun close(tab: Tab) {
+  fun close(tab: Tab, save: Boolean = true) {
     val index = tabs.indexOf(tab)
     if (index < 0) return
     // chrome.sessions' recently closed tabs.
@@ -348,10 +348,12 @@ class Browser private constructor(private val appContext: Context) {
     if (tabs.none { it.private && !it.tor }) endPrivateBrowsing()
     if (tabs.none { it.tor }) endTorBrowsing()
     extensions.syncTabs()
+    if (save && !tab.private) saveSession()
   }
 
   fun closeAll(private: Boolean) {
-    for (tab in tabs.filter { it.private == private }.toList()) close(tab)
+    for (tab in tabs.filter { it.private == private }.toList()) close(tab, save = false)
+    if (!private) saveSession()
   }
 
   /** Back when the page cannot go back: a tab a page opened closes and shows its opener. */
