@@ -1338,15 +1338,6 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
         }, [this](const std::string& url) {
             const auto* tab = ActiveTab();
             if (!tab) { CreateTab(url); return; }
-#if SUMMIT_MODERN_WEBKIT
-            // An extension's protocol_handlers page (#379) needs the privileged
-            // view an extension page gets: a web tab's view cannot load it.
-            if (summit::IsExtensionPageURL(url) && (!summit::IsExtensionPageURL(tab->url)
-                || url.substr(0, url.find('/', 19)) != tab->url.substr(0, tab->url.find('/', 19)))) {
-                ReplaceTabView(*tab, url);
-                return;
-            }
-#endif
             Navigate(url);
         },
         [this](const std::string& error) { ShowError(error); });
@@ -2446,9 +2437,23 @@ void BrowserWindow::ShowCard(BView* view)
 }
 
 #if SUMMIT_MODERN_WEBKIT
+static std::string_view extensionOrigin(std::string_view url)
+{
+    if (!summit::IsExtensionPageURL(url)) return { };
+    auto authority = url.find("://");
+    if (authority == std::string_view::npos) return { };
+    return url.substr(0, url.find_first_of("/?#", authority + 3));
+}
+
+bool BrowserWindow::Tab::RequiresNewView(std::string_view destination) const
+{
+    return extensionViewOrigin != extensionOrigin(destination);
+}
+
 void BrowserWindow::AttachPageView(Tab& tab, BWebKitView* webView, bool extensionPage)
 {
     tab.view = webView;
+    tab.extensionViewOrigin = extensionPage ? extensionOrigin(tab.url) : std::string_view { };
     tab.messenger = BMessenger(webView);
     tab.frames = new FrameHistory();
     webView->AddFilter(tab.frames);
@@ -3258,6 +3263,12 @@ void BrowserWindow::Navigate(const std::string& text)
 #endif
     if (auto* tab = ActiveTab()) {
 #if SUMMIT_MODERN_WEBKIT
+        // Browser-initiated navigation (including Home and protocol handlers)
+        // uses a view configured for the destination extension.
+        if ((!keyword || !keyword->post) && tab->RequiresNewView(address.url)) {
+            ReplaceTabView(*tab, address.url);
+            return;
+        }
         // An address the user entered is theirs: a download it starts is not
         // the page's automatic one (#436), as Chrome counts only page-started ones.
         tab->downloadsSinceInput = 0;
@@ -3904,10 +3915,7 @@ void BrowserWindow::BrowserCommand(const BMessage& message)
             if (!address.error.empty()) { RespondToCommand(identifier, B_BAD_VALUE, { }, address.error.c_str()); return; }
             // Extension pages need the privileged view that CreateTab makes;
             // an ordinary web view cannot become one.
-            const bool extensionPage = summit::IsExtensionPageURL(address.url);
-            const bool extensionTab = summit::IsExtensionPageURL(tab->url);
-            if (extensionPage != extensionTab || (extensionPage
-                && address.url.substr(0, address.url.find('/', 19)) != tab->url.substr(0, tab->url.find('/', 19)))) {
+            if (tab->RequiresNewView(address.url)) {
                 // The page needs the other kind of view: replace the tab's view in place.
                 ReplaceTabView(*tab, address.url);
                 RespondToCommand(identifier, B_OK);
@@ -6336,7 +6344,10 @@ void BrowserWindow::MessageReceived(BMessage* message)
         }
         case B_COLORS_UPDATED:
             // theme.onUpdated (#392): the colours windows draw with changed.
-            if (fExtensionsEnabled) fWebKitContext->NotifyExtensionUIEvent(nullptr, "theme.changed", ExtensionThemeColorsJSON().c_str());
+            if (fExtensionsEnabled) {
+                fWebKitContext->NotifyExtensionUIEvent(nullptr, "theme.changed", ExtensionThemeColorsJSON().c_str());
+                RefreshExtensionActions();
+            }
             BrowserWindowBase::MessageReceived(message);
             break;
         case kExtensionBrowserMenuItem:

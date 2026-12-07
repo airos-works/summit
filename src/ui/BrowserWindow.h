@@ -240,6 +240,8 @@ private:
         // The site whose remembered zoom the page has (ZoomKey()).
         std::string zoomKey;
 #if SUMMIT_MODERN_WEBKIT
+        std::string extensionViewOrigin;
+        bool RequiresNewView(std::string_view destination) const;
         BMessenger messenger { };
         // The engine's web process (team) showing the page and the page's
         // identifier in it, from the engine's state notifications.

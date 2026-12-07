@@ -170704,7 +170704,7 @@ index 196d421d1aabac7b946e3ac99b05d73477b91b3c..aa573a81e8ef515448672340f94ee634
  // MARK: Inspector
  
 diff --git a/Source/WebKit/UIProcess/Extensions/WebExtension.cpp b/Source/WebKit/UIProcess/Extensions/WebExtension.cpp
-index 488de525f8cd7fa8058ea727227ddb6065246f6d..211e3f019f1977cc2b1857d4b222d0adad5d6bd2 100644
+index 488de525f8cd7fa8058ea727227ddb6065246f6d..15e68d9cfd59c5ea274eb15b0c5e412804de2dda 100644
 --- a/Source/WebKit/UIProcess/Extensions/WebExtension.cpp
 +++ b/Source/WebKit/UIProcess/Extensions/WebExtension.cpp
 @@ -34,6 +34,12 @@
@@ -171182,11 +171182,12 @@ index 488de525f8cd7fa8058ea727227ddb6065246f6d..211e3f019f1977cc2b1857d4b222d0ad
      // Documentation: https://github.com/w3c/webextensions/issues/119
  
      if (!findMatchPatternsInPermissions) {
-@@ -2094,6 +2378,31 @@ RefPtr<WebCore::Icon> WebExtension::actionIcon(WebCore::FloatSize size)
-         else
-             localizedErrorDescription = WEB_UI_STRING("Failed to load images in `default_icon` for the `browser_action` or `page_action` manifest entry.", "WKWebExtensionErrorInvalidActionIcon description for failing to load images for browser_action or page_action");
+@@ -2075,6 +2359,35 @@ RefPtr<WebCore::Icon> WebExtension::actionIcon(WebCore::FloatSize size)
+ 
+     populateActionPropertiesIfNeeded();
  
 +#if USE(SUMMIT_EXTENSIONS)
++    if (RefPtr actionObject = m_actionObject) {
 +        // Firefox's theme_icons (#379): "dark" icons are for light toolbars,
 +        // "light" ones for dark toolbars; they come before default_icon.
 +        if (RefPtr themeIcons = actionObject->getArray("theme_icons"_s)) {
@@ -171205,16 +171206,31 @@ index 488de525f8cd7fa8058ea727227ddb6065246f6d..211e3f019f1977cc2b1857d4b222d0ad
 +            }
 +            if (icons->size()) {
 +                Ref holder = JSON::Object::create();
-+                holder->setObject(defaultIconManifestKey, WTF::move(icons));
-+                if (RefPtr result = bestIconForManifestKey(holder, defaultIconManifestKey, size, m_actionIconsCache, Error::InvalidActionIcon, localizedErrorDescription))
++                auto key = darkToolbar ? "theme_icons_light"_s : "theme_icons_dark"_s;
++                holder->setObject(key, WTF::move(icons));
++                if (RefPtr result = bestIconForManifestKey(holder, key, size, m_actionIconsCache, Error::InvalidActionIcon, WEB_UI_STRING("Failed to load toolbar theme icons.", "Invalid extension theme_icons")))
 +                    return result;
 +            }
 +        }
++    }
 +#endif
-         if (RefPtr result = bestIconForManifestKey(*actionObject, defaultIconManifestKey, size, m_actionIconsCache, Error::InvalidActionIcon, localizedErrorDescription))
-             return result;
-     }
-@@ -2345,6 +2654,12 @@ using ModifierFlags = WebExtension::ModifierFlags;
++
+     if (m_defaultActionIcon)
+         return m_defaultActionIcon;
+ 
+@@ -2165,7 +2478,11 @@ RefPtr<WebCore::Icon> WebExtension::bestIconForManifestKey(const JSON::Object& o
+     } else
+         cacheLocation.set("scales"_s, IconCacheEntry(currentScales));
+ 
++#if USE(SUMMIT_EXTENSIONS)
++    auto cacheKey = makeString(manifestKey, ':', idealSize.toJSONString());
++#else
+     auto cacheKey = idealSize.toJSONString();
++#endif
+     if (auto cacheResult = cacheLocation.getOptional(cacheKey))
+         return *std::get_if<RefPtr<WebCore::Icon>>(&*cacheResult);
+ 
+@@ -2345,6 +2662,12 @@ using ModifierFlags = WebExtension::ModifierFlags;
  
  static bool parseCommandShortcut(const String& shortcut, OptionSet<ModifierFlags>& modifierFlags, String& key)
  {
@@ -171227,7 +171243,7 @@ index 488de525f8cd7fa8058ea727227ddb6065246f6d..211e3f019f1977cc2b1857d4b222d0ad
      modifierFlags = { };
      key = emptyString();
  
-@@ -2429,6 +2744,7 @@ static bool parseCommandShortcut(const String& shortcut, OptionSet<ModifierFlags
+@@ -2429,6 +2752,7 @@ static bool parseCommandShortcut(const String& shortcut, OptionSet<ModifierFlags
          return false;
  
      return true;
@@ -171235,7 +171251,7 @@ index 488de525f8cd7fa8058ea727227ddb6065246f6d..211e3f019f1977cc2b1857d4b222d0ad
  }
  
  void WebExtension::populateCommandsIfNeeded()
-@@ -2484,6 +2800,13 @@ void WebExtension::populateCommandsIfNeeded()
+@@ -2484,6 +2808,13 @@ void WebExtension::populateCommandsIfNeeded()
  
              // Descriptions are required for standard commands, but are optional for action commands.
              auto description = commandObject->getString(commandsDescriptionKeyManifestKey);
@@ -171249,7 +171265,7 @@ index 488de525f8cd7fa8058ea727227ddb6065246f6d..211e3f019f1977cc2b1857d4b222d0ad
              if (description.isEmpty() && !isActionCommand) {
                  error = WEB_UI_STRING("Empty or invalid `description` in the `commands` manifest entry.", "WKWebExtensionErrorInvalidManifestEntry description for invalid command description");
                  continue;
-@@ -2497,11 +2820,30 @@ void WebExtension::populateCommandsIfNeeded()
+@@ -2497,11 +2828,30 @@ void WebExtension::populateCommandsIfNeeded()
  
              commandData.description = description;
  
@@ -171281,7 +171297,7 @@ index 488de525f8cd7fa8058ea727227ddb6065246f6d..211e3f019f1977cc2b1857d4b222d0ad
                  const auto linuxPlatform = "linux"_s;
  #endif
                  const auto defaultPlatform = "default"_s;
-@@ -2511,7 +2853,7 @@ void WebExtension::populateCommandsIfNeeded()
+@@ -2511,7 +2861,7 @@ void WebExtension::populateCommandsIfNeeded()
                  platformShortcut = !suggestedKeyObject->getString(macPlatform).isEmpty() ? suggestedKeyObject->getString(macPlatform) : suggestedKeyObject->getString(iosPlatform);
  #elif PLATFORM(IOS_FAMILY)
                  platformShortcut = !suggestedKeyObject->getString(iosPlatform).isEmpty() ? suggestedKeyObject->getString(iosPlatform) : suggestedKeyObject->getString(macPlatform);
@@ -171290,7 +171306,7 @@ index 488de525f8cd7fa8058ea727227ddb6065246f6d..211e3f019f1977cc2b1857d4b222d0ad
                  platformShortcut = suggestedKeyObject->getString(linuxPlatform);
  #endif
                  if (platformShortcut.isEmpty())
-@@ -2522,7 +2864,13 @@ void WebExtension::populateCommandsIfNeeded()
+@@ -2522,7 +2872,13 @@ void WebExtension::populateCommandsIfNeeded()
                      continue;
                  }
  

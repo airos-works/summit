@@ -169,7 +169,11 @@ record says more):
 - **Tabs and actions:** The two-argument `tabs.moveInSuccession(tabIds, tabId)`
   linked three tabs in order on x86_64 and arm64. On x86_64, a service worker
   in a subfolder passed a relative path to `action.setIcon`. The toolbar
-  displayed the image from the extension root.
+  displayed the image from the extension root. On x86_64, switching the system
+  toolbar from light to dark selected the matching `theme_icons` image even
+  with a single-file `default_icon`. Home opened the extension's packaged
+  `chrome_settings_overrides.homepage` in the current tab's position. After
+  disabling the extension, Home returned to the start page.
 - **Theme:** `theme.update`, `reset` and static themes are kept and reported
   by `theme.getCurrent`, but Summit's windows keep the system's colours.
 - **Options pages:** `options_ui.open_in_tab: false` still opens a tab;
