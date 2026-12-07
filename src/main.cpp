@@ -548,7 +548,7 @@ public:
         if (fWebKitContext->SetContainerListener(BMessenger(this)) == B_OK)
             summit::Containers::Shared().Sync(fWebKitContext);
 #endif
-        summit::SetSearchEngine(fShared->Read([](const summit::Profile& profile) { return profile.searchEngine; }));
+        fShared->Read([](const summit::Profile& profile) { summit::SetSearchEngine(profile.searchEngine, profile.searchEngineFallback); });
         // Reopen every window of the last session unless Preferences say to
         // start afresh; pages named at the start open beside them (#94).
         const auto saved = fShared->SavedWindows();
@@ -606,8 +606,21 @@ public:
             fInstaller = std::make_unique<summit::ExtensionInstaller>(fWebKitContext, fProfile / "Extensions",
                 [this](summit::InstalledExtension entry, std::string baseURL, std::string error, bool installed, std::string newTabURL,
                     std::string sidebarURL, std::string sidebarTitle, const BMessage* loaded) {
+                    const auto searchID = "extension:" + entry.identifier;
                     fExtensions->AddLoaded(std::move(entry), std::move(baseURL), std::move(error), installed, std::move(newTabURL),
                         std::move(sidebarURL), std::move(sidebarTitle), loaded);
+                    if (installed) {
+                        for (const auto& engine : summit::SearchEngines()) {
+                            if (engine.id != searchID || !engine.requestsDefault) continue;
+                            const auto question = "Use " + engine.name + " as your default search engine?";
+                            auto* prompt = new BAlert("Search engine", question.c_str(), "Keep Current", "Use Search Engine");
+                            auto* answer = new BMessage('srDf');
+                            answer->AddString("search_engine", engine.id.c_str());
+                            answer->AddString("template", engine.urlTemplate.c_str());
+                            prompt->Go(new BInvoker(answer, this));
+                            break;
+                        }
+                    }
                     // The installer receives fresh installs only. Startup restores the saved sidebar.
                     if (installed && loaded && loaded->GetBool("sidebar_open_at_install", false)) {
                         BMessage open(summit::kOpenSidebarOnApp);
@@ -1120,6 +1133,19 @@ public:
             return;
         }
 #endif
+        if (message->what == 'srDf') {
+            if (message->GetInt32("which", 0) == 1) {
+                for (const auto& engine : summit::SearchEngines()) {
+                    if (engine.id == message->GetString("search_engine", "") && engine.urlTemplate == message->GetString("template", "")) {
+                        BMessage change(summit::kPreferencesChanged);
+                        change.AddString("search_engine", engine.id.c_str());
+                        PostMessage(&change);
+                        break;
+                    }
+                }
+            }
+            return;
+        }
         if (message->what == summit::kPreferencesChanged) {
             const char* home = nullptr;
             const char* style = nullptr;
@@ -1290,12 +1316,7 @@ public:
                     profile.contentBlocking = contentBlocking;
                     changed = true;
                 }
-                if (hasEngine && profile.searchEngine != engine) {
-                    // Set before windows hear of the change, so they see the new engine.
-                    summit::SetSearchEngine(engine);
-                    profile.searchEngine = summit::CurrentSearchEngine().id;
-                    changed = true;
-                }
+                if (hasEngine && profile.ChooseSearchEngine(engine)) changed = true;
                 return changed ? summit::SharedProfile::kSettingsChanged : 0;
             });
 #if SUMMIT_MODERN_WEBKIT
@@ -4020,6 +4041,8 @@ private:
         if (!fWebKitContext) return;
         const auto& identifier = entry.installation.identifier;
         const bool uninstalled = !std::strcmp(event, "uninstalled");
+        if (uninstalled)
+            fShared->Change([&](summit::Profile& profile) { return profile.ForgetExtensionSearchEngine(identifier) ? summit::SharedProfile::kSettingsChanged : 0; });
         if (uninstalled && fNamespaces)
             fNamespaces->ExtensionUninstalled(identifier);
         const auto json = uninstalled ? nlohmann::json(identifier).dump() : ExtensionInfo(entry).dump();
@@ -4479,17 +4502,20 @@ private:
                 return a->installation.installationOrder < b->installation.installationOrder;
             });
             summit::SharedProfile::ExtensionOverrides overrides;
+            std::vector<summit::SearchEngine> searchEngines;
             const summit::ExtensionCatalog catalog(fProfile / "Extensions");
             for (const auto* entry : ordered) {
                 const auto manifest = summit::ReadExtensionPackageFile(catalog.PackagePath(entry->installation), "manifest.json", 1024 * 1024);
                 if (!manifest) continue;
-                auto parsed = summit::ParseExtensionOverrides(*manifest, entry->baseURL);
+                auto parsed = summit::ParseExtensionOverrides(*manifest, entry->baseURL, entry->installation.identifier);
+                if (parsed.searchProvider) searchEngines.push_back(std::move(*parsed.searchProvider));
                 if (!parsed.bookmarks.empty()) overrides.bookmarks = parsed.bookmarks;
                 if (!parsed.history.empty()) overrides.history = parsed.history;
                 if (!parsed.homepage.empty()) overrides.homepage = parsed.homepage;
                 for (auto& handler : parsed.protocolHandlers)
                     overrides.protocolHandlers[handler.scheme] = {handler.name.empty() ? entry->installation.name : handler.name, handler.url};
             }
+            summit::SetExtensionSearchEngines(std::move(searchEngines));
             fShared->SetExtensionOverrides(std::move(overrides));
             std::set<std::string> loaded;
             for (const auto& entry : fExtensions->Entries())

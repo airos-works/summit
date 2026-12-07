@@ -158,6 +158,15 @@ void* EngineSymbol(const char* name)
 
 #define SUMMIT_EXT_JNI(ret, name) extern "C" JNIEXPORT ret JNICALL Java_works_airos_summit_extensions_ExtensionsNative_##name
 
+SUMMIT_EXT_JNI(jstring, updateSearchProvider)(JNIEnv* env, jclass, jstring identifier, jstring manifest, jstring baseURL)
+{
+    const auto id = ToString(env, identifier);
+    auto provider = summit::ParseExtensionOverrides(ToString(env, manifest), ToString(env, baseURL), id).searchProvider;
+    const auto request = provider && provider->requestsDefault ? provider->name : std::string();
+    summit::UpdateExtensionSearchEngine(id, std::move(provider));
+    return ToJava(env, request);
+}
+
 // Starts the engine's extensions for a network session (WebContext's handle).
 // catalogDirectory holds the installed packages and their record.
 SUMMIT_EXT_JNI(jboolean, initialize)(JNIEnv* env, jclass type, jlong session, jstring storage, jstring catalogDirectory)

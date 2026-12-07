@@ -273,11 +273,27 @@ int main()
     SetSearchEngine("altavista");
     CHECK(CurrentSearchEngine().id == std::string("duckduckgo"));
     CHECK(SearchURL("example.com") == "https://duckduckgo.com/?q=example.com");
+    SetSearchEngine("extension:orchard");
+    SetExtensionSearchEngines({ { "extension:orchard", "Orchard", "https://orchard.example/{searchTerms}?q={searchTerms}&lang=en", "trees" } });
+    CHECK(CurrentSearchEngine().name == "Orchard" && SearchEngines().size() == 4);
+    CHECK(SearchURL("a/b") == "https://orchard.example/a%2Fb?q=a%2Fb&lang=en");
+    SetSearchEngine("bing");
+    CHECK(ResolveAddress("trees red oak").url == "https://orchard.example/red%20oak?q=red%20oak&lang=en");
+    CHECK(CurrentSearchEngine().id == "bing");
+    Profile searchProfile;
+    CHECK(searchProfile.ChooseSearchEngine("bing"));
+    CHECK(searchProfile.ChooseSearchEngine("extension:orchard"));
+    CHECK(searchProfile.searchEngineFallback == "bing");
+    SetExtensionSearchEngines({});
+    CHECK(CurrentSearchEngine().id == "bing");
+    CHECK(searchProfile.ForgetExtensionSearchEngine("orchard") && searchProfile.searchEngine == "bing");
+    CHECK(SearchEngines().size() == 3 && ResolveAddress("trees red oak").url == SearchURL("trees red oak"));
+    SetSearchEngine("duckduckgo");
     {
-        const auto page = RenderPrivateStartPage("Google", "https://www.google.com/search?q=");
+        const auto page = RenderPrivateStartPage("Google", "https://www.google.com/search?q={searchTerms}");
         CHECK(page.find("action=\"https://www.google.com/search\"") != std::string::npos);
         CHECK(page.find("Search with Google") != std::string::npos && page.find("name=\"q\"") != std::string::npos);
-        CHECK(RenderPrivateStartPage("<x>", "https://a.example/?q=").find("Search with &lt;x&gt;") != std::string::npos);
+        CHECK(RenderPrivateStartPage("<x>", "https://a.example/?q={searchTerms}").find("Search with &lt;x&gt;") != std::string::npos);
     }
 
     // Zoom.

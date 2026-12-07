@@ -127,6 +127,13 @@ int main(int argc, char** argv)
     }
     // Manifest keys the browser hands over to an extension (#379).
     {
+        const auto provider = ParseExtensionOverrides(R"({"chrome_settings_overrides":{"search_provider":{
+            "name":"Orchard", "keyword":"tree", "search_url":"https://orchard.example/search#list",
+            "search_url_get_params":"page=1&term={searchTerms}", "is_default":true}}})", "moz-extension://1234/", "orchard").searchProvider;
+        check(provider && provider->requestsDefault && provider->id == "extension:orchard" && provider->keyword == "tree"
+            && provider->URL("red oak") == "https://orchard.example/search?page=1&term=red%20oak#list", "manifest search provider");
+        check(!ParseExtensionOverrides(R"({"chrome_settings_overrides":{"search_provider":{"name":"bad","search_url":"https://{searchTerms}.example/"}}})",
+            "moz-extension://1234/", "bad").searchProvider, "search terms belong outside the URL authority");
         const auto overrides = ParseExtensionOverrides(R"({
             "chrome_url_overrides": {"bookmarks": "/b.html", "history": "h.html"},
             "chrome_settings_overrides": {"homepage": "https://home.example/"},

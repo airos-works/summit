@@ -477,7 +477,7 @@ void ExtractArchiveFolder(const fs::path& path, const std::string& folder, const
         throw std::runtime_error("The Safari extension has no manifest.json");
 }
 
-ExtensionOverrides ParseExtensionOverrides(const std::string& text, const std::string& baseURL)
+ExtensionOverrides ParseExtensionOverrides(const std::string& text, const std::string& baseURL, const std::string& identifier)
 {
     ExtensionOverrides result;
     std::string source = text;
@@ -500,9 +500,32 @@ ExtensionOverrides ParseExtensionOverrides(const std::string& text, const std::s
         if (overrides->contains("bookmarks")) result.bookmarks = resolve(overrides->at("bookmarks"), false);
         if (overrides->contains("history")) result.history = resolve(overrides->at("history"), false);
     }
-    if (const auto settings = manifest.find("chrome_settings_overrides"); settings != manifest.end() && settings->is_object()
-        && settings->contains("homepage"))
-        result.homepage = resolve(settings->at("homepage"), true);
+    if (const auto settings = manifest.find("chrome_settings_overrides"); settings != manifest.end() && settings->is_object()) {
+        if (settings->contains("homepage"))
+            result.homepage = resolve(settings->at("homepage"), true);
+        if (const auto provider = settings->find("search_provider"); !identifier.empty() && provider != settings->end() && provider->is_object()) {
+            auto field = [&](const char* key) -> std::string {
+                auto value = provider->find(key);
+                return value != provider->end() && value->is_string() ? value->get<std::string>() : std::string();
+            };
+            auto name = Trim(field("name"));
+            auto url = field("search_url");
+            auto params = field("search_url_get_params");
+            if (!params.empty()) {
+                const auto hash = url.find('#');
+                const auto beforeHash = url.substr(0, hash);
+                url.insert(beforeHash.size(), (beforeHash.find('?') == std::string::npos ? "?" : "&") + params);
+            }
+            if (!name.empty() && name.size() <= 256 && field("search_url_post_params").empty()
+                && url.size() <= 8192 && ProtocolOrigin(url).starts_with("https://")
+                && url.find("{searchTerms}") != std::string::npos
+                && std::none_of(url.begin(), url.end(), [](unsigned char c) { return c <= 32 || c == 127; })) {
+                const auto requested = provider->find("is_default");
+                result.searchProvider = SearchEngine { "extension:" + identifier, DisplayText(name, 128), std::move(url),
+                    Trim(field("keyword")), requested != provider->end() && requested->is_boolean() && requested->get<bool>() };
+            }
+        }
+    }
     if (const auto handlers = manifest.find("protocol_handlers"); handlers != manifest.end() && handlers->is_array()) {
         for (const auto& handler : *handlers) {
             if (!handler.is_object() || !handler.contains("protocol") || !handler["protocol"].is_string()) continue;
@@ -515,6 +538,12 @@ ExtensionOverrides ParseExtensionOverrides(const std::string& text, const std::s
         }
     }
     return result;
+}
+
+std::optional<SearchEngine> ReadExtensionSearchProvider(const fs::path& package, const std::string& baseURL, const std::string& identifier)
+{
+    auto manifest = ReadExtensionPackageFile(package, "manifest.json", 1024 * 1024);
+    return manifest ? ParseExtensionOverrides(*manifest, baseURL, identifier).searchProvider : std::nullopt;
 }
 
 std::string ExtensionManifestString(const fs::path& package, const std::string& key)

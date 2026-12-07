@@ -1,4 +1,5 @@
 #pragma once
+#include "Address.h"
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -26,15 +27,19 @@ std::string ExtensionManifestString(const std::filesystem::path& package, const 
 
 // What a loaded extension's manifest asks the browser to hand it (#379):
 // chrome_url_overrides bookmarks and history, chrome_settings_overrides
-// homepage, and Firefox's protocol_handlers, as absolute URLs (paths resolved
+// homepage and search provider, and Firefox's protocol_handlers, as absolute URLs (paths resolved
 // against baseURL, the extension's address ending in "/"). Handlers keep
 // their %s.
 struct ExtensionOverrides {
     std::string bookmarks, history, homepage;
+    std::optional<SearchEngine> searchProvider;
     struct Handler { std::string scheme, name, url; };
     std::vector<Handler> protocolHandlers;
 };
-ExtensionOverrides ParseExtensionOverrides(const std::string& manifestText, const std::string& baseURL);
+ExtensionOverrides ParseExtensionOverrides(const std::string& manifestText, const std::string& baseURL, const std::string& identifier = {});
+
+std::optional<SearchEngine> ReadExtensionSearchProvider(const std::filesystem::path& package,
+    const std::string& baseURL, const std::string& identifier);
 
 // A Safari web extension, as macOS ships it: an app (Name.app) whose
 // Contents/PlugIns has an app extension (Name Extension.appex) with the web

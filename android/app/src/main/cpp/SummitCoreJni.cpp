@@ -98,7 +98,7 @@ SUMMIT_JNI(jstring, open)(JNIEnv* env, jclass, jstring directory)
     gProfile = std::move(load.profile);
     gWritable = load.writable;
     gOpen = true;
-    summit::SetSearchEngine(gProfile.searchEngine);
+    summit::SetSearchEngine(gProfile.searchEngine, gProfile.searchEngineFallback);
     json result = {{"error", load.error}, {"restoredFrom", load.restoredFrom.string()}, {"writable", load.writable}};
     return ToJava(env, result.dump());
 }
@@ -335,7 +335,7 @@ SUMMIT_JNI(jstring, setting)(JNIEnv* env, jclass, jstring keyString)
     std::string key = ToString(env, keyString);
     auto flag = [](bool value) { return std::string(value ? "true" : "false"); };
     std::string value;
-    if (key == "searchEngine") value = gProfile.searchEngine;
+    if (key == "searchEngine") value = summit::CurrentSearchEngine().id;
     else if (key == "homeURL") value = gProfile.homeURL;
     else if (key == "userAgent") value = gProfile.userAgent;
     else if (key == "autoplay") value = gProfile.autoplay;
@@ -354,6 +354,12 @@ SUMMIT_JNI(jstring, setting)(JNIEnv* env, jclass, jstring keyString)
     return ToJava(env, value);
 }
 
+SUMMIT_JNI(jboolean, forgetExtensionSearchEngine)(JNIEnv* env, jclass, jstring identifier)
+{
+    std::lock_guard lock(gLock);
+    return gProfile.ForgetExtensionSearchEngine(ToString(env, identifier));
+}
+
 SUMMIT_JNI(jboolean, setSetting)(JNIEnv* env, jclass, jstring keyString, jstring valueString)
 {
     std::lock_guard lock(gLock);
@@ -361,8 +367,7 @@ SUMMIT_JNI(jboolean, setSetting)(JNIEnv* env, jclass, jstring keyString, jstring
     std::string value = ToString(env, valueString);
     bool on = value == "true";
     if (key == "searchEngine") {
-        summit::SetSearchEngine(value);
-        gProfile.searchEngine = summit::CurrentSearchEngine().id;
+        gProfile.ChooseSearchEngine(value);
     } else if (key == "homeURL") gProfile.homeURL = value;
     else if (key == "userAgent") gProfile.userAgent = summit::FindUserAgentPreset(value).id;
     else if (key == "autoplay") gProfile.autoplay = value;

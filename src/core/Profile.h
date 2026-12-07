@@ -257,7 +257,9 @@ struct Profile {
     // tabs); "safari" is the flat, Safari-like look.
     std::string interfaceStyle = "haiku";
     // The engine that searches text typed in the address field (SearchEngines()).
-    std::string searchEngine = "duckduckgo";
+    std::string searchEngine = "duckduckgo", searchEngineFallback = "duckduckgo";
+    bool ChooseSearchEngine(const std::string& id);
+    bool ForgetExtensionSearchEngine(const std::string& identifier);
     // Preferences › Compatibility: a UserAgentPresets() identifier.
     std::string userAgent = "default";
     // Page zoom remembered per site (ZoomKey()); sites at 100% are not listed.

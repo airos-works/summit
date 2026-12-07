@@ -42,6 +42,7 @@ object SummitCore {
   @JvmStatic external fun session(): String
   @JvmStatic external fun setSession(session: String)
   @JvmStatic external fun setting(key: String): String
+  @JvmStatic external fun forgetExtensionSearchEngine(identifier: String): Boolean
   @JvmStatic external fun setSetting(key: String, value: String): Boolean
   @JvmStatic external fun searchEngines(): String
   @JvmStatic external fun userAgentPresets(): String

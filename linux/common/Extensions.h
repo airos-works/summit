@@ -10,6 +10,7 @@
 // approval of a new extension's permissions and the list of extensions,
 // through WindowDelegate (Browser.h).
 #pragma once
+#include "core/Address.h"
 
 #include "core/DownloadHistory.h"
 #include "core/ExtensionCatalog.h"
@@ -39,10 +40,12 @@ public:
     struct Installed {
         std::string identifier, name, version, path;
         summit::InstalledExtension entry;
+        std::optional<summit::SearchEngine> searchProvider;
         bool loaded = false;
         std::string error;
         // Its pages' address (chrome-extension://ID/ ...), once loaded.
         std::string baseURL;
+        void setBaseURL(std::string);
     };
     // An extension's toolbar action (browser_action, action, page_action) for
     // a window's shown tab. Icons are unpremultiplied BGRA, 16 and 32 pixels

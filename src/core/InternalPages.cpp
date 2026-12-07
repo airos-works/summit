@@ -858,10 +858,24 @@ std::optional<ReadingListPageLink> ParseReadingListPageLink(std::string_view url
     return link;
 }
 
-std::string RenderPrivateStartPage(const std::string& searchEngineName, const std::string& searchPrefix)
+std::string RenderPrivateStartPage(const std::string& searchEngineName, const std::string& searchTemplate)
 {
-    // Every engine takes the query as "q"; the form goes to the address before it.
-    const auto action = searchPrefix.substr(0, searchPrefix.find('?'));
+    const auto query = searchTemplate.find('?');
+    const auto action = searchTemplate.substr(0, query);
+    const auto equals = searchTemplate.find('=', query);
+    const bool simple = equals != std::string::npos && searchTemplate.substr(equals + 1) == "{searchTerms}"
+        && searchTemplate.find_first_of("&#", query) == std::string::npos;
+    const auto parameter = simple ? searchTemplate.substr(query + 1, equals - query - 1) : std::string("q");
+    static constexpr const char* templateScript = R"(<script>
+const form = document.querySelector("form");
+form.elements.terms.disabled = false;
+form.addEventListener("submit", event => {
+  event.preventDefault();
+  const terms = encodeURIComponent(form.elements.terms.value.trim()).replace(/[!'()*]/g,
+    c => "%" + c.charCodeAt(0).toString(16).toUpperCase());
+  location.assign(form.dataset.template.replaceAll("{searchTerms}", terms));
+});
+</script>)";
     std::string page = R"(<!doctype html>
 <html lang="en">
 <meta charset="utf-8">
@@ -896,8 +910,8 @@ button:hover{background:#9670d6}
 <p>Pages you open in private windows are not added to your history. Their cookies, site data and cache
 are kept apart from your other windows and forgotten when you close the last private window.
 Translation runs on this computer: no page text leaves it, and the Translate window keeps no history here.</p>
-<form action=")" + EscapeHTML(action) + R"(" method="get">
-<input name="q" type="search" placeholder="Search with )" + EscapeHTML(searchEngineName) + R"(" aria-label="Search" autofocus>
+<form action=")" + EscapeHTML(action) + R"(" method="get" data-template=")" + EscapeHTML(searchTemplate) + R"(">
+<input id="terms" name=")" + EscapeHTML(parameter) + (simple ? "\"" : "\" disabled") + R"( type="search" placeholder="Search with )" + EscapeHTML(searchEngineName) + R"(" aria-label="Search" autofocus>
 <button type="submit">Search</button>
 </form>
 <div class="cards">
@@ -907,6 +921,10 @@ Translation runs on this computer: no page text leaves it, and the Translate win
 </main>
 </html>
 )";
+    if (!simple) {
+        page.insert(page.find("</main>"), templateScript);
+        return WithPagePolicy(std::move(page), {templateScript});
+    }
     return WithPagePolicy(std::move(page));
 }
 }

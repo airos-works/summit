@@ -390,7 +390,7 @@ std::string Browser::open(WPEDisplay* display)
     summit::ProfileLoad load = summit::Profile::LoadOrRestore(fProfilePath);
     fProfile = std::move(load.profile);
     fProfileWritable = load.writable;
-    summit::SetSearchEngine(fProfile.searchEngine);
+    summit::SetSearchEngine(fProfile.searchEngine, fProfile.searchEngineFallback);
     if (!load.error.empty())
         g_warning("Summit: profile: %s%s%s", load.error.c_str(), load.restoredFrom.empty() ? "" : "; restored ", load.restoredFrom.c_str());
     fMaxLivePages = LivePageBudget();

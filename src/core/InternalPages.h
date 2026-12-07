@@ -88,5 +88,5 @@ struct ReadingListPageLink {
 std::optional<ReadingListPageLink> ParseReadingListPageLink(std::string_view url);
 // What a private window's new tabs show: what private browsing keeps and
 // forgets, and a search field for the chosen engine (SearchEngines()).
-std::string RenderPrivateStartPage(const std::string& searchEngineName, const std::string& searchPrefix);
+std::string RenderPrivateStartPage(const std::string& searchEngineName, const std::string& searchTemplate);
 }

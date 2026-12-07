@@ -737,7 +737,7 @@ void BrowserWindow::RefreshMobileSettings()
         bool restore, tracking, httpsFirst, passwords, spelling, reduceMotion, fingerprinting;
     };
     const Values values = fShared->Read([](const Profile& profile) {
-        return Values { profile.searchEngine, profile.homeURL, profile.autoplay, profile.restoreSession,
+        return Values { CurrentSearchEngine().id, profile.homeURL, profile.autoplay, profile.restoreSession,
             profile.preventCrossSiteTracking, profile.httpsFirst, profile.savePasswords, profile.spellChecking,
             profile.reduceMotion, profile.fingerprintingProtection };
     });
@@ -769,7 +769,7 @@ void BrowserWindow::RefreshMobileSettings()
     ShowView(ui.settingsBack, ui.settingsPage != 0);
     if (ui.settingsPage == 1) {
         ui.settingsTitle->SetTitle("Search Engine");
-        for (const auto& engine : SearchEngines()) choice("search_engine", engine.id, engine.name, values.engine == engine.id);
+        for (const auto& engine : SearchEngines()) choice("search_engine", engine.id.c_str(), engine.name.c_str(), values.engine == engine.id);
         return;
     }
     if (ui.settingsPage == 2) {

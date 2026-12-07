@@ -545,8 +545,12 @@ Profile Profile::Load(const std::filesystem::path& path, std::string& error)
             profile.interfaceStyle = style->get<std::string>();
             if (profile.interfaceStyle != "haiku" && profile.interfaceStyle != "safari") profile.interfaceStyle = "haiku";
         }
+        const auto fallback = j.value("searchEngineFallback", std::string("duckduckgo"));
+        for (const auto& known : SearchEngines())
+            if (!known.id.starts_with("extension:") && known.id == fallback) profile.searchEngineFallback = fallback;
         if (auto engine = j.find("searchEngine"); engine != j.end()) {
             const auto id = engine->get<std::string>();
+            if (id.starts_with("extension:") && id.size() <= 512) profile.searchEngine = id;
             for (const auto& known : SearchEngines())
                 if (id == known.id) profile.searchEngine = id;
         }
@@ -1190,7 +1194,7 @@ bool Profile::Save(const std::filesystem::path& path, std::string& error, int64_
                         {"scope", app.scope}, {"launcher", app.launcher}});
                 return apps;
             }()},
-            {"interfaceStyle", interfaceStyle}, {"searchEngine", searchEngine},
+            {"interfaceStyle", interfaceStyle}, {"searchEngine", searchEngine}, {"searchEngineFallback", searchEngineFallback},
             {"siteZoom", siteZoom}, {"unpinnedExtensions", unpinnedExtensions},
             {"trustedCertificates", trusted}, {"sitePermissions", [&] {
                 json sites = json::object();
@@ -1295,6 +1299,22 @@ bool Profile::VisitWithTransitionAt(const PageRecord& page, uint32_t transition,
 {
     return micros > 0 && RecordVisit(*this, page, micros, false, transition <= 9 ? transition : 0);
 }
+bool Profile::ChooseSearchEngine(const std::string& id)
+{
+    if (searchEngine == id) return false;
+    const auto available = SearchEngines();
+    if (std::none_of(available.begin(), available.end(), [&](const auto& engine) { return engine.id == id; })) return false;
+    if (!searchEngine.starts_with("extension:")) searchEngineFallback = searchEngine;
+    searchEngine = id;
+    SetSearchEngine(searchEngine, searchEngineFallback);
+    return true;
+}
+
+bool Profile::ForgetExtensionSearchEngine(const std::string& identifier)
+{
+    return searchEngine == "extension:" + identifier && ChooseSearchEngine(searchEngineFallback);
+}
+
 void Profile::RecordClosedSession(std::vector<PageRecord> tabs, bool window, size_t index)
 {
     // Use the same limits as the on-disk tab decoder. A large page title

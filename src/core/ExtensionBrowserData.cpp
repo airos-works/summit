@@ -590,7 +590,7 @@ ExtensionSearch ExtensionSearchCommand(const std::string& method, const std::str
     if (method == "get") {
         auto engines = nlohmann::json::array();
         for (const auto& engine : SearchEngines()) {
-            const std::string prefix = engine.prefix;
+            const auto& prefix = engine.urlTemplate;
             engines.push_back({{"name", engine.name}, {"isDefault", engine.id == current.id},
                 {"favIconUrl", prefix.substr(0, prefix.find('/', 8)) + "/favicon.ico"}});
         }
@@ -602,17 +602,19 @@ ExtensionSearch ExtensionSearchCommand(const std::string& method, const std::str
         return search;
     }
     // Firefox names the engine as search.get() does; Summit's ids work too.
-    const SearchEngine* engine = &current;
+    auto engine = current;
     if (arguments.contains("engine")) {
         const std::string name = LowerText(arguments.value("engine", std::string()));
-        engine = nullptr;
-        for (const auto& each : SearchEngines())
-            if (name == LowerText(each.name) || name == each.id) engine = &each;
-        if (!engine) return fail("No search engine with that name.");
+        const auto available = SearchEngines();
+        auto found = std::find_if(available.begin(), available.end(), [&](const auto& each) {
+            return name == LowerText(each.name) || name == LowerText(each.id);
+        });
+        if (found == available.end()) return fail("No search engine with that name.");
+        engine = *found;
     }
     const std::string text = Trim(arguments.value("text", std::string()));
     if (text.empty()) return fail("The search text is empty.");
-    search.url = engine->prefix + PercentEncode(text);
+    search.url = engine.URL(text);
     search.disposition = arguments.value("disposition", std::string("CURRENT_TAB"));
     return search;
 }

@@ -36,6 +36,7 @@ object ExtensionsNative {
   @JvmStatic external fun forget(identifier: String): String
   @JvmStatic external fun packageOf(identifier: String): String
   @JvmStatic external fun removePackage(pkg: String): String
+  @JvmStatic external fun updateSearchProvider(identifier: String, manifest: String, baseURL: String): String
   @JvmStatic external fun identity(manifest: String, localIdentity: String, verifiedCRX: String): String
   @JvmStatic external fun packageProblem(store: String, identity: String, verifiedCRX: String, packagePath: String,
     xpiSignature: String, xpiSigner: String, xpiError: String, storeSignatureRequired: Boolean): String
@@ -401,6 +402,16 @@ class Extensions(private val context: Context, private val browser: Browser) {
       installed.firstOrNull { it.identifier == identifier }?.let {
         it.loaded = true
         it.baseURL = reply.string("base_url")
+        val requested = ExtensionsNative.updateSearchProvider(identifier, p.details.string("manifest_json"), it.baseURL)
+        if (requested.isNotEmpty()) {
+          val fingerprint = entry.optString("fingerprint")
+          browser.ask(Browser.Question("Search engine", "Use $requested as your default search engine?", "Use Search Engine", "Keep Current") { yes ->
+            if (yes && installed.any { current -> current.identifier == identifier && current.loaded && current.entry.optString("fingerprint") == fingerprint }) {
+              SummitCore.setSetting("searchEngine", "extension:$identifier")
+              SummitCore.save()
+            }
+          })
+        }
         reportExtensionChange("installed", it)
       }
       // Its chrome.notifications are Android notifications, which need the person's leave.
@@ -470,7 +481,8 @@ class Extensions(private val context: Context, private val browser: Browser) {
         .put("allowPrivateBrowsing", e.optBoolean("allowPrivateBrowsing"))
       call(load) { reply ->
         extension.loaded = reply.error() == 0
-        if (extension.loaded) extension.baseURL = reply.string("base_url")
+        extension.baseURL = if (extension.loaded) reply.string("base_url") else ""
+        ExtensionsNative.updateSearchProvider(extension.identifier, prepared.string("manifest_json"), extension.baseURL)
         extension.error = if (extension.loaded) null
           else "Could not be loaded: ${reply.string("description").ifEmpty { "error ${reply.error()}" }}"
         refreshActions()
@@ -486,6 +498,7 @@ class Extensions(private val context: Context, private val browser: Browser) {
   fun remove(extension: Installed, done: ((removed: Boolean) -> Unit)? = null) {
     if (options?.extension == extension.identifier) closeOptions()
     call(JSONObject().put("op", "unload").put("extension", extension.identifier)) {
+      ExtensionsNative.updateSearchProvider(extension.identifier, "", "")
       val pkg = JSONObject(ExtensionsNative.packageOf(extension.identifier))
       // runtime.setUninstallURL's page, opened once it is gone (as air/OS).
       val uninstallURL = catalogEntry(extension.identifier)?.optString("uninstallURL").orEmpty()
@@ -497,6 +510,7 @@ class Extensions(private val context: Context, private val browser: Browser) {
         done?.invoke(false)
         return@call
       }
+      if (SummitCore.forgetExtensionSearchEngine(extension.identifier)) SummitCore.save()
       downloadUIHidden.remove(extension.identifier)
       call(JSONObject().put("op", "extensionsChanged").put("event", "uninstalled").put("extension", extension.identifier)
         .put("json", JSONObject.quote(extension.identifier)))
@@ -1134,6 +1148,7 @@ class Extensions(private val context: Context, private val browser: Browser) {
       if (options?.extension == found.identifier) closeOptions()
       call(JSONObject().put("op", "unload").put("extension", found.identifier)) {
         extension.loaded = false
+        ExtensionsNative.updateSearchProvider(extension.identifier, "", "")
         val load = JSONObject().put("op", "load").put("token", reply.string("token")).put("purpose", "extensionUpdate")
           .put("uniqueIdentifier", found.identifier).put("expectedFingerprint", reply.string("fingerprint"))
           .put("permissions", grants.getJSONArray("permissions")).put("origins", grants.getJSONArray("origins"))
@@ -1156,6 +1171,7 @@ class Extensions(private val context: Context, private val browser: Browser) {
           installed.firstOrNull { it.identifier == found.identifier }?.let {
             it.loaded = true
             it.baseURL = loaded.string("base_url")
+            ExtensionsNative.updateSearchProvider(it.identifier, reply.string("manifest_json"), it.baseURL)
             reportExtensionChange("installed", it)
           }
           // Asking also saves what the update was granted.
@@ -1196,6 +1212,7 @@ class Extensions(private val context: Context, private val browser: Browser) {
       if (options?.extension == extension.identifier) closeOptions()
       call(JSONObject().put("op", "unload").put("extension", extension.identifier)) {
         extension.loaded = false
+        ExtensionsNative.updateSearchProvider(extension.identifier, "", "")
         extension.baseURL = ""
         downloadUIHidden.remove(extension.identifier)
         refreshActions()

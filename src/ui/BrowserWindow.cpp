@@ -5576,7 +5576,7 @@ std::string BrowserWindow::LoadableURL(const std::string& url)
         const auto temporary = path.string() + ".tmp";
         {
             std::ofstream file(temporary, std::ios::binary | std::ios::trunc);
-            file << RenderPrivateStartPage(engine.name, engine.prefix);
+            file << RenderPrivateStartPage(engine.name, engine.urlTemplate);
             if (!file.flush()) error = std::make_error_code(std::errc::io_error);
         }
         if (!error && std::rename(temporary.c_str(), path.c_str()) == 0) return FileURL(path.string());

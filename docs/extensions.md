@@ -199,7 +199,14 @@ record says more):
   observer events.
 - **debugger:** `setBypassCSP`, timezone override, Tracing and the Profiler domain answer
   errors (WebKit has no equivalent).
-- **Content scripts and manifest:** no `search_provider`, `startup_pages`,
+- **Extension search providers.** On air/OS, Android, GNOME and KDE,
+  `chrome_settings_overrides.search_provider` adds an HTTPS GET engine to
+  Preferences and `search.get()`. The address bar accepts its keyword.
+  On a fresh install, `is_default` asks the user before switching. Disabling
+  or removing the selected extension restores the previous built-in engine.
+  Search templates support `{searchTerms}` in the path and query string
+  and `search_url_get_params`. Providers requiring a POST body are skipped.
+- **Content scripts and manifest:** no `startup_pages`,
   `commands.global` (Haiku has no global hotkeys), `incognito: split`,
   `content_security_policy.isolated_world`, Firefox's MV2 `user_scripts`.
 - **contentSettings:** javascript, popups, notifications, location, camera and

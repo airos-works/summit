@@ -109,9 +109,9 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
     auto* engines = new BPopUpMenu("search-engines");
     for (const auto& engine : SearchEngines()) {
         auto* message = new BMessage(searchChosen);
-        message->AddString("search_engine", engine.id);
-        auto* item = new BMenuItem(engine.name, message);
-        item->SetMarked(state.searchEngine == engine.id);
+        message->AddString("search_engine", engine.id.c_str());
+        auto* item = new BMenuItem(engine.name.c_str(), message);
+        item->SetMarked(CurrentSearchEngine().id == engine.id);
         engines->AddItem(item);
     }
     fSearchEngine = new BMenuField("search-engine", "Search engine:", engines);

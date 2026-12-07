@@ -150,16 +150,14 @@ void showPreferences(QWidget* parent)
     auto* browsingForm = new QFormLayout(browsing);
     auto* search = new QComboBox(browsing);
     for (auto& engine : summit::SearchEngines()) {
-        search->addItem(QString::fromStdString(engine.name));
+        search->addItem(QString::fromStdString(engine.name), QString::fromStdString(engine.id));
         if (engine.id == summit::CurrentSearchEngine().id)
             search->setCurrentIndex(search->count() - 1);
     }
-    QObject::connect(search, &QComboBox::currentIndexChanged, dialog, [](int index) {
-        auto& engines = summit::SearchEngines();
-        if (index < 0 || static_cast<size_t>(index) >= engines.size())
+    QObject::connect(search, &QComboBox::currentIndexChanged, dialog, [search](int index) {
+        if (index < 0)
             return;
-        summit::SetSearchEngine(engines[index].id);
-        Browser::shared().profile().searchEngine = summit::CurrentSearchEngine().id;
+        Browser::shared().profile().ChooseSearchEngine(search->itemData(index).toString().toStdString());
         Browser::shared().saveSoon();
     });
     browsingForm->addRow(QStringLiteral("Search engine:"), search);

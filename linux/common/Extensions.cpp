@@ -452,6 +452,12 @@ json Extensions::call(json request, Reply reply)
     return result.is_object() ? result : json::object();
 }
 
+void Extensions::Installed::setBaseURL(std::string url)
+{
+    baseURL = std::move(url);
+    searchProvider = loaded ? summit::ReadExtensionSearchProvider(path, baseURL, identifier) : std::nullopt;
+}
+
 void Extensions::reloadCatalog()
 {
     std::vector<summit::InstalledExtension> entries;
@@ -493,6 +499,12 @@ void Extensions::setStatus(const std::string& status)
 
 void Extensions::notifyChanged()
 {
+    std::vector<summit::SearchEngine> providers;
+    for (const auto& extension : fInstalled) {
+        if (extension.loaded && extension.searchProvider)
+            providers.push_back(*extension.searchProvider);
+    }
+    summit::SetExtensionSearchEngines(std::move(providers));
     for (auto& window : fBrowser.windows()) {
         if (window->delegate())
             window->delegate()->extensionsChanged();
@@ -721,8 +733,22 @@ void Extensions::approve(bool allow)
         if (auto* extension = findInstalled(identifier)) {
             extension->loaded = true;
             extension->error.clear();
-            extension->baseURL = Text(reply, "base_url");
+            extension->setBaseURL(Text(reply, "base_url"));
             reportExtensionChange("installed", *extension);
+            auto* window = fBrowser.focusedWindow();
+            if (extension->searchProvider && extension->searchProvider->requestsDefault && window && window->delegate()) {
+                const auto provider = *extension->searchProvider;
+                std::weak_ptr<bool> alive = fAlive;
+                window->delegate()->confirm("Search engine", "Use " + provider.name + " as your default search engine?", "Use Search Engine",
+                    [this, alive, identifier, provider](bool accepted) {
+                        auto live = alive.lock();
+                        if (!accepted || !live || !*live) return;
+                        auto* current = findInstalled(identifier);
+                        if (current && current->loaded && current->searchProvider && current->searchProvider->urlTemplate == provider.urlTemplate
+                            && fBrowser.profile().ChooseSearchEngine(provider.id))
+                            fBrowser.saveSoon();
+                    });
+            }
         }
         if (fTestInstall) {
             // SUMMIT_TEST_SITE_ACCESS: site-access changes (setHostAccess
@@ -866,7 +892,7 @@ void Extensions::loadInstalled(const std::string& identifier, std::function<void
             forgetSiteAccess(identifier);
             if (auto* extension = findInstalled(identifier)) {
                 extension->loaded = !Error(reply);
-                extension->baseURL = Text(reply, "base_url");
+                extension->setBaseURL(Text(reply, "base_url"));
                 extension->error = extension->loaded ? std::string() : "Could not be loaded: " + Describe(reply);
                 if (!extension->loaded)
                     g_warning("Summit: extension %s: %s", extension->name.c_str(), extension->error.c_str());
@@ -910,6 +936,7 @@ void Extensions::remove(const std::string& identifier)
             setStatus(name + " could not be removed: " + error);
             return;
         }
+        if (fBrowser.profile().ForgetExtensionSearchEngine(identifier)) fBrowser.saveSoon();
         // management.onUninstalled, and runtime.setUninstallURL's page.
         call({ { "op", "extensionsChanged" }, { "event", "uninstalled" }, { "extension", identifier }, { "json", json(identifier).dump() } });
         if (!uninstallURL.empty()) {
@@ -1848,7 +1875,7 @@ void Extensions::installNextUpdate()
                 if (auto* extension = findInstalled(found.identifier)) {
                     extension->loaded = true;
                     extension->error.clear();
-                    extension->baseURL = Text(loaded, "base_url");
+                    extension->setBaseURL(Text(loaded, "base_url"));
                     reportExtensionChange("installed", *extension);
                 }
                 setStatus(found.name + " was updated to version " + version);

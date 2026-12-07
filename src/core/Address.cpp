@@ -1,7 +1,7 @@
 #include "Address.h"
 #include "Protocol.h"
 #include <algorithm>
-#include <atomic>
+#include <mutex>
 #include <cctype>
 #include <utility>
 
@@ -57,35 +57,74 @@ std::string EscapeHTML(std::string_view text)
     return out;
 }
 
-const std::vector<SearchEngine>& SearchEngines()
+namespace {
+const std::vector<SearchEngine> builtinEngines {
+    {"duckduckgo", "DuckDuckGo", "https://duckduckgo.com/?q={searchTerms}", {}},
+    {"google", "Google", "https://www.google.com/search?q={searchTerms}", {}},
+    {"bing", "Bing", "https://www.bing.com/search?q={searchTerms}", {}},
+};
+std::mutex engineLock;
+std::vector<SearchEngine> engines = builtinEngines;
+std::string chosenEngine = "duckduckgo";
+std::string fallbackEngine = "duckduckgo";
+}
+
+std::vector<SearchEngine> SearchEngines()
 {
-    static const std::vector<SearchEngine> engines {
-        {"duckduckgo", "DuckDuckGo", "https://duckduckgo.com/?q="},
-        {"google", "Google", "https://www.google.com/search?q="},
-        {"bing", "Bing", "https://www.bing.com/search?q="},
-    };
+    std::lock_guard lock(engineLock);
     return engines;
 }
 
-static std::atomic<size_t> sSearchEngine { 0 };
-
-void SetSearchEngine(std::string_view id)
+void SetExtensionSearchEngines(std::vector<SearchEngine> extensions)
 {
-    const auto& engines = SearchEngines();
-    size_t chosen = 0;
-    for (size_t i = 0; i < engines.size(); ++i)
-        if (id == engines[i].id) chosen = i;
-    sSearchEngine = chosen;
+    auto updated = builtinEngines;
+    for (auto& engine : extensions)
+        updated.push_back(std::move(engine));
+    std::lock_guard lock(engineLock);
+    engines = std::move(updated);
 }
 
-const SearchEngine& CurrentSearchEngine()
+void UpdateExtensionSearchEngine(const std::string& identifier, std::optional<SearchEngine> provider)
 {
-    return SearchEngines()[sSearchEngine.load()];
+    const auto id = "extension:" + identifier;
+    std::lock_guard lock(engineLock);
+    std::erase_if(engines, [&](const auto& engine) { return engine.id == id; });
+    if (provider) engines.push_back(std::move(*provider));
+}
+
+void SetSearchEngine(std::string_view id, std::string_view fallback)
+{
+    std::lock_guard lock(engineLock);
+    chosenEngine = id;
+    fallbackEngine = fallback;
+}
+
+SearchEngine CurrentSearchEngine()
+{
+    std::lock_guard lock(engineLock);
+    for (const auto& engine : engines)
+        if (engine.id == chosenEngine) return engine;
+    for (const auto& engine : builtinEngines)
+        if (engine.id == fallbackEngine) return engine;
+    return builtinEngines.front();
+}
+
+std::string SearchEngine::URL(std::string_view terms) const
+{
+    constexpr std::string_view token = "{searchTerms}";
+    const auto escaped = PercentEncode(Trim(terms));
+    auto url = urlTemplate;
+    size_t start = 0;
+    while ((start = url.find(token, start)) != std::string::npos) {
+        url.replace(start, token.size(), escaped);
+        start += escaped.size();
+    }
+    return url;
 }
 
 std::string SearchURL(std::string_view text)
 {
-    return CurrentSearchEngine().prefix + PercentEncode(Trim(text));
+    return CurrentSearchEngine().URL(text);
 }
 
 Address ResolveAddress(std::string_view input)
@@ -95,6 +134,14 @@ Address ResolveAddress(std::string_view input)
     if (text.size() > 65536) return {{}, "This address is too long.", false};
     if (std::any_of(text.begin(), text.end(), [](unsigned char c) { return c < 32 || c == 127; }))
         return {{}, "An address cannot contain control characters.", false};
+    if (const auto space = text.find_first_of(" \t"); space != std::string::npos) {
+        const auto keyword = std::string_view(text).substr(0, space);
+        std::lock_guard lock(engineLock);
+        for (const auto& engine : engines) {
+            if (!engine.keyword.empty() && engine.keyword == keyword)
+                return {engine.URL(std::string_view(text).substr(space + 1)), {}, true};
+        }
+    }
     const auto colon = text.find(':');
     const auto slash = text.find_first_of("/?#");
     auto host = text.substr(0, slash);

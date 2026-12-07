@@ -257,24 +257,26 @@ void ShowPreferences(GtkApplication* application)
     adw_preferences_group_set_title(ADW_PREFERENCES_GROUP(searching), "Browsing");
     auto* engines = gtk_string_list_new(nullptr);
     guint selectedEngine = 0, index = 0;
-    for (auto& engine : summit::SearchEngines()) {
-        gtk_string_list_append(engines, engine.name);
+    auto* engineIDs = gtk_string_list_new(nullptr);
+    for (const auto& engine : summit::SearchEngines()) {
+        gtk_string_list_append(engines, engine.name.c_str());
+        gtk_string_list_append(engineIDs, engine.id.c_str());
         if (std::string_view(engine.id) == summit::CurrentSearchEngine().id)
             selectedEngine = index;
         ++index;
     }
     auto* search = adw_combo_row_new();
+    g_object_set_data_full(G_OBJECT(search), "search-engine-ids", engineIDs, g_object_unref);
     adw_preferences_row_set_title(ADW_PREFERENCES_ROW(search), "Search engine");
     adw_combo_row_set_model(ADW_COMBO_ROW(search), G_LIST_MODEL(engines));
     adw_combo_row_set_selected(ADW_COMBO_ROW(search), selectedEngine);
     g_object_unref(engines);
     g_signal_connect(search, "notify::selected", G_CALLBACK(+[](AdwComboRow* row, GParamSpec*, gpointer) {
-        auto& engines = summit::SearchEngines();
-        guint selected = adw_combo_row_get_selected(row);
-        if (selected >= engines.size())
+        auto* ids = GTK_STRING_LIST(g_object_get_data(G_OBJECT(row), "search-engine-ids"));
+        const char* id = gtk_string_list_get_string(ids, adw_combo_row_get_selected(row));
+        if (!id)
             return;
-        summit::SetSearchEngine(engines[selected].id);
-        Browser::shared().profile().searchEngine = summit::CurrentSearchEngine().id;
+        Browser::shared().profile().ChooseSearchEngine(id);
         Browser::shared().saveSoon();
     }), nullptr);
     adw_preferences_group_add(ADW_PREFERENCES_GROUP(searching), search);

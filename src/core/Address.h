@@ -1,4 +1,5 @@
 #pragma once
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -20,15 +21,16 @@ std::string EscapeHTML(std::string_view text);
 std::string LogAddress(std::string_view address, bool hidden);
 // Text that is not an address is searched for with the chosen engine.
 struct SearchEngine {
-    const char* id;     // saved in the profile
-    const char* name;   // shown to people
-    const char* prefix; // the query is appended, percent-encoded
+    std::string id, name, urlTemplate, keyword;
+    bool requestsDefault = false;
+    std::string URL(std::string_view terms) const;
 };
-// DuckDuckGo (the default), Google and Bing, in the order menus list them.
-const std::vector<SearchEngine>& SearchEngines();
-// Unknown identifiers choose the default. Any thread.
-void SetSearchEngine(std::string_view id);
-const SearchEngine& CurrentSearchEngine();
+// The settings UI holds a snapshot while extensions load and unload.
+std::vector<SearchEngine> SearchEngines();
+void SetExtensionSearchEngines(std::vector<SearchEngine>);
+void UpdateExtensionSearchEngine(const std::string& identifier, std::optional<SearchEngine>);
+void SetSearchEngine(std::string_view id, std::string_view fallback = "duckduckgo");
+SearchEngine CurrentSearchEngine();
 std::string SearchURL(std::string_view text);
 Address ResolveAddress(std::string_view input);
 // An address another app gave (Android's VIEW, SEND and WEB_SEARCH intents,
