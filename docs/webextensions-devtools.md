@@ -55,9 +55,13 @@ script), `onResourceAdded`/`onResourceContentCommitted`, `onRequestFinished`
 entries' `getContent`, `eval` with `useContentScriptContext` and
 `contextSecurityOrigin`, `reload({userAgent, injectedScript})`,
 `openResource`, the recorder stubs and `performance` events (the Performance
-panel's Record and Stop). Not exercised: `onThemeChanged` and the theme
-handler (no colour change was made), and the open-resource handler (its menu
-item needs a real mouse click). The Sources panel lists only scripts parsed
+panel's Record and Stop). In an x86_64 air/OS guest, changing the system
+document colour from light to dark and back fired both `onThemeChanged` and
+the theme handler on each change. Clicking the first CSS rule's source in
+Elements sent its full stylesheet URL, resource type `stylesheet` and
+zero-based line number 0 to the extension's open-resource handler.
+
+The Sources panel lists only scripts parsed
 after it was first shown, so `openResource` of an earlier script answers
 `E_NOTFOUND` until the page reloads.
 

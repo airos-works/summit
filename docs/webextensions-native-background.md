@@ -80,3 +80,12 @@ is open. An event page gets `runtime.onSuspend` first and
 `onSuspendCanceled` when an event comes in the 2 s after. Checked on the
 X399: `onSuspend` 30 s after the last call, and 30 s after a 50 s delayed
 `sendResponse` whose asking page had closed.
+
+In x86_64 air/OS QEMU, an MV3 worker exchanged native messages before and
+after 140 seconds of silence on the same port and worker instance. A new
+worker instance started after disconnect. The system idle event woke an
+unloaded MV2 event page, which received the active event on keyboard input.
+
+A single-CPU x86_64 guest suspended to idle for 25 seconds with a one-shot
+alarm and a 12-second repeating alarm due during sleep. Both fired once on
+wake. Only the repeating alarm fired 12 seconds later.
