@@ -47075,6 +47075,42 @@ index 08a4f6c8141b5c4c9376eb37ed48dea73992d0a5..a47c014c15935e96d436552fc855a79e
  RefPtr<PlatformRawAudioData> PlatformRawAudioData::create(Ref<SharedBuffer>&&, AudioSampleFormat, float, int64_t, size_t, size_t)
  {
      notImplemented();
+diff --git a/Source/WebCore/platform/audio/gstreamer/GStreamerAudioData.h b/Source/WebCore/platform/audio/gstreamer/GStreamerAudioData.h
+index ab90df69b92400659d5120505fcfdd5067b00d37..8fb3b13050ce363f270a66fc2ad3ff4f5b80178a 100644
+--- a/Source/WebCore/platform/audio/gstreamer/GStreamerAudioData.h
++++ b/Source/WebCore/platform/audio/gstreamer/GStreamerAudioData.h
+@@ -27,6 +27,9 @@
+ #include "PlatformAudioData.h"
+ 
+ #include <gst/audio/audio.h>
++#if USE(SUMMIT)
++#include <wtf/MonotonicTime.h>
++#endif
+ 
+ namespace WebCore {
+ 
+@@ -50,6 +53,11 @@ public:
+         gst_audio_info_from_caps(&m_audioInfo, gst_sample_get_caps(m_sample.get()));
+     }
+ 
++#if USE(SUMMIT)
++    void setCaptureTime(std::optional<MonotonicTime> time) { m_captureTime = time; }
++    std::optional<MonotonicTime> captureTime() const { return m_captureTime; }
++#endif
++
+     void setSample(GRefPtr<GstSample>&& sample) { m_sample = WTF::move(sample); }
+     const GRefPtr<GstSample>& getSample() const { return m_sample; }
+     const GstAudioInfo& getAudioInfo() const LIFETIME_BOUND { return m_audioInfo; }
+@@ -59,6 +67,9 @@ private:
+     Kind kind() const { return Kind::GStreamerAudioData; }
+     GRefPtr<GstSample> m_sample;
+     GstAudioInfo m_audioInfo;
++#if USE(SUMMIT)
++    std::optional<MonotonicTime> m_captureTime;
++#endif
+ };
+ 
+ } // namespace WebCore
 diff --git a/Source/WebCore/platform/audio/haiku/AudioBusHaiku.cpp b/Source/WebCore/platform/audio/haiku/AudioBusHaiku.cpp
 new file mode 100644
 index 0000000000000000000000000000000000000000..eb1a0e5adf95cb4d23f35b1ea7ebf290c2fe1fa5
@@ -102610,6 +102646,85 @@ index 22a110ae15332ff99f452fb5d3da7b4f834f9f25..fcf01cb484a52773d2974bb41c68b5e8
  #include <algorithm>
  #include <array>
  #include <wtf/JSONValues.h>
+diff --git a/Source/WebCore/platform/mediastream/gstreamer/GStreamerAudioCaptureSource.cpp b/Source/WebCore/platform/mediastream/gstreamer/GStreamerAudioCaptureSource.cpp
+index fc787d199707746b285a57b334c577ce72fe3e16..27e53c90a39424360c187556280000f6642ae233 100644
+--- a/Source/WebCore/platform/mediastream/gstreamer/GStreamerAudioCaptureSource.cpp
++++ b/Source/WebCore/platform/mediastream/gstreamer/GStreamerAudioCaptureSource.cpp
+@@ -133,6 +133,9 @@ void GStreamerAudioCaptureSource::startProducingData()
+         auto bufferSize = gst_buffer_get_size(gst_sample_get_buffer(sample.get()));
+         GStreamerAudioData frames(WTF::move(sample));
+         GStreamerAudioStreamDescription description(frames.getAudioInfo());
++#if USE(SUMMIT)
++        frames.setCaptureTime(m_capturer->captureTimeForSample(frames.getSample().get()));
++#endif
+         audioSamplesAvailable(presentationTime, frames, description, bufferSize / description.getInfo().bpf);
+     });
+     m_capturer->start();
+diff --git a/Source/WebCore/platform/mediastream/gstreamer/GStreamerAudioCapturer.cpp b/Source/WebCore/platform/mediastream/gstreamer/GStreamerAudioCapturer.cpp
+index 72305e19566693706189de3c81592541c7964d04..00ca93ed9a148916e3ade3db3f44d33920852662 100644
+--- a/Source/WebCore/platform/mediastream/gstreamer/GStreamerAudioCapturer.cpp
++++ b/Source/WebCore/platform/mediastream/gstreamer/GStreamerAudioCapturer.cpp
+@@ -53,6 +53,22 @@ GStreamerAudioCapturer::GStreamerAudioCapturer(const PipeWireCaptureDevice& devi
+     initializeAudioCapturerDebugCategory();
+ }
+ 
++#if USE(SUMMIT)
++std::optional<MonotonicTime> GStreamerAudioCapturer::captureTimeForSample(GstSample* sample) const
++{
++    auto* segment = gst_sample_get_segment(sample);
++    auto pts = GST_BUFFER_PTS(gst_sample_get_buffer(sample));
++    if (!segment || segment->format != GST_FORMAT_TIME || !GST_CLOCK_TIME_IS_VALID(pts))
++        return std::nullopt;
++
++    auto captured = gst_segment_to_running_time(segment, GST_FORMAT_TIME, pts);
++    auto now = gst_element_get_current_running_time(sink());
++    if (!GST_CLOCK_TIME_IS_VALID(captured) || !GST_CLOCK_TIME_IS_VALID(now))
++        return std::nullopt;
++    return MonotonicTime::now() + Seconds::fromNanoseconds(GST_CLOCK_DIFF(now, captured));
++}
++#endif
++
+ void GStreamerAudioCapturer::handleSample(GRefPtr<GstSample>&& sample)
+ {
+     auto presentationTime = fromGstClockTime(GST_BUFFER_PTS(gst_sample_get_buffer(sample.get())));
+diff --git a/Source/WebCore/platform/mediastream/gstreamer/GStreamerAudioCapturer.h b/Source/WebCore/platform/mediastream/gstreamer/GStreamerAudioCapturer.h
+index 6338ddb506596848b3115f2215800003e432cd8b..659f1956980714f771244d43c9e3ee5726003dd8 100644
+--- a/Source/WebCore/platform/mediastream/gstreamer/GStreamerAudioCapturer.h
++++ b/Source/WebCore/platform/mediastream/gstreamer/GStreamerAudioCapturer.h
+@@ -25,6 +25,9 @@
+ #if ENABLE(MEDIA_STREAM) && USE(GSTREAMER)
+ 
+ #include "GStreamerCapturer.h"
++#if USE(SUMMIT)
++#include <wtf/MonotonicTime.h>
++#endif
+ 
+ namespace WTF {
+ class MediaTime;
+@@ -42,6 +45,9 @@ public:
+     ASCIILiteral name() final { return "Audio"_s; }
+ 
+     bool setSampleRate(int);
++#if USE(SUMMIT)
++    std::optional<MonotonicTime> captureTimeForSample(GstSample*) const;
++#endif
+ 
+     using SinkAudioDataCallback = Function<void(GRefPtr<GstSample>&&, WTF::MediaTime&&)>;
+     void setSinkAudioCallback(SinkAudioDataCallback&&);
+diff --git a/Source/WebCore/platform/mediastream/gstreamer/MockRealtimeAudioSourceGStreamer.cpp b/Source/WebCore/platform/mediastream/gstreamer/MockRealtimeAudioSourceGStreamer.cpp
+index b1dee004099f2a5339351a259e9e156d1be2e8a7..0d262edce2a3006a079315deceabad0329d6f625 100644
+--- a/Source/WebCore/platform/mediastream/gstreamer/MockRealtimeAudioSourceGStreamer.cpp
++++ b/Source/WebCore/platform/mediastream/gstreamer/MockRealtimeAudioSourceGStreamer.cpp
+@@ -98,6 +98,9 @@ MockRealtimeAudioSourceGStreamer::MockRealtimeAudioSourceGStreamer(String&& devi
+         const auto& info = m_streamFormat->getInfo();
+         auto samplesCount = gst_buffer_get_size(gst_sample_get_buffer(sample.get())) / m_streamFormat->bytesPerFrame();
+         GStreamerAudioData data(WTF::move(sample), info);
++#if USE(SUMMIT)
++        data.setCaptureTime(m_capturer->captureTimeForSample(data.getSample().get()));
++#endif
+         audioSamplesAvailable(presentationTime, data, *m_streamFormat, samplesCount);
+     });
+     singleton.registerCapturer(m_capturer);
 diff --git a/Source/WebCore/platform/mediastream/haiku/AudioMediaStreamTrackRendererHaiku.cpp b/Source/WebCore/platform/mediastream/haiku/AudioMediaStreamTrackRendererHaiku.cpp
 new file mode 100644
 index 0000000000000000000000000000000000000000..6d0be8bdc91560a27e677ae42c070400775c5888
@@ -107082,18 +107197,21 @@ index 20977d9916a20e108ee50c7263438b7b1da5ea17..6c7a1c9296cb50ded80ff3b719d9ee9f
      return supportedFormats;
  }
 diff --git a/Source/WebCore/platform/mediastream/libwebrtc/gstreamer/RealtimeOutgoingAudioSourceLibWebRTC.cpp b/Source/WebCore/platform/mediastream/libwebrtc/gstreamer/RealtimeOutgoingAudioSourceLibWebRTC.cpp
-index 15e8cdd361a77a88ddc264824894e4df9712a6c0..5771afc510eeaea5f13c0af22d11eb598b9e19ba 100644
+index 15e8cdd361a77a88ddc264824894e4df9712a6c0..9060e77f6f3ed4d42dda4cd1e03ab1d6f5df3d59 100644
 --- a/Source/WebCore/platform/mediastream/libwebrtc/gstreamer/RealtimeOutgoingAudioSourceLibWebRTC.cpp
 +++ b/Source/WebCore/platform/mediastream/libwebrtc/gstreamer/RealtimeOutgoingAudioSourceLibWebRTC.cpp
-@@ -77,6 +77,7 @@ void RealtimeOutgoingAudioSourceLibWebRTC::audioSamplesAvailable(const MediaTime
+@@ -75,8 +75,9 @@ static inline GstAudioInfo libwebrtcAudioFormat(int sampleRate, size_t channelCo
+ void RealtimeOutgoingAudioSourceLibWebRTC::audioSamplesAvailable(const MediaTime&, const PlatformAudioData& audioData, const AudioStreamDescription& streamDescription, size_t /* sampleCount */)
+ {
      DisableMallocRestrictionsForCurrentThreadScope disableMallocRestrictions;
-     auto data = static_cast<const GStreamerAudioData&>(audioData);
+-    auto data = static_cast<const GStreamerAudioData&>(audioData);
++    const auto& data = static_cast<const GStreamerAudioData&>(audioData);
      auto desc = static_cast<const GStreamerAudioStreamDescription&>(streamDescription);
 +    GRefPtr buffer = gst_sample_get_buffer(data.getSample().get());
  
      {
          Locker locker { m_sampleConverterLock };
-@@ -97,16 +98,47 @@ void RealtimeOutgoingAudioSourceLibWebRTC::audioSamplesAvailable(const MediaTime
+@@ -97,16 +98,56 @@ void RealtimeOutgoingAudioSourceLibWebRTC::audioSamplesAvailable(const MediaTime
              GRefPtr outputCaps = adoptGRef(gst_audio_info_to_caps(&m_outputStreamDescription));
              GST_TRACE("Converting from %" GST_PTR_FORMAT " to %" GST_PTR_FORMAT, inputCaps.get(), outputCaps.get());
  #endif
@@ -107110,7 +107228,7 @@ index 15e8cdd361a77a88ddc264824894e4df9712a6c0..5771afc510eeaea5f13c0af22d11eb59
 +            }
 +#endif
 +            m_sampleConverter.reset(gst_audio_converter_new(GST_AUDIO_CONVERTER_FLAG_IN_WRITABLE, &inputFormat, &m_outputStreamDescription, nullptr));
-         }
++        }
 +#if USE(SUMMIT)
 +        if (!m_sampleConverter)
 +            return;
@@ -107133,7 +107251,16 @@ index 15e8cdd361a77a88ddc264824894e4df9712a6c0..5771afc510eeaea5f13c0af22d11eb59
 +            if (!gst_audio_converter_samples(m_interleaver.get(), GST_AUDIO_CONVERTER_FLAG_NONE, input.get()->planes, frames, planes, frames))
 +                return;
 +            buffer = WTF::move(packed);
-+        }
+         }
++        // The private adapter uses monotonic capture PTS. Zero marks untimed
++        // input because GstAdapter interpolates across GST_CLOCK_TIME_NONE.
++        buffer = adoptGRef(gst_buffer_make_writable(buffer.leakRef()));
++        if (!buffer)
++            return;
++        if (auto captureTime = data.captureTime())
++            GST_BUFFER_PTS(buffer.get()) = captureTime->secondsSinceEpoch().nanosecondsAs<GstClockTime>();
++        else
++            GST_BUFFER_PTS(buffer.get()) = 0;
 +#endif
      }
  
@@ -107146,6 +107273,32 @@ index 15e8cdd361a77a88ddc264824894e4df9712a6c0..5771afc510eeaea5f13c0af22d11eb59
      }
  
      LibWebRTCProvider::signalingThread().BlockingCall([protectedThis = protect(*this)] {
+@@ -174,6 +215,16 @@ void RealtimeOutgoingAudioSourceLibWebRTC::pullAudioData()
+             inChunkSampleCount = *frames;
+         }
+ 
++        std::optional<int64_t> captureTimeMilliseconds;
++#if USE(SUMMIT)
++        guint64 bytesSinceTimestamp = 0;
++        auto timestamp = gst_adapter_prev_pts(m_adapter.get(), &bytesSinceTimestamp);
++        if (GST_CLOCK_TIME_IS_VALID(timestamp) && timestamp) {
++            auto frames = bytesSinceTimestamp / m_inputStreamDescription.bpf;
++            auto offset = gst_util_uint64_scale(frames, GST_SECOND, GST_AUDIO_INFO_RATE(&m_inputStreamDescription));
++            captureTimeMilliseconds = GST_TIME_AS_MSECONDS(timestamp + offset);
++        }
++#endif
+         GRefPtr inBuffer = adoptGRef(gst_buffer_make_writable(gst_adapter_take_buffer(m_adapter.get(), inChunkSampleCount * m_inputStreamDescription.bpf)));
+         if (!inBuffer) {
+             GST_ERROR("Could not take writable buffer from adapter.");
+@@ -195,7 +246,7 @@ void RealtimeOutgoingAudioSourceLibWebRTC::pullAudioData()
+ 
+         GST_TRACE("Sending audio frames");
+         sendAudioFrames(m_audioBuffer.span(), LibWebRTCAudioFormat::sampleSize, GST_AUDIO_INFO_RATE(&m_outputStreamDescription),
+-            GST_AUDIO_INFO_CHANNELS(&m_outputStreamDescription), outChunkSampleCount);
++            GST_AUDIO_INFO_CHANNELS(&m_outputStreamDescription), outChunkSampleCount, captureTimeMilliseconds);
+     }
+ }
+ 
 diff --git a/Source/WebCore/platform/mediastream/libwebrtc/gstreamer/RealtimeOutgoingAudioSourceLibWebRTC.h b/Source/WebCore/platform/mediastream/libwebrtc/gstreamer/RealtimeOutgoingAudioSourceLibWebRTC.h
 index 33b3cf727cd1ec2880e0e5d1e3150b410c2cf5bb..a063f24de12886c2a81fd6ef8f8857979946532b 100644
 --- a/Source/WebCore/platform/mediastream/libwebrtc/gstreamer/RealtimeOutgoingAudioSourceLibWebRTC.h
