@@ -86265,7 +86265,7 @@ index 0000000000000000000000000000000000000000..0ee8e19e890e23f689b1cf412d4daec2
 +
 +#endif // USE(SKIA) && USE(SUMMIT)
 diff --git a/Source/WebCore/platform/graphics/skia/SkiaCompositingLayer.cpp b/Source/WebCore/platform/graphics/skia/SkiaCompositingLayer.cpp
-index 1c084521554a27a9ae983f883135cd3288a0af25..56c6a7042624d9a87b8a0557242db923854157c8 100644
+index 1c084521554a27a9ae983f883135cd3288a0af25..be4019d5daa5d3c3e4131eaa0e2b5c77a32391c8 100644
 --- a/Source/WebCore/platform/graphics/skia/SkiaCompositingLayer.cpp
 +++ b/Source/WebCore/platform/graphics/skia/SkiaCompositingLayer.cpp
 @@ -26,7 +26,7 @@
@@ -86277,7 +86277,45 @@ index 1c084521554a27a9ae983f883135cd3288a0af25..56c6a7042624d9a87b8a0557242db923
  #include "BitmapTexture.h"
  #include "CoordinatedAnimatedBackingStoreClient.h"
  #include "CoordinatedImageBackingStore.h"
-@@ -2061,4 +2061,4 @@ void SkiaCompositingLayer::recursiveCleanUpAfterPaint()
+@@ -1432,7 +1432,12 @@ void SkiaCompositingLayer::paintBackdrop(SkCanvas& canvas, PaintContext& context
+     const auto clipTransform = combinedTransform(context);
+     if (m_backdrop.clipPath)
+         canvas.clipPath(m_backdrop.clipPath->makeTransform(SkM44(clipTransform).asM33()), true);
++#if USE(SUMMIT)
++    // Draw a rounded backdrop's filtered pixels with edge coverage in drawFiltered.
++    else if (!m_backdrop.clipRect.hasNonZeroRadii())
++#else
+     else
++#endif
+         clipRect(canvas, m_backdrop.clipRect, clipTransform);
+ 
+     // Paint the backdrop root's subtree into a fresh surface (spec step 1),
+@@ -1593,6 +1598,24 @@ void SkiaCompositingLayer::paintWithFilter(SkCanvas& canvas, PaintContext& conte
+         paint.setAntiAlias(true);
+         const auto destinationRect = SkRect::MakeXYWH(filtered.offset.x(), filtered.offset.y(), filtered.subset.width(), filtered.subset.height());
+         const auto sampling = SkSamplingOptions(deviceAlignedTransform ? SkFilterMode::kNearest : SkFilterMode::kLinear);
++#if USE(SUMMIT)
++        if (shouldReuseFilteredBackdrop == ShouldReuseFilteredBackdrop::Yes && !m_backdrop.clipPath && m_backdrop.clipRect.hasNonZeroRadii()) {
++            auto rounded = SkRRect(m_backdrop.clipRect).transform(layerToSurface);
++            if (!rounded)
++                return;
++            if (!destinationRect.contains(rounded->rect()))
++                canvas.clipRect(destinationRect);
++            // Sampling a subset keeps neighboring filter pixels out of the rounded edge.
++            auto image = filtered.subset == filtered.image->bounds() ? filtered.image : filtered.image->makeSubset(canvas.baseRecorder(), filtered.subset, { });
++            if (image) {
++                auto matrix = SkMatrix::Translate(filtered.offset.x(), filtered.offset.y());
++                paint.setShader(image->makeShader(SkTileMode::kClamp, SkTileMode::kClamp, sampling, &matrix));
++                canvas.drawRRect(*rounded, paint);
++                return;
++            }
++            canvas.clipRRect(*rounded, true);
++        }
++#endif
+         canvas.drawImageRect(filtered.image.get(), SkRect::Make(filtered.subset), destinationRect, sampling, &paint, SkCanvas::kStrict_SrcRectConstraint);
+     };
+ 
+@@ -2061,4 +2084,4 @@ void SkiaCompositingLayer::recursiveCleanUpAfterPaint()
  
  } // namespace WebCore
  
