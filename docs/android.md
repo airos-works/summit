@@ -590,9 +590,20 @@ compare with air/OS's.
 runners on the host: it starts the activity on the device or emulator, waits
 for WebDriver (port 8888 there) and forwards the host port to it with adb.
 
-WPT (Interop) runs: `tools/android/run-wpt.sh WPT_DIR OUT [tests or
---include-file=LIST]`, on a wpt checkout with `tools/interop2026/wpt-summit.patch`
-(its `tools/*` part) and `tools/android/wpt-summit-android.patch` applied. It
+For WPT (Interop) runs, use the same WPT revision and fixtures as the air/OS
+run. From the Summit checkout, prepare a clean WPT checkout with both patches
+in order:
+
+```sh
+git -C "$WPT_DIR" apply "$PWD/tools/interop2026/wpt-summit.patch"
+git -C "$WPT_DIR" apply "$PWD/tools/android/wpt-summit-android.patch"
+```
+
+The shared patch includes the scrollbar-independent geometry for
+`anchor-scroll-position-try-014.html`. Omitting that hunk changes which
+fallback fits in the scrollport and makes the Android comparison invalid.
+
+`tools/android/run-wpt.sh WPT_DIR OUT [tests or --include-file=LIST]`
 sets the display to 800x600 at 1x (the viewport tests expect; the automation
 window hides the system bars), and runs `tools/android/wpt-proxy.py`, through
 which the device reaches the host's wpt server: web-platform.test and its

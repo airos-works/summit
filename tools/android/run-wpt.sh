@@ -3,7 +3,7 @@
 #
 #   tools/android/run-wpt.sh WPT_DIR OUT [wpt run arguments: tests, --include-file=LIST ...]
 #
-# WPT_DIR is a wpt checkout with tools/interop2026/wpt-summit.patch (tools/*)
+# WPT_DIR is a wpt checkout with tools/interop2026/wpt-summit.patch
 # and tools/android/wpt-summit-android.patch applied. Needs a debug build of
 # the app on the device or emulator (WebDriver: tools/android/summit-webdriver).
 # The display is set to 800x600 at 1x for the run (tests expect that viewport),
