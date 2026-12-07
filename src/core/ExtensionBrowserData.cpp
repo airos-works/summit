@@ -17,23 +17,21 @@
 namespace summit {
 nlohmann::json ClosedSessionJSON(const ClosedSession& session)
 {
-    auto tab = [&](const PageRecord& page, size_t index, uint64_t id) {
-        return nlohmann::json({{"sessionId", std::to_string(id)}, {"url", page.url}, {"title", page.title},
+    auto tab = [&](const PageRecord& page, size_t index) {
+        auto item = nlohmann::json({{"url", page.url}, {"title", page.title},
             {"index", index}, {"windowId", -1}, {"active", false}, {"highlighted", false}, {"selected", false},
             {"pinned", false}, {"incognito", false}, {"discarded", false}, {"autoDiscardable", true}, {"groupId", -1}});
+        if (auto id = session.window ? page.closedWindowTabID : session.id) item["sessionId"] = std::to_string(id);
+        return item;
     };
     nlohmann::json result = {{"lastModified", session.time}};
     if (!session.window) {
-        if (!session.tabs.empty()) result["tab"] = tab(session.tabs.front(), session.index, session.id);
+        if (!session.tabs.empty()) result["tab"] = tab(session.tabs.front(), session.index);
         return result;
     }
     auto tabs = nlohmann::json::array();
-    for (size_t i = 0; i < session.tabs.size(); ++i) {
-        // A window's tabs are restored with it; their ids are the window's.
-        auto item = tab(session.tabs[i], i, session.id);
-        item.erase("sessionId");
-        tabs.push_back(std::move(item));
-    }
+    for (size_t i = 0; i < session.tabs.size(); ++i)
+        tabs.push_back(tab(session.tabs[i], i));
     result["window"] = {{"sessionId", std::to_string(session.id)}, {"tabs", std::move(tabs)}, {"type", "normal"},
         {"state", "normal"}, {"focused", false}, {"incognito", false}, {"alwaysOnTop", false}};
     return result;

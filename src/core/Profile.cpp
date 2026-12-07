@@ -7,6 +7,7 @@
 #include <nlohmann/json.hpp>
 #include <algorithm>
 #include <cctype>
+#include <charconv>
 #include <cerrno>
 #include <cstdlib>
 #include <cstring>
@@ -252,6 +253,8 @@ Profile Profile::Load(const std::filesystem::path& path, std::string& error)
         profile.lastClosedSessionID = j.value("lastClosedSessionID", uint64_t { 0 });
         if (auto closed = j.find("closedSessions"); closed != j.end()) {
             if (!closed->is_array() || closed->size() > 25) throw std::runtime_error("Invalid closed session list");
+            const uint64_t lastSavedID = profile.lastClosedSessionID;
+            std::set<uint64_t> usedIDs;
             uint64_t previous = 0;
             for (const auto& item : *closed) {
                 ClosedSession session;
@@ -260,9 +263,24 @@ Profile Profile::Load(const std::filesystem::path& path, std::string& error)
                 session.tabs = Decode(item.at("tabs"), 512);
                 session.index = item.at("index").get<size_t>();
                 session.window = item.at("window").get<bool>();
-                if (session.id <= previous || session.id > profile.lastClosedSessionID || session.tabs.empty()
+                if (session.id <= previous || session.id > lastSavedID || !usedIDs.insert(session.id).second || session.tabs.empty()
                     || (!session.window && session.tabs.size() != 1))
                     throw std::runtime_error("Invalid closed session");
+                if (session.window) {
+                    for (size_t i = 0; i < session.tabs.size(); ++i) {
+                        const auto& tab = item.at("tabs")[i];
+                        if (auto saved = tab.find("closedWindowTabID"); saved != tab.end()) {
+                            if (!saved->is_number_unsigned()) throw std::runtime_error("Invalid closed tab identifier");
+                            const auto id = saved->get<uint64_t>();
+                            if (!id || id > lastSavedID || !usedIDs.insert(id).second)
+                                throw std::runtime_error("Invalid closed tab identifier");
+                            session.tabs[i].closedWindowTabID = id;
+                        } else if (profile.lastClosedSessionID < UINT64_MAX) {
+                            // Older profiles stored the window and its tabs, with one ID for the window.
+                            session.tabs[i].closedWindowTabID = ++profile.lastClosedSessionID;
+                        }
+                    }
+                }
                 previous = session.id;
                 profile.closedSessions.push_back(std::move(session));
             }
@@ -1108,9 +1126,15 @@ bool Profile::Save(const std::filesystem::path& path, std::string& error, int64_
             sessions.push_back(std::move(item));
         }
         json closed = json::array();
-        for (const auto& session : closedSessions)
-            closed.push_back({{"id", session.id}, {"time", session.time}, {"tabs", Encode(session.tabs)},
+        for (const auto& session : closedSessions) {
+            auto tabs = Encode(session.tabs);
+            if (session.window) {
+                for (size_t i = 0; i < session.tabs.size(); ++i)
+                    if (auto id = session.tabs[i].closedWindowTabID) tabs[i]["closedWindowTabID"] = id;
+            }
+            closed.push_back({{"id", session.id}, {"time", session.time}, {"tabs", std::move(tabs)},
                 {"index", session.index}, {"window", session.window}});
+        }
         json trusted = json::array();
         for (const auto& certificate : trustedCertificates)
             trusted.push_back({{"host", certificate.host}, {"sha256", certificate.sha256},
@@ -1319,7 +1343,7 @@ void Profile::RecordClosedSession(std::vector<PageRecord> tabs, bool window, siz
 {
     // Use the same limits as the on-disk tab decoder. A large page title
     // or a window with too many tabs must not make the profile unreadable.
-    if (tabs.empty() || tabs.size() > 512 || lastClosedSessionID == UINT64_MAX) return;
+    if (tabs.empty() || tabs.size() > 512 || UINT64_MAX - lastClosedSessionID < 1 + (window ? tabs.size() : 0)) return;
     // Closed windows can contain hundreds of tabs. Reserve at most 1 MiB
     // of URL and title text for this optional part of the profile.
     constexpr size_t textLimit = 1024 * 1024;
@@ -1338,18 +1362,39 @@ void Profile::RecordClosedSession(std::vector<PageRecord> tabs, bool window, siz
         --firstKept;
     }
     closedSessions.erase(closedSessions.begin(), closedSessions.begin() + firstKept);
-    closedSessions.push_back({++lastClosedSessionID, static_cast<int64_t>(std::time(nullptr)), std::move(tabs), window, index});
+    const auto sessionID = ++lastClosedSessionID;
+    if (window) {
+        for (auto& tab : tabs) tab.closedWindowTabID = ++lastClosedSessionID;
+    }
+    closedSessions.push_back({sessionID, static_cast<int64_t>(std::time(nullptr)), std::move(tabs), window, index});
 }
 
 std::optional<ClosedSession> Profile::TakeClosedSession(std::string_view id)
 {
-    auto found = std::find_if(closedSessions.rbegin(), closedSessions.rend(), [&](const ClosedSession& session) {
-        return id.empty() || std::to_string(session.id) == id;
-    });
-    if (found == closedSessions.rend()) return std::nullopt;
-    auto result = std::move(*found);
-    closedSessions.erase(std::next(found).base());
-    return result;
+    if (closedSessions.empty()) return std::nullopt;
+    auto wanted = closedSessions.back().id;
+    if (!id.empty()) {
+        auto [end, error] = std::from_chars(id.data(), id.data() + id.size(), wanted);
+        if (error != std::errc() || end != id.data() + id.size() || id.front() == '0') return std::nullopt;
+    }
+    for (auto it = closedSessions.begin(); it != closedSessions.end(); ++it) {
+        if (wanted == it->id) {
+            auto result = std::move(*it);
+            closedSessions.erase(it);
+            return result;
+        }
+        if (!it->window) continue;
+        auto tab = std::find_if(it->tabs.begin(), it->tabs.end(), [&](const PageRecord& page) {
+            return page.closedWindowTabID == wanted;
+        });
+        if (tab == it->tabs.end()) continue;
+        ClosedSession result { wanted, it->time, {}, false, static_cast<size_t>(tab - it->tabs.begin()) };
+        result.tabs.push_back(std::move(*tab));
+        it->tabs.erase(tab);
+        if (it->tabs.empty()) closedSessions.erase(it);
+        return result;
+    }
+    return std::nullopt;
 }
 
 size_t Profile::ForgetClosedPages(const std::function<bool(const PageRecord&, int64_t)>& matches)

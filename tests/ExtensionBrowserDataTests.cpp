@@ -2,6 +2,7 @@
 // events, as air/OS and Android answer extensions.
 #include "core/ExtensionBrowserData.h"
 #include "core/HistoryVisits.h"
+#include <fstream>
 #include <iostream>
 #include <unistd.h>
 
@@ -61,6 +62,36 @@ int main()
         reopened.RecordClosedSession(window, true, 0);
         reopened.RecordClosedSession(window, true, 0);
         CHECK(reopened.closedSessions.size() == 1 && reopened.closedSessions.front().tabs.size() == 10);
+        Profile nested;
+        nested.RecordClosedSession({{"https://one.example/", ""}, {"https://two.example/", ""},
+            {"https://three.example/", ""}}, true, 0);
+        CHECK(nested.Save(path, error, 0, false));
+        // The first format kept the tabs but had no per-tab ID.
+        auto legacy = nlohmann::json::parse(std::ifstream(path));
+        for (auto& tab : legacy["closedSessions"][0]["tabs"]) tab.erase("closedWindowTabID");
+        legacy["lastClosedSessionID"] = legacy["closedSessions"][0]["id"];
+        std::ofstream(path) << legacy;
+        nested = Profile::Load(path, error);
+        CHECK(error.empty());
+        auto closed = ClosedSessionJSON(nested.closedSessions.at(0)).at("window");
+        const auto windowID = closed.at("sessionId").get<std::string>();
+        const auto tabs = closed.at("tabs");
+        const auto middleID = tabs.at(1).at("sessionId").get<std::string>();
+        const auto lastID = tabs.at(2).at("sessionId").get<std::string>();
+        CHECK(middleID != windowID && middleID != lastID);
+        CHECK(!nested.TakeClosedSession(windowID + ".999"));
+        auto middle = nested.TakeClosedSession(middleID);
+        CHECK(middle && !middle->window && middle->tabs.front().url == "https://two.example/" && middle->index == 1);
+        CHECK(middle && ClosedSessionJSON(*middle).at("tab").at("sessionId") == middleID);
+        CHECK(!nested.TakeClosedSession(middleID));
+        nested.ForgetSiteHistory("one.example");
+        CHECK(nested.Save(path, error, 0, false));
+        nested = Profile::Load(path, error);
+        auto remainder = ClosedSessionJSON(nested.closedSessions.at(0)).at("window");
+        CHECK(remainder["sessionId"] == windowID && remainder["tabs"].size() == 1);
+        CHECK(remainder["tabs"][0]["sessionId"] == lastID);
+        auto last = nested.TakeClosedSession(lastID);
+        CHECK(last && last->tabs.front().url == "https://three.example/" && nested.closedSessions.empty());
         std::filesystem::remove(path);
     }
     MemoryStore store;

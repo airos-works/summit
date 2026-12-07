@@ -34,6 +34,8 @@ struct PageRecord {
     // Firefox excludes downloads/reloads from visit_count. Distinguish its
     // real zero from the unknown zero in older Summit profiles.
     bool visitCountKnown = false;
+    // Session identifier for a tab within a closed window.
+    uint64_t closedWindowTabID = 0;
 };
 constexpr size_t kMaxEarlierVisits = 60;
 }

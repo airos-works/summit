@@ -23,8 +23,10 @@ without `url`, `title` and `favIconUrl`, as in Chrome.
 extension may not see) and `SessionsValueHaiku` (answered in the UI process
 from the tab registry's extras, and given to the browser as a TABS "sessionValue" command to keep with its session). Summit records closes in
 the shared profile. Cleared visits and forgotten sites also clear matching
-recently closed pages. Session IDs stay unique across restarts and after a
-restore. On air/OS, the browser reports changes with
+recently closed pages. Each tab in a closed window has its own session ID. Restoring one
+reopens that tab in the current window and leaves the siblings under their
+original IDs. Restoring the window reopens the remaining tabs. Session IDs
+stay unique across restarts, including for windows saved by older builds. On air/OS, the browser reports changes with
 `BWebKitContext::NotifySessionsChanged`.
 
 ## Fixture
@@ -43,3 +45,8 @@ original URL. The restored entry disappeared from `getRecentlyClosed()`.
 On each shell, `tabs.get(restored.tab.id)` returned the reopened tab, with
 the same index and window ID. On air/OS, GNOME and KDE, restoring a
 two-tab window returned its new window ID and both new tab IDs in order.
+
+The X399 restored the middle tab of a closed three-tab window. After Summit
+restarted, the extension restored the original window ID and got the two
+remaining URLs in order. Android restored individual tabs from a window saved
+in the older profile format.
