@@ -166,6 +166,10 @@ record says more):
   `identity.onSignInChanged`, the `system.storage` attach/detach events and
   `system.display.onDisplayChanged`, and `captivePortal` (Summit does not probe).
   `runtime.restart()` does nothing.
+- **Tabs and actions:** The two-argument `tabs.moveInSuccession(tabIds, tabId)`
+  linked three tabs in order on x86_64 and arm64. On x86_64, a service worker
+  in a subfolder passed a relative path to `action.setIcon`. The toolbar
+  displayed the image from the extension root.
 - **Theme:** `theme.update`, `reset` and static themes are kept and reported
   by `theme.getCurrent`, but Summit's windows keep the system's colours.
 - **Options pages:** `options_ui.open_in_tab: false` still opens a tab;
@@ -233,8 +237,12 @@ container on GNOME and KDE (#398). Beyond air/OS's limits:
 
 Same engine; the answers are in
 `android/app/src/main/java/works/airos/summit/extensions/Extensions.kt`
-([android.md](android.md)). The Android answers of #399 compile but have not
-run on a device yet. Beyond Linux's list:
+([android.md](android.md)). On an x86_64 Android emulator, extensions set and
+reset zoom, pinned and discarded tabs, restored a closed tab, cleared browsing
+data and took control of the proxy. Dismissing an extension notification from
+the Android notification shade delivered its ID and `byUser: true`. Moving a
+tab delivered one `tabs.onMoved` event with the old and new indices. Repeating
+the move at the same index delivered none.
 
 - **Answered:** zoom, pinning and discarding tabs, `sessions`, `browsingData`,
   `getFileIcon`, `setUiOptions`, `proxy`, notification icons and `onClosed`,

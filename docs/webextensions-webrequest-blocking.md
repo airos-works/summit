@@ -168,7 +168,9 @@ WebProcess (page)          NetworkProcess                      UIProcess        
   `page_detach`) never unloads, so detach before testing this.
 * An MV3 service worker's blocking listeners and its `onAuthRequired`
   (`asyncBlocking` with `webRequestAuthProvider`) answer as a background
-  page's do. Observers do not get the `401` response that asked for the
+  page's do. On air/OS x86_64, a request started a fresh worker instance
+  after 38 seconds idle. Its blocking listener cancelled the request before
+  it reached the server. Observers do not get the `401` response that asked for the
   credentials, only the retried request's events.
 * A redirect from a blocking listener is observed as in Chrome: `onBeforeRedirect`
   (internal `307`), then the new URL's `onBeforeRequest`…`onCompleted` under the
