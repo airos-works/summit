@@ -2,6 +2,6 @@
   "manifest_version": 3,
   "name": "Summit window opener fixture",
   "version": "1.0",
-  "description": "Checks windows.create from an extension service worker.",
+  "description": "Checks windows.create from extension documents and a service worker.",
   "background": { "service_worker": "worker.js" }
 }

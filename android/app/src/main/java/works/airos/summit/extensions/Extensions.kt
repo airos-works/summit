@@ -751,8 +751,8 @@ class Extensions(private val context: Context, private val browser: Browser) {
    * Names the URL the next page made will show (see SummitExtensionsWPE's
    * "pageFor"); true when it is an extension's page, made for that extension.
    */
-  fun preparePage(url: String, popup: Boolean = false): Boolean =
-    ready && call(JSONObject().put("op", "pageFor").put("url", url).put("purpose", if (popup) "popup" else "tab"))
+  fun preparePage(url: String, popup: Boolean = false, openerCommand: String = ""): Boolean =
+    ready && call(JSONObject().put("op", "pageFor").put("url", url).put("purpose", if (popup) "popup" else "tab").put("windowCommand", openerCommand))
       .optString("extension").isNotEmpty()
 
   class Options(val extension: String, val title: String, val url: String, val page: WebPage) {
@@ -1649,7 +1649,7 @@ class Extensions(private val context: Context, private val browser: Browser) {
         // extensions see as a window of its own, which windows.remove closes.
         val popup = fields.string("type") == "popup"
         val created = (if (popup) urls.take(1) else urls).ifEmpty { listOf("") }.map { url ->
-          browser.openTab(url, select).also { select = false }
+          browser.openTab(url, select, if (fields.bool("with_opener")) identifier else "").also { select = false }
         }
         if (popup) {
           val window = nextPopupWindow++

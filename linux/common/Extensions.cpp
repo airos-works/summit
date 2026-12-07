@@ -1245,11 +1245,11 @@ WebKitWebView* Extensions::makeOptionsView(const std::string& extension, const s
     return view;
 }
 
-bool Extensions::preparePage(const std::string& url, bool popup)
+bool Extensions::preparePage(const std::string& url, bool popup, uint64_t openerCommand)
 {
     if (!fReady)
         return false;
-    auto reply = call({ { "op", "pageFor" }, { "url", url }, { "purpose", popup ? "popup" : "tab" } });
+    auto reply = call({ { "op", "pageFor" }, { "url", url }, { "purpose", popup ? "popup" : "tab" }, { "windowCommand", std::to_string(openerCommand) } });
     return !OptionString(reply, "extension").empty();
 }
 
@@ -2412,7 +2412,7 @@ void Extensions::browserCommand(const json& fields)
         bool select = true;
         std::vector<Tab*> created;
         for (auto& url : urls) {
-            created.push_back(&fBrowser.openTab(*window, url, select));
+            created.push_back(&fBrowser.openTab(*window, url, select, Bool(fields, "with_opener") ? Unsigned(fields, "identifier") : 0));
             select = false;
         }
         // windows.create({type: "popup"}): no tab strip; titlePreface.

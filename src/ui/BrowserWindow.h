@@ -175,7 +175,7 @@ public:
     // A nonzero container opens the tab in that container (Containers.h): its
     // cookies and site storage are the container's.
     void CreateTab(const std::string& url, bool select = true, const char* extensionIdentifier = nullptr,
-        int32 index = -1, uint64 command = 0, int64 replaces = 0, uint64 newPage = 0, uint32 container = 0);
+        int32 index = -1, uint64 command = 0, int64 replaces = 0, uint64 newPage = 0, uint32 container = 0, bool withOpener = false);
     void WindowActivated(bool active) override;
     // The MCP server's requests (BrowserWindowMcp.cpp): JSON text in and out,
     // with the window locked (a kMcpRequest message, or McpService's lock).

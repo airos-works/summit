@@ -40,7 +40,7 @@ The listener receives `B_WEBKIT_BROWSER_COMMAND` (`'wbcm'`) with:
 | `B_WEBKIT_BROWSER_NAVIGATE_TAB` | `view`, `url` | Start the load. |
 | `B_WEBKIT_BROWSER_RELOAD_TAB` | `view`, `bypass_cache` | Start the reload. |
 | `B_WEBKIT_BROWSER_GO_BACK` / `GO_FORWARD` | `view` | Start the history navigation. |
-| `B_WEBKIT_BROWSER_OPEN_WINDOW` | repeated `url`, repeated `view` (tabs to adopt), `focused`, `type` (`normal`/`popup`), `state`, `private`, `container`, `title_preface` | One or more created views, all in the new window. |
+| `B_WEBKIT_BROWSER_OPEN_WINDOW` | repeated `url`, repeated `view` (tabs to adopt), `focused`, `type` (`normal`/`popup`), `state`, `private`, `container`, `title_preface`, optional `with_opener` | One or more created views, all in the new window. |
 | `B_WEBKIT_BROWSER_CLOSE_WINDOW` / `FOCUS_WINDOW` | `window` | |
 | `B_WEBKIT_BROWSER_SET_WINDOW_STATE` | `window`, `state` (`normal`, `minimized`, `maximized`, `fullscreen`) | |
 | `B_WEBKIT_BROWSER_TABS` | `method`, `arguments` (JSON), repeated `view`, optional `window` | JSON (`RespondToBrowserCommandWithData`); see "Tabs and windows beyond the basics" below. |
@@ -52,6 +52,9 @@ Rules for hosts:
   Both calls queue to the WebKit main thread in order, so the engine can resolve
   the created views as tabs, `tabs.query` already reflects the change and the
   returned `tabs.Tab` has its final window and index.
+- When `OPEN_WINDOW` carries `with_opener`, pass its request identifier to
+  `CreateExtensionView` on the application thread for each new extension
+  page. WebKit looks up the calling frame when it creates the page.
 - Pass created views from the looper that owns them, while they are alive.
 - `B_WEBKIT_BROWSER_COMMAND_CANCELLED` (`'wbcc'`, `identifier` only) means the
   engine stopped waiting (deadline, extension unload, listener change). A late
@@ -287,8 +290,7 @@ Tab objects also carry `favIconUrl`, `lastAccessed`, `width`/`height`,
 Discarding a tab fires `tabs.onReplaced` and `webNavigation.onTabReplaced`;
 the unloaded copy keeps the opener. A tab the extension mutes shows as muted
 in the tab strip and tab menu.
-Not done: `drawAttention` (no Haiku attention API), `setSelfAsOpener`,
-multi-selection.
+The tab strip supports one selected tab per window.
 
 ## Verification
 

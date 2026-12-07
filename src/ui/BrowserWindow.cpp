@@ -2237,7 +2237,7 @@ std::string BrowserWindow::StoredURL(const BString& url) const
     return value;
 }
 #if SUMMIT_MODERN_WEBKIT
-void BrowserWindow::CreateTab(const std::string& input, bool select, const char* extensionIdentifier, int32 index, uint64 command, int64 replaces, uint64 newPage, uint32 container)
+void BrowserWindow::CreateTab(const std::string& input, bool select, const char* extensionIdentifier, int32 index, uint64 command, int64 replaces, uint64 newPage, uint32 container, bool withOpener)
 #else
 void BrowserWindow::CreateTab(const std::string& input, bool select, BWebView* adopted)
 #endif
@@ -2297,6 +2297,7 @@ void BrowserWindow::CreateTab(const std::string& input, bool select, BWebView* a
         // its extension may still be loading.
         create.AddInt32("index", index < 0 && fRestoringSession ? static_cast<int32>(fTabs.size()) : index);
         create.AddUInt64("command", command);
+        create.AddBool("with_opener", withOpener);
         create.AddInt64("replaces", replaces);
         if (be_app->PostMessage(&create) != B_OK) fail("Could not open the extension page.");
         return;
@@ -2310,7 +2311,7 @@ void BrowserWindow::CreateTab(const std::string& input, bool select, BWebView* a
     if (extensionPage) {
         if (!*extensionIdentifier) { fail("This extension is not available."); return; }
         status_t status;
-        webView = fWebKitContext->CreateExtensionView(PageCardFrame(), "web-page", extensionIdentifier, BMessenger(this), &status);
+        webView = fWebKitContext->CreateExtensionView(PageCardFrame(), "web-page", extensionIdentifier, BMessenger(this), withOpener ? command : 0, &status);
         if (!webView) { fail("Could not open the extension page: " + std::string(std::strerror(status))); return; }
     } else {
         const char* frameStats = std::getenv("SUMMIT_UI_FRAME_STATS");
@@ -3741,7 +3742,7 @@ void BrowserWindow::OpenTabsForCommand(const BMessage& message, uint64 identifie
     fDiscardedTitle = fOpenDiscarded ? message.GetString("title", "") : "";
     for (const auto& address : urls) {
         // Only the first page of a new "window" takes the selection.
-        CreateTab(address, select, nullptr, index, identifier, 0, 0, message.GetUInt32("container", 0));
+        CreateTab(address, select, nullptr, index, identifier, 0, 0, message.GetUInt32("container", 0), window && message.GetBool("with_opener", false));
         select = false;
     }
     fOpenDiscarded = false;

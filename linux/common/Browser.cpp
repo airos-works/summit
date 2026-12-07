@@ -165,10 +165,11 @@ Tab* Window::find(uint64_t id) const
     return nullptr;
 }
 
-Tab& Window::newTab(const std::string& url, bool select, Tab* after)
+Tab& Window::newTab(const std::string& url, bool select, Tab* after, uint64_t openerCommand)
 {
     auto tab = std::unique_ptr<Tab>(new Tab(*this, fBrowser->fNextTabId++, fPrivate));
     tab->fUrl = url.empty() ? fBrowser->homeUrl() : url;
+    tab->fOpenerCommand = openerCommand;
     size_t index = fTabs.size();
     if (after) {
         if (auto position = indexOf(*after))
@@ -715,9 +716,9 @@ Tab& Browser::insertTab(Window& window, std::unique_ptr<Tab> owned, size_t index
     return tab;
 }
 
-Tab& Browser::openTab(Window& window, const std::string& url, bool select)
+Tab& Browser::openTab(Window& window, const std::string& url, bool select, uint64_t openerCommand)
 {
-    Tab& tab = window.newTab(url, select);
+    Tab& tab = window.newTab(url, select, nullptr, openerCommand);
     if (!select && !tab.fView && !url.empty())
         createPage(tab);
     return tab;
@@ -909,7 +910,8 @@ void Browser::createPage(Tab& tab, WebKitWebView* related)
         // An extension's own page (its options in a tab) gets that
         // extension's configuration; private tabs' pages never do. A web page
         // takes over the tab's placeholder, so extensions keep seeing one page.
-        tab.fExtensionPage = fExtensions && fExtensions->preparePage(tab.fPrivate ? std::string() : tab.fUrl);
+        const auto openerCommand = std::exchange(tab.fOpenerCommand, 0);
+        tab.fExtensionPage = fExtensions && fExtensions->preparePage(tab.fPrivate ? std::string() : tab.fUrl, false, openerCommand);
         if (tab.fPlaceholder && !tab.fExtensionPage)
             view = std::exchange(tab.fPlaceholder, nullptr);
         else {

@@ -161,7 +161,7 @@ public:
     // Names the URL the next page made will show; true when it is an
     // extension's page (made with its configuration).
     WebKitWebView* makeOptionsView(const std::string& extension, const std::string& url);
-    bool preparePage(const std::string& url, bool popup = false);
+    bool preparePage(const std::string& url, bool popup = false, uint64_t openerCommand = 0);
     // After a page loaded: the store card on an extension's store page.
     void updateStoreOffer(Tab&);
     void readerPageChanged(Tab&, bool finished);

@@ -182,7 +182,12 @@ record says more):
   the extension’s `titlePreface`. GNOME and KDE show the same indicator.
 - A service worker can call `windows.create()` with `setSelfAsOpener` omitted
   or set to `false`. Passing `true` rejects the request because a worker has no
-  DOM window. Windows created by extension documents still have a null opener.
+  DOM window. An extension document that opens another page of the same
+  extension with `true` becomes that page’s `window.opener`. This also works
+  when an iframe makes the call. Omitting the option or passing `false`
+  leaves the opener null. Summit rejects requests to carry an opener across
+  the private-browsing boundary or into a named container. HTTP and HTTPS
+  windows still open with a null opener.
 - **Theme:** `theme.update`, `reset` and static themes are kept and reported
   by `theme.getCurrent`, but Summit's windows keep the system's colours.
 - **Options pages** open inside the Extensions window unless the manifest

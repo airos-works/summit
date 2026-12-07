@@ -35,6 +35,8 @@ class Tab(val id: Long, val private: Boolean, url: String, title: String = "", v
   var autoDownloads = 0
   /** The tab whose page opened this one; Back on the first page closes this tab and returns there. */
   var openerId: Long = 0
+  /** Pending window creation request, consumed by the first page. */
+  var openerCommand = ""
   /** A blank tab the person opened: the address field takes the focus (and the keyboard comes up). */
   var focusAddress by mutableStateOf(false)
   /** Asks sites for their desktop layout (the desktop user agent). */

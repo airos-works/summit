@@ -124,6 +124,7 @@ private:
     // Extensions (Extensions.h): a page that names the tab while it has none
     // (never loaded), what the engine was told of that, whether the page is an
     // extension's own, and the store card.
+    uint64_t fOpenerCommand = 0;
     WebKitWebView* fPlaceholder = nullptr;
     std::string fReportedDiscarded;
     // The page the engine was last told is pinned (0: none).
@@ -252,7 +253,7 @@ public:
     Tab* find(uint64_t id) const;
 
     // A tab showing url (empty: the start page) after `after` (null: at the end).
-    Tab& newTab(const std::string& url = {}, bool select = true, Tab* after = nullptr);
+    Tab& newTab(const std::string& url = {}, bool select = true, Tab* after = nullptr, uint64_t openerCommand = 0);
     void select(Tab&);
     void close(Tab&);
     void move(Tab&, size_t index);
@@ -328,7 +329,7 @@ public:
     std::function<Window*(bool isPrivate)> windowFactory;
     // A tab showing url (empty: the start page) at the end of window; its page
     // is made even when it is not selected (extensions' tabs.create).
-    Tab& openTab(Window&, const std::string& url, bool select);
+    Tab& openTab(Window&, const std::string& url, bool select, uint64_t openerCommand = 0);
     void setOpener(Tab& tab, const Tab& opener) { tab.fOpenerId = opener.fId; }
     // Shows url in the tab exactly (no search, no keywords). An extension's
     // page gets a page made for that extension, a web page a normal page.

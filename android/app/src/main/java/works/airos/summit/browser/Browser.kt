@@ -304,9 +304,10 @@ class Browser private constructor(private val appContext: Context) {
 
   fun homeUrl(): String = SummitCore.setting("homeURL").ifBlank { "about:blank" }
 
-  fun newTab(url: String = "", private: Boolean = false, select: Boolean = true, after: Tab? = null, tor: Boolean = false): Tab {
+  fun newTab(url: String = "", private: Boolean = false, select: Boolean = true, after: Tab? = null, tor: Boolean = false, openerCommand: String = ""): Tab {
     // A Tor tab is private: no history, no session, nothing kept after the last one closes.
     val tab = Tab(nextId++, private || tor, url, tor = tor)
+    tab.openerCommand = openerCommand
     // A new Tor tab shows the Tor page, which has a search field of its own once tor is connected.
     tab.focusAddress = select && !tor && (url.isEmpty() || url == "about:blank")
     val index = after?.let { tabs.indexOf(it) + 1 } ?: tabs.size
@@ -466,8 +467,8 @@ class Browser private constructor(private val appContext: Context) {
   }
 
   /** A new tab showing url (an extension's tabs.create); its page is made even when it is not selected. */
-  fun openTab(url: String, select: Boolean): Tab {
-    val tab = newTab(url, select = select)
+  fun openTab(url: String, select: Boolean, openerCommand: String = ""): Tab {
+    val tab = newTab(url, select = select, openerCommand = openerCommand)
     if (!select && tab.page == null && url.isNotEmpty()) createPage(tab)
     return tab
   }
@@ -489,7 +490,9 @@ class Browser private constructor(private val appContext: Context) {
   private fun createPage(tab: Tab): WebPage {
     // An extension's own page (its popup or options in a tab) gets that
     // extension's configuration; private tabs' pages never do.
-    tab.extensionPage = extensions.preparePage(if (tab.private) "" else tab.url)
+    val openerCommand = tab.openerCommand
+    tab.openerCommand = ""
+    tab.extensionPage = extensions.preparePage(if (tab.private) "" else tab.url, openerCommand = openerCommand)
     // The placeholder is a normal page: an extension's page needs one made for it.
     val placeholder = tab.placeholder
     tab.placeholder = null

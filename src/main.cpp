@@ -1775,7 +1775,8 @@ public:
                         }
                     }
                 }
-                window->CreateTab(url, select, extensionIdentifier.c_str(), index, command, replaces);
+                window->CreateTab(url, select, extensionIdentifier.c_str(), index, command, replaces, 0, 0,
+                    message->GetBool("with_opener", false));
 #else
                 window->CreateTab(url, select);
 #endif
