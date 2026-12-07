@@ -244,8 +244,14 @@ record says more):
   extension backgrounds are unavailable. An update from `spanning` to
   `split` clears the previous private-window grant. Firefox uses the same
   fallback. Firefox packages read `not_allowed` from `runtime.getManifest()` for
-  a split request and `spanning` when the key is omitted. Chrome starts a separate private extension process for split
-  mode. [Firefox manifest reference](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/manifest.json/incognito)
+  a split request and `spanning` when the key is omitted. In Chrome for Testing
+  149, the regular and private split backgrounds each saw only their own
+  windows. The package pages had separate DOM local storage. Both backgrounds
+  could read the same setting through `chrome.storage.local`. In spanning
+  mode, one background saw both windows and Chrome refused to open the
+  package page in a private tab. Firefox 161 allowed that page after private
+  access was granted and used private DOM local storage for it. On GNOME and
+  KDE, Summit refuses private package tabs for both families. [Firefox manifest reference](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/manifest.json/incognito)
   [Chrome manifest reference](https://developer.chrome.com/docs/extensions/reference/manifest/incognito)
 - Firefox Manifest V2 packages can register user scripts after the user enables
   **Allow user scripts** and grants access to the matching sites. Closing the
