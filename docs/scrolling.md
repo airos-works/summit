@@ -99,3 +99,18 @@ The patched engine reached 1,005, 2,010 and 3,015 pixels on successive
 notches and returned through the same positions to zero. The horizontal and
 vertical fixture uses odd card dimensions to cover fractional scaling in
 both directions, including wheel bursts.
+
+YouTube also changes the player layout during a wheel animation. The main
+thread could treat an overflow scroller as stationary and snap it back to
+the card nearest an intermediate frame. That left the newly playing video
+one card offscreen. Summit now marks the overflow scroll as animated when
+the main thread receives the scrolling thread's start notification. The
+existing end notification clears that state after the final position arrives.
+
+The regression test changes the scroller's width during a notch, checks
+the destination in both directions, then inserts and removes a card before
+the settled target to check that layout still follows it. The suite passed
+in an air/OS VM at 100%, 175% and 200%. At 175%, live YouTube Shorts
+also passed 12 successive wheel
+transitions, three forward and three back repeated twice. Each time the
+visible card, URL and playing video agreed.

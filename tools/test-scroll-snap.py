@@ -97,6 +97,28 @@ def main():
                 raise AssertionError(f'Invalid burst accepted: {invalid}')
         check_position(axis, 3 * step)
     reset()
+    point = evaluate("(()=>{const r=vertical.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()")
+    step = evaluate('vertical.firstElementChild.offsetHeight')
+    evaluate('vertical.scrollTop=2*vertical.firstElementChild.offsetHeight')
+    check_position('vertical', 2 * step)
+    for direction, index in [(-1, 1), (1, 2)]:
+        # Shorts relays out its player as the active card changes during a notch.
+        evaluate("""window.resizedDuringScroll=false;
+            vertical.addEventListener('scroll', () => requestAnimationFrame(() => {
+                vertical.style.width = vertical.style.width ? '' : '325px';
+                vertical.getBoundingClientRect();
+                window.resizedDuringScroll = true;
+            }), {once:true}); true""")
+        call('scroll', **point, dy=direction, activate=True)
+        check_position('vertical', index * step)
+        assert evaluate('window.resizedDuringScroll') is True
+
+    # Once settled, layout still follows the snapped card when its position changes.
+    evaluate("vertical.prepend(vertical.firstElementChild.cloneNode(true)); true")
+    check_position('vertical', 3 * step)
+    evaluate("vertical.firstElementChild.remove(); true")
+    check_position('vertical', 2 * step)
+    reset()
     print('SCROLL_SNAP_RESULT PASS (both axes, reversal, targeted bursts, invalid input)', flush=True)
 
 

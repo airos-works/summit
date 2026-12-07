@@ -43598,7 +43598,7 @@ index cd25fc220f5d9105344dc5d1eb2f3da7139ad5a7..3b2faa128e4ebc27282276de9dac942f
 -#endif // ENABLE(RESOURCE_USAGE) && OS(LINUX)
 +#endif // ENABLE(RESOURCE_USAGE) && (OS(LINUX) || OS(HAIKU))
 diff --git a/Source/WebCore/page/scrolling/AsyncScrollingCoordinator.cpp b/Source/WebCore/page/scrolling/AsyncScrollingCoordinator.cpp
-index 6f13ee58cea26519bd0bc4ea3ba9d1e8dcef7d7a..3093317238f353935e9504a87cd79b5b81504587 100644
+index 6f13ee58cea26519bd0bc4ea3ba9d1e8dcef7d7a..177f357923988e2800ace6ffe4ed109c5a783f2d 100644
 --- a/Source/WebCore/page/scrolling/AsyncScrollingCoordinator.cpp
 +++ b/Source/WebCore/page/scrolling/AsyncScrollingCoordinator.cpp
 @@ -64,6 +64,10 @@
@@ -43627,6 +43627,22 @@ index 6f13ee58cea26519bd0bc4ea3ba9d1e8dcef7d7a..3093317238f353935e9504a87cd79b5b
      scheduleRenderingUpdate();
  }
  
+@@ -764,6 +776,15 @@ void AsyncScrollingCoordinator::animatedScrollWillStartForNode(ScrollingNodeID s
+     if (!frameView)
+         return;
+ 
++#if USE(SUMMIT) && USE(COORDINATED_GRAPHICS)
++    // A wheel notch can start an overflow scroll entirely on the scrolling
++    // thread. Mark it animated until its queued end arrives, just as for a
++    // main-thread request. Otherwise layout can start a new scroll back to
++    // the snap point nearest an intermediate frame.
++    if (CheckedPtr scrollableArea = frameView->scrollableAreaForScrollingNodeID(scrollingNodeID); scrollableArea && scrollableArea->isRenderLayer())
++        scrollableArea->setScrollAnimationStatus(ScrollAnimationStatus::Animating);
++#endif
++
+     m_hysterisisActivity.start();
+     page->willBeginScrolling();
+ }
 diff --git a/Source/WebCore/page/scrolling/ScrollSnapOffsetsInfo.cpp b/Source/WebCore/page/scrolling/ScrollSnapOffsetsInfo.cpp
 index d8d5bfd7be69bb37b6c925cb229da803b3980e50..6d0015ae2748e1d917edfbeec2c8e6073917fe89 100644
 --- a/Source/WebCore/page/scrolling/ScrollSnapOffsetsInfo.cpp
