@@ -461,3 +461,11 @@ From the privacy audit of 5 December 2026 (#406).
   WebTransport (they do not go through the resource loader), and the check
   is made when the response arrives, so the request itself has been sent.
   `SUMMIT_LOCAL_NETWORK_ACCESS=0` turns it off.
+- **Older cached files on local HTTP dashboards.** An earlier Summit may have
+  cached a script without recording the address space of the server that sent
+  it. Home Assistant can then connect and show its page title while the
+  dashboard cards stay empty. When a local HTTP page needs one of its own
+  files from such a cache entry, Summit explains the problem and asks for
+  local network access. Allow fetches a fresh copy from the site through the
+  usual network checks. Block leaves the file unloaded. The decision uses
+  the site's existing Local network permission.

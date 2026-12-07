@@ -499,7 +499,11 @@ void SitePermissionService::Ask(const BMessage& request)
             "This lets " + embedded + " recognize you here, for example to keep you signed in, and to see "
             "your activity on " + site + ".";
     }
-    if (permission == "local-network" || permission == "loopback-network")
+    const bool localCacheRecovery = permission == "local-network" && InsecurePage(origin);
+    if (localCacheRecovery)
+        text += "\n\nSummit could not verify the local network address of a cached file this page needs. "
+            "Choose Allow to fetch a fresh copy from this site over unencrypted HTTP.";
+    else if (permission == "local-network" || permission == "loopback-network")
         text += permission == "local-network"
             ? "\n\nAllow it for a site that works with your router, printer, media server or other devices at home. "
               "Pages also use such connections to find out what is on your network."
@@ -522,7 +526,7 @@ void SitePermissionService::Ask(const BMessage& request)
     answer.AddString("permission", permission.c_str());
     answer.AddString("origin", origin.c_str());
     answer.AddUInt64("identifier", identifier);
-    auto* prompt = new PermissionPrompt(text, PromptIcon(permission), DefaultDuration(permission),
+    auto* prompt = new PermissionPrompt(text, PromptIcon(permission), localCacheRecovery ? kThisVisit : DefaultDuration(permission),
         fTor ? "Until Tor windows close" : fPrivate ? "Until private windows close" : "Always", answer, BMessenger(this));
     prompt->Lock();
     prompt->Layout(true);
