@@ -42116,7 +42116,7 @@ index 0000000000000000000000000000000000000000..029cc6d2189f48e938cedd6235ae43a4
 +    [SecureContext] undefined unregisterProtocolHandler(DOMString scheme, USVString url);
 +};
 diff --git a/Source/WebCore/page/Page.cpp b/Source/WebCore/page/Page.cpp
-index e8c6f5c3158e93849066b801ee20bb253d6ca508..53a6a7189ea27d01028e5d73cf334c0d08f0f735 100644
+index e8c6f5c3158e93849066b801ee20bb253d6ca508..88008d05082a93191b8e8910b2c496b6a8d722ce 100644
 --- a/Source/WebCore/page/Page.cpp
 +++ b/Source/WebCore/page/Page.cpp
 @@ -93,6 +93,10 @@
@@ -42504,6 +42504,19 @@ index e8c6f5c3158e93849066b801ee20bb253d6ca508..53a6a7189ea27d01028e5d73cf334c0d
  
      return chrome().client().requiresScriptTrackingPrivacyProtections(scriptURL, protect(mainFrameOrigin()));
  }
+@@ -6368,6 +6555,12 @@ void Page::applyWindowFeatures(const WindowFeatures& features)
+ 
+     // FIXME: We should reconcile the initialization of viewport arguments between iOS and non-IOS.
+ #if !PLATFORM(IOS_FAMILY)
++#if USE(SUMMIT) && PLATFORM(WPE)
++    // WPE may still be attaching the new view. Applying its initial empty
++    // rectangle would resize the toplevel to the minimum window size.
++    if (!features.x && !features.y && !features.width.value_or(0) && !features.height.value_or(0))
++        return;
++#endif
+     FloatSize viewportSize = chrome().pageRect().size();
+     FloatRect windowRect = chrome().windowRect();
+     if (features.x)
 diff --git a/Source/WebCore/page/Performance.cpp b/Source/WebCore/page/Performance.cpp
 index e6790bf6eb1d2467f0e4c820d3f8775f1d52f869..3a1d4d6ca13e53a0d871e6754f9d11c5031b1963 100644
 --- a/Source/WebCore/page/Performance.cpp
@@ -166900,7 +166913,7 @@ index 786a5617c826291c059ad27ca7f230fd7239d19f..7e69bf31b46991f78ea35daf6ab7be5f
      uint64_t m_runCompletionCount { 0 };
  
 diff --git a/Source/WebKit/UIProcess/Automation/WebAutomationSession.cpp b/Source/WebKit/UIProcess/Automation/WebAutomationSession.cpp
-index e4b3be8c262a9571734fd3aa3a09bbcd6180578f..45d08b56e456140dc873fbe5ef4fd725c85d24c7 100644
+index e4b3be8c262a9571734fd3aa3a09bbcd6180578f..8b46460e10af483950c51baa570318a8a67e578b 100644
 --- a/Source/WebKit/UIProcess/Automation/WebAutomationSession.cpp
 +++ b/Source/WebKit/UIProcess/Automation/WebAutomationSession.cpp
 @@ -68,6 +68,7 @@
@@ -166970,7 +166983,18 @@ index e4b3be8c262a9571734fd3aa3a09bbcd6180578f..45d08b56e456140dc873fbe5ef4fd725
      if (!granted)
          store->clearResourceLoadStatisticsInWebProcesses([callbackAggregator] { });
      store->setStorageAccessPermissionForTesting(granted, page->identifier(), page->currentURL(), frame->url().string(), [callbackAggregator] { });
-@@ -4227,7 +4254,9 @@ void WebAutomationSession::performInteractionSequence(const Inspector::Protocol:
+@@ -3679,7 +3706,9 @@ void WebAutomationSession::simulateKeyboardInteraction(WebPageProxy& page, Keybo
+ #if ENABLE(WEBDRIVER_WHEEL_INTERACTIONS)
+ void WebAutomationSession::simulateWheelInteraction(WebPageProxy& page, const WebCore::IntPoint& locationInViewport, const WebCore::IntSize& delta, AutomationCompletionHandler&& completionHandler)
+ {
+-#if PLATFORM(MAC)
++#if PLATFORM(MAC) || (USE(SUMMIT) && PLATFORM(WPE))
++    // WPE also hit-tests wheel events against composited layers. A scroll can
++    // bring a different frame under the pointer before its layer tree arrives.
+     // The UI process scrolling tree only sends a wheel event to the web process if the event region
+     // at its location has a wheel event listener. Event regions arrive with layer tree commits, so a
+     // listener added since the last rendering update would miss the event. Wait for a presentation
+@@ -4227,7 +4256,9 @@ void WebAutomationSession::performInteractionSequence(const Inspector::Protocol:
          keyFrames.append(SimulatedInputKeyFrame(WTF::move(entries)));
      }
  
@@ -166981,7 +167005,7 @@ index e4b3be8c262a9571734fd3aa3a09bbcd6180578f..45d08b56e456140dc873fbe5ef4fd725
          if (error)
              callback(makeUnexpected(error.value().toProtocolString()));
          else
-@@ -4260,11 +4289,12 @@ void WebAutomationSession::cancelInteractionSequence(const Inspector::Protocol::
+@@ -4260,11 +4291,12 @@ void WebAutomationSession::cancelInteractionSequence(const Inspector::Protocol::
      auto frameID = webFrameIDForHandle(frameHandle, frameNotFound);
      ASYNC_FAIL_WITH_PREDEFINED_ERROR_IF(frameNotFound, WindowNotFound);
  
@@ -166996,7 +167020,7 @@ index e4b3be8c262a9571734fd3aa3a09bbcd6180578f..45d08b56e456140dc873fbe5ef4fd725
          if (error)
              callback(makeUnexpected(error.value().toProtocolString()));
          else
-@@ -4274,6 +4304,10 @@ void WebAutomationSession::cancelInteractionSequence(const Inspector::Protocol::
+@@ -4274,6 +4306,10 @@ void WebAutomationSession::cancelInteractionSequence(const Inspector::Protocol::
  #endif // ENABLE(WEBDRIVER_ACTIONS_API)
  }
  
@@ -167007,7 +167031,7 @@ index e4b3be8c262a9571734fd3aa3a09bbcd6180578f..45d08b56e456140dc873fbe5ef4fd725
  void WebAutomationSession::takeScreenshot(const Inspector::Protocol::Automation::BrowsingContextHandle& handle, const Inspector::Protocol::Automation::FrameHandle& frameHandle, const Inspector::Protocol::Automation::NodeHandle& nodeHandle, std::optional<bool>&& optionalScrollIntoViewIfNeeded, std::optional<bool>&& optionalClipToViewport, CommandCallback<String>&& callback)
  {
      auto page = webPageProxyForHandle(handle);
-@@ -4285,7 +4319,7 @@ void WebAutomationSession::takeScreenshot(const Inspector::Protocol::Automation:
+@@ -4285,7 +4321,7 @@ void WebAutomationSession::takeScreenshot(const Inspector::Protocol::Automation:
      bool scrollIntoViewIfNeeded = optionalScrollIntoViewIfNeeded && *optionalScrollIntoViewIfNeeded;
      bool clipToViewport = optionalClipToViewport && *optionalClipToViewport;
  
@@ -167016,7 +167040,7 @@ index e4b3be8c262a9571734fd3aa3a09bbcd6180578f..45d08b56e456140dc873fbe5ef4fd725
      auto ipcCompletionHandler = [] (CommandCallback<String>&& callback) mutable {
          return CompletionHandler<void(std::optional<ShareableBitmap::Handle>&&, String&&)> { [callback = WTF::move(callback)] (std::optional<ShareableBitmap::Handle>&& imageDataHandle, String&& errorType) mutable {
              if (!errorType.isEmpty())
-@@ -4299,6 +4333,36 @@ void WebAutomationSession::takeScreenshot(const Inspector::Protocol::Automation:
+@@ -4299,6 +4335,36 @@ void WebAutomationSession::takeScreenshot(const Inspector::Protocol::Automation:
          } };
      };
  #endif
@@ -167053,7 +167077,7 @@ index e4b3be8c262a9571734fd3aa3a09bbcd6180578f..45d08b56e456140dc873fbe5ef4fd725
  #if PLATFORM(COCOA)
      // We can only get viewport-bounded snapshots from the UIProcess (the on-screen window capture is physically clipped
      // to the visible viewport), so fall back to taking the snapshot in the WebProcess whenever we need pixels outside the
-@@ -4327,7 +4391,10 @@ void WebAutomationSession::takeScreenshot(const Inspector::Protocol::Automation:
+@@ -4327,7 +4393,10 @@ void WebAutomationSession::takeScreenshot(const Inspector::Protocol::Automation:
          return page->sendWithAsyncReplyToProcessContainingFrameWithoutDestinationIdentifier(frameID, Messages::WebAutomationSessionProxy::TakeScreenshot(page->webPageIDInProcessForFrame(frameID), frameID, nodeHandle, scrollIntoViewIfNeeded, clipToViewport), ipcCompletionHandler(WTF::move(callback)));
      }
  #endif
