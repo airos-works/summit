@@ -4,6 +4,7 @@
   "version": "1.0",
   "description": "Test extension: marks the pages it runs in and counts them in one background page, to show which windows an extension reaches.",
   "browser_specific_settings": { "gecko": { "id": "private-probe@summit.test" } },
+  "incognito": "spanning",
   "permissions": ["tabs", "storage"],
   "background": { "scripts": ["background.js"] },
   "browser_action": { "default_title": "Private Probe", "default_popup": "popup.html", "default_icon": { "16": "icon16.png", "32": "icon32.png" } },

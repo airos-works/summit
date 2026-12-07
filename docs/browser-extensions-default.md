@@ -129,6 +129,17 @@ fresh profile:
 | Default browser, X399, final | `bundle-9x6fji8g` from a private copy, after the machine's restart: Make Default through summitctl; `open URL` and `open FILE.html` opened tabs in the running copy; with it quit, `open URL` started it through the link, which read `launch.env` and drew the page with the GPU (and, as a default browser does, used the normal profile). New SSH logins and the registrar's threads stayed normal throughout. The owner's settings were put back to WebPositive afterwards. |
 | Default browser | before: WebPositive for all four types. After Make Default: Summit for all four and the hint set; `open http://…` opened a tab in the running test Summit. An HTML file from `open FILE` reached a launcher script without its path, which is why the hint now names the executable (see above); the final version is the row above. |
 
+### Explicit spanning mode (#404)
+
+On the X399, GNOME and KDE, an MV2 extension declaring
+`"incognito": "spanning"` used one background page after it received private
+window access. The private probe ran as both a Firefox-ID package and a
+Chrome-keyed package. Its background counter returned 1 to the normal tab
+and 2 to the private tab. The content scripts reported
+`extension.inIncognitoContext` as false and true respectively. The two tabs
+loaded the same loopback origin. A local storage value written by the normal
+page was absent when the private page opened.
+
 ## Installed
 
 The X399's desktop launcher points at `bundle-9x6fji8g` since 13:54 on 30
