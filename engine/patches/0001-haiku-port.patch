@@ -107043,6 +107043,85 @@ index 20977d9916a20e108ee50c7263438b7b1da5ea17..6c7a1c9296cb50ded80ff3b719d9ee9f
  
      return supportedFormats;
  }
+diff --git a/Source/WebCore/platform/mediastream/libwebrtc/gstreamer/RealtimeOutgoingAudioSourceLibWebRTC.cpp b/Source/WebCore/platform/mediastream/libwebrtc/gstreamer/RealtimeOutgoingAudioSourceLibWebRTC.cpp
+index 15e8cdd361a77a88ddc264824894e4df9712a6c0..5771afc510eeaea5f13c0af22d11eb598b9e19ba 100644
+--- a/Source/WebCore/platform/mediastream/libwebrtc/gstreamer/RealtimeOutgoingAudioSourceLibWebRTC.cpp
++++ b/Source/WebCore/platform/mediastream/libwebrtc/gstreamer/RealtimeOutgoingAudioSourceLibWebRTC.cpp
+@@ -77,6 +77,7 @@ void RealtimeOutgoingAudioSourceLibWebRTC::audioSamplesAvailable(const MediaTime
+     DisableMallocRestrictionsForCurrentThreadScope disableMallocRestrictions;
+     auto data = static_cast<const GStreamerAudioData&>(audioData);
+     auto desc = static_cast<const GStreamerAudioStreamDescription&>(streamDescription);
++    GRefPtr buffer = gst_sample_get_buffer(data.getSample().get());
+ 
+     {
+         Locker locker { m_sampleConverterLock };
+@@ -97,16 +98,47 @@ void RealtimeOutgoingAudioSourceLibWebRTC::audioSamplesAvailable(const MediaTime
+             GRefPtr outputCaps = adoptGRef(gst_audio_info_to_caps(&m_outputStreamDescription));
+             GST_TRACE("Converting from %" GST_PTR_FORMAT " to %" GST_PTR_FORMAT, inputCaps.get(), outputCaps.get());
+ #endif
+-            m_sampleConverter.reset(gst_audio_converter_new(GST_AUDIO_CONVERTER_FLAG_IN_WRITABLE, &m_inputStreamDescription,
+-                &m_outputStreamDescription, nullptr));
++            auto inputFormat = m_inputStreamDescription;
++#if USE(SUMMIT)
++            m_interleaver.reset();
++            if (GST_AUDIO_INFO_LAYOUT(&inputFormat) == GST_AUDIO_LAYOUT_NON_INTERLEAVED) {
++                GST_AUDIO_INFO_LAYOUT(&inputFormat) = GST_AUDIO_LAYOUT_INTERLEAVED;
++                m_interleaver.reset(gst_audio_converter_new(GST_AUDIO_CONVERTER_FLAG_NONE, &m_inputStreamDescription, &inputFormat, nullptr));
++                if (!m_interleaver)
++                    return;
++            }
++#endif
++            m_sampleConverter.reset(gst_audio_converter_new(GST_AUDIO_CONVERTER_FLAG_IN_WRITABLE, &inputFormat, &m_outputStreamDescription, nullptr));
+         }
++#if USE(SUMMIT)
++        if (!m_sampleConverter)
++            return;
++        // A byte adapter can concatenate packed frames. Planar buffers must be
++        // interleaved before that boundary or adjacent blocks mix the channels.
++        if (m_interleaver) {
++            GstMappedAudioBuffer input(buffer.get(), m_inputStreamDescription, GST_MAP_READ);
++            if (!input)
++                return;
++            const auto frames = input.get()->n_samples;
++            if (!frames)
++                return;
++            auto packed = adoptGRef(gst_buffer_new_allocate(nullptr, frames * m_inputStreamDescription.bpf, nullptr));
++            if (!packed)
++                return;
++            GstMappedBuffer output(packed, GST_MAP_WRITE);
++            if (!output)
++                return;
++            gpointer planes[] = { output.data() };
++            if (!gst_audio_converter_samples(m_interleaver.get(), GST_AUDIO_CONVERTER_FLAG_NONE, input.get()->planes, frames, planes, frames))
++                return;
++            buffer = WTF::move(packed);
++        }
++#endif
+     }
+ 
+     {
+         Locker locker { m_adapterLock };
+-        const auto& sample = data.getSample();
+-        auto* buffer = gst_sample_get_buffer(sample.get());
+-        gst_adapter_push(m_adapter.get(), gst_buffer_ref(buffer));
++        gst_adapter_push(m_adapter.get(), buffer.leakRef());
+     }
+ 
+     LibWebRTCProvider::signalingThread().BlockingCall([protectedThis = protect(*this)] {
+diff --git a/Source/WebCore/platform/mediastream/libwebrtc/gstreamer/RealtimeOutgoingAudioSourceLibWebRTC.h b/Source/WebCore/platform/mediastream/libwebrtc/gstreamer/RealtimeOutgoingAudioSourceLibWebRTC.h
+index 33b3cf727cd1ec2880e0e5d1e3150b410c2cf5bb..a063f24de12886c2a81fd6ef8f8857979946532b 100644
+--- a/Source/WebCore/platform/mediastream/libwebrtc/gstreamer/RealtimeOutgoingAudioSourceLibWebRTC.h
++++ b/Source/WebCore/platform/mediastream/libwebrtc/gstreamer/RealtimeOutgoingAudioSourceLibWebRTC.h
+@@ -66,6 +66,9 @@ private:
+ 
+     Lock m_sampleConverterLock;
+     GUniquePtr<GstAudioConverter> m_sampleConverter WTF_GUARDED_BY_LOCK(m_sampleConverterLock);
++#if USE(SUMMIT)
++    GUniquePtr<GstAudioConverter> m_interleaver WTF_GUARDED_BY_LOCK(m_sampleConverterLock);
++#endif
+     GstAudioInfo m_inputStreamDescription;
+     GstAudioInfo m_outputStreamDescription;
+ 
 diff --git a/Source/WebCore/platform/mediastream/libwebrtc/haiku/LibWebRTCH264DecoderHaiku.cpp b/Source/WebCore/platform/mediastream/libwebrtc/haiku/LibWebRTCH264DecoderHaiku.cpp
 new file mode 100644
 index 0000000000000000000000000000000000000000..d437b70841446770f6e9c8a35fc339b0ee9075cd
