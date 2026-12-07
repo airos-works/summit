@@ -52,11 +52,11 @@ notifications. Engine side: `WebExtensionContextUIHaiku.cpp` (the
   (Command+Enter a new tab, with Shift in the background), Escape or leaving
   the field `inputCancelled`, Shift+Delete on a deletable row
   `deleteSuggestion`. Chrome's `<match>`, `<dim>` and `<url>` are drawn.
-- **Theme**: `theme.getCurrent` reports the window colours the app sends
-  (`theme.changed`, also on `B_COLORS_UPDATED`); `update`/`reset` and a
-  static theme (the manifest's `theme`) are stored and reported, and go when
-  their extension unloads, but Summit draws with the system colours. There is
-  one theme for all windows: a `windowId` is accepted and applies to all.
+- **Themes** colour the toolbar, address field and tabs on air/OS, Android,
+  GNOME and KDE. A static Firefox theme or `theme.update()` can also display
+  a packaged `images.theme_frame` at the top right of the tab strip.
+  `theme.update(windowId, theme)` overrides the global theme for that window.
+  `theme.reset(windowId)` restores its inherited colours and image.
+  `theme.getCurrent()` reads the last focused window.
 
-Linux and Android answer the `EXTENSION_UI` browser command (omnibox and
-theme accepted, shortcut settings refused) and have none of the app parts.
+For extension UI support by platform, see [Extensions](extensions.md).
