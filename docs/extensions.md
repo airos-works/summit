@@ -198,9 +198,13 @@ record says more):
 - **Options pages** open inside the Extensions window unless the manifest
   requests a tab. Reopening the page keeps its document. Firefox MV2
   `browser_style` uses the system fonts and colours.
-- **Push:** extension service workers cannot subscribe to push or show
-  notifications from push (no notification permission for extension origins
-  yet).
+- **Push.** An installed extension with the approved `notifications` permission
+  can use `registration.showNotification()`. On air/OS it can also subscribe
+  with `userVisibleOnly: true`. On the X399, the first message after the
+  worker went idle woke a new worker and displayed its notification. The
+  same subscription received a message after Summit restarted. Disabling
+  the extension stopped further notifications.
+  A site notification block takes precedence over the manifest grant.
 - **declarativeNetRequest:** every action and condition; `regexFilter` has no
   backreferences. The air/OS x86_64 and arm64 fixture checks parser and fetch requests
   on a tab opened immediately after a session rule update

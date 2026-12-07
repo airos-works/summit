@@ -33,8 +33,15 @@ notifications. Engine side: `WebExtensionContextUIHaiku.cpp` (the
   by its pages and kept while a worker restarts); `onClosed` says `byUser`.
   `clear()` takes a notification off the screen by replacing it (same message
   identifier) with one that times out in 1 ms: the notification server has no
-  remove message. Extension service workers get `pushManager` but no
-  notification permission, so `subscribe()` and `showNotification()` fail.
+  remove message. A service worker at the extension’s own origin uses its
+  approved `notifications` permission for `registration.showNotification()`.
+  On air/OS, visible push subscriptions use that same grant. The network
+  process checks it again before delivering an incoming push.
+  To test on air/OS, run `service.py` from the `worker-push` fixture with
+  Python and `websockets`. Start Summit with
+  `SUMMIT_PUSH_SERVICE=ws://127.0.0.1:18996/` and install the fixture’s
+  manifest and worker. In the worker, call `subscribeForTest()`, then press
+  Enter in the service terminal to deliver one notification.
 - **Action extras**: `action.getUserSettings` is the pin state the app
   reports (`NotifyExtensionUIEvent("action.userSettings")`); onClicked gets
   OnClickData; `setIcon` paths resolve against the extension root.

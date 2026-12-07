@@ -131037,7 +131037,7 @@ index 396f5f189db0e47fd72856a6b8445fdeee951d44..47afb390bb1e0ffa03ea57cc3d678bfa
  
      if (predicate.isDefaultMode() && m_sharedTimer->isActive())
 diff --git a/Source/WebCore/workers/service/server/SWServer.cpp b/Source/WebCore/workers/service/server/SWServer.cpp
-index 630340bf229c277331c2f323b5011b1a71fb48ed..b1f31f757c5516903c893b73cedb670a2199586f 100644
+index 630340bf229c277331c2f323b5011b1a71fb48ed..135aa87c96e36e0ded145dd2155db7a4a4951454 100644
 --- a/Source/WebCore/workers/service/server/SWServer.cpp
 +++ b/Source/WebCore/workers/service/server/SWServer.cpp
 @@ -694,7 +694,12 @@ void SWServer::scheduleJob(ServiceWorkerJobData&& jobData)
@@ -131054,6 +131054,80 @@ index 630340bf229c277331c2f323b5011b1a71fb48ed..b1f31f757c5516903c893b73cedb670a
              RefPtr protectedThis = weakThis.get();
              if (!protectedThis)
                  return;
+@@ -1982,8 +1987,20 @@ void SWServer::softUpdate(SWServerRegistration& registration)
+ 
+ void SWServer::processPushMessage(std::optional<Vector<uint8_t>>&& data, std::optional<NotificationPayload>&& notificationPayload, URL&& registrationURL, CompletionHandler<void(bool, std::optional<NotificationPayload>&&)>&& callback)
+ {
+-    auto topOrigin = SecurityOriginData::fromURL(registrationURL);
+-    importRegistrationsForOrigin(topOrigin, [weakThis = WeakPtr { *this }, data = WTF::move(data), notificationPayload = WTF::move(notificationPayload), registrationURL = WTF::move(registrationURL), callback = WTF::move(callback)]() mutable {
++    ServiceWorkerRegistrationKey key { SecurityOriginData::fromURL(registrationURL), WTF::move(registrationURL) };
++    dispatchPushMessage(key, WTF::move(data), WTF::move(notificationPayload), WTF::move(callback));
++}
++
++#if USE(SUMMIT)
++void SWServer::processPushMessageForRegistration(const ServiceWorkerRegistrationKey& key, std::optional<Vector<uint8_t>>&& data, CompletionHandler<void(bool, std::optional<NotificationPayload>&&)>&& callback)
++{
++    dispatchPushMessage(key, WTF::move(data), std::nullopt, WTF::move(callback));
++}
++#endif
++
++void SWServer::dispatchPushMessage(const ServiceWorkerRegistrationKey& registrationKey, std::optional<Vector<uint8_t>>&& data, std::optional<NotificationPayload>&& notificationPayload, CompletionHandler<void(bool, std::optional<NotificationPayload>&&)>&& callback)
++{
++    importRegistrationsForOrigin(registrationKey.topOrigin(), [weakThis = WeakPtr { *this }, data = WTF::move(data), notificationPayload = WTF::move(notificationPayload), registrationKey, callback = WTF::move(callback)]() mutable {
+         LOG(Push, "ServiceWorker import is complete for origin, can handle push message now");
+         RefPtr protectedThis = weakThis;
+         if (!protectedThis) {
+@@ -1991,8 +2008,6 @@ void SWServer::processPushMessage(std::optional<Vector<uint8_t>>&& data, std::op
+             return;
+         }
+ 
+-        auto origin = SecurityOriginData::fromURL(registrationURL);
+-        ServiceWorkerRegistrationKey registrationKey { WTF::move(origin), WTF::move(registrationURL) };
+         RefPtr registration = protectedThis->m_scopeToRegistrationMap.get(registrationKey);
+         if (!registration) {
+             RELEASE_LOG_ERROR(Push, "Cannot process push message: Failed to find SW registration for scope %" SENSITIVE_LOG_STRING, makeUTF8CString(registrationKey.scope().string()));
+diff --git a/Source/WebCore/workers/service/server/SWServer.h b/Source/WebCore/workers/service/server/SWServer.h
+index dcac994194751c91ee589f8e2b8f50e09dda9ea7..dc18df2087d64d5ddd53162001c7c44636bee025 100644
+--- a/Source/WebCore/workers/service/server/SWServer.h
++++ b/Source/WebCore/workers/service/server/SWServer.h
+@@ -269,6 +269,9 @@ public:
+     bool shouldRunServiceWorkersOnMainThreadForTesting() const { return m_shouldRunServiceWorkersOnMainThreadForTesting; }
+ 
+     WEBCORE_EXPORT void processPushMessage(std::optional<Vector<uint8_t>>&&, std::optional<NotificationPayload>&&, URL&&, CompletionHandler<void(bool, std::optional<NotificationPayload>&&)>&&);
++#if USE(SUMMIT)
++    WEBCORE_EXPORT void processPushMessageForRegistration(const ServiceWorkerRegistrationKey&, std::optional<Vector<uint8_t>>&&, CompletionHandler<void(bool, std::optional<NotificationPayload>&&)>&&);
++#endif
+     WEBCORE_EXPORT void processNotificationEvent(NotificationData&&, NotificationEventType, CompletionHandler<void(bool)>&&);
+ 
+     enum class ShouldSkipEvent : bool { No, Yes };
+@@ -323,6 +326,8 @@ public:
+     bool hasPendingConnectionDomain(const ContextConnectionKey& key) const { return m_pendingConnectionDomains.contains(key); }
+ 
+ private:
++    void dispatchPushMessage(const ServiceWorkerRegistrationKey&, std::optional<Vector<uint8_t>>&&, std::optional<NotificationPayload>&&, CompletionHandler<void(bool, std::optional<NotificationPayload>&&)>&&);
++
+     SWServer(SWServerDelegate&, UniqueRef<SWOriginStore>&&, bool processTerminationDelayEnabled, String&& registrationDatabaseDirectory, PAL::SessionID, bool shouldRunServiceWorkersOnMainThreadForTesting, bool hasServiceWorkerEntitlement, std::optional<unsigned> overrideServiceWorkerRegistrationCountTestingValue, ServiceWorkerIsInspectable);
+ 
+     NODELETE unsigned maxRegistrationCount();
+diff --git a/Source/WebCore/workers/service/server/SWServerWorker.cpp b/Source/WebCore/workers/service/server/SWServerWorker.cpp
+index d2302f5dfecb7111a729ba716aee86aa067d6f50..b8ac6d766b322845a1b151ace273d5767638177b 100644
+--- a/Source/WebCore/workers/service/server/SWServerWorker.cpp
++++ b/Source/WebCore/workers/service/server/SWServerWorker.cpp
+@@ -347,7 +347,13 @@ bool SWServerWorker::isIdle(Seconds idleTime) const
+ 
+ void SWServerWorker::whenActivated(CompletionHandler<void(bool)>&& handler)
+ {
+-    if (state() == ServiceWorkerState::Activating) {
++    // A push waking a freshly registered extension worker may arrive while
++    // register() is settling, before the install event completes.
++    if (state() == ServiceWorkerState::Activating
++#if USE(SUMMIT)
++        || state() == ServiceWorkerState::Installing || state() == ServiceWorkerState::Installed
++#endif
++    ) {
+         m_whenActivatedHandlers.append(WTF::move(handler));
+         return;
+     }
 diff --git a/Source/WebDriver/Capabilities.h b/Source/WebDriver/Capabilities.h
 index f1242aae2f3c85506af96ff2590268332bc6c85a..5788d3c4e0ed77c28e051e4e3eca874048958cdb 100644
 --- a/Source/WebDriver/Capabilities.h
@@ -138199,10 +138273,10 @@ index 0000000000000000000000000000000000000000..3382baa3a9773022fcf15d40877521e0
 +} // namespace WebKit
 diff --git a/Source/WebKit/NetworkProcess/haiku/WebPushServiceHaiku.cpp b/Source/WebKit/NetworkProcess/haiku/WebPushServiceHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..696e525f048ae1646f6a1f9dd44567904f430f4e
+index 0000000000000000000000000000000000000000..4c76fd45386a360ae6e627fc730bf29b59b620d6
 --- /dev/null
 +++ b/Source/WebKit/NetworkProcess/haiku/WebPushServiceHaiku.cpp
-@@ -0,0 +1,1075 @@
+@@ -0,0 +1,1190 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#include "config.h"
@@ -138210,6 +138284,12 @@ index 0000000000000000000000000000000000000000..696e525f048ae1646f6a1f9dd4456790
 +
 +#include "NetworkProcess.h"
 +#include "NetworkSession.h"
++#if ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS) && ENABLE(NOTIFICATIONS)
++#include "NetworkProcessProxyMessages.h"
++#include "WebExtensionMatchPattern.h"
++#include <WebCore/SWServerRegistration.h>
++#include <WebCore/SWServerWorker.h>
++#endif
 +#include <WebCore/CurlContext.h>
 +#include <WebCore/CurlNetworkSettingsHaiku.h>
 +#include <WebCore/NotificationPayload.h>
@@ -138734,7 +138814,47 @@ index 0000000000000000000000000000000000000000..696e525f048ae1646f6a1f9dd4456790
 +    });
 +}
 +
++static SecurityOriginData pushRegistrationOrigin(const URL& scope)
++{
++#if ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS) && ENABLE(NOTIFICATIONS)
++    // Extension schemes are installed on the UI and web processes. The
++    // network process asks the owning UI context to authorize this origin.
++    if (scope.isValid() && !scope.host().isEmpty() && WebExtensionMatchPattern::extensionSchemes().contains(scope.protocol().toString()))
++        return SecurityOriginData::fromURLWithoutStrictOpaqueness(scope);
++#endif
++    return SecurityOriginData::fromURL(scope);
++}
++
++void WebPushServiceHaiku::checkExtensionPermission(const URL& scope, PermissionCheck purpose, CompletionHandler<void(bool)>&& completion)
++{
++#if ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS) && ENABLE(NOTIFICATIONS)
++    if (WebExtensionMatchPattern::extensionSchemes().contains(scope.protocol().toString())) {
++        if (RefPtr connection = m_networkProcess->parentProcessConnection())
++            connection->sendWithAsyncReply(Messages::NetworkProcessProxy::CheckExtensionPushPermission(m_sessionID, scope, purpose == PermissionCheck::Delivery), WTF::move(completion), 0);
++        else
++            completion(false);
++        return;
++    }
++#else
++    UNUSED_PARAM(scope);
++    UNUSED_PARAM(purpose);
++#endif
++    completion(true);
++}
++
 +void WebPushServiceHaiku::subscribe(const URL& scope, Vector<uint8_t>&& applicationServerKey, CompletionHandler<void(SubscriptionResult&&)>&& completionHandler)
++{
++    checkExtensionPermission(scope, PermissionCheck::Subscription, [weakThis = WeakPtr { *this }, scope, applicationServerKey = WTF::move(applicationServerKey), completionHandler = WTF::move(completionHandler)](bool allowed) mutable {
++        RefPtr service = weakThis.get();
++        if (!service || !allowed) {
++            completionHandler(makeUnexpected(ExceptionData { ExceptionCode::NotAllowedError, "Push notifications are not permitted for this registration"_s }));
++            return;
++        }
++        service->subscribeWithPermission(scope, WTF::move(applicationServerKey), WTF::move(completionHandler));
++    });
++}
++
++void WebPushServiceHaiku::subscribeWithPermission(const URL& scope, Vector<uint8_t>&& applicationServerKey, CompletionHandler<void(SubscriptionResult&&)>&& completionHandler)
 +{
 +    runSerially([weakThis = WeakPtr { *this }, scope = scope.string(), applicationServerKey = WTF::move(applicationServerKey), completionHandler = WTF::move(completionHandler)](CompletionHandler<void()>&& done) mutable {
 +        RefPtr protectedThis = weakThis.get();
@@ -138781,7 +138901,7 @@ index 0000000000000000000000000000000000000000..696e525f048ae1646f6a1f9dd4456790
 +                    auto clientKeys = PushCrypto::ClientKeys::generate();
 +                    PushRecord record;
 +                    record.subscriptionSetIdentifier = subscriptionSet();
-+                    record.securityOrigin = SecurityOriginData::fromURL(URL { scope }).toString();
++                    record.securityOrigin = pushRegistrationOrigin(URL { scope }).toString();
 +                    record.scope = scope;
 +                    record.endpoint = WTF::move(*endpoint);
 +                    record.topic = channelID;
@@ -138848,43 +138968,61 @@ index 0000000000000000000000000000000000000000..696e525f048ae1646f6a1f9dd4456790
 +
 +void WebPushServiceHaiku::getSubscription(const URL& scope, CompletionHandler<void(std::expected<std::optional<PushSubscriptionData>, ExceptionData>&&)>&& completionHandler)
 +{
-+    withDatabase([scope = scope.string(), completionHandler = WTF::move(completionHandler)](PushDatabase* database) mutable {
-+        if (!database) {
++    checkExtensionPermission(scope, PermissionCheck::Subscription, [weakThis = WeakPtr { *this }, scope, completionHandler = WTF::move(completionHandler)](bool allowed) mutable {
++        RefPtr service = weakThis.get();
++        if (!service || !allowed) {
 +            completionHandler(std::optional<PushSubscriptionData> { });
 +            return;
 +        }
-+        database->getRecordBySubscriptionSetAndScope(subscriptionSet(), scope, [completionHandler = WTF::move(completionHandler)](std::optional<PushRecord>&& record) mutable {
-+            if (!record) {
++        service->withDatabase([scope = scope.string(), completionHandler = WTF::move(completionHandler)](PushDatabase* database) mutable {
++            if (!database) {
 +                completionHandler(std::optional<PushSubscriptionData> { });
 +                return;
 +            }
-+            completionHandler(std::optional<PushSubscriptionData> { subscriptionData(WTF::move(*record)) });
++            database->getRecordBySubscriptionSetAndScope(subscriptionSet(), scope, [completionHandler = WTF::move(completionHandler)](std::optional<PushRecord>&& record) mutable {
++                if (!record) {
++                    completionHandler(std::optional<PushSubscriptionData> { });
++                    return;
++                }
++                completionHandler(std::optional<PushSubscriptionData> { subscriptionData(WTF::move(*record)) });
++            });
 +        });
 +    });
 +}
 +
 +void WebPushServiceHaiku::removeSubscriptions(const std::optional<SecurityOriginData>& origin, CompletionHandler<void(unsigned)>&& completionHandler)
 +{
-+    withDatabase([weakThis = WeakPtr { *this }, origin = origin ? origin->toString() : String { }, completionHandler = WTF::move(completionHandler)](PushDatabase* database) mutable {
-+        if (!database) {
-+            completionHandler(0);
++    runSerially([weakThis = WeakPtr { *this }, origin = origin ? origin->toString() : String { }, completionHandler = WTF::move(completionHandler)](CompletionHandler<void()>&& done) mutable {
++        auto finish = [completionHandler = WTF::move(completionHandler), done = WTF::move(done)](unsigned count) mutable {
++            completionHandler(count);
++            done();
++        };
++        RefPtr service = weakThis.get();
++        if (!service) {
++            finish(0);
 +            return;
 +        }
-+        auto removed = [weakThis = WTF::move(weakThis), completionHandler = WTF::move(completionHandler)](Vector<RemovedPushRecord>&& records) mutable {
-+            if (RefPtr protectedThis = weakThis.get()) {
-+                for (auto& record : records)
-+                    protectedThis->unregisterChannel(record.topic);
-+                if (!records.isEmpty()) {
-+                    PUSH_TRACE("removed %zu subscriptions", records.size());
-+                    protectedThis->subscriptionsChanged();
-+                }
++        service->withDatabase([weakThis, origin = WTF::move(origin), completionHandler = WTF::move(finish)](PushDatabase* database) mutable {
++            if (!database) {
++                completionHandler(0);
++                return;
 +            }
-+            completionHandler(records.size());
-+        };
-+        if (origin.isNull())
-+            database->removeRecordsBySubscriptionSet(subscriptionSet(), WTF::move(removed));
-+        else
-+            database->removeRecordsBySubscriptionSetAndSecurityOrigin(subscriptionSet(), origin, WTF::move(removed));
++            auto removed = [weakThis = WTF::move(weakThis), completionHandler = WTF::move(completionHandler)](Vector<RemovedPushRecord>&& records) mutable {
++                if (RefPtr protectedThis = weakThis.get()) {
++                    for (auto& record : records)
++                        protectedThis->unregisterChannel(record.topic);
++                    if (!records.isEmpty()) {
++                        PUSH_TRACE("removed %zu subscriptions", records.size());
++                        protectedThis->subscriptionsChanged();
++                    }
++                }
++                completionHandler(records.size());
++            };
++            if (origin.isNull())
++                database->removeRecordsBySubscriptionSet(subscriptionSet(), WTF::move(removed));
++            else
++                database->removeRecordsBySubscriptionSetAndSecurityOrigin(subscriptionSet(), origin, WTF::move(removed));
++        });
 +    });
 +}
 +
@@ -138898,7 +139036,7 @@ index 0000000000000000000000000000000000000000..696e525f048ae1646f6a1f9dd4456790
 +        database->getAllPushSubscriptionOrigins([completionHandler = WTF::move(completionHandler)](Vector<String>&& originStrings) mutable {
 +            Vector<SecurityOriginData> origins;
 +            for (auto& originString : originStrings) {
-+                auto origin = SecurityOriginData::fromURL(URL { originString });
++                auto origin = pushRegistrationOrigin(URL { originString });
 +                if (!origin.isNull() && !origin.isOpaque())
 +                    origins.append(WTF::move(origin));
 +            }
@@ -139246,15 +139384,66 @@ index 0000000000000000000000000000000000000000..696e525f048ae1646f6a1f9dd4456790
 +    });
 +}
 +
++#if ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS) && ENABLE(NOTIFICATIONS)
++static void whenExtensionPushWorkerReady(SWServer& server, const ServiceWorkerRegistrationKey& key, CompletionHandler<void(std::optional<ServiceWorkerIdentifier>)>&& completion)
++{
++    server.importRegistrationsForOrigin(key.topOrigin(), [weakServer = WeakPtr { server }, key, completion = WTF::move(completion)]() mutable {
++        RefPtr server = weakServer.get();
++        RefPtr registration = server ? server->getRegistration(key) : nullptr;
++        RefPtr worker = registration ? registration->activeWorker() : nullptr;
++        if (!worker && registration)
++            worker = registration->waitingWorker() ? registration->waitingWorker() : registration->installingWorker();
++        if (!worker) {
++            PUSH_TRACE("no worker for authorized extension scope %s", traceText(makeUTF8CString(key.scope().string())));
++            return completion(std::nullopt);
++        }
++        PUSH_TRACE("extension push worker state %u", static_cast<unsigned>(worker->state()));
++        worker->whenActivated([identifier = worker->identifier(), completion = WTF::move(completion)](bool active) mutable {
++            completion(active ? std::optional { identifier } : std::nullopt);
++        });
++    });
++}
++#endif
++
 +void WebPushServiceHaiku::deliver(const String& scope, std::optional<Vector<uint8_t>>&& payload)
 +{
-+    CheckedPtr session = m_networkProcess->networkSession(m_sessionID);
-+    if (!session)
-+        return;
-+    // The service worker's push event; it starts the worker (in a web process
-+    // of its own when no page of the site is open).
-+    protect(session->ensureSWServer())->processPushMessage(WTF::move(payload), std::nullopt, URL { scope }, [scope](bool handled, std::optional<NotificationPayload>&&) {
-+        PUSH_TRACE("push event for %s %s", traceText(makeUTF8CString(scope)), handled ? "handled" : "not handled");
++    checkExtensionPermission(URL { scope }, PermissionCheck::Delivery, [weakThis = WeakPtr { *this }, scope, payload = WTF::move(payload)](bool allowed) mutable {
++        RefPtr service = weakThis.get();
++        if (!service || !allowed)
++            return;
++        CheckedPtr session = service->m_networkProcess->networkSession(service->m_sessionID);
++        if (!session)
++            return;
++        // The service worker's push event; it starts the worker (in a web process
++        // of its own when no page of the site is open).
++        auto finished = [scope](bool handled, std::optional<NotificationPayload>&&) {
++            PUSH_TRACE("push event for %s %s", traceText(makeUTF8CString(scope)), handled ? "handled" : "not handled");
++        };
++        URL registrationURL { scope };
++        Ref server = session->ensureSWServer();
++#if ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS) && ENABLE(NOTIFICATIONS)
++        if (WebExtensionMatchPattern::extensionSchemes().contains(registrationURL.protocol().toString())) {
++            // Look up the registration under the same origin the UI just authorized.
++            ServiceWorkerRegistrationKey key { pushRegistrationOrigin(registrationURL), WTF::move(registrationURL) };
++            whenExtensionPushWorkerReady(server.get(), key, [weakService = WeakPtr { *service }, weakServer = WeakPtr { server.get() }, key, payload = WTF::move(payload), finished = WTF::move(finished)](auto identifier) mutable {
++                RefPtr service = weakService.get();
++                if (!service || !identifier)
++                    return finished(false, std::nullopt);
++                // Activation is asynchronous. Recheck the grant and the exact
++                // worker before handing the event to the service worker server.
++                service->checkExtensionPermission(key.scope(), PermissionCheck::Subscription, [weakServer, key, identifier = *identifier, payload = WTF::move(payload), finished = WTF::move(finished)](bool allowed) mutable {
++                    RefPtr server = weakServer.get();
++                    RefPtr registration = server && allowed ? server->getRegistration(key) : nullptr;
++                    RefPtr active = registration ? registration->activeWorker() : nullptr;
++                    if (!active || active->identifier() != identifier)
++                        return finished(false, std::nullopt);
++                    server->processPushMessageForRegistration(key, WTF::move(payload), WTF::move(finished));
++                });
++            });
++            return;
++        }
++#endif
++        server->processPushMessage(WTF::move(payload), std::nullopt, WTF::move(registrationURL), WTF::move(finished));
 +    });
 +}
 +
@@ -139280,10 +139469,10 @@ index 0000000000000000000000000000000000000000..696e525f048ae1646f6a1f9dd4456790
 +} // namespace WebKit
 diff --git a/Source/WebKit/NetworkProcess/haiku/WebPushServiceHaiku.h b/Source/WebKit/NetworkProcess/haiku/WebPushServiceHaiku.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..c154227bed99ae57e87030293a24fd756d069b67
+index 0000000000000000000000000000000000000000..7260fae707832a6aa88c00a5031e933dba437e48
 --- /dev/null
 +++ b/Source/WebKit/NetworkProcess/haiku/WebPushServiceHaiku.h
-@@ -0,0 +1,129 @@
+@@ -0,0 +1,132 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#pragma once
@@ -139350,6 +139539,9 @@ index 0000000000000000000000000000000000000000..c154227bed99ae57e87030293a24fd75
 +private:
 +    WebPushServiceHaiku(NetworkProcess&, PAL::SessionID, String&& databasePath);
 +
++    enum class PermissionCheck { Subscription, Delivery };
++    void checkExtensionPermission(const URL&, PermissionCheck, CompletionHandler<void(bool)>&&);
++    void subscribeWithPermission(const URL&, Vector<uint8_t>&&, CompletionHandler<void(SubscriptionResult&&)>&&);
 +    void shutdown();
 +    void openDatabase();
 +    void withDatabase(Function<void(WebCore::PushDatabase*)>&&);
@@ -176657,10 +176849,10 @@ index 0000000000000000000000000000000000000000..05b18e13c23940cd1950f2babdfd6df6
 +
 +#endif // ENABLE(WK_WEB_EXTENSIONS)
 diff --git a/Source/WebKit/UIProcess/Extensions/WebExtensionController.cpp b/Source/WebKit/UIProcess/Extensions/WebExtensionController.cpp
-index e667eda5a5c2201dfc6ffbbf3663386b50c8ae58..663f6416cedfb6bda4099ab4e7d785d1e6083979 100644
+index e667eda5a5c2201dfc6ffbbf3663386b50c8ae58..27e022564d5b3b628dc7c1a9369a58dd989b97b1 100644
 --- a/Source/WebKit/UIProcess/Extensions/WebExtensionController.cpp
 +++ b/Source/WebKit/UIProcess/Extensions/WebExtensionController.cpp
-@@ -25,11 +25,23 @@
+@@ -25,11 +25,30 @@
  
  #include "config.h"
  #include "WebExtensionController.h"
@@ -176672,6 +176864,13 @@ index e667eda5a5c2201dfc6ffbbf3663386b50c8ae58..663f6416cedfb6bda4099ab4e7d785d1
  #include "Logging.h"
 +#if USE(SUMMIT_EXTENSIONS)
 +#include "ContextualIdentitiesHaiku.h"
++#if ENABLE(NOTIFICATIONS)
++#include "WebExtensionPermission.h"
++#include "WebNotificationManagerMessages.h"
++#include "WebNotificationManagerProxy.h"
++#include "WebsiteDataStoreClient.h"
++#include <WebCore/SecurityOriginData.h>
++#endif
 +#include "NetworkProcessMessages.h"
 +#include "NetworkProcessProxy.h"
 +#include <wtf/Box.h>
@@ -176684,7 +176883,7 @@ index e667eda5a5c2201dfc6ffbbf3663386b50c8ae58..663f6416cedfb6bda4099ab4e7d785d1
  #include "WebExtensionContextMessages.h"
  #include "WebExtensionControllerMessages.h"
  #include "WebExtensionControllerParameters.h"
-@@ -42,20 +54,17 @@
+@@ -42,20 +61,17 @@
  #include <wtf/HashMap.h>
  #include <wtf/NeverDestroyed.h>
  
@@ -176710,7 +176909,7 @@ index e667eda5a5c2201dfc6ffbbf3663386b50c8ae58..663f6416cedfb6bda4099ab4e7d785d1
      processPool.addMessageReceiver(Messages::WebExtensionContext::messageReceiverName(), context.identifier(), context);
      processPool.addMessageReceiver(Messages::WebExtensionContext::messageReceiverName(), context.privilegedIdentifier(), context);
  #else
-@@ -66,7 +75,7 @@ static void addContextMessageReceivers(WebProcessPool& processPool, WebExtension
+@@ -66,7 +82,7 @@ static void addContextMessageReceivers(WebProcessPool& processPool, WebExtension
  
  static void removeContextMessageReceivers(WebProcessPool& processPool, WebExtensionContext& context)
  {
@@ -176719,7 +176918,7 @@ index e667eda5a5c2201dfc6ffbbf3663386b50c8ae58..663f6416cedfb6bda4099ab4e7d785d1
      processPool.removeMessageReceiver(Messages::WebExtensionContext::messageReceiverName(), context.identifier());
      processPool.removeMessageReceiver(Messages::WebExtensionContext::messageReceiverName(), context.privilegedIdentifier());
  #else
-@@ -96,22 +105,27 @@ WebExtensionController::WebExtensionController(Ref<WebExtensionControllerConfigu
+@@ -96,22 +112,27 @@ WebExtensionController::WebExtensionController(Ref<WebExtensionControllerConfigu
  
      // A freshly created extension controller will be used to determine if the startup event
      // should be fired for any loaded extensions during a brief time window. Start a timer
@@ -176752,7 +176951,7 @@ index e667eda5a5c2201dfc6ffbbf3663386b50c8ae58..663f6416cedfb6bda4099ab4e7d785d1
      // Unload first, since closing extension pages can call removePage(), which removes the message
      // receiver and process pool when no other pages use the same process pool.
      unloadAll();
-@@ -148,6 +162,15 @@ WebExtensionController::WebProcessProxySet WebExtensionController::allProcesses(
+@@ -148,6 +169,15 @@ WebExtensionController::WebProcessProxySet WebExtensionController::allProcesses(
  
  std::expected<bool, RefPtr<API::Error>> WebExtensionController::load(WebExtensionContext& extensionContext)
  {
@@ -176768,7 +176967,7 @@ index e667eda5a5c2201dfc6ffbbf3663386b50c8ae58..663f6416cedfb6bda4099ab4e7d785d1
      if (!m_extensionContexts.add(extensionContext)) {
          RELEASE_LOG_ERROR(Extensions, "Extension context already loaded");
          return makeUnexpected(extensionContext.createError(WebExtensionContext::Error::AlreadyLoaded));
-@@ -158,6 +181,12 @@ std::expected<bool, RefPtr<API::Error>> WebExtensionController::load(WebExtensio
+@@ -158,6 +188,12 @@ std::expected<bool, RefPtr<API::Error>> WebExtensionController::load(WebExtensio
          m_extensionContexts.remove(extensionContext);
          return makeUnexpected(extensionContext.createError(WebExtensionContext::Error::BaseURLAlreadyInUse));
      }
@@ -176781,7 +176980,7 @@ index e667eda5a5c2201dfc6ffbbf3663386b50c8ae58..663f6416cedfb6bda4099ab4e7d785d1
  
      for (Ref processPool : m_processPools)
          addContextMessageReceivers(processPool, extensionContext);
-@@ -180,6 +209,9 @@ std::expected<bool, RefPtr<API::Error>> WebExtensionController::load(WebExtensio
+@@ -180,6 +216,9 @@ std::expected<bool, RefPtr<API::Error>> WebExtensionController::load(WebExtensio
      if (!loadResult) {
          m_extensionContexts.remove(extensionContext);
          m_extensionContextBaseURLMap.remove(extensionContext.baseURL().protocolHostAndPort());
@@ -176791,17 +176990,20 @@ index e667eda5a5c2201dfc6ffbbf3663386b50c8ae58..663f6416cedfb6bda4099ab4e7d785d1
  
          for (Ref processPool : m_processPools)
              removeContextMessageReceivers(processPool, extensionContext);
-@@ -187,6 +219,9 @@ std::expected<bool, RefPtr<API::Error>> WebExtensionController::load(WebExtensio
+@@ -187,6 +226,12 @@ std::expected<bool, RefPtr<API::Error>> WebExtensionController::load(WebExtensio
          return makeUnexpected(loadResult.error());
      }
  
 +#if USE(SUMMIT_EXTENSIONS)
++#if ENABLE(NOTIFICATIONS)
++    updateExtensionNotificationPermission(extensionContext);
++#endif
 +    nativePrivacy().refresh();
 +#endif
      return true;
  }
  
-@@ -202,6 +237,9 @@ std::expected<bool, RefPtr<API::Error>> WebExtensionController::unload(WebExtens
+@@ -202,13 +247,22 @@ std::expected<bool, RefPtr<API::Error>> WebExtensionController::unload(WebExtens
      bool result = m_extensionContextBaseURLMap.remove(extensionContext.baseURL().protocolHostAndPort());
      UNUSED_VARIABLE(result);
      ASSERT(result);
@@ -176811,9 +177013,12 @@ index e667eda5a5c2201dfc6ffbbf3663386b50c8ae58..663f6416cedfb6bda4099ab4e7d785d1
  
      sendToAllProcesses(Messages::WebExtensionControllerProxy::Unload(extensionContext.identifier()), identifier());
  
-@@ -209,6 +247,9 @@ std::expected<bool, RefPtr<API::Error>> WebExtensionController::unload(WebExtens
+     for (Ref processPool : m_processPools)
          removeContextMessageReceivers(processPool, extensionContext);
  
++#if USE(SUMMIT_EXTENSIONS) && ENABLE(NOTIFICATIONS)
++    updateExtensionNotificationPermission(extensionContext);
++#endif
      auto unloadResult = extensionContext.unload();
 +#if USE(SUMMIT_EXTENSIONS)
 +    nativePrivacy().refresh();
@@ -176821,7 +177026,7 @@ index e667eda5a5c2201dfc6ffbbf3663386b50c8ae58..663f6416cedfb6bda4099ab4e7d785d1
      if (!unloadResult)
          return makeUnexpected(unloadResult.error());
  
-@@ -249,12 +290,19 @@ void WebExtensionController::addPage(WebPageProxy& page)
+@@ -249,12 +303,19 @@ void WebExtensionController::addPage(WebPageProxy& page)
      Ref controller = page.userContentController();
      bool isOwnStore = !dataStore->isPersistent() && (&dataStore.get() == &m_configuration->defaultWebsiteDataStore());
      addUserContentController(controller, (dataStore->isPersistent() || isOwnStore) ? ForPrivateBrowsing::No : ForPrivateBrowsing::Yes);
@@ -176841,7 +177046,7 @@ index e667eda5a5c2201dfc6ffbbf3663386b50c8ae58..663f6416cedfb6bda4099ab4e7d785d1
  
      Ref pool = page.configuration().processPool();
      removeProcessPool(pool);
-@@ -267,6 +315,9 @@ void WebExtensionController::removePage(WebPageProxy& page)
+@@ -267,6 +328,9 @@ void WebExtensionController::removePage(WebPageProxy& page)
  
      for (Ref context : m_extensionContexts)
          context->removePage(page);
@@ -176851,7 +177056,7 @@ index e667eda5a5c2201dfc6ffbbf3663386b50c8ae58..663f6416cedfb6bda4099ab4e7d785d1
  }
  
  void WebExtensionController::addProcessPool(WebProcessPool& processPool)
-@@ -344,6 +395,22 @@ RefPtr<WebsiteDataStore> WebExtensionController::websiteDataStore(std::optional<
+@@ -344,6 +408,22 @@ RefPtr<WebsiteDataStore> WebExtensionController::websiteDataStore(std::optional<
      Ref configuration = m_configuration;
      if (!sessionID || configuration->defaultWebsiteDataStore().sessionID() == sessionID.value())
          return configuration->defaultWebsiteDataStore();
@@ -176874,7 +177079,7 @@ index e667eda5a5c2201dfc6ffbbf3663386b50c8ae58..663f6416cedfb6bda4099ab4e7d785d1
  
      for (auto& dataStore : allWebsiteDataStores()) {
          if (dataStore.sessionID() == sessionID.value())
-@@ -406,14 +473,165 @@ void WebExtensionController::didFailLoadForFrame(WebPageProxyIdentifier pageID,
+@@ -406,13 +486,164 @@ void WebExtensionController::didFailLoadForFrame(WebPageProxyIdentifier pageID,
          context->didFailLoadForFrame(pageID, frameParameters, timestamp);
  }
  
@@ -177028,24 +177233,111 @@ index e667eda5a5c2201dfc6ffbbf3663386b50c8ae58..663f6416cedfb6bda4099ab4e7d785d1
      for (Ref context : m_extensionContexts)
          context->cookiesDidChange(cookieStore);
 +#endif
- }
- 
++}
++
 +#if USE(SUMMIT_EXTENSIONS) && USE(SUMMIT_COOKIE_CHANGES)
 +void WebExtensionController::cookiesDidChange(API::HTTPCookieStore& cookieStore, const Vector<WebCore::CookieChange>& changes)
 +{
 +    for (Ref context : m_extensionContexts)
 +        context->cookiesDidChange(cookieStore, changes);
-+}
+ }
 +#endif
-+
+ 
  RefPtr<WebExtensionContext> WebExtensionController::extensionContext(const WebExtension& extension) const
  {
-     for (auto& context : m_extensionContexts) {
-@@ -465,6 +683,141 @@ String WebExtensionController::stateFilePath(const String& uniqueIdentifier) con
+@@ -465,6 +696,229 @@ String WebExtensionController::stateFilePath(const String& uniqueIdentifier) con
      return FileSystem::pathByAppendingComponent(storageDirectory(uniqueIdentifier), WebExtensionContext::stateFileName());
  }
  
 +#if USE(SUMMIT_EXTENSIONS)
++#if ENABLE(NOTIFICATIONS)
++static bool hasNotificationBlock(WebsiteDataStore& store, const String& origin)
++{
++    if (store.client().notificationPermissions().getOptional(origin) == false)
++        return true;
++    for (Ref pool : store.processPools()) {
++        if (RefPtr manager = pool->supplement<WebNotificationManagerProxy>(); manager && manager->notificationPermissions().getOptional(origin) == false)
++            return true;
++    }
++    return false;
++}
++
++static RefPtr<WebExtensionContext> contextWithNotificationPermission(WebsiteDataStore& store, const URL& scope, WebProcessProxy* sender)
++{
++    if (!scope.isValid() || scope.host().isEmpty() || !WebExtensionContext::isURLForAnyExtension(scope)
++        || !store.isPersistent() || (sender && sender->websiteDataStore() != &store))
++        return nullptr;
++    for (auto& weakController : webExtensionControllers().values()) {
++        RefPtr controller = weakController.get();
++        if (!controller || &controller->configuration().defaultWebsiteDataStore() != &store)
++            continue;
++        RefPtr context = controller->extensionContext(scope);
++        // Dynamic resource URLs do not own extension service workers.
++        if (!context || !context->isLoaded() || !protocolHostAndPortAreEqual(context->baseURL(), scope) || !context->hasPermission(WebExtensionPermission::notifications()))
++            continue;
++        if (sender && !context->isExtensionProcessHaiku(*sender)
++            && !(sender->isRunningServiceWorkers() && sender->site() == WebCore::Site { scope } && sender->site()->domain().string() == scope.host()))
++            continue;
++        return hasNotificationBlock(store, scope.protocolHostAndPort()) ? nullptr : context;
++    }
++    return nullptr;
++}
++
++bool WebExtensionController::allowsExtensionNotifications(WebsiteDataStore& store, const URL& scope, WebProcessProxy* sender)
++{
++    return !!contextWithNotificationPermission(store, scope, sender);
++}
++
++void WebExtensionController::checkExtensionPushPermission(WebsiteDataStore& store, const URL& scope, bool forDelivery, CompletionHandler<void(bool)>&& completion)
++{
++    RefPtr context = contextWithNotificationPermission(store, scope, nullptr);
++    if (!context)
++        return completion(false);
++    // An idle extension releases the hidden page that registered its packaged
++    // worker. Recreate that registration only for an incoming push to its scope.
++    // A worker querying its own subscription must not wait for its own startup.
++    if (!forDelivery || !protect(context->extension())->backgroundContentIsServiceWorker()
++        || scope != URL { context->backgroundContentURL(), "./"_s })
++        return completion(true);
++
++    context->loadBackgroundContent([weakContext = WeakPtr { *context }, weakStore = WeakPtr { store }, scope, completion = WTF::move(completion)](RefPtr<API::Error> error) mutable {
++        RefPtr store = weakStore.get();
++        RefPtr context = weakContext.get();
++        completion(!error && store && context && context == contextWithNotificationPermission(*store, scope, nullptr));
++    });
++}
++
++void WebExtensionController::addExtensionNotificationPermissions(WebsiteDataStore& store, HashMap<String, bool>& permissions)
++{
++    if (!store.isPersistent())
++        return;
++    for (auto& weakController : webExtensionControllers().values()) {
++        RefPtr controller = weakController.get();
++        if (!controller || &controller->configuration().defaultWebsiteDataStore() != &store)
++            continue;
++        for (Ref context : controller->extensionContexts()) {
++            auto origin = context->baseURL().protocolHostAndPort();
++            if (!context->isLoaded())
++                continue;
++            bool allowed = context->hasPermission(WebExtensionPermission::notifications()) && !hasNotificationBlock(store, origin);
++            permissions.set(origin, allowed && permissions.getOptional(origin) != false);
++        }
++    }
++}
++
++void WebExtensionController::updateExtensionNotificationPermission(WebExtensionContext& context, bool removeSubscriptions)
++{
++    Ref store = configuration().defaultWebsiteDataStore();
++    if (!store->isPersistent())
++        return;
++    bool allowed = allowsExtensionNotifications(store.get(), context.baseURL());
++    auto origin = WebCore::SecurityOriginData::fromURL(context.baseURL());
++    for (Ref process : store->processes())
++        process->send(Messages::WebNotificationManager::DidUpdateNotificationDecision(origin.toString(), allowed), 0);
++    if (!allowed && removeSubscriptions)
++        protect(store->networkProcess())->removePushSubscriptionsForOrigin(store->sessionID(), origin, [](unsigned) { });
++}
++#endif
 +static bool isChromePackageIdentifier(const String& identifier)
 +{
 +    if (identifier.length() != 32)
@@ -177183,7 +177475,7 @@ index e667eda5a5c2201dfc6ffbbf3663386b50c8ae58..663f6416cedfb6bda4099ab4e7d785d1
  HashSet<String> WebExtensionController::activeExtensionURLs() const
  {
      HashSet<String> origins;
-@@ -476,9 +829,29 @@ HashSet<String> WebExtensionController::activeExtensionURLs() const
+@@ -476,9 +930,29 @@ HashSet<String> WebExtensionController::activeExtensionURLs() const
          for (auto& uniqueIdentifier : FileSystem::listDirectory(m_configuration->storageDirectory())) {
              if (uniqueIdentifier == "StaleExtensionOriginsCleared"_s)
                  continue;
@@ -177214,7 +177506,7 @@ index e667eda5a5c2201dfc6ffbbf3663386b50c8ae58..663f6416cedfb6bda4099ab4e7d785d1
      }
  
 diff --git a/Source/WebKit/UIProcess/Extensions/WebExtensionController.h b/Source/WebKit/UIProcess/Extensions/WebExtensionController.h
-index f5662cdf430b0899ba2a6fcfcf03345447568d84..f1e49a9bdc29ed521488c3d3391b74fd1390d953 100644
+index f5662cdf430b0899ba2a6fcfcf03345447568d84..8b82304c89841cc27fb30f735cd234f2475e41ac 100644
 --- a/Source/WebKit/UIProcess/Extensions/WebExtensionController.h
 +++ b/Source/WebKit/UIProcess/Extensions/WebExtensionController.h
 @@ -45,6 +45,7 @@
@@ -177273,7 +177565,7 @@ index f5662cdf430b0899ba2a6fcfcf03345447568d84..f1e49a9bdc29ed521488c3d3391b74fd
      WebExtensionControllerParameters parameters(const API::PageConfiguration&, WebProcessProxy& destinationProcess) const;
  
      bool operator==(const WebExtensionController& other) const { return (this == &other); }
-@@ -134,6 +160,18 @@ public:
+@@ -134,6 +160,24 @@ public:
      std::expected<bool, RefPtr<API::Error>> load(WebExtensionContext&);
      std::expected<bool, RefPtr<API::Error>> unload(WebExtensionContext&);
  
@@ -177283,6 +177575,12 @@ index f5662cdf430b0899ba2a6fcfcf03345447568d84..f1e49a9bdc29ed521488c3d3391b74fd
 +    // every start, and a run that ends before that rename leaves the data
 +    // stranded under the previous origin. Call before load().
 +    void restoreNativeBaseURL(WebExtensionContext&) const;
++#if ENABLE(NOTIFICATIONS)
++    static bool allowsExtensionNotifications(WebsiteDataStore&, const URL&, WebProcessProxy* sender = nullptr);
++    static void checkExtensionPushPermission(WebsiteDataStore&, const URL&, bool forDelivery, CompletionHandler<void(bool)>&&);
++    static void addExtensionNotificationPermissions(WebsiteDataStore&, HashMap<String, bool>&);
++    void updateExtensionNotificationPermission(WebExtensionContext&, bool removeSubscriptions = false);
++#endif
 +    std::optional<HashSet<Ref<WebsiteDataStore>>> persistentStoresForExtensionMigration() const;
 +    void copyLegacyChromeOriginStorage(const URL& oldURL, const URL& newURL, CompletionHandler<void(bool)>&&) const;
 +    void finishLegacyChromeOriginStorage(const URL& oldURL, const URL& newURL, bool committed, CompletionHandler<void()>&&) const;
@@ -177292,7 +177590,7 @@ index f5662cdf430b0899ba2a6fcfcf03345447568d84..f1e49a9bdc29ed521488c3d3391b74fd
      void unloadAll();
  
      void dispatchDidLoad(WebExtensionContext&);
-@@ -162,6 +200,9 @@ public:
+@@ -162,6 +206,9 @@ public:
      WebExtensionSet extensions() const;
  
      void cookiesDidChange(API::HTTPCookieStore&);
@@ -177302,7 +177600,7 @@ index f5662cdf430b0899ba2a6fcfcf03345447568d84..f1e49a9bdc29ed521488c3d3391b74fd
  
      template<typename T>
      void sendToAllProcesses(const T& message, const ObjectIdentifierGenericBase& destinationID);
-@@ -185,11 +226,56 @@ public:
+@@ -185,11 +232,56 @@ public:
  
      void updateWebsitePoliciesForNavigation(API::WebsitePolicies&, API::NavigationAction&);
  
@@ -177359,7 +177657,7 @@ index f5662cdf430b0899ba2a6fcfcf03345447568d84..f1e49a9bdc29ed521488c3d3391b74fd
  
  #if ENABLE(CONTENT_EXTENSIONS)
      void resourceLoadWasBlockedByContentRuleList(WebPageProxyIdentifier, const WebExtensionContentRuleListBlockedLoadInfo&);
-@@ -233,6 +319,9 @@ private:
+@@ -233,6 +325,9 @@ private:
      void didCommitLoadForFrame(WebPageProxyIdentifier, const WebExtensionFrameParameters&, WallTime);
      void didFinishLoadForFrame(WebPageProxyIdentifier, const WebExtensionFrameParameters&, WallTime);
      void didFailLoadForFrame(WebPageProxyIdentifier, const WebExtensionFrameParameters&, WallTime);
@@ -177369,7 +177667,7 @@ index f5662cdf430b0899ba2a6fcfcf03345447568d84..f1e49a9bdc29ed521488c3d3391b74fd
  
      void purgeOldMatchedRules();
  
-@@ -264,17 +353,35 @@ private:
+@@ -264,17 +359,35 @@ private:
          {
              // FIXME: <https://webkit.org/b/267514> Add support for changeInfo.
  
@@ -200172,10 +200470,10 @@ index 0000000000000000000000000000000000000000..71cfd8c1e74bcec7635ec5f99190deea
 +#endif
 diff --git a/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextPermissionsHaiku.cpp b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextPermissionsHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..e60817e2519da00fee900ddc5764d2f322cebfec
+index 0000000000000000000000000000000000000000..540285300b6e4b0cf08c4980d8dfcf36d1cc851b
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextPermissionsHaiku.cpp
-@@ -0,0 +1,275 @@
+@@ -0,0 +1,279 @@
 +/*
 + * Copyright (C) 2022-2025 Apple Inc. All rights reserved.
 + *
@@ -200317,6 +200615,10 @@ index 0000000000000000000000000000000000000000..e60817e2519da00fee900ddc5764d2f3
 +            return;
 +
 +        controller->sendToAllProcesses(Messages::WebExtensionContextProxy::UpdateGrantedPermissions(m_grantedPermissions), identifier());
++#if ENABLE(NOTIFICATIONS)
++        if (permissions.contains(WebExtensionPermission::notifications()))
++            controller->updateExtensionNotificationPermission(*this, !hasPermission(WebExtensionPermission::notifications()));
++#endif
 +        if (permissions.contains(WebExtensionPermission::privacy())) {
 +            RELEASE_ASSERT(++m_nativePrivacyGeneration);
 +            controller->nativePrivacy().refresh();
@@ -214420,10 +214722,19 @@ index 0000000000000000000000000000000000000000..11bba1e8bd25e2df13364a96389580e9
 +
 +} // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/Network/NetworkProcessProxy.cpp b/Source/WebKit/UIProcess/Network/NetworkProcessProxy.cpp
-index 18bbe940e7fb60afc54447e77f715b61938fef36..f54dfd01089f6d6396db748b0407fef8e9a4d257 100644
+index 18bbe940e7fb60afc54447e77f715b61938fef36..12c22d2c97412f4f3e7a3c6968d57909086da9d5 100644
 --- a/Source/WebKit/UIProcess/Network/NetworkProcessProxy.cpp
 +++ b/Source/WebKit/UIProcess/Network/NetworkProcessProxy.cpp
-@@ -31,6 +31,9 @@
+@@ -25,12 +25,18 @@
+ 
+ #include "config.h"
+ #include "NetworkProcessProxy.h"
++#if ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS) && ENABLE(NOTIFICATIONS)
++#include "WebExtensionController.h"
++#endif
+ 
+ #include "APIContentRuleList.h"
+ #include "APICustomProtocolManagerClient.h"
  #include "APIDataTask.h"
  #include "APIDataTaskClient.h"
  #include "APIHTTPCookieStore.h"
@@ -214433,7 +214744,7 @@ index 18bbe940e7fb60afc54447e77f715b61938fef36..f54dfd01089f6d6396db748b0407fef8
  #include "APINavigation.h"
  #include "APIPageConfiguration.h"
  #include "APIURLRequest.h"
-@@ -77,6 +80,9 @@
+@@ -77,6 +83,9 @@
  #include "WebProcessMessages.h"
  #include "WebProcessPool.h"
  #include "WebProcessProxy.h"
@@ -214443,7 +214754,7 @@ index 18bbe940e7fb60afc54447e77f715b61938fef36..f54dfd01089f6d6396db748b0407fef8
  #include "WebProcessProxyMessages.h"
  #include "WebPushMessage.h"
  #include "WebResourceLoadStatisticsStore.h"
-@@ -146,6 +152,30 @@ NODELETE static WeakHashSet<NetworkProcessProxy>& networkProcessesSet()
+@@ -146,6 +155,30 @@ NODELETE static WeakHashSet<NetworkProcessProxy>& networkProcessesSet()
  
  WTF_MAKE_TZONE_ALLOCATED_IMPL(NetworkProcessProxy);
  
@@ -214474,7 +214785,7 @@ index 18bbe940e7fb60afc54447e77f715b61938fef36..f54dfd01089f6d6396db748b0407fef8
  Vector<Ref<NetworkProcessProxy>> NetworkProcessProxy::allNetworkProcesses()
  {
      return WTF::map(networkProcessesSet(), [](auto& networkProcess) {
-@@ -219,7 +249,7 @@ void NetworkProcessProxy::sendCreationParametersToNewProcess()
+@@ -219,7 +252,7 @@ void NetworkProcessProxy::sendCreationParametersToNewProcess()
      parameters.urlSchemesRegisteredForCustomProtocols = WebProcessPool::urlSchemesWithCustomProtocolHandlers();
      parameters.localhostAliasesForTesting = LegacyGlobalSettings::singleton().hostnamesToRegisterAsLocal();
  
@@ -214483,7 +214794,7 @@ index 18bbe940e7fb60afc54447e77f715b61938fef36..f54dfd01089f6d6396db748b0407fef8
      parameters.websiteDataStoreParameters = WebsiteDataStore::parametersFromEachWebsiteDataStore();
      WebsiteDataStore::forEachWebsiteDataStore([&](auto& websiteDataStore) {
          addSession(websiteDataStore, SendParametersToNetworkProcess::No);
-@@ -300,6 +330,24 @@ NetworkProcessProxy::NetworkProcessProxy()
+@@ -300,6 +333,24 @@ NetworkProcessProxy::NetworkProcessProxy()
      sendCreationParametersToNewProcess();
      updateProcessAssertion();
      networkProcessesSet().add(*this);
@@ -214508,7 +214819,7 @@ index 18bbe940e7fb60afc54447e77f715b61938fef36..f54dfd01089f6d6396db748b0407fef8
  #if PLATFORM(IOS_FAMILY)
      addBackgroundStateObservers();
  #endif
-@@ -331,6 +379,16 @@ void NetworkProcessProxy::getLaunchOptions(ProcessLauncher::LaunchOptions& launc
+@@ -331,6 +382,16 @@ void NetworkProcessProxy::getLaunchOptions(ProcessLauncher::LaunchOptions& launc
  {
      launchOptions.processType = ProcessLauncher::ProcessType::Network;
      AuxiliaryProcessProxy::getLaunchOptions(launchOptions);
@@ -214525,7 +214836,7 @@ index 18bbe940e7fb60afc54447e77f715b61938fef36..f54dfd01089f6d6396db748b0407fef8
  
      if (WebsiteDataStore::shouldMakeNextNetworkProcessLaunchFailForTesting())
          launchOptions.shouldMakeProcessLaunchFailForTesting = true;
-@@ -711,8 +769,15 @@ void NetworkProcessProxy::logDiagnosticMessage(WebPageProxyIdentifier pageID, co
+@@ -711,8 +772,15 @@ void NetworkProcessProxy::logDiagnosticMessage(WebPageProxyIdentifier pageID, co
  
  void NetworkProcessProxy::terminateWebProcess(WebCore::ProcessIdentifier webProcessIdentifier, IPC::MessageName invalidMessageName)
  {
@@ -214542,7 +214853,24 @@ index 18bbe940e7fb60afc54447e77f715b61938fef36..f54dfd01089f6d6396db748b0407fef8
  }
  
  void NetworkProcessProxy::processHasUnresponseServiceWorker(WebCore::ProcessIdentifier processIdentifier)
-@@ -1560,6 +1625,12 @@ void NetworkProcessProxy::addSession(WebsiteDataStore& store, SendParametersToNe
+@@ -794,6 +862,16 @@ void NetworkProcessProxy::resourceLoadDidCompleteWithError(WebPageProxyIdentifie
+     page->resourceLoadDidCompleteWithError(WTF::move(loadInfo), WTF::move(response), WTF::move(error));
+ }
+ 
++#if ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS) && ENABLE(NOTIFICATIONS)
++void NetworkProcessProxy::checkExtensionPushPermission(PAL::SessionID sessionID, URL&& scope, bool forDelivery, CompletionHandler<void(bool)>&& completion)
++{
++    RefPtr store = websiteDataStoreFromSessionID(sessionID);
++    if (!store || store->networkProcessIfExists() != this || !m_websiteDataStores.contains(*store))
++        return completion(false);
++    WebExtensionController::checkExtensionPushPermission(*store, scope, forDelivery, WTF::move(completion));
++}
++#endif
++
+ void NetworkProcessProxy::didAllowPrivateTokenUsageByThirdPartyForTesting(PAL::SessionID sessionID, bool wasAllowed, URL&& resourceURL)
+ {
+     if (RefPtr store = websiteDataStoreFromSessionID(sessionID))
+@@ -1560,6 +1638,12 @@ void NetworkProcessProxy::addSession(WebsiteDataStore& store, SendParametersToNe
      // DispatchMessageEvenWhenWaitingForSyncReply flag.
      if (canSendMessage() && sendParametersToNetworkProcess == SendParametersToNetworkProcess::Yes)
          send(Messages::NetworkProcess::AddWebsiteDataStore { store.parameters() }, 0, IPC::SendOption::DispatchMessageEvenWhenWaitingForSyncReply);
@@ -214555,7 +214883,7 @@ index 18bbe940e7fb60afc54447e77f715b61938fef36..f54dfd01089f6d6396db748b0407fef8
  }
  
  void NetworkProcessProxy::removeSession(WebsiteDataStore& websiteDataStore, CompletionHandler<void(String&&)>&& completionHandler)
-@@ -2124,6 +2195,88 @@ void NetworkProcessProxy::cookiesDidChange(PAL::SessionID sessionID)
+@@ -2124,6 +2208,88 @@ void NetworkProcessProxy::cookiesDidChange(PAL::SessionID sessionID)
          protect(websiteDataStore->cookieStore())->cookiesDidChange();
  }
  
@@ -214645,7 +214973,7 @@ index 18bbe940e7fb60afc54447e77f715b61938fef36..f54dfd01089f6d6396db748b0407fef8
  {
      if (!canSendMessage())
 diff --git a/Source/WebKit/UIProcess/Network/NetworkProcessProxy.h b/Source/WebKit/UIProcess/Network/NetworkProcessProxy.h
-index c435f8fbaca0cf65f822fb7cc20ecfa9cdfc0e2f..f9aa9793151c53331a77f539cc3ac204d037b5d8 100644
+index c435f8fbaca0cf65f822fb7cc20ecfa9cdfc0e2f..f5629c507f39674f541b511c5093e3bcc5872050 100644
 --- a/Source/WebKit/UIProcess/Network/NetworkProcessProxy.h
 +++ b/Source/WebKit/UIProcess/Network/NetworkProcessProxy.h
 @@ -82,6 +82,7 @@ class SessionID;
@@ -214666,7 +214994,7 @@ index c435f8fbaca0cf65f822fb7cc20ecfa9cdfc0e2f..f9aa9793151c53331a77f539cc3ac204
  
  enum class BackgroundFetchChange : uint8_t;
  enum class LoadedWebArchive : bool;
-@@ -312,6 +316,18 @@ public:
+@@ -312,7 +316,22 @@ public:
      void resourceLoadDidReceiveChallenge(WebPageProxyIdentifier, ResourceLoadInfo&&, WebCore::AuthenticationChallenge&&);
      void resourceLoadDidReceiveResponse(WebPageProxyIdentifier, ResourceLoadInfo&&, WebCore::ResourceResponse&&);
      void resourceLoadDidCompleteWithError(WebPageProxyIdentifier, ResourceLoadInfo&&, WebCore::ResourceResponse&&, WebCore::ResourceError&&);
@@ -214683,9 +215011,13 @@ index c435f8fbaca0cf65f822fb7cc20ecfa9cdfc0e2f..f9aa9793151c53331a77f539cc3ac204
 +    static const Vector<std::pair<String, Vector<String>>>& declarativeNetRequestOrderHaiku();
 +#endif
  
++#if ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS) && ENABLE(NOTIFICATIONS)
++    void checkExtensionPushPermission(PAL::SessionID, URL&&, bool forDelivery, CompletionHandler<void(bool)>&&);
++#endif
      void didAllowPrivateTokenUsageByThirdPartyForTesting(PAL::SessionID, bool wasAllowed, URL&&);
  
-@@ -381,6 +397,27 @@ public:
+ #if ENABLE(APP_BOUND_DOMAINS)
+@@ -381,6 +400,27 @@ public:
      void navigateServiceWorkerClient(WebCore::FrameIdentifier, WebCore::ScriptExecutionContextIdentifier, const URL&, CompletionHandler<void(std::optional<WebCore::PageIdentifier>, std::optional<WebCore::FrameIdentifier>)>&&);
  
      void cookiesDidChange(PAL::SessionID);
@@ -214714,10 +215046,21 @@ index c435f8fbaca0cf65f822fb7cc20ecfa9cdfc0e2f..f9aa9793151c53331a77f539cc3ac204
  #if ENABLE(INSPECTOR_NETWORK_THROTTLING)
      void setEmulatedConditions(PAL::SessionID, std::optional<uint64_t> bandwidthBytesPerSecond, Seconds latency);
 diff --git a/Source/WebKit/UIProcess/Network/NetworkProcessProxy.messages.in b/Source/WebKit/UIProcess/Network/NetworkProcessProxy.messages.in
-index b84b85dc8289c2278557f5bdf415b4e83b04dc9f..ef28639880ae5b062bdc007f1bbbf48c50fe470f 100644
+index b84b85dc8289c2278557f5bdf415b4e83b04dc9f..93bcedadcfa14dcf79cc0f70da6ac9e10c8cfb84 100644
 --- a/Source/WebKit/UIProcess/Network/NetworkProcessProxy.messages.in
 +++ b/Source/WebKit/UIProcess/Network/NetworkProcessProxy.messages.in
-@@ -108,6 +108,15 @@ messages -> NetworkProcessProxy WantsDispatchMessage {
+@@ -62,6 +62,10 @@ messages -> NetworkProcessProxy WantsDispatchMessage {
+     RegisterRemoteWorkerClientProcess(enum:uint8_t WebKit::RemoteWorkerType workerType, WebCore::ProcessIdentifier clientProcessIdentifier, WebCore::ProcessIdentifier remoteWorkerProcessIdentifier);
+     UnregisterRemoteWorkerClientProcess(enum:uint8_t WebKit::RemoteWorkerType workerType, WebCore::ProcessIdentifier clientProcessIdentifier, WebCore::ProcessIdentifier remoteWorkerProcessIdentifier);
+ 
++#if ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS) && ENABLE(NOTIFICATIONS)
++    CheckExtensionPushPermission(PAL::SessionID sessionID, URL registrationScope, bool forDelivery) -> (bool allowed)
++#endif
++
+     SetWebProcessHasUploads(WebCore::ProcessIdentifier processID, bool hasUpload)
+ 
+ #if ENABLE(APP_BOUND_DOMAINS)
+@@ -108,6 +112,15 @@ messages -> NetworkProcessProxy WantsDispatchMessage {
      ReportConsoleMessage(PAL::SessionID sessionID, URL scriptURL, WebCore::SecurityOriginData serviceWorkerOrigin, enum:uint8_t JSC::MessageSource messageSource, enum:uint8_t JSC::MessageLevel messageLevel, String message, uint64_t requestIdentifier)
  
      CookiesDidChange(PAL::SessionID sessionID)
@@ -221221,10 +221564,21 @@ index a03b0c260c5a50b2a96e574fcb3d94ed468e5348..2faf2df7f292235e08b779d4d28d5169
          }
      }
 diff --git a/Source/WebKit/UIProcess/WebProcessPool.cpp b/Source/WebKit/UIProcess/WebProcessPool.cpp
-index b944e23d9d6afecc38be5118506d1a7409592d2b..bd9e1404cd3d1aabc82ea0acfaba42c5c72726c9 100644
+index b944e23d9d6afecc38be5118506d1a7409592d2b..eee50a97dc0beeba1f958d75280ac7f15526941b 100644
 --- a/Source/WebKit/UIProcess/WebProcessPool.cpp
 +++ b/Source/WebKit/UIProcess/WebProcessPool.cpp
-@@ -145,6 +145,8 @@
+@@ -25,6 +25,10 @@
+ 
+ #include "config.h"
+ #include "WebProcessPool.h"
++#if ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS) && ENABLE(NOTIFICATIONS)
++#include "WebExtensionController.h"
++#include "WebNotificationManagerMessages.h"
++#endif
+ 
+ #include "APIArray.h"
+ #include "APIAutomationClient.h"
+@@ -145,6 +149,8 @@
  
  #if OS(LINUX)
  #include "MemoryPressureMonitor.h"
@@ -221233,7 +221587,7 @@ index b944e23d9d6afecc38be5118506d1a7409592d2b..bd9e1404cd3d1aabc82ea0acfaba42c5
  #endif
  
  #if PLATFORM(COCOA)
-@@ -321,7 +323,7 @@ WebProcessPool::WebProcessPool(API::ProcessPoolConfiguration& configuration)
+@@ -321,7 +327,7 @@ WebProcessPool::WebProcessPool(API::ProcessPoolConfiguration& configuration)
  
      platformInitialize(needsGlobalStaticInitialization);
  
@@ -221242,7 +221596,7 @@ index b944e23d9d6afecc38be5118506d1a7409592d2b..bd9e1404cd3d1aabc82ea0acfaba42c5
      if (!MemoryPressureMonitor::disabled())
          MemoryPressureMonitor::singleton().start();
  #endif
-@@ -477,7 +479,7 @@ void WebProcessPool::fullKeyboardAccessModeChanged(bool fullKeyboardAccessEnable
+@@ -477,7 +483,7 @@ void WebProcessPool::fullKeyboardAccessModeChanged(bool fullKeyboardAccessEnable
      sendToAllProcesses(Messages::WebProcess::FullKeyboardAccessModeChanged(fullKeyboardAccessEnabled));
  }
  
@@ -221251,7 +221605,35 @@ index b944e23d9d6afecc38be5118506d1a7409592d2b..bd9e1404cd3d1aabc82ea0acfaba42c5
  void WebProcessPool::sendMemoryPressureEvent(bool isCritical)
  {
      sendToAllProcesses(Messages::AuxiliaryProcess::DidReceiveMemoryPressureEvent(isCritical));
-@@ -2665,6 +2667,101 @@ void WebProcessPool::prepareProcessForNavigation(Ref<WebProcessProxy>&& process,
+@@ -953,8 +959,15 @@ RefPtr<WebProcessProxy> WebProcessPool::tryTakePrewarmedProcess(WebsiteDataStore
+     ASSERT_UNUSED(didRemove, didRemove);
+ 
+     ASSERT(prewarmedProcess->isPrewarmed());
+-    if (!prewarmedProcess->hasWebsiteDataStore())
++    if (!prewarmedProcess->hasWebsiteDataStore()) {
+         prewarmedProcess->setWebsiteDataStore(websiteDataStore);
++#if ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS) && ENABLE(NOTIFICATIONS)
++        HashMap<String, bool> permissions;
++        WebExtensionController::addExtensionNotificationPermissions(websiteDataStore, permissions);
++        for (auto& [origin, allowed] : permissions)
++            prewarmedProcess->send(Messages::WebNotificationManager::DidUpdateNotificationDecision(origin, allowed), 0);
++#endif
++    }
+     prewarmedProcess->markIsNoLongerInPrewarmedPool();
+ 
+     return prewarmedProcess;
+@@ -1101,6 +1114,10 @@ void WebProcessPool::initializeNewWebProcess(WebProcessProxy& process, WebsiteDa
+     }
+     if (parameters.notificationPermissions.isEmpty())
+         parameters.notificationPermissions = protect(supplement<WebNotificationManagerProxy>())->notificationPermissions();
++#if ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
++    if (websiteDataStore)
++        WebExtensionController::addExtensionNotificationPermissions(*websiteDataStore, parameters.notificationPermissions);
++#endif
+ #endif
+ 
+     parameters.memoryCacheDisabled = m_memoryCacheDisabled;
+@@ -2665,6 +2682,101 @@ void WebProcessPool::prepareProcessForNavigation(Ref<WebProcessProxy>&& process,
      });
  }
  
@@ -221353,7 +221735,7 @@ index b944e23d9d6afecc38be5118506d1a7409592d2b..bd9e1404cd3d1aabc82ea0acfaba42c5
  std::tuple<Ref<WebProcessProxy>, RefPtr<SuspendedPageProxy>, ASCIILiteral> WebProcessPool::processForNavigationInternal(WebPageProxy& page, WebFrameProxy& frame, const API::Navigation& navigation, WebProcessProxy& processInitiatingNavigation, const URL& pageSourceURL, BrowsingContextGroup& browsingContextGroup, WebProcessProxy::IsolatedProcessType isolatedProcessType, const Site& mainFrameSite, ProcessSwapRequestedByClient processSwapRequestedByClient, WebProcessProxy::LockdownMode lockdownMode, EnhancedSecurity enhancedSecurity, const FrameInfoData& frameInfo, Ref<WebsiteDataStore>&& dataStore, const std::optional<InheritedSite>& backForwardInheritedSite)
  {
      auto& targetURL = navigation.currentRequest().url();
-@@ -2752,7 +2849,20 @@ std::tuple<Ref<WebProcessProxy>, RefPtr<SuspendedPageProxy>, ASCIILiteral> WebPr
+@@ -2752,7 +2864,20 @@ std::tuple<Ref<WebProcessProxy>, RefPtr<SuspendedPageProxy>, ASCIILiteral> WebPr
      }
  
      bool isProcessInUseBySingleFrame = !siteIsolationEnabled || (sourceProcess->frameProcessCount() == 1 && frame.frameProcess().frameCount() <= 1);
@@ -221374,7 +221756,7 @@ index b944e23d9d6afecc38be5118506d1a7409592d2b..bd9e1404cd3d1aabc82ea0acfaba42c5
          tryPrewarmWithDomainInformation(sourceProcess, targetSite.domain());
          return { WTF::move(sourceProcess), nullptr, "Process has not yet committed any provisional loads"_s };
      }
-@@ -2877,6 +2987,17 @@ std::tuple<Ref<WebProcessProxy>, RefPtr<SuspendedPageProxy>, ASCIILiteral> WebPr
+@@ -2877,6 +3002,17 @@ std::tuple<Ref<WebProcessProxy>, RefPtr<SuspendedPageProxy>, ASCIILiteral> WebPr
          return { WTF::move(sourceProcess), nullptr, "Navigation within the same non-HTTP(s) protocol"_s };
  
      bool sourceURLIsInvalid = !sourceURL.isValid() || sourceURL.isEmpty();
@@ -221392,7 +221774,7 @@ index b944e23d9d6afecc38be5118506d1a7409592d2b..bd9e1404cd3d1aabc82ea0acfaba42c5
      if (!siteIsolationEnabled && (sourceURLIsInvalid || !targetURL.isValid() || targetSite.domain().matches(sourceURL)))
          return { WTF::move(sourceProcess), nullptr, "Navigation is same-site"_s };
  
-@@ -2923,6 +3044,10 @@ std::tuple<Ref<WebProcessProxy>, RefPtr<SuspendedPageProxy>, ASCIILiteral> WebPr
+@@ -2923,6 +3059,10 @@ std::tuple<Ref<WebProcessProxy>, RefPtr<SuspendedPageProxy>, ASCIILiteral> WebPr
          }
      }
  
@@ -221527,10 +221909,18 @@ index 8124e7838333688937863f546f22be044432e829..c3a81ab386e854a6a192143cf067f7ce
      // cancelAsyncReplyHandlers() releases shutdown-preventing scope tokens.
      if (state() == State::Terminated || m_isShuttingDown || !canTerminateAuxiliaryProcess())
 diff --git a/Source/WebKit/UIProcess/WebsiteData/WebsiteDataStore.cpp b/Source/WebKit/UIProcess/WebsiteData/WebsiteDataStore.cpp
-index 8590c1e4e1b7c1b5a8e37ddd5f5f01a493901f4c..27dd10b933675962423fa82f8ea1cc31a51cfa54 100644
+index 8590c1e4e1b7c1b5a8e37ddd5f5f01a493901f4c..0e7ef4f606865cf76eb728299a75577d5581ecdf 100644
 --- a/Source/WebKit/UIProcess/WebsiteData/WebsiteDataStore.cpp
 +++ b/Source/WebKit/UIProcess/WebsiteData/WebsiteDataStore.cpp
-@@ -29,13 +29,17 @@
+@@ -25,17 +25,25 @@
+ 
+ #include "config.h"
+ #include "WebsiteDataStore.h"
++#if ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS) && ENABLE(NOTIFICATIONS)
++#include "WebExtensionContext.h"
++#include "WebExtensionController.h"
++#endif
+ 
  #include "APIHTTPCookieStore.h"
  #include "APIProcessPoolConfiguration.h"
  #include "APIWebsiteDataRecord.h"
@@ -221548,7 +221938,7 @@ index 8590c1e4e1b7c1b5a8e37ddd5f5f01a493901f4c..27dd10b933675962423fa82f8ea1cc31
  #include "NetworkProcessConnectionInfo.h"
  #include "NetworkProcessMessages.h"
  #include "PageLoadState.h"
-@@ -166,7 +170,7 @@ WebsiteDataStore::WebsiteDataStore(Ref<WebsiteDataStoreConfiguration>&& configur
+@@ -166,7 +174,7 @@ WebsiteDataStore::WebsiteDataStore(Ref<WebsiteDataStoreConfiguration>&& configur
      , m_configuration(WTF::move(configuration))
      , m_trackingPreventionDebugMode(m_configuration->resourceLoadStatisticsDebugModeEnabled())
      , m_queue(WorkQueue::create("com.apple.WebKit.WebsiteDataStore"_s))
@@ -221557,7 +221947,7 @@ index 8590c1e4e1b7c1b5a8e37ddd5f5f01a493901f4c..27dd10b933675962423fa82f8ea1cc31
      , m_authenticatorManager(AuthenticatorManager::create())
  #endif
  #if ENABLE(DEVICE_ORIENTATION)
-@@ -320,7 +324,12 @@ SOAuthorizationCoordinator& WebsiteDataStore::soAuthorizationCoordinator(const W
+@@ -320,7 +328,12 @@ SOAuthorizationCoordinator& WebsiteDataStore::soAuthorizationCoordinator(const W
  
  static Ref<NetworkProcessProxy> networkProcessForSession(PAL::SessionID sessionID)
  {
@@ -221571,7 +221961,7 @@ index 8590c1e4e1b7c1b5a8e37ddd5f5f01a493901f4c..27dd10b933675962423fa82f8ea1cc31
      if (sessionID.isEphemeral()) {
          // Reuse a previous persistent session network process for ephemeral sessions.
          for (auto& dataStore : allDataStores().values()) {
-@@ -2225,6 +2234,13 @@ void WebsiteDataStore::askPageForLocalNetworkAccess(const LocalNetworkAccessPerm
+@@ -2225,6 +2238,13 @@ void WebsiteDataStore::askPageForLocalNetworkAccess(const LocalNetworkAccessPerm
  
  void WebsiteDataStore::finishLocalNetworkAccessPrompt(const LocalNetworkAccessPermissionKey& key, WebCore::PermissionState state, RecordLocalNetworkAccessDecision record)
  {
@@ -221585,7 +221975,7 @@ index 8590c1e4e1b7c1b5a8e37ddd5f5f01a493901f4c..27dd10b933675962423fa82f8ea1cc31
      auto pending = m_pendingLocalNetworkAccessPrompts.take(key);
      if (record == RecordLocalNetworkAccessDecision::Yes)
          m_localNetworkAccessPermissions.set(key, state);
-@@ -2533,7 +2549,7 @@ void WebsiteDataStore::addSecKeyProxyStore(Ref<SecKeyProxyStore>&& store)
+@@ -2533,7 +2553,7 @@ void WebsiteDataStore::addSecKeyProxyStore(Ref<SecKeyProxyStore>&& store)
  }
  #endif
  
@@ -221594,7 +221984,23 @@ index 8590c1e4e1b7c1b5a8e37ddd5f5f01a493901f4c..27dd10b933675962423fa82f8ea1cc31
  void WebsiteDataStore::setMockWebAuthenticationConfiguration(WebCore::MockWebAuthenticationConfiguration&& configuration)
  {
      if (RefPtr manager = dynamicDowncast<MockAuthenticatorManager>(m_authenticatorManager))
-@@ -3188,6 +3204,14 @@ void WebsiteDataStore::setCookies(Vector<WebCore::Cookie>&& cookies, CompletionH
+@@ -2877,6 +2897,15 @@ bool WebsiteDataStore::shouldMakeNextNetworkProcessLaunchFailForTesting()
+ 
+ bool WebsiteDataStore::showPersistentNotification(IPC::Connection* connection, const WebCore::NotificationData& notificationData)
+ {
++#if ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS) && ENABLE(NOTIFICATIONS)
++    URL origin { notificationData.originString };
++    auto& scope = notificationData.serviceWorkerRegistrationURL;
++    if (WebExtensionContext::isURLForAnyExtension(scope) || WebExtensionContext::isURLForAnyExtension(origin)) {
++        RefPtr sender = connection ? WebProcessProxy::fromConnection(*connection).ptr() : nullptr;
++        if (!protocolHostAndPortAreEqual(origin, scope) || !WebExtensionController::allowsExtensionNotifications(*this, scope, sender.get()))
++            return false;
++    }
++#endif
+     if (m_client->showNotification(notificationData))
+         return true;
+ 
+@@ -3188,6 +3217,14 @@ void WebsiteDataStore::setCookies(Vector<WebCore::Cookie>&& cookies, CompletionH
      protect(networkProcess())->sendWithAsyncReply(Messages::WebCookieManager::SetCookie(m_sessionID, WTF::move(cookies), ++m_cookiesVersion), WTF::move(completionHandler));
  }
  

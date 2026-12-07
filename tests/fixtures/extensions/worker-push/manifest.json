@@ -1,0 +1,7 @@
+{
+  "manifest_version": 3,
+  "name": "Worker push fixture",
+  "version": "1",
+  "permissions": ["notifications"],
+  "background": { "service_worker": "worker.js" }
+}
