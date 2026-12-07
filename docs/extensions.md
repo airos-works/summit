@@ -180,8 +180,7 @@ record says more):
 - **webRequest:** no `onActionIgnored`; `parentDocumentId` is never set;
   requests to unsafe ports report no events; listeners do not see the 401
   that `onAuthRequired` answers.
-- **debugger:** `Debugger.resumed` does not arrive after `Debugger.resume`;
-  `setBypassCSP`, timezone override, Tracing and the Profiler domain answer
+- **debugger:** `setBypassCSP`, timezone override, Tracing and the Profiler domain answer
   errors (WebKit has no equivalent).
 - **Content scripts and manifest:** messages cross processes as JSON, not
   structured clones; no `search_provider`, `startup_pages`,

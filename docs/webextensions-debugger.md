@@ -215,9 +215,9 @@ describeNode, setFileInputFiles, DOM change events after
 the mouse; `addBinding`; `debugger` statements pausing; Performance
 metrics; and the errors for setBypassCSP, setTimezoneOverride, Tracing and
 (on air/OS) Profiler. Claude in Chrome's checks (targets, REPL evaluate,
-click, type, key, screenshot, dialogs) still pass. Not seen:
-`Debugger.resumed` after `Debugger.resume` (the page continues; the event
-does not come), WebSocket frame events (no WebSocket server was used).
+click, type, key, screenshot, dialogs) still pass. A separate air/OS VM check received one
+`Debugger.resumed` event after pausing and sending `Debugger.resume`.
+WebSocket frame events still need a test with a WebSocket server.
 
 ## favicon
 

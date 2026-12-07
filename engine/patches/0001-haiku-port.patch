@@ -180075,10 +180075,10 @@ index 0000000000000000000000000000000000000000..6e7705890aea2f4f47ef18b4b6f04258
 +#endif
 diff --git a/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextAPIDebuggerHaiku.cpp b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextAPIDebuggerHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..1f8ffa0c28585247fbcc401daa9f5997c80e2d17
+index 0000000000000000000000000000000000000000..e86b0eaed65953622f5b8683d1e0862d2e93ed5f
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextAPIDebuggerHaiku.cpp
-@@ -0,0 +1,5868 @@
+@@ -0,0 +1,5879 @@
 +/* Copyright (C) 2026 Summit contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +// chrome.debugger and runtime.getContexts.
@@ -180850,8 +180850,12 @@ index 0000000000000000000000000000000000000000..1f8ffa0c28585247fbcc401daa9f5997
 +        return;
 +    auto method = object->getString("method"_s);
 +    RefPtr parameters = object->getObject("params"_s);
-+    if (!parameters)
-+        return;
++    // Inspector omits params for argumentless events such as Debugger.resumed.
++    if (!parameters) {
++        if (method.isEmpty() || object->getValue("params"_s))
++            return;
++        parameters = JSON::Object::create();
++    }
 +    if (quiet) {
 +        if (observer)
 +            observer(method, *parameters);
@@ -180941,7 +180945,14 @@ index 0000000000000000000000000000000000000000..1f8ffa0c28585247fbcc401daa9f5997
 +    }
 +    if (sessionId.isEmpty())
 +        return;
-+    forwardEvent(object->getString("method"_s), object->getObject("params"_s), sessionId);
++    auto method = object->getString("method"_s);
++    RefPtr parameters = object->getObject("params"_s);
++    if (!parameters) {
++        if (method.isEmpty() || object->getValue("params"_s))
++            return;
++        parameters = JSON::Object::create();
++    }
++    forwardEvent(method, WTF::move(parameters), sessionId);
 +}
 +
 +// A WebKit console message as CDP's Runtime.consoleAPICalled or Runtime.exceptionThrown.
