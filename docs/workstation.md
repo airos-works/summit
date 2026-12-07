@@ -622,6 +622,18 @@ site could still hang while ANGLE created a native EGL context. Enabling
 NVK's synchronous submit diagnostic exposed a channel timeout with error
 notifier 0x1f and `VK_ERROR_DEVICE_LOST`.
 
+NVK now checks the channel error notifier during a long fence wait. The
+air/OS image build pins this change. On 7 December 2026 the X399 loaded the
+pinned driver through a private Vulkan ICD manifest. The offline page passed
+three fresh starts in each combination of Standard or Off and one or two
+browser instances. Each run obtained a WebGL 2 context and checked all 120
+snapshots. A separate in-memory notifier test on the X399 verified that a
+healthy fence respected its deadline and a published channel error ended an
+unbounded wait with `VK_ERROR_DEVICE_LOST`. The live site had started
+denying requests from the test machine, so recovery on that page remains
+unverified. [NVK change](https://github.com/airos-works/mesa-nvk/commit/7a66ce63f65329c99cb4822f60794282b6f1c4d8)
+and [image pin](https://github.com/airos-works/airos-ci/commit/b38b6d4166dd9ef40afdc30d7db75c7035da8c30).
+
 For a software-rendered session on this machine, quit Summit and launch it
 with `LIBGL_ALWAYS_SOFTWARE=1` in its environment. On 7 December 2026 that
 setting passed five fresh starts in each of four conditions: Standard or Off,
