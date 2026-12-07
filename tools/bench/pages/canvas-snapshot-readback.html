@@ -1,0 +1,54 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Canvas snapshot readback</title>
+<canvas width="250" height="80"></canvas>
+<canvas width="250" height="80"></canvas>
+<pre id="result">Running</pre>
+<script>
+// Keep compositing frames while a promise continuation takes snapshots, as on bol.com (#349).
+const [source, copy] = document.querySelectorAll('canvas');
+const painter = source.getContext('2d');
+const reader = copy.getContext('2d');
+async function run() {
+    const detached = document.createElement('canvas');
+    detached.width = 250;
+    detached.height = 80;
+    const context = detached.getContext('2d');
+    context.fillStyle = 'rgb(10, 20, 30)';
+    context.fillRect(0, 0, detached.width, detached.height);
+    context.fillText('Canvas snapshot', 5, 20);
+    if (!detached.toDataURL().startsWith('data:image/png;')
+        || context.getImageData(0, 0, 1, 1).data.join(',') !== '10,20,30,255')
+        throw new Error('Detached canvas readback failed');
+
+    // bol.com next asks for a WebGL 2 context on a different detached canvas.
+    const gl = document.createElement('canvas').getContext('webgl2');
+    if (gl) {
+        gl.clearColor(0, 1, 0, 1);
+        gl.clear(gl.COLOR_BUFFER_BIT);
+        const pixel = new Uint8Array(4);
+        gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+        if (pixel.join(',') !== '0,255,0,255')
+            throw new Error('WebGL readback after detached canvas failed');
+    }
+
+    for (const size of [[250, 80], [640, 640]]) {
+        [source.width, source.height] = size;
+        [copy.width, copy.height] = size;
+        for (let frame = 0; frame < 60; ++frame) {
+            await new Promise(resolve => requestAnimationFrame(resolve));
+            const red = !(frame % 2);
+            painter.fillStyle = red ? 'red' : 'lime';
+            painter.fillRect(0, 0, ...size);
+            reader.drawImage(source, 0, 0);
+            painter.clearRect(0, 0, ...size);
+            if (!copy.toDataURL().startsWith('data:image/png;'))
+                throw new Error('Could not encode frame ' + frame);
+            const [r, g, b, a] = reader.getImageData(20, 20, 1, 1).data;
+            if (r !== (red ? 255 : 0) || g !== (red ? 0 : 255) || b || a !== 255)
+                throw new Error('Stale or incomplete snapshot in frame ' + frame);
+        }
+    }
+}
+run().then(() => result.textContent = 'PASS', error => result.textContent = String(error));
+</script>

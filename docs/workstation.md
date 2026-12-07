@@ -604,3 +604,26 @@ canvas cannot be read back; the canvas fixture redraws each animation frame.
 No 2D canvas context-loss events are added. GL fences remain disabled in the
 tested configuration. Logs, failed trials, captures, source audit and binary
 manifest are under `.vm/issue100/live-recovery/`.
+
+### NVK canvas readback on bol.com (#349)
+
+On the X399 with the GeForce GTX 1070 (GP104-A), bol.com calls
+`toDataURL()` on a detached 250 × 80 canvas and then requests WebGL 2 on
+another canvas. Both the Standard and Off blocker settings reached the same
+readback. With a single Summit process, its main thread could wait in
+`ImageBufferSkiaAcceleratedBackend::getPixelBuffer` while the raster thread
+waited for NVK. A second Summit drawing continuously also reproduced the hang.
+
+Open `tools/bench/pages/canvas-snapshot-readback.html` to check the detached
+canvas, a green WebGL 2 pixel when available, and 120 alternating red and green
+canvas snapshots during compositing. Also repeat fresh starts on the live
+site. Keeping the small canvas on the CPU passed the pixel check, but the
+site could still hang while ANGLE created a native EGL context. Enabling
+NVK's synchronous submit diagnostic exposed a channel timeout with error
+notifier 0x1f and `VK_ERROR_DEVICE_LOST`.
+
+For a software-rendered session on this machine, quit Summit and launch it
+with `LIBGL_ALWAYS_SOFTWARE=1` in its environment. On 7 December 2026 that
+setting passed five fresh starts in each of four conditions: Standard or Off,
+each with and without the other Summit drawing on the GPU. Every run reached
+the 250 × 80 readback and finished loading the page.
