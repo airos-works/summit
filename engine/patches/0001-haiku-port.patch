@@ -14338,23 +14338,33 @@ index a04ed5c130a331fd13d39ed966874d5a9c78d87a..f62d8193c55e84c801c2023fdb566d54
  
  #if !RELEASE_LOG_DISABLED
 diff --git a/Source/WebCore/Modules/mediastream/MediaDevices.cpp b/Source/WebCore/Modules/mediastream/MediaDevices.cpp
-index c2797a98dd9afd5e499afde716a726aa61f76891..71d0284d261d1233a2d11157b25a1b258a29e71a 100644
+index c2797a98dd9afd5e499afde716a726aa61f76891..73bff6c5914fc2708da9f623ebda3c61a2e91123 100644
 --- a/Source/WebCore/Modules/mediastream/MediaDevices.cpp
 +++ b/Source/WebCore/Modules/mediastream/MediaDevices.cpp
-@@ -165,6 +165,20 @@ void MediaDevices::getUserMedia(StreamConstraints&& constraints, Promise&& promi
+@@ -165,6 +165,30 @@ void MediaDevices::getUserMedia(StreamConstraints&& constraints, Promise&& promi
          return;
      }
  
 +#if USE(SUMMIT)
-+    // A browser capture selector names a tab or desktop stream. Until a
-+    // selected stream is available, never send it to camera/microphone selection.
-+    auto requestsBrowserCapture = [](const Variant<bool, MediaTrackConstraints>& track) {
-+        auto* constraints = std::get_if<MediaTrackConstraints>(&track);
-+        return constraints && constraints->mandatory
-+            && (!constraints->mandatory->chromeMediaSource.isNull() || !constraints->mandatory->chromeMediaSourceId.isNull());
++    auto browserSelector = [](const Variant<bool, MediaTrackConstraints>& track) -> const ChromeMediaSourceConstraints* {
++        auto* options = std::get_if<MediaTrackConstraints>(&track);
++        if (!options || !options->mandatory || (options->mandatory->chromeMediaSource.isNull() && options->mandatory->chromeMediaSourceId.isNull()))
++            return nullptr;
++        return &*options->mandatory;
 +    };
-+    if (requestsBrowserCapture(constraints.audio) || requestsBrowserCapture(constraints.video)) {
-+        promise.reject(Exception { ExceptionCode::NotAllowedError, "No selected browser capture stream is available."_s });
++    auto* audio = browserSelector(constraints.audio);
++    auto* video = browserSelector(constraints.video);
++    if (audio || video) {
++        auto token = video ? WTF::UUID::parseVersion4(video->chromeMediaSourceId) : std::nullopt;
++        if (!video || video->chromeMediaSource != "desktop"_s || !token
++            || (audioConstraints.isValid && (!audio || audio->chromeMediaSource != "desktop"_s || audio->chromeMediaSourceId != video->chromeMediaSourceId))) {
++            promise.reject(Exception { ExceptionCode::NotAllowedError, "No selected browser capture stream is available."_s });
++            return;
++        }
++        auto type = audioConstraints.isValid ? MediaStreamRequest::Type::DisplayMediaWithAudio : MediaStreamRequest::Type::DisplayMedia;
++        MediaStreamRequest selection { type, WTF::move(audioConstraints), WTF::move(videoConstraints), false, *document->pageID(), *token };
++        auto request = UserMediaRequest::create(*document, WTF::move(selection), WTF::move(constraints.audio), WTF::move(constraints.video), WTF::move(promise));
++        request->start();
 +        return;
 +    }
 +#endif
@@ -14362,7 +14372,7 @@ index c2797a98dd9afd5e499afde716a726aa61f76891..71d0284d261d1233a2d11157b25a1b25
  #if USE(AUDIO_SESSION)
      if (audioConstraints.isValid) {
          auto categoryOverride = AudioSession::singleton().categoryOverride();
-@@ -315,7 +329,20 @@ void MediaDevices::getDisplayMedia(DisplayMediaStreamConstraints&& constraints,
+@@ -315,7 +339,20 @@ void MediaDevices::getDisplayMedia(DisplayMediaStreamConstraints&& constraints,
          return;
      }
  
@@ -15868,6 +15878,54 @@ index a6edf51e1d68e899cc0b602bad3d079629988792..75ccdbad001cd662e9b0da1e8afe8ddd
  private:
      WeakPtr<RTCRtpScriptTransformer> m_transformer;
  };
+diff --git a/Source/WebCore/Modules/mediastream/UserMediaRequest.cpp b/Source/WebCore/Modules/mediastream/UserMediaRequest.cpp
+index 54386b90dfd4927dd07afd330ecf7996fbe355ea..f8ad6ab784afbdbf13ed4abd8059f611d214b5f7 100644
+--- a/Source/WebCore/Modules/mediastream/UserMediaRequest.cpp
++++ b/Source/WebCore/Modules/mediastream/UserMediaRequest.cpp
+@@ -82,6 +82,12 @@ UserMediaRequest::UserMediaRequest(Document& document, MediaStreamRequest&& requ
+ 
+ UserMediaRequest::~UserMediaRequest()
+ {
++#if USE(SUMMIT)
++    if (m_request.desktopCaptureToken) {
++        if (RefPtr owner = document())
++            owner->takeExtensionDesktopCaptureGroup(*m_request.desktopCaptureToken);
++    }
++#endif
+     if (auto completionHandler = std::exchange(m_allowCompletionHandler, { }))
+         completionHandler();
+ }
+@@ -195,6 +201,17 @@ void UserMediaRequest::allow(CaptureDevice&& audioDevice, CaptureDevice&& videoD
+             auto privateStream = WTF::move(privateStreamOrError).value();
+ 
+             Ref document = downcast<Document>(*protectedThis->scriptExecutionContext());
++#if USE(SUMMIT)
++            if (auto token = protectedThis->m_request.desktopCaptureToken) {
++                auto group = document->takeExtensionDesktopCaptureGroup(*token);
++                if (!group) {
++                    privateStream->forEachTrack([](auto& track) { track.source().endImmediatly(); });
++                    protectedThis->deny(MediaAccessDenialReason::PermissionDenied);
++                    return;
++                }
++                privateStream->forEachTrack([&](auto& track) { track.source().setExtensionDesktopCaptureGroup(group); });
++            }
++#endif
+             privateStream->monitorOrientation(document->orientationNotifier());
+ 
+             Ref stream = MediaStream::create(document, WTF::move(privateStream));
+@@ -238,6 +255,12 @@ void UserMediaRequest::allow(CaptureDevice&& audioDevice, CaptureDevice&& videoD
+         };
+ 
+         Ref document = downcast<Document>(*request.scriptExecutionContext());
++#if USE(SUMMIT)
++        if (auto token = request.m_request.desktopCaptureToken; token && !document->hasPreparedExtensionDesktopCapture(*token)) {
++            request.deny(MediaAccessDenialReason::PermissionDenied);
++            return;
++        }
++#endif
+         RealtimeMediaSourceCenter::singleton().createMediaStream(document->logger(), WTF::move(callback), WTF::move(deviceIdentifierHashSalt), WTF::move(audioDevice), WTF::move(videoDevice), request.m_request);
+ 
+         if (!request.scriptExecutionContext())
 diff --git a/Source/WebCore/Modules/mediastream/libwebrtc/LibWebRTCDataChannelHandler.cpp b/Source/WebCore/Modules/mediastream/libwebrtc/LibWebRTCDataChannelHandler.cpp
 index f727268bf7d5d6c97e37f654a7cd8819549912ca..85598716b2e675b5dc3d29982a6fc35d24cb60ba 100644
 --- a/Source/WebCore/Modules/mediastream/libwebrtc/LibWebRTCDataChannelHandler.cpp
@@ -26216,10 +26274,10 @@ index 0000000000000000000000000000000000000000..48e19a5957df4c1ae60378dd9a84cbe4
 +/* Copyright (C) 2026 Summit contributors. SPDX-License-Identifier: BSD-2-Clause */
 +enum USBTransferStatus { "ok", "stall", "babble" };
 diff --git a/Source/WebCore/PlatformHaiku.cmake b/Source/WebCore/PlatformHaiku.cmake
-index 16a88804a1baa39ccdd9fc2870b6e2524d941298..81600ba0e139f7ebb7e7c053ee8e1527974fd1a8 100644
+index 16a88804a1baa39ccdd9fc2870b6e2524d941298..c9e04dbaa5014b248234e25de3b983d799e28487 100644
 --- a/Source/WebCore/PlatformHaiku.cmake
 +++ b/Source/WebCore/PlatformHaiku.cmake
-@@ -1,52 +1,454 @@
+@@ -1,52 +1,455 @@
 +include(platform/Haiku.cmake)
  include(platform/ImageDecoders.cmake)
  include(platform/OpenSSL.cmake)
@@ -26551,6 +26609,7 @@ index 16a88804a1baa39ccdd9fc2870b6e2524d941298..81600ba0e139f7ebb7e7c053ee8e1527
 +    # WebProcess frees the devices in use before it exits.
 +    list(APPEND WebCore_PRIVATE_FRAMEWORK_HEADERS
 +        platform/mediastream/haiku/HaikuCaptureNode.h
++        platform/mediastream/haiku/HaikuSystemAudioCapture.h
 +    )
 +
 +    # SpeechRecognition (Summit #159): the microphone's audio goes to the
@@ -26680,7 +26739,7 @@ index 16a88804a1baa39ccdd9fc2870b6e2524d941298..81600ba0e139f7ebb7e7c053ee8e1527
    textencoding
    translation
    ${WEBP_LIBRARIES}
-@@ -61,6 +463,244 @@ list(APPEND WebCore_SYSTEM_INCLUDE_DIRECTORIES
+@@ -61,6 +464,244 @@ list(APPEND WebCore_SYSTEM_INCLUDE_DIRECTORIES
    ${SQLITE_INCLUDE_DIR}
    ${WEBP_INCLUDE_DIRS}
    ${ZLIB_INCLUDE_DIRS}
@@ -32509,7 +32568,7 @@ index 71c4d2e83215eca0b81064a646378b47c7621572..59a640622fbc62dd9f20c17e10035381
  
  private:
 diff --git a/Source/WebCore/dom/Document.cpp b/Source/WebCore/dom/Document.cpp
-index af0934588d8d655fcba14df9e13b9324e5e5bd90..d1f3d70f9f60d61517d4dc9734f439847fc5ed10 100644
+index af0934588d8d655fcba14df9e13b9324e5e5bd90..7a1cad812bd467716cef7425ccbd52844da76919 100644
 --- a/Source/WebCore/dom/Document.cpp
 +++ b/Source/WebCore/dom/Document.cpp
 @@ -388,6 +388,7 @@
@@ -32965,7 +33024,18 @@ index af0934588d8d655fcba14df9e13b9324e5e5bd90..d1f3d70f9f60d61517d4dc9734f43984
  }
  
  void Document::flushDeferredScrollEvents()
-@@ -7985,6 +8223,7 @@ void Document::setBackForwardCacheState(BackForwardCacheState state)
+@@ -6597,6 +6835,10 @@ static void updateCaptureSourceToPageMutedState(Document& document, Page& page,
+         source.setMuted(page.mutedState().contains(MediaProducerMutedState::WindowCaptureIsMuted));
+         break;
+     case CaptureDevice::DeviceType::SystemAudio:
++#if USE(SUMMIT)
++        source.setMuted(page.mutedState().contains(MediaProducerMutedState::SystemAudioCaptureIsMuted));
++        break;
++#endif
+     case CaptureDevice::DeviceType::Speaker:
+     case CaptureDevice::DeviceType::Unknown:
+         ASSERT_NOT_REACHED();
+@@ -7985,6 +8227,7 @@ void Document::setBackForwardCacheState(BackForwardCacheState state)
      if (m_backForwardCacheState == state)
          return;
  
@@ -32973,7 +33043,7 @@ index af0934588d8d655fcba14df9e13b9324e5e5bd90..d1f3d70f9f60d61517d4dc9734f43984
      m_backForwardCacheState = state;
  
      RefPtr frameView = view();
-@@ -8087,6 +8326,8 @@ void Document::resume(ReasonForSuspension reason)
+@@ -8087,6 +8330,8 @@ void Document::resume(ReasonForSuspension reason)
      if (!m_isSuspended)
          return;
  
@@ -32982,7 +33052,7 @@ index af0934588d8d655fcba14df9e13b9324e5e5bd90..d1f3d70f9f60d61517d4dc9734f43984
      for (auto element : copyToVectorOf<Ref<Element>>(m_documentSuspensionCallbackElements))
          element->resumeFromDocumentSuspension();
  
-@@ -9418,6 +9659,14 @@ Variant<Document::SkipTransition, Vector<AtomString>> Document::resolveViewTrans
+@@ -9418,6 +9663,14 @@ Variant<Document::SkipTransition, Vector<AtomString>> Document::resolveViewTrans
      if (hidden())
          return SkipTransition { };
  
@@ -32997,7 +33067,7 @@ index af0934588d8d655fcba14df9e13b9324e5e5bd90..d1f3d70f9f60d61517d4dc9734f43984
      RefPtr rule = protect(styleScope().resolver())->viewTransitionRule();
      if (rule && rule->computedNavigation() == ViewTransitionNavigation::Auto)
          return rule->types();
-@@ -11016,21 +11265,54 @@ void Document::removeIntersectionObserver(IntersectionObserver& observer)
+@@ -11016,21 +11269,54 @@ void Document::removeIntersectionObserver(IntersectionObserver& observer)
  static void updateAndNotifyIntersectionObservers(const Vector<WeakPtr<IntersectionObserver>>& intersectionObservers, const Frame& hostFrame)
  {
      Vector<WeakPtr<IntersectionObserver>> intersectionObserversWithPendingNotifications;
@@ -33052,7 +33122,27 @@ index af0934588d8d655fcba14df9e13b9324e5e5bd90..d1f3d70f9f60d61517d4dc9734f43984
  }
  
  void Document::updateRemoteIntersectionObservers()
-@@ -12174,6 +12456,16 @@ const Style::ComputedStyle& Document::initialStyle() const
+@@ -11283,6 +11569,19 @@ static bool isSourceMatchingMediaCaptureKind(const RealtimeMediaSource& source,
+     return false;
+ }
+ 
++#if USE(SUMMIT)
++void Document::revokeExtensionDesktopCaptures(const WTF::UUID& group)
++{
++    m_pendingExtensionDesktopCaptures.removeIf([&](auto& entry) { return entry.value == group; });
++    // Ending a source removes it from the document and ends all tracks that use it.
++    auto sources = m_captureSources;
++    for (auto& source : sources) {
++        if (source->extensionDesktopCaptureGroup() == group)
++            source->endImmediatly();
++    }
++}
++#endif
++
+ void Document::stopMediaCapture(MediaProducerMediaCaptureKind kind)
+ {
+     bool didEndCapture = false;
+@@ -12174,6 +12473,16 @@ const Style::ComputedStyle& Document::initialStyle() const
          auto initialComputedFontSize = Style::fontSizeForKeyword(CSSValueID::Medium, false, *this);
          auto initialUsedFontSize = Style::usedFontSizeFromComputedSize(initialComputedFontSize, false, zoomForFontDescription, Style::MinimumFontSizeRule::AbsoluteAndRelative, settingsValues());
          auto allowUserInstalledFonts = settings().shouldAllowUserInstalledFonts() ? AllowUserInstalledFonts::Yes : AllowUserInstalledFonts::No;
@@ -33069,7 +33159,7 @@ index af0934588d8d655fcba14df9e13b9324e5e5bd90..d1f3d70f9f60d61517d4dc9734f43984
  
          FontCascadeDescription fontDescription;
          fontDescription.setComputedLocale(contentLanguage());
-@@ -12686,6 +12978,16 @@ std::optional<uint64_t> Document::noiseInjectionHashSalt() const
+@@ -12686,6 +12995,16 @@ std::optional<uint64_t> Document::noiseInjectionHashSalt() const
  {
      if (!page() || !noiseInjectionPolicies())
          return std::nullopt;
@@ -33086,7 +33176,7 @@ index af0934588d8d655fcba14df9e13b9324e5e5bd90..d1f3d70f9f60d61517d4dc9734f43984
      return protect(page())->noiseInjectionHashSaltForDomain(RegistrableDomain { m_url });
  }
  
-@@ -12819,6 +13121,16 @@ RefPtr<ViewTransition> Document::startViewTransition(StartViewTransitionCallback
+@@ -12819,6 +13138,16 @@ RefPtr<ViewTransition> Document::startViewTransition(StartViewTransitionCallback
          return viewTransition;
      }
  
@@ -33103,7 +33193,7 @@ index af0934588d8d655fcba14df9e13b9324e5e5bd90..d1f3d70f9f60d61517d4dc9734f43984
      if (RefPtr activeViewTransition = m_activeViewTransition)
          activeViewTransition->skipViewTransition(Exception { ExceptionCode::AbortError, "Old view transition aborted by new view transition."_s });
  
-@@ -12843,7 +13155,7 @@ void Document::performPendingViewTransitions()
+@@ -12843,7 +13172,7 @@ void Document::performPendingViewTransitions()
      else if (activeViewTransition->phase() == ViewTransitionPhase::Animating)
          activeViewTransition->handleTransitionFrame();
  
@@ -33112,7 +33202,7 @@ index af0934588d8d655fcba14df9e13b9324e5e5bd90..d1f3d70f9f60d61517d4dc9734f43984
          scheduleRenderingUpdate(RenderingUpdateStep::PerformPendingViewTransitions);
  }
  
-@@ -13027,7 +13339,10 @@ void Document::updateCachedSetInnerHTML(const String& sourceString, ContainerNod
+@@ -13027,7 +13356,10 @@ void Document::updateCachedSetInnerHTML(const String& sourceString, ContainerNod
  {
      auto& cache = cachedSetInnerHTML();
  
@@ -33124,6 +33214,33 @@ index af0934588d8d655fcba14df9e13b9324e5e5bd90..d1f3d70f9f60d61517d4dc9734f43984
          return;
  
      cache.source = sourceString;
+diff --git a/Source/WebCore/dom/Document.h b/Source/WebCore/dom/Document.h
+index b6eb98f99249e217f89f35247ac9b0060ae09b06..f4aa5f3f8209d6623eeed09371644ee43feff06e 100644
+--- a/Source/WebCore/dom/Document.h
++++ b/Source/WebCore/dom/Document.h
+@@ -1947,6 +1947,12 @@ public:
+     void mediaStreamCaptureStateChanged();
+     size_t activeMediaElementsWithMediaStreamCount() const { return m_activeMediaElementsWithMediaStreamCount; }
+     void addCaptureSource(Ref<RealtimeMediaSource>&&);
++#if USE(SUMMIT)
++    void prepareExtensionDesktopCapture(const WTF::UUID& token, const WTF::UUID& group) { m_pendingExtensionDesktopCaptures.add(token, group); }
++    bool hasPreparedExtensionDesktopCapture(const WTF::UUID& token) const { return m_pendingExtensionDesktopCaptures.contains(token); }
++    Markable<WTF::UUID> takeExtensionDesktopCaptureGroup(const WTF::UUID& token) { return m_pendingExtensionDesktopCaptures.take(token); }
++    WEBCORE_EXPORT void revokeExtensionDesktopCaptures(const WTF::UUID& group);
++#endif
+     void updateVideoCaptureStateForMicrophoneInterruption(bool);
+ #endif
+ 
+@@ -2842,6 +2848,9 @@ private:
+ #if ENABLE(MEDIA_STREAM)
+     size_t m_activeMediaElementsWithMediaStreamCount { 0 };
+     HashSet<Ref<RealtimeMediaSource>> m_captureSources;
++#if USE(SUMMIT)
++    HashMap<WTF::UUID, Markable<WTF::UUID>> m_pendingExtensionDesktopCaptures;
++#endif
+     bool m_isUpdatingCaptureAccordingToMutedState { false };
+     bool m_shouldListenToVoiceActivity { false };
+ #endif
 diff --git a/Source/WebCore/dom/DocumentFullscreen.cpp b/Source/WebCore/dom/DocumentFullscreen.cpp
 index 656895ce8dc851bedaf47193075c91a91033c842..a21585cbd165d57863f9057a86c0984d375c5081 100644
 --- a/Source/WebCore/dom/DocumentFullscreen.cpp
@@ -103129,8 +103246,32 @@ index 6f0d92607f5b081d5975f856c1742c7c5a17695d..485964efbb872d170b182b36b268d4b7
      WTF_MAKE_TZONE_ALLOCATED_EXPORT(AudioMediaStreamTrackRenderer, WEBCORE_EXPORT);
  public:
      struct Init {
+diff --git a/Source/WebCore/platform/mediastream/MediaStreamRequest.h b/Source/WebCore/platform/mediastream/MediaStreamRequest.h
+index e5a0b0cb65dec6c5817695942a0717b24abe1abe..d6b168a6961c74216a9fdf7dd21ad1229901564f 100644
+--- a/Source/WebCore/platform/mediastream/MediaStreamRequest.h
++++ b/Source/WebCore/platform/mediastream/MediaStreamRequest.h
+@@ -30,6 +30,9 @@
+ #include <WebCore/MediaConstraints.h>
+ #include <WebCore/PageIdentifier.h>
+ #include <wtf/Markable.h>
++#if USE(SUMMIT)
++#include <wtf/UUID.h>
++#endif
+ 
+ namespace WebCore {
+ 
+@@ -44,6 +47,9 @@ struct MediaStreamRequest {
+     MediaConstraints videoConstraints;
+     bool isUserGesturePriviledged { false };
+     Markable<PageIdentifier> pageIdentifier;
++#if USE(SUMMIT)
++    Markable<WTF::UUID> desktopCaptureToken { };
++#endif
+ };
+ 
+ } // namespace WebCore
 diff --git a/Source/WebCore/platform/mediastream/MediaStreamTrackPrivate.cpp b/Source/WebCore/platform/mediastream/MediaStreamTrackPrivate.cpp
-index 871b0b670650562cb42adbad38e81f23d63f5b54..f352a57620a29b5161ce9038fafa2da705f40224 100644
+index 871b0b670650562cb42adbad38e81f23d63f5b54..f671c353c291a9d3dd44e0d9b2809c2a3081d016 100644
 --- a/Source/WebCore/platform/mediastream/MediaStreamTrackPrivate.cpp
 +++ b/Source/WebCore/platform/mediastream/MediaStreamTrackPrivate.cpp
 @@ -45,6 +45,8 @@
@@ -103151,6 +103292,21 @@ index 871b0b670650562cb42adbad38e81f23d63f5b54..f352a57620a29b5161ce9038fafa2da7
  #else
      return nullptr;
  #endif
+@@ -657,7 +661,13 @@ void MediaStreamTrackPrivate::updateReadyState()
+ 
+ UniqueRef<MediaStreamTrackDataHolder> MediaStreamTrackPrivate::toDataHolder(ShouldClone shouldClone)
+ {
+-    return makeUniqueRef<MediaStreamTrackDataHolder>(m_data.isolatedCopy(shouldClone), shouldClone == ShouldClone::Yes ? m_sourceObserver->source().clone() : Ref { m_sourceObserver->source() });
++    Ref original = m_sourceObserver->source();
++    Ref source = shouldClone == ShouldClone::Yes ? original->clone() : original.copyRef();
++#if USE(SUMMIT)
++    if (source.ptr() != original.ptr())
++        source->setExtensionDesktopCaptureGroup(original->extensionDesktopCaptureGroup());
++#endif
++    return makeUniqueRef<MediaStreamTrackDataHolder>(m_data.isolatedCopy(shouldClone), WTF::move(source));
+ }
+ 
+ #if !RELEASE_LOG_DISABLED
 diff --git a/Source/WebCore/platform/mediastream/RTCRtpCapabilities.h b/Source/WebCore/platform/mediastream/RTCRtpCapabilities.h
 index 4f7974e7b446356759732cd1db721b095e99f7b7..80e7ff0ffc773f64342b0140987d6a8b360cdcb1 100644
 --- a/Source/WebCore/platform/mediastream/RTCRtpCapabilities.h
@@ -103249,8 +103405,43 @@ index 770b04832e6737bba65c48a9c9d671be16e0e99a..83cfff1a2cccf16c83e271e4020dc7dd
  #else
      UNUSED_PARAM(adaptor);
      UNUSED_PARAM(videoFrame);
+diff --git a/Source/WebCore/platform/mediastream/RealtimeMediaSource.h b/Source/WebCore/platform/mediastream/RealtimeMediaSource.h
+index ec5beef7ba5d7f8591300c213e9711c5414713f2..f088e5b82b0dd10f46fd127771c5095c5e3d509f 100644
+--- a/Source/WebCore/platform/mediastream/RealtimeMediaSource.h
++++ b/Source/WebCore/platform/mediastream/RealtimeMediaSource.h
+@@ -59,6 +59,9 @@
+ #include <wtf/NativePromise.h>
+ #include <wtf/ThreadSafeRefCounted.h>
+ #include <wtf/Vector.h>
++#if USE(SUMMIT)
++#include <wtf/UUID.h>
++#endif
+ #include <wtf/WeakHashSet.h>
+ #include <wtf/text/WTFString.h>
+ 
+@@ -160,6 +163,10 @@ public:
+     void endImmediatly() { end(nullptr); }
+     virtual void requestToEnd(RealtimeMediaSourceObserver& callingObserver);
+     bool isEnded() const { return m_isEnded; }
++#if USE(SUMMIT)
++    Markable<WTF::UUID> extensionDesktopCaptureGroup() const { return m_extensionDesktopCaptureGroup; }
++    void setExtensionDesktopCaptureGroup(Markable<WTF::UUID> group) { m_extensionDesktopCaptureGroup = group; }
++#endif
+ 
+     bool muted() const { return m_muted; }
+     virtual void setMuted(bool);
+@@ -358,6 +365,9 @@ protected:
+     OwnerCallback m_registerOwnerCallback;
+ 
+ private:
++#if USE(SUMMIT)
++    Markable<WTF::UUID> m_extensionDesktopCaptureGroup;
++#endif
+     virtual void startProducingData() { }
+     virtual void stopProducingData() { }
+     virtual void endProducingData() { stop(); }
 diff --git a/Source/WebCore/platform/mediastream/RealtimeMediaSourceCenter.cpp b/Source/WebCore/platform/mediastream/RealtimeMediaSourceCenter.cpp
-index 8b02aa17c88aab2cfdd3f859df040f8958236fb4..8077385c5b511ce40d61e1b37bb0fc00138a591f 100644
+index 8b02aa17c88aab2cfdd3f859df040f8958236fb4..6ea636ddc18773b178687e8e39a66dcbd6489191 100644
 --- a/Source/WebCore/platform/mediastream/RealtimeMediaSourceCenter.cpp
 +++ b/Source/WebCore/platform/mediastream/RealtimeMediaSourceCenter.cpp
 @@ -44,6 +44,10 @@
@@ -103290,7 +103481,20 @@ index 8b02aa17c88aab2cfdd3f859df040f8958236fb4..8077385c5b511ce40d61e1b37bb0fc00
      }
  
      RefPtr<RealtimeMediaSource> videoSource;
-@@ -341,12 +356,25 @@ std::expected<RealtimeMediaSourceCenter::ValidDevices, MediaConstraintType> Real
+@@ -312,6 +327,12 @@ void RealtimeMediaSourceCenter::validateRequestConstraints(ValidateHandler&& val
+     bool shouldEnumerateDisplay = displayCaptureFactory().displayCaptureDeviceManager().requiresCaptureDevicesEnumeration();
+     bool shouldEnumerateMicrophone = request.audioConstraints.isValid;
+     bool shouldEnumerateSpeakers = false;
++#if USE(SUMMIT)
++    if (request.desktopCaptureToken) {
++        shouldEnumerateCamera = false;
++        shouldEnumerateMicrophone = false;
++    }
++#endif
+     enumerateDevices(shouldEnumerateCamera, shouldEnumerateDisplay, shouldEnumerateMicrophone, shouldEnumerateSpeakers, [this, protectedThis = Ref { *this }, validateHandler = WTF::move(validateHandler), request, deviceIdentifierHashSalts = WTF::move(deviceIdentifierHashSalts)]() mutable {
+         validateHandler(validateRequestConstraintsAfterEnumeration(request, deviceIdentifierHashSalts));
+     });
+@@ -341,12 +362,25 @@ std::expected<RealtimeMediaSourceCenter::ValidDevices, MediaConstraintType> Real
      MediaConstraintType firstInvalidConstraint = MediaConstraintType::Unknown;
  
      auto& displayCaptureManager = displayCaptureFactory().displayCaptureDeviceManager();
@@ -106826,7 +107030,7 @@ index 0000000000000000000000000000000000000000..01bdd3e9041aa9b4224bc0bab6570c73
 +#endif // ENABLE(MEDIA_STREAM) && PLATFORM(HAIKU)
 diff --git a/Source/WebCore/platform/mediastream/haiku/HaikuSystemAudioCapture.h b/Source/WebCore/platform/mediastream/haiku/HaikuSystemAudioCapture.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..db5a33a3ddcb4c345cc44a87fe35c22d93030f53
+index 0000000000000000000000000000000000000000..8976192572e705b7c0ee640ace92fd34b7ba778a
 --- /dev/null
 +++ b/Source/WebCore/platform/mediastream/haiku/HaikuSystemAudioCapture.h
 @@ -0,0 +1,34 @@
@@ -106851,7 +107055,7 @@ index 0000000000000000000000000000000000000000..db5a33a3ddcb4c345cc44a87fe35c22d
 +
 +#if ENABLE(MEDIA_STREAM) && PLATFORM(HAIKU)
 +
-+#include "CaptureDevice.h"
++#include <WebCore/CaptureDevice.h>
 +#include <optional>
 +
 +namespace WebCore {
@@ -106859,7 +107063,7 @@ index 0000000000000000000000000000000000000000..db5a33a3ddcb4c345cc44a87fe35c22d
 +// getDisplayMedia({ audio: true }): the computer's sound as a capture device
 +// (HaikuSystemAudioCaptureSource), when it can be recorded now. Without the
 +// Media Kit's headers, for RealtimeMediaSourceCenter. Main thread.
-+std::optional<CaptureDevice> haikuSystemAudioCaptureDevice();
++WEBCORE_EXPORT std::optional<CaptureDevice> haikuSystemAudioCaptureDevice();
 +
 +} // namespace WebCore
 +
@@ -156763,6 +156967,20 @@ index 211e5b9321956c771c9367fbf47c6fbb6fc1ff65..f42738837518b43cd4a90cc5731953b1
  using WebCore::PermissionsPolicy::InheritedPolicy = HashSet<WebCore::PermissionsPolicy::Feature, IntHash<WebCore::PermissionsPolicy::Feature>>;
  using WebCore::OwnerPermissionsPolicyData::PolicyDirective = HashMap<WebCore::PermissionsPolicy::Feature, WebCore::Allowlist, IntHash<WebCore::PermissionsPolicy::Feature>>;
  
+diff --git a/Source/WebKit/Shared/WebCoreArgumentCodersMedia.serialization.in b/Source/WebKit/Shared/WebCoreArgumentCodersMedia.serialization.in
+index 55c6c8f79a65c61cc1ae5d2fc8b86e40c48d9f04..0ca7f480565aac76e98091b9bb8e3ed669657a8b 100644
+--- a/Source/WebKit/Shared/WebCoreArgumentCodersMedia.serialization.in
++++ b/Source/WebKit/Shared/WebCoreArgumentCodersMedia.serialization.in
+@@ -143,6 +143,9 @@ struct WebCore::MediaStreamRequest {
+     WebCore::MediaConstraints videoConstraints;
+     bool isUserGesturePriviledged;
+     Markable<WebCore::PageIdentifier> pageIdentifier;
++#if USE(SUMMIT)
++    Markable<WTF::UUID> desktopCaptureToken;
++#endif
+ }
+ [LegacyPopulateFromEmptyConstructor, CustomHeader] class WebCore::MediaTrackConstraintSetMap {
+     std::optional<WebCore::IntConstraint> m_width;
 diff --git a/Source/WebKit/Shared/WebCoreArgumentCodersNetwork.serialization.in b/Source/WebKit/Shared/WebCoreArgumentCodersNetwork.serialization.in
 index 8e30fd2089086e7e33ff5b1ba379605e7ca38857..193dee46028ee71c3bb748d070dc8e4712b026a2 100644
 --- a/Source/WebKit/Shared/WebCoreArgumentCodersNetwork.serialization.in
@@ -158873,10 +159091,10 @@ index 781ca9ffc0dfa09aebc27cbc707137f42303493f..1612359906922aec5627003542c6b3fe
  
 diff --git a/Source/WebKit/SummitExtensions.cmake b/Source/WebKit/SummitExtensions.cmake
 new file mode 100644
-index 0000000000000000000000000000000000000000..3e7bde6bd26df50cbea6c365ffcd8de3e481633d
+index 0000000000000000000000000000000000000000..8e2d6d2f3f9819c913e90ef0cd43f963f45a419d
 --- /dev/null
 +++ b/Source/WebKit/SummitExtensions.cmake
-@@ -0,0 +1,317 @@
+@@ -0,0 +1,318 @@
 +# Summit's WebExtensions implementation (Firefox, Chrome and Safari web
 +# extensions), shared by the Haiku port (air/OS) and the WPE port on Android.
 +# The code lives mostly in */Extensions/haiku and is compiled where
@@ -159073,6 +159291,7 @@ index 0000000000000000000000000000000000000000..3e7bde6bd26df50cbea6c365ffcd8de3
 +        UIProcess/Extensions/haiku/WebExtensionContextAPIScriptingHaiku.cpp
 +        UIProcess/Extensions/haiku/WebExtensionContextAPITabCommandsHaiku.cpp
 +        UIProcess/Extensions/haiku/WebExtensionContextBrowserCommandsHaiku.cpp
++        UIProcess/Extensions/WebExtensionContextDesktopCapture.cpp
 +        UIProcess/Extensions/haiku/WebExtensionTabCommandsHaiku.cpp
 +        UIProcess/Extensions/haiku/WebExtensionTabsExtraHaiku.cpp
 +        WebProcess/Extensions/API/WebExtensionAPIScripting.cpp
@@ -159624,7 +159843,7 @@ index e00db26acc47a5429f5688aa5dbd199ca1b83e71..18552532634ec69fe3d5b9ef73e3071b
      void filterAppBoundCookies(Vector<WebCore::Cookie>&&, CompletionHandler<void(Vector<WebCore::Cookie>&&)>&&);
  
 diff --git a/Source/WebKit/UIProcess/API/APIUIClient.h b/Source/WebKit/UIProcess/API/APIUIClient.h
-index 053ad5f644c6c444183a1a0f4961616ae5250d18..b7e8a3c7a997555aab77a8f8019e3c013fca53d3 100644
+index 053ad5f644c6c444183a1a0f4961616ae5250d18..7481df6de925f13a65ad0d5167db7820ebb5d3bd 100644
 --- a/Source/WebKit/UIProcess/API/APIUIClient.h
 +++ b/Source/WebKit/UIProcess/API/APIUIClient.h
 @@ -107,6 +107,10 @@ public:
@@ -159638,6 +159857,21 @@ index 053ad5f644c6c444183a1a0f4961616ae5250d18..b7e8a3c7a997555aab77a8f8019e3c01
  
      virtual bool takeFocus(WebKit::WebPageProxy*, WKFocusDirection) { return false; }
      virtual void focus(WebKit::WebPageProxy*) { }
+@@ -158,6 +162,14 @@ public:
+     virtual bool runOpenPanel(WebKit::WebPageProxy&, WebKit::WebFrameProxy*, WebKit::FrameInfoData&&, OpenPanelParameters*, WebKit::WebOpenPanelResultListenerProxy*) { return false; }
+     virtual void decidePolicyForGeolocationPermissionRequest(WebKit::WebPageProxy&, WebKit::WebFrameProxy&, const WebKit::FrameInfoData&, Function<void(bool)>&) { }
+     virtual void decidePolicyForUserMediaPermissionRequest(WebKit::WebPageProxy&, WebKit::WebFrameProxy&, SecurityOrigin&, SecurityOrigin&, WebKit::UserMediaPermissionRequestProxy&);
++#if USE(SUMMIT) && ENABLE(MEDIA_STREAM)
++    // Returns a function that dismisses this specific picker, if still open.
++    virtual Function<void()> chooseExtensionDesktopMedia(const WTF::String&, bool /* screens */, bool /* windows */, bool /* audio */, CompletionHandler<void(WTF::String, bool)>&& completion)
++    {
++        completion({ }, false);
++        return { };
++    }
++#endif
+     virtual void decidePolicyForScreenCaptureUnmuting(WebKit::WebPageProxy&, WebKit::WebFrameProxy&, WebKit::FrameInfoData&&, SecurityOrigin&, SecurityOrigin&, CompletionHandler<void(bool isAllowed)>&& completionHandler) { completionHandler(false); }
+     virtual void decidePolicyForNotificationPermissionRequest(WebKit::WebPageProxy&, SecurityOrigin&, CompletionHandler<void(bool allowed)>&& completionHandler) { completionHandler(false); }
+     virtual void decidePolicyForLocalNetworkAccessPermissionRequest(WebKit::WebPageProxy&, SecurityOrigin& requestingOrigin, SecurityOrigin& topOrigin, WebCore::IPAddressSpace, CompletionHandler<void(bool granted)>&& completionHandler) { completionHandler(false); }
 diff --git a/Source/WebKit/UIProcess/API/APIWebAuthenticationPanelClient.h b/Source/WebKit/UIProcess/API/APIWebAuthenticationPanelClient.h
 index 1756cdccc2ccb38c438d8feecbf8614fee5940e4..0ba111fe7b53642358f1826b23393e0a32924534 100644
 --- a/Source/WebKit/UIProcess/API/APIWebAuthenticationPanelClient.h
@@ -174664,7 +174898,7 @@ index 230485f499000ca1ec5e25c48c8a6211590ba3aa..7cb1719567a06b9e6b330eb9c49fef75
  
      OptionSet<ModifierFlags> modifierFlags() const { return !m_activationKey.isEmpty() ? m_modifierFlags : OptionSet<ModifierFlags> { }; }
 diff --git a/Source/WebKit/UIProcess/Extensions/WebExtensionContext.cpp b/Source/WebKit/UIProcess/Extensions/WebExtensionContext.cpp
-index 7a0140c89168d6282e31551e69ba9d327dd35b23..11a77b03fa78b20294b9555e94dabfd9adc6d2c5 100644
+index 7a0140c89168d6282e31551e69ba9d327dd35b23..c5f4e472dc1d8731320911b236842219c732b3f0 100644
 --- a/Source/WebKit/UIProcess/Extensions/WebExtensionContext.cpp
 +++ b/Source/WebKit/UIProcess/Extensions/WebExtensionContext.cpp
 @@ -34,12 +34,31 @@
@@ -174699,7 +174933,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..11a77b03fa78b20294b9555e94dabfd9
  #include <WebCore/TextResourceDecoder.h>
  #include <wtf/Borrow.h>
  #include <wtf/HashMap.h>
-@@ -52,6 +71,329 @@ namespace WebKit {
+@@ -52,6 +71,332 @@ namespace WebKit {
  
  using namespace WebCore;
  
@@ -174867,6 +175101,9 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..11a77b03fa78b20294b9555e94dabfd9
 +    closeNativeActionPopup();
 +#if USE(SUMMIT)
 +    closePrivateExtensionTabs(*this);
++#if ENABLE(MEDIA_STREAM)
++    clearDesktopCaptureRequests();
++#endif
 +#endif
 +    unloadUIHaiku();
 +    detachDebuggersHaiku();
@@ -175029,7 +175266,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..11a77b03fa78b20294b9555e94dabfd9
  int WebExtensionContext::toAPIError(WebExtensionContext::Error error)
  {
      switch (error) {
-@@ -156,6 +498,22 @@ void WebExtensionContext::setBaseURL(URL&& url)
+@@ -156,6 +501,22 @@ void WebExtensionContext::setBaseURL(URL&& url)
      m_baseURL = URL { url, "/"_s };
  }
  
@@ -175052,7 +175289,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..11a77b03fa78b20294b9555e94dabfd9
  bool WebExtensionContext::isURLForThisExtension(const URL& url) const
  {
      return url.isValid() && protocolHostAndPortAreEqual(baseURL(), url);
-@@ -269,10 +627,39 @@ URL WebExtensionContext::overrideNewTabPageURL() const
+@@ -269,10 +630,43 @@ URL WebExtensionContext::overrideNewTabPageURL() const
  
  void WebExtensionContext::setHasAccessToPrivateData(bool hasAccess)
  {
@@ -175072,8 +175309,12 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..11a77b03fa78b20294b9555e94dabfd9
  
      m_hasAccessToPrivateData = hasAccess;
 +#if USE(SUMMIT) && USE(SUMMIT_EXTENSIONS)
-+    if (!hasAccess && isLoaded())
++    if (!hasAccess && isLoaded()) {
 +        closePrivateExtensionTabs(*this);
++#if ENABLE(MEDIA_STREAM)
++        clearDesktopCaptureRequests(true);
++#endif
++    }
 +#endif
 +#if USE(SUMMIT_EXTENSIONS)
 +    RELEASE_ASSERT(++m_nativePrivacyGeneration);
@@ -175092,7 +175333,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..11a77b03fa78b20294b9555e94dabfd9
  
  #if PLATFORM(COCOA)
      // The delegate leaves out private windows while access is off, so ask for the open windows again.
-@@ -310,6 +697,15 @@ void WebExtensionContext::setHasAccessToFileURLs(bool hasAccess)
+@@ -310,6 +704,15 @@ void WebExtensionContext::setHasAccessToFileURLs(bool hasAccess)
          return;
  
      m_hasAccessToFileURLs = hasAccess;
@@ -175108,7 +175349,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..11a77b03fa78b20294b9555e94dabfd9
  
      if (!safeToInjectContent())
          return;
-@@ -331,6 +727,10 @@ const WebExtensionContext::PermissionsMap& WebExtensionContext::grantedPermissio
+@@ -331,6 +734,10 @@ const WebExtensionContext::PermissionsMap& WebExtensionContext::grantedPermissio
  
  void WebExtensionContext::setGrantedPermissions(PermissionsMap&& grantedPermissions)
  {
@@ -175119,7 +175360,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..11a77b03fa78b20294b9555e94dabfd9
      PermissionsSet removedPermissions;
      for (auto& entry : m_grantedPermissions)
          removedPermissions.add(entry.key);
-@@ -397,6 +797,10 @@ const WebExtensionContext::PermissionMatchPatternsMap& WebExtensionContext::gran
+@@ -397,6 +804,10 @@ const WebExtensionContext::PermissionMatchPatternsMap& WebExtensionContext::gran
  
  void WebExtensionContext::setGrantedPermissionMatchPatterns(PermissionMatchPatternsMap&& grantedPermissionMatchPatterns, EqualityOnly equalityOnly)
  {
@@ -175130,7 +175371,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..11a77b03fa78b20294b9555e94dabfd9
      MatchPatternSet removedMatchPatterns;
      for (auto& entry : m_grantedPermissionMatchPatterns)
          removedMatchPatterns.add(entry.key);
-@@ -625,7 +1029,23 @@ bool WebExtensionContext::removePermissionMatchPatterns(PermissionMatchPatternsM
+@@ -625,7 +1036,23 @@ bool WebExtensionContext::removePermissionMatchPatterns(PermissionMatchPatternsM
  
  bool WebExtensionContext::removeGrantedPermissionMatchPatterns(MatchPatternSet& matchPatternsToRemove, EqualityOnly equalityOnly)
  {
@@ -175155,7 +175396,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..11a77b03fa78b20294b9555e94dabfd9
      // Clear activeTab permissions if the patterns match.
      for (Ref tab : openTabs()) {
          auto temporaryPattern = tab->temporaryPermissionMatchPattern();
-@@ -643,8 +1063,13 @@ bool WebExtensionContext::removeGrantedPermissionMatchPatterns(MatchPatternSet&
+@@ -643,8 +1070,13 @@ bool WebExtensionContext::removeGrantedPermissionMatchPatterns(MatchPatternSet&
      }
  #endif
  
@@ -175170,7 +175411,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..11a77b03fa78b20294b9555e94dabfd9
  
      removeInjectedContent(matchPatternsToRemove);
  
-@@ -653,6 +1078,10 @@ bool WebExtensionContext::removeGrantedPermissionMatchPatterns(MatchPatternSet&
+@@ -653,6 +1085,10 @@ bool WebExtensionContext::removeGrantedPermissionMatchPatterns(MatchPatternSet&
  
  bool WebExtensionContext::removeGrantedPermissions(PermissionsSet& permissionsToRemove)
  {
@@ -175181,7 +175422,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..11a77b03fa78b20294b9555e94dabfd9
      return removePermissions(m_grantedPermissions, permissionsToRemove, m_nextGrantedPermissionsExpirationDate, WebExtensionContext::PermissionNotification::GrantedPermissionsWereRemoved);
  }
  
-@@ -676,14 +1105,14 @@ WebExtensionContext::PermissionsMap& WebExtensionContext::removeExpired(Permissi
+@@ -676,14 +1112,14 @@ WebExtensionContext::PermissionsMap& WebExtensionContext::removeExpired(Permissi
      WallTime currentTime = WallTime::now();
  
      // If the next expiration date hasn't passed yet, there is nothing to remove.
@@ -175198,7 +175439,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..11a77b03fa78b20294b9555e94dabfd9
              removedPermissions.add(entry.key);
              return true;
          }
-@@ -697,7 +1126,7 @@ WebExtensionContext::PermissionsMap& WebExtensionContext::removeExpired(Permissi
+@@ -697,7 +1133,7 @@ WebExtensionContext::PermissionsMap& WebExtensionContext::removeExpired(Permissi
      if (removedPermissions.isEmpty() || notification == PermissionNotification::None)
          return permissionMap;
  
@@ -175207,7 +175448,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..11a77b03fa78b20294b9555e94dabfd9
      permissionsDidChange(notification, removedPermissions);
  #endif
  
-@@ -709,14 +1138,14 @@ WebExtensionContext::PermissionMatchPatternsMap& WebExtensionContext::removeExpi
+@@ -709,14 +1145,14 @@ WebExtensionContext::PermissionMatchPatternsMap& WebExtensionContext::removeExpi
      WallTime currentTime = WallTime::now();
  
      // If the next expiration date hasn't passed yet, there is nothing to remove.
@@ -175224,7 +175465,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..11a77b03fa78b20294b9555e94dabfd9
              removedMatchPatterns.add(entry.key);
              return true;
          }
-@@ -730,7 +1159,7 @@ WebExtensionContext::PermissionMatchPatternsMap& WebExtensionContext::removeExpi
+@@ -730,7 +1166,7 @@ WebExtensionContext::PermissionMatchPatternsMap& WebExtensionContext::removeExpi
      if (removedMatchPatterns.isEmpty() || notification == PermissionNotification::None)
          return matchPatternMap;
  
@@ -175233,7 +175474,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..11a77b03fa78b20294b9555e94dabfd9
      permissionsDidChange(notification, removedMatchPatterns);
  #endif
  
-@@ -889,7 +1318,11 @@ WebExtensionContext::PermissionState WebExtensionContext::permissionState(const
+@@ -889,7 +1325,11 @@ WebExtensionContext::PermissionState WebExtensionContext::permissionState(const
  {
      ASSERT(!permission.isEmpty());
  
@@ -175246,7 +175487,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..11a77b03fa78b20294b9555e94dabfd9
      if (tab && permission == WebExtensionPermission::tabs()) {
          if (tab->extensionHasTemporaryPermission())
              return PermissionState::GrantedExplicitly;
-@@ -920,25 +1353,49 @@ WebExtensionContext::PermissionState WebExtensionContext::permissionState(const
+@@ -920,25 +1360,49 @@ WebExtensionContext::PermissionState WebExtensionContext::permissionState(const
      return PermissionState::Unknown;
  }
  
@@ -175297,7 +175538,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..11a77b03fa78b20294b9555e94dabfd9
  
      bool skipRequestedPermissions = options.contains(PermissionStateOptions::SkipRequestedPermissions);
  
-@@ -1054,6 +1511,10 @@ WebExtensionContext::PermissionState WebExtensionContext::permissionState(const
+@@ -1054,6 +1518,10 @@ WebExtensionContext::PermissionState WebExtensionContext::permissionState(const
  
  WebExtensionContext::PermissionState WebExtensionContext::permissionState(const WebExtensionMatchPattern& pattern, WebExtensionTab* tab, OptionSet<PermissionStateOptions> options)
  {
@@ -175308,7 +175549,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..11a77b03fa78b20294b9555e94dabfd9
      if (!pattern.isValid())
          return PermissionState::Unknown;
  
-@@ -1066,11 +1527,15 @@ WebExtensionContext::PermissionState WebExtensionContext::permissionState(const
+@@ -1066,11 +1534,15 @@ WebExtensionContext::PermissionState WebExtensionContext::permissionState(const
      if (!pattern.matchesAllURLs() && pattern.scheme() == "file"_s && !m_hasAccessToFileURLs)
          return PermissionState::Unknown;
  
@@ -175324,7 +175565,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..11a77b03fa78b20294b9555e94dabfd9
  
      // Access the maps here to remove any expired entries, and only do it once for this call.
      auto& grantedPermissionMatchPatterns = this->grantedPermissionMatchPatterns();
-@@ -1244,6 +1709,13 @@ WebExtensionContext::InjectedContentVector WebExtensionContext::injectedContents
+@@ -1244,6 +1716,13 @@ WebExtensionContext::InjectedContentVector WebExtensionContext::injectedContents
  bool WebExtensionContext::hasInjectedContentForURL(const URL& url)
  {
      for (auto& injectedContent : injectedContents()) {
@@ -175338,7 +175579,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..11a77b03fa78b20294b9555e94dabfd9
          if (injectedContent.matchesURL(url))
              return true;
      }
-@@ -1316,7 +1788,8 @@ NODELETE static WebCore::UserScriptInjectionTime toImpl(WebExtension::InjectionT
+@@ -1316,7 +1795,8 @@ NODELETE static WebCore::UserScriptInjectionTime toImpl(WebExtension::InjectionT
      case WebExtension::InjectionTime::DocumentStart:
          return WebCore::UserScriptInjectionTime::DocumentStart;
      case WebExtension::InjectionTime::DocumentIdle:
@@ -175348,7 +175589,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..11a77b03fa78b20294b9555e94dabfd9
      case WebExtension::InjectionTime::DocumentEnd:
          return WebCore::UserScriptInjectionTime::DocumentEnd;
      }
-@@ -1390,6 +1863,29 @@ void WebExtensionContext::addInjectedContent(const InjectedContentVector& inject
+@@ -1390,6 +1870,29 @@ void WebExtensionContext::addInjectedContent(const InjectedContentVector& inject
  
      auto& userContentControllers = this->userContentControllers();
  
@@ -175378,7 +175619,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..11a77b03fa78b20294b9555e94dabfd9
      for (auto& injectedContentData : borrow(injectedContents)) {
          HashSet<String> includeMatchPatternsSet;
  
-@@ -1400,7 +1896,7 @@ void WebExtensionContext::addInjectedContent(const InjectedContentVector& inject
+@@ -1400,7 +1903,7 @@ void WebExtensionContext::addInjectedContent(const InjectedContentVector& inject
              // When the include pattern matches all hosts, we can generate a restricted patten here and skip
              // the more expensive calls to matchesPattern() below since we know they will match.
              if (includeMatchPattern->matchesAllHosts()) {
@@ -175387,7 +175628,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..11a77b03fa78b20294b9555e94dabfd9
                  if (!restrictedPattern)
                      continue;
  
-@@ -1420,7 +1916,7 @@ void WebExtensionContext::addInjectedContent(const InjectedContentVector& inject
+@@ -1420,7 +1923,7 @@ void WebExtensionContext::addInjectedContent(const InjectedContentVector& inject
              // In that case we need to use the include pattern scheme and path, but with the granted pattern host.
              RefPtr restrictedPattern = includeMatchPattern.ptr();
              if (includeMatchPattern->matchesPattern(pattern, { WebExtensionMatchPattern::Options::IgnoreSchemes, WebExtensionMatchPattern::Options::IgnorePaths }))
@@ -175396,7 +175637,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..11a77b03fa78b20294b9555e94dabfd9
              if (!restrictedPattern)
                  continue;
  
-@@ -1439,9 +1935,38 @@ void WebExtensionContext::addInjectedContent(const InjectedContentVector& inject
+@@ -1439,9 +1942,38 @@ void WebExtensionContext::addInjectedContent(const InjectedContentVector& inject
  
          auto excludeMatchPatterns = copyToVector(excludeMatchPatternsSet);
  
@@ -175435,7 +175676,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..11a77b03fa78b20294b9555e94dabfd9
          auto styleLevel = injectedContentData.styleLevel;
          auto matchParentFrame = injectedContentData.matchParentFrame;
  
-@@ -1485,6 +2010,31 @@ void WebExtensionContext::addInjectedContent(const InjectedContentVector& inject
+@@ -1485,6 +2017,31 @@ void WebExtensionContext::addInjectedContent(const InjectedContentVector& inject
              }
          }
  
@@ -175467,7 +175708,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..11a77b03fa78b20294b9555e94dabfd9
          for (auto& styleSheetPath : borrow(injectedContentData.styleSheetPaths)) {
              auto styleSheetStringResult = extension->resourceStringForPath(styleSheetPath, WebExtension::CacheResult::Yes);
              if (!styleSheetStringResult) {
-@@ -1523,6 +2073,13 @@ void WebExtensionContext::addInjectedContent(const InjectedContentVector& inject
+@@ -1523,6 +2080,13 @@ void WebExtensionContext::addInjectedContent(const InjectedContentVector& inject
      }
  }
  
@@ -175481,7 +175722,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..11a77b03fa78b20294b9555e94dabfd9
  void WebExtensionContext::addInjectedContent(WebUserContentControllerProxy& userContentController)
  {
      if (!safeToInjectContent())
-@@ -1582,6 +2139,27 @@ void WebExtensionContext::removeInjectedContent()
+@@ -1582,6 +2146,27 @@ void WebExtensionContext::removeInjectedContent()
      m_injectedStyleSheetsPerPatternMap.clear();
  }
  
@@ -175509,7 +175750,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..11a77b03fa78b20294b9555e94dabfd9
  void WebExtensionContext::removeTemporaryInjectedContent(const String& scriptID)
  {
      for (auto& entry : m_temporaryInjectedContentPerTabMap) {
-@@ -1629,8 +2207,16 @@ void WebExtensionContext::removeInjectedContent(const MatchPatternSet& removedMa
+@@ -1629,8 +2214,16 @@ void WebExtensionContext::removeInjectedContent(const MatchPatternSet& removedMa
  
      // If "all hosts" was removed, then we need to add back any individual granted hosts,
      // now that the catch all pattern has been removed.
@@ -175527,7 +175768,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..11a77b03fa78b20294b9555e94dabfd9
  }
  
  void WebExtensionContext::removeInjectedContent(WebExtensionMatchPattern& pattern)
-@@ -1729,6 +2315,29 @@ bool WebExtensionContext::purgeMatchedRulesFromBefore(const WallTime& startTime)
+@@ -1729,6 +2322,29 @@ bool WebExtensionContext::purgeMatchedRulesFromBefore(const WallTime& startTime)
  
  void WebExtensionContext::addDeclarativeNetRequestRules(WebUserContentControllerProxy& controllerProxy)
  {
@@ -175557,7 +175798,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..11a77b03fa78b20294b9555e94dabfd9
      API::ContentRuleListStore::defaultStoreSingleton().lookupContentRuleListFile(declarativeNetRequestContentRuleListFilePath(), uniqueIdentifier().isolatedCopy(), [this, protectedThis = Ref { *this }, controllerProxy = Ref { controllerProxy }](RefPtr<API::ContentRuleList> ruleList, std::error_code) {
          if (!ruleList)
              return;
-@@ -1739,10 +2348,17 @@ void WebExtensionContext::addDeclarativeNetRequestRules(WebUserContentController
+@@ -1739,10 +2355,17 @@ void WebExtensionContext::addDeclarativeNetRequestRules(WebUserContentController
  
          controllerProxy->addContentRuleList(*ruleList, m_baseURL);
      });
@@ -175575,7 +175816,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..11a77b03fa78b20294b9555e94dabfd9
      API::ContentRuleListStore::defaultStoreSingleton().lookupContentRuleListFile(declarativeNetRequestContentRuleListFilePath(), uniqueIdentifier().isolatedCopy(), [this, protectedThis = Ref { *this }](RefPtr<API::ContentRuleList> ruleList, std::error_code) {
          if (!ruleList)
              return;
-@@ -1754,6 +2370,7 @@ void WebExtensionContext::addDeclarativeNetRequestRulesToPrivateUserContentContr
+@@ -1754,6 +2377,7 @@ void WebExtensionContext::addDeclarativeNetRequestRulesToPrivateUserContentContr
          for (Ref controller : extensionController()->allPrivateUserContentControllers())
              controller->addContentRuleList(*ruleList, m_baseURL);
      });
@@ -175583,7 +175824,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..11a77b03fa78b20294b9555e94dabfd9
  }
  
  NODELETE static HashMap<WebExtensionContextIdentifier, WeakRef<WebExtensionContext>>& webExtensionContexts()
-@@ -1773,14 +2390,33 @@ WebExtensionContext::WebExtensionContext()
+@@ -1773,14 +2397,33 @@ WebExtensionContext::WebExtensionContext()
      webExtensionContexts().add(identifier(), *this);
  }
  
@@ -175620,7 +175861,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..11a77b03fa78b20294b9555e94dabfd9
      return *m_privilegedIdentifier;
  }
  
-@@ -1791,25 +2427,175 @@ bool WebExtensionContext::isPrivilegedMessage(IPC::Decoder& message) const
+@@ -1791,25 +2434,175 @@ bool WebExtensionContext::isPrivilegedMessage(IPC::Decoder& message) const
      return m_privilegedIdentifier.value().toUInt64() == message.destinationID();
  }
  
@@ -175798,7 +176039,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..11a77b03fa78b20294b9555e94dabfd9
          inspectorPageIdentifiers(),
          inspectorBackgroundPageIdentifiers(),
  #endif
-@@ -1913,9 +2699,17 @@ void WebExtensionContext::loadBackgroundContent(CompletionHandler<void(RefPtr<AP
+@@ -1913,9 +2706,17 @@ void WebExtensionContext::loadBackgroundContent(CompletionHandler<void(RefPtr<AP
          return;
      }
  
@@ -175819,7 +176060,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..11a77b03fa78b20294b9555e94dabfd9
      });
  }
  
-@@ -2000,6 +2794,9 @@ void WebExtensionContext::wakeUpBackgroundContentIfNecessary(Function<void()>&&
+@@ -2000,6 +2801,9 @@ void WebExtensionContext::wakeUpBackgroundContentIfNecessary(Function<void()>&&
          return;
      }
  
@@ -175829,7 +176070,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..11a77b03fa78b20294b9555e94dabfd9
      scheduleBackgroundContentToUnload();
  
      if (backgroundContentIsLoaded()) {
-@@ -2139,6 +2936,128 @@ Ref<WebExtensionRegisteredScriptsSQLiteStore> WebExtensionContext::registeredCon
+@@ -2139,6 +2943,128 @@ Ref<WebExtensionRegisteredScriptsSQLiteStore> WebExtensionContext::registeredCon
      return *m_registeredContentScriptsStorage;
  }
  
@@ -175958,7 +176199,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..11a77b03fa78b20294b9555e94dabfd9
  void WebExtensionContext::reloadBackgroundContentForTesting()
  {
      ASSERT(isLoaded() && inTestingMode());
-@@ -2247,6 +3166,34 @@ void WebExtensionContext::addTestMessageToQueue(const String& message, const Str
+@@ -2247,6 +3173,34 @@ void WebExtensionContext::addTestMessageToQueue(const String& message, const Str
  
  void WebExtensionContext::sendQueuedTestMessagesIfNeeded(WebExtensionEventListenerType type)
  {
@@ -175993,7 +176234,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..11a77b03fa78b20294b9555e94dabfd9
      switch (type) {
      case WebExtensionEventListenerType::TestOnMessage:
          while (!m_testMessageQueue.isEmpty()) {
-@@ -2273,10 +3220,16 @@ void WebExtensionContext::sendQueuedTestMessagesIfNeeded(WebExtensionEventListen
+@@ -2273,10 +3227,16 @@ void WebExtensionContext::sendQueuedTestMessagesIfNeeded(WebExtensionEventListen
          ASSERT_NOT_REACHED();
          return;
      }
@@ -176010,7 +176251,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..11a77b03fa78b20294b9555e94dabfd9
      switch (type) {
      case WebExtensionEventListenerType::TestOnMessage:
          return m_testMessageListenersCount;
-@@ -2288,6 +3241,7 @@ bool WebExtensionContext::hasTestEventListeners(WebExtensionEventListenerType ty
+@@ -2288,6 +3248,7 @@ bool WebExtensionContext::hasTestEventListeners(WebExtensionEventListenerType ty
      default:
          return false;
      }
@@ -176019,7 +176260,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..11a77b03fa78b20294b9555e94dabfd9
  
  } // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/Extensions/WebExtensionContext.h b/Source/WebKit/UIProcess/Extensions/WebExtensionContext.h
-index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..f082e9a6f54db8417efff9b3922106f33090ad9e 100644
+index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..d1358ec954bc98768e43fe168be088114bf1e617 100644
 --- a/Source/WebKit/UIProcess/Extensions/WebExtensionContext.h
 +++ b/Source/WebKit/UIProcess/Extensions/WebExtensionContext.h
 @@ -42,6 +42,9 @@
@@ -176086,7 +176327,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..f082e9a6f54db8417efff9b3922106f3
  #include "WebKitNavigationPolicyDecision.h"
  #include "WebKitWebExtensionContext.h"
  #include "WebKitWebView.h"
-@@ -151,13 +177,25 @@ namespace PAL {
+@@ -151,13 +177,28 @@ namespace PAL {
  class SessionID;
  }
  
@@ -176101,10 +176342,13 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..f082e9a6f54db8417efff9b3922106f3
  #endif
  
  namespace WebKit {
++#if USE(SUMMIT) && ENABLE(MEDIA_STREAM)
++enum class DesktopCaptureGrantCheck : uint8_t;
++#endif
++
++struct WebExtensionPermissionState;
  
 -#if ENABLE(2022_GLIB_API)
-+struct WebExtensionPermissionState;
-+
 +#if USE(SUMMIT_EXTENSIONS)
 +using WebViewClass = WebPageProxy;
 +using WebViewConfiguration = RefPtr<API::PageConfiguration>;
@@ -176113,7 +176357,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..f082e9a6f54db8417efff9b3922106f3
  using WebViewClass = WebKitWebView;
  using WebViewConfiguration = GRefPtr<WebKitSettings>;
  using NavigationPolicyAction = WebKitNavigationPolicyDecision;
-@@ -178,11 +216,18 @@ struct WebExtensionCookieParameters;
+@@ -178,11 +219,18 @@ struct WebExtensionCookieParameters;
  struct WebExtensionCookieStoreParameters;
  struct WebExtensionMenuItemContextParameters;
  struct WebExtensionMessageTargetParameters;
@@ -176132,7 +176376,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..f082e9a6f54db8417efff9b3922106f3
  class WebExtensionContext : public API::ObjectImpl<API::Object::Type::WebExtensionContext>, public IPC::MessageReceiver, public Identified<WebExtensionContextIdentifier> {
      WTF_MAKE_NONCOPYABLE(WebExtensionContext);
  
-@@ -202,14 +247,18 @@ public:
+@@ -202,14 +250,18 @@ public:
      {
  #if PLATFORM(COCOA)
          return "State.plist"_s;
@@ -176152,7 +176396,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..f082e9a6f54db8417efff9b3922106f3
  #endif
      static bool readLastBaseURLFromState(const String& filePath, URL& outLastBaseURL);
      static bool readDisplayNameFromState(const String& filePath, String& outDisplayName);
-@@ -218,9 +267,9 @@ public:
+@@ -218,9 +270,9 @@ public:
  
      NODELETE static WebExtensionContext* get(WebExtensionContextIdentifier);
  
@@ -176164,7 +176408,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..f082e9a6f54db8417efff9b3922106f3
      explicit WebExtensionContext(WebKitWebExtensionContext*);
  #endif
  
-@@ -270,11 +319,8 @@ public:
+@@ -270,11 +322,8 @@ public:
          bool userGesture { false };
      };
  
@@ -176176,7 +176420,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..f082e9a6f54db8417efff9b3922106f3
      using PortQueuedMessageMap = HashMap<PortWorldPair, Vector<PortQueuedMessage>>;
      using NativePortMap = HashMap<WebExtensionPortChannelIdentifier, Ref<WebExtensionMessagePort>>;
  
-@@ -339,6 +385,23 @@ public:
+@@ -339,6 +388,23 @@ public:
          DeniedPermissionMatchPatternsWereRemoved,
      };
  
@@ -176200,7 +176444,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..f082e9a6f54db8417efff9b3922106f3
      enum class PermissionState : int8_t {
          DeniedExplicitly    = -3,
          DeniedImplicitly    = -2,
-@@ -414,6 +477,16 @@ public:
+@@ -414,6 +480,16 @@ public:
  
      const URL& baseURL() const LIFETIME_BOUND { return m_baseURL; }
      void setBaseURL(URL&&);
@@ -176217,7 +176461,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..f082e9a6f54db8417efff9b3922106f3
  
      bool isURLForThisExtension(const URL&) const;
      bool hasResource(const String& path) const;
-@@ -424,6 +497,39 @@ public:
+@@ -424,6 +500,39 @@ public:
  
      const String& uniqueIdentifier() const LIFETIME_BOUND { return m_uniqueIdentifier; }
      void setUniqueIdentifier(String&&);
@@ -176257,7 +176501,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..f082e9a6f54db8417efff9b3922106f3
  
      RefPtr<WebExtensionLocalization> localization();
  
-@@ -439,6 +545,9 @@ public:
+@@ -439,6 +548,9 @@ public:
      InjectedContentVector injectedContents() const;
      bool hasInjectedContentForURL(const URL&);
      bool hasInjectedContent();
@@ -176267,17 +176511,22 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..f082e9a6f54db8417efff9b3922106f3
      bool safeToInjectContent() const { return isLoaded() && m_safeToInjectContent; }
  
      NODELETE bool hasContentModificationRules();
-@@ -463,6 +572,9 @@ public:
+@@ -463,6 +575,14 @@ public:
  
      bool hasAccessToPrivateData() const { return m_hasAccessToPrivateData; }
      void setHasAccessToPrivateData(bool);
 +#if USE(SUMMIT) && USE(SUMMIT_EXTENSIONS)
 +    bool allowsPrivateExtensionTab() const;
++#if ENABLE(MEDIA_STREAM)
++    void desktopCaptureChooser(const String&, const String&, CompletionHandler<void(std::expected<String, WebExtensionError>&&)>&&);
++    bool selectDesktopCaptureDevices(WebPageProxy&, UserMediaPermissionRequestProxy&, DesktopCaptureGrantCheck);
++    void clearDesktopCaptureRequests(bool privateOnly = false);
++#endif
 +#endif
  
      bool hasAccessToFileURLs() const { return m_hasAccessToFileURLs; }
      void setHasAccessToFileURLs(bool);
-@@ -512,6 +624,159 @@ public:
+@@ -512,6 +632,159 @@ public:
  
      void removePage(WebPageProxy&);
  
@@ -176437,7 +176686,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..f082e9a6f54db8417efff9b3922106f3
      Ref<WebExtensionWindow> getOrCreateWindow(WKWebExtensionWindow *) const;
      RefPtr<WebExtensionWindow> getWindow(WebExtensionWindowIdentifier, std::optional<WebPageProxyIdentifier> = std::nullopt, IgnoreExtensionAccess = IgnoreExtensionAccess::No) const;
      void forgetWindow(WebExtensionWindowIdentifier) const;
-@@ -559,7 +824,15 @@ public:
+@@ -559,7 +832,15 @@ public:
      void didCommitLoadForFrame(WebPageProxyIdentifier, const WebExtensionFrameParameters&, WallTime);
      void didFinishLoadForFrame(WebPageProxyIdentifier, const WebExtensionFrameParameters&, WallTime);
      void didFailLoadForFrame(WebPageProxyIdentifier, const WebExtensionFrameParameters&, WallTime);
@@ -176453,7 +176702,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..f082e9a6f54db8417efff9b3922106f3
      void resourceLoadDidSendRequest(WebPageProxyIdentifier, const ResourceLoadInfo&, const WebCore::ResourceRequest&);
      void resourceLoadDidPerformHTTPRedirection(WebPageProxyIdentifier, const ResourceLoadInfo&, const WebCore::ResourceResponse&, const WebCore::ResourceRequest&);
      void resourceLoadDidReceiveChallenge(WebPageProxyIdentifier, const ResourceLoadInfo&, const WebCore::AuthenticationChallenge&);
-@@ -586,6 +859,39 @@ public:
+@@ -586,6 +867,39 @@ public:
      Ref<WebExtensionAction> getOrCreateAction(WebExtensionWindow*);
      Ref<WebExtensionAction> getOrCreateAction(WebExtensionTab*);
      void performAction(WebExtensionTab*, UserTriggered = UserTriggered::No);
@@ -176493,7 +176742,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..f082e9a6f54db8417efff9b3922106f3
  
  #if ENABLE(WK_WEB_EXTENSIONS_SIDEBAR)
      WebExtensionSidebar& defaultSidebar() LIFETIME_BOUND;
-@@ -610,6 +916,12 @@ public:
+@@ -610,6 +924,12 @@ public:
      const CommandsVector& commands() LIFETIME_BOUND;
      WebExtensionCommand* command(const String& identifier);
      void performCommand(WebExtensionCommand&, UserTriggered = UserTriggered::No);
@@ -176506,7 +176755,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..f082e9a6f54db8417efff9b3922106f3
      void resetCommands();
  
  #if TARGET_OS_IPHONE
-@@ -624,6 +936,18 @@ public:
+@@ -624,6 +944,18 @@ public:
      NSArray *platformMenuItems(const WebExtensionTab&) const;
  
      const MenuItemVector& mainMenuItems() const LIFETIME_BOUND { return m_mainMenuItems; }
@@ -176525,7 +176774,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..f082e9a6f54db8417efff9b3922106f3
      WebExtensionMenuItem* menuItem(const String& identifier) const;
      void performMenuItem(WebExtensionMenuItem&, const WebExtensionMenuItemContextParameters&, UserTriggered = UserTriggered::No);
  
-@@ -657,6 +981,11 @@ public:
+@@ -657,6 +989,11 @@ public:
  #if ENABLE(WK_WEB_EXTENSIONS_OFFSCREEN) && PLATFORM(COCOA)
      WKWebView *offscreenWebView() const LIFETIME_BOUND { return m_offscreenWebView.get(); }
      bool isOffscreenWebView(WKWebView *webView) const { return webView == m_offscreenWebView; }
@@ -176537,7 +176786,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..f082e9a6f54db8417efff9b3922106f3
  #endif
      bool safeToLoadBackgroundContent() const { return m_safeToLoadBackgroundContent; }
  
-@@ -675,16 +1004,24 @@ public:
+@@ -675,16 +1012,24 @@ public:
      void runOpenPanel(WKWebView *, WKOpenPanelParameters *, void (^)(NSArray *));
  #endif
  
@@ -176562,7 +176811,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..f082e9a6f54db8417efff9b3922106f3
      void incrementActionCountForTab(WebExtensionTab&, ssize_t incrementAmount);
  
  #if ENABLE(DNR_ON_RULE_MATCHED_DEBUG)
-@@ -700,7 +1037,7 @@ public:
+@@ -700,7 +1045,7 @@ public:
      std::optional<WebCore::PageIdentifier> backgroundPageIdentifier(WebProcessProxy& destinationProcess) const;
      std::optional<WebCore::PageIdentifier> backgroundPageIdentifierInOwnProcess() const;
  
@@ -176571,7 +176820,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..f082e9a6f54db8417efff9b3922106f3
      Vector<PageIdentifierTuple> inspectorBackgroundPageIdentifiers() const;
      Vector<PageIdentifierTuple> inspectorPageIdentifiers() const;
  #endif
-@@ -720,8 +1057,18 @@ public:
+@@ -720,8 +1065,18 @@ public:
      WebViewConfiguration webViewConfiguration(WebViewPurpose = WebViewPurpose::Any);
  
      WebsiteDataStore* websiteDataStore(std::optional<PAL::SessionID> = std::nullopt) const;
@@ -176590,7 +176839,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..f082e9a6f54db8417efff9b3922106f3
  
      void loadBackgroundContent(CompletionHandler<void(RefPtr<API::Error>)>&&);
  
-@@ -770,11 +1117,18 @@ private:
+@@ -770,11 +1125,18 @@ private:
  #if PLATFORM(COCOA)
      NSDictionary *currentState() const;
      NSDictionary *readStateFromStorage();
@@ -176610,7 +176859,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..f082e9a6f54db8417efff9b3922106f3
  
      void loadStorageAccessLevelsFromStorage();
      void saveStorageAccessLevelsToStorage();
-@@ -783,6 +1137,10 @@ private:
+@@ -783,6 +1145,10 @@ private:
      void moveLocalStorageIfNeeded(const URL& previousBaseURL, CompletionHandler<void()>&&);
      void removeStaleExtensionWebsiteData();
  
@@ -176621,7 +176870,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..f082e9a6f54db8417efff9b3922106f3
      void permissionsDidChange(PermissionNotification, const PermissionsSet&);
      void permissionsDidChange(PermissionNotification, const MatchPatternSet&);
      void temporaryPermissionMatchPatternsDidChange(PermissionNotification, const MatchPatternSet&, WebExtensionTab&);
-@@ -811,6 +1169,11 @@ private:
+@@ -811,6 +1177,11 @@ private:
      void unloadBackgroundWebView();
      void scheduleBackgroundContentToUnload();
      void unloadBackgroundContentIfPossible();
@@ -176633,7 +176882,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..f082e9a6f54db8417efff9b3922106f3
  
      uint64_t beginPendingRuntimeMessageReply();
      void endPendingRuntimeMessageReply(uint64_t identifier);
-@@ -826,6 +1189,7 @@ private:
+@@ -826,6 +1197,7 @@ private:
      void saveBackgroundPageListenersToStorage();
  
      void performTasksAfterBackgroundContentLoads();
@@ -176641,7 +176890,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..f082e9a6f54db8417efff9b3922106f3
  
  #ifdef NDEBUG
      // This is method is a no-op in release builds since it has a performance impact with little benefit to release builds.
-@@ -897,6 +1261,18 @@ private:
+@@ -897,6 +1269,18 @@ private:
      void loadDeclarativeNetRequestRules(CompletionHandler<void(bool)>&&);
      void compileDeclarativeNetRequestRules(NSDictionary *, CompletionHandler<void(bool)>&&);
      void unloadDeclarativeNetRequestState();
@@ -176660,7 +176909,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..f082e9a6f54db8417efff9b3922106f3
      String declarativeNetRequestContentRuleListFilePath();
  
      // Updating user content controllers with new rules.
-@@ -935,6 +1311,15 @@ private:
+@@ -935,6 +1319,15 @@ private:
      Ref<WebExtensionStorageSQLiteStore> syncStorageStore();
  
      void fetchCookies(WebsiteDataStore&, const URL&, const WebExtensionCookieFilterParameters&, CompletionHandler<void(std::expected<Vector<WebExtensionCookieParameters>, WebExtensionError>&&)>&&);
@@ -176676,7 +176925,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..f082e9a6f54db8417efff9b3922106f3
  
      // Action APIs
      bool isActionMessageAllowed(IPC::Decoder&);
-@@ -946,6 +1331,10 @@ private:
+@@ -946,6 +1339,10 @@ private:
      void actionOpenPopup(WebPageProxyIdentifier, std::optional<WebExtensionWindowIdentifier>, std::optional<WebExtensionTabIdentifier>, CompletionHandler<void(std::expected<void, WebExtensionError>&&)>&&);
      void actionGetBadgeText(std::optional<WebExtensionWindowIdentifier>, std::optional<WebExtensionTabIdentifier>, CompletionHandler<void(std::expected<String, WebExtensionError>&&)>&&);
      void actionSetBadgeText(std::optional<WebExtensionWindowIdentifier>, std::optional<WebExtensionTabIdentifier>, const String& text, CompletionHandler<void(std::expected<void, WebExtensionError>&&)>&&);
@@ -176687,7 +176936,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..f082e9a6f54db8417efff9b3922106f3
      void actionGetEnabled(std::optional<WebExtensionWindowIdentifier>, std::optional<WebExtensionTabIdentifier>, CompletionHandler<void(std::expected<bool, WebExtensionError>&&)>&&);
      void actionSetEnabled(std::optional<WebExtensionWindowIdentifier>, std::optional<WebExtensionTabIdentifier>, bool enabled, CompletionHandler<void(std::expected<void, WebExtensionError>&&)>&&);
      void fireActionClickedEventIfNeeded(WebExtensionTab*);
-@@ -978,6 +1367,11 @@ private:
+@@ -978,6 +1375,11 @@ private:
      // Commands APIs
      bool isCommandsMessageAllowed(IPC::Decoder&);
      void commandsGetAll(CompletionHandler<void(Vector<WebExtensionCommandParameters>)>&&);
@@ -176699,7 +176948,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..f082e9a6f54db8417efff9b3922106f3
      void fireCommandEventIfNeeded(const WebExtensionCommand&, WebExtensionTab*);
      void fireCommandChangedEventIfNeeded(const WebExtensionCommand&, const String& oldShortcut);
  
-@@ -988,7 +1382,9 @@ private:
+@@ -988,7 +1390,9 @@ private:
      void cookiesSet(std::optional<PAL::SessionID>, const WebExtensionCookieParameters&, CompletionHandler<void(std::expected<std::optional<WebExtensionCookieParameters>, WebExtensionError>&&)>&&);
      void cookiesRemove(std::optional<PAL::SessionID>, const String& name, IPC::Untrusted<URL>&&, CompletionHandler<void(std::expected<std::optional<WebExtensionCookieParameters>, WebExtensionError>&&)>&&);
      void cookiesGetAllCookieStores(CompletionHandler<void(std::expected<HashMap<PAL::SessionID, Vector<WebExtensionTabIdentifier>>, WebExtensionError>&&)>&&);
@@ -176709,7 +176958,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..f082e9a6f54db8417efff9b3922106f3
  
      // DeclarativeNetRequest APIs
      bool isDeclarativeNetRequestMessageAllowed(IPC::Decoder&);
-@@ -1004,6 +1400,39 @@ private:
+@@ -1004,6 +1408,39 @@ private:
      void declarativeNetRequestUpdateDynamicRules(String&& rulesToAddJSON, Vector<double>&& ruleIDsToDelete, CompletionHandler<void(std::expected<void, WebExtensionError>&&)>&&);
      void declarativeNetRequestGetSessionRules(Vector<double>&& filter, CompletionHandler<void(std::expected<String, WebExtensionError>&&)>&&);
      void declarativeNetRequestUpdateSessionRules(String&& rulesToAddJSON, Vector<double>&& ruleIDsToDelete, CompletionHandler<void(std::expected<void, WebExtensionError>&&)>&&);
@@ -176749,7 +176998,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..f082e9a6f54db8417efff9b3922106f3
  
  #if ENABLE(INSPECTOR_EXTENSIONS)
      // DevTools APIs
-@@ -1019,12 +1448,22 @@ private:
+@@ -1019,12 +1456,22 @@ private:
  
      // Extension APIs
      void extensionIsAllowedIncognitoAccess(CompletionHandler<void(bool)>&&);
@@ -176772,7 +177021,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..f082e9a6f54db8417efff9b3922106f3
      void menusCreate(const WebExtensionMenuItemParameters&, CompletionHandler<void(std::expected<void, WebExtensionError>&&)>&&);
      void menusUpdate(const String& identifier, const WebExtensionMenuItemParameters&, CompletionHandler<void(std::expected<void, WebExtensionError>&&)>&&);
      void menusRemove(const String& identifier, CompletionHandler<void(std::expected<void, WebExtensionError>&&)>&&);
-@@ -1053,9 +1492,18 @@ private:
+@@ -1053,9 +1500,18 @@ private:
  
      // Permissions APIs
      void permissionsGetAll(CompletionHandler<void(Vector<String>&& permissions, Vector<String>&& origins)>&&);
@@ -176791,7 +177040,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..f082e9a6f54db8417efff9b3922106f3
      void firePermissionsEventListenerIfNecessary(WebExtensionEventListenerType, const PermissionsSet&, const MatchPatternSet&);
  
      // Port APIs
-@@ -1065,7 +1513,7 @@ private:
+@@ -1065,7 +1521,7 @@ private:
      void disconnectPortsForPage(WebPageProxy&);
      void addPorts(WebExtensionContentWorldType sourceContentWorldType, WebExtensionContentWorldType targetContentWorldType, WebExtensionPortChannelIdentifier, HashCountedSet<WebPageProxyIdentifier>&&);
      void removePort(WebExtensionContentWorldType sourceContentWorldType, WebExtensionContentWorldType targetContentWorldType, WebExtensionPortChannelIdentifier, WebPageProxyIdentifier);
@@ -176800,7 +177049,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..f082e9a6f54db8417efff9b3922106f3
      void removeNativePort(WebExtensionMessagePort&);
      unsigned openPortCount(WebExtensionContentWorldType, WebExtensionPortChannelIdentifier);
      bool isPortConnected(WebExtensionContentWorldType sourceContentWorldType, WebExtensionContentWorldType targetContentWorldType, WebExtensionPortChannelIdentifier);
-@@ -1074,13 +1522,27 @@ private:
+@@ -1074,13 +1530,27 @@ private:
      void firePortMessageEventsIfNeeded(WebExtensionContentWorldType sourceContentWorldType, WebExtensionContentWorldType targetContentWorldType, std::optional<WebPageProxyIdentifier>, WebExtensionPortChannelIdentifier, const WebExtensionMessage&, bool userGesture);
      void fireQueuedPortMessageEventsIfNeeded(WebExtensionContentWorldType, WebExtensionPortChannelIdentifier);
      void sendQueuedNativePortMessagesIfNeeded(WebExtensionPortChannelIdentifier);
@@ -176829,7 +177078,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..f082e9a6f54db8417efff9b3922106f3
      void runtimeConnect(const String& extensionID, WebExtensionPortChannelIdentifier, const String& name, const WebExtensionMessageSenderParameters&, bool userGesture, CompletionHandler<void(std::expected<void, WebExtensionError>&&)>&&);
      void runtimeSendNativeMessage(const String& applicationID, const String& messageJSON, CompletionHandler<void(std::expected<String, WebExtensionError>&&)>&&);
      void runtimeConnectNative(String&& applicationID, WebExtensionPortChannelIdentifier, WebPageProxyIdentifier, CompletionHandler<void(std::expected<void, WebExtensionError>&&)>&&);
-@@ -1094,11 +1556,38 @@ private:
+@@ -1094,11 +1564,38 @@ private:
      void scriptingExecuteScript(const WebExtensionScriptInjectionParameters&, bool userGesture, CompletionHandler<void(std::expected<Vector<WebExtensionScriptInjectionResultParameters>, WebExtensionError>&&)>&&);
      void scriptingInsertCSS(const WebExtensionScriptInjectionParameters&, CompletionHandler<void(std::expected<void, WebExtensionError>&&)>&&);
      void scriptingRemoveCSS(const WebExtensionScriptInjectionParameters&, CompletionHandler<void(std::expected<void, WebExtensionError>&&)>&&);
@@ -176868,7 +177117,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..f082e9a6f54db8417efff9b3922106f3
  
      // Sidebar APIs
  #if ENABLE(WK_WEB_EXTENSIONS_SIDEBAR)
-@@ -1132,6 +1621,10 @@ private:
+@@ -1132,6 +1629,10 @@ private:
      void tabsCreate(std::optional<WebPageProxyIdentifier>, const WebExtensionTabParameters&, CompletionHandler<void(std::expected<std::optional<WebExtensionTabParameters>, WebExtensionError>&&)>&&);
      void tabsUpdate(WebPageProxyIdentifier, std::optional<WebExtensionTabIdentifier>, const WebExtensionTabParameters&, CompletionHandler<void(std::expected<std::optional<WebExtensionTabParameters>, WebExtensionError>&&)>&&);
      void tabsDuplicate(WebExtensionTabIdentifier, const WebExtensionTabParameters&, CompletionHandler<void(std::expected<std::optional<WebExtensionTabParameters>, WebExtensionError>&&)>&&);
@@ -176879,7 +177128,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..f082e9a6f54db8417efff9b3922106f3
      void tabsGet(WebExtensionTabIdentifier, CompletionHandler<void(std::expected<std::optional<WebExtensionTabParameters>, WebExtensionError>&&)>&&);
      void tabsGetCurrent(WebPageProxyIdentifier, CompletionHandler<void(std::expected<std::optional<WebExtensionTabParameters>, WebExtensionError>&&)>&&);
      void tabsQuery(WebPageProxyIdentifier, const WebExtensionTabQueryParameters&, CompletionHandler<void(std::expected<Vector<WebExtensionTabParameters>, WebExtensionError>&&)>&&);
-@@ -1147,6 +1640,9 @@ private:
+@@ -1147,6 +1648,9 @@ private:
      void tabsSetZoom(WebPageProxyIdentifier, std::optional<WebExtensionTabIdentifier>, double, CompletionHandler<void(std::expected<void, WebExtensionError>&&)>&&);
      void tabsMove(Vector<WebExtensionTabIdentifier>, std::optional<WebExtensionWindowIdentifier>, double, CompletionHandler<void(std::expected<Vector<WebExtensionTabParameters>, WebExtensionError>&&)>&&);
      void tabsRemove(Vector<WebExtensionTabIdentifier>, CompletionHandler<void(std::expected<void, WebExtensionError>&&)>&&);
@@ -176889,7 +177138,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..f082e9a6f54db8417efff9b3922106f3
      void tabsExecuteScript(WebPageProxyIdentifier, std::optional<WebExtensionTabIdentifier>, const WebExtensionScriptInjectionParameters&, bool userGesture, CompletionHandler<void(std::expected<Vector<WebExtensionScriptInjectionResultParameters>, WebExtensionError>&&)>&&);
      void tabsInsertCSS(WebPageProxyIdentifier, std::optional<WebExtensionTabIdentifier>, const WebExtensionScriptInjectionParameters&, CompletionHandler<void(std::expected<void, WebExtensionError>&&)>&&);
      void tabsRemoveCSS(WebPageProxyIdentifier, std::optional<WebExtensionTabIdentifier>, const WebExtensionScriptInjectionParameters&, CompletionHandler<void(std::expected<void, WebExtensionError>&&)>&&);
-@@ -1164,11 +1660,19 @@ private:
+@@ -1164,11 +1668,19 @@ private:
      bool isWebNavigationMessageAllowed(IPC::Decoder&);
      void webNavigationGetFrame(WebExtensionTabIdentifier, WebExtensionFrameIdentifier, CompletionHandler<void(std::expected<std::optional<WebExtensionFrameParameters>, WebExtensionError>&&)>&&);
      void webNavigationGetAllFrames(WebExtensionTabIdentifier, CompletionHandler<void(std::expected<Vector<WebExtensionFrameParameters>, WebExtensionError>&&)>&&);
@@ -176909,7 +177158,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..f082e9a6f54db8417efff9b3922106f3
      void windowsGet(WebPageProxyIdentifier, WebExtensionWindowIdentifier, OptionSet<WindowTypeFilter>, PopulateTabs, CompletionHandler<void(std::expected<WebExtensionWindowParameters, WebExtensionError>&&)>&&);
      void windowsGetLastFocused(OptionSet<WindowTypeFilter>, PopulateTabs, CompletionHandler<void(std::expected<WebExtensionWindowParameters, WebExtensionError>&&)>&&);
      void windowsGetAll(OptionSet<WindowTypeFilter>, PopulateTabs, CompletionHandler<void(std::expected<Vector<WebExtensionWindowParameters>, WebExtensionError>&&)>&&);
-@@ -1177,8 +1681,28 @@ private:
+@@ -1177,8 +1689,28 @@ private:
      void fireWindowsEventIfNeeded(WebExtensionEventListenerType, std::optional<WebExtensionWindowParameters>);
  
      // webRequest support.
@@ -176938,7 +177187,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..f082e9a6f54db8417efff9b3922106f3
  
      // IPC::MessageReceiver.
      void didReceiveMessage(IPC::Connection&, IPC::Decoder&) override;
-@@ -1189,12 +1713,73 @@ private:
+@@ -1189,12 +1721,73 @@ private:
  
      mutable Markable<WebExtensionContextIdentifier> m_privilegedIdentifier;
  
@@ -177013,7 +177262,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..f082e9a6f54db8417efff9b3922106f3
  #endif
      Vector<Ref<API::Error>> m_errors;
  
-@@ -1202,6 +1787,9 @@ private:
+@@ -1202,6 +1795,9 @@ private:
      WeakPtr<WebExtensionController> m_extensionController;
  
      URL m_baseURL;
@@ -177023,7 +177272,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..f082e9a6f54db8417efff9b3922106f3
      String m_uniqueIdentifier = WTF::UUID::createVersion4().toString();
      bool m_customUniqueIdentifier { false };
  
-@@ -1213,6 +1801,15 @@ private:
+@@ -1213,6 +1809,15 @@ private:
  
      RefPtr<API::ContentWorld> m_contentScriptWorld;
  
@@ -177039,7 +177288,38 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..f082e9a6f54db8417efff9b3922106f3
      PermissionsMap m_grantedPermissions;
      PermissionsMap m_deniedPermissions;
  
-@@ -1240,6 +1837,17 @@ private:
+@@ -1233,6 +1838,30 @@ private:
+     uint64_t m_lastRuntimeMessageReplyIdentifier { 0 };
+ 
+     bool m_requestedOptionalAccessToAllHosts { false };
++#if USE(SUMMIT) && USE(SUMMIT_EXTENSIONS) && ENABLE(MEDIA_STREAM)
++    struct DesktopCaptureConsumer {
++        PAL::SessionID session;
++        std::optional<WebPageProxyIdentifier> targetTab;
++        Markable<WTF::UUID> targetDocument;
++        WebCore::SecurityOriginData origin;
++    };
++    struct DesktopCapturePicker {
++        bool involvesPrivateBrowsing { false };
++        Function<void()> dismiss;
++    };
++    struct DesktopCaptureGrant {
++        DesktopCaptureConsumer consumer;
++        bool involvesPrivateBrowsing;
++        String device;
++        bool audio;
++        MonotonicTime expires;
++    };
++    HashMap<WTF::UUID, DesktopCapturePicker> m_desktopCapturePickers;
++    HashMap<WTF::UUID, DesktopCaptureGrant> m_desktopCaptureGrants;
++    WeakHashSet<WebPageProxy> m_desktopCapturePages;
++    Markable<WTF::UUID> m_desktopCaptureGroup;
++    Markable<WTF::UUID> m_privateDesktopCaptureGroup;
++#endif
+     bool m_hasAccessToPrivateData { false };
+     bool m_hasAccessToFileURLs { false };
+ 
+@@ -1240,6 +1869,17 @@ private:
      EventListenerTypeCountedSet m_backgroundContentEventListeners;
      EventListenerTypeFrameMap m_eventListenerFrames;
  
@@ -177057,7 +177337,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..f082e9a6f54db8417efff9b3922106f3
      bool m_shouldFireStartupEvent { false };
      InstallReason m_installReason { InstallReason::None };
      String m_previousVersion;
-@@ -1259,9 +1867,19 @@ private:
+@@ -1259,9 +1899,19 @@ private:
  #endif
  
      const RetainPtr<_WKWebExtensionContextDelegate> m_delegate;
@@ -177078,7 +177358,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..f082e9a6f54db8417efff9b3922106f3
  #endif
      Variant<std::monostate, Ref<ProcessThrottlerActivity>, Ref<ProcessActivityGroup>> m_backgroundWebViewActivity;
      RefPtr<API::Error> m_backgroundContentLoadError;
-@@ -1270,6 +1888,23 @@ private:
+@@ -1270,6 +1920,23 @@ private:
  
      std::unique_ptr<RunLoop::Timer> m_unloadBackgroundWebViewTimer;
      MonotonicTime m_lastBackgroundPortActivityTime;
@@ -177102,7 +177382,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..f082e9a6f54db8417efff9b3922106f3
      MonotonicTime m_backgroundContentLoadStartTime;
      bool m_backgroundContentIsLoaded { false };
      bool m_backgroundContentHasLoadedOnce { false };
-@@ -1284,6 +1919,7 @@ private:
+@@ -1284,6 +1951,7 @@ private:
      HashMap<Ref<WebExtensionMatchPattern>, UserScriptVector> m_injectedScriptsPerPatternMap;
      HashMap<Ref<WebExtensionMatchPattern>, UserStyleSheetVector> m_injectedStyleSheetsPerPatternMap;
  
@@ -177110,7 +177390,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..f082e9a6f54db8417efff9b3922106f3
      HashMap<String, Ref<WebExtensionDynamicScripts::WebExtensionRegisteredScript>> m_registeredScriptsMap;
      RefPtr<WebExtensionRegisteredScriptsSQLiteStore> m_registeredContentScriptsStorage;
  
-@@ -1294,21 +1930,44 @@ private:
+@@ -1294,21 +1962,44 @@ private:
      WeakHashMap<WebExtensionWindow, Ref<WebExtensionAction>> m_actionWindowMap;
      WeakHashMap<WebExtensionTab, Ref<WebExtensionAction>> m_actionTabMap;
      RefPtr<WebExtensionAction> m_defaultAction;
@@ -177156,7 +177436,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..f082e9a6f54db8417efff9b3922106f3
      mutable WindowIdentifierVector m_windowOrderVector;
      mutable std::optional<WebExtensionWindowIdentifier> m_focusedWindowIdentifier;
  
-@@ -1324,6 +1983,30 @@ private:
+@@ -1324,6 +2015,30 @@ private:
      bool m_populatedCommands { false };
  
      String m_declarativeNetRequestContentRuleListFilePath;
@@ -177187,7 +177467,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..f082e9a6f54db8417efff9b3922106f3
      DeclarativeNetRequestMatchedRuleVector m_matchedRules;
      RefPtr<WebExtensionDeclarativeNetRequestSQLiteStore> m_declarativeNetRequestDynamicRulesStore;
      RefPtr<WebExtensionDeclarativeNetRequestSQLiteStore> m_declarativeNetRequestSessionRulesStore;
-@@ -1331,6 +2014,9 @@ private:
+@@ -1331,6 +2046,9 @@ private:
      HashSet<double> m_sessionRulesIDs;
      HashSet<double> m_dynamicRulesIDs;
  
@@ -177197,7 +177477,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..f082e9a6f54db8417efff9b3922106f3
      MenuItemMap m_menuItems;
      MenuItemVector m_mainMenuItems;
  
-@@ -1353,9 +2039,11 @@ private:
+@@ -1353,9 +2071,11 @@ private:
          String argument;
      };
  
@@ -177492,6 +177772,199 @@ index 63495b4c6e0c9ca40a657c98af65b7bd4be8657e..202eb421597b9bface6e26c141c6ac26
  
      // Windows APIs
      [Validator=isLoadedAndPrivilegedMessage] WindowsCreate(WebKit::WebExtensionWindowParameters creationParameters) -> (std::expected<std::optional<WebKit::WebExtensionWindowParameters>, WebKit::WebExtensionError> result)
+diff --git a/Source/WebKit/UIProcess/Extensions/WebExtensionContextDesktopCapture.cpp b/Source/WebKit/UIProcess/Extensions/WebExtensionContextDesktopCapture.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..4e8484956dffb37e57eca2707c4ebd67a6ffd1ee
+--- /dev/null
++++ b/Source/WebKit/UIProcess/Extensions/WebExtensionContextDesktopCapture.cpp
+@@ -0,0 +1,187 @@
++/* Copyright (C) 2026 Summit contributors. SPDX-License-Identifier: BSD-2-Clause */
++#include "config.h"
++
++#if ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT) && USE(SUMMIT_EXTENSIONS) && ENABLE(MEDIA_STREAM)
++
++#include "APIPageConfiguration.h"
++#include "APIUIClient.h"
++#include "UserMediaPermissionRequestProxy.h"
++#include "WebExtensionContext.h"
++#include "WebExtensionControllerConfiguration.h"
++#include "WebExtensionTab.h"
++#include "WebExtensionUtilities.h"
++#include "WebExtensionWindow.h"
++#include "WebPageMessages.h"
++#include "WebProcessProxy.h"
++#include <WebCore/SecurityOrigin.h>
++#include <wtf/text/MakeString.h>
++
++namespace WebKit {
++
++void WebExtensionContext::desktopCaptureChooser(const String& method, const String& argumentsJSON, CompletionHandler<void(std::expected<String, WebExtensionError>&&)>&& completion)
++{
++    RefPtr value = JSON::Value::parseJSON(argumentsJSON);
++    RefPtr details = value ? value->asObject() : nullptr;
++    auto key = details ? WTF::UUID::parseVersion4(details->getString("request"_s)) : std::nullopt;
++    if (!key || !isLoaded()) {
++        completion(toWebExtensionError("desktopCapture"_s, nullString(), "invalid chooser request"_s));
++        return;
++    }
++    if (method == "desktopCapture.cancel"_s) {
++        if (auto picker = m_desktopCapturePickers.take(*key); picker.dismiss)
++            picker.dismiss();
++        completion(emptyString());
++        return;
++    }
++    RefPtr sources = details->getArray("sources"_s);
++    if (!sources || !hasPermission("desktopCapture"_s) || m_desktopCapturePickers.contains(*key)) {
++        completion(toWebExtensionError("desktopCapture.chooseDesktopMedia()"_s, nullString(), "the request is unavailable"_s));
++        return;
++    }
++    bool screens = false, windows = false, audio = false;
++    for (auto& item : *sources) {
++        auto source = item->asString();
++        screens |= source == "screen"_s;
++        windows |= source == "window"_s;
++        audio |= source == "audio"_s;
++    }
++    RefPtr window = frontmostWindow();
++    RefPtr tab = window ? window->activeTab() : nullptr;
++    DesktopCaptureConsumer consumer { extensionController()->configuration().defaultWebsiteDataStore().sessionID(), std::nullopt, { }, WebCore::SecurityOriginData::fromURL(baseURL()) };
++    String requester = consumer.origin.toString();
++    if (details->getValue("targetTabId"_s)) {
++        auto number = details->getDouble("targetTabId"_s);
++        auto id = number ? toWebExtensionTabIdentifier(*number) : std::nullopt;
++        tab = isValid(id) ? getTab(*id) : nullptr;
++        RefPtr page = tab ? tab->nativePage() : nullptr;
++        RefPtr frame = page ? page->mainFrame() : nullptr;
++        if (!frame || !frame->committedDocumentIdentifier() || !frame->url().protocolIsInHTTPFamily()
++            || frame->documentSecurityOriginData() != WebCore::SecurityOriginData::fromURL(frame->url())
++            || !WebCore::SecurityOrigin::create(frame->url())->isPotentiallyTrustworthy()) {
++            completion(toWebExtensionError("desktopCapture.chooseDesktopMedia()"_s, "targetTab"_s, "a tab with a secure origin is required"_s));
++            return;
++        }
++        consumer.session = page->sessionID();
++        consumer.targetTab = page->identifier();
++        consumer.targetDocument = frame->committedDocumentIdentifier();
++        consumer.origin = frame->documentSecurityOriginData();
++        requester = makeString(requester, " (for "_s, consumer.origin.toString(), ')');
++    }
++    RefPtr anchor = tab ? tab->nativePage() : nullptr;
++    if (!anchor || anchor->isClosed() || (!screens && !windows) || (anchor->sessionID().isEphemeral() && !hasAccessToPrivateData())) {
++        completion(toWebExtensionError("desktopCapture.chooseDesktopMedia()"_s, nullString(), "no matching picker is available"_s));
++        return;
++    }
++    auto now = MonotonicTime::now();
++    m_desktopCaptureGrants.removeIf([&](auto& entry) { return now >= entry.value.expires; });
++    bool involvesPrivateBrowsing = anchor->sessionID().isEphemeral() || consumer.session.isEphemeral();
++    m_desktopCapturePickers.add(*key, DesktopCapturePicker { involvesPrivateBrowsing, { } });
++    auto dismiss = anchor->chooseExtensionDesktopMedia(requester, screens, windows, audio,
++        [weakThis = WeakPtr { *this }, key = *key, consumer = WTF::move(consumer), audio, involvesPrivateBrowsing, completion = WTF::move(completion)](String device, bool shareAudio) mutable {
++            RefPtr context = weakThis.get();
++            Ref reply = JSON::Object::create();
++            if (context && context->m_desktopCapturePickers.remove(key) && !device.isEmpty() && context->isLoaded()
++                && context->hasPermission("desktopCapture"_s) && (!involvesPrivateBrowsing || context->hasAccessToPrivateData())) {
++                auto token = WTF::UUID::createVersion4();
++                reply->setString("streamId"_s, token.toString());
++                reply->setBoolean("audio"_s, audio && shareAudio);
++                context->m_desktopCaptureGrants.add(token, DesktopCaptureGrant { WTF::move(consumer), involvesPrivateBrowsing, WTF::move(device), audio && shareAudio, MonotonicTime::now() + 10_s });
++            }
++            completion(reply->toJSONString());
++        });
++    if (auto found = m_desktopCapturePickers.find(*key); found != m_desktopCapturePickers.end())
++        found->value.dismiss = WTF::move(dismiss);
++}
++
++void WebExtensionContext::clearDesktopCaptureRequests(bool privateOnly)
++{
++    Vector<Function<void()>> dismissals;
++    m_desktopCapturePickers.removeIf([&](auto& entry) {
++        if (privateOnly && !entry.value.involvesPrivateBrowsing)
++            return false;
++        if (entry.value.dismiss)
++            dismissals.append(WTF::move(entry.value.dismiss));
++        return true;
++    });
++    m_desktopCaptureGrants.removeIf([&](auto& entry) { return !privateOnly || entry.value.involvesPrivateBrowsing; });
++    // A target tab can outlive its extension. Stop that extension's pending
++    // and active sources in each receiving process, including cloned tracks.
++    for (auto& page : m_desktopCapturePages) {
++        page.forEachWebContentProcess([&](auto& process, auto pageID) {
++            if (!privateOnly && m_desktopCaptureGroup)
++                process.send(Messages::WebPage::RevokeExtensionDesktopCaptures(*m_desktopCaptureGroup), pageID);
++            if (m_privateDesktopCaptureGroup)
++                process.send(Messages::WebPage::RevokeExtensionDesktopCaptures(*m_privateDesktopCaptureGroup), pageID);
++        });
++    }
++    m_privateDesktopCaptureGroup = { };
++    if (!privateOnly) {
++        m_desktopCaptureGroup = { };
++        m_desktopCapturePages.clear();
++    }
++    for (auto& dismiss : dismissals)
++        dismiss();
++}
++
++bool WebExtensionContext::selectDesktopCaptureDevices(WebPageProxy& page, UserMediaPermissionRequestProxy& request, DesktopCaptureGrantCheck check)
++{
++    auto token = request.userRequest().desktopCaptureToken;
++    if (!token || !request.requiresDisplayCapture() || !isLoaded() || !hasPermission("desktopCapture"_s))
++        return false;
++    auto found = m_desktopCaptureGrants.find(*token);
++    if (found == m_desktopCaptureGrants.end())
++        return false;
++    auto& grant = found->value;
++    auto& consumer = grant.consumer;
++    RefPtr frame = WebFrameProxy::webFrame(request.frameID());
++    RefPtr mainFrame = page.mainFrame();
++    auto document = request.frameInfo().documentID;
++    if (!frame || !mainFrame || !document || frame->page() != &page || frame->process().coreProcessIdentifier() != document->processIdentifier()
++        || frame->committedDocumentIdentifier() != document->object() || frame->documentSecurityOriginData() != consumer.origin
++        || request.userMediaDocumentSecurityOrigin().data() != consumer.origin || page.sessionID() != consumer.session
++        || (grant.involvesPrivateBrowsing && !hasAccessToPrivateData()) || MonotonicTime::now() >= grant.expires)
++        return false;
++    if (consumer.targetTab) {
++        if (page.identifier() != *consumer.targetTab || mainFrame->committedDocumentIdentifier() != consumer.targetDocument
++            || mainFrame->documentSecurityOriginData() != consumer.origin || !getTab(page.identifier()))
++            return false;
++    } else if (!isURLForThisExtension(page.configuration().requiredWebExtensionBaseURL()) || mainFrame->documentSecurityOriginData() != consumer.origin)
++        return false;
++
++    if (request.requiresDisplayCaptureWithAudio() && !grant.audio)
++        return false;
++    if (check == DesktopCaptureGrantCheck::Consumer)
++        return true;
++
++    auto& eligible = request.eligibleVideoDevices();
++    auto selected = eligible.findIf([&](auto& device) {
++        auto type = device.type();
++        return (type == WebCore::CaptureDevice::DeviceType::Screen || type == WebCore::CaptureDevice::DeviceType::Window) && device.persistentId() == grant.device;
++    });
++    if (selected == notFound)
++        return false;
++    Vector<WebCore::CaptureDevice> selectedAudio;
++    if (request.requiresDisplayCaptureWithAudio()) {
++        auto audio = request.audioDevice();
++        if (audio.type() != WebCore::CaptureDevice::DeviceType::SystemAudio)
++            return false;
++        selectedAudio.append(WTF::move(audio));
++    }
++    request.setEligibleVideoDevices({ eligible[selected] });
++    request.setEligibleAudioDevices(WTF::move(selectedAudio));
++    if (check == DesktopCaptureGrantCheck::Consume) {
++        if (!request.userMediaID())
++            return false;
++        auto& group = grant.involvesPrivateBrowsing ? m_privateDesktopCaptureGroup : m_desktopCaptureGroup;
++        if (!group)
++            group = WTF::UUID::createVersion4();
++        m_desktopCapturePages.add(page);
++        page.sendToProcessContainingFrame(request.frameID(), Messages::WebPage::PrepareExtensionDesktopCapture(*request.userMediaID(), *token, *group));
++        m_desktopCaptureGrants.remove(found);
++    }
++    return true;
++}
++
++} // namespace WebKit
++
++#endif
 diff --git a/Source/WebKit/UIProcess/Extensions/WebExtensionContextWebRequest.cpp b/Source/WebKit/UIProcess/Extensions/WebExtensionContextWebRequest.cpp
 new file mode 100644
 index 0000000000000000000000000000000000000000..05b18e13c23940cd1950f2babdfd6df634ed86d2
@@ -198518,10 +198991,10 @@ index 0000000000000000000000000000000000000000..4ad7d1e347fe5929608b61472eb72fbb
 +#endif // ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
 diff --git a/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextBrowserCommandsHaiku.cpp b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextBrowserCommandsHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..285979313e28b50bd41eb11aa27a89659b17754e
+index 0000000000000000000000000000000000000000..748955d936cc7128605b9054c70563ef636b6055
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextBrowserCommandsHaiku.cpp
-@@ -0,0 +1,1551 @@
+@@ -0,0 +1,1557 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#include "config.h"
@@ -198684,6 +199157,12 @@ index 0000000000000000000000000000000000000000..285979313e28b50bd41eb11aa27a8965
 +
 +void WebExtensionContext::sidebarActionHaiku(const String& requestedMethod, const String& argumentsJSON, CompletionHandler<void(std::expected<String, WebExtensionError>&&)>&& completion)
 +{
++#if USE(SUMMIT) && ENABLE(MEDIA_STREAM)
++    if (requestedMethod == "desktopCapture.choose"_s || requestedMethod == "desktopCapture.cancel"_s) {
++        desktopCaptureChooser(requestedMethod, argumentsJSON, WTF::move(completion));
++        return;
++    }
++#endif
 +    // tabs.group(), tabs.ungroup() and tabGroups share this message (WebExtensionContext.h).
 +    if (requestedMethod.startsWith("tabGroups."_s)) {
 +        tabGroupsHaiku(requestedMethod.substring(10), argumentsJSON, WTF::move(completion));
@@ -201732,10 +202211,10 @@ index 0000000000000000000000000000000000000000..71cfd8c1e74bcec7635ec5f99190deea
 +#endif
 diff --git a/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextPermissionsHaiku.cpp b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextPermissionsHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..1903b396b4c93b7e6309fd515b9b9754fac26024
+index 0000000000000000000000000000000000000000..495ffc8df7eb912c37aa630c23831ad1ea5862c6
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextPermissionsHaiku.cpp
-@@ -0,0 +1,294 @@
+@@ -0,0 +1,298 @@
 +/*
 + * Copyright (C) 2022-2025 Apple Inc. All rights reserved.
 + *
@@ -201863,6 +202342,10 @@ index 0000000000000000000000000000000000000000..1903b396b4c93b7e6309fd515b9b9754
 +    if (permissions.isEmpty() || notification == PermissionNotification::None)
 +        return;
 +#if USE(SUMMIT)
++#if ENABLE(MEDIA_STREAM)
++    if (isLoaded() && permissions.contains("desktopCapture"_s) && !hasPermission("desktopCapture"_s))
++        clearDesktopCaptureRequests();
++#endif
 +    if (isLoaded() && permissions.contains("userScripts"_s) && !hasPermission("userScripts"_s)) {
 +        auto ids = copyToVector(m_registeredScriptsMap.keys());
 +        for (auto& id : ids) {
@@ -217416,10 +217899,114 @@ index aeff773399eb6ed56fe909abb800dcb7b1d8bb4f..635c3cf18daf6b8ab495dc82c2e98c9f
      static bool spellingUIIsShowing();
      static void toggleSpellingUIIsShowing();
 diff --git a/Source/WebKit/UIProcess/UserMediaPermissionRequestManagerProxy.cpp b/Source/WebKit/UIProcess/UserMediaPermissionRequestManagerProxy.cpp
-index 53d6cf23896918c4d1fac32d3365c83a1c36aa04..af7ad6272175845b77ef4a16aedda4920ef6a8c0 100644
+index 53d6cf23896918c4d1fac32d3365c83a1c36aa04..869e6c6320d7b7a52cdca1f2587cabc294de96c7 100644
 --- a/Source/WebKit/UIProcess/UserMediaPermissionRequestManagerProxy.cpp
 +++ b/Source/WebKit/UIProcess/UserMediaPermissionRequestManagerProxy.cpp
-@@ -779,7 +779,7 @@ void UserMediaPermissionRequestManagerProxy::processUserMediaPermissionRequest()
+@@ -19,6 +19,10 @@
+ 
+ #include "config.h"
+ #include "UserMediaPermissionRequestManagerProxy.h"
++#if ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT) && USE(SUMMIT_EXTENSIONS) && ENABLE(MEDIA_STREAM)
++#include "WebExtensionContext.h"
++#include "WebExtensionController.h"
++#endif
+ 
+ #include "APIPageConfiguration.h"
+ #include "APISecurityOrigin.h"
+@@ -304,6 +308,9 @@ void UserMediaPermissionRequestManagerProxy::denyRequest(UserMediaPermissionRequ
+     shouldCacheResult = !page->didLoadWebArchive();
+ #endif
+ 
++#if USE(SUMMIT) && ENABLE(MEDIA_STREAM)
++    shouldCacheResult &= !request.usesDesktopCaptureToken();
++#endif
+     if (reason == UserMediaPermissionRequestProxy::UserMediaAccessDenialReason::PermissionDenied && shouldCacheResult)
+         m_deniedRequests.append(DeniedRequest { request.mainFrameID(), request.userMediaDocumentSecurityOrigin(), request.topLevelDocumentSecurityOrigin(), request.requiresAudioCapture(), request.requiresVideoCapture(), request.requiresDisplayCapture() });
+ 
+@@ -323,6 +330,25 @@ void UserMediaPermissionRequestManagerProxy::denyRequest(UserMediaPermissionRequ
+     processNextUserMediaRequestIfNeeded();
+ }
+ 
++#if USE(SUMMIT) && ENABLE(MEDIA_STREAM)
++static bool selectExtensionDesktopSource(WebPageProxy& page, UserMediaPermissionRequestProxy& request, DesktopCaptureGrantCheck check)
++{
++#if ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
++    if (RefPtr controller = page.webExtensionController()) {
++        for (Ref context : controller->extensionContexts()) {
++            if (context->selectDesktopCaptureDevices(page, request, check))
++                return true;
++        }
++    }
++#else
++    UNUSED_PARAM(page);
++    UNUSED_PARAM(request);
++    UNUSED_PARAM(check);
++#endif
++    return false;
++}
++#endif
++
+ void UserMediaPermissionRequestManagerProxy::grantRequest(UserMediaPermissionRequestProxy& request)
+ {
+     RefPtr page = m_page.get();
+@@ -373,7 +399,10 @@ static bool doesPageNeedTCCD(const WebPageProxy& page)
+ void UserMediaPermissionRequestManagerProxy::finishGrantingRequest(UserMediaPermissionRequestProxy& request)
+ {
+     ALWAYS_LOG(LOGIDENTIFIER, request.userMediaID() ? request.userMediaID()->toUInt64() : 0);
+-    updateStoredRequests(request);
++#if USE(SUMMIT)
++    if (!request.usesDesktopCaptureToken())
++#endif
++        updateStoredRequests(request);
+ 
+     if (!UserMediaProcessManager::singleton().willCreateMediaStream(*this, request)) {
+         denyRequest(request, UserMediaPermissionRequestProxy::UserMediaAccessDenialReason::OtherFailure, "Unable to extend sandbox."_s);
+@@ -395,6 +424,12 @@ void UserMediaPermissionRequestManagerProxy::finishGrantingRequest(UserMediaPerm
+         if (!page)
+             return;
+ 
++#if USE(SUMMIT)
++        if (request->usesDesktopCaptureToken() && !selectExtensionDesktopSource(*page, request.get(), DesktopCaptureGrantCheck::Consume)) {
++            protectedThis->denyRequest(request.get(), UserMediaPermissionRequestProxy::UserMediaAccessDenialReason::PermissionDenied);
++            return;
++        }
++#endif
+         RefPtr frame = WebFrameProxy::webFrame(request->frameID());
+         if (!frame)
+             return;
+@@ -648,7 +683,11 @@ void UserMediaPermissionRequestManagerProxy::requestUserMediaPermissionForFrame(
+ 
+     Ref request = UserMediaPermissionRequestProxy::create(*this, userMediaID, page->mainFrame()->frameID(), WTF::move(frameInfo), WTF::move(userMediaDocumentOrigin), WTF::move(topLevelDocumentOrigin), { }, { }, WTF::move(userRequest));
+     if (m_currentUserMediaRequest) {
+-        if (m_currentUserMediaRequest->requiresDisplayCapture() && request->requiresDisplayCapture()) {
++        bool supersedesDisplayRequest = m_currentUserMediaRequest->requiresDisplayCapture() && request->requiresDisplayCapture();
++#if USE(SUMMIT)
++        supersedesDisplayRequest &= !request->usesDesktopCaptureToken() && !m_currentUserMediaRequest->usesDesktopCaptureToken();
++#endif
++        if (supersedesDisplayRequest) {
+             ALWAYS_LOG(LOGIDENTIFIER, "Cancelling pending getDisplayMedia request");
+             RefPtr currentUserMediaRequest = std::exchange(m_currentUserMediaRequest, nullptr);
+             currentUserMediaRequest->deny(UserMediaPermissionRequestProxy::UserMediaAccessDenialReason::OtherFailure);
+@@ -691,6 +730,18 @@ void UserMediaPermissionRequestManagerProxy::startProcessingUserMediaPermissionR
+ {
+     m_currentUserMediaRequest = WTF::move(request);
+ 
++#if USE(SUMMIT)
++    if (m_currentUserMediaRequest->usesDesktopCaptureToken()) {
++        RefPtr page = m_page.get();
++        if (!page || !selectExtensionDesktopSource(*page, *m_currentUserMediaRequest, DesktopCaptureGrantCheck::Consumer)) {
++            denyRequest(*m_currentUserMediaRequest, UserMediaPermissionRequestProxy::UserMediaAccessDenialReason::PermissionDenied);
++            return;
++        }
++        processUserMediaPermissionRequest();
++        return;
++    }
++#endif
++
+     Ref userMediaDocumentSecurityOrigin = m_currentUserMediaRequest->userMediaDocumentSecurityOrigin();
+     Ref topLevelDocumentSecurityOrigin = m_currentUserMediaRequest->topLevelDocumentSecurityOrigin();
+     getUserMediaPermissionInfo(m_currentUserMediaRequest->frameID(), WTF::move(userMediaDocumentSecurityOrigin), WTF::move(topLevelDocumentSecurityOrigin), [weakThis = WeakPtr { *this }, request = m_currentUserMediaRequest](auto cameraState, auto microphoneState) mutable {
+@@ -779,7 +830,7 @@ void UserMediaPermissionRequestManagerProxy::processUserMediaPermissionRequest()
      });
  }
  
@@ -217428,7 +218015,7 @@ index 53d6cf23896918c4d1fac32d3365c83a1c36aa04..af7ad6272175845b77ef4a16aedda492
  void UserMediaPermissionRequestManagerProxy::validateUserMediaRequestConstraints(WebCore::RealtimeMediaSourceCenter::ValidateHandler&& validateHandler, MediaDeviceHashSalts&& deviceIDHashSalts)
  {
      RealtimeMediaSourceCenter::singleton().validateRequestConstraints(WTF::move(validateHandler), m_currentUserMediaRequest->userRequest(), WTF::move(deviceIDHashSalts));
-@@ -791,6 +791,16 @@ void UserMediaPermissionRequestManagerProxy::processUserMediaPermissionInvalidRe
+@@ -791,6 +842,16 @@ void UserMediaPermissionRequestManagerProxy::processUserMediaPermissionInvalidRe
      ALWAYS_LOG(LOGIDENTIFIER, m_currentUserMediaRequest->userMediaID() ? m_currentUserMediaRequest->userMediaID()->toUInt64() : 0);
      bool filterConstraint = !m_currentUserMediaRequest->hasPersistentAccess() && !wasGrantedVideoOrAudioAccess(m_currentUserMediaRequest->frameID());
  
@@ -217445,7 +218032,52 @@ index 53d6cf23896918c4d1fac32d3365c83a1c36aa04..af7ad6272175845b77ef4a16aedda492
      denyRequest(protect(*m_currentUserMediaRequest), filterConstraint ? MediaConstraintType::Unknown : invalidConstraint);
  }
  
-@@ -977,6 +987,16 @@ void UserMediaPermissionRequestManagerProxy::checkUserMediaPermissionForSpeechRe
+@@ -821,6 +882,31 @@ void UserMediaPermissionRequestManagerProxy::processUserMediaPermissionValidRequ
+         return;
+     }
+ 
++    Ref preferences = page->preferences();
++    if (preferences->mockCaptureDevicesEnabled() && currentUserMediaRequest->requiresDisplayCapture() && !m_currentUserMediaRequest->hasVideoDevice()) {
++        auto displayDevices = WebCore::RealtimeMediaSourceCenter::singleton().displayCaptureFactory().displayCaptureDeviceManager().captureDevices();
++        currentUserMediaRequest->setEligibleVideoDevices(WTF::move(displayDevices));
++    }
++
++#if USE(SUMMIT)
++    if (currentUserMediaRequest->usesDesktopCaptureToken()) {
++        if (!selectExtensionDesktopSource(*page, *currentUserMediaRequest, DesktopCaptureGrantCheck::Devices)) {
++            denyRequest(*currentUserMediaRequest, UserMediaPermissionRequestProxy::UserMediaAccessDenialReason::PermissionDenied);
++            return;
++        }
++        requestSystemValidation(*page, *currentUserMediaRequest, [weakThis = WeakPtr { *this }, request = currentUserMediaRequest](bool permitted) {
++            RefPtr manager = weakThis.get();
++            if (!manager || manager->m_currentUserMediaRequest != request)
++                return;
++            if (permitted)
++                manager->grantRequest(*request);
++            else
++                manager->denyRequest(*request, UserMediaPermissionRequestProxy::UserMediaAccessDenialReason::PermissionDenied);
++        });
++        return;
++    }
++#endif
++
+     // Use the device(s) the user chose before unless the constraints have a better match.
+     if (!currentUserMediaRequest->requiresDisplayCapture() && protect(page->preferences())->captureDevicePreviewInPromptEnabled()) {
+         auto selected = previouslySelectedDeviceUIDs(currentUserMediaRequest->userMediaDocumentSecurityOrigin(), currentUserMediaRequest->topLevelDocumentSecurityOrigin(), currentUserMediaRequest->frameID());
+@@ -838,12 +924,6 @@ void UserMediaPermissionRequestManagerProxy::processUserMediaPermissionValidRequ
+         return;
+     }
+ 
+-    Ref preferences = page->preferences();
+-    if (preferences->mockCaptureDevicesEnabled() && currentUserMediaRequest->requiresDisplayCapture() && !m_currentUserMediaRequest->hasVideoDevice()) {
+-        auto displayDevices = WebCore::RealtimeMediaSourceCenter::singleton().displayCaptureFactory().displayCaptureDeviceManager().captureDevices();
+-        currentUserMediaRequest->setEligibleVideoDevices(WTF::move(displayDevices));
+-    }
+-
+     if (page->isControlledByAutomation()) {
+         if (RefPtr automationSession = page->configuration().processPool().automationSession()) {
+             ALWAYS_LOG(LOGIDENTIFIER, currentUserMediaRequest->userMediaID() ? currentUserMediaRequest->userMediaID()->toUInt64() : 0, ", page controlled by automation");
+@@ -977,6 +1057,16 @@ void UserMediaPermissionRequestManagerProxy::checkUserMediaPermissionForSpeechRe
          return;
      }
  
@@ -217462,7 +218094,7 @@ index 53d6cf23896918c4d1fac32d3365c83a1c36aa04..af7ad6272175845b77ef4a16aedda492
      askDelegateToDecide(request);
  }
  
-@@ -1094,7 +1114,7 @@ bool UserMediaPermissionRequestManagerProxy::wasGrantedVideoAccess(FrameIdentifi
+@@ -1094,7 +1184,7 @@ bool UserMediaPermissionRequestManagerProxy::wasGrantedVideoAccess(FrameIdentifi
      return m_grantedVideoFrames.contains(frameID);
  }
  
@@ -217472,10 +218104,31 @@ index 53d6cf23896918c4d1fac32d3365c83a1c36aa04..af7ad6272175845b77ef4a16aedda492
  {
      RealtimeMediaSourceCenter::singleton().getMediaStreamDevices([revealIdsAndLabels, completionHandler = WTF::move(completionHandler)](auto&& devices) mutable {
 diff --git a/Source/WebKit/UIProcess/UserMediaPermissionRequestProxy.h b/Source/WebKit/UIProcess/UserMediaPermissionRequestProxy.h
-index b3cb9d83183a9b7832c14f6b342eb88b64ef063b..18dee2ea8e602225424944eee7186795d4396b28 100644
+index b3cb9d83183a9b7832c14f6b342eb88b64ef063b..d450cfc85c592026a4692e7ccbf292befd84bfaf 100644
 --- a/Source/WebKit/UIProcess/UserMediaPermissionRequestProxy.h
 +++ b/Source/WebKit/UIProcess/UserMediaPermissionRequestProxy.h
-@@ -102,6 +102,7 @@ public:
+@@ -41,6 +41,10 @@ class SecurityOrigin;
+ 
+ namespace WebKit {
+ 
++#if USE(SUMMIT) && ENABLE(MEDIA_STREAM)
++enum class DesktopCaptureGrantCheck : uint8_t { Consumer, Devices, Consume };
++#endif
++
+ #if HAVE(WINDOW_CAPTURE)
+ class TabCaptureWindow;
+ #endif
+@@ -94,6 +98,9 @@ public:
+ 
+     bool requiresAudioCapture() const { return m_eligibleAudioDevices.size(); }
+     bool requiresVideoCapture() const { return !requiresDisplayCapture() && m_eligibleVideoDevices.size(); }
++#if USE(SUMMIT) && ENABLE(MEDIA_STREAM)
++    bool usesDesktopCaptureToken() const { return !!m_request.desktopCaptureToken; }
++#endif
+     bool requiresDisplayCapture() const { return m_request.type == WebCore::MediaStreamRequest::Type::DisplayMedia || m_request.type == WebCore::MediaStreamRequest::Type::DisplayMediaWithAudio; }
+     bool requiresDisplayCaptureWithAudio() const { return m_request.type == WebCore::MediaStreamRequest::Type::DisplayMediaWithAudio; }
+     bool willUseEchoCancellation() const;
+@@ -102,6 +109,7 @@ public:
      void setEligibleAudioDevices(Vector<WebCore::CaptureDevice>&& devices) { m_eligibleAudioDevices = WTF::move(devices); }
  
      Vector<String> videoDeviceUIDs() const;
@@ -221788,7 +222441,7 @@ index 5cd3b5f45c9b3b9916fa7f28e69cbdd621cbd764..d71bfb6d4c79b3e9672c0d47040d5bba
      String m_MIMEType;
      String m_title;
 diff --git a/Source/WebKit/UIProcess/WebPageProxy.cpp b/Source/WebKit/UIProcess/WebPageProxy.cpp
-index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..6ac1a4a03be7dbede3561df745e2fa2294aa2e6a 100644
+index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..a3381243834cc1c09536387fd51c9288216133ec 100644
 --- a/Source/WebKit/UIProcess/WebPageProxy.cpp
 +++ b/Source/WebKit/UIProcess/WebPageProxy.cpp
 @@ -65,7 +65,9 @@
@@ -222332,9 +222985,9 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..6ac1a4a03be7dbede3561df745e2fa22
 +    if (RefPtr webExtensionController = this->webExtensionController())
 +        webExtensionController->handleContentRuleListNotification(identifier(), url, results);
 +#endif
-+    m_navigationClient->contentRuleListNotification(*this, WTF::move(url), WTF::move(results));
-+}
-+
+     m_navigationClient->contentRuleListNotification(*this, WTF::move(url), WTF::move(results));
+ }
+ 
 +#if PLATFORM(HAIKU) && USE(SUMMIT)
 +void WebPageProxy::summitProtectionEventHaiku(const String& kind, URL&& url, const String& canonicalName, const String& type)
 +{
@@ -222354,10 +223007,10 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..6ac1a4a03be7dbede3561df745e2fa22
 +    results.summary.blockedCookies = result.blockedCookies;
 +    results.summary.hasNotifications = true;
 +    results.results.append({ makeString("summit-network-"_s, kind), WTF::move(result) });
-     m_navigationClient->contentRuleListNotification(*this, WTF::move(url), WTF::move(results));
- }
++    m_navigationClient->contentRuleListNotification(*this, WTF::move(url), WTF::move(results));
++}
 +#endif
- 
++
  void WebPageProxy::contentRuleListMatchedRule(WebCore::ContentRuleListMatchedRule&& matchedRule)
  {
 +#if ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
@@ -222634,7 +223287,36 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..6ac1a4a03be7dbede3561df745e2fa22
  
      if (name.isNull()) {
          completionHandler({ });
-@@ -21732,7 +22134,13 @@ void WebPageProxy::decidePolicyForSOAuthorizationLoad(const String& extension, C
+@@ -18348,6 +18750,16 @@ void WebPageProxy::microphoneMuteStatusChanged(bool isMuting)
+     setMuted(mutedState, FromApplication::No);
+ }
+ 
++#if USE(SUMMIT)
++Function<void()> WebPageProxy::chooseExtensionDesktopMedia(const String& requester, bool screens, bool windows, bool audio, CompletionHandler<void(String, bool)>&& completion)
++{
++    // Use the same device factory for selection and redemption. Automated
++    // pages use synthetic displays and cannot offer the computer's sound.
++    userMediaPermissionRequestManager().syncWithWebCorePrefs();
++    return uiClient().chooseExtensionDesktopMedia(requester, screens, windows, audio && !preferences().mockCaptureDevicesEnabled(), WTF::move(completion));
++}
++#endif
++
+ void WebPageProxy::requestUserMediaPermissionForFrame(IPC::Connection& connection, UserMediaRequestIdentifier userMediaID, FrameInfoData&& frameInfo, IPC::Untrusted<WebCore::SecurityOriginData>&& untrustedUserMediaDocumentOriginIdentifier, IPC::Untrusted<WebCore::SecurityOriginData>&& untrustedTopLevelDocumentOriginIdentifier, MediaStreamRequest&& request)
+ {
+     Ref validationProcess = WebProcessProxy::fromConnection(connection);
+@@ -18359,6 +18771,11 @@ void WebPageProxy::requestUserMediaPermissionForFrame(IPC::Connection& connectio
+     MESSAGE_CHECK(process, frame);
+     MESSAGE_CHECK(process, frame->page() == this);
+ 
++#if USE(SUMMIT) && ENABLE(MEDIA_STREAM)
++    if (request.desktopCaptureToken && (&frame->process() != process.ptr() || !frameInfo.documentID
++        || frameInfo.documentID->processIdentifier() != process->coreProcessIdentifier() || frame->committedDocumentIdentifier() != frameInfo.documentID->object()))
++        return;
++#endif
+ #if PLATFORM(MAC)
+     CoreAudioCaptureDeviceManager::singleton().setFilterTapEnabledDevices(!protect(preferences())->captureAudioInGPUProcessEnabled());
+ #endif
+@@ -21732,7 +22149,13 @@ void WebPageProxy::decidePolicyForSOAuthorizationLoad(const String& extension, C
  #if ENABLE(WEB_AUTHN)
  void WebPageProxy::setMockWebAuthenticationConfiguration(MockWebAuthenticationConfiguration&& configuration)
  {
@@ -222648,8 +223330,18 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..6ac1a4a03be7dbede3561df745e2fa22
  }
  #endif
  
+@@ -22823,6 +23246,9 @@ INSTANTIATE_SEND_TO_PROCESS_CONTAINING_FRAME(WebPage::TogglePDFAccessibilityDisp
+ #endif
+ #if ENABLE(MEDIA_STREAM)
+ INSTANTIATE_SEND_TO_PROCESS_CONTAINING_FRAME(WebPage::UserMediaAccessWasDenied);
++#if USE(SUMMIT)
++INSTANTIATE_SEND_TO_PROCESS_CONTAINING_FRAME(WebPage::PrepareExtensionDesktopCapture);
++#endif
+ #endif
+ #if ENABLE(ENCRYPTED_MEDIA)
+ INSTANTIATE_SEND_TO_PROCESS_CONTAINING_FRAME(WebPage::MediaKeySystemWasGranted);
 diff --git a/Source/WebKit/UIProcess/WebPageProxy.h b/Source/WebKit/UIProcess/WebPageProxy.h
-index 67e650308aab45fad5a85ad4a5af1648a472cb60..98da8e0a3ca4e37ee27032f5392d3f94e1afc1ef 100644
+index 67e650308aab45fad5a85ad4a5af1648a472cb60..b5769ee9d3f803f4d756ff5500464ffb1c877762 100644
 --- a/Source/WebKit/UIProcess/WebPageProxy.h
 +++ b/Source/WebKit/UIProcess/WebPageProxy.h
 @@ -153,6 +153,12 @@ using CallbackAggregator = CallbackAggregatorOnThread<DestructionThread::Any>;
@@ -222739,7 +223431,17 @@ index 67e650308aab45fad5a85ad4a5af1648a472cb60..98da8e0a3ca4e37ee27032f5392d3f94
  
  #if ENABLE(CONTEXT_MENUS)
      // Called by the WebContextMenuProxy.
-@@ -3748,6 +3786,10 @@ private:
+@@ -2233,6 +2271,9 @@ public:
+     bool mayStartMediaWhenInWindow() const { return m_mayStartMediaWhenInWindow; }
+     void setMediaCaptureEnabled(bool);
+     bool mediaCaptureEnabled() const { return m_mediaCaptureEnabled; }
++#if USE(SUMMIT) && ENABLE(MEDIA_STREAM)
++    Function<void()> chooseExtensionDesktopMedia(const String&, bool screens, bool windows, bool audio, CompletionHandler<void(String, bool)>&&);
++#endif
+     void stopMediaCapture(WebCore::MediaProducerMediaCaptureKind);
+     void stopMediaCapture(WebCore::MediaProducerMediaCaptureKind, CompletionHandler<void()>&&);
+ 
+@@ -3748,6 +3789,10 @@ private:
  
      // Spelling and grammar.
      void checkSpellingOfString(const String& text, CompletionHandler<void(int32_t misspellingLocation, int32_t misspellingLength)>&&);
@@ -222750,7 +223452,7 @@ index 67e650308aab45fad5a85ad4a5af1648a472cb60..98da8e0a3ca4e37ee27032f5392d3f94
      void checkGrammarOfString(const String& text, CompletionHandler<void(Vector<WebCore::GrammarDetail>&&, int32_t badGrammarLocation, int32_t badGrammarLength)>&&);
      void spellingUIIsShowing(CompletionHandler<void(bool)>&&);
      void updateSpellingUIWithMisspelledWord(const String& misspelledWord);
-@@ -4238,6 +4280,13 @@ private:
+@@ -4238,6 +4283,13 @@ private:
      Ref<WebProcessProxy> m_legacyMainFrameProcess;
      const Ref<WebPageGroup> m_pageGroup;
      Ref<WebPreferences> m_preferences;
@@ -222764,7 +223466,7 @@ index 67e650308aab45fad5a85ad4a5af1648a472cb60..98da8e0a3ca4e37ee27032f5392d3f94
  
      const Ref<WebUserContentControllerProxy> m_userContentController;
  
-@@ -4700,6 +4749,10 @@ private:
+@@ -4700,6 +4752,10 @@ private:
      RefPtr<WebDeviceOrientationUpdateProviderProxy> m_webDeviceOrientationUpdateProviderProxy;
  #endif
  
@@ -232645,10 +233347,10 @@ index 0000000000000000000000000000000000000000..a1df802a24259059253fe0d7e648aee7
 +};
 diff --git a/Source/WebKit/UIProcess/haiku/SitePermissionsHaiku.cpp b/Source/WebKit/UIProcess/haiku/SitePermissionsHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..e521ec636f43f05cd4a903776309b6f4eb33d127
+index 0000000000000000000000000000000000000000..52f42652088a2fa5b568ed61394242e522299dff
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/haiku/SitePermissionsHaiku.cpp
-@@ -0,0 +1,635 @@
+@@ -0,0 +1,650 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#include "config.h"
@@ -233035,7 +233737,7 @@ index 0000000000000000000000000000000000000000..e521ec636f43f05cd4a903776309b6f4
 +        request.screenCompletion(allowed, deviceId, allowed && shareAudio);
 +}
 +
-+void SitePermissionsHaiku::requestMedia(const String& origin, const BMessenger& view, MediaRequest&& media, ScreenCompletion&& completion)
++uint64_t SitePermissionsHaiku::requestMedia(const String& origin, const BMessenger& view, MediaRequest&& media, ScreenCompletion&& completion)
 +{
 +    ASSERT(RunLoop::isMain());
 +    if (!media.screen) {
@@ -233043,16 +233745,16 @@ index 0000000000000000000000000000000000000000..e521ec636f43f05cd4a903776309b6f4
 +        auto microphone = media.microphone ? decision(Kind::Microphone, origin) : std::optional<bool> { true };
 +        if ((camera && !*camera) || (microphone && !*microphone)) {
 +            completion(false, { }, false);
-+            return;
++            return 0;
 +        }
 +        if (camera && microphone) {
 +            completion(true, { }, false);
-+            return;
++            return 0;
 +        }
 +    }
 +    if (m_shutdown || !m_listener.IsValid() || origin.isEmpty() || origin == "null"_s || (media.screen && media.screens.isEmpty())) {
 +        completion(false, { }, false);
-+        return;
++        return 0;
 +    }
 +
 +    ASCIILiteral permission = media.screen ? "screen"_s
@@ -233077,7 +233779,22 @@ index 0000000000000000000000000000000000000000..e521ec636f43f05cd4a903776309b6f4
 +    if (!post(message)) {
 +        if (auto request = m_pending.take(identifier); request.screenCompletion)
 +            request.screenCompletion(false, { }, false);
++        return 0;
 +    }
++    return identifier;
++}
++
++void SitePermissionsHaiku::cancelScreenPicker(uint64_t identifier)
++{
++    ASSERT(RunLoop::isMain());
++    auto found = m_pending.find(identifier);
++    if (found == m_pending.end() || !found->value.screenCompletion)
++        return;
++    auto pending = m_pending.take(identifier);
++    BMessage cancel(B_WEBKIT_PERMISSION_CANCELLED);
++    cancel.AddUInt64("identifier", identifier);
++    post(cancel);
++    pending.screenCompletion(false, { }, false);
 +}
 +
 +void SitePermissionsHaiku::requestUSB(const String& origin, const BMessenger& view,
@@ -233286,10 +234003,10 @@ index 0000000000000000000000000000000000000000..e521ec636f43f05cd4a903776309b6f4
 +} // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/haiku/SitePermissionsHaiku.h b/Source/WebKit/UIProcess/haiku/SitePermissionsHaiku.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..faa6f2a18138cd052dd7450be146fa8733158c62
+index 0000000000000000000000000000000000000000..4982846ade594bfbf64f374135b71eee9e57433a
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/haiku/SitePermissionsHaiku.h
-@@ -0,0 +1,129 @@
+@@ -0,0 +1,130 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#pragma once
@@ -233366,7 +234083,8 @@ index 0000000000000000000000000000000000000000..faa6f2a18138cd052dd7450be146fa87
 +    };
 +    using MediaCompletion = CompletionHandler<void(bool allowed, const String& deviceId)>;
 +    using ScreenCompletion = CompletionHandler<void(bool allowed, const String& deviceId, bool shareAudio)>;
-+    void requestMedia(const String& origin, const BMessenger& view, MediaRequest&&, ScreenCompletion&&);
++    uint64_t requestMedia(const String& origin, const BMessenger& view, MediaRequest&&, ScreenCompletion&&);
++    void cancelScreenPicker(uint64_t);
 +    // permission is "usb", or "hid" for a WebHID chooser.
 +    void requestUSB(const String& origin, const BMessenger& view, Vector<std::pair<String, String>>&& devices, MediaCompletion&&, ASCIILiteral permission = "usb"_s);
 +    void requestBluetooth(const String& origin, const BMessenger& view, Vector<std::pair<String, String>>&& devices, MediaCompletion&&);
@@ -235173,10 +235891,10 @@ index 0000000000000000000000000000000000000000..638c14c0e12f050e1731766bb41fb0f6
 +} // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/haiku/WebView.cpp b/Source/WebKit/UIProcess/haiku/WebView.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..22078260ba8c5cc82436606dc04d22bdeaffa2ce
+index 0000000000000000000000000000000000000000..e8ee76f6fd634ff4518dee2b355060e350ba9128
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/haiku/WebView.cpp
-@@ -0,0 +1,4143 @@
+@@ -0,0 +1,4182 @@
 +/*
 + * Copyright (C) 2013 Intel Corporation. All rights reserved.
 + *
@@ -235288,6 +236006,12 @@ index 0000000000000000000000000000000000000000..22078260ba8c5cc82436606dc04d22bd
 +#include "APISecurityOrigin.h"
 +#if ENABLE(MEDIA_STREAM)
 +#include "UserMediaPermissionRequestProxy.h"
++#if USE(SUMMIT) && ENABLE(MEDIA_STREAM)
++#include <WebCore/DisplayCaptureManager.h>
++#include <WebCore/HaikuSystemAudioCapture.h>
++#include <WebCore/RealtimeMediaSourceCenter.h>
++#include <WebCore/RealtimeMediaSourceFactory.h>
++#endif
 +#include <WebCore/MediaProducer.h>
 +#include <WebCore/SecurityOrigin.h>
 +#include <map>
@@ -237353,6 +238077,39 @@ index 0000000000000000000000000000000000000000..22078260ba8c5cc82436606dc04d22bd
 +#endif
 +
 +#if ENABLE(MEDIA_STREAM)
++#if USE(SUMMIT)
++    Function<void()> chooseExtensionDesktopMedia(const String& requester, bool screens, bool windows, bool audio, CompletionHandler<void(String, bool)>&& completion) override
++    {
++        auto state = m_state.lock();
++        if (!m_hostsNewPages || !state || state->closed || !state->context || !state->context->sitePermissions()) {
++            completion({ }, false);
++            return { };
++        }
++        auto permissions = state->context->sitePermissions();
++        BMessenger view;
++        {
++            std::lock_guard guard(state->mutex);
++            view = state->view;
++        }
++        SitePermissionsHaiku::MediaRequest media;
++        media.screen = true;
++        media.screenAudio = audio && !!WebCore::haikuSystemAudioCaptureDevice();
++        auto& manager = WebCore::RealtimeMediaSourceCenter::singleton().displayCaptureFactory().displayCaptureDeviceManager();
++        for (auto& device : manager.captureDevices()) {
++            if (device.enabled() && ((screens && device.type() == WebCore::CaptureDevice::DeviceType::Screen) || (windows && device.type() == WebCore::CaptureDevice::DeviceType::Window)))
++                media.screens.append({ device.persistentId(), device.label() });
++        }
++        auto identifier = permissions->requestMedia(requester, view, WTF::move(media), [completion = WTF::move(completion)](bool allowed, const String& device, bool shareAudio) mutable {
++            completion(allowed ? device : String { }, allowed && shareAudio);
++        });
++        if (!identifier)
++            return { };
++        return [weakPermissions = std::weak_ptr { permissions }, identifier] {
++            if (auto service = weakPermissions.lock())
++                service->cancelScreenPicker(identifier);
++        };
++    }
++#endif
 +    // getUserMedia() and getDisplayMedia(): the camera and microphone from the
 +    // host's saved decisions or its prompt, a screen chosen by the user every
 +    // time. Decided for the site in the address bar, as other browsers do.
@@ -248045,35 +248802,33 @@ index 0000000000000000000000000000000000000000..9d1e564af21649b7c6c986b8af85871b
 +#endif // ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
 diff --git a/Source/WebKit/WebProcess/Extensions/API/WebExtensionAPICapturesHaiku.cpp b/Source/WebKit/WebProcess/Extensions/API/WebExtensionAPICapturesHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..7022742e9ea87916cac9cde6bdb502382de778c9
+index 0000000000000000000000000000000000000000..aca5638fd8217cb20868b2b38b058c157fad2d96
 --- /dev/null
 +++ b/Source/WebKit/WebProcess/Extensions/API/WebExtensionAPICapturesHaiku.cpp
-@@ -0,0 +1,131 @@
+@@ -0,0 +1,160 @@
 +/* Copyright (C) 2026 Summit contributors. SPDX-License-Identifier: BSD-2-Clause */
 +#include "config.h"
 +
 +#if ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
 +
 +#include "JSWebExtensionWrapper.h"
++#include "MessageSenderInlines.h"
++#include "Protected.h"
++#include "WebExtensionContextMessages.h"
++#include "WebExtensionTabIdentifier.h"
++#include "WebProcess.h"
 +#include "WebExtensionAPIDesktopCapture.h"
 +#include "WebExtensionAPINamespacesHaiku.h"
 +#include "WebExtensionAPITabCapture.h"
 +#include "WebExtensionContextProxy.h"
 +#include "WebExtensionUtilities.h"
 +#include <wtf/ObjectIdentifier.h>
-+#include <wtf/RunLoop.h>
 +
 +namespace WebKit {
 +
-+// chrome.tabCapture and chrome.desktopCapture (Summit #393). Both hand an
-+// extension a MediaStream (or a stream id for getUserMedia's mandatory
-+// chromeMediaSource constraints) that the engine cannot make yet: its
-+// getUserMedia has no chromeMediaSource path, and there is no capture source
-+// for a tab's own rendering and sound. The calls fail with that said, so
-+// extensions can fall back (getDisplayMedia() works in their pages).
-+
++// Tab capture needs a source scoped to one tab. Desktop sources are selected
++// and authorized by the UI process.
 +static constexpr auto tabCaptureUnsupported = "Capturing a tab is not supported in Summit yet."_s;
-+static constexpr auto desktopCaptureUnsupported = "chooseDesktopMedia is not supported in Summit yet; navigator.mediaDevices.getDisplayMedia() shows the browser's screen picker."_s;
 +
 +void WebExtensionAPITabCapture::capture(RefPtr<JSON::Value> options, Ref<WebExtensionCallbackHandler>&& callback, String& exception)
 +{
@@ -248110,7 +248865,7 @@ index 0000000000000000000000000000000000000000..7022742e9ea87916cac9cde6bdb50238
 +    return *m_onStatusChanged;
 +}
 +
-+double WebExtensionAPIDesktopCapture::chooseDesktopMedia(JSValueRef sources, JSValueRef, Ref<WebExtensionCallbackHandler>&& callback, String& exception)
++double WebExtensionAPIDesktopCapture::chooseDesktopMedia(JSValueRef sources, JSValueRef targetTab, Ref<WebExtensionCallbackHandler>&& callback, String& exception)
 +{
 +    auto context = callback->globalContext();
 +    if (!callback->callbackFunction()) {
@@ -248131,22 +248886,53 @@ index 0000000000000000000000000000000000000000..7022742e9ea87916cac9cde6bdb50238
 +        }
 +    }
 +
++    Ref details = JSON::Object::create();
++    details->setArray("sources"_s, array.releaseNonNull());
++    if (targetTab && !JSValueIsUndefined(context, targetTab) && !JSValueIsNull(context, targetTab)) {
++        RefPtr value = JSValueIsObject(context, targetTab) && !JSValueIsArray(context, targetTab) ? fromJSValue(context, targetTab) : nullptr;
++        RefPtr object = value ? value->asObject() : nullptr;
++        auto id = object ? object->getDouble("id"_s) : std::nullopt;
++        if (!id || !isValid(toWebExtensionTabIdentifier(*id))) {
++            exception = toErrorString(nullString(), "targetTab"_s, "a tab with an identifier is required"_s);
++            return 0;
++        }
++        details->setDouble("targetTabId"_s, *id);
++    }
++
 +    using RequestIdentifier = AtomicObjectIdentifier<struct DesktopCaptureRequestIdentifierType>;
 +    auto identifier = RequestIdentifier::generate().toUInt64();
-+    m_pendingRequests.add(identifier);
-+    // Even an unavailable picker answers on a later turn. A caller may cancel
-+    // its request before then, including from the same JavaScript task.
-+    RunLoop::currentSingleton().dispatch([protectedThis = Ref { *this }, callback = WTF::move(callback), identifier] {
-+        if (protectedThis->m_pendingRequests.remove(identifier))
-+            callback->reportError(desktopCaptureUnsupported);
-+    });
++    auto key = WTF::UUID::createVersion4();
++    details->setString("request"_s, key.toString());
++    m_pendingRequests.add(identifier, key);
++    WebProcess::singleton().sendWithAsyncReply(Messages::WebExtensionContext::SidebarActionHaiku("desktopCapture.choose"_s, details->toJSONString()), [protectedThis = Ref { *this }, callback = WTF::move(callback), identifier](std::expected<String, WebExtensionError>&& result) {
++        if (!protectedThis->m_pendingRequests.remove(identifier))
++            return;
++        if (!result) {
++            callback->reportError(result.error());
++            return;
++        }
++        RefPtr json = JSON::Value::parseJSON(*result);
++        RefPtr reply = json ? json->asObject() : nullptr;
++        auto context = callback->globalContext();
++        Protected<JSValueRef> streamID(context, toJSValueRef(context, reply ? reply->getString("streamId"_s) : emptyString(), NullOrEmptyString::NullStringAsEmptyString));
++        Ref options = JSON::Object::create();
++        options->setBoolean("canRequestAudioTrack"_s, reply && reply->getBoolean("audio"_s).value_or(false));
++        callback->call(streamID.get(), fromJSON(context, WTF::move(options)));
++    }, extensionContext().identifier());
 +    return identifier;
 +}
 +
 +void WebExtensionAPIDesktopCapture::cancelChooseDesktopMedia(double identifier)
 +{
-+    if (identifier >= 1 && identifier <= 9007199254740991.0 && std::trunc(identifier) == identifier)
-+        m_pendingRequests.remove(static_cast<uint64_t>(identifier));
++    if (!(identifier >= 1 && identifier <= 9007199254740991.0 && std::trunc(identifier) == identifier))
++        return;
++    auto found = m_pendingRequests.find(static_cast<uint64_t>(identifier));
++    if (found == m_pendingRequests.end())
++        return;
++    Ref details = JSON::Object::create();
++    details->setString("request"_s, found->value.toString());
++    m_pendingRequests.remove(found);
++    WebProcess::singleton().sendWithAsyncReply(Messages::WebExtensionContext::SidebarActionHaiku("desktopCapture.cancel"_s, details->toJSONString()), [](auto&&) { }, extensionContext().identifier());
 +}
 +
 +static RefPtr<JSON::Object> enumObject(std::initializer_list<std::pair<ASCIILiteral, ASCIILiteral>> entries)
@@ -250570,10 +251356,10 @@ index 5a2926575903b2bdc4c7044d6e3aaa60576ae78d..266c5ea4bd6a3df9d0d97496ab68dcbb
      void getEnabledRulesets(Ref<WebExtensionCallbackHandler>&&);
 diff --git a/Source/WebKit/WebProcess/Extensions/API/WebExtensionAPIDesktopCapture.h b/Source/WebKit/WebProcess/Extensions/API/WebExtensionAPIDesktopCapture.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..34ca9b026c263ebea9004a67bbdd32544e315bb4
+index 0000000000000000000000000000000000000000..3ccf5792e4fb9e0b45a8400bd20c8ce104c09987
 --- /dev/null
 +++ b/Source/WebKit/WebProcess/Extensions/API/WebExtensionAPIDesktopCapture.h
-@@ -0,0 +1,34 @@
+@@ -0,0 +1,35 @@
 +/* Copyright (C) 2026 Summit contributors. SPDX-License-Identifier: BSD-2-Clause */
 +#pragma once
 +
@@ -250582,7 +251368,8 @@ index 0000000000000000000000000000000000000000..34ca9b026c263ebea9004a67bbdd3254
 +#include "JSWebExtensionAPIDesktopCapture.h"
 +#include "WebExtensionAPIEvent.h"
 +#include "WebExtensionAPIObject.h"
-+#include <wtf/HashSet.h>
++#include <wtf/HashMap.h>
++#include <wtf/UUID.h>
 +#include <wtf/JSONValues.h>
 +
 +namespace WebKit {
@@ -250600,7 +251387,7 @@ index 0000000000000000000000000000000000000000..34ca9b026c263ebea9004a67bbdd3254
 +    RefPtr<JSON::Object> windowAudioPreferences();
 +
 +private:
-+    HashSet<uint64_t> m_pendingRequests;
++    HashMap<uint64_t, WTF::UUID> m_pendingRequests;
 +};
 +
 +} // namespace WebKit
@@ -276458,6 +277245,42 @@ index d3658d5345e8e20f09b3b933573245fc8334343a..f3046f937e25ca9670baebbc99bb2d0f
  #if PLATFORM(GTK) || PLATFORM(WIN) || PLATFORM(PLAYSTATION) || PLATFORM(WPE)
      if (!page->corePage()->settings().acceleratedCompositingEnabled()) {
          // FIXME: It can be optimized by marking only highlighted rect dirty.
+diff --git a/Source/WebKit/WebProcess/MediaStream/UserMediaPermissionRequestManager.cpp b/Source/WebKit/WebProcess/MediaStream/UserMediaPermissionRequestManager.cpp
+index 10b1c777e0b723ad158139330050bc6d48bd9fd1..fb8504d9d4598a696dac844f5091d623931690d7 100644
+--- a/Source/WebKit/WebProcess/MediaStream/UserMediaPermissionRequestManager.cpp
++++ b/Source/WebKit/WebProcess/MediaStream/UserMediaPermissionRequestManager.cpp
+@@ -132,6 +132,17 @@ void UserMediaPermissionRequestManager::mediaCanStart(Document& document)
+         sendUserMediaRequest(pendingRequest);
+ }
+ 
++#if USE(SUMMIT)
++void UserMediaPermissionRequestManager::prepareExtensionDesktopCapture(UserMediaRequestIdentifier identifier, const WTF::UUID& token, const WTF::UUID& group)
++{
++    auto request = m_ongoingUserMediaRequests.get(identifier);
++    if (request && request->request().desktopCaptureToken == token) {
++        if (RefPtr document = request->document())
++            document->prepareExtensionDesktopCapture(token, group);
++    }
++}
++#endif
++
+ void UserMediaPermissionRequestManager::userMediaAccessWasGranted(UserMediaRequestIdentifier requestID, CaptureDevice&& audioDevice, CaptureDevice&& videoDevice, WebCore::MediaDeviceHashSalts&& deviceIdentifierHashSalts, CompletionHandler<void()>&& completionHandler)
+ {
+     auto request = m_ongoingUserMediaRequests.take(requestID);
+diff --git a/Source/WebKit/WebProcess/MediaStream/UserMediaPermissionRequestManager.h b/Source/WebKit/WebProcess/MediaStream/UserMediaPermissionRequestManager.h
+index 379c94bc0ccb539a7f509f117bd8cd4bb083b69f..8ede4c5376493eba7f1a0983f4467a577abd0229 100644
+--- a/Source/WebKit/WebProcess/MediaStream/UserMediaPermissionRequestManager.h
++++ b/Source/WebKit/WebProcess/MediaStream/UserMediaPermissionRequestManager.h
+@@ -52,6 +52,9 @@ public:
+     void ref() const final;
+     void deref() const final;
+ 
++#if USE(SUMMIT)
++    void prepareExtensionDesktopCapture(WebCore::UserMediaRequestIdentifier, const WTF::UUID& token, const WTF::UUID& group);
++#endif
+     void startUserMediaRequest(WebCore::UserMediaRequest&);
+     void cancelUserMediaRequest(WebCore::UserMediaRequest&);
+     void userMediaAccessWasGranted(WebCore::UserMediaRequestIdentifier, WebCore::CaptureDevice&& audioDevice, WebCore::CaptureDevice&& videoDevice, WebCore::MediaDeviceHashSalts&&, CompletionHandler<void()>&&);
 diff --git a/Source/WebKit/WebProcess/Network/NetworkProcessConnection.cpp b/Source/WebKit/WebProcess/Network/NetworkProcessConnection.cpp
 index 51d9c6e35f55bd7279d9eb2ed31f0661ab24fabb..d1648ce33c7d4e90f0cda2fef0207eac5b57b476 100644
 --- a/Source/WebKit/WebProcess/Network/NetworkProcessConnection.cpp
@@ -284835,7 +285658,7 @@ index 50ffc6b0c8abb0304ba6c8a1b992929c96b76b71..24d3859616bbddc2348b96cb97dd0824
  
  bool WebCookieJar::isEligibleForCache(WebFrame& frame, const URL& firstPartyForCookies, const URL& resourceURL) const
 diff --git a/Source/WebKit/WebProcess/WebPage/WebPage.cpp b/Source/WebKit/WebProcess/WebPage/WebPage.cpp
-index 720fa9189726c3ea79e316505000e728501b51fd..c0ad1be4c2260bf459ab5d497934e5c66953e5ba 100644
+index 720fa9189726c3ea79e316505000e728501b51fd..fe8ba74b856d90fd47bb54972bef8624c5df779f 100644
 --- a/Source/WebKit/WebProcess/WebPage/WebPage.cpp
 +++ b/Source/WebKit/WebProcess/WebPage/WebPage.cpp
 @@ -163,6 +163,7 @@
@@ -285201,7 +286024,26 @@ index 720fa9189726c3ea79e316505000e728501b51fd..c0ad1be4c2260bf459ab5d497934e5c6
          m_didUpdateRenderingAfterCommittingLoad = true;
          send(Messages::WebPageProxy::DidUpdateRenderingAfterCommittingLoad());
      }
-@@ -8277,6 +8465,13 @@ void WebPage::didChangeSelection(LocalFrame& frame)
+@@ -6950,6 +7138,18 @@ void WebPage::didReceiveGeolocationPermissionDecision(GeolocationIdentifier geol
+ 
+ #if ENABLE(MEDIA_STREAM)
+ 
++#if USE(SUMMIT)
++void WebPage::prepareExtensionDesktopCapture(UserMediaRequestIdentifier identifier, const WTF::UUID& token, const WTF::UUID& group)
++{
++    m_userMediaPermissionRequestManager->prepareExtensionDesktopCapture(identifier, token, group);
++}
++
++void WebPage::revokeExtensionDesktopCaptures(const WTF::UUID& group)
++{
++    protect(corePage())->forEachDocument([&](auto& document) { document.revokeExtensionDesktopCaptures(group); });
++}
++#endif
++
+ void WebPage::userMediaAccessWasGranted(UserMediaRequestIdentifier userMediaID, WebCore::CaptureDevice&& audioDevice, WebCore::CaptureDevice&& videoDevice, WebCore::MediaDeviceHashSalts&& mediaDeviceIdentifierHashSalts, Vector<SandboxExtension::Handle>&& handles, CompletionHandler<void()>&& completionHandler)
+ {
+     SandboxExtension::consumePermanently(handles);
+@@ -8277,6 +8477,13 @@ void WebPage::didChangeSelection(LocalFrame& frame)
  {
      didChangeSelectionOrOverflowScrollPosition();
  
@@ -285215,7 +286057,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..c0ad1be4c2260bf459ab5d497934e5c6
      if (m_userIsInteracting && frame.selection().isRange())
          m_userInteractionsSincePageTransition.add(UserInteractionFlag::SelectedRange);
  
-@@ -8896,6 +9091,13 @@ void WebPage::didCommitLoad(WebFrame* frame)
+@@ -8896,6 +9103,13 @@ void WebPage::didCommitLoad(WebFrame* frame)
      dismissVolumetricScenesForDetachedElements();
  #endif
  
@@ -285229,7 +286071,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..c0ad1be4c2260bf459ab5d497934e5c6
      if (frame->isMainFrame())
          m_textManipulationIncludesSubframes = false;
      else if (m_textManipulationIncludesSubframes)
-@@ -8959,6 +9161,15 @@ void WebPage::didCommitLoad(WebFrame* frame)
+@@ -8959,6 +9173,15 @@ void WebPage::didCommitLoad(WebFrame* frame)
              scalePage(1, IntPoint());
      }
  
@@ -285245,7 +286087,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..c0ad1be4c2260bf459ab5d497934e5c6
      // This timer can race with loading and clobber the scroll position saved on the current history item.
      m_pageScrolledHysteresis.cancel();
  
-@@ -9480,6 +9691,12 @@ void WebPage::didChangeScrollOffsetForFrame(LocalFrame& frame)
+@@ -9480,6 +9703,12 @@ void WebPage::didChangeScrollOffsetForFrame(LocalFrame& frame)
          return;
  
      updateMainFrameScrollOffsetPinning();
@@ -285259,7 +286101,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..c0ad1be4c2260bf459ab5d497934e5c6
  
  void WebPage::postMessage(const String& messageName, API::Object* messageBody)
 diff --git a/Source/WebKit/WebProcess/WebPage/WebPage.h b/Source/WebKit/WebProcess/WebPage/WebPage.h
-index 1d294bb464151580dd1875fc1b978138927dfd3f..778900a506bf5cfe542481385430a3ad72a000a7 100644
+index 1d294bb464151580dd1875fc1b978138927dfd3f..d0694883d392e98b677632c76bba0f7265619980 100644
 --- a/Source/WebKit/WebProcess/WebPage/WebPage.h
 +++ b/Source/WebKit/WebProcess/WebPage/WebPage.h
 @@ -25,6 +25,10 @@
@@ -285344,7 +286186,18 @@ index 1d294bb464151580dd1875fc1b978138927dfd3f..778900a506bf5cfe542481385430a3ad
      void getAccessibilityTreeData(CompletionHandler<void(const std::optional<IPC::SharedBufferReference>&)>&&);
      void updateRenderingWithForcedRepaint(CompletionHandler<void()>&&);
      void takeSnapshot(std::optional<WebCore::FrameIdentifier> rootFrameID, WebCore::IntRect snapshotRect, WebCore::IntSize bitmapSize, SnapshotOptions, CompletionHandler<void(std::optional<ImageBufferBackendHandle>&&, WebCore::Headroom)>&&);
-@@ -3179,8 +3224,28 @@ private:
+@@ -2740,6 +2785,10 @@ private:
+     void didReceiveGeolocationPermissionDecision(GeolocationIdentifier, const String& authorizationToken);
+ 
+ #if ENABLE(MEDIA_STREAM)
++#if USE(SUMMIT)
++    void prepareExtensionDesktopCapture(WebCore::UserMediaRequestIdentifier, const WTF::UUID& token, const WTF::UUID& group);
++    void revokeExtensionDesktopCaptures(const WTF::UUID& group);
++#endif
+     void userMediaAccessWasGranted(WebCore::UserMediaRequestIdentifier, WebCore::CaptureDevice&& audioDeviceUID, WebCore::CaptureDevice&& videoDeviceUID, WebCore::MediaDeviceHashSalts&& mediaDeviceIdentifierHashSalt, Vector<SandboxExtensionHandle>&&, CompletionHandler<void()>&&);
+     void userMediaAccessWasDenied(WebCore::UserMediaRequestIdentifier, uint64_t reason, String&& message, WebCore::MediaConstraintType);
+ #endif
+@@ -3179,8 +3228,28 @@ private:
  
      const Ref<WebUserContentController> m_userContentController;
  
@@ -285376,7 +286229,7 @@ index 1d294bb464151580dd1875fc1b978138927dfd3f..778900a506bf5cfe542481385430a3ad
  
      const UniqueRef<WebScreenOrientationManager> m_screenOrientationManager;
 diff --git a/Source/WebKit/WebProcess/WebPage/WebPage.messages.in b/Source/WebKit/WebProcess/WebPage/WebPage.messages.in
-index 197135d93aabc2e4d3c9f3f3b1dc6617b6830f6f..d178358bbf80d197aa7f1859e60124f037c0b81b 100644
+index 197135d93aabc2e4d3c9f3f3b1dc6617b6830f6f..6e464cf60e5655d8bf8446757f24059fe70391b0 100644
 --- a/Source/WebKit/WebProcess/WebPage/WebPage.messages.in
 +++ b/Source/WebKit/WebProcess/WebPage/WebPage.messages.in
 @@ -297,6 +297,11 @@ messages -> WebPage WantsAsyncDispatchMessage {
@@ -285391,7 +286244,18 @@ index 197135d93aabc2e4d3c9f3f3b1dc6617b6830f6f..d178358bbf80d197aa7f1859e60124f0
  
      ClearContentWorld(WebKit::ContentWorldIdentifier worldIdentifier) -> ()
  
-@@ -563,6 +568,19 @@ messages -> WebPage WantsAsyncDispatchMessage {
+@@ -512,6 +517,10 @@ messages -> WebPage WantsAsyncDispatchMessage {
+ 
+ #if ENABLE(MEDIA_STREAM)
+     # MediaSteam
++#if USE(SUMMIT)
++    PrepareExtensionDesktopCapture(WebCore::UserMediaRequestIdentifier userMediaID, WTF::UUID token, WTF::UUID group)
++    RevokeExtensionDesktopCaptures(WTF::UUID group)
++#endif
+     UserMediaAccessWasGranted(WebCore::UserMediaRequestIdentifier userMediaID, WebCore::CaptureDevice audioDevice, WebCore::CaptureDevice videoDevice, struct WebCore::MediaDeviceHashSalts mediaDeviceIdentifierHashSalts, Vector<WebKit::SandboxExtensionHandle> sandboxExtensionHandles) -> ()
+     UserMediaAccessWasDenied(WebCore::UserMediaRequestIdentifier userMediaID, uint64_t reason, String messsage, enum:uint8_t WebCore::MediaConstraintType invalidConstraint)
+     CaptureDevicesChanged()
+@@ -563,6 +572,19 @@ messages -> WebPage WantsAsyncDispatchMessage {
  #endif
      DrawToPDF(std::optional<WebCore::FloatRect> rect, bool allowTransparentBackground) -> (RefPtr<WebCore::SharedBuffer> data)
  #endif
@@ -285411,7 +286275,7 @@ index 197135d93aabc2e4d3c9f3f3b1dc6617b6830f6f..d178358bbf80d197aa7f1859e60124f0
  #if PLATFORM(GTK)
      DrawPagesForPrinting(WebCore::FrameIdentifier frameID, struct WebKit::PrintInfo printInfo) -> (std::optional<WebCore::SharedMemory::Handle> data, WebCore::ResourceError error)
      DrawPagesForPrintingDuringDOMPrintOperation(WebCore::FrameIdentifier frameID, struct WebKit::PrintInfo printInfo) -> (std::optional<WebCore::SharedMemory::Handle> data, WebCore::ResourceError error) AllowedWhenWaitingForSyncReplyDuringUnboundedIPC
-@@ -648,6 +666,9 @@ messages -> WebPage WantsAsyncDispatchMessage {
+@@ -648,6 +670,9 @@ messages -> WebPage WantsAsyncDispatchMessage {
      SetWritingSuggestion(String text, struct WebKit::EditingRange selectionRange)
      ConfirmCompositionAsync()
  #endif
