@@ -14309,10 +14309,10 @@ Upstream 7e32508 raises both fourfold on Linux arm64 with four or fewer cores
 
 Fourfold thresholds halve FTL compile work, but the score is 1.8 % lower,
 within spread: upstream's JetStream gain does not reproduce. Speedometer 3.1
-could not be measured: on this board every run's web process stops on a
-release assert in MemoryCache (an `isMainThread()` check, reached from a JIT
-worklist thread), on that build and again after the Pi was updated to
-hrev60207+2968 with Summit 20261126.0040; filed as #304. Runs that got far
+could not be measured on this board. Every run's web process stopped at a
+MemoryCache release assertion, including after the Pi was updated to
+hrev60207+2968 with Summit 20261126.0040 (#304). One stopped thread was
+identified as a JIT Worklist Helper. Runs that got far
 had 915–931 FTL compiles (15.5–16.5 s) by default, 772 (9.8 s) at 2× and
 336–343 (2.3–2.4 s) at 4×. Without a measured gain the default stays; the
 Speedometer half is worth repeating once #304 is fixed. The A/B driver is
@@ -14322,6 +14322,15 @@ through Summit's MCP, FTL compiles counted from `JSC_reportFTLCompileTimes`).
 On 7 December a four-core Cortex-A72 QEMU guest with 4 GiB of RAM on
 hrev60207+3520 completed one full Speedometer 3.1 iteration with the
 reported 20261126.0040 arm64 packages (score 0.2062). The 20261207.0614
-packages completed two runs on the same guest (0.1906 and 0.2024).
-The web process reached the results screen in all three runs. The Pi 4
-remains the machine on which the #304 assertion was observed.
+packages completed two runs on the same guest (0.1906 and 0.2024). A
+default ten-iteration run on the November packages also reached the results
+screen (0.246). The Pi 4 remains the machine on which the assertion was
+observed.
+
+The November package's pinned WebKit source (`fb054d09146b`) and its
+shipped ARM64 instructions distinguish the two reports. Line 58 checks
+`isMainThread()` in `MemoryCache::singleton()`. Line 81 checks
+`sessionID.isValid()` in `sessionResourceMap()`, whose main-thread check
+is line 82. Both failure paths call `WTFCrashWithInfo`, which passes the
+source location to `debugger()`. A stack from the Pi is still needed to
+identify the caller for each assertion.
