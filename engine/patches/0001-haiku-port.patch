@@ -42379,7 +42379,7 @@ index 4f0457bab5765eba9fbbc7ff526d397bf945d21d..45c34f15d2fb3e4a893b9a257c3399da
      bool m_isTypeObserver { false };
      bool m_hasNavigationTiming { false };
 diff --git a/Source/WebCore/page/PointerCaptureController.cpp b/Source/WebCore/page/PointerCaptureController.cpp
-index bbbb3dad9280a4c293adff3b2d9fd676a1aa1c1a..b888762399ca4fb31e4f44f91a0bacec91eea1d3 100644
+index bbbb3dad9280a4c293adff3b2d9fd676a1aa1c1a..7350091622fff078a48fd55f9ea3b478a083b27b 100644
 --- a/Source/WebCore/page/PointerCaptureController.cpp
 +++ b/Source/WebCore/page/PointerCaptureController.cpp
 @@ -32,6 +32,7 @@
@@ -42437,7 +42437,19 @@ index bbbb3dad9280a4c293adff3b2d9fd676a1aa1c1a..b888762399ca4fb31e4f44f91a0bacec
  }
  
  void PointerCaptureController::reset()
-@@ -531,6 +539,50 @@ void PointerCaptureController::clearUnmatchedMouseDown(PointerID pointerID)
+@@ -353,6 +361,11 @@ void PointerCaptureController::dispatchEventForTouchAtIndex(EventTarget& target,
+         cancelPointer(pointerEvent->pointerId(), IntPoint(platformTouchEvent.touchLocationInRootViewAtIndex(index)), pointerEvent.ptr());
+         return;
+     }
++#elif USE(SUMMIT)
++    if (pointerEvent->type() == eventNames().pointercancelEvent) {
++        cancelPointer(pointerEvent->pointerId(), flooredIntPoint(platformTouchEvent.touchPoints()[index].pos()), pointerEvent.ptr());
++        return;
++    }
+ #endif
+ 
+     dispatchEvent(pointerEvent, &target);
+@@ -531,6 +544,50 @@ void PointerCaptureController::clearUnmatchedMouseDown(PointerID pointerID)
          capturingData->pointerIsPressed = false;
  }
  
@@ -42488,7 +42500,7 @@ index bbbb3dad9280a4c293adff3b2d9fd676a1aa1c1a..b888762399ca4fb31e4f44f91a0bacec
  RefPtr<PointerEvent> PointerCaptureController::pointerEventForMouseEvent(const MouseEvent& mouseEvent, PointerID pointerId, const String& pointerType)
  {
      // If we already have known touches then we cannot dispatch a mouse event,
-@@ -548,14 +600,7 @@ RefPtr<PointerEvent> PointerCaptureController::pointerEventForMouseEvent(const M
+@@ -548,14 +605,7 @@ RefPtr<PointerEvent> PointerCaptureController::pointerEventForMouseEvent(const M
  
      auto newButton = mouseEvent.button();
      std::expected<MouseButton, MouseButtonState> previousMouseButton = capturingData ? capturingData->previousMouseButton : std::unexpected { MouseButtonState::PointerHasNotChanged };
@@ -42504,7 +42516,7 @@ index bbbb3dad9280a4c293adff3b2d9fd676a1aa1c1a..b888762399ca4fb31e4f44f91a0bacec
  
      // https://w3c.github.io/pointerevents/#chorded-button-interactions
      // Some pointer devices, such as mouse or pen, support multiple buttons. In the Mouse Event model, each button
-@@ -771,28 +816,27 @@ void PointerCaptureController::processPendingPointerCapture(PointerID pointerId)
+@@ -771,28 +821,27 @@ void PointerCaptureController::processPendingPointerCapture(PointerID pointerId)
      // 1. If the pointer capture target override for this pointer is set and is not equal to the pending pointer capture target override,
      // then fire a pointer event named lostpointercapture at the pointer capture target override node.
      if (auto targetOverride = capturingData->targetOverride; targetOverride && targetOverride != pendingTargetOverride) {
@@ -175810,21 +175822,22 @@ index 27f35a98a27073bee3071211d370b9487480da5a..68ff44b55dfcbf53301ea059d1d2fcba
  
      auto matchesType = [&](const OptionSet<ContextType>& types) {
 diff --git a/Source/WebKit/UIProcess/Extensions/WebExtensionMenuItem.h b/Source/WebKit/UIProcess/Extensions/WebExtensionMenuItem.h
-index b48d99c55448f005a7ba1ca00686258109285bd6..6f26aa3d06b8132515b5c7adfad5c5fcf4289ea4 100644
+index b48d99c55448f005a7ba1ca00686258109285bd6..0a8e59216bf2883b7f9622eb4a53d9b5d30b9eda 100644
 --- a/Source/WebKit/UIProcess/Extensions/WebExtensionMenuItem.h
 +++ b/Source/WebKit/UIProcess/Extensions/WebExtensionMenuItem.h
-@@ -111,6 +111,10 @@ public:
+@@ -111,6 +111,11 @@ public:
      const WebExtension::MatchPatternSet& documentPatterns() const LIFETIME_BOUND { return m_documentPatterns; }
      const WebExtension::MatchPatternSet& targetPatterns() const LIFETIME_BOUND { return m_targetPatterns; }
      OptionSet<WebExtensionMenuItemContextType> contexts() const { return m_contexts; }
 +#if USE(SUMMIT_EXTENSIONS)
++    String iconsJSON() const;
 +    // Firefox's viewTypes ("tab", "popup", "sidebar"); empty for all.
 +    const Vector<String>& viewTypes() const LIFETIME_BOUND { return m_viewTypes; }
 +#endif
  
      WebExtensionMenuItem* parentMenuItem() const { return m_parentMenuItem.get(); }
      const MenuItemVector& submenuItems() const LIFETIME_BOUND { return m_submenuItems; }
-@@ -152,6 +156,9 @@ private:
+@@ -152,6 +157,9 @@ private:
      WebExtension::MatchPatternSet m_documentPatterns;
      WebExtension::MatchPatternSet m_targetPatterns;
      OptionSet<WebExtensionMenuItemContextType> m_contexts;
@@ -187779,10 +187792,10 @@ index 0000000000000000000000000000000000000000..0bc6573c109f7ad73812b1ba79c93e90
 +#endif // ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
 diff --git a/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextAPIMenusHaiku.cpp b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextAPIMenusHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..75896d59df82322952de2eadfb8e315b7b04259f
+index 0000000000000000000000000000000000000000..e374f8705829de754c415d65d62d79edd27ed38f
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextAPIMenusHaiku.cpp
-@@ -0,0 +1,427 @@
+@@ -0,0 +1,430 @@
 +/*
 + * Copyright (C) 2023-2024 Apple Inc. All rights reserved.
 + *
@@ -188073,6 +188086,8 @@ index 0000000000000000000000000000000000000000..75896d59df82322952de2eadfb8e315b
 +                entry->setString("parentId"_s, parent->identifier());
 +            entry->setInteger("type"_s, static_cast<int>(item->type()));
 +            entry->setString("title"_s, item->title());
++            if (auto icons = item->iconsJSON(); !icons.isNull())
++                entry->setString("iconsJSON"_s, icons);
 +            if (RefPtr command = item->command())
 +                entry->setString("command"_s, command->identifier());
 +            entry->setBoolean("checked"_s, item->isChecked());
@@ -188121,6 +188136,7 @@ index 0000000000000000000000000000000000000000..75896d59df82322952de2eadfb8e315b
 +        if (auto type = entry->getInteger("type"_s); type && *type >= 0 && *type <= static_cast<int>(WebExtensionMenuItemType::Separator))
 +            parameters.type = static_cast<WebExtensionMenuItemType>(*type);
 +        parameters.title = entry->getString("title"_s);
++        parameters.iconsJSON = entry->getString("iconsJSON"_s);
 +        parameters.command = entry->getString("command"_s);
 +        parameters.checked = entry->getBoolean("checked"_s);
 +        parameters.enabled = entry->getBoolean("enabled"_s);
@@ -197391,10 +197407,10 @@ index 0000000000000000000000000000000000000000..5d2b29460ec88030ac5cc365da8720df
 +#endif // ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
 diff --git a/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextMenusHaiku.cpp b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextMenusHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..3710ef2f89654645cfc354fa3ff957dd85567ada
+index 0000000000000000000000000000000000000000..f09cd5ae0bb526b8efb140b5b3f2a1f7af492717
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextMenusHaiku.cpp
-@@ -0,0 +1,415 @@
+@@ -0,0 +1,424 @@
 +/*
 + * Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause
 + */
@@ -197432,6 +197448,10 @@ index 0000000000000000000000000000000000000000..3710ef2f89654645cfc354fa3ff957dd
 +#include <wtf/text/MakeString.h>
 +#include <wtf/text/StringToIntegerConversion.h>
 +#include <unordered_map>
++#if USE(GLIB)
++#include <gio/gio.h>
++#include <wtf/glib/GSpanExtras.h>
++#endif
 +
 +namespace WebKit {
 +
@@ -197506,6 +197526,10 @@ index 0000000000000000000000000000000000000000..3710ef2f89654645cfc354fa3ff957dd
 +        entry.radio = item->type() == WebExtensionMenuItemType::Radio;
 +        // menus.create({icons}) (Firefox draws them; Chrome has none).
 +        if (RefPtr icon = item->icon({ 16, 16 })) {
++#if USE(GLIB)
++            if (G_IS_BYTES_ICON(icon->icon()))
++                entry.iconPNG = Vector<uint8_t> { span(g_bytes_icon_get_bytes(G_BYTES_ICON(icon->icon()))) };
++#else
 +            RefPtr buffer = WebCore::ImageBuffer::create({ 16, 16 }, WebCore::RenderingMode::Unaccelerated, WebCore::RenderingPurpose::DOM, 1,
 +                WebCore::ColorSpace::SRGB(), WebCore::PixelFormat::BGRA8);
 +            if (buffer) {
@@ -197514,6 +197538,7 @@ index 0000000000000000000000000000000000000000..3710ef2f89654645cfc354fa3ff957dd
 +                if (pixels && pixels->bytes().size() == 16 * 16 * 4)
 +                    entry.iconBGRA = Vector<uint8_t> { pixels->bytes() };
 +            }
++#endif
 +        }
 +        if (!item->submenuItems().isEmpty())
 +            entry.children = extensionMenuEntriesHaiku(context, item->submenuItems(), parameters, shownIdentifiers);
@@ -197812,10 +197837,10 @@ index 0000000000000000000000000000000000000000..3710ef2f89654645cfc354fa3ff957dd
 +#endif
 diff --git a/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextMenusHaiku.h b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextMenusHaiku.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..2f3817efc5f00078ff11ffb0da8b573e66489057
+index 0000000000000000000000000000000000000000..71cfd8c1e74bcec7635ec5f99190deeae68ff702
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextMenusHaiku.h
-@@ -0,0 +1,82 @@
+@@ -0,0 +1,86 @@
 +/*
 + * Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause
 + */
@@ -197850,8 +197875,12 @@ index 0000000000000000000000000000000000000000..2f3817efc5f00078ff11ffb0da8b573e
 +    bool checkable { false };
 +    bool checked { false };
 +    bool radio { false };
++#if USE(GLIB)
++    Vector<uint8_t> iconPNG;
++#else
 +    // The item's icon (menus' icons) at 16*16, BGRA bytes; empty for none.
 +    Vector<uint8_t> iconBGRA;
++#endif
 +    // What performExtensionMenuItemHaiku() takes when chosen; 0 for a submenu.
 +    uint64_t token { 0 };
 +    Vector<ExtensionMenuEntryHaiku> children;
@@ -204727,10 +204756,10 @@ index 0000000000000000000000000000000000000000..24820fdf5a9fc7efdafa5771cc0ea437
 +#endif // ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
 diff --git a/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionMenuItemHaiku.cpp b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionMenuItemHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..8719cd28295824799c011be39f4c9fb206679d54
+index 0000000000000000000000000000000000000000..65ef9b2acd9159107b52ebfa8159b5c926eb2b2e
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionMenuItemHaiku.cpp
-@@ -0,0 +1,242 @@
+@@ -0,0 +1,251 @@
 +/*
 + * Copyright (C) 2023-2024 Apple Inc. All rights reserved.
 + *
@@ -204914,6 +204943,15 @@ index 0000000000000000000000000000000000000000..8719cd28295824799c011be39f4c9fb2
 +
 +    if (parameters.viewTypes)
 +        m_viewTypes = *parameters.viewTypes;
++}
++
++String WebExtensionMenuItem::iconsJSON() const
++{
++#if ENABLE(WK_WEB_EXTENSIONS_ICON_VARIANTS)
++    if (m_iconVariants)
++        return m_iconVariants->toJSONString();
++#endif
++    return m_icons ? m_icons->toJSONString() : String();
 +}
 +
 +RefPtr<WebCore::Icon> WebExtensionMenuItem::icon(WebCore::FloatSize idealSize) const
@@ -209563,10 +209601,10 @@ index 0000000000000000000000000000000000000000..284c3b0a44efa12b85b302ccb3c6d9d9
 +#endif
 diff --git a/Source/WebKit/UIProcess/Extensions/wpe/ExtensionWebViewWPE.cpp b/Source/WebKit/UIProcess/Extensions/wpe/ExtensionWebViewWPE.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..d93911e6db7c57db08b94819f4bb87086026352f
+index 0000000000000000000000000000000000000000..92667b4272c3d8038550e5704902d1dc9c510ede
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/Extensions/wpe/ExtensionWebViewWPE.cpp
-@@ -0,0 +1,178 @@
+@@ -0,0 +1,181 @@
 +/*
 + * Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause
 + */
@@ -209585,6 +209623,7 @@ index 0000000000000000000000000000000000000000..d93911e6db7c57db08b94819f4bb8708
 +#include "haiku/WebExtensionContextMenusHaiku.h"
 +#include <wtf/JSONValues.h>
 +#include <wtf/NeverDestroyed.h>
++#include <wtf/text/Base64.h>
 +#include "wpe/headless/WPEDisplayHeadless.h"
 +#include <wtf/glib/GRefPtr.h>
 +
@@ -209664,6 +209703,8 @@ index 0000000000000000000000000000000000000000..d93911e6db7c57db08b94819f4bb8708
 +            item->setBoolean("enabled"_s, entry.enabled);
 +            item->setBoolean("checkable"_s, entry.checkable);
 +            item->setBoolean("checked"_s, entry.checked);
++            if (!entry.iconPNG.isEmpty())
++                item->setString("iconPNG"_s, base64EncodeToString(entry.iconPNG.span()));
 +            if (!entry.children.isEmpty())
 +                item->setArray("items"_s, extensionMenuEntriesJSON(entry.children));
 +            else
@@ -224179,10 +224220,10 @@ index 0000000000000000000000000000000000000000..790cb1763b562cb3a9465fe1ade786e5
 +} // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/haiku/ExtensionPackageRegistryHaiku.cpp b/Source/WebKit/UIProcess/haiku/ExtensionPackageRegistryHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..87b40bcd3372fd432cad71e41e5e139bd1e0caef
+index 0000000000000000000000000000000000000000..e548950febe40552ca43d944b8b27c9cbedad392
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/haiku/ExtensionPackageRegistryHaiku.cpp
-@@ -0,0 +1,1326 @@
+@@ -0,0 +1,1331 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +#include "config.h"
 +#include "ExtensionPackageRegistryHaiku.h"
@@ -225070,8 +225111,13 @@ index 0000000000000000000000000000000000000000..87b40bcd3372fd432cad71e41e5e139b
 +            item.AddBool("checkable", entry.checkable);
 +            item.AddBool("checked", entry.checked);
 +            item.AddBool("radio", entry.radio);
++#if USE(GLIB)
++            if (!entry.iconPNG.isEmpty())
++                item.AddData("icon_png", B_RAW_TYPE, entry.iconPNG.span().data(), entry.iconPNG.size());
++#else
 +            if (!entry.iconBGRA.isEmpty())
 +                item.AddData("icon_bgra", B_RAW_TYPE, entry.iconBGRA.span().data(), entry.iconBGRA.size());
++#endif
 +            if (!entry.children.isEmpty())
 +                error = addExtensionMenuEntriesHaiku(item, entry.children);
 +            else

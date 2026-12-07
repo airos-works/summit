@@ -16,6 +16,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.ui.platform.LocalDensity
@@ -63,6 +64,7 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
@@ -850,22 +852,22 @@ private fun ExtensionMenuItems(items: List<works.airos.summit.extensions.Extensi
   choose: (Long) -> Unit) {
   for (item in items) {
     val indent = Modifier.padding(start = (depth * 16).dp)
-    when {
-      item.separator -> HorizontalDivider(indent.padding(vertical = 4.dp), color = MaterialTheme.colorScheme.outlineVariant)
-      item.items.isNotEmpty() -> {
-        Text(item.title, indent.padding(vertical = 10.dp), style = MaterialTheme.typography.bodyMedium,
-          color = MaterialTheme.colorScheme.onSurfaceVariant)
-        ExtensionMenuItems(item.items, depth + 1, choose)
-      }
-      else -> {
-        val label = if (item.checkable && item.checked) "\u2713 ${item.title}" else item.title
-        Text(label, indent.fillMaxWidth()
-          .then(if (item.enabled) Modifier.clickable { choose(item.token) } else Modifier)
-          .padding(vertical = 14.dp),
-          style = MaterialTheme.typography.bodyLarge,
-          color = if (item.enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f))
-      }
+    if (item.separator) {
+      HorizontalDivider(indent.padding(vertical = 4.dp), color = MaterialTheme.colorScheme.outlineVariant)
+      continue
     }
+    val submenu = item.items.isNotEmpty()
+    val enabled = item.enabled
+    val clickable = if (!submenu && enabled) Modifier.clickable { choose(item.token) } else Modifier
+    Row(indent.fillMaxWidth().then(clickable).padding(vertical = if (submenu) 10.dp else 14.dp),
+      horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+      item.icon?.let { Image(it.asImageBitmap(), contentDescription = null, modifier = Modifier.size(16.dp)) }
+      val label = if (item.checkable && item.checked) "\u2713 ${item.title}" else item.title
+      val color = if (submenu) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface
+      Text(label, style = if (submenu) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodyLarge,
+        color = if (enabled) color else color.copy(alpha = 0.38f))
+    }
+    if (submenu) ExtensionMenuItems(item.items, depth + 1, choose)
   }
 }
 

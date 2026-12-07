@@ -242,7 +242,9 @@ reset zoom, pinned and discarded tabs, restored a closed tab, cleared browsing
 data and took control of the proxy. Dismissing an extension notification from
 the Android notification shade delivered its ID and `byUser: true`. Moving a
 tab delivered one `tabs.onMoved` event with the old and new indices. Repeating
-the move at the same index delivered none.
+the move at the same index delivered none. Interactive sign-in returned the
+extension's redirect URL. For a completed download with no installed viewer,
+`downloads.getFileIcon` returned Android's icon for the MIME type.
 
 - **Answered:** zoom, pinning and discarding tabs, `sessions`, `browsingData`,
   `getFileIcon`, `setUiOptions`, `proxy`, notification icons and `onClosed`,
@@ -252,7 +254,8 @@ the move at the same index delivered none.
   tools, containers.
 - **idle:** follows the app's own input and the screen lock; Android gives
   apps no system-wide input.
-- Menu item icons are not kept across restarts yet.
+- Long-press menus display extension icons on submenus and commands. Both
+  retain their icons after restarting the app.
 
 ## Checking
 

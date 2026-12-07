@@ -1,6 +1,8 @@
 package works.airos.summit.extensions
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
@@ -154,17 +156,28 @@ class Extensions(private val context: Context, private val browser: Browser) {
    */
   /** An extension's item of a long-press menu: a separator, a submenu (items) or an item to perform (token). */
   class MenuItem(val title: String, val separator: Boolean, val enabled: Boolean, val checkable: Boolean,
-    val checked: Boolean, val token: Long, val items: List<MenuItem>)
+    val checked: Boolean, val token: Long, val items: List<MenuItem>, val icon: Bitmap?)
 
   /** The items of one extension in the long-press menu (menus / contextMenus). */
   class ExtensionMenu(val name: String, val items: List<MenuItem>)
+
+  private fun menuIcon(encoded: String): Bitmap? {
+    if (encoded.isEmpty()) return null
+    val bytes = try {
+      android.util.Base64.decode(encoded, android.util.Base64.DEFAULT)
+    } catch (_: IllegalArgumentException) {
+      return null
+    }
+    return BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+  }
 
   private fun parseMenuItems(array: org.json.JSONArray?): List<MenuItem> = buildList {
     if (array == null) return@buildList
     for (i in 0 until array.length()) {
       val o = array.optJSONObject(i) ?: continue
       add(MenuItem(o.optString("title"), o.optBoolean("separator"), o.optBoolean("enabled", true),
-        o.optBoolean("checkable"), o.optBoolean("checked"), o.optLong("token"), parseMenuItems(o.optJSONArray("items"))))
+        o.optBoolean("checkable"), o.optBoolean("checked"), o.optLong("token"), parseMenuItems(o.optJSONArray("items")),
+        menuIcon(o.optString("iconPNG"))))
     }
   }
 
@@ -1192,12 +1205,14 @@ class Extensions(private val context: Context, private val browser: Browser) {
 
   private fun fileIcon(file: File, size: Int): String {
     val pm = context.packageManager
+    val mimeType = browser.downloads.mimeTypeOf(file)
     val intent = android.content.Intent(android.content.Intent.ACTION_VIEW)
-      .setDataAndType(android.net.Uri.fromFile(file), browser.downloads.mimeTypeOf(file))
-    val app = pm.queryIntentActivities(intent, android.content.pm.PackageManager.MATCH_DEFAULT_ONLY).firstOrNull() ?: return ""
+      .setDataAndType(android.net.Uri.fromFile(file), mimeType)
+    val app = pm.queryIntentActivities(intent, android.content.pm.PackageManager.MATCH_DEFAULT_ONLY).firstOrNull()
+    val icon = app?.loadIcon(pm) ?: context.contentResolver.getTypeInfo(mimeType).icon.loadDrawable(context) ?: return ""
     val pixels = size.coerceIn(16, 128)
     val bitmap = android.graphics.Bitmap.createBitmap(pixels, pixels, android.graphics.Bitmap.Config.ARGB_8888)
-    app.loadIcon(pm).apply { setBounds(0, 0, pixels, pixels) }.draw(android.graphics.Canvas(bitmap))
+    icon.apply { setBounds(0, 0, pixels, pixels) }.draw(android.graphics.Canvas(bitmap))
     val out = java.io.ByteArrayOutputStream()
     bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out)
     return "data:image/png;base64," + android.util.Base64.encodeToString(out.toByteArray(), android.util.Base64.NO_WRAP)

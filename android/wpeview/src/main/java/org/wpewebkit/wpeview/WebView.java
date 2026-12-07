@@ -1683,7 +1683,10 @@ public class WebView extends FrameLayout {
                     float density = wpeToplevel.getScale();
                     float x = event.getX() / density;
                     float y = event.getY() / density;
-                    long time = event.getEventTime();
+                    long time = android.os.SystemClock.uptimeMillis();
+                    // WebKit suppresses mouse-derived pointer events while it still tracks the finger.
+                    platformView.dispatchTouchEvent(time, WPEEventType.TOUCH_CANCEL, 1,
+                        new int[] { event.getPointerId(0) }, new float[] { x }, new float[] { y });
                     platformView.dispatchPointerButtonEvent(time, WPEEventType.POINTER_DOWN, WPEInputSource.MOUSE, 0,
                                                             MotionEvent.BUTTON_SECONDARY, MotionEvent.BUTTON_SECONDARY,
                                                             x, y);
@@ -1784,11 +1787,13 @@ public class WebView extends FrameLayout {
             int action = event.getActionMasked();
             int type;
             int actionIndex;
+            if (action == MotionEvent.ACTION_DOWN)
+                longPressed = false;
+            else if (longPressed)
+                return true;
             switch (action) {
             case MotionEvent.ACTION_DOWN:
             case MotionEvent.ACTION_POINTER_DOWN:
-                if (action == MotionEvent.ACTION_DOWN)
-                    longPressed = false;
                 WebView.this.requestFocus();
                 type = WPEEventType.TOUCH_DOWN;
                 actionIndex = event.getActionIndex();
@@ -1798,7 +1803,7 @@ public class WebView extends FrameLayout {
                 return true;
             case MotionEvent.ACTION_UP:
             case MotionEvent.ACTION_POINTER_UP:
-                type = longPressed ? WPEEventType.TOUCH_CANCEL : WPEEventType.TOUCH_UP;
+                type = WPEEventType.TOUCH_UP;
                 actionIndex = event.getActionIndex();
                 platformView.dispatchTouchEvent(
                     event.getEventTime(), type, 1, new int[] {event.getPointerId(actionIndex)},
