@@ -1,6 +1,9 @@
 'use strict';
 // Chrome-family fixture. Results in globalThis.results for evaluate {extension}.
 const results = globalThis.results = { events: [], seenHeaders: {} };
+chrome.webRequest.onActionIgnored.addListener(details => {
+  results.events.push({ event: 'onActionIgnored', ...details });
+});
 const port = 8903;
 const all = { urls: ['<all_urls>'] };
 const query = (url, key) => new URL(url).searchParams.get(key);

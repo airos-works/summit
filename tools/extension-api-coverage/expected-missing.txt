@@ -21,7 +21,6 @@ chrome printerProvider.* ChromeOS printing pipeline; Haiku printing has no exten
 chrome privacy.AutofillBlockedType Chrome's type for a policy-only setting; Summit's autofill settings are privacy.services.* (#378)
 chrome ttsEngine.* Extensions as speech engines would need a voice provider hook in Haiku's speech synthesis; tts uses the system synthesizer (#394)
 chrome webAuthenticationProxy.* Remote-desktop passkey forwarding; Summit's WebAuthn goes to local authenticators only (#394)
-chrome webRequest.onActionIgnored Chrome reports a listener change it overrode with another extension's; not implemented yet (needs the merge-conflict bookkeeping in the network process, #371)
 firefox contentScriptGlobalScope.* MDN's pseudo-namespace for content-script globals; Summit's content scripts have cloneInto, exportFunction and createObjectIn, checked by probe.py (#365)
 firefox cookies.sameSiteStatus MDN's type name for Cookie.sameSite; Summit reports the values and has cookies.SameSiteStatus (#387)
 firefox pkcs11.* Needs PKCS#11 modules loaded into the TLS stack; Summit's curl/OpenSSL has no module loading. Not planned (docs/webextensions-namespaces.md, #395)

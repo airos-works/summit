@@ -150,7 +150,7 @@ sections.
 | `userScripts_legacy` | 0 | (none) | not in Summit |
 | `webAuthenticationProxy` | 0 | not in Summit | (none) |
 | `webNavigation` | 13 | all | all |
-| `webRequest` | 24 | all but `onActionIgnored` | all |
+| `webRequest` | 25 | all | all |
 | `windows` | 16 | all | all |
 
 ## air/OS
@@ -177,9 +177,11 @@ record says more):
   backreferences. The air/OS x86_64 fixture checks parser and fetch requests
   on a tab opened immediately after a session rule update
   ([webextensions-dnr-downloads.md](webextensions-dnr-downloads.md)).
-- **webRequest:** no `onActionIgnored`; `parentDocumentId` is never set;
-  requests to unsafe ports report no events; listeners do not see the 401
-  that `onAuthRequired` answers.
+- **webRequest:** Chrome extensions receive `onActionIgnored` when another
+  extension wins a conflicting request change. A subframe request carries
+  the parent document ID reported by `webNavigation`. Requests to unsafe
+  ports and the 401 answered by `onAuthRequired` are still missing from the
+  observer events.
 - **debugger:** `setBypassCSP`, timezone override, Tracing and the Profiler domain answer
   errors (WebKit has no equivalent).
 - **Content scripts and manifest:** messages cross processes as JSON, not

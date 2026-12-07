@@ -149290,10 +149290,10 @@ index e1e00f448cdfe28b28e6ac184bdb9025666411de..1272a5701d907d015e8fdadcc3606733
  
  [Nested] enum class WebKit::WebExtension::InjectionTime : uint8_t {
 diff --git a/Source/WebKit/Shared/Extensions/WebExtensionEventListenerType.h b/Source/WebKit/Shared/Extensions/WebExtensionEventListenerType.h
-index c6ffb3e89eeaffe26af5d76690da641e7b65c4c0..1ee009a2e4b4f233c01759572adb0aeeaf1ced04 100644
+index c6ffb3e89eeaffe26af5d76690da641e7b65c4c0..b2718341d23fa65e00ef778ce7ecf3963fbb4621 100644
 --- a/Source/WebKit/Shared/Extensions/WebExtensionEventListenerType.h
 +++ b/Source/WebKit/Shared/Extensions/WebExtensionEventListenerType.h
-@@ -99,11 +99,242 @@ enum class WebExtensionEventListenerType : uint8_t {
+@@ -99,11 +99,245 @@ enum class WebExtensionEventListenerType : uint8_t {
      WindowsOnCreated,
      WindowsOnFocusChanged,
      WindowsOnRemoved,
@@ -149379,6 +149379,7 @@ index c6ffb3e89eeaffe26af5d76690da641e7b65c4c0..1ee009a2e4b4f233c01759572adb0aee
 +    CaptivePortalOnConnectivityAvailableHaiku,
 +    TabCaptureOnStatusChangedHaiku,
 +    NeverFiresHaiku,
++    WebRequestOnActionIgnoredHaiku,
 +#endif
  };
  
@@ -149530,6 +149531,8 @@ index c6ffb3e89eeaffe26af5d76690da641e7b65c4c0..1ee009a2e4b4f233c01759572adb0aee
 +        return "onConnectivityAvailable"_s;
 +    case WebExtensionEventListenerType::TabCaptureOnStatusChangedHaiku:
 +        return "onStatusChanged"_s;
++    case WebExtensionEventListenerType::WebRequestOnActionIgnoredHaiku:
++        return "onActionIgnored"_s;
 +    case WebExtensionEventListenerType::NeverFiresHaiku:
 +        return "onEvent"_s;
 +#endif
@@ -149537,10 +149540,10 @@ index c6ffb3e89eeaffe26af5d76690da641e7b65c4c0..1ee009a2e4b4f233c01759572adb0aee
          return nullString();
      case WebExtensionEventListenerType::ActionOnClicked:
 diff --git a/Source/WebKit/Shared/Extensions/WebExtensionEventListenerType.serialization.in b/Source/WebKit/Shared/Extensions/WebExtensionEventListenerType.serialization.in
-index 66271809620c823d465be4cee34c1806ab422cbe..4828065b07b480df8fe18a0487fe1da9b1b3967f 100644
+index 66271809620c823d465be4cee34c1806ab422cbe..34d0ebf38335cf97618d2101952cb29726c6abec 100644
 --- a/Source/WebKit/Shared/Extensions/WebExtensionEventListenerType.serialization.in
 +++ b/Source/WebKit/Shared/Extensions/WebExtensionEventListenerType.serialization.in
-@@ -90,6 +90,81 @@ enum class WebKit::WebExtensionEventListenerType : uint8_t {
+@@ -90,6 +90,82 @@ enum class WebKit::WebExtensionEventListenerType : uint8_t {
      WindowsOnCreated,
      WindowsOnFocusChanged,
      WindowsOnRemoved,
@@ -149618,6 +149621,7 @@ index 66271809620c823d465be4cee34c1806ab422cbe..4828065b07b480df8fe18a0487fe1da9
 +    CaptivePortalOnConnectivityAvailableHaiku,
 +    TabCaptureOnStatusChangedHaiku,
 +    NeverFiresHaiku,
++    WebRequestOnActionIgnoredHaiku,
 +#endif
  };
  
@@ -200588,10 +200592,10 @@ index 0000000000000000000000000000000000000000..6f954ec2f5ebca6d0f0ca06d60d97a93
 +#endif // ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
 diff --git a/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionControllerWebRequestBlockingHaiku.cpp b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionControllerWebRequestBlockingHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..3a84854a6c6a879387f8b7a78c74050ae13704b7
+index 0000000000000000000000000000000000000000..b60d13278e49a0c867d022e88c4f26ea3fdc59b3
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionControllerWebRequestBlockingHaiku.cpp
-@@ -0,0 +1,622 @@
+@@ -0,0 +1,653 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#include "config.h"
@@ -200780,6 +200784,17 @@ index 0000000000000000000000000000000000000000..3a84854a6c6a879387f8b7a78c74050a
 +
 +using SurrogateResolverHaiku = Function<std::optional<std::pair<String, Vector<uint8_t>>>(const URL&)>;
 +
++static ASCIILiteral ignoredActionName(WebExtensionWebRequestIgnoredActionHaiku action)
++{
++    switch (action) {
++    case WebExtensionWebRequestIgnoredActionHaiku::Redirect: return "redirect"_s;
++    case WebExtensionWebRequestIgnoredActionHaiku::RequestHeaders: return "request_headers"_s;
++    case WebExtensionWebRequestIgnoredActionHaiku::ResponseHeaders: return "response_headers"_s;
++    case WebExtensionWebRequestIgnoredActionHaiku::Credentials: return "auth_credentials"_s;
++    }
++    RELEASE_ASSERT_NOT_REACHED();
++}
++
 +class BlockingTransaction : public RefCounted<BlockingTransaction> {
 +public:
 +    static Ref<BlockingTransaction> create(uint8_t phase, URL&& url, Vector<WebExtensionWebRequestHeaderHaiku>&& originalHeaders, SurrogateResolverHaiku&& surrogateResolver, CompletionHandler<void(WebExtensionWebRequestGateResultHaiku&&)>&& completionHandler)
@@ -200792,7 +200807,7 @@ index 0000000000000000000000000000000000000000..3a84854a6c6a879387f8b7a78c74050a
 +        finish();
 +    }
 +
-+    void addReplies(const String& installationIdentifier, uint64_t installationOrder, bool firefoxFamily, Vector<std::pair<uint64_t, String>>&& replies)
++    void addReplies(const String& installationIdentifier, uint64_t installationOrder, bool firefoxFamily, Vector<std::pair<uint64_t, String>>&& replies, Function<void(WebExtensionWebRequestIgnoredActionHaiku)>&& reportIgnored)
 +    {
 +        if (m_finished)
 +            return;
@@ -200811,6 +200826,8 @@ index 0000000000000000000000000000000000000000..3a84854a6c6a879387f8b7a78c74050a
 +            }
 +            return;
 +        }
++        if (!replies.isEmpty())
++            m_ignoredNotifiers.set(installationIdentifier, WTF::move(reportIgnored));
 +        for (auto& [listenerOrder, json] : replies) {
 +            // Invalid replies are ignored, as in Chrome: they never mutate the load.
 +            auto decision = parseWebExtensionWebRequestDecisionHaiku(json);
@@ -200892,6 +200909,11 @@ index 0000000000000000000000000000000000000000..3a84854a6c6a879387f8b7a78c74050a
 +            return result;
 +        }
 +
++        for (auto& ignored : merged->ignored) {
++            auto notifier = m_ignoredNotifiers.find(ignored.installationIdentifier);
++            if (notifier != m_ignoredNotifiers.end())
++                notifier->value(ignored.action);
++        }
 +        if (merged->cancel) {
 +            result.cancel = true;
 +            return result;
@@ -200940,12 +200962,10 @@ index 0000000000000000000000000000000000000000..3a84854a6c6a879387f8b7a78c74050a
 +        if (merged->authCredentials && m_phase == webExtensionWebRequestAuthRequiredPhaseHaiku)
 +            result.credentials = std::pair { merged->authCredentials->username, merged->authCredentials->password };
 +
-+        if (!merged->ignored.isEmpty())
-+            RELEASE_LOG(Extensions, "%zu blocking webRequest modification(s) lost a conflict with a more recently installed extension", merged->ignored.size());
-+
 +        return result;
 +    }
 +
++    HashMap<String, Function<void(WebExtensionWebRequestIgnoredActionHaiku)>> m_ignoredNotifiers;
 +    const uint8_t m_phase;
 +    const URL m_url;
 +    const Vector<WebExtensionWebRequestHeaderHaiku> m_originalHeaders;
@@ -201017,7 +201037,18 @@ index 0000000000000000000000000000000000000000..3a84854a6c6a879387f8b7a78c74050a
 +                if (!context || context->nativeInstallationOrder() != installationOrder || context->nativeInstallationIdentifier() != installationIdentifier
 +                    || !context->canBlockWebRequestHaiku(pageIdentifier, url, loadInfo, phase))
 +                    return;
-+                transaction->addReplies(installationIdentifier, installationOrder, firefoxFamily, WTF::move(replies));
++                transaction->addReplies(installationIdentifier, installationOrder, firefoxFamily, WTF::move(replies),
++                    [weakContext, loadIdentifier = context->privilegedIdentifier(), requestID = loadInfo.resourceLoadID](auto action) {
++                        RefPtr context = weakContext.get();
++                        if (!context || !context->canDeliverNativeTabEvent(loadIdentifier))
++                            return;
++                        Ref details = JSON::Object::create();
++                        details->setString("requestId"_s, makeString(requestID.toUInt64()));
++                        details->setString("action"_s, ignoredActionName(action));
++                        Ref arguments = JSON::Array::create();
++                        arguments->pushObject(WTF::move(details));
++                        context->fireEventWithJSONArgumentsHaiku(WebExtensionEventListenerType::WebRequestOnActionIgnoredHaiku, arguments->toJSONString());
++                    });
 +            });
 +    }
 +    transaction->startTimeout();
@@ -201166,6 +201197,10 @@ index 0000000000000000000000000000000000000000..3a84854a6c6a879387f8b7a78c74050a
 +    if (loadInfo.type != ResourceLoadInfo::Type::Document && loadInfo.frameID) {
 +        RefPtr requester = WebFrameProxy::webFrame(*loadInfo.frameID);
 +        frame = requester ? requester->parentFrame() : nullptr;
++    }
++    if (frame && frame->page() == page.get()) {
++        if (auto identifier = frame->committedDocumentIdentifier())
++            details->setString("parentDocumentId"_s, identifier->toString());
 +    }
 +    for (unsigned depth = 0; frame && depth < 64; frame = frame->parentFrame(), ++depth) {
 +        Ref ancestor = JSON::Object::create();
@@ -217511,8 +217546,43 @@ index bd5821521947833db08566bd29624ffacf958cbb..ddc3601a0d986995b4af57c48323f638
      if (RefPtr parentFrame = m_parentFrame.get()) {
  #if ENABLE(WEBDRIVER_BIDI)
          if (RefPtr page = m_page.get()) {
+diff --git a/Source/WebKit/UIProcess/WebFrameProxy.h b/Source/WebKit/UIProcess/WebFrameProxy.h
+index 5cd3b5f45c9b3b9916fa7f28e69cbdd621cbd764..91297c21dbdb0b87ce87db266df2b804f9aef4c0 100644
+--- a/Source/WebKit/UIProcess/WebFrameProxy.h
++++ b/Source/WebKit/UIProcess/WebFrameProxy.h
+@@ -27,6 +27,9 @@
+ 
+ #include "APIObject.h"
+ #include "FrameLoadState.h"
++#if ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
++#include <wtf/UUID.h>
++#endif
+ #include "LoadedWebArchive.h"
+ #include "MessageReceiver.h"
+ #include "ProvisionalFrameCreationParameters.h"
+@@ -166,6 +169,10 @@ public:
+ 
+     NODELETE bool isMainFrame() const;
+ 
++#if ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
++    Markable<WTF::UUID> committedDocumentIdentifier() const { return m_committedDocumentIdentifier; }
++    void setCommittedDocumentIdentifier(Markable<WTF::UUID> identifier) { m_committedDocumentIdentifier = identifier; }
++#endif
+     FrameLoadState& frameLoadState() LIFETIME_BOUND { return m_frameLoadState; }
+ 
+     void navigateServiceWorkerClient(WebCore::ScriptExecutionContextIdentifier, const URL&, CompletionHandler<void(std::optional<WebCore::PageIdentifier>, std::optional<WebCore::FrameIdentifier>)>&&);
+@@ -392,6 +399,9 @@ private:
+     WeakPtr<WebFrameProxy> m_disownedOpener;
+ 
+     FrameLoadState m_frameLoadState;
++#if ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
++    Markable<WTF::UUID> m_committedDocumentIdentifier;
++#endif
+ 
+     String m_MIMEType;
+     String m_title;
 diff --git a/Source/WebKit/UIProcess/WebPageProxy.cpp b/Source/WebKit/UIProcess/WebPageProxy.cpp
-index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..997a59d3db2ef21c320cb03ce9942a0367775e76 100644
+index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..e49d5bf4c195a4f97d8964226e5b99fd43f48e97 100644
 --- a/Source/WebKit/UIProcess/WebPageProxy.cpp
 +++ b/Source/WebKit/UIProcess/WebPageProxy.cpp
 @@ -65,7 +65,9 @@
@@ -217908,7 +217978,17 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..997a59d3db2ef21c320cb03ce9942a03
  
  #if ENABLE(GPU_PROCESS) && (ENABLE(VIDEO) || ENABLE(WEB_AUDIO))
          // The new document has no media sessions, and the GPU process hears that over a connection that is
-@@ -11679,6 +11847,50 @@ void WebPageProxy::didFailLoadForFrame(IPC::Connection& connection, FrameIdentif
+@@ -10796,6 +10964,9 @@ void WebPageProxy::didCommitLoadForFrame(IPC::Connection& connection, FrameIdent
+     }
+     frame->commitCertificateInfo(request.url(), hasCertificateInfo);
+     RefPtr committedNavigation = navigationID ? m_navigationState->navigation(*navigationID) : nullptr;
++#if ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
++    frame->setCommittedDocumentIdentifier(frameInfo.documentID ? Markable<WTF::UUID> { frameInfo.documentID->object() } : Markable<WTF::UUID> { });
++#endif
+     frame->didCommitLoad(mimeType, containsPluginDocument, WTF::move(documentSecurityPolicy), WTF::move(cspOriginsThatUpgradeInsecureNavigations), WTF::move(webArchiveMainFrameOrigin), WTF::move(reportedOpaqueOriginIdentifier), committedNavigation ? committedNavigation->responseSandboxFlags(frameID) : SandboxFlags { });
+ 
+     if (frame->isMainFrame()) {
+@@ -11679,6 +11850,50 @@ void WebPageProxy::didFailLoadForFrame(IPC::Connection& connection, FrameIdentif
      }
  }
  
@@ -217959,7 +218039,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..997a59d3db2ef21c320cb03ce9942a03
  void WebPageProxy::didSameDocumentNavigationForFrame(IPC::Connection& connection, FrameIdentifier frameID, std::optional<WebCore::NavigationIdentifier> navigationID, SameDocumentNavigationType navigationType, IPC::Untrusted<URL>&& untrustedURL, const UserData& userData)
  {
      auto url = WTF::move(untrustedURL).unsafeExtractWithoutValidation(IPC::UnvalidatedReason::NeedsReview);
-@@ -11713,6 +11925,9 @@ void WebPageProxy::didSameDocumentNavigationForFrame(IPC::Connection& connection
+@@ -11713,6 +11928,9 @@ void WebPageProxy::didSameDocumentNavigationForFrame(IPC::Connection& connection
          protectedPageLoadState->didSameDocumentNavigation(transaction, url);
  
      protectedPageLoadState->clearPendingAPIRequest(transaction);
@@ -217969,7 +218049,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..997a59d3db2ef21c320cb03ce9942a03
  #if ENABLE(WEBDRIVER_BIDI)
      RefPtr automationSession = activeAutomationSession();
      URL previousURL = automationSession ? frame->url() : URL { };
-@@ -11780,6 +11995,9 @@ void WebPageProxy::didSameDocumentNavigationForFrameViaJS(IPC::Connection& conne
+@@ -11780,6 +11998,9 @@ void WebPageProxy::didSameDocumentNavigationForFrameViaJS(IPC::Connection& conne
          protectedPageLoadState->didSameDocumentNavigation(transaction, url);
  
      protectedPageLoadState->clearPendingAPIRequest(transaction);
@@ -217979,7 +218059,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..997a59d3db2ef21c320cb03ce9942a03
  #if ENABLE(WEBDRIVER_BIDI)
      RefPtr automationSession = activeAutomationSession();
      URL previousURL = automationSession ? frame->url() : URL { };
-@@ -11942,6 +12160,10 @@ void WebPageProxy::didReceiveTitleForFrame(IPC::Connection&, FrameIdentifier fra
+@@ -11942,6 +12163,10 @@ void WebPageProxy::didReceiveTitleForFrame(IPC::Connection&, FrameIdentifier fra
  
      if (frame->isMainFrame()) {
          protectedPageLoadState->setTitle(transaction, String { title });
@@ -217990,7 +218070,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..997a59d3db2ef21c320cb03ce9942a03
          // FIXME: Ideally we'd enable this on iPhone as well but this currently regresses PLT.
          bool deviceClassIsSmallScreen = false;
  #if PLATFORM(IOS_FAMILY)
-@@ -12569,6 +12791,15 @@ void WebPageProxy::decidePolicyForNavigationAction(Ref<WebProcessProxy>&& proces
+@@ -12569,6 +12794,15 @@ void WebPageProxy::decidePolicyForNavigationAction(Ref<WebProcessProxy>&& proces
  
  void WebPageProxy::adjustAdvancedPrivacyProtectionsIfNeeded(API::WebsitePolicies& policies, const URL& destinationURL)
  {
@@ -218006,7 +218086,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..997a59d3db2ef21c320cb03ce9942a03
      if (!protect(websiteDataStore())->trackingPreventionEnabled())
          return;
  
-@@ -13205,11 +13436,43 @@ void WebPageProxy::contentRuleListNotification(IPC::Untrusted<URL>&& untrustedUR
+@@ -13205,11 +13439,43 @@ void WebPageProxy::contentRuleListNotification(IPC::Untrusted<URL>&& untrustedUR
  {
      auto url = WTF::move(untrustedURL).unsafeExtractWithoutValidation(IPC::UnvalidatedReason::NeedsReview);
  
@@ -218050,7 +218130,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..997a59d3db2ef21c320cb03ce9942a03
      m_navigationClient->contentRuleListMatchedRule(*this, WTF::move(matchedRule));
  }
  #endif
-@@ -13217,7 +13480,7 @@ void WebPageProxy::contentRuleListMatchedRule(WebCore::ContentRuleListMatchedRul
+@@ -13217,7 +13483,7 @@ void WebPageProxy::contentRuleListMatchedRule(WebCore::ContentRuleListMatchedRul
  #if ENABLE(WK_WEB_EXTENSIONS) && ENABLE(CONTENT_EXTENSIONS)
  void WebPageProxy::contentRuleListDidBlockLoad(WebExtensionContentRuleListBlockedLoadInfo&& info)
  {
@@ -218059,7 +218139,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..997a59d3db2ef21c320cb03ce9942a03
      if (RefPtr webExtensionController = this->webExtensionController())
          webExtensionController->resourceLoadWasBlockedByContentRuleList(identifier(), WTF::move(info));
  #endif
-@@ -13419,6 +13682,9 @@ void WebPageProxy::createNewPage(IPC::Connection& connection, WindowFeatures&& w
+@@ -13419,6 +13685,9 @@ void WebPageProxy::createNewPage(IPC::Connection& connection, WindowFeatures&& w
          shouldOpenExternalURLsPolicy = navigationActionData.shouldOpenExternalURLsPolicy,
          openedBlobURL,
          wantsNoOpener = windowFeatures.wantsNoOpener()
@@ -218069,7 +218149,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..997a59d3db2ef21c320cb03ce9942a03
      ] (RefPtr<WebPageProxy> newPage) mutable {
  
  #if PLATFORM(MAC)
-@@ -13437,6 +13703,17 @@ void WebPageProxy::createNewPage(IPC::Connection& connection, WindowFeatures&& w
+@@ -13437,6 +13706,17 @@ void WebPageProxy::createNewPage(IPC::Connection& connection, WindowFeatures&& w
              pageClient->dismissAnyOpenPicker();
  
          newPage->setOpenedByDOM();
@@ -218087,7 +218167,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..997a59d3db2ef21c320cb03ce9942a03
  
          if (openerAppInitiatedState)
              newPage->m_lastNavigationWasAppInitiated = *openerAppInitiatedState;
-@@ -13739,8 +14016,12 @@ void WebPageProxy::askClientToClose()
+@@ -13739,8 +14019,12 @@ void WebPageProxy::askClientToClose()
          return;
  
      WEBPAGEPROXY_RELEASE_LOG(Process, "askClientToClose:");
@@ -218100,7 +218180,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..997a59d3db2ef21c320cb03ce9942a03
  
  #if ENABLE(DOCUMENT_PIP)
      if (isDocumentPictureInPicture()) {
-@@ -14918,6 +15199,9 @@ void WebPageProxy::didChangeIntrinsicContentSize(const IntSize& intrinsicContent
+@@ -14918,6 +15202,9 @@ void WebPageProxy::didChangeIntrinsicContentSize(const IntSize& intrinsicContent
  #if USE(APPKIT)
      if (RefPtr pageClient = this->pageClient())
          pageClient->intrinsicContentSizeDidChange(intrinsicContentSize);
@@ -218110,7 +218190,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..997a59d3db2ef21c320cb03ce9942a03
  #endif
  }
  
-@@ -15092,7 +15376,7 @@ WebInspectorUIProxy* WebPageProxy::inspector() const
+@@ -15092,7 +15379,7 @@ WebInspectorUIProxy* WebPageProxy::inspector() const
      return m_inspector.get();
  }
  
@@ -218119,7 +218199,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..997a59d3db2ef21c320cb03ce9942a03
  static bool isParentFrameMainFrame(const ResourceLoadInfo& loadInfo, WebFrameProxy* mainFrame)
  {
      return loadInfo.parentFrameID && mainFrame && *loadInfo.parentFrameID == mainFrame->frameID();
-@@ -15101,7 +15385,7 @@ static bool isParentFrameMainFrame(const ResourceLoadInfo& loadInfo, WebFramePro
+@@ -15101,7 +15388,7 @@ static bool isParentFrameMainFrame(const ResourceLoadInfo& loadInfo, WebFramePro
  
  void WebPageProxy::resourceLoadDidSendRequest(ResourceLoadInfo&& loadInfo, WebCore::ResourceRequest&& request)
  {
@@ -218128,7 +218208,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..997a59d3db2ef21c320cb03ce9942a03
      if (RefPtr webExtensionController = this->webExtensionController()) {
          loadInfo.parentFrameIsMainFrame = isParentFrameMainFrame(loadInfo, mainFrame());
          webExtensionController->resourceLoadDidSendRequest(identifier(), loadInfo, request);
-@@ -15114,7 +15398,7 @@ void WebPageProxy::resourceLoadDidSendRequest(ResourceLoadInfo&& loadInfo, WebCo
+@@ -15114,7 +15401,7 @@ void WebPageProxy::resourceLoadDidSendRequest(ResourceLoadInfo&& loadInfo, WebCo
  
  void WebPageProxy::resourceLoadDidPerformHTTPRedirection(ResourceLoadInfo&& loadInfo, WebCore::ResourceResponse&& response, WebCore::ResourceRequest&& request)
  {
@@ -218137,7 +218217,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..997a59d3db2ef21c320cb03ce9942a03
      if (RefPtr webExtensionController = this->webExtensionController()) {
          loadInfo.parentFrameIsMainFrame = isParentFrameMainFrame(loadInfo, mainFrame());
          webExtensionController->resourceLoadDidPerformHTTPRedirection(identifier(), loadInfo, response, request);
-@@ -15127,7 +15411,7 @@ void WebPageProxy::resourceLoadDidPerformHTTPRedirection(ResourceLoadInfo&& load
+@@ -15127,7 +15414,7 @@ void WebPageProxy::resourceLoadDidPerformHTTPRedirection(ResourceLoadInfo&& load
  
  void WebPageProxy::resourceLoadDidReceiveChallenge(ResourceLoadInfo&& loadInfo, WebCore::AuthenticationChallenge&& challenge)
  {
@@ -218146,7 +218226,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..997a59d3db2ef21c320cb03ce9942a03
      if (RefPtr webExtensionController = this->webExtensionController()) {
          loadInfo.parentFrameIsMainFrame = isParentFrameMainFrame(loadInfo, mainFrame());
          webExtensionController->resourceLoadDidReceiveChallenge(identifier(), loadInfo, challenge);
-@@ -15140,7 +15424,7 @@ void WebPageProxy::resourceLoadDidReceiveChallenge(ResourceLoadInfo&& loadInfo,
+@@ -15140,7 +15427,7 @@ void WebPageProxy::resourceLoadDidReceiveChallenge(ResourceLoadInfo&& loadInfo,
  
  void WebPageProxy::resourceLoadDidReceiveResponse(ResourceLoadInfo&& loadInfo, WebCore::ResourceResponse&& response)
  {
@@ -218155,7 +218235,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..997a59d3db2ef21c320cb03ce9942a03
      if (RefPtr webExtensionController = this->webExtensionController()) {
          loadInfo.parentFrameIsMainFrame = isParentFrameMainFrame(loadInfo, mainFrame());
          webExtensionController->resourceLoadDidReceiveResponse(identifier(), loadInfo, response);
-@@ -15153,7 +15437,7 @@ void WebPageProxy::resourceLoadDidReceiveResponse(ResourceLoadInfo&& loadInfo, W
+@@ -15153,7 +15440,7 @@ void WebPageProxy::resourceLoadDidReceiveResponse(ResourceLoadInfo&& loadInfo, W
  
  void WebPageProxy::resourceLoadDidCompleteWithError(ResourceLoadInfo&& loadInfo, WebCore::ResourceResponse&& response, WebCore::ResourceError&& error)
  {
@@ -218164,7 +218244,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..997a59d3db2ef21c320cb03ce9942a03
      if (RefPtr webExtensionController = this->webExtensionController()) {
          loadInfo.parentFrameIsMainFrame = isParentFrameMainFrame(loadInfo, mainFrame());
          webExtensionController->resourceLoadDidCompleteWithError(identifier(), loadInfo, response, error);
-@@ -16172,6 +16456,26 @@ void WebPageProxy::checkSpellingOfString(const String& text, CompletionHandler<v
+@@ -16172,6 +16459,26 @@ void WebPageProxy::checkSpellingOfString(const String& text, CompletionHandler<v
      completionHandler(misspellingLocation, misspellingLength);
  }
  
@@ -218191,7 +218271,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..997a59d3db2ef21c320cb03ce9942a03
  void WebPageProxy::checkGrammarOfString(const String& text, CompletionHandler<void(Vector<WebCore::GrammarDetail>&&, int32_t badGrammarLocation, int32_t badGrammarLength)>&& completionHandler)
  {
      Vector<GrammarDetail> grammarDetails;
-@@ -17260,6 +17564,10 @@ void WebPageProxy::resetState(ResetStateReason resetStateReason)
+@@ -17260,6 +17567,10 @@ void WebPageProxy::resetState(ResetStateReason resetStateReason)
      m_webDeviceOrientationUpdateProviderProxy = nullptr;
  #endif
  
@@ -218202,7 +218282,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..997a59d3db2ef21c320cb03ce9942a03
      for (Ref editCommand : std::exchange(m_editCommandSet, { }))
          editCommand->invalidate();
  
-@@ -17286,7 +17594,7 @@ void WebPageProxy::resetState(ResetStateReason resetStateReason)
+@@ -17286,7 +17597,7 @@ void WebPageProxy::resetState(ResetStateReason resetStateReason)
      resetSpeechSynthesizer();
  #endif
  
@@ -218211,7 +218291,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..997a59d3db2ef21c320cb03ce9942a03
      protect(protect(websiteDataStore())->authenticatorManager())->cancelRequest(m_webPageID, std::nullopt);
  #endif
  
-@@ -17339,6 +17647,13 @@ void WebPageProxy::resetStateAfterProcessExited(ProcessTerminationReason termina
+@@ -17339,6 +17650,13 @@ void WebPageProxy::resetStateAfterProcessExited(ProcessTerminationReason termina
  {
      RefPtr protectedPageClient { pageClient() };
  
@@ -218225,7 +218305,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..997a59d3db2ef21c320cb03ce9942a03
  #if ASSERT_ENABLED
      // FIXME: It's weird that resetStateAfterProcessExited() is called even though the process is launching.
      if (terminationReason != ProcessTerminationReason::NavigationSwap)
-@@ -17740,9 +18055,9 @@ WebPageCreationParameters WebPageProxy::creationParameters(WebProcessProxy& proc
+@@ -17740,9 +18058,9 @@ WebPageCreationParameters WebPageProxy::creationParameters(WebProcessProxy& proc
      parameters.hasResourceLoadClient = !!m_resourceLoadClient;
      parameters.portsForUpgradingInsecureSchemeForTesting = m_configuration->portsForUpgradingInsecureSchemeForTesting();
  
@@ -218238,7 +218318,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..997a59d3db2ef21c320cb03ce9942a03
  
      if (RefPtr weakWebExtensionController = m_weakWebExtensionController.get())
          parameters.webExtensionControllerParameters = weakWebExtensionController->parameters(m_configuration, process);
-@@ -18220,6 +18535,16 @@ void WebPageProxy::queryPermission(const ClientOrigin& clientOrigin, const Permi
+@@ -18220,6 +18538,16 @@ void WebPageProxy::queryPermission(const ClientOrigin& clientOrigin, const Permi
          name = "screen-wake-lock"_s;
          shouldChangeDeniedToPrompt = false;
      }
@@ -218255,7 +218335,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..997a59d3db2ef21c320cb03ce9942a03
  
      if (name.isNull()) {
          completionHandler({ });
-@@ -21732,7 +22057,13 @@ void WebPageProxy::decidePolicyForSOAuthorizationLoad(const String& extension, C
+@@ -21732,7 +22060,13 @@ void WebPageProxy::decidePolicyForSOAuthorizationLoad(const String& extension, C
  #if ENABLE(WEB_AUTHN)
  void WebPageProxy::setMockWebAuthenticationConfiguration(MockWebAuthenticationConfiguration&& configuration)
  {
@@ -252221,10 +252301,10 @@ index c334c99f16190d7739acc7bd7f02801eb889fdff..a79fd619fb9994462ed5e387bcff7ee3
  } // namespace WebKit
 diff --git a/Source/WebKit/WebProcess/Extensions/API/WebExtensionAPIOmnibox.cpp b/Source/WebKit/WebProcess/Extensions/API/WebExtensionAPIOmnibox.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..ca00a38d9614626797276ac0213c5130b456576b
+index 0000000000000000000000000000000000000000..2074453ef0560ef56d6eb820b315ff1ca7131399
 --- /dev/null
 +++ b/Source/WebKit/WebProcess/Extensions/API/WebExtensionAPIOmnibox.cpp
-@@ -0,0 +1,245 @@
+@@ -0,0 +1,248 @@
 +/* Copyright (C) 2026 Summit contributors. SPDX-License-Identifier: BSD-2-Clause */
 +#include "config.h"
 +#include "WebExtensionAPIOmnibox.h"
@@ -252419,6 +252499,9 @@ index 0000000000000000000000000000000000000000..ca00a38d9614626797276ac0213c5130
 +    case WebExtensionEventListenerType::OmniboxOnInputCancelledHaiku:
 +    case WebExtensionEventListenerType::OmniboxOnDeleteSuggestionHaiku:
 +        select = [](WebExtensionAPINamespace& object, WebExtensionEventListenerType type) { return object.omnibox().eventIfCreated(type); };
++        break;
++    case WebExtensionEventListenerType::WebRequestOnActionIgnoredHaiku:
++        select = [](WebExtensionAPINamespace& object, WebExtensionEventListenerType) { return &object.webRequest().onActionIgnored(); };
 +        break;
 +    case WebExtensionEventListenerType::ThemeOnUpdatedHaiku:
 +        select = [](WebExtensionAPINamespace& object, WebExtensionEventListenerType) { return object.theme().onUpdatedIfCreated(); };
@@ -260900,10 +260983,10 @@ index b28f9e90cd329803acdbcc3178ad1883532291aa..356b12464fe97718659957dec7ea8a0c
  } // namespace WebKit
 diff --git a/Source/WebKit/WebProcess/Extensions/API/WebExtensionAPIWebRequest.cpp b/Source/WebKit/WebProcess/Extensions/API/WebExtensionAPIWebRequest.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..7bb78e11dfa28bfd5ebe4270206ffb7907e01a26
+index 0000000000000000000000000000000000000000..b91d6fc4c57ae716872d911e8c1091f3eec9f9d8
 --- /dev/null
 +++ b/Source/WebKit/WebProcess/Extensions/API/WebExtensionAPIWebRequest.cpp
-@@ -0,0 +1,716 @@
+@@ -0,0 +1,725 @@
 +/*
 + * Copyright (C) 2024 Apple Inc. All rights reserved.
 + *
@@ -260961,6 +261044,15 @@ index 0000000000000000000000000000000000000000..7bb78e11dfa28bfd5ebe4270206ffb79
 +#endif
 +
 +namespace WebKit {
++
++#if USE(SUMMIT_EXTENSIONS)
++WebExtensionAPIEvent& WebExtensionAPIWebRequest::onActionIgnored()
++{
++    if (!m_onActionIgnored)
++        m_onActionIgnored = WebExtensionAPIEvent::create(*this, WebExtensionEventListenerType::WebRequestOnActionIgnoredHaiku);
++    return *m_onActionIgnored;
++}
++#endif
 +
 +WebExtensionAPIWebRequestEvent& WebExtensionAPIWebRequest::onBeforeRequest()
 +{
@@ -261621,24 +261713,29 @@ index 0000000000000000000000000000000000000000..7bb78e11dfa28bfd5ebe4270206ffb79
 +
 +#endif // ENABLE(WK_WEB_EXTENSIONS)
 diff --git a/Source/WebKit/WebProcess/Extensions/API/WebExtensionAPIWebRequest.h b/Source/WebKit/WebProcess/Extensions/API/WebExtensionAPIWebRequest.h
-index ee01be2ba3cb56da3c1bfc41c7718350ec3d2ecb..fa7235523dda4b879b39132f4d826687419f6c38 100644
+index ee01be2ba3cb56da3c1bfc41c7718350ec3d2ecb..345f8552f138d3b2885a90873351a2a804f333f2 100644
 --- a/Source/WebKit/WebProcess/Extensions/API/WebExtensionAPIWebRequest.h
 +++ b/Source/WebKit/WebProcess/Extensions/API/WebExtensionAPIWebRequest.h
-@@ -29,6 +29,7 @@
+@@ -29,7 +29,11 @@
  
  #include "JSWebExtensionAPIWebRequest.h"
  #include "WebExtensionAPIObject.h"
 +#include <wtf/JSONValues.h>
  #include "WebExtensionAPIWebRequestEvent.h"
++#if USE(SUMMIT_EXTENSIONS)
++#include "WebExtensionAPIEvent.h"
++#endif
  
  namespace WebKit {
-@@ -41,7 +42,12 @@ class WebExtensionAPIWebRequest : public WebExtensionAPIObject, public JSWebExte
+ 
+@@ -41,7 +45,13 @@ class WebExtensionAPIWebRequest : public WebExtensionAPIObject, public JSWebExte
  public:
  #if PLATFORM(COCOA)
      NODELETE NSDictionary *resourceType();
 -
 +#endif
 +#if USE(SUMMIT_EXTENSIONS)
++    WebExtensionAPIEvent& onActionIgnored() LIFETIME_BOUND;
 +    // Enum objects and constants of Chrome's types and Firefox's schemas (WebExtensionAPIEnumsSummit.cpp).
 +    RefPtr<JSON::Object> enumIgnoredActionType();
 +    double constantMaxHandlerBehaviorChangedCallsPer10Minutes() const;
@@ -261646,7 +261743,7 @@ index ee01be2ba3cb56da3c1bfc41c7718350ec3d2ecb..fa7235523dda4b879b39132f4d826687
      WebExtensionAPIWebRequestEvent& onBeforeRequest() LIFETIME_BOUND;
      WebExtensionAPIWebRequestEvent& onBeforeSendHeaders() LIFETIME_BOUND;
      WebExtensionAPIWebRequestEvent& onSendHeaders() LIFETIME_BOUND;
-@@ -51,6 +57,26 @@ public:
+@@ -51,8 +61,31 @@ public:
      WebExtensionAPIWebRequestEvent& onResponseStarted() LIFETIME_BOUND;
      WebExtensionAPIWebRequestEvent& onCompleted() LIFETIME_BOUND;
      WebExtensionAPIWebRequestEvent& onErrorOccurred() LIFETIME_BOUND;
@@ -261672,8 +261769,13 @@ index ee01be2ba3cb56da3c1bfc41c7718350ec3d2ecb..fa7235523dda4b879b39132f4d826687
 +#endif
  
  private:
++#if USE(SUMMIT_EXTENSIONS)
++    RefPtr<WebExtensionAPIEvent> m_onActionIgnored;
++#endif
      const RefPtr<WebExtensionAPIWebRequestEvent> m_onBeforeRequestEvent;
-@@ -63,7 +89,6 @@ private:
+     const RefPtr<WebExtensionAPIWebRequestEvent> m_onBeforeSendHeadersEvent;
+     const RefPtr<WebExtensionAPIWebRequestEvent> m_onSendHeadersEvent;
+@@ -63,7 +96,6 @@ private:
      const RefPtr<WebExtensionAPIWebRequestEvent> m_onCompletedEvent;
      const RefPtr<WebExtensionAPIWebRequestEvent> m_onErrorOccurredEvent;
  
@@ -267632,10 +267734,10 @@ index fb0c2206027c0815c2d6cb24d1f522b1e8340c76..d1c087db4f79f426b0b24d0a724fbc80
  
  };
 diff --git a/Source/WebKit/WebProcess/Extensions/Interfaces/WebExtensionAPIWebRequest.idl b/Source/WebKit/WebProcess/Extensions/Interfaces/WebExtensionAPIWebRequest.idl
-index 9660e4862cbecd83c569c19e8bcdf0ca44be93ff..8c64760919aa35b81cf79780b35d8de75c7200f0 100644
+index 9660e4862cbecd83c569c19e8bcdf0ca44be93ff..de94d71f169d5c8d67cb89eb98d8c67f9513dce3 100644
 --- a/Source/WebKit/WebProcess/Extensions/Interfaces/WebExtensionAPIWebRequest.idl
 +++ b/Source/WebKit/WebProcess/Extensions/Interfaces/WebExtensionAPIWebRequest.idl
-@@ -69,11 +69,15 @@ dictionary WebExtensionWebRequestDetails {
+@@ -69,12 +69,17 @@ dictionary WebExtensionWebRequestDetails {
  
  [
      Conditional=WK_WEB_EXTENSIONS,
@@ -267650,9 +267752,11 @@ index 9660e4862cbecd83c569c19e8bcdf0ca44be93ff..8c64760919aa35b81cf79780b35d8de7
 +    [Platform=SUMMIT, ImplementedAs=constantMaxHandlerBehaviorChangedCallsPer10Minutes] readonly attribute double MAX_HANDLER_BEHAVIOR_CHANGED_CALLS_PER_10_MINUTES;
 +    [Platform=COCOA, ImplementedAs=resourceType] readonly attribute any ResourceType;
  
++    [Platform=SUMMIT] readonly attribute WebExtensionAPIEvent onActionIgnored;
      readonly attribute WebExtensionAPIWebRequestEvent onBeforeRequest;
      readonly attribute WebExtensionAPIWebRequestEvent onBeforeSendHeaders;
-@@ -85,4 +89,22 @@ dictionary WebExtensionWebRequestDetails {
+     readonly attribute WebExtensionAPIWebRequestEvent onSendHeaders;
+@@ -85,4 +90,22 @@ dictionary WebExtensionWebRequestDetails {
      readonly attribute WebExtensionAPIWebRequestEvent onCompleted;
      readonly attribute WebExtensionAPIWebRequestEvent onErrorOccurred;
  
