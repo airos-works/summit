@@ -81,7 +81,7 @@ is open. An event page gets `runtime.onSuspend` first and
 X399: `onSuspend` 30 s after the last call, and 30 s after a 50 s delayed
 `sendResponse` whose asking page had closed.
 
-In x86_64 air/OS QEMU, an MV3 worker exchanged native messages before and
+In x86_64 and arm64 air/OS QEMU, an MV3 worker exchanged native messages before and
 after 140 seconds of silence on the same port and worker instance. A new
 worker instance started after disconnect. The system idle event woke an
 unloaded MV2 event page, which received the active event on keyboard input.
