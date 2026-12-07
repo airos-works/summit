@@ -627,12 +627,23 @@ air/OS image build pins this change. On 7 December 2026 the X399 loaded the
 pinned driver through a private Vulkan ICD manifest. The offline page passed
 three fresh starts in each combination of Standard or Off and one or two
 browser instances. Each run obtained a WebGL 2 context and checked all 120
-snapshots. A separate in-memory notifier test on the X399 verified that a
-healthy fence respected its deadline and a published channel error ended an
-unbounded wait with `VK_ERROR_DEVICE_LOST`. The live site had started
-denying requests from the test machine, so recovery on that page remains
-unverified. [NVK change](https://github.com/airos-works/mesa-nvk/commit/7a66ce63f65329c99cb4822f60794282b6f1c4d8)
+snapshots. An unsignaled fence respected its deadline on the production
+driver, and 120 submitted fences completed. A test build supplied a channel
+error in memory and returned `VK_ERROR_DEVICE_LOST` in 1.02 ms of a 250 ms
+wait. [NVK change](https://github.com/airos-works/mesa-nvk/commit/7a66ce63f65329c99cb4822f60794282b6f1c4d8)
 and [image pin](https://github.com/airos-works/airos-ci/commit/b38b6d4166dd9ef40afdc30d7db75c7035da8c30).
+
+On the X399 with the production driver, the November 25 browser loaded
+the storefront once. On its next launch Zink reported a real
+`VK_ERROR_DEVICE_LOST`, and the compositor began recovery. That browser
+then crashed in the tile worker. Its symbolized stack points to
+`SkiaPaintingEngine::replay`, where the old tile buffer called
+`getCanvas()` after surface creation failed. The December engine checks
+surface creation in `prepareForPainting()` and skips replay when it fails.
+The December 7 build (20261207.0741) passed the pixel fixture and loaded
+the live storefront with 1,436 links. The next launch received the site's
+temporary block page. Recovery from a hardware error during a December
+build storefront load remains unverified.
 
 For a software-rendered session on this machine, quit Summit and launch it
 with `LIBGL_ALWAYS_SOFTWARE=1` in its environment. On 7 December 2026 that
