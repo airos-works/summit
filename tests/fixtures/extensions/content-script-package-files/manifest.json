@@ -1,0 +1,11 @@
+{
+  "manifest_version": 2,
+  "name": "Content script package files",
+  "version": "1",
+  "browser_specific_settings": { "gecko": { "id": "package-files@fixture.test" } },
+  "permissions": ["http://127.0.0.1/*"],
+  "content_scripts": [
+    { "matches": ["http://127.0.0.1/fixture"], "js": ["content.js"] }
+  ],
+  "web_accessible_resources": ["public.txt", "public.mjs"]
+}
