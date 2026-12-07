@@ -1163,6 +1163,19 @@ void Extensions::windowClosed(Window& window)
     }
 }
 
+WebKitWebView* Extensions::makeOptionsView(const std::string& extension, const std::string& url)
+{
+    if (extension.empty() || !fReady) return nullptr;
+    auto reply = call({ { "op", "pageFor" }, { "url", url }, { "purpose", "tab" } });
+    if (reply.value("extension", std::string()) != extension) {
+        preparePage({ });
+        return nullptr;
+    }
+    auto* view = fBrowser.makeView(false);
+    webkit_web_view_load_uri(view, url.c_str());
+    return view;
+}
+
 bool Extensions::preparePage(const std::string& url, bool popup)
 {
     if (!fReady)
@@ -2546,6 +2559,16 @@ void Extensions::browserCommand(const json& fields)
         // theme: it keeps them as accepted (the engine reports the theme to
         // theme.getCurrent) and refuses the shortcut settings.
         auto method = Text(fields, "method");
+        if (method == "openOptionsPage") {
+            auto settings = json::parse(Text(fields, "arguments"), nullptr, false);
+            auto* window = currentWindow();
+            if (settings.is_object() && window && window->delegate()
+                && window->delegate()->showExtensionOptions(Text(fields, "extension_identifier"), settings.value("url", std::string())))
+                respond("B_OK", { }, { }, "null");
+            else
+                respond("B_NOT_ALLOWED", { }, "The extension options could not be opened.");
+            return;
+        }
         if (method.rfind("omnibox.", 0) == 0 || method == "theme.update" || method == "theme.reset")
             respond("B_OK", { }, { }, "null");
         else

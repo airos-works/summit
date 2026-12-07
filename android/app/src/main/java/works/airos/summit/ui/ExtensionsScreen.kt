@@ -48,6 +48,31 @@ import works.airos.summit.extensions.Extensions
  */
 @Composable
 fun ExtensionsScreen(extensions: Extensions, onAddFromFile: () -> Unit, onDone: () -> Unit) {
+  val options = extensions.options
+  if (options != null) {
+    androidx.activity.compose.BackHandler { extensions.closeOptions() }
+    Column(Modifier.fillMaxSize()) {
+      Row(verticalAlignment = Alignment.CenterVertically) {
+        TextButton(onClick = { extensions.closeOptions() }) { Text("Back to Extensions") }
+        Text(options.title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(12.dp))
+      }
+      key(options) {
+        AndroidView(
+          factory = { context ->
+            options.viewAttached = true
+            WebView.createEmpty(context).apply { setPage(options.page) }
+          },
+          onRelease = { view ->
+            view.setPage(null)
+            view.destroy()
+            extensions.optionsViewReleased(options)
+          },
+          modifier = Modifier.fillMaxSize(),
+        )
+      }
+    }
+    return
+  }
   Column(Modifier.fillMaxSize()) {
     Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
       Text("Extensions", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f).padding(12.dp))

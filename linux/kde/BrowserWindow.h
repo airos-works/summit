@@ -67,6 +67,7 @@ public:
     void resizeExtensionPopup(const summit::desktop::Extensions::Popup&, int width, int height) override;
     void showExtensionApproval(const summit::desktop::Extensions::Pending&) override;
     void showExtensions() override;
+    bool showExtensionOptions(const std::string& identifier, const std::string& url) override;
     void presentWindow() override;
     void setWindowState(const std::string&) override;
     // Qt's own, which the delegate's would hide.
@@ -104,6 +105,7 @@ private:
     void openInNewWindow(const QString& url);
     // Extensions (BrowserWindowExtensions.cpp).
     void fillExtensionsList();
+    void closeExtensionOptions();
     void showNotice(const QString&);
     // The shield (BrowserWindowShield.cpp, #483).
     void buildShieldButton();
@@ -141,6 +143,8 @@ private:
     QPointer<QWidget> m_popup; // an action's popup
     QWidget* m_popupClosing = nullptr; // the popup this window closes (not the person)
     QPointer<class QDialog> m_extensionsDialog;
+    QPointer<QWidget> m_optionsCard;
+    std::string m_optionsIdentifier, m_optionsURL;
     QListWidget* m_extensionsList = nullptr;
     QToolButton* m_shield = nullptr; // the shield (#483)
     QPointer<QLabel> m_shieldSummary; // the open panel's count line

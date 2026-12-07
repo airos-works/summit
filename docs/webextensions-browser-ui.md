@@ -6,11 +6,12 @@ notifications. Engine side: `WebExtensionContextUIHaiku.cpp` (the
 `ExtensionPackageRegistryHaiku.cpp`; app side: `BrowserWindowExtensionUI.cpp`.
 
 - **Options pages** open from the extension's toolbar menu, the Extensions
-  window or `runtime.openOptionsPage()`. On air/OS, `options_ui` opens the
-  page inside the Extensions window by default. Another request for the same
+  window on air/OS, or from `runtime.openOptionsPage()` on any port.
+  By default, `options_ui` opens inside the Extensions window or Android
+  Extensions screen. Another request for the same
   page keeps the document and its edits. Back to Extensions closes it.
   `open_in_tab: true` and the legacy `options_page` focus or open a browser
-  tab. Linux and Android currently use a tab for both choices.
+  tab on all ports.
 - Firefox MV2 packages can request `browser_style` on their options, sidebar
   and action popup pages. It defaults to true for `options_ui` and
   `sidebar_action`, and false for `browser_action` and `page_action`.

@@ -44,6 +44,7 @@ public:
     void resizeExtensionPopup(const summit::desktop::Extensions::Popup&, int width, int height) override;
     void showExtensionApproval(const summit::desktop::Extensions::Pending&) override;
     void showExtensions() override;
+    bool showExtensionOptions(const std::string& identifier, const std::string& url) override;
     void presentWindow() override { present(); }
     void setWindowState(const std::string&) override;
     void setWindowSize(double width, double height) override;
@@ -78,6 +79,7 @@ private:
     // Extensions (BrowserWindowExtensions.cpp).
     void installExtensionActions();
     void fillExtensionsList();
+    void closeExtensionOptions();
     void toast(const std::string&, int seconds = 4);
     // The shield (BrowserWindowShield.cpp, #483).
     GtkWidget* buildShieldButton();
@@ -113,6 +115,9 @@ private:
     GtkWidget* fActionButtons = nullptr; // GtkBox: the extensions' actions
     GtkWidget* fPopup = nullptr; // GtkPopover: an action's popup
     GtkWidget* fExtensionsDialog = nullptr; // AdwDialog
+    GtkWidget* fExtensionsStack = nullptr;
+    GtkWidget* fOptionsCard = nullptr;
+    std::string fOptionsIdentifier, fOptionsURL;
     GtkWidget* fExtensionsPage = nullptr; // AdwPreferencesPage
     GtkWidget* fExtensionsGroup = nullptr; // AdwPreferencesGroup
     GtkWidget* fExtensionsBanner = nullptr; // AdwBanner: the last extension status

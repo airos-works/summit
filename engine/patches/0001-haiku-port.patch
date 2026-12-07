@@ -198854,7 +198854,7 @@ index 0000000000000000000000000000000000000000..677359f410ef335a7bd059a616d86a58
 +#endif // ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
 diff --git a/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextUIHaiku.cpp b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextUIHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..033835334a8a3153f6b2200a6f03bc4cd4957d20
+index 0000000000000000000000000000000000000000..179d97a8298dfd308f955f604fbe9a50890b1fcb
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextUIHaiku.cpp
 @@ -0,0 +1,1043 @@
@@ -199725,13 +199725,13 @@ index 0000000000000000000000000000000000000000..033835334a8a3153f6b2200a6f03bc4c
 +    auto space = method.left(dot);
 +    auto name = method.substring(dot + 1);
 +    if (method == "runtime.openOptionsPage"_s) {
-+#if PLATFORM(HAIKU)
-+        // The native Extensions window can host this extension's settings.
-+        if (!optionsPageOpensInTabHaiku() && optionsPageURL().isValid()) {
-+            sendExtensionUICommandHaiku(*this, name, *arguments, "runtime.openOptionsPage()"_s, WTF::move(completion));
++        auto url = optionsPageURL();
++        if (!optionsPageOpensInTabHaiku() && url.isValid()) {
++            Ref settings = JSON::Object::create();
++            settings->setString("url"_s, url.string());
++            sendExtensionUICommandHaiku(*this, name, settings, "runtime.openOptionsPage()"_s, WTF::move(completion));
 +            return;
 +        }
-+#endif
 +        openOptionsPageHaiku(*this, WTF::move(completion));
 +        return;
 +    }

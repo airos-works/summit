@@ -213,6 +213,7 @@ public:
     virtual void showExtensionApproval(const Extensions::Pending&) { }
     // Show the list of extensions (the store card's Manage).
     virtual void showExtensions() { }
+    virtual bool showExtensionOptions(const std::string&, const std::string&) { return false; }
     // An extension asks to raise the window, change its state ("normal",
     // "minimized", "maximized", "fullscreen") or size (NaN: keep).
     virtual void presentWindow() { }

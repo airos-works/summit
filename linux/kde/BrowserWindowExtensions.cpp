@@ -22,6 +22,7 @@
 #include <QPainter>
 #include <QPushButton>
 #include <QScreen>
+#include <QStackedWidget>
 #include <QTimer>
 #include <QToolBar>
 #include <QToolButton>
@@ -340,6 +341,11 @@ void BrowserWindow::extensionStatus(const std::string& status)
 
 void BrowserWindow::extensionsChanged()
 {
+    const auto& installed = browser().extensions().installed();
+    if (m_optionsCard && std::none_of(installed.begin(), installed.end(), [this](const auto& item) {
+        return item.identifier == m_optionsIdentifier && item.loaded;
+    }))
+        closeExtensionOptions();
     fillExtensionsList();
 }
 
@@ -354,7 +360,13 @@ void BrowserWindow::showExtensions()
     dialog->setAttribute(Qt::WA_DeleteOnClose);
     dialog->setWindowTitle(QStringLiteral("Extensions"));
     dialog->resize(540, 460);
-    auto* layout = new QVBoxLayout(dialog);
+    auto* outer = new QVBoxLayout(dialog);
+    auto* stack = new QStackedWidget(dialog);
+    stack->setObjectName(QStringLiteral("extensionsStack"));
+    outer->addWidget(stack);
+    auto* listPage = new QWidget(stack);
+    stack->addWidget(listPage);
+    auto* layout = new QVBoxLayout(listPage);
     // What adding, removing or updating an extension came to.
     auto* status = new QLabel(dialog);
     status->setObjectName(QStringLiteral("extensionsStatus"));
@@ -513,6 +525,38 @@ void BrowserWindow::showExtensions()
     if (!m_extensionsList->currentItem())
         FillSiteAccess(dialog, { });
     dialog->show();
+}
+
+void BrowserWindow::closeExtensionOptions()
+{
+    if (!m_optionsCard) return;
+    auto* stack = m_extensionsDialog->findChild<QStackedWidget*>(QStringLiteral("extensionsStack"));
+    stack->setCurrentIndex(0);
+    delete m_optionsCard.data();
+    m_optionsIdentifier.clear();
+}
+
+bool BrowserWindow::showExtensionOptions(const std::string& identifier, const std::string& url)
+{
+    showExtensions();
+    if (m_optionsCard && m_optionsIdentifier == identifier && m_optionsURL == url) return true;
+    auto* page = browser().extensions().makeOptionsView(identifier, url);
+    if (!page) return false;
+    closeExtensionOptions();
+    auto* stack = m_extensionsDialog->findChild<QStackedWidget*>(QStringLiteral("extensionsStack"));
+    m_optionsCard = new QWidget(stack);
+    auto* layout = new QVBoxLayout(m_optionsCard);
+    auto* back = new QPushButton(QStringLiteral("Back to Extensions"), m_optionsCard);
+    connect(back, &QPushButton::clicked, this, [this] { closeExtensionOptions(); });
+    layout->addWidget(back, 0, Qt::AlignLeft);
+    auto* view = new WebViewWidget(page, m_optionsCard);
+    g_object_unref(page);
+    layout->addWidget(view, 1);
+    stack->addWidget(m_optionsCard);
+    stack->setCurrentWidget(m_optionsCard);
+    m_optionsIdentifier = identifier;
+    m_optionsURL = url;
+    return true;
 }
 
 void BrowserWindow::fillExtensionsList()

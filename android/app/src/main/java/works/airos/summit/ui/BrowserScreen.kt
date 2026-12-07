@@ -105,6 +105,7 @@ fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) 
   // The stores' card's Manage Extension.
   LaunchedEffect(browser) {
     browser.extensions.showExtensions = { panel = Panel.Extensions }
+    if (browser.extensions.options != null) panel = Panel.Extensions
     // The Tor page's Tor Settings.
     browser.showTorSettings = { panel = Panel.Settings }
   }

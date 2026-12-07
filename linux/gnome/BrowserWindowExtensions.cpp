@@ -479,6 +479,11 @@ void BrowserWindow::updateAvailable(const std::string& version, const std::strin
 
 void BrowserWindow::extensionsChanged()
 {
+    const auto& installed = browser().extensions().installed();
+    if (fOptionsCard && std::none_of(installed.begin(), installed.end(), [this](const auto& item) {
+        return item.identifier == fOptionsIdentifier && item.loaded;
+    }))
+        closeExtensionOptions();
     if (fExtensionsDialog)
         fillExtensionsList();
 }
@@ -558,9 +563,14 @@ void BrowserWindow::showExtensions()
     }
     adw_preferences_page_add(ADW_PREFERENCES_PAGE(fExtensionsPage), ADW_PREFERENCES_GROUP(stores));
 
-    adw_dialog_set_child(ADW_DIALOG(dialog), toolbar);
+    fExtensionsStack = gtk_stack_new();
+    gtk_stack_add_named(GTK_STACK(fExtensionsStack), toolbar, "list");
+    adw_dialog_set_child(ADW_DIALOG(dialog), fExtensionsStack);
     fExtensionsDialog = GTK_WIDGET(dialog);
     g_signal_connect(dialog, "closed", G_CALLBACK(+[](AdwDialog*, BrowserWindow* self) {
+        self->fExtensionsStack = nullptr;
+        self->fOptionsCard = nullptr;
+        self->fOptionsIdentifier.clear();
         self->fExtensionsDialog = nullptr;
         self->fExtensionsPage = nullptr;
         self->fExtensionsGroup = nullptr;
@@ -568,6 +578,40 @@ void BrowserWindow::showExtensions()
     }), this);
     fillExtensionsList();
     adw_dialog_present(ADW_DIALOG(dialog), fWindow);
+}
+
+void BrowserWindow::closeExtensionOptions()
+{
+    if (!fOptionsCard) return;
+    gtk_stack_set_visible_child_name(GTK_STACK(fExtensionsStack), "list");
+    gtk_stack_remove(GTK_STACK(fExtensionsStack), fOptionsCard);
+    fOptionsCard = nullptr;
+    fOptionsIdentifier.clear();
+}
+
+bool BrowserWindow::showExtensionOptions(const std::string& identifier, const std::string& url)
+{
+    showExtensions();
+    if (fOptionsCard && fOptionsIdentifier == identifier && fOptionsURL == url) return true;
+    auto* page = browser().extensions().makeOptionsView(identifier, url);
+    if (!page) return false;
+    closeExtensionOptions();
+    fOptionsCard = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
+    auto* back = gtk_button_new_with_label("Back to Extensions");
+    gtk_widget_set_halign(back, GTK_ALIGN_START);
+    g_signal_connect(back, "clicked", G_CALLBACK(+[](GtkButton*, BrowserWindow* self) {
+        self->closeExtensionOptions();
+    }), this);
+    gtk_box_append(GTK_BOX(fOptionsCard), back);
+    auto* view = summit_web_view_widget_new(page);
+    g_object_unref(page);
+    gtk_widget_set_vexpand(view, TRUE);
+    gtk_box_append(GTK_BOX(fOptionsCard), view);
+    fOptionsIdentifier = identifier;
+    fOptionsURL = url;
+    gtk_stack_add_named(GTK_STACK(fExtensionsStack), fOptionsCard, "options");
+    gtk_stack_set_visible_child(GTK_STACK(fExtensionsStack), fOptionsCard);
+    return true;
 }
 
 void BrowserWindow::fillExtensionsList()

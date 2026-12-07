@@ -484,6 +484,7 @@ class Extensions(private val context: Context, private val browser: Browser) {
    * (its storage, its website data and its unpacked package), and last its package.
    */
   fun remove(extension: Installed, done: ((removed: Boolean) -> Unit)? = null) {
+    if (options?.extension == extension.identifier) closeOptions()
     call(JSONObject().put("op", "unload").put("extension", extension.identifier)) {
       val pkg = JSONObject(ExtensionsNative.packageOf(extension.identifier))
       // runtime.setUninstallURL's page, opened once it is gone (as air/OS).
@@ -709,6 +710,39 @@ class Extensions(private val context: Context, private val browser: Browser) {
   fun preparePage(url: String, popup: Boolean = false): Boolean =
     ready && call(JSONObject().put("op", "pageFor").put("url", url).put("purpose", if (popup) "popup" else "tab"))
       .optString("extension").isNotEmpty()
+
+  class Options(val extension: String, val title: String, val url: String, val page: WebPage) {
+    var viewAttached = false
+  }
+
+  var options by mutableStateOf<Options?>(null)
+    private set
+
+  private fun openOptions(extension: String, url: String): Boolean {
+    val show = showExtensions ?: return false
+    val owner = installed.firstOrNull { it.identifier == extension }
+    if (options?.extension != extension || options?.url != url) {
+      val context = browser.normalWebContext()
+      if (!preparePage(url)) return false
+      val page = WebPage(context)
+      closeOptions()
+      options = Options(extension, owner?.name ?: extension, url, page)
+      page.loadUrl(url)
+    }
+    show()
+    return true
+  }
+
+  fun closeOptions() {
+    val shown = options ?: return
+    options = null
+    if (!shown.viewAttached) shown.page.destroy()
+  }
+
+  fun optionsViewReleased(shown: Options) {
+    shown.viewAttached = false
+    if (options !== shown) shown.page.destroy()
+  }
 
   // ---------------------------------------------------------------- action popups
 
@@ -1097,6 +1131,7 @@ class Extensions(private val context: Context, private val browser: Browser) {
       call(JSONObject().put("op", "setHostAccess").put("extension", found.identifier).put("changes", "{}")) { access ->
         if (access.error() == 0) grants = grantsFor(access.string("json"))
       }
+      if (options?.extension == found.identifier) closeOptions()
       call(JSONObject().put("op", "unload").put("extension", found.identifier)) {
         extension.loaded = false
         val load = JSONObject().put("op", "load").put("token", reply.string("token")).put("purpose", "extensionUpdate")
@@ -1158,6 +1193,7 @@ class Extensions(private val context: Context, private val browser: Browser) {
         done(extension.loaded)
       }
     } else {
+      if (options?.extension == extension.identifier) closeOptions()
       call(JSONObject().put("op", "unload").put("extension", extension.identifier)) {
         extension.loaded = false
         extension.baseURL = ""
@@ -1664,7 +1700,11 @@ class Extensions(private val context: Context, private val browser: Browser) {
       // accepted, as on Linux. No shortcut settings.
       BrowserCodes.BROWSER_EXTENSION_UI -> {
         val method = fields.string("method")
-        if (method.startsWith("omnibox.") || method == "theme.update" || method == "theme.reset") respond("B_OK", data = "null")
+        if (method == "openOptionsPage") {
+          val url = JSONObject(fields.string("arguments")).getString("url")
+          if (openOptions(fields.string("extension_identifier"), url)) respond("B_OK", data = "null")
+          else respond("B_NOT_ALLOWED", error = "The extension options could not be opened.")
+        } else if (method.startsWith("omnibox.") || method == "theme.update" || method == "theme.reset") respond("B_OK", data = "null")
         else respond("B_NOT_SUPPORTED", error = "Summit for Android has no extension keyboard shortcut settings.")
       }
       else -> respond("B_NOT_SUPPORTED", error = "not supported on Android yet")

@@ -156,6 +156,7 @@ public:
     uint64_t pageIdentifier(WebKitWebView*) const;
     // Names the URL the next page made will show; true when it is an
     // extension's page (made with its configuration).
+    WebKitWebView* makeOptionsView(const std::string& extension, const std::string& url);
     bool preparePage(const std::string& url, bool popup = false);
     // After a page loaded: the store card on an extension's store page.
     void updateStoreOffer(Tab&);

@@ -242,7 +242,8 @@ container on GNOME and KDE (#398). Beyond air/OS's limits:
   `browserSettings`, `contentSettings`).
 - **Accepted, no effect:** `omnibox` (no keyword mode in the address bar) and
   `theme`.
-- Extension options currently open in a tab, including embedded options.
+- On GNOME and KDE, embedded options open inside the Extensions dialog.
+  Reopening kept the unsaved form value and the tab count stayed the same.
 - **Privacy:** the settings air/OS maps to its preferences read
   `not_controllable`.
 - On GNOME and KDE, dismissing a desktop notification fires
@@ -270,7 +271,8 @@ extension's redirect URL. For a completed download with no installed viewer,
   `runtime.getPlatformInfo().os` "android", `gecko_android` shown on install.
 - **Refused:** reader mode (no Reader view), sidebars, tab groups, developer
   tools, containers.
-- Extension options currently open in a tab. On the emulator an MV2
+- Embedded options open inside the Android Extensions screen. Back returns
+  to the list of installed extensions. On the emulator an MV2
   options page used border-box sizing and disabled body text selection by
   default. Opting out of `browser_style` restored both Web defaults.
 - **idle:** follows the app's own input and the screen lock; Android gives
