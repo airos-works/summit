@@ -160525,10 +160525,10 @@ index 0000000000000000000000000000000000000000..574ed16658f0c14b1aa2e63208e990b8
 +#define WEBKIT_ENGINE_VERSION_HAIKU "@WebKit_HAIKU_MAJOR_VERSION@.@WebKit_HAIKU_MINOR_VERSION@.@WebKit_HAIKU_TINY_VERSION@"
 diff --git a/Source/WebKit/UIProcess/API/haiku/WebKitContext.cpp b/Source/WebKit/UIProcess/API/haiku/WebKitContext.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..8992e3abaecaff8b78e9c9afe0d3e41a2d78b7ba
+index 0000000000000000000000000000000000000000..9b54ff2d8f70f930ba843234f1b2a24a65ba92f7
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/API/haiku/WebKitContext.cpp
-@@ -0,0 +1,2050 @@
+@@ -0,0 +1,2054 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#include "config.h"
@@ -160978,6 +160978,10 @@ index 0000000000000000000000000000000000000000..8992e3abaecaff8b78e9c9afe0d3e41a
 +    RefPtr configuration = m_context->extensionPackages()->viewConfiguration(String::fromUTF8(extensionIdentifier));
 +    if (!configuration)
 +        return fail(B_NAME_NOT_FOUND);
++    // A private window can share the extension registry with the regular
++    // profile. A tab created in it must use the window's own data store.
++    if (IsPrivate() && configuration->websiteDataStoreIfExists() != &m_context->dataStore())
++        return fail(B_NOT_ALLOWED);
 +    if (command) {
 +        auto commands = m_context->browserCommands();
 +        if (!commands || !commands->configureWindowOpener(command, *configuration))
