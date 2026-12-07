@@ -122,6 +122,9 @@ passes every reftest, so check that failures and passes show real pages.
   by 5 px, so Summit correctly keeps it. Using the full 200 px height makes
   the bottom fallback overflow at the tested offset and exercises the flip.
   [Summit #238](https://github.com/airos-works/summit/issues/238)
+- `script-metadata-transform.https.html` stops each capture track and terminates
+  its worker when that subtest ends. Otherwise the 25 metadata checks keep
+  earlier captures and workers alive and can exhaust the Android emulator.
 - `wpt run` does not insist on wpt's names in the build host's `/etc/hosts`
   for the `webkit` product (no root here; the browser resolves them on the
   test machine). The server binds to `WPT_SERVER_HOST` (`env_options`).

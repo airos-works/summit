@@ -138,3 +138,25 @@ index 203fcb6..d0fa55c 100644
          screenshot = self.protocol.webdriver.screenshot()
          if screenshot is None:
              raise ValueError('screenshot is None')
+diff --git a/webrtc-encoded-transform/script-metadata-transform.https.html b/webrtc-encoded-transform/script-metadata-transform.https.html
+index 452f97ba656f3429c80045a6afa5e79275e398cf..58167afc40ef9ea450801c9c918fdce3bd4424c6 100644
+--- a/webrtc-encoded-transform/script-metadata-transform.https.html
++++ b/webrtc-encoded-transform/script-metadata-transform.https.html
+@@ -24,7 +24,8 @@ async function waitForMessage(worker, data)
+ 
+ async function gatherMetadata(test, kind, neededExtensions = [])
+ {
+-    worker = new Worker('script-metadata-transform-worker.js');
++    const worker = new Worker('script-metadata-transform-worker.js');
++    test.add_cleanup(() => worker.terminate());
+     const data = await new Promise(resolve => worker.onmessage = (event) => resolve(event.data));
+     assert_equals(data, 'registered');
+ 
+@@ -32,6 +33,7 @@ async function gatherMetadata(test, kind, neededExtensions = [])
+     // so asking for both permissions.
+     await setMediaPermission();
+     const localStream = await navigator.mediaDevices.getUserMedia({[kind]: true});
++    test.add_cleanup(() => localStream.getTracks().forEach(track => track.stop()));
+ 
+     const senderTransform = new RTCRtpScriptTransform(worker, {name:'sender'});
+     const receiverTransform = new RTCRtpScriptTransform(worker, {name:'receiver'});
