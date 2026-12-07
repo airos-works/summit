@@ -59,6 +59,11 @@ The `pagePrivate` field records the error from the page-mode fetch.
 
 ## Native verification
 
+On 8 December 2026, both GNOME and KDE loaded the private text file and
+module in the Firefox MV2 content-script world. The MV2 page-mode fetch
+could read the public file and rejected the private file. The MV3 fixture
+loaded the declared public file and module and rejected both private URLs.
+
 The full engine and bundle `bundle-zwmpgvis` build with patch
 `0ebce0e871f549817c218e0e8a92a4f441408201d46d3aedd2f60e66a6ace206`.
 Six suites pass **2,026 native checks**:
