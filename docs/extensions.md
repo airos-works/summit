@@ -209,6 +209,15 @@ record says more):
   `instanceID`, `ttsEngine`, `accessibilityFeatures`, `pkcs11`, Chrome Apps'
   `management` functions (see `expected-missing.txt`).
 
+On air/OS arm64, moving a tab fired one `tabs.onMoved` event with the old
+and new indices. Repeating the move to the same index fired none. The arm64
+checks also verified that uninstall restored font size, zoom and privacy
+preferences. In network tests, the losing extension received
+`webRequest.onActionIgnored`, the subframe's parent document ID matched the
+navigation event, and a request woke a stopped MV3 worker in time to block
+the load. The debugger fixture received one `Debugger.resumed` event after
+resuming a paused tab.
+
 ## Linux
 
 Same engine, same catalog; the browser's answers are in
