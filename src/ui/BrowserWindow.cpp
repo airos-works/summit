@@ -1637,6 +1637,20 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
     fBookmarksBar = new BookmarksBar();
     fBookmarksBar->SetMenusCancelled(&fMenusCancelled);
 #if SUMMIT_MODERN_WEBKIT
+    auto actionRow = [](const char* name, BView* content, BGroupView*& actions) {
+        auto* row = new BGroupView(name, B_HORIZONTAL, 0);
+        actions = new BGroupView("extension-buttons", B_HORIZONTAL, 2);
+        BLayoutBuilder::Group<>(row).Add(content, 1).Add(actions, 0);
+        actions->Hide();
+        return row;
+    };
+    fTabRow = actionRow("tab-row", fTabStrip, fTabActions);
+    fBookmarksRow = actionRow("bookmarks-row", fBookmarksBar, fBookmarkActions);
+#else
+    fTabRow = fTabStrip;
+    fBookmarksRow = fBookmarksBar;
+#endif
+#if SUMMIT_MODERN_WEBKIT
     // Tiled tabs (#336) share the page area, whose gaps between them it draws
     // and lets be dragged.
     fPages = new TilePages({
@@ -1708,7 +1722,7 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
     fSidebar->Hide();
 #endif
     BLayoutBuilder::Group<>(this, B_VERTICAL, 0)
-        .Add(menu).Add(fToolbar).Add(fBookmarksBar).Add(fTabStrip).Add(fProgress)
+        .Add(menu).Add(fToolbar).Add(fBookmarksRow).Add(fTabRow).Add(fProgress)
 #if SUMMIT_MODERN_WEBKIT
         .Add(fNoticeBar).Add(fResponsiveBar)
 #endif
@@ -1817,7 +1831,7 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
     AddCommonFilter(new AddressFocusFilter);
     ApplyInterfaceStyle();
     if (!fBookmarksBarVisible || !fWebApp.empty() || fPopup) {
-        fBookmarksBar->Hide();
+        fBookmarksRow->Hide();
         fBookmarksBarItem->SetLabel("Show Bookmarks Bar");
     }
 #if SUMMIT_MODERN_WEBKIT
@@ -3983,13 +3997,26 @@ void BrowserWindow::ExtensionActionsReceived(const BMessage& message)
             else actions.push_back(action);
         }
     }
-    // Pinned actions come first and get buttons; unpinned ones and those
-    // beyond four are in the menu of the toolbar's extensions button.
-    const auto unpinned = fShared->Read([](const Profile& profile) { return profile.unpinnedExtensions; });
-    const auto firstUnpinned = std::stable_partition(actions.begin(), actions.end(), [&](const BMessage& action) {
-        return !unpinned.contains(action.GetString("extension_identifier", ""));
+    // Keep direct buttons first for activation and popup anchoring. The
+    // navigation bar has four slots; the other bars have their own space.
+    fShared->Read([&](const Profile& profile) {
+        size_t navigationButtons = 0;
+        for (auto& action : actions) {
+            auto area = profile.ExtensionActionArea(action.GetString("extension_identifier", ""));
+            if (area == "navbar" && navigationButtons++ >= 4) area = "menupanel";
+            action.AddString("action_area", area.c_str());
+        }
     });
-    const auto visible = std::min(size_t(4), size_t(firstUnpinned - actions.begin()));
+    auto directEnd = std::stable_partition(actions.begin(), actions.end(), [](const BMessage& action) {
+        return std::strcmp(action.GetString("action_area", ""), "menupanel") != 0;
+    });
+    const auto visible = static_cast<size_t>(directEnd - actions.begin());
+    auto container = [this](const BMessage& action) {
+        const std::string area = action.GetString("action_area", "");
+        if (area == "tabstrip") return fTabActions;
+        if (area == "personaltoolbar") return fBookmarkActions;
+        return fExtensionActions;
+    };
     // Shown page actions that are not pinned are in the overflow menu too.
     std::vector<BMessage> pageOverflow;
     for (const auto& action : pageActions)
@@ -4008,17 +4035,19 @@ void BrowserWindow::ExtensionActionsReceived(const BMessage& message)
     for (size_t i = 0; sameButtons && i < visible; ++i) {
         const char* identity = "";
         actions[i].FindString("extension_identifier", &identity);
-        sameButtons = std::string(fExtensionActionButtons[i]->Name()) == std::string("extension-action-") + identity;
+        sameButtons = fExtensionActionButtons[i]->Parent() == container(actions[i])
+            && std::string(fExtensionActionButtons[i]->Name()) == std::string("extension-action-") + identity;
     }
     if (!sameButtons) {
-        while (auto* child = fExtensionActions->ChildAt(0)) { child->RemoveSelf(); delete child; }
+        for (auto* group : { fExtensionActions, fTabActions, fBookmarkActions })
+            while (auto* child = group->ChildAt(0)) { child->RemoveSelf(); delete child; }
         fExtensionActionButtons.clear();
         fExtensionActionsOverflow = nullptr;
         for (size_t i = 0; i < visible; ++i) {
             const char* identity = "";
             actions[i].FindString("extension_identifier", &identity);
             auto* button = new ExtensionActionButton(identity);
-            BLayoutBuilder::Group<>(fExtensionActions).Add(button);
+            BLayoutBuilder::Group<>(container(actions[i])).Add(button);
             button->SetTarget(this);
             fExtensionActionButtons.push_back(button);
         }
@@ -4034,9 +4063,10 @@ void BrowserWindow::ExtensionActionsReceived(const BMessage& message)
     for (size_t i = 0; i < visible; ++i) fExtensionActionButtons[i]->SetAction(fExtensionActionState[i], fExtensionActionSnapshot);
     if (fExtensionActionsOverflow) fExtensionActionsOverflow->SetEnabled(true);
     PageActionsReceived(std::move(pageActions));
-    if (fExtensionActionState.empty() && !fExtensionActionsOverflow) {
-        if (!fExtensionActions->IsHidden(fExtensionActions)) fExtensionActions->Hide();
-    } else if (fExtensionActions->IsHidden(fExtensionActions)) fExtensionActions->Show();
+    for (auto* group : { fExtensionActions, fTabActions, fBookmarkActions }) {
+        if (group->CountChildren() && group->IsHidden(group)) group->Show();
+        else if (!group->CountChildren() && !group->IsHidden(group)) group->Hide();
+    }
     // A popup the extension opens itself (openPopup) opens under its button too.
     ReportExtensionAnchors();
 }
@@ -4624,8 +4654,8 @@ void BrowserWindow::RefreshChrome()
     // An extension's pop-up window has no tab strip while it has one tab.
     if (fExtensionPopup && fWebApp.empty()) {
         const bool strip = fTabs.size() > 1 && !fFullScreenTab;
-        if (strip && fTabStrip->IsHidden(fTabStrip)) fTabStrip->Show();
-        else if (!strip && !fTabStrip->IsHidden(fTabStrip)) fTabStrip->Hide();
+        if (strip && fTabRow->IsHidden(fTabRow)) fTabRow->Show();
+        else if (!strip && !fTabRow->IsHidden(fTabRow)) fTabRow->Hide();
     }
     ReportExtensionTabProperties();
 #endif
@@ -4771,8 +4801,8 @@ void BrowserWindow::ProfileChanged(const BMessage& message)
         });
         if (bar != fBookmarksBarVisible) {
             fBookmarksBarVisible = bar;
-            if (!fMobile && bar && fBookmarksBar->IsHidden(fBookmarksBar) && fWebApp.empty() && !fPopup) fBookmarksBar->Show();
-            else if (!bar && !fBookmarksBar->IsHidden(fBookmarksBar)) fBookmarksBar->Hide();
+            if (!fMobile && bar && fBookmarksRow->IsHidden(fBookmarksRow) && fWebApp.empty() && !fPopup) fBookmarksRow->Show();
+            else if (!bar && !fBookmarksRow->IsHidden(fBookmarksRow)) fBookmarksRow->Hide();
             fBookmarksBarItem->SetLabel(bar ? "Hide Bookmarks Bar" : "Show Bookmarks Bar");
         }
         if (style != fInterfaceStyle) {
@@ -5181,8 +5211,8 @@ void BrowserWindow::ApplyInterfaceStyle()
     // Haiku: tabs on top, as in WebPositive, then a toolbar of real buttons with
     // a left-aligned address field and a Go button; progress in the status bar.
     // Safari: toolbar, bookmarks bar, then tabs; a centered address field.
-    fTabStrip->RemoveSelf();
-    fLayout->AddView(haiku ? 1 : 3, fTabStrip);
+    fTabRow->RemoveSelf();
+    fLayout->AddView(haiku ? 1 : 3, fTabRow);
     auto* toolbar = fToolbar->GroupLayout();
     // IsHidden(view): the window itself is still hidden while it is built.
     auto show = [](BView* view, bool visible) {
@@ -5208,7 +5238,7 @@ void BrowserWindow::ApplyInterfaceStyle()
     fTabStrip->InvalidateLayout();
     if (!fWebApp.empty()) {
         // A web app's window: its pages, a menu and the status line.
-        for (BView* view : std::initializer_list<BView*>{fToolbar, fTabStrip, fBookmarksBar, fProgress})
+        for (BView* view : std::initializer_list<BView*>{fToolbar, fTabRow, fBookmarksRow, fProgress})
             show(view, false);
     }
 }
@@ -8695,7 +8725,7 @@ void BrowserWindow::NewPageRequested(const BMessage& message)
             // Room for the page plus the window's own bars: this window's,
             // less those a pop-up does not have or show yet.
             float chrome = Bounds().Height() - fPages->Bounds().Height();
-            for (BView* bar : std::initializer_list<BView*>{fBookmarksBar, fNoticeBar, fFindBar})
+            for (BView* bar : std::initializer_list<BView*>{fBookmarksRow, fNoticeBar, fFindBar})
                 if (bar && !bar->IsHidden(bar)) chrome -= bar->Bounds().Height() + 1;
             // A BRect's width is one pixel short of the pixels it covers.
             frame.right = frame.left + std::clamp(width, 200.0f, 4000.0f) - 1;

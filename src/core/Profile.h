@@ -267,6 +267,12 @@ struct Profile {
     // Extensions whose action button is not on the toolbar (their actions
     // are in the toolbar's extensions menu), by installation identifier.
     std::set<std::string> unpinnedExtensions;
+    // The initial manifest placement, or the placement the user chose later.
+    // Remember it when an extension is updated or installed again.
+    std::map<std::string, std::string> extensionActionAreas;
+    bool RememberExtensionActionArea(const std::string& id, const std::string& area);
+    std::string ExtensionActionArea(const std::string& id) const;
+    bool SetExtensionActionPinned(const std::string& id, bool pinned);
     // Certificates trusted despite failing verification, by host.
     std::vector<TrustedCertificate> trustedCertificates;
     // What sites may do, as the user answered when they asked: permission

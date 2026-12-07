@@ -961,6 +961,8 @@ private:
     std::vector<OmniboxSuggestion> fOmniboxSuggestions;
     bool fExtensionsEnabled = false;
     BGroupView* fExtensionActions = nullptr;
+    BGroupView* fTabActions = nullptr;
+    BGroupView* fBookmarkActions = nullptr;
     ToolButton* fExtensionActionsOverflow = nullptr;
     std::vector<ExtensionActionButton*> fExtensionActionButtons;
     std::vector<BMessage> fExtensionActionState;
@@ -1626,6 +1628,8 @@ private:
 #endif
     int64 fNextID = 1;
     int64 fSelected = 0;
+    BView* fTabRow;
+    BView* fBookmarksRow;
     TabStrip* fTabStrip;
     BookmarksBar* fBookmarksBar;
     BCardLayout* fCards;

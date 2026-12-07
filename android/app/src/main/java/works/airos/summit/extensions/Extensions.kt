@@ -407,6 +407,7 @@ class Extensions(private val context: Context, private val browser: Browser) {
       installed.firstOrNull { it.identifier == identifier }?.let {
         it.loaded = true
         it.baseURL = reply.string("base_url")
+        reportActionPlacement(identifier)
         it.startupURL = p.startupURL
         val requested = ExtensionsNative.updateSearchProvider(identifier, p.details.string("manifest_json"), it.baseURL)
         if (requested.isNotEmpty()) {
@@ -511,6 +512,7 @@ class Extensions(private val context: Context, private val browser: Browser) {
         extension.baseURL = if (extension.loaded) reply.string("base_url") else ""
         extension.startupURL = if (extension.loaded) ExtensionsNative.startupURL(prepared.string("manifest_json")) else ""
         ExtensionsNative.updateSearchProvider(extension.identifier, prepared.string("manifest_json"), extension.baseURL)
+        if (extension.loaded) reportActionPlacement(extension.identifier)
         extension.error = if (extension.loaded) null
           else "Could not be loaded: ${reply.string("description").ifEmpty { "error ${reply.error()}" }}"
         refreshActions()
@@ -837,6 +839,12 @@ class Extensions(private val context: Context, private val browser: Browser) {
   }
 
   fun pageIdOf(tab: Tab): Long = (tab.page ?: tab.placeholder)?.engineHandle?.let { ExtensionsNative.pageId(it) } ?: 0
+
+  private fun reportActionPlacement(identifier: String) {
+    // Android shows extension actions in the browser menu.
+    call(JSONObject().put("op", "uiEvent").put("extension", identifier).put("event", "action.userSettings")
+      .put("json", JSONObject().put("isOnToolbar", false).toString()))
+  }
 
   fun refreshActions() {
     if (!ready) return
@@ -1201,6 +1209,7 @@ class Extensions(private val context: Context, private val browser: Browser) {
           installed.firstOrNull { it.identifier == found.identifier }?.let {
             it.loaded = true
             it.baseURL = loaded.string("base_url")
+            reportActionPlacement(it.identifier)
             it.startupURL = startupURL
             ExtensionsNative.updateSearchProvider(it.identifier, reply.string("manifest_json"), it.baseURL)
             reportExtensionChange("installed", it)

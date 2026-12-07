@@ -31,8 +31,6 @@ std::string ExtensionManifestString(const std::filesystem::path& package, const 
 // homepage and search provider, and Firefox's protocol_handlers, as absolute URLs (paths resolved
 // against baseURL, the extension's address ending in "/"). Handlers keep
 // their %s.
-// The first HTTP(S) startup URL from a prepared, localized manifest.
-std::string ExtensionStartupURL(const nlohmann::json& manifest);
 
 struct ExtensionOverrides {
     std::string bookmarks, history, homepage;
@@ -41,6 +39,11 @@ struct ExtensionOverrides {
     std::vector<Handler> protocolHandlers;
 };
 ExtensionOverrides ParseExtensionOverrides(const std::string& manifestText, const std::string& baseURL, const std::string& identifier = {});
+
+// First placement of an MV2 browser action or MV3 action. Empty for other manifests.
+std::string ExtensionDefaultActionArea(const nlohmann::json& manifest);
+// The first HTTP(S) startup URL from a prepared, localized manifest.
+std::string ExtensionStartupURL(const nlohmann::json& manifest);
 
 std::optional<SearchEngine> ReadExtensionSearchProvider(const std::filesystem::path& package,
     const std::string& baseURL, const std::string& identifier);

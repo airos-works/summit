@@ -94,6 +94,7 @@ private:
     GtkWidget* fWindow = nullptr; // AdwApplicationWindow
     summit::desktop::Window* fModel = nullptr;
     GtkWidget* fToolbarView = nullptr;
+    GtkWidget* fActionOverlay = nullptr;
     GtkWidget* fTabView = nullptr; // AdwTabView
     GtkWidget* fTabBar = nullptr;
     GtkWidget* fBack = nullptr;
@@ -113,6 +114,10 @@ private:
     bool fSettingAddress = false;
     bool fFullscreenPage = false;
     std::string fTypedAddress;
+    GtkWidget* fTabActions = nullptr;
+    GtkWidget* fBookmarkActions = nullptr;
+    GtkWidget* fMenuActions = nullptr;
+    GtkWidget* fActionMenuButton = nullptr;
     GtkWidget* fActionButtons = nullptr; // GtkBox: the extensions' actions
     GtkWidget* fPopup = nullptr; // GtkPopover: an action's popup
     GtkWidget* fExtensionsDialog = nullptr; // AdwDialog

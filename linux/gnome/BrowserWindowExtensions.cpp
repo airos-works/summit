@@ -291,16 +291,23 @@ void BrowserWindow::extensionActionsChanged()
 {
     if (!fActionButtons || !fModel)
         return;
-    // The buttons go (an open popup, also the box's, stays: badges change
-    // while popups are open).
-    std::vector<GtkWidget*> buttons;
-    for (auto* child = gtk_widget_get_first_child(fActionButtons); child; child = gtk_widget_get_next_sibling(child)) {
-        if (GTK_IS_BUTTON(child))
-            buttons.push_back(child);
+    // A badge or icon change can rebuild these buttons while a popup is open.
+    for (auto* box : { fActionButtons, fTabActions, fBookmarkActions, fMenuActions }) {
+        for (auto* child = gtk_widget_get_first_child(box); child;) {
+            auto* next = gtk_widget_get_next_sibling(child);
+            if (GTK_IS_BUTTON(child)) gtk_box_remove(GTK_BOX(box), child);
+            child = next;
+        }
     }
-    for (auto* button : buttons)
-        gtk_box_remove(GTK_BOX(fActionButtons), button);
+    bool hasBookmarkAction = false;
     for (auto& action : browser().extensions().actions(*fModel)) {
+        auto* box = fActionButtons;
+        if (action.area == "tabstrip") box = fTabActions;
+        else if (action.area == "personaltoolbar") {
+            box = fBookmarkActions;
+            hasBookmarkAction = true;
+        }
+        else if (action.area == "menupanel") box = fMenuActions;
         auto* button = gtk_button_new();
         gtk_widget_add_css_class(button, "flat");
         gtk_widget_set_tooltip_text(button, action.title.c_str());
@@ -329,7 +336,12 @@ void BrowserWindow::extensionActionsChanged()
             gtk_widget_set_can_target(badge, FALSE);
             gtk_overlay_add_overlay(GTK_OVERLAY(overlay), badge);
         }
-        gtk_button_set_child(GTK_BUTTON(button), overlay);
+        if (box == fMenuActions) {
+            auto* row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+            gtk_box_append(GTK_BOX(row), overlay);
+            gtk_box_append(GTK_BOX(row), gtk_label_new(action.title.c_str()));
+            gtk_button_set_child(GTK_BUTTON(button), row);
+        } else gtk_button_set_child(GTK_BUTTON(button), overlay);
         g_object_set_data_full(G_OBJECT(button), kExtensionKey, g_strdup(action.extension.c_str()), g_free);
         g_signal_connect(button, "clicked", G_CALLBACK(+[](GtkButton* button, BrowserWindow* self) {
             if (!self->fModel)
@@ -337,13 +349,16 @@ void BrowserWindow::extensionActionsChanged()
             std::string extension = static_cast<const char*>(g_object_get_data(G_OBJECT(button), kExtensionKey));
             for (auto& action : browser().extensions().actions(*self->fModel)) {
                 if (action.extension == extension) {
+                    if (action.area == "menupanel") gtk_menu_button_popdown(GTK_MENU_BUTTON(self->fActionMenuButton));
                     browser().extensions().activate(action, *self->fModel);
                     return;
                 }
             }
         }), this);
-        gtk_box_append(GTK_BOX(fActionButtons), button);
+        gtk_box_append(GTK_BOX(box), button);
     }
+    gtk_widget_set_visible(fBookmarkActions, fModel->type() != "popup" && hasBookmarkAction);
+    gtk_widget_set_visible(fActionMenuButton, gtk_widget_get_first_child(fMenuActions) != nullptr);
 }
 
 void BrowserWindow::showExtensionPopup(const Extensions::Popup& popup)
@@ -352,19 +367,26 @@ void BrowserWindow::showExtensionPopup(const Extensions::Popup& popup)
         gtk_widget_unparent(fPopup);
         fPopup = nullptr;
     }
-    // Under the action's button (the box of buttons holds the popup, so that
-    // it outlives the buttons when they are made again).
-    fPopup = gtk_popover_new();
-    gtk_widget_set_parent(fPopup, fActionButtons);
-    gtk_popover_set_position(GTK_POPOVER(fPopup), GTK_POS_BOTTOM);
-    for (auto* child = gtk_widget_get_first_child(fActionButtons); child; child = gtk_widget_get_next_sibling(child)) {
-        auto* extension = static_cast<const char*>(g_object_get_data(G_OBJECT(child), kExtensionKey));
-        graphene_rect_t bounds;
-        if (extension && popup.extension == extension && gtk_widget_compute_bounds(child, fActionButtons, &bounds)) {
-            GdkRectangle at { static_cast<int>(bounds.origin.x), static_cast<int>(bounds.origin.y),
-                static_cast<int>(bounds.size.width), static_cast<int>(bounds.size.height) };
-            gtk_popover_set_pointing_to(GTK_POPOVER(fPopup), &at);
+    // Keep the popup outside the bars so its size cannot displace its own button.
+    GtkWidget* anchor = fActionButtons;
+    for (auto* box : { fActionButtons, fTabActions, fBookmarkActions, fMenuActions }) {
+        for (auto* child = gtk_widget_get_first_child(box); child; child = gtk_widget_get_next_sibling(child)) {
+            auto* extension = static_cast<const char*>(g_object_get_data(G_OBJECT(child), kExtensionKey));
+            if (extension && popup.extension == extension) {
+                anchor = box == fMenuActions ? fActionMenuButton : child;
+                break;
+            }
         }
+        if (anchor != fActionButtons) break;
+    }
+    fPopup = gtk_popover_new();
+    gtk_overlay_add_overlay(GTK_OVERLAY(fActionOverlay), fPopup);
+    gtk_popover_set_position(GTK_POPOVER(fPopup), GTK_POS_BOTTOM);
+    graphene_rect_t bounds;
+    if (gtk_widget_compute_bounds(anchor, fActionOverlay, &bounds)) {
+        GdkRectangle at { static_cast<int>(bounds.origin.x), static_cast<int>(bounds.origin.y),
+            static_cast<int>(bounds.size.width), static_cast<int>(bounds.size.height) };
+        gtk_popover_set_pointing_to(GTK_POPOVER(fPopup), &at);
     }
     auto* view = summit_web_view_widget_new(popup.view);
     gtk_widget_set_size_request(view, 360, 120);

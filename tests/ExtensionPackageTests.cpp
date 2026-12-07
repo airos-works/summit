@@ -127,6 +127,12 @@ int main(int argc, char** argv)
     }
     // Manifest keys the browser hands over to an extension (#379).
     {
+        for (auto name : { "navbar", "menupanel", "tabstrip", "personaltoolbar" }) {
+            check(ExtensionDefaultActionArea({{"manifest_version", 2}, {"browser_action", {{"default_area", name}}}}) == name, "MV2 action area");
+            check(ExtensionDefaultActionArea({{"manifest_version", 3}, {"action", {{"default_area", name}}}}) == name, "MV3 action area");
+        }
+        check(ExtensionDefaultActionArea({{"manifest_version", 3}, {"action", {{"default_area", 7}}}}) == "navbar", "invalid area uses navigation");
+        check(ExtensionDefaultActionArea({{"manifest_version", 2}, {"page_action", {{"default_area", "menupanel"}}}}).empty(), "page action uses its own placement");
         const auto startup = [](nlohmann::json pages) {
             return ExtensionStartupURL({{"chrome_settings_overrides", {{"startup_pages", std::move(pages)}}}});
         };

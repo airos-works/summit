@@ -406,6 +406,7 @@ void ExtensionUpdater::Prepared(const BMessage& message)
         facts.xpiError = field(message, "xpi_signature_error");
         if (auto problem = ExtensionPackageProblem(facts); !problem.empty()) { fail(problem); return; }
         update->startupURL = ExtensionStartupURL(manifest);
+        update->defaultActionArea = ExtensionDefaultActionArea(manifest);
         update->source = ExtensionUpdateSource(manifest, identity, verified);
         if (manifest.contains("update_url") && manifest["update_url"].is_string()) update->updateURL = manifest["update_url"].get<std::string>();
     } catch (const std::exception& error) {

@@ -636,7 +636,7 @@ private fun PageMenu(browser: Browser, tab: Tab, onDismiss: () -> Unit, onSettin
   onLibrary: () -> Unit) {
   val context = LocalContext.current
   val bookmarked = remember(tab.url) { SummitCore.isBookmarked(tab.url) }
-  ActionSheet(onDismiss) {
+  ActionSheet(onDismiss, Modifier.verticalScroll(rememberScrollState())) {
     browser.updateOffer?.let { offer ->
       // #481: a newer build was published; its release page has the APKs.
       SheetAction("Update Summit to ${offer.version}") {
@@ -708,7 +708,7 @@ private fun PageMenu(browser: Browser, tab: Tab, onDismiss: () -> Unit, onSettin
 }
 
 @Composable
-fun ActionSheet(onDismiss: () -> Unit, content: @Composable () -> Unit) {
+fun ActionSheet(onDismiss: () -> Unit, contentModifier: Modifier = Modifier, content: @Composable () -> Unit) {
   Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.32f)).clickable(onClick = onDismiss),
     contentAlignment = Alignment.BottomCenter) {
     AnimatedVisibility(visible = true) {
@@ -717,7 +717,7 @@ fun ActionSheet(onDismiss: () -> Unit, content: @Composable () -> Unit) {
         tonalElevation = 3.dp,
         modifier = Modifier.widthIn(max = 560.dp).fillMaxWidth().clickable(enabled = false) {},
       ) {
-        Column(Modifier.navigationBarsPadding().padding(vertical = 8.dp)) { content() }
+        Column(Modifier.navigationBarsPadding().then(contentModifier).padding(vertical = 8.dp)) { content() }
       }
     }
   }

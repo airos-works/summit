@@ -40,8 +40,8 @@ Toolbar** and **Manage extensions…**. An unpinned extension leaves the
 toolbar; its action is in the menu of the toolbar's extensions button (`…`),
 which appears when any action has no button (as before for more than four).
 **Show on the toolbar** in the Extensions window pins it back. Pinning is
-remembered (`unpinnedExtensions` in `profile.json`) and applies to every
-window.
+remembered in the profile and applies to every window. An extension can
+request its initial placement with `default_area`.
 
 ## How it works
 
@@ -93,9 +93,10 @@ window.
   the extension catalog and calls it; at the next start the extension loads
   with it. Browser windows show extension buttons in private windows too; the
   engine lists only the allowed extensions' actions there.
-- **Pinning.** `Profile::unpinnedExtensions`; the window orders its actions
-  pinned first and gives buttons to at most four of those; the rest go in the
-  extensions menu. A secondary click on `ExtensionActionButton` posts
+- **Pinning.** The profile remembers each action’s placement and reads the
+  unpinned list from older profiles. The navigation bar shows up to four
+  actions. Further navigation actions go in the extensions menu. The tab
+  strip and bookmarks bar each have their own buttons. A secondary click on `ExtensionActionButton` posts
   `kExtensionActionMenu` to its window. The application changes the profile
   (`kExtensionSetPinned`) and every window hears
   `SharedProfile::kExtensionsPinnedChanged`.

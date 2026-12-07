@@ -530,6 +530,10 @@ int main()
     profile.userAgent = "firefox-macos";
     profile.siteZoom = {{"example.com", 1.5}, {"file", 0.8}};
     profile.unpinnedExtensions = {"ext-1", "ext-2"};
+    CHECK(profile.RememberExtensionActionArea("tabs-action", "tabstrip"));
+    CHECK(!profile.RememberExtensionActionArea("tabs-action", "navbar"));
+    CHECK(profile.RememberExtensionActionArea("menu-action", "menupanel"));
+    CHECK(profile.SetExtensionActionPinned("menu-action", true));
     // Tab groups: the second tab in a collapsed, named group.
     profile.windows[0].groups = {{"Reading", "green", true}};
     profile.windows[0].tabGroups = {0, 1};
@@ -678,6 +682,9 @@ int main()
         CHECK(profile.Save(path, error));
         CHECK(Profile::Load(path, error).userAgent == preset.id && error.empty());
     }
+    CHECK(loaded.ExtensionActionArea("tabs-action") == "tabstrip");
+    CHECK(loaded.ExtensionActionArea("menu-action") == "navbar");
+    CHECK(loaded.ExtensionActionArea("ext-1") == "menupanel");
     CHECK(loaded.unpinnedExtensions == std::set<std::string>({"ext-1", "ext-2"}));
     CHECK(loaded.trustedCertificates.size() == 2 && loaded.trustedCertificates[0].subject == "/CN=UniFi"
         && loaded.trustedCertificates[0].added == 200 && loaded.trustedCertificates[1].sha256 == std::string(64, 'b'));

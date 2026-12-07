@@ -104,6 +104,7 @@ void ExtensionController::AddLoaded(InstalledExtension entry, std::string baseUR
     if (loaded) {
         ReadLoaded(fEntries.back(), *loaded);
         fEntries.back().startupURL = field(*loaded, "startup_url");
+        fEntries.back().defaultActionArea = field(*loaded, "default_action_area");
     }
     if (!fStopping) fIndex = fEntries.size();
     if (fLifecycle) fLifecycle("installed", fEntries.back());
@@ -205,6 +206,7 @@ void ExtensionController::RecordPackageDetails(Entry& entry, const BMessage& pre
     try {
         const auto manifest = nlohmann::json::parse(field(prepared, "manifest_json"));
         entry.startupURL = ExtensionStartupURL(manifest);
+        entry.defaultActionArea = ExtensionDefaultActionArea(manifest);
         source = ExtensionUpdateSource(manifest, entry.installation.identifier, field(prepared, "verified_crx_id"));
         updateURL = manifest.contains("update_url") && manifest["update_url"].is_string() ? manifest["update_url"].get<std::string>() : std::string();
     } catch (const std::exception&) { }
@@ -316,6 +318,7 @@ void ExtensionController::CommitUpdate(const BMessage& loaded)
     entry.loaded = true;
     entry.baseURL = field(loaded, "base_url");
     entry.startupURL = fUpdate->startupURL;
+    entry.defaultActionArea = fUpdate->defaultActionArea;
     entry.newTabURL = field(loaded, "new_tab_url");
     entry.sidebarURL = field(loaded, "sidebar_url");
     entry.sidebarTitle = field(loaded, "sidebar_title");

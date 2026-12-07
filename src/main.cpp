@@ -811,7 +811,7 @@ public:
                 || message->FindBool("pinned", &pinned) != B_OK) return;
             const std::string id = identifier;
             fShared->Change([&](summit::Profile& profile) -> uint32 {
-                const bool changed = pinned ? profile.unpinnedExtensions.erase(id) > 0 : profile.unpinnedExtensions.insert(id).second;
+                const bool changed = profile.SetExtensionActionPinned(id, pinned);
                 return changed ? summit::SharedProfile::kExtensionsPinnedChanged : 0;
             });
             RefreshExtensions();
@@ -864,7 +864,7 @@ public:
                 const char* identifier = nullptr;
                 if (message->FindString("extension_identifier", &identifier) == B_OK) {
                     if (message->what == summit::kExtensionRemove) {
-                        // Nothing of it stays in the profile, its toolbar setting neither.
+                        // Clear the old pin flag. Summit remembers the action's placement across reinstalls.
                         if (fExtensions->Remove(identifier) && fShared) {
                             const std::string id = identifier;
                             fShared->Change([&](summit::Profile& profile) -> uint32 {
@@ -3909,7 +3909,7 @@ private:
                     if (!entry.notice.empty()) item["notice"] = entry.notice;
                     if (!entry.newTabURL.empty()) item["newTabPage"] = entry.newTabURL;
                     item["pinned"] = fShared && fShared->Read([&](const summit::Profile& profile) {
-                        return !profile.unpinnedExtensions.contains(entry.installation.identifier);
+                        return profile.ExtensionActionArea(entry.installation.identifier) != "menupanel";
                     });
                     list.push_back(item);
                 }
@@ -4507,13 +4507,22 @@ private:
                     extensionUI.push_back({entry.installation.identifier, entry.installation.name, entry.optionsURL,
                         entry.omniboxKeyword, entry.optionsInTab, entry.installation.origins});
             fShared->SetExtensionUI(std::move(extensionUI));
+            fShared->Change([&](summit::Profile& profile) -> uint32 {
+                bool changed = false;
+                for (const auto& entry : fExtensions->Entries())
+                    if (entry.loaded && entry.installed)
+                        changed |= profile.RememberExtensionActionArea(entry.installation.identifier, entry.defaultActionArea);
+                return changed ? summit::SharedProfile::kExtensionsPinnedChanged : 0;
+            });
             if (fWebKitContext) {
                 // action.getUserSettings (#389): whether the button is pinned.
                 // The engine fires onUserSettingsChanged only for a change.
-                const auto unpinned = fShared->Read([](const summit::Profile& profile) { return profile.unpinnedExtensions; });
                 for (const auto& entry : fExtensions->Entries()) {
                     if (!entry.loaded) continue;
-                    const std::string settings = nlohmann::json{{"isOnToolbar", !unpinned.contains(entry.installation.identifier)}}.dump();
+                    const bool pinned = fShared->Read([&](const summit::Profile& profile) {
+                        return profile.ExtensionActionArea(entry.installation.identifier) != "menupanel";
+                    });
+                    const std::string settings = nlohmann::json{{"isOnToolbar", pinned}}.dump();
                     fWebKitContext->NotifyExtensionUIEvent(entry.installation.identifier.c_str(), "action.userSettings", settings.c_str());
                 }
                 // theme.getCurrent (#392): the colours the windows draw with.
@@ -4590,7 +4599,7 @@ private:
             // Where its icon is (the window reads the manifest's icons).
             item.AddString("package", summit::ExtensionCatalog(fProfile / "Extensions").PackagePath(entry.installation).c_str());
             item.AddBool("pinned", !fShared || fShared->Read([&](const summit::Profile& profile) {
-                return !profile.unpinnedExtensions.contains(entry.installation.identifier);
+                return profile.ExtensionActionArea(entry.installation.identifier) != "menupanel";
             }));
             state.AddMessage("entry", &item);
         }

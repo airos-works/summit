@@ -201,11 +201,24 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate)
     // The extensions' actions, left of the bookmark star.
     fActionButtons = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
     adw_header_bar_pack_end(ADW_HEADER_BAR(header), fActionButtons);
+    fActionMenuButton = gtk_menu_button_new();
+    gtk_menu_button_set_icon_name(GTK_MENU_BUTTON(fActionMenuButton), "view-more-symbolic");
+    gtk_widget_set_tooltip_text(fActionMenuButton, "Extension actions");
+    auto* actionPanel = gtk_popover_new();
+    fMenuActions = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
+    gtk_popover_set_child(GTK_POPOVER(actionPanel), fMenuActions);
+    gtk_menu_button_set_popover(GTK_MENU_BUTTON(fActionMenuButton), actionPanel);
+    adw_header_bar_pack_end(ADW_HEADER_BAR(header), fActionMenuButton);
+    gtk_widget_set_visible(fActionMenuButton, FALSE);
 
     fTabView = GTK_WIDGET(adw_tab_view_new());
     fTabBar = GTK_WIDGET(adw_tab_bar_new());
     adw_tab_bar_set_view(ADW_TAB_BAR(fTabBar), ADW_TAB_VIEW(fTabView));
     adw_tab_bar_set_autohide(ADW_TAB_BAR(fTabBar), FALSE);
+    fTabActions = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+    adw_tab_bar_set_end_action_widget(ADW_TAB_BAR(fTabBar), fTabActions);
+    fBookmarkActions = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+    gtk_widget_set_visible(fBookmarkActions, FALSE);
 
     // Find bar, under the page.
     fFindBar = gtk_search_bar_new();
@@ -254,9 +267,12 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate)
     fToolbarView = adw_toolbar_view_new();
     adw_toolbar_view_add_top_bar(ADW_TOOLBAR_VIEW(fToolbarView), header);
     adw_toolbar_view_add_top_bar(ADW_TOOLBAR_VIEW(fToolbarView), fTabBar);
+    adw_toolbar_view_add_top_bar(ADW_TOOLBAR_VIEW(fToolbarView), fBookmarkActions);
     adw_toolbar_view_set_content(ADW_TOOLBAR_VIEW(fToolbarView), content);
     adw_toolbar_view_set_top_bar_style(ADW_TOOLBAR_VIEW(fToolbarView), ADW_TOOLBAR_RAISED);
-    adw_application_window_set_content(ADW_APPLICATION_WINDOW(fWindow), fToolbarView);
+    fActionOverlay = gtk_overlay_new();
+    gtk_overlay_set_child(GTK_OVERLAY(fActionOverlay), fToolbarView);
+    adw_application_window_set_content(ADW_APPLICATION_WINDOW(fWindow), fActionOverlay);
 
     // Suggestions under the address field.
     fSuggestions = gtk_popover_new();
@@ -978,6 +994,7 @@ void BrowserWindow::windowChromeChanged()
     // A pop-up window (windows.create type "popup") has no tab strip.
     if (fModel)
         gtk_widget_set_visible(fTabBar, fModel->type() != "popup");
+    extensionActionsChanged();
     updateToolbar();
 }
 

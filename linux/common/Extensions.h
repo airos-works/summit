@@ -51,7 +51,7 @@ public:
     // a window's shown tab. Icons are unpremultiplied BGRA, 16 and 32 pixels
     // square (empty when the extension has none); colors are 0xRRGGBBAA.
     struct Action {
-        std::string extension, name, title, badge;
+        std::string extension, name, title, badge, area;
         uint64_t loadIdentifier = 0, page = 0;
         bool enabled = true, hasPopup = false;
         uint32_t badgeBackground = 0, badgeText = 0;
@@ -305,6 +305,7 @@ private:
     int fStartupLoading = 0;
     std::function<void(const std::string&)> fOpenAtStartup;
     void finishStartup();
+    void rememberActionArea(const std::string& identifier, const std::string& area);
     int64_t fLastActivityReport = 0;
     std::string fStoreOfferToken;
     std::map<std::string, std::optional<nlohmann::json>> fFirefoxItems;

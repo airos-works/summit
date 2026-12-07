@@ -453,7 +453,7 @@ void BrowserWindow::TabDraggedOut(int64 id, BPoint where)
     auto* tab = FindTabByID(id);
     if (!tab || fClosingWindow || fFullScreenTab == id) return;
     // Dropped on the bookmarks bar: the page becomes a bookmark there.
-    if (fBookmarksBar && !fBookmarksBar->IsHidden(fBookmarksBar) && fBookmarksBar->Bounds().Contains(fBookmarksBar->ConvertFromScreen(where))) {
+    if (fBookmarksBar && !fBookmarksRow->IsHidden(fBookmarksRow) && fBookmarksBar->Bounds().Contains(fBookmarksBar->ConvertFromScreen(where))) {
         if (IsBookmarkableURL(tab->url)) {
             BMessage drop(kDropBookmark);
             drop.AddString("url", tab->url.c_str());

@@ -138,6 +138,10 @@ private:
     QString m_typed;
     summit::desktop::PermissionPrompt* m_prompt = nullptr;
     QPointer<QMessageBox> m_promptBox;
+    QWidget* m_tabActions = nullptr;
+    QWidget* m_bookmarkActions = nullptr;
+    QToolButton* m_actionMenuButton = nullptr;
+    QAction* m_actionMenu = nullptr;
     QWidget* m_actionBar = nullptr; // the extensions' actions
     QLabel* m_notice = nullptr; // messages about extensions, over the page
     QTimer* m_noticeTimer = nullptr;

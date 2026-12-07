@@ -10,6 +10,7 @@
 #include <QComboBox>
 #include <QDialogButtonBox>
 #include <QGroupBox>
+#include <QGuiApplication>
 #include <QLineEdit>
 #include <QFileDialog>
 #include <QFontMetrics>
@@ -218,28 +219,44 @@ void BrowserWindow::extensionActionsChanged()
 {
     if (!m_actionBar || !m_model)
         return;
-    qDeleteAll(m_actionBar->findChildren<QToolButton*>(QString(), Qt::FindDirectChildrenOnly));
+    for (auto* bar : { m_actionBar, m_tabActions, m_bookmarkActions })
+        qDeleteAll(bar->findChildren<QToolButton*>(QString(), Qt::FindDirectChildrenOnly));
+    auto* menu = m_actionMenuButton->menu();
+    menu->clear();
     for (auto& action : browser().extensions().actions(*m_model)) {
-        auto* button = new QToolButton(m_actionBar);
+        auto activate = [this, extension = action.extension] {
+            if (!m_model) return;
+            for (auto& current : browser().extensions().actions(*m_model))
+                if (current.extension == extension) {
+                    browser().extensions().activate(current, *m_model);
+                    return;
+                }
+        };
+        if (action.area == "menupanel") {
+            auto* item = menu->addAction(actionIcon(action, m_actionMenuButton), qt(action.title));
+            item->setEnabled(action.enabled);
+            item->setData(qt(action.extension));
+            connect(item, &QAction::triggered, this, activate);
+            continue;
+        }
+        auto* bar = m_actionBar;
+        if (action.area == "tabstrip") bar = m_tabActions;
+        else if (action.area == "personaltoolbar") bar = m_bookmarkActions;
+        auto* button = new QToolButton(bar);
         button->setAutoRaise(true);
         button->setToolTip(qt(action.title));
+        button->setAccessibleName(qt(action.title));
         button->setEnabled(action.enabled);
         button->setIconSize(m_toolbar->iconSize());
         button->setIcon(actionIcon(action, button));
         button->setProperty(kExtension, qt(action.extension));
-        std::string extension = action.extension;
-        connect(button, &QToolButton::clicked, this, [this, extension] {
-            if (!m_model)
-                return;
-            for (auto& action : browser().extensions().actions(*m_model)) {
-                if (action.extension == extension) {
-                    browser().extensions().activate(action, *m_model);
-                    return;
-                }
-            }
-        });
-        m_actionBar->layout()->addWidget(button);
+        connect(button, &QToolButton::clicked, this, activate);
+        bar->layout()->addWidget(button);
     }
+    m_actionMenu->setVisible(!menu->isEmpty());
+    const bool bars = !isFullScreen() && m_model->type() != "popup";
+    m_tabActions->setVisible(bars && m_tabActions->layout()->count());
+    m_bookmarkActions->setVisible(bars && m_bookmarkActions->layout()->count());
 }
 
 void BrowserWindow::showExtensionPopup(const Extensions::Popup& popup)
@@ -258,13 +275,14 @@ void BrowserWindow::showExtensionPopup(const Extensions::Popup& popup)
     frame->resize(362, 122);
     // Under the action's button, right edges aligned.
     QWidget* anchor = m_actionBar;
-    for (auto* button : m_actionBar->findChildren<QToolButton*>(QString(), Qt::FindDirectChildrenOnly)) {
-        if (button->property(kExtension).toString() == qt(popup.extension))
-            anchor = button;
-    }
+    for (auto* bar : { m_actionBar, m_tabActions, m_bookmarkActions })
+        for (auto* button : bar->findChildren<QToolButton*>(QString(), Qt::FindDirectChildrenOnly))
+            if (button->property(kExtension).toString() == qt(popup.extension)) anchor = button;
+    for (auto* item : m_actionMenuButton->menu()->actions())
+        if (item->data().toString() == qt(popup.extension)) anchor = m_actionMenuButton;
     QPoint corner = anchor->mapToGlobal(QPoint(anchor->width(), anchor->height()));
     frame->move(corner.x() - frame->width(), corner.y());
-    frame->setProperty("summitAnchorRight", corner.x());
+    frame->setProperty("summitPopupAnchor", corner);
     // Closed by a click elsewhere or Escape: the popup goes (Extensions then
     // asks this window to take it away, which it has done).
     connect(frame, &QObject::destroyed, this, [this, frame] {
@@ -283,9 +301,18 @@ void BrowserWindow::resizeExtensionPopup(const Extensions::Popup&, int width, in
 {
     if (!m_popup)
         return;
-    int right = m_popup->property("summitAnchorRight").toInt();
-    m_popup->resize(width + 2, height + 2);
-    m_popup->move(right - m_popup->width(), m_popup->y());
+    const QSize size(width + 2, height + 2);
+    if (m_popup->size() == size)
+        return;
+    const QPoint corner = m_popup->property("summitPopupAnchor").toPoint();
+    // Qt 6.4's Wayland backend sets the popup's position only when it is mapped.
+    const bool remap = width + 2 != m_popup->width()
+        && QGuiApplication::platformName().startsWith(QStringLiteral("wayland"));
+    if (remap)
+        m_popup->hide();
+    m_popup->setGeometry(QRect(QPoint(corner.x() - size.width(), corner.y()), size));
+    if (remap)
+        m_popup->show();
 }
 
 void BrowserWindow::closeExtensionPopup(const Extensions::Popup&)

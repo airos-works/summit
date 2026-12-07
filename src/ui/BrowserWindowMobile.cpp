@@ -391,7 +391,7 @@ void BrowserWindow::SetMobileView(bool mobile)
         LayoutMobileChrome(true);
         // These hides have matching shows, including for desktop chrome
         // already hidden by a popup or the user's bookmarks preference.
-        for (BView* view : std::initializer_list<BView*>{fDesktopMenu, fToolbar, fBookmarksBar, fTabStrip, fStatusLine})
+        for (BView* view : std::initializer_list<BView*>{fDesktopMenu, fToolbar, fBookmarksRow, fTabRow, fStatusLine})
             view->Hide();
         ui.top->Show();
         ui.panel = kPagePanel;
@@ -409,11 +409,11 @@ void BrowserWindow::SetMobileView(bool mobile)
         fToolbar->GroupLayout()->AddView(fAddressIndex, fAddress, 3);
         fAddress->SetExplicitMinSize(BSize(fPopup ? 120 : 240, 30));
         fAddress->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, B_SIZE_UNSET));
-        for (BView* view : std::initializer_list<BView*>{fDesktopMenu, fToolbar, fBookmarksBar, fTabStrip, fStatusLine})
+        for (BView* view : std::initializer_list<BView*>{fDesktopMenu, fToolbar, fBookmarksRow, fTabRow, fStatusLine})
             view->Show();
         bool showBookmarks = fBookmarksBarVisible && fWebApp.empty() && !fPopup;
-        if (showBookmarks && fBookmarksBar->IsHidden(fBookmarksBar)) fBookmarksBar->Show();
-        if (!showBookmarks && !fBookmarksBar->IsHidden(fBookmarksBar)) fBookmarksBar->Hide();
+        if (showBookmarks && fBookmarksRow->IsHidden(fBookmarksRow)) fBookmarksRow->Show();
+        if (!showBookmarks && !fBookmarksRow->IsHidden(fBookmarksRow)) fBookmarksRow->Hide();
         ApplyInterfaceStyle();
         SetSizeLimits(fPopup ? 200 : fWebApp.empty() ? 760 : 320, 10000,
             fPopup ? 150 : fWebApp.empty() ? 450 : 240, 10000);

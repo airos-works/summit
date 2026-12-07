@@ -60440,6 +60440,47 @@ index 0000000000000000000000000000000000000000..c0b0e1b3232298dfd84300cf1707bcaa
 +void disableFoveation() final;
 +void framebufferResolveRenderbuffer(GCGLenum target, GCGLenum attachment, GCGLenum renderbuffertarget, PlatformGLObject arg3) final;
 +#endif
+diff --git a/Source/WebCore/platform/graphics/glib/IconGLib.cpp b/Source/WebCore/platform/graphics/glib/IconGLib.cpp
+index d4763f18ecfcb1aaa2818603a9ed1b429e1a39c9..5d251d1b5ec76d27fe8eb16afbc28b19b745865d 100644
+--- a/Source/WebCore/platform/graphics/glib/IconGLib.cpp
++++ b/Source/WebCore/platform/graphics/glib/IconGLib.cpp
+@@ -31,6 +31,13 @@
+ 
+ #include "NotImplemented.h"
+ 
++#if USE(SUMMIT)
++#include "BitmapImage.h"
++#include "GraphicsContext.h"
++#include "SharedBuffer.h"
++#include <wtf/glib/GSpanExtras.h>
++#endif
++
+ #include <gio/gio.h>
+ 
+ namespace WebCore {
+@@ -50,9 +57,21 @@ RefPtr<Icon> Icon::create(GRefPtr<GIcon>&& icon)
+     return adoptRef(new Icon(WTF::move(icon)));
+ }
+ 
+-void Icon::paint(GraphicsContext&, const FloatRect&)
++void Icon::paint(GraphicsContext& context, const FloatRect& destination)
+ {
++#if USE(SUMMIT)
++    // Summit packages extension artwork as a rasterized PNG in a GBytesIcon.
++    if (destination.isEmpty() || !G_IS_BYTES_ICON(m_icon.get()))
++        return;
++    Ref image = BitmapImage::create();
++    auto bytes = span(g_bytes_icon_get_bytes(G_BYTES_ICON(m_icon.get())));
++    if (image->setData(SharedBuffer::create(bytes), true) >= EncodedDataStatus::SizeAvailable)
++        image->draw(context, destination);
++#else
++    UNUSED_PARAM(context);
++    UNUSED_PARAM(destination);
+     ASSERT_NOT_REACHED();
++#endif
+ }
+ 
+ RefPtr<Icon> Icon::createIconForFiles(const Vector<String>&)
 diff --git a/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp b/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp
 index cc63fecd36798b1c47283c25cfbc38d3dfcb0969..303d2e96dc76d536ab4e3573d44a12e040203267 100644
 --- a/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp

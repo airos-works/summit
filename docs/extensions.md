@@ -206,6 +206,13 @@ record says more):
   or removing the selected extension restores the previous built-in engine.
   Search templates support `{searchTerms}` in the path and query string
   and `search_url_get_params`. Providers requiring a POST body are skipped.
+- **Action placement.** On air/OS, GNOME and KDE, `browser_action.default_area`
+  (MV2) and `action.default_area` (MV3) place a button in the navigation bar
+  (`navbar`), extensions menu (`menupanel`), tab strip (`tabstrip`), or
+  bookmarks bar (`personaltoolbar`). Summit remembers its placement across
+  updates and restarts. The Android browser menu scrolls to reach every
+  extension action. On Android, `action.getUserSettings()` reports
+  `isOnToolbar: false`.
 - **Startup pages.** On air/OS, Android, GNOME and KDE, a normal cold launch
   opens the first HTTP or HTTPS address in `chrome_settings_overrides.startup_pages`.
   The most recently installed enabled extension that loads with a valid page wins.

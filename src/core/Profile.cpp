@@ -581,6 +581,9 @@ Profile Profile::Load(const std::filesystem::path& path, std::string& error)
                 profile.siteZoom[site] = factor;
             }
         }
+        if (auto areas = j.find("extensionActionAreas"); areas != j.end() && areas->is_object())
+            for (const auto& [id, area] : areas->items())
+                if (area.is_string()) profile.RememberExtensionActionArea(id, area.get_ref<const std::string&>());
         if (auto unpinned = j.find("unpinnedExtensions"); unpinned != j.end()) {
             if (!unpinned->is_array() || unpinned->size() > 1000) throw std::runtime_error("Invalid unpinned extension list");
             for (const auto& identifier : *unpinned) {
@@ -1219,7 +1222,7 @@ bool Profile::Save(const std::filesystem::path& path, std::string& error, int64_
                 return apps;
             }()},
             {"interfaceStyle", interfaceStyle}, {"searchEngine", searchEngine}, {"searchEngineFallback", searchEngineFallback},
-            {"siteZoom", siteZoom}, {"unpinnedExtensions", unpinnedExtensions},
+            {"siteZoom", siteZoom}, {"unpinnedExtensions", unpinnedExtensions}, {"extensionActionAreas", extensionActionAreas},
             {"trustedCertificates", trusted}, {"sitePermissions", [&] {
                 json sites = json::object();
                 for (const auto& [permission, origins] : sitePermissions)
@@ -1323,6 +1326,29 @@ bool Profile::VisitWithTransitionAt(const PageRecord& page, uint32_t transition,
 {
     return micros > 0 && RecordVisit(*this, page, micros, false, transition <= 9 ? transition : 0);
 }
+bool Profile::RememberExtensionActionArea(const std::string& id, const std::string& area)
+{
+    if (id.empty() || id.size() > 255 || (area != "navbar" && area != "menupanel" && area != "tabstrip" && area != "personaltoolbar"))
+        return false;
+    return extensionActionAreas.try_emplace(id, unpinnedExtensions.contains(id) ? "menupanel" : area).second;
+}
+
+std::string Profile::ExtensionActionArea(const std::string& id) const
+{
+    if (unpinnedExtensions.contains(id)) return "menupanel";
+    auto it = extensionActionAreas.find(id);
+    return it == extensionActionAreas.end() ? "navbar" : it->second;
+}
+
+bool Profile::SetExtensionActionPinned(const std::string& id, bool pinned)
+{
+    if (id.empty() || id.size() > 255 || (ExtensionActionArea(id) != "menupanel") == pinned) return false;
+    if (pinned) unpinnedExtensions.erase(id);
+    else unpinnedExtensions.insert(id);
+    extensionActionAreas[id] = pinned ? "navbar" : "menupanel";
+    return true;
+}
+
 bool Profile::ChooseSearchEngine(const std::string& id)
 {
     if (searchEngine == id) return false;

@@ -110,11 +110,24 @@ BrowserWindow::BrowserWindow(bool isPrivate)
     buildActions();
     m_toolbar->addWidget(m_address);
     // The extensions' actions, left of the bookmark star.
-    m_actionBar = new QWidget(m_toolbar);
-    auto* actionLayout = new QHBoxLayout(m_actionBar);
-    actionLayout->setContentsMargins(0, 0, 0, 0);
-    actionLayout->setSpacing(0);
+    auto actionBar = [](QWidget* parent) {
+        auto* bar = new QWidget(parent);
+        auto* row = new QHBoxLayout(bar);
+        row->setContentsMargins(0, 0, 0, 0);
+        row->setSpacing(0);
+        row->setAlignment(Qt::AlignLeft);
+        return bar;
+    };
+    m_actionBar = actionBar(m_toolbar);
     m_toolbar->addWidget(m_actionBar);
+    m_actionMenuButton = new QToolButton(m_toolbar);
+    m_actionMenuButton->setIcon(QIcon::fromTheme(QStringLiteral("view-more-symbolic")));
+    m_actionMenuButton->setText(QStringLiteral("Extension actions"));
+    m_actionMenuButton->setToolTip(QStringLiteral("Extension actions"));
+    m_actionMenuButton->setPopupMode(QToolButton::InstantPopup);
+    m_actionMenuButton->setMenu(new QMenu(m_actionMenuButton));
+    m_actionMenu = m_toolbar->addWidget(m_actionMenuButton);
+    m_actionMenu->setVisible(false);
     buildShieldButton();
     m_toolbar->addAction(m_bookmark);
     m_downloadsButton = new QToolButton(m_toolbar);
@@ -146,7 +159,12 @@ BrowserWindow::BrowserWindow(bool isPrivate)
     newTab->setToolTip(QStringLiteral("New Tab"));
     connect(newTab, &QToolButton::clicked, this, [this] { m_model->newTab(); });
     tabRow->addWidget(newTab);
+    m_tabActions = actionBar(central);
+    tabRow->addWidget(m_tabActions);
     layout->addLayout(tabRow);
+    m_bookmarkActions = actionBar(central);
+    layout->addWidget(m_bookmarkActions);
+    m_bookmarkActions->hide();
     m_progress = new QProgressBar(central);
     m_progress->setMaximumHeight(2);
     m_progress->setTextVisible(false);
@@ -921,6 +939,7 @@ void BrowserWindow::windowChromeChanged()
     // A pop-up window (windows.create type "popup") has no tab strip.
     if (m_model)
         m_tabBar->setVisible(m_model->type() != "popup" && !isFullScreen());
+    extensionActionsChanged();
     updateToolbar();
 }
 
@@ -939,6 +958,7 @@ void BrowserWindow::fullscreenChanged(Tab&, bool fullscreen)
         setWindowState(windowState() | Qt::WindowFullScreen);
     else
         setWindowState(windowState() & ~Qt::WindowFullScreen);
+    extensionActionsChanged();
 }
 
 // ---------------------------------------------------------------- the page's questions

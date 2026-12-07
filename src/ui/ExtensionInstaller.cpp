@@ -74,7 +74,7 @@ struct ExtensionInstaller::ImportWork {
 struct ExtensionInstaller::Draft {
     std::unique_ptr<StagedExtensionPackage> package;
     InstalledExtension entry;
-    std::string token, body, startupURL, baseURL, newTabURL, sidebarURL, sidebarTitle, rollbackError, expectedIdentity, storeName;
+    std::string token, body, startupURL, defaultActionArea, baseURL, newTabURL, sidebarURL, sidebarTitle, rollbackError, expectedIdentity, storeName;
     std::vector<std::string> permissions, origins;
     bool ready = false, loaded = false;
     // The LOADED message (options page, omnibox keyword).
@@ -324,6 +324,7 @@ void ExtensionInstaller::MessageReceived(BMessage* message)
         fDraft->sidebarTitle = field(*message, "sidebar_title");
         fDraft->loadedMessage = *message;
         fDraft->loadedMessage.AddString("startup_url", fDraft->startupURL.c_str());
+        fDraft->loadedMessage.AddString("default_action_area", fDraft->defaultActionArea.c_str());
         uint64 installationOrder = 0;
         if (field(*message, "extension_identifier") != fDraft->entry.identifier
             || field(*message, "fingerprint") != fDraft->entry.fingerprint
@@ -358,6 +359,7 @@ void ExtensionInstaller::MessageReceived(BMessage* message)
             || manifestText.empty() || manifestText.size() > 1024 * 1024) throw std::runtime_error("Incomplete or oversized extension metadata.");
         auto manifest = nlohmann::json::parse(manifestText);
         draft.startupURL = ExtensionStartupURL(manifest);
+        draft.defaultActionArea = ExtensionDefaultActionArea(manifest);
         const auto verifiedCRXIdentity = field(*message, "verified_crx_id");
         draft.entry.identifier = ExtensionIdentity(manifest, draft.entry.identifier, verifiedCRXIdentity);
         if (!draft.expectedIdentity.empty() && draft.entry.identifier != draft.expectedIdentity)
