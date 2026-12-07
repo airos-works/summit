@@ -49,6 +49,13 @@ These files could stay private to the package. Under MV3, these operations
 required a matching `web_accessible_resources` entry. Public files worked
 in both versions.
 
+Firefox MV2 content scripts need absolute addresses for `new Request()`,
+`fetch()` and `XMLHttpRequest.open()`. The loopback fixture's relative
+`./fixture` address produced `TypeError` for Request and fetch and
+`SyntaxError` for XMLHttpRequest in Firefox 161. MV3 resolved the address
+against the page URL. An MV2 script can explicitly resolve a page address with
+`new URL(path, document.baseURI)` or use the page's networking functions.
+
 Firefox MV2 also supplies a `content` object with `fetch`, `XMLHttpRequest`
 and `WebSocket`. Its `fetch` uses the page’s permissions. In the same test
 it could read the public text file and rejected the private file. Firefox

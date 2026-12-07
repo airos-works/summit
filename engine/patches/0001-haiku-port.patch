@@ -13783,8 +13783,74 @@ index dc9ff6717bcd4a4b9d91b1dd36968b948545ebe7..49d3d25e247ce98549893683c219147f
      ResourceRequest fetchRequest = request.resourceRequest();
  
      ASSERT(context.contentSecurityPolicy());
+diff --git a/Source/WebCore/Modules/fetch/FetchRequest.cpp b/Source/WebCore/Modules/fetch/FetchRequest.cpp
+index 4a0031a284a065300899e8d69bbf095e6f2d54b4..48f85f706925438e88185483c861491b43ca9855 100644
+--- a/Source/WebCore/Modules/fetch/FetchRequest.cpp
++++ b/Source/WebCore/Modules/fetch/FetchRequest.cpp
+@@ -34,6 +34,10 @@
+ #include "DocumentQuirks.h"
+ #include "HTTPParsers.h"
+ #include "JSAbortSignal.h"
++#if USE(SUMMIT)
++#include "JSDOMGlobalObject.h"
++#include "LocalFrameLoaderClient.h"
++#endif
+ #include "Logging.h"
+ #include "OriginAccessPatterns.h"
+ #include "ScriptExecutionContext.h"
+@@ -195,11 +199,10 @@ static inline std::optional<Exception> processInvalidSignal(ScriptExecutionConte
+     return Exception { ExceptionCode::TypeError, message };
+ }
+ 
+-ExceptionOr<void> FetchRequest::initializeWith(const String& url, Init&& init)
++ExceptionOr<void> FetchRequest::initializeWith(URL&& requestURL, Init&& init)
+ {
+     Ref context = *scriptExecutionContext();
+ 
+-    URL requestURL = context->parseURL(url);
+     if (!requestURL.isValid() || requestURL.hasCredentials())
+         return Exception { ExceptionCode::TypeError, "URL is not valid or contains user credentials."_s };
+ 
+@@ -334,13 +337,35 @@ ExceptionOr<void> FetchRequest::setBody(FetchRequest& request)
+     return { };
+ }
+ 
++ExceptionOr<Ref<FetchRequest>> FetchRequest::create(JSDOMGlobalObject& global, ScriptExecutionContext& context, Info&& input, Init&& init)
++{
++#if USE(SUMMIT)
++    return create(context, WTF::move(input), WTF::move(init), &global.world());
++#else
++    UNUSED_PARAM(global);
++    return create(context, WTF::move(input), WTF::move(init));
++#endif
++}
++
+ ExceptionOr<Ref<FetchRequest>> FetchRequest::create(ScriptExecutionContext& context, Info&& input, Init&& init)
++#if USE(SUMMIT)
++{
++    return create(context, WTF::move(input), WTF::move(init), nullptr);
++}
++
++ExceptionOr<Ref<FetchRequest>> FetchRequest::create(ScriptExecutionContext& context, Info&& input, Init&& init, DOMWrapperWorld* world)
++#endif
+ {
+     auto request = adoptRef(*new FetchRequest(context, std::nullopt, FetchHeaders::create(FetchHeaders::Guard::Request), { }, { }, { }));
+     request->suspendIfNeeded();
+ 
+-    if (std::holds_alternative<String>(input)) {
+-        auto result = request->initializeWith(std::get<String>(input), WTF::move(init));
++    if (auto* address = std::get_if<String>(&input)) {
++#if USE(SUMMIT)
++        URL url = LocalFrameLoaderClient::usesAbsoluteContentScriptRequestURLs(context, world) ? URL { *address } : context.parseURL(*address);
++#else
++        URL url = context.parseURL(*address);
++#endif
++        auto result = request->initializeWith(WTF::move(url), WTF::move(init));
+         if (result.hasException())
+             return result.releaseException();
+     } else {
 diff --git a/Source/WebCore/Modules/fetch/FetchRequest.h b/Source/WebCore/Modules/fetch/FetchRequest.h
-index 1668c44e6e2132a3e3e90e29d31579e0edb94c14..9b7272f09ccf7846d31584aa9f5f466f2801d29a 100644
+index 1668c44e6e2132a3e3e90e29d31579e0edb94c14..0ab176c6d6cd33fa9fdf8b7f62a766d4aff5894f 100644
 --- a/Source/WebCore/Modules/fetch/FetchRequest.h
 +++ b/Source/WebCore/Modules/fetch/FetchRequest.h
 @@ -29,6 +29,10 @@
@@ -13798,7 +13864,18 @@ index 1668c44e6e2132a3e3e90e29d31579e0edb94c14..9b7272f09ccf7846d31584aa9f5f466f
  #include "AbortSignal.h"
  #include "FetchBodyOwner.h"
  #include "FetchIdentifier.h"
-@@ -85,6 +89,10 @@ public:
+@@ -58,6 +62,10 @@ public:
+     using Redirect = FetchOptions::Redirect;
+ 
+     static ExceptionOr<Ref<FetchRequest>> create(ScriptExecutionContext&, Info&&, Init&&);
++#if USE(SUMMIT)
++    static ExceptionOr<Ref<FetchRequest>> create(ScriptExecutionContext&, Info&&, Init&&, DOMWrapperWorld*);
++#endif
++    static ExceptionOr<Ref<FetchRequest>> create(JSDOMGlobalObject&, ScriptExecutionContext&, Info&&, Init&&);
+     static Ref<FetchRequest> create(ScriptExecutionContext&, std::optional<FetchBody>&&, Ref<FetchHeaders>&&, ResourceRequest&&, FetchOptions&&, String&& referrer);
+ 
+     const String& method() const LIFETIME_BOUND { return m_request.httpMethod(); }
+@@ -85,6 +93,10 @@ public:
      const String& internalRequestReferrer() const LIFETIME_BOUND { return m_referrer; }
      const URL& url() const LIFETIME_BOUND { return m_request.url(); }
  
@@ -13809,7 +13886,15 @@ index 1668c44e6e2132a3e3e90e29d31579e0edb94c14..9b7272f09ccf7846d31584aa9f5f466f
      ResourceRequest resourceRequest() const;
      std::optional<FetchIdentifier> navigationPreloadIdentifier() const { return m_navigationPreloadIdentifier.asOptional(); }
      void setNavigationPreloadIdentifier(std::optional<FetchIdentifier> identifier) { m_navigationPreloadIdentifier = identifier; }
-@@ -110,6 +118,9 @@ private:
+@@ -103,13 +115,16 @@ private:
+ 
+     ExceptionOr<void> initializeOptions(const Init&);
+     ExceptionOr<void> initializeWith(FetchRequest&, Init&&);
+-    ExceptionOr<void> initializeWith(const String&, Init&&);
++    ExceptionOr<void> initializeWith(URL&&, Init&&);
+     ExceptionOr<void> setBody(FetchBody::Init&&);
+     ExceptionOr<void> setBody(FetchRequest&);
+ 
      void stop() final;
      void cancel() final;
  
@@ -13819,6 +13904,19 @@ index 1668c44e6e2132a3e3e90e29d31579e0edb94c14..9b7272f09ccf7846d31584aa9f5f466f
      ResourceRequest m_request;
      URLKeepingBlobAlive m_requestURL;
      FetchOptions m_options;
+diff --git a/Source/WebCore/Modules/fetch/FetchRequest.idl b/Source/WebCore/Modules/fetch/FetchRequest.idl
+index 7f87767e0757e57ab772c35546c1bb44824d9bb6..876b40cbaba5f45abea20c3995807656d9cfe771 100644
+--- a/Source/WebCore/Modules/fetch/FetchRequest.idl
++++ b/Source/WebCore/Modules/fetch/FetchRequest.idl
+@@ -35,7 +35,7 @@ typedef (FetchRequest or USVString) RequestInfo;
+     GenerateIsReachable=Impl,
+     InterfaceName=Request,
+ ] interface FetchRequest {
+-    [CallWith=CurrentScriptExecutionContext] constructor(RequestInfo input, optional FetchRequestInit init = {});
++    [CallWith=CurrentGlobalObject&CurrentScriptExecutionContext] constructor(RequestInfo input, optional FetchRequestInit init = {});
+ 
+     readonly attribute ByteString method;
+     [ImplementedAs=urlString] readonly attribute USVString url;
 diff --git a/Source/WebCore/Modules/fetch/LocalNetworkAccess.h b/Source/WebCore/Modules/fetch/LocalNetworkAccess.h
 index c2c83063476585b2eaa21c01d86ab149169a30a0..0c0ff6dad4b819bb7181e304b4ce4438f58767ad 100644
 --- a/Source/WebCore/Modules/fetch/LocalNetworkAccess.h
@@ -13835,7 +13933,7 @@ index c2c83063476585b2eaa21c01d86ab149169a30a0..0c0ff6dad4b819bb7181e304b4ce4438
  #else
      return false;
 diff --git a/Source/WebCore/Modules/fetch/WindowOrWorkerGlobalScopeFetch.cpp b/Source/WebCore/Modules/fetch/WindowOrWorkerGlobalScopeFetch.cpp
-index 49850a576bd834ff8753cde3d9eb04e75d92b5c4..095de15cafc1f8eb1b268ddd18fbfb233b9eec2a 100644
+index 49850a576bd834ff8753cde3d9eb04e75d92b5c4..e391cacad1580e9048db2f3936afe63265a3114f 100644
 --- a/Source/WebCore/Modules/fetch/WindowOrWorkerGlobalScopeFetch.cpp
 +++ b/Source/WebCore/Modules/fetch/WindowOrWorkerGlobalScopeFetch.cpp
 @@ -48,6 +48,10 @@
@@ -13849,7 +13947,7 @@ index 49850a576bd834ff8753cde3d9eb04e75d92b5c4..095de15cafc1f8eb1b268ddd18fbfb23
  #include "OriginAccessPatterns.h"
  #include "QuotaExceededError.h"
  #include "ResourceLoaderOptions.h"
-@@ -66,8 +70,13 @@ namespace WebCore {
+@@ -66,15 +70,30 @@ namespace WebCore {
  using FetchResponsePromise = DOMPromiseDeferred<IDLInterface<FetchResponse>>;
  
  // https://fetch.spec.whatwg.org/#dom-global-fetch
@@ -13861,10 +13959,14 @@ index 49850a576bd834ff8753cde3d9eb04e75d92b5c4..095de15cafc1f8eb1b268ddd18fbfb23
 +    RefPtr<DOMWrapperWorld> world = global && !global->world().isNormal() ? &global->world() : nullptr;
 +#endif
 +    FetchResponsePromise promise { WTF::move(deferred) };
++#if USE(SUMMIT)
++    auto requestOrException = FetchRequest::create(scope, WTF::move(input), WTF::move(init), world.get());
++#else
      auto requestOrException = FetchRequest::create(scope, WTF::move(input), WTF::move(init));
++#endif
      if (requestOrException.hasException()) {
          promise.reject(requestOrException.releaseException());
-@@ -75,6 +84,12 @@ static void doFetch(ScriptExecutionContext& scope, FetchRequest::Info&& input, F
+         return;
      }
  
      auto request = requestOrException.releaseReturnValue();
@@ -40138,8 +40240,41 @@ index 10190f8427b24d02dab49549e6c0f6bf64a1f522..2515a240a3b24eff3a836a5fc4df5d5f
      virtual void pageLoadCompleted(Page&) = 0;
      virtual void browsingContextRemoved(LocalFrame&) = 0;
  
+diff --git a/Source/WebCore/loader/LocalFrameLoaderClient.cpp b/Source/WebCore/loader/LocalFrameLoaderClient.cpp
+index bd2ec13e2aef50d2ca26b1391e1a35f11826f3f4..b22f9b478f5257e21d86fba7931b7103ffec79b1 100644
+--- a/Source/WebCore/loader/LocalFrameLoaderClient.cpp
++++ b/Source/WebCore/loader/LocalFrameLoaderClient.cpp
+@@ -27,6 +27,10 @@
+ #include "LocalFrameLoaderClient.h"
+ 
+ #include "Document.h"
++#if USE(SUMMIT)
++#include "DOMWrapperWorld.h"
++#include "FrameDestructionObserverInlines.h"
++#endif
+ #include "FrameLoader.h"
+ #include "LocalFrame.h"
+ #include "LocalFrameInlines.h"
+@@ -40,6 +44,17 @@ LocalFrameLoaderClient::LocalFrameLoaderClient(FrameLoader& loader)
+ 
+ LocalFrameLoaderClient::~LocalFrameLoaderClient() = default;
+ 
++#if USE(SUMMIT)
++bool LocalFrameLoaderClient::usesAbsoluteContentScriptRequestURLs(ScriptExecutionContext& context, DOMWrapperWorld* world)
++{
++    if (!world || world->isNormal())
++        return false;
++    RefPtr document = dynamicDowncast<Document>(context);
++    RefPtr frame = document ? document->frame() : nullptr;
++    return frame && frame->loader().client().firefoxMV2ContentScriptWorld(*world).has_value();
++}
++#endif
++
+ void LocalFrameLoaderClient::ref() const
+ {
+     m_loader->ref();
 diff --git a/Source/WebCore/loader/LocalFrameLoaderClient.h b/Source/WebCore/loader/LocalFrameLoaderClient.h
-index 5578a5739ebb0027f04a57997543a96682246771..bfc80499b69e02efa6841d39de4af395e437e0a7 100644
+index 5578a5739ebb0027f04a57997543a96682246771..ae85ce166b829de1ebd4b266e963c2e68257fcf8 100644
 --- a/Source/WebCore/loader/LocalFrameLoaderClient.h
 +++ b/Source/WebCore/loader/LocalFrameLoaderClient.h
 @@ -29,6 +29,10 @@
@@ -40153,12 +40288,14 @@ index 5578a5739ebb0027f04a57997543a96682246771..bfc80499b69e02efa6841d39de4af395
  #include <WebCore/BackForwardCacheCommitData.h>
  #include <WebCore/FrameLoaderClient.h>
  #include <WebCore/IntPoint.h>
-@@ -323,6 +327,9 @@ public:
+@@ -323,6 +327,11 @@ public:
      virtual void dispatchDidReconnectDOMWindowExtensionToGlobalObject(DOMWindowExtension*) { }
      virtual void dispatchWillDestroyGlobalObjectForDOMWindowExtension(DOMWindowExtension*) { }
  
 +#if USE(SUMMIT)
-+    virtual std::optional<WebCore::ProcessQualified<uint64_t>> extensionWorldForPackageResource(DOMWrapperWorld&, const URL&) { return std::nullopt; }
++    static bool usesAbsoluteContentScriptRequestURLs(ScriptExecutionContext&, DOMWrapperWorld*);
++    virtual std::optional<WebCore::ProcessQualified<uint64_t>> firefoxMV2ContentScriptWorld(DOMWrapperWorld&, const URL* = nullptr) { return std::nullopt; }
++    std::optional<WebCore::ProcessQualified<uint64_t>> extensionWorldForPackageResource(DOMWrapperWorld& world, const URL& url) { return firefoxMV2ContentScriptWorld(world, &url); }
 +#endif
      virtual void willInjectUserScript(DOMWrapperWorld&) { }
  
@@ -131469,7 +131606,7 @@ index d2302f5dfecb7111a729ba716aee86aa067d6f50..b8ac6d766b322845a1b151ace273d576
          return;
      }
 diff --git a/Source/WebCore/xml/XMLHttpRequest.cpp b/Source/WebCore/xml/XMLHttpRequest.cpp
-index f98b9885b65e4d7ee5d3e405c6f115edfd945f31..bd0e142663033de8bd322817b065b98dbb48e291 100644
+index f98b9885b65e4d7ee5d3e405c6f115edfd945f31..e38fa6ac591369812d6cfa0e4b0f37f915696cc9 100644
 --- a/Source/WebCore/xml/XMLHttpRequest.cpp
 +++ b/Source/WebCore/xml/XMLHttpRequest.cpp
 @@ -41,6 +41,13 @@
@@ -131506,7 +131643,38 @@ index f98b9885b65e4d7ee5d3e405c6f115edfd945f31..bd0e142663033de8bd322817b065b98d
  XMLHttpRequest::XMLHttpRequest(ScriptExecutionContext& context)
      : ActiveDOMObject(&context)
      , m_progressEventThrottle(makeUniqueRef<XMLHttpRequestProgressEventThrottle>(*this))
-@@ -624,6 +644,19 @@ ExceptionOr<void> XMLHttpRequest::createRequest()
+@@ -324,10 +344,20 @@ ExceptionOr<void> XMLHttpRequest::setWithCredentials(bool value)
+     return { };
+ }
+ 
++URL XMLHttpRequest::parseRequestURL(const String& url) const
++{
++    Ref context = *scriptExecutionContext();
++#if USE(SUMMIT)
++    if (LocalFrameLoaderClient::usesAbsoluteContentScriptRequestURLs(context, m_constructorWorld.get()))
++        return URL { url };
++#endif
++    return context->encodingParseURL(url);
++}
++
+ ExceptionOr<void> XMLHttpRequest::open(const String& method, const String& url)
+ {
+     // If the async argument is omitted, set async to true.
+-    return open(method, protect(scriptExecutionContext())->encodingParseURL(url), true);
++    return open(method, parseRequestURL(url), true);
+ }
+ 
+ ExceptionOr<void> XMLHttpRequest::open(const String& method, const URL& url, bool async)
+@@ -391,7 +421,7 @@ ExceptionOr<void> XMLHttpRequest::open(const String& method, const URL& url, boo
+ 
+ ExceptionOr<void> XMLHttpRequest::open(const String& method, const String& url, bool async, const String& user, const String& password)
+ {
+-    auto urlWithCredentials = protect(scriptExecutionContext())->encodingParseURL(url);
++    auto urlWithCredentials = parseRequestURL(url);
+     if (!user.isNull())
+         urlWithCredentials.setUser(user);
+     if (!password.isNull())
+@@ -624,6 +654,19 @@ ExceptionOr<void> XMLHttpRequest::createRequest()
      options.credentials = m_includeCredentials ? FetchOptions::Credentials::Include : FetchOptions::Credentials::SameOrigin;
      options.mode = FetchOptions::Mode::Cors;
      options.contentSecurityPolicyEnforcement = context->shouldBypassMainWorldContentSecurityPolicy() ? ContentSecurityPolicyEnforcement::DoNotEnforce : ContentSecurityPolicyEnforcement::EnforceConnectSrcDirective;
@@ -131527,7 +131695,7 @@ index f98b9885b65e4d7ee5d3e405c6f115edfd945f31..bd0e142663033de8bd322817b065b98d
      options.sameOriginDataURLFlag = SameOriginDataURLFlag::Set;
      options.filteringPolicy = ResponseFilteringPolicy::Enable;
 diff --git a/Source/WebCore/xml/XMLHttpRequest.h b/Source/WebCore/xml/XMLHttpRequest.h
-index 7debe938b0647b5504e8e1689f77b4ae89cdbb76..637786d4e46357270108c6eaa3b7f681b4b5a70c 100644
+index 7debe938b0647b5504e8e1689f77b4ae89cdbb76..ba734e53299bfd7f983027f79c17f582e9451daa 100644
 --- a/Source/WebCore/xml/XMLHttpRequest.h
 +++ b/Source/WebCore/xml/XMLHttpRequest.h
 @@ -43,6 +43,8 @@ class ArrayBufferView;
@@ -131557,6 +131725,14 @@ index 7debe938b0647b5504e8e1689f77b4ae89cdbb76..637786d4e46357270108c6eaa3b7f681
  
      void updateHasRelevantEventListener();
      void handleCancellation();
+@@ -164,6 +170,7 @@ private:
+     void refEventTarget() override { ref(); }
+     void derefEventTarget() override { deref(); }
+ 
++    URL parseRequestURL(const String&) const;
+     Document* document() const;
+     SecurityOrigin* securityOrigin() const;
+ 
 diff --git a/Source/WebCore/xml/XMLHttpRequest.idl b/Source/WebCore/xml/XMLHttpRequest.idl
 index 722ef1a2d8034545d4e8e83f71e145c9f378aa31..a436f342e31ad14e9741c214ff5e03d5e94041b8 100644
 --- a/Source/WebCore/xml/XMLHttpRequest.idl
@@ -277056,7 +277232,7 @@ index e87e0707430a4343d4fd8dd759dae284a30838f4..27da431fb4a5972b2077bf365f3e134b
  
  #if USE(UNIFIED_TEXT_CHECKING)
 diff --git a/Source/WebKit/WebProcess/WebCoreSupport/WebLocalFrameLoaderClient.cpp b/Source/WebKit/WebProcess/WebCoreSupport/WebLocalFrameLoaderClient.cpp
-index 549b259e0cdb0b8623956f6dcbf1f2396fc23074..b90dc4022a1530baa57736a842b237e462703767 100644
+index 549b259e0cdb0b8623956f6dcbf1f2396fc23074..97e748a4c98cb15d5b4d3ac00bf9bb1db74a4ced 100644
 --- a/Source/WebKit/WebProcess/WebCoreSupport/WebLocalFrameLoaderClient.cpp
 +++ b/Source/WebKit/WebProcess/WebCoreSupport/WebLocalFrameLoaderClient.cpp
 @@ -123,8 +123,12 @@
@@ -277194,7 +277370,7 @@ index 549b259e0cdb0b8623956f6dcbf1f2396fc23074..b90dc4022a1530baa57736a842b237e4
  }
  
 +#if USE(SUMMIT)
-+std::optional<WebCore::ProcessQualified<uint64_t>> WebLocalFrameLoaderClient::extensionWorldForPackageResource(DOMWrapperWorld& world, const URL& url)
++std::optional<WebCore::ProcessQualified<uint64_t>> WebLocalFrameLoaderClient::firefoxMV2ContentScriptWorld(DOMWrapperWorld& world, const URL* packageResource)
 +{
 +#if ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
 +    if (world.isNormal())
@@ -277202,7 +277378,7 @@ index 549b259e0cdb0b8623956f6dcbf1f2396fc23074..b90dc4022a1530baa57736a842b237e4
 +    RefPtr page = m_frame->page();
 +    RefPtr controller = page ? page->webExtensionControllerProxy() : nullptr;
 +    RefPtr context = controller ? controller->extensionContext(m_frame, world) : nullptr;
-+    if (context && context->manifestVersion() == 2 && protocolHostAndPortAreEqual(context->baseURL(), url)
++    if (context && context->manifestVersion() == 2 && (!packageResource || protocolHostAndPortAreEqual(context->baseURL(), *packageResource))
 +        && webExtensionPackageFamily(context->uniqueIdentifier(), context->manifest().get()) == WebExtensionPackageFamily::Firefox) {
 +        if (auto identifier = context->contentScriptWorldIdentifier())
 +            return WebCore::ProcessQualified<uint64_t> { identifier->object().toUInt64(), identifier->processIdentifier() };
@@ -277231,7 +277407,7 @@ index 549b259e0cdb0b8623956f6dcbf1f2396fc23074..b90dc4022a1530baa57736a842b237e4
  
      webPage->injectedBundleLoaderClient().willInjectUserScriptForFrame(*webPage, m_frame, world);
 diff --git a/Source/WebKit/WebProcess/WebCoreSupport/WebLocalFrameLoaderClient.h b/Source/WebKit/WebProcess/WebCoreSupport/WebLocalFrameLoaderClient.h
-index f5d73a132765020ed8793af6caf72cb1cd6bc5e1..1a785134c08df6d648da083260597652da9c5c9a 100644
+index f5d73a132765020ed8793af6caf72cb1cd6bc5e1..deb445225c80664f06358b4d346d80960d58c0f5 100644
 --- a/Source/WebKit/WebProcess/WebCoreSupport/WebLocalFrameLoaderClient.h
 +++ b/Source/WebKit/WebProcess/WebCoreSupport/WebLocalFrameLoaderClient.h
 @@ -245,6 +245,9 @@ private:
@@ -277239,7 +277415,7 @@ index f5d73a132765020ed8793af6caf72cb1cd6bc5e1..1a785134c08df6d648da083260597652
      void dispatchWillDestroyGlobalObjectForDOMWindowExtension(WebCore::DOMWindowExtension*) final;
  
 +#if USE(SUMMIT)
-+    std::optional<WebCore::ProcessQualified<uint64_t>> extensionWorldForPackageResource(WebCore::DOMWrapperWorld&, const URL&) final;
++    std::optional<WebCore::ProcessQualified<uint64_t>> firefoxMV2ContentScriptWorld(WebCore::DOMWrapperWorld&, const URL*) final;
 +#endif
      void willInjectUserScript(WebCore::DOMWrapperWorld&) final;
  
