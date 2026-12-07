@@ -35,7 +35,6 @@
 (function summitGeneric(lookup, site, hideAlways, testHooks) {
     'use strict';
 
-    const MAX_QUEUE = 500;      // added elements queued before a pass looks at the whole document
     const MAX_URLS = 64;        // URL-bearing elements looked at in one candidate
     const MAX_FIGHTS = 16;      // times a style is put back on one element
     const URL_ATTRIBUTES = [ 'src', 'href', 'data', 'poster', 'action' ];
@@ -46,14 +45,10 @@
     const scratch = doc.createDocumentFragment();
     site = String(site || '').toLowerCase();
 
-    const askedTokens = new Set();
-    const knownSelectors = [];
+    const byToken = new Map();
     const askedAlways = new Set();
-    let combined = '';
-    // Elements decided: true when hidden.
+    const pendingAlways = [];
     const decided = new WeakMap();
-    // Hidden only for want of content: looked at again when they change.
-    const tentative = new Set();
     const fights = new WeakMap();
 
     function sameSite(host) {
@@ -110,25 +105,23 @@
         let hidden = party === 'third' || (party === 'none' && !hasOwnText(element));
         decided.set(element, hidden);
         if (!hidden) return;
-        if (party === 'none') tentative.add(element);
+        if (party === 'none') observeContent(element);
         hide(element);
         observeStyle(element);
     }
 
     // An element hidden for want of content that now has the page's own.
-    function reconsider() {
-        for (const element of tentative) {
-            if (!element.isConnected) {
-                tentative.delete(element);
-                continue;
-            }
+    function observeContent(element) {
+        const observer = new MutationObserver(() => {
             const party = partyOf(element);
-            if (party === 'none' && !hasOwnText(element)) continue;
-            tentative.delete(element);
-            if (party === 'third') continue;
+            if (party === 'none' && !hasOwnText(element)) return;
+            observer.disconnect();
+            if (party === 'third') return;
             decided.set(element, false);
             show(element);
-        }
+        });
+        observer.observe(element, { subtree: true, childList: true, characterData: true,
+            attributes: true, attributeFilter: URL_ATTRIBUTES });
     }
 
     // The page putting the element back.
@@ -156,145 +149,109 @@
         }
     }
 
-    function tokensOf(element, into) {
-        const id = element.id;
-        if (id && !askedTokens.has(id)) into.add(id);
-        const list = element.classList;
-        for (let i = 0; i < list.length; ++i) {
-            if (!askedTokens.has(list[i])) into.add(list[i]);
-        }
-    }
-
-    // Asks for the selectors of tokens not asked about before; answers the
-    // new ones.
-    function selectorsFor(tokens) {
-        if (tokens.size === 0) return [];
-        const asked = [ ...tokens ];
-        for (const token of asked) askedTokens.add(token);
-        let answer;
-        try {
-            answer = lookup(asked);
-        } catch (e) {
-            return [];
-        }
-        const fresh = [];
-        const always = [];
-        for (const selector of answer || []) {
-            if (typeof selector !== 'string' || askedAlways.has(selector)) continue;
+    // Each leading class or id is looked up once. Keep complex selectors with
+    // their candidate so later changes can be checked inside the affected tree.
+    function selectorsFor(token) {
+        if (byToken.has(token)) return byToken.get(token);
+        const selectors = [];
+        for (const selector of lookup([token]) || []) {
+            if (typeof selector !== 'string') continue;
             if (selector[0] === '!') {
-                askedAlways.add(selector);
-                always.push(selector);
-                continue;
-            }
-            if (knownSelectors.includes(selector) || !validSelector(selector)) continue;
-            knownSelectors.push(selector);
-            fresh.push(selector);
-        }
-        if (always.length && typeof hideAlways === 'function') {
-            try {
-                hideAlways(always);
-            } catch (e) {
-            }
-        }
-        if (fresh.length) combined = knownSelectors.join(',');
-        return fresh;
-    }
-
-    function applySelectors(selectors, root) {
-        for (const selector of selectors) {
-            let matches;
-            try {
-                matches = root.querySelectorAll(selector);
-            } catch (e) {
-                continue;
-            }
-            for (const element of matches) decide(element);
-        }
-    }
-
-    // The whole document.
-    function fullPass() {
-        const tokens = new Set();
-        for (const element of doc.querySelectorAll('[id],[class]')) tokensOf(element, tokens);
-        const fresh = selectorsFor(tokens);
-        // Every selector over the document: elements decided are skipped.
-        applySelectors(fresh.length === knownSelectors.length ? fresh : knownSelectors, doc);
-    }
-
-    // Elements added (or whose class or id changed) since the last pass.
-    let queue = [];
-    let overflow = false;
-    let scheduled = false;
-
-    function pass() {
-        scheduled = false;
-        if (overflow) {
-            overflow = false;
-            queue = [];
-            fullPass();
-            reconsider();
-            return;
-        }
-        const roots = queue;
-        queue = [];
-        const tokens = new Set();
-        for (const root of roots) {
-            if (!root.isConnected) continue;
-            tokensOf(root, tokens);
-            for (const element of root.querySelectorAll('[id],[class]')) tokensOf(element, tokens);
-        }
-        const fresh = selectorsFor(tokens);
-        if (fresh.length) applySelectors(fresh, doc);
-        if (combined) {
-            for (const root of roots) {
-                if (!root.isConnected) continue;
-                try {
-                    if (root.matches(combined)) decide(root);
-                    for (const element of root.querySelectorAll(combined)) decide(element);
-                } catch (e) {
+                if (!askedAlways.has(selector)) {
+                    askedAlways.add(selector);
+                    pendingAlways.push(selector);
                 }
-            }
+            } else if (validSelector(selector)) selectors.push(selector);
         }
-        if (tentative.size) reconsider();
+        byToken.set(token, selectors);
+        return selectors;
     }
+
+    const scopes = new WeakMap();
+    const dirty = new Set();
+    let scheduled = false;
+    const take = win.summitTakeGenericCandidates;
 
     function schedule() {
         if (scheduled) return;
         scheduled = true;
-        // Before the next frame is painted, so what hides never shows.
         if (doc.visibilityState === 'visible' && win.requestAnimationFrame) win.requestAnimationFrame(pass);
         else win.setTimeout(pass, 50);
     }
 
-    const observer = new MutationObserver(records => {
-        for (const record of records) {
-            if (record.type === 'attributes') {
-                if (record.target.nodeType === 1) queue.push(record.target);
-            } else {
-                for (const node of record.addedNodes) {
-                    if (node.nodeType === 1) queue.push(node);
-                }
-                if (tentative.size && record.target.nodeType === 1) queue.push(record.target);
-            }
-            if (queue.length > MAX_QUEUE) {
-                overflow = true;
-                queue = [];
+    function watchScope(root, selector) {
+        let selectors = scopes.get(root);
+        if (!selectors) {
+            selectors = new Set();
+            scopes.set(root, selectors);
+            const observer = new MutationObserver(() => {
+                if (root.getRootNode() !== doc) return;
+                dirty.add(root);
+                schedule();
+            });
+            observer.observe(root, { subtree: true, childList: true, attributes: true });
+        }
+        if (!selectors.has(selector)) {
+            selectors.add(selector);
+            dirty.add(root);
+        }
+    }
+
+    function consider(element) {
+        const tokens = new Set(element.classList);
+        if (element.id) tokens.add(element.id);
+        for (const token of tokens) {
+            for (const selector of selectorsFor(token)) {
+                if (element.matches(selector)) decide(element);
+                // A bare class/id can only match the element that supplied it.
+                if (/^[.#][\w-]+$/.test(selector)) continue;
+                const root = /[+~]/.test(selector) ? element.parentElement : element;
+                if (root) watchScope(root, selector);
             }
         }
-        if (queue.length || overflow) schedule();
-    });
+    }
+
+    const pending = new Set();
+    function pass(initial) {
+        scheduled = false;
+        const candidates = take ? take(initial === true) : pending;
+        for (const element of candidates) {
+            if (element.getRootNode() === doc) consider(element);
+        }
+        pending.clear();
+        if (pendingAlways.length) hideAlways(pendingAlways.splice(0));
+        for (const root of dirty) {
+            if (root.getRootNode() !== doc) continue;
+            const selector = [...scopes.get(root)].join(',');
+            if (root.matches(selector)) decide(root);
+            for (const element of root.querySelectorAll(selector)) decide(element);
+        }
+        dirty.clear();
+    }
 
     function start() {
-        fullPass();
-        observer.observe(doc, { childList: true, subtree: true, attributes: true, attributeFilter: [ 'class', 'id' ] });
+        if (take) {
+            win.summitScheduleGenericPass = schedule;
+        } else {
+            // Also support installations with the previous engine library.
+            function add(root) {
+                if (root.nodeType !== 1) return;
+                if (root.hasAttribute('id') || root.hasAttribute('class')) pending.add(root);
+                for (const el of root.querySelectorAll('[id],[class]')) pending.add(el);
+            }
+            add(doc.documentElement);
+            new MutationObserver(records => {
+                for (const record of records) {
+                    if (record.type === 'attributes') pending.add(record.target);
+                    else for (const node of record.addedNodes) add(node);
+                }
+                if (pending.size) schedule();
+            }).observe(doc, { subtree: true, childList: true, attributes: true, attributeFilter: ['class', 'id'] });
+        }
+        pass(true);
     }
 
-    if (testHooks) {
-        testHooks.pass = pass;
-        testHooks.fullPass = fullPass;
-        testHooks.known = knownSelectors;
-    }
-
+    if (testHooks) testHooks.pass = pass;
     if (doc.readyState === 'loading') doc.addEventListener('DOMContentLoaded', start, { once: true });
     else start();
 })

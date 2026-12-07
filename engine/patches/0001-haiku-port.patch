@@ -29999,10 +29999,10 @@ index dcc939bd5573613c47e142db2978577d8c612680..6f885c137b70b24bcb1e7beca1164ed5
  
 diff --git a/Source/WebCore/contentextensions/SummitContentBlocker.cpp b/Source/WebCore/contentextensions/SummitContentBlocker.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..2e9e09824d2fa19d9a09c2a8617e848bbb7c3514
+index 0000000000000000000000000000000000000000..1ac9bd0e946bb921f2ea318a6b976978136f5c6e
 --- /dev/null
 +++ b/Source/WebCore/contentextensions/SummitContentBlocker.cpp
-@@ -0,0 +1,579 @@
+@@ -0,0 +1,657 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#include "config.h"
@@ -30028,6 +30028,9 @@ index 0000000000000000000000000000000000000000..2e9e09824d2fa19d9a09c2a8617e848b
 +#include "DocumentPage.h"
 +#include "Element.h"
 +#include "ExtensionStyleSheets.h"
++#include "EventLoop.h"
++#include "JSElement.h"
++#include "FrameDestructionObserverInlines.h"
 +#include "FrameLoader.h"
 +#include "JSDOMGlobalObject.h"
 +#include "LocalFrame.h"
@@ -30055,6 +30058,7 @@ index 0000000000000000000000000000000000000000..2e9e09824d2fa19d9a09c2a8617e848b
 +namespace WebCore::ContentExtensions {
 +
 +WTF_MAKE_TZONE_ALLOCATED_IMPL(SummitDocumentRequests);
++WTF_MAKE_TZONE_ALLOCATED_IMPL(SummitGenericWatch);
 +
 +static constexpr char16_t recordSeparator = 0x1E;
 +static constexpr char16_t unitSeparator = 0x1F;
@@ -30114,7 +30118,8 @@ index 0000000000000000000000000000000000000000..2e9e09824d2fa19d9a09c2a8617e848b
 +            }
 +            if (token.isEmpty() || entry.selector.isEmpty())
 +                continue;
-+            library->genericSelectors.ensure(token, [] { return Vector<GenericSelector> { }; }).iterator->value.append(WTF::move(entry));
++            auto& index = token.startsWith('#') ? library->genericIDs : library->genericClasses;
++            index.ensure(token.substring(1), [] { return Vector<GenericSelector> { }; }).iterator->value.append(WTF::move(entry));
 +        }
 +    }
 +    return library;
@@ -30178,13 +30183,13 @@ index 0000000000000000000000000000000000000000..2e9e09824d2fa19d9a09c2a8617e848b
 +        // Aggressive hides these by rule ("-aggressive" lists).
 +        if (!standardLevel)
 +            return true;
-+        if (RefPtr library = summitLibrary(list); library && !library->genericSelectors.isEmpty() && !m_generic.contains(library))
++        if (RefPtr library = summitLibrary(list); library && library->hasGenericSelectors() && !m_generic.contains(library))
 +            m_generic.append(WTF::move(library));
 +        return true;
 +    }
 +    if (notification == "summit:generic-always"_s) {
 +        RefPtr library = summitLibrary(list);
-+        if (library && !library->genericSelectors.isEmpty() && !m_genericAlways.containsIf([&](auto& entry) { return entry.first == library; }))
++        if (library && library->hasGenericSelectors() && !m_genericAlways.containsIf([&](auto& entry) { return entry.first == library; }))
 +            m_genericAlways.append({ WTF::move(library), list.identifier().startsWith("summit-cookies-"_s) });
 +        return true;
 +    }
@@ -30248,6 +30253,7 @@ index 0000000000000000000000000000000000000000..2e9e09824d2fa19d9a09c2a8617e848b
 +
 +static JSC_DECLARE_HOST_FUNCTION(summitGenericLookup);
 +static JSC_DECLARE_HOST_FUNCTION(summitGenericHide);
++static JSC_DECLARE_HOST_FUNCTION(summitTakeGenericCandidates);
 +static JSC_DECLARE_HOST_FUNCTION(summitNoticeCheck);
 +
 +JSC_DEFINE_HOST_FUNCTION(summitGenericLookup, (JSC::JSGlobalObject* globalObject, JSC::CallFrame* callFrame))
@@ -30276,6 +30282,77 @@ index 0000000000000000000000000000000000000000..2e9e09824d2fa19d9a09c2a8617e848b
 +    for (auto& selector : selectors)
 +        values.append(JSC::jsString(vm, selector));
 +    RELEASE_AND_RETURN(scope, JSC::JSValue::encode(JSC::constructArray(globalObject, static_cast<JSC::ArrayAllocationProfile*>(nullptr), values)));
++}
++
++std::unique_ptr<SummitGenericWatch> SummitDocumentRequests::createGenericWatch() const
++{
++    auto libraries = m_generic;
++    for (auto& entry : m_genericAlways)
++        libraries.append(entry.first);
++    return makeUnique<SummitGenericWatch>(WTF::move(libraries));
++}
++
++void SummitGenericWatch::consider(Element& element)
++{
++    auto matches = [&](const auto& token, auto index) {
++        return m_libraries.containsIf([&](const auto& library) { return (library.get()->*index).contains(token); });
++    };
++    auto matchesClass = [&] {
++        if (!element.hasClass())
++            return false;
++        auto& classes = element.classNames();
++        // classList preserves the spelling in quirks mode too.
++        if (element.document().inQuirksMode()) {
++            for (auto& token : SpaceSplitString(element.getAttribute(HTMLNames::classAttr), SpaceSplitString::ShouldFoldCase::No)) {
++                if (matches(token, &SummitLibrary::genericClasses))
++                    return true;
++            }
++            return false;
++        }
++        for (auto& token : classes) {
++            if (matches(token, &SummitLibrary::genericClasses))
++                return true;
++        }
++        return false;
++    };
++    if (!(element.hasID() && matches(element.getIdAttribute(), &SummitLibrary::genericIDs)) && !matchesClass())
++        return;
++    m_candidates.add(element);
++    if (std::exchange(m_scheduled, true))
++        return;
++    // Insertion steps disallow script. Ask the isolated world to drain the
++    // batch at the next frame (or on its timer in a background document).
++    element.document().eventLoop().queueTask(TaskSource::DOMManipulation, [weakDocument = WeakPtr { element.document() }] {
++        RefPtr document = weakDocument.get();
++        RefPtr frame = document ? document->frame() : nullptr;
++        if (frame && frame->document() == document)
++            protect(frame->script())->evaluateInWorldIgnoringException(ScriptSourceCode("globalThis.summitScheduleGenericPass()"_s, JSC::SourceTaintedOrigin::Untainted), summitWorld());
++    });
++}
++
++JSC_DEFINE_HOST_FUNCTION(summitTakeGenericCandidates, (JSC::JSGlobalObject* globalObject, JSC::CallFrame* callFrame))
++{
++    JSC::MarkedArgumentBuffer values;
++    if (RefPtr document = documentOf(globalObject)) {
++        auto& sheets = document->extensionStyleSheets();
++        // Registration is explicit so a cached list with an older generic.js
++        // does not install a second watcher.
++        if (!sheets.summitGenericWatch() && callFrame->argument(0).isTrue()) {
++            if (RefPtr loader = document->loader()) {
++                sheets.setSummitGenericWatch(loader->summitRequests().createGenericWatch());
++                for (Ref element : descendantsOfType<Element>(*document))
++                    sheets.summitGenericWatch()->consider(element);
++            }
++        }
++        if (auto* watch = sheets.summitGenericWatch()) {
++            auto candidates = watch->takeCandidates();
++            for (auto& element : candidates) {
++                if (element.isInDocumentTree() && &element.document() == document.get())
++                    values.append(toJS(globalObject, downcast<JSDOMGlobalObject>(globalObject), element));
++            }
++        }
++    }
++    return JSC::JSValue::encode(JSC::constructArray(globalObject, static_cast<JSC::ArrayAllocationProfile*>(nullptr), values));
 +}
 +
 +// generic.js's always-hidden selectors ("!c<selector>" of a cookie notice
@@ -30437,6 +30514,7 @@ index 0000000000000000000000000000000000000000..2e9e09824d2fa19d9a09c2a8617e848b
 +    // Standard's generic hiding (#321) and that of cookie notices (#337),
 +    // with the top document's site.
 +    if ((!m_generic.isEmpty() || !m_genericAlways.isEmpty()) && document->url().protocolIsInHTTPFamily()) {
++        installFunction(frame, "summitTakeGenericCandidates"_s, summitTakeGenericCandidates);
 +        installFunction(frame, "summitGenericLookup"_s, summitGenericLookup);
 +        installFunction(frame, "summitGenericHide"_s, summitGenericHide);
 +        auto site = RegistrableDomain { document->firstPartyForCookies() }.string();
@@ -30466,9 +30544,9 @@ index 0000000000000000000000000000000000000000..2e9e09824d2fa19d9a09c2a8617e848b
 +    ListHashSet<String> selectors;
 +    auto look = [&](const SummitLibrary& library, ASCIILiteral mark) {
 +        for (auto& token : tokens) {
-+            for (auto prefix : { "."_s, "#"_s }) {
-+                auto found = library.genericSelectors.find(makeString(prefix, token));
-+                if (found == library.genericSelectors.end())
++            for (const auto* index : { &library.genericClasses, &library.genericIDs }) {
++                auto found = index->find(token);
++                if (found == index->end())
 +                    continue;
 +                for (auto& entry : found->value) {
 +                    if (!hostIsAmong(host, entry.excludedHosts))
@@ -30584,10 +30662,10 @@ index 0000000000000000000000000000000000000000..2e9e09824d2fa19d9a09c2a8617e848b
 +#endif // ENABLE(CONTENT_EXTENSIONS) && USE(SUMMIT)
 diff --git a/Source/WebCore/contentextensions/SummitContentBlocker.h b/Source/WebCore/contentextensions/SummitContentBlocker.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..62a2238c5f666dafe1accbe4d9137100f39f79ac
+index 0000000000000000000000000000000000000000..d5ce450f0a571cb6f6d71ead4fb01faec4dcfb27
 --- /dev/null
 +++ b/Source/WebCore/contentextensions/SummitContentBlocker.h
-@@ -0,0 +1,124 @@
+@@ -0,0 +1,146 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#pragma once
@@ -30598,6 +30676,7 @@ index 0000000000000000000000000000000000000000..62a2238c5f666dafe1accbe4d9137100
 +#include <wtf/RefCounted.h>
 +#include <wtf/RefPtr.h>
 +#include <wtf/Vector.h>
++#include <wtf/WeakHashSet.h>
 +#include <wtf/text/StringHash.h>
 +#include <wtf/text/WTFString.h>
 +
@@ -30605,6 +30684,8 @@ index 0000000000000000000000000000000000000000..62a2238c5f666dafe1accbe4d9137100
 +
 +class Document;
 +class LocalFrame;
++class Element;
++class WeakPtrImplWithEventTargetData;
 +
 +namespace ContentExtensions {
 +
@@ -30648,7 +30729,10 @@ index 0000000000000000000000000000000000000000..62a2238c5f666dafe1accbe4d9137100
 +        String selector;
 +        Vector<String> excludedHosts;
 +    };
-+    HashMap<String, Vector<GenericSelector>> genericSelectors;
++    using GenericMap = HashMap<String, Vector<GenericSelector>>;
++    GenericMap genericClasses;
++    GenericMap genericIDs;
++    bool hasGenericSelectors() const { return !genericClasses.isEmpty() || !genericIDs.isEmpty(); }
 +
 +private:
 +    SummitLibrary() = default;
@@ -30661,6 +30745,21 @@ index 0000000000000000000000000000000000000000..62a2238c5f666dafe1accbe4d9137100
 +// Whether identifier names one of Summit's lists (not an extension's
 +// "summit-pkg-" declarativeNetRequest list).
 +bool isSummitContentRuleList(StringView identifier);
++
++// Owned by a single Document's ExtensionStyleSheets. Detached or adopted
++// candidates can disappear before the isolated world takes its next batch.
++class SummitGenericWatch {
++    WTF_MAKE_TZONE_ALLOCATED(SummitGenericWatch);
++public:
++    explicit SummitGenericWatch(Vector<RefPtr<SummitLibrary>>&& libraries) : m_libraries(WTF::move(libraries)) { }
++    void consider(Element&);
++    auto takeCandidates() { m_scheduled = false; return std::exchange(m_candidates, { }); }
++
++private:
++    Vector<RefPtr<SummitLibrary>> m_libraries;
++    WeakHashSet<Element, WeakPtrImplWithEventTargetData> m_candidates;
++    bool m_scheduled { false };
++};
 +
 +// What Summit's lists asked for a document being loaded: its DocumentLoader
 +// keeps it from the request of the document to its start.
@@ -30682,6 +30781,7 @@ index 0000000000000000000000000000000000000000..62a2238c5f666dafe1accbe4d9137100
 +
 +    // At the start of the frame's document (LocalFrame::injectUserScripts).
 +    void injectAtDocumentStart(LocalFrame&);
++    std::unique_ptr<SummitGenericWatch> createGenericWatch() const;
 +    // generic.js's lookup: the selectors that start with ".token" or
 +    // "#token" for each token and apply on host; those always hidden as
 +    // "!c<selector>" (a cookie notice list's) or "!a<selector>" (another).
@@ -32646,10 +32746,22 @@ index 656895ce8dc851bedaf47193075c91a91033c842..a21585cbd165d57863f9057a86c0984d
      });
  }
 diff --git a/Source/WebCore/dom/Element.cpp b/Source/WebCore/dom/Element.cpp
-index 317f8c0dd9c1d0b45bb6262bf3586ad6ca2619bc..dcc918a1d5159e21462e6b108c50828e133fad76 100644
+index 317f8c0dd9c1d0b45bb6262bf3586ad6ca2619bc..f97901740dd8ace6bc00c0662e151270af97121d 100644
 --- a/Source/WebCore/dom/Element.cpp
 +++ b/Source/WebCore/dom/Element.cpp
-@@ -1011,9 +1011,24 @@ static bool isNeverRenderedSVGElement(const Element& element)
+@@ -24,6 +24,11 @@
+  */
+ 
+ #include "config.h"
++#if ENABLE(CONTENT_EXTENSIONS) && USE(SUMMIT)
++#include "ExtensionStyleSheets.h"
++#include "SummitContentBlocker.h"
++#endif
++
+ #include "Element.h"
+ 
+ #include "AXObjectCache.h"
+@@ -1011,9 +1016,24 @@ static bool isNeverRenderedSVGElement(const Element& element)
      }
  }
  
@@ -32674,7 +32786,7 @@ index 317f8c0dd9c1d0b45bb6262bf3586ad6ca2619bc..dcc918a1d5159e21462e6b108c50828e
          return false;
  
      if (!renderer()) {
-@@ -2264,8 +2279,15 @@ std::optional<std::pair<CheckedPtr<RenderElement>, FloatRect>> Element::bounding
+@@ -2264,8 +2284,15 @@ std::optional<std::pair<CheckedPtr<RenderElement>, FloatRect>> Element::bounding
      } else if (auto pair = listBoxElementBoundingBox(*this)) {
          renderer = WTF::move(pair.value().first);
          quads.append(renderer->localToAbsoluteQuad(FloatQuad { pair.value().second }));
@@ -32691,7 +32803,64 @@ index 317f8c0dd9c1d0b45bb6262bf3586ad6ca2619bc..dcc918a1d5159e21462e6b108c50828e
  
      if (quads.isEmpty())
          return std::nullopt;
-@@ -3985,11 +4007,13 @@ void Element::childrenChanged(const ChildChange& change)
+@@ -2554,6 +2581,16 @@ void Element::parserNotifyAttributeAdded(const QualifiedName& name, const AtomSt
+     notifyAttributeChangedCommon(name, nullAtom(), value, reason);
+ }
+ 
++#if ENABLE(CONTENT_EXTENSIONS) && USE(SUMMIT)
++static inline void considerForGenericHiding(Element& element)
++{
++    if (auto* sheets = element.document().extensionStyleSheetsIfExists()) {
++        if (auto* watch = sheets->summitGenericWatch(); watch && element.isInDocumentTree())
++            watch->consider(element);
++    }
++}
++#endif
++
+ void Element::attributeChanged(const QualifiedName& name, const AtomString& oldValue, const AtomString& newValue, AttributeModificationReason reason)
+ {
+     if (oldValue == newValue)
+@@ -2562,6 +2599,9 @@ void Element::attributeChanged(const QualifiedName& name, const AtomString& oldV
+     switch (name.nodeName()) {
+     case AttributeNames::classAttr:
+         classAttributeChanged(newValue, reason);
++#if ENABLE(CONTENT_EXTENSIONS) && USE(SUMMIT)
++        considerForGenericHiding(*this);
++#endif
+         break;
+     case AttributeNames::idAttr: {
+         AtomString oldId = elementData()->idForStyleResolution();
+@@ -2573,6 +2613,9 @@ void Element::attributeChanged(const QualifiedName& name, const AtomString& oldV
+         if (newId != newValue)
+             m_elementData->setIdOrClassMayBeFoldedForQuirksMode(true);
+ 
++#if ENABLE(CONTENT_EXTENSIONS) && USE(SUMMIT)
++        considerForGenericHiding(*this);
++#endif
+         if (CheckedPtr observerRegistry = treeScope().idTargetObserverRegistryIfExists()) {
+             if (!oldValue.isEmpty())
+                 observerRegistry->notifyObservers(*this, oldValue);
+@@ -3367,6 +3410,9 @@ Node::NeedsPostConnectionSteps Element::insertionSteps(InsertionType insertionTy
+     }
+ 
+     if (insertionType.connectedToDocument) {
++#if ENABLE(CONTENT_EXTENSIONS) && USE(SUMMIT)
++        considerForGenericHiding(*this);
++#endif
+         if (isCustomElementUpgradeCandidate()) [[unlikely]] {
+             ASSERT(isConnected());
+             if (usesNullCustomElementRegistry() || !CustomElementReactionQueue::tryToUpgradeElement(*this))
+@@ -3525,6 +3571,9 @@ void Element::removingSteps(RemovalType removalType, ContainerNode& oldParentOfR
+ void Element::movingSteps(MovingType movingType, ContainerNode& oldParent)
+ {
+     ContainerNode::movingSteps(movingType, oldParent);
++#if ENABLE(CONTENT_EXTENSIONS) && USE(SUMMIT)
++    considerForGenericHiding(*this);
++#endif
+ 
+     RefPtr htmlDocument = dynamicDowncast<HTMLDocument>(document());
+     if (movingType.didRemoveFromOldTreeScope) {
+@@ -3985,11 +4034,13 @@ void Element::childrenChanged(const ChildChange& change)
          } else {
              // No light DOM dir=auto ancestor, but this element may be slotted
              // into a dir=auto slot whose direction depends on slotted content.
@@ -32706,7 +32875,7 @@ index 317f8c0dd9c1d0b45bb6262bf3586ad6ca2619bc..dcc918a1d5159e21462e6b108c50828e
                  }
              }
          }
-@@ -4382,6 +4406,10 @@ static bool isProgramaticallyFocusable(Element& element)
+@@ -4382,6 +4433,10 @@ static bool isProgramaticallyFocusable(Element& element)
      if (element.document().haveStylesheetsLoaded()) {
          if (!element.isFocusable())
              return false;
@@ -32717,7 +32886,7 @@ index 317f8c0dd9c1d0b45bb6262bf3586ad6ca2619bc..dcc918a1d5159e21462e6b108c50828e
      }
      return element.supportsFocus();
  }
-@@ -4475,6 +4503,14 @@ void Element::focus(const FocusOptions& options)
+@@ -4475,6 +4530,14 @@ void Element::focus(const FocusOptions& options)
      if (renderer() && document->haveStylesheetsLoaded())
          document->updateStyleIfNeeded();
  
@@ -32732,7 +32901,7 @@ index 317f8c0dd9c1d0b45bb6262bf3586ad6ca2619bc..dcc918a1d5159e21462e6b108c50828e
      if (&newTarget->document() != document.ptr())
          return;
  
-@@ -4516,6 +4552,14 @@ void Element::focus(const FocusOptions& options)
+@@ -4516,6 +4579,14 @@ void Element::focus(const FocusOptions& options)
      }
  
      newTarget->findTargetAndUpdateFocusAppearance(options.selectionRestorationMode, options.preventScroll ? SelectionRevealMode::DoNotReveal : SelectionRevealMode::Reveal);
@@ -32967,10 +33136,21 @@ index aa0e72a29b0468e643884d19cbbb595f29a76931..3c9cd18d3ba81ee86b553aeb809d9880
 +BluetoothRemoteGATTService conditional=WEB_BLUETOOTH
 +BluetoothRemoteGATTCharacteristic conditional=WEB_BLUETOOTH
 diff --git a/Source/WebCore/dom/ExtensionStyleSheets.cpp b/Source/WebCore/dom/ExtensionStyleSheets.cpp
-index 34f287f8b9411b4824bc9edf44e0cd6f09e19ce7..15fa50dd6a80c8d6156256564bb54c741b93cdb5 100644
+index 34f287f8b9411b4824bc9edf44e0cd6f09e19ce7..5d28577549912f98b7c5a836684e4d9db43decae 100644
 --- a/Source/WebCore/dom/ExtensionStyleSheets.cpp
 +++ b/Source/WebCore/dom/ExtensionStyleSheets.cpp
-@@ -34,6 +34,7 @@
+@@ -26,6 +26,10 @@
+  */
+ 
+ #include "config.h"
++#if ENABLE(CONTENT_EXTENSIONS) && USE(SUMMIT)
++#include "SummitContentBlocker.h"
++#endif
++
+ #include "ExtensionStyleSheets.h"
+ 
+ #include "CSSStyleSheet.h"
+@@ -34,6 +38,7 @@
  #include "FrameDestructionObserverInlines.h"
  #include "HTMLLinkElement.h"
  #include "HTMLStyleElement.h"
@@ -32978,7 +33158,7 @@ index 34f287f8b9411b4824bc9edf44e0cd6f09e19ce7..15fa50dd6a80c8d6156256564bb54c74
  #include "ProcessingInstruction.h"
  #include "SVGStyleElement.h"
  #include "Settings.h"
-@@ -46,6 +47,7 @@
+@@ -46,6 +51,7 @@
  #include "UserContentURLPattern.h"
  #include "UserStyleSheet.h"
  #include <wtf/TZoneMallocInlines.h>
@@ -32986,7 +33166,21 @@ index 34f287f8b9411b4824bc9edf44e0cd6f09e19ce7..15fa50dd6a80c8d6156256564bb54c74
  
  namespace WebCore {
  
-@@ -193,6 +195,10 @@ void ExtensionStyleSheets::updateInjectedStyleSheetCache() const
+@@ -61,6 +67,13 @@ ExtensionStyleSheets::ExtensionStyleSheets(Document& document)
+ {
+ }
+ 
++#if ENABLE(CONTENT_EXTENSIONS) && USE(SUMMIT)
++void ExtensionStyleSheets::setSummitGenericWatch(std::unique_ptr<ContentExtensions::SummitGenericWatch>&& watch)
++{
++    m_summitGenericWatch = WTF::move(watch);
++}
++#endif
++
+ ExtensionStyleSheets::~ExtensionStyleSheets() = default;
+ 
+ static Ref<CSSStyleSheet> createExtensionsStyleSheet(Document& document, const URL& url, const String& text, UserStyleLevel level)
+@@ -193,6 +206,10 @@ void ExtensionStyleSheets::updateInjectedStyleSheetCache() const
      userContentProvider->forEachUserStyleSheet([&](const UserStyleSheet& userStyleSheet) {
          if (userStyleSheet.pageID() && !shouldApplyPageScopedStyleSheet(userStyleSheet))
              return;
@@ -32997,7 +33191,7 @@ index 34f287f8b9411b4824bc9edf44e0cd6f09e19ce7..15fa50dd6a80c8d6156256564bb54c74
  
          if (!shouldInjectStyleSheet(userStyleSheet))
              return;
-@@ -201,10 +207,38 @@ void ExtensionStyleSheets::updateInjectedStyleSheetCache() const
+@@ -201,10 +218,38 @@ void ExtensionStyleSheets::updateInjectedStyleSheetCache() const
      });
  }
  
@@ -33013,7 +33207,7 @@ index 34f287f8b9411b4824bc9edf44e0cd6f09e19ce7..15fa50dd6a80c8d6156256564bb54c74
 +    // one comes after them: it is made alone and added, in place of making every sheet again.
 +    bool newSheetComesLast = m_injectedStyleSheetCacheValid
 +        && m_injectedUserStyleSheets.size() + m_injectedAuthorStyleSheets.size() == m_pageSpecificStyleSheets.size();
-     m_pageSpecificStyleSheets.append(userStyleSheet);
++    m_pageSpecificStyleSheets.append(userStyleSheet);
 +    if (!newSheetComesLast && getenv("SUMMIT_EXTENSION_CSS_TRACE")) {
 +        WTFLogAlways("Summit extension css: sheet restyles everything: the injected sheets %s (%u user, %u author sheets made, %u for the page)\n",
 +            m_injectedStyleSheetCacheValid ? "are not all the page's own" : "were not made yet", static_cast<unsigned>(m_injectedUserStyleSheets.size()),
@@ -33028,15 +33222,15 @@ index 34f287f8b9411b4824bc9edf44e0cd6f09e19ce7..15fa50dd6a80c8d6156256564bb54c74
 +            document->styleScope().didChangeExtensionStyleSheets();
 +        return;
 +    }
-     invalidateInjectedStyleSheetCache();
-+#else
-+    m_pageSpecificStyleSheets.append(userStyleSheet);
 +    invalidateInjectedStyleSheetCache();
++#else
+     m_pageSpecificStyleSheets.append(userStyleSheet);
+     invalidateInjectedStyleSheetCache();
 +#endif
  }
  
  void ExtensionStyleSheets::removePageSpecificUserStyleSheet(const UserStyleSheet& userStyleSheet)
-@@ -290,6 +324,38 @@ void ExtensionStyleSheets::maybeAddContentExtensionSheet(const String& identifie
+@@ -290,6 +335,38 @@ void ExtensionStyleSheets::maybeAddContentExtensionSheet(const String& identifie
      document->styleScope().didChangeExtensionStyleSheets();
  
  }
@@ -33076,14 +33270,27 @@ index 34f287f8b9411b4824bc9edf44e0cd6f09e19ce7..15fa50dd6a80c8d6156256564bb54c74
  
  String ExtensionStyleSheets::contentForInjectedStyleSheet(CSSStyleSheet& styleSheet) const
 diff --git a/Source/WebCore/dom/ExtensionStyleSheets.h b/Source/WebCore/dom/ExtensionStyleSheets.h
-index f773634e07f4f7ba46c597208cea2fbaefa4b65e..df7aba316763a89c7aae412c0a5f7092c5fcfcb9 100644
+index f773634e07f4f7ba46c597208cea2fbaefa4b65e..a83f381a437e9dffd85c1386cfe545172aa909a4 100644
 --- a/Source/WebCore/dom/ExtensionStyleSheets.h
 +++ b/Source/WebCore/dom/ExtensionStyleSheets.h
-@@ -78,6 +78,18 @@ public:
+@@ -43,6 +43,10 @@
+ 
+ namespace WebCore {
+ 
++#if ENABLE(CONTENT_EXTENSIONS) && USE(SUMMIT)
++namespace ContentExtensions { class SummitGenericWatch; }
++#endif
++
+ class CSSStyleSheet;
+ class Document;
+ class Node;
+@@ -78,6 +82,20 @@ public:
  #if ENABLE(CONTENT_EXTENSIONS)
      void addDisplayNoneSelector(const String& identifier, const String& selector, uint32_t selectorID);
      void maybeAddContentExtensionSheet(const String& identifier, StyleSheetContents&);
 +#if USE(SUMMIT)
++    ContentExtensions::SummitGenericWatch* summitGenericWatch() const { return m_summitGenericWatch.get(); }
++    void setSummitGenericWatch(std::unique_ptr<ContentExtensions::SummitGenericWatch>&&);
 +    // Summit's cookie notice check (#337): the sheets of the content rule
 +    // lists whose identifiers start with prefix, shared (their rules for
 +    // every site, the same contents in every document) or this document's
@@ -33098,6 +33305,16 @@ index f773634e07f4f7ba46c597208cea2fbaefa4b65e..df7aba316763a89c7aae412c0a5f7092
  #endif
  
      void injectPageSpecificUserStyleSheet(const UserStyleSheet&);
+@@ -107,6 +125,9 @@ private:
+     Vector<Ref<CSSStyleSheet>> m_quirkStyleSheets;
+ 
+ #if ENABLE(CONTENT_EXTENSIONS)
++#if USE(SUMMIT)
++    std::unique_ptr<ContentExtensions::SummitGenericWatch> m_summitGenericWatch;
++#endif
+     MemoryCompactRobinHoodHashMap<String, Ref<CSSStyleSheet>> m_contentExtensionSheets;
+     MemoryCompactRobinHoodHashMap<String, Ref<ContentExtensions::ContentExtensionStyleSheet>> m_contentExtensionSelectorSheets;
+ #endif
 diff --git a/Source/WebCore/dom/GlobalEventHandlers+PointerEvents.idl b/Source/WebCore/dom/GlobalEventHandlers+PointerEvents.idl
 index 4957a02fc53a6aa471f5256f14ea50036e37933c..393225e059bdb0fe940043e74c36655cc2a4a355 100644
 --- a/Source/WebCore/dom/GlobalEventHandlers+PointerEvents.idl

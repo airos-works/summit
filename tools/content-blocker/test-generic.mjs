@@ -37,10 +37,17 @@ const SELECTORS = {
     '.chat-bubble': [ '!a.chat-bubble', '!a.chat-bubble > iframe' ],
 };
 
-function page(body) {
+function page(body, native = false) {
     const dom = new JSDOM(`<!DOCTYPE html><html><head></head><body>${body}</body></html>`, {
         url: 'https://www.example.com/article', runScripts: 'outside-only', pretendToBeVisual: true,
     });
+    let candidates = [];
+    if (native) {
+        dom.window.summitTakeGenericCandidates = initial => {
+            if (initial) return [...dom.window.document.querySelectorAll('.promo, .ad-slot, #top-ad')];
+            return candidates.splice(0);
+        };
+    }
     const asked = [];
     const lookup = tokens => {
         asked.push(...tokens);
@@ -54,7 +61,10 @@ function page(body) {
     const handed = [];
     const fn = dom.window.eval(source);
     fn(lookup, 'example.com', selectors => handed.push(selectors), hooks);
-    return { dom, doc: dom.window.document, asked, hooks, handed };
+    return { dom, doc: dom.window.document, asked, hooks, handed, deliver(element) {
+        candidates.push(element);
+        dom.window.summitScheduleGenericPass();
+    } };
 }
 const hidden = el => el.style.getPropertyValue('display') === 'none';
 const tick = () => new Promise(resolve => setTimeout(resolve, 80));
@@ -145,6 +155,23 @@ await test('always-hidden selectors are handed over once, not decided', async ()
     doc.body.insertAdjacentHTML('beforeend', '<div class="cookie-banner"></div>');
     await tick();
     assert.equal(handed.length, 1);
+});
+
+await test('native candidates and later descendants without a document observer', async () => {
+    const { doc, asked, deliver } = page('<div class="other"></div><div class="promo"></div>', true);
+    const plain = doc.createElement('div');
+    plain.className = 'unrelated';
+    doc.body.append(plain);
+    const inner = doc.createElement('iframe');
+    inner.className = 'inner';
+    doc.querySelector('.promo').append(inner);
+    await tick();
+    assert.ok(hidden(inner));
+    assert.ok(!asked.includes('other') && !asked.includes('unrelated'));
+    plain.id = 'top-ad';
+    deliver(plain);
+    await tick();
+    assert.ok(hidden(plain));
 });
 
 if (failures) {
