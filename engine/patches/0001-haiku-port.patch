@@ -212384,10 +212384,10 @@ index 6d1a84d3d04308328947f5434e6c2a98cf17b859..c65eecddf474f103f1842eeaa53dee3a
      virtual WebFullScreenManagerProxyClient& fullScreenManagerProxyClient() = 0;
 diff --git a/Source/WebKit/UIProcess/Sensors/SensorBackend.cpp b/Source/WebKit/UIProcess/Sensors/SensorBackend.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..e8130f7885148c7cd717516bda59b82b1771fe59
+index 0000000000000000000000000000000000000000..c6d1fc1b54aeb17d2a1b3a66db0d447662c2638c
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/Sensors/SensorBackend.cpp
-@@ -0,0 +1,191 @@
+@@ -0,0 +1,192 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#include "config.h"
@@ -212398,6 +212398,7 @@ index 0000000000000000000000000000000000000000..e8130f7885148c7cd717516bda59b82b
 +#include <wtf/MainThread.h>
 +#include <wtf/NeverDestroyed.h>
 +#include <wtf/TZoneMallocInlines.h>
++#include <wtf/Vector.h>
 +
 +namespace WebKit {
 +using namespace WebCore;
@@ -213497,6 +213498,25 @@ index 9315e8702b857819392df070a67f0dbf65e4a735..0f7bbd1b72a056252739f62396c3a0ac
      const UniqueRef<SharedStringHashStore> m_linkHashStore;
  };
  
+diff --git a/Source/WebKit/UIProcess/WebAuthentication/AuthenticatorManager.cpp b/Source/WebKit/UIProcess/WebAuthentication/AuthenticatorManager.cpp
+index 624818f4db3210aab5a029be3895ad4b4a4529c3..70bd48e94edaa5ab696a2dcdd735c2d7c365340f 100644
+--- a/Source/WebKit/UIProcess/WebAuthentication/AuthenticatorManager.cpp
++++ b/Source/WebKit/UIProcess/WebAuthentication/AuthenticatorManager.cpp
+@@ -465,11 +465,12 @@ void AuthenticatorManager::requestLAContextForUserVerification(CompletionHandler
+         presenter->requestLAContextForUserVerification(WTF::move(completionHandler));
+         return;
+     }
+-#endif
+-
+     dispatchPanelClientCall([completionHandler = WTF::move(completionHandler)] (const API::WebAuthenticationPanel& panel) mutable {
+         protect(panel.client())->requestLAContextForUserVerification(WTF::move(completionHandler));
+     });
++#else
++    completionHandler(nullptr);
++#endif
+ }
+ 
+ void AuthenticatorManager::cancelRequest()
 diff --git a/Source/WebKit/UIProcess/WebAuthentication/AuthenticatorTransportService.cpp b/Source/WebKit/UIProcess/WebAuthentication/AuthenticatorTransportService.cpp
 index 4cfb2bca47ff3c06780951d98a943d8eed306c8b..8b74234a280fd7319cdf43b08c179dc669b9ce2d 100644
 --- a/Source/WebKit/UIProcess/WebAuthentication/AuthenticatorTransportService.cpp
@@ -268227,10 +268247,10 @@ index 9dc7af075c071efb23d391cca29966e916598b5c..ecc1e2c614c1d2431c9e38dfab757453
          if (page->isServiceWorkerPage() && !world->isNormal())
              return;
 diff --git a/Source/WebKit/WebProcess/Extensions/WebExtensionContextProxy.h b/Source/WebKit/WebProcess/Extensions/WebExtensionContextProxy.h
-index 0e807a72843012f403132f7ed6a45a2c84b7fa01..70325a2e3b2589f84db308bcd1d2fb90bf3cf743 100644
+index 0e807a72843012f403132f7ed6a45a2c84b7fa01..d1dcaed77f1cafb2fe368361c1d8d7ff76d3fb96 100644
 --- a/Source/WebKit/WebProcess/Extensions/WebExtensionContextProxy.h
 +++ b/Source/WebKit/WebProcess/Extensions/WebExtensionContextProxy.h
-@@ -47,6 +47,12 @@
+@@ -47,10 +47,19 @@
  #include "InspectorExtensionTypes.h"
  #endif
  
@@ -268243,7 +268263,14 @@ index 0e807a72843012f403132f7ed6a45a2c84b7fa01..70325a2e3b2589f84db308bcd1d2fb90
  OBJC_CLASS JSValue;
  OBJC_CLASS NSDictionary;
  
-@@ -59,11 +65,13 @@ class AuthenticationChallenge;
+ namespace IPC {
++#if USE(SUMMIT_EXTENSIONS)
++enum class MessageName : uint16_t;
++#endif
+ class FormDataReference;
+ }
+ 
+@@ -59,11 +68,13 @@ class AuthenticationChallenge;
  class ResourceError;
  class ResourceRequest;
  class ResourceResponse;
@@ -268257,7 +268284,7 @@ index 0e807a72843012f403132f7ed6a45a2c84b7fa01..70325a2e3b2589f84db308bcd1d2fb90
  class WebExtensionAPIStorage;
  class WebExtensionAPIWebPageNamespace;
  class WebExtensionControllerProxy;
-@@ -89,6 +97,11 @@ class WebExtensionContextProxy final : public RefCounted<WebExtensionContextProx
+@@ -89,6 +100,11 @@ class WebExtensionContextProxy final : public RefCounted<WebExtensionContextProx
  
  public:
      NODELETE static RefPtr<WebExtensionContextProxy> get(WebExtensionContextIdentifier);
@@ -268269,7 +268296,7 @@ index 0e807a72843012f403132f7ed6a45a2c84b7fa01..70325a2e3b2589f84db308bcd1d2fb90
      static Ref<WebExtensionContextProxy> getOrCreate(const WebExtensionContextParameters&, WebExtensionControllerProxy&, WebPage* = nullptr);
  
      ~WebExtensionContextProxy();
-@@ -111,6 +124,9 @@ public:
+@@ -111,6 +127,9 @@ public:
  
      const URL& baseURL() const LIFETIME_BOUND { return m_baseURL; }
      const String& uniqueIdentifier() const LIFETIME_BOUND { return m_uniqueIdentifier; }
@@ -268279,7 +268306,7 @@ index 0e807a72843012f403132f7ed6a45a2c84b7fa01..70325a2e3b2589f84db308bcd1d2fb90
  
      bool isURLForThisExtension(const URL&) const;
  
-@@ -133,10 +149,17 @@ public:
+@@ -133,10 +152,17 @@ public:
      static WebCore::DOMWrapperWorld& mainWorldSingleton() { return WebCore::mainThreadNormalWorldSingleton(); }
  
      bool hasContentScriptWorld() const { return !!m_contentScriptWorld; }
@@ -268297,7 +268324,7 @@ index 0e807a72843012f403132f7ed6a45a2c84b7fa01..70325a2e3b2589f84db308bcd1d2fb90
  
      void didEncounterScriptError(const String& message, const String& sourceURL, unsigned lineNumber, unsigned columnNumber, WebExtensionContentWorldType);
  
-@@ -149,12 +172,21 @@ public:
+@@ -149,12 +175,21 @@ public:
  
      bool hasPermission(const String& permission) const;
  
@@ -268320,7 +268347,7 @@ index 0e807a72843012f403132f7ed6a45a2c84b7fa01..70325a2e3b2589f84db308bcd1d2fb90
      Inspector::ExtensionAppearance inspectorAppearance() const { return m_inspectorAppearance; }
      void setInspectorAppearance(Inspector::ExtensionAppearance appearance) { m_inspectorAppearance = appearance; }
  #endif
-@@ -180,6 +212,20 @@ public:
+@@ -180,6 +215,20 @@ public:
          });
      }
  
@@ -268341,7 +268368,7 @@ index 0e807a72843012f403132f7ed6a45a2c84b7fa01..70325a2e3b2589f84db308bcd1d2fb90
  private:
      explicit WebExtensionContextProxy(const WebExtensionContextParameters&);
  
-@@ -199,17 +245,26 @@ private:
+@@ -199,17 +248,26 @@ private:
      void dispatchCommandsChangedEvent(const String& identifier, const String& oldShortcut, const String& newShortcut);
  
      // Cookies
@@ -268369,7 +268396,7 @@ index 0e807a72843012f403132f7ed6a45a2c84b7fa01..70325a2e3b2589f84db308bcd1d2fb90
      void dispatchDevToolsExtensionPanelShownEvent(Inspector::ExtensionTabID, WebCore::FrameIdentifier);
      void dispatchDevToolsExtensionPanelHiddenEvent(Inspector::ExtensionTabID);
      void dispatchDevToolsNetworkNavigatedEvent(const URL&);
-@@ -227,7 +282,25 @@ private:
+@@ -227,7 +285,25 @@ private:
  #endif
  
      // Menus
@@ -268395,7 +268422,7 @@ index 0e807a72843012f403132f7ed6a45a2c84b7fa01..70325a2e3b2589f84db308bcd1d2fb90
  
  #if ENABLE(WK_WEB_EXTENSIONS_NOTIFICATIONS)
      // Notifications
-@@ -242,10 +315,19 @@ private:
+@@ -242,10 +318,19 @@ private:
  
      // Port
      void dispatchPortMessageEvent(WebExtensionContentWorldType sourceContentWorldType, WebExtensionContentWorldType targetContentWorldType, std::optional<WebPageProxyIdentifier>, WebExtensionPortChannelIdentifier, const WebExtensionMessage&, bool userGesture);
@@ -268415,7 +268442,7 @@ index 0e807a72843012f403132f7ed6a45a2c84b7fa01..70325a2e3b2589f84db308bcd1d2fb90
      void internalDispatchRuntimeConnectEvent(WebExtensionContentWorldType, WebExtensionPortChannelIdentifier, const String& name, const std::optional<WebExtensionMessageTargetParameters>&, const WebExtensionMessageSenderParameters&, bool userGesture, CompletionHandler<void(HashCountedSet<WebPageProxyIdentifier>&&)>&&);
      void dispatchRuntimeMessageEvent(WebExtensionContentWorldType, const WebExtensionMessage&, const std::optional<WebExtensionMessageTargetParameters>&, const WebExtensionMessageSenderParameters&, bool userGesture, CompletionHandler<void(std::optional<WebExtensionMessage>&& reply)>&&);
      void dispatchRuntimeConnectEvent(WebExtensionContentWorldType, WebExtensionPortChannelIdentifier, const String& name, const std::optional<WebExtensionMessageTargetParameters>&, const WebExtensionMessageSenderParameters&, bool userGesture, CompletionHandler<void(HashCountedSet<WebPageProxyIdentifier>&&)>&&);
-@@ -258,8 +340,26 @@ private:
+@@ -258,8 +343,26 @@ private:
      void dispatchStorageChangedEvent(const Vector<String>& onChangedJSON, WebExtensionDataType, WebExtensionContentWorldType);
  
      // Tabs
@@ -268442,7 +268469,7 @@ index 0e807a72843012f403132f7ed6a45a2c84b7fa01..70325a2e3b2589f84db308bcd1d2fb90
      void dispatchTabsReplacedEvent(WebExtensionTabIdentifier replacedTabIdentifier, WebExtensionTabIdentifier newTabIdentifier);
      void dispatchTabsDetachedEvent(WebExtensionTabIdentifier, WebExtensionWindowIdentifier oldWindowIdentifier, uint64_t oldIndex);
      void dispatchTabsMovedEvent(WebExtensionTabIdentifier, WebExtensionWindowIdentifier, uint64_t oldIndex, uint64_t newIndex);
-@@ -275,14 +375,22 @@ private:
+@@ -275,14 +378,22 @@ private:
  
      // Web Navigation
      void dispatchWebNavigationEvent(WebExtensionEventListenerType, WebExtensionTabIdentifier, const WebExtensionFrameParameters&, WallTime);
@@ -268471,7 +268498,7 @@ index 0e807a72843012f403132f7ed6a45a2c84b7fa01..70325a2e3b2589f84db308bcd1d2fb90
  
      // Windows
      void dispatchWindowsEvent(WebExtensionEventListenerType, const std::optional<WebExtensionWindowParameters>&);
-@@ -294,6 +402,9 @@ private:
+@@ -294,6 +405,9 @@ private:
      Markable<WebExtensionContextIdentifier> m_privilegedIdentifier;
      WeakPtr<WebExtensionControllerProxy> m_extensionControllerProxy;
      URL m_baseURL;
@@ -268481,7 +268508,7 @@ index 0e807a72843012f403132f7ed6a45a2c84b7fa01..70325a2e3b2589f84db308bcd1d2fb90
      String m_uniqueIdentifier;
      HashSet<String> m_unsupportedAPIs;
      RefPtr<WebExtensionLocalization> m_localization;
-@@ -305,14 +416,29 @@ private:
+@@ -305,14 +419,29 @@ private:
      mutable PermissionsMap m_grantedPermissions;
      mutable WallTime m_nextGrantedPermissionsExpirationDate { WallTime::nan() };
      RefPtr<WebCore::DOMWrapperWorld> m_contentScriptWorld;
