@@ -39787,7 +39787,7 @@ index 4fce0c19e406305473076d00ede7c7bdb0cb534b..0ec9b9b729b192e5d23c0f63f00d2481
  
      // FIXME: Do we need to consult the content security policy here about blocked plug-ins?
 diff --git a/Source/WebCore/loader/FrameLoader.cpp b/Source/WebCore/loader/FrameLoader.cpp
-index b607f92d7cbffbf3cf202dd334536a0aca80810e..7e87cf2480d8fcdcc49f1427c5f37f972433b9da 100644
+index b607f92d7cbffbf3cf202dd334536a0aca80810e..dd9d1c818b185d4d0cf39d29abffbc46f1d61a6d 100644
 --- a/Source/WebCore/loader/FrameLoader.cpp
 +++ b/Source/WebCore/loader/FrameLoader.cpp
 @@ -36,6 +36,7 @@
@@ -39864,6 +39864,15 @@ index b607f92d7cbffbf3cf202dd334536a0aca80810e..7e87cf2480d8fcdcc49f1427c5f37f97
      if (isMainResource)
          request.setHTTPHeaderField(HTTPHeaderName::Accept, CachedResourceRequest::acceptHeaderValueFromType(CachedResource::Type::MainResource, request.url().protocolIsSecure()));
  
+@@ -4009,7 +4048,7 @@ void FrameLoader::loadPostRequest(FrameLoadRequest&& request, const String& refe
+     });
+ }
+ 
+-ResourceLoaderIdentifier FrameLoader::loadResourceSynchronously(const ResourceRequest& request, ClientCredentialPolicy clientCredentialPolicy, const FetchOptions& options, const HTTPHeaderMap& originalRequestHeaders, ResourceError& error, ResourceResponse& response, RefPtr<SharedBuffer>& data)
++ResourceLoaderIdentifier FrameLoader::loadResourceSynchronously(const ResourceRequest& request, ClientCredentialPolicy clientCredentialPolicy, const SynchronousResourceLoadOptions& options, const HTTPHeaderMap& originalRequestHeaders, ResourceError& error, ResourceResponse& response, RefPtr<SharedBuffer>& data)
+ {
+     ASSERT(m_frame->document());
+     String referrer = SecurityPolicy::generateReferrerHeader(m_frame->document()->referrerPolicy(), request.url(), outgoingReferrerURL(), OriginAccessPatternsForWebProcess::singleton());
 @@ -4569,8 +4608,17 @@ void FrameLoader::continueLoadAfterNavigationPolicy(const ResourceRequest& reque
  #endif
  
@@ -39884,9 +39893,18 @@ index b607f92d7cbffbf3cf202dd334536a0aca80810e..7e87cf2480d8fcdcc49f1427c5f37f97
  
      FrameLoadType type = policyChecker().loadType();
 diff --git a/Source/WebCore/loader/FrameLoader.h b/Source/WebCore/loader/FrameLoader.h
-index 4931e2c6b331bc021ef905b38f5023c97292ce67..8e2013ba9691180d260b4efba88d495c645413b4 100644
+index 4931e2c6b331bc021ef905b38f5023c97292ce67..d1c6e1392800683fa27fe6d69348218eef2bce4f 100644
 --- a/Source/WebCore/loader/FrameLoader.h
 +++ b/Source/WebCore/loader/FrameLoader.h
+@@ -160,7 +160,7 @@ public:
+ #if ENABLE(WEB_ARCHIVE) || ENABLE(MHTML)
+     WEBCORE_EXPORT void loadArchive(Ref<Archive>&&);
+ #endif
+-    ResourceLoaderIdentifier loadResourceSynchronously(const ResourceRequest&, ClientCredentialPolicy, const FetchOptions&, const HTTPHeaderMap&, ResourceError&, ResourceResponse&, RefPtr<SharedBuffer>& data);
++    ResourceLoaderIdentifier loadResourceSynchronously(const ResourceRequest&, ClientCredentialPolicy, const SynchronousResourceLoadOptions&, const HTTPHeaderMap&, ResourceError&, ResourceResponse&, RefPtr<SharedBuffer>& data);
+ 
+     WEBCORE_EXPORT void changeLocation(const URL&, const AtomString& target, Event*, const ReferrerPolicy&, ShouldOpenExternalURLsPolicy, std::optional<NewFrameOpenerPolicy> = std::nullopt, const AtomString& downloadAttribute = nullAtom(), std::optional<PrivateClickMeasurement>&& = std::nullopt, NavigationHistoryBehavior = NavigationHistoryBehavior::Push, Element* sourceElement = nullptr);
+     void changeLocation(FrameLoadRequest&&, Event* = nullptr, std::optional<PrivateClickMeasurement>&& = std::nullopt);
 @@ -175,6 +175,9 @@ public:
  
      static void reportLocalLoadFailed(LocalFrame*, const String& url);
@@ -40103,10 +40121,10 @@ index b06a3c9118e06c97666077edd58a99ef742a8118..0026a6de586f49283317a7d4e979bc87
      } else if (params.relAttribute.isLinkPreconnect)
          preconnectIfNeeded(params, document);
 diff --git a/Source/WebCore/loader/LoaderStrategy.h b/Source/WebCore/loader/LoaderStrategy.h
-index 10190f8427b24d02dab49549e6c0f6bf64a1f522..42c096a93e83a24decf513e7d8ea3c12d244843a 100644
+index 10190f8427b24d02dab49549e6c0f6bf64a1f522..2515a240a3b24eff3a836a5fc4df5d5f3027fc9d 100644
 --- a/Source/WebCore/loader/LoaderStrategy.h
 +++ b/Source/WebCore/loader/LoaderStrategy.h
-@@ -65,6 +65,10 @@ class WEBCORE_EXPORT LoaderStrategy : public CanMakeCheckedPtr<LoaderStrategy> {
+@@ -65,8 +65,12 @@ class WEBCORE_EXPORT LoaderStrategy : public CanMakeCheckedPtr<LoaderStrategy> {
      WTF_MAKE_TZONE_ALLOCATED(LoaderStrategy);
      WTF_OVERRIDE_DELETE_FOR_CHECKED_PTR(LoaderStrategy);
  public:
@@ -40115,8 +40133,11 @@ index 10190f8427b24d02dab49549e6c0f6bf64a1f522..42c096a93e83a24decf513e7d8ea3c12
 +    virtual void didRejectRestrictedPort(LocalFrame&, const ResourceRequest&, FetchOptions::Destination, bool) { }
 +#endif
      virtual void loadResource(LocalFrame&, CachedResource&, ResourceRequest&&, const ResourceLoaderOptions&, CompletionHandler<void(RefPtr<SubresourceLoader>&&)>&&) = 0;
-     virtual void loadResourceSynchronously(FrameLoader&, ResourceLoaderIdentifier, const ResourceRequest&, ClientCredentialPolicy, const FetchOptions&, const HTTPHeaderMap&, ResourceError&, ResourceResponse&, Vector<uint8_t>& data) = 0;
+-    virtual void loadResourceSynchronously(FrameLoader&, ResourceLoaderIdentifier, const ResourceRequest&, ClientCredentialPolicy, const FetchOptions&, const HTTPHeaderMap&, ResourceError&, ResourceResponse&, Vector<uint8_t>& data) = 0;
++    virtual void loadResourceSynchronously(FrameLoader&, ResourceLoaderIdentifier, const ResourceRequest&, ClientCredentialPolicy, const SynchronousResourceLoadOptions&, const HTTPHeaderMap&, ResourceError&, ResourceResponse&, Vector<uint8_t>& data) = 0;
      virtual void pageLoadCompleted(Page&) = 0;
+     virtual void browsingContextRemoved(LocalFrame&) = 0;
+ 
 diff --git a/Source/WebCore/loader/LocalFrameLoaderClient.h b/Source/WebCore/loader/LocalFrameLoaderClient.h
 index 5578a5739ebb0027f04a57997543a96682246771..bfc80499b69e02efa6841d39de4af395e437e0a7 100644
 --- a/Source/WebCore/loader/LocalFrameLoaderClient.h
@@ -40367,7 +40388,7 @@ index 95ca1ecdf2304c3d13d7c9b77f4ade68f044f491..341685abc153ca137d98baddb674bd18
      ResourceRequest m_request;
      ResourceRequest m_originalRequest; // Before redirects.
 diff --git a/Source/WebCore/loader/ResourceLoaderOptions.h b/Source/WebCore/loader/ResourceLoaderOptions.h
-index aeee754f3027c98580fa4fc024886945de3c8299..dc4fac09923b81043ed92b0737b0740838965aec 100644
+index aeee754f3027c98580fa4fc024886945de3c8299..a553067c178f8a940eda11d0ade07114e87022d1 100644
 --- a/Source/WebCore/loader/ResourceLoaderOptions.h
 +++ b/Source/WebCore/loader/ResourceLoaderOptions.h
 @@ -30,6 +30,10 @@
@@ -40381,7 +40402,7 @@ index aeee754f3027c98580fa4fc024886945de3c8299..dc4fac09923b81043ed92b0737b07408
  #include <WebCore/ContentSecurityPolicyResponseHeaders.h>
  #include <WebCore/CrossOriginAccessControl.h>
  #include <WebCore/CrossOriginEmbedderPolicy.h>
-@@ -267,6 +271,10 @@ struct ResourceLoaderOptions : public FetchOptions {
+@@ -267,10 +271,21 @@ struct ResourceLoaderOptions : public FetchOptions {
      Markable<FetchIdentifier> navigationPreloadIdentifier;
  
      // https://fetch.spec.whatwg.org/#concept-request-nonce-metadata
@@ -40392,6 +40413,17 @@ index aeee754f3027c98580fa4fc024886945de3c8299..dc4fac09923b81043ed92b0737b07408
      String nonce;
  
      FetchingWorkerIdentifier workerIdentifier;
+     URL workerURL;
+ };
+ 
++// Preserve the isolated content world when a synchronous package request reaches the scheme handler.
++#if USE(SUMMIT)
++using SynchronousResourceLoadOptions = ResourceLoaderOptions;
++#else
++using SynchronousResourceLoadOptions = FetchOptions;
++#endif
++
+ } // namespace WebCore
 diff --git a/Source/WebCore/loader/SubframeLoader.cpp b/Source/WebCore/loader/SubframeLoader.cpp
 index fa644ddde3ec943e6d2450a473c5eb16253f6272..26e77558154ad46911b354bad2142a81ec430385 100644
 --- a/Source/WebCore/loader/SubframeLoader.cpp
@@ -131436,6 +131468,108 @@ index d2302f5dfecb7111a729ba716aee86aa067d6f50..b8ac6d766b322845a1b151ace273d576
          m_whenActivatedHandlers.append(WTF::move(handler));
          return;
      }
+diff --git a/Source/WebCore/xml/XMLHttpRequest.cpp b/Source/WebCore/xml/XMLHttpRequest.cpp
+index f98b9885b65e4d7ee5d3e405c6f115edfd945f31..bd0e142663033de8bd322817b065b98dbb48e291 100644
+--- a/Source/WebCore/xml/XMLHttpRequest.cpp
++++ b/Source/WebCore/xml/XMLHttpRequest.cpp
+@@ -41,6 +41,13 @@
+ #include "HTTPParsers.h"
+ #include "InspectorInstrumentation.h"
+ #include "JSDOMBinding.h"
++#if USE(SUMMIT)
++#include "DOMWrapperWorld.h"
++#include "FrameDestructionObserverInlines.h"
++#include "FrameLoader.h"
++#include "JSDOMGlobalObject.h"
++#include "LocalFrameLoaderClient.h"
++#endif
+ #include "LocalDOMWindow.h"
+ #include "MIMEType.h"
+ #include "MIMETypeRegistry.h"
+@@ -110,6 +117,19 @@ Ref<XMLHttpRequest> XMLHttpRequest::create(ScriptExecutionContext& context)
+     return xmlHttpRequest;
+ }
+ 
++Ref<XMLHttpRequest> XMLHttpRequest::create(JSDOMGlobalObject& global, ScriptExecutionContext& context)
++{
++    auto request = create(context);
++#if USE(SUMMIT)
++    // content.XMLHttpRequest uses the page's networking rules even when the caller is an extension.
++    if (!global.world().isNormal() && is<Document>(context))
++        request->m_constructorWorld = global.world();
++#else
++    UNUSED_PARAM(global);
++#endif
++    return request;
++}
++
+ XMLHttpRequest::XMLHttpRequest(ScriptExecutionContext& context)
+     : ActiveDOMObject(&context)
+     , m_progressEventThrottle(makeUniqueRef<XMLHttpRequestProgressEventThrottle>(*this))
+@@ -624,6 +644,19 @@ ExceptionOr<void> XMLHttpRequest::createRequest()
+     options.credentials = m_includeCredentials ? FetchOptions::Credentials::Include : FetchOptions::Credentials::SameOrigin;
+     options.mode = FetchOptions::Mode::Cors;
+     options.contentSecurityPolicyEnforcement = context->shouldBypassMainWorldContentSecurityPolicy() ? ContentSecurityPolicyEnforcement::DoNotEnforce : ContentSecurityPolicyEnforcement::EnforceConnectSrcDirective;
++#if USE(SUMMIT)
++    if (RefPtr world = m_constructorWorld.get()) {
++        RefPtr document = this->document();
++        if (RefPtr frame = document ? document->frame() : nullptr) {
++            if (auto identifier = frame->loader().client().extensionWorldForPackageResource(*world, m_url)) {
++                options.extensionPackageWorld = identifier;
++                options.cachingPolicy = CachingPolicy::DisallowCaching;
++                options.cache = FetchOptions::Cache::NoStore;
++                options.serviceWorkersMode = ServiceWorkersMode::None;
++            }
++        }
++    }
++#endif
+     options.initiatorType = cachedResourceRequestInitiatorTypes().xmlhttprequest;
+     options.sameOriginDataURLFlag = SameOriginDataURLFlag::Set;
+     options.filteringPolicy = ResponseFilteringPolicy::Enable;
+diff --git a/Source/WebCore/xml/XMLHttpRequest.h b/Source/WebCore/xml/XMLHttpRequest.h
+index 7debe938b0647b5504e8e1689f77b4ae89cdbb76..637786d4e46357270108c6eaa3b7f681b4b5a70c 100644
+--- a/Source/WebCore/xml/XMLHttpRequest.h
++++ b/Source/WebCore/xml/XMLHttpRequest.h
+@@ -43,6 +43,8 @@ class ArrayBufferView;
+ namespace WebCore {
+ 
+ class Blob;
++class DOMWrapperWorld;
++class JSDOMGlobalObject;
+ class Document;
+ class DOMFormData;
+ class SecurityOrigin;
+@@ -59,6 +61,7 @@ class XMLHttpRequest final : public ActiveDOMObject, public RefCounted<XMLHttpRe
+     WTF_MAKE_TZONE_ALLOCATED_EXPORT(XMLHttpRequest, WEBCORE_EXPORT);
+ public:
+     static Ref<XMLHttpRequest> create(ScriptExecutionContext&);
++    static Ref<XMLHttpRequest> create(JSDOMGlobalObject&, ScriptExecutionContext&);
+     WEBCORE_EXPORT ~XMLHttpRequest();
+ 
+     // ActiveDOMObject, ThreadableLoaderClient.
+@@ -145,6 +148,9 @@ public:
+ private:
+     friend class XMLHttpRequestUpload;
+     explicit XMLHttpRequest(ScriptExecutionContext&);
++#if USE(SUMMIT)
++    SingleThreadWeakPtr<DOMWrapperWorld> m_constructorWorld;
++#endif
+ 
+     void updateHasRelevantEventListener();
+     void handleCancellation();
+diff --git a/Source/WebCore/xml/XMLHttpRequest.idl b/Source/WebCore/xml/XMLHttpRequest.idl
+index 722ef1a2d8034545d4e8e83f71e145c9f378aa31..a436f342e31ad14e9741c214ff5e03d5e94041b8 100644
+--- a/Source/WebCore/xml/XMLHttpRequest.idl
++++ b/Source/WebCore/xml/XMLHttpRequest.idl
+@@ -45,7 +45,7 @@ enum XMLHttpRequestResponseType {
+     JSGenerateToNativeObject,
+     ReportExtraMemoryCost,
+ ] interface XMLHttpRequest : XMLHttpRequestEventTarget {
+-    [CallWith=CurrentScriptExecutionContext] constructor();
++    [CallWith=CurrentGlobalObject&CurrentScriptExecutionContext] constructor();
+ 
+     // event handler
+     attribute EventHandler onreadystatechange;
 diff --git a/Source/WebDriver/Capabilities.h b/Source/WebDriver/Capabilities.h
 index f1242aae2f3c85506af96ff2590268332bc6c85a..5788d3c4e0ed77c28e051e4e3eca874048958cdb 100644
 --- a/Source/WebDriver/Capabilities.h
@@ -156136,7 +156270,7 @@ index 0000000000000000000000000000000000000000..f4b63f61ea636999e11e4f83b1a3d445
 +
 +} // namespace WebKit
 diff --git a/Source/WebKit/Shared/URLSchemeTaskParameters.h b/Source/WebKit/Shared/URLSchemeTaskParameters.h
-index 0a43a956a99b424771b3c654d03bf5474a658cfe..c9a46009eb121b41af70845a0da102e2502eb0bf 100644
+index 0a43a956a99b424771b3c654d03bf5474a658cfe..26c3e6cebc7a9c39ae1caf1b075beebf4f4b7004 100644
 --- a/Source/WebKit/Shared/URLSchemeTaskParameters.h
 +++ b/Source/WebKit/Shared/URLSchemeTaskParameters.h
 @@ -25,6 +25,10 @@
@@ -156150,7 +156284,7 @@ index 0a43a956a99b424771b3c654d03bf5474a658cfe..c9a46009eb121b41af70845a0da102e2
  #include "FrameInfoData.h"
  #include "WebURLSchemeHandlerIdentifier.h"
  #include <WebCore/ResourceLoaderIdentifier.h>
-@@ -37,17 +41,27 @@ class FormData;
+@@ -37,17 +41,34 @@ class FormData;
  namespace WebKit {
  
  struct URLSchemeTaskParameters {
@@ -156175,6 +156309,13 @@ index 0a43a956a99b424771b3c654d03bf5474a658cfe..c9a46009eb121b41af70845a0da102e2
      FrameInfoData frameInfo;
 +#if USE(SUMMIT)
 +    std::optional<WebKit::ContentWorldIdentifier> extensionPackageWorld;
++    void setExtensionPackageWorld(std::optional<WebCore::ProcessQualified<uint64_t>> world)
++    {
++        if (world)
++            extensionPackageWorld = ContentWorldIdentifier { NonProcessQualifiedContentWorldIdentifier { world->object() }, world->processIdentifier() };
++        else
++            extensionPackageWorld = std::nullopt;
++    }
 +#endif
  
      RefPtr<WebCore::FormData> requestBody() const;
@@ -276103,7 +276244,7 @@ index 35624f0bb624ed0773b1932c34e2d727487fcf10..8234618c93c537077c74b89ad442cd1f
      CookiesAdded(String host, Vector<WebCore::Cookie> cookies);
      CookiesDeleted(String host, Vector<WebCore::Cookie> cookies);
 diff --git a/Source/WebKit/WebProcess/Network/WebLoaderStrategy.cpp b/Source/WebKit/WebProcess/Network/WebLoaderStrategy.cpp
-index 0addc07206a58350cd367088262515145ef5b78f..8bafc9273ca83934a602472cd7fec71d75eab636 100644
+index 0addc07206a58350cd367088262515145ef5b78f..22dd4abd5e4c444188b2cffccb70df1a09b5c6a9 100644
 --- a/Source/WebKit/WebProcess/Network/WebLoaderStrategy.cpp
 +++ b/Source/WebKit/WebProcess/Network/WebLoaderStrategy.cpp
 @@ -26,6 +26,11 @@
@@ -276118,7 +276259,15 @@ index 0addc07206a58350cd367088262515145ef5b78f..8bafc9273ca83934a602472cd7fec71d
  #include "HangDetectionDisabler.h"
  #include "Logging.h"
  #include "NetworkConnectionToWebProcessMessages.h"
-@@ -87,7 +92,7 @@
+@@ -45,6 +50,7 @@
+ #include "WebResourceLoader.h"
+ #include "WebSWContextManagerConnection.h"
+ #include "WebServiceWorkerProvider.h"
++#include "URLSchemeTaskParameters.h"
+ #include "WebURLSchemeHandlerProxy.h"
+ #include "WebURLSchemeTaskProxy.h"
+ #include <WebCore/CachedResource.h>
+@@ -87,7 +93,7 @@
  #include <WebCore/QuickLook.h>
  #endif
  
@@ -276127,7 +276276,7 @@ index 0addc07206a58350cd367088262515145ef5b78f..8bafc9273ca83934a602472cd7fec71d
  #include "WebExtensionControllerProxy.h"
  #endif
  
-@@ -414,7 +419,7 @@ static void addParametersShared(const LocalFrame* frame, NetworkResourceLoadPara
+@@ -414,7 +420,7 @@ static void addParametersShared(const LocalFrame* frame, NetworkResourceLoadPara
          page->logMediaDiagnosticMessage(parameters.request.httpBody());
  
          if (RefPtr webPage = WebPage::fromCorePage(*page)) {
@@ -276136,7 +276285,44 @@ index 0addc07206a58350cd367088262515145ef5b78f..8bafc9273ca83934a602472cd7fec71d
              if (auto* extensionControllerProxy = webPage->webExtensionControllerProxy())
                  parameters.pageHasLoadedWebExtensions = extensionControllerProxy->hasLoadedContexts();
  #endif
-@@ -954,6 +959,27 @@ void WebLoaderStrategy::browsingContextRemoved(LocalFrame& frame)
+@@ -812,7 +818,7 @@ WebLoaderStrategy::SyncLoadResult WebLoaderStrategy::loadDataURLSynchronously(co
+     return result;
+ }
+ 
+-std::optional<WebLoaderStrategy::SyncLoadResult> WebLoaderStrategy::tryLoadingSynchronouslyUsingURLSchemeHandler(FrameLoader& frameLoader, WebCore::ResourceLoaderIdentifier identifier, const ResourceRequest& request)
++std::optional<WebLoaderStrategy::SyncLoadResult> WebLoaderStrategy::tryLoadingSynchronouslyUsingURLSchemeHandler(FrameLoader& frameLoader, WebCore::ResourceLoaderIdentifier identifier, const ResourceRequest& request, [[maybe_unused]] const SynchronousResourceLoadOptions& options)
+ {
+     auto* webFrameLoaderClient = dynamicDowncast<WebLocalFrameLoaderClient>(frameLoader.client());
+     auto* webFrame = webFrameLoaderClient ? &webFrameLoaderClient->webFrame() : nullptr;
+@@ -827,12 +833,16 @@ std::optional<WebLoaderStrategy::SyncLoadResult> WebLoaderStrategy::tryLoadingSy
+     LOG_WITH_STREAM(NetworkScheduling, stream << "(WebProcess) WebLoaderStrategy::scheduleLoad, sync load to URL '"_s << request.url().string() << "' will be handled by a UIProcess URL scheme handler."_s);
+ 
+     SyncLoadResult result;
+-    handler->loadSynchronously(identifier, *webFrame, request, result.response, result.error, result.data);
++    URLSchemeTaskParameters parameters { handler->identifier(), identifier, request, webFrame->info() };
++#if USE(SUMMIT)
++    parameters.setExtensionPackageWorld(options.extensionPackageWorld);
++#endif
++    handler->loadSynchronously(parameters, result.response, result.error, result.data);
+ 
+     return result;
+ }
+ 
+-void WebLoaderStrategy::loadResourceSynchronously(FrameLoader& frameLoader, WebCore::ResourceLoaderIdentifier resourceLoadIdentifier, const ResourceRequest& request, ClientCredentialPolicy clientCredentialPolicy,  const FetchOptions& options, const HTTPHeaderMap& originalRequestHeaders, ResourceError& error, ResourceResponse& response, Vector<uint8_t>& data)
++void WebLoaderStrategy::loadResourceSynchronously(FrameLoader& frameLoader, WebCore::ResourceLoaderIdentifier resourceLoadIdentifier, const ResourceRequest& request, ClientCredentialPolicy clientCredentialPolicy,  const SynchronousResourceLoadOptions& options, const HTTPHeaderMap& originalRequestHeaders, ResourceError& error, ResourceResponse& response, Vector<uint8_t>& data)
+ {
+     RefPtr webFrameLoaderClient = dynamicDowncast<WebLocalFrameLoaderClient>(frameLoader.client());
+     RefPtr webFrame = webFrameLoaderClient ? &webFrameLoaderClient->webFrame() : nullptr;
+@@ -878,7 +888,7 @@ void WebLoaderStrategy::loadResourceSynchronously(FrameLoader& frameLoader, WebC
+         return;
+     }
+ 
+-    if (auto syncLoadResult = tryLoadingSynchronouslyUsingURLSchemeHandler(frameLoader, resourceLoadIdentifier, request)) {
++    if (auto syncLoadResult = tryLoadingSynchronouslyUsingURLSchemeHandler(frameLoader, resourceLoadIdentifier, request, options)) {
+         WEBLOADERSTRATEGY_WITH_FRAMELOADER_RELEASE_LOG_ERROR("loadResourceSynchronously: failed calling tryLoadingSynchronouslyUsingURLSchemeHandler (error=%d)", syncLoadResult->error.errorCode());
+         error = WTF::move(syncLoadResult->error);
+         response = WTF::move(syncLoadResult->response);
+@@ -954,6 +964,27 @@ void WebLoaderStrategy::browsingContextRemoved(LocalFrame& frame)
      networkProcessConnection->connection().send(Messages::NetworkConnectionToWebProcess::BrowsingContextRemoved(page->webPageProxyIdentifier(), page->identifier(), frame.frameID()), 0);
  }
  
@@ -276165,10 +276351,10 @@ index 0addc07206a58350cd367088262515145ef5b78f..8bafc9273ca83934a602472cd7fec71d
  {
      RefPtr webFrame = WebFrame::fromCoreFrame(frame);
 diff --git a/Source/WebKit/WebProcess/Network/WebLoaderStrategy.h b/Source/WebKit/WebProcess/Network/WebLoaderStrategy.h
-index 75460ad92b1c7548c47fd1fabbbdf4763e2eda87..9438101df8b92bad955c9b2d5d863bb876636358 100644
+index 75460ad92b1c7548c47fd1fabbbdf4763e2eda87..2eff60c78e69d897b6adda4192a8ccb97ad78681 100644
 --- a/Source/WebKit/WebProcess/Network/WebLoaderStrategy.h
 +++ b/Source/WebKit/WebProcess/Network/WebLoaderStrategy.h
-@@ -61,6 +61,10 @@ public:
+@@ -61,8 +61,12 @@ public:
      NODELETE void ref() const;
      void deref() const;
      
@@ -276177,8 +276363,20 @@ index 75460ad92b1c7548c47fd1fabbbdf4763e2eda87..9438101df8b92bad955c9b2d5d863bb8
 +    void didRejectRestrictedPort(WebCore::LocalFrame&, const WebCore::ResourceRequest&, WebCore::FetchOptions::Destination, bool creatingChildFrame) final;
 +#endif
      void loadResource(WebCore::LocalFrame&, WebCore::CachedResource&, WebCore::ResourceRequest&&, const WebCore::ResourceLoaderOptions&, CompletionHandler<void(RefPtr<WebCore::SubresourceLoader>&&)>&&) final;
-     void loadResourceSynchronously(WebCore::FrameLoader&, WebCore::ResourceLoaderIdentifier, const WebCore::ResourceRequest&, WebCore::ClientCredentialPolicy, const WebCore::FetchOptions&, const WebCore::HTTPHeaderMap&, WebCore::ResourceError&, WebCore::ResourceResponse&, Vector<uint8_t>& data) final;
+-    void loadResourceSynchronously(WebCore::FrameLoader&, WebCore::ResourceLoaderIdentifier, const WebCore::ResourceRequest&, WebCore::ClientCredentialPolicy, const WebCore::FetchOptions&, const WebCore::HTTPHeaderMap&, WebCore::ResourceError&, WebCore::ResourceResponse&, Vector<uint8_t>& data) final;
++    void loadResourceSynchronously(WebCore::FrameLoader&, WebCore::ResourceLoaderIdentifier, const WebCore::ResourceRequest&, WebCore::ClientCredentialPolicy, const WebCore::SynchronousResourceLoadOptions&, const WebCore::HTTPHeaderMap&, WebCore::ResourceError&, WebCore::ResourceResponse&, Vector<uint8_t>& data) final;
      void pageLoadCompleted(WebCore::Page&) final;
+     void browsingContextRemoved(WebCore::LocalFrame&) final;
+ 
+@@ -138,7 +142,7 @@ private:
+         WebCore::ResourceError error;
+         Vector<uint8_t> data;
+     };
+-    std::optional<SyncLoadResult> tryLoadingSynchronouslyUsingURLSchemeHandler(WebCore::FrameLoader&, WebCore::ResourceLoaderIdentifier, const WebCore::ResourceRequest&);
++    std::optional<SyncLoadResult> tryLoadingSynchronouslyUsingURLSchemeHandler(WebCore::FrameLoader&, WebCore::ResourceLoaderIdentifier, const WebCore::ResourceRequest&, const WebCore::SynchronousResourceLoadOptions&);
+     SyncLoadResult loadDataURLSynchronously(const WebCore::ResourceRequest&);
+ 
+     WebCore::ResourceResponse responseFromResourceLoadIdentifier(WebCore::ResourceLoaderIdentifier) final;
 diff --git a/Source/WebKit/WebProcess/Network/WebSocketChannel.cpp b/Source/WebKit/WebProcess/Network/WebSocketChannel.cpp
 index 8b8f8e5768a94f2c3e403b82a4ce9a70acdb90b1..4966250b8e9a35d96b5de9f8e2448ccddf338aef 100644
 --- a/Source/WebKit/WebProcess/Network/WebSocketChannel.cpp
@@ -284938,19 +285136,61 @@ index 197135d93aabc2e4d3c9f3f3b1dc6617b6830f6f..d178358bbf80d197aa7f1859e60124f0
  #if PLATFORM(MAC)
      AttributedSubstringForCharacterRangeAsync(struct WebKit::EditingRange range) -> (struct WebCore::AttributedString string, struct WebKit::EditingRange range)
      RequestAcceptsFirstMouse(std::optional<WebCore::FrameIdentifier> frameID, int eventNumber, Ref<WebKit::WebMouseEvent> event) AllowedWhenWaitingForSyncReplyDuringUnboundedIPC
+diff --git a/Source/WebKit/WebProcess/WebPage/WebURLSchemeHandlerProxy.cpp b/Source/WebKit/WebProcess/WebPage/WebURLSchemeHandlerProxy.cpp
+index 2113597bcba1c926fdbcf0f5ecb838006cdeedb5..0efb7dc42a07a9aa8b0189970d3f2c6ace0e247e 100644
+--- a/Source/WebKit/WebProcess/WebPage/WebURLSchemeHandlerProxy.cpp
++++ b/Source/WebKit/WebProcess/WebPage/WebURLSchemeHandlerProxy.cpp
+@@ -63,14 +63,14 @@ void WebURLSchemeHandlerProxy::startNewTask(ResourceLoader& loader, WebFrame& we
+     task->startLoading();
+ }
+ 
+-void WebURLSchemeHandlerProxy::loadSynchronously(WebCore::ResourceLoaderIdentifier loadIdentifier, WebFrame& webFrame, const ResourceRequest& request, ResourceResponse& response, ResourceError& error, Vector<uint8_t>& data)
++void WebURLSchemeHandlerProxy::loadSynchronously(const URLSchemeTaskParameters& parameters, ResourceResponse& response, ResourceError& error, Vector<uint8_t>& data)
+ {
+     data.shrink(0);
+-    auto sendResult = protect(page())->sendSync(Messages::WebPageProxy::LoadSynchronousURLSchemeTask(URLSchemeTaskParameters { m_identifier, loadIdentifier, request, webFrame.info() }));
++    auto sendResult = protect(page())->sendSync(Messages::WebPageProxy::LoadSynchronousURLSchemeTask(parameters));
+     if (sendResult.succeeded())
+         std::tie(response, error, data) = sendResult.takeReply();
+     else
+-        error = failedCustomProtocolSyncLoad(request);
++        error = failedCustomProtocolSyncLoad(parameters.request);
+ }
+ 
+ void WebURLSchemeHandlerProxy::stopAllTasks()
+diff --git a/Source/WebKit/WebProcess/WebPage/WebURLSchemeHandlerProxy.h b/Source/WebKit/WebProcess/WebPage/WebURLSchemeHandlerProxy.h
+index f6aade131bbb38a040475e7895a291a27bcf035a..9267ed1dcea9da2c0abcf7750e4daaceed994907 100644
+--- a/Source/WebKit/WebProcess/WebPage/WebURLSchemeHandlerProxy.h
++++ b/Source/WebKit/WebProcess/WebPage/WebURLSchemeHandlerProxy.h
+@@ -42,6 +42,7 @@ class SharedBuffer;
+ namespace WebKit {
+ 
+ class WebPage;
++struct URLSchemeTaskParameters;
+ 
+ class WebURLSchemeHandlerProxy : public RefCountedAndCanMakeWeakPtr<WebURLSchemeHandlerProxy> {
+ public:
+@@ -54,7 +55,7 @@ public:
+     void startNewTask(WebCore::ResourceLoader&, WebFrame&);
+     void stopAllTasks();
+ 
+-    void loadSynchronously(WebCore::ResourceLoaderIdentifier, WebFrame&, const WebCore::ResourceRequest&, WebCore::ResourceResponse&, WebCore::ResourceError&, Vector<uint8_t>&);
++    void loadSynchronously(const URLSchemeTaskParameters&, WebCore::ResourceResponse&, WebCore::ResourceError&, Vector<uint8_t>&);
+ 
+     WebURLSchemeHandlerIdentifier identifier() const { return m_identifier; }
+     WebPage& page() { return m_webPage.get(); }
 diff --git a/Source/WebKit/WebProcess/WebPage/WebURLSchemeTaskProxy.cpp b/Source/WebKit/WebProcess/WebPage/WebURLSchemeTaskProxy.cpp
-index 163264ef3ee2d091c3a41b18646304ef2238c3c7..fd1ee911528630a07ab25c5d052a4ed7a47d8e3d 100644
+index 163264ef3ee2d091c3a41b18646304ef2238c3c7..ca2d0a3122aa4e231998c1219182836600b7d635 100644
 --- a/Source/WebKit/WebProcess/WebPage/WebURLSchemeTaskProxy.cpp
 +++ b/Source/WebKit/WebProcess/WebPage/WebURLSchemeTaskProxy.cpp
-@@ -81,7 +81,12 @@ void WebURLSchemeTaskProxy::startLoading()
+@@ -81,7 +81,11 @@ void WebURLSchemeTaskProxy::startLoading()
      Ref urlSchemeHandler = m_urlSchemeHandler.get();
      RefPtr frame = m_frame;
      ASSERT(frame);
 -    urlSchemeHandler->page().send(Messages::WebPageProxy::StartURLSchemeTask(URLSchemeTaskParameters { urlSchemeHandler->identifier(), *m_coreLoader->identifier(), m_request, frame->info() }));
 +    URLSchemeTaskParameters parameters { urlSchemeHandler->identifier(), *m_coreLoader->identifier(), m_request, frame->info() };
 +#if USE(SUMMIT)
-+    if (auto world = m_coreLoader->options().extensionPackageWorld)
-+        parameters.extensionPackageWorld = ContentWorldIdentifier { NonProcessQualifiedContentWorldIdentifier { world->object() }, world->processIdentifier() };
++    parameters.setExtensionPackageWorld(m_coreLoader->options().extensionPackageWorld);
 +#endif
 +    urlSchemeHandler->page().send(Messages::WebPageProxy::StartURLSchemeTask(parameters));
  }
@@ -290115,7 +290355,7 @@ index 5d438c9ff0fe4e035a46b21a18837decf89b82fa..dad87ea8c7b71c0761cc2fb646ea7f03
  
 -#endif // PLATFORM(COCOA)
 diff --git a/Source/WebKitLegacy/WebCoreSupport/WebResourceLoadScheduler.cpp b/Source/WebKitLegacy/WebCoreSupport/WebResourceLoadScheduler.cpp
-index a08b42337550ed79e4c7b49ead77ee44df4b64c9..509f70489ed8b8994adc9d47a6a09b5250f470ef 100644
+index a08b42337550ed79e4c7b49ead77ee44df4b64c9..7d349e620247d4008864c07a959ba65276b62de4 100644
 --- a/Source/WebKitLegacy/WebCoreSupport/WebResourceLoadScheduler.cpp
 +++ b/Source/WebKitLegacy/WebCoreSupport/WebResourceLoadScheduler.cpp
 @@ -32,6 +32,7 @@
@@ -290126,6 +290366,28 @@ index a08b42337550ed79e4c7b49ead77ee44df4b64c9..509f70489ed8b8994adc9d47a6a09b52
  #include <WebCore/LocalFrameInlines.h>
  #include <WebCore/NetscapePlugInStreamLoader.h>
  #include <WebCore/NetworkStateNotifier.h>
+@@ -114,7 +115,7 @@ void WebResourceLoadScheduler::loadResource(LocalFrame& frame, CachedResource& r
+     });
+ }
+ 
+-void WebResourceLoadScheduler::loadResourceSynchronously(FrameLoader& frameLoader, ResourceLoaderIdentifier, const ResourceRequest& request, ClientCredentialPolicy, const FetchOptions& options, const HTTPHeaderMap&, ResourceError& error, ResourceResponse& response, Vector<uint8_t>& data)
++void WebResourceLoadScheduler::loadResourceSynchronously(FrameLoader& frameLoader, ResourceLoaderIdentifier, const ResourceRequest& request, ClientCredentialPolicy, const SynchronousResourceLoadOptions& options, const HTTPHeaderMap&, ResourceError& error, ResourceResponse& response, Vector<uint8_t>& data)
+ {
+     RefPtr document = frameLoader.frame().document();
+     RefPtr sourceOrigin = document ? &document->securityOrigin() : nullptr;
+diff --git a/Source/WebKitLegacy/WebCoreSupport/WebResourceLoadScheduler.h b/Source/WebKitLegacy/WebCoreSupport/WebResourceLoadScheduler.h
+index a871b5adf5b2cc3a6e91e14dffce8f083904eb3c..f0d6a4c4343ccd5fd76ee3dfa908bb49677901b8 100644
+--- a/Source/WebKitLegacy/WebCoreSupport/WebResourceLoadScheduler.h
++++ b/Source/WebKitLegacy/WebCoreSupport/WebResourceLoadScheduler.h
+@@ -52,7 +52,7 @@ public:
+     WebResourceLoadScheduler();
+ 
+     void loadResource(WebCore::LocalFrame&, WebCore::CachedResource&, WebCore::ResourceRequest&&, const WebCore::ResourceLoaderOptions&, CompletionHandler<void(RefPtr<WebCore::SubresourceLoader>&&)>&&) final;
+-    void loadResourceSynchronously(WebCore::FrameLoader&, WebCore::ResourceLoaderIdentifier, const WebCore::ResourceRequest&, WebCore::ClientCredentialPolicy, const WebCore::FetchOptions&, const WebCore::HTTPHeaderMap&, WebCore::ResourceError&, WebCore::ResourceResponse&, Vector<uint8_t>&) final;
++    void loadResourceSynchronously(WebCore::FrameLoader&, WebCore::ResourceLoaderIdentifier, const WebCore::ResourceRequest&, WebCore::ClientCredentialPolicy, const WebCore::SynchronousResourceLoadOptions&, const WebCore::HTTPHeaderMap&, WebCore::ResourceError&, WebCore::ResourceResponse&, Vector<uint8_t>&) final;
+     void pageLoadCompleted(WebCore::Page&) final;
+     void browsingContextRemoved(WebCore::LocalFrame&) final;
+ 
 diff --git a/Source/WebKitLegacy/WebCoreSupport/WebSocketChannel.cpp b/Source/WebKitLegacy/WebCoreSupport/WebSocketChannel.cpp
 index 264f6c57ec5cb8c4592d1dd600fae58001190505..da852c56c87813dec1c215fb7ed8beffb98cc5d1 100644
 --- a/Source/WebKitLegacy/WebCoreSupport/WebSocketChannel.cpp
