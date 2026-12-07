@@ -14,7 +14,14 @@
         });
     }
 
+    async function fetchResult(mode) {
+        const response = await fetch(target.href, { mode });
+        return [response.type, response.status, (await response.text()).length > 0].join('/');
+    }
+
     const cases = [
+        ['extensionNoCors', () => fetchResult('no-cors')],
+        ['extensionSameOrigin', () => fetchResult('same-origin')],
         ['extensionFetch', async () => (await fetch(target.href)).status],
         ['extensionXHR', () => xhrStatus(XMLHttpRequest)],
         ['pageFetch', async () => (await content.fetch(target.href)).status],

@@ -39950,7 +39950,7 @@ index 563d7fadb072c9de0887159209a49bd2d948e448..1d36a3d093304277500f60b0cba26236
  
      if (!url.isValid())
 diff --git a/Source/WebCore/loader/DocumentThreadableLoader.cpp b/Source/WebCore/loader/DocumentThreadableLoader.cpp
-index 0026a77a84fa1b3551e5dc18dd6b63d942d2c89d..89b784bcdaee74801d294c555e838880ef15136a 100644
+index 0026a77a84fa1b3551e5dc18dd6b63d942d2c89d..592632a20230a4e07365b72b6f393b148e536033 100644
 --- a/Source/WebCore/loader/DocumentThreadableLoader.cpp
 +++ b/Source/WebCore/loader/DocumentThreadableLoader.cpp
 @@ -183,6 +183,14 @@ DocumentThreadableLoader::DocumentThreadableLoader(Document& document, Threadabl
@@ -39960,7 +39960,7 @@ index 0026a77a84fa1b3551e5dc18dd6b63d942d2c89d..89b784bcdaee74801d294c555e838880
 +#if USE(SUMMIT)
 +        // Let the network process check the isolated world's current host
 +        // grant. Keep the original fetch mode and apply ordinary loader checks.
-+        if (m_options.extensionPackageWorld && request.url().protocolIsInHTTPFamily() && shouldPerformSecurityChecks()) {
++        if (m_options.requiresContentScriptHostCheck(request.url()) && shouldPerformSecurityChecks()) {
 +            loadRequest(WTF::move(request), SecurityCheckPolicy::DoSecurityCheck);
 +            return;
 +        }
@@ -40630,7 +40630,7 @@ index 95ca1ecdf2304c3d13d7c9b77f4ade68f044f491..341685abc153ca137d98baddb674bd18
      ResourceRequest m_request;
      ResourceRequest m_originalRequest; // Before redirects.
 diff --git a/Source/WebCore/loader/ResourceLoaderOptions.h b/Source/WebCore/loader/ResourceLoaderOptions.h
-index aeee754f3027c98580fa4fc024886945de3c8299..a553067c178f8a940eda11d0ade07114e87022d1 100644
+index aeee754f3027c98580fa4fc024886945de3c8299..a36c2696c931f2d8796c8ea1cff054413d3a435e 100644
 --- a/Source/WebCore/loader/ResourceLoaderOptions.h
 +++ b/Source/WebCore/loader/ResourceLoaderOptions.h
 @@ -30,6 +30,10 @@
@@ -40644,13 +40644,18 @@ index aeee754f3027c98580fa4fc024886945de3c8299..a553067c178f8a940eda11d0ade07114
  #include <WebCore/ContentSecurityPolicyResponseHeaders.h>
  #include <WebCore/CrossOriginAccessControl.h>
  #include <WebCore/CrossOriginEmbedderPolicy.h>
-@@ -267,10 +271,21 @@ struct ResourceLoaderOptions : public FetchOptions {
+@@ -267,10 +271,26 @@ struct ResourceLoaderOptions : public FetchOptions {
      Markable<FetchIdentifier> navigationPreloadIdentifier;
  
      // https://fetch.spec.whatwg.org/#concept-request-nonce-metadata
 +#if USE(SUMMIT)
-+    // Local to a package load. Only the custom scheme task forwards this to the UI process.
++    // An isolated content world identifies the extension to the browser for package and host checks.
 +    std::optional<WebCore::ProcessQualified<uint64_t>> extensionPackageWorld;
++    bool requiresContentScriptHostCheck(const URL& url) const
++    {
++        return extensionPackageWorld && url.protocolIsInHTTPFamily() && initiatorContext == InitiatorContext::Document
++            && cachingPolicy == CachingPolicy::DisallowCaching && cache == FetchOptions::Cache::NoStore && serviceWorkersMode == ServiceWorkersMode::None;
++    }
 +#endif
      String nonce;
  
@@ -40692,7 +40697,7 @@ index fa644ddde3ec943e6d2450a473c5eb16253f6272..26e77558154ad46911b354bad2142a81
          return nullptr;
      }
 diff --git a/Source/WebCore/loader/SubresourceLoader.cpp b/Source/WebCore/loader/SubresourceLoader.cpp
-index 59ad5e31873af0ccec7c3bcde8227ee1953dbef9..7041d4ad67188569c5c32273243482edaaf80442 100644
+index 59ad5e31873af0ccec7c3bcde8227ee1953dbef9..a9f646ad65002b050120c811503b9ddf875e3414 100644
 --- a/Source/WebCore/loader/SubresourceLoader.cpp
 +++ b/Source/WebCore/loader/SubresourceLoader.cpp
 @@ -323,6 +323,10 @@ void SubresourceLoader::willSendRequestInternal(ResourceRequest&& newRequest, co
@@ -40728,6 +40733,34 @@ index 59ad5e31873af0ccec7c3bcde8227ee1953dbef9..7041d4ad67188569c5c32273243482ed
      if (resource->response().httpStatusCode() < httpStatus400BadRequest || resource->shouldIgnoreHTTPStatusCodeErrors())
          return false;
      return true;
+@@ -678,6 +688,10 @@ static void logResourceLoaded(LocalFrame* frame, CachedResource::Type type)
+ 
+ std::expected<void, String> SubresourceLoader::checkResponseCrossOriginAccessControl(const ResourceResponse& response)
+ {
++#if ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT)
++    if (m_resource->isCrossOrigin() && options().mode == FetchOptions::Mode::SameOrigin && !response.hasContentScriptHostGrant())
++        return makeUnexpected("The response requires extension host access."_s);
++#endif
+     if (!m_resource->isCrossOrigin() || options().mode != FetchOptions::Mode::Cors)
+         return { };
+ 
+@@ -708,6 +722,16 @@ std::expected<void, String> SubresourceLoader::checkRedirectionCrossOriginAccess
+         cachedResource()->setCrossOrigin();
+     bool newCrossOriginFlag = m_resource->isCrossOrigin();
+ 
++#if ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT)
++    if (m_resource->type() == CachedResource::Type::RawResource && options().requiresContentScriptHostCheck(newRequest.url()) && redirectResponse.hasContentScriptHostGrant()) {
++        // Both hops passed the browser's permission checks. Preserve its
++        // credential and origin decisions when returning the redirect request.
++        newRequest.redirectAsGETIfNeeded(previousRequest, redirectResponse);
++        return { };
++    }
++    if (options().mode == FetchOptions::Mode::SameOrigin && newCrossOriginFlag)
++        return makeUnexpected("The redirect requires extension host access."_s);
++#endif
+     ASSERT(options().mode != FetchOptions::Mode::SameOrigin || !newCrossOriginFlag);
+ 
+     // Implementing https://fetch.spec.whatwg.org/#concept-http-redirect-fetch step 7 & 8.
 diff --git a/Source/WebCore/loader/archive/mhtml/MHTMLParser.cpp b/Source/WebCore/loader/archive/mhtml/MHTMLParser.cpp
 index 734167c2738a68ad5a6f62f11b7b5b7b817b04c7..016dae6bba5177898c22763c5ab0da688bd3f061 100644
 --- a/Source/WebCore/loader/archive/mhtml/MHTMLParser.cpp
@@ -40745,11 +40778,68 @@ index 734167c2738a68ad5a6f62f11b7b5b7b817b04c7..016dae6bba5177898c22763c5ab0da68
      auto subframe = MHTMLArchive::create();
      subframe->setMainResource(*resource);
      m_frames.append(WTF::move(subframe));
+diff --git a/Source/WebCore/loader/cache/CachedResource.cpp b/Source/WebCore/loader/cache/CachedResource.cpp
+index edb71668b3f9145e4387eb30df0ee3199f9fc8c3..997619ad28c352bf45f87303629f79549f0fefbe 100644
+--- a/Source/WebCore/loader/cache/CachedResource.cpp
++++ b/Source/WebCore/loader/cache/CachedResource.cpp
+@@ -381,6 +381,13 @@ void CachedResource::whenLoaded(CompletionHandler<void()>&& callback)
+ 
+ void CachedResource::setCrossOrigin()
+ {
++#if ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT)
++    if (m_options.mode == FetchOptions::Mode::SameOrigin && m_type == Type::RawResource && m_options.requiresContentScriptHostCheck(url())) {
++        // Keep this response opaque until the network process approves the destination.
++        m_responseTainting = ResourceResponse::Tainting::Opaque;
++        return;
++    }
++#endif
+     ASSERT(m_options.mode != FetchOptions::Mode::SameOrigin);
+     m_responseTainting = (m_options.mode == FetchOptions::Mode::Cors) ? ResourceResponse::Tainting::Cors : ResourceResponse::Tainting::Opaque;
+ }
+@@ -483,6 +490,12 @@ void CachedResource::setResponse(ResourceResponse&& newResponse)
+         return;
+     }
+     mutableResponse().setRedirected(m_redirectChainCacheStatus.status != RedirectChainCacheStatus::Status::NoRedirection);
++#if ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT)
++    if (m_type == Type::RawResource && m_options.requiresContentScriptHostCheck(response().url()) && response().hasContentScriptHostGrant()) {
++        m_responseTainting = response().tainting();
++        return;
++    }
++#endif
+     if ((response().tainting() == ResourceResponse::Tainting::Basic || response().tainting() == ResourceResponse::Tainting::Cors) && !response().url().protocolIsData())
+         mutableResponse().setTainting(m_responseTainting);
+ }
 diff --git a/Source/WebCore/loader/cache/CachedResourceLoader.cpp b/Source/WebCore/loader/cache/CachedResourceLoader.cpp
-index bad5f4ccfc77ab686d3486825525df32871b66ff..6ee10c4050ad8fa2f8969b8210bc85d6c166686a 100644
+index bad5f4ccfc77ab686d3486825525df32871b66ff..b4dc92eb4a1e82a7560afd3e8562a9fe6ae3e9e9 100644
 --- a/Source/WebCore/loader/cache/CachedResourceLoader.cpp
 +++ b/Source/WebCore/loader/cache/CachedResourceLoader.cpp
-@@ -1359,6 +1359,10 @@ ResourceErrorOr<Ref<CachedResource>> CachedResourceLoader::requestResource(Cache
+@@ -630,7 +630,11 @@ bool CachedResourceLoader::canRequest(CachedResource::Type type, const URL& url,
+             return false;
+         }
+ 
+-        if (options.mode == FetchOptions::Mode::SameOrigin && !protect(document->securityOrigin())->canRequest(url, OriginAccessPatternsForWebProcess::singleton()) && !isSameOriginDataURL(url, options)) {
++        if (options.mode == FetchOptions::Mode::SameOrigin
++#if ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT)
++            && !(type == CachedResource::Type::RawResource && options.requiresContentScriptHostCheck(url) && platformStrategies()->loaderStrategy()->shouldPerformSecurityChecks())
++#endif
++            && !protect(document->securityOrigin())->canRequest(url, OriginAccessPatternsForWebProcess::singleton()) && !isSameOriginDataURL(url, options)) {
+             printAccessDeniedMessage(url);
+             return false;
+         }
+@@ -684,7 +688,11 @@ bool CachedResourceLoader::canRequestAfterRedirection(CachedResource::Type type,
+         // FIXME: According to https://fetch.spec.whatwg.org/#http-redirect-fetch, we should check that the URL is HTTP(s) except if in navigation mode.
+         // But we currently allow at least data URLs to be loaded.
+ 
+-        if (options.mode == FetchOptions::Mode::SameOrigin && !protect(document->securityOrigin())->canRequest(url, OriginAccessPatternsForWebProcess::singleton())) {
++        if (options.mode == FetchOptions::Mode::SameOrigin
++#if ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT)
++            && !(type == CachedResource::Type::RawResource && options.requiresContentScriptHostCheck(url) && platformStrategies()->loaderStrategy()->shouldPerformSecurityChecks())
++#endif
++            && !protect(document->securityOrigin())->canRequest(url, OriginAccessPatternsForWebProcess::singleton())) {
+             CACHEDRESOURCELOADER_RELEASE_LOG("canRequestAfterRedirection: URL was not allowed by SecurityOrigin::canRequest");
+             printAccessDeniedMessage(url);
+             return false;
+@@ -1359,6 +1367,10 @@ ResourceErrorOr<Ref<CachedResource>> CachedResourceLoader::requestResource(Cache
      }
  
      if (!ResourceLoader::isPortAllowed(url)) {
@@ -40760,7 +40850,7 @@ index bad5f4ccfc77ab686d3486825525df32871b66ff..6ee10c4050ad8fa2f8969b8210bc85d6
          if (forPreload == ForPreload::No)
              FrameLoader::reportBlockedLoadFailed(frame, url);
          CACHEDRESOURCELOADER_RELEASE_LOG_WITH_FRAME("CachedResourceLoader::requestResource URL has a blocked port", frame.get());
-@@ -1385,7 +1389,7 @@ ResourceErrorOr<Ref<CachedResource>> CachedResourceLoader::requestResource(Cache
+@@ -1385,7 +1397,7 @@ ResourceErrorOr<Ref<CachedResource>> CachedResourceLoader::requestResource(Cache
              RegistrableDomain originalDomain { resourceRequest.url() };
              const URL& redirectFromURL = (documentLoader->isContinuingLoadAfterNavigationPolicyDecision() && documentLoader->originalRequest().url() != resourceRequest.url()) ? documentLoader->originalRequest().url() : URL { };
              auto resourceType = ContentExtensions::toResourceType(type, request.resourceRequest().requester(), frame->isMainFrame());
@@ -110535,6 +110625,118 @@ index fdac072074151efe5ceff59dffb9b02aa7c37c27..cf50eaa1f648795f8e1b8e4c3ba1cdc8
      if (!m_shouldBlockThirdPartyStorage)
          return emptyString();
      RegistrableDomain domain(firstPartyForCookies());
+diff --git a/Source/WebCore/platform/network/ResourceResponseBase.cpp b/Source/WebCore/platform/network/ResourceResponseBase.cpp
+index 6eeab98f87fa7b569b39ba3bbea6fea281ebb972..d1f2d0eaadd7701b51357c162a9709a312d4d7d5 100644
+--- a/Source/WebCore/platform/network/ResourceResponseBase.cpp
++++ b/Source/WebCore/platform/network/ResourceResponseBase.cpp
+@@ -87,6 +87,9 @@ ResourceResponseBase::ResourceResponseBase(std::optional<ResourceResponseData>&&
+     , m_wasPrivateRelayed(data ? data->wasPrivateRelayed : WasPrivateRelayed::No)
+     , m_proxyName(data ? WTF::move(data->proxyName) : String { })
+     , m_isRedirected(data ? data->isRedirected : false)
++#if USE(SUMMIT)
++    , m_hasContentScriptHostGrant(data && data->hasContentScriptHostGrant)
++#endif
+     , m_isRangeRequested(data ? data->isRangeRequested : false)
+     , m_requestIncludesCredentials(data ? data->requestIncludesCredentials : IncludesCredentials::Yes)
+     , m_tainting(data ? data->tainting : Tainting::Basic)
+@@ -114,6 +117,9 @@ ResourceResponseData ResourceResponseData::isolatedCopy() const
+     result.type = type;
+     result.tainting = tainting;
+     result.isRedirected = isRedirected;
++#if USE(SUMMIT)
++    result.hasContentScriptHostGrant = hasContentScriptHostGrant;
++#endif
+     result.usedLegacyTLS = usedLegacyTLS;
+     result.wasPrivateRelayed = wasPrivateRelayed;
+     result.proxyName = proxyName.isolatedCopy();
+@@ -143,6 +149,9 @@ ResourceResponseData ResourceResponseBase::crossThreadData() const
+     data.type = m_type;
+     data.tainting = m_tainting;
+     data.isRedirected = m_isRedirected;
++#if USE(SUMMIT)
++    data.hasContentScriptHostGrant = m_hasContentScriptHostGrant;
++#endif
+     data.usedLegacyTLS = m_usedLegacyTLS;
+     data.wasPrivateRelayed = m_wasPrivateRelayed;
+     data.proxyName = m_proxyName.isolatedCopy();
+@@ -177,6 +186,9 @@ ResourceResponse ResourceResponseBase::fromCrossThreadData(CrossThreadData&& dat
+     response.m_type = data.type;
+     response.m_tainting = data.tainting;
+     response.m_isRedirected = data.isRedirected;
++#if USE(SUMMIT)
++    response.m_hasContentScriptHostGrant = data.hasContentScriptHostGrant;
++#endif
+     response.m_usedLegacyTLS =  data.usedLegacyTLS;
+     response.m_wasPrivateRelayed = data.wasPrivateRelayed;
+     response.m_proxyName = WTF::move(data.proxyName);
+@@ -944,6 +956,9 @@ std::optional<ResourceResponseData> ResourceResponseBase::getResponseData() cons
+         std::optional<CertificateInfo> { m_certificateInfo },
+         m_ipAddressSpace,
+         m_requestIncludesCredentials
++#if USE(SUMMIT)
++        , m_hasContentScriptHostGrant
++#endif
+     } };
+ }
+ 
+diff --git a/Source/WebCore/platform/network/ResourceResponseBase.h b/Source/WebCore/platform/network/ResourceResponseBase.h
+index 4a7c1864234f3b4ac29941eaaa3f7bf3fa4276ae..abb75345bcbec1f3964ea0be3319b501b044d9c6 100644
+--- a/Source/WebCore/platform/network/ResourceResponseBase.h
++++ b/Source/WebCore/platform/network/ResourceResponseBase.h
+@@ -219,6 +219,10 @@ public:
+ 
+     void setRedirected(bool isRedirected) { m_isRedirected = isRedirected; }
+     bool isRedirected() const { return m_isRedirected; }
++#if USE(SUMMIT)
++    bool hasContentScriptHostGrant() const { return m_hasContentScriptHostGrant; }
++    void setHasContentScriptHostGrant(bool value) { m_hasContentScriptHostGrant = value; }
++#endif
+ 
+     void setTainting(Tainting tainting) { m_tainting = tainting; }
+     Tainting tainting() const { return m_tainting; }
+@@ -306,6 +310,9 @@ private:
+     mutable bool m_haveParsedLastModifiedHeader : 1 { false };
+     mutable bool m_haveParsedContentRangeHeader : 1 { false };
+     bool m_isRedirected : 1 { false };
++#if USE(SUMMIT)
++    bool m_hasContentScriptHostGrant : 1 { false };
++#endif
+     bool m_isRangeRequested : 1 { false };
+     IncludesCredentials m_requestIncludesCredentials : 1 { IncludesCredentials::Yes };
+ 
+@@ -322,7 +329,11 @@ struct ResourceResponseData {
+     ResourceResponseData() = default;
+     ResourceResponseData(ResourceResponseData&&) = default;
+     ResourceResponseData& operator=(ResourceResponseData&&) = default;
+-    ResourceResponseData(URL&& url, String&& mimeType, long long expectedContentLength, String&& textEncodingName, int httpStatusCode, String&& httpStatusText, String&& httpVersion, HTTPHeaderMap&& httpHeaderFields, std::optional<NetworkLoadMetrics>&& networkLoadMetrics, ResourceResponseSource source, ResourceResponseBaseType type, ResourceResponseBaseTainting tainting, bool isRedirected, UsedLegacyTLS usedLegacyTLS, WasPrivateRelayed wasPrivateRelayed, String&& proxyName, bool isRangeRequested, std::optional<CertificateInfo>&& certificateInfo, IPAddressSpace ipAddressSpace, IncludesCredentials requestIncludesCredentials)
++    ResourceResponseData(URL&& url, String&& mimeType, long long expectedContentLength, String&& textEncodingName, int httpStatusCode, String&& httpStatusText, String&& httpVersion, HTTPHeaderMap&& httpHeaderFields, std::optional<NetworkLoadMetrics>&& networkLoadMetrics, ResourceResponseSource source, ResourceResponseBaseType type, ResourceResponseBaseTainting tainting, bool isRedirected, UsedLegacyTLS usedLegacyTLS, WasPrivateRelayed wasPrivateRelayed, String&& proxyName, bool isRangeRequested, std::optional<CertificateInfo>&& certificateInfo, IPAddressSpace ipAddressSpace, IncludesCredentials requestIncludesCredentials
++#if USE(SUMMIT)
++        , bool hasContentScriptHostGrant = false
++#endif
++    )
+         : url(WTF::move(url))
+         , mimeType(WTF::move(mimeType))
+         , expectedContentLength(expectedContentLength)
+@@ -343,6 +354,9 @@ struct ResourceResponseData {
+         , certificateInfo(WTF::move(certificateInfo))
+         , ipAddressSpace(ipAddressSpace)
+         , requestIncludesCredentials(requestIncludesCredentials)
++#if USE(SUMMIT)
++        , hasContentScriptHostGrant(hasContentScriptHostGrant)
++#endif
+     {
+     }
+ 
+@@ -368,6 +382,9 @@ struct ResourceResponseData {
+     std::optional<CertificateInfo> certificateInfo;
+     IPAddressSpace ipAddressSpace;
+     IncludesCredentials requestIncludesCredentials { IncludesCredentials::Yes };
++#if USE(SUMMIT)
++    bool hasContentScriptHostGrant { false };
++#endif
+ };
+ 
+ } // namespace WebCore
 diff --git a/Source/WebCore/platform/network/SynchronousLoaderClient.cpp b/Source/WebCore/platform/network/SynchronousLoaderClient.cpp
 index aa3952aea18e5266f91dcc2c2bbf1ca3ccce3fa5..c9d016555031bc07c12351b5afb86f72491bc6e9 100644
 --- a/Source/WebCore/platform/network/SynchronousLoaderClient.cpp
@@ -133556,7 +133758,7 @@ index 2558ffa7baa2a03b6af5100120ef438521bfcce9..696137f6e3886a4c5a1410c95818e8b0
      WeakPtr<NetworkLoadClient> m_client;
      const NetworkLoadParameters m_parameters;
 diff --git a/Source/WebKit/NetworkProcess/NetworkLoadChecker.cpp b/Source/WebKit/NetworkProcess/NetworkLoadChecker.cpp
-index af6dd37145157bd0e29f5868b919b4bf4e0f6f84..cb843b18a24a23d061d914eb8daf49c2cda2eaa2 100644
+index af6dd37145157bd0e29f5868b919b4bf4e0f6f84..144c2435a5adedbe6b427e18743214f0309861a9 100644
 --- a/Source/WebKit/NetworkProcess/NetworkLoadChecker.cpp
 +++ b/Source/WebKit/NetworkProcess/NetworkLoadChecker.cpp
 @@ -220,6 +220,12 @@ ResourceError NetworkLoadChecker::validateResponse(const ResourceRequest& reques
@@ -133572,7 +133774,23 @@ index af6dd37145157bd0e29f5868b919b4bf4e0f6f84..cb843b18a24a23d061d914eb8daf49c2
      auto scope = makeScopeExit([this, protectedThis = Ref { *this }, &response] {
          if (!checkTAO(response)) {
              if (auto metrics = response.takeNetworkLoadMetrics()) {
-@@ -255,6 +261,17 @@ ResourceError NetworkLoadChecker::validateResponse(const ResourceRequest& reques
+@@ -243,6 +249,15 @@ ResourceError NetworkLoadChecker::validateResponse(const ResourceRequest& reques
+         return { };
+     }
+ 
++#if ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT)
++    if (m_contentScriptHadUngrantedHop) {
++        ASSERT(m_options.mode == FetchOptions::Mode::NoCors);
++        if (auto error = performCORPCheck(m_crossOriginEmbedderPolicy, m_documentIsolationPolicy, *protect(origin()), request.url(), response, ForNavigation::No, RefPtr { m_networkResourceLoader.get() }.get(), originAccessPatterns()))
++            return WTF::move(*error);
++        response.setTainting(ResourceResponse::Tainting::Opaque);
++        return { };
++    }
++#endif
+     if (m_options.mode == FetchOptions::Mode::Navigate || m_isSameOriginRequest) {
+         if (m_parentOrigin && m_options.mode == FetchOptions::Mode::Navigate) {
+             if (auto error = performCORPCheck(m_parentCrossOriginEmbedderPolicy, { }, *m_parentOrigin, m_url, response, ForNavigation::Yes, RefPtr { m_networkResourceLoader }.get(), originAccessPatterns()))
+@@ -255,6 +270,17 @@ ResourceError NetworkLoadChecker::validateResponse(const ResourceRequest& reques
      if (request.hasHTTPHeaderField(HTTPHeaderName::Range))
          response.setAsRangeRequested();
  
@@ -133590,7 +133808,7 @@ index af6dd37145157bd0e29f5868b919b4bf4e0f6f84..cb843b18a24a23d061d914eb8daf49c2
      if (m_options.mode == FetchOptions::Mode::NoCors) {
          if (auto error = performCORPCheck(m_crossOriginEmbedderPolicy, m_documentIsolationPolicy, *protect(origin()), m_url, response, ForNavigation::No, RefPtr { m_networkResourceLoader.get() }.get(), originAccessPatterns()))
              return WTF::move(*error);
-@@ -299,6 +316,12 @@ bool NetworkLoadChecker::checkTAO(const ResourceResponse& response)
+@@ -299,6 +325,12 @@ bool NetworkLoadChecker::checkTAO(const ResourceResponse& response)
          return false;
      }
  
@@ -133603,7 +133821,7 @@ index af6dd37145157bd0e29f5868b919b4bf4e0f6f84..cb843b18a24a23d061d914eb8daf49c2
      m_timingAllowFailedFlag = response.tainting() != ResourceResponse::Tainting::Basic;
      return !m_timingAllowFailedFlag;
  }
-@@ -324,6 +347,10 @@ auto NetworkLoadChecker::accessControlErrorForValidationHandler(String&& message
+@@ -324,6 +356,10 @@ auto NetworkLoadChecker::accessControlErrorForValidationHandler(String&& message
  void NetworkLoadChecker::checkRequest(ResourceRequest&& request, ContentSecurityPolicyClient* client, ValidationHandler&& handler)
  {
      ResourceRequest originalRequest = request;
@@ -133614,7 +133832,7 @@ index af6dd37145157bd0e29f5868b919b4bf4e0f6f84..cb843b18a24a23d061d914eb8daf49c2
  
      if (CheckedPtr contentSecurityPolicy = this->contentSecurityPolicy()) {
          if (this->isRedirected()) {
-@@ -469,6 +496,22 @@ void NetworkLoadChecker::continueCheckingRequestOrDoSyntheticRedirect(ResourceRe
+@@ -469,6 +505,23 @@ void NetworkLoadChecker::continueCheckingRequestOrDoSyntheticRedirect(ResourceRe
          handler(RedirectionTriplet { WTF::move(originalRequest), WTF::move(currentRequest), WTF::move(redirectResponse) });
          return;
      }
@@ -133629,6 +133847,7 @@ index af6dd37145157bd0e29f5868b919b4bf4e0f6f84..cb843b18a24a23d061d914eb8daf49c2
 +                return handler(checker->accessControlErrorForValidationHandler("The extension does not have host access for this request."_s));
 +            checker->m_checkedContentScriptURL = request.url();
 +            checker->m_contentScriptTargetGranted = *targetGranted;
++            checker->m_contentScriptHadUngrantedHop |= !*targetGranted;
 +            checker->continueCheckingRequest(WTF::move(request), WTF::move(handler));
 +        });
 +        return;
@@ -133637,7 +133856,7 @@ index af6dd37145157bd0e29f5868b919b4bf4e0f6f84..cb843b18a24a23d061d914eb8daf49c2
      this->continueCheckingRequest(WTF::move(currentRequest), WTF::move(handler));
  }
  
-@@ -523,6 +566,13 @@ bool NetworkLoadChecker::isAllowedByContentSecurityPolicy(const ResourceRequest&
+@@ -523,6 +576,13 @@ bool NetworkLoadChecker::isAllowedByContentSecurityPolicy(const ResourceRequest&
      return true;
  }
  
@@ -133651,7 +133870,7 @@ index af6dd37145157bd0e29f5868b919b4bf4e0f6f84..cb843b18a24a23d061d914eb8daf49c2
  void NetworkLoadChecker::continueCheckingRequest(ResourceRequest&& request, ValidationHandler&& handler)
  {
      if (m_options.credentials == FetchOptions::Credentials::SameOrigin)
-@@ -533,6 +583,28 @@ void NetworkLoadChecker::continueCheckingRequest(ResourceRequest&& request, Vali
+@@ -533,6 +593,28 @@ void NetworkLoadChecker::continueCheckingRequest(ResourceRequest&& request, Vali
      if (!crossOriginEmbedderPolicyAllowsCredentials())
          request.setAllowCookies(false);
  
@@ -133681,20 +133900,21 @@ index af6dd37145157bd0e29f5868b919b4bf4e0f6f84..cb843b18a24a23d061d914eb8daf49c2
          handler(WTF::move(request));
          return;
 diff --git a/Source/WebKit/NetworkProcess/NetworkLoadChecker.h b/Source/WebKit/NetworkProcess/NetworkLoadChecker.h
-index b38056c7906ba8b93b4256532b88595d73ba2840..2f5ed4db96b0ed6e26073838e33cc853ff0c34da 100644
+index b38056c7906ba8b93b4256532b88595d73ba2840..b4ad917319b6452409826512f9d4cdb9ef95c858 100644
 --- a/Source/WebKit/NetworkProcess/NetworkLoadChecker.h
 +++ b/Source/WebKit/NetworkProcess/NetworkLoadChecker.h
-@@ -94,6 +94,9 @@ public:
+@@ -94,6 +94,10 @@ public:
      using RedirectionValidationHandler = CompletionHandler<void(RedirectionRequestOrError&&)>;
      void checkRedirection(WebCore::ResourceRequest&& request, WebCore::ResourceRequest&& redirectRequest, WebCore::ResourceResponse&& redirectResponse, WebCore::ContentSecurityPolicyClient*, RedirectionValidationHandler&&);
  
 +#if ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT)
 +    bool matchesCheckedContentScriptURL(const URL&) const;
++    bool contentScriptTargetGranted() const { return m_contentScriptTargetGranted; }
 +#endif
      WebCore::ResourceError validateResponse(const WebCore::ResourceRequest&, WebCore::ResourceResponse&);
  
      void setCSPResponseHeaders(WebCore::ContentSecurityPolicyResponseHeaders&& headers) { m_cspResponseHeaders = WTF::move(headers); }
-@@ -193,6 +196,11 @@ private:
+@@ -193,6 +197,12 @@ private:
  #endif
  
      RefPtr<NetworkCORSPreflightChecker> m_corsPreflightChecker;
@@ -133702,6 +133922,7 @@ index b38056c7906ba8b93b4256532b88595d73ba2840..2f5ed4db96b0ed6e26073838e33cc853
 +    URL m_checkedContentScriptURL;
 +    bool m_contentScriptTargetGranted { false };
 +    bool m_contentScriptCrossedOrigin { false };
++    bool m_contentScriptHadUngrantedHop { false };
 +#endif
      bool m_isSameOriginRequest { true };
      bool m_isSimpleRequest { true };
@@ -134254,7 +134475,7 @@ index 8a50b9ac5b6818e7f28077c802237048ef5d0ff7..f50e91d5d7e07b3d27b6c5e719978f12
  
      bool linkPreconnectEarlyHintsEnabled;
 diff --git a/Source/WebKit/NetworkProcess/NetworkResourceLoader.cpp b/Source/WebKit/NetworkProcess/NetworkResourceLoader.cpp
-index b279f06b03f46f79149ff2978d3f09681f91098a..c0665f36a7e0c76cf33956e84541df20132c9a96 100644
+index b279f06b03f46f79149ff2978d3f09681f91098a..e11e302c54a8c86b1ebfa8615aa4c5338327389c 100644
 --- a/Source/WebKit/NetworkProcess/NetworkResourceLoader.cpp
 +++ b/Source/WebKit/NetworkProcess/NetworkResourceLoader.cpp
 @@ -26,6 +26,7 @@
@@ -134862,7 +135083,7 @@ index b279f06b03f46f79149ff2978d3f09681f91098a..c0665f36a7e0c76cf33956e84541df20
          m_resourceLoadID,
          m_parameters.webFrameID,
          m_parameters.parentFrameID,
-@@ -689,10 +1042,63 @@ ResourceLoadInfo NetworkResourceLoader::resourceLoadInfo()
+@@ -689,9 +1042,62 @@ ResourceLoadInfo NetworkResourceLoader::resourceLoadInfo()
          originalRequest().httpMethod(),
          WallTime::now(),
          loadedFromCache(m_response),
@@ -134874,8 +135095,8 @@ index b279f06b03f46f79149ff2978d3f09681f91098a..c0665f36a7e0c76cf33956e84541df20
 +        fillWebRequestDetailsHaiku(info);
 +#endif
 +    return info;
- }
- 
++}
++
 +#if ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
 +void NetworkResourceLoader::fillWebRequestDetailsHaiku(ResourceLoadInfo& info) const
 +{
@@ -134921,12 +135142,11 @@ index b279f06b03f46f79149ff2978d3f09681f91098a..c0665f36a7e0c76cf33956e84541df20
 +    if (RefPtr body = originalRequest().httpBody())
 +        info.requestSize = body->lengthInBytes();
 +    info.responseSize = m_numBytesReceived;
-+}
+ }
 +#endif
-+
+ 
  void NetworkResourceLoader::cleanup(LoadResult result)
  {
-     RELEASE_ASSERT(RunLoop::isMain());
 @@ -1079,6 +1485,67 @@ void NetworkResourceLoader::checkLocalNetworkAccess(const ResourceRequest& reque
      });
  }
@@ -135099,7 +135319,7 @@ index b279f06b03f46f79149ff2978d3f09681f91098a..c0665f36a7e0c76cf33956e84541df20
  
      auto isFetchOrXHR = [] (const ResourceLoadInfo& info) {
          return info.type == ResourceLoadInfo::Type::Fetch
-@@ -1520,6 +2068,22 @@ void NetworkResourceLoader::didReceiveResponse(ResourceResponse&& receivedRespon
+@@ -1520,6 +2068,23 @@ void NetworkResourceLoader::didReceiveResponse(ResourceResponse&& receivedRespon
              });
              return completionHandler(PolicyAction::Ignore);
          }
@@ -135114,6 +135334,7 @@ index b279f06b03f46f79149ff2978d3f09681f91098a..c0665f36a7e0c76cf33956e84541df20
 +                    return completionHandler(PolicyAction::Ignore);
 +                if (!targetGranted || (!*targetGranted && protectedThis->m_response.tainting() != ResourceResponse::Tainting::Opaque))
 +                    return protectedThis->rejectContentScriptResponse(WTF::move(completionHandler));
++                protectedThis->m_response.setHasContentScriptHostGrant(*targetGranted && protectedThis->m_response.tainting() == ResourceResponse::Tainting::Basic);
 +                protectedThis->continueDidReceiveResponseAfterLocalNetworkAccessCheck(privateRelayed, WTF::move(resourceLoadInfo), WTF::move(completionHandler));
 +            });
 +            return;
@@ -135122,7 +135343,7 @@ index b279f06b03f46f79149ff2978d3f09681f91098a..c0665f36a7e0c76cf33956e84541df20
          continueDidReceiveResponseAfterLocalNetworkAccessCheck(privateRelayed, WTF::move(resourceLoadInfo), WTF::move(completionHandler));
      });
  }
-@@ -1792,6 +2356,14 @@ void NetworkResourceLoader::didReceiveBuffer(const WebCore::FragmentedSharedBuff
+@@ -1792,6 +2357,14 @@ void NetworkResourceLoader::didReceiveBuffer(const WebCore::FragmentedSharedBuff
          else
              m_bufferedDataForCache.reset();
      }
@@ -135137,7 +135358,7 @@ index b279f06b03f46f79149ff2978d3f09681f91098a..c0665f36a7e0c76cf33956e84541df20
      if (isCrossOriginPrefetch())
          return;
  
-@@ -1812,6 +2384,14 @@ void NetworkResourceLoader::didFinishLoading(const NetworkLoadMetrics& originalN
+@@ -1812,6 +2385,14 @@ void NetworkResourceLoader::didFinishLoading(const NetworkLoadMetrics& originalN
      }
  #endif
  
@@ -135152,7 +135373,7 @@ index b279f06b03f46f79149ff2978d3f09681f91098a..c0665f36a7e0c76cf33956e84541df20
      // https://fetch.spec.whatwg.org/#navigation-tao-check
      std::optional<NetworkLoadMetrics> navigationMetrics;
      if (parameters().options.mode == FetchOptions::Mode::Navigate && originalNetworkLoadMetrics.hasCrossOriginRedirect
-@@ -1903,6 +2483,10 @@ void NetworkResourceLoader::didFailLoading(const ResourceError& error)
+@@ -1903,6 +2484,10 @@ void NetworkResourceLoader::didFailLoading(const ResourceError& error)
      }
  #endif
  
@@ -135163,7 +135384,7 @@ index b279f06b03f46f79149ff2978d3f09681f91098a..c0665f36a7e0c76cf33956e84541df20
      bool wasServiceWorkerLoad = false;
      wasServiceWorkerLoad = !!m_serviceWorkerFetchTask;
      LOADER_RELEASE_LOG_ERROR("didFailLoading: (wasServiceWorkerLoad=%d, isTimeout=%d, isCancellation=%d, isAccessControl=%d, errorCode=%d)", wasServiceWorkerLoad, error.isTimeout(), error.isCancellation(), error.isAccessControl(), error.errorCode());
-@@ -1915,6 +2499,12 @@ void NetworkResourceLoader::didFailLoading(const ResourceError& error)
+@@ -1915,6 +2500,12 @@ void NetworkResourceLoader::didFailLoading(const ResourceError& error)
      ASSERT(!error.isNull());
  
      m_cacheEntryForValidation = nullptr;
@@ -135176,7 +135397,7 @@ index b279f06b03f46f79149ff2978d3f09681f91098a..c0665f36a7e0c76cf33956e84541df20
      m_requestForCacheEntryValidation = { };
  
      if (isSynchronous()) {
-@@ -1952,6 +2542,48 @@ void NetworkResourceLoader::didReceiveChallenge(const AuthenticationChallenge& c
+@@ -1952,6 +2543,48 @@ void NetworkResourceLoader::didReceiveChallenge(const AuthenticationChallenge& c
          protect(NetworkProcess::singleton())->parentProcessConnection()->send(Messages::NetworkProcessProxy::ResourceLoadDidReceiveChallenge(webPageProxyID(), resourceLoadInfo(), challenge), 0);
  }
  
@@ -135225,7 +135446,7 @@ index b279f06b03f46f79149ff2978d3f09681f91098a..c0665f36a7e0c76cf33956e84541df20
  std::optional<Seconds> NetworkResourceLoader::validateCacheEntryForMaxAgeCapValidation(const ResourceRequest& request, const ResourceRequest& redirectRequest, const ResourceResponse& redirectResponse)
  {
      bool existingCacheEntryMatchesNewResponse = false;
-@@ -1986,6 +2618,9 @@ void NetworkResourceLoader::willSendRedirectedRequestInternal(ResourceRequest&&
+@@ -1986,6 +2619,9 @@ void NetworkResourceLoader::willSendRedirectedRequestInternal(ResourceRequest&&
  {
      LOADER_RELEASE_LOG("willSendRedirectedRequest:");
      ++m_redirectCount;
@@ -135235,7 +135456,7 @@ index b279f06b03f46f79149ff2978d3f09681f91098a..c0665f36a7e0c76cf33956e84541df20
      m_redirectResponse = redirectResponse;
      if (!m_firstResponseURL.isValid())
          m_firstResponseURL = redirectResponse.url();
-@@ -2011,7 +2646,11 @@ void NetworkResourceLoader::continueWillSendRedirectedRequestAfterContentFilteri
+@@ -2011,7 +2647,11 @@ void NetworkResourceLoader::continueWillSendRedirectedRequestAfterContentFilteri
  {
      // A redirect never reaches didReceiveResponse, so this hop needs its own check, judged against the
      // connection that served the 302 rather than the one the request started on.
@@ -135248,7 +135469,18 @@ index b279f06b03f46f79149ff2978d3f09681f91098a..c0665f36a7e0c76cf33956e84541df20
          if (localNetworkAccessError) {
              LOADER_RELEASE_LOG_ERROR("willSendRedirectedRequest: Blocked by Local Network Access check");
              didFailLoading(*localNetworkAccessError);
-@@ -2128,6 +2767,20 @@ void NetworkResourceLoader::continueWillSendRedirectedRequest(ResourceRequest&&
+@@ -2102,6 +2742,10 @@ void NetworkResourceLoader::continueWillSendRedirectedRequestAfterLocalNetworkAc
+             return;
+         }
+ 
++#if ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT)
++        if (m_parameters.contentScriptRequestWorld && m_networkLoadChecker->contentScriptTargetGranted() && result->redirectResponse.tainting() == ResourceResponse::Tainting::Basic)
++            result->redirectResponse.setHasContentScriptHostGrant(true);
++#endif
+         m_shouldRestartLoad = storedCredentialsPolicy != m_networkLoadChecker->storedCredentialsPolicy();
+         this->continueWillSendRedirectedRequest(WTF::move(result->request), WTF::move(result->redirectRequest), WTF::move(result->redirectResponse), WTF::move(privateClickMeasurementAttributionTriggerData), WTF::move(completionHandler));
+     };
+@@ -2128,6 +2772,20 @@ void NetworkResourceLoader::continueWillSendRedirectedRequest(ResourceRequest&&
          return;
      }
  
@@ -135269,7 +135501,7 @@ index b279f06b03f46f79149ff2978d3f09681f91098a..c0665f36a7e0c76cf33956e84541df20
      // We send the request body separately because the ResourceRequest body normally does not get encoded when sent over IPC, as an optimization.
      // However, we really need the body here because a redirect cross-site may cause a process-swap and the request to start again in a new WebContent process.
      sendWithAsyncReply(Messages::WebResourceLoader::WillSendRequest(redirectRequest, IPC::FormDataReference { redirectRequest.httpBody() }, sanitizeResponseIfPossible(WTF::move(redirectResponse), ResourceResponse::SanitizationType::Redirection)), [weakThis = WeakPtr { *this }, completionHandler = WTF::move(completionHandler), firstPartyForCookiesFromRedirectRequest = redirectRequest.firstPartyForCookies()] (ResourceRequest&& newRequest, bool isAllowedToAskUserForCredentials) mutable {
-@@ -2135,6 +2788,9 @@ void NetworkResourceLoader::continueWillSendRedirectedRequest(ResourceRequest&&
+@@ -2135,6 +2793,9 @@ void NetworkResourceLoader::continueWillSendRedirectedRequest(ResourceRequest&&
          if (!protectedThis)
              return completionHandler({ });
  
@@ -135279,7 +135511,7 @@ index b279f06b03f46f79149ff2978d3f09681f91098a..c0665f36a7e0c76cf33956e84541df20
          Ref connection = protectedThis->m_connection;
          if (!connection->connection().isValid())
              return completionHandler({ });
-@@ -2153,6 +2809,20 @@ void NetworkResourceLoader::continueWillSendRedirectedRequest(ResourceRequest&&
+@@ -2153,6 +2814,20 @@ void NetworkResourceLoader::continueWillSendRedirectedRequest(ResourceRequest&&
      });
  }
  
@@ -135300,7 +135532,7 @@ index b279f06b03f46f79149ff2978d3f09681f91098a..c0665f36a7e0c76cf33956e84541df20
  void NetworkResourceLoader::didFinishWithRedirectResponse(WebCore::ResourceRequest&& request, WebCore::ResourceRequest&& redirectRequest, ResourceResponse&& redirectResponse)
  {
      LOADER_RELEASE_LOG("didFinishWithRedirectResponse:");
-@@ -2204,6 +2874,15 @@ void NetworkResourceLoader::restartNetworkLoad(WebCore::ResourceRequest&& newReq
+@@ -2204,6 +2879,15 @@ void NetworkResourceLoader::restartNetworkLoad(WebCore::ResourceRequest&& newReq
  
      completionHandler({ });
  
@@ -135316,7 +135548,7 @@ index b279f06b03f46f79149ff2978d3f09681f91098a..c0665f36a7e0c76cf33956e84541df20
      if (!newRequest.isEmpty())
          startNetworkLoad(WTF::move(newRequest), FirstLoad::No);
  }
-@@ -2218,6 +2897,12 @@ NODELETE static bool shouldTryToMatchRegistrationOnRedirection(const FetchOption
+@@ -2218,6 +2902,18 @@ NODELETE static bool shouldTryToMatchRegistrationOnRedirection(const FetchOption
  void NetworkResourceLoader::continueWillSendRequest(ResourceRequest&& newRequest, bool isAllowedToAskUserForCredentials, CompletionHandler<void(WebCore::ResourceRequest&&)>&& completionHandler)
  {
      LOADER_RELEASE_LOG("continueWillSendRequest: (isAllowedToAskUserForCredentials=%d)", isAllowedToAskUserForCredentials);
@@ -135325,11 +135557,17 @@ index b279f06b03f46f79149ff2978d3f09681f91098a..c0665f36a7e0c76cf33956e84541df20
 +        didFailLoading(ResourceError { errorDomainWebKitInternal, 0, newRequest.url(), "The extension redirect destination changed."_s, ResourceError::Type::AccessControl });
 +        return completionHandler({ });
 +    }
++    if (m_parameters.contentScriptRequestWorld && m_networkLoadChecker->contentScriptTargetGranted()) {
++        newRequest.clearHTTPOrigin();
++        newRequest.clearHTTPReferrer();
++        if (m_networkLoadChecker->storedCredentialsPolicy() == StoredCredentialsPolicy::DoNotUse)
++            newRequest.setAllowCookies(false);
++    }
 +#endif
  
      // If there is a match in the network cache, we need to reuse the original cache policy and partition.
      // This must happen before any branch below that may store a redirect in the disk cache, otherwise a
-@@ -2297,6 +2982,18 @@ void NetworkResourceLoader::continueWillSendRequest(ResourceRequest&& newRequest
+@@ -2297,6 +2993,18 @@ void NetworkResourceLoader::continueWillSendRequest(ResourceRequest&& newRequest
          LOG(NetworkCache, "(NetworkProcess) Retrieving cached redirect");
          LOADER_RELEASE_LOG("continueWillSendRequest: m_isWaitingContinueWillSendRequestForCachedRedirect was set");
  
@@ -135348,7 +135586,7 @@ index b279f06b03f46f79149ff2978d3f09681f91098a..c0665f36a7e0c76cf33956e84541df20
          if (canUseCachedRedirect(newRequest))
              retrieveCacheEntry(newRequest);
          else
-@@ -2307,6 +3004,27 @@ void NetworkResourceLoader::continueWillSendRequest(ResourceRequest&& newRequest
+@@ -2307,6 +3015,27 @@ void NetworkResourceLoader::continueWillSendRequest(ResourceRequest&& newRequest
      if (m_networkLoad) {
          LOADER_RELEASE_LOG("continueWillSendRequest: Telling NetworkLoad to proceed with the redirect");
  
@@ -135376,7 +135614,7 @@ index b279f06b03f46f79149ff2978d3f09681f91098a..c0665f36a7e0c76cf33956e84541df20
          if (shouldSendResourceLoadMessages() && !newRequest.isNull())
              protect(NetworkProcess::singleton())->parentProcessConnection()->send(Messages::NetworkProcessProxy::ResourceLoadDidPerformHTTPRedirection(webPageProxyID(), resourceLoadInfo(), m_redirectResponse, newRequest), 0);
  
-@@ -2470,6 +3188,12 @@ void NetworkResourceLoader::sendBuffer(const FragmentedSharedBuffer& buffer)
+@@ -2470,6 +3199,12 @@ void NetworkResourceLoader::sendBuffer(const FragmentedSharedBuffer& buffer)
  
  void NetworkResourceLoader::tryStoreAsCacheEntry()
  {
@@ -135389,7 +135627,7 @@ index b279f06b03f46f79149ff2978d3f09681f91098a..c0665f36a7e0c76cf33956e84541df20
      if (!canUseCache(m_networkLoad->currentRequest())) {
          LOADER_RELEASE_LOG("tryStoreAsCacheEntry: Not storing cache entry because request is not eligible");
          return;
-@@ -2480,6 +3204,10 @@ void NetworkResourceLoader::tryStoreAsCacheEntry()
+@@ -2480,6 +3215,10 @@ void NetworkResourceLoader::tryStoreAsCacheEntry()
      }
  
      if (isCrossOriginPrefetch()) {
@@ -135400,7 +135638,7 @@ index b279f06b03f46f79149ff2978d3f09681f91098a..c0665f36a7e0c76cf33956e84541df20
          if (CheckedPtr session = protect(NetworkProcess::singleton())->networkSession(sessionID())) {
              LOADER_RELEASE_LOG("tryStoreAsCacheEntry: Storing entry in prefetch cache");
              session->prefetchCache().store(m_networkLoad->currentRequest().url(), WTF::move(m_response), m_privateRelayed, m_bufferedDataForCache.takeBuffer());
-@@ -2557,6 +3285,10 @@ void NetworkResourceLoader::didRetrieveCacheEntry(std::unique_ptr<NetworkCache::
+@@ -2557,6 +3296,10 @@ void NetworkResourceLoader::didRetrieveCacheEntry(std::unique_ptr<NetworkCache::
  {
      LOADER_RELEASE_LOG("didRetrieveCacheEntry:");
      auto response = entry->response();
@@ -135411,7 +135649,7 @@ index b279f06b03f46f79149ff2978d3f09681f91098a..c0665f36a7e0c76cf33956e84541df20
  
      // A cached response still carries Use-As-Dictionary, and re-fetching a dictionary is how a page
      // renews its registration, so a cache hit has to register it just as a network response does.
-@@ -2589,6 +3321,11 @@ void NetworkResourceLoader::didRetrieveCacheEntry(std::unique_ptr<NetworkCache::
+@@ -2589,6 +3332,11 @@ void NetworkResourceLoader::didRetrieveCacheEntry(std::unique_ptr<NetworkCache::
  void NetworkResourceLoader::continueDidRetrieveCacheEntryAfterLocalNetworkAccessCheck(std::unique_ptr<NetworkCache::Entry> entry)
  {
      auto response = entry->response();
@@ -135423,7 +135661,7 @@ index b279f06b03f46f79149ff2978d3f09681f91098a..c0665f36a7e0c76cf33956e84541df20
      recordLocalNetworkAccessFrame(protect(connectionToWebProcess()), response);
      if (!m_firstResponseURL.isValid())
          m_firstResponseURL = response.url();
-@@ -2650,8 +3387,17 @@ void NetworkResourceLoader::sendResultForCacheEntry(std::unique_ptr<NetworkCache
+@@ -2650,8 +3398,17 @@ void NetworkResourceLoader::sendResultForCacheEntry(std::unique_ptr<NetworkCache
          metrics.responseBodyDecodedSize = 0;
          send(Messages::WebResourceLoader::DidFinishResourceLoad(WTF::move(metrics)));
  
@@ -157071,7 +157309,7 @@ index 211e5b9321956c771c9367fbf47c6fbb6fc1ff65..f42738837518b43cd4a90cc5731953b1
  using WebCore::OwnerPermissionsPolicyData::PolicyDirective = HashMap<WebCore::PermissionsPolicy::Feature, WebCore::Allowlist, IntHash<WebCore::PermissionsPolicy::Feature>>;
  
 diff --git a/Source/WebKit/Shared/WebCoreArgumentCodersNetwork.serialization.in b/Source/WebKit/Shared/WebCoreArgumentCodersNetwork.serialization.in
-index 8e30fd2089086e7e33ff5b1ba379605e7ca38857..193dee46028ee71c3bb748d070dc8e4712b026a2 100644
+index 8e30fd2089086e7e33ff5b1ba379605e7ca38857..e3982b77cc395b8b81f81b7266554d47d0b7dc92 100644
 --- a/Source/WebKit/Shared/WebCoreArgumentCodersNetwork.serialization.in
 +++ b/Source/WebKit/Shared/WebCoreArgumentCodersNetwork.serialization.in
 @@ -76,6 +76,24 @@ struct WebCore::Cookie {
@@ -157099,6 +157337,16 @@ index 8e30fd2089086e7e33ff5b1ba379605e7ca38857..193dee46028ee71c3bb748d070dc8e47
  [Nested, CustomHeader] struct WebCore::HTTPHeaderMap::CommonHeader {
      WebCore::HTTPHeaderName key;
      String value;
+@@ -228,6 +246,9 @@ class WebCore::ResourceResponse : WebCore::ResourceResponseBase {
+     std::optional<WebCore::CertificateInfo> certificateInfo;
+     WebCore::IPAddressSpace ipAddressSpace;
+     WebCore::IncludesCredentials requestIncludesCredentials;
++#if USE(SUMMIT)
++    bool hasContentScriptHostGrant;
++#endif
+ };
+ 
+ [CreateUsing=create] class WebCore::HTTPHeaderField {
 diff --git a/Source/WebKit/Shared/WebCoreFont.serialization.in b/Source/WebKit/Shared/WebCoreFont.serialization.in
 index 669645da76186b113e7697983f7f0b622194f0b0..1c6d4119d8e4d85e98d432665f4e876a780a0b51 100644
 --- a/Source/WebKit/Shared/WebCoreFont.serialization.in
