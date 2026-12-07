@@ -1,0 +1,7 @@
+{
+  "manifest_version": 2,
+  "name": "Summit per-window theme check",
+  "version": "1.0",
+  "permissions": ["theme"],
+  "background": { "scripts": ["background.js"] }
+}

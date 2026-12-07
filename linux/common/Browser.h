@@ -202,6 +202,7 @@ public:
 
     // Extensions (Extensions.h). The installed extensions changed (added,
     // loaded, removed); the actions of this window's shown tab changed.
+    virtual void setExtensionTheme(const ExtensionTheme&) = 0;
     virtual void extensionsChanged() { }
     virtual void extensionActionsChanged() { }
     // A message about adding or removing an extension ("" clears it).

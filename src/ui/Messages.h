@@ -167,6 +167,7 @@ constexpr uint32 kInspectExtension = 'exin';
 constexpr uint32 kExtensionSelected = 'exsl';
 constexpr uint32 kExtensionStoreInstall = 'exsi';
 constexpr uint32 kBrowseExtensionStore = 'exbs';
+constexpr uint32 kExtensionThemeChanged = 'exth';
 constexpr uint32 kExtensionsState = 'exst';
 constexpr uint32 kExtensionApprove = 'exap';
 constexpr uint32 kExtensionCancel = 'exca';

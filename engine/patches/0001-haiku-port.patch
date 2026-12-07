@@ -199490,10 +199490,10 @@ index 0000000000000000000000000000000000000000..677359f410ef335a7bd059a616d86a58
 +#endif // ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
 diff --git a/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextUIHaiku.cpp b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextUIHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..179d97a8298dfd308f955f604fbe9a50890b1fcb
+index 0000000000000000000000000000000000000000..b5c464673114bd63de6f57f81bb489f54002e4c5
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextUIHaiku.cpp
-@@ -0,0 +1,1043 @@
+@@ -0,0 +1,1139 @@
 +/* Copyright (C) 2026 Summit contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +// The browser's own parts that extensions reach, in the UI process:
@@ -199509,6 +199509,7 @@ index 0000000000000000000000000000000000000000..179d97a8298dfd308f955f604fbe9a50
 +
 +#if ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
 +
++#include "BrowserTabRegistryHaiku.h"
 +#include "SummitHaikuTypes.h"
 +#include "WebExtension.h"
 +#include "WebExtensionAction.h"
@@ -199521,6 +199522,8 @@ index 0000000000000000000000000000000000000000..179d97a8298dfd308f955f604fbe9a50
 +#include "WebExtensionWindow.h"
 +#include "WebPageProxy.h"
 +#include "WebKitContext.h"
++#include <WebCore/CSSPropertyParserConsumer+Color.h>
++#include <WebCore/Color.h>
 +#include <WebCore/GraphicsContext.h>
 +#include <WebCore/Icon.h>
 +#include <WebCore/ImageBuffer.h>
@@ -199566,25 +199569,35 @@ index 0000000000000000000000000000000000000000..179d97a8298dfd308f955f604fbe9a50
 +    return summitUIStatesHaiku().ensure(context.identifier().toUInt64(), [] { return SummitUIStateHaiku { }; }).iterator->value;
 +}
 +
-+// Firefox's theme: the browser's colours (theme.changed), and the theme an
-+// extension applied over them (theme.update, a static theme), with its owner.
-+struct SummitThemeHaiku {
-+    RefPtr<JSON::Object> browserColors;
-+    RefPtr<JSON::Object> extensionTheme;
++struct AppliedThemeHaiku {
++    RefPtr<JSON::Object> details;
 +    uint64_t owner { 0 };
 +};
 +
-+static SummitThemeHaiku& summitThemeHaiku()
++struct SummitThemeHaiku {
++    RefPtr<JSON::Object> browserColors;
++    AppliedThemeHaiku global;
++    // Native window IDs are shared by extensions in this controller.
++    HashMap<uint64_t, AppliedThemeHaiku> windows;
++};
++
++static SummitThemeHaiku& summitThemeHaiku(WebExtensionController& controller)
 +{
-+    static NeverDestroyed<SummitThemeHaiku> theme;
++    static NeverDestroyed<WeakHashMap<WebExtensionController, SummitThemeHaiku>> themes;
++    auto& theme = themes.get().ensure(controller, [] { return SummitThemeHaiku { }; }).iterator->value;
++    theme.windows.removeIf([&](auto& entry) { return !controller.nativeBrowserTabs()->window(entry.key); });
 +    return theme;
 +}
 +
-+static Ref<JSON::Object> currentThemeHaiku()
++static Ref<JSON::Object> currentThemeHaiku(const SummitThemeHaiku& theme, uint64_t window = 0)
 +{
-+    auto& theme = summitThemeHaiku();
-+    if (theme.extensionTheme)
-+        return *theme.extensionTheme;
++    if (window) {
++        auto it = theme.windows.find(window);
++        if (it != theme.windows.end())
++            return *it->value.details;
++    }
++    if (theme.global.details)
++        return *theme.global.details;
 +    Ref result = JSON::Object::create();
 +    result->setObject("colors"_s, theme.browserColors ? Ref { *theme.browserColors } : JSON::Object::create());
 +    result->setObject("images"_s, JSON::Object::create());
@@ -200096,7 +200109,7 @@ index 0000000000000000000000000000000000000000..179d97a8298dfd308f955f604fbe9a50
 +
 +// ---- theme ----
 +
-+static void sendExtensionUICommandHaiku(WebExtensionContext& context, const String& method, const JSON::Object& arguments, const String& apiName, SummitUICompletionHaiku&& completion)
++static void sendExtensionUICommandHaiku(WebExtensionContext& context, const String& method, const JSON::Object& arguments, const String& apiName, SummitUICompletionHaiku&& completion, WebExtensionWindow* window = nullptr)
 +{
 +    BMessage message(B_WEBKIT_BROWSER_COMMAND);
 +    if (message.AddUInt32("command", B_WEBKIT_BROWSER_EXTENSION_UI) != B_OK || message.AddString("method", makeUTF8CString(method).legacyCStringPointer()) != B_OK
@@ -200104,34 +200117,85 @@ index 0000000000000000000000000000000000000000..179d97a8298dfd308f955f604fbe9a50
 +        completion(toWebExtensionError(apiName, nullString(), "out of memory"_s));
 +        return;
 +    }
++    if (window && !context.addNativeBrowserCommandWindow(message, *window)) {
++        completion(toWebExtensionError(apiName, "windowId"_s, "window not found"_s));
++        return;
++    }
 +    context.sendNativeBrowserQueryHaiku(WTF::move(message), apiName, WTF::move(completion));
 +}
 +
-+static void fireThemeUpdatedHaiku(WebExtensionContext& except)
++static void fireThemeUpdatedHaiku(WebExtensionController& controller, JSON::Object& details, uint64_t nativeWindow)
 +{
-+    RefPtr controller = except.extensionController();
-+    if (!controller)
-+        return;
-+    Ref info = JSON::Object::create();
-+    info->setObject("theme"_s, currentThemeHaiku());
-+    for (Ref context : controller->extensionContexts()) {
-+        if (context->isLoaded() && context->hasPermission("theme"_s))
-+            fireJSONEventHaiku(context, WebExtensionEventListenerType::ThemeOnUpdatedHaiku, { info.copyRef() });
++    for (Ref context : controller.extensionContexts()) {
++        if (!context->isLoaded() || !context->hasPermission("theme"_s))
++            continue;
++        Ref info = JSON::Object::create();
++        if (nativeWindow) {
++            RefPtr window = context->getOrCreateNativeWindow(nativeWindow);
++            if (!window || !window->extensionHasAccess())
++                continue;
++            info->setDouble("windowId"_s, toWebAPI(window->identifier()));
++        }
++        info->setObject("theme"_s, Ref { details });
++        fireJSONEventHaiku(context, WebExtensionEventListenerType::ThemeOnUpdatedHaiku, { WTF::move(info) });
 +    }
++}
++
++// Give native toolkits the same sRGB values for CSS colors and Firefox's
++// RGB/RGBA arrays. getCurrent() keeps the original extension values.
++static Ref<JSON::Object> themeColorValuesHaiku(const JSON::Object& colors)
++{
++    Ref result = JSON::Object::create();
++    for (auto& entry : colors) {
++        String css = entry.value->asString();
++        if (RefPtr array = entry.value->asArray()) {
++            if ((array->length() != 3 && array->length() != 4)
++                || !array->get(0)->asDouble() || !array->get(1)->asDouble() || !array->get(2)->asDouble()
++                || (array->length() == 4 && !array->get(3)->asDouble()))
++                continue;
++            css = makeString("rgba("_s, array->get(0)->toJSONString(), ',', array->get(1)->toJSONString(),
++                ',', array->get(2)->toJSONString(), ',', array->length() == 4 ? array->get(3)->toJSONString() : "1"_s, ')');
++        }
++        if (css.isEmpty())
++            continue;
++        auto color = WebCore::CSSPropertyParserHelpers::deprecatedParseColorRawWithoutContext(css,
++            { .allowedColorTypes = { WebCore::CSS::ColorType::Absolute } });
++        if (!color.isValid())
++            continue;
++        auto [r, g, b, a] = color.toColorTypeLossy<WebCore::SRGBA<uint8_t>>().resolved();
++        result->setDouble(entry.key, (uint32_t(r) << 24) | (uint32_t(g) << 16) | (uint32_t(b) << 8) | a);
++    }
++    return result;
 +}
 +
 +static void themeHaiku(WebExtensionContext& context, const String& method, JSON::Object& arguments, SummitUICompletionHaiku&& completion)
 +{
 +    auto apiName = makeString("theme."_s, method, "()"_s);
++    RefPtr controller = context.extensionController();
++    if (!controller) {
++        completion(toWebExtensionError(apiName, nullString(), "the extension is not loaded"_s));
++        return;
++    }
++    RefPtr<WebExtensionWindow> window;
++    if (auto id = arguments.getDouble("windowId"_s)) {
++        auto identifier = toWebExtensionWindowIdentifier(*id);
++        window = isValid(identifier) ? context.getWindow(*identifier) : nullptr;
++        if (!window) {
++            completion(toWebExtensionError(apiName, "windowId"_s, "window not found"_s));
++            return;
++        }
++    } else if (method == "getCurrent"_s)
++        window = context.frontmostWindow();
++    uint64_t nativeWindow = window ? window->nativeWindowIdentifier() : 0;
++    auto& theme = summitThemeHaiku(*controller);
 +    if (method == "getCurrent"_s) {
-+        completion(currentThemeHaiku()->toJSONString());
++        completion(currentThemeHaiku(theme, nativeWindow)->toJSONString());
 +        return;
 +    }
 +    if (!context.hasPermission("theme"_s) && method != "applyStatic"_s) {
 +        completion(toWebExtensionError(apiName, nullString(), "the extension has no theme permission"_s));
 +        return;
 +    }
-+    auto& theme = summitThemeHaiku();
 +    if (method == "update"_s || method == "applyStatic"_s) {
 +        RefPtr value = arguments.getObject("theme"_s);
 +        if (!value) {
@@ -200148,30 +200212,42 @@ index 0000000000000000000000000000000000000000..179d97a8298dfd308f955f604fbe9a50
 +            }
 +            stored->setObject(key, part ? part.releaseNonNull() : JSON::Object::create());
 +        }
-+        theme.extensionTheme = stored.copyRef();
-+        theme.owner = context.identifier().toUInt64();
++        AppliedThemeHaiku applied { stored.copyRef(), context.identifier().toUInt64() };
++        if (nativeWindow)
++            theme.windows.set(nativeWindow, WTF::move(applied));
++        else {
++            theme.windows.clear();
++            theme.global = WTF::move(applied);
++        }
 +        Ref command = JSON::Object::create();
 +        command->setObject("theme"_s, stored.copyRef());
++        command->setObject("rgba"_s, themeColorValuesHaiku(*stored->getObject("colors"_s)));
 +        command->setString("baseURL"_s, context.baseURL().string());
 +        sendExtensionUICommandHaiku(context, "theme.update"_s, command, apiName, [completion = WTF::move(completion)](std::expected<String, WebExtensionError>&&) mutable {
 +            // A browser that cannot draw the theme still keeps and reports it.
 +            completion(String { "null"_s });
-+        });
-+        fireThemeUpdatedHaiku(context);
++        }, window.get());
++        fireThemeUpdatedHaiku(*controller, stored, nativeWindow);
 +        return;
 +    }
 +    if (method == "reset"_s) {
 +        // Only the theme this extension applied (Firefox).
-+        if (!theme.extensionTheme || theme.owner != context.identifier().toUInt64()) {
++        auto it = nativeWindow ? theme.windows.find(nativeWindow) : theme.windows.end();
++        auto& applied = it == theme.windows.end() ? theme.global : it->value;
++        if (applied.owner != context.identifier().toUInt64()) {
 +            completion(String { "null"_s });
 +            return;
 +        }
-+        theme.extensionTheme = nullptr;
-+        theme.owner = 0;
++        if (nativeWindow)
++            theme.windows.remove(nativeWindow);
++        else {
++            theme.windows.clear();
++            theme.global = { };
++        }
 +        sendExtensionUICommandHaiku(context, "theme.reset"_s, JSON::Object::create(), apiName, [completion = WTF::move(completion)](std::expected<String, WebExtensionError>&&) mutable {
 +            completion(String { "null"_s });
-+        });
-+        fireThemeUpdatedHaiku(context);
++        }, window.get());
++        fireThemeUpdatedHaiku(*controller, currentThemeHaiku(theme, nativeWindow), nativeWindow);
 +        return;
 +    }
 +    completion(toWebExtensionError(apiName, nullString(), "it is not implemented"_s));
@@ -200430,14 +200506,31 @@ index 0000000000000000000000000000000000000000..179d97a8298dfd308f955f604fbe9a50
 +
 +void WebExtensionContext::unloadUIHaiku()
 +{
-+    // A theme (a static theme or theme.update) goes with its extension.
-+    auto& theme = summitThemeHaiku();
-+    if (!theme.extensionTheme || theme.owner != identifier().toUInt64())
++    auto controller = extensionController();
++    if (!controller)
 +        return;
-+    theme.extensionTheme = nullptr;
-+    theme.owner = 0;
-+    sendExtensionUICommandHaiku(*this, "theme.reset"_s, JSON::Object::create(), "theme.reset()"_s, [](std::expected<String, WebExtensionError>&&) { });
-+    fireThemeUpdatedHaiku(*this);
++    auto& theme = summitThemeHaiku(*controller);
++    auto owner = identifier().toUInt64();
++    if (theme.global.owner == owner) {
++        theme.global = { };
++        theme.windows.clear();
++        sendExtensionUICommandHaiku(*this, "theme.reset"_s, JSON::Object::create(), "theme.reset()"_s, [](std::expected<String, WebExtensionError>&&) { });
++        fireThemeUpdatedHaiku(*controller, currentThemeHaiku(theme), 0);
++    } else {
++        Vector<uint64_t> removed;
++        theme.windows.removeIf([&](auto& entry) {
++            if (entry.value.owner != owner)
++                return false;
++            removed.append(entry.key);
++            return true;
++        });
++        for (auto nativeWindow : removed) {
++            RefPtr window = getOrCreateNativeWindow(nativeWindow);
++            if (window)
++                sendExtensionUICommandHaiku(*this, "theme.reset"_s, JSON::Object::create(), "theme.reset()"_s, [](std::expected<String, WebExtensionError>&&) { }, window.get());
++            fireThemeUpdatedHaiku(*controller, currentThemeHaiku(theme), nativeWindow);
++        }
++    }
 +}
 +
 +bool WebExtensionContext::isPopupPageHaiku(WebPageProxy& page) const
@@ -200519,15 +200612,18 @@ index 0000000000000000000000000000000000000000..179d97a8298dfd308f955f604fbe9a50
 +        RefPtr colors = arguments->getObject("colors"_s);
 +        if (!colors)
 +            return;
-+        auto& theme = summitThemeHaiku();
++        RefPtr controller = extensionController();
++        if (!controller)
++            return;
++        auto& theme = summitThemeHaiku(*controller);
 +        theme.browserColors = colors;
 +        // The first report (at start) is no change.
 +        auto json = colors->toJSONString();
 +        bool changed = !state.reportedThemeColors.isNull() && state.reportedThemeColors != json;
 +        state.reportedThemeColors = json;
-+        if (changed && !theme.extensionTheme && hasPermission("theme"_s)) {
++        if (changed && !theme.global.details && hasPermission("theme"_s)) {
 +            Ref info = JSON::Object::create();
-+            info->setObject("theme"_s, currentThemeHaiku());
++            info->setObject("theme"_s, currentThemeHaiku(theme));
 +            fireJSONEventHaiku(*this, WebExtensionEventListenerType::ThemeOnUpdatedHaiku, { WTF::move(info) });
 +        }
 +        return;
@@ -260849,10 +260945,10 @@ index 818677cf6afe8631547d4dbeda4aa3cb96ae5dba..1167765cfcbb935c6608d11314de0292
      return addTest(context, testFunction, "test.addTest()"_s);
 diff --git a/Source/WebKit/WebProcess/Extensions/API/WebExtensionAPITheme.cpp b/Source/WebKit/WebProcess/Extensions/API/WebExtensionAPITheme.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..6b17d4f0a92c6461680873f3660349a8c051d09a
+index 0000000000000000000000000000000000000000..a2ac7e431fa5e11936a13dee6c776dc9adf35544
 --- /dev/null
 +++ b/Source/WebKit/WebProcess/Extensions/API/WebExtensionAPITheme.cpp
-@@ -0,0 +1,88 @@
+@@ -0,0 +1,97 @@
 +/* Copyright (C) 2026 Summit contributors. SPDX-License-Identifier: BSD-2-Clause */
 +#include "config.h"
 +#include "WebExtensionAPITheme.h"
@@ -260865,16 +260961,13 @@ index 0000000000000000000000000000000000000000..6b17d4f0a92c6461680873f3660349a8
 +#include "WebExtensionContextMessages.h"
 +#include "WebExtensionContextProxy.h"
 +#include "WebExtensionUtilities.h"
++#include "WebExtensionWindowIdentifier.h"
 +#include "WebProcess.h"
 +#include <wtf/text/MakeString.h>
 +
 +namespace WebKit {
 +
 +// Documentation: https://developer.mozilla.org/docs/Mozilla/Add-ons/WebExtensions/API/theme
-+// The browser has one theme: the colours it reports, or the one an extension
-+// applied (WebExtensionContextUIHaiku.cpp). windowId is accepted; the theme
-+// is the same in every window.
-+
 +static void sendThemeHaiku(WebExtensionContextProxy& context, const String& method, Ref<JSON::Object>&& arguments, Ref<WebExtensionCallbackHandler>&& callback)
 +{
 +    WebProcess::singleton().sendWithAsyncReply(Messages::WebExtensionContext::SidebarActionHaiku(makeString("summit.theme."_s, method), arguments->toJSONString()),
@@ -260898,13 +260991,24 @@ index 0000000000000000000000000000000000000000..6b17d4f0a92c6461680873f3660349a8
 +    return value && JSValueIsNumber(context, value);
 +}
 +
++static bool addWindowArgument(JSContextRef context, JSValueRef value, JSON::Object& arguments, String& exception)
++{
++    if (!value || JSValueIsUndefined(context, value) || JSValueIsNull(context, value))
++        return true;
++    if (!isWindowArgumentHaiku(context, value) || !isValid(toWebExtensionWindowIdentifier(JSValueToNumber(context, value, nullptr)))) {
++        exception = toErrorString(nullString(), "windowId"_s, "a window identifier is expected"_s);
++        return false;
++    }
++    arguments.setDouble("windowId"_s, JSValueToNumber(context, value, nullptr));
++    return true;
++}
++
 +void WebExtensionAPITheme::getCurrent(JSContextRef context, JSValueRef windowId, Ref<WebExtensionCallbackHandler>&& callback, String& exception)
 +{
-+    if (windowId && !JSValueIsUndefined(context, windowId) && !JSValueIsNull(context, windowId) && !isWindowArgumentHaiku(context, windowId)) {
-+        exception = toErrorString(nullString(), "windowId"_s, "a number is expected"_s);
++    Ref arguments = JSON::Object::create();
++    if (!addWindowArgument(context, windowId, arguments, exception))
 +        return;
-+    }
-+    sendThemeHaiku(extensionContext(), "getCurrent"_s, JSON::Object::create(), WTF::move(callback));
++    sendThemeHaiku(extensionContext(), "getCurrent"_s, WTF::move(arguments), WTF::move(callback));
 +}
 +
 +void WebExtensionAPITheme::update(JSContextRef context, JSValueRef windowIdOrTheme, JSValueRef theme, Ref<WebExtensionCallbackHandler>&& callback, String& exception)
@@ -260918,17 +261022,18 @@ index 0000000000000000000000000000000000000000..6b17d4f0a92c6461680873f3660349a8
 +        return;
 +    }
 +    Ref arguments = JSON::Object::create();
++    if (isWindowArgumentHaiku(context, windowIdOrTheme) && !addWindowArgument(context, windowIdOrTheme, arguments, exception))
++        return;
 +    arguments->setObject("theme"_s, object.releaseNonNull());
 +    sendThemeHaiku(extensionContext(), "update"_s, WTF::move(arguments), WTF::move(callback));
 +}
 +
 +void WebExtensionAPITheme::reset(JSContextRef context, JSValueRef windowId, Ref<WebExtensionCallbackHandler>&& callback, String& exception)
 +{
-+    if (windowId && !JSValueIsUndefined(context, windowId) && !JSValueIsNull(context, windowId) && !isWindowArgumentHaiku(context, windowId)) {
-+        exception = toErrorString(nullString(), "windowId"_s, "a number is expected"_s);
++    Ref arguments = JSON::Object::create();
++    if (!addWindowArgument(context, windowId, arguments, exception))
 +        return;
-+    }
-+    sendThemeHaiku(extensionContext(), "reset"_s, JSON::Object::create(), WTF::move(callback));
++    sendThemeHaiku(extensionContext(), "reset"_s, WTF::move(arguments), WTF::move(callback));
 +}
 +
 +WebExtensionAPIEvent& WebExtensionAPITheme::onUpdated()

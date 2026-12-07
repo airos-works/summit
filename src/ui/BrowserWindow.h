@@ -129,6 +129,9 @@ public:
     uint64 Key() const { return fKey; }
     bool IsPrivate() const { return fPrivate; }
     bool IsTor() const { return fTor; }
+#if SUMMIT_MODERN_WEBKIT
+    rgb_color ExtensionColor(const char* key, rgb_color fallback) const;
+#endif
     // Locked (#430): hidden, its pages' media paused, its title naming nothing.
     void SetLocked(bool);
 #if SUMMIT_MODERN_WEBKIT
@@ -1598,6 +1601,10 @@ private:
     BMenuBar* fDesktopMenu = nullptr;
     BView* fStatusLine = nullptr;
     int32 fAddressIndex = 0;
+#if SUMMIT_MODERN_WEBKIT
+    BMessage fExtensionColors;
+    void ApplyExtensionColors();
+#endif
     BGroupView* fToolbar = nullptr;
     BStatusBar* fStatusProgress = nullptr;
     // Set when the window starts closing; its open pop-up menus then close.

@@ -7,6 +7,7 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -136,6 +137,14 @@ class Extensions(private val context: Context, private val browser: Browser) {
 
   /** An extension asks to remove one (management.uninstall, or uninstallSelf with showConfirmDialog). */
   class RemovalPrompt(val question: String, val answer: (remove: Boolean) -> Unit)
+
+  private var globalTheme by mutableStateOf(emptyMap<String, Int>())
+  private val windowThemes = mutableStateMapOf<Long, Map<String, Int>>()
+
+  fun themeFor(tab: Tab?): Map<String, Int> {
+    val window = tab?.extensionWindow?.takeIf { it != 0L } ?: WINDOW
+    return if (tab?.private == true) globalTheme else windowThemes[window] ?: globalTheme
+  }
 
   var removalPrompt by mutableStateOf<RemovalPrompt?>(null)
 
@@ -575,6 +584,7 @@ class Extensions(private val context: Context, private val browser: Browser) {
    * window for each tab windows.create({type: "popup"}) opened.
    */
   fun syncTabs(moved: Tab? = null) {
+    windowThemes.keys.removeAll { id -> id != WINDOW && browser.tabs.none { it.extensionWindow == id } }
     if (!ready) return
     val windows = LinkedHashMap<Long, JSONArray>().apply { put(WINDOW, JSONArray()) }
     val active = HashMap<Long, Long>()
@@ -1761,7 +1771,17 @@ class Extensions(private val context: Context, private val browser: Browser) {
           val url = JSONObject(fields.string("arguments")).getString("url")
           if (openOptions(fields.string("extension_identifier"), url)) respond("B_OK", data = "null")
           else respond("B_NOT_ALLOWED", error = "The extension options could not be opened.")
-        } else if (method.startsWith("omnibox.") || method == "theme.update" || method == "theme.reset") respond("B_OK", data = "null")
+        } else if (method == "theme.update" || method == "theme.reset") {
+          val window = fields.windowNamed()
+          val rgba = JSONObject(fields.string("arguments")).optJSONObject("rgba")
+          val colors = rgba?.keys()?.asSequence()?.associateWith { Integer.rotateRight(rgba.getLong(it).toInt(), 8) }.orEmpty()
+          if (window == 0L) {
+            windowThemes.clear()
+            globalTheme = colors
+          } else if (method == "theme.reset") windowThemes.remove(window)
+          else windowThemes[window] = colors
+          respond("B_OK", data = "null")
+        } else if (method.startsWith("omnibox.")) respond("B_OK", data = "null")
         else respond("B_NOT_SUPPORTED", error = "Summit for Android has no extension keyboard shortcut settings.")
       }
       else -> respond("B_NOT_SUPPORTED", error = "not supported on Android yet")

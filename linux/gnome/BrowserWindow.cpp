@@ -74,6 +74,7 @@ BrowserWindow* BrowserWindow::create(AdwApplication* application, bool isPrivate
 {
     auto* window = new BrowserWindow;
     window->build(application, isPrivate);
+    window->setExtensionTheme(browser().extensions().defaultTheme());
     return window;
 }
 
@@ -465,12 +466,41 @@ static void disconnectHandlers(GtkWidget* widget, gpointer data)
         disconnectHandlers(child, data);
 }
 
+void BrowserWindow::setExtensionTheme(const desktop::ExtensionTheme& theme)
+{
+    GdkDisplay* display = gtk_widget_get_display(fWindow);
+    if (fThemeProvider) {
+        gtk_style_context_remove_provider_for_display(display, GTK_STYLE_PROVIDER(fThemeProvider));
+        g_clear_object(&fThemeProvider);
+    }
+    if (theme.colors.empty())
+        return;
+    std::string name = "summit-window-" + std::to_string(fModel->id());
+    gtk_widget_add_css_class(fWindow, name.c_str());
+    auto rule = [&](const char* selector, const char* background, const char* foreground) {
+        return theme.rule(desktop::ExtensionTheme::Syntax::Gtk, "." + name + selector, background, foreground);
+    };
+    std::string css = rule(" headerbar", "toolbar", "toolbar_text")
+        + rule(" headerbar button image", nullptr, "icons")
+        + rule(" headerbar entry", "toolbar_field", "toolbar_field_text")
+        + rule(" headerbar entry:focus-within", "toolbar_field_focus", "toolbar_field_text_focus")
+        + rule(" tabbar", "frame", "tab_background_text")
+        + rule(":backdrop tabbar", "frame_inactive", nullptr)
+        + rule(" tabbar tab:checked", "tab_selected", "tab_text");
+    if (css.empty())
+        return;
+    fThemeProvider = gtk_css_provider_new();
+    gtk_css_provider_load_from_string(fThemeProvider, css.c_str());
+    gtk_style_context_add_provider_for_display(display, GTK_STYLE_PROVIDER(fThemeProvider), GTK_STYLE_PROVIDER_PRIORITY_APPLICATION + 1);
+}
+
 void BrowserWindow::closed()
 {
     if (!fModel)
         return;
     auto* model = fModel;
     fModel = nullptr;
+    setExtensionTheme({ });
     // The model's tabs go now; the window's widgets with the window.
     browser().closeWindow(*model);
     g_object_set_data(G_OBJECT(fWindow), "summit-browser-window", nullptr);

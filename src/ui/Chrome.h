@@ -50,6 +50,7 @@ struct ChromeColors {
     rgb_color panel, text, control, controlText;
     bool privateBrowsing;
 };
+rgb_color ThemeColorFor(const BView*, const char* key, rgb_color fallback);
 ChromeColors ChromeColorsFor(const BView* view);
 ChromeColors ChromeColorsFor(bool privateBrowsing, bool tor = false);
 class ToolButton : public BButton {

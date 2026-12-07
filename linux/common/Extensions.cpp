@@ -306,6 +306,27 @@ struct Extensions::BookmarkReporter {
     summit::BookmarkChangeReporter reporter;
 };
 
+std::string ExtensionTheme::rule(Syntax syntax, const std::string& selector, const char* background, const char* foreground) const
+{
+    std::string declarations;
+    auto append = [&](const char* property, const char* name) {
+        if (!name)
+            return;
+        auto it = colors.find(name);
+        if (it == colors.end())
+            return;
+        uint32_t rgba = it->second;
+        // Qt stylesheets use #AARRGGBB and GTK CSS uses #RRGGBBAA.
+        uint32_t value = syntax == Syntax::Qt ? (rgba >> 8) | (rgba << 24) : rgba;
+        char hex[9];
+        g_snprintf(hex, sizeof(hex), "%08x", value);
+        declarations += std::string(property) + ": #" + hex + ";";
+    };
+    append("background-color", background);
+    append("color", foreground);
+    return declarations.empty() ? std::string() : selector + " {" + declarations + "}\n";
+}
+
 Extensions::Extensions(Browser& browser)
     : fBrowser(browser)
     , fBookmarkReporter(std::make_unique<BookmarkReporter>())
@@ -2628,10 +2649,6 @@ void Extensions::browserCommand(const json& fields)
         respond("B_NOT_SUPPORTED", { }, "Summit on Linux has no developer tools window for extensions");
         return;
     case command::ExtensionUI: {
-        // The browser's parts extensions reach (#391, #392, #389). Summit for
-        // Linux has no keyword mode in its address bar and draws no extension
-        // theme: it keeps them as accepted (the engine reports the theme to
-        // theme.getCurrent) and refuses the shortcut settings.
         auto method = Text(fields, "method");
         if (method == "openOptionsPage") {
             auto settings = json::parse(Text(fields, "arguments"), nullptr, false);
@@ -2643,7 +2660,29 @@ void Extensions::browserCommand(const json& fields)
                 respond("B_NOT_ALLOWED", { }, "The extension options could not be opened.");
             return;
         }
-        if (method.rfind("omnibox.", 0) == 0 || method == "theme.update" || method == "theme.reset")
+        if (method == "theme.update" || method == "theme.reset") {
+            ExtensionTheme theme;
+            auto arguments = json::parse(Text(fields, "arguments"), nullptr, false);
+            if (arguments.is_object() && arguments.contains("rgba") && arguments["rgba"].is_object()) {
+                for (const auto& [key, value] : arguments["rgba"].items()) {
+                    if (value.is_number_unsigned())
+                        theme.colors.emplace(key, value.get<uint32_t>());
+                }
+            }
+            if (fields.contains("window")) {
+                if (auto* window = windowNamed(fields, "window"); window && window->delegate())
+                    window->delegate()->setExtensionTheme(method == "theme.reset" ? fDefaultTheme : theme);
+            } else {
+                fDefaultTheme = std::move(theme);
+                for (auto& window : fBrowser.windows()) {
+                    if (window->delegate())
+                        window->delegate()->setExtensionTheme(fDefaultTheme);
+                }
+            }
+            respond("B_OK", { }, { }, "null");
+            return;
+        }
+        if (method.rfind("omnibox.", 0) == 0)
             respond("B_OK", { }, { }, "null");
         else
             respond("B_NOT_SUPPORTED", { }, "Summit for Linux has no extension keyboard shortcut settings yet.");

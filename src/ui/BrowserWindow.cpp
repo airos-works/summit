@@ -573,7 +573,7 @@ public:
     }
     rgb_color FieldTextColor() const
     {
-        return fMobile ? BMobileKit::CurrentSkin().fieldText : ui_color(B_DOCUMENT_TEXT_COLOR);
+        return ThemeColorFor(this, "toolbar_field_text", fMobile ? BMobileKit::CurrentSkin().fieldText : ui_color(B_DOCUMENT_TEXT_COLOR));
     }
     void Plain()
     {
@@ -791,9 +791,9 @@ public:
     void ApplyMobileColors()
     {
         const auto& skin = BMobileKit::CurrentSkin();
-        const rgb_color background = fMobile ? skin.fieldBackground : ui_color(B_DOCUMENT_BACKGROUND_COLOR);
-        const rgb_color text = fMobile ? skin.fieldText : ui_color(B_DOCUMENT_TEXT_COLOR);
-        if (fMobile) {
+        const rgb_color background = ThemeColorFor(this, "toolbar_field", fMobile ? skin.fieldBackground : ui_color(B_DOCUMENT_BACKGROUND_COLOR));
+        const rgb_color text = FieldTextColor();
+        if (fMobile || background != ui_color(B_DOCUMENT_BACKGROUND_COLOR)) {
             TextView()->SetViewColor(background);
             TextView()->SetLowColor(background);
         } else {
@@ -823,11 +823,12 @@ public:
         }
         if (fMobile) {
             const auto& skin = BMobileKit::CurrentSkin();
-            if (TextView()->ViewColor() != skin.fieldBackground) ApplyMobileColors();
+            if (TextView()->ViewColor() != ThemeColorFor(this, "toolbar_field", skin.fieldBackground)) ApplyMobileColors();
             BMobileKit::FillBarBehind(this, update);
             const BRect plate = MobilePlate();
             const float radius = ceilf(plate.Height() / 5);
-            BMobileKit::DrawPlate(this, plate, radius, skin.fieldBackground, skin.fieldBackground);
+            const auto fieldColor = ThemeColorFor(this, "toolbar_field", skin.fieldBackground);
+            BMobileKit::DrawPlate(this, plate, radius, fieldColor, fieldColor);
             // Sunk into the metal: a shadow along the inside of its top.
             PushState();
             SetDrawingMode(B_OP_ALPHA);
@@ -4506,9 +4507,53 @@ bool BrowserWindow::DirectDaemonLost() const
 }
 #endif
 
+#if SUMMIT_MODERN_WEBKIT
+rgb_color BrowserWindow::ExtensionColor(const char* key, rgb_color fallback) const
+{
+    uint32 rgba;
+    if (fExtensionColors.FindUInt32(key, &rgba) != B_OK)
+        return fallback;
+    const auto blend = [alpha = rgba & 255](uint8 value, uint8 background) {
+        return uint8((value * alpha + background * (255 - alpha) + 127) / 255);
+    };
+    return {blend(rgba >> 24, fallback.red), blend(rgba >> 16, fallback.green),
+        blend(rgba >> 8, fallback.blue), 255};
+}
+
+void BrowserWindow::ApplyExtensionColors()
+{
+    const auto panel = ChromeColorsFor(fPrivate, fTor).panel;
+    auto tint = [&](BView* view, const char* key) {
+        if (!view) return;
+        if (fPrivate || fExtensionColors.HasUInt32(key)) {
+            const auto color = ExtensionColor(key, panel);
+            view->SetViewColor(color);
+            view->SetLowColor(color);
+        } else {
+            view->SetViewUIColor(B_PANEL_BACKGROUND_COLOR);
+            view->SetLowUIColor(B_PANEL_BACKGROUND_COLOR);
+        }
+        view->Invalidate();
+        for (int32 i = 0; i < view->CountChildren(); ++i) view->ChildAt(i)->Invalidate();
+    };
+    for (BView* view : std::initializer_list<BView*>{fToolbar, fAddress, fBookmarksRow, fBookmarksBar, fPageActions, fExtensionActions, fBookmarkActions})
+        tint(view, "toolbar");
+    for (BView* view : std::initializer_list<BView*>{fTabRow, fTabActions, fTabStrip})
+        tint(view, "frame");
+    for (int32 i = 0; i < fToolbar->CountChildren(); ++i) {
+        auto* child = fToolbar->ChildAt(i);
+        if (child->Name() && !std::strcmp(child->Name(), "toolbar-glue")) tint(child, "toolbar");
+    }
+    static_cast<AddressControl*>(fAddress)->ApplyMobileColors();
+}
+#endif
+
 void BrowserWindow::WindowActivated(bool active)
 {
     BrowserWindowBase::WindowActivated(active);
+#if SUMMIT_MODERN_WEBKIT
+    if (fTabStrip && fExtensionColors.HasUInt32("frame_inactive")) fTabStrip->Invalidate();
+#endif
     SyncBrowserWindow();
     if (!active) HideSuggestions();
     if (active) {
@@ -6387,7 +6432,12 @@ void BrowserWindow::MessageReceived(BMessage* message)
             RequestExtensionMenu(*message, nullptr, "bookmark", tab ? tab->view : nullptr, false, bookmark.c_str());
             break;
         }
+        case kExtensionThemeChanged:
+            fExtensionColors = *message;
+            ApplyExtensionColors();
+            break;
         case B_COLORS_UPDATED:
+            if (!fExtensionColors.IsEmpty()) ApplyExtensionColors();
             // theme.onUpdated (#392): the colours windows draw with changed.
             if (fExtensionsEnabled) {
                 fWebKitContext->NotifyExtensionUIEvent(nullptr, "theme.changed", ExtensionThemeColorsJSON().c_str());

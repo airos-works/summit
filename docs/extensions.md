@@ -188,8 +188,12 @@ record says more):
   leaves the opener null. Summit rejects requests to carry an opener across
   the private-browsing boundary or into a named container. HTTP and HTTPS
   windows still open with a null opener.
-- **Theme:** `theme.update`, `reset` and static themes are kept and reported
-  by `theme.getCurrent`, but Summit's windows keep the system's colours.
+- Extension themes colour the toolbar, address field and tabs. New windows
+  inherit the global theme. Passing a window ID to `theme.update` changes
+  that window, and `theme.reset(windowId)` restores its inherited colours.
+  `theme.getCurrent()` reads the last focused window. Static themes use the
+  same colours. Background images and additional background properties are
+  still stored without being drawn.
 - **Options pages** open inside the Extensions window unless the manifest
   requests a tab. Reopening the page keeps its document. Firefox MV2
   `browser_style` uses the system fonts and colours.
@@ -272,8 +276,9 @@ container on GNOME and KDE (#398). Beyond air/OS's limits:
   views, `commands.openShortcutSettings`, and the browser-answered namespaces
   of #393-#395 (`readingList`, `power`, `system.*`, `fontSettings`,
   `browserSettings`, `contentSettings`).
-- **Accepted, no effect:** `omnibox` (no keyword mode in the address bar) and
-  `theme`.
+- GNOME and KDE apply global and per-window extension colours to the toolbar,
+  address field and tab bar. Resetting restores the inherited or system colours.
+- `omnibox` commands are accepted. The address bar has no keyword mode.
 - On GNOME and KDE, embedded options open inside the Extensions dialog.
   Reopening kept the unsaved form value and the tab count stayed the same.
 - **Privacy:** the settings air/OS maps to its preferences read
@@ -306,6 +311,8 @@ extension's redirect URL. For a completed download with no installed viewer,
 - `windows.update({drawAttention: true})` marks Summit in Android’s recent
   tasks while its window is inactive. Returning to Summit restores the
   original task label and colours.
+- Extension themes colour the browser controls. The main window and popup
+  windows can have different colours. A scoped reset restores the global theme.
 - Embedded options open inside the Android Extensions screen. Back returns
   to the list of installed extensions. On the emulator an MV2
   options page used border-box sizing and disabled body text selection by

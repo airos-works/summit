@@ -66,7 +66,7 @@ class Tab(val id: Long, val private: Boolean, url: String, title: String = "", v
    * tab windows.create({type: "popup"}) opened (an identity.launchWebAuthFlow sign-in page), which windows.remove
    * then closes.
    */
-  var extensionWindow = 0L
+  var extensionWindow by mutableStateOf(0L)
   /** Extensions' settings (TABS command): unloaded by the memory budget, Firefox's successorTabId, zoom mode. */
   var autoDiscardable = true
   var successorId = 0L

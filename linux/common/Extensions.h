@@ -34,6 +34,13 @@ class Browser;
 class Tab;
 class Window;
 
+// The engine supplies normalized sRGB colors as 0xRRGGBBAA.
+struct ExtensionTheme {
+    enum class Syntax { Gtk, Qt };
+    std::map<std::string, uint32_t> colors;
+    std::string rule(Syntax, const std::string& selector, const char* background, const char* foreground) const;
+};
+
 class Extensions {
 public:
     // An installed extension, as the catalog records it, and whether it runs.
@@ -98,6 +105,7 @@ public:
     // Whether an extension may run in private windows (the list's switch).
     void setAllowedInPrivate(const std::string& identifier, bool allowed);
 
+    const ExtensionTheme& defaultTheme() const { return fDefaultTheme; }
     const std::vector<Installed>& installed() const { return fInstalled; }
     // Looks for newer versions of the extensions from the Chrome Web Store and
     // Firefox Add-ons now (also done a few minutes after start, then daily).
@@ -271,6 +279,7 @@ private:
     static void sink(const char* json, void* self);
 
     Browser& fBrowser;
+    ExtensionTheme fDefaultTheme;
     bool fReady = false;
     std::map<uint64_t, std::vector<std::string>> fWindowCloseCommands;
     std::unique_ptr<summit::ExtensionCatalog> fCatalog;

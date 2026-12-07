@@ -21,6 +21,7 @@
 #include <Region.h>
 #include <Shape.h>
 #if SUMMIT_MODERN_WEBKIT
+#include "BrowserWindow.h"
 #include "ExtensionInstaller.h"
 #include "Vpn.h"
 #include <WebKit/WebKitView.h>
@@ -83,9 +84,22 @@ ChromeColors ChromeColorsFor(bool privateBrowsing, bool tor)
     return { ui_color(B_PANEL_BACKGROUND_COLOR), ui_color(B_PANEL_TEXT_COLOR),
         ui_color(B_CONTROL_BACKGROUND_COLOR), ui_color(B_CONTROL_TEXT_COLOR), false };
 }
+rgb_color ThemeColorFor(const BView* view, const char* key, rgb_color fallback)
+{
+#if SUMMIT_MODERN_WEBKIT
+    if (auto* window = view ? dynamic_cast<BrowserWindow*>(view->Window()) : nullptr)
+        return window->ExtensionColor(key, fallback);
+#endif
+    return fallback;
+}
+
 ChromeColors ChromeColorsFor(const BView* view)
 {
-    return ChromeColorsFor(view && IsPrivateWindow(view->Window()), view && IsTorWindow(view->Window()));
+    auto colors = ChromeColorsFor(view && IsPrivateWindow(view->Window()), view && IsTorWindow(view->Window()));
+    colors.panel = ThemeColorFor(view, "toolbar", colors.panel);
+    colors.text = ThemeColorFor(view, "toolbar_text", colors.text);
+    colors.controlText = ThemeColorFor(view, "icons", ThemeColorFor(view, "toolbar_text", colors.controlText));
+    return colors;
 }
 
 // A real Haiku push button: frame and background from BControlLook.
@@ -1280,8 +1294,10 @@ void TabStrip::DrawTilings(const Layout& layout, rgb_color base)
 void TabStrip::DrawHaiku(BRect update)
 {
     const auto colors = ChromeColorsFor(this);
-    const rgb_color base = colors.panel;
-    const rgb_color text = colors.text;
+    const rgb_color frameColor = ThemeColorFor(this, "frame", colors.panel);
+    const rgb_color base = Window() && !Window()->IsActive() ? ThemeColorFor(this, "frame_inactive", frameColor) : frameColor;
+    const rgb_color text = ThemeColorFor(this, "tab_background_text", colors.text);
+    const rgb_color selectedText = ThemeColorFor(this, "tab_text", colors.text);
     const uint32 borders = BControlLook::B_TOP_BORDER | BControlLook::B_BOTTOM_BORDER;
     BRect frame = Bounds();
     be_control_look->DrawTabFrame(this, frame, update, base, 0, borders, B_NO_BORDER);
@@ -1305,7 +1321,7 @@ void TabStrip::DrawHaiku(BRect update)
         if (position + 1 == visible.size()) tab.right -= 2;
         ConstrainClippingRegion(pinned ? nullptr : &scrolled);
         if (selected)
-            be_control_look->DrawActiveTab(this, tab, update, base, 0, borders, BControlLook::B_TOP_BORDER,
+            be_control_look->DrawActiveTab(this, tab, update, ThemeColorFor(this, "tab_selected", colors.panel), 0, borders, BControlLook::B_TOP_BORDER,
                 int32(i), selectedIndex, first, last);
         else
             be_control_look->DrawInactiveTab(this, tab, update, base, 0, borders, BControlLook::B_TOP_BORDER,
@@ -1341,12 +1357,12 @@ void TabStrip::DrawHaiku(BRect update)
             SetHighColor(232, 150, 20);
             FillEllipse(icon + BPoint(1, 15), 3, 3);
         }
-        DrawAudio(AudioRect(i), fTabs[i].audio, selected ? text : Mix(text, base, 0.25f));
+        DrawAudio(AudioRect(i), fTabs[i].audio, selected ? selectedText : Mix(text, base, 0.25f));
         if (pinned) continue;
         BString title(fTabs[i].title.empty() ? "New Tab" : fTabs[i].title.c_str());
         const float textLeft = content.left + 22 + (fTabs[i].audio != TabAudio::None ? 18 : 0);
         TruncateString(&title, B_TRUNCATE_END, std::max(0.0f, content.right - textLeft));
-        SetHighColor(selected ? text : Mix(text, base, 0.25f));
+        SetHighColor(selected ? selectedText : Mix(text, base, 0.25f));
         SetLowColor(base);
         SetDrawingMode(B_OP_OVER);
         DrawString(title.String(), BPoint(textLeft, std::floor(middle + (metrics.ascent - metrics.descent) / 2)));
@@ -1390,10 +1406,11 @@ void TabStrip::DrawSafari(BRect)
 {
     const auto colors = ChromeColorsFor(this);
     const bool dark = colors.privateBrowsing;
-    const rgb_color strip = dark ? tint_color(colors.panel, B_DARKEN_1_TINT) : rgb_color{230, 233, 232, 255};
-    const rgb_color selectedTab = dark ? colors.control : rgb_color{252, 253, 252, 255};
-    const rgb_color selectedText = dark ? colors.controlText : rgb_color{30, 82, 72, 255};
-    const rgb_color otherText = dark ? Mix(colors.text, strip, 0.2f) : rgb_color{78, 86, 83, 255};
+    rgb_color strip = ThemeColorFor(this, "frame", dark ? tint_color(colors.panel, B_DARKEN_1_TINT) : rgb_color{230, 233, 232, 255});
+    if (Window() && !Window()->IsActive()) strip = ThemeColorFor(this, "frame_inactive", strip);
+    const rgb_color selectedTab = ThemeColorFor(this, "tab_selected", dark ? colors.control : rgb_color{252, 253, 252, 255});
+    const rgb_color selectedText = ThemeColorFor(this, "tab_text", dark ? colors.controlText : rgb_color{30, 82, 72, 255});
+    const rgb_color otherText = ThemeColorFor(this, "tab_background_text", dark ? Mix(colors.text, strip, 0.2f) : rgb_color{78, 86, 83, 255});
     SetHighColor(strip); FillRect(Bounds());
     const Layout layout = ComputeLayout();
     BRegion scrolled(layout.area);

@@ -163,20 +163,24 @@ fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) 
               hidden = barsHidden,
               onMoving = { barsMoving = it },
               top = {
-                Column {
-                  Toolbar(browser, tab, wide = wide, onEditing = { editing = it },
-                    onTabs = { panel = Panel.Tabs }, onLibrary = { panel = Panel.Library }, onMenu = { menuOpen = true })
-                  if (wide) TabStrip(browser)
-                  Progress(tab)
+                ExtensionToolbarTheme(browser, tab) {
+                  Column {
+                    Toolbar(browser, tab, wide = wide, onEditing = { editing = it },
+                      onTabs = { panel = Panel.Tabs }, onLibrary = { panel = Panel.Library }, onMenu = { menuOpen = true })
+                    if (wide) TabStrip(browser)
+                    Progress(tab)
+                  }
                 }
               },
               bottom = {
-                if (browser.findMatches != null) FindBar(browser)
-                else if (!wide && !editing) {
-                  BottomBar(browser, tab, onTabs = {
-                    tab?.let { browser.capturePicture(it) }
-                    panel = Panel.Tabs
-                  }, onLibrary = { panel = Panel.Library }, onMenu = { menuOpen = true })
+                ExtensionToolbarTheme(browser, tab) {
+                  if (browser.findMatches != null) FindBar(browser)
+                  else if (!wide && !editing) {
+                    BottomBar(browser, tab, onTabs = {
+                      tab?.let { browser.capturePicture(it) }
+                      panel = Panel.Tabs
+                    }, onLibrary = { panel = Panel.Library }, onMenu = { menuOpen = true })
+                  }
                 }
               },
               page = {
@@ -226,6 +230,27 @@ fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) 
       }
     }
   } }
+}
+
+@Composable
+private fun ExtensionToolbarTheme(browser: Browser, tab: Tab?, content: @Composable () -> Unit) {
+  val colors = browser.extensions.themeFor(tab)
+  if (colors.isEmpty()) {
+    content()
+    return
+  }
+  val base = MaterialTheme.colorScheme
+  fun color(key: String, fallback: Color) = colors[key]?.let { Color(it) } ?: fallback
+  val scheme = base.copy(
+    surface = color("toolbar", base.surface),
+    onSurface = color("toolbar_text", base.onSurface),
+    surfaceContainerHighest = color("toolbar_field", base.surfaceContainerHighest),
+    surfaceContainer = color("frame", base.surfaceContainer),
+    secondaryContainer = color("tab_selected", color("toolbar", base.secondaryContainer)),
+  )
+  MaterialTheme(colorScheme = scheme) {
+    Surface(color = scheme.surface, contentColor = color("icons", scheme.onSurface), content = content)
+  }
 }
 
 /**
@@ -401,9 +426,10 @@ private fun AddressField(browser: Browser, tab: Tab?, modifier: Modifier, onFocu
     }
   }
 
+  val fieldColors = browser.extensions.themeFor(tab)
   val shape = RoundedCornerShape(22.dp)
   Row(
-    modifier.height(44.dp).clip(shape).background(MaterialTheme.colorScheme.surfaceContainerHighest)
+    modifier.height(44.dp).clip(shape).background((if (focused) fieldColors["toolbar_field_focus"] else null)?.let { Color(it) } ?: MaterialTheme.colorScheme.surfaceContainerHighest)
       .padding(horizontal = 12.dp),
     verticalAlignment = Alignment.CenterVertically,
   ) {
@@ -447,7 +473,7 @@ private fun AddressField(browser: Browser, tab: Tab?, modifier: Modifier, onFocu
           Typing.text = it.text
         },
         singleLine = true,
-        textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
+        textStyle = MaterialTheme.typography.bodyLarge.copy(color = fieldColors["toolbar_field_text"]?.let { Color(it) } ?: MaterialTheme.colorScheme.onSurface),
         cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go, autoCorrectEnabled = false),
         keyboardActions = KeyboardActions(onGo = {

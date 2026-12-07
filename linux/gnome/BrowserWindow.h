@@ -36,6 +36,7 @@ public:
     bool authenticate(summit::desktop::Tab&, WebKitAuthenticationRequest*) override;
     void focusAddressField() override;
     bool windowIsActive() const override;
+    void setExtensionTheme(const desktop::ExtensionTheme&) override;
     void extensionsChanged() override;
     void extensionActionsChanged() override;
     void extensionStatus(const std::string&) override;
@@ -91,6 +92,7 @@ private:
     void fillDownloads();
     void showDownloads();
 
+    GtkCssProvider* fThemeProvider = nullptr;
     GtkWidget* fWindow = nullptr; // AdwApplicationWindow
     summit::desktop::Window* fModel = nullptr;
     GtkWidget* fToolbarView = nullptr;

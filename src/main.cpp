@@ -3546,6 +3546,9 @@ private:
             for (const auto& other : fWindows)
                 if (other.window && other.window->IsActive()) { behind = other.window; break; }
         fWindows.insert(fWindows.begin(), {BMessenger(window), window, options.key, options.privateBrowsing, options.tor, options.webApp});
+#if SUMMIT_MODERN_WEBKIT
+        if (!fExtensionTheme.IsEmpty()) window->PostMessage(&fExtensionTheme);
+#endif
         window->Show();
         if (behind && window->Lock()) {
             window->SendBehind(behind);
@@ -4224,9 +4227,18 @@ private:
                 ShowExtensionShortcuts();
                 answer();
             } else if (method == "theme.update" || method == "theme.reset") {
-                // Kept (the engine reports it to theme.getCurrent); Summit's
-                // windows keep the system's colours.
-                fExtensionTheme = method == "theme.reset" ? std::string() : arguments.value("theme", nlohmann::json::object()).dump();
+                BMessage colors(summit::kExtensionThemeChanged);
+                if (auto rgba = arguments.find("rgba"); rgba != arguments.end() && rgba->is_object()) {
+                    for (auto& [key, value] : rgba->items())
+                        if (value.is_number_unsigned()) colors.AddUInt32(key.c_str(), value.get<uint32>());
+                }
+                BMessenger target;
+                if (message->FindMessenger("window", &target) == B_OK)
+                    target.SendMessage(method == "theme.reset" ? &fExtensionTheme : &colors);
+                else {
+                    fExtensionTheme = colors;
+                    for (const auto& record : fWindows) record.messenger.SendMessage(&colors);
+                }
                 answer();
             } else if (method == "omnibox.setDefaultSuggestion" || method == "omnibox.suggest") {
                 if (fShared && method == "omnibox.setDefaultSuggestion")
@@ -4768,9 +4780,7 @@ private:
     std::vector<std::shared_ptr<BWebKitContext>> fRetiredPrivateContexts;
     std::map<BWebKitContext*, std::unique_ptr<summit::DownloadListener>> fDownloadListeners;
     std::vector<BMessage> fPendingExtensionTabs;
-    // An extension's theme (theme.update, Firefox's theme object as JSON),
-    // kept but not drawn.
-    std::string fExtensionTheme;
+    BMessage fExtensionTheme { summit::kExtensionThemeChanged };
     std::map<uint64, uint32> fDataRequests;
     // Sizes asked for by the Preferences window, by request.
     std::map<uint64, BMessenger> fSizeReplies;

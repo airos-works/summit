@@ -303,8 +303,22 @@ BrowserWindow::BrowserWindow(bool isPrivate)
 
     buildMenus();
     updateToolbar();
+    setExtensionTheme(browser().extensions().defaultTheme());
     if (isPrivate)
         setWindowTitle(QStringLiteral("Summit — Private"));
+}
+
+void BrowserWindow::setExtensionTheme(const desktop::ExtensionTheme& theme)
+{
+    auto rule = [&](const char* selector, const char* background, const char* foreground) {
+        return qt(theme.rule(desktop::ExtensionTheme::Syntax::Qt, selector, background, foreground));
+    };
+    m_toolbar->setStyleSheet(rule("QToolBar", "toolbar", "toolbar_text"));
+    m_address->setStyleSheet(rule("QLineEdit", "toolbar_field", "toolbar_field_text")
+        + rule("QLineEdit:focus", "toolbar_field_focus", "toolbar_field_text_focus"));
+    m_tabBar->setStyleSheet(rule("QTabBar", "frame", "tab_background_text")
+        + rule("QTabBar::tab", "frame", "tab_background_text")
+        + rule("QTabBar::tab:selected", "tab_selected", "tab_text"));
 }
 
 BrowserWindow::~BrowserWindow()
