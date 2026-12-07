@@ -1,5 +1,6 @@
 #pragma once
 #include "Address.h"
+#include <nlohmann/json.hpp>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -30,6 +31,9 @@ std::string ExtensionManifestString(const std::filesystem::path& package, const 
 // homepage and search provider, and Firefox's protocol_handlers, as absolute URLs (paths resolved
 // against baseURL, the extension's address ending in "/"). Handlers keep
 // their %s.
+// The first HTTP(S) startup URL from a prepared, localized manifest.
+std::string ExtensionStartupURL(const nlohmann::json& manifest);
+
 struct ExtensionOverrides {
     std::string bookmarks, history, homepage;
     std::optional<SearchEngine> searchProvider;

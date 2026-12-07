@@ -50,6 +50,23 @@ int main()
     fs::remove(source);
     CHECK(fs::exists(staged->Path()));
     InstalledExtension entry { "fixture@example.test", "Native extension — 测试", "1.2.3", std::string(64, 'a'), "", true, true, false };
+    {
+        ExtensionCatalog startup(root / "Startup");
+        const auto package = root / "provider";
+        fs::create_directory(package);
+        put(package / "manifest.json", R"({"chrome_settings_overrides":{"startup_pages":["__MSG_start__"]}})");
+        auto provider = startup.Stage(package, error);
+        CHECK(provider && startup.Install(*provider, entry, error) && startup.MayOverrideStartup());
+        auto legacy = nlohmann::json::parse(read(root / "Startup/catalog.json"));
+        legacy["extensions"][0].erase("declares_startup_page");
+        put(root / "Startup/catalog.json", legacy.dump());
+        CHECK(startup.MayOverrideStartup());
+        CHECK(startup.SetEnabled(entry.identifier, false, error) && !startup.MayOverrideStartup());
+        CHECK(startup.SetEnabled(entry.identifier, true, error) && startup.MayOverrideStartup());
+        put(package / "manifest.json", "{}");
+        auto replacement = startup.Stage(package, error);
+        CHECK(replacement && startup.Replace(*replacement, entry, error) && !startup.MayOverrideStartup());
+    }
     auto malformed = entry;
     malformed.fingerprint = "unapproved";
     CHECK(!catalog.Install(*staged, malformed, error) && !error.empty());

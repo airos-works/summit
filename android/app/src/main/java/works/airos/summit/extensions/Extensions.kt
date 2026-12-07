@@ -36,6 +36,8 @@ object ExtensionsNative {
   @JvmStatic external fun forget(identifier: String): String
   @JvmStatic external fun packageOf(identifier: String): String
   @JvmStatic external fun removePackage(pkg: String): String
+  @JvmStatic external fun startupURL(manifest: String): String
+  @JvmStatic external fun mayOverrideStartup(): Boolean
   @JvmStatic external fun updateSearchProvider(identifier: String, manifest: String, baseURL: String): String
   @JvmStatic external fun identity(manifest: String, localIdentity: String, verifiedCRX: String): String
   @JvmStatic external fun packageProblem(store: String, identity: String, verifiedCRX: String, packagePath: String,
@@ -59,7 +61,7 @@ object ExtensionsNative {
   @JvmStatic external fun checkUpdate(identifier: String, temporaryDirectory: String): String
   @JvmStatic external fun compareVersions(a: String, b: String): Int
   @JvmStatic external fun discardUpdate(identifier: String)
-  @JvmStatic external fun accessBeyond(identifier: String, permissions: String, origins: String): String
+  @JvmStatic external fun accessBeyond(identifier: String, permissions: String, origins: String, previousStartupURL: String, nextStartupURL: String): String
   @JvmStatic external fun updateGrants(identifier: String, permissions: String, origins: String, access: String): String
   @JvmStatic external fun replaceInstalled(identifier: String, entry: String): String
   @JvmStatic external fun modifyInstalled(identifier: String, changes: String): String
@@ -114,6 +116,7 @@ class Extensions(private val context: Context, private val browser: Browser) {
 
   /** An installed extension, as the catalog records it, and whether it runs. */
   class Installed(val identifier: String, val name: String, val version: String, val path: String, val entry: JSONObject) {
+    var startupURL = ""
     var loaded by mutableStateOf(false)
     var error by mutableStateOf<String?>(null)
     /** Turned off (management.setEnabled): it stays installed and does not load. */
@@ -127,7 +130,9 @@ class Extensions(private val context: Context, private val browser: Browser) {
 
   /** A package waiting for the person to approve its permissions. */
   class Pending(val token: String, val name: String, val version: String, val permissions: List<String>, val origins: List<String>,
-    val details: JSONObject, val pkg: String, val order: Long, val androidNote: String = "")
+    val details: JSONObject, val pkg: String, val order: Long, val androidNote: String = "") {
+    val startupURL = ExtensionsNative.startupURL(details.string("manifest_json"))
+  }
 
   /** An extension asks to remove one (management.uninstall, or uninstallSelf with showConfirmDialog). */
   class RemovalPrompt(val question: String, val answer: (remove: Boolean) -> Unit)
@@ -402,6 +407,7 @@ class Extensions(private val context: Context, private val browser: Browser) {
       installed.firstOrNull { it.identifier == identifier }?.let {
         it.loaded = true
         it.baseURL = reply.string("base_url")
+        it.startupURL = p.startupURL
         val requested = ExtensionsNative.updateSearchProvider(identifier, p.details.string("manifest_json"), it.baseURL)
         if (requested.isNotEmpty()) {
           val fingerprint = entry.optString("fingerprint")
@@ -437,6 +443,26 @@ class Extensions(private val context: Context, private val browser: Browser) {
   private val startupQueue = ArrayDeque<Installed>()
   private var startupLoading = 0
 
+  private var openAtStartup: ((String) -> Unit)? = null
+
+  fun withStartupPage(open: (String) -> Unit) {
+    if (!ready || !ExtensionsNative.mayOverrideStartup()) {
+      open("")
+      return
+    }
+    openAtStartup = open
+    finishStartup()
+  }
+
+  private fun finishStartup() {
+    val open = openAtStartup ?: return
+    if (startupLoading != 0 || startupQueue.isNotEmpty()) return
+    openAtStartup = null
+    val winner = installed.filter { it.loaded && it.startupURL.isNotEmpty() }
+      .maxByOrNull { it.entry.optLong("installationOrder") }
+    open(winner?.startupURL.orEmpty())
+  }
+
   private fun loadNextAtStartup() {
     while (startupLoading < STARTUP_LOADS_AT_ONCE && startupQueue.isNotEmpty()) {
       val extension = startupQueue.removeFirst()
@@ -444,6 +470,7 @@ class Extensions(private val context: Context, private val browser: Browser) {
       loadInstalled(extension) {
         startupLoading--
         loadNextAtStartup()
+        finishStartup()
       }
     }
   }
@@ -482,6 +509,7 @@ class Extensions(private val context: Context, private val browser: Browser) {
       call(load) { reply ->
         extension.loaded = reply.error() == 0
         extension.baseURL = if (extension.loaded) reply.string("base_url") else ""
+        extension.startupURL = if (extension.loaded) ExtensionsNative.startupURL(prepared.string("manifest_json")) else ""
         ExtensionsNative.updateSearchProvider(extension.identifier, prepared.string("manifest_json"), extension.baseURL)
         extension.error = if (extension.loaded) null
           else "Could not be loaded: ${reply.string("description").ifEmpty { "error ${reply.error()}" }}"
@@ -1122,7 +1150,9 @@ class Extensions(private val context: Context, private val browser: Browser) {
       val permissions = reply.strings("permission")
       val origins = reply.strings("origin").filter { !it.startsWith("file:") || entry.optBoolean("allowFileURLs") }
       // More access than the person approved for the installed version waits for approval.
-      val beyond = JSONArray(ExtensionsNative.accessBeyond(found.identifier, JSONArray(permissions).toString(), JSONArray(origins).toString()))
+      val startupURL = ExtensionsNative.startupURL(reply.string("manifest_json"))
+      val beyond = JSONArray(ExtensionsNative.accessBeyond(found.identifier, JSONArray(permissions).toString(), JSONArray(origins).toString(),
+        extension.startupURL, startupURL))
       if (beyond.length() > 0 && found.identifier !in approvedUpdates) {
         call(JSONObject().put("op", "discard").put("token", reply.string("token")))
         val access = (0 until beyond.length()).map { beyond.getString(it) }
@@ -1171,6 +1201,7 @@ class Extensions(private val context: Context, private val browser: Browser) {
           installed.firstOrNull { it.identifier == found.identifier }?.let {
             it.loaded = true
             it.baseURL = loaded.string("base_url")
+            it.startupURL = startupURL
             ExtensionsNative.updateSearchProvider(it.identifier, reply.string("manifest_json"), it.baseURL)
             reportExtensionChange("installed", it)
           }

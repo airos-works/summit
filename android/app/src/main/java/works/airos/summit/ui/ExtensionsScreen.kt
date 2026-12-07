@@ -218,6 +218,7 @@ fun ExtensionApprovalDialog(extensions: Extensions) {
           Text("Version ${pending.version}", style = MaterialTheme.typography.bodySmall)
           // Firefox's browser_specific_settings.gecko_android: whether it was made for Firefox for Android.
           if (pending.androidNote.isNotEmpty()) Text(pending.androidNote, style = MaterialTheme.typography.bodySmall)
+          if (pending.startupURL.isNotEmpty()) Text("Open ${pending.startupURL} when Summit starts", style = MaterialTheme.typography.bodySmall)
           if (pending.permissions.isNotEmpty() || pending.origins.isNotEmpty()) {
             Text("It can:", modifier = Modifier.padding(top = 8.dp))
             for (p in pending.permissions) Text("• $p", style = MaterialTheme.typography.bodySmall)

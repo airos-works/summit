@@ -206,8 +206,13 @@ record says more):
   or removing the selected extension restores the previous built-in engine.
   Search templates support `{searchTerms}` in the path and query string
   and `search_url_get_params`. Providers requiring a POST body are skipped.
-- **Content scripts and manifest:** no `startup_pages`,
-  `commands.global` (Haiku has no global hotkeys), `incognito: split`,
+- **Startup pages.** On air/OS, Android, GNOME and KDE, a normal cold launch
+  opens the first HTTP or HTTPS address in `chrome_settings_overrides.startup_pages`.
+  The most recently installed enabled extension that loads with a valid page wins.
+  The install prompt names the page, and an update that adds or changes it needs
+  approval. Opening a link directly keeps the usual link-opening behavior.
+  Disabling all startup-page extensions restores the usual startup behavior.
+- **Content scripts and manifest:** no `commands.global` (Haiku has no global hotkeys), `incognito: split`,
   `content_security_policy.isolated_world`, Firefox's MV2 `user_scripts`.
 - **contentSettings:** javascript, popups, notifications, location, camera and
   microphone, one site per pattern; the other settings answer that Summit has

@@ -5,6 +5,7 @@
 #include "ExtensionTiming.h"
 #include "core/ExtensionBlocklist.h"
 #include "core/ExtensionIdentity.h"
+#include "core/ExtensionPackage.h"
 #include "core/ExtensionUpdate.h"
 #include "core/ExtensionUpdateCheck.h"
 #include <WebKit/WebKitContext.h>
@@ -404,6 +405,7 @@ void ExtensionUpdater::Prepared(const BMessage& message)
         facts.xpiSigner = field(message, "xpi_signer");
         facts.xpiError = field(message, "xpi_signature_error");
         if (auto problem = ExtensionPackageProblem(facts); !problem.empty()) { fail(problem); return; }
+        update->startupURL = ExtensionStartupURL(manifest);
         update->source = ExtensionUpdateSource(manifest, identity, verified);
         if (manifest.contains("update_url") && manifest["update_url"].is_string()) update->updateURL = manifest["update_url"].get<std::string>();
     } catch (const std::exception& error) {
@@ -426,7 +428,7 @@ void ExtensionUpdater::Prepared(const BMessage& message)
     const auto& approved = installed->installation;
     std::string access;
     if (!found->approved) {
-        for (const auto& item : ExtensionAccessBeyond(approved, update->permissions, update->origins))
+        for (const auto& item : ExtensionAccessBeyond(approved, update->permissions, update->origins, installed->startupURL, update->startupURL))
             access += "  • " + ExtensionDisplayText(item) + "\n";
     }
     if (!access.empty()) {

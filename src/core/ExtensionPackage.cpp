@@ -477,6 +477,22 @@ void ExtractArchiveFolder(const fs::path& path, const std::string& folder, const
         throw std::runtime_error("The Safari extension has no manifest.json");
 }
 
+std::string ExtensionStartupURL(const nlohmann::json& manifest)
+{
+    const auto settings = manifest.find("chrome_settings_overrides");
+    if (settings == manifest.end() || !settings->is_object()) return {};
+    const auto pages = settings->find("startup_pages");
+    if (pages == settings->end() || !pages->is_array()) return {};
+    for (const auto& page : *pages) {
+        if (!page.is_string()) continue;
+        const auto& url = page.get_ref<const std::string&>();
+        if (url.size() <= 4096 && !ProtocolOrigin(url).empty()
+            && std::none_of(url.begin(), url.end(), [](unsigned char c) { return c <= 32 || c == 127; }))
+            return url;
+    }
+    return {};
+}
+
 ExtensionOverrides ParseExtensionOverrides(const std::string& text, const std::string& baseURL, const std::string& identifier)
 {
     ExtensionOverrides result;

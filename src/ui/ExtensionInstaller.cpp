@@ -3,6 +3,7 @@
 #include "core/ExtensionBlocklist.h"
 #include "core/ExtensionIdentity.h"
 #include "core/ExtensionManagement.h"
+#include "core/ExtensionPackage.h"
 #include "core/Protocol.h"
 #include "core/ExtensionUpdate.h"
 #include "core/ExtensionStoreDownload.h"
@@ -73,7 +74,7 @@ struct ExtensionInstaller::ImportWork {
 struct ExtensionInstaller::Draft {
     std::unique_ptr<StagedExtensionPackage> package;
     InstalledExtension entry;
-    std::string token, body, baseURL, newTabURL, sidebarURL, sidebarTitle, rollbackError, expectedIdentity, storeName;
+    std::string token, body, startupURL, baseURL, newTabURL, sidebarURL, sidebarTitle, rollbackError, expectedIdentity, storeName;
     std::vector<std::string> permissions, origins;
     bool ready = false, loaded = false;
     // The LOADED message (options page, omnibox keyword).
@@ -322,6 +323,7 @@ void ExtensionInstaller::MessageReceived(BMessage* message)
         fDraft->sidebarURL = field(*message, "sidebar_url");
         fDraft->sidebarTitle = field(*message, "sidebar_title");
         fDraft->loadedMessage = *message;
+        fDraft->loadedMessage.AddString("startup_url", fDraft->startupURL.c_str());
         uint64 installationOrder = 0;
         if (field(*message, "extension_identifier") != fDraft->entry.identifier
             || field(*message, "fingerprint") != fDraft->entry.fingerprint
@@ -355,6 +357,7 @@ void ExtensionInstaller::MessageReceived(BMessage* message)
             || draft.entry.version.empty() || draft.entry.version.size() > 4096 || draft.entry.fingerprint.size() != 64
             || manifestText.empty() || manifestText.size() > 1024 * 1024) throw std::runtime_error("Incomplete or oversized extension metadata.");
         auto manifest = nlohmann::json::parse(manifestText);
+        draft.startupURL = ExtensionStartupURL(manifest);
         const auto verifiedCRXIdentity = field(*message, "verified_crx_id");
         draft.entry.identifier = ExtensionIdentity(manifest, draft.entry.identifier, verifiedCRXIdentity);
         if (!draft.expectedIdentity.empty() && draft.entry.identifier != draft.expectedIdentity)

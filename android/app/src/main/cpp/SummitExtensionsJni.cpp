@@ -158,6 +158,17 @@ void* EngineSymbol(const char* name)
 
 #define SUMMIT_EXT_JNI(ret, name) extern "C" JNIEXPORT ret JNICALL Java_works_airos_summit_extensions_ExtensionsNative_##name
 
+SUMMIT_EXT_JNI(jstring, startupURL)(JNIEnv* env, jclass, jstring manifest)
+{
+    return ToJava(env, summit::ExtensionStartupURL(json::parse(ToString(env, manifest), nullptr, false)));
+}
+
+SUMMIT_EXT_JNI(jboolean, mayOverrideStartup)(JNIEnv* env, jclass)
+{
+    std::lock_guard lock(gCatalogLock);
+    return gCatalog && gCatalog->MayOverrideStartup();
+}
+
 SUMMIT_EXT_JNI(jstring, updateSearchProvider)(JNIEnv* env, jclass, jstring identifier, jstring manifest, jstring baseURL)
 {
     const auto id = ToString(env, identifier);
@@ -523,7 +534,8 @@ SUMMIT_EXT_JNI(void, discardUpdate)(JNIEnv* env, jclass, jstring identifier)
 
 // What a new version asks for beyond what was approved for the installed one
 // (core ExtensionAccessBeyond): a JSON array, empty when it may install.
-SUMMIT_EXT_JNI(jstring, accessBeyond)(JNIEnv* env, jclass, jstring identifier, jstring permissionsJson, jstring originsJson)
+SUMMIT_EXT_JNI(jstring, accessBeyond)(JNIEnv* env, jclass, jstring identifier, jstring permissionsJson, jstring originsJson,
+    jstring previousStartupURL, jstring nextStartupURL)
 {
     std::lock_guard lock(gCatalogLock);
     auto entry = FindEntry(ToString(env, identifier));
@@ -538,7 +550,8 @@ SUMMIT_EXT_JNI(jstring, accessBeyond)(JNIEnv* env, jclass, jstring identifier, j
     };
     if (!entry)
         return ToJava(env, json(list(permissionsJson)).dump());
-    return ToJava(env, json(summit::ExtensionAccessBeyond(*entry, list(permissionsJson), list(originsJson))).dump());
+    return ToJava(env, json(summit::ExtensionAccessBeyond(*entry, list(permissionsJson), list(originsJson),
+        ToString(env, previousStartupURL), ToString(env, nextStartupURL))).dump());
 }
 
 // Site access (#446), core's rules as air/OS and Linux use them. A JSON

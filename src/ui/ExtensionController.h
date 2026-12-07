@@ -34,13 +34,14 @@ public:
         bool optionsInTab = true;
         // The address bar keyword of its omnibox, or empty.
         std::string omniboxKeyword;
+        std::string startupURL;
     };
     // The details of a LOADED message an entry keeps.
     static void ReadLoaded(Entry&, const BMessage& loaded);
     // A new version of an installed extension, downloaded, staged and
     // prepared (ExtensionUpdater).
     struct Update {
-        std::string identifier, token, name, version, fingerprint, source, updateURL;
+        std::string identifier, token, name, version, fingerprint, source, updateURL, startupURL;
         std::unique_ptr<StagedExtensionPackage> package;
         // Every required permission and site of the new version.
         std::vector<std::string> permissions, origins;

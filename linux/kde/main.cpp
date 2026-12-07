@@ -2,6 +2,7 @@
 // browser window; launching Summit again opens a window in the running one
 // (GApplication's D-Bus uniqueness, as the GNOME shell has it: Qt's event
 // loop on Linux is GLib's, which also delivers GApplication's calls).
+#include "../common/Extensions.h"
 #include "BrowserWindow.h"
 #include "WebViewWidget.h"
 
@@ -353,7 +354,10 @@ int main(int argc, char** argv)
     else if (newWindowAsked)
         newWindow(false);
     else if (urls.empty())
-        openFirstWindows();
+        Browser::shared().extensions().openAtStartup([](const std::string& url) {
+            if (url.empty()) openFirstWindows();
+            else newWindow(false, url);
+        });
     if (!urls.empty())
         openUrls(urls);
 

@@ -4,7 +4,7 @@
 
 namespace summit {
 std::vector<std::string> ExtensionAccessBeyond(const InstalledExtension& approved, const std::vector<std::string>& permissions,
-    const std::vector<std::string>& origins)
+    const std::vector<std::string>& origins, const std::string& previousStartupURL, const std::string& nextStartupURL)
 {
     std::vector<std::string> beyond;
     for (const auto& permission : permissions) {
@@ -24,6 +24,8 @@ std::vector<std::string> ExtensionAccessBeyond(const InstalledExtension& approve
         if (!(web && everySite))
             beyond.push_back(origin);
     }
+    if (!nextStartupURL.empty() && nextStartupURL != previousStartupURL)
+        beyond.push_back("Open " + nextStartupURL + " when Summit starts");
     return beyond;
 }
 

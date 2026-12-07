@@ -704,7 +704,7 @@ void Extensions::approve(bool allow)
     json load = { { "op", "load" }, { "token", pending.token }, { "purpose", "approved" }, { "uniqueIdentifier", identifier },
         { "expectedFingerprint", fingerprint }, { "permissions", pending.permissions }, { "origins", pending.origins },
         { "installation", pending.package }, { "order", std::to_string(pending.order) } };
-    call(load, [this, pending, identifier, fingerprint](const json& reply) {
+    call(load, [this, pending, identifier, fingerprint, startupURL = summit::ExtensionStartupURL(manifest)](const json& reply) {
         if (Error(reply)) {
             fStaged.reset();
             setStatus(pending.name + " could not be loaded: " + Describe(reply));
@@ -734,6 +734,7 @@ void Extensions::approve(bool allow)
             extension->loaded = true;
             extension->error.clear();
             extension->setBaseURL(Text(reply, "base_url"));
+            extension->startupURL = startupURL;
             reportExtensionChange("installed", *extension);
             auto* window = fBrowser.focusedWindow();
             if (extension->searchProvider && extension->searchProvider->requestsDefault && window && window->delegate()) {
@@ -820,11 +821,36 @@ std::vector<std::string> Extensions::describeAccess(const Pending& pending)
             text += " and " + std::to_string(sites.size() - 5) + " more";
         lines.push_back(text);
     }
+    if (auto url = summit::ExtensionStartupURL(json::parse(Text(pending.details, "manifest_json"), nullptr, false)); !url.empty())
+        lines.push_back("Open " + url + " when Summit starts");
     for (auto& permission : pending.permissions) {
         if (auto it = descriptions.find(permission); it != descriptions.end())
             lines.push_back(it->second);
     }
     return lines;
+}
+
+void Extensions::openAtStartup(std::function<void(const std::string&)> open)
+{
+    if (!fCatalog || !fCatalog->MayOverrideStartup()) {
+        open({});
+        return;
+    }
+    fOpenAtStartup = std::move(open);
+    finishStartup();
+}
+
+void Extensions::finishStartup()
+{
+    if (!fOpenAtStartup || fStartupLoading || !fStartupQueue.empty()) return;
+    const Installed* winner = nullptr;
+    for (const auto& extension : fInstalled) {
+        if (extension.loaded && !extension.startupURL.empty()
+            && (!winner || extension.entry.installationOrder > winner->entry.installationOrder))
+            winner = &extension;
+    }
+    const auto url = winner ? winner->startupURL : std::string();
+    std::exchange(fOpenAtStartup, {})(url);
 }
 
 void Extensions::loadNextAtStartup()
@@ -839,6 +865,7 @@ void Extensions::loadNextAtStartup()
             if (!fStartupLoading && fStartupQueue.empty()) {
                 // Tabs (and the placeholders of tabs without a page) once something runs.
                 syncTabs();
+                finishStartup();
             }
         });
     }
@@ -888,11 +915,13 @@ void Extensions::loadInstalled(const std::string& identifier, std::function<void
             { "permissions", summit::ExtensionStartupPermissions(Strings(prepared, "permission")) }, { "installation", entry.package },
             { "order", std::to_string(entry.installationOrder) }, { "allowFileURLs", entry.allowFileURLs },
             { "allowPrivateBrowsing", entry.allowPrivateBrowsing } };
-        call(load, [this, identifier, done](const json& reply) {
+        auto startupURL = summit::ExtensionStartupURL(json::parse(Text(prepared, "manifest_json"), nullptr, false));
+        call(load, [this, identifier, done, startupURL = std::move(startupURL)](const json& reply) {
             forgetSiteAccess(identifier);
             if (auto* extension = findInstalled(identifier)) {
                 extension->loaded = !Error(reply);
                 extension->setBaseURL(Text(reply, "base_url"));
+                extension->startupURL = startupURL;
                 extension->error = extension->loaded ? std::string() : "Could not be loaded: " + Describe(reply);
                 if (!extension->loaded)
                     g_warning("Summit: extension %s: %s", extension->name.c_str(), extension->error.c_str());
@@ -1809,7 +1838,8 @@ void Extensions::installNextUpdate()
             if (origin.rfind("file:", 0) != 0 || entry.allowFileURLs)
                 origins.push_back(origin);
         }
-        if (auto beyond = summit::ExtensionAccessBeyond(entry, permissions, origins); !beyond.empty() && !found.approved) {
+        const auto startupURL = summit::ExtensionStartupURL(manifest);
+        if (auto beyond = summit::ExtensionAccessBeyond(entry, permissions, origins, extension->startupURL, startupURL); !beyond.empty() && !found.approved) {
             // It waits in the Extensions list for the person's Update (#481).
             discard();
             std::string list;
@@ -1876,6 +1906,7 @@ void Extensions::installNextUpdate()
                     extension->loaded = true;
                     extension->error.clear();
                     extension->setBaseURL(Text(loaded, "base_url"));
+                    extension->startupURL = startupURL;
                     reportExtensionChange("installed", *extension);
                 }
                 setStatus(found.name + " was updated to version " + version);

@@ -153,6 +153,8 @@ std::vector<std::string> ExtensionPermissionWarnings(const json& manifest)
         for (auto& host : hosts) text += " " + host + (&host == &hosts.back() ? "" : ",");
         result.push_back(text);
     }
+    if (auto url = ExtensionStartupURL(manifest); !url.empty())
+        result.push_back("Open " + url + " when Summit starts");
     result.insert(result.end(), warnings.begin(), warnings.end());
     return result;
 }

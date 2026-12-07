@@ -549,55 +549,14 @@ public:
             summit::Containers::Shared().Sync(fWebKitContext);
 #endif
         fShared->Read([](const summit::Profile& profile) { summit::SetSearchEngine(profile.searchEngine, profile.searchEngineFallback); });
-        // Reopen every window of the last session unless Preferences say to
-        // start afresh; pages named at the start open beside them (#94).
-        const auto saved = fShared->SavedWindows();
-        const bool restore = fAutomation.empty() && (fRestoreAfterUpdate || fShared->Read([](const summit::Profile& profile) { return profile.restoreSession; }));
-        if (!fAutomation.empty()) {
-            // Started by WebDriver: the session opens its own windows, as
-            // Safari's do; a Start Page beside them could take focus (#187).
-        } else if (!fPendingWebApps.empty() && fURLs.empty() && !fRestoreAfterUpdate) {
-            // Started from a web app's launcher: just the app.
-            for (const auto& app : std::exchange(fPendingWebApps, {})) OpenWebApp(app);
-            if (fWindows.empty()) {
-                summit::BrowserWindowOptions options;
-                OpenWindow(options);
-            }
-        } else if (saved.empty() || !restore) {
-            summit::BrowserWindowOptions options;
-            options.urls = fURLs;
-            OpenWindow(options);
-        } else {
-            for (const auto& session : saved) {
-                summit::BrowserWindowOptions options;
-                options.session = session;
-                OpenWindow(options);
-            }
-            // A link opened while Summit was not running (or asked for while
-            // the old build quit) goes in a new tab of the window in front,
-            // the last one restored; the session keeps its tabs.
-            for (const auto& url : fURLs) OpenInNormalWindow(url);
-        }
 #if SUMMIT_MODERN_WEBKIT
-        // Browser profiles (#157): the default profile reopens the others
-        // whose windows were open when Summit quit.
-        if (restore && summit::CurrentProfileID() == summit::BrowserProfiles::kDefaultID) ReopenProfiles();
+        fAwaitingStartupPage = fPermissionPrompts && fURLs.empty() && fPendingWebApps.empty()
+            && fAutomation.empty() && !fRestoreAfterUpdate && !fNewWindowRequested
+            && summit::ExtensionCatalog(fProfile / "Extensions").MayOverrideStartup();
+        if (!fAwaitingStartupPage)
 #endif
-        // A damaged profile is said in the window, not in an alert that
-        // holds every click until it is answered (#93).
-        if (const auto notice = ProfileNotice(); !notice.empty()) {
-            BMessage show(summit::kWindowNotice);
-            show.AddString("text", notice.c_str());
-            std::fprintf(stderr, "Summit: %s (%s)\n", notice.c_str(), fShared->LoadError().c_str());
-            if (auto window = FrontNormalWindow(); window.IsValid()) window.SendMessage(&show);
-            else if (auto front = FrontWindow(); front.IsValid()) front.SendMessage(&show);
-        }
+            OpenStartupWindows({});
 #if SUMMIT_MODERN_WEBKIT
-        // Trackers and ads (#320): the regional list for the system's
-        // language is offered in the first window until the user answers
-        // (not over a damaged profile's notice: at the next start).
-        if (BMessage offer; ProfileNotice().empty() && summit::RegionalOfferNotice(offer))
-            if (auto window = FrontNormalWindow(); window.IsValid()) window.SendMessage(&offer);
         if (fPermissionPrompts) {
             fExtensions = std::make_unique<summit::ExtensionController>(fWebKitContext, fProfile / "Extensions",
                 [this] { RefreshExtensions(); });
@@ -2007,6 +1966,64 @@ public:
         return std::exchange(fRelaunch, false);
     }
 private:
+    void OpenStartupWindows(const std::string& startupURL)
+    {
+        // Reopen every window of the last session unless Preferences say to
+        // start afresh; pages named at the start open beside them (#94).
+        const auto saved = fShared->SavedWindows();
+        const bool restore = fAutomation.empty() && (fRestoreAfterUpdate || fShared->Read([](const summit::Profile& profile) { return profile.restoreSession; }));
+        if (!fAutomation.empty()) {
+            // Started by WebDriver: the session opens its own windows, as
+            // Safari's do; a Start Page beside them could take focus (#187).
+        } else if (!fPendingWebApps.empty() && fURLs.empty() && !fRestoreAfterUpdate) {
+            // Started from a web app's launcher: just the app.
+            for (const auto& app : std::exchange(fPendingWebApps, {})) OpenWebApp(app);
+            if (fWindows.empty()) {
+                summit::BrowserWindowOptions options;
+                OpenWindow(options);
+            }
+        } else if (!startupURL.empty() && fURLs.empty() && !fRestoreAfterUpdate) {
+            summit::BrowserWindowOptions options;
+            options.urls = {startupURL};
+            OpenWindow(options);
+        } else if (saved.empty() || !restore) {
+            summit::BrowserWindowOptions options;
+            options.urls = fURLs;
+            OpenWindow(options);
+        } else {
+            for (const auto& session : saved) {
+                summit::BrowserWindowOptions options;
+                options.session = session;
+                OpenWindow(options);
+            }
+            // A link opened while Summit was not running (or asked for while
+            // the old build quit) goes in a new tab of the window in front,
+            // the last one restored; the session keeps its tabs.
+            for (const auto& url : fURLs) OpenInNormalWindow(url);
+        }
+#if SUMMIT_MODERN_WEBKIT
+        // Browser profiles (#157): the default profile reopens the others
+        // whose windows were open when Summit quit.
+        if (restore && summit::CurrentProfileID() == summit::BrowserProfiles::kDefaultID) ReopenProfiles();
+#endif
+        // A damaged profile is said in the window, not in an alert that
+        // holds every click until it is answered (#93).
+        if (const auto notice = ProfileNotice(); !notice.empty()) {
+            BMessage show(summit::kWindowNotice);
+            show.AddString("text", notice.c_str());
+            std::fprintf(stderr, "Summit: %s (%s)\n", notice.c_str(), fShared->LoadError().c_str());
+            if (auto window = FrontNormalWindow(); window.IsValid()) window.SendMessage(&show);
+            else if (auto front = FrontWindow(); front.IsValid()) front.SendMessage(&show);
+        }
+#if SUMMIT_MODERN_WEBKIT
+        // Trackers and ads (#320): the regional list for the system's
+        // language is offered in the first window until the user answers
+        // (not over a damaged profile's notice: at the next start).
+        if (BMessage offer; ProfileNotice().empty() && summit::RegionalOfferNotice(offer))
+            if (auto window = FrontNormalWindow(); window.IsValid()) window.SendMessage(&offer);
+#endif
+    }
+
     struct WindowRecord {
         BMessenger messenger;
         summit::BrowserWindow* window;
@@ -4454,6 +4471,16 @@ private:
 
     void RefreshExtensions()
     {
+        if (fAwaitingStartupPage && fExtensions && (fExtensions->IsReady() || !fExtensions->CatalogError().empty())) {
+            fAwaitingStartupPage = false;
+            const summit::ExtensionController::Entry* winner = nullptr;
+            for (const auto& entry : fExtensions->Entries()) {
+                if (entry.loaded && !entry.startupURL.empty()
+                    && (!winner || entry.installation.installationOrder > winner->installation.installationOrder))
+                    winner = &entry;
+            }
+            if (!fQuitting) OpenStartupWindows(winner ? winner->startupURL : std::string());
+        }
         if (fExtensions && fExtensions->IsReady())
             for (auto& pending : std::exchange(fPendingExtensionTabs, {})) PostMessage(&pending);
         if (fExtensions && fShared) {
@@ -4739,6 +4766,7 @@ private:
     std::map<uint64, BMessenger> fSizeReplies;
     summit::StoreRequests fStoreRequests;
     uint64 fNextDataRequest = 0;
+    bool fAwaitingStartupPage = false;
     std::unique_ptr<summit::ExtensionPermissionPrompt> fPermissionPrompts;
     std::unique_ptr<summit::SitePermissionService> fSitePermissions;
     std::unique_ptr<summit::ExtensionNamespaces> fNamespaces;

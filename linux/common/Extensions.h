@@ -44,7 +44,7 @@ public:
         bool loaded = false;
         std::string error;
         // Its pages' address (chrome-extension://ID/ ...), once loaded.
-        std::string baseURL;
+        std::string baseURL, startupURL;
         void setBaseURL(std::string);
     };
     // An extension's toolbar action (browser_action, action, page_action) for
@@ -88,6 +88,7 @@ public:
     ~Extensions();
 
     // Starts extensions for the browser's normal session; before its first page.
+    void openAtStartup(std::function<void(const std::string&)>);
     void start(WebKitNetworkSession*, const std::filesystem::path& storage, const std::filesystem::path& catalog);
     bool ready() const { return fReady; }
     // The private windows' session was made: its pages get the extensions
@@ -302,6 +303,8 @@ private:
     std::map<uint64_t, Reply> fReplies;
     std::vector<std::string> fStartupQueue;
     int fStartupLoading = 0;
+    std::function<void(const std::string&)> fOpenAtStartup;
+    void finishStartup();
     int64_t fLastActivityReport = 0;
     std::string fStoreOfferToken;
     std::map<std::string, std::optional<nlohmann::json>> fFirefoxItems;

@@ -1,6 +1,7 @@
 // Summit for GNOME: the application (libadwaita). One process, a window per
 // browser window; launching Summit again opens a window in the running one
 // (GApplication's D-Bus uniqueness).
+#include "../common/Extensions.h"
 #include "BrowserWindow.h"
 #include "Preferences.h"
 #include "WebViewWidget.h"
@@ -171,19 +172,8 @@ void Startup(GApplication* application, gpointer)
 // 0 none, 1 a new window, 2 a private window.
 int gFirstWindowAsked;
 
-void Activate(GApplication* application, gpointer)
+void OpenFirstWindows(GApplication* application)
 {
-    if (gFirstWindowAsked) {
-        NewWindow(application, gFirstWindowAsked == 2);
-        gFirstWindowAsked = 0;
-        return;
-    }
-    if (auto* window = ActiveWindow(GTK_APPLICATION(application))) {
-        // Launched again: a new window, as other browsers do.
-        (void)window;
-        NewWindow(application, false);
-        return;
-    }
     // The first window: the last session's windows, or the home page.
     auto session = Browser::shared().savedSession();
     bool opened = false;
@@ -204,6 +194,31 @@ void Activate(GApplication* application, gpointer)
     }
     if (!opened)
         NewWindow(application, false);
+}
+
+void Activate(GApplication* application, gpointer)
+{
+    if (gFirstWindowAsked) {
+        NewWindow(application, gFirstWindowAsked == 2);
+        gFirstWindowAsked = 0;
+        return;
+    }
+    if (auto* window = ActiveWindow(GTK_APPLICATION(application))) {
+        // Launched again: a new window, as other browsers do.
+        (void)window;
+        NewWindow(application, false);
+        return;
+    }
+    static bool awaitingFirstWindow = false;
+    if (awaitingFirstWindow) return;
+    awaitingFirstWindow = true;
+    g_application_hold(application);
+    Browser::shared().extensions().openAtStartup([application](const std::string& url) {
+        awaitingFirstWindow = false;
+        if (!url.empty()) NewWindow(application, false, url.c_str());
+        else OpenFirstWindows(application);
+        g_application_release(application);
+    });
 }
 
 void Open(GApplication* application, GFile** files, int count, const char*, gpointer)

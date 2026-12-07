@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -39,6 +40,8 @@ struct InstalledExtension {
     // store's verdict), and whether the user turned it on again since.
     std::string blockReason;
     bool blockOverridden = false;
+    // Startup hint only. The browser takes the URL from the verified, loaded package.
+    std::optional<bool> declaresStartupPage;
 };
 
 // An import owns a private copy until Install commits it to the catalog. Pass
@@ -64,6 +67,7 @@ class ExtensionCatalog final {
 public:
     explicit ExtensionCatalog(std::filesystem::path root);
     bool Load(std::vector<InstalledExtension>&, std::string& error) const;
+    bool MayOverrideStartup() const;
     static uint64_t NextInstallationOrder(const std::vector<InstalledExtension>&);
     std::unique_ptr<StagedExtensionPackage> Stage(const std::filesystem::path& source, std::string& error) const;
     bool Install(StagedExtensionPackage&, InstalledExtension, std::string& error) const;

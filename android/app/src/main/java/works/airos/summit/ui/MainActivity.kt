@@ -124,7 +124,7 @@ class MainActivity : ComponentActivity() {
     if (works.airos.summit.BuildConfig.DEBUG) intent?.getStringExtra("summit.installExtension")?.let { path ->
       window.decorView.postDelayed({ browser.extensions.install(java.io.File(filesDir, path)) }, 3000)
     }
-    if (browser.tabs.isEmpty()) browser.newTab(browser.homeUrl())
+    if (browser.tabs.isEmpty() && !browser.awaitingStartupPage) browser.newTab(browser.homeUrl())
     // The window asks for the display's fastest mode before it is added: ColorOS (OPPO Find N2) decides a rate for
     // a new window that asks for none (60 Hz for Summit on the outer screen, where Chrome gets 90) and then ignores
     // what the window asks later. The page's views drop the request a second after the page stops animating and

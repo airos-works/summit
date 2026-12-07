@@ -257,9 +257,27 @@ class Browser private constructor(private val appContext: Context) {
 
   // ---------------------------------------------------------------- tabs
 
-  /** Reopens the saved tabs; [openHome] adds the home page when there are none. */
+  var awaitingStartupPage = false
+    private set
+
+  /** Opens the extension startup page on a normal launch, or reopens the saved tabs. */
   fun restoreSession(openHome: Boolean = true) {
-    if (tabs.isNotEmpty()) return
+    if (tabs.isNotEmpty() || awaitingStartupPage) return
+    if (!openHome) {
+      restoreSavedTabs(false)
+      return
+    }
+    awaitingStartupPage = true
+    contextFor(false)
+    extensions.withStartupPage { url ->
+      awaitingStartupPage = false
+      if (tabs.isEmpty()) {
+        if (url.isNotEmpty()) newTab(url) else restoreSavedTabs(true)
+      }
+    }
+  }
+
+  private fun restoreSavedTabs(openHome: Boolean) {
     val session = JSONObject(SummitCore.session())
     if (session.optBoolean("restore", true)) {
       val list = session.optJSONArray("tabs") ?: JSONArray()

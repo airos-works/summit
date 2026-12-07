@@ -127,6 +127,13 @@ int main(int argc, char** argv)
     }
     // Manifest keys the browser hands over to an extension (#379).
     {
+        const auto startup = [](nlohmann::json pages) {
+            return ExtensionStartupURL({{"chrome_settings_overrides", {{"startup_pages", std::move(pages)}}}});
+        };
+        check(startup({"https://start.example/first", "https://start.example/second"}) == "https://start.example/first", "first startup page");
+        check(startup({"file:///local", "http://start.example/next"}) == "http://start.example/next", "first eligible startup page");
+        check(startup({"about:blank", "chrome-extension://other/page", "https://", 1}).empty(), "startup pages require a web address");
+        check(startup("https://start.example/").empty(), "startup pages must be an array");
         const auto provider = ParseExtensionOverrides(R"({"chrome_settings_overrides":{"search_provider":{
             "name":"Orchard", "keyword":"tree", "search_url":"https://orchard.example/search#list",
             "search_url_get_params":"page=1&term={searchTerms}", "is_default":true}}})", "moz-extension://1234/", "orchard").searchProvider;

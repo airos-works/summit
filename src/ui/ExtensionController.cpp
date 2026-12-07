@@ -1,4 +1,5 @@
 #include "ExtensionController.h"
+#include "core/ExtensionPackage.h"
 #include "ExtensionTiming.h"
 #if SUMMIT_MODERN_WEBKIT
 #include "core/ExtensionUpdate.h"
@@ -100,7 +101,10 @@ void ExtensionController::AddLoaded(InstalledExtension entry, std::string baseUR
     // The app serializes installer operations with this controller.
     fEntries.push_back({ std::move(entry), true, std::move(baseURL), std::move(error), installed, std::move(newTabURL),
         std::move(sidebarURL), std::move(sidebarTitle), { } });
-    if (loaded) ReadLoaded(fEntries.back(), *loaded);
+    if (loaded) {
+        ReadLoaded(fEntries.back(), *loaded);
+        fEntries.back().startupURL = field(*loaded, "startup_url");
+    }
     if (!fStopping) fIndex = fEntries.size();
     if (fLifecycle) fLifecycle("installed", fEntries.back());
     Changed();
@@ -200,6 +204,7 @@ void ExtensionController::RecordPackageDetails(Entry& entry, const BMessage& pre
     auto source = entry.installation.source, updateURL = entry.installation.updateURL;
     try {
         const auto manifest = nlohmann::json::parse(field(prepared, "manifest_json"));
+        entry.startupURL = ExtensionStartupURL(manifest);
         source = ExtensionUpdateSource(manifest, entry.installation.identifier, field(prepared, "verified_crx_id"));
         updateURL = manifest.contains("update_url") && manifest["update_url"].is_string() ? manifest["update_url"].get<std::string>() : std::string();
     } catch (const std::exception&) { }
@@ -310,6 +315,7 @@ void ExtensionController::CommitUpdate(const BMessage& loaded)
     record.updated = record.checked = std::time(nullptr);
     entry.loaded = true;
     entry.baseURL = field(loaded, "base_url");
+    entry.startupURL = fUpdate->startupURL;
     entry.newTabURL = field(loaded, "new_tab_url");
     entry.sidebarURL = field(loaded, "sidebar_url");
     entry.sidebarTitle = field(loaded, "sidebar_title");

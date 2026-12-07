@@ -193,6 +193,7 @@ bool ExtensionCatalog::Load(std::vector<InstalledExtension>& result, std::string
             entry.fingerprint = item.at("fingerprint");
             entry.package = item.at("package");
             entry.enabled = item.at("enabled");
+            if (item.contains("declares_startup_page")) entry.declaresStartupPage = item.at("declares_startup_page").get<bool>();
             entry.allowFileURLs = item.at("allow_file_urls");
             entry.allowPrivateBrowsing = item.at("allow_private_browsing");
             if (item.contains("installation_order") != hasOrder)
@@ -261,6 +262,7 @@ bool ExtensionCatalog::Save(const std::vector<InstalledExtension>& entries, std:
                 {"auto_update", entry.autoUpdate}, {"updated", entry.updated}, {"checked", entry.checked},
                 {"permissions", entry.permissions}, {"origins", entry.origins}, {"uninstall_url", entry.uninstallURL}, {"unpacked", entry.unpacked},
                 {"block_reason", entry.blockReason}, {"block_overridden", entry.blockOverridden}});
+            if (entry.declaresStartupPage.has_value()) items.back()["declares_startup_page"] = *entry.declaresStartupPage;
         }
         auto data = json{{"format", 1}, {"extensions", std::move(items)}}.dump(2);
         if (data.size() > catalogLimit) throw std::runtime_error("Extension catalog is too large");
@@ -320,6 +322,31 @@ std::unique_ptr<StagedExtensionPackage> ExtensionCatalog::Stage(const fs::path& 
     }
 }
 
+static std::optional<bool> declaresStartupPage(const fs::path& package)
+{
+    auto data = ReadExtensionPackageFile(package, "manifest.json", 1024 * 1024);
+    if (!data) return std::nullopt;
+    const auto manifest = json::parse(*data, nullptr, false, true);
+    if (!manifest.is_object()) return std::nullopt;
+    auto settings = manifest.find("chrome_settings_overrides");
+    if (settings == manifest.end() || !settings->is_object()) return false;
+    auto pages = settings->find("startup_pages");
+    return pages != settings->end() && pages->is_array() && !pages->empty();
+}
+
+bool ExtensionCatalog::MayOverrideStartup() const
+{
+    std::vector<InstalledExtension> entries;
+    std::string error;
+    if (!Load(entries, error)) return false;
+    return std::any_of(entries.begin(), entries.end(), [&](const auto& entry) {
+        if (!entry.enabled) return false;
+        if (entry.declaresStartupPage.has_value()) return *entry.declaresStartupPage;
+        // Installations saved before the hint was introduced.
+        return declaresStartupPage(PackagePath(entry)).value_or(true);
+    });
+}
+
 bool ExtensionCatalog::Install(StagedExtensionPackage& staged, InstalledExtension entry, std::string& error) const
 {
     error.clear();
@@ -331,6 +358,7 @@ bool ExtensionCatalog::Install(StagedExtensionPackage& staged, InstalledExtensio
             || (type != fs::file_type::regular && type != fs::file_type::directory))
             throw std::runtime_error("Prepared import no longer exists");
         entry.package = staged.fDirectory.filename().string();
+        entry.declaresStartupPage = declaresStartupPage(staged.Path());
         validate(entry);
         std::vector<InstalledExtension> entries;
         if (!Load(entries, error)) return false;
@@ -406,6 +434,7 @@ bool ExtensionCatalog::Replace(StagedExtensionPackage& staged, const InstalledEx
         if (found == entries.end()) throw std::runtime_error("Extension is not installed");
         auto replacement = entry;
         replacement.package = staged.fDirectory.filename().string();
+        replacement.declaresStartupPage = declaresStartupPage(staged.Path());
         replacement.installationOrder = found->installationOrder;
         if (replacement.package == found->package) throw std::runtime_error("The update is the installed package");
         *found = std::move(replacement);

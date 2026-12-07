@@ -31,9 +31,9 @@ void CheckExtensionStoreUpdate(ExtensionUpdateCheck&, const ExtensionCatalog&, c
     const std::atomic<bool>& cancelled);
 // What a new version asks for beyond what the user approved for the
 // installed one (its permissions, then its sites not covered by an approved
-// pattern for every site): empty when an update may install without asking.
+// pattern for every site, then a new startup page): empty when an update may install without asking.
 std::vector<std::string> ExtensionAccessBeyond(const InstalledExtension& approved, const std::vector<std::string>& permissions,
-    const std::vector<std::string>& origins);
+    const std::vector<std::string>& origins, const std::string& previousStartupURL = {}, const std::string& nextStartupURL = {});
 
 // What an update is loaded with. The engine carries the replaced version's
 // grants over (with their expiry) and adds what it is passed, so an update

@@ -83,6 +83,11 @@ int main()
     check(g.permissions.empty(), "userScripts stays off");
     g = update({ "storage" }, { }, { "storage", "userScripts", "tabs" }, { }, { });
     check(g.permissions == V { "tabs" }, "a new userScripts permission starts off, as at installation");
+    const std::string first = "https://one.example/", second = "https://two.example/";
+    check(summit::ExtensionAccessBeyond({}, {}, {}, {}, first) == V { "Open " + first + " when Summit starts" }, "update adds a startup page");
+    check(summit::ExtensionAccessBeyond({}, {}, {}, first, second) == V { "Open " + second + " when Summit starts" }, "update changes the startup page");
+    check(summit::ExtensionAccessBeyond({}, {}, {}, first, first).empty(), "update keeps the startup page");
+    check(summit::ExtensionAccessBeyond({}, {}, {}, first, {}).empty(), "update removes the startup page");
     check(summit::ExtensionStartupPermissions({ "tabs", "userScripts" }) == V { "tabs" }, "starting does not turn userScripts on");
     check(update({ }, all, { }, all, { { "<all_urls>", 0 } }).origins.empty(), "all sites carry over by themselves");
     check(update({ }, all, { }, web, { { "<all_urls>", 0 } }).origins == web, "all sites stay all sites when the pattern narrows");
