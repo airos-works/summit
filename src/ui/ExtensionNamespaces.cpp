@@ -303,6 +303,29 @@ ExtensionNamespaces::ExtensionNamespaces(std::shared_ptr<SharedProfile> shared, 
 
 ExtensionNamespaces::~ExtensionNamespaces() = default;
 
+void ExtensionNamespaces::ExtensionUninstalled(const std::string& identifier)
+{
+    // Use the same clear operations as the APIs so open pages, preferences
+    // and surviving listeners all observe the restored values.
+    const auto owns = [&](const json& settings, const char* name) {
+        auto entry = settings.find(name);
+        return entry != settings.end() && entry->is_object() && entry->value("controller", std::string()) == identifier;
+    };
+    const auto& fonts = fState->settings["fonts"];
+    for (const auto& family : kGenericFamilies) {
+        if (owns(fonts, family.name))
+            FontSettings("clearFont", json { { "genericFamily", family.name } }.dump(), identifier);
+    }
+    for (const auto& size : kFontSizes) {
+        if (owns(fonts, size.name))
+            FontSettings(std::string("clear") + size.name, "{}", identifier);
+    }
+    for (const char* name : { "zoomFullPage", "overrideDocumentColors" }) {
+        if (owns(fState->settings["browserSettings"], name))
+            BrowserSettings("clear", json { { "setting", name } }.dump(), identifier);
+    }
+}
+
 void ExtensionNamespaces::SaveSettings()
 {
     const auto temporary = fState->path.string() + ".tmp";

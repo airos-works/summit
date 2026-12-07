@@ -4002,10 +4002,13 @@ private:
     {
         if (!fWebKitContext) return;
         const auto& identifier = entry.installation.identifier;
-        const auto json = !std::strcmp(event, "uninstalled") ? nlohmann::json(identifier).dump() : ExtensionInfo(entry).dump();
+        const bool uninstalled = !std::strcmp(event, "uninstalled");
+        if (uninstalled && fNamespaces)
+            fNamespaces->ExtensionUninstalled(identifier);
+        const auto json = uninstalled ? nlohmann::json(identifier).dump() : ExtensionInfo(entry).dump();
         fWebKitContext->NotifyExtensionsChanged(event, identifier.c_str(), json.c_str());
         // runtime.setUninstallURL's page, once it is gone.
-        if (!std::strcmp(event, "uninstalled") && !entry.installation.uninstallURL.empty() && !fQuitting)
+        if (uninstalled && !entry.installation.uninstallURL.empty() && !fQuitting)
             OpenInNormalWindow(entry.installation.uninstallURL.c_str());
     }
     // B_WEBKIT_BROWSER_MANAGEMENT (WebKitContext.h): method and arguments.

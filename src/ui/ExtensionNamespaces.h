@@ -27,6 +27,7 @@ public:
     void Command(const BMessage&, uint64 identifier);
     // The Reading List changed (kReadingListChanged): extensions' events.
     void ReadingListChanged();
+    void ExtensionUninstalled(const std::string& identifier);
 
     // The page settings (BWebKitView::SetPageSettings fields) for the fonts
     // and sizes extensions chose (fontSettings); empty when none did. With

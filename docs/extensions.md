@@ -189,9 +189,9 @@ record says more):
 - **contentSettings:** javascript, popups, notifications, location, camera and
   microphone, one site per pattern; the other settings answer that Summit has
   no per-site setting for them.
-- **Settings left behind:** `fontSettings` and `browserSettings` values stay
-  after the extension is uninstalled; `privacy` values go back to the user's
-  as soon as it is disabled or removed. Preferences › Privacy names the
+- **Extension settings:** Uninstalling an extension restores the user's font
+  and browser settings. Disabling or uninstalling it also restores the user's
+  privacy settings. Preferences › Privacy names the
   extension whose value is in force, and the browser asks once before an
   extension turns tracker blocking, fingerprinting protection or cross-site
   tracking prevention off (#449).
