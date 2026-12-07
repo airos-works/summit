@@ -4228,6 +4228,13 @@ private:
                 answer();
             } else if (method == "theme.update" || method == "theme.reset") {
                 BMessage colors(summit::kExtensionThemeChanged);
+                auto frame = summit::ExtensionThemeFramePath(arguments);
+                if (!frame.empty()) {
+                    if (auto* owner = FindExtension(extension)) {
+                        colors.AddString("frame_package", fExtensions->PackagePath(owner->installation).c_str());
+                        colors.AddString("frame_resource", frame.c_str());
+                    }
+                }
                 if (auto rgba = arguments.find("rgba"); rgba != arguments.end() && rgba->is_object()) {
                     for (auto& [key, value] : rgba->items())
                         if (value.is_number_unsigned()) colors.AddUInt32(key.c_str(), value.get<uint32>());

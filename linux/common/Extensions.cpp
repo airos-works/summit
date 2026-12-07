@@ -2686,6 +2686,13 @@ void Extensions::browserCommand(const json& fields)
         if (method == "theme.update" || method == "theme.reset") {
             ExtensionTheme theme;
             auto arguments = json::parse(Text(fields, "arguments"), nullptr, false);
+            auto frame = summit::ExtensionThemeFramePath(arguments);
+            if (!frame.empty()) {
+                if (auto* owner = findInstalled(Text(fields, "extension_identifier"))) {
+                    if (auto bytes = summit::ReadExtensionPackageFile(owner->path, frame))
+                        theme.frameImage = std::move(*bytes);
+                }
+            }
             if (arguments.is_object() && arguments.contains("rgba") && arguments["rgba"].is_object()) {
                 for (const auto& [key, value] : arguments["rgba"].items()) {
                     if (value.is_number_unsigned())

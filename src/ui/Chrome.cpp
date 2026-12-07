@@ -4,6 +4,9 @@
 #include "FeatureMessages.h"
 #include <Cursor.h>
 #include "core/Address.h"
+#include "core/ExtensionPackage.h"
+#include <DataIO.h>
+#include <TranslationUtils.h>
 #include "core/Bookmarks.h"
 #include "core/BookmarkQueries.h"
 #include <Window.h>
@@ -1291,6 +1294,28 @@ void TabStrip::DrawTilings(const Layout& layout, rgb_color base)
             top + std::max(2.0f, std::floor(3 * scale)) - 1));
     }
 }
+void TabStrip::SetThemeFrame(const char* package, const char* resource)
+{
+    fThemeFrame.reset();
+    if (package && resource) {
+        if (auto data = ReadExtensionPackageFile(package, resource)) {
+            BMemoryIO stream(data->data(), data->size());
+            fThemeFrame.reset(BTranslationUtils::GetBitmap(&stream));
+        }
+    }
+    Invalidate();
+}
+
+void TabStrip::DrawThemeFrame()
+{
+    if (!fThemeFrame) return;
+    PushState();
+    SetDrawingMode(B_OP_ALPHA);
+    SetBlendingMode(B_PIXEL_ALPHA, B_ALPHA_OVERLAY);
+    DrawBitmap(fThemeFrame.get(), BPoint(Bounds().right - fThemeFrame->Bounds().right, Bounds().top));
+    PopState();
+}
+
 void TabStrip::DrawHaiku(BRect update)
 {
     const auto colors = ChromeColorsFor(this);
@@ -1301,6 +1326,7 @@ void TabStrip::DrawHaiku(BRect update)
     const uint32 borders = BControlLook::B_TOP_BORDER | BControlLook::B_BOTTOM_BORDER;
     BRect frame = Bounds();
     be_control_look->DrawTabFrame(this, frame, update, base, 0, borders, B_NO_BORDER);
+    DrawThemeFrame();
     const Layout layout = ComputeLayout();
     const auto visible = VisibleTabs();
     // Scrolled tabs are cut off at the arrows.
@@ -1412,6 +1438,7 @@ void TabStrip::DrawSafari(BRect)
     const rgb_color selectedText = ThemeColorFor(this, "tab_text", dark ? colors.controlText : rgb_color{30, 82, 72, 255});
     const rgb_color otherText = ThemeColorFor(this, "tab_background_text", dark ? Mix(colors.text, strip, 0.2f) : rgb_color{78, 86, 83, 255});
     SetHighColor(strip); FillRect(Bounds());
+    DrawThemeFrame();
     const Layout layout = ComputeLayout();
     BRegion scrolled(layout.area);
     for (auto i : VisibleTabs()) {

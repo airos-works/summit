@@ -239,6 +239,7 @@ class TabStrip : public BView {
 public:
     TabStrip();
     ~TabStrip() override;
+    void SetThemeFrame(const char* package, const char* resource);
     void SetTabs(std::vector<TabLabel> tabs, int64 selected, std::vector<TabGroupLabel> groups = {});
     void Draw(BRect update) override;
     void MouseDown(BPoint where) override;
@@ -312,6 +313,8 @@ private:
     void DragTo(BPoint where);
     // Forgets attention marks of tabs that are gone or now in sight.
     void UpdateAttention();
+    void DrawThemeFrame();
+    std::unique_ptr<BBitmap> fThemeFrame;
     std::vector<TabLabel> fTabs;
     int64 fSelected = 0;
     int64 fHoverClose = 0;

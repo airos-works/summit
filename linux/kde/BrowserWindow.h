@@ -15,12 +15,14 @@ class QListWidget;
 class QMessageBox;
 class QProgressBar;
 class QStackedWidget;
-class QTabBar;
+
 class QToolBar;
 class QTimer;
 class QToolButton;
 
 namespace summit::kde {
+
+class ThemeTabBar;
 
 // The profile's settings (main.cpp), and their privacy, site permission,
 // network and update parts (Preferences.cpp).
@@ -119,7 +121,7 @@ private:
 
     summit::desktop::Window* m_model = nullptr;
     QToolBar* m_toolbar = nullptr;
-    QTabBar* m_tabBar = nullptr;
+    ThemeTabBar* m_tabBar = nullptr;
     QStackedWidget* m_stack = nullptr;
     QLineEdit* m_address = nullptr;
     QProgressBar* m_progress = nullptr;

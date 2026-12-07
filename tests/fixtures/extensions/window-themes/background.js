@@ -3,7 +3,7 @@ async function checkWindowThemes() {
     const first = (await browser.windows.getLastFocused()).id;
     const second = (await browser.windows.create({ type: "popup", url: "about:blank" })).id;
     const baseline = (await browser.theme.getCurrent(first)).colors;
-    const global = { colors: { toolbar: "#146878", frame: "#126049" } };
+    const global = { images: { theme_frame: "images/frame + check.png" }, colors: { toolbar: "#146878", frame: "#126049" } };
     const local = { colors: { toolbar: "#b85e28", frame: "#81436c" } };
     const events = [];
     const changed = info => events.push({ id: info.windowId, toolbar: info.theme.colors?.toolbar });

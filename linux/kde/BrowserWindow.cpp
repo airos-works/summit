@@ -28,6 +28,7 @@
 #include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
+#include <QPainter>
 #include <QProgressBar>
 #include <QPushButton>
 #include <QStackedWidget>
@@ -47,6 +48,29 @@ using summit::desktop::PermissionPrompt;
 using summit::desktop::Tab;
 
 namespace summit::kde {
+
+class ThemeTabBar final : public QTabBar {
+public:
+    using QTabBar::QTabBar;
+    void setFrameImage(const std::string& bytes)
+    {
+        m_frame = QPixmap();
+        if (!bytes.empty())
+            m_frame.loadFromData(QByteArray::fromRawData(bytes.data(), bytes.size()));
+        update();
+    }
+protected:
+    void paintEvent(QPaintEvent* event) override
+    {
+        if (!m_frame.isNull()) {
+            QPainter painter(this);
+            painter.drawPixmap(width() - m_frame.width(), 0, m_frame);
+        }
+        QTabBar::paintEvent(event);
+    }
+private:
+    QPixmap m_frame;
+};
 
 namespace {
 
@@ -142,7 +166,7 @@ BrowserWindow::BrowserWindow(bool isPrivate)
     auto* layout = new QVBoxLayout(central);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(0);
-    m_tabBar = new QTabBar(central);
+    m_tabBar = new ThemeTabBar(central);
     m_tabBar->setTabsClosable(true);
     m_tabBar->setMovable(true);
     m_tabBar->setDocumentMode(true);
@@ -316,6 +340,7 @@ void BrowserWindow::setExtensionTheme(const desktop::ExtensionTheme& theme)
     m_toolbar->setStyleSheet(rule("QToolBar", "toolbar", "toolbar_text"));
     m_address->setStyleSheet(rule("QLineEdit", "toolbar_field", "toolbar_field_text")
         + rule("QLineEdit:focus", "toolbar_field_focus", "toolbar_field_text_focus"));
+    m_tabBar->setFrameImage(theme.frameImage);
     m_tabBar->setStyleSheet(rule("QTabBar", "frame", "tab_background_text")
         + rule("QTabBar::tab", "frame", "tab_background_text")
         + rule("QTabBar::tab:selected", "tab_selected", "tab_text"));

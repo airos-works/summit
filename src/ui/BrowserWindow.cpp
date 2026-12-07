@@ -6488,6 +6488,7 @@ void BrowserWindow::MessageReceived(BMessage* message)
         }
         case kExtensionThemeChanged:
             fExtensionColors = *message;
+            if (fTabStrip) fTabStrip->SetThemeFrame(message->GetString("frame_package", nullptr), message->GetString("frame_resource", nullptr));
             ApplyExtensionColors();
             break;
         case B_COLORS_UPDATED:

@@ -38,6 +38,7 @@ class Window;
 struct ExtensionTheme {
     enum class Syntax { Gtk, Qt };
     std::map<std::string, uint32_t> colors;
+    std::string frameImage;
     std::string rule(Syntax, const std::string& selector, const char* background, const char* foreground) const;
 };
 

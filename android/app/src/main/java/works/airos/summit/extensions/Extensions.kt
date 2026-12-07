@@ -56,6 +56,7 @@ object ExtensionsNative {
   @JvmStatic external fun permissionWarnings(identifier: String, manifest: String): String
   @JvmStatic external fun setEnabled(identifier: String, enabled: Boolean): String
   @JvmStatic external fun setUninstallURL(identifier: String, url: String): String
+  @JvmStatic external fun themeFramePath(arguments: String): String
   @JvmStatic external fun packageFile(identifier: String, name: String): ByteArray?
   // Updates (#481): core/ExtensionUpdateCheck, as air/OS's ExtensionUpdater.
   @JvmStatic external fun updateSource(manifest: String, identity: String, verifiedCRX: String): String
@@ -138,10 +139,11 @@ class Extensions(private val context: Context, private val browser: Browser) {
   /** An extension asks to remove one (management.uninstall, or uninstallSelf with showConfirmDialog). */
   class RemovalPrompt(val question: String, val answer: (remove: Boolean) -> Unit)
 
-  private var globalTheme by mutableStateOf(emptyMap<String, Int>())
-  private val windowThemes = mutableStateMapOf<Long, Map<String, Int>>()
+  class ToolbarTheme(val colors: Map<String, Int> = emptyMap(), val frame: Bitmap? = null)
+  private var globalTheme by mutableStateOf(ToolbarTheme())
+  private val windowThemes = mutableStateMapOf<Long, ToolbarTheme>()
 
-  fun themeFor(tab: Tab?): Map<String, Int> {
+  fun themeFor(tab: Tab?): ToolbarTheme {
     val window = tab?.extensionWindow?.takeIf { it != 0L } ?: WINDOW
     return if (tab?.private == true) globalTheme else windowThemes[window] ?: globalTheme
   }
@@ -1791,13 +1793,19 @@ class Extensions(private val context: Context, private val browser: Browser) {
           else respond("B_NOT_ALLOWED", error = "The extension options could not be opened.")
         } else if (method == "theme.update" || method == "theme.reset") {
           val window = fields.windowNamed()
-          val rgba = JSONObject(fields.string("arguments")).optJSONObject("rgba")
+          val arguments = fields.string("arguments")
+          val rgba = JSONObject(arguments).optJSONObject("rgba")
+          val imagePath = ExtensionsNative.themeFramePath(arguments)
+          val image = if (imagePath.isEmpty()) null else ExtensionsNative.packageFile(fields.string("extension_identifier"), imagePath)?.let {
+            BitmapFactory.decodeByteArray(it, 0, it.size)
+          }
           val colors = rgba?.keys()?.asSequence()?.associateWith { Integer.rotateRight(rgba.getLong(it).toInt(), 8) }.orEmpty()
+          val theme = ToolbarTheme(colors, image)
           if (window == 0L) {
             windowThemes.clear()
-            globalTheme = colors
+            globalTheme = theme
           } else if (method == "theme.reset") windowThemes.remove(window)
-          else windowThemes[window] = colors
+          else windowThemes[window] = theme
           respond("B_OK", data = "null")
         } else if (method.startsWith("omnibox.")) respond("B_OK", data = "null")
         else respond("B_NOT_SUPPORTED", error = "Summit for Android has no extension keyboard shortcut settings.")

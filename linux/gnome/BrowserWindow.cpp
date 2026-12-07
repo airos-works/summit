@@ -475,7 +475,7 @@ void BrowserWindow::setExtensionTheme(const desktop::ExtensionTheme& theme)
         gtk_style_context_remove_provider_for_display(display, GTK_STYLE_PROVIDER(fThemeProvider));
         g_clear_object(&fThemeProvider);
     }
-    if (theme.colors.empty())
+    if (theme.colors.empty() && theme.frameImage.empty())
         return;
     std::string name = "summit-window-" + std::to_string(fModel->id());
     gtk_widget_add_css_class(fWindow, name.c_str());
@@ -489,6 +489,22 @@ void BrowserWindow::setExtensionTheme(const desktop::ExtensionTheme& theme)
         + rule(" tabbar", "frame", "tab_background_text")
         + rule(":backdrop tabbar", "frame_inactive", nullptr)
         + rule(" tabbar tab:checked", "tab_selected", "tab_text");
+    if (!theme.frameImage.empty()) {
+        auto* bytes = g_bytes_new_static(theme.frameImage.data(), theme.frameImage.size());
+        auto* texture = gdk_texture_new_from_bytes(bytes, nullptr);
+        g_bytes_unref(bytes);
+        if (texture) {
+            GBytes* png = gdk_texture_save_to_png_bytes(texture);
+            gsize size;
+            auto* data = static_cast<const guchar*>(g_bytes_get_data(png, &size));
+            gchar* encoded = g_base64_encode(data, size);
+            css += "." + name + " tabbar { background-image: url(\"data:image/png;base64," + encoded
+                + "\"); background-repeat: no-repeat; background-position: right top; }\n";
+            g_free(encoded);
+            g_bytes_unref(png);
+            g_object_unref(texture);
+        }
+    }
     if (css.empty())
         return;
     fThemeProvider = gtk_css_provider_new();

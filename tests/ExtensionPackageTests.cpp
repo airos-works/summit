@@ -24,6 +24,18 @@ int main(int argc, char** argv)
         contents << input.rdbuf();
         return contents.str();
     };
+    nlohmann::json theme = {
+        { "baseURL", "moz-extension://fixture/" },
+        { "theme", { { "images", { { "theme_frame", "icons/48.png" } } } } }
+    };
+    check(ExtensionThemeFramePath(theme) == "icons/48.png", "relative frame image");
+    auto& frame = theme["theme"]["images"]["theme_frame"];
+    frame = "moz-extension://fixture/images/header%20+%20tabs.png?rev=2";
+    check(ExtensionThemeFramePath(theme) == "images/header + tabs.png", "extension URL frame image");
+    frame = "https://example.org/image.png";
+    check(ExtensionThemeFramePath(theme).empty(), "external frame image ignored");
+    frame = nullptr;
+    check(ExtensionThemeFramePath(theme).empty(), "missing frame image");
     for (const char* package : { "unpacked", "package.zip", "package.crx", "stored.xpi" }) {
         const auto path = fixtures / package;
         const std::string label = package;
@@ -74,6 +86,9 @@ int main(int argc, char** argv)
         const auto app = root / "Example.app";
         const auto web = app / "Contents/PlugIns/Example Extension.appex/Contents/Resources";
         fs::create_directories(web / "images");
+        std::ofstream(web / "images/header.txt") << "header";
+        fs::create_directory_symlink("images", web / "artwork");
+        check(ReadExtensionPackageFile(web, "artwork/header.txt") == "header", "internal package directory link");
         fs::create_directories(app / "Contents/PlugIns/A Share.appex/Contents/Resources");
         std::ofstream(web / "manifest.json") << "{\"manifest_version\": 3, \"name\": \"Example\", \"version\": \"1.0\"}";
         check(SafariWebExtensionResources(app) == web, "Safari app");

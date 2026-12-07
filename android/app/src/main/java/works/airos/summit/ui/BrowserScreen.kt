@@ -10,6 +10,9 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.layout.Layout
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -163,7 +166,7 @@ fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) 
               hidden = barsHidden,
               onMoving = { barsMoving = it },
               top = {
-                ExtensionToolbarTheme(browser, tab) {
+                ExtensionToolbarTheme(browser, tab, header = true) {
                   Column {
                     Toolbar(browser, tab, wide = wide, onEditing = { editing = it },
                       onTabs = { panel = Panel.Tabs }, onLibrary = { panel = Panel.Library }, onMenu = { menuOpen = true })
@@ -233,9 +236,11 @@ fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) 
 }
 
 @Composable
-private fun ExtensionToolbarTheme(browser: Browser, tab: Tab?, content: @Composable () -> Unit) {
-  val colors = browser.extensions.themeFor(tab)
-  if (colors.isEmpty()) {
+private fun ExtensionToolbarTheme(browser: Browser, tab: Tab?, header: Boolean = false, content: @Composable () -> Unit) {
+  val theme = browser.extensions.themeFor(tab)
+  val colors = theme.colors
+  val frame = if (header) theme.frame?.asImageBitmap() else null
+  if (colors.isEmpty() && frame == null) {
     content()
     return
   }
@@ -249,7 +254,13 @@ private fun ExtensionToolbarTheme(browser: Browser, tab: Tab?, content: @Composa
     secondaryContainer = color("tab_selected", color("toolbar", base.secondaryContainer)),
   )
   MaterialTheme(colorScheme = scheme) {
-    Surface(color = scheme.surface, contentColor = color("icons", scheme.onSurface), content = content)
+    Surface(color = scheme.surface, contentColor = color("icons", scheme.onSurface)) {
+      if (frame == null) content()
+      else Box(Modifier.clipToBounds().drawBehind {
+        val imageSize = IntSize(frame.width.dp.roundToPx(), frame.height.dp.roundToPx())
+        drawImage(frame, dstOffset = IntOffset(size.width.toInt() - imageSize.width, 0), dstSize = imageSize)
+      }) { content() }
+    }
   }
 }
 
@@ -426,7 +437,7 @@ private fun AddressField(browser: Browser, tab: Tab?, modifier: Modifier, onFocu
     }
   }
 
-  val fieldColors = browser.extensions.themeFor(tab)
+  val fieldColors = browser.extensions.themeFor(tab).colors
   val shape = RoundedCornerShape(22.dp)
   Row(
     modifier.height(44.dp).clip(shape).background((if (focused) fieldColors["toolbar_field_focus"] else null)?.let { Color(it) } ?: MaterialTheme.colorScheme.surfaceContainerHighest)

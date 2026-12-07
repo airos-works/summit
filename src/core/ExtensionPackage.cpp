@@ -1,12 +1,19 @@
 #include "ExtensionPackage.h"
 #include "Protocol.h"
+#include "WebAppManifest.h"
 #include <nlohmann/json.hpp>
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <charconv>
 #include <cstdint>
 #include <cstring>
+#include <cstdio>
+#include <memory>
+#include <fcntl.h>
 #include <fstream>
+#include <sys/stat.h>
+#include <unistd.h>
 #include <limits>
 #include <stdexcept>
 #include <vector>
@@ -353,6 +360,45 @@ void AddIconCandidates(const nlohmann::json& icons, int size, std::vector<std::s
 }
 }
 
+// Package staging preserves internal directory links. Resolve their destination
+// inside the installed package, then open each component relative to its parent.
+static std::optional<std::string> ReadDirectoryMember(const fs::path& package, const std::string& name, size_t limit)
+{
+    std::error_code error;
+    const auto root = fs::canonical(package, error);
+    if (error) return std::nullopt;
+    const auto path = root / name;
+    if (!fs::is_regular_file(fs::symlink_status(path, error))) return std::nullopt;
+    const auto physical = fs::canonical(path, error);
+    if (error) return std::nullopt;
+    const auto member = physical.lexically_relative(root);
+    if (member.empty() || *member.begin() == "..") return std::nullopt;
+
+    int directory = ::open(root.c_str(), O_RDONLY | O_CLOEXEC | O_DIRECTORY | O_NOFOLLOW);
+    if (directory < 0) return std::nullopt;
+    for (const auto& part : member.parent_path()) {
+        int child = ::openat(directory, part.c_str(), O_RDONLY | O_CLOEXEC | O_DIRECTORY | O_NOFOLLOW);
+        ::close(directory);
+        if (child < 0) return std::nullopt;
+        directory = child;
+    }
+    int file = ::openat(directory, member.filename().c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+    ::close(directory);
+    if (file < 0) return std::nullopt;
+    FILE* stream = ::fdopen(file, "rb");
+    if (!stream) {
+        ::close(file);
+        return std::nullopt;
+    }
+    std::unique_ptr<FILE, decltype(&::fclose)> input(stream, ::fclose);
+    struct stat info;
+    if (::fstat(file, &info) || !S_ISREG(info.st_mode) || info.st_size < 0 || uint64_t(info.st_size) > limit)
+        return std::nullopt;
+    std::string contents(static_cast<size_t>(info.st_size), '\0');
+    if (::fread(contents.data(), 1, contents.size(), stream) != contents.size()) return std::nullopt;
+    return contents;
+}
+
 std::optional<std::string> ReadExtensionPackageFile(const fs::path& package, std::string name, size_t limit)
 {
     while (!name.empty() && name.front() == '/') name.erase(0, 1);
@@ -366,19 +412,43 @@ std::optional<std::string> ReadExtensionPackageFile(const fs::path& package, std
         start = next + 1;
     }
     std::error_code error;
-    if (fs::is_directory(package, error)) {
-        const auto path = package / name;
-        const auto status = fs::symlink_status(path, error);
-        if (error || !fs::is_regular_file(status)) return std::nullopt;
-        const auto size = fs::file_size(path, error);
-        if (error || size > limit) return std::nullopt;
-        std::ifstream file(path, std::ios::binary);
-        std::string contents(size_t(size), '\0');
-        if (!file.read(contents.data(), std::streamsize(size))) return std::nullopt;
-        return contents;
-    }
+    if (fs::is_directory(package, error))
+        return ReadDirectoryMember(package, name, limit);
     if (!fs::is_regular_file(package, error)) return std::nullopt;
     return ReadArchiveMember(package, name, limit);
+}
+
+std::string ExtensionThemeFramePath(const nlohmann::json& arguments)
+{
+    if (!arguments.is_object()) return {};
+    auto base = arguments.find("baseURL");
+    auto theme = arguments.find("theme");
+    if (base == arguments.end() || !base->is_string() || theme == arguments.end() || !theme->is_object()) return {};
+    auto images = theme->find("images");
+    if (images == theme->end() || !images->is_object()) return {};
+    auto frame = images->find("theme_frame");
+    if (frame == images->end() || !frame->is_string()) return {};
+    const auto& baseURL = base->get_ref<const std::string&>();
+    if (!IsExtensionPageURL(baseURL) || baseURL.back() != '/') return {};
+    auto url = ResolveURL(baseURL, frame->get_ref<const std::string&>());
+    if (url.compare(0, baseURL.size(), baseURL) != 0) return {};
+    auto path = url.substr(baseURL.size());
+    path.resize(std::min(path.size(), path.find_first_of("?#")));
+    std::string name;
+    for (size_t i = 0; i < path.size(); ++i) {
+        if (path[i] != '%') {
+            name += path[i];
+            continue;
+        }
+        if (i + 2 >= path.size()) return {};
+        unsigned byte;
+        const auto end = path.data() + i + 3;
+        auto result = std::from_chars(end - 2, end, byte, 16);
+        if (result.ec != std::errc() || result.ptr != end) return {};
+        name += static_cast<char>(byte);
+        i += 2;
+    }
+    return name;
 }
 
 std::optional<fs::path> SafariWebExtensionResources(const fs::path& bundle)

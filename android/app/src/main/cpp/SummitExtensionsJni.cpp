@@ -784,6 +784,12 @@ SUMMIT_EXT_JNI(jstring, setUninstallURL)(JNIEnv* env, jclass, jstring identifier
     return ToJava(env, "");
 }
 
+SUMMIT_EXT_JNI(jstring, themeFramePath)(JNIEnv* env, jclass, jstring arguments)
+{
+    auto parsed = nlohmann::json::parse(ToString(env, arguments), nullptr, false);
+    return ToJava(env, summit::ExtensionThemeFramePath(parsed));
+}
+
 // A file of an installed extension's package (a notification's icon, "images/icon.png"), or null.
 SUMMIT_EXT_JNI(jbyteArray, packageFile)(JNIEnv* env, jclass, jstring identifier, jstring name)
 {

@@ -17,6 +17,10 @@ namespace summit {
 std::optional<std::string> ReadExtensionPackageFile(const std::filesystem::path& package, std::string name,
     size_t limit = 4 * 1024 * 1024);
 
+// Resolve a Firefox theme's header image against the applying extension's base URL.
+// The returned name is suitable for ReadExtensionPackageFile.
+std::string ExtensionThemeFramePath(const nlohmann::json& arguments);
+
 // The raster image (PNG, usually) of the extension's own icon that suits size
 // pixels best: the smallest of the manifest's "icons" at least that large,
 // else the largest, else its toolbar action's default icon. Empty when the

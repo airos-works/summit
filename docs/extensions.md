@@ -192,8 +192,9 @@ record says more):
   inherit the global theme. Passing a window ID to `theme.update` changes
   that window, and `theme.reset(windowId)` restores its inherited colours.
   `theme.getCurrent()` reads the last focused window. Static themes use the
-  same colours. Background images and additional background properties are
-  still stored without being drawn.
+  same colours. A packaged `images.theme_frame` image appears at the top right
+  of the tab strip. A window inherits the global image after a scoped reset.
+  Additional background layers and gradients are still unsupported.
 - **Options pages** open inside the Extensions window unless the manifest
   requests a tab. Reopening the page keeps its document. Firefox MV2
   `browser_style` uses the system fonts and colours.
@@ -283,7 +284,8 @@ container on GNOME and KDE (#398). Beyond air/OS's limits:
   of #393-#395 (`readingList`, `power`, `system.*`, `fontSettings`,
   `browserSettings`, `contentSettings`).
 - GNOME and KDE apply global and per-window extension colours to the toolbar,
-  address field and tab bar. Resetting restores the inherited or system colours.
+  address field and tab bar. A packaged frame image is drawn behind the tabs.
+  Resetting restores the inherited or system appearance.
 - `omnibox` commands are accepted. The address bar has no keyword mode.
 - On GNOME and KDE, embedded options open inside the Extensions dialog.
   Reopening kept the unsaved form value and the tab count stayed the same.
@@ -319,6 +321,7 @@ extension's redirect URL. For a completed download with no installed viewer,
   original task label and colours.
 - Extension themes colour the browser controls. The main window and popup
   windows can have different colours. A scoped reset restores the global theme.
+  Packaged frame images appear behind the top toolbar.
 - Embedded options open inside the Android Extensions screen. Back returns
   to the list of installed extensions. On the emulator an MV2
   options page used border-box sizing and disabled body text selection by
