@@ -167,8 +167,8 @@ record says more):
   `system.display.onDisplayChanged`, and `captivePortal` (Summit does not probe).
   `runtime.restart()` does nothing.
 - **Tabs and actions:** The two-argument `tabs.moveInSuccession(tabIds, tabId)`
-  linked three tabs in order on x86_64 and arm64. On x86_64, a service worker
-  in a subfolder passed a relative path to `action.setIcon`. The toolbar
+  linked three tabs in order on x86_64 and arm64. On both architectures, a
+  service worker in a subfolder passed a relative path to `action.setIcon`. The toolbar
   displayed the image from the extension root. On x86_64, switching the system
   toolbar from light to dark selected the matching `theme_icons` image even
   with a single-file `default_icon`. Home opened the extension's packaged
