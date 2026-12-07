@@ -4299,7 +4299,7 @@ index 20bf4afc44c82cfa659ee14666984f92f9c713ed..8dace82d7c2c8a9dc25ddb1441eabfaa
    zx_status_t status = zx_object_set_property(zx_thread_self(), ZX_PROP_NAME,
                                                name, strlen(name));
 diff --git a/Source/ThirdParty/skia/CMakeLists.txt b/Source/ThirdParty/skia/CMakeLists.txt
-index 849b3ef2ee14724d6d4609b5867b832a1b21665d..cc4ff5df9de63b799f07c35c192fbc461b6494ee 100644
+index 849b3ef2ee14724d6d4609b5867b832a1b21665d..6a333b3c9b6e440d5e9ae3d062d54dfd9cd88aae 100644
 --- a/Source/ThirdParty/skia/CMakeLists.txt
 +++ b/Source/ThirdParty/skia/CMakeLists.txt
 @@ -65,6 +65,7 @@ add_library(Skia STATIC
@@ -4310,7 +4310,7 @@ index 849b3ef2ee14724d6d4609b5867b832a1b21665d..cc4ff5df9de63b799f07c35c192fbc46
      src/core/SkBlitMask_opts_ssse3.cpp
      src/core/SkBlitRow_D32.cpp
      src/core/SkBlitRow_opts.cpp
-@@ -1086,6 +1087,18 @@ target_compile_definitions(Skia PUBLIC
+@@ -1086,6 +1087,27 @@ target_compile_definitions(Skia PUBLIC
      SK_ASSUME_WEBGL=0
  )
  
@@ -4326,10 +4326,19 @@ index 849b3ef2ee14724d6d4609b5867b832a1b21665d..cc4ff5df9de63b799f07c35c192fbc46
 +    target_compile_definitions(Skia PUBLIC SK_BUILD_FOR_UNIX)
 +endif ()
 +
++# Standalone Skia sources do not include WebKit's platform configuration.
++if (USE_SUMMIT)
++    set_property(SOURCE
++        src/core/SkBlitMask_opts.cpp
++        src/core/SkBlitMask_opts_ml3.cpp
++        src/core/SkBlitMask_opts_ssse3.cpp
++        APPEND PROPERTY COMPILE_DEFINITIONS USE_SUMMIT=1)
++endif ()
++
  if (WIN32)
      target_compile_definitions(Skia PRIVATE SK_TYPEFACE_FACTORY_DIRECTWRITE)
  else ()
-@@ -1136,16 +1149,16 @@ if (WTF_CPU_X86 OR WTF_CPU_X86_64)
+@@ -1136,16 +1158,16 @@ if (WTF_CPU_X86 OR WTF_CPU_X86_64)
  
      WEBKIT_CHECK_COMPILER_FLAGS(CXX Skia_CXX_USE_x86_64_v3 "-march=x86-64-v3")
      if (Skia_CXX_USE_x86_64_v3)
@@ -4415,7 +4424,7 @@ index 0000000000000000000000000000000000000000..a4177146295892bee55c077619cd9f53
 +
 +#endif // SK_CPU_X86 && !SK_ENABLE_OPTIMIZE_SIZE
 diff --git a/Source/ThirdParty/skia/src/opts/SkBlitMask_opts.h b/Source/ThirdParty/skia/src/opts/SkBlitMask_opts.h
-index f7d6f527b6d08bcd333adb0ef64c415d258aa79f..4e48120c839dae9f6da1c11b1b9c862356242f07 100644
+index f7d6f527b6d08bcd333adb0ef64c415d258aa79f..21ad8a1c293e4328b1d216cd6cce0aaa7927f597 100644
 --- a/Source/ThirdParty/skia/src/opts/SkBlitMask_opts.h
 +++ b/Source/ThirdParty/skia/src/opts/SkBlitMask_opts.h
 @@ -17,7 +17,7 @@
@@ -4423,7 +4432,7 @@ index f7d6f527b6d08bcd333adb0ef64c415d258aa79f..4e48120c839dae9f6da1c11b1b9c8623
  namespace SK_OPTS_NS {
  
 -#if defined(SK_ARM_HAS_NEON)
-+#if defined(SK_ARM_HAS_NEON) && !defined(__HAIKU__)
++#if defined(SK_ARM_HAS_NEON) && !defined(USE_SUMMIT)
      // The Sk4px versions below will work fine with NEON, but we have had many indications
      // that it doesn't perform as well as this NEON-specific code.
  
@@ -4432,7 +4441,7 @@ index f7d6f527b6d08bcd333adb0ef64c415d258aa79f..4e48120c839dae9f6da1c11b1b9c8623
      }
  
 -#elif SK_CPU_LSX_LEVEL >= SK_CPU_LSX_LEVEL_LSX
-+#elif SK_CPU_LSX_LEVEL >= SK_CPU_LSX_LEVEL_LSX && !defined(__HAIKU__)
++#elif SK_CPU_LSX_LEVEL >= SK_CPU_LSX_LEVEL_LSX && !defined(USE_SUMMIT)
      #include <lsxintrin.h>
  
      static __m128i SkAlphaMul_lsx(__m128i x, __m128i y) {
@@ -4443,7 +4452,7 @@ index f7d6f527b6d08bcd333adb0ef64c415d258aa79f..4e48120c839dae9f6da1c11b1b9c8623
 +    // Match the compositor's rounded source-over multiplication when a mask
 +    // is painted straight onto a background or into a transparent layer.
 +    static inline Sk4px scale_mask_pixel(const Sk4px& value, const Sk4px& scale) {
-+#if defined(__HAIKU__)
++#if defined(USE_SUMMIT)
 +        return (value * scale).div255();
 +#else
 +        return value.approxMulDiv255(scale);
