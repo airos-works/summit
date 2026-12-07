@@ -69,7 +69,10 @@ def main():
         time.sleep(.1)
     print(f"Display scale: {evaluate('devicePixelRatio')}", flush=True)
 
-    for axis, step in [('horizontal', 320), ('vertical', 180)]:
+    # At 175% the second card's snap position falls between device pixels.
+    for axis in ['horizontal', 'vertical']:
+        dimension = 'offsetWidth' if axis == 'horizontal' else 'offsetHeight'
+        step = evaluate(f"{axis}.firstElementChild.{dimension}")
         reset()
         point = evaluate(f"(()=>{{const r={axis}.getBoundingClientRect();return {{x:r.x+r.width/2,y:r.y+r.height/2}}}})()")
         delta = {'dx': 1, 'dy': 0} if axis == 'horizontal' else {'dx': 0, 'dy': 1}

@@ -43627,6 +43627,26 @@ index 6f13ee58cea26519bd0bc4ea3ba9d1e8dcef7d7a..3093317238f353935e9504a87cd79b5b
      scheduleRenderingUpdate();
  }
  
+diff --git a/Source/WebCore/page/scrolling/ScrollSnapOffsetsInfo.cpp b/Source/WebCore/page/scrolling/ScrollSnapOffsetsInfo.cpp
+index d8d5bfd7be69bb37b6c925cb229da803b3980e50..6d0015ae2748e1d917edfbeec2c8e6073917fe89 100644
+--- a/Source/WebCore/page/scrolling/ScrollSnapOffsetsInfo.cpp
++++ b/Source/WebCore/page/scrolling/ScrollSnapOffsetsInfo.cpp
+@@ -550,7 +550,15 @@ void updateSnapOffsetsForScrollableArea(ScrollableArea& scrollableArea, const Re
+ 
+ static float convertOffsetUnit(LayoutUnit input, float deviceScaleFactor)
+ {
++#if USE(SUMMIT)
++    // The scrolling thread compares these layout coordinates with the scroll
++    // offset. Rounding them to device pixels can move the current snap point
++    // just ahead of the scroller, so the next wheel notch selects it again.
++    UNUSED_PARAM(deviceScaleFactor);
++    return input.toFloat();
++#else
+     return roundToDevicePixel(input, deviceScaleFactor, false);
++#endif
+ }
+ 
+ NODELETE static LayoutUnit convertOffsetUnit(float input, float /* scaleFactor */)
 diff --git a/Source/WebCore/page/scrolling/ScrollingTree.cpp b/Source/WebCore/page/scrolling/ScrollingTree.cpp
 index f490474857b4e8bccbfef8b621a8c85e5263af13..006ee1dd4dfa0556bba6c8d94f49527c2a235272 100644
 --- a/Source/WebCore/page/scrolling/ScrollingTree.cpp

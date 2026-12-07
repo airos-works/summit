@@ -78,3 +78,24 @@ BView), all 1,260 captured samples aligned exactly across the same three notch
 intervals. Scroll events and rAF also reported the same positions. The 200%
 checks used the default direct presentation path. Display settings and the
 original pointer were restored, and the isolated test browser exited normally.
+
+## Fractional display scale and wheel navigation, 7 December 2026
+
+On the Framework Desktop at 175% display scale, a wheel notch advanced
+YouTube Shorts from 0 to 1,005 CSS pixels. The page received subsequent
+downward wheel events, but its scroll position stayed at 1,005. The same
+failure occurred on a plain CSS scroll-snap page with no video or script.
+With cards 1,004 pixels apart, the same input advanced on every notch.
+
+WebCore computes snap positions in layout coordinates. When sending them to
+the scrolling thread, it rounded them to device pixels. At 175%, 1,005 CSS
+pixels became 1,759 device pixels, or about 1,005.14 CSS pixels. From a scroll
+position of 1,005, the current card therefore appeared to be just ahead and
+was selected again. Summit now keeps snap geometry in layout coordinates
+when transferring it to the scrolling thread.
+
+In an air/OS VM at 175%, the original engine stalled on the second card.
+The patched engine reached 1,005, 2,010 and 3,015 pixels on successive
+notches and returned through the same positions to zero. The horizontal and
+vertical fixture uses odd card dimensions to cover fractional scaling in
+both directions, including wheel bursts.
