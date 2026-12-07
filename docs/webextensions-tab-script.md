@@ -18,6 +18,27 @@ embedded blank/srcdoc inheritance are supported. A failed requested root
 rejects the call; failed children are omitted and the main result stays first.
 Privileged pages and top-level blank documents are rejected.
 
+### Firefox MV2 frame targets
+
+The December audit asked whether `tabs.executeScript` should run in a
+`data:` iframe. Firefox 161.0.1 rejected that frame both with and without
+`matchAboutBlank`. Granting `<all_urls>` produced the same result. The
+switch covers embedded blank and srcdoc documents whose parent the extension
+can access. [Firefox API reference](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/API/tabs/executeScript)
+
+A loopback fixture loaded a top document with one `srcdoc` iframe and one
+`data:text/html` iframe. A Firefox MV2 extension with the loopback host grant
+used `webNavigation.getAllFrames` to find each frame and passed its ID to
+`tabs.executeScript` with a packaged file that reads `document.title`.
+Firefox, air/OS on the X399, Android on an emulator, and the GNOME and KDE
+shells returned these results.
+
+| Target | `matchAboutBlank: false` | `matchAboutBlank: true` |
+| --- | --- | --- |
+| HTTP top frame | Top document title | Top document title |
+| Embedded `srcdoc` frame | Rejected | Srcdoc document title |
+| Embedded `data:` frame | Rejected | Rejected |
+
 ## Native verification
 
 The full engine and bundle `bundle-zwmpgvis` build with patch
