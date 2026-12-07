@@ -208006,7 +208006,7 @@ index 0000000000000000000000000000000000000000..faee8ff5b27b16512f479b0e6e4696f2
 +#endif
 diff --git a/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionHaiku.cpp b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..14eeaabee1a69ecf725a9c87dcc3ca9b68612936
+index 0000000000000000000000000000000000000000..f60d1b5d47a730879a717ed9224463162e4a371d
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionHaiku.cpp
 @@ -0,0 +1,360 @@
@@ -208131,7 +208131,7 @@ index 0000000000000000000000000000000000000000..14eeaabee1a69ecf725a9c87dcc3ca9b
 +        });
 +    }
 +
-+    void loadResourceSynchronously(FrameLoader& frameLoader, ResourceLoaderIdentifier, const ResourceRequest& request, ClientCredentialPolicy, const FetchOptions&, const HTTPHeaderMap&, ResourceError& error, ResourceResponse& response, Vector<uint8_t>& data) final
++    void loadResourceSynchronously(FrameLoader& frameLoader, ResourceLoaderIdentifier, const ResourceRequest& request, ClientCredentialPolicy, const SynchronousResourceLoadOptions&, const HTTPHeaderMap&, ResourceError& error, ResourceResponse& response, Vector<uint8_t>& data) final
 +    {
 +        response = { };
 +        data.clear();
