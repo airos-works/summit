@@ -209,8 +209,10 @@ record says more):
   extension wins a conflicting request change. A subframe request carries
   the parent document ID reported by `webNavigation`. A nonblocking
   `onHeadersReceived` listener sees the HTTP 401 challenge before
-  `onAuthRequired` answers it. Requests to unsafe ports still produce no
-  observer events.
+  `onAuthRequired` answers it. For direct HTTP(S) requests to restricted ports, Chrome
+  packages receive request events followed by `net::ERR_UNSAFE_PORT`. Firefox
+  packages receive no events for the refused request. Redirects to a
+  restricted port keep the original request ID.
 - **debugger:** `setBypassCSP`, timezone override, Tracing and the Profiler domain answer
   errors (WebKit has no equivalent).
 - **Extension search providers.** On air/OS, Android, GNOME and KDE,

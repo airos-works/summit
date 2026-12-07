@@ -1,0 +1,37 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Restricted port requests</title>
+<body>
+<output>Running</output>
+<script>
+(async () => {
+  const base = 'http://127.0.0.1:1/restricted-port/';
+  for (const method of ['GET', 'POST']) {
+    try {
+      await fetch(base + method, {method, body: method === 'POST' ? 'fixture' : undefined});
+      throw new Error(method + ' unexpectedly succeeded');
+    } catch (error) {
+      if (!(error instanceof TypeError)) throw error;
+    }
+  }
+  await new Promise((resolve, reject) => {
+    const image = new Image();
+    image.onload = () => reject(new Error('image unexpectedly loaded'));
+    image.onerror = resolve;
+    image.src = base + 'image';
+  });
+  const frame = document.createElement('iframe');
+  frame.src = base + 'frame';
+  document.body.append(frame);
+  try {
+    await fetch('/restricted-port-redirect', {signal: AbortSignal.timeout(10000)});
+    throw new Error('redirect unexpectedly succeeded');
+  } catch (error) {
+    if (!(error instanceof TypeError)) throw error;
+  }
+  // This allowed request also gives a Firefox listener a positive control.
+  const control = await fetch('/echo?restricted-port-control');
+  if (!control.ok) throw new Error('control request failed');
+  document.querySelector('output').textContent = 'Done';
+})().catch(error => document.querySelector('output').textContent = error.message);
+</script>

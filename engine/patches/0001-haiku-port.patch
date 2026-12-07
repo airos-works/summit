@@ -39342,7 +39342,7 @@ index 00ccba042780c6fe6c59a382907b57e13387c9d1..83314822bb56240bba3152b8cc9a0fdd
  String CookieJar::cookies(Document& document, const URL& url) const
  {
 diff --git a/Source/WebCore/loader/DocumentLoader.cpp b/Source/WebCore/loader/DocumentLoader.cpp
-index 11b0e703ec843e247c111192c518d56a4746ce1d..dc13cec3339e4ca9d7dbaae265c6c34bb9c66292 100644
+index 11b0e703ec843e247c111192c518d56a4746ce1d..aa5629e2241a17204d39bfbf40c0907de65f41c6 100644
 --- a/Source/WebCore/loader/DocumentLoader.cpp
 +++ b/Source/WebCore/loader/DocumentLoader.cpp
 @@ -29,6 +29,9 @@
@@ -39371,7 +39371,18 @@ index 11b0e703ec843e247c111192c518d56a4746ce1d..dc13cec3339e4ca9d7dbaae265c6c34b
      if (!protect(frameLoader())->checkIfFormActionAllowedByCSP(newRequest.url(), didReceiveRedirectResponse, redirectResponse.url())) {
          DOCUMENTLOADER_RELEASE_LOG("willSendRequest: canceling - form action not allowed by CSP");
          cancelMainResourceLoad(protect(frameLoader())->cancelledError(newRequest));
-@@ -967,6 +979,14 @@ void DocumentLoader::responseReceived(const CachedResource& resource, const Reso
+@@ -738,6 +750,10 @@ void DocumentLoader::willSendRequest(ResourceRequest&& newRequest, const Resourc
+             return completionHandler(WTF::move(newRequest));
+         }
+         if (!ResourceLoader::isPortAllowed(newRequest.url())) {
++#if ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
++            if (RefPtr loader = mainResourceLoader(); loader && loader->identifier())
++                platformStrategies()->loaderStrategy()->didRejectRestrictedRedirect(*loader->identifier());
++#endif
+             DOCUMENTLOADER_RELEASE_LOG("willSendRequest: canceling - redirecting to a URL with a blocked port");
+             if (frame)
+                 FrameLoader::reportBlockedLoadFailed(*frame, newRequest.url());
+@@ -967,6 +983,14 @@ void DocumentLoader::responseReceived(const CachedResource& resource, const Reso
          if (!m_contentSecurityPolicy)
              m_contentSecurityPolicy = makeUnique<ContentSecurityPolicy>(URL { response.url() }, nullptr, reportingClient);
          protect(contentSecurityPolicy())->didReceiveHeaders(ContentSecurityPolicyResponseHeaders { response }, m_request.httpReferrer(), ContentSecurityPolicy::ReportParsingErrors::No);
@@ -39386,7 +39397,7 @@ index 11b0e703ec843e247c111192c518d56a4746ce1d..dc13cec3339e4ca9d7dbaae265c6c34b
      }
      if (frame && frame->document() && frame->document()->settings().crossOriginOpenerPolicyEnabled())
          m_responseCOOP = obtainCrossOriginOpenerPolicy(response, credentiallessSupport(frame->document()->settingsValues()));
-@@ -2374,6 +2394,18 @@ void DocumentLoader::loadMainResource(ResourceRequest&& request)
+@@ -2374,6 +2398,18 @@ void DocumentLoader::loadMainResource(ResourceRequest&& request)
      else
          mainResourceRequest.resourceRequest().setShouldBlockThirdPartyStorage(frameLoader()->frame().settings().storageBlockingPolicy() == StorageBlockingPolicy::BlockThirdParty);
  
@@ -39405,7 +39416,7 @@ index 11b0e703ec843e247c111192c518d56a4746ce1d..dc13cec3339e4ca9d7dbaae265c6c34b
      auto mainResourceOrError = m_cachedResourceLoader->requestMainResource(WTF::move(mainResourceRequest));
  
      if (!mainResourceOrError) {
-@@ -2673,6 +2705,15 @@ void DocumentLoader::addPendingContentExtensionSheet(const String& identifier, S
+@@ -2673,6 +2709,15 @@ void DocumentLoader::addPendingContentExtensionSheet(const String& identifier, S
      m_pendingNamedContentExtensionStyleSheets.set(identifier, sheet);
  }
  
@@ -39519,7 +39530,7 @@ index 4fce0c19e406305473076d00ede7c7bdb0cb534b..0ec9b9b729b192e5d23c0f63f00d2481
  
      // FIXME: Do we need to consult the content security policy here about blocked plug-ins?
 diff --git a/Source/WebCore/loader/FrameLoader.cpp b/Source/WebCore/loader/FrameLoader.cpp
-index b607f92d7cbffbf3cf202dd334536a0aca80810e..18625e8f1119875d65fae194a23ef9345620644e 100644
+index b607f92d7cbffbf3cf202dd334536a0aca80810e..7e87cf2480d8fcdcc49f1427c5f37f972433b9da 100644
 --- a/Source/WebCore/loader/FrameLoader.cpp
 +++ b/Source/WebCore/loader/FrameLoader.cpp
 @@ -36,6 +36,7 @@
@@ -39539,7 +39550,23 @@ index b607f92d7cbffbf3cf202dd334536a0aca80810e..18625e8f1119875d65fae194a23ef934
  #include <wtf/Ref.h>
  #include <wtf/SetForScope.h>
  #include <wtf/StdLibExtras.h>
-@@ -3753,6 +3756,24 @@ URL FrameLoader::partitionedFirstPartyForCookiesForSubframeNavigation(const Docu
+@@ -2288,6 +2291,15 @@ void FrameLoader::reportLocalLoadFailed(LocalFrame* frame, const String& url)
+     protect(frame->document())->addConsoleMessage(MessageSource::Security, MessageLevel::Error, makeString("Not allowed to load local resource: "_s, url));
+ }
+ 
++#if ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
++void FrameLoader::observeRestrictedPort(LocalFrame& frame, const ResourceRequest& request, FetchOptions::Destination destination, bool creatingChildFrame)
++{
++    auto& url = request.url();
++    if (url.protocolIsInHTTPFamily() && !ResourceLoader::isPortAllowed(url))
++        platformStrategies()->loaderStrategy()->didRejectRestrictedPort(frame, request, destination, creatingChildFrame);
++}
++#endif
++
+ void FrameLoader::reportBlockedLoadFailed(LocalFrame& frame, const URL& url)
+ {
+     ASSERT(!url.isEmpty());
+@@ -3753,6 +3765,24 @@ URL FrameLoader::partitionedFirstPartyForCookiesForSubframeNavigation(const Docu
      return document.firstPartyForCookies();
  }
  
@@ -39564,7 +39591,7 @@ index b607f92d7cbffbf3cf202dd334536a0aca80810e..18625e8f1119875d65fae194a23ef934
  void FrameLoader::updateRequestAndAddExtraFields(Frame& targetFrame, ResourceRequest& request, IsMainResource mainResource, FrameLoadType loadType, ShouldUpdateAppInitiatedValue shouldUpdate, IsServiceWorkerNavigationLoad isServiceWorkerNavigationLoad, WillOpenInNewWindow willOpenInNewWindow, Document* initiator)
  {
      ASSERT(isServiceWorkerNavigationLoad == IsServiceWorkerNavigationLoad::No || mainResource != IsMainResource::Yes);
-@@ -3833,6 +3854,15 @@ void FrameLoader::updateRequestAndAddExtraFields(Frame& targetFrame, ResourceReq
+@@ -3833,6 +3863,15 @@ void FrameLoader::updateRequestAndAddExtraFields(Frame& targetFrame, ResourceReq
  
      applyUserAgentIfNeeded(request);
  
@@ -39580,7 +39607,7 @@ index b607f92d7cbffbf3cf202dd334536a0aca80810e..18625e8f1119875d65fae194a23ef934
      if (isMainResource)
          request.setHTTPHeaderField(HTTPHeaderName::Accept, CachedResourceRequest::acceptHeaderValueFromType(CachedResource::Type::MainResource, request.url().protocolIsSecure()));
  
-@@ -4569,8 +4599,17 @@ void FrameLoader::continueLoadAfterNavigationPolicy(const ResourceRequest& reque
+@@ -4569,8 +4608,17 @@ void FrameLoader::continueLoadAfterNavigationPolicy(const ResourceRequest& reque
  #endif
  
      if (auto pendingDispatchNavigateEvent = m_policyDocumentLoader ? m_policyDocumentLoader->triggeringAction().takePendingDispatchNavigateEvent() : NavigationAction::DispatchNavigateEventFunction { }) {
@@ -39600,10 +39627,20 @@ index b607f92d7cbffbf3cf202dd334536a0aca80810e..18625e8f1119875d65fae194a23ef934
  
      FrameLoadType type = policyChecker().loadType();
 diff --git a/Source/WebCore/loader/FrameLoader.h b/Source/WebCore/loader/FrameLoader.h
-index 4931e2c6b331bc021ef905b38f5023c97292ce67..152a686ed75769724a961d3c7f17e4e88c76d195 100644
+index 4931e2c6b331bc021ef905b38f5023c97292ce67..8e2013ba9691180d260b4efba88d495c645413b4 100644
 --- a/Source/WebCore/loader/FrameLoader.h
 +++ b/Source/WebCore/loader/FrameLoader.h
-@@ -374,6 +374,10 @@ public:
+@@ -175,6 +175,9 @@ public:
+ 
+     static void reportLocalLoadFailed(LocalFrame*, const String& url);
+     static void reportBlockedLoadFailed(LocalFrame&, const URL&);
++#if ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
++    static void observeRestrictedPort(LocalFrame&, const ResourceRequest&, FetchOptions::Destination, bool creatingChildFrame = false);
++#endif
+ 
+     // FIXME: These are all functions which stop loads. We have too many.
+     void stopAllLoadersAndCheckCompleteness();
+@@ -374,6 +377,10 @@ public:
      enum class IsServiceWorkerNavigationLoad : bool { No, Yes };
      enum class WillOpenInNewWindow : bool { No, Yes };
      // For subresource requests the FrameLoadType parameter has no effect and can be skipped.
@@ -39808,6 +39845,21 @@ index b06a3c9118e06c97666077edd58a99ef742a8118..0026a6de586f49283317a7d4e979bc87
              frame->loader().prefetchDNSIfNeeded(params.href);
      } else if (params.relAttribute.isLinkPreconnect)
          preconnectIfNeeded(params, document);
+diff --git a/Source/WebCore/loader/LoaderStrategy.h b/Source/WebCore/loader/LoaderStrategy.h
+index 10190f8427b24d02dab49549e6c0f6bf64a1f522..42c096a93e83a24decf513e7d8ea3c12d244843a 100644
+--- a/Source/WebCore/loader/LoaderStrategy.h
++++ b/Source/WebCore/loader/LoaderStrategy.h
+@@ -65,6 +65,10 @@ class WEBCORE_EXPORT LoaderStrategy : public CanMakeCheckedPtr<LoaderStrategy> {
+     WTF_MAKE_TZONE_ALLOCATED(LoaderStrategy);
+     WTF_OVERRIDE_DELETE_FOR_CHECKED_PTR(LoaderStrategy);
+ public:
++#if ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
++    virtual void didRejectRestrictedRedirect(ResourceLoaderIdentifier) { }
++    virtual void didRejectRestrictedPort(LocalFrame&, const ResourceRequest&, FetchOptions::Destination, bool) { }
++#endif
+     virtual void loadResource(LocalFrame&, CachedResource&, ResourceRequest&&, const ResourceLoaderOptions&, CompletionHandler<void(RefPtr<SubresourceLoader>&&)>&&) = 0;
+     virtual void loadResourceSynchronously(FrameLoader&, ResourceLoaderIdentifier, const ResourceRequest&, ClientCredentialPolicy, const FetchOptions&, const HTTPHeaderMap&, ResourceError&, ResourceResponse&, Vector<uint8_t>& data) = 0;
+     virtual void pageLoadCompleted(Page&) = 0;
 diff --git a/Source/WebCore/loader/MediaResourceLoader.h b/Source/WebCore/loader/MediaResourceLoader.h
 index 76ef366dbdb3a02925004cb55699d159d764edea..5612254efa1b66ac803fac6fff32576a2daeae78 100644
 --- a/Source/WebCore/loader/MediaResourceLoader.h
@@ -39825,7 +39877,7 @@ index 76ef366dbdb3a02925004cb55699d159d764edea..5612254efa1b66ac803fac6fff32576a
      NODELETE WEBCORE_EXPORT static void recordResponsesForTesting();
      WEBCORE_EXPORT Vector<ResourceResponse> responsesForTesting() const;
 diff --git a/Source/WebCore/loader/PingLoader.cpp b/Source/WebCore/loader/PingLoader.cpp
-index 2b7c5c2c857ad9cea7a02f6bf923eba96057b11e..2e35aa14b029dbb5e2723059840401ddd87b84e2 100644
+index 2b7c5c2c857ad9cea7a02f6bf923eba96057b11e..fef9ee71c7590eb29c38b364373922497fdd2b70 100644
 --- a/Source/WebCore/loader/PingLoader.cpp
 +++ b/Source/WebCore/loader/PingLoader.cpp
 @@ -61,6 +61,7 @@
@@ -39845,7 +39897,17 @@ index 2b7c5c2c857ad9cea7a02f6bf923eba96057b11e..2e35aa14b029dbb5e2723059840401dd
      bool shouldBlock = results.shouldBlock();
      ContentExtensions::applyResultsToRequest(WTF::move(results), page.get(), request);
      return shouldBlock;
-@@ -162,6 +163,9 @@ void PingLoader::sendPing(LocalFrame& frame, URL&& sendPingURL, const URL& desti
+@@ -135,6 +136,9 @@ void PingLoader::loadImage(LocalFrame& frame, URL&& url)
+     }
+ 
+     if (!portAllowed(url)) {
++#if ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
++        FrameLoader::observeRestrictedPort(frame, ResourceRequest { URL { url } }, FetchOptions::Destination::Image);
++#endif
+         FrameLoader::reportBlockedLoadFailed(frame, url);
+         return;
+     }
+@@ -162,6 +166,9 @@ void PingLoader::sendPing(LocalFrame& frame, URL&& sendPingURL, const URL& desti
  {
      ASSERT(frame.document());
  
@@ -39940,10 +40002,20 @@ index fa9b4e1d27c22e5d6f19bd9627ce193710abf2f3..71b0392170d2b4a4890023b55db54ac3
      void didReceiveResponse(ResourceLoader&, ResourceLoaderIdentifier, const ResourceResponse&);
      void didReceiveData(ResourceLoader&, ResourceLoaderIdentifier, const SharedBuffer&, int encodedDataLength);
 diff --git a/Source/WebCore/loader/ResourceLoader.cpp b/Source/WebCore/loader/ResourceLoader.cpp
-index e799f49aeab30ff2c852902685abc3ca292d0855..6f7d6f31e8e20b1dbfdd421e326bca4a4e28e85e 100644
+index e799f49aeab30ff2c852902685abc3ca292d0855..c57983a7ef0382a9ef19c5a2273d2fe27476ed1d 100644
 --- a/Source/WebCore/loader/ResourceLoader.cpp
 +++ b/Source/WebCore/loader/ResourceLoader.cpp
-@@ -260,6 +260,13 @@ void ResourceLoader::start()
+@@ -169,6 +169,9 @@ void ResourceLoader::init(ResourceRequest&& clientRequest, CompletionHandler<voi
+     }
+ 
+     if (!isPortAllowed(clientRequest.url())) {
++#if ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
++        FrameLoader::observeRestrictedPort(*frame, clientRequest, m_options.destination);
++#endif
+         RESOURCELOADER_RELEASE_LOG("init: Cancelling load to a blocked port.");
+         FrameLoader::reportBlockedLoadFailed(*frame, clientRequest.url());
+         releaseResources();
+@@ -260,6 +263,13 @@ void ResourceLoader::start()
          return;
      }
  
@@ -39957,7 +40029,7 @@ index e799f49aeab30ff2c852902685abc3ca292d0855..6f7d6f31e8e20b1dbfdd421e326bca4a
  #if USE(SOUP)
      if (m_request.url().protocolIs("resource"_s) || isPDFJSResourceLoad()) {
          loadGResource();
-@@ -430,7 +437,7 @@ void ResourceLoader::willSendRequestInternal(ResourceRequest&& request, const Re
+@@ -430,7 +440,7 @@ void ResourceLoader::willSendRequestInternal(ResourceRequest&& request, const Re
      RefPtr page = frameLoader ? frameLoader->frame().page() : nullptr;
      RefPtr documentLoader = m_documentLoader;
      if (!redirectResponse.isNull() && frameLoader && page && userContentProvider && documentLoader) {
@@ -39966,7 +40038,7 @@ index e799f49aeab30ff2c852902685abc3ca292d0855..6f7d6f31e8e20b1dbfdd421e326bca4a
          bool shouldBlock = results.shouldBlock();
          Vector<String> blockingIdentifiers;
          if (shouldBlock) {
-@@ -921,7 +928,18 @@ bool ResourceLoader::canAuthenticateAgainstProtectionSpace(const ProtectionSpace
+@@ -921,7 +931,18 @@ bool ResourceLoader::canAuthenticateAgainstProtectionSpace(const ProtectionSpace
  }
  
  #endif
@@ -40012,11 +40084,47 @@ index 95ca1ecdf2304c3d13d7c9b77f4ade68f044f491..341685abc153ca137d98baddb674bd18
  
      ResourceRequest m_request;
      ResourceRequest m_originalRequest; // Before redirects.
+diff --git a/Source/WebCore/loader/SubframeLoader.cpp b/Source/WebCore/loader/SubframeLoader.cpp
+index fa644ddde3ec943e6d2450a473c5eb16253f6272..26e77558154ad46911b354bad2142a81ec430385 100644
+--- a/Source/WebCore/loader/SubframeLoader.cpp
++++ b/Source/WebCore/loader/SubframeLoader.cpp
+@@ -157,6 +157,9 @@ bool FrameLoader::SubframeLoader::pluginIsLoadable(const URL& url, const HTMLPlu
+         }
+ 
+         if (!portAllowed(url) || isIPAddressDisallowed(url)) {
++#if ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
++            FrameLoader::observeRestrictedPort(protect(m_frame), ResourceRequest { URL { url } }, FetchOptions::Destination::Object, true);
++#endif
+             FrameLoader::reportBlockedLoadFailed(protect(m_frame), url);
+             return false;
+         }
+@@ -306,6 +309,10 @@ RefPtr<LocalFrame> FrameLoader::SubframeLoader::loadSubframe(HTMLFrameOwnerEleme
+     }
+ 
+     if (!ResourceLoader::isPortAllowed(url) || isIPAddressDisallowed(url)) {
++#if ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
++        auto destination = is<HTMLPlugInElement>(ownerElement) ? FetchOptions::Destination::Object : FetchOptions::Destination::Iframe;
++        FrameLoader::observeRestrictedPort(frame, ResourceRequest { URL { url } }, destination, true);
++#endif
+         FrameLoader::reportBlockedLoadFailed(frame, url);
+         return nullptr;
+     }
 diff --git a/Source/WebCore/loader/SubresourceLoader.cpp b/Source/WebCore/loader/SubresourceLoader.cpp
-index 59ad5e31873af0ccec7c3bcde8227ee1953dbef9..80e02c92d38ed7d2f84fceb48707b77894792b0f 100644
+index 59ad5e31873af0ccec7c3bcde8227ee1953dbef9..7041d4ad67188569c5c32273243482edaaf80442 100644
 --- a/Source/WebCore/loader/SubresourceLoader.cpp
 +++ b/Source/WebCore/loader/SubresourceLoader.cpp
-@@ -587,7 +587,7 @@ void SubresourceLoader::didReceiveBuffer(const FragmentedSharedBuffer& buffer, l
+@@ -323,6 +323,10 @@ void SubresourceLoader::willSendRequestInternal(ResourceRequest&& newRequest, co
+         }
+ 
+         if (!isPortAllowed(newRequest.url())) {
++#if ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
++            if (auto loadID = identifier())
++                platformStrategies()->loaderStrategy()->didRejectRestrictedRedirect(*loadID);
++#endif
+             SUBRESOURCELOADER_RELEASE_LOG(SubResourceLoaderWillSendRequestInternalResourceLoadCancelledAfterUsingBlockedPort);
+             if (RefPtr frame = m_frame)
+                 FrameLoader::reportBlockedLoadFailed(*frame, newRequest.url());
+@@ -587,7 +591,7 @@ void SubresourceLoader::didReceiveBuffer(const FragmentedSharedBuffer& buffer, l
      RefPtr resource = m_resource;
      ASSERT(resource);
  
@@ -40025,7 +40133,7 @@ index 59ad5e31873af0ccec7c3bcde8227ee1953dbef9..80e02c92d38ed7d2f84fceb48707b778
          return;
      ASSERT(!resource->resourceToRevalidate());
      ASSERT(!resource->errorOccurred());
-@@ -613,6 +613,12 @@ void SubresourceLoader::didReceiveBuffer(const FragmentedSharedBuffer& buffer, l
+@@ -613,6 +617,12 @@ void SubresourceLoader::didReceiveBuffer(const FragmentedSharedBuffer& buffer, l
  bool SubresourceLoader::responseHasHTTPStatusCodeError() const
  {
      RefPtr resource = m_resource;
@@ -40056,10 +40164,21 @@ index 734167c2738a68ad5a6f62f11b7b5b7b817b04c7..016dae6bba5177898c22763c5ab0da68
      subframe->setMainResource(*resource);
      m_frames.append(WTF::move(subframe));
 diff --git a/Source/WebCore/loader/cache/CachedResourceLoader.cpp b/Source/WebCore/loader/cache/CachedResourceLoader.cpp
-index bad5f4ccfc77ab686d3486825525df32871b66ff..b5afff82184e982438fb5c55bb2a7d3b06ce5f22 100644
+index bad5f4ccfc77ab686d3486825525df32871b66ff..6ee10c4050ad8fa2f8969b8210bc85d6c166686a 100644
 --- a/Source/WebCore/loader/cache/CachedResourceLoader.cpp
 +++ b/Source/WebCore/loader/cache/CachedResourceLoader.cpp
-@@ -1385,7 +1385,7 @@ ResourceErrorOr<Ref<CachedResource>> CachedResourceLoader::requestResource(Cache
+@@ -1359,6 +1359,10 @@ ResourceErrorOr<Ref<CachedResource>> CachedResourceLoader::requestResource(Cache
+     }
+ 
+     if (!ResourceLoader::isPortAllowed(url)) {
++#if ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
++        if (forPreload == ForPreload::No)
++            FrameLoader::observeRestrictedPort(frame, request.resourceRequest(), request.options().destination);
++#endif
+         if (forPreload == ForPreload::No)
+             FrameLoader::reportBlockedLoadFailed(frame, url);
+         CACHEDRESOURCELOADER_RELEASE_LOG_WITH_FRAME("CachedResourceLoader::requestResource URL has a blocked port", frame.get());
+@@ -1385,7 +1389,7 @@ ResourceErrorOr<Ref<CachedResource>> CachedResourceLoader::requestResource(Cache
              RegistrableDomain originalDomain { resourceRequest.url() };
              const URL& redirectFromURL = (documentLoader->isContinuingLoadAfterNavigationPolicyDecision() && documentLoader->originalRequest().url() != resourceRequest.url()) ? documentLoader->originalRequest().url() : URL { };
              auto resourceType = ContentExtensions::toResourceType(type, request.resourceRequest().requester(), frame->isMainFrame());
@@ -133048,10 +133167,18 @@ index 360345e72bdedb234728bd941755a879a09c82fe..fd8aacceb3903bb4fd9dde98fb760e45
 +#endif
  }
 diff --git a/Source/WebKit/NetworkProcess/NetworkResourceLoader.cpp b/Source/WebKit/NetworkProcess/NetworkResourceLoader.cpp
-index b279f06b03f46f79149ff2978d3f09681f91098a..0a05808e624d6f1ebdbbab8914ca61e2b5014820 100644
+index b279f06b03f46f79149ff2978d3f09681f91098a..5f5eb90f19af9b27a3d0496e04114f65123e01c7 100644
 --- a/Source/WebKit/NetworkProcess/NetworkResourceLoader.cpp
 +++ b/Source/WebKit/NetworkProcess/NetworkResourceLoader.cpp
-@@ -124,6 +124,14 @@
+@@ -26,6 +26,7 @@
+ 
+ #include "config.h"
+ #include "NetworkResourceLoader.h"
++#include "ResourceLoadType.h"
+ 
+ #include "ArgumentCoders.h"
+ #include "FormDataReference.h"
+@@ -124,6 +125,14 @@
  #include "WebParentalControlsURLFilter.h"
  #endif
  
@@ -133066,7 +133193,7 @@ index b279f06b03f46f79149ff2978d3f09681f91098a..0a05808e624d6f1ebdbbab8914ca61e2
  #if PLATFORM(COCOA)
  #include "NetworkDataTaskCocoa.h"
  #include "PathsBlockedForSandboxExtensions.h"
-@@ -215,6 +223,11 @@ NetworkResourceLoader::NetworkResourceLoader(NetworkResourceLoadParameters&& par
+@@ -215,6 +224,11 @@ NetworkResourceLoader::NetworkResourceLoader(NetworkResourceLoadParameters&& par
              body->setPendingStreamState(*m_pendingStreamState);
          }
      }
@@ -133078,7 +133205,7 @@ index b279f06b03f46f79149ff2978d3f09681f91098a..0a05808e624d6f1ebdbbab8914ca61e2
  }
  
  NetworkResourceLoader::~NetworkResourceLoader()
-@@ -231,6 +244,10 @@ NetworkResourceLoader::~NetworkResourceLoader()
+@@ -231,6 +245,10 @@ NetworkResourceLoader::~NetworkResourceLoader()
  #endif
      while (!m_responseCompletionHandlers.isEmpty())
          m_responseCompletionHandlers.takeFirst()(PolicyAction::Ignore);
@@ -133089,7 +133216,7 @@ index b279f06b03f46f79149ff2978d3f09681f91098a..0a05808e624d6f1ebdbbab8914ca61e2
  }
  
  bool NetworkResourceLoader::canUseCache(const ResourceRequest& request) const
-@@ -243,6 +260,11 @@ bool NetworkResourceLoader::canUseCache(const ResourceRequest& request) const
+@@ -243,6 +261,11 @@ bool NetworkResourceLoader::canUseCache(const ResourceRequest& request) const
          return false;
      if (originalRequest().cachePolicy() == WebCore::ResourceRequestCachePolicy::DoNotUseAnyCache)
          return false;
@@ -133101,7 +133228,7 @@ index b279f06b03f46f79149ff2978d3f09681f91098a..0a05808e624d6f1ebdbbab8914ca61e2
  
      return true;
  }
-@@ -310,6 +332,10 @@ void NetworkResourceLoader::startRequest(const ResourceRequest& newRequest)
+@@ -310,6 +333,10 @@ void NetworkResourceLoader::startRequest(const ResourceRequest& newRequest)
              },
              [protectedThis](ResourceRequest& request) {
                  LOADER_RELEASE_LOG_WITH_THIS(protectedThis, "start: NetworkLoadChecker::check is done");
@@ -133112,7 +133239,7 @@ index b279f06b03f46f79149ff2978d3f09681f91098a..0a05808e624d6f1ebdbbab8914ca61e2
                  if (protectedThis->canUseCache(request)) {
                      protectedThis->retrieveCacheEntry(request);
                      return;
-@@ -386,6 +412,13 @@ void NetworkResourceLoader::retrieveCacheEntry(const ResourceRequest& request)
+@@ -386,6 +413,13 @@ void NetworkResourceLoader::retrieveCacheEntry(const ResourceRequest& request)
  
          LOADER_RELEASE_LOG_WITH_THIS(protectedThis, "retrieveCacheEntry: Done checking the HTTP disk cache (foundCachedEntry=%d)", !!entry);
          protectedThis->logSlowCacheRetrieveIfNeeded(info);
@@ -133126,7 +133253,7 @@ index b279f06b03f46f79149ff2978d3f09681f91098a..0a05808e624d6f1ebdbbab8914ca61e2
  
          if (!entry) {
              protectedThis->startNetworkLoad(WTF::move(request), FirstLoad::Yes);
-@@ -420,7 +453,51 @@ void NetworkResourceLoader::retrieveCacheEntryInternal(std::unique_ptr<NetworkCa
+@@ -420,7 +454,51 @@ void NetworkResourceLoader::retrieveCacheEntryInternal(std::unique_ptr<NetworkCa
          validateCacheEntry(WTF::move(request), WTF::move(entry));
          return;
      }
@@ -133178,7 +133305,7 @@ index b279f06b03f46f79149ff2978d3f09681f91098a..0a05808e624d6f1ebdbbab8914ca61e2
      didRetrieveCacheEntry(WTF::move(entry));
  }
  
-@@ -448,6 +525,13 @@ bool NetworkResourceLoader::isLocalFileLoadAllowed(const URL& url)
+@@ -448,6 +526,13 @@ bool NetworkResourceLoader::isLocalFileLoadAllowed(const URL& url)
  
  void NetworkResourceLoader::startNetworkLoad(ResourceRequest&& request, FirstLoad load)
  {
@@ -133192,7 +133319,7 @@ index b279f06b03f46f79149ff2978d3f09681f91098a..0a05808e624d6f1ebdbbab8914ca61e2
      if (request.url().protocolIsFile() && !m_parameters.resourceSandboxExtension) {
          // Record when a file-load sandbox extension failed to reach the Networking process.
          LOADER_RELEASE_LOG_ERROR("startNetworkLoad: local file load, resourceSandboxExtension not provided");
-@@ -498,6 +582,9 @@ void NetworkResourceLoader::startNetworkLoad(ResourceRequest&& request, FirstLoa
+@@ -498,6 +583,9 @@ void NetworkResourceLoader::startNetworkLoad(ResourceRequest&& request, FirstLoa
          request.setTimeoutInterval(optimisticUpgradeTimeout);
      }
  
@@ -133202,7 +133329,7 @@ index b279f06b03f46f79149ff2978d3f09681f91098a..0a05808e624d6f1ebdbbab8914ca61e2
      LOADER_RELEASE_LOG("startNetworkLoad: (isFirstLoad=%d, timeout=%f)", load == FirstLoad::Yes, request.timeoutInterval());
  
      if (request.url().protocolIsBlob()) {
-@@ -558,11 +645,28 @@ void NetworkResourceLoader::continueStartNetworkLoad(ResourceRequest&& request,
+@@ -558,11 +646,28 @@ void NetworkResourceLoader::continueStartNetworkLoad(ResourceRequest&& request,
      if (shouldSendResourceLoadMessages()) {
          std::optional<IPC::FormDataReference> httpBody;
          if (RefPtr formData = request.httpBody()) {
@@ -133233,7 +133360,7 @@ index b279f06b03f46f79149ff2978d3f09681f91098a..0a05808e624d6f1ebdbbab8914ca61e2
      }
  
      if (networkSession->shouldSendPrivateTokenIPCForTesting())
-@@ -573,6 +677,14 @@ void NetworkResourceLoader::continueStartNetworkLoad(ResourceRequest&& request,
+@@ -573,6 +678,14 @@ void NetworkResourceLoader::continueStartNetworkLoad(ResourceRequest&& request,
          if (requestOrigin->isPotentiallyTrustworthy())
              request.addHTTPHeaderFieldIfNotPresent(HTTPHeaderName::SecGPC, "1"_s);
      }
@@ -133248,7 +133375,7 @@ index b279f06b03f46f79149ff2978d3f09681f91098a..0a05808e624d6f1ebdbbab8914ca61e2
  
      parameters.request = WTF::move(request);
      parameters.isNavigatingToAppBoundDomain = m_parameters.isNavigatingToAppBoundDomain;
-@@ -589,6 +701,275 @@ void NetworkResourceLoader::continueStartNetworkLoad(ResourceRequest&& request,
+@@ -589,6 +702,276 @@ void NetworkResourceLoader::continueStartNetworkLoad(ResourceRequest&& request,
          LOADER_RELEASE_LOG("startNetworkLoad: Going to the network (description=%" PUBLIC_LOG_STRING ")", makeUTF8CString(networkLoad->description()));
  }
  
@@ -133505,8 +133632,9 @@ index b279f06b03f46f79149ff2978d3f09681f91098a..0a05808e624d6f1ebdbbab8914ca61e2
 +
 +    auto redirectRequest = request.redirectedRequest(redirectResponse, parameters().shouldClearReferrerOnHTTPSToHTTPRedirect);
 +    // Observers get onBeforeRedirect, then the new request's events (#371);
-+    // the restarted load does not report that request again.
-+    if (shouldSendResourceLoadMessages()) {
++    // the restarted load does not report that request again. WebCore reports
++    // a restricted target when it rejects the redirect.
++    if (shouldSendResourceLoadMessages() && (!destination.protocolIsInHTTPFamily() || portAllowed(destination))) {
 +        auto loadInfo = resourceLoadInfo();
 +        loadInfo.originalURL = request.url();
 +        loadInfo.originalHTTPMethod = request.httpMethod();
@@ -133524,18 +133652,92 @@ index b279f06b03f46f79149ff2978d3f09681f91098a..0a05808e624d6f1ebdbbab8914ca61e2
  ResourceLoadInfo NetworkResourceLoader::resourceLoadInfo()
  {
      auto loadedFromCache = [] (const ResourceResponse& response) {
-@@ -680,7 +1061,7 @@ ResourceLoadInfo NetworkResourceLoader::resourceLoadInfo()
-         return ResourceLoadInfo::Type::Other;
+@@ -609,78 +992,9 @@ ResourceLoadInfo NetworkResourceLoader::resourceLoadInfo()
+         return false;
      };
+ 
+-    auto resourceType = [] (WebCore::ResourceRequestRequester requester, WebCore::FetchOptions::Destination destination) {
+-        switch (requester) {
+-        case WebCore::ResourceRequestRequester::XHR:
+-            return ResourceLoadInfo::Type::XMLHTTPRequest;
+-        case WebCore::ResourceRequestRequester::Fetch:
+-            return ResourceLoadInfo::Type::Fetch;
+-        case WebCore::ResourceRequestRequester::Ping:
+-            return ResourceLoadInfo::Type::Ping;
+-        case WebCore::ResourceRequestRequester::Beacon:
+-            return ResourceLoadInfo::Type::Beacon;
+-        default:
+-            break;
+-        }
+ 
+-        switch (destination) {
+-        case WebCore::FetchOptions::Destination::EmptyString:
+-            return ResourceLoadInfo::Type::Other;
+-        case WebCore::FetchOptions::Destination::Audio:
+-            return ResourceLoadInfo::Type::Media;
+-        case WebCore::FetchOptions::Destination::Audioworklet:
+-        case WebCore::FetchOptions::Destination::CompressionDictionary:
+-            return ResourceLoadInfo::Type::Other;
+-        case WebCore::FetchOptions::Destination::Document:
+-        case WebCore::FetchOptions::Destination::Iframe:
+-            return ResourceLoadInfo::Type::Document;
+-        case WebCore::FetchOptions::Destination::Json:
+-            return ResourceLoadInfo::Type::Script;
+-        case WebCore::FetchOptions::Destination::Text:
+-            return ResourceLoadInfo::Type::Script;
+-        case WebCore::FetchOptions::Destination::Embed:
+-            return ResourceLoadInfo::Type::Object;
+-        case WebCore::FetchOptions::Destination::Environmentmap:
+-            return ResourceLoadInfo::Type::Media;
+-        case WebCore::FetchOptions::Destination::Font:
+-            return ResourceLoadInfo::Type::Font;
+-        case WebCore::FetchOptions::Destination::Image:
+-            return ResourceLoadInfo::Type::Image;
+-        case WebCore::FetchOptions::Destination::Manifest:
+-            return ResourceLoadInfo::Type::ApplicationManifest;
+-        case WebCore::FetchOptions::Destination::Model:
+-            return ResourceLoadInfo::Type::Media;
+-        case WebCore::FetchOptions::Destination::Object:
+-            return ResourceLoadInfo::Type::Object;
+-        case WebCore::FetchOptions::Destination::Paintworklet:
+-            return ResourceLoadInfo::Type::Other;
+-        case WebCore::FetchOptions::Destination::Report:
+-            return ResourceLoadInfo::Type::CSPReport;
+-        case WebCore::FetchOptions::Destination::Script:
+-            return ResourceLoadInfo::Type::Script;
+-        case WebCore::FetchOptions::Destination::Serviceworker:
+-            return ResourceLoadInfo::Type::Other;
+-        case WebCore::FetchOptions::Destination::Sharedworker:
+-            return ResourceLoadInfo::Type::Other;
+-        case WebCore::FetchOptions::Destination::Speculationrules:
+-            return ResourceLoadInfo::Type::Other;
+-        case WebCore::FetchOptions::Destination::Style:
+-            return ResourceLoadInfo::Type::Stylesheet;
+-        case WebCore::FetchOptions::Destination::Track:
+-            return ResourceLoadInfo::Type::Media;
+-        case WebCore::FetchOptions::Destination::Video:
+-            return ResourceLoadInfo::Type::Media;
+-        case WebCore::FetchOptions::Destination::Worker:
+-            return ResourceLoadInfo::Type::Other;
+-        case WebCore::FetchOptions::Destination::Xslt:
+-            return ResourceLoadInfo::Type::XSLT;
+-        }
+-
+-        ASSERT_NOT_REACHED();
+-        return ResourceLoadInfo::Type::Other;
+-    };
  
 -    return {
 +    ResourceLoadInfo info {
          m_resourceLoadID,
          m_parameters.webFrameID,
          m_parameters.parentFrameID,
-@@ -691,8 +1072,61 @@ ResourceLoadInfo NetworkResourceLoader::resourceLoadInfo()
+@@ -689,10 +1003,63 @@ ResourceLoadInfo NetworkResourceLoader::resourceLoadInfo()
+         originalRequest().httpMethod(),
+         WallTime::now(),
          loadedFromCache(m_response),
-         resourceType(originalRequest().requester(), m_parameters.options.destination)
+-        resourceType(originalRequest().requester(), m_parameters.options.destination)
++        resourceLoadType(originalRequest().requester(), m_parameters.options.destination)
      };
 +#if ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
 +    if (m_parameters.pageHasLoadedWebExtensions)
@@ -133595,7 +133797,7 @@ index b279f06b03f46f79149ff2978d3f09681f91098a..0a05808e624d6f1ebdbbab8914ca61e2
  void NetworkResourceLoader::cleanup(LoadResult result)
  {
      RELEASE_ASSERT(RunLoop::isMain());
-@@ -1079,6 +1513,67 @@ void NetworkResourceLoader::checkLocalNetworkAccess(const ResourceRequest& reque
+@@ -1079,6 +1446,67 @@ void NetworkResourceLoader::checkLocalNetworkAccess(const ResourceRequest& reque
      });
  }
  
@@ -133663,7 +133865,7 @@ index b279f06b03f46f79149ff2978d3f09681f91098a..0a05808e624d6f1ebdbbab8914ca61e2
  void NetworkResourceLoader::processClearSiteDataHeader(const WebCore::ResourceResponse& response, CompletionHandler<void()>&& completionHandler)
  {
      if (!m_parameters.isClearSiteDataHeaderEnabled)
-@@ -1308,7 +1803,7 @@ ResourceRequest NetworkResourceLoader::constructPreconnectRequest(const Resource
+@@ -1308,7 +1736,7 @@ ResourceRequest NetworkResourceLoader::constructPreconnectRequest(const Resource
  
  void NetworkResourceLoader::startPreconnectTask(const URL& baseURL, const LinkHeader& header, const ContentSecurityPolicy& contentSecurityPolicy)
  {
@@ -133672,7 +133874,7 @@ index b279f06b03f46f79149ff2978d3f09681f91098a..0a05808e624d6f1ebdbbab8914ca61e2
      if (!parameters().linkPreconnectEarlyHintsEnabled)
          return;
  
-@@ -1391,6 +1886,82 @@ void NetworkResourceLoader::startPreconnectTaskIgnoringContentRuleLists(NetworkL
+@@ -1391,6 +1819,82 @@ void NetworkResourceLoader::startPreconnectTaskIgnoringContentRuleLists(NetworkL
  
  void NetworkResourceLoader::didReceiveResponse(ResourceResponse&& receivedResponse, PrivateRelayed privateRelayed, ResponseCompletionHandler&& completionHandler)
  {
@@ -133755,7 +133957,7 @@ index b279f06b03f46f79149ff2978d3f09681f91098a..0a05808e624d6f1ebdbbab8914ca61e2
  #if HAVE(BROKEN_MULTIPART_RESPONSE_FLOW_CONTROL)
      if (m_isProcessingResponse) {
          m_deferredMessages.append(DeferredResponse { WTF::move(receivedResponse), privateRelayed, WTF::move(completionHandler) });
-@@ -1439,6 +2010,11 @@ void NetworkResourceLoader::didReceiveResponse(ResourceResponse&& receivedRespon
+@@ -1439,6 +1943,11 @@ void NetworkResourceLoader::didReceiveResponse(ResourceResponse&& receivedRespon
      }
  
      auto resourceLoadInfo = this->resourceLoadInfo();
@@ -133767,7 +133969,7 @@ index b279f06b03f46f79149ff2978d3f09681f91098a..0a05808e624d6f1ebdbbab8914ca61e2
  
      auto isFetchOrXHR = [] (const ResourceLoadInfo& info) {
          return info.type == ResourceLoadInfo::Type::Fetch
-@@ -1792,6 +2368,14 @@ void NetworkResourceLoader::didReceiveBuffer(const WebCore::FragmentedSharedBuff
+@@ -1792,6 +2301,14 @@ void NetworkResourceLoader::didReceiveBuffer(const WebCore::FragmentedSharedBuff
          else
              m_bufferedDataForCache.reset();
      }
@@ -133782,7 +133984,7 @@ index b279f06b03f46f79149ff2978d3f09681f91098a..0a05808e624d6f1ebdbbab8914ca61e2
      if (isCrossOriginPrefetch())
          return;
  
-@@ -1812,6 +2396,14 @@ void NetworkResourceLoader::didFinishLoading(const NetworkLoadMetrics& originalN
+@@ -1812,6 +2329,14 @@ void NetworkResourceLoader::didFinishLoading(const NetworkLoadMetrics& originalN
      }
  #endif
  
@@ -133797,7 +133999,7 @@ index b279f06b03f46f79149ff2978d3f09681f91098a..0a05808e624d6f1ebdbbab8914ca61e2
      // https://fetch.spec.whatwg.org/#navigation-tao-check
      std::optional<NetworkLoadMetrics> navigationMetrics;
      if (parameters().options.mode == FetchOptions::Mode::Navigate && originalNetworkLoadMetrics.hasCrossOriginRedirect
-@@ -1903,6 +2495,10 @@ void NetworkResourceLoader::didFailLoading(const ResourceError& error)
+@@ -1903,6 +2428,10 @@ void NetworkResourceLoader::didFailLoading(const ResourceError& error)
      }
  #endif
  
@@ -133808,7 +134010,7 @@ index b279f06b03f46f79149ff2978d3f09681f91098a..0a05808e624d6f1ebdbbab8914ca61e2
      bool wasServiceWorkerLoad = false;
      wasServiceWorkerLoad = !!m_serviceWorkerFetchTask;
      LOADER_RELEASE_LOG_ERROR("didFailLoading: (wasServiceWorkerLoad=%d, isTimeout=%d, isCancellation=%d, isAccessControl=%d, errorCode=%d)", wasServiceWorkerLoad, error.isTimeout(), error.isCancellation(), error.isAccessControl(), error.errorCode());
-@@ -1915,6 +2511,12 @@ void NetworkResourceLoader::didFailLoading(const ResourceError& error)
+@@ -1915,6 +2444,12 @@ void NetworkResourceLoader::didFailLoading(const ResourceError& error)
      ASSERT(!error.isNull());
  
      m_cacheEntryForValidation = nullptr;
@@ -133821,7 +134023,7 @@ index b279f06b03f46f79149ff2978d3f09681f91098a..0a05808e624d6f1ebdbbab8914ca61e2
      m_requestForCacheEntryValidation = { };
  
      if (isSynchronous()) {
-@@ -1952,6 +2554,48 @@ void NetworkResourceLoader::didReceiveChallenge(const AuthenticationChallenge& c
+@@ -1952,6 +2487,48 @@ void NetworkResourceLoader::didReceiveChallenge(const AuthenticationChallenge& c
          protect(NetworkProcess::singleton())->parentProcessConnection()->send(Messages::NetworkProcessProxy::ResourceLoadDidReceiveChallenge(webPageProxyID(), resourceLoadInfo(), challenge), 0);
  }
  
@@ -133870,7 +134072,7 @@ index b279f06b03f46f79149ff2978d3f09681f91098a..0a05808e624d6f1ebdbbab8914ca61e2
  std::optional<Seconds> NetworkResourceLoader::validateCacheEntryForMaxAgeCapValidation(const ResourceRequest& request, const ResourceRequest& redirectRequest, const ResourceResponse& redirectResponse)
  {
      bool existingCacheEntryMatchesNewResponse = false;
-@@ -1986,6 +2630,9 @@ void NetworkResourceLoader::willSendRedirectedRequestInternal(ResourceRequest&&
+@@ -1986,6 +2563,9 @@ void NetworkResourceLoader::willSendRedirectedRequestInternal(ResourceRequest&&
  {
      LOADER_RELEASE_LOG("willSendRedirectedRequest:");
      ++m_redirectCount;
@@ -133880,7 +134082,7 @@ index b279f06b03f46f79149ff2978d3f09681f91098a..0a05808e624d6f1ebdbbab8914ca61e2
      m_redirectResponse = redirectResponse;
      if (!m_firstResponseURL.isValid())
          m_firstResponseURL = redirectResponse.url();
-@@ -2011,7 +2658,11 @@ void NetworkResourceLoader::continueWillSendRedirectedRequestAfterContentFilteri
+@@ -2011,7 +2591,11 @@ void NetworkResourceLoader::continueWillSendRedirectedRequestAfterContentFilteri
  {
      // A redirect never reaches didReceiveResponse, so this hop needs its own check, judged against the
      // connection that served the 302 rather than the one the request started on.
@@ -133893,7 +134095,59 @@ index b279f06b03f46f79149ff2978d3f09681f91098a..0a05808e624d6f1ebdbbab8914ca61e2
          if (localNetworkAccessError) {
              LOADER_RELEASE_LOG_ERROR("willSendRedirectedRequest: Blocked by Local Network Access check");
              didFailLoading(*localNetworkAccessError);
-@@ -2204,6 +2855,15 @@ void NetworkResourceLoader::restartNetworkLoad(WebCore::ResourceRequest&& newReq
+@@ -2128,6 +2712,20 @@ void NetworkResourceLoader::continueWillSendRedirectedRequest(ResourceRequest&&
+         return;
+     }
+ 
++#if ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
++    if (m_parameters.pageHasLoadedWebExtensions && shouldSendResourceLoadMessages() && redirectRequest.url().protocolIsInHTTPFamily() && !portAllowed(redirectRequest.url())) {
++        auto url = redirectRequest.url();
++        url.removeCredentials();
++        url.removeFragmentIdentifier();
++        auto restrictedRequest = makeUnique<WebCore::ResourceRequest>(WTF::move(url));
++        restrictedRequest->setHTTPMethod(redirectRequest.httpMethod());
++        restrictedRequest->setHTTPHeaderFields(redirectRequest.httpHeaderFields());
++        restrictedRequest->removeHTTPHeaderField(WebCore::HTTPHeaderName::Cookie);
++        restrictedRequest->removeHTTPHeaderField(WebCore::HTTPHeaderName::Authorization);
++        restrictedRequest->removeHTTPHeaderField(WebCore::HTTPHeaderName::ProxyAuthorization);
++        m_pendingRestrictedRedirect = WTF::move(restrictedRequest);
++    }
++#endif
+     // We send the request body separately because the ResourceRequest body normally does not get encoded when sent over IPC, as an optimization.
+     // However, we really need the body here because a redirect cross-site may cause a process-swap and the request to start again in a new WebContent process.
+     sendWithAsyncReply(Messages::WebResourceLoader::WillSendRequest(redirectRequest, IPC::FormDataReference { redirectRequest.httpBody() }, sanitizeResponseIfPossible(WTF::move(redirectResponse), ResourceResponse::SanitizationType::Redirection)), [weakThis = WeakPtr { *this }, completionHandler = WTF::move(completionHandler), firstPartyForCookiesFromRedirectRequest = redirectRequest.firstPartyForCookies()] (ResourceRequest&& newRequest, bool isAllowedToAskUserForCredentials) mutable {
+@@ -2135,6 +2733,9 @@ void NetworkResourceLoader::continueWillSendRedirectedRequest(ResourceRequest&&
+         if (!protectedThis)
+             return completionHandler({ });
+ 
++#if ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
++        protectedThis->m_pendingRestrictedRedirect.reset();
++#endif
+         Ref connection = protectedThis->m_connection;
+         if (!connection->connection().isValid())
+             return completionHandler({ });
+@@ -2153,6 +2754,20 @@ void NetworkResourceLoader::continueWillSendRedirectedRequest(ResourceRequest&&
+     });
+ }
+ 
++#if ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
++void NetworkResourceLoader::didRejectRestrictedRedirect()
++{
++    auto request = std::exchange(m_pendingRestrictedRedirect, nullptr);
++    if (!request || !shouldSendResourceLoadMessages())
++        return;
++    auto info = resourceLoadInfo();
++    info.portRejection = ResourceLoadInfo::PortRejection::Redirect;
++    // The channel belongs to this network load. The observer keeps its original
++    // identifier for the redirect, the refused request and the error.
++    protect(NetworkProcess::singleton())->parentProcessConnection()->send(Messages::NetworkProcessProxy::ResourceLoadDidPerformHTTPRedirection(webPageProxyID(), info, m_redirectResponse, *request), 0);
++}
++#endif
++
+ void NetworkResourceLoader::didFinishWithRedirectResponse(WebCore::ResourceRequest&& request, WebCore::ResourceRequest&& redirectRequest, ResourceResponse&& redirectResponse)
+ {
+     LOADER_RELEASE_LOG("didFinishWithRedirectResponse:");
+@@ -2204,6 +2819,15 @@ void NetworkResourceLoader::restartNetworkLoad(WebCore::ResourceRequest&& newReq
  
      completionHandler({ });
  
@@ -133909,7 +134163,7 @@ index b279f06b03f46f79149ff2978d3f09681f91098a..0a05808e624d6f1ebdbbab8914ca61e2
      if (!newRequest.isEmpty())
          startNetworkLoad(WTF::move(newRequest), FirstLoad::No);
  }
-@@ -2297,6 +2957,18 @@ void NetworkResourceLoader::continueWillSendRequest(ResourceRequest&& newRequest
+@@ -2297,6 +2921,18 @@ void NetworkResourceLoader::continueWillSendRequest(ResourceRequest&& newRequest
          LOG(NetworkCache, "(NetworkProcess) Retrieving cached redirect");
          LOADER_RELEASE_LOG("continueWillSendRequest: m_isWaitingContinueWillSendRequestForCachedRedirect was set");
  
@@ -133928,7 +134182,7 @@ index b279f06b03f46f79149ff2978d3f09681f91098a..0a05808e624d6f1ebdbbab8914ca61e2
          if (canUseCachedRedirect(newRequest))
              retrieveCacheEntry(newRequest);
          else
-@@ -2307,6 +2979,27 @@ void NetworkResourceLoader::continueWillSendRequest(ResourceRequest&& newRequest
+@@ -2307,6 +2943,27 @@ void NetworkResourceLoader::continueWillSendRequest(ResourceRequest&& newRequest
      if (m_networkLoad) {
          LOADER_RELEASE_LOG("continueWillSendRequest: Telling NetworkLoad to proceed with the redirect");
  
@@ -133956,7 +134210,7 @@ index b279f06b03f46f79149ff2978d3f09681f91098a..0a05808e624d6f1ebdbbab8914ca61e2
          if (shouldSendResourceLoadMessages() && !newRequest.isNull())
              protect(NetworkProcess::singleton())->parentProcessConnection()->send(Messages::NetworkProcessProxy::ResourceLoadDidPerformHTTPRedirection(webPageProxyID(), resourceLoadInfo(), m_redirectResponse, newRequest), 0);
  
-@@ -2470,6 +3163,12 @@ void NetworkResourceLoader::sendBuffer(const FragmentedSharedBuffer& buffer)
+@@ -2470,6 +3127,12 @@ void NetworkResourceLoader::sendBuffer(const FragmentedSharedBuffer& buffer)
  
  void NetworkResourceLoader::tryStoreAsCacheEntry()
  {
@@ -133969,7 +134223,7 @@ index b279f06b03f46f79149ff2978d3f09681f91098a..0a05808e624d6f1ebdbbab8914ca61e2
      if (!canUseCache(m_networkLoad->currentRequest())) {
          LOADER_RELEASE_LOG("tryStoreAsCacheEntry: Not storing cache entry because request is not eligible");
          return;
-@@ -2480,6 +3179,10 @@ void NetworkResourceLoader::tryStoreAsCacheEntry()
+@@ -2480,6 +3143,10 @@ void NetworkResourceLoader::tryStoreAsCacheEntry()
      }
  
      if (isCrossOriginPrefetch()) {
@@ -133980,7 +134234,7 @@ index b279f06b03f46f79149ff2978d3f09681f91098a..0a05808e624d6f1ebdbbab8914ca61e2
          if (CheckedPtr session = protect(NetworkProcess::singleton())->networkSession(sessionID())) {
              LOADER_RELEASE_LOG("tryStoreAsCacheEntry: Storing entry in prefetch cache");
              session->prefetchCache().store(m_networkLoad->currentRequest().url(), WTF::move(m_response), m_privateRelayed, m_bufferedDataForCache.takeBuffer());
-@@ -2557,6 +3260,10 @@ void NetworkResourceLoader::didRetrieveCacheEntry(std::unique_ptr<NetworkCache::
+@@ -2557,6 +3224,10 @@ void NetworkResourceLoader::didRetrieveCacheEntry(std::unique_ptr<NetworkCache::
  {
      LOADER_RELEASE_LOG("didRetrieveCacheEntry:");
      auto response = entry->response();
@@ -133991,7 +134245,7 @@ index b279f06b03f46f79149ff2978d3f09681f91098a..0a05808e624d6f1ebdbbab8914ca61e2
  
      // A cached response still carries Use-As-Dictionary, and re-fetching a dictionary is how a page
      // renews its registration, so a cache hit has to register it just as a network response does.
-@@ -2589,6 +3296,11 @@ void NetworkResourceLoader::didRetrieveCacheEntry(std::unique_ptr<NetworkCache::
+@@ -2589,6 +3260,11 @@ void NetworkResourceLoader::didRetrieveCacheEntry(std::unique_ptr<NetworkCache::
  void NetworkResourceLoader::continueDidRetrieveCacheEntryAfterLocalNetworkAccessCheck(std::unique_ptr<NetworkCache::Entry> entry)
  {
      auto response = entry->response();
@@ -134003,7 +134257,7 @@ index b279f06b03f46f79149ff2978d3f09681f91098a..0a05808e624d6f1ebdbbab8914ca61e2
      recordLocalNetworkAccessFrame(protect(connectionToWebProcess()), response);
      if (!m_firstResponseURL.isValid())
          m_firstResponseURL = response.url();
-@@ -2650,8 +3362,17 @@ void NetworkResourceLoader::sendResultForCacheEntry(std::unique_ptr<NetworkCache
+@@ -2650,8 +3326,17 @@ void NetworkResourceLoader::sendResultForCacheEntry(std::unique_ptr<NetworkCache
          metrics.responseBodyDecodedSize = 0;
          send(Messages::WebResourceLoader::DidFinishResourceLoad(WTF::move(metrics)));
  
@@ -134023,7 +134277,7 @@ index b279f06b03f46f79149ff2978d3f09681f91098a..0a05808e624d6f1ebdbbab8914ca61e2
  
      LOADER_RELEASE_LOG("sendResultForCacheEntry:");
 diff --git a/Source/WebKit/NetworkProcess/NetworkResourceLoader.h b/Source/WebKit/NetworkProcess/NetworkResourceLoader.h
-index 887d43d4c8830c8916362bec720100368dd1a991..05b0fbe7eaa840d43a56f3230522312b880cdcd9 100644
+index 887d43d4c8830c8916362bec720100368dd1a991..df5d1361b2b58cf2d99ea48b7fabb2ad0eec191e 100644
 --- a/Source/WebKit/NetworkProcess/NetworkResourceLoader.h
 +++ b/Source/WebKit/NetworkProcess/NetworkResourceLoader.h
 @@ -35,6 +35,16 @@
@@ -134043,7 +134297,17 @@ index 887d43d4c8830c8916362bec720100368dd1a991..05b0fbe7eaa840d43a56f3230522312b
  #include <WebCore/ContentFilterClient.h>
  #include <WebCore/ContentFilterUnblockHandler.h>
  #include <WebCore/ContentSecurityPolicyClient.h>
-@@ -162,6 +172,10 @@ public:
+@@ -128,6 +138,9 @@ public:
+ 
+     void pendingStreamAppendData(IPC::SharedBufferReference&&);
+     void pendingStreamEnd();
++#if ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
++    void didRejectRestrictedRedirect();
++#endif
+     void pendingStreamError();
+ 
+     WebCore::PendingStreamState* pendingStreamState() const LIFETIME_BOUND { return m_pendingStreamState.get(); }
+@@ -162,6 +175,10 @@ public:
      void didFailLoading(const WebCore::ResourceError&) final;
      void didBlockAuthenticationChallenge() final;
      void didReceiveChallenge(const WebCore::AuthenticationChallenge&) final;
@@ -134054,7 +134318,7 @@ index 887d43d4c8830c8916362bec720100368dd1a991..05b0fbe7eaa840d43a56f3230522312b
      bool shouldCaptureExtraNetworkLoadMetrics() const final;
  
  #if HAVE(BROKEN_MULTIPART_RESPONSE_FLOW_CONTROL)
-@@ -210,6 +224,10 @@ public:
+@@ -210,6 +227,10 @@ public:
      std::optional<WebCore::ResourceError> doCrossOriginEmbedderPolicyHandlingOfNavigationResponse(const WebCore::ResourceResponse&);
      void recordLocalNetworkAccessFrame(NetworkConnectionToWebProcess&, const WebCore::ResourceResponse&);
      void checkLocalNetworkAccess(const WebCore::ResourceRequest&, const URL& currentURL, WebCore::IPAddressSpace connectionAddressSpace, CompletionHandler<void(std::optional<WebCore::ResourceError>)>&&);
@@ -134065,7 +134329,7 @@ index 887d43d4c8830c8916362bec720100368dd1a991..05b0fbe7eaa840d43a56f3230522312b
      void continueDidReceiveResponseAfterLocalNetworkAccessCheck(PrivateRelayed, ResourceLoadInfo&&, ResponseCompletionHandler&&);
      void continueDidRetrieveCacheEntryAfterLocalNetworkAccessCheck(std::unique_ptr<NetworkCache::Entry>);
      void sendDidReceiveResponseWithPotentialProcessSwap(const WebCore::ResourceResponse&, PrivateRelayed, bool needsContinueDidReceiveResponseMessage);
-@@ -274,6 +292,44 @@ private:
+@@ -274,6 +295,44 @@ private:
      void startNetworkLoad(WebCore::ResourceRequest&&, FirstLoad);
      bool shouldFetchWithCompressionDictionary(const WebCore::ResourceRequest&) const;
      void continueStartNetworkLoad(WebCore::ResourceRequest&&, NetworkLoadParameters&&);
@@ -134110,7 +134374,7 @@ index 887d43d4c8830c8916362bec720100368dd1a991..05b0fbe7eaa840d43a56f3230522312b
      void restartNetworkLoad(WebCore::ResourceRequest&&, CompletionHandler<void(WebCore::ResourceRequest&&)>&&);
      void continueDidReceiveResponse();
      void didReceiveMainResourceResponse(const WebCore::ResourceResponse&);
-@@ -394,6 +450,32 @@ private:
+@@ -394,6 +453,33 @@ private:
      WebCore::ResourceRequest m_requestForCacheEntryValidation;
      std::unique_ptr<NetworkCache::Entry> m_cacheEntryForMaxAgeCapValidation;
      bool m_isWaitingContinueWillSendRequestForCachedRedirect { false };
@@ -134123,6 +134387,7 @@ index 887d43d4c8830c8916362bec720100368dd1a991..05b0fbe7eaa840d43a56f3230522312b
 +    unsigned m_webRequestCredentialAttemptsHaiku { 0 };
 +    std::optional<std::pair<URL, int>> m_reportedAuthenticationHeadersHaiku;
 +    bool m_webRequestRedirectReportedHaiku { false };
++    std::unique_ptr<WebCore::ResourceRequest> m_pendingRestrictedRedirect;
 +    bool m_isApplyingDeclarativeNetRequestHaiku { false };
 +    std::unique_ptr<NetworkStreamFilterChainHaiku> m_streamFiltersHaiku;
 +    std::optional<WebCore::NetworkLoadMetrics> m_streamFilterMetricsHaiku;
@@ -134143,6 +134408,20 @@ index 887d43d4c8830c8916362bec720100368dd1a991..05b0fbe7eaa840d43a56f3230522312b
      std::unique_ptr<NetworkCache::Entry> m_cacheEntryWaitingForContinueDidReceiveResponse;
      const Ref<NetworkLoadChecker> m_networkLoadChecker;
      bool m_shouldRestartLoad { false };
+diff --git a/Source/WebKit/NetworkProcess/NetworkResourceLoader.messages.in b/Source/WebKit/NetworkProcess/NetworkResourceLoader.messages.in
+index ee6b18ffd981e313380dc43d3180d4b567901916..455d83c1faa0c8498630903bad7bf60089f27572 100644
+--- a/Source/WebKit/NetworkProcess/NetworkResourceLoader.messages.in
++++ b/Source/WebKit/NetworkProcess/NetworkResourceLoader.messages.in
+@@ -27,6 +27,9 @@
+ ]
+ messages -> NetworkResourceLoader {
+     ContinueDidReceiveResponse()
++#if ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
++    DidRejectRestrictedRedirect()
++#endif
+ 
+     PendingStreamAppendData(IPC::SharedBufferReference chunk)
+     PendingStreamEnd()
 diff --git a/Source/WebKit/NetworkProcess/NetworkResourceLoaderHaiku.cpp b/Source/WebKit/NetworkProcess/NetworkResourceLoaderHaiku.cpp
 new file mode 100644
 index 0000000000000000000000000000000000000000..946467899244c474c799b24fb0d976510daa4cb6
@@ -148487,7 +148766,7 @@ index ed16efeb37c68e50e33b63f5b5d6aecadd2234bc..f2cdd8327d4997c05249ac62b5ae4c04
      return 0
  
 diff --git a/Source/WebKit/Scripts/webkit/messages.py b/Source/WebKit/Scripts/webkit/messages.py
-index 84b6408645e1186ebadf35af8561a6aac278d65c..2d3a7275629bae45f427cd89e910414ed0c3a3fe 100644
+index 84b6408645e1186ebadf35af8561a6aac278d65c..6965628438bff644a2baac81051b8822f44d1c8f 100644
 --- a/Source/WebKit/Scripts/webkit/messages.py
 +++ b/Source/WebKit/Scripts/webkit/messages.py
 @@ -860,6 +860,8 @@ def types_that_cannot_be_forward_declared():
@@ -148508,15 +148787,16 @@ index 84b6408645e1186ebadf35af8561a6aac278d65c..2d3a7275629bae45f427cd89e910414e
          '"GestureTypes.h"': ["PLATFORM(COCOA)"],
          '"InputMethodState.h"': ["PLATFORM(GTK)", "PLATFORM(WPE)"],
          '"MediaPlaybackTargetContextSerialized.h"': ["ENABLE(WIRELESS_PLAYBACK_TARGET)"],
-@@ -1523,6 +1525,7 @@ def headers_for_type(type, for_implementation_file=False):
+@@ -1523,6 +1525,8 @@ def headers_for_type(type, for_implementation_file=False):
      header_infos_and_types = class_template_headers(type)
  
      special_cases = {
++        'WebCore::ResourceRequestRequester': ['<WebCore/ResourceRequestBase.h>'],
 +        'WebKit::WebExtensionTabScriptRunAt': ['"WebExtensionTabScriptParameters.h"'],
          'CVPixelBufferRef': ['<WebCore/CVUtilities.h>'],
          'GCGLint': ['<WebCore/GraphicsTypesGL.h>'],
          'GenericPromise::Result': ['<wtf/NativePromise.h>'],
-@@ -2857,18 +2860,32 @@ def generate_message_names_implementation(receivers):
+@@ -2857,18 +2861,32 @@ def generate_message_names_implementation(receivers):
          if condition:
              result.append('#if %s\n' % condition)
          for enumerator in enumerators:
@@ -154605,7 +154885,7 @@ index ed8ac675be7a12e9c2ecd35b74d409495d13803a..93988f855c57a1f1e3c35591ea2c5237
  
  #if HAVE(COOKIE_CHANGE_LISTENER_API)
 diff --git a/Source/WebKit/Shared/ResourceLoadInfo.h b/Source/WebKit/Shared/ResourceLoadInfo.h
-index 697e9973af33a9c9c2b37a46bac679cc0cf5b399..676d7a0b3b8104838fba2222c485001a3ff249ad 100644
+index 697e9973af33a9c9c2b37a46bac679cc0cf5b399..84e7af0aa1e61d07f26f9389c03ea54a99570a54 100644
 --- a/Source/WebKit/Shared/ResourceLoadInfo.h
 +++ b/Source/WebKit/Shared/ResourceLoadInfo.h
 @@ -50,7 +50,11 @@ struct ResourceLoadInfo {
@@ -154621,7 +154901,7 @@ index 697e9973af33a9c9c2b37a46bac679cc0cf5b399..676d7a0b3b8104838fba2222c485001a
      };
  
      NetworkResourceLoadIdentifier resourceLoadID;
-@@ -63,6 +67,24 @@ struct ResourceLoadInfo {
+@@ -63,6 +67,26 @@ struct ResourceLoadInfo {
      bool loadedFromCache { false };
      Type type { Type::Other };
      bool parentFrameIsMainFrame { false };
@@ -154635,6 +154915,8 @@ index 697e9973af33a9c9c2b37a46bac679cc0cf5b399..676d7a0b3b8104838fba2222c485001a
 +    bool thirdParty { false }; // Firefox's thirdParty: another site than the top document's.
 +    bool isSynchronous { false }; // A synchronous XMLHttpRequest: its WebProcess waits.
 +    bool incognito { false };
++    enum class PortRejection : uint8_t { None, Direct, Redirect };
++    PortRejection portRejection { PortRejection::None };
 +    // A challenged load may retry before it delivers a response to the page.
 +    enum class ResponseStage : uint8_t { Complete, ChallengeHeaders, PreviouslyReportedHeaders };
 +    ResponseStage responseStage { ResponseStage::Complete };
@@ -154647,10 +154929,10 @@ index 697e9973af33a9c9c2b37a46bac679cc0cf5b399..676d7a0b3b8104838fba2222c485001a
  
  } // namespace WebKit
 diff --git a/Source/WebKit/Shared/ResourceLoadInfo.serialization.in b/Source/WebKit/Shared/ResourceLoadInfo.serialization.in
-index 890f42a669ecff3e7dfcfcd0cff1184e03f5d289..8a2c40cb93ea326641a4430e4073fbd09386ed55 100644
+index 890f42a669ecff3e7dfcfcd0cff1184e03f5d289..8e3df06467be5bc6d8f9c75371c0118fc681462d 100644
 --- a/Source/WebKit/Shared/ResourceLoadInfo.serialization.in
 +++ b/Source/WebKit/Shared/ResourceLoadInfo.serialization.in
-@@ -35,9 +35,20 @@
+@@ -35,9 +35,26 @@
      Script,
      Stylesheet,
      XMLHTTPRequest,
@@ -154662,6 +154944,12 @@ index 890f42a669ecff3e7dfcfcd0cff1184e03f5d289..8a2c40cb93ea326641a4430e4073fbd0
  };
  
 +#if USE(SUMMIT_EXTENSIONS)
++[Nested] enum class WebKit::ResourceLoadInfo::PortRejection : uint8_t {
++    None,
++    Direct,
++    Redirect,
++};
++
 +[Nested] enum class WebKit::ResourceLoadInfo::ResponseStage : uint8_t {
 +    Complete,
 +    ChallengeHeaders,
@@ -154672,7 +154960,7 @@ index 890f42a669ecff3e7dfcfcd0cff1184e03f5d289..8a2c40cb93ea326641a4430e4073fbd0
  struct WebKit::ResourceLoadInfo {
      WebKit::NetworkResourceLoadIdentifier resourceLoadID;
      std::optional<WebCore::FrameIdentifier> frameID;
-@@ -49,4 +60,17 @@ struct WebKit::ResourceLoadInfo {
+@@ -49,4 +66,18 @@ struct WebKit::ResourceLoadInfo {
      bool loadedFromCache;
      WebKit::ResourceLoadInfo::Type type;
      bool parentFrameIsMainFrame;
@@ -154683,6 +154971,7 @@ index 890f42a669ecff3e7dfcfcd0cff1184e03f5d289..8a2c40cb93ea326641a4430e4073fbd0
 +    bool thirdParty;
 +    bool isSynchronous;
 +    bool incognito;
++    WebKit::ResourceLoadInfo::PortRejection portRejection;
 +    WebKit::ResourceLoadInfo::ResponseStage responseStage;
 +    String remoteIP;
 +    uint64_t requestSize;
@@ -154690,6 +154979,119 @@ index 890f42a669ecff3e7dfcfcd0cff1184e03f5d289..8a2c40cb93ea326641a4430e4073fbd0
 +    String extraDetailsJSON;
 +#endif
  };
+diff --git a/Source/WebKit/Shared/ResourceLoadType.h b/Source/WebKit/Shared/ResourceLoadType.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..f4b63f61ea636999e11e4f83b1a3d445e71388f3
+--- /dev/null
++++ b/Source/WebKit/Shared/ResourceLoadType.h
+@@ -0,0 +1,107 @@
++/*
++ * Copyright (C) 2012-2026 Apple Inc. All rights reserved.
++ * Copyright (C) 2026 Shopify Inc. All rights reserved.
++ *
++ * Redistribution and use in source and binary forms, with or without
++ * modification, are permitted provided that the following conditions
++ * are met:
++ * 1. Redistributions of source code must retain the above copyright
++ *    notice, this list of conditions and the following disclaimer.
++ * 2. Redistributions in binary form must reproduce the above copyright
++ *    notice, this list of conditions and the following disclaimer in the
++ *    documentation and/or other materials provided with the distribution.
++ *
++ * THIS SOFTWARE IS PROVIDED BY APPLE INC. AND ITS CONTRIBUTORS ``AS IS''
++ * AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO,
++ * THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR
++ * PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL APPLE INC. OR ITS CONTRIBUTORS
++ * BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
++ * CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
++ * SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
++ * INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
++ * CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
++ * ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF
++ * THE POSSIBILITY OF SUCH DAMAGE.
++ */
++
++#pragma once
++
++#include "ResourceLoadInfo.h"
++#include <WebCore/FetchOptions.h>
++#include <WebCore/ResourceRequestBase.h>
++
++namespace WebKit {
++
++inline ResourceLoadInfo::Type resourceLoadType(WebCore::ResourceRequestRequester requester, WebCore::FetchOptions::Destination destination)
++{
++    switch (requester) {
++    case WebCore::ResourceRequestRequester::XHR:
++        return ResourceLoadInfo::Type::XMLHTTPRequest;
++    case WebCore::ResourceRequestRequester::Fetch:
++        return ResourceLoadInfo::Type::Fetch;
++    case WebCore::ResourceRequestRequester::Ping:
++        return ResourceLoadInfo::Type::Ping;
++    case WebCore::ResourceRequestRequester::Beacon:
++        return ResourceLoadInfo::Type::Beacon;
++    default:
++        break;
++    }
++
++    switch (destination) {
++    case WebCore::FetchOptions::Destination::EmptyString:
++        return ResourceLoadInfo::Type::Other;
++    case WebCore::FetchOptions::Destination::Audio:
++        return ResourceLoadInfo::Type::Media;
++    case WebCore::FetchOptions::Destination::Audioworklet:
++    case WebCore::FetchOptions::Destination::CompressionDictionary:
++        return ResourceLoadInfo::Type::Other;
++    case WebCore::FetchOptions::Destination::Document:
++    case WebCore::FetchOptions::Destination::Iframe:
++        return ResourceLoadInfo::Type::Document;
++    case WebCore::FetchOptions::Destination::Json:
++        return ResourceLoadInfo::Type::Script;
++    case WebCore::FetchOptions::Destination::Text:
++        return ResourceLoadInfo::Type::Script;
++    case WebCore::FetchOptions::Destination::Embed:
++        return ResourceLoadInfo::Type::Object;
++    case WebCore::FetchOptions::Destination::Environmentmap:
++        return ResourceLoadInfo::Type::Media;
++    case WebCore::FetchOptions::Destination::Font:
++        return ResourceLoadInfo::Type::Font;
++    case WebCore::FetchOptions::Destination::Image:
++        return ResourceLoadInfo::Type::Image;
++    case WebCore::FetchOptions::Destination::Manifest:
++        return ResourceLoadInfo::Type::ApplicationManifest;
++    case WebCore::FetchOptions::Destination::Model:
++        return ResourceLoadInfo::Type::Media;
++    case WebCore::FetchOptions::Destination::Object:
++        return ResourceLoadInfo::Type::Object;
++    case WebCore::FetchOptions::Destination::Paintworklet:
++        return ResourceLoadInfo::Type::Other;
++    case WebCore::FetchOptions::Destination::Report:
++        return ResourceLoadInfo::Type::CSPReport;
++    case WebCore::FetchOptions::Destination::Script:
++        return ResourceLoadInfo::Type::Script;
++    case WebCore::FetchOptions::Destination::Serviceworker:
++        return ResourceLoadInfo::Type::Other;
++    case WebCore::FetchOptions::Destination::Sharedworker:
++        return ResourceLoadInfo::Type::Other;
++    case WebCore::FetchOptions::Destination::Speculationrules:
++        return ResourceLoadInfo::Type::Other;
++    case WebCore::FetchOptions::Destination::Style:
++        return ResourceLoadInfo::Type::Stylesheet;
++    case WebCore::FetchOptions::Destination::Track:
++        return ResourceLoadInfo::Type::Media;
++    case WebCore::FetchOptions::Destination::Video:
++        return ResourceLoadInfo::Type::Media;
++    case WebCore::FetchOptions::Destination::Worker:
++        return ResourceLoadInfo::Type::Other;
++    case WebCore::FetchOptions::Destination::Xslt:
++        return ResourceLoadInfo::Type::XSLT;
++    }
++
++    ASSERT_NOT_REACHED();
++    return ResourceLoadInfo::Type::Other;
++}
++
++} // namespace WebKit
 diff --git a/Source/WebKit/Shared/WebCompiledContentRuleList.h b/Source/WebKit/Shared/WebCompiledContentRuleList.h
 index facab49e4dc5c5611b85957b32d0f0f0548ed957..b5bf3ff566e3b20e89fca840fa5882193d125e3b 100644
 --- a/Source/WebKit/Shared/WebCompiledContentRuleList.h
@@ -173907,7 +174309,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..41d27a3d40b2d1414662d0ec0cb3b0e2
  
  } // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/Extensions/WebExtensionContext.h b/Source/WebKit/UIProcess/Extensions/WebExtensionContext.h
-index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..d5ef65f7d4165ad8ba9e8607fc6aaf86c237d72e 100644
+index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..8ee5ed71c6d35d6a9ba8266716ae5209eeed9266 100644
 --- a/Source/WebKit/UIProcess/Extensions/WebExtensionContext.h
 +++ b/Source/WebKit/UIProcess/Extensions/WebExtensionContext.h
 @@ -42,6 +42,9 @@
@@ -174305,7 +174707,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..d5ef65f7d4165ad8ba9e8607fc6aaf86
      Ref<WebExtensionWindow> getOrCreateWindow(WKWebExtensionWindow *) const;
      RefPtr<WebExtensionWindow> getWindow(WebExtensionWindowIdentifier, std::optional<WebPageProxyIdentifier> = std::nullopt, IgnoreExtensionAccess = IgnoreExtensionAccess::No) const;
      void forgetWindow(WebExtensionWindowIdentifier) const;
-@@ -559,6 +818,11 @@ public:
+@@ -559,7 +818,15 @@ public:
      void didCommitLoadForFrame(WebPageProxyIdentifier, const WebExtensionFrameParameters&, WallTime);
      void didFinishLoadForFrame(WebPageProxyIdentifier, const WebExtensionFrameParameters&, WallTime);
      void didFailLoadForFrame(WebPageProxyIdentifier, const WebExtensionFrameParameters&, WallTime);
@@ -174315,9 +174717,13 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..d5ef65f7d4165ad8ba9e8607fc6aaf86
 +    void fireCreatedNavigationTargetEventIfNeededHaiku(WebExtensionTab&);
 +#endif
  
++#if USE(SUMMIT_EXTENSIONS)
++    void resourceLoadWasRejectedByPort(WebPageProxyIdentifier, const ResourceLoadInfo&, const WebCore::ResourceRequest&);
++#endif
      void resourceLoadDidSendRequest(WebPageProxyIdentifier, const ResourceLoadInfo&, const WebCore::ResourceRequest&);
      void resourceLoadDidPerformHTTPRedirection(WebPageProxyIdentifier, const ResourceLoadInfo&, const WebCore::ResourceResponse&, const WebCore::ResourceRequest&);
-@@ -586,6 +850,39 @@ public:
+     void resourceLoadDidReceiveChallenge(WebPageProxyIdentifier, const ResourceLoadInfo&, const WebCore::AuthenticationChallenge&);
+@@ -586,6 +853,39 @@ public:
      Ref<WebExtensionAction> getOrCreateAction(WebExtensionWindow*);
      Ref<WebExtensionAction> getOrCreateAction(WebExtensionTab*);
      void performAction(WebExtensionTab*, UserTriggered = UserTriggered::No);
@@ -174357,7 +174763,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..d5ef65f7d4165ad8ba9e8607fc6aaf86
  
  #if ENABLE(WK_WEB_EXTENSIONS_SIDEBAR)
      WebExtensionSidebar& defaultSidebar() LIFETIME_BOUND;
-@@ -610,6 +907,12 @@ public:
+@@ -610,6 +910,12 @@ public:
      const CommandsVector& commands() LIFETIME_BOUND;
      WebExtensionCommand* command(const String& identifier);
      void performCommand(WebExtensionCommand&, UserTriggered = UserTriggered::No);
@@ -174370,7 +174776,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..d5ef65f7d4165ad8ba9e8607fc6aaf86
      void resetCommands();
  
  #if TARGET_OS_IPHONE
-@@ -624,6 +927,18 @@ public:
+@@ -624,6 +930,18 @@ public:
      NSArray *platformMenuItems(const WebExtensionTab&) const;
  
      const MenuItemVector& mainMenuItems() const LIFETIME_BOUND { return m_mainMenuItems; }
@@ -174389,7 +174795,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..d5ef65f7d4165ad8ba9e8607fc6aaf86
      WebExtensionMenuItem* menuItem(const String& identifier) const;
      void performMenuItem(WebExtensionMenuItem&, const WebExtensionMenuItemContextParameters&, UserTriggered = UserTriggered::No);
  
-@@ -657,6 +972,11 @@ public:
+@@ -657,6 +975,11 @@ public:
  #if ENABLE(WK_WEB_EXTENSIONS_OFFSCREEN) && PLATFORM(COCOA)
      WKWebView *offscreenWebView() const LIFETIME_BOUND { return m_offscreenWebView.get(); }
      bool isOffscreenWebView(WKWebView *webView) const { return webView == m_offscreenWebView; }
@@ -174401,7 +174807,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..d5ef65f7d4165ad8ba9e8607fc6aaf86
  #endif
      bool safeToLoadBackgroundContent() const { return m_safeToLoadBackgroundContent; }
  
-@@ -675,6 +995,7 @@ public:
+@@ -675,6 +998,7 @@ public:
      void runOpenPanel(WKWebView *, WKOpenPanelParameters *, void (^)(NSArray *));
  #endif
  
@@ -174409,7 +174815,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..d5ef65f7d4165ad8ba9e8607fc6aaf86
  #if PLATFORM(COCOA)
      void sendNativeMessage(const String& applicationID, id message, CompletionHandler<void(std::expected<RetainPtr<id>, WebExtensionError>&&)>&&);
  #endif
-@@ -685,6 +1006,10 @@ public:
+@@ -685,6 +1009,10 @@ public:
      void addDeclarativeNetRequestRules(WebUserContentControllerProxy&);
  
      bool handleContentRuleListNotificationForTab(WebExtensionTab&, const URL&, WebCore::ContentRuleListResults::Result);
@@ -174420,7 +174826,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..d5ef65f7d4165ad8ba9e8607fc6aaf86
      void incrementActionCountForTab(WebExtensionTab&, ssize_t incrementAmount);
  
  #if ENABLE(DNR_ON_RULE_MATCHED_DEBUG)
-@@ -700,7 +1025,7 @@ public:
+@@ -700,7 +1028,7 @@ public:
      std::optional<WebCore::PageIdentifier> backgroundPageIdentifier(WebProcessProxy& destinationProcess) const;
      std::optional<WebCore::PageIdentifier> backgroundPageIdentifierInOwnProcess() const;
  
@@ -174429,7 +174835,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..d5ef65f7d4165ad8ba9e8607fc6aaf86
      Vector<PageIdentifierTuple> inspectorBackgroundPageIdentifiers() const;
      Vector<PageIdentifierTuple> inspectorPageIdentifiers() const;
  #endif
-@@ -720,8 +1045,18 @@ public:
+@@ -720,8 +1048,18 @@ public:
      WebViewConfiguration webViewConfiguration(WebViewPurpose = WebViewPurpose::Any);
  
      WebsiteDataStore* websiteDataStore(std::optional<PAL::SessionID> = std::nullopt) const;
@@ -174448,7 +174854,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..d5ef65f7d4165ad8ba9e8607fc6aaf86
  
      void loadBackgroundContent(CompletionHandler<void(RefPtr<API::Error>)>&&);
  
-@@ -770,11 +1105,18 @@ private:
+@@ -770,11 +1108,18 @@ private:
  #if PLATFORM(COCOA)
      NSDictionary *currentState() const;
      NSDictionary *readStateFromStorage();
@@ -174468,7 +174874,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..d5ef65f7d4165ad8ba9e8607fc6aaf86
  
      void loadStorageAccessLevelsFromStorage();
      void saveStorageAccessLevelsToStorage();
-@@ -783,6 +1125,10 @@ private:
+@@ -783,6 +1128,10 @@ private:
      void moveLocalStorageIfNeeded(const URL& previousBaseURL, CompletionHandler<void()>&&);
      void removeStaleExtensionWebsiteData();
  
@@ -174479,7 +174885,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..d5ef65f7d4165ad8ba9e8607fc6aaf86
      void permissionsDidChange(PermissionNotification, const PermissionsSet&);
      void permissionsDidChange(PermissionNotification, const MatchPatternSet&);
      void temporaryPermissionMatchPatternsDidChange(PermissionNotification, const MatchPatternSet&, WebExtensionTab&);
-@@ -811,6 +1157,11 @@ private:
+@@ -811,6 +1160,11 @@ private:
      void unloadBackgroundWebView();
      void scheduleBackgroundContentToUnload();
      void unloadBackgroundContentIfPossible();
@@ -174491,7 +174897,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..d5ef65f7d4165ad8ba9e8607fc6aaf86
  
      uint64_t beginPendingRuntimeMessageReply();
      void endPendingRuntimeMessageReply(uint64_t identifier);
-@@ -826,6 +1177,7 @@ private:
+@@ -826,6 +1180,7 @@ private:
      void saveBackgroundPageListenersToStorage();
  
      void performTasksAfterBackgroundContentLoads();
@@ -174499,7 +174905,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..d5ef65f7d4165ad8ba9e8607fc6aaf86
  
  #ifdef NDEBUG
      // This is method is a no-op in release builds since it has a performance impact with little benefit to release builds.
-@@ -897,6 +1249,18 @@ private:
+@@ -897,6 +1252,18 @@ private:
      void loadDeclarativeNetRequestRules(CompletionHandler<void(bool)>&&);
      void compileDeclarativeNetRequestRules(NSDictionary *, CompletionHandler<void(bool)>&&);
      void unloadDeclarativeNetRequestState();
@@ -174518,7 +174924,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..d5ef65f7d4165ad8ba9e8607fc6aaf86
      String declarativeNetRequestContentRuleListFilePath();
  
      // Updating user content controllers with new rules.
-@@ -935,6 +1299,15 @@ private:
+@@ -935,6 +1302,15 @@ private:
      Ref<WebExtensionStorageSQLiteStore> syncStorageStore();
  
      void fetchCookies(WebsiteDataStore&, const URL&, const WebExtensionCookieFilterParameters&, CompletionHandler<void(std::expected<Vector<WebExtensionCookieParameters>, WebExtensionError>&&)>&&);
@@ -174534,7 +174940,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..d5ef65f7d4165ad8ba9e8607fc6aaf86
  
      // Action APIs
      bool isActionMessageAllowed(IPC::Decoder&);
-@@ -946,6 +1319,10 @@ private:
+@@ -946,6 +1322,10 @@ private:
      void actionOpenPopup(WebPageProxyIdentifier, std::optional<WebExtensionWindowIdentifier>, std::optional<WebExtensionTabIdentifier>, CompletionHandler<void(std::expected<void, WebExtensionError>&&)>&&);
      void actionGetBadgeText(std::optional<WebExtensionWindowIdentifier>, std::optional<WebExtensionTabIdentifier>, CompletionHandler<void(std::expected<String, WebExtensionError>&&)>&&);
      void actionSetBadgeText(std::optional<WebExtensionWindowIdentifier>, std::optional<WebExtensionTabIdentifier>, const String& text, CompletionHandler<void(std::expected<void, WebExtensionError>&&)>&&);
@@ -174545,7 +174951,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..d5ef65f7d4165ad8ba9e8607fc6aaf86
      void actionGetEnabled(std::optional<WebExtensionWindowIdentifier>, std::optional<WebExtensionTabIdentifier>, CompletionHandler<void(std::expected<bool, WebExtensionError>&&)>&&);
      void actionSetEnabled(std::optional<WebExtensionWindowIdentifier>, std::optional<WebExtensionTabIdentifier>, bool enabled, CompletionHandler<void(std::expected<void, WebExtensionError>&&)>&&);
      void fireActionClickedEventIfNeeded(WebExtensionTab*);
-@@ -978,6 +1355,11 @@ private:
+@@ -978,6 +1358,11 @@ private:
      // Commands APIs
      bool isCommandsMessageAllowed(IPC::Decoder&);
      void commandsGetAll(CompletionHandler<void(Vector<WebExtensionCommandParameters>)>&&);
@@ -174557,7 +174963,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..d5ef65f7d4165ad8ba9e8607fc6aaf86
      void fireCommandEventIfNeeded(const WebExtensionCommand&, WebExtensionTab*);
      void fireCommandChangedEventIfNeeded(const WebExtensionCommand&, const String& oldShortcut);
  
-@@ -988,7 +1370,9 @@ private:
+@@ -988,7 +1373,9 @@ private:
      void cookiesSet(std::optional<PAL::SessionID>, const WebExtensionCookieParameters&, CompletionHandler<void(std::expected<std::optional<WebExtensionCookieParameters>, WebExtensionError>&&)>&&);
      void cookiesRemove(std::optional<PAL::SessionID>, const String& name, IPC::Untrusted<URL>&&, CompletionHandler<void(std::expected<std::optional<WebExtensionCookieParameters>, WebExtensionError>&&)>&&);
      void cookiesGetAllCookieStores(CompletionHandler<void(std::expected<HashMap<PAL::SessionID, Vector<WebExtensionTabIdentifier>>, WebExtensionError>&&)>&&);
@@ -174567,7 +174973,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..d5ef65f7d4165ad8ba9e8607fc6aaf86
  
      // DeclarativeNetRequest APIs
      bool isDeclarativeNetRequestMessageAllowed(IPC::Decoder&);
-@@ -1004,6 +1388,39 @@ private:
+@@ -1004,6 +1391,39 @@ private:
      void declarativeNetRequestUpdateDynamicRules(String&& rulesToAddJSON, Vector<double>&& ruleIDsToDelete, CompletionHandler<void(std::expected<void, WebExtensionError>&&)>&&);
      void declarativeNetRequestGetSessionRules(Vector<double>&& filter, CompletionHandler<void(std::expected<String, WebExtensionError>&&)>&&);
      void declarativeNetRequestUpdateSessionRules(String&& rulesToAddJSON, Vector<double>&& ruleIDsToDelete, CompletionHandler<void(std::expected<void, WebExtensionError>&&)>&&);
@@ -174607,7 +175013,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..d5ef65f7d4165ad8ba9e8607fc6aaf86
  
  #if ENABLE(INSPECTOR_EXTENSIONS)
      // DevTools APIs
-@@ -1019,12 +1436,22 @@ private:
+@@ -1019,12 +1439,22 @@ private:
  
      // Extension APIs
      void extensionIsAllowedIncognitoAccess(CompletionHandler<void(bool)>&&);
@@ -174630,7 +175036,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..d5ef65f7d4165ad8ba9e8607fc6aaf86
      void menusCreate(const WebExtensionMenuItemParameters&, CompletionHandler<void(std::expected<void, WebExtensionError>&&)>&&);
      void menusUpdate(const String& identifier, const WebExtensionMenuItemParameters&, CompletionHandler<void(std::expected<void, WebExtensionError>&&)>&&);
      void menusRemove(const String& identifier, CompletionHandler<void(std::expected<void, WebExtensionError>&&)>&&);
-@@ -1053,9 +1480,18 @@ private:
+@@ -1053,9 +1483,18 @@ private:
  
      // Permissions APIs
      void permissionsGetAll(CompletionHandler<void(Vector<String>&& permissions, Vector<String>&& origins)>&&);
@@ -174649,7 +175055,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..d5ef65f7d4165ad8ba9e8607fc6aaf86
      void firePermissionsEventListenerIfNecessary(WebExtensionEventListenerType, const PermissionsSet&, const MatchPatternSet&);
  
      // Port APIs
-@@ -1065,7 +1501,7 @@ private:
+@@ -1065,7 +1504,7 @@ private:
      void disconnectPortsForPage(WebPageProxy&);
      void addPorts(WebExtensionContentWorldType sourceContentWorldType, WebExtensionContentWorldType targetContentWorldType, WebExtensionPortChannelIdentifier, HashCountedSet<WebPageProxyIdentifier>&&);
      void removePort(WebExtensionContentWorldType sourceContentWorldType, WebExtensionContentWorldType targetContentWorldType, WebExtensionPortChannelIdentifier, WebPageProxyIdentifier);
@@ -174658,7 +175064,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..d5ef65f7d4165ad8ba9e8607fc6aaf86
      void removeNativePort(WebExtensionMessagePort&);
      unsigned openPortCount(WebExtensionContentWorldType, WebExtensionPortChannelIdentifier);
      bool isPortConnected(WebExtensionContentWorldType sourceContentWorldType, WebExtensionContentWorldType targetContentWorldType, WebExtensionPortChannelIdentifier);
-@@ -1074,13 +1510,27 @@ private:
+@@ -1074,13 +1513,27 @@ private:
      void firePortMessageEventsIfNeeded(WebExtensionContentWorldType sourceContentWorldType, WebExtensionContentWorldType targetContentWorldType, std::optional<WebPageProxyIdentifier>, WebExtensionPortChannelIdentifier, const WebExtensionMessage&, bool userGesture);
      void fireQueuedPortMessageEventsIfNeeded(WebExtensionContentWorldType, WebExtensionPortChannelIdentifier);
      void sendQueuedNativePortMessagesIfNeeded(WebExtensionPortChannelIdentifier);
@@ -174687,7 +175093,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..d5ef65f7d4165ad8ba9e8607fc6aaf86
      void runtimeConnect(const String& extensionID, WebExtensionPortChannelIdentifier, const String& name, const WebExtensionMessageSenderParameters&, bool userGesture, CompletionHandler<void(std::expected<void, WebExtensionError>&&)>&&);
      void runtimeSendNativeMessage(const String& applicationID, const String& messageJSON, CompletionHandler<void(std::expected<String, WebExtensionError>&&)>&&);
      void runtimeConnectNative(String&& applicationID, WebExtensionPortChannelIdentifier, WebPageProxyIdentifier, CompletionHandler<void(std::expected<void, WebExtensionError>&&)>&&);
-@@ -1099,6 +1549,30 @@ private:
+@@ -1099,6 +1552,30 @@ private:
      void scriptingGetRegisteredScripts(const Vector<String>&, CompletionHandler<void(std::expected<Vector<WebExtensionRegisteredScriptParameters>, WebExtensionError>&&)>&&);
      void scriptingUnregisterContentScripts(const Vector<String>&, CompletionHandler<void(std::expected<void, WebExtensionError>&&)>&&);
      bool createInjectedContentForScripts(const Vector<WebExtensionRegisteredScriptParameters>&, WebExtensionDynamicScripts::WebExtensionRegisteredScript::FirstTimeRegistration, DynamicInjectedContentsMap&, NSString *callingAPIName, NSString **errorMessage);
@@ -174718,7 +175124,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..d5ef65f7d4165ad8ba9e8607fc6aaf86
  
      // Sidebar APIs
  #if ENABLE(WK_WEB_EXTENSIONS_SIDEBAR)
-@@ -1132,6 +1606,10 @@ private:
+@@ -1132,6 +1609,10 @@ private:
      void tabsCreate(std::optional<WebPageProxyIdentifier>, const WebExtensionTabParameters&, CompletionHandler<void(std::expected<std::optional<WebExtensionTabParameters>, WebExtensionError>&&)>&&);
      void tabsUpdate(WebPageProxyIdentifier, std::optional<WebExtensionTabIdentifier>, const WebExtensionTabParameters&, CompletionHandler<void(std::expected<std::optional<WebExtensionTabParameters>, WebExtensionError>&&)>&&);
      void tabsDuplicate(WebExtensionTabIdentifier, const WebExtensionTabParameters&, CompletionHandler<void(std::expected<std::optional<WebExtensionTabParameters>, WebExtensionError>&&)>&&);
@@ -174729,7 +175135,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..d5ef65f7d4165ad8ba9e8607fc6aaf86
      void tabsGet(WebExtensionTabIdentifier, CompletionHandler<void(std::expected<std::optional<WebExtensionTabParameters>, WebExtensionError>&&)>&&);
      void tabsGetCurrent(WebPageProxyIdentifier, CompletionHandler<void(std::expected<std::optional<WebExtensionTabParameters>, WebExtensionError>&&)>&&);
      void tabsQuery(WebPageProxyIdentifier, const WebExtensionTabQueryParameters&, CompletionHandler<void(std::expected<Vector<WebExtensionTabParameters>, WebExtensionError>&&)>&&);
-@@ -1147,6 +1625,9 @@ private:
+@@ -1147,6 +1628,9 @@ private:
      void tabsSetZoom(WebPageProxyIdentifier, std::optional<WebExtensionTabIdentifier>, double, CompletionHandler<void(std::expected<void, WebExtensionError>&&)>&&);
      void tabsMove(Vector<WebExtensionTabIdentifier>, std::optional<WebExtensionWindowIdentifier>, double, CompletionHandler<void(std::expected<Vector<WebExtensionTabParameters>, WebExtensionError>&&)>&&);
      void tabsRemove(Vector<WebExtensionTabIdentifier>, CompletionHandler<void(std::expected<void, WebExtensionError>&&)>&&);
@@ -174739,7 +175145,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..d5ef65f7d4165ad8ba9e8607fc6aaf86
      void tabsExecuteScript(WebPageProxyIdentifier, std::optional<WebExtensionTabIdentifier>, const WebExtensionScriptInjectionParameters&, bool userGesture, CompletionHandler<void(std::expected<Vector<WebExtensionScriptInjectionResultParameters>, WebExtensionError>&&)>&&);
      void tabsInsertCSS(WebPageProxyIdentifier, std::optional<WebExtensionTabIdentifier>, const WebExtensionScriptInjectionParameters&, CompletionHandler<void(std::expected<void, WebExtensionError>&&)>&&);
      void tabsRemoveCSS(WebPageProxyIdentifier, std::optional<WebExtensionTabIdentifier>, const WebExtensionScriptInjectionParameters&, CompletionHandler<void(std::expected<void, WebExtensionError>&&)>&&);
-@@ -1164,11 +1645,19 @@ private:
+@@ -1164,11 +1648,19 @@ private:
      bool isWebNavigationMessageAllowed(IPC::Decoder&);
      void webNavigationGetFrame(WebExtensionTabIdentifier, WebExtensionFrameIdentifier, CompletionHandler<void(std::expected<std::optional<WebExtensionFrameParameters>, WebExtensionError>&&)>&&);
      void webNavigationGetAllFrames(WebExtensionTabIdentifier, CompletionHandler<void(std::expected<Vector<WebExtensionFrameParameters>, WebExtensionError>&&)>&&);
@@ -174759,7 +175165,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..d5ef65f7d4165ad8ba9e8607fc6aaf86
      void windowsGet(WebPageProxyIdentifier, WebExtensionWindowIdentifier, OptionSet<WindowTypeFilter>, PopulateTabs, CompletionHandler<void(std::expected<WebExtensionWindowParameters, WebExtensionError>&&)>&&);
      void windowsGetLastFocused(OptionSet<WindowTypeFilter>, PopulateTabs, CompletionHandler<void(std::expected<WebExtensionWindowParameters, WebExtensionError>&&)>&&);
      void windowsGetAll(OptionSet<WindowTypeFilter>, PopulateTabs, CompletionHandler<void(std::expected<Vector<WebExtensionWindowParameters>, WebExtensionError>&&)>&&);
-@@ -1177,8 +1666,28 @@ private:
+@@ -1177,8 +1669,28 @@ private:
      void fireWindowsEventIfNeeded(WebExtensionEventListenerType, std::optional<WebExtensionWindowParameters>);
  
      // webRequest support.
@@ -174788,7 +175194,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..d5ef65f7d4165ad8ba9e8607fc6aaf86
  
      // IPC::MessageReceiver.
      void didReceiveMessage(IPC::Connection&, IPC::Decoder&) override;
-@@ -1189,12 +1698,73 @@ private:
+@@ -1189,12 +1701,73 @@ private:
  
      mutable Markable<WebExtensionContextIdentifier> m_privilegedIdentifier;
  
@@ -174863,7 +175269,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..d5ef65f7d4165ad8ba9e8607fc6aaf86
  #endif
      Vector<Ref<API::Error>> m_errors;
  
-@@ -1202,6 +1772,9 @@ private:
+@@ -1202,6 +1775,9 @@ private:
      WeakPtr<WebExtensionController> m_extensionController;
  
      URL m_baseURL;
@@ -174873,7 +175279,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..d5ef65f7d4165ad8ba9e8607fc6aaf86
      String m_uniqueIdentifier = WTF::UUID::createVersion4().toString();
      bool m_customUniqueIdentifier { false };
  
-@@ -1213,6 +1786,15 @@ private:
+@@ -1213,6 +1789,15 @@ private:
  
      RefPtr<API::ContentWorld> m_contentScriptWorld;
  
@@ -174889,7 +175295,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..d5ef65f7d4165ad8ba9e8607fc6aaf86
      PermissionsMap m_grantedPermissions;
      PermissionsMap m_deniedPermissions;
  
-@@ -1240,6 +1822,17 @@ private:
+@@ -1240,6 +1825,17 @@ private:
      EventListenerTypeCountedSet m_backgroundContentEventListeners;
      EventListenerTypeFrameMap m_eventListenerFrames;
  
@@ -174907,7 +175313,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..d5ef65f7d4165ad8ba9e8607fc6aaf86
      bool m_shouldFireStartupEvent { false };
      InstallReason m_installReason { InstallReason::None };
      String m_previousVersion;
-@@ -1259,9 +1852,19 @@ private:
+@@ -1259,9 +1855,19 @@ private:
  #endif
  
      const RetainPtr<_WKWebExtensionContextDelegate> m_delegate;
@@ -174928,7 +175334,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..d5ef65f7d4165ad8ba9e8607fc6aaf86
  #endif
      Variant<std::monostate, Ref<ProcessThrottlerActivity>, Ref<ProcessActivityGroup>> m_backgroundWebViewActivity;
      RefPtr<API::Error> m_backgroundContentLoadError;
-@@ -1270,6 +1873,23 @@ private:
+@@ -1270,6 +1876,23 @@ private:
  
      std::unique_ptr<RunLoop::Timer> m_unloadBackgroundWebViewTimer;
      MonotonicTime m_lastBackgroundPortActivityTime;
@@ -174952,7 +175358,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..d5ef65f7d4165ad8ba9e8607fc6aaf86
      MonotonicTime m_backgroundContentLoadStartTime;
      bool m_backgroundContentIsLoaded { false };
      bool m_backgroundContentHasLoadedOnce { false };
-@@ -1284,6 +1904,7 @@ private:
+@@ -1284,6 +1907,7 @@ private:
      HashMap<Ref<WebExtensionMatchPattern>, UserScriptVector> m_injectedScriptsPerPatternMap;
      HashMap<Ref<WebExtensionMatchPattern>, UserStyleSheetVector> m_injectedStyleSheetsPerPatternMap;
  
@@ -174960,7 +175366,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..d5ef65f7d4165ad8ba9e8607fc6aaf86
      HashMap<String, Ref<WebExtensionDynamicScripts::WebExtensionRegisteredScript>> m_registeredScriptsMap;
      RefPtr<WebExtensionRegisteredScriptsSQLiteStore> m_registeredContentScriptsStorage;
  
-@@ -1294,21 +1915,44 @@ private:
+@@ -1294,21 +1918,44 @@ private:
      WeakHashMap<WebExtensionWindow, Ref<WebExtensionAction>> m_actionWindowMap;
      WeakHashMap<WebExtensionTab, Ref<WebExtensionAction>> m_actionTabMap;
      RefPtr<WebExtensionAction> m_defaultAction;
@@ -175006,7 +175412,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..d5ef65f7d4165ad8ba9e8607fc6aaf86
      mutable WindowIdentifierVector m_windowOrderVector;
      mutable std::optional<WebExtensionWindowIdentifier> m_focusedWindowIdentifier;
  
-@@ -1324,6 +1968,30 @@ private:
+@@ -1324,6 +1971,30 @@ private:
      bool m_populatedCommands { false };
  
      String m_declarativeNetRequestContentRuleListFilePath;
@@ -175037,7 +175443,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..d5ef65f7d4165ad8ba9e8607fc6aaf86
      DeclarativeNetRequestMatchedRuleVector m_matchedRules;
      RefPtr<WebExtensionDeclarativeNetRequestSQLiteStore> m_declarativeNetRequestDynamicRulesStore;
      RefPtr<WebExtensionDeclarativeNetRequestSQLiteStore> m_declarativeNetRequestSessionRulesStore;
-@@ -1331,6 +1999,9 @@ private:
+@@ -1331,6 +2002,9 @@ private:
      HashSet<double> m_sessionRulesIDs;
      HashSet<double> m_dynamicRulesIDs;
  
@@ -175047,7 +175453,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..d5ef65f7d4165ad8ba9e8607fc6aaf86
      MenuItemMap m_menuItems;
      MenuItemVector m_mainMenuItems;
  
-@@ -1353,9 +2024,11 @@ private:
+@@ -1353,9 +2027,11 @@ private:
          String argument;
      };
  
@@ -175341,10 +175747,10 @@ index 63495b4c6e0c9ca40a657c98af65b7bd4be8657e..ad7145f2976cd6f4283428e4f5efd430
      [Validator=isLoadedAndPrivilegedMessage] WindowsCreate(WebKit::WebExtensionWindowParameters creationParameters) -> (std::expected<std::optional<WebKit::WebExtensionWindowParameters>, WebKit::WebExtensionError> result)
 diff --git a/Source/WebKit/UIProcess/Extensions/WebExtensionContextWebRequest.cpp b/Source/WebKit/UIProcess/Extensions/WebExtensionContextWebRequest.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..b1cbd09649aa237c540f37ac85075cfe800d5e14
+index 0000000000000000000000000000000000000000..05b18e13c23940cd1950f2babdfd6df634ed86d2
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/Extensions/WebExtensionContextWebRequest.cpp
-@@ -0,0 +1,390 @@
+@@ -0,0 +1,447 @@
 +/*
 + * Copyright (C) 2022 Apple Inc. All rights reserved.
 + *
@@ -175386,6 +175792,8 @@ index 0000000000000000000000000000000000000000..b1cbd09649aa237c540f37ac85075cfe
 +#include "WebPageProxy.h"
 +#include "WebProcessProxy.h"
 +#if USE(SUMMIT_EXTENSIONS)
++#include "WebExtension.h"
++#include "WebExtensionPackageFamily.h"
 +#include "haiku/WebExtensionWebRequestDetailsHaiku.h"
 +#endif
 +#include <WebCore/AuthenticationChallenge.h>
@@ -175481,6 +175889,53 @@ index 0000000000000000000000000000000000000000..b1cbd09649aa237c540f37ac85075cfe
 +    return true;
 +}
 +
++#if USE(SUMMIT_EXTENSIONS)
++static bool canObserveRestrictedPortInitiator(WebExtensionContext& context, WebExtensionTab* tab, const ResourceLoadInfo& info)
++{
++    if (info.documentURL.protocolIsInHTTPFamily() && !context.hasPermission(info.documentURL, tab))
++        return false;
++    URL origin { info.initiatorOrigin };
++    return !origin.protocolIsInHTTPFamily() || context.hasPermission(origin, tab);
++}
++
++void WebExtensionContext::resourceLoadWasRejectedByPort(WebPageProxyIdentifier pageID, const ResourceLoadInfo& info, const WebCore::ResourceRequest& request)
++{
++    bool firefoxFamily = webExtensionPackageFamily(uniqueIdentifier(), extension().manifestObject().get()) == WebExtensionPackageFamily::Firefox;
++    if (firefoxFamily && info.portRejection == ResourceLoadInfo::PortRejection::Direct)
++        return;
++    RefPtr tab = getTab(pageID);
++    auto allowed = [this, pageID](WebExtensionTab* tab, const ResourceLoadInfo& info) {
++        if (!canObserveRestrictedPortInitiator(*this, tab, info))
++            return false;
++        return tab ? hasPermissionToSendWebRequestEvent(tab, info.originalURL, info) : canSeeTablessWebRequestHaiku(*this, pageID, info.originalURL, info);
++    };
++    if (!allowed(tab.get(), info))
++        return;
++    RefPtr window = tab ? tab->window() : nullptr;
++    auto tabID = tab ? tab->identifier() : WebExtensionTabConstants::NoneIdentifier;
++    auto windowID = window ? window->identifier() : WebExtensionWindowConstants::NoneIdentifier;
++    auto mainFrameID = mainFrameIdentifierForWebRequest(pageID, info);
++    using Event = WebExtensionEventListenerType;
++    wakeUpBackgroundContentIfNecessaryToFireEvents({ Event::WebRequestOnBeforeRequest, Event::WebRequestOnBeforeSendHeaders, Event::WebRequestOnSendHeaders, Event::WebRequestOnResponseStarted, Event::WebRequestOnErrorOccurred },
++        [this, protectedThis = Ref { *this }, allowed, tab, info, request, tabID, windowID, mainFrameID, firefoxFamily, loadID = privilegedIdentifier()] {
++            if (!isLoaded() || privilegedIdentifier() != loadID || !allowed(tab.get(), info))
++                return;
++            if (firefoxFamily) {
++                auto noResponse = info;
++                noResponse.responseStage = ResourceLoadInfo::ResponseStage::PreviouslyReportedHeaders;
++                sendToProcessesForEvent(Event::WebRequestOnResponseStarted,
++                    Messages::WebExtensionContextProxy::ResourceLoadDidReceiveResponse(tabID, windowID, WebCore::ResourceResponse { }, noResponse, mainFrameID));
++            } else {
++                sendToProcessesForEvents({ Event::WebRequestOnBeforeRequest, Event::WebRequestOnBeforeSendHeaders, Event::WebRequestOnSendHeaders },
++                    Messages::WebExtensionContextProxy::ResourceLoadDidSendRequest(tabID, windowID, request, info, std::nullopt, mainFrameID));
++            }
++            WebCore::ResourceError error { WebCore::errorDomainWebKitInternal, 0, info.originalURL, firefoxFamily ? "NS_ERROR_NET_ON_RECEIVING_FROM"_s : "net::ERR_UNSAFE_PORT"_s, WebCore::ResourceError::Type::AccessControl };
++            sendToProcessesForEvent(Event::WebRequestOnErrorOccurred,
++                Messages::WebExtensionContextProxy::ResourceLoadDidCompleteWithError(tabID, windowID, WebCore::ResourceResponse { }, error, info, mainFrameID));
++        });
++}
++#endif
++
 +void WebExtensionContext::resourceLoadDidSendRequest(WebPageProxyIdentifier pageID, const ResourceLoadInfo& loadInfo, const WebCore::ResourceRequest& request)
 +{
 +    RefPtr tab = getTab(pageID);
@@ -175539,6 +175994,8 @@ index 0000000000000000000000000000000000000000..b1cbd09649aa237c540f37ac85075cfe
 +    RefPtr tab = getTab(pageID);
 +#if USE(SUMMIT_EXTENSIONS)
 +    auto allowed = [this, pageID](WebExtensionTab* tab, const URL& url, const ResourceLoadInfo& info) {
++        if (info.portRejection == ResourceLoadInfo::PortRejection::Redirect && !canObserveRestrictedPortInitiator(*this, tab, info))
++            return false;
 +        return tab ? hasPermissionToSendWebRequestEvent(tab, url, info) : canSeeTablessWebRequestHaiku(*this, pageID, url, info);
 +    };
 +#else
@@ -175567,6 +176024,12 @@ index 0000000000000000000000000000000000000000..b1cbd09649aa237c540f37ac85075cfe
 +    });
 +
 +    // After dispatching the redirect events, also dispatch the `didSendRequest` events for the redirection.
++#if USE(SUMMIT_EXTENSIONS)
++    if (nextLoadInfo.portRejection == ResourceLoadInfo::PortRejection::Redirect) {
++        resourceLoadWasRejectedByPort(pageID, nextLoadInfo, request);
++        return;
++    }
++#endif
 +    resourceLoadDidSendRequest(pageID, nextLoadInfo, request);
 +}
 +
@@ -176168,7 +176631,7 @@ index e667eda5a5c2201dfc6ffbbf3663386b50c8ae58..8e2e629b8a9b7a0c15987b300907f1c8
  {
      HashSet<String> origins;
 diff --git a/Source/WebKit/UIProcess/Extensions/WebExtensionController.h b/Source/WebKit/UIProcess/Extensions/WebExtensionController.h
-index f5662cdf430b0899ba2a6fcfcf03345447568d84..c25723061165fe69f411c1db75c97105b1209c4b 100644
+index f5662cdf430b0899ba2a6fcfcf03345447568d84..c4198f672c96b2acf64c39a03dbcbcf1d2fac54e 100644
 --- a/Source/WebKit/UIProcess/Extensions/WebExtensionController.h
 +++ b/Source/WebKit/UIProcess/Extensions/WebExtensionController.h
 @@ -45,6 +45,7 @@
@@ -176252,7 +176715,15 @@ index f5662cdf430b0899ba2a6fcfcf03345447568d84..c25723061165fe69f411c1db75c97105
  
      template<typename T>
      void sendToAllProcesses(const T& message, const ObjectIdentifierGenericBase& destinationID);
-@@ -190,6 +227,48 @@ public:
+@@ -185,11 +222,56 @@ public:
+ 
+     void updateWebsitePoliciesForNavigation(API::WebsitePolicies&, API::NavigationAction&);
+ 
++#if USE(SUMMIT_EXTENSIONS)
++    void resourceLoadWasRejectedByPort(WebPageProxyIdentifier, const ResourceLoadInfo&, const WebCore::ResourceRequest&);
++#endif
+     void resourceLoadDidSendRequest(WebPageProxyIdentifier, const ResourceLoadInfo&, const WebCore::ResourceRequest&);
+     void resourceLoadDidPerformHTTPRedirection(WebPageProxyIdentifier, const ResourceLoadInfo&, const WebCore::ResourceResponse&, const WebCore::ResourceRequest&);
      void resourceLoadDidReceiveChallenge(WebPageProxyIdentifier, const ResourceLoadInfo&, const WebCore::AuthenticationChallenge&);
      void resourceLoadDidReceiveResponse(WebPageProxyIdentifier, const ResourceLoadInfo&, const WebCore::ResourceResponse&);
      void resourceLoadDidCompleteWithError(WebPageProxyIdentifier, const ResourceLoadInfo&, const WebCore::ResourceResponse&, const WebCore::ResourceError&);
@@ -176301,7 +176772,7 @@ index f5662cdf430b0899ba2a6fcfcf03345447568d84..c25723061165fe69f411c1db75c97105
  
  #if ENABLE(CONTENT_EXTENSIONS)
      void resourceLoadWasBlockedByContentRuleList(WebPageProxyIdentifier, const WebExtensionContentRuleListBlockedLoadInfo&);
-@@ -233,6 +312,9 @@ private:
+@@ -233,6 +315,9 @@ private:
      void didCommitLoadForFrame(WebPageProxyIdentifier, const WebExtensionFrameParameters&, WallTime);
      void didFinishLoadForFrame(WebPageProxyIdentifier, const WebExtensionFrameParameters&, WallTime);
      void didFailLoadForFrame(WebPageProxyIdentifier, const WebExtensionFrameParameters&, WallTime);
@@ -176311,7 +176782,7 @@ index f5662cdf430b0899ba2a6fcfcf03345447568d84..c25723061165fe69f411c1db75c97105
  
      void purgeOldMatchedRules();
  
-@@ -264,17 +346,35 @@ private:
+@@ -264,17 +349,35 @@ private:
          {
              // FIXME: <https://webkit.org/b/267514> Add support for changeInfo.
  
@@ -176388,10 +176859,10 @@ index ddcfc1880bc1e51da6b6074feb17725c10723b44..b1c7675bc4b77c80e38c276904af4a57
  {
 diff --git a/Source/WebKit/UIProcess/Extensions/WebExtensionControllerWebRequest.cpp b/Source/WebKit/UIProcess/Extensions/WebExtensionControllerWebRequest.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..2ded20b710bee31628f95b171d3bcdb6d166c267
+index 0000000000000000000000000000000000000000..e8612d18db91d20ba70f4ece208f6c63e2774f83
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/Extensions/WebExtensionControllerWebRequest.cpp
-@@ -0,0 +1,138 @@
+@@ -0,0 +1,151 @@
 +/*
 + * Copyright (C) 2022 Apple Inc. All rights reserved.
 + *
@@ -176430,6 +176901,19 @@ index 0000000000000000000000000000000000000000..2ded20b710bee31628f95b171d3bcdb6
 +#endif
 +
 +namespace WebKit {
++
++#if USE(SUMMIT_EXTENSIONS)
++void WebExtensionController::resourceLoadWasRejectedByPort(WebPageProxyIdentifier pageID, const ResourceLoadInfo& originalInfo, const WebCore::ResourceRequest& request)
++{
++    auto info = originalInfo;
++    fillWebRequestExtraDetailsHaiku(info, pageID);
++    auto contexts = m_extensionContexts;
++    for (Ref context : contexts) {
++        if (context->extensionController() == this)
++            context->resourceLoadWasRejectedByPort(pageID, info, request);
++    }
++}
++#endif
 +
 +void WebExtensionController::resourceLoadDidSendRequest(WebPageProxyIdentifier pageID, const ResourceLoadInfo& originalLoadInfo, const WebCore::ResourceRequest& request)
 +{
@@ -218973,7 +219457,7 @@ index 5cd3b5f45c9b3b9916fa7f28e69cbdd621cbd764..91297c21dbdb0b87ce87db266df2b804
      String m_MIMEType;
      String m_title;
 diff --git a/Source/WebKit/UIProcess/WebPageProxy.cpp b/Source/WebKit/UIProcess/WebPageProxy.cpp
-index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..2725959c9e0cd73761b9781319f8631905c6f7f6 100644
+index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..355d208420d5c2d508abed70c39fe9cb8eade19a 100644
 --- a/Source/WebKit/UIProcess/WebPageProxy.cpp
 +++ b/Source/WebKit/UIProcess/WebPageProxy.cpp
 @@ -65,7 +65,9 @@
@@ -218986,7 +219470,18 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..2725959c9e0cd73761b9781319f86319
  #include "BrowsingContextGroup.h"
  #include "BrowsingWarning.h"
  #include "CallbackID.h"
-@@ -206,6 +208,7 @@
+@@ -133,6 +135,10 @@
+ #include "RemotePageProxy.h"
+ #include "RemoteWebTouchEvent.h"
+ #include "ResourceLoadInfo.h"
++#if ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
++#include "ResourceLoadType.h"
++#include <WebCore/HTTPParsers.h>
++#endif
+ #include "RunJavaScriptParameters.h"
+ #include "SandboxExtension.h"
+ #include "SecurityFlags.h"
+@@ -206,6 +212,7 @@
  #include "WebPopupItem.h"
  #include "WebPreferences.h"
  #include "WebPreferencesKeys.h"
@@ -218994,7 +219489,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..2725959c9e0cd73761b9781319f86319
  #include "WebProcess.h"
  #include "WebProcessActivityState.h"
  #include "WebProcessMessages.h"
-@@ -214,6 +217,7 @@
+@@ -214,6 +221,7 @@
  #include "WebProtectionSpace.h"
  #include "WebResourceLoadStatisticsStore.h"
  #include "WebScreenOrientationManagerProxy.h"
@@ -219002,7 +219497,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..2725959c9e0cd73761b9781319f86319
  #include "WebSpeechSynthesisVoice.h"
  #include "WebURLSchemeHandler.h"
  #include "WebUserContentControllerProxy.h"
-@@ -505,6 +509,14 @@
+@@ -505,6 +513,14 @@
  
  #if ENABLE(WK_WEB_EXTENSIONS)
  #include "WebExtensionController.h"
@@ -219017,7 +219512,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..2725959c9e0cd73761b9781319f86319
  #endif
  
  #if ENABLE(WK_WEB_EXTENSIONS) && ENABLE(CONTENT_EXTENSIONS)
-@@ -569,11 +581,26 @@
+@@ -569,11 +585,26 @@
  
  namespace WebKit {
  
@@ -219044,7 +219539,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..2725959c9e0cd73761b9781319f86319
  
  NODELETE static WeakListHashSet<WebPageProxy>& leastRecentlyVisiblePages()
  {
-@@ -992,7 +1019,7 @@ WebPageProxy::WebPageProxy(PageClient& pageClient, WebProcessProxy& process, Ref
+@@ -992,7 +1023,7 @@ WebPageProxy::WebPageProxy(PageClient& pageClient, WebProcessProxy& process, Ref
      , m_pageGroup(*configuration->pageGroup())
      , m_preferences(configuration->preferences())
      , m_userContentController(configuration->userContentController())
@@ -219053,7 +219548,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..2725959c9e0cd73761b9781319f86319
      , m_webExtensionController(configuration->webExtensionController())
      , m_weakWebExtensionController(configuration->weakWebExtensionController())
  #endif
-@@ -1054,7 +1081,7 @@ WebPageProxy::WebPageProxy(PageClient& pageClient, WebProcessProxy& process, Ref
+@@ -1054,7 +1085,7 @@ WebPageProxy::WebPageProxy(PageClient& pageClient, WebProcessProxy& process, Ref
  
      protect(preferences())->addPage(*this);
  
@@ -219062,7 +219557,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..2725959c9e0cd73761b9781319f86319
      if (RefPtr webExtensionController = this->webExtensionController())
          webExtensionController->addPage(*this);
  #endif
-@@ -1230,7 +1257,7 @@ bool WebPageProxy::modelElementEnabled()
+@@ -1230,7 +1261,7 @@ bool WebPageProxy::modelElementEnabled()
      return protect(preferences())->modelElementEnabled();
  }
  
@@ -219071,7 +219566,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..2725959c9e0cd73761b9781319f86319
  WebExtensionController* WebPageProxy::webExtensionController()
  {
      return m_webExtensionController.get() ?: m_weakWebExtensionController.get();
-@@ -1643,7 +1670,14 @@ RefPtr<WebBackForwardListItem> WebPageProxy::backForwardItemForCachingOutgoingDo
+@@ -1643,7 +1674,14 @@ RefPtr<WebBackForwardListItem> WebPageProxy::backForwardItemForCachingOutgoingDo
          return nullptr;
      }
  
@@ -219087,7 +219582,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..2725959c9e0cd73761b9781319f86319
          if (!fromItem)
              WEBPAGEPROXY_RELEASE_LOG(ProcessSwapping, "backForwardItemForCachingOutgoingDocument: Not caching the document in process pid %i there is no associated WebBackForwardListItem", m_legacyMainFrameProcess->processID());
          else
-@@ -1929,6 +1963,12 @@ void WebPageProxy::didAttachToRunningProcess()
+@@ -1929,6 +1967,12 @@ void WebPageProxy::didAttachToRunningProcess()
      m_webDeviceOrientationUpdateProviderProxy = WebDeviceOrientationUpdateProviderProxy::create(*this);
  #endif
  
@@ -219100,7 +219595,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..2725959c9e0cd73761b9781319f86319
  #if !PLATFORM(IOS_FAMILY)
      auto currentOrientation = WebCore::naturalScreenOrientationType();
  #else
-@@ -2086,6 +2126,12 @@ void WebPageProxy::initializeWebPage(const Site& site, WebCore::SandboxFlags eff
+@@ -2086,6 +2130,12 @@ void WebPageProxy::initializeWebPage(const Site& site, WebCore::SandboxFlags eff
      WebPageInspectorController::pageWasAddedToProcess(browsingContextGroup, process, m_webPageID);
      // The WebProcess drops ConnectInspector for a frame it hasn't created yet.
      m_inspectorController->didCreateFrame(protect(*m_mainFrame));
@@ -219113,7 +219608,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..2725959c9e0cd73761b9781319f86319
  
      process->addVisitedLinkStoreUser(m_visitedLinkStore, identifier());
  
-@@ -2142,9 +2188,9 @@ void WebPageProxy::close()
+@@ -2142,9 +2192,9 @@ void WebPageProxy::close()
          dismissImmersiveElement([] { });
  #endif
  
@@ -219126,7 +219621,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..2725959c9e0cd73761b9781319f86319
      if (RefPtr webExtensionController = m_weakWebExtensionController.get())
          webExtensionController->removePage(*this);
  #endif
-@@ -2276,15 +2322,35 @@ bool WebPageProxy::tryClose()
+@@ -2276,15 +2326,35 @@ bool WebPageProxy::tryClose()
  
      // Close without delay if the process allows it. Our goal is to terminate
      // the process, so we check a per-process status bit.
@@ -219163,7 +219658,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..2725959c9e0cd73761b9781319f86319
          // If we timed out, don't ask the client to close again.
          if (!protectedThis->internals().tryCloseTimeoutTimer.isActive())
              return;
-@@ -2292,12 +2358,19 @@ bool WebPageProxy::tryClose()
+@@ -2292,12 +2362,19 @@ bool WebPageProxy::tryClose()
          protectedThis->internals().tryCloseTimeoutTimer.stop();
          if (shouldClose)
              protectedThis->askClientToClose();
@@ -219183,7 +219678,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..2725959c9e0cd73761b9781319f86319
      WEBPAGEPROXY_RELEASE_LOG_ERROR(Process, "tryCloseTimedOut: Timed out waiting for the process to respond to the WebPage::TryClose IPC, closing the page now");
      askClientToClose();
  }
-@@ -2425,8 +2498,15 @@ void WebPageProxy::maybeInitializeSandboxExtensionHandle(WebProcessProxy& proces
+@@ -2425,8 +2502,15 @@ void WebPageProxy::maybeInitializeSandboxExtensionHandle(WebProcessProxy& proces
      if (auto sandboxExtensionHandle = createSandboxExtension("/"_s)) {
          WEBPAGEPROXY_RELEASE_LOG(Sandbox, "maybeInitializeSandboxExtensionHandle: created sandbox extension to root of filesystem");
          willAcquireUniversalFileReadSandboxExtension(process);
@@ -219199,7 +219694,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..2725959c9e0cd73761b9781319f86319
          process.assumeReadAccessToBaseURL(*this, basePath, [sandboxExtensionHandle = WTF::move(*sandboxExtensionHandle), completionHandler = WTF::move(completionHandler)] () mutable {
              completionHandler(WTF::move(sandboxExtensionHandle));
          });
-@@ -4856,6 +4936,28 @@ void WebPageProxy::performDragOperation(DragData& dragData, const String& dragSt
+@@ -4856,6 +4940,28 @@ void WebPageProxy::performDragOperation(DragData& dragData, const String& dragSt
      if (!m_mainFrame)
          return;
  
@@ -219228,7 +219723,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..2725959c9e0cd73761b9781319f86319
      sendWithAsyncReplyToProcessContainingFrame(m_mainFrame->frameID(), Messages::WebPage::PerformDragOperation(m_mainFrame->frameID(), WTF::move(dragData), WTF::move(sandboxExtensionHandle), WTF::move(sandboxExtensionsForUpload)), [protectedThis = Ref { *this }, frameID = m_mainFrame->frameID()] (DragOperationResult dragOperationResult) mutable {
          protect(protectedThis->pageClient())->didPerformDragOperation(std::holds_alternative<bool>(dragOperationResult) ? std::get<bool>(dragOperationResult) : false);
      });
-@@ -5879,9 +5981,42 @@ bool WebPageProxy::handleKeyboardEvent(Ref<NativeWebKeyboardEvent>&& event)
+@@ -5879,9 +5985,42 @@ bool WebPageProxy::handleKeyboardEvent(Ref<NativeWebKeyboardEvent>&& event)
  
  const WebPreferencesStore& WebPageProxy::preferencesStore() const
  {
@@ -219271,7 +219766,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..2725959c9e0cd73761b9781319f86319
  #if ENABLE(TOUCH_EVENTS)
  
  static TrackingType mergeTrackingTypes(TrackingType a, TrackingType b)
-@@ -7806,8 +7941,16 @@ bool WebPageProxy::isPageOpenedByDOMShowingInitialEmptyDocument() const
+@@ -7806,8 +7945,16 @@ bool WebPageProxy::isPageOpenedByDOMShowingInitialEmptyDocument() const
  
  void WebPageProxy::setUserAgent(String&& userAgent, IsCustomUserAgent isCustomUserAgent)
  {
@@ -219289,7 +219784,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..2725959c9e0cd73761b9781319f86319
      m_userAgent = WTF::move(userAgent);
      m_hasCustomUserAgent = isCustomUserAgent == IsCustomUserAgent::Yes;
  
-@@ -7847,8 +7990,13 @@ void WebPageProxy::setCustomUserAgent(String&& customUserAgent)
+@@ -7847,8 +7994,13 @@ void WebPageProxy::setCustomUserAgent(String&& customUserAgent)
          return;
      }
  
@@ -219303,7 +219798,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..2725959c9e0cd73761b9781319f86319
  }
  
  void WebPageProxy::resumeActiveDOMObjectsAndAnimations()
-@@ -8025,6 +8173,10 @@ void WebPageProxy::setPageZoomFactor(double zoomFactor)
+@@ -8025,6 +8177,10 @@ void WebPageProxy::setPageZoomFactor(double zoomFactor)
  
      closeOverlayedViews();
  
@@ -219314,7 +219809,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..2725959c9e0cd73761b9781319f86319
      m_pageZoomFactor = zoomFactor;
  
      if (!hasRunningProcess())
-@@ -9574,6 +9726,13 @@ void WebPageProxy::tabCaptureWindowStateDidChange()
+@@ -9574,6 +9730,13 @@ void WebPageProxy::tabCaptureWindowStateDidChange()
  
  void WebPageProxy::preferencesDidChange()
  {
@@ -219328,7 +219823,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..2725959c9e0cd73761b9781319f86319
  #if ENABLE(ADAPTIVE_DARK_MODE)
      // AX custom color mode is toggled through a preference.
      effectivePageAppearanceMightHaveChanged();
-@@ -9643,7 +9802,7 @@ void WebPageProxy::didDestroyFrame(IPC::Connection& connection, FrameIdentifier
+@@ -9643,7 +9806,7 @@ void WebPageProxy::didDestroyFrame(IPC::Connection& connection, FrameIdentifier
  
  void WebPageProxy::frameWasRemoved(FrameIdentifier frameID, WebFrameProxy* frame, IPC::Connection* sender)
  {
@@ -219337,7 +219832,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..2725959c9e0cd73761b9781319f86319
      protect(protect(websiteDataStore())->authenticatorManager())->cancelRequest(webPageIDInMainFrameProcess(), frameID);
  #endif
  #if ENABLE(PHONE_NUMBER_POSSESSION)
-@@ -10198,7 +10357,7 @@ void WebPageProxy::didStartProvisionalLoadForFrameShared(Ref<WebProcessProxy>&&
+@@ -10198,7 +10361,7 @@ void WebPageProxy::didStartProvisionalLoadForFrameShared(Ref<WebProcessProxy>&&
          m_navigationClient->didStartProvisionalLoadForFrame(*this, WTF::move(request), WTF::move(frameInfo));
      }
  
@@ -219346,7 +219841,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..2725959c9e0cd73761b9781319f86319
      protect(protect(websiteDataStore())->authenticatorManager())->cancelRequest(m_webPageID, frameID);
  #endif
  #if ENABLE(PHONE_NUMBER_POSSESSION)
-@@ -10247,6 +10406,10 @@ void WebPageProxy::didExplicitOpenForFrame(IPC::Connection& connection, FrameIde
+@@ -10247,6 +10410,10 @@ void WebPageProxy::didExplicitOpenForFrame(IPC::Connection& connection, FrameIde
          process->didCommitMeaningfulProvisionalLoad();
  
      pageLoadState->commitChanges();
@@ -219357,7 +219852,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..2725959c9e0cd73761b9781319f86319
  
  #if ENABLE(WEBDRIVER_BIDI)
      // https://html.spec.whatwg.org/multipage/dynamic-markup-insertion.html#document-open-steps runs the URL and history
-@@ -10611,6 +10774,11 @@ void WebPageProxy::didCommitLoadForFrame(IPC::Connection& connection, FrameIdent
+@@ -10611,6 +10778,11 @@ void WebPageProxy::didCommitLoadForFrame(IPC::Connection& connection, FrameIdent
          m_inspectorController->mainFrameDidCommitLoad();
          recordFirstPartyVisit(request.url());
          m_usingOverrideHardwareConcurrency = shouldUseOverrideHardwareConcurrency(request.url());
@@ -219369,7 +219864,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..2725959c9e0cd73761b9781319f86319
  
  #if ENABLE(GPU_PROCESS) && (ENABLE(VIDEO) || ENABLE(WEB_AUDIO))
          // The new document has no media sessions, and the GPU process hears that over a connection that is
-@@ -10796,6 +10964,9 @@ void WebPageProxy::didCommitLoadForFrame(IPC::Connection& connection, FrameIdent
+@@ -10796,6 +10968,9 @@ void WebPageProxy::didCommitLoadForFrame(IPC::Connection& connection, FrameIdent
      }
      frame->commitCertificateInfo(request.url(), hasCertificateInfo);
      RefPtr committedNavigation = navigationID ? m_navigationState->navigation(*navigationID) : nullptr;
@@ -219379,7 +219874,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..2725959c9e0cd73761b9781319f86319
      frame->didCommitLoad(mimeType, containsPluginDocument, WTF::move(documentSecurityPolicy), WTF::move(cspOriginsThatUpgradeInsecureNavigations), WTF::move(webArchiveMainFrameOrigin), WTF::move(reportedOpaqueOriginIdentifier), committedNavigation ? committedNavigation->responseSandboxFlags(frameID) : SandboxFlags { });
  
      if (frame->isMainFrame()) {
-@@ -11679,6 +11850,50 @@ void WebPageProxy::didFailLoadForFrame(IPC::Connection& connection, FrameIdentif
+@@ -11679,6 +11854,50 @@ void WebPageProxy::didFailLoadForFrame(IPC::Connection& connection, FrameIdentif
      }
  }
  
@@ -219430,7 +219925,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..2725959c9e0cd73761b9781319f86319
  void WebPageProxy::didSameDocumentNavigationForFrame(IPC::Connection& connection, FrameIdentifier frameID, std::optional<WebCore::NavigationIdentifier> navigationID, SameDocumentNavigationType navigationType, IPC::Untrusted<URL>&& untrustedURL, const UserData& userData)
  {
      auto url = WTF::move(untrustedURL).unsafeExtractWithoutValidation(IPC::UnvalidatedReason::NeedsReview);
-@@ -11713,6 +11928,9 @@ void WebPageProxy::didSameDocumentNavigationForFrame(IPC::Connection& connection
+@@ -11713,6 +11932,9 @@ void WebPageProxy::didSameDocumentNavigationForFrame(IPC::Connection& connection
          protectedPageLoadState->didSameDocumentNavigation(transaction, url);
  
      protectedPageLoadState->clearPendingAPIRequest(transaction);
@@ -219440,7 +219935,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..2725959c9e0cd73761b9781319f86319
  #if ENABLE(WEBDRIVER_BIDI)
      RefPtr automationSession = activeAutomationSession();
      URL previousURL = automationSession ? frame->url() : URL { };
-@@ -11780,6 +11998,9 @@ void WebPageProxy::didSameDocumentNavigationForFrameViaJS(IPC::Connection& conne
+@@ -11780,6 +12002,9 @@ void WebPageProxy::didSameDocumentNavigationForFrameViaJS(IPC::Connection& conne
          protectedPageLoadState->didSameDocumentNavigation(transaction, url);
  
      protectedPageLoadState->clearPendingAPIRequest(transaction);
@@ -219450,7 +219945,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..2725959c9e0cd73761b9781319f86319
  #if ENABLE(WEBDRIVER_BIDI)
      RefPtr automationSession = activeAutomationSession();
      URL previousURL = automationSession ? frame->url() : URL { };
-@@ -11942,6 +12163,10 @@ void WebPageProxy::didReceiveTitleForFrame(IPC::Connection&, FrameIdentifier fra
+@@ -11942,6 +12167,10 @@ void WebPageProxy::didReceiveTitleForFrame(IPC::Connection&, FrameIdentifier fra
  
      if (frame->isMainFrame()) {
          protectedPageLoadState->setTitle(transaction, String { title });
@@ -219461,7 +219956,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..2725959c9e0cd73761b9781319f86319
          // FIXME: Ideally we'd enable this on iPhone as well but this currently regresses PLT.
          bool deviceClassIsSmallScreen = false;
  #if PLATFORM(IOS_FAMILY)
-@@ -12569,6 +12794,15 @@ void WebPageProxy::decidePolicyForNavigationAction(Ref<WebProcessProxy>&& proces
+@@ -12569,6 +12798,15 @@ void WebPageProxy::decidePolicyForNavigationAction(Ref<WebProcessProxy>&& proces
  
  void WebPageProxy::adjustAdvancedPrivacyProtectionsIfNeeded(API::WebsitePolicies& policies, const URL& destinationURL)
  {
@@ -219477,7 +219972,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..2725959c9e0cd73761b9781319f86319
      if (!protect(websiteDataStore())->trackingPreventionEnabled())
          return;
  
-@@ -13205,11 +13439,43 @@ void WebPageProxy::contentRuleListNotification(IPC::Untrusted<URL>&& untrustedUR
+@@ -13205,11 +13443,43 @@ void WebPageProxy::contentRuleListNotification(IPC::Untrusted<URL>&& untrustedUR
  {
      auto url = WTF::move(untrustedURL).unsafeExtractWithoutValidation(IPC::UnvalidatedReason::NeedsReview);
  
@@ -219521,7 +220016,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..2725959c9e0cd73761b9781319f86319
      m_navigationClient->contentRuleListMatchedRule(*this, WTF::move(matchedRule));
  }
  #endif
-@@ -13217,7 +13483,7 @@ void WebPageProxy::contentRuleListMatchedRule(WebCore::ContentRuleListMatchedRul
+@@ -13217,7 +13487,7 @@ void WebPageProxy::contentRuleListMatchedRule(WebCore::ContentRuleListMatchedRul
  #if ENABLE(WK_WEB_EXTENSIONS) && ENABLE(CONTENT_EXTENSIONS)
  void WebPageProxy::contentRuleListDidBlockLoad(WebExtensionContentRuleListBlockedLoadInfo&& info)
  {
@@ -219530,7 +220025,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..2725959c9e0cd73761b9781319f86319
      if (RefPtr webExtensionController = this->webExtensionController())
          webExtensionController->resourceLoadWasBlockedByContentRuleList(identifier(), WTF::move(info));
  #endif
-@@ -13419,6 +13685,9 @@ void WebPageProxy::createNewPage(IPC::Connection& connection, WindowFeatures&& w
+@@ -13419,6 +13689,9 @@ void WebPageProxy::createNewPage(IPC::Connection& connection, WindowFeatures&& w
          shouldOpenExternalURLsPolicy = navigationActionData.shouldOpenExternalURLsPolicy,
          openedBlobURL,
          wantsNoOpener = windowFeatures.wantsNoOpener()
@@ -219540,7 +220035,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..2725959c9e0cd73761b9781319f86319
      ] (RefPtr<WebPageProxy> newPage) mutable {
  
  #if PLATFORM(MAC)
-@@ -13437,6 +13706,17 @@ void WebPageProxy::createNewPage(IPC::Connection& connection, WindowFeatures&& w
+@@ -13437,6 +13710,17 @@ void WebPageProxy::createNewPage(IPC::Connection& connection, WindowFeatures&& w
              pageClient->dismissAnyOpenPicker();
  
          newPage->setOpenedByDOM();
@@ -219558,7 +220053,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..2725959c9e0cd73761b9781319f86319
  
          if (openerAppInitiatedState)
              newPage->m_lastNavigationWasAppInitiated = *openerAppInitiatedState;
-@@ -13739,8 +14019,12 @@ void WebPageProxy::askClientToClose()
+@@ -13739,8 +14023,12 @@ void WebPageProxy::askClientToClose()
          return;
  
      WEBPAGEPROXY_RELEASE_LOG(Process, "askClientToClose:");
@@ -219571,7 +220066,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..2725959c9e0cd73761b9781319f86319
  
  #if ENABLE(DOCUMENT_PIP)
      if (isDocumentPictureInPicture()) {
-@@ -14918,6 +15202,9 @@ void WebPageProxy::didChangeIntrinsicContentSize(const IntSize& intrinsicContent
+@@ -14918,6 +15206,9 @@ void WebPageProxy::didChangeIntrinsicContentSize(const IntSize& intrinsicContent
  #if USE(APPKIT)
      if (RefPtr pageClient = this->pageClient())
          pageClient->intrinsicContentSizeDidChange(intrinsicContentSize);
@@ -219581,7 +220076,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..2725959c9e0cd73761b9781319f86319
  #endif
  }
  
-@@ -15092,7 +15379,7 @@ WebInspectorUIProxy* WebPageProxy::inspector() const
+@@ -15092,16 +15383,59 @@ WebInspectorUIProxy* WebPageProxy::inspector() const
      return m_inspector.get();
  }
  
@@ -219590,8 +220085,52 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..2725959c9e0cd73761b9781319f86319
  static bool isParentFrameMainFrame(const ResourceLoadInfo& loadInfo, WebFrameProxy* mainFrame)
  {
      return loadInfo.parentFrameID && mainFrame && *loadInfo.parentFrameID == mainFrame->frameID();
-@@ -15101,7 +15388,7 @@ static bool isParentFrameMainFrame(const ResourceLoadInfo& loadInfo, WebFramePro
+ }
+ #endif
  
++#if ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
++void WebPageProxy::didRejectRestrictedPort(IPC::Connection& connection, WebCore::FrameIdentifier frameID, IPC::Untrusted<URL>&& target, const String& method,
++    WebCore::ResourceRequestRequester requester, WebCore::FetchOptionsDestination destination, WebCore::HTTPHeaderMap&& headers, bool creatingChildFrame)
++{
++    RefPtr frame = WebFrameProxy::webFrame(frameID);
++    if (!frame)
++        return;
++    Ref process = WebProcessProxy::fromConnection(connection);
++    MESSAGE_CHECK(process, frame->page() == this && &frame->process() == process.ptr());
++    // This is the request target. Both its protocol and restricted port are
++    // checked here. The originating page, parent and origin come from the UI process.
++    auto url = WTF::move(target).unsafeExtractWithoutValidation(IPC::UnvalidatedReason::RequestTarget);
++    MESSAGE_CHECK(process, url.isValid() && url.protocolIsInHTTPFamily() && !portAllowed(url) && WebCore::isValidHTTPToken(method));
++    RefPtr controller = webExtensionController();
++    if (!controller)
++        return;
++    url.removeCredentials();
++    url.removeFragmentIdentifier();
++    WebCore::ResourceRequest request { URL { url } };
++    request.setHTTPMethod(method);
++    request.setHTTPHeaderFields(WTF::move(headers));
++    // No network request was sent. Credentials, cookies and proxy credentials
++    // are never synthesized or exposed by this notification.
++    request.removeHTTPHeaderField(WebCore::HTTPHeaderName::Cookie);
++    request.removeHTTPHeaderField(WebCore::HTTPHeaderName::Authorization);
++    request.removeHTTPHeaderField(WebCore::HTTPHeaderName::ProxyAuthorization);
++    MESSAGE_CHECK(process, !creatingChildFrame || destination == WebCore::FetchOptions::Destination::Iframe || destination == WebCore::FetchOptions::Destination::Object);
++    // WebCore refused this navigation before creating its child frame. Allocate
++    // an identifier for the refused navigation without creating a live frame.
++    RefPtr parent = creatingChildFrame ? frame.get() : frame->parentFrame();
++    auto targetFrameID = creatingChildFrame ? WebCore::generateFrameIdentifier() : frameID;
++    ResourceLoadInfo info { NetworkResourceLoadIdentifier::generate(), targetFrameID, parent ? std::optional { parent->frameID() } : std::nullopt, { },
++        url, method, WallTime::now(), false, resourceLoadType(requester, destination) };
++    if (!creatingChildFrame && info.type != ResourceLoadInfo::Type::Document)
++        info.documentID = frame->committedDocumentIdentifier();
++    info.portRejection = ResourceLoadInfo::PortRejection::Direct;
++    info.parentFrameIsMainFrame = parent && parent->isMainFrame();
++    info.initiatorOrigin = frame->documentSecurityOriginData().toString();
++    info.documentURL = frame->url();
++    controller->resourceLoadWasRejectedByPort(identifier(), info, request);
++}
++#endif
++
  void WebPageProxy::resourceLoadDidSendRequest(ResourceLoadInfo&& loadInfo, WebCore::ResourceRequest&& request)
  {
 -#if ENABLE(WK_WEB_EXTENSIONS) && PLATFORM(COCOA)
@@ -219599,7 +220138,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..2725959c9e0cd73761b9781319f86319
      if (RefPtr webExtensionController = this->webExtensionController()) {
          loadInfo.parentFrameIsMainFrame = isParentFrameMainFrame(loadInfo, mainFrame());
          webExtensionController->resourceLoadDidSendRequest(identifier(), loadInfo, request);
-@@ -15114,7 +15401,7 @@ void WebPageProxy::resourceLoadDidSendRequest(ResourceLoadInfo&& loadInfo, WebCo
+@@ -15114,20 +15448,24 @@ void WebPageProxy::resourceLoadDidSendRequest(ResourceLoadInfo&& loadInfo, WebCo
  
  void WebPageProxy::resourceLoadDidPerformHTTPRedirection(ResourceLoadInfo&& loadInfo, WebCore::ResourceResponse&& response, WebCore::ResourceRequest&& request)
  {
@@ -219608,7 +220147,16 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..2725959c9e0cd73761b9781319f86319
      if (RefPtr webExtensionController = this->webExtensionController()) {
          loadInfo.parentFrameIsMainFrame = isParentFrameMainFrame(loadInfo, mainFrame());
          webExtensionController->resourceLoadDidPerformHTTPRedirection(identifier(), loadInfo, response, request);
-@@ -15127,7 +15414,7 @@ void WebPageProxy::resourceLoadDidPerformHTTPRedirection(ResourceLoadInfo&& load
+     }
+ #endif
+ 
++#if ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
++    if (loadInfo.portRejection == ResourceLoadInfo::PortRejection::Redirect)
++        return;
++#endif
+     if (m_resourceLoadClient)
+         m_resourceLoadClient->didPerformHTTPRedirection(WTF::move(loadInfo), WTF::move(response), WTF::move(request));
+ }
  
  void WebPageProxy::resourceLoadDidReceiveChallenge(ResourceLoadInfo&& loadInfo, WebCore::AuthenticationChallenge&& challenge)
  {
@@ -219617,7 +220165,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..2725959c9e0cd73761b9781319f86319
      if (RefPtr webExtensionController = this->webExtensionController()) {
          loadInfo.parentFrameIsMainFrame = isParentFrameMainFrame(loadInfo, mainFrame());
          webExtensionController->resourceLoadDidReceiveChallenge(identifier(), loadInfo, challenge);
-@@ -15140,20 +15427,24 @@ void WebPageProxy::resourceLoadDidReceiveChallenge(ResourceLoadInfo&& loadInfo,
+@@ -15140,20 +15478,24 @@ void WebPageProxy::resourceLoadDidReceiveChallenge(ResourceLoadInfo&& loadInfo,
  
  void WebPageProxy::resourceLoadDidReceiveResponse(ResourceLoadInfo&& loadInfo, WebCore::ResourceResponse&& response)
  {
@@ -219644,7 +220192,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..2725959c9e0cd73761b9781319f86319
      if (RefPtr webExtensionController = this->webExtensionController()) {
          loadInfo.parentFrameIsMainFrame = isParentFrameMainFrame(loadInfo, mainFrame());
          webExtensionController->resourceLoadDidCompleteWithError(identifier(), loadInfo, response, error);
-@@ -16172,6 +16463,26 @@ void WebPageProxy::checkSpellingOfString(const String& text, CompletionHandler<v
+@@ -16172,6 +16514,26 @@ void WebPageProxy::checkSpellingOfString(const String& text, CompletionHandler<v
      completionHandler(misspellingLocation, misspellingLength);
  }
  
@@ -219671,7 +220219,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..2725959c9e0cd73761b9781319f86319
  void WebPageProxy::checkGrammarOfString(const String& text, CompletionHandler<void(Vector<WebCore::GrammarDetail>&&, int32_t badGrammarLocation, int32_t badGrammarLength)>&& completionHandler)
  {
      Vector<GrammarDetail> grammarDetails;
-@@ -17260,6 +17571,10 @@ void WebPageProxy::resetState(ResetStateReason resetStateReason)
+@@ -17260,6 +17622,10 @@ void WebPageProxy::resetState(ResetStateReason resetStateReason)
      m_webDeviceOrientationUpdateProviderProxy = nullptr;
  #endif
  
@@ -219682,7 +220230,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..2725959c9e0cd73761b9781319f86319
      for (Ref editCommand : std::exchange(m_editCommandSet, { }))
          editCommand->invalidate();
  
-@@ -17286,7 +17601,7 @@ void WebPageProxy::resetState(ResetStateReason resetStateReason)
+@@ -17286,7 +17652,7 @@ void WebPageProxy::resetState(ResetStateReason resetStateReason)
      resetSpeechSynthesizer();
  #endif
  
@@ -219691,7 +220239,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..2725959c9e0cd73761b9781319f86319
      protect(protect(websiteDataStore())->authenticatorManager())->cancelRequest(m_webPageID, std::nullopt);
  #endif
  
-@@ -17339,6 +17654,13 @@ void WebPageProxy::resetStateAfterProcessExited(ProcessTerminationReason termina
+@@ -17339,6 +17705,13 @@ void WebPageProxy::resetStateAfterProcessExited(ProcessTerminationReason termina
  {
      RefPtr protectedPageClient { pageClient() };
  
@@ -219705,7 +220253,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..2725959c9e0cd73761b9781319f86319
  #if ASSERT_ENABLED
      // FIXME: It's weird that resetStateAfterProcessExited() is called even though the process is launching.
      if (terminationReason != ProcessTerminationReason::NavigationSwap)
-@@ -17740,9 +18062,9 @@ WebPageCreationParameters WebPageProxy::creationParameters(WebProcessProxy& proc
+@@ -17740,9 +18113,9 @@ WebPageCreationParameters WebPageProxy::creationParameters(WebProcessProxy& proc
      parameters.hasResourceLoadClient = !!m_resourceLoadClient;
      parameters.portsForUpgradingInsecureSchemeForTesting = m_configuration->portsForUpgradingInsecureSchemeForTesting();
  
@@ -219718,7 +220266,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..2725959c9e0cd73761b9781319f86319
  
      if (RefPtr weakWebExtensionController = m_weakWebExtensionController.get())
          parameters.webExtensionControllerParameters = weakWebExtensionController->parameters(m_configuration, process);
-@@ -18220,6 +18542,16 @@ void WebPageProxy::queryPermission(const ClientOrigin& clientOrigin, const Permi
+@@ -18220,6 +18593,16 @@ void WebPageProxy::queryPermission(const ClientOrigin& clientOrigin, const Permi
          name = "screen-wake-lock"_s;
          shouldChangeDeniedToPrompt = false;
      }
@@ -219735,7 +220283,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..2725959c9e0cd73761b9781319f86319
  
      if (name.isNull()) {
          completionHandler({ });
-@@ -21732,7 +22064,13 @@ void WebPageProxy::decidePolicyForSOAuthorizationLoad(const String& extension, C
+@@ -21732,7 +22115,13 @@ void WebPageProxy::decidePolicyForSOAuthorizationLoad(const String& extension, C
  #if ENABLE(WEB_AUTHN)
  void WebPageProxy::setMockWebAuthenticationConfiguration(MockWebAuthenticationConfiguration&& configuration)
  {
@@ -219750,10 +220298,23 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..2725959c9e0cd73761b9781319f86319
  #endif
  
 diff --git a/Source/WebKit/UIProcess/WebPageProxy.h b/Source/WebKit/UIProcess/WebPageProxy.h
-index 67e650308aab45fad5a85ad4a5af1648a472cb60..ea578b118af00de130d6a3e3cd62e5ae97fb00d5 100644
+index 67e650308aab45fad5a85ad4a5af1648a472cb60..98da8e0a3ca4e37ee27032f5392d3f94e1afc1ef 100644
 --- a/Source/WebKit/UIProcess/WebPageProxy.h
 +++ b/Source/WebKit/UIProcess/WebPageProxy.h
-@@ -166,6 +166,7 @@ class DataSegment;
+@@ -153,6 +153,12 @@ using CallbackAggregator = CallbackAggregatorOnThread<DestructionThread::Any>;
+ }
+ 
+ namespace WebCore {
++#if ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
++class HTTPHeaderMap;
++enum class FetchOptionsDestination : uint8_t;
++enum class ResourceRequestRequester : uint8_t;
++#endif
++
+ 
+ class AuthenticationChallenge;
+ class CaptureDevice;
+@@ -166,6 +172,7 @@ class DataSegment;
  class DocumentSyncData;
  class DoublePoint;
  class DragData;
@@ -219761,7 +220322,7 @@ index 67e650308aab45fad5a85ad4a5af1648a472cb60..ea578b118af00de130d6a3e3cd62e5ae
  class Exception;
  class FloatPoint;
  #if ENABLE(CONNECTED_VOLUMETRIC_SCENE)
-@@ -655,6 +656,7 @@ class WebPreferences;
+@@ -655,6 +662,7 @@ class WebPreferences;
  class WebProcessActivityState;
  class WebProcessProxy;
  class WebScreenOrientationManagerProxy;
@@ -219769,7 +220330,17 @@ index 67e650308aab45fad5a85ad4a5af1648a472cb60..ea578b118af00de130d6a3e3cd62e5ae
  class WebTouchEvent;
  class WebURLSchemeHandler;
  class WebUserContentControllerProxy;
-@@ -1231,6 +1233,27 @@ public:
+@@ -944,6 +952,9 @@ public:
+ 
+     NODELETE GeolocationPermissionRequestManagerProxy& geolocationPermissionRequestManager() LIFETIME_BOUND;
+ 
++#if ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
++    void didRejectRestrictedPort(IPC::Connection&, WebCore::FrameIdentifier, IPC::Untrusted<URL>&&, const String&, WebCore::ResourceRequestRequester, WebCore::FetchOptionsDestination, WebCore::HTTPHeaderMap&&, bool creatingChildFrame);
++#endif
+     void resourceLoadDidSendRequest(ResourceLoadInfo&&, WebCore::ResourceRequest&&);
+     void resourceLoadDidPerformHTTPRedirection(ResourceLoadInfo&&, WebCore::ResourceResponse&&, WebCore::ResourceRequest&&);
+     void resourceLoadDidReceiveChallenge(ResourceLoadInfo&&, WebCore::AuthenticationChallenge&&);
+@@ -1231,6 +1242,27 @@ public:
      void clearSelection(std::optional<WebCore::FrameIdentifier> = std::nullopt);
      void restoreSelectionInFocusedEditableElement();
  
@@ -219797,7 +220368,7 @@ index 67e650308aab45fad5a85ad4a5af1648a472cb60..ea578b118af00de130d6a3e3cd62e5ae
      NODELETE PageClient* pageClient() const;
  
      void setViewNeedsDisplay(const WebCore::Region&);
-@@ -2007,6 +2030,9 @@ public:
+@@ -2007,6 +2039,9 @@ public:
  #if PLATFORM(GTK) || PLATFORM(WPE)
      void startDrag(WebCore::SelectionData&&, OptionSet<WebCore::DragOperation>, std::optional<WebCore::ShareableBitmapHandle>&& dragImage, WebCore::IntPoint&& dragImageHotspot);
  #endif
@@ -219807,7 +220378,7 @@ index 67e650308aab45fad5a85ad4a5af1648a472cb60..ea578b118af00de130d6a3e3cd62e5ae
  #if ENABLE(MODEL_PROCESS)
      void modelDragEnded(const WebCore::NodeIdentifier);
  #endif
-@@ -2121,6 +2147,9 @@ public:
+@@ -2121,6 +2156,9 @@ public:
  #endif
  
      void preferencesDidChange();
@@ -219817,7 +220388,7 @@ index 67e650308aab45fad5a85ad4a5af1648a472cb60..ea578b118af00de130d6a3e3cd62e5ae
  
  #if ENABLE(CONTEXT_MENUS)
      // Called by the WebContextMenuProxy.
-@@ -3748,6 +3777,10 @@ private:
+@@ -3748,6 +3786,10 @@ private:
  
      // Spelling and grammar.
      void checkSpellingOfString(const String& text, CompletionHandler<void(int32_t misspellingLocation, int32_t misspellingLength)>&&);
@@ -219828,7 +220399,7 @@ index 67e650308aab45fad5a85ad4a5af1648a472cb60..ea578b118af00de130d6a3e3cd62e5ae
      void checkGrammarOfString(const String& text, CompletionHandler<void(Vector<WebCore::GrammarDetail>&&, int32_t badGrammarLocation, int32_t badGrammarLength)>&&);
      void spellingUIIsShowing(CompletionHandler<void(bool)>&&);
      void updateSpellingUIWithMisspelledWord(const String& misspelledWord);
-@@ -4238,6 +4271,13 @@ private:
+@@ -4238,6 +4280,13 @@ private:
      Ref<WebProcessProxy> m_legacyMainFrameProcess;
      const Ref<WebPageGroup> m_pageGroup;
      Ref<WebPreferences> m_preferences;
@@ -219842,7 +220413,7 @@ index 67e650308aab45fad5a85ad4a5af1648a472cb60..ea578b118af00de130d6a3e3cd62e5ae
  
      const Ref<WebUserContentControllerProxy> m_userContentController;
  
-@@ -4700,6 +4740,10 @@ private:
+@@ -4700,6 +4749,10 @@ private:
      RefPtr<WebDeviceOrientationUpdateProviderProxy> m_webDeviceOrientationUpdateProviderProxy;
  #endif
  
@@ -219854,7 +220425,7 @@ index 67e650308aab45fad5a85ad4a5af1648a472cb60..ea578b118af00de130d6a3e3cd62e5ae
  
  #if ENABLE(APP_BOUND_DOMAINS)
 diff --git a/Source/WebKit/UIProcess/WebPageProxy.messages.in b/Source/WebKit/UIProcess/WebPageProxy.messages.in
-index eb6e08be8be836867fa8e60d270b2cb32b137be9..0dc9ac72112ba47057ded2891bb64579c5113595 100644
+index eb6e08be8be836867fa8e60d270b2cb32b137be9..bf4d5f85bd5715f773a18c9e60dc4be4f1f99155 100644
 --- a/Source/WebKit/UIProcess/WebPageProxy.messages.in
 +++ b/Source/WebKit/UIProcess/WebPageProxy.messages.in
 @@ -27,8 +27,23 @@ Copyright (C) 2010-2024 Apple Inc. All rights reserved.
@@ -219903,6 +220474,17 @@ index eb6e08be8be836867fa8e60d270b2cb32b137be9..0dc9ac72112ba47057ded2891bb64579
  #if PLATFORM(IOS_FAMILY) && ENABLE(DRAG_SUPPORT)
      WillReceiveEditDragSnapshot()
      DidReceiveEditDragSnapshot(RefPtr<WebCore::TextIndicator> textIndicator)
+@@ -517,6 +540,10 @@ messages -> WebPageProxy {
+     ContentRuleListMatchedRule(struct WebCore::ContentRuleListMatchedRule matchedRule)
+ #endif
+ 
++#if ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
++    DidRejectRestrictedPort(WebCore::FrameIdentifier frameID, IPC::Untrusted<URL> target, String method, enum:uint8_t WebCore::ResourceRequestRequester requester, enum:uint8_t WebCore::FetchOptionsDestination destination, WebCore::HTTPHeaderMap headers, bool creatingChildFrame)
++#endif
++
+ #if ENABLE(WK_WEB_EXTENSIONS) && ENABLE(CONTENT_EXTENSIONS)
+     ContentRuleListDidBlockLoad(struct WebKit::WebExtensionContentRuleListBlockedLoadInfo info)
+ #endif
 diff --git a/Source/WebKit/UIProcess/WebPageProxyInternals.h b/Source/WebKit/UIProcess/WebPageProxyInternals.h
 index 2211254bad3161fb59954f3d979fe6cb192ea36b..e3a1f673ea89f4e363fd39baa505347f01f76679 100644
 --- a/Source/WebKit/UIProcess/WebPageProxyInternals.h
@@ -262432,10 +263014,10 @@ index b28f9e90cd329803acdbcc3178ad1883532291aa..356b12464fe97718659957dec7ea8a0c
  } // namespace WebKit
 diff --git a/Source/WebKit/WebProcess/Extensions/API/WebExtensionAPIWebRequest.cpp b/Source/WebKit/WebProcess/Extensions/API/WebExtensionAPIWebRequest.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..5fcbb2c60ba57bf6a905560433b5cf374d1f7e91
+index 0000000000000000000000000000000000000000..48ac84cd0b339da0a0f3dc1a49a0d219158bd25e
 --- /dev/null
 +++ b/Source/WebKit/WebProcess/Extensions/API/WebExtensionAPIWebRequest.cpp
-@@ -0,0 +1,734 @@
+@@ -0,0 +1,737 @@
 +/*
 + * Copyright (C) 2024 Apple Inc. All rights reserved.
 + *
@@ -262677,6 +263259,8 @@ index 0000000000000000000000000000000000000000..5fcbb2c60ba57bf6a905560433b5cf37
 +#if USE(SUMMIT_EXTENSIONS)
 +static WebRequestListenerSelectionHaiku observationSelectionHaiku(WebExtensionContextProxy& context, const ResourceLoadInfo& resource, uint8_t phase)
 +{
++    if (resource.portRejection != ResourceLoadInfo::PortRejection::None)
++        return WebRequestListenerSelectionHaiku::All;
 +    return context.consumeBlockingWebRequestDeliveryHaiku(resource.resourceLoadID.toUInt64(), phase) ? WebRequestListenerSelectionHaiku::NonBlocking : WebRequestListenerSelectionHaiku::All;
 +}
 +#endif
@@ -262799,7 +263383,8 @@ index 0000000000000000000000000000000000000000..5fcbb2c60ba57bf6a905560433b5cf37
 +void WebExtensionContextProxy::resourceLoadDidCompleteWithError(WebExtensionTabIdentifier tab, WebExtensionWindowIdentifier window, const WebCore::ResourceResponse& response, const WebCore::ResourceError& error, const ResourceLoadInfo& resource, std::optional<WebCore::FrameIdentifier> mainFrameIdentifier)
 +{
 +#if USE(SUMMIT_EXTENSIONS)
-+    forgetBlockingWebRequestDeliveriesHaiku(resource.resourceLoadID.toUInt64());
++    if (resource.portRejection != ResourceLoadInfo::PortRejection::Direct)
++        forgetBlockingWebRequestDeliveriesHaiku(resource.resourceLoadID.toUInt64());
 +#endif
 +    if (!error.isNull()) {
 +        auto details = webExtensionWebRequestDetails(resource, tab, mainFrameIdentifier, webExtensionIsFirefoxPackageHaiku(manifest().get()));
@@ -272343,10 +272928,10 @@ index 0000000000000000000000000000000000000000..8632934ea2d621688b51df26a89089f2
 +#endif // ENABLE(WK_WEB_EXTENSIONS)
 diff --git a/Source/WebKit/WebProcess/Extensions/WebExtensionWebRequestFilter.cpp b/Source/WebKit/WebProcess/Extensions/WebExtensionWebRequestFilter.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..fd839271754364cd0cd348f3ed4dbbfa765b03d6
+index 0000000000000000000000000000000000000000..d6badb07d52f07f117b0a8ed9acbc2a827df01c4
 --- /dev/null
 +++ b/Source/WebKit/WebProcess/Extensions/WebExtensionWebRequestFilter.cpp
-@@ -0,0 +1,282 @@
+@@ -0,0 +1,288 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#include "config.h"
@@ -272460,7 +273045,13 @@ index 0000000000000000000000000000000000000000..fd839271754364cd0cd348f3ed4dbbfa
 +    auto parent = normalizedFrame(resource.parentFrameID);
 +    result->setDouble("frameId"_s, toWebAPI(frame));
 +    result->setDouble("parentFrameId"_s, toWebAPI(parent));
-+    result->setString("requestId"_s, makeString(resource.resourceLoadID.toUInt64()));
++#if USE(SUMMIT_EXTENSIONS)
++    // Refusals in the web process never have a NetworkProcess identifier.
++    if (resource.portRejection == ResourceLoadInfo::PortRejection::Direct)
++        result->setString("requestId"_s, makeString("restricted-port-"_s, resource.resourceLoadID.toUInt64()));
++    else
++#endif
++        result->setString("requestId"_s, makeString(resource.resourceLoadID.toUInt64()));
 +    result->setDouble("timeStamp"_s, floor(resource.eventTimestamp.secondsSinceEpoch().milliseconds()));
 +    result->setString("url"_s, resource.originalURL.string());
 +    result->setDouble("tabId"_s, toWebAPI(tab));
@@ -272917,10 +273508,22 @@ index 35624f0bb624ed0773b1932c34e2d727487fcf10..8234618c93c537077c74b89ad442cd1f
      CookiesAdded(String host, Vector<WebCore::Cookie> cookies);
      CookiesDeleted(String host, Vector<WebCore::Cookie> cookies);
 diff --git a/Source/WebKit/WebProcess/Network/WebLoaderStrategy.cpp b/Source/WebKit/WebProcess/Network/WebLoaderStrategy.cpp
-index 0addc07206a58350cd367088262515145ef5b78f..364c4b1e80ceec7733e233ecc40822828c5b75af 100644
+index 0addc07206a58350cd367088262515145ef5b78f..8bafc9273ca83934a602472cd7fec71d75eab636 100644
 --- a/Source/WebKit/WebProcess/Network/WebLoaderStrategy.cpp
 +++ b/Source/WebKit/WebProcess/Network/WebLoaderStrategy.cpp
-@@ -87,7 +87,7 @@
+@@ -26,6 +26,11 @@
+ #include "config.h"
+ #include "WebLoaderStrategy.h"
+ 
++#if ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
++#include "MessageSenderInlines.h"
++#include "NetworkResourceLoaderMessages.h"
++#endif
++
+ #include "HangDetectionDisabler.h"
+ #include "Logging.h"
+ #include "NetworkConnectionToWebProcessMessages.h"
+@@ -87,7 +92,7 @@
  #include <WebCore/QuickLook.h>
  #endif
  
@@ -272929,7 +273532,7 @@ index 0addc07206a58350cd367088262515145ef5b78f..364c4b1e80ceec7733e233ecc4082282
  #include "WebExtensionControllerProxy.h"
  #endif
  
-@@ -414,7 +414,7 @@ static void addParametersShared(const LocalFrame* frame, NetworkResourceLoadPara
+@@ -414,7 +419,7 @@ static void addParametersShared(const LocalFrame* frame, NetworkResourceLoadPara
          page->logMediaDiagnosticMessage(parameters.request.httpBody());
  
          if (RefPtr webPage = WebPage::fromCorePage(*page)) {
@@ -272938,6 +273541,49 @@ index 0addc07206a58350cd367088262515145ef5b78f..364c4b1e80ceec7733e233ecc4082282
              if (auto* extensionControllerProxy = webPage->webExtensionControllerProxy())
                  parameters.pageHasLoadedWebExtensions = extensionControllerProxy->hasLoadedContexts();
  #endif
+@@ -954,6 +959,27 @@ void WebLoaderStrategy::browsingContextRemoved(LocalFrame& frame)
+     networkProcessConnection->connection().send(Messages::NetworkConnectionToWebProcess::BrowsingContextRemoved(page->webPageProxyIdentifier(), page->identifier(), frame.frameID()), 0);
+ }
+ 
++#if ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
++void WebLoaderStrategy::didRejectRestrictedRedirect(ResourceLoaderIdentifier identifier)
++{
++    if (!m_webResourceLoaders.contains(identifier))
++        return;
++    if (RefPtr connection = WebProcess::singleton().existingNetworkProcessConnection())
++        connection->connection().send(Messages::NetworkResourceLoader::DidRejectRestrictedRedirect(), identifier.toUInt64());
++}
++
++void WebLoaderStrategy::didRejectRestrictedPort(LocalFrame& frame, const ResourceRequest& request, FetchOptions::Destination destination, bool creatingChildFrame)
++{
++    RefPtr webFrame = WebFrame::fromCoreFrame(frame);
++    RefPtr page = webFrame ? webFrame->page() : nullptr;
++    RefPtr controller = page ? page->webExtensionControllerProxy() : nullptr;
++    if (!controller || !controller->hasLoadedContexts())
++        return;
++    // The load was refused in WebCore. Only metadata goes to the UI process.
++    page->send(Messages::WebPageProxy::DidRejectRestrictedPort(frame.frameID(), request.url(), request.httpMethod(), request.requester(), destination, request.httpHeaderFields(), creatingChildFrame));
++}
++#endif
++
+ bool WebLoaderStrategy::addDeferredFetch(LocalFrame& frame, DeferredFetchIdentifier reservationIdentifier, const ResourceRequest& request, const ResourceLoaderOptions& options)
+ {
+     RefPtr webFrame = WebFrame::fromCoreFrame(frame);
+diff --git a/Source/WebKit/WebProcess/Network/WebLoaderStrategy.h b/Source/WebKit/WebProcess/Network/WebLoaderStrategy.h
+index 75460ad92b1c7548c47fd1fabbbdf4763e2eda87..9438101df8b92bad955c9b2d5d863bb876636358 100644
+--- a/Source/WebKit/WebProcess/Network/WebLoaderStrategy.h
++++ b/Source/WebKit/WebProcess/Network/WebLoaderStrategy.h
+@@ -61,6 +61,10 @@ public:
+     NODELETE void ref() const;
+     void deref() const;
+     
++#if ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
++    void didRejectRestrictedRedirect(WebCore::ResourceLoaderIdentifier) final;
++    void didRejectRestrictedPort(WebCore::LocalFrame&, const WebCore::ResourceRequest&, WebCore::FetchOptions::Destination, bool creatingChildFrame) final;
++#endif
+     void loadResource(WebCore::LocalFrame&, WebCore::CachedResource&, WebCore::ResourceRequest&&, const WebCore::ResourceLoaderOptions&, CompletionHandler<void(RefPtr<WebCore::SubresourceLoader>&&)>&&) final;
+     void loadResourceSynchronously(WebCore::FrameLoader&, WebCore::ResourceLoaderIdentifier, const WebCore::ResourceRequest&, WebCore::ClientCredentialPolicy, const WebCore::FetchOptions&, const WebCore::HTTPHeaderMap&, WebCore::ResourceError&, WebCore::ResourceResponse&, Vector<uint8_t>& data) final;
+     void pageLoadCompleted(WebCore::Page&) final;
 diff --git a/Source/WebKit/WebProcess/Network/WebSocketChannel.cpp b/Source/WebKit/WebProcess/Network/WebSocketChannel.cpp
 index 8b8f8e5768a94f2c3e403b82a4ce9a70acdb90b1..4966250b8e9a35d96b5de9f8e2448ccddf338aef 100644
 --- a/Source/WebKit/WebProcess/Network/WebSocketChannel.cpp

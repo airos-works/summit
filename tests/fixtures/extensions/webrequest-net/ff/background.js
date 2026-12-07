@@ -87,3 +87,23 @@ globalThis.invalidFilter = () => new Promise(resolve => {
   setTimeout(() => resolve('no error, status ' + f.status), 3000);
 });
 globalThis.byUrl = (part, event) => results.events.filter(e => e.url.includes(part) && (!event || e.event === event));
+
+globalThis.checkRestrictedPorts = () => {
+  if (!results.events.some(e => e.url.endsWith('/echo?restricted-port-control') && e.event === 'onCompleted'))
+    throw Error('control request is missing');
+  if (results.events.some(e => e.url.startsWith('http://127.0.0.1:1/restricted-port/') && !e.url.endsWith('/redirected')))
+    throw Error('a refused port produced an event');
+  const redirected = 'http://127.0.0.1:1/restricted-port/redirected';
+  const source = results.events.filter(e => e.url?.endsWith('/restricted-port-redirect'));
+  const target = results.events.filter(e => e.url === redirected);
+  const phasesAtSource = ['onBeforeRequest', 'onBeforeSendHeaders', 'onSendHeaders', 'onHeadersReceived', 'onBeforeRedirect'];
+  if (source.length !== phasesAtSource.length || source.some((e, i) => e.event !== phasesAtSource[i])
+      || source.at(-1).statusCode !== 302 || source.at(-1).redirectUrl !== redirected)
+    throw Error('wrong redirect events at the source');
+  if ([...source, ...target].some(e => e.requestId !== source[0].requestId))
+    throw Error('redirect changed the request ID');
+  if (target.length !== 2 || target[0].event !== 'onResponseStarted' || target[0].statusCode !== 0
+      || target[1].event !== 'onErrorOccurred' || target[1].error !== 'NS_ERROR_NET_ON_RECEIVING_FROM')
+    throw Error('wrong restricted redirect failure');
+  return 'passed';
+};

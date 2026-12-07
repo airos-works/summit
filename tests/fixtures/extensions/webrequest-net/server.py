@@ -42,9 +42,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         elif path == '/cached.js':
             self.send_body('window.cachedLoaded = (window.cachedLoaded || 0) + 1;', 'text/javascript',
                            headers=[('Cache-Control', 'max-age=3600')])
-        elif path == '/redirect':
+        elif path in ('/redirect', '/restricted-port-redirect'):
             self.send_response(302)
-            self.send_header('Location', '/page.html?redirected=1')
+            location = 'http://127.0.0.1:1/restricted-port/redirected' if path == '/restricted-port-redirect' else '/page.html?redirected=1'
+            self.send_header('Location', location)
             self.send_header('Content-Length', '0')
             self.end_headers()
         elif path == '/resp-headers':

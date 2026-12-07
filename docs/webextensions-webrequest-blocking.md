@@ -179,6 +179,15 @@ WebProcess (page)          NetworkProcess                      UIProcess        
   On the X399, a worker that listened only for response headers restarted
   after 45 seconds idle to receive the challenge. A separate extension
   without host access received no headers.
+* When WebCore refuses a direct HTTP or HTTPS request to a restricted port,
+  Chrome packages with host access receive `onBeforeRequest`,
+  `onBeforeSendHeaders`, `onSendHeaders`, and `onErrorOccurred` with
+  `net::ERR_UNSAFE_PORT`. Firefox packages receive no direct-request events.
+  For an HTTP redirect to a restricted port, both families see the redirect
+  response under the original request ID. Chrome then sees the same failure
+  sequence as a direct request. Firefox sees `onResponseStarted` with status
+  zero followed by `onErrorOccurred` with `NS_ERROR_NET_ON_RECEIVING_FROM`.
+  The port check still prevents a connection.
 * A redirect from a blocking listener is observed as in Chrome: `onBeforeRedirect`
   (internal `307`), then the new URL's `onBeforeRequest`…`onCompleted` under the
   same `requestId`.
