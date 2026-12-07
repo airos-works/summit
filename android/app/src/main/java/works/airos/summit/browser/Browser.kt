@@ -483,8 +483,8 @@ class Browser private constructor(private val appContext: Context) {
   }
 
   /** A new tab showing url (an extension's tabs.create); its page is made even when it is not selected. */
-  fun openTab(url: String, select: Boolean, openerCommand: String = "", extensionWindow: Long = 0L, focusWindow: Boolean = true): Tab {
-    val tab = newTab(url, select = select, openerCommand = openerCommand, extensionWindow = extensionWindow, focusWindow = focusWindow)
+  fun openTab(url: String, select: Boolean, openerCommand: String = "", extensionWindow: Long = 0L, focusWindow: Boolean = true, private: Boolean = false): Tab {
+    val tab = newTab(url, private = private, select = select, openerCommand = openerCommand, extensionWindow = extensionWindow, focusWindow = focusWindow)
     if (selected !== tab && tab.page == null && url.isNotEmpty()) createPage(tab)
     return tab
   }
@@ -980,9 +980,9 @@ class Browser private constructor(private val appContext: Context) {
 
   /** The tab's placeholder page (see Tab.placeholder), for a tab without a live page. */
   fun ensurePlaceholder(tab: Tab) {
-    if (tab.page != null || tab.placeholder != null || tab.private) return
+    if (tab.page != null || tab.placeholder != null || tab.tor) return
     extensions.preparePage("")
-    tab.placeholder = WebPage(contextFor(false))
+    tab.placeholder = WebPage(contextFor(tab.private))
   }
 
   private fun destroyPage(tab: Tab, keepState: Boolean) {

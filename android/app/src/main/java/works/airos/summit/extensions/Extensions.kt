@@ -109,9 +109,9 @@ class Extensions(private val context: Context, private val browser: Browser) {
     private val DOWNLOAD_CANCEL = fourCharCode("wxdc")
     private val PROXY_CHANGED = fourCharCode("wxpx")
     private const val STARTUP_LOADS_AT_ONCE = 4
-    // The app has one browser window. A tab windows.create({type: "popup"}) opened is a window of its own to
-    // extensions (Tab.extensionWindow), numbered from POPUP_WINDOWS.
+    // Regular and private tab lists have separate window IDs. Each popup has its own ID.
     const val WINDOW = 1L
+    private const val PRIVATE_WINDOW = 2L
     private const val POPUP_WINDOWS = 1000L
 
     var instance: Extensions? = null
@@ -147,8 +147,8 @@ class Extensions(private val context: Context, private val browser: Browser) {
   private val windowThemes = mutableStateMapOf<Long, ToolbarTheme>()
 
   fun themeFor(tab: Tab?): ToolbarTheme {
-    val window = tab?.extensionWindow?.takeIf { it != 0L } ?: WINDOW
-    return if (tab?.private == true) globalTheme else windowThemes[window] ?: globalTheme
+    val window = tab?.windowTarget ?: WINDOW
+    return if (tab?.tor == true) globalTheme else windowThemes[window] ?: globalTheme
   }
 
   var removalPrompt by mutableStateOf<RemovalPrompt?>(null)
@@ -579,18 +579,25 @@ class Extensions(private val context: Context, private val browser: Browser) {
 
   // ---------------------------------------------------------------- tabs and actions
 
-  /** The popup windows extensions were last told of (Tab.extensionWindow), so that closed ones are reported empty. */
+  /** Report a private window or popup as empty when its last tab closes. */
   private val reportedWindows = HashSet<Long>()
+
+  private val Tab.windowTarget: Long get() = when {
+    extensionWindow != 0L -> extensionWindow
+    private -> PRIVATE_WINDOW
+    else -> WINDOW
+  }
+
+  private var actionWindow = 0L
   /** Windows whose type and state extensions were told (setWindowProperties). */
   private val reportedWindowProperties = HashSet<Long>()
   private var nextPopupWindow = POPUP_WINDOWS
 
   /**
-   * Tells the engine which tabs the windows have (BWebKitContext::SetBrowserWindowTabs): the app's window, and a
-   * window for each tab windows.create({type: "popup"}) opened.
+   * Tells the engine which regular, private and popup window owns each tab.
    */
   fun syncTabs(moved: Tab? = null) {
-    windowThemes.keys.removeAll { id -> id != WINDOW && browser.tabs.none { it.extensionWindow == id } }
+    windowThemes.keys.removeAll { id -> id != WINDOW && browser.tabs.none { !it.tor && it.windowTarget == id } }
     if (!ready) return
     val windows = LinkedHashMap<Long, JSONArray>().apply { put(WINDOW, JSONArray()) }
     val active = HashMap<Long, Long>()
@@ -598,7 +605,7 @@ class Extensions(private val context: Context, private val browser: Browser) {
     var focused = WINDOW
     var movedWindow = 0L
     var movedPage = 0L
-    for (tab in browser.tabs.filter { !it.private }) {
+    for (tab in browser.tabs.filter { !it.tor }) {
       // Tabs without a live page are tabs too (Tab.placeholder).
       browser.ensurePlaceholder(tab)
       val id = pageIdOf(tab)
@@ -618,7 +625,7 @@ class Extensions(private val context: Context, private val browser: Browser) {
           call(JSONObject().put("op", "setTabPinned").put("page", id.toString()).put("pinned", tab.pinned))
         tab.reportedPinned = pinned
       }
-      val window = if (tab.extensionWindow != 0L) tab.extensionWindow else WINDOW
+      val window = tab.windowTarget
       windows.getOrPut(window) { JSONArray() }.put(id.toString())
       if (tab.highlighted) highlighted.getOrPut(window) { JSONArray() }.put(id.toString())
       if (tab === moved) {
@@ -632,7 +639,7 @@ class Extensions(private val context: Context, private val browser: Browser) {
         focused = window
       }
     }
-    // A popup window whose tab closed is reported without tabs: it is gone.
+    // An empty list tells the engine the window has closed.
     for (gone in reportedWindows - windows.keys) windows[gone] = JSONArray()
     for ((window, pages) in windows) {
       val movedPages = JSONArray()
@@ -642,13 +649,14 @@ class Extensions(private val context: Context, private val browser: Browser) {
       // BWebKitContext::SetBrowserWindowProperties: the app's window fills the screen; a sign-in popup is a popup.
       if (pages.length() > 0 && window !in reportedWindowProperties) {
         call(JSONObject().put("op", "setWindowProperties").put("window", window.toString())
-          .put("type", if (window == WINDOW) "normal" else "popup").put("state", if (window == WINDOW) "maximized" else "normal"))
+          .put("type", if (window < POPUP_WINDOWS) "normal" else "popup").put("state", if (window < POPUP_WINDOWS) "maximized" else "normal"))
         reportedWindowProperties.add(window)
       }
     }
     reportedWindowProperties.retainAll(windows.filter { it.value.length() > 0 }.keys)
     reportedWindows.clear()
     reportedWindows.addAll(windows.filter { it.key != WINDOW && it.value.length() > 0 }.keys)
+    if (actionWindow != selectedActionWindow()) refreshActions()
   }
 
   // ---------------------------------------------------------------- the stores
@@ -865,9 +873,16 @@ class Extensions(private val context: Context, private val browser: Browser) {
       .put("json", JSONObject().put("isOnToolbar", false).toString()))
   }
 
+  private fun selectedActionWindow(): Long = browser.selected?.takeUnless { it.tor }?.windowTarget ?: 0L
+
   fun refreshActions() {
     if (!ready) return
-    call(JSONObject().put("op", "actions").put("window", WINDOW.toString())) { reply ->
+    val window = selectedActionWindow()
+    if (actionWindow != window) actions.clear()
+    actionWindow = window
+    if (window == 0L) return
+    call(JSONObject().put("op", "actions").put("window", window.toString())) { reply ->
+      if (selectedActionWindow() != window) return@call
       actions.clear()
       val list = reply.objects("action")
       for (a in list) {
@@ -878,8 +893,9 @@ class Extensions(private val context: Context, private val browser: Browser) {
   }
 
   fun activate(action: Action) {
-    val page = browser.selected?.let { pageIdOf(it) } ?: 0
-    call(JSONObject().put("op", "activateAction").put("extension", action.extension).put("window", WINDOW.toString())
+    val tab = browser.selected?.takeUnless { it.tor } ?: return
+    val page = pageIdOf(tab)
+    call(JSONObject().put("op", "activateAction").put("extension", action.extension).put("window", tab.windowTarget.toString())
       .put("load", action.loadIdentifier.toString()).put("page", page.toString())) { }
   }
 
@@ -1621,21 +1637,28 @@ class Extensions(private val context: Context, private val browser: Browser) {
       if (data.isNotEmpty()) request.put("data", data)
       call(request)
     }
+    val privateAllowed = installed.any { it.identifier == fields.string("extension_identifier") && it.allowPrivateBrowsing }
+    fun accessible(tab: Tab) = !tab.tor && (!tab.private || privateAllowed)
     fun tabsNamed(field: String): List<Tab> {
       val ids = fields.optJSONArray("${field}_identifier")?.let { a -> (0 until a.length()).map { a.optString(it).toLongOrNull() ?: 0 } }
         ?: emptyList()
-      return browser.tabs.filter { pageIdOf(it) in ids }
+      return browser.tabs.filter { accessible(it) && pageIdOf(it) in ids }
     }
     val pageTabs = tabsNamed("page")
     when (fields.int("command")) {
       BrowserCodes.BROWSER_OPEN_TAB -> {
         val url = fields.string("url").let { if (it.isEmpty()) "" else SummitCore.resolve(it).url }
         val window = fields.windowNamed()
+        val target = browser.tabs.firstOrNull { it.windowTarget == window && accessible(it) }
+        if (window != 0L && window != WINDOW && target == null) {
+          respond("B_ENTRY_NOT_FOUND", error = "The window is unavailable.")
+          return
+        }
         val tab = browser.openTab(url, select = fields.bool("active", true),
-          extensionWindow = if (window == WINDOW) 0L else window, focusWindow = false)
+          extensionWindow = target?.extensionWindow ?: 0L, focusWindow = false, private = target?.private == true)
+        syncTabs()
         val created = pageIdOf(tab)
         respond("B_OK", if (created != 0L) listOf(created) else emptyList())
-        syncTabs()
       }
       BrowserCodes.BROWSER_CLOSE_TABS -> {
         pageTabs.forEach { browser.close(it, clearHighlightsOnActiveClose = fields.bool("clear_highlights_on_active_close")) }
@@ -1700,27 +1723,33 @@ class Extensions(private val context: Context, private val browser: Browser) {
         var select = fields.bool("focused", true)
         // A popup (identity.launchWebAuthFlow's sign-in page, windows.create({type: "popup"})) is one tab that
         // extensions see as a window of its own, which windows.remove closes.
+        val private = fields.bool("private")
+        if (private && !privateAllowed) {
+          respond("B_NOT_ALLOWED", error = "This extension cannot open private tabs.")
+          return
+        }
         val popup = fields.string("type") == "popup"
         val window = if (popup) nextPopupWindow++ else 0L
         val created = (if (popup) urls.take(1) else urls).ifEmpty { listOf("") }.map { url ->
-          browser.openTab(url, select, if (fields.bool("with_opener")) identifier else "", extensionWindow = window).also { select = false }
+          browser.openTab(url, select, if (fields.bool("with_opener")) identifier else "", extensionWindow = window, private = private).also { select = false }
         }
         syncTabs()
         respond("B_OK", created.map { pageIdOf(it) }.filter { it != 0L })
       }
       BrowserCodes.BROWSER_CLOSE_WINDOW -> {
         val window = fields.windowNamed()
-        val popupTabs = browser.tabs.filter { window != WINDOW && it.extensionWindow == window }
-        if (popupTabs.isEmpty()) respond("B_NOT_ALLOWED", error = "Extensions cannot close the last browser window.")
+        val windowTabs = browser.tabs.filter { window != WINDOW && it.windowTarget == window && accessible(it) }
+        if (windowTabs.isEmpty()) respond("B_NOT_ALLOWED", error = "Extensions cannot close the last browser window.")
         else {
-          popupTabs.forEach { browser.close(it) }
+          windowTabs.forEach { browser.close(it) }
           syncTabs()
           respond("B_OK")
         }
       }
       BrowserCodes.BROWSER_FOCUS_WINDOW -> {
         val window = fields.windowNamed()
-        browser.tabs.firstOrNull { window != WINDOW && it.extensionWindow == window }?.let { browser.select(it) }
+        val members = browser.tabs.filter { it.windowTarget == window && accessible(it) }
+        (members.firstOrNull { it.activeInWindow } ?: members.firstOrNull())?.let { browser.select(it) }
         syncTabs()
         respond("B_OK")
       }
@@ -1744,7 +1773,10 @@ class Extensions(private val context: Context, private val browser: Browser) {
         else {
           when (search.optString("disposition")) {
             "NEW_TAB", "NEW_WINDOW" -> browser.openTab(url, true)
-            else -> browser.go(url, pageTabs.firstOrNull() ?: browser.selected)
+            else -> {
+              val target = pageTabs.firstOrNull() ?: browser.selected?.takeIf(::accessible) ?: browser.tabs.firstOrNull(::accessible)
+              if (target != null) browser.go(url, target) else browser.openTab(url, true)
+            }
           }
           respond("B_OK", data = "null")
           syncTabs()
