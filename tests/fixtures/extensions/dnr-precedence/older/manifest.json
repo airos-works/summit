@@ -1,0 +1,20 @@
+{
+  "manifest_version": 3,
+  "version": "1.0",
+  "name": "Header combination older",
+  "permissions": [
+    "declarativeNetRequest"
+  ],
+  "host_permissions": [
+    "http://10.0.2.2/*"
+  ],
+  "declarative_net_request": {
+    "rule_resources": [
+      {
+        "id": "probe",
+        "enabled": true,
+        "path": "rules.json"
+      }
+    ]
+  }
+}

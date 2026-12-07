@@ -28726,6 +28726,20 @@ index d097530dea8a1333fae77f004f56af93f234cdbf..9c5659440115f578d95dafef64519ff2
      if (returnedException) {
          auto throwScope = DECLARE_THROW_SCOPE(vm);
          throwException(&lexicalGlobalObject, throwScope, returnedException);
+diff --git a/Source/WebCore/contentextensions/CompiledContentExtension.h b/Source/WebCore/contentextensions/CompiledContentExtension.h
+index f0b17b027bd8ac497a00f3fabc59d55fff098290..6267b60cc6ecd9d929a7b6bf985ebd5c4f91b60d 100644
+--- a/Source/WebCore/contentextensions/CompiledContentExtension.h
++++ b/Source/WebCore/contentextensions/CompiledContentExtension.h
+@@ -37,6 +37,9 @@ namespace WebCore::ContentExtensions {
+ class WEBCORE_EXPORT CompiledContentExtension : public ThreadSafeRefCounted<CompiledContentExtension> {
+ public:
+     virtual ~CompiledContentExtension();
++#if USE(SUMMIT)
++    virtual uint64_t extensionInstallationOrder() const { return 0; }
++#endif
+ 
+     virtual std::span<const uint8_t> urlFiltersBytecode() const = 0;
+     virtual std::span<const uint8_t> topURLFiltersBytecode() const = 0;
 diff --git a/Source/WebCore/contentextensions/ContentExtension.cpp b/Source/WebCore/contentextensions/ContentExtension.cpp
 index 369fb6f3979e2f42a0a84bb659f3c30789084568..9de37354280f224328d89e0d743c648907a69635 100644
 --- a/Source/WebCore/contentextensions/ContentExtension.cpp
@@ -28819,10 +28833,56 @@ index d67a6fa60d3b5aac3ea65a8ff06b1167c14bdcd0..3e5376ed1e978e8b288b11fe80774cb1
  
  } // namespace WebCore::ContentExtensions
 diff --git a/Source/WebCore/contentextensions/ContentExtensionActions.cpp b/Source/WebCore/contentextensions/ContentExtensionActions.cpp
-index ad6d576fd9deb9d13747ccec26ad115ff73d930b..ca83ebd1c7c0af9a4a883d4fac21ff2ebe99c929 100644
+index ad6d576fd9deb9d13747ccec26ad115ff73d930b..a7d6e3fc918ce2a2da21b3ccd06ced234b3391d3 100644
 --- a/Source/WebCore/contentextensions/ContentExtensionActions.cpp
 +++ b/Source/WebCore/contentextensions/ContentExtensionActions.cpp
-@@ -329,8 +329,15 @@ std::expected<RedirectAction, std::error_code> RedirectAction::parse(const JSON:
+@@ -169,6 +169,37 @@ size_t ModifyHeadersAction::serializedLength(std::span<const uint8_t> span)
+     return deserializeLength(span, 0);
+ }
+ 
++#if USE(SUMMIT)
++bool ModifyHeadersAction::ModifyHeaderInfo::shouldApply(AppliedHeaders& applied, const String& extension) const
++{
++    auto& header = WTF::switchOn(operation, [](const auto& item) -> const String& { return item.header; });
++    auto type = std::holds_alternative<AppendOperation>(operation) ? ModifyHeadersOperationType::Append
++        : std::holds_alternative<SetOperation>(operation) ? ModifyHeadersOperationType::Set : ModifyHeadersOperationType::Remove;
++    auto result = applied.add(header.convertToASCIILowercase(), FirstHeaderOperation { type, extension });
++    if (result.isNewEntry)
++        return true;
++    auto& first = result.iterator->value;
++    return type == ModifyHeadersOperationType::Append && (first.type == ModifyHeadersOperationType::Append
++        || (first.type == ModifyHeadersOperationType::Set && first.extension == extension));
++}
++
++void ModifyHeadersAction::applyToRequest(ResourceRequest& request, AppliedHeaders& applied, const String& extension)
++{
++    for (auto& info : requestHeaders) {
++        if (!info.shouldApply(applied, extension))
++            continue;
++        WTF::switchOn(info.operation, [&](const ModifyHeaderInfo::AppendOperation& operation) {
++            auto existing = request.httpHeaderField(operation.header);
++            auto separator = equalLettersIgnoringASCIICase(operation.header, "cookie"_s) ? "; "_s : ", "_s;
++            request.setHTTPHeaderField(operation.header, existing.isEmpty() ? operation.value : makeString(existing, separator, operation.value));
++        }, [&](const ModifyHeaderInfo::SetOperation& operation) {
++            request.setHTTPHeaderField(operation.header, operation.value);
++        }, [&](const ModifyHeaderInfo::RemoveOperation& operation) {
++            request.removeHTTPHeaderField(operation.header);
++        });
++    }
++}
++#else
+ void ModifyHeadersAction::applyToRequest(ResourceRequest& request, HashMap<String, ModifyHeadersAction::ModifyHeadersOperationType>& headerNameToFirstOperationApplied)
+ {
+     for (auto& info : requestHeaders)
+@@ -204,6 +235,7 @@ void ModifyHeadersAction::ModifyHeaderInfo::applyToRequest(ResourceRequest& requ
+         headerNameToFirstOperationApplied.add(operation.header, ModifyHeadersAction::ModifyHeadersOperationType::Remove);
+     }), operation);
+ }
++#endif
+ 
+ auto ModifyHeadersAction::ModifyHeaderInfo::parse(const JSON::Value& infoValue) -> std::expected<ModifyHeaderInfo, std::error_code>
+ {
+@@ -329,8 +361,15 @@ std::expected<RedirectAction, std::error_code> RedirectAction::parse(const JSON:
          return RedirectAction { ExtensionPathAction { WTF::move(extensionPath) }, priority };
      }
  
@@ -28839,6 +28899,49 @@ index ad6d576fd9deb9d13747ccec26ad115ff73d930b..ca83ebd1c7c0af9a4a883d4fac21ff2e
  
      if (auto transform = redirect->getObject("transform"_s)) {
          auto parsedTransform = URLTransformAction::parse(*transform);
+diff --git a/Source/WebCore/contentextensions/ContentExtensionActions.h b/Source/WebCore/contentextensions/ContentExtensionActions.h
+index 792e41defc5e401d24fe331c4b0e8353c2ad3aae..393e3999d52cbac10caae6687cdd7d701015f219 100644
+--- a/Source/WebCore/contentextensions/ContentExtensionActions.h
++++ b/Source/WebCore/contentextensions/ContentExtensionActions.h
+@@ -73,6 +73,14 @@ struct MakeHTTPSAction : public ActionWithoutMetadata<MakeHTTPSAction> { };
+ struct WEBCORE_EXPORT ModifyHeadersAction {
+     enum class ModifyHeadersOperationType { Unknown, Append, Set, Remove };
+ 
++#if USE(SUMMIT)
++    struct FirstHeaderOperation {
++        ModifyHeadersOperationType type;
++        String extension;
++    };
++    using AppliedHeaders = HashMap<String, FirstHeaderOperation>;
++#endif
++
+     struct ModifyHeaderInfo {
+         struct AppendOperation {
+             String header;
+@@ -107,7 +115,11 @@ struct WEBCORE_EXPORT ModifyHeadersAction {
+         void serialize(Vector<uint8_t>&) const;
+         static ModifyHeaderInfo deserialize(std::span<const uint8_t>);
+         NODELETE static size_t serializedLength(std::span<const uint8_t>);
++#if USE(SUMMIT)
++        bool shouldApply(AppliedHeaders&, const String& extension) const;
++#else
+         void applyToRequest(ResourceRequest&, HashMap<String, ModifyHeadersOperationType>&);
++#endif
+     };
+ 
+     enum class HashTableType : uint8_t { Empty, Deleted, Full } hashTableType;
+@@ -136,7 +148,11 @@ struct WEBCORE_EXPORT ModifyHeadersAction {
+     void serialize(Vector<uint8_t>&) const;
+     static ModifyHeadersAction deserialize(std::span<const uint8_t>);
+     NODELETE static size_t serializedLength(std::span<const uint8_t>);
++#if USE(SUMMIT)
++    void applyToRequest(ResourceRequest&, AppliedHeaders&, const String& extension);
++#else
+     void applyToRequest(ResourceRequest&, HashMap<String, ModifyHeadersOperationType>&);
++#endif
+ };
+ 
+ struct WEBCORE_EXPORT RedirectAction {
 diff --git a/Source/WebCore/contentextensions/ContentExtensionCompiler.cpp b/Source/WebCore/contentextensions/ContentExtensionCompiler.cpp
 index 0d65e0d5e9730706c721966600843b3360331b3a..014f10461dcff444b0dd34bc632304790db3da51 100644
 --- a/Source/WebCore/contentextensions/ContentExtensionCompiler.cpp
@@ -29480,7 +29583,7 @@ index 0000000000000000000000000000000000000000..12641e83ea983c3afe92391dc67306ad
 +
 +#endif
 diff --git a/Source/WebCore/contentextensions/ContentExtensionsBackend.cpp b/Source/WebCore/contentextensions/ContentExtensionsBackend.cpp
-index e5b182856ab69c485480f25267775c66ce4978a4..7fc17dc708cfb2574893e5fe9dc05fce62e0a96d 100644
+index e5b182856ab69c485480f25267775c66ce4978a4..9461f99c94eeb0431802e76ee9497a9ef030960b 100644
 --- a/Source/WebCore/contentextensions/ContentExtensionsBackend.cpp
 +++ b/Source/WebCore/contentextensions/ContentExtensionsBackend.cpp
 @@ -49,6 +49,16 @@
@@ -29762,7 +29865,20 @@ index e5b182856ab69c485480f25267775c66ce4978a4..7fc17dc708cfb2574893e5fe9dc05fce
              WTF::switchOn(action.data(), [&](const BlockLoadAction&) {
                  if (results.summary.redirected)
                      return;
-@@ -366,9 +553,33 @@ ContentRuleListResults ContentExtensionsBackend::processContentRuleListsForLoad(
+@@ -309,7 +496,12 @@ ContentRuleListResults ContentExtensionsBackend::processContentRuleListsForLoad(
+             }, [&] (const ModifyHeadersAction& action) {
+                 if (initiatingDocumentLoader.allowsActiveContentRuleListActionsForURL(contentRuleListIdentifier, url)) {
+                     result.modifiedHeaders = true;
++#if USE(SUMMIT)
++                    auto order = m_contentExtensions.get(contentRuleListIdentifier)->compiledExtension().extensionInstallationOrder();
++                    results.summary.modifyHeadersActions.append({ order, contentRuleListIdentifier, action });
++#else
+                     results.summary.modifyHeadersActions.append(action);
++#endif
+                 }
+             }, [&] (const RedirectAction& redirectAction) {
+                 auto extensionBaseURL = m_contentExtensions.get(contentRuleListIdentifier)->extensionBaseURL();
+@@ -366,9 +558,33 @@ ContentRuleListResults ContentExtensionsBackend::processContentRuleListsForLoad(
              }
          }
  
@@ -29796,7 +29912,7 @@ index e5b182856ab69c485480f25267775c66ce4978a4..7fc17dc708cfb2574893e5fe9dc05fce
      if (currentDocument) {
          if (results.summary.madeHTTPS) {
              ASSERT(url.protocolIs("http"_s) || url.protocolIs("ws"_s));
-@@ -480,6 +691,11 @@ void applyResultsToRequestIfCrossOriginRedirect(ContentRuleListResults&& results
+@@ -480,6 +696,11 @@ void applyResultsToRequestIfCrossOriginRedirect(ContentRuleListResults&& results
  
  void applyResultsToRequest(ContentRuleListResults&& results, Page* page, ResourceRequest& request, const URL& redirectURL)
  {
@@ -29808,7 +29924,34 @@ index e5b182856ab69c485480f25267775c66ce4978a4..7fc17dc708cfb2574893e5fe9dc05fce
      if (results.summary.blockedCookies)
          request.setAllowCookies(false);
  
-@@ -504,7 +720,11 @@ void applyResultsToRequest(ContentRuleListResults&& results, Page* page, Resourc
+@@ -488,11 +709,24 @@ void applyResultsToRequest(ContentRuleListResults&& results, Page* page, Resourc
+         request.upgradeInsecureRequest();
+     }
+ 
+-    std::ranges::sort(results.summary.modifyHeadersActions, std::ranges::greater { }, &ModifyHeadersAction::priority);
+-
++#if USE(SUMMIT)
++    ModifyHeadersAction::AppliedHeaders appliedHeaders;
++    // The newest extension acts first. Rule priority orders one extension's changes.
++    std::ranges::stable_sort(results.summary.modifyHeadersActions, [](const auto& a, const auto& b) {
++        if (a.installationOrder != b.installationOrder)
++            return a.installationOrder > b.installationOrder;
++        if (a.identifier != b.identifier)
++            return codePointCompareLessThan(a.identifier, b.identifier);
++        return a.action.priority > b.action.priority;
++    });
++    for (auto& entry : results.summary.modifyHeadersActions)
++        entry.action.applyToRequest(request, appliedHeaders, entry.identifier);
++#else
+     HashMap<String, ModifyHeadersAction::ModifyHeadersOperationType> headerNameToFirstOperationApplied;
++    std::ranges::sort(results.summary.modifyHeadersActions, std::ranges::greater { }, &ModifyHeadersAction::priority);
+     for (auto& action : results.summary.modifyHeadersActions)
+         action.applyToRequest(request, headerNameToFirstOperationApplied);
++#endif
+ 
+     if (redirectURL.isEmpty()) {
+         for (auto& pair : results.summary.redirectActions)
+@@ -504,7 +738,11 @@ void applyResultsToRequest(ContentRuleListResults&& results, Page* page, Resourc
          results.results.removeAllMatching([](const auto& pair) {
              return !pair.second.shouldNotifyApplication();
          });
@@ -29833,6 +29976,27 @@ index b66113625c6205f1df68dad1b4e85b963ebb501f..b032bd291b9ab654327077b02d3272f2
      enum class MainFrameContext : bool { No, Yes };
      WEBCORE_EXPORT ContentRuleListResults processContentRuleListsForPingLoad(const URL&, const URL& mainDocumentURL, const URL& frameURL, const String& httpMethod, MainFrameContext = MainFrameContext::No);
      WEBCORE_EXPORT bool shouldBlockLoad(const ResourceLoadInfo&) const;
+diff --git a/Source/WebCore/contentextensions/ContentRuleListResults.h b/Source/WebCore/contentextensions/ContentRuleListResults.h
+index dcc939bd5573613c47e142db2978577d8c612680..6f885c137b70b24bcb1e7beca1164ed53de0d88d 100644
+--- a/Source/WebCore/contentextensions/ContentRuleListResults.h
++++ b/Source/WebCore/contentextensions/ContentRuleListResults.h
+@@ -61,7 +61,16 @@ struct ContentRuleListResults {
+         bool hasNotifications { false };
+         bool redirected { false };
+         // Remaining fields currently aren't serialized as they aren't required by _WKContentRuleListAction
++#if USE(SUMMIT)
++        struct HeaderAction {
++            uint64_t installationOrder;
++            String identifier;
++            ContentExtensions::ModifyHeadersAction action;
++        };
++        Vector<HeaderAction> modifyHeadersActions;
++#else
+         Vector<ContentExtensions::ModifyHeadersAction> modifyHeadersActions { };
++#endif
+         Vector<std::pair<ContentExtensions::RedirectAction, URL>> redirectActions { };
+     };
+ 
 diff --git a/Source/WebCore/contentextensions/SummitContentBlocker.cpp b/Source/WebCore/contentextensions/SummitContentBlocker.cpp
 new file mode 100644
 index 0000000000000000000000000000000000000000..2e9e09824d2fa19d9a09c2a8617e848bbb7c3514
@@ -133261,7 +133425,7 @@ index b279f06b03f46f79149ff2978d3f09681f91098a..2a270ba30e3ad6fce18586f9b50f2b2b
  
      LOADER_RELEASE_LOG("sendResultForCacheEntry:");
 diff --git a/Source/WebKit/NetworkProcess/NetworkResourceLoader.h b/Source/WebKit/NetworkProcess/NetworkResourceLoader.h
-index 887d43d4c8830c8916362bec720100368dd1a991..367de03e41181218bc263c630c2361424e837090 100644
+index 887d43d4c8830c8916362bec720100368dd1a991..bef0c79d807a17d26dedf59ca9d3950630fabdff 100644
 --- a/Source/WebKit/NetworkProcess/NetworkResourceLoader.h
 +++ b/Source/WebKit/NetworkProcess/NetworkResourceLoader.h
 @@ -35,6 +35,16 @@
@@ -133330,7 +133494,7 @@ index 887d43d4c8830c8916362bec720100368dd1a991..367de03e41181218bc263c630c236142
 +    bool shouldApplyDeclarativeNetRequestHaiku() const;
 +    // declarativeNetRequest modifyHeaders rules of the extensions (not
 +    // Summit's own lists), newest extension first, then by rule priority.
-+    Vector<WebCore::ContentExtensions::ModifyHeadersAction> declarativeNetRequestModifyHeadersHaiku(const WebCore::ContentExtensions::ContentExtensionsBackend&, const WebCore::ResourceRequest&) const;
++    Vector<std::pair<String, WebCore::ContentExtensions::ModifyHeadersAction>> declarativeNetRequestModifyHeadersHaiku(const WebCore::ContentExtensions::ContentExtensionsBackend&, const WebCore::ResourceRequest&) const;
 +    void applyDeclarativeNetRequestResponseHeadersHaiku(const WebCore::ContentExtensions::ContentExtensionsBackend&, WebCore::ResourceResponse&) const;
 +    void continueBeforeSendHeadersWebRequestHaiku(const WebCore::ContentExtensions::ContentExtensionsBackend*, WebCore::ResourceRequest&&, Function<void(WebCore::ResourceRequest&&)>&& proceed, Function<void()>&& abandon);
 +    void applyWebRequestCookieHeaderHaiku(WebCore::ResourceRequest&);
@@ -133382,10 +133546,10 @@ index 887d43d4c8830c8916362bec720100368dd1a991..367de03e41181218bc263c630c236142
      bool m_shouldRestartLoad { false };
 diff --git a/Source/WebKit/NetworkProcess/NetworkResourceLoaderHaiku.cpp b/Source/WebKit/NetworkProcess/NetworkResourceLoaderHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..a9f7e447b6196383ec3ce2e03d4c4832909438d6
+index 0000000000000000000000000000000000000000..946467899244c474c799b24fb0d976510daa4cb6
 --- /dev/null
 +++ b/Source/WebKit/NetworkProcess/NetworkResourceLoaderHaiku.cpp
-@@ -0,0 +1,458 @@
+@@ -0,0 +1,444 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +// Summit's network-process side of the extension APIs beyond blocking
 +// webRequest (NetworkResourceLoader.cpp): Firefox's StreamFilter (#383),
@@ -133542,9 +133706,9 @@ index 0000000000000000000000000000000000000000..a9f7e447b6196383ec3ce2e03d4c4832
 +}
 +#endif
 +
-+Vector<ContentExtensions::ModifyHeadersAction> NetworkResourceLoader::declarativeNetRequestModifyHeadersHaiku(const ContentExtensions::ContentExtensionsBackend& backend, const ResourceRequest& request) const
++Vector<std::pair<String, ContentExtensions::ModifyHeadersAction>> NetworkResourceLoader::declarativeNetRequestModifyHeadersHaiku(const ContentExtensions::ContentExtensionsBackend& backend, const ResourceRequest& request) const
 +{
-+    Vector<ContentExtensions::ModifyHeadersAction> result;
++    Vector<std::pair<String, ContentExtensions::ModifyHeadersAction>> result;
 +#if ENABLE(CONTENT_EXTENSIONS)
 +    auto type = contentRuleListResourceTypeHaiku(m_parameters, originalRequest().requester());
 +    bool isDocument = type.containsAny({ ContentExtensions::ResourceType::TopDocument, ContentExtensions::ResourceType::ChildDocument });
@@ -133579,7 +133743,8 @@ index 0000000000000000000000000000000000000000..a9f7e447b6196383ec3ce2e03d4c4832
 +                listActions.append(*modify);
 +        }
 +        std::ranges::stable_sort(listActions, std::ranges::greater { }, &ContentExtensions::ModifyHeadersAction::priority);
-+        result.appendVector(WTF::move(listActions));
++        for (auto& action : listActions)
++            result.append({ list.contentRuleListIdentifier, WTF::move(action) });
 +    }
 +#else
 +    UNUSED_PARAM(backend);
@@ -133589,36 +133754,21 @@ index 0000000000000000000000000000000000000000..a9f7e447b6196383ec3ce2e03d4c4832
 +}
 +
 +#if ENABLE(CONTENT_EXTENSIONS)
-+using HeaderOperationType = ContentExtensions::ModifyHeadersAction::ModifyHeadersOperationType;
++using AppliedHeaders = ContentExtensions::ModifyHeadersAction::AppliedHeaders;
 +using ModifyHeaderInfo = ContentExtensions::ModifyHeadersAction::ModifyHeaderInfo;
 +
-+// Chrome's rules: the first operation on a header decides; a later append
-+// adds to an earlier set or append, nothing follows a remove or a set. Names
-+// are compared without case. Returns the value (null when removed).
 +template<typename Get, typename Set, typename Add, typename Remove>
-+static void applyHeaderOperationHaiku(const ModifyHeaderInfo& info, HashMap<String, HeaderOperationType>& applied, Get&& get, Set&& set, Add&& add, Remove&& remove)
++static void applyHeaderOperationHaiku(const ModifyHeaderInfo& info, AppliedHeaders& applied, const String& extension, Get&& get, Set&& set, Add&& add, Remove&& remove)
 +{
-+    WTF::visit(WTF::makeVisitor([&](const ModifyHeaderInfo::AppendOperation& operation) {
-+        auto key = operation.header.convertToASCIILowercase();
-+        auto previous = applied.get(key);
-+        if (previous == HeaderOperationType::Remove || previous == HeaderOperationType::Set)
-+            return;
++    if (!info.shouldApply(applied, extension))
++        return;
++    WTF::switchOn(info.operation, [&](const ModifyHeaderInfo::AppendOperation& operation) {
 +        add(operation.header, operation.value, get(operation.header));
-+        if (previous == HeaderOperationType::Unknown)
-+            applied.add(key, HeaderOperationType::Append);
 +    }, [&](const ModifyHeaderInfo::SetOperation& operation) {
-+        auto key = operation.header.convertToASCIILowercase();
-+        if (applied.contains(key))
-+            return;
 +        set(operation.header, operation.value);
-+        applied.add(key, HeaderOperationType::Set);
 +    }, [&](const ModifyHeaderInfo::RemoveOperation& operation) {
-+        auto key = operation.header.convertToASCIILowercase();
-+        if (applied.contains(key))
-+            return;
 +        remove(operation.header);
-+        applied.add(key, HeaderOperationType::Remove);
-+    }), info.operation);
++    });
 +}
 +#endif
 +
@@ -133629,10 +133779,10 @@ index 0000000000000000000000000000000000000000..a9f7e447b6196383ec3ce2e03d4c4832
 +    auto actions = declarativeNetRequestModifyHeadersHaiku(backend, request);
 +    bool changed = false;
 +    auto originalContentType = response.httpHeaderField(HTTPHeaderName::ContentType);
-+    HashMap<String, HeaderOperationType> applied;
-+    for (auto& action : actions) {
++    AppliedHeaders applied;
++    for (auto& [extension, action] : actions) {
 +        for (auto& info : action.responseHeaders) {
-+            applyHeaderOperationHaiku(info, applied, [&](const String& name) {
++            applyHeaderOperationHaiku(info, applied, extension, [&](const String& name) {
 +                return response.httpHeaderField(name);
 +            }, [&](const String& name, const String& value) {
 +                response.setHTTPHeaderField(name, value);
@@ -133690,14 +133840,14 @@ index 0000000000000000000000000000000000000000..a9f7e447b6196383ec3ce2e03d4c4832
 +        return;
 +    // A Cookie header the WebProcess' rule engine set stands for the jar's.
 +    request.removeHTTPHeaderField(HTTPHeaderName::Cookie);
-+    Vector<ModifyHeaderInfo> cookieOperations;
++    Vector<std::pair<String, ModifyHeaderInfo>> cookieOperations;
 +#if ENABLE(CONTENT_EXTENSIONS)
 +    if (backend) {
-+        for (auto& action : declarativeNetRequestModifyHeadersHaiku(*backend, request)) {
++        for (auto& [extension, action] : declarativeNetRequestModifyHeadersHaiku(*backend, request)) {
 +            for (auto& info : action.requestHeaders) {
 +                auto* name = WTF::switchOn(info.operation, [](auto& operation) { return &operation.header; });
 +                if (equalLettersIgnoringASCIICase(*name, "cookie"_s))
-+                    cookieOperations.append(info);
++                    cookieOperations.append({ extension, info });
 +            }
 +        }
 +    }
@@ -133715,10 +133865,10 @@ index 0000000000000000000000000000000000000000..a9f7e447b6196383ec3ce2e03d4c4832
 +    String cookie = m_webRequestJarCookieHaiku;
 +#if ENABLE(CONTENT_EXTENSIONS)
 +    {
-+        HashMap<String, HeaderOperationType> applied;
-+        for (auto& info : cookieOperations) {
++        AppliedHeaders applied;
++        for (auto& [extension, info] : cookieOperations) {
 +            {
-+                applyHeaderOperationHaiku(info, applied, [&](const String&) {
++                applyHeaderOperationHaiku(info, applied, extension, [&](const String&) {
 +                    return cookie;
 +                }, [&](const String&, const String& value) {
 +                    cookie = value;
@@ -153927,8 +154077,91 @@ index 890f42a669ecff3e7dfcfcd0cff1184e03f5d289..90a8b7d5cb89edf398489f5a70eb7025
 +    String extraDetailsJSON;
 +#endif
  };
+diff --git a/Source/WebKit/Shared/WebCompiledContentRuleList.h b/Source/WebKit/Shared/WebCompiledContentRuleList.h
+index facab49e4dc5c5611b85957b32d0f0f0548ed957..b5bf3ff566e3b20e89fca840fa5882193d125e3b 100644
+--- a/Source/WebKit/Shared/WebCompiledContentRuleList.h
++++ b/Source/WebKit/Shared/WebCompiledContentRuleList.h
+@@ -38,6 +38,10 @@ public:
+     static RefPtr<WebCompiledContentRuleList> create(WebCompiledContentRuleListData&&);
+     virtual ~WebCompiledContentRuleList();
+ 
++#if USE(SUMMIT)
++    uint64_t extensionInstallationOrder() const final { return m_data.extensionInstallationOrder; }
++    void setExtensionInstallationOrder(uint64_t order) { m_data.extensionInstallationOrder = order; }
++#endif
+     const WebCompiledContentRuleListData& data() const LIFETIME_BOUND { return m_data; }
+ 
+ private:
+diff --git a/Source/WebKit/Shared/WebCompiledContentRuleListData.cpp b/Source/WebKit/Shared/WebCompiledContentRuleListData.cpp
+index 2ab815fe656653bc063cbe15549cde887358c149..edd9593ae9aab1b8934d0d69ae1709d47a64a117 100644
+--- a/Source/WebKit/Shared/WebCompiledContentRuleListData.cpp
++++ b/Source/WebKit/Shared/WebCompiledContentRuleListData.cpp
+@@ -42,7 +42,11 @@ std::optional<WebCore::SharedMemoryHandle> WebCompiledContentRuleListData::creat
+     return Ref { *data }->createHandle(protection);
+ }
+ 
+-WebCompiledContentRuleListData::WebCompiledContentRuleListData(String&& identifier, std::optional<WebCore::SharedMemoryHandle>&& dataHandle, uint64_t actionsOffset, uint64_t actionsSize, uint64_t urlFiltersBytecodeOffset, uint64_t urlFiltersBytecodeSize, uint64_t topURLFiltersBytecodeOffset, uint64_t topURLFiltersBytecodeSize, uint64_t frameURLFiltersBytecodeOffset, uint64_t frameURLFiltersBytecodeSize)
++WebCompiledContentRuleListData::WebCompiledContentRuleListData(String&& identifier, std::optional<WebCore::SharedMemoryHandle>&& dataHandle, uint64_t actionsOffset, uint64_t actionsSize, uint64_t urlFiltersBytecodeOffset, uint64_t urlFiltersBytecodeSize, uint64_t topURLFiltersBytecodeOffset, uint64_t topURLFiltersBytecodeSize, uint64_t frameURLFiltersBytecodeOffset, uint64_t frameURLFiltersBytecodeSize
++#if USE(SUMMIT)
++        , uint64_t installationOrder
++#endif
++    )
+     : identifier(WTF::move(identifier))
+     , data(dataHandle ? WebCore::SharedMemory::map(WTF::move(*dataHandle), WebCore::SharedMemory::Protection::ReadOnly) : nullptr)
+     , actionsOffset(actionsOffset)
+@@ -53,6 +57,9 @@ WebCompiledContentRuleListData::WebCompiledContentRuleListData(String&& identifi
+     , topURLFiltersBytecodeSize(topURLFiltersBytecodeSize)
+     , frameURLFiltersBytecodeOffset(frameURLFiltersBytecodeOffset)
+     , frameURLFiltersBytecodeSize(frameURLFiltersBytecodeSize)
++#if USE(SUMMIT)
++    , extensionInstallationOrder(installationOrder)
++#endif
+ {
+     if (data) {
+         if (data->size() < ruleListDataSize(actionsOffset, actionsSize)
+diff --git a/Source/WebKit/Shared/WebCompiledContentRuleListData.h b/Source/WebKit/Shared/WebCompiledContentRuleListData.h
+index 24d87df72a5135c1ec4164efda92b77143209161..5bc2aadfc881f53452824bbd33596cbc4dff8866 100644
+--- a/Source/WebKit/Shared/WebCompiledContentRuleListData.h
++++ b/Source/WebKit/Shared/WebCompiledContentRuleListData.h
+@@ -49,7 +49,11 @@ public:
+     {
+     }
+ 
+-    WebCompiledContentRuleListData(String&& identifier, std::optional<WebCore::SharedMemoryHandle>&& data, uint64_t actionsOffset, uint64_t actionsSize, uint64_t urlFiltersBytecodeOffset, uint64_t urlFiltersBytecodeSize, uint64_t topURLFiltersBytecodeOffset, uint64_t topURLFiltersBytecodeSize, uint64_t frameURLFiltersBytecodeOffset, uint64_t frameURLFiltersBytecodeSize);
++    WebCompiledContentRuleListData(String&& identifier, std::optional<WebCore::SharedMemoryHandle>&& data, uint64_t actionsOffset, uint64_t actionsSize, uint64_t urlFiltersBytecodeOffset, uint64_t urlFiltersBytecodeSize, uint64_t topURLFiltersBytecodeOffset, uint64_t topURLFiltersBytecodeSize, uint64_t frameURLFiltersBytecodeOffset, uint64_t frameURLFiltersBytecodeSize
++#if USE(SUMMIT)
++        , uint64_t installationOrder
++#endif
++    );
+ 
+     std::optional<WebCore::SharedMemoryHandle> createDataHandle(WebCore::SharedMemory::Protection = WebCore::SharedMemory::Protection::ReadOnly) const;
+ 
+@@ -63,6 +67,9 @@ public:
+     uint64_t topURLFiltersBytecodeSize { 0 };
+     uint64_t frameURLFiltersBytecodeOffset { 0 };
+     uint64_t frameURLFiltersBytecodeSize { 0 };
++#if USE(SUMMIT)
++    uint64_t extensionInstallationOrder { 0 };
++#endif
+ };
+ 
+ }
+diff --git a/Source/WebKit/Shared/WebCompiledContentRuleListData.serialization.in b/Source/WebKit/Shared/WebCompiledContentRuleListData.serialization.in
+index 458bdcc798c548f6bfa6e836e3ffae9dbdde0982..6292490b603b6e747f1460d6beff2e7e13de250d 100644
+--- a/Source/WebKit/Shared/WebCompiledContentRuleListData.serialization.in
++++ b/Source/WebKit/Shared/WebCompiledContentRuleListData.serialization.in
+@@ -33,6 +33,9 @@
+     uint64_t topURLFiltersBytecodeSize;
+     uint64_t frameURLFiltersBytecodeOffset;
+     uint64_t frameURLFiltersBytecodeSize;
++#if USE(SUMMIT)
++    uint64_t extensionInstallationOrder;
++#endif
+ };
+ 
+ #endif // ENABLE(CONTENT_EXTENSIONS)
 diff --git a/Source/WebKit/Shared/WebCoreArgumentCoders.serialization.in b/Source/WebKit/Shared/WebCoreArgumentCoders.serialization.in
-index 211e5b9321956c771c9367fbf47c6fbb6fc1ff65..cf4291671ba251366838b7bd571dbfa904d44d7d 100644
+index 211e5b9321956c771c9367fbf47c6fbb6fc1ff65..f42738837518b43cd4a90cc5731953b16cee9245 100644
 --- a/Source/WebKit/Shared/WebCoreArgumentCoders.serialization.in
 +++ b/Source/WebKit/Shared/WebCoreArgumentCoders.serialization.in
 @@ -1780,7 +1780,7 @@ header: <wtf/MachSendRight.h>
@@ -153965,7 +154198,19 @@ index 211e5b9321956c771c9367fbf47c6fbb6fc1ff65..cf4291671ba251366838b7bd571dbfa9
      HolePunch,
      MediaFoundation,
      MockMSE,
-@@ -6942,7 +6950,11 @@ using WebCore::GlyphBufferGlyph = CGGlyph
+@@ -4112,7 +4120,11 @@ enum class WebCore::PlatformVideoChromaLocation : uint8_t {
+     bool blockedCookies;
+     bool hasNotifications;
+     bool redirected;
++#if USE(SUMMIT)
++    [NotSerialized] Vector<WebCore::ContentRuleListResults::Summary::HeaderAction> modifyHeadersActions;
++#else
+     [NotSerialized] Vector<WebCore::ContentExtensions::ModifyHeadersAction> modifyHeadersActions;
++#endif
+     [NotSerialized] Vector<std::pair<WebCore::ContentExtensions::RedirectAction, URL>> redirectActions;
+ };
+ 
+@@ -6942,7 +6954,11 @@ using WebCore::GlyphBufferGlyph = CGGlyph
  #else
  using WebCore::GlyphBufferGlyph = WebCore::Glyph
  #endif
@@ -153977,7 +154222,7 @@ index 211e5b9321956c771c9367fbf47c6fbb6fc1ff65..cf4291671ba251366838b7bd571dbfa9
  
  enum class WebCore::ContentExtensionDefaultEnablement : bool
  using WebCore::ContentExtensionEnablement = std::pair<WebCore::ContentExtensionDefaultEnablement, HashSet<String>>;
-@@ -7052,11 +7064,17 @@ struct WebCore::OwnerPermissionsPolicyData {
+@@ -7052,11 +7068,17 @@ struct WebCore::OwnerPermissionsPolicyData {
      SyncXHR,
      Fullscreen,
      WebShare,
@@ -153995,7 +154240,7 @@ index 211e5b9321956c771c9367fbf47c6fbb6fc1ff65..cf4291671ba251366838b7bd571dbfa9
  #if ENABLE(WEB_AUTHN)
      PublickeyCredentialsGetRule,
      DigitalCredentialsGetRule,
-@@ -7074,7 +7092,9 @@ struct WebCore::OwnerPermissionsPolicyData {
+@@ -7074,7 +7096,9 @@ struct WebCore::OwnerPermissionsPolicyData {
  
  class WebCore::PermissionsPolicy {
      WebCore::PermissionsPolicy::InheritedPolicy inheritedPolicy()
@@ -156436,6 +156681,38 @@ index 0000000000000000000000000000000000000000..3e7bde6bd26df50cbea6c365ffcd8de3
 +        "${_summitForwardingDir}"
 +    )
 +endif ()
+diff --git a/Source/WebKit/UIProcess/API/APIContentRuleList.cpp b/Source/WebKit/UIProcess/API/APIContentRuleList.cpp
+index aba80057a11ec3f391fe8adf0052fdb141edeb18..69024381290918f5674d67aec14ff76aa4fa3039 100644
+--- a/Source/WebKit/UIProcess/API/APIContentRuleList.cpp
++++ b/Source/WebKit/UIProcess/API/APIContentRuleList.cpp
+@@ -48,6 +48,13 @@ const WTF::String& ContentRuleList::name() const
+     return m_compiledRuleList->data().identifier;
+ }
+ 
++#if USE(SUMMIT)
++void ContentRuleList::setExtensionInstallationOrder(uint64_t order)
++{
++    m_compiledRuleList->setExtensionInstallationOrder(order);
++}
++#endif
++
+ bool ContentRuleList::supportsRegularExpression(const WTF::String& regex)
+ {
+     using namespace WebCore::ContentExtensions;
+diff --git a/Source/WebKit/UIProcess/API/APIContentRuleList.h b/Source/WebKit/UIProcess/API/APIContentRuleList.h
+index 5e7b52b44030885ad32837caabb908dd942fa7ad..5db9d8aae0c7bd13ab09c096a999d156a7c0b706 100644
+--- a/Source/WebKit/UIProcess/API/APIContentRuleList.h
++++ b/Source/WebKit/UIProcess/API/APIContentRuleList.h
+@@ -50,6 +50,9 @@ public:
+     NODELETE const WTF::String& name() const LIFETIME_BOUND;
+     const WebKit::WebCompiledContentRuleList& compiledRuleList() const LIFETIME_BOUND { return m_compiledRuleList.get(); }
+     
++#if USE(SUMMIT)
++    void setExtensionInstallationOrder(uint64_t);
++#endif
+     static bool supportsRegularExpression(const WTF::String&);
+     static std::error_code parseRuleList(const WTF::String&, WebCore::ContentExtensions::CSSSelectorsAllowed);
+ 
 diff --git a/Source/WebKit/UIProcess/API/APIContentRuleListStore.cpp b/Source/WebKit/UIProcess/API/APIContentRuleListStore.cpp
 index 434b7d6c9380146bf18cc6dba558daa4c31ef6bb..981e83eb62d2fdbe833df6a0168cf9d9dd34bfaa 100644
 --- a/Source/WebKit/UIProcess/API/APIContentRuleListStore.cpp
@@ -157082,15 +157359,16 @@ index 0000000000000000000000000000000000000000..23ef0de7f5c5892922479a85b153ca94
 +#endif /* WKView_h */
 +
 diff --git a/Source/WebKit/UIProcess/API/glib/WebKitNavigationClient.cpp b/Source/WebKit/UIProcess/API/glib/WebKitNavigationClient.cpp
-index 35975d90dc3962ed5354a1f4d8bf8f7154365313..f926bd18da90744496c7c6ba58f4595b35d3dc8d 100644
+index 35975d90dc3962ed5354a1f4d8bf8f7154365313..0ae820fd9397ff47af99544d0542e4eb07df23c6 100644
 --- a/Source/WebKit/UIProcess/API/glib/WebKitNavigationClient.cpp
 +++ b/Source/WebKit/UIProcess/API/glib/WebKitNavigationClient.cpp
-@@ -32,6 +32,19 @@
+@@ -32,6 +32,20 @@
  #include "WebKitURIResponsePrivate.h"
  #include "WebKitWebContextPrivate.h"
  #include "WebKitWebViewPrivate.h"
 +#if ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
 +#include "SummitExtensionsWPE.h"
++#include "WebExtensionController.h"
 +#endif
 +#if ENABLE(CONTENT_EXTENSIONS) && USE(SUMMIT) && PLATFORM(WPE)
 +#include "SummitContentBlockerWPE.h"
@@ -157105,7 +157383,7 @@ index 35975d90dc3962ed5354a1f4d8bf8f7154365313..f926bd18da90744496c7c6ba58f4595b
  #include <wtf/glib/GLibExtras.h>
  #include <wtf/glib/GUniquePtr.h>
  #include <wtf/text/CString.h>
-@@ -75,11 +88,25 @@ private:
+@@ -75,11 +89,25 @@ private:
              webkitWebViewLoadFailed(m_webView, WEBKIT_LOAD_STARTED, resourceError.failingURL().string(), error.get());
      }
  
@@ -157132,7 +157410,7 @@ index 35975d90dc3962ed5354a1f4d8bf8f7154365313..f926bd18da90744496c7c6ba58f4595b
      void didFinishNavigation(WebPageProxy&, API::Navigation*, API::Object* /* userData */) override
      {
          webkitWebViewLoadChanged(m_webView, WEBKIT_LOAD_FINISHED);
-@@ -144,10 +171,39 @@ private:
+@@ -144,10 +172,47 @@ private:
          webkitWebViewSetIsWebProcessResponsive(m_webView, false);
      }
  
@@ -157166,7 +157444,15 @@ index 35975d90dc3962ed5354a1f4d8bf8f7154365313..f926bd18da90744496c7c6ba58f4595b
 +                policies = SummitContentBlockerWPE::singleton().navigationPolicies(page, action, policies.get());
 +#endif
 +                policies = summitFingerprintingNavigationPolicies(session.get(), page, action, policies.get());
-+                return summitHardenedNavigationPolicies(session.get(), page, action, policies.get());
++                policies = summitHardenedNavigationPolicies(session.get(), page, action, policies.get());
++#if ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
++                if (RefPtr controller = page->webExtensionController()) {
++                    if (!policies)
++                        policies = page->configuration().defaultWebsitePolicies().copy();
++                    controller->updateWebsitePoliciesForNavigation(*policies, action);
++                }
++#endif
++                return policies;
 +            });
 +        }
 +#endif
@@ -196539,10 +196825,10 @@ index 0000000000000000000000000000000000000000..750e60825e1e49086b8fedbd93d825c6
 +#endif // ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
 diff --git a/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextDeclarativeNetRequestHaiku.cpp b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextDeclarativeNetRequestHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..6775cb0cf9bb029d556a60368ec342b98122ecfc
+index 0000000000000000000000000000000000000000..fa9b1415d775f5f6503a65f9d1ddad98d744d24d
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextDeclarativeNetRequestHaiku.cpp
-@@ -0,0 +1,575 @@
+@@ -0,0 +1,576 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +#include "config.h"
 +#include "WebExtensionContext.h"
@@ -196901,6 +197187,7 @@ index 0000000000000000000000000000000000000000..6775cb0cf9bb029d556a60368ec342b9
 +    }
 +    if (existing != current.end() && existing->value.first.ptr() == rules.get())
 +        return;
++    rules->setExtensionInstallationOrder(nativeInstallationOrder());
 +    controller.addContentRuleList(*rules, m_baseURL);
 +}
 +

@@ -53,6 +53,12 @@ Limits (4 Dec 2026, #366/#367):
   `regexSubstitution`, `transform`) and `modifyHeaders` for request and
   response headers (response headers are changed in the network process
   before `webRequest.onHeadersReceived` listeners see them).
+- On air/OS and Android, header changes from the newest extension run
+  first even when an older extension's rule has higher priority. After a
+  set, only the same extension may append. A remove prevents later changes.
+  Header names compare case-insensitively. Both shells passed the paired
+  `tests/fixtures/extensions/dnr-precedence/{older,newer}` test packages.
+  On Android, a second host outside their permission kept its original headers.
 - It accepts every condition Chrome has: `urlFilter`, `regexFilter`,
   `isUrlFilterCaseSensitive`, `resourceTypes`, `excludedResourceTypes`,
   `domainType`, `initiatorDomains`, `excludedInitiatorDomains`, `domains`,

@@ -1,0 +1,6 @@
+[
+  {"id": 1, "priority": 999, "action": {"type": "modifyHeaders", "requestHeaders": [{"header": "x-summit-request", "operation": "set", "value": "older"}], "responseHeaders": [{"header": "x-summit-response", "operation": "set", "value": "older"}]}, "condition": {"urlFilter": "/header-probe-set", "resourceTypes": ["xmlhttprequest"]}},
+  {"id": 2, "priority": 999, "action": {"type": "modifyHeaders", "requestHeaders": [{"header": "x-summit-request", "operation": "append", "value": "older"}], "responseHeaders": [{"header": "x-summit-response", "operation": "append", "value": "older"}]}, "condition": {"urlFilter": "/header-probe-append", "resourceTypes": ["xmlhttprequest"]}},
+  {"id": 3, "priority": 999, "action": {"type": "modifyHeaders", "requestHeaders": [{"header": "x-summit-request", "operation": "append", "value": "older"}], "responseHeaders": [{"header": "x-summit-response", "operation": "append", "value": "older"}]}, "condition": {"urlFilter": "/header-probe-remove", "resourceTypes": ["xmlhttprequest"]}},
+  {"id": 4, "priority": 999, "action": {"type": "modifyHeaders", "requestHeaders": [{"header": "x-summit-request", "operation": "append", "value": "older"}], "responseHeaders": [{"header": "x-summit-response", "operation": "append", "value": "older"}]}, "condition": {"urlFilter": "/header-probe-mix", "resourceTypes": ["xmlhttprequest"]}}
+]
