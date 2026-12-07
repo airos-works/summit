@@ -14309,10 +14309,11 @@ Upstream 7e32508 raises both fourfold on Linux arm64 with four or fewer cores
 
 Fourfold thresholds halve FTL compile work, but the score is 1.8 % lower,
 within spread: upstream's JetStream gain does not reproduce. Speedometer 3.1
-could not be measured on this board. Every run's web process stopped at a
-MemoryCache release assertion, including after the Pi was updated to
-hrev60207+2968 with Summit 20261126.0040 (#304). One stopped thread was
-identified as a JIT Worklist Helper. Runs that got far
+did not yield a paired result. The archived `p297/sp3-round1.json` records
+one complete ten-iteration run at 4× (2.47) and no score for the default
+or 2×. The Pi recorded repeated MemoryCache release assertions, including
+after the update to hrev60207+2968 with Summit 20261126.0040 (#304). One
+stopped thread was identified as a JIT Worklist Helper. Runs that got far
 had 915–931 FTL compiles (15.5–16.5 s) by default, 772 (9.8 s) at 2× and
 336–343 (2.3–2.4 s) at 4×. Without a measured gain the default stays; the
 Speedometer half is worth repeating once #304 is fixed. The A/B driver is
