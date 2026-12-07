@@ -3558,7 +3558,7 @@ bool BrowserWindow::AddressKey(char key)
     return false;
 }
 #if SUMMIT_MODERN_WEBKIT
-void BrowserWindow::SyncBrowserWindow()
+void BrowserWindow::SyncBrowserWindow(const std::vector<int64>& moved)
 {
     NormalizeTabGroups();
     std::vector<BWebKitView*> views;
@@ -3569,7 +3569,12 @@ void BrowserWindow::SyncBrowserWindow()
     // The window's type and state, and its tabs' hidden and split view
     // state, before the tabs: windows.onCreated and tabs.onCreated see them.
     ReportExtensionTabProperties();
-    fWebKitContext->SetBrowserWindowTabs(BMessenger(this), views, active ? active->view : nullptr, IsActive());
+    std::vector<BWebKitView*> movedViews;
+    for (auto id : moved) {
+        if (auto* tab = FindTabByID(id))
+            movedViews.push_back(tab->view);
+    }
+    fWebKitContext->SetBrowserWindowTabsWithMoves(BMessenger(this), views, active ? active->view : nullptr, IsActive(), movedViews);
     // Its tab groups, after its tabs (extensions' tabGroups).
     if (!views.empty()) ReportTabGroups();
     // Extensions' Window.left/top/width/height.
@@ -3888,7 +3893,7 @@ void BrowserWindow::BrowserCommand(const BMessage& message)
             fTabs.erase(moving);
             const size_t position = index < 0 ? fTabs.size() : std::min(static_cast<size_t>(index), fTabs.size());
             fTabs.insert(fTabs.begin() + position, std::move(moved));
-            SyncBrowserWindow();
+            SyncBrowserWindow({ fTabs[position].id });
             RefreshChrome();
             SaveSession();
             RespondToCommand(identifier, B_OK);

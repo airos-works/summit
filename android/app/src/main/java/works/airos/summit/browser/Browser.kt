@@ -399,6 +399,7 @@ class Browser private constructor(private val appContext: Context) {
     val pinnedCount = tabs.count { it.pinned }
     val target = if (index < 0) tabs.size else index.coerceAtMost(tabs.size)
     tabs.add(if (tab.pinned) target.coerceAtMost(pinnedCount) else target.coerceAtLeast(pinnedCount), tab)
+    extensions.syncTabs(tab)
   }
 
   /** Pins or unpins a tab (tabs.update({pinned})): pinned tabs come first, in the order they were pinned, as in Chrome. */
@@ -407,6 +408,7 @@ class Browser private constructor(private val appContext: Context) {
     tab.pinned = pinned
     val pinnedCount = tabs.count { it.pinned }
     tabs.add(pinnedCount.coerceAtMost(tabs.size), tab)
+    extensions.syncTabs(tab)
   }
 
   /** The normal tabs' engine context (made if need be), whose website data browsingData removes. */

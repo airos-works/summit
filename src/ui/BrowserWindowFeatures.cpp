@@ -416,7 +416,7 @@ void BrowserWindow::MoveTabTo(int64 id, size_t index, std::optional<int64> group
     // Dragged into or out of a group along the strip.
     if (group && !moved.pinned && (!*group || FindTabGroup(*group))) moved.group = *group;
     fTabs.insert(fTabs.begin() + index, std::move(moved));
-    SyncBrowserWindow();
+    SyncBrowserWindow({ id });
     RefreshChrome();
     SaveSession();
 }
@@ -1878,10 +1878,10 @@ void BrowserWindow::ReportTabGroups()
     fWebKitContext->SetBrowserWindowTabGroups(BMessenger(this), groups);
 }
 
-void BrowserWindow::TabGroupsChanged()
+void BrowserWindow::TabGroupsChanged(const std::vector<int64>& moved)
 {
     NormalizeTabGroups();
-    SyncBrowserWindow();
+    SyncBrowserWindow(moved);
     RefreshChrome();
     SaveSession();
 }
@@ -1938,7 +1938,7 @@ int64 BrowserWindow::GroupTabs(const std::vector<int64>& tabs, int64 group, cons
         tab.group = group;
         fTabs.insert(fTabs.begin() + position++, std::move(tab));
     }
-    TabGroupsChanged();
+    TabGroupsChanged(ids);
     return group;
 }
 
@@ -1960,7 +1960,7 @@ void BrowserWindow::UngroupTabs(const std::vector<int64>& tabs)
         fTabs.insert(fTabs.begin() + std::min(last, fTabs.size()), std::move(moved));
         changed = true;
     }
-    if (changed) TabGroupsChanged();
+    if (changed) TabGroupsChanged(tabs);
 }
 
 void BrowserWindow::UngroupTabGroup(int64 group)
@@ -2004,8 +2004,12 @@ void BrowserWindow::MoveTabGroup(int64 group, int32 index)
     // Not into the middle of another group: after it.
     while (position > pinned && position < fTabs.size() && fTabs[position - 1].group && fTabs[position - 1].group == fTabs[position].group)
         ++position;
-    for (auto& tab : moving) fTabs.insert(fTabs.begin() + position++, std::move(tab));
-    TabGroupsChanged();
+    std::vector<int64> moved;
+    for (auto& tab : moving) {
+        moved.push_back(tab.id);
+        fTabs.insert(fTabs.begin() + position++, std::move(tab));
+    }
+    TabGroupsChanged(moved);
 }
 
 void BrowserWindow::ShowTabGroupMenu(const BMessage& message)

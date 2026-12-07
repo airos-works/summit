@@ -518,11 +518,13 @@ class Extensions(private val context: Context, private val browser: Browser) {
    * Tells the engine which tabs the windows have (BWebKitContext::SetBrowserWindowTabs): the app's window, and a
    * window for each tab windows.create({type: "popup"}) opened.
    */
-  fun syncTabs() {
+  fun syncTabs(moved: Tab? = null) {
     if (!ready) return
     val windows = LinkedHashMap<Long, JSONArray>().apply { put(WINDOW, JSONArray()) }
     val active = HashMap<Long, Long>()
     var focused = WINDOW
+    var movedWindow = 0L
+    var movedPage = 0L
     for (tab in browser.tabs.filter { !it.private }) {
       // Tabs without a live page are tabs too (Tab.placeholder).
       browser.ensurePlaceholder(tab)
@@ -545,6 +547,10 @@ class Extensions(private val context: Context, private val browser: Browser) {
       }
       val window = if (tab.extensionWindow != 0L) tab.extensionWindow else WINDOW
       windows.getOrPut(window) { JSONArray() }.put(id.toString())
+      if (tab === moved) {
+        movedWindow = window
+        movedPage = id
+      }
       if (window != WINDOW) active.putIfAbsent(window, id)
       if (tab === browser.selected) {
         active[window] = id
@@ -554,7 +560,9 @@ class Extensions(private val context: Context, private val browser: Browser) {
     // A popup window whose tab closed is reported without tabs: it is gone.
     for (gone in reportedWindows - windows.keys) windows[gone] = JSONArray()
     for ((window, pages) in windows) {
-      call(JSONObject().put("op", "setWindowTabs").put("window", window.toString()).put("pages", pages)
+      val movedPages = JSONArray()
+      if (movedPage != 0L && movedWindow == window) movedPages.put(movedPage.toString())
+      call(JSONObject().put("op", "setWindowTabs").put("window", window.toString()).put("pages", pages).put("moved", movedPages)
         .put("active", (active[window] ?: 0L).toString()).put("focused", window == focused && pages.length() > 0))
       // BWebKitContext::SetBrowserWindowProperties: the app's window fills the screen; a sign-in popup is a popup.
       if (pages.length() > 0 && window !in reportedWindowProperties) {

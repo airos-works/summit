@@ -158067,10 +158067,10 @@ index 0000000000000000000000000000000000000000..574ed16658f0c14b1aa2e63208e990b8
 +#define WEBKIT_ENGINE_VERSION_HAIKU "@WebKit_HAIKU_MAJOR_VERSION@.@WebKit_HAIKU_MINOR_VERSION@.@WebKit_HAIKU_TINY_VERSION@"
 diff --git a/Source/WebKit/UIProcess/API/haiku/WebKitContext.cpp b/Source/WebKit/UIProcess/API/haiku/WebKitContext.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..a7a8f19a57cf8959dfd6c31ea28decef5bfa67b2
+index 0000000000000000000000000000000000000000..abef61c3152f691d221d3414886f85be8dc800a8
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/API/haiku/WebKitContext.cpp
-@@ -0,0 +1,2007 @@
+@@ -0,0 +1,2019 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#include "config.h"
@@ -159100,6 +159100,12 @@ index 0000000000000000000000000000000000000000..a7a8f19a57cf8959dfd6c31ea28decef
 +void BWebKitContext::SetBrowserWindowTabs(const BMessenger& window, const std::vector<BWebKitView*>& views,
 +    BWebKitView* activeView, bool focused, const BMessenger& reply, uint64 identifier)
 +{
++    SetBrowserWindowTabsWithMoves(window, views, activeView, focused, { }, reply, identifier);
++}
++
++void BWebKitContext::SetBrowserWindowTabsWithMoves(const BMessenger& window, const std::vector<BWebKitView*>& views,
++    BWebKitView* activeView, bool focused, const std::vector<BWebKitView*>& movedViews, const BMessenger& reply, uint64 identifier)
++{
 +    auto respond = [reply, identifier](status_t error, uint64 windowIdentifier, int32 tabCount, int32 activeIndex) {
 +        if (!reply.IsValid())
 +            return;
@@ -159124,6 +159130,7 @@ index 0000000000000000000000000000000000000000..a7a8f19a57cf8959dfd6c31ea28decef
 +        return;
 +    }
 +    std::vector<std::shared_ptr<WebKit::WebViewStateHaiku>> states;
++    Vector<size_t> movedIndexes;
 +    states.reserve(views.size());
 +    int32 activeIndex = -1;
 +    for (size_t index = 0; index < views.size(); ++index) {
@@ -159133,6 +159140,8 @@ index 0000000000000000000000000000000000000000..a7a8f19a57cf8959dfd6c31ea28decef
 +            return;
 +        }
 +        states.push_back(view->m_state);
++        if (std::find(movedViews.begin(), movedViews.end(), view) != movedViews.end())
++            movedIndexes.append(index);
 +        if (view == activeView)
 +            activeIndex = static_cast<int32>(index);
 +    }
@@ -159140,7 +159149,7 @@ index 0000000000000000000000000000000000000000..a7a8f19a57cf8959dfd6c31ea28decef
 +        respond(B_BAD_VALUE, 0, 0, -1);
 +        return;
 +    }
-+    WTF::RunLoop::mainSingleton().dispatch([context = m_context, states = std::move(states), window, focused, activeIndex, respond] {
++    WTF::RunLoop::mainSingleton().dispatch([context = m_context, states = std::move(states), movedIndexes = WTF::move(movedIndexes), window, focused, activeIndex, respond] {
 +        Vector<WebKit::WebPageProxyIdentifier> pages;
 +        for (auto& state : states) {
 +            if (!sameTabFamilyHaiku(state->context, context)) {
@@ -159154,7 +159163,10 @@ index 0000000000000000000000000000000000000000..a7a8f19a57cf8959dfd6c31ea28decef
 +            pages.append(state->client->page()->identifier());
 +        }
 +        auto activePage = activeIndex >= 0 ? std::optional { pages[activeIndex] } : std::nullopt;
-+        auto result = context->browserTabs()->update(window, pages, activePage, focused);
++        Vector<WebKit::WebPageProxyIdentifier> movedPages;
++        for (auto index : movedIndexes)
++            movedPages.append(pages[index]);
++        auto result = context->browserTabs()->update(window, pages, activePage, focused, movedPages);
 +        respond(result ? B_OK : result.error(), result ? *result : 0, static_cast<int32>(pages.size()), activeIndex);
 +    });
 +}
@@ -160080,10 +160092,10 @@ index 0000000000000000000000000000000000000000..a7a8f19a57cf8959dfd6c31ea28decef
 +}
 diff --git a/Source/WebKit/UIProcess/API/haiku/WebKitContext.h b/Source/WebKit/UIProcess/API/haiku/WebKitContext.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..fe5fc56fa64f05356b7e9ca49bc1cd41f0ca233c
+index 0000000000000000000000000000000000000000..157272ec8c0805dd15cf13d477034bced9224985
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/API/haiku/WebKitContext.h
-@@ -0,0 +1,1119 @@
+@@ -0,0 +1,1124 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#pragma once
@@ -160657,6 +160669,11 @@ index 0000000000000000000000000000000000000000..fe5fc56fa64f05356b7e9ca49bc1cd41
 +    // success window_identifier, tab_count and active_index (-1 for none).
 +    void SetBrowserWindowTabs(const BMessenger& window, const std::vector<BWebKitView*>&,
 +        BWebKitView* activeView, bool focused, const BMessenger& reply = BMessenger(), uint64 identifier = 0);
++    // The moved views were explicitly reordered within the window. Their
++    // old and new indices come from the committed window snapshots.
++    void SetBrowserWindowTabsWithMoves(const BMessenger& window, const std::vector<BWebKitView*>&,
++        BWebKitView* activeView, bool focused, const std::vector<BWebKitView*>& movedViews,
++        const BMessenger& reply = BMessenger(), uint64 identifier = 0);
 +    // Whether a tab is pinned in the browser (extensions' Tab.pinned). Any
 +    // thread; a closed view is ignored.
 +    void SetBrowserTabPinned(BWebKitView*, bool pinned);
@@ -172901,7 +172918,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..471d5a1d5ac32bf068b1cba7e6e457e6
  
  } // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/Extensions/WebExtensionContext.h b/Source/WebKit/UIProcess/Extensions/WebExtensionContext.h
-index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..51b827a6fdb7ecbe503e04c351b9381f3f446109 100644
+index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..21a8b7ce22f2d11a86c7cde3bf7ed2d6e8847016 100644
 --- a/Source/WebKit/UIProcess/Extensions/WebExtensionContext.h
 +++ b/Source/WebKit/UIProcess/Extensions/WebExtensionContext.h
 @@ -42,6 +42,9 @@
@@ -173158,7 +173175,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..51b827a6fdb7ecbe503e04c351b9381f
 +        bool active { false };
 +    };
 +    void nativeBrowserTabsWillChange(const Vector<NativeBrowserTabState>& before, const Vector<NativeBrowserTabState>& after);
-+    void nativeBrowserTabsDidChange(const Vector<NativeBrowserTabState>& before, const Vector<NativeBrowserTabState>& after);
++    void nativeBrowserTabsDidChange(const Vector<NativeBrowserTabState>& before, const Vector<NativeBrowserTabState>& after, const Vector<WebPageProxyIdentifier>& movedPages);
 +    bool canDeliverNativeTabEvent(WebExtensionContextIdentifier loadIdentifier) const;
 +
 +    // Ask the host browser to change its own tab or window model. The message
@@ -194793,10 +194810,10 @@ index 0000000000000000000000000000000000000000..6a4fadd09d51f5794c5e7111483fdbbc
 +#endif // ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
 diff --git a/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextBrowserCommandsHaiku.cpp b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextBrowserCommandsHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..b936e819d5fd178274ade59f73147a7e54f9662d
+index 0000000000000000000000000000000000000000..039571f26a61abe8efe0618fcc9a327a59f9da60
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextBrowserCommandsHaiku.cpp
-@@ -0,0 +1,1425 @@
+@@ -0,0 +1,1442 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#include "config.h"
@@ -196038,7 +196055,7 @@ index 0000000000000000000000000000000000000000..b936e819d5fd178274ade59f73147a7e
 +    }
 +}
 +
-+void WebExtensionContext::nativeBrowserTabsDidChange(const Vector<NativeBrowserTabState>& before, const Vector<NativeBrowserTabState>& after)
++void WebExtensionContext::nativeBrowserTabsDidChange(const Vector<NativeBrowserTabState>& before, const Vector<NativeBrowserTabState>& after, const Vector<WebPageProxyIdentifier>& movedPages)
 +{
 +    if (!isLoaded())
 +        return;
@@ -196073,6 +196090,14 @@ index 0000000000000000000000000000000000000000..b936e819d5fd178274ade59f73147a7e
 +        m_nativeTabEventIdentifiers.set(state.page, std::pair { tab->identifier(), window->identifier() });
 +        if (!allowed)
 +            continue;
++        if (movedPages.contains(state.page)) {
++            auto previous = previousIndexes.find(state.page);
++            if (previous != previousIndexes.end()) {
++                auto& old = before[previous->value];
++                if (old.window == state.window && old.index != state.index)
++                    fireTabsMovedEventIfNeeded(tab->identifier(), window->identifier(), old.index, state.index);
++            }
++        }
 +        if (unseen) {
 +            // The view that took another's place as the same tab: onReplaced.
 +            if (auto replaced = controller->nativeBrowserTabs()->replacedBy(state.page); replaced && !previousIndexes.contains(state.page)) {
@@ -196146,6 +196171,15 @@ index 0000000000000000000000000000000000000000..b936e819d5fd178274ade59f73147a7e
 +    wakeUpBackgroundContentIfNecessaryToFireEvents({ type }, [this, protectedThis = Ref { *this }, parameters, loadIdentifier = privilegedIdentifier()] {
 +        if (canDeliverNativeTabEvent(loadIdentifier))
 +            sendToProcessesForEvent(type, Messages::WebExtensionContextProxy::DispatchTabsCreatedEvent(parameters));
++    });
++}
++
++void WebExtensionContext::fireTabsMovedEventIfNeeded(WebExtensionTabIdentifier tab, WebExtensionWindowIdentifier window, size_t oldIndex, size_t newIndex)
++{
++    constexpr auto type = WebExtensionEventListenerType::TabsOnMoved;
++    wakeUpBackgroundContentIfNecessaryToFireEvents({ type }, [this, protectedThis = Ref { *this }, tab, window, oldIndex, newIndex, loadIdentifier = privilegedIdentifier()] {
++        if (canDeliverNativeTabEvent(loadIdentifier))
++            sendToProcessesForEvent(type, Messages::WebExtensionContextProxy::DispatchTabsMovedEvent(tab, window, oldIndex, newIndex));
 +    });
 +}
 +
@@ -200424,7 +200458,7 @@ index 0000000000000000000000000000000000000000..dadcbc1b77f913d54ffaabd9711b409a
 +#endif // ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
 diff --git a/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionControllerHaiku.cpp b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionControllerHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..6f954ec2f5ebca6d0f0ca06d60d97a934ddf8734
+index 0000000000000000000000000000000000000000..dc6a445f8900aa3156ab956ab5b9cdfbdd2d27a6
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionControllerHaiku.cpp
 @@ -0,0 +1,162 @@
@@ -200559,7 +200593,7 @@ index 0000000000000000000000000000000000000000..6f954ec2f5ebca6d0f0ca06d60d97a93
 +            // window before the tabs it opens with.
 +            context->nativeBrowserTabsWillChange(oldTabs, newTabs);
 +            context->nativeBrowserWindowsDidChange(oldWindows, newWindows, before.focusedWindow, after.focusedWindow);
-+            context->nativeBrowserTabsDidChange(oldTabs, newTabs);
++            context->nativeBrowserTabsDidChange(oldTabs, newTabs, after.movedPages);
 +        }
 +    });
 +    m_nativePermissionPrompts = ExtensionPermissionPromptHaiku::create();
@@ -210068,7 +210102,7 @@ index 0000000000000000000000000000000000000000..714e6e4bde757d6847d3835a65165ae6
 +#endif
 diff --git a/Source/WebKit/UIProcess/Extensions/wpe/SummitExtensionsWPE.cpp b/Source/WebKit/UIProcess/Extensions/wpe/SummitExtensionsWPE.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..038c21543e6257f5f33eb7633ba1484c0d4b7e94
+index 0000000000000000000000000000000000000000..7129d6d3bcc1c9034d02e9701bef57194e3b3886
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/Extensions/wpe/SummitExtensionsWPE.cpp
 @@ -0,0 +1,620 @@
@@ -210429,7 +210463,7 @@ index 0000000000000000000000000000000000000000..038c21543e6257f5f33eb7633ba1484c
 +        // BWebKitContext::SetBrowserWindowTabs: a window's tabs (pages) in order.
 +        auto active = numberFrom(request, "active"_s);
 +        auto result = h.controller->nativeBrowserTabs()->update(NativeBrowserTarget { numberFrom(request, "window"_s) }, pagesFrom(request, "pages"_s),
-+            active ? std::optional { ObjectIdentifier<WebPageProxyIdentifierType>(active) } : std::nullopt, request.getBoolean("focused"_s).value_or(false));
++            active ? std::optional { ObjectIdentifier<WebPageProxyIdentifierType>(active) } : std::nullopt, request.getBoolean("focused"_s).value_or(false), pagesFrom(request, "moved"_s));
 +        if (!result)
 +            return "{\"error\":\"bad window\"}"_s;
 +        return makeString("{\"window\":\""_s, *result, "\"}"_s);
@@ -221274,7 +221308,7 @@ index 0000000000000000000000000000000000000000..c0e7dc7b6883229a093a32660f50bf0d
 +} // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/haiku/BrowserTabRegistryHaiku.cpp b/Source/WebKit/UIProcess/haiku/BrowserTabRegistryHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..a2b3842225e66460a88ebd635676b256a9d0a78f
+index 0000000000000000000000000000000000000000..fd3588de4c170cb92c85b2dcabf45459e4d5e2ef
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/haiku/BrowserTabRegistryHaiku.cpp
 @@ -0,0 +1,382 @@
@@ -221289,7 +221323,7 @@ index 0000000000000000000000000000000000000000..a2b3842225e66460a88ebd635676b256
 +
 +namespace WebKit {
 +
-+void BrowserTabRegistryHaiku::publish(Vector<Window>&& windows, std::optional<uint64_t> focusedWindow)
++void BrowserTabRegistryHaiku::publish(Vector<Window>&& windows, std::optional<uint64_t> focusedWindow, const Vector<WebPageProxyIdentifier>& movedPages)
 +{
 +    bool changed = focusedWindow != m_focusedWindow || windows.size() != m_windows.size();
 +    for (size_t i = 0; !changed && i < windows.size(); ++i) {
@@ -221313,13 +221347,13 @@ index 0000000000000000000000000000000000000000..a2b3842225e66460a88ebd635676b256
 +                tab.lastAccessed = now;
 +        }
 +    }
-+    Snapshot before { WTF::move(m_windows), m_focusedWindow };
++    Snapshot before { WTF::move(m_windows), m_focusedWindow, { } };
 +    m_windows = WTF::move(windows);
 +    m_focusedWindow = focusedWindow;
 +    // Copy both the callback and new state so a nested update or unregister
 +    // cannot invalidate the arguments of the current callback.
 +    if (auto observer = m_observer) {
-+        Snapshot after { m_windows, m_focusedWindow };
++        Snapshot after { m_windows, m_focusedWindow, movedPages };
 +        observer(before, after);
 +    }
 +    // A closed window or tab can end a group, or move one along its window.
@@ -221404,7 +221438,7 @@ index 0000000000000000000000000000000000000000..a2b3842225e66460a88ebd635676b256
 +}
 +
 +std::expected<uint64_t, status_t> BrowserTabRegistryHaiku::update(const BMessenger& messenger, const Vector<WebPageProxyIdentifier>& pages,
-+    std::optional<WebPageProxyIdentifier> activePage, bool focused)
++    std::optional<WebPageProxyIdentifier> activePage, bool focused, const Vector<WebPageProxyIdentifier>& movedPages)
 +{
 +    ASSERT(isMainThread());
 +    HashSet<WebPageProxyIdentifier> incomingPages;
@@ -221460,7 +221494,7 @@ index 0000000000000000000000000000000000000000..a2b3842225e66460a88ebd635676b256
 +        focusedWindow = std::nullopt;
 +    if (focusedWindow && !windows.containsIf([&](auto& window) { return window.identifier == *focusedWindow; }))
 +        focusedWindow = std::nullopt;
-+    publish(WTF::move(windows), focusedWindow);
++    publish(WTF::move(windows), focusedWindow, movedPages);
 +    return identifier;
 +}
 +
@@ -221662,10 +221696,10 @@ index 0000000000000000000000000000000000000000..a2b3842225e66460a88ebd635676b256
 +} // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/haiku/BrowserTabRegistryHaiku.h b/Source/WebKit/UIProcess/haiku/BrowserTabRegistryHaiku.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..fd415cc6fdc867b0d0f76d0cfe8d39b5e18d893e
+index 0000000000000000000000000000000000000000..5fee7d060a6ac95deb9771605bd8641e05b2d95e
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/haiku/BrowserTabRegistryHaiku.h
-@@ -0,0 +1,240 @@
+@@ -0,0 +1,241 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#pragma once
@@ -221714,6 +221748,7 @@ index 0000000000000000000000000000000000000000..fd415cc6fdc867b0d0f76d0cfe8d39b5
 +    struct Snapshot {
 +        Vector<Window> windows;
 +        std::optional<uint64_t> focusedWindow;
++        Vector<WebPageProxyIdentifier> movedPages;
 +    };
 +    using Observer = std::function<void(const Snapshot& before, const Snapshot& after)>;
 +    // Observers see committed, independent snapshots and may unregister while
@@ -221723,7 +221758,7 @@ index 0000000000000000000000000000000000000000..fd415cc6fdc867b0d0f76d0cfe8d39b5
 +    // An empty page list removes the window. Moving a page removes it from its
 +    // previous window. Focused windows move to the front of the window order.
 +    std::expected<uint64_t, status_t> update(const BMessenger&, const Vector<WebPageProxyIdentifier>&,
-+        std::optional<WebPageProxyIdentifier> activePage, bool focused);
++        std::optional<WebPageProxyIdentifier> activePage, bool focused, const Vector<WebPageProxyIdentifier>& movedPages = { });
 +    void removePage(WebPageProxyIdentifier);
 +    void clear();
 +
@@ -221876,7 +221911,7 @@ index 0000000000000000000000000000000000000000..fd415cc6fdc867b0d0f76d0cfe8d39b5
 +    std::optional<uint64_t> focusedWindow() const;
 +
 +private:
-+    void publish(Vector<Window>&&, std::optional<uint64_t> focusedWindow);
++    void publish(Vector<Window>&&, std::optional<uint64_t> focusedWindow, const Vector<WebPageProxyIdentifier>& movedPages = { });
 +    // The submitted groups that still have tabs in their windows.
 +    void publishGroups();
 +    Observer m_observer;

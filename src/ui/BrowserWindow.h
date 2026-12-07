@@ -859,7 +859,7 @@ private:
     bool fWindowIconStale = true;
     void AnnouncePointer();
 #if SUMMIT_MODERN_WEBKIT
-    void SyncBrowserWindow();
+    void SyncBrowserWindow(const std::vector<int64>& moved = { });
     // Extension requests to change tabs and windows (B_WEBKIT_BROWSER_COMMAND).
     // Every accepted command is answered exactly once through the context.
     struct OpenCommand {
@@ -1009,7 +1009,7 @@ private:
     // joins it, and a group without tabs is gone. True when it changed something.
     bool NormalizeTabGroups();
     // Every change to the groups: the strip, extensions and the session.
-    void TabGroupsChanged();
+    void TabGroupsChanged(const std::vector<int64>& moved = { });
     // What extensions are told of this window's groups (SetBrowserWindowTabGroups).
     void ReportTabGroups();
     // Records a visit in the profile's history; outside private windows,

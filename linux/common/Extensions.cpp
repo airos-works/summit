@@ -1077,7 +1077,7 @@ void Extensions::syncTabsSoon()
 // Tells the engine which tabs each window has (BWebKitContext::SetBrowserWindowTabs).
 // Private windows' pages are the private session's, which the extensions
 // allowed in private browsing serve too (privateSessionCreated).
-void Extensions::syncTabs(Window* first)
+void Extensions::syncTabs(Window* first, Tab* moved)
 {
     if (fSyncSource) {
         g_source_remove(fSyncSource);
@@ -1098,6 +1098,7 @@ void Extensions::syncTabs(Window* first)
     }
     for (Window* window : order) {
         json pages = json::array();
+        json movedPages = json::array();
         uint64_t active = 0;
         for (auto& owned : window->tabs()) {
             Tab& tab = *owned;
@@ -1124,10 +1125,12 @@ void Extensions::syncTabs(Window* first)
                 tab.fReportedPinned = pinned;
             }
             pages.push_back(std::to_string(id));
+            if (&tab == moved)
+                movedPages.push_back(std::to_string(id));
             if (&tab == window->selected())
                 active = id;
         }
-        call({ { "op", "setWindowTabs" }, { "window", std::to_string(window->id()) }, { "pages", pages },
+        call({ { "op", "setWindowTabs" }, { "window", std::to_string(window->id()) }, { "pages", pages }, { "moved", movedPages },
             { "active", std::to_string(active) }, { "focused", window == focused } });
         // BWebKitContext::SetBrowserWindowProperties: windows.Window type and state.
         if (auto properties = window->type() + "/" + window->state(); properties != window->fReportedProperties) {

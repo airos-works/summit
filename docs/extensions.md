@@ -164,8 +164,8 @@ record says more):
 - **Never-firing events and stubs:** `notifications.onPermissionLevelChanged`
   and `onShowSettings`, `bookmarks.onChildrenReordered`,
   `identity.onSignInChanged`, the `system.storage` attach/detach events and
-  `system.display.onDisplayChanged`, `captivePortal` (Summit does not probe),
-  `tabs.onMoved`. `runtime.restart()` does nothing.
+  `system.display.onDisplayChanged`, and `captivePortal` (Summit does not probe).
+  `runtime.restart()` does nothing.
 - **Theme:** `theme.update`, `reset` and static themes are kept and reported
   by `theme.getCurrent`, but Summit's windows keep the system's colours.
 - **Options pages:** `options_ui.open_in_tab: false` still opens a tab;

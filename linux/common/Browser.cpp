@@ -301,7 +301,8 @@ void Window::move(Tab& tab, size_t index)
     fTabs.insert(fTabs.begin() + index, std::move(owned));
     if (fDelegate)
         fDelegate->tabMoved(tab, index);
-    fBrowser->tabsChanged();
+    if (fBrowser->fExtensions)
+        fBrowser->fExtensions->syncTabs(this, &tab);
     fBrowser->saveSoon();
 }
 

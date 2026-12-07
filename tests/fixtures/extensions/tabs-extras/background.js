@@ -18,6 +18,7 @@ api.tabs.onUpdated.addListener((id, change) => log('updatedFiltered', id, change
 api.tabs.onReplaced.addListener((added, removed) => log('replaced', added, removed));
 api.tabs.onActivated.addListener(info => log('activated', info));
 api.tabs.onHighlighted.addListener(info => log('highlighted', info));
+api.tabs.onMoved.addListener((id, info) => log('moved', id, info));
 api.tabs.onCreated.addListener(tab => log('created', tab.id));
 api.tabs.onRemoved.addListener((id, info) => log('removed', id, info));
 if (api.tabs.onActiveChanged) api.tabs.onActiveChanged.addListener((id, info) => log('activeChanged', id, info));
