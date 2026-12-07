@@ -979,7 +979,7 @@ class Extensions(private val context: Context, private val browser: Browser) {
         val granted = answer.optJSONArray("granted")
         SiteAccess(answer.strings("requested"),
           (0 until (granted?.length() ?: 0)).mapNotNull { i -> granted?.optJSONObject(i)?.let { it.optString("origin") to it.optDouble("expires", 0.0) } },
-          answer.strings("permissions"), asks, note)
+          answer.strings("permissions"), answer.optBoolean("userScriptsRequested", asks), note)
       }
     }
   }

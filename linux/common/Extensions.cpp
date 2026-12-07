@@ -2032,6 +2032,7 @@ void Extensions::changeSiteAccess(const std::string& identifier, const json& cha
         else {
             state.requested = answer.value("requested", std::vector<std::string>());
             state.permissions = answer.value("permissions", std::vector<std::string>());
+            state.userScriptsRequested = answer.value("userScriptsRequested", state.userScriptsRequested);
             state.granted.clear();
             if (auto granted = answer.find("granted"); granted != answer.end() && granted->is_array()) {
                 for (auto& item : *granted) {

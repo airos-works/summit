@@ -153,3 +153,22 @@ Tampermonkey's Chrome build trusts only senders at
 `chrome-extension://<runtime.id>/`. Installed from an unsigned zip it gets a
 local ID and a `webkit-extension://` address, and its installer stays blank;
 install it from the store (or its CRX).
+
+## Firefox Manifest V2 registrations
+
+After the user turns on **Allow user scripts**, a Firefox package with an empty
+`user_scripts` object can call
+`browser.userScripts.register(options)`. Each registration has its own globals
+and requires a host grant covering its match patterns. The returned handle
+has an `unregister()` method. Closing or navigating the document that
+registered the script ends its registration. Turning off **Allow user scripts**
+removes the extension’s legacy registrations, including those that would run
+in subsequently opened tabs. Support for packaged
+`api_script` hooks is still pending. [Firefox registration reference](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/API/userScripts_legacy/register)
+
+The fixture in `tests/fixtures/extensions/legacy-user-scripts` matches
+`/fixture*` on a loopback HTTP server. Open the extension’s `owner.html` page.
+Once its title reads “Registered”, load a matching document. Its root
+element’s `data-owner` value should be `1/undefined/undefined`. Close the
+owning extension page and reload the matching document. The attribute should
+be absent.

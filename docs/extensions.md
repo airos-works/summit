@@ -247,8 +247,10 @@ record says more):
   a split request and `spanning` when the key is omitted. Chrome starts a separate private extension process for split
   mode. [Firefox manifest reference](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/manifest.json/incognito)
   [Chrome manifest reference](https://developer.chrome.com/docs/extensions/reference/manifest/incognito)
-- **Content scripts and manifest:** no `commands.global` (Haiku has no global hotkeys)
-  or Firefox's MV2 `user_scripts`.
+- Firefox Manifest V2 packages can register user scripts after the user enables
+  **Allow user scripts** and grants access to the matching sites. Closing the
+  registering document releases its scripts. See [user scripts](webextensions-userscripts.md).
+- Haiku has no global hotkeys for `commands.global`.
 - Chrome and Summit ignore the MV3 manifest field `content_security_policy.isolated_world`.
   On Chrome for Testing 149.0.7827.55 and Summit on the X399, a packaged
   content script ran with either `"script-src 'none'"` or an object in that

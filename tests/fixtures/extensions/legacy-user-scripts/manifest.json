@@ -1,0 +1,9 @@
+{
+  "manifest_version": 2,
+  "name": "Legacy user script fixture",
+  "version": "1",
+  "browser_specific_settings": { "gecko": { "id": "legacy-script@fixture.test" } },
+  "permissions": ["http://127.0.0.1/*"],
+  "user_scripts": {},
+  "background": { "scripts": ["background.js"] }
+}

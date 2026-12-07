@@ -511,6 +511,7 @@ void ExtensionManager::ApplySiteAccess(const BMessage& message)
             const auto state = nlohmann::json::parse(field(message, "json"));
             fSiteRequested = state.value("requested", std::vector<std::string>());
             fSitePermissions = state.value("permissions", std::vector<std::string>());
+            fSiteUserScriptsRequested = state.value("userScriptsRequested", fSiteUserScriptsRequested);
             fSiteGranted.clear();
             fSiteExpires.clear();
             for (const auto& granted : state.value("granted", nlohmann::json::array())) {
