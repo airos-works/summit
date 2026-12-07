@@ -641,7 +641,11 @@ private fun TabStrip(browser: Browser) {
         Row(
           Modifier.width(tabWidth).padding(horizontal = 2.dp).height(30.dp)
             .clip(RoundedCornerShape(8.dp))
-            .background(if (current) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainer)
+            .background(when {
+              current -> MaterialTheme.colorScheme.secondaryContainer
+              tab.highlighted -> MaterialTheme.colorScheme.surfaceContainerHighest
+              else -> MaterialTheme.colorScheme.surfaceContainer
+            })
             .clickable { browser.select(tab) }
             .padding(start = 10.dp),
           verticalAlignment = Alignment.CenterVertically,

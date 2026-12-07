@@ -20,6 +20,8 @@ object SummitCore {
   @JvmStatic external fun recordClosedTab(url: String, title: String, index: Int)
   @JvmStatic external fun recentlyClosed(limit: Int): String
   @JvmStatic external fun takeClosedSession(id: String): String
+  @JvmStatic external fun updateTabHighlight(members: LongArray, active: Long, target: Long, highlight: Boolean,
+    activateHighlight: Boolean, keepLast: Boolean): LongArray
   @JvmStatic external fun resolveAddress(input: String): String
   @JvmStatic external fun resolveExternalAddress(input: String): String
   @JvmStatic external fun matchAddress(typed: String, limit: Int, complete: Boolean): String

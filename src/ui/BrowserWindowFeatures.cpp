@@ -539,7 +539,7 @@ void BrowserWindow::DetachTab(int64 id, const BMessenger& target, int32 index, u
         BeginWindowClose();
         return;
     }
-    if (wasSelected && next) SelectTab(next);
+    if (wasSelected && next) SelectAfterRemoval(next);
     SyncBrowserWindow();
     RefreshChrome();
     SaveSession();
@@ -558,6 +558,7 @@ void BrowserWindow::AdoptTab(BMessage& message)
         return;
     }
     tab->id = fNextID++;
+    tab->highlighted = false;
     // A tab of a group moved here with its group (tabGroups.move) stays in
     // it; any other leaves its group behind.
     tab->group = 0;

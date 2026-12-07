@@ -37,6 +37,7 @@ class Window;
 
 // What changed in a tab (WindowDelegate::tabChanged), as bits.
 enum TabChange : unsigned {
+    HighlightChanged = 1 << 15,
     TitleChanged = 1 << 0,
     AddressChanged = 1 << 1,
     LoadingChanged = 1 << 2,
@@ -92,6 +93,7 @@ public:
     int64_t lastShown() const { return fLastShown; }
     // Pinned tabs come first in their window (Browser::setPinned).
     bool pinned() const { return fPinned; }
+    bool highlighted() const { return fHighlighted; }
     // Extensions' settings (tabs.update autoDiscardable, Firefox's
     // successorTabId, tabs.setZoomSettings mode).
     bool fAutoDiscardable = true;
@@ -114,6 +116,7 @@ private:
     std::string fUrl, fTitle, fHoveredLink;
     bool fLoading = false, fCanGoBack = false, fCanGoForward = false;
     bool fPlayingAudio = false, fMuted = false, fCrashed = false, fSecure = false, fPinned = false;
+    bool fHighlighted = false;
     double fProgress = 0, fZoom = 1;
     Icon fIcon;
     uint64_t fOpenerId = 0;
@@ -255,8 +258,9 @@ public:
 
     // A tab showing url (empty: the start page) after `after` (null: at the end).
     Tab& newTab(const std::string& url = {}, bool select = true, Tab* after = nullptr, uint64_t openerCommand = 0);
-    void select(Tab&);
-    void close(Tab&);
+    void selectAfterRemoval(Tab& fallback);
+    void select(Tab&, const std::set<Tab*>& highlighted = {});
+    void close(Tab&, bool clearHighlightsOnActiveClose = false);
     void move(Tab&, size_t index);
     // Goes where the address field's text says: an address, a bookmark keyword or a search.
     void go(const std::string& text, Tab* tab = nullptr);

@@ -144,8 +144,8 @@ private fun TabCard(tab: Tab, current: Boolean, onOpen: () -> Unit, onClose: () 
         ) { _, amount -> dragX += amount }
       }
       .clip(shape)
-      .border(if (current) 3.dp else 1.dp,
-        if (current) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant, shape)
+      .border(if (current || tab.highlighted) 3.dp else 1.dp,
+        if (current) MaterialTheme.colorScheme.primary else if (tab.highlighted) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.outlineVariant, shape)
       .background(MaterialTheme.colorScheme.surfaceContainer)
       .clickable(onClick = onOpen),
   ) {

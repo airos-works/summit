@@ -16,8 +16,13 @@ chrome.tabs.onUpdated.addListener(async (tabId, change, tab) => {
         await chrome.tabs.update(tabId, { pinned: false });
         await new Promise(resolve => setTimeout(resolve, 500));
         log(`after unpin get=${(await chrome.tabs.get(tabId)).pinned}`);
-        const highlighted = await chrome.tabs.update(tabId, { highlighted: false });
-        log(`update({highlighted: false}) resolved, still active=${highlighted.active} highlighted=${highlighted.highlighted}`);
+        await chrome.tabs.highlight({windowId: tab.windowId, tabs: tab.index});
+        try {
+            await chrome.tabs.update(tabId, { highlighted: false });
+            log('error removing the last highlight resolved');
+        } catch (error) {
+            log(`removing the last highlight rejected, still highlighted=${(await chrome.tabs.get(tabId)).highlighted}`);
+        }
     } catch (error) {
         log(`error ${error.message}`);
     }

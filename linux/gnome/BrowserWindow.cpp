@@ -383,6 +383,8 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate)
 
     // Tabs.
     g_signal_connect(fTabView, "notify::selected-page", G_CALLBACK(+[](AdwTabView* view, GParamSpec*, BrowserWindow* self) {
+        if (self->fRemovingTabPage)
+            return;
         auto* tab = self->tabForPage(adw_tab_view_get_selected_page(view));
         if (tab && tab != self->fModel->selected())
             self->fModel->select(*tab);
@@ -782,6 +784,12 @@ void BrowserWindow::updateTabPage(Tab& tab)
         adw_tab_page_set_indicator_tooltip(page, tab.muted() ? "Unmute Tab" : "Mute Tab");
         adw_tab_page_set_indicator_activatable(page, TRUE);
         g_object_unref(indicator);
+    } else if (tab.highlighted()) {
+        GIcon* indicator = g_themed_icon_new("object-select-symbolic");
+        adw_tab_page_set_indicator_icon(page, indicator);
+        adw_tab_page_set_indicator_tooltip(page, "Highlighted tab");
+        adw_tab_page_set_indicator_activatable(page, FALSE);
+        g_object_unref(indicator);
     } else
         adw_tab_page_set_indicator_icon(page, nullptr);
 }
@@ -929,8 +937,13 @@ void BrowserWindow::tabInserted(Tab& tab, size_t index)
 
 void BrowserWindow::tabRemoving(Tab& tab)
 {
-    if (auto* page = pageForTab(tab))
+    if (auto* page = pageForTab(tab)) {
+        // Adwaita selects a neighbour during removal. The model chooses the
+        // successor once it has removed the tab from the selection.
+        fRemovingTabPage = true;
         adw_tab_view_close_page(ADW_TAB_VIEW(fTabView), page);
+        fRemovingTabPage = false;
+    }
     // A page the view is closing already finishes in its close-page handler;
     // otherwise the handler above finished it now.
     tab.interfaceData = nullptr;
@@ -956,7 +969,7 @@ void BrowserWindow::tabSelected(Tab& tab)
 void BrowserWindow::tabChanged(Tab& tab, unsigned changes)
 {
     using namespace summit::desktop;
-    if (changes & (TitleChanged | LoadingChanged | IconChanged | AudioChanged | AddressChanged))
+    if (changes & (TitleChanged | LoadingChanged | IconChanged | AudioChanged | AddressChanged | HighlightChanged))
         updateTabPage(tab);
     if (&tab != selectedTab())
         return;

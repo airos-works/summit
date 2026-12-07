@@ -7,6 +7,7 @@
 #include "ExtensionShortcuts.h"
 #include "core/Protocol.h"
 #include "core/TestingSwitches.h"
+#include "core/TabSelection.h"
 #endif
 #include "ProtocolHandlers.h"
 #include "ExtensionTiming.h"
@@ -2740,7 +2741,27 @@ void BrowserWindow::ReplaceTabView(const Tab& tab, const std::string& url)
     be_app->PostMessage(&create);
 }
 #endif
-void BrowserWindow::SelectTab(int64 id, bool forClose)
+void BrowserWindow::SelectAfterRemoval(int64 fallback)
+{
+#if SUMMIT_MODERN_WEBKIT
+    for (const auto& command : fCloseCommands) {
+        if (command.clearHighlightsOnActiveClose && command.tabs.contains(fSelected)) {
+            SelectTab(fallback);
+            return;
+        }
+    }
+#endif
+    std::set<int64> remaining;
+    int64 first = 0;
+    for (const auto& tab : fTabs) {
+        if (!tab.highlighted) continue;
+        if (!first) first = tab.id;
+        remaining.insert(tab.id);
+    }
+    SelectTab(first ? first : fallback, false, remaining);
+}
+
+void BrowserWindow::SelectTab(int64 id, bool forClose, const std::set<int64>& highlighted)
 {
 #if SUMMIT_MODERN_WEBKIT
     if (fFullScreenTab && fFullScreenTab != id) ExitPageFullScreen();
@@ -2762,6 +2783,8 @@ void BrowserWindow::SelectTab(int64 id, bool forClose)
             fHoveredLink.clear();
 #endif
         }
+        for (auto& tab : fTabs)
+            tab.highlighted = tab.id != id && highlighted.contains(tab.id);
         fSelected = id;
         // A hidden tab that is selected is back in the strip, as in Firefox.
         fTabs[i].hidden = false;
@@ -2926,6 +2949,9 @@ BrowserWindow::CloseFocusState BrowserWindow::CaptureCloseFocus() const
 {
     CloseFocusState state;
     state.selected = fSelected;
+    for (const auto& tab : fTabs) {
+        if (tab.highlighted) state.highlighted.insert(tab.id);
+    }
     if (auto* focus = CurrentFocus()) state.focus = BMessenger(focus);
     state.address = fAddress->Text();
     fAddress->TextView()->GetSelection(&state.selectionStart, &state.selectionEnd);
@@ -2936,7 +2962,7 @@ BrowserWindow::CloseFocusState BrowserWindow::CaptureCloseFocus() const
 void BrowserWindow::RestoreCloseFocus(const CloseFocusState& state)
 {
     if (std::none_of(fTabs.begin(), fTabs.end(), [&](const Tab& tab) { return tab.id == state.selected; })) return;
-    SelectTab(state.selected, true);
+    SelectTab(state.selected, true, state.highlighted);
     fAddress->SetText(state.address.c_str());
     BLooper* looper = nullptr;
     if (auto* focus = dynamic_cast<BView*>(state.focus.Target(&looper)); focus && looper == this)
@@ -3206,13 +3232,13 @@ void BrowserWindow::FinishCloseTab(int64 id)
                 CreateTab(fPrivate ? NewTabAddress() : HomeAddress());
         }
 #if SUMMIT_MODERN_WEBKIT
-        else if (selected && nextTile && FindTabByID(nextTile)) SelectTab(nextTile);
+        else if (selected && nextTile && FindTabByID(nextTile)) SelectAfterRemoval(nextTile);
         else if (!selected) ApplyTiling();
 #endif
 #if SUMMIT_MODERN_WEBKIT
-        else if (selected) SelectTab(TabAfterClose(i, successor));
+        else if (selected) SelectAfterRemoval(TabAfterClose(i, successor));
 #else
-        else if (selected) SelectTab(fTabs[std::min(i, fTabs.size() - 1)].id);
+        else if (selected) SelectAfterRemoval(fTabs[std::min(i, fTabs.size() - 1)].id);
 #endif
 #if SUMMIT_MODERN_WEBKIT
         SyncBrowserWindow();
@@ -3589,9 +3615,13 @@ void BrowserWindow::SyncBrowserWindow(const std::vector<int64>& moved)
 {
     NormalizeTabGroups();
     std::vector<BWebKitView*> views;
+    std::vector<BWebKitView*> highlightedViews;
     views.reserve(fTabs.size());
-    for (auto& tab : fTabs)
+    for (auto& tab : fTabs) {
         views.push_back(tab.view);
+        if (tab.highlighted)
+            highlightedViews.push_back(tab.view);
+    }
     auto* active = ActiveTab();
     // The window's type and state, and its tabs' hidden and split view
     // state, before the tabs: windows.onCreated and tabs.onCreated see them.
@@ -3601,7 +3631,7 @@ void BrowserWindow::SyncBrowserWindow(const std::vector<int64>& moved)
         if (auto* tab = FindTabByID(id))
             movedViews.push_back(tab->view);
     }
-    fWebKitContext->SetBrowserWindowTabsWithMoves(BMessenger(this), views, active ? active->view : nullptr, IsActive(), movedViews);
+    fWebKitContext->SetBrowserWindowTabSelection(BMessenger(this), views, active ? active->view : nullptr, IsActive(), movedViews, highlightedViews);
     // Its tab groups, after its tabs (extensions' tabGroups).
     if (!views.empty()) ReportTabGroups();
     // Extensions' Window.left/top/width/height.
@@ -3667,10 +3697,11 @@ void BrowserWindow::TabCloseSettled(int64 id, bool closed)
     }
 }
 
-void BrowserWindow::CloseTabsForCommand(uint64 identifier, const std::vector<int64>& tabs)
+void BrowserWindow::CloseTabsForCommand(uint64 identifier, const std::vector<int64>& tabs, bool clearHighlightsOnActiveClose)
 {
     if (fClosingWindow) { RespondToCommand(identifier, B_BUSY, { }, "The window is closing."); return; }
     CloseCommand command;
+    command.clearHighlightsOnActiveClose = clearHighlightsOnActiveClose;
     command.identifier = identifier;
     for (auto id : tabs)
         if (std::any_of(fTabs.begin(), fTabs.end(), [id](const Tab& tab) { return tab.id == id; })) command.tabs.insert(id);
@@ -3805,7 +3836,7 @@ void BrowserWindow::BrowserCommand(const BMessage& message)
             std::vector<int64> tabs;
             for (int32 i = 0; message.FindMessenger("view", i, &view) == B_OK; ++i)
                 if (auto* closing = FindTab(view)) tabs.push_back(closing->id);
-            CloseTabsForCommand(identifier, tabs);
+            CloseTabsForCommand(identifier, tabs, message.GetBool("clear_highlights_on_active_close", false));
             return;
         }
         case B_WEBKIT_BROWSER_CLOSE_WINDOW: {
@@ -3904,11 +3935,33 @@ void BrowserWindow::BrowserCommand(const BMessage& message)
             RespondToCommand(identifier, B_OK);
             return;
         }
-        case B_WEBKIT_BROWSER_ACTIVATE_TAB:
+        case B_WEBKIT_BROWSER_ACTIVATE_TAB: {
             if (fClosingWindow) { RespondToCommand(identifier, B_BUSY, { }, "The window is closing."); return; }
-            SelectTab(tab->id);
+            std::set<int64> highlighted;
+            BMessenger target;
+            for (int32 i = 0; message.FindMessenger("highlighted_view", i, &target) == B_OK; ++i) {
+                const auto* member = FindTab(target);
+                if (!member) { RespondToCommand(identifier, B_ENTRY_NOT_FOUND, { }, "A tab left the window."); return; }
+                highlighted.insert(member->id);
+            }
+            int64 active = tab->id;
+            bool highlight;
+            if (message.FindBool("highlight_tab", &highlight) == B_OK) {
+                std::vector<int64> members;
+                for (const auto& candidate : fTabs) {
+                    if (candidate.highlighted || candidate.id == fSelected)
+                        members.push_back(candidate.id);
+                }
+                auto selection = summit::UpdateTabHighlight(std::move(members), fSelected, tab->id, highlight,
+                    message.GetBool("activate_highlight", true), message.GetBool("keep_last_highlight", false));
+                if (selection.empty()) { RespondToCommand(identifier, B_BAD_VALUE, { }, "Cannot unhighlight all tabs."); return; }
+                active = selection.front();
+                highlighted.insert(selection.begin(), selection.end());
+            }
+            SelectTab(active, false, highlighted);
             RespondToCommand(identifier, B_OK);
             return;
+        }
         case B_WEBKIT_BROWSER_MOVE_TAB: {
             if (fClosingWindow) { RespondToCommand(identifier, B_BUSY, { }, "The window is closing."); return; }
             const int32 index = message.GetInt32("index", -1);
@@ -4671,6 +4724,7 @@ void BrowserWindow::RefreshChrome()
         labels.push_back({tab.id, tab.ShownTitle(), tab.loading, tab.errorView ? nullptr : fFavicons->Icon(tab.url),
             tab.capturingCamera || tab.capturingMicrophone || tab.capturingScreen});
         labels.back().url = tab.url;
+        labels.back().highlighted = tab.highlighted;
         labels.back().dialog = tab.dialogWaiting && tab.id != fSelected;
 #if SUMMIT_MODERN_WEBKIT
         labels.back().pinned = tab.pinned;

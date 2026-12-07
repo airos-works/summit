@@ -19,6 +19,7 @@
 #include "core/NetworkSettings.h"
 #include "core/ReaderScripts.h"
 #include "core/StoreOffer.h"
+#include "core/TabSelection.h"
 
 #include <gio/gio.h>
 #include <zlib.h>
@@ -1190,6 +1191,7 @@ void Extensions::syncTabs(Window* first, Tab* moved)
     for (Window* window : order) {
         json pages = json::array();
         json movedPages = json::array();
+        json highlighted = json::array();
         uint64_t active = 0;
         for (auto& owned : window->tabs()) {
             Tab& tab = *owned;
@@ -1216,12 +1218,14 @@ void Extensions::syncTabs(Window* first, Tab* moved)
                 tab.fReportedPinned = pinned;
             }
             pages.push_back(std::to_string(id));
+            if (tab.highlighted())
+                highlighted.push_back(std::to_string(id));
             if (&tab == moved)
                 movedPages.push_back(std::to_string(id));
             if (&tab == window->selected())
                 active = id;
         }
-        call({ { "op", "setWindowTabs" }, { "window", std::to_string(window->id()) }, { "pages", pages }, { "moved", movedPages },
+        call({ { "op", "setWindowTabs" }, { "window", std::to_string(window->id()) }, { "pages", pages }, { "moved", movedPages }, { "highlighted", highlighted },
             { "active", std::to_string(active) }, { "focused", window == focused } });
         // BWebKitContext::SetBrowserWindowProperties: windows.Window type and state.
         if (auto properties = window->type() + "/" + window->state(); properties != window->fReportedProperties) {
@@ -2365,16 +2369,35 @@ void Extensions::browserCommand(const json& fields)
     }
     case command::CloseTabs:
         for (Tab* closing : pageTabs)
-            closing->window().close(*closing);
+            closing->window().close(*closing, Bool(fields, "clear_highlights_on_active_close"));
         syncTabs();
         respond("B_OK");
         return;
-    case command::ActivateTab:
-        if (tab)
-            tab->window().select(*tab);
+    case command::ActivateTab: {
+        auto pages = Strings(fields, "highlighted_page_identifier");
+        auto members = tabsNamed(fields, "highlighted_page_identifier");
+        if (!tab || members.size() != pages.size()
+            || std::any_of(members.begin(), members.end(), [&](Tab* member) { return &member->window() != &tab->window(); })) {
+            respond("B_ENTRY_NOT_FOUND");
+            return;
+        }
+        auto& owner = tab->window();
+        Tab* active = tab;
+        if (fields.contains("highlight_tab")) {
+            for (const auto& candidate : owner.tabs()) {
+                if (candidate->highlighted() || candidate.get() == owner.selected())
+                    members.push_back(candidate.get());
+            }
+            members = summit::UpdateTabHighlight(std::move(members), owner.selected(), tab, Bool(fields, "highlight_tab"),
+                Bool(fields, "activate_highlight", true), Bool(fields, "keep_last_highlight"));
+            if (members.empty()) { respond("B_BAD_VALUE", { }, "Cannot unhighlight all tabs."); return; }
+            active = members.front();
+        }
+        owner.select(*active, std::set<Tab*>(members.begin(), members.end()));
         syncTabs();
-        respond(tab ? "B_OK" : "B_ENTRY_NOT_FOUND");
+        respond("B_OK");
         return;
+    }
     case command::NavigateTab:
         if (tab)
             fBrowser.navigate(*tab, resolve(Text(fields, "url")));

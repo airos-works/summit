@@ -5,6 +5,7 @@
 // static natives of works.airos.summit.core.SummitCore; structured results are
 // JSON strings.
 #include "core/Address.h"
+#include "core/TabSelection.h"
 #include "core/ContentBlocker.h"
 #include "core/DownloadText.h"
 #include "core/ExtensionBrowserData.h"
@@ -137,6 +138,19 @@ SUMMIT_JNI(jstring, takeClosedSession)(JNIEnv* env, jclass, jstring id)
     std::lock_guard lock(gLock);
     auto session = gProfile.TakeClosedSession(ToString(env, id));
     return ToJava(env, session ? summit::ClosedSessionJSON(*session).dump() : std::string());
+}
+
+SUMMIT_JNI(jlongArray, updateTabHighlight)(JNIEnv* env, jclass, jlongArray highlighted, jlong active, jlong target,
+    jboolean highlight, jboolean activateHighlight, jboolean keepLast)
+{
+    std::vector<jlong> members(env->GetArrayLength(highlighted));
+    if (!members.empty())
+        env->GetLongArrayRegion(highlighted, 0, members.size(), members.data());
+    members = summit::UpdateTabHighlight(std::move(members), active, target, highlight, activateHighlight, keepLast);
+    jlongArray result = env->NewLongArray(members.size());
+    if (result && !members.empty())
+        env->SetLongArrayRegion(result, 0, members.size(), members.data());
+    return result;
 }
 
 // {"url": ..., "search": bool, "error": ...} for what was typed in the address field.

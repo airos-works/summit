@@ -59,6 +59,9 @@ class Tab(val id: Long, val private: Boolean, url: String, title: String = "", v
   var desktopSite by mutableStateOf(false)
   /** Pinned (tabs.update({pinned})): kept before the other tabs, as Chrome does. */
   var pinned by mutableStateOf(false)
+  /** The active tab of this logical browser window and its additional highlighted tabs. */
+  var activeInWindow = false
+  var highlighted by mutableStateOf(false)
   /** What extensions were last told of the tab's pin (BWebKitContext::SetBrowserTabPinned), by its page. */
   var reportedPinned = ""
   /**

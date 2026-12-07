@@ -188,11 +188,25 @@ settings steps passed too (`automatic/per-origin/1`; `manual` rejected).
 
 ## Highlighting (#106)
 
-Summit's tab strip has one selection, its active tab. `tabs.update({highlighted:
-true})` activates the tab (unless `active: false`); `highlighted: false` is
-accepted and changes nothing, since the active tab stays highlighted, as in
-Chrome. It used to reject. Verified on the X399 (24 Oct, hl106 build): the
-update resolved and the tab stayed active and highlighted.
+`tabs.highlight({windowId, tabs})` selects the tabs at the given indices and
+activates the first one. Summit validates every index before changing the
+window. The returned window and `tabs.query({highlighted: true})` report the
+selected tabs in strip order. Changing the membership or switching the active
+tab within a selection fires `tabs.onHighlighted`. Firefox lists the IDs in strip order. Chrome
+lists them by ID and also reports changed selection indices after a move or
+removal. Firefox packages can request a window
+without its tab list using `populate: false`.
+
+`tabs.update({highlighted: true})` adds a tab to the selection. Chrome
+packages activate a newly added tab. Firefox packages can pass `active: false`
+to keep the current tab in front. Removing the last highlight rejects for a
+Chrome package. A Firefox package keeps that tab selected and resolves.
+When an extension removes the active tab from a multiple selection, Chrome
+keeps the surviving highlights. Firefox selects the successor alone.
+
+The Chrome and Firefox fixtures passed on the X399, Android, GNOME and KDE.
+They check overlapping updates, invalid indices, event order, closing the
+active tab, and independent selections in a popup and its parent window.
 
 ## Window geometry (#106)
 
@@ -275,7 +289,7 @@ become a `B_WEBKIT_BROWSER_TABS` command, which Summit answers in
 | `captureTab`, `captureVisibleTab({rect, scale})` | the page painted again (any tab) |
 | `print`, `printPreview`, `saveAsPDF(pageSettings)` | the File menu's Print; Save as PDF panel, answers its status |
 | `createSplit`, `unsplit`, `Tab.splitViewId` | tab tiles (#336), side by side |
-| `highlight({tabs})` | activates the first tab, answers the window (one selection) |
+| `highlight({tabs})` | selects every listed index, activates the first, returns the window |
 | `warmup` | resolves |
 | MV2 `getAllInWindow`, `sendRequest`, `onActiveChanged`, `onSelectionChanged`, `onHighlightChanged` | as `query`, `sendMessage`, `onActivated`, `onHighlighted` |
 | `find.find/highlightResults/removeHighlighting` (`find`) | text walk in the page, find-bar highlight |

@@ -197,10 +197,11 @@ struct TabLabel {
     // is the one on screen.
     int64 tiling = 0;
     bool tileShown = false;
+    bool highlighted = false;
     bool operator==(const TabLabel& other) const
     {
         return id == other.id && title == other.title && loading == other.loading && icon == other.icon
-            && tiling == other.tiling && tileShown == other.tileShown
+            && tiling == other.tiling && tileShown == other.tileShown && highlighted == other.highlighted
             && capturing == other.capturing && dialog == other.dialog && pinned == other.pinned && audio == other.audio && url == other.url
             && container == other.container && containerName == other.containerName && group == other.group
             && containerColor.red == other.containerColor.red && containerColor.green == other.containerColor.green

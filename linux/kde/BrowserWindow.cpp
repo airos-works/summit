@@ -656,6 +656,7 @@ void BrowserWindow::updateTab(Tab& tab)
     if (index < 0)
         return;
     QString title = qt(tab.displayTitle());
+    m_tabBar->setTabTextColor(index, tab.highlighted() ? palette().color(QPalette::Highlight) : QColor());
     if (tab.playingAudio() && !tab.muted())
         title = QStringLiteral("🔊 ") + title;
     else if (tab.muted())
@@ -894,7 +895,7 @@ void BrowserWindow::tabSelected(Tab& tab)
 void BrowserWindow::tabChanged(Tab& tab, unsigned changes)
 {
     using namespace summit::desktop;
-    if (changes & (TitleChanged | LoadingChanged | IconChanged | AudioChanged | AddressChanged))
+    if (changes & (TitleChanged | LoadingChanged | IconChanged | AudioChanged | AddressChanged | HighlightChanged))
         updateTab(tab);
     if (&tab != selectedTab())
         return;

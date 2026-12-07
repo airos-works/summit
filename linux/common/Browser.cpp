@@ -181,10 +181,32 @@ Tab& Window::newTab(const std::string& url, bool select, Tab* after, uint64_t op
     return inserted;
 }
 
-void Window::select(Tab& tab)
+void Window::selectAfterRemoval(Tab& fallback)
+{
+    std::set<Tab*> remaining;
+    Tab* first = nullptr;
+    for (auto& tab : fTabs) {
+        if (!tab->highlighted()) continue;
+        if (!first) first = tab.get();
+        remaining.insert(tab.get());
+    }
+    select(first ? *first : fallback, remaining);
+}
+
+void Window::select(Tab& tab, const std::set<Tab*>& highlighted)
 {
     if (&tab.window() != this)
         return;
+    bool changed = false;
+    for (auto& candidate : fTabs) {
+        bool selected = candidate.get() != &tab && highlighted.contains(candidate.get());
+        if (candidate->fHighlighted == selected)
+            continue;
+        candidate->fHighlighted = selected;
+        changed = true;
+        if (fDelegate)
+            fDelegate->tabChanged(*candidate, HighlightChanged);
+    }
     if (fSelected != &tab) {
         fSelected = &tab;
         tab.fLastShown = NowMs();
@@ -208,11 +230,14 @@ void Window::select(Tab& tab)
             }
             return G_SOURCE_REMOVE;
         }, new Pending { browser, window, id }, [](gpointer data) { delete static_cast<Pending*>(data); });
-    } else
+    } else {
         fBrowser->ensurePage(tab);
+        if (changed)
+            fBrowser->tabsChanged();
+    }
 }
 
-void Window::close(Tab& tab)
+void Window::close(Tab& tab, bool clearHighlightsOnActiveClose)
 {
     auto index = indexOf(tab);
     if (!index || fRemoving == &tab)
@@ -241,7 +266,10 @@ void Window::close(Tab& tab)
                 next = find(owned->fOpenerId);
             if (!next)
                 next = fTabs[std::min(*index, fTabs.size() - 1)].get();
-            select(*next);
+            if (clearHighlightsOnActiveClose)
+                select(*next);
+            else
+                selectAfterRemoval(*next);
         }
     }
     owned.reset();
@@ -1037,9 +1065,10 @@ bool Browser::transferTab(Tab& tab, Window& target, size_t index)
     if (wasSelected) {
         source.fSelected = nullptr;
         if (!source.fTabs.empty())
-            source.select(*source.fTabs[std::min(*position, source.fTabs.size() - 1)]);
+            source.selectAfterRemoval(*source.fTabs[std::min(*position, source.fTabs.size() - 1)]);
     }
     tab.fWindow = &target;
+    tab.fHighlighted = false;
     tab.fPinned = false;
     size_t pinned = std::count_if(target.fTabs.begin(), target.fTabs.end(), [](auto& other) { return other->fPinned; });
     index = std::clamp(index, pinned, target.fTabs.size());

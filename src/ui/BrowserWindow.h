@@ -218,6 +218,7 @@ private:
 #if SUMMIT_MODERN_WEBKIT
     struct CloseFocusState {
         int64 selected = 0;
+        std::set<int64> highlighted;
         BMessenger focus;
         std::string address;
         int32 selectionStart = 0, selectionEnd = 0;
@@ -235,6 +236,7 @@ private:
         bool cameraMuted = false, microphoneMuted = false, screenMuted = false, captureShown = false;
         // A JavaScript dialog is shown or waits for the tab (#432).
         bool dialogWaiting = false;
+        bool highlighted = false;
         float progress = 0;
         // For summit:history and summit:bookmarks, the page revision shown.
         uint64 pageRevision = 0;
@@ -770,7 +772,8 @@ private:
     // shown (unloaded, restored, opened behind) had its page drawn at 320x200
     // in the window's corner first.
     void ShowCard(BView* view);
-    void SelectTab(int64 id, bool forClose = false);
+    void SelectAfterRemoval(int64 fallback);
+    void SelectTab(int64 id, bool forClose = false, const std::set<int64>& highlighted = {});
     void CloseTab(int64 id);
 #if SUMMIT_MODERN_WEBKIT
     void ReplaceTabView(const Tab& tab, const std::string& url);
@@ -880,6 +883,7 @@ private:
     };
     struct CloseCommand {
         uint64 identifier = 0;
+        bool clearHighlightsOnActiveClose = false;
         std::set<int64> tabs;
     };
     void BrowserCommand(const BMessage&);
@@ -887,7 +891,7 @@ private:
     // A window a WebDriver session drives (--automation): Safari's orange
     // address field and "(Automated)" in the title.
     void MarkAutomated();
-    void CloseTabsForCommand(uint64 identifier, const std::vector<int64>&);
+    void CloseTabsForCommand(uint64 identifier, const std::vector<int64>&, bool clearHighlightsOnActiveClose = false);
     void TabOpenedForCommand(uint64 command, Tab*, const std::string& error);
     void TabCloseSettled(int64 id, bool closed);
     void RespondToCommand(uint64 identifier, status_t, const std::vector<BWebKitView*>& = { }, const char* error = nullptr);

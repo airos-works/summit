@@ -588,6 +588,7 @@ class Extensions(private val context: Context, private val browser: Browser) {
     if (!ready) return
     val windows = LinkedHashMap<Long, JSONArray>().apply { put(WINDOW, JSONArray()) }
     val active = HashMap<Long, Long>()
+    val highlighted = HashMap<Long, JSONArray>()
     var focused = WINDOW
     var movedWindow = 0L
     var movedPage = 0L
@@ -613,11 +614,13 @@ class Extensions(private val context: Context, private val browser: Browser) {
       }
       val window = if (tab.extensionWindow != 0L) tab.extensionWindow else WINDOW
       windows.getOrPut(window) { JSONArray() }.put(id.toString())
+      if (tab.highlighted) highlighted.getOrPut(window) { JSONArray() }.put(id.toString())
       if (tab === moved) {
         movedWindow = window
         movedPage = id
       }
-      if (window != WINDOW) active.putIfAbsent(window, id)
+      active.putIfAbsent(window, id)
+      if (tab.activeInWindow) active[window] = id
       if (tab === browser.selected) {
         active[window] = id
         focused = window
@@ -629,7 +632,7 @@ class Extensions(private val context: Context, private val browser: Browser) {
       val movedPages = JSONArray()
       if (movedPage != 0L && movedWindow == window) movedPages.put(movedPage.toString())
       call(JSONObject().put("op", "setWindowTabs").put("window", window.toString()).put("pages", pages).put("moved", movedPages)
-        .put("active", (active[window] ?: 0L).toString()).put("focused", window == focused && pages.length() > 0))
+        .put("highlighted", highlighted[window] ?: JSONArray()).put("active", (active[window] ?: 0L).toString()).put("focused", window == focused && pages.length() > 0))
       // BWebKitContext::SetBrowserWindowProperties: the app's window fills the screen; a sign-in popup is a popup.
       if (pages.length() > 0 && window !in reportedWindowProperties) {
         call(JSONObject().put("op", "setWindowProperties").put("window", window.toString())
@@ -1605,20 +1608,38 @@ class Extensions(private val context: Context, private val browser: Browser) {
     when (fields.int("command")) {
       BrowserCodes.BROWSER_OPEN_TAB -> {
         val url = fields.string("url").let { if (it.isEmpty()) "" else SummitCore.resolve(it).url }
-        val tab = browser.openTab(url, select = fields.bool("active", true))
+        val window = fields.windowNamed()
+        val tab = browser.openTab(url, select = fields.bool("active", true),
+          extensionWindow = if (window == WINDOW) 0L else window, focusWindow = false)
         val created = pageIdOf(tab)
         respond("B_OK", if (created != 0L) listOf(created) else emptyList())
         syncTabs()
       }
       BrowserCodes.BROWSER_CLOSE_TABS -> {
-        pageTabs.forEach { browser.close(it) }
-        respond("B_OK")
+        pageTabs.forEach { browser.close(it, clearHighlightsOnActiveClose = fields.bool("clear_highlights_on_active_close")) }
         syncTabs()
+        respond("B_OK")
       }
       BrowserCodes.BROWSER_ACTIVATE_TAB -> {
-        pageTabs.firstOrNull()?.let { browser.select(it) }
-        respond(if (pageTabs.isEmpty()) "B_ENTRY_NOT_FOUND" else "B_OK")
-        syncTabs()
+        val target = pageTabs.firstOrNull()
+        val members = tabsNamed("highlighted_page")
+        val count = fields.optJSONArray("highlighted_page_identifier")?.length() ?: 0
+        if (target == null || members.size != count || members.any { it.extensionWindow != target.extensionWindow || it.private != target.private }) {
+          respond("B_ENTRY_NOT_FOUND")
+        } else {
+          if (fields.has("highlight_tab")) {
+            val tabs = browser.tabs.filter { it.private == target.private && it.extensionWindow == target.extensionWindow }
+            val active = tabs.firstOrNull { it.activeInWindow } ?: tabs.first()
+            val current = tabs.filter { it === active || it.highlighted }.map { it.id }.toLongArray()
+            val selection = SummitCore.updateTabHighlight(current, active.id, target.id, fields.bool("highlight_tab"),
+              fields.bool("activate_highlight", true), fields.bool("keep_last_highlight"))
+            if (selection.isEmpty()) { respond("B_BAD_VALUE", error = "Cannot unhighlight all tabs."); return }
+            val ids = selection.toSet()
+            browser.select(tabs.first { it.id == selection.first() }, tabs.filter { it.id in ids }.toSet(), focusWindow = false)
+          } else browser.select(target, members.toSet(), focusWindow = false)
+          syncTabs()
+          respond("B_OK")
+        }
       }
       BrowserCodes.BROWSER_NAVIGATE_TAB -> {
         pageTabs.firstOrNull()?.let { browser.go(fields.string("url"), it) }
@@ -1658,12 +1679,9 @@ class Extensions(private val context: Context, private val browser: Browser) {
         // A popup (identity.launchWebAuthFlow's sign-in page, windows.create({type: "popup"})) is one tab that
         // extensions see as a window of its own, which windows.remove closes.
         val popup = fields.string("type") == "popup"
+        val window = if (popup) nextPopupWindow++ else 0L
         val created = (if (popup) urls.take(1) else urls).ifEmpty { listOf("") }.map { url ->
-          browser.openTab(url, select, if (fields.bool("with_opener")) identifier else "").also { select = false }
-        }
-        if (popup) {
-          val window = nextPopupWindow++
-          created.forEach { it.extensionWindow = window }
+          browser.openTab(url, select, if (fields.bool("with_opener")) identifier else "", extensionWindow = window).also { select = false }
         }
         syncTabs()
         respond("B_OK", created.map { pageIdOf(it) }.filter { it != 0L })

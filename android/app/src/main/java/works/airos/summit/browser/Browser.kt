@@ -304,16 +304,17 @@ class Browser private constructor(private val appContext: Context) {
 
   fun homeUrl(): String = SummitCore.setting("homeURL").ifBlank { "about:blank" }
 
-  fun newTab(url: String = "", private: Boolean = false, select: Boolean = true, after: Tab? = null, tor: Boolean = false, openerCommand: String = ""): Tab {
+  fun newTab(url: String = "", private: Boolean = false, select: Boolean = true, after: Tab? = null, tor: Boolean = false, openerCommand: String = "", extensionWindow: Long = 0L, focusWindow: Boolean = true): Tab {
     // A Tor tab is private: no history, no session, nothing kept after the last one closes.
     val tab = Tab(nextId++, private || tor, url, tor = tor)
     tab.openerCommand = openerCommand
+    tab.extensionWindow = extensionWindow
     // A new Tor tab shows the Tor page, which has a search field of its own once tor is connected.
     tab.focusAddress = select && !tor && (url.isEmpty() || url == "about:blank")
     val index = after?.let { tabs.indexOf(it) + 1 } ?: tabs.size
     // After the pinned tabs, as Chrome opens them.
     tabs.add(index.coerceIn(tabs.count { it.pinned }, tabs.size), tab)
-    if (select) select(tab)
+    if (select) select(tab, focusWindow = focusWindow)
     return tab
   }
 
@@ -358,7 +359,14 @@ class Browser private constructor(private val appContext: Context) {
     else if (scrollRun <= -TOOLBARS_SHOW_AFTER) hideToolbars(false)
   }
 
-  fun select(tab: Tab) {
+  fun select(tab: Tab, highlighted: Set<Tab> = emptySet(), focusWindow: Boolean = true) {
+    for (candidate in tabs) {
+      if (candidate.private == tab.private && candidate.extensionWindow == tab.extensionWindow) {
+        candidate.activeInWindow = candidate === tab
+        candidate.highlighted = candidate !== tab && candidate in highlighted
+      }
+    }
+    if (!focusWindow && selected?.let { it.private != tab.private || it.extensionWindow != tab.extensionWindow } == true) return
     showToolbars()
     val previous = selected
     if (previous !== tab) {
@@ -369,7 +377,7 @@ class Browser private constructor(private val appContext: Context) {
     show(tab)
   }
 
-  fun close(tab: Tab, save: Boolean = true) {
+  fun close(tab: Tab, save: Boolean = true, clearHighlightsOnActiveClose: Boolean = false) {
     val index = tabs.indexOf(tab)
     if (index < 0) return
     // chrome.sessions' recently closed tabs.
@@ -379,14 +387,22 @@ class Browser private constructor(private val appContext: Context) {
     tabs.removeAt(index)
     notifications.closeFor(tab.id)
     Uploads.release(appContext, tab.id)
-    if (selected === tab) {
-      selected = null
+    if (selected === tab || tab.activeInWindow) {
+      val wasVisible = selected === tab
+      if (wasVisible) selected = null
       // The neighbour of the same kind, as Chrome does.
       val sameKind = tabs.filter { it.private == tab.private && it.tor == tab.tor }
       // An extension's successor (Firefox's successorTabId) first.
-      val next = sameKind.firstOrNull { tab.successorId != 0L && it.id == tab.successorId }
-        ?: sameKind.firstOrNull { tabs.indexOf(it) >= index } ?: sameKind.lastOrNull() ?: tabs.lastOrNull()
-      if (next != null) select(next) else newTab(homeUrl())
+      val sameWindow = sameKind.filter { it.extensionWindow == tab.extensionWindow }
+      val highlighted = if (clearHighlightsOnActiveClose) emptyList() else sameWindow.filter { it.highlighted }
+      val next = highlighted.firstOrNull() ?: sameWindow.firstOrNull { tab.successorId != 0L && it.id == tab.successorId }
+        ?: sameWindow.firstOrNull { tabs.indexOf(it) >= index } ?: sameWindow.lastOrNull()
+      if (next != null) select(next, highlighted.toSet(), focusWindow = wasVisible)
+      else if (wasVisible) {
+        val previous = sameKind.firstOrNull { it.activeInWindow } ?: sameKind.lastOrNull() ?: tabs.lastOrNull()
+        if (previous == null) newTab(homeUrl())
+        else select(previous, tabs.filter { it.highlighted }.toSet())
+      }
     }
     if (tabs.none { it.private }) privateLocked = false
     if (tabs.none { it.private && !it.tor }) endPrivateBrowsing()
@@ -467,9 +483,9 @@ class Browser private constructor(private val appContext: Context) {
   }
 
   /** A new tab showing url (an extension's tabs.create); its page is made even when it is not selected. */
-  fun openTab(url: String, select: Boolean, openerCommand: String = ""): Tab {
-    val tab = newTab(url, select = select, openerCommand = openerCommand)
-    if (!select && tab.page == null && url.isNotEmpty()) createPage(tab)
+  fun openTab(url: String, select: Boolean, openerCommand: String = "", extensionWindow: Long = 0L, focusWindow: Boolean = true): Tab {
+    val tab = newTab(url, select = select, openerCommand = openerCommand, extensionWindow = extensionWindow, focusWindow = focusWindow)
+    if (selected !== tab && tab.page == null && url.isNotEmpty()) createPage(tab)
     return tab
   }
 

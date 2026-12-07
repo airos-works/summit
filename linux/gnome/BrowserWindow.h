@@ -112,6 +112,7 @@ private:
     GtkWidget* fFindCount = nullptr;
     GtkWidget* fBanner = nullptr; // permission prompts (AdwBanner)
     summit::desktop::PermissionPrompt* fPrompt = nullptr;
+    bool fRemovingTabPage = false;
     bool fEditingAddress = false;
     bool fSettingAddress = false;
     bool fFullscreenPage = false;

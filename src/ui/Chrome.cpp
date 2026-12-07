@@ -1324,7 +1324,7 @@ void TabStrip::DrawHaiku(BRect update)
             be_control_look->DrawActiveTab(this, tab, update, ThemeColorFor(this, "tab_selected", colors.panel), 0, borders, BControlLook::B_TOP_BORDER,
                 int32(i), selectedIndex, first, last);
         else
-            be_control_look->DrawInactiveTab(this, tab, update, base, 0, borders, BControlLook::B_TOP_BORDER,
+            be_control_look->DrawInactiveTab(this, tab, update, fTabs[i].highlighted ? Mix(base, ui_color(B_CONTROL_HIGHLIGHT_COLOR), 0.45f) : base, 0, borders, BControlLook::B_TOP_BORDER,
                 int32(i), selectedIndex, first, last);
         // A container's tab: a line of its colour along the bottom, as Firefox
         // draws it (above its group's line).
@@ -1419,7 +1419,7 @@ void TabStrip::DrawSafari(BRect)
         const bool selected = fTabs[i].id == fSelected;
         const bool pinned = fTabs[i].pinned;
         ConstrainClippingRegion(pinned ? nullptr : &scrolled);
-        SetHighColor(selected ? selectedTab : strip);
+        SetHighColor(selected ? selectedTab : fTabs[i].highlighted ? Mix(strip, ui_color(B_CONTROL_HIGHLIGHT_COLOR), 0.45f) : strip);
         FillRoundRect(rect, 5, 5);
         if (fTabs[i].container) {
             const float lift = fTabs[i].group ? 3 : 0;
