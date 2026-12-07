@@ -206,9 +206,12 @@ def live_playlist(source, now, window, event):
 class Handler(http.server.SimpleHTTPRequestHandler):
     start = time.monotonic()
     window = 4
+    require_session = False
     first_requests = {}
 
     def end_headers(self):
+        if self.require_session and self.path.split('?')[0] == '/player.html':
+            self.send_header('Set-Cookie', 'summitMediaSession=1; HttpOnly; Path=/')
         self.send_header('Access-Control-Allow-Origin', '*')
         self.send_header('Cache-Control', 'no-store')
         super().end_headers()
@@ -225,6 +228,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
     def do_GET(self):
         path = self.path.split('?')[0]
+        if self.require_session and path != '/player.html' and 'summitMediaSession=1' not in self.headers.get('Cookie', '').split('; '):
+            self.send_error(403, 'Open player.html to start the media session')
+            return
         for prefix, event in (('/live/', False), ('/event/', True)):
             if path.startswith(prefix):
                 local = pathlib.Path(self.directory) / path[len(prefix):]
@@ -269,6 +275,8 @@ def main():
     parser.add_argument('--host', default='0.0.0.0')
     parser.add_argument('--port', type=int, default=8865)
     parser.add_argument('--window', type=int, default=4)
+    parser.add_argument('--require-session', action='store_true',
+                        help='Require the HttpOnly cookie set by player.html on every media request (#490)')
     parser.add_argument('--generate-only', action='store_true')
     parser.add_argument('--serve-only', action='store_true')
     args = parser.parse_args()
@@ -277,6 +285,7 @@ def main():
         generate(root)
     if args.generate_only:
         return
+    Handler.require_session = args.require_session
     Handler.window = args.window
     server = http.server.ThreadingHTTPServer((args.host, args.port),
                                              lambda *a, **k: Handler(*a, directory=str(root), **k))

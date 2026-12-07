@@ -71369,10 +71369,10 @@ index 0000000000000000000000000000000000000000..ff582f23094174fff0cf70369a24713f
 +} // namespace WebCore
 diff --git a/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateHaiku.cpp b/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..deec07f593bd322752715e3daf713ac5b1f458ee
+index 0000000000000000000000000000000000000000..d102e076643a72464b691a3fb3b50d9065743a08
 --- /dev/null
 +++ b/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateHaiku.cpp
-@@ -0,0 +1,2328 @@
+@@ -0,0 +1,2267 @@
 +/*
 + * Copyright (C) 2014-2016 Haiku, Inc.
 + *
@@ -71419,8 +71419,7 @@ index 0000000000000000000000000000000000000000..deec07f593bd322752715e3daf713ac5
 +
 +#if ENABLE(VIDEO)
 +
-+#include "CachedResourceLoader.h"
-+#include "Document.h"
++#include "MediaResourceTransferHaiku.h"
 +#include "GraphicsContext.h"
 +#include "NotImplemented.h"
 +#include "OriginAccessPatterns.h"
@@ -71462,11 +71461,7 @@ index 0000000000000000000000000000000000000000..deec07f593bd322752715e3daf713ac5
 +#include <vector>
 +#include <unistd.h>
 +
-+#if USE(CURL)
-+#include "StreamingMediaIOHaiku.h"
-+#include <cstring>
-+#include <curl/curl.h>
-+#endif
++
 +
 +
 +namespace WebCore {
@@ -71743,22 +71738,7 @@ index 0000000000000000000000000000000000000000..deec07f593bd322752715e3daf713ac5
 +    m_abort = false;
 +    m_url = url;
 +    m_keepMediaInMemory = m_player.inPrivateBrowsingMode();
-+    m_userAgent = makeUTF8CString(m_player.userAgent()).legacyCStringPointer();
-+    m_referrer = makeUTF8CString(m_player.referrer()).legacyCStringPointer();
-+    // The element's crossorigin attribute: media fetched with it is checked
-+    // against the page's origin (MediaRequestContext).
-+    String crossOriginMode = m_player.mediaResourceLoader()->crossOriginMode();
-+    m_corsOrigin = crossOriginMode.isNull() ? std::string() : makeUTF8CString(m_player.documentSecurityOrigin().toString()).legacyCStringPointer();
-+    m_corsWithCredentials = crossOriginMode == "use-credentials"_s;
-+    m_firstParty.clear();
-+    if (auto* loader = m_player.cachedResourceLoader()) {
-+        if (RefPtr document = loader->document())
-+            m_firstParty = makeUTF8CString(document->firstPartyForCookies().string()).legacyCStringPointer();
-+    }
-+    m_didPassCORSAccessCheck = false;
-+#if USE(CURL)
-+    m_responseURLs = std::make_shared<MediaResponseURLs>();
-+#endif
++    m_requestContext = std::make_unique<MediaRequestContext>(m_player.mediaResourceLoader());
 +
 +    URL parsedURL { url };
 +    if (!((parsedURL.protocolIsBlob() || parsedURL.protocolIsData()) && startPrefetchHaiku(parsedURL))) {
@@ -71795,17 +71775,14 @@ index 0000000000000000000000000000000000000000..deec07f593bd322752715e3daf713ac5
 +    m_prefetchedHaiku = false;
 +    if (RefPtr resource = std::exchange(m_prefetchResource, nullptr))
 +        resource->shutdown();
-+#if USE(CURL)
-+    // curl_multi_wakeup() is thread-safe. Serialize the handle lifetime so a
-+    // cancellation cannot race the loader's curl_multi_cleanup().
-+    m_downloadLock.Lock();
-+    if (m_activeDownload)
-+        curl_multi_wakeup(static_cast<CURLM*>(m_activeDownload));
-+    m_downloadLock.Unlock();
-+#endif
++
 +
 +    // Neither the decoder thread nor the sound callback can finish while the
 +    // caller holds m_mediaLock. Join and stop them before taking it.
++    if (m_playbackQueue) {
++        m_playbackQueue->dispatchSync([] { });
++        m_playbackQueue = nullptr;
++    }
 +    if (m_loadingThread >= 0) {
 +        status_t status;
 +        wait_for_thread(m_loadingThread, &status);
@@ -71858,6 +71835,10 @@ index 0000000000000000000000000000000000000000..deec07f593bd322752715e3daf713ac5
 +    m_hasVideo = false;
 +    delete m_frameBuffer;
 +    m_frameBuffer = nullptr;
++    {
++        BAutolock lock(m_sizeLock);
++        m_naturalSize = { };
++    }
 +    m_planesLayout = std::nullopt;
 +#if USE(SKIA)
 +    m_framePlanes = nullptr;
@@ -71868,6 +71849,7 @@ index 0000000000000000000000000000000000000000..deec07f593bd322752715e3daf713ac5
 +    m_duration = 0;
 +    m_buffered.clear();
 +    m_ended = false;
++    m_requestContext = nullptr;
 +    m_prefetched = nullptr;
 +    m_mediaLock.Unlock();
 +
@@ -71995,6 +71977,7 @@ index 0000000000000000000000000000000000000000..deec07f593bd322752715e3daf713ac5
 +status_t MediaPlayerPrivate::loadingThread(void* cookie)
 +{
 +    MediaPlayerPrivate* player = (MediaPlayerPrivate*)cookie;
++    auto generation = player->m_prefetchGeneration.load();
 +    player->IdentifyTracks(player->m_url);
 +
 +    if (mediaPlaybackTraceEnabled())
@@ -72005,8 +71988,8 @@ index 0000000000000000000000000000000000000000..deec07f593bd322752715e3daf713ac5
 +    if (player->m_abort)
 +        return B_OK;
 +
-+    callOnMainThread([player = WeakPtr(player)] {
-+        if (!player)
++    callOnMainThread([player = WeakPtr(player), generation] {
++        if (!player || player->m_abort || generation != player->m_prefetchGeneration)
 +            return;
 +
 +        // Media Kit can recognize a container while rejecting every track.
@@ -72021,6 +72004,8 @@ index 0000000000000000000000000000000000000000..deec07f593bd322752715e3daf713ac5
 +            // events run.
 +            if (auto duration = player->duration(); duration > MediaTime::zeroTime())
 +                player->m_buffered.add(MediaTime::zeroTime(), duration);
++            player->m_mediaTracksReady = true;
++            player->m_playbackQueue = WorkQueue::create("MediaKit playback"_s);
 +            player->m_player.characteristicChanged();
 +            player->m_player.durationChanged();
 +            player->m_player.sizeChanged();
@@ -72030,9 +72015,7 @@ index 0000000000000000000000000000000000000000..deec07f593bd322752715e3daf713ac5
 +
 +            player->m_readyState = MediaPlayer::ReadyState::HaveEnoughData;
 +            player->m_networkState = MediaPlayer::NetworkState::Loaded;
-+            player->m_mediaTracksReady = true;
-+            player->startVideoPlaybackIfNeeded();
-+            player->startAudioPlaybackIfNeeded();
++            player->updatePlayback();
 +        } else {
 +            player->m_readyState = MediaPlayer::ReadyState::HaveMetadata;
 +            player->m_networkState = MediaPlayer::NetworkState::FormatError;
@@ -72195,7 +72178,7 @@ index 0000000000000000000000000000000000000000..deec07f593bd322752715e3daf713ac5
 +                targetReached = positionIsFrameEnd ? position > prerollTarget : position >= prerollTarget;
 +            }
 +            if (status != B_OK || targetReached || player->m_prerollFrames >= 300) {
-+                unsigned generation = player->m_seekGeneration;
++                unsigned generation = player->m_prerollGeneration;
 +                if (tracePlayback)
 +                    std::fprintf(stderr, "Summit media seek: player=%p requested=%.3f keyframe=%.3f decoded=%u position=%.3f\n",
 +                        player, prerollTarget / 1000000.0, player->m_prerollKeyframeTime / 1000000.0,
@@ -72207,12 +72190,10 @@ index 0000000000000000000000000000000000000000..deec07f593bd322752715e3daf713ac5
 +                startMediaTime = (bigtime_t)(player->m_currentTime * 1000000);
 +                lastObservedTime = player->m_currentTime;
 +                callOnMainThread([player = WeakPtr(player), generation] {
-+                    if (!player || player->m_seekGeneration != generation || !player->m_seekPromise)
-+                        return;
-+                    player->m_player.repaint();
-+                    auto promise = std::exchange(player->m_seekPromise, std::nullopt);
-+                    promise->resolve(player->currentTime());
-+                    player->m_player.timeChanged();
++                    if (player && player->m_seekGeneration == generation) {
++                        player->m_player.repaint();
++                        player->finishSeek(generation);
++                    }
 +                });
 +            }
 +            player->m_mediaLock.Unlock();
@@ -72407,20 +72388,10 @@ index 0000000000000000000000000000000000000000..deec07f593bd322752715e3daf713ac5
 +#endif
 +}
 +
-+void MediaPlayerPrivate::updateFrameBufferIfNeeded()
-+{
-+    // A paint waits for at most the picture being decoded; one that would
-+    // wait longer shows the last picture converted.
-+    if (!m_frameBufferStale || m_mediaLock.LockWithTimeout(50000) != B_OK)
-+        return;
-+    updateFrameBufferLocked();
-+    m_mediaLock.Unlock();
-+}
-+
 +#if USE(SKIA)
 +RefPtr<NativeImage> MediaPlayerPrivate::nativeImageForCurrentTime()
 +{
-+    if (!m_frameBuffer)
++    if (!m_mediaTracksReady)
 +        return nullptr;
 +    sk_sp<SkImage> image;
 +    if (m_hasFrameReaders.exchange(true)) {
@@ -72430,8 +72401,13 @@ index 0000000000000000000000000000000000000000..deec07f593bd322752715e3daf713ac5
 +    // The first read, or none decoded since: the decoder copies the frames
 +    // that follow.
 +    if (!image) {
-+        updateFrameBufferIfNeeded();
-+        image = opaqueFrameCopy(*m_frameBuffer, nullptr);
++        if (m_mediaLock.LockWithTimeout(50000) != B_OK)
++            return nullptr;
++        if (m_frameBuffer) {
++            updateFrameBufferLocked();
++            image = opaqueFrameCopy(*m_frameBuffer, nullptr);
++        }
++        m_mediaLock.Unlock();
 +        BAutolock locker(m_readerFrameLock);
 +        if (!m_readerFrame)
 +            m_readerFrame = image;
@@ -72442,7 +72418,7 @@ index 0000000000000000000000000000000000000000..deec07f593bd322752715e3daf713ac5
 +
 +std::optional<VideoPlaybackQualityMetrics> MediaPlayerPrivate::videoPlaybackQualityMetrics()
 +{
-+    if (!m_videoTrack && !m_presentedFrames)
++    if (!m_hasVideo && !m_presentedFrames)
 +        return std::nullopt;
 +    unsigned total = m_presentedFrames;
 +    return VideoPlaybackQualityMetrics { total, std::min<unsigned>(m_replacedFrames, total), 0, 0, 0 };
@@ -72538,9 +72514,12 @@ index 0000000000000000000000000000000000000000..deec07f593bd322752715e3daf713ac5
 +            proxy->takeOverFromHaiku(*m_layerBufferProxy);
 +        m_layerBufferProxy = proxy.copyRef();
 +    }
-+    if (m_mediaLock.Lock()) {
-+        pushFrameToCompositor();
-+        m_mediaLock.Unlock();
++    if (m_playbackQueue) {
++        m_playbackQueue->dispatch([this] {
++            BAutolock lock(m_mediaLock);
++            if (!m_abort)
++                pushFrameToCompositor();
++        });
 +    }
 +}
 +
@@ -72597,7 +72576,7 @@ index 0000000000000000000000000000000000000000..deec07f593bd322752715e3daf713ac5
 +
 +void MediaPlayerPrivate::startVideoPlaybackIfNeeded(bool forSeek)
 +{
-+    if (!m_mediaTracksReady || !m_hasVideo || (m_paused && !forSeek)
++    if (m_abort || !m_hasVideo || (m_paused && !forSeek)
 +        || !m_videoTrackFile || m_videoTrackIndex < 0)
 +        return;
 +
@@ -72640,9 +72619,8 @@ index 0000000000000000000000000000000000000000..deec07f593bd322752715e3daf713ac5
 +    if (!track || decodeStatus != B_OK) {
 +        if (track)
 +            m_videoTrackFile->ReleaseTrack(track);
-+        m_networkState = MediaPlayer::NetworkState::FormatError;
 +        m_mediaLock.Unlock();
-+        m_player.networkStateChanged();
++        reportPlaybackError();
 +        return;
 +    }
 +
@@ -72677,6 +72655,8 @@ index 0000000000000000000000000000000000000000..deec07f593bd322752715e3daf713ac5
 +        || static_cast<uint32>(m_frameBuffer->Bounds().IntegerHeight() + 1) != format.Height()) {
 +        delete m_frameBuffer;
 +        m_frameBuffer = new BBitmap(BRect(0, 0, format.Width() - 1, format.Height() - 1), B_RGB32);
++        BAutolock lock(m_sizeLock);
++        m_naturalSize = { static_cast<float>(format.Width()), static_cast<float>(format.Height()) };
 +    }
 +    // A track taken again from the same file continues from where the
 +    // released one left its stream, not from the start: at first play (time
@@ -72699,9 +72679,8 @@ index 0000000000000000000000000000000000000000..deec07f593bd322752715e3daf713ac5
 +        m_videoTrackFile->ReleaseTrack(m_videoTrack);
 +        m_videoTrack = nullptr;
 +        m_prerollTarget = -1;
-+        m_networkState = MediaPlayer::NetworkState::FormatError;
 +        m_mediaLock.Unlock();
-+        m_player.networkStateChanged();
++        reportPlaybackError();
 +        return;
 +    }
 +    if (mediaPlaybackTraceEnabled())
@@ -72713,7 +72692,7 @@ index 0000000000000000000000000000000000000000..deec07f593bd322752715e3daf713ac5
 +
 +void MediaPlayerPrivate::startAudioPlaybackIfNeeded()
 +{
-+    if (m_paused || m_muted || !m_mediaTracksReady || !m_audioTrack || m_soundPlayer)
++    if (m_abort || m_paused || m_muted || !m_audioTrack || m_soundPlayer)
 +        return;
 +    {
 +        BAutolock lock(m_mediaLock);
@@ -72759,31 +72738,53 @@ index 0000000000000000000000000000000000000000..deec07f593bd322752715e3daf713ac5
 +    }
 +}
 +
++void MediaPlayerPrivate::reportPlaybackError()
++{
++    callOnMainThread([weakThis = WeakPtr { *this }, generation = m_prefetchGeneration.load()] {
++        if (weakThis && weakThis->m_prefetchGeneration == generation) {
++            weakThis->m_networkState = MediaPlayer::NetworkState::FormatError;
++            weakThis->m_player.networkStateChanged();
++        }
++    });
++}
++
++void MediaPlayerPrivate::updatePlayback()
++{
++    if (!m_playbackQueue)
++        return;
++    m_playbackQueue->dispatch([this] {
++        if (m_abort)
++            return;
++        if (!m_paused)
++            startVideoPlaybackIfNeeded();
++        if (m_paused || m_muted)
++            releaseAudioOutput();
++        else
++            startAudioPlaybackIfNeeded();
++    });
++}
++
 +void MediaPlayerPrivate::play()
 +{
 +    m_paused = false;
-+    startVideoPlaybackIfNeeded();
-+    startAudioPlaybackIfNeeded();
++    updatePlayback();
 +}
 +
 +void MediaPlayerPrivate::pause()
 +{
 +    m_paused = true;
-+    releaseAudioOutput();
++    updatePlayback();
 +}
 +
 +FloatSize MediaPlayerPrivate::naturalSize() const
 +{
-+    if (!m_frameBuffer)
-+        return FloatSize(0,0);
-+
-+    BRect r(m_frameBuffer->Bounds());
-+    return FloatSize(r.Width() + 1, r.Height() + 1);
++    BAutolock lock(m_sizeLock);
++    return m_naturalSize;
 +}
 +
 +bool MediaPlayerPrivate::hasAudio() const
 +{
-+    return m_audioTrack;
++    return m_mediaTracksReady && m_audioTrack;
 +}
 +
 +bool MediaPlayerPrivate::hasVideo() const
@@ -72810,26 +72811,55 @@ index 0000000000000000000000000000000000000000..deec07f593bd322752715e3daf713ac5
 +
 +Ref<MediaTimePromise> MediaPlayerPrivate::seekToTarget(const SeekTarget& time)
 +{
++    if (!m_playbackQueue)
++        return MediaTimePromise::createAndReject(PlatformMediaError::NotReady);
++    if (auto previousSeek = std::exchange(m_seekPromise, std::nullopt))
++        previousSeek->reject(PlatformMediaError::Cancelled);
++    m_seekPromise.emplace(PlatformMediaError::Cancelled);
++    unsigned generation = ++m_seekGeneration;
++    m_playbackQueue->dispatch([this, requestedTime = static_cast<bigtime_t>(time.time.toDouble() * 1000000), generation] {
++        seekOnPlaybackQueue(requestedTime, generation);
++    });
++    return m_seekPromise->promise();
++}
++
++void MediaPlayerPrivate::finishSeek(unsigned generation, std::optional<PlatformMediaError> error)
++{
++    ASSERT(isMainThread());
++    if (generation != m_seekGeneration || !m_seekPromise)
++        return;
++    auto promise = std::exchange(m_seekPromise, std::nullopt);
++    if (error)
++        promise->reject(*error);
++    else {
++        promise->resolve(currentTime());
++        m_player.timeChanged();
++    }
++}
++
++void MediaPlayerPrivate::seekOnPlaybackQueue(bigtime_t requestedTime, unsigned generation)
++{
++    if (generation != m_seekGeneration || m_abort)
++        return;
++    auto complete = [weakThis = WeakPtr { *this }, generation](std::optional<PlatformMediaError> error) {
++        callOnMainThread([weakThis, generation, error] {
++            if (weakThis)
++                weakThis->finishSeek(generation, error);
++        });
++    };
 +    m_videoSeekStarting = true;
 +    startVideoPlaybackIfNeeded(true);
 +    if (!m_mediaLock.Lock()) {
 +        m_videoSeekStarting = false;
-+        return MediaTimePromise::createAndReject(PlatformMediaError::InvalidState);
++        complete(PlatformMediaError::InvalidState);
++        return;
 +    }
-+    if (auto previousSeek = std::exchange(m_seekPromise, std::nullopt))
-+        previousSeek->reject(PlatformMediaError::Cancelled);
-+    ++m_seekGeneration;
-+    if (!m_videoTrack && !m_audioTrack) {
++    if ((!m_videoTrack && !m_audioTrack) || (m_hasVideo && (!m_videoTrack || m_videoThread < 0 || !m_frameBuffer))) {
 +        m_videoSeekStarting = false;
 +        m_mediaLock.Unlock();
-+        return MediaTimePromise::createAndReject(PlatformMediaError::NotReady);
++        complete(PlatformMediaError::NotReady);
++        return;
 +    }
-+    if (m_hasVideo && (!m_videoTrack || m_videoThread < 0 || !m_frameBuffer)) {
-+        m_videoSeekStarting = false;
-+        m_mediaLock.Unlock();
-+        return MediaTimePromise::createAndReject(PlatformMediaError::NotReady);
-+    }
-+    bigtime_t requestedTime = (bigtime_t)(time.time.toDouble() * 1000000);
 +    bool restartAudio = m_audioAtEnd && !m_paused;
 +    bigtime_t videoTime = requestedTime;
 +    status_t status = B_OK;
@@ -72840,7 +72870,8 @@ index 0000000000000000000000000000000000000000..deec07f593bd322752715e3daf713ac5
 +    if (status != B_OK) {
 +        m_videoSeekStarting = false;
 +        m_mediaLock.Unlock();
-+        return MediaTimePromise::createAndReject(PlatformMediaError::NotSupportedError);
++        complete(PlatformMediaError::NotSupportedError);
++        return;
 +    }
 +
 +    m_audioAtEnd = false;
@@ -72849,21 +72880,17 @@ index 0000000000000000000000000000000000000000..deec07f593bd322752715e3daf713ac5
 +    m_ended = false;
 +    bool prerollVideo = m_videoTrack;
 +    if (prerollVideo) {
++        m_prerollGeneration = generation;
 +        m_prerollKeyframeTime = videoTime;
 +        m_prerollFrames = 0;
 +        m_prerollTarget = requestedTime;
 +    }
-+    auto position = currentTime();
 +    m_videoSeekStarting = false;
 +    m_mediaLock.Unlock();
 +    if (restartAudio)
 +        startAudioPlaybackIfNeeded();
-+    if (prerollVideo) {
-+        m_seekPromise.emplace(PlatformMediaError::Cancelled);
-+        return m_seekPromise->promise();
-+    }
-+    m_player.timeChanged();
-+    return MediaTimePromise::createAndResolve(position);
++    if (!prerollVideo)
++        complete(std::nullopt);
 +}
 +
 +
@@ -72875,8 +72902,12 @@ index 0000000000000000000000000000000000000000..deec07f593bd322752715e3daf713ac5
 +void MediaPlayerPrivate::setVolume(float volume)
 +{
 +    m_volume = volume;
-+    if (m_soundPlayer)
-+        m_soundPlayer->SetVolume(volume);
++    if (m_playbackQueue) {
++        m_playbackQueue->dispatch([this, volume] {
++            if (m_soundPlayer)
++                m_soundPlayer->SetVolume(volume);
++        });
++    }
 +}
 +
 +void MediaPlayerPrivate::setMuted(bool muted)
@@ -72886,10 +72917,7 @@ index 0000000000000000000000000000000000000000..deec07f593bd322752715e3daf713ac5
 +    m_muted = muted;
 +    if (mediaPlaybackTraceEnabled())
 +        std::fprintf(stderr, "Summit media playback: player=%p muted=%d\n", this, muted);
-+    if (muted)
-+        releaseAudioOutput();
-+    else
-+        startAudioPlaybackIfNeeded();
++    updatePlayback();
 +}
 +
 +MediaPlayer::NetworkState MediaPlayerPrivate::networkState() const
@@ -72914,27 +72942,20 @@ index 0000000000000000000000000000000000000000..deec07f593bd322752715e3daf713ac5
 +
 +bool MediaPlayerPrivate::didPassCORSAccessCheck() const
 +{
-+    return m_didPassCORSAccessCheck;
++    return m_requestContext && !m_requestContext->origins.isEmpty() && m_requestContext->allResponsesPassedCORS;
 +}
 +
 +std::optional<bool> MediaPlayerPrivate::isCrossOrigin(const SecurityOrigin& origin) const
 +{
-+#if USE(CURL)
-+    // Where the media came from, redirects included, not only the address
-+    // the page gave. Nothing yet (blob:, data:, file: media): MediaPlayer
-+    // judges by that address.
-+    auto urls = m_responseURLs ? m_responseURLs->urls() : std::vector<std::string> { };
-+    if (urls.empty())
++    if (!m_requestContext || m_requestContext->origins.isEmpty())
 +        return std::nullopt;
-+    for (auto& url : urls) {
-+        if (!origin.canRequest(URL { String::fromUTF8(url.c_str()) }, originAccessPatternsForWebProcessOrEmpty()))
++    if (m_requestContext->opaque)
++        return true;
++    for (auto& responseOrigin : m_requestContext->origins) {
++        if (!origin.canRequest(URL { responseOrigin.toString() }, originAccessPatternsForWebProcessOrEmpty()))
 +            return true;
 +    }
 +    return false;
-+#else
-+    UNUSED_PARAM(origin);
-+    return std::nullopt;
-+#endif
 +}
 +
 +void MediaPlayerPrivate::paint(GraphicsContext& context, const FloatRect& r)
@@ -72942,9 +72963,8 @@ index 0000000000000000000000000000000000000000..deec07f593bd322752715e3daf713ac5
 +    if (context.paintingDisabled())
 +        return;
 +
-+    if (!m_frameBuffer)
++    if (!m_mediaTracksReady)
 +        return;
-+    updateFrameBufferIfNeeded();
 +    if (mediaFrameTraceEnabled()) {
 +        unsigned sequence = m_frameTraceSequence;
 +        if (sequence && m_lastFrameTracePaintedSequence.exchange(sequence) != sequence)
@@ -72952,21 +72972,18 @@ index 0000000000000000000000000000000000000000..deec07f593bd322752715e3daf713ac5
 +                this, sequence, (system_time() - m_lastFrameTraceDecodedAt.load()) / 1000.0, m_currentTime.load());
 +    }
 +#if USE(HAIKU_GRAPHICS)
-+    BView* target = context.platformContext();
-+    target->SetDrawingMode(B_OP_COPY);
-+    target->DrawBitmap(m_frameBuffer, r);
-+#else
-+    // The decoder still hands us a BBitmap. Borrow its pixels rather than copy
-+    // them: the draw happens before this returns, and the frame outlives it.
-+    // B_RGBA32 is BGRA with straight alpha.
-+    BRect bounds = m_frameBuffer->Bounds();
-+    auto info = SkImageInfo::Make(bounds.IntegerWidth() + 1, bounds.IntegerHeight() + 1,
-+        kBGRA_8888_SkColorType, kUnpremul_SkAlphaType, SkColorSpace::MakeSRGB());
-+    SkPixmap pixmap(info, m_frameBuffer->Bits(), m_frameBuffer->BytesPerRow());
-+    if (auto image = SkImages::RasterFromPixmap(pixmap, nullptr, nullptr)) {
-+        if (auto frame = NativeImage::create(WTF::move(image)))
-+            context.drawNativeImage(*frame, r, FloatRect({ }, frame->size()));
++    if (m_mediaLock.LockWithTimeout(50000) == B_OK) {
++        if (m_frameBuffer) {
++            updateFrameBufferLocked();
++            BView* target = context.platformContext();
++            target->SetDrawingMode(B_OP_COPY);
++            target->DrawBitmap(m_frameBuffer, r);
++        }
++        m_mediaLock.Unlock();
 +    }
++#else
++    if (auto image = nativeImageForCurrentTime())
++        context.drawNativeImage(*image, r);
 +#endif
 +}
 +
@@ -72986,116 +73003,28 @@ index 0000000000000000000000000000000000000000..deec07f593bd322752715e3daf713ac5
 +    return true;
 +}
 +
-+#if USE(CURL)
-+struct MediaDownloadCancellation {
-+    std::atomic<bool>& abort;
-+    BLocker& lock;
-+    void*& activeDownload;
-+};
-+
-+static bool downloadMediaFile(const BUrl& url, MediaDownloadCancellation& cancellation, const MediaRequestContext& context,
-+    std::unique_ptr<BPositionIO>& result, bool inMemory)
++static bool downloadMediaFile(const BUrl& url, std::atomic<bool>& abort, MediaRequestContext& context,
++    std::unique_ptr<BPositionIO>& result, bool inMemory, size_t limit = maxMediaBytesHaiku, std::string* responseURL = nullptr)
 +{
 +    auto output = createMediaStoreHaiku(inMemory);
 +    if (!output)
 +        return false;
-+
-+    struct Download {
-+        BPositionIO* output;
-+        std::atomic<bool>& abort;
-+        MediaResponseCheck responses;
-+        CURL* request { nullptr };
-+        long status { 0 };
-+        size_t bytes { 0 };
-+    } download { output.get(), cancellation.abort, MediaResponseCheck { context } };
-+
-+    CURL* request = curl_easy_init();
-+    CURLcode code = CURLE_FAILED_INIT;
-+    long response = 0;
-+    curl_slist* headers = mediaRequestHeaders(context);
-+    curl_slist* resolve = request ? applyMediaNetworkSettings(request, url.UrlString().String(), headers, context) : nullptr;
-+    if (request) {
-+        download.request = request;
-+        curl_easy_setopt(request, CURLOPT_URL, url.UrlString().String());
-+        if (headers)
-+            curl_easy_setopt(request, CURLOPT_HTTPHEADER, headers);
-+        curl_easy_setopt(request, CURLOPT_HEADERDATA, &download);
-+        curl_easy_setopt(request, CURLOPT_HEADERFUNCTION, +[](char* bytes, size_t size, size_t count, void* context) -> size_t {
-+            auto& download = *static_cast<Download*>(context);
-+            size_t length = size * count;
-+            std::string_view line(bytes, length);
-+            download.responses.header(line);
-+            if (line.starts_with("HTTP/")) {
-+                auto space = line.find(' ');
-+                download.status = space == std::string_view::npos ? 0 : std::strtol(line.data() + space + 1, nullptr, 10);
-+            } else if ((line == "\r\n" || line == "\n") && !download.responses.passes(download.request, download.status))
-+                return 0;
-+            return length;
-+        });
-+        curl_easy_setopt(request, CURLOPT_FOLLOWLOCATION, 1L);
-+        curl_easy_setopt(request, CURLOPT_MAXREDIRS, 5L);
-+        curl_easy_setopt(request, CURLOPT_PROTOCOLS_STR, "http,https");
-+        curl_easy_setopt(request, CURLOPT_REDIR_PROTOCOLS_STR, "http,https");
-+        curl_easy_setopt(request, CURLOPT_CONNECTTIMEOUT, 15L);
-+        curl_easy_setopt(request, CURLOPT_LOW_SPEED_LIMIT, 1024L);
-+        curl_easy_setopt(request, CURLOPT_LOW_SPEED_TIME, 30L);
-+        curl_easy_setopt(request, CURLOPT_NOPROGRESS, 0L);
-+        curl_easy_setopt(request, CURLOPT_XFERINFODATA, &download);
-+        curl_easy_setopt(request, CURLOPT_XFERINFOFUNCTION, +[](void* context, curl_off_t, curl_off_t, curl_off_t, curl_off_t) -> int {
-+            return static_cast<Download*>(context)->abort ? 1 : 0;
-+        });
-+        curl_easy_setopt(request, CURLOPT_WRITEDATA, &download);
-+        curl_easy_setopt(request, CURLOPT_WRITEFUNCTION, +[](char* bytes, size_t size, size_t count, void* context) -> size_t {
-+            auto& download = *static_cast<Download*>(context);
-+            size_t length = size * count;
-+            if (download.abort || length > maxMediaBytesHaiku - download.bytes)
-+                return 0;
-+            ssize_t written = download.output->Write(bytes, length);
-+            if (written < 0)
-+                return 0;
-+            download.bytes += written;
-+            return static_cast<size_t>(written);
-+        });
-+        CURLM* multi = curl_multi_init();
-+        if (multi && curl_multi_add_handle(multi, request) == CURLM_OK) {
-+            cancellation.lock.Lock();
-+            cancellation.activeDownload = multi;
-+            cancellation.lock.Unlock();
-+
-+            int running = 0;
-+            CURLMcode multiResult = curl_multi_perform(multi, &running);
-+            while (multiResult == CURLM_OK && running && !cancellation.abort) {
-+                int descriptorCount = 0;
-+                multiResult = curl_multi_poll(multi, nullptr, 0, 1000, &descriptorCount);
-+                if (multiResult == CURLM_OK)
-+                    multiResult = curl_multi_perform(multi, &running);
++    size_t received = 0;
++    bool success = MediaResourceTransferHaiku::fetch(context, url.UrlString().String(), std::nullopt,
++        [limit](bool, off_t size) { return size < 0 || static_cast<uint64_t>(size) <= limit; },
++        [&](off_t, std::span<const uint8_t> bytes) {
++            if (bytes.size() > limit - received)
++                return false;
++            while (!bytes.empty()) {
++                auto written = output->Write(bytes.data(), bytes.size());
++                if (written <= 0)
++                    return false;
++                received += written;
++                bytes = bytes.subspan(written);
 +            }
-+
-+            if (cancellation.abort)
-+                code = CURLE_ABORTED_BY_CALLBACK;
-+            else if (multiResult == CURLM_OK) {
-+                int messagesRemaining = 0;
-+                while (CURLMsg* message = curl_multi_info_read(multi, &messagesRemaining)) {
-+                    if (message->msg == CURLMSG_DONE && message->easy_handle == request) {
-+                        code = message->data.result;
-+                        break;
-+                    }
-+                }
-+            }
-+
-+            cancellation.lock.Lock();
-+            cancellation.activeDownload = nullptr;
-+            cancellation.lock.Unlock();
-+            curl_multi_remove_handle(multi, request);
-+        }
-+        if (multi)
-+            curl_multi_cleanup(multi);
-+        curl_easy_getinfo(request, CURLINFO_RESPONSE_CODE, &response);
-+        curl_easy_cleanup(request);
-+    }
-+    curl_slist_free_all(headers);
-+    curl_slist_free_all(resolve);
-+    if (code != CURLE_OK || response < 200 || response >= 300 || !download.bytes || cancellation.abort || output->Seek(0, SEEK_SET) != 0)
++            return true;
++        }, [&] { return abort.load(); }, responseURL);
++    if (!success || !received || output->Seek(0, SEEK_SET) != 0)
 +        return false;
 +    result = WTF::move(output);
 +    return true;
@@ -73160,20 +73089,26 @@ index 0000000000000000000000000000000000000000..deec07f593bd322752715e3daf713ac5
 +    return std::nullopt;
 +}
 +
-+static bool downloadPlaylist(const BUrl& url, MediaDownloadCancellation& cancellation, const MediaRequestContext& context, std::string& playlist)
++static bool downloadPlaylist(BUrl& url, std::atomic<bool>& abort, MediaRequestContext& context, std::string& playlist)
 +{
 +    // In memory: a playlist is small.
 +    std::unique_ptr<BPositionIO> input;
-+    if (!downloadMediaFile(url, cancellation, context, input, true))
++    constexpr off_t maximumPlaylistBytes = 1024 * 1024;
++    std::string responseURL;
++    if (!downloadMediaFile(url, abort, context, input, true, maximumPlaylistBytes, &responseURL))
 +        return false;
++#if B_HAIKU_VERSION <= B_HAIKU_VERSION_1_BETA_5
++    url = BUrl(responseURL.c_str());
++#else
++    url.SetUrlString(responseURL.c_str(), false);
++#endif
 +    off_t length = 0;
 +    bool succeeded = false;
-+    constexpr off_t maximumPlaylistBytes = 1024 * 1024;
 +    if (input->GetSize(&length) == B_OK && length > 0 && length <= maximumPlaylistBytes) {
 +        playlist.resize(static_cast<size_t>(length));
 +        succeeded = input->ReadAt(0, playlist.data(), playlist.size()) == static_cast<ssize_t>(playlist.size());
 +    }
-+    return succeeded && !cancellation.abort;
++    return succeeded && !abort;
 +}
 +
 +static std::optional<BUrl> resolvePlaylistReference(const BUrl& base, std::string_view reference)
@@ -73246,11 +73181,11 @@ index 0000000000000000000000000000000000000000..deec07f593bd322752715e3daf713ac5
 +    return true;
 +}
 +
-+static std::optional<BUrl> mediaURLForByteRangePlaylist(const BUrl& playlistURL,
-+    MediaDownloadCancellation& cancellation, const MediaRequestContext& context)
++static std::optional<BUrl> mediaURLForByteRangePlaylist(BUrl playlistURL,
++    std::atomic<bool>& abort, MediaRequestContext& context)
 +{
 +    std::string playlist;
-+    if (!downloadPlaylist(playlistURL, cancellation, context, playlist))
++    if (!downloadPlaylist(playlistURL, abort, context, playlist))
 +        return std::nullopt;
 +
 +    auto lines = playlistLines(playlist);
@@ -73299,11 +73234,11 @@ index 0000000000000000000000000000000000000000..deec07f593bd322752715e3daf713ac5
 +    return mediaURL;
 +}
 +
-+static bool downloadHLSByteRangeMedia(const BUrl& masterURL, MediaDownloadCancellation& cancellation,
-+    const MediaRequestContext& context, std::unique_ptr<BPositionIO>& video, std::unique_ptr<BPositionIO>& audio, bool inMemory)
++static bool downloadHLSByteRangeMedia(BUrl masterURL, std::atomic<bool>& abort,
++    MediaRequestContext& context, std::unique_ptr<BPositionIO>& video, std::unique_ptr<BPositionIO>& audio, bool inMemory)
 +{
 +    std::string masterPlaylist;
-+    if (!downloadPlaylist(masterURL, cancellation, context, masterPlaylist))
++    if (!downloadPlaylist(masterURL, abort, context, masterPlaylist))
 +        return false;
 +    HLSVariant variant;
 +    std::optional<HLSAudioRendition> audioRendition;
@@ -73313,15 +73248,15 @@ index 0000000000000000000000000000000000000000..deec07f593bd322752715e3daf713ac5
 +    auto videoPlaylistURL = resolvePlaylistReference(masterURL, variant.playlist);
 +    if (!videoPlaylistURL)
 +        return false;
-+    auto videoURL = mediaURLForByteRangePlaylist(*videoPlaylistURL, cancellation, context);
-+    if (!videoURL || !downloadMediaFile(*videoURL, cancellation, context, video, inMemory))
++    auto videoURL = mediaURLForByteRangePlaylist(*videoPlaylistURL, abort, context);
++    if (!videoURL || !downloadMediaFile(*videoURL, abort, context, video, inMemory))
 +        return false;
 +
 +    if (!audioRendition)
 +        return true;
 +    auto audioPlaylistURL = resolvePlaylistReference(masterURL, audioRendition->playlist);
-+    auto audioURL = audioPlaylistURL ? mediaURLForByteRangePlaylist(*audioPlaylistURL, cancellation, context) : std::nullopt;
-+    if (!audioURL || !downloadMediaFile(*audioURL, cancellation, context, audio, inMemory)) {
++    auto audioURL = audioPlaylistURL ? mediaURLForByteRangePlaylist(*audioPlaylistURL, abort, context) : std::nullopt;
++    if (!audioURL || !downloadMediaFile(*audioURL, abort, context, audio, inMemory)) {
 +        video = nullptr;
 +        return false;
 +    }
@@ -73336,7 +73271,6 @@ index 0000000000000000000000000000000000000000..deec07f593bd322752715e3daf713ac5
 +    std::string_view path(urlPath.String());
 +    return path.ends_with(".m3u8") || path.ends_with(".M3U8");
 +}
-+#endif
 +
 +void MediaPlayerPrivate::IdentifyTracks(const String& url)
 +{
@@ -73356,27 +73290,28 @@ index 0000000000000000000000000000000000000000..deec07f593bd322752715e3daf713ac5
 +        BString path = BUrl::UrlDecode(mediaURL.Path());
 +        hasLocalFile = get_ref_for_path(path.String(), &ref) == B_OK;
 +    }
-+#if USE(CURL)
-+    if (!hasLocalFile && (mediaURL.Protocol() == "http" || mediaURL.Protocol() == "https")) {
-+        MediaDownloadCancellation cancellation { m_abort, m_downloadLock, m_activeDownload };
-+        MediaFirstPartyScopeHaiku firstPartyScope { m_firstParty };
-+        MediaRequestContext context { m_corsOrigin, m_corsWithCredentials, m_responseURLs };
++    if (mediaURL.Protocol() == "http" || mediaURL.Protocol() == "https") {
++        auto& context = *m_requestContext;
 +        std::unique_ptr<BPositionIO> downloaded, secondary;
 +        if (isHLSPlaylistURL(mediaURL)) {
-+            if (!downloadHLSByteRangeMedia(mediaURL, cancellation, context, downloaded, secondary, m_keepMediaInMemory))
++            if (!downloadHLSByteRangeMedia(mediaURL, m_abort, context, downloaded, secondary, m_keepMediaInMemory))
 +                return;
-+        } else if (auto stream = mediaStreamingEnabled() ? StreamingMediaIO::open(mediaURL.UrlString().String(), m_abort, m_userAgent, m_referrer, context, &m_didReceiveData) : nullptr)
-+            m_downloadFile = stream.release();
-+        else if (m_abort || !downloadMediaFile(mediaURL, cancellation, context, downloaded, m_keepMediaInMemory))
-+            return;
-+        // Every response so far allowed the page, and later ones that do not
-+        // deliver nothing.
-+        m_didPassCORSAccessCheck = context.corsRequired();
++        } else {
++            bool needsFullDownload = !mediaStreamingEnabled();
++            if (!needsFullDownload) {
++                auto fetch = [&context, url = std::string(mediaURL.UrlString().String())](off_t start,
++                    StreamingMediaIO::Headers headers, StreamingMediaIO::Data data, StreamingMediaIO::Cancelled cancelled) {
++                    MediaResourceTransferHaiku::fetch(context, url, start, std::move(headers), std::move(data), cancelled);
++                };
++                downloaded = StreamingMediaIO::open(std::move(fetch), m_abort, &m_didReceiveData, &needsFullDownload);
++            }
++            if (!downloaded && (!needsFullDownload || m_abort || !downloadMediaFile(mediaURL, m_abort, context, downloaded, m_keepMediaInMemory)))
++                return;
++        }
 +        if (!m_downloadFile)
 +            m_downloadFile = downloaded.release();
 +        m_secondaryDownloadFile = secondary.release();
 +    }
-+#endif
 +    m_mediaFile = m_downloadFile ? new BMediaFile(m_downloadFile)
 +        : hasLocalFile ? new BMediaFile(&ref) : new BMediaFile(mediaURL);
 +    if (m_secondaryDownloadFile)
@@ -73467,6 +73402,10 @@ index 0000000000000000000000000000000000000000..deec07f593bd322752715e3daf713ac5
 +                m_frameBuffer = new BBitmap(
 +                    BRect(0, 0, format.Width() - 1, format.Height() - 1),
 +                    B_RGB32);
++                {
++                    BAutolock lock(m_sizeLock);
++                    m_naturalSize = { static_cast<float>(format.Width()), static_cast<float>(format.Height()) };
++                }
 +
 +                if (m_audioTrack)
 +                    break;
@@ -73680,7 +73619,7 @@ index 0000000000000000000000000000000000000000..deec07f593bd322752715e3daf713ac5
 +            object->setInteger("frameWidth"_s, m_frameBuffer->Bounds().IntegerWidth() + 1);
 +            object->setInteger("frameHeight"_s, m_frameBuffer->Bounds().IntegerHeight() + 1);
 +        }
-+        object->setBoolean("audioOutput"_s, !!m_soundPlayer);
++        object->setBoolean("audioOutput"_s, m_audioClockActive);
 +        if (m_audioFormat.frame_rate > 0) {
 +            object->setDouble("audioRate"_s, m_audioFormat.frame_rate);
 +            object->setInteger("audioChannels"_s, m_audioFormat.channel_count);
@@ -73703,10 +73642,10 @@ index 0000000000000000000000000000000000000000..deec07f593bd322752715e3daf713ac5
 +#endif
 diff --git a/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateHaiku.h b/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateHaiku.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..b4360bc381e07dfb4c6bd04f88d8602860b6c692
+index 0000000000000000000000000000000000000000..74747d7da0e5ca9635030878884aac7b5182135e
 --- /dev/null
 +++ b/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateHaiku.h
-@@ -0,0 +1,331 @@
+@@ -0,0 +1,324 @@
 +/*
 + * Copyright (C) 2014 Haiku, Inc.
 + *
@@ -73734,6 +73673,7 @@ index 0000000000000000000000000000000000000000..b4360bc381e07dfb4c6bd04f88d86028
 +#include "MediaPlayerPrivate.h"
 +
 +#include <wtf/WeakPtr.h>
++#include <wtf/WorkQueue.h>
 +#include <atomic>
 +#include <memory>
 +#include <optional>
@@ -73761,7 +73701,7 @@ index 0000000000000000000000000000000000000000..b4360bc381e07dfb4c6bd04f88d86028
 +
 +class MediaPlayerFactoryHaiku;
 +
-+class MediaResponseURLs;
++struct MediaRequestContext;
 +class SubstituteVideoDecoderHaiku;
 +class PlatformMediaResource;
 +
@@ -73863,6 +73803,10 @@ index 0000000000000000000000000000000000000000..b4360bc381e07dfb4c6bd04f88d86028
 +        // The first picture of a video that does not play yet, decoded on
 +        // the loading thread before the page hears that the media loaded.
 +        void decodeFirstFrameHaiku();
++        void updatePlayback();
++        void reportPlaybackError();
++        void seekOnPlaybackQueue(bigtime_t requestedTime, unsigned generation);
++        void finishSeek(unsigned generation, std::optional<PlatformMediaError> = std::nullopt);
 +        void startVideoPlaybackIfNeeded(bool forSeek = false);
 +        void startAudioPlaybackIfNeeded();
 +        void releaseAudioOutput();
@@ -73884,8 +73828,6 @@ index 0000000000000000000000000000000000000000..b4360bc381e07dfb4c6bd04f88d86028
 +        // Brings m_frameBuffer up to the planes of the last picture, for
 +        // whatever paints it (m_mediaLock held).
 +        void updateFrameBufferLocked();
-+        // The same from the page thread, which does not hold m_mediaLock.
-+        void updateFrameBufferIfNeeded();
 +        // NVDEC's pictures as NV12 planes (MediaDecoderSelectionHaiku.h):
 +        // each is decoded into one of m_planesBuffers that no one else
 +        // refers to, and becomes m_framePlanes; the compositor takes it as
@@ -73961,6 +73903,11 @@ index 0000000000000000000000000000000000000000..b4360bc381e07dfb4c6bd04f88d86028
 +        BSoundPlayer* m_soundPlayer;
 +        BBitmap* m_frameBuffer;
 +        BLocker m_mediaLock;
++        // Blocking Media Kit calls must leave the page thread free to service
++        // PlatformMediaResourceLoader. Drained after setting m_abort at teardown.
++        RefPtr<WorkQueue> m_playbackQueue;
++        mutable BLocker m_sizeLock;
++        FloatSize m_naturalSize;
 +        PlatformTimeRanges m_buffered;
 +        // A seek's keyframe preroll runs on the decoder thread, one frame per
 +        // lock acquisition, so a later seek can replace it without blocking
@@ -73968,6 +73915,7 @@ index 0000000000000000000000000000000000000000..b4360bc381e07dfb4c6bd04f88d86028
 +        std::atomic<bigtime_t> m_prerollTarget { -1 };
 +        std::atomic<bool> m_videoSeekStarting { false };
 +        bigtime_t m_prerollKeyframeTime { 0 };
++        unsigned m_prerollGeneration { 0 };
 +        unsigned m_prerollFrames { 0 };
 +        std::atomic<unsigned> m_seekGeneration { 0 };
 +        std::optional<MediaTimePromise::AutoRejectProducer> m_seekPromise;
@@ -73983,17 +73931,13 @@ index 0000000000000000000000000000000000000000..b4360bc381e07dfb4c6bd04f88d86028
 +        // engineDescription(); guarded by m_mediaLock.
 +        std::string m_videoDecoderHaiku;
 +        bool m_videoDecoderSubstituteHaiku { false };
-+#if USE(CURL)
-+        BLocker m_downloadLock;
-+        void* m_activeDownload { nullptr };
-+#endif
 +
 +        MediaPlayer& m_player;
 +        MediaPlayer::NetworkState m_networkState;
 +        MediaPlayer::ReadyState m_readyState;
 +
-+        float m_volume;
-+        bool m_muted { false };
++        std::atomic<float> m_volume;
++        std::atomic<bool> m_muted { false };
 +        std::atomic<float> m_currentTime;
 +        std::atomic<float> m_duration { 0 };
 +        std::atomic<bool> m_hasVideo { false };
@@ -74006,19 +73950,7 @@ index 0000000000000000000000000000000000000000..b4360bc381e07dfb4c6bd04f88d86028
 +        thread_id m_loadingThread;
 +        thread_id m_videoThread;
 +        String m_url;
-+        // The page's, for the requests that fetch the media; read on the page
-+        // thread when loading starts.
-+        std::string m_userAgent;
-+        std::string m_referrer;
-+        // The page's origin when the element has a crossorigin attribute
-+        // (MediaCORSPolicy), else empty.
-+        std::string m_corsOrigin;
-+        bool m_corsWithCredentials { false };
-+        // The top-level page's address (MediaRequestContext::firstParty).
-+        std::string m_firstParty;
-+        std::atomic<bool> m_didPassCORSAccessCheck { false };
-+        // Where the media's responses came from (isCrossOrigin()).
-+        std::shared_ptr<MediaResponseURLs> m_responseURLs;
++        std::unique_ptr<MediaRequestContext> m_requestContext;
 +        // Fetched media is kept in memory in private and Tor windows, else
 +        // in a temporary file whose name is removed at once (#428).
 +        bool m_keepMediaInMemory { false };
@@ -74029,7 +73961,7 @@ index 0000000000000000000000000000000000000000..b4360bc381e07dfb4c6bd04f88d86028
 +        void didFinishPrefetchHaiku(std::unique_ptr<BPositionIO>&&);
 +        std::unique_ptr<BPositionIO> m_prefetched;
 +        RefPtr<PlatformMediaResource> m_prefetchResource;
-+        unsigned m_prefetchGeneration { 0 };
++        std::atomic<unsigned> m_prefetchGeneration { 0 };
 +        bool m_prefetchedHaiku { false };
 +};
 +
@@ -78771,6 +78703,207 @@ index 0000000000000000000000000000000000000000..7c73d4c841ba7cfa514de2386995d9b4
 +} // namespace WebCore
 +
 +#endif // ENABLE(MEDIA_STREAM) && PLATFORM(HAIKU)
+diff --git a/Source/WebCore/platform/graphics/haiku/MediaResourceTransferHaiku.h b/Source/WebCore/platform/graphics/haiku/MediaResourceTransferHaiku.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..72051d20d126320971a44949c868b6760856b8ee
+--- /dev/null
++++ b/Source/WebCore/platform/graphics/haiku/MediaResourceTransferHaiku.h
+@@ -0,0 +1,195 @@
++/* Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause */
++#pragma once
++
++#include "ParsedContentRange.h"
++#include "PlatformMediaResourceLoader.h"
++#include "ResourceRequest.h"
++#include "ResourceResponse.h"
++#include "SecurityOrigin.h"
++#include "SecurityOriginData.h"
++#include "StreamingMediaIOHaiku.h"
++#include <wtf/MainThread.h>
++#include <wtf/text/MakeString.h>
++
++namespace WebCore {
++
++// Accessed on the page thread, including the loader's response callbacks.
++struct MediaRequestContext {
++    explicit MediaRequestContext(Ref<PlatformMediaResourceLoader>&& resourceLoader)
++        : loader(WTF::move(resourceLoader)) { }
++    void record(const URL& url)
++    {
++        auto origin = SecurityOrigin::create(url);
++        if (!origins.contains(origin->data())) {
++            if (origins.size() < 64)
++                origins.add(origin->data());
++            else
++                opaque = true;
++        }
++    }
++    Ref<PlatformMediaResourceLoader> loader;
++    HashSet<SecurityOriginData> origins;
++    bool opaque { false };
++    bool allResponsesPassedCORS { true };
++};
++
++// The worker can stop waiting even while the page is synchronously joining
++// it in cancelLoad(). Disarm both sinks under the callback lock before a
++// worker's stack or its BPositionIO can go away. Resource teardown stays on
++// the page thread, including when a queued start races cancellation.
++class MediaResourceTransferHaiku final : public PlatformMediaResourceClient {
++public:
++    static bool fetch(MediaRequestContext& context, const std::string& url, std::optional<off_t> start,
++        StreamingMediaIO::Headers headers, StreamingMediaIO::Data data, const StreamingMediaIO::Cancelled& cancelled, std::string* responseURL = nullptr)
++    {
++        ASSERT(!isMainThread());
++        Ref transfer = adoptRef(*new MediaResourceTransferHaiku(start, std::move(headers), std::move(data)));
++        // The player owns context until all fetching threads have joined.
++        // A delayed start checks m_finished before touching it.
++        callOnMainThread([transfer = transfer.copyRef(), &context, url] {
++            {
++                std::lock_guard lock(transfer->m_lock);
++                if (transfer->m_finished)
++                    return;
++            }
++            ResourceRequest request { URL { String::fromUTF8(url.c_str()) } };
++            request.setTimeoutInterval(30);
++            request.setHTTPHeaderField(HTTPHeaderName::AcceptEncoding, "identity"_s);
++            if (transfer->m_start)
++                request.setHTTPHeaderField(HTTPHeaderName::Range, makeString("bytes="_s, *transfer->m_start, '-'));
++            transfer->m_context = &context;
++            transfer->m_resource = context.loader->requestResource(WTF::move(request), 0);
++            if (transfer->m_resource)
++                transfer->m_resource->setClient(transfer.copyRef());
++            else
++                transfer->finish(false);
++        });
++        std::unique_lock lock(transfer->m_lock);
++        while (!transfer->m_finished && !cancelled())
++            transfer->m_changed.wait_for(lock, std::chrono::milliseconds(25));
++        transfer->m_finished = true;
++        transfer->m_headers = { };
++        transfer->m_data = { };
++        bool success = transfer->m_success;
++        if (success && responseURL)
++            *responseURL = std::move(transfer->m_responseURL);
++        lock.unlock();
++        callOnMainThread([transfer = WTF::move(transfer)] {
++            if (auto resource = std::exchange(transfer->m_resource, nullptr)) {
++                resource->setClient(nullptr);
++                resource->shutdown();
++            }
++        });
++        return success;
++    }
++
++private:
++    MediaResourceTransferHaiku(std::optional<off_t> start, StreamingMediaIO::Headers headers, StreamingMediaIO::Data data)
++        : m_start(start), m_headers(std::move(headers)), m_data(std::move(data)) { }
++
++    void responseReceived(PlatformMediaResource& resource, const ResourceResponse& response, CompletionHandler<void(ShouldContinuePolicyCheck)>&& completion) final
++    {
++        bool accepted = false;
++        {
++            std::lock_guard lock(m_lock);
++            if (!m_finished && response.url().protocolIsInHTTPFamily()) {
++                auto status = response.httpStatusCode();
++                bool partial = status == 206;
++                // Some network backends report zero when Content-Length is absent.
++                off_t total = response.httpHeaderField(HTTPHeaderName::ContentLength).isEmpty() ? -1 : response.expectedContentLength();
++                bool valid = status == 200;
++                if (partial && m_start) {
++                    ParsedContentRange range(response.httpHeaderField(HTTPHeaderName::ContentRange));
++                    valid = range.isValid() && range.firstBytePosition() <= *m_start && range.lastBytePosition() >= *m_start;
++                    if (valid) {
++                        m_offset = range.firstBytePosition();
++                        m_end = range.lastBytePosition();
++                        total = range.instanceLength();
++                    }
++                }
++                if (valid && m_headers(partial, total)) {
++                    m_context->record(response.url());
++                    m_context->allResponsesPassedCORS &= resource.didPassAccessControlCheck();
++                    m_responseURL = makeUTF8CString(response.url().string()).legacyCStringPointer();
++                    m_receivedResponse = accepted = true;
++                }
++            }
++        }
++        if (!accepted)
++            finish(false);
++        completion(accepted ? ShouldContinuePolicyCheck::Yes : ShouldContinuePolicyCheck::No);
++    }
++
++    void redirectReceived(PlatformMediaResource&, ResourceRequest&& request, const ResourceResponse& response, CompletionHandler<void(ResourceRequest&&)>&& completion) final
++    {
++        bool follow;
++        {
++            std::lock_guard lock(m_lock);
++            follow = !m_finished && request.url().protocolIsInHTTPFamily();
++            if (follow)
++                m_context->record(response.url());
++        }
++        completion(follow ? WTF::move(request) : ResourceRequest { });
++        if (!follow)
++            finish(false);
++    }
++
++    void dataReceived(PlatformMediaResource&, const SharedBuffer& buffer) final
++    {
++        std::lock_guard lock(m_lock);
++        if (!m_receivedResponse || m_finished)
++            return;
++        buffer.forEachSegment([&](std::span<const uint8_t> bytes) {
++            if (m_finished || bytes.empty())
++                return;
++            if (m_end && (m_offset > *m_end || bytes.size() - 1 > static_cast<uint64_t>(*m_end - m_offset))) {
++                finishLocked(false);
++                return;
++            }
++            // CDNs sometimes align the response to an earlier boundary.
++            if (m_start && m_end && m_offset < *m_start) {
++                size_t skip = std::min<uint64_t>(bytes.size(), *m_start - m_offset);
++                bytes = bytes.subspan(skip);
++                m_offset += skip;
++            }
++            if (!bytes.empty() && !m_data(m_offset, bytes)) {
++                finishLocked(false);
++                return;
++            }
++            m_offset += bytes.size();
++        });
++    }
++    void accessControlCheckFailed(PlatformMediaResource&, const ResourceError&) final { finish(false); }
++    void loadFailed(PlatformMediaResource&, const ResourceError&) final { finish(false); }
++    void loadFinished(PlatformMediaResource&, const NetworkLoadMetrics&) final { finish(m_receivedResponse && (!m_end || m_offset - 1 == *m_end)); }
++
++    void finish(bool success)
++    {
++        std::lock_guard lock(m_lock);
++        if (!m_finished)
++            finishLocked(success);
++    }
++    void finishLocked(bool success)
++    {
++        m_success = success;
++        m_finished = true;
++        m_changed.notify_one();
++    }
++
++    std::string m_responseURL;
++    std::optional<off_t> m_start;
++    StreamingMediaIO::Headers m_headers;
++    StreamingMediaIO::Data m_data;
++    std::mutex m_lock;
++    std::condition_variable m_changed;
++    bool m_finished { false };
++    bool m_success { false };
++    // Page thread only.
++    MediaRequestContext* m_context { nullptr };
++    RefPtr<PlatformMediaResource> m_resource;
++    bool m_receivedResponse { false };
++    off_t m_offset { 0 };
++    std::optional<off_t> m_end;
++};
++
++} // namespace WebCore
 diff --git a/Source/WebCore/platform/graphics/haiku/MediaTrackSeekHaiku.cpp b/Source/WebCore/platform/graphics/haiku/MediaTrackSeekHaiku.cpp
 new file mode 100644
 index 0000000000000000000000000000000000000000..1adf920915f22d016f14e4ee70b0f24926a43554
@@ -80582,10 +80715,10 @@ index 0000000000000000000000000000000000000000..ca4c2bcb3955d009cccdd88bc4fbcfaa
 +} // namespace WebCore
 diff --git a/Source/WebCore/platform/graphics/haiku/StreamingMediaIOHaiku.h b/Source/WebCore/platform/graphics/haiku/StreamingMediaIOHaiku.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..a78bc8f36018df1c8e0c18dd4a504c00924e9fbe
+index 0000000000000000000000000000000000000000..464993499824ca4f61108f8acba677b08a90f43c
 --- /dev/null
 +++ b/Source/WebCore/platform/graphics/haiku/StreamingMediaIOHaiku.h
-@@ -0,0 +1,625 @@
+@@ -0,0 +1,285 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#pragma once
@@ -80593,232 +80726,20 @@ index 0000000000000000000000000000000000000000..a78bc8f36018df1c8e0c18dd4a504c00
 +#include <DataIO.h>
 +#include <algorithm>
 +#include <atomic>
-+#include <cctype>
 +#include <chrono>
 +#include <condition_variable>
-+#include <cstdio>
-+#include <cstdlib>
 +#include <cstring>
-+#include <curl/curl.h>
-+#if USE(SUMMIT)
-+#include "CurlNetworkSettingsHaiku.h"
-+#endif
++#include <functional>
++#include <limits>
 +#include <memory>
 +#include <mutex>
 +#include <optional>
-+#include <string>
-+#include <string_view>
-+#include <strings.h>
++#include <span>
 +#include <thread>
 +#include <utility>
 +#include <vector>
 +
 +namespace WebCore {
-+
-+// The origin of a URL as "scheme://host[:port]", the form
-+// MediaRequestContext::corsOrigin has it.
-+inline std::string mediaURLOrigin(const char* url)
-+{
-+    std::string origin;
-+    CURLU* parsed = curl_url();
-+    char* scheme = nullptr;
-+    char* host = nullptr;
-+    char* port = nullptr;
-+    if (parsed && curl_url_set(parsed, CURLUPART_URL, url, 0) == CURLUE_OK
-+        && curl_url_get(parsed, CURLUPART_SCHEME, &scheme, 0) == CURLUE_OK
-+        && curl_url_get(parsed, CURLUPART_HOST, &host, 0) == CURLUE_OK) {
-+        origin = std::string(scheme) + "://" + host;
-+        if (curl_url_get(parsed, CURLUPART_PORT, &port, CURLU_NO_DEFAULT_PORT) == CURLUE_OK)
-+            origin += std::string(":") + port;
-+        std::transform(origin.begin(), origin.end(), origin.begin(), [](unsigned char c) { return std::tolower(c); });
-+    }
-+    curl_free(scheme);
-+    curl_free(host);
-+    curl_free(port);
-+    curl_url_cleanup(parsed);
-+    return origin;
-+}
-+
-+// The addresses a media element's responses came from, one for each origin,
-+// every step of every redirect included. MediaPlayer judged whether a page
-+// may read the frames (canvas, WebGL) by the address the page gave alone, so
-+// a same-origin address that redirected to another site handed that site's
-+// video to the page; MediaPlayerPrivate::isCrossOrigin() asks about all of
-+// these instead. Filled by the fetching threads, read on the page thread.
-+class MediaResponseURLs {
-+public:
-+    void add(const char* url)
-+    {
-+        auto origin = mediaURLOrigin(url);
-+        std::lock_guard lock(m_lock);
-+        if (std::find(m_origins.begin(), m_origins.end(), origin) != m_origins.end())
-+            return;
-+        m_origins.push_back(std::move(origin));
-+        m_urls.emplace_back(url);
-+    }
-+
-+    std::vector<std::string> urls() const
-+    {
-+        std::lock_guard lock(m_lock);
-+        return m_urls;
-+    }
-+
-+private:
-+    mutable std::mutex m_lock;
-+    std::vector<std::string> m_origins;
-+    std::vector<std::string> m_urls;
-+};
-+
-+// What a media element's requests carry from its page, and where their
-+// responses report back to.
-+//
-+// A media element with a crossorigin attribute may hand its frames to WebGL
-+// and canvas only when its media passed a CORS check. Media is fetched here
-+// with libcurl, not through WebCore, so nothing checked and every such video
-+// stayed cross-origin: getartcraft.com draws 35 CDN videos into WebGL, each
-+// texImage2D() threw SecurityError and the cells stayed grey. The requests
-+// now carry the page's origin and every response the bytes come through,
-+// each step of a redirect included, must allow it; one that does not ends
-+// the transfer, as it fails the load in other browsers.
-+// The top-level page's address of the media being loaded on this thread
-+// (MediaFirstPartyScopeHaiku), for MediaRequestContext::firstParty.
-+inline std::string& mediaFirstPartyHaiku()
-+{
-+    static thread_local std::string firstParty;
-+    return firstParty;
-+}
-+
-+struct MediaFirstPartyScopeHaiku {
-+    explicit MediaFirstPartyScopeHaiku(const std::string& firstParty) { mediaFirstPartyHaiku() = firstParty; }
-+    ~MediaFirstPartyScopeHaiku() { mediaFirstPartyHaiku().clear(); }
-+};
-+
-+struct MediaRequestContext {
-+    // The page's origin when the element has a crossorigin attribute; empty
-+    // when it has none and nothing is checked.
-+    std::string corsOrigin;
-+    bool corsWithCredentials { false };
-+    // Null when nobody asks where the responses came from.
-+    std::shared_ptr<MediaResponseURLs> responseURLs;
-+    // The top-level page's address: a Tor session's circuit is its site's.
-+    std::string firstParty { mediaFirstPartyHaiku() };
-+
-+    bool corsRequired() const { return !corsOrigin.empty(); }
-+};
-+
-+// Follows the responses of one transfer (a redirect chain) for a
-+// MediaRequestContext: header() takes each header line as libcurl hands it
-+// over, passes() notes where the response came from and decides at the blank
-+// line that ends its headers whether the page may have it.
-+class MediaResponseCheck {
-+public:
-+    explicit MediaResponseCheck(const MediaRequestContext& context)
-+        : m_context(context)
-+    {
-+    }
-+
-+    void header(std::string_view line)
-+    {
-+        if (line.starts_with("HTTP/")) {
-+            m_allowOrigin.clear();
-+            m_allowOriginCount = 0;
-+            m_allowCredentials = false;
-+            return;
-+        }
-+        if (auto value = headerValue(line, "access-control-allow-origin")) {
-+            m_allowOrigin = *value;
-+            ++m_allowOriginCount;
-+        } else if (auto value = headerValue(line, "access-control-allow-credentials"))
-+            m_allowCredentials = *value == "true";
-+    }
-+
-+    bool passes(CURL* request, long status)
-+    {
-+        // An informational response (103 Early Hints) is followed by the real one.
-+        if (status < 200)
-+            return true;
-+        char* url = nullptr;
-+        if (curl_easy_getinfo(request, CURLINFO_EFFECTIVE_URL, &url) != CURLE_OK)
-+            url = nullptr;
-+        if (url && m_context.responseURLs)
-+            m_context.responseURLs->add(url);
-+        if (!m_context.corsRequired())
-+            return true;
-+        // Once a redirect has left the page's origin, every later response
-+        // needs the server's permission, even one back at the page's origin.
-+        if (!m_crossOrigin && (!url || mediaURLOrigin(url) != m_context.corsOrigin))
-+            m_crossOrigin = true;
-+        if (!m_crossOrigin)
-+            return true;
-+        if (m_allowOriginCount != 1)
-+            return false;
-+        if (m_context.corsWithCredentials)
-+            return m_allowOrigin == m_context.corsOrigin && m_allowCredentials;
-+        return m_allowOrigin == "*" || m_allowOrigin == m_context.corsOrigin;
-+    }
-+
-+private:
-+    static std::optional<std::string_view> headerValue(std::string_view line, std::string_view name)
-+    {
-+        if (line.size() <= name.size() || strncasecmp(line.data(), name.data(), name.size()) || line[name.size()] != ':')
-+            return std::nullopt;
-+        auto value = line.substr(name.size() + 1);
-+        while (!value.empty() && (value.front() == ' ' || value.front() == '\t'))
-+            value.remove_prefix(1);
-+        while (!value.empty() && (value.back() == ' ' || value.back() == '\t' || value.back() == '\r' || value.back() == '\n'))
-+            value.remove_suffix(1);
-+        return value;
-+    }
-+
-+    const MediaRequestContext& m_context;
-+    std::string m_allowOrigin;
-+    unsigned m_allowOriginCount { 0 };
-+    bool m_allowCredentials { false };
-+    bool m_crossOrigin { false };
-+};
-+
-+// The headers of a request made for a MediaRequestContext: the Origin when
-+// CORS applies, and Accept-Encoding: identity, as for every range request of
-+// a media element (Fetch, #179); media bytes are never decoded here.
-+inline curl_slist* mediaRequestHeaders(const MediaRequestContext& context)
-+{
-+    curl_slist* list = curl_slist_append(nullptr, "Accept-Encoding: identity");
-+    if (context.corsRequired())
-+        list = curl_slist_append(list, ("Origin: " + context.corsOrigin).c_str());
-+    return list;
-+}
-+
-+// The page's session's proxy, secure DNS and Sec-GPC (#325, #329, #338), as
-+// its other requests in the network process have them. Returns the list to
-+// free after the transfer (or null).
-+inline curl_slist* applyMediaNetworkSettings(CURL* request, const char* url, curl_slist*& headers, const MediaRequestContext& context)
-+{
-+#if USE(SUMMIT)
-+    if (auto settings = CurlNetworkSettingsHaiku::processDefaultHaiku())
-+        return settings->applyToPlainHandle(request, URL { String::fromUTF8(url) }, headers, URL { String::fromUTF8(context.firstParty.c_str()) });
-+#else
-+    UNUSED_PARAM(request);
-+    UNUSED_PARAM(url);
-+    UNUSED_PARAM(headers);
-+    UNUSED_PARAM(context);
-+#endif
-+    return nullptr;
-+}
-+
-+// An onion page's address is not sent to another host (as the network
-+// process's stripOnionReferrerHaiku).
-+inline bool mediaReferrerAllowed(const std::string& referrer, const char* url)
-+{
-+#if USE(SUMMIT)
-+    URL from { String::fromUTF8(referrer.c_str()) };
-+    URL to { String::fromUTF8(url) };
-+    return !from.isValid() || !CurlNetworkSettingsHaiku::isOnionHost(from.host()) || equalIgnoringASCIICase(from.host(), to.host());
-+#else
-+    UNUSED_PARAM(referrer);
-+    UNUSED_PARAM(url);
-+    return true;
-+#endif
-+}
 +
 +// Media Kit reads a file through BPositionIO. Downloading the whole file
 +// first made a video wait for its last byte before its first frame. This
@@ -80834,25 +80755,23 @@ index 0000000000000000000000000000000000000000..a78bc8f36018df1c8e0c18dd4a504c00
 +    // instead of waiting for the current one to get there.
 +    static constexpr off_t reachAhead = 2 * 1024 * 1024;
 +
-+    // Null when the server does not say how large the file is, or refuses
-+    // the page under context's CORS check.
-+    // Requests carry the page's user agent and referrer: some media hosts
-+    // refuse anything else.
-+    // progress, when given, is set whenever bytes arrive (the element's
-+    // 'progress' events).
-+    static std::unique_ptr<StreamingMediaIO> open(const char* url, std::atomic<bool>& abort,
-+        const std::string& userAgent = { }, const std::string& referrer = { }, const MediaRequestContext& context = { },
-+        std::atomic<bool>* progress = nullptr)
++    // fetch() returns when the request finishes or is cancelled. Its callbacks
++    // have stopped using the reader before it returns.
++    using Headers = std::function<bool(bool partial, off_t totalSize)>;
++    using Data = std::function<bool(off_t offset, std::span<const uint8_t>)>;
++    using Cancelled = std::function<bool()>;
++    using Fetch = std::function<void(off_t start, Headers, Data, Cancelled)>;
++
++    static std::unique_ptr<StreamingMediaIO> open(Fetch fetch, std::atomic<bool>& abort, std::atomic<bool>* progress = nullptr, bool* unknownLength = nullptr)
 +    {
-+        std::unique_ptr<StreamingMediaIO> io(new StreamingMediaIO(url, abort));
++        std::unique_ptr<StreamingMediaIO> io(new StreamingMediaIO(std::move(fetch), abort));
 +        io->m_progress = progress;
-+        io->m_userAgent = userAgent;
-+        io->m_referrer = referrer;
-+        io->m_context = context;
 +        io->m_thread = std::thread([raw = io.get()] { raw->run(); });
 +        std::unique_lock lock(io->m_lock);
 +        while (!io->m_sizeKnown && !io->m_failed && !abort)
 +            io->m_changed.wait_for(lock, std::chrono::milliseconds(50));
++        if (unknownLength)
++            *unknownLength = io->m_unknownLength;
 +        if (!io->m_sizeKnown || abort)
 +            return nullptr;
 +        return io;
@@ -80863,8 +80782,6 @@ index 0000000000000000000000000000000000000000..a78bc8f36018df1c8e0c18dd4a504c00
 +        {
 +            std::lock_guard lock(m_lock);
 +            m_stopping = true;
-+            if (m_multi)
-+                curl_multi_wakeup(m_multi);
 +        }
 +        m_changed.notify_all();
 +        if (m_thread.joinable())
@@ -80895,11 +80812,8 @@ index 0000000000000000000000000000000000000000..a78bc8f36018df1c8e0c18dd4a504c00
 +                return B_IO_ERROR;
 +            off_t wanted = off_t(missing) * chunkSize + m_fill[missing];
 +            // The running request gets there soon enough; otherwise ask for it.
-+            if (m_acceptsRanges && (wanted < m_streamStart || wanted > m_head + reachAhead) && m_wanted != wanted) {
++            if (m_acceptsRanges && (wanted < m_streamStart || wanted > m_head + reachAhead) && m_wanted != wanted)
 +                m_wanted = wanted;
-+                if (m_multi)
-+                    curl_multi_wakeup(m_multi);
-+            }
 +            m_changed.wait_for(lock, std::chrono::milliseconds(50));
 +        }
 +        auto* output = static_cast<uint8_t*>(buffer);
@@ -80919,7 +80833,7 @@ index 0000000000000000000000000000000000000000..a78bc8f36018df1c8e0c18dd4a504c00
 +    off_t Seek(off_t position, uint32 mode) override
 +    {
 +        off_t base = mode == SEEK_CUR ? m_position : mode == SEEK_END ? m_size : 0;
-+        if (base + position < 0)
++        if (position < -base || position > std::numeric_limits<off_t>::max() - base)
 +            return B_BAD_VALUE;
 +        m_position = base + position;
 +        return m_position;
@@ -80933,8 +80847,8 @@ index 0000000000000000000000000000000000000000..a78bc8f36018df1c8e0c18dd4a504c00
 +    status_t SetSize(off_t) override { return B_NOT_ALLOWED; }
 +
 +private:
-+    StreamingMediaIO(std::string url, std::atomic<bool>& abort)
-+        : m_url(std::move(url))
++    StreamingMediaIO(Fetch fetch, std::atomic<bool>& abort)
++        : m_fetch(std::move(fetch))
 +        , m_abort(abort)
 +    {
 +    }
@@ -80997,171 +80911,52 @@ index 0000000000000000000000000000000000000000..a78bc8f36018df1c8e0c18dd4a504c00
 +    // a part it will not reach soon. True when it delivered any bytes.
 +    bool fetch(off_t start)
 +    {
-+        struct Transfer {
-+            StreamingMediaIO& io;
-+            off_t start;
-+            off_t offset;
-+            CURL* request { nullptr };
-+            MediaResponseCheck responses;
-+            long status { 0 };
-+            off_t total { -1 };
-+            off_t length { -1 };
-+            off_t rangeStart { -1 };
-+            off_t skip { 0 };
-+            bool delivered { false };
-+        } transfer { *this, start, start, nullptr, MediaResponseCheck { m_context } };
-+
-+        CURL* request = curl_easy_init();
-+        if (!request)
-+            return false;
-+        transfer.request = request;
-+        curl_slist* headers = mediaRequestHeaders(m_context);
-+        curl_slist* resolve = applyMediaNetworkSettings(request, m_url.c_str(), headers, m_context);
-+        if (headers)
-+            curl_easy_setopt(request, CURLOPT_HTTPHEADER, headers);
-+        char range[64];
-+        std::snprintf(range, sizeof(range), "%lld-", static_cast<long long>(start));
-+        curl_easy_setopt(request, CURLOPT_URL, m_url.c_str());
-+        curl_easy_setopt(request, CURLOPT_RANGE, range);
-+        if (!m_userAgent.empty())
-+            curl_easy_setopt(request, CURLOPT_USERAGENT, m_userAgent.c_str());
-+        if (!m_referrer.empty() && mediaReferrerAllowed(m_referrer, m_url.c_str()))
-+            curl_easy_setopt(request, CURLOPT_REFERER, m_referrer.c_str());
-+        curl_easy_setopt(request, CURLOPT_FOLLOWLOCATION, 1L);
-+        curl_easy_setopt(request, CURLOPT_MAXREDIRS, 5L);
-+        curl_easy_setopt(request, CURLOPT_PROTOCOLS_STR, "http,https");
-+        curl_easy_setopt(request, CURLOPT_REDIR_PROTOCOLS_STR, "http,https");
-+        curl_easy_setopt(request, CURLOPT_CONNECTTIMEOUT, 15L);
-+        curl_easy_setopt(request, CURLOPT_LOW_SPEED_LIMIT, 1024L);
-+        curl_easy_setopt(request, CURLOPT_LOW_SPEED_TIME, 30L);
-+        curl_easy_setopt(request, CURLOPT_HEADERDATA, &transfer);
-+        curl_easy_setopt(request, CURLOPT_HEADERFUNCTION, +[](char* bytes, size_t size, size_t count, void* context) -> size_t {
-+            auto& transfer = *static_cast<Transfer*>(context);
-+            size_t length = size * count;
-+            std::string_view line(bytes, length);
-+            transfer.responses.header(line);
-+            // Each response of a redirect chain starts with its status line.
-+            if (line.starts_with("HTTP/")) {
-+                auto space = line.find(' ');
-+                transfer.status = space == std::string_view::npos ? 0 : std::strtol(line.data() + space + 1, nullptr, 10);
-+                transfer.total = transfer.length = transfer.rangeStart = -1;
-+                transfer.skip = 0;
-+            } else if (line.size() > 15 && !strncasecmp(line.data(), "content-range:", 14)) {
-+                auto slash = line.find('/');
-+                if (slash != std::string_view::npos && line[slash + 1] != '*')
-+                    transfer.total = std::strtoll(line.data() + slash + 1, nullptr, 10);
-+                // "bytes A-B/T": where the bytes start.
-+                auto digit = line.find_first_of("0123456789", 14);
-+                if (digit != std::string_view::npos && (slash == std::string_view::npos || digit < slash))
-+                    transfer.rangeStart = std::strtoll(line.data() + digit, nullptr, 10);
-+            } else if (line.size() > 16 && !strncasecmp(line.data(), "content-length:", 15))
-+                transfer.length = std::strtoll(line.data() + 15, nullptr, 10);
-+            else if (line == "\r\n" || line == "\n") {
-+                if (!transfer.responses.passes(transfer.request, transfer.status)) {
-+                    char* url = nullptr;
-+                    curl_easy_getinfo(transfer.request, CURLINFO_EFFECTIVE_URL, &url);
-+                    std::fprintf(stderr, "Summit media: %s does not allow %s to read it (CORS)\n",
-+                        url ? mediaURLOrigin(url).c_str() : "?", transfer.io.m_context.corsOrigin.c_str());
-+                    return 0;
-+                }
-+                // A 206 may start before the asked offset (Fetch's range
-+                // rewrites): the bytes before it are already here and are
-+                // dropped. One that starts after it cannot fill the gap.
-+                if (transfer.status == 206 && transfer.rangeStart >= 0) {
-+                    if (transfer.rangeStart > transfer.start)
-+                        return 0;
-+                    transfer.skip = transfer.start - transfer.rangeStart;
-+                }
-+                if (transfer.status == 200 || transfer.status == 206)
-+                    transfer.io.didReceiveHeaders(transfer.status, transfer.status == 206 ? transfer.total : transfer.length);
-+            }
-+            return length;
-+        });
-+        curl_easy_setopt(request, CURLOPT_WRITEDATA, &transfer);
-+        curl_easy_setopt(request, CURLOPT_WRITEFUNCTION, +[](char* bytes, size_t size, size_t count, void* context) -> size_t {
-+            auto& transfer = *static_cast<Transfer*>(context);
-+            size_t length = size * count;
-+            // A server that ignores the range starts at the beginning again.
-+            if (transfer.status == 200 && transfer.start && transfer.offset == transfer.start)
-+                transfer.offset = 0;
-+            if (transfer.status != 200 && transfer.status != 206)
-+                return 0;
-+            if (transfer.skip) {
-+                size_t dropped = std::min<off_t>(transfer.skip, length);
-+                transfer.skip -= dropped;
-+                if (dropped == length)
-+                    return length;
-+                if (!transfer.io.store(transfer.offset, bytes + dropped, length - dropped))
-+                    return 0;
-+                transfer.offset += length - dropped;
-+                transfer.delivered = true;
-+                return length;
-+            }
-+            if (!transfer.io.store(transfer.offset, bytes, length))
-+                return 0;
-+            transfer.offset += length;
-+            transfer.delivered = true;
-+            return length;
-+        });
-+
-+        bool delivered = false;
-+        CURLM* multi = curl_multi_init();
-+        if (multi && curl_multi_add_handle(multi, request) == CURLM_OK) {
-+            {
-+                std::lock_guard lock(m_lock);
-+                m_multi = multi;
-+                m_streamStart = start;
-+                m_head = start;
-+            }
-+            int running = 0;
-+            CURLMcode result = curl_multi_perform(multi, &running);
-+            while (result == CURLM_OK && running) {
-+                {
-+                    std::lock_guard lock(m_lock);
-+                    if (m_stopping || m_abort || (m_wanted && (*m_wanted < m_streamStart || *m_wanted > m_head + reachAhead)))
-+                        break;
-+                }
-+                int descriptors = 0;
-+                result = curl_multi_poll(multi, nullptr, 0, 100, &descriptors);
-+                if (result == CURLM_OK)
-+                    result = curl_multi_perform(multi, &running);
-+            }
-+            {
-+                std::lock_guard lock(m_lock);
-+                m_multi = nullptr;
-+            }
-+            curl_multi_remove_handle(multi, request);
++        {
++            std::lock_guard lock(m_lock);
++            m_streamStart = m_head = start;
 +        }
-+        delivered = transfer.delivered;
-+        if (multi)
-+            curl_multi_cleanup(multi);
-+        curl_easy_cleanup(request);
-+        curl_slist_free_all(headers);
-+        curl_slist_free_all(resolve);
++        bool delivered = false;
++        m_fetch(start, [this](bool partial, off_t size) {
++            return didReceiveHeaders(partial, size);
++        }, [this, &delivered](off_t offset, std::span<const uint8_t> bytes) {
++            return store(offset, bytes.data(), bytes.size(), delivered);
++        }, [this] {
++            std::lock_guard lock(m_lock);
++            return m_stopping || m_abort || (m_wanted && (*m_wanted < m_streamStart || *m_wanted > m_head + reachAhead));
++        });
 +        return delivered;
 +    }
 +
-+    void didReceiveHeaders(long status, off_t size)
++    bool didReceiveHeaders(bool partial, off_t size)
 +    {
 +        std::lock_guard lock(m_lock);
-+        if (m_sizeKnown)
-+            return;
++        if (m_sizeKnown) {
++            if (!partial) {
++                m_acceptsRanges = false;
++                m_wanted.reset();
++                m_streamStart = m_head = 0;
++            }
++            return size == m_size;
++        }
 +        if (size > 0 && size <= maximumSize) {
 +            m_size = size;
-+            m_acceptsRanges = status == 206;
++            m_acceptsRanges = partial;
 +            size_t count = (size + chunkSize - 1) / chunkSize;
 +            m_chunks.resize(count);
 +            m_fill.assign(count, 0);
 +            m_sizeKnown = true;
-+        } else
++        } else {
++            m_unknownLength = size < 0;
 +            m_failed = true;
++        }
 +        m_changed.notify_all();
++        return m_sizeKnown;
 +    }
 +
-+    bool store(off_t offset, const char* bytes, size_t length)
++    bool store(off_t offset, const uint8_t* bytes, size_t length, bool& progressed)
 +    {
 +        std::lock_guard lock(m_lock);
-+        if (m_stopping || m_abort || !m_sizeKnown || offset + off_t(length) > m_size)
++        if (m_stopping || m_abort || !m_sizeKnown || offset < 0 || offset > m_size || length > size_t(m_size - offset))
 +            return false;
 +        size_t written = 0;
 +        while (written < length) {
@@ -81169,13 +80964,14 @@ index 0000000000000000000000000000000000000000..a78bc8f36018df1c8e0c18dd4a504c00
 +            size_t index = position / chunkSize;
 +            size_t within = position % chunkSize;
 +            size_t part = std::min<size_t>(length - written, chunkSize - within);
++            if (within > m_fill[index])
++                return false;
 +            if (!m_chunks[index])
 +                m_chunks[index].reset(new (std::nothrow) uint8_t[chunkSize]);
 +            if (!m_chunks[index])
 +                return false;
 +            std::memcpy(m_chunks[index].get() + within, bytes + written, part);
-+            // A request always starts on a chunk boundary and then runs on, so
-+            // the chunk holds everything up to here.
++            progressed |= within + part > m_fill[index];
 +            m_fill[index] = std::max<uint32_t>(m_fill[index], within + part);
 +            written += part;
 +        }
@@ -81186,10 +80982,7 @@ index 0000000000000000000000000000000000000000..a78bc8f36018df1c8e0c18dd4a504c00
 +        return true;
 +    }
 +
-+    const std::string m_url;
-+    std::string m_userAgent;
-+    std::string m_referrer;
-+    MediaRequestContext m_context;
++    Fetch m_fetch;
 +    std::atomic<bool>& m_abort;
 +    std::atomic<bool>* m_progress { nullptr };
 +    off_t m_position { 0 };
@@ -81199,6 +80992,7 @@ index 0000000000000000000000000000000000000000..a78bc8f36018df1c8e0c18dd4a504c00
 +    std::condition_variable m_changed;
 +    off_t m_size { -1 };
 +    bool m_sizeKnown { false };
++    bool m_unknownLength { false };
 +    bool m_acceptsRanges { false };
 +    bool m_failed { false };
 +    bool m_stopping { false };
@@ -81207,7 +81001,6 @@ index 0000000000000000000000000000000000000000..a78bc8f36018df1c8e0c18dd4a504c00
 +    off_t m_streamStart { 0 };
 +    off_t m_head { 0 };
 +    std::optional<off_t> m_wanted;
-+    CURLM* m_multi { nullptr };
 +};
 +
 +} // namespace WebCore

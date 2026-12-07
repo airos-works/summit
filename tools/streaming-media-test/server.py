@@ -11,6 +11,7 @@ class H(http.server.BaseHTTPRequestHandler):
         r = self.headers.get('Range'); start, end = 0, SIZE - 1
         if r and MODE != 'norange':
             m = re.match(r'bytes=(\d+)-(\d*)', r); start = int(m.group(1)); end = int(m.group(2)) if m.group(2) else SIZE - 1
+            if MODE == 'short': end = min(end, start + 350000)
             self.send_response(206); self.send_header('Content-Range', f'bytes {start}-{end}/{SIZE}')
         else:
             self.send_response(200)
