@@ -24,3 +24,11 @@ async function checkPackagedScripts() {
         invalidMetadata: await accepts('empty.js', {nested: new Date(0)})
     };
 }
+
+async function registerCallbackFixture() {
+    return browser.userScripts.register({
+        matches: ['http://127.0.0.1/callback'],
+        js: [{file: 'callback.js'}],
+        runAt: 'document_end'
+    });
+}

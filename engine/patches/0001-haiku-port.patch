@@ -272830,7 +272830,7 @@ index ad99d13ee86ab5b1bfa76125a069813f66f59613..315a636175e399596a475029518a88d1
      // Windows
      DispatchWindowsEvent(WebKit::WebExtensionEventListenerType type, std::optional<WebKit::WebExtensionWindowParameters> windowParameters)
 diff --git a/Source/WebKit/WebProcess/Extensions/WebExtensionControllerProxy.cpp b/Source/WebKit/WebProcess/Extensions/WebExtensionControllerProxy.cpp
-index 58cdfc7e19c0c71bb78d0d29cc110f0dac2d7149..458ad3e161b2774515073e2731424bdb4a8659dd 100644
+index 58cdfc7e19c0c71bb78d0d29cc110f0dac2d7149..a273a7e1d75080df665557343a802012674c4cdd 100644
 --- a/Source/WebKit/WebProcess/Extensions/WebExtensionControllerProxy.cpp
 +++ b/Source/WebKit/WebProcess/Extensions/WebExtensionControllerProxy.cpp
 @@ -36,10 +36,20 @@
@@ -272898,7 +272898,7 @@ index 58cdfc7e19c0c71bb78d0d29cc110f0dac2d7149..458ad3e161b2774515073e2731424bdb
  #include <wtf/HashMap.h>
  #include <wtf/NeverDestroyed.h>
  #include <wtf/TZoneMallocInlines.h>
-@@ -158,29 +205,898 @@ RefPtr<WebExtensionContextProxy> WebExtensionControllerProxy::extensionContext(W
+@@ -158,29 +205,917 @@ RefPtr<WebExtensionContextProxy> WebExtensionControllerProxy::extensionContext(W
  
          auto prefixLength = prefix.length();
          auto uniqueIdentifier = world.name().substring(prefixLength);
@@ -272916,7 +272916,7 @@ index 58cdfc7e19c0c71bb78d0d29cc110f0dac2d7149..458ad3e161b2774515073e2731424bdb
      return extensionContext(frame.url());
  }
  
-+#if USE(SUMMIT_EXTENSIONS)
++#if USE(SUMMIT) && USE(SUMMIT_EXTENSIONS)
 +// Firefox's content-script helpers cloneInto(), exportFunction() and
 +// createObjectIn() (issue #106). Firefox's content scripts see the page
 +// through Xray wrappers, and these move values and functions into the page's
@@ -272985,7 +272985,8 @@ index 58cdfc7e19c0c71bb78d0d29cc110f0dac2d7149..458ad3e161b2774515073e2731424bdb
 +    return std::nullopt;
 +}
 +
-+static JSC::JSObject* exportFunctionHaiku(JSC::VM&, WebCore::JSDOMGlobalObject& target, JSC::JSObject& function, const String& name, bool userScript = false);
++enum class ExportFunctionMode : uint8_t { ContentScript, UserScriptAPI, UserScriptCallback };
++static JSC::JSObject* exportFunctionHaiku(JSC::VM&, WebCore::JSDOMGlobalObject& target, JSC::JSObject& function, const String& name, ExportFunctionMode = ExportFunctionMode::ContentScript);
 +
 +class CloneIntoHaiku {
 +public:
@@ -273036,7 +273037,7 @@ index 58cdfc7e19c0c71bb78d0d29cc110f0dac2d7149..458ad3e161b2774515073e2731424bdb
 +    if (object->isCallable()) {
 +        if (!m_cloneFunctions)
 +            return throwDataCloneError(scope, "Function object could not be cloned."_s);
-+        JSC::JSValue exported = exportFunctionHaiku(m_vm, m_target, *object, String { }, m_userScript);
++        JSC::JSValue exported = exportFunctionHaiku(m_vm, m_target, *object, String { }, m_userScript ? ExportFunctionMode::UserScriptAPI : ExportFunctionMode::ContentScript);
 +        m_clones.add(object, exported);
 +        return exported;
 +    }
@@ -273125,54 +273126,60 @@ index 58cdfc7e19c0c71bb78d0d29cc110f0dac2d7149..458ad3e161b2774515073e2731424bdb
 +    return JSC::createError(&target, message.isNull() ? "An exception was thrown"_s : message);
 +}
 +
-+static JSC::JSValue settlePromiseForTargetHaiku(JSC::VM&, JSC::JSGlobalObject& source, WebCore::JSDOMGlobalObject& target, JSC::JSPromise&, bool userScript);
++static JSC::JSValue settlePromiseForTargetHaiku(JSC::VM&, JSC::JSGlobalObject& source, WebCore::JSDOMGlobalObject& target, JSC::JSPromise&, ExportFunctionMode);
 +
 +// A value from the extension's world as the page may have it: values already
 +// in the page's world as they are, else a clone without functions. Returns
 +// the exception (page-safe) through exceptionValue instead of throwing.
-+static JSC::JSValue valueForTargetHaiku(JSC::VM& vm, JSC::JSGlobalObject& source, WebCore::JSDOMGlobalObject& target, JSC::JSValue value, JSC::JSValue& exceptionValue, bool userScript)
++static JSC::JSValue valueForTargetHaiku(JSC::VM& vm, JSC::JSGlobalObject& source, WebCore::JSDOMGlobalObject& target, JSC::JSValue value, JSC::JSValue& exceptionValue, ExportFunctionMode mode)
 +{
-+    if (valueBelongsToTargetHaiku(value, target, userScript))
++    if (valueBelongsToTargetHaiku(value, target, mode != ExportFunctionMode::ContentScript))
 +        return value;
 +    if (auto* promise = dynamicDowncast<JSC::JSPromise>(value))
-+        return settlePromiseForTargetHaiku(vm, source, target, *promise, userScript);
-+    if (userScript) {
++        return settlePromiseForTargetHaiku(vm, source, target, *promise, mode);
++    if (mode == ExportFunctionMode::UserScriptAPI) {
 +        exceptionValue = JSC::createTypeError(&target, "Export the object with script.export() before returning it to a user script"_s);
 +        return { };
 +    }
 +    auto scope = DECLARE_TOP_EXCEPTION_SCOPE(vm);
-+    JSC::JSValue result = CloneIntoHaiku(source, target, false, true).clone(value);
++    JSC::JSValue result = CloneIntoHaiku(source, target, false, mode == ExportFunctionMode::ContentScript).clone(value);
 +    if (auto* exception = scope.exception()) {
 +        if (vm.isTerminationException(exception))
 +            return { };
 +        scope.clearException();
-+        exceptionValue = errorForTargetHaiku(vm, source, target, exception->value(), userScript);
++        exceptionValue = errorForTargetHaiku(vm, source, target, exception->value(), mode != ExportFunctionMode::ContentScript);
 +        return { };
 +    }
 +    return result;
 +}
 +
-+static JSC::JSValue settlePromiseForTargetHaiku(JSC::VM& vm, JSC::JSGlobalObject& source, WebCore::JSDOMGlobalObject& target, JSC::JSPromise& promise, bool userScript)
++static JSC::JSValue settlePromiseForTargetHaiku(JSC::VM& vm, JSC::JSGlobalObject& source, WebCore::JSDOMGlobalObject& target, JSC::JSPromise& promise, ExportFunctionMode mode)
 +{
 +    auto* result = JSC::JSPromise::create(vm, target.promiseStructure());
 +    auto* sourceGlobal = &source;
 +    auto* targetGlobal = &target;
-+    auto* onFulfilled = JSC::JSNativeStdFunction::create(vm, &source, 1, String { }, [result, sourceGlobal, targetGlobal, userScript](JSC::JSGlobalObject*, JSC::CallFrame* callFrame) {
++    auto* onFulfilled = JSC::JSNativeStdFunction::create(vm, &source, 1, String { }, [result, sourceGlobal, targetGlobal, mode](JSC::JSGlobalObject*, JSC::CallFrame* callFrame) {
 +        auto& vm = targetGlobal->vm();
 +        JSC::JSValue exceptionValue;
-+        JSC::JSValue value = valueForTargetHaiku(vm, *sourceGlobal, *targetGlobal, callFrame->argument(0), exceptionValue, userScript);
++        JSC::JSValue value = valueForTargetHaiku(vm, *sourceGlobal, *targetGlobal, callFrame->argument(0), exceptionValue, mode);
 +        if (exceptionValue)
 +            result->reject(vm, exceptionValue);
 +        else if (value)
 +            result->resolve(targetGlobal, vm, value);
 +        return JSC::JSValue::encode(JSC::jsUndefined());
 +    }, result, sourceGlobal, targetGlobal);
-+    auto* onRejected = JSC::JSNativeStdFunction::create(vm, &source, 1, String { }, [result, sourceGlobal, targetGlobal, userScript](JSC::JSGlobalObject*, JSC::CallFrame* callFrame) {
++    auto* onRejected = JSC::JSNativeStdFunction::create(vm, &source, 1, String { }, [result, sourceGlobal, targetGlobal, mode](JSC::JSGlobalObject*, JSC::CallFrame* callFrame) {
 +        auto& vm = targetGlobal->vm();
-+        result->reject(vm, errorForTargetHaiku(vm, *sourceGlobal, *targetGlobal, callFrame->argument(0), userScript));
++        result->reject(vm, errorForTargetHaiku(vm, *sourceGlobal, *targetGlobal, callFrame->argument(0), mode != ExportFunctionMode::ContentScript));
 +        return JSC::JSValue::encode(JSC::jsUndefined());
 +    }, result, sourceGlobal, targetGlobal);
 +
++    // User-script callbacks and API methods can return a promise. Attach to
++    // that promise internally so the reaction functions stay in their realm.
++    if (mode != ExportFunctionMode::ContentScript) {
++        promise.performPromiseThenExported(vm, &source, onFulfilled, onRejected, JSC::jsUndefined());
++        return result;
++    }
 +    auto scope = DECLARE_TOP_EXCEPTION_SCOPE(vm);
 +    JSC::JSValue then = promise.get(&source, vm.propertyNames->then);
 +    if (!scope.exception()) {
@@ -273188,12 +273195,12 @@ index 58cdfc7e19c0c71bb78d0d29cc110f0dac2d7149..458ad3e161b2774515073e2731424bdb
 +        if (vm.isTerminationException(exception))
 +            return { };
 +        scope.clearException();
-+        result->reject(vm, errorForTargetHaiku(vm, source, target, exception->value(), userScript));
++        result->reject(vm, errorForTargetHaiku(vm, source, target, exception->value(), false));
 +    }
 +    return result;
 +}
 +
-+static JSC::EncodedJSValue callExportedFunctionHaiku(JSC::JSGlobalObject* lexicalGlobalObject, JSC::CallFrame* callFrame, JSC::JSObject& function, WebCore::JSDOMGlobalObject& target, bool userScript)
++static JSC::EncodedJSValue callExportedFunctionHaiku(JSC::JSGlobalObject* lexicalGlobalObject, JSC::CallFrame* callFrame, JSC::JSObject& function, WebCore::JSDOMGlobalObject& target, ExportFunctionMode mode)
 +{
 +    auto& vm = lexicalGlobalObject->vm();
 +    auto throwScope = DECLARE_THROW_SCOPE(vm);
@@ -273201,10 +273208,22 @@ index 58cdfc7e19c0c71bb78d0d29cc110f0dac2d7149..458ad3e161b2774515073e2731424bdb
 +    if (!source)
 +        return JSC::throwVMTypeError(lexicalGlobalObject, throwScope, "The exported function is no longer available"_s);
 +
-+    // DOM objects as the extension's own wrappers; other values as they are.
++    bool userScript = mode != ExportFunctionMode::ContentScript;
++    if (userScript && (!source->scriptExecutionContext() || source->scriptExecutionContext() != target.scriptExecutionContext()))
++        return JSC::throwVMTypeError(lexicalGlobalObject, throwScope, "The user script document is unavailable"_s);
 +    auto valueForSource = [&](JSC::JSValue value) {
-+        if (userScript)
++        if (mode == ExportFunctionMode::UserScriptCallback) {
++            // The manager may pass primitives or objects explicitly exported to this sandbox.
++            if (valueBelongsToTargetHaiku(value, *source, true))
++                return value;
++            JSC::throwTypeError(lexicalGlobalObject, throwScope, "Export the callback argument with script.export() first"_s);
++            return JSC::JSValue { };
++        }
++        if (mode == ExportFunctionMode::UserScriptAPI) {
++            if (value.isCallable() && JSC::asObject(value)->realmMayBeNull() == &target)
++                return JSC::JSValue { exportFunctionHaiku(vm, *source, *JSC::asObject(value), emptyString(), ExportFunctionMode::UserScriptCallback) };
 +            return CloneIntoHaiku(target, *source, false, false).clone(value);
++        }
 +        auto reflector = rewrapReflectorHaiku(vm, value, *source);
 +        return reflector ? *reflector : value;
 +    };
@@ -273234,7 +273253,7 @@ index 58cdfc7e19c0c71bb78d0d29cc110f0dac2d7149..458ad3e161b2774515073e2731424bdb
 +        }
 +    }
 +    if (!exceptionValue) {
-+        result = valueForTargetHaiku(vm, *source, target, result, exceptionValue, userScript);
++        result = valueForTargetHaiku(vm, *source, target, result, exceptionValue, mode);
 +        if (!result && !exceptionValue)
 +            return { };
 +    }
@@ -273245,14 +273264,14 @@ index 58cdfc7e19c0c71bb78d0d29cc110f0dac2d7149..458ad3e161b2774515073e2731424bdb
 +    return JSC::JSValue::encode(result);
 +}
 +
-+static JSC::JSObject* exportFunctionHaiku(JSC::VM& vm, WebCore::JSDOMGlobalObject& target, JSC::JSObject& function, const String& name, bool userScript)
++static JSC::JSObject* exportFunctionHaiku(JSC::VM& vm, WebCore::JSDOMGlobalObject& target, JSC::JSObject& function, const String& name, ExportFunctionMode mode)
 +{
 +    // The captures keep the function and the page's global alive with the
 +    // exported function.
 +    auto* functionPointer = &function;
 +    auto* targetPointer = &target;
-+    return JSC::JSNativeStdFunction::create(vm, &target, 0, name, [functionPointer, targetPointer, userScript](JSC::JSGlobalObject* lexicalGlobalObject, JSC::CallFrame* callFrame) {
-+        return callExportedFunctionHaiku(lexicalGlobalObject, callFrame, *functionPointer, *targetPointer, userScript);
++    return JSC::JSNativeStdFunction::create(vm, &target, 0, name, [functionPointer, targetPointer, mode](JSC::JSGlobalObject* lexicalGlobalObject, JSC::CallFrame* callFrame) {
++        return callExportedFunctionHaiku(lexicalGlobalObject, callFrame, *functionPointer, *targetPointer, mode);
 +    }, functionPointer, targetPointer);
 +}
 +
@@ -273798,7 +273817,7 @@ index 58cdfc7e19c0c71bb78d0d29cc110f0dac2d7149..458ad3e161b2774515073e2731424bdb
      if (!browserString)
          return;
  
-@@ -210,9 +1126,23 @@ void WebExtensionControllerProxy::globalObjectIsAvailableForFrame(WebPage& page,
+@@ -210,9 +1145,23 @@ void WebExtensionControllerProxy::globalObjectIsAvailableForFrame(WebPage& page,
  
      JSObjectSetProperty(context, globalObject, browserString.get(), namespaceObject, kJSPropertyAttributeNone, nullptr);
  
@@ -273806,7 +273825,7 @@ index 58cdfc7e19c0c71bb78d0d29cc110f0dac2d7149..458ad3e161b2774515073e2731424bdb
 +    if (auto chromeString = toJSString("chrome"_s))
          JSObjectSetProperty(context, globalObject, chromeString.get(), namespaceObject, kJSPropertyAttributeNone, nullptr);
  
-+#if USE(SUMMIT_EXTENSIONS)
++#if USE(SUMMIT) && USE(SUMMIT_EXTENSIONS)
 +    // Firefox's content-script globals, for packages that are not Chrome's
 +    // (#382): Chrome builds test for them to tell the browsers apart.
 +    if (contentWorldType == WebExtensionContentWorldType::ContentScript && webExtensionPackageFamily(extension->uniqueIdentifier(), extension->manifest().get()) != WebExtensionPackageFamily::Chrome) {
@@ -273823,7 +273842,7 @@ index 58cdfc7e19c0c71bb78d0d29cc110f0dac2d7149..458ad3e161b2774515073e2731424bdb
      if (auto* domGlobalObject = dynamicDowncast<JSDOMGlobalObject>(toJS(context))) {
          domGlobalObject->addScriptErrorCallback([extension = Ref { *extension }, contentWorldType](const String& message, const String& sourceURL, unsigned lineNumber, unsigned columnNumber) {
              extension->didEncounterScriptError(message, sourceURL, lineNumber, columnNumber, contentWorldType);
-@@ -231,7 +1161,7 @@ void WebExtensionControllerProxy::serviceWorkerGlobalObjectIsAvailableForFrame(W
+@@ -231,7 +1180,7 @@ void WebExtensionControllerProxy::serviceWorkerGlobalObjectIsAvailableForFrame(W
      auto context = frame.jsContextForServiceWorkerWorld(world);
      auto globalObject = JSContextGetGlobalObject(context);
  
@@ -273832,7 +273851,7 @@ index 58cdfc7e19c0c71bb78d0d29cc110f0dac2d7149..458ad3e161b2774515073e2731424bdb
      if (!browserString)
          return;
  
-@@ -244,7 +1174,7 @@ void WebExtensionControllerProxy::serviceWorkerGlobalObjectIsAvailableForFrame(W
+@@ -244,7 +1193,7 @@ void WebExtensionControllerProxy::serviceWorkerGlobalObjectIsAvailableForFrame(W
      namespaceObject = toJS(context, WebExtensionAPINamespace::create(WebExtensionContentWorldType::Main, *extension).ptr());
  
      JSObjectSetProperty(context, globalObject, browserString.get(), namespaceObject, kJSPropertyAttributeNone, nullptr);
@@ -273841,7 +273860,7 @@ index 58cdfc7e19c0c71bb78d0d29cc110f0dac2d7149..458ad3e161b2774515073e2731424bdb
          JSObjectSetProperty(context, globalObject, chromeString.get(), namespaceObject, kJSPropertyAttributeNone, nullptr);
  
      if (auto* domGlobalObject = dynamicDowncast<JSDOMGlobalObject>(toJS(context))) {
-@@ -254,12 +1184,34 @@ void WebExtensionControllerProxy::serviceWorkerGlobalObjectIsAvailableForFrame(W
+@@ -254,12 +1203,34 @@ void WebExtensionControllerProxy::serviceWorkerGlobalObjectIsAvailableForFrame(W
      }
  }
  
@@ -273877,7 +273896,7 @@ index 58cdfc7e19c0c71bb78d0d29cc110f0dac2d7149..458ad3e161b2774515073e2731424bdb
      if (!browserString)
          return;
  
-@@ -277,6 +1229,20 @@ void WebExtensionControllerProxy::addBindingsToWebPageFrameIfNecessary(WebFrame&
+@@ -277,6 +1248,20 @@ void WebExtensionControllerProxy::addBindingsToWebPageFrameIfNecessary(WebFrame&
          namespaceObject = toJS(context, WebExtensionAPIWebPageNamespace::create(WebExtensionContentWorldType::WebPage).ptr());
  
          JSObjectSetProperty(context, globalObject, browserString.get(), namespaceObject, kJSPropertyAttributeNone, nullptr);
@@ -273898,7 +273917,7 @@ index 58cdfc7e19c0c71bb78d0d29cc110f0dac2d7149..458ad3e161b2774515073e2731424bdb
      }
  
      // For each loaded extension, install a callback that fires only when an error's sourceURL
-@@ -329,17 +1295,153 @@ void WebExtensionControllerProxy::addTestListenersToContext(WebExtensionContextP
+@@ -329,17 +1314,153 @@ void WebExtensionControllerProxy::addTestListenersToContext(WebExtensionContextP
  static WebExtensionFrameParameters toFrameParameters(WebFrame& frame, const URL& url, bool includeDocumentIdentifier = true)
  {
      auto parentFrameIdentifier = WebExtensionFrameConstants::NoneIdentifier;
@@ -273921,8 +273940,8 @@ index 58cdfc7e19c0c71bb78d0d29cc110f0dac2d7149..458ad3e161b2774515073e2731424bdb
 +    parameters.processIdentifier = static_cast<int64_t>(getCurrentProcessID());
 +#endif
 +    return parameters;
- }
- 
++}
++
 +#if USE(SUMMIT_EXTENSIONS)
 +// webNavigation's transitionType and transitionQualifiers for a committed
 +// load (#375), from what the frame loader knows about it: Chrome's names.
@@ -273965,8 +273984,8 @@ index 58cdfc7e19c0c71bb78d0d29cc110f0dac2d7149..458ad3e161b2774515073e2731424bdb
 +        parameters.transitionType = "typed"_s;
 +    else
 +        parameters.transitionType = "link"_s;
-+}
-+
+ }
+ 
 +// Chrome's net::ERR_* name for a failed load (#375); the extension's process
 +// turns it into Firefox's form for Firefox packages.
 +static String webNavigationErrorNameHaiku(const ResourceError& error)
@@ -274054,7 +274073,7 @@ index 58cdfc7e19c0c71bb78d0d29cc110f0dac2d7149..458ad3e161b2774515073e2731424bdb
  void WebExtensionControllerProxy::didStartProvisionalLoadForFrame(WebPage& page, WebFrame& frame, const URL& url)
  {
      if (!hasLoadedContexts())
-@@ -353,7 +1455,11 @@ void WebExtensionControllerProxy::didCommitLoadForFrame(WebPage& page, WebFrame&
+@@ -353,7 +1474,11 @@ void WebExtensionControllerProxy::didCommitLoadForFrame(WebPage& page, WebFrame&
      if (!hasLoadedContexts())
          return;
  
@@ -274067,7 +274086,7 @@ index 58cdfc7e19c0c71bb78d0d29cc110f0dac2d7149..458ad3e161b2774515073e2731424bdb
  }
  
  void WebExtensionControllerProxy::didFinishLoadForFrame(WebPage& page, WebFrame& frame, const URL& url)
-@@ -364,6 +1470,27 @@ void WebExtensionControllerProxy::didFinishLoadForFrame(WebPage& page, WebFrame&
+@@ -364,6 +1489,27 @@ void WebExtensionControllerProxy::didFinishLoadForFrame(WebPage& page, WebFrame&
      WebProcess::singleton().send(Messages::WebExtensionController::DidFinishLoadForFrame(page.webPageProxyIdentifier(), toFrameParameters(frame, url), WallTime::now()), identifier());
  }
  
@@ -274095,7 +274114,7 @@ index 58cdfc7e19c0c71bb78d0d29cc110f0dac2d7149..458ad3e161b2774515073e2731424bdb
  void WebExtensionControllerProxy::didFailLoadForFrame(WebPage& page, WebFrame& frame, const URL& url)
  {
      if (!hasLoadedContexts())
-@@ -371,6 +1498,7 @@ void WebExtensionControllerProxy::didFailLoadForFrame(WebPage& page, WebFrame& f
+@@ -371,6 +1517,7 @@ void WebExtensionControllerProxy::didFailLoadForFrame(WebPage& page, WebFrame& f
  
      WebProcess::singleton().send(Messages::WebExtensionController::DidFailLoadForFrame(page.webPageProxyIdentifier(), toFrameParameters(frame, url), WallTime::now()), identifier());
  }

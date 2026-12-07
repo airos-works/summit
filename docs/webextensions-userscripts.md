@@ -190,3 +190,9 @@ two check which globals the user script can see.
 The same fixture includes a zero-byte JavaScript file. In its background
 page, `checkPackagedScripts()` returns `true` for the empty file with nested
 JSON metadata and `false` for a missing file or a nested Date.
+
+An API method can accept a user-script function as a direct argument. Pass
+primitives or explicitly exported values when invoking that callback. It can
+return a value or a promise. In the hook fixture, call
+`registerCallbackFixture()` and open `/callback`. Its root element gets
+`data-callback-result="8"` after the callback resolves.
