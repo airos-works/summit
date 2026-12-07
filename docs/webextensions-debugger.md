@@ -411,6 +411,15 @@ While testing, the Framework Desktop ran out of kernel ports about 100 s after
 a first test copy started there, and app_server could not start again. The
 cause is not known (#347). The rest of the testing was done in the VM.
 
+The Framework Desktop retained 18 WebProcess crash reports timestamped
+17:51:26 on 2 December. All identify the installed Summit and WebKit
+packages as `20261130.2355`. Each main thread called `debugger()` from
+`BApplication::_ReconnectToServer()` with “Can't reconnect to app server!”.
+This places the installed browser on the machine alongside the
+`20261202.0603` test copy when app_server failed. The reports contain
+thread stacks and loaded images. Identifying which team accumulated ports
+requires a port inventory from before the failure.
+
 On 7 December, both test copies on the X399 logged direct presentation.
 During a 133-second capture at three-second intervals, the system used
 385–492 of 4,096 ports in samples with two copies running. After the
@@ -419,7 +428,14 @@ all 17 additional ports belonged to `keystore_server` and were named
 `tmp_rport0`. Its application keyring access window was open, and 50
 messages were queued on its application looper port. On the Framework
 Desktop that day, the keystore held one `tmp_rport0` and its looper queue
-was empty. The 2 December port owner remains unknown (#347).
+was empty. For a future capture, `listport` includes the system total,
+team IDs, port names and queued-message counts in one snapshot. To keep
+the snapshots on an observing machine, run this there with the target's
+SSH hostname:
+
+```sh
+ssh "$target" 'for n in $(seq 1 60); do date; listport; sleep 3; done' > ports.log
+```
 
 ## On public sites, and a blank first side panel (2 Dec 2026, later)
 
