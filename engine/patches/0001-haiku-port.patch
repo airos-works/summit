@@ -84546,7 +84546,7 @@ index fcf4654cef886733afa2d822883e6b9bd893c9b4..08d84093cb0831bd133cbbba21dab4ae
      std::unique_ptr<SkiaImageAtlasLayoutBuilder> m_atlasLayoutBuilder;
      const ColorSpace m_colorSpace;
 diff --git a/Source/WebCore/platform/graphics/skia/ImageBufferSkiaAcceleratedBackend.cpp b/Source/WebCore/platform/graphics/skia/ImageBufferSkiaAcceleratedBackend.cpp
-index 1ed8915ca5dfdc5aa9d78814351101d6a0ba2193..9ae42232e8fb08034f049315f5536ede85906610 100644
+index 1ed8915ca5dfdc5aa9d78814351101d6a0ba2193..fe0b4cf3e8742f998ff8eae61b6480331a7a54ee 100644
 --- a/Source/WebCore/platform/graphics/skia/ImageBufferSkiaAcceleratedBackend.cpp
 +++ b/Source/WebCore/platform/graphics/skia/ImageBufferSkiaAcceleratedBackend.cpp
 @@ -38,17 +38,32 @@
@@ -84978,7 +84978,7 @@ index 1ed8915ca5dfdc5aa9d78814351101d6a0ba2193..9ae42232e8fb08034f049315f5536ede
      if (!PlatformDisplay::sharedDisplay().skiaGLContext()->makeContextCurrent())
          return;
  
-@@ -332,6 +622,147 @@ void ImageBufferSkiaAcceleratedBackend::putPixelBuffer(const PixelBufferSourceVi
+@@ -332,6 +622,151 @@ void ImageBufferSkiaAcceleratedBackend::putPixelBuffer(const PixelBufferSourceVi
      ImageBufferSkiaSurfaceBackend::putPixelBuffer(pixelBuffer, srcRect, destPoint, destFormat);
  }
  
@@ -85094,10 +85094,12 @@ index 1ed8915ca5dfdc5aa9d78814351101d6a0ba2193..9ae42232e8fb08034f049315f5536ede
 +RefPtr<NativeImage> ImageBufferSkiaAcceleratedBackend::createNativeImageReferenceOnRasterThreadHaiku()
 +{
 +    ensureRasterSurfaceAfterContextLossHaiku();
-+    // This thread uses the image now: the raster thread draws what is
-+    // pending and waits for the GPU, and this thread borrows the texture.
++    // Order the consuming GL context after the snapshot, just as for a
++    // compositor hand-off. A synchronous GPU submission here can stall the
++    // CanvasRaster queue and the page waiting for it on NVK (summit#349).
 +    sk_sp<SkImage> rasterImage;
 +    GrBackendTexture texture;
++    std::unique_ptr<GLFence> fence;
 +    SkiaCanvasRasterQueue::dispatchSync([&, recording = takeRasterRecordingHaiku()](GrDirectContext* grContext) mutable {
 +        grContext = SkiaCanvasRasterQueue::contextForSurface(*m_surface, grContext);
 +        replayOnRasterThreadHaiku(*m_surface, grContext, WTF::move(recording));
@@ -85105,8 +85107,8 @@ index 1ed8915ca5dfdc5aa9d78814351101d6a0ba2193..9ae42232e8fb08034f049315f5536ede
 +            return;
 +        grContext->flush(m_surface.get());
 +        rasterImage = m_surface->makeImageSnapshot();
-+        grContext->flush(rasterImage);
-+        grContext->submit(GrSyncCpu::kYes);
++        if (rasterImage)
++            fence = SkiaUtilities::flushAndSubmitImageWithFence(grContext, rasterImage);
 +        if (!rasterImage || !SkImages::GetBackendTextureFromImage(rasterImage.get(), &texture, false))
 +            rasterImage = nullptr;
 +    });
@@ -85116,6 +85118,8 @@ index 1ed8915ca5dfdc5aa9d78814351101d6a0ba2193..9ae42232e8fb08034f049315f5536ede
 +    auto& display = PlatformDisplay::sharedDisplay();
 +    auto* glContext = display.skiaGLContext();
 +    auto* grContext = glContext && glContext->makeContextCurrent() ? display.skiaGrContext() : nullptr;
++    if (grContext && fence)
++        fence->serverWait();
 +    auto image = borrowSkiaCanvasRasterImage(WTF::move(rasterImage), texture, grContext);
 +    if (!image)
 +        return nullptr;
