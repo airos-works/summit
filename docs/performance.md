@@ -14318,3 +14318,10 @@ had 915–931 FTL compiles (15.5–16.5 s) by default, 772 (9.8 s) at 2× and
 Speedometer half is worth repeating once #304 is fixed. The A/B driver is
 `~/summit-test/p297/piab.py` (environment-only configurations, scores
 through Summit's MCP, FTL compiles counted from `JSC_reportFTLCompileTimes`).
+
+On 7 December a four-core Cortex-A72 QEMU guest with 4 GiB of RAM on
+hrev60207+3520 completed one full Speedometer 3.1 iteration with the
+reported 20261126.0040 arm64 packages (score 0.2062). The 20261207.0614
+packages completed two runs on the same guest (0.1906 and 0.2024).
+The web process reached the results screen in all three runs. The Pi 4
+remains the machine on which the #304 assertion was observed.

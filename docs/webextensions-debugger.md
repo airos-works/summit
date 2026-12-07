@@ -411,6 +411,16 @@ While testing, the Framework Desktop ran out of kernel ports about 100 s after
 a first test copy started there, and app_server could not start again. The
 cause is not known (#347). The rest of the testing was done in the VM.
 
+On 7 December, both test copies on the X399 logged direct presentation.
+During a 133-second capture at three-second intervals, the system used
+385–492 of 4,096 ports in samples with two copies running. After the
+copies exited, usage fell to 286. Compared with the earlier idle capture,
+all 17 additional ports belonged to `keystore_server` and were named
+`tmp_rport0`. Its application keyring access window was open, and 50
+messages were queued on its application looper port. On the Framework
+Desktop that day, the keystore held one `tmp_rport0` and its looper queue
+was empty. The 2 December port owner remains unknown (#347).
+
 ## On public sites, and a blank first side panel (2 Dec 2026, later)
 
 Checked in the same VM with CI's packages of 6d0c0697 (20261202.0817), the
