@@ -176260,7 +176260,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..c5f4e472dc1d8731320911b236842219
  
  } // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/Extensions/WebExtensionContext.h b/Source/WebKit/UIProcess/Extensions/WebExtensionContext.h
-index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..d1358ec954bc98768e43fe168be088114bf1e617 100644
+index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..a4fda044564bcd673e1e52bc71d00a1b035a9c22 100644
 --- a/Source/WebKit/UIProcess/Extensions/WebExtensionContext.h
 +++ b/Source/WebKit/UIProcess/Extensions/WebExtensionContext.h
 @@ -42,6 +42,9 @@
@@ -177288,12 +177288,13 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..d1358ec954bc98768e43fe168be08811
      PermissionsMap m_grantedPermissions;
      PermissionsMap m_deniedPermissions;
  
-@@ -1233,6 +1838,30 @@ private:
+@@ -1233,6 +1838,31 @@ private:
      uint64_t m_lastRuntimeMessageReplyIdentifier { 0 };
  
      bool m_requestedOptionalAccessToAllHosts { false };
 +#if USE(SUMMIT) && USE(SUMMIT_EXTENSIONS) && ENABLE(MEDIA_STREAM)
 +    struct DesktopCaptureConsumer {
++        bool matchesTargetTab(WebPageProxy&) const;
 +        PAL::SessionID session;
 +        std::optional<WebPageProxyIdentifier> targetTab;
 +        Markable<WTF::UUID> targetDocument;
@@ -177319,7 +177320,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..d1358ec954bc98768e43fe168be08811
      bool m_hasAccessToPrivateData { false };
      bool m_hasAccessToFileURLs { false };
  
-@@ -1240,6 +1869,17 @@ private:
+@@ -1240,6 +1870,17 @@ private:
      EventListenerTypeCountedSet m_backgroundContentEventListeners;
      EventListenerTypeFrameMap m_eventListenerFrames;
  
@@ -177337,7 +177338,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..d1358ec954bc98768e43fe168be08811
      bool m_shouldFireStartupEvent { false };
      InstallReason m_installReason { InstallReason::None };
      String m_previousVersion;
-@@ -1259,9 +1899,19 @@ private:
+@@ -1259,9 +1900,19 @@ private:
  #endif
  
      const RetainPtr<_WKWebExtensionContextDelegate> m_delegate;
@@ -177358,7 +177359,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..d1358ec954bc98768e43fe168be08811
  #endif
      Variant<std::monostate, Ref<ProcessThrottlerActivity>, Ref<ProcessActivityGroup>> m_backgroundWebViewActivity;
      RefPtr<API::Error> m_backgroundContentLoadError;
-@@ -1270,6 +1920,23 @@ private:
+@@ -1270,6 +1921,23 @@ private:
  
      std::unique_ptr<RunLoop::Timer> m_unloadBackgroundWebViewTimer;
      MonotonicTime m_lastBackgroundPortActivityTime;
@@ -177382,7 +177383,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..d1358ec954bc98768e43fe168be08811
      MonotonicTime m_backgroundContentLoadStartTime;
      bool m_backgroundContentIsLoaded { false };
      bool m_backgroundContentHasLoadedOnce { false };
-@@ -1284,6 +1951,7 @@ private:
+@@ -1284,6 +1952,7 @@ private:
      HashMap<Ref<WebExtensionMatchPattern>, UserScriptVector> m_injectedScriptsPerPatternMap;
      HashMap<Ref<WebExtensionMatchPattern>, UserStyleSheetVector> m_injectedStyleSheetsPerPatternMap;
  
@@ -177390,7 +177391,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..d1358ec954bc98768e43fe168be08811
      HashMap<String, Ref<WebExtensionDynamicScripts::WebExtensionRegisteredScript>> m_registeredScriptsMap;
      RefPtr<WebExtensionRegisteredScriptsSQLiteStore> m_registeredContentScriptsStorage;
  
-@@ -1294,21 +1962,44 @@ private:
+@@ -1294,21 +1963,44 @@ private:
      WeakHashMap<WebExtensionWindow, Ref<WebExtensionAction>> m_actionWindowMap;
      WeakHashMap<WebExtensionTab, Ref<WebExtensionAction>> m_actionTabMap;
      RefPtr<WebExtensionAction> m_defaultAction;
@@ -177436,7 +177437,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..d1358ec954bc98768e43fe168be08811
      mutable WindowIdentifierVector m_windowOrderVector;
      mutable std::optional<WebExtensionWindowIdentifier> m_focusedWindowIdentifier;
  
-@@ -1324,6 +2015,30 @@ private:
+@@ -1324,6 +2016,30 @@ private:
      bool m_populatedCommands { false };
  
      String m_declarativeNetRequestContentRuleListFilePath;
@@ -177467,7 +177468,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..d1358ec954bc98768e43fe168be08811
      DeclarativeNetRequestMatchedRuleVector m_matchedRules;
      RefPtr<WebExtensionDeclarativeNetRequestSQLiteStore> m_declarativeNetRequestDynamicRulesStore;
      RefPtr<WebExtensionDeclarativeNetRequestSQLiteStore> m_declarativeNetRequestSessionRulesStore;
-@@ -1331,6 +2046,9 @@ private:
+@@ -1331,6 +2047,9 @@ private:
      HashSet<double> m_sessionRulesIDs;
      HashSet<double> m_dynamicRulesIDs;
  
@@ -177477,7 +177478,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..d1358ec954bc98768e43fe168be08811
      MenuItemMap m_menuItems;
      MenuItemVector m_mainMenuItems;
  
-@@ -1353,9 +2071,11 @@ private:
+@@ -1353,9 +2072,11 @@ private:
          String argument;
      };
  
@@ -177774,10 +177775,10 @@ index 63495b4c6e0c9ca40a657c98af65b7bd4be8657e..202eb421597b9bface6e26c141c6ac26
      [Validator=isLoadedAndPrivilegedMessage] WindowsCreate(WebKit::WebExtensionWindowParameters creationParameters) -> (std::expected<std::optional<WebKit::WebExtensionWindowParameters>, WebKit::WebExtensionError> result)
 diff --git a/Source/WebKit/UIProcess/Extensions/WebExtensionContextDesktopCapture.cpp b/Source/WebKit/UIProcess/Extensions/WebExtensionContextDesktopCapture.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..4e8484956dffb37e57eca2707c4ebd67a6ffd1ee
+index 0000000000000000000000000000000000000000..9e99d8682d86176c2f02009195bd4451b14eebb8
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/Extensions/WebExtensionContextDesktopCapture.cpp
-@@ -0,0 +1,187 @@
+@@ -0,0 +1,195 @@
 +/* Copyright (C) 2026 Summit contributors. SPDX-License-Identifier: BSD-2-Clause */
 +#include "config.h"
 +
@@ -177797,6 +177798,13 @@ index 0000000000000000000000000000000000000000..4e8484956dffb37e57eca2707c4ebd67
 +#include <wtf/text/MakeString.h>
 +
 +namespace WebKit {
++
++bool WebExtensionContext::DesktopCaptureConsumer::matchesTargetTab(WebPageProxy& page) const
++{
++    RefPtr mainFrame = page.mainFrame();
++    return targetTab && *targetTab == page.identifier() && !page.isClosed() && page.sessionID() == session
++        && mainFrame && mainFrame->committedDocumentIdentifier() == targetDocument && mainFrame->documentSecurityOriginData() == origin;
++}
 +
 +void WebExtensionContext::desktopCaptureChooser(const String& method, const String& argumentsJSON, CompletionHandler<void(std::expected<String, WebExtensionError>&&)>&& completion)
 +{
@@ -177857,10 +177865,12 @@ index 0000000000000000000000000000000000000000..4e8484956dffb37e57eca2707c4ebd67
 +    bool involvesPrivateBrowsing = anchor->sessionID().isEphemeral() || consumer.session.isEphemeral();
 +    m_desktopCapturePickers.add(*key, DesktopCapturePicker { involvesPrivateBrowsing, { } });
 +    auto dismiss = anchor->chooseExtensionDesktopMedia(requester, screens, windows, audio,
-+        [weakThis = WeakPtr { *this }, key = *key, consumer = WTF::move(consumer), audio, involvesPrivateBrowsing, completion = WTF::move(completion)](String device, bool shareAudio) mutable {
++        [weakThis = WeakPtr { *this }, weakAnchor = WeakPtr { *anchor }, key = *key, consumer = WTF::move(consumer), audio, involvesPrivateBrowsing, completion = WTF::move(completion)](String device, bool shareAudio) mutable {
 +            RefPtr context = weakThis.get();
++            RefPtr anchor = weakAnchor.get();
 +            Ref reply = JSON::Object::create();
 +            if (context && context->m_desktopCapturePickers.remove(key) && !device.isEmpty() && context->isLoaded()
++                && anchor && !anchor->isClosed() && (!consumer.targetTab || (consumer.matchesTargetTab(*anchor) && context->getTab(anchor->identifier())))
 +                && context->hasPermission("desktopCapture"_s) && (!involvesPrivateBrowsing || context->hasAccessToPrivateData())) {
 +                auto token = WTF::UUID::createVersion4();
 +                reply->setString("streamId"_s, token.toString());
@@ -177922,8 +177932,7 @@ index 0000000000000000000000000000000000000000..4e8484956dffb37e57eca2707c4ebd67
 +        || (grant.involvesPrivateBrowsing && !hasAccessToPrivateData()) || MonotonicTime::now() >= grant.expires)
 +        return false;
 +    if (consumer.targetTab) {
-+        if (page.identifier() != *consumer.targetTab || mainFrame->committedDocumentIdentifier() != consumer.targetDocument
-+            || mainFrame->documentSecurityOriginData() != consumer.origin || !getTab(page.identifier()))
++        if (!consumer.matchesTargetTab(page) || !getTab(page.identifier()))
 +            return false;
 +    } else if (!isURLForThisExtension(page.configuration().requiredWebExtensionBaseURL()) || mainFrame->documentSecurityOriginData() != consumer.origin)
 +        return false;
