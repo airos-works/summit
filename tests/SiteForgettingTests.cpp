@@ -63,7 +63,7 @@ int main()
     // here until it is put in one list or the other.
     const std::set<std::string> perSite = { "history", "siteZoom", "trustedCertificates", "sitePermissions", "crossSiteCookieSites",
         "contentBlockingOff", "siteShields", "fingerprintingOff", "protocolHandlers", "declinedProtocolHandlers", "passwordNever",
-        "translation", "externalApplications" };
+        "translation", "externalApplications", "closedSessions" };
     const std::set<std::string> notPerSite = { "version", "windows", "tabs", "selected", "bookmarks", "bookmarkTree", "readingList", "homeURL",
         "showBookmarksBar", "showVpnButton", "spellingLanguage", "zoomTextOnly", "caretBrowsing", "reduceMotion", "increaseContrast",
         "minimumFontSize", "overrideColors", "unloadWhenMemoryIsLow", "restoreSession", "backgroundNotifications", "interfaceStyle",
@@ -71,7 +71,9 @@ int main()
         "contentBlockingNoticeShown", "fingerprintingProtection", "showPrivacyStats", "removeTrackingParameters",
         "skipTrackingRedirects", "skipAMP", "forgetBounceTrackers", "forgetSitesOnClose", "clearOnQuit", "network",
         "containerProxies", "mcp", "savePasswords", "autoFill", "autoFillAddresses", "formHistory", "spellChecking", "autoplay",
-        "webApps", "updates", "lockPrivateWindows" };
+        "webApps", "updates", "lockPrivateWindows", "lastClosedSessionID", "closePrivateWindows", "lockPrivateWindowsOnScreenSaver",
+        "deviceAccess", "extensions", "fingerprintingBlendIn", "hardenedEverywhere", "httpsOnly", "preloadPages",
+        "recordDownloadOrigin", "vpnNetworkLock", "webrtcIPPolicy" };
     const auto directory = std::filesystem::temp_directory_path() / ("summit-forget-test-" + std::to_string(getpid()));
     std::filesystem::create_directories(directory);
     const auto path = directory / "profile.json";

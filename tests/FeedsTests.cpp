@@ -3,6 +3,7 @@
 #include "core/Address.h"
 #include "core/FeedPages.h"
 #include "core/Feeds.h"
+#include <algorithm>
 #include <cstdlib>
 #include <filesystem>
 #include <iostream>

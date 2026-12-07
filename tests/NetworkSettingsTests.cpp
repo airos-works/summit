@@ -48,20 +48,20 @@ int main()
     Expect(!ProxyFor(proxy, "https://a.example/"), "system proxy: libcurl's default");
     proxy.mode = "none";
     Expect(ProxyFor(proxy, "https://a.example/") == std::optional<std::string>(""), "no proxy");
-    proxy = { "manual", "", "", "127.0.0.1:9050", true, "localhost, .lan" };
+    proxy = { .mode = "manual", .socks = "127.0.0.1:9050", .bypass = "localhost, .lan" };
     Expect(ProxyFor(proxy, "https://a.example/") == std::optional<std::string>("socks5h://127.0.0.1:9050"), "SOCKS carries https");
     Expect(ProxyFor(proxy, "http://a.example/") == std::optional<std::string>("socks5h://127.0.0.1:9050"), "SOCKS carries http");
     Expect(ProxyFor(proxy, "http://nas.lan/") == std::optional<std::string>(""), "bypassed domain");
     Expect(ProxyFor(proxy, "http://localhost:8080/") == std::optional<std::string>(""), "localhost direct");
     proxy.socksResolves = false;
     Expect(ProxyFor(proxy, "https://a.example/") == std::optional<std::string>("socks5://127.0.0.1:9050"), "local DNS");
-    proxy = { "manual", "proxy.example:3128", "", "", true, "" };
+    proxy = { .mode = "manual", .http = "proxy.example:3128", .bypass = "" };
     Expect(ProxyFor(proxy, "https://a.example/") == std::optional<std::string>("http://proxy.example:3128"), "HTTP proxy for https");
     proxy.https = "secure.example:8443";
     Expect(ProxyFor(proxy, "https://a.example/") == std::optional<std::string>("http://secure.example:8443"), "HTTPS proxy");
 
     NetworkChoices choices;
-    choices.proxy = { "manual", "", "", "127.0.0.1:1080", true, "localhost" };
+    choices.proxy = { .mode = "manual", .socks = "127.0.0.1:1080", .bypass = "localhost" };
     const auto json = nlohmann::json::parse(EngineSettingsJSON(choices, { "1.1.1.1" }, false));
     Expect(json["proxy"]["mode"] == "manual" && json["proxy"]["socks"] == "127.0.0.1:1080" && json["gpc"] == true
         && json["partition"] == true && json["dns"]["mode"] == "automatic", "engine JSON");
@@ -99,13 +99,15 @@ int main()
         Expect(FromJSON(ToJSON(tlsChoices)).proxy.tls, "TLS proxy round trip");
     }
     Expect(ProxyFromExtension(nlohmann::json::parse(R"({"mode":"direct"})"))->mode == "none", "Chrome direct");
-    Expect(!ProxyFromExtension(nlohmann::json::parse(R"({"mode":"pac_script","pacScript":{"url":"http://x/p.pac"}})")), "PAC not followed");
+    chrome = ProxyFromExtension(nlohmann::json::parse(R"({"mode":"pac_script","pacScript":{"url":"http://x/p.pac"}})"));
+    Expect(chrome && chrome->mode == "pac" && chrome->pacURL == "http://x/p.pac", "Chrome PAC URL");
     auto firefox = ProxyFromExtension(nlohmann::json::parse(R"({"proxyType":"manual","http":"http://proxy.example:3128","httpProxyAll":true,"passthrough":"localhost, .lan"})"));
     Expect(firefox && firefox->http == "proxy.example:3128" && firefox->https == "proxy.example:3128" && firefox->bypass == "localhost, .lan",
         "Firefox manual with httpProxyAll");
     firefox = ProxyFromExtension(nlohmann::json::parse(R"({"proxyType":"manual","socks":"10.0.0.1:1080","socksVersion":4})"));
     Expect(firefox && firefox->socks == "10.0.0.1:1080" && !firefox->socksResolves, "Firefox SOCKS4 resolves locally");
-    Expect(!ProxyFromExtension(nlohmann::json::parse(R"({"proxyType":"autoConfig","autoConfigUrl":"http://x"})")), "Firefox PAC");
+    firefox = ProxyFromExtension(nlohmann::json::parse(R"({"proxyType":"autoConfig","autoConfigUrl":"http://x/p.pac"})"));
+    Expect(firefox && firefox->mode == "pac" && firefox->pacURL == "http://x/p.pac", "Firefox PAC URL");
     Expect(!ProxyFromExtension(nlohmann::json::parse(R"({"proxyType":"manual"})")), "manual without servers");
 
     if (failures) {

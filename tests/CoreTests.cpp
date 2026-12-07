@@ -820,9 +820,9 @@ int main()
         profile.siteShields["gone.example"].forgetOnClose = true;
         profile.removeTrackingParameters = false;
         profile.clearOnQuit = { "cookies", "history" };
-        profile.network.proxy = { "manual", "", "", "127.0.0.1:9050", true, "localhost" };
+        profile.network.proxy = { .mode = "manual", .socks = "127.0.0.1:9050", .bypass = "localhost" };
         profile.network.dns.mode = "provider";
-        profile.containerProxies[7] = { "manual", "p.example:3128", "", "", true, "" };
+        profile.containerProxies[7] = { .mode = "manual", .http = "p.example:3128", .bypass = "" };
         const auto path = std::filesystem::temp_directory_path() / ("summit-link-privacy-" + std::to_string(getpid()) + ".json");
         std::string error;
         CHECK(profile.Save(path, error));

@@ -806,7 +806,7 @@ static void TestObjectTree()
     session.Receive(Event("page-1", "Network.requestIntercepted", {{"requestId", "r10"}, {"request", {{"url", "https://example.com/app.js"}}}}));
     commands = Sent(session);
     CHECK(Find(commands, "Network.interceptRequestWithError") && Find(commands, "Network.interceptRequestWithError")->parameters["requestId"] == "r9"
-        && Find(commands, "Network.interceptContinue") && Find(commands, "Network.interceptContinue")->parameters["requestId"] == "r10");
+        && !Find(commands, "Network.interceptContinue"));
     session.UnblockAll();
     commands = Sent(session);
     CHECK(Find(commands, "Network.removeInterception") && session.BlockedURLs().empty());
