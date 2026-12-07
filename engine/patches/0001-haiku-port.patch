@@ -26274,10 +26274,10 @@ index 0000000000000000000000000000000000000000..48e19a5957df4c1ae60378dd9a84cbe4
 +/* Copyright (C) 2026 Summit contributors. SPDX-License-Identifier: BSD-2-Clause */
 +enum USBTransferStatus { "ok", "stall", "babble" };
 diff --git a/Source/WebCore/PlatformHaiku.cmake b/Source/WebCore/PlatformHaiku.cmake
-index 16a88804a1baa39ccdd9fc2870b6e2524d941298..c9e04dbaa5014b248234e25de3b983d799e28487 100644
+index 16a88804a1baa39ccdd9fc2870b6e2524d941298..a894702fed3a4dd9daf3cd1595aebd7faa2e5053 100644
 --- a/Source/WebCore/PlatformHaiku.cmake
 +++ b/Source/WebCore/PlatformHaiku.cmake
-@@ -1,52 +1,455 @@
+@@ -1,52 +1,456 @@
 +include(platform/Haiku.cmake)
  include(platform/ImageDecoders.cmake)
  include(platform/OpenSSL.cmake)
@@ -26610,6 +26610,7 @@ index 16a88804a1baa39ccdd9fc2870b6e2524d941298..c9e04dbaa5014b248234e25de3b983d7
 +    list(APPEND WebCore_PRIVATE_FRAMEWORK_HEADERS
 +        platform/mediastream/haiku/HaikuCaptureNode.h
 +        platform/mediastream/haiku/HaikuSystemAudioCapture.h
++        platform/mediastream/haiku/HaikuWindowCapture.h
 +    )
 +
 +    # SpeechRecognition (Summit #159): the microphone's audio goes to the
@@ -26739,7 +26740,7 @@ index 16a88804a1baa39ccdd9fc2870b6e2524d941298..c9e04dbaa5014b248234e25de3b983d7
    textencoding
    translation
    ${WEBP_LIBRARIES}
-@@ -61,6 +464,244 @@ list(APPEND WebCore_SYSTEM_INCLUDE_DIRECTORIES
+@@ -61,6 +465,244 @@ list(APPEND WebCore_SYSTEM_INCLUDE_DIRECTORIES
    ${SQLITE_INCLUDE_DIR}
    ${WEBP_INCLUDE_DIRS}
    ${ZLIB_INCLUDE_DIRS}
@@ -103441,21 +103442,22 @@ index ec5beef7ba5d7f8591300c213e9711c5414713f2..f088e5b82b0dd10f46fd127771c5095c
      virtual void stopProducingData() { }
      virtual void endProducingData() { stop(); }
 diff --git a/Source/WebCore/platform/mediastream/RealtimeMediaSourceCenter.cpp b/Source/WebCore/platform/mediastream/RealtimeMediaSourceCenter.cpp
-index 8b02aa17c88aab2cfdd3f859df040f8958236fb4..6ea636ddc18773b178687e8e39a66dcbd6489191 100644
+index 8b02aa17c88aab2cfdd3f859df040f8958236fb4..73bc733bf3c57f0073bba70eea5a185ec6bbd68e 100644
 --- a/Source/WebCore/platform/mediastream/RealtimeMediaSourceCenter.cpp
 +++ b/Source/WebCore/platform/mediastream/RealtimeMediaSourceCenter.cpp
-@@ -44,6 +44,10 @@
+@@ -44,6 +44,11 @@
  #include <wtf/HexNumber.h>
  #include <wtf/SHA1.h>
  
 +#if PLATFORM(HAIKU)
 +#include "HaikuSystemAudioCapture.h"
++#include "HaikuWindowCapture.h"
 +#endif
 +
  namespace WebCore {
  
  #if !USE(GSTREAMER)
-@@ -73,12 +77,23 @@ void RealtimeMediaSourceCenter::createMediaStream(Ref<const Logger>&& logger, Ne
+@@ -73,12 +78,23 @@ void RealtimeMediaSourceCenter::createMediaStream(Ref<const Logger>&& logger, Ne
  
      RefPtr<RealtimeMediaSource> audioSource;
      if (audioDevice && !audioDevice.isSpeakerDevice()) {
@@ -103481,7 +103483,18 @@ index 8b02aa17c88aab2cfdd3f859df040f8958236fb4..6ea636ddc18773b178687e8e39a66dcb
      }
  
      RefPtr<RealtimeMediaSource> videoSource;
-@@ -312,6 +327,12 @@ void RealtimeMediaSourceCenter::validateRequestConstraints(ValidateHandler&& val
+@@ -86,6 +102,10 @@ void RealtimeMediaSourceCenter::createMediaStream(Ref<const Logger>&& logger, Ne
+         CaptureSourceOrError source;
+         if (videoDevice.type() == CaptureDevice::DeviceType::Camera)
+             source = videoCaptureFactory().createVideoCaptureSource(WTF::move(videoDevice), WTF::move(hashSalts), &request.videoConstraints, request.pageIdentifier);
++#if PLATFORM(HAIKU) && USE(SUMMIT)
++        else if (request.desktopCaptureToken && videoDevice.type() == CaptureDevice::DeviceType::Window && !videoDevice.isMockDevice())
++            source = createHaikuWindowContentCaptureSource(videoDevice, WTF::move(hashSalts), &request.videoConstraints, request.pageIdentifier);
++#endif
+         else
+             source = displayCaptureFactory().createDisplayCaptureSource(WTF::move(videoDevice), WTF::move(hashSalts), &request.videoConstraints, request.pageIdentifier);
+ 
+@@ -312,6 +332,12 @@ void RealtimeMediaSourceCenter::validateRequestConstraints(ValidateHandler&& val
      bool shouldEnumerateDisplay = displayCaptureFactory().displayCaptureDeviceManager().requiresCaptureDevicesEnumeration();
      bool shouldEnumerateMicrophone = request.audioConstraints.isValid;
      bool shouldEnumerateSpeakers = false;
@@ -103494,7 +103507,7 @@ index 8b02aa17c88aab2cfdd3f859df040f8958236fb4..6ea636ddc18773b178687e8e39a66dcb
      enumerateDevices(shouldEnumerateCamera, shouldEnumerateDisplay, shouldEnumerateMicrophone, shouldEnumerateSpeakers, [this, protectedThis = Ref { *this }, validateHandler = WTF::move(validateHandler), request, deviceIdentifierHashSalts = WTF::move(deviceIdentifierHashSalts)]() mutable {
          validateHandler(validateRequestConstraintsAfterEnumeration(request, deviceIdentifierHashSalts));
      });
-@@ -341,12 +362,25 @@ std::expected<RealtimeMediaSourceCenter::ValidDevices, MediaConstraintType> Real
+@@ -341,12 +367,25 @@ std::expected<RealtimeMediaSourceCenter::ValidDevices, MediaConstraintType> Real
      MediaConstraintType firstInvalidConstraint = MediaConstraintType::Unknown;
  
      auto& displayCaptureManager = displayCaptureFactory().displayCaptureDeviceManager();
@@ -104621,10 +104634,10 @@ index 0000000000000000000000000000000000000000..baf606eb8a43e053820e4a472dc51c40
 +#endif // ENABLE(MEDIA_STREAM) && PLATFORM(HAIKU)
 diff --git a/Source/WebCore/platform/mediastream/haiku/HaikuCaptureSources.cpp b/Source/WebCore/platform/mediastream/haiku/HaikuCaptureSources.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..caa5f67548f93970c4c529bf4d0c2186ba7d3cb5
+index 0000000000000000000000000000000000000000..1d7a1de8341708f25caa205dbe8b9f037eb71673
 --- /dev/null
 +++ b/Source/WebCore/platform/mediastream/haiku/HaikuCaptureSources.cpp
-@@ -0,0 +1,2039 @@
+@@ -0,0 +1,2076 @@
 +/*
 + * Copyright (C) 2026 Summit contributors.
 + *
@@ -104650,6 +104663,7 @@ index 0000000000000000000000000000000000000000..caa5f67548f93970c4c529bf4d0c2186
 +#include "HaikuAudioData.h"
 +#include "HaikuCaptureNode.h"
 +#include "HaikuSystemAudioCapture.h"
++#include "HaikuWindowCapture.h"
 +#include "HaikuVoiceProcessing.h"
 +#include "MediaConstraints.h"
 +#include "RealtimeMediaSourceCenter.h"
@@ -104699,6 +104713,18 @@ index 0000000000000000000000000000000000000000..caa5f67548f93970c4c529bf4d0c2186
 +    }();
 +    return function;
 +}
++using ReadWindowContentFunction = status_t (*)(int32, BBitmap*, bigtime_t);
++static ReadWindowContentFunction readWindowContentFunction()
++{
++    static auto function = reinterpret_cast<ReadWindowContentFunction>(dlsym(RTLD_DEFAULT, "_ZN8BPrivate26read_window_content_bitmapEiP7BBitmapl"));
++    return function;
++}
++
++bool canCaptureHaikuWindowContent()
++{
++    return !!readWindowContentFunction();
++}
++
 +static constexpr int32 windowActionCaptureStart = 'wcap';
 +static constexpr int32 windowActionCaptureStop = 'wcp0';
 +
@@ -105616,7 +105642,14 @@ index 0000000000000000000000000000000000000000..caa5f67548f93970c4c529bf4d0c2186
 +
 +// Screen.
 +
-+CaptureSourceOrError HaikuDisplayCaptureSource::create(const CaptureDevice& device, MediaDeviceHashSalts&& hashSalts, const MediaConstraints* constraints, std::optional<PageIdentifier> pageIdentifier)
++CaptureSourceOrError createHaikuWindowContentCaptureSource(const CaptureDevice& device, MediaDeviceHashSalts&& hashSalts, const MediaConstraints* constraints, std::optional<PageIdentifier> pageIdentifier)
++{
++    if (device.type() != CaptureDevice::DeviceType::Window || !device.persistentId().startsWith("haiku-window:"_s) || !canCaptureHaikuWindowContent())
++        return CaptureSourceOrError(CaptureSourceError { "The selected window cannot be recorded separately"_s, MediaAccessDenialReason::PermissionDenied });
++    return HaikuDisplayCaptureSource::create(device, WTF::move(hashSalts), constraints, pageIdentifier, HaikuDisplayCaptureSource::WindowContentOnly::Yes);
++}
++
++CaptureSourceOrError HaikuDisplayCaptureSource::create(const CaptureDevice& device, MediaDeviceHashSalts&& hashSalts, const MediaConstraints* constraints, std::optional<PageIdentifier> pageIdentifier, WindowContentOnly windowContentOnly)
 +{
 +    auto id = device.persistentId();
 +    int32_t screenId = B_MAIN_SCREEN_ID.id;
@@ -105639,7 +105672,7 @@ index 0000000000000000000000000000000000000000..caa5f67548f93970c4c529bf4d0c2186
 +    } else
 +        return CaptureSourceOrError(CaptureSourceError { "Unknown screen"_s, MediaAccessDenialReason::PermissionDenied });
 +
-+    auto source = adoptRef(*new HaikuDisplayCaptureSource(device, screenId, windowToken, size, WTF::move(hashSalts), pageIdentifier));
++    auto source = adoptRef(*new HaikuDisplayCaptureSource(device, screenId, windowToken, size, WTF::move(hashSalts), pageIdentifier, windowContentOnly));
 +    if (constraints) {
 +        if (auto error = source->applyConstraints(*constraints))
 +            return CaptureSourceOrError(CaptureSourceError { error->invalidConstraint });
@@ -105647,10 +105680,11 @@ index 0000000000000000000000000000000000000000..caa5f67548f93970c4c529bf4d0c2186
 +    return CaptureSourceOrError(WTF::move(source));
 +}
 +
-+HaikuDisplayCaptureSource::HaikuDisplayCaptureSource(const CaptureDevice& device, int32_t screenId, int32_t windowToken, IntSize size, MediaDeviceHashSalts&& hashSalts, std::optional<PageIdentifier> pageIdentifier)
++HaikuDisplayCaptureSource::HaikuDisplayCaptureSource(const CaptureDevice& device, int32_t screenId, int32_t windowToken, IntSize size, MediaDeviceHashSalts&& hashSalts, std::optional<PageIdentifier> pageIdentifier, WindowContentOnly windowContentOnly)
 +    : RealtimeVideoCaptureSource(device, WTF::move(hashSalts), pageIdentifier)
 +    , m_screenId(screenId)
 +    , m_windowToken(windowToken)
++    , m_windowContentOnly(windowContentOnly)
 +    , m_screenSize(size)
 +{
 +    setIntrinsicSize(size, false);
@@ -105839,7 +105873,8 @@ index 0000000000000000000000000000000000000000..caa5f67548f93970c4c529bf4d0c2186
 +        // the screen under it is read below.
 +        RefPtr<VideoFrameHaiku> drawnPicture;
 +        if (m_windowToken >= 0 && windowFrame.IsValid()) {
-+            if (auto readWindow = readWindowBitmapFunction()) {
++            auto readWindow = readWindowBitmapFunction();
++            if (m_windowContentOnly == WindowContentOnly::Yes || readWindow) {
 +                int drawnWidth = windowFrame.IntegerWidth() + 1;
 +                int drawnHeight = windowFrame.IntegerHeight() + 1;
 +                if (!windowBitmap || windowBitmap->Bounds().IntegerWidth() + 1 != drawnWidth || windowBitmap->Bounds().IntegerHeight() + 1 != drawnHeight) {
@@ -105848,7 +105883,18 @@ index 0000000000000000000000000000000000000000..caa5f67548f93970c4c529bf4d0c2186
 +                        windowBitmap = nullptr;
 +                }
 +                bool drawn = false;
-+                if (windowBitmap && readWindow(m_windowToken, windowBitmap.get(), 300000, &drawn) == B_OK && drawn) {
++                if (windowBitmap) {
++                    if (m_windowContentOnly == WindowContentOnly::Yes) {
++                        auto status = readWindowContentFunction()(m_windowToken, windowBitmap.get(), 300000);
++                        if (status == B_NOT_SUPPORTED || status == B_BAD_VALUE) {
++                            callOnMainThread([protectedThis = Ref { *this }] { protectedThis->captureFailed(); });
++                            break;
++                        }
++                        drawn = status == B_OK;
++                    } else if (readWindow(m_windowToken, windowBitmap.get(), 300000, &drawn) != B_OK)
++                        drawn = false;
++                }
++                if (drawn) {
 +                    auto picture = VideoFrameHaiku::create(VideoFrameHaiku::Format::I420, { drawnWidth, drawnHeight }, currentMediaTime());
 +                    auto& y = picture->plane(0);
 +                    auto& u = picture->plane(1);
@@ -105860,6 +105906,10 @@ index 0000000000000000000000000000000000000000..caa5f67548f93970c4c529bf4d0c2186
 +            }
 +        }
 +
++        // Extension window consent covers only the selected window's own draw.
++        // A timeout, resize, or allocation failure must never trigger a screen crop.
++        if (m_windowContentOnly == WindowContentOnly::Yes && !drawnPicture)
++            continue;
 +        const bool drawnByWindow = !!drawnPicture;
 +        int width = drawnPicture ? drawnPicture->size().width() : area.IntegerWidth() + 1;
 +        int height = drawnPicture ? drawnPicture->size().height() : area.IntegerHeight() + 1;
@@ -106666,10 +106716,10 @@ index 0000000000000000000000000000000000000000..caa5f67548f93970c4c529bf4d0c2186
 +#endif // ENABLE(MEDIA_STREAM) && PLATFORM(HAIKU)
 diff --git a/Source/WebCore/platform/mediastream/haiku/HaikuCaptureSources.h b/Source/WebCore/platform/mediastream/haiku/HaikuCaptureSources.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..01bdd3e9041aa9b4224bc0bab6570c733d5e51df
+index 0000000000000000000000000000000000000000..cb2e510b9c50a78bd7ae8a667f062b9499af9dfa
 --- /dev/null
 +++ b/Source/WebCore/platform/mediastream/haiku/HaikuCaptureSources.h
-@@ -0,0 +1,358 @@
+@@ -0,0 +1,360 @@
 +/*
 + * Copyright (C) 2026 Summit contributors.
 + *
@@ -106809,14 +106859,15 @@ index 0000000000000000000000000000000000000000..01bdd3e9041aa9b4224bc0bab6570c73
 +// window is read, with what covers it (BScreen::ReadBitmap).
 +class HaikuDisplayCaptureSource final : public RealtimeVideoCaptureSource {
 +public:
-+    static CaptureSourceOrError create(const CaptureDevice&, MediaDeviceHashSalts&&, const MediaConstraints*, std::optional<PageIdentifier>);
++    enum class WindowContentOnly : bool { No, Yes };
++    static CaptureSourceOrError create(const CaptureDevice&, MediaDeviceHashSalts&&, const MediaConstraints*, std::optional<PageIdentifier>, WindowContentOnly = WindowContentOnly::No);
 +    ~HaikuDisplayCaptureSource();
 +
 +    const RealtimeMediaSourceCapabilities& capabilities() final;
 +    const RealtimeMediaSourceSettings& settings() final;
 +
 +private:
-+    HaikuDisplayCaptureSource(const CaptureDevice&, int32_t screenId, int32_t windowToken, IntSize, MediaDeviceHashSalts&&, std::optional<PageIdentifier>);
++    HaikuDisplayCaptureSource(const CaptureDevice&, int32_t screenId, int32_t windowToken, IntSize, MediaDeviceHashSalts&&, std::optional<PageIdentifier>, WindowContentOnly);
 +
 +    bool isCaptureSource() const final { return true; }
 +    CaptureDevice::DeviceType deviceType() const final { return m_windowToken >= 0 ? CaptureDevice::DeviceType::Window : CaptureDevice::DeviceType::Screen; }
@@ -106832,6 +106883,7 @@ index 0000000000000000000000000000000000000000..01bdd3e9041aa9b4224bc0bab6570c73
 +    const int32_t m_screenId;
 +    // The window's app_server token, or -1 for the whole screen.
 +    const int32_t m_windowToken;
++    const WindowContentOnly m_windowContentOnly;
 +    const IntSize m_screenSize;
 +    // The window's tab shows it is shared (kWindowActionCaptureStart sent).
 +    bool m_windowMarked { false };
@@ -107519,6 +107571,43 @@ index 0000000000000000000000000000000000000000..657da536c048d6387c05a48fc03b1578
 +} // namespace WebCore
 +
 +#endif
+diff --git a/Source/WebCore/platform/mediastream/haiku/HaikuWindowCapture.h b/Source/WebCore/platform/mediastream/haiku/HaikuWindowCapture.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..ec0e2f76b4b248174893ec2ae78f69dd86d2386b
+--- /dev/null
++++ b/Source/WebCore/platform/mediastream/haiku/HaikuWindowCapture.h
+@@ -0,0 +1,31 @@
++/*
++ * Copyright (C) 2026 Summit contributors.
++ *
++ * Redistribution and use in source and binary forms, with or without
++ * modification, are permitted provided that the following conditions
++ * are met:
++ * 1. Redistributions of source code must retain the above copyright
++ *    notice, this list of conditions and the following disclaimer.
++ * 2. Redistributions in binary form must reproduce the above copyright
++ *    notice, this list of conditions and the following disclaimer in the
++ *    documentation and/or other materials provided with the distribution.
++ *
++ * THIS SOFTWARE IS PROVIDED BY THE AUTHORS ``AS IS'' AND ANY EXPRESS OR
++ * IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES
++ * OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED.
++ */
++
++#pragma once
++
++#if ENABLE(MEDIA_STREAM) && PLATFORM(HAIKU)
++
++#include <WebCore/RealtimeMediaSourceFactory.h>
++
++namespace WebCore {
++
++WEBCORE_EXPORT bool canCaptureHaikuWindowContent();
++CaptureSourceOrError createHaikuWindowContentCaptureSource(const CaptureDevice&, MediaDeviceHashSalts&&, const MediaConstraints*, std::optional<PageIdentifier>);
++
++} // namespace WebCore
++
++#endif // ENABLE(MEDIA_STREAM) && PLATFORM(HAIKU)
 diff --git a/Source/WebCore/platform/mediastream/haiku/MediaStreamTrackAudioSourceProviderHaiku.cpp b/Source/WebCore/platform/mediastream/haiku/MediaStreamTrackAudioSourceProviderHaiku.cpp
 new file mode 100644
 index 0000000000000000000000000000000000000000..17b6d857867ab75d0f6a5df3e0a890d9eab3fd85
@@ -235900,10 +235989,10 @@ index 0000000000000000000000000000000000000000..638c14c0e12f050e1731766bb41fb0f6
 +} // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/haiku/WebView.cpp b/Source/WebKit/UIProcess/haiku/WebView.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..e8ee76f6fd634ff4518dee2b355060e350ba9128
+index 0000000000000000000000000000000000000000..9f0ac97ce2ad14d9ca61684d8e5e8da85591ecb8
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/haiku/WebView.cpp
-@@ -0,0 +1,4182 @@
+@@ -0,0 +1,4185 @@
 +/*
 + * Copyright (C) 2013 Intel Corporation. All rights reserved.
 + *
@@ -236018,6 +236107,7 @@ index 0000000000000000000000000000000000000000..e8ee76f6fd634ff4518dee2b355060e3
 +#if USE(SUMMIT) && ENABLE(MEDIA_STREAM)
 +#include <WebCore/DisplayCaptureManager.h>
 +#include <WebCore/HaikuSystemAudioCapture.h>
++#include <WebCore/HaikuWindowCapture.h>
 +#include <WebCore/RealtimeMediaSourceCenter.h>
 +#include <WebCore/RealtimeMediaSourceFactory.h>
 +#endif
@@ -238105,6 +238195,8 @@ index 0000000000000000000000000000000000000000..e8ee76f6fd634ff4518dee2b355060e3
 +        media.screenAudio = audio && !!WebCore::haikuSystemAudioCaptureDevice();
 +        auto& manager = WebCore::RealtimeMediaSourceCenter::singleton().displayCaptureFactory().displayCaptureDeviceManager();
 +        for (auto& device : manager.captureDevices()) {
++            if (device.type() == WebCore::CaptureDevice::DeviceType::Window && !device.isMockDevice() && !WebCore::canCaptureHaikuWindowContent())
++                continue;
 +            if (device.enabled() && ((screens && device.type() == WebCore::CaptureDevice::DeviceType::Screen) || (windows && device.type() == WebCore::CaptureDevice::DeviceType::Window)))
 +                media.screens.append({ device.persistentId(), device.label() });
 +        }
