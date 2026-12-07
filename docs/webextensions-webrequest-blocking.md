@@ -170,8 +170,15 @@ WebProcess (page)          NetworkProcess                      UIProcess        
   (`asyncBlocking` with `webRequestAuthProvider`) answer as a background
   page's do. On air/OS x86_64, a request started a fresh worker instance
   after 38 seconds idle. Its blocking listener cancelled the request before
-  it reached the server. Observers do not get the `401` response that asked for the
-  credentials, only the retried request's events.
+  it reached the server.
+* A nonblocking `onHeadersReceived` listener with host access sees the
+  HTTP 401 challenge before `onAuthRequired`. The credential provider runs
+  once per challenge. If it supplies valid credentials, `onCompleted`
+  reports the successful response under the same `requestId`. If it cancels,
+  the page receives the 401 and the observer sees its headers only once.
+  On the X399, a worker that listened only for response headers restarted
+  after 45 seconds idle to receive the challenge. A separate extension
+  without host access received no headers.
 * A redirect from a blocking listener is observed as in Chrome: `onBeforeRedirect`
   (internal `307`), then the new URL's `onBeforeRequest`…`onCompleted` under the
   same `requestId`.

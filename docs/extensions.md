@@ -206,8 +206,9 @@ record says more):
   ([webextensions-dnr-downloads.md](webextensions-dnr-downloads.md)).
 - **webRequest:** Chrome extensions receive `onActionIgnored` when another
   extension wins a conflicting request change. A subframe request carries
-  the parent document ID reported by `webNavigation`. Requests to unsafe
-  ports and the 401 answered by `onAuthRequired` are still missing from the
+  the parent document ID reported by `webNavigation`. A nonblocking
+  `onHeadersReceived` listener sees the HTTP 401 challenge before
+  `onAuthRequired` answers it. Requests to unsafe ports still produce no
   observer events.
 - **debugger:** `setBypassCSP`, timezone override, Tracing and the Profiler domain answer
   errors (WebKit has no equivalent).

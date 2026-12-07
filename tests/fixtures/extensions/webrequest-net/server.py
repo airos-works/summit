@@ -68,6 +68,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             else:
                 self.send_response(401)
                 self.send_header('WWW-Authenticate', 'Basic realm="net-fixture"')
+                self.send_header('X-Challenge-Marker', 'net-fixture')
                 self.send_header('Content-Length', '0')
                 self.send_header('Cache-Control', 'no-store')
                 self.end_headers()
