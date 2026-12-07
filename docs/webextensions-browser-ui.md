@@ -34,7 +34,10 @@ notifications. Engine side: `WebExtensionContextUIHaiku.cpp` (the
   OnClickData; `setIcon` paths resolve against the extension root.
 - **Sidebar**: `sidePanel.getLayout` (left), `onOpened`/`onClosed`,
   `sidebarAction.setIcon` (View › Sidebar shows it), the open sidebar is in
-  the window's session and opens again once its extension has loaded. A
+  the window's session and opens again once its extension has loaded. On
+  air/OS a newly installed Firefox sidebar opens in the front normal window
+  unless its manifest sets `sidebar_action.open_at_install` to false. In
+  that case the window keeps its current panel. A
   tab's panel (`sidePanel.setOptions` or `sidebarAction.setPanel` with a
   `tabId`) is kept apart from the window's and shown while that tab is.
 - **Omnibox**: typing the manifest keyword and a space puts the address field

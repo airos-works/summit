@@ -608,6 +608,15 @@ public:
                     std::string sidebarURL, std::string sidebarTitle, const BMessage* loaded) {
                     fExtensions->AddLoaded(std::move(entry), std::move(baseURL), std::move(error), installed, std::move(newTabURL),
                         std::move(sidebarURL), std::move(sidebarTitle), loaded);
+                    // The installer receives fresh installs only. Startup restores the saved sidebar.
+                    if (installed && loaded && loaded->GetBool("sidebar_open_at_install", false)) {
+                        BMessage open(summit::kOpenSidebarOnApp);
+                        open.AddMessenger("window", FrontNormalWindow());
+                        open.AddString("identifier", loaded->GetString("extension_identifier", ""));
+                        open.AddString("url", loaded->GetString("sidebar_url", ""));
+                        open.AddString("title", loaded->GetString("sidebar_title", ""));
+                        PostMessage(&open);
+                    }
                 }, [this] { RefreshExtensions(); });
             fInstaller->SetDeveloperMode([this] {
                 return fShared->Read([](const summit::Profile& profile) { return profile.extensionDeveloperMode; });

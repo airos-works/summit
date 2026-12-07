@@ -4712,6 +4712,11 @@ void BrowserWindow::ProfileChanged(const BMessage& message)
     if (changes & SharedProfile::kExtensionsPinnedChanged) RefreshExtensionActions();
     if (changes & SharedProfile::kExtensionsInstalledChanged) {
         for (auto& tab : fTabs) UpdateStoreOffer(tab);
+        if (fSidebarView) {
+            const auto sidebars = fShared->ExtensionSidebars();
+            if (std::none_of(sidebars.begin(), sidebars.end(), [&](const auto& panel) { return panel.identifier == fSidebarExtension; }))
+                CloseSidebar();
+        }
         RestoreSidebar();
     }
 #endif

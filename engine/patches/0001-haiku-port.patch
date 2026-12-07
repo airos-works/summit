@@ -224575,10 +224575,10 @@ index 0000000000000000000000000000000000000000..790cb1763b562cb3a9465fe1ade786e5
 +} // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/haiku/ExtensionPackageRegistryHaiku.cpp b/Source/WebKit/UIProcess/haiku/ExtensionPackageRegistryHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..e548950febe40552ca43d944b8b27c9cbedad392
+index 0000000000000000000000000000000000000000..4c6dccb77fbff0a7ac6a2ef704860082371e43f6
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/haiku/ExtensionPackageRegistryHaiku.cpp
-@@ -0,0 +1,1331 @@
+@@ -0,0 +1,1335 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +#include "config.h"
 +#include "ExtensionPackageRegistryHaiku.h"
@@ -225171,7 +225171,9 @@ index 0000000000000000000000000000000000000000..e548950febe40552ca43d944b8b27c9c
 +    // beside the pages, with its title.
 +    if (RefPtr manifest = extension->manifestObject(); error == B_OK && manifest) {
 +        String path, title;
++        bool openAtInstall = false;
 +        if (RefPtr sidebar = manifest->getObject("sidebar_action"_s)) {
++            openAtInstall = sidebar->getBoolean("open_at_install"_s).value_or(true);
 +            path = sidebar->getString("default_panel"_s);
 +            title = sidebar->getString("default_title"_s);
 +        } else if (RefPtr panel = manifest->getObject("side_panel"_s))
@@ -225185,6 +225187,8 @@ index 0000000000000000000000000000000000000000..e548950febe40552ca43d944b8b27c9c
 +            error = details.AddString("sidebar_url", makeUTF8CString(url.string()).legacyCStringPointer());
 +            if (error == B_OK)
 +                error = details.AddString("sidebar_title", makeUTF8CString(title).legacyCStringPointer());
++            if (error == B_OK && openAtInstall)
++                error = details.AddBool("sidebar_open_at_install", true);
 +        }
 +    }
 +    // runtime.openOptionsPage's page, for the browser's "Options" items;
