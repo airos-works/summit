@@ -641,6 +641,28 @@ ephemeral, which keeps no Blobs in IndexedDB. Its pages autoplay (the profile's
 autoplay "allow", as air/OS's test profile) and capture from WebKit's mock
 camera and microphone without a prompt (`markPageAutomatedHaiku` on air/OS).
 
+### Android and air/OS Interop comparison, 7 December 2026 (#306)
+
+Four x86_64 Android emulators ran the same 4,609 URLs as the December 4
+baseline on WPT `d65ea113e`. Of these, 4,602 also had an air/OS result.
+Android's first-pass score rose from 99.43% to 99.70% on that set. The
+air/OS reference scored 99.49%. All 13 URLs in the original issue passed,
+including all 87 subtests. The nine follow-up cases also passed in the full
+run and on each of three targeted repetitions (27 results and 93 subtests).
+
+The fixes cover WPE popup sizing and wheel input after scrolling, Skia
+text blending and antialiasing at rounded backdrop-filter edges, and
+GStreamer audio layout and capture timestamps sent to WebRTC. The shared
+WPT fixtures also release capture tracks and dedicated workers between
+encoded-transform subtests.
+
+Twelve URLs scored below air/OS or the December 4 Android run on the first
+pass. With three repetitions per URL, ten still scored below air/OS.
+Repeating all twelve with the same APK and the comparison WebKit library
+without the #306 engine changes gave the same score as the median of the
+three repetitions for every URL. The first-pass percentages above include
+all twelve original results.
+
 ## Status and plan
 
 Done:
