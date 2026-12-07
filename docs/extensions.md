@@ -232,7 +232,12 @@ record says more):
   approval. Opening a link directly keeps the usual link-opening behavior.
   Disabling all startup-page extensions restores the usual startup behavior.
 - **Content scripts and manifest:** no `commands.global` (Haiku has no global hotkeys), `incognito: split`,
-  `content_security_policy.isolated_world`, Firefox's MV2 `user_scripts`.
+  or Firefox's MV2 `user_scripts`.
+- Chrome and Summit ignore the MV3 manifest field `content_security_policy.isolated_world`.
+  On Chrome for Testing 149.0.7827.55 and Summit on the X399, a packaged
+  content script ran with either `"script-src 'none'"` or an object in that
+  field. Chrome supplies its own isolated-world policy. Its manifest parser
+  reads `extension_pages` and `sandbox`. [Chromium CSP handler](https://github.com/chromium/chromium/blob/1ecfed947cc73e30a2369bbefef0ed460e74da40/extensions/common/manifest_handlers/csp_info.cc#L377)
 - **contentSettings:** javascript, popups, notifications, location, camera and
   microphone, one site per pattern; the other settings answer that Summit has
   no per-site setting for them.
