@@ -14332,5 +14332,8 @@ shipped ARM64 instructions distinguish the two reports. Line 58 checks
 `isMainThread()` in `MemoryCache::singleton()`. Line 81 checks
 `sessionID.isValid()` in `sessionResourceMap()`, whose main-thread check
 is line 82. Both failure paths call `WTFCrashWithInfo`, which passes the
-source location to `debugger()`. A stack from the Pi is still needed to
+source location to `debugger()`. On the same QEMU guest the unmodified
+November WebProcess also saved a report when a diagnostic worker called
+`debugger()`. It recorded the worker's name, the supplied message and the
+calling function. A report from the physical Pi is still needed to
 identify the caller for each assertion.
