@@ -97,8 +97,12 @@ async function run() {
         reply = await browser.tabs.sendMessage(a.tab.id, value, {frameId: 0});
         check("message-" + name, reply.label === "a/main" && JSON.stringify(reply.value) === JSON.stringify(value));
     }
-    const cycle = {}; cycle.self = cycle;
-    await reject("chrome-cyclic-message", () => chrome.tabs.sendMessage(a.tab.id, cycle, {frameId: 0}));
+    const cycle = {kind: "clone", date: new Date(123), values: new Map([["key", 42]]), bytes: new Uint8Array([17, 23])};
+    cycle.self = cycle;
+    const clone = await browser.tabs.sendMessage(a.tab.id, cycle, {frameId: 0});
+    check("firefox-structured-message", clone.self === clone && clone.date instanceof Date && clone.date.getTime() === 123
+        && clone.values instanceof Map && clone.values.get("key") === 42 && clone.bytes instanceof Uint8Array && clone.bytes[1] === 23);
+    await reject("chrome-cyclic-message", () => chrome.tabs.sendMessage(a.tab.id, cycle, {frameId: 0, serialization: "json"}));
     await reject("function-message", () => browser.tabs.sendMessage(a.tab.id, () => {}, {frameId: 0}));
     reply = await browser.tabs.sendMessage(a.tab.id, {kind: "probe", tag: "broadcast", payload});
     check("all-frames-response", ["a/main", "a/child"].includes(reply.label));

@@ -7,6 +7,7 @@ if (/\/target\/[ab]\/(main|child)$/.test(location.pathname)) {
             sendResponse({value: message, label});
             return;
         }
+        if (message.kind === "clone") { sendResponse(message); return; }
         if (message.kind === "state") { sendResponse(received); return; }
         received.push(message.tag);
         const reply = {label, payload: message.payload, sender, id: browser.runtime.id};

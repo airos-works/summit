@@ -55,6 +55,9 @@ port. How the engine side is built is in
   `runtime.getPlatformInfo`, `getBrowserInfo`, `onInstalled` reasons, enum
   values, the alarm minimum, the identity redirect address), each package gets
   its own browser's answer. Firefox packages see Firefox 140.
+- Firefox extension messages preserve dates, maps, typed arrays and cycles across
+  processes. Chrome packages use JSON by default and can opt into structured
+  clones with `"message_serialization": "structured_clone"`. Native hosts use JSON.
 - The `chrome` and `browser` objects are both there; `browser` returns
   promises, `chrome` takes callbacks or returns promises.
 
@@ -193,8 +196,7 @@ record says more):
   observer events.
 - **debugger:** `setBypassCSP`, timezone override, Tracing and the Profiler domain answer
   errors (WebKit has no equivalent).
-- **Content scripts and manifest:** messages cross processes as JSON, not
-  structured clones; no `search_provider`, `startup_pages`,
+- **Content scripts and manifest:** no `search_provider`, `startup_pages`,
   `commands.global` (Haiku has no global hotkeys), `incognito: split`,
   `content_security_policy.isolated_world`, Firefox's MV2 `user_scripts`.
 - **contentSettings:** javascript, popups, notifications, location, camera and
