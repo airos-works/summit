@@ -209,6 +209,8 @@ async function waitForTab(tabId) {
 // Real loads of site/ (needs ?site=http://127.0.0.1:8367/).
 async function checkLiveLoads(site) {
     const other = site.replace('127.0.0.1', 'localhost');
+    await dnr.getMatchedRules(); // Start recording before changing the rules.
+    await dnr.setExtensionActionOptions({displayActionCountAsBadgeText: true});
     await setSessionRules([
         block(201, {urlFilter: `|${site}m367/`, resourceTypes: ['xmlhttprequest'], excludedRequestMethods: ['post']}),
         block(202, {urlFilter: `|${other}i367/y.png`, resourceTypes: ['image'], initiatorDomains: ['127.0.0.1']}),
@@ -217,9 +219,7 @@ async function checkLiveLoads(site) {
         // Never matches: the frame's images are initiated by localhost.
         block(205, {urlFilter: `|${other}`, resourceTypes: ['image'], excludedInitiatorDomains: ['127.0.0.1', 'localhost']}),
     ]);
-    await dnr.getMatchedRules(); // starts the recording
-    await sleep(500);
-    await dnr.setExtensionActionOptions({displayActionCountAsBadgeText: true});
+    // Exercise the first parser loads as soon as updateSessionRules resolves.
     const start = Date.now();
     const tab = await chrome.tabs.create({url: site, active: false});
     await waitForTab(tab.id);

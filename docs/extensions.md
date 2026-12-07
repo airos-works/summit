@@ -174,8 +174,8 @@ record says more):
   notifications from push (no notification permission for extension origins
   yet).
 - **declarativeNetRequest:** every action and condition; `regexFilter` has no
-  backreferences; a session rule added just before a new tab opens may miss
-  that tab's first load
+  backreferences. The air/OS x86_64 fixture checks parser and fetch requests
+  on a tab opened immediately after a session rule update
   ([webextensions-dnr-downloads.md](webextensions-dnr-downloads.md)).
 - **webRequest:** no `onActionIgnored`; `parentDocumentId` is never set;
   requests to unsafe ports report no events; listeners do not see the 401
