@@ -89,3 +89,25 @@ before keep `webkit-extension://`.
   script ran and its `GM_setValue` counter went 1, 2.
 - After quitting and restarting Summit both extensions kept their addresses,
   and the script ran again with its stored count (4).
+
+## Upgrading a legacy installation
+
+On restore, Summit checks whether a package with a stable Chrome ID still
+uses its original `webkit-extension://` UUID. It checks the installed package
+fingerprint and ownership of both URLs before copying data in each persistent
+store. Extension storage keeps its installation ID. Local storage, IndexedDB,
+cached responses and origin-private files become available at the new address together.
+
+Summit keeps the recorded address if the destination already contains
+unrelated data or either origin has partitioned data, a worker registration,
+a push subscription or another data type that needs a separate migration.
+An interrupted copy can resume on the next launch. The extension keeps its
+original address until the copies succeed and the new address has been saved.
+Uninstalling a migrated extension clears its data at both addresses.
+
+The `tests/fixtures/extensions/chrome-key/migration` fixture exposes
+`migrationStorage(value)` in its background page. Call it with a string
+on the legacy installation, then call it without an argument after upgrading
+and again after restarting. The returned origin should change to the Chrome
+ID, all five values should match the original string, and the file should
+retain its original modification time.

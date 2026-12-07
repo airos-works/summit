@@ -132820,10 +132820,18 @@ index 1245abb96b4e91c7003e2bd6edbc4d02a13d39bc..32354b59e697a4f369f2273b45aad65d
  
  } // namespace WebKit
 diff --git a/Source/WebKit/NetworkProcess/NetworkProcess.cpp b/Source/WebKit/NetworkProcess/NetworkProcess.cpp
-index 61607bf0aa293c2022b790d813bb739f322ac9ec..cdf21af6fd2eaea06f709c487dd3ef4073913c9f 100644
+index 61607bf0aa293c2022b790d813bb739f322ac9ec..bcc6bfe04e026642933ce9062b5e6481a6b54b21 100644
 --- a/Source/WebKit/NetworkProcess/NetworkProcess.cpp
 +++ b/Source/WebKit/NetworkProcess/NetworkProcess.cpp
-@@ -142,6 +142,10 @@
+@@ -100,6 +100,7 @@
+ #include <WebCore/UserContentURLPattern.h>
+ #include <algorithm>
+ #include <wtf/Borrow.h>
++#include <wtf/Box.h>
+ #include <wtf/CallbackAggregator.h>
+ #include <wtf/CryptographicallyRandomNumber.h>
+ #include <wtf/NeverDestroyed.h>
+@@ -142,6 +143,10 @@
  #include <WebCore/CurlContext.h>
  #endif
  
@@ -132834,7 +132842,7 @@ index 61607bf0aa293c2022b790d813bb739f322ac9ec..cdf21af6fd2eaea06f709c487dd3ef40
  #if HAVE(WEBCONTENTRESTRICTIONS)
  #include <WebCore/MockParentalControlsURLFilter.h>
  #include <WebCore/ParentalControlsURLFilter.h>
-@@ -945,6 +949,10 @@ void NetworkProcess::setSession(PAL::SessionID sessionID, std::unique_ptr<Networ
+@@ -945,6 +950,10 @@ void NetworkProcess::setSession(PAL::SessionID sessionID, std::unique_ptr<Networ
  void NetworkProcess::destroySession(PAL::SessionID sessionID, CompletionHandler<void()>&& completionHandler)
  {
      RELEASE_ASSERT(RunLoop::isMain());
@@ -132845,7 +132853,7 @@ index 61607bf0aa293c2022b790d813bb739f322ac9ec..cdf21af6fd2eaea06f709c487dd3ef40
  
      if (auto session = m_networkSessions.take(sessionID)) {
          auto dataStoreIdentifier = session->dataStoreIdentifier();
-@@ -1011,6 +1019,11 @@ void NetworkProcess::getAllPushSubscriptionOrigins(PAL::SessionID sessionID, Com
+@@ -1011,6 +1020,11 @@ void NetworkProcess::getAllPushSubscriptionOrigins(PAL::SessionID sessionID, Com
          session->notificationManager().getAllPushSubscriptionOrigins(WTF::move(completionHandler));
          return;
      }
@@ -132857,7 +132865,7 @@ index 61607bf0aa293c2022b790d813bb739f322ac9ec..cdf21af6fd2eaea06f709c487dd3ef40
  #endif
      completionHandler({ });
  }
-@@ -1981,7 +1994,7 @@ void NetworkProcess::preconnectTo(PAL::SessionID sessionID, WebPageProxyIdentifi
+@@ -1981,7 +1995,7 @@ void NetworkProcess::preconnectTo(PAL::SessionID sessionID, WebPageProxyIdentifi
  
      LOG_WITH_STREAM(Network, stream << "(NetworkProcess) Preconnecting to URL "_s << url.string() << " (storedCredentialsPolicy "_s << (int)storedCredentialsPolicy << ")"_s);
  
@@ -132866,7 +132874,7 @@ index 61607bf0aa293c2022b790d813bb739f322ac9ec..cdf21af6fd2eaea06f709c487dd3ef40
  #if ENABLE(LEGACY_CUSTOM_PROTOCOL_MANAGER)
      if (RefPtr { supplement<LegacyCustomProtocolManager>() }->supportsScheme(url.protocol().toString()))
          return;
-@@ -2093,7 +2106,7 @@ void NetworkProcess::fetchWebsiteData(PAL::SessionID sessionID, OptionSet<Websit
+@@ -2093,7 +2107,7 @@ void NetworkProcess::fetchWebsiteData(PAL::SessionID sessionID, OptionSet<Websit
          }
      }
  
@@ -132875,7 +132883,7 @@ index 61607bf0aa293c2022b790d813bb739f322ac9ec..cdf21af6fd2eaea06f709c487dd3ef40
      if (websiteDataTypes.contains(WebsiteDataType::HSTSCache))
          callbackAggregator->m_websiteData.hostNamesWithHSTSCache = hostNamesWithHSTSCache(sessionID);
  #endif
-@@ -2161,6 +2174,10 @@ void NetworkProcess::performDeleteWebsiteDataTask(TaskIdentifier taskIdentifier,
+@@ -2161,6 +2175,10 @@ void NetworkProcess::performDeleteWebsiteDataTask(TaskIdentifier taskIdentifier,
  
  void NetworkProcess::deleteWebsiteData(PAL::SessionID sessionID, OptionSet<WebsiteDataType> websiteDataTypes, WallTime modifiedSince, const HashSet<WebCore::ProcessIdentifier>& activeWebProcesses, CompletionHandler<void()>&& completionHandler)
  {
@@ -132886,7 +132894,7 @@ index 61607bf0aa293c2022b790d813bb739f322ac9ec..cdf21af6fd2eaea06f709c487dd3ef40
      auto taskIdentifier = TaskIdentifier::generate();
      bool willWait = false;
      m_deleteWebsiteDataTasks.add(taskIdentifier, DeleteWebsiteDataTask { sessionID, websiteDataTypes, modifiedSince, WTF::move(completionHandler) });
-@@ -2215,7 +2232,7 @@ void NetworkProcess::deleteWebsiteDataImpl(PAL::SessionID sessionID, OptionSet<W
+@@ -2215,7 +2233,7 @@ void NetworkProcess::deleteWebsiteDataImpl(PAL::SessionID sessionID, OptionSet<W
      RELEASE_LOG(Storage, "NetworkProcess::deleteWebsiteDataImpl starts deleting data modified since %f for session %" PRIu64, modifiedSince.secondsSinceEpoch().value(), sessionID.toUInt64());
      CheckedPtr session = networkSession(sessionID);
  
@@ -132895,7 +132903,7 @@ index 61607bf0aa293c2022b790d813bb739f322ac9ec..cdf21af6fd2eaea06f709c487dd3ef40
      if (websiteDataTypes.contains(WebsiteDataType::HSTSCache))
          clearHSTSCache(sessionID, modifiedSince);
  #endif
-@@ -2238,6 +2255,9 @@ void NetworkProcess::deleteWebsiteDataImpl(PAL::SessionID sessionID, OptionSet<W
+@@ -2238,6 +2256,9 @@ void NetworkProcess::deleteWebsiteDataImpl(PAL::SessionID sessionID, OptionSet<W
  
  #if ENABLE(WEB_PUSH_NOTIFICATIONS)
          session->notificationManager().removeAllPushSubscriptions([clearTasksHandler](auto&&) { });
@@ -132905,7 +132913,7 @@ index 61607bf0aa293c2022b790d813bb739f322ac9ec..cdf21af6fd2eaea06f709c487dd3ef40
  #endif
      }
  
-@@ -2327,6 +2347,10 @@ static void deleteCacheRecordsForOrigin(NetworkCache::Cache& cache, const Client
+@@ -2327,6 +2348,10 @@ static void deleteCacheRecordsForOrigin(NetworkCache::Cache& cache, const Client
  
  void NetworkProcess::deleteWebsiteDataForOrigin(PAL::SessionID sessionID, OptionSet<WebsiteDataType> websiteDataTypes, const ClientOrigin& origin, CompletionHandler<void()>&& completionHandler)
  {
@@ -132916,7 +132924,7 @@ index 61607bf0aa293c2022b790d813bb739f322ac9ec..cdf21af6fd2eaea06f709c487dd3ef40
      auto clearTasksHandler = WTF::CallbackAggregator::create([completionHandler = WTF::move(completionHandler)]() mutable {
          completionHandler();
          RELEASE_LOG(Storage, "NetworkProcess::deleteWebsiteDataForOrigin finished deleting data");
-@@ -2359,6 +2383,10 @@ void NetworkProcess::deleteWebsiteDataForOrigin(PAL::SessionID sessionID, Option
+@@ -2359,6 +2384,10 @@ void NetworkProcess::deleteWebsiteDataForOrigin(PAL::SessionID sessionID, Option
  
  void NetworkProcess::deleteWebsiteDataForOrigins(PAL::SessionID sessionID, OptionSet<WebsiteDataType> websiteDataTypes, const Vector<SecurityOriginData>& originDatas, const Vector<String>& cookieHostNames, const Vector<String>& HSTSCacheHostNames, const Vector<RegistrableDomain>& registrableDomains, CompletionHandler<void()>&& completionHandler)
  {
@@ -132927,7 +132935,7 @@ index 61607bf0aa293c2022b790d813bb739f322ac9ec..cdf21af6fd2eaea06f709c487dd3ef40
      auto clearTasksHandler = WTF::CallbackAggregator::create([completionHandler = WTF::move(completionHandler)]() mutable {
          completionHandler();
          RELEASE_LOG(Storage, "NetworkProcess::deleteWebsiteDataForOrigins finished deleting data");
-@@ -2373,7 +2401,7 @@ void NetworkProcess::deleteWebsiteDataForOrigins(PAL::SessionID sessionID, Optio
+@@ -2373,7 +2402,7 @@ void NetworkProcess::deleteWebsiteDataForOrigins(PAL::SessionID sessionID, Optio
              networkStorageSession->deleteCookiesForHostnames(borrowedCookieHostNames->span(), [clearTasksHandler] { });
      }
  
@@ -132936,7 +132944,7 @@ index 61607bf0aa293c2022b790d813bb739f322ac9ec..cdf21af6fd2eaea06f709c487dd3ef40
      if (websiteDataTypes.contains(WebsiteDataType::HSTSCache))
          deleteHSTSCacheForHostNames(sessionID, HSTSCacheHostNames);
  #endif
-@@ -2401,6 +2429,9 @@ void NetworkProcess::deleteWebsiteDataForOrigins(PAL::SessionID sessionID, Optio
+@@ -2401,6 +2430,9 @@ void NetworkProcess::deleteWebsiteDataForOrigins(PAL::SessionID sessionID, Optio
  
  #if ENABLE(WEB_PUSH_NOTIFICATIONS)
              session->notificationManager().removePushSubscriptionsForOrigin(SecurityOriginData { originData }, [clearTasksHandler](auto&&) { });
@@ -132946,7 +132954,7 @@ index 61607bf0aa293c2022b790d813bb739f322ac9ec..cdf21af6fd2eaea06f709c487dd3ef40
  #endif
          }
      }
-@@ -2475,6 +2506,10 @@ static Vector<WebCore::SecurityOriginData> filterForRegistrableDomains(const Has
+@@ -2475,6 +2507,10 @@ static Vector<WebCore::SecurityOriginData> filterForRegistrableDomains(const Has
  
  void NetworkProcess::deleteAndRestrictWebsiteDataForRegistrableDomains(PAL::SessionID sessionID, OptionSet<WebsiteDataType> websiteDataTypes, RegistrableDomainsToDeleteOrRestrictWebsiteDataFor&& domains, CompletionHandler<void(HashSet<RegistrableDomain>&&)>&& completionHandler)
  {
@@ -132957,7 +132965,7 @@ index 61607bf0aa293c2022b790d813bb739f322ac9ec..cdf21af6fd2eaea06f709c487dd3ef40
      RELEASE_LOG(Storage, "NetworkProcess::deleteAndRestrictWebsiteDataForRegistrableDomains started to delete and restrict data for session %" PRIu64 " with candidate domains - %zu domainsToDeleteAllCookiesFor, %zu domainsToDeleteAllButHttpOnlyCookiesFor, %zu domainsToDeleteAllScriptWrittenStorageFor", sessionID.toUInt64(), domains.domainsToDeleteAllCookiesFor.size(), domains.domainsToDeleteAllButHttpOnlyCookiesFor.size(), domains.domainsToDeleteAllScriptWrittenStorageFor.size());
      CheckedPtr session = networkSession(sessionID);
  
-@@ -2584,6 +2619,9 @@ void NetworkProcess::deleteAndRestrictWebsiteDataForRegistrableDomains(PAL::Sess
+@@ -2584,6 +2620,9 @@ void NetworkProcess::deleteAndRestrictWebsiteDataForRegistrableDomains(PAL::Sess
                          continue;
  #endif
                      session->notificationManager().removePushSubscriptionsForOrigin(SecurityOriginData { securityOrigin }, [callbackAggregator](auto&&) { });
@@ -132967,7 +132975,7 @@ index 61607bf0aa293c2022b790d813bb739f322ac9ec..cdf21af6fd2eaea06f709c487dd3ef40
  #endif
                  }
              }
-@@ -3021,6 +3059,11 @@ void NetworkProcess::systemDidWake()
+@@ -3021,6 +3060,11 @@ void NetworkProcess::systemDidWake()
  #if USE(SOUP)
  void NetworkProcess::prefetchDNS(const String& hostname)
  {
@@ -132979,7 +132987,76 @@ index 61607bf0aa293c2022b790d813bb739f322ac9ec..cdf21af6fd2eaea06f709c487dd3ef40
      WebCore::prefetchDNS(hostname);
  }
  #endif
-@@ -3329,6 +3372,15 @@ void NetworkProcess::setPushAndNotificationsEnabledForOrigin(PAL::SessionID sess
+@@ -3101,6 +3145,68 @@ void NetworkProcess::didIncreaseQuota(PAL::SessionID sessionID, ClientOrigin&& o
+         session->storageManager().didIncreaseQuota(WTF::move(origin), identifier, newQuota);
+ }
+ 
++#if ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
++static bool isLegacyChromeOriginCopy(const SecurityOriginData& source, const SecurityOriginData& destination)
++{
++    auto id = destination.host();
++    if (source.protocol() != "webkit-extension"_s || source.port() || !WTF::UUID::parseVersion4(source.host())
++        || destination.protocol() != "chrome-extension"_s || destination.port() || id.length() != 32)
++        return false;
++    for (unsigned i = 0; i < id.length(); ++i) {
++        if (id[i] < 'a' || id[i] > 'p')
++            return false;
++    }
++    return true;
++}
++
++void NetworkProcess::copyExtensionOriginStorage(PAL::SessionID sessionID, SecurityOriginData&& source, SecurityOriginData&& destination, CompletionHandler<void(bool)>&& completion)
++{
++    if (sessionID.isEphemeral() || !networkSession(sessionID) || !isLegacyChromeOriginCopy(source, destination)) {
++        completion(false);
++        return;
++    }
++    // An origin with a push subscription can outlive its worker registration.
++    // Both still belong to the old extension URL.
++    auto permitted = Box<bool>::create(true);
++    Ref canCopy = CallbackAggregator::create([this, protectedThis = Ref { *this }, sessionID, source, destination, permitted, completion = WTF::move(completion)]() mutable {
++        CheckedPtr session = networkSession(sessionID);
++        if (!session || !*permitted) {
++            completion(false);
++            return;
++        }
++        session->storageManager().copyExtensionOriginStorage(source, destination, NetworkStorageManager::ExtensionOriginCopy::Prepare, WTF::move(completion));
++    });
++    getAllPushSubscriptionOrigins(sessionID, [permitted, canCopy, source, destination](Vector<SecurityOriginData>&& origins) {
++        if (origins.contains(source) || origins.contains(destination))
++            *permitted = false;
++    });
++    fetchWebsiteData(sessionID, { WebsiteDataType::ServiceWorkerRegistrations, WebsiteDataType::BackgroundFetchStorage, WebsiteDataType::Cookies,
++        WebsiteDataType::Credentials, WebsiteDataType::MediaKeys, WebsiteDataType::WebSQLDatabases }, { WebsiteDataFetchOption::IncludeAllOrigins },
++        [permitted, canCopy, source = WTF::move(source), destination = WTF::move(destination)](WebsiteData&& data) {
++            if (std::ranges::any_of(data.entries, [&](const auto& entry) { return entry.origin == source || entry.origin == destination; })
++                || std::ranges::any_of(data.hostNamesWithCookies, [&](const String& cookieHost) {
++                    StringView host = cookieHost;
++                    if (host.startsWith('.'))
++                        host = host.substring(1);
++                    return equalIgnoringASCIICase(host, source.host()) || equalIgnoringASCIICase(host, destination.host());
++                }))
++                *permitted = false;
++        });
++}
++
++void NetworkProcess::finishExtensionOriginStorageCopy(PAL::SessionID sessionID, SecurityOriginData&& source, SecurityOriginData&& destination, bool committed, CompletionHandler<void()>&& completion)
++{
++    CheckedPtr session = networkSession(sessionID);
++    if (!session || sessionID.isEphemeral() || !isLegacyChromeOriginCopy(source, destination)) {
++        completion();
++        return;
++    }
++    auto operation = committed ? NetworkStorageManager::ExtensionOriginCopy::Keep : NetworkStorageManager::ExtensionOriginCopy::Revert;
++    session->storageManager().copyExtensionOriginStorage(source, destination, operation, [completion = WTF::move(completion)](bool) mutable { completion(); });
++}
++
++#endif
++
+ void NetworkProcess::renameOriginInWebsiteData(PAL::SessionID sessionID, SecurityOriginData&& oldOrigin, SecurityOriginData&& newOrigin, OptionSet<WebsiteDataType> dataTypes, CompletionHandler<void()>&& completionHandler)
+ {
+     auto aggregator = CallbackAggregator::create(WTF::move(completionHandler));
+@@ -3329,6 +3435,15 @@ void NetworkProcess::setPushAndNotificationsEnabledForOrigin(PAL::SessionID sess
          session->notificationManager().setPushAndNotificationsEnabledForOrigin(origin, enabled, WTF::move(callback));
          return;
      }
@@ -132995,7 +133072,7 @@ index 61607bf0aa293c2022b790d813bb739f322ac9ec..cdf21af6fd2eaea06f709c487dd3ef40
  #endif
      callback();
  }
-@@ -3340,6 +3392,11 @@ void NetworkProcess::removePushSubscriptionsForOrigin(PAL::SessionID sessionID,
+@@ -3340,6 +3455,11 @@ void NetworkProcess::removePushSubscriptionsForOrigin(PAL::SessionID sessionID,
          session->notificationManager().removePushSubscriptionsForOrigin(SecurityOriginData { origin }, WTF::move(callback));
          return;
      }
@@ -133007,7 +133084,7 @@ index 61607bf0aa293c2022b790d813bb739f322ac9ec..cdf21af6fd2eaea06f709c487dd3ef40
  #endif
      callback(0);
  }
-@@ -3832,6 +3889,12 @@ void NetworkProcess::allowFileAccessFromWebProcess(WebCore::ProcessIdentifier pr
+@@ -3832,6 +3952,12 @@ void NetworkProcess::allowFileAccessFromWebProcess(WebCore::ProcessIdentifier pr
              SandboxExtension::consumePermanently(*handle);
          connection->allowAccessToFile(path);
      }
@@ -133021,7 +133098,7 @@ index 61607bf0aa293c2022b790d813bb739f322ac9ec..cdf21af6fd2eaea06f709c487dd3ef40
  }
  
 diff --git a/Source/WebKit/NetworkProcess/NetworkProcess.h b/Source/WebKit/NetworkProcess/NetworkProcess.h
-index f1c84932a89d0a57fd0342516daffce7fda52e80..8d647861912f1ca6b91a014b70c4db516fc480a9 100644
+index f1c84932a89d0a57fd0342516daffce7fda52e80..e19648410a788a9d2bf6c51e05b26ef31d29aa0c 100644
 --- a/Source/WebKit/NetworkProcess/NetworkProcess.h
 +++ b/Source/WebKit/NetworkProcess/NetworkProcess.h
 @@ -43,6 +43,9 @@
@@ -133053,7 +133130,18 @@ index f1c84932a89d0a57fd0342516daffce7fda52e80..8d647861912f1ca6b91a014b70c4db51
      HashSet<String> hostNamesWithHSTSCache(PAL::SessionID) const;
      void deleteHSTSCacheForHostNames(PAL::SessionID, const Vector<String>&);
      void clearHSTSCache(PAL::SessionID, WallTime modifiedSince);
-@@ -542,6 +548,52 @@ public:
+@@ -375,6 +381,10 @@ public:
+     void resetStoragePersistedState(PAL::SessionID, CompletionHandler<void()>&&);
+     void cloneSessionStorageForWebPage(PAL::SessionID, WebPageProxyIdentifier fromIdentifier, WebPageProxyIdentifier toIdentifier);
+     void didIncreaseQuota(PAL::SessionID, WebCore::ClientOrigin&&, QuotaIncreaseRequestIdentifier, std::optional<uint64_t> newQuota);
++#if ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
++    void copyExtensionOriginStorage(PAL::SessionID, WebCore::SecurityOriginData&&, WebCore::SecurityOriginData&&, CompletionHandler<void(bool)>&&);
++    void finishExtensionOriginStorageCopy(PAL::SessionID, WebCore::SecurityOriginData&&, WebCore::SecurityOriginData&&, bool committed, CompletionHandler<void()>&&);
++#endif
+     void renameOriginInWebsiteData(PAL::SessionID, WebCore::SecurityOriginData&&, WebCore::SecurityOriginData&&, OptionSet<WebsiteDataType>, CompletionHandler<void()>&&);
+     void websiteDataOriginDirectoryForTesting(PAL::SessionID, WebCore::ClientOrigin&&, OptionSet<WebsiteDataType>, CompletionHandler<void(const String&)>&&);
+ 
+@@ -542,6 +552,52 @@ public:
      void isEnhancedSecurityLink(const URL&, CompletionHandler<void(bool)>&&);
  #endif
  
@@ -133106,7 +133194,7 @@ index f1c84932a89d0a57fd0342516daffce7fda52e80..8d647861912f1ca6b91a014b70c4db51
  private:
      NetworkProcess();
  
-@@ -783,6 +835,20 @@ private:
+@@ -783,6 +839,20 @@ private:
  #if HAVE(ENHANCED_SECURITY_LINKS)
      bool m_isEnhancedSecurityLinksEnabled { false };
  #endif
@@ -133128,7 +133216,7 @@ index f1c84932a89d0a57fd0342516daffce7fda52e80..8d647861912f1ca6b91a014b70c4db51
      struct DeleteWebsiteDataTask {
          std::optional<PAL::SessionID> sessionID;
 diff --git a/Source/WebKit/NetworkProcess/NetworkProcess.messages.in b/Source/WebKit/NetworkProcess/NetworkProcess.messages.in
-index 360345e72bdedb234728bd941755a879a09c82fe..fd8aacceb3903bb4fd9dde98fb760e4585637ff6 100644
+index 360345e72bdedb234728bd941755a879a09c82fe..e74baea521427f33a829ece12fdfd9776910c8c2 100644
 --- a/Source/WebKit/NetworkProcess/NetworkProcess.messages.in
 +++ b/Source/WebKit/NetworkProcess/NetworkProcess.messages.in
 @@ -45,6 +45,10 @@ messages -> NetworkProcess : AuxiliaryProcess WantsAsyncDispatchMessage {
@@ -133142,7 +133230,18 @@ index 360345e72bdedb234728bd941755a879a09c82fe..fd8aacceb3903bb4fd9dde98fb760e45
  
  #if USE(CURL)
      SetNetworkProxySettings(PAL::SessionID sessionID, WebCore::CurlProxySettings settings)
-@@ -323,4 +327,23 @@ messages -> NetworkProcess : AuxiliaryProcess WantsAsyncDispatchMessage {
+@@ -59,6 +63,10 @@ messages -> NetworkProcess : AuxiliaryProcess WantsAsyncDispatchMessage {
+     FetchWebsiteData(PAL::SessionID sessionID, OptionSet<WebKit::WebsiteDataType> websiteDataTypes, OptionSet<WebKit::WebsiteDataFetchOption> fetchOptions) -> (struct WebKit::WebsiteData websiteData)
+     DeleteWebsiteData(PAL::SessionID sessionID, OptionSet<WebKit::WebsiteDataType> websiteDataTypes, WallTime modifiedSince, HashSet<WebCore::ProcessIdentifier> activeWebProcesses) -> ()
+     DeleteWebsiteDataForOrigins(PAL::SessionID sessionID, OptionSet<WebKit::WebsiteDataType> websiteDataTypes, Vector<WebCore::SecurityOriginData> origins, Vector<String> cookieHostNames, Vector<String> HSTSCacheHostNames, Vector<WebCore::RegistrableDomain> registrableDomains) -> ()
++#if ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
++    CopyExtensionOriginStorage(PAL::SessionID sessionID, WebCore::SecurityOriginData source, WebCore::SecurityOriginData destination) -> (bool copied)
++    FinishExtensionOriginStorageCopy(PAL::SessionID sessionID, WebCore::SecurityOriginData source, WebCore::SecurityOriginData destination, bool committed) -> ()
++#endif
+     RenameOriginInWebsiteData(PAL::SessionID sessionID, WebCore::SecurityOriginData oldOrigin, WebCore::SecurityOriginData newOrigin, OptionSet<WebKit::WebsiteDataType> websiteDataTypes) -> ()
+     WebsiteDataOriginDirectoryForTesting(PAL::SessionID sessionID, struct WebCore::ClientOrigin origin, OptionSet<WebKit::WebsiteDataType> websiteDataType) -> (String directory)
+     LastPageLoadNetworkActivityCompletionCodeForTesting(PAL::SessionID sessionID, WebCore::PageIdentifier pageID) -> (enum:uint8_t std::optional<WebKit::NetworkActivityTracker::CompletionCode> completionCode)
+@@ -323,4 +331,23 @@ messages -> NetworkProcess : AuxiliaryProcess WantsAsyncDispatchMessage {
  #if HAVE(ENHANCED_SECURITY_LINKS)
      IsEnhancedSecurityLink(URL url) -> (bool isEnhancedSecurityLink)
  #endif
@@ -139916,6 +140015,360 @@ index 3a4733c2fcabcee4f4474a21e30a4c297fb680f9..d518d62cef4cfacfdcfafc73b182705c
          }
      }
      completionHandler();
+diff --git a/Source/WebKit/NetworkProcess/storage/NetworkStorageManager.cpp b/Source/WebKit/NetworkProcess/storage/NetworkStorageManager.cpp
+index a344f51a05aa9782071315a61f86c2f9bd01c901..14771ae47be74f6b1a12675b85df22afd25cc4f5 100644
+--- a/Source/WebKit/NetworkProcess/storage/NetworkStorageManager.cpp
++++ b/Source/WebKit/NetworkProcess/storage/NetworkStorageManager.cpp
+@@ -25,6 +25,12 @@
+ 
+ #include "config.h"
+ #include "NetworkStorageManager.h"
++#if ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
++#include <array>
++#include <filesystem>
++#include <fstream>
++#include <wtf/Scope.h>
++#endif
+ 
+ #include "BackgroundFetchChange.h"
+ #include "BackgroundFetchStoreManager.h"
+@@ -1575,6 +1581,321 @@ void NetworkStorageManager::deleteDataForRegistrableDomains(OptionSet<WebsiteDat
+     });
+ }
+ 
++#if ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
++// Copy data before switching the installation's recorded origin. The old origin
++// remains usable after an I/O failure. Publish each finished file or tree by
++// renaming a sibling, so an interruption cannot leave a half-written database.
++namespace ExtensionStorageMigration {
++
++namespace fs = std::filesystem;
++
++struct Copy {
++    fs::path source;
++    fs::path destination;
++    bool cacheStorage { false };
++};
++
++static fs::path storagePath(const String& value)
++{
++    return makeUTF8CString(value).toStdString();
++}
++
++static std::optional<fs::file_type> type(const fs::path& name)
++{
++    std::error_code error;
++    auto status = fs::symlink_status(name, error);
++    if (error == std::errc::no_such_file_or_directory)
++        return fs::file_type::not_found;
++    if (error)
++        return std::nullopt;
++    return status.type();
++}
++
++static bool sameFile(const fs::path& first, const fs::path& second)
++{
++    std::ifstream left(first, std::ios::binary);
++    std::ifstream right(second, std::ios::binary);
++    if (!left || !right)
++        return false;
++    std::array<char, 16384> a, b;
++    do {
++        left.read(a.data(), a.size());
++        right.read(b.data(), b.size());
++        if (left.bad() || right.bad() || left.gcount() != right.gcount() || !std::equal(a.begin(), a.begin() + left.gcount(), b.begin()))
++            return false;
++    } while (!left.eof() && !right.eof());
++    return left.eof() && right.eof();
++}
++
++// Compare both directions when recovering after a crash. An unexpected file in
++// the destination belongs to its current owner and prevents the switch.
++static bool sameTree(const fs::path& first, const fs::path& second, const WebCore::ClientOrigin* fromCache = nullptr, const WebCore::ClientOrigin* toCache = nullptr)
++{
++    auto kind = type(first);
++    if (!kind || kind != type(second))
++        return false;
++    if (*kind == fs::file_type::regular)
++        return sameFile(first, second);
++    if (*kind != fs::file_type::directory)
++        return false;
++
++    std::error_code error;
++    size_t count = 0;
++    fs::recursive_directory_iterator it(first, error), end;
++    while (!error && it != end) {
++        const auto& entry = it->path();
++        auto relative = entry.lexically_relative(first);
++        auto other = second / relative;
++        auto entryType = type(entry);
++        if (!entryType || entryType != type(other))
++            return false;
++        if (*entryType == fs::file_type::regular) {
++            if (fromCache && relative == "origin") {
++                if (WebCore::StorageUtilities::readOriginFromFile(String::fromUTF8(entry.string())) != *fromCache
++                    || WebCore::StorageUtilities::readOriginFromFile(String::fromUTF8(other.string())) != *toCache)
++                    return false;
++            } else if (!sameFile(entry, other))
++                return false;
++        } else if (*entryType != fs::file_type::directory)
++            return false;
++        ++count;
++        it.increment(error);
++    }
++    if (error)
++        return false;
++    it = fs::recursive_directory_iterator(second, error);
++    while (!error && it != end) {
++        if (!count)
++            return false;
++        --count;
++        it.increment(error);
++    }
++    return !error && !count;
++}
++
++static bool flushPath(const fs::path& value)
++{
++    auto file = FileSystem::openFile(String::fromUTF8(value.string()), FileSystem::FileOpenMode::Read);
++    return file && file.flush();
++}
++
++static bool copyFile(const fs::path& source, const fs::path& destination)
++{
++    std::error_code error;
++    auto modified = fs::last_write_time(source, error);
++    if (error || !fs::copy_file(source, destination, fs::copy_options::none, error))
++        return false;
++    // Origin-private files expose their modification time through File.lastModified.
++    fs::last_write_time(destination, modified, error);
++    return !error && flushPath(destination);
++}
++
++static bool copyTree(const fs::path& from, const fs::path& to)
++{
++    auto kind = type(from);
++    std::error_code error;
++    if (kind == fs::file_type::regular)
++        return copyFile(from, to);
++    if (kind != fs::file_type::directory || !fs::create_directory(to, error))
++        return false;
++    Vector<fs::path> directories;
++    directories.append(to);
++    fs::recursive_directory_iterator it(from, error), end;
++    while (!error && it != end) {
++        const auto& entry = it->path();
++        auto destination = to / entry.lexically_relative(from);
++        auto entryType = type(entry);
++        if (entryType == fs::file_type::directory) {
++            if (!fs::create_directory(destination, error))
++                return false;
++            directories.append(WTF::move(destination));
++        } else if (entryType == fs::file_type::regular) {
++            if (!copyFile(entry, destination))
++                return false;
++        } else
++            return false;
++        it.increment(error);
++    }
++    if (error)
++        return false;
++    while (!directories.isEmpty()) {
++        if (!flushPath(directories.takeLast()))
++            return false;
++    }
++    return true;
++}
++
++// The journal claims these browser-owned sibling names only after checking
++// they are absent. A later launch can clean up a copy interrupted by a crash.
++static fs::path stagingPath(const Copy& copy, const WebCore::ClientOrigin& source)
++{
++    return copy.destination.parent_path() / (".summit-extension-copy-" + makeUTF8CString(source.clientOrigin.host()).toStdString() + "-" + copy.destination.filename().string());
++}
++
++static bool clearStaging(const fs::path& staging)
++{
++    auto kind = type(staging);
++    if (kind == fs::file_type::not_found)
++        return true;
++    if (kind != fs::file_type::directory)
++        return false;
++    std::error_code error;
++    fs::remove_all(staging, error);
++    return !error;
++}
++
++static bool publish(const Copy& copy, const WebCore::ClientOrigin& source, const WebCore::ClientOrigin& destination)
++{
++    auto from = type(copy.source);
++    auto to = type(copy.destination);
++    auto staging = stagingPath(copy, source);
++    if (!from || !to || !clearStaging(staging))
++        return false;
++    if (to != fs::file_type::not_found)
++        return sameTree(copy.source, copy.destination, copy.cacheStorage ? &source : nullptr, copy.cacheStorage ? &destination : nullptr);
++    if (from == fs::file_type::not_found)
++        return to == fs::file_type::not_found;
++    std::error_code error;
++    fs::create_directories(copy.destination.parent_path(), error);
++    if (error)
++        return false;
++
++    if (!fs::create_directory(staging, error))
++        return false;
++    auto cleanup = makeScopeExit([&] {
++        std::error_code ignored;
++        fs::remove_all(staging, ignored);
++    });
++    auto staged = staging / "data";
++    if (!copyTree(copy.source, staged))
++        return false;
++    if (copy.cacheStorage) {
++        auto origin = staged / "origin";
++        auto originType = type(origin);
++        if (!originType)
++            return false;
++        if (originType != fs::file_type::not_found) {
++            auto metadata = String::fromUTF8(origin.string());
++            if (WebCore::StorageUtilities::readOriginFromFile(metadata) != source || !fs::remove(origin, error))
++                return false;
++            if (!WebCore::StorageUtilities::writeOriginToFile(metadata, destination) || WebCore::StorageUtilities::readOriginFromFile(metadata) != destination || !flushPath(origin) || !flushPath(staged))
++                return false;
++        }
++    }
++    fs::rename(staged, copy.destination, error);
++    return !error && flushPath(copy.destination.parent_path());
++}
++
++} // namespace ExtensionStorageMigration
++
++void NetworkStorageManager::copyExtensionOriginStorage(const WebCore::SecurityOriginData& oldOrigin, const WebCore::SecurityOriginData& newOrigin, ExtensionOriginCopy operation, CompletionHandler<void(bool)>&& completion)
++{
++    ASSERT(RunLoop::isMain());
++    workQueue().dispatch([this, protectedThis = Ref { *this }, oldOrigin = oldOrigin.isolatedCopy(), newOrigin = newOrigin.isolatedCopy(), operation, completion = WTF::move(completion)]() mutable {
++        using namespace ExtensionStorageMigration;
++        auto copy = [&] {
++            WebCore::ClientOrigin source { oldOrigin, oldOrigin };
++            WebCore::ClientOrigin destination { newOrigin, newOrigin };
++            if (m_path.isEmpty())
++                return false;
++            for (auto& origin : getAllOrigins()) {
++                if (origin.topOrigin != origin.clientOrigin && (origin.topOrigin == oldOrigin || origin.clientOrigin == oldOrigin || origin.topOrigin == newOrigin || origin.clientOrigin == newOrigin))
++                    return false;
++            }
++            CheckedRef from = originStorageManager(source, ShouldWriteOriginFile::No);
++            CheckedRef to = originStorageManager(destination, ShouldWriteOriginFile::No);
++            if (from->isActive() || to->isActive())
++                return false;
++
++            Vector<Copy> copies;
++            for (auto dataType : { WebsiteDataType::LocalStorage, WebsiteDataType::IndexedDBDatabases, WebsiteDataType::FileSystem, WebsiteDataType::DOMCache }) {
++                auto sourcePath = from->resolvedPath(dataType);
++                auto destinationPath = to->resolvedPath(dataType);
++                if (sourcePath.isEmpty() && destinationPath.isEmpty())
++                    continue;
++                if (sourcePath.isEmpty() || destinationPath.isEmpty() || sourcePath == destinationPath)
++                    return false;
++                copies.append({ storagePath(sourcePath), storagePath(destinationPath), dataType == WebsiteDataType::DOMCache });
++                if (dataType == WebsiteDataType::LocalStorage) {
++                    for (auto suffix : { "-wal"_s, "-shm"_s, "-journal"_s })
++                        copies.append({ storagePath(makeString(sourcePath, suffix)), storagePath(makeString(destinationPath, suffix)) });
++                }
++            }
++            copies.append({ storagePath(persistedFilePath(source)), storagePath(persistedFilePath(destination)) });
++            // Record ownership before publishing anything. On a retry accept a
++            // previously published item only if it still matches the source.
++            // Both validated hosts fit in a filename. Exclusive creation of an
++            // empty file records the owner in one operation, even on power loss.
++            auto prefix = makeString("ExtensionMigration-"_s, newOrigin.host(), '-');
++            auto markerName = makeString(prefix, oldOrigin.host());
++            for (const auto& entry : FileSystem::listDirectory(m_path)) {
++                if (entry.startsWith(prefix) && entry != markerName)
++                    return false;
++            }
++            auto marker = FileSystem::pathByAppendingComponent(m_path, markerName);
++            auto markerType = type(storagePath(marker));
++            if (!markerType || (*markerType != fs::file_type::not_found
++                && (*markerType != fs::file_type::regular || FileSystem::fileSize(marker) != 0)))
++                return false;
++            if (operation != ExtensionOriginCopy::Prepare) {
++                if (*markerType == fs::file_type::not_found)
++                    return true;
++                if (operation == ExtensionOriginCopy::Revert) {
++                    for (const auto& item : copies) {
++                        if (!clearStaging(stagingPath(item, source)))
++                            return false;
++                        if (type(item.destination) == fs::file_type::not_found)
++                            continue;
++                        if (!sameTree(item.source, item.destination, item.cacheStorage ? &source : nullptr, item.cacheStorage ? &destination : nullptr))
++                            return false;
++                        std::error_code error;
++                        fs::remove_all(item.destination, error);
++                        if (error || !flushPath(item.destination.parent_path()))
++                            return false;
++                    }
++                }
++                return FileSystem::deleteFile(marker) && flushPath(storagePath(m_path));
++            }
++            if (markerType == fs::file_type::not_found) {
++                bool hasData = false;
++                for (const auto& item : copies) {
++                    if (type(item.destination) != fs::file_type::not_found || type(stagingPath(item, source)) != fs::file_type::not_found)
++                        return false;
++                    auto sourceType = type(item.source);
++                    if (sourceType == fs::file_type::not_found)
++                        continue;
++                    if (sourceType != fs::file_type::regular && sourceType != fs::file_type::directory)
++                        return false;
++                    hasData = true;
++                }
++                if (!hasData)
++                    return true;
++                if (!FileSystem::makeAllDirectories(m_path))
++                    return false;
++                auto handle = FileSystem::openFile(marker, FileSystem::FileOpenMode::ReadWrite, FileSystem::FileAccessPermission::User, { }, true);
++                if (!handle || !handle.flush() || !flushPath(storagePath(m_path)))
++                    return false;
++            }
++            for (const auto& item : copies) {
++                if (!publish(item, source, destination))
++                    return false;
++            }
++            // OPFS and unified storage are enumerated through this record.
++            auto file = originFilePath(to->path());
++            if (WebCore::StorageUtilities::readOriginFromFile(file) != destination
++                && (!WebCore::StorageUtilities::writeOriginToFile(file, destination) || WebCore::StorageUtilities::readOriginFromFile(file) != destination))
++                return false;
++            return flushPath(storagePath(file)) && flushPath(storagePath(to->path()));
++        };
++
++        bool copied = copy();
++        removeOriginStorageManagerIfPossible({ oldOrigin, oldOrigin });
++        removeOriginStorageManagerIfPossible({ newOrigin, newOrigin });
++        RunLoop::mainSingleton().dispatch([copied, completion = WTF::move(completion)]() mutable { completion(copied); });
++    });
++}
++#endif
++
+ void NetworkStorageManager::moveData(OptionSet<WebsiteDataType> types, WebCore::SecurityOriginData&& source, WebCore::SecurityOriginData&& target, CompletionHandler<void()>&& completionHandler)
+ {
+     ASSERT(RunLoop::isMain());
+diff --git a/Source/WebKit/NetworkProcess/storage/NetworkStorageManager.h b/Source/WebKit/NetworkProcess/storage/NetworkStorageManager.h
+index 9d9660f32bd01c310f759469d882447bece9a57a..7fcea8fc6063f1db593004f86ee7b2e8d390afd5 100644
+--- a/Source/WebKit/NetworkProcess/storage/NetworkStorageManager.h
++++ b/Source/WebKit/NetworkProcess/storage/NetworkStorageManager.h
+@@ -135,6 +135,10 @@ public:
+     void deleteData(OptionSet<WebsiteDataType>, const WebCore::ClientOrigin&, CompletionHandler<void()>&&);
+     void deleteDataModifiedSince(OptionSet<WebsiteDataType>, WallTime, CompletionHandler<void()>&&);
+     void deleteDataForRegistrableDomains(OptionSet<WebsiteDataType>, const Vector<WebCore::RegistrableDomain>&, CompletionHandler<void(HashSet<WebCore::RegistrableDomain>&&)>&&);
++#if ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
++    enum class ExtensionOriginCopy : uint8_t { Prepare, Keep, Revert };
++    void copyExtensionOriginStorage(const WebCore::SecurityOriginData&, const WebCore::SecurityOriginData&, ExtensionOriginCopy, CompletionHandler<void(bool)>&&);
++#endif
+     void moveData(OptionSet<WebsiteDataType>, WebCore::SecurityOriginData&& source, WebCore::SecurityOriginData&& target, CompletionHandler<void()>&&);
+     void getOriginDirectory(WebCore::ClientOrigin&&, WebsiteDataType, CompletionHandler<void(const String&)>&&);
+     void suspend(CompletionHandler<void()>&&);
 diff --git a/Source/WebKit/NetworkProcess/webrtc/MDNSResponderSummit.cpp b/Source/WebKit/NetworkProcess/webrtc/MDNSResponderSummit.cpp
 new file mode 100644
 index 0000000000000000000000000000000000000000..0c354922db36b3c149516353596ccefb39e5cb89
@@ -176199,10 +176652,10 @@ index 0000000000000000000000000000000000000000..05b18e13c23940cd1950f2babdfd6df6
 +
 +#endif // ENABLE(WK_WEB_EXTENSIONS)
 diff --git a/Source/WebKit/UIProcess/Extensions/WebExtensionController.cpp b/Source/WebKit/UIProcess/Extensions/WebExtensionController.cpp
-index e667eda5a5c2201dfc6ffbbf3663386b50c8ae58..8e2e629b8a9b7a0c15987b300907f1c84f06a2ae 100644
+index e667eda5a5c2201dfc6ffbbf3663386b50c8ae58..663f6416cedfb6bda4099ab4e7d785d1e6083979 100644
 --- a/Source/WebKit/UIProcess/Extensions/WebExtensionController.cpp
 +++ b/Source/WebKit/UIProcess/Extensions/WebExtensionController.cpp
-@@ -25,11 +25,19 @@
+@@ -25,11 +25,23 @@
  
  #include "config.h"
  #include "WebExtensionController.h"
@@ -176214,6 +176667,10 @@ index e667eda5a5c2201dfc6ffbbf3663386b50c8ae58..8e2e629b8a9b7a0c15987b300907f1c8
  #include "Logging.h"
 +#if USE(SUMMIT_EXTENSIONS)
 +#include "ContextualIdentitiesHaiku.h"
++#include "NetworkProcessMessages.h"
++#include "NetworkProcessProxy.h"
++#include <wtf/Box.h>
++#include <wtf/CallbackAggregator.h>
 +#include "WebExtensionCookieStoreIdentifier.h"
 +#include "WebExtensionPackageFamily.h"
 +#include "haiku/WebExtensionDownloadsHaiku.h"
@@ -176222,7 +176679,7 @@ index e667eda5a5c2201dfc6ffbbf3663386b50c8ae58..8e2e629b8a9b7a0c15987b300907f1c8
  #include "WebExtensionContextMessages.h"
  #include "WebExtensionControllerMessages.h"
  #include "WebExtensionControllerParameters.h"
-@@ -42,20 +50,17 @@
+@@ -42,20 +54,17 @@
  #include <wtf/HashMap.h>
  #include <wtf/NeverDestroyed.h>
  
@@ -176248,7 +176705,7 @@ index e667eda5a5c2201dfc6ffbbf3663386b50c8ae58..8e2e629b8a9b7a0c15987b300907f1c8
      processPool.addMessageReceiver(Messages::WebExtensionContext::messageReceiverName(), context.identifier(), context);
      processPool.addMessageReceiver(Messages::WebExtensionContext::messageReceiverName(), context.privilegedIdentifier(), context);
  #else
-@@ -66,7 +71,7 @@ static void addContextMessageReceivers(WebProcessPool& processPool, WebExtension
+@@ -66,7 +75,7 @@ static void addContextMessageReceivers(WebProcessPool& processPool, WebExtension
  
  static void removeContextMessageReceivers(WebProcessPool& processPool, WebExtensionContext& context)
  {
@@ -176257,7 +176714,7 @@ index e667eda5a5c2201dfc6ffbbf3663386b50c8ae58..8e2e629b8a9b7a0c15987b300907f1c8
      processPool.removeMessageReceiver(Messages::WebExtensionContext::messageReceiverName(), context.identifier());
      processPool.removeMessageReceiver(Messages::WebExtensionContext::messageReceiverName(), context.privilegedIdentifier());
  #else
-@@ -96,22 +101,27 @@ WebExtensionController::WebExtensionController(Ref<WebExtensionControllerConfigu
+@@ -96,22 +105,27 @@ WebExtensionController::WebExtensionController(Ref<WebExtensionControllerConfigu
  
      // A freshly created extension controller will be used to determine if the startup event
      // should be fired for any loaded extensions during a brief time window. Start a timer
@@ -176290,7 +176747,7 @@ index e667eda5a5c2201dfc6ffbbf3663386b50c8ae58..8e2e629b8a9b7a0c15987b300907f1c8
      // Unload first, since closing extension pages can call removePage(), which removes the message
      // receiver and process pool when no other pages use the same process pool.
      unloadAll();
-@@ -148,6 +158,15 @@ WebExtensionController::WebProcessProxySet WebExtensionController::allProcesses(
+@@ -148,6 +162,15 @@ WebExtensionController::WebProcessProxySet WebExtensionController::allProcesses(
  
  std::expected<bool, RefPtr<API::Error>> WebExtensionController::load(WebExtensionContext& extensionContext)
  {
@@ -176306,7 +176763,7 @@ index e667eda5a5c2201dfc6ffbbf3663386b50c8ae58..8e2e629b8a9b7a0c15987b300907f1c8
      if (!m_extensionContexts.add(extensionContext)) {
          RELEASE_LOG_ERROR(Extensions, "Extension context already loaded");
          return makeUnexpected(extensionContext.createError(WebExtensionContext::Error::AlreadyLoaded));
-@@ -158,6 +177,12 @@ std::expected<bool, RefPtr<API::Error>> WebExtensionController::load(WebExtensio
+@@ -158,6 +181,12 @@ std::expected<bool, RefPtr<API::Error>> WebExtensionController::load(WebExtensio
          m_extensionContexts.remove(extensionContext);
          return makeUnexpected(extensionContext.createError(WebExtensionContext::Error::BaseURLAlreadyInUse));
      }
@@ -176319,7 +176776,7 @@ index e667eda5a5c2201dfc6ffbbf3663386b50c8ae58..8e2e629b8a9b7a0c15987b300907f1c8
  
      for (Ref processPool : m_processPools)
          addContextMessageReceivers(processPool, extensionContext);
-@@ -180,6 +205,9 @@ std::expected<bool, RefPtr<API::Error>> WebExtensionController::load(WebExtensio
+@@ -180,6 +209,9 @@ std::expected<bool, RefPtr<API::Error>> WebExtensionController::load(WebExtensio
      if (!loadResult) {
          m_extensionContexts.remove(extensionContext);
          m_extensionContextBaseURLMap.remove(extensionContext.baseURL().protocolHostAndPort());
@@ -176329,7 +176786,7 @@ index e667eda5a5c2201dfc6ffbbf3663386b50c8ae58..8e2e629b8a9b7a0c15987b300907f1c8
  
          for (Ref processPool : m_processPools)
              removeContextMessageReceivers(processPool, extensionContext);
-@@ -187,6 +215,9 @@ std::expected<bool, RefPtr<API::Error>> WebExtensionController::load(WebExtensio
+@@ -187,6 +219,9 @@ std::expected<bool, RefPtr<API::Error>> WebExtensionController::load(WebExtensio
          return makeUnexpected(loadResult.error());
      }
  
@@ -176339,7 +176796,7 @@ index e667eda5a5c2201dfc6ffbbf3663386b50c8ae58..8e2e629b8a9b7a0c15987b300907f1c8
      return true;
  }
  
-@@ -202,6 +233,9 @@ std::expected<bool, RefPtr<API::Error>> WebExtensionController::unload(WebExtens
+@@ -202,6 +237,9 @@ std::expected<bool, RefPtr<API::Error>> WebExtensionController::unload(WebExtens
      bool result = m_extensionContextBaseURLMap.remove(extensionContext.baseURL().protocolHostAndPort());
      UNUSED_VARIABLE(result);
      ASSERT(result);
@@ -176349,7 +176806,7 @@ index e667eda5a5c2201dfc6ffbbf3663386b50c8ae58..8e2e629b8a9b7a0c15987b300907f1c8
  
      sendToAllProcesses(Messages::WebExtensionControllerProxy::Unload(extensionContext.identifier()), identifier());
  
-@@ -209,6 +243,9 @@ std::expected<bool, RefPtr<API::Error>> WebExtensionController::unload(WebExtens
+@@ -209,6 +247,9 @@ std::expected<bool, RefPtr<API::Error>> WebExtensionController::unload(WebExtens
          removeContextMessageReceivers(processPool, extensionContext);
  
      auto unloadResult = extensionContext.unload();
@@ -176359,7 +176816,7 @@ index e667eda5a5c2201dfc6ffbbf3663386b50c8ae58..8e2e629b8a9b7a0c15987b300907f1c8
      if (!unloadResult)
          return makeUnexpected(unloadResult.error());
  
-@@ -249,12 +286,19 @@ void WebExtensionController::addPage(WebPageProxy& page)
+@@ -249,12 +290,19 @@ void WebExtensionController::addPage(WebPageProxy& page)
      Ref controller = page.userContentController();
      bool isOwnStore = !dataStore->isPersistent() && (&dataStore.get() == &m_configuration->defaultWebsiteDataStore());
      addUserContentController(controller, (dataStore->isPersistent() || isOwnStore) ? ForPrivateBrowsing::No : ForPrivateBrowsing::Yes);
@@ -176379,7 +176836,7 @@ index e667eda5a5c2201dfc6ffbbf3663386b50c8ae58..8e2e629b8a9b7a0c15987b300907f1c8
  
      Ref pool = page.configuration().processPool();
      removeProcessPool(pool);
-@@ -267,6 +311,9 @@ void WebExtensionController::removePage(WebPageProxy& page)
+@@ -267,6 +315,9 @@ void WebExtensionController::removePage(WebPageProxy& page)
  
      for (Ref context : m_extensionContexts)
          context->removePage(page);
@@ -176389,7 +176846,7 @@ index e667eda5a5c2201dfc6ffbbf3663386b50c8ae58..8e2e629b8a9b7a0c15987b300907f1c8
  }
  
  void WebExtensionController::addProcessPool(WebProcessPool& processPool)
-@@ -344,6 +391,22 @@ RefPtr<WebsiteDataStore> WebExtensionController::websiteDataStore(std::optional<
+@@ -344,6 +395,22 @@ RefPtr<WebsiteDataStore> WebExtensionController::websiteDataStore(std::optional<
      Ref configuration = m_configuration;
      if (!sessionID || configuration->defaultWebsiteDataStore().sessionID() == sessionID.value())
          return configuration->defaultWebsiteDataStore();
@@ -176412,7 +176869,7 @@ index e667eda5a5c2201dfc6ffbbf3663386b50c8ae58..8e2e629b8a9b7a0c15987b300907f1c8
  
      for (auto& dataStore : allWebsiteDataStores()) {
          if (dataStore.sessionID() == sessionID.value())
-@@ -406,14 +469,165 @@ void WebExtensionController::didFailLoadForFrame(WebPageProxyIdentifier pageID,
+@@ -406,14 +473,165 @@ void WebExtensionController::didFailLoadForFrame(WebPageProxyIdentifier pageID,
          context->didFailLoadForFrame(pageID, frameParameters, timestamp);
  }
  
@@ -176579,11 +177036,105 @@ index e667eda5a5c2201dfc6ffbbf3663386b50c8ae58..8e2e629b8a9b7a0c15987b300907f1c8
  RefPtr<WebExtensionContext> WebExtensionController::extensionContext(const WebExtension& extension) const
  {
      for (auto& context : m_extensionContexts) {
-@@ -465,6 +679,50 @@ String WebExtensionController::stateFilePath(const String& uniqueIdentifier) con
+@@ -465,6 +683,141 @@ String WebExtensionController::stateFilePath(const String& uniqueIdentifier) con
      return FileSystem::pathByAppendingComponent(storageDirectory(uniqueIdentifier), WebExtensionContext::stateFileName());
  }
  
 +#if USE(SUMMIT_EXTENSIONS)
++static bool isChromePackageIdentifier(const String& identifier)
++{
++    if (identifier.length() != 32)
++        return false;
++    for (unsigned i = 0; i < identifier.length(); ++i) {
++        if (identifier[i] < 'a' || identifier[i] > 'p')
++            return false;
++    }
++    return true;
++}
++
++std::optional<HashSet<Ref<WebsiteDataStore>>> WebExtensionController::persistentStoresForExtensionMigration() const
++{
++    HashSet<Ref<WebsiteDataStore>> stores;
++    stores.add(m_configuration->defaultWebsiteDataStore());
++    for (auto& store : allWebsiteDataStores()) {
++        if (store.isPersistent())
++            stores.add(store);
++    }
++    if (m_nativeContainers) {
++        for (const auto& identity : m_nativeContainers->identities()) {
++            RefPtr store = m_nativeContainers->dataStore(identity.identifier);
++            if (!store)
++                return std::nullopt;
++            stores.add(store.releaseNonNull());
++        }
++    }
++    return stores;
++}
++
++void WebExtensionController::copyLegacyChromeOriginStorage(const URL& oldURL, const URL& newURL, CompletionHandler<void(bool)>&& completion) const
++{
++    // The registry validates both package URLs before installing their scheme handlers.
++    auto stores = persistentStoresForExtensionMigration();
++    if (!stores) {
++        completion(false);
++        return;
++    }
++    auto copied = Box<bool>::create(true);
++    Ref finished = CallbackAggregator::create([copied, completion = WTF::move(completion)]() mutable { completion(*copied); });
++    for (Ref store : *stores) {
++        protect(store->networkProcess())->sendWithAsyncReply(Messages::NetworkProcess::CopyExtensionOriginStorage(store->sessionID(),
++            WebCore::SecurityOriginData::fromURLWithoutStrictOpaqueness(oldURL), WebCore::SecurityOriginData::fromURLWithoutStrictOpaqueness(newURL)), [copied, finished](bool success) {
++            if (!success)
++                *copied = false;
++        });
++    }
++}
++
++void WebExtensionController::finishLegacyChromeOriginStorage(const URL& oldURL, const URL& newURL, bool committed, CompletionHandler<void()>&& completion) const
++{
++    Ref finished = CallbackAggregator::create(WTF::move(completion));
++    if (auto stores = persistentStoresForExtensionMigration()) {
++        for (Ref store : *stores) {
++            protect(store->networkProcess())->sendWithAsyncReply(Messages::NetworkProcess::FinishExtensionOriginStorageCopy(store->sessionID(),
++                WebCore::SecurityOriginData::fromURLWithoutStrictOpaqueness(oldURL), WebCore::SecurityOriginData::fromURLWithoutStrictOpaqueness(newURL), committed), [finished] { });
++        }
++    }
++}
++
++static bool isLegacyExtensionBaseURL(const URL& url)
++{
++    return url.isValid() && url.protocolIs("webkit-extension"_s) && WTF::UUID::parseVersion4(url.host())
++        && url.string() == makeString("webkit-extension://"_s, url.host(), '/');
++}
++
++std::optional<URL> WebExtensionController::migrationURLForLegacyChromeExtension(const String& identifier, const URL& oldURL) const
++{
++    if (!isChromePackageIdentifier(identifier) || !isLegacyExtensionBaseURL(oldURL) || !m_configuration->storageIsPersistent())
++        return std::nullopt;
++    URL newURL { makeString("chrome-extension://"_s, identifier, '/') };
++    auto inUse = [&](const URL& other) { return protocolHostAndPortAreEqual(other, oldURL) || protocolHostAndPortAreEqual(other, newURL); };
++    for (Ref loaded : m_extensionContexts) {
++        if (inUse(loaded->baseURL()) || inUse(loaded->dynamicBaseURL()))
++            return std::nullopt;
++    }
++    // Disabled extensions still own their data.
++    auto entries = FileSystem::listDirectory(m_configuration->storageDirectory());
++    if (!entries.contains(identifier))
++        return std::nullopt;
++    for (const auto& entry : entries) {
++        if (entry == identifier || entry == "StaleExtensionOriginsCleared"_s)
++            continue;
++        auto path = stateFilePath(entry);
++        if (!FileSystem::fileExists(path))
++            continue;
++        RefPtr state = WebExtensionContext::readStateFromPath(path);
++        if (!state || state->getString("LastSeenBaseURL"_s).isEmpty()
++            || inUse(URL { state->getString("LastSeenBaseURL"_s) }) || inUse(URL { state->getString("MigratedFromExtensionURL"_s) }))
++            return std::nullopt;
++    }
++    return newURL;
++}
++
 +void WebExtensionController::restoreNativeBaseURL(WebExtensionContext& context) const
 +{
 +    if (!m_configuration->storageIsPersistent() || context.uniqueIdentifier().isEmpty())
@@ -176596,10 +177147,7 @@ index e667eda5a5c2201dfc6ffbbf3663386b50c8ae58..8e2e629b8a9b7a0c15987b300907f1c8
 +        // Installed extensions keep their recorded address, which their
 +        // stored data belongs to.
 +        auto& identifier = context.uniqueIdentifier();
-+        bool chromeIdentifier = identifier.length() == 32;
-+        for (unsigned i = 0; chromeIdentifier && i < identifier.length(); ++i)
-+            chromeIdentifier = identifier[i] >= 'a' && identifier[i] <= 'p';
-+        if (chromeIdentifier)
++        if (isChromePackageIdentifier(identifier))
 +            lastSeenBaseURL = URL { makeString("chrome-extension://"_s, identifier, '/') };
 +        else {
 +            // A Firefox package gets Firefox's moz-extension://<uuid>/ (#380),
@@ -176630,8 +177178,38 @@ index e667eda5a5c2201dfc6ffbbf3663386b50c8ae58..8e2e629b8a9b7a0c15987b300907f1c8
  HashSet<String> WebExtensionController::activeExtensionURLs() const
  {
      HashSet<String> origins;
+@@ -476,9 +829,29 @@ HashSet<String> WebExtensionController::activeExtensionURLs() const
+         for (auto& uniqueIdentifier : FileSystem::listDirectory(m_configuration->storageDirectory())) {
+             if (uniqueIdentifier == "StaleExtensionOriginsCleared"_s)
+                 continue;
++#if USE(SUMMIT_EXTENSIONS)
++            RefPtr state = WebExtensionContext::readStateFromPath(stateFilePath(uniqueIdentifier));
++            if (!state)
++                continue;
++            URL lastSeenBaseURL { state->getString("LastSeenBaseURL"_s) };
++            if (!WebExtensionContext::isURLForAnyExtension(lastSeenBaseURL) || lastSeenBaseURL.host().isEmpty())
++                continue;
++            origins.add(lastSeenBaseURL.protocolHostAndPort().convertToASCIILowercase());
++            if (!isChromePackageIdentifier(uniqueIdentifier))
++                continue;
++            // Stale-data cleanup can run while another extension is loading.
++            if (isLegacyExtensionBaseURL(lastSeenBaseURL))
++                origins.add(makeString("chrome-extension://"_s, uniqueIdentifier));
++            else if (lastSeenBaseURL.string() == makeString("chrome-extension://"_s, uniqueIdentifier, '/')) {
++                URL backup { state->getString("MigratedFromExtensionURL"_s) };
++                if (isLegacyExtensionBaseURL(backup))
++                    origins.add(backup.protocolHostAndPort().convertToASCIILowercase());
++            }
++#else
+             URL lastSeenBaseURL;
+             if (WebExtensionContext::readLastBaseURLFromState(stateFilePath(uniqueIdentifier), lastSeenBaseURL))
+                 origins.add(lastSeenBaseURL.protocolHostAndPort().convertToASCIILowercase());
++#endif
+         }
+     }
+ 
 diff --git a/Source/WebKit/UIProcess/Extensions/WebExtensionController.h b/Source/WebKit/UIProcess/Extensions/WebExtensionController.h
-index f5662cdf430b0899ba2a6fcfcf03345447568d84..c4198f672c96b2acf64c39a03dbcbcf1d2fac54e 100644
+index f5662cdf430b0899ba2a6fcfcf03345447568d84..f1e49a9bdc29ed521488c3d3391b74fd1390d953 100644
 --- a/Source/WebKit/UIProcess/Extensions/WebExtensionController.h
 +++ b/Source/WebKit/UIProcess/Extensions/WebExtensionController.h
 @@ -45,6 +45,7 @@
@@ -176690,7 +177268,7 @@ index f5662cdf430b0899ba2a6fcfcf03345447568d84..c4198f672c96b2acf64c39a03dbcbcf1
      WebExtensionControllerParameters parameters(const API::PageConfiguration&, WebProcessProxy& destinationProcess) const;
  
      bool operator==(const WebExtensionController& other) const { return (this == &other); }
-@@ -134,6 +160,14 @@ public:
+@@ -134,6 +160,18 @@ public:
      std::expected<bool, RefPtr<API::Error>> load(WebExtensionContext&);
      std::expected<bool, RefPtr<API::Error>> unload(WebExtensionContext&);
  
@@ -176700,12 +177278,16 @@ index f5662cdf430b0899ba2a6fcfcf03345447568d84..c4198f672c96b2acf64c39a03dbcbcf1
 +    // every start, and a run that ends before that rename leaves the data
 +    // stranded under the previous origin. Call before load().
 +    void restoreNativeBaseURL(WebExtensionContext&) const;
++    std::optional<HashSet<Ref<WebsiteDataStore>>> persistentStoresForExtensionMigration() const;
++    void copyLegacyChromeOriginStorage(const URL& oldURL, const URL& newURL, CompletionHandler<void(bool)>&&) const;
++    void finishLegacyChromeOriginStorage(const URL& oldURL, const URL& newURL, bool committed, CompletionHandler<void()>&&) const;
++    std::optional<URL> migrationURLForLegacyChromeExtension(const String& identifier, const URL& oldURL) const;
 +#endif
 +
      void unloadAll();
  
      void dispatchDidLoad(WebExtensionContext&);
-@@ -162,6 +196,9 @@ public:
+@@ -162,6 +200,9 @@ public:
      WebExtensionSet extensions() const;
  
      void cookiesDidChange(API::HTTPCookieStore&);
@@ -176715,7 +177297,7 @@ index f5662cdf430b0899ba2a6fcfcf03345447568d84..c4198f672c96b2acf64c39a03dbcbcf1
  
      template<typename T>
      void sendToAllProcesses(const T& message, const ObjectIdentifierGenericBase& destinationID);
-@@ -185,11 +222,56 @@ public:
+@@ -185,11 +226,56 @@ public:
  
      void updateWebsitePoliciesForNavigation(API::WebsitePolicies&, API::NavigationAction&);
  
@@ -176772,7 +177354,7 @@ index f5662cdf430b0899ba2a6fcfcf03345447568d84..c4198f672c96b2acf64c39a03dbcbcf1
  
  #if ENABLE(CONTENT_EXTENSIONS)
      void resourceLoadWasBlockedByContentRuleList(WebPageProxyIdentifier, const WebExtensionContentRuleListBlockedLoadInfo&);
-@@ -233,6 +315,9 @@ private:
+@@ -233,6 +319,9 @@ private:
      void didCommitLoadForFrame(WebPageProxyIdentifier, const WebExtensionFrameParameters&, WallTime);
      void didFinishLoadForFrame(WebPageProxyIdentifier, const WebExtensionFrameParameters&, WallTime);
      void didFailLoadForFrame(WebPageProxyIdentifier, const WebExtensionFrameParameters&, WallTime);
@@ -176782,7 +177364,7 @@ index f5662cdf430b0899ba2a6fcfcf03345447568d84..c4198f672c96b2acf64c39a03dbcbcf1
  
      void purgeOldMatchedRules();
  
-@@ -264,17 +349,35 @@ private:
+@@ -264,17 +353,35 @@ private:
          {
              // FIXME: <https://webkit.org/b/267514> Add support for changeInfo.
  
@@ -226137,10 +226719,10 @@ index 0000000000000000000000000000000000000000..790cb1763b562cb3a9465fe1ade786e5
 +} // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/haiku/ExtensionPackageRegistryHaiku.cpp b/Source/WebKit/UIProcess/haiku/ExtensionPackageRegistryHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..4c6dccb77fbff0a7ac6a2ef704860082371e43f6
+index 0000000000000000000000000000000000000000..e0289b85e72803dae5a619bceda9b833c8bd35fe
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/haiku/ExtensionPackageRegistryHaiku.cpp
-@@ -0,0 +1,1335 @@
+@@ -0,0 +1,1408 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +#include "config.h"
 +#include "ExtensionPackageRegistryHaiku.h"
@@ -226164,6 +226746,7 @@ index 0000000000000000000000000000000000000000..4c6dccb77fbff0a7ac6a2ef704860082
 +#include "WebsiteDataFetchOption.h"
 +#include "WebsiteDataRecord.h"
 +#include "WebsiteDataStore.h"
++#include <wtf/CallbackAggregator.h>
 +#include "haiku/WebExtensionCRXHaiku.h"
 +#include "haiku/WebExtensionResourcePathsHaiku.h"
 +#include "haiku/WebExtensionStagingDirectoryHaiku.h"
@@ -226465,6 +227048,11 @@ index 0000000000000000000000000000000000000000..4c6dccb77fbff0a7ac6a2ef704860082
 +
 +void ExtensionPackageRegistryHaiku::load(const String& token, const BWebKitExtensionLoadOptions& options, const BWebKitExtensionInstallation& installation, const BMessenger& target, uint64_t identifier)
 +{
++    loadPrepared(token, options, installation, target, identifier, false);
++}
++
++void ExtensionPackageRegistryHaiku::loadPrepared(const String& token, const BWebKitExtensionLoadOptions& options, const BWebKitExtensionInstallation& installation, const BMessenger& target, uint64_t identifier, bool checkedOrigin)
++{
 +    ASSERT(RunLoop::isMain());
 +    BMessage details;
 +    auto uniqueIdentifier = String::fromUTF8(options.uniqueIdentifier);
@@ -226518,7 +227106,7 @@ index 0000000000000000000000000000000000000000..4c6dccb77fbff0a7ac6a2ef704860082
 +        refuse("The package is signed for a different extension identifier.");
 +        return;
 +    }
-+    if (m_loaded.contains(uniqueIdentifier)
++    if (m_migratingOrigins.contains(uniqueIdentifier) || m_loaded.contains(uniqueIdentifier)
 +        || std::ranges::any_of(m_controller->extensionContexts(), [&](auto& context) { return context->uniqueIdentifier() == uniqueIdentifier; })) {
 +        respond(B_NAME_IN_USE);
 +        return;
@@ -226667,6 +227255,45 @@ index 0000000000000000000000000000000000000000..4c6dccb77fbff0a7ac6a2ef704860082
 +        if (!pattern->matchesAllURLs())
 +            pattern = WebExtensionMatchPattern::getOrCreate(pattern->scheme(), pattern->host(), "/*"_s);
 +        origins.set(pattern.releaseNonNull(), WallTime::infinity());
++    }
++    if (!checkedOrigin && restore && !update && !m_privateBrowsing && !recovery) {
++        URL oldURL;
++        if (WebExtensionContext::readLastBaseURLFromState(statePath, oldURL)) {
++            if (auto newURL = m_controller->migrationURLForLegacyChromeExtension(uniqueIdentifier, oldURL)) {
++                auto fingerprint = extension->nativeResourceFingerprint();
++                m_migratingOrigins.add(uniqueIdentifier, PendingOriginMigration { });
++                m_controller->copyLegacyChromeOriginStorage(oldURL, *newURL,
++                    [registry = shared_from_this(), token, options, installation, target, identifier, uniqueIdentifier, oldURL, newURL = *newURL, statePath, fingerprint](bool copied) {
++                        bool committed = false;
++                        auto pending = registry->m_migratingOrigins.find(uniqueIdentifier);
++                        if (copied && pending != registry->m_migratingOrigins.end() && !pending->value.cancelled
++                            && !registry->m_shutdown && registry->m_prepared.contains(token)
++                            && registry->m_controller->migrationURLForLegacyChromeExtension(uniqueIdentifier, oldURL) == newURL) {
++                            auto state = readWebExtensionStateHaiku(statePath);
++                            if (state && (*state)->getString("LastSeenBaseURL"_s) == oldURL.string()
++                                && (*state)->getString("LastSeenResourceFingerprint"_s) == fingerprint) {
++                                (*state)->setString("MigratedFromExtensionURL"_s, oldURL.string());
++                                (*state)->setString("LastSeenBaseURL"_s, newURL.string());
++                                committed = writeWebExtensionStateHaiku(statePath, state->get()).has_value();
++                                if (!committed)
++                                    RELEASE_LOG_ERROR(Extensions, "Could not save the migrated extension origin");
++                            }
++                        }
++                        registry->m_controller->finishLegacyChromeOriginStorage(oldURL, newURL, committed, [registry, uniqueIdentifier, token, options, installation, target, identifier] {
++                            auto pending = registry->m_migratingOrigins.take(uniqueIdentifier);
++                            if (pending.cancelled) {
++                                BMessage details;
++                                details.AddString("extension_identifier", options.uniqueIdentifier.c_str());
++                                reply(target, B_WEBKIT_EXTENSION_LOADED, identifier, B_CANCELED, &details);
++                            } else
++                                registry->loadPrepared(token, options, installation, target, identifier, true);
++                            for (auto& remove : pending.removals)
++                                remove();
++                        });
++                    });
++                return;
++            }
++        }
 +    }
 +    Ref context = WebExtensionContext::create(extension.copyRef());
 +    context->setUniqueIdentifier(String { uniqueIdentifier });
@@ -226835,6 +227462,11 @@ index 0000000000000000000000000000000000000000..4c6dccb77fbff0a7ac6a2ef704860082
 +    ASSERT(RunLoop::isMain());
 +    BMessage details;
 +    details.AddString("extension_identifier", makeUTF8CString(extensionIdentifier).legacyCStringPointer());
++    if (auto pending = m_migratingOrigins.find(extensionIdentifier); pending != m_migratingOrigins.end()) {
++        pending->value.cancelled = true;
++        reply(target, B_WEBKIT_EXTENSION_UNLOADED, identifier, B_OK, &details);
++        return;
++    }
 +    auto found = extensionIdentifier.isEmpty() ? m_loaded.end() : m_loaded.find(extensionIdentifier);
 +    if (found == m_loaded.end()) {
 +        reply(target, B_WEBKIT_EXTENSION_UNLOADED, identifier, B_NAME_NOT_FOUND, &details);
@@ -227416,12 +228048,17 @@ index 0000000000000000000000000000000000000000..4c6dccb77fbff0a7ac6a2ef704860082
 +        respond(B_BAD_VALUE);
 +        return;
 +    }
++    if (auto pending = m_migratingOrigins.find(identity); pending != m_migratingOrigins.end()) {
++        pending->value.cancelled = true;
++        pending->value.removals.append([this, identity, package, target, identifier] { removeData(identity, package, target, identifier); });
++        return;
++    }
 +    if (m_loaded.contains(identity)
 +        || std::ranges::any_of(m_controller->extensionContexts(), [&](auto& context) { return context->uniqueIdentifier() == identity; })) {
 +        respond(B_BUSY);
 +        return;
 +    }
-+    String directory, origin, host;
++    String directory, origin, host, backupOrigin, backupHost;
 +    if (m_controller->configuration().storageIsPersistent()) {
 +        directory = FileSystem::pathByAppendingComponent(m_controller->configuration().storageDirectory(), identity);
 +        // The origin its pages had: local storage, IndexedDB and the rest are kept under it.
@@ -227430,8 +228067,26 @@ index 0000000000000000000000000000000000000000..4c6dccb77fbff0a7ac6a2ef704860082
 +            && WebExtensionContext::isURLForAnyExtension(baseURL)) {
 +            origin = baseURL.protocolHostAndPort().convertToASCIILowercase();
 +            host = baseURL.host().toString().convertToASCIILowercase();
++            auto state = readWebExtensionStateHaiku(FileSystem::pathByAppendingComponent(directory, WebExtensionContext::stateFileName()));
++            if (state) {
++                URL previous { (*state)->getString("MigratedFromExtensionURL"_s) };
++                if (m_controller->migrationURLForLegacyChromeExtension(identity, previous) == baseURL) {
++                    backupOrigin = previous.protocolHostAndPort().convertToASCIILowercase();
++                    backupHost = previous.host().toString().convertToASCIILowercase();
++                }
++            }
 +        }
 +    }
++    HashSet<Ref<WebsiteDataStore>> stores;
++    if (!backupOrigin.isEmpty()) {
++        auto persistentStores = m_controller->persistentStoresForExtensionMigration();
++        if (!persistentStores) {
++            respond(B_IO_ERROR);
++            return;
++        }
++        stores = WTF::move(*persistentStores);
++    } else
++        stores.add(m_controller->configuration().defaultWebsiteDataStore());
 +    // The files go on the worker once the website data is gone.
 +    auto removeFiles = [queue = m_queue, directory = directory.isolatedCopy(), package = package.isolatedCopy(), respond = WTF::move(respond)]() mutable {
 +        queue->dispatch([directory = WTF::move(directory), package = WTF::move(package), respond = WTF::move(respond)]() mutable {
@@ -227447,41 +228102,41 @@ index 0000000000000000000000000000000000000000..4c6dccb77fbff0a7ac6a2ef704860082
 +        removeFiles();
 +        return;
 +    }
-+    Ref store = m_controller->configuration().defaultWebsiteDataStore();
 +    auto types = webExtensionWebsiteDataTypes();
-+    store->fetchData(types, { WebsiteDataFetchOption::IncludeAllOrigins }, [store, types, origin, host, removeFiles = WTF::move(removeFiles)](Vector<WebsiteDataRecord> records) mutable {
-+        Vector<WebsiteDataRecord> matching;
-+        for (auto& record : records) {
-+            WebsiteDataRecord match;
-+            for (auto& recordOrigin : record.origins) {
-+                if (recordOrigin.toURL().protocolHostAndPort().convertToASCIILowercase() == origin)
-+                    match.origins.add(recordOrigin);
++    Ref finished = CallbackAggregator::create(WTF::move(removeFiles));
++    for (Ref store : stores) {
++        store->fetchData(types, { WebsiteDataFetchOption::IncludeAllOrigins }, [store, types, origin, host, backupOrigin, backupHost, finished](Vector<WebsiteDataRecord> records) mutable {
++            Vector<WebsiteDataRecord> matching;
++            for (auto& record : records) {
++                WebsiteDataRecord match;
++                for (auto& recordOrigin : record.origins) {
++                    auto name = recordOrigin.toURL().protocolHostAndPort().convertToASCIILowercase();
++                    if (name == origin || (!backupOrigin.isEmpty() && name == backupOrigin))
++                        match.origins.add(recordOrigin);
++                }
++                if (!host.isEmpty() && record.cookieHostNames.contains(host))
++                    match.cookieHostNames.add(host);
++                if (!backupHost.isEmpty() && record.cookieHostNames.contains(backupHost))
++                    match.cookieHostNames.add(backupHost);
++                if (match.origins.isEmpty() && match.cookieHostNames.isEmpty())
++                    continue;
++                match.types = record.types;
++                matching.append(WTF::move(match));
 +            }
-+            if (!host.isEmpty() && record.cookieHostNames.contains(host))
-+                match.cookieHostNames.add(host);
-+            if (match.origins.isEmpty() && match.cookieHostNames.isEmpty())
-+                continue;
-+            match.types = record.types;
-+            matching.append(WTF::move(match));
-+        }
-+        if (matching.isEmpty()) {
-+            removeFiles();
-+            return;
-+        }
-+        store->removeData(types, matching, [removeFiles = WTF::move(removeFiles)]() mutable {
-+            removeFiles();
++            if (!matching.isEmpty())
++                store->removeData(types, matching, [finished] { });
 +        });
-+    });
++    }
 +}
 +
 +} // namespace WebKit
 +#endif
 diff --git a/Source/WebKit/UIProcess/haiku/ExtensionPackageRegistryHaiku.h b/Source/WebKit/UIProcess/haiku/ExtensionPackageRegistryHaiku.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..416c90ddab94ef7f22a45b608a9ffaa7659614d8
+index 0000000000000000000000000000000000000000..4cada2c1502e8bcd738c1e8bfa342b9fddc71f0a
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/haiku/ExtensionPackageRegistryHaiku.h
-@@ -0,0 +1,91 @@
+@@ -0,0 +1,97 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +#pragma once
 +
@@ -227555,6 +228210,12 @@ index 0000000000000000000000000000000000000000..416c90ddab94ef7f22a45b608a9ffaa7
 +    ExtensionPackageRegistryHaiku(Ref<WebExtensionController>&&, bool privateBrowsing);
 +    void complete(uint64_t, uint64_t operation, std::expected<WebExtensionPackageSnapshotHaiku, WebExtensionPackageErrorHaiku>&&, WebExtensionXPISignatureHaiku&&);
 +    static status_t reply(const BMessenger&, uint32 what, uint64_t, status_t, BMessage* = nullptr);
++    void loadPrepared(const String& token, const BWebKitExtensionLoadOptions&, const BWebKitExtensionInstallation&, const BMessenger&, uint64_t identifier, bool checkedOrigin);
++    struct PendingOriginMigration {
++        bool cancelled { false };
++        Vector<Function<void()>> removals;
++    };
++    HashMap<String, PendingOriginMigration> m_migratingOrigins;
 +    void actionsDidChange();
 +    Ref<WebExtensionController> m_controller;
 +    const bool m_privateBrowsing;
