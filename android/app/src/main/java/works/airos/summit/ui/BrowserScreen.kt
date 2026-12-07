@@ -516,7 +516,7 @@ private fun AddressField(browser: Browser, tab: Tab?, modifier: Modifier, onFocu
           when {
             browser.privateLocked && tab?.private == true -> "Private tab"
             url.isEmpty() || url == "about:blank" -> "Search or enter address"
-            url.startsWith("webkit-extension:") -> tab?.title.orEmpty().ifEmpty { "Extension" }
+            SummitCore.isExtensionPageURL(url) -> tab?.title.orEmpty().ifEmpty { "Extension" }
             else -> SummitCore.shortAddress(url).substringBefore('/')
           },
           maxLines = 1,

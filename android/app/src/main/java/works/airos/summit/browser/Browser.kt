@@ -59,7 +59,6 @@ class Browser private constructor(private val appContext: Context) {
     const val TOR_PAGE = "summit:tor"
     /** Tor tabs search with DuckDuckGo's onion service, as Brave's and air/OS's do (core tor::kTorSearchPrefix). */
     private const val TOR_SEARCH = "https://duckduckgogg42xjoc72x3sjasowoarfbgcmvfimaftt6twagswzczad.onion/?q="
-    private const val EXTENSION_SCHEME = "webkit-extension:"
     private const val NEW_PAGE_GRACE_MS = 30_000L
     private const val TAG = "Summit"
     const val BACKGROUND_DISCARD_MS = 5 * 60 * 1000L
@@ -438,7 +437,7 @@ class Browser private constructor(private val appContext: Context) {
     var page = target.page
     // Pages made for an extension show only its pages, and only they can: going
     // between the two takes a new page (as air/OS's separate extension views).
-    if (page != null && (target.extensionPage || url.startsWith(EXTENSION_SCHEME))) {
+    if (page != null && (target.extensionPage || SummitCore.isExtensionPageURL(url))) {
       if (view?.page === page) view?.setPage(null)
       destroyPage(target, keepState = false)
       page = null
