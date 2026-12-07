@@ -180,6 +180,9 @@ record says more):
 - `windows.update({drawAttention: true})` marks an inactive window in its
   title. Focusing the window or passing `false` clears the mark and retains
   the extension’s `titlePreface`. GNOME and KDE show the same indicator.
+- A service worker can call `windows.create()` with `setSelfAsOpener` omitted
+  or set to `false`. Passing `true` rejects the request because a worker has no
+  DOM window. Windows created by extension documents still have a null opener.
 - **Theme:** `theme.update`, `reset` and static themes are kept and reported
   by `theme.getCurrent`, but Summit's windows keep the system's colours.
 - **Options pages** open inside the Extensions window unless the manifest

@@ -263408,10 +263408,10 @@ index 0000000000000000000000000000000000000000..ce229b0b045e5a18cd87a9b662b73c74
 +#endif
 diff --git a/Source/WebKit/WebProcess/Extensions/API/WebExtensionAPIWindows.cpp b/Source/WebKit/WebProcess/Extensions/API/WebExtensionAPIWindows.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..a99fc4ca588abda9f69df39a27613755a9084e91
+index 0000000000000000000000000000000000000000..5c9594668d54a104b9d9014e54f7e72fa08e0d43
 --- /dev/null
 +++ b/Source/WebKit/WebProcess/Extensions/API/WebExtensionAPIWindows.cpp
-@@ -0,0 +1,255 @@
+@@ -0,0 +1,269 @@
 +/*
 + * Copyright (C) 2023 Apple Inc. All rights reserved.
 + *
@@ -263449,7 +263449,10 @@ index 0000000000000000000000000000000000000000..a99fc4ca588abda9f69df39a27613755
 +#include "WebExtensionTabCommandParser.h"
 +#include "WebExtensionUtilities.h"
 +#include "WebExtensionWindowQueryParser.h"
++#include "WebFrame.h"
++#include "WebPage.h"
 +#include "WebProcess.h"
++#include <WebCore/Page.h>
 +namespace WebKit {
 +static void callWithWindow(WebExtensionCallbackHandler& callback, std::expected<WebExtensionWindowParameters, WebExtensionError>&& result)
 +{
@@ -263543,6 +263546,17 @@ index 0000000000000000000000000000000000000000..a99fc4ca588abda9f69df39a27613755
 +    if (!parameters) {
 +        exception = parameters.error();
 +        return;
++    }
++    // A service worker has a backing WebPage for extension events, but no
++    // DOM window to be the opener. Reject before the host creates a window.
++    RefPtr options = info ? info->asObject() : nullptr;
++    if (options && options->getBoolean("setSelfAsOpener"_s).value_or(false)) {
++        RefPtr frame = WebFrame::frameForContext(callback->globalContext());
++        RefPtr page = frame && frame->page() ? frame->page()->corePage() : nullptr;
++        if (!page || page->isServiceWorkerPage()) {
++            callback->reportError("windows.create(): setSelfAsOpener requires a calling window"_s);
++            return;
++        }
 +    }
 +    WebProcess::singleton().sendWithAsyncReply(Messages::WebExtensionContext::WindowsCreate(WTF::move(*parameters)),
 +        [protectedThis = Ref { *this }, callback = WTF::move(callback)](std::expected<std::optional<WebExtensionWindowParameters>, WebExtensionError>&& result) {
