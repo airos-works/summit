@@ -35,6 +35,7 @@ public:
     bool showColorChooser(summit::desktop::Tab&, WebKitColorChooserRequest*) override;
     bool authenticate(summit::desktop::Tab&, WebKitAuthenticationRequest*) override;
     void focusAddressField() override;
+    bool windowIsActive() const override;
     void extensionsChanged() override;
     void extensionActionsChanged() override;
     void extensionStatus(const std::string&) override;

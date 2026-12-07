@@ -1127,7 +1127,7 @@ std::vector<WindowEntry> sWindowList;
 std::atomic<int32> sOpenWindows { 0 };
 }
 int32 BrowserWindow::CountOpenWindows() { return sOpenWindows.load(); }
-void BrowserWindow::FocusAnotherWindow()
+bool BrowserWindow::FocusAnotherWindow()
 {
     // The newest other browser window (the list has no stacking order).
     BMessenger other;
@@ -1136,7 +1136,7 @@ void BrowserWindow::FocusAnotherWindow()
         for (auto entry = sWindowList.rbegin(); entry != sWindowList.rend(); ++entry)
             if (entry->key != fKey && entry->window.IsValid()) { other = entry->window; break; }
     }
-    if (other.IsValid()) other.SendMessage(kActivateWindow);
+    return other.IsValid() && other.SendMessage(kActivateWindow) == B_OK;
 }
 void BrowserWindow::SetAddressMobile(bool mobile) { static_cast<AddressControl*>(fAddress)->SetMobile(mobile); }
 #if SUMMIT_MODERN_WEBKIT
@@ -4481,6 +4481,10 @@ void BrowserWindow::WindowActivated(bool active)
     SyncBrowserWindow();
     if (!active) HideSuggestions();
     if (active) {
+        if (fWindowAttention) {
+            fWindowAttention = false;
+            RefreshChrome();
+        }
         fActivatedAt = system_time();
         AnnouncePointer();
         // The application sends new tabs and extension requests to the front window.
@@ -4633,7 +4637,7 @@ void BrowserWindow::RefreshChrome()
         const std::string& shown = tab->ShownTitle();
         const std::string title = fLocked ? std::string(fTor ? "Summit Private Browsing with Tor (locked)" : "Summit Private Browsing (locked)") :
 #if SUMMIT_MODERN_WEBKIT
-            fTitlePreface + // Firefox's windows.update({titlePreface}).
+            (fWindowAttention ? "● " : "") + fTitlePreface + // Firefox's windows.update({titlePreface}).
 #endif
             (!fWebApp.empty() ? (shown.empty() || shown == fWebAppName ? fWebAppName
             : shown + " — " + fWebAppName) : shown + (fTor ? " — Summit Private Browsing with Tor" : fPrivate ? " — Summit Private Browsing" : fAutomated ? " — Summit (Automated)" : " — Summit")

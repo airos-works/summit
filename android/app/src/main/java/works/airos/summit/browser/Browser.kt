@@ -133,6 +133,7 @@ class Browser private constructor(private val appContext: Context) {
    */
   var pageUncovered = false
   private var host: Activity? = null
+  private var taskBeforeAttention: ActivityManager.TaskDescription? = null
   private var normalContext: WebContext? = null
   private var privateContext: WebContext? = null
   private var torContext: WebContext? = null
@@ -188,8 +189,32 @@ class Browser private constructor(private val appContext: Context) {
     return v
   }
 
+  /** Mark Summit in Android's recent tasks until its window receives focus. */
+  fun setWindowAttention(requested: Boolean) {
+    val activity = host ?: return
+    val attention = requested && !activity.hasWindowFocus()
+    if (!attention) {
+      taskBeforeAttention?.let(activity::setTaskDescription)
+      taskBeforeAttention = null
+      return
+    }
+    if (taskBeforeAttention != null) return
+    val manager = activity.getSystemService(ActivityManager::class.java)
+    val original = manager.appTasks.mapNotNull { it.taskInfo }.firstOrNull { it.taskId == activity.taskId }?.taskDescription ?: return
+    val label = original.label ?: activity.applicationInfo.loadLabel(activity.packageManager)
+    taskBeforeAttention = original
+    activity.setTaskDescription(ActivityManager.TaskDescription.Builder()
+      .setLabel("● $label")
+      .setPrimaryColor(original.primaryColor)
+      .setBackgroundColor(original.backgroundColor)
+      .setStatusBarColor(original.statusBarColor)
+      .setNavigationBarColor(original.navigationBarColor)
+      .build())
+  }
+
   fun detach(activity: Activity) {
     if (host !== activity) return
+    setWindowAttention(false)
     view?.setPage(null)
     view?.destroy()
     view = null

@@ -163,14 +163,13 @@ void BrowserWindow::ExtensionTabsCommand(const BMessage& message, uint64 identif
         answer(nullptr);
         return;
     }
-    if (method == "titlePreface") {
-        fTitlePreface = arguments.value("value", std::string());
+    if (method == "titlePreface" || method == "windowAttention" || method == "unfocus") {
+        const bool movingFocus = method == "unfocus" && IsActive() && FocusAnotherWindow();
+        if (arguments.contains("value"))
+            fTitlePreface = arguments.value("value", std::string());
+        if (arguments.contains("drawAttention"))
+            fWindowAttention = arguments.value("drawAttention", false) && (movingFocus || !IsActive());
         RefreshChrome();
-        answer(nullptr);
-        return;
-    }
-    if (method == "unfocus") {
-        if (IsActive()) FocusAnotherWindow();
         answer(nullptr);
         return;
     }

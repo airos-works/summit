@@ -593,9 +593,14 @@ void BrowserWindow::updateToolbar()
     if (m_model && m_model->isPrivate())
         title += QStringLiteral(" — Private");
     if (m_model)
-        title = qt(m_model->titlePreface()) + title;
+        title = qt(m_model->windowTitlePrefix()) + title;
     setWindowTitle(title);
     updateShield();
+}
+
+bool BrowserWindow::windowIsActive() const
+{
+    return isActiveWindow();
 }
 
 void BrowserWindow::updateAddress(bool force)

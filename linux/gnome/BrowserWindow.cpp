@@ -693,8 +693,13 @@ void BrowserWindow::updateToolbar()
     if (fModel && fModel->isPrivate())
         title += " — Private";
     if (fModel)
-        title = fModel->titlePreface() + title;
+        title = fModel->windowTitlePrefix() + title;
     gtk_window_set_title(GTK_WINDOW(fWindow), title.c_str());
+}
+
+bool BrowserWindow::windowIsActive() const
+{
+    return gtk_window_is_active(GTK_WINDOW(fWindow));
 }
 
 void BrowserWindow::updateAddress(bool force)

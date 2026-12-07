@@ -1742,6 +1742,10 @@ class Extensions(private val context: Context, private val browser: Browser) {
       "sessionValue" -> ok()
       // One window, whose title Android shows nowhere.
       "titlePreface" -> ok()
+      "windowAttention" -> {
+        browser.setWindowAttention(arguments.optBoolean("drawAttention"))
+        ok()
+      }
       "unfocus" -> refuse("Summit for Android has one window.")
       "hide", "show" -> refuse("Summit for Android cannot hide tabs.")
       "print", "printPreview", "saveAsPDF" -> refuse("Summit for Android cannot print pages yet.")

@@ -1051,7 +1051,7 @@ private:
     // Whether the window is maximized (its frame fills the screen).
     bool IsMaximized() const;
     // Gives the focus to another browser window (windows.update({focused: false})).
-    void FocusAnotherWindow();
+    bool FocusAnotherWindow();
     // The strip's index of a tab (hidden tabs are not in it) to fTabs' index,
     // the tab with id left out (it is being moved).
     size_t TabIndexForStrip(size_t stripIndex, int64 id) const;
@@ -1196,6 +1196,7 @@ private:
     // the file was chosen).
     std::string fTitlePreface, fWindowSessionValues, fReportedWindowState;
     bool fOpenDiscarded = false;
+    bool fWindowAttention = false;
     std::string fDiscardedTitle;
     uint64 fPDFCommand = 0, fPDFCommandRequest = 0;
     bool fPDFCommandChosen = false, fPDFCommandReplaces = false;

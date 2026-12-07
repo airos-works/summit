@@ -177,6 +177,9 @@ record says more):
   with a single-file `default_icon`. Home opened the extension's packaged
   `chrome_settings_overrides.homepage` in the current tab's position. After
   disabling the extension, Home returned to the start page.
+- `windows.update({drawAttention: true})` marks an inactive window in its
+  title. Focusing the window or passing `false` clears the mark and retains
+  the extension’s `titlePreface`. GNOME and KDE show the same indicator.
 - **Theme:** `theme.update`, `reset` and static themes are kept and reported
   by `theme.getCurrent`, but Summit's windows keep the system's colours.
 - **Options pages** open inside the Extensions window unless the manifest
@@ -273,6 +276,9 @@ extension's redirect URL. For a completed download with no installed viewer,
   `runtime.getPlatformInfo().os` "android", `gecko_android` shown on install.
 - **Refused:** reader mode (no Reader view), sidebars, tab groups, developer
   tools, containers.
+- `windows.update({drawAttention: true})` marks Summit in Android’s recent
+  tasks while its window is inactive. Returning to Summit restores the
+  original task label and colours.
 - Embedded options open inside the Android Extensions screen. Back returns
   to the list of installed extensions. On the emulator an MV2
   options page used border-box sizing and disabled body text selection by

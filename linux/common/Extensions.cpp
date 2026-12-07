@@ -3166,23 +3166,25 @@ void Extensions::tabsCommand(const json& fields, Respond respond)
         respond("B_OK", "null", { });
         return;
     }
-    if (method == "titlePreface") {
+    if (method == "titlePreface" || method == "windowAttention" || method == "unfocus") {
         if (!window) {
             respond("B_ENTRY_NOT_FOUND", { }, "No such window.");
             return;
         }
-        window->setTitlePreface(OptionString(arguments, "value"));
-        respond("B_OK", "null", { });
-        return;
-    }
-    if (method == "unfocus") {
-        // windows.update({focused: false}): another window takes the focus.
-        for (auto& other : fBrowser.windows()) {
-            if (other.get() != window && other->delegate()) {
-                other->delegate()->presentWindow();
-                break;
+        bool movingFocus = false;
+        if (method == "unfocus") {
+            for (auto& other : fBrowser.windows()) {
+                if (other.get() != window && other->delegate()) {
+                    other->delegate()->presentWindow();
+                    movingFocus = true;
+                    break;
+                }
             }
         }
+        if (arguments.contains("value"))
+            window->setTitlePreface(OptionString(arguments, "value"));
+        if (arguments.contains("drawAttention"))
+            window->setAttention(arguments.value("drawAttention", false), movingFocus);
         respond("B_OK", "null", { });
         return;
     }

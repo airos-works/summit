@@ -276,6 +276,16 @@ void Window::setState(const std::string& state)
     fBrowser->tabsChanged();
 }
 
+void Window::setAttention(bool requested, bool movingFocus)
+{
+    const bool attention = requested && fDelegate && (movingFocus || !fDelegate->windowIsActive());
+    if (attention == fAttention)
+        return;
+    fAttention = attention;
+    if (fDelegate)
+        fDelegate->windowChromeChanged();
+}
+
 void Window::setTitlePreface(const std::string& preface)
 {
     if (preface == fTitlePreface)
@@ -636,6 +646,7 @@ Window& Browser::newWindow(bool isPrivate, WindowDelegate* delegate)
 
 void Browser::windowFocused(Window& window)
 {
+    window.setAttention(false);
     if (fFocused == &window)
         return;
     fFocused = &window;

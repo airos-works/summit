@@ -81,6 +81,11 @@ class MainActivity : ComponentActivity() {
     return if (x >= 0 && y >= 0 && x < page.width && y < page.height) page else null
   }
 
+  override fun onWindowFocusChanged(hasFocus: Boolean) {
+    super.onWindowFocusChanged(hasFocus)
+    if (hasFocus && ::browser.isInitialized) browser.setWindowAttention(false)
+  }
+
   override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
     if (::browser.isInitialized) browser.extensions.noteUserActivity()
     return super.dispatchKeyEvent(event)

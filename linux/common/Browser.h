@@ -197,6 +197,7 @@ public:
     virtual bool authenticate(Tab&, WebKitAuthenticationRequest*) = 0;
     // The address field should take the keyboard (a new empty tab).
     virtual void focusAddressField() = 0;
+    virtual bool windowIsActive() const = 0;
 
     // Extensions (Extensions.h). The installed extensions changed (added,
     // loaded, removed); the actions of this window's shown tab changed.
@@ -266,8 +267,9 @@ public:
     const std::string& state() const { return fState; }
     void setState(const std::string&);
     // Text put before the window's title (Firefox's titlePreface).
-    const std::string& titlePreface() const { return fTitlePreface; }
     void setTitlePreface(const std::string&);
+    std::string windowTitlePrefix() const { return (fAttention ? "● " : "") + fTitlePreface; }
+    void setAttention(bool requested, bool movingFocus = false);
     // What extensions were last told of type and state.
     std::string fReportedProperties;
 
@@ -282,6 +284,7 @@ private:
     std::vector<std::unique_ptr<Tab>> fTabs;
     Tab* fSelected = nullptr;
     bool fClosing = false;
+    bool fAttention = false;
     // The tab close() is taking out of the interface: GNOME's tab view asks
     // to close it again from inside that, which must not close it twice.
     Tab* fRemoving = nullptr;

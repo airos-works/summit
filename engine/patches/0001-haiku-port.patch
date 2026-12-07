@@ -192500,10 +192500,10 @@ index 0000000000000000000000000000000000000000..d713e6fe208c8fe5c6686d9971e932f3
 +#endif // ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
 diff --git a/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextAPITabCommandsHaiku.cpp b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextAPITabCommandsHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..606b3e96a62f6fc978cf5c7a485438896c1d93b8
+index 0000000000000000000000000000000000000000..b119649dd3acc721e4f1a42b19676fa93bbfd080
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextAPITabCommandsHaiku.cpp
-@@ -0,0 +1,987 @@
+@@ -0,0 +1,980 @@
 +/*
 + * Copyright (C) 2023-2024 Apple Inc. All rights reserved.
 + *
@@ -193403,45 +193403,38 @@ index 0000000000000000000000000000000000000000..606b3e96a62f6fc978cf5c7a48543889
 +    };
 +
 +    auto updateFocus = [this, protectedThis = Ref { *this }](WebExtensionWindow& window, const WebExtensionWindowParameters& updateParameters, CompletionHandler<void(std::expected<void, WebExtensionError>&&)>&& stepCompletionHandler) {
-+        // Firefox's titlePreface, then the focus. focused: false gives the
-+        // focus to another window, as in Chrome. drawAttention has nothing
-+        // to ask of Haiku's windows; it is accepted.
-+        auto focus = [this, protectedThis, window = Ref { window }, focused = updateParameters.focused, stepCompletionHandler = WTF::move(stepCompletionHandler)](std::expected<String, WebExtensionError>&& result) mutable {
-+            if (!result) {
-+                stepCompletionHandler(makeUnexpected(result.error()));
++        const bool unfocus = updateParameters.focused && !*updateParameters.focused && window.isFocused();
++        auto updateTitle = [this, protectedThis, window = Ref { window }, titlePreface = updateParameters.titlePreface, attention = updateParameters.drawAttention, unfocus, stepCompletionHandler = WTF::move(stepCompletionHandler)](std::expected<void, WebExtensionError>&& result) mutable {
++            if (!result || (!titlePreface && !attention && !unfocus)) {
++                stepCompletionHandler(WTF::move(result));
 +                return;
 +            }
-+            if (!focused) {
-+                stepCompletionHandler({ });
-+                return;
++
++            Ref arguments = JSON::Object::create();
++            if (titlePreface) {
++                arguments->setString("value"_s, *titlePreface);
++                RefPtr controller = this->extensionController();
++                auto registry = controller ? controller->nativeBrowserTabs() : nullptr;
++                if (auto native = registry ? registry->window(window->nativeWindowIdentifier()) : std::nullopt)
++                    registry->windowExtras(native->messenger).titlePreface = *titlePreface;
 +            }
-+            if (*focused) {
-+                window->focus(WTF::move(stepCompletionHandler));
-+                return;
-+            }
-+            if (!window->isFocused()) {
-+                stepCompletionHandler({ });
-+                return;
-+            }
-+            sendTabsBrowserCommandHaiku(*this, "unfocus"_s, JSON::Object::create(), { }, window.ptr(), apiName, [stepCompletionHandler = WTF::move(stepCompletionHandler)](std::expected<String, WebExtensionError>&& result) mutable {
-+                if (!result) {
++            if (attention)
++                arguments->setBoolean("drawAttention"_s, *attention);
++            // The native focus change is asynchronous. Let the host request
++            // attention with the handoff so an active window can be marked.
++            auto method = unfocus ? "unfocus"_s : attention ? "windowAttention"_s : "titlePreface"_s;
++            sendTabsBrowserCommandHaiku(*this, method, WTF::move(arguments), { }, window.ptr(), apiName, [stepCompletionHandler = WTF::move(stepCompletionHandler)](std::expected<String, WebExtensionError>&& result) mutable {
++                if (!result)
 +                    stepCompletionHandler(makeUnexpected(result.error()));
-+                    return;
-+                }
-+                stepCompletionHandler({ });
++                else
++                    stepCompletionHandler({ });
 +            });
 +        };
-+        if (!updateParameters.titlePreface) {
-+            focus(String { });
-+            return;
-+        }
-+        Ref arguments = JSON::Object::create();
-+        arguments->setString("value"_s, *updateParameters.titlePreface);
-+        RefPtr controller = this->extensionController();
-+        auto registry = controller ? controller->nativeBrowserTabs() : nullptr;
-+        if (auto native = registry ? registry->window(window.nativeWindowIdentifier()) : std::nullopt)
-+            registry->windowExtras(native->messenger).titlePreface = *updateParameters.titlePreface;
-+        sendTabsBrowserCommandHaiku(*this, "titlePreface"_s, WTF::move(arguments), { }, &window, apiName, WTF::move(focus));
++
++        if (updateParameters.focused.value_or(false))
++            window.focus(WTF::move(updateTitle));
++        else
++            updateTitle({ });
 +    };
 +
 +    updateState(*window, updateParameters, [window = Ref { *window }, updateParameters, updateFocus = WTF::move(updateFocus), completionHandler = WTF::move(completionHandler)](std::expected<void, WebExtensionError>&& stateResult) mutable {
