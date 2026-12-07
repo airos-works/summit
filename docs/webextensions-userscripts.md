@@ -156,15 +156,14 @@ install it from the store (or its CRX).
 
 ## Firefox Manifest V2 registrations
 
-After the user turns on **Allow user scripts**, a Firefox package with an empty
-`user_scripts` object can call
+After the user turns on **Allow user scripts**, a Firefox package that declares
+`user_scripts` can call
 `browser.userScripts.register(options)`. Each registration has its own globals
 and requires a host grant covering its match patterns. The returned handle
 has an `unregister()` method. Closing or navigating the document that
 registered the script ends its registration. Turning off **Allow user scripts**
 removes the extension’s legacy registrations, including those that would run
-in subsequently opened tabs. Support for packaged
-`api_script` hooks is still pending. [Firefox registration reference](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/API/userScripts_legacy/register)
+in subsequently opened tabs. [Firefox registration reference](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/API/userScripts_legacy/register)
 
 The fixture in `tests/fixtures/extensions/legacy-user-scripts` matches
 `/fixture*` on a loopback HTTP server. Open the extension’s `owner.html` page.
@@ -172,3 +171,28 @@ Once its title reads “Registered”, load a matching document. Its root
 element’s `data-owner` value should be `1/undefined/undefined`. Close the
 owning extension page and reload the matching document. The attribute should
 be absent.
+
+A package can declare an `api_script` under `user_scripts`. Summit loads it
+once per matching document in the extension’s content-script world. Its
+`browser.userScripts.onBeforeScript` listener runs before each registered
+script and can define functions or values in that script’s isolated globals.
+The listener receives the registration’s JSON-compatible metadata. Omitting
+`scriptMetadata` gives the listener `null`.
+
+To try the hook, install `tests/fixtures/extensions/legacy-user-script-hook`,
+grant loopback site access and enable **Allow user scripts**. Call
+`registerFixture()` in the extension background page, then open `/fixture`
+on the loopback HTTP server. The root element’s `data-fixture-label` should
+read `fixture-page/2/api/3/undefined/undefined`. The first four fields
+exercise a string, an exported object and an asynchronous result. The last
+two check which globals the user script can see.
+
+The same fixture includes a zero-byte JavaScript file. In its background
+page, `checkPackagedScripts()` returns `true` for the empty file with nested
+JSON metadata and `false` for a missing file or a nested Date.
+
+An API method can accept a user-script function as a direct argument. Pass
+primitives or explicitly exported values when invoking that callback. It can
+return a value or a promise. In the hook fixture, call
+`registerCallbackFixture()` and open `/callback`. Its root element gets
+`data-callback-result="8"` after the callback resolves.

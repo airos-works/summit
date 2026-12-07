@@ -13764,6 +13764,61 @@ index c4793687ab376298ecbab3c6e63721da469f70c3..a29db149ea87952d7d26e39954a82c00
              RefPtr document = pendingActivity->object().document();
              if (result.hasException()) {
                  pendingActivity->object().m_error = result.releaseException();
+diff --git a/Source/WebCore/Modules/fetch/FetchLoader.cpp b/Source/WebCore/Modules/fetch/FetchLoader.cpp
+index dc9ff6717bcd4a4b9d91b1dd36968b948545ebe7..49d3d25e247ce98549893683c219147f1dae955e 100644
+--- a/Source/WebCore/Modules/fetch/FetchLoader.cpp
++++ b/Source/WebCore/Modules/fetch/FetchLoader.cpp
+@@ -103,6 +103,14 @@ void FetchLoader::start(ScriptExecutionContext& context, const FetchRequest& req
+     options.priority = request.priority();
+     options.shouldEnableContentExtensionsCheck = request.shouldEnableContentExtensionsCheck() ? ShouldEnableContentExtensionsCheck::Yes : ShouldEnableContentExtensionsCheck::No;
+ 
++#if USE(SUMMIT)
++    if (auto world = request.extensionPackageWorld()) {
++        options.extensionPackageWorld = world;
++        options.cachingPolicy = CachingPolicy::DisallowCaching;
++        options.cache = FetchOptions::Cache::NoStore;
++        options.serviceWorkersMode = ServiceWorkersMode::None;
++    }
++#endif
+     ResourceRequest fetchRequest = request.resourceRequest();
+ 
+     ASSERT(context.contentSecurityPolicy());
+diff --git a/Source/WebCore/Modules/fetch/FetchRequest.h b/Source/WebCore/Modules/fetch/FetchRequest.h
+index 1668c44e6e2132a3e3e90e29d31579e0edb94c14..9b7272f09ccf7846d31584aa9f5f466f2801d29a 100644
+--- a/Source/WebCore/Modules/fetch/FetchRequest.h
++++ b/Source/WebCore/Modules/fetch/FetchRequest.h
+@@ -29,6 +29,10 @@
+ 
+ #pragma once
+ 
++#if USE(SUMMIT)
++#include <WebCore/ProcessQualified.h>
++#endif
++
+ #include "AbortSignal.h"
+ #include "FetchBodyOwner.h"
+ #include "FetchIdentifier.h"
+@@ -85,6 +89,10 @@ public:
+     const String& internalRequestReferrer() const LIFETIME_BOUND { return m_referrer; }
+     const URL& url() const LIFETIME_BOUND { return m_request.url(); }
+ 
++#if USE(SUMMIT)
++    void setExtensionPackageWorld(std::optional<WebCore::ProcessQualified<uint64_t>> world) { m_extensionPackageWorld = world; }
++    std::optional<WebCore::ProcessQualified<uint64_t>> extensionPackageWorld() const { return m_extensionPackageWorld; }
++#endif
+     ResourceRequest resourceRequest() const;
+     std::optional<FetchIdentifier> navigationPreloadIdentifier() const { return m_navigationPreloadIdentifier.asOptional(); }
+     void setNavigationPreloadIdentifier(std::optional<FetchIdentifier> identifier) { m_navigationPreloadIdentifier = identifier; }
+@@ -110,6 +118,9 @@ private:
+     void stop() final;
+     void cancel() final;
+ 
++#if USE(SUMMIT)
++    std::optional<WebCore::ProcessQualified<uint64_t>> m_extensionPackageWorld;
++#endif
+     ResourceRequest m_request;
+     URLKeepingBlobAlive m_requestURL;
+     FetchOptions m_options;
 diff --git a/Source/WebCore/Modules/fetch/LocalNetworkAccess.h b/Source/WebCore/Modules/fetch/LocalNetworkAccess.h
 index c2c83063476585b2eaa21c01d86ab149169a30a0..0c0ff6dad4b819bb7181e304b4ce4438f58767ad 100644
 --- a/Source/WebCore/Modules/fetch/LocalNetworkAccess.h
@@ -13779,6 +13834,49 @@ index c2c83063476585b2eaa21c01d86ab149169a30a0..0c0ff6dad4b819bb7181e304b4ce4438
      return true;
  #else
      return false;
+diff --git a/Source/WebCore/Modules/fetch/WindowOrWorkerGlobalScopeFetch.cpp b/Source/WebCore/Modules/fetch/WindowOrWorkerGlobalScopeFetch.cpp
+index 49850a576bd834ff8753cde3d9eb04e75d92b5c4..095de15cafc1f8eb1b268ddd18fbfb233b9eec2a 100644
+--- a/Source/WebCore/Modules/fetch/WindowOrWorkerGlobalScopeFetch.cpp
++++ b/Source/WebCore/Modules/fetch/WindowOrWorkerGlobalScopeFetch.cpp
+@@ -48,6 +48,10 @@
+ #include "JSValueInWrappedObjectInlines.h"
+ #include "LocalDOMWindow.h"
+ #include "LocalFrame.h"
++#if USE(SUMMIT)
++#include "FrameDestructionObserverInlines.h"
++#include "LocalFrameLoaderClient.h"
++#endif
+ #include "OriginAccessPatterns.h"
+ #include "QuotaExceededError.h"
+ #include "ResourceLoaderOptions.h"
+@@ -66,8 +70,13 @@ namespace WebCore {
+ using FetchResponsePromise = DOMPromiseDeferred<IDLInterface<FetchResponse>>;
+ 
+ // https://fetch.spec.whatwg.org/#dom-global-fetch
+-static void doFetch(ScriptExecutionContext& scope, FetchRequest::Info&& input, FetchRequest::Init&& init, FetchResponsePromise&& promise)
++static void doFetch(ScriptExecutionContext& scope, FetchRequest::Info&& input, FetchRequest::Init&& init, Ref<DeferredPromise>&& deferred)
+ {
++#if USE(SUMMIT)
++    auto* global = deferred->globalObject();
++    RefPtr<DOMWrapperWorld> world = global && !global->world().isNormal() ? &global->world() : nullptr;
++#endif
++    FetchResponsePromise promise { WTF::move(deferred) };
+     auto requestOrException = FetchRequest::create(scope, WTF::move(input), WTF::move(init));
+     if (requestOrException.hasException()) {
+         promise.reject(requestOrException.releaseException());
+@@ -75,6 +84,12 @@ static void doFetch(ScriptExecutionContext& scope, FetchRequest::Info&& input, F
+     }
+ 
+     auto request = requestOrException.releaseReturnValue();
++#if USE(SUMMIT)
++    if (world) {
++        if (auto* document = dynamicDowncast<Document>(scope); document && document->frame())
++            request->setExtensionPackageWorld(document->frame()->loader().client().extensionWorldForPackageResource(*world, request->url()));
++    }
++#endif
+     if (request->signal().aborted()) {
+         auto reason = request->signal().reason().getValue();
+         if (reason.isUndefined())
 diff --git a/Source/WebCore/Modules/identity/CredentialRequestCoordinator.cpp b/Source/WebCore/Modules/identity/CredentialRequestCoordinator.cpp
 index 54df5218f4f96d410b8d5a2ec103087912cd0356..1a7be37af56a6ae6fee4989f940e5641b9f8df16 100644
 --- a/Source/WebCore/Modules/identity/CredentialRequestCoordinator.cpp
@@ -27633,23 +27731,88 @@ index f67042d430c482901f8bdf89c2456e0a8eecf2cb..c2173b327de873a34b5cebf09397846f
      void maybeMarkAsReady();
      NODELETE bool isTimeValid(const std::optional<WebAnimationTime>&) const;
  
+diff --git a/Source/WebCore/bindings/js/CachedModuleScriptLoader.cpp b/Source/WebCore/bindings/js/CachedModuleScriptLoader.cpp
+index 1ce5fe2b0cd82d7cc0add037ccd9c94bbef87b52..0a9b28d76d49a3de9c4c39b4136e8613c29138a0 100644
+--- a/Source/WebCore/bindings/js/CachedModuleScriptLoader.cpp
++++ b/Source/WebCore/bindings/js/CachedModuleScriptLoader.cpp
+@@ -41,6 +41,13 @@
+ #include "ScriptSourceCode.h"
+ #include <JavaScriptCore/ImportMap.h>
+ 
++#if USE(SUMMIT)
++#include "FrameDestructionObserverInlines.h"
++#include "FrameLoader.h"
++#include "JSDOMGlobalObject.h"
++#include "LocalFrameLoaderClient.h"
++#endif
++
+ namespace WebCore {
+ 
+ Ref<CachedModuleScriptLoader> CachedModuleScriptLoader::create(ModuleScriptLoaderClient& client, DeferredPromise& promise, CachedScriptFetcher& scriptFetcher, RefPtr<JSC::ScriptFetchParameters>&& parameters)
+@@ -88,7 +95,16 @@ bool CachedModuleScriptLoader::load(Document& document, URL&& sourceURL, std::op
+         }
+     }
+ 
+-    m_cachedResource = protect(scriptFetcher())->requestModuleResource(document, sourceURL, destination, WTF::move(integrity), serviceWorkersMode, referrer);
++#if USE(SUMMIT)
++    std::optional<WebCore::ProcessQualified<uint64_t>> extensionPackageWorld;
++    if (auto* global = m_promise->globalObject(); global && !global->world().isNormal() && document.frame())
++        extensionPackageWorld = document.frame()->loader().client().extensionWorldForPackageResource(global->world(), sourceURL);
++#endif
++    m_cachedResource = protect(scriptFetcher())->requestModuleResource(document, sourceURL, destination, WTF::move(integrity), serviceWorkersMode, referrer
++#if USE(SUMMIT)
++        , extensionPackageWorld
++#endif
++    );
+     if (!m_cachedResource)
+         return false;
+     m_sourceURL = WTF::move(sourceURL);
 diff --git a/Source/WebCore/bindings/js/CachedScriptFetcher.cpp b/Source/WebCore/bindings/js/CachedScriptFetcher.cpp
-index 26a342781ab495b1d72a8f0dcf795ec23c6b9f96..fabb19a4075807b3211272992b365cb3b4b34c45 100644
+index 26a342781ab495b1d72a8f0dcf795ec23c6b9f96..c11b06bcd1e09c932eb5d637bd7f04c736be8208 100644
 --- a/Source/WebCore/bindings/js/CachedScriptFetcher.cpp
 +++ b/Source/WebCore/bindings/js/CachedScriptFetcher.cpp
-@@ -34,6 +34,11 @@
+@@ -34,6 +34,12 @@
  #include "DocumentResourceLoader.h"
  #include "Settings.h"
  #include "WorkerOrWorkletGlobalScope.h"
 +#if USE(SUMMIT)
 +#include "CommonVM.h"
++#include "DOMWrapperWorld.h"
 +#include "JSDOMGlobalObject.h"
 +#include <JavaScriptCore/CallFrameInlines.h>
 +#endif
  
  namespace WebCore {
  
-@@ -64,7 +69,34 @@ RefPtr<CachedResource> CachedScriptFetcher::requestResourceWithCache(Document& d
+@@ -42,12 +48,24 @@ Ref<CachedScriptFetcher> CachedScriptFetcher::create(const AtomString& charset)
+     return adoptRef(*new CachedScriptFetcher(charset));
+ }
+ 
+-CachedResourceHandle<CachedResource> CachedScriptFetcher::requestModuleResource(Document& document, const URL& sourceURL, FetchOptionsDestination destination, String&& integrity, std::optional<ServiceWorkersMode> serviceWorkersMode, const URL& referrer) const
++CachedResourceHandle<CachedResource> CachedScriptFetcher::requestModuleResource(Document& document, const URL& sourceURL, FetchOptionsDestination destination, String&& integrity, std::optional<ServiceWorkersMode> serviceWorkersMode, const URL& referrer
++#if USE(SUMMIT)
++        , std::optional<WebCore::ProcessQualified<uint64_t>> extensionPackageWorld
++#endif
++    ) const
+ {
+-    return requestResourceWithCache(document, sourceURL, destination, defaultCrossOriginModeForModule, WTF::move(integrity), { }, serviceWorkersMode, referrer);
++    return requestResourceWithCache(document, sourceURL, destination, defaultCrossOriginModeForModule, WTF::move(integrity), { }, serviceWorkersMode, referrer
++#if USE(SUMMIT)
++        , extensionPackageWorld
++#endif
++    );
+ }
+ 
+-RefPtr<CachedResource> CachedScriptFetcher::requestResourceWithCache(Document& document, const URL& sourceURL, FetchOptionsDestination destination, const String& crossOriginMode, String&& integrity, std::optional<ResourceLoadPriority> resourceLoadPriority, std::optional<ServiceWorkersMode> serviceWorkersMode, const URL& referrer) const
++RefPtr<CachedResource> CachedScriptFetcher::requestResourceWithCache(Document& document, const URL& sourceURL, FetchOptionsDestination destination, const String& crossOriginMode, String&& integrity, std::optional<ResourceLoadPriority> resourceLoadPriority, std::optional<ServiceWorkersMode> serviceWorkersMode, const URL& referrer
++#if USE(SUMMIT)
++        , std::optional<WebCore::ProcessQualified<uint64_t>> extensionPackageWorld
++#endif
++    ) const
+ {
+     if (!document.settings().isScriptEnabled())
+         return nullptr;
+@@ -64,7 +82,42 @@ RefPtr<CachedResource> CachedScriptFetcher::requestResourceWithCache(Document& d
      options.nonce = m_nonce;
      options.destination = destination;
  
@@ -27676,6 +27839,14 @@ index 26a342781ab495b1d72a8f0dcf795ec23c6b9f96..fabb19a4075807b3211272992b365cb3
 +    }
 +#endif
 +
++#if USE(SUMMIT)
++    if (extensionPackageWorld) {
++        options.extensionPackageWorld = extensionPackageWorld;
++        options.cachingPolicy = CachingPolicy::DisallowCaching;
++        options.cache = FetchOptions::Cache::NoStore;
++        options.serviceWorkersMode = ServiceWorkersMode::None;
++    }
++#endif
      auto request = createPotentialAccessControlRequest(URL { sourceURL }, WTF::move(options), document, crossOriginMode);
 +#if USE(SUMMIT)
 +    if (!contentScriptWorld.isEmpty())
@@ -27684,6 +27855,47 @@ index 26a342781ab495b1d72a8f0dcf795ec23c6b9f96..fabb19a4075807b3211272992b365cb3
      request.upgradeInsecureRequestIfNeeded(document);
      request.setCharset(m_charset);
      request.setInternalPriority(WTF::move(resourceLoadPriority));
+diff --git a/Source/WebCore/bindings/js/CachedScriptFetcher.h b/Source/WebCore/bindings/js/CachedScriptFetcher.h
+index 3ed915e33a17cd9295fed8389f8853f61dc4d21b..f43d4876c23373eed4650bde746d9b9eb8bcebc5 100644
+--- a/Source/WebCore/bindings/js/CachedScriptFetcher.h
++++ b/Source/WebCore/bindings/js/CachedScriptFetcher.h
+@@ -25,6 +25,10 @@
+ 
+ #pragma once
+ 
++#if USE(SUMMIT)
++#include <WebCore/ProcessQualified.h>
++#endif
++
+ #include <JavaScriptCore/ScriptFetcher.h>
+ #include <WebCore/CachedResourceHandle.h>
+ #include <WebCore/ReferrerPolicy.h>
+@@ -46,7 +50,11 @@ class CachedScriptFetcher : public JSC::ScriptFetcher {
+ public:
+     static constexpr ASCIILiteral defaultCrossOriginModeForModule { "anonymous"_s };
+ 
+-    virtual CachedResourceHandle<CachedResource> requestModuleResource(Document&, const URL& sourceURL, FetchOptionsDestination, String&& integrity, std::optional<ServiceWorkersMode>, const URL& referrer) const;
++    virtual CachedResourceHandle<CachedResource> requestModuleResource(Document&, const URL& sourceURL, FetchOptionsDestination, String&& integrity, std::optional<ServiceWorkersMode>, const URL& referrer
++#if USE(SUMMIT)
++        , std::optional<WebCore::ProcessQualified<uint64_t>> extensionPackageWorld = std::nullopt
++#endif
++    ) const;
+ 
+     NODELETE static Ref<CachedScriptFetcher> create(const AtomString& charset);
+ 
+@@ -66,7 +74,11 @@ protected:
+     {
+     }
+ 
+-    RefPtr<CachedResource> requestResourceWithCache(Document&, const URL& sourceURL, FetchOptionsDestination, const String& crossOriginMode, String&& integrity, std::optional<ResourceLoadPriority>, std::optional<ServiceWorkersMode>, const URL& referrer = { }) const;
++    RefPtr<CachedResource> requestResourceWithCache(Document&, const URL& sourceURL, FetchOptionsDestination, const String& crossOriginMode, String&& integrity, std::optional<ResourceLoadPriority>, std::optional<ServiceWorkersMode>, const URL& referrer = { }
++#if USE(SUMMIT)
++        , std::optional<WebCore::ProcessQualified<uint64_t>> extensionPackageWorld = std::nullopt
++#endif
++    ) const;
+ 
+ private:
+     bool isCachedScriptFetcher() const final { return true; }
 diff --git a/Source/WebCore/bindings/js/CachedScriptSourceProvider.h b/Source/WebCore/bindings/js/CachedScriptSourceProvider.h
 index 6b884b257953dc67da8f86ca346e3b761200754c..e46a793536488fba63653ef489808f67498d3678 100644
 --- a/Source/WebCore/bindings/js/CachedScriptSourceProvider.h
@@ -33745,6 +33957,51 @@ index 5bd19da08814da738a864487872adf9d3f598e07..10f307c843d055be7dc5de2d99b78d1b
          InlineIterator::TextBoxIterator candidate;
  
          for (; textBox; ++textBox) {
+diff --git a/Source/WebCore/dom/ScriptElementCachedScriptFetcher.cpp b/Source/WebCore/dom/ScriptElementCachedScriptFetcher.cpp
+index 7e9e241a7cfc7cc13bc3c0c62a4c7f4c21a4ed60..d957c14ededc5e03fac1d4664670df72c5f8e43d 100644
+--- a/Source/WebCore/dom/ScriptElementCachedScriptFetcher.cpp
++++ b/Source/WebCore/dom/ScriptElementCachedScriptFetcher.cpp
+@@ -32,13 +32,21 @@
+ 
+ namespace WebCore {
+ 
+-CachedResourceHandle<CachedResource> ScriptElementCachedScriptFetcher::requestModuleResource(Document& document, const URL& sourceURL, FetchOptionsDestination destination, String&& integrity, std::optional<ServiceWorkersMode> serviceWorkersMode, const URL& referrer) const
++CachedResourceHandle<CachedResource> ScriptElementCachedScriptFetcher::requestModuleResource(Document& document, const URL& sourceURL, FetchOptionsDestination destination, String&& integrity, std::optional<ServiceWorkersMode> serviceWorkersMode, const URL& referrer
++#if USE(SUMMIT)
++        , std::optional<WebCore::ProcessQualified<uint64_t>> extensionPackageWorld
++#endif
++    ) const
+ {
+     // https://html.spec.whatwg.org/multipage/urls-and-fetching.html#cors-settings-attributes
+     // If the fetcher is not module script, credential mode is always "same-origin" ("anonymous").
+     // This code is for dynamic module import (`import` operator).
+ 
+-    return requestResourceWithCache(document, sourceURL, destination, isClassicScript() ? defaultCrossOriginModeForModule : m_crossOriginMode, WTF::move(integrity), { }, serviceWorkersMode, referrer);
++    return requestResourceWithCache(document, sourceURL, destination, isClassicScript() ? defaultCrossOriginModeForModule : m_crossOriginMode, WTF::move(integrity), { }, serviceWorkersMode, referrer
++#if USE(SUMMIT)
++        , extensionPackageWorld
++#endif
++    );
+ }
+ 
+ }
+diff --git a/Source/WebCore/dom/ScriptElementCachedScriptFetcher.h b/Source/WebCore/dom/ScriptElementCachedScriptFetcher.h
+index 3525a2b4e265ab30f7d46641f46abe525dbf78df..1660542174a57442a77d587638ea1e0e10f5b512 100644
+--- a/Source/WebCore/dom/ScriptElementCachedScriptFetcher.h
++++ b/Source/WebCore/dom/ScriptElementCachedScriptFetcher.h
+@@ -33,7 +33,11 @@ namespace WebCore {
+ 
+ class ScriptElementCachedScriptFetcher : public CachedScriptFetcher {
+ public:
+-    virtual CachedResourceHandle<CachedResource> requestModuleResource(Document&, const URL& sourceURL, FetchOptionsDestination, String&& integrity, std::optional<ServiceWorkersMode>, const URL& referrer) const;
++    virtual CachedResourceHandle<CachedResource> requestModuleResource(Document&, const URL& sourceURL, FetchOptionsDestination, String&& integrity, std::optional<ServiceWorkersMode>, const URL& referrer
++#if USE(SUMMIT)
++        , std::optional<WebCore::ProcessQualified<uint64_t>> extensionPackageWorld = std::nullopt
++#endif
++    ) const;
+ 
+     virtual ScriptType scriptType() const = 0;
+     bool isClassicScript() const { return scriptType() == ScriptType::Classic; }
 diff --git a/Source/WebCore/dom/ScriptExecutionContext.cpp b/Source/WebCore/dom/ScriptExecutionContext.cpp
 index 568a6bca095c828aa0516919c7bf00141fce667c..6f6abde0e63181169337798a186dc8127d155145 100644
 --- a/Source/WebCore/dom/ScriptExecutionContext.cpp
@@ -39860,6 +40117,31 @@ index 10190f8427b24d02dab49549e6c0f6bf64a1f522..42c096a93e83a24decf513e7d8ea3c12
      virtual void loadResource(LocalFrame&, CachedResource&, ResourceRequest&&, const ResourceLoaderOptions&, CompletionHandler<void(RefPtr<SubresourceLoader>&&)>&&) = 0;
      virtual void loadResourceSynchronously(FrameLoader&, ResourceLoaderIdentifier, const ResourceRequest&, ClientCredentialPolicy, const FetchOptions&, const HTTPHeaderMap&, ResourceError&, ResourceResponse&, Vector<uint8_t>& data) = 0;
      virtual void pageLoadCompleted(Page&) = 0;
+diff --git a/Source/WebCore/loader/LocalFrameLoaderClient.h b/Source/WebCore/loader/LocalFrameLoaderClient.h
+index 5578a5739ebb0027f04a57997543a96682246771..bfc80499b69e02efa6841d39de4af395e437e0a7 100644
+--- a/Source/WebCore/loader/LocalFrameLoaderClient.h
++++ b/Source/WebCore/loader/LocalFrameLoaderClient.h
+@@ -29,6 +29,10 @@
+ 
+ #pragma once
+ 
++#if USE(SUMMIT)
++#include <WebCore/ProcessQualified.h>
++#endif
++
+ #include <WebCore/BackForwardCacheCommitData.h>
+ #include <WebCore/FrameLoaderClient.h>
+ #include <WebCore/IntPoint.h>
+@@ -323,6 +327,9 @@ public:
+     virtual void dispatchDidReconnectDOMWindowExtensionToGlobalObject(DOMWindowExtension*) { }
+     virtual void dispatchWillDestroyGlobalObjectForDOMWindowExtension(DOMWindowExtension*) { }
+ 
++#if USE(SUMMIT)
++    virtual std::optional<WebCore::ProcessQualified<uint64_t>> extensionWorldForPackageResource(DOMWrapperWorld&, const URL&) { return std::nullopt; }
++#endif
+     virtual void willInjectUserScript(DOMWrapperWorld&) { }
+ 
+     virtual void didFinishServiceWorkerPageRegistration(bool success) { UNUSED_PARAM(success); }
 diff --git a/Source/WebCore/loader/MediaResourceLoader.h b/Source/WebCore/loader/MediaResourceLoader.h
 index 76ef366dbdb3a02925004cb55699d159d764edea..5612254efa1b66ac803fac6fff32576a2daeae78 100644
 --- a/Source/WebCore/loader/MediaResourceLoader.h
@@ -40084,6 +40366,32 @@ index 95ca1ecdf2304c3d13d7c9b77f4ade68f044f491..341685abc153ca137d98baddb674bd18
  
      ResourceRequest m_request;
      ResourceRequest m_originalRequest; // Before redirects.
+diff --git a/Source/WebCore/loader/ResourceLoaderOptions.h b/Source/WebCore/loader/ResourceLoaderOptions.h
+index aeee754f3027c98580fa4fc024886945de3c8299..dc4fac09923b81043ed92b0737b0740838965aec 100644
+--- a/Source/WebCore/loader/ResourceLoaderOptions.h
++++ b/Source/WebCore/loader/ResourceLoaderOptions.h
+@@ -30,6 +30,10 @@
+ 
+ #pragma once
+ 
++#if USE(SUMMIT)
++#include <WebCore/ProcessQualified.h>
++#endif
++
+ #include <WebCore/ContentSecurityPolicyResponseHeaders.h>
+ #include <WebCore/CrossOriginAccessControl.h>
+ #include <WebCore/CrossOriginEmbedderPolicy.h>
+@@ -267,6 +271,10 @@ struct ResourceLoaderOptions : public FetchOptions {
+     Markable<FetchIdentifier> navigationPreloadIdentifier;
+ 
+     // https://fetch.spec.whatwg.org/#concept-request-nonce-metadata
++#if USE(SUMMIT)
++    // Local to a package load. Only the custom scheme task forwards this to the UI process.
++    std::optional<WebCore::ProcessQualified<uint64_t>> extensionPackageWorld;
++#endif
+     String nonce;
+ 
+     FetchingWorkerIdentifier workerIdentifier;
 diff --git a/Source/WebCore/loader/SubframeLoader.cpp b/Source/WebCore/loader/SubframeLoader.cpp
 index fa644ddde3ec943e6d2450a473c5eb16253f6272..26e77558154ad46911b354bad2142a81ec430385 100644
 --- a/Source/WebCore/loader/SubframeLoader.cpp
@@ -149684,6 +149992,70 @@ index 9c7d5544925cad9207c50cc091884dea5ab81083..e87b8ce452e115cf2263b89627b1b3c6
          platformFinalize();
  
          return EXIT_SUCCESS;
+diff --git a/Source/WebKit/Shared/ContentWorldData.h b/Source/WebKit/Shared/ContentWorldData.h
+index 96b6ead19fa88fe616e7fc4dacd2ff52d5160f2a..7a226c56c062b1d232e8e4e38c1b751bbc8e9ee6 100644
+--- a/Source/WebKit/Shared/ContentWorldData.h
++++ b/Source/WebKit/Shared/ContentWorldData.h
+@@ -26,14 +26,32 @@
+ #pragma once
+ 
+ #include "ContentWorldShared.h"
++#if USE(SUMMIT) && ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
++#include <WebCore/SerializedScriptValue.h>
++#include <wtf/URL.h>
++#endif
+ #include <wtf/OptionSet.h>
+ 
+ namespace WebKit {
+ 
++#if USE(SUMMIT) && ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
++struct LegacyUserScriptWorldData {
++    ContentWorldIdentifier managerIdentifier;
++    String managerName;
++    OptionSet<WebKit::ContentWorldOption> managerOptions;
++    URL scriptURL;
++    String source;
++    RefPtr<WebCore::SerializedScriptValue> metadata;
++};
++#endif
++
+ struct ContentWorldData {
+     ContentWorldIdentifier identifier;
+     String name;
+     OptionSet<WebKit::ContentWorldOption> options;
++#if USE(SUMMIT) && ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
++    std::optional<LegacyUserScriptWorldData> legacyUserScript;
++#endif
+ };
+ 
+ } // namespace WebKit
+diff --git a/Source/WebKit/Shared/ContentWorldData.serialization.in b/Source/WebKit/Shared/ContentWorldData.serialization.in
+index 1058e40e23b0b7bdda43d87d8adf60b489c634cb..65edddf6432102d1d74c2c12a884766329864fe5 100644
+--- a/Source/WebKit/Shared/ContentWorldData.serialization.in
++++ b/Source/WebKit/Shared/ContentWorldData.serialization.in
+@@ -32,8 +32,22 @@ header: "ContentWorldData.h"
+     Inspectable,
+ };
+ 
++#if USE(SUMMIT) && ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
++[CustomHeader] struct WebKit::LegacyUserScriptWorldData {
++    WebKit::ContentWorldIdentifier managerIdentifier;
++    String managerName;
++    OptionSet<WebKit::ContentWorldOption> managerOptions;
++    URL scriptURL;
++    String source;
++    RefPtr<WebCore::SerializedScriptValue> metadata;
++};
++#endif
++
+ [DebugDecodingFailure] struct WebKit::ContentWorldData {
+     WebKit::ContentWorldIdentifier identifier;
+     String name;
+     OptionSet<WebKit::ContentWorldOption> options;
++#if USE(SUMMIT) && ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
++    std::optional<WebKit::LegacyUserScriptWorldData> legacyUserScript;
++#endif
+ };
 diff --git a/Source/WebKit/Shared/Extensions/WebExtensionActionDetails.cpp b/Source/WebKit/Shared/Extensions/WebExtensionActionDetails.cpp
 new file mode 100644
 index 0000000000000000000000000000000000000000..88f751068bba37f7c6414570db9947fdba98a0b9
@@ -155763,6 +156135,62 @@ index 0000000000000000000000000000000000000000..f4b63f61ea636999e11e4f83b1a3d445
 +}
 +
 +} // namespace WebKit
+diff --git a/Source/WebKit/Shared/URLSchemeTaskParameters.h b/Source/WebKit/Shared/URLSchemeTaskParameters.h
+index 0a43a956a99b424771b3c654d03bf5474a658cfe..c9a46009eb121b41af70845a0da102e2502eb0bf 100644
+--- a/Source/WebKit/Shared/URLSchemeTaskParameters.h
++++ b/Source/WebKit/Shared/URLSchemeTaskParameters.h
+@@ -25,6 +25,10 @@
+ 
+ #pragma once
+ 
++#if USE(SUMMIT)
++#include "ContentWorldShared.h"
++#endif
++
+ #include "FrameInfoData.h"
+ #include "WebURLSchemeHandlerIdentifier.h"
+ #include <WebCore/ResourceLoaderIdentifier.h>
+@@ -37,17 +41,27 @@ class FormData;
+ namespace WebKit {
+ 
+ struct URLSchemeTaskParameters {
+-    URLSchemeTaskParameters(WebURLSchemeHandlerIdentifier handlerIdentifier, WebCore::ResourceLoaderIdentifier taskIdentifier, const WebCore::ResourceRequest& request, FrameInfoData&& frameInfo)
++    URLSchemeTaskParameters(WebURLSchemeHandlerIdentifier handlerIdentifier, WebCore::ResourceLoaderIdentifier taskIdentifier, const WebCore::ResourceRequest& request, FrameInfoData&& frameInfo
++#if USE(SUMMIT)
++        , std::optional<WebKit::ContentWorldIdentifier> extensionPackageWorld = std::nullopt
++#endif
++        )
+         : handlerIdentifier(handlerIdentifier)
+         , taskIdentifier(taskIdentifier)
+         , request(request)
+         , frameInfo(WTF::move(frameInfo))
++#if USE(SUMMIT)
++        , extensionPackageWorld(extensionPackageWorld)
++#endif
+     { }
+ 
+     WebURLSchemeHandlerIdentifier handlerIdentifier;
+     WebCore::ResourceLoaderIdentifier taskIdentifier;
+     WebCore::ResourceRequest request;
+     FrameInfoData frameInfo;
++#if USE(SUMMIT)
++    std::optional<WebKit::ContentWorldIdentifier> extensionPackageWorld;
++#endif
+ 
+     RefPtr<WebCore::FormData> requestBody() const;
+ };
+diff --git a/Source/WebKit/Shared/URLSchemeTaskParameters.serialization.in b/Source/WebKit/Shared/URLSchemeTaskParameters.serialization.in
+index 91cd28aeca877613f70a07943fbfcdc220687fa3..2862be34cf8150fadb60a27782ad83a18fd61b6d 100644
+--- a/Source/WebKit/Shared/URLSchemeTaskParameters.serialization.in
++++ b/Source/WebKit/Shared/URLSchemeTaskParameters.serialization.in
+@@ -25,4 +25,7 @@ struct WebKit::URLSchemeTaskParameters {
+     WebCore::ResourceLoaderIdentifier taskIdentifier;
+     [EncodeRequestBody] WebCore::ResourceRequest request;
+     WebKit::FrameInfoData frameInfo;
++#if USE(SUMMIT)
++    std::optional<WebKit::ContentWorldIdentifier> extensionPackageWorld;
++#endif
+ };
 diff --git a/Source/WebKit/Shared/WebCompiledContentRuleList.h b/Source/WebKit/Shared/WebCompiledContentRuleList.h
 index facab49e4dc5c5611b85957b32d0f0f0548ed957..b5bf3ff566e3b20e89fca840fa5882193d125e3b 100644
 --- a/Source/WebKit/Shared/WebCompiledContentRuleList.h
@@ -158570,6 +158998,52 @@ index 434b7d6c9380146bf18cc6dba558daa4c31ef6bb..981e83eb62d2fdbe833df6a0168cf9d9
      }
  
      m_workQueue->dispatch([protectedThis = Ref { *this }, filePath = WTF::move(filePath).isolatedCopy(), identifier = WTF::move(identifier).isolatedCopy(), json = WTF::move(json).isolatedCopy(), parsedRules = crossThreadCopy(WTF::move(parsedRules).value()), storePath = m_storePath.isolatedCopy(), completionHandler = WTF::move(completionHandler), cssSelectorsAllowed] () mutable {
+diff --git a/Source/WebKit/UIProcess/API/APIContentWorld.cpp b/Source/WebKit/UIProcess/API/APIContentWorld.cpp
+index bd6613ce75e3a75675b72a6e94ff7061c84976a8..5103d173edeaca6c485270f85f43bf4638769dfa 100644
+--- a/Source/WebKit/UIProcess/API/APIContentWorld.cpp
++++ b/Source/WebKit/UIProcess/API/APIContentWorld.cpp
+@@ -134,6 +134,15 @@ ContentWorld::~ContentWorld()
+ WebKit::ContentWorldData ContentWorld::worldDataForProcess(WebKit::WebProcessProxy& process) const
+ {
+     m_processes.add(process);
++#if USE(SUMMIT) && ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
++    if (m_legacyUserScript) {
++        // The web process may need the manager world even when the extension
++        // has no ordinary content scripts. Notify it when that world goes away.
++        if (RefPtr manager = worldForIdentifier(m_legacyUserScript->managerIdentifier))
++            manager->m_processes.add(process);
++        return { m_identifier, m_name, m_options, m_legacyUserScript };
++    }
++#endif
+     return { m_identifier, m_name, m_options };
+ }
+ 
+diff --git a/Source/WebKit/UIProcess/API/APIContentWorld.h b/Source/WebKit/UIProcess/API/APIContentWorld.h
+index 8ad6c11c1ee5a181fe034c5c7af331c4357fa20b..4c4b74e4aaad647a565887e0739248358bfce8ed 100644
+--- a/Source/WebKit/UIProcess/API/APIContentWorld.h
++++ b/Source/WebKit/UIProcess/API/APIContentWorld.h
+@@ -53,6 +53,11 @@ public:
+     const WTF::String& name() const LIFETIME_BOUND { return m_name; }
+     WebKit::ContentWorldData worldDataForProcess(WebKit::WebProcessProxy&) const;
+ 
++#if USE(SUMMIT) && ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
++    void setLegacyUserScript(WebKit::LegacyUserScriptWorldData&& script) { m_legacyUserScript = WTF::move(script); }
++    OptionSet<WebKit::ContentWorldOption> options() const { return m_options; }
++#endif
++
+     bool allowAccessToClosedShadowRoots() const { return m_options.contains(WebKit::ContentWorldOption::AllowAccessToClosedShadowRoots); }
+     void setAllowAccessToClosedShadowRoots(bool value) { m_options.add(WebKit::ContentWorldOption::AllowAccessToClosedShadowRoots); }
+ 
+@@ -80,6 +85,9 @@ private:
+     const WebKit::ContentWorldIdentifier m_identifier;
+     const WTF::String m_name;
+     OptionSet<WebKit::ContentWorldOption> m_options;
++#if USE(SUMMIT) && ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
++    std::optional<WebKit::LegacyUserScriptWorldData> m_legacyUserScript;
++#endif
+     mutable WeakHashSet<WebKit::WebProcessProxy> m_processes;
+ };
+ 
 diff --git a/Source/WebKit/UIProcess/API/APIHTTPCookieStore.cpp b/Source/WebKit/UIProcess/API/APIHTTPCookieStore.cpp
 index 97568fec0660f200909b4fd6a5ef2decc9a1fcbe..4ad2c83dcd54a2c9c3ede8af4c2906aa3f3114b1 100644
 --- a/Source/WebKit/UIProcess/API/APIHTTPCookieStore.cpp
@@ -173767,7 +174241,7 @@ index 230485f499000ca1ec5e25c48c8a6211590ba3aa..7cb1719567a06b9e6b330eb9c49fef75
  
      OptionSet<ModifierFlags> modifierFlags() const { return !m_activationKey.isEmpty() ? m_modifierFlags : OptionSet<ModifierFlags> { }; }
 diff --git a/Source/WebKit/UIProcess/Extensions/WebExtensionContext.cpp b/Source/WebKit/UIProcess/Extensions/WebExtensionContext.cpp
-index 7a0140c89168d6282e31551e69ba9d327dd35b23..4df187cc290098364c8f1831d82427b410ab819b 100644
+index 7a0140c89168d6282e31551e69ba9d327dd35b23..b0895b441f6f256552f23c49d05b61ac3cad215f 100644
 --- a/Source/WebKit/UIProcess/Extensions/WebExtensionContext.cpp
 +++ b/Source/WebKit/UIProcess/Extensions/WebExtensionContext.cpp
 @@ -34,12 +34,31 @@
@@ -174538,7 +175012,21 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..4df187cc290098364c8f1831d82427b4
          for (auto& styleSheetPath : borrow(injectedContentData.styleSheetPaths)) {
              auto styleSheetStringResult = extension->resourceStringForPath(styleSheetPath, WebExtension::CacheResult::Yes);
              if (!styleSheetStringResult) {
-@@ -1582,6 +2100,27 @@ void WebExtensionContext::removeInjectedContent()
+@@ -1523,6 +2041,13 @@ void WebExtensionContext::addInjectedContent(const InjectedContentVector& inject
+     }
+ }
+ 
++#if USE(SUMMIT)
++bool WebExtensionContext::ownsContentScriptWorld(WebKit::ContentWorldIdentifier identifier) const
++{
++    return isLoaded() && m_contentScriptWorld && m_contentScriptWorld->identifier() == identifier;
++}
++
++#endif
+ void WebExtensionContext::addInjectedContent(WebUserContentControllerProxy& userContentController)
+ {
+     if (!safeToInjectContent())
+@@ -1582,6 +2107,27 @@ void WebExtensionContext::removeInjectedContent()
      m_injectedStyleSheetsPerPatternMap.clear();
  }
  
@@ -174566,7 +175054,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..4df187cc290098364c8f1831d82427b4
  void WebExtensionContext::removeTemporaryInjectedContent(const String& scriptID)
  {
      for (auto& entry : m_temporaryInjectedContentPerTabMap) {
-@@ -1629,8 +2168,16 @@ void WebExtensionContext::removeInjectedContent(const MatchPatternSet& removedMa
+@@ -1629,8 +2175,16 @@ void WebExtensionContext::removeInjectedContent(const MatchPatternSet& removedMa
  
      // If "all hosts" was removed, then we need to add back any individual granted hosts,
      // now that the catch all pattern has been removed.
@@ -174584,7 +175072,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..4df187cc290098364c8f1831d82427b4
  }
  
  void WebExtensionContext::removeInjectedContent(WebExtensionMatchPattern& pattern)
-@@ -1729,6 +2276,29 @@ bool WebExtensionContext::purgeMatchedRulesFromBefore(const WallTime& startTime)
+@@ -1729,6 +2283,29 @@ bool WebExtensionContext::purgeMatchedRulesFromBefore(const WallTime& startTime)
  
  void WebExtensionContext::addDeclarativeNetRequestRules(WebUserContentControllerProxy& controllerProxy)
  {
@@ -174614,7 +175102,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..4df187cc290098364c8f1831d82427b4
      API::ContentRuleListStore::defaultStoreSingleton().lookupContentRuleListFile(declarativeNetRequestContentRuleListFilePath(), uniqueIdentifier().isolatedCopy(), [this, protectedThis = Ref { *this }, controllerProxy = Ref { controllerProxy }](RefPtr<API::ContentRuleList> ruleList, std::error_code) {
          if (!ruleList)
              return;
-@@ -1739,10 +2309,17 @@ void WebExtensionContext::addDeclarativeNetRequestRules(WebUserContentController
+@@ -1739,10 +2316,17 @@ void WebExtensionContext::addDeclarativeNetRequestRules(WebUserContentController
  
          controllerProxy->addContentRuleList(*ruleList, m_baseURL);
      });
@@ -174632,7 +175120,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..4df187cc290098364c8f1831d82427b4
      API::ContentRuleListStore::defaultStoreSingleton().lookupContentRuleListFile(declarativeNetRequestContentRuleListFilePath(), uniqueIdentifier().isolatedCopy(), [this, protectedThis = Ref { *this }](RefPtr<API::ContentRuleList> ruleList, std::error_code) {
          if (!ruleList)
              return;
-@@ -1754,6 +2331,7 @@ void WebExtensionContext::addDeclarativeNetRequestRulesToPrivateUserContentContr
+@@ -1754,6 +2338,7 @@ void WebExtensionContext::addDeclarativeNetRequestRulesToPrivateUserContentContr
          for (Ref controller : extensionController()->allPrivateUserContentControllers())
              controller->addContentRuleList(*ruleList, m_baseURL);
      });
@@ -174640,7 +175128,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..4df187cc290098364c8f1831d82427b4
  }
  
  NODELETE static HashMap<WebExtensionContextIdentifier, WeakRef<WebExtensionContext>>& webExtensionContexts()
-@@ -1773,14 +2351,33 @@ WebExtensionContext::WebExtensionContext()
+@@ -1773,14 +2358,33 @@ WebExtensionContext::WebExtensionContext()
      webExtensionContexts().add(identifier(), *this);
  }
  
@@ -174677,7 +175165,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..4df187cc290098364c8f1831d82427b4
      return *m_privilegedIdentifier;
  }
  
-@@ -1791,25 +2388,166 @@ bool WebExtensionContext::isPrivilegedMessage(IPC::Decoder& message) const
+@@ -1791,25 +2395,166 @@ bool WebExtensionContext::isPrivilegedMessage(IPC::Decoder& message) const
      return m_privilegedIdentifier.value().toUInt64() == message.destinationID();
  }
  
@@ -174846,7 +175334,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..4df187cc290098364c8f1831d82427b4
          inspectorPageIdentifiers(),
          inspectorBackgroundPageIdentifiers(),
  #endif
-@@ -1913,9 +2651,17 @@ void WebExtensionContext::loadBackgroundContent(CompletionHandler<void(RefPtr<AP
+@@ -1913,9 +2658,17 @@ void WebExtensionContext::loadBackgroundContent(CompletionHandler<void(RefPtr<AP
          return;
      }
  
@@ -174867,7 +175355,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..4df187cc290098364c8f1831d82427b4
      });
  }
  
-@@ -2000,6 +2746,9 @@ void WebExtensionContext::wakeUpBackgroundContentIfNecessary(Function<void()>&&
+@@ -2000,6 +2753,9 @@ void WebExtensionContext::wakeUpBackgroundContentIfNecessary(Function<void()>&&
          return;
      }
  
@@ -174877,7 +175365,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..4df187cc290098364c8f1831d82427b4
      scheduleBackgroundContentToUnload();
  
      if (backgroundContentIsLoaded()) {
-@@ -2139,6 +2888,128 @@ Ref<WebExtensionRegisteredScriptsSQLiteStore> WebExtensionContext::registeredCon
+@@ -2139,6 +2895,128 @@ Ref<WebExtensionRegisteredScriptsSQLiteStore> WebExtensionContext::registeredCon
      return *m_registeredContentScriptsStorage;
  }
  
@@ -175006,7 +175494,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..4df187cc290098364c8f1831d82427b4
  void WebExtensionContext::reloadBackgroundContentForTesting()
  {
      ASSERT(isLoaded() && inTestingMode());
-@@ -2247,6 +3118,34 @@ void WebExtensionContext::addTestMessageToQueue(const String& message, const Str
+@@ -2247,6 +3125,34 @@ void WebExtensionContext::addTestMessageToQueue(const String& message, const Str
  
  void WebExtensionContext::sendQueuedTestMessagesIfNeeded(WebExtensionEventListenerType type)
  {
@@ -175041,7 +175529,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..4df187cc290098364c8f1831d82427b4
      switch (type) {
      case WebExtensionEventListenerType::TestOnMessage:
          while (!m_testMessageQueue.isEmpty()) {
-@@ -2273,10 +3172,16 @@ void WebExtensionContext::sendQueuedTestMessagesIfNeeded(WebExtensionEventListen
+@@ -2273,10 +3179,16 @@ void WebExtensionContext::sendQueuedTestMessagesIfNeeded(WebExtensionEventListen
          ASSERT_NOT_REACHED();
          return;
      }
@@ -175058,7 +175546,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..4df187cc290098364c8f1831d82427b4
      switch (type) {
      case WebExtensionEventListenerType::TestOnMessage:
          return m_testMessageListenersCount;
-@@ -2288,6 +3193,7 @@ bool WebExtensionContext::hasTestEventListeners(WebExtensionEventListenerType ty
+@@ -2288,6 +3200,7 @@ bool WebExtensionContext::hasTestEventListeners(WebExtensionEventListenerType ty
      default:
          return false;
      }
@@ -175067,7 +175555,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..4df187cc290098364c8f1831d82427b4
  
  } // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/Extensions/WebExtensionContext.h b/Source/WebKit/UIProcess/Extensions/WebExtensionContext.h
-index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..4631fd2bbfe5e6e0656e95be4d1b9857353d2ece 100644
+index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..c235b319c67cde1f5d60f1a75eff45a452169296 100644
 --- a/Source/WebKit/UIProcess/Extensions/WebExtensionContext.h
 +++ b/Source/WebKit/UIProcess/Extensions/WebExtensionContext.h
 @@ -42,6 +42,9 @@
@@ -175305,7 +175793,17 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..4631fd2bbfe5e6e0656e95be4d1b9857
  
      RefPtr<WebExtensionLocalization> localization();
  
-@@ -512,6 +618,159 @@ public:
+@@ -439,6 +545,9 @@ public:
+     InjectedContentVector injectedContents() const;
+     bool hasInjectedContentForURL(const URL&);
+     bool hasInjectedContent();
++#if USE(SUMMIT)
++    bool ownsContentScriptWorld(WebKit::ContentWorldIdentifier) const;
++#endif
+     bool safeToInjectContent() const { return isLoaded() && m_safeToInjectContent; }
+ 
+     NODELETE bool hasContentModificationRules();
+@@ -512,6 +621,159 @@ public:
  
      void removePage(WebPageProxy&);
  
@@ -175465,7 +175963,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..4631fd2bbfe5e6e0656e95be4d1b9857
      Ref<WebExtensionWindow> getOrCreateWindow(WKWebExtensionWindow *) const;
      RefPtr<WebExtensionWindow> getWindow(WebExtensionWindowIdentifier, std::optional<WebPageProxyIdentifier> = std::nullopt, IgnoreExtensionAccess = IgnoreExtensionAccess::No) const;
      void forgetWindow(WebExtensionWindowIdentifier) const;
-@@ -559,7 +818,15 @@ public:
+@@ -559,7 +821,15 @@ public:
      void didCommitLoadForFrame(WebPageProxyIdentifier, const WebExtensionFrameParameters&, WallTime);
      void didFinishLoadForFrame(WebPageProxyIdentifier, const WebExtensionFrameParameters&, WallTime);
      void didFailLoadForFrame(WebPageProxyIdentifier, const WebExtensionFrameParameters&, WallTime);
@@ -175481,7 +175979,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..4631fd2bbfe5e6e0656e95be4d1b9857
      void resourceLoadDidSendRequest(WebPageProxyIdentifier, const ResourceLoadInfo&, const WebCore::ResourceRequest&);
      void resourceLoadDidPerformHTTPRedirection(WebPageProxyIdentifier, const ResourceLoadInfo&, const WebCore::ResourceResponse&, const WebCore::ResourceRequest&);
      void resourceLoadDidReceiveChallenge(WebPageProxyIdentifier, const ResourceLoadInfo&, const WebCore::AuthenticationChallenge&);
-@@ -586,6 +853,39 @@ public:
+@@ -586,6 +856,39 @@ public:
      Ref<WebExtensionAction> getOrCreateAction(WebExtensionWindow*);
      Ref<WebExtensionAction> getOrCreateAction(WebExtensionTab*);
      void performAction(WebExtensionTab*, UserTriggered = UserTriggered::No);
@@ -175521,7 +176019,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..4631fd2bbfe5e6e0656e95be4d1b9857
  
  #if ENABLE(WK_WEB_EXTENSIONS_SIDEBAR)
      WebExtensionSidebar& defaultSidebar() LIFETIME_BOUND;
-@@ -610,6 +910,12 @@ public:
+@@ -610,6 +913,12 @@ public:
      const CommandsVector& commands() LIFETIME_BOUND;
      WebExtensionCommand* command(const String& identifier);
      void performCommand(WebExtensionCommand&, UserTriggered = UserTriggered::No);
@@ -175534,7 +176032,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..4631fd2bbfe5e6e0656e95be4d1b9857
      void resetCommands();
  
  #if TARGET_OS_IPHONE
-@@ -624,6 +930,18 @@ public:
+@@ -624,6 +933,18 @@ public:
      NSArray *platformMenuItems(const WebExtensionTab&) const;
  
      const MenuItemVector& mainMenuItems() const LIFETIME_BOUND { return m_mainMenuItems; }
@@ -175553,7 +176051,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..4631fd2bbfe5e6e0656e95be4d1b9857
      WebExtensionMenuItem* menuItem(const String& identifier) const;
      void performMenuItem(WebExtensionMenuItem&, const WebExtensionMenuItemContextParameters&, UserTriggered = UserTriggered::No);
  
-@@ -657,6 +975,11 @@ public:
+@@ -657,6 +978,11 @@ public:
  #if ENABLE(WK_WEB_EXTENSIONS_OFFSCREEN) && PLATFORM(COCOA)
      WKWebView *offscreenWebView() const LIFETIME_BOUND { return m_offscreenWebView.get(); }
      bool isOffscreenWebView(WKWebView *webView) const { return webView == m_offscreenWebView; }
@@ -175565,7 +176063,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..4631fd2bbfe5e6e0656e95be4d1b9857
  #endif
      bool safeToLoadBackgroundContent() const { return m_safeToLoadBackgroundContent; }
  
-@@ -675,16 +998,24 @@ public:
+@@ -675,16 +1001,24 @@ public:
      void runOpenPanel(WKWebView *, WKOpenPanelParameters *, void (^)(NSArray *));
  #endif
  
@@ -175590,7 +176088,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..4631fd2bbfe5e6e0656e95be4d1b9857
      void incrementActionCountForTab(WebExtensionTab&, ssize_t incrementAmount);
  
  #if ENABLE(DNR_ON_RULE_MATCHED_DEBUG)
-@@ -700,7 +1031,7 @@ public:
+@@ -700,7 +1034,7 @@ public:
      std::optional<WebCore::PageIdentifier> backgroundPageIdentifier(WebProcessProxy& destinationProcess) const;
      std::optional<WebCore::PageIdentifier> backgroundPageIdentifierInOwnProcess() const;
  
@@ -175599,7 +176097,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..4631fd2bbfe5e6e0656e95be4d1b9857
      Vector<PageIdentifierTuple> inspectorBackgroundPageIdentifiers() const;
      Vector<PageIdentifierTuple> inspectorPageIdentifiers() const;
  #endif
-@@ -720,8 +1051,18 @@ public:
+@@ -720,8 +1054,18 @@ public:
      WebViewConfiguration webViewConfiguration(WebViewPurpose = WebViewPurpose::Any);
  
      WebsiteDataStore* websiteDataStore(std::optional<PAL::SessionID> = std::nullopt) const;
@@ -175618,7 +176116,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..4631fd2bbfe5e6e0656e95be4d1b9857
  
      void loadBackgroundContent(CompletionHandler<void(RefPtr<API::Error>)>&&);
  
-@@ -770,11 +1111,18 @@ private:
+@@ -770,11 +1114,18 @@ private:
  #if PLATFORM(COCOA)
      NSDictionary *currentState() const;
      NSDictionary *readStateFromStorage();
@@ -175638,7 +176136,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..4631fd2bbfe5e6e0656e95be4d1b9857
  
      void loadStorageAccessLevelsFromStorage();
      void saveStorageAccessLevelsToStorage();
-@@ -783,6 +1131,10 @@ private:
+@@ -783,6 +1134,10 @@ private:
      void moveLocalStorageIfNeeded(const URL& previousBaseURL, CompletionHandler<void()>&&);
      void removeStaleExtensionWebsiteData();
  
@@ -175649,7 +176147,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..4631fd2bbfe5e6e0656e95be4d1b9857
      void permissionsDidChange(PermissionNotification, const PermissionsSet&);
      void permissionsDidChange(PermissionNotification, const MatchPatternSet&);
      void temporaryPermissionMatchPatternsDidChange(PermissionNotification, const MatchPatternSet&, WebExtensionTab&);
-@@ -811,6 +1163,11 @@ private:
+@@ -811,6 +1166,11 @@ private:
      void unloadBackgroundWebView();
      void scheduleBackgroundContentToUnload();
      void unloadBackgroundContentIfPossible();
@@ -175661,7 +176159,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..4631fd2bbfe5e6e0656e95be4d1b9857
  
      uint64_t beginPendingRuntimeMessageReply();
      void endPendingRuntimeMessageReply(uint64_t identifier);
-@@ -826,6 +1183,7 @@ private:
+@@ -826,6 +1186,7 @@ private:
      void saveBackgroundPageListenersToStorage();
  
      void performTasksAfterBackgroundContentLoads();
@@ -175669,7 +176167,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..4631fd2bbfe5e6e0656e95be4d1b9857
  
  #ifdef NDEBUG
      // This is method is a no-op in release builds since it has a performance impact with little benefit to release builds.
-@@ -897,6 +1255,18 @@ private:
+@@ -897,6 +1258,18 @@ private:
      void loadDeclarativeNetRequestRules(CompletionHandler<void(bool)>&&);
      void compileDeclarativeNetRequestRules(NSDictionary *, CompletionHandler<void(bool)>&&);
      void unloadDeclarativeNetRequestState();
@@ -175688,7 +176186,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..4631fd2bbfe5e6e0656e95be4d1b9857
      String declarativeNetRequestContentRuleListFilePath();
  
      // Updating user content controllers with new rules.
-@@ -935,6 +1305,15 @@ private:
+@@ -935,6 +1308,15 @@ private:
      Ref<WebExtensionStorageSQLiteStore> syncStorageStore();
  
      void fetchCookies(WebsiteDataStore&, const URL&, const WebExtensionCookieFilterParameters&, CompletionHandler<void(std::expected<Vector<WebExtensionCookieParameters>, WebExtensionError>&&)>&&);
@@ -175704,7 +176202,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..4631fd2bbfe5e6e0656e95be4d1b9857
  
      // Action APIs
      bool isActionMessageAllowed(IPC::Decoder&);
-@@ -946,6 +1325,10 @@ private:
+@@ -946,6 +1328,10 @@ private:
      void actionOpenPopup(WebPageProxyIdentifier, std::optional<WebExtensionWindowIdentifier>, std::optional<WebExtensionTabIdentifier>, CompletionHandler<void(std::expected<void, WebExtensionError>&&)>&&);
      void actionGetBadgeText(std::optional<WebExtensionWindowIdentifier>, std::optional<WebExtensionTabIdentifier>, CompletionHandler<void(std::expected<String, WebExtensionError>&&)>&&);
      void actionSetBadgeText(std::optional<WebExtensionWindowIdentifier>, std::optional<WebExtensionTabIdentifier>, const String& text, CompletionHandler<void(std::expected<void, WebExtensionError>&&)>&&);
@@ -175715,7 +176213,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..4631fd2bbfe5e6e0656e95be4d1b9857
      void actionGetEnabled(std::optional<WebExtensionWindowIdentifier>, std::optional<WebExtensionTabIdentifier>, CompletionHandler<void(std::expected<bool, WebExtensionError>&&)>&&);
      void actionSetEnabled(std::optional<WebExtensionWindowIdentifier>, std::optional<WebExtensionTabIdentifier>, bool enabled, CompletionHandler<void(std::expected<void, WebExtensionError>&&)>&&);
      void fireActionClickedEventIfNeeded(WebExtensionTab*);
-@@ -978,6 +1361,11 @@ private:
+@@ -978,6 +1364,11 @@ private:
      // Commands APIs
      bool isCommandsMessageAllowed(IPC::Decoder&);
      void commandsGetAll(CompletionHandler<void(Vector<WebExtensionCommandParameters>)>&&);
@@ -175727,7 +176225,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..4631fd2bbfe5e6e0656e95be4d1b9857
      void fireCommandEventIfNeeded(const WebExtensionCommand&, WebExtensionTab*);
      void fireCommandChangedEventIfNeeded(const WebExtensionCommand&, const String& oldShortcut);
  
-@@ -988,7 +1376,9 @@ private:
+@@ -988,7 +1379,9 @@ private:
      void cookiesSet(std::optional<PAL::SessionID>, const WebExtensionCookieParameters&, CompletionHandler<void(std::expected<std::optional<WebExtensionCookieParameters>, WebExtensionError>&&)>&&);
      void cookiesRemove(std::optional<PAL::SessionID>, const String& name, IPC::Untrusted<URL>&&, CompletionHandler<void(std::expected<std::optional<WebExtensionCookieParameters>, WebExtensionError>&&)>&&);
      void cookiesGetAllCookieStores(CompletionHandler<void(std::expected<HashMap<PAL::SessionID, Vector<WebExtensionTabIdentifier>>, WebExtensionError>&&)>&&);
@@ -175737,7 +176235,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..4631fd2bbfe5e6e0656e95be4d1b9857
  
      // DeclarativeNetRequest APIs
      bool isDeclarativeNetRequestMessageAllowed(IPC::Decoder&);
-@@ -1004,6 +1394,39 @@ private:
+@@ -1004,6 +1397,39 @@ private:
      void declarativeNetRequestUpdateDynamicRules(String&& rulesToAddJSON, Vector<double>&& ruleIDsToDelete, CompletionHandler<void(std::expected<void, WebExtensionError>&&)>&&);
      void declarativeNetRequestGetSessionRules(Vector<double>&& filter, CompletionHandler<void(std::expected<String, WebExtensionError>&&)>&&);
      void declarativeNetRequestUpdateSessionRules(String&& rulesToAddJSON, Vector<double>&& ruleIDsToDelete, CompletionHandler<void(std::expected<void, WebExtensionError>&&)>&&);
@@ -175777,7 +176275,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..4631fd2bbfe5e6e0656e95be4d1b9857
  
  #if ENABLE(INSPECTOR_EXTENSIONS)
      // DevTools APIs
-@@ -1019,12 +1442,22 @@ private:
+@@ -1019,12 +1445,22 @@ private:
  
      // Extension APIs
      void extensionIsAllowedIncognitoAccess(CompletionHandler<void(bool)>&&);
@@ -175800,7 +176298,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..4631fd2bbfe5e6e0656e95be4d1b9857
      void menusCreate(const WebExtensionMenuItemParameters&, CompletionHandler<void(std::expected<void, WebExtensionError>&&)>&&);
      void menusUpdate(const String& identifier, const WebExtensionMenuItemParameters&, CompletionHandler<void(std::expected<void, WebExtensionError>&&)>&&);
      void menusRemove(const String& identifier, CompletionHandler<void(std::expected<void, WebExtensionError>&&)>&&);
-@@ -1053,9 +1486,18 @@ private:
+@@ -1053,9 +1489,18 @@ private:
  
      // Permissions APIs
      void permissionsGetAll(CompletionHandler<void(Vector<String>&& permissions, Vector<String>&& origins)>&&);
@@ -175819,7 +176317,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..4631fd2bbfe5e6e0656e95be4d1b9857
      void firePermissionsEventListenerIfNecessary(WebExtensionEventListenerType, const PermissionsSet&, const MatchPatternSet&);
  
      // Port APIs
-@@ -1065,7 +1507,7 @@ private:
+@@ -1065,7 +1510,7 @@ private:
      void disconnectPortsForPage(WebPageProxy&);
      void addPorts(WebExtensionContentWorldType sourceContentWorldType, WebExtensionContentWorldType targetContentWorldType, WebExtensionPortChannelIdentifier, HashCountedSet<WebPageProxyIdentifier>&&);
      void removePort(WebExtensionContentWorldType sourceContentWorldType, WebExtensionContentWorldType targetContentWorldType, WebExtensionPortChannelIdentifier, WebPageProxyIdentifier);
@@ -175828,7 +176326,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..4631fd2bbfe5e6e0656e95be4d1b9857
      void removeNativePort(WebExtensionMessagePort&);
      unsigned openPortCount(WebExtensionContentWorldType, WebExtensionPortChannelIdentifier);
      bool isPortConnected(WebExtensionContentWorldType sourceContentWorldType, WebExtensionContentWorldType targetContentWorldType, WebExtensionPortChannelIdentifier);
-@@ -1074,13 +1516,27 @@ private:
+@@ -1074,13 +1519,27 @@ private:
      void firePortMessageEventsIfNeeded(WebExtensionContentWorldType sourceContentWorldType, WebExtensionContentWorldType targetContentWorldType, std::optional<WebPageProxyIdentifier>, WebExtensionPortChannelIdentifier, const WebExtensionMessage&, bool userGesture);
      void fireQueuedPortMessageEventsIfNeeded(WebExtensionContentWorldType, WebExtensionPortChannelIdentifier);
      void sendQueuedNativePortMessagesIfNeeded(WebExtensionPortChannelIdentifier);
@@ -175857,12 +176355,12 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..4631fd2bbfe5e6e0656e95be4d1b9857
      void runtimeConnect(const String& extensionID, WebExtensionPortChannelIdentifier, const String& name, const WebExtensionMessageSenderParameters&, bool userGesture, CompletionHandler<void(std::expected<void, WebExtensionError>&&)>&&);
      void runtimeSendNativeMessage(const String& applicationID, const String& messageJSON, CompletionHandler<void(std::expected<String, WebExtensionError>&&)>&&);
      void runtimeConnectNative(String&& applicationID, WebExtensionPortChannelIdentifier, WebPageProxyIdentifier, CompletionHandler<void(std::expected<void, WebExtensionError>&&)>&&);
-@@ -1094,11 +1550,38 @@ private:
+@@ -1094,11 +1553,38 @@ private:
      void scriptingExecuteScript(const WebExtensionScriptInjectionParameters&, bool userGesture, CompletionHandler<void(std::expected<Vector<WebExtensionScriptInjectionResultParameters>, WebExtensionError>&&)>&&);
      void scriptingInsertCSS(const WebExtensionScriptInjectionParameters&, CompletionHandler<void(std::expected<void, WebExtensionError>&&)>&&);
      void scriptingRemoveCSS(const WebExtensionScriptInjectionParameters&, CompletionHandler<void(std::expected<void, WebExtensionError>&&)>&&);
 +#if USE(SUMMIT) && USE(SUMMIT_EXTENSIONS)
-+    void registerLegacyUserScript(WebCore::FrameIdentifier, const WTF::UUID&, const WebExtensionRegisteredScriptParameters&, CompletionHandler<void(std::expected<void, WebExtensionError>&&)>&&);
++    void registerLegacyUserScript(WebCore::FrameIdentifier, const WTF::UUID&, const WebExtensionRegisteredScriptParameters&, RefPtr<WebCore::SerializedScriptValue>&&, CompletionHandler<void(std::expected<void, WebExtensionError>&&)>&&);
 +#endif
      void scriptingRegisterContentScripts(const Vector<WebExtensionRegisteredScriptParameters>& scripts, CompletionHandler<void(std::expected<void, WebExtensionError>&&)>&&);
      void scriptingUpdateRegisteredScripts(const Vector<WebExtensionRegisteredScriptParameters>& scripts, CompletionHandler<void(std::expected<void, WebExtensionError>&&)>&&);
@@ -175896,7 +176394,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..4631fd2bbfe5e6e0656e95be4d1b9857
  
      // Sidebar APIs
  #if ENABLE(WK_WEB_EXTENSIONS_SIDEBAR)
-@@ -1132,6 +1615,10 @@ private:
+@@ -1132,6 +1618,10 @@ private:
      void tabsCreate(std::optional<WebPageProxyIdentifier>, const WebExtensionTabParameters&, CompletionHandler<void(std::expected<std::optional<WebExtensionTabParameters>, WebExtensionError>&&)>&&);
      void tabsUpdate(WebPageProxyIdentifier, std::optional<WebExtensionTabIdentifier>, const WebExtensionTabParameters&, CompletionHandler<void(std::expected<std::optional<WebExtensionTabParameters>, WebExtensionError>&&)>&&);
      void tabsDuplicate(WebExtensionTabIdentifier, const WebExtensionTabParameters&, CompletionHandler<void(std::expected<std::optional<WebExtensionTabParameters>, WebExtensionError>&&)>&&);
@@ -175907,7 +176405,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..4631fd2bbfe5e6e0656e95be4d1b9857
      void tabsGet(WebExtensionTabIdentifier, CompletionHandler<void(std::expected<std::optional<WebExtensionTabParameters>, WebExtensionError>&&)>&&);
      void tabsGetCurrent(WebPageProxyIdentifier, CompletionHandler<void(std::expected<std::optional<WebExtensionTabParameters>, WebExtensionError>&&)>&&);
      void tabsQuery(WebPageProxyIdentifier, const WebExtensionTabQueryParameters&, CompletionHandler<void(std::expected<Vector<WebExtensionTabParameters>, WebExtensionError>&&)>&&);
-@@ -1147,6 +1634,9 @@ private:
+@@ -1147,6 +1637,9 @@ private:
      void tabsSetZoom(WebPageProxyIdentifier, std::optional<WebExtensionTabIdentifier>, double, CompletionHandler<void(std::expected<void, WebExtensionError>&&)>&&);
      void tabsMove(Vector<WebExtensionTabIdentifier>, std::optional<WebExtensionWindowIdentifier>, double, CompletionHandler<void(std::expected<Vector<WebExtensionTabParameters>, WebExtensionError>&&)>&&);
      void tabsRemove(Vector<WebExtensionTabIdentifier>, CompletionHandler<void(std::expected<void, WebExtensionError>&&)>&&);
@@ -175917,7 +176415,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..4631fd2bbfe5e6e0656e95be4d1b9857
      void tabsExecuteScript(WebPageProxyIdentifier, std::optional<WebExtensionTabIdentifier>, const WebExtensionScriptInjectionParameters&, bool userGesture, CompletionHandler<void(std::expected<Vector<WebExtensionScriptInjectionResultParameters>, WebExtensionError>&&)>&&);
      void tabsInsertCSS(WebPageProxyIdentifier, std::optional<WebExtensionTabIdentifier>, const WebExtensionScriptInjectionParameters&, CompletionHandler<void(std::expected<void, WebExtensionError>&&)>&&);
      void tabsRemoveCSS(WebPageProxyIdentifier, std::optional<WebExtensionTabIdentifier>, const WebExtensionScriptInjectionParameters&, CompletionHandler<void(std::expected<void, WebExtensionError>&&)>&&);
-@@ -1164,11 +1654,19 @@ private:
+@@ -1164,11 +1657,19 @@ private:
      bool isWebNavigationMessageAllowed(IPC::Decoder&);
      void webNavigationGetFrame(WebExtensionTabIdentifier, WebExtensionFrameIdentifier, CompletionHandler<void(std::expected<std::optional<WebExtensionFrameParameters>, WebExtensionError>&&)>&&);
      void webNavigationGetAllFrames(WebExtensionTabIdentifier, CompletionHandler<void(std::expected<Vector<WebExtensionFrameParameters>, WebExtensionError>&&)>&&);
@@ -175937,7 +176435,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..4631fd2bbfe5e6e0656e95be4d1b9857
      void windowsGet(WebPageProxyIdentifier, WebExtensionWindowIdentifier, OptionSet<WindowTypeFilter>, PopulateTabs, CompletionHandler<void(std::expected<WebExtensionWindowParameters, WebExtensionError>&&)>&&);
      void windowsGetLastFocused(OptionSet<WindowTypeFilter>, PopulateTabs, CompletionHandler<void(std::expected<WebExtensionWindowParameters, WebExtensionError>&&)>&&);
      void windowsGetAll(OptionSet<WindowTypeFilter>, PopulateTabs, CompletionHandler<void(std::expected<Vector<WebExtensionWindowParameters>, WebExtensionError>&&)>&&);
-@@ -1177,8 +1675,28 @@ private:
+@@ -1177,8 +1678,28 @@ private:
      void fireWindowsEventIfNeeded(WebExtensionEventListenerType, std::optional<WebExtensionWindowParameters>);
  
      // webRequest support.
@@ -175966,7 +176464,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..4631fd2bbfe5e6e0656e95be4d1b9857
  
      // IPC::MessageReceiver.
      void didReceiveMessage(IPC::Connection&, IPC::Decoder&) override;
-@@ -1189,12 +1707,73 @@ private:
+@@ -1189,12 +1710,73 @@ private:
  
      mutable Markable<WebExtensionContextIdentifier> m_privilegedIdentifier;
  
@@ -176041,7 +176539,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..4631fd2bbfe5e6e0656e95be4d1b9857
  #endif
      Vector<Ref<API::Error>> m_errors;
  
-@@ -1202,6 +1781,9 @@ private:
+@@ -1202,6 +1784,9 @@ private:
      WeakPtr<WebExtensionController> m_extensionController;
  
      URL m_baseURL;
@@ -176051,7 +176549,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..4631fd2bbfe5e6e0656e95be4d1b9857
      String m_uniqueIdentifier = WTF::UUID::createVersion4().toString();
      bool m_customUniqueIdentifier { false };
  
-@@ -1213,6 +1795,15 @@ private:
+@@ -1213,6 +1798,15 @@ private:
  
      RefPtr<API::ContentWorld> m_contentScriptWorld;
  
@@ -176067,7 +176565,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..4631fd2bbfe5e6e0656e95be4d1b9857
      PermissionsMap m_grantedPermissions;
      PermissionsMap m_deniedPermissions;
  
-@@ -1240,6 +1831,17 @@ private:
+@@ -1240,6 +1834,17 @@ private:
      EventListenerTypeCountedSet m_backgroundContentEventListeners;
      EventListenerTypeFrameMap m_eventListenerFrames;
  
@@ -176085,7 +176583,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..4631fd2bbfe5e6e0656e95be4d1b9857
      bool m_shouldFireStartupEvent { false };
      InstallReason m_installReason { InstallReason::None };
      String m_previousVersion;
-@@ -1259,9 +1861,19 @@ private:
+@@ -1259,9 +1864,19 @@ private:
  #endif
  
      const RetainPtr<_WKWebExtensionContextDelegate> m_delegate;
@@ -176106,7 +176604,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..4631fd2bbfe5e6e0656e95be4d1b9857
  #endif
      Variant<std::monostate, Ref<ProcessThrottlerActivity>, Ref<ProcessActivityGroup>> m_backgroundWebViewActivity;
      RefPtr<API::Error> m_backgroundContentLoadError;
-@@ -1270,6 +1882,23 @@ private:
+@@ -1270,6 +1885,23 @@ private:
  
      std::unique_ptr<RunLoop::Timer> m_unloadBackgroundWebViewTimer;
      MonotonicTime m_lastBackgroundPortActivityTime;
@@ -176130,7 +176628,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..4631fd2bbfe5e6e0656e95be4d1b9857
      MonotonicTime m_backgroundContentLoadStartTime;
      bool m_backgroundContentIsLoaded { false };
      bool m_backgroundContentHasLoadedOnce { false };
-@@ -1284,6 +1913,7 @@ private:
+@@ -1284,6 +1916,7 @@ private:
      HashMap<Ref<WebExtensionMatchPattern>, UserScriptVector> m_injectedScriptsPerPatternMap;
      HashMap<Ref<WebExtensionMatchPattern>, UserStyleSheetVector> m_injectedStyleSheetsPerPatternMap;
  
@@ -176138,7 +176636,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..4631fd2bbfe5e6e0656e95be4d1b9857
      HashMap<String, Ref<WebExtensionDynamicScripts::WebExtensionRegisteredScript>> m_registeredScriptsMap;
      RefPtr<WebExtensionRegisteredScriptsSQLiteStore> m_registeredContentScriptsStorage;
  
-@@ -1294,21 +1924,44 @@ private:
+@@ -1294,21 +1927,44 @@ private:
      WeakHashMap<WebExtensionWindow, Ref<WebExtensionAction>> m_actionWindowMap;
      WeakHashMap<WebExtensionTab, Ref<WebExtensionAction>> m_actionTabMap;
      RefPtr<WebExtensionAction> m_defaultAction;
@@ -176184,7 +176682,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..4631fd2bbfe5e6e0656e95be4d1b9857
      mutable WindowIdentifierVector m_windowOrderVector;
      mutable std::optional<WebExtensionWindowIdentifier> m_focusedWindowIdentifier;
  
-@@ -1324,6 +1977,30 @@ private:
+@@ -1324,6 +1980,30 @@ private:
      bool m_populatedCommands { false };
  
      String m_declarativeNetRequestContentRuleListFilePath;
@@ -176215,7 +176713,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..4631fd2bbfe5e6e0656e95be4d1b9857
      DeclarativeNetRequestMatchedRuleVector m_matchedRules;
      RefPtr<WebExtensionDeclarativeNetRequestSQLiteStore> m_declarativeNetRequestDynamicRulesStore;
      RefPtr<WebExtensionDeclarativeNetRequestSQLiteStore> m_declarativeNetRequestSessionRulesStore;
-@@ -1331,6 +2008,9 @@ private:
+@@ -1331,6 +2011,9 @@ private:
      HashSet<double> m_sessionRulesIDs;
      HashSet<double> m_dynamicRulesIDs;
  
@@ -176225,7 +176723,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..4631fd2bbfe5e6e0656e95be4d1b9857
      MenuItemMap m_menuItems;
      MenuItemVector m_mainMenuItems;
  
-@@ -1353,9 +2033,11 @@ private:
+@@ -1353,9 +2036,11 @@ private:
          String argument;
      };
  
@@ -176238,7 +176736,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..4631fd2bbfe5e6e0656e95be4d1b9857
      Deque<TestMessage> m_testMessageQueue;
      Deque<TestMessage> m_testStartedQueue;
 diff --git a/Source/WebKit/UIProcess/Extensions/WebExtensionContext.messages.in b/Source/WebKit/UIProcess/Extensions/WebExtensionContext.messages.in
-index 63495b4c6e0c9ca40a657c98af65b7bd4be8657e..db588809ecbeb51f57c568948c636137ecf740d4 100644
+index 63495b4c6e0c9ca40a657c98af65b7bd4be8657e..202eb421597b9bface6e26c141c6ac26add009fd 100644
 --- a/Source/WebKit/UIProcess/Extensions/WebExtensionContext.messages.in
 +++ b/Source/WebKit/UIProcess/Extensions/WebExtensionContext.messages.in
 @@ -31,8 +31,171 @@
@@ -176330,7 +176828,7 @@ index 63495b4c6e0c9ca40a657c98af65b7bd4be8657e..db588809ecbeb51f57c568948c636137
 +    [Validator=isScriptingMessageAllowed] ScriptingInsertCSS(WebKit::WebExtensionScriptInjectionParameters parameters) -> (std::expected<void, WebKit::WebExtensionError> result)
 +    [Validator=isScriptingMessageAllowed] ScriptingRemoveCSS(WebKit::WebExtensionScriptInjectionParameters parameters) -> (std::expected<void, WebKit::WebExtensionError> result)
 +#if USE(SUMMIT)
-+    [Validator=isScriptingMessageAllowed] RegisterLegacyUserScript(WebCore::FrameIdentifier frameID, WTF::UUID documentID, WebKit::WebExtensionRegisteredScriptParameters parameters) -> (std::expected<void, WebKit::WebExtensionError> result)
++    [Validator=isScriptingMessageAllowed] RegisterLegacyUserScript(WebCore::FrameIdentifier frameID, WTF::UUID documentID, WebKit::WebExtensionRegisteredScriptParameters parameters, RefPtr<WebCore::SerializedScriptValue> metadata) -> (std::expected<void, WebKit::WebExtensionError> result)
 +#endif
 +    [Validator=isScriptingMessageAllowed] ScriptingRegisterContentScripts(Vector<WebKit::WebExtensionRegisteredScriptParameters> scripts) -> (std::expected<void, WebKit::WebExtensionError> result)
 +    [Validator=isScriptingMessageAllowed] ScriptingUpdateRegisteredScripts(Vector<WebKit::WebExtensionRegisteredScriptParameters> scripts) -> (std::expected<void, WebKit::WebExtensionError> result)
@@ -178520,10 +179018,10 @@ index 0000000000000000000000000000000000000000..8a6bf38a2cbb4ff1b7bd98e5ef8c0e6f
 +#endif // ENABLE(WK_WEB_EXTENSIONS)
 diff --git a/Source/WebKit/UIProcess/Extensions/WebExtensionResources.cpp b/Source/WebKit/UIProcess/Extensions/WebExtensionResources.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..80fe978200a7a4353e6a1f7f1f063ca274cb425e
+index 0000000000000000000000000000000000000000..dd51001514b4b71da18384dc7b575c5272e292cc
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/Extensions/WebExtensionResources.cpp
-@@ -0,0 +1,128 @@
+@@ -0,0 +1,144 @@
 +/*
 + * Copyright (C) 2025 Igalia S.L.
 + *
@@ -178546,14 +179044,18 @@ index 0000000000000000000000000000000000000000..80fe978200a7a4353e6a1f7f1f063ca2
 +#include "config.h"
 +#include "WebExtension.h"
 +
-+// The ports without GLib (Haiku). The GLib ports have these in glib/WebExtensionGLib.cpp.
-+#if ENABLE(WK_WEB_EXTENSIONS) && !PLATFORM(COCOA) && !USE(GLIB)
++// Summit uses the same package reader on air/OS and its GLib ports.
++#if ENABLE(WK_WEB_EXTENSIONS) && !PLATFORM(COCOA) && (!USE(GLIB) || (USE(SUMMIT) && USE(SUMMIT_EXTENSIONS)))
 +
 +#include "Logging.h"
 +#include "WebExtensionUtilities.h"
 +#include <WebCore/DataURLDecoder.h>
 +#include <WebCore/LocalizedStrings.h>
 +#include <wtf/FileSystem.h>
++#if USE(SUMMIT) && USE(SUMMIT_EXTENSIONS)
++#include <sys/stat.h>
++#include <wtf/FileHandle.h>
++#endif
 +
 +namespace WebKit {
 +
@@ -178600,7 +179102,19 @@ index 0000000000000000000000000000000000000000..80fe978200a7a4353e6a1f7f1f063ca2
 +        return makeUnexpected(nullptr);
 +    }
 +
++#if USE(SUMMIT) && USE(SUMMIT_EXTENSIONS)
++    auto file = FileSystem::openFile(resourceURL.fileSystemPath(), FileSystem::FileOpenMode::Read);
++    auto rawData = file.readAll();
++    // FileHandle::readAll() also reports failure for a zero-length file.
++    // Check the opened descriptor so missing and unreadable resources still fail.
++    if (!rawData && file) {
++        struct stat status;
++        if (!fstat(file.platformHandle(), &status) && S_ISREG(status.st_mode) && !status.st_size)
++            rawData.emplace();
++    }
++#else
 +    auto rawData = FileSystem::readEntireFile(resourceURL.fileSystemPath());
++#endif
 +    if (!rawData.has_value()) {
 +        if (suppressErrors == SuppressNotFoundErrors::No)
 +            return makeUnexpected(createError(Error::ResourceNotFound, WEB_UI_FORMAT_STRING("Unable to find “%s” in the extension’s resources.", "WKWebExtensionErrorResourceNotFound description with file name", makeUTF8CString(path))));
@@ -178651,7 +179165,7 @@ index 0000000000000000000000000000000000000000..80fe978200a7a4353e6a1f7f1f063ca2
 +
 +} // namespace WebKit
 +
-+#endif // ENABLE(WK_WEB_EXTENSIONS) && !PLATFORM(COCOA) && !USE(GLIB)
++#endif // ENABLE(WK_WEB_EXTENSIONS) && !PLATFORM(COCOA) && (!USE(GLIB) || (USE(SUMMIT) && USE(SUMMIT_EXTENSIONS)))
 diff --git a/Source/WebKit/UIProcess/Extensions/WebExtensionTab.h b/Source/WebKit/UIProcess/Extensions/WebExtensionTab.h
 index d0f83dcaa3cc47533dc6eb8a11ee78240d33e1f6..afdfe9baa7a8c2ebb2fdd4b756098a77e11e796c 100644
 --- a/Source/WebKit/UIProcess/Extensions/WebExtensionTab.h
@@ -179036,9 +179550,18 @@ index 093e36058e02b358c1142596b3252a35934203cf..3e330bda42d3fd4db0b499a1aa1b7529
 -#endif // ENABLE(WK_WEB_EXTENSIONS)
 +#endif // ENABLE(WK_WEB_EXTENSIONS) && !USE(SUMMIT_EXTENSIONS)
 diff --git a/Source/WebKit/UIProcess/Extensions/glib/WebExtensionGLib.cpp b/Source/WebKit/UIProcess/Extensions/glib/WebExtensionGLib.cpp
-index bbaef39314871a7402f03c9f41176cd19536d20f..ff9192b96c956c1ef62b86a1996b54091030784d 100644
+index bbaef39314871a7402f03c9f41176cd19536d20f..2b4ff14ba03a91beda4d4f616838b3b1adee9068 100644
 --- a/Source/WebKit/UIProcess/Extensions/glib/WebExtensionGLib.cpp
 +++ b/Source/WebKit/UIProcess/Extensions/glib/WebExtensionGLib.cpp
+@@ -20,7 +20,7 @@
+ #include "config.h"
+ #include "WebExtension.h"
+ 
+-#if ENABLE(WK_WEB_EXTENSIONS)
++#if ENABLE(WK_WEB_EXTENSIONS) && !(USE(SUMMIT) && USE(SUMMIT_EXTENSIONS))
+ 
+ #include "Logging.h"
+ #include "WebExtensionLocalization.h"
 @@ -39,6 +39,8 @@ namespace WebKit {
  static constexpr auto generatedBackgroundPageFilename = "_generated_background_page.html"_s;
  static constexpr auto generatedBackgroundServiceWorkerFilename = "_generated_service_worker.js"_s;
@@ -179057,6 +179580,12 @@ index bbaef39314871a7402f03c9f41176cd19536d20f..ff9192b96c956c1ef62b86a1996b5409
  std::expected<Ref<API::Data>, RefPtr<API::Error>> WebExtension::resourceDataForPath(const String& originalPath, CacheResult cacheResult, SuppressNotFoundErrors suppressErrors, AllowInlineResourceURLs allowInlineResourceURLs)
  {
      ASSERT(originalPath);
+@@ -155,4 +159,4 @@ RefPtr<WebCore::Icon> WebExtension::bestIcon(RefPtr<JSON::Object> icons, WebCore
+ 
+ } // namespace WebKit
+ 
+-#endif // ENABLE(WK_WEB_EXTENSIONS)
++#endif // ENABLE(WK_WEB_EXTENSIONS) && !(USE(SUMMIT) && USE(SUMMIT_EXTENSIONS))
 diff --git a/Source/WebKit/UIProcess/Extensions/glib/WebExtensionURLSchemeHandlerGLib.cpp b/Source/WebKit/UIProcess/Extensions/glib/WebExtensionURLSchemeHandlerGLib.cpp
 index 905d554db223879f64a30adf314882a240810824..146bc8473c0b7e516a07cf7debcb2ff878202a63 100644
 --- a/Source/WebKit/UIProcess/Extensions/glib/WebExtensionURLSchemeHandlerGLib.cpp
@@ -193439,10 +193968,10 @@ index 0000000000000000000000000000000000000000..2b0930121add610114455091774a218a
 +#endif
 diff --git a/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextAPIScriptingHaiku.cpp b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextAPIScriptingHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..d19bf0d88bdd9e3f15c376b99ced557449db0d29
+index 0000000000000000000000000000000000000000..8b2917d39385970a0f85ee1f3a869b0110dc3413
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextAPIScriptingHaiku.cpp
-@@ -0,0 +1,1076 @@
+@@ -0,0 +1,1090 @@
 +/*
 + * Copyright (C) 2023-2024 Apple Inc. All rights reserved.
 + *
@@ -194307,7 +194836,7 @@ index 0000000000000000000000000000000000000000..d19bf0d88bdd9e3f15c376b99ced5574
 +}
 +
 +#if USE(SUMMIT)
-+void WebExtensionContext::registerLegacyUserScript(WebCore::FrameIdentifier frameID, const WTF::UUID& documentID, const WebExtensionRegisteredScriptParameters& parameters, CompletionHandler<void(std::expected<void, WebExtensionError>&&)>&& completion)
++void WebExtensionContext::registerLegacyUserScript(WebCore::FrameIdentifier frameID, const WTF::UUID& documentID, const WebExtensionRegisteredScriptParameters& parameters, RefPtr<WebCore::SerializedScriptValue>&& metadata, CompletionHandler<void(std::expected<void, WebExtensionError>&&)>&& completion)
 +{
 +    constexpr auto api = "userScripts.register()"_s;
 +    RefPtr frame = WebFrameProxy::webFrame(frameID);
@@ -194317,7 +194846,7 @@ index 0000000000000000000000000000000000000000..d19bf0d88bdd9e3f15c376b99ced5574
 +        completion(toWebExtensionError(api, nullString(), "user scripts are not enabled for this extension"_s));
 +        return;
 +    }
-+    if (!parameters.identifier.startsWith(legacyUserScriptPrefix) || !declaration || declaration->getValue("api_script"_s)
++    if (!parameters.identifier.startsWith(legacyUserScriptPrefix) || !declaration
 +        || !frame || frame->pageIsClosed() || &frame->process() != m_messageSenderProcessHaiku.get()
 +        || frame->committedDocumentIdentifier() != documentID || !isURLForThisExtension(frame->url())
 +        // The expected origin is the extension controller's own scheme/host/port.
@@ -194335,6 +194864,20 @@ index 0000000000000000000000000000000000000000..d19bf0d88bdd9e3f15c376b99ced5574
 +    }
 +
 +    auto identifier = parameters.identifier;
++    if (declaration->getValue("api_script"_s)) {
++        auto path = declaration->getString("api_script"_s);
++        URL url { baseURL(), path };
++        if (!m_contentScriptWorld || path.isEmpty() || !url.isValid() || !protocolHostAndPortAreEqual(baseURL(), url)) {
++            completion(toWebExtensionError(api, "api_script"_s, "a packaged JavaScript file is required"_s));
++            return;
++        }
++        auto source = extension().resourceStringForPath(url.path().toString());
++        if (!source) {
++            completion(toWebExtensionError(api, "api_script"_s, "the packaged JavaScript file could not be read"_s));
++            return;
++        }
++        userScriptWorldHaiku(identifier).setLegacyUserScript({ m_contentScriptWorld->identifier(), m_contentScriptWorld->name(), m_contentScriptWorld->options(), WTF::move(url), WTF::move(*source), WTF::move(metadata) });
++    }
 +    auto content = contents.take(identifier);
 +    Ref script = WebExtensionRegisteredScript::create(*this, parameters, content);
 +    frame->onLegacyUserScriptDocumentEnd(identifier, [weakContext = WeakPtr { *this }, identifier] {
@@ -211605,10 +212148,10 @@ index 0000000000000000000000000000000000000000..13a09625d6f8fdbdfb7be5857fcc2fc6
 +#endif // ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
 diff --git a/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionURLSchemeHandlerHaiku.cpp b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionURLSchemeHandlerHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..bc6f31fbef717dd579db2984821dbb93331eb2d6
+index 0000000000000000000000000000000000000000..db7ea5e41d74c91a1e9c36eb46edaec6ae656082
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionURLSchemeHandlerHaiku.cpp
-@@ -0,0 +1,340 @@
+@@ -0,0 +1,357 @@
 +/*
 + * Copyright (C) 2022 Apple Inc. All rights reserved.
 + *
@@ -211646,6 +212189,9 @@ index 0000000000000000000000000000000000000000..bc6f31fbef717dd579db2984821dbb93
 +#include "WebExtension.h"
 +#include "WebExtensionContext.h"
 +#include "WebExtensionController.h"
++#if USE(SUMMIT)
++#include "WebExtensionPackageFamily.h"
++#endif
 +#include "WebExtensionTab.h"
 +#include "WebFrameProxy.h"
 +#include "WebPageProxy.h"
@@ -211719,6 +212265,16 @@ index 0000000000000000000000000000000000000000..bc6f31fbef717dd579db2984821dbb93
 +                const char* value = std::getenv("SUMMIT_CONTENT_SCRIPT_RESOURCES");
 +                return !value || std::strcmp(value, "0");
 +            }();
++#if USE(SUMMIT)
++            // Fetch and module loads carry the authenticated world outside HTTP.
++            // Recheck the current extension, tab and host grant at the point of use.
++            if (auto identifier = task->extensionPackageWorld()) {
++                RefPtr tab = context.getTab(page->identifier());
++                return enabled && tab && context.extension().manifestVersion() == 2 && context.ownsContentScriptWorld(*identifier)
++                    && webExtensionPackageFamily(context.uniqueIdentifier(), context.extension().manifestObject().get()) == WebExtensionPackageFamily::Firefox
++                    && context.hasPermission(frameDocumentURL, tab.get(), WebExtensionContext::PermissionStateOptions::SkipRequestedPermissions);
++            }
++#endif
 +            auto world = task->request().httpHeaderField(StringView { "Sec-Summit-Content-Script-World"_s });
 +            return enabled && !world.isEmpty() && world == makeString("WebExtension-"_s, context.uniqueIdentifier());
 +        };
@@ -211869,6 +212425,10 @@ index 0000000000000000000000000000000000000000..bc6f31fbef717dd579db2984821dbb93
 +            || MIMETypeRegistry::isSupportedJSONMIMEType(mimeType) || mimeType.endsWith("+xml"_s) || mimeType == "application/xml"_s;
 +        ResourceResponse response(URL { requestURL }, String { mimeType }, resourceData->size(), isText ? "UTF-8"_s : String { });
 +        response.setHTTPStatusCode(200);
++#if USE(SUMMIT)
++        if (task->extensionPackageWorld())
++            response.setHTTPHeaderField(HTTPHeaderName::CacheControl, "no-store"_s);
++#endif
 +        response.setHTTPHeaderField(HTTPHeaderName::AccessControlAllowOrigin, "*"_s);
 +        response.setHTTPHeaderField(HTTPHeaderName::ContentSecurityPolicy, sandboxPolicyHaiku(extension, requestURL).value_or(extension->contentSecurityPolicy()));
 +        // Chrome's cross_origin_embedder_policy and cross_origin_opener_policy
@@ -222229,6 +222789,55 @@ index 8124e7838333688937863f546f22be044432e829..c3a81ab386e854a6a192143cf067f7ce
      // shutDownProcess() can re-entrantly trigger maybeShutDown() when
      // cancelAsyncReplyHandlers() releases shutdown-preventing scope tokens.
      if (state() == State::Terminated || m_isShuttingDown || !canTerminateAuxiliaryProcess())
+diff --git a/Source/WebKit/UIProcess/WebURLSchemeTask.cpp b/Source/WebKit/UIProcess/WebURLSchemeTask.cpp
+index 7ec75253b67b1aa7405e592d0c675d9194d20851..778528279db979c33e5bbf84b0d89c654c79fb9d 100644
+--- a/Source/WebKit/UIProcess/WebURLSchemeTask.cpp
++++ b/Source/WebKit/UIProcess/WebURLSchemeTask.cpp
+@@ -53,6 +53,9 @@ WebURLSchemeTask::WebURLSchemeTask(WebURLSchemeHandler& handler, WebPageProxy& p
+     , m_pageProxyID(page.identifier())
+     , m_webPageID(webPageID)
+     , m_request(WTF::move(parameters.request))
++#if USE(SUMMIT)
++    , m_extensionPackageWorld(parameters.extensionPackageWorld)
++#endif
+     , m_frameInfo(API::FrameInfo::create(WTF::move(parameters.frameInfo)))
+     , m_syncCompletionHandler(WTF::move(syncCompletionHandler))
+ {
+diff --git a/Source/WebKit/UIProcess/WebURLSchemeTask.h b/Source/WebKit/UIProcess/WebURLSchemeTask.h
+index 99c1e205bdd2f6e8b3f58e052af62dcb0082aa33..295f915b82d4a6469a1559ec3068fb40e4500dcf 100644
+--- a/Source/WebKit/UIProcess/WebURLSchemeTask.h
++++ b/Source/WebKit/UIProcess/WebURLSchemeTask.h
+@@ -25,6 +25,10 @@
+ 
+ #pragma once
+ 
++#if USE(SUMMIT)
++#include "ContentWorldShared.h"
++#endif
++
+ #include "APIObject.h"
+ #include "WebPageProxyIdentifier.h"
+ #include <WebCore/PageIdentifier.h>
+@@ -67,6 +71,9 @@ public:
+     std::optional<WebPageProxyIdentifier> pageProxyID() const { ASSERT(RunLoop::isMain()); return m_pageProxyID; }
+     std::optional<WebCore::PageIdentifier> webPageID() const { ASSERT(RunLoop::isMain()); return m_webPageID.asOptional(); }
+     WebProcessProxy& process() { ASSERT(RunLoop::isMain()); return m_process.get(); }
++#if USE(SUMMIT)
++    std::optional<WebKit::ContentWorldIdentifier> extensionPackageWorld() const { return m_extensionPackageWorld; }
++#endif
+     WebCore::ResourceRequest request() const;
+     API::FrameInfo& frameInfo() const LIFETIME_BOUND { return m_frameInfo.get(); }
+ 
+@@ -106,6 +113,9 @@ private:
+     Markable<WebPageProxyIdentifier> m_pageProxyID;
+     Markable<WebCore::PageIdentifier> m_webPageID;
+     WebCore::ResourceRequest m_request WTF_GUARDED_BY_LOCK(m_requestLock);
++#if USE(SUMMIT)
++    std::optional<WebKit::ContentWorldIdentifier> m_extensionPackageWorld;
++#endif
+     const Ref<API::FrameInfo> m_frameInfo;
+     mutable Lock m_requestLock;
+     bool m_stopped { false };
 diff --git a/Source/WebKit/UIProcess/WebsiteData/WebsiteDataStore.cpp b/Source/WebKit/UIProcess/WebsiteData/WebsiteDataStore.cpp
 index 8590c1e4e1b7c1b5a8e37ddd5f5f01a493901f4c..0e7ef4f606865cf76eb728299a75577d5581ecdf 100644
 --- a/Source/WebKit/UIProcess/WebsiteData/WebsiteDataStore.cpp
@@ -247262,10 +247871,10 @@ index e8142ccedc896affc2ff346671c75c938523bffe..52f87eac74f41a6929831ce4ba5aedae
  } // namespace WebKit
 diff --git a/Source/WebKit/WebProcess/Extensions/API/WebExtensionAPIContentScriptsHaiku.cpp b/Source/WebKit/WebProcess/Extensions/API/WebExtensionAPIContentScriptsHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..95f8bfe28805443f32212328f2d18db6a1024f65
+index 0000000000000000000000000000000000000000..78092ece8f96b5bc09d2df5c8846f0eb458d45c9
 --- /dev/null
 +++ b/Source/WebKit/WebProcess/Extensions/API/WebExtensionAPIContentScriptsHaiku.cpp
-@@ -0,0 +1,237 @@
+@@ -0,0 +1,223 @@
 +/* Copyright (C) 2026 Summit contributors. SPDX-License-Identifier: BSD-2-Clause */
 +#include "config.h"
 +#include "WebExtensionAPIContentScriptsHaiku.h"
@@ -247307,23 +247916,9 @@ index 0000000000000000000000000000000000000000..95f8bfe28805443f32212328f2d18db6
 +    registerFirefoxTemporaryScript(*this, FirefoxTemporaryScriptKind::Content, WTF::move(options), WTF::move(callback), outExceptionString);
 +}
 +
-+void registerFirefoxTemporaryScript(WebExtensionAPIObject& parent, FirefoxTemporaryScriptKind kind, RefPtr<JSON::Value> options, Ref<WebExtensionCallbackHandler>&& callback, String& outExceptionString)
++void registerFirefoxTemporaryScript(WebExtensionAPIObject& parent, FirefoxTemporaryScriptKind kind, RefPtr<JSON::Value> options, Ref<WebExtensionCallbackHandler>&& callback, String& outExceptionString, RefPtr<WebCore::SerializedScriptValue> metadata)
 +{
 +    bool isUserScript = kind == FirefoxTemporaryScriptKind::User;
-+    // The legacy userScripts schema has no CSS, world, or matchOriginAsFallback.
-+    // Copy its recognized fields so extra properties cannot alter the sandbox.
-+    if (isUserScript) {
-+        RefPtr original = options ? options->asObject() : nullptr;
-+        if (original) {
-+            Ref filtered = JSON::Object::create();
-+            for (auto key : { "matches"_s, "excludeMatches"_s, "includeGlobs"_s, "excludeGlobs"_s, "js"_s, "allFrames"_s, "runAt"_s, "matchAboutBlank"_s, "cookieStoreId"_s }) {
-+                if (RefPtr value = original->getValue(key))
-+                    filtered->setValue(key, value.releaseNonNull());
-+            }
-+            options = WTF::move(filtered);
-+        }
-+    }
-+
 +    RefPtr object = options ? options->asObject() : nullptr;
 +    if (!object) {
 +        outExceptionString = toErrorString(nullString(), "contentScriptOptions"_s, "an object is expected"_s);
@@ -247474,7 +248069,7 @@ index 0000000000000000000000000000000000000000..95f8bfe28805443f32212328f2d18db6
 +            reply(makeUnexpected(String { "The registering document is unavailable."_s }));
 +            return;
 +        }
-+        WebProcess::singleton().sendWithAsyncReply(Messages::WebExtensionContext::RegisterLegacyUserScript(frame->frameID(), *document, WTF::move(parameters)), WTF::move(reply), contextIdentifier);
++        WebProcess::singleton().sendWithAsyncReply(Messages::WebExtensionContext::RegisterLegacyUserScript(frame->frameID(), *document, WTF::move(parameters), WTF::move(metadata)), WTF::move(reply), contextIdentifier);
 +        return;
 +    }
 +#endif
@@ -247505,10 +248100,10 @@ index 0000000000000000000000000000000000000000..95f8bfe28805443f32212328f2d18db6
 +#endif // ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
 diff --git a/Source/WebKit/WebProcess/Extensions/API/WebExtensionAPIContentScriptsHaiku.h b/Source/WebKit/WebProcess/Extensions/API/WebExtensionAPIContentScriptsHaiku.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..39e54ffff67aef1b8f6f23c41cd331536bd4fdef
+index 0000000000000000000000000000000000000000..6c75364f21c6e5e70564728a7b5fc01d220fb949
 --- /dev/null
 +++ b/Source/WebKit/WebProcess/Extensions/API/WebExtensionAPIContentScriptsHaiku.h
-@@ -0,0 +1,30 @@
+@@ -0,0 +1,31 @@
 +/* Copyright (C) 2026 Summit contributors. SPDX-License-Identifier: BSD-2-Clause */
 +#pragma once
 +
@@ -247516,6 +248111,7 @@ index 0000000000000000000000000000000000000000..39e54ffff67aef1b8f6f23c41cd33153
 +
 +#include "JSWebExtensionAPIContentScriptsHaiku.h"
 +#include "WebExtensionAPIObject.h"
++#include <WebCore/SerializedScriptValue.h>
 +#include <wtf/JSONValues.h>
 +
 +namespace WebKit {
@@ -247525,7 +248121,7 @@ index 0000000000000000000000000000000000000000..39e54ffff67aef1b8f6f23c41cd33153
 +// while the extension is loaded), with inline code carried the way
 +// userScripts carries it; the scripting messages and injection are shared.
 +enum class FirefoxTemporaryScriptKind : bool { Content, User };
-+void registerFirefoxTemporaryScript(WebExtensionAPIObject&, FirefoxTemporaryScriptKind, RefPtr<JSON::Value>, Ref<WebExtensionCallbackHandler>&&, String&);
++void registerFirefoxTemporaryScript(WebExtensionAPIObject&, FirefoxTemporaryScriptKind, RefPtr<JSON::Value>, Ref<WebExtensionCallbackHandler>&&, String&, RefPtr<WebCore::SerializedScriptValue> = nullptr);
 +
 +class WebExtensionAPIContentScriptsHaiku : public WebExtensionAPIObject, public JSWebExtensionWrappable {
 +    WEB_EXTENSION_DECLARE_JS_WRAPPER_CLASS(WebExtensionAPIContentScriptsHaiku, contentScriptsHaiku, contentScripts);
@@ -263684,10 +264280,10 @@ index 0000000000000000000000000000000000000000..b959636fa8cc84ae7a11bec978a39b54
 +#endif // ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
 diff --git a/Source/WebKit/WebProcess/Extensions/API/WebExtensionAPIUserScripts.cpp b/Source/WebKit/WebProcess/Extensions/API/WebExtensionAPIUserScripts.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..5fb84c8539087a76c045bea15abf0ceeae936afa
+index 0000000000000000000000000000000000000000..ab8854fa3734709f6127d418de65345443b352cb
 --- /dev/null
 +++ b/Source/WebKit/WebProcess/Extensions/API/WebExtensionAPIUserScripts.cpp
-@@ -0,0 +1,270 @@
+@@ -0,0 +1,330 @@
 +/* Copyright (C) 2026 Summit contributors. SPDX-License-Identifier: BSD-2-Clause */
 +#include "config.h"
 +#include "WebExtensionAPIUserScripts.h"
@@ -263707,6 +264303,9 @@ index 0000000000000000000000000000000000000000..5fb84c8539087a76c045bea15abf0cee
 +
 +#if USE(SUMMIT) && USE(SUMMIT_EXTENSIONS)
 +#include "WebExtensionLegacyUserScripts.h"
++#include <JavaScriptCore/APICast.h>
++#include <JavaScriptCore/JSCInlines.h>
++#include <wtf/Scope.h>
 +#endif
 +
 +namespace WebKit {
@@ -263770,21 +264369,78 @@ index 0000000000000000000000000000000000000000..5fb84c8539087a76c045bea15abf0cee
 +#endif
 +}
 +
++#if USE(SUMMIT)
++static bool isLegacyUserScriptMetadata(JSContextRef context, JSValueRef value, HashSet<JSObjectRef>& ancestors, HashSet<JSObjectRef>& checked)
++{
++    if (!value)
++        return false;
++    if (!JSValueIsObject(context, value))
++        return JSValueIsNull(context, value) || JSValueIsBoolean(context, value) || JSValueIsString(context, value) || JSValueIsNumber(context, value);
++
++    JSObjectRef object = JSValueToObject(context, value, nullptr);
++    if (checked.contains(object))
++        return true;
++    if (!toJS(context)->vm().isSafeToRecurse() || !ancestors.add(object).isNewEntry)
++        return false;
++    auto popAncestor = makeScopeExit([&] { ancestors.remove(object); });
++    if (!JSValueIsArray(context, value) && !toJS(object)->inherits<JSC::JSFinalObject>())
++        return false;
++
++    JSPropertyNameArrayRef names = JSObjectCopyPropertyNames(context, object);
++    auto releaseNames = makeScopeExit([&] { JSPropertyNameArrayRelease(names); });
++    size_t count = JSPropertyNameArrayGetCount(names);
++    for (size_t index = 0; index < count; ++index) {
++        JSValueRef exception = nullptr;
++        auto item = JSObjectGetProperty(context, object, JSPropertyNameArrayGetNameAtIndex(names, index), &exception);
++        if (exception || !isLegacyUserScriptMetadata(context, item, ancestors, checked))
++            return false;
++    }
++    checked.add(object);
++    return true;
++}
++#endif
++
 +void WebExtensionAPIUserScripts::registerScripts(JSValueRef input, Ref<WebExtensionCallbackHandler>&& callback, String& outExceptionString)
 +{
 +    auto context = callback->globalContext();
 +#if USE(SUMMIT)
 +    if (usesLegacyUserScripts(extensionContext().uniqueIdentifier(), extensionContext().manifest().get())) {
-+        RefPtr declaration = extensionContext().manifest()->getObject("user_scripts"_s);
-+        if (declaration->getValue("api_script"_s)) {
-+            callback->reportError("The packaged user_scripts.api_script is not supported yet."_s);
-+            return;
-+        }
 +        if (!isDictionary(context, input)) {
 +            outExceptionString = toErrorString(nullString(), "userScriptOptions"_s, "an object is expected"_s);
 +            return;
 +        }
-+        registerFirefoxTemporaryScript(*this, FirefoxTemporaryScriptKind::User, fromJSValue(context, input), WTF::move(callback), outExceptionString);
++        JSObjectRef object = JSValueToObject(context, input, nullptr);
++        JSValueRef exception = nullptr;
++        RefPtr<WebCore::SerializedScriptValue> metadata;
++        Ref options = JSON::Object::create();
++        // Read each option once. Firefox accepts JSON values for metadata and
++        // rejects cycles and non-JSON values even inside objects.
++        for (auto key : { "matches"_s, "excludeMatches"_s, "includeGlobs"_s, "excludeGlobs"_s, "js"_s, "allFrames"_s, "runAt"_s, "matchAboutBlank"_s, "cookieStoreId"_s, "scriptMetadata"_s }) {
++            Protected<JSValueRef> value(context, JSObjectGetProperty(context, object, toJSString(key).get(), &exception));
++            if (exception) {
++                outExceptionString = toErrorString(nullString(), key, "the option could not be read"_s);
++                return;
++            }
++            if (!value || JSValueIsUndefined(context, value.get()))
++                continue;
++            if (key == "scriptMetadata"_s) {
++                auto message = serializeMessage(context, value.get(), true, &exception);
++                if (!message || exception) {
++                    outExceptionString = toErrorString(nullString(), key, "a serializable value is required"_s);
++                    return;
++                }
++                metadata = message->structuredClone();
++                Protected<JSValueRef> copy(context, metadata->deserialize(context, &exception));
++                HashSet<JSObjectRef> ancestors;
++                HashSet<JSObjectRef> checked;
++                if (exception || !isLegacyUserScriptMetadata(context, copy.get(), ancestors, checked)) {
++                    outExceptionString = toErrorString(nullString(), key, "a JSON value is required"_s);
++                    return;
++                }
++            } else if (RefPtr field = fromJSValue(context, value.get(), NullValuePolicy::Allowed))
++                options->setValue(key, field.releaseNonNull());
++        }
++        registerFirefoxTemporaryScript(*this, FirefoxTemporaryScriptKind::User, WTF::move(options), WTF::move(callback), outExceptionString, WTF::move(metadata));
 +        return;
 +    }
 +#endif
@@ -272174,16 +272830,21 @@ index ad99d13ee86ab5b1bfa76125a069813f66f59613..315a636175e399596a475029518a88d1
      // Windows
      DispatchWindowsEvent(WebKit::WebExtensionEventListenerType type, std::optional<WebKit::WebExtensionWindowParameters> windowParameters)
 diff --git a/Source/WebKit/WebProcess/Extensions/WebExtensionControllerProxy.cpp b/Source/WebKit/WebProcess/Extensions/WebExtensionControllerProxy.cpp
-index 58cdfc7e19c0c71bb78d0d29cc110f0dac2d7149..c450e966eff06344a957d470af459f092e74bbe5 100644
+index 58cdfc7e19c0c71bb78d0d29cc110f0dac2d7149..a273a7e1d75080df665557343a802012674c4cdd 100644
 --- a/Source/WebKit/WebProcess/Extensions/WebExtensionControllerProxy.cpp
 +++ b/Source/WebKit/WebProcess/Extensions/WebExtensionControllerProxy.cpp
-@@ -36,10 +36,15 @@
+@@ -36,10 +36,20 @@
  #include "WebExtensionAPITest.h"
  #include "WebExtensionAPIWebPageNamespace.h"
  #include "WebExtensionContextProxy.h"
 +#if USE(SUMMIT_EXTENSIONS)
 +#include "WebExtensionPackageFamily.h"
 +#include "WebExtensionUserScriptWorld.h"
++#if USE(SUMMIT)
++#include "InjectedBundleScriptWorld.h"
++#include "WebExtensionLegacyUserScripts.h"
++#include <JavaScriptCore/PrivateName.h>
++#endif
 +#endif
  #include "WebExtensionControllerMessages.h"
  #include "WebExtensionControllerProxyMessages.h"
@@ -272193,10 +272854,13 @@ index 58cdfc7e19c0c71bb78d0d29cc110f0dac2d7149..c450e966eff06344a957d470af459f09
  #include "WebFrame.h"
  #include "WebPage.h"
  #include "WebProcess.h"
-@@ -49,6 +54,39 @@
+@@ -49,6 +59,43 @@
  #include <WebCore/JSDOMGlobalObject.h>
  #include <WebCore/LocalFrame.h>
  #include <wtf/Borrow.h>
++#if USE(SUMMIT) && USE(SUMMIT_EXTENSIONS)
++#include <wtf/WeakHashMap.h>
++#endif
 +#if USE(SUMMIT_EXTENSIONS)
 +#include <JavaScriptCore/JSCInlines.h>
 +#include <JavaScriptCore/TopExceptionScope.h>
@@ -272207,6 +272871,7 @@ index 58cdfc7e19c0c71bb78d0d29cc110f0dac2d7149..c450e966eff06344a957d470af459f09
 +#include <JavaScriptCore/ObjectConstructor.h>
 +#include <JavaScriptCore/PropertyNameArray.h>
 +#include <WebCore/DocumentInlines.h>
++#include <WebCore/LocalFrameInlines.h>
 +#include <WebCore/ExtensionStyleSheets.h>
 +#include <WebCore/StyleSheetContents.h>
 +#include <WebCore/FrameDestructionObserverInlines.h>
@@ -272233,7 +272898,7 @@ index 58cdfc7e19c0c71bb78d0d29cc110f0dac2d7149..c450e966eff06344a957d470af459f09
  #include <wtf/HashMap.h>
  #include <wtf/NeverDestroyed.h>
  #include <wtf/TZoneMallocInlines.h>
-@@ -158,29 +196,686 @@ RefPtr<WebExtensionContextProxy> WebExtensionControllerProxy::extensionContext(W
+@@ -158,29 +205,917 @@ RefPtr<WebExtensionContextProxy> WebExtensionControllerProxy::extensionContext(W
  
          auto prefixLength = prefix.length();
          auto uniqueIdentifier = world.name().substring(prefixLength);
@@ -272251,7 +272916,7 @@ index 58cdfc7e19c0c71bb78d0d29cc110f0dac2d7149..c450e966eff06344a957d470af459f09
      return extensionContext(frame.url());
  }
  
-+#if USE(SUMMIT_EXTENSIONS)
++#if USE(SUMMIT) && USE(SUMMIT_EXTENSIONS)
 +// Firefox's content-script helpers cloneInto(), exportFunction() and
 +// createObjectIn() (issue #106). Firefox's content scripts see the page
 +// through Xray wrappers, and these move values and functions into the page's
@@ -272320,16 +272985,18 @@ index 58cdfc7e19c0c71bb78d0d29cc110f0dac2d7149..c450e966eff06344a957d470af459f09
 +    return std::nullopt;
 +}
 +
-+static JSC::JSObject* exportFunctionHaiku(JSC::VM&, WebCore::JSDOMGlobalObject& target, JSC::JSObject& function, const String& name);
++enum class ExportFunctionMode : uint8_t { ContentScript, UserScriptAPI, UserScriptCallback };
++static JSC::JSObject* exportFunctionHaiku(JSC::VM&, WebCore::JSDOMGlobalObject& target, JSC::JSObject& function, const String& name, ExportFunctionMode = ExportFunctionMode::ContentScript);
 +
 +class CloneIntoHaiku {
 +public:
-+    CloneIntoHaiku(JSC::JSGlobalObject& source, WebCore::JSDOMGlobalObject& target, bool cloneFunctions, bool wrapReflectors)
++    CloneIntoHaiku(JSC::JSGlobalObject& source, WebCore::JSDOMGlobalObject& target, bool cloneFunctions, bool wrapReflectors, bool userScript = false)
 +        : m_vm(source.vm())
 +        , m_source(source)
 +        , m_target(target)
 +        , m_cloneFunctions(cloneFunctions)
 +        , m_wrapReflectors(wrapReflectors)
++        , m_userScript(userScript)
 +    {
 +    }
 +
@@ -272348,6 +273015,7 @@ index 58cdfc7e19c0c71bb78d0d29cc110f0dac2d7149..c450e966eff06344a957d470af459f09
 +    WebCore::JSDOMGlobalObject& m_target;
 +    bool m_cloneFunctions;
 +    bool m_wrapReflectors;
++    bool m_userScript;
 +    // Shared and circular references stay shared, as in a structured clone.
 +    // The copies are reachable from the root copy, which is on the stack.
 +    HashMap<JSC::JSObject*, JSC::JSValue> m_clones;
@@ -272369,7 +273037,7 @@ index 58cdfc7e19c0c71bb78d0d29cc110f0dac2d7149..c450e966eff06344a957d470af459f09
 +    if (object->isCallable()) {
 +        if (!m_cloneFunctions)
 +            return throwDataCloneError(scope, "Function object could not be cloned."_s);
-+        JSC::JSValue exported = exportFunctionHaiku(m_vm, m_target, *object, String { });
++        JSC::JSValue exported = exportFunctionHaiku(m_vm, m_target, *object, String { }, m_userScript ? ExportFunctionMode::UserScriptAPI : ExportFunctionMode::ContentScript);
 +        m_clones.add(object, exported);
 +        return exported;
 +    }
@@ -272433,9 +273101,19 @@ index 58cdfc7e19c0c71bb78d0d29cc110f0dac2d7149..c450e966eff06344a957d470af459f09
 +}
 +
 +// What the page may see of a value from the extension's world.
-+static JSC::JSValue errorForTargetHaiku(JSC::VM& vm, JSC::JSGlobalObject& source, WebCore::JSDOMGlobalObject& target, JSC::JSValue error)
++static bool valueBelongsToTargetHaiku(JSC::JSValue value, WebCore::JSDOMGlobalObject& target, bool userScript)
 +{
-+    if (!error.isObject() || isInWorldHaiku(JSC::asObject(error), target.world()))
++    if (!value.isObject())
++        return true;
++    auto* object = JSC::asObject(value);
++    if (userScript)
++        return object->realmMayBeNull() == &target;
++    return isInWorldHaiku(object, target.world());
++}
++
++static JSC::JSValue errorForTargetHaiku(JSC::VM& vm, JSC::JSGlobalObject& source, WebCore::JSDOMGlobalObject& target, JSC::JSValue error, bool userScript)
++{
++    if (valueBelongsToTargetHaiku(error, target, userScript))
 +        return error;
 +    String message;
 +    {
@@ -272448,50 +273126,60 @@ index 58cdfc7e19c0c71bb78d0d29cc110f0dac2d7149..c450e966eff06344a957d470af459f09
 +    return JSC::createError(&target, message.isNull() ? "An exception was thrown"_s : message);
 +}
 +
-+static JSC::JSValue settlePromiseForTargetHaiku(JSC::VM&, JSC::JSGlobalObject& source, WebCore::JSDOMGlobalObject& target, JSC::JSPromise&);
++static JSC::JSValue settlePromiseForTargetHaiku(JSC::VM&, JSC::JSGlobalObject& source, WebCore::JSDOMGlobalObject& target, JSC::JSPromise&, ExportFunctionMode);
 +
 +// A value from the extension's world as the page may have it: values already
 +// in the page's world as they are, else a clone without functions. Returns
 +// the exception (page-safe) through exceptionValue instead of throwing.
-+static JSC::JSValue valueForTargetHaiku(JSC::VM& vm, JSC::JSGlobalObject& source, WebCore::JSDOMGlobalObject& target, JSC::JSValue value, JSC::JSValue& exceptionValue)
++static JSC::JSValue valueForTargetHaiku(JSC::VM& vm, JSC::JSGlobalObject& source, WebCore::JSDOMGlobalObject& target, JSC::JSValue value, JSC::JSValue& exceptionValue, ExportFunctionMode mode)
 +{
-+    if (!value.isObject() || isInWorldHaiku(JSC::asObject(value), target.world()))
++    if (valueBelongsToTargetHaiku(value, target, mode != ExportFunctionMode::ContentScript))
 +        return value;
 +    if (auto* promise = dynamicDowncast<JSC::JSPromise>(value))
-+        return settlePromiseForTargetHaiku(vm, source, target, *promise);
++        return settlePromiseForTargetHaiku(vm, source, target, *promise, mode);
++    if (mode == ExportFunctionMode::UserScriptAPI) {
++        exceptionValue = JSC::createTypeError(&target, "Export the object with script.export() before returning it to a user script"_s);
++        return { };
++    }
 +    auto scope = DECLARE_TOP_EXCEPTION_SCOPE(vm);
-+    JSC::JSValue result = CloneIntoHaiku(source, target, false, true).clone(value);
++    JSC::JSValue result = CloneIntoHaiku(source, target, false, mode == ExportFunctionMode::ContentScript).clone(value);
 +    if (auto* exception = scope.exception()) {
 +        if (vm.isTerminationException(exception))
 +            return { };
 +        scope.clearException();
-+        exceptionValue = errorForTargetHaiku(vm, source, target, exception->value());
++        exceptionValue = errorForTargetHaiku(vm, source, target, exception->value(), mode != ExportFunctionMode::ContentScript);
 +        return { };
 +    }
 +    return result;
 +}
 +
-+static JSC::JSValue settlePromiseForTargetHaiku(JSC::VM& vm, JSC::JSGlobalObject& source, WebCore::JSDOMGlobalObject& target, JSC::JSPromise& promise)
++static JSC::JSValue settlePromiseForTargetHaiku(JSC::VM& vm, JSC::JSGlobalObject& source, WebCore::JSDOMGlobalObject& target, JSC::JSPromise& promise, ExportFunctionMode mode)
 +{
 +    auto* result = JSC::JSPromise::create(vm, target.promiseStructure());
 +    auto* sourceGlobal = &source;
 +    auto* targetGlobal = &target;
-+    auto* onFulfilled = JSC::JSNativeStdFunction::create(vm, &source, 1, String { }, [result, sourceGlobal, targetGlobal](JSC::JSGlobalObject*, JSC::CallFrame* callFrame) {
++    auto* onFulfilled = JSC::JSNativeStdFunction::create(vm, &source, 1, String { }, [result, sourceGlobal, targetGlobal, mode](JSC::JSGlobalObject*, JSC::CallFrame* callFrame) {
 +        auto& vm = targetGlobal->vm();
 +        JSC::JSValue exceptionValue;
-+        JSC::JSValue value = valueForTargetHaiku(vm, *sourceGlobal, *targetGlobal, callFrame->argument(0), exceptionValue);
++        JSC::JSValue value = valueForTargetHaiku(vm, *sourceGlobal, *targetGlobal, callFrame->argument(0), exceptionValue, mode);
 +        if (exceptionValue)
 +            result->reject(vm, exceptionValue);
 +        else if (value)
 +            result->resolve(targetGlobal, vm, value);
 +        return JSC::JSValue::encode(JSC::jsUndefined());
 +    }, result, sourceGlobal, targetGlobal);
-+    auto* onRejected = JSC::JSNativeStdFunction::create(vm, &source, 1, String { }, [result, sourceGlobal, targetGlobal](JSC::JSGlobalObject*, JSC::CallFrame* callFrame) {
++    auto* onRejected = JSC::JSNativeStdFunction::create(vm, &source, 1, String { }, [result, sourceGlobal, targetGlobal, mode](JSC::JSGlobalObject*, JSC::CallFrame* callFrame) {
 +        auto& vm = targetGlobal->vm();
-+        result->reject(vm, errorForTargetHaiku(vm, *sourceGlobal, *targetGlobal, callFrame->argument(0)));
++        result->reject(vm, errorForTargetHaiku(vm, *sourceGlobal, *targetGlobal, callFrame->argument(0), mode != ExportFunctionMode::ContentScript));
 +        return JSC::JSValue::encode(JSC::jsUndefined());
 +    }, result, sourceGlobal, targetGlobal);
 +
++    // User-script callbacks and API methods can return a promise. Attach to
++    // that promise internally so the reaction functions stay in their realm.
++    if (mode != ExportFunctionMode::ContentScript) {
++        promise.performPromiseThenExported(vm, &source, onFulfilled, onRejected, JSC::jsUndefined());
++        return result;
++    }
 +    auto scope = DECLARE_TOP_EXCEPTION_SCOPE(vm);
 +    JSC::JSValue then = promise.get(&source, vm.propertyNames->then);
 +    if (!scope.exception()) {
@@ -272507,12 +273195,12 @@ index 58cdfc7e19c0c71bb78d0d29cc110f0dac2d7149..c450e966eff06344a957d470af459f09
 +        if (vm.isTerminationException(exception))
 +            return { };
 +        scope.clearException();
-+        result->reject(vm, errorForTargetHaiku(vm, source, target, exception->value()));
++        result->reject(vm, errorForTargetHaiku(vm, source, target, exception->value(), false));
 +    }
 +    return result;
 +}
 +
-+static JSC::EncodedJSValue callExportedFunctionHaiku(JSC::JSGlobalObject* lexicalGlobalObject, JSC::CallFrame* callFrame, JSC::JSObject& function, WebCore::JSDOMGlobalObject& target)
++static JSC::EncodedJSValue callExportedFunctionHaiku(JSC::JSGlobalObject* lexicalGlobalObject, JSC::CallFrame* callFrame, JSC::JSObject& function, WebCore::JSDOMGlobalObject& target, ExportFunctionMode mode)
 +{
 +    auto& vm = lexicalGlobalObject->vm();
 +    auto throwScope = DECLARE_THROW_SCOPE(vm);
@@ -272520,19 +273208,36 @@ index 58cdfc7e19c0c71bb78d0d29cc110f0dac2d7149..c450e966eff06344a957d470af459f09
 +    if (!source)
 +        return JSC::throwVMTypeError(lexicalGlobalObject, throwScope, "The exported function is no longer available"_s);
 +
-+    // DOM objects as the extension's own wrappers; other values as they are.
++    bool userScript = mode != ExportFunctionMode::ContentScript;
++    if (userScript && (!source->scriptExecutionContext() || source->scriptExecutionContext() != target.scriptExecutionContext()))
++        return JSC::throwVMTypeError(lexicalGlobalObject, throwScope, "The user script document is unavailable"_s);
 +    auto valueForSource = [&](JSC::JSValue value) {
++        if (mode == ExportFunctionMode::UserScriptCallback) {
++            // The manager may pass primitives or objects explicitly exported to this sandbox.
++            if (valueBelongsToTargetHaiku(value, *source, true))
++                return value;
++            JSC::throwTypeError(lexicalGlobalObject, throwScope, "Export the callback argument with script.export() first"_s);
++            return JSC::JSValue { };
++        }
++        if (mode == ExportFunctionMode::UserScriptAPI) {
++            if (value.isCallable() && JSC::asObject(value)->realmMayBeNull() == &target)
++                return JSC::JSValue { exportFunctionHaiku(vm, *source, *JSC::asObject(value), emptyString(), ExportFunctionMode::UserScriptCallback) };
++            return CloneIntoHaiku(target, *source, false, false).clone(value);
++        }
 +        auto reflector = rewrapReflectorHaiku(vm, value, *source);
 +        return reflector ? *reflector : value;
 +    };
 +    JSC::MarkedArgumentBuffer arguments;
-+    for (size_t index = 0; index < callFrame->argumentCount(); ++index)
-+        arguments.append(valueForSource(callFrame->uncheckedArgument(index)));
++    for (size_t index = 0; index < callFrame->argumentCount(); ++index) {
++        auto value = valueForSource(callFrame->uncheckedArgument(index));
++        RETURN_IF_EXCEPTION(throwScope, { });
++        arguments.append(value);
++    }
 +    if (arguments.hasOverflowed()) [[unlikely]] {
 +        JSC::throwOutOfMemoryError(lexicalGlobalObject, throwScope);
 +        return { };
 +    }
-+    JSC::JSValue thisValue = valueForSource(callFrame->thisValue());
++    JSC::JSValue thisValue = userScript ? JSC::jsUndefined() : valueForSource(callFrame->thisValue());
 +
 +    JSC::JSValue exceptionValue;
 +    JSC::JSValue result;
@@ -272544,11 +273249,11 @@ index 58cdfc7e19c0c71bb78d0d29cc110f0dac2d7149..c450e966eff06344a957d470af459f09
 +            if (vm.isTerminationException(exception))
 +                return { };
 +            scope.clearException();
-+            exceptionValue = errorForTargetHaiku(vm, *source, target, exception->value());
++            exceptionValue = errorForTargetHaiku(vm, *source, target, exception->value(), userScript);
 +        }
 +    }
 +    if (!exceptionValue) {
-+        result = valueForTargetHaiku(vm, *source, target, result, exceptionValue);
++        result = valueForTargetHaiku(vm, *source, target, result, exceptionValue, mode);
 +        if (!result && !exceptionValue)
 +            return { };
 +    }
@@ -272559,14 +273264,14 @@ index 58cdfc7e19c0c71bb78d0d29cc110f0dac2d7149..c450e966eff06344a957d470af459f09
 +    return JSC::JSValue::encode(result);
 +}
 +
-+static JSC::JSObject* exportFunctionHaiku(JSC::VM& vm, WebCore::JSDOMGlobalObject& target, JSC::JSObject& function, const String& name)
++static JSC::JSObject* exportFunctionHaiku(JSC::VM& vm, WebCore::JSDOMGlobalObject& target, JSC::JSObject& function, const String& name, ExportFunctionMode mode)
 +{
 +    // The captures keep the function and the page's global alive with the
 +    // exported function.
 +    auto* functionPointer = &function;
 +    auto* targetPointer = &target;
-+    return JSC::JSNativeStdFunction::create(vm, &target, 0, name, [functionPointer, targetPointer](JSC::JSGlobalObject* lexicalGlobalObject, JSC::CallFrame* callFrame) {
-+        return callExportedFunctionHaiku(lexicalGlobalObject, callFrame, *functionPointer, *targetPointer);
++    return JSC::JSNativeStdFunction::create(vm, &target, 0, name, [functionPointer, targetPointer, mode](JSC::JSGlobalObject* lexicalGlobalObject, JSC::CallFrame* callFrame) {
++        return callExportedFunctionHaiku(lexicalGlobalObject, callFrame, *functionPointer, *targetPointer, mode);
 +    }, functionPointer, targetPointer);
 +}
 +
@@ -272682,7 +273387,43 @@ index 58cdfc7e19c0c71bb78d0d29cc110f0dac2d7149..c450e966eff06344a957d470af459f09
 +    return toRef(globalObject, result);
 +}
 +
-+static void installFirefoxContentHelpersHaiku(JSContextRef context, JSObjectRef globalObject)
++#if USE(SUMMIT)
++// Firefox MV2 exposes page-mode networking on a separate plain object. Give
++// these functions the page's origin in a world without extension bindings.
++// Each extension gets a separate world, reused across its documents.
++static void installFirefoxPageNetworking(JSContextRef context, JSObjectRef globalObject, WebFrame& frame, DOMWrapperWorld& extensionWorld)
++{
++    static MainRunLoopNeverDestroyed<SingleThreadWeakHashMap<DOMWrapperWorld, Ref<DOMWrapperWorld>>> pageWorlds;
++    Ref world = pageWorlds.get().ensure(extensionWorld, [] {
++        return ScriptController::createWorld({ }, ScriptController::WorldType::User);
++    }).iterator->value.copyRef();
++    auto pageContext = frame.jsContextForWorld(world.get());
++    if (!pageContext)
++        return;
++
++    auto source = toJSString("([globalThis.XMLHttpRequest, globalThis.fetch.bind(globalThis), globalThis.WebSocket])"_s);
++    JSValueRef exception = nullptr;
++    Protected<JSValueRef> functions(pageContext, JSEvaluateScript(pageContext, source.get(), nullptr, nullptr, 1, &exception));
++    if (exception || !functions || !JSValueIsArray(pageContext, functions.get()))
++        return;
++
++    auto array = JSValueToObject(pageContext, functions.get(), nullptr);
++    auto* content = JSObjectMake(context, nullptr, nullptr);
++    Protected<JSValueRef> protectedContent(JSContextGetGlobalContext(context), content);
++    unsigned index = 0;
++    for (auto name : { "XMLHttpRequest"_s, "fetch"_s, "WebSocket"_s }) {
++        auto function = JSObjectGetPropertyAtIndex(pageContext, array, index++, &exception);
++        if (exception)
++            return;
++        JSObjectSetProperty(context, content, toJSString(name).get(), function, kJSPropertyAttributeNone, &exception);
++        if (exception)
++            return;
++    }
++    JSObjectSetProperty(context, globalObject, toJSString("content"_s).get(), protectedContent.get(), kJSPropertyAttributeDontEnum, nullptr);
++}
++#endif
++
++static void installFirefoxContentHelpersHaiku(JSContextRef context, JSObjectRef globalObject, WebFrame& frame, WebExtensionContextProxy& extension)
 +{
 +    static bool enabled = [] {
 +        auto* value = getenv("SUMMIT_FIREFOX_CONTENT_HELPERS");
@@ -272785,8 +273526,14 @@ index 58cdfc7e19c0c71bb78d0d29cc110f0dac2d7149..c450e966eff06344a957d470af459f09
 +        if (JSRetainPtr name = toJSString(names[index]))
 +            JSObjectSetProperty(context, globalObject, name.get(), helper, kJSPropertyAttributeDontEnum, nullptr);
 +    }
-+    // Firefox's content: the content script's window, whose fetch(),
-+    // XMLHttpRequest and WebSocket act as the page's.
++#if USE(SUMMIT)
++    if (webExtensionPackageFamily(extension.uniqueIdentifier(), extension.manifest().get()) == WebExtensionPackageFamily::Firefox) {
++        if (extension.manifestVersion() == 2)
++            installFirefoxPageNetworking(context, globalObject, frame, extension.contentScriptWorld());
++        return;
++    }
++#endif
++    // Preserve the existing content alias for other package families.
 +    if (JSRetainPtr name = toJSString("content"_s))
 +        JSObjectSetProperty(context, globalObject, name.get(), globalObject, kJSPropertyAttributeDontEnum, nullptr);
 +}
@@ -272832,6 +273579,155 @@ index 58cdfc7e19c0c71bb78d0d29cc110f0dac2d7149..c450e966eff06344a957d470af459f09
 +    if (JSRetainPtr chromeString = toJSString("chrome"_s)) {
 +        SUPPRESS_UNCOUNTED_ARG JSObjectSetProperty(context, globalObject, chromeString.get(), namespaceObject, kJSPropertyAttributeNone, nullptr);
 +    }
++}
++#endif
++
++#if USE(SUMMIT) && USE(SUMMIT_EXTENSIONS)
++static const JSC::PrivateName& legacyUserScriptEventKey()
++{
++    static MainRunLoopNeverDestroyed<JSC::PrivateName> key(JSC::PrivateName::PrivateSymbol, "Summit user script event"_s);
++    return key.get();
++}
++
++static const JSC::PrivateName& legacyUserScriptStartedKey()
++{
++    static MainRunLoopNeverDestroyed<JSC::PrivateName> key(JSC::PrivateName::PrivateSymbol, "Summit user script prepared"_s);
++    return key.get();
++}
++
++// Keep listeners in the extension's content-script global. A new document
++// gets new listeners, and multiple matching registrations share the API script.
++static void installLegacyUserScriptEvent(JSGlobalContextRef context, JSObjectRef extensionNamespace)
++{
++    auto* global = toJS(context);
++    auto& vm = global->vm();
++    JSC::JSLockHolder lock(vm);
++    if (global->getDirect(vm, legacyUserScriptEventKey()))
++        return;
++
++    auto source = toJSString(R"JS((function (extension) {
++        'use strict';
++        const listeners = new Set();
++        const event = {
++            addListener(listener) {
++                if (typeof listener !== 'function') throw new TypeError('A function is required');
++                listeners.add(listener);
++            },
++            removeListener(listener) { listeners.delete(listener); },
++            hasListener(listener) { return listeners.has(listener); }
++        };
++        Object.defineProperty(extension, 'userScripts', {value: {onBeforeScript: event}, enumerable: true});
++        return function dispatch(metadata, bridge) {
++            const global = new Proxy(Object.create(null), {
++                get(_, key) { if (typeof key === 'string') return bridge('get', key); },
++                set(_, key, value) { bridge('set', key, value); return true; }
++            });
++            const script = {metadata, global, export(value) { return bridge('export', '', value); },
++                defineGlobals(properties) {
++                    for (const key of Object.keys(properties)) bridge('set', key, properties[key]);
++                }};
++            for (const listener of [...listeners]) {
++                try { listener(script); } catch (error) { console.error(error); }
++            }
++        };
++    }))JS"_s);
++    JSValueRef exception = nullptr;
++    auto factory = JSEvaluateScript(context, source.get(), nullptr, nullptr, 1, &exception);
++    if (!factory || exception)
++        return;
++    JSValueRef argument = extensionNamespace;
++    auto dispatch = JSObjectCallAsFunction(context, JSValueToObject(context, factory, nullptr), nullptr, 1, &argument, &exception);
++    if (dispatch && !exception)
++        global->putDirect(vm, legacyUserScriptEventKey(), toJS(global, dispatch));
++}
++
++static JSC::JSObject* legacyUserScriptBridge(JSDOMGlobalObject& manager, JSDOMGlobalObject& sandbox)
++{
++    auto& vm = manager.vm();
++    return JSC::JSNativeStdFunction::create(vm, &manager, 3, "userScriptExport"_s, [manager = &manager, sandbox = &sandbox](JSC::JSGlobalObject* global, JSC::CallFrame* call) -> JSC::EncodedJSValue {
++        auto& vm = global->vm();
++        auto scope = DECLARE_THROW_SCOPE(vm);
++        if (!manager->scriptExecutionContext() || manager->scriptExecutionContext() != sandbox->scriptExecutionContext())
++            return JSC::throwVMTypeError(global, scope, "The user script document is unavailable"_s);
++        auto operation = call->argument(0).toWTFString(global);
++        RETURN_IF_EXCEPTION(scope, { });
++        auto name = call->argument(1).toWTFString(global);
++        RETURN_IF_EXCEPTION(scope, { });
++        auto identifier = JSC::Identifier::fromString(vm, name);
++        if (operation == "get"_s) {
++            auto value = sandbox->get(sandbox, identifier);
++            RETURN_IF_EXCEPTION(scope, { });
++            auto copy = CloneIntoHaiku(*sandbox, *manager, false, false).clone(value);
++            RETURN_IF_EXCEPTION(scope, { });
++            return JSC::JSValue::encode(copy);
++        }
++        auto value = call->argument(2);
++        auto exported = valueBelongsToTargetHaiku(value, *sandbox, true) ? value : CloneIntoHaiku(*manager, *sandbox, true, false, true).clone(value);
++        RETURN_IF_EXCEPTION(scope, { });
++        if (operation == "set"_s) {
++            JSC::PropertyDescriptor descriptor(exported, static_cast<unsigned>(JSC::PropertyAttribute::None));
++            sandbox->methodTable()->defineOwnProperty(sandbox, sandbox, identifier, descriptor, true);
++            RETURN_IF_EXCEPTION(scope, { });
++            return JSC::JSValue::encode(JSC::jsUndefined());
++        }
++        return JSC::JSValue::encode(exported);
++    }, &manager, &sandbox);
++}
++
++void WebExtensionControllerProxy::prepareLegacyUserScript(WebPage& page, WebFrame& frame, DOMWrapperWorld& world)
++{
++    if (!world.name().startsWith(webExtensionUserScriptWorldPrefix))
++        return;
++    RefPtr scriptWorld = InjectedBundleScriptWorld::get(world);
++    if (!scriptWorld || !scriptWorld->legacyUserScript())
++        return;
++    auto& data = *scriptWorld->legacyUserScript();
++    auto name = parseWebExtensionUserScriptWorldName(world.name());
++    RefPtr extension = name ? extensionContext(name->uniqueIdentifier) : nullptr;
++    RefPtr managerWorld = InjectedBundleScriptWorld::find(data.managerName);
++    if (!extension || !extension->hasPermission("userScripts"_s) || !managerWorld || managerWorld->identifier() != data.managerIdentifier
++        || !extension->matchesContentScriptWorld(managerWorld->coreWorld()) || !protocolHostAndPortAreEqual(extension->baseURL(), data.scriptURL))
++        return;
++
++    globalObjectIsAvailableForFrame(page, frame, managerWorld->coreWorld());
++    auto managerContext = frame.jsContextForWorld(managerWorld.get());
++    auto sandboxContext = frame.jsContextForWorld(world);
++    if (!managerContext || !sandboxContext)
++        return;
++    auto* manager = dynamicDowncast<JSDOMGlobalObject>(toJS(managerContext));
++    auto* sandbox = dynamicDowncast<JSDOMGlobalObject>(toJS(sandboxContext));
++    if (!manager || !sandbox || manager == sandbox)
++        return;
++    auto& vm = manager->vm();
++    JSC::JSLockHolder lock(vm);
++    auto dispatch = manager->getDirect(vm, legacyUserScriptEventKey());
++    if (!dispatch) {
++        // The manager's bindings may predate the user granting permission.
++        JSValueRef exception = nullptr;
++        auto browser = JSObjectGetProperty(managerContext, JSContextGetGlobalObject(managerContext), toJSString("browser"_s).get(), &exception);
++        if (exception || !browser || !JSValueIsObject(managerContext, browser))
++            return;
++        installLegacyUserScriptEvent(managerContext, JSValueToObject(managerContext, browser, nullptr));
++        dispatch = manager->getDirect(vm, legacyUserScriptEventKey());
++    }
++    if (!dispatch || sandbox->getDirect(vm, legacyUserScriptStartedKey()))
++        return;
++    sandbox->putDirect(vm, legacyUserScriptStartedKey(), JSC::jsBoolean(true));
++    if (!manager->getDirect(vm, legacyUserScriptStartedKey())) {
++        manager->putDirect(vm, legacyUserScriptStartedKey(), JSC::jsBoolean(true));
++        JSValueRef exception = nullptr;
++        JSEvaluateScript(managerContext, toJSString(data.source).get(), nullptr, toJSString(data.scriptURL.string()).get(), 1, &exception);
++        if (exception) {
++            extension->didEncounterScriptError("The packaged user_scripts.api_script threw an exception"_s, data.scriptURL.string(), 1, 0, WebExtensionContentWorldType::ContentScript);
++            return;
++        }
++    }
++    JSValueRef exception = nullptr;
++    Protected<JSValueRef> metadata(managerContext, data.metadata ? data.metadata->deserialize(managerContext, &exception) : JSValueMakeNull(managerContext));
++    if (exception)
++        return;
++    std::array<JSValueRef, 2> arguments { metadata.get(), toRef(legacyUserScriptBridge(*manager, *sandbox)) };
++    JSObjectCallAsFunction(managerContext, JSValueToObject(managerContext, toRef(manager, dispatch), nullptr), nullptr, arguments.size(), arguments.data(), &exception);
 +}
 +#endif
 +
@@ -272921,7 +273817,7 @@ index 58cdfc7e19c0c71bb78d0d29cc110f0dac2d7149..c450e966eff06344a957d470af459f09
      if (!browserString)
          return;
  
-@@ -210,9 +905,17 @@ void WebExtensionControllerProxy::globalObjectIsAvailableForFrame(WebPage& page,
+@@ -210,9 +1145,23 @@ void WebExtensionControllerProxy::globalObjectIsAvailableForFrame(WebPage& page,
  
      JSObjectSetProperty(context, globalObject, browserString.get(), namespaceObject, kJSPropertyAttributeNone, nullptr);
  
@@ -272929,18 +273825,24 @@ index 58cdfc7e19c0c71bb78d0d29cc110f0dac2d7149..c450e966eff06344a957d470af459f09
 +    if (auto chromeString = toJSString("chrome"_s))
          JSObjectSetProperty(context, globalObject, chromeString.get(), namespaceObject, kJSPropertyAttributeNone, nullptr);
  
-+#if USE(SUMMIT_EXTENSIONS)
++#if USE(SUMMIT) && USE(SUMMIT_EXTENSIONS)
 +    // Firefox's content-script globals, for packages that are not Chrome's
 +    // (#382): Chrome builds test for them to tell the browsers apart.
 +    if (contentWorldType == WebExtensionContentWorldType::ContentScript && webExtensionPackageFamily(extension->uniqueIdentifier(), extension->manifest().get()) != WebExtensionPackageFamily::Chrome) {
-+        installFirefoxContentHelpersHaiku(context, globalObject);
++        installFirefoxContentHelpersHaiku(context, globalObject, frame, *extension);
++#if USE(SUMMIT)
++        RefPtr manifest = extension->manifest();
++        RefPtr declaration = manifest ? manifest->getObject("user_scripts"_s) : nullptr;
++        if (extension->hasPermission("userScripts"_s) && usesLegacyUserScripts(extension->uniqueIdentifier(), manifest.get()) && declaration && declaration->getValue("api_script"_s))
++            installLegacyUserScriptEvent(context, JSValueToObject(context, namespaceObject, nullptr));
++#endif
 +    }
 +#endif
 +
      if (auto* domGlobalObject = dynamicDowncast<JSDOMGlobalObject>(toJS(context))) {
          domGlobalObject->addScriptErrorCallback([extension = Ref { *extension }, contentWorldType](const String& message, const String& sourceURL, unsigned lineNumber, unsigned columnNumber) {
              extension->didEncounterScriptError(message, sourceURL, lineNumber, columnNumber, contentWorldType);
-@@ -231,7 +934,7 @@ void WebExtensionControllerProxy::serviceWorkerGlobalObjectIsAvailableForFrame(W
+@@ -231,7 +1180,7 @@ void WebExtensionControllerProxy::serviceWorkerGlobalObjectIsAvailableForFrame(W
      auto context = frame.jsContextForServiceWorkerWorld(world);
      auto globalObject = JSContextGetGlobalObject(context);
  
@@ -272949,7 +273851,7 @@ index 58cdfc7e19c0c71bb78d0d29cc110f0dac2d7149..c450e966eff06344a957d470af459f09
      if (!browserString)
          return;
  
-@@ -244,7 +947,7 @@ void WebExtensionControllerProxy::serviceWorkerGlobalObjectIsAvailableForFrame(W
+@@ -244,7 +1193,7 @@ void WebExtensionControllerProxy::serviceWorkerGlobalObjectIsAvailableForFrame(W
      namespaceObject = toJS(context, WebExtensionAPINamespace::create(WebExtensionContentWorldType::Main, *extension).ptr());
  
      JSObjectSetProperty(context, globalObject, browserString.get(), namespaceObject, kJSPropertyAttributeNone, nullptr);
@@ -272958,7 +273860,7 @@ index 58cdfc7e19c0c71bb78d0d29cc110f0dac2d7149..c450e966eff06344a957d470af459f09
          JSObjectSetProperty(context, globalObject, chromeString.get(), namespaceObject, kJSPropertyAttributeNone, nullptr);
  
      if (auto* domGlobalObject = dynamicDowncast<JSDOMGlobalObject>(toJS(context))) {
-@@ -254,12 +957,34 @@ void WebExtensionControllerProxy::serviceWorkerGlobalObjectIsAvailableForFrame(W
+@@ -254,12 +1203,34 @@ void WebExtensionControllerProxy::serviceWorkerGlobalObjectIsAvailableForFrame(W
      }
  }
  
@@ -272994,7 +273896,7 @@ index 58cdfc7e19c0c71bb78d0d29cc110f0dac2d7149..c450e966eff06344a957d470af459f09
      if (!browserString)
          return;
  
-@@ -277,6 +1002,20 @@ void WebExtensionControllerProxy::addBindingsToWebPageFrameIfNecessary(WebFrame&
+@@ -277,6 +1248,20 @@ void WebExtensionControllerProxy::addBindingsToWebPageFrameIfNecessary(WebFrame&
          namespaceObject = toJS(context, WebExtensionAPIWebPageNamespace::create(WebExtensionContentWorldType::WebPage).ptr());
  
          JSObjectSetProperty(context, globalObject, browserString.get(), namespaceObject, kJSPropertyAttributeNone, nullptr);
@@ -273015,7 +273917,7 @@ index 58cdfc7e19c0c71bb78d0d29cc110f0dac2d7149..c450e966eff06344a957d470af459f09
      }
  
      // For each loaded extension, install a callback that fires only when an error's sourceURL
-@@ -329,17 +1068,153 @@ void WebExtensionControllerProxy::addTestListenersToContext(WebExtensionContextP
+@@ -329,17 +1314,153 @@ void WebExtensionControllerProxy::addTestListenersToContext(WebExtensionContextP
  static WebExtensionFrameParameters toFrameParameters(WebFrame& frame, const URL& url, bool includeDocumentIdentifier = true)
  {
      auto parentFrameIdentifier = WebExtensionFrameConstants::NoneIdentifier;
@@ -273038,8 +273940,8 @@ index 58cdfc7e19c0c71bb78d0d29cc110f0dac2d7149..c450e966eff06344a957d470af459f09
 +    parameters.processIdentifier = static_cast<int64_t>(getCurrentProcessID());
 +#endif
 +    return parameters;
- }
- 
++}
++
 +#if USE(SUMMIT_EXTENSIONS)
 +// webNavigation's transitionType and transitionQualifiers for a committed
 +// load (#375), from what the frame loader knows about it: Chrome's names.
@@ -273082,8 +273984,8 @@ index 58cdfc7e19c0c71bb78d0d29cc110f0dac2d7149..c450e966eff06344a957d470af459f09
 +        parameters.transitionType = "typed"_s;
 +    else
 +        parameters.transitionType = "link"_s;
-+}
-+
+ }
+ 
 +// Chrome's net::ERR_* name for a failed load (#375); the extension's process
 +// turns it into Firefox's form for Firefox packages.
 +static String webNavigationErrorNameHaiku(const ResourceError& error)
@@ -273171,7 +274073,7 @@ index 58cdfc7e19c0c71bb78d0d29cc110f0dac2d7149..c450e966eff06344a957d470af459f09
  void WebExtensionControllerProxy::didStartProvisionalLoadForFrame(WebPage& page, WebFrame& frame, const URL& url)
  {
      if (!hasLoadedContexts())
-@@ -353,7 +1228,11 @@ void WebExtensionControllerProxy::didCommitLoadForFrame(WebPage& page, WebFrame&
+@@ -353,7 +1474,11 @@ void WebExtensionControllerProxy::didCommitLoadForFrame(WebPage& page, WebFrame&
      if (!hasLoadedContexts())
          return;
  
@@ -273184,7 +274086,7 @@ index 58cdfc7e19c0c71bb78d0d29cc110f0dac2d7149..c450e966eff06344a957d470af459f09
  }
  
  void WebExtensionControllerProxy::didFinishLoadForFrame(WebPage& page, WebFrame& frame, const URL& url)
-@@ -364,6 +1243,27 @@ void WebExtensionControllerProxy::didFinishLoadForFrame(WebPage& page, WebFrame&
+@@ -364,6 +1489,27 @@ void WebExtensionControllerProxy::didFinishLoadForFrame(WebPage& page, WebFrame&
      WebProcess::singleton().send(Messages::WebExtensionController::DidFinishLoadForFrame(page.webPageProxyIdentifier(), toFrameParameters(frame, url), WallTime::now()), identifier());
  }
  
@@ -273212,7 +274114,7 @@ index 58cdfc7e19c0c71bb78d0d29cc110f0dac2d7149..c450e966eff06344a957d470af459f09
  void WebExtensionControllerProxy::didFailLoadForFrame(WebPage& page, WebFrame& frame, const URL& url)
  {
      if (!hasLoadedContexts())
-@@ -371,6 +1271,7 @@ void WebExtensionControllerProxy::didFailLoadForFrame(WebPage& page, WebFrame& f
+@@ -371,6 +1517,7 @@ void WebExtensionControllerProxy::didFailLoadForFrame(WebPage& page, WebFrame& f
  
      WebProcess::singleton().send(Messages::WebExtensionController::DidFailLoadForFrame(page.webPageProxyIdentifier(), toFrameParameters(frame, url), WallTime::now()), identifier());
  }
@@ -273221,7 +274123,7 @@ index 58cdfc7e19c0c71bb78d0d29cc110f0dac2d7149..c450e966eff06344a957d470af459f09
  } // namespace WebKit
  
 diff --git a/Source/WebKit/WebProcess/Extensions/WebExtensionControllerProxy.h b/Source/WebKit/WebProcess/Extensions/WebExtensionControllerProxy.h
-index edb19e7d81a7802bfc777ce7a56552cb15312085..2eb66755840fba6256d37b998cf7c008b6ec89ab 100644
+index edb19e7d81a7802bfc777ce7a56552cb15312085..f9d9449505067012b7c897d62bab1a94c04af68f 100644
 --- a/Source/WebKit/WebProcess/Extensions/WebExtensionControllerProxy.h
 +++ b/Source/WebKit/WebProcess/Extensions/WebExtensionControllerProxy.h
 @@ -37,6 +37,7 @@
@@ -273232,7 +274134,17 @@ index edb19e7d81a7802bfc777ce7a56552cb15312085..2eb66755840fba6256d37b998cf7c008
  }
  
  namespace WebKit {
-@@ -75,8 +76,15 @@ public:
+@@ -68,6 +69,9 @@ public:
+ 
+     void addFrameWithTestListeners(WebFrame&);
+ 
++#if USE(SUMMIT) && USE(SUMMIT_EXTENSIONS)
++    void prepareLegacyUserScript(WebPage&, WebFrame&, WebCore::DOMWrapperWorld&);
++#endif
+     void globalObjectIsAvailableForFrame(WebPage&, WebFrame&, WebCore::DOMWrapperWorld&);
+     void serviceWorkerGlobalObjectIsAvailableForFrame(WebPage&, WebFrame&, WebCore::DOMWrapperWorld&);
+     void addBindingsToWebPageFrameIfNecessary(WebFrame&, WebCore::DOMWrapperWorld&);
+@@ -75,8 +79,15 @@ public:
      void didStartProvisionalLoadForFrame(WebPage&, WebFrame&, const URL&);
      void didCommitLoadForFrame(WebPage&, WebFrame&, const URL&);
      void didFinishLoadForFrame(WebPage&, WebFrame&, const URL&);
@@ -274818,6 +275730,42 @@ index a73da9e1915cd40cf84ce4c410e96af45a1b6c6f..d61752fb6cec8be5125442d95a0e6ed8
  #elif USE(SKIA)
  using ImageBufferShareableBitmapBackendBase = WebCore::ImageBufferSkiaBackend;
  #endif
+diff --git a/Source/WebKit/WebProcess/InjectedBundle/InjectedBundleScriptWorld.h b/Source/WebKit/WebProcess/InjectedBundle/InjectedBundleScriptWorld.h
+index 22f1725c1408fc9ff2c33bbff3196923e3df0b85..f38ac7d7bb225526d68278e707c962c0c6401f74 100644
+--- a/Source/WebKit/WebProcess/InjectedBundle/InjectedBundleScriptWorld.h
++++ b/Source/WebKit/WebProcess/InjectedBundle/InjectedBundleScriptWorld.h
+@@ -26,6 +26,9 @@
+ #pragma once
+ 
+ #include "APIObject.h"
++#if USE(SUMMIT) && ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
++#include "ContentWorldData.h"
++#endif
+ #include <WebCore/ProcessQualified.h>
+ #include <wtf/Markable.h>
+ #include <wtf/Ref.h>
+@@ -57,6 +60,11 @@ public:
+     NODELETE const WebCore::DOMWrapperWorld& coreWorld() const LIFETIME_BOUND;
+     NODELETE WebCore::DOMWrapperWorld& coreWorld() LIFETIME_BOUND;
+ 
++#if USE(SUMMIT) && ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
++    void setLegacyUserScript(const LegacyUserScriptWorldData& data) { m_legacyUserScript = data; }
++    const std::optional<LegacyUserScriptWorldData>& legacyUserScript() const LIFETIME_BOUND { return m_legacyUserScript; }
++#endif
++
+     void clearWrappers();
+     NODELETE void setAllowAutofill();
+     NODELETE void setAllowElementUserInfo();
+@@ -75,6 +83,9 @@ private:
+ 
+     const ContentWorldIdentifier m_identifier;
+     const Ref<WebCore::DOMWrapperWorld> m_world;
++#if USE(SUMMIT) && ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
++    std::optional<LegacyUserScriptWorldData> m_legacyUserScript;
++#endif
+     const String m_name;
+ };
+ 
 diff --git a/Source/WebKit/WebProcess/InjectedBundle/haiku/InjectedBundleHaiku.cpp b/Source/WebKit/WebProcess/InjectedBundle/haiku/InjectedBundleHaiku.cpp
 new file mode 100644
 index 0000000000000000000000000000000000000000..7342ae978b799129ac64d60995021667d77f17c8
@@ -275293,7 +276241,7 @@ index 063e6a1b0f47203ce11412d537ad0f39a276109e..2ae7ee4b92d808161e008bdffe703d9f
  using LibWebRTCProviderBase = WebCore::LibWebRTCProvider;
  #endif
 diff --git a/Source/WebKit/WebProcess/UserContent/WebUserContentController.cpp b/Source/WebKit/WebProcess/UserContent/WebUserContentController.cpp
-index 4904cdb32b06cfd1ca405b63c738494628c9bd8e..0669b244a2fa18e4ed036e210245b2340786b9d3 100644
+index 4904cdb32b06cfd1ca405b63c738494628c9bd8e..ebc7656b816c6d59fbb5c4a9f18e4c457ef0f87c 100644
 --- a/Source/WebKit/WebProcess/UserContent/WebUserContentController.cpp
 +++ b/Source/WebKit/WebProcess/UserContent/WebUserContentController.cpp
 @@ -46,7 +46,9 @@
@@ -275306,7 +276254,21 @@ index 4904cdb32b06cfd1ca405b63c738494628c9bd8e..0669b244a2fa18e4ed036e210245b234
  #include <WebCore/Document.h>
  #include <WebCore/FrameDestructionObserverInlines.h>
  #include <WebCore/FrameLoader.h>
-@@ -204,6 +206,28 @@ void WebUserContentController::removeContentWorld(ContentWorldIdentifier worldId
+@@ -162,6 +164,13 @@ void WebUserContentController::addContentWorldIfNecessary(const ContentWorldData
+         return;
+ 
+     Ref scriptWorld = addResult.iterator->value;
++#if USE(SUMMIT) && ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
++    if (world.legacyUserScript) {
++        auto& data = *world.legacyUserScript;
++        addContentWorldIfNecessary({ data.managerIdentifier, data.managerName, data.managerOptions, std::nullopt });
++        scriptWorld->setLegacyUserScript(data);
++    }
++#endif
+ 
+     if (world.options.contains(ContentWorldOption::AllowAccessToClosedShadowRoots))
+         scriptWorld->makeAllShadowRootsOpen();
+@@ -204,6 +213,28 @@ void WebUserContentController::removeContentWorld(ContentWorldIdentifier worldId
          return;
      }
  
@@ -275335,7 +276297,7 @@ index 4904cdb32b06cfd1ca405b63c738494628c9bd8e..0669b244a2fa18e4ed036e210245b234
      worldMap().remove(it);
  }
  
-@@ -248,6 +272,9 @@ void WebUserContentController::removeAllUserScripts(const Vector<ContentWorldIde
+@@ -248,6 +279,9 @@ void WebUserContentController::removeAllUserScripts(const Vector<ContentWorldIde
  
  void WebUserContentController::addUserStyleSheets(Vector<WebUserStyleSheetData>&& userStyleSheets)
  {
@@ -275345,7 +276307,7 @@ index 4904cdb32b06cfd1ca405b63c738494628c9bd8e..0669b244a2fa18e4ed036e210245b234
      for (auto& userStyleSheetData : borrow(userStyleSheets)) {
          addContentWorldIfNecessary(userStyleSheetData.worldData);
          RefPtr world = worldMap().get(userStyleSheetData.worldData.identifier);
-@@ -257,9 +284,21 @@ void WebUserContentController::addUserStyleSheets(Vector<WebUserStyleSheetData>&
+@@ -257,9 +291,21 @@ void WebUserContentController::addUserStyleSheets(Vector<WebUserStyleSheetData>&
          }
          
          UserStyleSheet sheet = userStyleSheetFromData(WTF::move(userStyleSheetData.userStyleSheet));
@@ -275749,19 +276711,24 @@ index e87e0707430a4343d4fd8dd759dae284a30838f4..27da431fb4a5972b2077bf365f3e134b
  
  #if USE(UNIFIED_TEXT_CHECKING)
 diff --git a/Source/WebKit/WebProcess/WebCoreSupport/WebLocalFrameLoaderClient.cpp b/Source/WebKit/WebProcess/WebCoreSupport/WebLocalFrameLoaderClient.cpp
-index 549b259e0cdb0b8623956f6dcbf1f2396fc23074..dbef8023a374905473eccc2e870a418812bb3ffa 100644
+index 549b259e0cdb0b8623956f6dcbf1f2396fc23074..b90dc4022a1530baa57736a842b237e462703767 100644
 --- a/Source/WebKit/WebProcess/WebCoreSupport/WebLocalFrameLoaderClient.cpp
 +++ b/Source/WebKit/WebProcess/WebCoreSupport/WebLocalFrameLoaderClient.cpp
-@@ -123,7 +123,7 @@
+@@ -123,8 +123,12 @@
  #include <WebCore/DocumentFullscreen.h>
  #endif
  
 -#if ENABLE(WK_WEB_EXTENSIONS) && PLATFORM(COCOA)
 +#if ENABLE(WK_WEB_EXTENSIONS) && (PLATFORM(COCOA) || USE(SUMMIT_EXTENSIONS))
  #include "WebExtensionControllerProxy.h"
++#if USE(SUMMIT) && USE(SUMMIT_EXTENSIONS)
++#include "WebExtensionContextProxy.h"
++#include "WebExtensionPackageFamily.h"
++#endif
  #endif
  
-@@ -617,7 +617,7 @@ void WebLocalFrameLoaderClient::dispatchDidStartProvisionalLoad()
+ #define PREFIX_PARAMETERS "%p - [webFrame=%p, webFrameID=%" PRIu64 ", webPage=%p, webPageID=%" PRIu64 "] WebLocalFrameLoaderClient::"
+@@ -617,7 +621,7 @@ void WebLocalFrameLoaderClient::dispatchDidStartProvisionalLoad()
      auto& url = provisionalLoader->url();
      auto& unreachableURL = provisionalLoader->unreachableURL();
  
@@ -275770,7 +276737,7 @@ index 549b259e0cdb0b8623956f6dcbf1f2396fc23074..dbef8023a374905473eccc2e870a4188
      // Notify the extensions controller.
      if (RefPtr extensionControllerProxy = webPage->webExtensionControllerProxy())
          extensionControllerProxy->didStartProvisionalLoadForFrame(*webPage, m_frame, url);
-@@ -713,6 +713,13 @@ void WebLocalFrameLoaderClient::dispatchDidCommitLoad(const std::optional<BackFo
+@@ -713,6 +717,13 @@ void WebLocalFrameLoaderClient::dispatchDidCommitLoad(const std::optional<BackFo
      }
      webPage->send(Messages::WebPageProxy::DidCommitLoadForFrame(frame->frameID(), WTF::move(frameInfo), WTF::move(reportedOrigin), documentLoader->request(), documentLoader->navigationID(), documentLoader->response().mimeType(), m_frameHasCustomContentProvider, m_localFrame->loader().loadType(), !certificateInfo.isEmpty(), usedLegacyTLS, wasPrivateRelayed, documentLoader->response().proxyName(), documentLoader->response().source(), containsPluginDocument, hasInsecureContent, documentLoader->mouseEventPolicy(), WTF::move(documentSecurityPolicy), cspOriginsThatUpgradeInsecureNavigations, UserData(WebProcess::singleton().transformObjectsToHandles(userData.get()).get()), m_localFrame->loader().loadingFromCachedPage() ? RestoredFromBackForwardCache::Yes : RestoredFromBackForwardCache::No, WTF::move(redirectReplaceFrameState)));
      webPage->didCommitLoad(m_frame.ptr());
@@ -275784,7 +276751,7 @@ index 549b259e0cdb0b8623956f6dcbf1f2396fc23074..dbef8023a374905473eccc2e870a4188
  }
  
  void WebLocalFrameLoaderClient::dispatchDidFailProvisionalLoad(const ResourceError& error, WillContinueLoading willContinueLoading, WillInternallyHandleFailure willInternallyHandleFailure)
-@@ -734,10 +741,14 @@ void WebLocalFrameLoaderClient::dispatchDidFailProvisionalLoad(const ResourceErr
+@@ -734,10 +745,14 @@ void WebLocalFrameLoaderClient::dispatchDidFailProvisionalLoad(const ResourceErr
      // Notify the bundle client.
      webPage->injectedBundleLoaderClient().didFailProvisionalLoadWithErrorForFrame(*webPage, m_frame, error, userData);
  
@@ -275800,7 +276767,7 @@ index 549b259e0cdb0b8623956f6dcbf1f2396fc23074..dbef8023a374905473eccc2e870a4188
  #endif
  
      webPage->sandboxExtensionTracker().didFailProvisionalLoad(m_frame.ptr());
-@@ -780,10 +791,14 @@ void WebLocalFrameLoaderClient::dispatchDidFailLoad(const ResourceError& error)
+@@ -780,10 +795,14 @@ void WebLocalFrameLoaderClient::dispatchDidFailLoad(const ResourceError& error)
      // Notify the bundle client.
      webPage->injectedBundleLoaderClient().didFailLoadWithErrorForFrame(*webPage, m_frame, error, userData);
  
@@ -275816,7 +276783,7 @@ index 549b259e0cdb0b8623956f6dcbf1f2396fc23074..dbef8023a374905473eccc2e870a4188
  #endif
  
      // Notify the UIProcess.
-@@ -814,6 +829,12 @@ void WebLocalFrameLoaderClient::dispatchDidFinishDocumentLoad()
+@@ -814,6 +833,12 @@ void WebLocalFrameLoaderClient::dispatchDidFinishDocumentLoad()
      webPage->send(Messages::WebPageProxy::DidFinishDocumentLoadForFrame(m_frame->frameID(), documentLoader->navigationID(),
          UserData(WebProcess::singleton().transformObjectsToHandles(userData.get()).get()), WallTime::now()));
  
@@ -275829,7 +276796,7 @@ index 549b259e0cdb0b8623956f6dcbf1f2396fc23074..dbef8023a374905473eccc2e870a4188
      webPage->didFinishDocumentLoad(m_frame);
  }
  
-@@ -830,7 +851,7 @@ void WebLocalFrameLoaderClient::dispatchDidFinishLoad()
+@@ -830,7 +855,7 @@ void WebLocalFrameLoaderClient::dispatchDidFinishLoad()
      // Notify the bundle client.
      webPage->injectedBundleLoaderClient().didFinishLoadForFrame(*webPage, m_frame, userData);
  
@@ -275838,7 +276805,7 @@ index 549b259e0cdb0b8623956f6dcbf1f2396fc23074..dbef8023a374905473eccc2e870a4188
      // Notify the extensions controller.
      if (RefPtr extensionControllerProxy = webPage->webExtensionControllerProxy())
          extensionControllerProxy->didFinishLoadForFrame(*webPage, m_frame, m_frame->url());
-@@ -1571,8 +1592,19 @@ bool WebLocalFrameLoaderClient::canHandleRequest(const ResourceRequest&) const
+@@ -1571,8 +1596,19 @@ bool WebLocalFrameLoaderClient::canHandleRequest(const ResourceRequest&) const
      return true;
  }
  
@@ -275859,7 +276826,7 @@ index 549b259e0cdb0b8623956f6dcbf1f2396fc23074..dbef8023a374905473eccc2e870a4188
      notImplemented();
      return true;
  }
-@@ -2027,7 +2059,7 @@ void WebLocalFrameLoaderClient::dispatchGlobalObjectAvailable(DOMWrapperWorld& w
+@@ -2027,7 +2063,7 @@ void WebLocalFrameLoaderClient::dispatchGlobalObjectAvailable(DOMWrapperWorld& w
      if (!webPage)
          return;
  
@@ -275868,7 +276835,7 @@ index 549b259e0cdb0b8623956f6dcbf1f2396fc23074..dbef8023a374905473eccc2e870a4188
      if (RefPtr extensionControllerProxy = webPage->webExtensionControllerProxy())
          extensionControllerProxy->globalObjectIsAvailableForFrame(*webPage, m_frame, world);
  #endif
-@@ -2041,7 +2073,7 @@ void WebLocalFrameLoaderClient::dispatchServiceWorkerGlobalObjectAvailable(DOMWr
+@@ -2041,7 +2077,7 @@ void WebLocalFrameLoaderClient::dispatchServiceWorkerGlobalObjectAvailable(DOMWr
      if (!webPage)
          return;
  
@@ -275877,15 +276844,61 @@ index 549b259e0cdb0b8623956f6dcbf1f2396fc23074..dbef8023a374905473eccc2e870a4188
      if (RefPtr extensionControllerProxy = webPage->webExtensionControllerProxy())
          extensionControllerProxy->serviceWorkerGlobalObjectIsAvailableForFrame(*webPage, m_frame, world);
  #endif
-@@ -2055,7 +2087,7 @@ void WebLocalFrameLoaderClient::willInjectUserScript(DOMWrapperWorld& world)
+@@ -2049,15 +2085,38 @@ void WebLocalFrameLoaderClient::dispatchServiceWorkerGlobalObjectAvailable(DOMWr
+     webPage->injectedBundleLoaderClient().serviceWorkerGlobalObjectIsAvailableForFrame(*webPage, m_frame, world);
+ }
+ 
++#if USE(SUMMIT)
++std::optional<WebCore::ProcessQualified<uint64_t>> WebLocalFrameLoaderClient::extensionWorldForPackageResource(DOMWrapperWorld& world, const URL& url)
++{
++#if ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
++    if (world.isNormal())
++        return std::nullopt;
++    RefPtr page = m_frame->page();
++    RefPtr controller = page ? page->webExtensionControllerProxy() : nullptr;
++    RefPtr context = controller ? controller->extensionContext(m_frame, world) : nullptr;
++    if (context && context->manifestVersion() == 2 && protocolHostAndPortAreEqual(context->baseURL(), url)
++        && webExtensionPackageFamily(context->uniqueIdentifier(), context->manifest().get()) == WebExtensionPackageFamily::Firefox) {
++        if (auto identifier = context->contentScriptWorldIdentifier())
++            return WebCore::ProcessQualified<uint64_t> { identifier->object().toUInt64(), identifier->processIdentifier() };
++    }
++#endif
++    return std::nullopt;
++}
++
++#endif
+ void WebLocalFrameLoaderClient::willInjectUserScript(DOMWrapperWorld& world)
+ {
+     RefPtr webPage = m_frame->page();
      if (!webPage)
          return;
  
 -#if ENABLE(WK_WEB_EXTENSIONS) && PLATFORM(COCOA)
+-    if (RefPtr extensionControllerProxy = webPage->webExtensionControllerProxy())
 +#if ENABLE(WK_WEB_EXTENSIONS) && (PLATFORM(COCOA) || USE(SUMMIT_EXTENSIONS))
-     if (RefPtr extensionControllerProxy = webPage->webExtensionControllerProxy())
++    if (RefPtr extensionControllerProxy = webPage->webExtensionControllerProxy()) {
          extensionControllerProxy->globalObjectIsAvailableForFrame(*webPage, m_frame, world);
++#if USE(SUMMIT) && USE(SUMMIT_EXTENSIONS)
++        extensionControllerProxy->prepareLegacyUserScript(*webPage, m_frame, world);
++#endif
++    }
  #endif
+ 
+     webPage->injectedBundleLoaderClient().willInjectUserScriptForFrame(*webPage, m_frame, world);
+diff --git a/Source/WebKit/WebProcess/WebCoreSupport/WebLocalFrameLoaderClient.h b/Source/WebKit/WebProcess/WebCoreSupport/WebLocalFrameLoaderClient.h
+index f5d73a132765020ed8793af6caf72cb1cd6bc5e1..1a785134c08df6d648da083260597652da9c5c9a 100644
+--- a/Source/WebKit/WebProcess/WebCoreSupport/WebLocalFrameLoaderClient.h
++++ b/Source/WebKit/WebProcess/WebCoreSupport/WebLocalFrameLoaderClient.h
+@@ -245,6 +245,9 @@ private:
+     void dispatchDidReconnectDOMWindowExtensionToGlobalObject(WebCore::DOMWindowExtension*) final;
+     void dispatchWillDestroyGlobalObjectForDOMWindowExtension(WebCore::DOMWindowExtension*) final;
+ 
++#if USE(SUMMIT)
++    std::optional<WebCore::ProcessQualified<uint64_t>> extensionWorldForPackageResource(WebCore::DOMWrapperWorld&, const URL&) final;
++#endif
+     void willInjectUserScript(WebCore::DOMWrapperWorld&) final;
+ 
+ #if PLATFORM(COCOA)
 diff --git a/Source/WebKit/WebProcess/WebCoreSupport/WebSensorProvider.cpp b/Source/WebKit/WebProcess/WebCoreSupport/WebSensorProvider.cpp
 new file mode 100644
 index 0000000000000000000000000000000000000000..f31d71b44366acc393a6e85298b6907edf63cc06
@@ -283778,6 +284791,24 @@ index 197135d93aabc2e4d3c9f3f3b1dc6617b6830f6f..d178358bbf80d197aa7f1859e60124f0
  #if PLATFORM(MAC)
      AttributedSubstringForCharacterRangeAsync(struct WebKit::EditingRange range) -> (struct WebCore::AttributedString string, struct WebKit::EditingRange range)
      RequestAcceptsFirstMouse(std::optional<WebCore::FrameIdentifier> frameID, int eventNumber, Ref<WebKit::WebMouseEvent> event) AllowedWhenWaitingForSyncReplyDuringUnboundedIPC
+diff --git a/Source/WebKit/WebProcess/WebPage/WebURLSchemeTaskProxy.cpp b/Source/WebKit/WebProcess/WebPage/WebURLSchemeTaskProxy.cpp
+index 163264ef3ee2d091c3a41b18646304ef2238c3c7..fd1ee911528630a07ab25c5d052a4ed7a47d8e3d 100644
+--- a/Source/WebKit/WebProcess/WebPage/WebURLSchemeTaskProxy.cpp
++++ b/Source/WebKit/WebProcess/WebPage/WebURLSchemeTaskProxy.cpp
+@@ -81,7 +81,12 @@ void WebURLSchemeTaskProxy::startLoading()
+     Ref urlSchemeHandler = m_urlSchemeHandler.get();
+     RefPtr frame = m_frame;
+     ASSERT(frame);
+-    urlSchemeHandler->page().send(Messages::WebPageProxy::StartURLSchemeTask(URLSchemeTaskParameters { urlSchemeHandler->identifier(), *m_coreLoader->identifier(), m_request, frame->info() }));
++    URLSchemeTaskParameters parameters { urlSchemeHandler->identifier(), *m_coreLoader->identifier(), m_request, frame->info() };
++#if USE(SUMMIT)
++    if (auto world = m_coreLoader->options().extensionPackageWorld)
++        parameters.extensionPackageWorld = ContentWorldIdentifier { NonProcessQualifiedContentWorldIdentifier { world->object() }, world->processIdentifier() };
++#endif
++    urlSchemeHandler->page().send(Messages::WebPageProxy::StartURLSchemeTask(parameters));
+ }
+ 
+ void WebURLSchemeTaskProxy::stopLoading()
 diff --git a/Source/WebKit/WebProcess/WebPage/haiku/DrawingAreaHaiku.cpp b/Source/WebKit/WebProcess/WebPage/haiku/DrawingAreaHaiku.cpp
 new file mode 100644
 index 0000000000000000000000000000000000000000..05b715645c6ba783cf32a1945ac7d05e2224b777

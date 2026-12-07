@@ -39,6 +39,24 @@ shells returned these results.
 | Embedded `srcdoc` frame | Rejected | Srcdoc document title |
 | Embedded `data:` frame | Rejected | Rejected |
 
+## Package files in Firefox content scripts
+
+Firefox 161.0.1 allowed an MV2 content script to fetch a text file and import
+a JavaScript module from its own package with `browser.runtime.getURL()`.
+Both files could stay private to the package. Under MV3, both operations
+required a matching `web_accessible_resources` entry. Public files worked
+in both versions.
+
+Firefox MV2 also supplies a `content` object with `fetch`, `XMLHttpRequest`
+and `WebSocket`. Its `fetch` uses the page’s permissions. In the same test
+it could read the public text file and rejected the private file. Firefox
+MV3 leaves `content` undefined. [Firefox content scripts](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/Content_scripts#xhr_and_fetch)
+
+The loopback fixture in `tests/fixtures/extensions/content-script-package-files`
+uses `/fixture` and writes its results to the root element’s dataset. Its
+`privateText` and `privateModule` fields contain the two packaged values.
+The `pagePrivate` field records the error from the page-mode fetch.
+
 ## Native verification
 
 The full engine and bundle `bundle-zwmpgvis` build with patch

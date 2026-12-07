@@ -1,0 +1,9 @@
+{
+  "manifest_version": 2,
+  "name": "Legacy user script hook",
+  "version": "1",
+  "browser_specific_settings": { "gecko": { "id": "user-script-hook@fixture.test" } },
+  "permissions": ["http://127.0.0.1/*"],
+  "background": { "scripts": ["background.js"] },
+  "user_scripts": { "api_script": "api.js" }
+}
