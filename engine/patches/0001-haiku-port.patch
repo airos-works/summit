@@ -54060,7 +54060,7 @@ index ffda754c2aeed38e66877d76572630e0af1697cc..f8e6dc301ce3c57f19bb34ab5af54db7
          }, mappedFrame.release());
  }
 diff --git a/Source/WebCore/platform/graphics/coordinated/CoordinatedTileBuffer.cpp b/Source/WebCore/platform/graphics/coordinated/CoordinatedTileBuffer.cpp
-index 3c60ffcf7ba0c2b9569d9ffa0261c6a7a12297fa..29cdaa303617c617d80213dbafd700f590c1c0f9 100644
+index 3c60ffcf7ba0c2b9569d9ffa0261c6a7a12297fa..6e7d095300b3f38502e141c2240230114b5a60e7 100644
 --- a/Source/WebCore/platform/graphics/coordinated/CoordinatedTileBuffer.cpp
 +++ b/Source/WebCore/platform/graphics/coordinated/CoordinatedTileBuffer.cpp
 @@ -32,6 +32,11 @@
@@ -54075,7 +54075,25 @@ index 3c60ffcf7ba0c2b9569d9ffa0261c6a7a12297fa..29cdaa303617c617d80213dbafd700f5
  #include "FontRenderOptions.h"
  #include "PlatformDisplay.h"
  #include "ProcessCapabilities.h"
-@@ -198,6 +203,36 @@ Vector<unsigned char> CoordinatedUnacceleratedTileBuffer::takeData()
+@@ -175,6 +180,17 @@ void CoordinatedTileBuffer::waitUntilPaintingFinished()
+     });
+ }
+ 
++#if USE(SUMMIT)
++void CoordinatedTileBuffer::waitUntilPaintedSummit()
++{
++    Locker locker { m_painting.lock };
++    m_painting.condition.wait(m_painting.lock, [this] {
++        assertIsHeld(m_painting.lock);
++        return m_painting.state == PaintingState::Complete || m_painting.state == PaintingState::Cancelled;
++    });
++}
++#endif
++
+ Ref<CoordinatedTileBuffer> CoordinatedUnacceleratedTileBuffer::create(const IntSize& size, Flags flags, unsigned distance, IsInScrollDirection isInScrollDirection, std::optional<uint64_t> renderingUpdateID)
+ {
+     return adoptRef(*new CoordinatedUnacceleratedTileBuffer(size, flags, distance, isInScrollDirection, renderingUpdateID));
+@@ -198,6 +214,36 @@ Vector<unsigned char> CoordinatedUnacceleratedTileBuffer::takeData()
      return data;
  }
  
@@ -54112,7 +54130,7 @@ index 3c60ffcf7ba0c2b9569d9ffa0261c6a7a12297fa..29cdaa303617c617d80213dbafd700f5
  bool CoordinatedUnacceleratedTileBuffer::tryAllocateData()
  {
      const auto checkedArea = m_size.area<RecordOverflow>() * 4;
-@@ -256,6 +291,20 @@ void CoordinatedUnacceleratedTileBuffer::finishPainting()
+@@ -256,6 +302,20 @@ void CoordinatedUnacceleratedTileBuffer::finishPainting()
      m_surface = nullptr;
  }
  
@@ -54133,7 +54151,7 @@ index 3c60ffcf7ba0c2b9569d9ffa0261c6a7a12297fa..29cdaa303617c617d80213dbafd700f5
  Ref<CoordinatedTileBuffer> CoordinatedAcceleratedTileBuffer::create(const sk_sp<GrContextThreadSafeProxy>& threadSafeGrContext, const IntSize& size, Flags flags, unsigned distance, IsInScrollDirection isInScrollDirection, std::optional<uint64_t> renderingUpdateID)
  {
      auto alphaType = (flags & SupportsAlpha) ? kPremul_SkAlphaType : kOpaque_SkAlphaType;
-@@ -273,35 +322,93 @@ CoordinatedAcceleratedTileBuffer::CoordinatedAcceleratedTileBuffer(GrSurfaceChar
+@@ -273,35 +333,93 @@ CoordinatedAcceleratedTileBuffer::CoordinatedAcceleratedTileBuffer(GrSurfaceChar
      , m_characterization(WTF::move(characterization))
  {
  }
@@ -54228,7 +54246,7 @@ index 3c60ffcf7ba0c2b9569d9ffa0261c6a7a12297fa..29cdaa303617c617d80213dbafd700f5
  
  CoordinatedTileBuffer::CoordinatedTileBuffer(Flags flags, unsigned distance, IsInScrollDirection isInScrollDirection, std::optional<uint64_t> renderingUpdateID)
 diff --git a/Source/WebCore/platform/graphics/coordinated/CoordinatedTileBuffer.h b/Source/WebCore/platform/graphics/coordinated/CoordinatedTileBuffer.h
-index 5cc56f321a1c3ef4ed303067f7edd6427e9e943e..b57d9b0a53c587b97d3d4b0b915833057a5100d0 100644
+index 5cc56f321a1c3ef4ed303067f7edd6427e9e943e..38bd938551e6768203f770cec3c438552df777e4 100644
 --- a/Source/WebCore/platform/graphics/coordinated/CoordinatedTileBuffer.h
 +++ b/Source/WebCore/platform/graphics/coordinated/CoordinatedTileBuffer.h
 @@ -53,6 +53,10 @@ WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_END
@@ -54242,7 +54260,18 @@ index 5cc56f321a1c3ef4ed303067f7edd6427e9e943e..b57d9b0a53c587b97d3d4b0b91583305
  
  class CoordinatedTileBuffer : public ThreadSafeRefCounted<CoordinatedTileBuffer> {
  public:
-@@ -147,6 +151,17 @@ public:
+@@ -97,6 +101,10 @@ public:
+     std::optional<uint64_t> updatePriority(unsigned distance, IsInScrollDirection, uint64_t renderingUpdateID);
+ 
+     void waitUntilPaintingFinished();
++#if USE(SUMMIT)
++    // Whatever the distance: before the buffer's memory or texture is taken.
++    void waitUntilPaintedSummit();
++#endif
+ 
+     unsigned distance() const;
+ 
+@@ -147,6 +155,17 @@ public:
      Vector<unsigned char> takeData();
      int stride() const { return m_size.width() * 4; }
  
@@ -54260,7 +54289,7 @@ index 5cc56f321a1c3ef4ed303067f7edd6427e9e943e..b57d9b0a53c587b97d3d4b0b91583305
  #if USE(CAIRO)
      RefPtr<cairo_surface_t> createSurface();
  #endif
-@@ -172,18 +187,34 @@ private:
+@@ -172,18 +191,34 @@ private:
  #if USE(SKIA)
      sk_sp<SkSurface> m_surface;
  #endif
@@ -54295,7 +54324,7 @@ index 5cc56f321a1c3ef4ed303067f7edd6427e9e943e..b57d9b0a53c587b97d3d4b0b91583305
  
      bool isBackedByOpenGL() const final { return true; }
      IntSize size() const final;
-@@ -194,9 +225,16 @@ private:
+@@ -194,9 +229,16 @@ private:
  
      SkCanvas* canvas() final;
  
@@ -91930,7 +91959,7 @@ index 612b64cb717f7f4c12b505556c677d6a3fa6b5fa..e446ccdccde4b340c44ccbb397188d69
      keepRect.unite(coverRect);
      keepRect.inflateX(m_tileSize.width() / 2);
 diff --git a/Source/WebCore/platform/graphics/texmap/coordinated/CoordinatedBackingStoreTile.cpp b/Source/WebCore/platform/graphics/texmap/coordinated/CoordinatedBackingStoreTile.cpp
-index be1e3871fa849eefb7ccfd74578d4680b1ed5b12..3e5dfcf75986b3fd3b49554cf01a1cd6007f03ad 100644
+index be1e3871fa849eefb7ccfd74578d4680b1ed5b12..bc87c2a37a26fccf4ed786a67f345cb0cd12c6bc 100644
 --- a/Source/WebCore/platform/graphics/texmap/coordinated/CoordinatedBackingStoreTile.cpp
 +++ b/Source/WebCore/platform/graphics/texmap/coordinated/CoordinatedBackingStoreTile.cpp
 @@ -25,6 +25,7 @@
@@ -92033,22 +92062,28 @@ index be1e3871fa849eefb7ccfd74578d4680b1ed5b12..3e5dfcf75986b3fd3b49554cf01a1cd6
  void CoordinatedBackingStoreTile::processPendingUpdates()
  {
      auto updates = WTF::move(m_updates);
-@@ -83,7 +146,14 @@ void CoordinatedBackingStoreTile::processPendingUpdates()
+@@ -83,7 +146,20 @@ void CoordinatedBackingStoreTile::processPendingUpdates()
  
          WTFBeginSignpost(this, CoordinatedSwapBuffer, "%u/%zu, rect %ix%i+%i+%i", updateIndex + 1, updatesCount, update.tileRect.x(), update.tileRect.y(), update.tileRect.width(), update.tileRect.height());
  
 +#if PLATFORM(HAIKU)
 +        const bigtime_t waitStartedAt = s_countsUpdates ? system_time() : 0;
 +#endif
-+        // The TextureMapper compositor's tiles are painted at distance 0, so this waits for them.
++#if USE(SUMMIT)
++        // Also for a tile painted ahead of the scroll (distance 1 and up),
++        // which waitUntilPaintingFinished() does not wait for: its memory is
++        // freed below, and the painting thread went on writing to it (#510).
++        update.buffer->waitUntilPaintedSummit();
++#else
          update.buffer->waitUntilPaintingFinished();
++#endif
 +#if PLATFORM(HAIKU)
 +        const bigtime_t paintedAt = s_countsUpdates ? system_time() : 0;
 +#endif
  
          FloatRect unscaledTileRect(update.tileRect);
          unscaledTileRect.scale(1. / m_scale);
-@@ -97,6 +167,9 @@ void CoordinatedBackingStoreTile::processPendingUpdates()
+@@ -97,6 +173,9 @@ void CoordinatedBackingStoreTile::processPendingUpdates()
                  if (unscaledTileRect != m_rect) {
                      m_rect = unscaledTileRect;
                      m_texture = nullptr;
@@ -92058,14 +92093,14 @@ index be1e3871fa849eefb7ccfd74578d4680b1ed5b12..3e5dfcf75986b3fd3b49554cf01a1cd6
                  }
  
                  // Fast path: whole tile content changed -- take ownership of the incoming texture, replacing the existing tile buffer (avoiding texture copies).
-@@ -123,14 +196,77 @@ void CoordinatedBackingStoreTile::processPendingUpdates()
+@@ -123,14 +202,77 @@ void CoordinatedBackingStoreTile::processPendingUpdates()
              if (unscaledTileRect != m_rect) {
                  m_rect = unscaledTileRect;
                  m_texture = nullptr;
 +#if USE(SUMMIT)
 +                m_isTransparent = false;
 +#endif
-             }
++            }
 +#if USE(SUMMIT)
 +            const bool hadTexture = !!m_texture;
 +            const bool coversTile = update.sourceRect.location().isZero() && update.sourceRect.size() == update.tileRect.size();
@@ -92086,7 +92121,7 @@ index be1e3871fa849eefb7ccfd74578d4680b1ed5b12..3e5dfcf75986b3fd3b49554cf01a1cd6
 +                auto storage = m_texture->allocatedSize();
 +                auto nothing = MallocSpan<unsigned char>::zeroedMalloc(static_cast<size_t>(storage.width()) * storage.height() * 4);
 +                m_texture->updateContents(nothing.span().data(), IntRect({ }, storage), { }, storage.width() * 4, update.buffer->pixelFormat());
-+            }
+             }
 +            m_isTransparent = false;
 +#endif
  
@@ -171749,7 +171784,7 @@ index 230485f499000ca1ec5e25c48c8a6211590ba3aa..7cb1719567a06b9e6b330eb9c49fef75
  
      OptionSet<ModifierFlags> modifierFlags() const { return !m_activationKey.isEmpty() ? m_modifierFlags : OptionSet<ModifierFlags> { }; }
 diff --git a/Source/WebKit/UIProcess/Extensions/WebExtensionContext.cpp b/Source/WebKit/UIProcess/Extensions/WebExtensionContext.cpp
-index 7a0140c89168d6282e31551e69ba9d327dd35b23..6ed69df54fd2705cca6618ea32faeb0c2139ecbb 100644
+index 7a0140c89168d6282e31551e69ba9d327dd35b23..471d5a1d5ac32bf068b1cba7e6e457e68d06e8a5 100644
 --- a/Source/WebKit/UIProcess/Extensions/WebExtensionContext.cpp
 +++ b/Source/WebKit/UIProcess/Extensions/WebExtensionContext.cpp
 @@ -34,12 +34,30 @@
@@ -172613,7 +172648,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..6ed69df54fd2705cca6618ea32faeb0c
      return *m_privilegedIdentifier;
  }
  
-@@ -1791,6 +2349,122 @@ bool WebExtensionContext::isPrivilegedMessage(IPC::Decoder& message) const
+@@ -1791,6 +2349,138 @@ bool WebExtensionContext::isPrivilegedMessage(IPC::Decoder& message) const
      return m_privilegedIdentifier.value().toUInt64() == message.destinationID();
  }
  
@@ -172682,6 +172717,22 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..6ed69df54fd2705cca6618ea32faeb0c
 +    return false;
 +}
 +
++// Whether the process whose message is being handled may learn of the page's
++// tab: the extension's own processes of any, a web page's process (with a frame
++// of the extension in the page) of its own pages only.
++bool WebExtensionContext::mayTellSenderOfPageHaiku(WebPageProxy& page) const
++{
++    RefPtr process = m_messageSenderProcessHaiku.get();
++    if (!process || isExtensionProcessHaiku(*process))
++        return true;
++    bool pageInProcess = false;
++    page.forEachWebContentProcess([&](auto& webProcess, auto) {
++        if (&webProcess == process.get())
++            pageInProcess = true;
++    });
++    return pageInProcess;
++}
++
 +bool WebExtensionContext::validateSenderParametersHaiku(const WebExtensionMessageSenderParameters& sender) const
 +{
 +    RefPtr process = m_messageSenderProcessHaiku.get();
@@ -172736,7 +172787,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..6ed69df54fd2705cca6618ea32faeb0c
  WebExtensionContextParameters WebExtensionContext::parameters(IncludePrivilegedIdentifier includePrivilegedIdentifier, WebProcessProxy& destinationProcess) const
  {
      RefPtr extension = m_extension;
-@@ -1800,6 +2474,10 @@ WebExtensionContextParameters WebExtensionContext::parameters(IncludePrivilegedI
+@@ -1800,6 +2490,10 @@ WebExtensionContextParameters WebExtensionContext::parameters(IncludePrivilegedI
          includePrivilegedIdentifier == IncludePrivilegedIdentifier::Yes ? std::optional(privilegedIdentifier()) : std::nullopt,
          baseURL(),
          uniqueIdentifier(),
@@ -172747,7 +172798,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..6ed69df54fd2705cca6618ea32faeb0c
          unsupportedAPIs(),
          m_grantedPermissions,
          extension->serializeLocalization(),
-@@ -1809,7 +2487,7 @@ WebExtensionContextParameters WebExtensionContext::parameters(IncludePrivilegedI
+@@ -1809,7 +2503,7 @@ WebExtensionContextParameters WebExtensionContext::parameters(IncludePrivilegedI
          m_storageAccessLevels,
          protect(extensionController()->configuration())->defaultWebsiteDataStore().sessionID(),
          backgroundPageIdentifier(destinationProcess),
@@ -172756,7 +172807,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..6ed69df54fd2705cca6618ea32faeb0c
          inspectorPageIdentifiers(),
          inspectorBackgroundPageIdentifiers(),
  #endif
-@@ -1913,9 +2591,17 @@ void WebExtensionContext::loadBackgroundContent(CompletionHandler<void(RefPtr<AP
+@@ -1913,9 +2607,17 @@ void WebExtensionContext::loadBackgroundContent(CompletionHandler<void(RefPtr<AP
          return;
      }
  
@@ -172777,7 +172828,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..6ed69df54fd2705cca6618ea32faeb0c
      });
  }
  
-@@ -2000,6 +2686,9 @@ void WebExtensionContext::wakeUpBackgroundContentIfNecessary(Function<void()>&&
+@@ -2000,6 +2702,9 @@ void WebExtensionContext::wakeUpBackgroundContentIfNecessary(Function<void()>&&
          return;
      }
  
@@ -172787,7 +172838,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..6ed69df54fd2705cca6618ea32faeb0c
      scheduleBackgroundContentToUnload();
  
      if (backgroundContentIsLoaded()) {
-@@ -2139,6 +2828,128 @@ Ref<WebExtensionRegisteredScriptsSQLiteStore> WebExtensionContext::registeredCon
+@@ -2139,6 +2844,128 @@ Ref<WebExtensionRegisteredScriptsSQLiteStore> WebExtensionContext::registeredCon
      return *m_registeredContentScriptsStorage;
  }
  
@@ -172916,7 +172967,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..6ed69df54fd2705cca6618ea32faeb0c
  void WebExtensionContext::reloadBackgroundContentForTesting()
  {
      ASSERT(isLoaded() && inTestingMode());
-@@ -2247,6 +3058,34 @@ void WebExtensionContext::addTestMessageToQueue(const String& message, const Str
+@@ -2247,6 +3074,34 @@ void WebExtensionContext::addTestMessageToQueue(const String& message, const Str
  
  void WebExtensionContext::sendQueuedTestMessagesIfNeeded(WebExtensionEventListenerType type)
  {
@@ -172951,7 +173002,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..6ed69df54fd2705cca6618ea32faeb0c
      switch (type) {
      case WebExtensionEventListenerType::TestOnMessage:
          while (!m_testMessageQueue.isEmpty()) {
-@@ -2273,10 +3112,16 @@ void WebExtensionContext::sendQueuedTestMessagesIfNeeded(WebExtensionEventListen
+@@ -2273,10 +3128,16 @@ void WebExtensionContext::sendQueuedTestMessagesIfNeeded(WebExtensionEventListen
          ASSERT_NOT_REACHED();
          return;
      }
@@ -172968,7 +173019,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..6ed69df54fd2705cca6618ea32faeb0c
      switch (type) {
      case WebExtensionEventListenerType::TestOnMessage:
          return m_testMessageListenersCount;
-@@ -2288,6 +3133,7 @@ bool WebExtensionContext::hasTestEventListeners(WebExtensionEventListenerType ty
+@@ -2288,6 +3149,7 @@ bool WebExtensionContext::hasTestEventListeners(WebExtensionEventListenerType ty
      default:
          return false;
      }
@@ -172977,7 +173028,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..6ed69df54fd2705cca6618ea32faeb0c
  
  } // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/Extensions/WebExtensionContext.h b/Source/WebKit/UIProcess/Extensions/WebExtensionContext.h
-index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..2e3c43dae04f163a5f7ef8e9bd308559c1270e00 100644
+index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..51b827a6fdb7ecbe503e04c351b9381f3f446109 100644
 --- a/Source/WebKit/UIProcess/Extensions/WebExtensionContext.h
 +++ b/Source/WebKit/UIProcess/Extensions/WebExtensionContext.h
 @@ -42,6 +42,9 @@
@@ -173846,7 +173897,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..2e3c43dae04f163a5f7ef8e9bd308559
  
      // IPC::MessageReceiver.
      void didReceiveMessage(IPC::Connection&, IPC::Decoder&) override;
-@@ -1189,12 +1691,72 @@ private:
+@@ -1189,12 +1691,73 @@ private:
  
      mutable Markable<WebExtensionContextIdentifier> m_privilegedIdentifier;
  
@@ -173865,6 +173916,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..2e3c43dae04f163a5f7ef8e9bd308559
 +    // The user's Stop on the browser's "is debugging this tab" notice.
 +    void debuggerStoppedByUserHaiku(WebPageProxyIdentifier);
 +    bool isExtensionProcessHaiku(WebProcessProxy&) const;
++    bool mayTellSenderOfPageHaiku(WebPageProxy&) const;
 +    // Sender details a web process reported, checked against the UI
 +    // process's records of the sending process, page and frame.
 +    bool validateSenderParametersHaiku(const WebExtensionMessageSenderParameters&) const;
@@ -173920,7 +173972,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..2e3c43dae04f163a5f7ef8e9bd308559
  #endif
      Vector<Ref<API::Error>> m_errors;
  
-@@ -1202,6 +1764,9 @@ private:
+@@ -1202,6 +1765,9 @@ private:
      WeakPtr<WebExtensionController> m_extensionController;
  
      URL m_baseURL;
@@ -173930,7 +173982,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..2e3c43dae04f163a5f7ef8e9bd308559
      String m_uniqueIdentifier = WTF::UUID::createVersion4().toString();
      bool m_customUniqueIdentifier { false };
  
-@@ -1213,6 +1778,15 @@ private:
+@@ -1213,6 +1779,15 @@ private:
  
      RefPtr<API::ContentWorld> m_contentScriptWorld;
  
@@ -173946,7 +173998,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..2e3c43dae04f163a5f7ef8e9bd308559
      PermissionsMap m_grantedPermissions;
      PermissionsMap m_deniedPermissions;
  
-@@ -1240,6 +1814,17 @@ private:
+@@ -1240,6 +1815,17 @@ private:
      EventListenerTypeCountedSet m_backgroundContentEventListeners;
      EventListenerTypeFrameMap m_eventListenerFrames;
  
@@ -173964,7 +174016,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..2e3c43dae04f163a5f7ef8e9bd308559
      bool m_shouldFireStartupEvent { false };
      InstallReason m_installReason { InstallReason::None };
      String m_previousVersion;
-@@ -1259,9 +1844,19 @@ private:
+@@ -1259,9 +1845,19 @@ private:
  #endif
  
      const RetainPtr<_WKWebExtensionContextDelegate> m_delegate;
@@ -173985,7 +174037,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..2e3c43dae04f163a5f7ef8e9bd308559
  #endif
      Variant<std::monostate, Ref<ProcessThrottlerActivity>, Ref<ProcessActivityGroup>> m_backgroundWebViewActivity;
      RefPtr<API::Error> m_backgroundContentLoadError;
-@@ -1270,6 +1865,23 @@ private:
+@@ -1270,6 +1866,23 @@ private:
  
      std::unique_ptr<RunLoop::Timer> m_unloadBackgroundWebViewTimer;
      MonotonicTime m_lastBackgroundPortActivityTime;
@@ -174009,7 +174061,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..2e3c43dae04f163a5f7ef8e9bd308559
      MonotonicTime m_backgroundContentLoadStartTime;
      bool m_backgroundContentIsLoaded { false };
      bool m_backgroundContentHasLoadedOnce { false };
-@@ -1284,6 +1896,7 @@ private:
+@@ -1284,6 +1897,7 @@ private:
      HashMap<Ref<WebExtensionMatchPattern>, UserScriptVector> m_injectedScriptsPerPatternMap;
      HashMap<Ref<WebExtensionMatchPattern>, UserStyleSheetVector> m_injectedStyleSheetsPerPatternMap;
  
@@ -174017,7 +174069,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..2e3c43dae04f163a5f7ef8e9bd308559
      HashMap<String, Ref<WebExtensionDynamicScripts::WebExtensionRegisteredScript>> m_registeredScriptsMap;
      RefPtr<WebExtensionRegisteredScriptsSQLiteStore> m_registeredContentScriptsStorage;
  
-@@ -1294,21 +1907,44 @@ private:
+@@ -1294,21 +1908,44 @@ private:
      WeakHashMap<WebExtensionWindow, Ref<WebExtensionAction>> m_actionWindowMap;
      WeakHashMap<WebExtensionTab, Ref<WebExtensionAction>> m_actionTabMap;
      RefPtr<WebExtensionAction> m_defaultAction;
@@ -174063,7 +174115,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..2e3c43dae04f163a5f7ef8e9bd308559
      mutable WindowIdentifierVector m_windowOrderVector;
      mutable std::optional<WebExtensionWindowIdentifier> m_focusedWindowIdentifier;
  
-@@ -1324,6 +1960,30 @@ private:
+@@ -1324,6 +1961,30 @@ private:
      bool m_populatedCommands { false };
  
      String m_declarativeNetRequestContentRuleListFilePath;
@@ -174094,7 +174146,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..2e3c43dae04f163a5f7ef8e9bd308559
      DeclarativeNetRequestMatchedRuleVector m_matchedRules;
      RefPtr<WebExtensionDeclarativeNetRequestSQLiteStore> m_declarativeNetRequestDynamicRulesStore;
      RefPtr<WebExtensionDeclarativeNetRequestSQLiteStore> m_declarativeNetRequestSessionRulesStore;
-@@ -1331,6 +1991,9 @@ private:
+@@ -1331,6 +1992,9 @@ private:
      HashSet<double> m_sessionRulesIDs;
      HashSet<double> m_dynamicRulesIDs;
  
@@ -174104,7 +174156,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..2e3c43dae04f163a5f7ef8e9bd308559
      MenuItemMap m_menuItems;
      MenuItemVector m_mainMenuItems;
  
-@@ -1353,9 +2016,11 @@ private:
+@@ -1353,9 +2017,11 @@ private:
          String argument;
      };
  
@@ -174117,10 +174169,10 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..2e3c43dae04f163a5f7ef8e9bd308559
      Deque<TestMessage> m_testMessageQueue;
      Deque<TestMessage> m_testStartedQueue;
 diff --git a/Source/WebKit/UIProcess/Extensions/WebExtensionContext.messages.in b/Source/WebKit/UIProcess/Extensions/WebExtensionContext.messages.in
-index 63495b4c6e0c9ca40a657c98af65b7bd4be8657e..c6d713f50850f8adaa3bcce2735f0141a7f2686a 100644
+index 63495b4c6e0c9ca40a657c98af65b7bd4be8657e..ad562d575eaee8467bfa095602dc13215f9ee52f 100644
 --- a/Source/WebKit/UIProcess/Extensions/WebExtensionContext.messages.in
 +++ b/Source/WebKit/UIProcess/Extensions/WebExtensionContext.messages.in
-@@ -31,8 +31,166 @@
+@@ -31,8 +31,167 @@
      DispatchedTo=UI
  ]
  messages -> WebExtensionContext {
@@ -174134,8 +174186,9 @@ index 63495b4c6e0c9ca40a657c98af65b7bd4be8657e..c6d713f50850f8adaa3bcce2735f0141
 +    [Validator=isLoadedAndPrivilegedMessage] TabsMove(Vector<WebKit::WebExtensionTabIdentifier> tabIdentifiers, std::optional<WebKit::WebExtensionWindowIdentifier> windowIdentifier, double index) -> (std::expected<Vector<WebKit::WebExtensionTabParameters>, WebKit::WebExtensionError> result)
 +    [Validator=isLoadedAndPrivilegedMessage] TabsExecuteScriptNative(WebKit::WebPageProxyIdentifier webPageProxyIdentifier, std::optional<WebKit::WebExtensionTabIdentifier> tabIdentifier, struct WebKit::WebExtensionTabScriptParameters parameters, bool userGesture) -> (std::expected<Vector<RefPtr<WebCore::SerializedScriptValue>>, WebKit::WebExtensionError> result)
 +    [Validator=isLoadedAndPrivilegedMessage] TabsGet(WebKit::WebExtensionTabIdentifier tabIdentifier) -> (std::expected<std::optional<WebKit::WebExtensionTabParameters>, WebKit::WebExtensionError> result)
-+    [Validator=isLoadedAndPrivilegedMessage] TabsGetCurrent(WebKit::WebPageProxyIdentifier webPageProxyIdentifier) -> (std::expected<std::optional<WebKit::WebExtensionTabParameters>, WebKit::WebExtensionError> result)
-+    [Validator=isLoadedAndPrivilegedMessage] TabsQuery(WebKit::WebPageProxyIdentifier webPageProxyIdentifier, WebKit::WebExtensionTabQueryParameters queryParameters) -> (std::expected<Vector<WebKit::WebExtensionTabParameters>, WebKit::WebExtensionError> result)
++    // Also from an extension's frame in a web page, which learns of its own tab only (#511).
++    [Validator=isLoaded] TabsGetCurrent(WebKit::WebPageProxyIdentifier webPageProxyIdentifier) -> (std::expected<std::optional<WebKit::WebExtensionTabParameters>, WebKit::WebExtensionError> result)
++    [Validator=isLoaded] TabsQuery(WebKit::WebPageProxyIdentifier webPageProxyIdentifier, WebKit::WebExtensionTabQueryParameters queryParameters) -> (std::expected<Vector<WebKit::WebExtensionTabParameters>, WebKit::WebExtensionError> result)
 +#endif
 +
 +#if USE(SUMMIT_EXTENSIONS) && ENABLE(WK_WEB_EXTENSIONS_OFFSCREEN)
@@ -174287,7 +174340,7 @@ index 63495b4c6e0c9ca40a657c98af65b7bd4be8657e..c6d713f50850f8adaa3bcce2735f0141
  
  #if PLATFORM(COCOA)
      // Action APIs
-@@ -48,6 +206,41 @@ messages -> WebExtensionContext {
+@@ -48,6 +207,41 @@ messages -> WebExtensionContext {
      [Validator=isActionMessageAllowed] ActionSetEnabled(std::optional<WebKit::WebExtensionWindowIdentifier> windowIdentifier, std::optional<WebKit::WebExtensionTabIdentifier> tabIdentifier, bool enabled) -> (std::expected<void, WebKit::WebExtensionError> result)
  #endif
  
@@ -174329,7 +174382,7 @@ index 63495b4c6e0c9ca40a657c98af65b7bd4be8657e..c6d713f50850f8adaa3bcce2735f0141
      // Alarms APIs
      [Validator=isAlarmsMessageAllowed] AlarmsCreate(String name, Seconds initialInterval, Seconds repeatInterval) -> (std::expected<void, WebKit::WebExtensionError> result)
      [Validator=isAlarmsMessageAllowed] AlarmsGet(String name) -> (struct std::optional<WebKit::WebExtensionAlarmParameters> alarmInfo)
-@@ -71,9 +264,6 @@ messages -> WebExtensionContext {
+@@ -71,9 +265,6 @@ messages -> WebExtensionContext {
      [Validator=isBookmarksMessageAllowed] BookmarksRemoveTree(String bookmarkIdentifier) -> (std::expected<void, WebKit::WebExtensionError> result)
  #endif // ENABLE(WK_WEB_EXTENSIONS_BOOKMARKS)
  
@@ -174339,7 +174392,7 @@ index 63495b4c6e0c9ca40a657c98af65b7bd4be8657e..c6d713f50850f8adaa3bcce2735f0141
      // Cookies APIs
      [Validator=isCookiesMessageAllowed] CookiesGet(std::optional<PAL::SessionID> sessionID, String name, IPC::Untrusted<URL> url) -> (std::expected<std::optional<WebKit::WebExtensionCookieParameters>, WebKit::WebExtensionError> result)
      [Validator=isCookiesMessageAllowed] CookiesGetAll(std::optional<PAL::SessionID> sessionID, IPC::Untrusted<URL> url, struct WebKit::WebExtensionCookieFilterParameters filterParameters) -> (std::expected<Vector<WebKit::WebExtensionCookieParameters>, WebKit::WebExtensionError> result)
-@@ -101,8 +291,6 @@ messages -> WebExtensionContext {
+@@ -101,8 +292,6 @@ messages -> WebExtensionContext {
  #endif
  
      // Event APIs
@@ -174348,7 +174401,7 @@ index 63495b4c6e0c9ca40a657c98af65b7bd4be8657e..c6d713f50850f8adaa3bcce2735f0141
  
  #if PLATFORM(COCOA)
      // Extensions APIs
-@@ -136,20 +324,10 @@ messages -> WebExtensionContext {
+@@ -136,20 +325,10 @@ messages -> WebExtensionContext {
      [Validator=isLoaded] PermissionsRequest(HashSet<String> permissions, HashSet<String> origins) -> (bool success)
      [Validator=isLoaded] PermissionsRemove(HashSet<String> permissions, HashSet<String> origins) -> (bool success)
  
@@ -174369,7 +174422,7 @@ index 63495b4c6e0c9ca40a657c98af65b7bd4be8657e..c6d713f50850f8adaa3bcce2735f0141
  
      // Scripting APIs
      [Validator=isScriptingMessageAllowed] ScriptingExecuteScript(WebKit::WebExtensionScriptInjectionParameters parameters, bool userGesture) -> (std::expected<Vector<WebKit::WebExtensionScriptInjectionResultParameters>, WebKit::WebExtensionError> result)
-@@ -177,15 +355,6 @@ messages -> WebExtensionContext {
+@@ -177,15 +356,6 @@ messages -> WebExtensionContext {
  #endif // ENABLE(WK_WEB_EXTENSIONS_SIDEBAR)
  #endif
  
@@ -174385,7 +174438,7 @@ index 63495b4c6e0c9ca40a657c98af65b7bd4be8657e..c6d713f50850f8adaa3bcce2735f0141
  #if PLATFORM(COCOA)
      // Tabs APIs
      [Validator=isLoadedAndPrivilegedMessage] TabsCreate(std::optional<WebKit::WebPageProxyIdentifier> webPageProxyIdentifier, WebKit::WebExtensionTabParameters creationParameters) -> (std::expected<std::optional<WebKit::WebExtensionTabParameters>, WebKit::WebExtensionError> result)
-@@ -211,8 +380,6 @@ messages -> WebExtensionContext {
+@@ -211,8 +381,6 @@ messages -> WebExtensionContext {
      [Validator=isLoadedAndPrivilegedMessage] TabsRemoveCSS(WebKit::WebPageProxyIdentifier webPageProxyIdentifier, std::optional<WebKit::WebExtensionTabIdentifier> tabIdentifier, WebKit::WebExtensionScriptInjectionParameters parameters) -> (std::expected<void, WebKit::WebExtensionError> result)
  
      // WebNavigation APIs
@@ -193093,10 +193146,10 @@ index 0000000000000000000000000000000000000000..c034595d6ed3a30297c2fbb58e3890a3
 +#endif
 diff --git a/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextAPITabsHaiku.cpp b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextAPITabsHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..2833db35d6477a9aab186b967414d140520b8d55
+index 0000000000000000000000000000000000000000..2da3d72cfe6c5b3902ccb044aebacbceff1eb0df
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextAPITabsHaiku.cpp
-@@ -0,0 +1,831 @@
+@@ -0,0 +1,836 @@
 +/*
 + * Copyright (C) 2023-2024 Apple Inc. All rights reserved.
 + *
@@ -193233,6 +193286,11 @@ index 0000000000000000000000000000000000000000..2833db35d6477a9aab186b967414d140
 +
 +void WebExtensionContext::tabsGetCurrent(WebPageProxyIdentifier page, CompletionHandler<void(std::expected<std::optional<WebExtensionTabParameters>, WebExtensionError>&&)>&& completion)
 +{
++    RefPtr pageProxy = WebPageProxy::fromIdentifier(page);
++    if (!pageProxy || !mayTellSenderOfPageHaiku(*pageProxy)) {
++        completion({ std::nullopt });
++        return;
++    }
 +    RefPtr tab = getCurrentTab(page, IncludeExtensionViews::No);
 +    // Background pages and unassociated extension views are not browser tabs.
 +    if (!tab || !tab->isOpen()) {
@@ -193286,7 +193344,7 @@ index 0000000000000000000000000000000000000000..2833db35d6477a9aab186b967414d140
 +            if (!tab->isOpen() || !tab->extensionHasAccess())
 +                continue;
 +            RefPtr nativePage = tab->nativePage();
-+            if (!nativePage)
++            if (!nativePage || !mayTellSenderOfPageHaiku(*nativePage))
 +                continue;
 +            bool active = tab->isActive();
 +            if ((query.index && *query.index != tab->index())
@@ -264608,7 +264666,7 @@ index 0000000000000000000000000000000000000000..02e82c7376edff554b41cbc22b781ae1
 +}
 +#endif
 diff --git a/Source/WebKit/WebProcess/Extensions/Bindings/JSWebExtensionWrapper.cpp b/Source/WebKit/WebProcess/Extensions/Bindings/JSWebExtensionWrapper.cpp
-index e5c9bbbc9b28cc8c8cb5960504f3b755f899d798..d11fa27ae86e0b91906ef57a853dedc5e5e94105 100644
+index e5c9bbbc9b28cc8c8cb5960504f3b755f899d798..01f951abe1c1ac7f4a716aa3f74d6ef15a5a7867 100644
 --- a/Source/WebKit/WebProcess/Extensions/Bindings/JSWebExtensionWrapper.cpp
 +++ b/Source/WebKit/WebProcess/Extensions/Bindings/JSWebExtensionWrapper.cpp
 @@ -46,6 +46,8 @@
@@ -264620,7 +264678,23 @@ index e5c9bbbc9b28cc8c8cb5960504f3b755f899d798..d11fa27ae86e0b91906ef57a853dedc5
  namespace WebKit {
  
  Ref<WebExtensionCallbackHandler> WebExtensionCallbackHandler::create(JSContextRef context, JSObjectRef resolveFunction, JSObjectRef rejectFunction)
-@@ -230,14 +232,6 @@ String toString(JSContextRef context, JSValueRef value, NullStringPolicy nullStr
+@@ -135,8 +137,15 @@ JSValueRef callWithArguments(JSObjectRef callbackFunction, JSRetainPtr<JSGlobalC
+ }
+ 
+ 
++#if USE(SUMMIT_EXTENSIONS)
++void WebExtensionCallbackHandler::reportError(const String& errorMessage)
++{
++    // A call without an answer: WebProcess::sendMessageWithAsyncReply() did not send it, or the browser is gone.
++    auto message = errorMessage.isEmpty() ? "This call is not available to an extension page inside a web page."_str : errorMessage;
++#else
+ void WebExtensionCallbackHandler::reportError(const String& message)
+ {
++#endif
+     if (!m_globalContext)
+         return;
+ 
+@@ -230,14 +239,6 @@ String toString(JSContextRef context, JSValueRef value, NullStringPolicy nullStr
      RELEASE_ASSERT_NOT_REACHED();
  }
  
@@ -264635,7 +264709,7 @@ index e5c9bbbc9b28cc8c8cb5960504f3b755f899d798..d11fa27ae86e0b91906ef57a853dedc5
  JSValueRef toWindowObject(JSContextRef context, WebFrame& frame)
  {
      ASSERT(context);
-@@ -267,7 +261,7 @@ JSValueRef toJSValueRef(JSContextRef context, const String& string, NullOrEmptyS
+@@ -267,7 +268,7 @@ JSValueRef toJSValueRef(JSContextRef context, const String& string, NullOrEmptyS
          [[fallthrough]];
  
      case NullOrEmptyString::NullStringAsEmptyString:
@@ -264644,7 +264718,7 @@ index e5c9bbbc9b28cc8c8cb5960504f3b755f899d798..d11fa27ae86e0b91906ef57a853dedc5
              return JSValueMakeString(context, stringRef.get());
  
          return JSValueMakeNull(context);
-@@ -299,7 +293,7 @@ JSValueRef deserializeJSONString(JSContextRef context, const String& jsonString)
+@@ -299,7 +300,7 @@ JSValueRef deserializeJSONString(JSContextRef context, const String& jsonString)
      if (jsonString.isEmpty())
          return JSValueMakeNull(context);
  
@@ -264653,7 +264727,7 @@ index e5c9bbbc9b28cc8c8cb5960504f3b755f899d798..d11fa27ae86e0b91906ef57a853dedc5
          if (JSValueRef value = JSValueMakeFromJSONString(context, string.get()))
              return value;
      }
-@@ -351,7 +345,7 @@ static JSValueRef fromJSONObject(JSContextRef context, const JSON::Object& objec
+@@ -351,7 +352,7 @@ static JSValueRef fromJSONObject(JSContextRef context, const JSON::Object& objec
  
      for (auto& key : object.keys()) {
          if (auto value = object.getValue(key)) {
@@ -264662,7 +264736,7 @@ index e5c9bbbc9b28cc8c8cb5960504f3b755f899d798..d11fa27ae86e0b91906ef57a853dedc5
              JSObjectSetProperty(context, result, jsKey.get(), fromJSON(context, value), 0, nullptr);
          }
      }
-@@ -492,7 +486,7 @@ JSValueRef fromObject(JSContextRef context, HashMap<String, Protected<JSValueRef
+@@ -492,7 +493,7 @@ JSValueRef fromObject(JSContextRef context, HashMap<String, Protected<JSValueRef
      auto result = JSObjectMake(context, nullptr, nullptr);
  
      for (auto& key : object.keys()) {
@@ -264671,7 +264745,7 @@ index e5c9bbbc9b28cc8c8cb5960504f3b755f899d798..d11fa27ae86e0b91906ef57a853dedc5
          JSObjectSetProperty(context, result, jsKey.get(), object.get(key).get(), 0, nullptr);
      }
  
-@@ -653,9 +647,9 @@ bool isDictionary(JSContextRef context, JSValueRef value)
+@@ -653,9 +654,9 @@ bool isDictionary(JSContextRef context, JSValueRef value)
      if (isThenable(context, value))
          return false;
  
@@ -264684,7 +264758,7 @@ index e5c9bbbc9b28cc8c8cb5960504f3b755f899d798..d11fa27ae86e0b91906ef57a853dedc5
  
      JSObjectRef thisObject = JSValueToObject(context, value, nullptr);
      JSObjectRef globalObject = JSContextGetGlobalObject(context);
-@@ -672,7 +666,7 @@ bool isRegularExpression(JSContextRef context, JSValueRef value)
+@@ -672,7 +673,7 @@ bool isRegularExpression(JSContextRef context, JSValueRef value)
      if (!context || !JSValueIsObject(context, value))
          return false;
  
@@ -264693,7 +264767,7 @@ index e5c9bbbc9b28cc8c8cb5960504f3b755f899d798..d11fa27ae86e0b91906ef57a853dedc5
      JSObjectRef globalObject = JSContextGetGlobalObject(context);
      JSObjectRef regexpValue = JSValueToObject(context, JSObjectGetProperty(context, globalObject, regexpString.get(), nullptr), nullptr);
  
-@@ -684,7 +678,7 @@ bool isThenable(JSContextRef context, JSValueRef value)
+@@ -684,7 +685,7 @@ bool isThenable(JSContextRef context, JSValueRef value)
      if (!context || !JSValueIsObject(context, value))
          return false;
  
@@ -264702,7 +264776,7 @@ index e5c9bbbc9b28cc8c8cb5960504f3b755f899d798..d11fa27ae86e0b91906ef57a853dedc5
      JSObjectRef valueObject = JSValueToObject(context, value, nullptr);
      JSValueRef thenableObject = JSObjectGetProperty(context, valueObject, thenableString.get(), nullptr);
  
-@@ -739,6 +733,21 @@ static RefPtr<JSON::Value> toJSONArray(JSContextRef context, JSValueRef value)
+@@ -739,6 +740,21 @@ static RefPtr<JSON::Value> toJSONArray(JSContextRef context, JSValueRef value)
      return result;
  }
  
@@ -267930,7 +268004,7 @@ index 0000000000000000000000000000000000000000..bfbb76a2784740aeeec6bb83e71b82b3
 +
 +#endif // ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
 diff --git a/Source/WebKit/WebProcess/Extensions/WebExtensionContextProxy.cpp b/Source/WebKit/WebProcess/Extensions/WebExtensionContextProxy.cpp
-index 9dc7af075c071efb23d391cca29966e916598b5c..d9162dbab37ff28e97c2cb93a5b50a5834c6e418 100644
+index 9dc7af075c071efb23d391cca29966e916598b5c..ecc1e2c614c1d2431c9e38dfab75745391af39f2 100644
 --- a/Source/WebKit/WebProcess/Extensions/WebExtensionContextProxy.cpp
 +++ b/Source/WebKit/WebProcess/Extensions/WebExtensionContextProxy.cpp
 @@ -25,6 +25,10 @@
@@ -267955,7 +268029,54 @@ index 9dc7af075c071efb23d391cca29966e916598b5c..d9162dbab37ff28e97c2cb93a5b50a58
  #include <WebCore/Page.h>
  #include <wtf/Borrow.h>
  #include <wtf/HashMap.h>
-@@ -86,6 +94,12 @@ Ref<WebExtensionContextProxy> WebExtensionContextProxy::getOrCreate(const WebExt
+@@ -65,6 +73,46 @@ RefPtr<WebExtensionContextProxy> WebExtensionContextProxy::get(WebExtensionConte
+     return webExtensionContextProxies().get(identifier);
+ }
+ 
++#if USE(SUMMIT_EXTENSIONS)
++bool WebExtensionContextProxy::mustNotSendHaiku(IPC::MessageName name, uint64_t destinationID)
++{
++    if (!isMainRunLoop() || !WebExtensionContextIdentifier::isValidIdentifier(destinationID))
++        return false;
++    // Contexts are kept by their unprivileged identifiers.
++    if (!get(WebExtensionContextIdentifier { destinationID }))
++        return false;
++
++    // Every message of WebExtensionContext.messages.in whose validator does not
++    // ask for the privileged identifier.
++    switch (name) {
++    case IPC::MessageName::WebExtensionContext_AddListener:
++    case IPC::MessageName::WebExtensionContext_DidEncounterScriptError:
++    case IPC::MessageName::WebExtensionContext_I18nDetectLanguageHaiku:
++    case IPC::MessageName::WebExtensionContext_PortPostMessage:
++    case IPC::MessageName::WebExtensionContext_PortRemoved:
++    case IPC::MessageName::WebExtensionContext_RemoveListener:
++    case IPC::MessageName::WebExtensionContext_RuntimeConnect:
++    case IPC::MessageName::WebExtensionContext_RuntimeGetBackgroundPage:
++    case IPC::MessageName::WebExtensionContext_RuntimeReload:
++    case IPC::MessageName::WebExtensionContext_RuntimeSendMessage:
++    case IPC::MessageName::WebExtensionContext_RuntimeWebPageConnect:
++    case IPC::MessageName::WebExtensionContext_RuntimeWebPageSendMessage:
++    case IPC::MessageName::WebExtensionContext_StorageClear:
++    case IPC::MessageName::WebExtensionContext_StorageGet:
++    case IPC::MessageName::WebExtensionContext_StorageGetBytesInUse:
++    case IPC::MessageName::WebExtensionContext_StorageGetKeys:
++    case IPC::MessageName::WebExtensionContext_StorageRemove:
++    case IPC::MessageName::WebExtensionContext_StorageSet:
++    case IPC::MessageName::WebExtensionContext_StorageSetAccessLevel:
++    case IPC::MessageName::WebExtensionContext_TabsGetCurrent:
++    case IPC::MessageName::WebExtensionContext_TabsQuery:
++        return false;
++    default:
++        return true;
++    }
++}
++#endif
++
+ WebExtensionContextProxy::WebExtensionContextProxy(const WebExtensionContextParameters& parameters)
+     : m_unprivilegedIdentifier(parameters.unprivilegedIdentifier)
+ {
+@@ -86,6 +134,12 @@ Ref<WebExtensionContextProxy> WebExtensionContextProxy::getOrCreate(const WebExt
          context.m_extensionControllerProxy = extensionControllerProxy;
          context.m_baseURL = parameters.baseURL;
          context.m_uniqueIdentifier = parameters.uniqueIdentifier;
@@ -267968,7 +268089,7 @@ index 9dc7af075c071efb23d391cca29966e916598b5c..d9162dbab37ff28e97c2cb93a5b50a58
          context.m_unsupportedAPIs = parameters.unsupportedAPIs;
          context.m_grantedPermissions = parameters.grantedPermissions;
          context.m_localization = parseLocalization(parameters.localizationJSON, parameters.baseURL);
-@@ -96,8 +110,14 @@ Ref<WebExtensionContextProxy> WebExtensionContextProxy::getOrCreate(const WebExt
+@@ -96,8 +150,14 @@ Ref<WebExtensionContextProxy> WebExtensionContextProxy::getOrCreate(const WebExt
          context.m_storageAccessLevels = parameters.storageAccessLevels;
          context.m_defaultSessionID = parameters.defaultSessionID;
  
@@ -267984,7 +268105,7 @@ index 9dc7af075c071efb23d391cca29966e916598b5c..d9162dbab37ff28e97c2cb93a5b50a58
  
          if (parameters.backgroundPageIdentifier) {
              if (newPage && parameters.backgroundPageIdentifier.value() == newPage->identifier())
-@@ -119,11 +139,16 @@ Ref<WebExtensionContextProxy> WebExtensionContextProxy::getOrCreate(const WebExt
+@@ -119,11 +179,16 @@ Ref<WebExtensionContextProxy> WebExtensionContextProxy::getOrCreate(const WebExt
              }
          };
  
@@ -268002,7 +268123,7 @@ index 9dc7af075c071efb23d391cca29966e916598b5c..d9162dbab37ff28e97c2cb93a5b50a58
  
          processPageIdentifiers(parameters.popupPageIdentifiers, [](auto& context, auto& page, auto& tabIdentifier, auto& windowIdentifier) {
              context.addPopupPage(page, tabIdentifier, windowIdentifier);
-@@ -216,7 +241,7 @@ std::optional<WebExtensionTabIdentifier> WebExtensionContextProxy::tabIdentifier
+@@ -216,7 +281,7 @@ std::optional<WebExtensionTabIdentifier> WebExtensionContextProxy::tabIdentifier
      if (m_tabPageMap.contains(page))
          return std::get<std::optional<WebExtensionTabIdentifier>>(m_tabPageMap.get(page));
  
@@ -268011,7 +268132,7 @@ index 9dc7af075c071efb23d391cca29966e916598b5c..d9162dbab37ff28e97c2cb93a5b50a58
      if (m_inspectorPageMap.contains(page))
          return std::get<std::optional<WebExtensionTabIdentifier>>(m_inspectorPageMap.get(page));
  
-@@ -254,7 +279,7 @@ bool WebExtensionContextProxy::isOffscreenPage(WebPage& page) const
+@@ -254,7 +319,7 @@ bool WebExtensionContextProxy::isOffscreenPage(WebPage& page) const
  }
  #endif
  
@@ -268020,7 +268141,7 @@ index 9dc7af075c071efb23d391cca29966e916598b5c..d9162dbab37ff28e97c2cb93a5b50a58
  void WebExtensionContextProxy::addInspectorPage(WebPage& page, std::optional<WebExtensionTabIdentifier> tabIdentifier, std::optional<WebExtensionWindowIdentifier> windowIdentifier)
  {
      m_inspectorPageMap.set(page, TabWindowIdentifierPair { tabIdentifier, windowIdentifier });
-@@ -281,7 +306,14 @@ bool WebExtensionContextProxy::isInspectorBackgroundPage(WebPage& page) const
+@@ -281,7 +346,14 @@ bool WebExtensionContextProxy::isInspectorBackgroundPage(WebPage& page) const
  {
      return m_inspectorBackgroundPageMap.contains(page);
  }
@@ -268036,7 +268157,7 @@ index 9dc7af075c071efb23d391cca29966e916598b5c..d9162dbab37ff28e97c2cb93a5b50a58
  
  Vector<Ref<WebPage>> WebExtensionContextProxy::popupPages(std::optional<WebExtensionTabIdentifier> tabIdentifier, std::optional<WebExtensionWindowIdentifier> windowIdentifier) const
  {
-@@ -365,6 +397,15 @@ void WebExtensionContextProxy::setContentScriptWorld(WebCore::DOMWrapperWorld& w
+@@ -365,6 +437,15 @@ void WebExtensionContextProxy::setContentScriptWorld(WebCore::DOMWrapperWorld& w
      world.setAllowsJSHandleCreation();
  }
  
@@ -268052,7 +268173,7 @@ index 9dc7af075c071efb23d391cca29966e916598b5c..d9162dbab37ff28e97c2cb93a5b50a58
  void WebExtensionContextProxy::enumerateFramesAndNamespaceObjects(NOESCAPE const Function<void(WebFrame&, WebExtensionAPINamespace&)>& function, Ref<DOMWrapperWorld>&& world)
  {
      m_extensionContentFrames.forEach([&](auto& frame) {
-@@ -372,6 +413,19 @@ void WebExtensionContextProxy::enumerateFramesAndNamespaceObjects(NOESCAPE const
+@@ -372,6 +453,19 @@ void WebExtensionContextProxy::enumerateFramesAndNamespaceObjects(NOESCAPE const
          if (!page)
              return;
  
@@ -268073,7 +268194,7 @@ index 9dc7af075c071efb23d391cca29966e916598b5c..d9162dbab37ff28e97c2cb93a5b50a58
          if (page->isServiceWorkerPage() && !world->isNormal())
              return;
 diff --git a/Source/WebKit/WebProcess/Extensions/WebExtensionContextProxy.h b/Source/WebKit/WebProcess/Extensions/WebExtensionContextProxy.h
-index 0e807a72843012f403132f7ed6a45a2c84b7fa01..bfb64f6da17138706c050a68b530ff7a6a4dbd0b 100644
+index 0e807a72843012f403132f7ed6a45a2c84b7fa01..70325a2e3b2589f84db308bcd1d2fb90bf3cf743 100644
 --- a/Source/WebKit/WebProcess/Extensions/WebExtensionContextProxy.h
 +++ b/Source/WebKit/WebProcess/Extensions/WebExtensionContextProxy.h
 @@ -47,6 +47,12 @@
@@ -268103,7 +268224,19 @@ index 0e807a72843012f403132f7ed6a45a2c84b7fa01..bfb64f6da17138706c050a68b530ff7a
  class WebExtensionAPIStorage;
  class WebExtensionAPIWebPageNamespace;
  class WebExtensionControllerProxy;
-@@ -111,6 +119,9 @@ public:
+@@ -89,6 +97,11 @@ class WebExtensionContextProxy final : public RefCounted<WebExtensionContextProx
+ 
+ public:
+     NODELETE static RefPtr<WebExtensionContextProxy> get(WebExtensionContextIdentifier);
++#if USE(SUMMIT_EXTENSIONS)
++    // Whether the UI process would end this process for sending the message:
++    // one for the extension's own processes, from an extension's frame in a web page.
++    static bool mustNotSendHaiku(IPC::MessageName, uint64_t destinationID);
++#endif
+     static Ref<WebExtensionContextProxy> getOrCreate(const WebExtensionContextParameters&, WebExtensionControllerProxy&, WebPage* = nullptr);
+ 
+     ~WebExtensionContextProxy();
+@@ -111,6 +124,9 @@ public:
  
      const URL& baseURL() const LIFETIME_BOUND { return m_baseURL; }
      const String& uniqueIdentifier() const LIFETIME_BOUND { return m_uniqueIdentifier; }
@@ -268113,7 +268246,7 @@ index 0e807a72843012f403132f7ed6a45a2c84b7fa01..bfb64f6da17138706c050a68b530ff7a
  
      bool isURLForThisExtension(const URL&) const;
  
-@@ -133,10 +144,17 @@ public:
+@@ -133,10 +149,17 @@ public:
      static WebCore::DOMWrapperWorld& mainWorldSingleton() { return WebCore::mainThreadNormalWorldSingleton(); }
  
      bool hasContentScriptWorld() const { return !!m_contentScriptWorld; }
@@ -268131,7 +268264,7 @@ index 0e807a72843012f403132f7ed6a45a2c84b7fa01..bfb64f6da17138706c050a68b530ff7a
  
      void didEncounterScriptError(const String& message, const String& sourceURL, unsigned lineNumber, unsigned columnNumber, WebExtensionContentWorldType);
  
-@@ -149,12 +167,21 @@ public:
+@@ -149,12 +172,21 @@ public:
  
      bool hasPermission(const String& permission) const;
  
@@ -268154,7 +268287,7 @@ index 0e807a72843012f403132f7ed6a45a2c84b7fa01..bfb64f6da17138706c050a68b530ff7a
      Inspector::ExtensionAppearance inspectorAppearance() const { return m_inspectorAppearance; }
      void setInspectorAppearance(Inspector::ExtensionAppearance appearance) { m_inspectorAppearance = appearance; }
  #endif
-@@ -180,6 +207,20 @@ public:
+@@ -180,6 +212,20 @@ public:
          });
      }
  
@@ -268175,7 +268308,7 @@ index 0e807a72843012f403132f7ed6a45a2c84b7fa01..bfb64f6da17138706c050a68b530ff7a
  private:
      explicit WebExtensionContextProxy(const WebExtensionContextParameters&);
  
-@@ -199,17 +240,26 @@ private:
+@@ -199,17 +245,26 @@ private:
      void dispatchCommandsChangedEvent(const String& identifier, const String& oldShortcut, const String& newShortcut);
  
      // Cookies
@@ -268203,7 +268336,7 @@ index 0e807a72843012f403132f7ed6a45a2c84b7fa01..bfb64f6da17138706c050a68b530ff7a
      void dispatchDevToolsExtensionPanelShownEvent(Inspector::ExtensionTabID, WebCore::FrameIdentifier);
      void dispatchDevToolsExtensionPanelHiddenEvent(Inspector::ExtensionTabID);
      void dispatchDevToolsNetworkNavigatedEvent(const URL&);
-@@ -227,7 +277,25 @@ private:
+@@ -227,7 +282,25 @@ private:
  #endif
  
      // Menus
@@ -268229,7 +268362,7 @@ index 0e807a72843012f403132f7ed6a45a2c84b7fa01..bfb64f6da17138706c050a68b530ff7a
  
  #if ENABLE(WK_WEB_EXTENSIONS_NOTIFICATIONS)
      // Notifications
-@@ -242,10 +310,19 @@ private:
+@@ -242,10 +315,19 @@ private:
  
      // Port
      void dispatchPortMessageEvent(WebExtensionContentWorldType sourceContentWorldType, WebExtensionContentWorldType targetContentWorldType, std::optional<WebPageProxyIdentifier>, WebExtensionPortChannelIdentifier, const WebExtensionMessage&, bool userGesture);
@@ -268249,7 +268382,7 @@ index 0e807a72843012f403132f7ed6a45a2c84b7fa01..bfb64f6da17138706c050a68b530ff7a
      void internalDispatchRuntimeConnectEvent(WebExtensionContentWorldType, WebExtensionPortChannelIdentifier, const String& name, const std::optional<WebExtensionMessageTargetParameters>&, const WebExtensionMessageSenderParameters&, bool userGesture, CompletionHandler<void(HashCountedSet<WebPageProxyIdentifier>&&)>&&);
      void dispatchRuntimeMessageEvent(WebExtensionContentWorldType, const WebExtensionMessage&, const std::optional<WebExtensionMessageTargetParameters>&, const WebExtensionMessageSenderParameters&, bool userGesture, CompletionHandler<void(std::optional<WebExtensionMessage>&& reply)>&&);
      void dispatchRuntimeConnectEvent(WebExtensionContentWorldType, WebExtensionPortChannelIdentifier, const String& name, const std::optional<WebExtensionMessageTargetParameters>&, const WebExtensionMessageSenderParameters&, bool userGesture, CompletionHandler<void(HashCountedSet<WebPageProxyIdentifier>&&)>&&);
-@@ -258,8 +335,26 @@ private:
+@@ -258,8 +340,26 @@ private:
      void dispatchStorageChangedEvent(const Vector<String>& onChangedJSON, WebExtensionDataType, WebExtensionContentWorldType);
  
      // Tabs
@@ -268276,7 +268409,7 @@ index 0e807a72843012f403132f7ed6a45a2c84b7fa01..bfb64f6da17138706c050a68b530ff7a
      void dispatchTabsReplacedEvent(WebExtensionTabIdentifier replacedTabIdentifier, WebExtensionTabIdentifier newTabIdentifier);
      void dispatchTabsDetachedEvent(WebExtensionTabIdentifier, WebExtensionWindowIdentifier oldWindowIdentifier, uint64_t oldIndex);
      void dispatchTabsMovedEvent(WebExtensionTabIdentifier, WebExtensionWindowIdentifier, uint64_t oldIndex, uint64_t newIndex);
-@@ -275,14 +370,22 @@ private:
+@@ -275,14 +375,22 @@ private:
  
      // Web Navigation
      void dispatchWebNavigationEvent(WebExtensionEventListenerType, WebExtensionTabIdentifier, const WebExtensionFrameParameters&, WallTime);
@@ -268305,7 +268438,7 @@ index 0e807a72843012f403132f7ed6a45a2c84b7fa01..bfb64f6da17138706c050a68b530ff7a
  
      // Windows
      void dispatchWindowsEvent(WebExtensionEventListenerType, const std::optional<WebExtensionWindowParameters>&);
-@@ -294,6 +397,9 @@ private:
+@@ -294,6 +402,9 @@ private:
      Markable<WebExtensionContextIdentifier> m_privilegedIdentifier;
      WeakPtr<WebExtensionControllerProxy> m_extensionControllerProxy;
      URL m_baseURL;
@@ -268315,7 +268448,7 @@ index 0e807a72843012f403132f7ed6a45a2c84b7fa01..bfb64f6da17138706c050a68b530ff7a
      String m_uniqueIdentifier;
      HashSet<String> m_unsupportedAPIs;
      RefPtr<WebExtensionLocalization> m_localization;
-@@ -305,14 +411,29 @@ private:
+@@ -305,14 +416,29 @@ private:
      mutable PermissionsMap m_grantedPermissions;
      mutable WallTime m_nextGrantedPermissionsExpirationDate { WallTime::nan() };
      RefPtr<WebCore::DOMWrapperWorld> m_contentScriptWorld;
@@ -283514,7 +283647,7 @@ index 0000000000000000000000000000000000000000..a7e395fd00c66b2a58b92b1567fbb946
 +
 +} // namespace WebKit
 diff --git a/Source/WebKit/WebProcess/WebProcess.cpp b/Source/WebKit/WebProcess/WebProcess.cpp
-index 6eb0e1d77f9c5c8d7d793408da07f25a12f2ba67..3675938b0877f9682367d9be32215e8585d234f9 100644
+index 6eb0e1d77f9c5c8d7d793408da07f25a12f2ba67..141eb85cc5a659239b70c68b851db28a3bfc930d 100644
 --- a/Source/WebKit/WebProcess/WebProcess.cpp
 +++ b/Source/WebKit/WebProcess/WebProcess.cpp
 @@ -26,6 +26,10 @@
@@ -283528,7 +283661,15 @@ index 6eb0e1d77f9c5c8d7d793408da07f25a12f2ba67..3675938b0877f9682367d9be32215e85
  #include "APIFrameHandle.h"
  #include "APIPageHandle.h"
  #include "AudioMediaStreamTrackRendererInternalUnitManager.h"
-@@ -186,6 +190,9 @@
+@@ -58,6 +62,7 @@
+ #include "WebCacheStorageProvider.h"
+ #include "WebChromeClient.h"
+ #include "WebCookieJar.h"
++#include "WebExtensionContextProxy.h"
+ #include "WebExtensionMatchPattern.h"
+ #include "WebFileSystemStorageConnection.h"
+ #include "WebFrame.h"
+@@ -186,6 +191,9 @@
  
  #if !OS(WINDOWS)
  #include <unistd.h>
@@ -283538,7 +283679,7 @@ index 6eb0e1d77f9c5c8d7d793408da07f25a12f2ba67..3675938b0877f9682367d9be32215e85
  #endif
  
  #if ENABLE(MEDIA_STREAM)
-@@ -317,6 +324,50 @@ static const Seconds nonVisibleProcessEarlyMemoryCleanupDelay { 10_s };
+@@ -317,6 +325,50 @@ static const Seconds nonVisibleProcessEarlyMemoryCleanupDelay { 10_s };
  static const Seconds nonVisibleProcessMemoryCleanupDelay { 120_s };
  #endif
  
@@ -283589,7 +283730,7 @@ index 6eb0e1d77f9c5c8d7d793408da07f25a12f2ba67..3675938b0877f9682367d9be32215e85
  namespace WebKit {
  using namespace WebCore;
  
-@@ -325,10 +376,130 @@ WTF_MAKE_TZONE_ALLOCATED_IMPL(WebProcess);
+@@ -325,10 +377,130 @@ WTF_MAKE_TZONE_ALLOCATED_IMPL(WebProcess);
  #if !PLATFORM(GTK) && !PLATFORM(WPE)
  [[noreturn]] static void callExit(IPC::Connection*)
  {
@@ -283720,7 +283861,7 @@ index 6eb0e1d77f9c5c8d7d793408da07f25a12f2ba67..3675938b0877f9682367d9be32215e85
  #if PLATFORM(GTK) || PLATFORM(WPE)
  static void crashAfter10Seconds(IPC::Connection*)
  {
-@@ -414,7 +585,7 @@ WebProcess::WebProcess()
+@@ -414,7 +586,7 @@ WebProcess::WebProcess()
      addSupplement<WebMediaKeyStorageManager>();
  #endif
  
@@ -283729,7 +283870,37 @@ index 6eb0e1d77f9c5c8d7d793408da07f25a12f2ba67..3675938b0877f9682367d9be32215e85
      addSupplementWithoutRefCountedCheck<UserMediaCaptureManager>();
  #endif
  
-@@ -522,6 +693,10 @@ void WebProcess::initializeWebProcess(WebProcessCreationParameters&& parameters,
+@@ -470,6 +642,29 @@ void WebProcess::initializeProcess(const AuxiliaryProcessInitializationParameter
+     Inspector::IdentifiersFactory::setIdentifierPrefix(String::number(parameters.processIdentifier->toUInt64()));
+ }
+ 
++#if ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
++// An extension's frame in a web page has all of the extension's APIs, but most
++// calls are for the extension's own processes: they fail here instead of
++// ending the page (#511).
++bool WebProcess::sendMessage(UniqueRef<IPC::Encoder>&& encoder, OptionSet<IPC::SendOption> options)
++{
++    if (encoder->messageReceiverName() == IPC::ReceiverName::WebExtensionContext && WebExtensionContextProxy::mustNotSendHaiku(encoder->messageName(), encoder->destinationID())) [[unlikely]]
++        return false;
++    return AuxiliaryProcess::sendMessage(WTF::move(encoder), options);
++}
++
++bool WebProcess::sendMessageWithAsyncReply(UniqueRef<IPC::Encoder>&& encoder, AsyncReplyHandler replyHandler, OptionSet<IPC::SendOption> options)
++{
++    if (encoder->messageReceiverName() == IPC::ReceiverName::WebExtensionContext && WebExtensionContextProxy::mustNotSendHaiku(encoder->messageName(), encoder->destinationID())) [[unlikely]] {
++        RunLoop::mainSingleton().dispatch([completionHandler = WTF::move(replyHandler.completionHandler)]() mutable {
++            completionHandler(nullptr, nullptr);
++        });
++        return false;
++    }
++    return AuxiliaryProcess::sendMessageWithAsyncReply(WTF::move(encoder), WTF::move(replyHandler), options);
++}
++#endif
++
+ void WebProcess::initializeConnection(IPC::Connection* connection)
+ {
+     AuxiliaryProcess::initializeConnection(connection);
+@@ -522,6 +717,10 @@ void WebProcess::initializeWebProcess(WebProcessCreationParameters&& parameters,
  
      m_isPrintProcess = parameters.isPrintProcess;
  
@@ -283740,7 +283911,7 @@ index 6eb0e1d77f9c5c8d7d793408da07f25a12f2ba67..3675938b0877f9682367d9be32215e85
      if (parameters.websiteDataStoreParameters)
          setWebsiteDataStoreParameters(WTF::move(*parameters.websiteDataStoreParameters));
  
-@@ -544,6 +719,12 @@ void WebProcess::initializeWebProcess(WebProcessCreationParameters&& parameters,
+@@ -544,6 +743,12 @@ void WebProcess::initializeWebProcess(WebProcessCreationParameters&& parameters,
      // Match the QoS of the UIProcess and the scrolling thread but use a slightly lower priority.
      WTF::Thread::setCurrentThreadIsUserInteractive(-1);
  
@@ -283753,7 +283924,7 @@ index 6eb0e1d77f9c5c8d7d793408da07f25a12f2ba67..3675938b0877f9682367d9be32215e85
      m_suppressMemoryPressureHandler = parameters.shouldSuppressMemoryPressureHandler;
      if (!m_suppressMemoryPressureHandler) {
          auto& memoryPressureHandler = MemoryPressureHandler::singleton();
-@@ -551,7 +732,12 @@ void WebProcess::initializeWebProcess(WebProcessCreationParameters&& parameters,
+@@ -551,7 +756,12 @@ void WebProcess::initializeWebProcess(WebProcessCreationParameters&& parameters,
              // If this process contains only non-visible content (e.g. only contains background
              // tabs), then treat the memory warning as if it was a critical warning to maximize the
              // amount of memory released for foreground apps to use.
@@ -283766,7 +283937,7 @@ index 6eb0e1d77f9c5c8d7d793408da07f25a12f2ba67..3675938b0877f9682367d9be32215e85
                  critical = Critical::Yes;
  
              if (JSC::Options::dumpHeapOnLowMemory()) [[unlikely]]
-@@ -1105,6 +1291,12 @@ WebPage* WebProcess::webPage(PageIdentifier pageID) const
+@@ -1105,6 +1315,12 @@ WebPage* WebProcess::webPage(PageIdentifier pageID) const
  
  void WebProcess::createWebPage(PageIdentifier pageID, WebPageCreationParameters&& parameters)
  {
@@ -283779,7 +283950,7 @@ index 6eb0e1d77f9c5c8d7d793408da07f25a12f2ba67..3675938b0877f9682367d9be32215e85
      m_hasEverHadAnyWebPages = true;
  
      // Read before the parameters are moved from.
-@@ -1136,6 +1328,12 @@ void WebProcess::createWebPage(PageIdentifier pageID, WebPageCreationParameters&
+@@ -1136,6 +1352,12 @@ void WebProcess::createWebPage(PageIdentifier pageID, WebPageCreationParameters&
  
  #if OS(LINUX)
          HighPriorityThreads::singleton().setEnabled(hasVisibleWebPage());
@@ -283792,7 +283963,7 @@ index 6eb0e1d77f9c5c8d7d793408da07f25a12f2ba67..3675938b0877f9682367d9be32215e85
  #endif
      } else
          page->reinitializeWebPage(WTF::move(parameters));
-@@ -1169,6 +1367,12 @@ void WebProcess::removeWebPage(PageIdentifier pageID)
+@@ -1169,6 +1391,12 @@ void WebProcess::removeWebPage(PageIdentifier pageID)
  
  #if OS(LINUX)
      HighPriorityThreads::singleton().setEnabled(hasVisibleWebPage());
@@ -283805,7 +283976,7 @@ index 6eb0e1d77f9c5c8d7d793408da07f25a12f2ba67..3675938b0877f9682367d9be32215e85
  #endif
  }
  
-@@ -1939,8 +2143,18 @@ void WebProcess::pageActivityStateDidChange(PageIdentifier, OptionSet<WebCore::A
+@@ -1939,8 +2167,18 @@ void WebProcess::pageActivityStateDidChange(PageIdentifier, OptionSet<WebCore::A
          updateCPUMonitorState(CPUMonitorUpdateReason::VisibilityHasChanged);
  #if OS(LINUX)
          HighPriorityThreads::singleton().setEnabled(hasVisibleWebPage());
@@ -283825,7 +283996,7 @@ index 6eb0e1d77f9c5c8d7d793408da07f25a12f2ba67..3675938b0877f9682367d9be32215e85
  
  void WebProcess::releaseMemory(CompletionHandler<void()>&& completionHandler)
 diff --git a/Source/WebKit/WebProcess/WebProcess.h b/Source/WebKit/WebProcess/WebProcess.h
-index 8a43c71db19a1116bf050ebe32d1a87c1528f520..7f81ad66bd12b34d57a43d4cb64b52591b75e521 100644
+index 8a43c71db19a1116bf050ebe32d1a87c1528f520..089839f65aed23e24be8465f3e2dc3fd6d3ace56 100644
 --- a/Source/WebKit/WebProcess/WebProcess.h
 +++ b/Source/WebKit/WebProcess/WebProcess.h
 @@ -264,6 +264,9 @@ public:
@@ -283838,6 +284009,17 @@ index 8a43c71db19a1116bf050ebe32d1a87c1528f520..7f81ad66bd12b34d57a43d4cb64b5259
  #if ENABLE(OFFSCREEN_CANVAS) && ENABLE(GPU_PROCESS)
      void commitOffscreenCanvasPlaceholderFrame(WebCore::PlaceholderRenderingContextIdentifier, WebCore::ImageBufferTransferHandle&&, WebCore::PlaceholderFrameIdentifier, bool originClean, bool opaque, CompletionHandler<void(bool)>&&);
      // For a transferred buffer this process owns but has no use for; it is otherwise kept until this
+@@ -588,6 +591,10 @@ public:
+ #endif
+ 
+ private:
++#if ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
++    bool sendMessage(UniqueRef<IPC::Encoder>&&, OptionSet<IPC::SendOption>) final;
++    bool sendMessageWithAsyncReply(UniqueRef<IPC::Encoder>&&, AsyncReplyHandler, OptionSet<IPC::SendOption>) final;
++#endif
+     WebProcess();
+     ~WebProcess();
+ 
 diff --git a/Source/WebKit/WebProcess/WebProcess.messages.in b/Source/WebKit/WebProcess/WebProcess.messages.in
 index 9ed29de2a846355ec777538462818f7cb112c003..db108061f6f73034ebcadadfeb7ccb6f1e785a42 100644
 --- a/Source/WebKit/WebProcess/WebProcess.messages.in
