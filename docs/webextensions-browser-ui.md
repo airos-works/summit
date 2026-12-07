@@ -5,11 +5,16 @@ notifications. Engine side: `WebExtensionContextUIHaiku.cpp` (the
 `summit.*` calls from the web process, per-extension UI state) and
 `ExtensionPackageRegistryHaiku.cpp`; app side: `BrowserWindowExtensionUI.cpp`.
 
-- **Options pages** (`runtime.openOptionsPage`): the engine focuses the tab
-  showing the page or opens one (`options_ui.open_in_tab` false still opens a
-  tab: Summit has no add-ons page to embed it in). LOADED and the actions
-  snapshot carry `options_url`/`options_in_tab`; "Options" is in the toolbar
-  button's menu and the Extensions window. `browser_style` is not read.
+- **Options pages** open from the extension's toolbar menu, the Extensions
+  window or `runtime.openOptionsPage()`. On air/OS, `options_ui` opens the
+  page inside the Extensions window by default. Another request for the same
+  page keeps the document and its edits. Back to Extensions closes it.
+  `open_in_tab: true` and the legacy `options_page` focus or open a browser
+  tab. Linux and Android currently use a tab for both choices.
+- Firefox MV2 packages can request `browser_style` on their options, sidebar
+  and action popup pages. It defaults to true for `options_ui` and
+  `sidebar_action`, and false for `browser_action` and `page_action`.
+  The stylesheet uses system fonts and colours. Pages can override its rules.
 - **Page actions**: a second `WebExtensionAction` per tab, shown per tab
   (`show`/`hide`, else `show_matches` minus `hide_matches`), reset on
   navigation. Kept in MV3 for packages with gecko settings. The snapshot has

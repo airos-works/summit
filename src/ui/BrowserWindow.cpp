@@ -4329,10 +4329,12 @@ void BrowserWindow::ShowExtensionActionMenu(const BMessage& message, const BMess
     }
     // Options (#359), when the extension has an options page.
     std::string optionsURL;
+    bool optionsInTab = true;
     std::vector<std::string> origins;
     for (const auto& info : fShared->ExtensionUI())
         if (info.identifier == identity) {
             optionsURL = info.optionsURL;
+            optionsInTab = info.optionsInTab;
             origins = info.origins;
         }
     // Site access for this page's site (#446), as Chrome's and Safari's menus.
@@ -4376,7 +4378,7 @@ void BrowserWindow::ShowExtensionActionMenu(const BMessage& message, const BMess
         auto* open = new BMessage(kOpenExtensionOptions);
         open->AddString("extension_identifier", identity);
         auto* options = new ExtensionActionMenuItem("Options", open);
-        options->SetTarget(BMessenger(this));
+        options->SetTarget(optionsInTab ? BMessenger(this) : BMessenger(be_app));
         menu->AddItem(options);
     }
     if (!pageAction) {

@@ -800,7 +800,15 @@ public:
             return;
         }
         if (message->what == summit::kOpenExtensionOptions) {
-            // Options in the Extensions window (#359): in the front window.
+            const std::string extension = message->GetString("extension_identifier", "");
+            if (fExtensions) {
+                for (const auto& entry : fExtensions->Entries()) {
+                    if (entry.installation.identifier == extension && entry.loaded && !entry.optionsInTab) {
+                        ShowEmbeddedOptions(extension);
+                        return;
+                    }
+                }
+            }
             if (auto window = FrontNormalWindow(); window.IsValid()) window.SendMessage(message);
             return;
         }
@@ -4167,6 +4175,10 @@ private:
             auto answer = [&] { if (fWebKitContext && identifier) fWebKitContext->RespondToBrowserCommandWithData(identifier, B_OK, "null"); };
             if (!arguments.is_object()) {
                 if (fWebKitContext && identifier) fWebKitContext->RespondToBrowserCommand(identifier, B_BAD_VALUE);
+            } else if (method == "openOptionsPage") {
+                if (fBackground) LeaveBackground();
+                if (ShowEmbeddedOptions(extension)) answer();
+                else fail("The extension options could not be opened.");
             } else if (method == "openShortcutSettings") {
                 ShowExtensionShortcuts();
                 answer();
@@ -4260,17 +4272,37 @@ private:
         }
         if (!target.IsValid() || target.SendMessage(message) != B_OK) fail("The browser window is not available.");
     }
-    // identifier: an extension to select in the window.
-    void ShowExtensions(const std::string& identifier = std::string())
+    bool ShowEmbeddedOptions(const std::string& identifier)
     {
-        if (fWindows.empty() || !fExtensions || !fInstaller || fQuitting) return;
-        BMessage show(summit::kShowExtensions);
-        if (!identifier.empty()) show.AddString("extension_identifier", identifier.c_str());
+        if (fQuitting || !fExtensions || !fWebKitContext) return false;
+        for (const auto& entry : fExtensions->Entries()) {
+            if (entry.installation.identifier != identifier || !entry.loaded || entry.optionsInTab || entry.optionsURL.empty()) continue;
+            if (!EnsureExtensionManager() || !fExtensionWindow.LockTarget()) return false;
+            BLooper* looper = nullptr;
+            auto* manager = dynamic_cast<summit::ExtensionManager*>(fExtensionWindow.Target(&looper));
+            bool shown = manager && manager->ShowOptions(*fWebKitContext, identifier, entry.installation.name, entry.optionsURL);
+            if (looper) looper->Unlock();
+            RefreshExtensions();
+            return shown;
+        }
+        return false;
+    }
+    bool EnsureExtensionManager()
+    {
+        if (fWindows.empty() || !fExtensions || !fInstaller || fQuitting) return false;
         if (!fExtensionWindow.IsValid()) {
             auto* manager = new summit::ExtensionManager(BMessenger(this), fExtensionWindows);
             fExtensionWindow = BMessenger(manager);
             manager->Show();
         }
+        return true;
+    }
+    // identifier: an extension to select in the window.
+    void ShowExtensions(const std::string& identifier = std::string())
+    {
+        if (!EnsureExtensionManager()) return;
+        BMessage show(summit::kShowExtensions);
+        if (!identifier.empty()) show.AddString("extension_identifier", identifier.c_str());
         fExtensionWindow.SendMessage(&show);
         RefreshExtensions();
     }

@@ -10,6 +10,9 @@
 
 class BBitmap;
 class BButton;
+class BCardView;
+class BWebKitContext;
+class BWebKitView;
 class BCheckBox;
 class BFilePanel;
 class BGroupView;
@@ -23,9 +26,11 @@ class ExtensionManager final : public BWindow {
 public:
     ExtensionManager(BMessenger owner, std::shared_ptr<std::atomic<unsigned>> windows);
     ~ExtensionManager() override;
+    bool ShowOptions(BWebKitContext&, const std::string& identifier, const std::string& name, const std::string& url);
     bool QuitRequested() override;
     void MessageReceived(BMessage*) override;
 private:
+    void CloseOptions();
     void Render();
     void Send(BMessage&);
     void Apply(const BMessage&);
@@ -36,6 +41,11 @@ private:
     BMessenger fOwner;
     std::shared_ptr<std::atomic<unsigned>> fWindows;
     std::unique_ptr<BFilePanel> fPanel;
+    BCardView* fCards;
+    BGroupView* fOptionsCard;
+    BWebKitView* fOptionsPage = nullptr;
+    BStringView* fOptionsTitle;
+    std::string fOptionsIdentifier, fOptionsURL;
     BListView* fList;
     BStringView* fHeading;
     BTextView* fDetails;

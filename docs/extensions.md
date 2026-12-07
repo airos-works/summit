@@ -176,8 +176,9 @@ record says more):
   disabling the extension, Home returned to the start page.
 - **Theme:** `theme.update`, `reset` and static themes are kept and reported
   by `theme.getCurrent`, but Summit's windows keep the system's colours.
-- **Options pages:** `options_ui.open_in_tab: false` still opens a tab;
-  `browser_style` is not read.
+- **Options pages** open inside the Extensions window unless the manifest
+  requests a tab. Reopening the page keeps its document. Firefox MV2
+  `browser_style` uses the system fonts and colours.
 - **Push:** extension service workers cannot subscribe to push or show
   notifications from push (no notification permission for extension origins
   yet).
@@ -216,7 +217,10 @@ preferences. In network tests, the losing extension received
 `webRequest.onActionIgnored`, the subframe's parent document ID matched the
 navigation event, and a request woke a stopped MV3 worker in time to block
 the load. The debugger fixture received one `Debugger.resumed` event after
-resuming a paused tab.
+resuming a paused tab. Clicking a stylesheet link in the ARM64 DevTools
+Styles pane delivered its URL, stylesheet type and zero-based line number
+to the extension. Changing the system theme delivered both light and dark
+theme events.
 
 ## Linux
 
@@ -238,6 +242,7 @@ container on GNOME and KDE (#398). Beyond air/OS's limits:
   `browserSettings`, `contentSettings`).
 - **Accepted, no effect:** `omnibox` (no keyword mode in the address bar) and
   `theme`.
+- Extension options currently open in a tab, including embedded options.
 - **Privacy:** the settings air/OS maps to its preferences read
   `not_controllable`.
 - On GNOME and KDE, dismissing a desktop notification fires
@@ -265,6 +270,9 @@ extension's redirect URL. For a completed download with no installed viewer,
   `runtime.getPlatformInfo().os` "android", `gecko_android` shown on install.
 - **Refused:** reader mode (no Reader view), sidebars, tab groups, developer
   tools, containers.
+- Extension options currently open in a tab. On the emulator an MV2
+  options page used border-box sizing and disabled body text selection by
+  default. Opting out of `browser_style` restored both Web defaults.
 - **idle:** follows the app's own input and the screen lock; Android gives
   apps no system-wide input.
 - Long-press menus display extension icons on submenus and commands. Both

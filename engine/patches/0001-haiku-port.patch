@@ -198854,10 +198854,10 @@ index 0000000000000000000000000000000000000000..677359f410ef335a7bd059a616d86a58
 +#endif // ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
 diff --git a/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextUIHaiku.cpp b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextUIHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..6a8772280913d24baa83fe347c422b7ad036a754
+index 0000000000000000000000000000000000000000..033835334a8a3153f6b2200a6f03bc4cd4957d20
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextUIHaiku.cpp
-@@ -0,0 +1,1036 @@
+@@ -0,0 +1,1043 @@
 +/* Copyright (C) 2026 Summit contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +// The browser's own parts that extensions reach, in the UI process:
@@ -199725,6 +199725,13 @@ index 0000000000000000000000000000000000000000..6a8772280913d24baa83fe347c422b7a
 +    auto space = method.left(dot);
 +    auto name = method.substring(dot + 1);
 +    if (method == "runtime.openOptionsPage"_s) {
++#if PLATFORM(HAIKU)
++        // The native Extensions window can host this extension's settings.
++        if (!optionsPageOpensInTabHaiku() && optionsPageURL().isValid()) {
++            sendExtensionUICommandHaiku(*this, name, *arguments, "runtime.openOptionsPage()"_s, WTF::move(completion));
++            return;
++        }
++#endif
 +        openOptionsPageHaiku(*this, WTF::move(completion));
 +        return;
 +    }
@@ -269075,7 +269082,7 @@ index ad99d13ee86ab5b1bfa76125a069813f66f59613..315a636175e399596a475029518a88d1
      // Windows
      DispatchWindowsEvent(WebKit::WebExtensionEventListenerType type, std::optional<WebKit::WebExtensionWindowParameters> windowParameters)
 diff --git a/Source/WebKit/WebProcess/Extensions/WebExtensionControllerProxy.cpp b/Source/WebKit/WebProcess/Extensions/WebExtensionControllerProxy.cpp
-index 58cdfc7e19c0c71bb78d0d29cc110f0dac2d7149..36159ebf61d79f924f85372cd1a9d21278a2910d 100644
+index 58cdfc7e19c0c71bb78d0d29cc110f0dac2d7149..c450e966eff06344a957d470af459f092e74bbe5 100644
 --- a/Source/WebKit/WebProcess/Extensions/WebExtensionControllerProxy.cpp
 +++ b/Source/WebKit/WebProcess/Extensions/WebExtensionControllerProxy.cpp
 @@ -36,10 +36,15 @@
@@ -269094,7 +269101,7 @@ index 58cdfc7e19c0c71bb78d0d29cc110f0dac2d7149..36159ebf61d79f924f85372cd1a9d212
  #include "WebFrame.h"
  #include "WebPage.h"
  #include "WebProcess.h"
-@@ -49,6 +54,37 @@
+@@ -49,6 +54,39 @@
  #include <WebCore/JSDOMGlobalObject.h>
  #include <WebCore/LocalFrame.h>
  #include <wtf/Borrow.h>
@@ -269108,6 +269115,8 @@ index 58cdfc7e19c0c71bb78d0d29cc110f0dac2d7149..36159ebf61d79f924f85372cd1a9d212
 +#include <JavaScriptCore/ObjectConstructor.h>
 +#include <JavaScriptCore/PropertyNameArray.h>
 +#include <WebCore/DocumentInlines.h>
++#include <WebCore/ExtensionStyleSheets.h>
++#include <WebCore/StyleSheetContents.h>
 +#include <WebCore/FrameDestructionObserverInlines.h>
 +#include <WebCore/JSDOMExceptionHandling.h>
 +#include <WebCore/JSDOMWindow.h>
@@ -269132,7 +269141,7 @@ index 58cdfc7e19c0c71bb78d0d29cc110f0dac2d7149..36159ebf61d79f924f85372cd1a9d212
  #include <wtf/HashMap.h>
  #include <wtf/NeverDestroyed.h>
  #include <wtf/TZoneMallocInlines.h>
-@@ -158,29 +194,640 @@ RefPtr<WebExtensionContextProxy> WebExtensionControllerProxy::extensionContext(W
+@@ -158,29 +196,686 @@ RefPtr<WebExtensionContextProxy> WebExtensionControllerProxy::extensionContext(W
  
          auto prefixLength = prefix.length();
          auto uniqueIdentifier = world.name().substring(prefixLength);
@@ -269734,6 +269743,48 @@ index 58cdfc7e19c0c71bb78d0d29cc110f0dac2d7149..36159ebf61d79f924f85372cd1a9d212
 +}
 +#endif
 +
++#if USE(SUMMIT) && USE(SUMMIT_EXTENSIONS)
++static void applyBrowserStyle(WebExtensionContextProxy& context, WebCore::Document& document)
++{
++    if (context.manifestVersion() != 2 || !context.baseURL().protocolIs("moz-extension"_s))
++        return;
++
++    RefPtr manifest = context.manifest();
++    if (!manifest)
++        return;
++    auto pageURL = document.url();
++    pageURL.removeQueryAndFragmentIdentifier();
++    auto matches = [&](ASCIILiteral key, ASCIILiteral field, bool defaultStyle) {
++        RefPtr entry = manifest->getObject(key);
++        if (!entry || !entry->getBoolean("browser_style"_s).value_or(defaultStyle))
++            return false;
++        auto path = entry->getString(field);
++        if (path.isEmpty())
++            return false;
++        URL configuredURL { context.baseURL(), path };
++        configuredURL.removeQueryAndFragmentIdentifier();
++        return configuredURL == pageURL;
++    };
++    if (!matches("options_ui"_s, "page"_s, true) && !matches("sidebar_action"_s, "default_panel"_s, true)
++        && !matches("browser_action"_s, "default_popup"_s, false) && !matches("page_action"_s, "default_popup"_s, false))
++        return;
++
++    // Use the system's controls and colours. Normal author rules on the page
++    // can override this user stylesheet.
++    Ref sheet = WebCore::StyleSheetContents::create(document);
++    sheet->setIsUserStyleSheet(true);
++    sheet->parseString(R"CSS(
++        body { color: CanvasText; background-color: Canvas; font: menu; -webkit-user-select: none; }
++        body, body * { box-sizing: border-box; }
++        input, textarea, [contenteditable="true"] { -webkit-user-select: text; }
++        button.browser-style, select.browser-style, textarea.browser-style, .browser-style input { font: inherit; }
++        .panel-section { display: flex; flex-direction: column; }
++        .panel-section-footer { flex-direction: row; }
++    )CSS"_s);
++    document.extensionStyleSheets().addUserStyleSheet(WTF::move(sheet));
++}
++#endif
++
  void WebExtensionControllerProxy::globalObjectIsAvailableForFrame(WebPage& page, WebFrame& frame, DOMWrapperWorld& world)
  {
      RefPtr extension = extensionContext(frame, world);
@@ -269747,6 +269798,10 @@ index 58cdfc7e19c0c71bb78d0d29cc110f0dac2d7149..36159ebf61d79f924f85372cd1a9d212
 +        RefPtr document = coreFrame ? coreFrame->document() : nullptr;
 +        if (!document || document->securityOrigin().isOpaque())
 +            return;
++#if USE(SUMMIT)
++        if (frame.isMainFrame())
++            applyBrowserStyle(*extension, *document);
++#endif
 +    }
 +#endif
 +
@@ -269774,7 +269829,7 @@ index 58cdfc7e19c0c71bb78d0d29cc110f0dac2d7149..36159ebf61d79f924f85372cd1a9d212
      if (!browserString)
          return;
  
-@@ -210,9 +857,17 @@ void WebExtensionControllerProxy::globalObjectIsAvailableForFrame(WebPage& page,
+@@ -210,9 +905,17 @@ void WebExtensionControllerProxy::globalObjectIsAvailableForFrame(WebPage& page,
  
      JSObjectSetProperty(context, globalObject, browserString.get(), namespaceObject, kJSPropertyAttributeNone, nullptr);
  
@@ -269793,7 +269848,7 @@ index 58cdfc7e19c0c71bb78d0d29cc110f0dac2d7149..36159ebf61d79f924f85372cd1a9d212
      if (auto* domGlobalObject = dynamicDowncast<JSDOMGlobalObject>(toJS(context))) {
          domGlobalObject->addScriptErrorCallback([extension = Ref { *extension }, contentWorldType](const String& message, const String& sourceURL, unsigned lineNumber, unsigned columnNumber) {
              extension->didEncounterScriptError(message, sourceURL, lineNumber, columnNumber, contentWorldType);
-@@ -231,7 +886,7 @@ void WebExtensionControllerProxy::serviceWorkerGlobalObjectIsAvailableForFrame(W
+@@ -231,7 +934,7 @@ void WebExtensionControllerProxy::serviceWorkerGlobalObjectIsAvailableForFrame(W
      auto context = frame.jsContextForServiceWorkerWorld(world);
      auto globalObject = JSContextGetGlobalObject(context);
  
@@ -269802,7 +269857,7 @@ index 58cdfc7e19c0c71bb78d0d29cc110f0dac2d7149..36159ebf61d79f924f85372cd1a9d212
      if (!browserString)
          return;
  
-@@ -244,7 +899,7 @@ void WebExtensionControllerProxy::serviceWorkerGlobalObjectIsAvailableForFrame(W
+@@ -244,7 +947,7 @@ void WebExtensionControllerProxy::serviceWorkerGlobalObjectIsAvailableForFrame(W
      namespaceObject = toJS(context, WebExtensionAPINamespace::create(WebExtensionContentWorldType::Main, *extension).ptr());
  
      JSObjectSetProperty(context, globalObject, browserString.get(), namespaceObject, kJSPropertyAttributeNone, nullptr);
@@ -269811,7 +269866,7 @@ index 58cdfc7e19c0c71bb78d0d29cc110f0dac2d7149..36159ebf61d79f924f85372cd1a9d212
          JSObjectSetProperty(context, globalObject, chromeString.get(), namespaceObject, kJSPropertyAttributeNone, nullptr);
  
      if (auto* domGlobalObject = dynamicDowncast<JSDOMGlobalObject>(toJS(context))) {
-@@ -254,12 +909,34 @@ void WebExtensionControllerProxy::serviceWorkerGlobalObjectIsAvailableForFrame(W
+@@ -254,12 +957,34 @@ void WebExtensionControllerProxy::serviceWorkerGlobalObjectIsAvailableForFrame(W
      }
  }
  
@@ -269847,7 +269902,7 @@ index 58cdfc7e19c0c71bb78d0d29cc110f0dac2d7149..36159ebf61d79f924f85372cd1a9d212
      if (!browserString)
          return;
  
-@@ -277,6 +954,20 @@ void WebExtensionControllerProxy::addBindingsToWebPageFrameIfNecessary(WebFrame&
+@@ -277,6 +1002,20 @@ void WebExtensionControllerProxy::addBindingsToWebPageFrameIfNecessary(WebFrame&
          namespaceObject = toJS(context, WebExtensionAPIWebPageNamespace::create(WebExtensionContentWorldType::WebPage).ptr());
  
          JSObjectSetProperty(context, globalObject, browserString.get(), namespaceObject, kJSPropertyAttributeNone, nullptr);
@@ -269868,7 +269923,7 @@ index 58cdfc7e19c0c71bb78d0d29cc110f0dac2d7149..36159ebf61d79f924f85372cd1a9d212
      }
  
      // For each loaded extension, install a callback that fires only when an error's sourceURL
-@@ -329,16 +1020,152 @@ void WebExtensionControllerProxy::addTestListenersToContext(WebExtensionContextP
+@@ -329,17 +1068,153 @@ void WebExtensionControllerProxy::addTestListenersToContext(WebExtensionContextP
  static WebExtensionFrameParameters toFrameParameters(WebFrame& frame, const URL& url, bool includeDocumentIdentifier = true)
  {
      auto parentFrameIdentifier = WebExtensionFrameConstants::NoneIdentifier;
@@ -269891,8 +269946,8 @@ index 58cdfc7e19c0c71bb78d0d29cc110f0dac2d7149..36159ebf61d79f924f85372cd1a9d212
 +    parameters.processIdentifier = static_cast<int64_t>(getCurrentProcessID());
 +#endif
 +    return parameters;
-+}
-+
+ }
+ 
 +#if USE(SUMMIT_EXTENSIONS)
 +// webNavigation's transitionType and transitionQualifiers for a committed
 +// load (#375), from what the frame loader knows about it: Chrome's names.
@@ -270018,12 +270073,13 @@ index 58cdfc7e19c0c71bb78d0d29cc110f0dac2d7149..36159ebf61d79f924f85372cd1a9d212
 +        }
 +    }
 +    return "net::ERR_FAILED"_s;
- }
++}
 +#endif
- 
++
  void WebExtensionControllerProxy::didStartProvisionalLoadForFrame(WebPage& page, WebFrame& frame, const URL& url)
  {
-@@ -353,7 +1180,11 @@ void WebExtensionControllerProxy::didCommitLoadForFrame(WebPage& page, WebFrame&
+     if (!hasLoadedContexts())
+@@ -353,7 +1228,11 @@ void WebExtensionControllerProxy::didCommitLoadForFrame(WebPage& page, WebFrame&
      if (!hasLoadedContexts())
          return;
  
@@ -270036,7 +270092,7 @@ index 58cdfc7e19c0c71bb78d0d29cc110f0dac2d7149..36159ebf61d79f924f85372cd1a9d212
  }
  
  void WebExtensionControllerProxy::didFinishLoadForFrame(WebPage& page, WebFrame& frame, const URL& url)
-@@ -364,6 +1195,27 @@ void WebExtensionControllerProxy::didFinishLoadForFrame(WebPage& page, WebFrame&
+@@ -364,6 +1243,27 @@ void WebExtensionControllerProxy::didFinishLoadForFrame(WebPage& page, WebFrame&
      WebProcess::singleton().send(Messages::WebExtensionController::DidFinishLoadForFrame(page.webPageProxyIdentifier(), toFrameParameters(frame, url), WallTime::now()), identifier());
  }
  
@@ -270064,7 +270120,7 @@ index 58cdfc7e19c0c71bb78d0d29cc110f0dac2d7149..36159ebf61d79f924f85372cd1a9d212
  void WebExtensionControllerProxy::didFailLoadForFrame(WebPage& page, WebFrame& frame, const URL& url)
  {
      if (!hasLoadedContexts())
-@@ -371,6 +1223,7 @@ void WebExtensionControllerProxy::didFailLoadForFrame(WebPage& page, WebFrame& f
+@@ -371,6 +1271,7 @@ void WebExtensionControllerProxy::didFailLoadForFrame(WebPage& page, WebFrame& f
  
      WebProcess::singleton().send(Messages::WebExtensionController::DidFailLoadForFrame(page.webPageProxyIdentifier(), toFrameParameters(frame, url), WallTime::now()), identifier());
  }

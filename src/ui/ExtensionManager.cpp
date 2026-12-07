@@ -8,7 +8,10 @@
 #include <MenuField.h>
 #include <MenuItem.h>
 #include <PopUpMenu.h>
+#include <WebKit/WebKitContext.h>
 #include <WebKit/WebKitView.h>
+#include <CardLayout.h>
+#include <CardView.h>
 #include <Alert.h>
 #include <Bitmap.h>
 #include <Button.h>
@@ -36,7 +39,7 @@ namespace summit {
 namespace {
 constexpr uint32 choosePackage = 'exfp', selectEntry = 'exse', pinnedToggled = 'expt', privateToggled = 'exvt',
     autoUpdateToggled = 'exat', removeConfirmed = 'exrc', siteModeChosen = 'exsm', siteAllow = 'exsw', siteRemove = 'exsx',
-    userScriptsToggled = 'exus', siteSelected = 'exsz';
+    userScriptsToggled = 'exus', siteSelected = 'exsz', backFromOptions = 'exob';
 std::string field(const BMessage& message, const char* name)
 {
     const char* value = nullptr;
@@ -179,7 +182,7 @@ ExtensionManager::ExtensionManager(BMessenger owner, std::shared_ptr<std::atomic
     details->SetExplicitMinSize(BSize(420, 260));
     fToggle = new BButton("extension-toggle", "Enable", new BMessage(kExtensionEnable));
     fRemove = new BButton("extension-remove", "Remove", new BMessage(kExtensionRemove));
-    // The extension's options page in a browser tab (#359).
+    // Open the settings in the location requested by the manifest.
     fOptions = new BButton("extension-options", "Options", new BMessage(kOpenExtensionOptions));
     fUpdate = new BButton("extension-update", "Update", new BMessage(kExtensionApproveUpdate));
     fUpdate->SetToolTip("Install the new version, with the access it asks for.");
@@ -223,7 +226,19 @@ ExtensionManager::ExtensionManager(BMessenger owner, std::shared_ptr<std::atomic
     BLayoutBuilder::Group<>(fApproval)
         .Add(fFiles)
         .AddGroup(B_HORIZONTAL, 8).AddGlue().Add(fCancel).Add(fInstall).End();
-    BLayoutBuilder::Group<>(this, B_VERTICAL, 12)
+    fCards = new BCardView("extensions-pages");
+    auto* listCard = new BGroupView(B_VERTICAL, 12);
+    fOptionsCard = new BGroupView(B_VERTICAL, 8);
+    fOptionsTitle = new BStringView("options-heading", "");
+    BLayoutBuilder::Group<>(this, B_VERTICAL, 0).Add(fCards);
+    fCards->CardLayout()->AddView(listCard);
+    fCards->CardLayout()->AddView(fOptionsCard);
+    BLayoutBuilder::Group<>(fOptionsCard)
+        .SetInsets(12)
+        .AddGroup(B_HORIZONTAL, 12)
+            .Add(new BButton("back-to-extensions", "Back to Extensions", new BMessage(backFromOptions)))
+            .Add(fOptionsTitle).AddGlue().End();
+    BLayoutBuilder::Group<>(listCard)
         .SetInsets(16)
         .AddGroup(B_HORIZONTAL).Add(title).AddGlue().Add(fShortcuts).Add(fCheckUpdates).Add(fAdd).End()
         .AddGroup(B_HORIZONTAL, 8)
@@ -251,6 +266,40 @@ ExtensionManager::ExtensionManager(BMessenger owner, std::shared_ptr<std::atomic
     fUpdate->Hide();
     Render();
 }
+bool ExtensionManager::ShowOptions(BWebKitContext& context, const std::string& identifier, const std::string& name, const std::string& url)
+{
+    if (!fOptionsPage || identifier != fOptionsIdentifier || url != fOptionsURL) {
+        auto* page = context.CreateExtensionView(BRect(0, 0, 479, 319), "extension-options-page", identifier.c_str(), BMessenger(this));
+        if (!page || page->InitCheck() != B_OK) {
+            delete page;
+            return false;
+        }
+        CloseOptions();
+        fOptionsPage = page;
+        fOptionsIdentifier = identifier;
+        fOptionsURL = url;
+        fOptionsTitle->SetText(name.c_str());
+        page->SetExplicitMinSize(BSize(160, 100));
+        page->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, B_SIZE_UNLIMITED));
+        fOptionsCard->GetLayout()->AddView(page);
+        page->LoadURL(url.c_str());
+    }
+    fCards->CardLayout()->SetVisibleItem(1);
+    Activate();
+    return true;
+}
+
+void ExtensionManager::CloseOptions()
+{
+    fCards->CardLayout()->SetVisibleItem(int32(0));
+    if (!fOptionsPage) return;
+    fOptionsPage->RemoveSelf();
+    delete fOptionsPage;
+    fOptionsPage = nullptr;
+    fOptionsIdentifier.clear();
+    fOptionsURL.clear();
+}
+
 ExtensionManager::~ExtensionManager()
 {
     fPanel.reset();
@@ -293,6 +342,17 @@ void ExtensionManager::Apply(const BMessage& state)
         incognitoModes[key] = item->privateNotAllowed ? "not_allowed" : "";
         fList->AddItem(item);
         if (item->identifier == identifier) selection = i;
+    }
+    if (fOptionsPage) {
+        bool loaded = false;
+        for (int32 i = 0; i < fList->CountItems(); ++i) {
+            auto* item = static_cast<Item*>(fList->ItemAt(i));
+            if (item->identifier == fOptionsIdentifier && item->loaded && item->optionsURL == fOptionsURL) {
+                loaded = true;
+                break;
+            }
+        }
+        if (!loaded) CloseOptions();
     }
     fIcons = std::move(icons);
     fIncognito = std::move(incognitoModes);
@@ -508,7 +568,9 @@ void ExtensionManager::RenderSiteAccess()
 void ExtensionManager::MessageReceived(BMessage* message)
 {
     if (message->what == kExtensionsState) { Apply(*message); return; }
+    if (message->what == backFromOptions) { CloseOptions(); return; }
     if (message->what == kShowExtensions) {
+        CloseOptions();
         Activate();
         if (const char* identifier = message->GetString("extension_identifier", nullptr); identifier && *identifier) {
             fSelect = identifier;
