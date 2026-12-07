@@ -919,7 +919,7 @@ void BrowserWindow::windowChromeChanged()
     updateToolbar();
 }
 
-void BrowserWindow::windowEmptied()
+void BrowserWindow::requestClose()
 {
     QTimer::singleShot(0, this, &QWidget::close);
 }

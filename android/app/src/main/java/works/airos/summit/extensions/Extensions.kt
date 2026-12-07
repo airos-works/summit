@@ -1354,11 +1354,11 @@ class Extensions(private val context: Context, private val browser: Browser) {
     call(JSONObject().put("op", "sessionsChanged"))
     if (method == "forget") return respond("B_OK", emptyList(), "", "null")
     val tabs = taken.optJSONObject("window")?.optJSONArray("tabs")
-    if (tabs == null) browser.openTab(taken.getJSONObject("tab").getString("url"), true)
-    else for (i in 0 until tabs.length()) browser.openTab(tabs.getJSONObject(i).getString("url"), i == 0)
+    val opened = if (tabs == null) listOf(browser.openTab(taken.getJSONObject("tab").getString("url"), true))
+      else List(tabs.length()) { i -> browser.openTab(tabs.getJSONObject(i).getString("url"), i == 0) }
     syncTabs()
     taken.put("lastModified", System.currentTimeMillis() / 1000)
-    respond("B_OK", emptyList(), "", taken.toString())
+    respond("B_OK", opened.map(::pageIdOf), "", taken.toString())
   }
 
   // chrome.management (MANAGEMENT), as air/OS's ManagementCommand (src/main.cpp).

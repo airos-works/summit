@@ -183,7 +183,7 @@ public:
     virtual void pageDestroying(Tab&) = 0;
     virtual void tabMoved(Tab&, size_t index) = 0;
     // The window has no tabs left: the interface closes it.
-    virtual void windowEmptied() = 0;
+    virtual void requestClose() = 0;
     virtual void fullscreenChanged(Tab&, bool fullscreen) = 0;
     virtual void showPermissionPrompt(PermissionPrompt&) = 0;
     virtual void permissionPromptCancelled(PermissionPrompt&) = 0;
@@ -421,7 +421,7 @@ public:
     // Takes one out of the list (id 0: the newest).
     std::optional<ClosedSession> takeClosed(uint64_t id);
     // Opens a closed tab (in window, else the focused normal window) or window again.
-    void reopen(const ClosedSession&, Window* window = nullptr);
+    std::vector<Tab*> reopen(const ClosedSession&, Window* window = nullptr);
 
     // Bookmarks of the profile.
     bool isBookmarked(const std::string& url) const;

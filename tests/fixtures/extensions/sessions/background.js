@@ -33,7 +33,10 @@ chrome.sessions.onChanged.addListener(() => ++changes);
     await step('restore', async () => {
         const restored = await chrome.sessions.restore(first.tab.sessionId);
         await wait(2000);
-        return `${restored.tab && restored.tab.url} open=${(await chrome.tabs.query({ url: 'https://example.com/*' })).length}`;
+        const live = await chrome.tabs.get(restored.tab.id);
+        if (live.url !== first.tab.url || live.windowId !== restored.tab.windowId || live.index !== restored.tab.index)
+            throw new Error('Restored tab does not match its live ID');
+        return `${live.url} id=${live.id} windowId=${live.windowId}`;
     });
     await step('window value', async () => {
         const window = await chrome.windows.getCurrent();

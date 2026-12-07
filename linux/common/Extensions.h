@@ -234,7 +234,8 @@ private:
     void installNextUpdate();
     void answerUpdate(const std::string& identifier, const char* status, const std::string& version = { });
     void managementCommand(const nlohmann::json& fields, Respond);
-    void sessionsCommand(const nlohmann::json& fields, Respond);
+    using TabCommandResponse = std::function<void(const char*, const std::vector<uint64_t>&, const std::string&, const std::string&)>;
+    void sessionsCommand(const nlohmann::json& fields, const TabCommandResponse&);
     void browsingDataCommand(const nlohmann::json& fields, Respond);
     void downloadsUICommand(const nlohmann::json& fields, Respond);
     void tabsCommand(const nlohmann::json& fields, Respond);
@@ -266,6 +267,7 @@ private:
 
     Browser& fBrowser;
     bool fReady = false;
+    std::map<uint64_t, std::vector<std::string>> fWindowCloseCommands;
     std::unique_ptr<summit::ExtensionCatalog> fCatalog;
     // The extensions folder (catalog's parent): the blocklist's copy (#447).
     std::filesystem::path fRoot;

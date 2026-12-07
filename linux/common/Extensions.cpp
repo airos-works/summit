@@ -1157,6 +1157,10 @@ void Extensions::windowClosed(Window& window)
     fReportedActive.erase(window.id());
     if (fReady)
         call({ { "op", "setWindowTabs" }, { "window", std::to_string(window.id()) }, { "pages", json::array() } });
+    if (auto waiting = fWindowCloseCommands.extract(window.id()); !waiting.empty()) {
+        for (const auto& identifier : waiting.mapped())
+            call({ { "op", "respond" }, { "identifier", identifier }, { "status", "B_OK" } });
+    }
 }
 
 bool Extensions::preparePage(const std::string& url, bool popup)
@@ -2346,9 +2350,10 @@ void Extensions::browserCommand(const json& fields)
         return;
     }
     case command::CloseWindow:
-        if (Window* window = windowNamed(fields, "window")) {
-            window->closeAll();
-            respond("B_OK");
+        if (Window* window = windowNamed(fields, "window"); window && window->delegate()) {
+            auto& waiting = fWindowCloseCommands[window->id()];
+            waiting.push_back(identifier);
+            if (waiting.size() == 1) window->delegate()->requestClose();
         } else
             respond("B_ENTRY_NOT_FOUND", { }, "No such window.");
         return;
@@ -2495,6 +2500,8 @@ void Extensions::browserCommand(const json& fields)
         });
         return;
     case command::Sessions:
+        sessionsCommand(fields, respond);
+        return;
     case command::BrowsingData:
     case command::DownloadsUI:
     case command::Management: {
@@ -2506,9 +2513,7 @@ void Extensions::browserCommand(const json& fields)
             call(request);
         };
         auto which = Integer(fields, "command");
-        if (which == command::Sessions)
-            sessionsCommand(fields, answer);
-        else if (which == command::BrowsingData)
+        if (which == command::BrowsingData)
             browsingDataCommand(fields, answer);
         else if (which == command::DownloadsUI)
             downloadsUICommand(fields, answer);
@@ -2642,12 +2647,12 @@ void Extensions::downloadsUICommand(const json& fields, Respond respond)
 }
 
 // chrome.sessions: the tabs and windows closed recently (Browser::closedSessions).
-void Extensions::sessionsCommand(const json& fields, Respond respond)
+void Extensions::sessionsCommand(const json& fields, const TabCommandResponse& respond)
 {
     auto method = Text(fields, "method");
     json arguments = json::parse(Text(fields, "arguments").empty() ? "{}" : Text(fields, "arguments"), nullptr, false);
     if (!arguments.is_object()) {
-        respond("B_BAD_VALUE", { }, "Invalid arguments.");
+        respond("B_BAD_VALUE", { }, "Invalid arguments.", "null");
         return;
     }
     if (method == "getRecentlyClosed") {
@@ -2657,32 +2662,38 @@ void Extensions::sessionsCommand(const json& fields, Respond respond)
         auto& closed = fBrowser.closedSessions();
         for (auto it = closed.rbegin(); it != closed.rend() && sessions.size() < limit; ++it)
             sessions.push_back(ClosedSessionJSON(*it));
-        respond("B_OK", sessions.dump(), { });
+        respond("B_OK", { }, { }, sessions.dump());
         return;
     }
     if (method != "restore" && method != "forget") {
-        respond("B_NOT_SUPPORTED", { }, "sessions." + method + " is not supported.");
+        respond("B_NOT_SUPPORTED", { }, "sessions." + method + " is not supported.", "null");
         return;
     }
     std::string wanted = OptionString(arguments, "sessionId");
     uint64_t id = wanted.empty() ? 0 : ParseUnsigned(wanted);
     if (!wanted.empty() && !id) {
-        respond("B_BAD_VALUE", "null", "Could not find a session with that id.");
+        respond("B_BAD_VALUE", { }, "Could not find a session with that id.", "null");
         return;
     }
     auto taken = fBrowser.takeClosed(id);
     if (!taken) {
-        respond("B_BAD_VALUE", "null", wanted.empty() ? "There are no recently closed sessions." : "Could not find a session with that id.");
+        respond("B_BAD_VALUE", { }, wanted.empty() ? "There are no recently closed sessions." : "Could not find a session with that id.", "null");
         return;
     }
     if (method == "forget") {
-        respond("B_OK", "null", { });
+        respond("B_OK", { }, { }, "null");
         return;
     }
-    fBrowser.reopen(*taken);
+    auto opened = fBrowser.reopen(*taken);
+    if (opened.empty()) {
+        respond("B_ERROR", { }, "Could not reopen the session.", "null");
+        return;
+    }
     syncTabs();
     taken->time = static_cast<int64_t>(std::time(nullptr));
-    respond("B_OK", ClosedSessionJSON(*taken).dump(), { });
+    std::vector<uint64_t> pages;
+    for (auto* tab : opened) pages.push_back(pageOf(*tab));
+    respond("B_OK", pages, { }, ClosedSessionJSON(*taken).dump());
 }
 
 // chrome.browsingData: the normal session's website data (WebKit's data

@@ -992,10 +992,13 @@ void BrowserWindow::reportWindowState()
     fModel->setState(state);
 }
 
-void BrowserWindow::windowEmptied()
+void BrowserWindow::requestClose()
 {
-    // Later: the model is still closing its last tab.
-    g_idle_add_once([](gpointer data) { gtk_window_close(GTK_WINDOW(data)); }, fWindow);
+    // A tab removal can request this from inside a GTK signal.
+    g_idle_add_full(G_PRIORITY_DEFAULT_IDLE, [](gpointer data) -> gboolean {
+        gtk_window_close(GTK_WINDOW(data));
+        return G_SOURCE_REMOVE;
+    }, g_object_ref(fWindow), g_object_unref);
 }
 
 void BrowserWindow::fullscreenChanged(Tab&, bool fullscreen)

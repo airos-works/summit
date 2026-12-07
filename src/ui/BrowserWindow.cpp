@@ -3619,12 +3619,14 @@ void BrowserWindow::TabOpenedForCommand(uint64 command, Tab* tab, const std::str
     if (tab) {
         found->views.push_back(tab->view);
         tab->openInReader = found->reader;
-        if (found->window) fExtensionWindowTabs[found->extension].push_back(tab->id);
+        if (found->window && found->restoredSession.empty()) fExtensionWindowTabs[found->extension].push_back(tab->id);
     } else if (found->error.empty()) found->error = error;
     if (found->pending && --found->pending) return;
     auto finished = std::move(*found);
     fOpenCommands.erase(found);
     if (finished.views.empty()) RespondToCommand(finished.identifier, B_ERROR, { }, finished.error.c_str());
+    else if (!finished.restoredSession.empty())
+        fWebKitContext->RespondToBrowserCommandWithViewsAndData(finished.identifier, B_OK, finished.views, finished.restoredSession.c_str());
     else RespondToCommand(finished.identifier, B_OK, finished.views);
 }
 
@@ -3692,6 +3694,7 @@ void BrowserWindow::OpenTabsForCommand(const BMessage& message, uint64 identifie
     command.window = window;
     command.extension = message.GetString("extension_identifier", "");
     command.reader = !window && message.GetBool("reader", false);
+    command.restoredSession = message.GetString("restored_session", "");
     std::vector<std::string> urls;
     const char* url = nullptr;
     for (int32 i = 0; message.FindString("url", i, &url) == B_OK; ++i) urls.push_back(url);

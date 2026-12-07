@@ -7,7 +7,7 @@ in their profile across restarts (the latest 25, excluding private windows), as 
 | Call | Answer |
 | --- | --- |
 | `getRecentlyClosed({maxResults?})` | Session objects, newest first: `{lastModified, tab}` or `{lastModified, window: {tabs}}` (a window closed with one tab counts as a tab) |
-| `restore(sessionId?)` | reopens that session (default: the newest) in the front window, or a new window for a window; answers with the Session, whose tab has no `id` yet |
+| `restore(sessionId?)` | reopens that session (default: the newest) in the front window, or a new window for a window; returns the reopened tab or window with its live IDs |
 | `forgetClosedTab(windowId, sessionId)`, `forgetClosedWindow(sessionId)` | Firefox's: drops it |
 | `getDevices()` | `[]`: Summit does not sync |
 | `setTabValue`/`getTabValue`/`removeTabValue`, `setWindowValue`/... | Firefox's; kept with the session across restarts (#384) |
@@ -40,3 +40,6 @@ refused.
 In x86_64 air/OS, Android, GNOME and KDE, an extension closed a tab,
 retained its session ID across an application restart, and restored the
 original URL. The restored entry disappeared from `getRecentlyClosed()`.
+On each shell, `tabs.get(restored.tab.id)` returned the reopened tab, with
+the same index and window ID. On air/OS, GNOME and KDE, restoring a
+two-tab window returned its new window ID and both new tab IDs in order.

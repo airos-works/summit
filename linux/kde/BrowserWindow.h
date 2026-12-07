@@ -47,7 +47,7 @@ public:
     void pageCreated(summit::desktop::Tab&) override;
     void pageDestroying(summit::desktop::Tab&) override;
     void tabMoved(summit::desktop::Tab&, size_t index) override;
-    void windowEmptied() override;
+    void requestClose() override;
     void fullscreenChanged(summit::desktop::Tab&, bool fullscreen) override;
     void showPermissionPrompt(summit::desktop::PermissionPrompt&) override;
     void permissionPromptCancelled(summit::desktop::PermissionPrompt&) override;

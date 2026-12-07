@@ -158365,10 +158365,10 @@ index 0000000000000000000000000000000000000000..574ed16658f0c14b1aa2e63208e990b8
 +#define WEBKIT_ENGINE_VERSION_HAIKU "@WebKit_HAIKU_MAJOR_VERSION@.@WebKit_HAIKU_MINOR_VERSION@.@WebKit_HAIKU_TINY_VERSION@"
 diff --git a/Source/WebKit/UIProcess/API/haiku/WebKitContext.cpp b/Source/WebKit/UIProcess/API/haiku/WebKitContext.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..abef61c3152f691d221d3414886f85be8dc800a8
+index 0000000000000000000000000000000000000000..311cc4c2cfb8787c6338ed8cfc299250f0413548
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/API/haiku/WebKitContext.cpp
-@@ -0,0 +1,2019 @@
+@@ -0,0 +1,2026 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#include "config.h"
@@ -159349,6 +159349,13 @@ index 0000000000000000000000000000000000000000..abef61c3152f691d221d3414886f85be
 +void BWebKitContext::RespondToBrowserCommand(uint64 identifier, status_t status,
 +    const std::vector<BWebKitView*>& createdViews, const char* error)
 +{
++    RespondToBrowserCommandWithViewsAndData(identifier, status, createdViews, nullptr, error);
++}
++
++void BWebKitContext::RespondToBrowserCommandWithViewsAndData(uint64 identifier, status_t status,
++    const std::vector<BWebKitView*>& createdViews, const char* json, const char* error)
++{
++    auto data = json ? String::fromUTF8(json).isolatedCopy() : String();
 +    if (m_status != B_OK || !identifier)
 +        return;
 +    std::vector<std::shared_ptr<WebKit::WebViewStateHaiku>> states;
@@ -159364,11 +159371,11 @@ index 0000000000000000000000000000000000000000..abef61c3152f691d221d3414886f85be
 +    auto description = error ? String::fromUTF8(error).isolatedCopy() : String();
 +    // Always queue, even on the application thread: a preceding
 +    // SetBrowserWindowTabs submission must reach the registry first.
-+    WTF::RunLoop::mainSingleton().dispatch([context = m_context, states = std::move(states), identifier, status, description = WTF::move(description)]() mutable {
++    WTF::RunLoop::mainSingleton().dispatch([context = m_context, states = std::move(states), identifier, status, data = WTF::move(data), description = WTF::move(description)]() mutable {
 +        auto commands = context->browserCommands();
 +        if (!commands)
 +            return;
-+        WebKit::BrowserCommandBrokerHaiku::Result result { status, WTF::move(description), { } };
++        WebKit::BrowserCommandBrokerHaiku::Result result { status, WTF::move(description), { }, WTF::move(data) };
 +        for (auto& state : states) {
 +            if (!sameTabFamilyHaiku(state->context, context) || state->closed || !state->client || !state->client->page() || state->client->page()->isClosed()) {
 +                if (result.status == B_OK)
@@ -160390,10 +160397,10 @@ index 0000000000000000000000000000000000000000..abef61c3152f691d221d3414886f85be
 +}
 diff --git a/Source/WebKit/UIProcess/API/haiku/WebKitContext.h b/Source/WebKit/UIProcess/API/haiku/WebKitContext.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..157272ec8c0805dd15cf13d477034bced9224985
+index 0000000000000000000000000000000000000000..336102c3a2fe0fbcfc34eb75c767fc538cb71fe7
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/API/haiku/WebKitContext.h
-@@ -0,0 +1,1124 @@
+@@ -0,0 +1,1126 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#pragma once
@@ -161068,6 +161075,8 @@ index 0000000000000000000000000000000000000000..157272ec8c0805dd15cf13d477034bce
 +    // Answers a query command (the HISTORY_* commands) with its result as
 +    // JSON (UTF-8), as each command documents. Any thread.
 +    void RespondToBrowserCommandWithData(uint64 identifier, status_t status, const char* json, const char* error = nullptr);
++    void RespondToBrowserCommandWithViewsAndData(uint64 identifier, status_t status,
++        const std::vector<BWebKitView*>& createdViews, const char* json, const char* error = nullptr);
 +
 +    // Configure permission consent on the application thread. B_NOT_SUPPORTED
 +    // means this WebKit build has extensions disabled. B_BUSY prevents listener
@@ -195128,10 +195137,10 @@ index 0000000000000000000000000000000000000000..6a4fadd09d51f5794c5e7111483fdbbc
 +#endif // ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
 diff --git a/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextBrowserCommandsHaiku.cpp b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextBrowserCommandsHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..039571f26a61abe8efe0618fcc9a327a59f9da60
+index 0000000000000000000000000000000000000000..c6e44fcecd1e42c71800f7a98a44ec35cd83b6a5
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextBrowserCommandsHaiku.cpp
-@@ -0,0 +1,1442 @@
+@@ -0,0 +1,1484 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#include "config.h"
@@ -196269,6 +196278,44 @@ index 0000000000000000000000000000000000000000..039571f26a61abe8efe0618fcc9a327a
 +        flow.completion(WTF::move(result));
 +}
 +
++// The host reports the actual page proxies it opened. Resolve them in the
++// calling extension's registry after the host has synchronized its tabs.
++static bool addRestoredTabIdentifiers(WebExtensionContext& context, BrowserCommandBrokerHaiku::Result& reply)
++{
++    RefPtr value = JSON::Value::parseJSON(reply.data);
++    RefPtr session = value ? value->asObject() : nullptr;
++    if (!session)
++        return false;
++    RefPtr singleTab = session->getObject("tab"_s);
++    RefPtr window = session->getObject("window"_s);
++    RefPtr windowTabs = window ? window->getArray("tabs"_s) : nullptr;
++    if (reply.createdPages.size() != (singleTab ? 1 : windowTabs ? windowTabs->length() : 0))
++        return false;
++    for (size_t i = 0; i < reply.createdPages.size(); ++i) {
++        RefPtr tab = context.getTab(reply.createdPages[i]);
++        RefPtr object = singleTab ? singleTab : windowTabs->get(i)->asObject();
++        if (!tab || !tab->extensionHasAccess() || !object)
++            return false;
++        auto parameters = tab->parameters();
++        if (!parameters.windowIdentifier)
++            return false;
++        auto windowID = toWebAPI(*parameters.windowIdentifier);
++        object->remove("sessionId"_s);
++        object->setDouble("id"_s, toWebAPI(tab->identifier()));
++        object->setDouble("windowId"_s, windowID);
++        object->setDouble("index"_s, parameters.index.value_or(i));
++        object->setBoolean("active"_s, parameters.active.value_or(false));
++        object->setBoolean("highlighted"_s, parameters.selected.value_or(false));
++        object->setBoolean("selected"_s, parameters.selected.value_or(false));
++        if (window) {
++            window->remove("sessionId"_s);
++            window->setDouble("id"_s, windowID);
++        }
++    }
++    reply.data = session->toJSONString();
++    return true;
++}
++
 +void WebExtensionContext::sendNativeBrowserQueryHaiku(BMessage&& message, const String& apiName, CompletionHandler<void(std::expected<String, WebExtensionError>&&)>&& completion)
 +{
 +    RefPtr controller = extensionController();
@@ -196290,6 +196337,10 @@ index 0000000000000000000000000000000000000000..039571f26a61abe8efe0618fcc9a327a
 +            }
 +            if (result.status != B_OK) {
 +                completion(toWebExtensionError(apiName, nullString(), nativeBrowserCommandError(result)));
++                return;
++            }
++            if (apiName == "sessions.restore()"_s && !result.createdPages.isEmpty() && !addRestoredTabIdentifiers(*this, result)) {
++                completion(toWebExtensionError(apiName, nullString(), "the restored tab is no longer available"_s));
 +                return;
 +            }
 +            completion(WTF::move(result.data));

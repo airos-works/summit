@@ -873,6 +873,7 @@ private:
         // tabs.create({openInReaderMode}): Reader view once an article is found.
         bool reader = false;
         std::string extension;
+        std::string restoredSession;
     };
     struct CloseCommand {
         uint64 identifier = 0;

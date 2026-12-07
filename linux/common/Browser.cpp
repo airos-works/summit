@@ -246,7 +246,7 @@ void Window::close(Tab& tab)
     owned.reset();
     fBrowser->tabsChanged();
     if (fTabs.empty() && !fClosing && fDelegate)
-        fDelegate->windowEmptied();
+        fDelegate->requestClose();
     fBrowser->saveSoon();
 }
 
@@ -1037,7 +1037,7 @@ bool Browser::transferTab(Tab& tab, Window& target, size_t index)
             target.fDelegate->pageCreated(tab);
     }
     if (source.fTabs.empty() && source.fDelegate)
-        source.fDelegate->windowEmptied();
+        source.fDelegate->requestClose();
     tabsChanged();
     saveSoon();
     return true;
@@ -1063,18 +1063,17 @@ std::optional<ClosedSession> Browser::takeClosed(uint64_t id)
     return taken;
 }
 
-void Browser::reopen(const ClosedSession& session, Window* window)
+std::vector<Tab*> Browser::reopen(const ClosedSession& session, Window* window)
 {
     if (session.window) {
         Window* made = windowFactory ? windowFactory(false) : nullptr;
         if (!made)
-            return;
-        bool select = true;
+            return { };
+        std::vector<Tab*> tabs;
         for (auto& page : session.tabs) {
-            openTab(*made, page.url, select);
-            select = false;
+            tabs.push_back(&openTab(*made, page.url, tabs.empty()));
         }
-        return;
+        return tabs;
     }
     if (!window || window->isPrivate()) {
         window = fFocused && !fFocused->isPrivate() ? fFocused : nullptr;
@@ -1086,9 +1085,10 @@ void Browser::reopen(const ClosedSession& session, Window* window)
     if (!window && windowFactory)
         window = windowFactory(false);
     if (!window || session.tabs.empty())
-        return;
+        return { };
     Tab& tab = openTab(*window, session.tabs.front().url, true);
     window->move(tab, session.index);
+    return { &tab };
 }
 
 void Browser::enforceBudget(Tab& keep)

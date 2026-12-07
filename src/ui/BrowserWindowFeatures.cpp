@@ -1665,17 +1665,21 @@ void BrowserWindow::SessionsCommand(const BMessage& message, uint64 identifier)
     }
     fWebKitContext->NotifySessionsChanged();
     if (method == "forget") { respond(nullptr); return; }
-    std::vector<std::string> urls;
-    for (const auto& page : taken->tabs) urls.push_back(page.url);
-    if (taken->window) RequestNewWindow(urls, false);
-    else {
-        // Reopen Closed Tab no longer offers it.
-        auto reopen = std::find_if(fClosedTabs.rbegin(), fClosedTabs.rend(), [&](const PageRecord& page) { return page.url == urls.front(); });
-        if (reopen != fClosedTabs.rend()) fClosedTabs.erase(std::next(reopen).base());
-        CreateTab(urls.front(), true);
-    }
     taken->time = static_cast<int64>(std::time(nullptr));
-    respond(ClosedSessionJSON(*taken));
+    BMessage open(B_WEBKIT_BROWSER_COMMAND);
+    open.AddUInt64("identifier", identifier);
+    open.AddUInt32("command", taken->window ? B_WEBKIT_BROWSER_OPEN_WINDOW : B_WEBKIT_BROWSER_OPEN_TAB);
+    open.AddString("restored_session", ClosedSessionJSON(*taken).dump().c_str());
+    for (const auto& page : taken->tabs) open.AddString("url", page.url.c_str());
+    if (taken->window) {
+        if (be_app->PostMessage(&open) != B_OK) RespondToCommand(identifier, B_ERROR);
+        return;
+    }
+    const auto& url = taken->tabs.front().url;
+    auto reopen = std::find_if(fClosedTabs.rbegin(), fClosedTabs.rend(), [&](const PageRecord& page) { return page.url == url; });
+    if (reopen != fClosedTabs.rend()) fClosedTabs.erase(std::next(reopen).base());
+    open.AddInt32("index", static_cast<int32>(std::min(taken->index, fTabs.size())));
+    OpenTabsForCommand(open, identifier, false);
 }
 
 // The changes are worked out once for all windows (core/ExtensionBrowserData).
