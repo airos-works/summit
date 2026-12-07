@@ -165,7 +165,9 @@ record says more):
   supported in Summit yet"); `captureVisibleTab`, Firefox's `captureTab` and
   `pageCapture.saveAsMHTML` work. A `getUserMedia()` request with a Chrome tab or
   desktop stream selector requires a selected browser stream. Summit rejects
-  an unavailable stream before opening the camera or microphone picker.
+  an unavailable stream before opening the camera or microphone picker. A caller can
+  cancel a pending `chooseDesktopMedia()` request by its numeric ID. Canceling
+  suppresses that request’s callback.
 - **Never-firing events and stubs:** `notifications.onPermissionLevelChanged`
   and `onShowSettings`, `bookmarks.onChildrenReordered`,
   `identity.onSignInChanged`, the `system.storage` attach/detach events and

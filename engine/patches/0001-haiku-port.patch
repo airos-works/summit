@@ -248045,10 +248045,10 @@ index 0000000000000000000000000000000000000000..9d1e564af21649b7c6c986b8af85871b
 +#endif // ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
 diff --git a/Source/WebKit/WebProcess/Extensions/API/WebExtensionAPICapturesHaiku.cpp b/Source/WebKit/WebProcess/Extensions/API/WebExtensionAPICapturesHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..889dacd2405dd220ee10bb1fa00bfb40dc0bdb96
+index 0000000000000000000000000000000000000000..7022742e9ea87916cac9cde6bdb502382de778c9
 --- /dev/null
 +++ b/Source/WebKit/WebProcess/Extensions/API/WebExtensionAPICapturesHaiku.cpp
-@@ -0,0 +1,108 @@
+@@ -0,0 +1,131 @@
 +/* Copyright (C) 2026 Summit contributors. SPDX-License-Identifier: BSD-2-Clause */
 +#include "config.h"
 +
@@ -248060,6 +248060,8 @@ index 0000000000000000000000000000000000000000..889dacd2405dd220ee10bb1fa00bfb40
 +#include "WebExtensionAPITabCapture.h"
 +#include "WebExtensionContextProxy.h"
 +#include "WebExtensionUtilities.h"
++#include <wtf/ObjectIdentifier.h>
++#include <wtf/RunLoop.h>
 +
 +namespace WebKit {
 +
@@ -248111,19 +248113,40 @@ index 0000000000000000000000000000000000000000..889dacd2405dd220ee10bb1fa00bfb40
 +double WebExtensionAPIDesktopCapture::chooseDesktopMedia(JSValueRef sources, JSValueRef, Ref<WebExtensionCallbackHandler>&& callback, String& exception)
 +{
 +    auto context = callback->globalContext();
-+    if (!sources || !JSValueIsArray(context, sources)) {
-+        exception = toErrorString(nullString(), "sources"_s, "an array is expected"_s);
++    if (!callback->callbackFunction()) {
++        exception = toErrorString(nullString(), "callback"_s, "a function is required"_s);
 +        return 0;
 +    }
-+    static double nextRequest = 0;
-+    // Chrome answers a refused request with an empty stream id; here the
-+    // reason goes with it as runtime.lastError.
-+    callback->reportError(desktopCaptureUnsupported);
-+    return ++nextRequest;
++    RefPtr value = sources && JSValueIsArray(context, sources) ? fromJSValue(context, sources) : nullptr;
++    RefPtr array = value ? value->asArray() : nullptr;
++    if (!array) {
++        exception = toErrorString(nullString(), "sources"_s, "an array of desktop capture sources is expected"_s);
++        return 0;
++    }
++    for (auto& item : *array) {
++        auto source = item->asString();
++        if (source != "screen"_s && source != "window"_s && source != "tab"_s && source != "audio"_s) {
++            exception = toErrorString(nullString(), "sources"_s, "an unknown desktop capture source was provided"_s);
++            return 0;
++        }
++    }
++
++    using RequestIdentifier = AtomicObjectIdentifier<struct DesktopCaptureRequestIdentifierType>;
++    auto identifier = RequestIdentifier::generate().toUInt64();
++    m_pendingRequests.add(identifier);
++    // Even an unavailable picker answers on a later turn. A caller may cancel
++    // its request before then, including from the same JavaScript task.
++    RunLoop::currentSingleton().dispatch([protectedThis = Ref { *this }, callback = WTF::move(callback), identifier] {
++        if (protectedThis->m_pendingRequests.remove(identifier))
++            callback->reportError(desktopCaptureUnsupported);
++    });
++    return identifier;
 +}
 +
-+void WebExtensionAPIDesktopCapture::cancelChooseDesktopMedia(double)
++void WebExtensionAPIDesktopCapture::cancelChooseDesktopMedia(double identifier)
 +{
++    if (identifier >= 1 && identifier <= 9007199254740991.0 && std::trunc(identifier) == identifier)
++        m_pendingRequests.remove(static_cast<uint64_t>(identifier));
 +}
 +
 +static RefPtr<JSON::Object> enumObject(std::initializer_list<std::pair<ASCIILiteral, ASCIILiteral>> entries)
@@ -250547,10 +250570,10 @@ index 5a2926575903b2bdc4c7044d6e3aaa60576ae78d..266c5ea4bd6a3df9d0d97496ab68dcbb
      void getEnabledRulesets(Ref<WebExtensionCallbackHandler>&&);
 diff --git a/Source/WebKit/WebProcess/Extensions/API/WebExtensionAPIDesktopCapture.h b/Source/WebKit/WebProcess/Extensions/API/WebExtensionAPIDesktopCapture.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..e06f7787b2530d758f345a15c030ed6fcac27667
+index 0000000000000000000000000000000000000000..34ca9b026c263ebea9004a67bbdd32544e315bb4
 --- /dev/null
 +++ b/Source/WebKit/WebProcess/Extensions/API/WebExtensionAPIDesktopCapture.h
-@@ -0,0 +1,30 @@
+@@ -0,0 +1,34 @@
 +/* Copyright (C) 2026 Summit contributors. SPDX-License-Identifier: BSD-2-Clause */
 +#pragma once
 +
@@ -250559,6 +250582,7 @@ index 0000000000000000000000000000000000000000..e06f7787b2530d758f345a15c030ed6f
 +#include "JSWebExtensionAPIDesktopCapture.h"
 +#include "WebExtensionAPIEvent.h"
 +#include "WebExtensionAPIObject.h"
++#include <wtf/HashSet.h>
 +#include <wtf/JSONValues.h>
 +
 +namespace WebKit {
@@ -250574,6 +250598,9 @@ index 0000000000000000000000000000000000000000..e06f7787b2530d758f345a15c030ed6f
 +    RefPtr<JSON::Object> systemAudioPreferences();
 +    RefPtr<JSON::Object> selfCapturePreferences();
 +    RefPtr<JSON::Object> windowAudioPreferences();
++
++private:
++    HashSet<uint64_t> m_pendingRequests;
 +};
 +
 +} // namespace WebKit
