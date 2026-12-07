@@ -182,7 +182,7 @@ record says more):
   notifications from push (no notification permission for extension origins
   yet).
 - **declarativeNetRequest:** every action and condition; `regexFilter` has no
-  backreferences. The air/OS x86_64 fixture checks parser and fetch requests
+  backreferences. The air/OS x86_64 and arm64 fixture checks parser and fetch requests
   on a tab opened immediately after a session rule update
   ([webextensions-dnr-downloads.md](webextensions-dnr-downloads.md)).
 - **webRequest:** Chrome extensions receive `onActionIgnored` when another

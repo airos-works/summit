@@ -63,9 +63,10 @@ Limits (4 Dec 2026, #366/#367):
   expressions); such a rule rejects with that reason.
 - `webtransport`, `webbundle` and `speculative` resource types are accepted
   and never match: the engine does not make those requests.
-- A session rule added while a tab is open applies on that tab's next load;
-  a tab opened right after the update may miss it on its first load (the
-  rules are still reaching its web process).
+- Once `updateSessionRules` resolves, a newly opened tab applies the rules to
+  parser requests and fetches on its first load. The #367 fixture passed all
+  79 checks on air/OS x86_64 and arm64. On arm64, the compiled-list callback
+  previously tested an already-moved reference and discarded valid rules.
 
 ## downloads
 

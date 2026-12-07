@@ -196539,10 +196539,10 @@ index 0000000000000000000000000000000000000000..750e60825e1e49086b8fedbd93d825c6
 +#endif // ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
 diff --git a/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextDeclarativeNetRequestHaiku.cpp b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextDeclarativeNetRequestHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..f18298bf92b73fd65dd7c5b6c8c0437e598d0986
+index 0000000000000000000000000000000000000000..6775cb0cf9bb029d556a60368ec342b98122ecfc
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextDeclarativeNetRequestHaiku.cpp
-@@ -0,0 +1,574 @@
+@@ -0,0 +1,575 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +#include "config.h"
 +#include "WebExtensionContext.h"
@@ -197085,7 +197085,8 @@ index 0000000000000000000000000000000000000000..f18298bf92b73fd65dd7c5b6c8c0437e
 +            API::ContentRuleListStore::defaultStoreSingleton().compileContentRuleListFile(String(path), uniqueIdentifier().isolatedCopy(), WTF::move(translation->json),
 +                WebCore::ContentExtensions::CSSSelectorsAllowed::No,
 +                [current, path, compileTabs = WTF::move(compileTabs)](RefPtr<API::ContentRuleList> rules, std::error_code error) mutable {
-+                    compileTabs(WTF::move(rules), path, !current() || error || !rules);
++                    bool failed = !current() || error || !rules;
++                    compileTabs(WTF::move(rules), path, failed);
 +                });
 +        });
 +    };
