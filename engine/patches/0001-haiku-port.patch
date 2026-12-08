@@ -105584,7 +105584,7 @@ index cb0faac6841dbb16dcbcd00587e08febc34c49c7..685a9d4e39cea9ac4b06f4eb82f1da25
  }
  
 diff --git a/Source/WebCore/platform/mediastream/gstreamer/GStreamerVideoCaptureSource.cpp b/Source/WebCore/platform/mediastream/gstreamer/GStreamerVideoCaptureSource.cpp
-index 0599a2ee52c15e6b382d4677e2931d361eb9eb54..84f34dd3471e9493fcbf28d2782b8b404173ceea 100644
+index 0599a2ee52c15e6b382d4677e2931d361eb9eb54..8ad3b92c6795fda72a7f383f965add45462ed0ff 100644
 --- a/Source/WebCore/platform/mediastream/gstreamer/GStreamerVideoCaptureSource.cpp
 +++ b/Source/WebCore/platform/mediastream/gstreamer/GStreamerVideoCaptureSource.cpp
 @@ -24,6 +24,9 @@
@@ -105609,13 +105609,15 @@ index 0599a2ee52c15e6b382d4677e2931d361eb9eb54..84f34dd3471e9493fcbf28d2782b8b40
  namespace WebCore {
  
  GST_DEBUG_CATEGORY(webkit_video_capture_source_debug);
-@@ -114,6 +122,27 @@ CaptureSourceOrError GStreamerVideoCaptureSource::createPipewireSource(const Pip
+@@ -114,6 +122,29 @@ CaptureSourceOrError GStreamerVideoCaptureSource::createPipewireSource(const Pip
      return CaptureSourceOrError(WTF::move(source));
  }
  
 +#if USE(SUMMIT) && USE(XDG_SCREENCAST_PORTAL)
 +CaptureSourceOrError GStreamerVideoCaptureSource::createForExtensionPortal(const CaptureDevice& device, uint32_t node, uint64_t serial, UnixFileDescriptor&& remote, UnixFileDescriptor&& lifetime, MediaDeviceHashSalts&& salts, const MediaConstraints& constraints)
 +{
++    if (!ensureGStreamerInitialized())
++        return CaptureSourceOrError({ "GStreamer could not start display capture"_s, MediaAccessDenialReason::HardwareError });
 +    auto data = DesktopPortalScreenCast::deviceForExtension(node, serial, WTF::move(remote));
 +    PipeWireCaptureDevice selected { data, device.persistentId(), device.type(), device.label() };
 +    auto source = adoptRef(*new GStreamerVideoCaptureSource(selected, WTF::move(salts)));
@@ -105637,7 +105639,7 @@ index 0599a2ee52c15e6b382d4677e2931d361eb9eb54..84f34dd3471e9493fcbf28d2782b8b40
  VideoCaptureFactory& GStreamerVideoCaptureSource::factory()
  {
      static NeverDestroyed<GStreamerVideoCaptureSourceFactory> factory;
-@@ -150,11 +179,34 @@ GStreamerVideoCaptureSource::GStreamerVideoCaptureSource(GStreamerCaptureDevice&
+@@ -150,11 +181,34 @@ GStreamerVideoCaptureSource::GStreamerVideoCaptureSource(GStreamerCaptureDevice&
      singleton.registerCapturer(m_capturer.copyRef());
  }
  
