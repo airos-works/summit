@@ -1484,9 +1484,12 @@ void Extensions::showPopup(const json& fields)
     Window* window = tab ? &tab->window() : currentWindow();
     if (!window || !window->delegate() || url.empty())
         return;
-    preparePage(url, true);
-    WebKitWebView* view = fBrowser.makeView(false);
-    auto attached = call({ { "op", "attachPopup" }, { "extension", extension }, { "page", std::to_string(pageIdentifier(view)) } });
+    auto context = Text(fields, "context_identifier");
+    bool privateSplit = Bool(fields, "private_split");
+    if ((privateSplit && (!tab || !tab->isPrivate())) || !preparePage(url, true, 0, privateSplit))
+        return;
+    WebKitWebView* view = fBrowser.makeView(privateSplit);
+    auto attached = call({ { "op", "attachPopup" }, { "extension", extension }, { "context", context }, { "page", std::to_string(pageIdentifier(view)) } });
     if (attached.contains("error")) {
         g_warning("Summit: popup of %s: %s", extension.c_str(), attached.dump().c_str());
         webkit_web_view_try_close(view);
@@ -1525,7 +1528,7 @@ void Extensions::showPopup(const json& fields)
         }
     }), this);
     webkit_web_view_load_uri(view, url.c_str());
-    fPopup = std::make_unique<Popup>(Popup { extension, Text(fields, "title"), view, window });
+    fPopup = std::make_unique<Popup>(Popup { extension, context, Text(fields, "title"), view, window });
     window->delegate()->showExtensionPopup(*fPopup);
 }
 
@@ -1566,7 +1569,8 @@ void Extensions::closePopup()
 {
     if (!fPopup)
         return;
-    call({ { "op", "popupClosed" }, { "extension", fPopup->extension } });
+    call({ { "op", "popupClosed" }, { "extension", fPopup->extension }, { "context", fPopup->context },
+        { "page", std::to_string(pageIdentifier(fPopup->view)) } });
     destroyPopup();
 }
 
@@ -2295,7 +2299,7 @@ void Extensions::onEvent(const json& event)
         if (what == kPopupShow)
             showPopup(fields);
         else if (what == kPopupClose) {
-            if (fPopup && fPopup->extension == Text(fields, "extension_identifier"))
+            if (fPopup && fPopup->extension == Text(fields, "extension_identifier") && fPopup->context == Text(fields, "context_identifier"))
                 destroyPopup();
         } else if (what == kNotification)
             showNotification(fields);
@@ -2778,12 +2782,12 @@ void Extensions::sessionsChanged()
         call({ { "op", "sessionsChanged" } });
 }
 
-void Extensions::pageDownload(const char* event, uint64_t id, const summit::DownloadRecord& record)
+void Extensions::pageDownload(const char* event, uint64_t id, const summit::DownloadRecord& record, bool isPrivate)
 {
     if (!fReady || !id)
         return;
     using State = summit::DownloadStatus::State;
-    json request = { { "op", "pageDownload" }, { "event", event }, { "download", std::to_string(id) }, { "url", record.requestURL },
+    json request = { { "op", isPrivate ? "privatePageDownload" : "pageDownload" }, { "event", event }, { "download", std::to_string(id) }, { "url", record.requestURL },
         { "finalUrl", record.url }, { "path", record.path }, { "received", static_cast<double>(record.received) },
         { "total", static_cast<double>(record.expected) } };
     if (std::string_view(event) == "finished") {

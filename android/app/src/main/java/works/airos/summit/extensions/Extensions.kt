@@ -818,7 +818,7 @@ class Extensions(private val context: Context, private val browser: Browser) {
   // ---------------------------------------------------------------- action popups
 
   /** An extension's action popup, shown in a sheet over the page (ExtensionActionPopupWPE.h). */
-  class Popup(val extension: String, val title: String, val page: WebPage) {
+  class Popup(val extension: String, val context: String, val pageId: Long, val title: String, val page: WebPage) {
     /** Whether a view shows the page; that view's release then destroys it. */
     var viewAttached = false
   }
@@ -827,12 +827,13 @@ class Extensions(private val context: Context, private val browser: Browser) {
     private set
 
   private fun showPopup(fields: JSONObject) {
-    destroyPopup()
+    closePopup()
     val extension = fields.string("extension_identifier")
     val url = fields.string("url")
-    val page = browser.createPopupPage(url)
+    val context = fields.string("context_identifier")
+    val page = browser.createPopupPage(url, fields.bool("private_split")) ?: return
     val handle = page.engineHandle.let { ExtensionsNative.pageId(it) }
-    val attached = call(JSONObject().put("op", "attachPopup").put("extension", extension).put("page", handle.toString()))
+    val attached = call(JSONObject().put("op", "attachPopup").put("extension", extension).put("context", context).put("page", handle.toString()))
     if (attached.has("error")) {
       Log.w(TAG, "popup of $extension: ${attached.optString("error")}")
       page.destroy()
@@ -843,13 +844,13 @@ class Extensions(private val context: Context, private val browser: Browser) {
       override fun onCloseWindow(page: WebPage) = closePopup()
     })
     page.loadUrl(url)
-    popup = Popup(extension, fields.string("title"), page)
+    popup = Popup(extension, context, handle, fields.string("title"), page)
   }
 
   /** The person closed the popup's sheet, or the popup closed itself. */
   fun closePopup() {
     val shown = popup ?: return
-    call(JSONObject().put("op", "popupClosed").put("extension", shown.extension))
+    call(JSONObject().put("op", "popupClosed").put("extension", shown.extension).put("context", shown.context).put("page", shown.pageId.toString()))
     destroyPopup()
   }
 
@@ -1316,7 +1317,7 @@ class Extensions(private val context: Context, private val browser: Browser) {
   /** A page's download for chrome.downloads ("pageDownload": "started", "progress", "finished"). */
   private fun pageDownload(event: String, item: works.airos.summit.browser.Downloads.Item) {
     if (!ready) return
-    val request = JSONObject().put("op", "pageDownload").put("event", event).put("download", item.id.toString())
+    val request = JSONObject().put("op", if (item.private) "privatePageDownload" else "pageDownload").put("event", event).put("download", item.id.toString())
       .put("url", item.url).put("finalUrl", item.finalUrl).put("path", item.path).put("mimeType", item.mimeType)
       .put("received", item.received.toDouble()).put("total", if (item.total > 0) item.total.toDouble() else -1.0)
     if (event == "finished") {
@@ -1590,7 +1591,9 @@ class Extensions(private val context: Context, private val browser: Browser) {
       }
       ACTION_TARGET -> when (event.optLong("what")) {
         POPUP_SHOW -> handler.post { showPopup(fields) }
-        POPUP_CLOSE -> handler.post { if (popup?.extension == fields.string("extension_identifier")) destroyPopup() }
+        POPUP_CLOSE -> handler.post {
+          popup?.let { if (it.extension == fields.string("extension_identifier") && it.context == fields.string("context_identifier")) destroyPopup() }
+        }
         NOTIFICATION -> handler.post { notifications.handle(fields) { fields.string(it) } }
         CONTEXT_MENU_REFRESH -> handler.post {
           val items = runCatching { parseMenus(org.json.JSONArray(fields.string("items"))) }.getOrDefault(emptyList())

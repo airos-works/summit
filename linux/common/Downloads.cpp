@@ -253,8 +253,7 @@ void Downloads::finish(Item& item)
 void Downloads::report(Item& item, const char* event)
 {
     item.reported = NowMs();
-    if (!item.isPrivate)
-        fBrowser.extensions().pageDownload(event, item.id, item.record);
+    fBrowser.extensions().pageDownload(event, item.id, item.record, item.isPrivate);
 }
 
 std::string Downloads::statusText(const Item& item) const

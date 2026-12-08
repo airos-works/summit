@@ -73,7 +73,7 @@ int main()
             CHECK(privateCatalog.SetAllowPrivateBrowsing(entry.identifier, false, error));
 
             auto legacy = nlohmann::json::parse(read(directory / "catalog.json"));
-            legacy["extensions"][0].erase("restrict_private_browsing");
+            legacy["extensions"][0].erase("excludes_private_browsing");
             legacy["extensions"][0]["allow_private_browsing"] = true;
             put(directory / "catalog.json", legacy.dump());
             CHECK(privateCatalog.Load(restored, error) && !restored.at(0).allowPrivateBrowsing);
@@ -84,6 +84,23 @@ int main()
         CHECK(privateCatalog.Load(restored, error) && !restored.at(0).allowPrivateBrowsing);
         CHECK(privateCatalog.SetAllowPrivateBrowsing(entry.identifier, true, error));
         CHECK(privateCatalog.Load(restored, error) && restored.at(0).allowPrivateBrowsing);
+        auto chrome = entry;
+        chrome.identifier = std::string(32, 'a');
+        chrome.allowPrivateBrowsing = false;
+        put(source / "manifest.json", R"({"incognito":"split"})");
+        auto split = privateCatalog.Stage(source, error);
+        CHECK(split && privateCatalog.Install(*split, chrome, error));
+        auto legacy = nlohmann::json::parse(read(directory / "catalog.json"));
+        for (auto& item : legacy["extensions"]) {
+            if (item["identifier"] != chrome.identifier) continue;
+            item.erase("excludes_private_browsing");
+            item["restrict_private_browsing"] = true;
+        }
+        put(directory / "catalog.json", legacy.dump());
+        CHECK(privateCatalog.Load(restored, error));
+        auto found = std::find_if(restored.begin(), restored.end(), [&](const auto& item) { return item.identifier == chrome.identifier; });
+        CHECK(found != restored.end() && !found->allowPrivateBrowsing && found->restrictPrivateBrowsing == false);
+        CHECK(privateCatalog.SetAllowPrivateBrowsing(chrome.identifier, true, error));
     }
     {
         ExtensionCatalog startup(root / "Startup");

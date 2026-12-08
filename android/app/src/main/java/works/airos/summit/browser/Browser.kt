@@ -476,9 +476,10 @@ class Browser private constructor(private val appContext: Context) {
   fun normalWebContext(): WebContext = contextFor(false)
 
   /** A page for an extension's action popup, shown in a sheet rather than as a tab. */
-  fun createPopupPage(url: String): WebPage {
-    extensions.preparePage(url, popup = true)
-    return WebPage(contextFor(false))
+  fun createPopupPage(url: String, privateSplit: Boolean): WebPage? {
+    val context = if (privateSplit) privateContext ?: return null else contextFor(false)
+    if (!extensions.preparePage(url, popup = true, privateTab = privateSplit)) return null
+    return WebPage(context)
   }
 
   /** A new tab showing url (an extension's tabs.create); its page is made even when it is not selected. */
