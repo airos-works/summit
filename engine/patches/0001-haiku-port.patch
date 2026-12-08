@@ -221530,7 +221530,7 @@ index 5cd3b5f45c9b3b9916fa7f28e69cbdd621cbd764..d71bfb6d4c79b3e9672c0d47040d5bba
      String m_MIMEType;
      String m_title;
 diff --git a/Source/WebKit/UIProcess/WebPageProxy.cpp b/Source/WebKit/UIProcess/WebPageProxy.cpp
-index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..6ac1a4a03be7dbede3561df745e2fa2294aa2e6a 100644
+index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..8109ba27040387ac5863b30b6c1fddb13a854aab 100644
 --- a/Source/WebKit/UIProcess/WebPageProxy.cpp
 +++ b/Source/WebKit/UIProcess/WebPageProxy.cpp
 @@ -65,7 +65,9 @@
@@ -222146,7 +222146,26 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..6ac1a4a03be7dbede3561df745e2fa22
  
          if (openerAppInitiatedState)
              newPage->m_lastNavigationWasAppInitiated = *openerAppInitiatedState;
-@@ -13739,8 +14042,12 @@ void WebPageProxy::askClientToClose()
+@@ -13475,6 +13778,18 @@ void WebPageProxy::createNewPage(IPC::Connection& connection, WindowFeatures&& w
+             return;
+         }
+ 
++#if USE(SUMMIT)
++        // The new page could not join its opener's process (the opener closed
++        // while the host made the view, or their preferences differ), so it has
++        // no web page yet: the opener gets no window, and the address loads
++        // in a process of its own.
++        if (!newPage->m_mainFrame) {
++            reply(std::nullopt, std::nullopt);
++            if (request.url().protocolIsInHTTPFamily())
++                newPage->loadRequest(WTF::move(request), shouldOpenExternalURLsPolicy);
++            return;
++        }
++#endif
+         ASSERT(newPage->m_mainFrame);
+         reply(newPage->webPageIDInProcess(process), newPage->creationParameters(process, *protect(newPage->drawingArea()).get(), newPage->m_mainFrame->frameID(), std::nullopt));
+ 
+@@ -13739,8 +14054,12 @@ void WebPageProxy::askClientToClose()
          return;
  
      WEBPAGEPROXY_RELEASE_LOG(Process, "askClientToClose:");
@@ -222159,7 +222178,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..6ac1a4a03be7dbede3561df745e2fa22
  
  #if ENABLE(DOCUMENT_PIP)
      if (isDocumentPictureInPicture()) {
-@@ -14918,6 +15225,9 @@ void WebPageProxy::didChangeIntrinsicContentSize(const IntSize& intrinsicContent
+@@ -14918,6 +15237,9 @@ void WebPageProxy::didChangeIntrinsicContentSize(const IntSize& intrinsicContent
  #if USE(APPKIT)
      if (RefPtr pageClient = this->pageClient())
          pageClient->intrinsicContentSizeDidChange(intrinsicContentSize);
@@ -222169,7 +222188,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..6ac1a4a03be7dbede3561df745e2fa22
  #endif
  }
  
-@@ -15092,16 +15402,59 @@ WebInspectorUIProxy* WebPageProxy::inspector() const
+@@ -15092,16 +15414,59 @@ WebInspectorUIProxy* WebPageProxy::inspector() const
      return m_inspector.get();
  }
  
@@ -222231,7 +222250,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..6ac1a4a03be7dbede3561df745e2fa22
      if (RefPtr webExtensionController = this->webExtensionController()) {
          loadInfo.parentFrameIsMainFrame = isParentFrameMainFrame(loadInfo, mainFrame());
          webExtensionController->resourceLoadDidSendRequest(identifier(), loadInfo, request);
-@@ -15114,20 +15467,24 @@ void WebPageProxy::resourceLoadDidSendRequest(ResourceLoadInfo&& loadInfo, WebCo
+@@ -15114,20 +15479,24 @@ void WebPageProxy::resourceLoadDidSendRequest(ResourceLoadInfo&& loadInfo, WebCo
  
  void WebPageProxy::resourceLoadDidPerformHTTPRedirection(ResourceLoadInfo&& loadInfo, WebCore::ResourceResponse&& response, WebCore::ResourceRequest&& request)
  {
@@ -222258,7 +222277,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..6ac1a4a03be7dbede3561df745e2fa22
      if (RefPtr webExtensionController = this->webExtensionController()) {
          loadInfo.parentFrameIsMainFrame = isParentFrameMainFrame(loadInfo, mainFrame());
          webExtensionController->resourceLoadDidReceiveChallenge(identifier(), loadInfo, challenge);
-@@ -15140,20 +15497,24 @@ void WebPageProxy::resourceLoadDidReceiveChallenge(ResourceLoadInfo&& loadInfo,
+@@ -15140,20 +15509,24 @@ void WebPageProxy::resourceLoadDidReceiveChallenge(ResourceLoadInfo&& loadInfo,
  
  void WebPageProxy::resourceLoadDidReceiveResponse(ResourceLoadInfo&& loadInfo, WebCore::ResourceResponse&& response)
  {
@@ -222285,7 +222304,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..6ac1a4a03be7dbede3561df745e2fa22
      if (RefPtr webExtensionController = this->webExtensionController()) {
          loadInfo.parentFrameIsMainFrame = isParentFrameMainFrame(loadInfo, mainFrame());
          webExtensionController->resourceLoadDidCompleteWithError(identifier(), loadInfo, response, error);
-@@ -16172,6 +16533,26 @@ void WebPageProxy::checkSpellingOfString(const String& text, CompletionHandler<v
+@@ -16172,6 +16545,26 @@ void WebPageProxy::checkSpellingOfString(const String& text, CompletionHandler<v
      completionHandler(misspellingLocation, misspellingLength);
  }
  
@@ -222312,7 +222331,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..6ac1a4a03be7dbede3561df745e2fa22
  void WebPageProxy::checkGrammarOfString(const String& text, CompletionHandler<void(Vector<WebCore::GrammarDetail>&&, int32_t badGrammarLocation, int32_t badGrammarLength)>&& completionHandler)
  {
      Vector<GrammarDetail> grammarDetails;
-@@ -17260,6 +17641,10 @@ void WebPageProxy::resetState(ResetStateReason resetStateReason)
+@@ -17260,6 +17653,10 @@ void WebPageProxy::resetState(ResetStateReason resetStateReason)
      m_webDeviceOrientationUpdateProviderProxy = nullptr;
  #endif
  
@@ -222323,7 +222342,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..6ac1a4a03be7dbede3561df745e2fa22
      for (Ref editCommand : std::exchange(m_editCommandSet, { }))
          editCommand->invalidate();
  
-@@ -17286,7 +17671,7 @@ void WebPageProxy::resetState(ResetStateReason resetStateReason)
+@@ -17286,7 +17683,7 @@ void WebPageProxy::resetState(ResetStateReason resetStateReason)
      resetSpeechSynthesizer();
  #endif
  
@@ -222332,7 +222351,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..6ac1a4a03be7dbede3561df745e2fa22
      protect(protect(websiteDataStore())->authenticatorManager())->cancelRequest(m_webPageID, std::nullopt);
  #endif
  
-@@ -17339,6 +17724,13 @@ void WebPageProxy::resetStateAfterProcessExited(ProcessTerminationReason termina
+@@ -17339,6 +17736,13 @@ void WebPageProxy::resetStateAfterProcessExited(ProcessTerminationReason termina
  {
      RefPtr protectedPageClient { pageClient() };
  
@@ -222346,7 +222365,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..6ac1a4a03be7dbede3561df745e2fa22
  #if ASSERT_ENABLED
      // FIXME: It's weird that resetStateAfterProcessExited() is called even though the process is launching.
      if (terminationReason != ProcessTerminationReason::NavigationSwap)
-@@ -17740,9 +18132,9 @@ WebPageCreationParameters WebPageProxy::creationParameters(WebProcessProxy& proc
+@@ -17740,9 +18144,9 @@ WebPageCreationParameters WebPageProxy::creationParameters(WebProcessProxy& proc
      parameters.hasResourceLoadClient = !!m_resourceLoadClient;
      parameters.portsForUpgradingInsecureSchemeForTesting = m_configuration->portsForUpgradingInsecureSchemeForTesting();
  
@@ -222359,7 +222378,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..6ac1a4a03be7dbede3561df745e2fa22
  
      if (RefPtr weakWebExtensionController = m_weakWebExtensionController.get())
          parameters.webExtensionControllerParameters = weakWebExtensionController->parameters(m_configuration, process);
-@@ -18220,6 +18612,16 @@ void WebPageProxy::queryPermission(const ClientOrigin& clientOrigin, const Permi
+@@ -18220,6 +18624,16 @@ void WebPageProxy::queryPermission(const ClientOrigin& clientOrigin, const Permi
          name = "screen-wake-lock"_s;
          shouldChangeDeniedToPrompt = false;
      }
@@ -222376,7 +222395,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..6ac1a4a03be7dbede3561df745e2fa22
  
      if (name.isNull()) {
          completionHandler({ });
-@@ -21732,7 +22134,13 @@ void WebPageProxy::decidePolicyForSOAuthorizationLoad(const String& extension, C
+@@ -21732,7 +22146,13 @@ void WebPageProxy::decidePolicyForSOAuthorizationLoad(const String& extension, C
  #if ENABLE(WEB_AUTHN)
  void WebPageProxy::setMockWebAuthenticationConfiguration(MockWebAuthenticationConfiguration&& configuration)
  {
@@ -234915,10 +234934,10 @@ index 0000000000000000000000000000000000000000..638c14c0e12f050e1731766bb41fb0f6
 +} // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/haiku/WebView.cpp b/Source/WebKit/UIProcess/haiku/WebView.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..22078260ba8c5cc82436606dc04d22bdeaffa2ce
+index 0000000000000000000000000000000000000000..f3af04271e4b57499cdc9a4f261919d8e1dec2ab
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/haiku/WebView.cpp
-@@ -0,0 +1,4143 @@
+@@ -0,0 +1,4152 @@
 +/*
 + * Copyright (C) 2013 Intel Corporation. All rights reserved.
 + *
@@ -237544,6 +237563,15 @@ index 0000000000000000000000000000000000000000..22078260ba8c5cc82436606dc04d22bd
 +        configuration->setPreferences(WTF::move(preferences));
 +    }
 +#endif
++    // A page opened by another (window.open(), a link with a target) starts
++    // with that page's own preferences, not those its configuration was made
++    // with: SetPageSettings gives each page a copy, and the opener's process
++    // is shared only while the two agree on the preferences the network
++    // process checks. "Preload pages" off (a private window, aggressive
++    // blocking) changes one of those. A copy, so neither page changes the
++    // other's.
++    if (RefPtr opener = initialSettings ? configuration->relatedPage() : nullptr; opener && !opener->isClosed())
++        configuration->setPreferences(opener->preferences().copy());
 +    auto& pool = configuration->processPool();
 +    const auto& features = configuration->windowFeatures();
 +    m_state->scriptSizedWindow = features && features->wantsPopup();
