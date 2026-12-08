@@ -105158,7 +105158,7 @@ index 0000000000000000000000000000000000000000..94352488462a835bec0f1c5d6da4cbda
 +
 +#endif
 diff --git a/Source/WebCore/platform/mediastream/gstreamer/DesktopPortal.cpp b/Source/WebCore/platform/mediastream/gstreamer/DesktopPortal.cpp
-index 9172f3f874631b203da64aced47eb472e4c780ce..f21d13be39911217dfa03b8a5540aab9b6533529 100644
+index 9172f3f874631b203da64aced47eb472e4c780ce..57ebf1744d15521a3f499d999a942dedc822420f 100644
 --- a/Source/WebCore/platform/mediastream/gstreamer/DesktopPortal.cpp
 +++ b/Source/WebCore/platform/mediastream/gstreamer/DesktopPortal.cpp
 @@ -211,6 +211,22 @@ std::optional<int> DesktopPortalCamera::openCameraPipewireRemote()
@@ -105203,6 +105203,30 @@ index 9172f3f874631b203da64aced47eb472e4c780ce..f21d13be39911217dfa03b8a5540aab9
      return { ScreencastSession { WTF::move(sessionPath), m_proxy } };
  }
  
+@@ -303,6 +327,15 @@ std::optional<PipeWireNodeData> DesktopPortalScreenCast::ScreencastSession::open
+ 
+     int index;
+     g_variant_get(result.get(), "(h)", &index);
++#if USE(SUMMIT)
++    int count;
++    auto* descriptors = fdList ? g_unix_fd_list_peek_fds(fdList.get(), &count) : nullptr;
++    if (!descriptors || index < 0 || index >= count)
++        return std::nullopt;
++    auto nodeData = PipeWireNodeData(0);
++    nodeData.fd = unsafeMakeSpan(descriptors, static_cast<size_t>(count))[index];
++    nodeData.portalFileDescriptors = WTF::move(fdList);
++#else
+     int fd = g_unix_fd_list_get(fdList.get(), index, &error.outPtr());
+     if (fd == -1) {
+         SAFE_GST_PRINTERRLN("Unable to open pipewire remote. Error: %s", UTF8CStringView::unsafeFromUTF8(error->message));
+@@ -311,6 +344,7 @@ std::optional<PipeWireNodeData> DesktopPortalScreenCast::ScreencastSession::open
+ 
+     auto nodeData = PipeWireNodeData(0);
+     nodeData.fd = fd;
++#endif
+     nodeData.path = path();
+     nodeData.caps = adoptGRef(gst_caps_new_empty_simple("video/x-raw"));
+     gst_caps_set_features_simple(nodeData.caps.get(), gst_caps_features_new("memory:DMABuf", nullptr));
 diff --git a/Source/WebCore/platform/mediastream/gstreamer/DesktopPortal.h b/Source/WebCore/platform/mediastream/gstreamer/DesktopPortal.h
 index 6f966203a0b64f1dc3a391624370dcfebbd394c5..5e324a8af570fcbe4c7b5c15e8285ebcd7ddb494 100644
 --- a/Source/WebCore/platform/mediastream/gstreamer/DesktopPortal.h
@@ -105283,7 +105307,7 @@ index 6338ddb506596848b3115f2215800003e432cd8b..659f1956980714f771244d43c9e3ee57
      using SinkAudioDataCallback = Function<void(GRefPtr<GstSample>&&, WTF::MediaTime&&)>;
      void setSinkAudioCallback(SinkAudioDataCallback&&);
 diff --git a/Source/WebCore/platform/mediastream/gstreamer/GStreamerDisplayCaptureDeviceManager.cpp b/Source/WebCore/platform/mediastream/gstreamer/GStreamerDisplayCaptureDeviceManager.cpp
-index cb0faac6841dbb16dcbcd00587e08febc34c49c7..166680bcedf5b4562de78c929f6d7ba986ebfb86 100644
+index cb0faac6841dbb16dcbcd00587e08febc34c49c7..685a9d4e39cea9ac4b06f4eb82f1da256555d35e 100644
 --- a/Source/WebCore/platform/mediastream/gstreamer/GStreamerDisplayCaptureDeviceManager.cpp
 +++ b/Source/WebCore/platform/mediastream/gstreamer/GStreamerDisplayCaptureDeviceManager.cpp
 @@ -26,6 +26,9 @@
@@ -105296,7 +105320,21 @@ index cb0faac6841dbb16dcbcd00587e08febc34c49c7..166680bcedf5b4562de78c929f6d7ba9
  #include <wtf/UUID.h>
  #include <wtf/glib/GMallocString.h>
  #include <wtf/glib/GUniquePtr.h>
-@@ -75,6 +78,12 @@ CaptureSourceOrError GStreamerDisplayCaptureDeviceManager::createDisplayCaptureS
+@@ -43,8 +46,13 @@ GStreamerDisplayCaptureDeviceManager::GStreamerDisplayCaptureDeviceManager() = d
+ 
+ GStreamerDisplayCaptureDeviceManager::~GStreamerDisplayCaptureDeviceManager()
+ {
++#if USE(SUMMIT)
++    while (!m_sessions.isEmpty())
++        stopSource(m_sessions.begin()->key);
++#else
+     for (auto& sourceId : m_sessions.keys())
+         stopSource(sourceId);
++#endif
+ }
+ 
+ void GStreamerDisplayCaptureDeviceManager::computeCaptureDevices(CompletionHandler<void()>&& callback)
+@@ -75,6 +83,12 @@ CaptureSourceOrError GStreamerDisplayCaptureDeviceManager::createDisplayCaptureS
      if (!session)
          return CaptureSourceOrError({ { }, MediaAccessDenialReason::PermissionDenied });
  
@@ -105309,7 +105347,7 @@ index cb0faac6841dbb16dcbcd00587e08febc34c49c7..166680bcedf5b4562de78c929f6d7ba9
      // FIXME: Maybe check this depending on device.type().
      auto outputType = GStreamerDisplayCaptureDeviceManager::PipeWireOutputType::Monitor | GStreamerDisplayCaptureDeviceManager::PipeWireOutputType::Window;
  
-@@ -97,7 +106,12 @@ CaptureSourceOrError GStreamerDisplayCaptureDeviceManager::createDisplayCaptureS
+@@ -97,7 +111,12 @@ CaptureSourceOrError GStreamerDisplayCaptureDeviceManager::createDisplayCaptureS
      GUniqueOutPtr<char> objectPathChars;
      g_variant_get(result.get(), "(o)", &objectPathChars.outPtr());
      auto objectPath = GMallocString::unsafeAdoptFromUTF8(WTF::move(objectPathChars));
@@ -105322,16 +105360,54 @@ index cb0faac6841dbb16dcbcd00587e08febc34c49c7..166680bcedf5b4562de78c929f6d7ba9
  
      result = session->start();
      if (!result)
-@@ -143,6 +157,9 @@ CaptureSourceOrError GStreamerDisplayCaptureDeviceManager::createDisplayCaptureS
+@@ -143,8 +162,17 @@ CaptureSourceOrError GStreamerDisplayCaptureDeviceManager::createDisplayCaptureS
  
      nodeData->objectId = *nodeId;
      PipeWireCaptureDevice pipewireCaptureDevice { *nodeData, device.persistentId(), device.type(), device.label(), device.groupId() };
 +#if USE(SUMMIT)
++    auto source = GStreamerVideoCaptureSource::createPipewireSource(WTF::move(pipewireCaptureDevice), WTF::move(hashSalts), constraints);
++    if (!source)
++        return source;
++    m_sessions.add(device.persistentId(), makeUnique<PipeWireNodeData>(WTF::move(*nodeData)));
 +    closeUnclaimedSession.release();
-+#endif
++    return source;
++#else
      m_sessions.add(device.persistentId(), makeUnique<PipeWireNodeData>(WTF::move(*nodeData)));
      return GStreamerVideoCaptureSource::createPipewireSource(WTF::move(pipewireCaptureDevice), WTF::move(hashSalts), constraints);
++#endif
  }
+ 
+ void GStreamerDisplayCaptureDeviceManager::stopSource(const String& persistentID)
+@@ -153,6 +181,10 @@ void GStreamerDisplayCaptureDeviceManager::stopSource(const String& persistentID
+         return;
+ 
+     auto session = m_sessions.take(persistentID);
++#if USE(SUMMIT)
++    if (!session)
++        return;
++#endif
+     m_portal->closeSession(session->path);
+ }
+ 
+diff --git a/Source/WebCore/platform/mediastream/gstreamer/GStreamerVideoCaptureSource.cpp b/Source/WebCore/platform/mediastream/gstreamer/GStreamerVideoCaptureSource.cpp
+index 0599a2ee52c15e6b382d4677e2931d361eb9eb54..cba9ea03637560b87e47749b1130b61246879710 100644
+--- a/Source/WebCore/platform/mediastream/gstreamer/GStreamerVideoCaptureSource.cpp
++++ b/Source/WebCore/platform/mediastream/gstreamer/GStreamerVideoCaptureSource.cpp
+@@ -153,8 +153,13 @@ GStreamerVideoCaptureSource::GStreamerVideoCaptureSource(GStreamerCaptureDevice&
+ GStreamerVideoCaptureSource::~GStreamerVideoCaptureSource()
+ {
+     m_capturer->removeObserver(*this);
+-    if (!m_capturer->pipeline())
++    if (!m_capturer->pipeline()) {
++#if USE(SUMMIT)
++        // Constraint validation can discard a source before its pipeline starts.
++        GStreamerVideoCaptureDeviceManager::singleton().unregisterCapturer(*m_capturer);
++#endif
+         return;
++    }
+     m_capturer->stop();
+ 
+     if (m_capturer->isCapturingDisplay()) {
 diff --git a/Source/WebCore/platform/mediastream/gstreamer/MockRealtimeAudioSourceGStreamer.cpp b/Source/WebCore/platform/mediastream/gstreamer/MockRealtimeAudioSourceGStreamer.cpp
 index b1dee004099f2a5339351a259e9e156d1be2e8a7..0d262edce2a3006a079315deceabad0329d6f625 100644
 --- a/Source/WebCore/platform/mediastream/gstreamer/MockRealtimeAudioSourceGStreamer.cpp
@@ -105346,6 +105422,31 @@ index b1dee004099f2a5339351a259e9e156d1be2e8a7..0d262edce2a3006a079315deceabad03
          audioSamplesAvailable(presentationTime, data, *m_streamFormat, samplesCount);
      });
      singleton.registerCapturer(m_capturer);
+diff --git a/Source/WebCore/platform/mediastream/gstreamer/PipeWireNodeData.h b/Source/WebCore/platform/mediastream/gstreamer/PipeWireNodeData.h
+index 93681775d94aef10d83100baccbf2a0342490e90..bafe969f057cd7e21cdba0d688c614f342ebd16d 100644
+--- a/Source/WebCore/platform/mediastream/gstreamer/PipeWireNodeData.h
++++ b/Source/WebCore/platform/mediastream/gstreamer/PipeWireNodeData.h
+@@ -22,6 +22,9 @@
+ #if ENABLE(MEDIA_STREAM) && USE(GSTREAMER)
+ 
+ #include "GStreamerCommon.h"
++#if USE(SUMMIT)
++#include <gio/gunixfdlist.h>
++#endif
+ 
+ namespace WebCore {
+ 
+@@ -40,6 +43,10 @@ struct PipeWireNodeData {
+     uint32_t objectId;
+     String persistentId;
+     int fd;
++#if USE(SUMMIT)
++    // A display device and its capturers share the descriptor returned by the portal.
++    GRefPtr<GUnixFDList> portalFileDescriptors;
++#endif
+     GRefPtr<GstCaps> caps;
+     String path;
+     String label;
 diff --git a/Source/WebCore/platform/mediastream/haiku/AudioMediaStreamTrackRendererHaiku.cpp b/Source/WebCore/platform/mediastream/haiku/AudioMediaStreamTrackRendererHaiku.cpp
 new file mode 100644
 index 0000000000000000000000000000000000000000..686ce16e3a69d79e33d80e436a0cb9605ed66d4b
