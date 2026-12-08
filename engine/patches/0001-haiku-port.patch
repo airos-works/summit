@@ -189580,10 +189580,10 @@ index 0000000000000000000000000000000000000000..e86b0eaed65953622f5b8683d1e0862d
 +
 diff --git a/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextAPIDeclarativeNetRequestHaiku.cpp b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextAPIDeclarativeNetRequestHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..cfb0d10e129a31159b50fccef14b31edf6bd8ceb
+index 0000000000000000000000000000000000000000..9aee8fd5a3e43d8c3522c78ae938fc685c0e5143
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextAPIDeclarativeNetRequestHaiku.cpp
-@@ -0,0 +1,623 @@
+@@ -0,0 +1,630 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +#include "config.h"
 +#include "WebExtensionContext.h"
@@ -189907,6 +189907,13 @@ index 0000000000000000000000000000000000000000..cfb0d10e129a31159b50fccef14b31ed
 +    for (Ref context : m_extensionContexts) {
 +        if (context->uniqueIdentifier() != *extensionIdentifier)
 +            continue;
++#if USE(SUMMIT)
++        if (context->usesSplitPrivateBrowsing()) {
++            RefPtr page = WebProcessProxy::webPage(pageIdentifier);
++            if (!page || !context->belongsInStore(page->websiteDataStore()))
++                continue;
++        }
++#endif
 +        // Not in a tab the extension cannot see (a private window it is not allowed in).
 +        RefPtr tab = context->getTab(pageIdentifier);
 +        if (!tab)
@@ -200622,10 +200629,10 @@ index 0000000000000000000000000000000000000000..750e60825e1e49086b8fedbd93d825c6
 +#endif // ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
 diff --git a/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextDeclarativeNetRequestHaiku.cpp b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextDeclarativeNetRequestHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..14ed4dcc20c1bf1930724bda8e9587f42a9de943
+index 0000000000000000000000000000000000000000..bc36dc7236eea28170486b57aebba0adccdedcb1
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextDeclarativeNetRequestHaiku.cpp
-@@ -0,0 +1,615 @@
+@@ -0,0 +1,620 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +#include "config.h"
 +#include "WebExtensionContext.h"
@@ -201049,6 +201056,11 @@ index 0000000000000000000000000000000000000000..14ed4dcc20c1bf1930724bda8e9587f4
 +    }
 +#if USE(SUMMIT)
 +    if (RefPtr owner = privateSplitOwner()) {
++        if (m_declarativeNetRequestReportsMatchesHaiku && !owner->m_declarativeNetRequestReportsMatchesHaiku) {
++            owner->m_declarativeNetRequestReportsMatchesHaiku = true;
++            owner->loadDeclarativeNetRequestRules(WTF::move(completion));
++            return;
++        }
 +        owner->refreshPrivateSplitRules();
 +        completion(true);
 +        return;
@@ -207056,10 +207068,10 @@ index 0000000000000000000000000000000000000000..aea260d204ed4596719bc01e94827702
 +#endif // ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
 diff --git a/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionDownloadsHaiku.cpp b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionDownloadsHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..38ab292e97b9a2317eb42a9ab6b3d9010a421410
+index 0000000000000000000000000000000000000000..b89b0126f882ce363aed0e192cf6ff52179a737f
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionDownloadsHaiku.cpp
-@@ -0,0 +1,1288 @@
+@@ -0,0 +1,1285 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +#include "config.h"
 +#include "WebExtensionDownloadsHaiku.h"
@@ -207491,9 +207503,6 @@ index 0000000000000000000000000000000000000000..38ab292e97b9a2317eb42a9ab6b3d901
 +    // The process pool's download client is the embedder's (the app's page
 +    // downloads); this one is the registry's. Its events come later, over IPC.
 +    download->setClient(registry->createClient());
-+#elif USE(SUMMIT)
-+    if (m_privateStore)
-+        download->setClient(registry->createClient());
 +#endif
 +    auto engine = download->downloadID().toUInt64();
 +    Ref extension = context.extension();

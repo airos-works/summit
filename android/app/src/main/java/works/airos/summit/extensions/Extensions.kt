@@ -841,7 +841,9 @@ class Extensions(private val context: Context, private val browser: Browser) {
     }
     page.setChromeClient(object : WebPageChromeClient() {
       // window.close() in the popup, as extensions do after an action.
-      override fun onCloseWindow(page: WebPage) = closePopup()
+      override fun onCloseWindow(page: WebPage) {
+        if (popup?.page === page) closePopup()
+      }
     })
     page.loadUrl(url)
     popup = Popup(extension, context, handle, fields.string("title"), page)
