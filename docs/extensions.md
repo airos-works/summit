@@ -161,11 +161,21 @@ sections.
 Everything in the table works on air/OS, with these limits (each issue's
 record says more):
 
-- **Capture:** `tabCapture` and `desktopCapture` refuse ("Capturing a tab is not
-  supported in Summit yet"); `captureVisibleTab`, Firefox's `captureTab` and
-  `pageCapture.saveAsMHTML` work. A `getUserMedia()` request with a Chrome tab or
-  desktop stream selector requires a selected browser stream. Summit rejects
-  an unavailable stream before opening the camera or microphone picker.
+- **Capture.** An extension with the `desktopCapture` permission can ask the
+  user to choose a screen or window with `chooseDesktopMedia()`. Its callback
+  receives a stream ID that expires after ten seconds and can be used once
+  with `getUserMedia()`. If the extension names a target tab, only the
+  document selected in that tab can use the ID. Canceling a pending request
+  by its numeric ID suppresses its callback.
+- Window sharing requires the air/OS window-content API. In the x86_64 QEMU
+  test, all 16,384 pixels came from the selected window, both before and
+  after another window completely covered it. Hiding the selected window
+  made the capture unavailable. Older systems omit the window choice.
+  [air/OS window-content API](https://github.com/airos-works/haiku/commit/5da6c97a3b)
+- For a still image of a tab, use
+  `captureVisibleTab` or Firefox’s `captureTab`. For a page archive, use
+  `pageCapture.saveAsMHTML`. An unavailable stream ID causes
+  `getUserMedia()` to reject the request before opening a device picker.
 - **Never-firing events and stubs:** `notifications.onPermissionLevelChanged`
   and `onShowSettings`, `bookmarks.onChildrenReordered`,
   `identity.onSignInChanged`, the `system.storage` attach/detach events and
@@ -328,6 +338,21 @@ container on GNOME and KDE (#398). Beyond air/OS's limits:
   its source on the next call.
 
 ## Android
+
+On the Android emulator an MV3 extension obtained a tab video stream after
+the user selected its toolbar action. Its offscreen document redeemed the
+stream ID once. The first frame matched the red loopback page, then the same
+track showed green after navigation. Closing the selected tab ended the
+track and cleared `tabCapture.getCapturedTabs()`. A request made before the
+user invoked the extension was denied.
+
+The Android audio test captured a Web Audio oscillator and an HTML audio
+element from the selected tab. The offscreen receiver measured 440 and
+660 Hz, then 550 and 770 Hz after both sources changed. The 1320 Hz tone
+playing in another tab stayed at least 15 dB below the selected tones.
+In a second run the receiver requested audio and video together. Stopping
+the video left the audio live through both tone changes. Closing the source
+tab ended the audio track and cleared the active capture list in both runs.
 
 Same engine; the answers are in
 `android/app/src/main/java/works/airos/summit/extensions/Extensions.kt`

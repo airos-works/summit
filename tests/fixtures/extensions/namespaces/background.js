@@ -37,3 +37,31 @@ self.setUpRules = (host, selector) => new Promise((resolve) => {
             (rules) => resolve(chrome.runtime.lastError ? 'lastError: ' + chrome.runtime.lastError.message : rules));
     });
 });
+
+async function checkDesktopRequests() {
+    const capture = chrome.desktopCapture;
+    const result = { canceledCallbacks: 0 };
+    const ids = [];
+    const canceled = () => {
+        void chrome.runtime.lastError;
+        ++result.canceledCallbacks;
+    };
+    for (const sources of [[], ['audio'], ['tab'], ['window', 'screen']]) {
+        const id = capture.chooseDesktopMedia(sources, canceled);
+        ids.push(id);
+        capture.cancelChooseDesktopMedia(id);
+        capture.cancelChooseDesktopMedia(id);
+    }
+    result.distinct = new Set(ids).size === ids.length && ids.every(Number.isSafeInteger);
+    for (const [name, args] of [['badSource', [['unknown'], canceled]], ['missingCallback', [['screen']]]]) {
+        try {
+            const id = capture.chooseDesktopMedia(...args);
+            capture.cancelChooseDesktopMedia(id);
+            result[name] = false;
+        } catch (error) {
+            result[name] = !!error.message;
+        }
+    }
+    await new Promise(resolve => setTimeout(resolve, 120));
+    return result;
+}
