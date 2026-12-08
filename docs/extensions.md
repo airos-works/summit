@@ -253,15 +253,15 @@ record says more):
   Disabling all startup-page extensions restores the usual startup behavior.
 - **Private browsing.** A Chrome package declaring `"incognito": "split"`
   starts in regular windows. With **Allow in private tabs** turned on, it
-  gets a separate background in the private session. In Summit on Android,
-  each background saw only its own tabs, windows and cookie store. The
-  package pages kept separate DOM storage. On some fresh installs, the regular
+  gets a separate background in the private session. On Android, GNOME and
+  KDE, each background saw only its own tabs, windows and cookie store. The
+  package pages kept separate DOM storage. On some fresh Android installs, the regular
   page listed no service worker registration even after its worker replied.
   Writes to `chrome.storage.local`, `sync` and `session` were visible in both
-  instances. Turning off private access closed the private package tab and
-  the regular worker continued running. On Android, a private extension page
+  instances. On Android, turning off private access closed the private package tab and
+  the regular worker continued running. On all three, a private extension page
   could search both regular and private downloads. The regular page saw only
-  regular downloads. Closing the last private tab cleared the private download
+  regular downloads. On Android, closing the last private tab cleared the private download
   history. After private access was granted again, the new private worker
   saw the regular download. Only that download was in the saved history.
   Opening the toolbar popup in each window reached that window’s worker and
@@ -269,7 +269,8 @@ record says more):
   Both instances saw session and dynamic request rules added by either worker.
   After private access was withdrawn, the regular rule still blocked its test
   request. Each instance’s match history listed only its own tab.
-  Native and Linux verification is pending.
+  The GNOME and KDE tests also verified that a rule added in a private window
+  blocked the requested image there. Native split verification is pending.
   Firefox packages read `not_allowed` from `runtime.getManifest()` for a
   split request and `spanning` when the key is omitted. In Chrome for Testing
   149, the regular and private split backgrounds each saw only their own
@@ -335,10 +336,16 @@ container on GNOME and KDE (#398). Beyond air/OS's limits:
 - On Linux, the XDG ScreenCast portal selects the screen or window. Extensions
   receive a video-only stream. The portal session closes when an unused grant
   expires, private access is revoked for a private grant, or the last track
-  ends. In an isolated PipeWire test with a blue window and a red screen,
-  all 3,072 pixels matched the requested source both when the portal supplied
-  a stream serial and when it supplied only a node ID. Browser-level
-  verification on GNOME and KDE is pending.
+  ends. In GNOME and KDE, the browser received distinct streams from an
+  isolated test portal over PipeWire. All 3,072 pixels matched the selected
+  window or screen, with either a stream serial or a node ID. Stopping the
+  window at the portal ended its original track and its clone. The separately
+  shared screen stayed live.
+- On GNOME and KDE, tab capture delivered both a Web Audio oscillator and an
+  HTML audio element from the selected tab. Both tones changed with playback,
+  and a third tone playing in another tab stayed below the test threshold.
+  Stopping the video track left audio playing. Closing the selected tab
+  ended capture and cleared its entry in `tabCapture.getCapturedTabs()`.
 - **Answered:** native messaging (Chrome's, Chromium's and Mozilla's host
   folders), private windows, pinning, moving tabs between windows, `sessions`,
   `browsingData` (no passwords), page downloads in `chrome.downloads` and
