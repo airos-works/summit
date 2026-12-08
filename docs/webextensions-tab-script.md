@@ -43,7 +43,9 @@ shells returned these results.
 
 Firefox 161.0.1 allowed an MV2 content script to fetch a text file and import
 a JavaScript module from its own package with `browser.runtime.getURL()`.
-Both files could stay private to the package. Under MV3, both operations
+An MV2 content script could also read its own text file with asynchronous
+and synchronous XMLHttpRequest.
+These files could stay private to the package. Under MV3, these operations
 required a matching `web_accessible_resources` entry. Public files worked
 in both versions.
 
@@ -55,6 +57,8 @@ MV3 leaves `content` undefined. [Firefox content scripts](https://developer.mozi
 The loopback fixture in `tests/fixtures/extensions/content-script-package-files`
 uses `/fixture` and writes its results to the root element’s dataset. Its
 `privateText` and `privateModule` fields contain the two packaged values.
+The `privateXHR` and `privateSyncXHR` fields match `privateText`, and
+`pagePublicXHR` contains the public file read with the page’s constructor.
 The `pagePrivate` field records the error from the page-mode fetch.
 
 ## Native verification

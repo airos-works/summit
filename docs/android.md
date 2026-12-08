@@ -513,7 +513,12 @@ How it fits together on WPE:
     whether a Firefox package was made for Firefox for Android too (it has
     `gecko_android`) or only for Firefox on computers (only `gecko`). Its
     version ranges are not checked, as `gecko`'s are not: Summit is not Gecko.
-- Every tab is a tab to extensions: one without a live page (discarded, or
+- Extensions see the regular tab list as a normal window. With private-tab
+  access enabled, they also see the private tab list as a separate normal
+  window. `windows.create({incognito: true})` opens a private tab, and
+  `tabs.create({windowId})` uses the selected window’s session. A private
+  popup has its own window ID. Tor tabs stay outside the extension API.
+- A tab without a live page (discarded, or
   restored and not shown) keeps an empty placeholder page that never loads and
   costs no web process, reported with its address and title as air/OS's
   `SetBrowserTabDiscarded` does. The page budget leaves a page made in the

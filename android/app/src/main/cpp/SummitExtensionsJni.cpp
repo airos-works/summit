@@ -42,12 +42,14 @@ using Sink = void (*)(const char*, void*);
 using InitializeFunction = void (*)(void* session, const char* storage, Sink, void*);
 using RequestFunction = char* (*)(const char*);
 using PageIdFunction = uint64_t (*)(void* webView);
+using AttachPrivateSessionFunction = void (*)(void* session);
 using FreeFunction = void (*)(void*);
 
 struct Engine {
     InitializeFunction initialize = nullptr;
     RequestFunction request = nullptr;
     PageIdFunction pageId = nullptr;
+    AttachPrivateSessionFunction attachPrivateSession = nullptr;
     FreeFunction free = nullptr;
 };
 
@@ -66,6 +68,7 @@ const Engine& engine()
         void* glib = dlopen("libglib-2.0.so", RTLD_NOW | RTLD_NOLOAD);
         if (webkit) {
             e.initialize = reinterpret_cast<InitializeFunction>(dlsym(webkit, "webkit_summit_extensions_initialize"));
+            e.attachPrivateSession = reinterpret_cast<AttachPrivateSessionFunction>(dlsym(webkit, "webkit_summit_extensions_attach_private_session"));
             e.request = reinterpret_cast<RequestFunction>(dlsym(webkit, "webkit_summit_extensions_request"));
             e.pageId = reinterpret_cast<PageIdFunction>(dlsym(webkit, "webkit_summit_extensions_page_identifier"));
         }
@@ -128,7 +131,7 @@ json EntryJson(const summit::InstalledExtension& e)
 {
     return { { "identifier", e.identifier }, { "name", e.name }, { "version", e.version }, { "fingerprint", e.fingerprint },
         { "package", e.package }, { "enabled", e.enabled }, { "allowFileURLs", e.allowFileURLs },
-        { "allowPrivateBrowsing", e.allowPrivateBrowsing }, { "installationOrder", e.installationOrder }, { "source", e.source },
+        { "allowPrivateBrowsing", e.allowPrivateBrowsing }, { "restrictPrivateBrowsing", e.restrictPrivateBrowsing.value_or(false) }, { "installationOrder", e.installationOrder }, { "source", e.source },
         { "permissions", e.permissions }, { "origins", e.origins }, { "uninstallURL", e.uninstallURL },
         { "autoUpdate", e.autoUpdate }, { "checked", e.checked }, { "updated", e.updated } };
 }
@@ -210,6 +213,12 @@ SUMMIT_EXT_JNI(jstring, request)(JNIEnv* env, jclass, jstring requestJson)
     if (answer && e.free)
         e.free(answer);
     return ToJava(env, result);
+}
+
+SUMMIT_EXT_JNI(void, attachPrivateSession)(JNIEnv*, jclass, jlong session)
+{
+    if (auto attach = engine().attachPrivateSession)
+        attach(reinterpret_cast<void*>(session));
 }
 
 // The engine's identifier of a page (WebPage's handle): its WebPageProxyIdentifier,
@@ -769,6 +778,15 @@ SUMMIT_EXT_JNI(jstring, setEnabled)(JNIEnv* env, jclass, jstring identifier, jbo
     std::lock_guard lock(gCatalogLock);
     std::string error;
     if (!gCatalog || !gCatalog->SetEnabled(ToString(env, identifier), enabled, error))
+        return ToJava(env, error.empty() ? "no catalog" : error);
+    return ToJava(env, "");
+}
+
+SUMMIT_EXT_JNI(jstring, setPrivateAccess)(JNIEnv* env, jclass, jstring identifier, jboolean allowed)
+{
+    std::lock_guard lock(gCatalogLock);
+    std::string error;
+    if (!gCatalog || !gCatalog->SetAllowPrivateBrowsing(ToString(env, identifier), allowed, error))
         return ToJava(env, error.empty() ? "no catalog" : error);
     return ToJava(env, "");
 }

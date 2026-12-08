@@ -249,10 +249,16 @@ record says more):
   windows. The package pages had separate DOM local storage. Both backgrounds
   could read the same setting through `chrome.storage.local`. In spanning
   mode, one background saw both windows and Chrome refused to open the
-  package page in a private tab. Firefox 161 allowed that page after private
-  access was granted and used private DOM local storage for it. On GNOME and
-  KDE, Summit refuses private package tabs for both families. [Firefox manifest reference](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/manifest.json/incognito)
+  package page in a private tab. Firefox 161 allowed its spanning extension
+  to open a packaged page after the user granted private access. [Firefox manifest reference](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/manifest.json/incognito)
   [Chrome manifest reference](https://developer.chrome.com/docs/extensions/reference/manifest/incognito)
+
+  In Summit, an approved Firefox spanning extension can open its own page in
+  a private tab. The page reports `extension.inIncognitoContext` as true. Its
+  `localStorage` belongs to the private session and its `storage.local`
+  belongs to the extension. Revoking access closes the extension’s open private
+  package pages. On Android the switch is **Allow in private tabs** in the
+  extension’s settings. Chrome spanning package tabs require a regular window.
 - Firefox Manifest V2 packages can register user scripts after the user enables
   **Allow user scripts** and grants access to the matching sites. Closing the
   registering document releases its scripts. See [user scripts](webextensions-userscripts.md).

@@ -482,8 +482,8 @@ class Browser private constructor(private val appContext: Context) {
   }
 
   /** A new tab showing url (an extension's tabs.create); its page is made even when it is not selected. */
-  fun openTab(url: String, select: Boolean, openerCommand: String = "", extensionWindow: Long = 0L, focusWindow: Boolean = true): Tab {
-    val tab = newTab(url, select = select, openerCommand = openerCommand, extensionWindow = extensionWindow, focusWindow = focusWindow)
+  fun openTab(url: String, select: Boolean, openerCommand: String = "", extensionWindow: Long = 0L, focusWindow: Boolean = true, private: Boolean = false): Tab {
+    val tab = newTab(url, private = private, select = select, openerCommand = openerCommand, extensionWindow = extensionWindow, focusWindow = focusWindow)
     if (selected !== tab && tab.page == null && url.isNotEmpty()) createPage(tab)
     return tab
   }
@@ -504,16 +504,17 @@ class Browser private constructor(private val appContext: Context) {
 
   private fun createPage(tab: Tab): WebPage {
     // An extension's own page (its popup or options in a tab) gets that
-    // extension's configuration; private tabs' pages never do.
+    // extension's configuration in the tab's own session.
     val openerCommand = tab.openerCommand
     tab.openerCommand = ""
-    tab.extensionPage = extensions.preparePage(if (tab.private) "" else tab.url, openerCommand = openerCommand)
+    val context = contextFor(tab.private, tab.tor)
+    tab.extensionPage = extensions.preparePage(if (tab.tor) "" else tab.url, openerCommand = openerCommand, privateTab = tab.private)
     // The placeholder is a normal page: an extension's page needs one made for it.
     val placeholder = tab.placeholder
     tab.placeholder = null
     val page = if (placeholder != null && !tab.extensionPage) placeholder else {
       placeholder?.destroy()
-      WebPage(contextFor(tab.private, tab.tor))
+      WebPage(context)
     }
     configure(tab, page)
     tab.pageCreated = SystemClock.uptimeMillis()
@@ -978,9 +979,9 @@ class Browser private constructor(private val appContext: Context) {
 
   /** The tab's placeholder page (see Tab.placeholder), for a tab without a live page. */
   fun ensurePlaceholder(tab: Tab) {
-    if (tab.page != null || tab.placeholder != null || tab.private) return
+    if (tab.page != null || tab.placeholder != null || tab.tor) return
     extensions.preparePage("")
-    tab.placeholder = WebPage(contextFor(false))
+    tab.placeholder = WebPage(contextFor(tab.private))
   }
 
   private fun destroyPage(tab: Tab, keepState: Boolean) {

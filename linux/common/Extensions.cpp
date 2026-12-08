@@ -1270,11 +1270,11 @@ WebKitWebView* Extensions::makeOptionsView(const std::string& extension, const s
     return view;
 }
 
-bool Extensions::preparePage(const std::string& url, bool popup, uint64_t openerCommand)
+bool Extensions::preparePage(const std::string& url, bool popup, uint64_t openerCommand, bool privateTab)
 {
     if (!fReady)
         return false;
-    auto reply = call({ { "op", "pageFor" }, { "url", url }, { "purpose", popup ? "popup" : "tab" }, { "windowCommand", std::to_string(openerCommand) } });
+    auto reply = call({ { "op", "pageFor" }, { "url", url }, { "purpose", popup ? "popup" : "tab" }, { "private", privateTab }, { "windowCommand", std::to_string(openerCommand) } });
     return !OptionString(reply, "extension").empty();
 }
 
