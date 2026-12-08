@@ -176,6 +176,14 @@ record says more):
   after another window completely covered it. Hiding the selected window
   made the capture unavailable. Older systems omit the window choice.
   [air/OS window-content API](https://github.com/airos-works/haiku/commit/5da6c97a3b)
+- In x86_64 and ARM64 air/OS QEMU, a Manifest V2 background page captured its selected tab
+  with both `tabCapture.capture()` and `getMediaStreamId()`. Both streams
+  showed the tab’s exact red and green pixels across navigation and ended
+  when the tab closed. A Manifest V3 offscreen document captured both a
+  Web Audio oscillator and an HTML audio element in the selected tab.
+  Changing their frequencies changed the recorded tones. Audio from a
+  second tab stayed at least 15 dB below the selected tones. Stopping the
+  video track of a combined stream left its audio live.
 - For a still image of a tab, use
   `captureVisibleTab` or Firefox’s `captureTab`. For a page archive, use
   `pageCapture.saveAsMHTML`. An unavailable stream ID causes
@@ -276,7 +284,15 @@ record says more):
   After private access was withdrawn, the regular rule still blocked its test
   request. Each instance’s match history listed only its own tab.
   The GNOME and KDE tests also verified that a rule added in a private window
-  blocked the requested image there. Native split verification is pending.
+  blocked the requested image there. In x86_64 and ARM64 air/OS QEMU, the regular
+  worker saw the default cookie store and four named containers. The
+  private worker saw only its private store. Both saw changes to local,
+  sync and session storage. The private worker could read the regular
+  worker’s request rules. Each worker blocked an image in its own tab
+  and saw only its own tabs in its match history. After private access
+  was withdrawn, the regular worker retained the shared rules and storage
+  values and could see only its regular download. Local Network Access
+  refused the private package page’s HTTP fetch to the loopback test server.
   Firefox packages read `not_allowed` from `runtime.getManifest()` for a
   split request and `spanning` when the key is omitted. In Chrome for Testing
   149, the regular and private split backgrounds each saw only their own

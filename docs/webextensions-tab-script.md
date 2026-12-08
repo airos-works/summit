@@ -70,7 +70,7 @@ The `pagePrivate` field records the error from the page-mode fetch.
 
 ## Host access in Firefox MV2 content scripts
 
-Summit on Android, GNOME and KDE matched Firefox 161.0.1 in all
+Summit on air/OS x86_64 and ARM64, Android, GNOME and KDE matched Firefox 161.0.1 in all
 20 request cases with access to the destination granted and all 20 with
 access denied. The `content-script-host-grants` fixture uses two loopback
 origins to check request credentials, redirects, packaged files, and
