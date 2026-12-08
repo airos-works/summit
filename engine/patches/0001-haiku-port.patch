@@ -278800,7 +278800,7 @@ index 0000000000000000000000000000000000000000..bfbb76a2784740aeeec6bb83e71b82b3
 +
 +#endif // ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
 diff --git a/Source/WebKit/WebProcess/Extensions/WebExtensionContextProxy.cpp b/Source/WebKit/WebProcess/Extensions/WebExtensionContextProxy.cpp
-index 9dc7af075c071efb23d391cca29966e916598b5c..6b0af8495d79e81f71fd6e5450d7f476a3869fb4 100644
+index 9dc7af075c071efb23d391cca29966e916598b5c..e658aff37a2e5dea973ad7d4358ead32c588f63c 100644
 --- a/Source/WebKit/WebProcess/Extensions/WebExtensionContextProxy.cpp
 +++ b/Source/WebKit/WebProcess/Extensions/WebExtensionContextProxy.cpp
 @@ -25,6 +25,11 @@
@@ -278941,20 +278941,39 @@ index 9dc7af075c071efb23d391cca29966e916598b5c..6b0af8495d79e81f71fd6e5450d7f476
      if (m_inspectorPageMap.contains(page))
          return std::get<std::optional<WebExtensionTabIdentifier>>(m_inspectorPageMap.get(page));
  
-@@ -246,6 +321,12 @@ void WebExtensionContextProxy::setBackgroundPage(WebPage& page)
+@@ -237,15 +312,31 @@ RefPtr<WebPage> WebExtensionContextProxy::backgroundPage() const
+     return m_backgroundPage.get();
+ }
+ 
++#if USE(SUMMIT)
++static void allowMediaInWindowlessExtensionPage(WebPage& page)
++{
++    // Background and offscreen documents never enter a window. Let their
++    // media requests reach the usual permission and source checks.
++    if (RefPtr corePage = page.corePage())
++        corePage->setCanStartMedia(true);
++}
++#endif
++
+ void WebExtensionContextProxy::setBackgroundPage(WebPage& page)
+ {
+     m_backgroundPage = page;
++#if USE(SUMMIT)
++    allowMediaInWindowlessExtensionPage(page);
++#endif
+ }
+ 
+ #if ENABLE(WK_WEB_EXTENSIONS_OFFSCREEN)
  void WebExtensionContextProxy::setOffscreenPage(WebPage& page)
  {
      m_offscreenPage = page;
 +#if USE(SUMMIT)
-+    // An offscreen document never enters a window. Let it start media so
-+    // its capture requests reach the usual permission and source checks.
-+    if (RefPtr corePage = page.corePage())
-+        corePage->setCanStartMedia(true);
++    allowMediaInWindowlessExtensionPage(page);
 +#endif
  }
  
  bool WebExtensionContextProxy::isOffscreenPage(WebPage& page) const
-@@ -254,7 +335,7 @@ bool WebExtensionContextProxy::isOffscreenPage(WebPage& page) const
+@@ -254,7 +345,7 @@ bool WebExtensionContextProxy::isOffscreenPage(WebPage& page) const
  }
  #endif
  
@@ -278963,7 +278982,7 @@ index 9dc7af075c071efb23d391cca29966e916598b5c..6b0af8495d79e81f71fd6e5450d7f476
  void WebExtensionContextProxy::addInspectorPage(WebPage& page, std::optional<WebExtensionTabIdentifier> tabIdentifier, std::optional<WebExtensionWindowIdentifier> windowIdentifier)
  {
      m_inspectorPageMap.set(page, TabWindowIdentifierPair { tabIdentifier, windowIdentifier });
-@@ -281,7 +362,14 @@ bool WebExtensionContextProxy::isInspectorBackgroundPage(WebPage& page) const
+@@ -281,7 +372,14 @@ bool WebExtensionContextProxy::isInspectorBackgroundPage(WebPage& page) const
  {
      return m_inspectorBackgroundPageMap.contains(page);
  }
@@ -278979,7 +278998,7 @@ index 9dc7af075c071efb23d391cca29966e916598b5c..6b0af8495d79e81f71fd6e5450d7f476
  
  Vector<Ref<WebPage>> WebExtensionContextProxy::popupPages(std::optional<WebExtensionTabIdentifier> tabIdentifier, std::optional<WebExtensionWindowIdentifier> windowIdentifier) const
  {
-@@ -365,6 +453,15 @@ void WebExtensionContextProxy::setContentScriptWorld(WebCore::DOMWrapperWorld& w
+@@ -365,6 +463,15 @@ void WebExtensionContextProxy::setContentScriptWorld(WebCore::DOMWrapperWorld& w
      world.setAllowsJSHandleCreation();
  }
  
@@ -278995,7 +279014,7 @@ index 9dc7af075c071efb23d391cca29966e916598b5c..6b0af8495d79e81f71fd6e5450d7f476
  void WebExtensionContextProxy::enumerateFramesAndNamespaceObjects(NOESCAPE const Function<void(WebFrame&, WebExtensionAPINamespace&)>& function, Ref<DOMWrapperWorld>&& world)
  {
      m_extensionContentFrames.forEach([&](auto& frame) {
-@@ -372,6 +469,19 @@ void WebExtensionContextProxy::enumerateFramesAndNamespaceObjects(NOESCAPE const
+@@ -372,6 +479,19 @@ void WebExtensionContextProxy::enumerateFramesAndNamespaceObjects(NOESCAPE const
          if (!page)
              return;
  
