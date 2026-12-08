@@ -255,7 +255,8 @@ record says more):
   starts in regular windows. With **Allow in private tabs** turned on, it
   gets a separate background in the private session. In Summit on Android,
   each background saw only its own tabs, windows and cookie store. The
-  package pages kept separate DOM storage and service worker registrations.
+  package pages kept separate DOM storage. On some fresh installs, the regular
+  page listed no service worker registration even after its worker replied.
   Writes to `chrome.storage.local`, `sync` and `session` were visible in both
   instances. Turning off private access closed the private package tab and
   the regular worker continued running. On Android, a private extension page
@@ -265,6 +266,9 @@ record says more):
   saw the regular download. Only that download was in the saved history.
   Opening the toolbar popup in each window reached that window’s worker and
   DOM storage. The regular popup still opened after private access was withdrawn.
+  Both instances saw session and dynamic request rules added by either worker.
+  After private access was withdrawn, the regular rule still blocked its test
+  request. Each instance’s match history listed only its own tab.
   Native and Linux verification is pending.
   Firefox packages read `not_allowed` from `runtime.getManifest()` for a
   split request and `spanning` when the key is omitted. In Chrome for Testing
