@@ -246,7 +246,12 @@ record says more):
   package pages kept separate DOM storage and service worker registrations.
   Writes to `chrome.storage.local`, `sync` and `session` were visible in both
   instances. Turning off private access closed the private package tab and
-  the regular worker continued running. Native and Linux verification is pending.
+  the regular worker continued running. On Android, a private extension page
+  could search both regular and private downloads. The regular page saw only
+  regular downloads. Closing the last private tab cleared the private download
+  history. After private access was granted again, the new private worker
+  saw the regular download. Only that download was in the saved history.
+  Native and Linux verification is pending.
   Firefox packages read `not_allowed` from `runtime.getManifest()` for a
   split request and `spanning` when the key is omitted. In Chrome for Testing
   149, the regular and private split backgrounds each saw only their own
