@@ -26722,7 +26722,7 @@ index 0000000000000000000000000000000000000000..48e19a5957df4c1ae60378dd9a84cbe4
 +/* Copyright (C) 2026 Summit contributors. SPDX-License-Identifier: BSD-2-Clause */
 +enum USBTransferStatus { "ok", "stall", "babble" };
 diff --git a/Source/WebCore/PlatformHaiku.cmake b/Source/WebCore/PlatformHaiku.cmake
-index 16a88804a1baa39ccdd9fc2870b6e2524d941298..a894702fed3a4dd9daf3cd1595aebd7faa2e5053 100644
+index 16a88804a1baa39ccdd9fc2870b6e2524d941298..bbd073cd54c32189bbc0bc63deb4c8f59ab8811b 100644
 --- a/Source/WebCore/PlatformHaiku.cmake
 +++ b/Source/WebCore/PlatformHaiku.cmake
 @@ -1,52 +1,456 @@
@@ -27188,7 +27188,7 @@ index 16a88804a1baa39ccdd9fc2870b6e2524d941298..a894702fed3a4dd9daf3cd1595aebd7f
    textencoding
    translation
    ${WEBP_LIBRARIES}
-@@ -61,6 +465,244 @@ list(APPEND WebCore_SYSTEM_INCLUDE_DIRECTORIES
+@@ -61,6 +465,247 @@ list(APPEND WebCore_SYSTEM_INCLUDE_DIRECTORIES
    ${SQLITE_INCLUDE_DIR}
    ${WEBP_INCLUDE_DIRS}
    ${ZLIB_INCLUDE_DIRS}
@@ -27313,6 +27313,9 @@ index 16a88804a1baa39ccdd9fc2870b6e2524d941298..a894702fed3a4dd9daf3cd1595aebd7f
 +    if (USE_COORDINATED_GRAPHICS)
 +        # The coordinated layer tree, its tiles, and SkiaPaintingEngine.
 +        include(platform/CoordinatedGraphics.cmake)
++        list(APPEND WebCore_PRIVATE_FRAMEWORK_HEADERS
++            platform/graphics/skia/SkiaPaintingEngine.h
++        )
 +        # ScrollbarsControllerCoordinated derives from this one.
 +        list(APPEND WebCore_SOURCES
 +            platform/generic/ScrollbarsControllerGeneric.cpp
