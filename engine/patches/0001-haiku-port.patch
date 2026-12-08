@@ -131913,7 +131913,7 @@ index d2302f5dfecb7111a729ba716aee86aa067d6f50..b8ac6d766b322845a1b151ace273d576
          return;
      }
 diff --git a/Source/WebCore/xml/XMLHttpRequest.cpp b/Source/WebCore/xml/XMLHttpRequest.cpp
-index f98b9885b65e4d7ee5d3e405c6f115edfd945f31..4fd689143ff514b64dec53bce8ddf29042a7b219 100644
+index f98b9885b65e4d7ee5d3e405c6f115edfd945f31..2825169da9a9ef44fcc09995167ae2b133d5d605 100644
 --- a/Source/WebCore/xml/XMLHttpRequest.cpp
 +++ b/Source/WebCore/xml/XMLHttpRequest.cpp
 @@ -41,6 +41,13 @@
@@ -131950,7 +131950,19 @@ index f98b9885b65e4d7ee5d3e405c6f115edfd945f31..4fd689143ff514b64dec53bce8ddf290
  XMLHttpRequest::XMLHttpRequest(ScriptExecutionContext& context)
      : ActiveDOMObject(&context)
      , m_progressEventThrottle(makeUniqueRef<XMLHttpRequestProgressEventThrottle>(*this))
-@@ -324,10 +344,20 @@ ExceptionOr<void> XMLHttpRequest::setWithCredentials(bool value)
+@@ -292,6 +312,11 @@ void XMLHttpRequest::changeState(State newState)
+                 vm.heap.reportExtraMemoryAllocated(static_cast<JSCell*>(nullptr), memoryCost());
+             }
+         }
++#if USE(SUMMIT)
++        // Synchronous send() reports a network error by throwing after setting DONE.
++        if (!m_async && m_error && newState == DONE)
++            return;
++#endif
+         callReadyStateChangeListener();
+     }
+ }
+@@ -324,10 +349,20 @@ ExceptionOr<void> XMLHttpRequest::setWithCredentials(bool value)
      return { };
  }
  
@@ -131972,7 +131984,7 @@ index f98b9885b65e4d7ee5d3e405c6f115edfd945f31..4fd689143ff514b64dec53bce8ddf290
  }
  
  ExceptionOr<void> XMLHttpRequest::open(const String& method, const URL& url, bool async)
-@@ -391,7 +421,7 @@ ExceptionOr<void> XMLHttpRequest::open(const String& method, const URL& url, boo
+@@ -391,7 +426,7 @@ ExceptionOr<void> XMLHttpRequest::open(const String& method, const URL& url, boo
  
  ExceptionOr<void> XMLHttpRequest::open(const String& method, const String& url, bool async, const String& user, const String& password)
  {
@@ -131981,7 +131993,7 @@ index f98b9885b65e4d7ee5d3e405c6f115edfd945f31..4fd689143ff514b64dec53bce8ddf290
      if (!user.isNull())
          urlWithCredentials.setUser(user);
      if (!password.isNull())
-@@ -624,6 +654,19 @@ ExceptionOr<void> XMLHttpRequest::createRequest()
+@@ -624,6 +659,19 @@ ExceptionOr<void> XMLHttpRequest::createRequest()
      options.credentials = m_includeCredentials ? FetchOptions::Credentials::Include : FetchOptions::Credentials::SameOrigin;
      options.mode = FetchOptions::Mode::Cors;
      options.contentSecurityPolicyEnforcement = context->shouldBypassMainWorldContentSecurityPolicy() ? ContentSecurityPolicyEnforcement::DoNotEnforce : ContentSecurityPolicyEnforcement::EnforceConnectSrcDirective;
@@ -132001,6 +132013,17 @@ index f98b9885b65e4d7ee5d3e405c6f115edfd945f31..4fd689143ff514b64dec53bce8ddf290
      options.initiatorType = cachedResourceRequestInitiatorTypes().xmlhttprequest;
      options.sameOriginDataURLFlag = SameOriginDataURLFlag::Set;
      options.filteringPolicy = ResponseFilteringPolicy::Enable;
+@@ -1137,6 +1185,10 @@ void XMLHttpRequest::dispatchEvent(Event& event)
+ 
+ void XMLHttpRequest::dispatchErrorEvents(const AtomString& type)
+ {
++#if USE(SUMMIT)
++    if (!m_async)
++        return;
++#endif
+     if (!m_uploadComplete) {
+         m_uploadComplete = true;
+         RefPtr upload = [&] {
 diff --git a/Source/WebCore/xml/XMLHttpRequest.h b/Source/WebCore/xml/XMLHttpRequest.h
 index 7debe938b0647b5504e8e1689f77b4ae89cdbb76..ba734e53299bfd7f983027f79c17f582e9451daa 100644
 --- a/Source/WebCore/xml/XMLHttpRequest.h
