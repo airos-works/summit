@@ -247,7 +247,8 @@ record says more):
   a split request and `spanning` when the key is omitted. In Chrome for Testing
   149, the regular and private split backgrounds each saw only their own
   windows. The package pages had separate DOM local storage. Both backgrounds
-  could read the same setting through `chrome.storage.local`. In spanning
+  shared `chrome.storage.local`, `sync` and `session` values. Both also
+  received `storage.onChanged` for writes from either context. In spanning
   mode, one background saw both windows and Chrome refused to open the
   package page in a private tab. Firefox 161 allowed its spanning extension
   to open a packaged page after the user granted private access. [Firefox manifest reference](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/manifest.json/incognito)
