@@ -131,7 +131,7 @@ class Extensions(private val context: Context, private val browser: Browser) {
   }
 
   /** An extension's toolbar action (browser_action, action, page_action). */
-  class Action(val extension: String, val name: String, val loadIdentifier: Long, val hasPopup: Boolean, val badge: String)
+  class Action(val extension: String, val name: String, val loadIdentifier: String, val hasPopup: Boolean, val badge: String)
 
   /** A package waiting for the person to approve its permissions. */
   class Pending(val token: String, val name: String, val version: String, val permissions: List<String>, val origins: List<String>,
@@ -890,7 +890,7 @@ class Extensions(private val context: Context, private val browser: Browser) {
       val list = reply.objects("action")
       for (a in list) {
         actions += Action(a.string("extension_identifier"), a.string("name").ifEmpty { a.string("extension_name") },
-          a.string("load_identifier").toLongOrNull() ?: 0, a.bool("has_popup"), a.string("badge_text"))
+          a.string("load_identifier"), a.bool("has_popup"), a.string("badge_text"))
       }
     }
   }
@@ -899,7 +899,7 @@ class Extensions(private val context: Context, private val browser: Browser) {
     val tab = browser.selected?.takeUnless { it.tor } ?: return
     val page = pageIdOf(tab)
     call(JSONObject().put("op", "activateAction").put("extension", action.extension).put("window", tab.windowTarget.toString())
-      .put("load", action.loadIdentifier.toString()).put("page", page.toString())) { }
+      .put("load", action.loadIdentifier).put("page", page.toString())) { }
   }
 
   // ---------------------------------------------------------------- browser state for extensions (#399)
