@@ -201,3 +201,8 @@ On 8 December 2026, the GNOME and KDE shells both ran the hook before each
 of two registrations in the same document. Each script saw its own globals
 and metadata. On both shells, a callback receiving an exported object
 returned `8`, and an asynchronous callback resolved to `4`.
+
+The air/OS arm64 guest produced the same callback values. Closing the
+registering page removed its MV2 registration. Withdrawing the user-script
+grant also kept the script out of a newly loaded document. The modern
+`userScripts` fixture verified registration and removal on the same guest.

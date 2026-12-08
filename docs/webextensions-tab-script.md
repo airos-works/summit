@@ -59,7 +59,7 @@ The `pagePrivate` field records the error from the page-mode fetch.
 
 ## Native verification
 
-On 8 December 2026, both GNOME and KDE loaded the private text file and
+On 8 December 2026, air/OS arm64, GNOME and KDE loaded the private text file and
 module in the Firefox MV2 content-script world. The MV2 page-mode fetch
 could read the public file and rejected the private file. The MV3 fixture
 loaded the declared public file and module and rejected both private URLs.
