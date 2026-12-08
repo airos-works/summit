@@ -7278,7 +7278,7 @@ index 8ed9f8928808fe52763fa80860d7225c98d70cde..ea5ee216fe1556bf48fdf015f1f42f44
      $(WebCore)/Modules/mediastream/RTCRtpParameters.idl \
      $(WebCore)/Modules/mediastream/RTCRtpReceiver.idl \
 diff --git a/Source/WebCore/Headers.cmake b/Source/WebCore/Headers.cmake
-index 2da660923977168498c60c51ea120a2ff8350ded..06ae064ef68844227f599ef886400b3a52a58195 100644
+index 2da660923977168498c60c51ea120a2ff8350ded..765b57fc9f0195cc41a428cd2903fe31469ce31b 100644
 --- a/Source/WebCore/Headers.cmake
 +++ b/Source/WebCore/Headers.cmake
 @@ -466,6 +466,7 @@ set(WebCore_PRIVATE_FRAMEWORK_HEADERS
@@ -7331,15 +7331,18 @@ index 2da660923977168498c60c51ea120a2ff8350ded..06ae064ef68844227f599ef886400b3a
      platform/mediastream/RealtimeIncomingVideoSource.h
      platform/mediastream/RealtimeMediaSource.h
      platform/mediastream/RealtimeMediaSourceCapabilities.h
-@@ -2861,6 +2869,7 @@ set(WebCore_PRIVATE_FRAMEWORK_HEADERS
+@@ -2861,6 +2869,10 @@ set(WebCore_PRIVATE_FRAMEWORK_HEADERS
      platform/mediastream/RealtimeMediaSourceSettings.h
      platform/mediastream/RealtimeMediaSourceSupportedConstraints.h
      platform/mediastream/RealtimeVideoCaptureSource.h
++    platform/mediastream/TabAudioMixBuffer.h
++    platform/mediastream/TabAudioOutput.h
++    Modules/webaudio/MediaStreamAudioSource.h
 +    platform/mediastream/TabCaptureVideoSource.h
      platform/mediastream/RedEyeReduction.h
      platform/mediastream/VideoPreset.h
      platform/mediastream/VideoTrackPrivateMediaStream.h
-@@ -2876,6 +2885,8 @@ set(WebCore_PRIVATE_FRAMEWORK_HEADERS
+@@ -2876,6 +2888,8 @@ set(WebCore_PRIVATE_FRAMEWORK_HEADERS
      platform/mediastream/libwebrtc/LibWebRTCVideoFrameUtilities.h
      platform/mediastream/libwebrtc/VideoFrameLibWebRTC.h
  
@@ -14345,11 +14348,25 @@ index a04ed5c130a331fd13d39ed966874d5a9c78d87a..f62d8193c55e84c801c2023fdb566d54
      bool receivedFirstInitializationSegment() const { return m_receivedFirstInitializationSegment; }
  
  #if !RELEASE_LOG_DISABLED
+diff --git a/Source/WebCore/Modules/mediastream/MediaDeviceInfo.cpp b/Source/WebCore/Modules/mediastream/MediaDeviceInfo.cpp
+index 97dd11bf0f75b3e26a1c6f6c6909bbf63b91689b..4917b55365f3bd001f27b2ca2be5ef7c8d6fbc14 100644
+--- a/Source/WebCore/Modules/mediastream/MediaDeviceInfo.cpp
++++ b/Source/WebCore/Modules/mediastream/MediaDeviceInfo.cpp
+@@ -61,6 +61,9 @@ MediaDeviceInfo::Kind toMediaDeviceInfoKind(CaptureDevice::DeviceType type)
+     case CaptureDevice::DeviceType::Window:
+     case CaptureDevice::DeviceType::BrowserTab:
+         return MediaDeviceInfo::Kind::Videoinput;
++#if USE(SUMMIT)
++    case CaptureDevice::DeviceType::BrowserTabAudio:
++#endif
+     case CaptureDevice::DeviceType::SystemAudio:
+     case CaptureDevice::DeviceType::Unknown:
+         break;
 diff --git a/Source/WebCore/Modules/mediastream/MediaDevices.cpp b/Source/WebCore/Modules/mediastream/MediaDevices.cpp
-index c2797a98dd9afd5e499afde716a726aa61f76891..a0199a96843a7150593e704900be5869454b5134 100644
+index c2797a98dd9afd5e499afde716a726aa61f76891..959cd6e4b51a231e4a8c4d837eae5c67289ae46f 100644
 --- a/Source/WebCore/Modules/mediastream/MediaDevices.cpp
 +++ b/Source/WebCore/Modules/mediastream/MediaDevices.cpp
-@@ -165,6 +165,32 @@ void MediaDevices::getUserMedia(StreamConstraints&& constraints, Promise&& promi
+@@ -165,6 +165,33 @@ void MediaDevices::getUserMedia(StreamConstraints&& constraints, Promise&& promi
          return;
      }
  
@@ -14363,16 +14380,17 @@ index c2797a98dd9afd5e499afde716a726aa61f76891..a0199a96843a7150593e704900be5869
 +    auto* audio = browserSelector(constraints.audio);
 +    auto* video = browserSelector(constraints.video);
 +    if (audio || video) {
-+        auto token = video ? WTF::UUID::parseVersion4(video->chromeMediaSourceId) : std::nullopt;
-+        bool tabVideo = video && video->chromeMediaSource == "tab"_s;
-+        if (!video || (!tabVideo && video->chromeMediaSource != "desktop"_s) || !token
-+            || (tabVideo && audioConstraints.isValid)
-+            || (audioConstraints.isValid && (!audio || audio->chromeMediaSource != "desktop"_s || audio->chromeMediaSourceId != video->chromeMediaSourceId))) {
++        auto& selector = video ? *video : *audio;
++        auto token = WTF::UUID::parseVersion4(selector.chromeMediaSourceId);
++        bool isTab = selector.chromeMediaSource == "tab"_s;
++        if (!token || (!isTab && (!video || selector.chromeMediaSource != "desktop"_s))
++            || (videoConstraints.isValid && !video)
++            || (audioConstraints.isValid && (!audio || audio->chromeMediaSource != selector.chromeMediaSource || audio->chromeMediaSourceId != selector.chromeMediaSourceId))) {
 +            promise.reject(Exception { ExceptionCode::NotAllowedError, "No selected browser capture stream is available."_s });
 +            return;
 +        }
 +        auto type = audioConstraints.isValid ? MediaStreamRequest::Type::DisplayMediaWithAudio : MediaStreamRequest::Type::DisplayMedia;
-+        MediaStreamRequest selection { type, WTF::move(audioConstraints), WTF::move(videoConstraints), false, *document->pageID(), *token, tabVideo };
++        MediaStreamRequest selection { type, WTF::move(audioConstraints), WTF::move(videoConstraints), false, *document->pageID(), *token, isTab };
 +        auto request = UserMediaRequest::create(*document, WTF::move(selection), WTF::move(constraints.audio), WTF::move(constraints.video), WTF::move(promise));
 +        request->start();
 +        return;
@@ -14382,7 +14400,7 @@ index c2797a98dd9afd5e499afde716a726aa61f76891..a0199a96843a7150593e704900be5869
  #if USE(AUDIO_SESSION)
      if (audioConstraints.isValid) {
          auto categoryOverride = AudioSession::singleton().categoryOverride();
-@@ -315,7 +341,20 @@ void MediaDevices::getDisplayMedia(DisplayMediaStreamConstraints&& constraints,
+@@ -315,7 +342,20 @@ void MediaDevices::getDisplayMedia(DisplayMediaStreamConstraints&& constraints,
          return;
      }
  
@@ -14404,15 +14422,16 @@ index c2797a98dd9afd5e499afde716a726aa61f76891..a0199a96843a7150593e704900be5869
  }
  
 diff --git a/Source/WebCore/Modules/mediastream/MediaStreamTrack.cpp b/Source/WebCore/Modules/mediastream/MediaStreamTrack.cpp
-index e68fb19a6dbdba739ebc64e4332bd0b977f59c19..e13d4a5cdf47415f11e20dc3a8bc2c7e66637001 100644
+index e68fb19a6dbdba739ebc64e4332bd0b977f59c19..ac62d2cb475b4fd1d13b5b6ff720b783f7d25be7 100644
 --- a/Source/WebCore/Modules/mediastream/MediaStreamTrack.cpp
 +++ b/Source/WebCore/Modules/mediastream/MediaStreamTrack.cpp
-@@ -490,7 +490,19 @@ MediaProducerMediaStateFlags MediaStreamTrack::captureState(const RealtimeMediaS
+@@ -490,7 +490,20 @@ MediaProducerMediaStateFlags MediaStreamTrack::captureState(const RealtimeMediaS
          if (source.isProducingData())
              return MediaProducerMediaState::HasActiveWindowCaptureDevice;
          break;
 +#if USE(SUMMIT)
-+    // The computer's sound shared with the screen (getDisplayMedia).
++    // Audio shared from a selected screen or tab.
++    case CaptureDevice::DeviceType::BrowserTabAudio:
      case CaptureDevice::DeviceType::SystemAudio:
 +        if (source.muted())
 +            return MediaProducerMediaState::HasMutedSystemAudioCaptureDevice;
@@ -15889,7 +15908,7 @@ index a6edf51e1d68e899cc0b602bad3d079629988792..75ccdbad001cd662e9b0da1e8afe8ddd
      WeakPtr<RTCRtpScriptTransformer> m_transformer;
  };
 diff --git a/Source/WebCore/Modules/mediastream/UserMediaClient.h b/Source/WebCore/Modules/mediastream/UserMediaClient.h
-index 509c5bb36b5765480e970fb43905d92d6a1158ef..94f4f395a5cc59185bcf0c4337f6c95b222df713 100644
+index 509c5bb36b5765480e970fb43905d92d6a1158ef..4054972f9a69298ffe22895ebfc162d6c2864741 100644
 --- a/Source/WebCore/Modules/mediastream/UserMediaClient.h
 +++ b/Source/WebCore/Modules/mediastream/UserMediaClient.h
 @@ -37,11 +37,19 @@
@@ -15912,18 +15931,20 @@ index 509c5bb36b5765480e970fb43905d92d6a1158ef..94f4f395a5cc59185bcf0c4337f6c95b
  class Exception;
  class Page;
  class UserMediaRequest;
-@@ -52,6 +60,9 @@ class UserMediaClient : public AbstractRefCounted {
+@@ -52,6 +60,11 @@ class UserMediaClient : public AbstractRefCounted {
  public:
      virtual void requestUserMediaAccess(UserMediaRequest&) = 0;
      virtual void cancelUserMediaAccessRequest(UserMediaRequest&) = 0;
 +#if USE(SUMMIT)
++    WEBCORE_EXPORT virtual CaptureSourceOrError createExtensionTabAudioSource(Document&, const WTF::UUID&, CaptureDevice&&, MediaDeviceHashSalts&&, const MediaConstraints&);
++    virtual void abandonExtensionTabCapture(Document&, const WTF::UUID&) { }
 +    WEBCORE_EXPORT virtual void createExtensionTabVideoSource(Document&, const WTF::UUID&, CaptureDevice&&, MediaDeviceHashSalts&&, const MediaConstraints&, CompletionHandler<void(CaptureSourceOrError&&)>&&);
 +#endif
  
      using EnumerateDevicesCallback = CompletionHandler<void(Vector<CaptureDeviceWithCapabilities>&&, MediaDeviceHashSalts&&)>;
      virtual void enumerateMediaDevices(Document&, EnumerateDevicesCallback&&) = 0;
 diff --git a/Source/WebCore/Modules/mediastream/UserMediaController.cpp b/Source/WebCore/Modules/mediastream/UserMediaController.cpp
-index d66174225183e8f3e3cfa781bd4510ce5b3e4145..8b616a3199855931794ecd552a380d1d350c1db4 100644
+index d66174225183e8f3e3cfa781bd4510ce5b3e4145..b6323861b29b6fabfcbd4163cf20afde26fe250f 100644
 --- a/Source/WebCore/Modules/mediastream/UserMediaController.cpp
 +++ b/Source/WebCore/Modules/mediastream/UserMediaController.cpp
 @@ -26,6 +26,10 @@
@@ -15937,11 +15958,16 @@ index d66174225183e8f3e3cfa781bd4510ce5b3e4145..8b616a3199855931794ecd552a380d1d
  #if ENABLE(MEDIA_STREAM)
  
  #include "Document.h"
-@@ -50,6 +54,13 @@ UserMediaController::UserMediaController(Ref<UserMediaClient>&& client)
+@@ -50,6 +54,18 @@ UserMediaController::UserMediaController(Ref<UserMediaClient>&& client)
  {
  }
  
 +#if USE(SUMMIT)
++CaptureSourceOrError UserMediaClient::createExtensionTabAudioSource(Document&, const WTF::UUID&, CaptureDevice&&, MediaDeviceHashSalts&&, const MediaConstraints&)
++{
++    return CaptureSourceOrError(CaptureSourceError { "Tab audio capture is unavailable"_s, MediaAccessDenialReason::PermissionDenied });
++}
++
 +void UserMediaClient::createExtensionTabVideoSource(Document&, const WTF::UUID&, CaptureDevice&&, MediaDeviceHashSalts&&, const MediaConstraints&, CompletionHandler<void(CaptureSourceOrError&&)>&& completion)
 +{
 +    completion(CaptureSourceOrError(CaptureSourceError { "Tab capture is unavailable"_s, MediaAccessDenialReason::PermissionDenied }));
@@ -15952,7 +15978,7 @@ index d66174225183e8f3e3cfa781bd4510ce5b3e4145..8b616a3199855931794ecd552a380d1d
  {
      UserMediaController::provideTo(page, UserMediaController::supplementName(), makeUnique<UserMediaController>(WTF::move(client)));
 diff --git a/Source/WebCore/Modules/mediastream/UserMediaRequest.cpp b/Source/WebCore/Modules/mediastream/UserMediaRequest.cpp
-index 54386b90dfd4927dd07afd330ecf7996fbe355ea..0ca24d576ba1e735996a6e82b23f04072b909375 100644
+index 54386b90dfd4927dd07afd330ecf7996fbe355ea..cd04b494aa52c6a7e76084c16780738b4f980d4d 100644
 --- a/Source/WebCore/Modules/mediastream/UserMediaRequest.cpp
 +++ b/Source/WebCore/Modules/mediastream/UserMediaRequest.cpp
 @@ -82,6 +82,12 @@ UserMediaRequest::UserMediaRequest(Document& document, MediaStreamRequest&& requ
@@ -15995,7 +16021,7 @@ index 54386b90dfd4927dd07afd330ecf7996fbe355ea..0ca24d576ba1e735996a6e82b23f0407
              privateStream->monitorOrientation(document->orientationNotifier());
  
              Ref stream = MediaStream::create(document, WTF::move(privateStream));
-@@ -238,7 +255,25 @@ void UserMediaRequest::allow(CaptureDevice&& audioDevice, CaptureDevice&& videoD
+@@ -238,7 +255,46 @@ void UserMediaRequest::allow(CaptureDevice&& audioDevice, CaptureDevice&& videoD
          };
  
          Ref document = downcast<Document>(*request.scriptExecutionContext());
@@ -16007,15 +16033,36 @@ index 54386b90dfd4927dd07afd330ecf7996fbe355ea..0ca24d576ba1e735996a6e82b23f0407
 +        }
 +        if (request.m_request.isExtensionTabCapture) {
 +            auto* controller = UserMediaController::from(document->page());
-+            if (!controller || !controller->client() || !request.m_request.desktopCaptureToken || audioDevice || videoDevice.type() != CaptureDevice::DeviceType::BrowserTab) {
++            auto token = request.m_request.desktopCaptureToken;
++            if (!controller || !controller->client() || !token || (!audioDevice && !videoDevice)
++                || (audioDevice && audioDevice.type() != CaptureDevice::DeviceType::BrowserTabAudio)
++                || (videoDevice && videoDevice.type() != CaptureDevice::DeviceType::BrowserTab)) {
 +                request.deny(MediaAccessDenialReason::PermissionDenied);
 +                return;
 +            }
-+            controller->client()->createExtensionTabVideoSource(document, *request.m_request.desktopCaptureToken, WTF::move(videoDevice), WTF::move(deviceIdentifierHashSalt), request.m_request.videoConstraints, [logger = Ref { document->logger() }, callback = WTF::move(callback)](CaptureSourceOrError&& source) mutable {
-+                if (!source)
-+                    return callback(makeUnexpected(WTF::move(source.error)));
-+                callback(MediaStreamPrivate::create(WTF::move(logger), nullptr, source.source()));
-+            });
++            Ref client = *controller->client();
++            RefPtr<RealtimeMediaSource> audioSource;
++            if (audioDevice) {
++                auto result = client->createExtensionTabAudioSource(document, *token, WTF::move(audioDevice), MediaDeviceHashSalts { deviceIdentifierHashSalt }, request.m_request.audioConstraints);
++                if (!result) {
++                    client->abandonExtensionTabCapture(document, *token);
++                    callback(makeUnexpected(WTF::move(result.error)));
++                    return;
++                }
++                audioSource = result.source();
++            }
++            if (!videoDevice)
++                callback(MediaStreamPrivate::create(document->logger(), WTF::move(audioSource), nullptr));
++            else {
++                client->createExtensionTabVideoSource(document, *token, WTF::move(videoDevice), WTF::move(deviceIdentifierHashSalt), request.m_request.videoConstraints,
++                    [document, client, token = *token, audioSource = WTF::move(audioSource), callback = WTF::move(callback)](CaptureSourceOrError&& source) mutable {
++                        if (!source) {
++                            client->abandonExtensionTabCapture(document, token);
++                            return callback(makeUnexpected(WTF::move(source.error)));
++                        }
++                        callback(MediaStreamPrivate::create(document->logger(), WTF::move(audioSource), source.source()));
++                    });
++            }
 +        } else
 +#endif
 +            RealtimeMediaSourceCenter::singleton().createMediaStream(document->logger(), WTF::move(callback), WTF::move(deviceIdentifierHashSalt), WTF::move(audioDevice), WTF::move(videoDevice), request.m_request);
@@ -22326,10 +22373,10 @@ index 7dd56f94de69f35759bf020adc813dcc61c7df25..1668375ea5c20003a4c1a37a9c55a9f0
  
  } // WebCore
 diff --git a/Source/WebCore/Modules/webaudio/DefaultAudioDestinationNode.cpp b/Source/WebCore/Modules/webaudio/DefaultAudioDestinationNode.cpp
-index 4795877e7a5f12ee0c62eeb6084a237be96c6e5d..8cbd79735e631225f56a41aa88816f523872c4a7 100644
+index 4795877e7a5f12ee0c62eeb6084a237be96c6e5d..5c0372a271b0451d68ee2e3225aafea05171acf9 100644
 --- a/Source/WebCore/Modules/webaudio/DefaultAudioDestinationNode.cpp
 +++ b/Source/WebCore/Modules/webaudio/DefaultAudioDestinationNode.cpp
-@@ -29,6 +29,7 @@
+@@ -29,12 +29,18 @@
  
  #include "DefaultAudioDestinationNode.h"
  
@@ -22337,7 +22384,18 @@ index 4795877e7a5f12ee0c62eeb6084a237be96c6e5d..8cbd79735e631225f56a41aa88816f52
  #include "AudioContext.h"
  #include "AudioDestination.h"
  #include "AudioNodeInput.h"
-@@ -52,8 +53,26 @@ namespace WebCore {
+ #include "AudioWorklet.h"
+ #include "AudioWorkletMessagingProxy.h"
+ #include "Document.h"
++#if USE(SUMMIT) && ENABLE(MEDIA_STREAM)
++#include "DocumentPage.h"
++#include "Page.h"
++#include "TabAudioOutput.h"
++#endif
+ #include "Exception.h"
+ #include "ExceptionOr.h"
+ #include "Logging.h"
+@@ -52,10 +58,33 @@ namespace WebCore {
  
  WTF_MAKE_TZONE_ALLOCATED_IMPL(DefaultAudioDestinationNode);
  
@@ -22363,25 +22421,205 @@ index 4795877e7a5f12ee0c62eeb6084a237be96c6e5d..8cbd79735e631225f56a41aa88816f52
 +#endif
  {
      ASSERT(BaseAudioContext::isSupportedSampleRate(AudioDestination::hardwareSampleRate()));
++#if USE(SUMMIT) && ENABLE(MEDIA_STREAM)
++    RefPtr document = context.document();
++    if (RefPtr page = document ? document->page() : nullptr)
++        m_tabAudioOutput = TabAudioOutput::forPage(*page);
++#endif
      initializeDefaultNodeOptions(2, ChannelCountMode::Explicit, ChannelInterpretation::Speakers);
+ }
+ 
+@@ -298,6 +327,10 @@ void DefaultAudioDestinationNode::render(AudioBus& destinationBus, size_t number
+     // not affect the audio destination node's effective playing state.
+     if (m_muted)
+         destinationBus.zero();
++#if USE(SUMMIT) && ENABLE(MEDIA_STREAM)
++    else if (m_tabAudioOutput && m_tabAudioOutput->render(m_tabAudioWriter, destinationBus, numberOfFrames, sampleRate()))
++        destinationBus.zero();
++#endif
+ }
+ 
+ void DefaultAudioDestinationNode::setIsSilent(bool isSilent)
+diff --git a/Source/WebCore/Modules/webaudio/DefaultAudioDestinationNode.h b/Source/WebCore/Modules/webaudio/DefaultAudioDestinationNode.h
+index 5cc176f5d26ad0aff3b9ac0555993874b5b88200..d973174641774edf020a7af38f237406a35d5d47 100644
+--- a/Source/WebCore/Modules/webaudio/DefaultAudioDestinationNode.h
++++ b/Source/WebCore/Modules/webaudio/DefaultAudioDestinationNode.h
+@@ -27,6 +27,9 @@
+ 
+ #include "AudioDestinationNode.h"
+ #include "AudioIOCallback.h"
++#if USE(SUMMIT) && ENABLE(MEDIA_STREAM)
++#include "TabAudioMixBuffer.h"
++#endif
+ 
+ namespace WTF {
+ class MediaTime;
+@@ -36,6 +39,7 @@ namespace WebCore {
+ 
+ class AudioContext;
+ class AudioDestination;
++class TabAudioOutput;
+     
+ class DefaultAudioDestinationNode final : public AudioDestinationNode, public AudioIOCallback {
+     WTF_MAKE_TZONE_ALLOCATED(DefaultAudioDestinationNode);
+@@ -101,6 +105,10 @@ private:
+     bool m_wasDestinationStarted { false };
+     bool m_isEffectivelyPlayingAudio { false };
+     bool m_isSilent { true };
++#if USE(SUMMIT) && ENABLE(MEDIA_STREAM)
++    RefPtr<TabAudioOutput> m_tabAudioOutput;
++    TabAudioMixBuffer::Writer m_tabAudioWriter;
++#endif
+     bool m_muted { false };
+ };
+ 
 diff --git a/Source/WebCore/Modules/webaudio/MediaStreamAudioSource.cpp b/Source/WebCore/Modules/webaudio/MediaStreamAudioSource.cpp
-index 75c1c3a44c13404d144e2e1ef184529b2ed77939..678f80ebb34ec5e16c8e69db8293f5526ddaea54 100644
+index 75c1c3a44c13404d144e2e1ef184529b2ed77939..c52b578ebd8f051211c3e8dae8e9738fed649a6e 100644
 --- a/Source/WebCore/Modules/webaudio/MediaStreamAudioSource.cpp
 +++ b/Source/WebCore/Modules/webaudio/MediaStreamAudioSource.cpp
-@@ -31,6 +31,12 @@
+@@ -30,9 +30,119 @@
+ 
  #include "NotImplemented.h"
  #include "PlatformAudioData.h"
- 
++#if USE(SUMMIT)
++#include "AudioBus.h"
++#include "AudioChannel.h"
++#include "MediaConstraints.h"
++#include <wtf/RunLoop.h>
++#endif
++
 +#if PLATFORM(HAIKU)
 +#include "AudioBus.h"
 +#include "AudioChannel.h"
 +#include "HaikuAudioData.h"
 +#endif
-+
+ 
  namespace WebCore {
  
++#if USE(SUMMIT)
++// Allocated only for a browser-authorized tab audio track.
++struct MediaStreamAudioSource::TabAudioPull {
++    TabAudioPull(MediaStreamAudioSource& owner, RequestAudio&& request, CompletionHandler<void()>&& ended)
++        : request(WTF::move(request))
++        , ended(WTF::move(ended))
++        , timer(RunLoop::mainSingleton(), "MediaStreamAudioSource::requestTabAudio"_s, &owner, &MediaStreamAudioSource::requestTabAudio)
++    {
++    }
++    ~TabAudioPull() { if (ended) ended(); }
++    RequestAudio request;
++    CompletionHandler<void()> ended;
++    RunLoop::Timer timer;
++    RealtimeMediaSourceCapabilities capabilities;
++    bool pending { false };
++    unsigned generation { 0 };
++};
++
++MediaStreamAudioSource::MediaStreamAudioSource(const CaptureDevice& device, MediaDeviceHashSalts&& salts, PageIdentifier page, RequestAudio&& request, CompletionHandler<void()>&& ended)
++    : RealtimeMediaSource(device, WTF::move(salts), page)
++    , m_tab(std::make_unique<TabAudioPull>(*this, WTF::move(request), WTF::move(ended)))
++{
++#if USE(GSTREAMER)
++    gst_audio_info_init(&m_info);
++#endif
++    RealtimeMediaSourceSupportedConstraints supported;
++    supported.setSupportsSampleRate(true);
++    supported.setSupportsSampleSize(true);
++    m_currentSettings.setSupportedConstraints(supported);
++    m_currentSettings.setLabel(device.label());
++    m_currentSettings.setSampleRate(48000);
++    m_currentSettings.setSampleSize(32);
++    m_tab->capabilities = RealtimeMediaSourceCapabilities(supported);
++    m_tab->capabilities.setSampleRate({ 48000, 48000 });
++    m_tab->capabilities.setSampleSize({ 32, 32 });
++}
++
++CaptureSourceOrError MediaStreamAudioSource::createForTab(const CaptureDevice& device, MediaDeviceHashSalts&& salts, PageIdentifier page, const MediaConstraints& constraints, RequestAudio&& request, CompletionHandler<void()>&& ended)
++{
++    ASSERT(device.type() == CaptureDevice::DeviceType::BrowserTabAudio);
++    Ref source = adoptRef(*new MediaStreamAudioSource(device, WTF::move(salts), page, WTF::move(request), WTF::move(ended)));
++    if (auto error = source->applyConstraints(constraints))
++        return CaptureSourceOrError(CaptureSourceError { error->invalidConstraint });
++    return CaptureSourceOrError(WTF::move(source));
++}
++
++void MediaStreamAudioSource::startProducingData()
++{
++    if (m_tab)
++        m_tab->timer.startOneShot(0_s);
++}
++
++void MediaStreamAudioSource::stopProducingData()
++{
++    if (m_tab) {
++        ++m_tab->generation;
++        m_tab->timer.stop();
++    }
++}
++
++void MediaStreamAudioSource::endProducingData()
++{
++    stop();
++    if (m_tab && m_tab->ended)
++        m_tab->ended();
++}
++
++void MediaStreamAudioSource::requestTabAudio()
++{
++    if (std::exchange(m_tab->pending, true))
++        return;
++    m_tab->request([weakThis = ThreadSafeWeakPtr { *this }, generation = m_tab->generation](bool open, Vector<float>&& samples) {
++        RefPtr source = weakThis.get();
++        if (!source)
++            return;
++        source->m_tab->pending = false;
++        if (!open) {
++            source->end();
++            return;
++        }
++        if (!source->isProducingData())
++            return;
++        if (generation == source->m_tab->generation && !samples.isEmpty() && !(samples.size() % 2) && samples.size() <= 5760) {
++            auto frames = samples.size() / 2;
++            Ref bus = AudioBus::create(2, frames);
++            for (unsigned channel = 0; channel < 2; ++channel) {
++                auto output = bus->channel(channel)->mutableSpan();
++                for (size_t frame = 0; frame < frames; ++frame)
++                    output[frame] = samples[frame * 2 + channel];
++            }
++            source->consumeAudio(bus, frames);
++        }
++        if (source->isProducingData())
++            source->m_tab->timer.startOneShot(20_ms);
++    });
++}
++#endif
++
  MediaStreamAudioSource::MediaStreamAudioSource(float sampleRate)
-@@ -70,7 +76,30 @@ void MediaStreamAudioSource::setNumberOfChannels(unsigned)
+     : RealtimeMediaSource(CaptureDevice { { }, CaptureDevice::DeviceType::Microphone, "MediaStreamAudioDestinationNode"_s })
+ {
+@@ -47,6 +157,10 @@ MediaStreamAudioSource::~MediaStreamAudioSource() = default;
+ 
+ const RealtimeMediaSourceCapabilities& MediaStreamAudioSource::capabilities()
+ {
++#if USE(SUMMIT)
++    if (m_tab)
++        return m_tab->capabilities;
++#endif
+     // FIXME: implement this.
+     // https://bugs.webkit.org/show_bug.cgi?id=122430
+     notImplemented();
+@@ -55,6 +169,10 @@ const RealtimeMediaSourceCapabilities& MediaStreamAudioSource::capabilities()
+ 
+ const RealtimeMediaSourceSettings& MediaStreamAudioSource::settings()
+ {
++#if USE(SUMMIT)
++    if (m_tab)
++        return m_currentSettings;
++#endif
+     // FIXME: implement this.
+     // https://bugs.webkit.org/show_bug.cgi?id=122430
+     notImplemented();
+@@ -70,7 +188,30 @@ void MediaStreamAudioSource::setNumberOfChannels(unsigned)
  }
  #endif
  
@@ -22414,10 +22652,39 @@ index 75c1c3a44c13404d144e2e1ef184529b2ed77939..678f80ebb34ec5e16c8e69db8293f552
  {
  }
 diff --git a/Source/WebCore/Modules/webaudio/MediaStreamAudioSource.h b/Source/WebCore/Modules/webaudio/MediaStreamAudioSource.h
-index 4754f37e4dcba8741fbe2af8334bf833fa48012c..dcf04ac56b20d2dd11da4fe180bb34aa3ec710d0 100644
+index 4754f37e4dcba8741fbe2af8334bf833fa48012c..3ed76b69499b6430391a74b54eca57f13abe24c1 100644
 --- a/Source/WebCore/Modules/webaudio/MediaStreamAudioSource.h
 +++ b/Source/WebCore/Modules/webaudio/MediaStreamAudioSource.h
-@@ -67,7 +67,7 @@ private:
+@@ -47,6 +47,11 @@ class MediaStreamAudioSource final : public RealtimeMediaSource, public ThreadSa
+ public:
+     static Ref<MediaStreamAudioSource> create(float sampleRate) { return adoptRef(*new MediaStreamAudioSource { sampleRate }); }
+ 
++#if USE(SUMMIT)
++    using AudioReply = CompletionHandler<void(bool open, Vector<float>&&)>;
++    using RequestAudio = Function<void(AudioReply&&)>;
++    WEBCORE_EXPORT static CaptureSourceOrError createForTab(const CaptureDevice&, MediaDeviceHashSalts&&, PageIdentifier, const MediaConstraints&, RequestAudio&&, CompletionHandler<void()>&&);
++#endif
+     ~MediaStreamAudioSource();
+     WTF_ABSTRACT_THREAD_SAFE_REF_COUNTED_AND_CAN_MAKE_WEAK_PTR_IMPL;
+ 
+@@ -62,12 +67,24 @@ public:
+ private:
+     explicit MediaStreamAudioSource(float sampleRate);
+ 
++#if USE(SUMMIT)
++    struct TabAudioPull;
++    std::unique_ptr<TabAudioPull> m_tab;
++    MediaStreamAudioSource(const CaptureDevice&, MediaDeviceHashSalts&&, PageIdentifier, RequestAudio&&, CompletionHandler<void()>&&);
++    bool isCaptureSource() const final { return !!m_tab; }
++    CaptureDevice::DeviceType deviceType() const final { return m_tab ? CaptureDevice::DeviceType::BrowserTabAudio : CaptureDevice::DeviceType::Unknown; }
++    void startProducingData() final;
++    void stopProducingData() final;
++    void endProducingData() final;
++    void requestTabAudio();
++#else
+     bool isCaptureSource() const final { return false; }
++#endif
+ 
      String m_deviceId;
      RealtimeMediaSourceSettings m_currentSettings;
      std::unique_ptr<PlatformAudioData> m_audioBuffer;
@@ -22426,7 +22693,7 @@ index 4754f37e4dcba8741fbe2af8334bf833fa48012c..dcf04ac56b20d2dd11da4fe180bb34aa
      size_t m_numberOfFrames { 0 };
  #endif
  #if USE(GSTREAMER)
-@@ -75,6 +75,9 @@ private:
+@@ -75,6 +92,9 @@ private:
      GRefPtr<GstCaps> m_caps;
      MediaTime m_baseTime { MediaTime::invalidTime() };
  #endif
@@ -27105,7 +27372,7 @@ index e93453006a316a6e85462bd71aa2b7303836de76..dfe5bcc9cd9730a65f1d9ab48dbe6af5
      "SourcesWPE.txt"
  
 diff --git a/Source/WebCore/Sources.txt b/Source/WebCore/Sources.txt
-index 55e042025a507e699f581c49b547f975c37e132c..b61bb8882f0d11fc0a0770fd5a759b8a20fd48c3 100644
+index 55e042025a507e699f581c49b547f975c37e132c..49ee09b90c7e79451d7354dc13019dc8a3f3bb8f 100644
 --- a/Source/WebCore/Sources.txt
 +++ b/Source/WebCore/Sources.txt
 @@ -384,6 +384,7 @@ Modules/push-api/ServiceWorkerRegistrationPushAPI.cpp
@@ -27148,15 +27415,16 @@ index 55e042025a507e699f581c49b547f975c37e132c..b61bb8882f0d11fc0a0770fd5a759b8a
  contentextensions/URLFilterParser.cpp
  crypto/CryptoAlgorithm.cpp
  crypto/CryptoAlgorithmRegistry.cpp
-@@ -2967,6 +2979,7 @@ platform/mediastream/RealtimeMediaSourceSupportedConstraints.cpp
+@@ -2967,6 +2979,8 @@ platform/mediastream/RealtimeMediaSourceSupportedConstraints.cpp
  platform/mediastream/RealtimeOutgoingAudioSource.cpp
  platform/mediastream/RealtimeOutgoingVideoSource.cpp
  platform/mediastream/RealtimeVideoCaptureSource.cpp
++platform/mediastream/TabAudioOutput.cpp
 +platform/mediastream/TabCaptureVideoSource.cpp
  platform/mediastream/WebRTCProvider.cpp
  platform/mock/DeviceOrientationClientMock.cpp
  platform/mock/GeolocationClientMock.cpp
-@@ -3964,6 +3977,8 @@ WebCoreJSBuiltins.cpp @cost:4
+@@ -3964,6 +3978,8 @@ WebCoreJSBuiltins.cpp @cost:4
  // IDL bindings
  // FIXME: We should probably move these into ${DerivedSources}/bindings/js/ so they get bundled with the custom bindings.
  
@@ -27165,7 +27433,7 @@ index 55e042025a507e699f581c49b547f975c37e132c..b61bb8882f0d11fc0a0770fd5a759b8a
  JSANGLEInstancedArrays.cpp
  JSAacEncoderConfig.cpp
  JSAbortAlgorithm.cpp
-@@ -3971,6 +3986,8 @@ JSAbortController.cpp
+@@ -3971,6 +3987,8 @@ JSAbortController.cpp
  JSAbortSignal.cpp
  JSAbstractRange.cpp
  JSAbstractWorker.cpp
@@ -27174,7 +27442,7 @@ index 55e042025a507e699f581c49b547f975c37e132c..b61bb8882f0d11fc0a0770fd5a759b8a
  JSAddEventListenerOptions.cpp
  JSAddressErrors.cpp
  JSAesCbcCfbParams.cpp
-@@ -4163,6 +4180,7 @@ JSCanvasFontKerning.cpp
+@@ -4163,6 +4181,7 @@ JSCanvasFontKerning.cpp
  JSCanvasFontStretch.cpp
  JSCanvasFontVariantCaps.cpp
  JSCanvasGradient.cpp
@@ -27182,7 +27450,7 @@ index 55e042025a507e699f581c49b547f975c37e132c..b61bb8882f0d11fc0a0770fd5a759b8a
  JSCanvasImageData.cpp
  JSCanvasImageSmoothing.cpp
  JSCanvasLineCap.cpp
-@@ -4241,7 +4259,15 @@ JSCredentialPropertiesOutput.cpp
+@@ -4241,7 +4260,15 @@ JSCredentialPropertiesOutput.cpp
  JSCredentialRequestOptions.cpp
  JSCredentialsContainer.cpp
  JSFederatedCredentialRequestOptions.cpp
@@ -27198,7 +27466,7 @@ index 55e042025a507e699f581c49b547f975c37e132c..b61bb8882f0d11fc0a0770fd5a759b8a
  JSOTPCredentialRequestOptions.cpp
  JSCrypto.cpp
  JSCryptoAesKeyAlgorithm.cpp
-@@ -4996,6 +5022,7 @@ JSQueuingStrategy.cpp
+@@ -4996,6 +5023,7 @@ JSQueuingStrategy.cpp
  JSQueuingStrategySize.cpp
  JSQuotaExceededError.cpp
  JSQuotaExceededErrorOptions.cpp
@@ -27206,7 +27474,7 @@ index 55e042025a507e699f581c49b547f975c37e132c..b61bb8882f0d11fc0a0770fd5a759b8a
  JSRTCAnswerOptions.cpp
  JSRTCCertificate.cpp
  JSRTCConfiguration.cpp
-@@ -5013,6 +5040,7 @@ JSRTCErrorDetailType.cpp
+@@ -5013,6 +5041,7 @@ JSRTCErrorDetailType.cpp
  JSRTCErrorEvent.cpp
  JSRTCIceCandidate.cpp
  JSRTCIceCandidateInit.cpp
@@ -27214,7 +27482,7 @@ index 55e042025a507e699f581c49b547f975c37e132c..b61bb8882f0d11fc0a0770fd5a759b8a
  JSRTCIceCandidateType.cpp
  JSRTCIceComponent.cpp
  JSRTCIceConnectionState.cpp
-@@ -5040,6 +5068,7 @@ JSRTCRtpCodec.cpp
+@@ -5040,6 +5069,7 @@ JSRTCRtpCodec.cpp
  JSRTCRtpCodecParameters.cpp
  JSRTCRtpContributingSource.cpp
  JSRTCRtpEncodingParameters.cpp
@@ -27222,7 +27490,7 @@ index 55e042025a507e699f581c49b547f975c37e132c..b61bb8882f0d11fc0a0770fd5a759b8a
  JSRTCRtpHeaderExtensionParameters.cpp
  JSRTCRtpParameters.cpp
  JSRTCRtpReceiver.cpp
-@@ -5229,6 +5258,9 @@ JSScrollTimelineOptions.cpp
+@@ -5229,6 +5259,9 @@ JSScrollTimelineOptions.cpp
  JSScrollToOptions.cpp
  JSSecurityPolicyViolationEvent.cpp
  JSSecurityPolicyViolationEventDisposition.cpp
@@ -32673,7 +32941,7 @@ index 71c4d2e83215eca0b81064a646378b47c7621572..59a640622fbc62dd9f20c17e10035381
  
  private:
 diff --git a/Source/WebCore/dom/Document.cpp b/Source/WebCore/dom/Document.cpp
-index af0934588d8d655fcba14df9e13b9324e5e5bd90..7a1cad812bd467716cef7425ccbd52844da76919 100644
+index af0934588d8d655fcba14df9e13b9324e5e5bd90..3ebc6e2e542b25d57ee67fdd79ed88bd9d4c85e1 100644
 --- a/Source/WebCore/dom/Document.cpp
 +++ b/Source/WebCore/dom/Document.cpp
 @@ -388,6 +388,7 @@
@@ -33129,18 +33397,19 @@ index af0934588d8d655fcba14df9e13b9324e5e5bd90..7a1cad812bd467716cef7425ccbd5284
  }
  
  void Document::flushDeferredScrollEvents()
-@@ -6597,6 +6835,10 @@ static void updateCaptureSourceToPageMutedState(Document& document, Page& page,
+@@ -6597,6 +6835,11 @@ static void updateCaptureSourceToPageMutedState(Document& document, Page& page,
          source.setMuted(page.mutedState().contains(MediaProducerMutedState::WindowCaptureIsMuted));
          break;
      case CaptureDevice::DeviceType::SystemAudio:
 +#if USE(SUMMIT)
++    case CaptureDevice::DeviceType::BrowserTabAudio:
 +        source.setMuted(page.mutedState().contains(MediaProducerMutedState::SystemAudioCaptureIsMuted));
 +        break;
 +#endif
      case CaptureDevice::DeviceType::Speaker:
      case CaptureDevice::DeviceType::Unknown:
          ASSERT_NOT_REACHED();
-@@ -7985,6 +8227,7 @@ void Document::setBackForwardCacheState(BackForwardCacheState state)
+@@ -7985,6 +8228,7 @@ void Document::setBackForwardCacheState(BackForwardCacheState state)
      if (m_backForwardCacheState == state)
          return;
  
@@ -33148,7 +33417,7 @@ index af0934588d8d655fcba14df9e13b9324e5e5bd90..7a1cad812bd467716cef7425ccbd5284
      m_backForwardCacheState = state;
  
      RefPtr frameView = view();
-@@ -8087,6 +8330,8 @@ void Document::resume(ReasonForSuspension reason)
+@@ -8087,6 +8331,8 @@ void Document::resume(ReasonForSuspension reason)
      if (!m_isSuspended)
          return;
  
@@ -33157,7 +33426,7 @@ index af0934588d8d655fcba14df9e13b9324e5e5bd90..7a1cad812bd467716cef7425ccbd5284
      for (auto element : copyToVectorOf<Ref<Element>>(m_documentSuspensionCallbackElements))
          element->resumeFromDocumentSuspension();
  
-@@ -9418,6 +9663,14 @@ Variant<Document::SkipTransition, Vector<AtomString>> Document::resolveViewTrans
+@@ -9418,6 +9664,14 @@ Variant<Document::SkipTransition, Vector<AtomString>> Document::resolveViewTrans
      if (hidden())
          return SkipTransition { };
  
@@ -33172,7 +33441,7 @@ index af0934588d8d655fcba14df9e13b9324e5e5bd90..7a1cad812bd467716cef7425ccbd5284
      RefPtr rule = protect(styleScope().resolver())->viewTransitionRule();
      if (rule && rule->computedNavigation() == ViewTransitionNavigation::Auto)
          return rule->types();
-@@ -11016,21 +11269,54 @@ void Document::removeIntersectionObserver(IntersectionObserver& observer)
+@@ -11016,21 +11270,54 @@ void Document::removeIntersectionObserver(IntersectionObserver& observer)
  static void updateAndNotifyIntersectionObservers(const Vector<WeakPtr<IntersectionObserver>>& intersectionObservers, const Frame& hostFrame)
  {
      Vector<WeakPtr<IntersectionObserver>> intersectionObserversWithPendingNotifications;
@@ -33227,7 +33496,25 @@ index af0934588d8d655fcba14df9e13b9324e5e5bd90..7a1cad812bd467716cef7425ccbd5284
  }
  
  void Document::updateRemoteIntersectionObservers()
-@@ -11283,6 +11569,19 @@ static bool isSourceMatchingMediaCaptureKind(const RealtimeMediaSource& source,
+@@ -11272,9 +11559,17 @@ static bool isSourceMatchingMediaCaptureKind(const RealtimeMediaSource& source,
+     case MediaProducerMediaCaptureKind::Camera:
+         return source.deviceType() == CaptureDevice::DeviceType::Camera;
+     case MediaProducerMediaCaptureKind::Display: {
++#if USE(SUMMIT)
++        if (source.deviceType() == CaptureDevice::DeviceType::BrowserTabAudio)
++            return true;
++#endif
+         return CaptureDevice::isVideoScreenShare(source.deviceType());
+     }
+     case MediaProducerMediaCaptureKind::SystemAudio:
++#if USE(SUMMIT)
++        if (source.deviceType() == CaptureDevice::DeviceType::BrowserTabAudio)
++            return true;
++#endif
+         return source.deviceType() == CaptureDevice::DeviceType::SystemAudio;
+     case MediaProducerMediaCaptureKind::EveryKind:
+         return true;
+@@ -11283,6 +11578,19 @@ static bool isSourceMatchingMediaCaptureKind(const RealtimeMediaSource& source,
      return false;
  }
  
@@ -33247,7 +33534,7 @@ index af0934588d8d655fcba14df9e13b9324e5e5bd90..7a1cad812bd467716cef7425ccbd5284
  void Document::stopMediaCapture(MediaProducerMediaCaptureKind kind)
  {
      bool didEndCapture = false;
-@@ -12174,6 +12473,16 @@ const Style::ComputedStyle& Document::initialStyle() const
+@@ -12174,6 +12482,16 @@ const Style::ComputedStyle& Document::initialStyle() const
          auto initialComputedFontSize = Style::fontSizeForKeyword(CSSValueID::Medium, false, *this);
          auto initialUsedFontSize = Style::usedFontSizeFromComputedSize(initialComputedFontSize, false, zoomForFontDescription, Style::MinimumFontSizeRule::AbsoluteAndRelative, settingsValues());
          auto allowUserInstalledFonts = settings().shouldAllowUserInstalledFonts() ? AllowUserInstalledFonts::Yes : AllowUserInstalledFonts::No;
@@ -33264,7 +33551,7 @@ index af0934588d8d655fcba14df9e13b9324e5e5bd90..7a1cad812bd467716cef7425ccbd5284
  
          FontCascadeDescription fontDescription;
          fontDescription.setComputedLocale(contentLanguage());
-@@ -12686,6 +12995,16 @@ std::optional<uint64_t> Document::noiseInjectionHashSalt() const
+@@ -12686,6 +13004,16 @@ std::optional<uint64_t> Document::noiseInjectionHashSalt() const
  {
      if (!page() || !noiseInjectionPolicies())
          return std::nullopt;
@@ -33281,7 +33568,7 @@ index af0934588d8d655fcba14df9e13b9324e5e5bd90..7a1cad812bd467716cef7425ccbd5284
      return protect(page())->noiseInjectionHashSaltForDomain(RegistrableDomain { m_url });
  }
  
-@@ -12819,6 +13138,16 @@ RefPtr<ViewTransition> Document::startViewTransition(StartViewTransitionCallback
+@@ -12819,6 +13147,16 @@ RefPtr<ViewTransition> Document::startViewTransition(StartViewTransitionCallback
          return viewTransition;
      }
  
@@ -33298,7 +33585,7 @@ index af0934588d8d655fcba14df9e13b9324e5e5bd90..7a1cad812bd467716cef7425ccbd5284
      if (RefPtr activeViewTransition = m_activeViewTransition)
          activeViewTransition->skipViewTransition(Exception { ExceptionCode::AbortError, "Old view transition aborted by new view transition."_s });
  
-@@ -12843,7 +13172,7 @@ void Document::performPendingViewTransitions()
+@@ -12843,7 +13181,7 @@ void Document::performPendingViewTransitions()
      else if (activeViewTransition->phase() == ViewTransitionPhase::Animating)
          activeViewTransition->handleTransitionFrame();
  
@@ -33307,7 +33594,7 @@ index af0934588d8d655fcba14df9e13b9324e5e5bd90..7a1cad812bd467716cef7425ccbd5284
          scheduleRenderingUpdate(RenderingUpdateStep::PerformPendingViewTransitions);
  }
  
-@@ -13027,7 +13356,10 @@ void Document::updateCachedSetInnerHTML(const String& sourceString, ContainerNod
+@@ -13027,7 +13365,10 @@ void Document::updateCachedSetInnerHTML(const String& sourceString, ContainerNod
  {
      auto& cache = cachedSetInnerHTML();
  
@@ -35526,10 +35813,55 @@ index a089d29e2ff12ffb2330451fe2f9300bf478a166..3e2a5e9a09bf30bde1cb91dac91e9e8b
  }
  
 diff --git a/Source/WebCore/html/HTMLMediaElement.cpp b/Source/WebCore/html/HTMLMediaElement.cpp
-index b196ede809b792f8e969ac07d92e782223e2ddf8..1410f84c495efc60f754c5391137c318c784a274 100644
+index b196ede809b792f8e969ac07d92e782223e2ddf8..e6e22f0a6067b666e0cbcbdf96c790203ba75b81 100644
 --- a/Source/WebCore/html/HTMLMediaElement.cpp
 +++ b/Source/WebCore/html/HTMLMediaElement.cpp
-@@ -1597,6 +1597,24 @@ HTMLMediaElement::NetworkState HTMLMediaElement::networkState() const
+@@ -26,6 +26,9 @@
+ 
+ #include "config.h"
+ #include "HTMLMediaElement.h"
++#if USE(SUMMIT) && ENABLE(MEDIA_STREAM)
++#include "TabAudioOutput.h"
++#endif
+ 
+ #if ENABLE(VIDEO)
+ 
+@@ -794,8 +797,23 @@ void HTMLMediaElement::initializeMediaSession()
+     mediaSession->clientWillBeginAutoplaying();
+ }
+ 
++#if USE(SUMMIT) && ENABLE(MEDIA_STREAM)
++RefPtr<TabAudioEndpoint> HTMLMediaElement::mediaPlayerTabAudioEndpoint()
++{
++    if (!m_tabAudioEndpoint) {
++        m_tabAudioEndpoint = TabAudioEndpoint::create();
++        m_tabAudioEndpoint->setPage(document().page());
++    }
++    return m_tabAudioEndpoint;
++}
++#endif
++
+ HTMLMediaElement::~HTMLMediaElement()
+ {
++#if USE(SUMMIT) && ENABLE(MEDIA_STREAM)
++    if (m_tabAudioEndpoint)
++        m_tabAudioEndpoint->setPage(nullptr);
++#endif
+     HTMLMEDIAELEMENT_RELEASE_LOG(Destructor);
+ 
+     if (m_seekRequest->hasCallback())
+@@ -996,6 +1014,10 @@ void HTMLMediaElement::unregisterWithDocument(Document& document)
+ 
+ void HTMLMediaElement::didMoveToNewDocument(Document& oldDocument, Document& newDocument)
+ {
++#if USE(SUMMIT) && ENABLE(MEDIA_STREAM)
++    if (m_tabAudioEndpoint)
++        m_tabAudioEndpoint->setPage(newDocument.page());
++#endif
+     ActiveDOMObject::didMoveToNewDocument(newDocument);
+     HTMLMEDIAELEMENT_RELEASE_LOG(DidMoveToNewDocument);
+ 
+@@ -1597,6 +1619,24 @@ HTMLMediaElement::NetworkState HTMLMediaElement::networkState() const
  
  String HTMLMediaElement::canPlayType(const String& mimeType) const
  {
@@ -35554,7 +35886,7 @@ index b196ede809b792f8e969ac07d92e782223e2ddf8..1410f84c495efc60f754c5391137c318
      MediaEngineSupportParameters parameters {
          .type = ContentType(mimeType),
          .supportsLimitedMatroska = limitedMatroskaSupportEnabled(),
-@@ -3822,7 +3840,15 @@ void HTMLMediaElement::mediaPlayerInitializationDataEncountered(const String& in
+@@ -3822,7 +3862,15 @@ void HTMLMediaElement::mediaPlayerInitializationDataEncountered(const String& in
      // 4. If the media data is CORS-same-origin and not mixed content, run the following steps:
      //   4.1. Let initDataType be the string representing the Initialization Data Type of the Initialization Data.
      //   4.2. Let initData be the Initialization Data.
@@ -35571,7 +35903,7 @@ index b196ede809b792f8e969ac07d92e782223e2ddf8..1410f84c495efc60f754c5391137c318
  
      // 5. Queue a task to create an event named encrypted that does not bubble and is not cancellable using the
      //    MediaEncryptedEvent interface with its type attribute set to encrypted and its isTrusted attribute
-@@ -3832,7 +3858,7 @@ void HTMLMediaElement::mediaPlayerInitializationDataEncountered(const String& in
+@@ -3832,7 +3880,7 @@ void HTMLMediaElement::mediaPlayerInitializationDataEncountered(const String& in
      //      initData = initData
      auto initializer = MediaEncryptedEvent::Init {
          { false, false, false },
@@ -35580,7 +35912,7 @@ index b196ede809b792f8e969ac07d92e782223e2ddf8..1410f84c495efc60f754c5391137c318
          WTF::move(initData)
      };
      scheduleEvent(MediaEncryptedEvent::create(eventNames().encryptedEvent, WTF::move(initializer), Event::IsTrusted::Yes));
-@@ -6450,7 +6476,7 @@ void HTMLMediaElement::handlePlaybackPositionChanged()
+@@ -6450,7 +6498,7 @@ void HTMLMediaElement::handlePlaybackPositionChanged()
      bool canReachEnd = true;
  #if ENABLE(MEDIA_SOURCE)
      if (m_mediaSource)
@@ -35589,7 +35921,7 @@ index b196ede809b792f8e969ac07d92e782223e2ddf8..1410f84c495efc60f754c5391137c318
  #endif
  
      // When the current playback position reaches the end of the media resource then the user agent must follow these steps:
-@@ -6946,8 +6972,17 @@ bool HTMLMediaElement::endedPlayback() const
+@@ -6946,8 +6994,17 @@ bool HTMLMediaElement::endedPlayback() const
      // of playback is forwards, Either the media element does not have a loop attribute specified,
      // or the media element has a current media controller.
      MediaTime now = currentMediaTime();
@@ -35608,7 +35940,7 @@ index b196ede809b792f8e969ac07d92e782223e2ddf8..1410f84c495efc60f754c5391137c318
  
      // or the current playback position is the earliest possible position and the direction
      // of playback is backwards
-@@ -9166,7 +9201,7 @@ static inline bool isRemoteMediaStreamVideoTrack(const Ref<MediaStreamTrack>& it
+@@ -9166,7 +9223,7 @@ static inline bool isRemoteMediaStreamVideoTrack(const Ref<MediaStreamTrack>& it
  
  HTMLMediaElement::SleepType HTMLMediaElement::shouldDisableSleep() const
  {
@@ -35617,6 +35949,21 @@ index b196ede809b792f8e969ac07d92e782223e2ddf8..1410f84c495efc60f754c5391137c318
      return SleepType::None;
  #endif
      if (m_sentEndEvent)
+diff --git a/Source/WebCore/html/HTMLMediaElement.h b/Source/WebCore/html/HTMLMediaElement.h
+index c9a5cb03c346b50c3d874ee2f2b97d6a6c676c42..9ff06bb572fcfe08a4133402b85e685a7c405b6e 100644
+--- a/Source/WebCore/html/HTMLMediaElement.h
++++ b/Source/WebCore/html/HTMLMediaElement.h
+@@ -991,6 +991,10 @@ private:
+     FloatSize mediaPlayerVideoLayerSize() const final { return videoLayerSize(); }
+     void mediaPlayerVideoLayerSizeDidChange(const FloatSize& size) final { m_videoLayerSize = size; }
+ 
++#if USE(SUMMIT) && ENABLE(MEDIA_STREAM)
++    RefPtr<TabAudioEndpoint> mediaPlayerTabAudioEndpoint() final;
++    RefPtr<TabAudioEndpoint> m_tabAudioEndpoint;
++#endif
+     MediaPlayerClientIdentifier mediaPlayerClientIdentifier() const final { return identifier(); }
+     SoundStageSize mediaPlayerSoundStageSize() const final { return soundStageSize(); }
+ 
 diff --git a/Source/WebCore/html/HTMLMediaElement.idl b/Source/WebCore/html/HTMLMediaElement.idl
 index d0bcc5f943d0f8e8f8cf9183a065f15861606b0e..bb086c6541804231f937524e32e59e1f03e9ca86 100644
 --- a/Source/WebCore/html/HTMLMediaElement.idl
@@ -47975,6 +48322,148 @@ index 08a4f6c8141b5c4c9376eb37ed48dea73992d0a5..a47c014c15935e96d436552fc855a79e
  RefPtr<PlatformRawAudioData> PlatformRawAudioData::create(Ref<SharedBuffer>&&, AudioSampleFormat, float, int64_t, size_t, size_t)
  {
      notImplemented();
+diff --git a/Source/WebCore/platform/audio/gstreamer/AudioSourceProviderGStreamer.cpp b/Source/WebCore/platform/audio/gstreamer/AudioSourceProviderGStreamer.cpp
+index 15ed0a59efbc4df9bfbe8b898b9e6e7c5895b98b..05b07c577279466ffa20706137c242cc70556f81 100644
+--- a/Source/WebCore/platform/audio/gstreamer/AudioSourceProviderGStreamer.cpp
++++ b/Source/WebCore/platform/audio/gstreamer/AudioSourceProviderGStreamer.cpp
+@@ -21,6 +21,9 @@
+ 
+ #if ENABLE(WEB_AUDIO) && ENABLE(VIDEO) && USE(GSTREAMER)
+ 
++#if USE(SUMMIT) && ENABLE(MEDIA_STREAM)
++#include "TabAudioOutput.h"
++#endif
+ #include "AudioBus.h"
+ #include "AudioSourceProviderClient.h"
+ #include "GStreamerCommon.h"
+@@ -209,6 +212,80 @@ AudioSourceProviderGStreamer::~AudioSourceProviderGStreamer()
+     ASP_DEBUG("Disposing DONE");
+ }
+ 
++#if USE(SUMMIT) && ENABLE(MEDIA_STREAM)
++void AudioSourceProviderGStreamer::setTabAudioEndpoint(RefPtr<TabAudioEndpoint>&& endpoint)
++{
++    m_tabAudioEndpoint = WTF::move(endpoint);
++}
++
++struct TabAudioSinkProbe {
++    Ref<TabAudioEndpoint> endpoint;
++    TabAudioEndpoint::Writer writer;
++};
++
++// The playback branch carries the element's rendered gain and is muted when
++// a MediaElementAudioSourceNode routes the signal through Web Audio instead.
++static GstPadProbeReturn captureTabAudioBuffer(GstPad* pad, GstPadProbeInfo* probe, gpointer data)
++{
++    auto& state = *static_cast<TabAudioSinkProbe*>(data);
++    if (!state.endpoint->isCapturing())
++        return GST_PAD_PROBE_OK;
++    auto* buffer = GST_PAD_PROBE_INFO_BUFFER(probe);
++    if (!buffer || GST_BUFFER_FLAG_IS_SET(buffer, GST_BUFFER_FLAG_GAP))
++        return GST_PAD_PROBE_OK;
++    GRefPtr caps = adoptGRef(gst_pad_get_current_caps(pad));
++    GstAudioInfo info;
++    if (!caps || !gst_audio_info_from_caps(&info, caps.get()) || !info.finfo->unpack_func
++        || info.layout != GST_AUDIO_LAYOUT_INTERLEAVED || info.bpf <= 0 || info.channels <= 0)
++        return GST_PAD_PROBE_OK;
++
++    // Retain the buffer's timestamps and duration so the sink still clocks playback.
++    buffer = gst_buffer_make_writable(buffer);
++    GST_PAD_PROBE_INFO_DATA(probe) = buffer;
++    if (!buffer)
++        return GST_PAD_PROBE_DROP;
++    GstMappedBuffer mapped(buffer, GST_MAP_READWRITE);
++    if (!mapped || mapped.size() / info.bpf > std::numeric_limits<unsigned>::max())
++        return GST_PAD_PROBE_OK;
++    auto width = GST_AUDIO_FORMAT_INFO_WIDTH(info.finfo) / 8;
++    if (!width || info.bpf / info.channels < width || !(info.finfo->unpack_format == GST_AUDIO_FORMAT_S32 || info.finfo->unpack_format == GST_AUDIO_FORMAT_F64))
++        return GST_PAD_PROBE_OK;
++    auto read = [&](const uint8_t* sample) -> float {
++        if (info.finfo->unpack_format == GST_AUDIO_FORMAT_S32) {
++            int32_t value;
++            info.finfo->unpack_func(info.finfo, GST_AUDIO_PACK_FLAG_NONE, &value, sample, 1);
++            return value / 2147483648.f;
++        }
++        double value;
++        info.finfo->unpack_func(info.finfo, GST_AUDIO_PACK_FLAG_NONE, &value, sample, 1);
++        return static_cast<float>(value);
++    };
++    if (state.endpoint->render(state.writer, static_cast<unsigned>(mapped.size() / info.bpf), info.rate, [&](unsigned frame) {
++        auto* samples = mapped.data() + static_cast<size_t>(frame) * info.bpf;
++        float left = read(samples);
++        float right = info.channels == 1 ? left : read(samples + width);
++        if (info.channels > 2) {
++            for (int channel = 2; channel < info.channels; ++channel) {
++                auto value = .70710678f * read(samples + channel * width);
++                switch (info.position[channel]) {
++                case GST_AUDIO_CHANNEL_POSITION_FRONT_CENTER: left += value; right += value; break;
++                case GST_AUDIO_CHANNEL_POSITION_REAR_LEFT:
++                case GST_AUDIO_CHANNEL_POSITION_SIDE_LEFT: left += value; break;
++                case GST_AUDIO_CHANNEL_POSITION_REAR_RIGHT:
++                case GST_AUDIO_CHANNEL_POSITION_SIDE_RIGHT: right += value; break;
++                default: break;
++                }
++            }
++        }
++        return std::array { left, right };
++    })) {
++        gst_audio_format_info_fill_silence(info.finfo, mapped.data(), mapped.size());
++        GST_BUFFER_FLAG_SET(buffer, GST_BUFFER_FLAG_GAP);
++    }
++    return GST_PAD_PROBE_OK;
++}
++#endif
++
+ void AudioSourceProviderGStreamer::configureAudioBin(GstElement* audioBin, GstElement* audioSink)
+ {
+     m_audioSinkBin = audioBin;
+@@ -237,6 +314,13 @@ void AudioSourceProviderGStreamer::configureAudioBin(GstElement* audioBin, GstEl
+     gst_element_link_pads_full(volumeElement, "src", audioConvert2, "sink", GST_PAD_LINK_CHECK_NOTHING);
+     gst_element_link_pads_full(audioConvert2, "src", audioResample2, "sink", GST_PAD_LINK_CHECK_NOTHING);
+     gst_element_link_pads_full(audioResample2, "src", audioSink, "sink", GST_PAD_LINK_CHECK_NOTHING);
++#if USE(SUMMIT) && ENABLE(MEDIA_STREAM)
++    if (m_tabAudioEndpoint) {
++        GRefPtr pad = adoptGRef(gst_element_get_static_pad(volumeElement, "src"));
++        gst_pad_add_probe(pad.get(), GST_PAD_PROBE_TYPE_BUFFER, captureTabAudioBuffer,
++            new TabAudioSinkProbe { *m_tabAudioEndpoint, { } }, [](gpointer data) { delete static_cast<TabAudioSinkProbe*>(data); });
++    }
++#endif
+ }
+ 
+ void AudioSourceProviderGStreamer::provideInput(AudioBus& bus, size_t framesToProcess)
+diff --git a/Source/WebCore/platform/audio/gstreamer/AudioSourceProviderGStreamer.h b/Source/WebCore/platform/audio/gstreamer/AudioSourceProviderGStreamer.h
+index a4fcdf3028edf9e92b02d75038e2b6b504c5e210..9c8bdcbd3e79cb2f2f24ba439597a65f908c8e10 100644
+--- a/Source/WebCore/platform/audio/gstreamer/AudioSourceProviderGStreamer.h
++++ b/Source/WebCore/platform/audio/gstreamer/AudioSourceProviderGStreamer.h
+@@ -41,6 +41,8 @@ typedef struct _GstAppSink GstAppSink;
+ 
+ namespace WebCore {
+ 
++class TabAudioEndpoint;
++
+ class AudioSourceProviderGStreamer final : public WebAudioSourceProvider {
+ public:
+     static Ref<AudioSourceProviderGStreamer> create()
+@@ -56,6 +58,9 @@ public:
+     AudioSourceProviderGStreamer(MediaStreamTrackPrivate&);
+ #endif
+ 
++#if USE(SUMMIT) && ENABLE(MEDIA_STREAM)
++    void setTabAudioEndpoint(RefPtr<TabAudioEndpoint>&&);
++#endif
+     void configureAudioBin(GstElement* audioBin, GstElement* audioSink);
+ 
+     void provideInput(AudioBus&, size_t framesToProcess) override;
+@@ -88,6 +93,9 @@ private:
+     };
+     const Ref<MainThreadNotifier<MainThreadNotification>> m_notifier;
+     GRefPtr<GstElement> m_audioSinkBin;
++#if USE(SUMMIT) && ENABLE(MEDIA_STREAM)
++    RefPtr<TabAudioEndpoint> m_tabAudioEndpoint;
++#endif
+     WeakPtr<AudioSourceProviderClient> m_client;
+     int m_deinterleaveSourcePads { 0 };
+     int m_deinterleaveConfiguredSourcePads { 0 };
 diff --git a/Source/WebCore/platform/audio/gstreamer/GStreamerAudioData.h b/Source/WebCore/platform/audio/gstreamer/GStreamerAudioData.h
 index ab90df69b92400659d5120505fcfdd5067b00d37..8fb3b13050ce363f270a66fc2ad3ff4f5b80178a 100644
 --- a/Source/WebCore/platform/audio/gstreamer/GStreamerAudioData.h
@@ -53062,10 +53551,20 @@ index 417368990b9e0e77844a3a8514e0683009a654c1..9a685b1cf5955570cf755384479bf217
      Ref<JSON::Object> toJSONObject() const;
  
 diff --git a/Source/WebCore/platform/graphics/MediaPlayer.cpp b/Source/WebCore/platform/graphics/MediaPlayer.cpp
-index fee563c2d3bdd4a362cb59f921243ed04e0672c8..14b2af98f0b00fc955a3a65d9589dcc72d45aeca 100644
+index fee563c2d3bdd4a362cb59f921243ed04e0672c8..2047b93f5ce6b1f9feb0f324126fe264aac8323f 100644
 --- a/Source/WebCore/platform/graphics/MediaPlayer.cpp
 +++ b/Source/WebCore/platform/graphics/MediaPlayer.cpp
-@@ -112,6 +112,20 @@
+@@ -25,6 +25,9 @@
+ 
+ #include "config.h"
+ #include "MediaPlayer.h"
++#if USE(SUMMIT) && ENABLE(MEDIA_STREAM)
++#include "TabAudioOutput.h"
++#endif
+ 
+ #include <wtf/text/TextStream.h>
+ 
+@@ -112,6 +115,20 @@
  
  #endif // PLATFORM(COCOA)
  
@@ -53086,7 +53585,27 @@ index fee563c2d3bdd4a362cb59f921243ed04e0672c8..14b2af98f0b00fc955a3a65d9589dcc7
  #if USE(EXTERNAL_HOLEPUNCH)
  #include "MediaPlayerPrivateHolePunch.h"
  #endif
-@@ -351,6 +365,16 @@ static void buildMediaEnginesVector() WTF_REQUIRES_LOCK(mediaEngineVectorLock)
+@@ -122,6 +139,19 @@
+ 
+ namespace WebCore {
+ 
++#if USE(SUMMIT) && ENABLE(MEDIA_STREAM)
++RefPtr<TabAudioEndpoint> MediaPlayer::tabAudioEndpoint() const
++{
++    RefPtr client = m_client.get();
++    return client ? client->mediaPlayerTabAudioEndpoint() : nullptr;
++}
++
++RefPtr<TabAudioEndpoint> MediaPlayerClient::mediaPlayerTabAudioEndpoint()
++{
++    return nullptr;
++}
++#endif
++
+ WTF_MAKE_TZONE_ALLOCATED_IMPL(MediaPlayer);
+ WTF_MAKE_TZONE_ALLOCATED_IMPL(MediaPlayerFactory);
+ 
+@@ -351,6 +381,16 @@ static void buildMediaEnginesVector() WTF_REQUIRES_LOCK(mediaEngineVectorLock)
      }
  #endif
  
@@ -53103,7 +53622,7 @@ index fee563c2d3bdd4a362cb59f921243ed04e0672c8..14b2af98f0b00fc955a3a65d9589dcc7
  #if USE(MEDIA_FOUNDATION)
      MediaPlayerPrivateMediaFoundation::registerMediaEngine(addMediaEngine);
  #endif
-@@ -1836,8 +1860,9 @@ bool MediaPlayer::isGStreamerHolePunchingEnabled()
+@@ -1836,8 +1876,9 @@ bool MediaPlayer::isGStreamerHolePunchingEnabled()
  {
      return protect(client())->isGStreamerHolePunchingEnabled();
  }
@@ -53114,7 +53633,7 @@ index fee563c2d3bdd4a362cb59f921243ed04e0672c8..14b2af98f0b00fc955a3a65d9589dcc7
  void MediaPlayer::setPlatformLayerBufferProxy(Ref<CoordinatedPlatformLayerBufferProxy>&& proxy)
  {
      if (m_private)
-@@ -1849,7 +1874,6 @@ RefPtr<CoordinatedPlatformLayerBufferProxy> MediaPlayer::platformLayerBufferProx
+@@ -1849,7 +1890,6 @@ RefPtr<CoordinatedPlatformLayerBufferProxy> MediaPlayer::platformLayerBufferProx
      return m_private ? protect(m_private)->platformLayerBufferProxy() : nullptr;
  }
  #endif
@@ -53123,10 +53642,18 @@ index fee563c2d3bdd4a362cb59f921243ed04e0672c8..14b2af98f0b00fc955a3a65d9589dcc7
  String MediaPlayer::languageOfPrimaryAudioTrack() const
  {
 diff --git a/Source/WebCore/platform/graphics/MediaPlayer.h b/Source/WebCore/platform/graphics/MediaPlayer.h
-index c176462db0c2475fb90b5789a22fcfc74e23c71a..b095405cec842f78a602bc3e259674dbc6e29b6e 100644
+index c176462db0c2475fb90b5789a22fcfc74e23c71a..b127b31f273cbcf7e81fa0ff1cfabae969cc3029 100644
 --- a/Source/WebCore/platform/graphics/MediaPlayer.h
 +++ b/Source/WebCore/platform/graphics/MediaPlayer.h
-@@ -109,7 +109,7 @@ class TextTrackRepresentation;
+@@ -94,6 +94,7 @@ class LegacyCDMSession;
+ class LegacyCDMSessionClient;
+ class MediaPlaybackTarget;
+ class MediaPlayer;
++class TabAudioEndpoint;
+ class MediaPlayerFactory;
+ class MediaPlayerPrivateInterface;
+ class MediaSourcePrivateClient;
+@@ -109,7 +110,7 @@ class TextTrackRepresentation;
  class VideoFrame;
  class VideoTrackPrivate;
  
@@ -53135,7 +53662,7 @@ index c176462db0c2475fb90b5789a22fcfc74e23c71a..b095405cec842f78a602bc3e259674db
  class CoordinatedPlatformLayerBufferProxy;
  #endif
  
-@@ -173,6 +173,9 @@ enum class MediaPlayerType {
+@@ -173,6 +174,9 @@ enum class MediaPlayerType {
      CocoaWebM,
      GStreamer,
      GStreamerMSE,
@@ -53145,7 +53672,17 @@ index c176462db0c2475fb90b5789a22fcfc74e23c71a..b095405cec842f78a602bc3e259674db
      HolePunch,
      WirelessPlayback,
      Remote
-@@ -680,10 +683,10 @@ public:
+@@ -349,6 +353,9 @@ public:
+ 
+     virtual PlatformVideoTarget mediaPlayerVideoTarget() const { return nullptr; }
+ 
++#if USE(SUMMIT) && ENABLE(MEDIA_STREAM)
++    virtual RefPtr<TabAudioEndpoint> mediaPlayerTabAudioEndpoint();
++#endif
+     virtual MediaPlayerClientIdentifier mediaPlayerClientIdentifier() const = 0;
+ 
+     virtual MediaPlayerSoundStageSize mediaPlayerSoundStageSize() const { return MediaPlayerSoundStageSize::Auto; }
+@@ -680,10 +687,10 @@ public:
  #if USE(GSTREAMER)
      void simulateAudioInterruption();
      bool isGStreamerHolePunchingEnabled();
@@ -53158,6 +53695,16 @@ index c176462db0c2475fb90b5789a22fcfc74e23c71a..b095405cec842f78a602bc3e259674db
  #endif
  
      String languageOfPrimaryAudioTrack() const;
+@@ -761,6 +768,9 @@ public:
+     PlatformDynamicRangeLimit platformDynamicRangeLimit() const { return m_platformDynamicRangeLimit; }
+     void setPlatformDynamicRangeLimit(PlatformDynamicRangeLimit);
+ 
++#if USE(SUMMIT) && ENABLE(MEDIA_STREAM)
++    RefPtr<TabAudioEndpoint> tabAudioEndpoint() const;
++#endif
+     String audioOutputDeviceId() const;
+     String audioOutputDeviceIdOverride() const;
+     void audioOutputDeviceChanged();
 diff --git a/Source/WebCore/platform/graphics/MediaPlayerEnums.h b/Source/WebCore/platform/graphics/MediaPlayerEnums.h
 index cb94b1e01f31c7e5c0ab88b6a32deccac52c9c5f..a1de7e949aa967d918144ba6e08bb37ea45fab32 100644
 --- a/Source/WebCore/platform/graphics/MediaPlayerEnums.h
@@ -61382,10 +61929,20 @@ index d4763f18ecfcb1aaa2818603a9ed1b429e1a39c9..5d251d1b5ec76d27fe8eb16afbc28b19
  
  RefPtr<Icon> Icon::createIconForFiles(const Vector<String>&)
 diff --git a/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp b/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp
-index cc63fecd36798b1c47283c25cfbc38d3dfcb0969..303d2e96dc76d536ab4e3573d44a12e040203267 100644
+index cc63fecd36798b1c47283c25cfbc38d3dfcb0969..b875841b98f6af04701d74ca5437a275e8b68374 100644
 --- a/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp
 +++ b/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp
-@@ -483,6 +483,14 @@ void MediaPlayerPrivateGStreamer::play()
+@@ -25,6 +25,9 @@
+ 
+ #include "config.h"
+ #include "MediaPlayerPrivateGStreamer.h"
++#if USE(SUMMIT) && ENABLE(MEDIA_STREAM)
++#include "TabAudioOutput.h"
++#endif
+ #include "TrackPrivateBaseGStreamer.h"
+ #include <optional>
+ 
+@@ -483,6 +486,14 @@ void MediaPlayerPrivateGStreamer::play()
      GST_DEBUG_OBJECT(pipeline(), "Processing playback request");
      if (isMediaStreamPlayer()) {
          m_pausedTime.reset();
@@ -61400,7 +61957,7 @@ index cc63fecd36798b1c47283c25cfbc38d3dfcb0969..303d2e96dc76d536ab4e3573d44a12e0
          if (m_startTime.isInvalid())
              m_startTime = MediaTime::createWithDouble(MonotonicTime::now().secondsSinceEpoch().value());
      }
-@@ -857,6 +865,10 @@ MediaTime MediaPlayerPrivateGStreamer::currentTime() const
+@@ -857,6 +868,10 @@ MediaTime MediaPlayerPrivateGStreamer::currentTime() const
      if (isMediaStreamPlayer()) {
          if (m_pausedTime)
              return *m_pausedTime;
@@ -61411,7 +61968,17 @@ index cc63fecd36798b1c47283c25cfbc38d3dfcb0969..303d2e96dc76d536ab4e3573d44a12e0
  
          return MediaTime::createWithDouble(MonotonicTime::now().secondsSinceEpoch().value()) - m_startTime;
      }
-@@ -2386,6 +2398,12 @@ void MediaPlayerPrivateGStreamer::handleMessage(GstMessage* message)
+@@ -1675,6 +1690,9 @@ GstElement* MediaPlayerPrivateGStreamer::createAudioSink()
+ #if ENABLE(WEB_AUDIO)
+     GstElement* audioSinkBin = gst_bin_new("audio-sink");
+     ensureAudioSourceProvider();
++#if USE(SUMMIT) && ENABLE(MEDIA_STREAM)
++    m_audioSourceProvider->setTabAudioEndpoint(player->tabAudioEndpoint());
++#endif
+     m_audioSourceProvider->configureAudioBin(audioSinkBin, audioSink);
+     return audioSinkBin;
+ #else
+@@ -2386,6 +2404,12 @@ void MediaPlayerPrivateGStreamer::handleMessage(GstMessage* message)
          if (!messageSourceIsPlaybin || m_isDelayingLoad)
              break;
  
@@ -61424,7 +61991,7 @@ index cc63fecd36798b1c47283c25cfbc38d3dfcb0969..303d2e96dc76d536ab4e3573d44a12e0
          GST_DEBUG_OBJECT(pipeline(), "Changed state from %s to %s", gst_state_get_name(currentState), gst_state_get_name(newState));
  
          if (!m_isLegacyPlaybin && currentState == GST_STATE_PAUSED && newState == GST_STATE_PLAYING)
-@@ -2491,6 +2509,9 @@ void MediaPlayerPrivateGStreamer::handleMessage(GstMessage* message)
+@@ -2491,6 +2515,9 @@ void MediaPlayerPrivateGStreamer::handleMessage(GstMessage* message)
          } else if (gst_structure_has_name(structure, "GstCacheDownloadComplete")) {
              GST_INFO_OBJECT(pipeline(), "Stream is fully downloaded, stopping monitoring downloading progress.");
              m_fillTimer.stop();
@@ -61434,7 +62001,7 @@ index cc63fecd36798b1c47283c25cfbc38d3dfcb0969..303d2e96dc76d536ab4e3573d44a12e0
              m_bufferingPercentage = 100;
              updateStates();
          } else if (gst_structure_has_name(structure, "webkit-web-src-has-eos")) {
-@@ -2585,6 +2606,18 @@ void MediaPlayerPrivateGStreamer::updateBufferingStatus(GstBufferingMode mode, d
+@@ -2585,6 +2612,18 @@ void MediaPlayerPrivateGStreamer::updateBufferingStatus(GstBufferingMode mode, d
      m_wasBuffering = m_isBuffering;
      m_previousBufferingPercentage = m_bufferingPercentage;
  
@@ -61453,7 +62020,7 @@ index cc63fecd36798b1c47283c25cfbc38d3dfcb0969..303d2e96dc76d536ab4e3573d44a12e0
  #ifndef GST_DISABLE_GST_DEBUG
      auto modeString = GMallocString::unsafeAdoptFromUTF8(g_enum_to_string(GST_TYPE_BUFFERING_MODE, mode));
      GST_DEBUG_OBJECT(pipeline(), "[Buffering] mode: %s, status: %f%%", modeString.utf8(), percentage);
-@@ -2814,6 +2847,26 @@ void MediaPlayerPrivateGStreamer::configureUriDecodebin2(GstElement* element)
+@@ -2814,6 +2853,26 @@ void MediaPlayerPrivateGStreamer::configureUriDecodebin2(GstElement* element)
          return TRUE;
      }), this);
  
@@ -61480,7 +62047,7 @@ index cc63fecd36798b1c47283c25cfbc38d3dfcb0969..303d2e96dc76d536ab4e3573d44a12e0
  #if ENABLE(ENCRYPTED_MEDIA) && ENABLE(THUNDER)
      if (CDMFactoryThunder::singleton().supportedKeySystems().isEmpty())
          return;
-@@ -3109,6 +3162,17 @@ void MediaPlayerPrivateGStreamer::updateStates()
+@@ -3109,6 +3168,17 @@ void MediaPlayerPrivateGStreamer::updateStates()
              } else if (m_didDownloadFinish || isLooping) {
                  m_readyState = MediaPlayer::ReadyState::HaveEnoughData;
                  m_networkState = MediaPlayer::NetworkState::Loaded;
@@ -61498,7 +62065,7 @@ index cc63fecd36798b1c47283c25cfbc38d3dfcb0969..303d2e96dc76d536ab4e3573d44a12e0
              } else if (!isMediaStreamPlayer() && !m_isLegacyPlaybin && m_readyState < MediaPlayer::ReadyState::HaveFutureData) {
                  // playbin3 download buffering support is not as flexible as in playbin2, so we
                  // need to manually dispatch ready/network state changes sequentially here.
-@@ -3138,8 +3202,17 @@ void MediaPlayerPrivateGStreamer::updateStates()
+@@ -3138,8 +3208,17 @@ void MediaPlayerPrivateGStreamer::updateStates()
                  m_areVolumeAndMuteInitialized = true;
              }
  
@@ -61517,7 +62084,7 @@ index cc63fecd36798b1c47283c25cfbc38d3dfcb0969..303d2e96dc76d536ab4e3573d44a12e0
                  m_playbackRatePausedState = PlaybackRatePausedState::Playing;
                  GST_INFO_OBJECT(pipeline(), "[Buffering] Restarting playback (because of buffering or resuming from zero playback rate)");
                  changePipelineState(GST_STATE_PLAYING);
-@@ -3568,7 +3641,18 @@ void MediaPlayerPrivateGStreamer::updateDownloadBufferingFlag()
+@@ -3568,7 +3647,18 @@ void MediaPlayerPrivateGStreamer::updateDownloadBufferingFlag()
      };
  
      RefPtr player = m_player.get();
@@ -61536,7 +62103,7 @@ index cc63fecd36798b1c47283c25cfbc38d3dfcb0969..303d2e96dc76d536ab4e3573d44a12e0
          // See also: https://gitlab.freedesktop.org/gstreamer/gstreamer/-/issues/3129
          GST_DEBUG_OBJECT(pipeline(), "Media is looping. Disabling deadlock-prone on-disk buffering");
          disableDownloading();
-@@ -3634,8 +3718,17 @@ void MediaPlayerPrivateGStreamer::setPlaybackFlags(bool isMediaStream)
+@@ -3634,8 +3724,17 @@ void MediaPlayerPrivateGStreamer::setPlaybackFlags(bool isMediaStream)
      hasNativeAudio &= additionalFlags;
  
      if (!m_isUsingFallbackVideoSink) {
@@ -61554,7 +62121,7 @@ index cc63fecd36798b1c47283c25cfbc38d3dfcb0969..303d2e96dc76d536ab4e3573d44a12e0
          hasSoftwareColorBalance = 0;
          hasDeinterlace = 0;
      }
-@@ -4348,6 +4441,28 @@ void MediaPlayerPrivateGStreamer::setViewportVisibility(ViewportVisibility visib
+@@ -4348,6 +4447,28 @@ void MediaPlayerPrivateGStreamer::setViewportVisibility(ViewportVisibility visib
      managePlayerSuspend();
  }
  
@@ -61583,7 +62150,7 @@ index cc63fecd36798b1c47283c25cfbc38d3dfcb0969..303d2e96dc76d536ab4e3573d44a12e0
  void MediaPlayerPrivateGStreamer::managePlayerSuspend()
  {
      if (!m_pipeline || isMediaStreamPlayer())
-@@ -4365,6 +4480,9 @@ void MediaPlayerPrivateGStreamer::managePlayerSuspend()
+@@ -4365,6 +4486,9 @@ void MediaPlayerPrivateGStreamer::managePlayerSuspend()
  
      bool muted = isMuted();
      bool shouldBeSuspended = (player && player->isVideoPlayer()) && muted && !m_isVisibleInViewport && !allowPlaybackOfInvisibleVideos;
@@ -72761,10 +73328,10 @@ index 0000000000000000000000000000000000000000..ff582f23094174fff0cf70369a24713f
 +} // namespace WebCore
 diff --git a/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateHaiku.cpp b/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..d102e076643a72464b691a3fb3b50d9065743a08
+index 0000000000000000000000000000000000000000..d6b46ec8756cc27144de4a4b3e8a5d2fd97bdde7
 --- /dev/null
 +++ b/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateHaiku.cpp
-@@ -0,0 +1,2267 @@
+@@ -0,0 +1,2276 @@
 +/*
 + * Copyright (C) 2014-2016 Haiku, Inc.
 + *
@@ -72796,6 +73363,9 @@ index 0000000000000000000000000000000000000000..d102e076643a72464b691a3fb3b50d90
 +#endif
 +#include "ColorSpace.h"
 +#include "MediaPlayerPrivateHaiku.h"
++#if USE(SUMMIT) && ENABLE(MEDIA_STREAM)
++#include "TabAudioPCMHaiku.h"
++#endif
 +#include "VideoPlaybackQualityMetrics.h"
 +#include "VideoFrameMetadata.h"
 +
@@ -72925,6 +73495,9 @@ index 0000000000000000000000000000000000000000..d102e076643a72464b691a3fb3b50d90
 +    , m_soundPlayer(nullptr)
 +    , m_frameBuffer(nullptr)
 +    , m_player(player)
++#if USE(SUMMIT) && ENABLE(MEDIA_STREAM)
++    , m_tabAudioEndpoint(player.tabAudioEndpoint())
++#endif
 +    , m_networkState(MediaPlayer::NetworkState::Empty)
 +    , m_readyState(MediaPlayer::ReadyState::HaveNothing)
 +    , m_volume(1.0)
@@ -73306,6 +73879,9 @@ index 0000000000000000000000000000000000000000..d102e076643a72464b691a3fb3b50d90
 +    BAutolock lock(player.m_mediaLock);
 +    if (lock.IsLocked() && player.m_audioClockActive && !player.m_ended && !player.m_paused && !player.m_abort)
 +        player.fillAudioBufferLocked(buffer, size, now);
++#if USE(SUMMIT) && ENABLE(MEDIA_STREAM)
++    captureTabAudioHaiku(player.m_tabAudioEndpoint.get(), player.m_tabAudioWriter, buffer, size, format, player.m_muted ? 0.f : player.m_volume.load());
++#endif
 +}
 +
 +void MediaPlayerPrivate::fillAudioBufferLocked(void* buffer, size_t size, bigtime_t now)
@@ -75034,10 +75610,10 @@ index 0000000000000000000000000000000000000000..d102e076643a72464b691a3fb3b50d90
 +#endif
 diff --git a/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateHaiku.h b/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateHaiku.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..74747d7da0e5ca9635030878884aac7b5182135e
+index 0000000000000000000000000000000000000000..a4facd3a97b22b59682685c8ac29c168ee1b5062
 --- /dev/null
 +++ b/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateHaiku.h
-@@ -0,0 +1,324 @@
+@@ -0,0 +1,331 @@
 +/*
 + * Copyright (C) 2014 Haiku, Inc.
 + *
@@ -75063,6 +75639,9 @@ index 0000000000000000000000000000000000000000..74747d7da0e5ca9635030878884aac7b
 +
 +#include "MediaDecoderSelectionHaiku.h"
 +#include "MediaPlayerPrivate.h"
++#if USE(SUMMIT) && ENABLE(MEDIA_STREAM)
++#include "TabAudioOutput.h"
++#endif
 +
 +#include <wtf/WeakPtr.h>
 +#include <wtf/WorkQueue.h>
@@ -75325,6 +75904,10 @@ index 0000000000000000000000000000000000000000..74747d7da0e5ca9635030878884aac7b
 +        bool m_videoDecoderSubstituteHaiku { false };
 +
 +        MediaPlayer& m_player;
++#if USE(SUMMIT) && ENABLE(MEDIA_STREAM)
++        const RefPtr<TabAudioEndpoint> m_tabAudioEndpoint;
++        TabAudioEndpoint::Writer m_tabAudioWriter;
++#endif
 +        MediaPlayer::NetworkState m_networkState;
 +        MediaPlayer::ReadyState m_readyState;
 +
@@ -75364,10 +75947,10 @@ index 0000000000000000000000000000000000000000..74747d7da0e5ca9635030878884aac7b
 +#endif
 diff --git a/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateHaikuMSE.cpp b/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateHaikuMSE.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..5df1f5b8469dd63556c0e0d6fc6d643f6919a366
+index 0000000000000000000000000000000000000000..32e9daf0b9f7c6a97d58d6e18405d2d3972deb51
 --- /dev/null
 +++ b/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateHaikuMSE.cpp
-@@ -0,0 +1,3582 @@
+@@ -0,0 +1,3601 @@
 +/*
 + * Copyright (C) 2026 Summit contributors.
 + *
@@ -75388,6 +75971,9 @@ index 0000000000000000000000000000000000000000..5df1f5b8469dd63556c0e0d6fc6d643f
 +#include "config.h"
 +#include <wtf/JSONValues.h>
 +#include "MediaPlayerPrivateHaikuMSE.h"
++#if USE(SUMMIT) && ENABLE(MEDIA_STREAM)
++#include "TabAudioPCMHaiku.h"
++#endif
 +
 +#include "MediaDecoderSelectionHaiku.h"
 +
@@ -76969,6 +77555,10 @@ index 0000000000000000000000000000000000000000..5df1f5b8469dd63556c0e0d6fc6d643f
 +        releaseOutput();
 +    }
 +
++#if USE(SUMMIT) && ENABLE(MEDIA_STREAM)
++    void setTabAudioEndpoint(RefPtr<TabAudioEndpoint>&& endpoint) { m_tabAudioEndpoint = WTF::move(endpoint); }
++#endif
++
 +    void enqueue(Ref<MediaSampleHaiku>&& sample) { m_queue.enqueue(WTF::move(sample)); }
 +    bool isReadyForMore(bool notifyDash = false) { return m_queue.isReadyForMore(notifyDash); }
 +#if ENABLE(ENCRYPTED_MEDIA)
@@ -77348,9 +77938,13 @@ index 0000000000000000000000000000000000000000..5df1f5b8469dd63556c0e0d6fc6d643f
 +        return block.pts + int64_t(block.bytes.size() / m_frameSize * 1000000.0 / m_format.frame_rate);
 +    }
 +
-+    static void playCallback(void* cookie, void* buffer, size_t size, const media_raw_audio_format&)
++    static void playCallback(void* cookie, void* buffer, size_t size, const media_raw_audio_format& format)
 +    {
-+        static_cast<HaikuMSEAudioRenderer*>(cookie)->fill(static_cast<uint8_t*>(buffer), size);
++        auto& renderer = *static_cast<HaikuMSEAudioRenderer*>(cookie);
++        renderer.fill(static_cast<uint8_t*>(buffer), size);
++#if USE(SUMMIT) && ENABLE(MEDIA_STREAM)
++        captureTabAudioHaiku(renderer.m_tabAudioEndpoint.get(), renderer.m_tabAudioWriter, buffer, size, format, renderer.m_muted ? 0.f : renderer.m_volume.load());
++#endif
 +    }
 +
 +    void fill(uint8_t* buffer, size_t size)
@@ -77423,8 +78017,12 @@ index 0000000000000000000000000000000000000000..5df1f5b8469dd63556c0e0d6fc6d643f
 +    BSoundPlayer* m_soundPlayer { nullptr };
 +    bool m_outputStarted { false };
 +    bool m_playing { false };
-+    bool m_muted { false };
-+    float m_volume { 1 };
++    std::atomic<bool> m_muted { false };
++    std::atomic<float> m_volume { 1 };
++#if USE(SUMMIT) && ENABLE(MEDIA_STREAM)
++    RefPtr<TabAudioEndpoint> m_tabAudioEndpoint;
++    TabAudioEndpoint::Writer m_tabAudioWriter;
++#endif
 +};
 +
 +// #pragma mark - Engine registration
@@ -77742,6 +78340,10 @@ index 0000000000000000000000000000000000000000..5df1f5b8469dd63556c0e0d6fc6d643f
 +{
 +    if (!m_audioRenderer) {
 +        m_audioRenderer = makeUnique<HaikuMSEAudioRenderer>(*this, m_clock);
++#if USE(SUMMIT) && ENABLE(MEDIA_STREAM)
++        if (RefPtr player = m_player.get())
++            m_audioRenderer->setTabAudioEndpoint(player->tabAudioEndpoint());
++#endif
 +        m_audioRenderer->setVolume(m_volume);
 +        m_audioRenderer->setMuted(m_muted);
 +        m_audioRenderer->setPlaying(m_clock.isRunning());
@@ -79399,10 +80001,10 @@ index 0000000000000000000000000000000000000000..add6ea563c6a50ad98a54f7241d314e2
 +#endif // ENABLE(MEDIA_SOURCE)
 diff --git a/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateMediaStreamHaiku.cpp b/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateMediaStreamHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..bbc3617f7d38ca1f67b6d0f4c1bae7fa76b07d9c
+index 0000000000000000000000000000000000000000..b6566f23e4acebb75cb722fed361acaba708cb86
 --- /dev/null
 +++ b/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateMediaStreamHaiku.cpp
-@@ -0,0 +1,532 @@
+@@ -0,0 +1,539 @@
 +/*
 + * Copyright (C) 2026 Summit contributors.
 + *
@@ -79426,6 +80028,9 @@ index 0000000000000000000000000000000000000000..bbc3617f7d38ca1f67b6d0f4c1bae7fa
 +#if ENABLE(MEDIA_STREAM) && PLATFORM(HAIKU)
 +
 +#include "AudioTrackPrivateMediaStream.h"
++#if USE(SUMMIT)
++#include "TabAudioOutput.h"
++#endif
 +#include "ColorSpace.h"
 +#include "GraphicsContext.h"
 +#include "MediaPlayer.h"
@@ -79637,7 +80242,11 @@ index 0000000000000000000000000000000000000000..bbc3617f7d38ca1f67b6d0f4c1bae7fa
 +        audioIds.add(track->id());
 +        if (m_audioTracks.contains(track->id()))
 +            continue;
++#if USE(SUMMIT)
++        auto audioTrack = AudioTrackPrivateMediaStream::createForTab(track.get(), player->tabAudioEndpoint());
++#else
 +        auto audioTrack = AudioTrackPrivateMediaStream::create(track.get());
++#endif
 +        track->addObserver(*this);
 +        m_audioTracks.add(track->id(), audioTrack.copyRef());
 +        player->addAudioTrack(audioTrack.get());
@@ -82461,6 +83070,89 @@ index 0000000000000000000000000000000000000000..43ed053728a46a6945c4dea732c7d029
 +}
 +
 +} // namespace WebCore
+diff --git a/Source/WebCore/platform/graphics/haiku/TabAudioPCMHaiku.h b/Source/WebCore/platform/graphics/haiku/TabAudioPCMHaiku.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..2d1bf2d7501736edb6afad88cc0312bd4cc4ba09
+--- /dev/null
++++ b/Source/WebCore/platform/graphics/haiku/TabAudioPCMHaiku.h
+@@ -0,0 +1,77 @@
++/* Copyright (C) 2026 Summit contributors. SPDX-License-Identifier: BSD-2-Clause */
++#pragma once
++
++#if USE(SUMMIT) && ENABLE(MEDIA_STREAM)
++#include "TabAudioOutput.h"
++#include <MediaDefs.h>
++#include <algorithm>
++#include <array>
++#include <bit>
++#include <cstring>
++#include <limits>
++
++namespace WebCore {
++
++template<typename T>
++inline T tabAudioSampleHaiku(const uint8_t* address, bool swap)
++{
++    std::array<uint8_t, sizeof(T)> bytes;
++    std::memcpy(bytes.data(), address, bytes.size());
++    if (swap)
++        std::ranges::reverse(bytes);
++    return std::bit_cast<T>(bytes);
++}
++
++// BSoundPlayer applies the element volume after asking the player for PCM.
++// Feed that same block and gain to the selected page before silencing output.
++inline void captureTabAudioHaiku(TabAudioEndpoint* endpoint, TabAudioEndpoint::Writer& writer, void* data, size_t size, const media_raw_audio_format& format, float gain)
++{
++    if (!endpoint || !endpoint->isCapturing())
++        return;
++    using Format = media_raw_audio_format;
++    unsigned width = format.format & Format::B_AUDIO_SIZE_MASK;
++    auto channels = format.channel_count;
++    if (!width || !channels)
++        return;
++    auto frames = size / width / channels;
++    if (!frames || frames > std::numeric_limits<unsigned>::max())
++        return;
++    bool swap = format.byte_order && format.byte_order != B_MEDIA_HOST_ENDIAN;
++    auto read = [&](const uint8_t* sample) -> float {
++        switch (format.format) {
++        case Format::B_AUDIO_UCHAR:
++            return (static_cast<int>(*sample) - 128) / 128.f;
++        case Format::B_AUDIO_CHAR:
++            return std::bit_cast<int8_t>(*sample) / 128.f;
++        case Format::B_AUDIO_SHORT:
++            return tabAudioSampleHaiku<int16_t>(sample, swap) / 32768.f;
++        case Format::B_AUDIO_INT:
++            return tabAudioSampleHaiku<int32_t>(sample, swap) / 2147483648.f;
++        case Format::B_AUDIO_FLOAT:
++            return tabAudioSampleHaiku<float>(sample, swap);
++        case Format::B_AUDIO_DOUBLE:
++            return static_cast<float>(tabAudioSampleHaiku<double>(sample, swap));
++        default:
++            return 0;
++        }
++    };
++    if (endpoint->render(writer, static_cast<unsigned>(frames), format.frame_rate, [&](unsigned frame) {
++        auto* samples = static_cast<const uint8_t*>(data) + static_cast<size_t>(frame) * channels * width;
++        float left = read(samples);
++        float right = channels > 1 ? read(samples + width) : left;
++        if (channels == 4) {
++            left = .5f * (left + read(samples + 2 * width));
++            right = .5f * (right + read(samples + 3 * width));
++        } else if (channels == 6) {
++            constexpr float surroundGain = .70710678f;
++            float center = read(samples + 2 * width);
++            left += surroundGain * (center + read(samples + 4 * width));
++            right += surroundGain * (center + read(samples + 5 * width));
++        }
++        return std::array { left * gain, right * gain };
++    }))
++        std::memset(data, format.format == Format::B_AUDIO_UCHAR ? 0x80 : 0, size);
++}
++
++}
++#endif
 diff --git a/Source/WebCore/platform/graphics/haiku/TileHaiku.cpp b/Source/WebCore/platform/graphics/haiku/TileHaiku.cpp
 new file mode 100644
 index 0000000000000000000000000000000000000000..006838577f5f9fce30e37957bf695e8cb8689a66
@@ -103335,10 +104027,16 @@ index d46ed02fb889c9a4fd0e63fa6415b21ffd5ec169..d8ff0e0895e327d7ac166f791696207b
      UNUSED_PARAM(init);
      return nullptr;
 diff --git a/Source/WebCore/platform/mediastream/AudioMediaStreamTrackRenderer.h b/Source/WebCore/platform/mediastream/AudioMediaStreamTrackRenderer.h
-index 6f0d92607f5b081d5975f856c1742c7c5a17695d..485964efbb872d170b182b36b268d4b73132b1d8 100644
+index 6f0d92607f5b081d5975f856c1742c7c5a17695d..a8993b9ce656c3ed11b8c458aa2fcc77bc0f23dc 100644
 --- a/Source/WebCore/platform/mediastream/AudioMediaStreamTrackRenderer.h
 +++ b/Source/WebCore/platform/mediastream/AudioMediaStreamTrackRenderer.h
-@@ -46,7 +46,11 @@ class PlatformAudioData;
+@@ -41,12 +41,17 @@ namespace WebCore {
+ 
+ class AudioStreamDescription;
+ class PlatformAudioData;
++class TabAudioEndpoint;
+ 
+ #if USE(LIBWEBRTC)
  class LibWebRTCAudioModule;
  #endif
  
@@ -103351,6 +104049,121 @@ index 6f0d92607f5b081d5975f856c1742c7c5a17695d..485964efbb872d170b182b36b268d4b7
      WTF_MAKE_TZONE_ALLOCATED_EXPORT(AudioMediaStreamTrackRenderer, WEBCORE_EXPORT);
  public:
      struct Init {
+@@ -57,6 +62,9 @@ public:
+ #if !RELEASE_LOG_DISABLED
+         Ref<const Logger> logger;
+         uint64_t logIdentifier;
++#endif
++#if USE(SUMMIT)
++        TabAudioEndpoint* tabAudioEndpoint { nullptr };
+ #endif
+     };
+     static RefPtr<AudioMediaStreamTrackRenderer> create(Init&&);
+diff --git a/Source/WebCore/platform/mediastream/AudioTrackPrivateMediaStream.cpp b/Source/WebCore/platform/mediastream/AudioTrackPrivateMediaStream.cpp
+index 4e5c5fcd4317f7908d2e1d22bd3d348576678b73..8a2646dfe3c7296c8acef8b2555f530bbff517b4 100644
+--- a/Source/WebCore/platform/mediastream/AudioTrackPrivateMediaStream.cpp
++++ b/Source/WebCore/platform/mediastream/AudioTrackPrivateMediaStream.cpp
+@@ -29,6 +29,9 @@
+ #if ENABLE(MEDIA_STREAM)
+ 
+ #include "AudioMediaStreamTrackRenderer.h"
++#if USE(SUMMIT)
++#include "TabAudioOutput.h"
++#endif
+ #include "Logging.h"
+ #include "RealtimeIncomingAudioSource.h"
+ #include <wtf/TZoneMallocInlines.h>
+@@ -42,7 +45,22 @@ namespace WebCore {
+ WTF_MAKE_TZONE_ALLOCATED_IMPL(AudioTrackPrivateMediaStream);
+ 
+ AudioTrackPrivateMediaStream::AudioTrackPrivateMediaStream(MediaStreamTrackPrivate& track)
++#if USE(SUMMIT)
++    : AudioTrackPrivateMediaStream(track, nullptr)
++{
++}
++
++Ref<AudioTrackPrivateMediaStream> AudioTrackPrivateMediaStream::createForTab(MediaStreamTrackPrivate& track, RefPtr<TabAudioEndpoint>&& endpoint)
++{
++    return adoptRef(*new AudioTrackPrivateMediaStream(track, WTF::move(endpoint)));
++}
++
++AudioTrackPrivateMediaStream::AudioTrackPrivateMediaStream(MediaStreamTrackPrivate& track, RefPtr<TabAudioEndpoint>&& endpoint)
++    : m_tabAudioEndpoint(WTF::move(endpoint))
++    , m_streamTrack(track)
++#else
+     : m_streamTrack(track)
++#endif
+     , m_audioSource(track.source())
+     , m_renderer(createRenderer(*this))
+ {
+@@ -75,6 +93,9 @@ RefPtr<AudioMediaStreamTrackRenderer> AudioTrackPrivateMediaStream::createRender
+ #if !RELEASE_LOG_DISABLED
+         , stream.m_streamTrack->logger()
+         , stream.m_streamTrack->logIdentifier()
++#endif
++#if USE(SUMMIT)
++        , stream.m_tabAudioEndpoint.get()
+ #endif
+     });
+ }
+diff --git a/Source/WebCore/platform/mediastream/AudioTrackPrivateMediaStream.h b/Source/WebCore/platform/mediastream/AudioTrackPrivateMediaStream.h
+index c0a6dbc79b65dbe422d5bb2f13bbe12b7d544abd..da7d5d4a8a48247f4484b17e8269f0e4ae67a603 100644
+--- a/Source/WebCore/platform/mediastream/AudioTrackPrivateMediaStream.h
++++ b/Source/WebCore/platform/mediastream/AudioTrackPrivateMediaStream.h
+@@ -35,6 +35,7 @@
+ namespace WebCore {
+ 
+ class AudioMediaStreamTrackRenderer;
++class TabAudioEndpoint;
+ 
+ class AudioTrackPrivateMediaStream final
+     : public AudioTrackPrivate
+@@ -49,6 +50,9 @@ public:
+     {
+         return adoptRef(*new AudioTrackPrivateMediaStream(streamTrack));
+     }
++#if USE(SUMMIT)
++    static Ref<AudioTrackPrivateMediaStream> createForTab(MediaStreamTrackPrivate&, RefPtr<TabAudioEndpoint>&&);
++#endif
+     ~AudioTrackPrivateMediaStream();
+ 
+     void setTrackIndex(int index) { m_index = index; }
+@@ -77,6 +81,10 @@ public:
+ #endif
+ 
+ private:
++#if USE(SUMMIT)
++    AudioTrackPrivateMediaStream(MediaStreamTrackPrivate&, RefPtr<TabAudioEndpoint>&&);
++    RefPtr<TabAudioEndpoint> m_tabAudioEndpoint;
++#endif
+     explicit AudioTrackPrivateMediaStream(MediaStreamTrackPrivate&);
+ 
+     // CheckedPtr interface
+diff --git a/Source/WebCore/platform/mediastream/CaptureDevice.h b/Source/WebCore/platform/mediastream/CaptureDevice.h
+index ba4c7ff1bd3dc36deb26951befdc2d3c532bd7a8..8aa1db904f2ca3e19885dc8963efc8173d156fcf 100644
+--- a/Source/WebCore/platform/mediastream/CaptureDevice.h
++++ b/Source/WebCore/platform/mediastream/CaptureDevice.h
+@@ -42,9 +42,19 @@ public:
+         SystemAudio = 1 << 6,
+         Canvas      = 1 << 7,
+         BrowserTab  = 1 << 8,
++#if USE(SUMMIT)
++        BrowserTabAudio = 1 << 9,
++#endif
+     };
+     static bool isVideoScreenShare(DeviceType type) { return type == DeviceType::Screen || type == DeviceType::Window || type == DeviceType::BrowserTab; }
+-    static bool isScreenShare(DeviceType type) { return isVideoScreenShare(type) || type == DeviceType::SystemAudio; }
++    static bool isScreenShare(DeviceType type)
++    {
++#if USE(SUMMIT)
++        if (type == DeviceType::BrowserTabAudio)
++            return true;
++#endif
++        return isVideoScreenShare(type) || type == DeviceType::SystemAudio;
++    }
+ 
+     CaptureDevice(const String& persistentId, DeviceType type, const String& label, const String& groupId = emptyString(), bool isEnabled = false, bool isDefault = false, bool isMock = false, bool isEphemeral = false)
+         : m_persistentId(persistentId)
 diff --git a/Source/WebCore/platform/mediastream/MediaStreamRequest.h b/Source/WebCore/platform/mediastream/MediaStreamRequest.h
 index e5a0b0cb65dec6c5817695942a0717b24abe1abe..89d6bf8273ca510db189a4d818d2c3682ea499e7 100644
 --- a/Source/WebCore/platform/mediastream/MediaStreamRequest.h
@@ -103487,7 +104300,7 @@ index 0000000000000000000000000000000000000000..140f0de336ccb53f52af17c0ed95576b
 +
 +#endif
 diff --git a/Source/WebCore/platform/mediastream/RealtimeMediaSource.cpp b/Source/WebCore/platform/mediastream/RealtimeMediaSource.cpp
-index 770b04832e6737bba65c48a9c9d671be16e0e99a..83cfff1a2cccf16c83e271e4020dc7ddb189141d 100644
+index 770b04832e6737bba65c48a9c9d671be16e0e99a..d6febc538b507d545ac8908eb0fd17061c313522 100644
 --- a/Source/WebCore/platform/mediastream/RealtimeMediaSource.cpp
 +++ b/Source/WebCore/platform/mediastream/RealtimeMediaSource.cpp
 @@ -55,6 +55,10 @@
@@ -103501,7 +104314,27 @@ index 770b04832e6737bba65c48a9c9d671be16e0e99a..83cfff1a2cccf16c83e271e4020dc7dd
  #if USE(GSTREAMER)
  #include "VideoFrameGStreamer.h"
  #endif
-@@ -325,6 +329,9 @@ static RefPtr<VideoFrame> adaptVideoFrame(VideoFrameAdaptor& adaptor, VideoFrame
+@@ -88,6 +92,9 @@ DisplaySurfaceType toDisplaySurfaceType(CaptureDevice::DeviceType type)
+     case CaptureDevice::DeviceType::Window:
+         return DisplaySurfaceType::Window;
+     case CaptureDevice::DeviceType::BrowserTab:
++#if USE(SUMMIT)
++    case CaptureDevice::DeviceType::BrowserTabAudio:
++#endif
+         return DisplaySurfaceType::Browser;
+     case CaptureDevice::DeviceType::Microphone:
+     case CaptureDevice::DeviceType::Speaker:
+@@ -106,6 +113,9 @@ NODELETE static RealtimeMediaSource::Type toSourceType(CaptureDevice::DeviceType
+     switch (type) {
+     case CaptureDevice::DeviceType::Microphone:
+     case CaptureDevice::DeviceType::SystemAudio:
++#if USE(SUMMIT)
++    case CaptureDevice::DeviceType::BrowserTabAudio:
++#endif
+         return RealtimeMediaSource::Type::Audio;
+     case CaptureDevice::DeviceType::Camera:
+     case CaptureDevice::DeviceType::Canvas:
+@@ -325,6 +335,9 @@ static RefPtr<VideoFrame> adaptVideoFrame(VideoFrameAdaptor& adaptor, VideoFrame
  #elif USE(GSTREAMER)
      UNUSED_PARAM(adaptor);
      return reinterpret_cast<VideoFrameGStreamer&>(videoFrame).resizeTo(desiredSize);
@@ -103687,6 +104520,345 @@ index 22a110ae15332ff99f452fb5d3da7b4f834f9f25..fcf01cb484a52773d2974bb41c68b5e8
  #include <algorithm>
  #include <array>
  #include <wtf/JSONValues.h>
+diff --git a/Source/WebCore/platform/mediastream/TabAudioMixBuffer.h b/Source/WebCore/platform/mediastream/TabAudioMixBuffer.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..2470cf0cede8b6c87d55507fd288a26934b4b4ca
+--- /dev/null
++++ b/Source/WebCore/platform/mediastream/TabAudioMixBuffer.h
+@@ -0,0 +1,95 @@
++/* Copyright (C) 2026 Summit contributors. SPDX-License-Identifier: BSD-2-Clause */
++#pragma once
++
++#include <algorithm>
++#include <array>
++#include <cmath>
++#include <cstdint>
++#include <limits>
++#include <span>
++
++namespace WebCore {
++
++// A page's renderers can deliver different channel layouts and sample rates.
++// The owner serializes access and allocates this buffer only during capture.
++class TabAudioMixBuffer {
++public:
++    static constexpr unsigned sampleRate = 48000;
++    static constexpr unsigned channelCount = 2;
++    static constexpr size_t frameCapacity = sampleRate / 2;
++
++    // Each renderer keeps its own clock. Contiguous callbacks then write
++    // contiguous samples despite variation in the callback delivery time.
++    struct Writer {
++        int64_t nextFrame { 0 };
++        double remainder { 0 };
++        uint64_t generation { 0 };
++    };
++
++    explicit TabAudioMixBuffer(uint64_t generation)
++        : m_generation(generation)
++    {
++    }
++
++    // firstFrame is the timestamp of the first input sample, in 48 kHz frames.
++    // sample() returns a normalized left/right pair after the renderer's gain.
++    template<typename Sample>
++    void add(Writer& writer, int64_t firstFrame, unsigned inputFrames, double inputRate, const Sample& sample)
++    {
++        if (!inputFrames || !std::isfinite(inputRate) || inputRate < 8000 || inputRate > 384000 || firstFrame < 0)
++            return;
++        if (writer.generation != m_generation || std::abs(firstFrame - writer.nextFrame) > sampleRate / 20) {
++            writer.nextFrame = firstFrame;
++            writer.remainder = 0;
++            writer.generation = m_generation;
++        }
++        double scale = inputRate / sampleRate;
++        // Never enqueue more than half a second, even for an unusually large callback.
++        unsigned limit = static_cast<unsigned>(std::min<double>(inputFrames, frameCapacity * scale));
++        double position = writer.remainder;
++        while (position < limit) {
++            unsigned index = static_cast<unsigned>(position);
++            auto left = sample(index);
++            auto right = sample(std::min(index + 1, inputFrames - 1));
++            float fraction = static_cast<float>(position - index);
++            auto& slot = m_frames[static_cast<uint64_t>(writer.nextFrame) % frameCapacity];
++            if (slot.index != writer.nextFrame)
++                slot = { writer.nextFrame, { 0, 0 } };
++            for (unsigned channel = 0; channel < channelCount; ++channel) {
++                float value = std::lerp(left[channel], right[channel], fraction);
++                if (std::isfinite(value))
++                    slot.samples[channel] += value;
++            }
++            ++writer.nextFrame;
++            position += scale;
++        }
++        writer.remainder = position - limit;
++    }
++
++    void read(int64_t firstFrame, std::span<float> interleaved) const
++    {
++        std::ranges::fill(interleaved, 0.f);
++        if (interleaved.size() % channelCount)
++            return;
++        for (size_t offset = 0; offset < interleaved.size() / channelCount; ++offset) {
++            int64_t index = firstFrame + static_cast<int64_t>(offset);
++            if (index < 0)
++                continue;
++            auto& slot = m_frames[static_cast<uint64_t>(index) % frameCapacity];
++            if (slot.index != index)
++                continue;
++            for (unsigned channel = 0; channel < channelCount; ++channel)
++                interleaved[offset * channelCount + channel] = std::clamp(slot.samples[channel], -1.f, 1.f);
++        }
++    }
++
++private:
++    struct Frame {
++        int64_t index { -1 };
++        std::array<float, channelCount> samples { };
++    };
++    uint64_t m_generation;
++    std::array<Frame, frameCapacity> m_frames;
++};
++
++} // namespace WebCore
+diff --git a/Source/WebCore/platform/mediastream/TabAudioOutput.cpp b/Source/WebCore/platform/mediastream/TabAudioOutput.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..8609a56e3abfc98d98580029683bd215d7d17e26
+--- /dev/null
++++ b/Source/WebCore/platform/mediastream/TabAudioOutput.cpp
+@@ -0,0 +1,122 @@
++/* Copyright (C) 2026 Summit contributors. SPDX-License-Identifier: BSD-2-Clause */
++#include "config.h"
++#include "TabAudioOutput.h"
++
++#if USE(SUMMIT) && ENABLE(MEDIA_STREAM)
++
++#include "AudioBus.h"
++#include "Page.h"
++#include "Supplementable.h"
++#include <wtf/TZoneMallocInlines.h>
++#include <wtf/MonotonicTime.h>
++
++namespace WebCore {
++
++namespace {
++class TabAudioPageSupplement final : public Supplement<Page> {
++    WTF_MAKE_TZONE_ALLOCATED_INLINE(TabAudioPageSupplement);
++public:
++    ~TabAudioPageSupplement() final { output->stopAll(); }
++    const Ref<TabAudioOutput> output = TabAudioOutput::create();
++};
++}
++
++Ref<TabAudioOutput> TabAudioOutput::forPage(Page& page)
++{
++    static constexpr auto name = "TabAudioOutput"_s;
++    auto* stored = static_cast<TabAudioPageSupplement*>(Supplement<Page>::from(&page, name));
++    if (!stored) {
++        auto supplement = makeUnique<TabAudioPageSupplement>();
++        stored = supplement.get();
++        Supplement<Page>::provideTo(&page, name, WTF::move(supplement));
++    }
++    return stored->output.copyRef();
++}
++
++void TabAudioOutput::stopAll()
++{
++    std::lock_guard lock(m_mutex);
++    m_expiresAtFrame.store(0, std::memory_order_release);
++    m_readers.clear();
++    m_buffer = nullptr;
++    m_document = { };
++}
++
++int64_t TabAudioOutput::currentFrame()
++{
++    return static_cast<int64_t>(MonotonicTime::now().secondsSinceEpoch().value() * TabAudioMixBuffer::sampleRate);
++}
++
++Vector<float> TabAudioOutput::read(const WTF::UUID& token, const WTF::UUID& document)
++{
++    constexpr int64_t packet = TabAudioMixBuffer::sampleRate / 50;
++    constexpr int64_t renderDelay = 2 * packet;
++    constexpr int64_t lease = TabAudioMixBuffer::sampleRate;
++    auto now = currentFrame();
++    std::lock_guard lock(m_mutex);
++    m_readers.removeIf([&](auto& entry) { return entry.value.expires <= now; });
++    if (m_readers.isEmpty() || m_document != document) {
++        m_readers.clear();
++        m_document = document;
++        m_buffer = std::make_unique<TabAudioMixBuffer>(++m_generation);
++    }
++    auto& reader = m_readers.ensure(token, [&] { return Reader { now, now + lease }; }).iterator->value;
++    reader.expires = now + lease;
++    m_expiresAtFrame.store(reader.expires, std::memory_order_release);
++    // Each receiver starts at its own grant time, even if another is listening.
++    reader.nextFrame = std::max(reader.nextFrame, now - 5 * packet);
++    auto available = now - renderDelay - reader.nextFrame;
++    if (available < packet)
++        return { };
++    auto frames = std::min<int64_t>(available / packet, 3) * packet;
++    Vector<float> samples(frames * TabAudioMixBuffer::channelCount);
++    m_buffer->read(reader.nextFrame, samples.mutableSpan());
++    reader.nextFrame += frames;
++    return samples;
++}
++
++void TabAudioOutput::stop(const WTF::UUID& token)
++{
++    std::lock_guard lock(m_mutex);
++    m_readers.remove(token);
++    if (m_readers.isEmpty()) {
++        m_expiresAtFrame.store(0, std::memory_order_release);
++        m_buffer = nullptr;
++        m_document = { };
++    }
++}
++
++bool TabAudioOutput::render(TabAudioMixBuffer::Writer& writer, const AudioBus& bus, size_t frames, double rate)
++{
++    if (!bus.numberOfChannels() || frames > bus.length() || frames > std::numeric_limits<unsigned>::max())
++        return false;
++    return render(writer, static_cast<unsigned>(frames), rate, [&](unsigned frame) {
++        auto left = bus.channel(0)->span()[frame];
++        auto right = bus.numberOfChannels() == 1 ? left : bus.channel(1)->span()[frame];
++        // Web Audio speaker layouts are mono, stereo, quad, and 5.1.
++        if (bus.numberOfChannels() == 4) {
++            left = .5f * (left + bus.channel(2)->span()[frame]);
++            right = .5f * (right + bus.channel(3)->span()[frame]);
++        } else if (bus.numberOfChannels() == 6) {
++            constexpr float surroundGain = .70710678f;
++            auto center = bus.channel(2)->span()[frame];
++            left += surroundGain * (center + bus.channel(4)->span()[frame]);
++            right += surroundGain * (center + bus.channel(5)->span()[frame]);
++        }
++        return std::array { left, right };
++    });
++}
++
++void TabAudioEndpoint::setPage(Page* page)
++{
++    RefPtr<TabAudioOutput> output = page ? TabAudioOutput::forPage(*page).ptr() : nullptr;
++    std::lock_guard lock(m_lock);
++    if (m_output != output) {
++        m_output = WTF::move(output);
++        ++m_binding;
++    }
++}
++
++} // namespace WebCore
++
++#endif
+diff --git a/Source/WebCore/platform/mediastream/TabAudioOutput.h b/Source/WebCore/platform/mediastream/TabAudioOutput.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..b908eac3b435e031f5ac1572cf4bd3c3fcd411e0
+--- /dev/null
++++ b/Source/WebCore/platform/mediastream/TabAudioOutput.h
+@@ -0,0 +1,104 @@
++/* Copyright (C) 2026 Summit contributors. SPDX-License-Identifier: BSD-2-Clause */
++#pragma once
++
++#if USE(SUMMIT) && ENABLE(MEDIA_STREAM)
++
++#include "TabAudioMixBuffer.h"
++#include <atomic>
++#include <memory>
++#include <mutex>
++#include <wtf/HashMap.h>
++#include <wtf/Markable.h>
++#include <wtf/ThreadSafeRefCounted.h>
++#include <wtf/UUID.h>
++#include <wtf/Vector.h>
++
++namespace WebCore {
++
++class AudioBus;
++class Page;
++
++// Owned by a single Page. Only the UI-authorized tab capture IPC calls read().
++class TabAudioOutput final : public ThreadSafeRefCounted<TabAudioOutput> {
++public:
++    static Ref<TabAudioOutput> create() { return adoptRef(*new TabAudioOutput); }
++    WEBCORE_EXPORT static Ref<TabAudioOutput> forPage(Page&);
++    void stopAll();
++    WEBCORE_EXPORT Vector<float> read(const WTF::UUID& token, const WTF::UUID& document);
++    WEBCORE_EXPORT void stop(const WTF::UUID& token);
++    bool isCapturing() const
++    {
++        auto expires = m_expiresAtFrame.load(std::memory_order_acquire);
++        return expires && currentFrame() < expires;
++    }
++    bool render(TabAudioMixBuffer::Writer&, const AudioBus&, size_t frames, double sampleRate);
++
++    template<typename Sample>
++    bool render(TabAudioMixBuffer::Writer& writer, unsigned frames, double rate, const Sample& sample)
++    {
++        if (!m_expiresAtFrame.load(std::memory_order_relaxed))
++            return false;
++        auto now = currentFrame();
++        if (now >= m_expiresAtFrame.load(std::memory_order_acquire))
++            return false;
++        std::unique_lock lock(m_mutex, std::try_to_lock);
++        if (!lock.owns_lock())
++            return true;
++        if (!m_buffer || now >= m_expiresAtFrame.load(std::memory_order_relaxed))
++            return false;
++        m_buffer->add(writer, now, frames, rate, sample);
++        return true;
++    }
++
++private:
++    static int64_t currentFrame();
++    struct Reader {
++        int64_t nextFrame { 0 };
++        int64_t expires { 0 };
++    };
++    std::mutex m_mutex;
++    HashMap<WTF::UUID, Reader> m_readers;
++    Markable<WTF::UUID> m_document;
++    uint64_t m_generation { 0 };
++    std::unique_ptr<TabAudioMixBuffer> m_buffer;
++    std::atomic<int64_t> m_expiresAtFrame { 0 };
++};
++
++// The DOM owner rebinds this endpoint when an element moves between documents.
++// Decoders can retain it until their output callbacks finish.
++class TabAudioEndpoint final : public ThreadSafeRefCounted<TabAudioEndpoint> {
++public:
++    static Ref<TabAudioEndpoint> create() { return adoptRef(*new TabAudioEndpoint); }
++    struct Writer {
++        TabAudioMixBuffer::Writer clock;
++        uint64_t binding { 0 };
++    };
++    void setPage(Page*);
++    bool isCapturing() const
++    {
++        std::unique_lock lock(m_lock, std::try_to_lock);
++        return lock.owns_lock() && m_output && m_output->isCapturing();
++    }
++
++    template<typename Sample>
++    bool render(Writer& writer, unsigned frames, double rate, const Sample& sample)
++    {
++        std::unique_lock lock(m_lock, std::try_to_lock);
++        if (!lock.owns_lock() || !m_output)
++            return false;
++        if (writer.binding != m_binding) {
++            writer.clock = { };
++            writer.binding = m_binding;
++        }
++        return m_output->render(writer.clock, frames, rate, sample);
++    }
++
++private:
++    mutable std::mutex m_lock;
++    RefPtr<TabAudioOutput> m_output;
++    uint64_t m_binding { 0 };
++};
++
++} // namespace WebCore
++
++#endif
 diff --git a/Source/WebCore/platform/mediastream/TabCaptureVideoSource.cpp b/Source/WebCore/platform/mediastream/TabCaptureVideoSource.cpp
 new file mode 100644
 index 0000000000000000000000000000000000000000..d5dbeabb5c2d97906f7df3d86c2c733f3c8cce9e
@@ -103953,10 +105125,10 @@ index b1dee004099f2a5339351a259e9e156d1be2e8a7..0d262edce2a3006a079315deceabad03
      singleton.registerCapturer(m_capturer);
 diff --git a/Source/WebCore/platform/mediastream/haiku/AudioMediaStreamTrackRendererHaiku.cpp b/Source/WebCore/platform/mediastream/haiku/AudioMediaStreamTrackRendererHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..6d0be8bdc91560a27e677ae42c070400775c5888
+index 0000000000000000000000000000000000000000..686ce16e3a69d79e33d80e436a0cb9605ed66d4b
 --- /dev/null
 +++ b/Source/WebCore/platform/mediastream/haiku/AudioMediaStreamTrackRendererHaiku.cpp
-@@ -0,0 +1,232 @@
+@@ -0,0 +1,241 @@
 +/*
 + * Copyright (C) 2026 Summit contributors.
 + *
@@ -103980,6 +105152,9 @@ index 0000000000000000000000000000000000000000..6d0be8bdc91560a27e677ae42c070400
 +#if ENABLE(MEDIA_STREAM) && PLATFORM(HAIKU)
 +
 +#include "HaikuAudioData.h"
++#if USE(SUMMIT)
++#include "TabAudioPCMHaiku.h"
++#endif
 +#include "HaikuVoiceProcessing.h"
 +#include <MediaDefs.h>
 +#include <SoundPlayer.h>
@@ -103996,6 +105171,9 @@ index 0000000000000000000000000000000000000000..6d0be8bdc91560a27e677ae42c070400
 +
 +AudioMediaStreamTrackRendererHaiku::AudioMediaStreamTrackRendererHaiku(Init&& init)
 +    : AudioMediaStreamTrackRenderer(WTF::move(init))
++#if USE(SUMMIT)
++    , m_tabAudioEndpoint(init.tabAudioEndpoint)
++#endif
 +{
 +}
 +
@@ -104137,10 +105315,10 @@ index 0000000000000000000000000000000000000000..6d0be8bdc91560a27e677ae42c070400
 +        memset(buffer, 0, size);
 +        return;
 +    }
-+    self->fill(static_cast<float*>(buffer), size / sizeof(float));
++    self->fill(static_cast<float*>(buffer), size / sizeof(float), format);
 +}
 +
-+void AudioMediaStreamTrackRendererHaiku::fill(float* output, size_t count)
++void AudioMediaStreamTrackRendererHaiku::fill(float* output, size_t count, const media_raw_audio_format& format)
 +{
 +    size_t copied = 0;
 +    {
@@ -104170,6 +105348,9 @@ index 0000000000000000000000000000000000000000..6d0be8bdc91560a27e677ae42c070400
 +    if (copied < count)
 +        memset(output + copied, 0, (count - copied) * sizeof(float));
 +
++#if USE(SUMMIT)
++    captureTabAudioHaiku(m_tabAudioEndpoint.get(), m_tabAudioWriter, output, count * sizeof(float), format, 1.f);
++#endif
 +#if USE(LIBWEBRTC)
 +    // What the speakers play is the echo the microphone's processing removes.
 +    if (copied && HaikuVoiceProcessing::isListening()) {
@@ -104191,10 +105372,10 @@ index 0000000000000000000000000000000000000000..6d0be8bdc91560a27e677ae42c070400
 +#endif // ENABLE(MEDIA_STREAM) && PLATFORM(HAIKU)
 diff --git a/Source/WebCore/platform/mediastream/haiku/AudioMediaStreamTrackRendererHaiku.h b/Source/WebCore/platform/mediastream/haiku/AudioMediaStreamTrackRendererHaiku.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..e69e48305f84343be899bd3394117845b39955e7
+index 0000000000000000000000000000000000000000..f66be43a375a123fa49743bdd81ae6d47473feb6
 --- /dev/null
 +++ b/Source/WebCore/platform/mediastream/haiku/AudioMediaStreamTrackRendererHaiku.h
-@@ -0,0 +1,74 @@
+@@ -0,0 +1,81 @@
 +/*
 + * Copyright (C) 2026 Summit contributors.
 + *
@@ -104217,6 +105398,9 @@ index 0000000000000000000000000000000000000000..e69e48305f84343be899bd3394117845
 +#if ENABLE(MEDIA_STREAM) && PLATFORM(HAIKU)
 +
 +#include "AudioMediaStreamTrackRenderer.h"
++#if USE(SUMMIT)
++#include "TabAudioOutput.h"
++#endif
 +#include <wtf/Lock.h>
 +#include <wtf/Vector.h>
 +
@@ -104244,10 +105428,14 @@ index 0000000000000000000000000000000000000000..e69e48305f84343be899bd3394117845
 +    void setVolume(float) final;
 +
 +    static void playBuffer(void* cookie, void* buffer, size_t size, const media_raw_audio_format&);
-+    void fill(float* output, size_t samples);
++    void fill(float* output, size_t samples, const media_raw_audio_format&);
 +    void openOutput(double sampleRate, unsigned channelCount);
 +    void closeOutput();
 +
++#if USE(SUMMIT)
++    const RefPtr<TabAudioEndpoint> m_tabAudioEndpoint;
++    TabAudioEndpoint::Writer m_tabAudioWriter;
++#endif
 +    Lock m_lock;
 +    Vector<float> m_fifo WTF_GUARDED_BY_LOCK(m_lock);
 +    size_t m_readIndex WTF_GUARDED_BY_LOCK(m_lock) { 0 };
@@ -110650,6 +111838,20 @@ index af6ddc80a01952039d692b7bc87e8cd12efbac96..d3ed1367f7e433068a63f60d210c680e
  CaptureSourceOrError MockRealtimeAudioSource::create(String&& deviceID, String&& name, MediaDeviceHashSalts&& hashSalts, const MediaConstraints* constraints, std::optional<PageIdentifier>)
  {
  #ifndef NDEBUG
+diff --git a/Source/WebCore/platform/mock/MockRealtimeMediaSourceCenter.cpp b/Source/WebCore/platform/mock/MockRealtimeMediaSourceCenter.cpp
+index bf7b211469b5e1c2a85fe2cb192c2d08044b4dd5..85d67a6382818b84f4af34432ed9cc7c923979eb 100644
+--- a/Source/WebCore/platform/mock/MockRealtimeMediaSourceCenter.cpp
++++ b/Source/WebCore/platform/mock/MockRealtimeMediaSourceCenter.cpp
+@@ -336,6 +336,9 @@ public:
+         case CaptureDevice::DeviceType::Speaker:
+         case CaptureDevice::DeviceType::Camera:
+         case CaptureDevice::DeviceType::Canvas:
++#if USE(SUMMIT)
++        case CaptureDevice::DeviceType::BrowserTabAudio:
++#endif
+         case CaptureDevice::DeviceType::SystemAudio:
+         case CaptureDevice::DeviceType::Unknown:
+             ASSERT_NOT_REACHED();
 diff --git a/Source/WebCore/platform/mock/MockRealtimeVideoSource.cpp b/Source/WebCore/platform/mock/MockRealtimeVideoSource.cpp
 index 82d293a1972b81062b1f8c3f82a253a37d3ded1e..c0d8f7233268862cdd565175c27f82b8474b2321 100644
 --- a/Source/WebCore/platform/mock/MockRealtimeVideoSource.cpp
@@ -133331,6 +134533,34 @@ index 9be3d87e1c6c538acfce3ee9eb53e6923f34a4e1..f5b9165e3f80fec27de3be055fe88cff
      WebExtensionAPIRuntime \
      WebExtensionAPIStorage \
      WebExtensionAPIStorageArea \
+diff --git a/Source/WebKit/GPUProcess/GPUConnectionToWebProcess.cpp b/Source/WebKit/GPUProcess/GPUConnectionToWebProcess.cpp
+index 99831959033fd74f8c80aa4d3166d7e1d95d4f7c..fafdacdec23efa8aee7b40ae59e63e5bd917d7fb 100644
+--- a/Source/WebKit/GPUProcess/GPUConnectionToWebProcess.cpp
++++ b/Source/WebKit/GPUProcess/GPUConnectionToWebProcess.cpp
+@@ -210,6 +210,9 @@ private:
+         RefPtr process = m_process.get();
+ 
+         switch (type) {
++#if USE(SUMMIT)
++        case CaptureDevice::DeviceType::BrowserTabAudio:
++#endif
+         case CaptureDevice::DeviceType::SystemAudio:
+         case CaptureDevice::DeviceType::Unknown:
+         case CaptureDevice::DeviceType::Speaker:
+diff --git a/Source/WebKit/GPUProcess/webrtc/UserMediaCaptureManagerProxy.cpp b/Source/WebKit/GPUProcess/webrtc/UserMediaCaptureManagerProxy.cpp
+index 2298441e08d42b731e79f7bc88a88fd23fd4913f..148bdfaf83a6a4f360804ad370977a34afffd49f 100644
+--- a/Source/WebKit/GPUProcess/webrtc/UserMediaCaptureManagerProxy.cpp
++++ b/Source/WebKit/GPUProcess/webrtc/UserMediaCaptureManagerProxy.cpp
+@@ -591,6 +591,9 @@ void UserMediaCaptureManagerProxy::createMediaSourceForCaptureDeviceWithConstrai
+     case WebCore::CaptureDevice::DeviceType::BrowserTab:
+         sourceOrError = RealtimeMediaSourceCenter::singleton().displayCaptureFactory().createDisplayCaptureSource(device, WTF::move(hashSalts), nullptr, pageIdentifier);
+         break;
++#if USE(SUMMIT)
++    case WebCore::CaptureDevice::DeviceType::BrowserTabAudio:
++#endif
+     case WebCore::CaptureDevice::DeviceType::SystemAudio:
+     case WebCore::CaptureDevice::DeviceType::Speaker:
+     case WebCore::CaptureDevice::DeviceType::Unknown:
 diff --git a/Source/WebKit/NetworkProcess/Classifier/ResourceLoadStatisticsStore.cpp b/Source/WebKit/NetworkProcess/Classifier/ResourceLoadStatisticsStore.cpp
 index 74bfe941d6c3a72f62f02137bcc83b2e265e435c..c9c7ee7b1a604109a035187b128d08c980cc0fae 100644
 --- a/Source/WebKit/NetworkProcess/Classifier/ResourceLoadStatisticsStore.cpp
@@ -157347,7 +158577,7 @@ index 211e5b9321956c771c9367fbf47c6fbb6fc1ff65..f42738837518b43cd4a90cc5731953b1
  using WebCore::OwnerPermissionsPolicyData::PolicyDirective = HashMap<WebCore::PermissionsPolicy::Feature, WebCore::Allowlist, IntHash<WebCore::PermissionsPolicy::Feature>>;
  
 diff --git a/Source/WebKit/Shared/WebCoreArgumentCodersMedia.serialization.in b/Source/WebKit/Shared/WebCoreArgumentCodersMedia.serialization.in
-index 55c6c8f79a65c61cc1ae5d2fc8b86e40c48d9f04..9f1857dff8d82195a57993473a5fcd89095c1c20 100644
+index 55c6c8f79a65c61cc1ae5d2fc8b86e40c48d9f04..acc5852ad2a7942c6e497c38a1eac817c4ea642f 100644
 --- a/Source/WebKit/Shared/WebCoreArgumentCodersMedia.serialization.in
 +++ b/Source/WebKit/Shared/WebCoreArgumentCodersMedia.serialization.in
 @@ -143,6 +143,10 @@ struct WebCore::MediaStreamRequest {
@@ -157361,6 +158591,18 @@ index 55c6c8f79a65c61cc1ae5d2fc8b86e40c48d9f04..9f1857dff8d82195a57993473a5fcd89
  }
  [LegacyPopulateFromEmptyConstructor, CustomHeader] class WebCore::MediaTrackConstraintSetMap {
      std::optional<WebCore::IntConstraint> m_width;
+@@ -574,7 +578,10 @@ class WebCore::RealtimeMediaSourceSettings {
+     Window,
+     SystemAudio,
+     Canvas,
+-    BrowserTab
++    BrowserTab,
++#if USE(SUMMIT)
++    BrowserTabAudio,
++#endif
+ };
+ 
+ class WebCore::CaptureDevice {
 diff --git a/Source/WebKit/Shared/WebCoreArgumentCodersNetwork.serialization.in b/Source/WebKit/Shared/WebCoreArgumentCodersNetwork.serialization.in
 index 8e30fd2089086e7e33ff5b1ba379605e7ca38857..193dee46028ee71c3bb748d070dc8e4712b026a2 100644
 --- a/Source/WebKit/Shared/WebCoreArgumentCodersNetwork.serialization.in
@@ -176642,7 +177884,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..c020d380eb618d132e2a091948ffa558
  
  } // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/Extensions/WebExtensionContext.h b/Source/WebKit/UIProcess/Extensions/WebExtensionContext.h
-index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..560090824fa9b1dea203548c8db697f93df87c11 100644
+index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..81d0d714848f43ca4a1ddf25ff7e04b9d099569e 100644
 --- a/Source/WebKit/UIProcess/Extensions/WebExtensionContext.h
 +++ b/Source/WebKit/UIProcess/Extensions/WebExtensionContext.h
 @@ -42,6 +42,9 @@
@@ -176896,7 +178138,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..560090824fa9b1dea203548c8db697f9
      bool safeToInjectContent() const { return isLoaded() && m_safeToInjectContent; }
  
      NODELETE bool hasContentModificationRules();
-@@ -463,6 +578,18 @@ public:
+@@ -463,6 +578,19 @@ public:
  
      bool hasAccessToPrivateData() const { return m_hasAccessToPrivateData; }
      void setHasAccessToPrivateData(bool);
@@ -176905,7 +178147,8 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..560090824fa9b1dea203548c8db697f9
 +#if ENABLE(MEDIA_STREAM)
 +    void tabCaptureCommand(IPC::Connection&, const String& method, const String& optionsJSON, CompletionHandler<void(std::expected<String, WebExtensionError>&&)>&&);
 +    bool handleTabCaptureFrame(WebPageProxy&, WebCore::ProcessIdentifier, WebCore::FrameIdentifier, const WTF::UUID& document, const WTF::UUID& token, WebCore::IntSize, CompletionHandler<void(bool, WebCore::IntSize, std::optional<WebCore::ShareableBitmapHandle>&&)>&);
-+    bool releaseTabCapture(WebPageProxy&, WebCore::ProcessIdentifier, WebCore::FrameIdentifier, const WTF::UUID& document, const WTF::UUID& token);
++    bool handleTabCaptureAudio(WebPageProxy&, WebCore::ProcessIdentifier, WebCore::FrameIdentifier, const WTF::UUID& document, const WTF::UUID& token, CompletionHandler<void(bool, Vector<float>&&)>&);
++    bool releaseTabCapture(WebPageProxy&, WebCore::ProcessIdentifier, WebCore::FrameIdentifier, const WTF::UUID& document, const WTF::UUID& token, bool audio);
 +    void desktopCaptureChooser(const String&, const String&, CompletionHandler<void(std::expected<String, WebExtensionError>&&)>&&);
 +    bool selectDesktopCaptureDevices(WebPageProxy&, UserMediaPermissionRequestProxy&, DesktopCaptureGrantCheck);
 +    void clearTabCaptureRequests(bool privateOnly = false);
@@ -176915,7 +178158,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..560090824fa9b1dea203548c8db697f9
  
      bool hasAccessToFileURLs() const { return m_hasAccessToFileURLs; }
      void setHasAccessToFileURLs(bool);
-@@ -512,6 +639,159 @@ public:
+@@ -512,6 +640,159 @@ public:
  
      void removePage(WebPageProxy&);
  
@@ -177075,7 +178318,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..560090824fa9b1dea203548c8db697f9
      Ref<WebExtensionWindow> getOrCreateWindow(WKWebExtensionWindow *) const;
      RefPtr<WebExtensionWindow> getWindow(WebExtensionWindowIdentifier, std::optional<WebPageProxyIdentifier> = std::nullopt, IgnoreExtensionAccess = IgnoreExtensionAccess::No) const;
      void forgetWindow(WebExtensionWindowIdentifier) const;
-@@ -559,7 +839,15 @@ public:
+@@ -559,7 +840,15 @@ public:
      void didCommitLoadForFrame(WebPageProxyIdentifier, const WebExtensionFrameParameters&, WallTime);
      void didFinishLoadForFrame(WebPageProxyIdentifier, const WebExtensionFrameParameters&, WallTime);
      void didFailLoadForFrame(WebPageProxyIdentifier, const WebExtensionFrameParameters&, WallTime);
@@ -177091,7 +178334,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..560090824fa9b1dea203548c8db697f9
      void resourceLoadDidSendRequest(WebPageProxyIdentifier, const ResourceLoadInfo&, const WebCore::ResourceRequest&);
      void resourceLoadDidPerformHTTPRedirection(WebPageProxyIdentifier, const ResourceLoadInfo&, const WebCore::ResourceResponse&, const WebCore::ResourceRequest&);
      void resourceLoadDidReceiveChallenge(WebPageProxyIdentifier, const ResourceLoadInfo&, const WebCore::AuthenticationChallenge&);
-@@ -586,6 +874,39 @@ public:
+@@ -586,6 +875,39 @@ public:
      Ref<WebExtensionAction> getOrCreateAction(WebExtensionWindow*);
      Ref<WebExtensionAction> getOrCreateAction(WebExtensionTab*);
      void performAction(WebExtensionTab*, UserTriggered = UserTriggered::No);
@@ -177131,7 +178374,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..560090824fa9b1dea203548c8db697f9
  
  #if ENABLE(WK_WEB_EXTENSIONS_SIDEBAR)
      WebExtensionSidebar& defaultSidebar() LIFETIME_BOUND;
-@@ -610,6 +931,12 @@ public:
+@@ -610,6 +932,12 @@ public:
      const CommandsVector& commands() LIFETIME_BOUND;
      WebExtensionCommand* command(const String& identifier);
      void performCommand(WebExtensionCommand&, UserTriggered = UserTriggered::No);
@@ -177144,7 +178387,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..560090824fa9b1dea203548c8db697f9
      void resetCommands();
  
  #if TARGET_OS_IPHONE
-@@ -624,6 +951,18 @@ public:
+@@ -624,6 +952,18 @@ public:
      NSArray *platformMenuItems(const WebExtensionTab&) const;
  
      const MenuItemVector& mainMenuItems() const LIFETIME_BOUND { return m_mainMenuItems; }
@@ -177163,7 +178406,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..560090824fa9b1dea203548c8db697f9
      WebExtensionMenuItem* menuItem(const String& identifier) const;
      void performMenuItem(WebExtensionMenuItem&, const WebExtensionMenuItemContextParameters&, UserTriggered = UserTriggered::No);
  
-@@ -657,6 +996,11 @@ public:
+@@ -657,6 +997,11 @@ public:
  #if ENABLE(WK_WEB_EXTENSIONS_OFFSCREEN) && PLATFORM(COCOA)
      WKWebView *offscreenWebView() const LIFETIME_BOUND { return m_offscreenWebView.get(); }
      bool isOffscreenWebView(WKWebView *webView) const { return webView == m_offscreenWebView; }
@@ -177175,7 +178418,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..560090824fa9b1dea203548c8db697f9
  #endif
      bool safeToLoadBackgroundContent() const { return m_safeToLoadBackgroundContent; }
  
-@@ -675,16 +1019,24 @@ public:
+@@ -675,16 +1020,24 @@ public:
      void runOpenPanel(WKWebView *, WKOpenPanelParameters *, void (^)(NSArray *));
  #endif
  
@@ -177200,7 +178443,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..560090824fa9b1dea203548c8db697f9
      void incrementActionCountForTab(WebExtensionTab&, ssize_t incrementAmount);
  
  #if ENABLE(DNR_ON_RULE_MATCHED_DEBUG)
-@@ -700,7 +1052,7 @@ public:
+@@ -700,7 +1053,7 @@ public:
      std::optional<WebCore::PageIdentifier> backgroundPageIdentifier(WebProcessProxy& destinationProcess) const;
      std::optional<WebCore::PageIdentifier> backgroundPageIdentifierInOwnProcess() const;
  
@@ -177209,7 +178452,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..560090824fa9b1dea203548c8db697f9
      Vector<PageIdentifierTuple> inspectorBackgroundPageIdentifiers() const;
      Vector<PageIdentifierTuple> inspectorPageIdentifiers() const;
  #endif
-@@ -720,8 +1072,18 @@ public:
+@@ -720,8 +1073,18 @@ public:
      WebViewConfiguration webViewConfiguration(WebViewPurpose = WebViewPurpose::Any);
  
      WebsiteDataStore* websiteDataStore(std::optional<PAL::SessionID> = std::nullopt) const;
@@ -177228,7 +178471,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..560090824fa9b1dea203548c8db697f9
  
      void loadBackgroundContent(CompletionHandler<void(RefPtr<API::Error>)>&&);
  
-@@ -770,11 +1132,18 @@ private:
+@@ -770,11 +1133,18 @@ private:
  #if PLATFORM(COCOA)
      NSDictionary *currentState() const;
      NSDictionary *readStateFromStorage();
@@ -177248,7 +178491,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..560090824fa9b1dea203548c8db697f9
  
      void loadStorageAccessLevelsFromStorage();
      void saveStorageAccessLevelsToStorage();
-@@ -783,6 +1152,10 @@ private:
+@@ -783,6 +1153,10 @@ private:
      void moveLocalStorageIfNeeded(const URL& previousBaseURL, CompletionHandler<void()>&&);
      void removeStaleExtensionWebsiteData();
  
@@ -177259,7 +178502,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..560090824fa9b1dea203548c8db697f9
      void permissionsDidChange(PermissionNotification, const PermissionsSet&);
      void permissionsDidChange(PermissionNotification, const MatchPatternSet&);
      void temporaryPermissionMatchPatternsDidChange(PermissionNotification, const MatchPatternSet&, WebExtensionTab&);
-@@ -811,6 +1184,11 @@ private:
+@@ -811,6 +1185,11 @@ private:
      void unloadBackgroundWebView();
      void scheduleBackgroundContentToUnload();
      void unloadBackgroundContentIfPossible();
@@ -177271,7 +178514,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..560090824fa9b1dea203548c8db697f9
  
      uint64_t beginPendingRuntimeMessageReply();
      void endPendingRuntimeMessageReply(uint64_t identifier);
-@@ -826,6 +1204,7 @@ private:
+@@ -826,6 +1205,7 @@ private:
      void saveBackgroundPageListenersToStorage();
  
      void performTasksAfterBackgroundContentLoads();
@@ -177279,7 +178522,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..560090824fa9b1dea203548c8db697f9
  
  #ifdef NDEBUG
      // This is method is a no-op in release builds since it has a performance impact with little benefit to release builds.
-@@ -897,6 +1276,18 @@ private:
+@@ -897,6 +1277,18 @@ private:
      void loadDeclarativeNetRequestRules(CompletionHandler<void(bool)>&&);
      void compileDeclarativeNetRequestRules(NSDictionary *, CompletionHandler<void(bool)>&&);
      void unloadDeclarativeNetRequestState();
@@ -177298,7 +178541,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..560090824fa9b1dea203548c8db697f9
      String declarativeNetRequestContentRuleListFilePath();
  
      // Updating user content controllers with new rules.
-@@ -935,6 +1326,15 @@ private:
+@@ -935,6 +1327,15 @@ private:
      Ref<WebExtensionStorageSQLiteStore> syncStorageStore();
  
      void fetchCookies(WebsiteDataStore&, const URL&, const WebExtensionCookieFilterParameters&, CompletionHandler<void(std::expected<Vector<WebExtensionCookieParameters>, WebExtensionError>&&)>&&);
@@ -177314,7 +178557,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..560090824fa9b1dea203548c8db697f9
  
      // Action APIs
      bool isActionMessageAllowed(IPC::Decoder&);
-@@ -946,6 +1346,10 @@ private:
+@@ -946,6 +1347,10 @@ private:
      void actionOpenPopup(WebPageProxyIdentifier, std::optional<WebExtensionWindowIdentifier>, std::optional<WebExtensionTabIdentifier>, CompletionHandler<void(std::expected<void, WebExtensionError>&&)>&&);
      void actionGetBadgeText(std::optional<WebExtensionWindowIdentifier>, std::optional<WebExtensionTabIdentifier>, CompletionHandler<void(std::expected<String, WebExtensionError>&&)>&&);
      void actionSetBadgeText(std::optional<WebExtensionWindowIdentifier>, std::optional<WebExtensionTabIdentifier>, const String& text, CompletionHandler<void(std::expected<void, WebExtensionError>&&)>&&);
@@ -177325,7 +178568,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..560090824fa9b1dea203548c8db697f9
      void actionGetEnabled(std::optional<WebExtensionWindowIdentifier>, std::optional<WebExtensionTabIdentifier>, CompletionHandler<void(std::expected<bool, WebExtensionError>&&)>&&);
      void actionSetEnabled(std::optional<WebExtensionWindowIdentifier>, std::optional<WebExtensionTabIdentifier>, bool enabled, CompletionHandler<void(std::expected<void, WebExtensionError>&&)>&&);
      void fireActionClickedEventIfNeeded(WebExtensionTab*);
-@@ -978,6 +1382,11 @@ private:
+@@ -978,6 +1383,11 @@ private:
      // Commands APIs
      bool isCommandsMessageAllowed(IPC::Decoder&);
      void commandsGetAll(CompletionHandler<void(Vector<WebExtensionCommandParameters>)>&&);
@@ -177337,7 +178580,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..560090824fa9b1dea203548c8db697f9
      void fireCommandEventIfNeeded(const WebExtensionCommand&, WebExtensionTab*);
      void fireCommandChangedEventIfNeeded(const WebExtensionCommand&, const String& oldShortcut);
  
-@@ -988,7 +1397,9 @@ private:
+@@ -988,7 +1398,9 @@ private:
      void cookiesSet(std::optional<PAL::SessionID>, const WebExtensionCookieParameters&, CompletionHandler<void(std::expected<std::optional<WebExtensionCookieParameters>, WebExtensionError>&&)>&&);
      void cookiesRemove(std::optional<PAL::SessionID>, const String& name, IPC::Untrusted<URL>&&, CompletionHandler<void(std::expected<std::optional<WebExtensionCookieParameters>, WebExtensionError>&&)>&&);
      void cookiesGetAllCookieStores(CompletionHandler<void(std::expected<HashMap<PAL::SessionID, Vector<WebExtensionTabIdentifier>>, WebExtensionError>&&)>&&);
@@ -177347,7 +178590,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..560090824fa9b1dea203548c8db697f9
  
      // DeclarativeNetRequest APIs
      bool isDeclarativeNetRequestMessageAllowed(IPC::Decoder&);
-@@ -1004,6 +1415,39 @@ private:
+@@ -1004,6 +1416,39 @@ private:
      void declarativeNetRequestUpdateDynamicRules(String&& rulesToAddJSON, Vector<double>&& ruleIDsToDelete, CompletionHandler<void(std::expected<void, WebExtensionError>&&)>&&);
      void declarativeNetRequestGetSessionRules(Vector<double>&& filter, CompletionHandler<void(std::expected<String, WebExtensionError>&&)>&&);
      void declarativeNetRequestUpdateSessionRules(String&& rulesToAddJSON, Vector<double>&& ruleIDsToDelete, CompletionHandler<void(std::expected<void, WebExtensionError>&&)>&&);
@@ -177387,7 +178630,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..560090824fa9b1dea203548c8db697f9
  
  #if ENABLE(INSPECTOR_EXTENSIONS)
      // DevTools APIs
-@@ -1019,12 +1463,22 @@ private:
+@@ -1019,12 +1464,22 @@ private:
  
      // Extension APIs
      void extensionIsAllowedIncognitoAccess(CompletionHandler<void(bool)>&&);
@@ -177410,7 +178653,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..560090824fa9b1dea203548c8db697f9
      void menusCreate(const WebExtensionMenuItemParameters&, CompletionHandler<void(std::expected<void, WebExtensionError>&&)>&&);
      void menusUpdate(const String& identifier, const WebExtensionMenuItemParameters&, CompletionHandler<void(std::expected<void, WebExtensionError>&&)>&&);
      void menusRemove(const String& identifier, CompletionHandler<void(std::expected<void, WebExtensionError>&&)>&&);
-@@ -1053,9 +1507,18 @@ private:
+@@ -1053,9 +1508,18 @@ private:
  
      // Permissions APIs
      void permissionsGetAll(CompletionHandler<void(Vector<String>&& permissions, Vector<String>&& origins)>&&);
@@ -177429,7 +178672,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..560090824fa9b1dea203548c8db697f9
      void firePermissionsEventListenerIfNecessary(WebExtensionEventListenerType, const PermissionsSet&, const MatchPatternSet&);
  
      // Port APIs
-@@ -1065,7 +1528,7 @@ private:
+@@ -1065,7 +1529,7 @@ private:
      void disconnectPortsForPage(WebPageProxy&);
      void addPorts(WebExtensionContentWorldType sourceContentWorldType, WebExtensionContentWorldType targetContentWorldType, WebExtensionPortChannelIdentifier, HashCountedSet<WebPageProxyIdentifier>&&);
      void removePort(WebExtensionContentWorldType sourceContentWorldType, WebExtensionContentWorldType targetContentWorldType, WebExtensionPortChannelIdentifier, WebPageProxyIdentifier);
@@ -177438,7 +178681,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..560090824fa9b1dea203548c8db697f9
      void removeNativePort(WebExtensionMessagePort&);
      unsigned openPortCount(WebExtensionContentWorldType, WebExtensionPortChannelIdentifier);
      bool isPortConnected(WebExtensionContentWorldType sourceContentWorldType, WebExtensionContentWorldType targetContentWorldType, WebExtensionPortChannelIdentifier);
-@@ -1074,13 +1537,27 @@ private:
+@@ -1074,13 +1538,27 @@ private:
      void firePortMessageEventsIfNeeded(WebExtensionContentWorldType sourceContentWorldType, WebExtensionContentWorldType targetContentWorldType, std::optional<WebPageProxyIdentifier>, WebExtensionPortChannelIdentifier, const WebExtensionMessage&, bool userGesture);
      void fireQueuedPortMessageEventsIfNeeded(WebExtensionContentWorldType, WebExtensionPortChannelIdentifier);
      void sendQueuedNativePortMessagesIfNeeded(WebExtensionPortChannelIdentifier);
@@ -177467,7 +178710,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..560090824fa9b1dea203548c8db697f9
      void runtimeConnect(const String& extensionID, WebExtensionPortChannelIdentifier, const String& name, const WebExtensionMessageSenderParameters&, bool userGesture, CompletionHandler<void(std::expected<void, WebExtensionError>&&)>&&);
      void runtimeSendNativeMessage(const String& applicationID, const String& messageJSON, CompletionHandler<void(std::expected<String, WebExtensionError>&&)>&&);
      void runtimeConnectNative(String&& applicationID, WebExtensionPortChannelIdentifier, WebPageProxyIdentifier, CompletionHandler<void(std::expected<void, WebExtensionError>&&)>&&);
-@@ -1094,11 +1571,38 @@ private:
+@@ -1094,11 +1572,38 @@ private:
      void scriptingExecuteScript(const WebExtensionScriptInjectionParameters&, bool userGesture, CompletionHandler<void(std::expected<Vector<WebExtensionScriptInjectionResultParameters>, WebExtensionError>&&)>&&);
      void scriptingInsertCSS(const WebExtensionScriptInjectionParameters&, CompletionHandler<void(std::expected<void, WebExtensionError>&&)>&&);
      void scriptingRemoveCSS(const WebExtensionScriptInjectionParameters&, CompletionHandler<void(std::expected<void, WebExtensionError>&&)>&&);
@@ -177506,7 +178749,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..560090824fa9b1dea203548c8db697f9
  
      // Sidebar APIs
  #if ENABLE(WK_WEB_EXTENSIONS_SIDEBAR)
-@@ -1132,6 +1636,10 @@ private:
+@@ -1132,6 +1637,10 @@ private:
      void tabsCreate(std::optional<WebPageProxyIdentifier>, const WebExtensionTabParameters&, CompletionHandler<void(std::expected<std::optional<WebExtensionTabParameters>, WebExtensionError>&&)>&&);
      void tabsUpdate(WebPageProxyIdentifier, std::optional<WebExtensionTabIdentifier>, const WebExtensionTabParameters&, CompletionHandler<void(std::expected<std::optional<WebExtensionTabParameters>, WebExtensionError>&&)>&&);
      void tabsDuplicate(WebExtensionTabIdentifier, const WebExtensionTabParameters&, CompletionHandler<void(std::expected<std::optional<WebExtensionTabParameters>, WebExtensionError>&&)>&&);
@@ -177517,7 +178760,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..560090824fa9b1dea203548c8db697f9
      void tabsGet(WebExtensionTabIdentifier, CompletionHandler<void(std::expected<std::optional<WebExtensionTabParameters>, WebExtensionError>&&)>&&);
      void tabsGetCurrent(WebPageProxyIdentifier, CompletionHandler<void(std::expected<std::optional<WebExtensionTabParameters>, WebExtensionError>&&)>&&);
      void tabsQuery(WebPageProxyIdentifier, const WebExtensionTabQueryParameters&, CompletionHandler<void(std::expected<Vector<WebExtensionTabParameters>, WebExtensionError>&&)>&&);
-@@ -1147,6 +1655,9 @@ private:
+@@ -1147,6 +1656,9 @@ private:
      void tabsSetZoom(WebPageProxyIdentifier, std::optional<WebExtensionTabIdentifier>, double, CompletionHandler<void(std::expected<void, WebExtensionError>&&)>&&);
      void tabsMove(Vector<WebExtensionTabIdentifier>, std::optional<WebExtensionWindowIdentifier>, double, CompletionHandler<void(std::expected<Vector<WebExtensionTabParameters>, WebExtensionError>&&)>&&);
      void tabsRemove(Vector<WebExtensionTabIdentifier>, CompletionHandler<void(std::expected<void, WebExtensionError>&&)>&&);
@@ -177527,7 +178770,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..560090824fa9b1dea203548c8db697f9
      void tabsExecuteScript(WebPageProxyIdentifier, std::optional<WebExtensionTabIdentifier>, const WebExtensionScriptInjectionParameters&, bool userGesture, CompletionHandler<void(std::expected<Vector<WebExtensionScriptInjectionResultParameters>, WebExtensionError>&&)>&&);
      void tabsInsertCSS(WebPageProxyIdentifier, std::optional<WebExtensionTabIdentifier>, const WebExtensionScriptInjectionParameters&, CompletionHandler<void(std::expected<void, WebExtensionError>&&)>&&);
      void tabsRemoveCSS(WebPageProxyIdentifier, std::optional<WebExtensionTabIdentifier>, const WebExtensionScriptInjectionParameters&, CompletionHandler<void(std::expected<void, WebExtensionError>&&)>&&);
-@@ -1164,11 +1675,19 @@ private:
+@@ -1164,11 +1676,19 @@ private:
      bool isWebNavigationMessageAllowed(IPC::Decoder&);
      void webNavigationGetFrame(WebExtensionTabIdentifier, WebExtensionFrameIdentifier, CompletionHandler<void(std::expected<std::optional<WebExtensionFrameParameters>, WebExtensionError>&&)>&&);
      void webNavigationGetAllFrames(WebExtensionTabIdentifier, CompletionHandler<void(std::expected<Vector<WebExtensionFrameParameters>, WebExtensionError>&&)>&&);
@@ -177547,7 +178790,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..560090824fa9b1dea203548c8db697f9
      void windowsGet(WebPageProxyIdentifier, WebExtensionWindowIdentifier, OptionSet<WindowTypeFilter>, PopulateTabs, CompletionHandler<void(std::expected<WebExtensionWindowParameters, WebExtensionError>&&)>&&);
      void windowsGetLastFocused(OptionSet<WindowTypeFilter>, PopulateTabs, CompletionHandler<void(std::expected<WebExtensionWindowParameters, WebExtensionError>&&)>&&);
      void windowsGetAll(OptionSet<WindowTypeFilter>, PopulateTabs, CompletionHandler<void(std::expected<Vector<WebExtensionWindowParameters>, WebExtensionError>&&)>&&);
-@@ -1177,8 +1696,28 @@ private:
+@@ -1177,8 +1697,28 @@ private:
      void fireWindowsEventIfNeeded(WebExtensionEventListenerType, std::optional<WebExtensionWindowParameters>);
  
      // webRequest support.
@@ -177576,7 +178819,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..560090824fa9b1dea203548c8db697f9
  
      // IPC::MessageReceiver.
      void didReceiveMessage(IPC::Connection&, IPC::Decoder&) override;
-@@ -1189,12 +1728,73 @@ private:
+@@ -1189,12 +1729,73 @@ private:
  
      mutable Markable<WebExtensionContextIdentifier> m_privilegedIdentifier;
  
@@ -177651,7 +178894,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..560090824fa9b1dea203548c8db697f9
  #endif
      Vector<Ref<API::Error>> m_errors;
  
-@@ -1202,6 +1802,9 @@ private:
+@@ -1202,6 +1803,9 @@ private:
      WeakPtr<WebExtensionController> m_extensionController;
  
      URL m_baseURL;
@@ -177661,7 +178904,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..560090824fa9b1dea203548c8db697f9
      String m_uniqueIdentifier = WTF::UUID::createVersion4().toString();
      bool m_customUniqueIdentifier { false };
  
-@@ -1213,6 +1816,15 @@ private:
+@@ -1213,6 +1817,15 @@ private:
  
      RefPtr<API::ContentWorld> m_contentScriptWorld;
  
@@ -177677,7 +178920,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..560090824fa9b1dea203548c8db697f9
      PermissionsMap m_grantedPermissions;
      PermissionsMap m_deniedPermissions;
  
-@@ -1233,6 +1845,55 @@ private:
+@@ -1233,6 +1846,60 @@ private:
      uint64_t m_lastRuntimeMessageReplyIdentifier { 0 };
  
      bool m_requestedOptionalAccessToAllHosts { false };
@@ -177705,6 +178948,9 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..560090824fa9b1dea203548c8db697f9
 +        std::optional<TabCaptureConsumerFrame> receiver;
 +        bool active { false };
 +        bool framePending { false };
++        bool audioPending { false };
++        bool hasAudio { false };
++        bool hasVideo { false };
 +    };
 +    bool canCaptureTabNow(WebExtensionTab&);
 +    bool matchesTabCaptureReceiver(const TabCaptureGrant&, WebPageProxy&, WebCore::ProcessIdentifier, WebCore::FrameIdentifier, const WTF::UUID&);
@@ -177712,6 +178958,8 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..560090824fa9b1dea203548c8db697f9
 +    Ref<JSON::Object> tabCaptureInfo(const TabCaptureGrant&, const String&);
 +    void tabCaptureStatusChanged(const TabCaptureGrant&, const String&);
 +    void pruneTabCaptureGrants();
++    static void revokeTabCaptureGrant(const WTF::UUID&, TabCaptureGrant&);
++    RefPtr<WebPageProxy> authorizedTabCaptureSource(const TabCaptureGrant&);
 +    HashMap<WTF::UUID, std::unique_ptr<TabCaptureGrant>> m_tabCaptureGrants;
 +    struct DesktopCapturePicker {
 +        bool involvesPrivateBrowsing { false };
@@ -177733,7 +178981,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..560090824fa9b1dea203548c8db697f9
      bool m_hasAccessToPrivateData { false };
      bool m_hasAccessToFileURLs { false };
  
-@@ -1240,6 +1901,17 @@ private:
+@@ -1240,6 +1907,17 @@ private:
      EventListenerTypeCountedSet m_backgroundContentEventListeners;
      EventListenerTypeFrameMap m_eventListenerFrames;
  
@@ -177751,7 +178999,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..560090824fa9b1dea203548c8db697f9
      bool m_shouldFireStartupEvent { false };
      InstallReason m_installReason { InstallReason::None };
      String m_previousVersion;
-@@ -1259,9 +1931,19 @@ private:
+@@ -1259,9 +1937,19 @@ private:
  #endif
  
      const RetainPtr<_WKWebExtensionContextDelegate> m_delegate;
@@ -177772,7 +179020,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..560090824fa9b1dea203548c8db697f9
  #endif
      Variant<std::monostate, Ref<ProcessThrottlerActivity>, Ref<ProcessActivityGroup>> m_backgroundWebViewActivity;
      RefPtr<API::Error> m_backgroundContentLoadError;
-@@ -1270,6 +1952,23 @@ private:
+@@ -1270,6 +1958,23 @@ private:
  
      std::unique_ptr<RunLoop::Timer> m_unloadBackgroundWebViewTimer;
      MonotonicTime m_lastBackgroundPortActivityTime;
@@ -177796,7 +179044,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..560090824fa9b1dea203548c8db697f9
      MonotonicTime m_backgroundContentLoadStartTime;
      bool m_backgroundContentIsLoaded { false };
      bool m_backgroundContentHasLoadedOnce { false };
-@@ -1284,6 +1983,7 @@ private:
+@@ -1284,6 +1989,7 @@ private:
      HashMap<Ref<WebExtensionMatchPattern>, UserScriptVector> m_injectedScriptsPerPatternMap;
      HashMap<Ref<WebExtensionMatchPattern>, UserStyleSheetVector> m_injectedStyleSheetsPerPatternMap;
  
@@ -177804,7 +179052,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..560090824fa9b1dea203548c8db697f9
      HashMap<String, Ref<WebExtensionDynamicScripts::WebExtensionRegisteredScript>> m_registeredScriptsMap;
      RefPtr<WebExtensionRegisteredScriptsSQLiteStore> m_registeredContentScriptsStorage;
  
-@@ -1294,21 +1994,44 @@ private:
+@@ -1294,21 +2000,44 @@ private:
      WeakHashMap<WebExtensionWindow, Ref<WebExtensionAction>> m_actionWindowMap;
      WeakHashMap<WebExtensionTab, Ref<WebExtensionAction>> m_actionTabMap;
      RefPtr<WebExtensionAction> m_defaultAction;
@@ -177850,7 +179098,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..560090824fa9b1dea203548c8db697f9
      mutable WindowIdentifierVector m_windowOrderVector;
      mutable std::optional<WebExtensionWindowIdentifier> m_focusedWindowIdentifier;
  
-@@ -1324,6 +2047,30 @@ private:
+@@ -1324,6 +2053,30 @@ private:
      bool m_populatedCommands { false };
  
      String m_declarativeNetRequestContentRuleListFilePath;
@@ -177881,7 +179129,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..560090824fa9b1dea203548c8db697f9
      DeclarativeNetRequestMatchedRuleVector m_matchedRules;
      RefPtr<WebExtensionDeclarativeNetRequestSQLiteStore> m_declarativeNetRequestDynamicRulesStore;
      RefPtr<WebExtensionDeclarativeNetRequestSQLiteStore> m_declarativeNetRequestSessionRulesStore;
-@@ -1331,6 +2078,9 @@ private:
+@@ -1331,6 +2084,9 @@ private:
      HashSet<double> m_sessionRulesIDs;
      HashSet<double> m_dynamicRulesIDs;
  
@@ -177891,7 +179139,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..560090824fa9b1dea203548c8db697f9
      MenuItemMap m_menuItems;
      MenuItemVector m_mainMenuItems;
  
-@@ -1353,9 +2103,11 @@ private:
+@@ -1353,9 +2109,11 @@ private:
          String argument;
      };
  
@@ -178191,10 +179439,10 @@ index 63495b4c6e0c9ca40a657c98af65b7bd4be8657e..6c89506d500bd69a662f20f832f5f63a
      [Validator=isLoadedAndPrivilegedMessage] WindowsCreate(WebKit::WebExtensionWindowParameters creationParameters) -> (std::expected<std::optional<WebKit::WebExtensionWindowParameters>, WebKit::WebExtensionError> result)
 diff --git a/Source/WebKit/UIProcess/Extensions/WebExtensionContextDesktopCapture.cpp b/Source/WebKit/UIProcess/Extensions/WebExtensionContextDesktopCapture.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..5b061f766530e45f364063e4d189e8766b110519
+index 0000000000000000000000000000000000000000..b8e9e583c682ede9489ff21268fd863595aaaf6b
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/Extensions/WebExtensionContextDesktopCapture.cpp
-@@ -0,0 +1,435 @@
+@@ -0,0 +1,506 @@
 +/* Copyright (C) 2026 Summit contributors. SPDX-License-Identifier: BSD-2-Clause */
 +#include "config.h"
 +
@@ -178394,19 +179642,26 @@ index 0000000000000000000000000000000000000000..5b061f766530e45f364063e4d189e876
 +    return true;
 +}
 +
++void WebExtensionContext::revokeTabCaptureGrant(const WTF::UUID& token, TabCaptureGrant& grant)
++{
++    if (grant.hasAudio && grant.source && grant.source->mainFrame())
++        grant.source->sendToProcessContainingFrame(grant.source->mainFrame()->frameID(), Messages::WebPage::StopSelectedTabAudio(token));
++    if (!grant.receiver)
++        return;
++    auto& receiver = *grant.receiver;
++    RefPtr frame = WebFrameProxy::webFrame(receiver.frame);
++    RefPtr page = frame ? frame->page() : nullptr;
++    if (page && page->identifier() == receiver.page && frame->process().coreProcessIdentifier() == receiver.process)
++        page->sendToProcessContainingFrame(receiver.frame, Messages::WebPage::RevokeExtensionDesktopCaptures(token));
++}
++
 +void WebExtensionContext::clearTabCaptureRequests(bool privateOnly)
 +{
 +    m_tabCaptureGrants.removeIf([&](auto& entry) {
 +        auto& grant = *entry.value;
 +        if (privateOnly && !grant.consumer.session.isEphemeral() && grant.source && !grant.source->sessionID().isEphemeral())
 +            return false;
-+        if (grant.receiver) {
-+            auto& receiver = *grant.receiver;
-+            RefPtr frame = WebFrameProxy::webFrame(receiver.frame);
-+            RefPtr page = frame ? frame->page() : nullptr;
-+            if (page && page->identifier() == receiver.page && frame->process().coreProcessIdentifier() == receiver.process)
-+                page->sendToProcessContainingFrame(receiver.frame, Messages::WebPage::RevokeExtensionDesktopCaptures(entry.key));
-+        }
++        revokeTabCaptureGrant(entry.key, grant);
 +        return true;
 +    });
 +}
@@ -178442,6 +179697,13 @@ index 0000000000000000000000000000000000000000..5b061f766530e45f364063e4d189e876
 +    Ref arguments = JSON::Array::create();
 +    arguments->pushObject(tabCaptureInfo(grant, status));
 +    fireEventWithJSONArgumentsHaiku(WebExtensionEventListenerType::TabCaptureOnStatusChangedHaiku, arguments->toJSONString());
++}
++
++RefPtr<WebPageProxy> WebExtensionContext::authorizedTabCaptureSource(const TabCaptureGrant& grant)
++{
++    RefPtr source = grant.source.get();
++    RefPtr tab = getTab(grant.tab);
++    return source && tab && source == tab->nativePage() && canCaptureTabNow(*tab) ? source : nullptr;
 +}
 +
 +void WebExtensionContext::pruneTabCaptureGrants()
@@ -178519,7 +179781,7 @@ index 0000000000000000000000000000000000000000..5b061f766530e45f364063e4d189e876
 +bool WebExtensionContext::selectTabCaptureDevice(WebPageProxy& page, UserMediaPermissionRequestProxy& request, DesktopCaptureGrantCheck check)
 +{
 +    auto token = request.userRequest().desktopCaptureToken;
-+    if (!token || !request.requiresDisplayCapture() || request.requiresDisplayCaptureWithAudio())
++    if (!token || !request.requiresDisplayCapture() || (!request.userRequest().audioConstraints.isValid && !request.userRequest().videoConstraints.isValid))
 +        return false;
 +    auto found = m_tabCaptureGrants.find(*token);
 +    if (found == m_tabCaptureGrants.end())
@@ -178541,11 +179803,19 @@ index 0000000000000000000000000000000000000000..5b061f766530e45f364063e4d189e876
 +        return false;
 +    if (check == DesktopCaptureGrantCheck::Consumer)
 +        return true;
-+    request.setEligibleAudioDevices({ });
-+    request.setEligibleVideoDevices({ WebCore::CaptureDevice { token->toString(), WebCore::CaptureDevice::DeviceType::BrowserTab, "Browser tab"_s, { }, true, false, false, true } });
++    Vector<WebCore::CaptureDevice> audioDevices;
++    Vector<WebCore::CaptureDevice> videoDevices;
++    if (request.userRequest().audioConstraints.isValid)
++        audioDevices.append(WebCore::CaptureDevice { token->toString(), WebCore::CaptureDevice::DeviceType::BrowserTabAudio, "Browser tab audio"_s, { }, true, false, false, true });
++    if (request.userRequest().videoConstraints.isValid)
++        videoDevices.append(WebCore::CaptureDevice { token->toString(), WebCore::CaptureDevice::DeviceType::BrowserTab, "Browser tab"_s, { }, true, false, false, true });
++    request.setEligibleAudioDevices(WTF::move(audioDevices));
++    request.setEligibleVideoDevices(WTF::move(videoDevices));
 +    if (check == DesktopCaptureGrantCheck::Consume) {
 +        if (!request.userMediaID())
 +            return false;
++        grant.hasAudio = request.userRequest().audioConstraints.isValid;
++        grant.hasVideo = request.userRequest().videoConstraints.isValid;
 +        grant.receiver = TabCaptureConsumerFrame { page.identifier(), request.frameID(), document->processIdentifier(), document->object() };
 +        page.sendToProcessContainingFrame(request.frameID(), Messages::WebPage::PrepareExtensionDesktopCapture(*request.userMediaID(), *token, *token));
 +        tabCaptureStatusChanged(grant, "pending"_s);
@@ -178568,14 +179838,68 @@ index 0000000000000000000000000000000000000000..5b061f766530e45f364063e4d189e876
 +    return process == grant.issuingProcess && isURLForThisExtension(page.configuration().requiredWebExtensionBaseURL()) && page.mainFrame() && page.mainFrame()->documentSecurityOriginData() == consumer.origin;
 +}
 +
-+bool WebExtensionContext::releaseTabCapture(WebPageProxy& page, WebCore::ProcessIdentifier process, WebCore::FrameIdentifier frameID, const WTF::UUID& document, const WTF::UUID& token)
++bool WebExtensionContext::releaseTabCapture(WebPageProxy& page, WebCore::ProcessIdentifier process, WebCore::FrameIdentifier frameID, const WTF::UUID& document, const WTF::UUID& token, bool audio)
 +{
 +    auto found = m_tabCaptureGrants.find(token);
 +    if (found == m_tabCaptureGrants.end() || !matchesTabCaptureReceiver(*found->value, page, process, frameID, document))
 +        return false;
++    auto& tracks = *found->value;
++    if (audio) {
++        if (tracks.hasAudio && tracks.source && tracks.source->mainFrame())
++            tracks.source->sendToProcessContainingFrame(tracks.source->mainFrame()->frameID(), Messages::WebPage::StopSelectedTabAudio(token));
++        tracks.hasAudio = false;
++    } else
++        tracks.hasVideo = false;
++    if (tracks.hasAudio || tracks.hasVideo)
++        return true;
 +    auto grant = m_tabCaptureGrants.take(token);
 +    if (grant->source && !grant->source->isClosed() && getTab(grant->tab))
 +        tabCaptureStatusChanged(*grant, "stopped"_s);
++    return true;
++}
++
++bool WebExtensionContext::handleTabCaptureAudio(WebPageProxy& page, WebCore::ProcessIdentifier process, WebCore::FrameIdentifier frameID, const WTF::UUID& document, const WTF::UUID& token, CompletionHandler<void(bool, Vector<float>&&)>& reply)
++{
++    auto found = m_tabCaptureGrants.find(token);
++    if (found == m_tabCaptureGrants.end() || !matchesTabCaptureReceiver(*found->value, page, process, frameID, document))
++        return false;
++    auto& grant = *found->value;
++    RefPtr source = authorizedTabCaptureSource(grant);
++    if (!source || !grant.hasAudio) {
++        reply(false, { });
++        return true;
++    }
++    if (std::exchange(grant.audioPending, true)) {
++        reply(true, { });
++        return true;
++    }
++    Ref targetFrame = *source->mainFrame();
++    auto targetDocument = *targetFrame->committedDocumentIdentifier();
++    source->readSelectedTabAudio(targetFrame->frameID(), targetDocument, token,
++        [weakThis = WeakPtr { *this }, receiver = WeakPtr { page }, token, process, frameID, document, targetDocument, reply = WTF::move(reply)](Vector<float>&& samples) mutable {
++            RefPtr context = weakThis.get();
++            RefPtr page = receiver.get();
++            if (!context || !page)
++                return reply(false, { });
++            auto found = context->m_tabCaptureGrants.find(token);
++            if (found == context->m_tabCaptureGrants.end())
++                return reply(false, { });
++            auto& grant = *found->value;
++            grant.audioPending = false;
++            if (!grant.hasAudio || !context->matchesTabCaptureReceiver(grant, *page, process, frameID, document))
++                return reply(false, { });
++            RefPtr source = context->authorizedTabCaptureSource(grant);
++            if (!source)
++                return reply(false, { });
++            // At most 60 ms of interleaved stereo at 48 kHz per response.
++            if (source->mainFrame()->committedDocumentIdentifier() != targetDocument || samples.size() > 5760 || samples.size() % 2)
++                return reply(true, { });
++            if (!samples.isEmpty() && !grant.active) {
++                grant.active = true;
++                context->tabCaptureStatusChanged(grant, "active"_s);
++            }
++            reply(true, WTF::move(samples));
++        });
 +    return true;
 +}
 +
@@ -178585,10 +179909,8 @@ index 0000000000000000000000000000000000000000..5b061f766530e45f364063e4d189e876
 +    if (found == m_tabCaptureGrants.end() || !matchesTabCaptureReceiver(*found->value, page, process, frameID, document))
 +        return false;
 +    auto& grant = *found->value;
-+    RefPtr source = grant.source.get();
-+    RefPtr tab = getTab(grant.tab);
-+    if (!source || !tab || tab->nativePage() != source || !canCaptureTabNow(*tab)) {
-+        m_tabCaptureGrants.remove(found);
++    RefPtr source = authorizedTabCaptureSource(grant);
++    if (!source || !grant.hasVideo) {
 +        reply(false, { }, std::nullopt);
 +        return true;
 +    }
@@ -178610,12 +179932,9 @@ index 0000000000000000000000000000000000000000..5b061f766530e45f364063e4d189e876
 +            return reply(false, { }, std::nullopt);
 +        auto& grant = *found->value;
 +        grant.framePending = false;
-+        RefPtr source = grant.source.get();
-+        RefPtr tab = context->getTab(grant.tab);
-+        if (!source || !tab || tab->nativePage() != source || !context->canCaptureTabNow(*tab)) {
-+            context->m_tabCaptureGrants.remove(found);
++        RefPtr source = context->authorizedTabCaptureSource(grant);
++        if (!source || !grant.hasVideo)
 +            return reply(false, { }, std::nullopt);
-+        }
 +        if (!source->mainFrame() || source->mainFrame()->committedDocumentIdentifier() != sourceDocument)
 +            return reply(true, viewport, std::nullopt);
 +        if (bitmap && !grant.active) {
@@ -199656,10 +200975,10 @@ index 0000000000000000000000000000000000000000..4ad7d1e347fe5929608b61472eb72fbb
 +#endif // ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
 diff --git a/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextBrowserCommandsHaiku.cpp b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextBrowserCommandsHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..748955d936cc7128605b9054c70563ef636b6055
+index 0000000000000000000000000000000000000000..509e27e96773c8854bfad1fbaed279885075273d
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextBrowserCommandsHaiku.cpp
-@@ -0,0 +1,1557 @@
+@@ -0,0 +1,1566 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#include "config.h"
@@ -200930,6 +202249,15 @@ index 0000000000000000000000000000000000000000..748955d936cc7128605b9054c70563ef
 +        remainingPages.add(state.page);
 +        remainingWindows.add(state.window);
 +    }
++#if ENABLE(MEDIA_STREAM) && USE(SUMMIT)
++    m_tabCaptureGrants.removeIf([&](auto& entry) {
++        auto& grant = *entry.value;
++        if (grant.source && remainingPages.contains(grant.source->identifier()))
++            return false;
++        revokeTabCaptureGrant(entry.key, grant);
++        return true;
++    });
++#endif
 +    // Report from the cached public identity. A dead native messenger or the
 +    // page close itself may already have pruned the wrapper objects.
 +    Vector<WebPageProxyIdentifier> removedPages;
@@ -223122,7 +224450,7 @@ index 5cd3b5f45c9b3b9916fa7f28e69cbdd621cbd764..d71bfb6d4c79b3e9672c0d47040d5bba
      String m_MIMEType;
      String m_title;
 diff --git a/Source/WebKit/UIProcess/WebPageProxy.cpp b/Source/WebKit/UIProcess/WebPageProxy.cpp
-index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..24571462b3fa963f35199df40ee6a5d732ccb3aa 100644
+index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..a60a4175a65616945237539f5128c30aa565ad9e 100644
 --- a/Source/WebKit/UIProcess/WebPageProxy.cpp
 +++ b/Source/WebKit/UIProcess/WebPageProxy.cpp
 @@ -65,7 +65,9 @@
@@ -223666,9 +224994,9 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..24571462b3fa963f35199df40ee6a5d7
 +    if (RefPtr webExtensionController = this->webExtensionController())
 +        webExtensionController->handleContentRuleListNotification(identifier(), url, results);
 +#endif
-+    m_navigationClient->contentRuleListNotification(*this, WTF::move(url), WTF::move(results));
-+}
-+
+     m_navigationClient->contentRuleListNotification(*this, WTF::move(url), WTF::move(results));
+ }
+ 
 +#if PLATFORM(HAIKU) && USE(SUMMIT)
 +void WebPageProxy::summitProtectionEventHaiku(const String& kind, URL&& url, const String& canonicalName, const String& type)
 +{
@@ -223688,10 +225016,10 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..24571462b3fa963f35199df40ee6a5d7
 +    results.summary.blockedCookies = result.blockedCookies;
 +    results.summary.hasNotifications = true;
 +    results.results.append({ makeString("summit-network-"_s, kind), WTF::move(result) });
-     m_navigationClient->contentRuleListNotification(*this, WTF::move(url), WTF::move(results));
- }
++    m_navigationClient->contentRuleListNotification(*this, WTF::move(url), WTF::move(results));
++}
 +#endif
- 
++
  void WebPageProxy::contentRuleListMatchedRule(WebCore::ContentRuleListMatchedRule&& matchedRule)
  {
 +#if ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
@@ -223968,7 +225296,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..24571462b3fa963f35199df40ee6a5d7
  
      if (name.isNull()) {
          completionHandler({ });
-@@ -18348,6 +18750,41 @@ void WebPageProxy::microphoneMuteStatusChanged(bool isMuting)
+@@ -18348,6 +18750,58 @@ void WebPageProxy::microphoneMuteStatusChanged(bool isMuting)
      setMuted(mutedState, FromApplication::No);
  }
  
@@ -223995,12 +225323,29 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..24571462b3fa963f35199df40ee6a5d7
 +    reply(false, { }, std::nullopt);
 +}
 +
-+void WebPageProxy::releaseExtensionTabCapture(IPC::Connection& connection, FrameIdentifier frame, const WTF::UUID& document, const WTF::UUID& token)
++void WebPageProxy::readSelectedTabAudio(FrameIdentifier frame, const WTF::UUID& document, const WTF::UUID& token, CompletionHandler<void(Vector<float>&&)>&& reply)
++{
++    sendWithAsyncReplyToProcessContainingFrame(frame, Messages::WebPage::ReadSelectedTabAudio(document, token), WTF::move(reply));
++}
++
++void WebPageProxy::requestExtensionTabCaptureAudio(IPC::Connection& connection, FrameIdentifier frame, const WTF::UUID& document, const WTF::UUID& token, CompletionHandler<void(bool, Vector<float>&&)>&& reply)
 +{
 +    Ref process = WebProcessProxy::fromConnection(connection);
 +    if (RefPtr controller = webExtensionController()) {
 +        for (Ref context : controller->extensionContexts()) {
-+            if (context->releaseTabCapture(*this, process->coreProcessIdentifier(), frame, document, token))
++            if (context->handleTabCaptureAudio(*this, process->coreProcessIdentifier(), frame, document, token, reply))
++                return;
++        }
++    }
++    reply(false, { });
++}
++
++void WebPageProxy::releaseExtensionTabCapture(IPC::Connection& connection, FrameIdentifier frame, const WTF::UUID& document, const WTF::UUID& token, bool audio)
++{
++    Ref process = WebProcessProxy::fromConnection(connection);
++    if (RefPtr controller = webExtensionController()) {
++        for (Ref context : controller->extensionContexts()) {
++            if (context->releaseTabCapture(*this, process->coreProcessIdentifier(), frame, document, token, audio))
 +                return;
 +        }
 +    }
@@ -224010,7 +225355,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..24571462b3fa963f35199df40ee6a5d7
  void WebPageProxy::requestUserMediaPermissionForFrame(IPC::Connection& connection, UserMediaRequestIdentifier userMediaID, FrameInfoData&& frameInfo, IPC::Untrusted<WebCore::SecurityOriginData>&& untrustedUserMediaDocumentOriginIdentifier, IPC::Untrusted<WebCore::SecurityOriginData>&& untrustedTopLevelDocumentOriginIdentifier, MediaStreamRequest&& request)
  {
      Ref validationProcess = WebProcessProxy::fromConnection(connection);
-@@ -18359,6 +18796,11 @@ void WebPageProxy::requestUserMediaPermissionForFrame(IPC::Connection& connectio
+@@ -18359,6 +18813,11 @@ void WebPageProxy::requestUserMediaPermissionForFrame(IPC::Connection& connectio
      MESSAGE_CHECK(process, frame);
      MESSAGE_CHECK(process, frame->page() == this);
  
@@ -224022,7 +225367,7 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..24571462b3fa963f35199df40ee6a5d7
  #if PLATFORM(MAC)
      CoreAudioCaptureDeviceManager::singleton().setFilterTapEnabledDevices(!protect(preferences())->captureAudioInGPUProcessEnabled());
  #endif
-@@ -21732,7 +22174,13 @@ void WebPageProxy::decidePolicyForSOAuthorizationLoad(const String& extension, C
+@@ -21732,7 +22191,13 @@ void WebPageProxy::decidePolicyForSOAuthorizationLoad(const String& extension, C
  #if ENABLE(WEB_AUTHN)
  void WebPageProxy::setMockWebAuthenticationConfiguration(MockWebAuthenticationConfiguration&& configuration)
  {
@@ -224036,19 +225381,20 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..24571462b3fa963f35199df40ee6a5d7
  }
  #endif
  
-@@ -22823,6 +23271,10 @@ INSTANTIATE_SEND_TO_PROCESS_CONTAINING_FRAME(WebPage::TogglePDFAccessibilityDisp
+@@ -22823,6 +23288,11 @@ INSTANTIATE_SEND_TO_PROCESS_CONTAINING_FRAME(WebPage::TogglePDFAccessibilityDisp
  #endif
  #if ENABLE(MEDIA_STREAM)
  INSTANTIATE_SEND_TO_PROCESS_CONTAINING_FRAME(WebPage::UserMediaAccessWasDenied);
 +#if USE(SUMMIT)
 +INSTANTIATE_SEND_TO_PROCESS_CONTAINING_FRAME(WebPage::PrepareExtensionDesktopCapture);
 +INSTANTIATE_SEND_TO_PROCESS_CONTAINING_FRAME(WebPage::RevokeExtensionDesktopCaptures);
++INSTANTIATE_SEND_TO_PROCESS_CONTAINING_FRAME(WebPage::StopSelectedTabAudio);
 +#endif
  #endif
  #if ENABLE(ENCRYPTED_MEDIA)
  INSTANTIATE_SEND_TO_PROCESS_CONTAINING_FRAME(WebPage::MediaKeySystemWasGranted);
 diff --git a/Source/WebKit/UIProcess/WebPageProxy.h b/Source/WebKit/UIProcess/WebPageProxy.h
-index 67e650308aab45fad5a85ad4a5af1648a472cb60..7564e5255d11b53c15c9907417c3c611c60a65e3 100644
+index 67e650308aab45fad5a85ad4a5af1648a472cb60..41df6df5ebfa9de7d9b5d5540195c332219eca1f 100644
 --- a/Source/WebKit/UIProcess/WebPageProxy.h
 +++ b/Source/WebKit/UIProcess/WebPageProxy.h
 @@ -153,6 +153,12 @@ using CallbackAggregator = CallbackAggregatorOnThread<DestructionThread::Any>;
@@ -224148,18 +225494,29 @@ index 67e650308aab45fad5a85ad4a5af1648a472cb60..7564e5255d11b53c15c9907417c3c611
      void stopMediaCapture(WebCore::MediaProducerMediaCaptureKind);
      void stopMediaCapture(WebCore::MediaProducerMediaCaptureKind, CompletionHandler<void()>&&);
  
-@@ -3606,6 +3647,10 @@ private:
+@@ -2344,6 +2385,9 @@ public:
+     void unwrapCryptoKey(WebCore::WrappedCryptoKey&&, CompletionHandler<void(std::optional<Vector<uint8_t>>&&)>&&);
+ 
+     // These paint the document of the main frame, or of the frame given as the root, with its subframes. The rect is in the contents coordinates of that frame's view.
++#if USE(SUMMIT) && ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS) && ENABLE(MEDIA_STREAM)
++    void readSelectedTabAudio(WebCore::FrameIdentifier, const WTF::UUID& document, const WTF::UUID& token, CompletionHandler<void(Vector<float>&&)>&&);
++#endif
+     void takeSnapshotLegacy(const WebCore::IntRect&, const WebCore::IntSize& bitmapSize, SnapshotOptions, CompletionHandler<void(std::optional<WebCore::ShareableBitmapHandle>&&)>&&);
+     void takeSnapshotLegacy(std::optional<WebCore::FrameIdentifier> rootFrameID, const WebCore::IntRect&, const WebCore::IntSize& bitmapSize, SnapshotOptions, CompletionHandler<void(std::optional<WebCore::ShareableBitmapHandle>&&)>&&);
+ #if PLATFORM(COCOA)
+@@ -3606,6 +3650,11 @@ private:
  
  #if ENABLE(MEDIA_STREAM)
      UserMediaPermissionRequestManagerProxy& userMediaPermissionRequestManager() LIFETIME_BOUND;
 +#if USE(SUMMIT) && ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
 +    void requestExtensionTabCaptureFrame(IPC::Connection&, WebCore::FrameIdentifier, const WTF::UUID& document, const WTF::UUID& token, WebCore::IntSize, CompletionHandler<void(bool, WebCore::IntSize, std::optional<WebCore::ShareableBitmapHandle>&&)>&&);
-+    void releaseExtensionTabCapture(IPC::Connection&, WebCore::FrameIdentifier, const WTF::UUID& document, const WTF::UUID& token);
++    void requestExtensionTabCaptureAudio(IPC::Connection&, WebCore::FrameIdentifier, const WTF::UUID& document, const WTF::UUID& token, CompletionHandler<void(bool, Vector<float>&&)>&&);
++    void releaseExtensionTabCapture(IPC::Connection&, WebCore::FrameIdentifier, const WTF::UUID& document, const WTF::UUID& token, bool audio);
 +#endif
      void requestUserMediaPermissionForFrame(IPC::Connection&, WebCore::UserMediaRequestIdentifier, FrameInfoData&&, IPC::Untrusted<WebCore::SecurityOriginData>&& userMediaDocumentOriginIdentifier, IPC::Untrusted<WebCore::SecurityOriginData>&& topLevelDocumentOriginIdentifier, WebCore::MediaStreamRequest&&);
      void enumerateMediaDevicesForFrame(IPC::Connection&, WebCore::FrameIdentifier, IPC::Untrusted<WebCore::SecurityOriginData>&& userMediaDocumentOriginData, IPC::Untrusted<WebCore::SecurityOriginData>&& topLevelDocumentOriginData, CompletionHandler<void(const Vector<WebCore::CaptureDeviceWithCapabilities>&, WebCore::MediaDeviceHashSalts&&)>&&);
      void beginMonitoringCaptureDevices();
-@@ -3748,6 +3793,10 @@ private:
+@@ -3748,6 +3797,10 @@ private:
  
      // Spelling and grammar.
      void checkSpellingOfString(const String& text, CompletionHandler<void(int32_t misspellingLocation, int32_t misspellingLength)>&&);
@@ -224170,7 +225527,7 @@ index 67e650308aab45fad5a85ad4a5af1648a472cb60..7564e5255d11b53c15c9907417c3c611
      void checkGrammarOfString(const String& text, CompletionHandler<void(Vector<WebCore::GrammarDetail>&&, int32_t badGrammarLocation, int32_t badGrammarLength)>&&);
      void spellingUIIsShowing(CompletionHandler<void(bool)>&&);
      void updateSpellingUIWithMisspelledWord(const String& misspelledWord);
-@@ -4238,6 +4287,13 @@ private:
+@@ -4238,6 +4291,13 @@ private:
      Ref<WebProcessProxy> m_legacyMainFrameProcess;
      const Ref<WebPageGroup> m_pageGroup;
      Ref<WebPreferences> m_preferences;
@@ -224184,7 +225541,7 @@ index 67e650308aab45fad5a85ad4a5af1648a472cb60..7564e5255d11b53c15c9907417c3c611
  
      const Ref<WebUserContentControllerProxy> m_userContentController;
  
-@@ -4700,6 +4756,10 @@ private:
+@@ -4700,6 +4760,10 @@ private:
      RefPtr<WebDeviceOrientationUpdateProviderProxy> m_webDeviceOrientationUpdateProviderProxy;
  #endif
  
@@ -224196,7 +225553,7 @@ index 67e650308aab45fad5a85ad4a5af1648a472cb60..7564e5255d11b53c15c9907417c3c611
  
  #if ENABLE(APP_BOUND_DOMAINS)
 diff --git a/Source/WebKit/UIProcess/WebPageProxy.messages.in b/Source/WebKit/UIProcess/WebPageProxy.messages.in
-index eb6e08be8be836867fa8e60d270b2cb32b137be9..05597c611da2862bc429b3532c382a9af03d6e71 100644
+index eb6e08be8be836867fa8e60d270b2cb32b137be9..e6b40ce7c5e3fbbf522d8f775f3612a3c1ed0439 100644
 --- a/Source/WebKit/UIProcess/WebPageProxy.messages.in
 +++ b/Source/WebKit/UIProcess/WebPageProxy.messages.in
 @@ -27,8 +27,23 @@ Copyright (C) 2010-2024 Apple Inc. All rights reserved.
@@ -224223,18 +225580,19 @@ index eb6e08be8be836867fa8e60d270b2cb32b137be9..05597c611da2862bc429b3532c382a9a
      ShowPage()
      ClosePage()
      RunJavaScriptAlert(WebCore::FrameIdentifier frameID, struct WebKit::FrameInfoData frameInfo, String message) -> () Synchronous
-@@ -329,6 +344,10 @@ messages -> WebPageProxy {
+@@ -329,6 +344,11 @@ messages -> WebPageProxy {
  
  #if ENABLE(MEDIA_STREAM)
      # MediaSteam messages
 +#if USE(SUMMIT) && ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
 +    RequestExtensionTabCaptureFrame(WebCore::FrameIdentifier frame, WTF::UUID document, WTF::UUID token, WebCore::IntSize requestedSize) -> (bool open, WebCore::IntSize viewport, std::optional<WebCore::ShareableBitmapHandle> image)
-+    ReleaseExtensionTabCapture(WebCore::FrameIdentifier frame, WTF::UUID document, WTF::UUID token)
++    RequestExtensionTabCaptureAudio(WebCore::FrameIdentifier frame, WTF::UUID document, WTF::UUID token) -> (bool open, Vector<float> samples)
++    ReleaseExtensionTabCapture(WebCore::FrameIdentifier frame, WTF::UUID document, WTF::UUID token, bool audio)
 +#endif
      RequestUserMediaPermissionForFrame(WebCore::UserMediaRequestIdentifier userMediaID, struct WebKit::FrameInfoData frameInfo, IPC::Untrusted<WebCore::SecurityOriginData> userMediaDocumentOriginIdentifier, IPC::Untrusted<WebCore::SecurityOriginData> topLevelDocumentOriginIdentifier, struct WebCore::MediaStreamRequest request)
      EnumerateMediaDevicesForFrame(WebCore::FrameIdentifier frameID, IPC::Untrusted<WebCore::SecurityOriginData> userMediaDocumentOriginIdentifier, IPC::Untrusted<WebCore::SecurityOriginData> topLevelDocumentOriginIdentifier) -> (Vector<WebCore::CaptureDeviceWithCapabilities> devices, struct WebCore::MediaDeviceHashSalts mediaDeviceIdentifierHashSalts)
      BeginMonitoringCaptureDevices()
-@@ -348,6 +367,10 @@ messages -> WebPageProxy {
+@@ -348,6 +368,10 @@ messages -> WebPageProxy {
      CheckTextOfParagraph(String text, OptionSet<WebCore::TextCheckingType> checkingTypes, int32_t insertionPoint) -> (Vector<WebCore::TextCheckingResult> results) Synchronous
  #endif
      CheckSpellingOfString(String text) -> (int32_t misspellingLocation, int32_t misspellingLength) Synchronous
@@ -224245,7 +225603,7 @@ index eb6e08be8be836867fa8e60d270b2cb32b137be9..05597c611da2862bc429b3532c382a9a
      CheckGrammarOfString(String text) -> (Vector<WebCore::GrammarDetail> results, int32_t badGrammarLocation, int32_t badGrammarLength) Synchronous
      SpellingUIIsShowing() -> (bool isShowing) Synchronous
      UpdateSpellingUIWithMisspelledWord(String misspelledWord)
-@@ -367,6 +390,10 @@ messages -> WebPageProxy {
+@@ -367,6 +391,10 @@ messages -> WebPageProxy {
      StartDrag(WebCore::SelectionData selectionData, OptionSet<WebCore::DragOperation> dragOperationMask, std::optional<WebCore::ShareableBitmapHandle> dragImage, WebCore::IntPoint dragImageHotspot)
  #endif
  
@@ -224256,7 +225614,7 @@ index eb6e08be8be836867fa8e60d270b2cb32b137be9..05597c611da2862bc429b3532c382a9a
  #if PLATFORM(IOS_FAMILY) && ENABLE(DRAG_SUPPORT)
      WillReceiveEditDragSnapshot()
      DidReceiveEditDragSnapshot(RefPtr<WebCore::TextIndicator> textIndicator)
-@@ -517,6 +544,10 @@ messages -> WebPageProxy {
+@@ -517,6 +545,10 @@ messages -> WebPageProxy {
      ContentRuleListMatchedRule(struct WebCore::ContentRuleListMatchedRule matchedRule)
  #endif
  
@@ -249534,10 +250892,10 @@ index 0000000000000000000000000000000000000000..9d1e564af21649b7c6c986b8af85871b
 +#endif // ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
 diff --git a/Source/WebKit/WebProcess/Extensions/API/WebExtensionAPICapturesHaiku.cpp b/Source/WebKit/WebProcess/Extensions/API/WebExtensionAPICapturesHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..5af5acdbbf7a0288c2aeaf999fc454d3a76a53b5
+index 0000000000000000000000000000000000000000..9caa40d65b3ab8556c6011dbbc6a451b1cc05c01
 --- /dev/null
 +++ b/Source/WebKit/WebProcess/Extensions/API/WebExtensionAPICapturesHaiku.cpp
-@@ -0,0 +1,230 @@
+@@ -0,0 +1,237 @@
 +/* Copyright (C) 2026 Summit contributors. SPDX-License-Identifier: BSD-2-Clause */
 +#include "config.h"
 +
@@ -249576,8 +250934,8 @@ index 0000000000000000000000000000000000000000..5af5acdbbf7a0288c2aeaf999fc454d3
 +    if (!details)
 +        return;
 +#if USE(SUMMIT) && ENABLE(MEDIA_STREAM)
-+    if (!details->getBoolean("video"_s).value_or(false) || details->getBoolean("audio"_s).value_or(false)) {
-+        callback->reportError("Only a video track from the selected tab is available."_s);
++    if (!details->getBoolean("video"_s).value_or(false) && !details->getBoolean("audio"_s).value_or(false)) {
++        callback->reportError("Select an audio or video track from the tab."_s);
 +        return;
 +    }
 +    auto context = callback->globalContext();
@@ -249593,18 +250951,25 @@ index 0000000000000000000000000000000000000000..5af5acdbbf7a0288c2aeaf999fc454d3
 +        if (!result)
 +            return callback->reportError(result.error());
 +        auto context = callback->globalContext();
-+        RefPtr video = details->getObject("videoConstraints"_s);
-+        if (!video)
-+            video = JSON::Object::create();
-+        RefPtr mandatory = video->getObject("mandatory"_s);
-+        if (!mandatory)
-+            mandatory = JSON::Object::create();
-+        mandatory->setString("chromeMediaSource"_s, "tab"_s);
-+        mandatory->setString("chromeMediaSourceId"_s, *result);
-+        video->setObject("mandatory"_s, mandatory.releaseNonNull());
 +        Ref options = JSON::Object::create();
-+        options->setObject("video"_s, video.releaseNonNull());
-+        options->setBoolean("audio"_s, false);
++        auto setTrack = [&](ASCIILiteral name, ASCIILiteral constraintName) {
++            if (!details->getBoolean(name).value_or(false)) {
++                options->setBoolean(name, false);
++                return;
++            }
++            RefPtr track = details->getObject(constraintName);
++            if (!track)
++                track = JSON::Object::create();
++            RefPtr mandatory = track->getObject("mandatory"_s);
++            if (!mandatory)
++                mandatory = JSON::Object::create();
++            mandatory->setString("chromeMediaSource"_s, "tab"_s);
++            mandatory->setString("chromeMediaSourceId"_s, *result);
++            track->setObject("mandatory"_s, mandatory.releaseNonNull());
++            options->setObject(name, track.releaseNonNull());
++        };
++        setTrack("audio"_s, "audioConstraints"_s);
++        setTrack("video"_s, "videoConstraints"_s);
 +        JSValueRef argument = fromJSON(context, WTF::move(options));
 +        JSValueRef error = nullptr;
 +        auto promise = JSObjectCallAsFunction(context, method.get(), devices.get(), 1, &argument, &error);
@@ -279298,10 +280663,10 @@ index 0000000000000000000000000000000000000000..da3600d77026d5a78566b4ccfb97d83c
 +}
 +#endif
 diff --git a/Source/WebKit/WebProcess/WebCoreSupport/WebUserMediaClient.cpp b/Source/WebKit/WebProcess/WebCoreSupport/WebUserMediaClient.cpp
-index 23fdfa0d3d98fc703324372684208e5c4b190dbd..cf7a7442355c470d240299b67b7a22b244645cac 100644
+index 23fdfa0d3d98fc703324372684208e5c4b190dbd..53bf81fa11ecd230f78616240c62410705aedc89 100644
 --- a/Source/WebKit/WebProcess/WebCoreSupport/WebUserMediaClient.cpp
 +++ b/Source/WebKit/WebProcess/WebCoreSupport/WebUserMediaClient.cpp
-@@ -26,6 +26,12 @@
+@@ -26,6 +26,13 @@
  #include "UserMediaPermissionRequestManager.h"
  #include "WebPage.h"
  #include "WebPageProxyMessages.h"
@@ -279310,15 +280675,47 @@ index 23fdfa0d3d98fc703324372684208e5c4b190dbd..cf7a7442355c470d240299b67b7a22b2
 +#include <WebCore/NativeImage.h>
 +#include <WebCore/ShareableBitmap.h>
 +#include <WebCore/TabCaptureVideoSource.h>
++#include <WebCore/MediaStreamAudioSource.h>
 +#endif
  #include <WebCore/UserMediaController.h>
  #include <WebCore/UserMediaRequest.h>
  #include <wtf/TZoneMallocInlines.h>
-@@ -52,6 +58,39 @@ void WebUserMediaClient::cancelUserMediaAccessRequest(UserMediaRequest& request)
+@@ -52,6 +59,70 @@ void WebUserMediaClient::cancelUserMediaAccessRequest(UserMediaRequest& request)
          page->userMediaPermissionRequestManager().cancelUserMediaRequest(request);
  }
  
 +#if USE(SUMMIT) && ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
++CaptureSourceOrError WebUserMediaClient::createExtensionTabAudioSource(Document& document, const WTF::UUID& token, CaptureDevice&& device, MediaDeviceHashSalts&& salts, const MediaConstraints& constraints)
++{
++    RefPtr page = m_page.get();
++    auto frame = document.frameID();
++    if (!page || !frame)
++        return CaptureSourceOrError(CaptureSourceError { "The tab capture document is gone."_s, MediaAccessDenialReason::PermissionDenied });
++    auto documentID = document.identifier().object();
++    auto request = [weakPage = WeakPtr { *page }, frame = *frame, documentID, token](MediaStreamAudioSource::AudioReply&& reply) {
++        RefPtr page = weakPage.get();
++        if (!page)
++            return reply(false, { });
++        page->sendWithAsyncReply(Messages::WebPageProxy::RequestExtensionTabCaptureAudio(frame, documentID, token), WTF::move(reply));
++    };
++    auto end = [weakPage = WeakPtr { *page }, frame = *frame, documentID, token] {
++        if (RefPtr page = weakPage.get())
++            page->send(Messages::WebPageProxy::ReleaseExtensionTabCapture(frame, documentID, token, true));
++    };
++    return MediaStreamAudioSource::createForTab(device, WTF::move(salts), page->identifier(), constraints, WTF::move(request), WTF::move(end));
++}
++
++void WebUserMediaClient::abandonExtensionTabCapture(Document& document, const WTF::UUID& token)
++{
++    RefPtr page = m_page.get();
++    auto frame = document.frameID();
++    if (!page || !frame)
++        return;
++    auto documentID = document.identifier().object();
++    page->send(Messages::WebPageProxy::ReleaseExtensionTabCapture(*frame, documentID, token, true));
++    page->send(Messages::WebPageProxy::ReleaseExtensionTabCapture(*frame, documentID, token, false));
++}
++
 +void WebUserMediaClient::createExtensionTabVideoSource(Document& document, const WTF::UUID& token, CaptureDevice&& device, MediaDeviceHashSalts&& salts, const MediaConstraints& constraints, CompletionHandler<void(CaptureSourceOrError&&)>&& completion)
 +{
 +    RefPtr page = m_page.get();
@@ -279344,7 +280741,7 @@ index 23fdfa0d3d98fc703324372684208e5c4b190dbd..cf7a7442355c470d240299b67b7a22b2
 +            };
 +            auto end = [weakPage, frame, documentID, token] {
 +                if (RefPtr page = weakPage.get())
-+                    page->send(Messages::WebPageProxy::ReleaseExtensionTabCapture(frame, documentID, token));
++                    page->send(Messages::WebPageProxy::ReleaseExtensionTabCapture(frame, documentID, token, false));
 +            };
 +            completion(TabCaptureVideoSource::create(device, WTF::move(salts), page->identifier(), viewport, constraints, WTF::move(request), WTF::move(end)));
 +        });
@@ -279355,14 +280752,16 @@ index 23fdfa0d3d98fc703324372684208e5c4b190dbd..cf7a7442355c470d240299b67b7a22b2
  {
      if (RefPtr page = m_page.get())
 diff --git a/Source/WebKit/WebProcess/WebCoreSupport/WebUserMediaClient.h b/Source/WebKit/WebProcess/WebCoreSupport/WebUserMediaClient.h
-index 33560bc2a2a7faadb39aef6626ef85e486627088..37b8f26cd57859e01be5fbdbbc7720658f8874eb 100644
+index 33560bc2a2a7faadb39aef6626ef85e486627088..3f3da3bd97ec3adeecfe2b06677689551a912b8c 100644
 --- a/Source/WebKit/WebProcess/WebCoreSupport/WebUserMediaClient.h
 +++ b/Source/WebKit/WebProcess/WebCoreSupport/WebUserMediaClient.h
-@@ -48,6 +48,10 @@ private:
+@@ -48,6 +48,12 @@ private:
      void requestUserMediaAccess(WebCore::UserMediaRequest&) override;
      void cancelUserMediaAccessRequest(WebCore::UserMediaRequest&) override;
  
 +#if USE(SUMMIT) && ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
++    WebCore::CaptureSourceOrError createExtensionTabAudioSource(WebCore::Document&, const WTF::UUID&, WebCore::CaptureDevice&&, WebCore::MediaDeviceHashSalts&&, const WebCore::MediaConstraints&) final;
++    void abandonExtensionTabCapture(WebCore::Document&, const WTF::UUID&) final;
 +    void createExtensionTabVideoSource(WebCore::Document&, const WTF::UUID&, WebCore::CaptureDevice&&, WebCore::MediaDeviceHashSalts&&, const WebCore::MediaConstraints&, CompletionHandler<void(WebCore::CaptureSourceOrError&&)>&&) final;
 +#endif
 +
@@ -286532,10 +287931,20 @@ index 50ffc6b0c8abb0304ba6c8a1b992929c96b76b71..24d3859616bbddc2348b96cb97dd0824
  
  bool WebCookieJar::isEligibleForCache(WebFrame& frame, const URL& firstPartyForCookies, const URL& resourceURL) const
 diff --git a/Source/WebKit/WebProcess/WebPage/WebPage.cpp b/Source/WebKit/WebProcess/WebPage/WebPage.cpp
-index 720fa9189726c3ea79e316505000e728501b51fd..fe8ba74b856d90fd47bb54972bef8624c5df779f 100644
+index 720fa9189726c3ea79e316505000e728501b51fd..ece9a229971e7a731b14905bb27802f72df22677 100644
 --- a/Source/WebKit/WebProcess/WebPage/WebPage.cpp
 +++ b/Source/WebKit/WebProcess/WebPage/WebPage.cpp
-@@ -163,6 +163,7 @@
+@@ -27,6 +27,9 @@
+ 
+ #include "config.h"
+ #include "WebPage.h"
++#if USE(SUMMIT) && ENABLE(MEDIA_STREAM)
++#include <WebCore/TabAudioOutput.h>
++#endif
+ 
+ #include "APIArray.h"
+ #include "APIGeometry.h"
+@@ -163,6 +166,7 @@
  #include "WebProgressTrackerClient.h"
  #include "WebRemoteFrameClient.h"
  #include "WebScreenOrientationManager.h"
@@ -286543,7 +287952,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..fe8ba74b856d90fd47bb54972bef8624
  #include "WebServiceWorkerProvider.h"
  #include "WebSocketProvider.h"
  #include "WebSpeechRecognitionProvider.h"
-@@ -337,6 +338,7 @@
+@@ -337,6 +341,7 @@
  #include <WebCore/RunJavaScriptParameters.h>
  #include <WebCore/SWClientConnection.h>
  #include <WebCore/ScriptController.h>
@@ -286551,7 +287960,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..fe8ba74b856d90fd47bb54972bef8624
  #include <WebCore/ScriptDisallowedScope.h>
  #include <WebCore/ScriptExecutionContext.h>
  #include <WebCore/SecurityPolicy.h>
-@@ -520,7 +522,7 @@
+@@ -520,7 +525,7 @@
  #import <pal/spi/cg/CoreGraphicsSPI.h>
  #endif
  
@@ -286560,7 +287969,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..fe8ba74b856d90fd47bb54972bef8624
  #include "WebExtensionControllerProxy.h"
  #endif
  
-@@ -544,6 +546,13 @@
+@@ -544,6 +549,13 @@
  #include <WebKitAdditions/WebPreferencesDefaultValuesAdditions.h>
  #endif
  
@@ -286574,7 +287983,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..fe8ba74b856d90fd47bb54972bef8624
  namespace WebKit {
  using namespace WebCore;
  
-@@ -876,7 +885,7 @@ WebPage::WebPage(PageIdentifier pageID, WebPageCreationParameters&& parameters)
+@@ -876,7 +888,7 @@ WebPage::WebPage(PageIdentifier pageID, WebPageCreationParameters&& parameters)
      pageConfiguration.deviceOrientationUpdateProvider = WebDeviceOrientationUpdateProvider::create(*this);
  #endif
  
@@ -286583,7 +287992,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..fe8ba74b856d90fd47bb54972bef8624
      if (parameters.webExtensionControllerParameters)
          lazyInitialize(m_webExtensionController, WebExtensionControllerProxy::getOrCreate(parameters.webExtensionControllerParameters.value(), this));
  #endif
-@@ -959,6 +968,9 @@ WebPage::WebPage(PageIdentifier pageID, WebPageCreationParameters&& parameters)
+@@ -959,6 +971,9 @@ WebPage::WebPage(PageIdentifier pageID, WebPageCreationParameters&& parameters)
  
      Ref page = Page::create(WTF::move(pageConfiguration));
      m_page = page.copyRef();
@@ -286593,7 +288002,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..fe8ba74b856d90fd47bb54972bef8624
      m_mainFrameOpenerURL = parameters.mainFrameOpenerURL;
  
      updateAfterDrawingAreaCreation(parameters);
-@@ -2223,8 +2235,26 @@ void WebPage::platformDidSelectAll()
+@@ -2223,8 +2238,26 @@ void WebPage::platformDidSelectAll()
  #endif // !PLATFORM(IOS_FAMILY)
  
  #if !PLATFORM(COCOA)
@@ -286622,7 +288031,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..fe8ba74b856d90fd47bb54972bef8624
      return { url, WebCore::DidFilterLinkDecoration::No };
  }
  
-@@ -2660,6 +2690,9 @@ void WebPage::tryClose(CompletionHandler<void(bool)>&& completionHandler)
+@@ -2660,6 +2693,9 @@ void WebPage::tryClose(CompletionHandler<void(bool)>&& completionHandler)
          completionHandler(false);
          return;
      }
@@ -286632,7 +288041,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..fe8ba74b856d90fd47bb54972bef8624
      completionHandler(coreFrame->loader().shouldClose());
  }
  
-@@ -3190,11 +3223,78 @@ WebPage* WebPage::fromCorePage(Page& page)
+@@ -3190,11 +3226,78 @@ WebPage* WebPage::fromCorePage(Page& page)
      return client.isEmptyChromeClient() ? nullptr : downcast<WebChromeClient>(client).page();
  }
  
@@ -286711,7 +288120,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..fe8ba74b856d90fd47bb54972bef8624
      m_viewSize = viewSize;
      RefPtr view = protect(protect(corePage())->mainFrame())->virtualView();
      if (!view) {
-@@ -3205,6 +3305,16 @@ void WebPage::setSize(const WebCore::IntSize& viewSize)
+@@ -3205,6 +3308,16 @@ void WebPage::setSize(const WebCore::IntSize& viewSize)
      view->resize(viewSize);
      protect(drawingArea())->setNeedsDisplay();
  
@@ -286728,7 +288137,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..fe8ba74b856d90fd47bb54972bef8624
  #if ENABLE(ACCESSIBILITY_ISOLATED_TREE)
      cacheAXSize(m_viewSize);
  #endif
-@@ -3225,6 +3335,15 @@ void WebPage::drawRect(GraphicsContext& graphicsContext, const IntRect& rect)
+@@ -3225,6 +3338,15 @@ void WebPage::drawRect(GraphicsContext& graphicsContext, const IntRect& rect)
  
      protect(m_mainFrame->coreLocalFrame()->view())->paint(graphicsContext, rect);
  
@@ -286744,7 +288153,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..fe8ba74b856d90fd47bb54972bef8624
  #if PLATFORM(GTK) || PLATFORM(WIN) || PLATFORM(PLAYSTATION) || PLATFORM(WPE)
      if (!m_page->settings().acceleratedCompositingEnabled() && m_page->inspectorController().enabled() && m_page->inspectorController().shouldShowOverlay()) {
          graphicsContext.beginTransparencyLayer(1);
-@@ -3379,9 +3498,17 @@ void WebPage::didScalePageInViewCoordinates(double scale, const IntPoint& origin
+@@ -3379,9 +3501,17 @@ void WebPage::didScalePageInViewCoordinates(double scale, const IntPoint& origin
      RefPtr frameView = localMainFrameView();
      if (!frameView)
          return;
@@ -286762,7 +288171,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..fe8ba74b856d90fd47bb54972bef8624
  
      didScalePage(scale, adjustedOrigin);
  }
-@@ -3530,6 +3657,10 @@ void WebPage::setUseFixedLayout(bool fixed)
+@@ -3530,6 +3660,10 @@ void WebPage::setUseFixedLayout(bool fixed)
      view->setUseFixedLayout(fixed);
      if (!fixed)
          setFixedLayoutSize(IntSize());
@@ -286773,7 +288182,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..fe8ba74b856d90fd47bb54972bef8624
  
      send(Messages::WebPageProxy::UseFixedLayoutDidChange(fixed));
  }
-@@ -3656,7 +3787,14 @@ void WebPage::viewportPropertiesDidChange(const ViewportArguments& viewportArgum
+@@ -3656,7 +3790,14 @@ void WebPage::viewportPropertiesDidChange(const ViewportArguments& viewportArgum
          int minimumLayoutFallbackWidth = std::max<int>(settings.layoutFallbackWidth(), m_viewSize.width());
          ViewportAttributes attr = computeViewportAttributes(viewportArguments, minimumLayoutFallbackWidth, deviceWidth, deviceHeight, 1, m_viewSize);
          setFixedLayoutSize(roundedIntSize(attr.layoutSize));
@@ -286788,7 +288197,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..fe8ba74b856d90fd47bb54972bef8624
      }
  #else
      UNUSED_PARAM(viewportArguments);
-@@ -4184,6 +4322,12 @@ void WebPage::pageDidScroll()
+@@ -4184,6 +4325,12 @@ void WebPage::pageDidScroll()
  
  void WebPage::pageStoppedScrolling()
  {
@@ -286801,7 +288210,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..fe8ba74b856d90fd47bb54972bef8624
      // Maintain the current history item's scroll position up-to-date.
      if (RefPtr frame = m_mainFrame->coreLocalFrame())
          frame->loader().history().saveScrollPositionAndViewStateToItem(protect(frame->loader().history().currentItem()).get());
-@@ -4682,6 +4826,25 @@ void WebPage::dispatchWheelEventWithoutScrolling(FrameIdentifier frameID, Ref<We
+@@ -4682,6 +4829,25 @@ void WebPage::dispatchWheelEventWithoutScrolling(FrameIdentifier frameID, Ref<We
  
  void WebPage::keyEvent(FrameIdentifier frameID, Ref<WebKeyboardEvent>&& keyboardEventRef, CompletionHandler<void(bool)>&& completionHandler)
  {
@@ -286827,7 +288236,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..fe8ba74b856d90fd47bb54972bef8624
      const auto& keyboardEvent = keyboardEventRef.get();
      SetForScope userIsInteractingChange { m_userIsInteracting, true };
  
-@@ -5021,6 +5184,9 @@ void WebPage::connectInspector(Inspector::FrontendChannel::ConnectionType connec
+@@ -5021,6 +5187,9 @@ void WebPage::connectInspector(Inspector::FrontendChannel::ConnectionType connec
  void WebPage::disconnectInspector()
  {
      ensureInspectorTarget()->disconnect();
@@ -286837,7 +288246,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..fe8ba74b856d90fd47bb54972bef8624
  }
  
  void WebPage::sendMessageToTargetBackend(const String& message)
-@@ -5331,7 +5497,17 @@ void WebPage::setUserAgent(String&& userAgent)
+@@ -5331,7 +5500,17 @@ void WebPage::setUserAgent(String&& userAgent)
  
  void WebPage::setHasCustomUserAgent(bool hasCustomUserAgent)
  {
@@ -286855,7 +288264,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..fe8ba74b856d90fd47bb54972bef8624
  }
  
  void WebPage::suspendActiveDOMObjectsAndAnimations()
-@@ -5752,6 +5928,17 @@ void WebPage::adjustSettingsForLockdownMode(Settings& settings, const WebPrefere
+@@ -5752,6 +5931,17 @@ void WebPage::adjustSettingsForLockdownMode(Settings& settings, const WebPrefere
      settings.disableUnstableFeaturesForModernWebKit();
      Settings::disableGlobalUnstableFeaturesForModernWebKit();
      settings.disableFeaturesForLockdownMode();
@@ -286873,7 +288282,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..fe8ba74b856d90fd47bb54972bef8624
  
      // Though these settings are still unstable, the web process must stay in sync with the UI process to avoid state mismatches.
      if (originalSiteIsolationEnabled)
-@@ -5790,7 +5977,7 @@ void WebPage::updateSettings(const WebPreferencesStore& store, Settings& setting
+@@ -5790,7 +5980,7 @@ void WebPage::updateSettings(const WebPreferencesStore& store, Settings& setting
  {
      updateSettingsGenerated(store, settings);
  
@@ -286882,7 +288291,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..fe8ba74b856d90fd47bb54972bef8624
      if (!settings.acceleratedCompositingEnabled()) {
          RELEASE_LOG(Layers, "updateSettings: acceleratedCompositingEnabled setting was false. WebKit cannot function in this mode; changing setting to true");
          settings.setAcceleratedCompositingEnabled(true);
-@@ -6021,10 +6208,11 @@ void WebPage::didUpdateRendering(OptionSet<DidUpdateRenderingFlags> flags)
+@@ -6021,10 +6211,11 @@ void WebPage::didUpdateRendering(OptionSet<DidUpdateRenderingFlags> flags)
  #endif
      }
  
@@ -286898,7 +288307,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..fe8ba74b856d90fd47bb54972bef8624
          m_didUpdateRenderingAfterCommittingLoad = true;
          send(Messages::WebPageProxy::DidUpdateRenderingAfterCommittingLoad());
      }
-@@ -6950,6 +7138,18 @@ void WebPage::didReceiveGeolocationPermissionDecision(GeolocationIdentifier geol
+@@ -6950,6 +7141,33 @@ void WebPage::didReceiveGeolocationPermissionDecision(GeolocationIdentifier geol
  
  #if ENABLE(MEDIA_STREAM)
  
@@ -286906,6 +288315,21 @@ index 720fa9189726c3ea79e316505000e728501b51fd..fe8ba74b856d90fd47bb54972bef8624
 +void WebPage::prepareExtensionDesktopCapture(UserMediaRequestIdentifier identifier, const WTF::UUID& token, const WTF::UUID& group)
 +{
 +    m_userMediaPermissionRequestManager->prepareExtensionDesktopCapture(identifier, token, group);
++}
++
++void WebPage::readSelectedTabAudio(const WTF::UUID& document, const WTF::UUID& token, CompletionHandler<void(Vector<float>&&)>&& reply)
++{
++    RefPtr page = corePage();
++    RefPtr top = page ? page->localTopDocument() : nullptr;
++    if (!top || top->identifier().object() != document)
++        return reply({ });
++    reply(TabAudioOutput::forPage(*page)->read(token, document));
++}
++
++void WebPage::stopSelectedTabAudio(const WTF::UUID& token)
++{
++    if (RefPtr page = corePage())
++        TabAudioOutput::forPage(*page)->stop(token);
 +}
 +
 +void WebPage::revokeExtensionDesktopCaptures(const WTF::UUID& group)
@@ -286917,7 +288341,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..fe8ba74b856d90fd47bb54972bef8624
  void WebPage::userMediaAccessWasGranted(UserMediaRequestIdentifier userMediaID, WebCore::CaptureDevice&& audioDevice, WebCore::CaptureDevice&& videoDevice, WebCore::MediaDeviceHashSalts&& mediaDeviceIdentifierHashSalts, Vector<SandboxExtension::Handle>&& handles, CompletionHandler<void()>&& completionHandler)
  {
      SandboxExtension::consumePermanently(handles);
-@@ -8277,6 +8477,13 @@ void WebPage::didChangeSelection(LocalFrame& frame)
+@@ -8277,6 +8495,13 @@ void WebPage::didChangeSelection(LocalFrame& frame)
  {
      didChangeSelectionOrOverflowScrollPosition();
  
@@ -286931,7 +288355,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..fe8ba74b856d90fd47bb54972bef8624
      if (m_userIsInteracting && frame.selection().isRange())
          m_userInteractionsSincePageTransition.add(UserInteractionFlag::SelectedRange);
  
-@@ -8896,6 +9103,13 @@ void WebPage::didCommitLoad(WebFrame* frame)
+@@ -8896,6 +9121,13 @@ void WebPage::didCommitLoad(WebFrame* frame)
      dismissVolumetricScenesForDetachedElements();
  #endif
  
@@ -286945,7 +288369,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..fe8ba74b856d90fd47bb54972bef8624
      if (frame->isMainFrame())
          m_textManipulationIncludesSubframes = false;
      else if (m_textManipulationIncludesSubframes)
-@@ -8959,6 +9173,15 @@ void WebPage::didCommitLoad(WebFrame* frame)
+@@ -8959,6 +9191,15 @@ void WebPage::didCommitLoad(WebFrame* frame)
              scalePage(1, IntPoint());
      }
  
@@ -286961,7 +288385,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..fe8ba74b856d90fd47bb54972bef8624
      // This timer can race with loading and clobber the scroll position saved on the current history item.
      m_pageScrolledHysteresis.cancel();
  
-@@ -9480,6 +9703,12 @@ void WebPage::didChangeScrollOffsetForFrame(LocalFrame& frame)
+@@ -9480,6 +9721,12 @@ void WebPage::didChangeScrollOffsetForFrame(LocalFrame& frame)
          return;
  
      updateMainFrameScrollOffsetPinning();
@@ -286975,7 +288399,7 @@ index 720fa9189726c3ea79e316505000e728501b51fd..fe8ba74b856d90fd47bb54972bef8624
  
  void WebPage::postMessage(const String& messageName, API::Object* messageBody)
 diff --git a/Source/WebKit/WebProcess/WebPage/WebPage.h b/Source/WebKit/WebProcess/WebPage/WebPage.h
-index 1d294bb464151580dd1875fc1b978138927dfd3f..d0694883d392e98b677632c76bba0f7265619980 100644
+index 1d294bb464151580dd1875fc1b978138927dfd3f..db219a06a1648cbe5199fee485a2e3600bfe8cf6 100644
 --- a/Source/WebKit/WebProcess/WebPage/WebPage.h
 +++ b/Source/WebKit/WebProcess/WebPage/WebPage.h
 @@ -25,6 +25,10 @@
@@ -287060,18 +288484,20 @@ index 1d294bb464151580dd1875fc1b978138927dfd3f..d0694883d392e98b677632c76bba0f72
      void getAccessibilityTreeData(CompletionHandler<void(const std::optional<IPC::SharedBufferReference>&)>&&);
      void updateRenderingWithForcedRepaint(CompletionHandler<void()>&&);
      void takeSnapshot(std::optional<WebCore::FrameIdentifier> rootFrameID, WebCore::IntRect snapshotRect, WebCore::IntSize bitmapSize, SnapshotOptions, CompletionHandler<void(std::optional<ImageBufferBackendHandle>&&, WebCore::Headroom)>&&);
-@@ -2740,6 +2785,10 @@ private:
+@@ -2740,6 +2785,12 @@ private:
      void didReceiveGeolocationPermissionDecision(GeolocationIdentifier, const String& authorizationToken);
  
  #if ENABLE(MEDIA_STREAM)
 +#if USE(SUMMIT)
 +    void prepareExtensionDesktopCapture(WebCore::UserMediaRequestIdentifier, const WTF::UUID& token, const WTF::UUID& group);
 +    void revokeExtensionDesktopCaptures(const WTF::UUID& group);
++    void readSelectedTabAudio(const WTF::UUID& document, const WTF::UUID& token, CompletionHandler<void(Vector<float>&&)>&&);
++    void stopSelectedTabAudio(const WTF::UUID& token);
 +#endif
      void userMediaAccessWasGranted(WebCore::UserMediaRequestIdentifier, WebCore::CaptureDevice&& audioDeviceUID, WebCore::CaptureDevice&& videoDeviceUID, WebCore::MediaDeviceHashSalts&& mediaDeviceIdentifierHashSalt, Vector<SandboxExtensionHandle>&&, CompletionHandler<void()>&&);
      void userMediaAccessWasDenied(WebCore::UserMediaRequestIdentifier, uint64_t reason, String&& message, WebCore::MediaConstraintType);
  #endif
-@@ -3179,8 +3228,28 @@ private:
+@@ -3179,8 +3230,28 @@ private:
  
      const Ref<WebUserContentController> m_userContentController;
  
@@ -287103,7 +288529,7 @@ index 1d294bb464151580dd1875fc1b978138927dfd3f..d0694883d392e98b677632c76bba0f72
  
      const UniqueRef<WebScreenOrientationManager> m_screenOrientationManager;
 diff --git a/Source/WebKit/WebProcess/WebPage/WebPage.messages.in b/Source/WebKit/WebProcess/WebPage/WebPage.messages.in
-index 197135d93aabc2e4d3c9f3f3b1dc6617b6830f6f..6e464cf60e5655d8bf8446757f24059fe70391b0 100644
+index 197135d93aabc2e4d3c9f3f3b1dc6617b6830f6f..6d84b6aecbc0ee173028650d3530a5965548bc79 100644
 --- a/Source/WebKit/WebProcess/WebPage/WebPage.messages.in
 +++ b/Source/WebKit/WebProcess/WebPage/WebPage.messages.in
 @@ -297,6 +297,11 @@ messages -> WebPage WantsAsyncDispatchMessage {
@@ -287118,18 +288544,20 @@ index 197135d93aabc2e4d3c9f3f3b1dc6617b6830f6f..6e464cf60e5655d8bf8446757f24059f
  
      ClearContentWorld(WebKit::ContentWorldIdentifier worldIdentifier) -> ()
  
-@@ -512,6 +517,10 @@ messages -> WebPage WantsAsyncDispatchMessage {
+@@ -512,6 +517,12 @@ messages -> WebPage WantsAsyncDispatchMessage {
  
  #if ENABLE(MEDIA_STREAM)
      # MediaSteam
 +#if USE(SUMMIT)
 +    PrepareExtensionDesktopCapture(WebCore::UserMediaRequestIdentifier userMediaID, WTF::UUID token, WTF::UUID group)
 +    RevokeExtensionDesktopCaptures(WTF::UUID group)
++    ReadSelectedTabAudio(WTF::UUID document, WTF::UUID token) -> (Vector<float> samples)
++    StopSelectedTabAudio(WTF::UUID token)
 +#endif
      UserMediaAccessWasGranted(WebCore::UserMediaRequestIdentifier userMediaID, WebCore::CaptureDevice audioDevice, WebCore::CaptureDevice videoDevice, struct WebCore::MediaDeviceHashSalts mediaDeviceIdentifierHashSalts, Vector<WebKit::SandboxExtensionHandle> sandboxExtensionHandles) -> ()
      UserMediaAccessWasDenied(WebCore::UserMediaRequestIdentifier userMediaID, uint64_t reason, String messsage, enum:uint8_t WebCore::MediaConstraintType invalidConstraint)
      CaptureDevicesChanged()
-@@ -563,6 +572,19 @@ messages -> WebPage WantsAsyncDispatchMessage {
+@@ -563,6 +574,19 @@ messages -> WebPage WantsAsyncDispatchMessage {
  #endif
      DrawToPDF(std::optional<WebCore::FloatRect> rect, bool allowTransparentBackground) -> (RefPtr<WebCore::SharedBuffer> data)
  #endif
@@ -287149,7 +288577,7 @@ index 197135d93aabc2e4d3c9f3f3b1dc6617b6830f6f..6e464cf60e5655d8bf8446757f24059f
  #if PLATFORM(GTK)
      DrawPagesForPrinting(WebCore::FrameIdentifier frameID, struct WebKit::PrintInfo printInfo) -> (std::optional<WebCore::SharedMemory::Handle> data, WebCore::ResourceError error)
      DrawPagesForPrintingDuringDOMPrintOperation(WebCore::FrameIdentifier frameID, struct WebKit::PrintInfo printInfo) -> (std::optional<WebCore::SharedMemory::Handle> data, WebCore::ResourceError error) AllowedWhenWaitingForSyncReplyDuringUnboundedIPC
-@@ -648,6 +670,9 @@ messages -> WebPage WantsAsyncDispatchMessage {
+@@ -648,6 +672,9 @@ messages -> WebPage WantsAsyncDispatchMessage {
      SetWritingSuggestion(String text, struct WebKit::EditingRange selectionRange)
      ConfirmCompositionAsync()
  #endif
