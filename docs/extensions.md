@@ -335,8 +335,9 @@ container on GNOME and KDE (#398). Beyond air/OS's limits:
 - On Linux, the XDG ScreenCast portal selects the screen or window. Extensions
   receive a video-only stream. The portal session closes when an unused grant
   expires, private access is revoked for a private grant, or the last track
-  ends. In an isolated PipeWire test with a blue window and a red screen, all
-  3,072 pixels in each frame matched the requested source. Browser-level
+  ends. In an isolated PipeWire test with a blue window and a red screen,
+  all 3,072 pixels matched the requested source both when the portal supplied
+  a stream serial and when it supplied only a node ID. Browser-level
   verification on GNOME and KDE is pending.
 - **Answered:** native messaging (Chrome's, Chromium's and Mozilla's host
   folders), private windows, pinning, moving tabs between windows, `sessions`,
@@ -369,11 +370,12 @@ container on GNOME and KDE (#398). Beyond air/OS's limits:
 The Android `desktopCapture` picker requests the screen when the extension
 includes `"screen"`. The system consent dialog and a foreground sharing
 notification identify the live projection. The stream is video-only.
-A window-only request returns no selection. On the Android 16 emulator,
-declining the system prompt produced no frames. After approval, all 400
-sampled pixels followed the test activity from red to blue. Stopping
-sharing or locking the emulator ended access to its frames. These checks
-exercised the Android service. Browser-level verification is pending.
+A window-only request returns no selection. On Android 16, a test extension
+declined the system picker and received an empty stream ID. After approval,
+it redeemed an ID once with `getUserMedia()`. All 400 sampled pixels changed
+from red to blue with the shared activity. A cloned video track stayed live
+after the original stopped, and stopping the clone ended capture. Locking
+the emulator also stopped frame delivery in the Android service test.
 
 On the Android emulator an MV3 extension obtained a tab video stream after
 the user selected its toolbar action. Its offscreen document redeemed the
