@@ -105584,7 +105584,7 @@ index cb0faac6841dbb16dcbcd00587e08febc34c49c7..685a9d4e39cea9ac4b06f4eb82f1da25
  }
  
 diff --git a/Source/WebCore/platform/mediastream/gstreamer/GStreamerVideoCaptureSource.cpp b/Source/WebCore/platform/mediastream/gstreamer/GStreamerVideoCaptureSource.cpp
-index 0599a2ee52c15e6b382d4677e2931d361eb9eb54..62ff793975de15217ee27be8788becd3cf28a4cb 100644
+index 0599a2ee52c15e6b382d4677e2931d361eb9eb54..84f34dd3471e9493fcbf28d2782b8b404173ceea 100644
 --- a/Source/WebCore/platform/mediastream/gstreamer/GStreamerVideoCaptureSource.cpp
 +++ b/Source/WebCore/platform/mediastream/gstreamer/GStreamerVideoCaptureSource.cpp
 @@ -24,6 +24,9 @@
@@ -105597,7 +105597,19 @@ index 0599a2ee52c15e6b382d4677e2931d361eb9eb54..62ff793975de15217ee27be8788becd3
  
  #include "DisplayCaptureManager.h"
  #include "GStreamerCaptureDeviceManager.h"
-@@ -114,6 +117,19 @@ CaptureSourceOrError GStreamerVideoCaptureSource::createPipewireSource(const Pip
+@@ -32,6 +35,11 @@
+ #include "PipeWireCaptureDeviceManager.h"
+ #include <wtf/text/MakeString.h>
+ 
++#if USE(SUMMIT) && USE(XDG_SCREENCAST_PORTAL)
++#include <glib-unix.h>
++#include <utility>
++#endif
++
+ namespace WebCore {
+ 
+ GST_DEBUG_CATEGORY(webkit_video_capture_source_debug);
+@@ -114,6 +122,27 @@ CaptureSourceOrError GStreamerVideoCaptureSource::createPipewireSource(const Pip
      return CaptureSourceOrError(WTF::move(source));
  }
  
@@ -105608,6 +105620,14 @@ index 0599a2ee52c15e6b382d4677e2931d361eb9eb54..62ff793975de15217ee27be8788becd3
 +    PipeWireCaptureDevice selected { data, device.persistentId(), device.type(), device.label() };
 +    auto source = adoptRef(*new GStreamerVideoCaptureSource(selected, WTF::move(salts)));
 +    source->m_portalLifetime = WTF::move(lifetime);
++    // The browser closes the read end when the portal session ends. Stop this
++    // source, including its clones, even if PipeWire has stopped sending frames.
++    source->m_portalWatch = g_unix_fd_add(source->m_portalLifetime.value(), static_cast<GIOCondition>(G_IO_ERR | G_IO_HUP), [](int, GIOCondition, void* data) -> gboolean {
++        Ref source = *static_cast<GStreamerVideoCaptureSource*>(data);
++        source->m_portalWatch = 0;
++        source->endImmediatly();
++        return G_SOURCE_REMOVE;
++    }, source.ptr());
 +    if (auto error = source->applyConstraints(constraints))
 +        return CaptureSourceOrError(CaptureSourceError { error->invalidConstraint });
 +    return CaptureSourceOrError(WTF::move(source));
@@ -105617,9 +105637,30 @@ index 0599a2ee52c15e6b382d4677e2931d361eb9eb54..62ff793975de15217ee27be8788becd3
  VideoCaptureFactory& GStreamerVideoCaptureSource::factory()
  {
      static NeverDestroyed<GStreamerVideoCaptureSourceFactory> factory;
-@@ -153,8 +169,13 @@ GStreamerVideoCaptureSource::GStreamerVideoCaptureSource(GStreamerCaptureDevice&
+@@ -150,11 +179,34 @@ GStreamerVideoCaptureSource::GStreamerVideoCaptureSource(GStreamerCaptureDevice&
+     singleton.registerCapturer(m_capturer.copyRef());
+ }
+ 
++#if USE(SUMMIT) && USE(XDG_SCREENCAST_PORTAL)
++void GStreamerVideoCaptureSource::closePortalLifetime()
++{
++    if (m_portalWatch)
++        g_source_remove(std::exchange(m_portalWatch, 0));
++    m_portalLifetime = { };
++}
++
++void GStreamerVideoCaptureSource::endProducingData()
++{
++    stop();
++    closePortalLifetime();
++}
++#endif
++
  GStreamerVideoCaptureSource::~GStreamerVideoCaptureSource()
  {
++#if USE(SUMMIT) && USE(XDG_SCREENCAST_PORTAL)
++    closePortalLifetime();
++#endif
      m_capturer->removeObserver(*this);
 -    if (!m_capturer->pipeline())
 +    if (!m_capturer->pipeline()) {
@@ -105633,7 +105674,7 @@ index 0599a2ee52c15e6b382d4677e2931d361eb9eb54..62ff793975de15217ee27be8788becd3
  
      if (m_capturer->isCapturingDisplay()) {
 diff --git a/Source/WebCore/platform/mediastream/gstreamer/GStreamerVideoCaptureSource.h b/Source/WebCore/platform/mediastream/gstreamer/GStreamerVideoCaptureSource.h
-index 1706f092ed42a96b2dfd7eebb5a9c611537e33d7..d0591d04e8b98fe8d39bb14b0eafe53e9e63d472 100644
+index 1706f092ed42a96b2dfd7eebb5a9c611537e33d7..a46dad779d0ecc24b807156d872f324ed883d862 100644
 --- a/Source/WebCore/platform/mediastream/gstreamer/GStreamerVideoCaptureSource.h
 +++ b/Source/WebCore/platform/mediastream/gstreamer/GStreamerVideoCaptureSource.h
 @@ -30,6 +30,10 @@
@@ -105658,12 +105699,14 @@ index 1706f092ed42a96b2dfd7eebb5a9c611537e33d7..d0591d04e8b98fe8d39bb14b0eafe53e
      WEBCORE_EXPORT static VideoCaptureFactory& factory();
  
      WEBCORE_EXPORT static DisplayCaptureFactory& displayFactory();
-@@ -76,6 +84,10 @@ protected:
+@@ -76,6 +84,12 @@ protected:
      CaptureDevice::DeviceType deviceType() const final { return m_deviceType; }
  
  private:
 +#if USE(SUMMIT) && USE(XDG_SCREENCAST_PORTAL)
-+    void endProducingData() final { stop(); m_portalLifetime = { }; }
++    void endProducingData() final;
++    void closePortalLifetime();
++    unsigned m_portalWatch { 0 };
 +    UnixFileDescriptor m_portalLifetime;
 +#endif
      bool isCaptureSource() const final { return true; }
@@ -184424,10 +184467,10 @@ index bbaef39314871a7402f03c9f41176cd19536d20f..2b4ff14ba03a91beda4d4f616838b3b1
 +#endif // ENABLE(WK_WEB_EXTENSIONS) && !(USE(SUMMIT) && USE(SUMMIT_EXTENSIONS))
 diff --git a/Source/WebKit/UIProcess/Extensions/glib/WebExtensionPortalSession.cpp b/Source/WebKit/UIProcess/Extensions/glib/WebExtensionPortalSession.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..ced47d86671f73f61e0321914bc630e6398d34f8
+index 0000000000000000000000000000000000000000..29e2aaf140e9b83b89adb8f89306d7d21b3f7c7c
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/Extensions/glib/WebExtensionPortalSession.cpp
-@@ -0,0 +1,276 @@
+@@ -0,0 +1,284 @@
 +/* Copyright (C) 2026 Summit contributors. SPDX-License-Identifier: BSD-2-Clause */
 +#include "config.h"
 +#include "WebExtensionPortalSession.h"
@@ -184644,7 +184687,15 @@ index 0000000000000000000000000000000000000000..ced47d86671f73f61e0321914bc630e6
 +    if (session) {
 +        session->m_closedSignal = g_dbus_connection_signal_subscribe(session->m_bus, session->m_owner.c_str(), sessionInterface, "Closed", session->m_path.c_str(), nullptr, G_DBUS_SIGNAL_FLAGS_NONE,
 +            [](GDBusConnection*, const char*, const char*, const char*, const char*, GVariant*, void* data) {
-+                static_cast<WebExtensionPortalSession*>(data)->m_closed = true;
++                auto& session = *static_cast<WebExtensionPortalSession*>(data);
++                session.m_closed = true;
++                if (session.m_watch)
++                    g_source_remove(std::exchange(session.m_watch, 0));
++                if (session.m_reader >= 0)
++                    close(std::exchange(session.m_reader, -1));
++                auto didRelease = std::move(session.m_didRelease);
++                if (didRelease)
++                    didRelease();
 +            }, session.get(), nullptr);
 +    }
 +    return session;
