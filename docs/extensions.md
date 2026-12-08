@@ -167,12 +167,6 @@ record says more):
   with `getUserMedia()`. If the extension names a target tab, only the
   document selected in that tab can use the ID. Canceling a pending request
   by its numeric ID suppresses its callback.
-- On Linux, the XDG ScreenCast portal selects the screen or window. Extensions
-  receive a video-only stream. The portal session closes when an unused grant
-  expires, private access is revoked for a private grant, or the last track
-  ends. In an isolated PipeWire test with a blue window and a red screen, all
-  3,072 pixels in each frame matched the requested source. Browser-level
-  verification on GNOME and KDE is pending.
 - Window sharing requires the air/OS window-content API. In the x86_64 QEMU
   test, all 16,384 pixels came from the selected window, both before and
   after another window completely covered it. Hiding the selected window
@@ -338,6 +332,12 @@ Same engine, same catalog; the browser's answers are in
 `linux/common/Extensions.cpp` ([linux.md](linux.md#extensions)). Tested in a
 container on GNOME and KDE (#398). Beyond air/OS's limits:
 
+- On Linux, the XDG ScreenCast portal selects the screen or window. Extensions
+  receive a video-only stream. The portal session closes when an unused grant
+  expires, private access is revoked for a private grant, or the last track
+  ends. In an isolated PipeWire test with a blue window and a red screen, all
+  3,072 pixels in each frame matched the requested source. Browser-level
+  verification on GNOME and KDE is pending.
 - **Answered:** native messaging (Chrome's, Chromium's and Mozilla's host
   folders), private windows, pinning, moving tabs between windows, `sessions`,
   `browsingData` (no passwords), page downloads in `chrome.downloads` and
@@ -365,6 +365,8 @@ container on GNOME and KDE (#398). Beyond air/OS's limits:
   its source on the next call.
 
 ## Android
+
+The Android system screen picker for extension `desktopCapture` is pending.
 
 On the Android emulator an MV3 extension obtained a tab video stream after
 the user selected its toolbar action. Its offscreen document redeemed the
