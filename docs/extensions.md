@@ -251,15 +251,25 @@ record says more):
   The install prompt names the page, and an update that adds or changes it needs
   approval. Opening a link directly keeps the usual link-opening behavior.
   Disabling all startup-page extensions restores the usual startup behavior.
-- **Private browsing.** A package declaring `"incognito": "split"` runs in
-  normal windows. Summit keeps it out of private windows while separate
-  extension backgrounds are unavailable. An update from `spanning` to
-  `split` clears the previous private-window grant. Firefox uses the same
-  fallback. Firefox packages read `not_allowed` from `runtime.getManifest()` for
-  a split request and `spanning` when the key is omitted. In Chrome for Testing
+- **Private browsing.** A Chrome package declaring `"incognito": "split"`
+  starts in regular windows. With **Allow in private tabs** turned on, it
+  gets a separate background in the private session. In Summit on Android,
+  each background saw only its own tabs, windows and cookie store. The
+  package pages kept separate DOM storage and service worker registrations.
+  Writes to `chrome.storage.local`, `sync` and `session` were visible in both
+  instances. Turning off private access closed the private package tab and
+  the regular worker continued running. On Android, a private extension page
+  could search both regular and private downloads. The regular page saw only
+  regular downloads. Closing the last private tab cleared the private download
+  history. After private access was granted again, the new private worker
+  saw the regular download. Only that download was in the saved history.
+  Native and Linux verification is pending.
+  Firefox packages read `not_allowed` from `runtime.getManifest()` for a
+  split request and `spanning` when the key is omitted. In Chrome for Testing
   149, the regular and private split backgrounds each saw only their own
   windows. The package pages had separate DOM local storage. Both backgrounds
-  could read the same setting through `chrome.storage.local`. In spanning
+  shared `chrome.storage.local`, `sync` and `session` values. Both also
+  received `storage.onChanged` for writes from either context. In spanning
   mode, one background saw both windows and Chrome refused to open the
   package page in a private tab. Firefox 161 allowed its spanning extension
   to open a packaged page after the user granted private access. [Firefox manifest reference](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/manifest.json/incognito)
@@ -271,6 +281,11 @@ record says more):
   belongs to the extension. Revoking access closes the extension’s open private
   package pages. On Android the switch is **Allow in private tabs** in the
   extension’s settings. Chrome spanning package tabs require a regular window.
+  On air/OS x86_64 and arm64, Android, GNOME and KDE, the Firefox fixture
+  opened a private package page with fresh DOM storage and read the value
+  its regular page had saved in `storage.local`. The private page reported
+  that service workers were unavailable. On each platform the Chrome
+  spanning fixture opened its package page only in the regular window.
 - Firefox Manifest V2 packages can register user scripts after the user enables
   **Allow user scripts** and grants access to the matching sites. Closing the
   registering document releases its scripts. See [user scripts](webextensions-userscripts.md).

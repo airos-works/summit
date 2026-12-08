@@ -23,6 +23,7 @@ object SummitCore {
   @JvmStatic external fun updateTabHighlight(members: LongArray, active: Long, target: Long, highlight: Boolean,
     activateHighlight: Boolean, keepLast: Boolean): LongArray
   @JvmStatic external fun resolveAddress(input: String): String
+  @JvmStatic external fun isExtensionPageURL(url: String): Boolean
   @JvmStatic external fun resolveExternalAddress(input: String): String
   @JvmStatic external fun matchAddress(typed: String, limit: Int, complete: Boolean): String
   @JvmStatic external fun visit(url: String, title: String)

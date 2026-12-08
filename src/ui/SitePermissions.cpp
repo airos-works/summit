@@ -439,6 +439,11 @@ void SitePermissionService::MessageReceived(BMessage* message)
     }
 }
 
+SitePermissionService::PromptKey SitePermissionService::KeyForPrompt(const std::string& permission, const std::string& origin, uint64 identifier)
+{
+    return {permission, origin, permission == "screen" ? identifier : 0};
+}
+
 // The question goes to the front of the asking page's window, and does not
 // stop the user from doing something else first: it floats, it is not modal.
 void SitePermissionService::Ask(const BMessage& request)
@@ -459,11 +464,12 @@ void SitePermissionService::Ask(const BMessage& request)
             static_cast<unsigned long long>(identifier));
     // Device requests may contain different filter/device sets. Never merge their
     // answers into an existing prompt for the same origin.
-    if (DeviceChooser(permission) && fPrompts.count({permission, origin})) {
+    const auto key = KeyForPrompt(permission, origin, identifier);
+    if (DeviceChooser(permission) && fPrompts.count(key)) {
         context->RespondToMediaPermissionRequest(identifier, false, "");
         return;
     }
-    auto& waiting = fPrompts[{permission, origin}];
+    auto& waiting = fPrompts[key];
     waiting.push_back(identifier);
     if (waiting.size() > 1) return;
     if (permission == "screen" || DeviceChooser(permission)) {
@@ -479,7 +485,7 @@ void SitePermissionService::Ask(const BMessage& request)
         picker->ResizeToPreferred();
         picker->Unlock();
         if (BMessenger view; request.FindMessenger("view", &view) == B_OK) AnchorPrompt(picker, view);
-        auto& shown = fPromptWindows[{permission, origin}];
+        auto& shown = fPromptWindows[key];
         shown.window = BMessenger(picker);
         shown.audio = permission == "screen" && request.GetBool("audio", false);
         const char* device = nullptr;
@@ -533,14 +539,14 @@ void SitePermissionService::Ask(const BMessage& request)
     prompt->ResizeToPreferred();
     prompt->Unlock();
     if (BMessenger view; request.FindMessenger("view", &view) == B_OK) AnchorPrompt(prompt, view);
-    fPromptWindows[{permission, origin}].window = BMessenger(prompt);
+    fPromptWindows[key].window = BMessenger(prompt);
     prompt->Show();
 }
 
 bool SitePermissionService::AnswerOpenPrompt(int32 which, int32 deviceIndex, bool shareAudio, int32 duration)
 {
     if (fPrompts.empty()) return false;
-    const auto& [permission, origin] = fPrompts.begin()->first;
+    const auto& [permission, origin, screenRequest] = fPrompts.begin()->first;
     BMessage answer(kPromptAnswered);
     answer.AddString("permission", permission.c_str());
     answer.AddString("origin", origin.c_str());
@@ -562,15 +568,16 @@ void SitePermissionService::Answered(const BMessage& message)
 {
     const std::string permission = message.GetString("permission", ""), origin = message.GetString("origin", "");
     const int32 which = message.GetInt32("which", 1);
-    auto found = fPrompts.find({permission, origin});
-    if (found == fPrompts.end()) return;
     const uint64 identifier = message.GetUInt64("identifier", 0);
+    const auto key = KeyForPrompt(permission, origin, identifier);
+    auto found = fPrompts.find(key);
+    if (found == fPrompts.end()) return;
     if (std::find(found->second.begin(), found->second.end(), identifier) == found->second.end()) return;
     const auto identifiers = std::move(found->second);
     fPrompts.erase(found);
     // Answered from elsewhere (AnswerOpenPrompt) while its window is open;
     // a window that answered is closing already.
-    if (auto shown = fPromptWindows.find({permission, origin}); shown != fPromptWindows.end()) {
+    if (auto shown = fPromptWindows.find(key); shown != fPromptWindows.end()) {
         shown->second.window.SendMessage(B_QUIT_REQUESTED);
         fPromptWindows.erase(shown);
     }

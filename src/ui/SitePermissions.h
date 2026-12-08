@@ -8,6 +8,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <tuple>
 #include <vector>
 
 class BMessageRunner;
@@ -76,9 +77,11 @@ private:
         bigtime_t given = 0;
     };
     std::map<std::pair<std::string, std::string>, Temporary> fTemporary;
-    // Open prompts by permission and origin; requests that arrive while one
-    // is open wait for its answer.
-    std::map<std::pair<std::string, std::string>, std::vector<uint64>> fPrompts;
+    // Each screen selection belongs to one request. Other permission prompts
+    // can share a decision for the same permission and origin.
+    using PromptKey = std::tuple<std::string, std::string, uint64>;
+    static PromptKey KeyForPrompt(const std::string& permission, const std::string& origin, uint64 identifier);
+    std::map<PromptKey, std::vector<uint64>> fPrompts;
     // Their windows, and for a screen the devices it offers and whether it
     // offers the computer's sound too.
     struct PromptWindow {
@@ -86,7 +89,7 @@ private:
         std::vector<std::string> devices;
         bool audio = false;
     };
-    std::map<std::pair<std::string, std::string>, PromptWindow> fPromptWindows;
+    std::map<PromptKey, PromptWindow> fPromptWindows;
     struct Shown {
         BMessenger view;
     };

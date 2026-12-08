@@ -84,6 +84,16 @@ extension’s fetch rejected with `TypeError` when the response arrived.
 
 ## Native verification
 
+On 8 December 2026, air/OS arm64, GNOME and KDE loaded the private text file and
+module in the Firefox MV2 content-script world. The MV2 page-mode fetch
+could read the public file and rejected the private file. The MV3 fixture
+loaded the declared public file and module and rejected both private URLs.
+
+On air/OS x86_64 and arm64, Android, GNOME and KDE, both synchronous and
+asynchronous XMLHttpRequest read a private package file from an MV2 content
+script. MV3 rejected both reads. Both manifest versions read the file
+declared in `web_accessible_resources`.
+
 The full engine and bundle `bundle-zwmpgvis` build with patch
 `0ebce0e871f549817c218e0e8a92a4f441408201d46d3aedd2f60e66a6ace206`.
 Six suites pass **2,026 native checks**:

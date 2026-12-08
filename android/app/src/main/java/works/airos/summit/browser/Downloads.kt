@@ -51,7 +51,7 @@ class Downloads(private val context: Context) {
   }
 
   private fun report(event: String, item: Item) {
-    if (!item.private) onPageDownload?.invoke(event, item)
+    onPageDownload?.invoke(event, item)
   }
 
   /**

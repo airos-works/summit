@@ -12,6 +12,7 @@
 #include "core/Fingerprinting.h"
 #include "core/LoadError.h"
 #include "core/Profile.h"
+#include "core/Protocol.h"
 #include "core/ReadingList.h"
 #include "core/Suggest.h"
 #include "core/UserAgent.h"
@@ -165,6 +166,11 @@ SUMMIT_JNI(jstring, resolveAddress)(JNIEnv* env, jclass, jstring input)
     summit::Address address = summit::ResolveAddress(text);
     json result = {{"url", address.url}, {"search", address.search}, {"error", address.error}};
     return ToJava(env, result.dump());
+}
+
+SUMMIT_JNI(jboolean, isExtensionPageURL)(JNIEnv* env, jclass, jstring url)
+{
+    return summit::IsExtensionPageURL(ToString(env, url));
 }
 
 // An address from another app (#478): http(s) or a search, never a local

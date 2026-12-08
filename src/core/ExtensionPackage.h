@@ -27,8 +27,9 @@ std::string ExtensionThemeFramePath(const nlohmann::json& arguments);
 // package has none Summit can read.
 std::string ExtensionIconData(const std::filesystem::path& package, int size);
 
-// A top-level string of the package's manifest ("incognito"), or empty.
-std::string ExtensionManifestString(const std::filesystem::path& package, const std::string& key);
+// Whether the package excludes access to private windows. A missing or
+// unreadable manifest leaves the caller's existing decision in force.
+std::optional<bool> ExtensionExcludesPrivateBrowsing(const std::filesystem::path& package, const std::string& identifier);
 
 // What a loaded extension's manifest asks the browser to hand it (#379):
 // chrome_url_overrides bookmarks and history, chrome_settings_overrides
