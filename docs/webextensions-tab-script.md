@@ -68,6 +68,20 @@ The `privateXHR` and `privateSyncXHR` fields match `privateText`, and
 `pagePublicXHR` contains the public file read with the page’s constructor.
 The `pagePrivate` field records the error from the page-mode fetch.
 
+## Host access in Firefox MV2 content scripts
+
+On 8 December 2026, the Android emulator matched Firefox 161.0.1 in all
+20 request cases with access to the destination granted and all 20 with
+access denied. The `content-script-host-grants` fixture uses two loopback
+origins to check request credentials, redirects, packaged files, and
+synchronous and asynchronous XMLHttpRequest. In both runs a manual
+redirect returned an `opaqueredirect` response with status zero and an
+empty body. With the destination grant denied, synchronous XMLHttpRequest
+threw `NetworkError` and its error handler never ran.
+
+A separate run withdrew site access while a request was in flight. The
+extension’s fetch rejected with `TypeError` when the response arrived.
+
 ## Native verification
 
 The full engine and bundle `bundle-zwmpgvis` build with patch
