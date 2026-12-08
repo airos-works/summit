@@ -239,12 +239,16 @@ record says more):
   The install prompt names the page, and an update that adds or changes it needs
   approval. Opening a link directly keeps the usual link-opening behavior.
   Disabling all startup-page extensions restores the usual startup behavior.
-- **Private browsing.** A package declaring `"incognito": "split"` runs in
-  normal windows. Summit keeps it out of private windows while separate
-  extension backgrounds are unavailable. An update from `spanning` to
-  `split` clears the previous private-window grant. Firefox uses the same
-  fallback. Firefox packages read `not_allowed` from `runtime.getManifest()` for
-  a split request and `spanning` when the key is omitted. In Chrome for Testing
+- **Private browsing.** A Chrome package declaring `"incognito": "split"`
+  starts in regular windows. With **Allow in private tabs** turned on, it
+  gets a separate background in the private session. In Summit on Android,
+  each background saw only its own tabs, windows and cookie store. The
+  package pages kept separate DOM storage and service worker registrations.
+  Writes to `chrome.storage.local`, `sync` and `session` were visible in both
+  instances. Turning off private access closed the private package tab and
+  the regular worker continued running. Native and Linux verification is pending.
+  Firefox packages read `not_allowed` from `runtime.getManifest()` for a
+  split request and `spanning` when the key is omitted. In Chrome for Testing
   149, the regular and private split backgrounds each saw only their own
   windows. The package pages had separate DOM local storage. Both backgrounds
   shared `chrome.storage.local`, `sync` and `session` values. Both also
