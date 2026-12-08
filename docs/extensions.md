@@ -58,6 +58,10 @@ port. How the engine side is built is in
 - Firefox extension messages preserve dates, maps, typed arrays and cycles across
   processes. Chrome packages use JSON by default and can opt into structured
   clones with `"message_serialization": "structured_clone"`. Native hosts use JSON.
+  On ARM64, the Firefox and opted-in Chrome fixtures round-tripped a cyclic
+  object containing a date, map and typed array through both a tab message
+  and a port. The default Chrome fixture rejected the cycle and serialized
+  the date as a string.
 - The `chrome` and `browser` objects are both there; `browser` returns
   promises, `chrome` takes callbacks or returns promises.
 
@@ -343,6 +347,11 @@ container on GNOME and KDE (#398). Beyond air/OS's limits:
   window or screen, with either a stream serial or a node ID. Stopping the
   window at the portal ended its original track and its clone. The separately
   shared screen stayed live.
+- Both Linux browsers also used Ubuntu’s XDG desktop portal and its wlroots
+  backend to share a 640 × 480 virtual Sway monitor. Declining returned an
+  empty ID. After approval, all 768 sampled pixels changed from red to blue
+  as the monitor updated. The receiver could use the ID once, and stopping
+  the original track left its clone live.
 - On GNOME and KDE, tab capture delivered both a Web Audio oscillator and an
   HTML audio element from the selected tab. Both tones changed with playback,
   and a third tone playing in another tab stayed below the test threshold.
