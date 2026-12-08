@@ -170020,10 +170020,10 @@ index a7ed2380387b5587d61d2f469ed205731ee65a03..f42d4ccc47d8b1da9194a5010ca46360
  
  } // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/Extensions/API/WebExtensionContextAPIDeclarativeNetRequest.cpp b/Source/WebKit/UIProcess/Extensions/API/WebExtensionContextAPIDeclarativeNetRequest.cpp
-index 26536cf23b72090c55ae3f6ea9d22c12c31f1b72..6e75d091b7b4f38008e7083161efd5745be448d4 100644
+index 26536cf23b72090c55ae3f6ea9d22c12c31f1b72..c8d351fd1e6495139221589494b9af8f3c343b87 100644
 --- a/Source/WebKit/UIProcess/Extensions/API/WebExtensionContextAPIDeclarativeNetRequest.cpp
 +++ b/Source/WebKit/UIProcess/Extensions/API/WebExtensionContextAPIDeclarativeNetRequest.cpp
-@@ -29,14 +29,52 @@
+@@ -29,14 +29,55 @@
  
  #if ENABLE(WK_WEB_EXTENSIONS)
  
@@ -170061,7 +170061,10 @@ index 26536cf23b72090c55ae3f6ea9d22c12c31f1b72..6e75d091b7b4f38008e7083161efd574
 +        return;
 +
 +#if USE(SUMMIT_EXTENSIONS)
-+    NetworkProcessProxy::setDeclarativeNetRequestOrderHaiku(uniqueIdentifier(), std::nullopt);
++#if USE(SUMMIT)
++    if (!privateSplitStore())
++#endif
++        NetworkProcessProxy::setDeclarativeNetRequestOrderHaiku(uniqueIdentifier(), std::nullopt);
 +#endif
 +    // Use all user content controllers in case the extension was briefly allowed in private browsing
 +    // and content was injected into any of those content controllers.
@@ -170076,7 +170079,20 @@ index 26536cf23b72090c55ae3f6ea9d22c12c31f1b72..6e75d091b7b4f38008e7083161efd574
  bool WebExtensionContext::isDeclarativeNetRequestMessageAllowed(IPC::Decoder& message)
  {
      return isLoadedAndPrivilegedMessage(message) && (hasPermission(WebExtensionPermission::declarativeNetRequest()) || hasPermission(WebExtensionPermission::declarativeNetRequestWithHostAccess()));
-@@ -123,7 +161,12 @@ void WebExtensionContext::updateDeclarativeNetRequestRulesInStorage(RefPtr<WebEx
+@@ -44,6 +85,12 @@ bool WebExtensionContext::isDeclarativeNetRequestMessageAllowed(IPC::Decoder& me
+ 
+ void WebExtensionContext::declarativeNetRequestGetEnabledRulesets(CompletionHandler<void(Vector<String>&&)>&& completionHandler)
+ {
++#if USE(SUMMIT) && USE(SUMMIT_EXTENSIONS)
++    if (RefPtr owner = privateSplitOwner()) {
++        owner->declarativeNetRequestGetEnabledRulesets(WTF::move(completionHandler));
++        return;
++    }
++#endif
+     Vector<String> enabledRulesets;
+     for (auto& identifier : m_enabledStaticRulesetIDs)
+         enabledRulesets.append(identifier);
+@@ -123,7 +170,12 @@ void WebExtensionContext::updateDeclarativeNetRequestRulesInStorage(RefPtr<WebEx
                                      return;
                                  }
  
@@ -170089,8 +170105,29 @@ index 26536cf23b72090c55ae3f6ea9d22c12c31f1b72..6e75d091b7b4f38008e7083161efd574
                              });
                          });
  
-@@ -166,11 +209,18 @@ void WebExtensionContext::declarativeNetRequestUpdateDynamicRules(String&& rules
+@@ -145,6 +197,12 @@ void WebExtensionContext::updateDeclarativeNetRequestRulesInStorage(RefPtr<WebEx
+ 
+ void WebExtensionContext::declarativeNetRequestGetDynamicRules(Vector<double>&& filter, CompletionHandler<void(std::expected<String, WebExtensionError>&&)>&& completionHandler)
  {
++#if USE(SUMMIT) && USE(SUMMIT_EXTENSIONS)
++    if (RefPtr owner = privateSplitOwner()) {
++        owner->declarativeNetRequestGetDynamicRules(WTF::move(filter), WTF::move(completionHandler));
++        return;
++    }
++#endif
+     auto ruleIDs = compactMap(filter, [&](auto& ruleID) -> std::optional<double> {
+         if (m_dynamicRulesIDs.contains(ruleID))
+             return ruleID;
+@@ -164,13 +222,26 @@ void WebExtensionContext::declarativeNetRequestGetDynamicRules(Vector<double>&&
+ 
+ void WebExtensionContext::declarativeNetRequestUpdateDynamicRules(String&& rulesToAddJSON, Vector<double>&& ruleIDsToDeleteVector, CompletionHandler<void(std::expected<void, WebExtensionError>&&)>&& completionHandler)
+ {
++#if USE(SUMMIT) && USE(SUMMIT_EXTENSIONS)
++    if (RefPtr owner = privateSplitOwner()) {
++        owner->declarativeNetRequestUpdateDynamicRules(WTF::move(rulesToAddJSON), WTF::move(ruleIDsToDeleteVector), WTF::move(completionHandler));
++        return;
++    }
++#endif
      static constexpr auto apiName = "declarativeNetRequest.updateDynamicRules()"_s;
  
 -    HashSet<double> ruleIDsToDelete;
@@ -170110,7 +170147,7 @@ index 26536cf23b72090c55ae3f6ea9d22c12c31f1b72..6e75d091b7b4f38008e7083161efd574
  
      Ref rulesToAdd = JSON::Array::create();
      if (!rulesToAddJSON.isEmpty()) {
-@@ -185,13 +235,23 @@ void WebExtensionContext::declarativeNetRequestUpdateDynamicRules(String&& rules
+@@ -185,17 +256,33 @@ void WebExtensionContext::declarativeNetRequestUpdateDynamicRules(String&& rules
          return;
      }
  
@@ -170136,7 +170173,30 @@ index 26536cf23b72090c55ae3f6ea9d22c12c31f1b72..6e75d091b7b4f38008e7083161efd574
  }
  
  void WebExtensionContext::declarativeNetRequestGetSessionRules(Vector<double>&& filter, CompletionHandler<void(std::expected<String, WebExtensionError>&&)>&& completionHandler)
-@@ -236,11 +296,21 @@ void WebExtensionContext::declarativeNetRequestUpdateSessionRules(String&& rules
+ {
++#if USE(SUMMIT) && USE(SUMMIT_EXTENSIONS)
++    if (RefPtr owner = privateSplitOwner()) {
++        owner->declarativeNetRequestGetSessionRules(WTF::move(filter), WTF::move(completionHandler));
++        return;
++    }
++#endif
+     auto ruleIDs = compactMap(filter, [&](auto& ruleID) -> std::optional<double> {
+         if (m_sessionRulesIDs.contains(ruleID))
+             return ruleID;
+@@ -215,6 +302,12 @@ void WebExtensionContext::declarativeNetRequestGetSessionRules(Vector<double>&&
+ 
+ void WebExtensionContext::declarativeNetRequestUpdateSessionRules(String&& rulesToAddJSON, Vector<double>&& ruleIDsToDeleteVector, CompletionHandler<void(std::expected<void, WebExtensionError>&&)>&& completionHandler)
+ {
++#if USE(SUMMIT) && USE(SUMMIT_EXTENSIONS)
++    if (RefPtr owner = privateSplitOwner()) {
++        owner->declarativeNetRequestUpdateSessionRules(WTF::move(rulesToAddJSON), WTF::move(ruleIDsToDeleteVector), WTF::move(completionHandler));
++        return;
++    }
++#endif
+     static constexpr auto apiName = "declarativeNetRequest.updateSessionRules()"_s;
+ 
+     HashSet<double> ruleIDsToDelete;
+@@ -236,11 +329,21 @@ void WebExtensionContext::declarativeNetRequestUpdateSessionRules(String&& rules
          return;
      }
  
@@ -174441,7 +174501,7 @@ index 230485f499000ca1ec5e25c48c8a6211590ba3aa..7cb1719567a06b9e6b330eb9c49fef75
  
      OptionSet<ModifierFlags> modifierFlags() const { return !m_activationKey.isEmpty() ? m_modifierFlags : OptionSet<ModifierFlags> { }; }
 diff --git a/Source/WebKit/UIProcess/Extensions/WebExtensionContext.cpp b/Source/WebKit/UIProcess/Extensions/WebExtensionContext.cpp
-index 7a0140c89168d6282e31551e69ba9d327dd35b23..26774e927c870ccf2141f786ae5d4f01ccfe99c7 100644
+index 7a0140c89168d6282e31551e69ba9d327dd35b23..8ea0eca5382383ae458c60eeb0496b08f472c02b 100644
 --- a/Source/WebKit/UIProcess/Extensions/WebExtensionContext.cpp
 +++ b/Source/WebKit/UIProcess/Extensions/WebExtensionContext.cpp
 @@ -34,16 +34,38 @@
@@ -174483,7 +174543,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..26774e927c870ccf2141f786ae5d4f01
  
  // This number was chosen arbitrarily based on testing with some popular extensions.
  static constexpr size_t maximumCachedPermissionResults = 256;
-@@ -52,6 +74,395 @@ namespace WebKit {
+@@ -52,6 +74,402 @@ namespace WebKit {
  
  using namespace WebCore;
  
@@ -174679,6 +174739,13 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..26774e927c870ccf2141f786ae5d4f01
 +    if (m_privateSplitStore)
 +        return isPrivate;
 +    return !isPrivate || hasAccessToPrivateData();
++}
++
++bool WebExtensionContext::canAccessSession(PAL::SessionID session) const
++{
++    if (m_privateSplitStore)
++        return m_privateSplitStore->sessionID() == session;
++    return canAccessWindow(session.isEphemeral());
 +}
 +
 +bool WebExtensionContext::allowsPrivateExtensionTab() const
@@ -174879,7 +174946,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..26774e927c870ccf2141f786ae5d4f01
  int WebExtensionContext::toAPIError(WebExtensionContext::Error error)
  {
      switch (error) {
-@@ -156,6 +567,22 @@ void WebExtensionContext::setBaseURL(URL&& url)
+@@ -156,6 +574,22 @@ void WebExtensionContext::setBaseURL(URL&& url)
      m_baseURL = URL { url, "/"_s };
  }
  
@@ -174902,7 +174969,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..26774e927c870ccf2141f786ae5d4f01
  bool WebExtensionContext::isURLForThisExtension(const URL& url) const
  {
      return url.isValid() && protocolHostAndPortAreEqual(baseURL(), url);
-@@ -196,6 +623,9 @@ bool WebExtensionContext::isURLForAnyExtension(const URL& url)
+@@ -196,6 +630,9 @@ bool WebExtensionContext::isURLForAnyExtension(const URL& url)
  
  void WebExtensionContext::setUniqueIdentifier(String&& uniqueIdentifier)
  {
@@ -174912,7 +174979,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..26774e927c870ccf2141f786ae5d4f01
      ASSERT(!isLoaded());
      if (isLoaded())
          return;
-@@ -269,10 +699,39 @@ URL WebExtensionContext::overrideNewTabPageURL() const
+@@ -269,10 +706,39 @@ URL WebExtensionContext::overrideNewTabPageURL() const
  
  void WebExtensionContext::setHasAccessToPrivateData(bool hasAccess)
  {
@@ -174952,7 +175019,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..26774e927c870ccf2141f786ae5d4f01
  
  #if PLATFORM(COCOA)
      // The delegate leaves out private windows while access is off, so ask for the open windows again.
-@@ -310,6 +769,15 @@ void WebExtensionContext::setHasAccessToFileURLs(bool hasAccess)
+@@ -310,6 +776,15 @@ void WebExtensionContext::setHasAccessToFileURLs(bool hasAccess)
          return;
  
      m_hasAccessToFileURLs = hasAccess;
@@ -174968,7 +175035,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..26774e927c870ccf2141f786ae5d4f01
  
      if (!safeToInjectContent())
          return;
-@@ -331,6 +799,10 @@ const WebExtensionContext::PermissionsMap& WebExtensionContext::grantedPermissio
+@@ -331,6 +806,10 @@ const WebExtensionContext::PermissionsMap& WebExtensionContext::grantedPermissio
  
  void WebExtensionContext::setGrantedPermissions(PermissionsMap&& grantedPermissions)
  {
@@ -174979,7 +175046,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..26774e927c870ccf2141f786ae5d4f01
      PermissionsSet removedPermissions;
      for (auto& entry : m_grantedPermissions)
          removedPermissions.add(entry.key);
-@@ -397,6 +869,10 @@ const WebExtensionContext::PermissionMatchPatternsMap& WebExtensionContext::gran
+@@ -397,6 +876,10 @@ const WebExtensionContext::PermissionMatchPatternsMap& WebExtensionContext::gran
  
  void WebExtensionContext::setGrantedPermissionMatchPatterns(PermissionMatchPatternsMap&& grantedPermissionMatchPatterns, EqualityOnly equalityOnly)
  {
@@ -174990,7 +175057,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..26774e927c870ccf2141f786ae5d4f01
      MatchPatternSet removedMatchPatterns;
      for (auto& entry : m_grantedPermissionMatchPatterns)
          removedMatchPatterns.add(entry.key);
-@@ -625,7 +1101,23 @@ bool WebExtensionContext::removePermissionMatchPatterns(PermissionMatchPatternsM
+@@ -625,7 +1108,23 @@ bool WebExtensionContext::removePermissionMatchPatterns(PermissionMatchPatternsM
  
  bool WebExtensionContext::removeGrantedPermissionMatchPatterns(MatchPatternSet& matchPatternsToRemove, EqualityOnly equalityOnly)
  {
@@ -175015,7 +175082,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..26774e927c870ccf2141f786ae5d4f01
      // Clear activeTab permissions if the patterns match.
      for (Ref tab : openTabs()) {
          auto temporaryPattern = tab->temporaryPermissionMatchPattern();
-@@ -643,8 +1135,13 @@ bool WebExtensionContext::removeGrantedPermissionMatchPatterns(MatchPatternSet&
+@@ -643,8 +1142,13 @@ bool WebExtensionContext::removeGrantedPermissionMatchPatterns(MatchPatternSet&
      }
  #endif
  
@@ -175030,7 +175097,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..26774e927c870ccf2141f786ae5d4f01
  
      removeInjectedContent(matchPatternsToRemove);
  
-@@ -653,6 +1150,10 @@ bool WebExtensionContext::removeGrantedPermissionMatchPatterns(MatchPatternSet&
+@@ -653,6 +1157,10 @@ bool WebExtensionContext::removeGrantedPermissionMatchPatterns(MatchPatternSet&
  
  bool WebExtensionContext::removeGrantedPermissions(PermissionsSet& permissionsToRemove)
  {
@@ -175041,7 +175108,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..26774e927c870ccf2141f786ae5d4f01
      return removePermissions(m_grantedPermissions, permissionsToRemove, m_nextGrantedPermissionsExpirationDate, WebExtensionContext::PermissionNotification::GrantedPermissionsWereRemoved);
  }
  
-@@ -676,14 +1177,14 @@ WebExtensionContext::PermissionsMap& WebExtensionContext::removeExpired(Permissi
+@@ -676,14 +1184,14 @@ WebExtensionContext::PermissionsMap& WebExtensionContext::removeExpired(Permissi
      WallTime currentTime = WallTime::now();
  
      // If the next expiration date hasn't passed yet, there is nothing to remove.
@@ -175058,7 +175125,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..26774e927c870ccf2141f786ae5d4f01
              removedPermissions.add(entry.key);
              return true;
          }
-@@ -697,7 +1198,7 @@ WebExtensionContext::PermissionsMap& WebExtensionContext::removeExpired(Permissi
+@@ -697,7 +1205,7 @@ WebExtensionContext::PermissionsMap& WebExtensionContext::removeExpired(Permissi
      if (removedPermissions.isEmpty() || notification == PermissionNotification::None)
          return permissionMap;
  
@@ -175067,7 +175134,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..26774e927c870ccf2141f786ae5d4f01
      permissionsDidChange(notification, removedPermissions);
  #endif
  
-@@ -709,14 +1210,14 @@ WebExtensionContext::PermissionMatchPatternsMap& WebExtensionContext::removeExpi
+@@ -709,14 +1217,14 @@ WebExtensionContext::PermissionMatchPatternsMap& WebExtensionContext::removeExpi
      WallTime currentTime = WallTime::now();
  
      // If the next expiration date hasn't passed yet, there is nothing to remove.
@@ -175084,7 +175151,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..26774e927c870ccf2141f786ae5d4f01
              removedMatchPatterns.add(entry.key);
              return true;
          }
-@@ -730,7 +1231,7 @@ WebExtensionContext::PermissionMatchPatternsMap& WebExtensionContext::removeExpi
+@@ -730,7 +1238,7 @@ WebExtensionContext::PermissionMatchPatternsMap& WebExtensionContext::removeExpi
      if (removedMatchPatterns.isEmpty() || notification == PermissionNotification::None)
          return matchPatternMap;
  
@@ -175093,7 +175160,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..26774e927c870ccf2141f786ae5d4f01
      permissionsDidChange(notification, removedMatchPatterns);
  #endif
  
-@@ -889,7 +1390,11 @@ WebExtensionContext::PermissionState WebExtensionContext::permissionState(const
+@@ -889,7 +1397,11 @@ WebExtensionContext::PermissionState WebExtensionContext::permissionState(const
  {
      ASSERT(!permission.isEmpty());
  
@@ -175106,7 +175173,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..26774e927c870ccf2141f786ae5d4f01
      if (tab && permission == WebExtensionPermission::tabs()) {
          if (tab->extensionHasTemporaryPermission())
              return PermissionState::GrantedExplicitly;
-@@ -920,25 +1425,49 @@ WebExtensionContext::PermissionState WebExtensionContext::permissionState(const
+@@ -920,25 +1432,49 @@ WebExtensionContext::PermissionState WebExtensionContext::permissionState(const
      return PermissionState::Unknown;
  }
  
@@ -175157,7 +175224,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..26774e927c870ccf2141f786ae5d4f01
  
      bool skipRequestedPermissions = options.contains(PermissionStateOptions::SkipRequestedPermissions);
  
-@@ -1054,6 +1583,10 @@ WebExtensionContext::PermissionState WebExtensionContext::permissionState(const
+@@ -1054,6 +1590,10 @@ WebExtensionContext::PermissionState WebExtensionContext::permissionState(const
  
  WebExtensionContext::PermissionState WebExtensionContext::permissionState(const WebExtensionMatchPattern& pattern, WebExtensionTab* tab, OptionSet<PermissionStateOptions> options)
  {
@@ -175168,7 +175235,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..26774e927c870ccf2141f786ae5d4f01
      if (!pattern.isValid())
          return PermissionState::Unknown;
  
-@@ -1066,11 +1599,15 @@ WebExtensionContext::PermissionState WebExtensionContext::permissionState(const
+@@ -1066,11 +1606,15 @@ WebExtensionContext::PermissionState WebExtensionContext::permissionState(const
      if (!pattern.matchesAllURLs() && pattern.scheme() == "file"_s && !m_hasAccessToFileURLs)
          return PermissionState::Unknown;
  
@@ -175184,7 +175251,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..26774e927c870ccf2141f786ae5d4f01
  
      // Access the maps here to remove any expired entries, and only do it once for this call.
      auto& grantedPermissionMatchPatterns = this->grantedPermissionMatchPatterns();
-@@ -1244,6 +1781,13 @@ WebExtensionContext::InjectedContentVector WebExtensionContext::injectedContents
+@@ -1244,6 +1788,13 @@ WebExtensionContext::InjectedContentVector WebExtensionContext::injectedContents
  bool WebExtensionContext::hasInjectedContentForURL(const URL& url)
  {
      for (auto& injectedContent : injectedContents()) {
@@ -175198,7 +175265,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..26774e927c870ccf2141f786ae5d4f01
          if (injectedContent.matchesURL(url))
              return true;
      }
-@@ -1316,7 +1860,8 @@ NODELETE static WebCore::UserScriptInjectionTime toImpl(WebExtension::InjectionT
+@@ -1316,7 +1867,8 @@ NODELETE static WebCore::UserScriptInjectionTime toImpl(WebExtension::InjectionT
      case WebExtension::InjectionTime::DocumentStart:
          return WebCore::UserScriptInjectionTime::DocumentStart;
      case WebExtension::InjectionTime::DocumentIdle:
@@ -175208,7 +175275,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..26774e927c870ccf2141f786ae5d4f01
      case WebExtension::InjectionTime::DocumentEnd:
          return WebCore::UserScriptInjectionTime::DocumentEnd;
      }
-@@ -1390,6 +1935,29 @@ void WebExtensionContext::addInjectedContent(const InjectedContentVector& inject
+@@ -1390,6 +1942,29 @@ void WebExtensionContext::addInjectedContent(const InjectedContentVector& inject
  
      auto& userContentControllers = this->userContentControllers();
  
@@ -175238,7 +175305,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..26774e927c870ccf2141f786ae5d4f01
      for (auto& injectedContentData : borrow(injectedContents)) {
          HashSet<String> includeMatchPatternsSet;
  
-@@ -1400,7 +1968,7 @@ void WebExtensionContext::addInjectedContent(const InjectedContentVector& inject
+@@ -1400,7 +1975,7 @@ void WebExtensionContext::addInjectedContent(const InjectedContentVector& inject
              // When the include pattern matches all hosts, we can generate a restricted patten here and skip
              // the more expensive calls to matchesPattern() below since we know they will match.
              if (includeMatchPattern->matchesAllHosts()) {
@@ -175247,7 +175314,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..26774e927c870ccf2141f786ae5d4f01
                  if (!restrictedPattern)
                      continue;
  
-@@ -1420,7 +1988,7 @@ void WebExtensionContext::addInjectedContent(const InjectedContentVector& inject
+@@ -1420,7 +1995,7 @@ void WebExtensionContext::addInjectedContent(const InjectedContentVector& inject
              // In that case we need to use the include pattern scheme and path, but with the granted pattern host.
              RefPtr restrictedPattern = includeMatchPattern.ptr();
              if (includeMatchPattern->matchesPattern(pattern, { WebExtensionMatchPattern::Options::IgnoreSchemes, WebExtensionMatchPattern::Options::IgnorePaths }))
@@ -175256,7 +175323,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..26774e927c870ccf2141f786ae5d4f01
              if (!restrictedPattern)
                  continue;
  
-@@ -1439,9 +2007,38 @@ void WebExtensionContext::addInjectedContent(const InjectedContentVector& inject
+@@ -1439,9 +2014,38 @@ void WebExtensionContext::addInjectedContent(const InjectedContentVector& inject
  
          auto excludeMatchPatterns = copyToVector(excludeMatchPatternsSet);
  
@@ -175295,7 +175362,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..26774e927c870ccf2141f786ae5d4f01
          auto styleLevel = injectedContentData.styleLevel;
          auto matchParentFrame = injectedContentData.matchParentFrame;
  
-@@ -1485,6 +2082,31 @@ void WebExtensionContext::addInjectedContent(const InjectedContentVector& inject
+@@ -1485,6 +2089,31 @@ void WebExtensionContext::addInjectedContent(const InjectedContentVector& inject
              }
          }
  
@@ -175327,7 +175394,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..26774e927c870ccf2141f786ae5d4f01
          for (auto& styleSheetPath : borrow(injectedContentData.styleSheetPaths)) {
              auto styleSheetStringResult = extension->resourceStringForPath(styleSheetPath, WebExtension::CacheResult::Yes);
              if (!styleSheetStringResult) {
-@@ -1523,6 +2145,13 @@ void WebExtensionContext::addInjectedContent(const InjectedContentVector& inject
+@@ -1523,6 +2152,13 @@ void WebExtensionContext::addInjectedContent(const InjectedContentVector& inject
      }
  }
  
@@ -175341,7 +175408,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..26774e927c870ccf2141f786ae5d4f01
  void WebExtensionContext::addInjectedContent(WebUserContentControllerProxy& userContentController)
  {
      if (!safeToInjectContent())
-@@ -1582,6 +2211,27 @@ void WebExtensionContext::removeInjectedContent()
+@@ -1582,6 +2218,27 @@ void WebExtensionContext::removeInjectedContent()
      m_injectedStyleSheetsPerPatternMap.clear();
  }
  
@@ -175369,7 +175436,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..26774e927c870ccf2141f786ae5d4f01
  void WebExtensionContext::removeTemporaryInjectedContent(const String& scriptID)
  {
      for (auto& entry : m_temporaryInjectedContentPerTabMap) {
-@@ -1629,8 +2279,16 @@ void WebExtensionContext::removeInjectedContent(const MatchPatternSet& removedMa
+@@ -1629,8 +2286,16 @@ void WebExtensionContext::removeInjectedContent(const MatchPatternSet& removedMa
  
      // If "all hosts" was removed, then we need to add back any individual granted hosts,
      // now that the catch all pattern has been removed.
@@ -175387,7 +175454,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..26774e927c870ccf2141f786ae5d4f01
  }
  
  void WebExtensionContext::removeInjectedContent(WebExtensionMatchPattern& pattern)
-@@ -1729,6 +2387,29 @@ bool WebExtensionContext::purgeMatchedRulesFromBefore(const WallTime& startTime)
+@@ -1729,6 +2394,29 @@ bool WebExtensionContext::purgeMatchedRulesFromBefore(const WallTime& startTime)
  
  void WebExtensionContext::addDeclarativeNetRequestRules(WebUserContentControllerProxy& controllerProxy)
  {
@@ -175417,7 +175484,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..26774e927c870ccf2141f786ae5d4f01
      API::ContentRuleListStore::defaultStoreSingleton().lookupContentRuleListFile(declarativeNetRequestContentRuleListFilePath(), uniqueIdentifier().isolatedCopy(), [this, protectedThis = Ref { *this }, controllerProxy = Ref { controllerProxy }](RefPtr<API::ContentRuleList> ruleList, std::error_code) {
          if (!ruleList)
              return;
-@@ -1739,10 +2420,17 @@ void WebExtensionContext::addDeclarativeNetRequestRules(WebUserContentController
+@@ -1739,10 +2427,17 @@ void WebExtensionContext::addDeclarativeNetRequestRules(WebUserContentController
  
          controllerProxy->addContentRuleList(*ruleList, m_baseURL);
      });
@@ -175435,7 +175502,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..26774e927c870ccf2141f786ae5d4f01
      API::ContentRuleListStore::defaultStoreSingleton().lookupContentRuleListFile(declarativeNetRequestContentRuleListFilePath(), uniqueIdentifier().isolatedCopy(), [this, protectedThis = Ref { *this }](RefPtr<API::ContentRuleList> ruleList, std::error_code) {
          if (!ruleList)
              return;
-@@ -1754,6 +2442,7 @@ void WebExtensionContext::addDeclarativeNetRequestRulesToPrivateUserContentContr
+@@ -1754,6 +2449,7 @@ void WebExtensionContext::addDeclarativeNetRequestRulesToPrivateUserContentContr
          for (Ref controller : extensionController()->allPrivateUserContentControllers())
              controller->addContentRuleList(*ruleList, m_baseURL);
      });
@@ -175443,7 +175510,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..26774e927c870ccf2141f786ae5d4f01
  }
  
  NODELETE static HashMap<WebExtensionContextIdentifier, WeakRef<WebExtensionContext>>& webExtensionContexts()
-@@ -1773,14 +2462,33 @@ WebExtensionContext::WebExtensionContext()
+@@ -1773,14 +2469,33 @@ WebExtensionContext::WebExtensionContext()
      webExtensionContexts().add(identifier(), *this);
  }
  
@@ -175480,7 +175547,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..26774e927c870ccf2141f786ae5d4f01
      return *m_privilegedIdentifier;
  }
  
-@@ -1791,25 +2499,179 @@ bool WebExtensionContext::isPrivilegedMessage(IPC::Decoder& message) const
+@@ -1791,25 +2506,179 @@ bool WebExtensionContext::isPrivilegedMessage(IPC::Decoder& message) const
      return m_privilegedIdentifier.value().toUInt64() == message.destinationID();
  }
  
@@ -175662,7 +175729,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..26774e927c870ccf2141f786ae5d4f01
          inspectorPageIdentifiers(),
          inspectorBackgroundPageIdentifiers(),
  #endif
-@@ -1827,6 +2689,10 @@ const WebExtensionContext::UserContentControllerProxySet& WebExtensionContext::u
+@@ -1827,6 +2696,10 @@ const WebExtensionContext::UserContentControllerProxySet& WebExtensionContext::u
  {
      ASSERT(isLoaded());
  
@@ -175673,7 +175740,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..26774e927c870ccf2141f786ae5d4f01
      if (hasAccessToPrivateData())
          return extensionController()->allUserContentControllers();
      return extensionController()->allNonPrivateUserContentControllers();
-@@ -1859,7 +2725,11 @@ WebExtensionContext::WebProcessProxySet WebExtensionContext::processes(EventList
+@@ -1859,7 +2732,11 @@ WebExtensionContext::WebProcessProxySet WebExtensionContext::processes(EventList
                  if (!page)
                      continue;
  
@@ -175685,7 +175752,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..26774e927c870ccf2141f786ae5d4f01
                      if (RefPtr controller = extensionController(); !controller || page->sessionID() != controller->configuration().defaultWebsiteDataStore().sessionID())
                          continue;
                  }
-@@ -1913,9 +2783,17 @@ void WebExtensionContext::loadBackgroundContent(CompletionHandler<void(RefPtr<AP
+@@ -1913,9 +2790,17 @@ void WebExtensionContext::loadBackgroundContent(CompletionHandler<void(RefPtr<AP
          return;
      }
  
@@ -175706,7 +175773,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..26774e927c870ccf2141f786ae5d4f01
      });
  }
  
-@@ -2000,6 +2878,9 @@ void WebExtensionContext::wakeUpBackgroundContentIfNecessary(Function<void()>&&
+@@ -2000,6 +2885,9 @@ void WebExtensionContext::wakeUpBackgroundContentIfNecessary(Function<void()>&&
          return;
      }
  
@@ -175716,7 +175783,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..26774e927c870ccf2141f786ae5d4f01
      scheduleBackgroundContentToUnload();
  
      if (backgroundContentIsLoaded()) {
-@@ -2071,7 +2952,15 @@ RefPtr<WebInspectorUIProxy> WebExtensionContext::inspector(const API::InspectorE
+@@ -2071,7 +2959,15 @@ RefPtr<WebInspectorUIProxy> WebExtensionContext::inspector(const API::InspectorE
  
  void WebExtensionContext::setStorageAccessLevel(WebExtensionDataType dataType, WebExtensionStorageAccessLevel accessLevel)
  {
@@ -175732,7 +175799,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..26774e927c870ccf2141f786ae5d4f01
  
      saveStorageAccessLevelsToStorage();
  
-@@ -2120,6 +3009,12 @@ Ref<WebExtensionStorageSQLiteStore> WebExtensionContext::syncStorageStore()
+@@ -2120,6 +3016,12 @@ Ref<WebExtensionStorageSQLiteStore> WebExtensionContext::syncStorageStore()
  
  Ref<WebExtensionStorageSQLiteStore> WebExtensionContext::storageForType(WebExtensionDataType storageType)
  {
@@ -175745,7 +175812,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..26774e927c870ccf2141f786ae5d4f01
      switch (storageType) {
      case WebExtensionDataType::Local:
          return localStorageStore();
-@@ -2139,6 +3034,128 @@ Ref<WebExtensionRegisteredScriptsSQLiteStore> WebExtensionContext::registeredCon
+@@ -2139,6 +3041,128 @@ Ref<WebExtensionRegisteredScriptsSQLiteStore> WebExtensionContext::registeredCon
      return *m_registeredContentScriptsStorage;
  }
  
@@ -175874,7 +175941,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..26774e927c870ccf2141f786ae5d4f01
  void WebExtensionContext::reloadBackgroundContentForTesting()
  {
      ASSERT(isLoaded() && inTestingMode());
-@@ -2247,6 +3264,34 @@ void WebExtensionContext::addTestMessageToQueue(const String& message, const Str
+@@ -2247,6 +3271,34 @@ void WebExtensionContext::addTestMessageToQueue(const String& message, const Str
  
  void WebExtensionContext::sendQueuedTestMessagesIfNeeded(WebExtensionEventListenerType type)
  {
@@ -175909,7 +175976,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..26774e927c870ccf2141f786ae5d4f01
      switch (type) {
      case WebExtensionEventListenerType::TestOnMessage:
          while (!m_testMessageQueue.isEmpty()) {
-@@ -2273,10 +3318,16 @@ void WebExtensionContext::sendQueuedTestMessagesIfNeeded(WebExtensionEventListen
+@@ -2273,10 +3325,16 @@ void WebExtensionContext::sendQueuedTestMessagesIfNeeded(WebExtensionEventListen
          ASSERT_NOT_REACHED();
          return;
      }
@@ -175926,7 +175993,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..26774e927c870ccf2141f786ae5d4f01
      switch (type) {
      case WebExtensionEventListenerType::TestOnMessage:
          return m_testMessageListenersCount;
-@@ -2288,6 +3339,7 @@ bool WebExtensionContext::hasTestEventListeners(WebExtensionEventListenerType ty
+@@ -2288,6 +3346,7 @@ bool WebExtensionContext::hasTestEventListeners(WebExtensionEventListenerType ty
      default:
          return false;
      }
@@ -175935,7 +176002,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..26774e927c870ccf2141f786ae5d4f01
  
  } // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/Extensions/WebExtensionContext.h b/Source/WebKit/UIProcess/Extensions/WebExtensionContext.h
-index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..f342bcf5fcc29fd79e3bf95cc7f6faf8957727c5 100644
+index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..0a30dd6e5fb544cd35604bdb4079c9f4bd280669 100644
 --- a/Source/WebKit/UIProcess/Extensions/WebExtensionContext.h
 +++ b/Source/WebKit/UIProcess/Extensions/WebExtensionContext.h
 @@ -42,6 +42,9 @@
@@ -176183,7 +176250,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..f342bcf5fcc29fd79e3bf95cc7f6faf8
      bool safeToInjectContent() const { return isLoaded() && m_safeToInjectContent; }
  
      NODELETE bool hasContentModificationRules();
-@@ -463,6 +572,19 @@ public:
+@@ -463,6 +572,22 @@ public:
  
      bool hasAccessToPrivateData() const { return m_hasAccessToPrivateData; }
      void setHasAccessToPrivateData(bool);
@@ -176196,14 +176263,17 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..f342bcf5fcc29fd79e3bf95cc7f6faf8
 +    bool belongsInStore(const WebsiteDataStore&) const;
 +    RefPtr<WebExtensionContext> splitPeer() const { return m_splitPeer.get(); }
 +    bool canAccessWindow(bool isPrivate) const;
++    bool canAccessSession(PAL::SessionID) const;
 +    void bindPrivateSplitContext(WebExtensionContext& regularContext, WebsiteDataStore&);
 +    void unbindPrivateSplitContext();
 +    void syncSplitPermissions();
++    RefPtr<WebExtensionContext> privateSplitOwner() const { return m_privateSplitStore ? m_splitPeer.get() : nullptr; }
++    void refreshPrivateSplitRules();
 +#endif
  
      bool hasAccessToFileURLs() const { return m_hasAccessToFileURLs; }
      void setHasAccessToFileURLs(bool);
-@@ -512,6 +634,159 @@ public:
+@@ -512,6 +637,159 @@ public:
  
      void removePage(WebPageProxy&);
  
@@ -176363,7 +176433,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..f342bcf5fcc29fd79e3bf95cc7f6faf8
      Ref<WebExtensionWindow> getOrCreateWindow(WKWebExtensionWindow *) const;
      RefPtr<WebExtensionWindow> getWindow(WebExtensionWindowIdentifier, std::optional<WebPageProxyIdentifier> = std::nullopt, IgnoreExtensionAccess = IgnoreExtensionAccess::No) const;
      void forgetWindow(WebExtensionWindowIdentifier) const;
-@@ -559,7 +834,15 @@ public:
+@@ -559,7 +837,15 @@ public:
      void didCommitLoadForFrame(WebPageProxyIdentifier, const WebExtensionFrameParameters&, WallTime);
      void didFinishLoadForFrame(WebPageProxyIdentifier, const WebExtensionFrameParameters&, WallTime);
      void didFailLoadForFrame(WebPageProxyIdentifier, const WebExtensionFrameParameters&, WallTime);
@@ -176379,7 +176449,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..f342bcf5fcc29fd79e3bf95cc7f6faf8
      void resourceLoadDidSendRequest(WebPageProxyIdentifier, const ResourceLoadInfo&, const WebCore::ResourceRequest&);
      void resourceLoadDidPerformHTTPRedirection(WebPageProxyIdentifier, const ResourceLoadInfo&, const WebCore::ResourceResponse&, const WebCore::ResourceRequest&);
      void resourceLoadDidReceiveChallenge(WebPageProxyIdentifier, const ResourceLoadInfo&, const WebCore::AuthenticationChallenge&);
-@@ -586,6 +869,39 @@ public:
+@@ -586,6 +872,39 @@ public:
      Ref<WebExtensionAction> getOrCreateAction(WebExtensionWindow*);
      Ref<WebExtensionAction> getOrCreateAction(WebExtensionTab*);
      void performAction(WebExtensionTab*, UserTriggered = UserTriggered::No);
@@ -176419,7 +176489,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..f342bcf5fcc29fd79e3bf95cc7f6faf8
  
  #if ENABLE(WK_WEB_EXTENSIONS_SIDEBAR)
      WebExtensionSidebar& defaultSidebar() LIFETIME_BOUND;
-@@ -610,6 +926,12 @@ public:
+@@ -610,6 +929,12 @@ public:
      const CommandsVector& commands() LIFETIME_BOUND;
      WebExtensionCommand* command(const String& identifier);
      void performCommand(WebExtensionCommand&, UserTriggered = UserTriggered::No);
@@ -176432,7 +176502,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..f342bcf5fcc29fd79e3bf95cc7f6faf8
      void resetCommands();
  
  #if TARGET_OS_IPHONE
-@@ -624,6 +946,18 @@ public:
+@@ -624,6 +949,18 @@ public:
      NSArray *platformMenuItems(const WebExtensionTab&) const;
  
      const MenuItemVector& mainMenuItems() const LIFETIME_BOUND { return m_mainMenuItems; }
@@ -176451,7 +176521,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..f342bcf5fcc29fd79e3bf95cc7f6faf8
      WebExtensionMenuItem* menuItem(const String& identifier) const;
      void performMenuItem(WebExtensionMenuItem&, const WebExtensionMenuItemContextParameters&, UserTriggered = UserTriggered::No);
  
-@@ -657,6 +991,11 @@ public:
+@@ -657,6 +994,11 @@ public:
  #if ENABLE(WK_WEB_EXTENSIONS_OFFSCREEN) && PLATFORM(COCOA)
      WKWebView *offscreenWebView() const LIFETIME_BOUND { return m_offscreenWebView.get(); }
      bool isOffscreenWebView(WKWebView *webView) const { return webView == m_offscreenWebView; }
@@ -176463,7 +176533,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..f342bcf5fcc29fd79e3bf95cc7f6faf8
  #endif
      bool safeToLoadBackgroundContent() const { return m_safeToLoadBackgroundContent; }
  
-@@ -675,16 +1014,24 @@ public:
+@@ -675,16 +1017,24 @@ public:
      void runOpenPanel(WKWebView *, WKOpenPanelParameters *, void (^)(NSArray *));
  #endif
  
@@ -176488,7 +176558,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..f342bcf5fcc29fd79e3bf95cc7f6faf8
      void incrementActionCountForTab(WebExtensionTab&, ssize_t incrementAmount);
  
  #if ENABLE(DNR_ON_RULE_MATCHED_DEBUG)
-@@ -700,7 +1047,7 @@ public:
+@@ -700,7 +1050,7 @@ public:
      std::optional<WebCore::PageIdentifier> backgroundPageIdentifier(WebProcessProxy& destinationProcess) const;
      std::optional<WebCore::PageIdentifier> backgroundPageIdentifierInOwnProcess() const;
  
@@ -176497,7 +176567,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..f342bcf5fcc29fd79e3bf95cc7f6faf8
      Vector<PageIdentifierTuple> inspectorBackgroundPageIdentifiers() const;
      Vector<PageIdentifierTuple> inspectorPageIdentifiers() const;
  #endif
-@@ -720,8 +1067,18 @@ public:
+@@ -720,8 +1070,18 @@ public:
      WebViewConfiguration webViewConfiguration(WebViewPurpose = WebViewPurpose::Any);
  
      WebsiteDataStore* websiteDataStore(std::optional<PAL::SessionID> = std::nullopt) const;
@@ -176516,7 +176586,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..f342bcf5fcc29fd79e3bf95cc7f6faf8
  
      void loadBackgroundContent(CompletionHandler<void(RefPtr<API::Error>)>&&);
  
-@@ -770,11 +1127,18 @@ private:
+@@ -770,11 +1130,18 @@ private:
  #if PLATFORM(COCOA)
      NSDictionary *currentState() const;
      NSDictionary *readStateFromStorage();
@@ -176536,7 +176606,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..f342bcf5fcc29fd79e3bf95cc7f6faf8
  
      void loadStorageAccessLevelsFromStorage();
      void saveStorageAccessLevelsToStorage();
-@@ -783,6 +1147,10 @@ private:
+@@ -783,6 +1150,10 @@ private:
      void moveLocalStorageIfNeeded(const URL& previousBaseURL, CompletionHandler<void()>&&);
      void removeStaleExtensionWebsiteData();
  
@@ -176547,7 +176617,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..f342bcf5fcc29fd79e3bf95cc7f6faf8
      void permissionsDidChange(PermissionNotification, const PermissionsSet&);
      void permissionsDidChange(PermissionNotification, const MatchPatternSet&);
      void temporaryPermissionMatchPatternsDidChange(PermissionNotification, const MatchPatternSet&, WebExtensionTab&);
-@@ -811,6 +1179,11 @@ private:
+@@ -811,6 +1182,11 @@ private:
      void unloadBackgroundWebView();
      void scheduleBackgroundContentToUnload();
      void unloadBackgroundContentIfPossible();
@@ -176559,7 +176629,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..f342bcf5fcc29fd79e3bf95cc7f6faf8
  
      uint64_t beginPendingRuntimeMessageReply();
      void endPendingRuntimeMessageReply(uint64_t identifier);
-@@ -826,6 +1199,7 @@ private:
+@@ -826,6 +1202,7 @@ private:
      void saveBackgroundPageListenersToStorage();
  
      void performTasksAfterBackgroundContentLoads();
@@ -176567,7 +176637,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..f342bcf5fcc29fd79e3bf95cc7f6faf8
  
  #ifdef NDEBUG
      // This is method is a no-op in release builds since it has a performance impact with little benefit to release builds.
-@@ -897,6 +1271,18 @@ private:
+@@ -897,6 +1274,18 @@ private:
      void loadDeclarativeNetRequestRules(CompletionHandler<void(bool)>&&);
      void compileDeclarativeNetRequestRules(NSDictionary *, CompletionHandler<void(bool)>&&);
      void unloadDeclarativeNetRequestState();
@@ -176586,7 +176656,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..f342bcf5fcc29fd79e3bf95cc7f6faf8
      String declarativeNetRequestContentRuleListFilePath();
  
      // Updating user content controllers with new rules.
-@@ -935,6 +1321,15 @@ private:
+@@ -935,6 +1324,15 @@ private:
      Ref<WebExtensionStorageSQLiteStore> syncStorageStore();
  
      void fetchCookies(WebsiteDataStore&, const URL&, const WebExtensionCookieFilterParameters&, CompletionHandler<void(std::expected<Vector<WebExtensionCookieParameters>, WebExtensionError>&&)>&&);
@@ -176602,7 +176672,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..f342bcf5fcc29fd79e3bf95cc7f6faf8
  
      // Action APIs
      bool isActionMessageAllowed(IPC::Decoder&);
-@@ -946,6 +1341,10 @@ private:
+@@ -946,6 +1344,10 @@ private:
      void actionOpenPopup(WebPageProxyIdentifier, std::optional<WebExtensionWindowIdentifier>, std::optional<WebExtensionTabIdentifier>, CompletionHandler<void(std::expected<void, WebExtensionError>&&)>&&);
      void actionGetBadgeText(std::optional<WebExtensionWindowIdentifier>, std::optional<WebExtensionTabIdentifier>, CompletionHandler<void(std::expected<String, WebExtensionError>&&)>&&);
      void actionSetBadgeText(std::optional<WebExtensionWindowIdentifier>, std::optional<WebExtensionTabIdentifier>, const String& text, CompletionHandler<void(std::expected<void, WebExtensionError>&&)>&&);
@@ -176613,7 +176683,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..f342bcf5fcc29fd79e3bf95cc7f6faf8
      void actionGetEnabled(std::optional<WebExtensionWindowIdentifier>, std::optional<WebExtensionTabIdentifier>, CompletionHandler<void(std::expected<bool, WebExtensionError>&&)>&&);
      void actionSetEnabled(std::optional<WebExtensionWindowIdentifier>, std::optional<WebExtensionTabIdentifier>, bool enabled, CompletionHandler<void(std::expected<void, WebExtensionError>&&)>&&);
      void fireActionClickedEventIfNeeded(WebExtensionTab*);
-@@ -978,6 +1377,11 @@ private:
+@@ -978,6 +1380,11 @@ private:
      // Commands APIs
      bool isCommandsMessageAllowed(IPC::Decoder&);
      void commandsGetAll(CompletionHandler<void(Vector<WebExtensionCommandParameters>)>&&);
@@ -176625,7 +176695,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..f342bcf5fcc29fd79e3bf95cc7f6faf8
      void fireCommandEventIfNeeded(const WebExtensionCommand&, WebExtensionTab*);
      void fireCommandChangedEventIfNeeded(const WebExtensionCommand&, const String& oldShortcut);
  
-@@ -988,7 +1392,9 @@ private:
+@@ -988,7 +1395,9 @@ private:
      void cookiesSet(std::optional<PAL::SessionID>, const WebExtensionCookieParameters&, CompletionHandler<void(std::expected<std::optional<WebExtensionCookieParameters>, WebExtensionError>&&)>&&);
      void cookiesRemove(std::optional<PAL::SessionID>, const String& name, IPC::Untrusted<URL>&&, CompletionHandler<void(std::expected<std::optional<WebExtensionCookieParameters>, WebExtensionError>&&)>&&);
      void cookiesGetAllCookieStores(CompletionHandler<void(std::expected<HashMap<PAL::SessionID, Vector<WebExtensionTabIdentifier>>, WebExtensionError>&&)>&&);
@@ -176635,7 +176705,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..f342bcf5fcc29fd79e3bf95cc7f6faf8
  
      // DeclarativeNetRequest APIs
      bool isDeclarativeNetRequestMessageAllowed(IPC::Decoder&);
-@@ -1004,6 +1410,39 @@ private:
+@@ -1004,6 +1413,39 @@ private:
      void declarativeNetRequestUpdateDynamicRules(String&& rulesToAddJSON, Vector<double>&& ruleIDsToDelete, CompletionHandler<void(std::expected<void, WebExtensionError>&&)>&&);
      void declarativeNetRequestGetSessionRules(Vector<double>&& filter, CompletionHandler<void(std::expected<String, WebExtensionError>&&)>&&);
      void declarativeNetRequestUpdateSessionRules(String&& rulesToAddJSON, Vector<double>&& ruleIDsToDelete, CompletionHandler<void(std::expected<void, WebExtensionError>&&)>&&);
@@ -176675,7 +176745,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..f342bcf5fcc29fd79e3bf95cc7f6faf8
  
  #if ENABLE(INSPECTOR_EXTENSIONS)
      // DevTools APIs
-@@ -1019,12 +1458,22 @@ private:
+@@ -1019,12 +1461,22 @@ private:
  
      // Extension APIs
      void extensionIsAllowedIncognitoAccess(CompletionHandler<void(bool)>&&);
@@ -176698,7 +176768,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..f342bcf5fcc29fd79e3bf95cc7f6faf8
      void menusCreate(const WebExtensionMenuItemParameters&, CompletionHandler<void(std::expected<void, WebExtensionError>&&)>&&);
      void menusUpdate(const String& identifier, const WebExtensionMenuItemParameters&, CompletionHandler<void(std::expected<void, WebExtensionError>&&)>&&);
      void menusRemove(const String& identifier, CompletionHandler<void(std::expected<void, WebExtensionError>&&)>&&);
-@@ -1053,9 +1502,18 @@ private:
+@@ -1053,9 +1505,18 @@ private:
  
      // Permissions APIs
      void permissionsGetAll(CompletionHandler<void(Vector<String>&& permissions, Vector<String>&& origins)>&&);
@@ -176717,7 +176787,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..f342bcf5fcc29fd79e3bf95cc7f6faf8
      void firePermissionsEventListenerIfNecessary(WebExtensionEventListenerType, const PermissionsSet&, const MatchPatternSet&);
  
      // Port APIs
-@@ -1065,7 +1523,7 @@ private:
+@@ -1065,7 +1526,7 @@ private:
      void disconnectPortsForPage(WebPageProxy&);
      void addPorts(WebExtensionContentWorldType sourceContentWorldType, WebExtensionContentWorldType targetContentWorldType, WebExtensionPortChannelIdentifier, HashCountedSet<WebPageProxyIdentifier>&&);
      void removePort(WebExtensionContentWorldType sourceContentWorldType, WebExtensionContentWorldType targetContentWorldType, WebExtensionPortChannelIdentifier, WebPageProxyIdentifier);
@@ -176726,7 +176796,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..f342bcf5fcc29fd79e3bf95cc7f6faf8
      void removeNativePort(WebExtensionMessagePort&);
      unsigned openPortCount(WebExtensionContentWorldType, WebExtensionPortChannelIdentifier);
      bool isPortConnected(WebExtensionContentWorldType sourceContentWorldType, WebExtensionContentWorldType targetContentWorldType, WebExtensionPortChannelIdentifier);
-@@ -1074,13 +1532,27 @@ private:
+@@ -1074,13 +1535,27 @@ private:
      void firePortMessageEventsIfNeeded(WebExtensionContentWorldType sourceContentWorldType, WebExtensionContentWorldType targetContentWorldType, std::optional<WebPageProxyIdentifier>, WebExtensionPortChannelIdentifier, const WebExtensionMessage&, bool userGesture);
      void fireQueuedPortMessageEventsIfNeeded(WebExtensionContentWorldType, WebExtensionPortChannelIdentifier);
      void sendQueuedNativePortMessagesIfNeeded(WebExtensionPortChannelIdentifier);
@@ -176755,7 +176825,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..f342bcf5fcc29fd79e3bf95cc7f6faf8
      void runtimeConnect(const String& extensionID, WebExtensionPortChannelIdentifier, const String& name, const WebExtensionMessageSenderParameters&, bool userGesture, CompletionHandler<void(std::expected<void, WebExtensionError>&&)>&&);
      void runtimeSendNativeMessage(const String& applicationID, const String& messageJSON, CompletionHandler<void(std::expected<String, WebExtensionError>&&)>&&);
      void runtimeConnectNative(String&& applicationID, WebExtensionPortChannelIdentifier, WebPageProxyIdentifier, CompletionHandler<void(std::expected<void, WebExtensionError>&&)>&&);
-@@ -1094,11 +1566,38 @@ private:
+@@ -1094,11 +1569,38 @@ private:
      void scriptingExecuteScript(const WebExtensionScriptInjectionParameters&, bool userGesture, CompletionHandler<void(std::expected<Vector<WebExtensionScriptInjectionResultParameters>, WebExtensionError>&&)>&&);
      void scriptingInsertCSS(const WebExtensionScriptInjectionParameters&, CompletionHandler<void(std::expected<void, WebExtensionError>&&)>&&);
      void scriptingRemoveCSS(const WebExtensionScriptInjectionParameters&, CompletionHandler<void(std::expected<void, WebExtensionError>&&)>&&);
@@ -176794,7 +176864,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..f342bcf5fcc29fd79e3bf95cc7f6faf8
  
      // Sidebar APIs
  #if ENABLE(WK_WEB_EXTENSIONS_SIDEBAR)
-@@ -1126,12 +1625,17 @@ private:
+@@ -1126,12 +1628,17 @@ private:
      void storageRemove(WebPageProxyIdentifier, WebExtensionDataType, const Vector<String>& keys, CompletionHandler<void(std::expected<void, WebExtensionError>&&)>&&);
      void storageClear(WebPageProxyIdentifier, WebExtensionDataType, CompletionHandler<void(std::expected<void, WebExtensionError>&&)>&&);
      void storageSetAccessLevel(WebPageProxyIdentifier, WebExtensionDataType, WebExtensionStorageAccessLevel, CompletionHandler<void(std::expected<void, WebExtensionError>&&)>&&);
@@ -176812,7 +176882,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..f342bcf5fcc29fd79e3bf95cc7f6faf8
      void tabsGet(WebExtensionTabIdentifier, CompletionHandler<void(std::expected<std::optional<WebExtensionTabParameters>, WebExtensionError>&&)>&&);
      void tabsGetCurrent(WebPageProxyIdentifier, CompletionHandler<void(std::expected<std::optional<WebExtensionTabParameters>, WebExtensionError>&&)>&&);
      void tabsQuery(WebPageProxyIdentifier, const WebExtensionTabQueryParameters&, CompletionHandler<void(std::expected<Vector<WebExtensionTabParameters>, WebExtensionError>&&)>&&);
-@@ -1147,6 +1651,9 @@ private:
+@@ -1147,6 +1654,9 @@ private:
      void tabsSetZoom(WebPageProxyIdentifier, std::optional<WebExtensionTabIdentifier>, double, CompletionHandler<void(std::expected<void, WebExtensionError>&&)>&&);
      void tabsMove(Vector<WebExtensionTabIdentifier>, std::optional<WebExtensionWindowIdentifier>, double, CompletionHandler<void(std::expected<Vector<WebExtensionTabParameters>, WebExtensionError>&&)>&&);
      void tabsRemove(Vector<WebExtensionTabIdentifier>, CompletionHandler<void(std::expected<void, WebExtensionError>&&)>&&);
@@ -176822,7 +176892,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..f342bcf5fcc29fd79e3bf95cc7f6faf8
      void tabsExecuteScript(WebPageProxyIdentifier, std::optional<WebExtensionTabIdentifier>, const WebExtensionScriptInjectionParameters&, bool userGesture, CompletionHandler<void(std::expected<Vector<WebExtensionScriptInjectionResultParameters>, WebExtensionError>&&)>&&);
      void tabsInsertCSS(WebPageProxyIdentifier, std::optional<WebExtensionTabIdentifier>, const WebExtensionScriptInjectionParameters&, CompletionHandler<void(std::expected<void, WebExtensionError>&&)>&&);
      void tabsRemoveCSS(WebPageProxyIdentifier, std::optional<WebExtensionTabIdentifier>, const WebExtensionScriptInjectionParameters&, CompletionHandler<void(std::expected<void, WebExtensionError>&&)>&&);
-@@ -1164,11 +1671,19 @@ private:
+@@ -1164,11 +1674,19 @@ private:
      bool isWebNavigationMessageAllowed(IPC::Decoder&);
      void webNavigationGetFrame(WebExtensionTabIdentifier, WebExtensionFrameIdentifier, CompletionHandler<void(std::expected<std::optional<WebExtensionFrameParameters>, WebExtensionError>&&)>&&);
      void webNavigationGetAllFrames(WebExtensionTabIdentifier, CompletionHandler<void(std::expected<Vector<WebExtensionFrameParameters>, WebExtensionError>&&)>&&);
@@ -176842,7 +176912,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..f342bcf5fcc29fd79e3bf95cc7f6faf8
      void windowsGet(WebPageProxyIdentifier, WebExtensionWindowIdentifier, OptionSet<WindowTypeFilter>, PopulateTabs, CompletionHandler<void(std::expected<WebExtensionWindowParameters, WebExtensionError>&&)>&&);
      void windowsGetLastFocused(OptionSet<WindowTypeFilter>, PopulateTabs, CompletionHandler<void(std::expected<WebExtensionWindowParameters, WebExtensionError>&&)>&&);
      void windowsGetAll(OptionSet<WindowTypeFilter>, PopulateTabs, CompletionHandler<void(std::expected<Vector<WebExtensionWindowParameters>, WebExtensionError>&&)>&&);
-@@ -1177,8 +1692,28 @@ private:
+@@ -1177,8 +1695,28 @@ private:
      void fireWindowsEventIfNeeded(WebExtensionEventListenerType, std::optional<WebExtensionWindowParameters>);
  
      // webRequest support.
@@ -176871,7 +176941,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..f342bcf5fcc29fd79e3bf95cc7f6faf8
  
      // IPC::MessageReceiver.
      void didReceiveMessage(IPC::Connection&, IPC::Decoder&) override;
-@@ -1189,12 +1724,73 @@ private:
+@@ -1189,12 +1727,73 @@ private:
  
      mutable Markable<WebExtensionContextIdentifier> m_privilegedIdentifier;
  
@@ -176946,7 +177016,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..f342bcf5fcc29fd79e3bf95cc7f6faf8
  #endif
      Vector<Ref<API::Error>> m_errors;
  
-@@ -1202,6 +1798,9 @@ private:
+@@ -1202,6 +1801,9 @@ private:
      WeakPtr<WebExtensionController> m_extensionController;
  
      URL m_baseURL;
@@ -176956,7 +177026,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..f342bcf5fcc29fd79e3bf95cc7f6faf8
      String m_uniqueIdentifier = WTF::UUID::createVersion4().toString();
      bool m_customUniqueIdentifier { false };
  
-@@ -1213,6 +1812,15 @@ private:
+@@ -1213,6 +1815,15 @@ private:
  
      RefPtr<API::ContentWorld> m_contentScriptWorld;
  
@@ -176972,7 +177042,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..f342bcf5fcc29fd79e3bf95cc7f6faf8
      PermissionsMap m_grantedPermissions;
      PermissionsMap m_deniedPermissions;
  
-@@ -1234,12 +1842,30 @@ private:
+@@ -1234,12 +1845,30 @@ private:
  
      bool m_requestedOptionalAccessToAllHosts { false };
      bool m_hasAccessToPrivateData { false };
@@ -177003,7 +177073,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..f342bcf5fcc29fd79e3bf95cc7f6faf8
      bool m_shouldFireStartupEvent { false };
      InstallReason m_installReason { InstallReason::None };
      String m_previousVersion;
-@@ -1259,9 +1885,19 @@ private:
+@@ -1259,9 +1888,19 @@ private:
  #endif
  
      const RetainPtr<_WKWebExtensionContextDelegate> m_delegate;
@@ -177024,7 +177094,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..f342bcf5fcc29fd79e3bf95cc7f6faf8
  #endif
      Variant<std::monostate, Ref<ProcessThrottlerActivity>, Ref<ProcessActivityGroup>> m_backgroundWebViewActivity;
      RefPtr<API::Error> m_backgroundContentLoadError;
-@@ -1270,6 +1906,23 @@ private:
+@@ -1270,6 +1909,23 @@ private:
  
      std::unique_ptr<RunLoop::Timer> m_unloadBackgroundWebViewTimer;
      MonotonicTime m_lastBackgroundPortActivityTime;
@@ -177048,7 +177118,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..f342bcf5fcc29fd79e3bf95cc7f6faf8
      MonotonicTime m_backgroundContentLoadStartTime;
      bool m_backgroundContentIsLoaded { false };
      bool m_backgroundContentHasLoadedOnce { false };
-@@ -1284,6 +1937,7 @@ private:
+@@ -1284,6 +1940,7 @@ private:
      HashMap<Ref<WebExtensionMatchPattern>, UserScriptVector> m_injectedScriptsPerPatternMap;
      HashMap<Ref<WebExtensionMatchPattern>, UserStyleSheetVector> m_injectedStyleSheetsPerPatternMap;
  
@@ -177056,7 +177126,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..f342bcf5fcc29fd79e3bf95cc7f6faf8
      HashMap<String, Ref<WebExtensionDynamicScripts::WebExtensionRegisteredScript>> m_registeredScriptsMap;
      RefPtr<WebExtensionRegisteredScriptsSQLiteStore> m_registeredContentScriptsStorage;
  
-@@ -1294,21 +1948,44 @@ private:
+@@ -1294,21 +1951,44 @@ private:
      WeakHashMap<WebExtensionWindow, Ref<WebExtensionAction>> m_actionWindowMap;
      WeakHashMap<WebExtensionTab, Ref<WebExtensionAction>> m_actionTabMap;
      RefPtr<WebExtensionAction> m_defaultAction;
@@ -177102,7 +177172,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..f342bcf5fcc29fd79e3bf95cc7f6faf8
      mutable WindowIdentifierVector m_windowOrderVector;
      mutable std::optional<WebExtensionWindowIdentifier> m_focusedWindowIdentifier;
  
-@@ -1324,6 +2001,30 @@ private:
+@@ -1324,6 +2004,30 @@ private:
      bool m_populatedCommands { false };
  
      String m_declarativeNetRequestContentRuleListFilePath;
@@ -177133,7 +177203,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..f342bcf5fcc29fd79e3bf95cc7f6faf8
      DeclarativeNetRequestMatchedRuleVector m_matchedRules;
      RefPtr<WebExtensionDeclarativeNetRequestSQLiteStore> m_declarativeNetRequestDynamicRulesStore;
      RefPtr<WebExtensionDeclarativeNetRequestSQLiteStore> m_declarativeNetRequestSessionRulesStore;
-@@ -1331,6 +2032,9 @@ private:
+@@ -1331,6 +2035,9 @@ private:
      HashSet<double> m_sessionRulesIDs;
      HashSet<double> m_dynamicRulesIDs;
  
@@ -177143,7 +177213,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..f342bcf5fcc29fd79e3bf95cc7f6faf8
      MenuItemMap m_menuItems;
      MenuItemVector m_mainMenuItems;
  
-@@ -1353,9 +2057,11 @@ private:
+@@ -1353,9 +2060,11 @@ private:
          String argument;
      };
  
@@ -177440,7 +177510,7 @@ index 63495b4c6e0c9ca40a657c98af65b7bd4be8657e..202eb421597b9bface6e26c141c6ac26
      [Validator=isLoadedAndPrivilegedMessage] WindowsCreate(WebKit::WebExtensionWindowParameters creationParameters) -> (std::expected<std::optional<WebKit::WebExtensionWindowParameters>, WebKit::WebExtensionError> result)
 diff --git a/Source/WebKit/UIProcess/Extensions/WebExtensionContextWebRequest.cpp b/Source/WebKit/UIProcess/Extensions/WebExtensionContextWebRequest.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..3d3cd0a0080acc394ecd2d37112084e60c6e6d37
+index 0000000000000000000000000000000000000000..31dbca7019e5b60483bba6b87b2a421691ef6bb4
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/Extensions/WebExtensionContextWebRequest.cpp
 @@ -0,0 +1,451 @@
@@ -177537,7 +177607,7 @@ index 0000000000000000000000000000000000000000..3d3cd0a0080acc394ecd2d37112084e6
 +    if (!page || page->isClosed())
 +        return false;
 +#if USE(SUMMIT) && USE(SUMMIT_EXTENSIONS)
-+    if (!context.canAccessWindow(page->sessionID().isEphemeral()))
++    if (!context.canAccessSession(page->sessionID()))
 +#else
 +    if (page->sessionID().isEphemeral() && !context.hasAccessToPrivateData())
 +#endif
@@ -189510,10 +189580,10 @@ index 0000000000000000000000000000000000000000..e86b0eaed65953622f5b8683d1e0862d
 +
 diff --git a/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextAPIDeclarativeNetRequestHaiku.cpp b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextAPIDeclarativeNetRequestHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..32a263404522320bcd0ea170c2453ab5f446f1b7
+index 0000000000000000000000000000000000000000..cfb0d10e129a31159b50fccef14b31edf6bd8ceb
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextAPIDeclarativeNetRequestHaiku.cpp
-@@ -0,0 +1,607 @@
+@@ -0,0 +1,623 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +#include "config.h"
 +#include "WebExtensionContext.h"
@@ -189571,6 +189641,12 @@ index 0000000000000000000000000000000000000000..32a263404522320bcd0ea170c2453ab5
 +
 +void WebExtensionContext::declarativeNetRequestUpdateEnabledRulesets(const Vector<String>& rulesetIdentifiersToEnable, const Vector<String>& rulesetIdentifiersToDisable, CompletionHandler<void(std::expected<void, WebExtensionError>&&)>&& completionHandler)
 +{
++#if USE(SUMMIT) && USE(SUMMIT_EXTENSIONS)
++    if (RefPtr owner = privateSplitOwner()) {
++        owner->declarativeNetRequestUpdateEnabledRulesets(rulesetIdentifiersToEnable, rulesetIdentifiersToDisable, WTF::move(completionHandler));
++        return;
++    }
++#endif
 +    static constexpr auto apiName = "declarativeNetRequest.updateEnabledRulesets()"_s;
 +
 +    if (rulesetIdentifiersToEnable.isEmpty() && rulesetIdentifiersToDisable.isEmpty()) {
@@ -189629,6 +189705,12 @@ index 0000000000000000000000000000000000000000..32a263404522320bcd0ea170c2453ab5
 +
 +void WebExtensionContext::declarativeNetRequestGetAvailableStaticRuleCount(CompletionHandler<void(double)>&& completionHandler)
 +{
++#if USE(SUMMIT) && USE(SUMMIT_EXTENSIONS)
++    if (RefPtr owner = privateSplitOwner()) {
++        owner->declarativeNetRequestGetAvailableStaticRuleCount(WTF::move(completionHandler));
++        return;
++    }
++#endif
 +    size_t guaranteed = webExtensionDeclarativeNetRequestGuaranteedMinimumStaticRules;
 +    completionHandler(m_nativeDNRStaticRuleCount >= guaranteed ? 0 : static_cast<double>(guaranteed - m_nativeDNRStaticRuleCount));
 +}
@@ -190046,6 +190128,10 @@ index 0000000000000000000000000000000000000000..32a263404522320bcd0ea170c2453ab5
 +    if (includeOtherExtensions) {
 +        if (RefPtr controller = extensionController()) {
 +            for (Ref context : controller->extensionContexts()) {
++#if USE(SUMMIT)
++                if (context->usesSplitPrivateBrowsing() && context->privateSplitStore() != privateSplitStore())
++                    continue;
++#endif
 +                if (context.ptr() != this && context->isLoaded() && context->nativeDeclarativeNetRequestAllowed())
 +                    contexts.append(WTF::move(context));
 +            }
@@ -200536,10 +200622,10 @@ index 0000000000000000000000000000000000000000..750e60825e1e49086b8fedbd93d825c6
 +#endif // ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
 diff --git a/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextDeclarativeNetRequestHaiku.cpp b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextDeclarativeNetRequestHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..fa9b1415d775f5f6503a65f9d1ddad98d744d24d
+index 0000000000000000000000000000000000000000..14ed4dcc20c1bf1930724bda8e9587f42a9de943
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextDeclarativeNetRequestHaiku.cpp
-@@ -0,0 +1,576 @@
+@@ -0,0 +1,615 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +#include "config.h"
 +#include "WebExtensionContext.h"
@@ -200746,6 +200832,12 @@ index 0000000000000000000000000000000000000000..fa9b1415d775f5f6503a65f9d1ddad98
 +// out when the ruleset is translated (WebExtensionDeclarativeNetRequestRulesetHaiku).
 +void WebExtensionContext::declarativeNetRequestStaticRulesHaiku(String&& method, String&& argumentsJSON, CompletionHandler<void(std::expected<String, WebExtensionError>&&)>&& completionHandler)
 +{
++#if USE(SUMMIT) && USE(SUMMIT_EXTENSIONS)
++    if (RefPtr owner = privateSplitOwner()) {
++        owner->declarativeNetRequestStaticRulesHaiku(WTF::move(method), WTF::move(argumentsJSON), WTF::move(completionHandler));
++        return;
++    }
++#endif
 +    // Chrome's MAX_NUMBER_OF_DISABLED_STATIC_RULES.
 +    static constexpr size_t maximumDisabledStaticRules = 5000;
 +    bool update = method == "update"_s;
@@ -200902,6 +200994,23 @@ index 0000000000000000000000000000000000000000..fa9b1415d775f5f6503a65f9d1ddad98
 +    controller.addContentRuleList(*rules, m_baseURL);
 +}
 +
++#if USE(SUMMIT)
++void WebExtensionContext::refreshPrivateSplitRules()
++{
++    if (m_privateSplitStore)
++        return;
++    RefPtr peer = splitPeer();
++    if (!peer || !peer->isLoaded())
++        return;
++    // The regular context owns the compiled rule files. Each instance selects
++    // per-tab rules against the tabs and content controllers of its own store.
++    peer->m_nativeDNRRules = m_nativeDNRRules;
++    peer->m_nativeDNRTabRules = m_nativeDNRTabRules;
++    for (Ref controller : peer->userContentControllers())
++        peer->attachNativeDeclarativeNetRequestRules(controller);
++}
++#endif
++
 +void WebExtensionContext::clearNativeDeclarativeNetRequestRules()
 +{
 +    ASSERT(RunLoop::isMain());
@@ -200910,6 +201019,9 @@ index 0000000000000000000000000000000000000000..fa9b1415d775f5f6503a65f9d1ddad98
 +    m_nativeDNRRules = nullptr;
 +    m_nativeDNRTabRules.clear();
 +    m_nativeDNRStaticRuleCount = 0;
++#if USE(SUMMIT)
++    refreshPrivateSplitRules();
++#endif
 +    discardRuleFile(std::exchange(m_nativeDNRRuleFile, { }));
 +    for (auto& file : std::exchange(m_nativeDNRTabRuleFiles, { }))
 +        discardRuleFile(file);
@@ -200935,6 +201047,13 @@ index 0000000000000000000000000000000000000000..fa9b1415d775f5f6503a65f9d1ddad98
 +        completion(false);
 +        return;
 +    }
++#if USE(SUMMIT)
++    if (RefPtr owner = privateSplitOwner()) {
++        owner->refreshPrivateSplitRules();
++        completion(true);
++        return;
++    }
++#endif
 +    RELEASE_ASSERT(++m_nativeDNRLoadGeneration);
 +    auto generation = m_nativeDNRLoadGeneration;
 +    auto loadIdentifier = privilegedIdentifier();
@@ -201015,6 +201134,9 @@ index 0000000000000000000000000000000000000000..fa9b1415d775f5f6503a65f9d1ddad98
 +                m_sessionRegexRulesIDsHaiku = WTF::move(regexIDs->session);
 +                m_dynamicRegexRulesIDsHaiku = WTF::move(regexIDs->dynamic);
 +                m_nativeDNRStaticRuleCount = staticRuleCount;
++#if USE(SUMMIT)
++                refreshPrivateSplitRules();
++#endif
 +                auto oldFile = std::exchange(m_nativeDNRRuleFile, { });
 +                if (oldFile.isEmpty()) { completion(true); return; }
 +                API::ContentRuleListStore::defaultStoreSingleton().removeContentRuleListFile(WTF::move(oldFile),
@@ -201055,6 +201177,9 @@ index 0000000000000000000000000000000000000000..fa9b1415d775f5f6503a65f9d1ddad98
 +                // added after the rules compiled used to send them (#367).
 +                for (Ref controller : userContentControllers())
 +                    addDeclarativeNetRequestRules(controller);
++#if USE(SUMMIT)
++                refreshPrivateSplitRules();
++#endif
 +                discardRuleFile(WTF::move(oldFile));
 +                for (auto& file : oldTabFiles)
 +                    discardRuleFile(file);
@@ -201422,7 +201547,7 @@ index 0000000000000000000000000000000000000000..5d2b29460ec88030ac5cc365da8720df
 +#endif // ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
 diff --git a/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextMenusHaiku.cpp b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextMenusHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..35ef40a094a95b3813936b76424894df8edce752
+index 0000000000000000000000000000000000000000..d04df49e74ff8a121967f9d7a0e7f04e03dba823
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextMenusHaiku.cpp
 @@ -0,0 +1,428 @@
@@ -201667,7 +201792,7 @@ index 0000000000000000000000000000000000000000..35ef40a094a95b3813936b76424894df
 +            continue;
 +        // A private window's page: only the extensions allowed in private browsing.
 +#if USE(SUMMIT) && USE(SUMMIT_EXTENSIONS)
-+        if (!context->canAccessWindow(page.websiteDataStore().sessionID().isEphemeral()))
++        if (!context->canAccessSession(page.websiteDataStore().sessionID()))
 +#else
 +        if (page.websiteDataStore().sessionID().isEphemeral() && !context->hasAccessToPrivateData())
 +#endif
@@ -203887,7 +204012,7 @@ index 0000000000000000000000000000000000000000..3c1d5ccd68996bc5b5c059d20b791bb9
 +#endif // ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
 diff --git a/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextWebRequestBlockingHaiku.cpp b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextWebRequestBlockingHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..d20dcf0d83be395f1968232abb310a49e09afa3f
+index 0000000000000000000000000000000000000000..e3c3dfa40817fa65ed73c5db429254d78daa637b
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextWebRequestBlockingHaiku.cpp
 @@ -0,0 +1,262 @@
@@ -204068,7 +204193,7 @@ index 0000000000000000000000000000000000000000..d20dcf0d83be395f1968232abb310a49
 +        if (!tab) {
 +            RefPtr page = WebProcessProxy::webPage(pageIdentifier);
 +#if USE(SUMMIT)
-+            if (!page || page->isClosed() || !canAccessWindow(page->sessionID().isEphemeral()))
++            if (!page || page->isClosed() || !canAccessSession(page->sessionID()))
 +#else
 +            if (!page || page->isClosed() || (page->sessionID().isEphemeral() && !hasAccessToPrivateData()))
 +#endif
@@ -204155,7 +204280,7 @@ index 0000000000000000000000000000000000000000..d20dcf0d83be395f1968232abb310a49
 +#endif // ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
 diff --git a/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextWebRequestQueryHaiku.cpp b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextWebRequestQueryHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..156e71044934adc309a1f2a74682a4644765f0d6
+index 0000000000000000000000000000000000000000..12b830b08b2897d4e618a7f4561cce094de798eb
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextWebRequestQueryHaiku.cpp
 @@ -0,0 +1,190 @@
@@ -204270,9 +204395,9 @@ index 0000000000000000000000000000000000000000..156e71044934adc309a1f2a74682a464
 +    // The extension must see the request: its host permission and private access.
 +    auto canAccess = [&] {
 +#if USE(SUMMIT)
-+        if (!recent || !canAccessWindow(recent->isPrivate))
++        if (!recent || !canAccessSession(recent->session))
 +#else
-+        if (!recent || (recent->isPrivate && !hasAccessToPrivateData()))
++        if (!recent || (recent->session.isEphemeral() && !hasAccessToPrivateData()))
 +#endif
 +            return false;
 +        RefPtr tab = getTab(recent->page);
@@ -204829,7 +204954,7 @@ index 0000000000000000000000000000000000000000..a1417eb50d7fee4657b90982605b35cb
 +#endif // ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
 diff --git a/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionControllerWebRequestBlockingHaiku.cpp b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionControllerWebRequestBlockingHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..b60d13278e49a0c867d022e88c4f26ea3fdc59b3
+index 0000000000000000000000000000000000000000..72492ee0992d8f122c3bdf75bffec24e02a4bacd
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionControllerWebRequestBlockingHaiku.cpp
 @@ -0,0 +1,653 @@
@@ -205414,7 +205539,7 @@ index 0000000000000000000000000000000000000000..b60d13278e49a0c867d022e88c4f26ea
 +    const WebCore::CertificateInfo* certificateInfo = nullptr;
 +    if (response && response->certificateInfo())
 +        certificateInfo = &*response->certificateInfo();
-+    rememberWebRequestHaiku(loadInfo.resourceLoadID.toUInt64(), request.url(), pageIdentifier, page->sessionID().isEphemeral(), certificateInfo);
++    rememberWebRequestHaiku(loadInfo.resourceLoadID.toUInt64(), request.url(), pageIdentifier, page->sessionID(), certificateInfo);
 +
 +    controller->decideWebRequestHaiku(pageIdentifier, phase, WTF::move(loadInfo), WTF::move(request), WTF::move(response), WTF::move(challenge), WTF::move(completionHandler));
 +}
@@ -205461,11 +205586,11 @@ index 0000000000000000000000000000000000000000..b60d13278e49a0c867d022e88c4f26ea
 +}
 +}
 +
-+void rememberWebRequestHaiku(uint64_t requestIdentifier, const URL& url, WebPageProxyIdentifier page, bool isPrivate, const WebCore::CertificateInfo* certificateInfo)
++void rememberWebRequestHaiku(uint64_t requestIdentifier, const URL& url, WebPageProxyIdentifier page, PAL::SessionID session, const WebCore::CertificateInfo* certificateInfo)
 +{
 +    static constexpr size_t maximumRecentRequests = 2048;
 +    auto& recent = recentWebRequests();
-+    auto result = recent.requests.add(requestIdentifier, RecentWebRequestHaiku { url, page, isPrivate, std::nullopt });
++    auto result = recent.requests.add(requestIdentifier, RecentWebRequestHaiku { url, page, session, std::nullopt });
 +    if (result.isNewEntry) {
 +        recent.order.append(requestIdentifier);
 +        while (recent.order.size() > maximumRecentRequests)
@@ -213339,16 +213464,17 @@ index 0000000000000000000000000000000000000000..45f828de36026fec025cbf9d56769ee1
 +#endif // ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
 diff --git a/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionWebRequestDetailsHaiku.h b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionWebRequestDetailsHaiku.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..94f5b58139af202561b3cce9c18a7e3b1afc7f1b
+index 0000000000000000000000000000000000000000..d898bc2e2e4c36872054db56b098f3b2f99dccd6
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionWebRequestDetailsHaiku.h
-@@ -0,0 +1,34 @@
+@@ -0,0 +1,35 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +#pragma once
 +#if ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
 +
 +#include "WebPageProxyIdentifier.h"
 +#include <WebCore/CertificateInfo.h>
++#include <pal/SessionID.h>
 +#include <wtf/URL.h>
 +
 +namespace WebKit {
@@ -213368,10 +213494,10 @@ index 0000000000000000000000000000000000000000..94f5b58139af202561b3cce9c18a7e3b
 +struct RecentWebRequestHaiku {
 +    URL url;
 +    WebPageProxyIdentifier page;
-+    bool isPrivate { false };
++    PAL::SessionID session;
 +    std::optional<WebCore::CertificateInfo> certificateInfo;
 +};
-+void rememberWebRequestHaiku(uint64_t requestIdentifier, const URL&, WebPageProxyIdentifier, bool isPrivate, const WebCore::CertificateInfo*);
++void rememberWebRequestHaiku(uint64_t requestIdentifier, const URL&, WebPageProxyIdentifier, PAL::SessionID, const WebCore::CertificateInfo*);
 +const RecentWebRequestHaiku* recentWebRequestHaiku(uint64_t requestIdentifier);
 +
 +} // namespace WebKit
