@@ -1,12 +1,15 @@
 let track;
+let video;
 let context;
 let analyser;
 let source;
 
-async function start(token) {
-    const options = { video: false, audio: { mandatory: { chromeMediaSource: 'tab', chromeMediaSourceId: token } } };
+async function start(token, includeVideo) {
+    const selection = { mandatory: { chromeMediaSource: 'tab', chromeMediaSourceId: token } };
+    const options = { video: includeVideo ? selection : false, audio: selection };
     const stream = await navigator.mediaDevices.getUserMedia(options);
     track = stream.getAudioTracks()[0];
+    video = stream.getVideoTracks()[0];
     context = new AudioContext();
     await context.resume();
     analyser = context.createAnalyser();
@@ -25,13 +28,18 @@ async function start(token) {
     } catch {
         reuseDenied = true;
     }
-    return { tracks: stream.getAudioTracks().length, reuseDenied };
+    return { tracks: stream.getAudioTracks().length, videoTracks: stream.getVideoTracks().length, reuseDenied };
 }
 
 chrome.runtime.onMessage.addListener((message, sender, reply) => {
     if (message.start) {
-        start(message.start).then(reply, error => reply({ error: String(error) }));
+        start(message.start, message.includeVideo).then(reply, error => reply({ error: String(error) }));
         return true;
+    }
+    if (message.stopVideo && video) {
+        video.stop();
+        reply({ audio: track.readyState, video: video.readyState });
+        return;
     }
     if (message.state)
         reply(track?.readyState || 'none');
