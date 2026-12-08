@@ -172,7 +172,7 @@ record says more):
   after another window completely covered it. Hiding the selected window
   made the capture unavailable. Older systems omit the window choice.
   [air/OS window-content API](https://github.com/airos-works/haiku/commit/5da6c97a3b)
-- Live tab capture remains unavailable. For a still image, use
+- For a still image of a tab, use
   `captureVisibleTab` or Firefox’s `captureTab`. For a page archive, use
   `pageCapture.saveAsMHTML`. An unavailable stream ID causes
   `getUserMedia()` to reject the request before opening a device picker.
@@ -338,6 +338,13 @@ container on GNOME and KDE (#398). Beyond air/OS's limits:
   its source on the next call.
 
 ## Android
+
+On the Android emulator an MV3 extension obtained a tab video stream after
+the user selected its toolbar action. Its offscreen document redeemed the
+stream ID once. The first frame matched the red loopback page, then the same
+track showed green after navigation. Closing the selected tab ended the
+track and cleared `tabCapture.getCapturedTabs()`. A request made before the
+user invoked the extension was denied.
 
 Same engine; the answers are in
 `android/app/src/main/java/works/airos/summit/extensions/Extensions.kt`
