@@ -366,7 +366,14 @@ container on GNOME and KDE (#398). Beyond air/OS's limits:
 
 ## Android
 
-The Android system screen picker for extension `desktopCapture` is pending.
+The Android `desktopCapture` picker requests the screen when the extension
+includes `"screen"`. The system consent dialog and a foreground sharing
+notification identify the live projection. The stream is video-only.
+A window-only request returns no selection. On the Android 16 emulator,
+declining the system prompt produced no frames. After approval, all 400
+sampled pixels followed the test activity from red to blue. Stopping
+sharing or locking the emulator ended access to its frames. These checks
+exercised the Android service. Browser-level verification is pending.
 
 On the Android emulator an MV3 extension obtained a tab video stream after
 the user selected its toolbar action. Its offscreen document redeemed the
