@@ -39,7 +39,7 @@ restored, tab and window values were set, read and removed, `onChanged`
 fired for the close and the restore, and missing sessions and tabs were
 refused.
 
-In x86_64 air/OS, Android, GNOME and KDE, an extension closed a tab,
+On air/OS x86_64 and arm64, Android, GNOME and KDE, an extension closed a tab,
 retained its session ID across an application restart, and restored the
 original URL. The restored entry disappeared from `getRecentlyClosed()`.
 On each shell, `tabs.get(restored.tab.id)` returned the reopened tab, with
