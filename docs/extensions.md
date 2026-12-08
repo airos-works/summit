@@ -200,9 +200,11 @@ record says more):
   `browser_style` uses the system fonts and colours.
 - **Push.** An installed extension with the approved `notifications` permission
   can use `registration.showNotification()`. On air/OS it can also subscribe
-  with `userVisibleOnly: true`. On the X399, the first message after the
-  worker went idle woke a new worker and displayed its notification. The
-  same subscription received a message after Summit restarted. Disabling
+  with `userVisibleOnly: true`. On the X399 and in ARM64 QEMU, the first
+  message after the worker went idle woke a new worker and displayed its
+  notification. ARM64 builds enable WebSockets in the bundled libcurl so the
+  browser can connect to its push service. On both architectures, the same
+  subscription received a message after Summit restarted. Disabling
   the extension stopped further notifications.
   A site notification block takes precedence over the manifest grant.
 - **declarativeNetRequest:** every action and condition; `regexFilter` has no
