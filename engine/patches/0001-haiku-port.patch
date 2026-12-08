@@ -162970,6 +162970,33 @@ index 0000000000000000000000000000000000000000..23ef0de7f5c5892922479a85b153ca94
 +
 +#endif /* WKView_h */
 +
+diff --git a/Source/WebKit/UIProcess/API/glib/APIContentRuleListStoreGLib.cpp b/Source/WebKit/UIProcess/API/glib/APIContentRuleListStoreGLib.cpp
+index e78fae27ce9e85c80768b0adf0a2cbd0aa7bf8bd..e26b82ef9b3efcac7fdc5d74e7a49a9b67713744 100644
+--- a/Source/WebKit/UIProcess/API/glib/APIContentRuleListStoreGLib.cpp
++++ b/Source/WebKit/UIProcess/API/glib/APIContentRuleListStoreGLib.cpp
+@@ -26,13 +26,22 @@
+ #include "config.h"
+ #include "APIContentRuleListStore.h"
+ 
++#if USE(SUMMIT) && ENABLE(CONTENT_EXTENSIONS)
++#include "WebsiteDataStore.h"
++#include <wtf/FileSystem.h>
++#endif
++
+ namespace API {
+ 
+ #if ENABLE(CONTENT_EXTENSIONS)
+ WTF::String ContentRuleListStore::defaultStorePath()
+ {
++#if USE(SUMMIT)
++    return FileSystem::pathByAppendingComponent(WebKit::WebsiteDataStore::defaultBaseCacheDirectory(), "ContentRuleLists"_s);
++#else
+     ASSERT_NOT_REACHED();
+     return { };
++#endif
+ }
+ #endif
+ 
 diff --git a/Source/WebKit/UIProcess/API/glib/WebKitNavigationClient.cpp b/Source/WebKit/UIProcess/API/glib/WebKitNavigationClient.cpp
 index 35975d90dc3962ed5354a1f4d8bf8f7154365313..0ae820fd9397ff47af99544d0542e4eb07df23c6 100644
 --- a/Source/WebKit/UIProcess/API/glib/WebKitNavigationClient.cpp
