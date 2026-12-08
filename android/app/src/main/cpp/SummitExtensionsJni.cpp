@@ -33,6 +33,7 @@
 using nlohmann::json;
 
 // The profile (SummitCoreJni.cpp), for the proxy Settings chose.
+void RegisterScreenProjection(JNIEnv*);
 extern summit::Profile gProfile;
 extern std::mutex gLock;
 
@@ -199,6 +200,7 @@ SUMMIT_EXT_JNI(jboolean, initialize)(JNIEnv* env, jclass type, jlong session, js
         return false;
     auto storageDirectory = ToString(env, storage);
     e.initialize(reinterpret_cast<void*>(session), storageDirectory.c_str(), onEngineEvent, nullptr);
+    RegisterScreenProjection(env);
     return true;
 }
 

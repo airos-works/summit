@@ -154,8 +154,7 @@ ExtensionCatalog::ExtensionCatalog(fs::path root)
 
 void InstalledExtension::ReadPrivateBrowsingMode(const fs::path& packagePath)
 {
-    const auto mode = ExtensionManifestString(packagePath, "incognito");
-    restrictPrivateBrowsing = mode == "not_allowed" || mode == "split";
+    restrictPrivateBrowsing = ExtensionExcludesPrivateBrowsing(packagePath, identifier).value_or(restrictPrivateBrowsing.value_or(false));
     if (*restrictPrivateBrowsing)
         allowPrivateBrowsing = false;
 }
@@ -229,12 +228,19 @@ bool ExtensionCatalog::Load(std::vector<InstalledExtension>& result, std::string
             entry.blockReason = item.value("block_reason", "");
             entry.blockOverridden = item.value("block_overridden", false);
             validate(entry);
-            if (item.contains("restrict_private_browsing")) {
-                entry.restrictPrivateBrowsing = item.at("restrict_private_browsing").get<bool>();
+            if (item.contains("excludes_private_browsing")) {
+                entry.restrictPrivateBrowsing = item.at("excludes_private_browsing").get<bool>();
                 if (*entry.restrictPrivateBrowsing)
                     entry.allowPrivateBrowsing = false;
-            } else
+            } else {
+                // Older catalogs excluded all split backgrounds. Keep their grant off
+                // while checking whether this installation now supports private access.
+                if (item.value("restrict_private_browsing", false)) {
+                    entry.restrictPrivateBrowsing = true;
+                    entry.allowPrivateBrowsing = false;
+                }
                 entry.ReadPrivateBrowsingMode(PackagePath(entry));
+            }
             if (!identities.insert(entry.identifier).second || !packages.insert(entry.package).second
                 || !orders.insert(entry.installationOrder).second)
                 throw std::runtime_error("Duplicate extension catalog entry");
@@ -277,7 +283,7 @@ bool ExtensionCatalog::Save(const std::vector<InstalledExtension>& entries, std:
                 {"permissions", entry.permissions}, {"origins", entry.origins}, {"uninstall_url", entry.uninstallURL}, {"unpacked", entry.unpacked},
                 {"block_reason", entry.blockReason}, {"block_overridden", entry.blockOverridden}});
             if (entry.declaresStartupPage.has_value()) items.back()["declares_startup_page"] = *entry.declaresStartupPage;
-            if (entry.restrictPrivateBrowsing.has_value()) items.back()["restrict_private_browsing"] = *entry.restrictPrivateBrowsing;
+            if (entry.restrictPrivateBrowsing.has_value()) items.back()["excludes_private_browsing"] = *entry.restrictPrivateBrowsing;
         }
         auto data = json{{"format", 1}, {"extensions", std::move(items)}}.dump(2);
         if (data.size() > catalogLimit) throw std::runtime_error("Extension catalog is too large");

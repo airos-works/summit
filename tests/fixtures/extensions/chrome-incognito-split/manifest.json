@@ -3,7 +3,9 @@
   "name": "Chrome split private-window fixture",
   "version": "1",
   "incognito": "split",
+  "action": { "default_popup": "page.html" },
   "options_ui": { "page": "page.html", "open_in_tab": true },
-  "permissions": ["storage", "tabs"],
+  "permissions": ["cookies", "storage", "tabs"],
+  "host_permissions": ["http://127.0.0.1/*"],
   "background": { "service_worker": "worker.js" }
 }

@@ -645,16 +645,25 @@ std::optional<SearchEngine> ReadExtensionSearchProvider(const fs::path& package,
     return manifest ? ParseExtensionOverrides(*manifest, baseURL, identifier).searchProvider : std::nullopt;
 }
 
-std::string ExtensionManifestString(const fs::path& package, const std::string& key)
+std::optional<bool> ExtensionExcludesPrivateBrowsing(const fs::path& package, const std::string& identifier)
 {
     const auto text = ReadExtensionPackageFile(package, "manifest.json", 1024 * 1024);
-    if (!text) return {};
-    std::string source = *text;
-    if (source.compare(0, 3, "\xEF\xBB\xBF") == 0) source.erase(0, 3);
-    const auto manifest = nlohmann::json::parse(source, nullptr, false, true);
-    if (!manifest.is_object()) return {};
-    const auto value = manifest.find(key);
-    return value != manifest.end() && value->is_string() ? value->get<std::string>() : std::string();
+    if (!text) return std::nullopt;
+    const auto manifest = nlohmann::json::parse(*text, nullptr, false, true);
+    if (!manifest.is_object()) return std::nullopt;
+    const auto mode = manifest.find("incognito");
+    if (mode == manifest.end() || !mode->is_string()) return false;
+    if (*mode != "split") return *mode == "not_allowed";
+    if (identifier.size() == 32 && std::all_of(identifier.begin(), identifier.end(), [](char c) { return c >= 'a' && c <= 'p'; }))
+        return false;
+    if (identifier.find('@') != std::string::npos || (!identifier.empty() && identifier.front() == '{' && identifier.back() == '}'))
+        return true;
+    for (const auto* key : { "browser_specific_settings", "applications" }) {
+        const auto settings = manifest.find(key);
+        if (settings != manifest.end() && settings->is_object() && settings->contains("gecko") && settings->at("gecko").is_object())
+            return true;
+    }
+    return false;
 }
 
 std::string ExtensionIconData(const fs::path& package, int size)

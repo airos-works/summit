@@ -1,6 +1,17 @@
 (async () => {
     const packageURL = file => browser.runtime.getURL(file);
     const fields = document.documentElement.dataset;
+    const relativePath = './fixture';
+    for (const [name, operation] of [
+        ['relativeRequest', () => new Request(relativePath).url],
+        ['relativeFetch', async () => (await fetch(relativePath)).url],
+        ['relativeXHR', () => new XMLHttpRequest().open('GET', relativePath)],
+    ]) {
+        try { await operation(); fields[name] = 'accepted'; }
+        catch (error) { fields[name] = error.name; }
+    }
+    fields.pageRelativeURL = (await content.fetch(relativePath)).url;
+
     fields.privateText = await (await fetch(packageURL('sample.txt'))).text();
     fields.privateModule = (await import(packageURL('sample.mjs'))).message;
     fields.publicText = await (await fetch(packageURL('public.txt'))).text();

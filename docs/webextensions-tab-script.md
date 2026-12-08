@@ -49,6 +49,13 @@ These files could stay private to the package. Under MV3, these operations
 required a matching `web_accessible_resources` entry. Public files worked
 in both versions.
 
+Firefox MV2 content scripts need absolute addresses for `new Request()`,
+`fetch()` and `XMLHttpRequest.open()`. The loopback fixture's relative
+`./fixture` address produced `TypeError` for Request and fetch and
+`SyntaxError` for XMLHttpRequest in Firefox 161. MV3 resolved the address
+against the page URL. An MV2 script can explicitly resolve a page address with
+`new URL(path, document.baseURI)` or use the page's networking functions.
+
 Firefox MV2 also supplies a `content` object with `fetch`, `XMLHttpRequest`
 and `WebSocket`. Its `fetch` uses the page’s permissions. In the same test
 it could read the public text file and rejected the private file. Firefox
@@ -60,6 +67,20 @@ uses `/fixture` and writes its results to the root element’s dataset. Its
 The `privateXHR` and `privateSyncXHR` fields match `privateText`, and
 `pagePublicXHR` contains the public file read with the page’s constructor.
 The `pagePrivate` field records the error from the page-mode fetch.
+
+## Host access in Firefox MV2 content scripts
+
+Summit on air/OS x86_64 and ARM64, Android, GNOME and KDE matched Firefox 161.0.1 in all
+20 request cases with access to the destination granted and all 20 with
+access denied. The `content-script-host-grants` fixture uses two loopback
+origins to check request credentials, redirects, packaged files, and
+synchronous and asynchronous XMLHttpRequest. In both runs a manual
+redirect returned an `opaqueredirect` response with status zero and an
+empty body. With the destination grant denied, synchronous XMLHttpRequest
+threw `NetworkError` and its error handler never ran.
+
+A separate run withdrew site access while a request was in flight. The
+extension’s fetch rejected with `TypeError` when the response arrived.
 
 ## Native verification
 

@@ -42,7 +42,7 @@ struct InstalledExtension {
     bool blockOverridden = false;
     // Startup hint only. The browser takes the URL from the verified, loaded package.
     std::optional<bool> declaresStartupPage;
-    // True when the manifest excludes a background shared with normal windows.
+    // True when the package excludes private windows.
     std::optional<bool> restrictPrivateBrowsing;
     void ReadPrivateBrowsingMode(const std::filesystem::path& packagePath);
 };

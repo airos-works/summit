@@ -87,7 +87,7 @@ public:
     };
     // An action's popup: the page the engine asked for, which an interface shows.
     struct Popup {
-        std::string extension, title;
+        std::string extension, context, title;
         WebKitWebView* view = nullptr; // owned
         Window* window = nullptr;
     };
@@ -184,7 +184,7 @@ public:
     void sessionsChanged();
     // A download of a normal window's page ("started", "progress",
     // "finished"), for chrome.downloads. id is the Downloads item's.
-    void pageDownload(const char* event, uint64_t id, const summit::DownloadRecord&);
+    void pageDownload(const char* event, uint64_t id, const summit::DownloadRecord&, bool isPrivate);
     // Whether an extension asked the browser to hide its own downloads UI
     // (downloads.setUiOptions): the panel does not open for new downloads.
     bool downloadUIHidden() const;

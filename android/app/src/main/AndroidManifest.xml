@@ -11,6 +11,8 @@
   <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
   <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
   <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
   <!-- The lock of private tabs (#479): the device's biometrics or screen lock. -->
   <uses-permission android:name="android.permission.USE_BIOMETRIC" />
   <uses-feature android:name="android.hardware.camera" android:required="false" />
@@ -91,5 +93,7 @@
         <data android:mimeType="text/plain" />
       </intent-filter>
     </activity>
+    <service android:name=".extensions.ScreenProjectionService" android:exported="false"
+        android:foregroundServiceType="mediaProjection" />
   </application>
 </manifest>

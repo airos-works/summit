@@ -58,6 +58,10 @@ port. How the engine side is built is in
 - Firefox extension messages preserve dates, maps, typed arrays and cycles across
   processes. Chrome packages use JSON by default and can opt into structured
   clones with `"message_serialization": "structured_clone"`. Native hosts use JSON.
+  On ARM64, the Firefox and opted-in Chrome fixtures round-tripped a cyclic
+  object containing a date, map and typed array through both a tab message
+  and a port. The default Chrome fixture rejected the cycle and serialized
+  the date as a string.
 - The `chrome` and `browser` objects are both there; `browser` returns
   promises, `chrome` takes callbacks or returns promises.
 
@@ -161,9 +165,29 @@ sections.
 Everything in the table works on air/OS, with these limits (each issue's
 record says more):
 
-- **Capture:** `tabCapture` and `desktopCapture` refuse ("Capturing a tab is not
-  supported in Summit yet"); `captureVisibleTab`, Firefox's `captureTab` and
-  `pageCapture.saveAsMHTML` work.
+- **Capture.** An extension with the `desktopCapture` permission can ask the
+  user to choose a screen or window with `chooseDesktopMedia()`. Its callback
+  receives a stream ID that expires after ten seconds and can be used once
+  with `getUserMedia()`. If the extension names a target tab, only the
+  document selected in that tab can use the ID. Canceling a pending request
+  by its numeric ID suppresses its callback.
+- Window sharing requires the air/OS window-content API. In the x86_64 QEMU
+  test, all 16,384 pixels came from the selected window, both before and
+  after another window completely covered it. Hiding the selected window
+  made the capture unavailable. Older systems omit the window choice.
+  [air/OS window-content API](https://github.com/airos-works/haiku/commit/5da6c97a3b)
+- In x86_64 and ARM64 air/OS QEMU, a Manifest V2 background page captured its selected tab
+  with both `tabCapture.capture()` and `getMediaStreamId()`. Both streams
+  showed the tab’s exact red and green pixels across navigation and ended
+  when the tab closed. A Manifest V3 offscreen document captured both a
+  Web Audio oscillator and an HTML audio element in the selected tab.
+  Changing their frequencies changed the recorded tones. Audio from a
+  second tab stayed at least 15 dB below the selected tones. Stopping the
+  video track of a combined stream left its audio live.
+- For a still image of a tab, use
+  `captureVisibleTab` or Firefox’s `captureTab`. For a page archive, use
+  `pageCapture.saveAsMHTML`. An unavailable stream ID causes
+  `getUserMedia()` to reject the request before opening a device picker.
 - **Never-firing events and stubs:** `notifications.onPermissionLevelChanged`
   and `onShowSettings`, `bookmarks.onChildrenReordered`,
   `identity.onSignInChanged`, the `system.storage` attach/detach events and
@@ -241,12 +265,36 @@ record says more):
   The install prompt names the page, and an update that adds or changes it needs
   approval. Opening a link directly keeps the usual link-opening behavior.
   Disabling all startup-page extensions restores the usual startup behavior.
-- **Private browsing.** A package declaring `"incognito": "split"` runs in
-  normal windows. Summit keeps it out of private windows while separate
-  extension backgrounds are unavailable. An update from `spanning` to
-  `split` clears the previous private-window grant. Firefox uses the same
-  fallback. Firefox packages read `not_allowed` from `runtime.getManifest()` for
-  a split request and `spanning` when the key is omitted. In Chrome for Testing
+- **Private browsing.** A Chrome package declaring `"incognito": "split"`
+  starts in regular windows. With **Allow in private tabs** turned on, it
+  gets a separate background in the private session. On Android, GNOME and
+  KDE, each background saw only its own tabs, windows and cookie store. The
+  package pages kept separate DOM storage. On some fresh Android installs, the regular
+  page listed no service worker registration even after its worker replied.
+  Writes to `chrome.storage.local`, `sync` and `session` were visible in both
+  instances. On Android, turning off private access closed the private package tab and
+  the regular worker continued running. On all three, a private extension page
+  could search both regular and private downloads. The regular page saw only
+  regular downloads. On Android, closing the last private tab cleared the private download
+  history. After private access was granted again, the new private worker
+  saw the regular download. Only that download was in the saved history.
+  Opening the toolbar popup in each window reached that window’s worker and
+  DOM storage. The regular popup still opened after private access was withdrawn.
+  Both instances saw session and dynamic request rules added by either worker.
+  After private access was withdrawn, the regular rule still blocked its test
+  request. Each instance’s match history listed only its own tab.
+  The GNOME and KDE tests also verified that a rule added in a private window
+  blocked the requested image there. In x86_64 and ARM64 air/OS QEMU, the regular
+  worker saw the default cookie store and four named containers. The
+  private worker saw only its private store. Both saw changes to local,
+  sync and session storage. The private worker could read the regular
+  worker’s request rules. Each worker blocked an image in its own tab
+  and saw only its own tabs in its match history. After private access
+  was withdrawn, the regular worker retained the shared rules and storage
+  values and could see only its regular download. Local Network Access
+  refused the private package page’s HTTP fetch to the loopback test server.
+  Firefox packages read `not_allowed` from `runtime.getManifest()` for a
+  split request and `spanning` when the key is omitted. In Chrome for Testing
   149, the regular and private split backgrounds each saw only their own
   windows. The package pages had separate DOM local storage. Both backgrounds
   shared `chrome.storage.local`, `sync` and `session` values. Both also
@@ -307,6 +355,24 @@ Same engine, same catalog; the browser's answers are in
 `linux/common/Extensions.cpp` ([linux.md](linux.md#extensions)). Tested in a
 container on GNOME and KDE (#398). Beyond air/OS's limits:
 
+- On Linux, the XDG ScreenCast portal selects the screen or window. Extensions
+  receive a video-only stream. The portal session closes when an unused grant
+  expires, private access is revoked for a private grant, or the last track
+  ends. In GNOME and KDE, the browser received distinct streams from an
+  isolated test portal over PipeWire. All 3,072 pixels matched the selected
+  window or screen, with either a stream serial or a node ID. Stopping the
+  window at the portal ended its original track and its clone. The separately
+  shared screen stayed live.
+- Both Linux browsers also used Ubuntu’s XDG desktop portal and its wlroots
+  backend to share a 640 × 480 virtual Sway monitor. Declining returned an
+  empty ID. After approval, all 768 sampled pixels changed from red to blue
+  as the monitor updated. The receiver could use the ID once, and stopping
+  the original track left its clone live.
+- On GNOME and KDE, tab capture delivered both a Web Audio oscillator and an
+  HTML audio element from the selected tab. Both tones changed with playback,
+  and a third tone playing in another tab stayed below the test threshold.
+  Stopping the video track left audio playing. Closing the selected tab
+  ended capture and cleared its entry in `tabCapture.getCapturedTabs()`.
 - **Answered:** native messaging (Chrome's, Chromium's and Mozilla's host
   folders), private windows, pinning, moving tabs between windows, `sessions`,
   `browsingData` (no passwords), page downloads in `chrome.downloads` and
@@ -334,6 +400,31 @@ container on GNOME and KDE (#398). Beyond air/OS's limits:
   its source on the next call.
 
 ## Android
+
+The Android `desktopCapture` picker requests the screen when the extension
+includes `"screen"`. The system consent dialog and a foreground sharing
+notification identify the live projection. The stream is video-only.
+A window-only request returns no selection. On Android 16, a test extension
+declined the system picker and received an empty stream ID. After approval,
+it redeemed an ID once with `getUserMedia()`. All 400 sampled pixels changed
+from red to blue with the shared activity. A cloned video track stayed live
+after the original stopped, and stopping the clone ended capture. Locking
+the emulator also stopped frame delivery in the Android service test.
+
+On the Android emulator an MV3 extension obtained a tab video stream after
+the user selected its toolbar action. Its offscreen document redeemed the
+stream ID once. The first frame matched the red loopback page, then the same
+track showed green after navigation. Closing the selected tab ended the
+track and cleared `tabCapture.getCapturedTabs()`. A request made before the
+user invoked the extension was denied.
+
+The Android audio test captured a Web Audio oscillator and an HTML audio
+element from the selected tab. The offscreen receiver measured 440 and
+660 Hz, then 550 and 770 Hz after both sources changed. The 1320 Hz tone
+playing in another tab stayed at least 15 dB below the selected tones.
+In a second run the receiver requested audio and video together. Stopping
+the video left the audio live through both tone changes. Closing the source
+tab ended the audio track and cleared the active capture list in both runs.
 
 Same engine; the answers are in
 `android/app/src/main/java/works/airos/summit/extensions/Extensions.kt`

@@ -13,6 +13,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
+import works.airos.summit.extensions.ScreenProjection
 import works.airos.summit.browser.Browser
 
 class MainActivity : ComponentActivity() {
@@ -96,6 +97,7 @@ class MainActivity : ComponentActivity() {
     enableEdgeToEdge()
     browser = Browser.get(this)
     browser.attach(this)
+    ScreenProjection.attach(this)
     browser.filePicker = Browser.FilePicker { mimeTypes, multiple, done ->
       filesDone?.invoke(null)
       filesDone = done
@@ -177,11 +179,18 @@ class MainActivity : ComponentActivity() {
     handleIntent(intent)
   }
 
+  @Deprecated("Android activity result")
+  override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+    if (ScreenProjection.onConsent(this, requestCode, resultCode, data)) return
+    super.onActivityResult(requestCode, resultCode, data)
+  }
+
   override fun onDestroy() {
     ProcessLifecycleOwner.get().lifecycle.removeObserver(appLifecycle)
     browser.saveSession()
     browser.systemPermissions = null
     browser.filePicker = null
+    ScreenProjection.detach(this)
     browser.detach(this)
     super.onDestroy()
   }
