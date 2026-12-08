@@ -180404,10 +180404,10 @@ index 63495b4c6e0c9ca40a657c98af65b7bd4be8657e..6c89506d500bd69a662f20f832f5f63a
      [Validator=isLoadedAndPrivilegedMessage] WindowsCreate(WebKit::WebExtensionWindowParameters creationParameters) -> (std::expected<std::optional<WebKit::WebExtensionWindowParameters>, WebKit::WebExtensionError> result)
 diff --git a/Source/WebKit/UIProcess/Extensions/WebExtensionContextDesktopCapture.cpp b/Source/WebKit/UIProcess/Extensions/WebExtensionContextDesktopCapture.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..b8e9e583c682ede9489ff21268fd863595aaaf6b
+index 0000000000000000000000000000000000000000..7326f57742c059b8ff348ddfab44ea993f1766e6
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/Extensions/WebExtensionContextDesktopCapture.cpp
-@@ -0,0 +1,506 @@
+@@ -0,0 +1,507 @@
 +/* Copyright (C) 2026 Summit contributors. SPDX-License-Identifier: BSD-2-Clause */
 +#include "config.h"
 +
@@ -180469,7 +180469,8 @@ index 0000000000000000000000000000000000000000..b8e9e583c682ede9489ff21268fd8635
 +    }
 +    RefPtr window = frontmostWindow();
 +    RefPtr tab = window ? window->activeTab() : nullptr;
-+    DesktopCaptureConsumer consumer { extensionController()->configuration().defaultWebsiteDataStore().sessionID(), std::nullopt, { }, WebCore::SecurityOriginData::fromURL(baseURL()) };
++    auto session = m_privateSplitStore ? m_privateSplitStore->sessionID() : extensionController()->configuration().defaultWebsiteDataStore().sessionID();
++    DesktopCaptureConsumer consumer { session, std::nullopt, { }, WebCore::SecurityOriginData::fromURL(baseURL()) };
 +    String requester = consumer.origin.toString();
 +    if (details->getValue("targetTabId"_s)) {
 +        auto number = details->getDouble("targetTabId"_s);
@@ -180490,7 +180491,7 @@ index 0000000000000000000000000000000000000000..b8e9e583c682ede9489ff21268fd8635
 +        requester = makeString(requester, " (for "_s, consumer.origin.toString(), ')');
 +    }
 +    RefPtr anchor = tab ? tab->nativePage() : nullptr;
-+    if (!anchor || anchor->isClosed() || (!screens && !windows) || (anchor->sessionID().isEphemeral() && !hasAccessToPrivateData())) {
++    if (!anchor || anchor->isClosed() || (!screens && !windows) || !canAccessSession(anchor->sessionID())) {
 +        completion(toWebExtensionError("desktopCapture.chooseDesktopMedia()"_s, nullString(), "no matching picker is available"_s));
 +        return;
 +    }
