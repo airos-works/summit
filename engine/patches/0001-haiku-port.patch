@@ -105157,6 +105157,66 @@ index 0000000000000000000000000000000000000000..94352488462a835bec0f1c5d6da4cbda
 +} // namespace WebCore
 +
 +#endif
+diff --git a/Source/WebCore/platform/mediastream/gstreamer/DesktopPortal.cpp b/Source/WebCore/platform/mediastream/gstreamer/DesktopPortal.cpp
+index 9172f3f874631b203da64aced47eb472e4c780ce..f21d13be39911217dfa03b8a5540aab9b6533529 100644
+--- a/Source/WebCore/platform/mediastream/gstreamer/DesktopPortal.cpp
++++ b/Source/WebCore/platform/mediastream/gstreamer/DesktopPortal.cpp
+@@ -211,6 +211,22 @@ std::optional<int> DesktopPortalCamera::openCameraPipewireRemote()
+     return fd;
+ }
+ 
++#if USE(SUMMIT)
++GRefPtr<GVariant> DesktopPortalScreenCast::waitForResponseResults(UTF8CStringView objectPath)
++{
++    GRefPtr<GVariant> results;
++    waitResponseSignal(objectPath, [&](GVariant* response) {
++        if (!response || !g_variant_is_of_type(response, G_VARIANT_TYPE("(ua{sv})")))
++            return;
++        uint32_t status;
++        g_variant_get_child(response, 0, "u", &status);
++        if (!status)
++            results = adoptGRef(g_variant_get_child_value(response, 1));
++    });
++    return results;
++}
++#endif
++
+ std::optional<DesktopPortalScreenCast::ScreencastSession> DesktopPortalScreenCast::createScreencastSession()
+ {
+     auto token = makeString("WebKit"_s, weakRandomNumber<uint32_t>());
+@@ -231,10 +247,18 @@ std::optional<DesktopPortalScreenCast::ScreencastSession> DesktopPortalScreenCas
+     GUniqueOutPtr<char> objectPathChars;
+     g_variant_get(result.get(), "(o)", &objectPathChars.outPtr());
+     auto objectPath = GMallocString::unsafeAdoptFromUTF8(WTF::move(objectPathChars));
++#if USE(SUMMIT)
++    auto results = waitForResponseResults(toUTF8CStringView(objectPath));
++    const char* path;
++    if (!results || !g_variant_lookup(results.get(), "session_handle", "&s", &path) || !g_variant_is_object_path(path))
++        return std::nullopt;
++    auto sessionPath = String::fromUTF8(path);
++#else
+     waitResponseSignal(toUTF8CStringView(objectPath));
+ 
+     auto sessionPath = makeStringByReplacingAll(objectPath.span(), "/request/"_s, "/session/"_s);
+     sessionPath = makeStringByReplacingAll(sessionPath, token, sessionToken);
++#endif
+     return { ScreencastSession { WTF::move(sessionPath), m_proxy } };
+ }
+ 
+diff --git a/Source/WebCore/platform/mediastream/gstreamer/DesktopPortal.h b/Source/WebCore/platform/mediastream/gstreamer/DesktopPortal.h
+index 6f966203a0b64f1dc3a391624370dcfebbd394c5..5e324a8af570fcbe4c7b5c15e8285ebcd7ddb494 100644
+--- a/Source/WebCore/platform/mediastream/gstreamer/DesktopPortal.h
++++ b/Source/WebCore/platform/mediastream/gstreamer/DesktopPortal.h
+@@ -90,6 +90,9 @@ public:
+         const GRefPtr<GDBusProxy>& m_proxy;
+     };
+ 
++#if USE(SUMMIT)
++    GRefPtr<GVariant> waitForResponseResults(UTF8CStringView objectPath);
++#endif
+     std::optional<ScreencastSession> createScreencastSession();
+     void closeSession(const String& path);
+ 
 diff --git a/Source/WebCore/platform/mediastream/gstreamer/GStreamerAudioCaptureSource.cpp b/Source/WebCore/platform/mediastream/gstreamer/GStreamerAudioCaptureSource.cpp
 index fc787d199707746b285a57b334c577ce72fe3e16..27e53c90a39424360c187556280000f6642ae233 100644
 --- a/Source/WebCore/platform/mediastream/gstreamer/GStreamerAudioCaptureSource.cpp
@@ -105222,6 +105282,56 @@ index 6338ddb506596848b3115f2215800003e432cd8b..659f1956980714f771244d43c9e3ee57
  
      using SinkAudioDataCallback = Function<void(GRefPtr<GstSample>&&, WTF::MediaTime&&)>;
      void setSinkAudioCallback(SinkAudioDataCallback&&);
+diff --git a/Source/WebCore/platform/mediastream/gstreamer/GStreamerDisplayCaptureDeviceManager.cpp b/Source/WebCore/platform/mediastream/gstreamer/GStreamerDisplayCaptureDeviceManager.cpp
+index cb0faac6841dbb16dcbcd00587e08febc34c49c7..166680bcedf5b4562de78c929f6d7ba986ebfb86 100644
+--- a/Source/WebCore/platform/mediastream/gstreamer/GStreamerDisplayCaptureDeviceManager.cpp
++++ b/Source/WebCore/platform/mediastream/gstreamer/GStreamerDisplayCaptureDeviceManager.cpp
+@@ -26,6 +26,9 @@
+ 
+ #include "GStreamerVideoCaptureSource.h"
+ #include "PipeWireCaptureDevice.h"
++#if USE(SUMMIT)
++#include <wtf/Scope.h>
++#endif
+ #include <wtf/UUID.h>
+ #include <wtf/glib/GMallocString.h>
+ #include <wtf/glib/GUniquePtr.h>
+@@ -75,6 +78,12 @@ CaptureSourceOrError GStreamerDisplayCaptureDeviceManager::createDisplayCaptureS
+     if (!session)
+         return CaptureSourceOrError({ { }, MediaAccessDenialReason::PermissionDenied });
+ 
++#if USE(SUMMIT)
++    auto closeUnclaimedSession = makeScopeExit([&] {
++        m_portal->closeSession(session->path());
++    });
++#endif
++
+     // FIXME: Maybe check this depending on device.type().
+     auto outputType = GStreamerDisplayCaptureDeviceManager::PipeWireOutputType::Monitor | GStreamerDisplayCaptureDeviceManager::PipeWireOutputType::Window;
+ 
+@@ -97,7 +106,12 @@ CaptureSourceOrError GStreamerDisplayCaptureDeviceManager::createDisplayCaptureS
+     GUniqueOutPtr<char> objectPathChars;
+     g_variant_get(result.get(), "(o)", &objectPathChars.outPtr());
+     auto objectPath = GMallocString::unsafeAdoptFromUTF8(WTF::move(objectPathChars));
++#if USE(SUMMIT)
++    if (!m_portal->waitForResponseResults(toUTF8CStringView(objectPath)))
++        return CaptureSourceOrError({ { }, MediaAccessDenialReason::PermissionDenied });
++#else
+     m_portal->waitResponseSignal(toUTF8CStringView(objectPath));
++#endif
+ 
+     result = session->start();
+     if (!result)
+@@ -143,6 +157,9 @@ CaptureSourceOrError GStreamerDisplayCaptureDeviceManager::createDisplayCaptureS
+ 
+     nodeData->objectId = *nodeId;
+     PipeWireCaptureDevice pipewireCaptureDevice { *nodeData, device.persistentId(), device.type(), device.label(), device.groupId() };
++#if USE(SUMMIT)
++    closeUnclaimedSession.release();
++#endif
+     m_sessions.add(device.persistentId(), makeUnique<PipeWireNodeData>(WTF::move(*nodeData)));
+     return GStreamerVideoCaptureSource::createPipewireSource(WTF::move(pipewireCaptureDevice), WTF::move(hashSalts), constraints);
+ }
 diff --git a/Source/WebCore/platform/mediastream/gstreamer/MockRealtimeAudioSourceGStreamer.cpp b/Source/WebCore/platform/mediastream/gstreamer/MockRealtimeAudioSourceGStreamer.cpp
 index b1dee004099f2a5339351a259e9e156d1be2e8a7..0d262edce2a3006a079315deceabad0329d6f625 100644
 --- a/Source/WebCore/platform/mediastream/gstreamer/MockRealtimeAudioSourceGStreamer.cpp
