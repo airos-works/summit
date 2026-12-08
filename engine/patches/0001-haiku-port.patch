@@ -223122,7 +223122,7 @@ index 5cd3b5f45c9b3b9916fa7f28e69cbdd621cbd764..d71bfb6d4c79b3e9672c0d47040d5bba
      String m_MIMEType;
      String m_title;
 diff --git a/Source/WebKit/UIProcess/WebPageProxy.cpp b/Source/WebKit/UIProcess/WebPageProxy.cpp
-index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..6de53eca0ebbeca5577d439f19ec45944775588d 100644
+index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..24571462b3fa963f35199df40ee6a5d732ccb3aa 100644
 --- a/Source/WebKit/UIProcess/WebPageProxy.cpp
 +++ b/Source/WebKit/UIProcess/WebPageProxy.cpp
 @@ -65,7 +65,9 @@
@@ -224036,12 +224036,13 @@ index 1ed2a4ba10af0892f74006e11dce550e3b1f71ac..6de53eca0ebbeca5577d439f19ec4594
  }
  #endif
  
-@@ -22823,6 +23271,9 @@ INSTANTIATE_SEND_TO_PROCESS_CONTAINING_FRAME(WebPage::TogglePDFAccessibilityDisp
+@@ -22823,6 +23271,10 @@ INSTANTIATE_SEND_TO_PROCESS_CONTAINING_FRAME(WebPage::TogglePDFAccessibilityDisp
  #endif
  #if ENABLE(MEDIA_STREAM)
  INSTANTIATE_SEND_TO_PROCESS_CONTAINING_FRAME(WebPage::UserMediaAccessWasDenied);
 +#if USE(SUMMIT)
 +INSTANTIATE_SEND_TO_PROCESS_CONTAINING_FRAME(WebPage::PrepareExtensionDesktopCapture);
++INSTANTIATE_SEND_TO_PROCESS_CONTAINING_FRAME(WebPage::RevokeExtensionDesktopCaptures);
 +#endif
  #endif
  #if ENABLE(ENCRYPTED_MEDIA)
