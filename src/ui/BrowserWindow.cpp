@@ -8810,7 +8810,10 @@ void BrowserWindow::NewPageRequested(const BMessage& message)
     auto* opener = FindTab(sender);
     // The sidebar's pages open theirs as the shown tab would.
     if (!opener && fSidebarView && sender == BMessenger(fSidebarView)) opener = ActiveTab();
-    const std::string url = message.GetString("url", "about:blank");
+    // window.open() without an address sends an empty one: a blank page its
+    // opener fills in or sends somewhere later (sign-in, payment, printing).
+    std::string url = message.GetString("url", "");
+    if (url.empty()) url = "about:blank";
     const int32 modifiers = message.GetInt32("modifiers", 0);
     const int32 button = message.GetInt32("button", 0);
     if (!opener || fClosingWindow) { BWebKitView::DeclineNewPage(identifier); return; }
