@@ -260,6 +260,11 @@ record says more):
   belongs to the extension. Revoking access closes the extension’s open private
   package pages. On Android the switch is **Allow in private tabs** in the
   extension’s settings. Chrome spanning package tabs require a regular window.
+  On air/OS x86_64 and arm64, Android, GNOME and KDE, the Firefox fixture
+  opened a private package page with fresh DOM storage and read the value
+  its regular page had saved in `storage.local`. The private page reported
+  that service workers were unavailable. On each platform the Chrome
+  spanning fixture opened its package page only in the regular window.
 - Firefox Manifest V2 packages can register user scripts after the user enables
   **Allow user scripts** and grants access to the matching sites. Closing the
   registering document releases its scripts. See [user scripts](webextensions-userscripts.md).
