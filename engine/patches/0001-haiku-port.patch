@@ -30921,10 +30921,10 @@ index dcc939bd5573613c47e142db2978577d8c612680..6f885c137b70b24bcb1e7beca1164ed5
  
 diff --git a/Source/WebCore/contentextensions/SummitContentBlocker.cpp b/Source/WebCore/contentextensions/SummitContentBlocker.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..1ac9bd0e946bb921f2ea318a6b976978136f5c6e
+index 0000000000000000000000000000000000000000..e3b1fe90c90a3a698078be8657aa83a144e79094
 --- /dev/null
 +++ b/Source/WebCore/contentextensions/SummitContentBlocker.cpp
-@@ -0,0 +1,657 @@
+@@ -0,0 +1,670 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#include "config.h"
@@ -31212,6 +31212,19 @@ index 0000000000000000000000000000000000000000..1ac9bd0e946bb921f2ea318a6b976978
 +    for (auto& entry : m_genericAlways)
 +        libraries.append(entry.first);
 +    return makeUnique<SummitGenericWatch>(WTF::move(libraries));
++}
++
++SummitGenericWatch::SummitGenericWatch(Vector<RefPtr<SummitLibrary>>&& libraries)
++    : m_libraries(WTF::move(libraries))
++{
++}
++
++SummitGenericWatch::~SummitGenericWatch() = default;
++
++WeakHashSet<Element, WeakPtrImplWithEventTargetData> SummitGenericWatch::takeCandidates()
++{
++    m_scheduled = false;
++    return std::exchange(m_candidates, { });
 +}
 +
 +void SummitGenericWatch::consider(Element& element)
@@ -31584,10 +31597,10 @@ index 0000000000000000000000000000000000000000..1ac9bd0e946bb921f2ea318a6b976978
 +#endif // ENABLE(CONTENT_EXTENSIONS) && USE(SUMMIT)
 diff --git a/Source/WebCore/contentextensions/SummitContentBlocker.h b/Source/WebCore/contentextensions/SummitContentBlocker.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..d5ce450f0a571cb6f6d71ead4fb01faec4dcfb27
+index 0000000000000000000000000000000000000000..99ba45601313c9c84539c47acdb34b07415d69bc
 --- /dev/null
 +++ b/Source/WebCore/contentextensions/SummitContentBlocker.h
-@@ -0,0 +1,146 @@
+@@ -0,0 +1,147 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#pragma once
@@ -31673,9 +31686,10 @@ index 0000000000000000000000000000000000000000..d5ce450f0a571cb6f6d71ead4fb01fae
 +class SummitGenericWatch {
 +    WTF_MAKE_TZONE_ALLOCATED(SummitGenericWatch);
 +public:
-+    explicit SummitGenericWatch(Vector<RefPtr<SummitLibrary>>&& libraries) : m_libraries(WTF::move(libraries)) { }
++    explicit SummitGenericWatch(Vector<RefPtr<SummitLibrary>>&&);
++    ~SummitGenericWatch();
 +    void consider(Element&);
-+    auto takeCandidates() { m_scheduled = false; return std::exchange(m_candidates, { }); }
++    WeakHashSet<Element, WeakPtrImplWithEventTargetData> takeCandidates();
 +
 +private:
 +    Vector<RefPtr<SummitLibrary>> m_libraries;
