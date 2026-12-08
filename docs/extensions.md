@@ -346,6 +346,14 @@ track showed green after navigation. Closing the selected tab ended the
 track and cleared `tabCapture.getCapturedTabs()`. A request made before the
 user invoked the extension was denied.
 
+The Android audio test captured a Web Audio oscillator and an HTML audio
+element from the selected tab. The offscreen receiver measured 440 and
+660 Hz, then 550 and 770 Hz after both sources changed. The 1320 Hz tone
+playing in another tab stayed at least 15 dB below the selected tones.
+In a second run the receiver requested audio and video together. Stopping
+the video left the audio live through both tone changes. Closing the source
+tab ended the audio track and cleared the active capture list in both runs.
+
 Same engine; the answers are in
 `android/app/src/main/java/works/airos/summit/extensions/Extensions.kt`
 ([android.md](android.md)). On an x86_64 Android emulator, extensions set and
