@@ -161,13 +161,21 @@ sections.
 Everything in the table works on air/OS, with these limits (each issue's
 record says more):
 
-- **Capture:** `tabCapture` and `desktopCapture` refuse ("Capturing a tab is not
-  supported in Summit yet"); `captureVisibleTab`, Firefox's `captureTab` and
-  `pageCapture.saveAsMHTML` work. A `getUserMedia()` request with a Chrome tab or
-  desktop stream selector requires a selected browser stream. Summit rejects
-  an unavailable stream before opening the camera or microphone picker. A caller can
-  cancel a pending `chooseDesktopMedia()` request by its numeric ID. Canceling
-  suppresses that request’s callback.
+- **Capture.** An extension with the `desktopCapture` permission can ask the
+  user to choose a screen or window with `chooseDesktopMedia()`. Its callback
+  receives a stream ID that expires after ten seconds and can be used once
+  with `getUserMedia()`. If the extension names a target tab, only the
+  document selected in that tab can use the ID. Canceling a pending request
+  by its numeric ID suppresses its callback.
+- Window sharing requires the air/OS window-content API. In the x86_64 QEMU
+  test, all 16,384 pixels came from the selected window, both before and
+  after another window completely covered it. Hiding the selected window
+  made the capture unavailable. Older systems omit the window choice.
+  [air/OS window-content API](https://github.com/airos-works/haiku/commit/5da6c97a3b)
+- Live tab capture remains unavailable. For a still image, use
+  `captureVisibleTab` or Firefox’s `captureTab`. For a page archive, use
+  `pageCapture.saveAsMHTML`. An unavailable stream ID causes
+  `getUserMedia()` to reject the request before opening a device picker.
 - **Never-firing events and stubs:** `notifications.onPermissionLevelChanged`
   and `onShowSettings`, `bookmarks.onChildrenReordered`,
   `identity.onSignInChanged`, the `system.storage` attach/detach events and
