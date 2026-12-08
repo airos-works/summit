@@ -63,7 +63,7 @@ nghttp2() { cm nghttp2-1.64.0 -DENABLE_LIB_ONLY=ON -DBUILD_STATIC_LIBS=OFF -DENA
 # without it every domain is a public suffix and no cookie is ever stored.
 libpsl() { ac libpsl-0.21.5 --disable-runtime --enable-builtin --disable-man --disable-gtk-doc LIBS=-lnetwork; }
 
-curl() { ac curl-8.10.1 --with-openssl=$P --with-nghttp2=$P --with-zlib=$P --without-libpsl \
+curl() { ac curl-8.10.1 --enable-websockets --with-openssl=$P --with-nghttp2=$P --with-zlib=$P --without-libpsl \
     --without-brotli --without-zstd --without-libidn2 --disable-ldap --disable-manual --disable-docs \
     --with-ca-bundle=/boot/system/non-packaged/data/ssl/CARootCertificates.pem --without-ca-path LIBS=-lnetwork; }
 
@@ -106,7 +106,7 @@ step zlib zlib
 step openssl openssl
 step nghttp2 nghttp2
 step libpsl libpsl
-step curl curl
+step curl-websockets curl
 step sqlite sqlite
 step libxml2 libxml2
 step libxslt libxslt
