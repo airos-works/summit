@@ -179302,7 +179302,7 @@ index 7a0140c89168d6282e31551e69ba9d327dd35b23..4c8700a7966b7694a88275453a6ec278
  
  } // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/Extensions/WebExtensionContext.h b/Source/WebKit/UIProcess/Extensions/WebExtensionContext.h
-index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..5f4122284a4aa7acc1d4512881ff6fdcaf4565f0 100644
+index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..b7c5d26f7bb68a0ad4baaa3ed615839b6066990d 100644
 --- a/Source/WebKit/UIProcess/Extensions/WebExtensionContext.h
 +++ b/Source/WebKit/UIProcess/Extensions/WebExtensionContext.h
 @@ -42,6 +42,9 @@
@@ -180369,7 +180369,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..5f4122284a4aa7acc1d4512881ff6fdc
      PermissionsMap m_grantedPermissions;
      PermissionsMap m_deniedPermissions;
  
-@@ -1233,13 +1870,102 @@ private:
+@@ -1233,13 +1870,103 @@ private:
      uint64_t m_lastRuntimeMessageReplyIdentifier { 0 };
  
      bool m_requestedOptionalAccessToAllHosts { false };
@@ -180437,6 +180437,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..5f4122284a4aa7acc1d4512881ff6fdc
 +#if USE(SUMMIT) && OS(ANDROID)
 +    bool matchesProjectionReceiver(const DesktopCaptureGrant&, WebPageProxy&, WebCore::ProcessIdentifier, WebCore::FrameIdentifier, const WTF::UUID&);
 +    void watchProjectionReceiver(const WTF::UUID&);
++    static void revokeProjectionReceiver(const WTF::UUID&, const TabCaptureConsumerFrame&);
 +#endif
 +    HashMap<WTF::UUID, DesktopCapturePicker> m_desktopCapturePickers;
 +    HashMap<WTF::UUID, DesktopCaptureGrant> m_desktopCaptureGrants;
@@ -180472,7 +180473,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..5f4122284a4aa7acc1d4512881ff6fdc
      bool m_shouldFireStartupEvent { false };
      InstallReason m_installReason { InstallReason::None };
      String m_previousVersion;
-@@ -1259,9 +1985,19 @@ private:
+@@ -1259,9 +1986,19 @@ private:
  #endif
  
      const RetainPtr<_WKWebExtensionContextDelegate> m_delegate;
@@ -180493,7 +180494,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..5f4122284a4aa7acc1d4512881ff6fdc
  #endif
      Variant<std::monostate, Ref<ProcessThrottlerActivity>, Ref<ProcessActivityGroup>> m_backgroundWebViewActivity;
      RefPtr<API::Error> m_backgroundContentLoadError;
-@@ -1270,6 +2006,23 @@ private:
+@@ -1270,6 +2007,23 @@ private:
  
      std::unique_ptr<RunLoop::Timer> m_unloadBackgroundWebViewTimer;
      MonotonicTime m_lastBackgroundPortActivityTime;
@@ -180517,7 +180518,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..5f4122284a4aa7acc1d4512881ff6fdc
      MonotonicTime m_backgroundContentLoadStartTime;
      bool m_backgroundContentIsLoaded { false };
      bool m_backgroundContentHasLoadedOnce { false };
-@@ -1284,6 +2037,7 @@ private:
+@@ -1284,6 +2038,7 @@ private:
      HashMap<Ref<WebExtensionMatchPattern>, UserScriptVector> m_injectedScriptsPerPatternMap;
      HashMap<Ref<WebExtensionMatchPattern>, UserStyleSheetVector> m_injectedStyleSheetsPerPatternMap;
  
@@ -180525,7 +180526,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..5f4122284a4aa7acc1d4512881ff6fdc
      HashMap<String, Ref<WebExtensionDynamicScripts::WebExtensionRegisteredScript>> m_registeredScriptsMap;
      RefPtr<WebExtensionRegisteredScriptsSQLiteStore> m_registeredContentScriptsStorage;
  
-@@ -1294,21 +2048,44 @@ private:
+@@ -1294,21 +2049,44 @@ private:
      WeakHashMap<WebExtensionWindow, Ref<WebExtensionAction>> m_actionWindowMap;
      WeakHashMap<WebExtensionTab, Ref<WebExtensionAction>> m_actionTabMap;
      RefPtr<WebExtensionAction> m_defaultAction;
@@ -180571,7 +180572,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..5f4122284a4aa7acc1d4512881ff6fdc
      mutable WindowIdentifierVector m_windowOrderVector;
      mutable std::optional<WebExtensionWindowIdentifier> m_focusedWindowIdentifier;
  
-@@ -1324,6 +2101,30 @@ private:
+@@ -1324,6 +2102,30 @@ private:
      bool m_populatedCommands { false };
  
      String m_declarativeNetRequestContentRuleListFilePath;
@@ -180602,7 +180603,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..5f4122284a4aa7acc1d4512881ff6fdc
      DeclarativeNetRequestMatchedRuleVector m_matchedRules;
      RefPtr<WebExtensionDeclarativeNetRequestSQLiteStore> m_declarativeNetRequestDynamicRulesStore;
      RefPtr<WebExtensionDeclarativeNetRequestSQLiteStore> m_declarativeNetRequestSessionRulesStore;
-@@ -1331,6 +2132,9 @@ private:
+@@ -1331,6 +2133,9 @@ private:
      HashSet<double> m_sessionRulesIDs;
      HashSet<double> m_dynamicRulesIDs;
  
@@ -180612,7 +180613,7 @@ index fe7e33202eb80d21fd4ee1858dc9b7087953e4bf..5f4122284a4aa7acc1d4512881ff6fdc
      MenuItemMap m_menuItems;
      MenuItemVector m_mainMenuItems;
  
-@@ -1353,9 +2157,11 @@ private:
+@@ -1353,9 +2158,11 @@ private:
          String argument;
      };
  
@@ -180912,10 +180913,10 @@ index 63495b4c6e0c9ca40a657c98af65b7bd4be8657e..6c89506d500bd69a662f20f832f5f63a
      [Validator=isLoadedAndPrivilegedMessage] WindowsCreate(WebKit::WebExtensionWindowParameters creationParameters) -> (std::expected<std::optional<WebKit::WebExtensionWindowParameters>, WebKit::WebExtensionError> result)
 diff --git a/Source/WebKit/UIProcess/Extensions/WebExtensionContextDesktopCapture.cpp b/Source/WebKit/UIProcess/Extensions/WebExtensionContextDesktopCapture.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..3998bab41a29d997a91b5142e903d62b04a555c0
+index 0000000000000000000000000000000000000000..8c8a8ca6eca6ba0419b12fb5adeacec20a43a0a1
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/Extensions/WebExtensionContextDesktopCapture.cpp
-@@ -0,0 +1,677 @@
+@@ -0,0 +1,694 @@
 +/* Copyright (C) 2026 Summit contributors. SPDX-License-Identifier: BSD-2-Clause */
 +#include "config.h"
 +
@@ -181096,7 +181097,15 @@ index 0000000000000000000000000000000000000000..3998bab41a29d997a91b5142e903d62b
 +            dismissals.append(WTF::move(entry.value.dismiss));
 +        return true;
 +    });
-+    m_desktopCaptureGrants.removeIf([&](auto& entry) { return !privateOnly || entry.value.involvesPrivateBrowsing; });
++    m_desktopCaptureGrants.removeIf([&](auto& entry) {
++        if (privateOnly && !entry.value.involvesPrivateBrowsing)
++            return false;
++#if USE(SUMMIT) && OS(ANDROID)
++        if (entry.value.projection && entry.value.projection->receiver)
++            revokeProjectionReceiver(entry.key, *entry.value.projection->receiver);
++#endif
++        return true;
++    });
 +    // A target tab can outlive its extension. Stop that extension's pending
 +    // and active sources in each receiving process, including cloned tracks.
 +    for (auto& page : m_desktopCapturePages) {
@@ -181208,7 +181217,7 @@ index 0000000000000000000000000000000000000000..3998bab41a29d997a91b5142e903d62b
 +                return false;
 +            grant.projection->receiver = TabCaptureConsumerFrame { page.identifier(), request.frameID(), frame->process().coreProcessIdentifier(), document->object() };
 +            grant.expires = MonotonicTime::infinity();
-+            page.sendToProcessContainingFrame(request.frameID(), Messages::WebPage::PrepareExtensionDesktopCapture(*request.userMediaID(), *token, *group));
++            page.sendToProcessContainingFrame(request.frameID(), Messages::WebPage::PrepareExtensionDesktopCapture(*request.userMediaID(), *token, *token));
 +            watchProjectionReceiver(*token);
 +            return true;
 +        }
@@ -181435,6 +181444,14 @@ index 0000000000000000000000000000000000000000..3998bab41a29d997a91b5142e903d62b
 +    return mainFrame && mainFrame->documentSecurityOriginData() == grant.consumer.origin && isURLForThisExtension(page.configuration().requiredWebExtensionBaseURL());
 +}
 +
++void WebExtensionContext::revokeProjectionReceiver(const WTF::UUID& token, const TabCaptureConsumerFrame& receiver)
++{
++    RefPtr frame = WebFrameProxy::webFrame(receiver.frame);
++    RefPtr page = frame ? frame->page() : nullptr;
++    if (page && page->identifier() == receiver.page && frame->process().coreProcessIdentifier() == receiver.process)
++        page->sendToProcessContainingFrame(receiver.frame, Messages::WebPage::RevokeExtensionDesktopCaptures(token));
++}
++
 +void WebExtensionContext::watchProjectionReceiver(const WTF::UUID& token)
 +{
 +    // A crashed or navigated renderer may never send its final track release.
@@ -181448,9 +181465,10 @@ index 0000000000000000000000000000000000000000..3998bab41a29d997a91b5142e903d62b
 +        auto& receiver = *found->value.projection->receiver;
 +        RefPtr frame = WebFrameProxy::webFrame(receiver.frame);
 +        RefPtr page = frame ? frame->page() : nullptr;
-+        if (!page || !context->matchesProjectionReceiver(found->value, *page, receiver.process, receiver.frame, receiver.document))
++        if (!page || !context->matchesProjectionReceiver(found->value, *page, receiver.process, receiver.frame, receiver.document)) {
++            revokeProjectionReceiver(token, receiver);
 +            context->m_desktopCaptureGrants.remove(found);
-+        else
++        } else
 +            context->watchProjectionReceiver(token);
 +    });
 +}
