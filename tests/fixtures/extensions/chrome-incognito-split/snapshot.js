@@ -2,8 +2,14 @@
 // window. The extension settings are shared. Each window keeps its own DOM marker.
 (async () => {
     const visit = new URLSearchParams(location.search).get("visit");
-    if (!visit)
+    if (!visit) {
+        if (!location.search) {
+            const worker = await chrome.runtime.sendMessage({});
+            const result = { private: chrome.extension.inIncognitoContext, visit: localStorage.getItem("visit"), worker };
+            document.querySelector("pre").textContent = JSON.stringify(result, null, 2);
+        }
         return;
+    }
     const worker = await chrome.runtime.sendMessage({});
     const previousDOM = localStorage.getItem("visit");
     localStorage.setItem("visit", visit);

@@ -263,6 +263,8 @@ record says more):
   regular downloads. Closing the last private tab cleared the private download
   history. After private access was granted again, the new private worker
   saw the regular download. Only that download was in the saved history.
+  Opening the toolbar popup in each window reached that window’s worker and
+  DOM storage. The regular popup still opened after private access was withdrawn.
   Native and Linux verification is pending.
   Firefox packages read `not_allowed` from `runtime.getManifest()` for a
   split request and `spanning` when the key is omitted. In Chrome for Testing
