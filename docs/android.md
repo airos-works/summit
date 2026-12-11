@@ -378,6 +378,13 @@ profile format matches the compiler's.
   PAC address is not), none, or manual HTTP/HTTPS/SOCKS 5 with exceptions
   (the profile's `network.proxy`, as Linux's Preferences). An extension's
   `proxy.settings` takes precedence; Tor tabs keep Tor.
+- **Secure DNS** (#484): Settings › Secure DNS: Off, Automatic (DNS over
+  HTTPS when the network's name server is a provider Summit knows, its
+  servers from `ConnectivityManager`, followed when the network changes),
+  a provider or a custom DoH address, as air/OS's and Linux's (the profile's
+  `network.dns`; the engine's resolver is `SummitSecureDNSSoup`, see
+  link-and-network-privacy.md). A chosen provider that does not answer shows
+  *Secure DNS is unavailable*. Tor tabs never use it.
 - **Site permissions** (#485): *Remember for this site* starts unticked;
   Settings › Site Permissions lists the saved answers and removes them.
   Screen sharing and clipboard answers are never saved (the profile takes

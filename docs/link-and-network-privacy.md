@@ -290,6 +290,48 @@ interface: with the proxy resolving names, the first run showed video
 requests and DNS prefetch lookups going around it, which led to the change
 above.
 
+### Linux and Android (libsoup, #484)
+
+The Linux and Android ports load through libsoup, not libcurl, so the
+settings above reach them differently:
+
+- **Proxy**: Preferences › Network (Linux) and Settings › Proxy (Android)
+  set the sessions' GIO proxy (`webkit_network_session_set_proxy_settings`);
+  an extension's `proxy.settings` wins. GIO hands HTTP and SOCKS 5 proxies the
+  host name, so a proxied request never looks its name up.
+- **Secure DNS**: Preferences › Network › Secure DNS (GNOME and KDE) and
+  Settings › Secure DNS (Android), the same choices as air/OS's (the
+  profile's `network.dns`). The application gives each session
+  `EngineSettingsJSON` (`webkit_summit_network_session_set_network_settings`;
+  again when the network changes, for Automatic). GIO looks every name up
+  through the process's default `GResolver`, which knows nothing of
+  sessions, so the network process has one choice: the profile's own
+  session's (`processDefault`). That is all the ports need: one profile per
+  process, its private session has the same choice (as on air/OS), Tor tabs'
+  names never reach the resolver (tor's SOCKS port resolves them, and the
+  port is an address), nor do names a proxy resolves.
+  `NetworkProcess/soup/SummitSecureDNSSoup.cpp` is a `GResolver` installed
+  under WebKit's cache (`WebKitCachedResolver`): RFC 8484 POSTs (padded to
+  128 bytes, RFC 8467) from a thread of its own, through one `SoupSession`
+  that keeps its HTTP/2 connection to the provider, with the profile
+  session's proxy and TLS database; the provider's name from its known
+  addresses (the custom address's from the system). Answers are kept for
+  their TTL (one minute to one hour; names that do not exist a minute),
+  lookups of one name at once share one query, A and AAAA are asked side by
+  side (no AAAA without an IPv6 route, as `AI_ADDRCONFIG`), and DNS
+  prefetching goes through the same resolver, so a prefetched name costs the
+  navigation nothing. The names that go to the system's resolver are
+  air/OS's (single labels, addresses, `localhost`, `.local`, `.internal`,
+  `.home.arpa`, `.lan`, the hosts file). Automatic falls back to the system's
+  resolver when the provider fails or knows no such name; a chosen provider
+  fails the load with *Secure DNS is unavailable* (domain `SummitSecureDNS`).
+  `SUMMIT_SECURE_DNS_LOG=1` logs each query and its time.
+- **HTTP cache**: third-party entries are kept per top-level site
+  (`ResourceRequestBase::cachePartition`, 6aaae2dc).
+- **HSTS**: only the top-level site's own requests set or use it.
+- **Not on Linux and Android yet**: CNAME uncloaking, and connections, TLS
+  sessions and Alt-Svc kept per top-level site (below).
+
 ### Extension proxy API (#329)
 
 `proxy` permission (prompted: *Control the browser's proxy settings*).

@@ -150,6 +150,13 @@ copies until then), Global Privacy Control and hardened mode.
   is saved or offered. Not done yet: passkeys and security keys (the WPE
   engine's WebAuthn coordinator answers every request "not supported"), a list of the saved passwords in Preferences, "Never for This
   Site" (air/OS's `docs/saved-passwords.md` has both).
+- **Secure DNS** (#484, Preferences › Network beside the proxy): Off,
+  Automatic (when the system's name server is a provider Summit knows;
+  systemd-resolved's upstream servers count, not its 127.0.0.53 stub), a
+  provider (Cloudflare, Quad9, Mullvad, Google, NextDNS with its ID) or a
+  custom DoH address; *In use* says what applies. The network process asks
+  the provider over HTTPS (`SummitSecureDNSSoup`, see
+  link-and-network-privacy.md).
 - **Click to load** (#469): embedded YouTube, Vimeo, X, Facebook, Instagram
   and TikTok players and posts are stopped and replaced by air/OS's
   placeholder (`kEmbedsScript`, in a script world of Summit's own), with Load
