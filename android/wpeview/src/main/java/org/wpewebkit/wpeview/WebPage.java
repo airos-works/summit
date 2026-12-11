@@ -691,6 +691,16 @@ public final class WebPage {
     }
 
     /**
+     * Gets a web process ready for a navigation the app expects soon, such as when the user starts typing an
+     * address: a new site needs a new process, and starting one takes a few hundred milliseconds on a phone. The
+     * engine also keeps one ready after each load; this is for a navigation sooner than that.
+     */
+    public void prewarmProcess() {
+        checkThread();
+        webKitWebView.prewarmProcess();
+    }
+
+    /**
      * Ends the web process that runs the page, as {@link WebView#terminateWebProcess()} does. The page then gets
      * {@link WebPageClient#onWebProcessTerminated} with {@link WebPageClient#WEB_PROCESS_TERMINATED_BY_API}, and stays
      * usable.

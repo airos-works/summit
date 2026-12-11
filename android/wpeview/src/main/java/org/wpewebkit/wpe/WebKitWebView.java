@@ -282,6 +282,12 @@ public final class WebKitWebView {
             nativeScalePage(mNativePtr, scale, centerX, centerY);
     }
 
+    // Starts a spare web process for a navigation the browser expects (Summit's engine; nothing with another).
+    public void prewarmProcess() {
+        if (mNativePtr != 0)
+            nativePrewarmProcess(mNativePtr);
+    }
+
     // Android's screen readers (summit#315): the page's accessibility tree as JSON, as air/OS's screen reader gets it
     // (WebPageAccessibilityHaiku.cpp), actions on its nodes, and what changed while a screen reader listens.
     public interface AccessibilityListener {
@@ -988,6 +994,7 @@ public final class WebKitWebView {
     private native double nativeGetPageScale(long nativePtr);
     private native double nativeGetMinimumPageScale(long nativePtr);
     private native void nativeScalePage(long nativePtr, double scale, int centerX, int centerY);
+    private native void nativePrewarmProcess(long nativePtr);
     private native boolean nativeRequestAccessibilityTree(long nativePtr, boolean enabled);
     private native boolean nativeSetScrollHandler(long nativePtr, boolean enabled);
     private native void nativeAccessibilityAction(long nativePtr, long node, int action);

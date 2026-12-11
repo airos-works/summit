@@ -433,6 +433,7 @@ public:
             JNI::NativeMethod<jdouble(jlong)>("nativeGetPageScale", nativeGetPageScale),
             JNI::NativeMethod<jdouble(jlong)>("nativeGetMinimumPageScale", nativeGetMinimumPageScale),
             JNI::NativeMethod<void(jlong, jdouble, jint, jint)>("nativeScalePage", nativeScalePage),
+            JNI::NativeMethod<void(jlong)>("nativePrewarmProcess", nativePrewarmProcess),
             JNI::NativeMethod<jboolean(jlong, jboolean)>("nativeRequestAccessibilityTree", nativeRequestAccessibilityTree),
             JNI::NativeMethod<jboolean(jlong, jboolean)>("nativeSetScrollHandler", nativeSetScrollHandler),
             JNI::NativeMethod<void(jlong, jlong, jint)>("nativeAccessibilityAction", nativeAccessibilityAction),
@@ -597,6 +598,7 @@ private:
     static jdouble nativeGetPageScale(JNIEnv*, jobject, jlong nativePtr);
     static jdouble nativeGetMinimumPageScale(JNIEnv*, jobject, jlong nativePtr);
     static void nativeScalePage(JNIEnv*, jobject, jlong nativePtr, jdouble scale, jint centerX, jint centerY);
+    static void nativePrewarmProcess(JNIEnv*, jobject, jlong nativePtr);
     static jboolean nativeRequestAccessibilityTree(JNIEnv*, jobject, jlong nativePtr, jboolean enabled);
     static void nativeAccessibilityAction(JNIEnv*, jobject, jlong nativePtr, jlong node, jint action);
     static jboolean nativeSetScrollHandler(JNIEnv*, jobject, jlong nativePtr, jboolean enabled);
@@ -2238,6 +2240,16 @@ void JNIWebKitWebViewCache::nativeScalePage(JNIEnv*, jobject, jlong nativePtr, j
 {
     if (webkit_summit_web_view_scale_page)
         webkit_summit_web_view_scale_page(JNI::from_jlong<WebKitWebViewBridge>(nativePtr)->m_webView, scale, centerX, centerY);
+}
+
+// A spare web process for the navigation the browser expects next (the address bar took the focus): Summit's engine,
+// WebKitWebView.cpp. Weak: an engine without it starts one when the navigation needs it.
+extern "C" __attribute__((weak)) void webkit_summit_web_view_prewarm_process(WebKitWebView*);
+
+void JNIWebKitWebViewCache::nativePrewarmProcess(JNIEnv*, jobject, jlong nativePtr)
+{
+    if (webkit_summit_web_view_prewarm_process)
+        webkit_summit_web_view_prewarm_process(JNI::from_jlong<WebKitWebViewBridge>(nativePtr)->m_webView);
 }
 
 // Android's screen readers (summit#315). The tree comes back to Java's onAccessibilityTree (an empty string: none,

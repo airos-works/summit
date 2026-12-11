@@ -378,6 +378,8 @@ private fun Toolbar(
       AddressField(browser, tab, Modifier.weight(1f), onFocus = {
         focused = it
         onEditing(it)
+        // A typed address is most often a new site, which needs a new web process: start it while the user types.
+        if (it) tab?.page?.prewarmProcess()
       })
       if (!wide && !focused) ReloadStop(tab)
       if (wide && !focused) {
