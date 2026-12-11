@@ -40818,7 +40818,7 @@ index 4fce0c19e406305473076d00ede7c7bdb0cb534b..0ec9b9b729b192e5d23c0f63f00d2481
  
      // FIXME: Do we need to consult the content security policy here about blocked plug-ins?
 diff --git a/Source/WebCore/loader/FrameLoader.cpp b/Source/WebCore/loader/FrameLoader.cpp
-index b607f92d7cbffbf3cf202dd334536a0aca80810e..dd9d1c818b185d4d0cf39d29abffbc46f1d61a6d 100644
+index b607f92d7cbffbf3cf202dd334536a0aca80810e..bf9089b1002c4237e3643c26416e657821005468 100644
 --- a/Source/WebCore/loader/FrameLoader.cpp
 +++ b/Source/WebCore/loader/FrameLoader.cpp
 @@ -36,6 +36,7 @@
@@ -40854,7 +40854,7 @@ index b607f92d7cbffbf3cf202dd334536a0aca80810e..dd9d1c818b185d4d0cf39d29abffbc46
  void FrameLoader::reportBlockedLoadFailed(LocalFrame& frame, const URL& url)
  {
      ASSERT(!url.isEmpty());
-@@ -3753,6 +3765,24 @@ URL FrameLoader::partitionedFirstPartyForCookiesForSubframeNavigation(const Docu
+@@ -3753,6 +3765,31 @@ URL FrameLoader::partitionedFirstPartyForCookiesForSubframeNavigation(const Docu
      return document.firstPartyForCookies();
  }
  
@@ -40863,15 +40863,22 @@ index b607f92d7cbffbf3cf202dd334536a0aca80810e..dd9d1c818b185d4d0cf39d29abffbc46
 +{
 +    // The first of the user's languages and its base language, as
 +    // navigator.languages has it: "en-AU,en;q=0.9", not the whole list.
-+    static NeverDestroyed<String> value = [] {
-+        auto language = defaultLanguage();
-+        if (language.isEmpty())
-+            return "en"_str;
-+        auto dash = language.find('-');
-+        if (dash == notFound || !dash)
-+            return language;
-+        return makeString(language, ","_s, language.left(dash), ";q=0.9"_s);
-+    }();
++    // Made again when the language changes (Blend in, summit#472, makes
++    // it en-US while the session's processes run). Main thread only.
++    ASSERT(isMainThread());
++    static NeverDestroyed<String> language;
++    static NeverDestroyed<String> value;
++    auto current = defaultLanguage();
++    if (value.get().isNull() || current != language.get()) {
++        language.get() = current;
++        auto dash = current.find('-');
++        if (current.isEmpty())
++            value.get() = "en"_s;
++        else if (dash == notFound || !dash)
++            value.get() = current;
++        else
++            value.get() = makeString(current, ","_s, current.left(dash), ";q=0.9"_s);
++    }
 +    return value.get();
 +}
 +#endif
@@ -40879,7 +40886,7 @@ index b607f92d7cbffbf3cf202dd334536a0aca80810e..dd9d1c818b185d4d0cf39d29abffbc46
  void FrameLoader::updateRequestAndAddExtraFields(Frame& targetFrame, ResourceRequest& request, IsMainResource mainResource, FrameLoadType loadType, ShouldUpdateAppInitiatedValue shouldUpdate, IsServiceWorkerNavigationLoad isServiceWorkerNavigationLoad, WillOpenInNewWindow willOpenInNewWindow, Document* initiator)
  {
      ASSERT(isServiceWorkerNavigationLoad == IsServiceWorkerNavigationLoad::No || mainResource != IsMainResource::Yes);
-@@ -3833,6 +3863,15 @@ void FrameLoader::updateRequestAndAddExtraFields(Frame& targetFrame, ResourceReq
+@@ -3833,6 +3870,15 @@ void FrameLoader::updateRequestAndAddExtraFields(Frame& targetFrame, ResourceReq
  
      applyUserAgentIfNeeded(request);
  
@@ -40895,7 +40902,7 @@ index b607f92d7cbffbf3cf202dd334536a0aca80810e..dd9d1c818b185d4d0cf39d29abffbc46
      if (isMainResource)
          request.setHTTPHeaderField(HTTPHeaderName::Accept, CachedResourceRequest::acceptHeaderValueFromType(CachedResource::Type::MainResource, request.url().protocolIsSecure()));
  
-@@ -4009,7 +4048,7 @@ void FrameLoader::loadPostRequest(FrameLoadRequest&& request, const String& refe
+@@ -4009,7 +4055,7 @@ void FrameLoader::loadPostRequest(FrameLoadRequest&& request, const String& refe
      });
  }
  
@@ -40904,7 +40911,7 @@ index b607f92d7cbffbf3cf202dd334536a0aca80810e..dd9d1c818b185d4d0cf39d29abffbc46
  {
      ASSERT(m_frame->document());
      String referrer = SecurityPolicy::generateReferrerHeader(m_frame->document()->referrerPolicy(), request.url(), outgoingReferrerURL(), OriginAccessPatternsForWebProcess::singleton());
-@@ -4569,8 +4608,17 @@ void FrameLoader::continueLoadAfterNavigationPolicy(const ResourceRequest& reque
+@@ -4569,8 +4615,17 @@ void FrameLoader::continueLoadAfterNavigationPolicy(const ResourceRequest& reque
  #endif
  
      if (auto pendingDispatchNavigateEvent = m_policyDocumentLoader ? m_policyDocumentLoader->triggeringAction().takePendingDispatchNavigateEvent() : NavigationAction::DispatchNavigateEventFunction { }) {
@@ -117521,10 +117528,10 @@ index 0000000000000000000000000000000000000000..d625abe118f86f78fcf71cd8cc714e8b
 +#endif // PLATFORM(HAIKU) && USE(SUMMIT)
 diff --git a/Source/WebCore/platform/network/curl/CurlNetworkSettingsHaiku.cpp b/Source/WebCore/platform/network/curl/CurlNetworkSettingsHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..e57dce40b24ac02daddcfd43de626ed74cad4eab
+index 0000000000000000000000000000000000000000..d81f42ac64417f3f3fc0b55366ceb384fefed57b
 --- /dev/null
 +++ b/Source/WebCore/platform/network/curl/CurlNetworkSettingsHaiku.cpp
-@@ -0,0 +1,895 @@
+@@ -0,0 +1,896 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#include "config.h"
@@ -117660,6 +117667,7 @@ index 0000000000000000000000000000000000000000..e57dce40b24ac02daddcfd43de626ed7
 +
 +    settings->m_partitions = object->getBoolean("partition"_s).value_or(false);
 +    settings->m_sendsGPC = object->getBoolean("gpc"_s).value_or(false);
++    settings->m_blendIn = object->getBoolean("blendIn"_s).value_or(false);
 +    settings->m_isProcessDefault = object->getBoolean("processDefault"_s).value_or(false);
 +    if (RefPtr hsts = object->getObject("hsts"_s)) {
 +        settings->m_hstsStore = hsts->getString("store"_s);
@@ -118422,10 +118430,10 @@ index 0000000000000000000000000000000000000000..e57dce40b24ac02daddcfd43de626ed7
 +#endif // PLATFORM(HAIKU) && USE(SUMMIT)
 diff --git a/Source/WebCore/platform/network/curl/CurlNetworkSettingsHaiku.h b/Source/WebCore/platform/network/curl/CurlNetworkSettingsHaiku.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..b568a4101bf364f3e43718534063482f3e6dc4c0
+index 0000000000000000000000000000000000000000..88d43f906a92b6d0b39ebf4e837ab300cfbe281d
 --- /dev/null
 +++ b/Source/WebCore/platform/network/curl/CurlNetworkSettingsHaiku.h
-@@ -0,0 +1,234 @@
+@@ -0,0 +1,238 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#pragma once
@@ -118537,6 +118545,9 @@ index 0000000000000000000000000000000000000000..b568a4101bf364f3e43718534063482f
 +    // session follow it (setProcessDefaultHaiku).
 +    bool isProcessDefaultHaiku() const { return m_isProcessDefault; }
 +    bool sendsGlobalPrivacyControl() const { return m_sendsGPC; }
++    // Fingerprinting protection's "Blend in" (summit#472): the session's
++    // pages ask for en-US only, as a Tor session's do.
++    bool blendsInHaiku() const { return m_blendIn; }
 +    WEBCORE_EXPORT bool usesProxy(const URL&) const;
 +    // The proxy a connection of the session's own to url's host tunnels
 +    // through (WebRTC's TURN over TCP, #339): "http://", "https://",
@@ -118620,6 +118631,7 @@ index 0000000000000000000000000000000000000000..b568a4101bf364f3e43718534063482f
 +    String m_dohBootstrap;
 +    bool m_partitions { false };
 +    bool m_sendsGPC { false };
++    bool m_blendIn { false };
 +    bool m_isProcessDefault { false };
 +    bool m_tor { false };
 +    String m_hstsStore;
@@ -119103,7 +119115,7 @@ index 0000000000000000000000000000000000000000..25440214ccb2489d434a896d0aaf6a37
 +
 +#endif // PLATFORM(HAIKU) && USE(SUMMIT)
 diff --git a/Source/WebCore/platform/network/curl/CurlRequest.cpp b/Source/WebCore/platform/network/curl/CurlRequest.cpp
-index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..349f04f7b2daaba5d2538ec726b949b7c39654ff 100644
+index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..9c74eed4ffe1b057e103a6f41cefeea0650ff195 100644
 --- a/Source/WebCore/platform/network/curl/CurlRequest.cpp
 +++ b/Source/WebCore/platform/network/curl/CurlRequest.cpp
 @@ -25,30 +25,477 @@
@@ -119722,7 +119734,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..349f04f7b2daaba5d2538ec726b949b7
  /* `this` is protected inside this method. */
  void CurlRequest::callClient(Function<void(CurlRequest&, CurlRequestClient&)>&& task)
  {
-@@ -173,25 +700,155 @@ void CurlRequest::callClient(Function<void(CurlRequest&, CurlRequestClient&)>&&
+@@ -173,25 +700,159 @@ void CurlRequest::callClient(Function<void(CurlRequest&, CurlRequestClient&)>&&
  
  void CurlRequest::runOnMainThread(Function<void()>&& task)
  {
@@ -119807,6 +119819,10 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..349f04f7b2daaba5d2538ec726b949b7
 +    // A Tor session's requests ask for English as Tor Browser's (#462).
 +    if (m_networkSettingsHaiku && m_networkSettingsHaiku->isTorHaiku() && !httpHeaderFields.contains(HTTPHeaderName::AcceptLanguage))
 +        httpHeaderFields.set(HTTPHeaderName::AcceptLanguage, "en-US,en;q=0.5"_s);
++    // Blend in (summit#472): Safari's on an English Mac, as the web process
++    // sends for protected pages (FrameLoader::fingerprintingProtectionAcceptLanguage).
++    else if (m_networkSettingsHaiku && m_networkSettingsHaiku->blendsInHaiku() && !httpHeaderFields.contains(HTTPHeaderName::AcceptLanguage))
++        httpHeaderFields.set(HTTPHeaderName::AcceptLanguage, "en-US,en;q=0.9"_s);
 +#endif
      appendAcceptLanguageHeaderIfNeeded(httpHeaderFields);
 +#if PLATFORM(HAIKU) && USE(SUMMIT)
@@ -119880,7 +119896,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..349f04f7b2daaba5d2538ec726b949b7
  
      m_curlHandle->appendRequestHeaders(httpHeaderFields);
  
-@@ -209,18 +866,90 @@ CURL* CurlRequest::setupTransfer()
+@@ -209,18 +870,90 @@ CURL* CurlRequest::setupTransfer()
          setupPUT();
      }
  
@@ -119972,7 +119988,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..349f04f7b2daaba5d2538ec726b949b7
      m_performStartTime = MonotonicTime::now();
  
      return m_curlHandle->handle();
-@@ -262,6 +991,10 @@ size_t CurlRequest::willSendData(char* buffer, size_t blockSize, size_t numberOf
+@@ -262,6 +995,10 @@ size_t CurlRequest::willSendData(char* buffer, size_t blockSize, size_t numberOf
          // Something went wrong so error the job.
          return CURL_READFUNC_ABORT;
      }
@@ -119983,7 +119999,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..349f04f7b2daaba5d2538ec726b949b7
  
      callClient([totalReadSize = m_formDataStream.totalReadSize(), totalSize = m_formDataStream.totalSize()](CurlRequest& request, CurlRequestClient& client) {
          client.curlDidSendData(request, totalReadSize, totalSize);
-@@ -270,6 +1003,27 @@ size_t CurlRequest::willSendData(char* buffer, size_t blockSize, size_t numberOf
+@@ -270,6 +1007,27 @@ size_t CurlRequest::willSendData(char* buffer, size_t blockSize, size_t numberOf
      return *sendBytes;
  }
  
@@ -120011,7 +120027,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..349f04f7b2daaba5d2538ec726b949b7
  // This is being called for each HTTP header in the response. This includes '\r\n'
  // for the last line of the header.
  
-@@ -294,12 +1048,24 @@ size_t CurlRequest::didReceiveHeader(String&& header)
+@@ -294,12 +1052,24 @@ size_t CurlRequest::didReceiveHeader(String&& header)
          m_didReceiveResponse = false;
          m_response = CurlResponse { };
          m_multipartHandle = nullptr;
@@ -120036,7 +120052,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..349f04f7b2daaba5d2538ec726b949b7
          m_response.headers.append(WTF::move(header));
          return receiveBytes;
      }
-@@ -333,6 +1099,12 @@ size_t CurlRequest::didReceiveHeader(String&& header)
+@@ -333,6 +1103,12 @@ size_t CurlRequest::didReceiveHeader(String&& header)
      if (auto version = m_curlHandle->getHttpVersion())
          m_response.httpVersion = *version;
  
@@ -120049,7 +120065,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..349f04f7b2daaba5d2538ec726b949b7
      if (m_response.availableProxyAuth)
          CurlContext::singleton().setProxyAuthMethod(m_response.availableProxyAuth);
  
-@@ -343,6 +1115,40 @@ size_t CurlRequest::didReceiveHeader(String&& header)
+@@ -343,6 +1119,40 @@ size_t CurlRequest::didReceiveHeader(String&& header)
  
      m_multipartHandle = CurlMultipartHandle::createIfNeeded(*this, m_response);
  
@@ -120090,7 +120106,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..349f04f7b2daaba5d2538ec726b949b7
      // Response will send at didReceiveData() or didCompleteTransfer()
      // to receive continueDidRceiveResponse() for asynchronously.
  
-@@ -368,15 +1174,33 @@ size_t CurlRequest::didReceiveData(std::span<const uint8_t> receivedData)
+@@ -368,15 +1178,33 @@ size_t CurlRequest::didReceiveData(std::span<const uint8_t> receivedData)
                      return;
  
                  // Unpause a connection
@@ -120124,7 +120140,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..349f04f7b2daaba5d2538ec726b949b7
      if (receivedData.size()) {
          if (m_multipartHandle) {
              m_multipartHandle->didReceiveMessage(receivedData);
-@@ -393,7 +1217,7 @@ size_t CurlRequest::didReceiveData(std::span<const uint8_t> receivedData)
+@@ -393,7 +1221,7 @@ size_t CurlRequest::didReceiveData(std::span<const uint8_t> receivedData)
          }
      }
  
@@ -120133,7 +120149,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..349f04f7b2daaba5d2538ec726b949b7
  }
  
  void CurlRequest::didReceiveHeaderFromMultipart(Vector<String>&& headers)
-@@ -446,6 +1270,69 @@ void CurlRequest::didCompleteTransfer(CURLcode result)
+@@ -446,6 +1274,69 @@ void CurlRequest::didCompleteTransfer(CURLcode result)
          return;
      }
  
@@ -120203,7 +120219,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..349f04f7b2daaba5d2538ec726b949b7
      // Newer versions of curl/OpenSSL report CURLE_RECV_ERROR or CURLE_PARTIAL_FILE
      // when a server closes the connection to signal end-of-body on responses with
      // no Content-Length and no chunked encoding. This is valid HTTP/1.1 behavior,
-@@ -475,6 +1362,19 @@ void CurlRequest::didCompleteTransfer(CURLcode result)
+@@ -475,6 +1366,19 @@ void CurlRequest::didCompleteTransfer(CURLcode result)
          }
  
          auto metrics = networkLoadMetrics();
@@ -120223,7 +120239,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..349f04f7b2daaba5d2538ec726b949b7
  
          finalizeTransfer();
          callClient([networkLoadMetrics = WTF::move(metrics)](CurlRequest& request, CurlRequestClient& client) mutable {
-@@ -484,8 +1384,35 @@ void CurlRequest::didCompleteTransfer(CURLcode result)
+@@ -484,8 +1388,35 @@ void CurlRequest::didCompleteTransfer(CURLcode result)
              client.curlDidComplete(request, WTF::move(networkLoadMetrics));
          });
      } else {
@@ -120259,7 +120275,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..349f04f7b2daaba5d2538ec726b949b7
  
          CertificateInfo certificateInfo;
          if (auto info = m_curlHandle->certificateInfo())
-@@ -503,13 +1430,108 @@ void CurlRequest::didCompleteTransfer(CURLcode result)
+@@ -503,13 +1434,108 @@ void CurlRequest::didCompleteTransfer(CURLcode result)
      }
  }
  
@@ -120368,7 +120384,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..349f04f7b2daaba5d2538ec726b949b7
      m_formDataStream.clean();
      m_multipartHandle = nullptr;
      m_curlHandle = nullptr;
-@@ -553,10 +1575,13 @@ void CurlRequest::appendAcceptLanguageHeaderIfNeeded(HTTPHeaderMap& header)
+@@ -553,10 +1579,13 @@ void CurlRequest::appendAcceptLanguageHeaderIfNeeded(HTTPHeaderMap& header)
  
  void CurlRequest::setupPUT()
  {
@@ -120383,7 +120399,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..349f04f7b2daaba5d2538ec726b949b7
  
      // Disable a "Expect: 100-continue" header
      m_curlHandle->removeRequestHeader("Expect"_s);
-@@ -564,10 +1589,11 @@ void CurlRequest::setupPUT()
+@@ -564,10 +1593,11 @@ void CurlRequest::setupPUT()
  
  void CurlRequest::setupPOST()
  {
@@ -120396,7 +120412,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..349f04f7b2daaba5d2538ec726b949b7
  
      // Override the default POST Content-Type: header
      if (!m_request.hasHTTPHeader(HTTPHeaderName::ContentType) && !totalSize)
-@@ -632,6 +1658,88 @@ void CurlRequest::completeDidReceiveResponse()
+@@ -632,6 +1662,88 @@ void CurlRequest::completeDidReceiveResponse()
          responseCompletionHandler();
  }
  
@@ -120485,7 +120501,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..349f04f7b2daaba5d2538ec726b949b7
  NetworkLoadMetrics CurlRequest::networkLoadMetrics()
  {
      ASSERT(m_curlHandle);
-@@ -653,6 +1761,57 @@ NetworkLoadMetrics CurlRequest::networkLoadMetrics()
+@@ -653,6 +1765,57 @@ NetworkLoadMetrics CurlRequest::networkLoadMetrics()
      return WTF::move(*networkLoadMetrics);
  }
  
@@ -120543,7 +120559,7 @@ index 92ba6b6e9eef3ac9232fa1049e30ced84a241c23..349f04f7b2daaba5d2538ec726b949b7
  std::optional<long long> CurlRequest::getContentLength()
  {
      for (const auto& header : m_response.headers) {
-@@ -668,6 +1827,17 @@ std::optional<long long> CurlRequest::getContentLength()
+@@ -668,6 +1831,17 @@ std::optional<long long> CurlRequest::getContentLength()
      return std::nullopt;
  }
  
@@ -154762,10 +154778,10 @@ index 0000000000000000000000000000000000000000..236b4fe1b232f4f810302728338441b6
 +} // namespace WebKit
 diff --git a/Source/WebKit/Platform/summit/SummitWebPagePreferences.cpp b/Source/WebKit/Platform/summit/SummitWebPagePreferences.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..b7273dfd16571a0e37ba8381d8f0d631eae45009
+index 0000000000000000000000000000000000000000..d87aaf6bd4dd6ddf36f5aac96f437ba4a4dee7f7
 --- /dev/null
 +++ b/Source/WebKit/Platform/summit/SummitWebPagePreferences.cpp
-@@ -0,0 +1,255 @@
+@@ -0,0 +1,259 @@
 +/*
 + * Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause
 + */
@@ -154918,8 +154934,12 @@ index 0000000000000000000000000000000000000000..b7273dfd16571a0e37ba8381d8f0d631
 +#if ENABLE(WEBGPU)
 +    // navigator.gpu (#158) on Dawn over Vulkan, in the web process
 +    // (WebCore/Modules/WebGPU/Dawn). Without a Vulkan driver requestAdapter()
-+    // resolves to null.
-+    preferences.setWebGPUEnabled(!summitPreferenceOff("webgpu"));
++    // resolves to null. Off unless SUMMIT_WEBGPU=1 (summit#456): pages
++    // would drive the Vulkan driver from the web process, and upstream
++    // ships WebGPU only on Apple platforms, where it runs in the GPU process.
++    // Hardened mode turns it off in any case.
++    const char* webGPU = std::getenv("SUMMIT_WEBGPU");
++    preferences.setWebGPUEnabled(webGPU && !std::strcmp(webGPU, "1") && !summitPreferenceOff("webgpu"));
 +#endif
 +    // <input type=checkbox switch> (Safari 17.4), drawn by the Adwaita
 +    // toggle button control (ToggleButtonAdwaita::drawSwitch).
@@ -300358,10 +300378,10 @@ index 0000000000000000000000000000000000000000..a150bd67553ae6f1864c655cd04be661
 +} // namespace WebKit
 diff --git a/Source/WebKit/WebProcess/haiku/WebProcessHaiku.cpp b/Source/WebKit/WebProcess/haiku/WebProcessHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..301156052ed8f554d2d49c738af0ce9dcc0007f3
+index 0000000000000000000000000000000000000000..edacff7d70b3e516d8248c48154da9e67e077529
 --- /dev/null
 +++ b/Source/WebKit/WebProcess/haiku/WebProcessHaiku.cpp
-@@ -0,0 +1,315 @@
+@@ -0,0 +1,329 @@
 +/*
 + * Copyright (C) 2014,2019 Haiku, Inc.
 + *
@@ -300662,10 +300682,24 @@ index 0000000000000000000000000000000000000000..301156052ed8f554d2d49c738af0ce9d
 +    // A Tor session's process (#462): UTC, en-US and 100 ms timers, as in
 +    // Tor Browser. A process serves one session, and is told before its
 +    // first page loads; a Tor process stays one.
++    static bool isTorProcess = false;
++    static bool blendsIn = false;
 +    if (settings && settings->isTorHaiku()) {
++        isTorProcess = true;
 +        setTimeZoneOverride("UTC"_s);
 +        overrideUserPreferredLanguages({ "en-US"_s });
 +        WebCore::setPerformanceTimePrecisionHaiku(100_ms);
++    } else if (!isTorProcess) {
++        // Fingerprinting protection's "Blend in" (summit#472): en-US for
++        // every page of the session (navigator.language(s), Intl's default
++        // locale, Accept-Language), as in a Tor session; the user's
++        // languages again when it is turned off. Pages that are open get a
++        // languagechange event.
++        bool blendIn = settings && settings->blendsInHaiku();
++        if (blendIn != blendsIn) {
++            blendsIn = blendIn;
++            overrideUserPreferredLanguages(blendIn ? Vector<String> { "en-US"_s } : Vector<String> { });
++        }
 +    }
 +    // The memory cache keys third-party resources by top-level site as
 +    // the network process's caches do (#327, #468): two sites sharing this
