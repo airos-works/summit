@@ -14,6 +14,10 @@
 #
 #   tools/android/ci-publish.sh DIR
 #
+# With SUMMIT_SIGNING_DIR (CI: the build server's key store /data2/signing),
+# the release also gets SHA256SUMS of its files and SHA256SUMS.minisig, signed
+# with Summit's release key (#410), as the air/OS and Linux releases have.
+#
 # Needs GH_TOKEN (the job's GITHUB_TOKEN with contents: write), GITHUB_SHA,
 # GITHUB_REPOSITORY and GITHUB_REF_NAME, as GitHub Actions sets them. Refuses
 # unsigned APKs: Android installs nothing unsigned, and a different key on every
@@ -52,10 +56,14 @@ notes=$(mktemp)
 {
     echo "Built by CI from $short on $date."
     echo
-    echo "Summit for Android 13 and later, version $version (version code $code), signed with Summit's"
-    echo "upload key. The universal APK holds every ABI (arm64-v8a phones and tablets, x86_64"
+    echo "Summit for Android 13 and later, version $version (version code $code). The APKs are signed"
+    echo "with Summit's side-load key (certificate SHA-256 a882957347b8…f8e458), which takes over from the"
+    echo "upload key (f363ff5b7b58…79a009) through a v3 rotation lineage, so earlier installs update."
+    echo "The .aab, for Google Play, is signed with the upload key."
+    echo
+    echo "The universal APK holds every ABI (arm64-v8a phones and tablets, x86_64"
     echo "emulators and Chromebooks); the per-ABI APKs are smaller. Each build installs over the one"
-    echo "before. The .aab is the app bundle for Google Play."
+    echo "before."
     echo
     echo "| File | SHA-256 |"
     echo "|---|---|"
@@ -63,6 +71,13 @@ notes=$(mktemp)
         echo "| $(basename "$f") | \`$(sha256sum "$f" | cut -d' ' -f1)\` |"
     done
 } > "$notes"
+if [ -n "${SUMMIT_SIGNING_DIR:-}" ]; then
+    (cd "$stage" && sha256sum "${FILES[@]##*/}") > "$stage/SHA256SUMS"
+    minisign -S -s "$SUMMIT_SIGNING_DIR/summit-release.key" -m "$stage/SHA256SUMS" \
+        -t "summit release $TAG ${GITHUB_SHA:0:10} $(date -u +%Y-%m-%dT%H:%MZ)" > /dev/null
+    FILES+=("$stage/SHA256SUMS" "$stage/SHA256SUMS.minisig")
+    printf '\n`SHA256SUMS.minisig` is the minisign signature of `SHA256SUMS` with Summit'"'"'s release key.\n' >> "$notes"
+fi
 gh release delete "$TAG" --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag 2>/dev/null || true
 gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --prerelease --target "$GITHUB_SHA" \
     --title "Latest Android build ($short)" --notes-file "$notes" "${FILES[@]}"

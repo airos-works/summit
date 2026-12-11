@@ -8,10 +8,15 @@
 # the dependencies and engines (hours); later ones are incremental. The runner's
 # user must be able to run the SDK's tools: the NDK installer leaves its
 # executables without o+x (`find SDK -type f -perm -u+x ! -perm -o+x -exec chmod go+x {} +`).
-# Release APKs and the app bundle are signed with Summit's upload key from the
-# repository's secrets (tools/android/ci-sign.sh; Play App Signing re-signs them)
-# in a job of their own on GitHub's runner, which gets only the finished files:
-# the key never reaches the build machine, nor code the build runs (#482).
+# Signing (#482), in jobs of their own that get only the finished files:
+#   - sign: the app bundle (Play) with Summit's upload key from the repository's
+#     secrets, on GitHub's runner (tools/android/ci-sign.sh bundle; Play App
+#     Signing re-signs it), so that key never reaches the build machine;
+#   - sideload: the APKs published here with the side-load key and its v3
+#     rotation lineage from the upload key (ci-sign.sh sideload), and the
+#     release's SHA256SUMS with Summit's release key (#410), on the build
+#     server, which keeps those keys in /data2/signing (readable by the
+#     runner's user only; its README, docs/android.md "Signing"). It publishes.
 # Actions are pinned by commit.
 #
 # Nightly, or by hand. The runner is the build server airos-summit (56 threads),
@@ -79,14 +84,14 @@ jobs:
           retention-days: 2
 
   # The upload key's secrets only here, on a fresh GitHub runner that runs
-  # nothing of the build: it signs the files the build job left.
+  # nothing of the build: it signs the bundle the build job left.
   sign:
     needs: apk
     if: needs.apk.outputs.built == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     permissions:
-      contents: write
+      contents: read
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
@@ -95,7 +100,7 @@ jobs:
           path: ${{ runner.temp }}/apk
       - name: Build tools
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "build-tools;36.0.0" > /dev/null
-      - name: Sign
+      - name: Sign the bundle
         env:
           SUMMIT_BUILD_TOOLS_VERSION: '36.0.0'
           SUMMIT_UPLOAD_KEYSTORE: ${{ secrets.SUMMIT_UPLOAD_KEYSTORE }}
@@ -104,7 +109,44 @@ jobs:
           SUMMIT_UPLOAD_KEY_PASSWORD: ${{ secrets.SUMMIT_UPLOAD_KEY_PASSWORD }}
         # The runner image's SDK (ANDROID_HOME) and JDK, the build tools of
         # the version named here.
-        run: tools/android/ci-sign.sh "$RUNNER_TEMP/apk"
+        run: tools/android/ci-sign.sh bundle "$RUNNER_TEMP/apk"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: summit-android-bundle
+          path: ${{ runner.temp }}/apk/summit-release.aab
+          retention-days: 2
+
+  # The side-load key is on the build server only (/data2/signing): this job
+  # runs there, after the build, and gets the unsigned APKs and the signed
+  # bundle as artifacts. It runs nothing of the build.
+  sideload:
+    needs: [apk, sign]
+    runs-on: [self-hosted, airos-android]
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    env:
+      SUMMIT_SIGNING_DIR: /data2/signing
+      SUMMIT_BUILD_TOOLS_VERSION: '36.0.0'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Clean
+        run: rm -rf "$RUNNER_TEMP/apk"
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: summit-android-unsigned
+          path: ${{ runner.temp }}/apk
+      - name: Leave out the unsigned bundle
+        run: rm -f "$RUNNER_TEMP/apk/summit-release-unsigned.aab"
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: summit-android-bundle
+          path: ${{ runner.temp }}/apk
+      - name: Sign the APKs
+        # The server's SDK and JDK, the build tools of the version named above.
+        run: |
+          export ANDROID_HOME="$SUMMIT_ANDROID_SDK_DIR/sdk" PATH="$SUMMIT_ANDROID_SDK_DIR/jdk/bin:$PATH"
+          tools/android/ci-sign.sh sideload "$RUNNER_TEMP/apk"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: summit-android-apks
@@ -123,9 +165,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           WEBSITE_DEPLOY_KEY: ${{ secrets.SUMMIT_WEBSITE_DEPLOY_KEY }}
           WEBSITE_RELEASE: latest-android
-          # airos-ci's lib/env.sh puts TMPDIR under the build server's
-          # /data2/airos, which this runner lacks: mktemp failed there.
-          TMPDIR_OVERRIDE: ${{ runner.temp }}
         run: |
           rm -rf "$RUNNER_TEMP/airos-ci"
           git clone -q --depth 1 https://github.com/airos-works/airos-ci.git "$RUNNER_TEMP/airos-ci"
