@@ -1310,7 +1310,7 @@ public:
             GiveLinkPrivacyChoices();
             if (networkChange) GiveNetworkSettings();
             if (hasVpnLock) WatchVpnForNetworkLock();
-            if ((hasHttpsOnly || message->HasBool("hardened_everywhere")) && !networkChange) GiveNetworkSettings();
+            if ((hasHttpsOnly || message->HasBool("hardened_everywhere") || hasBlendIn || hasFingerprinting) && !networkChange) GiveNetworkSettings();
             if (hasContentBlocking) {
                 ApplyExtensionPrivacy();
                 if (fTorContext) fTorContext->SetSitePermission("content-blocker", "*", TorBlockerLevelValue(contentBlocking));
@@ -1554,6 +1554,8 @@ public:
         if (message->what == kExtensionPrivacyChanged) {
             summit::SetExtensionPrivacyValues(message->GetString("regular", ""), message->GetString("private", ""));
             ApplyExtensionPrivacy();
+            // Blend in's language follows fingerprinting protection in force (#472).
+            GiveNetworkSettings();
             // Windows read the WebRTC policy in force again (#339).
             fShared->Change([](summit::Profile&) -> uint32 { return summit::SharedProfile::kSettingsChanged; });
             SendPreferencesState(); // Which extension controls what (#449).
@@ -2704,6 +2706,13 @@ private:
         if (const auto logs = CTLogListFile(); !logs.empty()) json["ct"] = {{"logs", logs}};
         // The network lock (#419).
         if (!fNetworkPaused.empty()) json["paused"] = fNetworkPaused;
+        // Blend in (#472): with fingerprinting protection on, the session's
+        // pages see en-US as the only language (navigator.languages, Intl,
+        // Accept-Language), as Tor windows do. Translation stays per page.
+        if (fShared->Read([&](const summit::Profile& profile) {
+                return profile.fingerprintingBlendIn && summit::FingerprintingProtectionInForce(profile, privateSession);
+            }))
+            json["blendIn"] = true;
         context.SetNetworkSettings(json.dump().c_str());
         context.SetNavigationFilter(summit::LinkPrivacyService::Shared().Filter(privateSession));
         // HTTPS-Only mode (#343): every site's pages, unless the user went on

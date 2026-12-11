@@ -136,11 +136,19 @@ too (`WebPage::adjustSettingsForLockdownMode`). The site policy is `"hardened"` 
 when on everywhere), given to the engine as `WebsitePolicies::lockdownMode`
 for main-frame navigations. `JSC_*` environment variables are testing
 switches: an installed Summit drops them unless started with `--testing`.
-Not done: web fonts limited (the Cocoa ports' safe font parser has no
-FreeType counterpart), hardened by default for sites the user never visited
-(Edge's idea), WebGPU off by default outside hardened mode (an owner's
-decision), and Android (its process manager cannot start a web process with
-`--lockdown` yet, so the engine leaves its navigations alone).
+WebGPU outside hardened mode (owner's decision, 11 Dec 2026): **off by
+default** on every platform. Linux engines are built without it
+(`ENABLE_WEBGPU` OFF); air/OS engines are built with Dawn but leave
+`WebGPUEnabled` off unless Summit starts with `SUMMIT_WEBGPU=1`
+(`SummitWebPagePreferences.cpp`, `webgpu.md`): pages would drive the Vulkan
+driver from the web process (no GPU process, #475), and upstream ships WebGPU
+only on Apple platforms. WebGL stays on outside hardened mode.
+
+Deferred by the owner (label `future`): hardened by default for sites the
+user never visited (Edge's idea, #517); web fonts limited (the Cocoa ports'
+safe font parser has no FreeType counterpart, #518); Android (its process
+manager cannot start a web process with `--lockdown` yet, so the engine leaves
+its navigations alone, #519).
 
 On Linux (`linux.md` › Sandbox): the same Preferences switch and a per-site
 menu item, the same profile fields; the engine's WPE navigation policies

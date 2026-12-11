@@ -163,8 +163,12 @@ whenever Dawn is in the deps prefix; the init cache turns `ENABLE_WEBGPU` on.
   the only dynamic symbols both export are libstdc++ template instantiations),
   and libWebKit is linked `-Bsymbolic`, so Dawn's exported abseil and its weak
   `AbslInternal*` hooks do not interpose on WebKit's copy or vice versa.
-- Runtime preference: `WebView.cpp` sets `WebGPUEnabled` on when the engine is
-  built with WebGPU; `SUMMIT_PREF_OFF=webgpu` turns it off (#147 convention).
+- Runtime preference: off by default (#456, `docs/hardening.md`): pages would
+  drive the Vulkan driver from the web process, and upstream ships WebGPU only
+  on Apple platforms, behind its GPU process. `SUMMIT_WEBGPU=1` in Summit's
+  environment turns `WebGPUEnabled` on (`SummitWebPagePreferences.cpp`) when the
+  engine is built with WebGPU; `SUMMIT_PREF_OFF=webgpu` still wins, and hardened
+  mode turns it off in any case.
 
 ## Packaging for airos-ci
 

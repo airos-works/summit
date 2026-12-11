@@ -338,6 +338,17 @@ cool-downs:
   still tell Summit from Safari, but not one Summit user from another.
   Sites that offer downloads by system will offer the Mac one; turning
   protection off for the site (shield) brings Haiku back there.
+- **Blend in's language** (#472): with Blend in and fingerprinting protection
+  on, every page of the session sees en-US as the only language, as in Tor
+  windows: `navigator.language(s)`, Intl's default locale and
+  `Accept-Language: en-US,en;q=0.9` (Safari's on an English Mac), on sites
+  excepted from protection too, since the language belongs to the session's
+  web processes (`"blendIn"` in the session's network settings:
+  `WebProcess::setNetworkSettingsHaiku`, `CurlRequest`). Turning it off gives
+  open pages a `languagechange` event and the user's languages back. Pages
+  are not translated automatically: the per-page translation offer stays as
+  it is (#521, future). The exit country's time zone with the VPN is #520
+  (future). air/OS only: Linux and Android have no Blend in.
 - The noise is per session: a site that sees the same Summit in two sessions
   gets two fingerprints, but within a session it can link tabs, as in Brave.
 - A page's own cookies, the IP address and server-side signals are not
