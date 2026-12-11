@@ -71,8 +71,18 @@ Not used, as checked on 1 November 2026:
 - Downloads (#435): a download whose address is listed is cancelled when it
   starts, with a notice. Pages, frames and downloads stopped are counted in
   the Privacy Report ("Dangerous sites and downloads stopped").
-- Not done (#435): subresources (scripts, images) are not checked, and the
-  phishing list is by domain, so a phishing page on a shared host
+- Not done (#435): subresources (scripts, images, style sheets, XHR) are
+  not checked. Their requests go from the web process to the network
+  process and never reach the browser, which holds the lists and the
+  canonicalisation (`src/core/SafeBrowsing.cpp`); checking them would mean
+  the lists, their hourly reloads, the user's "Visit This Site Anyway"
+  hosts and the on/off switch in the network process, for little gain: the
+  phishing list is by domain and a phishing page is a page or a frame (both
+  checked), and URLhaus's entries are payload addresses that arrive as
+  downloads or navigations (checked). A community list hit on a shared host
+  would break pages silently (Chrome checks subresources too, but against
+  Google's curated lists). The phishing list is by domain, so a phishing
+  page on a shared host
   (sites.google.com, pages.dev) is missed. Closing that gap needs a URL-level
   hash-prefix service: Google Safe Browsing v5 through an Oblivious HTTP relay
   (what Chrome's standard protection does) needs a Google API key and a relay

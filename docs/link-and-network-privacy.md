@@ -246,8 +246,9 @@ processes launched later). The network process applies it per request
   error and the browser shows its question ("it was not publicly logged as
   browsers require (Certificate Transparency)"); as in Chrome it can be
   passed except on HSTS hosts, and the accepted certificate is then not
-  checked for CT. Not checked: chains to other roots (none on air/OS unless
-  a CA file is configured), accepted certificates, resumed sessions.
+  checked for CT. Not checked: chains to other roots (libcurl trusts only that
+  bundle on air/OS, so this covers a CA file given to a handle in future),
+  accepted certificates, resumed sessions.
   The list and the root bundle are read once per network process, at its
   first new TLS session (20 ms on the X399); a leaf found compliant is
   remembered (128 leaves), so a page's parallel connections to a host check
