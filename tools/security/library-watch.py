@@ -3,7 +3,8 @@
 
 Reads the pinned versions from airos-ci (forks/forks.json + forks.lock.json:
 the forks Summit's engine and Tor component are built from; deps/recipes: the
-image's OpenSSL, curl and HTTP/3 libraries Summit links), from this
+image's OpenSSL, curl and HTTP/3 libraries, at whose versions Summit builds its
+own curl and QUIC libraries; summit/build-deps.sh: Summit's own OpenSSL 4), from this
 repository (engine/*.lock.json; the Android build's own cerbero recipes) and,
 when given, from a wpe-android-cerbero checkout (the Android APK's GLib,
 libsoup, GStreamer, OpenSSL...). For each library it asks OSV.dev which known
@@ -132,7 +133,13 @@ def collect(airos_ci, cerbero):
         if os.path.exists(path):
             match = re.search(r"^VERSION=(\S+)", open(path).read(), re.M)
             if match:
-                add(recipe, match.group(1), f"airos-ci deps/recipes/{recipe}.sh (the image's library Summit links)")
+                add(recipe, match.group(1), f"airos-ci deps/recipes/{recipe}.sh (the image's library; Summit builds its own curl, nghttp3 and ngtcp2 at this version)")
+    # Summit's own OpenSSL 4 (ECH, #353): summit/build-deps.sh's OPENSSL4_URL.
+    path = os.path.join(airos_ci, "summit/build-deps.sh")
+    if os.path.exists(path):
+        match = re.search(r"^OPENSSL4_URL=\S*/openssl-(\d[\w.]*)\.tar", open(path).read(), re.M)
+        if match:
+            add("openssl", match.group(1), "airos-ci summit/build-deps.sh (Summit's own OpenSSL, libssl.so.4)")
     engine = os.path.join(ROOT, "engine")
     for name in ("icu", "libzip"):
         data = json.load(open(os.path.join(engine, name + ".lock.json")))

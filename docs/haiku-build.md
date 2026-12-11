@@ -77,12 +77,14 @@ the air/OS build.
   `gcc_syslibs`.
 - **Engine**: the same WebKit, Haiku port and options as the air/OS x86_64
   engine, compiled against that SDK, in trees of its own. It links the
-  release's own libraries: OpenSSL, curl, nghttp2, libpsl, SQLite, libxml2,
+  release's own libraries: nghttp2, libpsl, SQLite, libxml2,
   libxslt, libjpeg-turbo, libpng, libwebp, Little CMS, Brotli, WOFF2,
   FreeType, Expat, Fontconfig, HarfBuzz and libexecinfo. The package
-  carries only what the release lacks: ICU 78, libzip, libepoxy, and a
+  carries what the release lacks: ICU 78, libzip, libepoxy, a
   private Mesa (EGL, llvmpipe, softpipe, Zink), because Haiku's Mesa has no
-  EGL. A second copy of a system library would clash in Summit's processes.
+  EGL, and, on every target, Summit's own TLS stack: OpenSSL 4 (for
+  Encrypted Client Hello, #353; `libssl.so.4` beside the system's `.so.3`)
+  with curl, nghttp3 and ngtcp2 built against it. A second copy of a system library would clash in Summit's processes.
   The Media Kit's FFmpeg reader, for example, loads the system's libass,
   which needs the system's newer Fontconfig, and does not load at all next
   to an older copy. The air/OS x86_64 engine has done the same with the
@@ -124,7 +126,8 @@ packages (bash, coreutils, FreeType, ICU, zlib, Noto). It has no Media Kit or
 Game Kit, no OpenSSL, curl, Fontconfig or Mesa, and no CA certificates. The
 arm64 `summit_webkit` therefore carries more than the x86_64 one:
 
-- OpenSSL 3.5.9 (as air/OS's `airos_openssl`), curl, nghttp2, libpsl, SQLite,
+- OpenSSL 3.5.9 (as air/OS's `airos_openssl`) for tor, Summit's OpenSSL 4,
+  curl, nghttp2, libpsl, SQLite,
   libxml2, libxslt, FreeType, Fontconfig, HarfBuzz, the image libraries, ICU
   78 and the rest, built from the airos-works forks as for air/OS arm64;
 - the Mozilla CA roots (curl's extract of 5 November 2026) in

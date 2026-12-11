@@ -179,15 +179,30 @@ processes launched later). The network process applies it per request
   (#341) asks the same DoH server for the chain itself (#353; see
   content-blocker.md), so names resolved over DoH are checked too; only a
   proxy that resolves names still skips it.
-- **Encrypted Client Hello (ECH, #353)** is not available: the TLS name of
-  each connection (SNI) is still sent in the clear. ECH needs OpenSSL 4.0 or
-  later (or BoringSSL/wolfSSL) and libcurl built with `--enable-ech` and
-  `--enable-httpsrr` (curl reads the ECH config from the HTTPS record of a DoH
-  answer). The image's OpenSSL is 3.5 (airos-ci `deps/recipes/openssl`, and
-  the HaikuPorts `openssl3` package for the stock Haiku build), which has no
-  ECH. Once the image moves to OpenSSL 4.x, the curl fork's recipe gains the
-  two configure options and the network process sets `CURLOPT_ECH` to
-  `"true"` (use ECH when the HTTPS record offers it) for DoH-resolved names.
+- **Encrypted Client Hello (ECH, #353)**: for a name looked up over DNS over
+  HTTPS, the request handle sets `CURLOPT_ECH` to `"true"`
+  (`CurlHandle::setEncryptedClientHelloHaiku`, from
+  `CurlNetworkSettingsHaiku::apply`): libcurl asks the DoH server for the
+  name's HTTPS record along with its addresses, and when the record carries
+  an ECHConfigList the real server name travels only inside the encrypted
+  ClientHello (the outer one names the provider's public name, for example
+  `cloudflare-ech.com`). Without one, the connection's context gets
+  `SSL_OP_ECH_GREASE`, so a GREASE ECH extension is sent, as Chrome and
+  Firefox do, and real ECH does not stand out. A server that turns ECH down
+  (it proves its public name and refuses the inner hello: a stale key in the
+  HTTPS record, or ECH switched off) fails the handshake with
+  `CURLE_ECH_REQUIRED`; nothing was sent yet, and the request goes once more
+  without ECH (`CurlRequest::retryOnFreshConnectionHaiku`; libcurl does not
+  hand over the server's retry configs, which browsers retry with). Not used
+  with the system's resolver (no HTTPS record; the name went out in clear
+  text anyway), nor through a proxy that resolves names: in a Tor window the
+  exit relay looks the name up and tor answers no HTTPS records, so there is
+  no ECHConfig to use, and a GREASE extension would only set Summit's Tor
+  traffic apart. Plain handles (web push, WebAuthn, DNS prefetch) do not use
+  it. ECH needs OpenSSL 4: Summit carries its own (libssl.so.4 and
+  libcrypto.so.4, next to the system's OpenSSL 3, which nothing else stops
+  using) and its own curl, nghttp3 and ngtcp2 built against it
+  (`--enable-ech --enable-httpsrr`; airos-ci `summit/build-deps.sh`).
 - **Partitioning**: a request to another site than its top-level page's
   (`firstPartyForCookies`) gets its own libcurl share for (session, top-level
   site): connections, TLS session tickets and DNS cache are not shared with
