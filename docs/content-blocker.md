@@ -312,6 +312,42 @@ Cookies set by a response from a name of the page's site that is an alias
 of another site's host last at most 7 days (`Max-Age=604800` added when they
 would last longer), as Safari's ITP caps them.
 
+### CNAME uncloaking on libsoup (Linux, Android; #484)
+
+The same rule and the same tracker hosts (the platform's
+`SetCloakedTrackerHosts`: `webkit_summit_content_blocker_set_cloaked_tracker_hosts`,
+sent to every network process). The aliases come from the network process's
+own resolver (`NetworkProcess/soup/SummitSecureDNSSoup.cpp`), so they cost no
+question of their own: with secure DNS the provider's CNAME chain, which it
+keeps anyway; with the system's resolver, while uncloaking is on, the
+resolver asks `getaddrinfo` with `AI_CANONNAME` in place of GIO's own lookup
+(the same A/AAAA question; the canonical name comes with the answer),
+kept ten minutes. `NetworkDataTaskSoup` checks a request when it starts
+(the alias known) and otherwise when its name has been resolved
+(`G_SOCKET_CLIENT_RESOLVED`), before the connection is made: the request is
+never sent, nor is a TLS handshake made. It fails as blocked by the content
+blocker and the page gets a "cloaked" event with the tracker's name (the
+shield and the Privacy Report). Not top documents, preconnects, pages whose
+blocker is off (the main frame's navigation tells the network process), nor
+requests a proxy resolves (the name is never looked up there). The hosts
+travel and are kept as sorted 64-bit hashes of their names: the network
+process holds 0.3-1 MB more with the 96,000 hosts of the default lists (as
+names, 6.5 MB). The app finds the hosts in the lists' texts (BlockedHosts,
+65-95 ms on the .93 server) once per set of lists, off the UI thread. Not
+done on libsoup: the 7-day cap of cookies from cloaked names.
+
+Cost (12 December 2026, 10 news pages, fresh processes, rounds alternating
+on and off, system resolver, container on the .93 server; 3 rounds with the
+names kept, 2 with the hashes): no extra DNS questions (port 53: 398-421
+off, 385-389 on, fewer because stopped requests open no connection), the
+network process's CPU 15.3-18.3 s off and 14.8-16.7 s on, page load times
+within noise (sum 20.3-34.9 s off, 17.8-28.0 s on); 10-12 cloaked trackers
+stopped per run (AT Internet behind `a1.api.bbc.com`, Criteo, Bounce
+Exchange, Proximic). The check itself is a hash lookup per label of the
+canonical names, and only when a name has been resolved. In the app (GNOME
+and KDE) a hosts-file alias of a 2o7.net name on a page is stopped before its
+request and counted in the Privacy Report under 2o7.net.
+
 Brave's own list of known cloaked first-party names
 (`brave-firstparty-cname.txt`) is a default list: those names are blocked
 by the lists at once, at Standard too.
@@ -426,10 +462,9 @@ WebCore side (`SummitContentBlocker.cpp`, `USE(SUMMIT)`). What differs:
   by address, My filters with the lines Summit does not apply) and the sites
   with choices of their own. The profile's settings are air/OS's
   (`contentBlocking`, `siteShields`).
-- **Not on Android yet:** CNAME uncloaking (the network process there uses
-  libsoup, and the uncloaking lives in the curl backend; Brave's list of
-  cloaked first-party names still applies), the 7-day cap of cookies from
-  cloaked names, the cross-site cookie counts of the panel (also curl's),
+- **CNAME uncloaking on Android and Linux** (#484, the libsoup ports; see
+  "CNAME uncloaking on libsoup" above).
+- **Not on Android yet:** the 7-day cap of cookies from cloaked names, the cross-site cookie counts of the panel (also curl's),
   Block Element and the regional list offer's prompt (the regional lists of
   the system's languages are offered in Filter Lists).
 

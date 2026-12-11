@@ -45,6 +45,8 @@ struct Engine {
     void (*setLists)(const char* const*, size_t) = nullptr;
     void (*setSitePolicy)(const char*, const char*, int32_t) = nullptr;
     void (*setEventHandler)(EventFunction, void*) = nullptr;
+    // CNAME uncloaking (#484); engines before it have none.
+    void (*setCloakedTrackerHosts)(const char* const*, size_t) = nullptr;
     bool complete() const { return compile && lookUp && remove && setLists && setSitePolicy && setEventHandler; }
 };
 
@@ -60,6 +62,7 @@ const Engine& engine()
             e.setLists = reinterpret_cast<decltype(e.setLists)>(dlsym(webkit, "webkit_summit_content_blocker_set_lists"));
             e.setSitePolicy = reinterpret_cast<decltype(e.setSitePolicy)>(dlsym(webkit, "webkit_summit_content_blocker_set_site_policy"));
             e.setEventHandler = reinterpret_cast<decltype(e.setEventHandler)>(dlsym(webkit, "webkit_summit_content_blocker_set_event_handler"));
+            e.setCloakedTrackerHosts = reinterpret_cast<decltype(e.setCloakedTrackerHosts)>(dlsym(webkit, "webkit_summit_content_blocker_set_cloaked_tracker_hosts"));
         }
         if (!e.complete())
             __android_log_print(ANDROID_LOG_WARN, "Summit", "the engine has no Summit content blocker");
@@ -192,6 +195,18 @@ public:
         for (const auto& identifier : identifiers)
             names.push_back(identifier.c_str());
         engine().setLists(names.data(), names.size());
+    }
+    // CNAME uncloaking (#484): the engine's network process checks requests'
+    // aliases against the tracker hosts.
+    bool UncloaksTrackers() const override { return engine().setCloakedTrackerHosts; }
+    void SetCloakedTrackerHosts(const std::vector<std::string>& hosts) override
+    {
+        std::vector<const char*> names;
+        names.reserve(hosts.size());
+        for (const auto& host : hosts)
+            names.push_back(host.c_str());
+        if (engine().setCloakedTrackerHosts)
+            engine().setCloakedTrackerHosts(names.data(), names.size());
     }
     std::string BuiltInText(const std::string& name) override
     {

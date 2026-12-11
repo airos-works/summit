@@ -43,6 +43,7 @@ void webkit_summit_content_blocker_set_site_policy(const char* policy, const cha
 typedef void (*WebKitSummitProtectionEventFunc)(guint64 page, const char* kind, const char* url, const char* list, const char* type,
     const char* cname, const char* pageURL, gpointer userData);
 void webkit_summit_content_blocker_set_event_handler(WebKitSummitProtectionEventFunc, gpointer userData);
+void webkit_summit_content_blocker_set_cloaked_tracker_hosts(const char* const* hosts, gsize count);
 void webkit_summit_fingerprinting_set_site_policy(WebKitNetworkSession*, const char* site, gint32 value);
 void webkit_summit_fingerprinting_set_script_hosts(const char* const* sites);
 }
@@ -142,6 +143,17 @@ public:
         for (const auto& identifier : identifiers)
             names.push_back(identifier.c_str());
         webkit_summit_content_blocker_set_lists(names.data(), names.size());
+    }
+    // CNAME uncloaking (#484): the network process checks requests' aliases
+    // against the hosts of the tracker rules.
+    bool UncloaksTrackers() const override { return true; }
+    void SetCloakedTrackerHosts(const std::vector<std::string>& hosts) override
+    {
+        std::vector<const char*> names;
+        names.reserve(hosts.size());
+        for (const auto& host : hosts)
+            names.push_back(host.c_str());
+        webkit_summit_content_blocker_set_cloaked_tracker_hosts(names.data(), names.size());
     }
     std::string BuiltInText(const std::string& name) override { return std::string(BuiltInResource(ResourcePath(name))); }
     std::vector<std::string> Languages() override

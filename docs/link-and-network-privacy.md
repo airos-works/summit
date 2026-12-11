@@ -367,7 +367,8 @@ settings above reach them differently:
   certificate check); TLS 1.2 servers (about 6 % of handshakes) pay one
   round trip more.
   `SUMMIT_TLS_RESUMPTION=1` keeps GIO's resumption, for measurements.
-- **Not on Linux and Android yet**: CNAME uncloaking, and connections kept
+- CNAME uncloaking on Linux and Android: see content-blocker.md (#484).
+- **Not on Linux and Android yet**: connections kept
   per top-level site. libsoup 3 pools connections per SoupSession and host
   only (its connection manager is private), so a pool per site needs a
   SoupSession per site, as Tor tabs have; for every session that means
