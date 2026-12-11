@@ -1,0 +1,8 @@
+#!/bin/sh
+# Summit starts "tor -f TORRC --defaults-torrc DEFAULTS" from SUMMIT_TOR_DIR: run the stand-in.
+here=$(dirname "$0")
+for python in python3.12 python3 python; do
+	command -v $python >/dev/null 2>&1 && exec $python "$here/fake_tor.py" "$@"
+done
+echo "fake tor: no python" >&2
+exit 127

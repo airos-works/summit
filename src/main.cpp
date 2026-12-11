@@ -4185,6 +4185,26 @@ private:
             summit::McpReply(message, fUpdates->State());
             return;
         }
+        if (action == "clear_data") {
+            // As Preferences › History and Data's buttons (#473: the privacy
+            // probes clear between their runs): the same requests, all time.
+            json requested = json::array();
+            for (const auto& what : request.value("what", json::array())) {
+                const std::string kind = what.is_string() ? what.get<std::string>() : std::string();
+                const uint32 code = kind == "history" ? summit::kClearHistoryRequest : kind == "site_data" ? summit::kClearSiteDataRequest
+                    : kind == "cache" ? summit::kClearCacheRequest : 0;
+                if (!code) { summit::McpReplyError(message, "unknown kind \"" + kind + "\" (history, site_data or cache)"); return; }
+                PostMessage(code);
+                requested.push_back(kind);
+            }
+            // Removals still running in the engine's stores (those asked
+            // before this request are counted; these are queued behind it).
+            size_t pending = 0;
+            for (const auto& [identifier, kind] : fDataRequests)
+                if (kind == summit::kClearSiteDataRequest || kind == summit::kClearCacheRequest) ++pending;
+            summit::McpReply(message, json{{"requested", requested}, {"pending", pending}});
+            return;
+        }
         summit::McpReplyError(message, "unknown request \"" + action + "\"");
     }
     // chrome.management's ExtensionInfo of an installed extension.

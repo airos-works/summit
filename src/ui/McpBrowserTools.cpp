@@ -714,6 +714,19 @@ void RegisterMcpBrowserTools(mcp::Server& server, const std::shared_ptr<McpConte
             return ToolResult::Data(McpAsk(context->app, {{"action", "updates"}, {"do", mcp::StringArgument(arguments, "do", "status")}},
                 5000000, "The application thread (WebKit's main loop)"));
         }, false});
+
+    server.Add({"clear_data",
+        "Clear the profile's data as Preferences › History and Data does, for all time: history (with form history "
+        "and favicons), site_data (cookies, storage, IndexedDB, service workers, form history, tracking records; the "
+        "profile's and every container's) and cache. Returns at once; pending counts site data and cache removals "
+        "still running (call again with no what until it is 0).",
+        Schema().StringArray("what", "history, site_data and/or cache"),
+        [context](const Json& arguments) {
+            Json what = Json::array();
+            if (auto list = arguments.find("what"); list != arguments.end() && list->is_array()) what = *list;
+            return ToolResult::Data(McpAsk(context->app, {{"action", "clear_data"}, {"what", what}}, 3000000,
+                "The application thread (WebKit's main loop)"));
+        }, false});
 }
 }
 #endif
