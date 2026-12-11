@@ -123,6 +123,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           WEBSITE_DEPLOY_KEY: ${{ secrets.SUMMIT_WEBSITE_DEPLOY_KEY }}
           WEBSITE_RELEASE: latest-android
+          # airos-ci's lib/env.sh puts TMPDIR under the build server's
+          # /data2/airos, which this runner lacks: mktemp failed there.
+          TMPDIR_OVERRIDE: ${{ runner.temp }}
         run: |
           rm -rf "$RUNNER_TEMP/airos-ci"
           git clone -q --depth 1 https://github.com/airos-works/airos-ci.git "$RUNNER_TEMP/airos-ci"
