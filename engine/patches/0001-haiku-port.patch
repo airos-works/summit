@@ -54221,7 +54221,7 @@ index 9b623624635ab684de789a4b92d9aa3417ad3201..68c1f2eb4ffea05c41dfa262d13201ac
  }
  
 diff --git a/Source/WebCore/platform/graphics/PlatformDisplay.h b/Source/WebCore/platform/graphics/PlatformDisplay.h
-index 044e2af82c0c9e0dd0fe3eec8ae0be3b6c0206c9..075264530eabbdb68169ff6a4cf9e2c5fd69f960 100644
+index 044e2af82c0c9e0dd0fe3eec8ae0be3b6c0206c9..9724597c1d2a3c79884bb986055517d817dcb416 100644
 --- a/Source/WebCore/platform/graphics/PlatformDisplay.h
 +++ b/Source/WebCore/platform/graphics/PlatformDisplay.h
 @@ -26,6 +26,7 @@
@@ -54262,7 +54262,19 @@ index 044e2af82c0c9e0dd0fe3eec8ae0be3b6c0206c9..075264530eabbdb68169ff6a4cf9e2c5
  #endif
  
  #if ENABLE(VIDEO) && USE(GSTREAMER_GL)
-@@ -131,7 +135,8 @@ protected:
+@@ -119,6 +123,11 @@ public:
+ 
+ #if USE(SKIA)
+     GLContext* skiaGLContext();
++#if USE(SUMMIT) && OS(LINUX)
++    // Off in the web processes of private and Tor sessions: they neither
++    // read nor write the shared shader cache (PlatformDisplaySkia.cpp).
++    WEBCORE_EXPORT static void setSummitShaderCacheEnabled(bool);
++#endif
+     static void makeSkiaGLContextCurrentIfExists();
+     void setSkiaGLContextForCurrentThread(std::unique_ptr<GLContext>&&);
+     GrDirectContext* skiaGrContext() const;
+@@ -131,7 +140,8 @@ protected:
      explicit PlatformDisplay(Ref<GLDisplay>&&);
  
      const Ref<GLDisplay> m_eglDisplay;
@@ -87542,7 +87554,7 @@ index fb6b13e4e1338ee654c84f55cd8d4e42837e0ac9..c7b7cf0d760f0d41cf158c9b052fbd9b
      return platformImage->makeShader(repeatX() ? SkTileMode::kRepeat : SkTileMode::kDecal, repeatY() ? SkTileMode::kRepeat : SkTileMode::kDecal, samplingOptions, patternSpaceTransform());
  }
 diff --git a/Source/WebCore/platform/graphics/skia/PlatformDisplaySkia.cpp b/Source/WebCore/platform/graphics/skia/PlatformDisplaySkia.cpp
-index 22bcc672ff7915dcc4699148dd4d88f623bf8244..fdd776dec666c413a720fc9cd210d7a426fea972 100644
+index 22bcc672ff7915dcc4699148dd4d88f623bf8244..7474a4a80d070e730c07f6efbd0ff143b76730eb 100644
 --- a/Source/WebCore/platform/graphics/skia/PlatformDisplaySkia.cpp
 +++ b/Source/WebCore/platform/graphics/skia/PlatformDisplaySkia.cpp
 @@ -29,6 +29,9 @@
@@ -87623,7 +87635,7 @@ index 22bcc672ff7915dcc4699148dd4d88f623bf8244..fdd776dec666c413a720fc9cd210d7a4
  #if USE(LIBDRM)
  static inline bool isNewIntelDevice()
  {
-@@ -257,6 +303,111 @@ static size_t initializeMaxResourceCacheBytes(GrDirectContext* grContext)
+@@ -257,6 +303,122 @@ static size_t initializeMaxResourceCacheBytes(GrDirectContext* grContext)
      return grContext->getResourceCacheLimit();
  }
  
@@ -87635,7 +87647,11 @@ index 22bcc672ff7915dcc4699148dd4d88f623bf8244..fdd776dec666c413a720fc9cd210d7a4
 +// a phone (MT6769, Mali-G52), between the page's first paint and the screen.
 +// A binary loads in about a millisecond; one the driver rejects is compiled
 +// again by Skia. A subdirectory per driver version; SUMMIT_SHADER_CACHE=0
-+// turns the cache off.
++// turns the cache off. Only Skia's own programs go in (WebGL's do not), and
++// the web processes of private and Tor sessions neither read nor write it,
++// so they leave nothing on disk and never load what another process wrote.
++static std::atomic<bool> s_summitShaderCacheEnabled { true };
++
 +class SummitShaderCache final : public GrContextOptions::PersistentCache {
 +public:
 +    static SummitShaderCache* create(const GrGLInterface& interface)
@@ -87667,6 +87683,8 @@ index 22bcc672ff7915dcc4699148dd4d88f623bf8244..fdd776dec666c413a720fc9cd210d7a4
 +
 +    sk_sp<SkData> load(const SkData& key) override
 +    {
++        if (!s_summitShaderCacheEnabled.load(std::memory_order_relaxed))
++            return nullptr;
 +        auto path = makeUTF8CString(pathForKey(key));
 +        int fd = open(path.legacyCStringPointer(), O_RDONLY | O_CLOEXEC);
 +        if (fd < 0)
@@ -87686,7 +87704,7 @@ index 22bcc672ff7915dcc4699148dd4d88f623bf8244..fdd776dec666c413a720fc9cd210d7a4
 +
 +    void store(const SkData& key, const SkData& data, const SkString&) override
 +    {
-+        if (!data.size() || key.size() + data.size() >= maximumEntrySize)
++        if (!data.size() || key.size() + data.size() >= maximumEntrySize || !s_summitShaderCacheEnabled.load(std::memory_order_relaxed))
 +            return;
 +        auto pathString = pathForKey(key);
 +        auto path = makeUTF8CString(pathString);
@@ -87724,6 +87742,11 @@ index 22bcc672ff7915dcc4699148dd4d88f623bf8244..fdd776dec666c413a720fc9cd210d7a4
 +    String m_directory;
 +};
 +
++void PlatformDisplay::setSummitShaderCacheEnabled(bool enabled)
++{
++    s_summitShaderCacheEnabled.store(enabled, std::memory_order_relaxed);
++}
++
 +static GrContextOptions::PersistentCache* summitShaderCache(const GrGLInterface& interface)
 +{
 +    // Made once, by the first context, which is current here.
@@ -87735,7 +87758,7 @@ index 22bcc672ff7915dcc4699148dd4d88f623bf8244..fdd776dec666c413a720fc9cd210d7a4
  class SkiaGLContext : public ThreadSafeRefCountedAndCanMakeThreadSafeWeakPtr<SkiaGLContext> {
  public:
      static Ref<SkiaGLContext> create(PlatformDisplay& display)
-@@ -280,8 +431,13 @@ public:
+@@ -280,8 +442,13 @@ public:
          // terminates the display. Once it is terminated, drop the Skia resources without calling into GL.
          RefPtr display = glContext->display();
          bool didRelease = display && display->runIfNotTerminated([&](EGLDisplay) {
@@ -87751,7 +87774,7 @@ index 22bcc672ff7915dcc4699148dd4d88f623bf8244..fdd776dec666c413a720fc9cd210d7a4
              grContext = nullptr;
          });
          if (!didRelease)
-@@ -317,6 +473,10 @@ public:
+@@ -317,6 +484,10 @@ public:
              return;
  
          GLContext::ScopedGLContextCurrent scopedCurrent(*m_skiaGLContext);
@@ -87762,7 +87785,7 @@ index 22bcc672ff7915dcc4699148dd4d88f623bf8244..fdd776dec666c413a720fc9cd210d7a4
          switch (critical) {
          case Critical::No:
              m_skiaGrContext->purgeUnlockedResources(GrPurgeResourceOptions::kScratchResourcesOnly);
-@@ -350,6 +510,12 @@ private:
+@@ -350,6 +521,12 @@ private:
          options.fExecutor = s_executor.get();
          if (auto bytes = glyphCacheTextureMaximumBytes())
              options.fGlyphCacheTextureMaximumBytes = *bytes;
@@ -87775,7 +87798,7 @@ index 22bcc672ff7915dcc4699148dd4d88f623bf8244..fdd776dec666c413a720fc9cd210d7a4
  
          if (auto grContext = GrDirectContexts::MakeGL(skiaGLInterface(), options)) {
              m_skiaGLContext = WTF::move(glContext);
-@@ -369,10 +535,79 @@ private:
+@@ -369,10 +546,79 @@ private:
  
  GLContext* PlatformDisplay::skiaGLContext()
  {
@@ -87856,7 +87879,7 @@ index 22bcc672ff7915dcc4699148dd4d88f623bf8244..fdd776dec666c413a720fc9cd210d7a4
      }
      return s_skiaGLContext->skiaGLContext();
  #else
-@@ -402,6 +637,9 @@ void PlatformDisplay::setSkiaGLContextForCurrentThread(std::unique_ptr<GLContext
+@@ -402,6 +648,9 @@ void PlatformDisplay::setSkiaGLContextForCurrentThread(std::unique_ptr<GLContext
          return;
      }
      ASSERT(!s_skiaGLContext);
@@ -298114,7 +298137,7 @@ index 0000000000000000000000000000000000000000..a7e395fd00c66b2a58b92b1567fbb946
 +
 +} // namespace WebKit
 diff --git a/Source/WebKit/WebProcess/WebProcess.cpp b/Source/WebKit/WebProcess/WebProcess.cpp
-index 6eb0e1d77f9c5c8d7d793408da07f25a12f2ba67..141eb85cc5a659239b70c68b851db28a3bfc930d 100644
+index 6eb0e1d77f9c5c8d7d793408da07f25a12f2ba67..d6e6d31a2a5bbb0e4b6172b97d6a7eb17c3af4f1 100644
 --- a/Source/WebKit/WebProcess/WebProcess.cpp
 +++ b/Source/WebKit/WebProcess/WebProcess.cpp
 @@ -26,6 +26,10 @@
@@ -298136,7 +298159,17 @@ index 6eb0e1d77f9c5c8d7d793408da07f25a12f2ba67..141eb85cc5a659239b70c68b851db28a
  #include "WebExtensionMatchPattern.h"
  #include "WebFileSystemStorageConnection.h"
  #include "WebFrame.h"
-@@ -186,6 +191,9 @@
+@@ -141,6 +146,9 @@
+ #include <WebCore/Notification.h>
+ #include <WebCore/Page.h>
+ #include <WebCore/PageGroup.h>
++#if USE(SUMMIT) && OS(LINUX) && USE(SKIA)
++#include <WebCore/PlatformDisplay.h>
++#endif
+ #include <WebCore/PermissionController.h>
+ #include <WebCore/PlatformKeyboardEvent.h>
+ #include <WebCore/PlatformMediaEngineConfigurationFactory.h>
+@@ -186,6 +194,9 @@
  
  #if !OS(WINDOWS)
  #include <unistd.h>
@@ -298146,7 +298179,7 @@ index 6eb0e1d77f9c5c8d7d793408da07f25a12f2ba67..141eb85cc5a659239b70c68b851db28a
  #endif
  
  #if ENABLE(MEDIA_STREAM)
-@@ -317,6 +325,50 @@ static const Seconds nonVisibleProcessEarlyMemoryCleanupDelay { 10_s };
+@@ -317,6 +328,50 @@ static const Seconds nonVisibleProcessEarlyMemoryCleanupDelay { 10_s };
  static const Seconds nonVisibleProcessMemoryCleanupDelay { 120_s };
  #endif
  
@@ -298197,7 +298230,7 @@ index 6eb0e1d77f9c5c8d7d793408da07f25a12f2ba67..141eb85cc5a659239b70c68b851db28a
  namespace WebKit {
  using namespace WebCore;
  
-@@ -325,10 +377,130 @@ WTF_MAKE_TZONE_ALLOCATED_IMPL(WebProcess);
+@@ -325,10 +380,130 @@ WTF_MAKE_TZONE_ALLOCATED_IMPL(WebProcess);
  #if !PLATFORM(GTK) && !PLATFORM(WPE)
  [[noreturn]] static void callExit(IPC::Connection*)
  {
@@ -298328,7 +298361,7 @@ index 6eb0e1d77f9c5c8d7d793408da07f25a12f2ba67..141eb85cc5a659239b70c68b851db28a
  #if PLATFORM(GTK) || PLATFORM(WPE)
  static void crashAfter10Seconds(IPC::Connection*)
  {
-@@ -414,7 +586,7 @@ WebProcess::WebProcess()
+@@ -414,7 +589,7 @@ WebProcess::WebProcess()
      addSupplement<WebMediaKeyStorageManager>();
  #endif
  
@@ -298337,7 +298370,7 @@ index 6eb0e1d77f9c5c8d7d793408da07f25a12f2ba67..141eb85cc5a659239b70c68b851db28a
      addSupplementWithoutRefCountedCheck<UserMediaCaptureManager>();
  #endif
  
-@@ -470,6 +642,29 @@ void WebProcess::initializeProcess(const AuxiliaryProcessInitializationParameter
+@@ -470,6 +645,29 @@ void WebProcess::initializeProcess(const AuxiliaryProcessInitializationParameter
      Inspector::IdentifiersFactory::setIdentifierPrefix(String::number(parameters.processIdentifier->toUInt64()));
  }
  
@@ -298367,7 +298400,7 @@ index 6eb0e1d77f9c5c8d7d793408da07f25a12f2ba67..141eb85cc5a659239b70c68b851db28a
  void WebProcess::initializeConnection(IPC::Connection* connection)
  {
      AuxiliaryProcess::initializeConnection(connection);
-@@ -522,6 +717,10 @@ void WebProcess::initializeWebProcess(WebProcessCreationParameters&& parameters,
+@@ -522,6 +720,10 @@ void WebProcess::initializeWebProcess(WebProcessCreationParameters&& parameters,
  
      m_isPrintProcess = parameters.isPrintProcess;
  
@@ -298378,7 +298411,7 @@ index 6eb0e1d77f9c5c8d7d793408da07f25a12f2ba67..141eb85cc5a659239b70c68b851db28a
      if (parameters.websiteDataStoreParameters)
          setWebsiteDataStoreParameters(WTF::move(*parameters.websiteDataStoreParameters));
  
-@@ -544,6 +743,12 @@ void WebProcess::initializeWebProcess(WebProcessCreationParameters&& parameters,
+@@ -544,6 +746,12 @@ void WebProcess::initializeWebProcess(WebProcessCreationParameters&& parameters,
      // Match the QoS of the UIProcess and the scrolling thread but use a slightly lower priority.
      WTF::Thread::setCurrentThreadIsUserInteractive(-1);
  
@@ -298391,7 +298424,7 @@ index 6eb0e1d77f9c5c8d7d793408da07f25a12f2ba67..141eb85cc5a659239b70c68b851db28a
      m_suppressMemoryPressureHandler = parameters.shouldSuppressMemoryPressureHandler;
      if (!m_suppressMemoryPressureHandler) {
          auto& memoryPressureHandler = MemoryPressureHandler::singleton();
-@@ -551,7 +756,12 @@ void WebProcess::initializeWebProcess(WebProcessCreationParameters&& parameters,
+@@ -551,7 +759,12 @@ void WebProcess::initializeWebProcess(WebProcessCreationParameters&& parameters,
              // If this process contains only non-visible content (e.g. only contains background
              // tabs), then treat the memory warning as if it was a critical warning to maximize the
              // amount of memory released for foreground apps to use.
@@ -298404,7 +298437,18 @@ index 6eb0e1d77f9c5c8d7d793408da07f25a12f2ba67..141eb85cc5a659239b70c68b851db28a
                  critical = Critical::Yes;
  
              if (JSC::Options::dumpHeapOnLowMemory()) [[unlikely]]
-@@ -1105,6 +1315,12 @@ WebPage* WebProcess::webPage(PageIdentifier pageID) const
+@@ -841,6 +1054,10 @@ void WebProcess::setWebsiteDataStoreParameters(WebProcessDataStoreParameters&& p
+ {
+     ASSERT(!m_sessionID);
+     m_sessionID = parameters.sessionID;
++#if USE(SUMMIT) && OS(LINUX) && USE(SKIA)
++    if (parameters.sessionID.isEphemeral())
++        WebCore::PlatformDisplay::setSummitShaderCacheEnabled(false);
++#endif
+ 
+ #if ENABLE(VIDEO)
+     if (!parameters.mediaCacheDirectory.isEmpty())
+@@ -1105,6 +1322,12 @@ WebPage* WebProcess::webPage(PageIdentifier pageID) const
  
  void WebProcess::createWebPage(PageIdentifier pageID, WebPageCreationParameters&& parameters)
  {
@@ -298417,7 +298461,7 @@ index 6eb0e1d77f9c5c8d7d793408da07f25a12f2ba67..141eb85cc5a659239b70c68b851db28a
      m_hasEverHadAnyWebPages = true;
  
      // Read before the parameters are moved from.
-@@ -1136,6 +1352,12 @@ void WebProcess::createWebPage(PageIdentifier pageID, WebPageCreationParameters&
+@@ -1136,6 +1359,12 @@ void WebProcess::createWebPage(PageIdentifier pageID, WebPageCreationParameters&
  
  #if OS(LINUX)
          HighPriorityThreads::singleton().setEnabled(hasVisibleWebPage());
@@ -298430,7 +298474,7 @@ index 6eb0e1d77f9c5c8d7d793408da07f25a12f2ba67..141eb85cc5a659239b70c68b851db28a
  #endif
      } else
          page->reinitializeWebPage(WTF::move(parameters));
-@@ -1169,6 +1391,12 @@ void WebProcess::removeWebPage(PageIdentifier pageID)
+@@ -1169,6 +1398,12 @@ void WebProcess::removeWebPage(PageIdentifier pageID)
  
  #if OS(LINUX)
      HighPriorityThreads::singleton().setEnabled(hasVisibleWebPage());
@@ -298443,7 +298487,7 @@ index 6eb0e1d77f9c5c8d7d793408da07f25a12f2ba67..141eb85cc5a659239b70c68b851db28a
  #endif
  }
  
-@@ -1939,8 +2167,18 @@ void WebProcess::pageActivityStateDidChange(PageIdentifier, OptionSet<WebCore::A
+@@ -1939,8 +2174,18 @@ void WebProcess::pageActivityStateDidChange(PageIdentifier, OptionSet<WebCore::A
          updateCPUMonitorState(CPUMonitorUpdateReason::VisibilityHasChanged);
  #if OS(LINUX)
          HighPriorityThreads::singleton().setEnabled(hasVisibleWebPage());
