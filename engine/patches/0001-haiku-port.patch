@@ -223196,10 +223196,87 @@ index ad27a3a825c89c5ad26127b06563360ec1348ef1..63bc6247ca6ecf227d4c933012d21531
      ReadOnly,
      ReadWrite,
 diff --git a/Source/WebKit/UIProcess/Launcher/glib/BubblewrapLauncher.cpp b/Source/WebKit/UIProcess/Launcher/glib/BubblewrapLauncher.cpp
-index 78fc83c2919e8cc91376e39d7581a91414e63d27..b7c39d1f75e5a09c3bb55c50a518109f4f51c12c 100644
+index 78fc83c2919e8cc91376e39d7581a91414e63d27..fb098bed850b0377c8103e18598c2ee06cfceaaa 100644
 --- a/Source/WebKit/UIProcess/Launcher/glib/BubblewrapLauncher.cpp
 +++ b/Source/WebKit/UIProcess/Launcher/glib/BubblewrapLauncher.cpp
-@@ -473,6 +473,11 @@ static void bindOpenGL(Vector<UTF8CString>& args)
+@@ -43,6 +43,22 @@
+ #include "Display.h"
+ #endif
+ 
++#if USE(SUMMIT)
++#include <grp.h>
++#include <mutex>
++#include <pwd.h>
++#include <sys/stat.h>
++#include <sys/sysmacros.h>
++#include <wtf/HashMap.h>
++#include <wtf/HashSet.h>
++#if __has_include(<linux/videodev2.h>)
++#include <linux/videodev2.h>
++#endif
++#if USE(GSTREAMER)
++#include <gst/gst.h>
++#endif
++#endif
++
+ #if !defined(MFD_ALLOW_SEALING) && HAVE(LINUX_MEMFD_H)
+ #include <linux/memfd.h>
+ #endif
+@@ -411,6 +427,26 @@ static const char* environmentVariableValue(const char* name, const char* defaul
+     return value ? value : defaultValue;
+ }
+ 
++#if USE(SUMMIT) && USE(GSTREAMER)
++// GStreamer's registry is written here, in the UI process, and web processes
++// only read it (#486). Initializing GStreamer brings the registry up to date:
++// the plug-ins that changed are loaded in GStreamer's scanner helper, not in
++// this process. On a thread, once, when the first sandboxed process starts; a
++// web process that starts before it is done scans for itself, as before.
++static void updateGStreamerRegistrySummit()
++{
++    static std::once_flag once;
++    std::call_once(once, [] {
++        g_thread_unref(g_thread_new("GstRegistry", [](gpointer) -> gpointer {
++            GUniqueOutPtr<GError> error;
++            if (!gst_init_check(nullptr, nullptr, &error.outPtr()))
++                g_warning("Summit: GStreamer's registry could not be updated: %s", error ? error->message : "unknown error");
++            return nullptr;
++        }, nullptr));
++    });
++}
++#endif
++
+ static void bindGStreamerData(Vector<UTF8CString>& args)
+ {
+     if (!bindPathVar(args, "GST_PLUGIN_PATH_1_0"))
+@@ -419,12 +455,26 @@ static void bindGStreamerData(Vector<UTF8CString>& args)
+     if (!bindPathVar(args, "GST_PLUGIN_SYSTEM_PATH_1_0"))
+         bindPathVar(args, "GST_PLUGIN_SYSTEM_PATH");
+ 
++#if USE(SUMMIT)
++    // The registry's folder only to read (#486): the UI process keeps the
++    // registry up to date (updateGStreamerRegistrySummit), so a web process
++    // cannot plant entries that other processes then load. One that finds the
++    // registry out of date scans the changed plug-ins for itself and fails to
++    // write the result.
++    GUniquePtr<char> defaultRegistryPath(g_build_filename(g_get_user_cache_dir(), "gstreamer-1.0", "registry.bin", nullptr));
++    const char* registryPath = g_getenv("GST_REGISTRY_1_0");
++    if (!registryPath || !*registryPath)
++        registryPath = environmentVariableValue("GST_REGISTRY", defaultRegistryPath.get());
++    auto registryDir = FileSystem::parentPath(FileSystem::stringFromFileSystemRepresentation(registryPath));
++    bindIfExists(args, makeUTF8CString(registryDir));
++#else
+     // The plugin scanner needs write permissions in the parent directory of GST_REGISTRY in order to
+     // write the registry file.
+     GUniquePtr<char> defaultRegistryPath(g_build_filename(g_get_user_cache_dir(), "gstreamer-1.0", nullptr));
+     const char* registryPath = environmentVariableValue("GST_REGISTRY", defaultRegistryPath.get());
+     auto registryDir = FileSystem::parentPath(FileSystem::stringFromFileSystemRepresentation(registryPath));
+     bindIfExists(args, makeUTF8CString(registryDir), BindFlags::ReadWrite);
++#endif
+ 
+     bindPathVar(args, "GST_PRESET_PATH");
+ 
+@@ -473,6 +523,11 @@ static void bindOpenGL(Vector<UTF8CString>& args)
          "--dev-bind-try"_s, "/dev/nvidiactl"_s, "/dev/nvidiactl"_s,
          "--dev-bind-try"_s, "/dev/nvidia0"_s, "/dev/nvidia0"_s,
          "--dev-bind-try"_s, "/dev/nvidia"_s, "/dev/nvidia"_s,
@@ -223211,7 +223288,112 @@ index 78fc83c2919e8cc91376e39d7581a91414e63d27..b7c39d1f75e5a09c3bb55c50a518109f
          // Adreno
          "--dev-bind-try"_s, "/dev/kgsl-3d0"_s, "/dev/kgsl-3d0"_s,
          "--dev-bind-try"_s, "/dev/ion"_s, "/dev/ion"_s,
-@@ -740,6 +745,12 @@ static bool shouldUnshareNetwork(ProcessLauncher::ProcessType processType, Vecto
+@@ -485,6 +540,96 @@ static void bindOpenGL(Vector<UTF8CString>& args)
+     });
+ }
+ 
++#if USE(SUMMIT)
++// The sysfs folder of a character device ("/sys/devices/pci0000:00/0000:00:02.0"),
++// or a null string.
++static String sysfsDeviceOfNode(const struct stat& node)
++{
++    if (!S_ISCHR(node.st_mode))
++        return { };
++    auto nodeLink = makeString("/sys/dev/char/"_s, major(node.st_rdev), ':', minor(node.st_rdev));
++    auto link = makeString(nodeLink, "/device"_s);
++    auto device = FileSystem::realPath(link);
++    // Media controller nodes have no device link: their folder is in the
++    // device's ("/sys/devices/platform/visl.0/media0").
++    if (device == link || !FileSystem::fileExists(device))
++        device = FileSystem::parentPath(FileSystem::realPath(nodeLink));
++    if (!device.startsWith("/sys/devices/"_s))
++        return { };
++    return device;
++}
++
++// Whether a V4L2 video node is a memory-to-memory device (a decoder or an
++// encoder) rather than a capture device such as a camera. Asked once per node.
++static bool isV4L2MemoryToMemoryNode(const String& path, const struct stat& node)
++{
++#if defined(VIDIOC_QUERYCAP)
++    static NeverDestroyed<HashMap<uint64_t, bool>> known;
++    uint64_t key = static_cast<uint64_t>(node.st_rdev) + 1;
++    if (auto it = known->find(key); it != known->end())
++        return it->value;
++    bool memoryToMemory = false;
++    int fd = open(FileSystem::fileSystemRepresentation(path).legacyCStringPointer(), O_RDWR | O_NONBLOCK | O_CLOEXEC);
++    if (fd >= 0) {
++        struct v4l2_capability capability { };
++        if (!ioctl(fd, VIDIOC_QUERYCAP, &capability)) {
++            uint32_t caps = (capability.capabilities & V4L2_CAP_DEVICE_CAPS) ? capability.device_caps : capability.capabilities;
++            memoryToMemory = caps & (V4L2_CAP_VIDEO_M2M | V4L2_CAP_VIDEO_M2M_MPLANE);
++        }
++        close(fd);
++    }
++    known->add(key, memoryToMemory);
++    return memoryToMemory;
++#else
++    UNUSED_PARAM(path);
++    UNUSED_PARAM(node);
++    return false;
++#endif
++}
++
++// Web processes need V4L2 only for hardware decoders and encoders (#486):
++// cameras reach them through the camera portal (PipeWireCaptureDeviceManager)
++// and screens through the screencast portal, so capture nodes (cameras,
++// capture cards, sensor subdevices) stay out. Bound: the memory-to-memory
++// nodes and the media controller nodes of the same devices (stateless
++// decoders queue requests there). Returns their sysfs folders.
++static Vector<String> bindV4lCodecsSummit(Vector<UTF8CString>& args)
++{
++    Vector<String> devices;
++    HashSet<String> codecDevices;
++    Vector<std::pair<String, String>> mediaNodes;
++    for (auto& fileName : FileSystem::listDirectory("/dev"_s)) {
++        bool isVideo = fileName.startsWith("video"_s) && fileName.length() > 5 && StringView(fileName).substring(5).containsOnly<isASCIIDigit>();
++        bool isMedia = fileName.startsWith("media"_s) && fileName.length() > 5 && StringView(fileName).substring(5).containsOnly<isASCIIDigit>();
++        if (!isVideo && !isMedia)
++            continue;
++        auto path = FileSystem::pathByAppendingComponent("/dev"_s, fileName);
++        struct stat node;
++        if (stat(FileSystem::fileSystemRepresentation(path).legacyCStringPointer(), &node) || !S_ISCHR(node.st_mode))
++            continue;
++        auto device = sysfsDeviceOfNode(node);
++        if (isMedia) {
++            mediaNodes.append({ path, device });
++            continue;
++        }
++        if (!isV4L2MemoryToMemoryNode(path, node))
++            continue;
++        auto nodePath = makeUTF8CString(path);
++        args.appendList<UTF8CString>({ "--dev-bind-try"_s, nodePath, nodePath });
++        if (!device.isNull() && codecDevices.add(device).isNewEntry)
++            devices.append(device);
++    }
++    for (auto& [path, device] : mediaNodes) {
++        if (device.isNull() || !codecDevices.contains(device))
++            continue;
++        auto nodePath = makeUTF8CString(path);
++        args.appendList<UTF8CString>({ "--dev-bind-try"_s, nodePath, nodePath });
++    }
++    return devices;
++}
++#endif
++
++#if !USE(SUMMIT)
+ static void bindV4l(Vector<UTF8CString>& args)
+ {
+     args.appendList({
+@@ -510,6 +655,7 @@ static void bindV4l(Vector<UTF8CString>& args)
+         });
+     }
+ }
++#endif
+ 
+ static bool enableDebugPermissions()
+ {
+@@ -740,6 +886,12 @@ static bool shouldUnshareNetwork(ProcessLauncher::ProcessType processType, Vecto
      }
  #endif
  
@@ -223224,12 +223406,131 @@ index 78fc83c2919e8cc91376e39d7581a91414e63d27..b7c39d1f75e5a09c3bb55c50a518109f
      // Otherwise, only the network process should have network access. If we are the network
      // process, then we are not sandboxed and have already bailed out before this point.
      return true;
-@@ -766,6 +777,52 @@ static std::optional<UTF8CString> directoryContainingDBusSocket(StringView dbusA
+@@ -766,6 +918,171 @@ static std::optional<UTF8CString> directoryContainingDBusSocket(StringView dbusA
      return std::nullopt;
  }
  
 +#if USE(SUMMIT)
-+// What Summit's network process needs beyond a web process's system files (#486).
++// A system file or folder, if it exists; a symbolic link stays one, and what
++// it points to is bound too unless it is under /usr (which is).
++static void bindSystemPathSummit(Vector<UTF8CString>& args, ASCIILiteral path)
++{
++    struct stat status;
++    if (lstat(path.characters(), &status))
++        return;
++    if (S_ISLNK(status.st_mode)) {
++        GUniquePtr<char> target(g_file_read_link(path.characters(), nullptr));
++        if (!target)
++            return;
++        args.appendList<UTF8CString>({ "--symlink"_s, UTF8CString::unsafeFromUTF8(target.get()), path });
++        auto realPath = FileSystem::realPath(String { path });
++        if (!realPath.startsWith("/usr/"_s) && realPath != String { path }) {
++            auto real = makeUTF8CString(realPath);
++            args.appendList<UTF8CString>({ "--ro-bind-try"_s, real, real });
++        }
++        return;
++    }
++    args.appendList<UTF8CString>({ "--ro-bind-try"_s, path, path });
++}
++
++// A file made for the sandbox, at path.
++static void bindDataSummit(GSubprocessLauncher* launcher, Vector<UTF8CString>& args, const String& data, ASCIILiteral path)
++{
++    auto utf8 = makeUTF8CString(data);
++    int fd = createSealedMemFdWithData("summit-sandbox-file", utf8.span());
++    if (fd == -1)
++        return;
++    g_subprocess_launcher_take_fd(launcher, fd, fd);
++    args.appendList<UTF8CString>({ "--ro-bind-data"_s, makeUTF8CString(String::number(fd)), path });
++}
++
++// The system files a web process reads (#486), instead of all of /etc and
++// /sys: found by tracing web processes (strace) on pages with video, WebGL,
++// Web Audio and fonts, on Ubuntu with NVIDIA's driver and with Mesa, plus the
++// other distributions' and drivers' names for the same things. Left out: the
++// machine's identifiers and accounts (machine-id, hostname, the real
++// passwd), its network settings when the process has no network, and from
++// /sys the other devices (USB devices and their serial numbers, network
++// interfaces and their addresses, disks, DMI).
++static void bindWebProcessSystemFilesSummit(GSubprocessLauncher* launcher, Vector<UTF8CString>& args, bool hasNetwork, const Vector<String>& codecDevices)
++{
++    static constexpr ASCIILiteral etcPaths[] = {
++        // The dynamic linker.
++        "/etc/ld.so.cache"_s, "/etc/ld.so.conf"_s, "/etc/ld.so.conf.d"_s, "/etc/ld.so.preload"_s,
++        // Fonts, the time zone, locale names, file types, Debian's alternatives.
++        "/etc/fonts"_s, "/etc/localtime"_s, "/etc/timezone"_s, "/etc/locale.alias"_s, "/etc/mime.types"_s, "/etc/alternatives"_s,
++        // Graphics and video drivers: libglvnd, EGL platforms, Vulkan, Mesa,
++        // NVIDIA, VA-API, VDPAU, Intel's media driver, libudev.
++        "/etc/glvnd"_s, "/etc/egl"_s, "/etc/vulkan"_s, "/etc/drirc"_s, "/etc/nvidia"_s, "/etc/libva.conf"_s,
++        "/etc/vdpau_wrapper.cfg"_s, "/etc/igfx_user_feature.txt"_s, "/etc/udev/udev.conf"_s,
++        // Sound and the camera portal's streams: PulseAudio, ALSA, PipeWire.
++        "/etc/pulse"_s, "/etc/asound.conf"_s, "/etc/alsa"_s, "/etc/pipewire"_s,
++        // TLS settings and trusted roots (WebRTC's DTLS, GStreamer):
++        // OpenSSL, GnuTLS and the system's crypto policies.
++        "/etc/ssl"_s, "/etc/pki"_s, "/etc/ca-certificates"_s, "/etc/crypto-policies"_s, "/etc/gnutls"_s,
++        "/etc/os-release"_s,
++    };
++    for (auto path : etcPaths)
++        bindSystemPathSummit(args, path);
++    if (hasNetwork) {
++        // Only with the remote inspector or an X server over TCP.
++        static constexpr ASCIILiteral networkPaths[] = {
++            "/etc/resolv.conf"_s, "/etc/hosts"_s, "/etc/host.conf"_s, "/etc/gai.conf"_s, "/etc/nsswitch.conf"_s,
++            "/etc/services"_s, "/etc/protocols"_s,
++        };
++        for (auto path : networkPaths)
++            bindSystemPathSummit(args, path);
++    }
++
++    // The user alone, without the real name, in place of the machine's
++    // accounts: libraries ask for their user's name and home folder.
++    auto* user = getpwuid(getuid());
++    auto* group = getgrgid(getgid());
++    auto userName = String::fromUTF8(user ? user->pw_name : g_get_user_name());
++    auto groupName = group ? String::fromUTF8(group->gr_name) : userName;
++    bindDataSummit(launcher, args, makeString(userName, ":x:"_s, getuid(), ':', getgid(), "::"_s, String::fromUTF8(g_get_home_dir()), ":/bin/sh\n"_s), "/etc/passwd"_s);
++    bindDataSummit(launcher, args, makeString(groupName, ":x:"_s, getgid(), ":\n"_s), "/etc/group"_s);
++
++    // /sys: the processor and memory topology, the index links, and the
++    // folders of the graphics devices and video codecs only.
++    static constexpr ASCIILiteral sysPaths[] = {
++        "/sys/devices/system"_s, "/sys/dev/char"_s, "/sys/class/drm"_s, "/sys/bus/pci/devices"_s,
++    };
++    for (auto path : sysPaths)
++        args.appendList<UTF8CString>({ "--ro-bind-try"_s, path, path });
++    HashSet<String> devices;
++    auto bindDevice = [&](const String& device) {
++        if (device.isNull() || !devices.add(device).isNewEntry)
++            return;
++        auto path = makeUTF8CString(device);
++        args.appendList<UTF8CString>({ "--ro-bind-try"_s, path, path });
++    };
++    // Display controllers on PCI (NVIDIA's driver finds its GPUs there),
++    for (auto& name : FileSystem::listDirectory("/sys/bus/pci/devices"_s)) {
++        auto link = makeString("/sys/bus/pci/devices/"_s, name);
++        GUniqueOutPtr<char> contents;
++        if (g_file_get_contents(FileSystem::fileSystemRepresentation(makeString(link, "/class"_s)).legacyCStringPointer(), &contents.outPtr(), nullptr, nullptr) && String::fromLatin1(contents.get()).startsWith("0x03"_s))
++            bindDevice(FileSystem::realPath(link));
++    }
++    // and the devices of the GPU nodes the sandbox gets (platform GPUs).
++    for (auto directory : { "/dev/dri"_s, "/dev"_s }) {
++        for (auto& name : FileSystem::listDirectory(directory)) {
++            if (directory == "/dev"_s && name != "kgsl-3d0"_s && name != "mali0"_s)
++                continue;
++            struct stat node;
++            if (!stat(FileSystem::fileSystemRepresentation(FileSystem::pathByAppendingComponent(directory, name)).legacyCStringPointer(), &node))
++                bindDevice(sysfsDeviceOfNode(node));
++        }
++    }
++    if (!codecDevices.isEmpty()) {
++        args.appendList<UTF8CString>({ "--ro-bind-try"_s, "/sys/class/video4linux"_s, "/sys/class/video4linux"_s });
++        args.appendList<UTF8CString>({ "--ro-bind-try"_s, "/sys/bus/media"_s, "/sys/bus/media"_s });
++        for (auto& device : codecDevices)
++            bindDevice(device);
++    }
++}
++
++// What Summit's network process needs beyond the system's files (#486).
 +static void bindSummitNetworkProcessPaths(Vector<UTF8CString>& args, const char* writablePaths)
 +{
 +    // Files a page uploads are read here, from wherever the user picked
@@ -223277,14 +223578,14 @@ index 78fc83c2919e8cc91376e39d7581a91414e63d27..b7c39d1f75e5a09c3bb55c50a518109f
  static void addExtraPaths(const HashMap<UTF8CString, SandboxPermission>& paths, Vector<UTF8CString>& args)
  {
      for (const auto& pathAndPermission : paths) {
-@@ -780,11 +837,26 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
+@@ -780,19 +1097,40 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
  {
      ASSERT(launcher);
  
 +#if USE(SUMMIT)
 +    // Summit confines its network process as well (#486): it parses all TLS
-+    // and HTTP. It gets the network, the system's files a web process gets
-+    // (/etc for DNS and the trusted roots, the libraries, GIO's modules),
++    // and HTTP. It gets the network, the system's files (all of /etc, for
++    // DNS, proxies and the trusted roots; the libraries, GIO's modules),
 +    // what name lookup, proxy settings and client certificates need, and
 +    // write access only to the folders the browser names in
 +    // SUMMIT_NETWORK_PROCESS_PATHS (its data, cache and downloads folders,
@@ -223301,10 +223602,71 @@ index 78fc83c2919e8cc91376e39d7581a91414e63d27..b7c39d1f75e5a09c3bb55c50a518109f
      if (launchOptions.processType == ProcessLauncher::ProcessType::Network)
          return adoptGRef(g_subprocess_launcher_spawnv(launcher, argv.span().data(), error));
 +#endif
++
++#if USE(SUMMIT) && USE(GSTREAMER)
++    updateGStreamerRegistrySummit();
++#endif
  
      auto runDir = UTF8CString::unsafeFromUTF8(g_get_user_runtime_dir());
      Vector<UTF8CString> sandboxArgs = {
-@@ -872,6 +944,14 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
+         "--unshare-uts"_s,
+ 
++#if !USE(SUMMIT)
+         // We assume /etc has safe permissions.
+         // At a later point we can start masking privacy-concerning files.
+         "--ro-bind"_s, "/etc"_s, "/etc"_s,
++#endif
+         "--dev"_s, "/dev"_s,
+         "--proc"_s, "/proc"_s,
+         "--tmpfs"_s, "/tmp"_s,
+@@ -801,11 +1139,13 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
+         "--setenv"_s, "XDG_RUNTIME_DIR"_s, runDir,
+         "--symlink"_s, "../run"_s, "/var/run"_s,
+         "--symlink"_s, "../tmp"_s, "/var/tmp"_s,
++#if !USE(SUMMIT)
+         "--ro-bind"_s, "/sys/block"_s, "/sys/block"_s,
+         "--ro-bind"_s, "/sys/bus"_s, "/sys/bus"_s,
+         "--ro-bind"_s, "/sys/class"_s, "/sys/class"_s,
+         "--ro-bind"_s, "/sys/dev"_s, "/sys/dev"_s,
+         "--ro-bind"_s, "/sys/devices"_s, "/sys/devices"_s,
++#endif
+ 
+         "--ro-bind-try"_s, "/usr/share"_s, "/usr/share"_s,
+         "--ro-bind-try"_s, "/usr/local/share"_s, "/usr/local/share"_s,
+@@ -833,6 +1173,32 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
+         "--ro-bind-try"_s, ASCIILiteral { PKGLIBEXECDIR }, ASCIILiteral { PKGLIBEXECDIR },
+     };
+ 
++#if USE(SUMMIT)
++    // Web processes get only the system files they read, and the V4L2 nodes
++    // of codecs (#486); the network process and the D-Bus proxy all of /etc
++    // and /sys, as in WebKit.
++    Vector<String> codecDevices;
++    if (launchOptions.processType == ProcessLauncher::ProcessType::Web) {
++        codecDevices = bindV4lCodecsSummit(sandboxArgs);
++        bindWebProcessSystemFilesSummit(launcher, sandboxArgs, !shouldUnshareNetwork(launchOptions.processType, argv), codecDevices);
++        // No shared Skia shader cache (PlatformDisplaySkia.cpp) in sandboxed
++        // web processes: every web process would write program binaries that
++        // the others load into their GPU drivers, so one compromised process
++        // could plant programs for every site; without a GPU process there is
++        // no other process to be its only writer.
++        sandboxArgs.appendList<UTF8CString>({ "--setenv"_s, "SUMMIT_SHADER_CACHE"_s, "0"_s });
++    } else {
++        sandboxArgs.appendList<UTF8CString>({
++            "--ro-bind"_s, "/etc"_s, "/etc"_s,
++            "--ro-bind"_s, "/sys/block"_s, "/sys/block"_s,
++            "--ro-bind"_s, "/sys/bus"_s, "/sys/bus"_s,
++            "--ro-bind"_s, "/sys/class"_s, "/sys/class"_s,
++            "--ro-bind"_s, "/sys/dev"_s, "/sys/dev"_s,
++            "--ro-bind"_s, "/sys/devices"_s, "/sys/devices"_s,
++        });
++    }
++#endif
++
+     if (enableDebugPermissions()) {
+         auto rrOutputDir = makeUTF8CString(FileSystem::pathByAppendingComponent(FileSystem::stringFromFileSystemRepresentation(g_get_user_data_dir()), "rr"_s));
+ 
+@@ -872,6 +1238,14 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
                  "--bind"_s, *a11yBusDirectory, *a11yBusDirectory,
              });
          }
@@ -223319,7 +223681,7 @@ index 78fc83c2919e8cc91376e39d7581a91414e63d27..b7c39d1f75e5a09c3bb55c50a518109f
  #endif
      }
  
-@@ -898,7 +978,13 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
+@@ -898,7 +1272,13 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
      // The easiest method is for us to pretend to be a flatpak and if that
      // fails just blocking portals entirely as it just becomes a sandbox escape.
      GUniquePtr<char> instanceID(g_strdup_printf("webkit-%d-%" PRIu64, getpid(), launchOptions.processIdentifier.toUInt64()));
@@ -223333,7 +223695,18 @@ index 78fc83c2919e8cc91376e39d7581a91414e63d27..b7c39d1f75e5a09c3bb55c50a518109f
      if (flatpakInfoFd != -1) {
          g_subprocess_launcher_take_fd(launcher, flatpakInfoFd, flatpakInfoFd);
          sandboxArgs.appendList<UTF8CString>({
-@@ -958,6 +1044,25 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
+@@ -940,8 +1320,10 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
+         bindGStreamerData(sandboxArgs);
+         bindOpenGL(sandboxArgs);
+ 
++#if !USE(SUMMIT)
+         // Although cameras can be managed via the DesktopPortal, we still need v4l2 for video decoding.
+         bindV4l(sandboxArgs);
++#endif
+ 
+ #if USE(ATSPI)
+         auto accessibilityBusAddress = launchOptions.extraInitializationData.get("accessibilityBusAddress"_s);
+@@ -958,6 +1340,25 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
      } else {
          // Only X11 users need this for XShm which is only the Web process.
          sandboxArgs.append("--unshare-ipc"_s);
