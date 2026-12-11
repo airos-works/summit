@@ -46385,13 +46385,14 @@ index 3fcebfac332695024b9f3f078e6d8bc2e5478acd..2d8c0c93132cb3a507e8ece42305b9e7
      )
  
 diff --git a/Source/WebCore/platform/Curl.cmake b/Source/WebCore/platform/Curl.cmake
-index 6f41d983e804e857f5a4359c695301cc7f4b39bc..c2dc4209cd4e8de3d938da62ffd00cd3e1fe50c9 100644
+index 6f41d983e804e857f5a4359c695301cc7f4b39bc..0378b6f2d11dc8cf8e9c5395bcd9cdda4077ed24 100644
 --- a/Source/WebCore/platform/Curl.cmake
 +++ b/Source/WebCore/platform/Curl.cmake
-@@ -7,12 +7,18 @@ list(APPEND WebCore_SOURCES
+@@ -7,12 +7,19 @@ list(APPEND WebCore_SOURCES
      platform/network/curl/CertificateInfoCurl.cpp
      platform/network/curl/CookieJarDB.cpp
      platform/network/curl/CookieUtil.cpp
++    platform/network/curl/CurlCertificateTransparencyHaiku.cpp
 +    platform/network/curl/CurlCloakedTrackersHaiku.cpp
 +    platform/network/curl/CurlHSTSHaiku.cpp
 +    platform/network/curl/CurlNetworkSettingsHaiku.cpp
@@ -46407,7 +46408,7 @@ index 6f41d983e804e857f5a4359c695301cc7f4b39bc..c2dc4209cd4e8de3d938da62ffd00cd3
      platform/network/curl/CurlSSLHandle.cpp
      platform/network/curl/CurlSSLVerifier.cpp
      platform/network/curl/CurlStream.cpp
-@@ -22,8 +28,10 @@ list(APPEND WebCore_SOURCES
+@@ -22,8 +29,10 @@ list(APPEND WebCore_SOURCES
      platform/network/curl/ProtectionSpaceCurl.cpp
      platform/network/curl/PublicSuffixStoreCurl.cpp
      platform/network/curl/ResourceErrorCurl.cpp
@@ -46418,12 +46419,13 @@ index 6f41d983e804e857f5a4359c695301cc7f4b39bc..c2dc4209cd4e8de3d938da62ffd00cd3
  )
  
  list(APPEND WebCore_PRIVATE_FRAMEWORK_HEADERS
-@@ -31,7 +39,14 @@ list(APPEND WebCore_PRIVATE_FRAMEWORK_HEADERS
+@@ -31,7 +40,15 @@ list(APPEND WebCore_PRIVATE_FRAMEWORK_HEADERS
      platform/network/curl/CertificateInfo.h
      platform/network/curl/CookieJarDB.h
      platform/network/curl/CookieUtil.h
 +    platform/network/curl/CurlCacheEntry.h
 +    platform/network/curl/CurlCacheManager.h
++    platform/network/curl/CurlCertificateTransparencyHaiku.h
 +    platform/network/curl/CurlCloakedTrackersHaiku.h
 +    platform/network/curl/CurlHSTSHaiku.h
 +    platform/network/curl/CurlNetworkSettingsHaiku.h
@@ -46433,7 +46435,7 @@ index 6f41d983e804e857f5a4359c695301cc7f4b39bc..c2dc4209cd4e8de3d938da62ffd00cd3
      platform/network/curl/CurlFormDataStream.h
      platform/network/curl/CurlMultipartHandle.h
      platform/network/curl/CurlMultipartHandleClient.h
-@@ -40,6 +55,7 @@ list(APPEND WebCore_PRIVATE_FRAMEWORK_HEADERS
+@@ -40,6 +57,7 @@ list(APPEND WebCore_PRIVATE_FRAMEWORK_HEADERS
      platform/network/curl/CurlRequestClient.h
      platform/network/curl/CurlRequestScheduler.h
      platform/network/curl/CurlRequestSchedulerClient.h
@@ -46441,7 +46443,7 @@ index 6f41d983e804e857f5a4359c695301cc7f4b39bc..c2dc4209cd4e8de3d938da62ffd00cd3
      platform/network/curl/CurlResponse.h
      platform/network/curl/CurlSSLHandle.h
      platform/network/curl/CurlSSLVerifier.h
-@@ -56,5 +72,5 @@ list(APPEND WebCore_PRIVATE_FRAMEWORK_HEADERS
+@@ -56,5 +74,5 @@ list(APPEND WebCore_PRIVATE_FRAMEWORK_HEADERS
  list(APPEND WebCore_LIBRARIES
      CURL::libcurl
      LibPSL::LibPSL
@@ -115104,6 +115106,491 @@ index 0000000000000000000000000000000000000000..6b5fc0f78f205ca35494521f2ebefe65
 +};
 +
 +} // namespace WebCore
+diff --git a/Source/WebCore/platform/network/curl/CurlCertificateTransparencyHaiku.cpp b/Source/WebCore/platform/network/curl/CurlCertificateTransparencyHaiku.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..d2ee863721243d0e832d92dedce475c803f00982
+--- /dev/null
++++ b/Source/WebCore/platform/network/curl/CurlCertificateTransparencyHaiku.cpp
+@@ -0,0 +1,429 @@
++/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
++
++#include "config.h"
++#include "CurlCertificateTransparencyHaiku.h"
++
++#if USE(CURL) && USE(SUMMIT)
++
++#include <algorithm>
++#include <array>
++#include <atomic>
++#include <charconv>
++#include <chrono>
++#include <cstdio>
++#include <cstdlib>
++#include <ctime>
++#include <limits>
++#include <curl/curl.h>
++#include <openssl/ct.h>
++#include <openssl/err.h>
++#include <openssl/evp.h>
++#include <openssl/pem.h>
++#include <openssl/ssl.h>
++#include <openssl/x509.h>
++#include <string>
++#include <string_view>
++#include <wtf/FileSystem.h>
++#include <wtf/Lock.h>
++#include <wtf/NeverDestroyed.h>
++#include <wtf/Vector.h>
++#include <wtf/text/CString.h>
++#include <wtf/text/WTFString.h>
++
++namespace WebCore {
++
++namespace {
++
++using Digest = std::array<uint8_t, 32>;
++
++enum class LogState : uint8_t { Qualified, Usable, ReadOnly, Retired };
++
++struct Log {
++    Digest id;
++    unsigned operatorIndex { 0 };
++    LogState state { LogState::Usable };
++    // When the log entered its state: for a retired log, its retirement.
++    uint64_t stateTimeMs { 0 };
++};
++
++// Loaded once and never changed or freed: the TLS threads read it unlocked.
++struct Snapshot {
++    CTLOG_STORE* store { nullptr };
++    Vector<Log> logs;
++    time_t listTime { 0 };
++    unsigned operatorCount { 0 };
++    Vector<Digest> builtInRoots; // sorted
++    bool hasRootBundle { false };
++
++    const Log* find(const unsigned char* id, size_t length) const
++    {
++        if (length != sizeof(Digest))
++            return nullptr;
++        for (auto& log : logs) {
++            if (!memcmp(log.id.data(), id, length))
++                return &log;
++        }
++        return nullptr;
++    }
++};
++
++struct State {
++    Lock lock;
++    String file WTF_GUARDED_BY_LOCK(lock);
++    bool loadTried WTF_GUARDED_BY_LOCK(lock) { false };
++    std::atomic<const Snapshot*> snapshot { nullptr };
++    std::atomic<uint64_t> checked { 0 };
++    std::atomic<uint64_t> refused { 0 };
++    // Leaves found compliant (their SHA-256), so that the parallel
++    // connections a page opens to a host check its SCTs once.
++    Lock cacheLock;
++    std::array<Digest, 128> compliant WTF_GUARDED_BY_LOCK(cacheLock);
++    size_t compliantCount WTF_GUARDED_BY_LOCK(cacheLock) { 0 };
++};
++
++State& state()
++{
++    static NeverDestroyed<State> state;
++    return state;
++}
++
++// Chrome stops enforcing when its newest list is this old.
++constexpr time_t maximumListAge = 70 * 24 * 60 * 60;
++
++bool tracing()
++{
++    static bool trace = getenv("SUMMIT_CT_TRACE");
++    return trace;
++}
++
++std::string_view trim(std::string_view text)
++{
++    while (!text.empty() && (text.front() == ' ' || text.front() == '\t' || text.front() == '\r'))
++        text.remove_prefix(1);
++    while (!text.empty() && (text.back() == ' ' || text.back() == '\t' || text.back() == '\r'))
++        text.remove_suffix(1);
++    return text;
++}
++
++template<typename Number> std::optional<Number> parseNumber(std::string_view text)
++{
++    Number value { };
++    auto result = std::from_chars(text.data(), text.data() + text.size(), value);
++    if (result.ec != std::errc() || result.ptr != text.data() + text.size())
++        return std::nullopt;
++    return value;
++}
++
++std::optional<Digest> sha256(const unsigned char* data, size_t length)
++{
++    Digest digest;
++    unsigned digestLength = 0;
++    if (!EVP_Digest(data, length, digest.data(), &digestLength, EVP_sha256(), nullptr) || digestLength != digest.size())
++        return std::nullopt;
++    return digest;
++}
++
++// A log's id is the SHA-256 of its key (RFC 6962 3.2), the key the base64 of
++// its DER SubjectPublicKeyInfo.
++std::optional<Digest> logID(std::string_view base64)
++{
++    if (base64.empty() || base64.size() % 4)
++        return std::nullopt;
++    Vector<unsigned char> der(base64.size() / 4 * 3);
++    std::string text(base64);
++    int length = EVP_DecodeBlock(der.mutableSpan().data(), reinterpret_cast<const unsigned char*>(text.data()), text.size());
++    if (length <= 0)
++        return std::nullopt;
++    length -= std::count(base64.end() - std::min<size_t>(2, base64.size()), base64.end(), '=');
++    return sha256(der.span().data(), length);
++}
++
++// The roots of the bundle libcurl was built with (the system's), so that a
++// chain to anything else (a private CA) is left alone.
++void loadRootBundle(Snapshot& snapshot)
++{
++    auto* info = curl_version_info(CURLVERSION_NOW);
++    const char* path = info ? info->cainfo : nullptr;
++    if (!path)
++        return;
++    BIO* bio = BIO_new_file(path, "r");
++    if (!bio)
++        return;
++    while (X509* certificate = PEM_read_bio_X509(bio, nullptr, nullptr, nullptr)) {
++        unsigned char* der = nullptr;
++        int length = i2d_X509(certificate, &der);
++        if (length > 0) {
++            if (auto digest = sha256(der, length))
++                snapshot.builtInRoots.append(*digest);
++        }
++        OPENSSL_free(der);
++        X509_free(certificate);
++    }
++    ERR_clear_error();
++    BIO_free(bio);
++    std::sort(snapshot.builtInRoots.begin(), snapshot.builtInRoots.end());
++    snapshot.hasRootBundle = !snapshot.builtInRoots.isEmpty();
++}
++
++std::optional<Digest> certificateDigest(X509* certificate)
++{
++    unsigned char* der = nullptr;
++    int length = i2d_X509(certificate, &der);
++    std::optional<Digest> digest;
++    if (length > 0)
++        digest = sha256(der, length);
++    OPENSSL_free(der);
++    return digest;
++}
++
++bool isBuiltInRoot(const Snapshot& snapshot, X509* root)
++{
++    if (!snapshot.hasRootBundle)
++        return true;
++    auto digest = certificateDigest(root);
++    return digest && std::binary_search(snapshot.builtInRoots.begin(), snapshot.builtInRoots.end(), *digest);
++}
++
++// The list's format: OpenSSL's CT log file (enabled_logs, and per log a
++// section with description and key), which CTLOG_STORE_load_file reads, plus
++// keys of Summit's own: summit_list_time, summit_operators, and per log
++// summit_operator, summit_state and summit_state_time (seconds).
++const Snapshot* load(const String& file)
++{
++    auto data = FileSystem::readEntireFile(file);
++    if (!data) {
++        fprintf(stderr, "Summit CT: no log list; certificates are not checked\n");
++        return nullptr;
++    }
++    std::string_view text(reinterpret_cast<const char*>(data->span().data()), data->size());
++    auto snapshot = new Snapshot;
++    struct Entry {
++        std::string key;
++        std::optional<unsigned> operatorIndex;
++        std::optional<LogState> state;
++        std::optional<uint64_t> stateTime;
++    };
++    Vector<Entry> entries;
++    bool inSection = false;
++    while (!text.empty()) {
++        auto end = text.find('\n');
++        auto line = trim(text.substr(0, end));
++        text.remove_prefix(end == std::string_view::npos ? text.size() : end + 1);
++        if (line.empty() || line.front() == '#')
++            continue;
++        if (line.front() == '[') {
++            entries.append({ });
++            inSection = true;
++            continue;
++        }
++        auto equals = line.find('=');
++        if (equals == std::string_view::npos)
++            continue;
++        auto name = trim(line.substr(0, equals));
++        auto value = trim(line.substr(equals + 1));
++        if (!inSection) {
++            if (name == "summit_list_time")
++                snapshot->listTime = parseNumber<time_t>(value).value_or(0);
++            else if (name == "summit_operators")
++                snapshot->operatorCount = parseNumber<unsigned>(value).value_or(0);
++            continue;
++        }
++        auto& entry = entries.last();
++        if (name == "key")
++            entry.key = value;
++        else if (name == "summit_operator")
++            entry.operatorIndex = parseNumber<unsigned>(value);
++        else if (name == "summit_state_time")
++            entry.stateTime = parseNumber<uint64_t>(value);
++        else if (name == "summit_state") {
++            if (value == "qualified")
++                entry.state = LogState::Qualified;
++            else if (value == "usable")
++                entry.state = LogState::Usable;
++            else if (value == "readonly")
++                entry.state = LogState::ReadOnly;
++            else if (value == "retired")
++                entry.state = LogState::Retired;
++        }
++    }
++    for (auto& entry : entries) {
++        auto id = logID(entry.key);
++        if (!id || !entry.operatorIndex || !entry.state || !entry.stateTime)
++            continue;
++        snapshot->logs.append({ *id, *entry.operatorIndex, *entry.state, *entry.stateTime * 1000 });
++    }
++
++    snapshot->store = CTLOG_STORE_new();
++    if (!snapshot->store || CTLOG_STORE_load_file(snapshot->store, FileSystem::fileSystemRepresentation(file).legacyCStringPointer()) != 1
++        || snapshot->logs.isEmpty() || !snapshot->listTime) {
++        ERR_clear_error();
++        fprintf(stderr, "Summit CT: the log list is not valid; certificates are not checked\n");
++        if (snapshot->store)
++            CTLOG_STORE_free(snapshot->store);
++        delete snapshot;
++        return nullptr;
++    }
++    loadRootBundle(*snapshot);
++
++    time_t age = time(nullptr) - snapshot->listTime;
++    if (tracing() || age > maximumListAge)
++        fprintf(stderr, "Summit CT: log list of %lld, %zu logs of %u operators, %lld days old%s, %zu built-in roots\n", static_cast<long long>(snapshot->listTime),
++            snapshot->logs.size(), snapshot->operatorCount, static_cast<long long>(age / 86400),
++            age > maximumListAge ? " (older than 70 days: certificates are checked but not refused)" : "", snapshot->builtInRoots.size());
++    return snapshot;
++}
++
++const Snapshot* loadedSnapshot()
++{
++    auto& state = WebCore::state();
++    if (auto* snapshot = state.snapshot.load(std::memory_order_acquire))
++        return snapshot;
++    Locker locker { state.lock };
++    if (state.loadTried || state.file.isEmpty())
++        return state.snapshot.load(std::memory_order_acquire);
++    state.loadTried = true;
++    auto started = std::chrono::steady_clock::now();
++    auto* snapshot = load(state.file);
++    state.snapshot.store(snapshot, std::memory_order_release);
++    if (tracing())
++        fprintf(stderr, "Summit CT: list and root bundle loaded in %.1f ms\n", std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count());
++    return snapshot;
++}
++
++struct Tally {
++    unsigned logs { 0 };
++    unsigned operators { 0 };
++    bool current { false };
++};
++
++} // namespace
++
++void CurlCertificateTransparencyHaiku::setLogListFile(const String& file)
++{
++    if (file.isEmpty())
++        return;
++    auto& state = WebCore::state();
++    Locker locker { state.lock };
++    // Every session names the same file; the first one is kept.
++    if (state.file.isEmpty())
++        state.file = file;
++}
++
++bool CurlCertificateTransparencyHaiku::allowsSession(SSL* ssl)
++{
++    const Snapshot* snapshot = loadedSnapshot();
++    if (!snapshot)
++        return true;
++    STACK_OF(X509)* chain = SSL_get0_verified_chain(ssl);
++    if (!chain || sk_X509_num(chain) < 2)
++        return true;
++    X509* leaf = sk_X509_value(chain, 0);
++    if (!isBuiltInRoot(*snapshot, sk_X509_value(chain, sk_X509_num(chain) - 1)))
++        return true;
++
++    auto started = std::chrono::steady_clock::now();
++    auto& state = WebCore::state();
++    auto leafDigest = certificateDigest(leaf);
++    if (leafDigest) {
++        Locker locker { state.cacheLock };
++        auto end = state.compliant.begin() + std::min(state.compliantCount, state.compliant.size());
++        if (std::find(state.compliant.begin(), end, *leafDigest) != end) {
++            if (tracing()) {
++                const char* host = SSL_get_servername(ssl, TLSEXT_NAMETYPE_host_name);
++                fprintf(stderr, "Summit CT: %s compliant (checked before), %.0f us\n", host ? host : "?",
++                    std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - started).count());
++            }
++            return true;
++        }
++    }
++    const STACK_OF(SCT)* scts = SSL_get0_peer_scts(ssl);
++    CT_POLICY_EVAL_CTX* context = CT_POLICY_EVAL_CTX_new();
++    if (!context)
++        return true;
++    CT_POLICY_EVAL_CTX_set1_cert(context, leaf);
++    CT_POLICY_EVAL_CTX_set1_issuer(context, sk_X509_value(chain, 1));
++    CT_POLICY_EVAL_CTX_set_shared_CTLOG_STORE(context, snapshot->store);
++
++    struct Valid {
++        const Log* log;
++        bool embedded;
++    };
++    Vector<Valid, 8> valid;
++    uint64_t earliest = std::numeric_limits<uint64_t>::max();
++    int count = scts ? sk_SCT_num(scts) : 0;
++    for (int i = 0; i < count; ++i) {
++        SCT* sct = sk_SCT_value(scts, i);
++        if (SCT_validate(sct, context) != 1)
++            continue;
++        unsigned char* id = nullptr;
++        size_t idLength = SCT_get0_log_id(sct, &id);
++        auto* log = snapshot->find(id, idLength);
++        if (!log)
++            continue;
++        valid.append({ log, SCT_get_source(sct) == SCT_SOURCE_X509V3_EXTENSION });
++        earliest = std::min(earliest, SCT_get_timestamp(sct));
++    }
++    CT_POLICY_EVAL_CTX_free(context);
++    ERR_clear_error();
++
++    auto tally = [&](bool embedded) {
++        Tally result;
++        Vector<const Log*, 8> logs;
++        Vector<unsigned, 8> operators;
++        for (auto& item : valid) {
++            if (item.embedded != embedded)
++                continue;
++            bool current = item.log->state != LogState::Retired;
++            // A retired log's SCTs count only when embedded, and only when
++            // the certificate's earliest SCT is older than the retirement.
++            if (!current && (!embedded || earliest >= item.log->stateTimeMs))
++                continue;
++            result.current |= current;
++            if (!logs.contains(item.log))
++                logs.append(item.log);
++            if (!operators.contains(item.log->operatorIndex))
++                operators.append(item.log->operatorIndex);
++        }
++        result.logs = logs.size();
++        result.operators = operators.size();
++        return result;
++    };
++
++    int lifetimeDays = 0;
++    int lifetimeSeconds = 0;
++    ASN1_TIME_diff(&lifetimeDays, &lifetimeSeconds, X509_get0_notBefore(leaf), X509_get0_notAfter(leaf));
++    bool longLived = lifetimeDays > 180 || (lifetimeDays == 180 && lifetimeSeconds > 0);
++    unsigned embeddedRequired = longLived ? 3 : 2;
++    auto embedded = tally(true);
++    auto delivered = tally(false);
++    bool compliant = (embedded.current && embedded.logs >= embeddedRequired && embedded.operators >= 2)
++        || (delivered.logs >= 2 && delivered.operators >= 2);
++    bool enforced = time(nullptr) - snapshot->listTime <= maximumListAge;
++
++    uint64_t checked = ++state.checked;
++    if (compliant && leafDigest) {
++        Locker locker { state.cacheLock };
++        state.compliant[state.compliantCount++ % state.compliant.size()] = *leafDigest;
++    }
++    uint64_t refused = state.refused.load();
++    if (!compliant && enforced)
++        refused = ++state.refused;
++    // A certificate that fails is always reported (release logs are off in
++    // this port): on stderr, which the browser's log keeps.
++    if (!compliant || tracing()) {
++        auto elapsed = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - started).count();
++        const char* host = SSL_get_servername(ssl, TLSEXT_NAMETYPE_host_name);
++        char counts[64] = "";
++        if (!compliant)
++            snprintf(counts, sizeof(counts), " (%llu of %llu checked refused)", static_cast<unsigned long long>(refused), static_cast<unsigned long long>(checked));
++        fprintf(stderr, "Summit CT: %s %s: %d SCTs, embedded %u logs/%u operators (%u needed), TLS+OCSP %u/%u, %.0f us%s\n", host ? host : "?",
++            compliant ? "compliant" : enforced ? "NOT compliant, refused" : "NOT compliant, not refused (the log list is older than 70 days)", count,
++            embedded.logs, embedded.operators, embeddedRequired, delivered.logs, delivered.operators, elapsed,
++            counts);
++    }
++    return compliant || !enforced;
++}
++
++} // namespace WebCore
++
++#endif
+diff --git a/Source/WebCore/platform/network/curl/CurlCertificateTransparencyHaiku.h b/Source/WebCore/platform/network/curl/CurlCertificateTransparencyHaiku.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..5cf21183b26326ea5a52ad17cf3b6873cf1dae49
+--- /dev/null
++++ b/Source/WebCore/platform/network/curl/CurlCertificateTransparencyHaiku.h
+@@ -0,0 +1,44 @@
++/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
++
++#pragma once
++
++#if USE(CURL) && USE(SUMMIT)
++
++#include <wtf/Forward.h>
++
++typedef struct ssl_st SSL;
++
++namespace WebCore {
++
++// Certificate Transparency (#408), enforced as Chrome's CT policy says
++// (Firefox 135+ does the same): a certificate that chains to a built-in root
++// must come with Signed Certificate Timestamps from known logs. SCTs are taken
++// from the certificate, the TLS extension and the stapled OCSP response, and
++// their signatures checked against the log list the application ships
++// (tools/ct-log-list.py makes it from Chrome's log_list.json; Summit never
++// fetches it at run time).
++//
++// - Embedded SCTs: at least one from a Qualified, Usable or ReadOnly log; SCTs
++//   from 2 distinct logs (3 when the certificate is valid for more than 180
++//   days) that are Qualified, Usable, ReadOnly or Retired (Retired only when
++//   the earliest SCT predates the retirement); at least 2 log operators.
++// - SCTs from the TLS extension or OCSP: 2 from distinct Qualified, Usable or
++//   ReadOnly logs of 2 operators.
++//
++// Not checked: a chain to a root outside the system's bundle (a private CA),
++// a certificate the user accepted on a warning, a resumed session (checked
++// when it was made). A list more than 70 days old is still checked and
++// logged, but not enforced, so an old build never breaks the web.
++class CurlCertificateTransparencyHaiku {
++public:
++    // The network process: the list file from the network settings; read
++    // once, at the first check after it is set.
++    WEBCORE_EXPORT static void setLogListFile(const String&);
++    // A new TLS session whose chain verified (the OCSP status callback, so
++    // the stapled response's SCTs are in): false to refuse it.
++    static bool allowsSession(SSL*);
++};
++
++} // namespace WebCore
++
++#endif
 diff --git a/Source/WebCore/platform/network/curl/CurlCloakedTrackersHaiku.cpp b/Source/WebCore/platform/network/curl/CurlCloakedTrackersHaiku.cpp
 new file mode 100644
 index 0000000000000000000000000000000000000000..b5ff15d5bf26a4e322dbd10174c3bf82af0cefd9
@@ -115449,7 +115936,7 @@ index 0000000000000000000000000000000000000000..90da2ec9320e827bcf0740c7125e0d6e
 +
 +#endif // PLATFORM(HAIKU) && USE(SUMMIT)
 diff --git a/Source/WebCore/platform/network/curl/CurlContext.cpp b/Source/WebCore/platform/network/curl/CurlContext.cpp
-index 70c2c86a2ddaa51959822fc574ad39a46f8b76d5..3bd8558190f656bd133fd40bbb43184af71c6691 100644
+index 70c2c86a2ddaa51959822fc574ad39a46f8b76d5..a05c27d0ccc8af4db5034863d035690f539bb09b 100644
 --- a/Source/WebCore/platform/network/curl/CurlContext.cpp
 +++ b/Source/WebCore/platform/network/curl/CurlContext.cpp
 @@ -27,6 +27,24 @@
@@ -115629,7 +116116,7 @@ index 70c2c86a2ddaa51959822fc574ad39a46f8b76d5..3bd8558190f656bd133fd40bbb43184a
  
      enableShareHandle();
      enableAcceptEncoding();
-@@ -359,11 +515,28 @@ void CurlHandle::disableServerTrustEvaluation()
+@@ -359,11 +515,32 @@ void CurlHandle::disableServerTrustEvaluation()
      setSslVerifyHost(CurlHandle::VerifyHost::LooseNameCheck);
  }
  
@@ -115654,11 +116141,15 @@ index 70c2c86a2ddaa51959822fc574ad39a46f8b76d5..3bd8558190f656bd133fd40bbb43184a
 +    CurlSSLVerifier::hardenContextHaiku(sslCtx);
 +    if (!m_sslVerifier && !m_pinnedCertificateHaiku.isEmpty())
 +        lazyInitialize(m_sslVerifier, makeUnique<CurlSSLVerifier>(sslCtx, m_pinnedCertificateHaiku));
++    else if (m_sslVerifier) {
++        m_sslVerifier->attachToContextHaiku(sslCtx);
++        return CURLE_OK;
++    }
 +#endif
      if (!m_sslVerifier)
          lazyInitialize(m_sslVerifier, makeUnique<CurlSSLVerifier>(sslCtx));
  
-@@ -495,15 +668,118 @@ void CurlHandle::enableProxyRequestHeaders()
+@@ -495,15 +672,118 @@ void CurlHandle::enableProxyRequestHeaders()
      curl_easy_setopt(m_handle, CURLOPT_PROXYHEADER, headers);
  }
  
@@ -115777,7 +116268,7 @@ index 70c2c86a2ddaa51959822fc574ad39a46f8b76d5..3bd8558190f656bd133fd40bbb43184a
  #if LIBCURL_VERSION_NUM <= 0x075500
          curl_easy_setopt(m_handle, CURLOPT_SSL_ENABLE_ALPN, 1L);
          curl_easy_setopt(m_handle, CURLOPT_SSL_ENABLE_NPN, 0L);
-@@ -563,6 +839,25 @@ void CurlHandle::enableAltSvc()
+@@ -563,6 +843,25 @@ void CurlHandle::enableAltSvc()
      if (CurlContext::singleton().alternativeServicesStorageFile().isEmpty())
          return;
  
@@ -115803,7 +116294,7 @@ index 70c2c86a2ddaa51959822fc574ad39a46f8b76d5..3bd8558190f656bd133fd40bbb43184a
      long altSvcCtrl = CURLALTSVC_H1;
      altSvcCtrl |= CurlContext::singleton().isHttp2Enabled() ? CURLALTSVC_H2 : 0;
      altSvcCtrl |= CurlContext::singleton().isHttp3Enabled() ? CURLALTSVC_H3 : 0;
-@@ -648,6 +943,53 @@ static CURLoption safeTimeValue(double time)
+@@ -648,6 +947,53 @@ static CURLoption safeTimeValue(double time)
      return static_cast<CURLoption>(value);
  }
  
@@ -115857,7 +116348,7 @@ index 70c2c86a2ddaa51959822fc574ad39a46f8b76d5..3bd8558190f656bd133fd40bbb43184a
  void CurlHandle::setDnsCacheTimeout(Seconds timeout)
  {
      curl_easy_setopt(m_handle, CURLOPT_DNS_CACHE_TIMEOUT, safeTimeValue(timeout.seconds()));
-@@ -688,6 +1030,12 @@ void CurlHandle::setReadCallbackFunction(curl_read_callback callbackFunc, void*
+@@ -688,6 +1034,12 @@ void CurlHandle::setReadCallbackFunction(curl_read_callback callbackFunc, void*
      curl_easy_setopt(m_handle, CURLOPT_READDATA, userData);
  }
  
@@ -115870,7 +116361,7 @@ index 70c2c86a2ddaa51959822fc574ad39a46f8b76d5..3bd8558190f656bd133fd40bbb43184a
  void CurlHandle::setSslCtxCallbackFunction(curl_ssl_ctx_callback callbackFunc, void* userData)
  {
      curl_easy_setopt(m_handle, CURLOPT_SSL_CTX_DATA, userData);
-@@ -709,6 +1057,10 @@ void CurlHandle::enableConnectionOnly()
+@@ -709,6 +1061,10 @@ void CurlHandle::enableConnectionOnly()
  
  std::optional<String> CurlHandle::getProxyUrl()
  {
@@ -116823,10 +117314,10 @@ index 0000000000000000000000000000000000000000..d625abe118f86f78fcf71cd8cc714e8b
 +#endif // PLATFORM(HAIKU) && USE(SUMMIT)
 diff --git a/Source/WebCore/platform/network/curl/CurlNetworkSettingsHaiku.cpp b/Source/WebCore/platform/network/curl/CurlNetworkSettingsHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..0af49a839432a030771d076ffbfed207ce6f3e8b
+index 0000000000000000000000000000000000000000..1900fabe44fdb58216ef767e5ea153b0409dcf32
 --- /dev/null
 +++ b/Source/WebCore/platform/network/curl/CurlNetworkSettingsHaiku.cpp
-@@ -0,0 +1,886 @@
+@@ -0,0 +1,888 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#include "config.h"
@@ -116967,6 +117458,8 @@ index 0000000000000000000000000000000000000000..0af49a839432a030771d076ffbfed207
 +        settings->m_hstsStore = hsts->getString("store"_s);
 +        settings->m_hstsPreload = hsts->getString("preload"_s);
 +    }
++    if (RefPtr ct = object->getObject("ct"_s))
++        settings->m_ctLogList = ct->getString("logs"_s);
 +    settings->m_pausedReason = object->getString("paused"_s);
 +    if (RefPtr tor = object->getObject("tor"_s); tor && settings->m_proxyMode == ProxyMode::Manual && !settings->m_socksProxy.isEmpty()) {
 +        // Only tor's SOCKS port, resolving every name; no secure DNS, never
@@ -117715,10 +118208,10 @@ index 0000000000000000000000000000000000000000..0af49a839432a030771d076ffbfed207
 +#endif // PLATFORM(HAIKU) && USE(SUMMIT)
 diff --git a/Source/WebCore/platform/network/curl/CurlNetworkSettingsHaiku.h b/Source/WebCore/platform/network/curl/CurlNetworkSettingsHaiku.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..6215212607a11641a46f26882d6559510bf2eb52
+index 0000000000000000000000000000000000000000..b568d3bb1df6f9311388bf29e22782d166a782aa
 --- /dev/null
 +++ b/Source/WebCore/platform/network/curl/CurlNetworkSettingsHaiku.h
-@@ -0,0 +1,227 @@
+@@ -0,0 +1,230 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#pragma once
@@ -117812,6 +118305,8 @@ index 0000000000000000000000000000000000000000..6215212607a11641a46f26882d655951
 +    // hosts (absent: memory only), "preload": the preload list's file}.
 +    const String& hstsStoreHaiku() const { return m_hstsStore; }
 +    const String& hstsPreloadHaiku() const { return m_hstsPreload; }
++    // Certificate Transparency's log list (#408).
++    const String& ctLogListHaiku() const { return m_ctLogList; }
 +    // The error of a request to .onion outside a Tor session (domain
 +    // "SummitOnion"), which the browser shows as "Open in a Tor Window".
 +    WEBCORE_EXPORT static ResourceError onionBlockedError(const URL&);
@@ -117911,6 +118406,7 @@ index 0000000000000000000000000000000000000000..6215212607a11641a46f26882d655951
 +    bool m_tor { false };
 +    String m_hstsStore;
 +    String m_hstsPreload;
++    String m_ctLogList;
 +    String m_pausedReason;
 +    String m_torSecret;
 +    HashMap<String, String> m_torSites;
@@ -120935,15 +121431,18 @@ index 0b3c6dc95533467d41d4314ef777c4cc7ea8608f..dbd87beeac10f5ff1362f1cefd2e8b37
  
  } // namespace WebCore
 diff --git a/Source/WebCore/platform/network/curl/CurlSSLVerifier.cpp b/Source/WebCore/platform/network/curl/CurlSSLVerifier.cpp
-index d6d5147a8a67e2f70a2be61f8056ee99ad8181b6..43a0b604baf92dd4021a62d8f730f55e41832c82 100644
+index d6d5147a8a67e2f70a2be61f8056ee99ad8181b6..47e1ec8adde36e4423d22aea57c663055399be00 100644
 --- a/Source/WebCore/platform/network/curl/CurlSSLVerifier.cpp
 +++ b/Source/WebCore/platform/network/curl/CurlSSLVerifier.cpp
-@@ -31,6 +31,13 @@
+@@ -31,6 +31,16 @@
  #if USE(CURL)
  #include "CurlContext.h"
  #include "CurlSSLHandle.h"
 +#if USE(SUMMIT)
++#include "CurlCertificateTransparencyHaiku.h"
 +#include "Logging.h"
++#include <openssl/ct.h>
++#include <openssl/err.h>
 +#include <openssl/ocsp.h>
 +#include <openssl/pem.h>
 +#include <openssl/x509v3.h>
@@ -120952,7 +121451,21 @@ index d6d5147a8a67e2f70a2be61f8056ee99ad8181b6..43a0b604baf92dd4021a62d8f730f55e
  
  namespace WebCore {
  
-@@ -50,6 +57,164 @@ CurlSSLVerifier::CurlSSLVerifier(void* sslCtx)
+@@ -38,6 +48,13 @@ WTF_MAKE_TZONE_ALLOCATED_IMPL(x);
+ 
+ CurlSSLVerifier::CurlSSLVerifier(void* sslCtx)
+ {
++#if USE(SUMMIT)
++    attachToContextHaiku(sslCtx);
++}
++
++void CurlSSLVerifier::attachToContextHaiku(void* sslCtx)
++{
++#endif
+     auto* ctx = static_cast<SSL_CTX*>(sslCtx);
+ 
+     SSL_CTX_set_app_data(ctx, this);
+@@ -50,6 +67,195 @@ CurlSSLVerifier::CurlSSLVerifier(void* sslCtx)
  #endif
  }
  
@@ -121024,7 +121537,7 @@ index d6d5147a8a67e2f70a2be61f8056ee99ad8181b6..43a0b604baf92dd4021a62d8f730f55e
 +// handshake; none, or one that cannot be checked, fails it only for a
 +// must-staple certificate. Nothing is ever asked of the CA itself (that would
 +// tell it every site visited).
-+static int ocspStatusCallbackHaiku(SSL* ssl, void*)
++static int ocspStatusHaiku(SSL* ssl)
 +{
 +    X509* leaf = SSL_get0_peer_certificate(ssl);
 +    if (!leaf)
@@ -121070,6 +121583,34 @@ index d6d5147a8a67e2f70a2be61f8056ee99ad8181b6..43a0b604baf92dd4021a62d8f730f55e
 +    return result;
 +}
 +
++// OpenSSL asks for SCTs in the hello and collects them only with a CT
++// callback; Summit's policy runs in the status callback below, which sees the
++// verified chain and the connection (this one sees neither).
++static int collectSCTsHaiku(const CT_POLICY_EVAL_CTX*, const STACK_OF(SCT)*, void*)
++{
++    return 1;
++}
++
++// Called once per new session, when the server's certificates (and its
++// stapled OCSP response, if any) are in, after the chain was verified.
++static int statusCallbackHaiku(SSL* ssl, void*)
++{
++    // A resumed session has no certificate message: it was checked when made
++    // (and curl drops a session whose check failed).
++    if (SSL_session_reused(ssl))
++        return 1;
++    int result = ocspStatusHaiku(ssl);
++    // Certificate Transparency (#408). Failing it does not end the handshake:
++    // libcurl reads the verify result after it (it verifies with
++    // SSL_VERIFY_NONE) and reports a certificate error, which the browser
++    // shows like any other. Not for a certificate the user accepted.
++    auto* verifier = static_cast<CurlSSLVerifier*>(SSL_CTX_get_app_data(SSL_get_SSL_CTX(ssl)));
++    if (result == 1 && SSL_get_verify_result(ssl) == X509_V_OK && !(verifier && verifier->pinsLeafHaiku())
++        && !CurlCertificateTransparencyHaiku::allowsSession(ssl))
++        SSL_set_verify_result(ssl, X509_V_ERR_NO_VALID_SCTS);
++    return result;
++}
++
 +void CurlSSLVerifier::hardenContextHaiku(void* sslCtx)
 +{
 +    auto* ctx = static_cast<SSL_CTX*>(sslCtx);
@@ -121082,7 +121623,10 @@ index d6d5147a8a67e2f70a2be61f8056ee99ad8181b6..43a0b604baf92dd4021a62d8f730f55e
 +    }
 +    // status_request is in Firefox's and Chrome's hello too.
 +    SSL_CTX_set_tlsext_status_type(ctx, TLSEXT_STATUSTYPE_ocsp);
-+    SSL_CTX_set_tlsext_status_cb(ctx, ocspStatusCallbackHaiku);
++    SSL_CTX_set_tlsext_status_cb(ctx, statusCallbackHaiku);
++    // signed_certificate_timestamp is in Chrome's and Firefox's hello too.
++    if (!SSL_CTX_set_ct_validation_callback(ctx, collectSCTsHaiku, nullptr))
++        ERR_clear_error();
 +}
 +
 +CURLcode CurlSSLVerifier::hardenContextCallbackHaiku(CURL*, void* sslCtx, void*)
@@ -121117,7 +121661,7 @@ index d6d5147a8a67e2f70a2be61f8056ee99ad8181b6..43a0b604baf92dd4021a62d8f730f55e
  std::unique_ptr<WebCore::CertificateInfo> CurlSSLVerifier::createCertificateInfo(std::optional<long>&& verifyResult)
  {
      if (!verifyResult)
-@@ -76,6 +241,19 @@ int CurlSSLVerifier::verifyCallback(int preverified, X509_STORE_CTX* ctx)
+@@ -76,6 +282,19 @@ int CurlSSLVerifier::verifyCallback(int preverified, X509_STORE_CTX* ctx)
      auto verifier = static_cast<CurlSSLVerifier*>(SSL_CTX_get_app_data(sslCtx));
  
      verifier->collectInfo(ctx);
@@ -121138,7 +121682,7 @@ index d6d5147a8a67e2f70a2be61f8056ee99ad8181b6..43a0b604baf92dd4021a62d8f730f55e
      return preverified;
  }
 diff --git a/Source/WebCore/platform/network/curl/CurlSSLVerifier.h b/Source/WebCore/platform/network/curl/CurlSSLVerifier.h
-index 0dc0ea7f528e6c82a7cb16a0429ea8b1ac495043..ad1723b1e51e0a2b7e4d7bd41c6770c50fe562c1 100644
+index 0dc0ea7f528e6c82a7cb16a0429ea8b1ac495043..959e79de499e22bef1d2679c0bdb0803c5e22532 100644
 --- a/Source/WebCore/platform/network/curl/CurlSSLVerifier.h
 +++ b/Source/WebCore/platform/network/curl/CurlSSLVerifier.h
 @@ -28,6 +28,7 @@
@@ -121149,7 +121693,7 @@ index 0dc0ea7f528e6c82a7cb16a0429ea8b1ac495043..ad1723b1e51e0a2b7e4d7bd41c6770c5
  #include <wtf/Noncopyable.h>
  #include <wtf/TZoneMalloc.h>
  #include <wtf/text/WTFString.h>
-@@ -39,6 +40,20 @@ class CurlSSLVerifier {
+@@ -39,6 +40,25 @@ class CurlSSLVerifier {
      WTF_MAKE_NONCOPYABLE(CurlSSLVerifier);
  public:
      CurlSSLVerifier(void* sslCtx);
@@ -121162,15 +121706,20 @@ index 0dc0ea7f528e6c82a7cb16a0429ea8b1ac495043..ad1723b1e51e0a2b7e4d7bd41c6770c5
 +    // browser cipher list stays in the ClientHello (its fingerprint), but a
 +    // server that picks RSA key exchange or a CBC-SHA1 suite is refused; a
 +    // stapled OCSP response is asked for and checked, and a must-staple
-+    // certificate without one is refused.
++    // certificate without one is refused; Certificate Transparency is
++    // checked (CurlCertificateTransparencyHaiku).
 +    WEBCORE_EXPORT static void hardenContextHaiku(void* sslCtx);
 +    // CURLOPT_SSL_CTX_FUNCTION for plain libcurl handles: hardenContextHaiku.
 +    WEBCORE_EXPORT static CURLcode hardenContextCallbackHaiku(CURL*, void* sslCtx, void*);
++    bool pinsLeafHaiku() const { return !m_pinnedLeafSHA256.isEmpty(); }
++    // Another connection of the same handle (curl races HTTP/3 against
++    // HTTP/2, and reconnects): the same checks, and the same accepted leaf.
++    void attachToContextHaiku(void* sslCtx);
 +#endif
  
      std::unique_ptr<WebCore::CertificateInfo> createCertificateInfo(std::optional<long>&&);
  
-@@ -47,6 +62,9 @@ private:
+@@ -47,6 +67,9 @@ private:
      void collectInfo(X509_STORE_CTX*);
  
      CertificateInfo::CertificateChain m_certificateChain;
@@ -139871,10 +140420,10 @@ index 90452b7cd6f91948e7f52310b865e448c16bc2d9..176023630effaa8ad1a1818ca7a6b5d1
      if (metaData.headerHash != computeSHA1(headerData, salt)) {
          LOG(NetworkCacheStorage, "(NetworkProcess) header checksum mismatch");
 diff --git a/Source/WebKit/NetworkProcess/curl/NetworkDataTaskCurl.cpp b/Source/WebKit/NetworkProcess/curl/NetworkDataTaskCurl.cpp
-index 52b2e8fcbecc7505e701542515ea89c7102b989b..ef5b31aab645f56d76df4c4e011ad086815da7fe 100644
+index 52b2e8fcbecc7505e701542515ea89c7102b989b..f431ee657c1fc80b9854e4af5251736a1e8fccf0 100644
 --- a/Source/WebKit/NetworkProcess/curl/NetworkDataTaskCurl.cpp
 +++ b/Source/WebKit/NetworkProcess/curl/NetworkDataTaskCurl.cpp
-@@ -35,12 +35,33 @@
+@@ -35,12 +35,34 @@
  #include "NetworkStorageSession.h"
  #include "PrivateRelayed.h"
  #include "WebErrors.h"
@@ -139891,6 +140440,7 @@ index 52b2e8fcbecc7505e701542515ea89c7102b989b..ef5b31aab645f56d76df4c4e011ad086
 +#if PLATFORM(HAIKU) && USE(SUMMIT)
 +#include <WebCore/CurlContext.h>
 +#include <WebCore/CurlHSTSHaiku.h>
++#include <openssl/x509_vfy.h>
 +#endif
 +#if PLATFORM(HAIKU) && USE(SUMMIT)
 +#include "MessageSenderInlines.h"
@@ -139908,7 +140458,7 @@ index 52b2e8fcbecc7505e701542515ea89c7102b989b..ef5b31aab645f56d76df4c4e011ad086
  #include <WebCore/ResourceError.h>
  #include <WebCore/SameSiteInfo.h>
  #include <WebCore/SharedBuffer.h>
-@@ -48,15 +69,30 @@
+@@ -48,15 +70,30 @@
  #include <WebCore/TimingAllowOrigin.h>
  #include <pal/text/TextEncoding.h>
  #include <wtf/FileSystem.h>
@@ -139939,7 +140489,7 @@ index 52b2e8fcbecc7505e701542515ea89c7102b989b..ef5b31aab645f56d76df4c4e011ad086
      , m_sourceOrigin(parameters.sourceOrigin)
  {
      auto request = parameters.request;
-@@ -79,11 +115,43 @@ NetworkDataTaskCurl::NetworkDataTaskCurl(NetworkSession& session, NetworkDataTas
+@@ -79,11 +116,43 @@ NetworkDataTaskCurl::NetworkDataTaskCurl(NetworkSession& session, NetworkDataTas
          blockCookies();
      restrictRequestReferrerToOriginIfNeeded(request);
  
@@ -139983,7 +140533,7 @@ index 52b2e8fcbecc7505e701542515ea89c7102b989b..ef5b31aab645f56d76df4c4e011ad086
  }
  
  NetworkDataTaskCurl::~NetworkDataTaskCurl()
-@@ -101,6 +169,25 @@ void NetworkDataTaskCurl::resume()
+@@ -101,6 +170,25 @@ void NetworkDataTaskCurl::resume()
  
      if (m_curlRequest)
          m_curlRequest->resume();
@@ -140009,7 +140559,7 @@ index 52b2e8fcbecc7505e701542515ea89c7102b989b..ef5b31aab645f56d76df4c4e011ad086
  }
  
  void NetworkDataTaskCurl::cancel()
-@@ -113,8 +200,15 @@ void NetworkDataTaskCurl::cancel()
+@@ -113,8 +201,15 @@ void NetworkDataTaskCurl::cancel()
      if (m_curlRequest)
          m_curlRequest->cancel();
  
@@ -140026,7 +140576,7 @@ index 52b2e8fcbecc7505e701542515ea89c7102b989b..ef5b31aab645f56d76df4c4e011ad086
  }
  
  void NetworkDataTaskCurl::invalidateAndCancel()
-@@ -132,8 +226,25 @@ NetworkDataTask::State NetworkDataTaskCurl::state() const
+@@ -132,8 +227,25 @@ NetworkDataTask::State NetworkDataTaskCurl::state() const
  
  Ref<CurlRequest> NetworkDataTaskCurl::createCurlRequest(ResourceRequest&& request, RequestStatus status)
  {
@@ -140053,7 +140603,7 @@ index 52b2e8fcbecc7505e701542515ea89c7102b989b..ef5b31aab645f56d76df4c4e011ad086
  
      // Creates a CurlRequest in suspended state.
      // Then, NetworkDataTaskCurl::resume() will be called and communication resumes.
-@@ -142,10 +253,69 @@ Ref<CurlRequest> NetworkDataTaskCurl::createCurlRequest(ResourceRequest&& reques
+@@ -142,10 +254,69 @@ Ref<CurlRequest> NetworkDataTaskCurl::createCurlRequest(ResourceRequest&& reques
  
      if (protect(NetworkProcess::singleton())->localhostAliasesForTesting().contains<StringViewHashTranslator>(curlRequest->resourceRequest().url().host()))
          curlRequest->enableLocalhostAlias();
@@ -140123,7 +140673,7 @@ index 52b2e8fcbecc7505e701542515ea89c7102b989b..ef5b31aab645f56d76df4c4e011ad086
  void NetworkDataTaskCurl::curlDidSendData(CurlRequest&, unsigned long long totalBytesSent, unsigned long long totalBytesExpectedToSend)
  {
      Ref protectedThis { *this };
-@@ -155,6 +325,16 @@ void NetworkDataTaskCurl::curlDidSendData(CurlRequest&, unsigned long long total
+@@ -155,6 +326,16 @@ void NetworkDataTaskCurl::curlDidSendData(CurlRequest&, unsigned long long total
      m_client->didSendData(totalBytesSent, totalBytesExpectedToSend);
  }
  
@@ -140140,7 +140690,7 @@ index 52b2e8fcbecc7505e701542515ea89c7102b989b..ef5b31aab645f56d76df4c4e011ad086
  void NetworkDataTaskCurl::curlDidReceiveResponse(CurlRequest& request, CurlResponse&& receivedResponse)
  {
      Ref protectedThis { *this };
-@@ -162,17 +342,52 @@ void NetworkDataTaskCurl::curlDidReceiveResponse(CurlRequest& request, CurlRespo
+@@ -162,17 +343,52 @@ void NetworkDataTaskCurl::curlDidReceiveResponse(CurlRequest& request, CurlRespo
          return;
  
      m_response = ResourceResponse(receivedResponse);
@@ -140194,7 +140744,7 @@ index 52b2e8fcbecc7505e701542515ea89c7102b989b..ef5b31aab645f56d76df4c4e011ad086
      if (m_response.isUnauthorized() && receivedResponse.availableHttpAuth) {
          tryHttpAuthentication(AuthenticationChallenge(receivedResponse, m_authFailureCount, m_response));
          m_authFailureCount++;
-@@ -184,6 +399,15 @@ void NetworkDataTaskCurl::curlDidReceiveResponse(CurlRequest& request, CurlRespo
+@@ -184,6 +400,15 @@ void NetworkDataTaskCurl::curlDidReceiveResponse(CurlRequest& request, CurlRespo
          return;
      }
  
@@ -140210,7 +140760,7 @@ index 52b2e8fcbecc7505e701542515ea89c7102b989b..ef5b31aab645f56d76df4c4e011ad086
      invokeDidReceiveResponse();
  }
  
-@@ -193,6 +417,15 @@ void NetworkDataTaskCurl::curlDidReceiveData(CurlRequest&, Ref<SharedBuffer>&& b
+@@ -193,6 +418,15 @@ void NetworkDataTaskCurl::curlDidReceiveData(CurlRequest&, Ref<SharedBuffer>&& b
      if (state() == State::Canceling || state() == State::Completed || (!m_client && !isDownload()))
          return;
  
@@ -140226,7 +140776,7 @@ index 52b2e8fcbecc7505e701542515ea89c7102b989b..ef5b31aab645f56d76df4c4e011ad086
      if (isDownload()) {
          auto* download = protect(NetworkProcess::singleton())->downloadManager().download(*m_pendingDownloadID);
          RELEASE_ASSERT(download);
-@@ -218,6 +451,15 @@ void NetworkDataTaskCurl::curlDidComplete(CurlRequest&, NetworkLoadMetrics&& net
+@@ -218,6 +452,15 @@ void NetworkDataTaskCurl::curlDidComplete(CurlRequest&, NetworkLoadMetrics&& net
      if (state() == State::Canceling || state() == State::Completed || (!m_client && !isDownload()))
          return;
  
@@ -140242,7 +140792,7 @@ index 52b2e8fcbecc7505e701542515ea89c7102b989b..ef5b31aab645f56d76df4c4e011ad086
      if (isDownload()) {
          auto* download = protect(NetworkProcess::singleton())->downloadManager().download(*m_pendingDownloadID);
          RELEASE_ASSERT(download);
-@@ -236,13 +478,47 @@ void NetworkDataTaskCurl::curlDidFailWithError(CurlRequest& request, ResourceErr
+@@ -236,13 +479,51 @@ void NetworkDataTaskCurl::curlDidFailWithError(CurlRequest& request, ResourceErr
      if (state() == State::Canceling || state() == State::Completed || (!m_client && !isDownload()))
          return;
  
@@ -140272,6 +140822,10 @@ index 52b2e8fcbecc7505e701542515ea89c7102b989b..ef5b31aab645f56d76df4c4e011ad086
 +    // An HSTS host's certificate error cannot be passed (#407): no question,
 +    // no accepted exception.
 +    if (resourceError.isCertificationVerificationError() && !preconnectOnly && isHSTSHostHaiku(request.resourceRequest().url())) {
++        // The page says why when it is Certificate Transparency (#408).
++        if (certificateInfo.verificationError() == X509_V_ERR_NO_VALID_SCTS)
++            resourceError = ResourceError(resourceError.domain(), resourceError.errorCode(), resourceError.failingURL(),
++                "The site's certificate was not publicly logged as browsers require (Certificate Transparency)"_s);
 +        if (m_client)
 +            m_client->didCompleteWithError(resourceError);
 +        return;
@@ -140291,7 +140845,7 @@ index 52b2e8fcbecc7505e701542515ea89c7102b989b..ef5b31aab645f56d76df4c4e011ad086
          if (m_client)
              m_client->didCompleteWithError(resourceError);
          else {
-@@ -256,22 +532,6 @@ void NetworkDataTaskCurl::curlDidFailWithError(CurlRequest& request, ResourceErr
+@@ -256,22 +537,6 @@ void NetworkDataTaskCurl::curlDidFailWithError(CurlRequest& request, ResourceErr
      m_client->didCompleteWithError(resourceError);
  }
  
@@ -140314,7 +140868,7 @@ index 52b2e8fcbecc7505e701542515ea89c7102b989b..ef5b31aab645f56d76df4c4e011ad086
  bool NetworkDataTaskCurl::shouldRedirectAsGET(const ResourceRequest& request, bool crossOrigin)
  {
      if (request.httpMethod() == "GET"_s || request.httpMethod() == "HEAD"_s)
-@@ -295,11 +555,23 @@ bool NetworkDataTaskCurl::shouldRedirectAsGET(const ResourceRequest& request, bo
+@@ -295,11 +560,23 @@ bool NetworkDataTaskCurl::shouldRedirectAsGET(const ResourceRequest& request, bo
  void NetworkDataTaskCurl::invokeDidReceiveResponse()
  {
      didReceiveResponse(ResourceResponse(m_response), NegotiatedLegacyTLS::No, PrivateRelayed::No, std::nullopt, [this, protectedThis = Ref { *this }](PolicyAction policyAction) {
@@ -140338,7 +140892,7 @@ index 52b2e8fcbecc7505e701542515ea89c7102b989b..ef5b31aab645f56d76df4c4e011ad086
              if (m_curlRequest)
                  m_curlRequest->completeDidReceiveResponse();
              break;
-@@ -307,6 +579,30 @@ void NetworkDataTaskCurl::invokeDidReceiveResponse()
+@@ -307,6 +584,30 @@ void NetworkDataTaskCurl::invokeDidReceiveResponse()
              invalidateAndCancel();
              break;
          case PolicyAction::Download: {
@@ -140369,7 +140923,7 @@ index 52b2e8fcbecc7505e701542515ea89c7102b989b..ef5b31aab645f56d76df4c4e011ad086
              m_downloadDestinationFile = FileSystem::openFile(m_pendingDownloadLocation, FileSystem::FileOpenMode::Truncate, FileSystem::FileAccessPermission::All, { }, !m_allowOverwriteDownload);
              if (!m_downloadDestinationFile) {
                  if (m_client)
-@@ -319,6 +615,23 @@ void NetworkDataTaskCurl::invokeDidReceiveResponse()
+@@ -319,6 +620,23 @@ void NetworkDataTaskCurl::invokeDidReceiveResponse()
              Ref download = Download::create(downloadManager, *m_pendingDownloadID, *this, *m_session, suggestedFilename());
              downloadManager->dataTaskBecameDownloadTask(*m_pendingDownloadID, download.copyRef());
              download->didCreateDestination(m_pendingDownloadLocation);
@@ -140393,7 +140947,7 @@ index 52b2e8fcbecc7505e701542515ea89c7102b989b..ef5b31aab645f56d76df4c4e011ad086
              if (m_curlRequest)
                  m_curlRequest->completeDidReceiveResponse();
              break;
-@@ -330,6 +643,118 @@ void NetworkDataTaskCurl::invokeDidReceiveResponse()
+@@ -330,6 +648,118 @@ void NetworkDataTaskCurl::invokeDidReceiveResponse()
      });
  }
  
@@ -140512,7 +141066,7 @@ index 52b2e8fcbecc7505e701542515ea89c7102b989b..ef5b31aab645f56d76df4c4e011ad086
  void NetworkDataTaskCurl::willPerformHTTPRedirection()
  {
      static const int maxRedirects = 20;
-@@ -346,6 +771,12 @@ void NetworkDataTaskCurl::willPerformHTTPRedirection()
+@@ -346,6 +776,12 @@ void NetworkDataTaskCurl::willPerformHTTPRedirection()
      }
  
      ResourceRequest request = m_firstRequest;
@@ -140525,7 +141079,7 @@ index 52b2e8fcbecc7505e701542515ea89c7102b989b..ef5b31aab645f56d76df4c4e011ad086
      if (!redirectedURL.hasFragmentIdentifier() && request.url().hasFragmentIdentifier())
          redirectedURL.setFragmentIdentifier(request.url().fragmentIdentifier());
      request.setURL(WTF::move(redirectedURL));
-@@ -402,6 +833,14 @@ void NetworkDataTaskCurl::willPerformHTTPRedirection()
+@@ -402,6 +838,14 @@ void NetworkDataTaskCurl::willPerformHTTPRedirection()
          if (m_curlRequest)
              m_curlRequest->cancel();
  
@@ -140540,7 +141094,7 @@ index 52b2e8fcbecc7505e701542515ea89c7102b989b..ef5b31aab645f56d76df4c4e011ad086
          auto requestCopy = newRequest;
          restrictRequestReferrerToOriginIfNeeded(requestCopy);
          m_curlRequest = createCurlRequest(WTF::move(requestCopy));
-@@ -409,6 +848,7 @@ void NetworkDataTaskCurl::willPerformHTTPRedirection()
+@@ -409,6 +853,7 @@ void NetworkDataTaskCurl::willPerformHTTPRedirection()
              m_curlRequest->setUserPass(m_initialCredential.user(), m_initialCredential.password());
              m_curlRequest->setAuthenticationScheme(ProtectionSpace::AuthenticationScheme::HTTPBasic);
          }
@@ -140548,7 +141102,7 @@ index 52b2e8fcbecc7505e701542515ea89c7102b989b..ef5b31aab645f56d76df4c4e011ad086
  
          if (m_state != State::Suspended) {
              m_state = State::Suspended;
-@@ -489,8 +929,16 @@ void NetworkDataTaskCurl::tryProxyAuthentication(WebCore::AuthenticationChalleng
+@@ -489,8 +934,16 @@ void NetworkDataTaskCurl::tryProxyAuthentication(WebCore::AuthenticationChalleng
          }
  
          if (disposition == AuthenticationChallengeDisposition::UseCredential && !credential.isEmpty()) {
@@ -140567,7 +141121,7 @@ index 52b2e8fcbecc7505e701542515ea89c7102b989b..ef5b31aab645f56d76df4c4e011ad086
  
              auto requestCredential = m_curlRequest ? Credential(m_curlRequest->user(), m_curlRequest->password(), CredentialPersistence::None) : Credential();
              restartWithCredential(challenge.protectionSpace(), requestCredential);
-@@ -501,6 +949,25 @@ void NetworkDataTaskCurl::tryProxyAuthentication(WebCore::AuthenticationChalleng
+@@ -501,6 +954,25 @@ void NetworkDataTaskCurl::tryProxyAuthentication(WebCore::AuthenticationChalleng
      });
  }
  
@@ -140593,7 +141147,7 @@ index 52b2e8fcbecc7505e701542515ea89c7102b989b..ef5b31aab645f56d76df4c4e011ad086
  void NetworkDataTaskCurl::tryServerTrustEvaluation(AuthenticationChallenge&& challenge)
  {
      m_client->didReceiveChallenge(AuthenticationChallenge(challenge), NegotiatedLegacyTLS::No, [this, protectedThis = Ref { *this }, challenge](AuthenticationChallengeDisposition disposition, const Credential& credential) {
-@@ -523,14 +990,40 @@ void NetworkDataTaskCurl::restartWithCredential(const ProtectionSpace& protectio
+@@ -523,14 +995,40 @@ void NetworkDataTaskCurl::restartWithCredential(const ProtectionSpace& protectio
      ASSERT(m_curlRequest);
  
      auto previousRequest = m_curlRequest->resourceRequest();
@@ -140634,7 +141188,7 @@ index 52b2e8fcbecc7505e701542515ea89c7102b989b..ef5b31aab645f56d76df4c4e011ad086
  
      if (m_state != State::Suspended) {
          m_state = State::Suspended;
-@@ -538,11 +1031,72 @@ void NetworkDataTaskCurl::restartWithCredential(const ProtectionSpace& protectio
+@@ -538,11 +1036,72 @@ void NetworkDataTaskCurl::restartWithCredential(const ProtectionSpace& protectio
      }
  }
  
@@ -140708,7 +141262,7 @@ index 52b2e8fcbecc7505e701542515ea89c7102b989b..ef5b31aab645f56d76df4c4e011ad086
          if (!cookieHeaderField.isEmpty())
              request.addHTTPHeaderField(HTTPHeaderName::Cookie, cookieHeaderField);
      }
-@@ -552,14 +1106,77 @@ void NetworkDataTaskCurl::handleCookieHeaders(const WebCore::ResourceRequest& re
+@@ -552,14 +1111,77 @@ void NetworkDataTaskCurl::handleCookieHeaders(const WebCore::ResourceRequest& re
  {
      static constexpr auto setCookieHeader = "set-cookie: "_s;
  
@@ -140786,7 +141340,7 @@ index 52b2e8fcbecc7505e701542515ea89c7102b989b..ef5b31aab645f56d76df4c4e011ad086
  }
  
  void NetworkDataTaskCurl::blockCookies()
-@@ -572,12 +1189,22 @@ void NetworkDataTaskCurl::unblockCookies()
+@@ -572,12 +1194,22 @@ void NetworkDataTaskCurl::unblockCookies()
      m_blockingCookies = false;
  }
  
@@ -140920,21 +141474,22 @@ index 34a4d1cd69624e0f86025f8ee86667dffd0646dc..6029d2c780aa4bb0487faba5a3b79ecb
      MonotonicTime m_startTime;
      bool m_failsTAOCheck { false };
 diff --git a/Source/WebKit/NetworkProcess/curl/NetworkProcessCurl.cpp b/Source/WebKit/NetworkProcess/curl/NetworkProcessCurl.cpp
-index f26cceb7f62501e8e1f3a81b6a2ce2d3cb1eace9..4761d9aea3f80019abb0b21b3bd63eeff8e64447 100644
+index f26cceb7f62501e8e1f3a81b6a2ce2d3cb1eace9..f2e2c80c159dfe0a22b1635cca8083a29165b3ba 100644
 --- a/Source/WebKit/NetworkProcess/curl/NetworkProcessCurl.cpp
 +++ b/Source/WebKit/NetworkProcess/curl/NetworkProcessCurl.cpp
-@@ -31,6 +31,10 @@
+@@ -31,6 +31,11 @@
  #include "NetworkSessionCurl.h"
  #include "NetworkStorageSession.h"
  #include <WebCore/CurlContext.h>
 +#if PLATFORM(HAIKU) && USE(SUMMIT)
++#include <WebCore/CurlCertificateTransparencyHaiku.h>
 +#include <WebCore/CurlCloakedTrackersHaiku.h>
 +#include <WebCore/CurlHSTSHaiku.h>
 +#endif
  #include <WebCore/NotImplemented.h>
  #include <wtf/CallbackAggregator.h>
  
-@@ -69,4 +73,49 @@ void NetworkProcess::setNetworkProxySettings(PAL::SessionID sessionID, WebCore::
+@@ -69,4 +74,52 @@ void NetworkProcess::setNetworkProxySettings(PAL::SessionID sessionID, WebCore::
          ASSERT_NOT_REACHED();
  }
  
@@ -140966,8 +141521,11 @@ index f26cceb7f62501e8e1f3a81b6a2ce2d3cb1eace9..4761d9aea3f80019abb0b21b3bd63eef
 +    else
 +        m_networkSettingsHaiku.set(sessionID, WebCore::CurlNetworkSettingsHaiku::create(sessionID.toUInt64(), sessionID == PAL::SessionID::defaultSessionID(), json));
 +    // HSTS (#407): where the session keeps its hosts, and the preload list.
-+    if (auto settings = networkSettingsHaiku(sessionID))
++    if (auto settings = networkSettingsHaiku(sessionID)) {
 +        WebCore::CurlHSTSHaiku::configureSession(sessionID.toUInt64(), settings->hstsStoreHaiku(), settings->hstsPreloadHaiku());
++        // Certificate Transparency's log list (#408): the same for every session.
++        WebCore::CurlCertificateTransparencyHaiku::setLogListFile(settings->ctLogListHaiku());
++    }
 +    // DNS prefetch and push subscriptions follow the profile's session (the
 +    // application marks it: Summit's profile is not WebKit's default session).
 +    if (auto settings = networkSettingsHaiku(sessionID); settings && settings->isProcessDefaultHaiku())
@@ -241077,10 +241635,10 @@ index 0000000000000000000000000000000000000000..638c14c0e12f050e1731766bb41fb0f6
 +} // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/haiku/WebView.cpp b/Source/WebKit/UIProcess/haiku/WebView.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..df5f3d0c57f678b9d720230a46b6dc7df103888b
+index 0000000000000000000000000000000000000000..7805588aae1f014e3ea4bc037aabf381e41af963
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/haiku/WebView.cpp
-@@ -0,0 +1,4260 @@
+@@ -0,0 +1,4263 @@
 +/*
 + * Copyright (C) 2013 Intel Corporation. All rights reserved.
 + *
@@ -241573,6 +242131,9 @@ index 0000000000000000000000000000000000000000..df5f3d0c57f678b9d720230a46b6dc7d
 +            names.append(names.isEmpty() ? ""_s : ", "_s, address);
 +        certificate.names = names.toString();
 +    }
++    // Certificate Transparency (#408): the network process's own check.
++    if (certificate.problem.isEmpty() && certificateInfo.verificationError() == X509_V_ERR_NO_VALID_SCTS)
++        certificate.problem = "it was not publicly logged as browsers require (Certificate Transparency)"_s;
 +    if (certificate.problem.isEmpty())
 +        certificate.problem = certificateInfo.verificationErrorDescription();
 +    return certificate;
