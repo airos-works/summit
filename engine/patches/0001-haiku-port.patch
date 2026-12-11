@@ -137486,7 +137486,7 @@ index 61607bf0aa293c2022b790d813bb739f322ac9ec..bcc6bfe04e026642933ce9062b5e6481
  }
  
 diff --git a/Source/WebKit/NetworkProcess/NetworkProcess.h b/Source/WebKit/NetworkProcess/NetworkProcess.h
-index f1c84932a89d0a57fd0342516daffce7fda52e80..7663fcb134cd43c3118076971dc1c78b732e694c 100644
+index f1c84932a89d0a57fd0342516daffce7fda52e80..e58673c5464ae6fe21d16d97fbed8b258a6a19bb 100644
 --- a/Source/WebKit/NetworkProcess/NetworkProcess.h
 +++ b/Source/WebKit/NetworkProcess/NetworkProcess.h
 @@ -43,6 +43,9 @@
@@ -137529,7 +137529,7 @@ index f1c84932a89d0a57fd0342516daffce7fda52e80..7663fcb134cd43c3118076971dc1c78b
      void renameOriginInWebsiteData(PAL::SessionID, WebCore::SecurityOriginData&&, WebCore::SecurityOriginData&&, OptionSet<WebsiteDataType>, CompletionHandler<void()>&&);
      void websiteDataOriginDirectoryForTesting(PAL::SessionID, WebCore::ClientOrigin&&, OptionSet<WebsiteDataType>, CompletionHandler<void(const String&)>&&);
  
-@@ -542,6 +552,56 @@ public:
+@@ -542,6 +552,67 @@ public:
      void isEnhancedSecurityLink(const URL&, CompletionHandler<void(bool)>&&);
  #endif
  
@@ -137581,12 +137581,23 @@ index f1c84932a89d0a57fd0342516daffce7fda52e80..7663fcb134cd43c3118076971dc1c78b
 +    // session made after them.
 +    void setNetworkSettingsSoup(PAL::SessionID, String&& json);
 +    String networkSettingsSoup(PAL::SessionID sessionID) const { return m_networkSettingsSoup.get(sessionID); }
++    // CNAME uncloaking (#484): the tracker hosts, and whether a page's
++    // requests are checked (its blocker is on).
++    void setCloakedTrackerHostsSoup(Vector<uint64_t>&& sortedHostHashes);
++    void setCloakedTrackerCheckSoup(WebPageProxyIdentifier page, bool checks)
++    {
++        if (checks)
++            m_cloakCheckOffPagesSoup.remove(page);
++        else
++            m_cloakCheckOffPagesSoup.add(page);
++    }
++    bool checksCloakedTrackersSoup(std::optional<WebPageProxyIdentifier> page) const { return !page || !m_cloakCheckOffPagesSoup.contains(*page); }
 +#endif
 +
  private:
      NetworkProcess();
  
-@@ -783,6 +843,21 @@ private:
+@@ -783,6 +854,22 @@ private:
  #if HAVE(ENHANCED_SECURITY_LINKS)
      bool m_isEnhancedSecurityLinksEnabled { false };
  #endif
@@ -137604,15 +137615,16 @@ index f1c84932a89d0a57fd0342516daffce7fda52e80..7663fcb134cd43c3118076971dc1c78b
 +#if USE(SOUP) && USE(SUMMIT)
 +    HashMap<PAL::SessionID, String> m_torSettingsSoup;
 +    HashMap<PAL::SessionID, String> m_networkSettingsSoup;
++    HashSet<WebPageProxyIdentifier> m_cloakCheckOffPagesSoup;
 +#endif
  
      struct DeleteWebsiteDataTask {
          std::optional<PAL::SessionID> sessionID;
 diff --git a/Source/WebKit/NetworkProcess/NetworkProcess.messages.in b/Source/WebKit/NetworkProcess/NetworkProcess.messages.in
-index 360345e72bdedb234728bd941755a879a09c82fe..f992f670a774809c23d2c0f41a3c70e1e640d08c 100644
+index 360345e72bdedb234728bd941755a879a09c82fe..0212cab414b9c7e22b39af75ef2077bcef2bdb7e 100644
 --- a/Source/WebKit/NetworkProcess/NetworkProcess.messages.in
 +++ b/Source/WebKit/NetworkProcess/NetworkProcess.messages.in
-@@ -45,6 +45,13 @@ messages -> NetworkProcess : AuxiliaryProcess WantsAsyncDispatchMessage {
+@@ -45,6 +45,17 @@ messages -> NetworkProcess : AuxiliaryProcess WantsAsyncDispatchMessage {
      PrefetchDNS(String hostname)
      SetPersistentCredentialStorageEnabled(PAL::SessionID sessionID, bool enabled)
  #endif
@@ -137622,11 +137634,15 @@ index 360345e72bdedb234728bd941755a879a09c82fe..f992f670a774809c23d2c0f41a3c70e1
 +    // A session's network settings (#484): core/NetworkSettings'
 +    // EngineSettingsJSON; the profile's session's secure DNS.
 +    SetNetworkSettingsSoup(PAL::SessionID sessionID, String json)
++    // CNAME uncloaking (#484, SummitSecureDNSSoup): the tracker hosts, and
++    // the pages whose blocker is off.
++    SetCloakedTrackerHostsSoup(Vector<uint64_t> sortedHostHashes)
++    SetCloakedTrackerCheckSoup(WebKit::WebPageProxyIdentifier pageIdentifier, bool checks)
 +#endif
  
  #if USE(CURL)
      SetNetworkProxySettings(PAL::SessionID sessionID, WebCore::CurlProxySettings settings)
-@@ -59,6 +66,10 @@ messages -> NetworkProcess : AuxiliaryProcess WantsAsyncDispatchMessage {
+@@ -59,6 +70,10 @@ messages -> NetworkProcess : AuxiliaryProcess WantsAsyncDispatchMessage {
      FetchWebsiteData(PAL::SessionID sessionID, OptionSet<WebKit::WebsiteDataType> websiteDataTypes, OptionSet<WebKit::WebsiteDataFetchOption> fetchOptions) -> (struct WebKit::WebsiteData websiteData)
      DeleteWebsiteData(PAL::SessionID sessionID, OptionSet<WebKit::WebsiteDataType> websiteDataTypes, WallTime modifiedSince, HashSet<WebCore::ProcessIdentifier> activeWebProcesses) -> ()
      DeleteWebsiteDataForOrigins(PAL::SessionID sessionID, OptionSet<WebKit::WebsiteDataType> websiteDataTypes, Vector<WebCore::SecurityOriginData> origins, Vector<String> cookieHostNames, Vector<String> HSTSCacheHostNames, Vector<WebCore::RegistrableDomain> registrableDomains) -> ()
@@ -137637,7 +137653,7 @@ index 360345e72bdedb234728bd941755a879a09c82fe..f992f670a774809c23d2c0f41a3c70e1
      RenameOriginInWebsiteData(PAL::SessionID sessionID, WebCore::SecurityOriginData oldOrigin, WebCore::SecurityOriginData newOrigin, OptionSet<WebKit::WebsiteDataType> websiteDataTypes) -> ()
      WebsiteDataOriginDirectoryForTesting(PAL::SessionID sessionID, struct WebCore::ClientOrigin origin, OptionSet<WebKit::WebsiteDataType> websiteDataType) -> (String directory)
      LastPageLoadNetworkActivityCompletionCodeForTesting(PAL::SessionID sessionID, WebCore::PageIdentifier pageID) -> (enum:uint8_t std::optional<WebKit::NetworkActivityTracker::CompletionCode> completionCode)
-@@ -323,4 +334,23 @@ messages -> NetworkProcess : AuxiliaryProcess WantsAsyncDispatchMessage {
+@@ -323,4 +338,23 @@ messages -> NetworkProcess : AuxiliaryProcess WantsAsyncDispatchMessage {
  #if HAVE(ENHANCED_SECURITY_LINKS)
      IsEnhancedSecurityLink(URL url) -> (bool isEnhancedSecurityLink)
  #endif
@@ -144225,10 +144241,29 @@ index 0000000000000000000000000000000000000000..7260fae707832a6aa88c00a5031e933d
 +
 +} // namespace WebKit
 diff --git a/Source/WebKit/NetworkProcess/soup/NetworkDataTaskSoup.cpp b/Source/WebKit/NetworkProcess/soup/NetworkDataTaskSoup.cpp
-index ac14b02a6c9f3af5d145bfa7efcde034b8cdaf17..0d12d9132eb555f58e341b8c66d3e9ae40d5bd56 100644
+index ac14b02a6c9f3af5d145bfa7efcde034b8cdaf17..2f1105dbfdc7c02cf4379948cd1e00a0a461f881 100644
 --- a/Source/WebKit/NetworkProcess/soup/NetworkDataTaskSoup.cpp
 +++ b/Source/WebKit/NetworkProcess/soup/NetworkDataTaskSoup.cpp
-@@ -169,16 +169,40 @@ void NetworkDataTaskSoup::createRequest(ResourceRequest&& request, WasBlockingCo
+@@ -29,13 +29,18 @@
+ #include "AuthenticationChallengeDisposition.h"
+ #include "AuthenticationManager.h"
+ #include "Download.h"
++#include "MessageSenderInlines.h"
+ #include "NetworkCache.h"
+ #include "NetworkLoad.h"
+ #include "NetworkProcess.h"
++#include "NetworkProcessProxyMessages.h"
+ #include "NetworkSession.h"
+ #include "NetworkSessionSoup.h"
+ #include "NetworkStorageSession.h"
+ #include "PrivateRelayed.h"
++#if USE(SUMMIT)
++#include "SummitSecureDNSSoup.h"
++#endif
+ #include "WebErrors.h"
+ #include "WebKitDirectoryInputStream.h"
+ #include <WebCore/AuthenticationChallenge.h>
+@@ -169,16 +174,63 @@ void NetworkDataTaskSoup::createRequest(ResourceRequest&& request, WasBlockingCo
          return;
      }
  
@@ -144265,11 +144300,34 @@ index ac14b02a6c9f3af5d145bfa7efcde034b8cdaf17..0d12d9132eb555f58e341b8c66d3e9ae
 +        NetworkSessionSoup::stripOnionReferrerSummit(m_currentRequest);
 +        m_soupSessionSummit = session.isTorSummit() ? session.soupSessionForSummit(m_currentRequest.url(), m_currentRequest.firstPartyForCookies()) : nullptr;
 +    }
++    // CNAME uncloaking (#484, as air/OS's #341): a request whose host is an
++    // alias of a tracker on another site is stopped before it is sent; at
++    // once when the resolver knows the alias, else when the name has been
++    // resolved (networkEventCallbackSummit). Not top documents, preconnects,
++    // nor pages whose blocker is off.
++    m_cloakedBySummit = { };
++    bool checksCloakSummit = m_shouldPreconnectOnly == PreconnectOnly::No && !m_currentRequest.isTopSite() && SummitSecureDNS::uncloakingEnabled()
++        && NetworkProcess::singleton().checksCloakedTrackersSoup(m_webPageProxyID.asOptional());
++    if (checksCloakSummit) {
++        if (auto tracker = SummitSecureDNS::cloakedTrackerFor(m_currentRequest.url().host().toString()); !tracker.isNull()) {
++            m_cloakedBySummit = WTF::move(tracker);
++            sendCloakedEventSummit();
++            RunLoop::mainSingleton().dispatch([weakThis = ThreadSafeWeakPtr { *this }, error = blockedByContentBlockerError(m_currentRequest)] {
++                RefPtr protectedThis = weakThis.get();
++                if (!protectedThis || protectedThis->state() == State::Canceling || protectedThis->state() == State::Completed)
++                    return;
++                protectedThis->clearRequest();
++                if (RefPtr client = protectedThis->m_client.get())
++                    client->didCompleteWithError(error);
++            });
++            return;
++        }
++    }
 +#endif
  
      m_soupMessage = m_currentRequest.createSoupMessage(m_session->blobRegistry());
      if (!m_soupMessage) {
-@@ -186,6 +210,16 @@ void NetworkDataTaskSoup::createRequest(ResourceRequest&& request, WasBlockingCo
+@@ -186,6 +238,16 @@ void NetworkDataTaskSoup::createRequest(ResourceRequest&& request, WasBlockingCo
          return;
      }
  
@@ -144286,7 +144344,15 @@ index ac14b02a6c9f3af5d145bfa7efcde034b8cdaf17..0d12d9132eb555f58e341b8c66d3e9ae
  #if HAVE(SOUP_COMPRESSION_DICTIONARY_SUPPORT)
      // libsoup writes Available-Dictionary and Dictionary-ID, extends Accept-Encoding, and asks for
      // the dictionary itself only if the server answers with dcb or dcz.
-@@ -248,6 +282,15 @@ void NetworkDataTaskSoup::createRequest(ResourceRequest&& request, WasBlockingCo
+@@ -244,10 +306,23 @@ void NetworkDataTaskSoup::createRequest(ResourceRequest&& request, WasBlockingCo
+     g_signal_connect(m_soupMessage.get(), "request-certificate-password", G_CALLBACK(requestCertificatePasswordCallback), this);
+     g_signal_connect(m_soupMessage.get(), "restarted", G_CALLBACK(restartedCallback), this);
+     g_signal_connect(m_soupMessage.get(), "starting", G_CALLBACK(startingCallback), this);
++#if USE(SUMMIT)
++    if (checksCloakSummit)
++        g_signal_connect(m_soupMessage.get(), "network-event", G_CALLBACK(networkEventCallbackSummit), this);
++#endif
+     if (m_shouldContentSniff == ContentSniffingPolicy::SniffContent)
          g_signal_connect(m_soupMessage.get(), "content-sniffed", G_CALLBACK(didSniffContentCallback), this);
  }
  
@@ -144302,7 +144368,7 @@ index ac14b02a6c9f3af5d145bfa7efcde034b8cdaf17..0d12d9132eb555f58e341b8c66d3e9ae
  void NetworkDataTaskSoup::clearRequest()
  {
      if (m_state == State::Completed)
-@@ -291,13 +334,13 @@ void NetworkDataTaskSoup::resume()
+@@ -291,13 +366,13 @@ void NetworkDataTaskSoup::resume()
      if (m_soupMessage && !m_cancellable) {
          m_cancellable = adoptGRef(g_cancellable_new());
          if (m_shouldPreconnectOnly == PreconnectOnly::Yes) {
@@ -144318,7 +144384,7 @@ index ac14b02a6c9f3af5d145bfa7efcde034b8cdaf17..0d12d9132eb555f58e341b8c66d3e9ae
                  reinterpret_cast<GAsyncReadyCallback>(sendRequestCallback), new SendRequestData({ m_soupMessage, WTF::move(protectedThis) }));
              if (!g_cancellable_is_cancelled(protectCancellable.get()) && !m_networkLoadMetrics.fetchStart) {
                  auto* metrics = soup_message_get_metrics(m_soupMessage.get());
-@@ -324,7 +367,7 @@ void NetworkDataTaskSoup::resume()
+@@ -324,7 +399,7 @@ void NetworkDataTaskSoup::resume()
          else if (m_multipartInputStream)
              requestNextPartCallback(m_multipartInputStream.get(), pendingResult.get(), protectedThis.leakRef());
          else if (m_soupMessage) {
@@ -144327,7 +144393,84 @@ index ac14b02a6c9f3af5d145bfa7efcde034b8cdaf17..0d12d9132eb555f58e341b8c66d3e9ae
                  static_cast<SendRequestData*>(g_object_steal_data(G_OBJECT(pendingResult.get()), "wk-send-request-data")));
          } else if (m_file) {
              if (m_response.expectedContentLength() == -1)
-@@ -635,6 +678,16 @@ gboolean NetworkDataTaskSoup::authenticateCallback(SoupMessage* soupMessage, Sou
+@@ -416,12 +491,76 @@ void NetworkDataTaskSoup::sendRequestCallback(SoupSession* soupSession, GAsyncRe
+ 
+     GUniqueOutPtr<GError> error;
+     GRefPtr<GInputStream> inputStream = adoptGRef(soup_session_send_finish(soupSession, result, &error.outPtr()));
++#if USE(SUMMIT)
++    // Stopped once its name was resolved: a cloaked tracker (#484).
++    if (error && !task->m_cloakedBySummit.isNull()) {
++        task->sendCloakedEventSummit();
++        task->didFail(blockedByContentBlockerError(task->m_currentRequest));
++        return;
++    }
++#endif
+     if (error)
+         task->didFail(ResourceError::httpError(data->soupMessage.get(), error.get()));
+     else
+         task->didSendRequest(WTF::move(inputStream));
+ }
+ 
++#if USE(SUMMIT)
++void NetworkDataTaskSoup::networkEventCallbackSummit(SoupMessage* soupMessage, GSocketClientEvent event, GIOStream*, NetworkDataTaskSoup* task)
++{
++    // The connection is not made yet: the request is never sent.
++    if (event != G_SOCKET_CLIENT_RESOLVED || task->m_soupMessage.get() != soupMessage || !task->m_cloakedBySummit.isNull()
++        || task->state() == State::Canceling || task->state() == State::Completed)
++        return;
++    auto tracker = SummitSecureDNS::cloakedTrackerFor(task->m_currentRequest.url().host().toString());
++    if (tracker.isNull())
++        return;
++    task->m_cloakedBySummit = WTF::move(tracker);
++    g_cancellable_cancel(task->m_cancellable.get());
++}
++
++// The type of request the shield and the Privacy Report name (air/OS's
++// NetworkDataTaskCurl protectionTypeHaiku).
++static ASCIILiteral protectionTypeSummit(const ResourceRequest& request)
++{
++    switch (request.requester()) {
++    case ResourceRequestRequester::XHR:
++    case ResourceRequestRequester::Fetch:
++    case ResourceRequestRequester::EventSource:
++        return "fetch"_s;
++    case ResourceRequestRequester::Media:
++        return "media"_s;
++    case ResourceRequestRequester::Ping:
++    case ResourceRequestRequester::Beacon:
++        return "ping"_s;
++    case ResourceRequestRequester::ImportScripts:
++        return "script"_s;
++    default:
++        break;
++    }
++    auto accept = request.httpHeaderField(HTTPHeaderName::Accept);
++    if (accept.startsWith("image/"_s))
++        return "image"_s;
++    if (accept.startsWith("text/css"_s))
++        return "style-sheet"_s;
++    if (accept.startsWith("text/html"_s))
++        return "child-document"_s;
++    return "other"_s;
++}
++
++void NetworkDataTaskSoup::sendCloakedEventSummit()
++{
++    static const bool logging = g_getenv("SUMMIT_SECURE_DNS_LOG");
++    if (logging)
++        g_message("Summit: stopped a cloaked tracker: %s is an alias of %s", makeUTF8CString(m_currentRequest.url().host().toString()).legacyCStringPointer(), makeUTF8CString(m_cloakedBySummit).legacyCStringPointer());
++    if (!m_webPageProxyID)
++        return;
++    URL url = m_currentRequest.url();
++    url.removeCredentials();
++    NetworkProcess::singleton().send(Messages::NetworkProcessProxy::ProtectionEventSoup(*m_webPageProxyID, "cloaked"_s, url, m_cloakedBySummit, protectionTypeSummit(m_currentRequest)), 0);
++}
++#endif
++
+ enum class ShouldStartHTTPRedirection {
+     No,
+     Yes,
+@@ -635,6 +774,16 @@ gboolean NetworkDataTaskSoup::authenticateCallback(SoupMessage* soupMessage, Sou
      }
      ASSERT(task->m_soupMessage.get() == soupMessage);
  
@@ -144344,7 +144487,7 @@ index ac14b02a6c9f3af5d145bfa7efcde034b8cdaf17..0d12d9132eb555f58e341b8c66d3e9ae
      task->authenticate(AuthenticationChallenge(soupMessage, soupAuth, retrying));
      return TRUE;
  }
-@@ -1543,6 +1596,14 @@ void NetworkDataTaskSoup::restartedCallback(SoupMessage* soupMessage, NetworkDat
+@@ -1543,6 +1692,14 @@ void NetworkDataTaskSoup::restartedCallback(SoupMessage* soupMessage, NetworkDat
  
  void NetworkDataTaskSoup::didRestart()
  {
@@ -144360,7 +144503,7 @@ index ac14b02a6c9f3af5d145bfa7efcde034b8cdaf17..0d12d9132eb555f58e341b8c66d3e9ae
      auto* metrics = soup_message_get_metrics(m_soupMessage.get());
      m_networkLoadMetrics.fetchStart = MonotonicTime::fromRawSeconds(Seconds::fromMicroseconds(soup_message_metrics_get_fetch_start(metrics)).seconds());
 diff --git a/Source/WebKit/NetworkProcess/soup/NetworkDataTaskSoup.h b/Source/WebKit/NetworkProcess/soup/NetworkDataTaskSoup.h
-index 0a7e52d01dd56d51e8436587c304e53f72d738f6..2c53db4b396c11bd9bfc8d1933783fa96582fb88 100644
+index 0a7e52d01dd56d51e8436587c304e53f72d738f6..abd85790848a9576d9ab42e3e2f330dd86838d59 100644
 --- a/Source/WebKit/NetworkProcess/soup/NetworkDataTaskSoup.h
 +++ b/Source/WebKit/NetworkProcess/soup/NetworkDataTaskSoup.h
 @@ -68,6 +68,7 @@ private:
@@ -144371,19 +144514,34 @@ index 0a7e52d01dd56d51e8436587c304e53f72d738f6..2c53db4b396c11bd9bfc8d1933783fa9
  
      struct SendRequestData {
          WTF_DEPRECATED_MAKE_STRUCT_FAST_ALLOCATED(SendRequestData);
-@@ -160,6 +161,10 @@ private:
+@@ -138,6 +139,11 @@ private:
+ #endif
+ 
+     static void startingCallback(SoupMessage*, NetworkDataTaskSoup*);
++#if USE(SUMMIT)
++    // CNAME uncloaking (#484): the request's name was resolved.
++    static void networkEventCallbackSummit(SoupMessage*, GSocketClientEvent, GIOStream*, NetworkDataTaskSoup*);
++    void sendCloakedEventSummit();
++#endif
+     bool shouldAllowHSTSPolicySetting() const;
+     bool shouldAllowHSTSProtocolUpgrade() const;
+     void protocolUpgradedViaHSTS(SoupMessage*);
+@@ -160,6 +166,13 @@ private:
      WebCore::ContentSniffingPolicy m_shouldContentSniff;
      PreconnectOnly m_shouldPreconnectOnly { PreconnectOnly::No };
      GRefPtr<SoupMessage> m_soupMessage;
 +#if USE(SUMMIT)
 +    // The Tor session's SoupSession for the request's site (#357).
 +    GRefPtr<SoupSession> m_soupSessionSummit;
++    // The tracker the request's host is an alias of, when it was stopped as
++    // a cloaked tracker (#484).
++    String m_cloakedBySummit;
 +#endif
      GRefPtr<GFile> m_file;
      GRefPtr<GInputStream> m_inputStream;
      GRefPtr<SoupMultipartInputStream> m_multipartInputStream;
 diff --git a/Source/WebKit/NetworkProcess/soup/NetworkProcessSoup.cpp b/Source/WebKit/NetworkProcess/soup/NetworkProcessSoup.cpp
-index 13d10d2ddbbf9b58898a9ecc2d2ac6124a84f8eb..162e6078a7f9a2ee964b92a125b480a1e2e7389e 100644
+index 13d10d2ddbbf9b58898a9ecc2d2ac6124a84f8eb..c1fae6d3d17f46d9386121773f01c56af21927d9 100644
 --- a/Source/WebKit/NetworkProcess/soup/NetworkProcessSoup.cpp
 +++ b/Source/WebKit/NetworkProcess/soup/NetworkProcessSoup.cpp
 @@ -34,8 +34,12 @@
@@ -144413,7 +144571,7 @@ index 13d10d2ddbbf9b58898a9ecc2d2ac6124a84f8eb..162e6078a7f9a2ee964b92a125b480a1
      g_resolver_set_default(cachedResolver.get());
  
      if (!parameters.localhostAliasesForTesting.isEmpty()) {
-@@ -188,6 +198,28 @@ void NetworkProcess::setNetworkProxySettings(PAL::SessionID sessionID, SoupNetwo
+@@ -188,6 +198,33 @@ void NetworkProcess::setNetworkProxySettings(PAL::SessionID sessionID, SoupNetwo
          static_cast<NetworkSessionSoup&>(*session).setProxySettings(settings);
  }
  
@@ -144436,6 +144594,11 @@ index 13d10d2ddbbf9b58898a9ecc2d2ac6124a84f8eb..162e6078a7f9a2ee964b92a125b480a1
 +        m_networkSettingsSoup.set(sessionID, json);
 +    auto* session = networkSession(sessionID);
 +    SummitSecureDNS::setSessionSettings(sessionID, json, session ? static_cast<NetworkSessionSoup&>(*session).soupSession() : nullptr);
++}
++
++void NetworkProcess::setCloakedTrackerHostsSoup(Vector<uint64_t>&& sortedHostHashes)
++{
++    SummitSecureDNS::setCloakedTrackerHosts(WTF::move(sortedHostHashes));
 +}
 +#endif
 +
@@ -144864,10 +145027,10 @@ index 3a4733c2fcabcee4f4474a21e30a4c297fb680f9..d518d62cef4cfacfdcfafc73b182705c
      completionHandler();
 diff --git a/Source/WebKit/NetworkProcess/soup/SummitSecureDNSSoup.cpp b/Source/WebKit/NetworkProcess/soup/SummitSecureDNSSoup.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..08036d6b867b61cf5ee92138405367073f3b6089
+index 0000000000000000000000000000000000000000..eb55b7fdecd93a4d6277a35706862723ece3ffc8
 --- /dev/null
 +++ b/Source/WebKit/NetworkProcess/soup/SummitSecureDNSSoup.cpp
-@@ -0,0 +1,959 @@
+@@ -0,0 +1,1155 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#include "config.h"
@@ -144876,13 +145039,17 @@ index 0000000000000000000000000000000000000000..08036d6b867b61cf5ee9213840536707
 +#if USE(SOUP) && USE(SUMMIT)
 +
 +#include "Logging.h"
++#include <algorithm>
 +#include <arpa/inet.h>
++#include <atomic>
 +#include <gio/gio.h>
 +#include <libsoup/soup.h>
 +#include <mutex>
++#include <netdb.h>
 +#include <netinet/in.h>
 +#include <sys/socket.h>
 +#include <sys/stat.h>
++#include <WebCore/PublicSuffixStore.h>
 +#include <WebCore/SoupNetworkSession.h>
 +#include <unistd.h>
 +#include <wtf/HashMap.h>
@@ -145532,6 +145699,123 @@ index 0000000000000000000000000000000000000000..08036d6b867b61cf5ee9213840536707
 +    return lookup.mode == Mode::Automatic && (answer.status == Answer::Status::Failed || answer.status == Answer::Status::NotFound);
 +}
 +
++// CNAME uncloaking (#341, #484): the tracker hosts and each name's canonical
++// name as the system's resolver gave it ("" for none).
++constexpr Seconds canonicalNameLifetime = 10_min;
++constexpr size_t maximumCanonicalNames = 4096;
++
++struct Uncloaking {
++    Lock lock;
++    std::atomic<bool> enabled { false };
++    Vector<uint64_t> trackers WTF_GUARDED_BY_LOCK(lock); // Sorted hashes.
++    HashMap<String, std::pair<String, MonotonicTime>> canonicalNames WTF_GUARDED_BY_LOCK(lock);
++};
++
++Uncloaking& uncloaking()
++{
++    static NeverDestroyed<Uncloaking> uncloaking;
++    return uncloaking;
++}
++
++String normalizedName(const char* name)
++{
++    auto host = String::fromUTF8(name).convertToASCIILowercase();
++    if (host.endsWith('.'))
++        host = host.left(host.length() - 1);
++    return host;
++}
++
++void recordCanonicalName(const String& host, String&& canonicalName)
++{
++    auto& u = uncloaking();
++    Locker locker { u.lock };
++    auto now = MonotonicTime::now();
++    if (u.canonicalNames.size() >= maximumCanonicalNames) {
++        u.canonicalNames.removeIf([&](auto& entry) {
++            return entry.value.second < now;
++        });
++        if (u.canonicalNames.size() >= maximumCanonicalNames)
++            u.canonicalNames.clear();
++    }
++    u.canonicalNames.set(host, std::make_pair(canonicalName == host ? String(emptyString()) : WTF::move(canonicalName), now + canonicalNameLifetime));
++}
++
++// The system's resolver, as GIO's GThreadedResolver asks it, but with the
++// canonical name (AI_CANONNAME: the end of the alias chain, from the same
++// answer; no other question goes out).
++GList* systemLookupWithCanonicalName(const char* hostname, GResolverNameLookupFlags flags, GError** error)
++{
++    addrinfo hints { };
++    hints.ai_flags = AI_CANONNAME;
++#ifdef AI_ADDRCONFIG
++    hints.ai_flags |= AI_ADDRCONFIG;
++#endif
++    hints.ai_socktype = SOCK_STREAM;
++    hints.ai_protocol = IPPROTO_TCP;
++    hints.ai_family = (flags & G_RESOLVER_NAME_LOOKUP_FLAGS_IPV4_ONLY) ? AF_INET : (flags & G_RESOLVER_NAME_LOOKUP_FLAGS_IPV6_ONLY) ? AF_INET6 : AF_UNSPEC;
++    addrinfo* result = nullptr;
++    int status = getaddrinfo(hostname, nullptr, &hints, &result);
++    if (status) {
++        GResolverError code = G_RESOLVER_ERROR_INTERNAL;
++        if (status == EAI_NONAME
++#ifdef EAI_NODATA
++            || status == EAI_NODATA
++#endif
++#ifdef EAI_ADDRFAMILY
++            || status == EAI_ADDRFAMILY
++#endif
++            )
++            code = G_RESOLVER_ERROR_NOT_FOUND;
++        else if (status == EAI_AGAIN)
++            code = G_RESOLVER_ERROR_TEMPORARY_FAILURE;
++        g_set_error(error, G_RESOLVER_ERROR, code, "Error resolving “%s”: %s", hostname, gai_strerror(status));
++        return nullptr;
++    }
++    GList* list = nullptr;
++    String canonicalName;
++    for (auto* info = result; info; info = info->ai_next) {
++        if (info->ai_canonname && canonicalName.isNull())
++            canonicalName = normalizedName(info->ai_canonname);
++        GInetAddress* address = nullptr;
++        if (info->ai_family == AF_INET)
++            address = g_inet_address_new_from_bytes(reinterpret_cast<const guint8*>(&reinterpret_cast<sockaddr_in*>(info->ai_addr)->sin_addr), G_SOCKET_FAMILY_IPV4);
++        else if (info->ai_family == AF_INET6)
++            address = g_inet_address_new_from_bytes(reinterpret_cast<const guint8*>(&reinterpret_cast<sockaddr_in6*>(info->ai_addr)->sin6_addr), G_SOCKET_FAMILY_IPV6);
++        if (address)
++            list = g_list_prepend(list, address);
++    }
++    freeaddrinfo(result);
++    recordCanonicalName(normalizedName(hostname), WTF::move(canonicalName));
++    if (!list)
++        g_set_error(error, G_RESOLVER_ERROR, G_RESOLVER_ERROR_NOT_FOUND, "Error resolving “%s”: Name or service not known", hostname);
++    return g_list_reverse(list);
++}
++
++struct SystemLookup {
++    UTF8CString hostname;
++    GResolverNameLookupFlags flags;
++};
++
++void systemLookupWorker(gpointer data, gpointer)
++{
++    GRefPtr<GTask> task = adoptGRef(G_TASK(data));
++    if (g_task_return_error_if_cancelled(task.get()))
++        return;
++    auto* lookup = static_cast<SystemLookup*>(g_task_get_task_data(task.get()));
++    GError* error = nullptr;
++    if (GList* list = systemLookupWithCanonicalName(lookup->hostname.legacyCStringPointer(), lookup->flags, &error))
++        g_task_return_pointer(task.get(), list, reinterpret_cast<GDestroyNotify>(g_resolver_free_addresses));
++    else
++        g_task_return_error(task.get(), error);
++}
++
++// As GIO's own pool of resolver threads.
++GThreadPool* systemLookupPool()
++{
++    static GThreadPool* pool = g_thread_pool_new(systemLookupWorker, nullptr, 16, FALSE, nullptr);
++    return pool;
++}
++
 +GError* errorFor(const Lookup& lookup, const Answer& answer)
 +{
 +    if (answer.status == Answer::Status::Failed) {
@@ -145585,6 +145869,28 @@ index 0000000000000000000000000000000000000000..08036d6b867b61cf5ee9213840536707
 +        g_task_return_error(task.get(), error.release());
 +}
 +
++// The system's resolver answers task: GIO's, or with uncloaking on the same
++// lookup that keeps the canonical name (#341).
++static void lookUpWithSystem(GTask* task, GResolver* system, const char* hostname, GResolverNameLookupFlags flags)
++{
++    if (!uncloakingEnabled()) {
++        g_resolver_lookup_by_name_with_flags_async(system, hostname, flags, g_task_get_cancellable(task), returnSystemLookup, g_object_ref(task));
++        return;
++    }
++    g_task_set_task_data(task, new SystemLookup { UTF8CString::unsafeFromUTF8(hostname), flags }, [](gpointer data) {
++        delete static_cast<SystemLookup*>(data);
++    });
++    g_task_set_return_on_cancel(task, TRUE);
++    g_thread_pool_push(systemLookupPool(), g_object_ref(task), nullptr);
++}
++
++static GList* lookUpWithSystemSync(GResolver* system, const char* hostname, GResolverNameLookupFlags flags, GCancellable* cancellable, GError** error)
++{
++    if (!uncloakingEnabled())
++        return g_resolver_lookup_by_name_with_flags(system, hostname, flags, cancellable, error);
++    return systemLookupWithCanonicalName(hostname, flags, error);
++}
++
 +static void returnAnswer(GTask* task, GResolver* system, GResolverNameLookupFlags flags, const Lookup& lookup, const Answer& answer)
 +{
 +    if (answer.status == Answer::Status::Found) {
@@ -145592,7 +145898,7 @@ index 0000000000000000000000000000000000000000..08036d6b867b61cf5ee9213840536707
 +        return;
 +    }
 +    if (fallsBack(lookup, answer)) {
-+        g_resolver_lookup_by_name_with_flags_async(system, lookup.hostname.legacyCStringPointer(), flags, g_task_get_cancellable(task), returnSystemLookup, g_object_ref(task));
++        lookUpWithSystem(task, system, lookup.hostname.legacyCStringPointer(), flags);
 +        return;
 +    }
 +    g_task_return_error(task, errorFor(lookup, answer));
@@ -145606,7 +145912,7 @@ index 0000000000000000000000000000000000000000..08036d6b867b61cf5ee9213840536707
 +    Vector<GRefPtr<GInetAddress>> bootstrap;
 +    switch (route(hostname, flags, lookup, bootstrap)) {
 +    case Route::System:
-+        g_resolver_lookup_by_name_with_flags_async(system, hostname, flags, cancellable, returnSystemLookup, task.leakRef());
++        lookUpWithSystem(task.get(), system, hostname, flags);
 +        return;
 +    case Route::Bootstrap:
 +        if (bootstrap.isEmpty())
@@ -145640,7 +145946,7 @@ index 0000000000000000000000000000000000000000..08036d6b867b61cf5ee9213840536707
 +    Vector<GRefPtr<GInetAddress>> bootstrap;
 +    switch (route(hostname, flags, lookup, bootstrap)) {
 +    case Route::System:
-+        return g_resolver_lookup_by_name_with_flags(system, hostname, flags, cancellable, error);
++        return lookUpWithSystemSync(system, hostname, flags, cancellable, error);
 +    case Route::Bootstrap:
 +        if (bootstrap.isEmpty()) {
 +            g_set_error(error, G_RESOLVER_ERROR, G_RESOLVER_ERROR_NOT_FOUND, "No address of this family for “%s”", hostname);
@@ -145663,7 +145969,7 @@ index 0000000000000000000000000000000000000000..08036d6b867b61cf5ee9213840536707
 +    if (answer->status == Answer::Status::Found)
 +        return toList(answer->addresses);
 +    if (fallsBack(lookup, *answer))
-+        return g_resolver_lookup_by_name_with_flags(system, hostname, flags, cancellable, error);
++        return lookUpWithSystemSync(system, hostname, flags, cancellable, error);
 +    g_propagate_error(error, errorFor(lookup, *answer));
 +    return nullptr;
 +}
@@ -145822,6 +146128,59 @@ index 0000000000000000000000000000000000000000..08036d6b867b61cf5ee9213840536707
 +    return { };
 +}
 +
++void setCloakedTrackerHosts(Vector<uint64_t>&& sortedHashes)
++{
++    auto& u = uncloaking();
++    Locker locker { u.lock };
++    u.trackers = WTF::move(sortedHashes);
++    // From another process: keep the lookup right whatever it sent.
++    if (!std::is_sorted(u.trackers.begin(), u.trackers.end()))
++        std::sort(u.trackers.begin(), u.trackers.end());
++    u.trackers.shrinkToFit();
++    u.enabled = !u.trackers.isEmpty();
++    RELEASE_LOG(Network, "Summit: CNAME uncloaking %" PUBLIC_LOG_STRING " (%zu tracker hosts)", u.enabled ? "on" : "off", u.trackers.size());
++}
++
++bool uncloakingEnabled()
++{
++    return uncloaking().enabled.load(std::memory_order_relaxed);
++}
++
++static String siteOf(const String& host)
++{
++    auto domain = WebCore::PublicSuffixStore::singleton().topPrivatelyControlledDomain(host);
++    return domain.isEmpty() ? host : domain;
++}
++
++String cloakedTrackerFor(const String& requestHost)
++{
++    if (!uncloakingEnabled() || requestHost.isEmpty())
++        return { };
++    auto host = requestHost.convertToASCIILowercase();
++    // The provider's alias chain (secure DNS), else the system's canonical name.
++    auto names = aliasesOf(host);
++    auto& u = uncloaking();
++    Locker locker { u.lock };
++    if (auto entry = u.canonicalNames.find(host); entry != u.canonicalNames.end() && entry->value.second >= MonotonicTime::now() && !entry->value.first.isEmpty())
++        names.append(entry->value.first);
++    for (auto& name : names) {
++        if (name == host)
++            continue;
++        // The name, or a domain it is in, is a tracker host.
++        bool listed = false;
++        for (StringView part = name; !part.isEmpty() && !listed;) {
++            listed = std::binary_search(u.trackers.begin(), u.trackers.end(), cloakedTrackerHostHash(part));
++            size_t dot = part.find('.');
++            if (dot == notFound)
++                break;
++            part = part.substring(dot + 1);
++        }
++        if (listed && siteOf(name) != siteOf(host))
++            return name;
++    }
++    return { };
++}
++
 +} // namespace WebKit::SummitSecureDNS
 +
 +WTF_ALLOW_UNSAFE_BUFFER_USAGE_END
@@ -145829,10 +146188,10 @@ index 0000000000000000000000000000000000000000..08036d6b867b61cf5ee9213840536707
 +#endif // USE(SOUP) && USE(SUMMIT)
 diff --git a/Source/WebKit/NetworkProcess/soup/SummitSecureDNSSoup.h b/Source/WebKit/NetworkProcess/soup/SummitSecureDNSSoup.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..faebffe759be78d3286313fce235ad4926d7095b
+index 0000000000000000000000000000000000000000..a4c6e12b3c32ce8af44da649063fe3d21fc67c51
 --- /dev/null
 +++ b/Source/WebKit/NetworkProcess/soup/SummitSecureDNSSoup.h
-@@ -0,0 +1,64 @@
+@@ -0,0 +1,103 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#pragma once
@@ -145840,7 +146199,9 @@ index 0000000000000000000000000000000000000000..faebffe759be78d3286313fce235ad49
 +#if USE(SOUP) && USE(SUMMIT)
 +
 +#include <pal/SessionID.h>
++#include <wtf/ASCIICType.h>
 +#include <wtf/Forward.h>
++#include <wtf/text/StringView.h>
 +#include <wtf/glib/GRefPtr.h>
 +
 +typedef struct _GResolver GResolver;
@@ -145893,6 +146254,43 @@ index 0000000000000000000000000000000000000000..faebffe759be78d3286313fce235ad49
 +// The CNAME chain of host as the provider last answered it (empty when it
 +// had none or was not asked): for CNAME uncloaking.
 +Vector<String> aliasesOf(const String& host);
++
++// CNAME uncloaking (#341 on the libsoup ports, #484), as air/OS's
++// CurlCloakedTrackersHaiku. Some trackers hide behind a name of the site
++// ("metrics.shop.example" is an alias of "shop.tracker.example"): lists that
++// block the tracker's host miss them. Once the application gave the tracker
++// hosts (the hosts of the blocker's ||host^ rules), the resolver keeps each
++// name's aliases: the provider's CNAME chain with secure DNS, else the
++// canonical name the system's resolver gives with the addresses (getaddrinfo
++// with AI_CANONNAME in place of GIO's own lookup: the same question, no
++// other), for ten minutes. A request whose host is an alias of a tracker
++// host (or of a name under one) on another site is stopped before it is sent
++// (NetworkDataTaskSoup): at its start when the alias is known, else once its
++// name is resolved, before the connection is made. Not when a proxy
++// resolves names: the name is then never looked up here.
++//
++// The tracker hosts travel and are kept as 64-bit hashes of their lowercase
++// names (cloakedTrackerHostHash, sorted): about 0.8 MB for 96,000 hosts in
++// each of the UI and network processes, where the names took about 6 MB
++// each (Android's memory).
++void setCloakedTrackerHosts(Vector<uint64_t>&& sortedHashes);
++bool uncloakingEnabled();
++
++// FNV-1a over the name's lowercase code units (host names are ASCII).
++inline uint64_t cloakedTrackerHostHash(StringView host)
++{
++    uint64_t hash = 0xcbf29ce484222325ULL;
++    for (auto character : host.codeUnits()) {
++        auto c = toASCIILower(character);
++        hash = (hash ^ (c & 0xff)) * 0x100000001b3ULL;
++        if (c > 0xff)
++            hash = (hash ^ (c >> 8)) * 0x100000001b3ULL;
++    }
++    return hash;
++}
++// The tracker's name when host is an alias of a listed tracker host on
++// another site; null when it is not, or its aliases are not known (yet).
++String cloakedTrackerFor(const String& host);
 +
 +} // namespace WebKit::SummitSecureDNS
 +
@@ -153030,10 +153428,10 @@ index 0000000000000000000000000000000000000000..b7e61c20f49444f022e88f07ca5e0382
 +} // namespace WebKit
 diff --git a/Source/WebKit/Platform/summit/SummitContentBlockerWPE.cpp b/Source/WebKit/Platform/summit/SummitContentBlockerWPE.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..ed488c89dba23ce874f909885d95770de9297ce3
+index 0000000000000000000000000000000000000000..9b3248a2f375ecdf83aa83a519ba12a56de41e87
 --- /dev/null
 +++ b/Source/WebKit/Platform/summit/SummitContentBlockerWPE.cpp
-@@ -0,0 +1,407 @@
+@@ -0,0 +1,447 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#include "config.h"
@@ -153047,6 +153445,8 @@ index 0000000000000000000000000000000000000000..ed488c89dba23ce874f909885d95770d
 +#include "APINavigationAction.h"
 +#include "APIPageConfiguration.h"
 +#include "APIWebsitePolicies.h"
++#include "NetworkProcessProxy.h"
++#include "SummitSecureDNSSoup.h"
 +#include "WebCompiledContentRuleList.h"
 +#include "WebFrameProxy.h"
 +#include "WebPageProxy.h"
@@ -153055,6 +153455,7 @@ index 0000000000000000000000000000000000000000..ed488c89dba23ce874f909885d95770d
 +#include <WebCore/ContentExtensionError.h>
 +#include <WebCore/ContentExtensionParser.h>
 +#include <WebCore/ContentRuleListResults.h>
++#include <algorithm>
 +#include <glib.h>
 +#include <wtf/FastMalloc.h>
 +#include <wtf/FileSystem.h>
@@ -153269,6 +153670,9 @@ index 0000000000000000000000000000000000000000..ed488c89dba23ce874f909885d95770d
 +    const auto host = action.request().url().host().toString();
 +    int32_t blockingLevel = sitePolicyForHost("content-blocker"_s, host).value_or(1);
 +    bool contentBlockerOff = !blockingLevel;
++    // The network process checks the page's requests for cloaked trackers
++    // only while its blocker is on (#484).
++    NetworkProcessProxy::setCloakedTrackerCheckSoup(page.identifier(), !contentBlockerOff);
 +    bool cookieNoticesShown = sitePolicyForHost("cookie-notices"_s, host) == 0;
 +    bool annoyancesShown = sitePolicyForHost("annoyances"_s, host) == 0;
 +    HashSet<String> off;
@@ -153327,6 +153731,20 @@ index 0000000000000000000000000000000000000000..ed488c89dba23ce874f909885d95770d
 +    }
 +}
 +
++void SummitContentBlockerWPE::networkEvent(WebPageProxy& page, const String& kind, const URL& url, const String& canonicalName, const String& type)
++{
++    ASSERT(RunLoop::isMain());
++    // As the lists' own events: the shield counts it, the Privacy Report
++    // counts it under the tracker's name.
++    sendEvent(page, kind, url, makeString("summit-network-"_s, kind), type, canonicalName);
++}
++
++void SummitContentBlockerWPE::setCloakedTrackerHosts(Vector<uint64_t>&& sortedHostHashes)
++{
++    ASSERT(RunLoop::isMain());
++    NetworkProcessProxy::setCloakedTrackerHostsSoup(WTF::move(sortedHostHashes));
++}
++
 +void SummitContentBlockerWPE::navigationCommitted(WebPageProxy& page, API::Navigation* navigation)
 +{
 +    // The page's address was upgraded to HTTPS (HTTPS-first, #342).
@@ -153358,6 +153776,9 @@ index 0000000000000000000000000000000000000000..ed488c89dba23ce874f909885d95770d
 +SUMMIT_BLOCKER_EXPORT void webkit_summit_content_blocker_set_lists(const char* const* identifiers, gsize count);
 +SUMMIT_BLOCKER_EXPORT void webkit_summit_content_blocker_set_site_policy(const char* policy, const char* site, gint32 value);
 +SUMMIT_BLOCKER_EXPORT void webkit_summit_content_blocker_set_event_handler(WebKitSummitProtectionEventFunc, gpointer userData);
++// CNAME uncloaking (#484): the hosts of the blocker's tracker rules (count
++// names; none turns it off).
++SUMMIT_BLOCKER_EXPORT void webkit_summit_content_blocker_set_cloaked_tracker_hosts(const char* const* hosts, gsize count);
 +}
 +
 +static void onMainThreadWPE(Function<void()>&& operation)
@@ -153419,6 +153840,23 @@ index 0000000000000000000000000000000000000000..ed488c89dba23ce874f909885d95770d
 +    });
 +}
 +
++void webkit_summit_content_blocker_set_cloaked_tracker_hosts(const char* const* hosts, gsize count)
++{
++    // Only their hashes are kept (SummitSecureDNSSoup.h).
++    Vector<uint64_t> hashes;
++    hashes.reserveInitialCapacity(count);
++    for (gsize i = 0; hosts && i < count; ++i) {
++        if (hosts[i] && *hosts[i])
++            hashes.append(WebKit::SummitSecureDNS::cloakedTrackerHostHash(StringView::fromLatin1(hosts[i])));
++    }
++    std::sort(hashes.begin(), hashes.end());
++    hashes.shrink(std::unique(hashes.begin(), hashes.end()) - hashes.begin());
++    hashes.shrinkToFit();
++    onMainThreadWPE([hashes = WTF::move(hashes)]() mutable {
++        SummitContentBlockerWPE::singleton().setCloakedTrackerHosts(WTF::move(hashes));
++    });
++}
++
 +void webkit_summit_content_blocker_set_site_policy(const char* policy, const char* site, gint32 value)
 +{
 +    onMainThreadWPE([policy = fromC(policy), site = fromC(site), value] {
@@ -153443,10 +153881,10 @@ index 0000000000000000000000000000000000000000..ed488c89dba23ce874f909885d95770d
 +#endif // ENABLE(CONTENT_EXTENSIONS) && USE(SUMMIT) && PLATFORM(WPE)
 diff --git a/Source/WebKit/Platform/summit/SummitContentBlockerWPE.h b/Source/WebKit/Platform/summit/SummitContentBlockerWPE.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..a8e4502c52f4c2cbfee9ad0e2e3148f8fa042906
+index 0000000000000000000000000000000000000000..03a8f2527251bd35be6b8f9f9e5e5fda777983ab
 --- /dev/null
 +++ b/Source/WebKit/Platform/summit/SummitContentBlockerWPE.h
-@@ -0,0 +1,95 @@
+@@ -0,0 +1,102 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#pragma once
@@ -153517,6 +153955,13 @@ index 0000000000000000000000000000000000000000..a8e4502c52f4c2cbfee9ad0e2e3148f8
 +    void contentRuleListNotification(WebPageProxy&, const URL&, const WebCore::ContentRuleListResults&);
 +    // A page whose address was upgraded to HTTPS.
 +    void navigationCommitted(WebPageProxy&, API::Navigation*);
++    // A request of the page the network process stopped (NetworkDataTaskSoup):
++    // "cloaked", a tracker behind an alias of the site's (#484), with the
++    // tracker's name.
++    void networkEvent(WebPageProxy&, const String& kind, const URL&, const String& canonicalName, const String& type);
++    // CNAME uncloaking (#484): the hosts of the blocker's tracker rules, for
++    // every network process.
++    void setCloakedTrackerHosts(Vector<uint64_t>&& sortedHostHashes);
 +
 +    // Not a list: in a navigation's disabled lists it tells WebCore the site
 +    // is at Standard (its own requests are not blocked, #319).
@@ -224119,7 +224564,7 @@ index 0000000000000000000000000000000000000000..11bba1e8bd25e2df13364a96389580e9
 +
 +} // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/Network/NetworkProcessProxy.cpp b/Source/WebKit/UIProcess/Network/NetworkProcessProxy.cpp
-index 18bbe940e7fb60afc54447e77f715b61938fef36..0cfbcc8ad91af892f75dc10eb9274134afdfbaf0 100644
+index 18bbe940e7fb60afc54447e77f715b61938fef36..db8b6c9792d6d41ef8d6342a763fe9808fa9904a 100644
 --- a/Source/WebKit/UIProcess/Network/NetworkProcessProxy.cpp
 +++ b/Source/WebKit/UIProcess/Network/NetworkProcessProxy.cpp
 @@ -25,12 +25,25 @@
@@ -224148,17 +224593,20 @@ index 18bbe940e7fb60afc54447e77f715b61938fef36..0cfbcc8ad91af892f75dc10eb9274134
  #include "APINavigation.h"
  #include "APIPageConfiguration.h"
  #include "APIURLRequest.h"
-@@ -77,6 +90,9 @@
+@@ -77,6 +90,12 @@
  #include "WebProcessMessages.h"
  #include "WebProcessPool.h"
  #include "WebProcessProxy.h"
 +#if PLATFORM(HAIKU) && USE(SUMMIT)
 +#include <WebCore/CurlNetworkSettingsHaiku.h>
 +#endif
++#if USE(SOUP) && USE(SUMMIT) && PLATFORM(WPE) && ENABLE(CONTENT_EXTENSIONS)
++#include "SummitContentBlockerWPE.h"
++#endif
  #include "WebProcessProxyMessages.h"
  #include "WebPushMessage.h"
  #include "WebResourceLoadStatisticsStore.h"
-@@ -146,6 +162,46 @@ NODELETE static WeakHashSet<NetworkProcessProxy>& networkProcessesSet()
+@@ -146,6 +165,88 @@ NODELETE static WeakHashSet<NetworkProcessProxy>& networkProcessesSet()
  
  WTF_MAKE_TZONE_ALLOCATED_IMPL(NetworkProcessProxy);
  
@@ -224194,6 +224642,48 @@ index 18bbe940e7fb60afc54447e77f715b61938fef36..0cfbcc8ad91af892f75dc10eb9274134
 +    for (Ref networkProcess : allNetworkProcesses())
 +        networkProcess->send(Messages::NetworkProcess::SetNetworkSettingsSoup(sessionID, json), 0);
 +}
++
++static Vector<uint64_t>& cloakedTrackerHostsSoup()
++{
++    static NeverDestroyed<Vector<uint64_t>> hosts;
++    return hosts;
++}
++
++static HashSet<WebPageProxyIdentifier>& cloakCheckOffPagesSoup()
++{
++    static NeverDestroyed<HashSet<WebPageProxyIdentifier>> pages;
++    return pages;
++}
++
++void NetworkProcessProxy::setCloakedTrackerHostsSoup(Vector<uint64_t>&& sortedHostHashes)
++{
++    cloakedTrackerHostsSoup() = WTF::move(sortedHostHashes);
++    for (Ref networkProcess : allNetworkProcesses())
++        networkProcess->send(Messages::NetworkProcess::SetCloakedTrackerHostsSoup(cloakedTrackerHostsSoup()), 0);
++}
++
++void NetworkProcessProxy::setCloakedTrackerCheckSoup(WebPageProxyIdentifier page, bool checks)
++{
++    bool changed = checks ? cloakCheckOffPagesSoup().remove(page) : cloakCheckOffPagesSoup().add(page).isNewEntry;
++    if (!changed)
++        return;
++    for (Ref networkProcess : allNetworkProcesses())
++        networkProcess->send(Messages::NetworkProcess::SetCloakedTrackerCheckSoup(page, checks), 0);
++}
++
++void NetworkProcessProxy::protectionEventSoup(WebPageProxyIdentifier pageIdentifier, String&& kind, URL&& url, String&& canonicalName, String&& type)
++{
++#if PLATFORM(WPE) && ENABLE(CONTENT_EXTENSIONS)
++    if (RefPtr page = WebProcessProxy::webPage(pageIdentifier))
++        SummitContentBlockerWPE::singleton().networkEvent(*page, kind, url, canonicalName, type);
++#else
++    UNUSED_PARAM(pageIdentifier);
++    UNUSED_PARAM(kind);
++    UNUSED_PARAM(url);
++    UNUSED_PARAM(canonicalName);
++    UNUSED_PARAM(type);
++#endif
++}
 +#endif
 +
 +#if PLATFORM(HAIKU) && USE(SUMMIT)
@@ -224205,7 +224695,7 @@ index 18bbe940e7fb60afc54447e77f715b61938fef36..0cfbcc8ad91af892f75dc10eb9274134
  Vector<Ref<NetworkProcessProxy>> NetworkProcessProxy::allNetworkProcesses()
  {
      return WTF::map(networkProcessesSet(), [](auto& networkProcess) {
-@@ -219,7 +275,7 @@ void NetworkProcessProxy::sendCreationParametersToNewProcess()
+@@ -219,7 +320,7 @@ void NetworkProcessProxy::sendCreationParametersToNewProcess()
      parameters.urlSchemesRegisteredForCustomProtocols = WebProcessPool::urlSchemesWithCustomProtocolHandlers();
      parameters.localhostAliasesForTesting = LegacyGlobalSettings::singleton().hostnamesToRegisterAsLocal();
  
@@ -224214,7 +224704,7 @@ index 18bbe940e7fb60afc54447e77f715b61938fef36..0cfbcc8ad91af892f75dc10eb9274134
      parameters.websiteDataStoreParameters = WebsiteDataStore::parametersFromEachWebsiteDataStore();
      WebsiteDataStore::forEachWebsiteDataStore([&](auto& websiteDataStore) {
          addSession(websiteDataStore, SendParametersToNetworkProcess::No);
-@@ -300,6 +356,26 @@ NetworkProcessProxy::NetworkProcessProxy()
+@@ -300,6 +401,30 @@ NetworkProcessProxy::NetworkProcessProxy()
      sendCreationParametersToNewProcess();
      updateProcessAssertion();
      networkProcessesSet().add(*this);
@@ -224237,11 +224727,15 @@ index 18bbe940e7fb60afc54447e77f715b61938fef36..0cfbcc8ad91af892f75dc10eb9274134
 +        send(Messages::NetworkProcess::SetTorSettingsSoup(sessionID, json), 0);
 +    for (auto& [sessionID, json] : networkSettingsSoup())
 +        send(Messages::NetworkProcess::SetNetworkSettingsSoup(sessionID, json), 0);
++    if (!cloakedTrackerHostsSoup().isEmpty())
++        send(Messages::NetworkProcess::SetCloakedTrackerHostsSoup(cloakedTrackerHostsSoup()), 0);
++    for (auto page : cloakCheckOffPagesSoup())
++        send(Messages::NetworkProcess::SetCloakedTrackerCheckSoup(page, false), 0);
 +#endif
  #if PLATFORM(IOS_FAMILY)
      addBackgroundStateObservers();
  #endif
-@@ -331,6 +407,16 @@ void NetworkProcessProxy::getLaunchOptions(ProcessLauncher::LaunchOptions& launc
+@@ -331,6 +456,16 @@ void NetworkProcessProxy::getLaunchOptions(ProcessLauncher::LaunchOptions& launc
  {
      launchOptions.processType = ProcessLauncher::ProcessType::Network;
      AuxiliaryProcessProxy::getLaunchOptions(launchOptions);
@@ -224258,7 +224752,7 @@ index 18bbe940e7fb60afc54447e77f715b61938fef36..0cfbcc8ad91af892f75dc10eb9274134
  
      if (WebsiteDataStore::shouldMakeNextNetworkProcessLaunchFailForTesting())
          launchOptions.shouldMakeProcessLaunchFailForTesting = true;
-@@ -631,6 +717,41 @@ void NetworkProcessProxy::didReceiveAuthenticationChallenge(PAL::SessionID sessi
+@@ -631,6 +766,41 @@ void NetworkProcessProxy::didReceiveAuthenticationChallenge(PAL::SessionID sessi
      });
  }
  
@@ -224300,7 +224794,7 @@ index 18bbe940e7fb60afc54447e77f715b61938fef36..0cfbcc8ad91af892f75dc10eb9274134
  void NetworkProcessProxy::requestLocalNetworkAccessPermission(PAL::SessionID sessionID, WebPageProxyIdentifier pageID, WebCore::ClientOrigin&& origin, WebCore::IPAddressSpace addressSpace, CompletionHandler<void(WebCore::PermissionState)>&& completionHandler)
  {
      RefPtr store = websiteDataStoreFromSessionID(sessionID);
-@@ -711,8 +832,15 @@ void NetworkProcessProxy::logDiagnosticMessage(WebPageProxyIdentifier pageID, co
+@@ -711,8 +881,15 @@ void NetworkProcessProxy::logDiagnosticMessage(WebPageProxyIdentifier pageID, co
  
  void NetworkProcessProxy::terminateWebProcess(WebCore::ProcessIdentifier webProcessIdentifier, IPC::MessageName invalidMessageName)
  {
@@ -224317,7 +224811,7 @@ index 18bbe940e7fb60afc54447e77f715b61938fef36..0cfbcc8ad91af892f75dc10eb9274134
  }
  
  void NetworkProcessProxy::processHasUnresponseServiceWorker(WebCore::ProcessIdentifier processIdentifier)
-@@ -794,6 +922,16 @@ void NetworkProcessProxy::resourceLoadDidCompleteWithError(WebPageProxyIdentifie
+@@ -794,6 +971,16 @@ void NetworkProcessProxy::resourceLoadDidCompleteWithError(WebPageProxyIdentifie
      page->resourceLoadDidCompleteWithError(WTF::move(loadInfo), WTF::move(response), WTF::move(error));
  }
  
@@ -224334,7 +224828,7 @@ index 18bbe940e7fb60afc54447e77f715b61938fef36..0cfbcc8ad91af892f75dc10eb9274134
  void NetworkProcessProxy::didAllowPrivateTokenUsageByThirdPartyForTesting(PAL::SessionID sessionID, bool wasAllowed, URL&& resourceURL)
  {
      if (RefPtr store = websiteDataStoreFromSessionID(sessionID))
-@@ -1560,6 +1698,12 @@ void NetworkProcessProxy::addSession(WebsiteDataStore& store, SendParametersToNe
+@@ -1560,6 +1747,12 @@ void NetworkProcessProxy::addSession(WebsiteDataStore& store, SendParametersToNe
      // DispatchMessageEvenWhenWaitingForSyncReply flag.
      if (canSendMessage() && sendParametersToNetworkProcess == SendParametersToNetworkProcess::Yes)
          send(Messages::NetworkProcess::AddWebsiteDataStore { store.parameters() }, 0, IPC::SendOption::DispatchMessageEvenWhenWaitingForSyncReply);
@@ -224347,7 +224841,7 @@ index 18bbe940e7fb60afc54447e77f715b61938fef36..0cfbcc8ad91af892f75dc10eb9274134
  }
  
  void NetworkProcessProxy::removeSession(WebsiteDataStore& websiteDataStore, CompletionHandler<void(String&&)>&& completionHandler)
-@@ -2124,6 +2268,88 @@ void NetworkProcessProxy::cookiesDidChange(PAL::SessionID sessionID)
+@@ -2124,6 +2317,88 @@ void NetworkProcessProxy::cookiesDidChange(PAL::SessionID sessionID)
          protect(websiteDataStore->cookieStore())->cookiesDidChange();
  }
  
@@ -224437,7 +224931,7 @@ index 18bbe940e7fb60afc54447e77f715b61938fef36..0cfbcc8ad91af892f75dc10eb9274134
  {
      if (!canSendMessage())
 diff --git a/Source/WebKit/UIProcess/Network/NetworkProcessProxy.h b/Source/WebKit/UIProcess/Network/NetworkProcessProxy.h
-index c435f8fbaca0cf65f822fb7cc20ecfa9cdfc0e2f..81bf27a68b40493622f64b251149a928c6419390 100644
+index c435f8fbaca0cf65f822fb7cc20ecfa9cdfc0e2f..113f49d3b814a9bc66a58bf5dd3de968dcb41555 100644
 --- a/Source/WebKit/UIProcess/Network/NetworkProcessProxy.h
 +++ b/Source/WebKit/UIProcess/Network/NetworkProcessProxy.h
 @@ -39,6 +39,9 @@
@@ -224491,7 +224985,7 @@ index c435f8fbaca0cf65f822fb7cc20ecfa9cdfc0e2f..81bf27a68b40493622f64b251149a928
      void didAllowPrivateTokenUsageByThirdPartyForTesting(PAL::SessionID, bool wasAllowed, URL&&);
  
  #if ENABLE(APP_BOUND_DOMAINS)
-@@ -381,6 +403,29 @@ public:
+@@ -381,6 +403,35 @@ public:
      void navigateServiceWorkerClient(WebCore::FrameIdentifier, WebCore::ScriptExecutionContextIdentifier, const URL&, CompletionHandler<void(std::optional<WebCore::PageIdentifier>, std::optional<WebCore::FrameIdentifier>)>&&);
  
      void cookiesDidChange(PAL::SessionID);
@@ -224514,6 +225008,12 @@ index c435f8fbaca0cf65f822fb7cc20ecfa9cdfc0e2f..81bf27a68b40493622f64b251149a928
 +    static void setTorSettingsSoup(PAL::SessionID, String&& json);
 +    // A session's network settings (#484, secure DNS), kept the same way.
 +    static void setNetworkSettingsSoup(PAL::SessionID, String&& json);
++    // CNAME uncloaking (#484): the tracker hosts for every network process,
++    // and whether a page's requests are checked (its blocker is on); kept
++    // for network processes launched later.
++    static void setCloakedTrackerHostsSoup(Vector<uint64_t>&& sortedHostHashes);
++    static void setCloakedTrackerCheckSoup(WebPageProxyIdentifier, bool checks);
++    void protectionEventSoup(WebPageProxyIdentifier, String&& kind, URL&&, String&& canonicalName, String&& type);
 +#endif
 +#if USE(SUMMIT_COOKIE_CHANGES)
 +    void cookiesDidChangeWithDetails(PAL::SessionID, const Vector<WebCore::CookieChange>&);
@@ -224521,7 +225021,7 @@ index c435f8fbaca0cf65f822fb7cc20ecfa9cdfc0e2f..81bf27a68b40493622f64b251149a928
  
  #if ENABLE(INSPECTOR_NETWORK_THROTTLING)
      void setEmulatedConditions(PAL::SessionID, std::optional<uint64_t> bandwidthBytesPerSecond, Seconds latency);
-@@ -432,6 +477,9 @@ private:
+@@ -432,6 +483,9 @@ private:
  
      // Message handlers
      void didReceiveAuthenticationChallenge(PAL::SessionID, WebPageProxyIdentifier, const std::optional<WebCore::SecurityOriginData>&, WebCore::AuthenticationChallenge&&, bool, AuthenticationChallengeIdentifier);
@@ -224532,7 +225032,7 @@ index c435f8fbaca0cf65f822fb7cc20ecfa9cdfc0e2f..81bf27a68b40493622f64b251149a928
      void queryLocalNetworkAccessPermission(PAL::SessionID, std::optional<WebPageProxyIdentifier>, WebCore::ClientOrigin&&, WebCore::IPAddressSpace, CompletionHandler<void(std::optional<WebCore::PermissionState>)>&&);
      void negotiatedLegacyTLS(WebPageProxyIdentifier);
 diff --git a/Source/WebKit/UIProcess/Network/NetworkProcessProxy.messages.in b/Source/WebKit/UIProcess/Network/NetworkProcessProxy.messages.in
-index b84b85dc8289c2278557f5bdf415b4e83b04dc9f..d6c10b4661b740eaa3f6fb22e846e1b9fe886efe 100644
+index b84b85dc8289c2278557f5bdf415b4e83b04dc9f..23f768a4c860cb6740f15b8e0d734b2adc2567ca 100644
 --- a/Source/WebKit/UIProcess/Network/NetworkProcessProxy.messages.in
 +++ b/Source/WebKit/UIProcess/Network/NetworkProcessProxy.messages.in
 @@ -41,6 +41,10 @@ messages -> NetworkProcessProxy WantsDispatchMessage {
@@ -224557,7 +225057,7 @@ index b84b85dc8289c2278557f5bdf415b4e83b04dc9f..d6c10b4661b740eaa3f6fb22e846e1b9
      SetWebProcessHasUploads(WebCore::ProcessIdentifier processID, bool hasUpload)
  
  #if ENABLE(APP_BOUND_DOMAINS)
-@@ -108,6 +116,15 @@ messages -> NetworkProcessProxy WantsDispatchMessage {
+@@ -108,6 +116,19 @@ messages -> NetworkProcessProxy WantsDispatchMessage {
      ReportConsoleMessage(PAL::SessionID sessionID, URL scriptURL, WebCore::SecurityOriginData serviceWorkerOrigin, enum:uint8_t JSC::MessageSource messageSource, enum:uint8_t JSC::MessageLevel messageLevel, String message, uint64_t requestIdentifier)
  
      CookiesDidChange(PAL::SessionID sessionID)
@@ -224566,6 +225066,10 @@ index b84b85dc8289c2278557f5bdf415b4e83b04dc9f..d6c10b4661b740eaa3f6fb22e846e1b9
 +#endif
 +#if PLATFORM(HAIKU) && USE(SUMMIT)
 +    ProtectionEventHaiku(WebKit::WebPageProxyIdentifier pageIdentifier, String kind, URL url, String canonicalName, String type)
++#endif
++#if USE(SOUP) && USE(SUMMIT)
++    // A request the network process stopped as a cloaked tracker (#484).
++    ProtectionEventSoup(WebKit::WebPageProxyIdentifier pageIdentifier, String kind, URL url, String canonicalName, String type)
 +#endif
 +#if ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
 +    ResourceLoadWebRequestDecisionHaiku(WebKit::WebPageProxyIdentifier pageIdentifier, uint8_t phase, struct WebKit::ResourceLoadInfo resourceLoadInfo, WebCore::ResourceRequest request, std::optional<IPC::FormDataReference> httpBody, std::optional<WebCore::ResourceResponse> response, std::optional<WebCore::AuthenticationChallenge> challenge) -> (struct WebKit::WebExtensionWebRequestGateResultHaiku result)
