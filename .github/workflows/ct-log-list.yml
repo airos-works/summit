@@ -1,0 +1,45 @@
+# Weekly refresh of Certificate Transparency's log list (#408): Summit ships
+# Chrome's list as resources/ct/logs.cnf (tools/ct-log-list.py) and never
+# fetches it at run time; a build stops enforcing CT 70 days after its list's
+# date. A changed list is committed to main (the nightly air/OS build picks it
+# up). No build; GitHub's own runner.
+name: CT log list
+
+on:
+  schedule:
+    - cron: '23 5 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Rebuild the list
+        run: python3 tools/ct-log-list.py
+      - name: Commit a changed list
+        run: |
+          # Only the date line changes when no log did: commit when a log did
+          # or the shipped list is over two weeks old.
+          if git diff --quiet -- resources/ct/logs.cnf; then echo "unchanged"; exit 0; fi
+          old=$(git show HEAD:resources/ct/logs.cnf | sed -n 's/^summit_list_time = //p')
+          new=$(sed -n 's/^summit_list_time = //p' resources/ct/logs.cnf)
+          if git diff -U0 -- resources/ct/logs.cnf | grep -E '^[-+][^-+]' | grep -qvE '^[-+](summit_list_time|# Chrome)'; then
+            reason="logs changed"
+          elif (( new - old > 14 * 86400 )); then
+            reason="refreshed"
+          else
+            echo "only the date changed"; exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -qm "CT log list: $reason ($(date -u +%Y-%m-%d)) [skip ci]" -- resources/ct/logs.cnf
+          for attempt in 1 2 3; do
+            git pull -q --rebase origin main && git push -q origin HEAD:main && exit 0
+            sleep 10
+          done
+          exit 1

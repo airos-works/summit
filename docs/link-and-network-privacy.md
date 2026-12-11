@@ -222,11 +222,39 @@ processes launched later). The network process applies it per request
   `SSL_SECOP_CIPHER_CHECK`). The hello asks for a stapled OCSP response (as
   Firefox's and Chrome's do); a valid one saying *revoked* fails the
   handshake, and a must-staple certificate without a valid one fails too.
-  Summit never asks a CA about a site itself. Not done: pushed revocation
-  lists (CRLite/CRLSet) and Certificate Transparency, which need a list
-  served and refreshed by Summit's list updater. Summit's own requests
-  (update checks, lists) use TLS 1.2 at least and one Safari user agent
-  (#417).
+  Summit never asks a CA about a site itself. A resumed session is not
+  checked again (it was when it was made). Not done: pushed revocation
+  lists (CRLite/CRLSet) and Summit's own root store with distrust dates.
+  Summit's own requests (update checks, lists) use TLS 1.2 at least and one
+  Safari user agent (#417).
+- **Certificate Transparency** (#408, `CurlCertificateTransparencyHaiku`,
+  every TLS context, as Chrome's CT policy and Firefox 135+): the hello asks
+  for SCTs (`signed_certificate_timestamp`, in Chrome's and Firefox's hello
+  too); SCTs come from the certificate, the TLS extension and the stapled
+  OCSP response (OpenSSL's CT support), and their signatures are checked
+  against the log list Summit ships (`resources/ct/logs.cnf`, Chrome's
+  `log_list.json` turned into OpenSSL's CT log file plus operators and log
+  states by `tools/ct-log-list.py`; a weekly workflow commits a changed list;
+  Summit never fetches it). A certificate that chains to a root of the
+  system bundle (`/boot/system/data/ssl/CARootCertificates.pem`, the only
+  roots libcurl trusts on air/OS) needs: embedded SCTs from 2 distinct logs
+  (3 when valid for more than 180 days) that are qualified, usable,
+  read-only, or retired before the certificate's earliest SCT, at least one
+  of them not retired, from 2 operators; or 2 SCTs from the TLS extension or
+  OCSP from current logs of 2 operators. Otherwise the session's verify
+  result becomes `X509_V_ERR_NO_VALID_SCTS`: libcurl reports a certificate
+  error and the browser shows its question ("it was not publicly logged as
+  browsers require (Certificate Transparency)"); as in Chrome it can be
+  passed except on HSTS hosts, and the accepted certificate is then not
+  checked for CT. Not checked: chains to other roots (none on air/OS unless
+  a CA file is configured), accepted certificates, resumed sessions. The list
+  is read once per network process at its first new TLS session. A list more
+  than 70 days old (a build not updated) is still checked and logged
+  ("not refused: the log list is older than 70 days") but never refuses.
+  Each refusal is in the syslog ("TLS: the certificate is not Certificate
+  Transparency compliant ..."), with the process's count;
+  `SUMMIT_CT_TRACE=1` (testing switch) prints each check and its time, and
+  `SUMMIT_CT_LOG_LIST` uses another list.
 - **GPC**: the network process adds `Sec-GPC: 1` to every request of a
   session that sends it (`NetworkResourceLoader`, `NetworkDataTaskCurl`,
   `WebSocketTaskCurl`); the property comes from website policies
