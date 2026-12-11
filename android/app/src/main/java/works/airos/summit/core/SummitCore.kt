@@ -56,6 +56,12 @@ object SummitCore {
   @JvmStatic external fun proxySettings(): String
   /** "" or why the settings were refused. */
   @JvmStatic external fun setProxySettings(settings: String): String
+  /** Settings › Secure DNS (#484): {"mode", "provider", "nextDNSId", "customURL", "providers", "inUse"}. */
+  @JvmStatic external fun secureDnsSettings(nameServersJson: String): String
+  /** "" or why the settings were refused. */
+  @JvmStatic external fun setSecureDnsSettings(settings: String): String
+  /** Gives a network session (WebContext's handle) the profile's network settings (secure DNS). */
+  @JvmStatic external fun applyNetworkSettings(session: Long, isPrivate: Boolean, nameServersJson: String): Boolean
   /** "allow", "deny" or "" for a permission (notifications, geolocation, camera, microphone, ...) and an origin. */
   @JvmStatic external fun sitePermission(permission: String, origin: String): String
   @JvmStatic external fun setSitePermission(permission: String, origin: String, answer: String): Boolean

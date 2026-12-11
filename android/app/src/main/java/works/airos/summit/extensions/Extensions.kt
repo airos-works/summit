@@ -273,6 +273,7 @@ class Extensions(private val context: Context, private val browser: Browser) {
     // Settings › Proxy until an extension sets one (#484).
     normalSession = sessionHandle
     applyProxy(sessionHandle, proxyRegular, "")
+    reapplyNetwork()
     val storage = File(context.filesDir, "extensions/storage").apply { mkdirs() }
     val catalog = File(context.filesDir, "extensions/catalog").apply { mkdirs() }
     ready = ExtensionsNative.initialize(sessionHandle, storage.absolutePath, catalog.absolutePath)
@@ -915,6 +916,35 @@ class Extensions(private val context: Context, private val browser: Browser) {
     privateSession = sessionHandle
     if (ready) ExtensionsNative.attachPrivateSession(sessionHandle)
     if (sessionHandle != 0L) applyProxy(sessionHandle, proxyPrivate, "")
+    if (sessionHandle != 0L) reapplyNetwork()
+  }
+
+  private var watchingNetwork = false
+
+  /** The active network's name servers (secure DNS's Automatic mode, #484), as a JSON array. */
+  fun nameServers(): String {
+    val connectivity = context.getSystemService(android.net.ConnectivityManager::class.java) ?: return "[]"
+    val servers = connectivity.getLinkProperties(connectivity.activeNetwork)?.dnsServers.orEmpty()
+    return JSONArray(servers.mapNotNull { it.hostAddress?.substringBefore('%') }).toString()
+  }
+
+  /**
+   * Settings › Secure DNS changed, or the network did (#484): both sessions get the profile's network settings; the
+   * normal tabs' session's secure DNS is the engine's (Tor tabs never use it: tor resolves their names).
+   */
+  fun reapplyNetwork() {
+    val servers = nameServers()
+    if (normalSession != 0L) SummitCore.applyNetworkSettings(normalSession, false, servers)
+    if (privateSession != 0L) SummitCore.applyNetworkSettings(privateSession, true, servers)
+    if (watchingNetwork) return
+    watchingNetwork = true
+    val main = android.os.Handler(android.os.Looper.getMainLooper())
+    context.getSystemService(android.net.ConnectivityManager::class.java)?.registerDefaultNetworkCallback(
+      object : android.net.ConnectivityManager.NetworkCallback() {
+        override fun onLinkPropertiesChanged(network: android.net.Network, properties: android.net.LinkProperties) {
+          main.post { reapplyNetwork() }
+        }
+      })
   }
 
   private var watchingSystemProxy = false

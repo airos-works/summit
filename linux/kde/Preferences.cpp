@@ -24,6 +24,7 @@
 
 #include <algorithm>
 #include <ctime>
+#include <memory>
 
 using summit::desktop::Browser;
 
@@ -179,6 +180,89 @@ QWidget* sitePermissionsPage(QWidget* parent)
     return page;
 }
 
+// Secure DNS (#484), as air/OS's Preferences › Network: Off, Automatic, a
+// provider, or a custom DoH address.
+QGroupBox* secureDNSGroup(QWidget* parent)
+{
+    auto* group = new QGroupBox(QStringLiteral("Secure DNS"), parent);
+    auto* form = new QFormLayout(group);
+    // (mode, provider) in the menu's order.
+    auto choices = std::make_shared<std::vector<std::pair<std::string, std::string>>>();
+    auto* mode = new QComboBox(group);
+    mode->addItem(QStringLiteral("Off"));
+    choices->push_back({ "off", "" });
+    mode->addItem(QStringLiteral("Automatic"));
+    choices->push_back({ "automatic", "" });
+    for (const auto& provider : summit::network::SecureDNSProviders()) {
+        mode->addItem(qt(provider.name));
+        choices->push_back({ "provider", provider.id });
+    }
+    mode->addItem(QStringLiteral("Custom"));
+    choices->push_back({ "custom", "" });
+    const auto& dns = Browser::shared().profile().network.dns;
+    for (size_t index = 0; index < choices->size(); ++index) {
+        if ((*choices)[index].first == dns.mode && (dns.mode != "provider" || (*choices)[index].second == dns.provider))
+            mode->setCurrentIndex(int(index));
+    }
+    form->addRow(QStringLiteral("Secure DNS:"), mode);
+    auto* nextDNS = new QLineEdit(qt(dns.nextDNSId), group);
+    form->addRow(QStringLiteral("NextDNS configuration ID:"), nextDNS);
+    auto* custom = new QLineEdit(qt(dns.customURL), group);
+    custom->setPlaceholderText(QStringLiteral("https://dns.example/dns-query"));
+    form->addRow(QStringLiteral("DNS over HTTPS address:"), custom);
+    auto* inUse = new QLabel(group);
+    inUse->setWordWrap(true);
+    form->addRow(QStringLiteral("In use:"), inUse);
+    auto* note = new QLabel(QStringLiteral("Looks names up over HTTPS (DNS over HTTPS). Automatic uses it when the system's name "
+        "server offers it, and the system's resolver when it fails; a provider is always used, and a page it cannot look up "
+        "does not load."), group);
+    note->setWordWrap(true);
+    form->addRow(note);
+    auto update = [form, nextDNS, custom, inUse] {
+        const auto& dns = Browser::shared().profile().network.dns;
+        form->setRowVisible(nextDNS, dns.mode == "provider" && dns.provider == "nextdns");
+        form->setRowVisible(custom, dns.mode == "custom");
+        auto description = summit::network::ResolveSecureDNS(dns, Browser::systemNameServers()).description;
+        if (Browser::shared().profile().network.proxy.Manual())
+            description += " (names a proxy reaches are looked up by the proxy)";
+        inUse->setText(qt(description));
+    };
+    update();
+    auto apply = [update] {
+        Browser::shared().applySettings();
+        Browser::shared().saveSoon();
+        update();
+    };
+    QObject::connect(mode, &QComboBox::currentIndexChanged, group, [choices, apply](int index) {
+        if (index < 0 || size_t(index) >= choices->size())
+            return;
+        auto& dns = Browser::shared().profile().network.dns;
+        dns.mode = (*choices)[index].first;
+        if (!(*choices)[index].second.empty())
+            dns.provider = (*choices)[index].second;
+        apply();
+    });
+    QObject::connect(nextDNS, &QLineEdit::editingFinished, group, [nextDNS, apply] {
+        std::string text = summit::Trim(nextDNS->text().toStdString());
+        bool valid = !text.empty() && text.find_first_not_of("abcdefABCDEF0123456789") == std::string::npos;
+        nextDNS->setStyleSheet(valid ? QString() : QStringLiteral("color: red"));
+        if (!valid)
+            return;
+        Browser::shared().profile().network.dns.nextDNSId = text;
+        apply();
+    });
+    QObject::connect(custom, &QLineEdit::editingFinished, group, [custom, apply] {
+        std::string text = summit::Trim(custom->text().toStdString());
+        bool valid = summit::network::ValidDoHURL(text);
+        custom->setStyleSheet(valid ? QString() : QStringLiteral("color: red"));
+        if (!valid)
+            return;
+        Browser::shared().profile().network.dns.customURL = text;
+        apply();
+    });
+    return group;
+}
+
 QWidget* networkPage(QWidget* parent)
 {
     auto* page = new QWidget(parent);
@@ -221,6 +305,7 @@ QWidget* networkPage(QWidget* parent)
     auto* note = new QLabel(QStringLiteral("An extension that sets a proxy (proxy.settings) takes precedence while it is installed."), page);
     note->setWordWrap(true);
     layout->addWidget(note);
+    layout->addWidget(secureDNSGroup(page));
     layout->addStretch();
     return page;
 }

@@ -408,6 +408,8 @@ public:
 
     // Settings shown in Preferences (profile fields) applied to every page.
     void applySettings();
+    // The system's name servers (secure DNS's Automatic mode, #484).
+    static std::vector<std::string> systemNameServers();
     // Hardened mode (#456, WebKit's Lockdown Mode: no JIT, WebAssembly, WebGL,
     // WebGPU, Web Audio, WebRTC and more) for url's site, as the profile says
     // (Preferences › Privacy "Hardened mode for every site" and the site's own
@@ -497,6 +499,9 @@ private:
     // sessions again after a change (sites no longer chosen are forgotten).
     void giveHardened(WebKitNetworkSession*);
     void applyHardened();
+    // Secure DNS and the rest of the session's network settings (#484).
+    void applyNetworkSettings(WebKitNetworkSession*);
+    bool fWatchingNetwork = false;
     std::set<std::string> fHardenedSites;
     // When Summit quits (#328): the profile's clearOnQuit choices; the
     // website data part waits for the engine briefly and is finished at the

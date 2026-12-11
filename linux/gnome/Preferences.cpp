@@ -259,6 +259,118 @@ void AddSitePermissionsPage(AdwPreferencesDialog* dialog)
     adw_preferences_dialog_add(dialog, ADW_PREFERENCES_PAGE(page));
 }
 
+// Secure DNS (#484), as air/OS's Preferences › Network: Off, Automatic, a
+// provider, or a custom DoH address. Rows: the choice, NextDNS's
+// configuration ID, the custom address, and what is in use.
+struct SecureDNSRows {
+    AdwComboRow* mode;
+    GtkWidget* nextDNS;
+    GtkWidget* custom;
+    GtkWidget* inUse;
+};
+
+std::vector<std::pair<std::string, std::string>> SecureDNSChoices()
+{
+    // (mode, provider) in the combo row's order.
+    std::vector<std::pair<std::string, std::string>> choices { { "off", "" }, { "automatic", "" } };
+    for (const auto& provider : summit::network::SecureDNSProviders())
+        choices.push_back({ "provider", provider.id });
+    choices.push_back({ "custom", "" });
+    return choices;
+}
+
+void UpdateSecureDNSRows(SecureDNSRows* rows)
+{
+    const auto& dns = Browser::shared().profile().network.dns;
+    gtk_widget_set_visible(rows->nextDNS, dns.mode == "provider" && dns.provider == "nextdns");
+    gtk_widget_set_visible(rows->custom, dns.mode == "custom");
+    auto resolved = summit::network::ResolveSecureDNS(dns, Browser::systemNameServers());
+    std::string inUse = resolved.description;
+    if (Browser::shared().profile().network.proxy.Manual())
+        inUse += " (names a proxy reaches are looked up by the proxy)";
+    adw_action_row_set_subtitle(ADW_ACTION_ROW(rows->inUse), inUse.c_str());
+}
+
+void ApplySecureDNS(SecureDNSRows* rows)
+{
+    Browser::shared().applySettings();
+    Browser::shared().saveSoon();
+    UpdateSecureDNSRows(rows);
+}
+
+void AddSecureDNSGroup(AdwPreferencesPage* page)
+{
+    auto* group = adw_preferences_group_new();
+    adw_preferences_group_set_title(ADW_PREFERENCES_GROUP(group), "Secure DNS");
+    adw_preferences_group_set_description(ADW_PREFERENCES_GROUP(group),
+        "Looks names up over HTTPS (DNS over HTTPS). Automatic uses it when the system's name server offers it, and the "
+        "system's resolver when it fails; a provider is always used, and a page it cannot look up does not load.");
+    auto* rows = new SecureDNSRows;
+    g_object_set_data_full(G_OBJECT(group), "summit-dns-rows", rows, [](gpointer data) { delete static_cast<SecureDNSRows*>(data); });
+
+    rows->mode = ADW_COMBO_ROW(adw_combo_row_new());
+    adw_preferences_row_set_title(ADW_PREFERENCES_ROW(rows->mode), "Secure DNS");
+    std::vector<std::string> labels { "Off", "Automatic" };
+    for (const auto& provider : summit::network::SecureDNSProviders())
+        labels.push_back(provider.name);
+    labels.push_back("Custom");
+    std::vector<const char*> names;
+    for (const auto& label : labels)
+        names.push_back(label.c_str());
+    names.push_back(nullptr);
+    auto* model = gtk_string_list_new(names.data());
+    adw_combo_row_set_model(rows->mode, G_LIST_MODEL(model));
+    g_object_unref(model);
+    const auto& dns = Browser::shared().profile().network.dns;
+    auto choices = SecureDNSChoices();
+    for (size_t index = 0; index < choices.size(); ++index) {
+        if (choices[index].first == dns.mode && (dns.mode != "provider" || choices[index].second == dns.provider))
+            adw_combo_row_set_selected(rows->mode, index);
+    }
+    g_signal_connect(rows->mode, "notify::selected", G_CALLBACK((+[](AdwComboRow* row, GParamSpec*, SecureDNSRows* rows) {
+        auto choices = SecureDNSChoices();
+        auto index = std::min<size_t>(adw_combo_row_get_selected(row), choices.size() - 1);
+        auto& dns = Browser::shared().profile().network.dns;
+        dns.mode = choices[index].first;
+        if (!choices[index].second.empty())
+            dns.provider = choices[index].second;
+        ApplySecureDNS(rows);
+    })), rows);
+    adw_preferences_group_add(ADW_PREFERENCES_GROUP(group), GTK_WIDGET(rows->mode));
+
+    auto addEntry = [&](const char* title, std::string summit::network::SecureDNSSettings::*field) {
+        auto* row = adw_entry_row_new();
+        adw_preferences_row_set_title(ADW_PREFERENCES_ROW(row), title);
+        gtk_editable_set_text(GTK_EDITABLE(row), (Browser::shared().profile().network.dns.*field).c_str());
+        adw_entry_row_set_show_apply_button(ADW_ENTRY_ROW(row), TRUE);
+        g_object_set_data(G_OBJECT(row), "summit-custom", GINT_TO_POINTER(field == &summit::network::SecureDNSSettings::customURL));
+        g_signal_connect(row, "apply", G_CALLBACK(+[](AdwEntryRow* row, SecureDNSRows* rows) {
+            std::string text = summit::Trim(gtk_editable_get_text(GTK_EDITABLE(row)));
+            bool custom = g_object_get_data(G_OBJECT(row), "summit-custom");
+            // An https:// address with a host; NextDNS's ID is hexadecimal.
+            bool valid = custom ? summit::network::ValidDoHURL(text)
+                : !text.empty() && text.find_first_not_of("abcdefABCDEF0123456789") == std::string::npos;
+            if (!valid) {
+                gtk_widget_add_css_class(GTK_WIDGET(row), "error");
+                return;
+            }
+            gtk_widget_remove_css_class(GTK_WIDGET(row), "error");
+            auto& dns = Browser::shared().profile().network.dns;
+            (custom ? dns.customURL : dns.nextDNSId) = text;
+            ApplySecureDNS(rows);
+        }), rows);
+        adw_preferences_group_add(ADW_PREFERENCES_GROUP(group), row);
+        return row;
+    };
+    rows->nextDNS = addEntry("NextDNS configuration ID", &summit::network::SecureDNSSettings::nextDNSId);
+    rows->custom = addEntry("DNS over HTTPS address (https://…)", &summit::network::SecureDNSSettings::customURL);
+    rows->inUse = adw_action_row_new();
+    adw_preferences_row_set_title(ADW_PREFERENCES_ROW(rows->inUse), "In use");
+    adw_preferences_group_add(ADW_PREFERENCES_GROUP(group), rows->inUse);
+    UpdateSecureDNSRows(rows);
+    adw_preferences_page_add(page, ADW_PREFERENCES_GROUP(group));
+}
+
 void AddNetworkPage(AdwPreferencesDialog* dialog)
 {
     auto* page = adw_preferences_page_new();
@@ -288,6 +400,7 @@ void AddNetworkPage(AdwPreferencesDialog* dialog)
     AddProxyRow(ADW_PREFERENCES_GROUP(group), "SOCKS 5 proxy (host:port)", &summit::network::ProxySettings::socks);
     AddProxyRow(ADW_PREFERENCES_GROUP(group), "No proxy for", &summit::network::ProxySettings::bypass);
     adw_preferences_page_add(ADW_PREFERENCES_PAGE(page), ADW_PREFERENCES_GROUP(group));
+    AddSecureDNSGroup(ADW_PREFERENCES_PAGE(page));
     adw_preferences_dialog_add(dialog, ADW_PREFERENCES_PAGE(page));
 }
 

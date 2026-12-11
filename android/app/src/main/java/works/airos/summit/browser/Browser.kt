@@ -683,13 +683,17 @@ class Browser private constructor(private val appContext: Context) {
       tab.loading = false
       return
     }
-    val kind = when (error.errorCode) {
-      WPEResourceError.ERROR_HOST_LOOKUP -> if (Network.online(appContext)) "host" else "offline"
-      WPEResourceError.ERROR_CONNECT -> if (Network.online(appContext)) "refused" else "offline"
-      WPEResourceError.ERROR_TIMEOUT -> "timeout"
-      WPEResourceError.ERROR_FAILED_SSL_HANDSHAKE -> "secure"
-      WPEResourceError.ERROR_IO -> "reset"
-      else -> "other"
+    val kind = when {
+      // A chosen secure DNS provider did not answer (#484): no fallback to the network's name server.
+      error.description.startsWith("Secure DNS is unavailable") -> "securedns"
+      else -> when (error.errorCode) {
+        WPEResourceError.ERROR_HOST_LOOKUP -> if (Network.online(appContext)) "host" else "offline"
+        WPEResourceError.ERROR_CONNECT -> if (Network.online(appContext)) "refused" else "offline"
+        WPEResourceError.ERROR_TIMEOUT -> "timeout"
+        WPEResourceError.ERROR_FAILED_SSL_HANDSHAKE -> "secure"
+        WPEResourceError.ERROR_IO -> "reset"
+        else -> "other"
+      }
     }
     val text = JSONObject(SummitCore.describeLoadFailure(kind, url, error.description))
     page.loadAlternateHtml(ErrorPage.html(text.optString("title"), text.optString("explanation")), url, url)

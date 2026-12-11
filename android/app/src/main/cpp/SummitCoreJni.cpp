@@ -11,6 +11,7 @@
 #include "core/ExtensionBrowserData.h"
 #include "core/Fingerprinting.h"
 #include "core/LoadError.h"
+#include "core/NetworkSettings.h"
 #include "core/Profile.h"
 #include "core/Protocol.h"
 #include "core/ReadingList.h"
@@ -18,6 +19,7 @@
 #include "core/UserAgent.h"
 
 #include <android/log.h>
+#include <dlfcn.h>
 #include <jni.h>
 #include <nlohmann/json.hpp>
 
@@ -470,6 +472,85 @@ SUMMIT_JNI(jstring, setProxySettings)(JNIEnv* env, jclass, jstring settingsJson)
     return ToJava(env, "");
 }
 
+// Settings › Secure DNS (#484), as air/OS's and Linux's Preferences › Network:
+// {"mode": "off" | "automatic" | "provider" | "custom", "provider", "nextDNSId",
+// "customURL", "providers": [{"id", "name"}], "inUse": what applies with the
+// network's name servers (a JSON array of addresses)}.
+SUMMIT_JNI(jstring, secureDnsSettings)(JNIEnv* env, jclass, jstring nameServersJson)
+{
+    std::vector<std::string> servers;
+    if (auto list = json::parse(ToString(env, nameServersJson), nullptr, false); list.is_array()) {
+        for (const auto& server : list)
+            if (server.is_string()) servers.push_back(server.get<std::string>());
+    }
+    std::lock_guard lock(gLock);
+    const auto& dns = gProfile.network.dns;
+    json providers = json::array();
+    for (const auto& provider : summit::network::SecureDNSProviders())
+        providers.push_back({ { "id", provider.id }, { "name", provider.name } });
+    auto inUse = summit::network::ResolveSecureDNS(dns, servers).description;
+    if (gProfile.network.proxy.Manual()) inUse += " (names a proxy reaches are looked up by the proxy)";
+    return ToJava(env, json({ { "mode", dns.mode }, { "provider", dns.provider }, { "nextDNSId", dns.nextDNSId },
+        { "customURL", dns.customURL }, { "providers", providers }, { "inUse", inUse } }).dump());
+}
+
+// Changes them; "" or why not.
+SUMMIT_JNI(jstring, setSecureDnsSettings)(JNIEnv* env, jclass, jstring settingsJson)
+{
+    json value = json::parse(ToString(env, settingsJson), nullptr, false);
+    if (!value.is_object())
+        return ToJava(env, "not JSON");
+    summit::network::SecureDNSSettings dns;
+    dns.mode = value.value("mode", "automatic");
+    dns.provider = value.value("provider", dns.provider);
+    dns.nextDNSId = summit::Trim(value.value("nextDNSId", ""));
+    dns.customURL = summit::Trim(value.value("customURL", ""));
+    if (dns.mode != "off" && dns.mode != "automatic" && dns.mode != "provider" && dns.mode != "custom")
+        return ToJava(env, "unknown mode");
+    if (dns.mode == "provider" && !summit::network::FindSecureDNSProvider(dns.provider))
+        return ToJava(env, "unknown provider");
+    if (dns.mode == "provider" && dns.provider == "nextdns"
+        && (dns.nextDNSId.empty() || dns.nextDNSId.find_first_not_of("abcdefABCDEF0123456789") != std::string::npos))
+        return ToJava(env, "NextDNS needs its configuration ID (letters a-f and digits)");
+    if (dns.mode == "custom" && !summit::network::ValidDoHURL(dns.customURL))
+        return ToJava(env, "Give an https:// address, such as https://dns.example/dns-query");
+    std::lock_guard lock(gLock);
+    gProfile.network.dns = dns;
+    return ToJava(env, "");
+}
+
+// Gives a network session the profile's network settings (#484: secure DNS;
+// core/NetworkSettings' EngineSettingsJSON) through the engine's
+// webkit_summit_network_session_set_network_settings; the normal tabs' session
+// is the profile's own ("processDefault"), whose choice the network process
+// follows. nameServersJson: the network's name servers (Automatic mode).
+SUMMIT_JNI(jboolean, applyNetworkSettings)(JNIEnv* env, jclass, jlong session, jboolean isPrivate, jstring nameServersJson)
+{
+    using SetNetworkSettings = void (*)(void*, const char*);
+    static auto setNetworkSettings = [] {
+        SetNetworkSettings found = nullptr;
+        if (void* webkit = dlopen("libWPEWebKit-2.0.so", RTLD_NOW | RTLD_NOLOAD))
+            found = reinterpret_cast<SetNetworkSettings>(dlsym(webkit, "webkit_summit_network_session_set_network_settings"));
+        if (!found)
+            __android_log_print(ANDROID_LOG_WARN, "Summit", "the engine has no network settings: secure DNS is off");
+        return found;
+    }();
+    if (!setNetworkSettings || !session)
+        return false;
+    std::vector<std::string> servers;
+    if (auto list = json::parse(ToString(env, nameServersJson), nullptr, false); list.is_array()) {
+        for (const auto& server : list)
+            if (server.is_string()) servers.push_back(server.get<std::string>());
+    }
+    std::string settings;
+    {
+        std::lock_guard lock(gLock);
+        settings = summit::network::EngineSettingsJSON(gProfile.network, servers, isPrivate, !isPrivate);
+    }
+    setNetworkSettings(reinterpret_cast<void*>(session), settings.c_str());
+    return true;
+}
+
 // Whether opening a downloaded file of this name runs, installs or opens it as
 // a local page (core DownloadText, #436): asked before opening.
 SUMMIT_JNI(jboolean, riskyToOpen)(JNIEnv* env, jclass, jstring name)
@@ -589,6 +670,7 @@ SUMMIT_JNI(jstring, describeLoadFailure)(JNIEnv* env, jclass, jstring kindString
     else if (kind == "offline") failure = summit::LoadFailure::Offline;
     else if (kind == "secure") failure = summit::LoadFailure::Secure;
     else if (kind == "onion") failure = summit::LoadFailure::Onion;
+    else if (kind == "securedns") failure = summit::LoadFailure::SecureDNS;
     auto text = summit::DescribeLoadFailure(failure, ToString(env, url), ToString(env, description));
     json result = {{"title", text.title}, {"explanation", text.explanation}};
     return ToJava(env, result.dump());

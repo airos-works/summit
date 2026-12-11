@@ -96,6 +96,8 @@ fun SettingsScreen(browser: Browser, onDone: () -> Unit) {
       HorizontalDivider(Modifier.padding(vertical = 8.dp))
       ProxySettings(browser)
       HorizontalDivider(Modifier.padding(vertical = 8.dp))
+      SecureDnsSettings(browser)
+      HorizontalDivider(Modifier.padding(vertical = 8.dp))
       FingerprintingSettings(browser)
       if (browser.torAvailable) {
         HorizontalDivider(Modifier.padding(vertical = 8.dp))
@@ -448,6 +450,64 @@ private fun ProxySettings(browser: Browser) {
     modifier = Modifier.padding(horizontal = 16.dp))
   Text("An extension that sets a proxy takes precedence. Tor tabs always use Tor.", style = MaterialTheme.typography.bodySmall,
     color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+}
+
+/**
+ * Settings › Secure DNS (#484), as air/OS's and Linux's: off, Automatic (DNS over HTTPS when the network's name server
+ * offers it, else and on failure the network's), a provider (always, no fallback) or a custom DoH address.
+ */
+@Composable
+private fun SecureDnsSettings(browser: Browser) {
+  Heading("Secure DNS")
+  var saved by remember { mutableStateOf(org.json.JSONObject(SummitCore.secureDnsSettings(browser.extensions.nameServers()))) }
+  var mode by remember { mutableStateOf(saved.optString("mode", "automatic")) }
+  var provider by remember { mutableStateOf(saved.optString("provider", "cloudflare")) }
+  var nextDns by remember { mutableStateOf(saved.optString("nextDNSId")) }
+  var custom by remember { mutableStateOf(saved.optString("customURL")) }
+  var message by remember { mutableStateOf("") }
+  fun apply() {
+    val error = SummitCore.setSecureDnsSettings(org.json.JSONObject().put("mode", mode).put("provider", provider)
+      .put("nextDNSId", nextDns).put("customURL", custom).toString())
+    message = error
+    if (error.isEmpty()) {
+      SummitCore.save()
+      browser.extensions.reapplyNetwork()
+      saved = org.json.JSONObject(SummitCore.secureDnsSettings(browser.extensions.nameServers()))
+    }
+  }
+  val choices = mutableListOf(Triple("off", "", "Off"), Triple("automatic", "", "Automatic"))
+  val providers = saved.optJSONArray("providers") ?: org.json.JSONArray()
+  for (index in 0 until providers.length()) {
+    val item = providers.getJSONObject(index)
+    choices.add(Triple("provider", item.optString("id"), item.optString("name")))
+  }
+  choices.add(Triple("custom", "", "Custom"))
+  for ((id, providerId, label) in choices) {
+    val selected = mode == id && (id != "provider" || provider == providerId)
+    Row(Modifier.fillMaxWidth().clickable {
+      mode = id
+      if (providerId.isNotEmpty()) provider = providerId
+      // NextDNS and Custom wait for their field.
+      if (!(id == "provider" && providerId == "nextdns" && nextDns.isBlank()) && !(id == "custom" && custom.isBlank())) apply()
+    }.padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+      RadioButton(selected = selected, onClick = null, modifier = Modifier.padding(8.dp))
+      Text(label)
+    }
+  }
+  if ((mode == "provider" && provider == "nextdns") || mode == "custom") {
+    val nextDnsField = mode == "provider"
+    OutlinedTextField(if (nextDnsField) nextDns else custom, onValueChange = { if (nextDnsField) nextDns = it else custom = it },
+      singleLine = true, label = { Text(if (nextDnsField) "NextDNS configuration ID" else "DNS over HTTPS address (https://…)") },
+      modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp))
+    TextButton(onClick = { apply() }, modifier = Modifier.padding(horizontal = 8.dp)) { Text("Apply") }
+  }
+  if (message.isNotEmpty()) Text(message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error,
+    modifier = Modifier.padding(horizontal = 16.dp))
+  Text("In use: " + saved.optString("inUse"), style = MaterialTheme.typography.bodySmall,
+    color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+  Text("A provider is always used, and a page it cannot look up does not load. Tor tabs never use it: Tor looks their " +
+    "names up.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
 }
 
 /** Private tabs' lock and screenshots (#479), and the certificate authorities pages trust (#480). */

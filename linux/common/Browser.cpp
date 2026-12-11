@@ -5,6 +5,7 @@
 
 #include "core/Address.h"
 #include "core/LoadError.h"
+#include "core/NetworkSettings.h"
 #include "core/DownloadText.h"
 #include "core/PrivacyStats.h"
 #include "core/Suggest.h"
@@ -30,6 +31,8 @@
 
 // The engine's hardened mode (#456, Platform/summit/SummitFingerprintingWPE.cpp).
 extern "C" void webkit_summit_hardened_set_site_policy(WebKitNetworkSession*, const char* site, gint32 value);
+// A session's network settings, its secure DNS (#484, NetworkProcess/soup/SummitSecureDNSSoup.cpp).
+extern "C" void webkit_summit_network_session_set_network_settings(WebKitNetworkSession*, const char* settingsJSON);
 
 namespace summit::desktop {
 
@@ -530,6 +533,7 @@ WebKitNetworkSession* Browser::session(bool isPrivate)
         webkit_cookie_manager_set_accept_policy(cookies, fProfile.preventCrossSiteTracking
             ? WEBKIT_COOKIE_POLICY_ACCEPT_NO_THIRD_PARTY : WEBKIT_COOKIE_POLICY_ACCEPT_ALWAYS);
         giveHardened(session);
+        applyNetworkSettings(session);
         if (fProtections)
             fProtections->sessionCreated(session);
         g_signal_connect(session, "download-started", G_CALLBACK((+[](WebKitNetworkSession* session, WebKitDownload* download, Browser* browser) {
@@ -846,6 +850,10 @@ void Browser::applySettings()
     }
     webkit_web_context_set_spell_checking_enabled(fContext, fProfile.spellChecking);
     applyHardened();
+    for (auto* session : { fSession, fPrivateSession }) {
+        if (session)
+            applyNetworkSettings(session);
+    }
     if (fProtections)
         fProtections->apply();
     if (fExtensions)
@@ -866,6 +874,43 @@ void Browser::giveHardened(WebKitNetworkSession* session)
             webkit_summit_hardened_set_site_policy(session, site.c_str(), shields.hardened ? 1 : 0);
             fHardenedSites.insert(site);
         }
+    }
+}
+
+std::vector<std::string> Browser::systemNameServers()
+{
+    // With systemd-resolved, /etc/resolv.conf names its stub (127.0.0.53);
+    // the servers it asks are in its own copy.
+    for (const char* path : { "/run/systemd/resolve/resolv.conf", "/etc/resolv.conf" }) {
+        std::ifstream file(path);
+        if (!file)
+            continue;
+        std::stringstream text;
+        text << file.rdbuf();
+        auto servers = summit::network::NameServers(text.str());
+        if (!servers.empty())
+            return servers;
+    }
+    return { };
+}
+
+void Browser::applyNetworkSettings(WebKitNetworkSession* session)
+{
+    // Secure DNS (#484): Preferences › Network, as air/OS's (core
+    // NetworkSettings); the profile's own session's choice is the engine's
+    // for the network process. Automatic mode follows the system's name
+    // server, so it is applied again when the network changes.
+    const bool isPrivate = session == fPrivateSession;
+    auto json = summit::network::EngineSettingsJSON(fProfile.network, systemNameServers(), isPrivate, !isPrivate);
+    webkit_summit_network_session_set_network_settings(session, json.c_str());
+    if (!fWatchingNetwork) {
+        fWatchingNetwork = true;
+        g_signal_connect(g_network_monitor_get_default(), "network-changed", G_CALLBACK(+[](GNetworkMonitor*, gboolean, Browser* browser) {
+            for (auto* session : { browser->fSession, browser->fPrivateSession }) {
+                if (session)
+                    browser->applyNetworkSettings(session);
+            }
+        }), this);
     }
 }
 
