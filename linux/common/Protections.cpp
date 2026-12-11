@@ -147,6 +147,7 @@ public:
     // CNAME uncloaking (#484): the network process checks requests' aliases
     // against the hosts of the tracker rules.
     bool UncloaksTrackers() const override { return true; }
+    bool TrackerHostsAfterFirstLoad() const override { return true; }
     void SetCloakedTrackerHosts(const std::vector<std::string>& hosts) override
     {
         std::vector<const char*> names;

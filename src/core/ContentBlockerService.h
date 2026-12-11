@@ -37,6 +37,11 @@ public:
     // names, and the hosts it checks them against.
     virtual bool UncloaksTrackers() const { return false; }
     virtual void SetCloakedTrackerHosts(const std::vector<std::string>&) { }
+    // Whether the hosts are looked for in the lists only once the first
+    // page's load started (PageLoadStarted): the libsoup ports (#484), where
+    // finding them (about 70 ms on a desktop, more on a phone) stays out of
+    // the start's way.
+    virtual bool TrackerHostsAfterFirstLoad() const { return false; }
     // A text built into the application (resources/content-blocker):
     // "picker", "procedural", "scriptlets", "redirects", "generic", or a
     // bundled list by name; empty when missing. Any thread.
@@ -91,6 +96,8 @@ public:
     void Start(const std::filesystem::path& directory, contentblocker::Level);
     // Before the engine goes.
     void Stop();
+    // A page's main-frame load started (any thread; no lock is taken).
+    void PageLoadStarted();
     void SetLevel(contentblocker::Level);
     contentblocker::Level CurrentLevel() const { return fLevel.load(); }
     // Preferences › Privacy › Update Now: every list (name empty) or one.
@@ -240,6 +247,8 @@ private:
     // Builds the host index (WhyBlocked) and gives the engine the tracker
     // hosts for CNAME uncloaking (#341), from the texts of the lists in use.
     void IndexLists(std::unique_lock<std::mutex>&);
+    // The hosts of the tracker rules for CNAME uncloaking, to the platform.
+    void SendTrackerHosts(std::unique_lock<std::mutex>&);
     // Looks up the lists compiled before (this or an earlier start) and
     // applies them; false when one is missing.
     bool UseCompiled(std::unique_lock<std::mutex>&);
@@ -257,6 +266,9 @@ private:
     std::filesystem::path fDirectory;
     std::atomic<contentblocker::Level> fLevel { contentblocker::Level::Standard };
     std::atomic<bool> fStopping { false };
+    // CNAME uncloaking's hosts wait for the first page load (#484).
+    std::atomic<bool> fPageLoadStarted { false };
+    bool fTrackerHostsPending = false;
     bool fStarted = false;
     mutable std::mutex fMutex;
     std::condition_variable fWake;

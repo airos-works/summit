@@ -987,14 +987,45 @@ void ContentBlockerService::IndexLists(std::unique_lock<std::mutex>& lock)
     }
     contentblocker::HostIndex index;
     index.Build(named);
-    if (fPlatform->UncloaksTrackers()) {
-        const std::vector<std::string> trackerHosts = fLevel.load() == Level::Off ? std::vector<std::string>() : contentblocker::BlockedHosts(views);
-        fPlatform->SetCloakedTrackerHosts(trackerHosts);
-        std::fprintf(stderr, "Summit: content blocker: ready (%zu lists, %zu tracker hosts for CNAME uncloaking)\n", enabled.size(), trackerHosts.size());
-    } else
-        std::fprintf(stderr, "Summit: content blocker: ready (%zu lists)\n", enabled.size());
+    std::fprintf(stderr, "Summit: content blocker: ready (%zu lists)\n", enabled.size());
     lock.lock();
     fHosts = std::move(index);
+    if (fPlatform->UncloaksTrackers()) {
+        if (fPlatform->TrackerHostsAfterFirstLoad() && !fPageLoadStarted.load())
+            fTrackerHostsPending = true;
+        else
+            SendTrackerHosts(lock);
+    }
+}
+
+void ContentBlockerService::SendTrackerHosts(std::unique_lock<std::mutex>& lock)
+{
+    fTrackerHostsPending = false;
+    std::vector<std::string> texts;
+    if (fLevel.load() != Level::Off) {
+        for (const auto& list : EnabledLists()) {
+            const Group group = contentblocker::GroupOf(list.category);
+            if (group != Group::Main && group != Group::Cname)
+                continue;
+            std::string source;
+            texts.push_back(ListText(list, source));
+        }
+    }
+    lock.unlock();
+    const auto started = std::chrono::steady_clock::now();
+    const std::vector<std::string_view> views(texts.begin(), texts.end());
+    const std::vector<std::string> trackerHosts = texts.empty() ? std::vector<std::string>() : contentblocker::BlockedHosts(views);
+    fPlatform->SetCloakedTrackerHosts(trackerHosts);
+    std::fprintf(stderr, "Summit: content blocker: %zu tracker hosts for CNAME uncloaking (%.0f ms)\n", trackerHosts.size(),
+        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count());
+    lock.lock();
+}
+
+void ContentBlockerService::PageLoadStarted()
+{
+    // The service's thread looks at least every second while hosts wait.
+    if (!fPageLoadStarted.exchange(true))
+        fWake.notify_all();
 }
 
 bool ContentBlockerService::UpdateLists(bool all, const std::string& only)
@@ -1197,11 +1228,19 @@ void ContentBlockerService::Run()
             }
             if (fStopping) break;
         }
+        if (fTrackerHostsPending && fPageLoadStarted.load()) {
+            SendTrackerHosts(lock);
+            if (fStopping) break;
+        }
         const int64_t wakeAt = rebuild ? std::min(next, rebuildAt) : next;
-        fWake.wait_for(lock, std::chrono::seconds(std::clamp<int64_t>(wakeAt - Now(), 1, 3600)), [&] {
-            return fStopping || fUpdateRequested || fListsChanged || Now() >= wakeAt;
+        // PageLoadStarted takes no lock: while hosts wait, look every second.
+        const int64_t waitFor = fTrackerHostsPending ? 1 : std::clamp<int64_t>(wakeAt - Now(), 1, 3600);
+        fWake.wait_for(lock, std::chrono::seconds(waitFor), [&] {
+            return fStopping || fUpdateRequested || fListsChanged || Now() >= wakeAt || (fTrackerHostsPending && fPageLoadStarted.load());
         });
         if (fStopping) break;
+        if (fTrackerHostsPending && fPageLoadStarted.load())
+            continue;
         if (fListsChanged) {
             fListsChanged = false;
             rebuild = true;

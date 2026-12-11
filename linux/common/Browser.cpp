@@ -4,6 +4,7 @@
 #include "VideoDrivers.h"
 
 #include "core/Address.h"
+#include "core/ContentBlockerService.h"
 #include "core/LoadError.h"
 #include "core/NetworkSettings.h"
 #include "core/DownloadText.h"
@@ -1983,6 +1984,8 @@ void Browser::configurePage(Tab& tab)
         unsigned changes = LoadingChanged | HistoryChanged;
         switch (event) {
         case WEBKIT_LOAD_STARTED:
+            // CNAME uncloaking's hosts are looked for once a load started (#484).
+            summit::ContentBlockerService::Shared().PageLoadStarted();
             tab->fLoading = true;
             tab->fCrashed = false;
             browser.fExtensions->readerPageChanged(*tab, false);

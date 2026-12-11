@@ -199,6 +199,8 @@ public:
     // CNAME uncloaking (#484): the engine's network process checks requests'
     // aliases against the tracker hosts.
     bool UncloaksTrackers() const override { return engine().setCloakedTrackerHosts; }
+    // Looked for once the first page's load started (pageStarted), off the start's path.
+    bool TrackerHostsAfterFirstLoad() const override { return true; }
     void SetCloakedTrackerHosts(const std::vector<std::string>& hosts) override
     {
         std::vector<const char*> names;
@@ -538,6 +540,7 @@ SUMMIT_BLOCKER_JNI(void, pageStarted)(JNIEnv* env, jclass, jlong page, jstring p
         gPages.erase(static_cast<uint64_t>(page));
         return;
     }
+    summit::ContentBlockerService::Shared().PageLoadStarted();
     auto& state = gPages[static_cast<uint64_t>(page)];
     if (state.pageURL == url && state.protections.Empty())
         return;

@@ -333,7 +333,11 @@ requests a proxy resolves (the name is never looked up there). The hosts
 travel and are kept as sorted 64-bit hashes of their names: the network
 process holds 0.3-1 MB more with the 96,000 hosts of the default lists (as
 names, 6.5 MB). The app finds the hosts in the lists' texts (BlockedHosts,
-65-95 ms on the .93 server) once per set of lists, off the UI thread. Not
+65-95 ms on the .93 server) once per set of lists, on the blocker's own
+thread, and on these ports only once the first page's load has started
+(`TrackerHostsAfterFirstLoad`, `ContentBlockerService::PageLoadStarted`
+from the load's start), so never on the start's path; requests before that
+are not checked. Not
 done on libsoup: the 7-day cap of cookies from cloaked names.
 
 Cost (12 December 2026, 10 news pages, fresh processes, rounds alternating
