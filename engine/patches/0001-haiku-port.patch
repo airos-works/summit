@@ -29713,7 +29713,7 @@ index f0b17b027bd8ac497a00f3fabc59d55fff098290..6267b60cc6ecd9d929a7b6bf985ebd5c
      virtual std::span<const uint8_t> urlFiltersBytecode() const = 0;
      virtual std::span<const uint8_t> topURLFiltersBytecode() const = 0;
 diff --git a/Source/WebCore/contentextensions/ContentExtension.cpp b/Source/WebCore/contentextensions/ContentExtension.cpp
-index 369fb6f3979e2f42a0a84bb659f3c30789084568..9de37354280f224328d89e0d743c648907a69635 100644
+index 369fb6f3979e2f42a0a84bb659f3c30789084568..942c49b20c8c5087550aff734b75a063abd07073 100644
 --- a/Source/WebCore/contentextensions/ContentExtension.cpp
 +++ b/Source/WebCore/contentextensions/ContentExtension.cpp
 @@ -32,12 +32,19 @@
@@ -29736,7 +29736,39 @@ index 369fb6f3979e2f42a0a84bb659f3c30789084568..9de37354280f224328d89e0d743c6489
  Ref<ContentExtension> ContentExtension::create(const String& identifier, Ref<CompiledContentExtension>&& compiledExtension, URL&& extensionBaseURL, ShouldCompileCSS shouldCompileCSS)
  {
      return adoptRef(*new ContentExtension(identifier, WTF::move(compiledExtension), WTF::move(extensionBaseURL), shouldCompileCSS));
-@@ -121,7 +128,7 @@ void ContentExtension::compileGlobalDisplayNoneStyleSheet()
+@@ -76,6 +83,14 @@ uint32_t ContentExtension::findFirstIgnoreRule() const
+ 
+ StyleSheetContents* ContentExtension::globalDisplayNoneStyleSheet()
+ {
++#if USE(SUMMIT)
++    if (!m_globalDisplayNoneCSS.isNull()) {
++        Ref styleSheet = StyleSheetContents::create(contentExtensionCSSParserContext());
++        styleSheet->setIsUserStyleSheet(true);
++        if (styleSheet->parseString(std::exchange(m_globalDisplayNoneCSS, String())))
++            lazyInitialize(m_globalDisplayNoneStyleSheet, WTF::move(styleSheet));
++    }
++#endif
+     return m_globalDisplayNoneStyleSheet.get();
+ }
+ 
+@@ -110,6 +125,16 @@ void ContentExtension::compileGlobalDisplayNoneStyleSheet()
+     css.append(ContentExtensionsBackend::displayNoneCSSRule());
+     css.append('}');
+ 
++#if USE(SUMMIT)
++    // Parsing the selectors of a large list (EasyList's element hiding) took
++    // 26 ms on a phone (MT6769) in each new web process, while it made its
++    // page and before the page's request could go out. The CSS is kept and
++    // parsed on first use, which ContentExtensionsBackend arranges for right
++    // after a document's request has gone to the network process.
++    m_globalDisplayNoneCSS = css.toString();
++    m_universalActions.removeAllMatching(inGlobalDisplayNoneStyleSheet);
++    return;
++#endif
+     Ref styleSheet = StyleSheetContents::create(contentExtensionCSSParserContext());
+     styleSheet->setIsUserStyleSheet(true);
+     if (styleSheet->parseString(css.toString()))
+@@ -121,7 +146,7 @@ void ContentExtension::compileGlobalDisplayNoneStyleSheet()
  
  void ContentExtension::populateTopURLActionCacheIfNeeded(const URL& topURL) const
  {
@@ -29745,7 +29777,7 @@ index 369fb6f3979e2f42a0a84bb659f3c30789084568..9de37354280f224328d89e0d743c6489
          return;
  
      DFABytecodeInterpreter interpreter(m_compiledExtension->topURLFiltersBytecode());
-@@ -138,7 +145,7 @@ void ContentExtension::populateTopURLActionCacheIfNeeded(const URL& topURL) cons
+@@ -138,7 +163,7 @@ void ContentExtension::populateTopURLActionCacheIfNeeded(const URL& topURL) cons
  
  void ContentExtension::populateFrameURLActionCacheIfNeeded(const URL& frameURL) const
  {
@@ -29755,10 +29787,10 @@ index 369fb6f3979e2f42a0a84bb659f3c30789084568..9de37354280f224328d89e0d743c6489
  
      DFABytecodeInterpreter interpreter(m_compiledExtension->frameURLFiltersBytecode());
 diff --git a/Source/WebCore/contentextensions/ContentExtension.h b/Source/WebCore/contentextensions/ContentExtension.h
-index d67a6fa60d3b5aac3ea65a8ff06b1167c14bdcd0..3e5376ed1e978e8b288b11fe80774cb179998185 100644
+index d67a6fa60d3b5aac3ea65a8ff06b1167c14bdcd0..8f52ef05b29086f881ceb228bc6bae7f22d8fe13 100644
 --- a/Source/WebCore/contentextensions/ContentExtension.h
 +++ b/Source/WebCore/contentextensions/ContentExtension.h
-@@ -32,15 +32,22 @@
+@@ -32,20 +32,33 @@
  #include <wtf/Ref.h>
  #include <wtf/RefCounted.h>
  #include <wtf/RefPtr.h>
@@ -29781,7 +29813,24 @@ index d67a6fa60d3b5aac3ea65a8ff06b1167c14bdcd0..3e5376ed1e978e8b288b11fe80774cb1
  
      const String& identifier() const LIFETIME_BOUND { return m_identifier; }
      const URL& extensionBaseURL() const LIFETIME_BOUND { return m_extensionBaseURL; }
-@@ -63,15 +70,20 @@ private:
+     const CompiledContentExtension& compiledExtension() const LIFETIME_BOUND { return m_compiledExtension.get(); }
++#if USE(SUMMIT)
++    // Parsed on first use: see compileGlobalDisplayNoneStyleSheet().
++    StyleSheetContents* globalDisplayNoneStyleSheet();
++    bool hasUnparsedGlobalDisplayNoneStyleSheet() const { return !m_globalDisplayNoneCSS.isNull(); }
++#else
+     NODELETE StyleSheetContents* globalDisplayNoneStyleSheet();
++#endif
+     const DFABytecodeInterpreter::Actions& topURLActions(const URL& topURL) const;
+     const DFABytecodeInterpreter::Actions& frameURLActions(const URL& frameURL) const;
+     const Vector<uint64_t>& universalActions() const LIFETIME_BOUND { return m_universalActions; }
+@@ -60,18 +73,26 @@ private:
+     URL m_extensionBaseURL;
+ 
+     const RefPtr<StyleSheetContents> m_globalDisplayNoneStyleSheet;
++#if USE(SUMMIT)
++    String m_globalDisplayNoneCSS;
++#endif
      void compileGlobalDisplayNoneStyleSheet();
  
      void populateTopURLActionCacheIfNeeded(const URL& topURL) const;
@@ -30555,7 +30604,7 @@ index 0000000000000000000000000000000000000000..12641e83ea983c3afe92391dc67306ad
 +
 +#endif
 diff --git a/Source/WebCore/contentextensions/ContentExtensionsBackend.cpp b/Source/WebCore/contentextensions/ContentExtensionsBackend.cpp
-index e5b182856ab69c485480f25267775c66ce4978a4..9461f99c94eeb0431802e76ee9497a9ef030960b 100644
+index e5b182856ab69c485480f25267775c66ce4978a4..6eacf6774dcaf0b16e5fb01f62ab9e1a8e00e148 100644
 --- a/Source/WebCore/contentextensions/ContentExtensionsBackend.cpp
 +++ b/Source/WebCore/contentextensions/ContentExtensionsBackend.cpp
 @@ -49,6 +49,16 @@
@@ -30850,7 +30899,26 @@ index e5b182856ab69c485480f25267775c66ce4978a4..9461f99c94eeb0431802e76ee9497a9e
                  }
              }, [&] (const RedirectAction& redirectAction) {
                  auto extensionBaseURL = m_contentExtensions.get(contentRuleListIdentifier)->extensionBaseURL();
-@@ -366,9 +558,33 @@ ContentRuleListResults ContentExtensionsBackend::processContentRuleListsForLoad(
+@@ -358,6 +550,18 @@ ContentRuleListResults ContentExtensionsBackend::processContentRuleListsForLoad(
+         }
+ 
+         if (!actionsFromContentRuleList.sawIgnorePreviousRules) {
++#if USE(SUMMIT)
++            // A document's request: its list's display:none style sheet is
++            // needed when the document is made, not now. It is parsed after
++            // this task, once the request is on its way (ContentExtension.cpp).
++            RefPtr unparsedExtension = resourceType.containsAny({ ResourceType::TopDocument, ResourceType::ChildDocument }) ? m_contentExtensions.get(contentRuleListIdentifier) : nullptr;
++            if (unparsedExtension && unparsedExtension->hasUnparsedGlobalDisplayNoneStyleSheet()) {
++                initiatingDocumentLoader.addPendingContentExtensionSheetSummit(contentRuleListIdentifier, *unparsedExtension);
++                callOnMainThread([unparsedExtension] {
++                    unparsedExtension->globalDisplayNoneStyleSheet();
++                });
++            } else
++#endif
+             if (RefPtr styleSheetContents = globalDisplayNoneStyleSheet(contentRuleListIdentifier)) {
+                 if (resourceType.containsAny({ ResourceType::TopDocument, ResourceType::ChildDocument }))
+                     initiatingDocumentLoader.addPendingContentExtensionSheet(contentRuleListIdentifier, *styleSheetContents);
+@@ -366,9 +570,33 @@ ContentRuleListResults ContentExtensionsBackend::processContentRuleListsForLoad(
              }
          }
  
@@ -30884,7 +30952,7 @@ index e5b182856ab69c485480f25267775c66ce4978a4..9461f99c94eeb0431802e76ee9497a9e
      if (currentDocument) {
          if (results.summary.madeHTTPS) {
              ASSERT(url.protocolIs("http"_s) || url.protocolIs("ws"_s));
-@@ -480,6 +696,11 @@ void applyResultsToRequestIfCrossOriginRedirect(ContentRuleListResults&& results
+@@ -480,6 +708,11 @@ void applyResultsToRequestIfCrossOriginRedirect(ContentRuleListResults&& results
  
  void applyResultsToRequest(ContentRuleListResults&& results, Page* page, ResourceRequest& request, const URL& redirectURL)
  {
@@ -30896,7 +30964,7 @@ index e5b182856ab69c485480f25267775c66ce4978a4..9461f99c94eeb0431802e76ee9497a9e
      if (results.summary.blockedCookies)
          request.setAllowCookies(false);
  
-@@ -488,11 +709,24 @@ void applyResultsToRequest(ContentRuleListResults&& results, Page* page, Resourc
+@@ -488,11 +721,24 @@ void applyResultsToRequest(ContentRuleListResults&& results, Page* page, Resourc
          request.upgradeInsecureRequest();
      }
  
@@ -30923,7 +30991,7 @@ index e5b182856ab69c485480f25267775c66ce4978a4..9461f99c94eeb0431802e76ee9497a9e
  
      if (redirectURL.isEmpty()) {
          for (auto& pair : results.summary.redirectActions)
-@@ -504,7 +738,11 @@ void applyResultsToRequest(ContentRuleListResults&& results, Page* page, Resourc
+@@ -504,7 +750,11 @@ void applyResultsToRequest(ContentRuleListResults&& results, Page* page, Resourc
          results.results.removeAllMatching([](const auto& pair) {
              return !pair.second.shouldNotifyApplication();
          });
@@ -40501,10 +40569,10 @@ index 00ccba042780c6fe6c59a382907b57e13387c9d1..83314822bb56240bba3152b8cc9a0fdd
  String CookieJar::cookies(Document& document, const URL& url) const
  {
 diff --git a/Source/WebCore/loader/DocumentLoader.cpp b/Source/WebCore/loader/DocumentLoader.cpp
-index 11b0e703ec843e247c111192c518d56a4746ce1d..aa5629e2241a17204d39bfbf40c0907de65f41c6 100644
+index 11b0e703ec843e247c111192c518d56a4746ce1d..55b4737d1cb9ebc4b8e9cb41870dac3d5f22f683 100644
 --- a/Source/WebCore/loader/DocumentLoader.cpp
 +++ b/Source/WebCore/loader/DocumentLoader.cpp
-@@ -29,6 +29,9 @@
+@@ -29,12 +29,18 @@
  
  #include "config.h"
  #include "DocumentLoader.h"
@@ -40514,7 +40582,16 @@ index 11b0e703ec843e247c111192c518d56a4746ce1d..aa5629e2241a17204d39bfbf40c0907d
  
  #include "Archive.h"
  #include "ArchiveResourceCollection.h"
-@@ -694,6 +697,15 @@ void DocumentLoader::willSendRequest(ResourceRequest&& newRequest, const Resourc
+ #include "CachedPage.h"
+ #include "CachedRawResource.h"
+ #include "ContentExtensionError.h"
++#if ENABLE(CONTENT_EXTENSIONS) && USE(SUMMIT)
++#include "ContentExtension.h"
++#endif
+ #include "ContentRuleListResults.h"
+ #include "ContentSecurityPolicy.h"
+ #include "CrossOriginEmbedderPolicy.h"
+@@ -694,6 +700,15 @@ void DocumentLoader::willSendRequest(ResourceRequest&& newRequest, const Resourc
          DOCUMENTLOADER_RELEASE_LOG("willSendRequest: With no provisional document loader");
  
      bool didReceiveRedirectResponse = !redirectResponse.isNull();
@@ -40530,7 +40607,7 @@ index 11b0e703ec843e247c111192c518d56a4746ce1d..aa5629e2241a17204d39bfbf40c0907d
      if (!protect(frameLoader())->checkIfFormActionAllowedByCSP(newRequest.url(), didReceiveRedirectResponse, redirectResponse.url())) {
          DOCUMENTLOADER_RELEASE_LOG("willSendRequest: canceling - form action not allowed by CSP");
          cancelMainResourceLoad(protect(frameLoader())->cancelledError(newRequest));
-@@ -738,6 +750,10 @@ void DocumentLoader::willSendRequest(ResourceRequest&& newRequest, const Resourc
+@@ -738,6 +753,10 @@ void DocumentLoader::willSendRequest(ResourceRequest&& newRequest, const Resourc
              return completionHandler(WTF::move(newRequest));
          }
          if (!ResourceLoader::isPortAllowed(newRequest.url())) {
@@ -40541,7 +40618,7 @@ index 11b0e703ec843e247c111192c518d56a4746ce1d..aa5629e2241a17204d39bfbf40c0907d
              DOCUMENTLOADER_RELEASE_LOG("willSendRequest: canceling - redirecting to a URL with a blocked port");
              if (frame)
                  FrameLoader::reportBlockedLoadFailed(*frame, newRequest.url());
-@@ -967,6 +983,14 @@ void DocumentLoader::responseReceived(const CachedResource& resource, const Reso
+@@ -967,6 +986,14 @@ void DocumentLoader::responseReceived(const CachedResource& resource, const Reso
          if (!m_contentSecurityPolicy)
              m_contentSecurityPolicy = makeUnique<ContentSecurityPolicy>(URL { response.url() }, nullptr, reportingClient);
          protect(contentSecurityPolicy())->didReceiveHeaders(ContentSecurityPolicyResponseHeaders { response }, m_request.httpReferrer(), ContentSecurityPolicy::ReportParsingErrors::No);
@@ -40556,7 +40633,21 @@ index 11b0e703ec843e247c111192c518d56a4746ce1d..aa5629e2241a17204d39bfbf40c0907d
      }
      if (frame && frame->document() && frame->document()->settings().crossOriginOpenerPolicyEnabled())
          m_responseCOOP = obtainCrossOriginOpenerPolicy(response, credentiallessSupport(frame->document()->settingsValues()));
-@@ -2374,6 +2398,18 @@ void DocumentLoader::loadMainResource(ResourceRequest&& request)
+@@ -1482,6 +1509,13 @@ void DocumentLoader::commitData(const SharedBuffer& data)
+     }
+ 
+ #if ENABLE(CONTENT_EXTENSIONS)
++#if USE(SUMMIT)
++    for (auto& pending : m_pendingUnparsedContentExtensionSheetsSummit) {
++        if (RefPtr sheet = pending.value->globalDisplayNoneStyleSheet())
++            m_pendingNamedContentExtensionStyleSheets.set(pending.key, sheet.releaseNonNull());
++    }
++    m_pendingUnparsedContentExtensionSheetsSummit.clear();
++#endif
+     if (!m_pendingNamedContentExtensionStyleSheets.isEmpty() || !m_pendingContentExtensionDisplayNoneSelectors.isEmpty()) {
+         CheckedRef extensionStyleSheets = protect(m_frame->document())->extensionStyleSheets();
+         for (auto& pendingStyleSheet : m_pendingNamedContentExtensionStyleSheets)
+@@ -2374,6 +2408,18 @@ void DocumentLoader::loadMainResource(ResourceRequest&& request)
      else
          mainResourceRequest.resourceRequest().setShouldBlockThirdPartyStorage(frameLoader()->frame().settings().storageBlockingPolicy() == StorageBlockingPolicy::BlockThirdParty);
  
@@ -40575,10 +40666,18 @@ index 11b0e703ec843e247c111192c518d56a4746ce1d..aa5629e2241a17204d39bfbf40c0907d
      auto mainResourceOrError = m_cachedResourceLoader->requestMainResource(WTF::move(mainResourceRequest));
  
      if (!mainResourceOrError) {
-@@ -2673,6 +2709,15 @@ void DocumentLoader::addPendingContentExtensionSheet(const String& identifier, S
+@@ -2673,6 +2719,23 @@ void DocumentLoader::addPendingContentExtensionSheet(const String& identifier, S
      m_pendingNamedContentExtensionStyleSheets.set(identifier, sheet);
  }
  
++#if USE(SUMMIT)
++void DocumentLoader::addPendingContentExtensionSheetSummit(const String& identifier, ContentExtensions::ContentExtension& extension)
++{
++    ASSERT(!m_gotFirstByte);
++    m_pendingUnparsedContentExtensionSheetsSummit.set(identifier, extension);
++}
++#endif
++
 +#if USE(SUMMIT)
 +ContentExtensions::SummitDocumentRequests& DocumentLoader::summitRequests()
 +{
@@ -40592,24 +40691,31 @@ index 11b0e703ec843e247c111192c518d56a4746ce1d..aa5629e2241a17204d39bfbf40c0907d
  {
      ASSERT(!m_gotFirstByte);
 diff --git a/Source/WebCore/loader/DocumentLoader.h b/Source/WebCore/loader/DocumentLoader.h
-index d59a72de5f15c718406e79ec809e48c5f0da760e..61819369b90cb482646cad1f17ab689e24248816 100644
+index d59a72de5f15c718406e79ec809e48c5f0da760e..b624fcab875e2b6078e814fac30243f6cec7a21e 100644
 --- a/Source/WebCore/loader/DocumentLoader.h
 +++ b/Source/WebCore/loader/DocumentLoader.h
-@@ -102,6 +102,11 @@ class SubresourceLoader;
+@@ -102,6 +102,12 @@ class SubresourceLoader;
  class SubstituteResource;
  class UserContentProvider;
  class UserContentURLPattern;
 +#if ENABLE(CONTENT_EXTENSIONS) && USE(SUMMIT)
 +namespace ContentExtensions {
++class ContentExtension;
 +class SummitDocumentRequests;
 +}
 +#endif
  
  struct IntegrityPolicy;
  
-@@ -442,6 +447,11 @@ public:
+@@ -441,7 +447,17 @@ public:
+ 
  #if ENABLE(CONTENT_EXTENSIONS)
      void addPendingContentExtensionSheet(const String& identifier, StyleSheetContents&);
++#if USE(SUMMIT)
++    // A list whose display:none style sheet is not parsed yet: it is taken
++    // when the document is made (ContentExtensionsBackend).
++    void addPendingContentExtensionSheetSummit(const String& identifier, ContentExtensions::ContentExtension&);
++#endif
      void addPendingContentExtensionDisplayNoneSelector(const String& identifier, const String& selector, uint32_t selectorID);
 +#if USE(SUMMIT)
 +    // What Summit's content rule lists asked for this document
@@ -40619,7 +40725,7 @@ index d59a72de5f15c718406e79ec809e48c5f0da760e..61819369b90cb482646cad1f17ab689e
  #endif
  
      void setShouldOpenExternalURLsPolicy(ShouldOpenExternalURLsPolicy shouldOpenExternalURLsPolicy) { m_shouldOpenExternalURLsPolicy = shouldOpenExternalURLsPolicy; }
-@@ -487,6 +497,12 @@ public:
+@@ -487,6 +503,12 @@ public:
  
      void setGlobalPrivacyControlEnabled(std::optional<bool> enabled) { m_globalPrivacyControlEnabled = enabled; }
      std::optional<bool> globalPrivacyControlEnabled() const { return m_globalPrivacyControlEnabled; }
@@ -40632,9 +40738,13 @@ index d59a72de5f15c718406e79ec809e48c5f0da760e..61819369b90cb482646cad1f17ab689e
  
      void setIdempotentModeAutosizingOnlyHonorsPercentages(bool idempotentModeAutosizingOnlyHonorsPercentages) { m_idempotentModeAutosizingOnlyHonorsPercentages = idempotentModeAutosizingOnlyHonorsPercentages; }
      bool idempotentModeAutosizingOnlyHonorsPercentages() const { return m_idempotentModeAutosizingOnlyHonorsPercentages; }
-@@ -762,6 +778,9 @@ private:
+@@ -761,7 +783,13 @@ private:
+ 
  #if ENABLE(CONTENT_EXTENSIONS)
      MemoryCompactRobinHoodHashMap<String, Ref<StyleSheetContents>> m_pendingNamedContentExtensionStyleSheets;
++#if USE(SUMMIT)
++    MemoryCompactRobinHoodHashMap<String, Ref<ContentExtensions::ContentExtension>> m_pendingUnparsedContentExtensionSheetsSummit;
++#endif
      MemoryCompactRobinHoodHashMap<String, Vector<std::pair<String, uint32_t>>> m_pendingContentExtensionDisplayNoneSelectors;
 +#if USE(SUMMIT)
 +    std::unique_ptr<ContentExtensions::SummitDocumentRequests> m_summitRequests;
@@ -40642,7 +40752,7 @@ index d59a72de5f15c718406e79ec809e48c5f0da760e..61819369b90cb482646cad1f17ab689e
  #endif
      String m_customUserAgent;
      String m_customUserAgentAsSiteSpecificQuirks;
-@@ -782,6 +801,9 @@ private:
+@@ -782,6 +810,9 @@ private:
      OptionSet<AdvancedPrivacyProtections> m_advancedPrivacyProtections;
      std::optional<OptionSet<AdvancedPrivacyProtections>> m_originatorAdvancedPrivacyProtections;
      std::optional<bool> m_globalPrivacyControlEnabled;
@@ -87432,7 +87542,7 @@ index fb6b13e4e1338ee654c84f55cd8d4e42837e0ac9..c7b7cf0d760f0d41cf158c9b052fbd9b
      return platformImage->makeShader(repeatX() ? SkTileMode::kRepeat : SkTileMode::kDecal, repeatY() ? SkTileMode::kRepeat : SkTileMode::kDecal, samplingOptions, patternSpaceTransform());
  }
 diff --git a/Source/WebCore/platform/graphics/skia/PlatformDisplaySkia.cpp b/Source/WebCore/platform/graphics/skia/PlatformDisplaySkia.cpp
-index 22bcc672ff7915dcc4699148dd4d88f623bf8244..eee5cfd373109b5d52ae0a7fda4c4746fc68112e 100644
+index 22bcc672ff7915dcc4699148dd4d88f623bf8244..fdd776dec666c413a720fc9cd210d7a426fea972 100644
 --- a/Source/WebCore/platform/graphics/skia/PlatformDisplaySkia.cpp
 +++ b/Source/WebCore/platform/graphics/skia/PlatformDisplaySkia.cpp
 @@ -29,6 +29,9 @@
@@ -87455,7 +87565,21 @@ index 22bcc672ff7915dcc4699148dd4d88f623bf8244..eee5cfd373109b5d52ae0a7fda4c4746
  #include <skia/gpu/ganesh/gl/epoxy/GrGLMakeEpoxyEGLInterface.h>
  #else
  #include <EGL/egl.h>
-@@ -55,6 +61,11 @@ WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_END
+@@ -51,10 +57,25 @@ WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_END
+ 
+ #include <wtf/MemoryPressureHandler.h>
+ #include <wtf/NeverDestroyed.h>
++#if USE(SUMMIT) && OS(LINUX)
++#include <errno.h>
++#include <fcntl.h>
++#include <skia/core/SkData.h>
++#include <sys/stat.h>
++#include <unistd.h>
++#include <wtf/SHA1.h>
++#include <wtf/text/CString.h>
++#include <wtf/text/MakeString.h>
++#endif
+ #include <wtf/RAMSize.h>
  #include <wtf/ThreadSafeWeakPtr.h>
  #include <wtf/text/StringToIntegerConversion.h>
  
@@ -87467,7 +87591,7 @@ index 22bcc672ff7915dcc4699148dd4d88f623bf8244..eee5cfd373109b5d52ae0a7fda4c4746
  #if USE(LIBDRM)
  #include <fcntl.h>
  #include <unistd.h>
-@@ -95,6 +106,31 @@ static sk_sp<const GrGLInterface> skiaGLInterface()
+@@ -95,6 +116,31 @@ static sk_sp<const GrGLInterface> skiaGLInterface()
  
  static thread_local RefPtr<SkiaGLContext> s_skiaGLContext;
  
@@ -87499,7 +87623,119 @@ index 22bcc672ff7915dcc4699148dd4d88f623bf8244..eee5cfd373109b5d52ae0a7fda4c4746
  #if USE(LIBDRM)
  static inline bool isNewIntelDevice()
  {
-@@ -280,8 +316,13 @@ public:
+@@ -257,6 +303,111 @@ static size_t initializeMaxResourceCacheBytes(GrDirectContext* grContext)
+     return grContext->getResourceCacheLimit();
+ }
+ 
++#if USE(SUMMIT) && OS(LINUX)
++// Skia's GL programs, kept as the driver's program binaries in the cache
++// directory and shared by all web processes. Each web process has its own GL
++// contexts, so each one compiled and linked every program its pages drew
++// with: 340 ms of the compositor thread in a new web process's first frames on
++// a phone (MT6769, Mali-G52), between the page's first paint and the screen.
++// A binary loads in about a millisecond; one the driver rejects is compiled
++// again by Skia. A subdirectory per driver version; SUMMIT_SHADER_CACHE=0
++// turns the cache off.
++class SummitShaderCache final : public GrContextOptions::PersistentCache {
++public:
++    static SummitShaderCache* create(const GrGLInterface& interface)
++    {
++        if (const char* setting = std::getenv("SUMMIT_SHADER_CACHE"); setting && !std::strcmp(setting, "0"))
++            return nullptr;
++        const char* base = std::getenv("XDG_CACHE_HOME");
++        if (!base || !*base)
++            return nullptr;
++        constexpr unsigned glVendor = 0x1F00, glRenderer = 0x1F01, glVersion = 0x1F02;
++        auto glString = [&](unsigned name) -> const char* {
++            auto* value = reinterpret_cast<const char*>(interface.fFunctions.fGetString(name));
++            return value ? value : "";
++        };
++        SHA1 driver;
++        for (auto name : { glVendor, glRenderer, glVersion }) {
++            auto* value = glString(name);
++            driver.addBytes(std::span { reinterpret_cast<const uint8_t*>(value), std::strlen(value) + 1 });
++        }
++        SHA1::Digest digest;
++        driver.computeHash(digest);
++        auto top = makeString(String::fromUTF8(base), "/summit-shaders"_s);
++        auto directory = makeString(top, '/', String::fromUTF8(SHA1::hexDigest(digest).span()));
++        if ((mkdir(makeUTF8CString(top).legacyCStringPointer(), 0700) && errno != EEXIST)
++            || (mkdir(makeUTF8CString(directory).legacyCStringPointer(), 0700) && errno != EEXIST))
++            return nullptr;
++        return new SummitShaderCache(WTF::move(directory));
++    }
++
++    sk_sp<SkData> load(const SkData& key) override
++    {
++        auto path = makeUTF8CString(pathForKey(key));
++        int fd = open(path.legacyCStringPointer(), O_RDONLY | O_CLOEXEC);
++        if (fd < 0)
++            return nullptr;
++        struct stat status;
++        sk_sp<SkData> data;
++        // The file is the key then the binary: a hash collision is a miss.
++        if (!fstat(fd, &status) && static_cast<size_t>(status.st_size) > key.size() && status.st_size < maximumEntrySize) {
++            Vector<uint8_t> bytes(status.st_size);
++            if (read(fd, bytes.mutableSpan().data(), bytes.size()) == static_cast<ssize_t>(bytes.size())
++                && !std::memcmp(bytes.span().data(), key.data(), key.size()))
++                data = SkData::MakeWithCopy(bytes.span().data() + key.size(), bytes.size() - key.size());
++        }
++        close(fd);
++        return data;
++    }
++
++    void store(const SkData& key, const SkData& data, const SkString&) override
++    {
++        if (!data.size() || key.size() + data.size() >= maximumEntrySize)
++            return;
++        auto pathString = pathForKey(key);
++        auto path = makeUTF8CString(pathString);
++        if (!access(path.legacyCStringPointer(), F_OK))
++            return;
++        // Written beside it and renamed, so another process never reads half.
++        auto temporary = makeUTF8CString(makeString(pathString, '.', getpid()));
++        int fd = open(temporary.legacyCStringPointer(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
++        if (fd < 0)
++            return;
++        bool written = write(fd, key.data(), key.size()) == static_cast<ssize_t>(key.size())
++            && write(fd, data.data(), data.size()) == static_cast<ssize_t>(data.size());
++        close(fd);
++        if (!written || rename(temporary.legacyCStringPointer(), path.legacyCStringPointer()))
++            unlink(temporary.legacyCStringPointer());
++    }
++
++private:
++    static constexpr off_t maximumEntrySize = 4 * 1024 * 1024;
++
++    explicit SummitShaderCache(String&& directory)
++        : m_directory(WTF::move(directory))
++    {
++    }
++
++    String pathForKey(const SkData& key) const
++    {
++        SHA1 sha1;
++        sha1.addBytes(std::span { static_cast<const uint8_t*>(key.data()), key.size() });
++        SHA1::Digest digest;
++        sha1.computeHash(digest);
++        return makeString(m_directory, '/', String::fromUTF8(SHA1::hexDigest(digest).span()));
++    }
++
++    String m_directory;
++};
++
++static GrContextOptions::PersistentCache* summitShaderCache(const GrGLInterface& interface)
++{
++    // Made once, by the first context, which is current here.
++    static GrContextOptions::PersistentCache* cache = SummitShaderCache::create(interface);
++    return cache;
++}
++#endif
++
+ class SkiaGLContext : public ThreadSafeRefCountedAndCanMakeThreadSafeWeakPtr<SkiaGLContext> {
+ public:
+     static Ref<SkiaGLContext> create(PlatformDisplay& display)
+@@ -280,8 +431,13 @@ public:
          // terminates the display. Once it is terminated, drop the Skia resources without calling into GL.
          RefPtr display = glContext->display();
          bool didRelease = display && display->runIfNotTerminated([&](EGLDisplay) {
@@ -87515,7 +87751,7 @@ index 22bcc672ff7915dcc4699148dd4d88f623bf8244..eee5cfd373109b5d52ae0a7fda4c4746
              grContext = nullptr;
          });
          if (!didRelease)
-@@ -317,6 +358,10 @@ public:
+@@ -317,6 +473,10 @@ public:
              return;
  
          GLContext::ScopedGLContextCurrent scopedCurrent(*m_skiaGLContext);
@@ -87526,7 +87762,20 @@ index 22bcc672ff7915dcc4699148dd4d88f623bf8244..eee5cfd373109b5d52ae0a7fda4c4746
          switch (critical) {
          case Critical::No:
              m_skiaGrContext->purgeUnlockedResources(GrPurgeResourceOptions::kScratchResourcesOnly);
-@@ -369,10 +414,79 @@ private:
+@@ -350,6 +510,12 @@ private:
+         options.fExecutor = s_executor.get();
+         if (auto bytes = glyphCacheTextureMaximumBytes())
+             options.fGlyphCacheTextureMaximumBytes = *bytes;
++#if USE(SUMMIT) && OS(LINUX)
++        if (auto* cache = summitShaderCache(*skiaGLInterface())) {
++            options.fPersistentCache = cache;
++            options.fShaderCacheStrategy = GrContextOptions::ShaderCacheStrategy::kBackendBinary;
++        }
++#endif
+ 
+         if (auto grContext = GrDirectContexts::MakeGL(skiaGLInterface(), options)) {
+             m_skiaGLContext = WTF::move(glContext);
+@@ -369,10 +535,79 @@ private:
  
  GLContext* PlatformDisplay::skiaGLContext()
  {
@@ -87607,7 +87856,7 @@ index 22bcc672ff7915dcc4699148dd4d88f623bf8244..eee5cfd373109b5d52ae0a7fda4c4746
      }
      return s_skiaGLContext->skiaGLContext();
  #else
-@@ -402,6 +516,9 @@ void PlatformDisplay::setSkiaGLContextForCurrentThread(std::unique_ptr<GLContext
+@@ -402,6 +637,9 @@ void PlatformDisplay::setSkiaGLContextForCurrentThread(std::unique_ptr<GLContext
          return;
      }
      ASSERT(!s_skiaGLContext);
@@ -298304,7 +298553,7 @@ index c7e53bf36faaf4121df38c2229109d29d3a49f47..063ab844eacc3e069a283aae65f2ebf6
  #include "MessageReceiver.h"
  #include "WebProcessSupplement.h"
 diff --git a/Source/WebKit/WebProcess/glib/WebProcessGLib.cpp b/Source/WebKit/WebProcess/glib/WebProcessGLib.cpp
-index 917397644b5ff1b3ee6a193c4d90d090b0fc4bb0..fc5eb9503a8348767a16764e03eafe541ffc0f5f 100644
+index 917397644b5ff1b3ee6a193c4d90d090b0fc4bb0..6f5585843df4d10f6290b6c79fbb4713e4e07ebd 100644
 --- a/Source/WebKit/WebProcess/glib/WebProcessGLib.cpp
 +++ b/Source/WebKit/WebProcess/glib/WebProcessGLib.cpp
 @@ -32,8 +32,17 @@
@@ -298335,7 +298584,7 @@ index 917397644b5ff1b3ee6a193c4d90d090b0fc4bb0..fc5eb9503a8348767a16764e03eafe54
      if (!parameters.applicationID.isEmpty())
          WebCore::setApplicationID(parameters.applicationID);
  
-@@ -281,6 +293,39 @@ void WebProcess::platformSetWebsiteDataStoreParameters(WebProcessDataStoreParame
+@@ -281,6 +293,42 @@ void WebProcess::platformSetWebsiteDataStoreParameters(WebProcessDataStoreParame
  {
  }
  
@@ -298360,6 +298609,9 @@ index 917397644b5ff1b3ee6a193c4d90d090b0fc4bb0..fc5eb9503a8348767a16764e03eafe54
 +        auto& display = PlatformDisplay::sharedDisplay();
 +        display.sharingGLContext();
 +        display.skiaGLContext();
++        // The buffer formats the page's surface picks from: their first
++        // query loads Android's gralloc mapper (8.5 ms on the MT6769).
++        display.bufferFormats();
 +    }
 +    auto displayDone = MonotonicTime::now();
 +    // What Cocoa's prewarmed processes do: the user agent style sheet, media
