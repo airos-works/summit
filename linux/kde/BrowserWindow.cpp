@@ -585,6 +585,9 @@ void BrowserWindow::buildMenus()
     auto* tools = menuBar()->addMenu(QStringLiteral("&Tools"));
     add(tools, QStringLiteral("&Downloads"), { QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Y) }, [this] { showDownloads(); }, "folder-downloads");
     add(tools, QStringLiteral("&Extensions"), { QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_A) }, [this] { showExtensions(); }, "preferences-plugin");
+    // What the protections did in the last 30 days (#342, #483).
+    add(tools, QStringLiteral("&Privacy Report"), {}, [this] { m_model->newTab(summit::desktop::Browser::kPrivacyReportURL, true, selectedTab()); },
+        "security-high");
     add(tools, QStringLiteral("Web &Inspector"), { QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_I), QKeySequence(Qt::Key_F12) }, [this] {
         // The engine's inspector server lists the pages to inspect.
         auto& address = browser().inspectorAddress();

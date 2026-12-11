@@ -22,6 +22,7 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <random>
 #include <tuple>
 #include <cmath>
 #include <cstring>
@@ -481,6 +482,25 @@ std::string Browser::open(WPEDisplay* display)
     fProtections = std::make_unique<Protections>(*this);
     fProtections->start(fDataDir / "content-blocker");
     fPasswords = std::make_unique<Passwords>(*this);
+    // Fraudulent and malicious website warnings (#483).
+    fSafeBrowsing = std::make_unique<SafeBrowsing>();
+    fSafeBrowsing->start(fDataDir / "safe-browsing");
+    // Summit's own pages: the Privacy Report (#342). A local scheme: web
+    // pages can neither link to it nor load it.
+    webkit_web_context_register_uri_scheme(fContext, "summit", [](WebKitURISchemeRequest* request, gpointer data) {
+        auto* browser = static_cast<Browser*>(data);
+        const char* uri = webkit_uri_scheme_request_get_uri(request);
+        if (uri && !strcmp(uri, kPrivacyReportURL) && browser->fProtections) {
+            std::string page = browser->fProtections->privacyReportPage();
+            g_autoptr(GBytes) bytes = g_bytes_new(page.data(), page.size());
+            g_autoptr(GInputStream) stream = g_memory_input_stream_new_from_bytes(bytes);
+            webkit_uri_scheme_request_finish(request, stream, page.size(), "text/html; charset=utf-8");
+            return;
+        }
+        g_autoptr(GError) error = g_error_new_literal(G_IO_ERROR, G_IO_ERROR_NOT_FOUND, "There is no such page.");
+        webkit_uri_scheme_request_finish_error(request, error);
+    }, this, nullptr);
+    webkit_security_manager_register_uri_scheme_as_local(webkit_web_context_get_security_manager(fContext), "summit");
     // Spelling as the profile says, in the system's languages.
     webkit_web_context_set_spell_checking_enabled(fContext, fProfile.spellChecking);
     const char* const* languages = g_get_language_names();
@@ -538,6 +558,17 @@ WebKitNetworkSession* Browser::session(bool isPrivate)
             fProtections->sessionCreated(session);
         g_signal_connect(session, "download-started", G_CALLBACK((+[](WebKitNetworkSession* session, WebKitDownload* download, Browser* browser) {
             if (browser->holdDownload(download)) {
+                webkit_download_cancel(download);
+                return;
+            }
+            // Safe Browsing (#435, #483): nothing from a listed address.
+            auto* request = webkit_download_get_request(download);
+            const char* source = request ? webkit_uri_request_get_uri(request) : nullptr;
+            if (auto threat = source ? browser->fSafeBrowsing->check(source) : summit::safebrowsing::Threat::None;
+                threat != summit::safebrowsing::Threat::None) {
+                g_message("Summit: safe browsing stopped a download from a %s address: %s", summit::safebrowsing::ThreatName(threat), source);
+                if (!webkit_network_session_is_ephemeral(session))
+                    browser->fProtections->recordDangerousBlocked();
                 webkit_download_cancel(download);
                 return;
             }
@@ -668,6 +699,7 @@ void Browser::quit()
     saveSession();
     fQuitting = true;
     clearOnQuit();
+    fProtections->saveStatistics();
 }
 
 Window& Browser::newWindow(bool isPrivate, WindowDelegate* delegate)
@@ -1394,6 +1426,49 @@ void Browser::showLoadError(Tab& tab, const char* uri, GError* error)
     webkit_web_view_load_alternate_html(tab.fView, html.c_str(), uri, uri);
 }
 
+bool Browser::stopDangerousNavigation(Tab& tab, const char* url, bool mainFrame)
+{
+    const auto threat = fSafeBrowsing->check(url);
+    if (threat == summit::safebrowsing::Threat::None)
+        return false;
+    g_message("Summit: safe browsing stopped a %s (%s): %s", mainFrame ? "page" : "frame", summit::safebrowsing::ThreatName(threat), url);
+    if (!tab.fPrivate)
+        fProtections->recordDangerousBlocked();
+    // A frame is not loaded; the page stays.
+    if (!mainFrame || !tab.fView)
+        return true;
+    // A token no page knows: the warning's links act only in this tab, for this warning.
+    std::random_device random;
+    char token[33];
+    snprintf(token, sizeof(token), "%08x%08x%08x%08x", random(), random(), random(), random());
+    tab.fSafetyURL = url;
+    tab.fSafetyToken = token;
+    std::string html = SafetyWarningPage(threat, url, tab.fSafetyToken);
+    webkit_web_view_load_alternate_html(tab.fView, html.c_str(), url, nullptr);
+    return true;
+}
+
+void Browser::safetyLink(Tab& tab, const std::string& link)
+{
+    const std::string prefix = std::string(kSafetyScheme) + ":";
+    const size_t query = link.find("?token=");
+    if (tab.fSafetyToken.empty() || query == std::string::npos || link.substr(query + 7) != tab.fSafetyToken || !tab.fView)
+        return;
+    const std::string action = link.substr(prefix.size(), query - prefix.size());
+    const std::string url = tab.fSafetyURL;
+    tab.fSafetyToken.clear();
+    tab.fSafetyURL.clear();
+    if (action == "visit") {
+        // Allowed until Summit quits, as on air/OS.
+        fSafeBrowsing->allowHost(url);
+        g_message("Summit: safe browsing: visiting %s anyway", url.c_str());
+        webkit_web_view_load_uri(tab.fView, url.c_str());
+    } else if (webkit_web_view_can_go_back(tab.fView))
+        webkit_web_view_go_back(tab.fView);
+    else
+        webkit_web_view_load_uri(tab.fView, homeUrl().c_str());
+}
+
 void Browser::handlePermission(Tab& tab, WebKitPermissionRequest* request)
 {
     auto* view = tab.fView;
@@ -1534,6 +1609,11 @@ void Browser::configurePage(Tab& tab)
         case WEBKIT_LOAD_COMMITTED: {
             // The last document's login form went with it.
             browser.fPasswords->pageChanged(*tab);
+            // Another page than Safe Browsing's warning: its links are dead.
+            if (const char* uri = webkit_web_view_get_uri(view); !tab->fSafetyToken.empty() && (!uri || tab->fSafetyURL != uri)) {
+                tab->fSafetyToken.clear();
+                tab->fSafetyURL.clear();
+            }
             GTlsCertificate* certificate = nullptr;
             GTlsCertificateFlags errors = static_cast<GTlsCertificateFlags>(0);
             tab->fSecure = webkit_web_view_get_tls_info(view, &certificate, &errors) && !errors;
@@ -1555,7 +1635,8 @@ void Browser::configurePage(Tab& tab)
             tab->fLoading = false;
             tab->fProgress = 1;
             const char* uri = webkit_web_view_get_uri(view);
-            if (!tab->fPrivate && uri && g_str_has_prefix(uri, "http")) {
+            // Not Safe Browsing's warning (#483) for a listed page.
+            if (!tab->fPrivate && uri && g_str_has_prefix(uri, "http") && (tab->fSafetyToken.empty() || tab->fSafetyURL != uri)) {
                 summit::PageRecord page;
                 page.url = uri;
                 page.title = tab->fTitle;
@@ -1752,6 +1833,12 @@ void Browser::configurePage(Tab& tab)
                 webkit_policy_decision_ignore(decision);
                 return TRUE;
             }
+            // The links of Safe Browsing's warning (summit-safety:).
+            if (target && g_str_has_prefix(target, kSafetyScheme) && target[strlen(kSafetyScheme)] == ':') {
+                webkit_policy_decision_ignore(decision);
+                Browser::shared().safetyLink(*tab, target);
+                return TRUE;
+            }
             // Link tracking protection (#324, #326): a page's own navigation
             // skips known tracking redirectors and loses the tracking
             // parameters on its way to another site. Not form submissions.
@@ -1762,10 +1849,18 @@ void Browser::configurePage(Tab& tab)
                 && type != WEBKIT_NAVIGATION_TYPE_FORM_RESUBMITTED && (!method || !strcmp(method, "GET"))) {
                 const char* current = webkit_web_view_get_uri(view);
                 if (auto replacement = Browser::shared().fProtections->filterNavigation(target, current ? current : "", tab->fPrivate)) {
+                    if (!tab->fPrivate)
+                        Browser::shared().fProtections->recordParametersStripped();
                     webkit_policy_decision_ignore(decision);
                     webkit_web_view_load_uri(view, replacement->c_str());
                     return TRUE;
                 }
+            }
+            // Safe Browsing (#483): pages and frames on the block lists,
+            // redirects included, before the request is made.
+            if (target && Browser::shared().stopDangerousNavigation(*tab, target, !frame || webkit_frame_info_is_main_frame(frame))) {
+                webkit_policy_decision_ignore(decision);
+                return TRUE;
             }
             unsigned modifiers = webkit_navigation_action_get_modifiers(action);
             unsigned button = webkit_navigation_action_get_mouse_button(action);
@@ -1787,6 +1882,8 @@ void Browser::clearBrowsingData(int64_t since, const ClearChoices& choices, std:
 {
     if (choices.history) {
         fProfile.ForgetVisitsSince(since);
+        // The Privacy Report's counts say which sites were visited.
+        fProtections->forgetStatisticsSince(since);
         saveSoon();
         saveProfile();
     }
@@ -1966,6 +2063,7 @@ void Browser::forgetSite(const std::string& site)
     };
     forget(fProfile);
     summit::Profile::ScrubBackups(fProfilePath, forget);
+    fProtections->forgetStatisticsSite(site);
     std::vector<uint64_t> downloads;
     for (const auto& item : fDownloads->items()) {
         if (item->record.state != summit::DownloadStatus::State::Active
@@ -1990,6 +2088,7 @@ void Browser::clearOnQuit()
         return;
     if (choices.contains("history")) {
         fProfile.ForgetVisitsSince(0);
+        fProtections->forgetStatisticsSince(0);
         summit::Profile::ScrubBackups(fProfilePath, [](summit::Profile& profile) { profile.ForgetVisitsSince(0); });
     }
     if (choices.contains("downloads"))

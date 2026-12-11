@@ -186,6 +186,38 @@ void AddProtectionPreferences(AdwPreferencesPage* privacy)
     adw_preferences_group_add(ADW_PREFERENCES_GROUP(group), gpc);
     adw_preferences_page_add(privacy, ADW_PREFERENCES_GROUP(group));
 
+    // Safe Browsing (#150, #483): the switch, the lists' state, Update Now.
+    auto* security = adw_preferences_group_new();
+    adw_preferences_group_set_title(ADW_PREFERENCES_GROUP(security), "Security");
+    auto* safe = adw_switch_row_new();
+    adw_preferences_row_set_title(ADW_PREFERENCES_ROW(safe), "Warn about fraudulent and malicious websites");
+    adw_switch_row_set_active(ADW_SWITCH_ROW(safe), browser.safeBrowsing().enabled());
+    g_signal_connect(safe, "notify::active", G_CALLBACK(+[](AdwSwitchRow* row, GParamSpec*, gpointer) {
+        Browser::shared().safeBrowsing().setEnabled(adw_switch_row_get_active(row));
+    }), nullptr);
+    auto* update = gtk_button_new_with_label("Update Now");
+    gtk_widget_set_valign(update, GTK_ALIGN_CENTER);
+    g_signal_connect(update, "clicked", G_CALLBACK(+[](GtkButton*, gpointer) { Browser::shared().safeBrowsing().updateNow(); }), nullptr);
+    adw_action_row_add_suffix(ADW_ACTION_ROW(safe), update);
+    // The lists' state, while Preferences are open.
+    auto refresh = +[](gpointer data) -> gboolean {
+        auto* row = static_cast<GtkWidget*>(data);
+        // Preferences closed (the first call is before it opens).
+        if (!gtk_widget_get_root(row) && g_object_get_data(G_OBJECT(row), "summit-refreshed"))
+            return G_SOURCE_REMOVE;
+        g_object_set_data(G_OBJECT(row), "summit-refreshed", GINT_TO_POINTER(1));
+        const auto status = Browser::shared().safeBrowsing().status();
+        adw_action_row_set_subtitle(ADW_ACTION_ROW(row), (summit::desktop::SafeBrowsing::describe(status)
+            + " Checked against block lists kept on this computer: the pages you visit are not sent anywhere.").c_str());
+        gtk_widget_set_sensitive(GTK_WIDGET(g_object_get_data(G_OBJECT(row), "summit-update")), !status.updating);
+        return G_SOURCE_CONTINUE;
+    };
+    g_object_set_data(G_OBJECT(safe), "summit-update", update);
+    refresh(safe);
+    g_timeout_add_seconds_full(G_PRIORITY_DEFAULT, 2, refresh, g_object_ref(safe), g_object_unref);
+    adw_preferences_group_add(ADW_PREFERENCES_GROUP(security), safe);
+    adw_preferences_page_add(privacy, ADW_PREFERENCES_GROUP(security));
+
     auto* data = adw_preferences_group_new();
     adw_preferences_group_set_title(ADW_PREFERENCES_GROUP(data), "History and Data");
     auto* clear = adw_action_row_new();

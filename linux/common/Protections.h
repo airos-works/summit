@@ -7,8 +7,12 @@
 // updated weekly as air/OS's LinkPrivacyService does).
 #pragma once
 
+#include "core/ContentBlockerService.h"
+#include "core/PrivacyStats.h"
+
 #include <wpe/webkit.h>
 
+#include <atomic>
 #include <filesystem>
 #include <memory>
 #include <optional>
@@ -26,6 +30,13 @@ class Browser;
 // A file of resources/ built into Summit ("content-blocker/easylist.txt"),
 // or "" when there is none.
 std::string_view BuiltInResource(std::string_view path);
+
+// A block list as Summit's own request (#417: the generic user agent and
+// Preferences' proxy; no cookies), conditional on etag / lastModified (304:
+// unchanged): the blocker's, link privacy's and Safe Browsing's lists. Any
+// thread; stopping cancels it.
+summit::ContentBlockerPlatform::Download DownloadBlockList(const std::string& url, const std::string& etag, const std::string& lastModified,
+    bool plainHTTP, const std::atomic<bool>& stopping, std::string& error);
 
 class Protections {
 public:
@@ -56,6 +67,18 @@ public:
     // players and posts the "summit-embeds" list stops (#469).
     void pageCreated(WebKitWebView*);
 
+    // The Privacy Report (#342, #483): what the protections of normal
+    // windows did in the last 30 days (core/PrivacyStats, kept in
+    // privacy-stats.json beside the blocker's folder; written half a minute
+    // after a change and at quit). The page summit:privacy-report shows it.
+    void recordParametersStripped();
+    void recordDangerousBlocked();
+    // Clear History: the days from since on (0: all of them); Forget This Site.
+    void forgetStatisticsSince(int64_t since);
+    void forgetStatisticsSite(const std::string& site);
+    std::string privacyReportPage();
+    void saveStatistics();
+
 private:
     void loadLinkRules();
     void scheduleLinkListUpdate(unsigned seconds);
@@ -69,6 +92,11 @@ private:
     std::filesystem::path fLinkListDirectory;
     guint fLinkListSource = 0;
     bool fStarted = false;
+    summit::PrivacyStats fStats;
+    std::filesystem::path fStatsPath;
+    guint fStatsSave = 0;
+    bool fStatsDirty = false;
+    void statisticsChanged();
 };
 
 } // namespace summit::desktop

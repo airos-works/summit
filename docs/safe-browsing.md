@@ -91,6 +91,31 @@ Not used, as checked on 1 November 2026:
 - With an engine without the check, the window stops a listed page when the
   tab's state first names it (before it commits) and shows the same warning.
 
+## Linux
+
+The same lists, checks and warning (#483, `linux/common/SafeBrowsing.cpp`):
+
+- The lists are downloaded every hour as Summit's own requests
+  (`Protections`' `DownloadBlockList`: the generic user agent and
+  Preferences' proxy, as the blocker's lists) into
+  `~/.local/share/summit/safe-browsing` (`phishing.bin`, `malware.bin`,
+  `settings.json`, the same formats as air/OS's).
+- `Browser`'s `decide-policy` handler checks every navigation of a page or
+  frame, server redirects included, before the request is made. A listed page
+  is replaced by the red warning (`SafetyWarningPage`, loaded as the page's
+  alternate HTML, so the address field keeps the listed address) with
+  **Go Back** (the previous page, or the home page in a new tab) and **Visit
+  This Site Anyway** (its host allowed until Summit quits). Its two links
+  (`summit-safety:back` / `:visit`) carry a random token that only the tab
+  showing that warning takes; the page has no scripts (its CSP allows none).
+  A listed frame is not loaded; a download from a listed address is
+  cancelled. The warning page's visit is not recorded in the history.
+- Preferences › Privacy › Security (GNOME) and the Protections group (KDE):
+  the switch, the lists' state and **Update Now**.
+- Stops in normal windows count in the Privacy Report.
+- The same test variables as on air/OS (`SUMMIT_SAFE_BROWSING_TEST_URLS`, the
+  `_FEED` ones).
+
 ## Tests
 
 - `SUMMIT_SAFE_BROWSING_TEST_URLS="phishing:http://host/phish/ malware:http://host/x.html"`:

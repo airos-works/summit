@@ -226,6 +226,10 @@ private:
     }
 };
 
+// How long a change of the privacy statistics waits before it is written: a
+// busy page reports many events a second (air/OS's PrivacyStatsService).
+constexpr unsigned kStatisticsSaveDelay = 30;
+
 int32_t LevelValue(const std::string& level)
 {
     return level == "off" ? 0 : level == "aggressive" ? 2 : 1;
@@ -267,6 +271,11 @@ int64_t LinkListsUpdated(const std::filesystem::path& directory)
 
 Protections* gProtections = nullptr;
 
+int64_t Now()
+{
+    return static_cast<int64_t>(time(nullptr));
+}
+
 bool BlockerSwitchedOff()
 {
     // SUMMIT_CONTENT_BLOCKER=0: none at all, for comparisons.
@@ -275,6 +284,12 @@ bool BlockerSwitchedOff()
 }
 
 } // namespace
+
+summit::ContentBlockerPlatform::Download DownloadBlockList(const std::string& url, const std::string& etag, const std::string& lastModified,
+    bool plainHTTP, const std::atomic<bool>& stopping, std::string& error)
+{
+    return PlatformLinux::FetchList(url, etag, lastModified, plainHTTP, stopping, error);
+}
 
 Protections::Protections(Browser& browser)
     : fBrowser(browser)
@@ -288,6 +303,7 @@ Protections::~Protections()
     gProtections = nullptr;
     if (fLinkListSource)
         g_source_remove(fLinkListSource);
+    saveStatistics();
     if (fStarted) {
         webkit_summit_content_blocker_set_event_handler(nullptr, nullptr);
         summit::ContentBlockerService::Shared().Stop();
@@ -488,8 +504,8 @@ void Protections::embedsMessage(WebKitUserContentManager* manager, JSCValue* val
     answer(on ? "on" : "off");
 }
 
-void Protections::protectionEvent(guint64 page, const char* kind, const char* url, const char* list, const char*, const char* cname,
-    const char*, gpointer data)
+void Protections::protectionEvent(guint64 page, const char* kind, const char* url, const char* list, const char* type, const char* cname,
+    const char* pageURL, gpointer data)
 {
     // What the blocker did on a page (#319): the tab's shield counts it.
     auto* self = static_cast<Protections*>(data);
@@ -500,6 +516,30 @@ void Protections::protectionEvent(guint64 page, const char* kind, const char* ur
             if (!tab->fView || self->fBrowser.extensions().pageIdentifier(tab->fView) != page)
                 continue;
             g_debug("Summit: %s %s (%s) on tab %" G_GUINT64_FORMAT, kind, url ? url : "", list ? list : "", tab->fId);
+            // The Privacy Report counts normal windows' pages only, as
+            // air/OS's RecordForStatistics (ProtectionEvents.cpp).
+            if (!tab->isPrivate()) {
+                const std::string event = kind;
+                const std::string address = url ? url : "", listName = list ? list : "", alias = cname ? cname : "";
+                if (event == "blocked" || event == "redirected" || event == "cloaked") {
+                    // An alias of a tracker's host (#341) counts as that
+                    // tracker, under its own name.
+                    const bool cloaked = event == "cloaked";
+                    const auto why = summit::ContentBlockerService::Shared().WhyBlocked(address, listName);
+                    // Cookie notices and annoyances are neither trackers nor ads.
+                    if (cloaked || (why.category != blocker::Category::CookieNotices && why.category != blocker::Category::Annoyances)) {
+                        self->fStats.RecordBlocked(Now(), cloaked && !alias.empty() ? alias : address, pageURL ? pageURL : "",
+                            cloaked || why.tracker, type ? type : "");
+                        self->statisticsChanged();
+                    }
+                } else if (event == "cookies") {
+                    self->fStats.RecordCookiesRefused(Now());
+                    self->statisticsChanged();
+                } else if (event == "https") {
+                    self->fStats.RecordHttpsUpgrade(Now());
+                    self->statisticsChanged();
+                }
+            }
             if (tab->fProtections.Add(kind, url ? url : "", list ? list : "", cname ? cname : "") && window->delegate())
                 window->delegate()->tabChanged(*tab, ProtectionsChanged);
             return;
@@ -514,6 +554,13 @@ bool Protections::blockerAvailable() const
 
 void Protections::start(const std::filesystem::path& directory)
 {
+    // The privacy statistics (#342): a damaged file is not worth keeping.
+    fStatsPath = directory.parent_path() / "privacy-stats.json";
+    if (std::string error; !fStats.Load(fStatsPath, error))
+        g_message("Summit: privacy statistics not read (%s): starting afresh", error.c_str());
+    if (fStats.Prune(Now()))
+        statisticsChanged();
+
     // Link tracking protection's lists: the copies fetched earlier now, an
     // update a few minutes after the start when they are a week old.
     fLinkListDirectory = directory.parent_path() / "link-privacy";
@@ -620,6 +667,70 @@ std::optional<std::string> Protections::filterNavigation(const std::string& url,
     if (!changed)
         return std::nullopt;
     return current;
+}
+
+void Protections::statisticsChanged()
+{
+    fStatsDirty = true;
+    if (fStatsSave || fStatsPath.empty())
+        return;
+    fStatsSave = g_timeout_add_seconds_once(kStatisticsSaveDelay, [](gpointer data) {
+        auto* self = static_cast<Protections*>(data);
+        self->fStatsSave = 0;
+        self->saveStatistics();
+    }, this);
+}
+
+void Protections::saveStatistics()
+{
+    if (fStatsSave) {
+        g_source_remove(fStatsSave);
+        fStatsSave = 0;
+    }
+    if (!fStatsDirty || fStatsPath.empty())
+        return;
+    fStats.Prune(Now());
+    std::string error;
+    if (fStats.Save(fStatsPath, error))
+        fStatsDirty = false;
+    else
+        g_warning("Summit: could not save the privacy statistics: %s", error.c_str());
+}
+
+void Protections::recordParametersStripped()
+{
+    fStats.RecordParametersStripped(Now());
+    statisticsChanged();
+}
+
+void Protections::recordDangerousBlocked()
+{
+    fStats.RecordDangerousBlocked(Now());
+    statisticsChanged();
+}
+
+void Protections::forgetStatisticsSince(int64_t since)
+{
+    // At once: the counts say which sites were visited.
+    if (since > 0 ? fStats.ForgetSince(since) : fStats.ForgetAll()) {
+        fStatsDirty = true;
+        saveStatistics();
+    }
+}
+
+void Protections::forgetStatisticsSite(const std::string& site)
+{
+    if (fStats.ForgetSite(site)) {
+        fStatsDirty = true;
+        saveStatistics();
+    }
+}
+
+std::string Protections::privacyReportPage()
+{
+    fStats.Prune(Now());
+    // No favicons, and no start page card to hide or show (no token).
+    return summit::RenderPrivacyReportPage(fStats.MakeReport(Now(), 20), Now(), nullptr, { }, false);
 }
 
 std::string Protections::cleanForSharing(const std::string& url) const

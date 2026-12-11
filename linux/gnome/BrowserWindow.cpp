@@ -169,6 +169,7 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate)
     section = g_menu_new();
     g_menu_append(section, "Downloads", "win.downloads");
     g_menu_append(section, "Extensions", "win.extensions");
+    g_menu_append(section, "Privacy Report", "win.privacy-report");
     g_menu_append(section, "Clear History and Website Data…", "app.clear-data");
     g_menu_append(section, "Web Inspector", "win.inspector");
     g_menu_append_section(menu, nullptr, G_MENU_MODEL(section));
@@ -690,6 +691,10 @@ void BrowserWindow::installActions()
             }
         } },
         { "downloads", [](BrowserWindow* self, GVariant*) { self->showDownloads(); } },
+        { "privacy-report", [](BrowserWindow* self, GVariant*) {
+            // What the protections did in the last 30 days (#342, #483).
+            self->fModel->newTab(summit::desktop::Browser::kPrivacyReportURL, true, self->selectedTab());
+        } },
         { "fullscreen", [](BrowserWindow* self, GVariant*) {
             if (gtk_window_is_fullscreen(GTK_WINDOW(self->fWindow)))
                 gtk_window_unfullscreen(GTK_WINDOW(self->fWindow));

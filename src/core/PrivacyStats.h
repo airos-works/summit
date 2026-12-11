@@ -161,7 +161,8 @@ struct PrivacyPageLink {
 };
 std::optional<PrivacyPageLink> ParsePrivacyPageLink(std::string_view url);
 // icons gives the sites' favicons (may be empty). shownOnStartPage chooses
-// the link at the end (hide from or show on the start page).
+// the link at the end (hide from or show on the start page); an empty token
+// leaves it out.
 std::string RenderPrivacyReportPage(const PrivacyStats::Report&, int64_t now, const IconSource& icons,
     const std::string& token, bool shownOnStartPage);
 // The start page's card: "In the last 30 days Summit blocked N trackers and M

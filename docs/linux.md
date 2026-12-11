@@ -161,6 +161,19 @@ copies until then), Global Privacy Control and hardened mode.
   and TikTok players and posts are stopped and replaced by air/OS's
   placeholder (`kEmbedsScript`, in a script world of Summit's own), with Load
   and Always for this site; Preferences › Privacy has the switch.
+- **Fraudulent and malicious website warnings** (#483, Safe Browsing): air/OS's
+  lists and warning, checked on this computer; see safe-browsing.md › Linux.
+- **Privacy Report** (#342, #483; the main menu on GNOME, Tools on KDE): the
+  page `summit:privacy-report` (core/PrivacyStats' page, as air/OS's) with
+  what the protections of normal windows did in the last 30 days: trackers
+  and ads blocked (cloaked trackers under their own name), the data saved,
+  tracking parameters removed, pages upgraded to HTTPS, dangerous pages,
+  frames and downloads stopped, the trackers seen on the most sites and the
+  sites with the most trackers. The counts are kept by site name in
+  `~/.local/share/summit/privacy-stats.json`, written half a minute after a
+  change and at quit. Clear History removes the days of its range (and all of
+  them when history is cleared on quit), Forget This Site the site's rows.
+  `summit:` is a local scheme: web pages can neither link to nor load it.
 
 ## Downloads
 

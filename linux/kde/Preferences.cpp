@@ -19,6 +19,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
+#include <QTimer>
 #include <QTreeWidget>
 #include <QVBoxLayout>
 
@@ -108,6 +109,31 @@ QWidget* protectionPreferences(QWidget* parent)
         Browser::shared().saveSoon();
     });
     form->addRow(gpc);
+    // Safe Browsing (#150, #483): the switch, the lists' state, Update Now.
+    auto* safe = new QCheckBox(QStringLiteral("Warn about fraudulent and malicious websites"), group);
+    safe->setToolTip(QStringLiteral("Checked against block lists kept on this computer: the pages you visit are not sent anywhere."));
+    safe->setChecked(browser.safeBrowsing().enabled());
+    QObject::connect(safe, &QCheckBox::toggled, group, [](bool on) { Browser::shared().safeBrowsing().setEnabled(on); });
+    form->addRow(safe);
+    auto* lists = new QWidget(group);
+    auto* listsLayout = new QHBoxLayout(lists);
+    listsLayout->setContentsMargins(0, 0, 0, 0);
+    auto* listsState = new QLabel(lists);
+    listsState->setWordWrap(true);
+    auto* update = new QPushButton(QStringLiteral("Update Now"), lists);
+    QObject::connect(update, &QPushButton::clicked, lists, [] { Browser::shared().safeBrowsing().updateNow(); });
+    listsLayout->addWidget(listsState, 1);
+    listsLayout->addWidget(update);
+    auto refresh = [listsState, update] {
+        const auto status = Browser::shared().safeBrowsing().status();
+        listsState->setText(qt(summit::desktop::SafeBrowsing::describe(status)));
+        update->setEnabled(!status.updating);
+    };
+    refresh();
+    auto* timer = new QTimer(lists);
+    QObject::connect(timer, &QTimer::timeout, lists, refresh);
+    timer->start(2000);
+    form->addRow(lists);
     auto* clear = new QPushButton(QStringLiteral("Clear History and Website Data…"), group);
     QObject::connect(clear, &QPushButton::clicked, group, [group] { showClearDataDialog(group->window()); });
     form->addRow(clear);

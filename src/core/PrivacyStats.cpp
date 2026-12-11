@@ -562,9 +562,12 @@ std::string RenderPrivacyReportPage(const PrivacyStats::Report& report, int64_t 
     }
     page += "<p class=\"note\">Summit keeps these counts only in this profile, by site name (never page addresses), and not "
         "for private windows. Clear History removes them for the time range you choose. Trackers and ads are told apart by "
-        "the filter list that blocked them; the data saved is estimated from typical sizes of what was blocked. <a href=\""
-        + PageLink(shownOnStartPage ? "hide" : "show", token) + "\">"
-        + (shownOnStartPage ? "Hide from the start page" : "Show on the start page") + "</a></p>\n";
+        "the filter list that blocked them; the data saved is estimated from typical sizes of what was blocked.";
+    // Without a token (Linux: no start page card), no link to hide or show it.
+    if (!token.empty())
+        page += " <a href=\"" + PageLink(shownOnStartPage ? "hide" : "show", token) + "\">"
+            + (shownOnStartPage ? "Hide from the start page" : "Show on the start page") + "</a>";
+    page += "</p>\n";
     page += "</main>\n</html>\n";
     return WithPagePolicy(std::move(page));
 }

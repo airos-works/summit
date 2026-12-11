@@ -16,6 +16,7 @@
 #include "common/Extensions.h"
 #include "common/Passwords.h"
 #include "common/Protections.h"
+#include "common/SafeBrowsing.h"
 #include "core/PageProtections.h"
 #include "core/Profile.h"
 
@@ -143,6 +144,9 @@ private:
     bool fStoreOfferShown = false;
     std::string fStoreOfferDismissed;
     summit::PageProtections fProtections;
+    // Safe Browsing's warning shown in the tab (#483): the listed address
+    // and the token its Go Back and Visit links carry.
+    std::string fSafetyURL, fSafetyToken;
 };
 
 // A request a page made that needs the user's answer.
@@ -363,6 +367,10 @@ public:
     Protections& protections() { return *fProtections; }
     // Saved passwords of web forms (#487).
     Passwords& passwords() { return *fPasswords; }
+    // Fraudulent and malicious website warnings (#150, #483).
+    SafeBrowsing& safeBrowsing() { return *fSafeBrowsing; }
+    // The Privacy Report's page (#342, #483).
+    static constexpr const char* kPrivacyReportURL = "summit:privacy-report";
 
     // Preferences › Privacy › Clear History and Website Data (#483): what was
     // recorded since (seconds since the epoch; 0: everything) in the normal
@@ -487,6 +495,11 @@ private:
     void removeTab(Window&, Tab&);
     void enforceBudget(Tab& keep);
     void showLoadError(Tab&, const char* uri, GError*);
+    // Safe Browsing (#483): whether a navigation of the tab's page (its main
+    // frame or a frame) to url is stopped as dangerous; a page's shows the
+    // warning. A link of the warning (summit-safety:).
+    bool stopDangerousNavigation(Tab&, const char* url, bool mainFrame);
+    void safetyLink(Tab&, const std::string& link);
     void handlePermission(Tab&, WebKitPermissionRequest*);
     void updateIcon(Tab&);
     void changed(Tab&, unsigned changes);
@@ -541,6 +554,7 @@ private:
     std::unique_ptr<Downloads> fDownloads;
     std::unique_ptr<Protections> fProtections;
     std::unique_ptr<Passwords> fPasswords;
+    std::unique_ptr<SafeBrowsing> fSafeBrowsing;
     WebKitWebsitePolicies* websitePolicies();
 };
 
