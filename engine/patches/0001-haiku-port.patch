@@ -117361,10 +117361,10 @@ index 0000000000000000000000000000000000000000..d625abe118f86f78fcf71cd8cc714e8b
 +#endif // PLATFORM(HAIKU) && USE(SUMMIT)
 diff --git a/Source/WebCore/platform/network/curl/CurlNetworkSettingsHaiku.cpp b/Source/WebCore/platform/network/curl/CurlNetworkSettingsHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..1900fabe44fdb58216ef767e5ea153b0409dcf32
+index 0000000000000000000000000000000000000000..e57dce40b24ac02daddcfd43de626ed74cad4eab
 --- /dev/null
 +++ b/Source/WebCore/platform/network/curl/CurlNetworkSettingsHaiku.cpp
-@@ -0,0 +1,888 @@
+@@ -0,0 +1,895 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#include "config.h"
@@ -118151,6 +118151,13 @@ index 0000000000000000000000000000000000000000..1900fabe44fdb58216ef767e5ea153b0
 +    return processDefault();
 +}
 +
++String CurlNetworkSettingsHaiku::proxyForPlainRequestHaiku(const URL& url) const
++{
++    if (m_proxyMode == ProxyMode::None)
++        return emptyString();
++    return proxyFor(url);
++}
++
 +ResourceError CurlNetworkSettingsHaiku::secureDNSUnavailableError(const URL& url, const String& detail)
 +{
 +    return ResourceError("SummitSecureDNS"_s, CURLE_COULDNT_RESOLVE_HOST, url,
@@ -118255,10 +118262,10 @@ index 0000000000000000000000000000000000000000..1900fabe44fdb58216ef767e5ea153b0
 +#endif // PLATFORM(HAIKU) && USE(SUMMIT)
 diff --git a/Source/WebCore/platform/network/curl/CurlNetworkSettingsHaiku.h b/Source/WebCore/platform/network/curl/CurlNetworkSettingsHaiku.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..b568d3bb1df6f9311388bf29e22782d166a782aa
+index 0000000000000000000000000000000000000000..b568a4101bf364f3e43718534063482f3e6dc4c0
 --- /dev/null
 +++ b/Source/WebCore/platform/network/curl/CurlNetworkSettingsHaiku.h
-@@ -0,0 +1,230 @@
+@@ -0,0 +1,234 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#pragma once
@@ -118412,6 +118419,10 @@ index 0000000000000000000000000000000000000000..b568d3bb1df6f9311388bf29e22782d1
 +    // processes. Null: libcurl's defaults.
 +    WEBCORE_EXPORT static void setProcessDefaultHaiku(RefPtr<CurlNetworkSettingsHaiku>&&);
 +    WEBCORE_EXPORT static RefPtr<CurlNetworkSettingsHaiku> processDefaultHaiku();
++    // The proxy a request to url takes, as libcurl's CURLOPT_PROXY ("" =
++    // direct), a PAC script's answer included (it may wait for the script):
++    // for the browser's own requests, which have no PAC engine (#473).
++    WEBCORE_EXPORT String proxyForPlainRequestHaiku(const URL&) const;
 +
 +    // Every session's settings were replaced: requests started from now on
 +    // see the new ones.
@@ -166013,10 +166024,10 @@ index 0000000000000000000000000000000000000000..574ed16658f0c14b1aa2e63208e990b8
 +#define WEBKIT_ENGINE_VERSION_HAIKU "@WebKit_HAIKU_MAJOR_VERSION@.@WebKit_HAIKU_MINOR_VERSION@.@WebKit_HAIKU_TINY_VERSION@"
 diff --git a/Source/WebKit/UIProcess/API/haiku/WebKitContext.cpp b/Source/WebKit/UIProcess/API/haiku/WebKitContext.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..bc61674fbab414210304aa0008179842b2aac09f
+index 0000000000000000000000000000000000000000..617bbe8921a3f479b5a02468f50d974832ddeab3
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/API/haiku/WebKitContext.cpp
-@@ -0,0 +1,2070 @@
+@@ -0,0 +1,2080 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#include "config.h"
@@ -166045,6 +166056,7 @@ index 0000000000000000000000000000000000000000..bc61674fbab414210304aa0008179842
 +#include "WebsiteDataStore.h"
 +#include "WebsiteDataType.h"
 +#include <Application.h>
++#include <WebCore/CurlNetworkSettingsHaiku.h>
 +#include <WebCore/RegistrableDomain.h>
 +#include <wtf/HashSet.h>
 +#include <wtf/JSONValues.h>
@@ -167819,6 +167831,15 @@ index 0000000000000000000000000000000000000000..bc61674fbab414210304aa0008179842
 +}
 +#endif
 +
++bool BWebKitContext::ProfileProxyForURL(const char* url, std::string& proxy)
++{
++    RefPtr settings = WebCore::CurlNetworkSettingsHaiku::processDefaultHaiku();
++    if (!settings || !url)
++        return false;
++    proxy = makeUTF8CString(settings->proxyForPlainRequestHaiku(URL { String::fromUTF8(url) })).legacyCStringPointer();
++    return true;
++}
++
 +void BWebKitContext::SetExtensionPrivacyDefaults(const std::string& json)
 +{
 +#if ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
@@ -168089,10 +168110,10 @@ index 0000000000000000000000000000000000000000..bc61674fbab414210304aa0008179842
 +}
 diff --git a/Source/WebKit/UIProcess/API/haiku/WebKitContext.h b/Source/WebKit/UIProcess/API/haiku/WebKitContext.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..8ca4ef6603003aeb420f2f5a109fb9a9717a718e
+index 0000000000000000000000000000000000000000..2d3e0a4128146f22778df2c807f1f0eaddab09e8
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/API/haiku/WebKitContext.h
-@@ -0,0 +1,1144 @@
+@@ -0,0 +1,1151 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#pragma once
@@ -169204,6 +169225,13 @@ index 0000000000000000000000000000000000000000..8ca4ef6603003aeb420f2f5a109fb9a9
 +    // which the host applies without changing the user's own. An extension
 +    // that unloads gives the user's value back. Without a handler extensions
 +    // cannot change them. Any thread.
++    // The proxy the profile's session gives a request to url, as libcurl's
++    // CURLOPT_PROXY takes it ("" = direct): its proxy auto-configuration
++    // script's answer when it has one (an extension's or the user's), so
++    // that the application's own requests (updates, lists, feeds) follow it
++    // too (Summit #473). False while no settings were given. It may wait for
++    // the script to load (at most 20 s): call it off the application thread.
++    static bool ProfileProxyForURL(const char* url, std::string& proxy);
 +    static void SetExtensionPrivacyDefaults(const std::string& json);
 +    static void SetExtensionPrivacyHandler(std::function<void(const std::string& regularJSON, const std::string& privateJSON)> handler);
 +    void NotificationClicked(uint64 identifier);
