@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<title>Clipboard check</title>
+<!-- Copy and paste through the UI process (summit#453): rich text, a link and
+     an image to copy; a paste target that shows what arrived (types, files,
+     HTML); navigator.clipboard read and write with a click and without one
+     (window.readWithoutGesture() from the MCP evaluate tool). Results go to
+     #log and window.clipboardLog. -->
+<style>
+  body { font: 14px sans-serif; margin: 16px; }
+  #source { border: 1px solid #999; padding: 8px; }
+  #target { border: 2px dashed #36c; min-height: 80px; padding: 8px; margin-top: 8px; }
+  button { margin: 4px 4px 4px 0; }
+  pre { background: #f4f4f4; padding: 8px; white-space: pre-wrap; max-height: 320px; overflow: auto; }
+</style>
+<div id="source">
+  <p id="rich"><b>Bold summit</b>, <i>italic ridge</i> and <span style="color: #c00">red text</span>.</p>
+  <p><a id="link" href="https://summitbrowser.works/clipboard-check">Summit clipboard link</a></p>
+  <p><canvas id="canvas" width="64" height="48"></canvas> <img id="image" alt="test image"></p>
+</div>
+<div id="target" contenteditable="true"></div>
+<button id="readText">readText()</button>
+<button id="read">read()</button>
+<button id="writeText">writeText()</button>
+<button id="writeImage">write(image)</button>
+<button id="clear">clear log</button>
+<pre id="log"></pre>
+<script>
+const logElement = document.getElementById("log");
+window.clipboardLog = [];
+function log(line) {
+    window.clipboardLog.push(line);
+    logElement.textContent += line + "\n";
+}
+
+const canvas = document.getElementById("canvas");
+const context = canvas.getContext("2d");
+context.fillStyle = "#2a7"; context.fillRect(0, 0, 64, 48);
+context.fillStyle = "#fff"; context.fillRect(16, 12, 32, 24);
+document.getElementById("image").src = canvas.toDataURL("image/png");
+
+document.getElementById("target").addEventListener("paste", event => {
+    const data = event.clipboardData;
+    log("paste: types=" + JSON.stringify(Array.from(data.types)) + " files=" + JSON.stringify(Array.from(data.files).map(file => file.name + ":" + file.type + ":" + file.size)));
+    for (const type of data.types) {
+        if (type !== "Files")
+            log("  " + type + ": " + JSON.stringify(data.getData(type).slice(0, 200)));
+    }
+    setTimeout(() => log("target HTML: " + JSON.stringify(document.getElementById("target").innerHTML.slice(0, 300))), 0);
+});
+
+async function readItems(label) {
+    try {
+        const items = await navigator.clipboard.read();
+        for (const item of items) {
+            log(label + " item types=" + JSON.stringify(item.types));
+            for (const type of item.types) {
+                const blob = await item.getType(type);
+                const text = type.startsWith("text/") ? JSON.stringify((await blob.text()).slice(0, 200)) : blob.size + " bytes";
+                log("  " + type + ": " + text);
+            }
+        }
+        log(label + " done");
+    } catch (error) {
+        log(label + " failed: " + error.name);
+    }
+}
+
+document.getElementById("readText").onclick = async () => {
+    try {
+        log("readText: " + JSON.stringify((await navigator.clipboard.readText()).slice(0, 200)));
+    } catch (error) {
+        log("readText failed: " + error.name);
+    }
+};
+document.getElementById("read").onclick = () => readItems("read");
+document.getElementById("writeText").onclick = async () => {
+    try {
+        await navigator.clipboard.writeText("written by navigator.clipboard " + new Date().toISOString());
+        log("writeText ok");
+    } catch (error) {
+        log("writeText failed: " + error.name);
+    }
+};
+document.getElementById("writeImage").onclick = async () => {
+    try {
+        const blob = await new Promise(resolve => canvas.toBlob(resolve, "image/png"));
+        await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
+        log("write(image) ok");
+    } catch (error) {
+        log("write(image) failed: " + error.name);
+    }
+};
+document.getElementById("clear").onclick = () => { logElement.textContent = ""; window.clipboardLog = []; };
+
+// No user gesture: both must fail with NotAllowedError.
+window.readWithoutGesture = async () => {
+    try {
+        const text = await navigator.clipboard.readText();
+        log("no-gesture readText got " + JSON.stringify(text.slice(0, 80)));
+    } catch (error) {
+        log("no-gesture readText failed: " + error.name);
+    }
+    try {
+        await navigator.clipboard.writeText("no gesture");
+        log("no-gesture writeText ok");
+    } catch (error) {
+        log("no-gesture writeText failed: " + error.name);
+    }
+    return window.clipboardLog.slice(-2);
+};
+</script>
