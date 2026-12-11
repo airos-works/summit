@@ -426,6 +426,37 @@ settings they wait); they went straight out before (#473, found with the
 proxy-leak probes, `tests/privacy-proxy`). Linux and Android: not
 supported (the network process there has no PAC evaluator).
 
+### HTTPS, HSTS and the address field (#343, #407, #415, #434, air/OS)
+
+- **HTTPS-First** (#160, `docs/web-apis.md`) tries `http://` addresses over
+  https first. **Always use HTTPS** in Preferences › Privacy (HTTPS-Only,
+  #343; always on in Tor windows) goes further: a failed upgrade stops at
+  "This site doesn't offer a secure connection" with **Go Back** and
+  **Continue to http Site** (that host, for the session). Local addresses
+  are exempt. The shield panel says whether the page came over HTTPS and
+  offers **Only HTTPS** for the site; turning it back on ends an earlier
+  Continue choice.
+- **HSTS** (#407): Chromium's preload list ships as a resource, and
+  `Strict-Transport-Security` is honoured over trusted https from the
+  top-level site only. Stores are per session (the profile and containers
+  on disk, private and Tor windows in memory) and cleared with cookies. An
+  HSTS host is upgraded inside the engine (`ws:` to `wss:` too) and its
+  certificate errors cannot be bypassed.
+- **Not secure** (#415): http pages are marked **Not secure** in the address
+  field; forms that submit over http and downloads over http warn first,
+  and passwords are neither saved nor filled on http.
+- **The address field** (#434) hides user-info (`user@` in an address),
+  emphasises the registrable site, keeps it in view however long the
+  address, and shows a page-started navigation's address only once it
+  commits.
+
+### Pings and preloading (#416)
+
+`<a ping>` is off. One switch, **Preload pages and connect to sites ahead of
+time** (Preferences › Privacy), covers prefetch, preconnect, DNS prefetch,
+speculation rules and the address bar's preconnect; it is off in private
+windows and with aggressive blocking.
+
 ### Captive portals (#343, air/OS)
 
 When a page in a normal window cannot be reached (refused, reset, timed
@@ -554,10 +585,12 @@ From the privacy audit of 5 December 2026 (#406).
   sites on a list). Pages on the local network or this computer, `file:`
   and Summit's own pages reach local addresses as before; so do extension
   pages, which do not have the check. A public page that is not a secure
-  context (http) cannot reach them at all. Not covered yet: WebSocket and
-  WebTransport (they do not go through the resource loader), and the check
-  is made when the response arrives, so the request itself has been sent.
-  `SUMMIT_LOCAL_NETWORK_ACCESS=0` turns it off.
+  context (http) cannot reach them at all. On air/OS the request is stopped
+  before anything is sent once the connection's address turns out to be
+  local, asked about, and sent again if allowed; WebSockets ask before the
+  handshake, and WebTransport asks for local address literals and drops
+  local addresses that a name resolves to. `SUMMIT_LOCAL_NETWORK_ACCESS=0`
+  turns it off.
 - **Older cached files on local HTTP dashboards.** An earlier Summit may have
   cached a script without recording the address space of the server that sent
   it. Home Assistant can then connect and show its page title while the

@@ -179,5 +179,10 @@ Checked on the X399 on 2 October 2026:
   paused. Each opens a menu: **Pause**/**Resume**, **Stop** (**Stop Sharing**)
   for that one only, and for the camera and microphone **Always Ask on This
   Site** (forgets the site's remembered answer; not in private windows).
-- Not done: a Deskbar indicator for what is in use while the window is
-  hidden (air/OS has no tray API for it yet).
+- A Deskbar indicator (air/OS, #439) shows what is in use while the window
+  is hidden: a replicant from Summit's own executable with a red glyph per
+  kind in use (grey when all is paused), a tool tip such as "Summit is using
+  your screen in 2 tabs", and a menu of the capturing tabs: picking one
+  brings its window and tab forward, **Stop** ends that tab's capture. It
+  appears at the first capture and goes when the last ends or Summit quits;
+  after a crash it removes itself.
