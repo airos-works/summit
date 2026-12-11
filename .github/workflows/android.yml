@@ -14,7 +14,7 @@
 # the key never reaches the build machine, nor code the build runs (#482).
 # Actions are pinned by commit.
 #
-# Nightly, or by hand. The runner is the build server at 192.168.1.97 (56 cores),
+# Nightly, or by hand. The runner is the build server airos-summit (56 threads),
 # not the machine air/OS's builds use, so the two never compete for memory.
 #
 # A build of main is published (tools/android/ci-publish.sh) to the rolling

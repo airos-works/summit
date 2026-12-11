@@ -283,7 +283,7 @@ tools/linux/run.sh tools/linux/package.sh x86_64         # .deb and .rpm into $S
 
 or all of it with `tools/linux/ci-build.sh OUT_DIR [x86_64] [arm64]`, which CI
 runs (`.github/workflows/linux.yml`, on every push to main, on the build server
-at 192.168.1.97; it publishes the `latest-linux` release).
+at airos-summit.local; it publishes the `latest-linux` release).
 
 - Libraries whose versions or sonames differ between the distributions are
   built from source (`tools/linux/build-deps.sh`): ICU 78 and libzip ship in
@@ -330,7 +330,7 @@ at 192.168.1.97; it publishes the `latest-linux` release).
   (`/data2/airos/locks/webkit-build.lock`, which air/OS's CI takes too) from
   configuring to installing, however small, and use 16 jobs unless
   `SUMMIT_LINUX_JOBS` says otherwise. `SUMMIT_LINUX_MEMORY` (for example
-  `24g`; CI uses `40g` with 24 jobs) limits the build container's memory
+  `24g`; CI uses `56g` with 32 jobs) limits the build container's memory
   without swap, so a build that outgrows the shared server is killed inside
   its container instead of pushing the server into swap.
 - The container image's tag is in `tools/linux/env.sh` (`SUMMIT_LINUX_IMAGE`):

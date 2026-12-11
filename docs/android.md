@@ -120,7 +120,7 @@ checkout: the engine tree (`tools/prepare-webkit.py`, unless
 with `SUMMIT_ANDROID_PGO_PROFILE`), staging, and the debug and unsigned release
 APKs into OUT_DIR with `build-info.txt`. `.github/workflows/android.yml` runs it
 by hand (workflow_dispatch) on the self-hosted runner labelled `airos-android`
-(`airos-summit-summit`, on the build server at 192.168.1.97, as the
+(`airos-summit-summit`, on the build server airos-summit.local, as the
 `ghrunner` user; until 1 Dec 2026 `airos-build-summit` on the main server,
 which ran short of memory): the SDK from `SUMMIT_ANDROID_SDK_DIR`
 (`/data2/android`, group `airos`) and a build root of its own

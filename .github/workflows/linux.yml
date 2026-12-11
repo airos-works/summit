@@ -4,7 +4,7 @@
 # publishes them on main to the rolling "latest-linux" release with links in
 # the README (tools/linux/ci-publish.sh).
 #
-# Runs on the Summit build server (192.168.1.97, runner label airos-summit),
+# Runs on the Summit build server (airos-summit.local, runner label airos-summit),
 # which builds everything in Docker (tools/linux/Dockerfile; the runner's user
 # must be in the docker group) under SUMMIT_LINUX_ROOT, CI's own tree. The
 # first run builds the container, the libraries and both engines (hours); later
@@ -30,8 +30,8 @@ concurrency:
 
 env:
   SUMMIT_LINUX_ROOT: /data3/airos/summit-linux-ci
-  SUMMIT_LINUX_JOBS: '24'
-  SUMMIT_LINUX_MEMORY: '40g'
+  SUMMIT_LINUX_JOBS: '32'
+  SUMMIT_LINUX_MEMORY: '56g'
 
 jobs:
   packages:
