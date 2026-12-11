@@ -2338,6 +2338,7 @@ private:
         auto json = nlohmann::json::parse(summit::tor::EngineSettingsJSON(port ? port : 9, fTorSecret, fTorGenerations));
         // The preload list only: what a Tor window learns stays in memory (#407).
         if (const auto preload = HSTSPreloadFile(); !preload.empty()) json["hsts"] = {{"preload", preload}};
+        if (const auto logs = CTLogListFile(); !logs.empty()) json["ct"] = {{"logs", logs}};
         fTorContext->SetNetworkSettings(json.dump().c_str());
     }
     bool HasTorWindows() const
@@ -2685,6 +2686,8 @@ private:
         if (!privateSession)
             hsts["store"] = (fProfile / (container ? "hsts-container-" + std::to_string(container) + ".txt" : std::string("hsts.txt"))).string();
         json["hsts"] = hsts;
+        // Certificate Transparency's log list (#408).
+        if (const auto logs = CTLogListFile(); !logs.empty()) json["ct"] = {{"logs", logs}};
         // The network lock (#419).
         if (!fNetworkPaused.empty()) json["paused"] = fNetworkPaused;
         context.SetNetworkSettings(json.dump().c_str());
@@ -2698,24 +2701,38 @@ private:
         const bool hardened = fShared->Read([](const summit::Profile& profile) { return profile.hardenedEverywhere; });
         if (&context != fTorContext.get()) context.SetSitePermission("hardened", "*", hardened ? 1 : -1);
     }
-    // The HSTS preload list (#407), from the application's resources to a
-    // file the network process reads; written again only when it changed.
+    // The HSTS preload list (#407) and Certificate Transparency's log list
+    // (#408), from the application's resources to files the network process
+    // reads; written again only when they changed.
     std::string HSTSPreloadFile()
     {
-        if (fHSTSPreloadChecked) return fHSTSPreload;
+        if (!fHSTSPreloadChecked) fHSTSPreload = ResourceFile("hsts-preload", "hsts-preload.bin");
         fHSTSPreloadChecked = true;
+        return fHSTSPreload;
+    }
+    std::string CTLogListFile()
+    {
+        // SUMMIT_CT_LOG_LIST (a testing switch): another list, such as one
+        // tools/ct-log-list.py made without an operator or with an old date.
+        if (const char* test = std::getenv("SUMMIT_CT_LOG_LIST"); test && *test && !fCTLogListChecked) fCTLogList = test;
+        if (!fCTLogListChecked && fCTLogList.empty()) fCTLogList = ResourceFile("ct-logs", "ct-logs.cnf");
+        fCTLogListChecked = true;
+        return fCTLogList;
+    }
+    std::string ResourceFile(const char* resource, const char* fileName)
+    {
         app_info info;
         if (GetAppInfo(&info) != B_OK) return {};
         BFile executable(&info.ref, B_READ_ONLY);
         BResources resources(&executable);
         size_t size = 0;
-        const auto* data = static_cast<const char*>(resources.LoadResource('RAWT', "hsts-preload", &size));
+        const auto* data = static_cast<const char*>(resources.LoadResource('RAWT', resource, &size));
         if (!data || !size) return {};
-        const auto path = fProfile / "hsts-preload.bin";
+        const auto path = fProfile / fileName;
         std::string existing;
         if (std::ifstream in(path, std::ios::binary); in) existing.assign(std::istreambuf_iterator<char>(in), {});
         if (existing.size() != size || std::memcmp(existing.data(), data, size)) {
-            const auto temporary = fProfile / "hsts-preload.bin.new";
+            const auto temporary = fProfile / (std::string(fileName) + ".new");
             std::ofstream out(temporary, std::ios::binary | std::ios::trunc);
             if (!out.write(data, size)) return {};
             out.close();
@@ -2723,8 +2740,7 @@ private:
             std::filesystem::rename(temporary, path, error);
             if (error) return {};
         }
-        fHSTSPreload = path.string();
-        return fHSTSPreload;
+        return path.string();
     }
     // The network lock (#419): Proton VPN went down while the lock is on, so
     // every session but Tor's stops loading until it is back, or the user
@@ -3191,6 +3207,8 @@ private:
     std::optional<summit::network::ProxySettings> fExtensionProxy, fExtensionPrivateProxy;
     std::string fHSTSPreload;
     bool fHSTSPreloadChecked = false;
+    std::string fCTLogList;
+    bool fCTLogListChecked = false;
     std::string fNetworkPaused;
     bool fWatchingVpn = false, fNetworkLockWaived = false;
     std::string fExtensionProxyName;

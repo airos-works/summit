@@ -1,0 +1,92 @@
+#!/usr/bin/env python3
+"""Builds resources/ct/logs.cnf, the Certificate Transparency log list Summit
+ships (#408), from Chrome's log list (log_list.json, schema v3): Summit never
+fetches it at run time. .github/workflows/ct-log-list.yml runs this weekly and
+commits a changed list; a build more than 70 days past its list's date stops
+refusing certificates (as Chrome does) but keeps checking them.
+
+Format (read by the engine's CurlCertificateTransparencyHaiku): OpenSSL's CT
+log file (enabled_logs; per log a section with description and key, the
+base64 DER public key), which CTLOG_STORE_load_file reads, plus Summit's keys:
+summit_list_time (the list's log_list_timestamp, Unix seconds),
+summit_operators, and per log summit_operator (index), summit_state
+(qualified, usable, readonly or retired) and summit_state_time (when the log
+entered that state, Unix seconds). Pending and rejected logs are left out, as
+Chrome's policy does not count them.
+
+  tools/ct-log-list.py [path-or-url-of-log_list.json] [--out FILE]
+      [--without-operator NAME]... [--list-time ISO-8601]
+
+--without-operator and --list-time make test lists (a site with too few
+SCTs, a list too old to enforce); the shipped list never uses them.
+"""
+import argparse
+import base64
+import datetime
+import hashlib
+import json
+import re
+import urllib.request
+from pathlib import Path
+
+SOURCE = 'https://www.gstatic.com/ct/log_list/v3/log_list.json'
+OUT = Path(__file__).resolve().parent.parent / 'resources/ct/logs.cnf'
+STATES = ('qualified', 'usable', 'readonly', 'retired')
+
+
+def seconds(text: str) -> int:
+    return int(datetime.datetime.fromisoformat(text.replace('Z', '+00:00')).timestamp())
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument('source', nargs='?', default=SOURCE)
+    parser.add_argument('--out', type=Path, default=OUT)
+    parser.add_argument('--without-operator', action='append', default=[])
+    parser.add_argument('--list-time')
+    args = parser.parse_args()
+
+    if args.source.startswith('https://'):
+        with urllib.request.urlopen(args.source, timeout=60) as response:
+            data = json.load(response)
+    else:
+        data = json.loads(Path(args.source).read_text())
+    list_time = seconds(args.list_time or data['log_list_timestamp'])
+
+    operators = [op for op in data['operators'] if op['name'] not in args.without_operator]
+    lines = []
+    names = []
+    used_operators = 0
+    for index, operator in enumerate(operators):
+        used = False
+        for log in operator.get('logs', []) + operator.get('tiled_logs', []):
+            state = next((name for name in STATES if name in log.get('state', {})), None)
+            if not state:
+                continue
+            key = base64.b64decode(log['key'])
+            if base64.b64encode(hashlib.sha256(key).digest()).decode() != log['log_id']:
+                raise SystemExit(f"{log['description']}: log_id is not the key's SHA-256")
+            name = f'log{len(names)}'
+            names.append(name)
+            used = True
+            # OpenSSL's configuration syntax treats quotes, $, # and \\ specially.
+            description = re.sub(r'[^A-Za-z0-9 ._()-]', '', log['description']) or name
+            lines += ['', f'[{name}]', f'description = {description}', f"key = {log['key']}",
+                      f'summit_operator = {index}', f'summit_state = {state}',
+                      f"summit_state_time = {seconds(log['state'][state]['timestamp'])}"]
+        used_operators += used
+
+    stamp = datetime.datetime.fromtimestamp(list_time, datetime.timezone.utc).strftime('%Y-%m-%d %H:%M:%S UTC')
+    header = ['# Certificate Transparency logs (#408), made by tools/ct-log-list.py from',
+              f"# Chrome's log_list.json (version {data.get('version', '?')}, {stamp}). Do not edit.",
+              '# Operators: ' + ', '.join(f"{index} {re.sub(r'[^A-Za-z0-9 ._-]', '', op['name'])}"
+                                          for index, op in enumerate(operators)),
+              f'summit_list_time = {list_time}', f'summit_operators = {used_operators}',
+              'enabled_logs = ' + ','.join(names)]
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    args.out.write_text('\n'.join(header + lines) + '\n')
+    print(f'{args.out}: {len(names)} logs of {used_operators} operators, list of {stamp}')
+
+
+if __name__ == '__main__':
+    main()

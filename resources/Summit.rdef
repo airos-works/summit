@@ -107,3 +107,5 @@ resource(1401, "request-otr") #'RAWT' import "request-otr/request-otr.json";
 
 // HSTS preload list (#407; resources/hsts/README.md, tools/hsts-preload.py).
 resource(1301, "hsts-preload") #'RAWT' import "hsts/preload.bin";
+// Certificate Transparency log list (#408; resources/ct/README.md, tools/ct-log-list.py).
+resource(1302, "ct-logs") #'RAWT' import "ct/logs.cnf";
