@@ -137201,7 +137201,7 @@ index 61607bf0aa293c2022b790d813bb739f322ac9ec..bcc6bfe04e026642933ce9062b5e6481
  }
  
 diff --git a/Source/WebKit/NetworkProcess/NetworkProcess.h b/Source/WebKit/NetworkProcess/NetworkProcess.h
-index f1c84932a89d0a57fd0342516daffce7fda52e80..e19648410a788a9d2bf6c51e05b26ef31d29aa0c 100644
+index f1c84932a89d0a57fd0342516daffce7fda52e80..7663fcb134cd43c3118076971dc1c78b732e694c 100644
 --- a/Source/WebKit/NetworkProcess/NetworkProcess.h
 +++ b/Source/WebKit/NetworkProcess/NetworkProcess.h
 @@ -43,6 +43,9 @@
@@ -137244,7 +137244,7 @@ index f1c84932a89d0a57fd0342516daffce7fda52e80..e19648410a788a9d2bf6c51e05b26ef3
      void renameOriginInWebsiteData(PAL::SessionID, WebCore::SecurityOriginData&&, WebCore::SecurityOriginData&&, OptionSet<WebsiteDataType>, CompletionHandler<void()>&&);
      void websiteDataOriginDirectoryForTesting(PAL::SessionID, WebCore::ClientOrigin&&, OptionSet<WebsiteDataType>, CompletionHandler<void(const String&)>&&);
  
-@@ -542,6 +552,52 @@ public:
+@@ -542,6 +552,56 @@ public:
      void isEnhancedSecurityLink(const URL&, CompletionHandler<void(bool)>&&);
  #endif
  
@@ -137292,12 +137292,16 @@ index f1c84932a89d0a57fd0342516daffce7fda52e80..e19648410a788a9d2bf6c51e05b26ef3
 +    // kept for a session made after them.
 +    void setTorSettingsSoup(PAL::SessionID, String&& json);
 +    String torSettingsSoup(PAL::SessionID sessionID) const { return m_torSettingsSoup.get(sessionID); }
++    // A session's network settings (#484, SummitSecureDNSSoup), kept for a
++    // session made after them.
++    void setNetworkSettingsSoup(PAL::SessionID, String&& json);
++    String networkSettingsSoup(PAL::SessionID sessionID) const { return m_networkSettingsSoup.get(sessionID); }
 +#endif
 +
  private:
      NetworkProcess();
  
-@@ -783,6 +839,20 @@ private:
+@@ -783,6 +843,21 @@ private:
  #if HAVE(ENHANCED_SECURITY_LINKS)
      bool m_isEnhancedSecurityLinksEnabled { false };
  #endif
@@ -137314,26 +137318,30 @@ index f1c84932a89d0a57fd0342516daffce7fda52e80..e19648410a788a9d2bf6c51e05b26ef3
 +#endif
 +#if USE(SOUP) && USE(SUMMIT)
 +    HashMap<PAL::SessionID, String> m_torSettingsSoup;
++    HashMap<PAL::SessionID, String> m_networkSettingsSoup;
 +#endif
  
      struct DeleteWebsiteDataTask {
          std::optional<PAL::SessionID> sessionID;
 diff --git a/Source/WebKit/NetworkProcess/NetworkProcess.messages.in b/Source/WebKit/NetworkProcess/NetworkProcess.messages.in
-index 360345e72bdedb234728bd941755a879a09c82fe..e74baea521427f33a829ece12fdfd9776910c8c2 100644
+index 360345e72bdedb234728bd941755a879a09c82fe..f992f670a774809c23d2c0f41a3c70e1e640d08c 100644
 --- a/Source/WebKit/NetworkProcess/NetworkProcess.messages.in
 +++ b/Source/WebKit/NetworkProcess/NetworkProcess.messages.in
-@@ -45,6 +45,10 @@ messages -> NetworkProcess : AuxiliaryProcess WantsAsyncDispatchMessage {
+@@ -45,6 +45,13 @@ messages -> NetworkProcess : AuxiliaryProcess WantsAsyncDispatchMessage {
      PrefetchDNS(String hostname)
      SetPersistentCredentialStorageEnabled(PAL::SessionID sessionID, bool enabled)
  #endif
 +#if USE(SOUP) && USE(SUMMIT)
 +    // A Tor session (#357): NetworkSessionSoup::setTorSettingsSummit's JSON.
 +    SetTorSettingsSoup(PAL::SessionID sessionID, String json)
++    // A session's network settings (#484): core/NetworkSettings'
++    // EngineSettingsJSON; the profile's session's secure DNS.
++    SetNetworkSettingsSoup(PAL::SessionID sessionID, String json)
 +#endif
  
  #if USE(CURL)
      SetNetworkProxySettings(PAL::SessionID sessionID, WebCore::CurlProxySettings settings)
-@@ -59,6 +63,10 @@ messages -> NetworkProcess : AuxiliaryProcess WantsAsyncDispatchMessage {
+@@ -59,6 +66,10 @@ messages -> NetworkProcess : AuxiliaryProcess WantsAsyncDispatchMessage {
      FetchWebsiteData(PAL::SessionID sessionID, OptionSet<WebKit::WebsiteDataType> websiteDataTypes, OptionSet<WebKit::WebsiteDataFetchOption> fetchOptions) -> (struct WebKit::WebsiteData websiteData)
      DeleteWebsiteData(PAL::SessionID sessionID, OptionSet<WebKit::WebsiteDataType> websiteDataTypes, WallTime modifiedSince, HashSet<WebCore::ProcessIdentifier> activeWebProcesses) -> ()
      DeleteWebsiteDataForOrigins(PAL::SessionID sessionID, OptionSet<WebKit::WebsiteDataType> websiteDataTypes, Vector<WebCore::SecurityOriginData> origins, Vector<String> cookieHostNames, Vector<String> HSTSCacheHostNames, Vector<WebCore::RegistrableDomain> registrableDomains) -> ()
@@ -137344,7 +137352,7 @@ index 360345e72bdedb234728bd941755a879a09c82fe..e74baea521427f33a829ece12fdfd977
      RenameOriginInWebsiteData(PAL::SessionID sessionID, WebCore::SecurityOriginData oldOrigin, WebCore::SecurityOriginData newOrigin, OptionSet<WebKit::WebsiteDataType> websiteDataTypes) -> ()
      WebsiteDataOriginDirectoryForTesting(PAL::SessionID sessionID, struct WebCore::ClientOrigin origin, OptionSet<WebKit::WebsiteDataType> websiteDataType) -> (String directory)
      LastPageLoadNetworkActivityCompletionCodeForTesting(PAL::SessionID sessionID, WebCore::PageIdentifier pageID) -> (enum:uint8_t std::optional<WebKit::NetworkActivityTracker::CompletionCode> completionCode)
-@@ -323,4 +331,23 @@ messages -> NetworkProcess : AuxiliaryProcess WantsAsyncDispatchMessage {
+@@ -323,4 +334,23 @@ messages -> NetworkProcess : AuxiliaryProcess WantsAsyncDispatchMessage {
  #if HAVE(ENHANCED_SECURITY_LINKS)
      IsEnhancedSecurityLink(URL url) -> (bool isEnhancedSecurityLink)
  #endif
@@ -144043,18 +144051,37 @@ index 0a7e52d01dd56d51e8436587c304e53f72d738f6..2c53db4b396c11bd9bfc8d1933783fa9
      GRefPtr<GInputStream> m_inputStream;
      GRefPtr<SoupMultipartInputStream> m_multipartInputStream;
 diff --git a/Source/WebKit/NetworkProcess/soup/NetworkProcessSoup.cpp b/Source/WebKit/NetworkProcess/soup/NetworkProcessSoup.cpp
-index 13d10d2ddbbf9b58898a9ecc2d2ac6124a84f8eb..756deafc51caa5f010a62e97beddb9bf8c55a943 100644
+index 13d10d2ddbbf9b58898a9ecc2d2ac6124a84f8eb..162e6078a7f9a2ee964b92a125b480a1e2e7389e 100644
 --- a/Source/WebKit/NetworkProcess/soup/NetworkProcessSoup.cpp
 +++ b/Source/WebKit/NetworkProcess/soup/NetworkProcessSoup.cpp
-@@ -36,6 +36,7 @@
+@@ -34,8 +34,12 @@
+ #include "WebCookieManager.h"
+ #include "WebKitCachedResolver.h"
  #include "WebKitOverridingResolver.h"
++#if USE(SUMMIT)
++#include "SummitSecureDNSSoup.h"
++#endif
  #include <WebCore/CertificateInfo.h>
  #include <WebCore/NotImplemented.h>
 +#include <WebCore/ResourceHandle.h>
  #include <WebCore/SoupNetworkSession.h>
  #include <libsoup/soup.h>
  #include <wtf/CallbackAggregator.h>
-@@ -188,6 +189,18 @@ void NetworkProcess::setNetworkProxySettings(PAL::SessionID sessionID, SoupNetwo
+@@ -124,7 +128,13 @@ void NetworkProcess::userPreferredLanguagesChanged(const Vector<String>& languag
+ 
+ void NetworkProcess::platformInitializeNetworkProcess(const NetworkProcessCreationParameters& parameters)
+ {
++#if USE(SUMMIT)
++    // Secure DNS (#484) under WebKit's cache: the system's resolver until a
++    // session asks for DNS over HTTPS.
++    GRefPtr<GResolver> cachedResolver = adoptGRef(webkitCachedResolverNew(SummitSecureDNS::createResolver(adoptGRef(g_resolver_get_default()))));
++#else
+     GRefPtr<GResolver> cachedResolver = adoptGRef(webkitCachedResolverNew(adoptGRef(g_resolver_get_default())));
++#endif
+     g_resolver_set_default(cachedResolver.get());
+ 
+     if (!parameters.localhostAliasesForTesting.isEmpty()) {
+@@ -188,6 +198,28 @@ void NetworkProcess::setNetworkProxySettings(PAL::SessionID sessionID, SoupNetwo
          static_cast<NetworkSessionSoup&>(*session).setProxySettings(settings);
  }
  
@@ -144068,13 +144095,23 @@ index 13d10d2ddbbf9b58898a9ecc2d2ac6124a84f8eb..756deafc51caa5f010a62e97beddb9bf
 +    if (auto* session = networkSession(sessionID))
 +        static_cast<NetworkSessionSoup&>(*session).setTorSettingsSummit(json);
 +}
++
++void NetworkProcess::setNetworkSettingsSoup(PAL::SessionID sessionID, String&& json)
++{
++    if (json.isEmpty())
++        m_networkSettingsSoup.remove(sessionID);
++    else
++        m_networkSettingsSoup.set(sessionID, json);
++    auto* session = networkSession(sessionID);
++    SummitSecureDNS::setSessionSettings(sessionID, json, session ? static_cast<NetworkSessionSoup&>(*session).soupSession() : nullptr);
++}
 +#endif
 +
  void NetworkProcess::setPersistentCredentialStorageEnabled(PAL::SessionID sessionID, bool enabled)
  {
      if (auto* session = networkSession(sessionID))
 diff --git a/Source/WebKit/NetworkProcess/soup/NetworkSessionSoup.cpp b/Source/WebKit/NetworkProcess/soup/NetworkSessionSoup.cpp
-index 133b427cde4272debe1596142ebbd7dfca065e40..1cfd435735fc442c1e7b7d5281407d653275b9f3 100644
+index 133b427cde4272debe1596142ebbd7dfca065e40..3265fb889760df675e344d7abec8e8348bdf5faf 100644
 --- a/Source/WebKit/NetworkProcess/soup/NetworkSessionSoup.cpp
 +++ b/Source/WebKit/NetworkProcess/soup/NetworkSessionSoup.cpp
 @@ -26,6 +26,9 @@
@@ -144087,12 +144124,13 @@ index 133b427cde4272debe1596142ebbd7dfca065e40..1cfd435735fc442c1e7b7d5281407d65
  #include "NetworkProcess.h"
  #include "NetworkSessionCreationParameters.h"
  #include "NetworkStorageSession.h"
-@@ -37,6 +40,16 @@
+@@ -37,6 +40,17 @@
  #include <WebCore/SoupNetworkSession.h>
  #include <libsoup/soup.h>
  #include <wtf/TZoneMallocInlines.h>
 +#if USE(SUMMIT)
 +#include "Logging.h"
++#include "SummitSecureDNSSoup.h"
 +#include <WebCore/RegistrableDomain.h>
 +#include <WebCore/ResourceError.h>
 +#include <wtf/JSONValues.h>
@@ -144104,7 +144142,7 @@ index 133b427cde4272debe1596142ebbd7dfca065e40..1cfd435735fc442c1e7b7d5281407d65
  
  namespace WebKit {
  using namespace WebCore;
-@@ -65,6 +78,13 @@ NetworkSessionSoup::NetworkSessionSoup(const NetworkSessionCreationParameters& p
+@@ -65,6 +79,16 @@ NetworkSessionSoup::NetworkSessionSoup(const NetworkSessionCreationParameters& p
  
      if (!parameters.hstsStorageDirectory.isEmpty())
          m_networkSession->setHSTSPersistentStorage(parameters.hstsStorageDirectory);
@@ -144114,11 +144152,14 @@ index 133b427cde4272debe1596142ebbd7dfca065e40..1cfd435735fc442c1e7b7d5281407d65
 +    // launched again sends them first).
 +    if (auto json = NetworkProcess::singleton().torSettingsSoup(m_sessionID); !json.isEmpty())
 +        setTorSettingsSummit(json);
++    // Secure DNS reaches its provider with the session's proxy (#484).
++    if (auto json = NetworkProcess::singleton().networkSettingsSoup(m_sessionID); !json.isEmpty())
++        SummitSecureDNS::setSessionSettings(m_sessionID, json, soupSession());
 +#endif
  }
  
  NetworkSessionSoup::~NetworkSessionSoup() = default;
-@@ -108,8 +128,20 @@ bool NetworkSessionSoup::hasCompressionDictionarySupport() const
+@@ -108,8 +132,20 @@ bool NetworkSessionSoup::hasCompressionDictionarySupport() const
  #endif
  }
  
@@ -144140,7 +144181,7 @@ index 133b427cde4272debe1596142ebbd7dfca065e40..1cfd435735fc442c1e7b7d5281407d65
      GRefPtr<SoupMessage> soupMessage = request.createSoupMessage(blobRegistry());
      if (!soupMessage)
          return nullptr;
-@@ -128,7 +160,11 @@ RefPtr<WebSocketTask> NetworkSessionSoup::createWebSocketTask(WebPageProxyIdenti
+@@ -128,7 +164,11 @@ RefPtr<WebSocketTask> NetworkSessionSoup::createWebSocketTask(WebPageProxyIdenti
      if (shouldBlockCookies)
          soup_message_disable_feature(soupMessage.get(), SOUP_TYPE_COOKIE_JAR);
  
@@ -144152,7 +144193,7 @@ index 133b427cde4272debe1596142ebbd7dfca065e40..1cfd435735fc442c1e7b7d5281407d65
  }
  
  void NetworkSessionSoup::setIgnoreTLSErrors(bool ignoreTLSErrors)
-@@ -143,7 +179,143 @@ void NetworkSessionSoup::allowSpecificHTTPSCertificateForHost(const CertificateI
+@@ -143,7 +183,146 @@ void NetworkSessionSoup::allowSpecificHTTPSCertificateForHost(const CertificateI
  
  void NetworkSessionSoup::setProxySettings(const SoupNetworkProxySettings& settings)
  {
@@ -144162,8 +144203,11 @@ index 133b427cde4272debe1596142ebbd7dfca065e40..1cfd435735fc442c1e7b7d5281407d65
 +        return;
 +#endif
      m_networkSession->setProxySettings(settings);
- }
- 
++#if USE(SUMMIT)
++    SummitSecureDNS::sessionProxyChanged(m_sessionID, soupSession());
++#endif
++}
++
 +#if USE(SUMMIT)
 +// A loopback port nothing listens on: a Tor session's requests fail there
 +// while tor is not ready, and anything that would use the session's own
@@ -144275,8 +144319,8 @@ index 133b427cde4272debe1596142ebbd7dfca065e40..1cfd435735fc442c1e7b7d5281407d65
 +        return "--unknown--"_s;
 +    RegistrableDomain site { top };
 +    return site.isEmpty() ? top.host().convertToASCIILowercase() : site.string();
-+}
-+
+ }
+ 
 +ResourceError NetworkSessionSoup::onionBlockedErrorSummit(const URL& url)
 +{
 +    return ResourceError { "SummitOnion"_s, 1, url, "Onion sites open only in Tor tabs"_s };
@@ -144486,6 +144530,1037 @@ index 3a4733c2fcabcee4f4474a21e30a4c297fb680f9..d518d62cef4cfacfdcfafc73b182705c
          }
      }
      completionHandler();
+diff --git a/Source/WebKit/NetworkProcess/soup/SummitSecureDNSSoup.cpp b/Source/WebKit/NetworkProcess/soup/SummitSecureDNSSoup.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..c50386252c9a73e4621dc7449668f811f77ebd55
+--- /dev/null
++++ b/Source/WebKit/NetworkProcess/soup/SummitSecureDNSSoup.cpp
+@@ -0,0 +1,955 @@
++/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
++
++#include "config.h"
++#include "SummitSecureDNSSoup.h"
++
++#if USE(SOUP) && USE(SUMMIT)
++
++#include "Logging.h"
++#include <arpa/inet.h>
++#include <gio/gio.h>
++#include <libsoup/soup.h>
++#include <mutex>
++#include <netinet/in.h>
++#include <sys/socket.h>
++#include <sys/stat.h>
++#include <unistd.h>
++#include <wtf/HashMap.h>
++#include <wtf/HashSet.h>
++#include <wtf/JSONValues.h>
++#include <wtf/Lock.h>
++#include <wtf/MonotonicTime.h>
++#include <wtf/NeverDestroyed.h>
++#include <wtf/RefCounted.h>
++#include <wtf/RunLoop.h>
++#include <wtf/URL.h>
++#include <wtf/Vector.h>
++#include <wtf/glib/GUniquePtr.h>
++#include <wtf/text/CString.h>
++#include <wtf/text/MakeString.h>
++#include <wtf/text/StringBuilder.h>
++#include <wtf/text/StringHash.h>
++#include <wtf/threads/BinarySemaphore.h>
++
++WTF_ALLOW_UNSAFE_BUFFER_USAGE_BEGIN
++
++namespace WebKit::SummitSecureDNS {
++
++namespace {
++
++constexpr uint16_t typeA = 1;
++constexpr uint16_t typeCNAME = 5;
++constexpr uint16_t typeAAAA = 28;
++constexpr Seconds minimumTTL = 60_s;
++constexpr Seconds maximumTTL = 1_h;
++constexpr Seconds negativeTTL = 60_s;
++constexpr size_t maximumCacheEntries = 2000;
++
++enum class Mode : uint8_t { System, Automatic, Secure };
++
++struct Answer {
++    enum class Status : uint8_t { Found, NoAddress, NotFound, Failed };
++    Status status { Status::Failed };
++    Vector<GRefPtr<GInetAddress>> addresses;
++    Vector<String> aliases;
++    Seconds ttl { negativeTTL };
++    String detail;
++};
++
++using Completion = Function<void(const Answer&)>;
++
++struct CacheEntry {
++    Answer answer;
++    MonotonicTime expires;
++};
++
++// What any thread reads.
++struct State {
++    Lock lock;
++    Mode mode { Mode::System };
++    UTF8CString url;
++    String host;
++    Vector<GRefPtr<GInetAddress>> bootstrap;
++    bool proxyKnown { false };
++    GRefPtr<GProxyResolver> proxy;
++    GRefPtr<GTlsDatabase> tlsDatabase;
++    // Bumped when the provider or the way to it changes: queries of an older
++    // generation are not cached, and the client makes a new SoupSession.
++    unsigned generation { 0 };
++    std::optional<PAL::SessionID> owner;
++    HashMap<String, CacheEntry> cache;
++};
++
++State& state()
++{
++    static NeverDestroyed<State> state;
++    return state;
++}
++
++bool loggingEnabled()
++{
++    static bool enabled = g_getenv("SUMMIT_SECURE_DNS_LOG");
++    return enabled;
++}
++
++thread_local bool onClientThread = false;
++
++RunLoop& clientRunLoop()
++{
++    static LazyNeverDestroyed<Ref<RunLoop>> runLoop;
++    static std::once_flag once;
++    std::call_once(once, [] {
++        runLoop.construct(RunLoop::create("SummitSecureDNS"_s, ThreadType::Network));
++        runLoop.get()->dispatch([] {
++            onClientThread = true;
++        });
++    });
++    return runLoop.get().get();
++}
++
++String cacheKey(const String& host, uint16_t type)
++{
++    return makeString(type == typeA ? "4 "_s : "6 "_s, host);
++}
++
++// Names the hosts file gives: looked up there, not over DNS (as air/OS).
++bool isInHostsFile(const String& host)
++{
++    static Lock lock;
++    static NeverDestroyed<HashSet<String>> names;
++    static MonotonicTime checkedAt;
++    static time_t modified = 0;
++    Locker locker { lock };
++    auto now = MonotonicTime::now();
++    if (now - checkedAt > 10_s) {
++        checkedAt = now;
++        const char* paths[] = { "/etc/hosts", "/system/etc/hosts" };
++        for (auto* path : paths) {
++            struct stat info;
++            if (stat(path, &info))
++                continue;
++            if (info.st_mtime != modified) {
++                modified = info.st_mtime;
++                names->clear();
++                if (FILE* file = fopen(path, "r")) {
++                    char line[1024];
++                    while (fgets(line, sizeof(line), file)) {
++                        if (char* comment = strchr(line, '#'))
++                            *comment = 0;
++                        bool first = true;
++                        char* position = nullptr;
++                        for (char* token = strtok_r(line, " \t\r\n", &position); token; token = strtok_r(nullptr, " \t\r\n", &position)) {
++                            if (!first)
++                                names->add(String::fromLatin1(token).convertToASCIILowercase());
++                            first = false;
++                        }
++                    }
++                    fclose(file);
++                }
++            }
++            break;
++        }
++    }
++    return names->contains(host);
++}
++
++bool goesToSystem(const String& host)
++{
++    if (host.isEmpty() || !host.contains('.') || host.startsWith('[') || host.contains(':'))
++        return true;
++    bool numeric = true;
++    for (auto character : StringView(host).codeUnits()) {
++        if (!isASCIIDigit(character) && character != '.')
++            numeric = false;
++    }
++    if (numeric)
++        return true;
++    if (host == "localhost"_s || host.endsWith(".localhost"_s) || host.endsWith(".local"_s) || host.endsWith(".internal"_s)
++        || host.endsWith(".home.arpa"_s) || host.endsWith(".lan"_s) || host.endsWith(".onion"_s))
++        return true;
++    return isInHostsFile(host);
++}
++
++// Whether IPv6 can reach the Internet (a route to a global address; a UDP
++// connect sends nothing). Checked every ten seconds.
++bool hasIPv6Route()
++{
++    static Lock lock;
++    static MonotonicTime checkedAt;
++    static bool routed = false;
++    Locker locker { lock };
++    auto now = MonotonicTime::now();
++    if (checkedAt && now - checkedAt < 10_s)
++        return routed;
++    checkedAt = now;
++    routed = false;
++    int fd = socket(AF_INET6, SOCK_DGRAM | SOCK_CLOEXEC, 0);
++    if (fd < 0)
++        return false;
++    sockaddr_in6 address { };
++    address.sin6_family = AF_INET6;
++    address.sin6_port = htons(53);
++    if (inet_pton(AF_INET6, "2606:4700:4700::1111", &address.sin6_addr) == 1)
++        routed = !connect(fd, reinterpret_cast<sockaddr*>(&address), sizeof(address));
++    close(fd);
++    return routed;
++}
++
++// The query (RFC 8484: id 0, recursion desired) with EDNS(0) padding to a
++// multiple of 128 bytes (RFC 8467), so its size says little of the name.
++Vector<uint8_t> makeQuery(const String& host, uint16_t type)
++{
++    Vector<uint8_t> query { 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 1 };
++    if (host.length() > 253 || !host.containsOnlyASCII())
++        return { };
++    for (auto label : StringView(host).split('.')) {
++        if (label.isEmpty() || label.length() > 63)
++            return { };
++        query.append(static_cast<uint8_t>(label.length()));
++        for (auto character : label.codeUnits())
++            query.append(static_cast<uint8_t>(toASCIILower(character)));
++    }
++    query.appendList<uint8_t>({ 0, static_cast<uint8_t>(type >> 8), static_cast<uint8_t>(type & 0xff), 0, 1 });
++    size_t withoutPadding = query.size() + 11 + 4;
++    size_t padding = (128 - withoutPadding % 128) % 128;
++    // OPT: root name, type 41, payload size 1232, no extended flags, the
++    // padding option (12).
++    query.appendList<uint8_t>({ 0, 0, 41, 0x04, 0xd0, 0, 0, 0, 0,
++        static_cast<uint8_t>((padding + 4) >> 8), static_cast<uint8_t>((padding + 4) & 0xff),
++        0, 12, static_cast<uint8_t>(padding >> 8), static_cast<uint8_t>(padding & 0xff) });
++    for (size_t index = 0; index < padding; ++index)
++        query.append(0);
++    return query;
++}
++
++// A name in a DNS message at offset (following compression pointers); false
++// when the message is malformed.
++bool readName(std::span<const uint8_t> message, size_t& offset, StringBuilder& name)
++{
++    size_t at = offset;
++    bool jumped = false;
++    for (unsigned steps = 0; steps < 128; ++steps) {
++        if (at >= message.size())
++            return false;
++        uint8_t length = message[at];
++        if (!length) {
++            if (!jumped)
++                offset = at + 1;
++            return true;
++        }
++        if ((length & 0xc0) == 0xc0) {
++            if (at + 1 >= message.size())
++                return false;
++            if (!jumped)
++                offset = at + 2;
++            jumped = true;
++            at = ((length & 0x3f) << 8) | message[at + 1];
++            continue;
++        }
++        if ((length & 0xc0) || at + 1 + length > message.size())
++            return false;
++        if (!name.isEmpty())
++            name.append('.');
++        for (size_t index = 0; index < length; ++index)
++            name.append(toASCIILower(static_cast<char>(message[at + 1 + index])));
++        at += 1 + length;
++    }
++    return false;
++}
++
++Answer failed(String&& detail)
++{
++    Answer answer;
++    answer.detail = WTF::move(detail);
++    return answer;
++}
++
++Answer parseAnswer(std::span<const uint8_t> message, const String& host, uint16_t type)
++{
++    if (message.size() < 12)
++        return failed("the provider's answer is not DNS"_s);
++    unsigned rcode = message[3] & 0x0f;
++    if (rcode && rcode != 3)
++        return failed(makeString("the provider answered with DNS error "_s, rcode));
++    unsigned questions = (message[4] << 8) | message[5];
++    unsigned answers = (message[6] << 8) | message[7];
++    size_t offset = 12;
++    for (unsigned index = 0; index < questions; ++index) {
++        StringBuilder ignored;
++        if (!readName(message, offset, ignored) || offset + 4 > message.size())
++            return failed("the provider's answer is malformed"_s);
++        offset += 4;
++    }
++    struct Record {
++        String owner;
++        uint16_t type;
++        Seconds ttl;
++        size_t data;
++        size_t length;
++    };
++    Vector<Record> records;
++    for (unsigned index = 0; index < answers; ++index) {
++        StringBuilder owner;
++        if (!readName(message, offset, owner) || offset + 10 > message.size())
++            return failed("the provider's answer is malformed"_s);
++        uint16_t recordType = (message[offset] << 8) | message[offset + 1];
++        uint32_t ttl = (static_cast<uint32_t>(message[offset + 4]) << 24) | (message[offset + 5] << 16) | (message[offset + 6] << 8) | message[offset + 7];
++        size_t length = (message[offset + 8] << 8) | message[offset + 9];
++        offset += 10;
++        if (offset + length > message.size())
++            return failed("the provider's answer is malformed"_s);
++        records.append({ owner.toString(), recordType, Seconds(ttl), offset, length });
++        offset += length;
++    }
++
++    Answer answer;
++    Seconds ttl = maximumTTL;
++    String name = host;
++    // The alias chain (CNAME records), at most 16 long.
++    for (unsigned hops = 0; hops < 16; ++hops) {
++        auto alias = records.findIf([&](auto& record) {
++            return record.type == typeCNAME && record.owner == name;
++        });
++        if (alias == notFound)
++            break;
++        size_t at = records[alias].data;
++        StringBuilder target;
++        if (!readName(message, at, target))
++            return failed("the provider's answer is malformed"_s);
++        ttl = std::min(ttl, records[alias].ttl);
++        name = target.toString();
++        answer.aliases.append(name);
++    }
++    for (auto& record : records) {
++        if (record.type != type || record.owner != name)
++            continue;
++        size_t size = type == typeA ? 4 : 16;
++        if (record.length != size)
++            continue;
++        GRefPtr<GInetAddress> address = adoptGRef(g_inet_address_new_from_bytes(message.subspan(record.data, size).data(), type == typeA ? G_SOCKET_FAMILY_IPV4 : G_SOCKET_FAMILY_IPV6));
++        answer.addresses.append(WTF::move(address));
++        ttl = std::min(ttl, record.ttl);
++    }
++    if (rcode == 3)
++        answer.status = Answer::Status::NotFound;
++    else if (answer.addresses.isEmpty())
++        answer.status = Answer::Status::NoAddress;
++    else {
++        answer.status = Answer::Status::Found;
++        answer.ttl = std::clamp(ttl, minimumTTL, maximumTTL);
++    }
++    return answer;
++}
++
++std::optional<Answer> cachedAnswer(const String& key)
++{
++    auto& s = state();
++    Locker locker { s.lock };
++    auto entry = s.cache.find(key);
++    if (entry == s.cache.end())
++        return std::nullopt;
++    if (entry->value.expires < MonotonicTime::now()) {
++        s.cache.remove(entry);
++        return std::nullopt;
++    }
++    return entry->value.answer;
++}
++
++void storeAnswer(const String& key, const Answer& answer, unsigned generation)
++{
++    if (answer.status == Answer::Status::Failed)
++        return;
++    auto& s = state();
++    Locker locker { s.lock };
++    if (generation != s.generation)
++        return;
++    auto now = MonotonicTime::now();
++    if (s.cache.size() >= maximumCacheEntries) {
++        s.cache.removeIf([&](auto& entry) {
++            return entry.value.expires < now;
++        });
++        if (s.cache.size() >= maximumCacheEntries)
++            s.cache.clear();
++    }
++    s.cache.set(key, CacheEntry { answer, now + answer.ttl });
++}
++
++// The client: the SoupSession that talks to the provider and the queries in
++// flight, only on the client's thread.
++struct Client {
++    GRefPtr<SoupSession> session;
++    unsigned generation { 0 };
++    HashMap<String, Vector<Completion>> pending;
++};
++
++Client& client()
++{
++    ASSERT(onClientThread);
++    static NeverDestroyed<Client> client;
++    return client;
++}
++
++struct Query {
++    String key;
++    String host;
++    uint16_t type;
++    unsigned generation;
++    MonotonicTime start;
++    GRefPtr<SoupMessage> message;
++};
++
++void finishQuery(const String& key, const Answer& answer)
++{
++    auto waiters = client().pending.take(key);
++    for (auto& waiter : waiters)
++        waiter(answer);
++}
++
++void queryDone(GObject* source, GAsyncResult* result, gpointer data)
++{
++    std::unique_ptr<Query> query(static_cast<Query*>(data));
++    GUniqueOutPtr<GError> error;
++    GRefPtr<GBytes> bytes = adoptGRef(soup_session_send_and_read_finish(SOUP_SESSION(source), result, &error.outPtr()));
++    unsigned status = soup_message_get_status(query->message.get());
++    Answer answer;
++    if (!bytes)
++        answer = failed(String::fromUTF8(error && error->message ? error->message : "the provider did not answer"));
++    else if (status != SOUP_STATUS_OK)
++        answer = failed(makeString("the provider answered HTTP "_s, status));
++    else {
++        gsize size = 0;
++        auto* bytesData = static_cast<const uint8_t*>(g_bytes_get_data(bytes.get(), &size));
++        answer = parseAnswer(unsafeMakeSpan(bytesData, size), query->host, query->type);
++    }
++    if (loggingEnabled()) {
++        static const char* statuses[] = { "found", "no address", "no such name", "failed" };
++        g_message("Summit secure DNS: %s %s %s in %.1f ms over HTTP/%s%s%s", query->type == typeA ? "A" : "AAAA",
++            makeUTF8CString(query->host).legacyCStringPointer(), statuses[static_cast<unsigned>(answer.status)],
++            (MonotonicTime::now() - query->start).milliseconds(),
++            soup_message_get_http_version(query->message.get()) == SOUP_HTTP_2_0 ? "2" : "1.1",
++            answer.detail.isEmpty() ? "" : ": ", makeUTF8CString(answer.detail).legacyCStringPointer());
++    }
++    storeAnswer(query->key, answer, query->generation);
++    finishQuery(query->key, answer);
++}
++
++void ensureSession(unsigned generation)
++{
++    auto& c = client();
++    if (c.session && c.generation == generation)
++        return;
++    auto& s = state();
++    GRefPtr<GProxyResolver> proxy;
++    GRefPtr<GTlsDatabase> tlsDatabase;
++    bool proxyKnown;
++    {
++        Locker locker { s.lock };
++        proxy = s.proxy;
++        tlsDatabase = s.tlsDatabase;
++        proxyKnown = s.proxyKnown;
++    }
++    if (c.session)
++        soup_session_abort(c.session.get());
++    // One connection to the provider, kept as WebKit keeps its own (HTTP/2
++    // carries the queries side by side); no user agent, no cookies.
++    c.session = adoptGRef(soup_session_new_with_options("timeout", 5, "idle-timeout", 115, "max-conns-per-host", 2, nullptr));
++    if (proxyKnown)
++        soup_session_set_proxy_resolver(c.session.get(), proxy.get());
++    if (tlsDatabase)
++        soup_session_set_tls_database(c.session.get(), tlsDatabase.get());
++    c.generation = generation;
++}
++
++// On the client's thread: the answer for host's type, from the cache, the
++// query in flight or a new one.
++void query(const String& host, uint16_t type, Completion&& completion)
++{
++    auto key = cacheKey(host, type);
++    if (auto answer = cachedAnswer(key)) {
++        completion(*answer);
++        return;
++    }
++    auto added = client().pending.ensure(key, [] {
++        return Vector<Completion> { };
++    });
++    added.iterator->value.append(WTF::move(completion));
++    if (!added.isNewEntry)
++        return;
++
++    auto wire = makeQuery(host, type);
++    if (wire.isEmpty()) {
++        finishQuery(key, failed("the name cannot be asked"_s));
++        return;
++    }
++    UTF8CString url;
++    unsigned generation;
++    {
++        auto& s = state();
++        Locker locker { s.lock };
++        url = s.url;
++        generation = s.generation;
++    }
++    GRefPtr<SoupMessage> message = url.isNull() ? nullptr : adoptGRef(soup_message_new("POST", url.legacyCStringPointer()));
++    if (!message) {
++        finishQuery(key, failed("the provider's address is not usable"_s));
++        return;
++    }
++    ensureSession(generation);
++    GRefPtr<GBytes> body = adoptGRef(g_bytes_new(wire.span().data(), wire.size()));
++    soup_message_set_request_body_from_bytes(message.get(), "application/dns-message", body.get());
++    soup_message_headers_replace(soup_message_get_request_headers(message.get()), "Accept", "application/dns-message");
++    auto* data = new Query { key, host, type, generation, MonotonicTime::now(), message };
++    soup_session_send_and_read_async(client().session.get(), message.get(), G_PRIORITY_DEFAULT, nullptr, queryDone, data);
++}
++
++// A lookup of the resolver's: the name, the record types to ask (A, AAAA)
++// and the families to return.
++struct Lookup {
++    UTF8CString hostname;
++    String host;
++    Mode mode { Mode::System };
++    Vector<uint16_t> types;
++    bool returnsIPv4 { true };
++    bool returnsIPv6 { true };
++};
++
++Answer combine(const Lookup& lookup, const Vector<Answer>& answers)
++{
++    Answer combined;
++    combined.status = Answer::Status::NotFound;
++    bool anyNoAddress = false;
++    for (auto& answer : answers) {
++        if (combined.aliases.isEmpty())
++            combined.aliases = answer.aliases;
++        switch (answer.status) {
++        case Answer::Status::Failed:
++            if (combined.detail.isEmpty())
++                combined.detail = answer.detail;
++            break;
++        case Answer::Status::NoAddress:
++            anyNoAddress = true;
++            break;
++        default:
++            break;
++        }
++    }
++    // IPv6 first, as the system's resolver orders them (RFC 6724).
++    for (uint16_t type : { typeAAAA, typeA }) {
++        if ((type == typeA && !lookup.returnsIPv4) || (type == typeAAAA && !lookup.returnsIPv6))
++            continue;
++        for (size_t index = 0; index < lookup.types.size(); ++index) {
++            if (lookup.types[index] == type)
++                combined.addresses.appendVector(answers[index].addresses);
++        }
++    }
++    if (!combined.addresses.isEmpty())
++        combined.status = Answer::Status::Found;
++    else if (!combined.detail.isEmpty())
++        combined.status = Answer::Status::Failed;
++    else if (anyNoAddress || answers.containsIf([](auto& answer) { return answer.status == Answer::Status::Found; }))
++        combined.status = Answer::Status::NoAddress;
++    return combined;
++}
++
++std::optional<Answer> cachedLookup(const Lookup& lookup)
++{
++    Vector<Answer> answers;
++    for (auto type : lookup.types) {
++        auto answer = cachedAnswer(cacheKey(lookup.host, type));
++        if (!answer)
++            return std::nullopt;
++        answers.append(WTF::move(*answer));
++    }
++    return combine(lookup, answers);
++}
++
++struct Gather : RefCounted<Gather> {
++    Lookup lookup;
++    Vector<Answer> answers;
++    size_t remaining { 0 };
++    Completion completion;
++};
++
++// Asks the provider (on the client's thread); completion runs there.
++void resolve(Lookup&& lookup, Completion&& completion)
++{
++    clientRunLoop().dispatch([lookup = WTF::move(lookup), completion = WTF::move(completion)]() mutable {
++        Ref gather = adoptRef(*new Gather);
++        gather->answers.grow(lookup.types.size());
++        gather->remaining = lookup.types.size();
++        gather->completion = WTF::move(completion);
++        auto types = lookup.types;
++        auto host = lookup.host;
++        gather->lookup = WTF::move(lookup);
++        for (size_t index = 0; index < types.size(); ++index) {
++            query(host, types[index], [gather, index](const Answer& answer) {
++                gather->answers[index] = answer;
++                if (!--gather->remaining)
++                    gather->completion(combine(gather->lookup, gather->answers));
++            });
++        }
++    });
++}
++
++enum class Route : uint8_t { System, Bootstrap, Provider };
++
++// How a name is looked up now; for the provider, the lookup.
++Route route(const char* hostname, GResolverNameLookupFlags flags, Lookup& lookup, Vector<GRefPtr<GInetAddress>>& bootstrap)
++{
++    auto host = String::fromUTF8(hostname).convertToASCIILowercase();
++    if (host.endsWith('.'))
++        host = host.left(host.length() - 1);
++    bool wantsIPv4 = !(flags & G_RESOLVER_NAME_LOOKUP_FLAGS_IPV6_ONLY);
++    bool wantsIPv6 = !(flags & G_RESOLVER_NAME_LOOKUP_FLAGS_IPV4_ONLY);
++    {
++        auto& s = state();
++        Locker locker { s.lock };
++        if (s.mode == Mode::System)
++            return Route::System;
++        // The provider's own name: its known addresses.
++        if (host == s.host) {
++            if (s.bootstrap.isEmpty())
++                return Route::System;
++            for (auto& address : s.bootstrap) {
++                bool v4 = g_inet_address_get_family(address.get()) == G_SOCKET_FAMILY_IPV4;
++                if (v4 ? wantsIPv4 : wantsIPv6)
++                    bootstrap.append(address);
++            }
++            return Route::Bootstrap;
++        }
++        // What the client itself looks up (a proxy's name) is the system's.
++        if (onClientThread)
++            return Route::System;
++        lookup.mode = s.mode;
++    }
++    if (goesToSystem(host))
++        return Route::System;
++    lookup.hostname = UTF8CString::unsafeFromUTF8(hostname);
++    lookup.host = host;
++    lookup.returnsIPv4 = wantsIPv4;
++    lookup.returnsIPv6 = wantsIPv6;
++    bool ipv6 = wantsIPv6 && hasIPv6Route();
++    if (wantsIPv4 || !ipv6)
++        lookup.types.append(typeA);
++    if (ipv6)
++        lookup.types.append(typeAAAA);
++    return Route::Provider;
++}
++
++GList* toList(const Vector<GRefPtr<GInetAddress>>& addresses)
++{
++    GList* list = nullptr;
++    for (auto& address : addresses)
++        list = g_list_prepend(list, g_object_ref(address.get()));
++    return g_list_reverse(list);
++}
++
++GQuark secureDNSErrorQuark()
++{
++    return g_quark_from_static_string("SummitSecureDNS");
++}
++
++// Whether a lookup that the provider did not answer with addresses goes to
++// the system's resolver: Automatic mode retries what failed or does not exist
++// (as air/OS's curl backend does); an existing name without addresses of a
++// family is an answer.
++bool fallsBack(const Lookup& lookup, const Answer& answer)
++{
++    return lookup.mode == Mode::Automatic && (answer.status == Answer::Status::Failed || answer.status == Answer::Status::NotFound);
++}
++
++GError* errorFor(const Lookup& lookup, const Answer& answer)
++{
++    if (answer.status == Answer::Status::Failed) {
++        return g_error_new(secureDNSErrorQuark(), 6, "Secure DNS is unavailable: %s",
++            answer.detail.isEmpty() ? "the provider did not answer" : makeUTF8CString(answer.detail).legacyCStringPointer());
++    }
++    return g_error_new(G_RESOLVER_ERROR, G_RESOLVER_ERROR_NOT_FOUND, "Error resolving “%s”: Name or service not known", lookup.hostname.legacyCStringPointer());
++}
++
++} // namespace
++
++} // namespace WebKit::SummitSecureDNS
++
++// The GResolver.
++
++using namespace WebKit::SummitSecureDNS;
++
++typedef struct _SummitSecureDNSResolver {
++    GResolver parent;
++    GResolver* system;
++} SummitSecureDNSResolver;
++
++typedef struct _SummitSecureDNSResolverClass {
++    GResolverClass parent;
++} SummitSecureDNSResolverClass;
++
++G_DEFINE_TYPE(SummitSecureDNSResolver, summit_secure_dns_resolver, G_TYPE_RESOLVER)
++
++static GResolver* systemResolver(GResolver* resolver)
++{
++    return reinterpret_cast<SummitSecureDNSResolver*>(resolver)->system;
++}
++
++static void summit_secure_dns_resolver_init(SummitSecureDNSResolver*)
++{
++}
++
++static void summitSecureDNSResolverFinalize(GObject* object)
++{
++    g_clear_object(&reinterpret_cast<SummitSecureDNSResolver*>(object)->system);
++    G_OBJECT_CLASS(summit_secure_dns_resolver_parent_class)->finalize(object);
++}
++
++static void returnSystemLookup(GObject* source, GAsyncResult* result, gpointer data)
++{
++    GRefPtr<GTask> task = adoptGRef(G_TASK(data));
++    GUniqueOutPtr<GError> error;
++    if (auto* list = g_resolver_lookup_by_name_with_flags_finish(G_RESOLVER(source), result, &error.outPtr()))
++        g_task_return_pointer(task.get(), list, reinterpret_cast<GDestroyNotify>(g_resolver_free_addresses));
++    else
++        g_task_return_error(task.get(), error.release());
++}
++
++static void returnAnswer(GTask* task, GResolver* system, GResolverNameLookupFlags flags, const Lookup& lookup, const Answer& answer)
++{
++    if (answer.status == Answer::Status::Found) {
++        g_task_return_pointer(task, toList(answer.addresses), reinterpret_cast<GDestroyNotify>(g_resolver_free_addresses));
++        return;
++    }
++    if (fallsBack(lookup, answer)) {
++        g_resolver_lookup_by_name_with_flags_async(system, lookup.hostname.legacyCStringPointer(), flags, g_task_get_cancellable(task), returnSystemLookup, g_object_ref(task));
++        return;
++    }
++    g_task_return_error(task, errorFor(lookup, answer));
++}
++
++static void lookupByNameWithFlagsAsync(GResolver* resolver, const char* hostname, GResolverNameLookupFlags flags, GCancellable* cancellable, GAsyncReadyCallback callback, gpointer userData)
++{
++    GRefPtr<GTask> task = adoptGRef(g_task_new(resolver, cancellable, callback, userData));
++    GResolver* system = systemResolver(resolver);
++    Lookup lookup;
++    Vector<GRefPtr<GInetAddress>> bootstrap;
++    switch (route(hostname, flags, lookup, bootstrap)) {
++    case Route::System:
++        g_resolver_lookup_by_name_with_flags_async(system, hostname, flags, cancellable, returnSystemLookup, task.leakRef());
++        return;
++    case Route::Bootstrap:
++        if (bootstrap.isEmpty())
++            g_task_return_new_error(task.get(), G_RESOLVER_ERROR, G_RESOLVER_ERROR_NOT_FOUND, "No address of this family for “%s”", hostname);
++        else
++            g_task_return_pointer(task.get(), toList(bootstrap), reinterpret_cast<GDestroyNotify>(g_resolver_free_addresses));
++        return;
++    case Route::Provider:
++        break;
++    }
++    if (auto answer = cachedLookup(lookup)) {
++        returnAnswer(task.get(), system, flags, lookup, *answer);
++        return;
++    }
++    auto copy = lookup;
++    resolve(WTF::move(lookup), [task = WTF::move(task), system = GRefPtr<GResolver>(system), flags, lookup = WTF::move(copy)](const Answer& answer) {
++        returnAnswer(task.get(), system.get(), flags, lookup, answer);
++    });
++}
++
++static GList* lookupByNameWithFlagsFinish(GResolver* resolver, GAsyncResult* result, GError** error)
++{
++    g_return_val_if_fail(g_task_is_valid(result, resolver), nullptr);
++    return static_cast<GList*>(g_task_propagate_pointer(G_TASK(result), error));
++}
++
++static GList* lookupByNameWithFlags(GResolver* resolver, const char* hostname, GResolverNameLookupFlags flags, GCancellable* cancellable, GError** error)
++{
++    GResolver* system = systemResolver(resolver);
++    Lookup lookup;
++    Vector<GRefPtr<GInetAddress>> bootstrap;
++    switch (route(hostname, flags, lookup, bootstrap)) {
++    case Route::System:
++        return g_resolver_lookup_by_name_with_flags(system, hostname, flags, cancellable, error);
++    case Route::Bootstrap:
++        if (bootstrap.isEmpty()) {
++            g_set_error(error, G_RESOLVER_ERROR, G_RESOLVER_ERROR_NOT_FOUND, "No address of this family for “%s”", hostname);
++            return nullptr;
++        }
++        return toList(bootstrap);
++    case Route::Provider:
++        break;
++    }
++    auto answer = cachedLookup(lookup);
++    if (!answer) {
++        BinarySemaphore semaphore;
++        auto copy = lookup;
++        resolve(WTF::move(copy), [&](const Answer& result) {
++            answer = result;
++            semaphore.signal();
++        });
++        semaphore.wait();
++    }
++    if (answer->status == Answer::Status::Found)
++        return toList(answer->addresses);
++    if (fallsBack(lookup, *answer))
++        return g_resolver_lookup_by_name_with_flags(system, hostname, flags, cancellable, error);
++    g_propagate_error(error, errorFor(lookup, *answer));
++    return nullptr;
++}
++
++static GList* lookupByName(GResolver* resolver, const char* hostname, GCancellable* cancellable, GError** error)
++{
++    return lookupByNameWithFlags(resolver, hostname, G_RESOLVER_NAME_LOOKUP_FLAGS_DEFAULT, cancellable, error);
++}
++
++static void lookupByNameAsync(GResolver* resolver, const char* hostname, GCancellable* cancellable, GAsyncReadyCallback callback, gpointer userData)
++{
++    lookupByNameWithFlagsAsync(resolver, hostname, G_RESOLVER_NAME_LOOKUP_FLAGS_DEFAULT, cancellable, callback, userData);
++}
++
++static char* lookupByAddress(GResolver* resolver, GInetAddress* address, GCancellable* cancellable, GError** error)
++{
++    return g_resolver_lookup_by_address(systemResolver(resolver), address, cancellable, error);
++}
++
++static void lookupByAddressAsync(GResolver* resolver, GInetAddress* address, GCancellable* cancellable, GAsyncReadyCallback callback, gpointer userData)
++{
++    g_resolver_lookup_by_address_async(systemResolver(resolver), address, cancellable, callback, userData);
++}
++
++static char* lookupByAddressFinish(GResolver* resolver, GAsyncResult* result, GError** error)
++{
++    return g_resolver_lookup_by_address_finish(systemResolver(resolver), result, error);
++}
++
++static GList* lookupRecords(GResolver* resolver, const char* name, GResolverRecordType type, GCancellable* cancellable, GError** error)
++{
++    return g_resolver_lookup_records(systemResolver(resolver), name, type, cancellable, error);
++}
++
++static void lookupRecordsAsync(GResolver* resolver, const char* name, GResolverRecordType type, GCancellable* cancellable, GAsyncReadyCallback callback, gpointer userData)
++{
++    g_resolver_lookup_records_async(systemResolver(resolver), name, type, cancellable, callback, userData);
++}
++
++static GList* lookupRecordsFinish(GResolver* resolver, GAsyncResult* result, GError** error)
++{
++    return g_resolver_lookup_records_finish(systemResolver(resolver), result, error);
++}
++
++static void summit_secure_dns_resolver_class_init(SummitSecureDNSResolverClass* klass)
++{
++    G_OBJECT_CLASS(klass)->finalize = summitSecureDNSResolverFinalize;
++    GResolverClass* resolverClass = G_RESOLVER_CLASS(klass);
++    resolverClass->lookup_by_name = lookupByName;
++    resolverClass->lookup_by_name_async = lookupByNameAsync;
++    resolverClass->lookup_by_name_finish = lookupByNameWithFlagsFinish;
++    resolverClass->lookup_by_name_with_flags = lookupByNameWithFlags;
++    resolverClass->lookup_by_name_with_flags_async = lookupByNameWithFlagsAsync;
++    resolverClass->lookup_by_name_with_flags_finish = lookupByNameWithFlagsFinish;
++    resolverClass->lookup_by_address = lookupByAddress;
++    resolverClass->lookup_by_address_async = lookupByAddressAsync;
++    resolverClass->lookup_by_address_finish = lookupByAddressFinish;
++    resolverClass->lookup_records = lookupRecords;
++    resolverClass->lookup_records_async = lookupRecordsAsync;
++    resolverClass->lookup_records_finish = lookupRecordsFinish;
++}
++
++namespace WebKit::SummitSecureDNS {
++
++GRefPtr<GResolver> createResolver(GRefPtr<GResolver>&& system)
++{
++    auto* resolver = static_cast<SummitSecureDNSResolver*>(g_object_new(summit_secure_dns_resolver_get_type(), nullptr));
++    resolver->system = system.leakRef();
++    return adoptGRef(G_RESOLVER(resolver));
++}
++
++static void forgetCachedAnswers()
++{
++    // WebKitCachedResolver keeps answers a minute: the new choice applies now.
++    GRefPtr<GResolver> resolver = adoptGRef(g_resolver_get_default());
++    g_signal_emit_by_name(resolver.get(), "reload");
++}
++
++void setSessionSettings(PAL::SessionID sessionID, const String& json, SoupSession* soupSession)
++{
++    RefPtr<JSON::Object> object;
++    if (auto value = JSON::Value::parseJSON(json))
++        object = value->asObject();
++    bool processDefault = object && object->getBoolean("processDefault"_s).value_or(false);
++
++    Mode mode = Mode::System;
++    UTF8CString url;
++    String host;
++    Vector<GRefPtr<GInetAddress>> bootstrap;
++    if (RefPtr dns = processDefault ? object->getObject("dns"_s) : nullptr) {
++        auto modeName = dns->getString("mode"_s);
++        URL provider { dns->getString("url"_s) };
++        if ((modeName == "automatic"_s || modeName == "secure"_s) && provider.protocolIs("https"_s) && !provider.host().isEmpty()) {
++            mode = modeName == "secure"_s ? Mode::Secure : Mode::Automatic;
++            url = makeUTF8CString(provider.string());
++            host = provider.host().convertToASCIILowercase();
++            if (RefPtr addresses = dns->getArray("bootstrap"_s)) {
++                for (auto& item : *addresses) {
++                    if (auto* address = g_inet_address_new_from_string(makeUTF8CString(item->asString()).legacyCStringPointer()))
++                        bootstrap.append(adoptGRef(address));
++                }
++            }
++        }
++    }
++
++    bool changed;
++    {
++        auto& s = state();
++        Locker locker { s.lock };
++        if (!processDefault) {
++            // Another session's settings; or the profile's session no longer
++            // is the process's default.
++            if (s.owner != sessionID)
++                return;
++            s.owner = std::nullopt;
++        } else
++            s.owner = sessionID;
++        changed = s.mode != mode || s.url != url || s.bootstrap.size() != bootstrap.size();
++        s.mode = mode;
++        s.url = WTF::move(url);
++        s.host = WTF::move(host);
++        s.bootstrap = WTF::move(bootstrap);
++        if (soupSession) {
++            s.proxyKnown = true;
++            s.proxy = soup_session_get_proxy_resolver(soupSession);
++            s.tlsDatabase = soup_session_get_tls_database(soupSession);
++        }
++        ++s.generation;
++        if (changed)
++            s.cache.clear();
++    }
++    if (changed) {
++        RELEASE_LOG(Network, "Summit: secure DNS %" PUBLIC_LOG_STRING " for session %" PRIu64, mode == Mode::System ? "off" : mode == Mode::Automatic ? "automatic" : "on", sessionID.toUInt64());
++        forgetCachedAnswers();
++    }
++}
++
++void sessionProxyChanged(PAL::SessionID sessionID, SoupSession* soupSession)
++{
++    auto& s = state();
++    Locker locker { s.lock };
++    if (s.owner != sessionID || !soupSession)
++        return;
++    s.proxyKnown = true;
++    s.proxy = soup_session_get_proxy_resolver(soupSession);
++    s.tlsDatabase = soup_session_get_tls_database(soupSession);
++    ++s.generation;
++}
++
++Vector<String> aliasesOf(const String& host)
++{
++    for (uint16_t type : { typeA, typeAAAA }) {
++        if (auto answer = cachedAnswer(cacheKey(host, type)); answer && !answer->aliases.isEmpty())
++            return answer->aliases;
++    }
++    return { };
++}
++
++} // namespace WebKit::SummitSecureDNS
++
++WTF_ALLOW_UNSAFE_BUFFER_USAGE_END
++
++#endif // USE(SOUP) && USE(SUMMIT)
+diff --git a/Source/WebKit/NetworkProcess/soup/SummitSecureDNSSoup.h b/Source/WebKit/NetworkProcess/soup/SummitSecureDNSSoup.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..faebffe759be78d3286313fce235ad4926d7095b
+--- /dev/null
++++ b/Source/WebKit/NetworkProcess/soup/SummitSecureDNSSoup.h
+@@ -0,0 +1,64 @@
++/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
++
++#pragma once
++
++#if USE(SOUP) && USE(SUMMIT)
++
++#include <pal/SessionID.h>
++#include <wtf/Forward.h>
++#include <wtf/glib/GRefPtr.h>
++
++typedef struct _GResolver GResolver;
++typedef struct _SoupSession SoupSession;
++
++// DNS over HTTPS for the libsoup ports (Linux, Android; Summit #484, as
++// air/OS's CurlNetworkSettingsHaiku for #338).
++//
++// GIO looks every name up through the process's default GResolver, which
++// knows nothing of sessions; the network process's resolver chain is
++// WebKitCachedResolver over this one over the system's. While the profile's
++// own session (the settings' "processDefault") asks for secure DNS, names are
++// asked of its provider over HTTPS (RFC 8484, POST of the wire format) on a
++// thread of their own, through one SoupSession that keeps its HTTP/2
++// connection to the provider, with the profile session's proxy settings and
++// TLS database. One choice for the process is what the ports need: there is
++// one profile per process; its private session has the same choice (as on
++// air/OS); a Tor session's names never reach the resolver (tor's SOCKS port
++// resolves them, and the port is an address); nor do names a proxy resolves
++// (GIO hands an HTTP or SOCKS 5 proxy the host name).
++//
++// Modes (core/NetworkSettings' "dns"): "system": the system's resolver;
++// "automatic": the provider, and the system's when it fails or knows no such
++// name; "secure": the provider only: a failure is the load's error, domain
++// "SummitSecureDNS" ("Secure DNS is unavailable"). The provider's own name is
++// its "bootstrap" addresses when given (the known providers), else the
++// system's. As on air/OS, single-label names, IP addresses, localhost,
++// .local, .internal, .home.arpa, .lan and names in the hosts file go to the
++// system's resolver.
++//
++// Answers are kept for their TTL (at least a minute, at most an hour),
++// lookups of one name at once share one query, A and AAAA are asked at once
++// (no AAAA without an IPv6 route, as AI_ADDRCONFIG), and DNS prefetching
++// (WebCore::prefetchDNS) goes through the same resolver, so a prefetched name
++// costs a navigation nothing.
++
++namespace WebKit::SummitSecureDNS {
++
++// The resolver to install over system (NetworkProcess::platformInitializeNetworkProcess).
++GRefPtr<GResolver> createResolver(GRefPtr<GResolver>&& system);
++
++// A session's network settings (core/NetworkSettings' EngineSettingsJSON, from
++// webkit_summit_network_session_set_network_settings); soupSession is the
++// session's SoupSession when it exists. Only the "processDefault" session's
++// "dns" applies.
++void setSessionSettings(PAL::SessionID, const String& json, SoupSession*);
++// The session's proxy settings changed: the provider is reached through them.
++void sessionProxyChanged(PAL::SessionID, SoupSession*);
++
++// The CNAME chain of host as the provider last answered it (empty when it
++// had none or was not asked): for CNAME uncloaking.
++Vector<String> aliasesOf(const String& host);
++
++} // namespace WebKit::SummitSecureDNS
++
++#endif // USE(SOUP) && USE(SUMMIT)
 diff --git a/Source/WebKit/NetworkProcess/storage/NetworkStorageManager.cpp b/Source/WebKit/NetworkProcess/storage/NetworkStorageManager.cpp
 index a344f51a05aa9782071315a61f86c2f9bd01c901..14771ae47be74f6b1a12675b85df22afd25cc4f5 100644
 --- a/Source/WebKit/NetworkProcess/storage/NetworkStorageManager.cpp
@@ -153460,7 +154535,7 @@ index 0000000000000000000000000000000000000000..c6262473a1cbbe0772c0d857b5de710a
 +    set_source_files_properties(NetworkProcess/webtransport/haiku/WebTransportQuicConnectionHaiku.cpp PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
 +endif ()
 diff --git a/Source/WebKit/PlatformWPE.cmake b/Source/WebKit/PlatformWPE.cmake
-index e8079f7ae7982427dca11003c126bf11871f0eb1..26972647c1e7b3092047ced19fe3cb182b0e6fa6 100644
+index e8079f7ae7982427dca11003c126bf11871f0eb1..b49158c5d574fbe48de886ad52b4296562592af9 100644
 --- a/Source/WebKit/PlatformWPE.cmake
 +++ b/Source/WebKit/PlatformWPE.cmake
 @@ -8,6 +8,11 @@ include(InspectorGResources.cmake)
@@ -153475,7 +154550,7 @@ index e8079f7ae7982427dca11003c126bf11871f0eb1..26972647c1e7b3092047ced19fe3cb18
  if (ENABLE_PDFJS)
      include(PdfJSGResources.cmake)
  endif ()
-@@ -446,6 +451,75 @@ endif ()
+@@ -446,6 +451,77 @@ endif ()
  
  if (ANDROID)
      list(APPEND WebKit_PRIVATE_LIBRARIES Intl::Intl)
@@ -153511,6 +154586,8 @@ index e8079f7ae7982427dca11003c126bf11871f0eb1..26972647c1e7b3092047ced19fe3cb18
 +    list(APPEND WebKit_SOURCES Platform/summit/SummitFingerprinting.cpp Platform/summit/SummitFingerprintingWPE.cpp)
 +    # The compiled-script cache, owned by the network process (#461).
 +    list(APPEND WebKit_SOURCES Platform/summit/SummitBytecodeCache.cpp)
++    # DNS over HTTPS for the network process (#484).
++    list(APPEND WebKit_SOURCES NetworkProcess/soup/SummitSecureDNSSoup.cpp)
 +    list(APPEND WebKit_PRIVATE_INCLUDE_DIRECTORIES "${WEBKIT_DIR}/Platform/summit")
 +    # The page's accessibility tree as air/OS's screen reader gets it
 +    # (summit#315: Android's screen readers). WebPage and WebChromeClient call
@@ -163686,7 +164763,7 @@ index 35975d90dc3962ed5354a1f4d8bf8f7154365313..0ae820fd9397ff47af99544d0542e4eb
      }
  
 diff --git a/Source/WebKit/UIProcess/API/glib/WebKitNetworkSession.cpp b/Source/WebKit/UIProcess/API/glib/WebKitNetworkSession.cpp
-index 1ed3c66da4f72a45fe51108b18be760afd623dd3..bb5c52faf899570f54675fe54d1d73622e124f45 100644
+index 1ed3c66da4f72a45fe51108b18be760afd623dd3..b943cbdbe2fe9fdae0caedbd657827c30805a2c4 100644
 --- a/Source/WebKit/UIProcess/API/glib/WebKitNetworkSession.cpp
 +++ b/Source/WebKit/UIProcess/API/glib/WebKitNetworkSession.cpp
 @@ -26,6 +26,7 @@
@@ -163697,7 +164774,7 @@ index 1ed3c66da4f72a45fe51108b18be760afd623dd3..bb5c52faf899570f54675fe54d1d7362
  #include "WebKitCookieManagerPrivate.h"
  #include "WebKitDownloadPrivate.h"
  #include "WebKitInitialize.h"
-@@ -668,4 +669,29 @@ WebKitDownload* webkit_network_session_download_uri(WebKitNetworkSession* sessio
+@@ -668,4 +669,42 @@ WebKitDownload* webkit_network_session_download_uri(WebKitNetworkSession* sessio
      return download.leakRef();
  }
  
@@ -163724,6 +164801,19 @@ index 1ed3c66da4f72a45fe51108b18be760afd623dd3..bb5c52faf899570f54675fe54d1d7362
 +    else
 +        websiteDataStore->setNetworkProxySettings(WebCore::SoupNetworkProxySettings(WebCore::SoupNetworkProxySettings::Mode::Custom, UTF8CString::unsafeFromUTF8("socks5://127.0.0.1:1"), { }, { }));
 +    NetworkProcessProxy::setTorSettingsSoup(websiteDataStore->sessionID(), WTF::move(json));
++}
++
++// Summit's network settings of a session (#484): core/NetworkSettings'
++// EngineSettingsJSON. Its "dns" is secure DNS (DNS over HTTPS), for the whole
++// network process when "processDefault" marks the profile's own session.
++// Network processes launched later get it too.
++extern "C" WEBKIT_API void webkit_summit_network_session_set_network_settings(WebKitNetworkSession*, const char* settingsJSON);
++
++void webkit_summit_network_session_set_network_settings(WebKitNetworkSession* session, const char* settingsJSON)
++{
++    g_return_if_fail(WEBKIT_IS_NETWORK_SESSION(session));
++    Ref websiteDataStore = webkitWebsiteDataManagerGetDataStore(session->priv->websiteDataManager.get());
++    NetworkProcessProxy::setNetworkSettingsSoup(websiteDataStore->sessionID(), String::fromUTF8(settingsJSON ? settingsJSON : ""));
 +}
 +#endif
  #endif // ENABLE(2022_GLIB_API)
@@ -221945,7 +223035,7 @@ index 0000000000000000000000000000000000000000..11bba1e8bd25e2df13364a96389580e9
 +
 +} // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/Network/NetworkProcessProxy.cpp b/Source/WebKit/UIProcess/Network/NetworkProcessProxy.cpp
-index 18bbe940e7fb60afc54447e77f715b61938fef36..d93f5b17c24f3c8dcc91d7e8e94a4f0afcb9c572 100644
+index 18bbe940e7fb60afc54447e77f715b61938fef36..0cfbcc8ad91af892f75dc10eb9274134afdfbaf0 100644
 --- a/Source/WebKit/UIProcess/Network/NetworkProcessProxy.cpp
 +++ b/Source/WebKit/UIProcess/Network/NetworkProcessProxy.cpp
 @@ -25,12 +25,25 @@
@@ -221984,7 +223074,7 @@ index 18bbe940e7fb60afc54447e77f715b61938fef36..d93f5b17c24f3c8dcc91d7e8e94a4f0a
  #include "WebProcessProxyMessages.h"
  #include "WebPushMessage.h"
  #include "WebResourceLoadStatisticsStore.h"
-@@ -146,6 +162,30 @@ NODELETE static WeakHashSet<NetworkProcessProxy>& networkProcessesSet()
+@@ -146,6 +162,46 @@ NODELETE static WeakHashSet<NetworkProcessProxy>& networkProcessesSet()
  
  WTF_MAKE_TZONE_ALLOCATED_IMPL(NetworkProcessProxy);
  
@@ -222004,6 +223094,22 @@ index 18bbe940e7fb60afc54447e77f715b61938fef36..d93f5b17c24f3c8dcc91d7e8e94a4f0a
 +    for (Ref networkProcess : allNetworkProcesses())
 +        networkProcess->send(Messages::NetworkProcess::SetTorSettingsSoup(sessionID, json), 0);
 +}
++
++static HashMap<PAL::SessionID, String>& networkSettingsSoup()
++{
++    static NeverDestroyed<HashMap<PAL::SessionID, String>> settings;
++    return settings;
++}
++
++void NetworkProcessProxy::setNetworkSettingsSoup(PAL::SessionID sessionID, String&& json)
++{
++    if (json.isEmpty())
++        networkSettingsSoup().remove(sessionID);
++    else
++        networkSettingsSoup().set(sessionID, json);
++    for (Ref networkProcess : allNetworkProcesses())
++        networkProcess->send(Messages::NetworkProcess::SetNetworkSettingsSoup(sessionID, json), 0);
++}
 +#endif
 +
 +#if PLATFORM(HAIKU) && USE(SUMMIT)
@@ -222015,7 +223121,7 @@ index 18bbe940e7fb60afc54447e77f715b61938fef36..d93f5b17c24f3c8dcc91d7e8e94a4f0a
  Vector<Ref<NetworkProcessProxy>> NetworkProcessProxy::allNetworkProcesses()
  {
      return WTF::map(networkProcessesSet(), [](auto& networkProcess) {
-@@ -219,7 +259,7 @@ void NetworkProcessProxy::sendCreationParametersToNewProcess()
+@@ -219,7 +275,7 @@ void NetworkProcessProxy::sendCreationParametersToNewProcess()
      parameters.urlSchemesRegisteredForCustomProtocols = WebProcessPool::urlSchemesWithCustomProtocolHandlers();
      parameters.localhostAliasesForTesting = LegacyGlobalSettings::singleton().hostnamesToRegisterAsLocal();
  
@@ -222024,7 +223130,7 @@ index 18bbe940e7fb60afc54447e77f715b61938fef36..d93f5b17c24f3c8dcc91d7e8e94a4f0a
      parameters.websiteDataStoreParameters = WebsiteDataStore::parametersFromEachWebsiteDataStore();
      WebsiteDataStore::forEachWebsiteDataStore([&](auto& websiteDataStore) {
          addSession(websiteDataStore, SendParametersToNetworkProcess::No);
-@@ -300,6 +340,24 @@ NetworkProcessProxy::NetworkProcessProxy()
+@@ -300,6 +356,26 @@ NetworkProcessProxy::NetworkProcessProxy()
      sendCreationParametersToNewProcess();
      updateProcessAssertion();
      networkProcessesSet().add(*this);
@@ -222045,11 +223151,13 @@ index 18bbe940e7fb60afc54447e77f715b61938fef36..d93f5b17c24f3c8dcc91d7e8e94a4f0a
 +#if USE(SOUP) && USE(SUMMIT)
 +    for (auto& [sessionID, json] : torSettingsSoup())
 +        send(Messages::NetworkProcess::SetTorSettingsSoup(sessionID, json), 0);
++    for (auto& [sessionID, json] : networkSettingsSoup())
++        send(Messages::NetworkProcess::SetNetworkSettingsSoup(sessionID, json), 0);
 +#endif
  #if PLATFORM(IOS_FAMILY)
      addBackgroundStateObservers();
  #endif
-@@ -331,6 +389,16 @@ void NetworkProcessProxy::getLaunchOptions(ProcessLauncher::LaunchOptions& launc
+@@ -331,6 +407,16 @@ void NetworkProcessProxy::getLaunchOptions(ProcessLauncher::LaunchOptions& launc
  {
      launchOptions.processType = ProcessLauncher::ProcessType::Network;
      AuxiliaryProcessProxy::getLaunchOptions(launchOptions);
@@ -222066,7 +223174,7 @@ index 18bbe940e7fb60afc54447e77f715b61938fef36..d93f5b17c24f3c8dcc91d7e8e94a4f0a
  
      if (WebsiteDataStore::shouldMakeNextNetworkProcessLaunchFailForTesting())
          launchOptions.shouldMakeProcessLaunchFailForTesting = true;
-@@ -631,6 +699,41 @@ void NetworkProcessProxy::didReceiveAuthenticationChallenge(PAL::SessionID sessi
+@@ -631,6 +717,41 @@ void NetworkProcessProxy::didReceiveAuthenticationChallenge(PAL::SessionID sessi
      });
  }
  
@@ -222108,7 +223216,7 @@ index 18bbe940e7fb60afc54447e77f715b61938fef36..d93f5b17c24f3c8dcc91d7e8e94a4f0a
  void NetworkProcessProxy::requestLocalNetworkAccessPermission(PAL::SessionID sessionID, WebPageProxyIdentifier pageID, WebCore::ClientOrigin&& origin, WebCore::IPAddressSpace addressSpace, CompletionHandler<void(WebCore::PermissionState)>&& completionHandler)
  {
      RefPtr store = websiteDataStoreFromSessionID(sessionID);
-@@ -711,8 +814,15 @@ void NetworkProcessProxy::logDiagnosticMessage(WebPageProxyIdentifier pageID, co
+@@ -711,8 +832,15 @@ void NetworkProcessProxy::logDiagnosticMessage(WebPageProxyIdentifier pageID, co
  
  void NetworkProcessProxy::terminateWebProcess(WebCore::ProcessIdentifier webProcessIdentifier, IPC::MessageName invalidMessageName)
  {
@@ -222125,7 +223233,7 @@ index 18bbe940e7fb60afc54447e77f715b61938fef36..d93f5b17c24f3c8dcc91d7e8e94a4f0a
  }
  
  void NetworkProcessProxy::processHasUnresponseServiceWorker(WebCore::ProcessIdentifier processIdentifier)
-@@ -794,6 +904,16 @@ void NetworkProcessProxy::resourceLoadDidCompleteWithError(WebPageProxyIdentifie
+@@ -794,6 +922,16 @@ void NetworkProcessProxy::resourceLoadDidCompleteWithError(WebPageProxyIdentifie
      page->resourceLoadDidCompleteWithError(WTF::move(loadInfo), WTF::move(response), WTF::move(error));
  }
  
@@ -222142,7 +223250,7 @@ index 18bbe940e7fb60afc54447e77f715b61938fef36..d93f5b17c24f3c8dcc91d7e8e94a4f0a
  void NetworkProcessProxy::didAllowPrivateTokenUsageByThirdPartyForTesting(PAL::SessionID sessionID, bool wasAllowed, URL&& resourceURL)
  {
      if (RefPtr store = websiteDataStoreFromSessionID(sessionID))
-@@ -1560,6 +1680,12 @@ void NetworkProcessProxy::addSession(WebsiteDataStore& store, SendParametersToNe
+@@ -1560,6 +1698,12 @@ void NetworkProcessProxy::addSession(WebsiteDataStore& store, SendParametersToNe
      // DispatchMessageEvenWhenWaitingForSyncReply flag.
      if (canSendMessage() && sendParametersToNetworkProcess == SendParametersToNetworkProcess::Yes)
          send(Messages::NetworkProcess::AddWebsiteDataStore { store.parameters() }, 0, IPC::SendOption::DispatchMessageEvenWhenWaitingForSyncReply);
@@ -222155,7 +223263,7 @@ index 18bbe940e7fb60afc54447e77f715b61938fef36..d93f5b17c24f3c8dcc91d7e8e94a4f0a
  }
  
  void NetworkProcessProxy::removeSession(WebsiteDataStore& websiteDataStore, CompletionHandler<void(String&&)>&& completionHandler)
-@@ -2124,6 +2250,88 @@ void NetworkProcessProxy::cookiesDidChange(PAL::SessionID sessionID)
+@@ -2124,6 +2268,88 @@ void NetworkProcessProxy::cookiesDidChange(PAL::SessionID sessionID)
          protect(websiteDataStore->cookieStore())->cookiesDidChange();
  }
  
@@ -222245,7 +223353,7 @@ index 18bbe940e7fb60afc54447e77f715b61938fef36..d93f5b17c24f3c8dcc91d7e8e94a4f0a
  {
      if (!canSendMessage())
 diff --git a/Source/WebKit/UIProcess/Network/NetworkProcessProxy.h b/Source/WebKit/UIProcess/Network/NetworkProcessProxy.h
-index c435f8fbaca0cf65f822fb7cc20ecfa9cdfc0e2f..8c0233b3ebd52e13919445ef54b66a24c1a1302a 100644
+index c435f8fbaca0cf65f822fb7cc20ecfa9cdfc0e2f..81bf27a68b40493622f64b251149a928c6419390 100644
 --- a/Source/WebKit/UIProcess/Network/NetworkProcessProxy.h
 +++ b/Source/WebKit/UIProcess/Network/NetworkProcessProxy.h
 @@ -39,6 +39,9 @@
@@ -222299,7 +223407,7 @@ index c435f8fbaca0cf65f822fb7cc20ecfa9cdfc0e2f..8c0233b3ebd52e13919445ef54b66a24
      void didAllowPrivateTokenUsageByThirdPartyForTesting(PAL::SessionID, bool wasAllowed, URL&&);
  
  #if ENABLE(APP_BOUND_DOMAINS)
-@@ -381,6 +403,27 @@ public:
+@@ -381,6 +403,29 @@ public:
      void navigateServiceWorkerClient(WebCore::FrameIdentifier, WebCore::ScriptExecutionContextIdentifier, const URL&, CompletionHandler<void(std::optional<WebCore::PageIdentifier>, std::optional<WebCore::FrameIdentifier>)>&&);
  
      void cookiesDidChange(PAL::SessionID);
@@ -222320,6 +223428,8 @@ index c435f8fbaca0cf65f822fb7cc20ecfa9cdfc0e2f..8c0233b3ebd52e13919445ef54b66a24
 +    // A Tor session's settings (#357, NetworkSessionSoup::setTorSettingsSummit);
 +    // kept for network processes launched later, which get them first.
 +    static void setTorSettingsSoup(PAL::SessionID, String&& json);
++    // A session's network settings (#484, secure DNS), kept the same way.
++    static void setNetworkSettingsSoup(PAL::SessionID, String&& json);
 +#endif
 +#if USE(SUMMIT_COOKIE_CHANGES)
 +    void cookiesDidChangeWithDetails(PAL::SessionID, const Vector<WebCore::CookieChange>&);
@@ -222327,7 +223437,7 @@ index c435f8fbaca0cf65f822fb7cc20ecfa9cdfc0e2f..8c0233b3ebd52e13919445ef54b66a24
  
  #if ENABLE(INSPECTOR_NETWORK_THROTTLING)
      void setEmulatedConditions(PAL::SessionID, std::optional<uint64_t> bandwidthBytesPerSecond, Seconds latency);
-@@ -432,6 +475,9 @@ private:
+@@ -432,6 +477,9 @@ private:
  
      // Message handlers
      void didReceiveAuthenticationChallenge(PAL::SessionID, WebPageProxyIdentifier, const std::optional<WebCore::SecurityOriginData>&, WebCore::AuthenticationChallenge&&, bool, AuthenticationChallengeIdentifier);
