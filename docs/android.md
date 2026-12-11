@@ -1005,6 +1005,23 @@ Measured on 30 November 2026:
   2,856), two to 5,896 (Chrome 5,766). Before, the speed came from the
   times the events were processed, and WebKit's own glide went about a
   quarter as far.
+- The toolbars slide over the page instead of resizing it (12 Dec 2026).
+  Hiding them at the start of a fling used to resize the page's view, which
+  gave the page new buffers and laid it out again (style, layout and a
+  compositor frame at the new size: ~250 ms of disturbed frames on
+  smh.com.au) in the middle of the fling. Now the view keeps its full height
+  (`SlidingBars`), and the height the still toolbars cover goes to the engine
+  250 ms after scrolling stops (`Browser.setToolbarCover`,
+  `WebPage.setObscuredBottom`,
+  `webkit_summit_web_view_set_obscured_bottom`: WebKit's bottom obscured
+  content inset). The page then lays out above them: fixed elements sit on
+  the bottom toolbar, `innerHeight` is what can be seen, and the end of the
+  page can be scrolled into sight. `100vh` is the height with the toolbars
+  hidden, as in Chrome. Pulling the page down at its top brings the toolbars
+  back, for a page that fits once they are hidden. smh.com.au, five flings
+  down and five up on the POCO C95 Pro: 15-28 slow frames at 52-57 fps
+  before, 5-12 at 61 fps after (Chrome 3-4; 4-5 with the toolbars never
+  hiding). An engine without the call keeps the old resizing.
 - Foldables and tablets (1 Dec 2026, API 36 Pixel 9 Pro Fold and
   2560x1600 tablet emulators, daaaf5a6): unfolding switches to the tab
   strip and back, and the pages stay. The page keeps the paragraph being

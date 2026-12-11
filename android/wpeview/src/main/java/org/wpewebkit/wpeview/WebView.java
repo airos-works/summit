@@ -2272,6 +2272,11 @@ public class WebView extends FrameLayout {
         return true;
     }
 
+    /** Physical pixels per logical (CSS) pixel of the page's view. */
+    public float getScale() {
+        return wpeToplevel != null ? wpeToplevel.getScale() : getResources().getDisplayMetrics().density;
+    }
+
     @Override
     protected void onSizeChanged(int w, int h, int oldw, int oldh) {
         super.onSizeChanged(w, h, oldw, oldh);

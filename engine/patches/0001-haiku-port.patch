@@ -166165,7 +166165,7 @@ index c31803950d4d66cc02796e2cd192d50bb31994e5..640849f11ec62305d51527982cce3b9f
  RefPtr<WebKit::WebExtension> webkitWebExtensionToImpl(WebKitWebExtension*);
  
 diff --git a/Source/WebKit/UIProcess/API/glib/WebKitWebView.cpp b/Source/WebKit/UIProcess/API/glib/WebKitWebView.cpp
-index c3615e86505b84031bdc019c73ccb7026644a05f..424ff18e4cbb251c5124a9dac169ade285945951 100644
+index c3615e86505b84031bdc019c73ccb7026644a05f..fab5e1c62dae74c7f7e5d458e70a75e63088179a 100644
 --- a/Source/WebKit/UIProcess/API/glib/WebKitWebView.cpp
 +++ b/Source/WebKit/UIProcess/API/glib/WebKitWebView.cpp
 @@ -71,9 +71,23 @@
@@ -166469,7 +166469,7 @@ index c3615e86505b84031bdc019c73ccb7026644a05f..424ff18e4cbb251c5124a9dac169ade2
  
      GRefPtr<WebKitHitTestResult> hitTestResult = adoptGRef(webkitHitTestResultCreate(hitTestResultData));
      gboolean returnValue;
-@@ -3787,6 +3937,112 @@ void webkit_web_view_load_request(WebKitWebView* webView, WebKitURIRequest* requ
+@@ -3787,6 +3937,128 @@ void webkit_web_view_load_request(WebKitWebView* webView, WebKitURIRequest* requ
      getPage(webView).loadRequest(WTF::move(resourceRequest));
  }
  
@@ -166532,6 +166532,22 @@ index c3615e86505b84031bdc019c73ccb7026644a05f..424ff18e4cbb251c5124a9dac169ade2
 +    webView->priv->view->setSummitScrollHandler([handler, userData](int x, int y) {
 +        handler(x, y, userData);
 +    });
++}
++
++// How much of the bottom of the view the browser's toolbars cover, in the
++// view's (logical) pixels. wpeview keeps the view at its full height while
++// Summit's toolbars slide, so hiding or showing them neither reallocates the
++// view's buffers nor lays the page out again in the middle of a fling; the
++// browser gives the covered height here once scrolling stops. WebCore lays
++// the page out in the uncovered part (fixed elements sit above the toolbar,
++// 100vh is what can be seen) and lets it scroll far enough for its end to
++// show above the toolbar.
++extern "C" WEBKIT_API void webkit_summit_web_view_set_obscured_bottom(WebKitWebView*, double bottom);
++
++void webkit_summit_web_view_set_obscured_bottom(WebKitWebView* webView, double bottom)
++{
++    g_return_if_fail(WEBKIT_IS_WEB_VIEW(webView));
++    getPage(webView).setObscuredContentInsets({ 0, 0, static_cast<float>(std::max(0.0, bottom)), 0 });
 +}
 +
 +#if USE(ATSPI)

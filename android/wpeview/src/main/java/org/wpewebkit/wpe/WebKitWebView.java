@@ -328,6 +328,11 @@ public final class WebKitWebView {
         return mNativePtr != 0 && nativeSetScrollHandler(mNativePtr, listener != null);
     }
 
+    // How much of the view's bottom the browser's toolbars cover, in logical pixels. False without an engine that has it.
+    public boolean setObscuredBottom(float bottom) {
+        return mNativePtr != 0 && nativeSetObscuredBottom(mNativePtr, bottom);
+    }
+
     @Keep
     private void onPageScroll(int x, int y) {
         ScrollListener currentListener = scrollListener;
@@ -997,6 +1002,7 @@ public final class WebKitWebView {
     private native void nativePrewarmProcess(long nativePtr);
     private native boolean nativeRequestAccessibilityTree(long nativePtr, boolean enabled);
     private native boolean nativeSetScrollHandler(long nativePtr, boolean enabled);
+    private native boolean nativeSetObscuredBottom(long nativePtr, float bottom);
     private native void nativeAccessibilityAction(long nativePtr, long node, int action);
     private native void nativeSetBackgroundColor(long nativePtr, float red, float green, float blue, float alpha);
     private native void nativeCaptureSnapshot(long nativePtr, int region, int maxWidth, int maxHeight,

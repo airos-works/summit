@@ -421,6 +421,16 @@ public final class WebPage {
         return webKitWebView.setScrollListener(listener != null ? listener::onPageScroll : null);
     }
 
+    /**
+     * How much of the bottom of the view the browser's toolbars cover, in logical pixels (physical pixels divided by
+     * {@link WebView#getScale()}). A browser whose toolbars slide over the page keeps the view at its full height
+     * and gives the covered height here once scrolling stops: the page lays out above them and can scroll its end
+     * into sight, and no fling is interrupted by a resize. False without an engine that has it.
+     */
+    public boolean setObscuredBottom(float bottom) {
+        return !destroyed && webKitWebView.setObscuredBottom(bottom);
+    }
+
     // The proxies are borrowed from the WebKitWebView. They do nothing once the page is destroyed.
     @NonNull
     WPEView getWPEView() {

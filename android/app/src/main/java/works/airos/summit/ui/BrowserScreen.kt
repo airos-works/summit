@@ -142,6 +142,7 @@ fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) 
       BoxWithConstraints(Modifier.fillMaxSize()) {
         val wide = maxWidth >= 600.dp
         if (fullscreen) {
+          SideEffect { browser.setToolbarCover(0, now = true) }
           PageHost(browser)
           return@BoxWithConstraints
         }
@@ -164,6 +165,8 @@ fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) 
             }
             Panel.Page -> SlidingBars(
               hidden = barsHidden,
+              fullHeightPage = browser.obscuredBottomSupported,
+              onCover = { browser.setToolbarCover(it) },
               onMoving = { barsMoving = it },
               top = {
                 ExtensionToolbarTheme(browser, tab, header = true) {
@@ -177,12 +180,15 @@ fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) 
               },
               bottom = {
                 ExtensionToolbarTheme(browser, tab) {
-                  if (browser.findMatches != null) FindBar(browser)
-                  else if (!wide && !editing) {
-                    BottomBar(browser, tab, onTabs = {
-                      tab?.let { browser.capturePicture(it) }
-                      panel = Panel.Tabs
-                    }, onLibrary = { panel = Panel.Library }, onMenu = { menuOpen = true })
+                  // Opaque: the page's view goes on under it.
+                  Box(Modifier.background(MaterialTheme.colorScheme.surface)) {
+                    if (browser.findMatches != null) FindBar(browser)
+                    else if (!wide && !editing) {
+                      BottomBar(browser, tab, onTabs = {
+                        tab?.let { browser.capturePicture(it) }
+                        panel = Panel.Tabs
+                      }, onLibrary = { panel = Panel.Library }, onMenu = { menuOpen = true })
+                    }
                   }
                 }
               },
@@ -273,6 +279,8 @@ private fun ExtensionToolbarTheme(browser: Browser, tab: Tab?, header: Boolean =
 @Composable
 private fun SlidingBars(
   hidden: Boolean,
+  fullHeightPage: Boolean,
+  onCover: (Int) -> Unit,
   onMoving: (Boolean) -> Unit,
   top: @Composable () -> Unit,
   bottom: @Composable () -> Unit,
@@ -290,7 +298,11 @@ private fun SlidingBars(
     val topHeight = topPlaceables.sumOf { it.height }
     val bottomHeight = bottomPlaceables.sumOf { it.height }
     val f = fraction
-    val pageHeight = if (hidden || f > 0f) height else (height - topHeight - bottomHeight).coerceAtLeast(0)
+    // With fullHeightPage the page's view never changes size for the toolbars: they slide over it, and the engine is
+    // told what they cover once scrolling stops (Browser.setToolbarCover). Otherwise it is resized.
+    val pageHeight = if (fullHeightPage || hidden || f > 0f) height else (height - topHeight - bottomHeight).coerceAtLeast(0)
+    // Below the top toolbar, the page's view goes on under the bottom one and past the window's edge.
+    onCover(if (!fullHeightPage || hidden) 0 else topHeight + bottomHeight)
     val pagePlaceables = pages.map { it.measure(constraints.copy(minWidth = width, minHeight = pageHeight, maxHeight = pageHeight)) }
     layout(width, height) {
       val topY = -Math.round(topHeight * f)

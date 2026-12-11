@@ -74,6 +74,8 @@ class Browser private constructor(private val appContext: Context) {
      * bottom of a page, by the toolbars' height): scrolling that soon after is not the person's.
      */
     private const val TOOLBARS_SETTLE_MS = 700L
+    /** How long scrolling must have stopped before the page lays out again for the toolbars' new place. */
+    private const val COVER_SETTLE_MS = 250L
 
     @Volatile private var instance: Browser? = null
 
@@ -319,13 +321,67 @@ class Browser private constructor(private val appContext: Context) {
 
   fun showToolbars() = hideToolbars(false)
 
+  /**
+   * The page's view keeps its full height while the toolbars slide over it (an engine without
+   * webkit_summit_web_view_set_obscured_bottom: false, and the view is resized instead). Resizing the view as the
+   * toolbars hid at the start of a fling laid the page out again and gave it new buffers mid-fling: smh.com.au's ten
+   * flings had 15-28 slow frames that way and 4-5 without (Chrome 3-4). The height the toolbars cover when they are
+   * still (BrowserScreen's SlidingBars) goes to the engine once scrolling has stopped, so the page lays out above
+   * them (fixed elements over the bottom toolbar, its end reachable) while nothing moves.
+   */
+  var obscuredBottomSupported by mutableStateOf(false)
+    private set
+  private var coverPx = 0
+
+  /** Physical pixels the toolbars cover at the bottom of the page's view when they are still. */
+  fun setToolbarCover(px: Int, now: Boolean = false) {
+    if (px == coverPx && !now) return
+    coverPx = px
+    handler.removeCallbacks(applyCover)
+    val scrolling = SystemClock.uptimeMillis() - lastScrollAt < COVER_SETTLE_MS
+    handler.postDelayed(applyCover, if (now || !scrolling) 0 else COVER_SETTLE_MS)
+  }
+  private var lastScrollAt = 0L
+
+  private val applyCover = Runnable { selected?.page?.let { giveCover(it) } }
+
+  private fun giveCover(page: WebPage) {
+    val scale = view?.scale ?: appContext.resources.displayMetrics.density
+    // At the bottom of a page the layout moves the scroll position by the change: not the person's scrolling.
+    if (page === selected?.page) scrollSettledAt = maxOf(scrollSettledAt, SystemClock.uptimeMillis() + COVER_SETTLE_MS)
+    obscuredBottomSupported = page.setObscuredBottom(coverPx / scale)
+  }
+
   private fun hideToolbars(hidden: Boolean) {
     scrollRun = 0
     if (toolbarsHidden == hidden) return
     toolbarsHidden = hidden
+    // A view that keeps its size reports no passing positions (only the layout for the new cover moves it, which
+    // giveCover keeps out); a resized one does.
+    if (obscuredBottomSupported) return
     scrollSettledAt = SystemClock.uptimeMillis() + TOOLBARS_SETTLE_MS
     handler.removeCallbacks(toolbarsSettled)
     if (hidden) handler.postDelayed(toolbarsSettled, TOOLBARS_SETTLE_MS)
+  }
+
+  private var dragStartY = Float.NaN
+
+  /**
+   * A touch on the page (MainActivity gives every one that goes to the page's view): pulling the page down at its
+   * top brings the toolbars back, as in Chrome. A page that fits once they are hidden cannot scroll to show them.
+   */
+  fun pageTouch(event: android.view.MotionEvent) {
+    when (event.actionMasked) {
+      android.view.MotionEvent.ACTION_DOWN -> dragStartY = event.rawY
+      android.view.MotionEvent.ACTION_MOVE -> {
+        if (dragStartY.isNaN() || !toolbarsHidden || scrollPageY > TOOLBARS_TOP) return
+        if (event.rawY - dragStartY > TOOLBARS_SHOW_AFTER * appContext.resources.displayMetrics.density) {
+          dragStartY = Float.NaN
+          hideToolbars(false)
+        }
+      }
+      android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> dragStartY = Float.NaN
+    }
   }
 
   // A page that reached its top while the toolbars were settling (its positions were ignored then) shows them.
@@ -336,6 +392,12 @@ class Browser private constructor(private val appContext: Context) {
   /** The selected page scrolled to y (CSS pixels): far enough down hides the toolbars, far enough up shows them. */
   private fun pageScrolled(tab: Tab, y: Int) {
     if (tab !== selected) return
+    lastScrollAt = SystemClock.uptimeMillis()
+    // The page lays out for the toolbars' place only once scrolling has stopped.
+    if (handler.hasCallbacks(applyCover)) {
+      handler.removeCallbacks(applyCover)
+      handler.postDelayed(applyCover, COVER_SETTLE_MS)
+    }
     if (tab.id != scrollTabId) {
       scrollTabId = tab.id
       scrollPageY = y
@@ -497,6 +559,7 @@ class Browser private constructor(private val appContext: Context) {
     val v = view ?: return
     val page = tab.page ?: createPage(tab)
     if (v.page !== page) v.setPage(page)
+    giveCover(page)
     handler.post { extensions.syncTabs() }
     // Later, not now: this may run inside an engine callback (a page opening
     // a window) whose own page must not be destroyed under it.
@@ -541,6 +604,8 @@ class Browser private constructor(private val appContext: Context) {
     // Login forms go to the device's autofill service (#487); private and Tor tabs are filled but never saved.
     page.enableAutofill(!tab.private && !tab.tor)
     page.setScrollListener { _, y -> pageScrolled(tab, y) }
+    // From its first layout the page knows what the toolbars cover.
+    giveCover(page)
     page.setClient(object : WebPageClient() {
       override fun onPageStarted(page: WebPage, url: String) {
         if (tab === selected) showToolbars()

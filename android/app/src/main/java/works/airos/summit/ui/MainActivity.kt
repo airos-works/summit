@@ -58,6 +58,7 @@ class MainActivity : ComponentActivity() {
       if (touchToPage != null) onUserInteraction()
     }
     val page = touchToPage ?: return super.dispatchTouchEvent(event)
+    browser.pageTouch(event)
     if (event.actionMasked == android.view.MotionEvent.ACTION_UP || event.actionMasked == android.view.MotionEvent.ACTION_CANCEL)
       touchToPage = null
     if (!page.isAttachedToWindow) return super.dispatchTouchEvent(event)

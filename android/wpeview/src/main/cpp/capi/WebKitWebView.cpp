@@ -97,6 +97,9 @@ extern "C" __attribute__((weak)) void webkit_summit_web_view_set_accessibility_h
 typedef void (*SummitScrollFunc)(int x, int y, gpointer userData);
 extern "C" __attribute__((weak)) void webkit_summit_web_view_set_scroll_handler(
     WebKitWebView*, SummitScrollFunc, gpointer);
+// How much of the view's bottom the browser's toolbars cover, in logical pixels (the view keeps its full height while
+// they slide). Weak, as above.
+extern "C" __attribute__((weak)) void webkit_summit_web_view_set_obscured_bottom(WebKitWebView*, double);
 
 static GQuark webViewBridgeQuark()
 {
@@ -436,6 +439,7 @@ public:
             JNI::NativeMethod<void(jlong)>("nativePrewarmProcess", nativePrewarmProcess),
             JNI::NativeMethod<jboolean(jlong, jboolean)>("nativeRequestAccessibilityTree", nativeRequestAccessibilityTree),
             JNI::NativeMethod<jboolean(jlong, jboolean)>("nativeSetScrollHandler", nativeSetScrollHandler),
+            JNI::NativeMethod<jboolean(jlong, jfloat)>("nativeSetObscuredBottom", nativeSetObscuredBottom),
             JNI::NativeMethod<void(jlong, jlong, jint)>("nativeAccessibilityAction", nativeAccessibilityAction),
             JNI::NativeMethod<void(jlong, jfloat, jfloat, jfloat, jfloat)>(
                 "nativeSetBackgroundColor", nativeSetBackgroundColor),
@@ -602,6 +606,7 @@ private:
     static jboolean nativeRequestAccessibilityTree(JNIEnv*, jobject, jlong nativePtr, jboolean enabled);
     static void nativeAccessibilityAction(JNIEnv*, jobject, jlong nativePtr, jlong node, jint action);
     static jboolean nativeSetScrollHandler(JNIEnv*, jobject, jlong nativePtr, jboolean enabled);
+    static jboolean nativeSetObscuredBottom(JNIEnv*, jobject, jlong nativePtr, jfloat bottom);
     static void onPageScroll(int x, int y, gpointer userData);
     static void onAccessibilityTree(const char* json, gpointer userData);
     static void onAccessibilityChanged(guint64 focusedNode, const char* announcement, gboolean assertive,
@@ -2307,6 +2312,16 @@ jboolean JNIWebKitWebViewCache::nativeSetScrollHandler(JNIEnv*, jobject, jlong n
     auto* bridge = JNI::from_jlong<WebKitWebViewBridge>(nativePtr);
     webkit_summit_web_view_set_scroll_handler(
         bridge->m_webView, enabled ? onPageScroll : nullptr, enabled ? bridge : nullptr);
+    return JNI_TRUE;
+}
+
+// Summit's toolbars cover the bottom of the view, which keeps its full height while they slide: the page lays out above
+// them once scrolling stops. Returns false without an engine that has it (the view is then resized instead).
+jboolean JNIWebKitWebViewCache::nativeSetObscuredBottom(JNIEnv*, jobject, jlong nativePtr, jfloat bottom)
+{
+    if (!webkit_summit_web_view_set_obscured_bottom)
+        return JNI_FALSE;
+    webkit_summit_web_view_set_obscured_bottom(JNI::from_jlong<WebKitWebViewBridge>(nativePtr)->m_webView, bottom);
     return JNI_TRUE;
 }
 
