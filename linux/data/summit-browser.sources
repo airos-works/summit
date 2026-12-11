@@ -1,0 +1,7 @@
+# Summit Browser's apt repository (signed; docs/linux.md, "Package
+# repositories"). Installed by the summit-browser package, so Summit updates
+# with the system.
+Types: deb
+URIs: https://github.com/airos-works/summit/releases/download/latest-linux/
+Suites: ./
+Signed-By: /usr/share/keyrings/summit-browser.gpg

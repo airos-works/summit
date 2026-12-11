@@ -3,6 +3,11 @@
 #   1. replaces the rolling GitHub release "latest-linux" (a prerelease whose
 #      tag moves to the built commit) with DIR's .deb and .rpm packages and
 #      debug information;
+#      With SUMMIT_SIGNING_DIR (CI: the key store /data2/signing on the build
+#      server), tools/linux/sign-repo.sh first signs the .rpm packages and
+#      writes the signed apt repository (in latest-linux too), the dnf
+#      repository's metadata (the release "repodata", recreated after
+#      latest-linux) and SHA256SUMS with its minisign signature (#410, #481);
 #   2. rewrites the README's "Latest Linux builds" section (between its
 #      markers, after the Haiku builds) with links to them, and pushes that
 #      as a "[skip ci]" commit.
@@ -17,7 +22,13 @@ DIR="${1:?usage: tools/linux/ci-publish.sh DIR}"
 TAG=latest-linux
 short=${GITHUB_SHA:0:7}
 date=$(date -u +%Y-%m-%d)
-mapfile -t FILES < <(find "$DIR" -maxdepth 1 -type f \( -name '*.deb' -o -name '*.rpm' -o -name '*.tar.xz' \) | sort)
+SIGNED=
+if [ -n "${SUMMIT_SIGNING_DIR:-}" ]; then
+    "$(dirname "$0")/sign-repo.sh" "$DIR"
+    SIGNED=1
+fi
+mapfile -t FILES < <(find "$DIR" -maxdepth 1 -type f \( -name '*.deb' -o -name '*.rpm' -o -name '*.tar.xz' \
+    -o -name 'Packages*' -o -name 'Release*' -o -name InRelease -o -name 'SHA256SUMS*' -o -name 'summit-browser.*' \) | sort)
 [ ${#FILES[@]} -gt 0 ] || { echo "no packages in $DIR" >&2; exit 1; }
 
 notes=$(mktemp)
@@ -28,9 +39,26 @@ For Debian 13, Ubuntu 24.04 and later (.deb) and Fedora 42 and later (.rpm), x86
 Install \`summit-browser\` with the interface for your desktop, \`summit-browser-gnome\` or
 \`summit-browser-kde\` (or both): see docs/linux.md.
 EOF
+if [ -n "$SIGNED" ]; then
+    cat >> "$notes" <<EOF
+
+The packages are also a signed apt and dnf repository, which the summit-browser package
+adds when it is installed (docs/linux.md, "Package repositories"); key
+\`$(gpg --show-keys --with-colons "$DIR/summit-browser.asc" 2>/dev/null | awk -F: '/^fpr/ { print $10; exit }')\`.
+\`SHA256SUMS.minisig\` is the minisign signature of \`SHA256SUMS\` with Summit's release key.
+EOF
+fi
 gh release delete "$TAG" --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag 2>/dev/null || true
 gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --prerelease --target "$GITHUB_SHA" \
     --title "Latest Linux build ($short)" --notes-file "$notes" "${FILES[@]}"
+# The dnf repository's metadata, after the packages it names are up.
+if [ -n "$SIGNED" ]; then
+    gh release delete repodata --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag 2>/dev/null || true
+    gh release create repodata --repo "$GITHUB_REPOSITORY" --prerelease --target "$GITHUB_SHA" \
+        --title "dnf repository metadata (Summit for Linux)" \
+        --notes "The dnf repository of Summit for Linux (docs/linux.md, \"Package repositories\"): with baseurl https://github.com/$GITHUB_REPOSITORY/releases/download/ dnf reads repodata/repomd.xml here; the packages are in latest-linux. Written by CI from $short (tools/linux/sign-repo.sh)." \
+        "$DIR"/repodata/*
+fi
 
 # The README section.
 base="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG"

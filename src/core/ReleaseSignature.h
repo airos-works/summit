@@ -2,9 +2,9 @@
 // Signed releases (#410): Summit installs an update, or the Tor component,
 // only when the release's SHA256SUMS carries a minisign signature
 // (SHA256SUMS.minisig) made with a release key whose public half is compiled
-// in below. The signing key is kept offline by the owner and never on GitHub
-// or a build machine; see docs/updates.md, "Signed releases", and
-// tools/release/sign-release.sh.
+// in below. CI signs every release it publishes with that key, which is kept
+// on the Summit build server only (airos-summit:/data2/signing, readable by
+// the CI runner's user alone); see docs/updates.md, "Signed releases".
 #include <string>
 #include <string_view>
 #include <vector>
@@ -12,16 +12,14 @@
 namespace summit {
 
 // The public keys Summit accepts, as minisign writes them (the second line of
-// minisign.pub, "RW..."). Empty until the owner creates the release key: then
-// releases are accepted on their SHA-256 sums alone, as before. With a key,
-// a release without a valid signature is refused. Two keys may be listed
-// while the key is being replaced.
+// minisign.pub, "RW..."). A release without a valid signature by one of them
+// is refused. Two keys may be listed while the key is being replaced.
 inline const std::vector<std::string>& ReleaseSigningKeys()
 {
     static const std::vector<std::string> keys = {
-        // The owner's step (docs/updates.md, "Signed releases"): paste the
-        // public key line here, e.g.
-        // "RWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3",
+        // Summit release key 27F465C4E952772F, made 12 Dec 2026
+        // (airos-summit:/data2/signing/summit-release.pub).
+        "RWQvd1LpxGX0J0EqlvasMMYZlrBeGmBlsXqqv1cVCRGwQfdgzfuVevtO",
     };
     return keys;
 }

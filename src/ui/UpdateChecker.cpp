@@ -440,8 +440,8 @@ std::vector<std::string> SigningKeys()
 
 // The release's SHA256SUMS, added to the packages' checksums. With a release
 // key (#410) it must be there with a valid SHA256SUMS.minisig, and must list
-// every package that is installed: the signature, made offline, is what
-// vouches for the files, not GitHub.
+// every package that is installed: the signature, made with a key that is
+// on the Summit build server only, vouches for the files, not GitHub.
 void CheckReleaseSums(ReleaseBuild& build, const std::vector<const ReleasePackage*>& packages)
 {
     const auto keys = SigningKeys();

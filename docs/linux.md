@@ -41,6 +41,90 @@ sudo dnf install ./summit-browser-[0-9]*.x86_64.rpm ./summit-browser-kde-*.x86_6
 The latest builds are on the [latest-linux release](https://github.com/airos-works/summit/releases/tag/latest-linux)
 and in the README.
 
+### Package repositories
+
+Since 12 Dec 2026 (#481) the packages are also a **signed apt and dnf
+repository**, so Summit updates with the system (`apt upgrade`, `dnf
+upgrade`, GNOME Software, Discover). Installing `summit-browser` from a file
+adds the repository and its key, as Chrome's packages do:
+
+- `.deb`: `/etc/apt/sources.list.d/summit-browser.sources` (a conffile) and
+  the keyring `/usr/share/keyrings/summit-browser.gpg`;
+- `.rpm`: `/etc/yum.repos.d/summit-browser.repo` (`%config(noreplace)`,
+  `gpgcheck=1`, `repo_gpgcheck=1`) and the key
+  `/etc/pki/rpm-gpg/RPM-GPG-KEY-summit-browser`.
+
+To add the repository before the first install:
+
+```sh
+# Debian, Ubuntu
+sudo curl -fsSLo /usr/share/keyrings/summit-browser.gpg \
+    https://github.com/airos-works/summit/releases/download/latest-linux/summit-browser.gpg
+sudo tee /etc/apt/sources.list.d/summit-browser.sources <<'EOF'
+Types: deb
+URIs: https://github.com/airos-works/summit/releases/download/latest-linux/
+Suites: ./
+Signed-By: /usr/share/keyrings/summit-browser.gpg
+EOF
+sudo apt update && sudo apt install summit-browser summit-browser-gnome
+
+# Fedora
+sudo curl -fsSLo /etc/pki/rpm-gpg/RPM-GPG-KEY-summit-browser \
+    https://github.com/airos-works/summit/releases/download/latest-linux/summit-browser.asc
+sudo curl -fsSLo /etc/yum.repos.d/summit-browser.repo \
+    https://raw.githubusercontent.com/airos-works/summit/main/linux/data/summit-browser.repo
+sudo dnf install summit-browser summit-browser-kde
+```
+
+(These files are the ones the packages install, `linux/data/summit-browser.*`,
+so the package takes them over without a question.) Check the key's
+fingerprint: **`EA93 3DAB BCC2 0A07 9F3A 13D2 33E7 7FEF F242 1CEF`**
+(RSA 4096, "Summit Browser Linux packages (airos-works/summit)").
+
+**Hosting.** GitHub release assets, which need no server of our own:
+
+- apt reads a "flat" repository: `InRelease` (signed), `Release`,
+  `Release.gpg`, `Packages(.xz)` sit in the `latest-linux` release beside the
+  `.deb` files (`deb URL/latest-linux/ ./`).
+- dnf needs its metadata in a `repodata/` folder under the base URL, so the
+  base URL is `https://github.com/airos-works/summit/releases/download/` and
+  the metadata is the release **`repodata`** (`repomd.xml`, signed as
+  `repomd.xml.asc`); its package entries are `latest-linux/NAME.rpm`. Every
+  `.rpm` is signed too.
+- Checked on 12 Dec 2026 in containers on airos-summit against the live
+  GitHub URLs: Ubuntu 24.04 and Debian 13 (`apt update`, `apt-get install
+  --download-only`), Fedora 42 (dnf5 `makecache`, `download`, `rpm -K`:
+  "digests signatures OK"); apt with another key refused the repository
+  (`NO_PUBKEY 33E77FEFF2421CEF`).
+- The repository holds the latest build only. While CI recreates
+  `latest-linux` (a few minutes after each Linux build) `apt update` or `dnf`
+  may fail once; the next try works. GitHub Pages (summitbrowser.works) was
+  not used: apt can only fetch packages from the repository's own URL, Pages
+  allows 100 MB a file and 1 GB a site, and the packages are 300 MB a build.
+  A host of our own (e.g. `packages.summitbrowser.works`) would give nicer
+  URLs and old versions; nothing else needs it.
+
+**How CI makes it.** `tools/linux/ci-publish.sh` runs
+`tools/linux/sign-repo.sh` on the build server (with `SUMMIT_SIGNING_DIR`, set
+in `.github/workflows/linux.yml`): `rpmsign` signs the `.rpm` files,
+`apt-ftparchive` writes `Packages` and `Release` (signed with gpg as
+`InRelease` and `Release.gpg`), `createrepo_c` writes the dnf metadata
+(`repomd.xml.asc`), and `SHA256SUMS` of everything is signed with Summit's
+release key (`SHA256SUMS.minisig`, docs/updates.md › Signed releases). The
+tools are on the server (airos-ci `server/setup-summit-server.sh`).
+
+**The key.** In the key store on airos-summit (192.168.1.93),
+`/data2/signing/` (mode 0700, the runner's user `ghrunner`; its `README`
+says what each file is): `summit-linux-repo.secret.asc` (the secret key,
+no passphrase: CI signs unattended), `summit-linux-repo.pub.asc` and
+`summit-linux-repo.gpg` (public), `summit-linux-repo.revoke.asc` (the
+revocation certificate). `sign-repo.sh` imports the secret key into a GnuPG
+home of its own run, deleted when it ends. **Changing the key:** make a new
+one there, commit its public half as `linux/data/summit-browser.{asc,gpg}`,
+and sign with both for a while (installed systems trust the old key until a
+package with the new one is installed; apt accepts `InRelease` signed by
+either key in the keyring once both are in it).
+
 The profile lives in the XDG folders: `~/.config/summit/profile.json` (the same
 format as air/OS's and Android's: bookmarks, history, settings, sessions),
 `~/.local/share/summit` (cookies, website data) and `~/.cache/summit`.

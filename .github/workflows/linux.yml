@@ -2,7 +2,10 @@
 # Fedora; x86_64 and arm64; the engine, and the GNOME and KDE interfaces) with
 # tools/linux/ci-build.sh, on every push to main as the air/OS build does, and
 # publishes them on main to the rolling "latest-linux" release with links in
-# the README (tools/linux/ci-publish.sh).
+# the README (tools/linux/ci-publish.sh), signed: the .rpm packages, a signed
+# apt and dnf repository (the dnf metadata as the release "repodata") and
+# SHA256SUMS.minisig (tools/linux/sign-repo.sh, with the keys in the build
+# server's /data2/signing; #410, #481).
 #
 # Runs on the Summit build server (airos-summit.local, runner label airos-summit),
 # which builds everything in Docker (tools/linux/Dockerfile; the runner's user
@@ -54,4 +57,6 @@ jobs:
         if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
+          # The key store (the repository key, the release key): sign-repo.sh.
+          SUMMIT_SIGNING_DIR: /data2/signing
         run: tools/linux/ci-publish.sh "$RUNNER_TEMP/linux"

@@ -1,12 +1,17 @@
 #!/usr/bin/env bash
-# sign-release.sh TAG [SECRET_KEY]: sign a Summit release's SHA256SUMS with the
-# offline release key (#410) and attach the signature, SHA256SUMS.minisig.
+# sign-release.sh TAG [KEY]: (re)sign a Summit release's SHA256SUMS with the
+# release key (#410) and attach the signature, SHA256SUMS.minisig.
 #
-# Run by the owner on the machine that holds the key (never a build machine,
-# never CI): an offline computer, or the owner's own with the key on removable
-# storage. Needs gh (signed in, with write access to the releases) and
-# minisign. TAG: latest, latest-haiku, ... SECRET_KEY defaults to
-# ~/.minisign/summit-release.key.
+# CI signs every release it publishes (airos-ci apps/publish.sh); this is for
+# a release whose signature must be made again (a new key, or one published
+# before signing). KEY is the minisign secret key: a local path, or HOST:PATH
+# for a key on another machine, by default
+# airos-summit:/data2/signing/summit-release.key, the key store on the Summit
+# build server. A remote key never leaves its host: SHA256SUMS goes there over
+# ssh, minisign runs there as the key's owner (SIGN_USER, ghrunner) through
+# sudo, and only the signature comes back. Needs gh (signed in, with write
+# access to the releases) and, for a local key, minisign. YES=1 skips the
+# question.
 #
 # Before signing it checks that SHA256SUMS lists every package of the release
 # and that each matches the SHA-256 GitHub reports for the file (its
@@ -14,10 +19,13 @@
 # release. Read the trusted comment it signs: it names the release's commit.
 set -euo pipefail
 REPO=${REPO:-airos-works/summit}
-TAG=${1:?usage: sign-release.sh TAG [SECRET_KEY]}
-KEY=${2:-$HOME/.minisign/summit-release.key}
-command -v minisign >/dev/null || { echo "minisign is not installed" >&2; exit 1; }
-[[ -f $KEY ]] || { echo "no secret key at $KEY" >&2; exit 1; }
+TAG=${1:?usage: sign-release.sh TAG [KEY]}
+KEY=${2:-airos-summit:/data2/signing/summit-release.key}
+SIGN_USER=${SIGN_USER:-ghrunner}
+if [[ $KEY != *:* ]]; then
+	command -v minisign >/dev/null || { echo "minisign is not installed" >&2; exit 1; }
+	[[ -f $KEY ]] || { echo "no secret key at $KEY" >&2; exit 1; }
+fi
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 gh release download "$TAG" -R "$REPO" -p SHA256SUMS -D "$work"
@@ -51,8 +59,21 @@ print(f"SHA256SUMS matches the release's {packages} packages")
 PY
 commit=$(sed -n 's/^commit //p' "$work/assets")
 cat "$work/SHA256SUMS"
-read -r -p "Sign these for release $TAG (commit ${commit:0:10})? [y/N] " answer
-[[ $answer == y || $answer == Y ]] || exit 1
-minisign -S -s "$KEY" -m "$work/SHA256SUMS" -t "summit release $TAG ${commit:0:10} $(date -u +%Y-%m-%dT%H:%MZ)"
+if [[ ${YES:-} != 1 ]]; then
+	read -r -p "Sign these for release $TAG (commit ${commit:0:10})? [y/N] " answer
+	[[ $answer == y || $answer == Y ]] || exit 1
+fi
+# The trusted comment CI writes too (apps/publish.sh).
+comment="summit release $TAG ${commit:0:10} $(date -u +%Y-%m-%dT%H:%MZ)"
+if [[ $KEY == *:* ]]; then
+	host=${KEY%%:*} path=${KEY#*:}
+	ssh "$host" "set -euo pipefail; cd /; d=\$(sudo -u $SIGN_USER mktemp -d); trap 'sudo find \"\$d\" -delete' EXIT
+		sudo -u $SIGN_USER tee \"\$d/SHA256SUMS\" >/dev/null
+		sudo -u $SIGN_USER minisign -S -s $(printf '%q' "$path") -m \"\$d/SHA256SUMS\" -t $(printf '%q' "$comment") >/dev/null
+		sudo cat \"\$d/SHA256SUMS.minisig\"" < "$work/SHA256SUMS" > "$work/SHA256SUMS.minisig"
+else
+	minisign -S -s "$KEY" -m "$work/SHA256SUMS" -t "$comment"
+fi
+grep -q '^trusted comment: ' "$work/SHA256SUMS.minisig" || { echo "no signature came back" >&2; exit 1; }
 gh release upload "$TAG" -R "$REPO" --clobber "$work/SHA256SUMS.minisig"
 echo "Signed: $TAG"

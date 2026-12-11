@@ -112,6 +112,13 @@ for size in 16 24 32 48 64 128 256 512; do
     rsvg-convert -w $size -h $size "$SUMMIT_REPO/resources/artwork/app.svg" -o "$dir/works.airos.Summit.png"
 done
 install -Dm644 "$DATA/apparmor-summit" "$STAGE/common/etc/apparmor.d/summit"
+# Summit's signed package repository (#481), so a package installed from a
+# file updates with the system afterwards, as Chrome's does: apt's source and
+# keyring in the .deb, dnf's repository and key in the .rpm.
+install -Dm644 "$DATA/summit-browser.sources" "$STAGE/deb-repo/etc/apt/sources.list.d/summit-browser.sources"
+install -Dm644 "$DATA/summit-browser.gpg" "$STAGE/deb-repo/usr/share/keyrings/summit-browser.gpg"
+install -Dm644 "$DATA/summit-browser.repo" "$STAGE/rpm-repo/etc/yum.repos.d/summit-browser.repo"
+install -Dm644 "$DATA/summit-browser.asc" "$STAGE/rpm-repo/etc/pki/rpm-gpg/RPM-GPG-KEY-summit-browser"
 install -Dm644 "$SUMMIT_REPO/LICENSE" "$OPT/share/doc/summit/LICENSE"
 desktop-file-validate "$STAGE/common/usr/share/applications/works.airos.Summit.desktop" || true
 appstreamcli validate --no-net --pedantic "$STAGE/common/usr/share/metainfo/works.airos.Summit.metainfo.xml" >&2 || true
@@ -266,6 +273,7 @@ deb_build() { # NAME ROOT DEPENDS RECOMMENDS DESCRIPTION...
     local dir="$WORK/deb-$name"
     rm -rf "$dir"; mkdir -p "$dir/DEBIAN"
     cp -a "$root/." "$dir/"
+    if [ "$name" = summit-browser ]; then cp -a "$STAGE/deb-repo/." "$dir/"; fi
     {
         echo "Package: $name"
         echo "Version: $PKG_VERSION-$PKG_RELEASE"
@@ -371,6 +379,7 @@ summit-browser-kde for the interface.
 %install
 cp -a "$STAGE/common/." %{buildroot}/
 rm -rf %{buildroot}/etc/apparmor.d
+cp -a "$STAGE/rpm-repo/." %{buildroot}/
 EOF
     [ -s "$WORK/gnome.files" ] && echo "cp -a \"$STAGE/gnome/.\" %{buildroot}/"
     [ -s "$WORK/kde.files" ] && echo "cp -a \"$STAGE/kde/.\" %{buildroot}/"
@@ -378,6 +387,8 @@ EOF
 
 %files -f $WORK/common.files
 %defattr(-,root,root,-)
+%config(noreplace) /etc/yum.repos.d/summit-browser.repo
+/etc/pki/rpm-gpg/RPM-GPG-KEY-summit-browser
 EOF
     if [ -s "$WORK/gnome.files" ]; then
         cat <<EOF

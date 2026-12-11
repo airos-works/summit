@@ -127,64 +127,86 @@ nor Haiku, tested on the host in `summit_update_tests`;
 ## Signed releases (#410)
 
 The SHA-256 sums above prove only that the files are the ones GitHub serves.
-Someone who can publish a release (a stolen token, a compromised runner) could
-publish other packages with matching sums. So Summit also checks a
-**signature** made with a key that never touches GitHub or a build server.
+Someone who can publish a release (a stolen token, a compromised GitHub
+account) could publish other packages with matching sums. So Summit also
+checks a **signature** made with a key that is not on GitHub.
 
 - **Format.** [minisign](https://jedisct1.github.io/minisign/) (Ed25519).
-  The release has `SHA256SUMS` ("HASH  FILE" lines; airos-ci `apps/publish.sh`
-  attaches it) and `SHA256SUMS.minisig`, made by the owner offline. Summit
-  verifies the signature (`src/core/ReleaseSignature.{h,cpp}`, OpenSSL's
-  Ed25519, both the prehashed "ED" and legacy "Ed" forms, and the trusted
-  comment's global signature), then requires every package it installs to be
-  listed in the signed file with the hash it downloaded. Tests:
+  Each release has `SHA256SUMS` ("HASH  FILE" lines) and
+  `SHA256SUMS.minisig`. Summit verifies the signature
+  (`src/core/ReleaseSignature.{h,cpp}`, OpenSSL's Ed25519, both the
+  prehashed "ED" and legacy "Ed" forms, and the trusted comment's global
+  signature), then requires every package it installs to be listed in the
+  signed file with the hash it downloaded. Tests:
   `summit_release_signature_tests` (fixtures from minisign 0.12 with a
   throw-away key).
 - **Which key.** The public keys compiled in, `ReleaseSigningKeys()` in
-  `src/core/ReleaseSignature.h` (more than one, for a change of key).
-  `SUMMIT_UPDATE_KEY` adds one only together with `SUMMIT_UPDATE_API` (tests).
-- **While the list is empty** (until the owner adds the key) nothing changes:
-  updates install as before. Once it has a key, an unsigned release is not
-  offered ("The newest release (…) is not signed with Summit's release key
-  yet. Summit installs only signed releases."), and a bad signature stops
-  the install ("The release's signature is not valid (…)"). The Tor
-  component (#330), installed from the same release, goes through the same
-  check.
+  `src/core/ReleaseSignature.h` (more than one, for a change of key): since
+  12 Dec 2026 the release key `RWQvd1LpxGX0J0EqlvasMMYZlrBeGmBlsXqqv1cVCRGwQfdgzfuVevtO`
+  (key ID 27F465C4E952772F). `SUMMIT_UPDATE_KEY` adds one only together with
+  `SUMMIT_UPDATE_API` (tests).
+- **What is refused.** An unsigned release is not offered ("The release is
+  not signed with Summit's release key: Summit installs only signed
+  releases."), and a bad signature stops the install ("The release's
+  signature is not valid (…)"). The Tor component (#330), installed from the
+  same release, goes through the same check. Builds from before the key keep
+  installing on the sums alone.
+- **Who signs.** CI, when it publishes: airos-ci `apps/publish.sh` signs
+  `SHA256SUMS` with the trusted comment "summit release TAG COMMIT DATE" and
+  uploads the signature in the same `gh release create`, so a release is
+  never visible unsigned (`latest`, `latest-haiku`). The Linux build signs
+  `latest-linux` the same way (`tools/linux/sign-repo.sh`).
 - **Not signed yet:** the lists Summit downloads at run time (Safe Browsing,
   the content blocker's filter lists, link-privacy rules). They come from
-  their publishers over HTTPS; signing them would need a mirror that re-signs
-  them with an online key, which is a separate decision.
+  their publishers over HTTPS; the plan for a signed mirror is #526.
 
-### Owner steps (once, then per release)
+### Where the key is
 
-These must be done by the owner on their own machine, never on airos-summit
-or a CI runner, and the secret key must never be committed or uploaded.
+The owner chose (11 Dec 2026) to keep the signing keys on the CI server
+rather than offline: **airos-summit (192.168.1.93), `/data2/signing/`**,
+owned by `ghrunner`, the user the self-hosted runner (`airos-summit`,
+`airos-android`) runs as, mode 0700; outside every build tree, runner work
+folder and Docker mount. Its `README` lists every key there. The release key:
 
-1. On an offline or trusted machine, install minisign (`brew install
-   minisign`, `apt install minisign`, or a release from GitHub) and create
-   the key: `minisign -G -p summit-release.pub -s ~/.minisign/summit-release.key`.
-   Choose a strong password. Keep a backup of the `.key` file and its
-   password somewhere offline (a second USB stick).
-2. Put the public key in Summit: the second line of `summit-release.pub`
-   (it starts with `RW`) goes into `ReleaseSigningKeys()` in
-   `src/core/ReleaseSignature.h`, as `"RW…",`, and is committed. Summit builds
-   from then on refuse unsigned releases, so sign the next release (step 3)
-   before people update to it.
-3. For each release CI publishes (`latest`, `latest-haiku`), on the same
-   machine with `gh` signed in: `tools/release/sign-release.sh latest
-   ~/.minisign/summit-release.key`. The script downloads `SHA256SUMS`, checks
-   it against GitHub's digests of the release's packages, shows what it will
-   sign, signs it with the trusted comment "summit release TAG COMMIT DATE"
-   and uploads `SHA256SUMS.minisig` to the release.
-4. Losing the key: add a new public key to `ReleaseSigningKeys()` and keep
-   the old one until installed copies have updated; a compromised key is
-   removed at once (installed copies then need a manual update).
+- `summit-release.key`: the minisign secret key, **without a password**
+  (`minisign -G -W`). A password would have to be in a file beside it for CI
+  to sign, which protects nothing against someone who can read the folder;
+  the owner's offline copy is where encryption helps.
+- `summit-release.pub`: its public key.
+
+What this does and does not protect: a stolen GitHub token, or someone
+publishing from a GitHub-hosted runner, cannot sign a release. Whoever
+controls airos-summit's runner user (any job that runs there, or root on the
+server) can. A key off the server, with a signing step by hand, would close
+that; it is the owner's call.
+
+**Signing a release again** (a new key, or a release published unsigned):
+`tools/release/sign-release.sh TAG` from any machine with `gh` signed in and
+SSH to airos-summit. It checks `SHA256SUMS` against GitHub's digests of the
+release's packages, shows what it will sign, sends `SHA256SUMS` to the
+server, where `minisign` signs it as `ghrunner` (the key never leaves the
+server), and uploads `SHA256SUMS.minisig`. `YES=1` skips the question.
+
+**Changing the key:** make a new one in the key store
+(`sudo -u ghrunner minisign -G -W -p /data2/signing/summit-release-2.pub -s /data2/signing/summit-release-2.key`),
+add its public key to `ReleaseSigningKeys()` beside the old one, point CI at
+it (`RELEASE_MINISIGN_KEY` in airos-ci `.github/workflows/summit.yml`, the key
+name in `tools/linux/sign-repo.sh`), and remove the old public key once the
+installed copies have updated. A key that leaked is removed at once
+(installed copies then need a manual update).
+
+**Backup:** the owner copies `/data2/signing` offline once (an encrypted USB
+stick), and again after a key changes.
 
 Checked on the X399 against a stand-in release server (`SUMMIT_UPDATE_API`,
 `SUMMIT_UPDATE_KEY`, `SUMMIT_UPDATE_DRY_RUN`): a signed release installed (test
 mode) after "SHA256SUMS signed (summit release latest … test)"; an unsigned
 one was not offered; one signed with another key and one whose `SHA256SUMS`
-was changed after signing both failed with the messages above.
+was changed after signing both failed with the messages above. With the real
+key (12 Dec 2026): CI's `apps/publish.sh` (dry run on airos-summit) and
+`sign-release.sh` on the published `latest` both made signatures that
+`VerifyMinisign` accepts with the compiled-in key, and refuses for a changed
+`SHA256SUMS`.
 
 ## Testing
 

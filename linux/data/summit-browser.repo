@@ -1,0 +1,11 @@
+# Summit Browser's dnf repository (signed; docs/linux.md, "Package
+# repositories"). Installed by the summit-browser package, so Summit updates
+# with the system. The metadata is the release "repodata", the packages are
+# in "latest-linux".
+[summit-browser]
+name=Summit Browser
+baseurl=https://github.com/airos-works/summit/releases/download/
+enabled=1
+gpgcheck=1
+repo_gpgcheck=1
+gpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-summit-browser
