@@ -1,4 +1,5 @@
 #include "ui/Containers.h"
+#include "ui/CaptureIndicator.h"
 #include "ui/SecretVault.h"
 #include "ui/AppNetwork.h"
 #include "ui/LinkPrivacyService.h"
@@ -660,6 +661,15 @@ public:
                 if (dynamic_cast<summit::BrowserWindow*>(window)) BMessenger(window).SendMessage(message);
             return;
         }
+        // The Deskbar capture indicator (#439).
+        if (message->what == summit::kCaptureTabsChanged) {
+            fCaptureIndicator.WindowChanged(*message);
+            return;
+        }
+        if (message->what == summit::kCaptureIndicatorRegister) {
+            fCaptureIndicator.Registered(*message);
+            return;
+        }
         if (message->what == kReleaseDownloadContexts) {
             ReleaseRetiredPrivateContexts();
             return;
@@ -942,6 +952,9 @@ public:
             const bool privateWindow = record->privateBrowsing && !record->tor;
             const bool torWindow = record->tor;
             fWindows.erase(record);
+#if SUMMIT_MODERN_WEBKIT
+            fCaptureIndicator.WindowClosed(sender);
+#endif
             if (sender.LockTarget()) {
                 BLooper* looper = nullptr;
                 auto* window = dynamic_cast<summit::BrowserWindow*>(sender.Target(&looper));
@@ -1943,6 +1956,7 @@ public:
 #if SUMMIT_MODERN_WEBKIT
         for (const auto& item : fDownloadListeners) RemoveHandler(item.second.get());
         fDownloadListeners.clear();
+        fCaptureIndicator.Remove();
 #endif
         return true;
     }
@@ -4926,6 +4940,7 @@ private:
     // Closed private sessions whose downloads are still being cancelled.
     std::vector<std::shared_ptr<BWebKitContext>> fRetiredPrivateContexts;
     std::map<BWebKitContext*, std::unique_ptr<summit::DownloadListener>> fDownloadListeners;
+    summit::CaptureIndicator fCaptureIndicator;
     std::vector<BMessage> fPendingExtensionTabs;
     BMessage fExtensionTheme { summit::kExtensionThemeChanged };
     std::map<uint64, uint32> fDataRequests;

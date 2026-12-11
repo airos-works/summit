@@ -10,6 +10,7 @@
 #include "core/PasswordHealth.h"
 #include "core/PrivacyStats.h"
 #include "core/Tor.h"
+#include "CaptureIndicator.h"
 #include "Chrome.h"
 #include "DownloadList.h"
 #include "ExtensionInstaller.h"
@@ -907,10 +908,45 @@ bool BrowserWindow::CaptureNotice(const Tab& selected)
     return true;
 }
 
+// This window's capturing tabs, to the application's Deskbar indicator
+// (#439): sent when they change.
+void BrowserWindow::ReportCaptureTabs()
+{
+    BMessage report(kCaptureTabsChanged);
+    report.AddMessenger("window", BMessenger(this));
+    std::string key;
+    for (const auto& tab : fTabs) {
+        if (!tab.capturingCamera && !tab.capturingMicrophone && !tab.capturingScreen) continue;
+        const bool paused = (!tab.capturingCamera || tab.cameraMuted) && (!tab.capturingMicrophone || tab.microphoneMuted)
+            && (!tab.capturingScreen || tab.screenMuted);
+        const std::string title = DisplayText(tab.ShownTitle(), 60), site = DisplayText(HostOf(tab.url), 60);
+        BMessage entry;
+        entry.AddInt64("id", tab.id);
+        entry.AddString("title", title.c_str());
+        entry.AddString("site", site.c_str());
+        entry.AddBool("camera", tab.capturingCamera);
+        entry.AddBool("microphone", tab.capturingMicrophone);
+        entry.AddBool("screen", tab.capturingScreen);
+        entry.AddBool("paused", paused);
+        report.AddMessage("tab", &entry);
+        key += std::to_string(tab.id) + '\x1f' + title + '\x1f' + site + '\x1f' + char('0' + tab.capturingCamera)
+            + char('0' + tab.capturingMicrophone) + char('0' + tab.capturingScreen) + char('0' + paused) + '\x1e';
+    }
+    if (key == fCaptureReport) return;
+    fCaptureReport = std::move(key);
+    be_app->PostMessage(&report);
+}
+
 void BrowserWindow::CaptureControl(const BMessage& message)
 {
     Tab* tab = FindTabByID(message.GetInt64("tab", 0));
     if (!tab || !tab->view) return;
+    // From the Deskbar indicator's menu (#439): this window comes forward
+    // too, from another workspace or minimized.
+    if (message.GetBool("activate", false)) {
+        if (IsMinimized()) Minimize(false);
+        Activate(true);
+    }
     const std::string action = message.GetString("action", "");
     uint32 kinds = 0;
     if (tab->capturingCamera) kinds |= BWebKitView::CAPTURE_CAMERA;

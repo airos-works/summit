@@ -4851,6 +4851,8 @@ void BrowserWindow::RefreshChrome()
         else if (!strip && !fTabRow->IsHidden(fTabRow)) fTabRow->Hide();
     }
     ReportExtensionTabProperties();
+    // Closed, moved and renamed tabs, for the Deskbar capture indicator (#439).
+    ReportCaptureTabs();
 #endif
     NoteWindowIcon();
     if (auto* tab = ActiveTab()) {
@@ -9232,6 +9234,10 @@ void BrowserWindow::WebKitStateChanged(const BMessage& message)
         }
         // The address field's capture icons.
         if (tab->id == fSelected && (kindsChanged || mutedChanged)) RefreshChrome();
+#if SUMMIT_MODERN_WEBKIT
+        // The Deskbar indicator (#439).
+        ReportCaptureTabs();
+#endif
     }
     const bool wasPlaying = tab->playingAudio;
     message.FindBool("playingAudio", &tab->playingAudio);

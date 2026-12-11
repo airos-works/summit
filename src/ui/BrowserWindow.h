@@ -1236,6 +1236,8 @@ private:
     std::string fWindowNotice;
     std::vector<std::pair<std::string, BMessage>> fWindowNoticeButtons;
     bool fSoftwareRenderingNoticeShown = false;
+    // What this window last told the Deskbar capture indicator (#439).
+    std::string fCaptureReport;
     bool fSoftwareRenderingNoticePending = false;
     // A pop-up window (BrowserWindowOptions::popup).
     bool fPopup = false;
@@ -1403,6 +1405,7 @@ private:
     bool CaptureNotice(const Tab& tab);
     void CaptureControl(const BMessage& message);
     void CaptureIconMenu(const BMessage& message);
+    void ReportCaptureTabs();
     void AutoFillSecretRead(const BMessage& message);
     // Up, Down, Return and Escape while the list shows, and Shift+Delete on
     // a remembered value (DispatchMessage).
