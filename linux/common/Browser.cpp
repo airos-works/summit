@@ -463,6 +463,35 @@ void Window::go(const std::string& text, Tab* target)
     fBrowser->navigate(tab, url);
 }
 
+void GateSandboxSwitches(int& argc, char** argv)
+{
+    bool testing = false;
+    int kept = 1;
+    for (int i = 1; i < argc; ++i) {
+        if (!strcmp(argv[i], "--testing"))
+            testing = true;
+        else
+            argv[kept++] = argv[i];
+    }
+    argv[kept] = nullptr;
+    argc = kept;
+
+    g_autofree char* binary = g_file_read_link("/proc/self/exe", nullptr);
+    if (testing || !binary || !g_str_has_prefix(binary, "/opt/summit/"))
+        return;
+    std::string ignored;
+    if (const char* disabled = g_getenv("WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS"); disabled && strcmp(disabled, "0")) {
+        g_unsetenv("WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS");
+        ignored = "WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS";
+    }
+    if (const char* network = g_getenv("SUMMIT_NETWORK_SANDBOX"); network && !strcmp(network, "0")) {
+        g_unsetenv("SUMMIT_NETWORK_SANDBOX");
+        ignored += std::string(ignored.empty() ? "" : ", ") + "SUMMIT_NETWORK_SANDBOX";
+    }
+    if (!ignored.empty())
+        fprintf(stderr, "Summit: ignoring %s: the sandbox stays on (start with --testing to keep them)\n", ignored.c_str());
+}
+
 std::string PermissionLabel(const std::string& permission)
 {
     static const std::pair<const char*, const char*> names[] = { { "geolocation", "Location" }, { "notifications", "Notifications" },

@@ -239,6 +239,7 @@ int main(int argc, char** argv)
     // Everything Summit and its engine's processes make (the profile,
     // cookies, caches, downloads) is the user's alone (#431).
     umask(0077);
+    summit::desktop::GateSandboxSwitches(argc, argv);
     // --new-window and --private-window (the desktop entry's actions).
     bool newWindowAsked = false, privateWindowAsked = false;
     int kept = 1;

@@ -347,6 +347,54 @@ an AppArmor profile make the user namespaces that needs: the `.deb` installs
 `/etc/apparmor.d/summit` and loads it. With NVIDIA's driver the sandbox also
 gets `/dev/nvidia-uvm`, for CUDA (video decoding).
 
+What a web process gets (#486, `BubblewrapLauncher.cpp`):
+
+- **System files**: only those it reads, found by tracing web processes on
+  pages with video, WebGL, Web Audio and fonts: from `/etc` the dynamic
+  linker's files, fonts, the time zone, the graphics, video and sound
+  drivers' settings (libglvnd, EGL, Vulkan, Mesa, NVIDIA, VA-API, Pulse, ALSA,
+  PipeWire) and the TLS settings; an `/etc/passwd` and `/etc/group` with only
+  the user (no real name); no `machine-id`, host name or network settings.
+  From `/sys` the processor and memory topology and the folders of the
+  graphics devices (and video codecs), not the other devices (USB devices and
+  their serial numbers, network interfaces, disks). The network process and
+  the D-Bus proxy keep all of `/etc` and `/sys`.
+- **Devices**: the GPU nodes, `/dev/udmabuf`, and of V4L2 only the codecs
+  (memory-to-memory nodes, and the media controller nodes of the same
+  devices, for stateless decoders). Cameras and capture cards are not in any
+  web process: the camera reaches pages through the desktop's camera portal
+  (PipeWire) and the screen through the screencast portal, as before.
+- **Not narrowed yet**: the Pulse socket, because pages play their sound from
+  the web process and Pulse cannot let a client play but not record (and
+  PipeWire's Pulse server gives sandboxed clients both); moving it out needs
+  audio in another process. `/dev/nvidia-uvm` likewise: any web process may
+  start a video, and it is started before its pages are known, so whether it
+  will decode on NVDEC cannot be known at launch; that needs decoding in
+  another process (a GPU or media process, which WebKit's Linux ports do not
+  have for media).
+- **GStreamer's registry** is written by the browser's own process (it
+  updates it on a thread when the first sandboxed process starts; changed
+  plug-ins are loaded in GStreamer's scanner helper, not in Summit), and web
+  processes get its folder read-only, so a web process cannot plant entries
+  that other processes load. A web process that finds it out of date (the
+  first start, or after an update while Summit runs) scans for itself and
+  keeps the result in memory.
+- **Skia's shader cache** (program binaries in `$XDG_CACHE_HOME/summit-shaders`,
+  which Android's web processes share) is off in sandboxed web processes
+  (`SUMMIT_SHADER_CACHE=0`): every web process would write binaries that the
+  others hand to their GPU drivers, so one compromised process could plant
+  programs for every site, and without a GPU process no other process can be
+  the cache's only writer. The sandbox never gave web processes that folder
+  anyway.
+- The seccomp filter is still WebKit's (Flatpak's) list of refused system
+  calls.
+
+`WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS` (all sandboxing off) and
+`SUMMIT_NETWORK_SANDBOX=0` (the network process unconfined) are ignored by
+Summit as the packages install it (`/opt/summit`) unless it is started with
+`--testing`, as air/OS's test switches (#411); a copy run from a build tree
+keeps them. Package tests: `summit --testing ...`.
+
 Hardened mode (#456, `hardening.md`) is WebKit's Lockdown Mode, as on air/OS:
 Preferences › Privacy › "Hardened mode for every site", and "Hardened Mode
 for This Site" in the page menu (GNOME), the View menu (KDE) and the shield panel, which turns it

@@ -320,6 +320,13 @@ private:
     std::string fType = "normal", fState = "normal", fTitlePreface;
 };
 
+// Called first in main() (#486, #411's rule): Summit as the packages install
+// it (in /opt/summit) ignores the variables that turn the sandbox off
+// (WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS, SUMMIT_NETWORK_SANDBOX=0) unless
+// it was started with --testing, which this takes out of argv. A copy run
+// from elsewhere (a build tree) keeps them.
+void GateSandboxSwitches(int& argc, char** argv);
+
 // A saved permission's name as Preferences shows it ("Camera").
 std::string PermissionLabel(const std::string& permission);
 // The ranges Clear History and Website Data offers: label and seconds back

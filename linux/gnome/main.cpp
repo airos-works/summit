@@ -398,6 +398,7 @@ int main(int argc, char** argv)
     // Everything Summit and its engine's processes make (the profile,
     // cookies, caches, downloads) is the user's alone (#431).
     umask(0077);
+    summit::desktop::GateSandboxSwitches(argc, argv);
     // Pages' own scroll bars and menus look like the desktop's.
     g_set_prgname("works.airos.Summit");
     g_set_application_name("Summit");
