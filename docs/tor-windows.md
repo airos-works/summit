@@ -254,5 +254,11 @@ from the header only (not from `<meta http-equiv>`).
   WebSockets and DNS prefetches for `.onion` hosts outside the Tor session
   fail with `SummitOnion` (wpeview `ERROR_ONION_BLOCKED`), and onion pages'
   requests to other hosts carry no Referer and a null Origin. WebRTC
-  (`PeerConnection`) and WebTransport are off in Tor tabs' pages.
+  (`PeerConnection`) and WebTransport are off in Tor tabs' pages. No TLS
+  session is resumed (#512), as in Tor Browser: glib-networking keeps one
+  ticket cache for the whole network process, keyed by the server's name
+  only, so a Tor tab's connection offered tickets from other sites' circuits
+  and from normal tabs' direct connections (seen with a SOCKS stand-in for
+  tor). The network process stores no tickets at all
+  (`SoupNetworkSession::disableTLSSessionResumptionSummit`).
 

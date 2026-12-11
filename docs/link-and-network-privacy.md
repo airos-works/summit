@@ -343,9 +343,39 @@ settings above reach them differently:
   `SUMMIT_SECURE_DNS_LOG=1` logs each query and its time.
 - **HTTP cache**: third-party entries are kept per top-level site
   (`ResourceRequestBase::cachePartition`, 6aaae2dc).
-- **HSTS**: only the top-level site's own requests set or use it.
-- **Not on Linux and Android yet**: CNAME uncloaking, and connections, TLS
-  sessions and Alt-Svc kept per top-level site (below).
+- **HSTS**: only the top-level site's own requests set or use it. Checked
+  with a local CA (11 Dec): a third party's `Strict-Transport-Security`
+  neither upgraded its later `http://` loads under another site nor was
+  used after the top-level site had set it; the top-level site's own
+  `http://` navigation was upgraded.
+- **TLS sessions** (#484, #512): none is resumed. glib-networking keeps one
+  ticket cache for the whole network process, keyed by the server's name
+  alone, so the next connection to a name offered a ticket from any earlier
+  one: another top-level site's, a private or Tor session's, another Tor
+  circuit's. Its `session-resumption-enabled` only stops a connection from
+  storing tickets (the lookup ignores it, in the GnuTLS and the OpenSSL
+  backend), so keeping first-party resumption would still hand first-party
+  tickets to third parties. Every connection of the network process's
+  SoupSessions (pages, WebSockets, preconnections, the Secure DNS client)
+  stores none (`SoupNetworkSession::disableTLSSessionResumptionSummit`, at
+  network-event `TLS_HANDSHAKING`). Cost, 10 news pages in fresh
+  processes, 3 rounds each way (Linux, 11 Dec): with GIO's resumption 45-52 %
+  of the 738-836 ClientHellos resumed, without it none of 779-969; network
+  process CPU 16.0-17.4 s either way (no difference above the noise), page
+  loads within the sites' run-to-run spread. A full TLS 1.3 handshake takes
+  the same round trips as a resumed one and about 1 ms more CPU here (a
+  certificate check); TLS 1.2 servers (about 6 % of handshakes) pay one
+  round trip more.
+  `SUMMIT_TLS_RESUMPTION=1` keeps GIO's resumption, for measurements.
+- **Not on Linux and Android yet**: CNAME uncloaking, and connections kept
+  per top-level site. libsoup 3 pools connections per SoupSession and host
+  only (its connection manager is private), so a pool per site needs a
+  SoupSession per site, as Tor tabs have; for every session that means
+  copying each session setting (cookie jar, HSTS store, proxy, TLS database
+  and errors, languages, authentication) to each site's session, following
+  their changes, and evicting idle ones without aborting loads. On 10 news
+  pages it would have separated 8 of 1036 connections. Alt-Svc has nothing
+  to partition (libsoup 3.4 and 3.6 have no HTTP/3).
 
 ### Extension proxy API (#329)
 
