@@ -6,6 +6,7 @@
 // (resources/content-blocker) and libcurl for updates. Kotlin:
 // works.airos.summit.browser.ContentBlockerNative.
 #include "core/ContentBlockerService.h"
+#include "core/NetworkSettings.h"
 #include "core/PageProtections.h"
 #include "ui/PageScripts.h"
 
@@ -225,7 +226,9 @@ public:
         auto* handle = curl.get();
         const char* protocols = plainHTTP ? "http,https" : "https";
         curl_easy_setopt(handle, CURLOPT_URL, url.c_str());
-        curl_easy_setopt(handle, CURLOPT_USERAGENT, "Summit (Android; block list update)");
+        // The generic user agent and TLS 1.2 or later of all Summit's own requests (#417).
+        curl_easy_setopt(handle, CURLOPT_USERAGENT, summit::network::kBackgroundUserAgent);
+        curl_easy_setopt(handle, CURLOPT_SSLVERSION, static_cast<long>(CURL_SSLVERSION_TLSv1_2));
         curl_easy_setopt(handle, CURLOPT_FOLLOWLOCATION, 1L);
         curl_easy_setopt(handle, CURLOPT_MAXREDIRS, 5L);
         curl_easy_setopt(handle, CURLOPT_PROTOCOLS_STR, protocols);
