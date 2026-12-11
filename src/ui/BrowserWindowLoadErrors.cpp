@@ -437,7 +437,7 @@ bool BrowserWindow::MediaTookOverLoad(Tab& tab, const BMessage& message, uint64 
     tab.mediaGeneration = generation;
     const std::string url = StoredURL(message.GetString("loadErrorURL", tab.url.c_str()));
     const char* title = message.GetString("title", "");
-    if (!fPrivate) {
+    if (!Unrecorded(tab)) {
         const PageRecord visit { url, *title ? title : url };
         RecordVisit(visit);
     }

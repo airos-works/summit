@@ -1,4 +1,5 @@
 #include "BrowserWindow.h"
+#include "core/RequestOtr.h"
 #include "AppNetwork.h"
 // Summit carries its own Mobile Kit (version 3), ahead of the system's.
 #include "compat/MobileKit.h"
@@ -516,6 +517,11 @@ public:
 #endif
         SetModificationMessage(new BMessage(kAddressModified));
 #if SUMMIT_MODERN_WEBKIT
+        // An off-the-record visit (#345): a mask first, before the shield;
+        // its menu ends the visit.
+        fOffTheRecord = new ToolButton("off-the-record", "", Icon::OffTheRecord, kOffTheRecordIndicator);
+        AddChild(fOffTheRecord);
+        fOffTheRecord->Hide();
         // The shield (#319) before the lock, as in Firefox.
         fShield = new ShieldButton;
         AddChild(fShield);
@@ -611,6 +617,13 @@ public:
 
 #if SUMMIT_MODERN_WEBKIT
     ToolButton* CertificateButton() const { return fCertificate; }
+    ToolButton* OffTheRecordButton() const { return fOffTheRecord; }
+    void SetOffTheRecord(bool visible, const std::string& tip)
+    {
+        fOffTheRecord->SetToolTip(visible ? tip.c_str() : nullptr);
+        fOffTheRecordShown = visible;
+        SetButtonVisible(fOffTheRecord, visible && !fMobile);
+    }
     ToolButton* TranslateButton() const { return fTranslate; }
     ToolButton* FeedButton() const { return fFeed; }
     void SetOnionLocation(bool visible, const char* tip)
@@ -776,6 +789,7 @@ public:
     {
         if (fMobile == mobile) return;
         fMobile = mobile;
+        SetButtonVisible(fOffTheRecord, fOffTheRecordShown && !mobile);
         SetButtonVisible(fShield, fShieldShown && !mobile);
         SetButtonVisible(fCertificate, fCertificateShown && !mobile);
         SetButtonVisible(fReader, fReaderShown && !mobile);
@@ -872,7 +886,7 @@ public:
             }
             return;
         }
-        if (!HasButton(fShield) && !HasButton(fCertificate) && !HasButton(fReader) && !HasButton(fTranslate)
+        if (!HasButton(fOffTheRecord) && !HasButton(fShield) && !HasButton(fCertificate) && !HasButton(fReader) && !HasButton(fTranslate)
             && !HasButton(fFeed) && !HasButton(fOnionLocation) && !HasButton(fCamera) && !HasButton(fMicrophone)
             && !HasButton(fScreen)) {
             BTextControl::Draw(update);
@@ -909,6 +923,11 @@ public:
         } else fFullTextFrame = TextView()->Frame();
         constexpr float width = 28;
         BRect text = fFullTextFrame;
+        if (HasButton(fOffTheRecord)) {
+            fOffTheRecord->MoveTo(text.LeftTop());
+            fOffTheRecord->ResizeTo(width, fFullTextFrame.Height());
+            text.left += width + 2;
+        }
         if (HasButton(fShield)) {
             fShield->MoveTo(text.LeftTop());
             fShield->ResizeTo(width, fFullTextFrame.Height());
@@ -964,6 +983,8 @@ private:
     AddressEnterFilter* fFilter;
 #if SUMMIT_MODERN_WEBKIT
     static bool HasButton(BButton* button) { return button && !button->IsHidden(button); }
+    ToolButton* fOffTheRecord = nullptr;
+    bool fOffTheRecordShown = false;
     ShieldButton* fShield = nullptr;
     ToolButton* fCertificate = nullptr;
     ToolButton* fReader = nullptr;
@@ -2252,6 +2273,8 @@ void BrowserWindow::CreateTab(const std::string& input, bool select, BWebView* a
         if (command) TabOpenedForCommand(command, nullptr, error);
         else if (!newPage) ShowError(error);
     };
+    // A tab an off-the-record visit's page opened joins the visit (#345).
+    const auto visit = std::exchange(fNewTabVisit, nullptr);
     if (fClosingWindow) { fail("The window is closing."); return; }
 #else
     auto fail = [&](const std::string& error) { ShowError(error); };
@@ -2307,8 +2330,8 @@ void BrowserWindow::CreateTab(const std::string& input, bool select, BWebView* a
     BWebKitView* webView = nullptr;
     // Containers keep apart what sites store; private windows and extension
     // pages have none.
-    if (fPrivate || extensionPage) container = 0;
-    auto context = ContainerContext(container);
+    if (fPrivate || extensionPage || visit) container = 0;
+    auto context = visit && !extensionPage ? visit->context : ContainerContext(container);
     if (!context) { fail("The container is not available."); return; }
     if (extensionPage) {
         if (!*extensionIdentifier) { fail("This extension is not available."); return; }
@@ -2351,6 +2374,7 @@ void BrowserWindow::CreateTab(const std::string& input, bool select, BWebView* a
     created.pageRevision = fPagesRevision;
     created.lastSelected = system_time();
     created.container = container;
+    if (!extensionPage) created.offTheRecord = visit;
     AttachPageView(created, webView, extensionPage);
     // As in other browsers, a restored session's tabs wait to be selected
     // before they load: a window of fifteen tabs would otherwise start fifteen
@@ -2477,7 +2501,7 @@ void BrowserWindow::AttachPageView(Tab& tab, BWebKitView* webView, bool extensio
     webView->SetURLSchemeHandler("summit-reader", BMessenger(this));
     // Local: web pages cannot link to it, and its History rows can open file:// pages.
     webView->SetURLSchemeHandler("summit-page", BMessenger(this), B_WEBKIT_SCHEME_LOCAL);
-    if (!extensionPage) AddPageScripts(webView);
+    if (!extensionPage) AddPageScripts(webView, Unrecorded(tab));
     // Sites that ask for a name and password get a sign-in sheet (#87).
     if (!extensionPage) webView->SetAuthenticationRequests(true);
     // Summit's own passkeys (#111): a page's WebAuthn request that no
@@ -2536,6 +2560,8 @@ std::string BrowserWindow::DiscardTab(int64 id)
     if (tab->closeQueued || tab->closeRequested || tab->devTools.IsValid() || tab->crashView || tab->errorView
         || tab->readerActive || fPictureInPictureTab == id || fFullScreenTab == id)
         return "The tab is busy.";
+    // Its session would end with its page (#345).
+    if (tab->offTheRecord || !tab->offTheRecordPending.empty()) return "The tab is off the record.";
     auto context = ContainerContext(tab->container);
     if (!context) return "The tab's container is gone.";
     auto* webView = new BWebKitView(PageCardFrame(), "web-page", BMessenger(this), B_FOLLOW_ALL, context);
@@ -2576,11 +2602,67 @@ std::string BrowserWindow::DiscardTab(int64 id)
     return { };
 }
 
+// Off-the-record visits (#345, BrowserWindowOffTheRecord.cpp): as DiscardTab,
+// the tab gets a new view, here in another session, that loads url at once.
+bool BrowserWindow::MoveTabToSession(Tab& tab, std::shared_ptr<OffTheRecordVisit> visit, const std::string& url)
+{
+    auto context = visit ? visit->context : ContainerContext(tab.container);
+    if (!context) return false;
+    auto* webView = new BWebKitView(PageCardFrame(), "web-page", BMessenger(this), B_FOLLOW_ALL, context);
+    if (webView->InitCheck() != B_OK) {
+        delete webView;
+        return false;
+    }
+    if (fAids != AccessibilityAids { }) ApplyAccessibilityAids(webView, fAids);
+    webView->SetExplicitMinSize(fPopup ? BSize(160, 100) : BSize(320, 200));
+    webView->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, B_SIZE_UNLIMITED));
+    if (!IsDefaultZoom(tab.pageZoom)) webView->SetZoomFactor(tab.pageZoom);
+    auto* old = tab.view;
+    const bool focused = old->IsFocus();
+    // Extensions see the same tab when it stays in the window's session;
+    // a visit's tab is not one of theirs (SyncBrowserWindow).
+    if (!tab.offTheRecord && !visit) fWebKitContext->SetBrowserTabReplaced(old, webView);
+    fCards->AddView(fCards->IndexOfView(old), webView);
+    CancelTranslation(tab);
+    DropTabAuthentications(tab.id);
+    if (tab.safetyView) RemoveSafetyWarning(tab, false);
+    if (tab.errorView) RemoveLoadErrorView(tab, false);
+    if (tab.crashView) RemoveCrashView(tab);
+    old->RemoveSelf();
+    delete old;
+    // The old visit (if this was its last tab) ends here.
+    tab.offTheRecord = std::move(visit);
+    AttachPageView(tab, webView, false);
+    tab.offTheRecordPending.clear();
+    tab.url = url;
+    tab.deferredURL.clear();
+    tab.loading = tab.back = tab.forward = false;
+    tab.progress = 0;
+    tab.processID = 0;
+    tab.pageIdentifier = 0;
+    tab.processExited = tab.unresponsive = tab.waitedForPage = false;
+    tab.readerAvailable = false;
+    tab.translation = { };
+    tab.certificate.reset();
+    tab.connectionCertificate.MakeEmpty();
+    tab.softwareRendering = false;
+    tab.capturingCamera = tab.capturingMicrophone = tab.capturingScreen = false;
+    tab.historyTitleKey.clear();
+    tab.lastVisit = 0;
+    tab.nextTransition = 0;
+    if (PrepareTabNavigation(tab)) webView->LoadURL(LoadableURL(url).c_str());
+    if (auto* active = ActiveTab()) ShowCard(TabCard(*active));
+    if (focused || tab.id == fSelected) webView->MakeFocus();
+    SyncBrowserWindow();
+    RefreshChrome();
+    return true;
+}
+
 BrowserWindow::Tab* BrowserWindow::LeastRecentlyUsedTab()
 {
     Tab* chosen = nullptr;
     for (auto& tab : fTabs) {
-        if (TabOnScreen(tab.id) || !tab.deferredURL.empty() || tab.playingAudio || tab.url.starts_with("summit:") || !tab.autoDiscardable) continue;
+        if (TabOnScreen(tab.id) || !tab.deferredURL.empty() || tab.playingAudio || tab.url.starts_with("summit:") || !tab.autoDiscardable || tab.offTheRecord) continue;
         if (!chosen || tab.lastSelected < chosen->lastSelected) chosen = &tab;
     }
     return chosen;
@@ -3092,7 +3174,7 @@ void BrowserWindow::WebKitCloseCommitted(const BMessage& message)
 #if SUMMIT_MODERN_WEBKIT
         {
             std::vector<PageRecord> closed;
-            for (const auto& tab : fTabs) closed.push_back({tab.url, tab.title});
+            for (const auto& tab : fTabs) if (!tab.offTheRecord) closed.push_back({tab.url, tab.title});
             if (!fQuittingApp) RecordClosedSession(closed, closed.size() > 1, 0);
         }
 #endif
@@ -3200,11 +3282,14 @@ void BrowserWindow::FinishCloseTab(int64 id)
         const int64 nextTile = UntileTab(id, false);
         const int64 successor = fTabs[i].successor;
 #endif
-        fClosedTabs.push_back({fTabs[i].url, fTabs[i].title});
-        if (fClosedTabs.size() > 25) fClosedTabs.erase(fClosedTabs.begin());
+        // An off-the-record visit's tab cannot be reopened (#345).
+        if (!fTabs[i].offTheRecord) {
+            fClosedTabs.push_back({fTabs[i].url, fTabs[i].title});
+            if (fClosedTabs.size() > 25) fClosedTabs.erase(fClosedTabs.begin());
 #if SUMMIT_MODERN_WEBKIT
-        RecordClosedSession({fClosedTabs.back()}, false, i);
+            RecordClosedSession({fClosedTabs.back()}, false, i);
 #endif
+        }
 #if !SUMMIT_MODERN_WEBKIT
         if (selected) SetCurrentWebView(nullptr);
 #endif
@@ -3516,7 +3601,7 @@ void BrowserWindow::PreconnectTo(const std::string& url)
     // profile that preloads nothing (#416).
     if (fPrivate || !fAids.preloadPages || url.rfind("https://", 0) != 0) return;
     auto* tab = ActiveTab();
-    if (!tab || !tab->view) return;
+    if (!tab || !tab->view || Unrecorded(*tab)) return;
     const std::string origin = url.substr(0, url.find_first_of("/?#", 8));
     // An idle connection stays open for about two minutes; asking again
     // while typing on costs a message for nothing.
@@ -3618,17 +3703,21 @@ void BrowserWindow::SyncBrowserWindow(const std::vector<int64>& moved)
     std::vector<BWebKitView*> highlightedViews;
     views.reserve(fTabs.size());
     for (auto& tab : fTabs) {
+        // An off-the-record visit's page (#345) is in a session of its own,
+        // which extensions are not told of.
+        if (tab.offTheRecord) continue;
         views.push_back(tab.view);
         if (tab.highlighted)
             highlightedViews.push_back(tab.view);
     }
     auto* active = ActiveTab();
+    if (active && active->offTheRecord) active = nullptr;
     // The window's type and state, and its tabs' hidden and split view
     // state, before the tabs: windows.onCreated and tabs.onCreated see them.
     ReportExtensionTabProperties();
     std::vector<BWebKitView*> movedViews;
     for (auto id : moved) {
-        if (auto* tab = FindTabByID(id))
+        if (auto* tab = FindTabByID(id); tab && !tab->offTheRecord)
             movedViews.push_back(tab->view);
     }
     fWebKitContext->SetBrowserWindowTabSelection(BMessenger(this), views, active ? active->view : nullptr, IsActive(), movedViews, highlightedViews);
@@ -4681,6 +4770,10 @@ void BrowserWindow::RefreshChrome()
     static_cast<AddressControl*>(fAddress)->SetReader(active && !active->processExited
         && active->loadError.empty() && (active->readerActive || active->readerAvailable),
         active && active->readerActive, active && !active->loading && !active->readerExtracting && !active->processExited);
+    // An off-the-record visit (#345): the mask, whatever the page shows.
+    static_cast<AddressControl*>(fAddress)->SetOffTheRecord(active && active->offTheRecord,
+        active && active->offTheRecord ? "Off the record: this tab keeps no history of " + active->offTheRecord->site
+            + ", and its cookies and site data are forgotten when it leaves the site or closes" : std::string());
     static_cast<AddressControl*>(fAddress)->SetCapture({ std::pair { active && active->capturingCamera, active && active->cameraMuted },
         std::pair { active && active->capturingMicrophone, active && active->microphoneMuted },
         std::pair { active && active->capturingScreen, active && active->screenMuted } });
@@ -4957,6 +5050,15 @@ void BrowserWindow::ShowTabMenu(const BMessage& message, const BMessage* items)
         auto* circuit = item("New Tor Connection for This Site", kNewTorCircuit);
         circuit->SetEnabled(clicked && (clicked->url.rfind("http://", 0) == 0 || clicked->url.rfind("https://", 0) == 0));
         menu->AddItem(circuit);
+    }
+    // Off-the-record visits (#345): the tab's site in a session of its own.
+    if (!fPrivate) {
+        if (clicked && clicked->offTheRecord) menu->AddItem(item("End Off-the-Record Visit", kEndOffTheRecord));
+        else {
+            auto* otr = item("Reload Off the Record", kReloadOffTheRecord);
+            otr->SetEnabled(clicked && !requestotr::VisitSite(clicked->url).empty());
+            menu->AddItem(otr);
+        }
     }
     // Forget This Site… (#328): the tab's site, after asking.
     if (!fPrivate) {
@@ -5567,7 +5669,7 @@ void BrowserWindow::SetTabZoom(Tab& tab, double zoom)
     }
     // Remembered for the site; its other tabs follow (ProfileChanged).
     tab.zoomKey = WindowZoomKey(tab.url);
-    fShared->SetSiteZoom(tab.zoomKey, zoom, fPrivate, BMessenger(this));
+    fShared->SetSiteZoom(tab.zoomKey, zoom, Unrecorded(tab), BMessenger(this));
     if (&tab == ActiveTab()) ShowZoom();
 }
 void BrowserWindow::ShowZoom()
@@ -6184,13 +6286,18 @@ void BrowserWindow::IconLoaded(const BMessage& message)
     if (message.FindString("url", &url) != B_OK || !url
         || message.FindData("data", B_RAW_TYPE, &data, &size) != B_OK || size <= 0) return;
     std::string page = url;
+    bool persist = !fPrivate;
 #if SUMMIT_MODERN_WEBKIT
-    if (page.empty() && message.FindMessenger("view", &sender) == B_OK)
-        if (auto* tab = FindTab(sender)) page = tab->url;
+    if (message.FindMessenger("view", &sender) == B_OK)
+        if (auto* tab = FindTab(sender)) {
+            if (page.empty()) page = tab->url;
+            // An off-the-record visit's icon is not written to disk (#345).
+            persist = !Unrecorded(*tab);
+        }
 #endif
-    if (!fFavicons->Store(page, data, static_cast<size_t>(size))) return;
+    if (!fFavicons->Store(page, data, static_cast<size_t>(size), persist)) return;
     fWindowIconStale = true;
-    if (fPrivate) {
+    if (!persist) {
         // Kept in this window only.
         RefreshChrome();
         RefreshBookmarks();
@@ -6317,7 +6424,8 @@ void BrowserWindow::SaveSession()
     for (size_t i = 0; i < fTabs.size(); ++i) {
         // An onion address a normal window refused (#331) is not written
         // into the session: its tab reopens on the home page.
-        if (tor::IsOnionURL(fTabs[i].url)) session.tabs.push_back({"summit:home", "New Tab"});
+        // Nor is an off-the-record visit's site (#345).
+        if (tor::IsOnionURL(fTabs[i].url) || Unrecorded(fTabs[i])) session.tabs.push_back({"summit:home", "New Tab"});
         else session.tabs.push_back({fTabs[i].url, fTabs[i].title});
         if (fTabs[i].id == fSelected) session.selected = i;
 #if SUMMIT_MODERN_WEBKIT
@@ -6327,7 +6435,7 @@ void BrowserWindow::SaveSession()
         for (size_t g = 0; g < fTabGroups.size(); ++g) if (fTabGroups[g].id == fTabs[i].group) group = uint32(g) + 1;
         session.tabGroups.push_back(group);
         if (fTabs[i].hidden) session.hiddenTabs.push_back(uint32(i));
-        session.tabValues.push_back(fTabs[i].sessionValues);
+        session.tabValues.push_back(Unrecorded(fTabs[i]) ? decltype(fTabs[i].sessionValues) { } : fTabs[i].sessionValues);
 #endif
     }
 #if SUMMIT_MODERN_WEBKIT
@@ -6436,6 +6544,8 @@ void BrowserWindow::MessageReceived(BMessage* message)
 #if SUMMIT_MODERN_WEBKIT
     // Fraudulent and malicious website warnings (#150).
     if (SafeBrowsingMessage(*message)) return;
+    // Off-the-record visits (#345).
+    if (OffTheRecordMessage(*message)) return;
     if (ResponsiveMessage(*message)) return;
     // The shield button, its panel and the page's protections (#319).
     if (ShieldMessage(*message)) return;
@@ -6771,6 +6881,8 @@ void BrowserWindow::MessageReceived(BMessage* message)
                 int32 index = 0;
                 for (size_t i = 0; i < fTabs.size(); ++i) if (fTabs[i].id == id) index = int32(i) + 1;
 #if SUMMIT_MODERN_WEBKIT
+                // A duplicate of an off-the-record visit's tab joins it (#345).
+                fNewTabVisit = target->offTheRecord;
                 CreateTab(target->url, true, nullptr, index, 0, 0, 0, target->container);
 #else
                 CreateTab(target->url, true);
@@ -6778,7 +6890,7 @@ void BrowserWindow::MessageReceived(BMessage* message)
             } else if (message->what == kMoveTabToNewWindow) {
                 // The page itself moves, as a tab dragged out of the window
                 // does: its back list, state and container go with it.
-                if (fTabs.size() < 2) break;
+                if (fTabs.size() < 2 || target->offTheRecord) break;
                 BMessage transfer(kTransferTab);
                 transfer.AddMessenger("window", BMessenger(this));
                 transfer.AddInt64("id", id);
@@ -6891,10 +7003,10 @@ void BrowserWindow::MessageReceived(BMessage* message)
         case kTranslateSelection: {
             BPoint where(-1, -1);
             message->FindPoint("where", &where);
-            ShowTranslateWindow(fShared, fPrivate, message->GetString("text", ""), true, where);
+            ShowTranslateWindow(fShared, Unrecorded(tab), message->GetString("text", ""), true, where);
             break;
         }
-        case kShowTranslateWindow: ShowTranslateWindow(fShared, fPrivate, message->GetString("text", "")); break;
+        case kShowTranslateWindow: ShowTranslateWindow(fShared, Unrecorded(tab), message->GetString("text", "")); break;
         case kShowLanguagePreferences: {
             BMessage show(kShowPreferences);
             show.AddString("tab", "languages");
@@ -7083,9 +7195,10 @@ void BrowserWindow::MessageReceived(BMessage* message)
             // it), not whatever the address field shows.
             const std::string origin = target->blockedPopupOrigin;
             if (origin.empty()) break;
-            if (fPrivate) {
-                // A private window's choice lasts as long as it does.
-                fWebKitContext->SetSitePermission("popups", origin.c_str(), 1);
+            if (Unrecorded(*target)) {
+                // A private window's choice lasts as long as it does, an
+                // off-the-record visit's as long as the visit (#345).
+                if (auto context = TabContext(*target)) context->SetSitePermission("popups", origin.c_str(), 1);
             } else {
                 BMessage change(kSitePermissionChange);
                 change.AddString("permission", "popups");
@@ -7700,6 +7813,12 @@ void BrowserWindow::MessageReceived(BMessage* message)
         case B_WEBKIT_DOWNLOAD_STARTED: {
             uint64 identifier = 0;
             if (message->FindUInt64("identifier", &identifier) != B_OK || !identifier) break;
+            // A download is its page's context's: a container's or an
+            // off-the-record visit's (#345) is stopped there.
+            BMessenger downloadView;
+            const Tab* downloadTab = message->FindMessenger("view", &downloadView) == B_OK ? FindTab(downloadView) : nullptr;
+            const auto downloadContext = downloadTab ? TabContext(*downloadTab) : fWebKitContext;
+            auto cancelDownload = [&] { if (downloadContext) downloadContext->CancelDownload(identifier); };
             // #415: an http download that an https page started is stopped
             // (Chrome and Firefox block these "mixed downloads"); the
             // notice offers it again.
@@ -7708,7 +7827,7 @@ void BrowserWindow::MessageReceived(BMessage* message)
                 auto* tab = FindTab(view);
                 if (tab && InsecurePage(url) && tab->url.starts_with("https://")
                     && std::exchange(tab->insecureDownloadAllowed, {}) != url) {
-                    fWebKitContext->CancelDownload(identifier);
+                    cancelDownload();
                     tab->insecureDownloadURL = url;
                     tab->insecureDownloadName = message->GetString("filename", "");
                     if (tab->insecureDownloadName.empty()) tab->insecureDownloadName = "a file";
@@ -7722,11 +7841,11 @@ void BrowserWindow::MessageReceived(BMessage* message)
             if (const std::string url = message->GetString("url", ""); !url.empty()) {
                 const auto threat = SafeBrowsingService::Shared().Check(url);
                 if (threat != safebrowsing::Threat::None) {
-                    fWebKitContext->CancelDownload(identifier);
-                    if (!fPrivate) PrivacyStatsService::Shared().RecordDangerousBlocked();
+                    cancelDownload();
                     BMessenger view;
                     Tab* tab = message->FindMessenger("view", &view) == B_OK ? FindTab(view) : nullptr;
                     if (!tab) tab = ActiveTab();
+                    if (!Unrecorded(tab)) PrivacyStatsService::Shared().RecordDangerousBlocked();
                     if (tab) {
                         tab->notice = "Summit stopped a download from " + DisplayText(linkprivacy::HostOf(url), 80)
                             + (threat == safebrowsing::Threat::Malware ? ", a site known to spread malware." : ", a site known for phishing.");
@@ -7746,7 +7865,7 @@ void BrowserWindow::MessageReceived(BMessage* message)
                     const std::string site = linkprivacy::HostOf(tab->url);
                     const bool released = tab->releasedDownloads.erase(url) > 0;
                     if (!released && tab->downloadsSinceInput >= 1 && !fAutomaticDownloadsAllowed.contains(site)) {
-                        fWebKitContext->CancelDownload(identifier);
+                        cancelDownload();
                         if (fHeldDownloads.size() < 1000) fHeldDownloads.insert(identifier);
                         if (!fAutomaticDownloadsBlocked.contains(site) && tab->heldDownloads.size() < 20) tab->heldDownloads.push_back(url);
                         std::fprintf(stderr, "Summit: automatic download held (%zu waiting)\n", tab->heldDownloads.size());
@@ -7754,8 +7873,15 @@ void BrowserWindow::MessageReceived(BMessage* message)
                         break;
                     }
                     ++tab->downloadsSinceInput;
-                    if (!fPrivate && fShared->Read([](const Profile& profile) { return profile.recordDownloadOrigin; }))
+                    if (!Unrecorded(*tab) && fShared->Read([](const Profile& profile) { return profile.recordDownloadOrigin; }))
                         fDownloadPages[identifier] = tab->url;
+                    // An off-the-record visit's download (#345) is a private
+                    // one: listed in private windows only, never in History.
+                    if (tab->offTheRecord) {
+                        tab->notice = "Downloading to your Downloads folder. Off-the-record downloads are not listed in Downloads.";
+                        tab->noticeUntil = system_time() + 10 * 1000000LL;
+                        if (tab->id == fSelected) ShowTabStatus(*tab);
+                    }
                 }
             }
             fDownloads.insert(identifier);
@@ -7857,6 +7983,8 @@ void BrowserWindow::MessageReceived(BMessage* message)
                 SchemeOpenRequested(*message, *tab);
                 break;
             }
+            // An off-the-record visit's site registers nothing (#345).
+            if (tab->offTheRecord) break;
             fProtocolHandlers->Register(message->GetString("scheme", ""), message->GetString("url", ""),
                 message->GetBool("remove", false), tab->id, source);
             break;
@@ -7922,8 +8050,12 @@ void BrowserWindow::MessageReceived(BMessage* message)
             if (message->FindString("url", &url) != B_OK || !*url) break;
             if (message->what == kOpenLink) Navigate(url);
             // A link opens in the container of the page it is on, or the one chosen.
-            else if (message->what == kOpenLinkInNewTab)
+            else if (message->what == kOpenLinkInNewTab) {
+                // A link of an off-the-record visit's site stays in the visit (#345).
+                if (tab && tab->offTheRecord && !message->HasUInt32("container") && requestotr::OnSite(url, tab->offTheRecord->site))
+                    fNewTabVisit = tab->offTheRecord;
                 CreateTab(url, false, nullptr, BackgroundTabIndex(), 0, 0, 0, message->GetUInt32("container", tab ? tab->container : 0));
+            }
             else if (message->what == kOpenLinkInNewWindow) RequestNewWindow({ url }, fPrivate, fTor);
             else if (message->what == kOpenLinkInNewPrivateWindow) RequestNewWindow({ url }, true);
             else if (message->what == kOpenLinkInNewTorWindow) RequestNewWindow({ url }, true, true);
@@ -8312,7 +8444,7 @@ void BrowserWindow::ShowPageContextMenu(const BMessage& message)
             bookmark->AddString("title", ShortLabel(message.GetString("link_label", ""), 200).c_str());
             menu->AddItem(new BMenuItem("Bookmark Link", bookmark));
         }
-        if (!fPrivate && IsReadingListURL(link)) {
+        if (!Unrecorded(tab) && IsReadingListURL(link)) {
             // Reading List (#156): its offline copy is saved when it is first opened.
             auto* later = withURL(kAddToReadingList, link);
             later->AddString("title", ShortLabel(message.GetString("link_label", ""), 200).c_str());
@@ -8384,12 +8516,22 @@ void BrowserWindow::ShowPageContextMenu(const BMessage& message)
         forward->SetEnabled(tab->forward);
         menu->AddItem(forward);
         menu->AddItem(new BMenuItem(tab->loading ? "Stop" : "Reload", new BMessage(kReload)));
+#if SUMMIT_MODERN_WEBKIT
+        // Off-the-record visits (#345): any site, in a session of its own.
+        if (!fPrivate) {
+            auto* otr = new BMessage(tab->offTheRecord ? kEndOffTheRecord : kReloadOffTheRecord);
+            otr->AddInt64("tab", tab->id);
+            auto* otrItem = new BMenuItem(tab->offTheRecord ? "End Off-the-Record Visit" : "Reload Off the Record", otr);
+            otrItem->SetEnabled(tab->offTheRecord || !requestotr::VisitSite(tab->url).empty());
+            menu->AddItem(otrItem);
+        }
+#endif
         menu->AddSeparatorItem();
         auto* bookmark = new BMenuItem("Bookmark This Page", new BMessage(kBookmark));
         bookmark->SetEnabled(Bookmarkable(tab->url));
         menu->AddItem(bookmark);
         auto* later = new BMenuItem("Add to Reading List", new BMessage(kAddToReadingList));
-        later->SetEnabled(!fPrivate && IsReadingListURL(tab->url));
+        later->SetEnabled(!Unrecorded(*tab) && IsReadingListURL(tab->url));
         menu->AddItem(later);
         auto* copyAddress = new BMenuItem("Copy Page Address", copy(tab->url));
         copyAddress->SetEnabled(!DisplayURL(tab->url).empty());
@@ -8817,6 +8959,16 @@ void BrowserWindow::NewPageRequested(const BMessage& message)
     const int32 modifiers = message.GetInt32("modifiers", 0);
     const int32 button = message.GetInt32("button", 0);
     if (!opener || fClosingWindow) { BWebKitView::DeclineNewPage(identifier); return; }
+    // A page of an off-the-record visit (#345) is of the visit's session: a
+    // tab of the visit after its opener, pop-ups included (a window of its
+    // own would be a window of the normal session).
+    if (opener->offTheRecord) {
+        int32 index = -1;
+        for (size_t i = 0; i < fTabs.size(); ++i) if (fTabs[i].id == opener->id) index = int32(i) + 1;
+        fNewTabVisit = opener->offTheRecord;
+        CreateTab(url, true, nullptr, index, 0, 0, identifier, 0);
+        return;
+    }
     // A web app's window has no tabs: what its pages open goes in a window.
     if (message.GetBool("popup", false) || (modifiers & B_SHIFT_KEY && !(modifiers & B_COMMAND_KEY)) || !fWebApp.empty()) {
         // A sized pop-up (sign-in and payment windows) or Shift-click: its own window.
@@ -8868,6 +9020,8 @@ void BrowserWindow::LinkOpenRequested(const BMessage& message)
     message.FindMessenger("view", &sender);
     const auto* opener = FindTab(sender);
     const uint32 container = opener ? opener->container : 0;
+    // A link of an off-the-record visit's site opens in the visit (#345).
+    if (opener && opener->offTheRecord && requestotr::OnSite(url, opener->offTheRecord->site)) fNewTabVisit = opener->offTheRecord;
     // Shift brings the new tab to the front, as in other browsers.
     if (modifiers & B_SHIFT_KEY) {
         int32 index = -1;
@@ -9124,7 +9278,7 @@ void BrowserWindow::WebKitStateChanged(const BMessage& message)
             // Private windows leave no history. A navigation the window did
             // not start (a link, the page's own) is a link visit.
             const uint32 transition = std::exchange(tab->nextTransition, 0);
-            if (!fPrivate && tab->readerURL != successURL) {
+            if (!Unrecorded(*tab) && tab->readerURL != successURL) {
                 // A link (not a typed address or a bookmark) came from the tab's last page.
                 const uint32 type = transition ? transition : 1;
                 const int64 recorded = RecordVisit(visit, type, type == 1 ? tab->lastVisit : 0);
@@ -9135,7 +9289,7 @@ void BrowserWindow::WebKitStateChanged(const BMessage& message)
         }
     }
     const char* successfulURL = nullptr;
-    if (!fPrivate && !tab->readerActive && tab->loadOutcome == "succeeded"
+    if (!Unrecorded(*tab) && !tab->readerActive && tab->loadOutcome == "succeeded"
         && message.FindString("loadSuccessURL", &successfulURL) == B_OK && successfulURL
         && StoredURL(successfulURL) == tab->url
         // Every later state message of the page (progress, audio, a script's
@@ -9288,7 +9442,7 @@ std::string BrowserWindow::WindowZoomKey(const std::string& url) const
 
 bool BrowserWindow::AppNetworkMatches(const Tab& tab) const
 {
-    if (fPrivate || fTor) return false;
+    if (fPrivate || fTor || tab.offTheRecord) return false;
     if (!tab.container) return true;
     return fShared->Read([&](const Profile& profile) { return !profile.containerProxies.contains(tab.container); });
 }
@@ -9551,6 +9705,8 @@ void BrowserWindow::AskAboutCertificate(Tab& tab)
             "again unless the certificate changes.\n\n";
         if (fPrivate)
             text.replace(text.find("for a week"), 10, "until this window's session ends");
+        else if (tab.offTheRecord)
+            text.replace(text.find("for a week"), 10, "until this off-the-record visit ends");
     }
     // The certificate's names are the server's text (#440).
     if (!problem.subject.empty()) text += "Issued to: " + DisplayText(problem.subject, 200) + "\n";
@@ -9581,6 +9737,15 @@ void BrowserWindow::CertificateDecision(const BMessage& message)
     }
     // Trust it in this window's context before the page is asked for again
     // (both go to the engine's thread in this order), then everywhere else.
+    if (found->offTheRecord) {
+        // An off-the-record visit's choice stays in its session (#345).
+        found->offTheRecord->context->AllowServerCertificate(problem.host.c_str(), problem.sha256.c_str());
+        found->certificate.reset();
+        found->loadError.clear();
+        found->view->LoadURL(problem.url.c_str());
+        if (found->id == fSelected) ShowTabStatus(*found);
+        return;
+    }
     fWebKitContext->AllowServerCertificate(problem.host.c_str(), problem.sha256.c_str());
     BMessage trust(kTrustCertificate);
     trust.AddString("host", problem.host.c_str());

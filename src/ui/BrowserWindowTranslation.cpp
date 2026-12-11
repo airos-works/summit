@@ -406,7 +406,7 @@ void BrowserWindow::TranslateMenuCommand(const BMessage& message)
         if (on) quiet();
     } else if (action == "offer") {
         change([](TranslationPreferences& preferences) { preferences.offer = !preferences.offer; return true; });
-    } else if (action == "text") ShowTranslateWindow(fShared, fPrivate, "");
+    } else if (action == "text") ShowTranslateWindow(fShared, Unrecorded(tab), "");
     else if (action == "settings") PostMessage(kShowLanguagePreferences);
 }
 }

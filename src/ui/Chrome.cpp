@@ -260,6 +260,9 @@ void ToolButton::Draw(BRect update)
             ink = dark ? rgb_color{255, 208, 112, 255} : rgb_color{151, 96, 0, 255};
         else if (fIcon == Icon::ReaderActive || fIcon == Icon::TranslateActive)
             ink = dark ? rgb_color{131, 222, 191, 255} : rgb_color{30, 111, 85, 255};
+        else if (fIcon == Icon::OffTheRecord)
+            // The purple of private windows (#345).
+            ink = dark ? rgb_color{196, 166, 255, 255} : rgb_color{104, 58, 168, 255};
         else if (fAlert)
             ink = dark ? rgb_color{255, 120, 110, 255} : rgb_color{200, 32, 32, 255};
     }
@@ -352,6 +355,16 @@ void ToolButton::Draw(BRect update)
         case Icon::Camera:
             StrokeRoundRect(BRect(c.x - 8, c.y - 5, c.x + 3, c.y + 5), 2, 2);
             line(3, -1, 8, -4); line(8, -4, 8, 4); line(8, 4, 3, 1); break;
+        case Icon::OffTheRecord: {
+            // A masquerade mask: a band with two eye holes, as other
+            // browsers mark what is not recorded.
+            BPoint mask[] = { c + BPoint(-9, -4), c + BPoint(-3, -3), c + BPoint(0, -1), c + BPoint(3, -3), c + BPoint(9, -4),
+                c + BPoint(8, 3), c + BPoint(4, 5), c + BPoint(0, 2), c + BPoint(-4, 5), c + BPoint(-8, 3) };
+            StrokePolygon(mask, 10);
+            FillEllipse(c + BPoint(-4.5f, 0.5f), 2.2f, 1.4f);
+            FillEllipse(c + BPoint(4.5f, 0.5f), 2.2f, 1.4f);
+            break;
+        }
         case Icon::Microphone:
             StrokeRoundRect(BRect(c.x - 3, c.y - 8, c.x + 3, c.y + 2), 3, 3);
             StrokeArc(BRect(c.x - 6, c.y - 4, c.x + 6, c.y + 5), 180, 180);

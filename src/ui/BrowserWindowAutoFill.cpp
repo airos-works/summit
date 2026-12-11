@@ -353,8 +353,9 @@ void BrowserWindow::AutoFillScriptMessage(Tab& tab, const BMessage& message)
         }
         // Each is turned off on its own (Preferences › AutoFill); the page
         // script runs while either is on.
-        const auto [autoFill, formHistory] = fShared->Read([this](const Profile& profile) {
-            return std::pair(AutoFillInForce(profile, fPrivate), profile.formHistory);
+        const bool unrecorded = Unrecorded(tab);
+        const auto [autoFill, formHistory] = fShared->Read([unrecorded](const Profile& profile) {
+            return std::pair(AutoFillInForce(profile, unrecorded), profile.formHistory);
         });
         fAutoFill.emplace();
         fAutoFill->serial = ++fAutoFillSerial;
@@ -440,11 +441,12 @@ void BrowserWindow::AutoFillScriptMessage(Tab& tab, const BMessage& message)
         return;
     }
     if (token) BWebKitView::ReplyToScriptMessage(token, "");
-    if (type != "submit" || fPrivate) return;
-    // Private windows never save; nor do pages other than web pages and files.
+    if (type != "submit" || Unrecorded(tab)) return;
+    // Private windows (and off-the-record visits, #345) never save; nor do
+    // pages other than web pages and files.
     if (!origin.starts_with("https://") && !origin.starts_with("http://") && !origin.starts_with("file://")) return;
-    const auto [autoFill, formHistory] = fShared->Read([this](const Profile& profile) {
-        return std::pair(AutoFillInForce(profile, fPrivate), profile.formHistory);
+    const auto [autoFill, formHistory] = fShared->Read([](const Profile& profile) {
+        return std::pair(AutoFillInForce(profile, false), profile.formHistory);
     });
     // What the user typed into the form's other text fields (the script
     // leaves out passwords, autocomplete=off and card fields; FormHistory
@@ -839,7 +841,7 @@ void BrowserWindow::AutoFillBarAnswer(const BMessage& message)
     auto* tab = message.HasInt64("tab") ? FindTabByID(message.GetInt64("tab", 0)) : ActiveTab();
     if (!tab || !tab->pendingAutoFill) return;
     auto pending = *std::exchange(tab->pendingAutoFill, std::nullopt);
-    if (message.GetInt32("which", 1) == 0 && !fPrivate) {
+    if (message.GetInt32("which", 1) == 0 && !Unrecorded(*tab)) {
         if (pending.address) {
             pending.address->id = NewAutoFillID();
             pending.address->added = std::time(nullptr);

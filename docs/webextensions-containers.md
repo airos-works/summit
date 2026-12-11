@@ -28,6 +28,12 @@ Firefox Multi-Account Containers make, change and remove them.
   then answers `contextualIdentities` with Firefox's "Contextual identities
   are currently disabled").
 
+An off-the-record visit (#345, [off-the-record.md](off-the-record.md)) from a
+container tab gets a fresh private session of its own, not the container's;
+when the visit ends the tab goes back to its container. A "Visit Normally"
+answer given in a container tab applies to all containers (it is kept on the
+default context, which containers ask).
+
 ## For extensions
 
 Store identifiers are Firefox's where Firefox has them: the profile's own

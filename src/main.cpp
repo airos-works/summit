@@ -62,6 +62,8 @@
 #include "core/Spelling.h"
 #include "core/TestingSwitches.h"
 #include "ui/Vpn.h"
+#include "ui/OffTheRecord.h"
+#include "core/RequestOtr.h"
 #include <fs_info.h>
 #include <Accelerant.h>
 #include <Alert.h>
@@ -542,6 +544,7 @@ public:
         TrustSavedCertificates(*fWebKitContext);
         GiveSitePermissions(*fWebKitContext);
         GiveFingerprintingScriptSites(*fWebKitContext);
+        GiveRequestOtrSites();
         ApplySpellChecking();
         // Firefox's containers: a context for each, before windows restore
         // their tabs in them.
@@ -1283,6 +1286,7 @@ public:
                 const auto setting = fShared->Read([](const summit::Profile& profile) { return profile.autoplay; });
                 for (const auto& context : {fWebKitContext, fPrivateContext, fTorContext})
                     if (context) context->SetSitePermission("autoplay", "*", AutoplayValue(setting));
+                for (const auto& [token, visit] : fOffTheRecord) visit.context->SetSitePermission("autoplay", "*", AutoplayValue(setting));
             }
             if (hasSpelling || hasSpellingLanguage) ApplySpellChecking();
             // Tor windows keep tracking prevention and fingerprinting
@@ -1439,6 +1443,8 @@ public:
             for (auto* service : { fSitePermissions.get(), fPrivateSitePermissions.get(), fTorSitePermissions.get() }) {
                 if (!answered && service) answered = service->AnswerOpenPrompt(which, device, shareAudio, duration);
             }
+            for (const auto& [token, visit] : fOffTheRecord)
+                if (!answered && visit.permissions) answered = visit.permissions->AnswerOpenPrompt(which, device, shareAudio, duration);
             BMessage reply(B_REPLY);
             reply.AddBool("answered", answered);
             message->SendReply(&reply);
@@ -1605,6 +1611,7 @@ public:
             if (!message->GetBool("private", false)) {
                 for (const auto& context : {fWebKitContext, fPrivateContext})
                     if (context) context->AllowServerCertificate(host.c_str(), sha256.c_str());
+                for (const auto& [token, visit] : fOffTheRecord) visit.context->AllowServerCertificate(host.c_str(), sha256.c_str());
                 summit::TrustedCertificate certificate { host, sha256, message->GetString("subject", ""),
                     static_cast<int64_t>(std::time(nullptr)) };
                 fShared->Change([&](summit::Profile& profile) -> uint32 {
@@ -1616,6 +1623,7 @@ public:
         if (message->what == summit::kForgetCertificatesRequest) {
             for (const auto& context : {fWebKitContext, fPrivateContext, fTorContext})
                 if (context) context->ForgetServerCertificates();
+            for (const auto& [token, visit] : fOffTheRecord) visit.context->ForgetServerCertificates();
             fShared->Change([](summit::Profile& profile) -> uint32 {
                 if (profile.trustedCertificates.empty()) return 0;
                 profile.trustedCertificates.clear();
@@ -1722,6 +1730,14 @@ public:
             if (auto* window = dynamic_cast<summit::BrowserWindow*>(target.Target(&looper)))
                 window->ShowSidebar(message->GetString("identifier", ""), message->GetString("url", ""), message->GetString("title", ""));
             if (looper) looper->Unlock();
+            return;
+        }
+        if (message->what == summit::kOffTheRecordRequest) {
+            MakeOffTheRecordSession(*message);
+            return;
+        }
+        if (message->what == summit::kOffTheRecordEnded) {
+            EndOffTheRecordSession(message->GetUInt64("token", 0));
             return;
         }
 #endif
@@ -2154,6 +2170,24 @@ private:
         // Its pages are served by the normal profile's extensions: those
         // allowed in private windows work there with their own saved data.
         auto context = std::make_shared<BWebKitContext>(fWebKitContext);
+        auto permissions = SetUpPrivateSession(context);
+        if (!permissions) return nullptr;
+        if (fPrivateSitePermissions) {
+            RemoveHandler(fPrivateSitePermissions.get());
+            fPrivateSitePermissions.reset();
+        }
+        fPrivateSitePermissions = std::move(permissions);
+        // Private windows never ask to visit off the record (#345).
+        context->SetSitePermission("request-otr", "*", 0);
+        fPrivateContext = std::move(context);
+        return fPrivateContext;
+    }
+    // What a private session's context is given (private windows', and an
+    // off-the-record visit's, #345): its downloads, the trusted
+    // certificates, the profile's refusals, a prompt service of its own (the
+    // result) and the private network settings. Nothing when it failed.
+    std::unique_ptr<summit::SitePermissionService> SetUpPrivateSession(const std::shared_ptr<BWebKitContext>& context)
+    {
         if (context->InitCheck() != B_OK || ListenForDownloads(context, true) != B_OK) return nullptr;
         context->SetKeepFailedDownloads(true);
         GiveDownloadDirectory(*context);
@@ -2161,14 +2195,10 @@ private:
         // Saved refusals apply in private windows too (#463); what is
         // answered there is forgotten with the session.
         GiveSitePermissions(*context, 1);
-        if (fPrivateSitePermissions) {
-            RemoveHandler(fPrivateSitePermissions.get());
-            fPrivateSitePermissions.reset();
-        }
-        fPrivateSitePermissions = std::make_unique<summit::SitePermissionService>(context, true, fProfile / "Favicons",
+        auto permissions = std::make_unique<summit::SitePermissionService>(context, true, fProfile / "Favicons",
             [](const std::string&, const std::string&, std::optional<bool>, int64) { });
         // Private windows keep the profile's refusals (GiveSitePermissions).
-        fPrivateSitePermissions->SetSavedValue([this](const std::string& permission, const std::string& origin) {
+        permissions->SetSavedValue([this](const std::string& permission, const std::string& origin) {
             return fShared->Read([&](const summit::Profile& profile) {
                 const auto origins = profile.sitePermissions.find(permission);
                 if (origins == profile.sitePermissions.end()) return int32(-1);
@@ -2176,11 +2206,93 @@ private:
                 return found == origins->second.end() || found->second ? int32(-1) : SitePermissionValue(permission, false);
             });
         });
-        AddHandler(fPrivateSitePermissions.get());
-        context->SetPermissionListener(BMessenger(fPrivateSitePermissions.get()));
+        AddHandler(permissions.get());
+        context->SetPermissionListener(BMessenger(permissions.get()));
         GiveSessionSettings(*context, true, 0);
-        fPrivateContext = std::move(context);
-        return fPrivateContext;
+        return permissions;
+    }
+    // The contexts of private sessions: the private windows' and each
+    // off-the-record visit's (#345), for the settings they share.
+    std::vector<std::shared_ptr<BWebKitContext>> PrivateSessionContexts() const
+    {
+        std::vector<std::shared_ptr<BWebKitContext>> contexts;
+        if (fPrivateContext) contexts.push_back(fPrivateContext);
+        for (const auto& [token, visit] : fOffTheRecord) contexts.push_back(visit.context);
+        return contexts;
+    }
+    // Off-the-record visits (#345, ui/OffTheRecord.h): a window asks for a
+    // session for a tab's visit to a site. Its context is a private one,
+    // fresh for each visit (also in a container's tab), with the private
+    // windows' settings; the engine keeps its pages on the site.
+    void MakeOffTheRecordSession(const BMessage& message)
+    {
+        BMessenger window;
+        if (message.FindMessenger("window", &window) != B_OK) return;
+        const std::string site = message.GetString("site", "");
+        BMessage ready(summit::kOffTheRecordReady);
+        ready.AddInt64("tab", message.GetInt64("tab", 0));
+        ready.AddString("url", message.GetString("url", ""));
+        ready.AddString("site", site.c_str());
+        uint64 token = 0;
+        if (!site.empty() && fWebKitContext && !fQuitting) {
+            auto context = std::make_shared<BWebKitContext>(fWebKitContext);
+            if (auto permissions = SetUpPrivateSession(context)) {
+                GiveFingerprintingScriptSites(*context);
+                // Its pages keep to the site; another site's is handed back.
+                context->SetSitePermission("request-otr", "*", 2);
+                context->SetSitePermission("request-otr", site.c_str(), 1);
+                // The private session's shield choices for the site, if any.
+                if (const auto shieldSite = summit::CrossSiteCookieSite(message.GetString("url", "")); !shieldSite.empty())
+                    GiveShieldPolicies(*context, shieldSite, fShared->ShieldChoices(shieldSite, true));
+                token = ++fNextOffTheRecord;
+                summit::AddOffTheRecordContext(token, context);
+                fOffTheRecord.emplace(token, OffTheRecordSession { context, std::move(permissions) });
+                ApplyExtensionPrivacy();
+                std::fprintf(stderr, "Summit: off-the-record session %llu made\n", static_cast<unsigned long long>(token));
+            }
+        }
+        ready.AddUInt64("token", token);
+        window.SendMessage(&ready);
+    }
+    // A visit ended (its last tab left the site or closed): its cookies,
+    // storage and cache go with its context. Its downloads still running are
+    // cancelled first, as a private session's are.
+    void EndOffTheRecordSession(uint64 token)
+    {
+        summit::RemoveOffTheRecordContext(token);
+        auto found = fOffTheRecord.find(token);
+        if (found == fOffTheRecord.end()) return;
+        auto session = std::move(found->second);
+        fOffTheRecord.erase(found);
+        if (auto listener = fDownloadListeners.find(session.context.get()); listener != fDownloadListeners.end())
+            listener->second->Deactivate();
+        if (session.permissions) RemoveHandler(session.permissions.get());
+        if (session.context->HasPendingDownloads()) session.context->CancelAllDownloads();
+        fRetiredPrivateContexts.push_back(std::move(session.context));
+        ReleaseRetiredPrivateContexts();
+        std::fprintf(stderr, "Summit: off-the-record session %llu ended\n", static_cast<unsigned long long>(token));
+    }
+    // The sites that ask before a visit whether to go off the record: Brave's
+    // list (resources/request-otr) and the profile's request-otr.json.
+    void GiveRequestOtrSites()
+    {
+        std::string text;
+        app_info info;
+        if (GetAppInfo(&info) == B_OK) {
+            BFile executable(&info.ref, B_READ_ONLY);
+            BResources resources(&executable);
+            size_t size = 0;
+            if (const auto* bytes = static_cast<const char*>(resources.LoadResource('RAWT', "request-otr", &size)); bytes && size)
+                text.assign(bytes, size);
+        }
+        auto hosts = summit::requestotr::ParseList(text);
+        if (std::ifstream file(fProfile / "request-otr.json"); file) {
+            std::string own((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+            if (own.size() < 4 * 1024 * 1024)
+                for (auto& host : summit::requestotr::ParseList(own)) hosts.push_back(std::move(host));
+        }
+        for (const auto& host : hosts) fWebKitContext->SetSitePermission("request-otr", host.c_str(), 1);
+        std::fprintf(stderr, "Summit: %zu sites offer an off-the-record visit\n", hosts.size());
     }
     // Tor windows (#330): one context for all of them, a session of its own
     // (not the private windows'), without extensions; its traffic goes only
@@ -2212,6 +2324,8 @@ private:
         // Hardened mode (#456): no JIT, WebAssembly, WebGL or WebGPU, as Tor
         // Browser's "Safer" level.
         fTorContext->SetSitePermission("hardened", "*", 1);
+        // Tor windows never ask to visit off the record (#345).
+        fTorContext->SetSitePermission("request-otr", "*", 0);
         return fTorContext;
     }
     // tor's SOCKS port once it is connected; until then a loopback port
@@ -2669,7 +2783,7 @@ private:
         if (fExtensionProxy) choices.proxy = *fExtensionProxy;
         summit::SetAppNetwork(choices, fNameServers);
         if (fWebKitContext) GiveSessionSettings(*fWebKitContext, false, 0);
-        if (fPrivateContext) GiveSessionSettings(*fPrivateContext, true, 0);
+        for (const auto& context : PrivateSessionContexts()) GiveSessionSettings(*context, true, 0);
         for (const auto& info : summit::Containers::Shared().List())
             if (auto context = summit::Containers::Shared().Context(info.id)) GiveSessionSettings(*context, false, info.id);
     }
@@ -2810,7 +2924,8 @@ private:
             });
             for (const auto& [permission, origin, allowed] : ended) {
                 if (fWebKitContext) fWebKitContext->SetSitePermission(permission.c_str(), origin.c_str(), -1);
-                if (fPrivateContext && !allowed) fPrivateContext->SetSitePermission(permission.c_str(), origin.c_str(), -1);
+                if (!allowed)
+                    for (const auto& context : PrivateSessionContexts()) context->SetSitePermission(permission.c_str(), origin.c_str(), -1);
             }
             if (!ended.empty()) SendPreferencesState();
         }
@@ -3124,8 +3239,10 @@ private:
     {
         if (!fShared) return;
         fShared->Read([&](const summit::Profile& profile) {
-            for (int windows : {0, 1}) {
-                const auto& context = windows ? fPrivateContext : fWebKitContext;
+            // Off-the-record visits' contexts (#345) as private windows'.
+            std::vector<std::pair<std::shared_ptr<BWebKitContext>, int>> contexts { {fWebKitContext, 0} };
+            for (const auto& context : PrivateSessionContexts()) contexts.emplace_back(context, 1);
+            for (const auto& [context, windows] : contexts) {
                 if (!context) continue;
                 context->SetSitePermission("cross-site-tracking", "*", summit::PreventCrossSiteTrackingInForce(profile, windows) ? 1 : 0);
                 context->SetSitePermission("fingerprinting", "*", summit::FingerprintingProtectionInForce(profile, windows) ? 1 : 0);
@@ -3202,7 +3319,9 @@ private:
     {
         if (fWebKitContext) fWebKitContext->SetSitePermission("content-blocker", "*", static_cast<int32>(level));
         // Private and Tor windows block at least at the Standard level (#463, #462).
-        for (const auto& context : {fPrivateContext, fTorContext})
+        auto contexts = PrivateSessionContexts();
+        contexts.push_back(fTorContext);
+        for (const auto& context : contexts)
             if (context) context->SetSitePermission("content-blocker", "*", std::max(static_cast<int32>(level), static_cast<int32>(summit::contentblocker::Level::Standard)));
     }
     // A site's protections changed in a shield panel or in Preferences ›
@@ -3217,7 +3336,8 @@ private:
         const auto change = [&](summit::SiteShieldChoices& choices) { summit::ApplyShieldChange(choices, permission, state); };
         if (message.GetBool("private", false)) {
             const auto choices = fShared->ChangePrivateShieldChoices(site, change, true);
-            if (choices && fPrivateContext) GiveShieldPolicies(*fPrivateContext, site, *choices);
+            if (choices)
+                for (const auto& context : PrivateSessionContexts()) GiveShieldPolicies(*context, site, *choices);
             return;
         }
         summit::SiteShieldChoices choices;
@@ -3255,7 +3375,8 @@ private:
         const int32 value = allowed ? SitePermissionValue(permission, *allowed) : -1;
         if (fWebKitContext) fWebKitContext->SetSitePermission(permission.c_str(), origin.c_str(), value);
         // Private windows take refusals only (#463).
-        if (fPrivateContext && !(allowed && *allowed)) fPrivateContext->SetSitePermission(permission.c_str(), origin.c_str(), value);
+        if (!(allowed && *allowed))
+            for (const auto& context : PrivateSessionContexts()) context->SetSitePermission(permission.c_str(), origin.c_str(), value);
     }
     // Certificates the user trusted despite failed verification (saved in
     // the profile) are given to each context when it is created.
@@ -4809,6 +4930,13 @@ private:
     int fTorCircuitCounter = 0;
     std::string fTorInstalling, fTorInstallError;
     std::unique_ptr<summit::SitePermissionService> fTorSitePermissions;
+    // Off-the-record visits' sessions (#345), by token.
+    struct OffTheRecordSession {
+        std::shared_ptr<BWebKitContext> context;
+        std::unique_ptr<summit::SitePermissionService> permissions;
+    };
+    std::map<uint64, OffTheRecordSession> fOffTheRecord;
+    uint64 fNextOffTheRecord = 0;
     std::unique_ptr<summit::ExtensionController> fExtensions;
     std::unique_ptr<summit::ExtensionInstaller> fInstaller;
     std::unique_ptr<summit::ExtensionUpdater> fExtensionUpdates;

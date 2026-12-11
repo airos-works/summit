@@ -102,5 +102,8 @@ resource(1202, "link-privacy-summit-query-filter") #'RAWT' import "link-privacy/
 resource(1203, "link-privacy-clean-urls") #'RAWT' import "link-privacy/clean-urls.json";
 resource(1204, "link-privacy-debounce") #'RAWT' import "link-privacy/debounce.json";
 
+// Sites offered an off-the-record visit (#345; resources/request-otr/README.md).
+resource(1401, "request-otr") #'RAWT' import "request-otr/request-otr.json";
+
 // HSTS preload list (#407; resources/hsts/README.md, tools/hsts-preload.py).
 resource(1301, "hsts-preload") #'RAWT' import "hsts/preload.bin";

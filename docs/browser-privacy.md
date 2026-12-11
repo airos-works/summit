@@ -69,6 +69,11 @@ Added 28 September 2026, on top of [browser-ui.md](browser-ui.md) and
   tabs they open, and pages opened from outside Summit (command line,
   Tracker), go to the front normal window, or open one.
 - Downloads and bookmarks made in a private window are kept.
+- **Off-the-record visits** (#345): one site, in one tab of a normal window,
+  in a fresh private session of its own that nothing records and that is
+  forgotten when the tab leaves the site or closes. Sites ask for it with
+  `Request-OTR: 1` or are on a bundled list; Reload Off the Record starts one
+  for any site. See [off-the-record.md](off-the-record.md).
 
 ### Zoom
 

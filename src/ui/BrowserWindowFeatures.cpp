@@ -193,7 +193,7 @@ private:
 };
 }
 
-void BrowserWindow::AddPageScripts(BWebKitView* view)
+void BrowserWindow::AddPageScripts(BWebKitView* view, bool unrecorded)
 {
     view->AddScriptMessageHandler("summitPopups", BMessenger(this));
     view->AddUserScript(kPopupScript, true, true);
@@ -206,7 +206,7 @@ void BrowserWindow::AddPageScripts(BWebKitView* view)
     // read the replies or change the built-ins they use. (Those above stand
     // in for page APIs, so they must be in the page's world.)
     // Private windows neither save nor fill passwords.
-    if (!fPrivate && fShared->Read([](const Profile& profile) { return SavePasswordsInForce(profile, false); })) {
+    if (!unrecorded && fShared->Read([](const Profile& profile) { return SavePasswordsInForce(profile, false); })) {
         view->AddScriptMessageHandler("summitPasswords", BMessenger(this), true);
         view->AddUserScript(kPasswordScript, true, true, true);
     }
@@ -225,7 +225,7 @@ void BrowserWindow::AddPageScripts(BWebKitView* view)
     // AutoFill (#149): private windows fill from what was saved, but never
     // save (BrowserWindowAutoFill.cpp). The same script remembers and offers
     // form history; each is turned off on its own there.
-    if (fShared->Read([this](const Profile& profile) { return AutoFillInForce(profile, fPrivate) || profile.formHistory; })) {
+    if (fShared->Read([unrecorded](const Profile& profile) { return AutoFillInForce(profile, unrecorded) || profile.formHistory; })) {
         view->AddScriptMessageHandler("summitAutoFill", BMessenger(this), true);
         view->AddUserScript(kAutoFillScript, true, true, true);
     }
@@ -287,7 +287,7 @@ void BrowserWindow::PageScriptMessage(BMessage& message)
         const std::string type = text("type");
         if ((type == "load" || type == "always") && mainFrame && OriginOf(tab->url) == origin && !site.empty()) {
             bool changed = false;
-            if (type == "always" && !fPrivate) {
+            if (type == "always" && !Unrecorded(*tab)) {
                 blocker.SetEmbedsAllowed(site, true);
                 std::fprintf(stderr, "Summit: embeds always load on %s\n", site.c_str());
                 changed = true;
@@ -306,7 +306,7 @@ void BrowserWindow::PageScriptMessage(BMessage& message)
             return;
         }
         const bool on = mainFrame && !site.empty() && blocker.CurrentLevel() != contentblocker::Level::Off && blocker.SwitchOn("embeds")
-            && !blocker.EmbedsAllowed(site) && !ShieldChoicesFor(site).shields.off;
+            && !blocker.EmbedsAllowed(site) && !ShieldChoicesFor(site, Unrecorded(*tab)).shields.off;
         reply = on ? "on" : "off";
     } else if (tab && name == "summitPopups") {
         // The page's own world posts this, so it is taken as a request only:
@@ -334,7 +334,7 @@ void BrowserWindow::PageScriptMessage(BMessage& message)
         else if (type == "enter" && tab->id == fSelected) StartPictureInPicture(text("token"));
         else if (type == "exit" && fPictureInPictureTab == tab->id && fPictureInPicture.IsValid())
             fPictureInPicture.SendMessage(B_QUIT_REQUESTED);
-    } else if (tab && name == "summitPasswords" && !fPrivate) {
+    } else if (tab && name == "summitPasswords" && !Unrecorded(*tab)) {
         const auto type = text("type");
         // Saved accounts are offered in the native list (AutoFill's), and
         // only the one the user picks there goes back to the helper, which
@@ -452,9 +452,11 @@ void BrowserWindow::TabDraggedOut(int64 id, BPoint where)
 {
     auto* tab = FindTabByID(id);
     if (!tab || fClosingWindow || fFullScreenTab == id) return;
+    // An off-the-record visit's tab stays in its window, unbookmarked (#345).
+    if (tab->offTheRecord && !Frame().Contains(where)) return;
     // Dropped on the bookmarks bar: the page becomes a bookmark there.
     if (fBookmarksBar && !fBookmarksRow->IsHidden(fBookmarksRow) && fBookmarksBar->Bounds().Contains(fBookmarksBar->ConvertFromScreen(where))) {
-        if (IsBookmarkableURL(tab->url)) {
+        if (IsBookmarkableURL(tab->url) && !tab->offTheRecord) {
             BMessage drop(kDropBookmark);
             drop.AddString("url", tab->url.c_str());
             drop.AddString("title", tab->title.c_str());
@@ -483,6 +485,11 @@ void BrowserWindow::DetachTab(int64 id, const BMessenger& target, int32 index, u
     auto found = std::find_if(fTabs.begin(), fTabs.end(), [&](const Tab& tab) { return tab.id == id; });
     if (found == fTabs.end() || fClosingWindow || found->closeQueued || found->closeRequested || found->closeApproved) {
         if (command) RespondToCommand(command, B_BUSY, { }, "The tab is closing.");
+        return;
+    }
+    // An off-the-record visit's session is this window's tab's (#345).
+    if (found->offTheRecord) {
+        if (command) RespondToCommand(command, B_NOT_ALLOWED, { }, "The tab is off the record.");
         return;
     }
     if (fFullScreenTab == id) ExitPageFullScreen();
@@ -659,7 +666,7 @@ void BrowserWindow::AnswerCrashReport(const BMessage& message)
             BMessage open(kOpenLinkInNewTab);
             // None from a private or Tor window (#429): the address of the
             // new-issue form already reaches GitHub.
-            const std::string origin = fPrivate || fTor ? std::string() : OriginOf(from->url);
+            const std::string origin = Unrecorded(*from) || fTor ? std::string() : OriginOf(from->url);
             open.AddString("url", CrashIssueURL(report.title, report.heading, report.frames, origin, path).c_str());
             PostMessage(&open);
         }
@@ -922,7 +929,7 @@ void BrowserWindow::CaptureControl(const BMessage& message)
         if (kinds & BWebKitView::CAPTURE_SCREEN) tab->screenMuted = pause;
         RefreshNoticeBar();
         if (tab->id == fSelected) RefreshChrome();
-    } else if (action == "forget" && !fPrivate) {
+    } else if (action == "forget" && !Unrecorded(*tab)) {
         // Ask again next time: the site's remembered camera or microphone
         // answer is forgotten (a shared screen is asked for every time).
         const std::string& url = tab->url;
@@ -971,7 +978,7 @@ void BrowserWindow::CaptureIconMenu(const BMessage& message)
     menu->AddSeparatorItem();
     menu->AddItem(new BMenuItem(paused ? "Resume" : "Pause", action(paused ? "resume" : "pause")));
     menu->AddItem(new BMenuItem(kind == BWebKitView::CAPTURE_SCREEN ? "Stop Sharing" : "Stop", action("stop")));
-    if (kind != BWebKitView::CAPTURE_SCREEN && !fPrivate) {
+    if (kind != BWebKitView::CAPTURE_SCREEN && !Unrecorded(*tab)) {
         menu->AddSeparatorItem();
         menu->AddItem(new BMenuItem("Always Ask on This Site", action("forget")));
     }

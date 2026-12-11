@@ -22,6 +22,8 @@
 namespace summit {
 namespace {
 constexpr uint32 kSafetyGoBack = 'sbgb', kSafetyVisit = 'sbvs';
+// The off-the-record prompt's buttons (#345, BrowserWindowOffTheRecord.cpp).
+constexpr uint32 kOtrVisit = kOffTheRecordVisit, kOtrNormally = kOffTheRecordNormally;
 // A warning red, with white text, whatever the system's colours: it must
 // not look like an ordinary page.
 constexpr rgb_color kWarningBackground = {162, 28, 28, 255};
@@ -48,10 +50,10 @@ std::vector<std::string> Wrap(const std::string& text)
     return lines;
 }
 
-BStringView* Line(const char* name, const std::string& text, uint32 truncation)
+BStringView* Line(const char* name, const std::string& text, uint32 truncation, rgb_color color = kWarningText)
 {
     auto* view = new BStringView(name, text.c_str());
-    view->SetHighColor(kWarningText);
+    view->SetHighColor(color);
     view->SetTruncation(truncation);
     view->SetExplicitMinSize(BSize(100, B_SIZE_UNSET));
     view->SetExplicitAlignment(BAlignment(B_ALIGN_HORIZONTAL_CENTER, B_ALIGN_MIDDLE));
@@ -60,11 +62,36 @@ BStringView* Line(const char* name, const std::string& text, uint32 truncation)
 
 struct WarningText {
     std::string title, explanation;
+    // The rest of the page: the advice under the explanation, the buttons
+    // and the note at the bottom, and its colours.
+    std::string advice = "Summit recommends that you go back.";
+    std::string backLabel = "Go Back", visitLabel = "Visit This Site Anyway";
+    uint32 backWhat = kSafetyGoBack, visitWhat = kSafetyVisit;
+    std::string note = "Checked against block lists kept on this computer (Preferences › Security).";
+    rgb_color background = kWarningBackground, text = kWarningText;
 };
 
 WarningText Describe(const std::string& reason, const std::string& url)
 {
     const std::string host = LoadFailureHost(url);
+    if (reason.starts_with("request-otr")) {
+        // Request-OTR (#345): a question, not a warning: in the system's
+        // panel colours, as a Haiku alert, discreet on screen.
+        WarningText text { "Visit Off the Record?", (reason == "request-otr-header" ? host + " asks"
+            : host + " is on a list of sites that ask") + " to be visited off the record: people may need to keep a "
+            "visit to it from someone with access to this computer." };
+        text.advice = "Off the record, this tab keeps no history, icons or suggestions of the site, and its cookies "
+            "and site data are forgotten when the tab leaves the site or closes. The rest of Summit is not affected.";
+        text.visitLabel = "Visit Off the Record";
+        text.visitWhat = kOtrVisit;
+        text.backLabel = "Visit Normally";
+        text.backWhat = kOtrNormally;
+        text.note = "Off the record is not invisible: your network, employer or internet provider can still see "
+            "which sites you visit.";
+        text.background = ui_color(B_PANEL_BACKGROUND_COLOR);
+        text.text = ui_color(B_PANEL_TEXT_COLOR);
+        return text;
+    }
     if (reason == "malware")
         return {"Dangerous Website Warning", host + " is on a list of sites that spread harmful software. Visiting it "
             "may install programs that steal your information or damage your computer."};
@@ -78,30 +105,29 @@ public:
     SafetyWarningView(int64 tab, const WarningText& text, const std::string& address)
         : BView("safety-warning", B_WILL_DRAW)
     {
-        SetViewColor(kWarningBackground);
-        SetLowColor(kWarningBackground);
-        auto* heading = Line("heading", text.title, B_TRUNCATE_END);
+        SetViewColor(text.background);
+        SetLowColor(text.background);
+        auto* heading = Line("heading", text.title, B_TRUNCATE_END, text.text);
         BFont font(be_bold_font);
         font.SetSize(font.Size() * 1.8f);
         heading->SetFont(&font);
         auto* lines = new BGroupView(B_VERTICAL, 2);
-        lines->SetViewColor(kWarningBackground);
-        for (const auto& line : Wrap(text.explanation)) lines->AddChild(Line("explanation", line, B_TRUNCATE_END));
-        lines->AddChild(Line("advice", "Summit recommends that you go back.", B_TRUNCATE_END));
+        lines->SetViewColor(text.background);
+        for (const auto& line : Wrap(text.explanation)) lines->AddChild(Line("explanation", line, B_TRUNCATE_END, text.text));
+        for (const auto& line : Wrap(text.advice)) lines->AddChild(Line("advice", line, B_TRUNCATE_END, text.text));
         auto message = [tab](uint32 what) {
             auto* made = new BMessage(what);
             made->AddInt64("tab", tab);
             return made;
         };
-        fBack = new BButton("go-back", "Go Back", message(kSafetyGoBack));
-        fVisit = new BButton("visit-anyway", "Visit This Site Anyway", message(kSafetyVisit));
-        auto* note = Line("source", "Checked against block lists kept on this computer (Preferences › Security).",
-            B_TRUNCATE_END);
+        fBack = new BButton("go-back", text.backLabel.c_str(), message(text.backWhat));
+        fVisit = new BButton("visit-anyway", text.visitLabel.c_str(), message(text.visitWhat));
+        auto* note = Line("source", text.note, B_TRUNCATE_END, text.text);
         BLayoutBuilder::Group<>(this, B_VERTICAL, 12)
             .AddGlue(1)
             .Add(heading)
             .Add(lines)
-            .Add(Line("address", address, B_TRUNCATE_MIDDLE))
+            .Add(Line("address", address, B_TRUNCATE_MIDDLE, text.text))
             .AddGroup(B_HORIZONTAL, 12)
                 .AddGlue()
                 .Add(fBack)
@@ -160,7 +186,7 @@ bool BrowserWindow::SafeBrowsingMessage(BMessage& message)
         if (message.FindMessenger("view", &sender) != B_OK) return true;
         auto* tab = FindTab(sender);
         if (!tab) return true;
-        if (!fPrivate && !tab->container) PrivacyStatsService::Shared().RecordDangerousBlocked();
+        if (!Unrecorded(*tab) && !tab->container) PrivacyStatsService::Shared().RecordDangerousBlocked();
         if (message.GetBool("frame", false)) {
             // A frame of the page (#435): stopped, the page stays.
             const std::string reason = message.GetString("reason", "phishing");
@@ -184,7 +210,7 @@ bool BrowserWindow::SafeBrowsingMessage(BMessage& message)
         }
         // The user's choice: the site is not checked again until Summit quits.
         const std::string url = tab->safetyURL;
-        std::fprintf(stderr, "Summit: visiting %s despite the %s warning\n", LogAddress(url, fPrivate || tab->container).c_str(),
+        std::fprintf(stderr, "Summit: visiting %s despite the %s warning\n", LogAddress(url, Unrecorded(*tab) || tab->container).c_str(),
             tab->safetyReason.c_str());
         SafeBrowsingService::Shared().AllowHost(url);
         RemoveSafetyWarning(*tab);
@@ -221,7 +247,7 @@ void BrowserWindow::UpdateSafetyWarning(Tab& tab)
 
 void BrowserWindow::ShowSafetyWarning(Tab& tab, const std::string& url, const std::string& reason)
 {
-    std::fprintf(stderr, "Summit: %s warning for %s\n", reason.c_str(), LogAddress(url, fPrivate || tab.container).c_str());
+    std::fprintf(stderr, "Summit: %s warning for %s\n", reason.c_str(), LogAddress(url, Unrecorded(tab) || tab.container).c_str());
     RemoveLoadErrorView(tab, false);
     const auto text = Describe(reason, url);
     auto* old = static_cast<SafetyWarningView*>(tab.safetyView);

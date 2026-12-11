@@ -114,7 +114,7 @@ FaviconCache::Entry* FaviconCache::Find(const std::string& pageURL)
     return Load(key.rfind("www.", 0) == 0 ? key.substr(4) : key.empty() ? key : "www." + key);
 }
 
-bool FaviconCache::Store(const std::string& pageURL, const void* data, size_t size)
+bool FaviconCache::Store(const std::string& pageURL, const void* data, size_t size, bool persist)
 {
     const auto key = FaviconKey(pageURL);
     if (key.empty() || !data || !size) return false;
@@ -125,7 +125,7 @@ bool FaviconCache::Store(const std::string& pageURL, const void* data, size_t si
     if (png.empty() || !bitmap) return false;
     if (auto* existing = Load(key); existing && existing->png == png) return false;
     ++fChanges;
-    if (!fPersistent) {
+    if (!fPersistent || !persist) {
         fEntries[key] = std::make_unique<Entry>(Entry{std::move(bitmap), std::move(png)});
         return true;
     }

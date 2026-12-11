@@ -73,7 +73,7 @@ bool BrowserWindow::ShieldMessage(BMessage& message)
         Tab* tab = FindTab(sender);
         if (!tab) return true;
         // The privacy statistics (#342) count normal windows' pages only.
-        if (!fPrivate) RecordForStatistics(event);
+        if (!Unrecorded(*tab)) RecordForStatistics(event);
         // Late requests of the page the tab is leaving are not the new one's.
         if (!tab->protectionsLeft.empty() && event.pageURL == tab->protectionsLeft && event.kind != "https") return true;
         // The access ledger (#471): what a script read, not a request stopped.
@@ -81,7 +81,7 @@ bool BrowserWindow::ShieldMessage(BMessage& message)
         const bool added = event.kind == "read" ? tab->protections.AddRead(event.url, event.type)
             : tab->protections.Add(event.kind, event.url, event.list, event.cname);
         // The Privacy Report's count (#471), normal windows only.
-        if (!fPrivate && tab->protections.Fingerprinters() > fingerprinters) PrivacyStatsService::Shared().RecordFingerprinting();
+        if (!Unrecorded(*tab) && tab->protections.Fingerprinters() > fingerprinters) PrivacyStatsService::Shared().RecordFingerprinting();
         if (added && tab->id == fSelected) RefreshShield();
         return true;
     }
@@ -162,8 +162,9 @@ bool BrowserWindow::ShieldMessage(BMessage& message)
         change.AddString("permission", message.GetString("permission", ""));
         change.AddString("origin", site.c_str());
         change.AddInt32("state", message.GetInt32("state", -1));
-        // A private window's choices last for its session only.
-        if (fPrivate) change.AddBool("private", true);
+        // A private window's choices last for its session only, as do an
+        // off-the-record visit's (#345; the private session's choices).
+        if (Unrecorded(*tab)) change.AddBool("private", true);
         be_app->PostMessage(&change);
         // Comes back once the application has given the change to the
         // engine: the page is then loaded again with it.
@@ -227,16 +228,16 @@ std::string BrowserWindow::ShieldSite(const Tab& tab) const
     return CrossSiteCookieSite(tab.url);
 }
 
-SiteShieldChoices BrowserWindow::ShieldChoicesFor(const std::string& site) const
+SiteShieldChoices BrowserWindow::ShieldChoicesFor(const std::string& site, bool unrecorded) const
 {
-    return site.empty() || fTor ? SiteShieldChoices() : fShared->ShieldChoices(site, fPrivate);
+    return site.empty() || fTor ? SiteShieldChoices() : fShared->ShieldChoices(site, fPrivate || unrecorded);
 }
 
 void BrowserWindow::RefreshShield()
 {
     Tab* tab = ActiveTab();
     const std::string site = tab && !tab->processExited ? ShieldSite(*tab) : std::string();
-    const bool down = !site.empty() && ShieldChoicesFor(site).shields.off;
+    const bool down = !site.empty() && ShieldChoicesFor(site, Unrecorded(tab)).shields.off;
     SetAddressShield(!site.empty(), tab ? tab->protections.Stopped() : 0, down);
     if (!fShieldPanel.IsValid()) return;
     // The panel is about one page: another tab, or a page off the web, closes it.
@@ -291,11 +292,11 @@ BMessage BrowserWindow::ShieldState(const Tab& tab) const
 {
     BMessage state(kShieldPanelState);
     const std::string site = ShieldSite(tab);
-    const auto choices = ShieldChoicesFor(site);
+    const auto choices = ShieldChoicesFor(site, Unrecorded(tab));
     const std::string level = fShared->Read([](const Profile& profile) { return profile.contentBlocking; });
     const auto& page = tab.protections;
     state.AddString("site", site.c_str());
-    state.AddBool("private", fPrivate);
+    state.AddBool("private", Unrecorded(tab));
     state.AddBool("down", choices.shields.off);
     state.AddInt32("blocking", choices.blockerOff ? 0 : choices.shields.blocking == "standard" ? 1
         : choices.shields.blocking == "aggressive" ? 2 : -1);
@@ -329,7 +330,7 @@ BMessage BrowserWindow::ShieldState(const Tab& tab) const
         return std::make_pair(profile.removeTrackingParameters, profile.forgetSitesOnClose);
     });
     state.AddBool("link_tracking_kept", choices.shields.linkTrackingKept);
-    state.AddBool("link_tracking_off", !removeParameters && !fPrivate);
+    state.AddBool("link_tracking_off", !removeParameters && !Unrecorded(tab));
     state.AddInt32("forget_on_close", choices.shields.forgetOnClose ? 1 : choices.shields.keepSignedIn ? 0 : -1);
     state.AddBool("forget_all_on_close", forgetAll);
     for (const auto& entry : page.sites) {
@@ -389,7 +390,7 @@ std::string BrowserWindow::ProtectionsJSON(const Tab& tab) const
 {
     using json = nlohmann::json;
     const std::string site = ShieldSite(tab);
-    const auto choices = ShieldChoicesFor(site);
+    const auto choices = ShieldChoicesFor(site, Unrecorded(tab));
     const auto& page = tab.protections;
     json bySite = json::array();
     for (const auto& entry : page.sites) {
@@ -402,7 +403,7 @@ std::string BrowserWindow::ProtectionsJSON(const Tab& tab) const
         }
         bySite.push_back({{"site", entry.site}, {"count", entry.count}, {"reasons", reasons}});
     }
-    json report = {{"url", tab.url}, {"site", site}, {"private", fPrivate}, {"blocked", page.blocked},
+    json report = {{"url", tab.url}, {"site", site}, {"private", Unrecorded(tab)}, {"blocked", page.blocked},
         {"redirected", page.redirected}, {"cloaked", page.cloaked}, {"cookies", page.cookies}, {"https", page.https},
         {"hidden", page.hidden}, {"badge", page.Stopped()}, {"cookieNoticeHidden", page.cookieNoticeHidden},
         {"hidingLists", page.hidingLists}, {"by_site", bySite}, {"parametersRemoved", page.parameters},
@@ -431,7 +432,8 @@ void BrowserWindow::ReportOpenSites(bool closing)
     std::set<std::string> sites;
     if (!closing)
         for (const auto& tab : fTabs)
-            if (auto site = ShieldSite(tab); !site.empty()) sites.insert(site);
+            // An off-the-record visit's site is in no session of the window's (#345).
+            if (auto site = ShieldSite(tab); !site.empty() && !tab.offTheRecord) sites.insert(site);
     if (closing && !fSitesReported) return;
     if (fSitesReported && sites == fReportedSites && !closing) return;
     if (!fSitesReported) fSitesMessenger = BMessenger(this);

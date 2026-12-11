@@ -22,7 +22,9 @@ struct PageRecord;
 enum class Icon { Back, Forward, Reload, Stop, Plus, Bookmark, BookmarkFilled, Downloads, Home, More, Go, Lock, LockWarning, Reader, ReaderActive, Translate, TranslateActive, Feed, Onion,
     // The address field's capture icons (#439): Camera and Microphone use the
     // permission prompts' icons (resources 221, 222).
-    Screen, Camera, Microphone };
+    Screen, Camera, Microphone,
+    // An off-the-record visit (#345): a mask, drawn (no vector resource).
+    OffTheRecord };
 // The look of the browser's own controls, for every window: true draws them
 // like other Haiku applications (BControlLook buttons and tabs), false keeps
 // the flat, Safari-like look.

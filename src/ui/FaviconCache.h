@@ -19,8 +19,9 @@ public:
     ~FaviconCache();
     // Decodes an icon file (ICO, PNG, GIF, JPEG, WebP…) delivered for a page.
     // Returns true when that site's icon changed. Previously returned bitmaps
-    // for the site are then released.
-    bool Store(const std::string& pageURL, const void* data, size_t size);
+    // for the site are then released. Not persist: kept in memory only, as
+    // by a private window's cache (an off-the-record visit's icon, #345).
+    bool Store(const std::string& pageURL, const void* data, size_t size, bool persist = true);
     // The site's icon, or null. Owned by the cache.
     const BBitmap* Icon(const std::string& pageURL);
     // The site's icon as a data: URL for the built-in pages, or empty.

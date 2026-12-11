@@ -122,6 +122,10 @@ std::string BrowserWindow::McpRequest(const std::string& text)
     const int64 tabID = request.value("tab", int64(0));
     Tab* tab = tabID ? FindTabByID(tabID) : ActiveTab();
     auto tabName = [this](const Tab& tab) { return std::to_string(fKey) + "." + std::to_string(tab.id); };
+    // An off-the-record visit's tab (#345) is a private window's for MCP.
+    const bool hideOffTheRecord = !McpPrivateWindowsAllowed();
+    if (tab && tab->offTheRecord && hideOffTheRecord && action != "summary" && action != "tabs")
+        return fail("off-the-record tabs are not open to MCP clients (Preferences › Developer)");
     if (action == "summary") {
         json ids = json::array();
         for (const auto& item : fTabs) ids.push_back(item.id);
@@ -139,6 +143,10 @@ std::string BrowserWindow::McpRequest(const std::string& text)
         json tabs = json::array();
         const bigtime_t now = system_time();
         for (const auto& item : fTabs) {
+            if (item.offTheRecord && hideOffTheRecord) {
+                tabs.push_back({{"id", tabName(item)}, {"offTheRecord", true}, {"selected", item.id == fSelected}});
+                continue;
+            }
             json entry = {{"id", tabName(item)}, {"url", item.url}, {"title", item.title}, {"selected", item.id == fSelected},
                 {"loading", item.loading}, {"progress", item.progress}, {"canGoBack", item.back}, {"canGoForward", item.forward},
                 {"pageZoom", item.pageZoom}, {"loadOutcome", item.loadOutcome}, {"webProcess", item.processID},
@@ -160,6 +168,9 @@ std::string BrowserWindow::McpRequest(const std::string& text)
             if (item.devTools.IsValid()) entry["developerToolsOpen"] = true;
             if (item.readerActive) entry["readerMode"] = true;
             if (item.container) entry["container"] = item.container;
+            if (item.offTheRecord) entry["offTheRecord"] = {{"site", item.offTheRecord->site}};
+            if (!item.offTheRecordPending.empty()) entry["offTheRecordPending"] = true;
+            if (item.safetyView) entry["interstitial"] = {{"reason", item.safetyReason}, {"url", item.safetyURL}};
             if (!item.translation.phase.empty()) entry["translation"] = {
                 {"phase", item.translation.phase}, {"from", item.translation.from}, {"to", item.translation.to},
                 {"active", item.translation.active}, {"dismissed", item.translation.dismissed},
@@ -184,8 +195,9 @@ std::string BrowserWindow::McpRequest(const std::string& text)
             tabs.push_back(entry);
         }
         json window = {{"key", fKey}, {"private", fPrivate}, {"active", IsActive()}, {"minimized", IsMinimized()},
-            {"hidden", IsHidden()}, {"frame", Rect(Frame())}, {"title", Title()}, {"fullscreen", fFullScreenTab != 0},
-            {"workspaces", Workspaces()}, {"address", fAddress->Text()}, {"status", fStatus->Text()},
+            {"hidden", IsHidden()}, {"frame", Rect(Frame())}, {"title", ActiveTab() && ActiveTab()->offTheRecord && hideOffTheRecord ? "" : Title()}, {"fullscreen", fFullScreenTab != 0},
+            {"workspaces", Workspaces()}, {"address", ActiveTab() && ActiveTab()->offTheRecord && hideOffTheRecord ? "" : fAddress->Text()},
+            {"status", fStatus->Text()},
             {"downloads", fDownloads.size()}, {"closing", fClosingWindow}, {"tabs", tabs},
             {"softwareRenderingNoticePending", fSoftwareRenderingNoticePending}};
         // Tor windows (#330): tor's state as the window last heard it.

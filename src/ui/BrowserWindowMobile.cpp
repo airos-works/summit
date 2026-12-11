@@ -816,7 +816,7 @@ void BrowserWindow::ShowMobileActions()
     const bool bookmarked = fShared->Read([&](const Profile& profile) { return profile.bookmarks.Contains(tab->url); });
     if (IsBookmarkableURL(tab->url) && !fPrivate)
         sheet->AddActivity(bookmarked ? "Edit Bookmark" : "Bookmark", B_GLYPH_STAR, BMessage(kMobileBookmarkPage));
-    if (web && !fPrivate) sheet->AddActivity("Reading List", B_GLYPH_GLASSES, BMessage(kAddToReadingList));
+    if (web && !Unrecorded(*tab)) sheet->AddActivity("Reading List", B_GLYPH_GLASSES, BMessage(kAddToReadingList));
     if (web) sheet->AddActivity("Copy Link", B_GLYPH_PAGES, BMessage(kMobileCopyLink));
     sheet->AddActivity("Find on Page", B_GLYPH_SEARCH, BMessage(kFind));
 #if SUMMIT_MODERN_WEBKIT

@@ -8,6 +8,7 @@
 #include <WebKit/WebKitView.h>
 #include "AutoFillStore.h"
 #include "Containers.h"
+#include "OffTheRecord.h"
 #include "ResponsiveDesign.h"
 #include <DirectWindow.h>
 #include <Window.h>
@@ -467,8 +468,31 @@ private:
         // (#324, #326): kind and detail, counted once it starts loading.
         std::vector<std::pair<std::string, std::string>> linkPrivacyPending;
         bigtime_t linkPrivacyPendingAt = 0;
+        // An off-the-record visit (#345, BrowserWindowOffTheRecord.cpp): the
+        // tab's pages are in a session of their own (shared with the tabs it
+        // opened), recorded nowhere, forgotten when the last of its tabs
+        // leaves its site or closes. Null for an ordinary tab.
+        std::shared_ptr<OffTheRecordVisit> offTheRecord;
+        // The address that will open off the record once the application
+        // has made the visit's session.
+        std::string offTheRecordPending;
 #endif
     };
+#if SUMMIT_MODERN_WEBKIT
+    // The visit the next CreateTab's tab joins (#345), taken by it.
+    std::shared_ptr<OffTheRecordVisit> fNewTabVisit;
+#endif
+    // Whether nothing of a tab's pages may be kept or told to extensions:
+    // a private window's tab, or an off-the-record visit (#345). Recorders
+    // (history, icons on disk, suggestions, session, downloads list, site
+    // settings, link privacy statistics) ask this, not fPrivate.
+#if SUMMIT_MODERN_WEBKIT
+    bool Unrecorded(const Tab& tab) const { return fPrivate || tab.offTheRecord; }
+    bool Unrecorded(const Tab* tab) const { return fPrivate || (tab && tab->offTheRecord); }
+#else
+    bool Unrecorded(const Tab&) const { return fPrivate; }
+    bool Unrecorded(const Tab*) const { return fPrivate; }
+#endif
 #if SUMMIT_MODERN_WEBKIT
     Tab* FindTab(const BMessenger& view);
     void WebKitStateChanged(const BMessage& message);
@@ -605,7 +629,8 @@ private:
     // for pages that are not on the web), its choices there, and what the
     // panel and the debugging server (page_protections) show.
     std::string ShieldSite(const Tab& tab) const;
-    SiteShieldChoices ShieldChoicesFor(const std::string& site) const;
+    // unrecorded: a private window's or off-the-record visit's tab (#345).
+    SiteShieldChoices ShieldChoicesFor(const std::string& site, bool unrecorded = false) const;
     BMessage ShieldState(const Tab& tab) const;
     std::string ProtectionsJSON(const Tab& tab) const;
     ShieldButton* fShieldButton = nullptr;
@@ -985,7 +1010,8 @@ private:
     // October 2026 features (BrowserWindowFeatures.cpp).
     // The scripts and script message handlers every web tab gets: pop-up
     // detection, the Picture in Picture API and the password manager.
-    void AddPageScripts(BWebKitView* view);
+    // unrecorded: a private window's or off-the-record visit's page (#345).
+    void AddPageScripts(BWebKitView* view, bool unrecorded);
     void PageScriptMessage(BMessage& message);
     // group: the tab group it is in afterwards (a drag along the strip).
     void MoveTabTo(int64 id, size_t index, std::optional<int64> group = std::nullopt);
@@ -1157,6 +1183,26 @@ private:
     void ShowRemoteControl();
     // " (Work)" after "— Summit" in the title; empty with one profile.
     std::string fProfileTitle;
+    // Off-the-record visits (#345, BrowserWindowOffTheRecord.cpp): the
+    // engine's B_WEBKIT_REQUEST_OFF_THE_RECORD, the application's answer with
+    // the visit's session, the prompt's buttons, Reload Off the Record and
+    // End Off-the-Record Visit; false for other messages.
+    bool OffTheRecordMessage(BMessage& message);
+    // Opens url in tab off the record (a new session, once the application
+    // has made it), or with an existing visit (a tab it opened).
+    void StartOffTheRecord(Tab& tab, const std::string& url);
+    // The tab leaves its visit: url (or the tab's address) loads in the
+    // window's own session (or the tab's container's).
+    void EndOffTheRecord(Tab& tab, const std::string& url = std::string());
+    // Gives tab a new page view in visit's session (null: the window's or
+    // the container's) that loads url; the old page and its process go.
+    bool MoveTabToSession(Tab& tab, std::shared_ptr<OffTheRecordVisit> visit, const std::string& url);
+    // The prompt before a site that asks for it (reason "list" or "header").
+    void ShowOffTheRecordPrompt(Tab& tab, const std::string& url, const std::string& reason);
+    // The address field's indicator and its menu.
+    void ShowOffTheRecordMenu(BPoint where);
+    // The engine's context for a tab: its visit's, its container's or the window's.
+    std::shared_ptr<BWebKitContext> TabContext(const Tab& tab) const;
     // After each state notification: with engines that do not check
     // navigations, a listed page is stopped as it starts; the warning goes
     // when another page shows.

@@ -142,8 +142,9 @@ void BrowserWindow::ReadingListCommand(const BMessage& message)
 
 void BrowserWindow::AddToReadingList(const std::string& url, const std::string& title, Tab* archiveFrom)
 {
-    // A private window's pages are not kept anywhere.
-    if (fPrivate) return;
+    // A private window's pages are not kept anywhere, nor an off-the-record
+    // visit's (#345).
+    if (fPrivate || (archiveFrom && archiveFrom->offTheRecord)) return;
     if (!IsReadingListURL(url)) {
         fStatus->SetText("The Reading List keeps web pages (http and https addresses).");
         return;
@@ -325,7 +326,7 @@ bool BrowserWindow::ReadingListNotice(Tab& tab)
 void BrowserWindow::RefreshReadingListMenu()
 {
     auto* tab = ActiveTab();
-    if (auto* item = fBookmarksMenu->FindItem(kAddToReadingList)) item->SetEnabled(!fPrivate && tab && IsReadingListURL(tab->url));
+    if (auto* item = fBookmarksMenu->FindItem(kAddToReadingList)) item->SetEnabled(!Unrecorded(tab) && tab && IsReadingListURL(tab->url));
     if (!fReadingListMenu) return;
     while (fReadingListMenu->CountItems() > fReadingListMenuFixed) delete fReadingListMenu->RemoveItem(fReadingListMenuFixed);
     // The unread items, newest first, as Safari's sidebar shows them.
