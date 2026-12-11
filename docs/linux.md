@@ -137,6 +137,19 @@ copies until then), Global Privacy Control and hardened mode.
   the network process; what it could not finish is cleared at the next start
   (`clear-on-quit.json`). Logging out (SIGTERM), SIGINT and SIGHUP quit as Quit
   does.
+- **Saved passwords** (#487, `linux/common/Passwords.cpp`): a helper in a
+  script world of Summit's own (`resources/autofill/summit-autofill.js`, the
+  one Android uses; pages cannot reach it) reports the focused login form of
+  every frame with the frame's own origin. After a sign-in Summit asks "Save
+  the password for site?"; Save puts it in the desktop keyring through
+  libsecret (loaded at run time, as the extension secrets are; schema
+  `works.airos.Summit.FormPassword`, one entry per origin). With a login form
+  focused and accounts saved for its origin, a key appears at the end of the
+  address field; choosing an account fills that form's frame only. Private
+  windows fill but never save. Without a keyring (no Secret Service) nothing
+  is saved or offered. Not done yet: passkeys and security keys (the WPE
+  engine's WebAuthn coordinator answers every request "not supported"), a list of the saved passwords in Preferences, "Never for This
+  Site" (air/OS's `docs/saved-passwords.md` has both).
 - **Click to load** (#469): embedded YouTube, Vimeo, X, Facebook, Instagram
   and TikTok players and posts are stopped and replaced by air/OS's
   placeholder (`kEmbedsScript`, in a script world of Summit's own), with Load

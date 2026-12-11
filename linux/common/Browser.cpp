@@ -477,6 +477,7 @@ std::string Browser::open(WPEDisplay* display)
     // The protections, before the first session and page (#483).
     fProtections = std::make_unique<Protections>(*this);
     fProtections->start(fDataDir / "content-blocker");
+    fPasswords = std::make_unique<Passwords>(*this);
     // Spelling as the profile says, in the system's languages.
     webkit_web_context_set_spell_checking_enabled(fContext, fProfile.spellChecking);
     const char* const* languages = g_get_language_names();
@@ -1006,6 +1007,8 @@ void Browser::destroyPage(Tab& tab, bool keepState)
         g_object_unref(prompt->request);
         return true;
     });
+    if (fPasswords)
+        fPasswords->pageChanged(tab);
     if (auto* delegate = tab.window().delegate())
         delegate->pageDestroying(tab);
     for (gulong id : tab.fSignals)
@@ -1467,6 +1470,7 @@ void Browser::configurePage(Tab& tab)
 {
     auto* view = tab.fView;
     fProtections->pageCreated(view);
+    fPasswords->pageCreated(view);
     auto connect = [&](const char* signal, GCallback callback) {
         tab.fSignals.push_back(g_signal_connect(view, signal, callback, &tab));
     };
@@ -1483,6 +1487,8 @@ void Browser::configurePage(Tab& tab)
             changes |= CrashedChanged | ProtectionsChanged;
             break;
         case WEBKIT_LOAD_COMMITTED: {
+            // The last document's login form went with it.
+            browser.fPasswords->pageChanged(*tab);
             GTlsCertificate* certificate = nullptr;
             GTlsCertificateFlags errors = static_cast<GTlsCertificateFlags>(0);
             tab->fSecure = webkit_web_view_get_tls_info(view, &certificate, &errors) && !errors;

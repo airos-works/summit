@@ -29,6 +29,8 @@
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QPainter>
+#include <QPen>
+#include <QPixmap>
 #include <QProgressBar>
 #include <QPushButton>
 #include <QStackedWidget>
@@ -77,6 +79,25 @@ namespace {
 Browser& browser()
 {
     return Browser::shared();
+}
+
+// The address field's key: the theme's, else a key drawn in the text color
+// (desktops without an icon theme that has one).
+QIcon PasswordIcon(const QColor& color)
+{
+    QIcon icon = QIcon::fromTheme(QStringLiteral("dialog-password"));
+    if (!icon.isNull())
+        return icon;
+    QPixmap pixmap(32, 32);
+    pixmap.fill(Qt::transparent);
+    QPainter painter(&pixmap);
+    painter.setRenderHint(QPainter::Antialiasing);
+    painter.setPen(QPen(color, 3.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    painter.drawEllipse(QPointF(10, 16), 6, 6);
+    painter.drawLine(QPointF(16, 16), QPointF(28, 16));
+    painter.drawLine(QPointF(24, 16), QPointF(24, 21));
+    painter.drawLine(QPointF(28, 16), QPointF(28, 21));
+    return QIcon(pixmap);
 }
 
 QString qt(const std::string& text)
@@ -130,6 +151,10 @@ BrowserWindow::BrowserWindow(bool isPrivate)
     m_address->setPlaceholderText(QStringLiteral("Search or enter address"));
     m_address->setClearButtonEnabled(false);
     m_address->installEventFilter(this);
+    m_passwords = m_address->addAction(PasswordIcon(palette().color(QPalette::Text)), QLineEdit::TrailingPosition);
+    m_passwords->setToolTip(QStringLiteral("Fill a Saved Password"));
+    m_passwords->setVisible(false);
+    connect(m_passwords, &QAction::triggered, this, [this] { showPasswordMenu(); });
 
     buildActions();
     m_toolbar->addWidget(m_address);
@@ -675,6 +700,37 @@ void BrowserWindow::updateAddress(bool force)
     m_typed = url;
 }
 
+void BrowserWindow::updatePasswords()
+{
+    Tab* tab = selectedTab();
+    m_passwords->setVisible(tab && !browser().passwords().accounts(*tab).empty());
+}
+
+// The accounts saved for the page's focused login form: the one picked fills
+// it (only that form's frame gets it: Passwords::fill).
+void BrowserWindow::showPasswordMenu()
+{
+    Tab* tab = selectedTab();
+    if (!tab)
+        return;
+    const auto& accounts = browser().passwords().accounts(*tab);
+    if (accounts.empty())
+        return;
+    auto* menu = new QMenu(this);
+    menu->setAttribute(Qt::WA_DeleteOnClose);
+    menu->addAction(QStringLiteral("Saved passwords for %1").arg(qt(browser().passwords().site(*tab))))->setEnabled(false);
+    menu->addSeparator();
+    const uint64_t id = tab->id();
+    for (const auto& user : accounts) {
+        auto* item = menu->addAction(user.empty() ? QStringLiteral("(no user name)") : qt(user));
+        connect(item, &QAction::triggered, this, [this, id, user] {
+            if (Tab* tab = m_model->find(id))
+                browser().passwords().fill(*tab, user);
+        });
+    }
+    menu->popup(m_address->mapToGlobal(QPoint(m_address->width() - menu->sizeHint().width(), m_address->height())));
+}
+
 void BrowserWindow::updateTab(Tab& tab)
 {
     int index = indexOf(tab);
@@ -907,6 +963,7 @@ void BrowserWindow::tabSelected(Tab& tab)
         m_stack->setCurrentWidget(box);
     m_editingAddress = false;
     updateAddress(true);
+    updatePasswords();
     updateToolbar();
     m_status->setVisible(false);
     if (m_findBar->isVisible())
@@ -930,6 +987,8 @@ void BrowserWindow::tabChanged(Tab& tab, unsigned changes)
         updateToolbar();
     if (changes & ProtectionsChanged)
         updateShield();
+    if (changes & PasswordsChanged)
+        updatePasswords();
     if (changes & HoverChanged) {
         m_status->setText(qt(tab.hoveredLink()));
         m_status->adjustSize();
@@ -1026,6 +1085,28 @@ void BrowserWindow::showPermissionPrompt(PermissionPrompt& prompt)
             m_prompt = nullptr;
         if (!cancelled && answer)
             answer(box->clickedButton() == allow, remember && remember->isChecked());
+    });
+    box->open();
+}
+
+// Asked after a sign-in (#487); never in private windows (Passwords).
+void BrowserWindow::offerToSavePassword(const summit::desktop::PasswordSaveOffer& offer)
+{
+    const QString heading = (offer.update ? QStringLiteral("Update the password for %1?") : QStringLiteral("Save the password for %1?")).arg(qt(offer.site));
+    auto* box = new QMessageBox(QMessageBox::Question, QStringLiteral("Summit"), heading, QMessageBox::NoButton, this);
+    box->setInformativeText((offer.user.empty() ? QString() : QStringLiteral("Account: %1\n").arg(qt(offer.user)))
+        + QStringLiteral("Summit keeps it in your keyring, encrypted, and fills it when you choose the key in the address field."));
+    auto* save = box->addButton(offer.update ? QStringLiteral("Update") : QStringLiteral("Save"), QMessageBox::AcceptRole);
+    box->addButton(QStringLiteral("Not Now"), QMessageBox::RejectRole);
+    box->setDefaultButton(save);
+    box->setAttribute(Qt::WA_DeleteOnClose);
+    auto shared = std::make_shared<std::function<void(bool)>>(offer.answer);
+    connect(box, &QMessageBox::finished, this, [box, save, shared](int) {
+        if (*shared) {
+            auto once = std::move(*shared);
+            *shared = nullptr;
+            once(box->clickedButton() == save);
+        }
     });
     box->open();
 }

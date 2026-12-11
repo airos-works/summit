@@ -1,6 +1,7 @@
 // The files of resources/ that Summit for Linux builds in (as air/OS's
 // Summit.rdef and Android's assets carry them): the content blocker's lists
-// and scripts, link privacy's rules and the known fingerprinting scripts.
+// and scripts, link privacy's rules, the known fingerprinting scripts and the
+// autofill helper (Passwords.cpp).
 // SUMMIT_RESOURCES is the repository's resources folder (CMakeLists.txt,
 // which also rebuilds this file when one of them changes).
 #include "Protections.h"
@@ -36,6 +37,7 @@ SUMMIT_INCBIN(summit_lp_query, "link-privacy/query-filter.json")
 SUMMIT_INCBIN(summit_lp_clean, "link-privacy/clean-urls.json")
 SUMMIT_INCBIN(summit_lp_debounce, "link-privacy/debounce.json")
 SUMMIT_INCBIN(summit_lp_summit, "link-privacy/summit-query-filter.json")
+SUMMIT_INCBIN(summit_autofill_helper, "autofill/summit-autofill.js")
 SUMMIT_INCBIN(summit_reader_probe, "reader/Readability-readerable.js")
 SUMMIT_INCBIN(summit_reader_parse, "reader/Readability.js")
 SUMMIT_INCBIN(summit_reader_purify, "reader/purify.js")
@@ -73,6 +75,7 @@ const std::array kResources {
     SUMMIT_RESOURCE(summit_lp_clean, "link-privacy/clean-urls.json"),
     SUMMIT_RESOURCE(summit_lp_debounce, "link-privacy/debounce.json"),
     SUMMIT_RESOURCE(summit_lp_summit, "link-privacy/summit-query-filter.json"),
+    SUMMIT_RESOURCE(summit_autofill_helper, "autofill/summit-autofill.js"),
     SUMMIT_RESOURCE(summit_reader_probe, "reader/Readability-readerable.js"),
     SUMMIT_RESOURCE(summit_reader_parse, "reader/Readability.js"),
     SUMMIT_RESOURCE(summit_reader_purify, "reader/purify.js"),

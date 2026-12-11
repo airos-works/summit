@@ -15,8 +15,8 @@
 <iframe id="plainframe" style="height:60px"></iframe>
 <script>
 // The other origin is another host name for the same server: 10.0.2.2 (the host as seen by the emulator) and
-// localhost (adb reverse).
-const other = location.hostname === 'localhost' ? '10.0.2.2' : 'localhost';
+// localhost (adb reverse), or ?other=HOST (on Linux: 127.0.0.1 and localhost).
+const other = new URLSearchParams(location.search).get('other') || (location.hostname === 'localhost' ? '10.0.2.2' : 'localhost');
 document.getElementById('formframe').src = `http://${other}:${location.port}/frame-login.html`;
 document.getElementById('plainframe').src = `http://${other}:${location.port}/plain.html`;
 function report(what) {

@@ -34,6 +34,7 @@ public:
     bool showContextMenu(summit::desktop::ContextMenuInfo&) override;
     bool showColorChooser(summit::desktop::Tab&, WebKitColorChooserRequest*) override;
     bool authenticate(summit::desktop::Tab&, WebKitAuthenticationRequest*) override;
+    void offerToSavePassword(const summit::desktop::PasswordSaveOffer&) override;
     void focusAddressField() override;
     bool windowIsActive() const override;
     void setExtensionTheme(const desktop::ExtensionTheme&) override;
@@ -69,6 +70,10 @@ private:
     GtkWidget* tabContainer(const summit::desktop::Tab&) const;
     void updateToolbar();
     void updateAddress(bool force = false);
+    // The address field's key button (#487): the saved accounts of the page's
+    // login form, and their menu.
+    void updatePasswords();
+    void showPasswordMenu();
     void updateTabPage(summit::desktop::Tab&);
     void updateSuggestions();
     void hideSuggestions();

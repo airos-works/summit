@@ -18,3 +18,8 @@ structures it gets (`adb logcat -s SummitAutofillTest`) and offers one dataset, 
   cannot reach the helper's world). Sign in with typed values: the save dialog; in a private tab: none.
 - `opener.html`: the login page in a window a page opens (served by the opener's helper).
 - `spa.html`: a sign-in by script (no form submission, no navigation): the save dialog after the click.
+
+The pages serve the Linux test too (`linux/common/Passwords.cpp`): with the server on the machine, open
+`http://127.0.0.1:18487/login.html?other=localhost` (the frames then come from `localhost`). In a test container,
+start a session bus and an unlocked keyring first (`dbus-launch`, `echo -n PW | gnome-keyring-daemon --unlock
+--components=secrets`) and check what was saved with `secret-tool search --all origin http://127.0.0.1:18487`.

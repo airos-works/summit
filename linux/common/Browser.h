@@ -14,6 +14,7 @@
 
 #include "common/Downloads.h"
 #include "common/Extensions.h"
+#include "common/Passwords.h"
 #include "common/Protections.h"
 #include "core/PageProtections.h"
 #include "core/Profile.h"
@@ -51,6 +52,9 @@ enum TabChange : unsigned {
     CrashedChanged = 1 << 10,
     // What the protections did on the page (Tab::protections()): the shield.
     ProtectionsChanged = 1 << 11,
+    // The saved accounts for the page's focused login form (Passwords::accounts):
+    // the address field's key button.
+    PasswordsChanged = 1 << 12,
 };
 
 // A tab's favicon: premultiplied BGRA (Cairo's ARGB32) rows.
@@ -199,6 +203,9 @@ public:
     virtual bool showContextMenu(ContextMenuInfo&) = 0;
     virtual bool showColorChooser(Tab&, WebKitColorChooserRequest*) = 0;
     virtual bool authenticate(Tab&, WebKitAuthenticationRequest*) = 0;
+    // Ask whether to save a password the person signed in with (#487); call
+    // the offer's answer once (the offer itself goes after this returns).
+    virtual void offerToSavePassword(const PasswordSaveOffer&) { }
     // The address field should take the keyboard (a new empty tab).
     virtual void focusAddressField() = 0;
     virtual bool windowIsActive() const = 0;
@@ -354,6 +361,8 @@ public:
     WebKitNetworkSession* existingSession(bool isPrivate) const { return isPrivate ? fPrivateSession : fSession; }
     // Summit's privacy protections (#483).
     Protections& protections() { return *fProtections; }
+    // Saved passwords of web forms (#487).
+    Passwords& passwords() { return *fPasswords; }
 
     // Preferences › Privacy › Clear History and Website Data (#483): what was
     // recorded since (seconds since the epoch; 0: everything) in the normal
@@ -526,6 +535,7 @@ private:
     std::unique_ptr<Extensions> fExtensions;
     std::unique_ptr<Downloads> fDownloads;
     std::unique_ptr<Protections> fProtections;
+    std::unique_ptr<Passwords> fPasswords;
     WebKitWebsitePolicies* websitePolicies();
 };
 

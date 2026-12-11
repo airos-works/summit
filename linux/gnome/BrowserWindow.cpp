@@ -297,6 +297,10 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate)
 
     // The address field.
     g_signal_connect(fAddress, "activate", G_CALLBACK(+[](GtkEntry*, BrowserWindow* self) { self->activateAddress(); }), this);
+    g_signal_connect(fAddress, "icon-release", G_CALLBACK(+[](GtkEntry*, GtkEntryIconPosition position, BrowserWindow* self) {
+        if (position == GTK_ENTRY_ICON_SECONDARY)
+            self->showPasswordMenu();
+    }), this);
     g_signal_connect(fAddress, "changed", G_CALLBACK(+[](GtkEditable* editable, BrowserWindow* self) {
         if (self->fSettingAddress)
             return;
@@ -780,6 +784,59 @@ void BrowserWindow::updateAddress(bool force)
     fTypedAddress = url;
 }
 
+void BrowserWindow::updatePasswords()
+{
+    Tab* tab = selectedTab();
+    const bool show = tab && !browser().passwords().accounts(*tab).empty();
+    gtk_entry_set_icon_from_icon_name(GTK_ENTRY(fAddress), GTK_ENTRY_ICON_SECONDARY, show ? "dialog-password-symbolic" : nullptr);
+    if (show) {
+        gtk_entry_set_icon_tooltip_text(GTK_ENTRY(fAddress), GTK_ENTRY_ICON_SECONDARY, "Fill a Saved Password");
+        gtk_entry_set_icon_activatable(GTK_ENTRY(fAddress), GTK_ENTRY_ICON_SECONDARY, TRUE);
+    }
+}
+
+// The accounts saved for the page's focused login form: the one picked fills
+// it (only that form's frame gets it: Passwords::fill).
+void BrowserWindow::showPasswordMenu()
+{
+    Tab* tab = selectedTab();
+    if (!tab)
+        return;
+    const auto& accounts = browser().passwords().accounts(*tab);
+    if (accounts.empty())
+        return;
+    auto* popover = gtk_popover_new();
+    auto* box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
+    auto* title = gtk_label_new(("Saved passwords for " + browser().passwords().site(*tab)).c_str());
+    gtk_widget_add_css_class(title, "dim-label");
+    gtk_widget_set_margin_bottom(title, 4);
+    gtk_box_append(GTK_BOX(box), title);
+    for (const auto& user : accounts) {
+        auto* button = gtk_button_new_with_label(user.empty() ? "(no user name)" : user.c_str());
+        gtk_button_set_has_frame(GTK_BUTTON(button), FALSE);
+        g_object_set_data_full(G_OBJECT(button), "summit-user", g_strdup(user.c_str()), g_free);
+        g_object_set_data(G_OBJECT(button), "summit-popover", popover);
+        g_object_set_data(G_OBJECT(button), kTabIdKey, GSIZE_TO_POINTER(tab->id()));
+        g_signal_connect(button, "clicked", G_CALLBACK(+[](GtkButton* button, BrowserWindow* self) {
+            const auto id = static_cast<uint64_t>(GPOINTER_TO_SIZE(g_object_get_data(G_OBJECT(button), kTabIdKey)));
+            const char* user = static_cast<const char*>(g_object_get_data(G_OBJECT(button), "summit-user"));
+            if (Tab* tab = self->window().find(id))
+                browser().passwords().fill(*tab, user ? user : "");
+            gtk_popover_popdown(GTK_POPOVER(g_object_get_data(G_OBJECT(button), "summit-popover")));
+        }), this);
+        gtk_box_append(GTK_BOX(box), button);
+    }
+    gtk_popover_set_child(GTK_POPOVER(popover), box);
+    gtk_widget_set_parent(popover, fAddress);
+    GdkRectangle area;
+    gtk_entry_get_icon_area(GTK_ENTRY(fAddress), GTK_ENTRY_ICON_SECONDARY, &area);
+    gtk_popover_set_pointing_to(GTK_POPOVER(popover), &area);
+    g_signal_connect(popover, "closed", G_CALLBACK(+[](GtkPopover* popover, gpointer) {
+        g_idle_add_once([](gpointer data) { gtk_widget_unparent(GTK_WIDGET(data)); }, popover);
+    }), nullptr);
+    gtk_popover_popup(GTK_POPOVER(popover));
+}
+
 void BrowserWindow::updateTabPage(Tab& tab)
 {
     auto* page = pageForTab(tab);
@@ -971,6 +1028,7 @@ void BrowserWindow::tabSelected(Tab& tab)
         adw_tab_view_set_selected_page(ADW_TAB_VIEW(fTabView), page);
     fEditingAddress = false;
     updateAddress(true);
+    updatePasswords();
     updateToolbar();
     gtk_widget_set_visible(fStatus, FALSE);
     if (gtk_search_bar_get_search_mode(GTK_SEARCH_BAR(fFindBar)))
@@ -995,6 +1053,8 @@ void BrowserWindow::tabChanged(Tab& tab, unsigned changes)
         updateToolbar();
     if (changes & ProtectionsChanged)
         updateShield();
+    if (changes & PasswordsChanged)
+        updatePasswords();
     if (changes & HoverChanged) {
         gtk_label_set_text(GTK_LABEL(fStatus), tab.hoveredLink().c_str());
         gtk_widget_set_visible(fStatus, !tab.hoveredLink().empty());
@@ -1123,6 +1183,29 @@ void BrowserWindow::showPermissionPrompt(PermissionPrompt& prompt)
     }), this);
     fPrompt = &prompt;
     g_object_set_data(G_OBJECT(fWindow), "summit-prompt-dialog", dialog);
+    adw_dialog_present(ADW_DIALOG(dialog), fWindow);
+}
+
+// Asked after a sign-in (#487); never in private windows (Passwords).
+void BrowserWindow::offerToSavePassword(const summit::desktop::PasswordSaveOffer& offer)
+{
+    const std::string heading = (offer.update ? "Update the password for " : "Save the password for ") + offer.site + "?";
+    const std::string body = (offer.user.empty() ? std::string() : "Account: " + offer.user + "\n")
+        + "Summit keeps it in your keyring, encrypted, and fills it when you choose the key in the address field.";
+    auto* dialog = adw_alert_dialog_new(heading.c_str(), body.c_str());
+    adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(dialog), "not-now", "_Not Now", "save", offer.update ? "_Update" : "_Save", nullptr);
+    adw_alert_dialog_set_response_appearance(ADW_ALERT_DIALOG(dialog), "save", ADW_RESPONSE_SUGGESTED);
+    adw_alert_dialog_set_default_response(ADW_ALERT_DIALOG(dialog), "save");
+    adw_alert_dialog_set_close_response(ADW_ALERT_DIALOG(dialog), "not-now");
+    auto* callback = new std::function<void(bool)>(offer.answer);
+    g_signal_connect_data(dialog, "response", G_CALLBACK(+[](AdwAlertDialog*, const char* response, gpointer data) {
+        auto& answer = *static_cast<std::function<void(bool)>*>(data);
+        if (answer) {
+            auto once = std::move(answer);
+            answer = nullptr;
+            once(!g_strcmp0(response, "save"));
+        }
+    }), callback, [](gpointer data, GClosure*) { delete static_cast<std::function<void(bool)>*>(data); }, GConnectFlags(0));
     adw_dialog_present(ADW_DIALOG(dialog), fWindow);
 }
 
