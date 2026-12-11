@@ -125970,6 +125970,73 @@ index 1aaabdbe6a8d2ea137a873d22f25ed7d74bec730..831bb348a93db3be17510c262db4d50f
      // Precompute the content length.
      auto resolvedFormData = formData->resolveBlobReferences();
      uint64_t length = 0;
+diff --git a/Source/WebCore/platform/network/soup/SoupNetworkSession.cpp b/Source/WebCore/platform/network/soup/SoupNetworkSession.cpp
+index 52f67d983333dbd1b7088e2ff38ecd64f2501d30..9d4d8c2ee3a8a2b23777a6f9b76a728cd1735955 100644
+--- a/Source/WebCore/platform/network/soup/SoupNetworkSession.cpp
++++ b/Source/WebCore/platform/network/soup/SoupNetworkSession.cpp
+@@ -123,6 +123,9 @@ SoupNetworkSession::SoupNetworkSession(PAL::SessionID sessionID)
+     soup_session_add_feature_by_type(m_soupSession.get(), SOUP_TYPE_AUTH_NTLM);
+     soup_session_add_feature_by_type(m_soupSession.get(), SOUP_TYPE_HSTS_ENFORCER);
+     soup_session_add_feature_by_type(m_soupSession.get(), SOUP_TYPE_WEBSOCKET_EXTENSION_MANAGER);
++#if USE(SUMMIT)
++    disableTLSSessionResumptionSummit(m_soupSession.get());
++#endif
+ 
+     if (!initialAcceptLanguages().isNull())
+         setAcceptLanguages(initialAcceptLanguages());
+@@ -148,6 +151,36 @@ SoupNetworkSession::SoupNetworkSession(PAL::SessionID sessionID)
+     setupLogger();
+ }
+ 
++#if USE(SUMMIT)
++// glib-networking keeps one TLS session cache for the whole process, keyed by
++// the server's name alone: the next connection to a name, in any session
++// (normal, private, Tor), under any top-level site and on any Tor circuit,
++// offers the ticket an earlier one stored. Its "session-resumption-enabled"
++// only stops a connection from storing tickets (the lookup ignores it, in the
++// GnuTLS and the OpenSSL backend alike), so the one partition GIO allows is
++// none: no connection stores a ticket, so none resumes, as in Tor Browser.
++// Set before the handshake, so before the server's tickets come. (#512, #484)
++static void tlsNetworkEventSummit(SoupMessage*, GSocketClientEvent event, GIOStream* connection, gpointer)
++{
++    if (event != G_SOCKET_CLIENT_TLS_HANDSHAKING || !G_IS_TLS_CLIENT_CONNECTION(connection))
++        return;
++    if (g_object_class_find_property(G_OBJECT_GET_CLASS(connection), "session-resumption-enabled"))
++        g_object_set(connection, "session-resumption-enabled", FALSE, nullptr);
++}
++
++void SoupNetworkSession::disableTLSSessionResumptionSummit(SoupSession* session)
++{
++    // SUMMIT_TLS_RESUMPTION=1 keeps GIO's resumption, to measure what it costs.
++    static const bool keep = !g_strcmp0(g_getenv("SUMMIT_TLS_RESUMPTION"), "1");
++    if (keep)
++        return;
++    // Every message the session sends, preconnections and WebSockets too.
++    g_signal_connect(session, "request-queued", G_CALLBACK(+[](SoupSession*, SoupMessage* message, gpointer) {
++        g_signal_connect(message, "network-event", G_CALLBACK(tlsNetworkEventSummit), nullptr);
++    }), nullptr);
++}
++#endif
++
+ SoupNetworkSession::~SoupNetworkSession()
+ {
+     soup_session_abort(m_soupSession.get());
+diff --git a/Source/WebCore/platform/network/soup/SoupNetworkSession.h b/Source/WebCore/platform/network/soup/SoupNetworkSession.h
+index e80851eec48b53019340b533b8e82d25c020c70c..58d7972ab5655f3e3fd5e66c30349a2103f225c8 100644
+--- a/Source/WebCore/platform/network/soup/SoupNetworkSession.h
++++ b/Source/WebCore/platform/network/soup/SoupNetworkSession.h
+@@ -77,6 +77,11 @@ public:
+     void deleteHSTSCacheForHostNames(const Vector<String>&);
+     void clearHSTSCache(WallTime);
+ 
++#if USE(SUMMIT)
++    // No TLS session resumption on the session's connections (#512, #484).
++    WEBCORE_EXPORT static void disableTLSSessionResumptionSummit(SoupSession*);
++#endif
++
+ private:
+     void setupLogger();
+ 
 diff --git a/Source/WebCore/platform/network/soup/SynchronousLoaderClientSoup.cpp b/Source/WebCore/platform/network/soup/SynchronousLoaderClientSoup.cpp
 new file mode 100644
 index 0000000000000000000000000000000000000000..09e42d8e9a598aa58a68373c51c4d590e45a4466
@@ -144637,10 +144704,10 @@ index 3a4733c2fcabcee4f4474a21e30a4c297fb680f9..d518d62cef4cfacfdcfafc73b182705c
      completionHandler();
 diff --git a/Source/WebKit/NetworkProcess/soup/SummitSecureDNSSoup.cpp b/Source/WebKit/NetworkProcess/soup/SummitSecureDNSSoup.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..c50386252c9a73e4621dc7449668f811f77ebd55
+index 0000000000000000000000000000000000000000..08036d6b867b61cf5ee92138405367073f3b6089
 --- /dev/null
 +++ b/Source/WebKit/NetworkProcess/soup/SummitSecureDNSSoup.cpp
-@@ -0,0 +1,955 @@
+@@ -0,0 +1,959 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#include "config.h"
@@ -144656,6 +144723,7 @@ index 0000000000000000000000000000000000000000..c50386252c9a73e4621dc7449668f811
 +#include <netinet/in.h>
 +#include <sys/socket.h>
 +#include <sys/stat.h>
++#include <WebCore/SoupNetworkSession.h>
 +#include <unistd.h>
 +#include <wtf/HashMap.h>
 +#include <wtf/HashSet.h>
@@ -145096,6 +145164,9 @@ index 0000000000000000000000000000000000000000..c50386252c9a73e4621dc7449668f811
 +    // One connection to the provider, kept as WebKit keeps its own (HTTP/2
 +    // carries the queries side by side); no user agent, no cookies.
 +    c.session = adoptGRef(soup_session_new_with_options("timeout", 5, "idle-timeout", 115, "max-conns-per-host", 2, nullptr));
++    // Its tickets would be offered by pages' connections to the provider's
++    // name too (one cache in the process): no resumption, as everywhere.
++    WebCore::SoupNetworkSession::disableTLSSessionResumptionSummit(c.session.get());
 +    if (proxyKnown)
 +        soup_session_set_proxy_resolver(c.session.get(), proxy.get());
 +    if (tlsDatabase)
