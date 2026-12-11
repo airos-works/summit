@@ -247,14 +247,22 @@ processes launched later). The network process applies it per request
   browsers require (Certificate Transparency)"); as in Chrome it can be
   passed except on HSTS hosts, and the accepted certificate is then not
   checked for CT. Not checked: chains to other roots (none on air/OS unless
-  a CA file is configured), accepted certificates, resumed sessions. The list
-  is read once per network process at its first new TLS session. A list more
-  than 70 days old (a build not updated) is still checked and logged
-  ("not refused: the log list is older than 70 days") but never refuses.
-  Each refusal is in the syslog ("TLS: the certificate is not Certificate
-  Transparency compliant ..."), with the process's count;
-  `SUMMIT_CT_TRACE=1` (testing switch) prints each check and its time, and
-  `SUMMIT_CT_LOG_LIST` uses another list.
+  a CA file is configured), accepted certificates, resumed sessions.
+  The list and the root bundle are read once per network process, at its
+  first new TLS session (20 ms on the X399); a leaf found compliant is
+  remembered (128 leaves), so a page's parallel connections to a host check
+  its SCTs once. A full check costs about 1 ms of the network thread on the
+  X399 (71 checks: median 1.0 ms, 90th percentile 1.7 ms; a remembered leaf
+  4 µs); handshake times on 12 big sites were the same with and without it
+  (median 30 vs 31 ms over ~150 new connections). A list more than 70 days
+  old (a build not updated) is still checked but never refuses. Each
+  refusal is written to stderr (the browser's log; release logs are off in
+  this port) with the host, the SCT counts and the process's count
+  ("Summit CT: HOST NOT compliant, refused ..."); `SUMMIT_CT_TRACE=1`
+  (testing switch) prints every check and its time, and `SUMMIT_CT_LOG_LIST`
+  uses another list. The handle's verifier is attached to every TLS context
+  the handle makes (curl races HTTP/3 against HTTP/2), so an accepted
+  certificate is honoured on each of them.
 - **GPC**: the network process adds `Sec-GPC: 1` to every request of a
   session that sends it (`NetworkResourceLoader`, `NetworkDataTaskCurl`,
   `WebSocketTaskCurl`); the property comes from website policies
