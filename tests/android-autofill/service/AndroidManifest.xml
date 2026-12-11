@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A test autofill service for Summit's Autofill support (#487): logs the structures it is given and fills fixed
+     values. Never ship it. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="works.airos.summit.autofilltest">
+    <uses-sdk android:minSdkVersion="33" android:targetSdkVersion="36" />
+    <application android:label="Summit autofill test">
+        <service android:name=".TestAutofillService"
+            android:label="Summit autofill test"
+            android:exported="true"
+            android:permission="android.permission.BIND_AUTOFILL_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.autofill.AutofillService" />
+            </intent-filter>
+            <meta-data android:name="android.autofill" android:resource="@xml/autofill_service" />
+        </service>
+    </application>
+</manifest>

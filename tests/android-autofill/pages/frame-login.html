@@ -1,0 +1,16 @@
+<!DOCTYPE html>
+<title>Autofill test: frame login</title>
+<style>body{font:18px sans-serif;margin:8px;background:#eef} input{font-size:20px;width:90%;margin:4px 0}</style>
+<b>Frame login (<script>document.write(location.host)</script>)</b>
+<form action="done.html" method="get">
+  <input id="email" name="email" type="email" placeholder="Email">
+  <input id="pw" name="pw" type="password" placeholder="Password">
+  <button>Log in</button>
+</form>
+<script>
+function report() {
+  fetch(`/log?where=frame-${location.hostname}&what=input&user=${encodeURIComponent(email.value)}&pass=${encodeURIComponent(pw.value)}`);
+}
+email.addEventListener('input', report);
+pw.addEventListener('input', report);
+</script>

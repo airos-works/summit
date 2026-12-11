@@ -538,6 +538,8 @@ class Browser private constructor(private val appContext: Context) {
     tab.page = page
     applySettings(tab)
     contentBlocker.attachEmbeds(tab, page)
+    // Login forms go to the device's autofill service (#487); private and Tor tabs are filled but never saved.
+    page.enableAutofill(!tab.private && !tab.tor)
     page.setScrollListener { _, y -> pageScrolled(tab, y) }
     page.setClient(object : WebPageClient() {
       override fun onPageStarted(page: WebPage, url: String) {

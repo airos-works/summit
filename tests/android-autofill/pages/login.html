@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Autofill test: login</title>
+<style>body{font:18px sans-serif;margin:12px} input{font-size:20px;width:90%;margin:4px 0} iframe{width:95%;height:260px;border:2px solid #888}</style>
+<h3>Top frame login</h3>
+<form id="login" action="done.html" method="get">
+  <input id="user" name="user" autocomplete="username" placeholder="User name">
+  <input id="pass" name="pass" type="password" autocomplete="current-password" placeholder="Password">
+  <button id="go">Sign in</button>
+</form>
+<div id="out"></div>
+<p>Cross-origin frame with a form:</p>
+<iframe id="formframe"></iframe>
+<p>Cross-origin frame without a form:</p>
+<iframe id="plainframe" style="height:60px"></iframe>
+<script>
+// The other origin is another host name for the same server: 10.0.2.2 (the host as seen by the emulator) and
+// localhost (adb reverse).
+const other = location.hostname === 'localhost' ? '10.0.2.2' : 'localhost';
+document.getElementById('formframe').src = `http://${other}:${location.port}/frame-login.html`;
+document.getElementById('plainframe').src = `http://${other}:${location.port}/plain.html`;
+function report(what) {
+  const u = document.getElementById('user').value, p = document.getElementById('pass').value;
+  document.getElementById('out').textContent = `${what}: ${u} / ${p}`;
+  fetch(`/log?where=top&what=${what}&user=${encodeURIComponent(u)}&pass=${encodeURIComponent(p)}`);
+}
+document.getElementById('user').addEventListener('input', () => report('input'));
+document.getElementById('pass').addEventListener('input', () => report('input'));
+// The page's own scripts must not reach the helper's handler (it lives in another world).
+const handlers = window.webkit && window.webkit.messageHandlers;
+fetch(`/log?where=top&what=probe&handler=${handlers && handlers.summitAutofill ? 'VISIBLE' : 'hidden'}&helper=${window.summitAutofillHelper ? 'VISIBLE' : 'hidden'}`);
+</script>

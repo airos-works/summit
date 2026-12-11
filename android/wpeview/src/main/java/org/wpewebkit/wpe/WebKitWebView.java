@@ -666,16 +666,23 @@ public final class WebKitWebView {
 
     private final HashMap<String, ScriptMessageHandler> scriptMessageHandlers = new HashMap<>();
 
-    /**
-     * Runs {@code script} at the end of the loading of every page of this view (the main frame only), in the world
-     * {@code world}, which the page's own scripts cannot reach. There {@code window.webkit.messageHandlers[name]
-     * .postMessage(body)} returns a promise of the string {@code handler} answers with. False if the view's pages do not
-     * use its own content manager (a window another page opened) or the name is taken.
-     */
+    /** {@link #addWorldScript(String, String, String, ScriptMessageHandler, boolean)} in the main frame only. */
     public boolean addWorldScript(@NonNull String world, @NonNull String name, @NonNull String script,
                                   @NonNull ScriptMessageHandler handler) {
+        return addWorldScript(world, name, script, handler, false);
+    }
+
+    /**
+     * Runs {@code script} at the end of the loading of every page of this view (the main frame, or every frame when
+     * {@code allFrames}), in the world {@code world}, which the page's own scripts cannot reach. There
+     * {@code window.webkit.messageHandlers[name].postMessage(body)} returns a promise of the string {@code handler}
+     * answers with. False if the view's pages do not use its own content manager (a window another page opened, whose
+     * frames run the scripts of its opener's, and whose messages come to the opener's handlers) or the name is taken.
+     */
+    public boolean addWorldScript(@NonNull String world, @NonNull String name, @NonNull String script,
+                                  @NonNull ScriptMessageHandler handler, boolean allFrames) {
         if (mNativePtr == 0 || scriptMessageHandlers.containsKey(name) ||
-            !nativeAddWorldScript(mNativePtr, world, name, script))
+            !nativeAddWorldScript(mNativePtr, world, name, script, allFrames))
             return false;
         scriptMessageHandlers.put(name, handler);
         return true;
@@ -990,7 +997,8 @@ public final class WebKitWebView {
     private native void nativeEvaluateJavascript(long nativePtr, String script, @Nullable String worldName,
                                                  @Nullable EvalCallbackHolder callbackHolder);
     private native void nativeScriptDialogAnswer(long nativePtr, long dialogId, boolean confirm, @Nullable String text);
-    private native boolean nativeAddWorldScript(long nativePtr, String world, String name, String script);
+    private native boolean nativeAddWorldScript(long nativePtr, String world, String name, String script,
+                                                boolean allFrames);
     private native void nativeScriptMessageReply(long nativePtr, long replyId, @Nullable String value);
     private native void nativeTerminateWebProcess(long nativePtr);
     private native byte[] nativeSaveState(long nativePtr);

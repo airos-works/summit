@@ -47,6 +47,7 @@ import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 
@@ -211,6 +212,13 @@ public final class WebPage {
     private int findAnswersToDrop;
     // Counts the searches, so that the answer given for an empty text is dropped once another search starts.
     private int findGeneration;
+    // Autofill (PageAutofill): the page whose autofill helper and message handler serve this one (itself, or the first
+    // page of its opener chain, whose content manager the windows opened from it share), the pages that root serves,
+    // whether autofill is on, and whether the service may save what is typed (not in private pages).
+    final WebPage autofillRoot;
+    private final ArrayList<WebPage> autofillServed = new ArrayList<>();
+    private boolean autofillEnabled;
+    boolean autofillSaves = true;
 
     /**
      * Makes a page with its own settings, starting from the defaults of {@code context}, and with clients that do
@@ -236,6 +244,9 @@ public final class WebPage {
     WebPage(@NonNull WebContext context, @Nullable WebPage opener, boolean inOwnToplevel) {
         if (opener != null)
             context = opener.context;
+        autofillRoot = opener != null ? opener.autofillRoot : this;
+        if (opener != null)
+            autofillSaves = opener.autofillSaves;
         if (context.isDestroyed())
             throw new IllegalStateException("The WebContext of the page is destroyed");
         this.context = context;
@@ -726,6 +737,38 @@ public final class WebPage {
     public boolean addWorldScript(@NonNull String world, @NonNull String name, @NonNull String script,
                                   @NonNull WebKitWebView.ScriptMessageHandler handler) {
         return !destroyed && webKitWebView.addWorldScript(world, name, script, handler);
+    }
+
+    /**
+     * Gives the page's login forms to the device's autofill service (Android's Autofill framework: 1Password, Bitwarden,
+     * Google Password Manager...), which fills them with what the person picks in its own interface and, when
+     * {@code saveForms}, may offer to save what was typed once a form is sent. Pass false for private pages: they are
+     * filled, but what is typed in them is never given to the service. A window that this page opens is served by the
+     * same helper, and saves only if this page does. Call it before the page loads.
+     */
+    public void enableAutofill(boolean saveForms) {
+        checkThread();
+        autofillSaves = saveForms;
+        if (destroyed || autofillEnabled)
+            return;
+        WebPage root = autofillRoot;
+        if (root == this) {
+            String script = PageAutofill.script(context.getApplicationContext());
+            if (script == null ||
+                !webKitWebView.addWorldScript(PageAutofill.WORLD, PageAutofill.HANDLER, script,
+                                              (body, reply) -> PageAutofill.onMessage(this, body, reply), true))
+                return;
+        } else if (!root.autofillEnabled || root.destroyed) {
+            return;
+        }
+        autofillEnabled = true;
+        root.autofillServed.add(this);
+    }
+
+    // The pages that this page's autofill helper serves: itself and the windows opened from it, while they live.
+    List<WebPage> autofillPages() {
+        autofillServed.removeIf(page -> page.destroyed);
+        return new ArrayList<>(autofillServed);
     }
 
     public void evaluateJavascript(@NonNull String script, @Nullable JavascriptCallback callback) {

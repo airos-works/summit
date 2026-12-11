@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Autofill test: script login</title>
+<style>body{font:18px sans-serif;margin:12px} input{font-size:20px;width:90%;margin:4px 0}</style>
+<h3>Script login (no form submission, no navigation)</h3>
+<div id="box">
+  <input id="user" autocomplete="username" placeholder="User name">
+  <input id="pass" type="password" autocomplete="current-password" placeholder="Password">
+  <button id="go" type="button">Sign in</button>
+</div>
+<script>
+go.addEventListener('click', async () => {
+  await fetch(`/log?where=spa&what=signin&user=${encodeURIComponent(user.value)}&pass=${encodeURIComponent(pass.value)}`);
+  box.remove();
+  document.body.append('Signed in.');
+});
+</script>

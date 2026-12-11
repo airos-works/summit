@@ -167,6 +167,10 @@ public class WebView extends FrameLayout {
     private PageSurfaceView surfaceView;
     // What screen readers see of the page (summit#315): made when one first asks for the nodes of the surface.
     private @Nullable PageAccessibility accessibility;
+    // The login form of the page for the device's autofill service (summit#487), made when the page first reports one.
+    private @Nullable PageAutofill autofill;
+    // Whether the window lost the focus to the autofill service's list, which the page did not hear of.
+    private boolean windowFocusLeftForAutofill;
     // Gives the page the mouse over the view as a mouse, not as touches. Package-private: used by the surface inner
     // class (avoids a synthetic accessor).
     final MouseInput mouse = new MouseInput(this);
@@ -507,7 +511,40 @@ public class WebView extends FrameLayout {
             releaseInputMethod();
         if (accessibility != null)
             accessibility.pageChanged();
+        if (autofill != null)
+            autofill.pageLeft();
         return oldPage;
+    }
+
+    // The autofill side of the view, made when first needed.
+    @NonNull
+    PageAutofill autofill() {
+        if (autofill == null)
+            autofill = new PageAutofill(this);
+        return autofill;
+    }
+
+    @Nullable
+    PageAutofill existingAutofill() { return autofill; }
+
+    // The fields of the login form that has the focus, as virtual views of this one, for the autofill service.
+    @Override
+    public void onProvideAutofillVirtualStructure(@NonNull android.view.ViewStructure structure, int flags) {
+        super.onProvideAutofillVirtualStructure(structure, flags);
+        if (autofill != null)
+            autofill.provideStructure(structure);
+    }
+
+    // What the person picked in the autofill service, for the fields of that form.
+    @Override
+    public void autofill(@NonNull android.util.SparseArray<android.view.autofill.AutofillValue> values) {
+        if (autofill != null)
+            autofill.fill(values);
+    }
+
+    @Override
+    public boolean isVisibleToUserForAutofill(int virtualId) {
+        return autofill != null && autofill.isVisible(virtualId);
     }
 
     // The page loaded a document, which may be in another web process: screen readers get its tree.
@@ -2116,6 +2153,33 @@ public class WebView extends FrameLayout {
     @Override
     public void onWindowFocusChanged(boolean hasWindowFocus) {
         super.onWindowFocusChanged(hasWindowFocus);
+        // The list of the autofill service takes the window's focus as it shows below the field (Android 16), but the
+        // field keeps the keyboard and its text, as an EditText does, so that the person can type on or pick a fill.
+        if (!hasWindowFocus && autofill != null && autofill.listShowing()) {
+            windowFocusLeftForAutofill = true;
+            // In case no list shows after all.
+            removeCallbacks(checkAutofillList);
+            postDelayed(checkAutofillList, 1500);
+            return;
+        }
+        windowFocusLeftForAutofill = false;
+        applyWindowFocus(hasWindowFocus);
+    }
+
+    private final Runnable checkAutofillList = () -> {
+        if (autofill == null || !autofill.listShowing())
+            autofillListHidden();
+    };
+
+    // The autofill service's list is gone: if the window did not get its focus back, the page loses it now.
+    void autofillListHidden() {
+        if (windowFocusLeftForAutofill && !hasWindowFocus()) {
+            windowFocusLeftForAutofill = false;
+            applyWindowFocus(false);
+        }
+    }
+
+    private void applyWindowFocus(boolean hasWindowFocus) {
         if (!hasWindowFocus) {
             keyboardUpWhenWindowLeft = isInputFieldFocused() && isKeyboardShown();
         } else if (keyboardUpWhenWindowLeft && isInputFieldFocused()) {

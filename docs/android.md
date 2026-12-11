@@ -310,8 +310,42 @@ profile format matches the compiler's.
   not from the address: an http page or a certificate problem shows a warning,
   and tapping the lock or warning shows the connection and its certificates.
 - **Settings**: *Secure connections first* switches WebKit's HTTPS-First per
-  page (`HTTPSByDefault` feature). There is no password store on Android yet
-  (#487), so there is no *Save passwords* switch.
+  page (`HTTPSByDefault` feature). Summit keeps no passwords of its own on
+  Android, so there is no *Save passwords* switch: the device's autofill
+  service does (below), and Android's *Autofill service* setting turns it off.
+- **Saved passwords: Android's Autofill framework** (#487), as Chrome (131 and
+  later, "Autofill using another service") and GeckoView do: 1Password,
+  Bitwarden, Google Password Manager or any other autofill service the person
+  chose fills and saves logins, with its own biometric or PIN unlock. wpeview's
+  `PageAutofill` gives the framework the login form that has the focus as
+  virtual views of the `WebView` (`onProvideAutofillVirtualStructure`: field
+  ids, `autofillHints` from `autocomplete` or the field type, input type, the
+  HTML attributes, and `webDomain` = scheme and host of the origin of the
+  frame that holds the form, which the service matches its credentials with),
+  reports `notifyViewEntered`/`Exited`/`ValueChanged`, and `commit()` when the
+  form is sent (a submit event, or a navigation or the password field going
+  away after a click or Enter), so the service offers to save. The page's side is a
+  helper (`wpeview/src/main/res/raw/summit_autofill.js`) in a script world of
+  its own (`summit-autofill`) in every frame: page scripts cannot see it, call
+  its message handler or read what it fills. Each frame's message about its
+  focused form stays unanswered until the person picks a fill in the service's
+  list (`autofill(SparseArray)`), and that answer is the fill: it reaches only
+  the frame, and the origin, the structure described. A cross-origin frame is
+  described with its own origin, a frame without a login form never, and
+  opaque origins (sandboxed frames, `data:`) and non-web pages get nothing.
+  Windows a page opens share its content manager, so its helper and handler:
+  their messages go to the page of that group that a view shows. Private and
+  Tor tabs are filled, but what is typed there is never reported and a sent
+  form cancels the framework's session, so nothing is offered for saving (the
+  design rule of the saved-passwords fix: answers only after a choice in
+  native interface, nothing saved from private windows). The service's list
+  takes the window's focus as it shows (Android 16); the `WebView` keeps the
+  page focused meanwhile, so the keyboard stays and typing goes on. Tested on
+  the api36 emulator with `tests/android-autofill` (a test autofill service
+  that logs the structures and fills fixed values, and test pages with a
+  cross-origin frame, a frame without a form, a window opened by script and a
+  script-only sign-in). Passkeys (WebAuthn through Credential Manager) are not
+  done: see #487.
 - **Private tabs** (#479): while a private tab or the private tab list is
   shown the window is `FLAG_SECURE` (no screenshots or screen recording, a
   blank picture in Recents) unless Settings › Security allows screenshots.

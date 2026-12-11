@@ -444,7 +444,7 @@ public:
                 "nativeCaptureSnapshot", nativeCaptureSnapshot),
             JNI::NativeMethod<void(jlong, jlong, jboolean, jstring)>(
                 "nativeScriptDialogAnswer", nativeScriptDialogAnswer),
-            JNI::NativeMethod<jboolean(jlong, jstring, jstring, jstring)>("nativeAddWorldScript", nativeAddWorldScript),
+            JNI::NativeMethod<jboolean(jlong, jstring, jstring, jstring, jboolean)>("nativeAddWorldScript", nativeAddWorldScript),
             JNI::NativeMethod<void(jlong, jlong, jstring)>("nativeScriptMessageReply", nativeScriptMessageReply),
             JNI::NativeMethod<void(jlong)>("nativeTerminateWebProcess", nativeTerminateWebProcess),
             JNI::NativeMethod<jbyteArray(jlong)>("nativeSaveState", nativeSaveState),
@@ -612,7 +612,8 @@ private:
         JNIWebKitWebViewSnapshotCallbackHolder callbackHolder);
     static void nativeScriptDialogAnswer(
         JNIEnv*, jobject, jlong nativePtr, jlong dialogId, jboolean confirm, jstring text);
-    static jboolean nativeAddWorldScript(JNIEnv*, jobject, jlong nativePtr, jstring world, jstring name, jstring script);
+    static jboolean nativeAddWorldScript(
+        JNIEnv*, jobject, jlong nativePtr, jstring world, jstring name, jstring script, jboolean allFrames);
     static gboolean onScriptMessage(
         WebKitUserContentManager*, JSCValue* value, WebKitScriptMessageReply* reply, gpointer handler);
     static void nativeScriptMessageReply(JNIEnv*, jobject, jlong nativePtr, jlong replyId, jstring value);
@@ -2451,8 +2452,8 @@ void JNIWebKitWebViewCache::nativeScriptDialogAnswer(
         javaText.getContent().get());
 }
 
-// A script of the app that runs in every page of the view at the end of its loading, in a world of its own, which the
-// page's scripts cannot reach, with a message handler of that world (window.webkit.messageHandlers.NAME), whose
+// A script of the app that runs in every page of the view at the end of its loading (in its main frame, or in all its
+// frames), in a world of its own, which the page's scripts cannot reach, with a message handler of that world (window.webkit.messageHandlers.NAME), whose
 // postMessage() promise gets Java's answer (onScriptMessage, nativeScriptMessageReply).
 namespace {
 struct ScriptMessageHandler {
@@ -2462,7 +2463,7 @@ struct ScriptMessageHandler {
 } // namespace
 
 jboolean JNIWebKitWebViewCache::nativeAddWorldScript(
-    JNIEnv*, jobject, jlong nativePtr, jstring worldName, jstring handlerName, jstring scriptText)
+    JNIEnv*, jobject, jlong nativePtr, jstring worldName, jstring handlerName, jstring scriptText, jboolean allFrames)
 {
     auto* bridge = JNI::from_jlong<WebKitWebViewBridge>(nativePtr);
     auto world = JNI::String(worldName);
@@ -2486,7 +2487,8 @@ jboolean JNIWebKitWebViewCache::nativeAddWorldScript(
     bridge->m_scriptSignalIds.push_back(g_signal_connect_data(manager, signal.c_str(), G_CALLBACK(onScriptMessage),
         new ScriptMessageHandler {bridge, nameContent.get()},
         +[](gpointer data, GClosure*) { delete static_cast<ScriptMessageHandler*>(data); }, static_cast<GConnectFlags>(0)));
-    auto* userScript = webkit_user_script_new_for_world(scriptContent.get(), WEBKIT_USER_CONTENT_INJECT_TOP_FRAME,
+    auto* userScript = webkit_user_script_new_for_world(scriptContent.get(),
+        allFrames ? WEBKIT_USER_CONTENT_INJECT_ALL_FRAMES : WEBKIT_USER_CONTENT_INJECT_TOP_FRAME,
         WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_END, worldContent.get(), nullptr, nullptr);
     webkit_user_content_manager_add_script(manager, userScript);
     webkit_user_script_unref(userScript);

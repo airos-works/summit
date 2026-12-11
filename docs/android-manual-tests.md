@@ -103,7 +103,12 @@ form and a list (Wikipedia is good):
 2. File upload: choose a photo; take one with the camera from a file field.
 3. Permissions: location, notifications (a site that sends one; tap it).
 4. Private tab: nothing kept after closing it.
-5. Passkeys / Web Authentication: not available on Android yet; note sites that
+5. Passwords (#487): with 1Password, Bitwarden or Google as Android's autofill
+   service (Settings › Passwords & accounts), tap a site's user name field: the
+   service's list shows below it, a pick fills user name and password (also in
+   a login frame of another site, with that site's logins); signing in with
+   new ones offers to save them, but not in a private tab.
+6. Passkeys / Web Authentication: not available on Android yet; note sites that
    need them.
 
 ## 9. Interop on the phone (needs the phone for ~10 minutes, no input)
