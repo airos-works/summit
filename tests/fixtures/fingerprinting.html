@@ -238,6 +238,26 @@ async function webglBypasses() {
     await buffer.mapAsync(GPUMapMode.READ);
     put('webgpu.r32float', await hash(new Uint8Array(buffer.getMappedRange()).slice()));
     buffer.unmap();
+    // A compute shader's storage buffer (#464): exact by design, so the same
+    // on every site (noise would break GPU computations; see
+    // docs/fingerprinting.md for what that leaves open).
+    const module = device.createShaderModule({ code: `@group(0) @binding(0) var<storage, read_write> out: array<f32>;
+        @compute @workgroup_size(64) fn main(@builtin(global_invocation_id) id: vec3u) {
+            let x = f32(id.x); out[id.x] = sin(x * 0.731) * exp(x * 0.001) + sqrt(x); }` });
+    const pipeline = device.createComputePipeline({ layout: 'auto', compute: { module, entryPoint: 'main' } });
+    const storage = device.createBuffer({ size: 4096 * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC });
+    const results = device.createBuffer({ size: 4096 * 4, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+    const compute = device.createCommandEncoder();
+    const pass = compute.beginComputePass();
+    pass.setPipeline(pipeline);
+    pass.setBindGroup(0, device.createBindGroup({ layout: pipeline.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: storage } }] }));
+    pass.dispatchWorkgroups(64);
+    pass.end();
+    compute.copyBufferToBuffer(storage, 0, results, 0, 4096 * 4);
+    device.queue.submit([compute.finish()]);
+    await results.mapAsync(GPUMapMode.READ);
+    put('webgpu.compute', await hash(new Uint8Array(results.getMappedRange()).slice()));
+    results.unmap();
 }
 async function webgpu() {
     if (!navigator.gpu) { put('webgpu', 'none'); return; }

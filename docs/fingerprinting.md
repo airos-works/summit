@@ -53,7 +53,7 @@ Salt 0 means "no noise" to the canvas code, so it is never used.
 | `measureText` | width and the bounding box ×(1 ± a few 10⁻⁵), fixed for the salt |
 | WebGL `readPixels` of the canvas's own drawing buffer (RGBA, UNSIGNED_BYTE) | one pixel in four (by a hash of salt, position and colour) changes by ±1 in one channel; transparent pixels are left alone. Framebuffers the page made (GPU picking, computed results) read exactly |
 | WebGL and WebGPU canvas export | WebKit's full-buffer noise |
-| WebGPU buffer read-back after `copyTextureToBuffer` from an rgba8/bgra8 texture | as `readPixels` |
+| WebGPU buffer read-back (`mapAsync`) after `copyTextureToBuffer` from a texture of any uncompressed format | as `readPixels` (8-bit), low bits (other formats) |
 | `OffscreenCanvas` (window and workers) | as the 2D canvas |
 | `OfflineAudioContext` result, `AudioBuffer.getChannelData`/`copyFromChannel` | WebKit's multiplicative noise (σ 0.001 per rendered node), from a generator seeded by the salt |
 | `AnalyserNode` frequency data | σ 0.25 on the magnitudes, seeded by the salt |
@@ -72,8 +72,23 @@ textures of every uncompressed format copied to a buffer (also after
 `copyBufferToBuffer`). Only small reads of a framebuffer the page made, at
 most 8 × 8 pixels and 1024 pixels a second, come back exact: GPU picking
 under the pointer stays exact, and reading a picture a few pixels at a time
-takes minutes. WebGPU compute-shader output (storage buffers) stays exact:
-it is how machine-learning pages get their results.
+takes minutes.
+
+The WebGPU rule (#464): read-backs of **textures** get the site's noise
+(`copyTextureToBuffer`, then `mapAsync`, also through `copyBufferToBuffer`;
+and a WebGPU canvas read through `toDataURL`, `toBlob` or `drawImage`,
+which takes the canvas export path above). **Storage
+buffers** written by compute shaders read back exact: the engine does not
+know their layout (integers, floats and structures mixed), and noise there
+would break machine-learning and other GPU computations. What remains open,
+so a fingerprinter can still use it:
+- a compute shader that reads a rendered texture (`textureLoad`) and copies
+  its texels into a storage buffer gets them exact;
+- the results of a computation that depends on the GPU (float rounding of
+  `sin`, `exp`, fused multiply-adds) are themselves a fingerprint;
+- timing of shaders (and the limits and features, which #465 rounds).
+WebGPU is on in Summit's air/OS builds (Dawn over Vulkan) where the system
+has a Vulkan driver; Hardened mode turns it off, as it does WebGL.
 
 ### Reduced values (#323)
 
@@ -345,7 +360,8 @@ cool-downs:
   Load it from two sites, reload it, and with protection off for the site.
   `webgl2.*` and `webgpu.r32float` are the reads #464 closed: under
   protection each differs between sites, except `webgl2.small` (a picking
-  read), which stays the same.
+  read) and `webgpu.compute` (a compute shader's storage buffer, exact by
+  the rule above), which stay the same.
 - tests/fixtures/fingerprinting-script.html: FingerprintJS from openfpcdn.io
   draws its canvas pictures; under protection they come back in one colour
   (`libraryColours` [1, 1]) while the page's own drawing keeps its colours.
