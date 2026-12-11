@@ -107,6 +107,15 @@ network process ignores prefetch requests from the session. In the engine
   prevention, fingerprinting protection and the content blocker (at least
   Standard) on for every site, with no exceptions; the shield panel cannot
   turn them off. Location is refused outright.
+- **certificate exceptions** (#513): "Continue to HOST" on a certificate
+  warning trusts that certificate for that host in the Tor session only, in
+  memory, until the last Tor window closes, as Tor Browser's temporary
+  exceptions: nothing in the profile, nothing shared with normal or private
+  windows, and a normal window's exceptions don't apply here. An HSTS host's
+  certificate error (#407, Certificate Transparency #408 included) offers no
+  Continue. The warning names the https address even though Tor windows are
+  HTTPS-Only (it used to name the http one, whose upgraded retry never used
+  the exception, so the warning came back), and Continue loads it over https.
 - **UTC, en-US and 100 ms timers**: the session's web processes report the
   UTC time zone and English (en-US) as the only language, and
   `performance.now()` and event times move in 100 ms steps; its requests

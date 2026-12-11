@@ -17,8 +17,11 @@ Added 28 September 2026, on top of [browser-ui.md](browser-ui.md) and
 - New tabs show a private start page: what Summit forgets and keeps, and a
   search field for the chosen search engine. Home still goes to the home page.
 - Every private window shares one private session, as in other browsers. Its
-  cookies, cache, local storage, IndexedDB and service workers live only in
-  memory, apart from normal windows (neither can see the other's cookies).
+  cookies, cache, local storage, IndexedDB, CacheStorage and service workers
+  live only in memory, apart from normal windows (neither can see the other's
+  cookies). CacheStorage there is kept for the session too, not only while a
+  page of the site is open (#514: the engine's in-memory store lost a cache's
+  entries once no page used it).
   When the last private window closes, all of it is gone; the next private
   window starts empty. Video and audio a page plays there are fetched into
   memory, never to disk (#428); normal windows' go to a file in `/tmp` whose

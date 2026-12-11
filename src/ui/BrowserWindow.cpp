@@ -9709,7 +9709,11 @@ void BrowserWindow::AskAboutCertificate(Tab& tab)
             "Continue only if you know this device or site, such as your own router, and trust the network you "
             "are on. Summit will then remember this certificate for " + problem.host + " for a week, and not ask "
             "again unless the certificate changes.\n\n";
-        if (fPrivate)
+        // Tor windows: as Tor Browser, a temporary exception for the Tor
+        // session only, in memory (#513).
+        if (fTor)
+            text.replace(text.find("for a week"), 10, "until the last Tor window closes");
+        else if (fPrivate)
             text.replace(text.find("for a week"), 10, "until this window's session ends");
         else if (tab.offTheRecord)
             text.replace(text.find("for a week"), 10, "until this off-the-record visit ends");
