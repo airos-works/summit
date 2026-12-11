@@ -145737,6 +145737,77 @@ index 0000000000000000000000000000000000000000..faebffe759be78d3286313fce235ad49
 +} // namespace WebKit::SummitSecureDNS
 +
 +#endif // USE(SOUP) && USE(SUMMIT)
+diff --git a/Source/WebKit/NetworkProcess/storage/CacheStorageMemoryStore.cpp b/Source/WebKit/NetworkProcess/storage/CacheStorageMemoryStore.cpp
+index bdb50cbff15fa984292507b15dc29403ebe6c116..dd392e3c76136b122c47a63485a40273af980a29 100644
+--- a/Source/WebKit/NetworkProcess/storage/CacheStorageMemoryStore.cpp
++++ b/Source/WebKit/NetworkProcess/storage/CacheStorageMemoryStore.cpp
+@@ -52,10 +52,20 @@ void CacheStorageMemoryStore::readAllRecordInfos(ReadAllRecordInfosCallback&& ca
+ void CacheStorageMemoryStore::readRecords(const Vector<CacheStorageRecordInformation>& recordInfos, ReadRecordsCallback&& callback)
+ {
+     auto result = WTF::map(recordInfos, [&](auto& recordInfo) -> std::optional<CacheStorageRecord> {
++#if USE(SUMMIT)
++        auto iterator = m_records.find(recordInfo.key());
++        if (iterator == m_records.end())
++            return std::nullopt;
++        auto record = copyCacheStorageRecord(*iterator->value);
++        // As the disk store does: the caller's identifier, which may be newer than the one written.
++        record.info.setIdentifier(recordInfo.identifier());
++        return record;
++#else
+         auto iterator = m_records.find(recordInfo.identifier());
+         if (iterator == m_records.end())
+             return std::nullopt;
+         return copyCacheStorageRecord(*iterator->value);
++#endif
+     });
+     return callback(WTF::move(result));
+ }
+@@ -63,7 +73,11 @@ void CacheStorageMemoryStore::readRecords(const Vector<CacheStorageRecordInforma
+ void CacheStorageMemoryStore::deleteRecords(const Vector<CacheStorageRecordInformation>& recordInfos, WriteRecordsCallback&& callback)
+ {
+     for (auto& recordInfo : borrow(recordInfos))
++#if USE(SUMMIT)
++        m_records.remove(recordInfo.key());
++#else
+         m_records.remove(recordInfo.identifier());
++#endif
+ 
+     callback(true);
+ }
+@@ -71,7 +85,14 @@ void CacheStorageMemoryStore::deleteRecords(const Vector<CacheStorageRecordInfor
+ void CacheStorageMemoryStore::writeRecords(Vector<CacheStorageRecord>&& records, WriteRecordsCallback&& callback)
+ {
+     for (auto&& record : borrow(records))
++#if USE(SUMMIT)
++    {
++        auto key = record.info.key();
++        m_records.set(WTF::move(key), makeUnique<CacheStorageRecord>(WTF::move(record)));
++    }
++#else
+         m_records.set(record.info.identifier(), makeUnique<CacheStorageRecord>(WTF::move(record)));
++#endif
+ 
+     callback(true);
+ }
+diff --git a/Source/WebKit/NetworkProcess/storage/CacheStorageMemoryStore.h b/Source/WebKit/NetworkProcess/storage/CacheStorageMemoryStore.h
+index fdd6f0193ec66b5e1030ce2199134f57857656b8..a98786787f6e400ec6579458cf7622f685310510 100644
+--- a/Source/WebKit/NetworkProcess/storage/CacheStorageMemoryStore.h
++++ b/Source/WebKit/NetworkProcess/storage/CacheStorageMemoryStore.h
+@@ -44,7 +44,14 @@ private:
+     void deleteRecords(const Vector<CacheStorageRecordInformation>&, WriteRecordsCallback&&) final;
+     void writeRecords(Vector<CacheStorageRecord>&&, WriteRecordsCallback&&) final;
+ 
++#if USE(SUMMIT)
++    // Keyed by the record's key, not its identifier: CacheStorageCache gives records new identifiers each
++    // time a closed cache is opened again (after the last web process using it went), so records kept by
++    // identifier could no longer be read, and private sessions lost CacheStorage between pages (#514).
++    HashMap<NetworkCache::Key, std::unique_ptr<CacheStorageRecord>> m_records;
++#else
+     HashMap<uint64_t, std::unique_ptr<CacheStorageRecord>> m_records;
++#endif
+ };
+ 
+ }
 diff --git a/Source/WebKit/NetworkProcess/storage/NetworkStorageManager.cpp b/Source/WebKit/NetworkProcess/storage/NetworkStorageManager.cpp
 index a344f51a05aa9782071315a61f86c2f9bd01c901..14771ae47be74f6b1a12675b85df22afd25cc4f5 100644
 --- a/Source/WebKit/NetworkProcess/storage/NetworkStorageManager.cpp
@@ -243365,10 +243436,10 @@ index 0000000000000000000000000000000000000000..638c14c0e12f050e1731766bb41fb0f6
 +} // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/haiku/WebView.cpp b/Source/WebKit/UIProcess/haiku/WebView.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..7805588aae1f014e3ea4bc037aabf381e41af963
+index 0000000000000000000000000000000000000000..77ee906e2b595c8d3fdfd91f00ee91a9bfa9e134
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/haiku/WebView.cpp
-@@ -0,0 +1,4263 @@
+@@ -0,0 +1,4275 @@
 +/*
 + * Copyright (C) 2013 Intel Corporation. All rights reserved.
 + *
@@ -244000,8 +244071,20 @@ index 0000000000000000000000000000000000000000..7805588aae1f014e3ea4bc037aabf381
 +        // and the port has no browsing-warning page: it fails as WebKit's
 +        // HTTPS-Only error with the http address, for the host's page that
 +        // offers to go on to it.
++        // An https address the user asked for whose certificate was refused
++        // is not an upgrade: it keeps its certificate question, whose
++        // Continue loads that https address again (#513). An upgraded load's
++        // certificate is never asked about (the network task fails it).
++        auto askedAboutCertificate = [&](const URL& failed) {
++            if (!error.isCertificationVerificationError() || (request && request->wasSchemeOptimisticallyUpgraded()))
++                return false;
++            return std::ranges::any_of(state->rejectedCertificates, [&](const auto& rejected) {
++                return equalIgnoringASCIICase(rejected.host, failed.host());
++            });
++        };
 +        if (URL failed { load.errorURL }; provisional && state->context && failed.protocolIs("https"_s)
-+            && error.errorRecoveryMethod() == ResourceError::ErrorRecoveryMethod::HTTPFallback && !isLocalNetworkHostHaiku(failed)) {
++            && error.errorRecoveryMethod() == ResourceError::ErrorRecoveryMethod::HTTPFallback && !isLocalNetworkHostHaiku(failed)
++            && !askedAboutCertificate(failed)) {
 +            auto host = failed.host().toString();
 +            auto policy = state->context->sitePolicyForHost("https-only"_s, host);
 +            if (!policy)
