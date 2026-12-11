@@ -171,7 +171,9 @@ public:
         curl_easy_setopt(handle, CURLOPT_URL, url.c_str());
         // Preferences' proxy, as for the extension store.
         summit::network::ApplyToCurl(handle, url);
-        curl_easy_setopt(handle, CURLOPT_USERAGENT, "Summit (Linux; block list update)");
+        // The generic user agent and TLS 1.2 or later of all Summit's own requests (#417).
+        curl_easy_setopt(handle, CURLOPT_USERAGENT, summit::network::kBackgroundUserAgent);
+        curl_easy_setopt(handle, CURLOPT_SSLVERSION, static_cast<long>(CURL_SSLVERSION_TLSv1_2));
         curl_easy_setopt(handle, CURLOPT_FOLLOWLOCATION, 1L);
         curl_easy_setopt(handle, CURLOPT_MAXREDIRS, 5L);
         curl_easy_setopt(handle, CURLOPT_PROTOCOLS_STR, protocols);
