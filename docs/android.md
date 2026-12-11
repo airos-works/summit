@@ -325,7 +325,7 @@ profile format matches the compiler's.
   reports `notifyViewEntered`/`Exited`/`ValueChanged`, and `commit()` when the
   form is sent (a submit event, or a navigation or the password field going
   away after a click or Enter), so the service offers to save. The page's side is a
-  helper (`wpeview/src/main/res/raw/summit_autofill.js`) in a script world of
+  helper (`resources/autofill/summit-autofill.js`, shared with Linux) in a script world of
   its own (`summit-autofill`) in every frame: page scripts cannot see it, call
   its message handler or read what it fills. Each frame's message about its
   focused form stays unanswered until the person picks a fill in the service's

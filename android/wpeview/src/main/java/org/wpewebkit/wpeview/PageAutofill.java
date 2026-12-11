@@ -24,7 +24,6 @@ import androidx.annotation.Nullable;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
-import org.wpewebkit.R;
 import org.wpewebkit.wpe.WebKitWebView;
 
 import java.io.ByteArrayOutputStream;
@@ -42,7 +41,7 @@ import java.util.List;
  * The view reports the field entered and left, the values typed, and commit() when the form is sent, so the service
  * offers to save; it fills what the person picks in the service's own interface.
  *
- * The page's side is a helper script (res/raw/summit_autofill.js) in a script world of its own in every frame: the
+ * The page's side is a helper script (resources/autofill/summit-autofill.js, as on Linux) in a script world of its own in every frame: the
  * page's scripts cannot see it, call its message handler or read what it fills. Each frame's message about its focused
  * form stays unanswered until the person picks a fill, a later message replaces it, or the page leaves the view: a fill
  * is that answer, so it reaches only the frame (and origin) that the structure described.
@@ -114,10 +113,10 @@ final class PageAutofill {
 
     PageAutofill(@NonNull WebView view) { this.view = view; }
 
-    /** The helper script, read once from the library's resources. */
+    /** The helper script (the repository's resources/autofill), read once from the assets. */
     static @Nullable String script(@NonNull Context context) {
         if (script == null) {
-            try (InputStream in = context.getResources().openRawResource(R.raw.summit_autofill)) {
+            try (InputStream in = context.getAssets().open("summit-autofill.js")) {
                 ByteArrayOutputStream out = new ByteArrayOutputStream();
                 byte[] buffer = new byte[8192];
                 for (int n; (n = in.read(buffer)) > 0;)

@@ -1,8 +1,9 @@
-// Summit's autofill helper (summit#487). It runs in every frame, in a script world of its own ("summit-autofill"),
-// so the page's scripts neither see it, nor the values it fills, nor its message handler. It tells the WebView of the
-// login fields that get the focus (PageAutofill.java), which describes them to Android's Autofill framework, and it
-// fills them with what the person picked in their autofill service's own interface. A fill comes only as the answer
-// to this frame's own message about the fields it described: never to another frame or a later document.
+// Summit's autofill helper (#487), for Android (wpeview's PageAutofill.java) and Linux (linux/common/Passwords.cpp).
+// It runs in every frame, in a script world of its own ("summit-autofill"), so the page's scripts neither see it, nor
+// the values it fills, nor its message handler. It tells the browser of the login fields that get the focus, the values
+// typed in them and when the form is sent; the browser fills them with what the person picked in its own interface
+// (Android's autofill service, Linux's saved-password menu). A fill comes only as the answer to this frame's own message
+// about the fields it described: never to another frame or a later document.
 (() => {
     'use strict';
     const handler = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.summitAutofill;

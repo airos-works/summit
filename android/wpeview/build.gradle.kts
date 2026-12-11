@@ -54,6 +54,13 @@ android {
   lint {
     lintConfig = file("lint.xml")
   }
+
+  // Summit: the autofill helper (PageAutofill), shared with Summit for Linux.
+  sourceSets {
+    getByName("main") {
+      assets.directories.add("../../resources/autofill")
+    }
+  }
 }
 
 dependencies {
