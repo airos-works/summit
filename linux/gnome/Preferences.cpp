@@ -106,6 +106,61 @@ void FillSitePermissions(AdwPreferencesGroup* group)
     }
 }
 
+std::string DateText(int64_t when)
+{
+    char text[64];
+    time_t time = static_cast<time_t>(when);
+    struct tm local;
+    localtime_r(&time, &local);
+    strftime(text, sizeof(text), "%e %b %Y, %H:%M", &local);
+    return text[0] == ' ' ? text + 1 : text;
+}
+
+// Certificate exceptions (#409, #483): what the warning's Continue accepted.
+void FillCertificates(AdwPreferencesGroup* group)
+{
+    RemoveRows(group);
+    auto* rows = static_cast<std::vector<GtkWidget*>*>(g_object_get_data(G_OBJECT(group), "summit-rows"));
+    auto list = Browser::shared().trustedCertificates();
+    if (list.empty()) {
+        auto* row = adw_action_row_new();
+        adw_preferences_row_set_title(ADW_PREFERENCES_ROW(row), "No certificate accepted");
+        adw_preferences_group_add(group, row);
+        rows->push_back(row);
+        return;
+    }
+    for (const auto& certificate : list) {
+        auto* row = adw_action_row_new();
+        g_autofree char* title = g_markup_escape_text(certificate.host.c_str(), -1);
+        adw_preferences_row_set_title(ADW_PREFERENCES_ROW(row), title);
+        std::string subtitle = "Accepted " + DateText(certificate.added);
+        if (!certificate.subject.empty())
+            subtitle += " · " + certificate.subject;
+        subtitle += " · SHA-256 " + certificate.sha256.substr(0, 16) + "…";
+        g_autofree char* escaped = g_markup_escape_text(subtitle.c_str(), -1);
+        adw_action_row_set_subtitle(ADW_ACTION_ROW(row), escaped);
+        auto* remove = gtk_button_new_from_icon_name("user-trash-symbolic");
+        gtk_widget_set_valign(remove, GTK_ALIGN_CENTER);
+        gtk_widget_set_tooltip_text(remove, "Remove");
+        gtk_widget_add_css_class(remove, "flat");
+        g_object_set_data_full(G_OBJECT(remove), "summit-host", g_strdup(certificate.host.c_str()), g_free);
+        g_object_set_data_full(G_OBJECT(remove), "summit-sha256", g_strdup(certificate.sha256.c_str()), g_free);
+        g_signal_connect(remove, "clicked", G_CALLBACK(+[](GtkButton* button, AdwPreferencesGroup* group) {
+            Browser::shared().removeTrustedCertificate(static_cast<const char*>(g_object_get_data(G_OBJECT(button), "summit-host")),
+                static_cast<const char*>(g_object_get_data(G_OBJECT(button), "summit-sha256")));
+            // Later: the button is inside the row that goes.
+            g_object_ref(group);
+            g_idle_add_once([](gpointer data) {
+                FillCertificates(ADW_PREFERENCES_GROUP(data));
+                g_object_unref(data);
+            }, group);
+        }), group);
+        adw_action_row_add_suffix(ADW_ACTION_ROW(row), remove);
+        adw_preferences_group_add(group, row);
+        rows->push_back(row);
+    }
+}
+
 void AddProxyRow(AdwPreferencesGroup* group, const char* title, std::string summit::network::ProxySettings::*field)
 {
     auto* row = adw_entry_row_new();
@@ -175,6 +230,9 @@ void AddProtectionPreferences(AdwPreferencesPage* privacy)
         "On the way to another site, as in private windows.", &Profile::removeTrackingParameters);
     AddSwitch(ADW_PREFERENCES_GROUP(group), "Skip tracking redirects", "Links through known redirectors go straight to where they lead.",
         &Profile::skipTrackingRedirects);
+    // Bounce tracking (#326, #483).
+    AddSwitch(ADW_PREFERENCES_GROUP(group), "Forget sites that pages only bounce through",
+        "Cookies and storage of a site you passed through without using it are removed an hour later.", &Profile::forgetBounceTrackers);
     auto* gpc = adw_switch_row_new();
     adw_preferences_row_set_title(ADW_PREFERENCES_ROW(gpc), "Tell websites not to sell or share my data");
     adw_action_row_set_subtitle(ADW_ACTION_ROW(gpc), "Global Privacy Control, for the pages loaded from now on.");
@@ -216,6 +274,11 @@ void AddProtectionPreferences(AdwPreferencesPage* privacy)
     refresh(safe);
     g_timeout_add_seconds_full(G_PRIORITY_DEFAULT, 2, refresh, g_object_ref(safe), g_object_unref);
     adw_preferences_group_add(ADW_PREFERENCES_GROUP(security), safe);
+    // HTTPS-Only (#343), for the pages loaded from now on; a site's own
+    // choice is the shield's Only HTTPS. (HTTPS-First is always on: the
+    // engine's, SUMMIT_HTTPS_FIRST=0 turns it off.)
+    AddSwitch(ADW_PREFERENCES_GROUP(security), "Always use HTTPS",
+        "Warn before loading a page over http. Turn it on or off for one site with the shield's Only HTTPS.", &Profile::httpsOnly);
     adw_preferences_page_add(privacy, ADW_PREFERENCES_GROUP(security));
 
     auto* data = adw_preferences_group_new();
@@ -288,6 +351,26 @@ void AddSitePermissionsPage(AdwPreferencesDialog* dialog)
     adw_preferences_group_set_header_suffix(ADW_PREFERENCES_GROUP(group), removeAll);
     FillSitePermissions(ADW_PREFERENCES_GROUP(group));
     adw_preferences_page_add(ADW_PREFERENCES_PAGE(page), ADW_PREFERENCES_GROUP(group));
+
+    // Certificate exceptions (#409, #483).
+    auto* certificates = adw_preferences_group_new();
+    adw_preferences_group_set_title(ADW_PREFERENCES_GROUP(certificates), "Accepted certificates");
+    adw_preferences_group_set_description(ADW_PREFERENCES_GROUP(certificates),
+        "Certificates you chose to trust although Summit could not verify them, such as a router's own. Each lapses a week after "
+        "you accepted it. A removed certificate is refused again once Summit restarts.");
+    g_object_set_data_full(G_OBJECT(certificates), "summit-rows", new std::vector<GtkWidget*>, [](gpointer data) {
+        delete static_cast<std::vector<GtkWidget*>*>(data);
+    });
+    auto* removeCertificates = gtk_button_new_with_label("Remove All");
+    gtk_widget_add_css_class(removeCertificates, "destructive-action");
+    gtk_widget_set_valign(removeCertificates, GTK_ALIGN_CENTER);
+    g_signal_connect(removeCertificates, "clicked", G_CALLBACK(+[](GtkButton*, AdwPreferencesGroup* group) {
+        Browser::shared().removeAllTrustedCertificates();
+        FillCertificates(group);
+    }), certificates);
+    adw_preferences_group_set_header_suffix(ADW_PREFERENCES_GROUP(certificates), removeCertificates);
+    FillCertificates(ADW_PREFERENCES_GROUP(certificates));
+    adw_preferences_page_add(ADW_PREFERENCES_PAGE(page), ADW_PREFERENCES_GROUP(certificates));
     adw_preferences_dialog_add(dialog, ADW_PREFERENCES_PAGE(page));
 }
 

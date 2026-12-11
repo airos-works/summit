@@ -145,8 +145,20 @@ private:
     std::string fStoreOfferDismissed;
     summit::PageProtections fProtections;
     // Safe Browsing's warning shown in the tab (#483): the listed address
-    // and the token its Go Back and Visit links carry.
+    // and the token its Go Back and Visit links carry. The same links serve
+    // the HTTPS-Only page's Continue (the http address) and the certificate
+    // warning's (the address, and the certificate shown with its host).
     std::string fSafetyURL, fSafetyToken;
+    std::shared_ptr<GTlsCertificate> fWarningCertificate;
+    std::string fWarningHost;
+    // Bounce tracking (#326): the address Summit itself last sent the page
+    // to (typed, a bookmark, a warning's link), the address link tracking
+    // protection put in place of a page's navigation, and the last
+    // main-frame navigation's target (a redirect's source).
+    std::string fBrowserNavigation, fFilteredNavigation, fLastNavigationTarget;
+    // The https address HTTPS-Only sent the page to in place of an http one:
+    // when it fails, the HTTPS-Only page offers the http one.
+    std::string fHttpsOnlyURL;
 };
 
 // A request a page made that needs the user's answer.
@@ -395,9 +407,40 @@ public:
     // (saved passwords stay); its open pages load again.
     void forgetSite(const std::string& site);
 
+    // Per-site scripts and HTTPS-Only (the shield, #319, #343, #483), as the
+    // profile's choices say for url's site: whether its pages run no
+    // JavaScript, and the https address a main-frame navigation to an http
+    // one goes to instead (Preferences' HTTPS-Only and the site's own Only
+    // HTTPS switch, unless the HTTPS-Only page's Continue let the site's http
+    // pages through until Summit quits), or nullopt.
+    bool siteScriptsOff(const std::string& url) const;
+    std::optional<std::string> httpsOnlyAddress(const std::string& url) const;
+    // Whether HTTPS-Only applies to url's site: the shield's choice for it,
+    // else Preferences'.
+    bool siteHttpsOnly(const std::string& url) const;
+    // Whether the HTTPS-Only page's Continue let url's site's http pages through.
+    bool siteHttpContinued(const std::string& url) const;
+
+    // Certificate exceptions (#409, #483): certificates the person chose to
+    // trust for a host although they failed verification ("Continue" on the
+    // warning), kept in the profile for a week (TrustedCertificateLifetime)
+    // in normal windows, until the private session ends in private ones.
+    // The list drops lapsed ones. A removed certificate is refused again at
+    // Summit's next start: the engine cannot take an allowed one back.
+    std::vector<summit::TrustedCertificate> trustedCertificates();
+    void removeTrustedCertificate(const std::string& host, const std::string& sha256);
+    void removeAllTrustedCertificates();
+
     // A click or key press in a page, or an address typed: what tells a
     // page's own downloads from those the user asked for (#436).
     void noteUserGesture() { ++fGestures; }
+    // The same, from a page's own input (a click or key press in view): the
+    // user acted on the page's site (bounce tracking, #326).
+    void noteUserGesture(WPEView* view);
+    // The registrable domain of an http(s) address ("" for others).
+    static std::string webSite(const std::string& url);
+    // Bounce tracking (#326): the site's cookies, storage and cache go.
+    void forgetSiteData(const std::string& site);
 
     // Preferences › Site Permissions (#485): the saved answers, and removing one.
     struct SavedPermission {
@@ -500,6 +543,21 @@ private:
     // warning. A link of the warning (summit-safety:).
     bool stopDangerousNavigation(Tab&, const char* url, bool mainFrame);
     void safetyLink(Tab&, const std::string& link);
+    // A link page (the HTTPS-Only page, the certificate warning) whose links
+    // carry a new token of the tab's.
+    void showWarningPage(Tab&, const std::string& url, const std::string& title, const std::vector<std::string>& paragraphs,
+        const std::string& continueAction, const std::string& continueLabel);
+    // A page's certificate failed verification: the warning, or the
+    // certificate trusted already given to the engine and the page loaded again.
+    void certificateFailed(Tab&, const char* uri, GTlsCertificate*, GTlsCertificateFlags);
+    // Applies the shield's scripts and HTTPS choices to a main-frame navigation
+    // of the tab's page to url (the decision is used or ignored here); false
+    // for none.
+    bool applySitePolicies(Tab&, WebKitPolicyDecision*, const char* url, const char* method);
+    // Sites whose http pages the HTTPS-Only page's Continue let through.
+    std::set<std::string> fHttpAllowedSites;
+    // Certificates given to the engine this run, by session: "host sha256".
+    std::set<std::string> fAllowedCertificates[2];
     void handlePermission(Tab&, WebKitPermissionRequest*);
     void updateIcon(Tab&);
     void changed(Tab&, unsigned changes);
@@ -507,7 +565,9 @@ private:
     void recordClosed(std::vector<summit::PageRecord> tabs, bool window, size_t index);
     // The windows' tabs changed (extensions learn of it soon).
     void tabsChanged();
-    WebKitSettings* settings();
+    // The pages' settings; those of the sites whose scripts are off (the
+    // shield) differ in that only.
+    WebKitSettings* settings(bool scriptsOff = false);
     // Hardened mode's choices (#456) given to the session, and to both
     // sessions again after a change (sites no longer chosen are forgotten).
     void giveHardened(WebKitNetworkSession*);
@@ -541,6 +601,7 @@ private:
     WebKitNetworkSession* fSession = nullptr;
     WebKitNetworkSession* fPrivateSession = nullptr;
     WebKitSettings* fSettings = nullptr;
+    WebKitSettings* fScriptsOffSettings = nullptr;
     std::vector<std::unique_ptr<Window>> fWindows;
     std::vector<std::unique_ptr<PermissionPrompt>> fPrompts;
     uint64_t fNextTabId = 1;

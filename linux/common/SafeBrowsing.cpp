@@ -63,6 +63,11 @@ std::string When(int64_t when)
 
 SafeBrowsing::~SafeBrowsing()
 {
+    stop();
+}
+
+void SafeBrowsing::stop()
+{
     {
         std::lock_guard lock(fMutex);
         fStopping = true;

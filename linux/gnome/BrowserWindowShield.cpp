@@ -2,9 +2,10 @@
 // bar button with what the protections did on the page, and a popover with
 // the site's own choices, as air/OS's shield panel (src/ui/ShieldPanel.cpp)
 // has them where the Linux engine applies them: the blocker's level,
-// fingerprinting protection, cookie notices, tracking parameters, hardened
-// mode, staying signed in when Summit clears data on quit, and Forget This
-// Site.
+// fingerprinting protection, cookie notices, tracking parameters, scripts,
+// Only HTTPS, hardened mode, staying signed in when Summit clears data on
+// quit, and Forget This Site. (Not cross-site cookies: the WPE engine has
+// no per-site exception to third-party cookie blocking.)
 #include "BrowserWindow.h"
 
 #include <algorithm>
@@ -230,6 +231,26 @@ GtkWidget* BrowserWindow::buildShieldPanel()
                 static_cast<const char*>(g_object_get_data(G_OBJECT(row), "summit-permission")), GPOINTER_TO_INT(g_object_get_data(G_OBJECT(row), key)));
         }), reinterpret_cast<gpointer>(+change));
     }
+
+    // Scripts and HTTPS keep the site's choice with shields down (as air/OS).
+    auto* scripts = add(SwitchRow("Block scripts", "The site's pages run no JavaScript; some may not work.", choices.shields.scriptsOff), false);
+    g_signal_connect(scripts, "notify::active", G_CALLBACK(+[](AdwSwitchRow* row, GParamSpec*, gpointer data) {
+        reinterpret_cast<void (*)(GObject*, const char*, int32_t)>(data)(G_OBJECT(row), "javascript", adw_switch_row_get_active(row) ? 0 : -1);
+    }), reinterpret_cast<gpointer>(+change));
+    // HTTPS-Only (#343): the site's choice, else Preferences'; under it what
+    // this page's connection is.
+    const bool continued = browser().siteHttpContinued(tab->url());
+    const char* httpsState = tab->secure() ? "This page came over a secure connection (HTTPS)."
+        : continued ? "Not secure: http allowed for this site until Summit quits."
+        : tab->url().rfind("https://", 0) == 0 ? "This page's certificate is not one Summit trusts." : "Not secure: this page came over http.";
+    auto* https = add(SwitchRow("Only HTTPS", httpsState, !continued && browser().siteHttpsOnly(tab->url())), false);
+    g_object_set_data(G_OBJECT(https), "summit-everywhere", GINT_TO_POINTER(profile.httpsOnly));
+    g_signal_connect(https, "notify::active", G_CALLBACK(+[](AdwSwitchRow* row, GParamSpec*, gpointer data) {
+        // Back to the default where that is what was asked for.
+        const bool everywhere = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(row), "summit-everywhere"));
+        const bool on = adw_switch_row_get_active(row);
+        reinterpret_cast<void (*)(GObject*, const char*, int32_t)>(data)(G_OBJECT(row), "https-only", on ? (everywhere ? -1 : 1) : (everywhere ? 0 : -1));
+    }), reinterpret_cast<gpointer>(+change));
 
     // Hardened mode protects the computer, not privacy: shields down leave it.
     auto* hardened = add(SwitchRow("Hardened mode", "No JIT, WebAssembly, WebGL or WebRTC on this site; scripts run slower.",

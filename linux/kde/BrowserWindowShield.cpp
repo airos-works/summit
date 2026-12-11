@@ -2,9 +2,10 @@
 // button with what the protections did on the page, and a panel under it with
 // the site's own choices, as air/OS's shield panel (src/ui/ShieldPanel.cpp)
 // has them where the Linux engine applies them: the blocker's level,
-// fingerprinting protection, cookie notices, tracking parameters, hardened
-// mode, staying signed in when Summit clears data on quit, and Forget This
-// Site.
+// fingerprinting protection, cookie notices, tracking parameters, scripts,
+// Only HTTPS, hardened mode, staying signed in when Summit clears data on
+// quit, and Forget This Site. (Not cross-site cookies: the WPE engine has
+// no per-site exception to third-party cookie blocking.)
 #include "BrowserWindow.h"
 
 #include <QCheckBox>
@@ -197,6 +198,28 @@ void BrowserWindow::showShieldPanel()
             widget->setEnabled(on);
         change("shields", on ? -1 : 0);
     });
+
+    // Scripts and HTTPS keep the site's choice with shields down (as air/OS).
+    auto* scripts = new QCheckBox(QStringLiteral("Block scripts (the site's pages run no JavaScript)"), panel);
+    scripts->setChecked(choices.shields.scriptsOff);
+    layout->addWidget(scripts);
+    connect(scripts, &QCheckBox::toggled, panel, [change](bool on) { change("javascript", on ? 0 : -1); });
+    // HTTPS-Only (#343): the site's choice, else Preferences'; under it what
+    // this page's connection is.
+    const bool continued = browser().siteHttpContinued(tab->url());
+    auto* https = new QCheckBox(QStringLiteral("Only HTTPS"), panel);
+    https->setChecked(!continued && browser().siteHttpsOnly(tab->url()));
+    layout->addWidget(https);
+    const bool everywhere = profile.httpsOnly;
+    connect(https, &QCheckBox::toggled, panel, [change, everywhere](bool on) {
+        // Back to the default where that is what was asked for.
+        change("https-only", on ? (everywhere ? -1 : 1) : (everywhere ? 0 : -1));
+    });
+    auto* httpsState = label(tab->secure() ? QStringLiteral("This page came over a secure connection (HTTPS).")
+            : continued ? QStringLiteral("Not secure: http allowed for this site until Summit quits.")
+            : tab->url().rfind("https://", 0) == 0 ? QStringLiteral("This page's certificate is not one Summit trusts.")
+                                                    : QStringLiteral("Not secure: this page came over http."));
+    httpsState->setEnabled(false);
 
     // Hardened mode protects the computer, not privacy: shields down leave it.
     auto* hardened = new QCheckBox(QStringLiteral("Hardened mode (no JIT, WebAssembly, WebGL or WebRTC)"), panel);

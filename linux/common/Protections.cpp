@@ -303,7 +303,10 @@ Protections::~Protections()
     gProtections = nullptr;
     if (fLinkListSource)
         g_source_remove(fLinkListSource);
+    if (fBounceSweep)
+        g_source_remove(fBounceSweep);
     saveStatistics();
+    saveBounces();
     if (fStarted) {
         webkit_summit_content_blocker_set_event_handler(nullptr, nullptr);
         summit::ContentBlockerService::Shared().Stop();
@@ -561,6 +564,36 @@ void Protections::start(const std::filesystem::path& directory)
     if (fStats.Prune(Now()))
         statisticsChanged();
 
+    // Bounce trackers (#326): what earlier runs saw. The first run counts the
+    // sites of the last 45 days' history as acted on, as tracking
+    // prevention's own record of the user's interactions does on air/OS
+    // (the WPE engine does not answer whether there was one): signed-in
+    // sites that a page redirects through are not forgotten at once.
+    fBouncesPath = directory.parent_path() / "bounce-sites.json";
+    {
+        std::ifstream file(fBouncesPath);
+        if (file) {
+            std::stringstream text;
+            text << file.rdbuf();
+            fBounces = summit::forgetting::Bounces::FromJSON(nlohmann::json::parse(text.str(), nullptr, false));
+        } else {
+            const int64_t now = Now();
+            for (const auto& page : fBrowser.profile().history) {
+                if (page.visited > 0 && now - page.visited < summit::forgetting::Bounces::kInteractionSeconds
+                    && !page.url.rfind("http", 0))
+                    fBounces.Interacted(summit::CrossSiteCookieSite(page.url), page.visited);
+            }
+            fBouncesDirty = true;
+        }
+        fBounces.Expire(Now());
+    }
+    // Every ten minutes (SUMMIT_TEST_BOUNCE_SWEEP: seconds, for tests).
+    const char* sweep = getenv("SUMMIT_TEST_BOUNCE_SWEEP");
+    fBounceSweep = g_timeout_add_seconds(sweep && atoi(sweep) > 0 ? atoi(sweep) : 600, [](gpointer data) -> gboolean {
+        static_cast<Protections*>(data)->sweepBounces();
+        return G_SOURCE_CONTINUE;
+    }, this);
+
     // Link tracking protection's lists: the copies fetched earlier now, an
     // update a few minutes after the start when they are a week old.
     fLinkListDirectory = directory.parent_path() / "link-privacy";
@@ -607,6 +640,89 @@ void Protections::start(const std::filesystem::path& directory)
                 webkit_summit_content_blocker_set_site_policy(policy.c_str(), site.c_str(), value);
         }
     }
+}
+
+void Protections::navigationDecided(const std::string& source, const std::string& target, bool redirect, bool userGesture,
+    bool formSubmission, bool browserInitiated)
+{
+    // As air/OS's navigation filter reports them (LinkPrivacyService.cpp).
+    if (!fBrowser.profile().forgetBounceTrackers)
+        return;
+    const std::string sourceSite = Browser::webSite(source), targetSite = Browser::webSite(target);
+    const int64_t now = Now();
+    if (!sourceSite.empty() && (formSubmission || (userGesture && !redirect))) {
+        fBounces.Interacted(sourceSite, now);
+        fBouncesDirty = true;
+    }
+    if (browserInitiated && !targetSite.empty()) {
+        fBounces.Interacted(targetSite, now);
+        fBouncesDirty = true;
+    }
+    const bool crossSite = !sourceSite.empty() && !targetSite.empty() && sourceSite != targetSite;
+    // A server redirect, or a page that moved on by itself.
+    if (crossSite && (redirect || (!userGesture && !browserInitiated && !formSubmission)) && fBounces.Record(sourceSite, now))
+        fBouncesDirty = true;
+}
+
+void Protections::interacted(const std::string& url)
+{
+    const std::string site = Browser::webSite(url);
+    if (site.empty() || !fBrowser.profile().forgetBounceTrackers)
+        return;
+    // Saved with the next sweep (every ten minutes) or at quit.
+    fBounces.Interacted(site, Now());
+    fBouncesDirty = true;
+}
+
+void Protections::forgetBouncesSite(const std::string& site)
+{
+    fBounces.Forgotten(site);
+    fBouncesDirty = true;
+}
+
+void Protections::sweepBounces()
+{
+    const int64_t now = Now();
+    fBounces.Expire(now);
+    fBouncesDirty = true;
+    auto& profile = fBrowser.profile();
+    if (profile.forgetBounceTrackers) {
+        std::set<std::string> exempt(profile.crossSiteCookieSites.begin(), profile.crossSiteCookieSites.end());
+        for (const auto& [site, entry] : profile.siteShields) {
+            if (entry.keepSignedIn)
+                exempt.insert(site);
+        }
+        for (const auto& window : fBrowser.windows()) {
+            for (const auto& tab : window->tabs())
+                exempt.insert(Browser::webSite(tab->url()));
+        }
+        for (const auto& site : fBounces.Due(now)) {
+            if (exempt.contains(site)) {
+                fBounces.Interacted(site, now);
+                continue;
+            }
+            fBounces.Forgotten(site);
+            g_message("Summit: forgetting %s (a site only bounced through)", site.c_str());
+            fBrowser.forgetSiteData(site);
+        }
+    }
+    saveBounces();
+}
+
+void Protections::saveBounces()
+{
+    if (!fBouncesDirty || fBouncesPath.empty())
+        return;
+    fBouncesDirty = false;
+    const auto temporary = fBouncesPath.string() + ".new";
+    {
+        std::ofstream file(temporary, std::ios::trunc);
+        file << fBounces.ToJSON().dump();
+        if (!file.good())
+            return;
+    }
+    std::error_code ignored;
+    std::filesystem::rename(temporary, fBouncesPath, ignored);
 }
 
 void Protections::sessionCreated(WebKitNetworkSession* session)

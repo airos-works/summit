@@ -115,20 +115,87 @@ The protections are air/OS's, on the WPE engine (#483,
 `linux/common/Protections.cpp`, `Browser.cpp`): the built-in ad and tracker
 blocker, fingerprinting protection, link tracking protection (Brave's lists,
 fetched again weekly into `~/.local/share/summit/link-privacy`, the built-in
-copies until then), Global Privacy Control and hardened mode.
+copies until then), Global Privacy Control, hardened mode, HTTPS-Only,
+certificate exceptions and bounce tracking protection.
 
 - **The shield** (a button left of the bookmark star, with the count of
   trackers and ads stopped on the page) opens a panel for the page's site, as
   air/OS's: shields for this site (off: nothing blocked or changed there), the
   blocker's level, fingerprinting protection, hiding cookie notices, removing
-  tracking parameters, hardened mode, "Stay signed in" (the site keeps its
+  tracking parameters, Block scripts, Only HTTPS (with what the page's
+  connection is under it), hardened mode, "Stay signed in" (the site keeps its
   cookies when Summit clears data as it quits) and **Forget This Site**
   (its cookies, storage and cache, history, downloads list entries and every
   choice the profile keeps for it; saved passwords stay). Changes are saved in
   the profile (`siteShields` and the lists beside it) and the site's pages
   load again. Private windows show the counts but their site's choices are
-  made in a normal window. Not on Linux yet: per-site cross-site cookies,
-  scripts and HTTPS-Only (the Linux engine has no per-site switch for them).
+  made in a normal window. Block scripts gives the site's pages a second
+  `WebKitSettings` with JavaScript off, swapped in as a main-frame navigation
+  to the site is decided (`Browser::applySitePolicies`): the page's own
+  scripts do not run and its `<noscript>` content shows, while Summit's script
+  worlds and extensions' content scripts still run (as Safari's
+  `allowsContentJavaScript` on air/OS). Not on Linux yet: the per-site
+  cross-site cookie exception. The WPE engine has no way to exempt a site
+  from third-party cookie blocking. It needs an engine export that gives the
+  network session the sites (air/OS uses
+  `WebsiteDataStore::setPersistedSiteURLs`).
+- **HTTPS-First** (#160) is the engine's, always on as on air/OS
+  (`SummitWebPagePreferences`; `SUMMIT_HTTPS_FIRST=0` turns it off). http
+  addresses are tried over HTTPS first and loaded over http when that fails.
+  **HTTPS-Only** (#343; Preferences › Privacy › Security "Always use HTTPS",
+  or for one site with the shield's Only HTTPS, which can also turn it off
+  for one site) sends a main-frame navigation to an http address (a redirect
+  to one too) to its https address instead (`Browser::httpsOnlyAddress`).
+  That load has no fallback. When it fails, a page explains it and offers
+  **Continue to the http Page**, which lets the site's http pages through
+  until Summit quits. A form sent over http is stopped at that page. The
+  engine's own `upgrade-to-https-policy` is not used: with HTTPS-First on,
+  WebKit falls back to http even under its error-on-failure mode. HTTPS-Only
+  leaves this computer, the local network (single-label names, `.local`,
+  `.lan`, `.home.arpa`, `.internal`, addresses) and onion sites alone.
+- **Certificate exceptions** (#409): a page whose certificate fails
+  verification shows why ("it is not signed by an authority Summit trusts",
+  "it has expired", ...) and offers **Continue to host**. In a normal window
+  the certificate (its SHA-256) is kept in the profile for a week
+  (`trustedCertificates`) and applies to private windows too. A private
+  window's choice lasts as long as its session. When the host later shows
+  another certificate, the page says that the site's identity has changed.
+  A kept certificate is given to the engine
+  (`webkit_network_session_allow_tls_certificate_for_host`) the first time a
+  page meets it in a run. Preferences › Site Permissions › Accepted
+  certificates lists them (site, when, subject) with Remove and Remove All.
+  The engine cannot take back a certificate it was given, so a removed one is
+  refused again from Summit's next start. Forget This Site removes the site's
+  certificates too.
+- **Bounce tracking** (#326; Preferences › Privacy "Forget sites that pages
+  only bounce through", on by default): as air/OS's, with the reports made
+  by the application (`Protections::navigationDecided`). A main-frame
+  navigation that a server redirect, or a page moving on by itself, takes
+  across sites marks the site it left as a bounce. A click or key press in
+  the site's pages, a link followed or a form sent from it, or an address
+  typed to it marks it as acted on (remembered for 45 days). Every ten
+  minutes, sites bounced through at least an hour earlier lose their
+  cookies, storage and cache, unless one of their tabs is open or they are
+  kept signed in. The WPE engine cannot say whether tracking prevention saw
+  the user interact with a site (air/OS asks it). Instead, the first run
+  counts the sites of the last 45 days' history as acted on, so that a
+  sign-in provider a page redirects through is not forgotten at once. The
+  state is in `~/.local/share/summit/bounce-sites.json`.
+- **Not on Linux yet: containers and browser profiles** (#106, #157). The
+  profile already keeps the containers (`containers`, `containerProxies`)
+  and `BrowserProfiles` reads `profiles.json`, so most of it is the
+  application's. Profiles: a `--profile id` option that puts `fConfigDir`,
+  `fDataDir` and `fCacheDir` in the profile's folder, `ProfileLock` on it,
+  and a profile menu in each interface that starts `summit --profile id` (one
+  process per profile, as on air/OS). Containers: a `WebKitNetworkSession` per
+  container with its own data and cache folders (and its proxy,
+  `webkit_network_session_set_proxy_settings`). Tabs are made with their
+  container's session, and links, pop-ups and Duplicate Tab keep it, as
+  air/OS's `Containers` does. The menus and the tab's colour line are needed
+  in both interfaces, and clearing data and Forget This Site must cover every
+  session. Extensions' `contextualIdentities` and `cookieStoreId` need the
+  engine: its WPE extension code has no container stores (air/OS's are in
+  the Haiku extension files).
 - **Copy Clean Link** (page menu on GNOME, View menu on KDE, and on links'
   context menu when the link has tracking parameters) copies the address
   without them.

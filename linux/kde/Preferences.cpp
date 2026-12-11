@@ -65,6 +65,19 @@ void fillPermissions(QTreeWidget* tree)
     }
 }
 
+// Certificate exceptions (#409, #483): what the warning's Continue accepted.
+void fillCertificates(QTreeWidget* tree)
+{
+    tree->clear();
+    for (const auto& certificate : Browser::shared().trustedCertificates()) {
+        auto* item = new QTreeWidgetItem(tree, { qt(certificate.host),
+            QDateTime::fromSecsSinceEpoch(certificate.added).toString(QStringLiteral("d MMM yyyy, HH:mm")),
+            qt(certificate.subject.empty() ? certificate.sha256.substr(0, 16) + "…" : certificate.subject) });
+        item->setData(0, Qt::UserRole, qt(certificate.sha256));
+        item->setToolTip(2, QStringLiteral("SHA-256 ") + qt(certificate.sha256));
+    }
+}
+
 } // namespace
 
 QWidget* protectionPreferences(QWidget* parent)
@@ -101,6 +114,10 @@ QWidget* protectionPreferences(QWidget* parent)
         &summit::Profile::removeTrackingParameters));
     form->addRow(flagBox(group, "Skip tracking redirects", "Links through known redirectors go straight to where they lead.",
         &summit::Profile::skipTrackingRedirects));
+    // Bounce tracking (#326, #483).
+    form->addRow(flagBox(group, "Forget sites that pages only bounce through",
+        "Cookies and storage of a site you passed through without using it are removed an hour later.",
+        &summit::Profile::forgetBounceTrackers));
     auto* gpc = new QCheckBox(QStringLiteral("Tell websites not to sell or share my data"), group);
     gpc->setToolTip(QStringLiteral("Global Privacy Control, for the pages loaded from now on."));
     gpc->setChecked(profile.network.gpc);
@@ -115,6 +132,11 @@ QWidget* protectionPreferences(QWidget* parent)
     safe->setChecked(browser.safeBrowsing().enabled());
     QObject::connect(safe, &QCheckBox::toggled, group, [](bool on) { Browser::shared().safeBrowsing().setEnabled(on); });
     form->addRow(safe);
+    // HTTPS-Only (#343), for the pages loaded from now on; a site's own
+    // choice is the shield's Only HTTPS. (HTTPS-First is always on: the
+    // engine's, SUMMIT_HTTPS_FIRST=0 turns it off.)
+    form->addRow(flagBox(group, "Always use HTTPS: warn before loading a page over http",
+        "Turn it on or off for one site with the shield's Only HTTPS.", &summit::Profile::httpsOnly));
     auto* lists = new QWidget(group);
     auto* listsLayout = new QHBoxLayout(lists);
     listsLayout->setContentsMargins(0, 0, 0, 0);
@@ -202,6 +224,36 @@ QWidget* sitePermissionsPage(QWidget* parent)
     QObject::connect(removeAll, &QPushButton::clicked, page, [tree] {
         Browser::shared().removeAllSavedPermissions();
         fillPermissions(tree);
+    });
+
+    // Certificate exceptions (#409, #483).
+    auto* certificatesText = new QLabel(QStringLiteral("Accepted certificates: those you chose to trust although Summit could not "
+                                                       "verify them, such as a router's own. Each lapses a week after you accepted it. "
+                                                       "A removed certificate is refused again once Summit restarts."),
+        page);
+    certificatesText->setWordWrap(true);
+    layout->addWidget(certificatesText);
+    auto* certificates = new QTreeWidget(page);
+    certificates->setHeaderLabels({ QStringLiteral("Site"), QStringLiteral("Accepted"), QStringLiteral("Certificate") });
+    certificates->setRootIsDecorated(false);
+    certificates->setSelectionMode(QAbstractItemView::ExtendedSelection);
+    layout->addWidget(certificates);
+    auto* certificateButtons = new QHBoxLayout;
+    auto* removeCertificate = new QPushButton(QStringLiteral("Remove"), page);
+    auto* removeCertificates = new QPushButton(QStringLiteral("Remove All"), page);
+    certificateButtons->addStretch();
+    certificateButtons->addWidget(removeCertificate);
+    certificateButtons->addWidget(removeCertificates);
+    layout->addLayout(certificateButtons);
+    fillCertificates(certificates);
+    QObject::connect(removeCertificate, &QPushButton::clicked, page, [certificates] {
+        for (auto* item : certificates->selectedItems())
+            Browser::shared().removeTrustedCertificate(item->text(0).toStdString(), item->data(0, Qt::UserRole).toString().toStdString());
+        fillCertificates(certificates);
+    });
+    QObject::connect(removeCertificates, &QPushButton::clicked, page, [certificates] {
+        Browser::shared().removeAllTrustedCertificates();
+        fillCertificates(certificates);
     });
     return page;
 }

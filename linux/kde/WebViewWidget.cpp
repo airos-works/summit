@@ -303,7 +303,7 @@ static void sendEvent(WPEView* view, WPEEvent* event)
     summit::desktop::Browser::shared().extensions().noteUserActivity();
     // A click or key press: the page's next download is the user's (#436).
     if (auto type = wpe_event_get_event_type(event); type == WPE_EVENT_POINTER_DOWN || type == WPE_EVENT_KEYBOARD_KEY_DOWN)
-        summit::desktop::Browser::shared().noteUserGesture();
+        summit::desktop::Browser::shared().noteUserGesture(view);
     wpe_view_event(view, event);
     wpe_event_unref(event);
 }

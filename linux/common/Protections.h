@@ -9,6 +9,7 @@
 
 #include "core/ContentBlockerService.h"
 #include "core/PrivacyStats.h"
+#include "core/SiteForgetting.h"
 
 #include <wpe/webkit.h>
 
@@ -79,6 +80,22 @@ public:
     std::string privacyReportPage();
     void saveStatistics();
 
+    // Bounce tracking (#326, #483; Preferences' "Forget sites that pages
+    // only bounce through", Profile::forgetBounceTrackers), as air/OS's
+    // LinkPrivacyService and main.cpp: a normal window's main-frame
+    // navigation from the page at source to target, and the user's clicks
+    // and keys in a page (interacted). Sites a navigation only went through
+    // (a server redirect, or a page that moved on by itself to another
+    // site) lose their cookies and storage an hour later unless the user
+    // acted on them in the last 45 days, one of their tabs is open, or they
+    // are kept signed in or allowed cross-site cookies. Kept in
+    // bounce-sites.json beside the blocker's folder.
+    void navigationDecided(const std::string& source, const std::string& target, bool redirect, bool userGesture, bool formSubmission,
+        bool browserInitiated);
+    void interacted(const std::string& url);
+    void forgetBouncesSite(const std::string& site);
+    void saveBounces();
+
 private:
     void loadLinkRules();
     void scheduleLinkListUpdate(unsigned seconds);
@@ -95,6 +112,11 @@ private:
     summit::PrivacyStats fStats;
     std::filesystem::path fStatsPath;
     guint fStatsSave = 0;
+    summit::forgetting::Bounces fBounces;
+    std::filesystem::path fBouncesPath;
+    bool fBouncesDirty = false;
+    guint fBounceSweep = 0;
+    void sweepBounces();
     bool fStatsDirty = false;
     void statisticsChanged();
 };

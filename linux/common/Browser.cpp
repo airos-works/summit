@@ -136,6 +136,102 @@ bool Online()
     return g_network_monitor_get_network_available(g_network_monitor_get_default());
 }
 
+// The page the HTTPS-Only failure and the certificate warning show: what
+// happened, and Go Back or the Continue the page is for (links of the tab's
+// summit-safety: token, as Safe Browsing's warning).
+std::string WarningPageHtml(const std::string& title, const std::vector<std::string>& paragraphs, const std::string& url,
+    const std::string& token, const std::string& continueAction, const std::string& continueLabel)
+{
+    const std::string link = std::string(summit::desktop::kSafetyScheme) + ":";
+    std::string body;
+    for (const auto& paragraph : paragraphs)
+        body += "<p>" + EscapeHtml(paragraph) + "</p>";
+    return "<!DOCTYPE html><html><head><meta charset=utf-8><meta name=viewport content='width=device-width'>"
+           "<meta http-equiv=Content-Security-Policy content=\"default-src 'none'; style-src 'unsafe-inline'\">"
+           "<title>" + EscapeHtml(title) + "</title><style>"
+           ":root{color-scheme:light dark}body{font:15px system-ui,sans-serif;margin:0;display:flex;"
+           "min-height:100vh;align-items:center;justify-content:center}main{max-width:36em;padding:2em}"
+           "h1{font-size:1.5em;font-weight:600;margin:0 0 .6em}p{line-height:1.5;opacity:.85}.address{word-break:break-all;opacity:.7}"
+           "nav{margin:1.4em 0}a{display:inline-block;font:inherit;padding:.45em 1.2em;margin:.3em .4em .3em 0;border-radius:6px;"
+           "border:1px solid #8886;background:#8881;color:inherit;text-decoration:none}a.back{font-weight:600}"
+           "</style></head><body><main><h1>" + EscapeHtml(title) + "</h1>" + body + "<p class=address>" + EscapeHtml(url)
+           + "</p><nav><a class=back href=\"" + link + "back?token=" + token + "\">Go Back</a><a href=\"" + link + continueAction
+           + "?token=" + token + "\">" + EscapeHtml(continueLabel) + "</a></nav></main></body></html>";
+}
+
+std::string Lower(std::string text)
+{
+    for (auto& character : text)
+        character = static_cast<char>(g_ascii_tolower(character));
+    return text;
+}
+
+// The host of an http(s) address, lower case ("" for others).
+std::string WebHost(const std::string& url)
+{
+    if (g_ascii_strncasecmp(url.c_str(), "http://", 7) && g_ascii_strncasecmp(url.c_str(), "https://", 8))
+        return { };
+    GUri* uri = g_uri_parse(url.c_str(), G_URI_FLAGS_NONE, nullptr);
+    std::string host = uri && g_uri_get_host(uri) ? Lower(g_uri_get_host(uri)) : std::string();
+    if (uri)
+        g_uri_unref(uri);
+    return host;
+}
+
+// Hosts HTTPS-First and HTTPS-Only leave alone, as air/OS's engine
+// (isLocalNetworkHostHaiku): this computer, the local network (single-label
+// names, .local and the other home suffixes, addresses) and onion sites,
+// which have no certificates a browser trusts.
+bool LocalNetworkHost(const std::string& host)
+{
+    if (host.empty() || host.find('.') == std::string::npos || host.find(':') != std::string::npos || host.front() == '[')
+        return true;
+    if (host.find_first_not_of("0123456789.") == std::string::npos)
+        return true;
+    for (const char* suffix : { ".localhost", ".local", ".lan", ".home", ".home.arpa", ".internal", ".intranet", ".onion" }) {
+        if (host.ends_with(suffix))
+            return true;
+    }
+    return false;
+}
+
+// The lower-case hex SHA-256 of a certificate's DER form, as
+// Profile::trustedCertificates keeps it.
+std::string CertificateSha256(GTlsCertificate* certificate)
+{
+    GByteArray* der = nullptr;
+    g_object_get(certificate, "certificate", &der, nullptr);
+    if (!der)
+        return { };
+    gchar* digest = g_compute_checksum_for_data(G_CHECKSUM_SHA256, der->data, der->len);
+    std::string result = digest ? digest : "";
+    g_free(digest);
+    g_byte_array_unref(der);
+    return result;
+}
+
+// Why the certificate failed, as a phrase ("it has expired").
+std::string CertificateProblem(GTlsCertificateFlags errors)
+{
+    std::vector<std::string> problems;
+    if (errors & G_TLS_CERTIFICATE_UNKNOWN_CA)
+        problems.push_back("it is not signed by an authority Summit trusts");
+    if (errors & G_TLS_CERTIFICATE_BAD_IDENTITY)
+        problems.push_back("it is for another site");
+    if (errors & G_TLS_CERTIFICATE_NOT_ACTIVATED)
+        problems.push_back("it is not valid yet");
+    if (errors & G_TLS_CERTIFICATE_EXPIRED)
+        problems.push_back("it has expired");
+    if (errors & G_TLS_CERTIFICATE_REVOKED)
+        problems.push_back("it has been revoked");
+    if (errors & G_TLS_CERTIFICATE_INSECURE)
+        problems.push_back("it uses an insecure algorithm");
+    std::string text;
+    for (size_t i = 0; i < problems.size(); ++i)
+        text += (i ? (i + 1 == problems.size() ? " and " : ", ") : "") + problems[i];
+    return text;
+}
+
 } // namespace
 
 Browser* Browser::sShared;
@@ -538,6 +634,7 @@ Browser::~Browser()
     for (auto& window : fWindows)
         window->closeAll();
     g_clear_object(&fSettings);
+    g_clear_object(&fScriptsOffSettings);
     g_clear_object(&fPrivateSession);
     g_clear_object(&fSession);
     g_clear_object(&fContext);
@@ -700,6 +797,10 @@ void Browser::quit()
     fQuitting = true;
     clearOnQuit();
     fProtections->saveStatistics();
+    fProtections->saveBounces();
+    // Browser is never deleted: its threads end here, before exit().
+    if (fSafeBrowsing)
+        fSafeBrowsing->stop();
 }
 
 Window& Browser::newWindow(bool isPrivate, WindowDelegate* delegate)
@@ -763,6 +864,7 @@ void Browser::endPrivateBrowsing()
     // The private session goes with its last window, taking its cookies,
     // storage and cache with it.
     g_clear_object(&fPrivateSession);
+    fAllowedCertificates[1].clear();
     if (fExtensions)
         fExtensions->privateSessionCreated(nullptr);
 }
@@ -803,6 +905,7 @@ void Browser::navigate(Tab& tab, const std::string& url)
         webkit_web_view_session_state_unref(tab.fState);
         tab.fState = nullptr;
     }
+    tab.fBrowserNavigation = url;
     if (tab.fView && extensionPage == tab.fExtensionPage)
         webkit_web_view_load_uri(tab.fView, url.c_str());
     else if (tab.fView) {
@@ -846,28 +949,37 @@ void Browser::ensurePlaceholder(Tab& tab)
 
 // ---------------------------------------------------------------- pages
 
-WebKitSettings* Browser::settings()
+WebKitSettings* Browser::settings(bool scriptsOff)
 {
-    if (!fSettings) {
-        fSettings = webkit_settings_new();
-        webkit_settings_set_enable_developer_extras(fSettings, TRUE);
-        webkit_settings_set_enable_smooth_scrolling(fSettings, TRUE);
-        webkit_settings_set_javascript_can_access_clipboard(fSettings, FALSE);
-        webkit_settings_set_enable_webrtc(fSettings, TRUE);
-        webkit_settings_set_enable_media_stream(fSettings, TRUE);
-        webkit_settings_set_enable_encrypted_media(fSettings, FALSE);
-        webkit_settings_set_enable_webgl(fSettings, TRUE);
-        // As air/OS (main.cpp AutoplayValue): WebKit's gesture preference
-        // stays off; the autoplay setting is the website policy.
-        webkit_settings_set_media_playback_requires_user_gesture(fSettings, FALSE);
+    for (WebKitSettings** slot : { &fSettings, &fScriptsOffSettings }) {
+        WebKitSettings*& settings = *slot;
+        if (!settings) {
+            settings = webkit_settings_new();
+            webkit_settings_set_enable_developer_extras(settings, TRUE);
+            webkit_settings_set_enable_smooth_scrolling(settings, TRUE);
+            webkit_settings_set_javascript_can_access_clipboard(settings, FALSE);
+            webkit_settings_set_enable_webrtc(settings, TRUE);
+            webkit_settings_set_enable_media_stream(settings, TRUE);
+            webkit_settings_set_enable_encrypted_media(settings, FALSE);
+            webkit_settings_set_enable_webgl(settings, TRUE);
+            // As air/OS (main.cpp AutoplayValue): WebKit's gesture preference
+            // stays off; the autoplay setting is the website policy.
+            webkit_settings_set_media_playback_requires_user_gesture(settings, FALSE);
+            // The shield's Block scripts (#319): the page's own scripts do
+            // not run (its <noscript> content shows); Summit's script worlds
+            // (saved passwords, click to load) and extensions' still do, as
+            // with Safari's allowsContentJavaScript on air/OS.
+            if (slot == &fScriptsOffSettings)
+                webkit_settings_set_enable_javascript(settings, FALSE);
+        }
+        webkit_settings_set_enable_caret_browsing(settings, fProfile.caretBrowsing);
+        // In pixels, as air/OS's preference says it.
+        webkit_settings_set_minimum_font_size(settings, std::max(fProfile.minimumFontSize, 0));
+        webkit_settings_set_zoom_text_only(settings, fProfile.zoomTextOnly);
+        const auto& preset = summit::FindUserAgentPreset(fProfile.userAgent);
+        webkit_settings_set_user_agent(settings, *preset.agent ? preset.agent : nullptr);
     }
-    webkit_settings_set_enable_caret_browsing(fSettings, fProfile.caretBrowsing);
-    // In pixels, as air/OS's preference says it.
-    webkit_settings_set_minimum_font_size(fSettings, std::max(fProfile.minimumFontSize, 0));
-    webkit_settings_set_zoom_text_only(fSettings, fProfile.zoomTextOnly);
-    const auto& preset = summit::FindUserAgentPreset(fProfile.userAgent);
-    webkit_settings_set_user_agent(fSettings, *preset.agent ? preset.agent : nullptr);
-    return fSettings;
+    return scriptsOff ? fScriptsOffSettings : fSettings;
 }
 
 void Browser::applySettings()
@@ -890,9 +1002,9 @@ void Browser::applySettings()
         fProtections->apply();
     if (fExtensions)
         fExtensions->reapplyProxy();
-    // Pages share fSettings, so they have the rest already; the autoplay
-    // and GPC policies (a page's website policies) apply to pages made from
-    // now on, hardened mode from each page's next load.
+    // Pages share fSettings (or fScriptsOffSettings), so they have the rest
+    // already; the autoplay, GPC and HTTPS policies (a navigation's website
+    // policies) and hardened mode apply from each page's next load.
 }
 
 void Browser::giveHardened(WebKitNetworkSession* session)
@@ -1050,10 +1162,14 @@ void Browser::createPage(Tab& tab, WebKitWebView* related)
         tab.fState = nullptr;
         if (auto* item = webkit_back_forward_list_get_current_item(webkit_web_view_get_back_forward_list(view)))
             webkit_web_view_go_to_back_forward_list_item(view, item);
-        else if (!tab.fUrl.empty())
+        else if (!tab.fUrl.empty()) {
+            tab.fBrowserNavigation = tab.fUrl;
             webkit_web_view_load_uri(view, tab.fUrl.c_str());
-    } else if (!tab.fUrl.empty() && tab.fUrl != "about:blank")
+        }
+    } else if (!tab.fUrl.empty() && tab.fUrl != "about:blank") {
+        tab.fBrowserNavigation = tab.fUrl;
         webkit_web_view_load_uri(view, tab.fUrl.c_str());
+    }
     tab.fPageCreated = NowMs();
     tabsChanged();
 }
@@ -1422,8 +1538,144 @@ void Browser::showLoadError(Tab& tab, const char* uri, GError* error)
     if (failure == summit::LoadFailure::None)
         return;
     auto text = summit::DescribeLoadFailure(failure, uri, error->message);
+    // HTTPS-Only's https address failed (not its certificate: that is the
+    // certificate warning): the HTTPS-Only page.
+    if (uri && !tab.fHttpsOnlyURL.empty() && tab.fHttpsOnlyURL == uri) {
+        tab.fHttpsOnlyURL.clear();
+        failure = summit::LoadFailure::HttpsOnly;
+        text = summit::DescribeLoadFailure(failure, uri, "");
+    }
+    if (failure == summit::LoadFailure::HttpsOnly && uri) {
+        // HTTPS-Only (#343): the page offers the http address, which then
+        // loads on the site until Summit quits (as air/OS's Continue).
+        std::string http = uri;
+        if (!g_ascii_strncasecmp(http.c_str(), "https://", 8))
+            http = "http://" + http.substr(8);
+        showWarningPage(tab, http, text.title, { text.explanation }, "http", "Continue to the http Page");
+        return;
+    }
     std::string html = ErrorPageHtml(text.title, text.explanation);
     webkit_web_view_load_alternate_html(tab.fView, html.c_str(), uri, uri);
+}
+
+void Browser::showWarningPage(Tab& tab, const std::string& url, const std::string& title, const std::vector<std::string>& paragraphs,
+    const std::string& continueAction, const std::string& continueLabel)
+{
+    if (!tab.fView)
+        return;
+    // A token no page knows: the page's links act only in this tab, for this page.
+    std::random_device random;
+    char token[33];
+    snprintf(token, sizeof(token), "%08x%08x%08x%08x", random(), random(), random(), random());
+    tab.fSafetyURL = url;
+    tab.fSafetyToken = token;
+    tab.fWarningCertificate = nullptr;
+    tab.fWarningHost.clear();
+    std::string html = WarningPageHtml(title, paragraphs, url, tab.fSafetyToken, continueAction, continueLabel);
+    webkit_web_view_load_alternate_html(tab.fView, html.c_str(), url.c_str(), nullptr);
+}
+
+std::string Browser::webSite(const std::string& url)
+{
+    return WebHost(url).empty() ? std::string() : summit::CrossSiteCookieSite(url);
+}
+
+void Browser::noteUserGesture(WPEView* view)
+{
+    ++fGestures;
+    for (auto& window : fWindows) {
+        for (auto& tab : window->tabs()) {
+            if (tab->fView && !tab->fPrivate && webkit_web_view_get_wpe_view(tab->fView) == view) {
+                fProtections->interacted(tab->fUrl);
+                return;
+            }
+        }
+    }
+}
+
+void Browser::forgetSiteData(const std::string& site)
+{
+    if (!site.empty())
+        clearWebsiteData(WEBKIT_WEBSITE_DATA_ALL, { }, { site }, nullptr);
+}
+
+bool Browser::siteScriptsOff(const std::string& url) const
+{
+    const std::string site = WebHost(url).empty() ? std::string() : summit::CrossSiteCookieSite(url);
+    return !site.empty() && fProfile.ShieldChoices(site).shields.scriptsOff;
+}
+
+bool Browser::siteHttpsOnly(const std::string& url) const
+{
+    const std::string site = WebHost(url).empty() ? std::string() : summit::CrossSiteCookieSite(url);
+    if (site.empty())
+        return false;
+    const auto shields = fProfile.ShieldChoices(site).shields;
+    return shields.httpsOnly || (fProfile.httpsOnly && !shields.httpsOnlyOff);
+}
+
+bool Browser::siteHttpContinued(const std::string& url) const
+{
+    return !WebHost(url).empty() && fHttpAllowedSites.contains(summit::CrossSiteCookieSite(url));
+}
+
+std::optional<std::string> Browser::httpsOnlyAddress(const std::string& url) const
+{
+    // HTTPS-First is the engine's (SummitWebPagePreferences: every http
+    // address is tried over https first, http when that fails). HTTPS-Only
+    // sends the page to the https address itself, which has no fallback:
+    // when it fails, the HTTPS-Only page offers the http one. Never for the
+    // local network.
+    if (g_ascii_strncasecmp(url.c_str(), "http://", 7))
+        return std::nullopt;
+    if (LocalNetworkHost(WebHost(url)) || fHttpAllowedSites.contains(summit::CrossSiteCookieSite(url)) || !siteHttpsOnly(url))
+        return std::nullopt;
+    // As the engine writes it (an empty path is "/"), so that the load's
+    // own decision and its failure are known as this one's.
+    std::string secure = "https://" + url.substr(7);
+    size_t end = secure.find_first_of("/?#", 8);
+    if (end == std::string::npos || secure[end] != '/')
+        secure.insert(end == std::string::npos ? secure.size() : end, "/");
+    return secure;
+}
+
+bool Browser::applySitePolicies(Tab& tab, WebKitPolicyDecision* decision, const char* url, const char* method)
+{
+    if (!tab.fView)
+        return false;
+    const bool web = !WebHost(url).empty();
+    if (tab.fHttpsOnlyURL != url)
+        tab.fHttpsOnlyURL.clear();
+    // HTTPS-Only (#343): an http address of the site goes over https (a
+    // redirect to one too); a form sent over http is not sent.
+    if (auto secure = web ? httpsOnlyAddress(url) : std::nullopt) {
+        webkit_policy_decision_ignore(decision);
+        if (method && strcmp(method, "GET")) {
+            auto text = summit::DescribeLoadFailure(summit::LoadFailure::HttpsOnly, url, "");
+            showWarningPage(tab, url, text.title, { text.explanation }, "http", "Continue to the http Page");
+            return true;
+        }
+        g_message("Summit: https-only: %s goes over https", summit::CrossSiteCookieSite(url).c_str());
+        tab.fHttpsOnlyURL = *secure;
+        tab.fFilteredNavigation = *secure;
+        webkit_web_view_load_uri(tab.fView, secure->c_str());
+        return true;
+    }
+    // Scripts: the page's settings before it loads (a page of Summit's own
+    // or an extension's keeps the settings it has).
+    WebKitSettings* current = webkit_web_view_get_settings(tab.fView);
+    if (current == fSettings || current == fScriptsOffSettings) {
+        WebKitSettings* wanted = settings(web && siteScriptsOff(url));
+        if (wanted != current)
+            webkit_web_view_set_settings(tab.fView, wanted);
+    }
+    if (!web)
+        return false;
+    // The page's website policies as Preferences say now (GPC, autoplay).
+    WebKitWebsitePolicies* policies = websitePolicies();
+    webkit_policy_decision_use_with_policies(decision, policies);
+    g_object_unref(policies);
+    return true;
 }
 
 bool Browser::stopDangerousNavigation(Tab& tab, const char* url, bool mainFrame)
@@ -1456,17 +1708,119 @@ void Browser::safetyLink(Tab& tab, const std::string& link)
         return;
     const std::string action = link.substr(prefix.size(), query - prefix.size());
     const std::string url = tab.fSafetyURL;
+    auto certificate = std::exchange(tab.fWarningCertificate, nullptr);
+    const std::string host = std::exchange(tab.fWarningHost, std::string());
     tab.fSafetyToken.clear();
     tab.fSafetyURL.clear();
-    if (action == "visit") {
+    if (action == "http") {
+        // HTTPS-Only's Continue: the site's http pages until Summit quits.
+        fHttpAllowedSites.insert(summit::CrossSiteCookieSite(url));
+        g_message("Summit: https-only: http allowed for %s until quit", summit::CrossSiteCookieSite(url).c_str());
+        tab.fBrowserNavigation = url;
+        webkit_web_view_load_uri(tab.fView, url.c_str());
+    } else if (action == "certificate" && certificate && !host.empty()) {
+        // The certificate warning's Continue (#409): a normal window's choice
+        // is kept for a week and applies to private windows too; a private
+        // window's lasts as long as its session.
+        const std::string sha256 = CertificateSha256(certificate.get());
+        if (!tab.fPrivate) {
+            gchar* subject = g_tls_certificate_get_subject_name(certificate.get());
+            fProfile.TrustCertificate({ host, sha256, subject ? subject : "", static_cast<int64_t>(time(nullptr)) });
+            g_free(subject);
+            saveSoon();
+        }
+        for (bool isPrivate : { false, true }) {
+            if (tab.fPrivate && !isPrivate)
+                continue;
+            if (auto* session = existingSession(isPrivate)) {
+                webkit_network_session_allow_tls_certificate_for_host(session, certificate.get(), host.c_str());
+                fAllowedCertificates[isPrivate].insert(host + " " + sha256);
+            }
+        }
+        g_message("Summit: certificate accepted for %s", host.c_str());
+        tab.fBrowserNavigation = url;
+        webkit_web_view_load_uri(tab.fView, url.c_str());
+    } else if (action == "visit") {
         // Allowed until Summit quits, as on air/OS.
         fSafeBrowsing->allowHost(url);
         g_message("Summit: safe browsing: visiting %s anyway", url.c_str());
+        tab.fBrowserNavigation = url;
         webkit_web_view_load_uri(tab.fView, url.c_str());
     } else if (webkit_web_view_can_go_back(tab.fView))
         webkit_web_view_go_back(tab.fView);
     else
         webkit_web_view_load_uri(tab.fView, homeUrl().c_str());
+}
+
+void Browser::certificateFailed(Tab& tab, const char* uri, GTlsCertificate* certificate, GTlsCertificateFlags errors)
+{
+    const std::string url = uri ? uri : "", host = WebHost(url);
+    const std::string sha256 = certificate ? CertificateSha256(certificate) : std::string();
+    const auto saved = trustedCertificates();
+    // A certificate trusted already (in an earlier run, or in a normal
+    // window for a private one): the engine gets it and the page loads
+    // again. Once only: given and still failing, the warning shows.
+    auto& allowed = fAllowedCertificates[tab.fPrivate];
+    const bool trusted = std::any_of(saved.begin(), saved.end(), [&](const auto& entry) { return entry.host == host && entry.sha256 == sha256; });
+    if (trusted && !sha256.empty() && !allowed.contains(host + " " + sha256) && tab.fView) {
+        webkit_network_session_allow_tls_certificate_for_host(session(tab.fPrivate), certificate, host.c_str());
+        allowed.insert(host + " " + sha256);
+        tab.fBrowserNavigation = url;
+        webkit_web_view_load_uri(tab.fView, url.c_str());
+        return;
+    }
+    auto text = summit::DescribeLoadFailure(summit::LoadFailure::Secure, url, "");
+    if (!certificate || host.empty() || sha256.empty()) {
+        std::string html = ErrorPageHtml(text.title, text.explanation);
+        if (tab.fView)
+            webkit_web_view_load_alternate_html(tab.fView, html.c_str(), uri, uri);
+        return;
+    }
+    // As air/OS's certificate alert (BrowserWindow.cpp): a host the person
+    // accepted another certificate for has changed its identity, which is
+    // more than a certificate Summit cannot check.
+    const bool changed = std::any_of(saved.begin(), saved.end(), [&](const auto& entry) { return entry.host == host && entry.sha256 != sha256; });
+    std::vector<std::string> paragraphs;
+    std::string title;
+    if (changed) {
+        title = "The identity of " + host + " has changed";
+        paragraphs = { "You accepted a different certificate for " + host + " before. The device may have been reset or given a new "
+                       "certificate, or someone may be impersonating it to read what you send it.",
+            "Continue only if you know why the certificate changed." };
+    } else {
+        title = "This connection is not private";
+        const std::string problem = CertificateProblem(errors);
+        paragraphs = { "Summit could not verify the certificate of " + host + (problem.empty() ? std::string(".") : ": " + problem + ".")
+                + " Someone could be impersonating " + host + " to read what you send it.",
+            "Continue only if you know this device or site, such as your own router, and trust the network you are on. Summit will "
+            "then remember this certificate for " + host + (tab.fPrivate ? " until the private windows close" : " for a week")
+                + ", and not ask again unless the certificate changes." };
+    }
+    showWarningPage(tab, url, title, paragraphs, "certificate", "Continue to " + host);
+    tab.fWarningCertificate = std::shared_ptr<GTlsCertificate>(G_TLS_CERTIFICATE(g_object_ref(certificate)), g_object_unref);
+    tab.fWarningHost = host;
+}
+
+std::vector<summit::TrustedCertificate> Browser::trustedCertificates()
+{
+    const int64_t now = time(nullptr);
+    if (std::erase_if(fProfile.trustedCertificates, [now](const auto& entry) { return summit::TrustedCertificateExpired(entry, now); }))
+        saveSoon();
+    return fProfile.trustedCertificates;
+}
+
+void Browser::removeTrustedCertificate(const std::string& host, const std::string& sha256)
+{
+    if (std::erase_if(fProfile.trustedCertificates, [&](const auto& entry) { return entry.host == host && entry.sha256 == sha256; }))
+        saveSoon();
+}
+
+void Browser::removeAllTrustedCertificates()
+{
+    if (fProfile.trustedCertificates.empty())
+        return;
+    fProfile.trustedCertificates.clear();
+    saveSoon();
 }
 
 void Browser::handlePermission(Tab& tab, WebKitPermissionRequest* request)
@@ -1661,11 +2015,10 @@ void Browser::configurePage(Tab& tab)
         Browser::shared().changed(*tab, LoadingChanged);
         return TRUE;
     }));
-    connect("load-failed-with-tls-errors", G_CALLBACK(+[](WebKitWebView* view, const char* uri, GTlsCertificate*, GTlsCertificateFlags, Tab* tab) -> gboolean {
-        auto text = summit::DescribeLoadFailure(summit::LoadFailure::Secure, uri, "");
-        std::string html = ErrorPageHtml(text.title, text.explanation);
-        webkit_web_view_load_alternate_html(view, html.c_str(), uri, uri);
+    connect("load-failed-with-tls-errors", G_CALLBACK(+[](WebKitWebView*, const char* uri, GTlsCertificate* certificate,
+                                                           GTlsCertificateFlags errors, Tab* tab) -> gboolean {
         tab->fLoading = false;
+        Browser::shared().certificateFailed(*tab, uri, certificate, errors);
         Browser::shared().changed(*tab, LoadingChanged);
         return TRUE;
     }));
@@ -1845,6 +2198,26 @@ void Browser::configurePage(Tab& tab)
             auto* frame = webkit_navigation_action_get_target_frame_info(action);
             auto type = webkit_navigation_action_get_navigation_type(action);
             const char* method = webkit_uri_request_get_http_method(request);
+            // Bounce tracking (#326): what the user acted on, and the sites
+            // a navigation went through on its way elsewhere. A redirect
+            // comes from the address the last navigation went to.
+            if (target && (!frame || webkit_frame_info_is_main_frame(frame)) && !tab->fPrivate && type != WEBKIT_NAVIGATION_TYPE_BACK_FORWARD
+                && type != WEBKIT_NAVIGATION_TYPE_RELOAD) {
+                const bool redirect = webkit_navigation_action_is_redirect(action);
+                const char* current = webkit_web_view_get_uri(view);
+                const std::string source = redirect ? tab->fLastNavigationTarget : current ? current : "";
+                if (target == tab->fFilteredNavigation)
+                    tab->fFilteredNavigation.clear();
+                else {
+                    // (Compared loosely: the engine may write the address its own way.)
+                    const bool browserInitiated = !redirect && !tab->fBrowserNavigation.empty();
+                    Browser::shared().fProtections->navigationDecided(source, target, redirect, webkit_navigation_action_is_user_gesture(action),
+                        type == WEBKIT_NAVIGATION_TYPE_FORM_SUBMITTED || type == WEBKIT_NAVIGATION_TYPE_FORM_RESUBMITTED, browserInitiated);
+                }
+                if (!redirect)
+                    tab->fBrowserNavigation.clear();
+                tab->fLastNavigationTarget = target;
+            }
             if (target && (!frame || webkit_frame_info_is_main_frame(frame)) && type != WEBKIT_NAVIGATION_TYPE_FORM_SUBMITTED
                 && type != WEBKIT_NAVIGATION_TYPE_FORM_RESUBMITTED && (!method || !strcmp(method, "GET"))) {
                 const char* current = webkit_web_view_get_uri(view);
@@ -1852,6 +2225,7 @@ void Browser::configurePage(Tab& tab)
                     if (!tab->fPrivate)
                         Browser::shared().fProtections->recordParametersStripped();
                     webkit_policy_decision_ignore(decision);
+                    tab->fFilteredNavigation = *replacement;
                     webkit_web_view_load_uri(view, replacement->c_str());
                     return TRUE;
                 }
@@ -1873,6 +2247,9 @@ void Browser::configurePage(Tab& tab)
                 webkit_policy_decision_ignore(decision);
                 return TRUE;
             }
+            // The site's scripts and HTTPS choices, for the page's own navigations.
+            if (target && (!frame || webkit_frame_info_is_main_frame(frame)))
+                return Browser::shared().applySitePolicies(*tab, decision, target, method);
         }
         return FALSE;
     }));
@@ -1965,6 +2342,9 @@ void Browser::changeShield(Tab& tab, const std::string& permission, int32_t stat
     auto choices = fProfile.ShieldChoices(site);
     if (!summit::ApplyShieldChange(choices, permission, state) || !fProfile.SetShieldChoices(site, choices))
         return;
+    // Only HTTPS chosen again takes back the HTTPS-Only page's Continue.
+    if (permission == "https-only" || permission == "forget")
+        fHttpAllowedSites.erase(site);
     fProtections->siteChanged(site);
     applyHardened();
     saveSoon();
@@ -2063,6 +2443,8 @@ void Browser::forgetSite(const std::string& site)
     };
     forget(fProfile);
     summit::Profile::ScrubBackups(fProfilePath, forget);
+    fHttpAllowedSites.erase(site);
+    fProtections->forgetBouncesSite(site);
     fProtections->forgetStatisticsSite(site);
     std::vector<uint64_t> downloads;
     for (const auto& item : fDownloads->items()) {

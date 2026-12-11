@@ -33,6 +33,10 @@ class SafeBrowsing {
 public:
     SafeBrowsing() = default;
     ~SafeBrowsing();
+    // Stops the updater and waits for it (as Summit quits: a list still being
+    // read when exit() ran crashed in OpenSSL's exit handlers). The lists
+    // loaded stay in use.
+    void stop();
 
     // Reads the settings and lists kept in directory and starts the updater
     // (its first download waits a while). Once.
