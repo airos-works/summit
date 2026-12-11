@@ -290,6 +290,21 @@ interface: with the proxy resolving names, the first run showed video
 requests and DNS prefetch lookups going around it, which led to the change
 above.
 
+The proxy-leak probes (#473, `tests/privacy-proxy/README.md`,
+`tools/privacy-proxy-probe.py`) repeat that check for every request kind:
+a fixture on another machine (origin, HTTP and SOCKS5 proxies, STUN and QUIC
+listeners) logs whether each request came through the proxy, and tcpdump on
+the browser machine shows any name lookup or connection that did not. On the
+X399, 11 December 2026 (main's engine): with a manual HTTP proxy and with
+SOCKS5 (names resolved by the proxy), in normal and private windows, and in a
+Tor window (a stand-in tor relaying to the fixture), every probe went through
+the proxy: page loads, sub-resources, fetch/XHR, beacons, WebSocket,
+EventSource, media, prefetch, service worker fetches, WebAuthn's related
+origins file, TURN over TCP; no STUN or QUIC datagram, no WebRTC candidate,
+no DNS prefetch, no HTTP/3; Summit's own requests (update check, filter and
+Safe Browsing lists, a feed, the store page) through the proxy too. Only a PAC
+proxy leaked: Summit's own requests, fixed as above.
+
 ### Linux and Android (libsoup, #484)
 
 The Linux and Android ports load through libsoup, not libcurl, so the
@@ -404,8 +419,11 @@ text (`script`); the network process (`CurlProxyAutoConfigHaiku`):
 An extension's `proxy.onRequest` answer still wins over the script for its
 requests. WebRTC relays, WebTransport, name lookups and secure DNS follow
 the script's answer for the relay's or page's host as they follow a manual
-proxy. Summit's own background requests (updates, lists) do not run the
-script: they use the environment's proxy, if any. Linux and Android: not
+proxy. Summit's own requests (updates, lists, feeds, the store) take the
+script's answer from the engine (`BWebKitContext::ProfileProxyForURL`, the
+profile session's evaluator in the application's process; until it has
+settings they wait); they went straight out before (#473, found with the
+proxy-leak probes, `tests/privacy-proxy`). Linux and Android: not
 supported (the network process there has no PAC evaluator).
 
 ### Captive portals (#343, air/OS)

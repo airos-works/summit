@@ -54,11 +54,21 @@ through the fixture's address literal: favicon, feed link, `dns-prefetch`,
 requests), `fetch`, XHR, `sendBeacon`, WebSocket, EventSource, WebTransport
 (QUIC port), WebRTC (STUN over UDP, TURN over TCP; the candidates are reported),
 and an HTTP/3 offer (`Alt-Svc` on every response). The secure page
-(`https://s.probe.test`) adds a service worker's fetch and a WebAuthn request
+(`https://s.probe.test`) adds WebTransport (secure contexts only), a service worker's fetch and a WebAuthn request
 whose RP ID needs the related-origins file of another host. `--own` asks for the
 update check, a filter-list update, a feed followed and refreshed, and the Chrome
 Web Store page (its card). In a Tor window every request must reach the fixture's
-SOCKS port with an isolation user name (the top-level site).
+SOCKS port with an isolation user name (the top-level site); Tor windows load
+https only, except onion services, so there the page and its resources come
+from a well-formed v3 onion name that the fixture answers.
+
+Results on the X399 (11 December 2026, main's engine): no leak with a manual
+HTTP proxy or SOCKS5 (proxy resolves names) in normal and private windows, nor
+in a Tor window; with a PAC proxy, Summit's own requests went straight out
+(fixed: they take the engine's PAC answer). Not exercised: `ping` (hyperlink
+auditing sent none), `preconnect` and DNS prefetch (none made under a proxy),
+SOCKS5 with local name
+lookups (`socks-local`, names are looked up on purpose there).
 
 ## The clearing pages
 

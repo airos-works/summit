@@ -438,3 +438,18 @@ calls it yet; a lab or a future VM job can. Host test:
 `tests/PrivacyTestTests.cpp` (a protected and an unprotected browser's
 requests).
 
+What the page cannot test runs as a lab kit (`tests/privacy-proxy/README.md`,
+#473): `tools/privacy-proxy-probe.py` drives Summit over MCP through probe
+pages served behind a recording proxy on another machine (normal, private and
+Tor windows, Summit's own requests) and lists every request that went around
+the proxy; `tools/privacy-session-probe.py` stores an identifier in every store
+(cookies, storage, IndexedDB, CacheStorage, service worker, HTTP cache, ETag,
+favicon) and checks that Clear History with site data and cache (the MCP tool
+`clear_data`, as Preferences › History and Data) and a new private session
+leave none, and that canvas and audio fingerprints are the same within one run
+of Summit and different after a restart. They stay outside the browser because
+telling a proxied request from a direct one needs a second machine and the
+browser machine's own packet capture. On the X399 (11 December 2026) every
+store was gone after clearing and in the next private session, and the
+fingerprints changed after a restart.
+

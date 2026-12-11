@@ -1,6 +1,9 @@
 #include "AppNetwork.h"
 #include <curl/curl.h>
 #include <OS.h>
+#if SUMMIT_MODERN_WEBKIT
+#include <WebKit/WebKitContext.h>
+#endif
 #include <atomic>
 #include <cstdlib>
 #include <cstring>
@@ -30,7 +33,18 @@ void Apply(void* handle, const char* url)
     // 1.2 at least.
     curl_easy_setopt(curl, CURLOPT_USERAGENT, network::kBackgroundUserAgent);
     curl_easy_setopt(curl, CURLOPT_SSLVERSION, static_cast<long>(CURL_SSLVERSION_TLSv1_2));
-    const auto chosen = network::ProxyFor(proxy, url ? url : "");
+    auto chosen = network::ProxyFor(proxy, url ? url : "");
+#if SUMMIT_MODERN_WEBKIT
+    // A proxy auto-configuration script (the user's or an extension's) is
+    // the engine's to run: its answer for this address, as the pages get it
+    // (#473: these requests went around it, straight out). Until the engine
+    // has the settings, nothing leaves (the caller tries again later).
+    if (proxy.mode == "pac") {
+        std::string answer;
+        if (BWebKitContext::ProfileProxyForURL(url ? url : "", answer)) chosen = answer;
+        else curl_easy_setopt(curl, CURLOPT_PROTOCOLS_STR, "dict");
+    }
+#endif
     if (chosen) {
         curl_easy_setopt(curl, CURLOPT_PROXY, chosen->c_str());
         // Not through the proxy is not at all: nothing goes around it.

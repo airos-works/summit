@@ -357,6 +357,15 @@ window.probeDone = (async () => {
     await reg.unregister();
     return answer;
   });
+  await step('webtransport', async () => {
+    if (!window.WebTransport) return 'no WebTransport';
+    const out = [];
+    for (const u of [%(quic)s, %(quicip)s]) {
+      try { const t = new WebTransport(u); await Promise.race([t.ready, pause(4000).then(() => { throw new Error('timeout'); })]); out.push('ready'); t.close(); }
+      catch (e) { out.push(String(e)); }
+    }
+    return out;
+  });
   await step('webauthn', async () => {
     if (!window.PublicKeyCredential) return 'no WebAuthn';
     const ac = new AbortController();
@@ -370,7 +379,9 @@ window.probeDone = (async () => {
   document.title = 'secure probe %(run)s done';
   return results;
 })();
-</script>''' % {'run': run, 'runjson': json.dumps(run), 'domain': DOMAIN}
+</script>''' % {'run': run, 'runjson': json.dumps(run), 'domain': DOMAIN,
+                'quic': json.dumps('https://wt.%s:%d/r/%s/wt' % (DOMAIN, OPTIONS.port + 4, run)),
+                'quicip': json.dumps('https://%s:%d/r/%s/wt-ip' % (OPTIONS.address, OPTIONS.port + 4, run))}
 
 
 SW = '''self.addEventListener('install', e => self.skipWaiting());
