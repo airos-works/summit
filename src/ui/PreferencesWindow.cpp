@@ -24,6 +24,7 @@
 #include "NetworkPreferences.h"
 #include "ScrollingPanel.h"
 #include "core/Address.h"
+#include "core/OwnConnections.h"
 #include "core/Profile.h"
 #include "core/UserAgent.h"
 #if SUMMIT_MODERN_WEBKIT
@@ -537,6 +538,31 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
         fExtensionControls->SetFontAndColor(be_bold_font, B_FONT_ALL, &warning);
     }
     fExtensionControls->Hide();
+    // The requests Summit makes by itself (#417), as the website's privacy
+    // page lists them: where each goes, how often, what turns it off.
+    auto* ownConnections = new BTextView("own-connections");
+    ownConnections->MakeEditable(false);
+    ownConnections->SetStylable(true);
+    ownConnections->SetViewUIColor(B_PANEL_BACKGROUND_COLOR);
+    ownConnections->SetLowUIColor(B_PANEL_BACKGROUND_COLOR);
+    {
+        std::string text;
+        std::vector<std::pair<int32, int32>> names;
+        for (const auto& connection : kOwnConnections) {
+            if (!text.empty()) text += "\n";
+            names.emplace_back(static_cast<int32>(text.size()), static_cast<int32>(text.size() + std::strlen(connection.name)));
+            text += std::string(connection.name) + "\n    To: " + connection.destination + "\n    When: " + connection.when
+                + "\n    Turned off by: " + connection.control + "\n";
+        }
+        ownConnections->SetText(text.c_str());
+        const rgb_color color = ui_color(B_PANEL_TEXT_COLOR);
+        ownConnections->SetFontAndColor(0, ownConnections->TextLength(), be_plain_font, B_FONT_ALL, &color);
+        // Offsets are in bytes, as BTextView counts them.
+        for (const auto& [start, end] : names) ownConnections->SetFontAndColor(start, end, be_bold_font, B_FONT_ALL, &color);
+    }
+    auto* ownConnectionsHint = new BStringView("own-connections-hint", "Requests Summit makes by itself, not for a page "
+        "you opened. None carries an install id or usage data; all use a generic user agent and your proxy.");
+    ownConnectionsHint->SetHighUIColor(B_PANEL_TEXT_COLOR, B_DARKEN_2_TINT);
     auto* privacy = new BGroupView("Privacy", B_VERTICAL, 8);
     BLayoutBuilder::Group<>(privacy).SetInsets(18)
         // The built-in ad and tracker blocker (#318).
@@ -595,6 +621,12 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
                 .Add(fCookieSiteRemove)
             .End()
             .Add(sitesHint)
+        .End()
+        .AddStrut(6)
+        .Add(SectionTitle("own-connections-title", "Summit's own connections"))
+        .AddGroup(B_VERTICAL, 6).SetInsets(12, 0, 0, 0)
+            .Add(ownConnectionsHint)
+            .Add(ownConnections)
         .End()
         .AddGlue();
     AddSection("privacy", privacy);

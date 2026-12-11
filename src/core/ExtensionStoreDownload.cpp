@@ -51,7 +51,11 @@ void Get(const std::string& url, Transfer& transfer)
     auto* handle = curl.get();
     curl_easy_setopt(handle, CURLOPT_URL, url.c_str());
     summit::network::ApplyToCurl(handle, url);
-    curl_easy_setopt(handle, CURLOPT_USERAGENT, "Summit extension installer");
+    // Store downloads and update checks are Summit's own requests (#417):
+    // the same generic user agent and TLS 1.2 at least, on every port (the
+    // hook above sets them on air/OS only).
+    curl_easy_setopt(handle, CURLOPT_USERAGENT, summit::network::kBackgroundUserAgent);
+    curl_easy_setopt(handle, CURLOPT_SSLVERSION, static_cast<long>(CURL_SSLVERSION_TLSv1_2));
     curl_easy_setopt(handle, CURLOPT_FOLLOWLOCATION, 1L);
     curl_easy_setopt(handle, CURLOPT_MAXREDIRS, 8L);
     curl_easy_setopt(handle, CURLOPT_PROTOCOLS_STR, "https");

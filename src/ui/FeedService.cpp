@@ -71,8 +71,9 @@ Response Get(const std::string& url, const std::string& etag, const std::string&
     if (!curl) { response.error = "Could not start the request."; return response; }
     auto* handle = curl.get();
     curl_easy_setopt(handle, CURLOPT_URL, url.c_str());
+    // Also the generic user agent of Summit's own requests (#417): a feed's
+    // server learns nothing of Summit from it.
     network::ApplyToCurl(handle, url);
-    curl_easy_setopt(handle, CURLOPT_USERAGENT, "Mozilla/5.0 (compatible; Summit feed reader)");
     curl_easy_setopt(handle, CURLOPT_PROTOCOLS_STR, "http,https");
     curl_easy_setopt(handle, CURLOPT_REDIR_PROTOCOLS_STR, "http,https");
     curl_easy_setopt(handle, CURLOPT_FOLLOWLOCATION, 1L);

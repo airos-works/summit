@@ -432,7 +432,6 @@ void BrowsingPreferences::MessageReceived(BMessage* message)
                 curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
                 network::ApplyToCurl(curl, url);
                 curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
-                curl_easy_setopt(curl, CURLOPT_USERAGENT, "Summit");
                 curl_easy_setopt(curl, CURLOPT_PROTOCOLS_STR, "https");
                 curl_easy_setopt(curl, CURLOPT_TIMEOUT, 30L);
                 curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
