@@ -3,8 +3,8 @@
 
 python3 server.py PORT, then open http://127.0.0.1:PORT/ . The page shows the
 Accept-Language of its own request and of a fetch() and an image, beside
-navigator.language(s) and Intl's default locale; /result.json has the same as
-JSON once the page has loaded (window.languageResult in the page).
+navigator.language(s) and Intl's default locale, as JSON in window.languageResult
+once the page has loaded (read it with the MCP server's evaluate tool).
 """
 import json
 import sys
