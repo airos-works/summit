@@ -35,6 +35,8 @@
 extern "C" void webkit_summit_hardened_set_site_policy(WebKitNetworkSession*, const char* site, gint32 value);
 // A session's network settings, its secure DNS (#484, NetworkProcess/soup/SummitSecureDNSSoup.cpp).
 extern "C" void webkit_summit_network_session_set_network_settings(WebKitNetworkSession*, const char* settingsJSON);
+// The sites whose third parties keep their cookies (#483, UIProcess/API/glib/WebKitNetworkSession.cpp).
+extern "C" void webkit_summit_network_session_set_cross_site_cookie_sites(WebKitNetworkSession*, const char* const* sites);
 
 namespace summit::desktop {
 
@@ -737,6 +739,7 @@ WebKitNetworkSession* Browser::session(bool isPrivate)
         webkit_cookie_manager_set_persistent_storage(webkit_network_session_get_cookie_manager(fSession),
             cookies.c_str(), WEBKIT_COOKIE_PERSISTENT_STORAGE_SQLITE);
         applyCommon(fSession);
+        applyCrossSiteCookies();
     }
     return fSession;
 }
@@ -1049,6 +1052,30 @@ void Browser::giveHardened(WebKitNetworkSession* session)
             fHardenedSites.insert(site);
         }
     }
+}
+
+void Browser::applyCrossSiteCookies()
+{
+    // The shield's "Cross-site cookies: Allow" (#483, air/OS's
+    // "cross-site-cookies" policy): under "Prevent cross-site tracking", the
+    // third parties these sites' pages embed keep their cookies. Shields down
+    // allow them too (ShieldSitePolicies). The normal session's only: private
+    // windows do not take the normal windows' turned-down protections (as
+    // air/OS, #463).
+    if (!fSession)
+        return;
+    std::vector<std::string> sites;
+    for (const auto& site : fProfile.ShieldSites()) {
+        for (const auto& [policy, value] : summit::ShieldSitePolicies(fProfile.ShieldChoices(site))) {
+            if (policy == "cross-site-cookies" && value > 0)
+                sites.push_back(site);
+        }
+    }
+    std::vector<const char*> list;
+    for (const auto& site : sites)
+        list.push_back(site.c_str());
+    list.push_back(nullptr);
+    webkit_summit_network_session_set_cross_site_cookie_sites(fSession, list.data());
 }
 
 std::vector<std::string> Browser::systemNameServers()
@@ -2379,6 +2406,7 @@ void Browser::changeShield(Tab& tab, const std::string& permission, int32_t stat
         fHttpAllowedSites.erase(site);
     fProtections->siteChanged(site);
     applyHardened();
+    applyCrossSiteCookies();
     saveSoon();
     // Its pages load again with the change (the blocker's lists, hardened
     // mode and fingerprinting are decided as a page loads).
@@ -2489,6 +2517,7 @@ void Browser::forgetSite(const std::string& site)
     fDownloadSites.erase(site);
     fProtections->siteChanged(site);
     applyHardened();
+    applyCrossSiteCookies();
     saveProfile();
 }
 

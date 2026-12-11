@@ -579,6 +579,9 @@ private:
     // sessions again after a change (sites no longer chosen are forgotten).
     void giveHardened(WebKitNetworkSession*);
     void applyHardened();
+    // The sites where the shield allows cross-site cookies (#483), given to
+    // the normal session again after each change.
+    void applyCrossSiteCookies();
     // Secure DNS and the rest of the session's network settings (#484).
     void applyNetworkSettings(WebKitNetworkSession*);
     bool fWatchingNetwork = false;

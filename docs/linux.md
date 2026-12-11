@@ -205,9 +205,10 @@ certificate exceptions and bounce tracking protection.
 - **The shield** (a button left of the bookmark star, with the count of
   trackers and ads stopped on the page) opens a panel for the page's site, as
   air/OS's: shields for this site (off: nothing blocked or changed there), the
-  blocker's level, fingerprinting protection, hiding cookie notices, removing
-  tracking parameters, Block scripts, Only HTTPS (with what the page's
-  connection is under it), hardened mode, "Stay signed in" (the site keeps its
+  blocker's level, cross-site cookies (Block or Allow), fingerprinting
+  protection, hiding cookie notices, removing tracking parameters, Block
+  scripts, Only HTTPS (with what the page's connection is under it), hardened
+  mode, "Stay signed in" (the site keeps its
   cookies when Summit clears data as it quits) and **Forget This Site**
   (its cookies, storage and cache, history, downloads list entries and every
   choice the profile keeps for it; saved passwords stay). Changes are saved in
@@ -218,11 +219,16 @@ certificate exceptions and bounce tracking protection.
   to the site is decided (`Browser::applySitePolicies`): the page's own
   scripts do not run and its `<noscript>` content shows, while Summit's script
   worlds and extensions' content scripts still run (as Safari's
-  `allowsContentJavaScript` on air/OS). Not on Linux yet: the per-site
-  cross-site cookie exception. The WPE engine has no way to exempt a site
-  from third-party cookie blocking. It needs an engine export that gives the
-  network session the sites (air/OS uses
-  `WebsiteDataStore::setPersistedSiteURLs`).
+  `allowsContentJavaScript` on air/OS). **Cross-site cookies: Allow** (and
+  shields down) exempts the site from "Prevent cross-site tracking"'s
+  third-party cookie blocking: what its pages embed keeps its cookies, in
+  requests and `document.cookie`, and `requestStorageAccess()` resolves at
+  once. Other sites still block them. The normal session gets the sites from
+  the profile (`crossSiteCookieSites`, `Browser::applyCrossSiteCookies`)
+  through the engine's `webkit_summit_network_session_set_cross_site_cookie_sites`,
+  which makes them the data store's persisted sites as air/OS does
+  (`WebsiteDataStore::setPersistedSiteURLs`); private windows do not take
+  them (#463). Forget This Site removes the exception.
 - **HTTPS-First** (#160) is the engine's, always on as on air/OS
   (`SummitWebPagePreferences`; `SUMMIT_HTTPS_FIRST=0` turns it off). http
   addresses are tried over HTTPS first and loaded over http when that fails.

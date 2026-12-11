@@ -1,11 +1,10 @@
 // Summit for GNOME: the shield of a browser window (#319, #483), a header
 // bar button with what the protections did on the page, and a popover with
 // the site's own choices, as air/OS's shield panel (src/ui/ShieldPanel.cpp)
-// has them where the Linux engine applies them: the blocker's level,
-// fingerprinting protection, cookie notices, tracking parameters, scripts,
-// Only HTTPS, hardened mode, staying signed in when Summit clears data on
-// quit, and Forget This Site. (Not cross-site cookies: the WPE engine has
-// no per-site exception to third-party cookie blocking.)
+// has them: the blocker's level, cross-site cookies, fingerprinting
+// protection, cookie notices, tracking parameters, scripts, Only HTTPS,
+// hardened mode, staying signed in when Summit clears data on quit, and
+// Forget This Site.
 #include "BrowserWindow.h"
 
 #include <algorithm>
@@ -205,6 +204,24 @@ GtkWidget* BrowserWindow::buildShieldPanel()
         static const int32_t states[] = { -1, 1, 2, 0 };
         reinterpret_cast<void (*)(GObject*, const char*, int32_t)>(data)(G_OBJECT(row), "content-blocker",
             states[std::min<guint>(adw_combo_row_get_selected(row), 3)]);
+    })), reinterpret_cast<gpointer>(+change));
+
+    // Cross-site cookies (#483): Allow lets what the site's pages embed keep
+    // its cookies under "Prevent cross-site tracking" (shields down do too).
+    auto* cookies = adw_combo_row_new();
+    adw_preferences_row_set_title(ADW_PREFERENCES_ROW(cookies), "Cross-site cookies");
+    adw_action_row_set_subtitle(ADW_ACTION_ROW(cookies), profile.preventCrossSiteTracking
+        ? "Allow: what its pages embed keeps its cookies (some sign-ins need it)."
+        : "Allowed everywhere: Prevent cross-site tracking is off in Preferences.");
+    const char* cookieChoices[] = { "Block", "Allow", nullptr };
+    auto* cookieModel = gtk_string_list_new(cookieChoices);
+    adw_combo_row_set_model(ADW_COMBO_ROW(cookies), G_LIST_MODEL(cookieModel));
+    g_object_unref(cookieModel);
+    adw_combo_row_set_selected(ADW_COMBO_ROW(cookies), choices.crossSiteCookies ? 1 : 0);
+    add(cookies, true);
+    g_signal_connect(cookies, "notify::selected", G_CALLBACK((+[](AdwComboRow* row, GParamSpec*, gpointer data) {
+        reinterpret_cast<void (*)(GObject*, const char*, int32_t)>(data)(G_OBJECT(row), "cross-site-cookies",
+            adw_combo_row_get_selected(row) == 1 ? 1 : -1);
     })), reinterpret_cast<gpointer>(+change));
 
     struct Toggle {

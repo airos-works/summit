@@ -1,11 +1,10 @@
 // Summit for KDE: the shield of a browser window (#319, #483), a toolbar
 // button with what the protections did on the page, and a panel under it with
 // the site's own choices, as air/OS's shield panel (src/ui/ShieldPanel.cpp)
-// has them where the Linux engine applies them: the blocker's level,
-// fingerprinting protection, cookie notices, tracking parameters, scripts,
-// Only HTTPS, hardened mode, staying signed in when Summit clears data on
-// quit, and Forget This Site. (Not cross-site cookies: the WPE engine has
-// no per-site exception to third-party cookie blocking.)
+// has them: the blocker's level, cross-site cookies, fingerprinting
+// protection, cookie notices, tracking parameters, scripts, Only HTTPS,
+// hardened mode, staying signed in when Summit clears data on quit, and
+// Forget This Site.
 #include "BrowserWindow.h"
 
 #include <QCheckBox>
@@ -171,6 +170,26 @@ void BrowserWindow::showShieldPanel()
     dependent.push_back(blockingRow);
     connect(blocking, &QComboBox::currentIndexChanged, panel, [blocking, change](int) {
         change("content-blocker", blocking->currentData().toInt());
+    });
+
+    // Cross-site cookies (#483): Allow lets what the site's pages embed keep
+    // its cookies under "Prevent cross-site tracking" (shields down do too).
+    auto* cookiesRow = new QWidget(panel);
+    auto* cookiesLayout = new QHBoxLayout(cookiesRow);
+    cookiesLayout->setContentsMargins(0, 0, 0, 0);
+    cookiesLayout->addWidget(new QLabel(QStringLiteral("Cross-site cookies:"), cookiesRow));
+    auto* cookies = new QComboBox(cookiesRow);
+    cookies->addItem(QStringLiteral("Block"), -1);
+    cookies->addItem(QStringLiteral("Allow"), 1);
+    cookies->setCurrentIndex(choices.crossSiteCookies ? 1 : 0);
+    cookies->setToolTip(profile.preventCrossSiteTracking
+        ? QStringLiteral("Allow: what its pages embed keeps its cookies (some sign-ins need it).")
+        : QStringLiteral("Allowed everywhere: Prevent cross-site tracking is off in Preferences."));
+    cookiesLayout->addWidget(cookies, 1);
+    layout->addWidget(cookiesRow);
+    dependent.push_back(cookiesRow);
+    connect(cookies, &QComboBox::currentIndexChanged, panel, [cookies, change](int) {
+        change("cross-site-cookies", cookies->currentData().toInt());
     });
 
     struct Toggle {
