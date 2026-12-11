@@ -151,9 +151,15 @@ jobs:
         with:
           name: summit-android-apks
           path: ${{ runner.temp }}/apk
+      # Only a build of both ABIs is published (the universal APK needs both): a
+      # workflow_dispatch of one ABI is a build check, and skips publishing and
+      # the website step instead of failing them.
       - name: Publish release and README links
         id: publish
-        if: github.ref == 'refs/heads/main'
+        if: >-
+          github.ref == 'refs/heads/main' &&
+          (github.event_name != 'workflow_dispatch' ||
+           (contains(inputs.abis, 'arm64') && contains(inputs.abis, 'x86_64')))
         env:
           GH_TOKEN: ${{ github.token }}
         run: tools/android/ci-publish.sh "$RUNNER_TEMP/apk"
