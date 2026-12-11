@@ -136199,15 +136199,15 @@ index 2298441e08d42b731e79f7bc88a88fd23fd4913f..148bdfaf83a6a4f360804ad370977a34
      case WebCore::CaptureDevice::DeviceType::Speaker:
      case WebCore::CaptureDevice::DeviceType::Unknown:
 diff --git a/Source/WebKit/NetworkProcess/Classifier/ResourceLoadStatisticsStore.cpp b/Source/WebKit/NetworkProcess/Classifier/ResourceLoadStatisticsStore.cpp
-index 74bfe941d6c3a72f62f02137bcc83b2e265e435c..c9c7ee7b1a604109a035187b128d08c980cc0fae 100644
+index 74bfe941d6c3a72f62f02137bcc83b2e265e435c..f8e847e930c0d08299979835ac3beda2b1613490 100644
 --- a/Source/WebKit/NetworkProcess/Classifier/ResourceLoadStatisticsStore.cpp
 +++ b/Source/WebKit/NetworkProcess/Classifier/ResourceLoadStatisticsStore.cpp
 @@ -66,6 +66,11 @@
  namespace WebKit {
  using namespace WebCore;
  
-+#if PLATFORM(HAIKU)
-+// NetworkStorageSession.cpp (Summit #141).
++#if USE(SUMMIT)
++// NetworkStorageSession.cpp (Summit #141, #483).
 +bool hasCrossSiteCookieExceptionHaiku(PAL::SessionID, const RegistrableDomain& topFrameDomain);
 +#endif
 +
@@ -136231,7 +136231,7 @@ index 74bfe941d6c3a72f62f02137bcc83b2e265e435c..c9c7ee7b1a604109a035187b128d08c9
  
  bool ResourceLoadStatisticsStore::areAllUnpartitionedThirdPartyCookiesBlockedUnder(const TopFrameDomain& topFrameDomain)
  {
-+#if PLATFORM(HAIKU)
++#if USE(SUMMIT)
 +    // A site where the user allows cross-site cookies: its third parties
 +    // have their cookies without asking (requestStorageAccess() resolves,
 +    // hasStorageAccess() is true).
@@ -139635,7 +139635,7 @@ index 0000000000000000000000000000000000000000..946467899244c474c799b24fb0d97651
 +
 +#endif
 diff --git a/Source/WebKit/NetworkProcess/NetworkSession.cpp b/Source/WebKit/NetworkProcess/NetworkSession.cpp
-index bf336b121b266a9b69619c8f6b25352616d84c48..18818db27012b1728b3ef91a220d73a038edcc08 100644
+index bf336b121b266a9b69619c8f6b25352616d84c48..f4d412302f588726abcb7d2efe07839496a3034f 100644
 --- a/Source/WebKit/NetworkProcess/NetworkSession.cpp
 +++ b/Source/WebKit/NetworkProcess/NetworkSession.cpp
 @@ -86,6 +86,10 @@
@@ -139653,44 +139653,48 @@ index bf336b121b266a9b69619c8f6b25352616d84c48..18818db27012b1728b3ef91a220d73a0
  namespace WebKit {
  using namespace WebCore;
  
-+#if PLATFORM(HAIKU)
++#if USE(SUMMIT)
 +// NetworkStorageSession.cpp: the sites whose pages may give cross-site
-+// cookies to the third parties they embed (Summit #141).
++// cookies to the third parties they embed (Summit #141, #483).
 +void setCrossSiteCookieExceptionsHaiku(PAL::SessionID, const HashSet<RegistrableDomain>&);
 +#endif
 +
  constexpr Seconds cachedNetworkResourceLoaderLifetime { 30_s };
  
  class ImageDecoderLoad final : public RefCounted<ImageDecoderLoad>, public NetworkLoadClient {
-@@ -304,6 +314,12 @@ NetworkSession::NetworkSession(const NetworkSessionCreationParameters& parameter
+@@ -304,6 +314,14 @@ NetworkSession::NetworkSession(const NetworkSessionCreationParameters& parameter
  
      m_isStaleWhileRevalidateEnabled = parameters.staleWhileRevalidateEnabled;
  
-+#if PLATFORM(HAIKU)
++#if USE(SUMMIT)
 +    // The host's persisted sites are its cross-site cookie exceptions.
 +    setCrossSiteCookieExceptionsHaiku(m_sessionID, m_persistedDomains);
++#endif
++#if PLATFORM(HAIKU)
 +    // Web Push: the session's subscriptions, kept with its service workers.
 +    WebPushServiceHaiku::sessionCreated(NetworkProcess::singleton(), m_sessionID, parameters.serviceWorkerRegistrationDirectory);
 +#endif
      setTrackingPreventionEnabled(parameters.resourceLoadStatisticsParameters.enabled);
      setExemptAllowlistedCookiesFromITP(parameters.resourceLoadStatisticsParameters.exemptAllowlistedCookiesFromITP);
  
-@@ -329,6 +345,10 @@ NetworkSession::NetworkSession(const NetworkSessionCreationParameters& parameter
+@@ -329,6 +347,12 @@ NetworkSession::NetworkSession(const NetworkSessionCreationParameters& parameter
  NetworkSession::~NetworkSession()
  {
      destroyResourceLoadStatistics([] { });
-+#if PLATFORM(HAIKU)
++#if USE(SUMMIT)
 +    setCrossSiteCookieExceptionsHaiku(m_sessionID, { });
++#endif
++#if PLATFORM(HAIKU)
 +    WebPushServiceHaiku::sessionDestroyed(m_sessionID);
 +#endif
      for (auto& loader : std::exchange(m_keptAliveLoads, { }))
          loader->abort();
  }
-@@ -1204,6 +1224,9 @@ void NetworkSession::setInspectionForServiceWorkersAllowed(bool inspectable)
+@@ -1204,6 +1228,9 @@ void NetworkSession::setInspectionForServiceWorkersAllowed(bool inspectable)
  void NetworkSession::setPersistedDomains(HashSet<WebCore::RegistrableDomain>&& domains)
  {
      m_persistedDomains = WTF::move(domains);
-+#if PLATFORM(HAIKU)
++#if USE(SUMMIT)
 +    setCrossSiteCookieExceptionsHaiku(m_sessionID, m_persistedDomains);
 +#endif
  
@@ -161880,14 +161884,14 @@ index 386de2bfc8ddd219d500cc1084f0d52862556dcb..6f0dae94464c0ccae22015255a5fc300
      NativeWebWheelEvent(WebWheelEventInit&&, const MSG&);
  
 diff --git a/Source/WebKit/Shared/NetworkStorageSession.cpp b/Source/WebKit/Shared/NetworkStorageSession.cpp
-index 76fb8b2b872a6b1ae99199d6770f0012d1e7d50c..0dbbbfe538756f7f228d82a0ae4a6e4bf0e6e07b 100644
+index 76fb8b2b872a6b1ae99199d6770f0012d1e7d50c..b3cbff512d7d0e889fcbde65e8021de366b120b2 100644
 --- a/Source/WebKit/Shared/NetworkStorageSession.cpp
 +++ b/Source/WebKit/Shared/NetworkStorageSession.cpp
-@@ -41,18 +41,63 @@
+@@ -41,18 +41,64 @@
  #include <wtf/RuntimeApplicationChecks.h>
  #include <wtf/TZoneMallocInlines.h>
  
-+#if PLATFORM(HAIKU)
++#if USE(SUMMIT)
 +#include <wtf/Lock.h>
 +#include <wtf/NeverDestroyed.h>
 +#endif
@@ -161898,13 +161902,14 @@ index 76fb8b2b872a6b1ae99199d6770f0012d1e7d50c..0dbbbfe538756f7f228d82a0ae4a6e4b
  WTF_MAKE_TZONE_ALLOCATED_IMPL(NetworkStorageSession);
  
 -#if !PLATFORM(COCOA) && !USE(SOUP)
-+#if PLATFORM(HAIKU)
-+// Sites where the user allows cross-site cookies (Summit #141): third parties
-+// embedded in their pages keep their cookies, as if tracking prevention were
-+// off there. They are the data store's persisted sites
-+// (WebsiteDataStore::setPersistedSiteURLs, which also keeps their data from
-+// tracking prevention's website data removal), given per session by
-+// NetworkSession. Read on the network process's main thread and on the
++#if USE(SUMMIT)
++// Sites where the user allows cross-site cookies (Summit #141, #483 on
++// Linux): third parties embedded in their pages keep their cookies, as if
++// tracking prevention were off there. They are the data store's persisted
++// sites (WebsiteDataStore::setPersistedSiteURLs, which also keeps their data
++// from tracking prevention's website data removal; on WPE through
++// webkit_summit_network_session_set_cross_site_cookie_sites), given per
++// session by NetworkSession. Read on the network process's main thread and on the
 +// statistics queue (ResourceLoadStatisticsStore), hence the lock.
 +static Lock crossSiteCookieExceptionsLock;
 +
@@ -161949,11 +161954,11 @@ index 76fb8b2b872a6b1ae99199d6770f0012d1e7d50c..0dbbbfe538756f7f228d82a0ae4a6e4b
  
  #if !USE(SOUP)
  void NetworkStorageSession::setTrackingPreventionEnabled(bool enabled)
-@@ -157,6 +202,11 @@ ThirdPartyCookieBlockingDecision NetworkStorageSession::thirdPartyCookieBlocking
+@@ -157,6 +203,11 @@ ThirdPartyCookieBlockingDecision NetworkStorageSession::thirdPartyCookieBlocking
      if (hasStorageAccess(resourceDomain, firstPartyDomain, grantFrameID, webPageProxyID) && !isInitiatedByWorker)
          return ThirdPartyCookieBlockingDecision::None;
  
-+#if PLATFORM(HAIKU)
++#if USE(SUMMIT)
 +    if (hasCrossSiteCookieExceptionHaiku(sessionID(), firstPartyDomain))
 +        return ThirdPartyCookieBlockingDecision::None;
 +#endif
@@ -165799,7 +165804,7 @@ index 35975d90dc3962ed5354a1f4d8bf8f7154365313..0ae820fd9397ff47af99544d0542e4eb
      }
  
 diff --git a/Source/WebKit/UIProcess/API/glib/WebKitNetworkSession.cpp b/Source/WebKit/UIProcess/API/glib/WebKitNetworkSession.cpp
-index 1ed3c66da4f72a45fe51108b18be760afd623dd3..b943cbdbe2fe9fdae0caedbd657827c30805a2c4 100644
+index 1ed3c66da4f72a45fe51108b18be760afd623dd3..7aec464061775a580aac373b5a3e94196fe66084 100644
 --- a/Source/WebKit/UIProcess/API/glib/WebKitNetworkSession.cpp
 +++ b/Source/WebKit/UIProcess/API/glib/WebKitNetworkSession.cpp
 @@ -26,6 +26,7 @@
@@ -165810,7 +165815,20 @@ index 1ed3c66da4f72a45fe51108b18be760afd623dd3..b943cbdbe2fe9fdae0caedbd657827c3
  #include "WebKitCookieManagerPrivate.h"
  #include "WebKitDownloadPrivate.h"
  #include "WebKitInitialize.h"
-@@ -668,4 +669,42 @@ WebKitDownload* webkit_network_session_download_uri(WebKitNetworkSession* sessio
+@@ -38,9 +39,12 @@
+ #include <glib/gi18n-lib.h>
+ #include <pal/HysteresisActivity.h>
+ #include <wtf/HashSet.h>
++#include <wtf/URLHash.h>
+ #include <wtf/glib/GRefPtr.h>
++#include <wtf/glib/GSpanExtras.h>
+ #include <wtf/glib/GUniquePtr.h>
+ #include <wtf/glib/WTFGType.h>
++#include <wtf/text/MakeString.h>
+ 
+ using namespace WebKit;
+ 
+@@ -668,4 +672,70 @@ WebKitDownload* webkit_network_session_download_uri(WebKitNetworkSession* sessio
      return download.leakRef();
  }
  
@@ -165850,6 +165868,34 @@ index 1ed3c66da4f72a45fe51108b18be760afd623dd3..b943cbdbe2fe9fdae0caedbd657827c3
 +    g_return_if_fail(WEBKIT_IS_NETWORK_SESSION(session));
 +    Ref websiteDataStore = webkitWebsiteDataManagerGetDataStore(session->priv->websiteDataManager.get());
 +    NetworkProcessProxy::setNetworkSettingsSoup(websiteDataStore->sessionID(), String::fromUTF8(settingsJSON ? settingsJSON : ""));
++}
++
++// The sites where the user allows cross-site cookies (#483, the shield's
++// "Cross-site cookies: Allow", air/OS's "cross-site-cookies" policy): under
++// tracking prevention's third-party cookie blocking, the third parties their
++// pages embed keep their cookies (requests and document.cookie) and
++// requestStorageAccess() resolves at once. sites is a NULL-terminated array
++// of registrable domains or origins (NULL: none) and replaces the session's
++// list. As on air/OS (WebViewContextHaiku.cpp) they are the data store's
++// persisted sites, which tracking prevention's website data removal leaves
++// alone too (NetworkStorageSession.cpp). Network processes launched later
++// get them with the session.
++extern "C" WEBKIT_API void webkit_summit_network_session_set_cross_site_cookie_sites(WebKitNetworkSession*, const char* const* sites);
++
++void webkit_summit_network_session_set_cross_site_cookie_sites(WebKitNetworkSession* session, const char* const* sites)
++{
++    g_return_if_fail(WEBKIT_IS_NETWORK_SESSION(session));
++    HashSet<URL> urls;
++    for (const char* site : span(sites)) {
++        auto name = String::fromUTF8(site).trim(isASCIIWhitespace<char16_t>);
++        if (name.isEmpty() || name == "*"_s)
++            continue;
++        URL url { name.contains("://"_s) ? name : makeString("https://"_s, name) };
++        if (url.isValid() && url.protocolIsInHTTPFamily() && !url.host().isEmpty())
++            urls.add(WTF::move(url));
++    }
++    Ref websiteDataStore = webkitWebsiteDataManagerGetDataStore(session->priv->websiteDataManager.get());
++    websiteDataStore->setPersistedSiteURLs(WTF::move(urls));
 +}
 +#endif
  #endif // ENABLE(2022_GLIB_API)
