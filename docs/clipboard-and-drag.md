@@ -31,8 +31,8 @@ The original clipboard and file-drop support is in the engine. Page drags also
 use the browser’s bookmarks bar and tab strip, described below.
 
 - **Clipboard** (`Source/WebCore/platform/haiku/PasteboardHaiku.cpp`). The
-  pasteboard reads `be_clipboard` directly in the web process (it has a
-  BApplication). `fileContentState()` reports an image when the clipboard holds
+  pasteboard asks the UI process for the clipboard since #453 (see below); it
+  used to read `be_clipboard` in the web process. `fileContentState()` reports an image when the clipboard holds
   image data or a BBitmap archive (`image/bitmap`, `image/x-be-bitmap`), and
   `read(PasteboardFileReader&)` hands it to the page as a file: a BBitmap is
   converted to PNG with the Translation Kit. Upstream WebCore only lets Cocoa
@@ -99,6 +99,52 @@ text; `readText()` and `read()` + `getType("text/plain")` returned it without
 a prompt; after `clipboard -c` put another program's text there, `readText()`
 opened the Paste menu in the middle of the page, and Escape gave
 `NotAllowedError` with the page responsive again.
+
+## The clipboard belongs to the UI process (#453)
+
+Since 12 December 2026 a web process never opens the system clipboard. The
+web process drops the `BClipboard` its `BApplication` made
+(`WebProcessMainHaiku.cpp`), and `PasteboardHaiku.cpp` reads and writes
+through WebKit's cross-platform `WebPasteboardProxy` messages, which
+`UIProcess/haiku/WebPasteboardProxyHaiku.cpp` answers:
+`informationForItemAtIndex` lists the clipboard's fields and the types
+`navigator.clipboard` may read, `readBufferFromPasteboard` /
+`readStringFromPasteboard` / `readURLFromPasteboard` return one field, and
+`writeCustomData` replaces the clipboard with one item (an empty item clears
+it). A BBitmap archive crosses as plain RGBA pixels with a small header, which
+the receiving side checks: the web process decodes page PNGs itself and the UI
+process never decodes image data a page gave.
+
+The UI process gives a web process the clipboard's contents only:
+- for 10 seconds after the user did something in one of its pages that may
+  paste: a key press or a click sent to it (`WebView.cpp`, WebDriver input in
+  `WebAutomationSessionHaiku.cpp`), Edit › Paste, or a granted **Paste** menu
+  of the async API;
+- to a page whose settings let script paste (extension pages with
+  `clipboardRead`: popups, offscreen documents, background pages);
+- to the process that wrote what is there now.
+The list of types is always given. Pages cannot tell the difference: WebCore
+already refuses every read without a gesture or permission. The check stops a
+web process taken over by a page from reading what the user copied elsewhere
+(a password from the password manager) while the user is not acting in it, as
+Safari's pasteboard access grants do. `SUMMIT_CLIPBOARD_GATE=0` turns the
+check off; `SUMMIT_CLIPBOARD_LOG=1` logs every request and refusal on the
+browser's stderr.
+
+Checked on the X399 on 12 December 2026 with `tests/fixtures/clipboard.html`
+(gate on, `SUMMIT_CLIPBOARD_LOG=1`): a copied selection with styles, a link
+and an image pasted into StyledEdit (as text), into the page and another tab
+(HTML, `image.png`), and into the installed, older Summit (HTML); a link copied
+in that Summit pasted back with its HTML; StyledEdit's text and a
+BBitmap-only clipboard (as Screenshot leaves it, pasted as a 40x30
+`image.png`) pasted into the page; `write()` of a PNG left `image/png`, an
+`image/bitmap` archive and the custom-data field on the clipboard;
+`writeText()`/`readText()`/`read()` after a click worked, without a gesture
+both gave `NotAllowedError`; another site's text opened the Paste menu and
+choosing it gave the text; a private window copied and pasted rich text; the
+`core-mv3-clip` extension read the clipboard without a click from its page and
+its offscreen document. Every clipboard request in the log came through the
+UI process and no web process crashed (its `be_clipboard` is null).
 
 ## Native page drags (#90)
 

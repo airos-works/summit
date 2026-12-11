@@ -88,6 +88,15 @@ sandbox yet); on Linux this closes the way round bubblewrap.
   to the compositing drawing area (the one air/OS uses) was ignored instead
   of ending the sender (`DrawingAreaProxy::updateBitmapHaiku`).
 
+## Clipboard (#453)
+
+Web processes no longer open the system clipboard: the UI process reads and
+writes it for them and gives a web process the clipboard's contents only
+shortly after the user acted in one of its pages, to extension pages with
+`clipboardRead`, or back to the process that wrote them
+(`clipboard-and-drag.md`). Camera and microphone capture still run in the web
+process; the plan for moving them is on #453.
+
 ## Compiled-script cache (#461)
 
 The bytecode cache (`CachedScriptSourceProviderHaiku.cpp`) keeps each
