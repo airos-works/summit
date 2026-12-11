@@ -139871,7 +139871,7 @@ index 90452b7cd6f91948e7f52310b865e448c16bc2d9..176023630effaa8ad1a1818ca7a6b5d1
      if (metaData.headerHash != computeSHA1(headerData, salt)) {
          LOG(NetworkCacheStorage, "(NetworkProcess) header checksum mismatch");
 diff --git a/Source/WebKit/NetworkProcess/curl/NetworkDataTaskCurl.cpp b/Source/WebKit/NetworkProcess/curl/NetworkDataTaskCurl.cpp
-index 52b2e8fcbecc7505e701542515ea89c7102b989b..d3ffbfc9c6e4f5a1c2c36811e5a15a962a6f67fa 100644
+index 52b2e8fcbecc7505e701542515ea89c7102b989b..ef5b31aab645f56d76df4c4e011ad086815da7fe 100644
 --- a/Source/WebKit/NetworkProcess/curl/NetworkDataTaskCurl.cpp
 +++ b/Source/WebKit/NetworkProcess/curl/NetworkDataTaskCurl.cpp
 @@ -35,12 +35,33 @@
@@ -140140,7 +140140,7 @@ index 52b2e8fcbecc7505e701542515ea89c7102b989b..d3ffbfc9c6e4f5a1c2c36811e5a15a96
  void NetworkDataTaskCurl::curlDidReceiveResponse(CurlRequest& request, CurlResponse&& receivedResponse)
  {
      Ref protectedThis { *this };
-@@ -162,17 +342,42 @@ void NetworkDataTaskCurl::curlDidReceiveResponse(CurlRequest& request, CurlRespo
+@@ -162,17 +342,52 @@ void NetworkDataTaskCurl::curlDidReceiveResponse(CurlRequest& request, CurlRespo
          return;
  
      m_response = ResourceResponse(receivedResponse);
@@ -140151,6 +140151,16 @@ index 52b2e8fcbecc7505e701542515ea89c7102b989b..d3ffbfc9c6e4f5a1c2c36811e5a15a96
      updateNetworkLoadMetrics(receivedResponse.networkLoadMetrics);
      m_response.setDeprecatedNetworkLoadMetrics(Box<NetworkLoadMetrics>::create(WTF::move(receivedResponse.networkLoadMetrics)));
  
++#if PLATFORM(HAIKU) && USE(SUMMIT)
++    // Request-OTR (#345): a page whose response asks to be visited off the
++    // record stores nothing before the browser has asked the user: its
++    // cookies wait for the response policy (invokeDidReceiveResponse).
++    m_offTheRecordCookiesHaiku = std::nullopt;
++    if (isTopLevelNavigation() && !m_response.shouldRedirect() && request.resourceRequest().url().protocolIs("https"_s)
++        && m_response.httpHeaderField("Request-OTR"_s).trim(isASCIIWhitespace<char16_t>) == "1"_s)
++        m_offTheRecordCookiesHaiku = std::make_pair(request.resourceRequest(), receivedResponse);
++    else
++#endif
      handleCookieHeaders(request.resourceRequest(), receivedResponse);
 +#if PLATFORM(HAIKU) && USE(SUMMIT)
 +    // Strict-Transport-Security (#407): over https with a certificate Summit
@@ -140184,7 +140194,7 @@ index 52b2e8fcbecc7505e701542515ea89c7102b989b..d3ffbfc9c6e4f5a1c2c36811e5a15a96
      if (m_response.isUnauthorized() && receivedResponse.availableHttpAuth) {
          tryHttpAuthentication(AuthenticationChallenge(receivedResponse, m_authFailureCount, m_response));
          m_authFailureCount++;
-@@ -184,6 +389,15 @@ void NetworkDataTaskCurl::curlDidReceiveResponse(CurlRequest& request, CurlRespo
+@@ -184,6 +399,15 @@ void NetworkDataTaskCurl::curlDidReceiveResponse(CurlRequest& request, CurlRespo
          return;
      }
  
@@ -140200,7 +140210,7 @@ index 52b2e8fcbecc7505e701542515ea89c7102b989b..d3ffbfc9c6e4f5a1c2c36811e5a15a96
      invokeDidReceiveResponse();
  }
  
-@@ -193,6 +407,15 @@ void NetworkDataTaskCurl::curlDidReceiveData(CurlRequest&, Ref<SharedBuffer>&& b
+@@ -193,6 +417,15 @@ void NetworkDataTaskCurl::curlDidReceiveData(CurlRequest&, Ref<SharedBuffer>&& b
      if (state() == State::Canceling || state() == State::Completed || (!m_client && !isDownload()))
          return;
  
@@ -140216,7 +140226,7 @@ index 52b2e8fcbecc7505e701542515ea89c7102b989b..d3ffbfc9c6e4f5a1c2c36811e5a15a96
      if (isDownload()) {
          auto* download = protect(NetworkProcess::singleton())->downloadManager().download(*m_pendingDownloadID);
          RELEASE_ASSERT(download);
-@@ -218,6 +441,15 @@ void NetworkDataTaskCurl::curlDidComplete(CurlRequest&, NetworkLoadMetrics&& net
+@@ -218,6 +451,15 @@ void NetworkDataTaskCurl::curlDidComplete(CurlRequest&, NetworkLoadMetrics&& net
      if (state() == State::Canceling || state() == State::Completed || (!m_client && !isDownload()))
          return;
  
@@ -140232,7 +140242,7 @@ index 52b2e8fcbecc7505e701542515ea89c7102b989b..d3ffbfc9c6e4f5a1c2c36811e5a15a96
      if (isDownload()) {
          auto* download = protect(NetworkProcess::singleton())->downloadManager().download(*m_pendingDownloadID);
          RELEASE_ASSERT(download);
-@@ -236,13 +468,47 @@ void NetworkDataTaskCurl::curlDidFailWithError(CurlRequest& request, ResourceErr
+@@ -236,13 +478,47 @@ void NetworkDataTaskCurl::curlDidFailWithError(CurlRequest& request, ResourceErr
      if (state() == State::Canceling || state() == State::Completed || (!m_client && !isDownload()))
          return;
  
@@ -140281,7 +140291,7 @@ index 52b2e8fcbecc7505e701542515ea89c7102b989b..d3ffbfc9c6e4f5a1c2c36811e5a15a96
          if (m_client)
              m_client->didCompleteWithError(resourceError);
          else {
-@@ -256,22 +522,6 @@ void NetworkDataTaskCurl::curlDidFailWithError(CurlRequest& request, ResourceErr
+@@ -256,22 +532,6 @@ void NetworkDataTaskCurl::curlDidFailWithError(CurlRequest& request, ResourceErr
      m_client->didCompleteWithError(resourceError);
  }
  
@@ -140304,7 +140314,18 @@ index 52b2e8fcbecc7505e701542515ea89c7102b989b..d3ffbfc9c6e4f5a1c2c36811e5a15a96
  bool NetworkDataTaskCurl::shouldRedirectAsGET(const ResourceRequest& request, bool crossOrigin)
  {
      if (request.httpMethod() == "GET"_s || request.httpMethod() == "HEAD"_s)
-@@ -300,6 +550,12 @@ void NetworkDataTaskCurl::invokeDidReceiveResponse()
+@@ -295,11 +555,23 @@ bool NetworkDataTaskCurl::shouldRedirectAsGET(const ResourceRequest& request, bo
+ void NetworkDataTaskCurl::invokeDidReceiveResponse()
+ {
+     didReceiveResponse(ResourceResponse(m_response), NegotiatedLegacyTLS::No, PrivateRelayed::No, std::nullopt, [this, protectedThis = Ref { *this }](PolicyAction policyAction) {
++#if PLATFORM(HAIKU) && USE(SUMMIT)
++        // Request-OTR (#345): kept only for a page that is shown or saved.
++        if (auto cookies = std::exchange(m_offTheRecordCookiesHaiku, std::nullopt); cookies && policyAction != PolicyAction::Ignore
++            && m_state != State::Canceling && m_state != State::Completed)
++            handleCookieHeaders(cookies->first, cookies->second);
++#endif
+         if (m_state == State::Canceling || m_state == State::Completed)
+             return;
  
          switch (policyAction) {
          case PolicyAction::Use:
@@ -140317,7 +140338,7 @@ index 52b2e8fcbecc7505e701542515ea89c7102b989b..d3ffbfc9c6e4f5a1c2c36811e5a15a96
              if (m_curlRequest)
                  m_curlRequest->completeDidReceiveResponse();
              break;
-@@ -307,6 +563,30 @@ void NetworkDataTaskCurl::invokeDidReceiveResponse()
+@@ -307,6 +579,30 @@ void NetworkDataTaskCurl::invokeDidReceiveResponse()
              invalidateAndCancel();
              break;
          case PolicyAction::Download: {
@@ -140348,7 +140369,7 @@ index 52b2e8fcbecc7505e701542515ea89c7102b989b..d3ffbfc9c6e4f5a1c2c36811e5a15a96
              m_downloadDestinationFile = FileSystem::openFile(m_pendingDownloadLocation, FileSystem::FileOpenMode::Truncate, FileSystem::FileAccessPermission::All, { }, !m_allowOverwriteDownload);
              if (!m_downloadDestinationFile) {
                  if (m_client)
-@@ -319,6 +599,23 @@ void NetworkDataTaskCurl::invokeDidReceiveResponse()
+@@ -319,6 +615,23 @@ void NetworkDataTaskCurl::invokeDidReceiveResponse()
              Ref download = Download::create(downloadManager, *m_pendingDownloadID, *this, *m_session, suggestedFilename());
              downloadManager->dataTaskBecameDownloadTask(*m_pendingDownloadID, download.copyRef());
              download->didCreateDestination(m_pendingDownloadLocation);
@@ -140372,7 +140393,7 @@ index 52b2e8fcbecc7505e701542515ea89c7102b989b..d3ffbfc9c6e4f5a1c2c36811e5a15a96
              if (m_curlRequest)
                  m_curlRequest->completeDidReceiveResponse();
              break;
-@@ -330,6 +627,118 @@ void NetworkDataTaskCurl::invokeDidReceiveResponse()
+@@ -330,6 +643,118 @@ void NetworkDataTaskCurl::invokeDidReceiveResponse()
      });
  }
  
@@ -140491,7 +140512,7 @@ index 52b2e8fcbecc7505e701542515ea89c7102b989b..d3ffbfc9c6e4f5a1c2c36811e5a15a96
  void NetworkDataTaskCurl::willPerformHTTPRedirection()
  {
      static const int maxRedirects = 20;
-@@ -346,6 +755,12 @@ void NetworkDataTaskCurl::willPerformHTTPRedirection()
+@@ -346,6 +771,12 @@ void NetworkDataTaskCurl::willPerformHTTPRedirection()
      }
  
      ResourceRequest request = m_firstRequest;
@@ -140504,7 +140525,7 @@ index 52b2e8fcbecc7505e701542515ea89c7102b989b..d3ffbfc9c6e4f5a1c2c36811e5a15a96
      if (!redirectedURL.hasFragmentIdentifier() && request.url().hasFragmentIdentifier())
          redirectedURL.setFragmentIdentifier(request.url().fragmentIdentifier());
      request.setURL(WTF::move(redirectedURL));
-@@ -402,6 +817,14 @@ void NetworkDataTaskCurl::willPerformHTTPRedirection()
+@@ -402,6 +833,14 @@ void NetworkDataTaskCurl::willPerformHTTPRedirection()
          if (m_curlRequest)
              m_curlRequest->cancel();
  
@@ -140519,7 +140540,7 @@ index 52b2e8fcbecc7505e701542515ea89c7102b989b..d3ffbfc9c6e4f5a1c2c36811e5a15a96
          auto requestCopy = newRequest;
          restrictRequestReferrerToOriginIfNeeded(requestCopy);
          m_curlRequest = createCurlRequest(WTF::move(requestCopy));
-@@ -409,6 +832,7 @@ void NetworkDataTaskCurl::willPerformHTTPRedirection()
+@@ -409,6 +848,7 @@ void NetworkDataTaskCurl::willPerformHTTPRedirection()
              m_curlRequest->setUserPass(m_initialCredential.user(), m_initialCredential.password());
              m_curlRequest->setAuthenticationScheme(ProtectionSpace::AuthenticationScheme::HTTPBasic);
          }
@@ -140527,7 +140548,7 @@ index 52b2e8fcbecc7505e701542515ea89c7102b989b..d3ffbfc9c6e4f5a1c2c36811e5a15a96
  
          if (m_state != State::Suspended) {
              m_state = State::Suspended;
-@@ -489,8 +913,16 @@ void NetworkDataTaskCurl::tryProxyAuthentication(WebCore::AuthenticationChalleng
+@@ -489,8 +929,16 @@ void NetworkDataTaskCurl::tryProxyAuthentication(WebCore::AuthenticationChalleng
          }
  
          if (disposition == AuthenticationChallengeDisposition::UseCredential && !credential.isEmpty()) {
@@ -140546,7 +140567,7 @@ index 52b2e8fcbecc7505e701542515ea89c7102b989b..d3ffbfc9c6e4f5a1c2c36811e5a15a96
  
              auto requestCredential = m_curlRequest ? Credential(m_curlRequest->user(), m_curlRequest->password(), CredentialPersistence::None) : Credential();
              restartWithCredential(challenge.protectionSpace(), requestCredential);
-@@ -501,6 +933,25 @@ void NetworkDataTaskCurl::tryProxyAuthentication(WebCore::AuthenticationChalleng
+@@ -501,6 +949,25 @@ void NetworkDataTaskCurl::tryProxyAuthentication(WebCore::AuthenticationChalleng
      });
  }
  
@@ -140572,7 +140593,7 @@ index 52b2e8fcbecc7505e701542515ea89c7102b989b..d3ffbfc9c6e4f5a1c2c36811e5a15a96
  void NetworkDataTaskCurl::tryServerTrustEvaluation(AuthenticationChallenge&& challenge)
  {
      m_client->didReceiveChallenge(AuthenticationChallenge(challenge), NegotiatedLegacyTLS::No, [this, protectedThis = Ref { *this }, challenge](AuthenticationChallengeDisposition disposition, const Credential& credential) {
-@@ -523,14 +974,40 @@ void NetworkDataTaskCurl::restartWithCredential(const ProtectionSpace& protectio
+@@ -523,14 +990,40 @@ void NetworkDataTaskCurl::restartWithCredential(const ProtectionSpace& protectio
      ASSERT(m_curlRequest);
  
      auto previousRequest = m_curlRequest->resourceRequest();
@@ -140613,7 +140634,7 @@ index 52b2e8fcbecc7505e701542515ea89c7102b989b..d3ffbfc9c6e4f5a1c2c36811e5a15a96
  
      if (m_state != State::Suspended) {
          m_state = State::Suspended;
-@@ -538,11 +1015,72 @@ void NetworkDataTaskCurl::restartWithCredential(const ProtectionSpace& protectio
+@@ -538,11 +1031,72 @@ void NetworkDataTaskCurl::restartWithCredential(const ProtectionSpace& protectio
      }
  }
  
@@ -140687,7 +140708,7 @@ index 52b2e8fcbecc7505e701542515ea89c7102b989b..d3ffbfc9c6e4f5a1c2c36811e5a15a96
          if (!cookieHeaderField.isEmpty())
              request.addHTTPHeaderField(HTTPHeaderName::Cookie, cookieHeaderField);
      }
-@@ -552,14 +1090,77 @@ void NetworkDataTaskCurl::handleCookieHeaders(const WebCore::ResourceRequest& re
+@@ -552,14 +1106,77 @@ void NetworkDataTaskCurl::handleCookieHeaders(const WebCore::ResourceRequest& re
  {
      static constexpr auto setCookieHeader = "set-cookie: "_s;
  
@@ -140765,7 +140786,7 @@ index 52b2e8fcbecc7505e701542515ea89c7102b989b..d3ffbfc9c6e4f5a1c2c36811e5a15a96
  }
  
  void NetworkDataTaskCurl::blockCookies()
-@@ -572,12 +1173,22 @@ void NetworkDataTaskCurl::unblockCookies()
+@@ -572,12 +1189,22 @@ void NetworkDataTaskCurl::unblockCookies()
      m_blockingCookies = false;
  }
  
@@ -140790,21 +140811,22 @@ index 52b2e8fcbecc7505e701542515ea89c7102b989b..d3ffbfc9c6e4f5a1c2c36811e5a15a96
      if (shouldBlockCookies)
          return true;
 diff --git a/Source/WebKit/NetworkProcess/curl/NetworkDataTaskCurl.h b/Source/WebKit/NetworkProcess/curl/NetworkDataTaskCurl.h
-index 34a4d1cd69624e0f86025f8ee86667dffd0646dc..45eb390616b1943e2b6e01b22822dcc7e75072ee 100644
+index 34a4d1cd69624e0f86025f8ee86667dffd0646dc..6029d2c780aa4bb0487faba5a3b79ecb3f67edc0 100644
 --- a/Source/WebKit/NetworkProcess/curl/NetworkDataTaskCurl.h
 +++ b/Source/WebKit/NetworkProcess/curl/NetworkDataTaskCurl.h
-@@ -32,6 +32,10 @@
+@@ -32,6 +32,11 @@
  #include <WebCore/ProtectionSpace.h>
  #include <WebCore/ResourceResponse.h>
  #include <WebCore/ShouldRelaxThirdPartyCookieBlocking.h>
 +#if PLATFORM(HAIKU)
++#include <WebCore/CurlResponse.h>
 +#include <WebCore/NetworkLoadMetrics.h>
 +#include <WebCore/SharedBuffer.h>
 +#endif
  #include <wtf/FileHandle.h>
  #include <wtf/MonotonicTime.h>
  
-@@ -42,6 +46,14 @@ class SharedBuffer;
+@@ -42,6 +47,14 @@ class SharedBuffer;
  
  namespace WebKit {
  
@@ -140819,7 +140841,7 @@ index 34a4d1cd69624e0f86025f8ee86667dffd0646dc..45eb390616b1943e2b6e01b22822dcc7
  class NetworkDataTaskCurl final : public NetworkDataTask, public WebCore::CurlRequestClient {
  public:
      static Ref<NetworkDataTask> create(NetworkSession& session, NetworkDataTaskClient& client, const NetworkLoadParameters& parameters)
-@@ -71,15 +83,27 @@ private:
+@@ -71,15 +84,31 @@ private:
      Ref<WebCore::CurlRequest> createCurlRequest(WebCore::ResourceRequest&&, RequestStatus = RequestStatus::NewRequest);
      void curlDidSendData(WebCore::CurlRequest&, unsigned long long, unsigned long long) override;
      void curlDidReceiveResponse(WebCore::CurlRequest&, WebCore::CurlResponse&&) override;
@@ -140844,11 +140866,15 @@ index 34a4d1cd69624e0f86025f8ee86667dffd0646dc..45eb390616b1943e2b6e01b22822dcc7
 +    bool isHSTSHostHaiku(const URL&) const;
 +    void redirectToHTTPSHaiku(const URL&);
 +    bool m_hstsUpgradeHaiku { false };
++    // Request-OTR (#345): the cookies of a page's response that asks to be
++    // visited off the record wait for the browser's answer; dropped unless
++    // the page is shown (or downloaded).
++    std::optional<std::pair<WebCore::ResourceRequest, WebCore::CurlResponse>> m_offTheRecordCookiesHaiku;
 +#endif
  
      void tryHttpAuthentication(WebCore::AuthenticationChallenge&&);
      void tryProxyAuthentication(WebCore::AuthenticationChallenge&&);
-@@ -91,6 +115,7 @@ private:
+@@ -91,6 +120,7 @@ private:
  
      bool isThirdPartyRequest(const WebCore::ResourceRequest&);
      bool shouldBlockCookies(const WebCore::ResourceRequest&);
@@ -140856,7 +140882,7 @@ index 34a4d1cd69624e0f86025f8ee86667dffd0646dc..45eb390616b1943e2b6e01b22822dcc7
      void blockCookies();
      void unblockCookies();
  
-@@ -102,6 +127,10 @@ private:
+@@ -102,6 +132,10 @@ private:
  
      Markable<WebCore::FrameIdentifier> m_frameID;
      Markable<WebPageProxyIdentifier> m_webPageProxyID;
@@ -140867,7 +140893,7 @@ index 34a4d1cd69624e0f86025f8ee86667dffd0646dc..45eb390616b1943e2b6e01b22822dcc7
      const RefPtr<WebCore::SecurityOrigin> m_sourceOrigin;
  
      State m_state { State::Suspended };
-@@ -115,6 +144,25 @@ private:
+@@ -115,6 +149,25 @@ private:
      FileSystem::FileHandle m_downloadDestinationFile;
  
      bool m_blockingCookies { false };
@@ -164013,10 +164039,10 @@ index 0000000000000000000000000000000000000000..574ed16658f0c14b1aa2e63208e990b8
 +#define WEBKIT_ENGINE_VERSION_HAIKU "@WebKit_HAIKU_MAJOR_VERSION@.@WebKit_HAIKU_MINOR_VERSION@.@WebKit_HAIKU_TINY_VERSION@"
 diff --git a/Source/WebKit/UIProcess/API/haiku/WebKitContext.cpp b/Source/WebKit/UIProcess/API/haiku/WebKitContext.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..6d981cfbd30b14a21c63c03621cd455599a2d344
+index 0000000000000000000000000000000000000000..bc61674fbab414210304aa0008179842b2aac09f
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/API/haiku/WebKitContext.cpp
-@@ -0,0 +1,2068 @@
+@@ -0,0 +1,2070 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#include "config.h"
@@ -165540,6 +165566,8 @@ index 0000000000000000000000000000000000000000..6d981cfbd30b14a21c63c03621cd4555
 +        || !std::strcmp(permission, "javascript") || !std::strcmp(permission, "https-only")
 +        // Fingerprinting protection's "Blend in" (#465), for "*".
 +        || !std::strcmp(permission, "fingerprinting-blend")
++        // Request-OTR (#345).
++        || !std::strcmp(permission, "request-otr")
 +#endif
 +        ) {
 +        auto operation = [context = m_context, policy = String::fromUTF8(permission).isolatedCopy(),
@@ -166087,10 +166115,10 @@ index 0000000000000000000000000000000000000000..6d981cfbd30b14a21c63c03621cd4555
 +}
 diff --git a/Source/WebKit/UIProcess/API/haiku/WebKitContext.h b/Source/WebKit/UIProcess/API/haiku/WebKitContext.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..04e44d24fff66639b666ad86370d9683d456f73a
+index 0000000000000000000000000000000000000000..8ca4ef6603003aeb420f2f5a109fb9a9717a718e
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/API/haiku/WebKitContext.h
-@@ -0,0 +1,1133 @@
+@@ -0,0 +1,1144 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#pragma once
@@ -167141,6 +167169,17 @@ index 0000000000000000000000000000000000000000..04e44d24fff66639b666ad86370d9683
 +    // language, generic WebGL and WebGPU strings. Pages of WebDriver
 +    // sessions are never protected:
 +    //   "fingerprinting"
++    // Request-OTR (Summit #345; B_WEBKIT_REQUEST_OFF_THE_RECORD), for a
++    // host name that covers its subdomains, or "*":
++    //   "request-otr" for a host: 1 asks before a main-frame navigation to
++    //               it is made (a list of sensitive sites), 0 never asks
++    //               (the user chose to visit it normally), -1 removes it.
++    //               A main-frame https response with "Request-OTR: 1" asks
++    //               unless the host's entry is 0; its cookies are not kept.
++    //               For "*": 0 never asks (a private session); 2 makes the
++    //               context an off-the-record visit of the hosts whose entry
++    //               is 1: a main-frame navigation to another host is not
++    //               made in it but handed to the host ("leave").
 +    void SetSitePermission(const char* permission, const char* origin, int32 state);
 +    // Known fingerprinting scripts (#323): sites ("example.com") whose
 +    // scripts, loaded as third parties into a page under fingerprinting
@@ -169717,10 +169756,10 @@ index 0000000000000000000000000000000000000000..cb2245afb96a21f62071b8c451ebd73e
 +}
 diff --git a/Source/WebKit/UIProcess/API/haiku/WebKitView.h b/Source/WebKit/UIProcess/API/haiku/WebKitView.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..239f665fc8e1ce601b1ddd168ec94ab334e41e08
+index 0000000000000000000000000000000000000000..e9f838620034b35c0f71f7b983b6f1e57b797120
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/API/haiku/WebKitView.h
-@@ -0,0 +1,718 @@
+@@ -0,0 +1,728 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#pragma once
@@ -170096,10 +170135,20 @@ index 0000000000000000000000000000000000000000..239f665fc8e1ce601b1ddd168ec94ab3
 +    // the view was given). BWindow eats Command keys for its shortcuts, so
 +    // a host that gives them to the page first (Summit #465: sites' own
 +    // shortcuts) runs its own shortcut for the key on this message.
-+    B_WEBKIT_KEY_NOT_HANDLED = 'wknh'
++    B_WEBKIT_KEY_NOT_HANDLED = 'wknh',
++    // Request-OTR (Summit #345; the "request-otr" policy of
++    // BWebKitContext::SetSitePermission): a main-frame navigation was
++    // stopped for the host to decide. "view", "url" (without credentials)
++    // and "reason": "list" (the host is on the context's list; its request
++    // was not made), "header" (its https response carried "Request-OTR: 1";
++    // the page was not shown and its cookies were not kept) or "leave" (an
++    // off-the-record visit's page went to another site; not loaded). The
++    // page stays as it was.
++    B_WEBKIT_REQUEST_OFF_THE_RECORD = 'wotr'
 +};
 +#define B_WEBKIT_HAS_DIALOG_WAITING 1
 +#define B_WEBKIT_HAS_KEY_NOT_HANDLED 1
++#define B_WEBKIT_HAS_REQUEST_OFF_THE_RECORD 1
 +
 +// GetPageContents formats.
 +enum : uint32 {
@@ -241028,10 +241077,10 @@ index 0000000000000000000000000000000000000000..638c14c0e12f050e1731766bb41fb0f6
 +} // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/haiku/WebView.cpp b/Source/WebKit/UIProcess/haiku/WebView.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..41b50572f7e0fca5faf5c150b176b24b1970b5f9
+index 0000000000000000000000000000000000000000..df5f3d0c57f678b9d720230a46b6dc7df103888b
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/haiku/WebView.cpp
-@@ -0,0 +1,4194 @@
+@@ -0,0 +1,4260 @@
 +/*
 + * Copyright (C) 2013 Intel Corporation. All rights reserved.
 + *
@@ -241747,6 +241796,43 @@ index 0000000000000000000000000000000000000000..41b50572f7e0fca5faf5c150b176b24b
 +    return state->target.SendMessage(&message, static_cast<BHandler*>(nullptr), 0);
 +}
 +
++#if USE(SUMMIT)
++// Request-OTR (Summit #345), from the "request-otr" site policy of a view's
++// context (BWebKitContext::SetSitePermission): why a main-frame navigation
++// to url is stopped and handed to the host, or nullptr to let it go. For a
++// response, header says it carries "Request-OTR: 1".
++static const char* offTheRecordReasonHaiku(const WebViewContextHaiku& context, const URL& url, bool response, bool header)
++{
++    if (!url.protocolIsInHTTPFamily())
++        return nullptr;
++    auto all = context.sitePolicy("request-otr"_s, "*"_s);
++    // Private and Tor sessions are off the record already.
++    if (all && !*all)
++        return nullptr;
++    auto entry = context.sitePolicyForHost("request-otr"_s, url.host().toString());
++    // An off-the-record visit: its pages stay on its sites; another
++    // site is loaded by the host in the window's own session.
++    if (all && *all == 2)
++        return response || (entry && *entry == 1) ? nullptr : "leave";
++    // The user chose to visit the site normally.
++    if (entry && !*entry)
++        return nullptr;
++    if (response)
++        return header && url.protocolIs("https"_s) ? "header" : nullptr;
++    return entry && *entry == 1 ? "list" : nullptr;
++}
++
++static void sendOffTheRecordRequestHaiku(const std::shared_ptr<WebViewStateHaiku>& state, const URL& url, const char* reason)
++{
++    BMessage message(B_WEBKIT_REQUEST_OFF_THE_RECORD);
++    auto cleanURL = url;
++    cleanURL.removeCredentials();
++    message.AddString("url", makeUTF8CString(cleanURL.string()).legacyCStringPointer());
++    message.AddString("reason", reason);
++    sendToHostHaiku(state, message);
++}
++#endif
++
 +static void addTextHaiku(BMessage& message, const char* name, const String& text)
 +{
 +    if (!text.isEmpty())
@@ -242122,6 +242208,20 @@ index 0000000000000000000000000000000000000000..41b50572f7e0fca5faf5c150b176b24b
 +                return;
 +            }
 +        }
++#if USE(SUMMIT)
++        // Request-OTR (#345): a site on the host's list is asked about before
++        // its request is made; an off-the-record visit's tab leaves its site.
++        if (auto state = m_state.lock(); state && !state->closed && state->context && action->targetFrame()
++            && action->targetFrame()->isMainFrame() && !page.isControlledByAutomation()) {
++            if (auto* reason = offTheRecordReasonHaiku(*state->context, url, false, false)) {
++                if (traceMainFrame)
++                    SUMMIT_NAV_TRACE("navigation handed to the host (off the record: %s)", reason);
++                sendOffTheRecordRequestHaiku(state, url, reason);
++                listener->ignore();
++                return;
++            }
++        }
++#endif
 +        if (auto state = m_state.lock(); state && action->targetFrame() && action->targetFrame()->isMainFrame()) {
 +            // LoadURL/back/forward/reload already advanced the generation when
 +            // issued. Their delayed policy callback must not cancel a close
@@ -242350,6 +242450,21 @@ index 0000000000000000000000000000000000000000..41b50572f7e0fca5faf5c150b176b24b
 +                    message.AddString("url", makeUTF8CString(response.url().string()).legacyCStringPointer());
 +                    message.AddString("onion", makeUTF8CString(onion.string()).legacyCStringPointer());
 +                    state->target.SendMessage(&message, static_cast<BHandler*>(nullptr), 0);
++                }
++            }
++        }
++        // Request-OTR (#345): a page that asks to be visited off the record
++        // is not shown until the user chose; the network process keeps its
++        // cookies until then (NetworkDataTaskCurl) and drops them here.
++        if (mainFrame && !page.isControlledByAutomation()) {
++            auto state = m_state.lock();
++            const bool header = response.httpHeaderField("Request-OTR"_s).trim(isASCIIWhitespace<char16_t>) == "1"_s;
++            if (state && !state->closed && state->context && header) {
++                if (auto* reason = offTheRecordReasonHaiku(*state->context, response.url(), true, true)) {
++                    SUMMIT_NAV_TRACE("response handed to the host (off the record: %s)", reason);
++                    sendOffTheRecordRequestHaiku(state, response.url(), reason);
++                    listener->ignore();
++                    return;
 +                }
 +            }
 +        }
