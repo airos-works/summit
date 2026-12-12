@@ -190,6 +190,12 @@ hardware where the machine can:
   scanned NVDEC in the sandbox and recorded that in the registry that every
   GStreamer application shares; if other applications no longer decode on an
   NVIDIA card, delete `~/.cache/gstreamer-1.0` and GStreamer rebuilds it.
+  Measured on a Tesla P4 (driver 580): 1080p30 H.264, HEVC and VP9 take 0.18
+  to 0.21 of a core in the web process, against 0.7 to 1.3 decoded on the
+  CPU. nvidia-vaapi-driver (VA-API on NVDEC) does not avoid the copy either:
+  GStreamer's `va` decoders use it only with `GST_VA_ALL_DRIVERS=1`, then
+  decode at about 200 fps, but offer system memory only (the driver reports
+  no DRM PRIME surfaces), so Summit leaves VA off on NVIDIA's driver.
 - **WebRTC** uses the same encoders and decoders, and PipeWire for cameras and
   screen sharing (through the desktop portal).
 
