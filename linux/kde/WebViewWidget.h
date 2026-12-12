@@ -67,6 +67,7 @@ protected:
     void enterEvent(QEnterEvent*) override;
     void leaveEvent(QEvent*) override;
     void showEvent(QShowEvent*) override;
+    void resizeEvent(QResizeEvent*) override;
     void hideEvent(QHideEvent*) override;
     void contextMenuEvent(QContextMenuEvent*) override;
     void inputMethodEvent(QInputMethodEvent*) override;

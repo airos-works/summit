@@ -189,6 +189,17 @@ void WebViewWidget::initializeGL()
 
 void WebViewWidget::resizeGL(int, int) { }
 
+void WebViewWidget::resizeEvent(QResizeEvent* event)
+{
+    QOpenGLWidget::resizeEvent(event);
+    // The page follows its widget (a window resize, a tile's splitter,
+    // #336): before, only showing the widget told the engine its size, and
+    // a resized window kept showing the page at its old size, stretched.
+    if (m_view && isVisible() && width() > 0 && height() > 0
+        && (wpe_view_get_width(m_view) != width() || wpe_view_get_height(m_view) != height()))
+        wpe_view_resized(m_view, width(), height());
+}
+
 unsigned WebViewWidget::textureForBuffer(WPEBuffer* buffer)
 {
     if (m_textureBuffer == buffer && m_texture)

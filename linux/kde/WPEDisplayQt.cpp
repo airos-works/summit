@@ -247,23 +247,32 @@ static WPEBufferFormats* displayQtGetPreferredBufferFormats(WPEDisplay* wpeDispl
         return WPE_BUFFER_FORMATS(g_object_ref(display->formats));
     if (!epoxy_has_egl_extension(display->eglDisplay, "EGL_EXT_image_dma_buf_import_modifiers"))
         return nullptr;
+    // Looked up directly: epoxy picks an extension function's provider from
+    // the current context, and with none current yet (a restored session
+    // makes its pages before Qt has drawn) it aborted Summit.
+    using QueryFormats = EGLBoolean (*)(EGLDisplay, EGLint, EGLint*, EGLint*);
+    using QueryModifiers = EGLBoolean (*)(EGLDisplay, EGLint, EGLint, EGLuint64KHR*, EGLBoolean*, EGLint*);
+    auto queryFormats = reinterpret_cast<QueryFormats>(eglGetProcAddress("eglQueryDmaBufFormatsEXT"));
+    auto queryModifiers = reinterpret_cast<QueryModifiers>(eglGetProcAddress("eglQueryDmaBufModifiersEXT"));
+    if (!queryFormats || !queryModifiers)
+        return nullptr;
     EGLint count = 0;
-    if (!eglQueryDmaBufFormatsEXT(display->eglDisplay, 0, nullptr, &count) || count <= 0)
+    if (!queryFormats(display->eglDisplay, 0, nullptr, &count) || count <= 0)
         return nullptr;
     std::vector<EGLint> formats(count);
-    eglQueryDmaBufFormatsEXT(display->eglDisplay, count, formats.data(), &count);
+    queryFormats(display->eglDisplay, count, formats.data(), &count);
     auto* builder = wpe_buffer_formats_builder_new(display->drmDevice);
     wpe_buffer_formats_builder_append_group(builder, display->drmDevice, WPE_BUFFER_FORMAT_USAGE_RENDERING);
     for (EGLint format : formats) {
         EGLint modifierCount = 0;
-        eglQueryDmaBufModifiersEXT(display->eglDisplay, format, 0, nullptr, nullptr, &modifierCount);
+        queryModifiers(display->eglDisplay, format, 0, nullptr, nullptr, &modifierCount);
         if (modifierCount <= 0) {
             wpe_buffer_formats_builder_append_format(builder, format, 0x00ffffffffffffffULL); // DRM_FORMAT_MOD_INVALID
             continue;
         }
         std::vector<EGLuint64KHR> modifiers(modifierCount);
         std::vector<EGLBoolean> externalOnly(modifierCount);
-        eglQueryDmaBufModifiersEXT(display->eglDisplay, format, modifierCount, modifiers.data(), externalOnly.data(), &modifierCount);
+        queryModifiers(display->eglDisplay, format, modifierCount, modifiers.data(), externalOnly.data(), &modifierCount);
         for (EGLint i = 0; i < modifierCount; ++i) {
             if (!externalOnly[i])
                 wpe_buffer_formats_builder_append_format(builder, format, modifiers[i]);
