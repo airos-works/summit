@@ -919,16 +919,27 @@ static void summit_wpe_view_gtk_init(SummitWPEViewGtk*) { }
 static void bufferReleased(gpointer data)
 {
     auto* buffer = WPE_BUFFER(data);
-    // The view outlives none of its buffers' textures (the widget drops its
-    // texture before the view goes), but a buffer can outlive its view.
-    if (auto* view = static_cast<WPEView*>(g_object_get_data(G_OBJECT(buffer), "summit-view")))
-        wpe_view_buffer_released(view, buffer);
+    // A texture can outlive its view: GTK's last frame of a closed tab goes
+    // after the page (#515).
+    if (auto* weak = static_cast<GWeakRef*>(g_object_get_data(G_OBJECT(buffer), "summit-view"))) {
+        if (auto* view = static_cast<WPEView*>(g_weak_ref_get(weak))) {
+            wpe_view_buffer_released(view, buffer);
+            g_object_unref(view);
+        }
+    }
     g_object_unref(buffer);
 }
 
 static GdkTexture* textureForBuffer(SummitWebViewWidget* widget, WPEBuffer* buffer, const WPERectangle* damage, guint nDamage)
 {
-    g_object_set_data(G_OBJECT(buffer), "summit-view", widget->view);
+    if (!g_object_get_data(G_OBJECT(buffer), "summit-view")) {
+        auto* weak = g_new0(GWeakRef, 1);
+        g_weak_ref_init(weak, widget->view);
+        g_object_set_data_full(G_OBJECT(buffer), "summit-view", weak, +[](gpointer data) {
+            g_weak_ref_clear(static_cast<GWeakRef*>(data));
+            g_free(data);
+        });
+    }
     int width = wpe_buffer_get_width(buffer);
     int height = wpe_buffer_get_height(buffer);
 #if GTK_CHECK_VERSION(4, 14, 0)

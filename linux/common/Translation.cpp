@@ -1007,7 +1007,8 @@ void Translation::startView()
     webkit_settings_set_enable_media(settings, FALSE);
     fView = WEBKIT_WEB_VIEW(g_object_new(WEBKIT_TYPE_WEB_VIEW, "display", fBrowser.display(), "web-context", fBrowser.context(),
         "network-session", fSession, "user-content-manager", manager, "settings", settings, nullptr));
-    g_object_ref_sink(fView);
+    if (g_object_is_floating(fView)) // Not in WPE (Browser::makeView).
+        g_object_ref_sink(fView);
     g_object_unref(manager);
     g_object_unref(settings);
     g_signal_connect(fView, "web-process-terminated", G_CALLBACK(+[](WebKitWebView*, WebKitWebProcessTerminationReason, Translation* self) {

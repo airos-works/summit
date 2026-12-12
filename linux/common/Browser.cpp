@@ -1949,7 +1949,12 @@ WebKitWebView* Browser::makeView(bool isPrivate, bool tor)
     g_object_unref(policies);
     if (tor)
         enforceTorPageSettings();
-    g_object_ref_sink(view);
+    // WPE's WebKitWebView is a plain GObject, not floating: the reference
+    // g_object_new gave is the tab's. Sinking it added a second one that
+    // nothing dropped, so a closed tab's page, web process and network
+    // session (a private or Tor window's too) lived until quitting (#515).
+    if (g_object_is_floating(view))
+        g_object_ref_sink(view);
     return view;
 }
 
@@ -2211,7 +2216,8 @@ void Browser::createPage(Tab& tab, WebKitWebView* related)
         if (tab.isTor())
             enforceTorPageSettings();
         g_object_unref(policies);
-        g_object_ref_sink(view);
+        if (g_object_is_floating(view)) // Not in WPE (makeView).
+            g_object_ref_sink(view);
         tab.fExtensionPage = false;
     } else {
         // An extension's own page (its options in a tab) gets that
