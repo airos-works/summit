@@ -1,0 +1,29 @@
+<!DOCTYPE html><meta charset="utf-8"><title>Blend in probe</title>
+<!-- Blend in (summit#539). Serve this folder on a port P and open http://localhost:P/: the cross-site frame is
+     http://127.0.0.1:P/ (both are secure contexts). window.__blend has every scope's results when
+     window.__blendDone is true. -->
+<script src="probe.js"></script>
+<pre id="out">running</pre>
+<script>
+window.__blend = {}; window.__blendDone = false;
+const expected = ['page', 'sameSite', 'crossSite', 'scriptFrame', 'dedicatedWorker', 'sharedWorker'];
+function got(from, r) {
+    __blend[from] = r;
+    if (expected.every(k => k in __blend)) { __blendDone = true; document.getElementById('out').textContent = JSON.stringify(__blend, null, 1); }
+}
+addEventListener('message', e => { if (e.data && e.data.from) got(e.data.from, e.data.r); });
+addEventListener('load', () => {
+    blendProbe().then(r => got('page', r));
+    const other = location.hostname === 'localhost' ? '127.0.0.1' : 'localhost';
+    for (const [name, src] of [['sameSite', '/frame.html'], ['crossSite', `${location.protocol}//${other}:${location.port}/frame.html`]]) {
+        const f = document.createElement('iframe'); f.src = src + '#' + name; document.body.append(f);
+    }
+    // A frame the page makes and scripts itself (about:blank, the page's origin).
+    const blank = document.createElement('iframe'); document.body.append(blank);
+    new blank.contentWindow.Function('return (' + blendProbe.toString() + ')()')().then(r => got('scriptFrame', r));
+    try { const w = new Worker('worker.js'); w.onmessage = e => got('dedicatedWorker', e.data); } catch (e) { got('dedicatedWorker', String(e)); }
+    // From a blob: importScripts() fails in Summit's shared workers (NetworkError), so the probe is inlined.
+    const shared = URL.createObjectURL(new Blob([blendProbe.toString() + '\nonconnect = e => { const port = e.ports[0]; blendProbe().then(r => port.postMessage(r)); };'], { type: 'text/javascript' }));
+    try { const s = new SharedWorker(shared); s.port.onmessage = e => got('sharedWorker', e.data); s.port.start(); } catch (e) { got('sharedWorker', String(e)); }
+});
+</script>
