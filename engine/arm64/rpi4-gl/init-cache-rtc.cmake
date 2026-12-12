@@ -16,13 +16,31 @@ set(_summit_debug "")
 if(SUMMIT_DEBUG_LINES)
     set(_summit_debug " -g1")
 endif()
-# -fstack-protector-strong (#458): a canary in every function with a local
-# array or an address-taken local; Speedometer 3.1 on the X399 measured no
-# cost (12.40 without, 12.48 with, ABBA, 4 runs each).
-set(CMAKE_C_FLAGS_RELEASE "-O3 -DNDEBUG -fno-semantic-interposition -fstack-protector-strong${_summit_debug}" CACHE STRING "" FORCE)
-set(CMAKE_CXX_FLAGS_RELEASE "-O3 -DNDEBUG -fno-semantic-interposition -fstack-protector-strong${_summit_debug}" CACHE STRING "" FORCE)
-set(CMAKE_SHARED_LINKER_FLAGS_RELEASE "${_summit_debug}" CACHE STRING "" FORCE)
-set(CMAKE_EXE_LINKER_FLAGS_RELEASE "${_summit_debug}" CACHE STRING "" FORCE)
+# Hardening (#458):
+# - -fstack-protector-strong: a canary in every function with a local array
+#   or an address-taken local; Speedometer 3.1 on the X399 measured no cost
+#   (12.40 without, 12.48 with, ABBA, 4 runs each).
+# - SUMMIT_FORTIFY_SOURCE=N (given before -C, as air/OS CI does): built with
+#   -D_FORTIFY_SOURCE=N, so libc calls whose buffer size the compiler knows
+#   go through libroot's checking __*_chk functions. Only for a libroot that
+#   has them (air/OS from 11 December 2026, haiku 4236e95d9f): a stock Haiku
+#   could not load an engine that imports them, so the default is 0.
+# - linked with -z relro -z now (the relocated data read-only after loading,
+#   which air/OS's runtime_loader applies; DT_BIND_NOW is what it does anyway
+#   unless LD_BIND_LAZY is set) and -z noexecstack (Haiku's GCC marks no
+#   object, so the stack was marked executable; Haiku never ran stacks
+#   executable).
+set(SUMMIT_FORTIFY_SOURCE "${SUMMIT_FORTIFY_SOURCE}" CACHE STRING "_FORTIFY_SOURCE level (0: off); needs a libroot with the __*_chk functions")
+set(_summit_harden " -fstack-protector-strong")
+if(SUMMIT_FORTIFY_SOURCE AND NOT SUMMIT_FORTIFY_SOURCE STREQUAL "0")
+    string(APPEND _summit_harden " -D_FORTIFY_SOURCE=${SUMMIT_FORTIFY_SOURCE}")
+endif()
+set(_summit_link "-Wl,-z,relro,-z,now,-z,noexecstack")
+set(CMAKE_C_FLAGS_RELEASE "-O3 -DNDEBUG -fno-semantic-interposition${_summit_harden}${_summit_debug}" CACHE STRING "" FORCE)
+set(CMAKE_CXX_FLAGS_RELEASE "-O3 -DNDEBUG -fno-semantic-interposition${_summit_harden}${_summit_debug}" CACHE STRING "" FORCE)
+set(CMAKE_SHARED_LINKER_FLAGS_RELEASE "${_summit_link}${_summit_debug}" CACHE STRING "" FORCE)
+set(CMAKE_EXE_LINKER_FLAGS_RELEASE "${_summit_link}${_summit_debug}" CACHE STRING "" FORCE)
+set(CMAKE_MODULE_LINKER_FLAGS_RELEASE "${_summit_link}${_summit_debug}" CACHE STRING "" FORCE)
 set(ENABLE_ACCESSIBILITY_ISOLATED_TREE "OFF" CACHE BOOL "" FORCE)
 set(ENABLE_API_TESTS "OFF" CACHE BOOL "" FORCE)
 set(ENABLE_APPLE_PAY "OFF" CACHE BOOL "" FORCE)

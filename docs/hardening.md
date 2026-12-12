@@ -174,11 +174,51 @@ process launcher pass `--lockdown`. There are no Tor windows on Linux.
   ABBA with 4 runs each, gave 12.40 without and 12.48 with it, no measurable
   cost; libWebKit grew 2.6 % (about 100,000 checks). How libroot sets up the
   guard, and the loader items below, stay with Haiku (#458).
-- Not possible on air/OS without system work (owner): `_FORTIFY_SOURCE`
-  (libroot has no `__*_chk` functions, so GCC's checked calls are never made),
-  RELRO (the runtime loader does not make `PT_GNU_RELRO` read-only), and a
-  non-executable stack note (libroot's crt objects lack `.note.GNU-stack`). CET
-  and PAC/BTI need kernel support Haiku does not have.
+- air/OS's system part (haiku 4236e95d9f, 11 December 2026): the runtime
+  loader makes `PT_GNU_RELRO` read-only after relocation, user land is linked
+  with `-z relro -z now -z noexecstack`, and libroot has glibc's `__*_chk`
+  checking functions (headers in `posix/fortify`). With that, Summit's own
+  binaries are built as follows (airos-ci `summit/hardening.sh`; the engine's
+  flags are in `engine/arm64/rpi4-gl/init-cache-rtc.cmake`):
+  - the engine (libWebKit, JavaScriptCore, the processes, WebDriver), the
+    libraries airos-ci `summit/build-deps.sh` builds (ICU, OpenSSL 4, curl,
+    ngtcp2, nghttp3, libzip, libepoxy, highway, libjxl, Dawn, and on arm64
+    the rest of the engine's libraries), the browser and libWebKitLegacy get
+    the stack protector and are linked with `-z relro -z now -z noexecstack`
+    on every target. Haiku's GCC marks no object with `.note.GNU-stack`, so
+    without `-z noexecstack` every binary said its stack was executable
+    (Haiku never ran stacks executable; the mark was wrong, not the stack).
+    `-z now` changes nothing at start-up: Haiku's loader binds every symbol
+    at load unless `LD_BIND_LAZY` is set.
+  - `_FORTIFY_SOURCE=3` only where the SDK's libroot has the checking
+    functions, which is air/OS from 4236e95d9f: CI's air/OS SDKs (x86_64,
+    arm64) have them, the stock Haiku SDKs (R1/beta6, the arm64 nightly) do
+    not. A binary that imports them does not load on a libroot without them
+    ("Could not resolve symbol '__sprintf_chk'"), so stock builds have none;
+    air/OS packages require the SDK's Haiku revision or later anyway.
+  - CI checks the staged packages (airos-ci `summit/check-hardening.py`, a few
+    seconds): every ELF file built with Summit's flags must have RELRO,
+    BIND_NOW and a non-executable stack, Summit's own binaries (libWebKit,
+    JavaScriptCore, the processes, WebDriver, the browser, libWebKitLegacy)
+    the stack protector, libWebKit and the browser checked calls where
+    FORTIFY is on, and no binary may import a `__*_chk` function the SDK's
+    libroot lacks. The private Mesa and a release's compatibility libraries
+    are not built here and are skipped.
+  - Measured on the X399 (13 December 2026, engine with every flag against
+    the same engine without the new ones, ABBA; the X399's libroot predates
+    the checking functions, so both ran with them preloaded from a copy of
+    libroot's): Speedometer 3.1 12.60 and
+    12.60 (4 runs each); start-up to the first page's load event 1062 and
+    962 ms (median of 10, warm; noise of about 150 ms), the runtime loader's
+    relocation phase the same (72 ms for the browser, 68 ms per web
+    process), so `-z now` costs nothing. On an image whose loader applies
+    RELRO (hrev60207+3554 in QEMU) making the read-only part read-only adds
+    0.4-0.6 ms per process (4.3 MB of libWebKit's data). libWebKit has 437
+    checked calls, JavaScriptCore 69, the browser a few: GCC only checks
+    calls whose buffer size it knows, and folds the rest away.
+- Still not possible on air/OS: CET and PAC/BTI (kernel support), and the
+  toolchain's own `.note.GNU-stack` (buildtools; `-z noexecstack` covers
+  Summit's binaries meanwhile).
 - Linux (`tools/linux/env.sh`, details in `linux.md` › Building): the engine,
   the interfaces and the libraries built from source have the stack protector,
   stack clash protection, `_FORTIFY_SOURCE=3`, full RELRO (BIND_NOW) and a

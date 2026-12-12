@@ -398,10 +398,15 @@ def main():
         original_paths += [(SYSTEM_LIBRARIES / name).resolve(strict=True) for name in TEXT_LIBRARIES]
     build.mkdir(parents=True, exist_ok=True)
     work = pathlib.Path(tempfile.mkdtemp(prefix='compile-', dir=build))
-    # -fstack-protector-strong (#458): libroot has the guard and
-    # __stack_chk_fail; CI's build (airos-ci apps/build-app-packages.sh) too.
+    # Hardening (#458), as CI's build (airos-ci summit/hardening.sh): the
+    # stack protector (libroot has the guard and __stack_chk_fail), and
+    # _FORTIFY_SOURCE where this system's libroot has the checking functions
+    # (air/OS from haiku 4236e95d9f, which has headers/posix/fortify). Linked
+    # with -z relro -z now -z noexecstack below.
     flags = ['c++', '-std=c++23', '-O2', '-fstack-protector-strong', '-Wall', '-Wextra', '-Wno-multichar',
              '-DBUILDING_HAIKU__=1', '-I' + str(ROOT / 'include')]
+    if pathlib.Path('/boot/system/develop/headers/posix/fortify/fortify.h').exists():
+        flags.append('-D_FORTIFY_SOURCE=3')
     sources = ['tests/ModernBrowser.cpp']
     if browser:
         flags += ['-DSUMMIT_MODERN_WEBKIT=1', '-I' + str(ROOT / 'src'),
@@ -486,7 +491,7 @@ def main():
                             '-lcolumnlistview'] if browser else []),
                          # A GNU hash table: the loader settles most misses by
                          # its bloom filter (see the engine's OptionsHaiku.cmake).
-                         '-Wl,--hash-style=both',
+                         '-Wl,--hash-style=both', '-Wl,-z,relro,-z,now,-z,noexecstack',
                          '-Wl,-rpath,' + ':'.join(map(str, [ENGINE / 'lib', ICU / 'lib']
                              + ([LIBZIP / 'lib'] if 'libzip' in inputs else []) + [IMAGE_CODECS / 'lib'])),
                          '-o', str(work / executable_name)])
