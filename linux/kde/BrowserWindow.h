@@ -45,6 +45,8 @@ QGroupBox* translationGroup(QWidget* parent);
 QGroupBox* mcpGroup(QWidget* parent);
 // Preferences › Privacy › AutoFill: addresses and form history (#149).
 QGroupBox* autoFillGroup(QWidget* parent);
+// Preferences › Privacy › Tor (#556).
+QGroupBox* torGroup(QWidget* parent);
 // Preferences › General › Profiles: open or delete one (#157).
 QGroupBox* profilesGroup(QWidget* parent);
 void showClearDataDialog(QWidget* parent);
@@ -52,7 +54,8 @@ void showClearDataDialog(QWidget* parent);
 class BrowserWindow final : public QMainWindow, public summit::desktop::WindowDelegate {
     Q_OBJECT
 public:
-    explicit BrowserWindow(bool isPrivate);
+    // tor: a private window with Tor (#556).
+    explicit BrowserWindow(bool isPrivate, bool tor = false);
     // The window shows a web app (#75, after Browser::makeWebApp): no tabs,
     // no address field.
     void becomeWebApp();
@@ -109,6 +112,7 @@ public:
     void closeBlockElement(uint64_t session) override;
     void remoteControlChanged() override;
     void profilesChanged() override;
+    void showTorSettings() override;
     // Tab tiling (#336): the tile area shows the selected tab's tiling.
     void tilingChanged() override;
     summit::TileRect tileAreaRect() const override;

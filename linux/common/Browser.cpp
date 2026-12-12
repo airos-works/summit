@@ -38,6 +38,10 @@
 extern "C" void webkit_summit_hardened_set_site_policy(WebKitNetworkSession*, const char* site, gint32 value);
 // A session's network settings, its secure DNS (#484, NetworkProcess/soup/SummitSecureDNSSoup.cpp).
 extern "C" void webkit_summit_network_session_set_network_settings(WebKitNetworkSession*, const char* settingsJSON);
+// Tor windows (#556): the session's every request through tor's SOCKS port
+// (core tor::EngineSettingsJSON), and its fingerprinting protection.
+extern "C" void webkit_summit_network_session_set_tor(WebKitNetworkSession*, const char* settingsJSON);
+extern "C" void webkit_summit_fingerprinting_set_site_policy(WebKitNetworkSession*, const char* site, gint32 value);
 // The sites whose third parties keep their cookies (#483, UIProcess/API/glib/WebKitNetworkSession.cpp).
 extern "C" void webkit_summit_network_session_set_cross_site_cookie_sites(WebKitNetworkSession*, const char* const* sites);
 
@@ -274,7 +278,7 @@ Tab* Window::find(uint64_t id) const
 Tab& Window::newTab(const std::string& url, bool select, Tab* after, uint64_t openerCommand)
 {
     auto tab = std::unique_ptr<Tab>(new Tab(*this, fBrowser->fNextTabId++, fPrivate));
-    tab->fUrl = url.empty() ? fBrowser->homeUrl() : url;
+    tab->fUrl = url.empty() ? (fTor ? Browser::kTorPageURL : fBrowser->homeUrl()) : url;
     tab->fOpenerCommand = openerCommand;
     size_t index = fTabs.size();
     if (after) {
@@ -282,7 +286,8 @@ Tab& Window::newTab(const std::string& url, bool select, Tab* after, uint64_t op
             index = *position + 1;
     }
     Tab& inserted = fBrowser->insertTab(*this, std::move(tab), index, select);
-    if (select && (url.empty() || url == "about:blank") && fDelegate)
+    // A new Tor tab shows the Tor page, which has a search field of its own once tor is connected.
+    if (select && !fTor && (url.empty() || url == "about:blank") && fDelegate)
         fDelegate->focusAddressField();
     return inserted;
 }
@@ -728,6 +733,8 @@ void Window::go(const std::string& text, Tab* target)
     std::string url;
     if (auto keyword = fBrowser->fProfile.bookmarks.ResolveKeyword(trimmed))
         url = keyword->url;
+    else if (auto tor = fTor ? Browser::torAddress(trimmed) : std::nullopt)
+        url = *tor; // an onion site, or DuckDuckGo's onion service
     else
         url = summit::ResolveAddress(trimmed).url;
     if (url.empty())
@@ -974,10 +981,32 @@ std::string Browser::open(WPEDisplay* display)
             }), this);
     }
     fWebApps = std::make_unique<WebApps>(*this);
+    // Preferences › Privacy › Tor (#556).
+    {
+        gchar* text = nullptr;
+        if (g_file_get_contents((fConfigDir / "tor.json").c_str(), &text, nullptr, nullptr)) {
+            auto parsed = nlohmann::json::parse(text, nullptr, false);
+            if (parsed.is_object())
+                fTorChoices = summit::tor::FromJSON(parsed);
+        }
+        g_free(text);
+        fTorPageToken = summit::tor::NewSecret();
+    }
     webkit_web_context_register_uri_scheme(fContext, "summit", [](WebKitURISchemeRequest* request, gpointer data) {
         auto* browser = static_cast<Browser*>(data);
         const char* uri = webkit_uri_scheme_request_get_uri(request);
         std::optional<std::string> builtIn = uri ? browser->fPages->page(uri) : std::nullopt;
+        // The Tor page (#556), only in a Tor window's tab (its buttons' token).
+        if (uri && !strcmp(uri, kTorPageURL)) {
+            builtIn.reset();
+            WebKitWebView* view = webkit_uri_scheme_request_get_web_view(request);
+            for (auto& window : browser->fWindows) {
+                for (auto& tab : window->tabs()) {
+                    if (window->isTor() && tab->fView == view)
+                        builtIn = browser->torPage(*tab);
+                }
+            }
+        }
         if (!builtIn && uri)
             builtIn = browser->fFeeds->page(uri);
         if (!builtIn && uri && !strcmp(uri, kPrivacyReportURL) && browser->fProtections)
@@ -1034,6 +1063,14 @@ Browser::~Browser()
         g_source_remove(fSaveSource);
     for (auto& window : fWindows)
         window->closeAll();
+    if (fTorRestart)
+        g_source_remove(fTorRestart);
+    if (fTorPageRefresh)
+        g_source_remove(fTorPageRefresh);
+    // tor goes (its owning control connection closes).
+    fTor.reset();
+    g_clear_object(&fTorPageSettings);
+    g_clear_object(&fTorSession);
     g_clear_object(&fSettings);
     g_clear_object(&fScriptsOffSettings);
     g_clear_object(&fPrivateSession);
@@ -1041,19 +1078,9 @@ Browser::~Browser()
     g_clear_object(&fContext);
 }
 
-WebKitNetworkSession* Browser::session(bool isPrivate)
+WebKitNetworkSession* Browser::session(bool isPrivate, bool tor)
 {
-    auto applyCommon = [this](WebKitNetworkSession* session) {
-        // "Prevent cross-site tracking" (as air/OS: WebKit's tracking
-        // prevention and third-party cookie blocking).
-        webkit_network_session_set_itp_enabled(session, fProfile.preventCrossSiteTracking);
-        auto* cookies = webkit_network_session_get_cookie_manager(session);
-        webkit_cookie_manager_set_accept_policy(cookies, fProfile.preventCrossSiteTracking
-            ? WEBKIT_COOKIE_POLICY_ACCEPT_NO_THIRD_PARTY : WEBKIT_COOKIE_POLICY_ACCEPT_ALWAYS);
-        giveHardened(session);
-        applyNetworkSettings(session);
-        if (fProtections)
-            fProtections->sessionCreated(session);
+    auto watchDownloads = [this](WebKitNetworkSession* session) {
         g_signal_connect(session, "download-started", G_CALLBACK((+[](WebKitNetworkSession* session, WebKitDownload* download, Browser* browser) {
             if (browser->holdDownload(download)) {
                 webkit_download_cancel(download);
@@ -1085,9 +1112,44 @@ WebKitNetworkSession* Browser::session(bool isPrivate)
                 webkit_download_set_destination(download, target.c_str());
                 return TRUE;
             })), browser);
-            browser->fDownloads->track(download, webkit_network_session_is_ephemeral(session));
+            browser->fDownloads->track(download, webkit_network_session_is_ephemeral(session), session == browser->fTorSession);
         })), this);
     };
+    auto applyCommon = [this, watchDownloads](WebKitNetworkSession* session) {
+        // "Prevent cross-site tracking" (as air/OS: WebKit's tracking
+        // prevention and third-party cookie blocking).
+        webkit_network_session_set_itp_enabled(session, fProfile.preventCrossSiteTracking);
+        auto* cookies = webkit_network_session_get_cookie_manager(session);
+        webkit_cookie_manager_set_accept_policy(cookies, fProfile.preventCrossSiteTracking
+            ? WEBKIT_COOKIE_POLICY_ACCEPT_NO_THIRD_PARTY : WEBKIT_COOKIE_POLICY_ACCEPT_ALWAYS);
+        giveHardened(session);
+        applyNetworkSettings(session);
+        if (fProtections)
+            fProtections->sessionCreated(session);
+        watchDownloads(session);
+    };
+    if (tor) {
+        if (!fTorSession) {
+            // The Tor windows' session (#556): ephemeral, its own (not the
+            // private windows'), and before its first page every request of
+            // it goes to tor's SOCKS port (a closed one until tor is
+            // connected). No secure DNS (tor resolves), no proxy of an
+            // extension, none of the profile's per-site choices: tracking
+            // prevention, third-party cookie blocking and the strictest
+            // fingerprinting protection for every site.
+            fTorSession = webkit_network_session_new_ephemeral();
+            fTorSecret = summit::tor::NewSecret();
+            fTorGenerations.clear();
+            giveTorSettings();
+            webkit_network_session_set_itp_enabled(fTorSession, TRUE);
+            webkit_cookie_manager_set_accept_policy(webkit_network_session_get_cookie_manager(fTorSession), WEBKIT_COOKIE_POLICY_ACCEPT_NO_THIRD_PARTY);
+            webkit_summit_fingerprinting_set_site_policy(fTorSession, "*", 1);
+            watchDownloads(fTorSession);
+            if (!torService().running())
+                torService().start(fTorChoices);
+        }
+        return fTorSession;
+    }
     if (isPrivate) {
         if (!fPrivateSession) {
             fPrivateSession = webkit_network_session_new_ephemeral();
@@ -1490,9 +1552,9 @@ void Browser::quit()
         fSafeBrowsing->stop();
 }
 
-Window& Browser::newWindow(bool isPrivate, WindowDelegate* delegate)
+Window& Browser::newWindow(bool isPrivate, WindowDelegate* delegate, bool tor)
 {
-    fWindows.push_back(std::unique_ptr<Window>(new Window(*this, fNextWindowId++, isPrivate, delegate)));
+    fWindows.push_back(std::unique_ptr<Window>(new Window(*this, fNextWindowId++, isPrivate, tor, delegate)));
     if (!fFocused)
         fFocused = fWindows.back().get();
     return *fWindows.back();
@@ -1540,8 +1602,10 @@ void Browser::closeWindow(Window& window)
     std::erase_if(fWindows, [&](auto& w) { return w.get() == &window; });
     if (!fFocused && !fWindows.empty())
         fFocused = fWindows.back().get();
-    if (std::none_of(fWindows.begin(), fWindows.end(), [](auto& w) { return w->isPrivate(); }))
+    if (std::none_of(fWindows.begin(), fWindows.end(), [](auto& w) { return w->isPrivate() && !w->isTor(); }))
         endPrivateBrowsing();
+    if (std::none_of(fWindows.begin(), fWindows.end(), [](auto& w) { return w->isTor(); }))
+        endTorBrowsing();
     if (!lastNormal && !fQuitting)
         saveSoon();
 }
@@ -1554,6 +1618,223 @@ void Browser::endPrivateBrowsing()
     fAllowedCertificates[1].clear();
     if (fExtensions)
         fExtensions->privateSessionCreated(nullptr);
+}
+
+// ---------------------------------------------------------------- Tor windows (#556)
+
+TorService& Browser::torService()
+{
+    if (!fTor)
+        fTor = std::make_unique<TorService>(fDataDir / "Tor", [this](const TorState& state) { torStateChanged(state); });
+    return *fTor;
+}
+
+const TorState& Browser::torState() const
+{
+    static const TorState stopped;
+    return fTor ? fTor->state() : stopped;
+}
+
+void Browser::setTorSettings(const summit::tor::Settings& settings)
+{
+    if (settings == fTorChoices)
+        return;
+    const bool bridgesChanged = settings.bridges != fTorChoices.bridges
+        || (settings.bridges == "custom" && settings.customBridges != fTorChoices.customBridges);
+    fTorChoices = settings;
+    std::error_code ignored;
+    std::filesystem::create_directories(fConfigDir, ignored);
+    g_file_set_contents((fConfigDir / "tor.json").c_str(), summit::tor::ToJSON(settings).dump(2).c_str(), -1, nullptr);
+    // New bridges take a new tor, while Tor windows are open (once typing
+    // bridge lines pauses).
+    if (!fTorSession || !bridgesChanged)
+        return;
+    if (fTorRestart)
+        g_source_remove(fTorRestart);
+    fTorRestart = g_timeout_add(1000, [](gpointer data) -> gboolean {
+        auto* browser = static_cast<Browser*>(data);
+        browser->fTorRestart = 0;
+        if (browser->fTorSession)
+            browser->restartTor();
+        return G_SOURCE_REMOVE;
+    }, this);
+}
+
+void Browser::restartTor()
+{
+    torService().start(fTorChoices);
+}
+
+void Browser::giveTorSettings()
+{
+    if (!fTorSession)
+        return;
+    // Port 0 until tor is connected: the engine's proxy for the session is a
+    // closed loopback port, so nothing loads (and no name is looked up).
+    const auto& state = torState();
+    const uint16_t port = state.ready() ? state.socksPort : 0;
+    webkit_summit_network_session_set_tor(fTorSession, summit::tor::EngineSettingsJSON(port, fTorSecret, fTorGenerations).c_str());
+}
+
+void Browser::torStateChanged(const TorState& state)
+{
+    g_message("Summit: Tor: %s %d%%%s", state.phase.c_str(), state.progress, state.error.empty() ? "" : (" (" + state.error + ")").c_str());
+    giveTorSettings();
+    for (auto& window : fWindows) {
+        if (!window->isTor())
+            continue;
+        for (auto& owned : window->tabs()) {
+            Tab& tab = *owned;
+            if (state.ready() && !tab.fTorPending.empty())
+                navigate(tab, std::exchange(tab.fTorPending, std::string()));
+        }
+    }
+    // The Tor pages show the new state, once changes in quick succession
+    // (starting, then failed) settle: a page loaded again while its last
+    // load commits may not be painted.
+    if (fTorPageRefresh)
+        g_source_remove(fTorPageRefresh);
+    fTorPageRefresh = g_timeout_add(200, [](gpointer data) -> gboolean {
+        auto* browser = static_cast<Browser*>(data);
+        browser->fTorPageRefresh = 0;
+        for (auto& window : browser->fWindows) {
+            if (!window->isTor())
+                continue;
+            for (auto& tab : window->tabs()) {
+                if (tab->fUrl == kTorPageURL && tab->fView)
+                    browser->showTorPage(*tab);
+            }
+        }
+        return G_SOURCE_REMOVE;
+    }, this);
+}
+
+void Browser::endTorBrowsing()
+{
+    // The session goes with the last Tor window, taking its cookies,
+    // storage, cache, certificate exceptions and circuits; tor stops.
+    if (fTorSession)
+        g_message("Summit: the last Tor window closed: Tor session ended");
+    g_clear_object(&fTorSession);
+    fAllowedCertificates[2].clear();
+    fTorGenerations.clear();
+    fTorSecret.clear();
+    if (fTor && fTor->running())
+        fTor->stop();
+}
+
+WebKitSettings* Browser::torPageSettings()
+{
+    if (fTorPageSettings)
+        return fTorPageSettings;
+    // As air/OS's Tor windows: nothing that could connect outside tor
+    // (WebRTC, WebTransport; tor carries TCP only), no DNS prefetching, the
+    // common Safari macOS user agent whatever Preferences say, and no
+    // developer tools' remote inspection of these pages.
+    fTorPageSettings = webkit_settings_new();
+    webkit_settings_set_enable_smooth_scrolling(fTorPageSettings, TRUE);
+    webkit_settings_set_javascript_can_access_clipboard(fTorPageSettings, FALSE);
+    webkit_settings_set_enable_encrypted_media(fTorPageSettings, FALSE);
+    webkit_settings_set_media_playback_requires_user_gesture(fTorPageSettings, FALSE);
+    G_GNUC_BEGIN_IGNORE_DEPRECATIONS
+    webkit_settings_set_enable_dns_prefetching(fTorPageSettings, FALSE);
+    G_GNUC_END_IGNORE_DEPRECATIONS
+    const auto& preset = summit::FindUserAgentPreset("safari-macos");
+    webkit_settings_set_user_agent(fTorPageSettings, *preset.agent ? preset.agent : nullptr);
+    enforceTorPageSettings();
+    return fTorPageSettings;
+}
+
+void Browser::enforceTorPageSettings()
+{
+    // Again after each Tor page is made (before it loads): the engine puts
+    // Summit's web features (WebRTC among them) on a settings object when
+    // its first page is made, after the settings above.
+    webkit_settings_set_enable_webrtc(fTorPageSettings, FALSE);
+    webkit_settings_set_enable_media_stream(fTorPageSettings, FALSE);
+    WebKitFeatureList* features = webkit_settings_get_all_features();
+    const guint count = webkit_feature_list_get_length(features);
+    for (guint i = 0; i < count; ++i) {
+        WebKitFeature* feature = webkit_feature_list_get(features, i);
+        const char* identifier = webkit_feature_get_identifier(feature);
+        for (const char* off : { "PeerConnection", "WebRTC", "WebTransport", "WebUSB", "WebHID", "WebBluetooth", "WebSerial" }) {
+            if (identifier && g_str_has_prefix(identifier, off) && webkit_settings_get_feature_enabled(fTorPageSettings, feature))
+                webkit_settings_set_feature_enabled(fTorPageSettings, feature, FALSE);
+        }
+    }
+    webkit_feature_list_unref(features);
+}
+
+std::optional<std::string> Browser::torAddress(const std::string& text)
+{
+    if (auto onion = summit::tor::OnionAddress(text))
+        return onion;
+    auto resolved = summit::ResolveAddress(text);
+    if (resolved.search) {
+        g_autofree char* escaped = g_uri_escape_string(text.c_str(), nullptr, FALSE);
+        return std::string(summit::tor::kTorSearchPrefix) + escaped;
+    }
+    return std::nullopt;
+}
+
+std::string Browser::torPage(const Tab&) const
+{
+    const auto& state = torState();
+    summit::tor::TorPage page;
+    page.phase = state.phase == "stopped" ? "starting" : state.phase;
+    page.progress = state.progress;
+    page.summary = state.summary;
+    page.warning = state.warning;
+    page.error = state.error;
+    page.connection = state.connection;
+    page.missing = state.missing;
+    page.missingHelp = "Tor windows use your system's tor program, which is not installed. Install the tor package "
+        "(on Debian and Ubuntu: sudo apt install tor; on Fedora: sudo dnf install tor), then choose Try Again. "
+        "Summit runs a tor of its own for its Tor windows; it does not use or change the system's Tor service.";
+    page.token = fTorPageToken;
+    return summit::tor::RenderTorPage(page);
+}
+
+void Browser::showTorPage(Tab& tab)
+{
+    if (!tab.fView)
+        return;
+    tab.fUrl = kTorPageURL;
+    webkit_web_view_load_uri(tab.fView, kTorPageURL);
+}
+
+void Browser::torLink(Tab& tab, const std::string& link)
+{
+    auto parsed = summit::tor::ParseTorPageLink(link);
+    if (!parsed || parsed->token != fTorPageToken || !tab.isTor())
+        return;
+    if (parsed->action == "retry")
+        restartTor();
+    else if (parsed->action == "settings" && tab.window().delegate())
+        tab.window().delegate()->showTorSettings();
+}
+
+void Browser::newTorConnection(Tab& tab)
+{
+    if (!tab.isTor() || !fTorSession)
+        return;
+    std::string host = WebHost(tab.fUrl);
+    if (host.empty())
+        return;
+    std::transform(host.begin(), host.end(), host.begin(), [](unsigned char c) { return std::tolower(c); });
+    fTorGenerations[host] = ++fTorCircuitCounter;
+    g_message("Summit: Tor: new circuits for a site");
+    giveTorSettings();
+    reload(tab);
+}
+
+Window* Browser::openInTorWindow(const std::string& url)
+{
+    Window* window = torWindowFactory ? torWindowFactory() : nullptr;
+    if (!window)
+        return nullptr;
+    window->newTab(url);
+    return window;
 }
 
 Tab& Browser::insertTab(Window& window, std::unique_ptr<Tab> owned, size_t index, bool select)
@@ -1582,9 +1863,23 @@ void Browser::navigate(Tab& tab, const std::string& url)
 {
     if (url.empty())
         return;
+    // A Tor tab's page waits on the Tor page until tor is connected (#556):
+    // nothing it asks for goes out before.
+    if (tab.isTor() && !torState().ready() && (!g_ascii_strncasecmp(url.c_str(), "http://", 7) || !g_ascii_strncasecmp(url.c_str(), "https://", 8))) {
+        tab.fTorPending = url;
+        if (!torService().running())
+            restartTor();
+        tab.fUrl = kTorPageURL;
+        if (tab.fView)
+            showTorPage(tab);
+        changed(tab, AddressChanged);
+        return;
+    }
+    if (tab.isTor())
+        tab.fTorPending.clear();
     // Whether url is an extension's page (asked, then forgotten: the page is
     // made below, if at all).
-    bool extensionPage = fExtensions && fExtensions->preparePage(url, false, 0, tab.fPrivate);
+    bool extensionPage = !tab.isTor() && fExtensions && fExtensions->preparePage(url, false, 0, tab.fPrivate);
     if (extensionPage)
         fExtensions->preparePage(std::string());
     tab.fUrl = url;
@@ -1604,30 +1899,33 @@ void Browser::navigate(Tab& tab, const std::string& url)
     changed(tab, AddressChanged);
 }
 
-WebKitWebsitePolicies* Browser::websitePolicies()
+WebKitWebsitePolicies* Browser::websitePolicies(bool tor)
 {
     // Autoplay, and Global Privacy Control (#325, #483: Sec-GPC and
     // navigator.globalPrivacyControl, Preferences › Privacy).
     return webkit_website_policies_new_with_policies("autoplay",
         fProfile.autoplay == "allow" ? WEBKIT_AUTOPLAY_ALLOW
             : fProfile.autoplay == "block" ? WEBKIT_AUTOPLAY_DENY : WEBKIT_AUTOPLAY_ALLOW_WITHOUT_SOUND,
-        "global-privacy-control", fProfile.network.gpc ? WEBKIT_GLOBAL_PRIVACY_CONTROL_POLICY_ENABLED : WEBKIT_GLOBAL_PRIVACY_CONTROL_POLICY_UNSET,
+        "global-privacy-control", fProfile.network.gpc || tor ? WEBKIT_GLOBAL_PRIVACY_CONTROL_POLICY_ENABLED : WEBKIT_GLOBAL_PRIVACY_CONTROL_POLICY_UNSET,
         nullptr);
 }
 
-WebKitWebView* Browser::makeView(bool isPrivate)
+WebKitWebView* Browser::makeView(bool isPrivate, bool tor)
 {
-    WebKitWebsitePolicies* policies = websitePolicies();
+    WebKitWebsitePolicies* policies = websitePolicies(tor);
     auto* view = WEBKIT_WEB_VIEW(g_object_new(WEBKIT_TYPE_WEB_VIEW, "display", fDisplay, "web-context", fContext,
-        "network-session", session(isPrivate), "settings", settings(), "website-policies", policies, nullptr));
+        "network-session", session(isPrivate, tor), "settings", tor ? torPageSettings() : settings(), "website-policies", policies, nullptr));
     g_object_unref(policies);
+    if (tor)
+        enforceTorPageSettings();
     g_object_ref_sink(view);
     return view;
 }
 
 void Browser::ensurePlaceholder(Tab& tab)
 {
-    if (tab.fView || tab.fPlaceholder)
+    // Tor windows' tabs are no extension's (#556): no placeholder names them.
+    if (tab.fView || tab.fPlaceholder || tab.isTor())
         return;
     if (fExtensions)
         fExtensions->preparePage(std::string());
@@ -1830,11 +2128,13 @@ void Browser::createPage(Tab& tab, WebKitWebView* related)
 {
     WebKitWebView* view;
     if (related) {
-        WebKitWebsitePolicies* policies = websitePolicies();
+        WebKitWebsitePolicies* policies = websitePolicies(tab.isTor());
         if (fExtensions)
             fExtensions->preparePage(std::string());
-        view = WEBKIT_WEB_VIEW(g_object_new(WEBKIT_TYPE_WEB_VIEW, "related-view", related, "settings", settings(),
+        view = WEBKIT_WEB_VIEW(g_object_new(WEBKIT_TYPE_WEB_VIEW, "related-view", related, "settings", tab.isTor() ? torPageSettings() : settings(),
             "website-policies", policies, nullptr));
+        if (tab.isTor())
+            enforceTorPageSettings();
         g_object_unref(policies);
         g_object_ref_sink(view);
         tab.fExtensionPage = false;
@@ -1843,9 +2143,13 @@ void Browser::createPage(Tab& tab, WebKitWebView* related)
         // extension's configuration in the window's own session. A web page
         // takes over the tab's placeholder, so extensions keep seeing one page.
         const auto openerCommand = std::exchange(tab.fOpenerCommand, 0);
-        if (tab.fPrivate)
+        if (tab.fPrivate && !tab.isTor())
             session(true);
-        tab.fExtensionPage = fExtensions && fExtensions->preparePage(tab.fUrl, false, openerCommand, tab.fPrivate);
+        // A Tor window shows no extension's page (#556): the next page is
+        // nobody's.
+        if (tab.isTor() && fExtensions)
+            fExtensions->preparePage(std::string());
+        tab.fExtensionPage = !tab.isTor() && fExtensions && fExtensions->preparePage(tab.fUrl, false, openerCommand, tab.fPrivate);
         if (tab.fPlaceholder && !tab.fExtensionPage)
             view = std::exchange(tab.fPlaceholder, nullptr);
         else {
@@ -1853,7 +2157,7 @@ void Browser::createPage(Tab& tab, WebKitWebView* related)
                 webkit_web_view_try_close(tab.fPlaceholder);
                 g_clear_object(&tab.fPlaceholder);
             }
-            view = makeView(tab.fPrivate);
+            view = makeView(tab.fPrivate, tab.isTor());
         }
     }
     tab.fView = view;
@@ -1880,6 +2184,12 @@ void Browser::createPage(Tab& tab, WebKitWebView* related)
             tab.fBrowserNavigation = tab.fUrl;
             webkit_web_view_load_uri(view, tab.fUrl.c_str());
         }
+    } else if (tab.isTor() && !tab.fUrl.empty() && tab.fUrl != kTorPageURL && !torState().ready()
+        && (!g_ascii_strncasecmp(tab.fUrl.c_str(), "http://", 7) || !g_ascii_strncasecmp(tab.fUrl.c_str(), "https://", 8))) {
+        // A Tor tab's address waits on the Tor page for tor (#556).
+        tab.fTorPending = tab.fUrl;
+        tab.fUrl = kTorPageURL;
+        showTorPage(tab);
     } else if (!tab.fUrl.empty() && tab.fUrl != "about:blank") {
         tab.fBrowserNavigation = tab.fUrl;
         webkit_web_view_load_uri(view, tab.fUrl.c_str());
@@ -1962,7 +2272,7 @@ bool Browser::transferTab(Tab& tab, Window& target, size_t index)
     Window& source = tab.window();
     if (&source == &target)
         return true;
-    if (source.fPrivate != target.fPrivate || target.fClosing || source.fClosing)
+    if (source.fPrivate != target.fPrivate || source.fTor != target.fTor || target.fClosing || source.fClosing)
         return false;
     auto position = source.indexOf(tab);
     if (!position)
@@ -2409,6 +2719,13 @@ void Browser::showLoadError(Tab& tab, const char* uri, GError* error)
     if (failure == summit::LoadFailure::None)
         return;
     auto text = summit::DescribeLoadFailure(failure, uri, error->message);
+    // An onion site outside Tor windows (refused before any name lookup):
+    // "Open in a Tor Window".
+    if (failure == summit::LoadFailure::Onion && uri && !tab.isTor()) {
+        tab.fBlockedOnion = uri;
+        showWarningPage(tab, uri, text.title, { text.explanation }, "tor", "Open in a Tor Window");
+        return;
+    }
     // HTTPS-Only's https address failed (not its certificate: that is the
     // certificate warning): the HTTPS-Only page.
     if (uri && !tab.fHttpsOnlyURL.empty() && tab.fHttpsOnlyURL == uri) {
@@ -2543,7 +2860,7 @@ bool Browser::applySitePolicies(Tab& tab, WebKitPolicyDecision* decision, const 
     if (!web)
         return false;
     // The page's website policies as Preferences say now (GPC, autoplay).
-    WebKitWebsitePolicies* policies = websitePolicies();
+    WebKitWebsitePolicies* policies = websitePolicies(tab.isTor());
     webkit_policy_decision_use_with_policies(decision, policies);
     g_object_unref(policies);
     return true;
@@ -2594,6 +2911,14 @@ void Browser::safetyLink(Tab& tab, const std::string& link)
         // is kept for a week and applies to private windows too; a private
         // window's lasts as long as its session.
         const std::string sha256 = CertificateSha256(certificate.get());
+        if (tab.isTor()) {
+            // In the Tor session only, until the last Tor window closes.
+            webkit_network_session_allow_tls_certificate_for_host(session(tab), certificate.get(), host.c_str());
+            fAllowedCertificates[2].insert(host + " " + sha256);
+            tab.fBrowserNavigation = url;
+            webkit_web_view_load_uri(tab.fView, url.c_str());
+            return;
+        }
         if (!tab.fPrivate) {
             gchar* subject = g_tls_certificate_get_subject_name(certificate.get());
             fProfile.TrustCertificate({ host, sha256, subject ? subject : "", static_cast<int64_t>(time(nullptr)) });
@@ -2611,6 +2936,11 @@ void Browser::safetyLink(Tab& tab, const std::string& link)
         g_message("Summit: certificate accepted for %s", host.c_str());
         tab.fBrowserNavigation = url;
         webkit_web_view_load_uri(tab.fView, url.c_str());
+    } else if (action == "tor" && !tab.fBlockedOnion.empty()) {
+        // An onion site outside Tor windows (#331): it opens in a Tor window.
+        openInTorWindow(std::exchange(tab.fBlockedOnion, std::string()));
+        if (webkit_web_view_can_go_back(tab.fView))
+            webkit_web_view_go_back(tab.fView);
     } else if (action == "visit") {
         // Allowed until Summit quits, as on air/OS.
         fSafeBrowsing->allowHost(url);
@@ -2627,14 +2957,16 @@ void Browser::certificateFailed(Tab& tab, const char* uri, GTlsCertificate* cert
 {
     const std::string url = uri ? uri : "", host = WebHost(url);
     const std::string sha256 = certificate ? CertificateSha256(certificate) : std::string();
-    const auto saved = trustedCertificates();
+    // Tor windows (#513, #556) use none of the profile's exceptions: only
+    // those of the Tor session, in memory.
+    const auto saved = tab.isTor() ? std::vector<summit::TrustedCertificate>() : trustedCertificates();
     // A certificate trusted already (in an earlier run, or in a normal
     // window for a private one): the engine gets it and the page loads
     // again. Once only: given and still failing, the warning shows.
-    auto& allowed = fAllowedCertificates[tab.fPrivate];
+    auto& allowed = fAllowedCertificates[certificateSlot(tab)];
     const bool trusted = std::any_of(saved.begin(), saved.end(), [&](const auto& entry) { return entry.host == host && entry.sha256 == sha256; });
     if (trusted && !sha256.empty() && !allowed.contains(host + " " + sha256) && tab.fView) {
-        webkit_network_session_allow_tls_certificate_for_host(session(tab.fPrivate), certificate, host.c_str());
+        webkit_network_session_allow_tls_certificate_for_host(session(tab), certificate, host.c_str());
         allowed.insert(host + " " + sha256);
         tab.fBrowserNavigation = url;
         webkit_web_view_load_uri(tab.fView, url.c_str());
@@ -2664,7 +2996,7 @@ void Browser::certificateFailed(Tab& tab, const char* uri, GTlsCertificate* cert
         paragraphs = { "Summit could not verify the certificate of " + host + (problem.empty() ? std::string(".") : ": " + problem + ".")
                 + " Someone could be impersonating " + host + " to read what you send it.",
             "Continue only if you know this device or site, such as your own router, and trust the network you are on. Summit will "
-            "then remember this certificate for " + host + (tab.fPrivate ? " until the private windows close" : " for a week")
+            "then remember this certificate for " + host + (tab.isTor() ? " until the Tor windows close" : tab.fPrivate ? " until the private windows close" : " for a week")
                 + ", and not ask again unless the certificate changes." };
     }
     showWarningPage(tab, url, title, paragraphs, "certificate", "Continue to " + host);
@@ -2701,6 +3033,12 @@ void Browser::removeAllTrustedCertificates()
 
 void Browser::handlePermission(Tab& tab, WebKitPermissionRequest* request)
 {
+    // Tor windows refuse location outright (#330, #556): it would tell sites
+    // where the person is, which Tor hides.
+    if (tab.isTor() && WEBKIT_IS_GEOLOCATION_PERMISSION_REQUEST(request)) {
+        webkit_permission_request_deny(request);
+        return;
+    }
     auto* view = tab.fView;
     std::vector<std::string> permissions;
     if (WEBKIT_IS_GEOLOCATION_PERMISSION_REQUEST(request))
@@ -3081,6 +3419,23 @@ void Browser::configurePage(Tab& tab)
                 webkit_policy_decision_download(decision);
                 return TRUE;
             }
+            // Onion-Location (#331, #556): an https site that names its onion
+            // service goes there in a Tor window when Preferences › Privacy ›
+            // Tor says so (as Tor Browser's "prioritize .onion sites").
+            auto& browser = Browser::shared();
+            if (tab->isTor() && browser.fTorChoices.openOnionAutomatically
+                && webkit_response_policy_decision_is_main_frame_main_resource(response)) {
+                auto* uriResponse = webkit_response_policy_decision_get_response(response);
+                const char* page = uriResponse ? webkit_uri_response_get_uri(uriResponse) : nullptr;
+                SoupMessageHeaders* headers = uriResponse ? webkit_uri_response_get_http_headers(uriResponse) : nullptr;
+                const char* header = headers ? soup_message_headers_get_one(headers, "Onion-Location") : nullptr;
+                if (auto offer = page && header ? summit::tor::OnionLocationOffer(page, header) : std::nullopt) {
+                    g_message("Summit: Tor: the site's onion address (Onion-Location)");
+                    webkit_policy_decision_ignore(decision);
+                    browser.navigate(*tab, *offer);
+                    return TRUE;
+                }
+            }
         }
         if (type == WEBKIT_POLICY_DECISION_TYPE_NAVIGATION_ACTION) {
             auto* action = webkit_navigation_policy_decision_get_navigation_action(WEBKIT_NAVIGATION_POLICY_DECISION(decision));
@@ -3096,6 +3451,12 @@ void Browser::configurePage(Tab& tab)
             if (target && (!linkFrame || webkit_frame_info_is_main_frame(linkFrame))
                 && (Browser::shared().fPages->pageLink(*tab, target) || Browser::shared().fFeeds->pageLink(*tab, target))) {
                 webkit_policy_decision_ignore(decision);
+                return TRUE;
+            }
+            // The Tor page's buttons (summit-tor:, #556).
+            if (target && g_str_has_prefix(target, summit::tor::kTorPageScheme) && target[strlen(summit::tor::kTorPageScheme)] == ':') {
+                webkit_policy_decision_ignore(decision);
+                Browser::shared().torLink(*tab, target);
                 return TRUE;
             }
             // The links of Safe Browsing's warning (summit-safety:).

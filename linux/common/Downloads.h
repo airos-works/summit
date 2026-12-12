@@ -24,6 +24,8 @@ public:
         uint64_t id = 0;
         summit::DownloadRecord record;
         bool isPrivate = false;
+        // From a Tor window (#556): it is made again only through tor.
+        bool isTor = false;
         // While it runs: the engine's download, and its recent speed.
         WebKitDownload* download = nullptr;
         double rate = 0;
@@ -42,7 +44,7 @@ public:
     // The list of earlier runs (newest first).
     void load(const std::filesystem::path& file);
     // A download the engine started (in a private window's session or not).
-    void track(WebKitDownload*, bool isPrivate);
+    void track(WebKitDownload*, bool isPrivate, bool isTor = false);
 
     // Newest first.
     const std::vector<std::unique_ptr<Item>>& items() const { return fItems; }

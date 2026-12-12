@@ -257,6 +257,7 @@ void showPreferences(QWidget* parent)
     privacyLayout->addWidget(privacy);
     privacyLayout->addWidget(protectionPreferences(privacyPage));
     privacyLayout->addWidget(summit::kde::autoFillGroup(privacyPage));
+    privacyLayout->addWidget(summit::kde::torGroup(privacyPage));
     privacyLayout->addStretch();
     layout->addStretch();
     tabs->addTab(sitePermissionsPage(tabs), QStringLiteral("Site Permissions"));
@@ -358,6 +359,12 @@ int main(int argc, char** argv)
     // Extensions' windows.create.
     Browser::shared().windowFactory = [](bool isPrivate) -> summit::desktop::Window* {
         auto* window = new BrowserWindow(isPrivate);
+        window->show();
+        return &window->window();
+    };
+    // Private windows with Tor (#556): the onion page's "Open in a Tor Window", the MCP server.
+    Browser::shared().torWindowFactory = []() -> summit::desktop::Window* {
+        auto* window = new BrowserWindow(true, true);
         window->show();
         return &window->window();
     };

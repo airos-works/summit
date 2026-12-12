@@ -618,6 +618,115 @@ void FillProfiles(AdwPreferencesGroup* group)
     }
 }
 
+void AddTorGroup(AdwPreferencesPage* page)
+{
+    auto& browser = Browser::shared();
+    auto* group = adw_preferences_group_new();
+    adw_preferences_group_set_title(ADW_PREFERENCES_GROUP(group), "Tor");
+    adw_preferences_group_set_description(ADW_PREFERENCES_GROUP(group),
+        "Private windows with Tor (main menu › New Private Window with Tor) send every page through Summit's own tor. Where "
+        "Tor is blocked, a bridge reaches it. Changing the bridges restarts tor if Tor windows are open.");
+    // The bridges: none, the built-in kinds, or your own lines.
+    auto* bridges = adw_combo_row_new();
+    adw_preferences_row_set_title(ADW_PREFERENCES_ROW(bridges), "Bridges");
+    auto* labels = gtk_string_list_new(nullptr);
+    guint selected = 0;
+    const auto& choices = summit::tor::BridgeChoices();
+    for (guint i = 0; i < choices.size(); ++i) {
+        gtk_string_list_append(labels, choices[i].label);
+        if (browser.torSettings().bridges == choices[i].id)
+            selected = i;
+    }
+    adw_combo_row_set_model(ADW_COMBO_ROW(bridges), G_LIST_MODEL(labels));
+    g_object_unref(labels);
+    adw_combo_row_set_selected(ADW_COMBO_ROW(bridges), selected);
+    adw_preferences_group_add(ADW_PREFERENCES_GROUP(group), bridges);
+
+    // Your bridge lines (bridges.torproject.org), one a line, checked as typed.
+    auto* custom = adw_expander_row_new();
+    adw_preferences_row_set_title(ADW_PREFERENCES_ROW(custom), "Your bridges");
+    adw_expander_row_set_subtitle(ADW_EXPANDER_ROW(custom), "Bridge lines from bridges.torproject.org, one a line");
+    auto* text = gtk_text_view_new();
+    gtk_text_view_set_monospace(GTK_TEXT_VIEW(text), TRUE);
+    gtk_text_view_set_wrap_mode(GTK_TEXT_VIEW(text), GTK_WRAP_CHAR);
+    gtk_widget_set_size_request(text, -1, 96);
+    gtk_widget_set_margin_start(text, 12);
+    gtk_widget_set_margin_end(text, 12);
+    gtk_widget_set_margin_top(text, 8);
+    gtk_widget_set_margin_bottom(text, 8);
+    gtk_text_buffer_set_text(gtk_text_view_get_buffer(GTK_TEXT_VIEW(text)), browser.torSettings().customBridges.c_str(), -1);
+    auto* check = gtk_label_new("");
+    gtk_label_set_xalign(GTK_LABEL(check), 0);
+    gtk_label_set_wrap(GTK_LABEL(check), TRUE);
+    gtk_widget_add_css_class(check, "dim-label");
+    gtk_widget_set_margin_start(check, 12);
+    gtk_widget_set_margin_end(check, 12);
+    gtk_widget_set_margin_bottom(check, 8);
+    auto* box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    gtk_box_append(GTK_BOX(box), text);
+    gtk_box_append(GTK_BOX(box), check);
+    adw_expander_row_add_row(ADW_EXPANDER_ROW(custom), box);
+    adw_preferences_group_add(ADW_PREFERENCES_GROUP(group), custom);
+    auto checkLines = [](GtkLabel* label, const std::string& lines) {
+        std::vector<std::string> errors;
+        auto parsed = summit::tor::ParseBridgeLines(lines, &errors);
+        std::string message = errors.empty() ? (parsed.empty() ? std::string("No bridges entered.")
+            : std::to_string(parsed.size()) + (parsed.size() == 1 ? " bridge." : " bridges.")) : errors.front();
+        gtk_label_set_text(label, message.c_str());
+    };
+    checkLines(GTK_LABEL(check), browser.torSettings().customBridges);
+    g_object_set_data(G_OBJECT(gtk_text_view_get_buffer(GTK_TEXT_VIEW(text))), "summit-check", check);
+    g_signal_connect(gtk_text_view_get_buffer(GTK_TEXT_VIEW(text)), "changed", G_CALLBACK(+[](GtkTextBuffer* buffer, gpointer) {
+        GtkTextIter start;
+        GtkTextIter end;
+        gtk_text_buffer_get_bounds(buffer, &start, &end);
+        g_autofree char* lines = gtk_text_buffer_get_text(buffer, &start, &end, FALSE);
+        auto settings = Browser::shared().torSettings();
+        settings.customBridges = lines ? lines : "";
+        std::vector<std::string> errors;
+        auto parsed = summit::tor::ParseBridgeLines(settings.customBridges, &errors);
+        auto* label = GTK_LABEL(g_object_get_data(G_OBJECT(buffer), "summit-check"));
+        std::string message = errors.empty() ? (parsed.empty() ? std::string("No bridges entered.")
+            : std::to_string(parsed.size()) + (parsed.size() == 1 ? " bridge." : " bridges.")) : errors.front();
+        gtk_label_set_text(label, message.c_str());
+        Browser::shared().setTorSettings(settings);
+    }), nullptr);
+    (void)checkLines;
+    gtk_widget_set_visible(custom, browser.torSettings().bridges == "custom");
+    g_object_set_data(G_OBJECT(bridges), "summit-custom", custom);
+    g_signal_connect(bridges, "notify::selected", G_CALLBACK(+[](AdwComboRow* row, GParamSpec*, gpointer) {
+        const auto& choices = summit::tor::BridgeChoices();
+        guint index = adw_combo_row_get_selected(row);
+        if (index >= choices.size())
+            return;
+        auto settings = Browser::shared().torSettings();
+        settings.bridges = choices[index].id;
+        gtk_widget_set_visible(GTK_WIDGET(g_object_get_data(G_OBJECT(row), "summit-custom")), settings.bridges == "custom");
+        Browser::shared().setTorSettings(settings);
+    }), nullptr);
+
+    auto* onion = adw_switch_row_new();
+    adw_preferences_row_set_title(ADW_PREFERENCES_ROW(onion), "Open sites' .onion addresses automatically in Tor windows");
+    adw_switch_row_set_active(ADW_SWITCH_ROW(onion), browser.torSettings().openOnionAutomatically);
+    g_signal_connect(onion, "notify::active", G_CALLBACK(+[](AdwSwitchRow* row, GParamSpec*, gpointer) {
+        auto settings = Browser::shared().torSettings();
+        settings.openOnionAutomatically = adw_switch_row_get_active(row);
+        Browser::shared().setTorSettings(settings);
+    }), nullptr);
+    adw_preferences_group_add(ADW_PREFERENCES_GROUP(group), onion);
+
+    // Whether this system has tor.
+    auto* program = adw_action_row_new();
+    adw_preferences_row_set_title(ADW_PREFERENCES_ROW(program), "tor");
+    const std::string tor = summit::desktop::TorService::torProgram();
+    const std::string transport = summit::desktop::TorService::transportProgram();
+    std::string where = tor.empty() ? "Not installed: install your distribution's tor package (sudo apt install tor, sudo dnf install tor)."
+        : tor + (transport.empty() ? " (no lyrebird or obfs4proxy: bridges with a transport need one)" : ", transports: " + transport);
+    adw_action_row_set_subtitle(ADW_ACTION_ROW(program), where.c_str());
+    adw_preferences_group_add(ADW_PREFERENCES_GROUP(group), program);
+    adw_preferences_page_add(page, ADW_PREFERENCES_GROUP(group));
+}
+
 void AddProfilesGroup(AdwPreferencesPage* page)
 {
     auto* group = adw_preferences_group_new();

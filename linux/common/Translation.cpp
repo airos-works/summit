@@ -337,6 +337,10 @@ void Translation::pageCreated(WebKitWebView* view)
 
 void Translation::translatePage(Tab& tab)
 {
+    // Not in Tor windows (#556): the translator's models come over the
+    // application's own connection.
+    if (tab.isTor())
+        return;
     auto& state = this->state(tab);
     if (state.active) {
         state.dismissed = false;
@@ -394,7 +398,7 @@ void Translation::probe(Tab& tab, bool manual)
 {
     auto& state = this->state(tab);
     const std::string url = CurrentURL(tab);
-    if (!tab.view() || tab.loading() || tab.crashed() || tab.readerActive() || state.request || (!manual && state.probed)
+    if (!tab.view() || tab.isTor() || tab.loading() || tab.crashed() || tab.readerActive() || state.request || (!manual && state.probed)
         || !IsWeb(url) || DocumentScript().empty() || Models().empty()) {
         if (manual && !IsWeb(url)) {
             state.phase = "error";

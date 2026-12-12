@@ -282,6 +282,9 @@ deb_build() { # NAME ROOT DEPENDS RECOMMENDS DESCRIPTION...
         echo "Installed-Size: $(du -sk --exclude=DEBIAN "$dir" | cut -f1)"
         echo "Depends: $depends"
         [ -n "$recommends" ] && echo "Recommends: $recommends"
+        # Tor windows (#556) run the distribution's tor: suggested, not
+        # recommended, since its package starts a system tor daemon.
+        [ "$name" = summit-browser ] && echo "Suggests: tor, obfs4proxy | lyrebird"
         echo "Section: web"
         echo "Priority: optional"
         echo "Homepage: $HOMEPAGE"
@@ -369,6 +372,7 @@ AutoReqProv: no
 $(rpm_requires "$STAGE/common")
 $(for r in $RPM_REQUIRES; do echo "Requires: $r"; done)
 $(for r in $RPM_RECOMMENDS; do echo "Recommends: $r"; done)
+Suggests: tor
 
 %description
 Summit is a web browser built on WebKit, with extensions, tracker and ad

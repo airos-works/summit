@@ -204,10 +204,11 @@ public:
 
 } // namespace
 
-BrowserWindow::BrowserWindow(bool isPrivate)
+BrowserWindow::BrowserWindow(bool isPrivate, bool tor)
 {
     setAttribute(Qt::WA_DeleteOnClose);
-    m_model = &browser().newWindow(isPrivate, this);
+    m_model = &browser().newWindow(isPrivate, this, tor);
+    isPrivate = m_model->isPrivate();
     // One filter for every window.
     static auto* shortcuts = [] {
         auto* filter = new ExtensionShortcutFilter(qApp);
@@ -588,8 +589,21 @@ BrowserWindow::BrowserWindow(bool isPrivate)
     buildMenus();
     updateToolbar();
     setExtensionTheme(browser().extensions().defaultTheme());
-    if (isPrivate)
+    if (m_model->isTor()) {
+        setWindowTitle(QStringLiteral("Summit — Private with Tor"));
+        // Tor windows' purple toolbar and badge (#556).
+        auto* badge = new QLabel(QStringLiteral(" Tor "), this);
+        badge->setToolTip(QStringLiteral("A private window with Tor: its pages go through the Tor network"));
+        badge->setStyleSheet(QStringLiteral("QLabel { background: #7d4698; color: white; border-radius: 6px; padding: 1px 6px; font-weight: bold; }"));
+        if (m_toolbar)
+            m_toolbar->addWidget(badge);
+    } else if (isPrivate)
         setWindowTitle(QStringLiteral("Summit — Private"));
+}
+
+void BrowserWindow::showTorSettings()
+{
+    showPreferences(this);
 }
 
 void BrowserWindow::setExtensionTheme(const desktop::ExtensionTheme& theme)
@@ -701,6 +715,18 @@ void BrowserWindow::buildMenus()
         window->window().newTab();
         window->show();
     }, "view-private");
+    // Private windows with Tor (#556).
+    add(file, QStringLiteral("New Private Window with &Tor"), { QKeySequence(Qt::SHIFT | Qt::ALT | Qt::Key_N) }, [] {
+        auto* window = new BrowserWindow(true, true);
+        window->window().newTab();
+        window->show();
+    }, "security-high");
+    if (m_model->isTor()) {
+        add(file, QStringLiteral("New Tor &Connection for This Site"), { QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_U) }, [this] {
+            if (auto* tab = selectedTab())
+                browser().newTorConnection(*tab);
+        }, "view-refresh");
+    }
     m_reopenTab = add(file, QStringLiteral("&Reopen Closed Tab"), { QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_T) }, [this] {
         // The newest closed tab or window.
         if (auto closed = browser().takeClosed(0))
@@ -1481,7 +1507,9 @@ void BrowserWindow::updateToolbar()
     if (loading)
         m_progress->setValue(std::max(10, static_cast<int>(tab->progress() * 100)));
     QString title = tab ? qt(tab->displayTitle()) : QStringLiteral("Summit");
-    if (m_model && m_model->isPrivate())
+    if (m_model && m_model->isTor())
+        title += QStringLiteral(" — Private with Tor");
+    else if (m_model && m_model->isPrivate())
         title += QStringLiteral(" — Private");
     if (m_model)
         title = qt(m_model->windowTitlePrefix()) + title;
@@ -2163,7 +2191,7 @@ void BrowserWindow::chooseFile(const std::string& title, bool save, const std::s
 
 void BrowserWindow::openInNewWindow(const QString& url)
 {
-    auto* window = new BrowserWindow(m_model->isPrivate());
+    auto* window = new BrowserWindow(m_model->isPrivate(), m_model->isTor());
     window->window().newTab(url.toStdString());
     window->show();
 }
@@ -2182,6 +2210,8 @@ bool BrowserWindow::showContextMenu(ContextMenuInfo& info)
         if (open.contains(QLatin1String("Link")))
         {
             menu->addAction(QStringLiteral("Open Link in New Window"), this, [this, address] { openInNewWindow(address); });
+            if (!m_model->isTor() && (address.startsWith(QLatin1String("http://")) || address.startsWith(QLatin1String("https://"))))
+                menu->addAction(QStringLiteral("Open Link in New Tor Window"), this, [address] { browser().openInTorWindow(address.toStdString()); });
             // Tab tiling (#336).
             for (bool follower : { false, true }) {
                 menu->addAction(follower ? QStringLiteral("Open Link in Tiled Follower Tab") : QStringLiteral("Open Link in Tiled Tab"), this,

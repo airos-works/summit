@@ -177,6 +177,9 @@ struct TorPage {
     bool missing = false;
     // Installing it: what the installer does now, and its error.
     std::string installing, installError;
+    // Linux (#556): how to install the system's tor, said in place of the
+    // Install button (Summit does not install it).
+    std::string missingHelp;
     std::string token;
     // Android's Tor tabs (#357): the page speaks of tabs and of the app's
     // menu and settings, not of windows, File and Preferences.

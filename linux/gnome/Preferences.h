@@ -19,6 +19,8 @@ void AddProfilesGroup(AdwPreferencesPage*);
 void AddTranslationGroup(AdwPreferencesPage*);
 // Preferences › Privacy › AutoFill: addresses and form history (#149).
 void AddAutoFillGroup(AdwPreferencesPage*);
+// Preferences › Privacy › Tor: bridges for Tor windows (#556, #332).
+void AddTorGroup(AdwPreferencesPage*);
 void AddSitePermissionsPage(AdwPreferencesDialog*);
 void AddNetworkPage(AdwPreferencesDialog*);
 void AddUpdateCheckRow(AdwPreferencesGroup*);

@@ -56,9 +56,9 @@ std::string FileIcon(const std::string& path, int size)
     return url;
 }
 
-BrowserWindow* NewWindow(GApplication* application, bool isPrivate, const char* url = nullptr)
+BrowserWindow* NewWindow(GApplication* application, bool isPrivate, const char* url = nullptr, bool tor = false)
 {
-    auto* window = BrowserWindow::create(ADW_APPLICATION(application), isPrivate);
+    auto* window = BrowserWindow::create(ADW_APPLICATION(application), isPrivate, tor);
     window->window().newTab(url ? url : "");
     window->present();
     return window;
@@ -99,6 +99,12 @@ void Startup(GApplication* application, gpointer)
         window->present();
         return &window->window();
     };
+    // Private windows with Tor (#556): the onion page's "Open in a Tor Window", the MCP server.
+    Browser::shared().torWindowFactory = [application]() -> summit::desktop::Window* {
+        auto* window = BrowserWindow::create(ADW_APPLICATION(application), true, true);
+        window->present();
+        return &window->window();
+    };
     Browser::shared().fileIcon = FileIcon;
     Browser::shared().openWebAppWindow = [application](const std::string& id) { OpenWebApp(application, id); };
     {
@@ -118,6 +124,7 @@ void Startup(GApplication* application, gpointer)
     static const AppAction actions[] = {
         { "new-window", [](GApplication* app) { NewWindow(app, false); } },
         { "new-private-window", [](GApplication* app) { NewWindow(app, true); } },
+        { "new-tor-window", [](GApplication* app) { NewWindow(app, true, nullptr, true); } },
         { "quit", [](GApplication* app) {
             Browser::shared().quit();
             // Close every window: each closes its tabs.
@@ -162,6 +169,8 @@ void Startup(GApplication* application, gpointer)
     static const Accel accels[] = {
         { "app.new-window", { "<Control>n" } },
         { "app.new-private-window", { "<Control><Shift>n", "<Control><Shift>p" } },
+        { "app.new-tor-window", { "<Shift><Alt>n" } },
+        { "win.new-tor-connection", { "<Control><Shift>u" } },
         { "app.quit", { "<Control>q" } },
         { "app.preferences", { "<Control>comma" } },
         { "app.clear-data", { "<Control><Shift>Delete" } },
@@ -388,6 +397,7 @@ void ShowPreferences(GtkApplication* application)
     adw_preferences_group_add(ADW_PREFERENCES_GROUP(tracking), crossSite);
     adw_preferences_page_add(ADW_PREFERENCES_PAGE(privacy), ADW_PREFERENCES_GROUP(tracking));
     summit::gnome::AddProtectionPreferences(ADW_PREFERENCES_PAGE(privacy));
+    summit::gnome::AddTorGroup(ADW_PREFERENCES_PAGE(privacy));
 
     // Hardened mode (#456): every site, apart from those the page menu's
     // "Hardened Mode for This Site" turns it off for.

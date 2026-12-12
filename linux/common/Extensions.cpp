@@ -1288,6 +1288,9 @@ void Extensions::syncTabs(Window* first, Tab* moved)
         if (window.get() != first)
             order.push_back(window.get());
     }
+    // Tor windows are no extension's (#556): extensions never learn of them
+    // (their pages have no extension controller either).
+    std::erase_if(order, [](Window* window) { return window->isTor(); });
     for (Window* window : order) {
         json pages = json::array();
         json movedPages = json::array();

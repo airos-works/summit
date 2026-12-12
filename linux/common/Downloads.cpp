@@ -127,11 +127,12 @@ bool Downloads::running() const
     return std::any_of(fItems.begin(), fItems.end(), [](auto& item) { return item->record.state == State::Active; });
 }
 
-void Downloads::track(WebKitDownload* download, bool isPrivate)
+void Downloads::track(WebKitDownload* download, bool isPrivate, bool isTor)
 {
     auto item = std::make_unique<Item>();
     item->id = fNextId++;
     item->isPrivate = isPrivate;
+    item->isTor = isTor;
     item->download = WEBKIT_DOWNLOAD(g_object_ref(download));
     if (auto* request = webkit_download_get_request(download)) {
         const char* uri = webkit_uri_request_get_uri(request);
@@ -291,10 +292,15 @@ void Downloads::retry(uint64_t id)
     if (!item || item->download || item->record.requestURL.empty())
         return;
     std::string url = item->record.requestURL;
-    bool isPrivate = item->isPrivate;
+    bool isPrivate = item->isPrivate, isTor = item->isTor;
+    // A Tor window's download goes again through tor only, while Tor
+    // windows are open (never outside Tor).
+    WebKitNetworkSession* session = isTor ? fBrowser.fTorSession : fBrowser.session(isPrivate);
+    if (!session)
+        return;
     // The download made again takes its place at the top of the list.
     remove(id);
-    webkit_network_session_download_uri(fBrowser.session(isPrivate), url.c_str());
+    webkit_network_session_download_uri(session, url.c_str());
 }
 
 void Downloads::open(uint64_t id)

@@ -20,6 +20,8 @@
     extern "C" const char symbol##_start[] __asm__(#symbol "_start");                      \
     extern "C" const char symbol##_end[] __asm__(#symbol "_end");
 
+// Tor Browser's built-in bridges (TorService.cpp), as Android's assets carry them.
+SUMMIT_INCBIN(summit_tor_bridges, "../android/app/src/main/assets/tor/bridges.json")
 SUMMIT_INCBIN(summit_cb_cname, "content-blocker/brave-firstparty-cname.txt")
 SUMMIT_INCBIN(summit_cb_cookies, "content-blocker/easylist-cookies.txt")
 SUMMIT_INCBIN(summit_cb_easylist, "content-blocker/easylist.txt")
@@ -65,6 +67,7 @@ struct Resource {
 #define SUMMIT_RESOURCE(symbol, file) Resource { file, symbol##_start, symbol##_end }
 
 const std::array kResources {
+    SUMMIT_RESOURCE(summit_tor_bridges, "tor/bridges.json"),
     SUMMIT_RESOURCE(summit_cb_cname, "content-blocker/brave-firstparty-cname.txt"),
     SUMMIT_RESOURCE(summit_cb_cookies, "content-blocker/easylist-cookies.txt"),
     SUMMIT_RESOURCE(summit_cb_easylist, "content-blocker/easylist.txt"),

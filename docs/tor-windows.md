@@ -11,7 +11,7 @@ your IP address from the sites, but a browser that is not built for Tor
 from the ground up is easier to fingerprint and to deanonymise than Tor
 Browser. People who need strong anonymity should use Tor Browser.
 
-Android has Tor tabs (#357, below); the Linux build has no Tor windows yet.
+Android has Tor tabs (#357) and Linux has Tor windows (#556): both are described below.
 
 ## What the user sees
 
@@ -271,3 +271,77 @@ from the header only (not from `<meta http-equiv>`).
   tor). The network process stores no tickets at all
   (`SoupNetworkSession::disableTLSSessionResumptionSummit`).
 
+## Linux: Tor windows (#556)
+
+**New Private Window with Tor** is in GNOME's main menu and KDE's File
+menu (Shift+Alt+N). It opens a Tor window with the same page, session rules
+and engine path as Android's Tor tabs. The window has a purple header and a
+"Tor" badge, and its title ends in "Private with Tor". **New Tor Connection
+for This Site** (Ctrl+Shift+U) is in the window's menu. A link's context menu
+in other windows has **Open Link in New Tor Window**, and an onion address
+there shows **Open in a Tor Window**.
+
+- **tor is the system's.** Summit runs the distribution's tor program
+  (`SUMMIT_TOR` names another; otherwise PATH, `/usr/bin`, `/usr/sbin`). It
+  runs it as a process of its own, never the system's Tor service or its
+  port 9050. That process uses core's torrc: data in
+  `~/.local/share/summit/Tor` (0700), automatic loopback ports, cookie
+  authentication, `IsolateSOCKSAuth`, and Summit as its owner.
+- **Bridges.** Transports come from lyrebird, or obfs4proxy, in PATH. Tor
+  Browser's built-in bridges are built into Summit from
+  `android/app/src/main/assets/tor/bridges.json`.
+- **Packages.** The packages Suggest tor rather than Recommend it, because
+  its package starts a system tor daemon. Without tor, the Tor page says how
+  to install it and offers Try Again. Nothing loads in the meantime: the
+  session's proxy is a closed port, so there is never a direct connection.
+- **Code.** `linux/common/TorService.cpp` holds the process and the control
+  port: a worker thread like Android's TorService.kt, with
+  `posix_spawn` and core's `TakeReply` and `ParseBootstrap`. The Tor parts
+  of `Browser.cpp` are the session, the page and the windows.
+- **The session.** `Browser::session(isPrivate, tor)` makes a third
+  ephemeral session. Before its first page it gets
+  `webkit_summit_network_session_set_tor` (the engine's per-site circuits;
+  host names go to SOCKS), tracking prevention, third-party cookie blocking
+  and fingerprinting protection at "*" = 1. It does not get the profile's
+  per-site choices, secure DNS, an extension's proxy or hardened sites.
+- **The pages.** Their settings (`torPageSettings`) turn WebRTC, media
+  devices, WebTransport, WebUSB, WebHID, WebBluetooth, WebSerial and DNS
+  prefetching off, and use the Safari macOS user agent. The engine puts
+  Summit's web features on a settings object when its first page is made,
+  WebRTC among them. `enforceTorPageSettings` therefore turns them off again
+  after each Tor page is made, before it loads.
+- **What Tor windows leave out.** The pages have no extension controller,
+  because their store is neither the normal one nor the private one, and
+  `Extensions::syncTabs` leaves Tor windows out. Translation is off. GPC is
+  always sent. Location is refused. Certificate exceptions last only for
+  the Tor session (slot 2), and the profile's exceptions don't apply.
+  Downloads are retried only through tor.
+- **Preferences.** Privacy › Tor has the bridges, your bridge lines (checked
+  as typed), the onion auto-open choice, and whether tor and a transport are
+  installed. Changing bridges restarts tor, debounced to once typing pauses.
+- **MCP.** `open_window` takes `tor`, `tabs` reports a Tor window's tor
+  state, and `tab_control` has `new_tor_connection`.
+- **Leak test.** The kit is `kit/ui/steps/tor1.txt` with
+  `IMAGE=summit-uitest:tor`, which has tor, obfs4proxy and tcpdump. It
+  captures eth0 and lo from before the Tor window opens, then visits
+  check.torproject.org ("Congratulations. This browser is configured to use
+  Tor."), example.com and DuckDuckGo's onion service. It adds DNS-prefetch,
+  preconnect and image requests to names nobody else uses, and tries WebRTC
+  (`RTCPeerConnection` is undefined). On 12-12 the capture had no DNS query
+  for any of those names and no UDP from the Tor window. The only direct
+  connections were Summit's own requests: the Safe Browsing lists from
+  phishing.army and gitlab.io, and the update check to api.github.com.
+  Everything else went to tor relays, recognisable by their random
+  `www.*.com` TLS names. A normal tab's deliberate STUN request did show up,
+  so the capture does catch WebRTC.
+- **Not yet on Linux.**
+  - Rounded window sizes.
+  - Onion-Location's button: only the automatic choice works (a Tor
+    window's https page with the header goes to its onion address when
+    "Open sites' .onion addresses automatically" is on).
+  - The warnings on capture prompts and when opening downloads.
+  - 100 ms timer precision.
+  - Tor in a network process of its own (#515).
+  - The content blocker's per-site exceptions are process-wide on Linux
+    (no per-session policy), so a site's "blocker off" applies in Tor
+    windows too.

@@ -156,6 +156,13 @@ int main()
     page.connection.clear();
     page.missing = true;
     Expect(RenderTorPage(page).find("summit-tor:install?token=t0k") != std::string::npos, "missing component page");
+    // Linux (#556): how to install the system's tor, and Try Again, no Install button.
+    page.missingHelp = "Install the tor package <now>.";
+    html = RenderTorPage(page);
+    Expect(html.find("Install the tor package &lt;now&gt;.") != std::string::npos && html.find("summit-tor:retry?token=t0k") != std::string::npos
+            && html.find("summit-tor:install") == std::string::npos,
+        "Linux missing tor page");
+    page.missingHelp.clear();
     page = TorPage {};
     page.phase = "ready";
     html = RenderTorPage(page);

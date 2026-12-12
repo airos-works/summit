@@ -11,7 +11,8 @@ namespace summit::gnome {
 class BrowserWindow final : public summit::desktop::WindowDelegate {
 public:
     // A window with no tabs yet (the caller opens them on window()).
-    static BrowserWindow* create(AdwApplication*, bool isPrivate);
+    // tor: a private window with Tor (#556).
+    static BrowserWindow* create(AdwApplication*, bool isPrivate, bool tor = false);
     GtkWindow* gtkWindow() const { return GTK_WINDOW(fWindow); }
     summit::desktop::Window& window() const { return *fModel; }
     void present();
@@ -42,6 +43,7 @@ public:
     void hideAutoFill() override;
     void offerToSaveAddress(const summit::desktop::AddressSaveOffer&) override;
     void profilesChanged() override;
+    void showTorSettings() override;
     void showNewProfile();
     void focusAddressField() override;
     bool windowIsActive() const override;
@@ -80,7 +82,7 @@ public:
 private:
     BrowserWindow() = default;
     ~BrowserWindow() override = default;
-    void build(AdwApplication*, bool isPrivate);
+    void build(AdwApplication*, bool isPrivate, bool tor);
     void installActions();
     summit::desktop::Tab* selectedTab() const;
     // The tab whose tab menu is open (else the selected one).

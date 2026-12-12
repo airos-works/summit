@@ -433,6 +433,73 @@ QGroupBox* profilesGroup(QWidget* parent)
     return group;
 }
 
+// Preferences › Privacy › Tor (#556): bridges for Tor windows.
+QGroupBox* torGroup(QWidget* parent)
+{
+    auto& browser = Browser::shared();
+    auto* group = new QGroupBox(QStringLiteral("Tor"), parent);
+    auto* form = new QFormLayout(group);
+    auto* about = new QLabel(QStringLiteral("Private windows with Tor (File › New Private Window with Tor) send every page through "
+        "Summit's own tor. Where Tor is blocked, a bridge reaches it. Changing the bridges restarts tor if Tor windows are open."), group);
+    about->setWordWrap(true);
+    form->addRow(about);
+    auto* bridges = new QComboBox(group);
+    for (const auto& choice : summit::tor::BridgeChoices()) {
+        bridges->addItem(QString::fromUtf8(choice.label), QString::fromUtf8(choice.id));
+        if (browser.torSettings().bridges == choice.id)
+            bridges->setCurrentIndex(bridges->count() - 1);
+    }
+    form->addRow(QStringLiteral("Bridges:"), bridges);
+    auto* lines = new QPlainTextEdit(QString::fromStdString(browser.torSettings().customBridges), group);
+    lines->setPlaceholderText(QStringLiteral("Bridge lines from bridges.torproject.org, one a line"));
+    lines->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
+    lines->setMaximumHeight(110);
+    auto* check = new QLabel(group);
+    check->setWordWrap(true);
+    auto describe = [check](const std::string& text) {
+        std::vector<std::string> errors;
+        auto parsed = summit::tor::ParseBridgeLines(text, &errors);
+        check->setText(QString::fromStdString(errors.empty() ? (parsed.empty() ? std::string("No bridges entered.")
+            : std::to_string(parsed.size()) + (parsed.size() == 1 ? " bridge." : " bridges.")) : errors.front()));
+    };
+    describe(browser.torSettings().customBridges);
+    form->addRow(QStringLiteral("Your bridges:"), lines);
+    form->addRow(QString(), check);
+    auto showLines = [form, lines, check](bool on) {
+        form->setRowVisible(lines, on);
+        form->setRowVisible(check, on);
+    };
+    showLines(browser.torSettings().bridges == "custom");
+    QObject::connect(bridges, &QComboBox::currentIndexChanged, group, [bridges, showLines](int) {
+        auto settings = Browser::shared().torSettings();
+        settings.bridges = bridges->currentData().toString().toStdString();
+        showLines(settings.bridges == "custom");
+        Browser::shared().setTorSettings(settings);
+    });
+    QObject::connect(lines, &QPlainTextEdit::textChanged, group, [lines, describe] {
+        auto settings = Browser::shared().torSettings();
+        settings.customBridges = lines->toPlainText().toStdString();
+        describe(settings.customBridges);
+        Browser::shared().setTorSettings(settings);
+    });
+    auto* onion = new QCheckBox(QStringLiteral("Open sites' .onion addresses automatically in Tor windows"), group);
+    onion->setChecked(browser.torSettings().openOnionAutomatically);
+    QObject::connect(onion, &QCheckBox::toggled, group, [](bool on) {
+        auto settings = Browser::shared().torSettings();
+        settings.openOnionAutomatically = on;
+        Browser::shared().setTorSettings(settings);
+    });
+    form->addRow(onion);
+    const std::string tor = summit::desktop::TorService::torProgram();
+    const std::string transport = summit::desktop::TorService::transportProgram();
+    auto* program = new QLabel(QString::fromStdString(tor.empty()
+        ? "Not installed: install your distribution's tor package (sudo apt install tor, sudo dnf install tor)."
+        : tor + (transport.empty() ? " (no lyrebird or obfs4proxy: bridges with a transport need one)" : ", transports: " + transport)), group);
+    program->setWordWrap(true);
+    form->addRow(QStringLiteral("tor:"), program);
+    return group;
+}
+
 QGroupBox* autoFillGroup(QWidget* parent)
 {
     auto& profile = Browser::shared().profile();

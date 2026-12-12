@@ -468,6 +468,16 @@ a tab beside one side of another.
   - Dragging a tab from the strip onto the page.
   - Tile Group.
 
+## Tor windows
+
+Private windows with Tor (#556), as air/OS's (#330-#332): **New Private
+Window with Tor** (Shift+Alt+N) sends every page of the window through a tor
+Summit runs itself from the system's tor program (install the `tor`
+package). A window has a Tor page while tor connects, onion sites, bridges in
+Preferences › Privacy › Tor, and New Tor Connection for This Site
+(Ctrl+Shift+U). docs/tor-windows.md ("Linux") has how it works and the leak
+test.
+
 ## Profiles
 
 Browser profiles (#157) work as they do on air/OS. Each profile has its own

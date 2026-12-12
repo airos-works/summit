@@ -26,6 +26,7 @@
 #include "common/Protections.h"
 #include "common/SafeBrowsing.h"
 #include "common/Translation.h"
+#include "common/TorService.h"
 #include "core/PageProtections.h"
 #include "core/Profile.h"
 
@@ -93,6 +94,8 @@ public:
     uint64_t id() const { return fId; }
     Window& window() const { return *fWindow; }
     bool isPrivate() const { return fPrivate; }
+    // A Tor window's tab (#556): private, its pages through Summit's tor.
+    bool isTor() const;
     // The page, or null while the tab has none (not yet shown, or discarded
     // to save memory: it loads again when shown).
     WebKitWebView* view() const { return fView; }
@@ -190,6 +193,10 @@ private:
     // The https address HTTPS-Only sent the page to in place of an http one:
     // when it fails, the HTTPS-Only page offers the http one.
     std::string fHttpsOnlyURL;
+    // A Tor tab's address that waits for tor to connect (the Tor page shows).
+    std::string fTorPending;
+    // An onion address this (non-Tor) tab refused: "Open in a Tor Window".
+    std::string fBlockedOnion;
 };
 
 // A request a page made that needs the user's answer.
@@ -317,6 +324,8 @@ public:
     // profiles.json changed (here or in another profile's Summit): the
     // window's profile label and the menu of profiles.
     virtual void profilesChanged() { }
+    // Preferences › Privacy › Tor (the Tor page's Tor Settings…, #556).
+    virtual void showTorSettings() { }
     virtual void showBlockElement(const ElementPicker::Request&) { }
     virtual void closeBlockElement(uint64_t session) { }
     // Asks for a file: one to open, or (save) where to save one named
@@ -346,6 +355,9 @@ public:
     // The window's identifier, unique in the process (extensions name windows by it).
     uint64_t id() const { return fId; }
     bool isPrivate() const { return fPrivate; }
+    // A private window with Tor (#556): private, with a session of its own
+    // whose every request goes through Summit's tor.
+    bool isTor() const { return fTor; }
     // A web app's window (#75, Browser::makeWebApp): the app's identifier,
     // name and scope; empty for a browser window.
     const std::string& webApp() const { return fWebApp; }
@@ -409,11 +421,12 @@ public:
 
 private:
     friend class Browser;
-    Window(Browser& browser, uint64_t id, bool isPrivate, WindowDelegate* delegate)
-        : fBrowser(&browser), fId(id), fPrivate(isPrivate), fDelegate(delegate) { }
+    Window(Browser& browser, uint64_t id, bool isPrivate, bool tor, WindowDelegate* delegate)
+        : fBrowser(&browser), fId(id), fPrivate(isPrivate || tor), fTor(tor), fDelegate(delegate) { }
     Browser* fBrowser;
     uint64_t fId;
     bool fPrivate;
+    bool fTor;
     WindowDelegate* fDelegate;
     std::string fWebApp, fWebAppName, fWebAppScope;
     std::vector<std::unique_ptr<Tab>> fTabs;
@@ -432,6 +445,8 @@ private:
     Tab* dropTile(Tab&);
     void tilingsChanged();
 };
+
+inline bool Tab::isTor() const { return fWindow->isTor(); }
 
 // Called first in main() (#486, #411's rule): Summit as the packages install
 // it (in /opt/summit) ignores the variables that turn the sandbox off
@@ -494,7 +509,8 @@ public:
     static std::function<void(summit::Profile&)> historyRemoval(int64_t since);
 
     const std::vector<std::unique_ptr<Window>>& windows() const { return fWindows; }
-    Window& newWindow(bool isPrivate, WindowDelegate* delegate);
+    // tor: a private window with Tor (#556).
+    Window& newWindow(bool isPrivate, WindowDelegate* delegate, bool tor = false);
     // The interface's window closed: its tabs (and private session) go.
     void closeWindow(Window&);
     // The interface's window became the active one.
@@ -503,6 +519,28 @@ public:
     // Makes a window of the interface (shown, with no tabs yet), for
     // extensions' windows.create; set by the interface.
     std::function<Window*(bool isPrivate)> windowFactory;
+    // The same for a private window with Tor (the onion page's "Open in a
+    // Tor Window", the MCP server).
+    std::function<Window*()> torWindowFactory;
+
+    // Private windows with Tor (#556, docs/tor-windows.md, as air/OS's
+    // #330-#332): one ephemeral session for all of them, every request of it
+    // through Summit's own tor (TorService) with a circuit per site, names
+    // resolved by tor, nothing before tor is connected (the engine's
+    // webkit_summit_network_session_set_tor). tor runs while there are Tor
+    // windows; they end the session with the last of them.
+    static constexpr const char* kTorPageURL = "summit:tor";
+    const TorState& torState() const;
+    // Preferences › Privacy › Tor (tor.json in the profile's folder).
+    const summit::tor::Settings& torSettings() const { return fTorChoices; }
+    void setTorSettings(const summit::tor::Settings&);
+    // New Tor Connection for This Site: the tab's site gets new circuits,
+    // and the tab loads again through them.
+    void newTorConnection(Tab&);
+    // A Tor window showing url (the start page when empty).
+    Window* openInTorWindow(const std::string& url);
+    // tor again (the Tor page's Try Again).
+    void restartTor();
     // A tab showing url (empty: the start page) at the end of window; its page
     // is made even when it is not selected (extensions' tabs.create).
     Tab& openTab(Window&, const std::string& url, bool select, uint64_t openerCommand = 0);
@@ -520,7 +558,8 @@ public:
     bool quitting() const { return fQuitting; }
 
     WebKitWebContext* context() const { return fContext; }
-    WebKitNetworkSession* session(bool isPrivate);
+    WebKitNetworkSession* session(bool isPrivate, bool tor = false);
+    WebKitNetworkSession* session(const Tab& tab) { return session(tab.fPrivate, tab.isTor()); }
     // The session when it was made already (null otherwise).
     WebKitNetworkSession* existingSession(bool isPrivate) const { return isPrivate ? fPrivateSession : fSession; }
     // Summit's privacy protections (#483).
@@ -696,7 +735,7 @@ public:
     // WebExtensions (started with the normal session).
     Extensions& extensions() { return *fExtensions; }
     // A page with the normal session that is not a tab's (a popup's, a placeholder).
-    WebKitWebView* makeView(bool isPrivate);
+    WebKitWebView* makeView(bool isPrivate, bool tor = false);
     // The tab gets a placeholder page while it has no page (Extensions::syncTabs).
     void ensurePlaceholder(Tab&);
 
@@ -736,6 +775,7 @@ public:
 private:
     friend class Window;
     friend class Extensions;
+    friend class Downloads;
     friend class Pages;
     friend class Feeds;
     friend class Translation;
@@ -766,8 +806,35 @@ private:
     bool applySitePolicies(Tab&, WebKitPolicyDecision*, const char* url, const char* method);
     // Sites whose http pages the HTTPS-Only page's Continue let through.
     std::set<std::string> fHttpAllowedSites;
-    // Certificates given to the engine this run, by session: "host sha256".
-    std::set<std::string> fAllowedCertificates[2];
+    // Certificates given to the engine this run, by session (normal,
+    // private, Tor): "host sha256".
+    std::set<std::string> fAllowedCertificates[3];
+    static size_t certificateSlot(const Tab& tab) { return tab.isTor() ? 2 : tab.fPrivate ? 1 : 0; }
+    // Tor windows (#556): the session, its pages' settings, tor's settings
+    // given to the engine (port 0 until tor is ready: nothing loads), and
+    // their end with the last Tor window.
+    WebKitNetworkSession* fTorSession = nullptr;
+    WebKitSettings* fTorPageSettings = nullptr;
+    std::unique_ptr<TorService> fTor;
+    summit::tor::Settings fTorChoices;
+    std::string fTorSecret, fTorPageToken;
+    std::map<std::string, int> fTorGenerations;
+    int fTorCircuitCounter = 0;
+    guint fTorRestart = 0, fTorPageRefresh = 0;
+    TorService& torService();
+    void giveTorSettings();
+    void torStateChanged(const TorState&);
+    void endTorBrowsing();
+    WebKitSettings* torPageSettings();
+    void enforceTorPageSettings();
+    // The Tor page (summit:tor) of a Tor tab: tor's progress, then its search;
+    // and its links (summit-tor:ACTION?token=).
+    std::string torPage(const Tab&) const;
+    void showTorPage(Tab&);
+    void torLink(Tab&, const std::string& link);
+    // Typed text in a Tor window: an onion site, or a search with
+    // DuckDuckGo's onion service; nullopt for other addresses.
+    static std::optional<std::string> torAddress(const std::string& text);
     void handlePermission(Tab&, WebKitPermissionRequest*);
     void updateIcon(Tab&);
     void changed(Tab&, unsigned changes);
@@ -839,7 +906,7 @@ private:
     std::unique_ptr<McpService> fMcp;
     GFileMonitor* fProfilesMonitor = nullptr;
     std::unique_ptr<WebApps> fWebApps;
-    WebKitWebsitePolicies* websitePolicies();
+    WebKitWebsitePolicies* websitePolicies(bool tor = false);
 };
 
 } // namespace summit::desktop

@@ -77,10 +77,10 @@ void AppendItem(GMenu* menu, const char* label, const char* action, const std::s
 
 } // namespace
 
-BrowserWindow* BrowserWindow::create(AdwApplication* application, bool isPrivate)
+BrowserWindow* BrowserWindow::create(AdwApplication* application, bool isPrivate, bool tor)
 {
     auto* window = new BrowserWindow;
-    window->build(application, isPrivate);
+    window->build(application, isPrivate, tor);
     window->setExtensionTheme(browser().extensions().defaultTheme());
     return window;
 }
@@ -176,6 +176,7 @@ GtkWidget* ShortcutsWindow()
     static const Group groups[] = {
         { "Windows and Tabs", {
             { "New Window", "app.new-window" }, { "New Private Window", "app.new-private-window" },
+            { "New Private Window with Tor", "app.new-tor-window" }, { "New Tor Connection for This Site", "win.new-tor-connection" },
             { "New Tab", "win.new-tab" }, { "Close Tab", "win.close-tab" }, { "Reopen Closed Tab", "win.reopen-tab" },
             { "Next Tab", "win.next-tab" }, { "Previous Tab", "win.previous-tab" }, { "Full Screen", "win.fullscreen" },
             { "Quit", "app.quit" } } },
@@ -213,15 +214,31 @@ GtkWidget* ShortcutsWindow()
 
 } // namespace
 
-void BrowserWindow::build(AdwApplication* application, bool isPrivate)
+void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
 {
-    fModel = &browser().newWindow(isPrivate, this);
+    fModel = &browser().newWindow(isPrivate, this, tor);
+    isPrivate = fModel->isPrivate();
     fWindow = adw_application_window_new(GTK_APPLICATION(application));
     gtk_window_set_default_size(GTK_WINDOW(fWindow), 1280, 860);
     gtk_window_set_title(GTK_WINDOW(fWindow), "Summit");
     gtk_window_set_icon_name(GTK_WINDOW(fWindow), "works.airos.Summit");
     if (isPrivate)
         gtk_widget_add_css_class(fWindow, "devel"); // the striped header of a different kind of window
+    if (tor) {
+        // Tor windows' purple header (#556), as air/OS's slate and purple.
+        gtk_widget_add_css_class(fWindow, "summit-tor");
+        static bool styled = false;
+        if (!styled) {
+            styled = true;
+            auto* provider = gtk_css_provider_new();
+            gtk_css_provider_load_from_string(provider,
+                "window.summit-tor headerbar { background-image: linear-gradient(160deg, #3b2d5c, #2a2f45); color: #f2ecfb; }"
+                ".summit-tor-badge { background: #7d4698; color: white; border-radius: 6px; padding: 1px 8px; font-weight: bold; }");
+            gtk_style_context_add_provider_for_display(gdk_display_get_default(), GTK_STYLE_PROVIDER(provider),
+                GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+            g_object_unref(provider);
+        }
+    }
     g_object_set_data(G_OBJECT(fWindow), "summit-browser-window", this);
     // Its own shortcuts window: GTK adds win.show-help-overlay for it.
     {
@@ -272,6 +289,9 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate)
     g_menu_append(section, "New Tab", "win.new-tab");
     g_menu_append(section, "New Window", "app.new-window");
     g_menu_append(section, "New Private Window", "app.new-private-window");
+    g_menu_append(section, "New Private Window with Tor", "app.new-tor-window");
+    if (fModel->isTor())
+        g_menu_append(section, "New Tor Connection for This Site", "win.new-tor-connection");
     g_menu_append(section, "Reopen Closed Tab", "win.reopen-tab");
     g_menu_append_section(menu, nullptr, G_MENU_MODEL(section));
     g_object_unref(section);
@@ -389,6 +409,13 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate)
     gtk_widget_set_margin_start(fProfileLabel, 6);
     gtk_widget_set_visible(fProfileLabel, FALSE);
     adw_header_bar_pack_end(ADW_HEADER_BAR(header), fProfileLabel);
+    if (fModel->isTor()) {
+        auto* badge = gtk_label_new("Tor");
+        gtk_widget_add_css_class(badge, "summit-tor-badge");
+        gtk_widget_set_valign(badge, GTK_ALIGN_CENTER);
+        gtk_widget_set_tooltip_text(badge, "A private window with Tor: its pages go through the Tor network");
+        adw_header_bar_pack_end(ADW_HEADER_BAR(header), badge);
+    }
     profilesChanged();
     // While the MCP server listens, every window says so (#488).
     fRemoteControl = gtk_label_new("Remote control");
@@ -1089,9 +1116,16 @@ void BrowserWindow::installActions()
             browser().setCapture(*tab, kind, verb == "pause" ? WEBKIT_MEDIA_CAPTURE_STATE_MUTED
                 : verb == "resume" ? WEBKIT_MEDIA_CAPTURE_STATE_ACTIVE : WEBKIT_MEDIA_CAPTURE_STATE_NONE);
         }, "s" },
+        { "open-tor-window", [](BrowserWindow* self, GVariant* parameter) {
+            browser().openInTorWindow(g_variant_get_string(parameter, nullptr));
+        }, "s" },
+        { "new-tor-connection", [](BrowserWindow* self, GVariant*) {
+            if (auto* tab = self->selectedTab(); tab && tab->isTor())
+                browser().newTorConnection(*tab);
+        } },
         { "open-new-window", [](BrowserWindow* self, GVariant* parameter) {
             auto* application = ADW_APPLICATION(gtk_window_get_application(GTK_WINDOW(self->fWindow)));
-            auto* window = BrowserWindow::create(application, self->fModel->isPrivate());
+            auto* window = BrowserWindow::create(application, self->fModel->isPrivate(), self->fModel->isTor());
             window->window().newTab(g_variant_get_string(parameter, nullptr));
             window->present();
         }, "s" },
@@ -1197,7 +1231,7 @@ void BrowserWindow::installActions()
             if (!tab || self->fModel->tabs().size() < 2)
                 return;
             auto* application = ADW_APPLICATION(gtk_window_get_application(GTK_WINDOW(self->fWindow)));
-            auto* window = BrowserWindow::create(application, self->fModel->isPrivate());
+            auto* window = BrowserWindow::create(application, self->fModel->isPrivate(), self->fModel->isTor());
             if (browser().transferTab(*tab, window->window(), 0))
                 window->present();
             else
@@ -1590,6 +1624,11 @@ void BrowserWindow::applyTiling()
     gtk_widget_set_visible(fTileArea, TRUE);
 }
 
+void BrowserWindow::showTorSettings()
+{
+    g_action_group_activate_action(G_ACTION_GROUP(gtk_window_get_application(GTK_WINDOW(fWindow))), "preferences", nullptr);
+}
+
 void BrowserWindow::profilesChanged()
 {
     const auto label = browser().profileLabel();
@@ -1770,7 +1809,9 @@ void BrowserWindow::updateToolbar()
     gtk_entry_set_icon_from_icon_name(GTK_ENTRY(fAddress), GTK_ENTRY_ICON_PRIMARY, security);
     updateShield();
     std::string title = tab ? tab->displayTitle() : std::string("Summit");
-    if (fModel && fModel->isPrivate())
+    if (fModel && fModel->isTor())
+        title += " — Private with Tor";
+    else if (fModel && fModel->isPrivate())
         title += " — Private";
     if (fModel)
         title = fModel->windowTitlePrefix() + title;
@@ -2604,6 +2645,8 @@ bool BrowserWindow::showContextMenu(ContextMenuInfo& info)
         AppendItem(part, "Open Link in New Window", "win.open-new-window", info.linkUrl);
         AppendItem(part, "Open Link in Tiled Tab", "win.open-link-tiled", info.linkUrl);
         AppendItem(part, "Open Link in Tiled Follower Tab", "win.open-link-follower", info.linkUrl);
+        if (!fModel->isTor() && (g_str_has_prefix(info.linkUrl.c_str(), "http://") || g_str_has_prefix(info.linkUrl.c_str(), "https://")))
+            AppendItem(part, "Open Link in New Tor Window", "win.open-tor-window", info.linkUrl);
         AppendItem(part, "Download Linked File", "win.download", info.linkUrl);
         AppendItem(part, "Copy Link", "win.copy-text", info.linkUrl);
         if (auto clean = browser().protections().cleanForSharing(info.linkUrl); clean != info.linkUrl)

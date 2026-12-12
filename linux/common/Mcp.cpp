@@ -820,8 +820,14 @@ void McpService::registerTools()
                     Json tabs = Json::array();
                     for (const auto& tab : window->tabs())
                         tabs.push_back(TabJson(*window, *tab));
-                    windows.push_back({ { "id", window->id() }, { "private", window->isPrivate() }, { "web_app", window->webApp() },
-                        { "active", window->delegate() && window->delegate()->windowIsActive() }, { "tabs", tabs } });
+                    Json entry = { { "id", window->id() }, { "private", window->isPrivate() }, { "web_app", window->webApp() },
+                        { "active", window->delegate() && window->delegate()->windowIsActive() }, { "tabs", tabs } };
+                    // A private window with Tor (#556), and how tor is doing.
+                    if (window->isTor()) {
+                        const auto& tor = browser.torState();
+                        entry["tor"] = { { "phase", tor.phase }, { "progress", tor.progress }, { "error", tor.error } };
+                    }
+                    windows.push_back(std::move(entry));
                 }
                 return windows;
             }));
@@ -852,14 +858,17 @@ void McpService::registerTools()
         }, false });
 
     fServer->Add({ "open_window", "Opens a new window, with an address.",
-        Schema().String("url", "The address.").Boolean("private", "A private window (only when Preferences › Developer allows them)."),
+        Schema().String("url", "The address.").Boolean("private", "A private window (only when Preferences › Developer allows them).")
+            .Boolean("tor", "A private window with Tor (as private)."),
         [&browser](const Json& arguments) {
             const auto url = mcp::StringArgument(arguments, "url");
-            const bool isPrivate = mcp::BooleanArgument(arguments, "private", false);
+            const bool tor = mcp::BooleanArgument(arguments, "tor", false);
+            const bool isPrivate = mcp::BooleanArgument(arguments, "private", false) || tor;
             if (isPrivate && !gPrivateAllowed)
                 throw ToolError("Private windows are left to the person (Preferences › Developer › also in private windows).");
-            return ToolResult::Data(Sync([&browser, url, isPrivate] {
-                Window* window = browser.windowFactory ? browser.windowFactory(isPrivate) : nullptr;
+            return ToolResult::Data(Sync([&browser, url, isPrivate, tor] {
+                Window* window = tor ? (browser.torWindowFactory ? browser.torWindowFactory() : nullptr)
+                                     : browser.windowFactory ? browser.windowFactory(isPrivate) : nullptr;
                 if (!window)
                     throw ToolError("Could not open a window.");
                 Tab& tab = window->tabs().empty() ? window->newTab({}) : *window->tabs().front();
@@ -920,7 +929,7 @@ void McpService::registerTools()
                                   "turn follower mode on or off.",
         Schema().String("tab", "Tab id (empty: the front window's shown tab).")
             .Enum("action", "What to do.", { "select", "close", "mute", "unmute", "pin", "unpin", "zoom", "discard", "tile", "untile",
-                "end_tiling", "arrange", "splitter", "follower_on", "follower_off" }, true)
+                "end_tiling", "arrange", "splitter", "follower_on", "follower_off", "new_tor_connection" }, true)
             .Number("zoom", "For zoom: the level (1 is 100 %).")
             .String("with", "For tile: the tab to tile beside (its tiling is joined).")
             .Enum("side", "For tile: which side of with (default right).", { "left", "right", "top", "bottom" })
@@ -957,6 +966,10 @@ void McpService::registerTools()
                     if (window.shownTiling() != window.tilingOf(tab) || !window.delegate()
                         || !window.moveTileSplitter(tab, static_cast<size_t>(index), static_cast<float>(position), window.delegate()->tileAreaRect()))
                         throw ToolError("No such splitter (the tab's tiling must be on screen), or it cannot move there.");
+                } else if (action == "new_tor_connection") {
+                    if (!tab.isTor())
+                        throw ToolError("Not a Tor window's tab.");
+                    browser.newTorConnection(tab);
                 } else if (action == "follower_on" || action == "follower_off") {
                     if (!window.setFollower(tab, action == "follower_on"))
                         throw ToolError("The tab is not tiled.");

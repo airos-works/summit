@@ -578,6 +578,9 @@ anonymous, use <a href="https://www.torproject.org/download/">Tor Browser</a>.</
   if (/^https?:\/\//i.test(next)) location.replace(next);
 })();
 </script>)";
+    } else if (page.phase == "failed" && page.missing && !page.missingHelp.empty()) {
+        body = "<h1>" + title + "</h1>\n<p class=\"lead\">" + EscapeHTML(page.missingHelp) + R"(</p>
+<p><a class="button" href=")" + link + "retry" + token + R"(">Try Again</a></p>)";
     } else if (page.phase == "failed" && page.missing) {
         body = "<h1>" + title + R"(</h1>
 <p class="lead">Tor windows need Summit's Tor component, which is not installed.</p>
