@@ -354,6 +354,20 @@ there shows **Open in a Tor Window**.
   lock in GNOME's address field even over http, because tor encrypts it end
   to end. The kit's `onion-btn.txt` (GNOME) and `onion-btn-kde.txt` cover
   www.torproject.org.
+- **UTC, en-US and 100 ms timers** (#556, as air/OS #462). The engine
+  tells each web process of the Tor session (`SetTorProcessSoup`, sent as
+  the process starts or when a spare one is given the session) to use the
+  UTC zone, en-US as the only language, and 100 ms steps for
+  `performance.now()` and event times. Requests send
+  `Accept-Language: en-US,en;q=0.5`: the network process sets it as the
+  default for the session's soup sessions, and the web process uses it in
+  place of fingerprinting protection's first-language header, which would
+  otherwise take precedence. The time zone change also resets
+  JavaScriptCore's date caches (`timeZoneDidChange`), since a spare
+  process may already have run script. The kit's `tor-locale.txt` checks a
+  normal tab against a Tor tab with `TZ=Asia/Tokyo LANGUAGE=de:en`; on
+  12-13 the Tor tab gave UTC, en-US, 100 ms steps and that header, and the
+  normal tab kept Asia/Tokyo and de.
 - **MCP.** `open_window` takes `tor`, `tabs` reports a Tor window's tor
   state, and `tab_control` has `new_tor_connection`.
 - **Leak test.** The kit is `kit/ui/steps/tor1.txt` with
@@ -372,7 +386,6 @@ there shows **Open in a Tor Window**.
 - **Not yet on Linux.**
   - The warning on capture prompts (cameras and microphones are refused
     anyway: media devices are off).
-  - 100 ms timer precision.
 - **Fixed since:** Tor windows have a network process of their own (#515,
   9b65ee1c), and the content blocker's site choices are per session, so a
   site's "blocker off" in a normal window no longer reaches Tor windows (#558).
