@@ -105,6 +105,9 @@ public:
     // extension set for private windows. nullptr: it went with its windows.
     void privateSessionCreated(WebKitNetworkSession*);
     // Whether an extension may run in private windows (the list's switch).
+    // The extension list's on/off switch: one Summit turned off as malicious
+    // (#447) and turned on again by the person stays on, as on air/OS.
+    void setEnabledByPerson(const std::string& identifier, bool enabled);
     void setAllowedInPrivate(const std::string& identifier, bool allowed);
 
     const ExtensionTheme& defaultTheme() const { return fDefaultTheme; }

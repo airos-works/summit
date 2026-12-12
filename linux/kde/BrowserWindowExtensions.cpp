@@ -410,6 +410,9 @@ void BrowserWindow::showExtensions()
     auto* add = new QPushButton(QIcon::fromTheme(QStringLiteral("list-add")), QStringLiteral("Add from File…"), dialog);
     auto* remove = new QPushButton(QIcon::fromTheme(QStringLiteral("edit-delete")), QStringLiteral("Remove"), dialog);
     remove->setEnabled(false);
+    // On or off (as air/OS's list): off unloads it and keeps it installed.
+    auto* turnedOn = new QCheckBox(QStringLiteral("Turned on"), dialog);
+    turnedOn->setEnabled(false);
     // Whether the chosen extension runs in private windows.
     auto* inPrivate = new QCheckBox(QStringLiteral("Run in private windows"), dialog);
     inPrivate->setEnabled(false);
@@ -421,6 +424,7 @@ void BrowserWindow::showExtensions()
     row->addWidget(add);
     row->addWidget(remove);
     row->addWidget(update);
+    row->addWidget(turnedOn);
     row->addWidget(inPrivate);
     row->addStretch(1);
     row->addWidget(check);
@@ -475,9 +479,14 @@ void BrowserWindow::showExtensions()
         m_model->newTab(link.toStdString(), true);
         dialog->close();
     });
-    connect(m_extensionsList, &QListWidget::currentItemChanged, remove, [remove, inPrivate, update, dialog](QListWidgetItem* item) {
+    connect(m_extensionsList, &QListWidget::currentItemChanged, remove, [remove, inPrivate, turnedOn, update, dialog](QListWidgetItem* item) {
         bool chosen = item && !item->data(Qt::UserRole).toString().isEmpty();
         remove->setEnabled(chosen);
+        turnedOn->setEnabled(chosen);
+        {
+            QSignalBlocker blocker(turnedOn);
+            turnedOn->setChecked(chosen && item->data(Qt::UserRole + 4).toBool());
+        }
         inPrivate->setEnabled(chosen && !item->data(Qt::UserRole + 3).toBool());
         std::string identifier = chosen ? item->data(Qt::UserRole).toString().toStdString() : std::string();
         update->setEnabled(chosen && browser().extensions().waitingUpdate(identifier));
@@ -521,6 +530,10 @@ void BrowserWindow::showExtensions()
     connect(scripts, &QCheckBox::clicked, this, [this, chosen](bool allowed) {
         if (auto identifier = chosen(); !identifier.empty())
             QTimer::singleShot(0, this, [identifier, allowed] { browser().extensions().setUserScriptsAllowed(identifier, allowed); });
+    });
+    connect(turnedOn, &QCheckBox::toggled, this, [this, chosen](bool on) {
+        if (auto identifier = chosen(); !identifier.empty())
+            QTimer::singleShot(0, this, [identifier, on] { browser().extensions().setEnabledByPerson(identifier, on); });
     });
     connect(inPrivate, &QCheckBox::toggled, this, [this](bool allowed) {
         auto* item = m_extensionsList ? m_extensionsList->currentItem() : nullptr;
@@ -623,6 +636,7 @@ void BrowserWindow::fillExtensionsList()
         item->setData(Qt::UserRole + 1, qt(extension.name));
         item->setData(Qt::UserRole + 2, extension.entry.allowPrivateBrowsing);
         item->setData(Qt::UserRole + 3, extension.entry.restrictPrivateBrowsing.value_or(false));
+        item->setData(Qt::UserRole + 4, extension.entry.enabled);
         if (!current.isEmpty() && current == qt(extension.identifier))
             m_extensionsList->setCurrentItem(item);
     }

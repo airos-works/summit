@@ -606,8 +606,14 @@ messages.
   extensions (`core/ExtensionBlocklist`) is fetched once a day into
   `~/.local/share/summit/extensions/blocklist.txt`; a listed extension is not
   installed, and an installed one is turned off with a desktop notification
-  and the reason in the extension list. Linux's list has no on/off switch yet,
-  so it cannot be turned on again there; it can be removed.
+  and the reason in the extension list. Turned on again there, it stays on
+  (as on air/OS).
+- On and off: each extension in the list has a switch (GNOME, beside Remove;
+  KDE: "Turned on" for the chosen one). Off unloads it and keeps it installed
+  with its data, "Turned off" in the list, across restarts; on loads it again.
+  Checked in the test container: off saved `"enabled": false` and ended its
+  background process, on brought both back, and the keyboard focus stays on
+  the switch while the list is rebuilt.
 - Site access (#446), as air/OS's Extensions window: each running extension
   in the list has *Site access* (GNOME: a row that opens; KDE: under the list,
   for the chosen one): it can read and change sites when you click it, on the

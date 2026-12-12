@@ -677,6 +677,17 @@ void BrowserWindow::fillExtensionsList()
 {
     if (!fExtensionsPage)
         return;
+    // An on/off switch with the keyboard focus keeps it across the rebuild.
+    std::string focused;
+    if (fExtensionsDialog) {
+        // Or the switch a rebuild before this one is still to focus.
+        auto* focus = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(fExtensionsDialog), "summit-refocus"));
+        if (!focus)
+            focus = adw_dialog_get_focus(ADW_DIALOG(fExtensionsDialog));
+        if (focus && GTK_IS_SWITCH(focus) && g_object_get_data(G_OBJECT(focus), kExtensionKey))
+            focused = Identifier(focus);
+    }
+    GtkWidget* refocus = nullptr;
     if (fExtensionsGroup)
         adw_preferences_page_remove(ADW_PREFERENCES_PAGE(fExtensionsPage), ADW_PREFERENCES_GROUP(fExtensionsGroup));
     fExtensionsGroup = adw_preferences_group_new();
@@ -701,6 +712,23 @@ void BrowserWindow::fillExtensionsList()
         gchar* escaped = g_markup_escape_text(subtitle.c_str(), -1);
         adw_action_row_set_subtitle(ADW_ACTION_ROW(row), escaped);
         g_free(escaped);
+        // On or off (as air/OS's list): off unloads it and keeps it installed.
+        auto* onOff = gtk_switch_new();
+        gtk_switch_set_active(GTK_SWITCH(onOff), extension.entry.enabled);
+        gtk_widget_set_valign(onOff, GTK_ALIGN_CENTER);
+        gtk_widget_set_tooltip_text(onOff, extension.entry.enabled ? "Turn Off" : "Turn On");
+        gtk_accessible_update_property(GTK_ACCESSIBLE(onOff), GTK_ACCESSIBLE_PROPERTY_LABEL,
+            ("Turn " + extension.name + " on or off").c_str(), -1);
+        SetIdentifier(onOff, extension.identifier);
+        g_signal_connect(onOff, "state-set", G_CALLBACK(+[](GtkSwitch* toggle, gboolean on, gpointer) -> gboolean {
+            std::string identifier = Identifier(toggle);
+            // Later: the list is rebuilt when the extension changes.
+            Later([identifier, on] { browser().extensions().setEnabledByPerson(identifier, on); });
+            return FALSE;
+        }), nullptr);
+        adw_action_row_add_suffix(ADW_ACTION_ROW(row), onOff);
+        if (extension.identifier == focused)
+            refocus = onOff;
         auto* remove = gtk_button_new_from_icon_name("user-trash-symbolic");
         gtk_widget_set_tooltip_text(remove, "Remove");
         gtk_widget_set_valign(remove, GTK_ALIGN_CENTER);
@@ -752,6 +780,17 @@ void BrowserWindow::fillExtensionsList()
         }
     }
     adw_preferences_page_add(ADW_PREFERENCES_PAGE(fExtensionsPage), ADW_PREFERENCES_GROUP(fExtensionsGroup));
+    if (refocus && fExtensionsDialog) {
+        // Once the new rows are shown.
+        g_object_set_data_full(G_OBJECT(fExtensionsDialog), "summit-refocus", g_object_ref(refocus), g_object_unref);
+        g_idle_add_once([](gpointer dialog) {
+            if (auto* widget = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(dialog), "summit-refocus"))) {
+                if (gtk_widget_get_root(widget))
+                    adw_dialog_set_focus(ADW_DIALOG(dialog), widget);
+                g_object_set_data(G_OBJECT(dialog), "summit-refocus", nullptr);
+            }
+        }, fExtensionsDialog);
+    }
 }
 
 // ---------------------------------------------------------------- windows

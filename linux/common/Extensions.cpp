@@ -3155,6 +3155,24 @@ void Extensions::setEnabled(const std::string& identifier, bool enabled, std::fu
     });
 }
 
+void Extensions::setEnabledByPerson(const std::string& identifier, bool enabled)
+{
+    if (enabled && fCatalog) {
+        std::string error;
+        fCatalog->Modify(identifier, [](summit::InstalledExtension& record) {
+            if (!record.blockReason.empty())
+                record.blockOverridden = true;
+        }, error);
+    }
+    auto* extension = findInstalled(identifier);
+    const std::string name = extension && !extension->name.empty() ? extension->name : identifier;
+    setEnabled(identifier, enabled, [this, name, enabled](bool done) {
+        if (!done)
+            setStatus("Could not turn " + std::string(enabled ? "on " : "off ") + name + ".");
+        notifyChanged();
+    });
+}
+
 // The MANAGEMENT browser command (WebKitContext.h): chrome.management and
 // runtime's update and uninstall functions, from the catalog.
 void Extensions::managementCommand(const json& fields, Respond respond)
