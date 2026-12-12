@@ -10,6 +10,7 @@ int main()
 {
     using namespace summit::testing;
     CHECK(IsTestingSwitch("SUMMIT_MCP") && IsTestingSwitch("SUMMIT_SAFE_BROWSING_PHISHING_FEED") && !IsTestingSwitch("SUMMIT_DIRECT_PRESENT"));
+    CHECK(IsTestingSwitch("SUMMIT_LNA_PUBLIC_FOR_TESTING"));
     setenv("SUMMIT_MCP", "1", 1); setenv("SUMMIT_TRACKING_PREVENTION", "0", 1); setenv("SUMMIT_DIRECT_PRESENT", "1", 1);
     setenv("WEBKIT_EXEC_PATH", "/apps/Summit/lib/summit-webkit", 1);
     // A copy of its own: nothing changes.

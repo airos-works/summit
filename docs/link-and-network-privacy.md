@@ -654,7 +654,8 @@ From the privacy audit of 5 December 2026 (#406).
   page a service worker answered gets the worker's address space (or the
   network response's, when the worker let the load fall back to the
   network). Testing: `SUMMIT_LNA_PUBLIC_FOR_TESTING=127.0.0.1:PORT[,...]`
-  counts a server on this computer as public (it stays a secure context);
+  counts a server on this computer as public (it stays a secure context;
+  an installed release ignores it without `--testing`);
   `tests/fixtures/local-network-workers` has the tests.
 - **Older cached files on local HTTP dashboards.** An earlier Summit may have
   cached a script without recording the address space of the server that sent
