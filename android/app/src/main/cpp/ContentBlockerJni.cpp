@@ -47,11 +47,12 @@ struct Engine {
     void (*lookUp)(const char*, const char*, uint64_t, ReadyFunction, void*) = nullptr;
     void (*remove)(const char*, const char*) = nullptr;
     void (*setLists)(const char* const*, size_t) = nullptr;
-    void (*setSitePolicy)(const char*, const char*, int32_t) = nullptr;
+    // Each network session's own choices (#558).
+    void (*setSessionSitePolicy)(void* session, const char*, const char*, int32_t) = nullptr;
     void (*setEventHandler)(EventFunction, void*) = nullptr;
     // CNAME uncloaking (#484); engines before it have none.
     void (*setCloakedTrackerHosts)(const char* const*, size_t) = nullptr;
-    bool complete() const { return compile && lookUp && remove && setLists && setSitePolicy && setEventHandler; }
+    bool complete() const { return compile && lookUp && remove && setLists && setSessionSitePolicy && setEventHandler; }
 };
 
 const Engine& engine()
@@ -64,7 +65,7 @@ const Engine& engine()
             e.lookUp = reinterpret_cast<decltype(e.lookUp)>(dlsym(webkit, "webkit_summit_content_blocker_look_up"));
             e.remove = reinterpret_cast<decltype(e.remove)>(dlsym(webkit, "webkit_summit_content_blocker_remove"));
             e.setLists = reinterpret_cast<decltype(e.setLists)>(dlsym(webkit, "webkit_summit_content_blocker_set_lists"));
-            e.setSitePolicy = reinterpret_cast<decltype(e.setSitePolicy)>(dlsym(webkit, "webkit_summit_content_blocker_set_site_policy"));
+            e.setSessionSitePolicy = reinterpret_cast<decltype(e.setSessionSitePolicy)>(dlsym(webkit, "webkit_summit_content_blocker_set_session_site_policy"));
             e.setEventHandler = reinterpret_cast<decltype(e.setEventHandler)>(dlsym(webkit, "webkit_summit_content_blocker_set_event_handler"));
             e.setCloakedTrackerHosts = reinterpret_cast<decltype(e.setCloakedTrackerHosts)>(dlsym(webkit, "webkit_summit_content_blocker_set_cloaked_tracker_hosts"));
         }
@@ -395,11 +396,13 @@ SUMMIT_BLOCKER_JNI(void, setLevel)(JNIEnv* env, jclass, jstring level)
 }
 
 // A site's choice ("content-blocker", "cookie-notices", "annoyances"...; site
-// "*" the default; -1 forgets it), for the pages that load from now on.
-SUMMIT_BLOCKER_JNI(void, setSitePolicy)(JNIEnv* env, jclass, jstring policy, jstring site, jint value)
+// "*" the default; -1 forgets it) in one engine context's network session
+// (#558: private and Tor sessions have their own), for the pages that load
+// from now on.
+SUMMIT_BLOCKER_JNI(void, setSessionSitePolicy)(JNIEnv* env, jclass, jlong session, jstring policy, jstring site, jint value)
 {
-    if (engine().complete())
-        engine().setSitePolicy(ToString(env, policy).c_str(), ToString(env, site).c_str(), value);
+    if (session && engine().complete())
+        engine().setSessionSitePolicy(reinterpret_cast<void*>(session), ToString(env, policy).c_str(), ToString(env, site).c_str(), value);
 }
 
 SUMMIT_BLOCKER_JNI(jstring, status)(JNIEnv* env, jclass)

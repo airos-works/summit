@@ -39,7 +39,7 @@ void webkit_summit_content_blocker_look_up(const char* storePath, const char* id
     WebKitSummitContentRuleListReadyFunc, gpointer userData);
 void webkit_summit_content_blocker_remove(const char* storePath, const char* identifier);
 void webkit_summit_content_blocker_set_lists(const char* const* identifiers, gsize count);
-void webkit_summit_content_blocker_set_site_policy(const char* policy, const char* site, gint32 value);
+void webkit_summit_content_blocker_set_session_site_policy(WebKitNetworkSession*, const char* policy, const char* site, gint32 value);
 typedef void (*WebKitSummitProtectionEventFunc)(guint64 page, const char* kind, const char* url, const char* list, const char* type,
     const char* cname, const char* pageURL, gpointer userData);
 void webkit_summit_content_blocker_set_event_handler(WebKitSummitProtectionEventFunc, gpointer userData);
@@ -248,6 +248,19 @@ int32_t LevelValue(const std::string& level)
     return level == "off" ? 0 : level == "aggressive" ? 2 : 1;
 }
 
+// The shield choices the content blocker reads (#319).
+bool BlockerPolicy(const std::string& policy)
+{
+    return policy == "content-blocker" || policy == "cookie-notices" || policy == "annoyances";
+}
+
+// What a private or Tor session takes of a site's choice (#463, #558): only
+// what raises protection (Aggressive); the rest is forgotten there.
+int32_t RaisedValue(const std::string& policy, int32_t value)
+{
+    return policy == "content-blocker" && value == 2 ? 2 : -1;
+}
+
 // Link tracking protection's lists (#324, #326): Brave's (MPL-2.0), as
 // air/OS's LinkPrivacyService fetches them, once a week.
 constexpr const char* kLinkListBase = "https://raw.githubusercontent.com/brave/adblock-lists/master/brave-lists/";
@@ -417,17 +430,52 @@ void Protections::updateLinkLists()
     }).detach();
 }
 
+std::vector<WebKitNetworkSession*> Protections::sessions() const
+{
+    std::vector<WebKitNetworkSession*> sessions;
+    for (auto* session : { fBrowser.existingSession(false), fBrowser.existingSession(true), fBrowser.existingTorSession() }) {
+        if (session)
+            sessions.push_back(session);
+    }
+    return sessions;
+}
+
 void Protections::siteChanged(const std::string& site)
 {
     const auto choices = fBrowser.profile().ShieldChoices(site);
     for (const auto& [policy, value] : summit::ShieldSitePolicies(choices)) {
+        // The normal session's only: private and Tor windows are protected
+        // on every site (#463, as air/OS and Android).
         if (policy == "fingerprinting") {
-            for (bool isPrivate : { false, true }) {
-                if (auto* session = fBrowser.existingSession(isPrivate))
-                    webkit_summit_fingerprinting_set_site_policy(session, site.c_str(), value);
+            if (auto* session = fBrowser.existingSession(false))
+                webkit_summit_fingerprinting_set_site_policy(session, site.c_str(), value);
+        } else if (fStarted && BlockerPolicy(policy)) {
+            // Each session's own (#558): private and Tor ones take only what
+            // raises protection.
+            for (auto* session : sessions()) {
+                webkit_summit_content_blocker_set_session_site_policy(session, policy.c_str(), site.c_str(),
+                    webkit_network_session_is_ephemeral(session) ? RaisedValue(policy, value) : value);
             }
-        } else if (fStarted)
-            webkit_summit_content_blocker_set_site_policy(policy.c_str(), site.c_str(), value);
+        }
+    }
+}
+
+void Protections::giveBlockerChoices(WebKitNetworkSession* session)
+{
+    // The default level and every site's own choices, each session its own
+    // (#558): private and Tor sessions only those that raise protection (the
+    // engine also blocks there at least at Standard, #463).
+    if (!fStarted)
+        return;
+    const auto& profile = fBrowser.profile();
+    const bool raiseOnly = webkit_network_session_is_ephemeral(session);
+    webkit_summit_content_blocker_set_session_site_policy(session, "content-blocker", "*", LevelValue(profile.contentBlocking));
+    for (const auto& site : profile.ShieldSites()) {
+        for (const auto& [policy, value] : summit::ShieldSitePolicies(profile.ShieldChoices(site))) {
+            const int32_t given = raiseOnly ? RaisedValue(policy, value) : value;
+            if (given >= 0 && BlockerPolicy(policy))
+                webkit_summit_content_blocker_set_session_site_policy(session, policy.c_str(), site.c_str(), given);
+        }
     }
 }
 
@@ -644,15 +692,10 @@ void Protections::start(const std::filesystem::path& directory)
     service.Start(directory, blocker::ParseLevel(profile.contentBlocking).value_or(blocker::Level::Standard));
     fStarted = true;
     webkit_summit_content_blocker_set_event_handler(protectionEvent, this);
-    // The default level and every site's own choices, as Android gives them
-    // (fingerprinting's go to each session: sessionCreated).
-    webkit_summit_content_blocker_set_site_policy("content-blocker", "*", LevelValue(profile.contentBlocking));
-    for (const auto& site : profile.ShieldSites()) {
-        for (const auto& [policy, value] : summit::ShieldSitePolicies(profile.ShieldChoices(site))) {
-            if (value >= 0 && policy != "fingerprinting")
-                webkit_summit_content_blocker_set_site_policy(policy.c_str(), site.c_str(), value);
-        }
-    }
+    // The default level and the sites' choices go to each session as it is
+    // made (sessionCreated).
+    for (auto* session : sessions())
+        giveBlockerChoices(session);
 }
 
 void Protections::navigationDecided(const std::string& source, const std::string& target, bool redirect, bool userGesture,
@@ -740,8 +783,16 @@ void Protections::saveBounces()
 
 void Protections::sessionCreated(WebKitNetworkSession* session)
 {
-    for (const auto& [site, value] : summit::fingerprinting::SitePolicies(fBrowser.profile()))
-        webkit_summit_fingerprinting_set_site_policy(session, site.c_str(), value);
+    // Private and Tor sessions are protected from fingerprinting on every
+    // site, whatever Preferences or the sites' shields say (#463, as air/OS's
+    // FingerprintingProtectionInForce and Android).
+    if (webkit_network_session_is_ephemeral(session))
+        webkit_summit_fingerprinting_set_site_policy(session, "*", 1);
+    else {
+        for (const auto& [site, value] : summit::fingerprinting::SitePolicies(fBrowser.profile()))
+            webkit_summit_fingerprinting_set_site_policy(session, site.c_str(), value);
+    }
+    giveBlockerChoices(session);
 }
 
 void Protections::apply()
@@ -751,12 +802,11 @@ void Protections::apply()
         auto level = blocker::ParseLevel(profile.contentBlocking).value_or(blocker::Level::Standard);
         if (level != summit::ContentBlockerService::Shared().CurrentLevel())
             summit::ContentBlockerService::Shared().SetLevel(level);
-        webkit_summit_content_blocker_set_site_policy("content-blocker", "*", LevelValue(profile.contentBlocking));
+        for (auto* session : sessions())
+            webkit_summit_content_blocker_set_session_site_policy(session, "content-blocker", "*", LevelValue(profile.contentBlocking));
     }
-    for (bool isPrivate : { false, true }) {
-        if (auto* session = fBrowser.existingSession(isPrivate))
-            webkit_summit_fingerprinting_set_site_policy(session, "*", profile.fingerprintingProtection ? 1 : 0);
-    }
+    if (auto* session = fBrowser.existingSession(false))
+        webkit_summit_fingerprinting_set_site_policy(session, "*", profile.fingerprintingProtection ? 1 : 0);
 }
 
 std::optional<std::string> Protections::filterNavigation(const std::string& url, const std::string& source, bool isPrivate) const

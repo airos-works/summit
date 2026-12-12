@@ -437,6 +437,17 @@ WebCore side (`SummitContentBlocker.cpp`, `USE(SUMMIT)`). What differs:
   (`contentRuleListNotification`, HTTPS upgrades) to the application. The
   application calls it through `webkit_summit_content_blocker_*`
   (`dlsym` from libsummit, as the extensions' calls).
+- **Each network session has its own site choices** (#558), as air/OS
+  keeps them per context: `webkit_summit_content_blocker_set_session_site_policy
+  (session, policy, site, value)`. Linux (`Protections.cpp`) and Android
+  (`ContentBlocker.kt`) give the normal session the level and the profile's
+  choices, and private and Tor sessions the level and only the choices that
+  raise protection (Aggressive); the engine still takes nothing lower than
+  the session's default, and at least Standard, for an ephemeral session's
+  pages (#463). The lookup is once per main-frame navigation, a hash lookup
+  per domain level without building strings. The older
+  `webkit_summit_content_blocker_set_site_policy` (one table for sessions
+  without their own) still works.
 - **Lists reach the web processes** as their compiled files, mapped and
   passed by descriptor. WPE's Android `SharedMemory::createHandle` made each
   handle read-only with `ASharedMemory_setProt`, an ashmem ioctl that SELinux

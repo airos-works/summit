@@ -1149,6 +1149,9 @@ WebKitNetworkSession* Browser::session(bool isPrivate, bool tor)
             webkit_network_session_set_itp_enabled(fTorSession, TRUE);
             webkit_cookie_manager_set_accept_policy(webkit_network_session_get_cookie_manager(fTorSession), WEBKIT_COOKIE_POLICY_ACCEPT_NO_THIRD_PARTY);
             webkit_summit_fingerprinting_set_site_policy(fTorSession, "*", 1);
+            // The content blocker's level and the sites' choices that raise it (#558).
+            if (fProtections)
+                fProtections->sessionCreated(fTorSession);
             // Hardened mode where the profile raises it (never where it lowers it).
             giveHardened(fTorSession, true);
             watchDownloads(fTorSession);

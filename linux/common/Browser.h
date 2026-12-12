@@ -562,6 +562,7 @@ public:
     WebKitNetworkSession* session(const Tab& tab) { return session(tab.fPrivate, tab.isTor()); }
     // The session when it was made already (null otherwise).
     WebKitNetworkSession* existingSession(bool isPrivate) const { return isPrivate ? fPrivateSession : fSession; }
+    WebKitNetworkSession* existingTorSession() const { return fTorSession; }
     // Summit's privacy protections (#483).
     Protections& protections() { return *fProtections; }
     // Saved passwords of web forms (#487).

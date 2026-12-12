@@ -853,8 +853,8 @@ class Browser private constructor(private val appContext: Context) {
       hardened.contextCreated(it, isPrivate = true)
       // The proxy an extension set for private windows (proxy.settings).
       extensions.privateSessionCreated(it.networkSessionHandle)
-      // The blocker covers private tabs too (its lists apply to every page of the engine).
-      contentBlocker.start()
+      // The blocker covers private tabs too, with only the sites' choices that raise protection (#463, #558).
+      contentBlocker.contextCreated(it, raiseOnly = true)
     }
     // Normal tabs keep their cookies and storage (wpeview would make an
     // emulator's session ephemeral by default).
@@ -865,13 +865,14 @@ class Browser private constructor(private val appContext: Context) {
       hardened.contextCreated(it, isPrivate = false)
       // Before any page is made with the session: pages get the extensions when made.
       extensions.start(it.networkSessionHandle)
-      // The blocker's lists compiled at an earlier start, from the first page on (both contexts).
-      contentBlocker.start()
+      // The blocker's lists compiled at an earlier start, from the first page on (every context), and the sites' choices.
+      contentBlocker.contextCreated(it, raiseOnly = false)
     }
   }
 
   private fun endPrivateBrowsing() {
     if (privateContext != null) extensions.privateSessionCreated(0)
+    privateContext?.let { contentBlocker.contextEnded(it) }
     privateContext?.destroy()
     privateContext = null
     fingerprinting.privateContextEnded()
@@ -937,7 +938,8 @@ class Browser private constructor(private val appContext: Context) {
     it.isTrackingPreventionEnabled = true
     // The strictest fingerprinting protection, whatever the sites' shields say.
     FingerprintingNative.setSitePolicy(it.networkSessionHandle, "*", 1)
-    contentBlocker.start()
+    // The blocker, with only the sites' choices that raise protection (#463, #558).
+    contentBlocker.contextCreated(it, raiseOnly = true)
     if (!torService.running) torService.start(torSettings)
   }
 
@@ -958,6 +960,7 @@ class Browser private constructor(private val appContext: Context) {
   private fun endTorBrowsing() {
     torContext ?: return
     // The session's pages are gone: its network settings go with the context.
+    torContext?.let { contentBlocker.contextEnded(it) }
     torContext?.destroy()
     torContext = null
     torGenerations.clear()

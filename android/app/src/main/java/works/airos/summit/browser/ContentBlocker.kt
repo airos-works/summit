@@ -4,6 +4,7 @@ import android.content.Context
 import android.util.Log
 import org.json.JSONArray
 import org.json.JSONObject
+import org.wpewebkit.wpeview.WebContext
 import works.airos.summit.core.SummitCore
 import java.util.Locale
 
@@ -11,7 +12,7 @@ import java.util.Locale
 object ContentBlockerNative {
   @JvmStatic external fun start(assets: android.content.res.AssetManager, directory: String, level: String, languages: String): Boolean
   @JvmStatic external fun setLevel(level: String)
-  @JvmStatic external fun setSitePolicy(policy: String, site: String, value: Int)
+  @JvmStatic external fun setSessionSitePolicy(session: Long, policy: String, site: String, value: Int)
   @JvmStatic external fun status(): String
   @JvmStatic external fun lists(): String
   @JvmStatic external fun setListEnabled(name: String, enabled: Boolean)
@@ -60,9 +61,28 @@ class ContentBlocker(private val context: Context, private val browser: Browser)
   }
 
   private var started = false
+  private var running = false
+  // The engine contexts' sessions the choices go to, by handle: true for those that take only what raises protection
+  // (#558, #463: private and Tor sessions; the engine also blocks there at least at Standard).
+  private val sessions = mutableMapOf<Long, Boolean>()
 
-  /** Once, with the normal engine context (before its first page): applies the lists compiled at an earlier start. */
-  fun start() {
+  /**
+   * A new engine context (before its first page): the blocker starts with the first one, applying the lists compiled
+   * at an earlier start (they cover every context's pages); each gets the level and the sites' choices of its own.
+   */
+  fun contextCreated(context: WebContext, raiseOnly: Boolean) {
+    start()
+    val session = context.networkSessionHandle
+    sessions[session] = raiseOnly
+    if (running) giveSitePolicies(session, raiseOnly)
+  }
+
+  /** A private or Tor context is about to be destroyed. */
+  fun contextEnded(context: WebContext) {
+    sessions.remove(context.networkSessionHandle)
+  }
+
+  private fun start() {
     if (started) return
     started = true
     instance = this
@@ -74,7 +94,7 @@ class ContentBlocker(private val context: Context, private val browser: Browser)
       Log.w(TAG, "content blocker: not started")
       return
     }
-    giveSitePolicies()
+    running = true
   }
 
   fun level(): String = SummitCore.setting("contentBlocking").ifEmpty { "standard" }
@@ -84,20 +104,26 @@ class ContentBlocker(private val context: Context, private val browser: Browser)
     if (!SummitCore.setSetting("contentBlocking", level)) return
     SummitCore.save()
     ContentBlockerNative.setLevel(level)
-    ContentBlockerNative.setSitePolicy("content-blocker", "*", levelValue(level))
+    for (session in sessions.keys) ContentBlockerNative.setSessionSitePolicy(session, "content-blocker", "*", levelValue(level))
   }
 
   private fun levelValue(level: String) = when (level) { "off" -> 0; "aggressive" -> 2; else -> 1 }
 
-  /** The default level and every site's choices, as air/OS's GiveCrossSiteSettings gives them. */
-  private fun giveSitePolicies() {
-    ContentBlockerNative.setSitePolicy("content-blocker", "*", levelValue(level()))
+  // What a private or Tor session takes of a site's choice (#463): only what raises protection (Aggressive); the rest
+  // is forgotten there.
+  private fun raised(policy: String, value: Int) = if (policy == "content-blocker" && value == 2) 2 else -1
+
+  /** The default level and every site's choices for a session, as air/OS's GiveCrossSiteSettings gives them. */
+  private fun giveSitePolicies(session: Long, raiseOnly: Boolean) {
+    ContentBlockerNative.setSessionSitePolicy(session, "content-blocker", "*", levelValue(level()))
     val all = JSONArray(SummitCore.shieldPolicies())
     for (i in 0 until all.length()) {
       val entry = all.getJSONArray(i)
+      val policy = entry.getString(1)
       // Fingerprinting's are given by Fingerprinting (core SitePolicies covers the shields).
-      if (entry.getString(1) == "fingerprinting" || entry.getString(1) == "hardened") continue
-      ContentBlockerNative.setSitePolicy(entry.getString(1), entry.getString(0), entry.getInt(2))
+      if (policy == "fingerprinting" || policy == "hardened") continue
+      val value = if (raiseOnly) raised(policy, entry.getInt(2)) else entry.getInt(2)
+      if (value >= 0) ContentBlockerNative.setSessionSitePolicy(session, policy, entry.getString(0), value)
     }
   }
 
@@ -120,7 +146,10 @@ class ContentBlocker(private val context: Context, private val browser: Browser)
       if (entry.getString(0) == "fingerprinting") browser.fingerprinting.applyShieldPolicy(site, entry.getInt(1))
       // Hardened mode is given per session (#519).
       else if (entry.getString(0) == "hardened") browser.hardened.applyShieldPolicy(site, entry.getInt(1))
-      else ContentBlockerNative.setSitePolicy(entry.getString(0), site, entry.getInt(1))
+      else for ((session, raiseOnly) in sessions) {
+        val policy = entry.getString(0)
+        ContentBlockerNative.setSessionSitePolicy(session, policy, site, if (raiseOnly) raised(policy, entry.getInt(1)) else entry.getInt(1))
+      }
     }
     return true
   }

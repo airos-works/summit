@@ -19,6 +19,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace summit::linkprivacy {
 class Rules;
@@ -47,7 +48,8 @@ public:
     // Once, before the first page: the lists compiled at an earlier start
     // apply, and the updater starts (its first check waits a while).
     void start(const std::filesystem::path& directory);
-    // A network session was made: its fingerprinting choices.
+    // A network session was made (the normal, private or Tor one): its
+    // fingerprinting and content blocker choices.
     void sessionCreated(WebKitNetworkSession*);
     // Preferences changed: the blocker's level and fingerprinting protection
     // for the pages loaded from now on.
@@ -97,6 +99,9 @@ public:
     void saveBounces();
 
 private:
+    // The sessions made so far (normal, private, Tor).
+    std::vector<WebKitNetworkSession*> sessions() const;
+    void giveBlockerChoices(WebKitNetworkSession*);
     void loadLinkRules();
     void scheduleLinkListUpdate(unsigned seconds);
     void updateLinkLists();
