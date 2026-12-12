@@ -10,6 +10,8 @@ namespace summit::gnome {
 void AddProtectionPreferences(AdwPreferencesPage* privacy);
 // Preferences › General › Developer: extension developer mode (#443).
 void AddDeveloperPreferences(AdwPreferencesPage*);
+// Preferences › General › Web Apps: the installed apps, each removable (#75).
+void AddWebAppsGroup(AdwPreferencesPage*);
 void AddSitePermissionsPage(AdwPreferencesDialog*);
 void AddNetworkPage(AdwPreferencesDialog*);
 void AddUpdateCheckRow(AdwPreferencesGroup*);

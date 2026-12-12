@@ -10,6 +10,7 @@
 #include "core/DownloadText.h"
 #include "core/PrivacyStats.h"
 #include "core/Protocol.h"
+#include "core/WebAppManifest.h"
 #include "core/Suggest.h"
 #include "core/TestingSwitches.h"
 #include "core/UpdateCheck.h"
@@ -635,6 +636,7 @@ std::string Browser::open(WPEDisplay* display)
     // to it nor load it.
     fPages = std::make_unique<Pages>(*this);
     fFeeds = std::make_unique<Feeds>(*this);
+    fWebApps = std::make_unique<WebApps>(*this);
     webkit_web_context_register_uri_scheme(fContext, "summit", [](WebKitURISchemeRequest* request, gpointer data) {
         auto* browser = static_cast<Browser*>(data);
         const char* uri = webkit_uri_scheme_request_get_uri(request);
@@ -848,14 +850,15 @@ void Browser::saveSession()
     // The session is the normal windows open now; while none is (only
     // private ones, or Summit is quitting) it stays what it was when the
     // last one closed.
-    bool anyNormal = std::any_of(fWindows.begin(), fWindows.end(), [](auto& w) { return !w->isPrivate(); });
+    // Apps' windows are not part of it (#75): their launchers open them.
+    bool anyNormal = std::any_of(fWindows.begin(), fWindows.end(), [](auto& w) { return !w->isPrivate() && w->webApp().empty(); });
     if (fQuitting || !anyNormal) {
         saveProfile();
         return;
     }
     std::vector<summit::WindowSession> windows;
     for (auto& window : fWindows) {
-        if (window->isPrivate() || window->tabs().empty())
+        if (window->isPrivate() || window->tabs().empty() || !window->webApp().empty())
             continue;
         summit::WindowSession session;
         for (auto& tab : window->tabs()) {
@@ -872,6 +875,42 @@ void Browser::saveSession()
     }
     fProfile.windows = std::move(windows);
     saveProfile();
+}
+
+bool Browser::makeWebApp(Window& window, const std::string& id)
+{
+    const auto* app = fProfile.FindWebApp(id);
+    if (!app || window.isPrivate())
+        return false;
+    window.fWebApp = app->id;
+    window.fWebAppName = app->name;
+    window.fWebAppScope = app->scope;
+    window.newTab(app->startURL, true);
+    return true;
+}
+
+Window* Browser::webAppWindow(const std::string& id) const
+{
+    for (auto& window : fWindows)
+        if (!id.empty() && window->webApp() == id)
+            return window.get();
+    return nullptr;
+}
+
+void Browser::openInBrowser(const std::string& url)
+{
+    auto browserWindow = [](Window* window) { return window && !window->isPrivate() && window->webApp().empty(); };
+    Window* target = browserWindow(fFocused) ? fFocused : nullptr;
+    for (auto it = fWindows.rbegin(); !target && it != fWindows.rend(); ++it)
+        if (browserWindow(it->get()))
+            target = it->get();
+    if (!target && windowFactory)
+        target = windowFactory(false);
+    if (!target)
+        return;
+    target->newTab(url, true);
+    if (target->delegate())
+        target->delegate()->presentWindow();
 }
 
 void Browser::quit()
@@ -2435,6 +2474,13 @@ void Browser::configurePage(Tab& tab)
                 Browser::shared().openExternal(*tab, uri, webkit_navigation_action_is_user_gesture(action));
                 return TRUE;
             }
+            // A web app's link to a page outside the app (#75): a browser window.
+            if (uri && !tab->window().webApp().empty() && (g_str_has_prefix(uri, "https://") || g_str_has_prefix(uri, "http://"))
+                && !summit::InWebAppScope(tab->window().webAppScope(), uri)) {
+                webkit_policy_decision_ignore(decision);
+                Browser::shared().openInBrowser(uri);
+                return TRUE;
+            }
             if (webkit_navigation_action_is_user_gesture(action) && uri && (background || button == 1)) {
                 Tab& created = tab->window().newTab(uri, !background, tab);
                 created.fOpenerId = tab->fId;
@@ -2471,6 +2517,16 @@ void Browser::configurePage(Tab& tab)
             if (target && g_str_has_prefix(target, kSafetyScheme) && target[strlen(kSafetyScheme)] == ':') {
                 webkit_policy_decision_ignore(decision);
                 Browser::shared().safetyLink(*tab, target);
+                return TRUE;
+            }
+            // A web app's link to a page outside the app (#75), clicked: a
+            // browser window. (Redirects, such as a sign-in's, stay.)
+            if (target && !tab->window().webApp().empty() && webkit_navigation_action_is_user_gesture(action)
+                && !webkit_navigation_action_is_redirect(action) && (!linkFrame || webkit_frame_info_is_main_frame(linkFrame))
+                && (g_str_has_prefix(target, "https://") || g_str_has_prefix(target, "http://"))
+                && !summit::InWebAppScope(tab->window().webAppScope(), target)) {
+                webkit_policy_decision_ignore(decision);
+                Browser::shared().openInBrowser(target);
                 return TRUE;
             }
             // A link for another application (mailto:, tel:, ...) (#437).

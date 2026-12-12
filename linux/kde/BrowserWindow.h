@@ -9,6 +9,7 @@
 
 class QAction;
 class QCheckBox;
+class QGroupBox;
 class QLabel;
 class QLineEdit;
 class QListWidget;
@@ -32,12 +33,17 @@ QWidget* sitePermissionsPage(QWidget* parent);
 QWidget* networkPage(QWidget* parent);
 QCheckBox* updateCheckBox(QWidget* parent);
 QCheckBox* developerModeBox(QWidget* parent);
+// Preferences › General › Web Apps: the installed apps, each removable (#75).
+QGroupBox* webAppsGroup(QWidget* parent);
 void showClearDataDialog(QWidget* parent);
 
 class BrowserWindow final : public QMainWindow, public summit::desktop::WindowDelegate {
     Q_OBJECT
 public:
     explicit BrowserWindow(bool isPrivate);
+    // The window shows a web app (#75, after Browser::makeWebApp): no tabs,
+    // no address field.
+    void becomeWebApp();
     ~BrowserWindow() override;
     summit::desktop::Window& window() const { return *m_model; }
 
@@ -136,6 +142,11 @@ private:
     ThemeTabBar* m_tabBar = nullptr;
     QStackedWidget* m_stack = nullptr;
     QLineEdit* m_address = nullptr;
+    QAction* m_addressAction = nullptr; // the address field's place in the toolbar
+    QWidget* m_tabRow = nullptr; // the tabs, New Tab and the tab actions
+    QAction* m_newTabAction = nullptr; // File › New Tab
+    QAction* m_installApp = nullptr; // File › Install as App… (#75)
+    QAction* m_openInBrowser = nullptr; // File › Open in Summit (a web app's window)
     QProgressBar* m_progress = nullptr;
     QListWidget* m_suggestions = nullptr;
     QLabel* m_status = nullptr;
@@ -154,6 +165,7 @@ private:
     QAction* m_passwords = nullptr; // the address field's key (#487)
     bool m_updatingTabs = false;
     bool m_editingAddress = false;
+    bool m_pageFocused = false; // the first page was given the keyboard
     bool m_settingAddress = false;
     QString m_typed;
     summit::desktop::PermissionPrompt* m_prompt = nullptr;

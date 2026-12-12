@@ -15,6 +15,9 @@ public:
     GtkWindow* gtkWindow() const { return GTK_WINDOW(fWindow); }
     summit::desktop::Window& window() const { return *fModel; }
     void present();
+    // The window shows a web app (#75, after Browser::makeWebApp): no tabs,
+    // no address field, the page's title in their place.
+    void becomeWebApp();
 
     // WindowDelegate
     void tabInserted(summit::desktop::Tab&, size_t index) override;
@@ -124,6 +127,7 @@ private:
     GtkWidget* fReader = nullptr; // GtkToggleButton: Reader view
     GtkWidget* fCapture = nullptr; // GtkMenuButton: the camera, microphone or screen in use (#439)
     GtkWidget* fFeed = nullptr; // GtkButton: the page's feeds (#335)
+    GtkWidget* fAppTitle = nullptr; // AdwWindowTitle: a web app's window (#75)
     GtkWidget* fSuggestions = nullptr; // GtkPopover
     GtkWidget* fSuggestionList = nullptr; // GtkListBox
     GtkWidget* fStatus = nullptr; // link under the pointer

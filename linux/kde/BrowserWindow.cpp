@@ -1,5 +1,6 @@
 // Summit for KDE: a browser window (BrowserWindow.h).
 #include "BrowserWindow.h"
+#include "core/WebAppManifest.h"
 #include "common/Secrets.h"
 
 #include "WebViewWidget.h"
@@ -230,7 +231,7 @@ BrowserWindow::BrowserWindow(bool isPrivate)
     connect(m_passwords, &QAction::triggered, this, [this] { showPasswordMenu(); });
 
     buildActions();
-    m_toolbar->addWidget(m_address);
+    m_addressAction = m_toolbar->addWidget(m_address);
     // The extensions' actions, left of the bookmark star.
     auto actionBar = [](QWidget* parent) {
         auto* bar = new QWidget(parent);
@@ -336,7 +337,8 @@ BrowserWindow::BrowserWindow(bool isPrivate)
     m_tabBar->setElideMode(Qt::ElideRight);
     m_tabBar->setUsesScrollButtons(true);
     m_tabBar->setSelectionBehaviorOnRemove(QTabBar::SelectRightTab);
-    auto* tabRow = new QHBoxLayout;
+    m_tabRow = new QWidget(central);
+    auto* tabRow = new QHBoxLayout(m_tabRow);
     tabRow->setContentsMargins(0, 0, 0, 0);
     tabRow->addWidget(m_tabBar, 1);
     auto* newTab = new QToolButton(central);
@@ -347,7 +349,7 @@ BrowserWindow::BrowserWindow(bool isPrivate)
     tabRow->addWidget(newTab);
     m_tabActions = actionBar(central);
     tabRow->addWidget(m_tabActions);
-    layout->addLayout(tabRow);
+    layout->addWidget(m_tabRow);
     m_bookmarkActions = actionBar(central);
     layout->addWidget(m_bookmarkActions);
     m_bookmarkActions->hide();
@@ -612,7 +614,7 @@ void BrowserWindow::buildMenus()
         return action;
     };
     auto* file = menuBar()->addMenu(QStringLiteral("&File"));
-    add(file, QStringLiteral("New &Tab"), { QKeySequence(Qt::CTRL | Qt::Key_T) }, [this] { m_model->newTab(); }, "tab-new");
+    m_newTabAction = add(file, QStringLiteral("New &Tab"), { QKeySequence(Qt::CTRL | Qt::Key_T) }, [this] { m_model->newTab(); }, "tab-new");
     add(file, QStringLiteral("&New Window"), { QKeySequence(Qt::CTRL | Qt::Key_N) }, [] {
         auto* window = new BrowserWindow(false);
         window->window().newTab();
@@ -631,6 +633,15 @@ void BrowserWindow::buildMenus()
     add(file, QStringLiteral("Open &Location"), { QKeySequence(Qt::CTRL | Qt::Key_L), QKeySequence(Qt::ALT | Qt::Key_D), QKeySequence(Qt::Key_F6) },
         [this] { focusAddressField(); });
     file->addSeparator();
+    m_installApp = add(file, QStringLiteral("Install as &App…"), {}, [this] {
+        if (auto* tab = selectedTab())
+            browser().webApps().install(*tab);
+    }, "applications-internet");
+    m_openInBrowser = add(file, QStringLiteral("&Open in Summit"), {}, [this] {
+        if (auto* tab = selectedTab(); tab && !tab->url().empty())
+            browser().openInBrowser(tab->url());
+    }, "internet-web-browser");
+    m_openInBrowser->setVisible(false);
     add(file, QStringLiteral("&Save Page As…"), { QKeySequence::Save }, [this] {
         if (auto* tab = selectedTab(); tab && tab->view()) {
             browser().noteUserGesture();
@@ -865,6 +876,19 @@ WebViewWidget* BrowserWindow::pageWidget(const Tab& tab) const
 
 // ---------------------------------------------------------------- updating
 
+void BrowserWindow::becomeWebApp()
+{
+    if (!m_model || m_model->webApp().empty())
+        return;
+    m_tabRow->hide();
+    m_addressAction->setVisible(false);
+    m_bookmark->setVisible(false);
+    m_newTabAction->setEnabled(false);
+    m_installApp->setVisible(false);
+    m_openInBrowser->setVisible(true);
+    updateToolbar();
+}
+
 void BrowserWindow::updateFeed()
 {
     auto* tab = selectedTab();
@@ -979,6 +1003,13 @@ void BrowserWindow::updateToolbar()
         title += QStringLiteral(" — Private");
     if (m_model)
         title = qt(m_model->windowTitlePrefix()) + title;
+    if (m_model && !m_model->webApp().empty() && tab) {
+        // A web app's page outside the app: its site in the title.
+        const QUrl url(qt(tab->url()));
+        if ((url.scheme() == QLatin1String("https") || url.scheme() == QLatin1String("http"))
+            && !summit::InWebAppScope(m_model->webAppScope(), tab->url()))
+            title += QStringLiteral(" — ") + url.host();
+    }
     setWindowTitle(title);
     updateShield();
 }
@@ -1294,6 +1325,17 @@ void BrowserWindow::tabChanged(Tab& tab, unsigned changes)
         return;
     if (changes & AddressChanged)
         updateAddress();
+    if ((changes & LoadingChanged) && !tab.loading() && !m_pageFocused) {
+        // The window's first page, once it has loaded: the keyboard's, as
+        // in other browsers (Qt gives a new window's focus to the address
+        // field, its first widget), unless the person is typing an address
+        // or searching the page.
+        m_pageFocused = true;
+        QWidget* focused = focusWidget();
+        if (!(focused == m_address && m_editingAddress) && focused != m_findEntry && !tab.url().empty() && tab.url() != "about:blank")
+            if (auto* page = pageWidget(tab))
+                page->setFocus(Qt::OtherFocusReason);
+    }
     if (changes & (TitleChanged | LoadingChanged | ProgressChanged | HistoryChanged | AddressChanged | SecurityChanged | ReaderChanged))
         updateToolbar();
     else if (changes & CaptureChanged)

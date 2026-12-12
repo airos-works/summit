@@ -66,6 +66,28 @@ BrowserWindow* NewWindow(GApplication* application, bool isPrivate, const char* 
 
 void ShowPreferences(GtkApplication* application);
 
+// A web app's window (#75): brought forward when open, else made.
+void OpenWebApp(GApplication* application, const std::string& id)
+{
+    if (auto* open = Browser::shared().webAppWindow(id)) {
+        if (open->delegate())
+            open->delegate()->presentWindow();
+        return;
+    }
+    auto* window = BrowserWindow::create(ADW_APPLICATION(application), false);
+    if (!Browser::shared().makeWebApp(window->window(), id)) {
+        window->window().newTab("");
+        window->present();
+        window->notice("This web app is no longer installed. Install the site again with Install as App….");
+        return;
+    }
+    window->becomeWebApp();
+    window->present();
+}
+
+// --app=ID on the command line of the first Summit.
+std::string gFirstWebApp;
+
 void Startup(GApplication* application, gpointer)
 {
     std::string error = Browser::start(summit_wpe_display_gtk_get());
@@ -78,6 +100,16 @@ void Startup(GApplication* application, gpointer)
         return &window->window();
     };
     Browser::shared().fileIcon = FileIcon;
+    Browser::shared().openWebAppWindow = [application](const std::string& id) { OpenWebApp(application, id); };
+    {
+        // --app=ID of a later launch, in this Summit.
+        GSimpleAction* openApp = g_simple_action_new("open-app", G_VARIANT_TYPE_STRING);
+        g_signal_connect(openApp, "activate", G_CALLBACK(+[](GSimpleAction*, GVariant* parameter, gpointer) {
+            OpenWebApp(g_application_get_default(), g_variant_get_string(parameter, nullptr));
+        }), nullptr);
+        g_action_map_add_action(G_ACTION_MAP(application), G_ACTION(openApp));
+        g_object_unref(openApp);
+    }
 
     struct AppAction {
         const char* name;
@@ -204,6 +236,11 @@ void OpenFirstWindows(GApplication* application)
 
 void Activate(GApplication* application, gpointer)
 {
+    if (!gFirstWebApp.empty()) {
+        // Started for a web app: only its window.
+        OpenWebApp(application, std::exchange(gFirstWebApp, {}));
+        return;
+    }
     if (gFirstWindowAsked) {
         NewWindow(application, gFirstWindowAsked == 2);
         gFirstWindowAsked = 0;
@@ -326,6 +363,7 @@ void ShowPreferences(GtkApplication* application)
     }), nullptr);
     adw_preferences_group_add(ADW_PREFERENCES_GROUP(searching), spelling);
     adw_preferences_page_add(ADW_PREFERENCES_PAGE(general), ADW_PREFERENCES_GROUP(searching));
+    summit::gnome::AddWebAppsGroup(ADW_PREFERENCES_PAGE(general));
     summit::gnome::AddDeveloperPreferences(ADW_PREFERENCES_PAGE(general));
     adw_preferences_dialog_add(ADW_PREFERENCES_DIALOG(dialog), ADW_PREFERENCES_PAGE(general));
 
@@ -415,7 +453,20 @@ int main(int argc, char** argv)
     // The desktop entry's actions: in the running Summit when there is one.
     g_application_add_main_option(G_APPLICATION(application), "new-window", 0, G_OPTION_FLAG_NONE, G_OPTION_ARG_NONE, "Open a new window", nullptr);
     g_application_add_main_option(G_APPLICATION(application), "private-window", 0, G_OPTION_FLAG_NONE, G_OPTION_ARG_NONE, "Open a new private window", nullptr);
+    g_application_add_main_option(G_APPLICATION(application), "app", 0, G_OPTION_FLAG_NONE, G_OPTION_ARG_STRING, "Open an installed web app", "ID");
     g_signal_connect(application, "handle-local-options", G_CALLBACK(+[](GApplication* application, GVariantDict* options, gpointer) -> int {
+        const char* app = nullptr;
+        if (g_variant_dict_lookup(options, "app", "&s", &app) && app && *app) {
+            GError* error = nullptr;
+            if (g_application_register(application, nullptr, &error) && g_application_get_is_remote(application)) {
+                g_action_group_activate_action(G_ACTION_GROUP(application), "open-app", g_variant_new_string(app));
+                g_dbus_connection_flush_sync(g_application_get_dbus_connection(application), nullptr, nullptr);
+                return 0;
+            }
+            g_clear_error(&error);
+            gFirstWebApp = app;
+            return -1;
+        }
         bool isPrivate = g_variant_dict_contains(options, "private-window");
         if (!isPrivate && !g_variant_dict_contains(options, "new-window"))
             return -1;

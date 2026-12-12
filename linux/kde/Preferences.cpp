@@ -15,6 +15,7 @@
 #include <QDialogButtonBox>
 #include <QFormLayout>
 #include <QGroupBox>
+#include <QListWidget>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
@@ -192,6 +193,40 @@ QCheckBox* developerModeBox(QWidget* parent)
     return flagBox(parent, "Extension developer mode: install extensions no store has signed",
         "Install extensions that neither the Chrome Web Store nor Mozilla has signed. Only for extensions you trust.",
         &summit::Profile::extensionDeveloperMode);
+}
+
+QGroupBox* webAppsGroup(QWidget* parent)
+{
+    auto* group = new QGroupBox(QStringLiteral("Web Apps"), parent);
+    auto* layout = new QVBoxLayout(group);
+    auto* list = new QListWidget(group);
+    list->setMaximumHeight(120);
+    auto fill = [list] {
+        list->clear();
+        for (const auto& app : Browser::shared().webApps().apps()) {
+            auto* item = new QListWidgetItem(qt(app.name) + QStringLiteral(" — ") + qt(app.startURL), list);
+            item->setData(Qt::UserRole, qt(app.id));
+        }
+        if (!list->count())
+            list->addItem(QStringLiteral("No website is installed as an app (File › Install as App…)"));
+    };
+    fill();
+    layout->addWidget(list);
+    auto* remove = new QPushButton(QStringLiteral("Remove"), group);
+    remove->setToolTip(QStringLiteral("Removes the app's launcher; the site's data stays."));
+    auto* buttons = new QHBoxLayout;
+    buttons->addStretch();
+    buttons->addWidget(remove);
+    layout->addLayout(buttons);
+    QObject::connect(remove, &QPushButton::clicked, group, [list, fill] {
+        for (auto* item : list->selectedItems()) {
+            const auto id = item->data(Qt::UserRole).toString().toStdString();
+            if (!id.empty())
+                Browser::shared().webApps().remove(id);
+        }
+        fill();
+    });
+    return group;
 }
 
 QWidget* sitePermissionsPage(QWidget* parent)

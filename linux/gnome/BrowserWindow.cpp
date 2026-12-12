@@ -1,5 +1,6 @@
 // Summit for GNOME: a browser window (BrowserWindow.h).
 #include "BrowserWindow.h"
+#include "core/WebAppManifest.h"
 #include "common/Secrets.h"
 
 #include "WebViewWidget.h"
@@ -285,6 +286,8 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate)
     g_menu_append(section, "Reading List", "win.reading-list");
     g_menu_append(section, "Add to Reading List", "win.add-reading-list");
     g_menu_append(section, "Feeds", "win.feeds");
+    g_menu_append(section, "Install as App…", "win.install-app");
+    g_menu_append(section, "Open in Summit", "win.open-in-browser");
     g_menu_append_section(menu, nullptr, G_MENU_MODEL(section));
     g_object_unref(section);
     section = g_menu_new();
@@ -812,6 +815,14 @@ void BrowserWindow::installActions()
             (void)tab;
         }, "s" },
         { "feeds", [](BrowserWindow* self, GVariant*) { browser().feeds().show(*self->fModel); } },
+        { "install-app", [](BrowserWindow* self, GVariant*) {
+            if (auto* tab = self->selectedTab())
+                browser().webApps().install(*tab);
+        } },
+        { "open-in-browser", [](BrowserWindow* self, GVariant*) {
+            if (auto* tab = self->selectedTab(); tab && !tab->url().empty())
+                browser().openInBrowser(tab->url());
+        } },
         { "feed", [](BrowserWindow* self, GVariant*) {
             auto* tab = self->selectedTab();
             if (!tab)
@@ -1161,6 +1172,24 @@ void BrowserWindow::updateCapture()
     g_object_unref(menu);
 }
 
+void BrowserWindow::becomeWebApp()
+{
+    if (!fModel || fModel->webApp().empty() || fAppTitle)
+        return;
+    gtk_widget_set_visible(fTabBar, FALSE);
+    gtk_widget_set_visible(fBookmark, FALSE);
+    // The page's title (and its site, when it is not the app's) where the
+    // address field was.
+    fAppTitle = adw_window_title_new(fModel->webAppName().c_str(), "");
+    if (auto* header = gtk_widget_get_ancestor(fAddress, ADW_TYPE_HEADER_BAR))
+        adw_header_bar_set_title_widget(ADW_HEADER_BAR(header), fAppTitle);
+    // Browser-only items: in a browser window.
+    for (const char* name : { "install-app", "new-tab", "feeds" })
+        if (auto* action = g_action_map_lookup_action(G_ACTION_MAP(fWindow), name))
+            g_simple_action_set_enabled(G_SIMPLE_ACTION(action), FALSE);
+    updateToolbar();
+}
+
 void BrowserWindow::updateFeed()
 {
     Tab* tab = selectedTab();
@@ -1181,6 +1210,7 @@ void BrowserWindow::updateToolbar()
     enable("forward", tab && tab->canGoForward());
     enable("add-reading-list", tab && !tab->isPrivate() && summit::IsReadingListURL(tab->url()));
     enable("reopen-tab", !browser().closedSessions().empty());
+    enable("open-in-browser", fAppTitle && tab && !tab->url().empty());
     // Reader view's button: pages with an article, and the article shown.
     bool reader = tab && (tab->readerAvailable() || tab->readerActive());
     enable("reader", reader);
@@ -1216,6 +1246,15 @@ void BrowserWindow::updateToolbar()
     if (fModel)
         title = fModel->windowTitlePrefix() + title;
     gtk_window_set_title(GTK_WINDOW(fWindow), title.c_str());
+    if (fAppTitle) {
+        // A web app: its page's title, and the site of a page outside it.
+        const std::string url = tab ? tab->url() : std::string();
+        const bool outside = (g_str_has_prefix(url.c_str(), "https://") || g_str_has_prefix(url.c_str(), "http://"))
+            && !summit::InWebAppScope(fModel->webAppScope(), url);
+        adw_window_title_set_title(ADW_WINDOW_TITLE(fAppTitle), tab ? tab->displayTitle().c_str() : fModel->webAppName().c_str());
+        g_autoptr(GUri) parsed = outside ? g_uri_parse(url.c_str(), G_URI_FLAGS_NONE, nullptr) : nullptr;
+        adw_window_title_set_subtitle(ADW_WINDOW_TITLE(fAppTitle), parsed && g_uri_get_host(parsed) ? g_uri_get_host(parsed) : "");
+    }
 }
 
 bool BrowserWindow::windowIsActive() const

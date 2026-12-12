@@ -317,6 +317,57 @@ void AddProtectionPreferences(AdwPreferencesPage* privacy)
     adw_preferences_page_add(privacy, ADW_PREFERENCES_GROUP(data));
 }
 
+void FillWebApps(AdwPreferencesGroup* group)
+{
+    RemoveRows(group);
+    auto* rows = static_cast<std::vector<GtkWidget*>*>(g_object_get_data(G_OBJECT(group), "summit-rows"));
+    const auto& apps = Browser::shared().webApps().apps();
+    if (apps.empty()) {
+        auto* row = adw_action_row_new();
+        adw_preferences_row_set_title(ADW_PREFERENCES_ROW(row), "No website is installed as an app");
+        adw_preferences_group_add(group, row);
+        rows->push_back(row);
+        return;
+    }
+    for (const auto& app : apps) {
+        auto* row = adw_action_row_new();
+        g_autofree char* title = g_markup_escape_text(app.name.c_str(), -1);
+        g_autofree char* subtitle = g_markup_escape_text(app.startURL.c_str(), -1);
+        adw_preferences_row_set_title(ADW_PREFERENCES_ROW(row), title);
+        adw_action_row_set_subtitle(ADW_ACTION_ROW(row), subtitle);
+        auto* remove = gtk_button_new_from_icon_name("user-trash-symbolic");
+        gtk_widget_set_valign(remove, GTK_ALIGN_CENTER);
+        gtk_widget_set_tooltip_text(remove, "Remove");
+        gtk_widget_add_css_class(remove, "flat");
+        g_object_set_data_full(G_OBJECT(remove), "summit-app", g_strdup(app.id.c_str()), g_free);
+        g_signal_connect(remove, "clicked", G_CALLBACK(+[](GtkButton* button, AdwPreferencesGroup* group) {
+            Browser::shared().webApps().remove(static_cast<const char*>(g_object_get_data(G_OBJECT(button), "summit-app")));
+            g_object_ref(group);
+            g_idle_add_once([](gpointer data) {
+                FillWebApps(ADW_PREFERENCES_GROUP(data));
+                g_object_unref(data);
+            }, group);
+        }), group);
+        adw_action_row_add_suffix(ADW_ACTION_ROW(row), remove);
+        adw_preferences_group_add(group, row);
+        rows->push_back(row);
+    }
+}
+
+void AddWebAppsGroup(AdwPreferencesPage* page)
+{
+    auto* group = adw_preferences_group_new();
+    adw_preferences_group_set_title(ADW_PREFERENCES_GROUP(group), "Web Apps");
+    adw_preferences_group_set_description(ADW_PREFERENCES_GROUP(group),
+        "Websites installed with Install as App…: each opens in a window of its own from your applications. Removing one "
+        "removes its launcher; the site's data stays.");
+    g_object_set_data_full(G_OBJECT(group), "summit-rows", new std::vector<GtkWidget*>, [](gpointer data) {
+        delete static_cast<std::vector<GtkWidget*>*>(data);
+    });
+    FillWebApps(ADW_PREFERENCES_GROUP(group));
+    adw_preferences_page_add(page, ADW_PREFERENCES_GROUP(group));
+}
+
 void AddDeveloperPreferences(AdwPreferencesPage* page)
 {
     auto* group = adw_preferences_group_new();

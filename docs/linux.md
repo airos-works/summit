@@ -435,6 +435,28 @@ rest:
 - Kept in `~/.local/share/summit/Feeds/` (`feeds.json`, a `posts-ID.json` per
   feed), the same files as air/OS's.
 
+## Web apps
+
+A website can be installed as an app (#75), as on air/OS
+(`linux/common/WebApps.cpp`):
+
+- **Install as App…** (GNOME: menu; KDE: File) reads the page's web app
+  manifest (name, start address, scope, icon), or its title and icons, and
+  asks. Installing writes a desktop entry,
+  `~/.local/share/applications/works.airos.Summit.app-ID.desktop`, that runs
+  `summit --app=ID`, with the app's icon (PNG or SVG; an .ico's best picture
+  as PNG) in `~/.local/share/summit/Apps/`. The app then opens.
+- **An app's window** has no tabs or address field: Back, Forward and Reload,
+  and the page's title (GNOME: in the header bar, with the site when the page
+  is outside the app; KDE: the window title). A clicked link to a page
+  outside the app's scope opens in a browser window, as does *Open in
+  Summit*; redirects (a sign-in's) stay. Apps' windows are not part of the
+  session that Summit reopens; launching an app whose window is open brings
+  it forward (a running Summit takes `--app` over D-Bus).
+- **Preferences › General › Web Apps** lists them; removing one removes its
+  desktop entry and icon (the site's data stays). The profile keeps the apps
+  (`webApps`), as air/OS's does.
+
 ## Downloads
 
 Downloads go to the desktop's Downloads folder (`XDG_DOWNLOAD_DIR`). The

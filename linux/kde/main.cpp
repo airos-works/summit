@@ -88,6 +88,25 @@ void openFirstWindows()
         newWindow(false);
 }
 
+// A web app's window (#75): brought forward when open, else made.
+void openWebApp(const std::string& id)
+{
+    if (auto* open = Browser::shared().webAppWindow(id)) {
+        if (open->delegate())
+            open->delegate()->presentWindow();
+        return;
+    }
+    auto* window = new BrowserWindow(false);
+    if (!Browser::shared().makeWebApp(window->window(), id)) {
+        window->window().newTab();
+        window->show();
+        window->notice("This web app is no longer installed. Install the site again with File › Install as App….");
+        return;
+    }
+    window->becomeWebApp();
+    window->show();
+}
+
 void openUrls(const std::vector<std::string>& urls)
 {
     BrowserWindow* window = activeWindow();
@@ -142,6 +161,7 @@ void showPreferences(QWidget* parent)
     startingForm->addRow(QStringLiteral("Home page:"), home);
     startingForm->addRow(updateCheckBox(starting));
     layout->addWidget(starting);
+    layout->addWidget(summit::kde::webAppsGroup(dialog));
     auto* developer = new QGroupBox(QStringLiteral("Developer"), dialog);
     auto* developerForm = new QFormLayout(developer);
     developerForm->addRow(developerModeBox(developer));
@@ -242,9 +262,15 @@ int main(int argc, char** argv)
     summit::desktop::GateSandboxSwitches(argc, argv);
     // --new-window and --private-window (the desktop entry's actions).
     bool newWindowAsked = false, privateWindowAsked = false;
+    // --app=ID (an installed web app's launcher, #75).
+    std::string webApp;
     int kept = 1;
     for (int i = 1; i < argc; ++i) {
-        if (!strcmp(argv[i], "--new-window"))
+        if (!strncmp(argv[i], "--app=", 6))
+            webApp = argv[i] + 6;
+        else if (!strcmp(argv[i], "--app") && i + 1 < argc)
+            webApp = argv[++i];
+        else if (!strcmp(argv[i], "--new-window"))
             newWindowAsked = true;
         else if (!strcmp(argv[i], "--private-window"))
             privateWindowAsked = true;
@@ -265,6 +291,14 @@ int main(int argc, char** argv)
         g_action_map_add_action(G_ACTION_MAP(application), G_ACTION(action));
         g_object_unref(action);
     }
+    {
+        auto* action = g_simple_action_new("open-app", G_VARIANT_TYPE_STRING);
+        g_signal_connect(action, "activate", G_CALLBACK(+[](GSimpleAction*, GVariant* parameter, gpointer) {
+            openWebApp(g_variant_get_string(parameter, nullptr));
+        }), nullptr);
+        g_action_map_add_action(G_ACTION_MAP(application), G_ACTION(action));
+        g_object_unref(action);
+    }
     GError* error = nullptr;
     bool unique = g_application_register(application, nullptr, &error);
     if (!unique) {
@@ -272,7 +306,10 @@ int main(int argc, char** argv)
         g_clear_error(&error);
     } else if (g_application_get_is_remote(application)) {
         int status = 0;
-        if (privateWindowAsked || newWindowAsked) {
+        if (!webApp.empty()) {
+            g_action_group_activate_action(G_ACTION_GROUP(application), "open-app", g_variant_new_string(webApp.c_str()));
+            g_dbus_connection_flush_sync(g_application_get_dbus_connection(application), nullptr, nullptr);
+        } else if (privateWindowAsked || newWindowAsked) {
             g_action_group_activate_action(G_ACTION_GROUP(application), privateWindowAsked ? "new-private-window" : "new-window", nullptr);
             g_dbus_connection_flush_sync(g_application_get_dbus_connection(application), nullptr, nullptr);
         } else
@@ -306,6 +343,7 @@ int main(int argc, char** argv)
         window->show();
         return &window->window();
     };
+    Browser::shared().openWebAppWindow = [](const std::string& id) { openWebApp(id); };
     // downloads.getFileIcon: the icon theme's icon for the file's type, as PNG.
     Browser::shared().fileIcon = [](const std::string& path, int size) -> std::string {
         QMimeType type = QMimeDatabase().mimeTypeForFile(QString::fromStdString(path));
@@ -350,7 +388,9 @@ int main(int argc, char** argv)
         if (url.isValid())
             urls.push_back(url.toString(QUrl::FullyEncoded).toStdString());
     }
-    if (privateWindowAsked)
+    if (!webApp.empty())
+        openWebApp(webApp); // started for a web app: only its window
+    else if (privateWindowAsked)
         newWindow(true);
     else if (newWindowAsked)
         newWindow(false);

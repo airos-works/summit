@@ -16,6 +16,7 @@
 #include "common/Extensions.h"
 #include "common/Feeds.h"
 #include "common/Pages.h"
+#include "common/WebApps.h"
 #include "common/Passwords.h"
 #include "common/Protections.h"
 #include "common/SafeBrowsing.h"
@@ -296,8 +297,9 @@ public:
     {
         answer(false);
     }
-    // As confirm, with a check box (option, unticked) that the answer reports;
-    // accept is the suggested (not destructive) choice.
+    // As confirm, with a check box (option, unticked; none when option is
+    // empty) that the answer reports; accept is the suggested (not
+    // destructive) choice.
     virtual void confirmWithOption(const std::string& title, const std::string& message, const std::string& accept,
         const std::string& option, std::function<void(bool accepted, bool option)> answer)
     {
@@ -310,6 +312,11 @@ public:
     // The window's identifier, unique in the process (extensions name windows by it).
     uint64_t id() const { return fId; }
     bool isPrivate() const { return fPrivate; }
+    // A web app's window (#75, Browser::makeWebApp): the app's identifier,
+    // name and scope; empty for a browser window.
+    const std::string& webApp() const { return fWebApp; }
+    const std::string& webAppName() const { return fWebAppName; }
+    const std::string& webAppScope() const { return fWebAppScope; }
     const std::vector<std::unique_ptr<Tab>>& tabs() const { return fTabs; }
     Tab* selected() const { return fSelected; }
     WindowDelegate* delegate() const { return fDelegate; }
@@ -347,6 +354,7 @@ private:
     uint64_t fId;
     bool fPrivate;
     WindowDelegate* fDelegate;
+    std::string fWebApp, fWebAppName, fWebAppScope;
     std::vector<std::unique_ptr<Tab>> fTabs;
     Tab* fSelected = nullptr;
     bool fClosing = false;
@@ -577,6 +585,18 @@ public:
     Pages& pages() { return *fPages; }
     // Feeds (#335): the feed button, the Feeds page, the refresher (Feeds.h).
     Feeds& feeds() { return *fFeeds; }
+    // Websites installed as apps (#75, WebApps.h).
+    WebApps& webApps() { return *fWebApps; }
+    // Makes window the app's window and shows its start page; false when
+    // no such app is installed.
+    bool makeWebApp(Window&, const std::string& id);
+    // The app's window when one is open.
+    Window* webAppWindow(const std::string& id) const;
+    // Opens url in a browser window (not an app's or a private one): the
+    // focused one, else the last, else a new one.
+    void openInBrowser(const std::string& url);
+    // The interface opens an app's window (or brings it forward).
+    std::function<void(const std::string& id)> openWebAppWindow;
 
     // WebExtensions (started with the normal session).
     Extensions& extensions() { return *fExtensions; }
@@ -702,6 +722,7 @@ private:
     std::unique_ptr<SafeBrowsing> fSafeBrowsing;
     std::unique_ptr<Pages> fPages;
     std::unique_ptr<Feeds> fFeeds;
+    std::unique_ptr<WebApps> fWebApps;
     WebKitWebsitePolicies* websitePolicies();
 };
 
