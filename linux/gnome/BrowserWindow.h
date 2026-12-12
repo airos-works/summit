@@ -41,6 +41,9 @@ public:
     void showAutoFill(const summit::desktop::AutoFillList&) override;
     void hideAutoFill() override;
     void offerToSaveAddress(const summit::desktop::AddressSaveOffer&) override;
+    void profilesChanged() override;
+    void showNewProfile();
+    void showToast(const std::string& text);
     void focusAddressField() override;
     bool windowIsActive() const override;
     void setExtensionTheme(const desktop::ExtensionTheme&) override;
@@ -146,6 +149,10 @@ private:
     GtkWidget* fAutoFillRows = nullptr;
     uint64_t fAutoFillSerial = 0;
     bool autoFillKey(guint keyval);
+    // Browser profiles (#157): the window's profile, and the main menu's
+    // list of profiles.
+    GtkWidget* fProfileLabel = nullptr;
+    GMenu* fProfilesMenu = nullptr;
     GtkWidget* fRemoteControl = nullptr; // GtkLabel: the MCP server listens (#488)
     GtkWidget* fBlockElement = nullptr; // AdwAlertDialog: Block Element's rule (#320)
     uint64_t fBlockSession = 0;

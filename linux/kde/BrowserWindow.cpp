@@ -310,6 +310,10 @@ BrowserWindow::BrowserWindow(bool isPrivate)
     });
     m_feedAction = m_toolbar->addWidget(m_feedButton);
     m_feedAction->setVisible(false);
+    m_profileLabel = new QLabel(m_toolbar);
+    m_profileLabelAction = m_toolbar->addWidget(m_profileLabel);
+    m_profileLabelAction->setVisible(false);
+    profilesChanged();
     m_remoteControl = new QLabel(QStringLiteral("Remote control"), m_toolbar);
     m_remoteControl->setStyleSheet(QStringLiteral("QLabel { color: white; background: #e66100; border-radius: 4px; padding: 2px 6px; font-weight: bold; }"));
     m_remoteControlAction = m_toolbar->addWidget(m_remoteControl);
@@ -667,6 +671,36 @@ void BrowserWindow::buildMenus()
     }, "edit-undo");
     add(file, QStringLiteral("Open &Location"), { QKeySequence(Qt::CTRL | Qt::Key_L), QKeySequence(Qt::ALT | Qt::Key_D), QKeySequence(Qt::Key_F6) },
         [this] { focusAddressField(); });
+    // Profiles (#157): each opens a window of its own Summit.
+    auto* profiles = file->addMenu(QIcon::fromTheme(QStringLiteral("system-users")), QStringLiteral("Pro&files"));
+    connect(profiles, &QMenu::aboutToShow, this, [this, profiles] {
+        profiles->clear();
+        for (const auto& entry : browser().profiles().entries) {
+            const bool mine = entry.id == summit::desktop::CurrentProfileID();
+            auto* action = profiles->addAction(qt(mine ? entry.name + " (this window's)" : entry.name));
+            const std::string id = entry.id;
+            connect(action, &QAction::triggered, this, [this, id] {
+                if (auto error = browser().openProfile(id); !error.empty())
+                    QMessageBox::warning(this, QStringLiteral("Profiles"), qt(error));
+            });
+        }
+        profiles->addSeparator();
+        connect(profiles->addAction(QStringLiteral("&New Profile…")), &QAction::triggered, this, [this] {
+            bool ok = false;
+            const QString name = QInputDialog::getText(this, QStringLiteral("New Profile"),
+                QStringLiteral("A profile has its own history, bookmarks, settings, extensions, cookies and website data, in windows "
+                               "of its own.\n\nName:"),
+                QLineEdit::Normal, QString(), &ok);
+            if (!ok)
+                return;
+            std::string id;
+            auto error = browser().createProfile(name.toStdString(), id);
+            if (error.empty())
+                error = browser().openProfile(id);
+            if (!error.empty())
+                QMessageBox::warning(this, QStringLiteral("Profiles"), qt(error));
+        });
+    });
     file->addSeparator();
     m_installApp = add(file, QStringLiteral("Install as &App…"), {}, [this] {
         if (auto* tab = selectedTab())
@@ -1080,6 +1114,22 @@ void BrowserWindow::offerToSaveAddress(const summit::desktop::AddressSaveOffer& 
         }
     });
     box->open();
+}
+
+void BrowserWindow::profilesChanged()
+{
+    if (!m_profileLabel)
+        return;
+    const auto label = browser().profileLabel();
+    m_profileLabelAction->setVisible(label.shown);
+    const bool dark = label.red * 299 + label.green * 587 + label.blue * 114 < 140000;
+    m_profileLabel->setText(qt(label.name));
+    m_profileLabel->setToolTip(QStringLiteral("This window is the profile %1's (File › Profiles)").arg(qt(label.name)));
+    m_profileLabel->setStyleSheet(QStringLiteral("QLabel { color: %1; background: rgb(%2, %3, %4); border-radius: 4px; padding: 2px 6px; font-weight: bold; }")
+                                      .arg(dark ? QStringLiteral("white") : QStringLiteral("#1e1e1e"))
+                                      .arg(label.red)
+                                      .arg(label.green)
+                                      .arg(label.blue));
 }
 
 void BrowserWindow::remoteControlChanged()

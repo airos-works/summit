@@ -173,6 +173,7 @@ void showPreferences(QWidget* parent)
     startingForm->addRow(updateCheckBox(starting));
     layout->addWidget(starting);
     layout->addWidget(summit::kde::translationGroup(dialog));
+    layout->addWidget(summit::kde::profilesGroup(dialog));
     layout->addWidget(summit::kde::webAppsGroup(dialog));
     auto* developer = new QGroupBox(QStringLiteral("Developer"), dialog);
     auto* developerForm = new QFormLayout(developer);
@@ -274,6 +275,8 @@ int main(int argc, char** argv)
     // cookies, caches, downloads) is the user's alone (#431).
     umask(0077);
     summit::desktop::GateSandboxSwitches(argc, argv);
+    // --profile=ID (#157): that profile's folders and D-Bus name.
+    summit::desktop::TakeProfileArgument(argc, argv);
     // --new-window and --private-window (the desktop entry's actions).
     bool newWindowAsked = false, privateWindowAsked = false;
     // --app=ID (an installed web app's launcher, #75).
@@ -296,7 +299,7 @@ int main(int argc, char** argv)
 
     // Launched again: the running Summit opens the window (or the
     // addresses), and this process ends. The actions are the running one's.
-    auto* application = g_application_new("works.airos.Summit", G_APPLICATION_HANDLES_OPEN);
+    auto* application = g_application_new(summit::desktop::ApplicationID().c_str(), G_APPLICATION_HANDLES_OPEN);
     for (const char* name : { "new-window", "new-private-window" }) {
         auto* action = g_simple_action_new(name, nullptr);
         g_signal_connect(action, "activate", G_CALLBACK(+[](GSimpleAction* action, GVariant*, gpointer) {

@@ -10,6 +10,9 @@
 #include "core/Profile.h"
 
 #include <QCheckBox>
+#include <QIcon>
+#include <QPixmap>
+#include <QMessageBox>
 #include <QComboBox>
 #include <QDateTime>
 #include <QDialog>
@@ -370,6 +373,61 @@ QGroupBox* webAppsGroup(QWidget* parent)
             if (!id.empty())
                 Browser::shared().webApps().remove(id);
         }
+        fill();
+    });
+    return group;
+}
+
+QGroupBox* profilesGroup(QWidget* parent)
+{
+    auto* group = new QGroupBox(QStringLiteral("Profiles"), parent);
+    auto* layout = new QVBoxLayout(group);
+    auto* text = new QLabel(QStringLiteral("Each profile has its own history, bookmarks, settings, extensions, cookies and website data, "
+                                           "in windows of its own (File › Profiles › New Profile… makes one)."),
+        group);
+    text->setWordWrap(true);
+    layout->addWidget(text);
+    auto* list = new QListWidget(group);
+    list->setMaximumHeight(110);
+    auto fill = [list] {
+        list->clear();
+        for (const auto& entry : Browser::shared().profiles().entries) {
+            const bool mine = entry.id == summit::desktop::CurrentProfileID();
+            const auto& color = summit::FindProfileColor(entry.color);
+            QPixmap swatch(14, 14);
+            swatch.fill(QColor(color.red, color.green, color.blue));
+            auto* item = new QListWidgetItem(QIcon(swatch), qt(entry.name + (mine ? " (this window's)" : "")), list);
+            item->setData(Qt::UserRole, qt(entry.id));
+        }
+    };
+    fill();
+    layout->addWidget(list);
+    auto* buttons = new QHBoxLayout;
+    auto* open = new QPushButton(QStringLiteral("Open"), group);
+    auto* remove = new QPushButton(QStringLiteral("Delete…"), group);
+    buttons->addStretch();
+    buttons->addWidget(open);
+    buttons->addWidget(remove);
+    layout->addLayout(buttons);
+    QObject::connect(open, &QPushButton::clicked, group, [list] {
+        if (auto* item = list->currentItem())
+            Browser::shared().openProfile(item->data(Qt::UserRole).toString().toStdString());
+    });
+    QObject::connect(remove, &QPushButton::clicked, group, [group, list, fill] {
+        auto* item = list->currentItem();
+        if (!item)
+            return;
+        const auto id = item->data(Qt::UserRole).toString().toStdString();
+        const auto* entry = Browser::shared().profiles().Find(id);
+        if (!entry)
+            return;
+        if (QMessageBox::question(group, QStringLiteral("Delete Profile"),
+                QStringLiteral("Delete the profile “%1”?\n\nIts history, bookmarks, cookies, website data, extensions and settings go to the Trash.")
+                    .arg(qt(entry->name)))
+            != QMessageBox::Yes)
+            return;
+        if (auto error = Browser::shared().deleteProfile(id); !error.empty())
+            QMessageBox::warning(group, QStringLiteral("Delete Profile"), qt(error));
         fill();
     });
     return group;

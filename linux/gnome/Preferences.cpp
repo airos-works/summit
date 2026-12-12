@@ -559,6 +559,79 @@ void AddAutoFillGroup(AdwPreferencesPage* page)
     adw_preferences_page_add(page, ADW_PREFERENCES_GROUP(saved));
 }
 
+// Browser profiles (#157): each opens, and each but this window's and the
+// default can be deleted (its folders go to the Trash).
+void FillProfiles(AdwPreferencesGroup* group)
+{
+    RemoveRows(group);
+    auto* rows = static_cast<std::vector<GtkWidget*>*>(g_object_get_data(G_OBJECT(group), "summit-rows"));
+    for (const auto& entry : Browser::shared().profiles().entries) {
+        auto* row = adw_action_row_new();
+        g_autofree char* title = g_markup_escape_text(entry.name.c_str(), -1);
+        adw_preferences_row_set_title(ADW_PREFERENCES_ROW(row), title);
+        const bool mine = entry.id == summit::desktop::CurrentProfileID();
+        adw_action_row_set_subtitle(ADW_ACTION_ROW(row), mine ? "This window's" : entry.id == summit::BrowserProfiles::kDefaultID ? "Default" : "");
+        const auto& color = summit::FindProfileColor(entry.color);
+        auto* swatch = gtk_label_new(nullptr);
+        g_autofree char* markup = g_strdup_printf("<span background=\"#%02x%02x%02x\">    </span>", color.red, color.green, color.blue);
+        gtk_label_set_markup(GTK_LABEL(swatch), markup);
+        adw_action_row_add_prefix(ADW_ACTION_ROW(row), swatch);
+        auto* open = gtk_button_new_with_label("Open");
+        gtk_widget_set_valign(open, GTK_ALIGN_CENTER);
+        g_object_set_data_full(G_OBJECT(open), "summit-profile", g_strdup(entry.id.c_str()), g_free);
+        g_signal_connect(open, "clicked", G_CALLBACK(+[](GtkButton* button, gpointer) {
+            Browser::shared().openProfile(static_cast<const char*>(g_object_get_data(G_OBJECT(button), "summit-profile")));
+        }), nullptr);
+        adw_action_row_add_suffix(ADW_ACTION_ROW(row), open);
+        if (!mine && entry.id != summit::BrowserProfiles::kDefaultID) {
+            auto* remove = gtk_button_new_from_icon_name("user-trash-symbolic");
+            gtk_widget_set_valign(remove, GTK_ALIGN_CENTER);
+            gtk_widget_set_tooltip_text(remove, "Delete…");
+            gtk_widget_add_css_class(remove, "flat");
+            g_object_set_data_full(G_OBJECT(remove), "summit-profile", g_strdup(entry.id.c_str()), g_free);
+            g_object_set_data_full(G_OBJECT(remove), "summit-name", g_strdup(entry.name.c_str()), g_free);
+            g_signal_connect(remove, "clicked", G_CALLBACK(+[](GtkButton* button, AdwPreferencesGroup* group) {
+                const std::string name = static_cast<const char*>(g_object_get_data(G_OBJECT(button), "summit-name"));
+                auto* dialog = adw_alert_dialog_new(("Delete the profile “" + name + "”?").c_str(),
+                    "Its history, bookmarks, cookies, website data, extensions and settings go to the Trash.");
+                adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(dialog), "cancel", "_Cancel", "delete", "_Delete", nullptr);
+                adw_alert_dialog_set_response_appearance(ADW_ALERT_DIALOG(dialog), "delete", ADW_RESPONSE_DESTRUCTIVE);
+                adw_alert_dialog_set_close_response(ADW_ALERT_DIALOG(dialog), "cancel");
+                g_object_set_data_full(G_OBJECT(dialog), "summit-profile", g_strdup(static_cast<const char*>(g_object_get_data(G_OBJECT(button), "summit-profile"))), g_free);
+                g_signal_connect_object(dialog, "response", G_CALLBACK(+[](AdwAlertDialog* dialog, const char* response, AdwPreferencesGroup* group) {
+                    if (g_strcmp0(response, "delete"))
+                        return;
+                    auto error = Browser::shared().deleteProfile(static_cast<const char*>(g_object_get_data(G_OBJECT(dialog), "summit-profile")));
+                    if (!error.empty()) {
+                        auto* failed = adw_alert_dialog_new("The profile was not deleted", error.c_str());
+                        adw_alert_dialog_add_response(ADW_ALERT_DIALOG(failed), "close", "_Close");
+                        adw_dialog_present(ADW_DIALOG(failed), GTK_WIDGET(group));
+                    }
+                    FillProfiles(group);
+                }), group, GConnectFlags(0));
+                adw_dialog_present(ADW_DIALOG(dialog), GTK_WIDGET(button));
+            }), group);
+            adw_action_row_add_suffix(ADW_ACTION_ROW(row), remove);
+        }
+        adw_preferences_group_add(group, row);
+        rows->push_back(row);
+    }
+}
+
+void AddProfilesGroup(AdwPreferencesPage* page)
+{
+    auto* group = adw_preferences_group_new();
+    adw_preferences_group_set_title(ADW_PREFERENCES_GROUP(group), "Profiles");
+    adw_preferences_group_set_description(ADW_PREFERENCES_GROUP(group),
+        "Each profile has its own history, bookmarks, settings, extensions, cookies and website data, in windows of its own "
+        "(main menu › Profiles › New Profile… makes one).");
+    g_object_set_data_full(G_OBJECT(group), "summit-rows", new std::vector<GtkWidget*>, [](gpointer data) {
+        delete static_cast<std::vector<GtkWidget*>*>(data);
+    });
+    FillProfiles(ADW_PREFERENCES_GROUP(group));
+    adw_preferences_page_add(page, ADW_PREFERENCES_GROUP(group));
+}
+
 void AddWebAppsGroup(AdwPreferencesPage* page)
 {
     auto* group = adw_preferences_group_new();

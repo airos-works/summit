@@ -303,6 +303,12 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate)
     g_menu_append(section, "Web Inspector", "win.inspector");
     g_menu_append_section(menu, nullptr, G_MENU_MODEL(section));
     g_object_unref(section);
+    // Profiles (#157): each opens a window of its own Summit.
+    section = g_menu_new();
+    fProfilesMenu = g_menu_new();
+    g_menu_append_submenu(section, "Profiles", G_MENU_MODEL(fProfilesMenu));
+    g_menu_append_section(menu, nullptr, G_MENU_MODEL(section));
+    g_object_unref(section);
     section = g_menu_new();
     g_menu_append(section, "Preferences", "app.preferences");
     g_menu_append(section, "Keyboard Shortcuts", "win.show-help-overlay");
@@ -345,6 +351,12 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate)
     adw_header_bar_pack_end(ADW_HEADER_BAR(header), fFeed);
     // Translation (#334): shown for a page in another language; its menu
     // translates, restores and sets the rules.
+    // The window's profile, once there is more than one (#157).
+    fProfileLabel = gtk_label_new(nullptr);
+    gtk_widget_set_margin_start(fProfileLabel, 6);
+    gtk_widget_set_visible(fProfileLabel, FALSE);
+    adw_header_bar_pack_end(ADW_HEADER_BAR(header), fProfileLabel);
+    profilesChanged();
     // While the MCP server listens, every window says so (#488).
     fRemoteControl = gtk_label_new("Remote control");
     gtk_widget_add_css_class(fRemoteControl, "warning");
@@ -865,6 +877,11 @@ void BrowserWindow::installActions()
             if (auto* tab = self->selectedTab())
                 browser().translation().command(*tab, target.substr(0, bar), bar == std::string::npos ? std::string() : target.substr(bar + 1));
         }, "s" },
+        { "open-profile", [](BrowserWindow* self, GVariant* parameter) {
+            if (auto error = browser().openProfile(g_variant_get_string(parameter, nullptr)); !error.empty())
+                self->showToast(error);
+        }, "s" },
+        { "new-profile", [](BrowserWindow* self, GVariant*) { self->showNewProfile(); } },
         { "install-app", [](BrowserWindow* self, GVariant*) {
             if (auto* tab = self->selectedTab())
                 browser().webApps().install(*tab);
@@ -1396,6 +1413,71 @@ void BrowserWindow::showBlockElement(const summit::desktop::ElementPicker::Reque
     }), this);
     fBlockElement = dialog;
     adw_dialog_present(ADW_DIALOG(dialog), fWindow);
+}
+
+void BrowserWindow::profilesChanged()
+{
+    const auto label = browser().profileLabel();
+    if (fProfileLabel) {
+        gtk_widget_set_visible(fProfileLabel, label.shown);
+        char color[8];
+        snprintf(color, sizeof(color), "#%02x%02x%02x", label.red, label.green, label.blue);
+        // Light text on a dark colour, dark on a light one.
+        const bool dark = label.red * 299 + label.green * 587 + label.blue * 114 < 140000;
+        g_autofree char* name = g_markup_escape_text(label.name.c_str(), -1);
+        g_autofree char* markup = g_strdup_printf("<span background=\"%s\" foreground=\"%s\" weight=\"bold\">  %s  </span>", color,
+            dark ? "#ffffff" : "#1e1e1e", name);
+        gtk_label_set_markup(GTK_LABEL(fProfileLabel), markup);
+        gtk_widget_set_tooltip_text(fProfileLabel, ("This window is the profile " + label.name + "'s (main menu › Profiles)").c_str());
+    }
+    if (!fProfilesMenu)
+        return;
+    g_menu_remove_all(fProfilesMenu);
+    auto* list = g_menu_new();
+    for (const auto& entry : browser().profiles().entries) {
+        const std::string text = entry.id == summit::desktop::CurrentProfileID() ? entry.name + " (this window's)" : entry.name;
+        AppendItem(list, text.c_str(), "win.open-profile", entry.id);
+    }
+    g_menu_append_section(fProfilesMenu, nullptr, G_MENU_MODEL(list));
+    g_object_unref(list);
+    auto* more = g_menu_new();
+    g_menu_append(more, "New Profile…", "win.new-profile");
+    g_menu_append_section(fProfilesMenu, nullptr, G_MENU_MODEL(more));
+    g_object_unref(more);
+}
+
+void BrowserWindow::showToast(const std::string& text)
+{
+    if (auto* overlay = g_object_get_data(G_OBJECT(fWindow), "summit-toasts"))
+        adw_toast_overlay_add_toast(ADW_TOAST_OVERLAY(overlay), adw_toast_new(text.c_str()));
+}
+
+void BrowserWindow::showNewProfile()
+{
+    auto* dialog = adw_alert_dialog_new("New Profile",
+        "A profile has its own history, bookmarks, settings, extensions, cookies and website data, in windows of its own.");
+    auto* entry = gtk_entry_new();
+    gtk_entry_set_placeholder_text(GTK_ENTRY(entry), "Name, such as Work");
+    gtk_entry_set_activates_default(GTK_ENTRY(entry), TRUE);
+    adw_alert_dialog_set_extra_child(ADW_ALERT_DIALOG(dialog), entry);
+    adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(dialog), "cancel", "_Cancel", "create", "C_reate and Open", nullptr);
+    adw_alert_dialog_set_response_appearance(ADW_ALERT_DIALOG(dialog), "create", ADW_RESPONSE_SUGGESTED);
+    adw_alert_dialog_set_default_response(ADW_ALERT_DIALOG(dialog), "create");
+    adw_alert_dialog_set_close_response(ADW_ALERT_DIALOG(dialog), "cancel");
+    g_object_set_data(G_OBJECT(dialog), "summit-entry", entry);
+    g_signal_connect(dialog, "response", G_CALLBACK(+[](AdwAlertDialog* dialog, const char* response, BrowserWindow* self) {
+        if (g_strcmp0(response, "create"))
+            return;
+        auto* entry = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(dialog), "summit-entry"));
+        std::string id;
+        auto error = browser().createProfile(gtk_editable_get_text(GTK_EDITABLE(entry)), id);
+        if (error.empty())
+            error = browser().openProfile(id);
+        if (!error.empty())
+            self->showToast(error);
+    }), this);
+    adw_dialog_present(ADW_DIALOG(dialog), fWindow);
+    gtk_widget_grab_focus(entry);
 }
 
 void BrowserWindow::remoteControlChanged()

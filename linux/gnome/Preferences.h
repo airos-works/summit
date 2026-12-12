@@ -12,6 +12,8 @@ void AddProtectionPreferences(AdwPreferencesPage* privacy);
 void AddDeveloperPreferences(AdwPreferencesPage*);
 // Preferences › General › Web Apps: the installed apps, each removable (#75).
 void AddWebAppsGroup(AdwPreferencesPage*);
+// Preferences › General › Profiles: open or delete one (#157).
+void AddProfilesGroup(AdwPreferencesPage*);
 // Preferences › General › Translation: the language pages go to, and
 // whether they are offered (#334).
 void AddTranslationGroup(AdwPreferencesPage*);

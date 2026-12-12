@@ -475,6 +475,47 @@ void Window::go(const std::string& text, Tab* target)
     fBrowser->navigate(tab, url);
 }
 
+namespace {
+std::string sProfileID = summit::BrowserProfiles::kDefaultID;
+
+std::string ApplicationIDFor(const std::string& id)
+{
+    return id == summit::BrowserProfiles::kDefaultID ? "works.airos.Summit" : "works.airos.Summit.Profile_" + id;
+}
+} // namespace
+
+void TakeProfileArgument(int& argc, char** argv)
+{
+    int kept = 1;
+    for (int i = 1; i < argc; ++i) {
+        std::string id;
+        if (!strncmp(argv[i], "--profile=", 10))
+            id = argv[i] + 10;
+        else if (!strcmp(argv[i], "--profile") && i + 1 < argc)
+            id = argv[++i];
+        else {
+            argv[kept++] = argv[i];
+            continue;
+        }
+        if (summit::BrowserProfiles::ValidID(id))
+            sProfileID = id;
+        else
+            fprintf(stderr, "Summit: \"%s\" is not a profile's identifier (lower-case letters and digits)\n", id.c_str());
+    }
+    argv[kept] = nullptr;
+    argc = kept;
+}
+
+const std::string& CurrentProfileID()
+{
+    return sProfileID;
+}
+
+std::string ApplicationID()
+{
+    return ApplicationIDFor(sProfileID);
+}
+
 void GateSandboxSwitches(int& argc, char** argv)
 {
     bool testing = false;
@@ -559,6 +600,14 @@ std::string Browser::open(WPEDisplay* display)
     fConfigDir = XdgDirectory(g_get_user_config_dir());
     fDataDir = XdgDirectory(g_get_user_data_dir());
     fCacheDir = XdgDirectory(g_get_user_cache_dir());
+    // Another profile than the default (#157): its folders of its own.
+    if (sProfileID != summit::BrowserProfiles::kDefaultID) {
+        if (!summit::BrowserProfiles::Load(fConfigDir).Find(sProfileID))
+            return "There is no profile \"" + sProfileID + "\".";
+        fConfigDir = summit::BrowserProfiles::Directory(fConfigDir, sProfileID);
+        fDataDir = summit::BrowserProfiles::Directory(fDataDir, sProfileID);
+        fCacheDir = summit::BrowserProfiles::Directory(fCacheDir, sProfileID);
+    }
     // The profile's folders are the user's alone (#431, as Chrome's and
     // Firefox's): made 0700, and tightened when an earlier Summit made them
     // readable by others (the files in them then are out of reach too).
@@ -647,6 +696,20 @@ std::string Browser::open(WPEDisplay* display)
     // turns it on.
     fMcp = std::make_unique<McpService>(*this);
     fMcp->apply();
+    // profiles.json, which other profiles' Summits change too (#157).
+    {
+        g_autoptr(GFile) list = g_file_new_for_path((profilesBase() / "profiles.json").c_str());
+        fProfilesMonitor = g_file_monitor_file(list, G_FILE_MONITOR_NONE, nullptr, nullptr);
+        if (fProfilesMonitor)
+            g_signal_connect(fProfilesMonitor, "changed", G_CALLBACK(+[](GFileMonitor*, GFile*, GFile*, GFileMonitorEvent event, Browser* self) {
+                if (event != G_FILE_MONITOR_EVENT_CHANGES_DONE_HINT && event != G_FILE_MONITOR_EVENT_CREATED && event != G_FILE_MONITOR_EVENT_DELETED
+                    && event != G_FILE_MONITOR_EVENT_RENAMED && event != G_FILE_MONITOR_EVENT_MOVED_IN)
+                    return;
+                for (const auto& window : self->windows())
+                    if (window->delegate())
+                        window->delegate()->profilesChanged();
+            }), this);
+    }
     fWebApps = std::make_unique<WebApps>(*this);
     webkit_web_context_register_uri_scheme(fContext, "summit", [](WebKitURISchemeRequest* request, gpointer data) {
         auto* browser = static_cast<Browser*>(data);
@@ -835,6 +898,126 @@ std::function<void(summit::Profile&)> Browser::historyRemoval(int64_t since)
         };
     }
     return [since](summit::Profile& profile) { profile.ForgetVisitsSince(since); };
+}
+
+// ---------------------------------------------------------------- profiles (#157)
+
+std::filesystem::path Browser::profilesBase() const
+{
+    return XdgDirectory(g_get_user_config_dir());
+}
+
+summit::BrowserProfiles Browser::profiles() const
+{
+    return summit::BrowserProfiles::Load(profilesBase());
+}
+
+ProfileLabel Browser::profileLabel() const
+{
+    ProfileLabel label;
+    const auto list = profiles();
+    label.shown = list.entries.size() > 1;
+    if (const auto* entry = list.Find(sProfileID)) {
+        label.name = entry->name;
+        const auto& color = summit::FindProfileColor(entry->color);
+        label.red = color.red;
+        label.green = color.green;
+        label.blue = color.blue;
+    }
+    return label;
+}
+
+bool Browser::profileRunning(const std::string& id) const
+{
+    if (id == sProfileID)
+        return true;
+    g_autoptr(GDBusConnection) bus = g_bus_get_sync(G_BUS_TYPE_SESSION, nullptr, nullptr);
+    if (!bus)
+        return false;
+    g_autoptr(GVariant) reply = g_dbus_connection_call_sync(bus, "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
+        "NameHasOwner", g_variant_new("(s)", ApplicationIDFor(id).c_str()), G_VARIANT_TYPE("(b)"), G_DBUS_CALL_FLAGS_NONE, 2000, nullptr, nullptr);
+    gboolean owned = FALSE;
+    if (reply)
+        g_variant_get(reply, "(b)", &owned);
+    return owned;
+}
+
+std::string Browser::openProfile(const std::string& id)
+{
+    if (id == sProfileID) {
+        if (windowFactory) {
+            if (Window* window = windowFactory(false); window && window->delegate())
+                window->delegate()->presentWindow();
+        }
+        return {};
+    }
+    if (!profiles().Find(id))
+        return "There is no such profile.";
+    // That profile's Summit: started, or (its D-Bus name taken) asked for a
+    // new window.
+    g_autofree char* binary = g_file_read_link("/proc/self/exe", nullptr);
+    if (!binary)
+        return "Summit could not find itself.";
+    std::vector<std::string> arguments { binary };
+    if (id != summit::BrowserProfiles::kDefaultID)
+        arguments.push_back("--profile=" + id);
+    arguments.push_back("--new-window");
+    std::vector<char*> argv;
+    for (auto& argument : arguments)
+        argv.push_back(argument.data());
+    argv.push_back(nullptr);
+    g_autoptr(GError) error = nullptr;
+    if (!g_spawn_async(nullptr, argv.data(), nullptr, G_SPAWN_DEFAULT, nullptr, nullptr, nullptr, &error))
+        return error->message;
+    return {};
+}
+
+std::string Browser::createProfile(const std::string& name, std::string& id)
+{
+    const std::string clean = summit::BrowserProfiles::CleanName(name);
+    if (clean.empty())
+        return "Give the profile a name.";
+    std::string error;
+    summit::BrowserProfiles::Update(profilesBase(), [&](summit::BrowserProfiles& list) {
+        id = list.Add(clean, list.UnusedColor()).id;
+        return true;
+    }, error);
+    if (!error.empty())
+        return error;
+    for (const auto& window : windows())
+        if (window->delegate())
+            window->delegate()->profilesChanged();
+    return {};
+}
+
+std::string Browser::deleteProfile(const std::string& id)
+{
+    if (id == summit::BrowserProfiles::kDefaultID || id == sProfileID)
+        return "This profile cannot be deleted here.";
+    if (profileRunning(id))
+        return "That profile is open: quit its Summit first.";
+    std::string error;
+    bool removed = false;
+    summit::BrowserProfiles::Update(profilesBase(), [&](summit::BrowserProfiles& list) {
+        removed = list.Remove(id);
+        return removed;
+    }, error);
+    if (!error.empty())
+        return error;
+    // Its folders to the Trash; deleted where there is no Trash.
+    for (const char* base : { g_get_user_config_dir(), g_get_user_data_dir(), g_get_user_cache_dir() }) {
+        const auto directory = summit::BrowserProfiles::Directory(XdgDirectory(base), id);
+        std::error_code ignored;
+        if (!std::filesystem::exists(directory, ignored))
+            continue;
+        g_autoptr(GFile) file = g_file_new_for_path(directory.c_str());
+        if (!g_file_trash(file, nullptr, nullptr))
+            std::filesystem::remove_all(directory, ignored);
+    }
+    for (const auto& window : windows())
+        if (window->delegate())
+            window->delegate()->profilesChanged();
+    return {};
 }
 
 void Browser::saveSoon()

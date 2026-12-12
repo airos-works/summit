@@ -364,6 +364,7 @@ void ShowPreferences(GtkApplication* application)
     adw_preferences_group_add(ADW_PREFERENCES_GROUP(searching), spelling);
     adw_preferences_page_add(ADW_PREFERENCES_PAGE(general), ADW_PREFERENCES_GROUP(searching));
     summit::gnome::AddTranslationGroup(ADW_PREFERENCES_PAGE(general));
+    summit::gnome::AddProfilesGroup(ADW_PREFERENCES_PAGE(general));
     summit::gnome::AddWebAppsGroup(ADW_PREFERENCES_PAGE(general));
     summit::gnome::AddDeveloperPreferences(ADW_PREFERENCES_PAGE(general));
     adw_preferences_dialog_add(ADW_PREFERENCES_DIALOG(dialog), ADW_PREFERENCES_PAGE(general));
@@ -445,10 +446,12 @@ int main(int argc, char** argv)
     // cookies, caches, downloads) is the user's alone (#431).
     umask(0077);
     summit::desktop::GateSandboxSwitches(argc, argv);
+    // --profile=ID (#157): that profile's folders and D-Bus name.
+    summit::desktop::TakeProfileArgument(argc, argv);
     // Pages' own scroll bars and menus look like the desktop's.
     g_set_prgname("works.airos.Summit");
     g_set_application_name("Summit");
-    auto* application = adw_application_new("works.airos.Summit", G_APPLICATION_HANDLES_OPEN);
+    auto* application = adw_application_new(summit::desktop::ApplicationID().c_str(), G_APPLICATION_HANDLES_OPEN);
     g_signal_connect(application, "startup", G_CALLBACK(Startup), nullptr);
     g_signal_connect(application, "activate", G_CALLBACK(Activate), nullptr);
     g_signal_connect(application, "open", G_CALLBACK(Open), nullptr);

@@ -17,6 +17,7 @@
 #include "common/Extensions.h"
 #include "common/Feeds.h"
 #include "common/AutoFill.h"
+#include "core/BrowserProfiles.h"
 #include "common/Mcp.h"
 #include "common/Pages.h"
 #include "common/WebApps.h"
@@ -307,6 +308,9 @@ public:
     // The MCP server started or stopped (#488): the "Remote control" badge
     // (Browser::mcp().remoteControlDescription(), "" for none).
     virtual void remoteControlChanged() { }
+    // profiles.json changed (here or in another profile's Summit): the
+    // window's profile label and the menu of profiles.
+    virtual void profilesChanged() { }
     virtual void showBlockElement(const ElementPicker::Request&) { }
     virtual void closeBlockElement(uint64_t session) { }
     // Asks for a file: one to open, or (save) where to save one named
@@ -396,6 +400,26 @@ private:
 // from elsewhere (a build tree) keeps them. The same goes for every testing
 // switch src/core/TestingSwitches.h names.
 void GateSandboxSwitches(int& argc, char** argv);
+
+// Browser profiles (#157), as air/OS's: each has its own settings, history,
+// bookmarks, extensions, cookies and website data, in folders of its own
+// (Profiles/<id> under Summit's config, data and cache folders; the
+// default profile is Summit's folders themselves, whose profiles.json lists
+// them all). Each runs in a Summit process of its own, started with
+// --profile=ID, which this takes out of argv (after GateSandboxSwitches):
+// the profile's D-Bus name keeps one process per profile, a second start
+// handing its windows to the first.
+void TakeProfileArgument(int& argc, char** argv);
+// This process's profile ("default" without --profile) and its D-Bus name
+// (works.airos.Summit, works.airos.Summit.Profile_<id> for the others).
+const std::string& CurrentProfileID();
+std::string ApplicationID();
+// What windows show of their profile: nothing while there is only one.
+struct ProfileLabel {
+    bool shown = false;
+    std::string name;
+    uint8_t red = 0, green = 0, blue = 0;
+};
 
 // A saved permission's name as Preferences shows it ("Camera").
 std::string PermissionLabel(const std::string& permission);
@@ -638,6 +662,17 @@ public:
 
     std::string homeUrl() const;
     // Where the profile and the engine's data live (XDG folders).
+    // Browser profiles (#157): the list (from the default profile's folder),
+    // this one's label, a window of another (started when it is not
+    // running), and making and deleting one (its folders go to the Trash;
+    // not this process's own, nor one that is running). Errors as text.
+    std::filesystem::path profilesBase() const;
+    summit::BrowserProfiles profiles() const;
+    ProfileLabel profileLabel() const;
+    std::string openProfile(const std::string& id);
+    std::string createProfile(const std::string& name, std::string& id);
+    std::string deleteProfile(const std::string& id);
+    bool profileRunning(const std::string& id) const;
     const std::filesystem::path& configDirectory() const { return fConfigDir; }
     const std::filesystem::path& dataDirectory() const { return fDataDir; }
     const std::filesystem::path& cacheDirectory() const { return fCacheDir; }
@@ -758,6 +793,7 @@ private:
     std::unique_ptr<Translation> fTranslation;
     std::unique_ptr<ElementPicker> fElementPicker;
     std::unique_ptr<McpService> fMcp;
+    GFileMonitor* fProfilesMonitor = nullptr;
     std::unique_ptr<WebApps> fWebApps;
     WebKitWebsitePolicies* websitePolicies();
 };

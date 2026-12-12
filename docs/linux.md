@@ -421,6 +421,33 @@ they carry the run's random token and come from the page itself.
  Reload, Duplicate, Pin, Mute, Move Tab
   to New Window, Close and Reopen Closed Tab.
 
+## Profiles
+
+Browser profiles (#157) work as they do on air/OS. Each profile has its own
+settings, history, bookmarks, reading list, extensions, cookies and website
+data.
+
+- **Starting one.** A profile runs in its own Summit process, started with
+  `--profile=ID`. The process owns the D-Bus name
+  `works.airos.Summit.Profile_<id>`, so a second start of the same profile
+  hands its windows to the running process. The default profile keeps the
+  name `works.airos.Summit` and needs no option.
+- **Where it is kept.** A profile's folders are `Profiles/<id>` under
+  Summit's config, data and cache folders. The default profile uses those
+  folders themselves. `~/.config/summit/profiles.json` lists every profile
+  with its name and colour (core `BrowserProfiles`), and every running Summit
+  watches that file.
+- **The menu.** The main menu's Profiles submenu (File › Profiles on KDE)
+  opens a window of any profile, starting its process if needed. New
+  Profile… asks for a name, picks an unused colour and opens the new
+  profile.
+- **The label.** Once there is more than one profile, each window shows its
+  profile's name on its colour in the header bar or toolbar.
+- **Preferences.** Preferences › General › Profiles lists the profiles with
+  Open and Delete…. Deleting moves the profile's folders to the Trash, after a
+  confirmation. A profile can't be deleted while it is running, nor can the
+  default profile or the window's own.
+
 ## Feeds
 
 Feeds (#335) work as on air/OS, with the shared core's store, parser and pages

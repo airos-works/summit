@@ -45,6 +45,8 @@ QGroupBox* translationGroup(QWidget* parent);
 QGroupBox* mcpGroup(QWidget* parent);
 // Preferences › Privacy › AutoFill: addresses and form history (#149).
 QGroupBox* autoFillGroup(QWidget* parent);
+// Preferences › General › Profiles: open or delete one (#157).
+QGroupBox* profilesGroup(QWidget* parent);
 void showClearDataDialog(QWidget* parent);
 
 class BrowserWindow final : public QMainWindow, public summit::desktop::WindowDelegate {
@@ -106,6 +108,7 @@ public:
     void showBlockElement(const summit::desktop::ElementPicker::Request&) override;
     void closeBlockElement(uint64_t session) override;
     void remoteControlChanged() override;
+    void profilesChanged() override;
     void showAutoFill(const summit::desktop::AutoFillList&) override;
     void hideAutoFill() override;
     void offerToSaveAddress(const summit::desktop::AddressSaveOffer&) override;
@@ -214,6 +217,9 @@ private:
     QAction* m_feedAction = nullptr;
     // Translation (#334): its button, and its line over the page.
     // The MCP server listens (#488): every window says so.
+    // Browser profiles (#157): the window's profile, once there are several.
+    QLabel* m_profileLabel = nullptr;
+    QAction* m_profileLabelAction = nullptr;
     QLabel* m_remoteControl = nullptr;
     // AutoFill's list under a field (#149): over the tab's page, which keeps
     // the keyboard (its Up, Down, Enter and Escape are the list's).
