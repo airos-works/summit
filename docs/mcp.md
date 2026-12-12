@@ -10,6 +10,9 @@ the frames delivered to each view, a log of everything Summit and its engine
 processes write to stderr, stack traces and a sampling profiler for any of its
 processes. It is off unless it is turned on.
 
+Summit for Linux has the same server with a Linux tool set; see
+[linux.md](linux.md#debugging-tools-mcp-server).
+
 ## Turning it on
 
 **Preferences › Developer › Let debugging tools connect to Summit (MCP

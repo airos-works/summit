@@ -16,6 +16,7 @@
 #include "common/ElementPicker.h"
 #include "common/Extensions.h"
 #include "common/Feeds.h"
+#include "common/Mcp.h"
 #include "common/Pages.h"
 #include "common/WebApps.h"
 #include "common/Passwords.h"
@@ -293,6 +294,9 @@ public:
     // Block Element… (#320, ElementPicker.h): an element was picked; ask for
     // the rule (ElementPicker::preview and finish, once). close: the page
     // went, the question goes (finish is not called then).
+    // The MCP server started or stopped (#488): the "Remote control" badge
+    // (Browser::mcp().remoteControlDescription(), "" for none).
+    virtual void remoteControlChanged() { }
     virtual void showBlockElement(const ElementPicker::Request&) { }
     virtual void closeBlockElement(uint64_t session) { }
     // Asks for a file: one to open, or (save) where to save one named
@@ -599,6 +603,8 @@ public:
     Translation& translation() { return *fTranslation; }
     // Block Element… (#320, ElementPicker.h).
     ElementPicker& elementPicker() { return *fElementPicker; }
+    // The built-in MCP server (Preferences › Developer, Mcp.h).
+    McpService& mcp() { return *fMcp; }
     // Websites installed as apps (#75, WebApps.h).
     WebApps& webApps() { return *fWebApps; }
     // Makes window the app's window and shows its start page; false when
@@ -739,6 +745,7 @@ private:
     std::unique_ptr<Feeds> fFeeds;
     std::unique_ptr<Translation> fTranslation;
     std::unique_ptr<ElementPicker> fElementPicker;
+    std::unique_ptr<McpService> fMcp;
     std::unique_ptr<WebApps> fWebApps;
     WebKitWebsitePolicies* websitePolicies();
 };

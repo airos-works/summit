@@ -41,6 +41,8 @@ QGroupBox* webAppsGroup(QWidget* parent);
 // Preferences › General › Translation: the language pages go to, and whether
 // they are offered (#334).
 QGroupBox* translationGroup(QWidget* parent);
+// Preferences › General › Debugging Tools: the built-in MCP server (Mcp.h).
+QGroupBox* mcpGroup(QWidget* parent);
 void showClearDataDialog(QWidget* parent);
 
 class BrowserWindow final : public QMainWindow, public summit::desktop::WindowDelegate {
@@ -101,6 +103,7 @@ public:
     void notice(const std::string&) override;
     void showBlockElement(const summit::desktop::ElementPicker::Request&) override;
     void closeBlockElement(uint64_t session) override;
+    void remoteControlChanged() override;
     void chooseFile(const std::string& title, bool save, const std::string& suggestedName,
         std::function<void(const std::string&)> answer) override;
 
@@ -205,6 +208,9 @@ private:
     QToolButton* m_feedButton = nullptr;
     QAction* m_feedAction = nullptr;
     // Translation (#334): its button, and its line over the page.
+    // The MCP server listens (#488): every window says so.
+    QLabel* m_remoteControl = nullptr;
+    QAction* m_remoteControlAction = nullptr;
     QToolButton* m_translateButton = nullptr;
     QAction* m_translateAction = nullptr;
     QFrame* m_translationBar = nullptr;

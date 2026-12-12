@@ -310,6 +310,10 @@ BrowserWindow::BrowserWindow(bool isPrivate)
     });
     m_feedAction = m_toolbar->addWidget(m_feedButton);
     m_feedAction->setVisible(false);
+    m_remoteControl = new QLabel(QStringLiteral("Remote control"), m_toolbar);
+    m_remoteControl->setStyleSheet(QStringLiteral("QLabel { color: white; background: #e66100; border-radius: 4px; padding: 2px 6px; font-weight: bold; }"));
+    m_remoteControlAction = m_toolbar->addWidget(m_remoteControl);
+    m_remoteControlAction->setVisible(false);
     // Translation (#334): shown for a page in another language.
     m_translateButton = new QToolButton(m_toolbar);
     m_translateButton->setAutoRaise(true);
@@ -1006,6 +1010,13 @@ void BrowserWindow::showBlockElement(const summit::desktop::ElementPicker::Reque
     dialog->open();
 }
 
+void BrowserWindow::remoteControlChanged()
+{
+    const auto description = browser().mcp().remoteControlDescription();
+    m_remoteControlAction->setVisible(!description.empty());
+    m_remoteControl->setToolTip(qt(description));
+}
+
 void BrowserWindow::closeBlockElement(uint64_t session)
 {
     if (!m_blockElement || session != m_blockSession)
@@ -1174,6 +1185,7 @@ void BrowserWindow::updateToolbar()
     updateCapture();
     updateFeed();
     updateTranslation();
+    remoteControlChanged();
     if (m_hardened) {
         // Web pages of normal windows (a private window's choice would be
         // written to the profile).

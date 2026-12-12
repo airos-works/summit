@@ -485,6 +485,96 @@ void AddDeveloperPreferences(AdwPreferencesPage* page)
         "Install extensions that neither the Chrome Web Store nor Mozilla has signed. Only for extensions you trust.",
         &Profile::extensionDeveloperMode);
     adw_preferences_page_add(page, ADW_PREFERENCES_GROUP(group));
+
+    // The built-in MCP server (docs/mcp.md, Mcp.h).
+    auto& service = Browser::shared().mcp();
+    auto* mcp = adw_preferences_group_new();
+    adw_preferences_group_set_title(ADW_PREFERENCES_GROUP(mcp), "Debugging Tools (MCP Server)");
+    adw_preferences_group_set_description(ADW_PREFERENCES_GROUP(mcp), service.fromEnvironment()
+            ? "Set by SUMMIT_MCP in the environment."
+            : "Lets a debugging client such as Claude Code look inside Summit: its tabs and pages, processes and log. Every window "
+              "says so while it is on. Clients need the access token.");
+    auto* enabled = adw_switch_row_new();
+    adw_preferences_row_set_title(ADW_PREFERENCES_ROW(enabled), "Let debugging tools connect to Summit");
+    adw_switch_row_set_active(ADW_SWITCH_ROW(enabled), service.enabled());
+    g_signal_connect(enabled, "notify::active", G_CALLBACK(+[](AdwSwitchRow* row, GParamSpec*, gpointer) {
+        Browser::shared().profile().mcpEnabled = adw_switch_row_get_active(row);
+        Browser::shared().saveSoon();
+        Browser::shared().mcp().apply();
+    }), nullptr);
+    adw_preferences_group_add(ADW_PREFERENCES_GROUP(mcp), enabled);
+    auto* port = adw_spin_row_new_with_range(1024, 65535, 1);
+    adw_preferences_row_set_title(ADW_PREFERENCES_ROW(port), "Port");
+    adw_spin_row_set_value(ADW_SPIN_ROW(port), service.port());
+    g_signal_connect(port, "notify::value", G_CALLBACK(+[](AdwSpinRow* row, GParamSpec*, gpointer) {
+        Browser::shared().profile().mcpPort = static_cast<int>(adw_spin_row_get_value(row));
+        Browser::shared().saveSoon();
+        // Once the number settles, not at each step of the arrows or digit typed.
+        static guint pending = 0;
+        if (pending)
+            g_source_remove(pending);
+        pending = g_timeout_add(1000, [](gpointer) -> gboolean {
+            pending = 0;
+            Browser::shared().mcp().apply();
+            return G_SOURCE_REMOVE;
+        }, nullptr);
+    }), nullptr);
+    adw_preferences_group_add(ADW_PREFERENCES_GROUP(mcp), port);
+    auto* local = adw_switch_row_new();
+    adw_preferences_row_set_title(ADW_PREFERENCES_ROW(local), "Only from this computer");
+    adw_action_row_set_subtitle(ADW_ACTION_ROW(local), "Off: every network interface, protected by the token.");
+    adw_switch_row_set_active(ADW_SWITCH_ROW(local), service.localOnly());
+    g_signal_connect(local, "notify::active", G_CALLBACK(+[](AdwSwitchRow* row, GParamSpec*, gpointer) {
+        Browser::shared().profile().mcpLocalOnly = adw_switch_row_get_active(row);
+        Browser::shared().saveSoon();
+        Browser::shared().mcp().apply();
+    }), nullptr);
+    adw_preferences_group_add(ADW_PREFERENCES_GROUP(mcp), local);
+    auto* privateWindows = adw_switch_row_new();
+    adw_preferences_row_set_title(ADW_PREFERENCES_ROW(privateWindows), "Also in private windows");
+    adw_switch_row_set_active(ADW_SWITCH_ROW(privateWindows), service.privateWindows());
+    g_signal_connect(privateWindows, "notify::active", G_CALLBACK(+[](AdwSwitchRow* row, GParamSpec*, gpointer) {
+        Browser::shared().profile().mcpPrivateWindows = adw_switch_row_get_active(row);
+        Browser::shared().saveSoon();
+        Browser::shared().mcp().apply();
+    }), nullptr);
+    adw_preferences_group_add(ADW_PREFERENCES_GROUP(mcp), privateWindows);
+    for (auto* row : { enabled, port, local, privateWindows })
+        gtk_widget_set_sensitive(row, !service.fromEnvironment());
+    auto* status = adw_action_row_new();
+    adw_preferences_row_set_title(ADW_PREFERENCES_ROW(status), "Status");
+    adw_action_row_set_subtitle(ADW_ACTION_ROW(status), service.status().c_str());
+    adw_action_row_set_subtitle_selectable(ADW_ACTION_ROW(status), TRUE);
+    // While Preferences are open.
+    auto* statusRef = g_new0(GWeakRef, 1);
+    g_weak_ref_init(statusRef, status);
+    g_timeout_add_seconds_full(G_PRIORITY_DEFAULT, 1, [](gpointer data) -> gboolean {
+        auto* weak = static_cast<GWeakRef*>(data);
+        g_autoptr(GObject) row = static_cast<GObject*>(g_weak_ref_get(weak));
+        if (!row)
+            return G_SOURCE_REMOVE;
+        adw_action_row_set_subtitle(ADW_ACTION_ROW(row), Browser::shared().mcp().status().c_str());
+        return G_SOURCE_CONTINUE;
+    }, statusRef, [](gpointer data) {
+        g_weak_ref_clear(static_cast<GWeakRef*>(data));
+        g_free(data);
+    });
+    adw_preferences_group_add(ADW_PREFERENCES_GROUP(mcp), status);
+    auto* buttons = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    gtk_widget_set_margin_top(buttons, 8);
+    auto* copy = gtk_button_new_with_label("Copy Client Configuration");
+    g_signal_connect(copy, "clicked", G_CALLBACK(+[](GtkButton* button, gpointer) {
+        const auto text = Browser::shared().mcp().clientConfiguration();
+        gdk_clipboard_set_text(gtk_widget_get_clipboard(GTK_WIDGET(button)), text.c_str());
+    }), nullptr);
+    auto* token = gtk_button_new_with_label("New Access Token");
+    gtk_widget_set_tooltip_text(token, "Clients with the old token can no longer connect.");
+    g_signal_connect(token, "clicked", G_CALLBACK(+[](GtkButton*, gpointer) { Browser::shared().mcp().newToken(); }), nullptr);
+    gtk_widget_set_sensitive(token, !service.fromEnvironment());
+    gtk_box_append(GTK_BOX(buttons), copy);
+    gtk_box_append(GTK_BOX(buttons), token);
+    adw_preferences_group_add(ADW_PREFERENCES_GROUP(mcp), buttons);
+    adw_preferences_page_add(page, ADW_PREFERENCES_GROUP(mcp));
 }
 
 void AddSitePermissionsPage(AdwPreferencesDialog* dialog)

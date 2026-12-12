@@ -1,0 +1,1391 @@
+// Summit for Linux: the built-in MCP server (Mcp.h).
+#include "Mcp.h"
+
+#include "Browser.h"
+#include "Protections.h"
+#include "core/ContentBlockerService.h"
+#include "core/Mcp.h"
+#include "core/McpHttp.h"
+
+#include <glib.h>
+#include <nlohmann/json.hpp>
+#include <openssl/rand.h>
+#include <zlib.h>
+
+#include <algorithm>
+#include <chrono>
+#include <condition_variable>
+#include <cstring>
+#include <deque>
+#include <dirent.h>
+#include <fcntl.h>
+#include <filesystem>
+#include <fstream>
+#include <map>
+#include <mutex>
+#include <set>
+#include <sstream>
+#include <thread>
+#include <unistd.h>
+
+extern char** environ;
+
+namespace summit::desktop {
+
+using summit::mcp::Json;
+using summit::mcp::Schema;
+using summit::mcp::Tool;
+using summit::mcp::ToolError;
+using summit::mcp::ToolResult;
+namespace mcp = summit::mcp;
+
+namespace {
+
+// ---------------------------------------------------------------- the log
+
+// Standard error since the server first started: Summit's and that of the
+// engine processes started after it (they inherit the pipe). Lines still go
+// where they went.
+namespace mcplog {
+
+struct Line {
+    uint64_t sequence = 0;
+    int64_t when = 0; // seconds since the epoch, with fractions in ms
+    std::string text;
+};
+
+std::mutex gLock;
+std::deque<Line> gLines;
+uint64_t gSequence = 0;
+int gOriginal = -1;
+int64_t gSince = 0;
+constexpr size_t kLimit = 20000;
+
+int64_t NowMs()
+{
+    return g_get_real_time() / 1000;
+}
+
+void Store(const std::string& text)
+{
+    std::lock_guard lock(gLock);
+    gLines.push_back({ ++gSequence, NowMs(), text });
+    while (gLines.size() > kLimit)
+        gLines.pop_front();
+}
+
+void Start()
+{
+    if (gOriginal >= 0)
+        return;
+    int fds[2];
+    if (pipe2(fds, O_CLOEXEC) != 0)
+        return;
+    gOriginal = fcntl(STDERR_FILENO, F_DUPFD_CLOEXEC, 3);
+    if (gOriginal < 0) {
+        close(fds[0]);
+        close(fds[1]);
+        return;
+    }
+    // Not close-on-exec: the processes Summit starts write here too.
+    dup2(fds[1], STDERR_FILENO);
+    close(fds[1]);
+    gSince = NowMs();
+    const int reader = fds[0];
+    std::thread([reader] {
+        std::string pending;
+        char buffer[8192];
+        while (true) {
+            const ssize_t count = read(reader, buffer, sizeof(buffer));
+            if (count <= 0) {
+                if (count < 0 && errno == EINTR)
+                    continue;
+                break;
+            }
+            // Through to where it went before.
+            for (ssize_t written = 0; written < count;) {
+                const ssize_t now = write(gOriginal, buffer + written, count - written);
+                if (now <= 0)
+                    break;
+                written += now;
+            }
+            pending.append(buffer, count);
+            for (size_t newline; (newline = pending.find('\n')) != std::string::npos;) {
+                Store(pending.substr(0, newline));
+                pending.erase(0, newline + 1);
+            }
+            if (pending.size() > 65536) {
+                Store(pending);
+                pending.clear();
+            }
+        }
+    }).detach();
+}
+
+} // namespace mcplog
+
+// ---------------------------------------------------------------- the main loop
+
+// Runs start on the main loop and waits for its answer (start may answer
+// later, from a callback), at most timeoutMs.
+Json OnMain(std::function<void(std::function<void(Json)> reply, std::function<void(std::string)> fail)> start, int timeoutMs = 10000)
+{
+    struct Call {
+        std::mutex lock;
+        std::condition_variable done;
+        bool finished = false;
+        Json result;
+        std::string error;
+        std::function<void(std::function<void(Json)>, std::function<void(std::string)>)> start;
+    };
+    auto call = std::make_shared<Call>();
+    call->start = std::move(start);
+    g_main_context_invoke_full(nullptr, G_PRIORITY_DEFAULT, [](gpointer data) -> gboolean {
+        auto call = *static_cast<std::shared_ptr<Call>*>(data);
+        auto reply = [call](Json value) {
+            std::lock_guard lock(call->lock);
+            if (call->finished)
+                return;
+            call->result = std::move(value);
+            call->finished = true;
+            call->done.notify_all();
+        };
+        auto fail = [call](std::string error) {
+            std::lock_guard lock(call->lock);
+            if (call->finished)
+                return;
+            call->error = error.empty() ? "failed" : std::move(error);
+            call->finished = true;
+            call->done.notify_all();
+        };
+        try {
+            call->start(reply, fail);
+        } catch (const std::exception& exception) {
+            fail(exception.what());
+        }
+        return G_SOURCE_REMOVE;
+    }, new std::shared_ptr<Call>(call), [](gpointer data) { delete static_cast<std::shared_ptr<Call>*>(data); });
+    std::unique_lock lock(call->lock);
+    if (!call->done.wait_for(lock, std::chrono::milliseconds(timeoutMs), [&] { return call->finished; }))
+        throw ToolError("Summit's main thread did not answer within " + std::to_string(timeoutMs / 1000)
+            + " s: it is busy or hung (the processes and stacks of the system still tell what it does).");
+    if (!call->error.empty())
+        throw ToolError(call->error);
+    return call->result;
+}
+
+// A synchronous step on the main loop.
+Json Sync(std::function<Json()> fn, int timeoutMs = 10000)
+{
+    return OnMain([fn](auto reply, auto) { reply(fn()); }, timeoutMs);
+}
+
+// ---------------------------------------------------------------- windows and tabs
+
+bool gPrivateAllowed = false;
+
+std::string TabId(const Window& window, const Tab& tab)
+{
+    return std::to_string(window.id()) + "." + std::to_string(tab.id());
+}
+
+Window* FrontWindow(Browser& browser)
+{
+    Window* front = nullptr;
+    for (const auto& window : browser.windows()) {
+        if (window->isPrivate() && !gPrivateAllowed)
+            continue;
+        if (window->delegate() && window->delegate()->windowIsActive())
+            return window.get();
+        front = window.get();
+    }
+    return front;
+}
+
+// "2.5" (window 2, tab 5), "5" (tab 5 in any window), "" (the front window's
+// shown tab). Main loop only.
+Tab& ResolveTab(Browser& browser, const std::string& id)
+{
+    if (id.empty()) {
+        Window* window = FrontWindow(browser);
+        if (!window || !window->selected())
+            throw ToolError("There is no window with a tab open.");
+        return *window->selected();
+    }
+    const auto dot = id.find('.');
+    const std::string tabPart = dot == std::string::npos ? id : id.substr(dot + 1);
+    uint64_t windowId = 0, tabId = 0;
+    try {
+        tabId = std::stoull(tabPart);
+        if (dot != std::string::npos)
+            windowId = std::stoull(id.substr(0, dot));
+    } catch (...) {
+        throw ToolError("A tab id is \"WINDOW.TAB\" as tabs lists them (or TAB alone), not \"" + id + "\".");
+    }
+    for (const auto& window : browser.windows()) {
+        if (windowId && window->id() != windowId)
+            continue;
+        if (Tab* tab = window->find(tabId)) {
+            if (window->isPrivate() && !gPrivateAllowed)
+                throw ToolError("That tab is in a private window, which the tools do not reach (Preferences › Developer).");
+            return *tab;
+        }
+    }
+    throw ToolError("No tab " + id + " (tabs lists them).");
+}
+
+std::string CurrentURL(const Tab& tab)
+{
+    const char* current = tab.view() ? webkit_web_view_get_uri(tab.view()) : nullptr;
+    return current ? current : tab.url();
+}
+
+Json TabJson(const Window& window, const Tab& tab)
+{
+    Json entry = { { "id", TabId(window, tab) }, { "url", CurrentURL(tab) }, { "title", tab.title() },
+        { "selected", window.selected() == &tab }, { "loading", tab.loading() }, { "pinned", tab.pinned() },
+        { "crashed", tab.crashed() }, { "audio", tab.playingAudio() }, { "muted", tab.muted() }, { "zoom", tab.zoom() },
+        { "reader", tab.readerActive() }, { "has_page", tab.view() != nullptr } };
+    if (tab.view())
+        entry["progress"] = webkit_web_view_get_estimated_load_progress(tab.view());
+    return entry;
+}
+
+// ---------------------------------------------------------------- /proc
+
+std::string ReadFile(const std::string& path, size_t limit = 1 << 20)
+{
+    std::ifstream file(path, std::ios::binary);
+    std::string text;
+    if (!file)
+        return text;
+    text.resize(limit);
+    file.read(text.data(), limit);
+    text.resize(file.gcount());
+    return text;
+}
+
+struct ProcStat {
+    int pid = 0, parent = 0;
+    std::string comm;
+    char state = '?';
+    uint64_t ticks = 0; // utime + stime
+};
+
+bool ReadStat(const std::string& path, ProcStat& stat)
+{
+    const auto text = ReadFile(path, 4096);
+    const auto open = text.find('('), close = text.rfind(')');
+    if (open == std::string::npos || close == std::string::npos || close < open)
+        return false;
+    stat.pid = atoi(text.c_str());
+    stat.comm = text.substr(open + 1, close - open - 1);
+    std::istringstream rest(text.substr(close + 2));
+    std::vector<std::string> fields;
+    for (std::string field; rest >> field;)
+        fields.push_back(field);
+    // state(3) ppid(4) ... utime(14) stime(15), counted from 3.
+    if (fields.size() < 13)
+        return false;
+    stat.state = fields[0].empty() ? '?' : fields[0][0];
+    stat.parent = atoi(fields[1].c_str());
+    stat.ticks = std::stoull(fields[11]) + std::stoull(fields[12]);
+    return true;
+}
+
+std::string StatusField(const std::string& status, const char* name)
+{
+    const std::string key = std::string(name) + ":";
+    const auto at = status.find(key);
+    if (at == std::string::npos)
+        return {};
+    auto start = status.find_first_not_of(" \t", at + key.size());
+    auto end = status.find('\n', start);
+    return status.substr(start, end - start);
+}
+
+int64_t KiB(const std::string& value)
+{
+    return value.empty() ? 0 : atoll(value.c_str());
+}
+
+// Summit and every process it started (the engine's, through bwrap).
+std::vector<ProcStat> SummitProcesses()
+{
+    std::map<int, ProcStat> all;
+    if (DIR* dir = opendir("/proc")) {
+        while (auto* entry = readdir(dir)) {
+            if (!isdigit(static_cast<unsigned char>(entry->d_name[0])))
+                continue;
+            ProcStat stat;
+            if (ReadStat(std::string("/proc/") + entry->d_name + "/stat", stat))
+                all[stat.pid] = stat;
+        }
+        closedir(dir);
+    }
+    std::vector<ProcStat> result;
+    const int self = getpid();
+    for (const auto& [pid, stat] : all) {
+        int at = pid;
+        for (int depth = 0; depth < 16 && at > 1; ++depth) {
+            if (at == self) {
+                result.push_back(stat);
+                break;
+            }
+            auto found = all.find(at);
+            if (found == all.end())
+                break;
+            at = found->second.parent;
+        }
+    }
+    return result;
+}
+
+std::string Role(const ProcStat& stat)
+{
+    if (stat.pid == getpid())
+        return "browser";
+    if (stat.comm == "bwrap" || stat.comm == "xdg-dbus-proxy")
+        return "sandbox";
+    const auto cmdline = ReadFile("/proc/" + std::to_string(stat.pid) + "/cmdline", 4096);
+    if (cmdline.find("WPEWebProcess") != std::string::npos)
+        return "web";
+    if (cmdline.find("WPENetworkProcess") != std::string::npos)
+        return "network";
+    if (cmdline.find("WPEGPUProcess") != std::string::npos)
+        return "gpu";
+    return "other";
+}
+
+Json ProcessJson(const ProcStat& stat)
+{
+    const std::string base = "/proc/" + std::to_string(stat.pid);
+    const auto status = ReadFile(base + "/status", 65536);
+    return { { "pid", stat.pid }, { "parent", stat.parent }, { "name", stat.comm }, { "role", Role(stat) },
+        { "state", std::string(1, stat.state) }, { "threads", atoi(StatusField(status, "Threads").c_str()) },
+        { "rss_kib", KiB(StatusField(status, "VmRSS")) }, { "swap_kib", KiB(StatusField(status, "VmSwap")) },
+        { "cpu_seconds", static_cast<double>(stat.ticks) / sysconf(_SC_CLK_TCK) } };
+}
+
+int ProcessArgument(const Json& arguments)
+{
+    const auto pid = mcp::IntegerArgument(arguments, "pid", getpid(), 1);
+    const auto processes = SummitProcesses();
+    if (std::none_of(processes.begin(), processes.end(), [&](const ProcStat& stat) { return stat.pid == pid; }))
+        throw ToolError("Process " + std::to_string(pid) + " is not Summit's (processes lists them).");
+    return static_cast<int>(pid);
+}
+
+std::map<int, ProcStat> Threads(int pid)
+{
+    std::map<int, ProcStat> threads;
+    const std::string base = "/proc/" + std::to_string(pid) + "/task";
+    if (DIR* dir = opendir(base.c_str())) {
+        while (auto* entry = readdir(dir)) {
+            if (!isdigit(static_cast<unsigned char>(entry->d_name[0])))
+                continue;
+            ProcStat stat;
+            if (ReadStat(base + "/" + entry->d_name + "/stat", stat))
+                threads[stat.pid] = stat;
+        }
+        closedir(dir);
+    }
+    return threads;
+}
+
+// ---------------------------------------------------------------- pictures
+
+std::string EncodePng(int width, int height, const std::vector<uint8_t>& rgba)
+{
+    auto chunk = [](std::string& out, const char* type, const std::string& data) {
+        const uint32_t length = data.size();
+        const unsigned char size[4] = { static_cast<unsigned char>(length >> 24), static_cast<unsigned char>(length >> 16),
+            static_cast<unsigned char>(length >> 8), static_cast<unsigned char>(length) };
+        out.append(reinterpret_cast<const char*>(size), 4);
+        std::string body = std::string(type, 4) + data;
+        out += body;
+        const uint32_t crc = crc32(0, reinterpret_cast<const Bytef*>(body.data()), body.size());
+        const unsigned char sum[4] = { static_cast<unsigned char>(crc >> 24), static_cast<unsigned char>(crc >> 16),
+            static_cast<unsigned char>(crc >> 8), static_cast<unsigned char>(crc) };
+        out.append(reinterpret_cast<const char*>(sum), 4);
+    };
+    std::string raw;
+    raw.reserve((width * 4 + 1) * height);
+    for (int y = 0; y < height; ++y) {
+        raw += '\0';
+        raw.append(reinterpret_cast<const char*>(rgba.data()) + y * width * 4, width * 4);
+    }
+    uLongf size = compressBound(raw.size());
+    std::string compressed(size, '\0');
+    if (compress2(reinterpret_cast<Bytef*>(compressed.data()), &size, reinterpret_cast<const Bytef*>(raw.data()), raw.size(), 6) != Z_OK)
+        return {};
+    compressed.resize(size);
+    std::string header;
+    for (uint32_t value : { static_cast<uint32_t>(width), static_cast<uint32_t>(height) })
+        for (int shift : { 24, 16, 8, 0 })
+            header += static_cast<char>(value >> shift);
+    header += std::string("\x08\x06\x00\x00\x00", 5);
+    std::string png = "\x89PNG\r\n\x1a\n";
+    chunk(png, "IHDR", header);
+    chunk(png, "IDAT", compressed);
+    chunk(png, "IEND", {});
+    return png;
+}
+
+// ---------------------------------------------------------------- input
+
+constexpr WPEModifiers kNoModifiers = static_cast<WPEModifiers>(0);
+
+uint32_t NowTime()
+{
+    return static_cast<uint32_t>(g_get_monotonic_time() / 1000);
+}
+
+void Send(WPEView* view, WPEEvent* event)
+{
+    if (auto type = wpe_event_get_event_type(event); type == WPE_EVENT_POINTER_DOWN || type == WPE_EVENT_KEYBOARD_KEY_DOWN)
+        Browser::shared().noteUserGesture(view);
+    wpe_view_event(view, event);
+    wpe_event_unref(event);
+}
+
+struct NamedKey {
+    const char* name;
+    guint keyval, keycode; // X keysym, XKB keycode (evdev + 8)
+};
+const NamedKey kKeys[] = {
+    { "Enter", 0xff0d, 36 }, { "Return", 0xff0d, 36 }, { "Tab", 0xff09, 23 }, { "Escape", 0xff1b, 9 }, { "Backspace", 0xff08, 22 },
+    { "Delete", 0xffff, 119 }, { "ArrowLeft", 0xff51, 113 }, { "ArrowUp", 0xff52, 111 }, { "ArrowRight", 0xff53, 114 },
+    { "ArrowDown", 0xff54, 116 }, { "Home", 0xff50, 110 }, { "End", 0xff57, 115 }, { "PageUp", 0xff55, 112 },
+    { "PageDown", 0xff56, 117 }, { "Space", 0x20, 65 }, { "Insert", 0xff63, 118 }, { "F1", 0xffbe, 67 }, { "F2", 0xffbf, 68 },
+    { "F3", 0xffc0, 69 }, { "F4", 0xffc1, 70 }, { "F5", 0xffc2, 71 }, { "F6", 0xffc3, 72 }, { "F7", 0xffc4, 73 },
+    { "F8", 0xffc5, 74 }, { "F9", 0xffc6, 75 }, { "F10", 0xffc7, 76 }, { "F11", 0xffc8, 95 }, { "F12", 0xffc9, 96 },
+};
+
+guint KeyvalFor(gunichar character)
+{
+    if ((character >= 0x20 && character <= 0x7e) || (character >= 0xa0 && character <= 0xff))
+        return character;
+    if (character == '\n')
+        return 0xff0d;
+    if (character == '\t')
+        return 0xff09;
+    return 0x01000000 | character;
+}
+
+void PressKey(WPEView* view, guint keyval, guint keycode, WPEModifiers modifiers)
+{
+    // The physical key, from the display's keymap (pages read event.code).
+    if (!keycode) {
+        if (WPEKeymap* keymap = wpe_display_get_keymap(wpe_view_get_display(view))) {
+            WPEKeymapEntry* entries = nullptr;
+            guint count = 0;
+            // Only a key of the first layout, plain or with Shift: another
+            // layout's or AltGr's would not give this character, and a dead
+            // key would start composing. The rest go without a key, as an
+            // input method gives them.
+            if (wpe_keymap_get_entries_for_keyval(keymap, keyval, &entries, &count)) {
+                for (guint i = 0; i < count; ++i) {
+                    if (entries[i].group != 0 || entries[i].level > 1)
+                        continue;
+                    keycode = entries[i].keycode;
+                    if (entries[i].level == 1)
+                        modifiers = static_cast<WPEModifiers>(modifiers | WPE_MODIFIER_KEYBOARD_SHIFT);
+                    break;
+                }
+            }
+            g_free(entries);
+        }
+    }
+    Send(view, wpe_event_keyboard_new(WPE_EVENT_KEYBOARD_KEY_DOWN, view, WPE_INPUT_SOURCE_KEYBOARD, NowTime(), modifiers, keycode, keyval));
+    Send(view, wpe_event_keyboard_new(WPE_EVENT_KEYBOARD_KEY_UP, view, WPE_INPUT_SOURCE_KEYBOARD, NowTime(), modifiers, keycode, keyval));
+}
+
+WPEView* ViewOf(Tab& tab)
+{
+    if (!tab.view())
+        throw ToolError("The tab has no page (not shown since Summit started, or discarded): select it first.");
+    auto* view = webkit_web_view_get_wpe_view(tab.view());
+    if (!view)
+        throw ToolError("The tab's page has no view.");
+    return view;
+}
+
+// ---------------------------------------------------------------- scripts
+
+// Runs a function body in the tab's page ("page": its own world; "isolated":
+// a world of Summit's) and answers its value as JSON.
+void RunScript(Tab& tab, const std::string& body, const std::string& world, std::function<void(Json)> reply,
+    std::function<void(std::string)> fail)
+{
+    if (!tab.view())
+        throw ToolError("The tab has no page (not shown since Summit started, or discarded): select it first.");
+    struct Context {
+        std::function<void(Json)> reply;
+        std::function<void(std::string)> fail;
+    };
+    webkit_web_view_call_async_javascript_function(tab.view(), body.c_str(), body.size(), nullptr,
+        world == "isolated" ? "summit-mcp" : nullptr, nullptr, nullptr,
+        [](GObject* object, GAsyncResult* result, gpointer data) {
+            std::unique_ptr<Context> context(static_cast<Context*>(data));
+            g_autoptr(GError) error = nullptr;
+            g_autoptr(JSCValue) value = webkit_web_view_call_async_javascript_function_finish(WEBKIT_WEB_VIEW(object), result, &error);
+            if (error) {
+                context->fail(std::string("The script failed: ") + error->message);
+                return;
+            }
+            if (!value || jsc_value_is_undefined(value)) {
+                context->reply(nullptr);
+                return;
+            }
+            g_autofree char* text = jsc_value_to_json(value, 0);
+            const auto parsed = text ? Json::parse(text, nullptr, false) : Json();
+            if (parsed.is_discarded()) {
+                g_autofree char* string = jsc_value_to_string(value);
+                context->reply(string ? string : "");
+            } else
+                context->reply(parsed);
+        }, new Context { std::move(reply), std::move(fail) });
+}
+
+// Where an element is, in the view's pixels, for real input (isolated world).
+constexpr const char* kLocate = R"JS(
+const element = document.querySelector(selector);
+if (!element) return {error: 'No element matches ' + selector};
+element.scrollIntoView({block: 'center', inline: 'center'});
+const r = element.getBoundingClientRect();
+return {x: r.left + r.width / 2, y: r.top + r.height / 2, width: r.width, height: r.height,
+    tag: element.tagName.toLowerCase(), text: (element.innerText || element.value || '').slice(0, 80)};
+)JS";
+
+constexpr const char* kOutline = R"JS(
+const limit = 400;
+const items = [];
+const path = el => {
+    if (el.id) return '#' + CSS.escape(el.id);
+    const parts = [];
+    for (let e = el; e && e.nodeType === 1 && parts.length < 5; e = e.parentElement) {
+        if (e.id) { parts.unshift('#' + CSS.escape(e.id)); break; }
+        let part = e.tagName.toLowerCase();
+        const parent = e.parentElement;
+        if (parent) {
+            const same = [...parent.children].filter(c => c.tagName === e.tagName);
+            if (same.length > 1) part += ':nth-of-type(' + (same.indexOf(e) + 1) + ')';
+        }
+        parts.unshift(part);
+    }
+    return parts.join(' > ');
+};
+for (const el of document.querySelectorAll('a[href], button, input, select, textarea, [role=button], [onclick], [contenteditable=true], summary')) {
+    const r = el.getBoundingClientRect();
+    if (!r.width || !r.height) continue;
+    const style = getComputedStyle(el);
+    if (style.visibility === 'hidden' || style.display === 'none') continue;
+    items.push({selector: path(el), tag: el.tagName.toLowerCase(), type: el.type || undefined,
+        text: (el.innerText || el.value || el.getAttribute('aria-label') || el.title || el.placeholder || '').trim().slice(0, 80),
+        href: el.href || undefined, x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2),
+        visible: r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth});
+    if (items.length >= limit) break;
+}
+return {url: location.href, title: document.title, viewport: {width: innerWidth, height: innerHeight, scrollX, scrollY},
+    elements: items};
+)JS";
+
+std::string Hex(const unsigned char* bytes, size_t size)
+{
+    std::string hex;
+    for (size_t i = 0; i < size; ++i) {
+        hex += "0123456789abcdef"[bytes[i] >> 4];
+        hex += "0123456789abcdef"[bytes[i] & 15];
+    }
+    return hex;
+}
+
+} // namespace
+
+// ---------------------------------------------------------------- the service
+
+McpService::McpService(Browser& browser)
+    : fBrowser(browser)
+{
+}
+
+McpService::~McpService()
+{
+    if (fHttp)
+        fHttp->Stop();
+}
+
+bool McpService::fromEnvironment() const
+{
+    for (const char* name : { "SUMMIT_MCP", "SUMMIT_MCP_PORT", "SUMMIT_MCP_TOKEN", "SUMMIT_MCP_LOCAL", "SUMMIT_MCP_PRIVATE" })
+        if (g_getenv(name))
+            return true;
+    return false;
+}
+
+bool McpService::enabled() const
+{
+    if (const char* value = g_getenv("SUMMIT_MCP"))
+        return strcmp(value, "0") != 0;
+    return fBrowser.profile().mcpEnabled;
+}
+
+uint16_t McpService::port() const
+{
+    if (const char* value = g_getenv("SUMMIT_MCP_PORT"); value && atoi(value) > 0 && atoi(value) < 65536)
+        return static_cast<uint16_t>(atoi(value));
+    const int port = fBrowser.profile().mcpPort;
+    return port > 0 && port < 65536 ? static_cast<uint16_t>(port) : 7790;
+}
+
+bool McpService::localOnly() const
+{
+    if (const char* value = g_getenv("SUMMIT_MCP_LOCAL"))
+        return strcmp(value, "0") != 0;
+    return fBrowser.profile().mcpLocalOnly;
+}
+
+bool McpService::privateWindows() const
+{
+    if (const char* value = g_getenv("SUMMIT_MCP_PRIVATE"))
+        return strcmp(value, "0") != 0;
+    return fBrowser.profile().mcpPrivateWindows;
+}
+
+std::string McpService::token() const
+{
+    if (const char* value = g_getenv("SUMMIT_MCP_TOKEN"); value && *value)
+        return value;
+    return fBrowser.profile().mcpToken;
+}
+
+std::string McpService::ensureToken()
+{
+    if (!token().empty())
+        return token();
+    newToken();
+    return token();
+}
+
+void McpService::newToken()
+{
+    unsigned char bytes[32];
+    if (RAND_bytes(bytes, sizeof(bytes)) != 1)
+        return;
+    fBrowser.profile().mcpToken = Hex(bytes, sizeof(bytes));
+    fBrowser.saveSoon();
+    if (running())
+        apply();
+}
+
+bool McpService::running() const
+{
+    return fHttp && fHttp->IsRunning();
+}
+
+void McpService::apply()
+{
+    gPrivateAllowed = privateWindows();
+    const bool wasRunning = running();
+    if (fHttp) {
+        fHttp->Stop();
+        fHttp.reset();
+    }
+    fListening.clear();
+    fError.clear();
+    if (enabled()) {
+        mcplog::Start();
+        if (!fServer)
+            registerTools();
+        mcp::HttpOptions options;
+        options.address = localOnly() ? "127.0.0.1" : "0.0.0.0";
+        options.port = port();
+        options.token = ensureToken();
+        fHttp = std::make_unique<mcp::HttpServer>(fServer, options);
+        fError = fHttp->Start();
+        if (!fError.empty()) {
+            g_warning("Summit: the MCP server could not start: %s", fError.c_str());
+            fHttp.reset();
+        } else {
+            fListening = "http://" + std::string(localOnly() ? "127.0.0.1" : "0.0.0.0") + ":" + std::to_string(fHttp->BoundPort()) + "/mcp";
+            g_message("Summit: MCP server listening on %s (%zu tools)", fListening.c_str(), fServer->ToolCount());
+        }
+    }
+    if (wasRunning != running())
+        for (const auto& window : fBrowser.windows())
+            if (window->delegate())
+                window->delegate()->remoteControlChanged();
+}
+
+std::string McpService::status() const
+{
+    if (!enabled())
+        return "Off";
+    if (!running())
+        return fError.empty() ? "Not running" : "Could not start: " + fError;
+    std::string text = "Listening on " + fListening + " · " + std::to_string(fServer->ToolCount()) + " tools · "
+        + std::to_string(fHttp->RequestCount()) + " requests";
+    if (!fHttp->LastPeer().empty())
+        text += ", the last from " + fHttp->LastPeer();
+    return text;
+}
+
+std::string McpService::clientConfiguration() const
+{
+    const std::string host = localOnly() ? "127.0.0.1" : g_get_host_name();
+    const std::string url = "http://" + host + ":" + std::to_string(port()) + "/mcp";
+    Json entry = { { "mcpServers", { { "summit", { { "type", "http" }, { "url", url },
+                                                   { "headers", { { "Authorization", "Bearer " + token() } } } } } } } };
+    return entry.dump(2) + "\n\nclaude mcp add --transport http summit " + url + " --header \"Authorization: Bearer " + token() + "\"\n";
+}
+
+std::string McpService::remoteControlDescription() const
+{
+    if (!running())
+        return {};
+    return "Debugging tools can control Summit (MCP server on " + fListening + (localOnly() ? ", this computer only" : ", every network interface")
+        + "). Preferences › Developer turns it off.";
+}
+
+// ---------------------------------------------------------------- the tools
+
+void McpService::registerTools()
+{
+    fServer = std::make_shared<mcp::Server>("summit-linux", SUMMIT_VERSION,
+        "Summit (Linux) from the inside: tabs list windows and tabs (ids \"WINDOW.TAB\"); dom outline lists a page's "
+        "elements with selectors and points for click; evaluate runs JavaScript; screenshot shows a tab; processes, "
+        "threads, cpu and memory cover Summit's and the engine's processes; logs reads standard error.");
+    Browser& browser = fBrowser;
+    auto* self = this;
+
+    fServer->Add({ "summit_info", "Summit's version, profile, process, engine, display and graphics, and this server's settings.",
+        Schema(), [&browser, self](const Json&) {
+            Json info = Sync([&browser, self] {
+                size_t tabs = 0;
+                for (const auto& window : browser.windows())
+                    tabs += window->tabs().size();
+                return Json { { "version", SUMMIT_VERSION }, { "pid", getpid() },
+                    { "engine", std::to_string(webkit_get_major_version()) + "." + std::to_string(webkit_get_minor_version()) + "."
+                            + std::to_string(webkit_get_micro_version()) },
+                    { "profile", browser.dataDirectory().string() }, { "windows", browser.windows().size() }, { "tabs", tabs },
+                    { "inspector", browser.inspectorAddress() }, { "mcp", { { "port", self->port() }, { "local_only", self->localOnly() },
+                                                                              { "private_windows", self->privateWindows() } } } };
+            });
+            for (const char* name : { "XDG_CURRENT_DESKTOP", "XDG_SESSION_TYPE", "WAYLAND_DISPLAY", "DISPLAY", "LIBVA_DRIVER_NAME",
+                     "GST_PLUGIN_FEATURE_RANK", "WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS" })
+                if (const char* value = g_getenv(name))
+                    info["environment"][name] = value;
+            info["kernel"] = mcp::Truncate(ReadFile("/proc/version", 512), 300);
+            return ToolResult::Data(info);
+        } });
+
+    fServer->Add({ "tabs", "The windows and their tabs: ids (\"WINDOW.TAB\" for the other tools), addresses, titles, loading, "
+                           "the shown tab. Private windows only when Preferences › Developer allows them.",
+        Schema(), [&browser](const Json&) {
+            return ToolResult::Data(Sync([&browser] {
+                Json windows = Json::array();
+                for (const auto& window : browser.windows()) {
+                    if (window->isPrivate() && !gPrivateAllowed)
+                        continue;
+                    Json tabs = Json::array();
+                    for (const auto& tab : window->tabs())
+                        tabs.push_back(TabJson(*window, *tab));
+                    windows.push_back({ { "id", window->id() }, { "private", window->isPrivate() }, { "web_app", window->webApp() },
+                        { "active", window->delegate() && window->delegate()->windowIsActive() }, { "tabs", tabs } });
+                }
+                return windows;
+            }));
+        } });
+
+    fServer->Add({ "open_tab", "Opens an address in a new tab (of the window given, else the front one).",
+        Schema().String("url", "The address (or words to search for).", true).Integer("window", "A window id from tabs.")
+            .Boolean("background", "Leave the shown tab as it is."),
+        [&browser](const Json& arguments) {
+            const auto url = mcp::StringArgument(arguments, "url");
+            const auto windowId = mcp::IntegerArgument(arguments, "window", 0, 0);
+            const bool background = mcp::BooleanArgument(arguments, "background", false);
+            return ToolResult::Data(Sync([&browser, url, windowId, background] {
+                Window* window = nullptr;
+                for (const auto& candidate : browser.windows())
+                    if (windowId && candidate->id() == static_cast<uint64_t>(windowId))
+                        window = candidate.get();
+                if (!window)
+                    window = FrontWindow(browser);
+                if (!window)
+                    throw ToolError("There is no window; open_window opens one.");
+                if (window->isPrivate() && !gPrivateAllowed)
+                    throw ToolError("That window is private.");
+                Tab& tab = window->newTab({}, !background);
+                window->go(url, &tab);
+                return TabJson(*window, tab);
+            }));
+        }, false });
+
+    fServer->Add({ "open_window", "Opens a new window, with an address.",
+        Schema().String("url", "The address.").Boolean("private", "A private window (only when Preferences › Developer allows them)."),
+        [&browser](const Json& arguments) {
+            const auto url = mcp::StringArgument(arguments, "url");
+            const bool isPrivate = mcp::BooleanArgument(arguments, "private", false);
+            if (isPrivate && !gPrivateAllowed)
+                throw ToolError("Private windows are left to the person (Preferences › Developer › also in private windows).");
+            return ToolResult::Data(Sync([&browser, url, isPrivate] {
+                Window* window = browser.windowFactory ? browser.windowFactory(isPrivate) : nullptr;
+                if (!window)
+                    throw ToolError("Could not open a window.");
+                Tab& tab = window->tabs().empty() ? window->newTab({}) : *window->tabs().front();
+                if (!url.empty())
+                    window->go(url, &tab);
+                if (window->delegate())
+                    window->delegate()->presentWindow();
+                return TabJson(*window, tab);
+            }));
+        }, false });
+
+    fServer->Add({ "navigate", "Loads an address in a tab, or goes back, forward, reloads or stops; waits for the load to finish "
+                               "(at most wait seconds).",
+        Schema().String("tab", "Tab id (empty: the front window's shown tab).").String("url", "The address to load.")
+            .Enum("action", "Instead of url.", { "back", "forward", "reload", "reload_bypassing_cache", "stop" })
+            .Integer("wait", "Seconds to wait for the load (0: do not wait; default 15)."),
+        [&browser](const Json& arguments) {
+            const auto id = mcp::StringArgument(arguments, "tab");
+            const auto url = mcp::StringArgument(arguments, "url");
+            const auto action = mcp::StringArgument(arguments, "action");
+            const int wait = static_cast<int>(mcp::IntegerArgument(arguments, "wait", 15, 0, 120));
+            if (url.empty() && action.empty())
+                throw ToolError("Give url or action.");
+            const uint64_t tabId = Sync([&browser, id, url, action] {
+                Tab& tab = ResolveTab(browser, id);
+                if (!url.empty())
+                    tab.window().go(url, &tab);
+                else if (action == "back")
+                    browser.goBack(tab);
+                else if (action == "forward")
+                    browser.goForward(tab);
+                else if (action == "reload" || action == "reload_bypassing_cache")
+                    browser.reload(tab, action == "reload_bypassing_cache");
+                else if (action == "stop")
+                    browser.stop(tab);
+                return Json(tab.id());
+            }).get<uint64_t>();
+            // The load starts on the main loop; then it is waited for.
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(wait);
+            std::this_thread::sleep_for(std::chrono::milliseconds(300));
+            Json state;
+            do {
+                state = Sync([&browser, tabId] {
+                    for (const auto& window : browser.windows())
+                        if (Tab* tab = window->find(tabId))
+                            return TabJson(*window, *tab);
+                    throw ToolError("The tab went away.");
+                });
+                if (!state.value("loading", false))
+                    break;
+                std::this_thread::sleep_for(std::chrono::milliseconds(200));
+            } while (std::chrono::steady_clock::now() < deadline);
+            return ToolResult::Data(state);
+        }, false });
+
+    fServer->Add({ "tab_control", "Selects, closes, mutes, pins or zooms a tab, or reloads it.",
+        Schema().String("tab", "Tab id (empty: the front window's shown tab).")
+            .Enum("action", "What to do.", { "select", "close", "mute", "unmute", "pin", "unpin", "zoom", "discard" }, true)
+            .Number("zoom", "For zoom: the level (1 is 100 %)."),
+        [&browser](const Json& arguments) {
+            const auto id = mcp::StringArgument(arguments, "tab");
+            const auto action = mcp::StringArgument(arguments, "action");
+            const double zoom = mcp::NumberArgument(arguments, "zoom", 1);
+            return ToolResult::Data(Sync([&browser, id, action, zoom] {
+                Tab& tab = ResolveTab(browser, id);
+                Window& window = tab.window();
+                const std::string tabId = TabId(window, tab);
+                if (action == "select") {
+                    window.select(tab);
+                    if (window.delegate())
+                        window.delegate()->presentWindow();
+                } else if (action == "close") {
+                    window.close(tab);
+                    return Json { { "id", tabId }, { "closed", true } };
+                } else if (action == "mute" || action == "unmute")
+                    browser.setMuted(tab, action == "mute");
+                else if (action == "pin" || action == "unpin")
+                    browser.setPinned(tab, action == "pin");
+                else if (action == "zoom")
+                    browser.setZoom(tab, std::clamp(zoom, 0.25, 5.0));
+                else if (action == "discard")
+                    browser.discard(tab);
+                return TabJson(window, tab);
+            }));
+        }, false });
+
+    fServer->Add({ "screenshot", "A PNG of a tab's page as it shows (or the whole document), from the engine.",
+        Schema().String("tab", "Tab id (empty: the front window's shown tab).").Boolean("full_page", "The whole document, not only what shows.")
+            .Integer("max_width", "Scale down to at most this width (default 1600)."),
+        [&browser](const Json& arguments) {
+            const auto id = mcp::StringArgument(arguments, "tab");
+            const bool full = mcp::BooleanArgument(arguments, "full_page", false);
+            const int maxWidth = static_cast<int>(mcp::IntegerArgument(arguments, "max_width", 1600, 64, 8192));
+            Json shot = OnMain([&browser, id, full](auto reply, auto fail) {
+                Tab& tab = ResolveTab(browser, id);
+                if (!tab.view())
+                    throw ToolError("The tab has no page (not shown since Summit started, or discarded): select it first.");
+                struct Context {
+                    std::function<void(Json)> reply;
+                    std::function<void(std::string)> fail;
+                };
+                webkit_web_view_get_snapshot(tab.view(), full ? WEBKIT_SNAPSHOT_REGION_FULL_DOCUMENT : WEBKIT_SNAPSHOT_REGION_VISIBLE,
+                    WEBKIT_SNAPSHOT_OPTIONS_NONE, nullptr, [](GObject* object, GAsyncResult* result, gpointer data) {
+                        std::unique_ptr<Context> context(static_cast<Context*>(data));
+                        g_autoptr(GError) error = nullptr;
+                        g_autoptr(WebKitImage) image = webkit_web_view_get_snapshot_finish(WEBKIT_WEB_VIEW(object), result, &error);
+                        if (!image) {
+                            context->fail(std::string("The engine made no picture: ") + (error ? error->message : "unknown"));
+                            return;
+                        }
+                        g_autoptr(GBytes) bytes = webkit_image_as_bytes(image);
+                        gsize size = 0;
+                        auto* data8 = static_cast<const uint8_t*>(g_bytes_get_data(bytes, &size));
+                        context->reply({ { "width", webkit_image_get_width(image) }, { "height", webkit_image_get_height(image) },
+                            { "stride", webkit_image_get_stride(image) }, { "pixels", mcp::Base64(data8, size) } });
+                    }, new Context { reply, fail });
+            }, 20000);
+            // Off the main loop: BGRA premultiplied to RGBA, scaled, PNG.
+            const int width = shot["width"], height = shot["height"], stride = shot["stride"];
+            gsize decoded = 0;
+            g_autofree guchar* pixels = g_base64_decode(shot["pixels"].get<std::string>().c_str(), &decoded);
+            if (width <= 0 || height <= 0 || decoded < static_cast<gsize>(stride) * height)
+                throw ToolError("The engine's picture is incomplete.");
+            const int step = std::max(1, (width + maxWidth - 1) / maxWidth);
+            const int outWidth = width / step, outHeight = height / step;
+            std::vector<uint8_t> rgba(static_cast<size_t>(outWidth) * outHeight * 4);
+            for (int y = 0; y < outHeight; ++y) {
+                for (int x = 0; x < outWidth; ++x) {
+                    const guchar* in = pixels + static_cast<size_t>(y * step) * stride + static_cast<size_t>(x * step) * 4;
+                    uint8_t* out = rgba.data() + (static_cast<size_t>(y) * outWidth + x) * 4;
+                    const int alpha = in[3];
+                    auto unpremultiply = [alpha](int value) { return alpha ? std::min(255, value * 255 / alpha) : 0; };
+                    out[0] = unpremultiply(in[2]);
+                    out[1] = unpremultiply(in[1]);
+                    out[2] = unpremultiply(in[0]);
+                    out[3] = alpha;
+                }
+            }
+            const auto png = EncodePng(outWidth, outHeight, rgba);
+            return ToolResult::Image(mcp::Base64(png.data(), png.size()), "image/png",
+                std::to_string(width) + "×" + std::to_string(height) + " view pixels" + (step > 1 ? ", shown at 1/" + std::to_string(step) : ""));
+        } });
+
+    fServer->Add({ "evaluate", "Runs JavaScript in a tab's page and answers its value (JSON). mode expression (default): the "
+                               "script is one expression; body: a function body that returns, await allowed. world page (default): "
+                               "the page's own scripts' world; isolated: a world of Summit's the page cannot see.",
+        Schema().String("tab", "Tab id (empty: the front window's shown tab).").String("script", "The JavaScript.", true)
+            .Enum("mode", "expression or body.", { "expression", "body" }).Enum("world", "page or isolated.", { "page", "isolated" }),
+        [&browser](const Json& arguments) {
+            const auto id = mcp::StringArgument(arguments, "tab");
+            const auto script = mcp::StringArgument(arguments, "script");
+            const auto world = mcp::StringArgument(arguments, "world", "page");
+            const auto body = mcp::StringArgument(arguments, "mode", "expression") == "body" ? script : "return (" + script + "\n);";
+            const Json value = OnMain([&browser, id, body, world](auto reply, auto fail) {
+                RunScript(ResolveTab(browser, id), body, world, reply, fail);
+            }, 30000);
+            return ToolResult::Data(Json { { "value", value } });
+        }, false });
+
+    fServer->Add({ "dom", "A tab's page: outline (default; the visible links, buttons and fields with selectors and points for "
+                          "click), text (what the page shows), or html (of the selector, else the document).",
+        Schema().String("tab", "Tab id (empty: the front window's shown tab).").Enum("what", "outline, text or html.", { "outline", "text", "html" })
+            .String("selector", "For html: a CSS selector.").Integer("limit", "Most characters of text or html (default 20000)."),
+        [&browser](const Json& arguments) {
+            const auto id = mcp::StringArgument(arguments, "tab");
+            const auto what = mcp::StringArgument(arguments, "what", "outline");
+            const auto selector = mcp::StringArgument(arguments, "selector");
+            const auto limit = static_cast<size_t>(mcp::IntegerArgument(arguments, "limit", 20000, 100, 2000000));
+            std::string body;
+            if (what == "outline")
+                body = kOutline;
+            else if (what == "text")
+                body = "return document.body ? document.body.innerText : document.documentElement.textContent;";
+            else
+                body = "const e = " + (selector.empty() ? std::string("document.documentElement") : "document.querySelector(" + Json(selector).dump() + ")")
+                    + "; return e ? e.outerHTML : null;";
+            const Json value = OnMain([&browser, id, body](auto reply, auto fail) {
+                RunScript(ResolveTab(browser, id), body, "isolated", reply, fail);
+            }, 30000);
+            if (value.is_string())
+                return ToolResult::Text(mcp::Truncate(value.get<std::string>(), limit));
+            if (value.is_null())
+                throw ToolError("Nothing matches " + selector + ".");
+            return ToolResult::Data(value);
+        } });
+
+    // Real input, as the person's: the page sees trusted events (and a user
+    // gesture), at a point of the view or an element's centre.
+    fServer->Add({ "click", "Clicks in a tab's page like the person would (real pointer events): at an element (a CSS selector, "
+                            "scrolled into view) or a point in the view (x, y; dom outline gives both).",
+        Schema().String("tab", "Tab id (empty: the front window's shown tab).").String("selector", "A CSS selector.")
+            .Number("x", "View pixels from the left.").Number("y", "View pixels from the top.")
+            .Enum("button", "left (default), middle or right.", { "left", "middle", "right" }).Integer("count", "2 for a double click."),
+        [&browser](const Json& arguments) {
+            const auto id = mcp::StringArgument(arguments, "tab");
+            const auto selector = mcp::StringArgument(arguments, "selector");
+            double x = mcp::NumberArgument(arguments, "x", -1), y = mcp::NumberArgument(arguments, "y", -1);
+            const auto buttonName = mcp::StringArgument(arguments, "button", "left");
+            const guint button = buttonName == "right" ? 3 : buttonName == "middle" ? 2 : 1;
+            const int count = static_cast<int>(mcp::IntegerArgument(arguments, "count", 1, 1, 3));
+            Json target = { { "x", x }, { "y", y } };
+            if (!selector.empty()) {
+                target = OnMain([&browser, id, selector](auto reply, auto fail) {
+                    RunScript(ResolveTab(browser, id), "const selector = " + Json(selector).dump() + ";\n" + kLocate, "isolated", reply, fail);
+                }, 15000);
+                if (target.contains("error"))
+                    throw ToolError(target["error"].get<std::string>());
+                // After scrolling into view.
+                std::this_thread::sleep_for(std::chrono::milliseconds(150));
+            }
+            if (target.value("x", -1.0) < 0 || target.value("y", -1.0) < 0)
+                throw ToolError("Give selector, or x and y.");
+            Sync([&browser, id, target, button, count] {
+                Tab& tab = ResolveTab(browser, id);
+                WPEView* view = ViewOf(tab);
+                const double zoom = std::max(0.1, tab.zoom());
+                const double px = target["x"].get<double>() * zoom, py = target["y"].get<double>() * zoom;
+                Send(view, wpe_event_pointer_move_new(WPE_EVENT_POINTER_MOVE, view, WPE_INPUT_SOURCE_MOUSE, NowTime(), kNoModifiers, px, py, 0, 0));
+                for (int press = 1; press <= count; ++press) {
+                    Send(view, wpe_event_pointer_button_new(WPE_EVENT_POINTER_DOWN, view, WPE_INPUT_SOURCE_MOUSE, NowTime(), kNoModifiers,
+                        button, px, py, press));
+                    Send(view, wpe_event_pointer_button_new(WPE_EVENT_POINTER_UP, view, WPE_INPUT_SOURCE_MOUSE, NowTime(), kNoModifiers,
+                        button, px, py, press));
+                }
+                return Json();
+            });
+            target["clicked"] = true;
+            return ToolResult::Data(target);
+        }, false });
+
+    fServer->Add({ "type_text", "Types text into a tab's page with real key events (into the focused field; selector clicks a field first).",
+        Schema().String("tab", "Tab id (empty: the front window's shown tab).").String("text", "What to type (\\n is Enter).", true)
+            .String("selector", "A field to click into first."),
+        [&browser, self](const Json& arguments) {
+            const auto id = mcp::StringArgument(arguments, "tab");
+            const auto text = mcp::StringArgument(arguments, "text");
+            const auto selector = mcp::StringArgument(arguments, "selector");
+            if (!selector.empty()) {
+                self->fServer->Call("click", { { "tab", id }, { "selector", selector } });
+                // The engine queues pointer and key events apart: the field
+                // takes the focus before the first key.
+                std::this_thread::sleep_for(std::chrono::milliseconds(200));
+            }
+            Sync([&browser, id, text] {
+                Tab& tab = ResolveTab(browser, id);
+                WPEView* view = ViewOf(tab);
+                for (const char* at = text.c_str(); *at; at = g_utf8_next_char(at)) {
+                    const gunichar character = g_utf8_get_char(at);
+                    PressKey(view, KeyvalFor(character), character == '\n' ? 36 : character == '\t' ? 23 : 0, kNoModifiers);
+                }
+                return Json();
+            }, 30000);
+            return ToolResult::Text("Typed " + std::to_string(g_utf8_strlen(text.c_str(), -1)) + " characters.");
+        }, false });
+
+    fServer->Add({ "press_key", "Presses a key in a tab's page (real key events): Enter, Tab, Escape, Backspace, Delete, arrows "
+                                "(ArrowUp ...), Home, End, PageUp, PageDown, Space, F1-F12 or one character, with modifiers "
+                                "as \"Ctrl+A\", \"Shift+Tab\", \"Alt+ArrowLeft\".",
+        Schema().String("tab", "Tab id (empty: the front window's shown tab).").String("key", "The key.", true),
+        [&browser](const Json& arguments) {
+            const auto id = mcp::StringArgument(arguments, "tab");
+            std::string key = mcp::StringArgument(arguments, "key");
+            unsigned modifiers = 0;
+            for (size_t plus; key.size() > 1 && (plus = key.find('+')) != std::string::npos && plus + 1 < key.size();) {
+                const std::string name = key.substr(0, plus);
+                if (name == "Ctrl" || name == "Control")
+                    modifiers |= WPE_MODIFIER_KEYBOARD_CONTROL;
+                else if (name == "Shift")
+                    modifiers |= WPE_MODIFIER_KEYBOARD_SHIFT;
+                else if (name == "Alt")
+                    modifiers |= WPE_MODIFIER_KEYBOARD_ALT;
+                else if (name == "Meta" || name == "Super")
+                    modifiers |= WPE_MODIFIER_KEYBOARD_META;
+                else
+                    throw ToolError("Unknown modifier " + name + ".");
+                key.erase(0, plus + 1);
+            }
+            guint keyval = 0, keycode = 0;
+            for (const auto& named : kKeys)
+                if (key == named.name)
+                    keyval = named.keyval, keycode = named.keycode;
+            if (!keyval) {
+                if (g_utf8_strlen(key.c_str(), -1) != 1)
+                    throw ToolError("Unknown key " + key + ".");
+                keyval = KeyvalFor(g_utf8_get_char(key.c_str()));
+                // Letters with Ctrl: the lower-case keysym, as a keyboard gives.
+                if ((modifiers & WPE_MODIFIER_KEYBOARD_CONTROL) && keyval >= 'A' && keyval <= 'Z' && !(modifiers & WPE_MODIFIER_KEYBOARD_SHIFT))
+                    keyval += 'a' - 'A';
+            }
+            Sync([&browser, id, keyval, keycode, modifiers] {
+                Tab& tab = ResolveTab(browser, id);
+                PressKey(ViewOf(tab), keyval, keycode, static_cast<WPEModifiers>(modifiers));
+                return Json();
+            });
+            return ToolResult::Text("Pressed " + mcp::StringArgument(arguments, "key") + ".");
+        }, false });
+
+    fServer->Add({ "scroll", "Scrolls a tab's page with real wheel events (delta in view pixels; positive y goes down), at a point "
+                             "(default: the middle of the view).",
+        Schema().String("tab", "Tab id (empty: the front window's shown tab).").Number("dy", "Pixels down (negative: up).")
+            .Number("dx", "Pixels right.").Number("x", "Where, from the left.").Number("y", "Where, from the top."),
+        [&browser](const Json& arguments) {
+            const auto id = mcp::StringArgument(arguments, "tab");
+            const double dy = mcp::NumberArgument(arguments, "dy", 400), dx = mcp::NumberArgument(arguments, "dx", 0);
+            const double x = mcp::NumberArgument(arguments, "x", -1), y = mcp::NumberArgument(arguments, "y", -1);
+            Sync([&browser, id, dx, dy, x, y] {
+                Tab& tab = ResolveTab(browser, id);
+                WPEView* view = ViewOf(tab);
+                const double px = x >= 0 ? x : wpe_view_get_width(view) / 2.0, py = y >= 0 ? y : wpe_view_get_height(view) / 2.0;
+                // The engine scales a touchpad's deltas by 2.5.
+                Send(view, wpe_event_scroll_new(view, WPE_INPUT_SOURCE_TOUCHPAD, NowTime(), kNoModifiers, -dx / 2.5, -dy / 2.5, TRUE, FALSE, px, py));
+                return Json(Json::array({ px, py }));
+            });
+            // The gesture ends after a pause, so no momentum carries it past
+            // the distance asked for.
+            std::this_thread::sleep_for(std::chrono::milliseconds(250));
+            Sync([&browser, id, dx, dy, x, y] {
+                Tab& tab = ResolveTab(browser, id);
+                WPEView* view = ViewOf(tab);
+                const double px = x >= 0 ? x : wpe_view_get_width(view) / 2.0, py = y >= 0 ? y : wpe_view_get_height(view) / 2.0;
+                Send(view, wpe_event_scroll_new(view, WPE_INPUT_SOURCE_TOUCHPAD, NowTime(), kNoModifiers, 0, 0, TRUE, TRUE, px, py));
+                return Json();
+            });
+            return ToolResult::Text("Scrolled.");
+        }, false });
+
+    fServer->Add({ "page_protections", "What the protections did on a tab's page: trackers and ads blocked, by site and list, "
+                                       "cookies, HTTPS upgrades, hidden elements, tracking parameters, fingerprinting reads.",
+        Schema().String("tab", "Tab id (empty: the front window's shown tab)."), [&browser](const Json& arguments) {
+            const auto id = mcp::StringArgument(arguments, "tab");
+            return ToolResult::Data(Sync([&browser, id] {
+                Tab& tab = ResolveTab(browser, id);
+                const auto& protections = tab.protections();
+                Json sites = Json::array();
+                for (const auto& site : protections.sites) {
+                    Json reasons = Json::array();
+                    for (const auto& reason : site.reasons)
+                        reasons.push_back({ { "kind", reason.kind }, { "list", reason.list }, { "count", reason.count }, { "sample", reason.sampleURL } });
+                    sites.push_back({ { "site", site.site }, { "count", site.count }, { "reasons", reasons } });
+                }
+                Json readers = Json::array();
+                for (const auto& reader : protections.readers)
+                    readers.push_back({ { "site", reader.site }, { "surfaces", reader.surfaces } });
+                return Json { { "url", CurrentURL(tab) }, { "blocked", protections.blocked }, { "redirected", protections.redirected },
+                    { "cloaked", protections.cloaked }, { "cookies", protections.cookies }, { "https", protections.https },
+                    { "hidden", protections.hidden }, { "parameters", protections.parameters }, { "cookie_notice_hidden", protections.cookieNoticeHidden },
+                    { "sites", sites }, { "fingerprint_readers", readers } };
+            }));
+        } });
+
+    fServer->Add({ "content_blocker", "The content blocker: its level, lists and My filters.", Schema(), [](const Json&) {
+        auto& service = summit::ContentBlockerService::Shared();
+        return ToolResult::Data(Json { { "level", summit::contentblocker::LevelName(service.CurrentLevel()) },
+            { "my_filters", mcp::Truncate(service.MyFilters(), 20000) } });
+    } });
+
+    fServer->Add({ "downloads", "The downloads list: file, address, state, bytes.", Schema(), [&browser](const Json&) {
+        return ToolResult::Data(Sync([&browser] {
+            static const char* states[] = { "active", "paused", "succeeded", "failed", "cancelled" };
+            Json list = Json::array();
+            for (const auto& item : browser.downloads().items()) {
+                if (item->isPrivate && !gPrivateAllowed)
+                    continue;
+                const auto& record = item->record;
+                list.push_back({ { "id", item->id }, { "file", record.filename }, { "path", record.path }, { "url", record.url },
+                    { "state", states[static_cast<int>(record.state)] }, { "received", record.received }, { "expected", record.expected },
+                    { "rate", item->rate }, { "error", record.error } });
+            }
+            return list;
+        }));
+    } });
+
+    fServer->Add({ "extensions", "The installed extensions: name, version, loaded or why not, their pages' address.", Schema(),
+        [&browser](const Json&) {
+            return ToolResult::Data(Sync([&browser] {
+                Json list = Json::array();
+                for (const auto& extension : browser.extensions().installed())
+                    list.push_back({ { "id", extension.identifier }, { "name", extension.name }, { "version", extension.version },
+                        { "loaded", extension.loaded }, { "error", extension.error }, { "base_url", extension.baseURL }, { "path", extension.path } });
+                return list;
+            }));
+        } });
+
+    fServer->Add({ "processes", "Summit's processes and the engine's (web, network, sandbox): pid, role, threads, memory, CPU time.",
+        Schema(), [](const Json&) {
+            Json list = Json::array();
+            for (const auto& stat : SummitProcesses())
+                list.push_back(ProcessJson(stat));
+            return ToolResult::Data(list);
+        } });
+
+    fServer->Add({ "threads", "A process's threads (default: Summit's own): names, states, CPU time.",
+        Schema().Integer("pid", "A pid from processes."), [](const Json& arguments) {
+            const int pid = ProcessArgument(arguments);
+            Json list = Json::array();
+            for (const auto& [tid, stat] : Threads(pid))
+                list.push_back({ { "tid", tid }, { "name", stat.comm }, { "state", std::string(1, stat.state) },
+                    { "cpu_seconds", static_cast<double>(stat.ticks) / sysconf(_SC_CLK_TCK) } });
+            return ToolResult::Data(Json { { "pid", pid }, { "threads", list } });
+        } });
+
+    fServer->Add({ "cpu", "CPU use over an interval: each of Summit's processes, and the busiest threads.",
+        Schema().Number("seconds", "How long to measure (default 2, at most 30).").Integer("top", "Threads to list (default 15)."),
+        [](const Json& arguments) {
+            const double seconds = std::clamp(mcp::NumberArgument(arguments, "seconds", 2), 0.2, 30.0);
+            const auto top = static_cast<size_t>(mcp::IntegerArgument(arguments, "top", 15, 1, 200));
+            auto sample = [] {
+                std::map<std::pair<int, int>, ProcStat> threads;
+                for (const auto& process : SummitProcesses())
+                    for (const auto& [tid, stat] : Threads(process.pid))
+                        threads[{ process.pid, tid }] = stat;
+                return threads;
+            };
+            const auto before = sample();
+            std::this_thread::sleep_for(std::chrono::milliseconds(static_cast<int>(seconds * 1000)));
+            const auto after = sample();
+            const double ticks = sysconf(_SC_CLK_TCK) * seconds;
+            std::map<int, double> byProcess;
+            std::vector<std::tuple<double, int, int, std::string>> busiest;
+            for (const auto& [key, stat] : after) {
+                auto found = before.find(key);
+                const double percent = found == before.end() ? 0 : (stat.ticks - found->second.ticks) * 100.0 / ticks;
+                byProcess[key.first] += percent;
+                busiest.emplace_back(percent, key.first, key.second, stat.comm);
+            }
+            std::sort(busiest.begin(), busiest.end(), [](const auto& a, const auto& b) { return std::get<0>(a) > std::get<0>(b); });
+            Json processes = Json::array();
+            for (const auto& stat : SummitProcesses())
+                processes.push_back({ { "pid", stat.pid }, { "role", Role(stat) }, { "name", stat.comm }, { "cpu_percent", byProcess[stat.pid] } });
+            Json threads = Json::array();
+            for (size_t i = 0; i < busiest.size() && i < top; ++i)
+                threads.push_back({ { "pid", std::get<1>(busiest[i]) }, { "tid", std::get<2>(busiest[i]) }, { "name", std::get<3>(busiest[i]) },
+                    { "cpu_percent", std::get<0>(busiest[i]) } });
+            return ToolResult::Data(Json { { "seconds", seconds }, { "processes", processes }, { "threads", threads } });
+        } });
+
+    fServer->Add({ "memory", "A process's memory (default: each of Summit's): resident, proportional, swap, by kind "
+                             "(smaps_rollup), and the system's.",
+        Schema().Integer("pid", "A pid from processes (default: all of Summit's)."), [](const Json& arguments) {
+            std::vector<int> pids;
+            if (mcp::HasArgument(arguments, "pid"))
+                pids.push_back(ProcessArgument(arguments));
+            else
+                for (const auto& stat : SummitProcesses())
+                    pids.push_back(stat.pid);
+            Json list = Json::array();
+            for (int pid : pids) {
+                const auto rollup = ReadFile("/proc/" + std::to_string(pid) + "/smaps_rollup", 8192);
+                Json entry = { { "pid", pid } };
+                for (const char* name : { "Rss", "Pss", "Pss_Anon", "Pss_File", "Pss_Shmem", "Shared_Clean", "Private_Dirty", "Swap" })
+                    entry[std::string(name) + "_kib"] = KiB(StatusField(rollup, name));
+                ProcStat stat;
+                if (ReadStat("/proc/" + std::to_string(pid) + "/stat", stat))
+                    entry["role"] = Role(stat);
+                list.push_back(entry);
+            }
+            const auto meminfo = ReadFile("/proc/meminfo", 8192);
+            return ToolResult::Data(Json { { "processes", list },
+                { "system", { { "total_kib", KiB(StatusField(meminfo, "MemTotal")) }, { "available_kib", KiB(StatusField(meminfo, "MemAvailable")) },
+                                { "swap_free_kib", KiB(StatusField(meminfo, "SwapFree")) } } } });
+        } });
+
+    fServer->Add({ "logs", "Standard error of Summit and of the engine processes started after the server: the last lines, "
+                           "matching a pattern (* and ?), after a sequence number (to follow).",
+        Schema().String("pattern", "Only lines matching this (* and ?, case ignored; implied * at both ends).")
+            .Integer("after", "Only lines after this sequence number.").Integer("limit", "Most lines (default 200)."),
+        [](const Json& arguments) {
+            const auto pattern = mcp::StringArgument(arguments, "pattern");
+            const auto after = static_cast<uint64_t>(mcp::IntegerArgument(arguments, "after", 0, 0));
+            const auto limit = static_cast<size_t>(mcp::IntegerArgument(arguments, "limit", 200, 1, 5000));
+            std::vector<mcplog::Line> lines;
+            uint64_t last = 0;
+            {
+                std::lock_guard lock(mcplog::gLock);
+                last = mcplog::gSequence;
+                for (const auto& line : mcplog::gLines)
+                    if (line.sequence > after && (pattern.empty() || mcp::Matches("*" + pattern + "*", line.text)))
+                        lines.push_back(line);
+            }
+            if (lines.size() > limit)
+                lines.erase(lines.begin(), lines.end() - limit);
+            std::string text;
+            for (const auto& line : lines) {
+                char when[32];
+                const time_t seconds = line.when / 1000;
+                struct tm local;
+                localtime_r(&seconds, &local);
+                strftime(when, sizeof(when), "%H:%M:%S", &local);
+                text += std::to_string(line.sequence) + " " + when + "." + std::to_string(line.when % 1000 + 1000).substr(1) + " " + line.text + "\n";
+            }
+            return ToolResult::Text(mcp::Truncate(text, 200000) + "(last sequence " + std::to_string(last) + ")");
+        } });
+
+    fServer->Add({ "environment", "Summit's environment (values of names that look secret are left out) and command line.", Schema(),
+        [](const Json&) {
+            Json variables = Json::object();
+            for (char** entry = environ; entry && *entry; ++entry) {
+                std::string text = *entry;
+                const auto equals = text.find('=');
+                if (equals == std::string::npos)
+                    continue;
+                std::string name = text.substr(0, equals), upper = name;
+                std::transform(upper.begin(), upper.end(), upper.begin(), ::toupper);
+                const bool secret = upper.find("TOKEN") != std::string::npos || upper.find("SECRET") != std::string::npos
+                    || upper.find("PASSWORD") != std::string::npos || upper.find("KEY") != std::string::npos || upper.find("COOKIE") != std::string::npos;
+                variables[name] = secret ? "(left out)" : text.substr(equals + 1);
+            }
+            std::string cmdline = ReadFile("/proc/self/cmdline", 8192);
+            std::replace(cmdline.begin(), cmdline.end(), '\0', ' ');
+            return ToolResult::Data(Json { { "command_line", cmdline }, { "variables", variables } });
+        } });
+
+    fServer->Add({ "graphics", "The graphics stack: GPUs and their drivers (DRM), render nodes, the video decoding settings and "
+                               "whether the engine's processes have the GPU open.",
+        Schema(), [](const Json&) {
+            Json cards = Json::array();
+            std::error_code error;
+            for (const auto& entry : std::filesystem::directory_iterator("/sys/class/drm", error)) {
+                const std::string name = entry.path().filename();
+                if (name.rfind("card", 0) != 0 || name.find('-') != std::string::npos)
+                    continue;
+                const auto device = entry.path() / "device";
+                std::string driver;
+                std::error_code linkError;
+                if (auto target = std::filesystem::read_symlink(device / "driver", linkError); !linkError)
+                    driver = target.filename();
+                auto trim = [](std::string text) {
+                    while (!text.empty() && isspace(static_cast<unsigned char>(text.back())))
+                        text.pop_back();
+                    return text;
+                };
+                cards.push_back({ { "card", name }, { "driver", driver }, { "vendor", trim(ReadFile(device / "vendor", 64)) },
+                    { "device", trim(ReadFile(device / "device", 64)) }, { "boot_vga", trim(ReadFile(device / "boot_vga", 8)) == "1" } });
+            }
+            // Which of Summit's processes have a GPU device open.
+            Json users = Json::array();
+            for (const auto& stat : SummitProcesses()) {
+                std::set<std::string> devices;
+                const std::string fdDir = "/proc/" + std::to_string(stat.pid) + "/fd";
+                for (const auto& fd : std::filesystem::directory_iterator(fdDir, error)) {
+                    std::error_code linkError;
+                    const auto target = std::filesystem::read_symlink(fd.path(), linkError).string();
+                    if (!linkError && (target.rfind("/dev/dri/", 0) == 0 || target.rfind("/dev/nvidia", 0) == 0))
+                        devices.insert(target);
+                }
+                if (!devices.empty())
+                    users.push_back({ { "pid", stat.pid }, { "role", Role(stat) }, { "devices", devices } });
+            }
+            Json environment = Json::object();
+            for (const char* name : { "LIBVA_DRIVER_NAME", "LIBVA_DRIVERS_PATH", "GST_PLUGIN_FEATURE_RANK", "GST_REGISTRY", "MESA_LOADER_DRIVER_OVERRIDE",
+                     "__GLX_VENDOR_LIBRARY_NAME", "__EGL_VENDOR_LIBRARY_FILENAMES", "NVD_BACKEND", "SUMMIT_NOUVEAU_VIDEO", "WEBKIT_GST_DMABUF_SINK_DISABLED" })
+                if (const char* value = g_getenv(name))
+                    environment[name] = value;
+            return ToolResult::Data(Json { { "cards", cards }, { "gpu_users", users }, { "environment", environment } });
+        } });
+}
+
+} // namespace summit::desktop

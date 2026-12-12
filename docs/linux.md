@@ -502,6 +502,66 @@ A website can be installed as an app (#75), as on air/OS
   desktop entry and icon (the site's data stays). The profile keeps the apps
   (`webApps`), as air/OS's does.
 
+## Debugging tools (MCP server)
+
+Added 12 December 2026. Like air/OS ([mcp.md](mcp.md)), Summit for Linux can
+run a [Model Context Protocol](https://modelcontextprotocol.io) server, so a
+client such as Claude Code can look inside the running browser on the
+computer that shows a problem. It is off unless Preferences › General ›
+Debugging Tools turns it on (the same `mcp` profile entry as air/OS: port,
+only from this computer, also in private windows, the access token). While
+it listens, every window shows an orange "Remote control" badge in its
+toolbar; its tooltip says where. Copy Client Configuration puts the
+`mcpServers` entry and the `claude mcp add` line on the clipboard; New Access
+Token cuts off clients that have the old one. With `--testing`,
+`SUMMIT_MCP=1`, `SUMMIT_MCP_PORT`, `SUMMIT_MCP_TOKEN`, `SUMMIT_MCP_LOCAL=0`
+and `SUMMIT_MCP_PRIVATE=1` set it for one run, and Preferences only show it.
+
+The server is air/OS's (`src/core/Mcp*`: JSON-RPC over HTTP, a bearer token
+compared in constant time, 127.0.0.1 unless the network is allowed);
+`linux/common/Mcp.cpp` has the Linux tools, 24 of them:
+
+- `summit_info`, `tabs`, `open_tab`, `open_window`, `navigate` (waits for the
+  load), `tab_control` (select, close, mute, pin, zoom, discard). Tab ids are
+  `WINDOW.TAB`; empty is the front window's shown tab.
+- `screenshot`: the engine's snapshot of the page (`webkit_web_view_get_snapshot`,
+  visible or whole document), as a PNG scaled to at most `max_width`.
+- `evaluate`: JavaScript in the page's world or an isolated one, an expression
+  or a function body (await allowed). `dom`: an outline of the visible links,
+  buttons and fields with selectors and points, the page's text, or HTML.
+- `click`, `type_text`, `press_key`, `scroll`: real input through the WPE view
+  (`wpe_view_event`), so the page gets trusted events and a user gesture.
+  Keys carry the physical key of the keymap's first layout (`event.code`),
+  characters it lacks go as an input method gives them, and scroll deltas are
+  in page pixels (the engine scales a touchpad's by 2.5).
+- `page_protections`, `content_blocker`, `downloads`, `extensions`.
+- `processes`, `threads`, `cpu` (a measured interval, the busiest threads),
+  `memory` (`smaps_rollup`): Summit and every process under it, with roles
+  (browser, web, network, sandbox).
+- `logs`: standard error of Summit and of the engine processes started after
+  the server, from a pipe Summit reads (lines still reach the terminal or
+  journal), with `*`/`?` patterns and a sequence number to follow.
+- `environment` (secret-looking values left out) and `graphics`: the GPUs and
+  their drivers from `/sys/class/drm`, which of Summit's processes have a GPU
+  open, and the video decoding variables.
+
+Calls run on the main loop and give up after 10 to 30 s with "Summit's main
+thread did not answer", so a hung browser still answers `processes`, `cpu`,
+`threads` and `logs`. What air/OS has that Linux does not yet: stack traces
+and the sampling profiler, the Web Inspector protocol tools (console, network,
+engine diagnostics), page frame captures and recordings.
+
+Checked in the test container on the NVIDIA Tesla P4: every tool answered.
+`dom` outlined a test page; `click` on `#b` twice gave "clicked 2" and a
+click on a link loaded it; `type_text` "Hi Zoë!" into a field gave exactly
+that, with `event.code` KeyH, Digit1 and so on; `scroll` 500 moved the page
+500 pixels; `graphics` showed the browser and web processes holding
+`/dev/nvidia0` and `renderD128`. Without the token the server answers 401.
+Turned on in the profile, both shells served on its port with its token and
+showed the badge; GNOME's Preferences group showed the status "Listening on
+http://127.0.0.1:7790/mcp · 24 tools" (KDE's dialog cannot be driven in the
+test container, so its group is only built).
+
 ## Downloads
 
 Downloads go to the desktop's Downloads folder (`XDG_DOWNLOAD_DIR`). The

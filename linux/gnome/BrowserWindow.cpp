@@ -342,6 +342,13 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate)
     adw_header_bar_pack_end(ADW_HEADER_BAR(header), fFeed);
     // Translation (#334): shown for a page in another language; its menu
     // translates, restores and sets the rules.
+    // While the MCP server listens, every window says so (#488).
+    fRemoteControl = gtk_label_new("Remote control");
+    gtk_widget_add_css_class(fRemoteControl, "warning");
+    gtk_widget_add_css_class(fRemoteControl, "caption-heading");
+    gtk_widget_set_margin_start(fRemoteControl, 6);
+    gtk_widget_set_margin_end(fRemoteControl, 6);
+    adw_header_bar_pack_end(ADW_HEADER_BAR(header), fRemoteControl);
     fTranslate = gtk_toggle_button_new();
     gtk_button_set_icon_name(GTK_BUTTON(fTranslate),
         gtk_icon_theme_has_icon(gtk_icon_theme_get_for_display(gdk_display_get_default()), "translate-symbolic")
@@ -1388,6 +1395,13 @@ void BrowserWindow::showBlockElement(const summit::desktop::ElementPicker::Reque
     adw_dialog_present(ADW_DIALOG(dialog), fWindow);
 }
 
+void BrowserWindow::remoteControlChanged()
+{
+    const auto description = browser().mcp().remoteControlDescription();
+    gtk_widget_set_visible(fRemoteControl, !description.empty());
+    gtk_widget_set_tooltip_text(fRemoteControl, description.c_str());
+}
+
 void BrowserWindow::closeBlockElement(uint64_t session)
 {
     if (!fBlockElement || session != fBlockSession)
@@ -1479,6 +1493,7 @@ void BrowserWindow::updateToolbar()
     updateCapture();
     updateFeed();
     updateTranslation();
+    remoteControlChanged();
     // Hardened mode's check item: web pages of normal windows (a private
     // window's choice would be written to the profile).
     if (auto* action = g_action_map_lookup_action(G_ACTION_MAP(fWindow), "hardened")) {

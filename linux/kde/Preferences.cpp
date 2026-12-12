@@ -15,6 +15,9 @@
 #include <QDialogButtonBox>
 #include <QFormLayout>
 #include <QGroupBox>
+#include <QGuiApplication>
+#include <QClipboard>
+#include <QSpinBox>
 #include <QFontDatabase>
 #include <QPlainTextEdit>
 #include <QListWidget>
@@ -233,6 +236,77 @@ QCheckBox* developerModeBox(QWidget* parent)
     return flagBox(parent, "Extension developer mode: install extensions no store has signed",
         "Install extensions that neither the Chrome Web Store nor Mozilla has signed. Only for extensions you trust.",
         &summit::Profile::extensionDeveloperMode);
+}
+
+QGroupBox* mcpGroup(QWidget* parent)
+{
+    auto& service = Browser::shared().mcp();
+    auto* group = new QGroupBox(QStringLiteral("Debugging Tools (MCP Server)"), parent);
+    auto* form = new QFormLayout(group);
+    auto* text = new QLabel(service.fromEnvironment()
+            ? QStringLiteral("Set by SUMMIT_MCP in the environment.")
+            : QStringLiteral("Lets a debugging client such as Claude Code look inside Summit: its tabs and pages, processes and log. "
+                             "Every window says so while it is on. Clients need the access token."),
+        group);
+    text->setWordWrap(true);
+    form->addRow(text);
+    auto* enabled = new QCheckBox(QStringLiteral("Let debugging tools connect to Summit"), group);
+    enabled->setChecked(service.enabled());
+    QObject::connect(enabled, &QCheckBox::toggled, group, [](bool on) {
+        Browser::shared().profile().mcpEnabled = on;
+        Browser::shared().saveSoon();
+        Browser::shared().mcp().apply();
+    });
+    form->addRow(enabled);
+    auto* port = new QSpinBox(group);
+    port->setRange(1024, 65535);
+    port->setValue(service.port());
+    QObject::connect(port, &QSpinBox::editingFinished, group, [port] {
+        Browser::shared().profile().mcpPort = port->value();
+        Browser::shared().saveSoon();
+        Browser::shared().mcp().apply();
+    });
+    form->addRow(QStringLiteral("Port:"), port);
+    auto* local = new QCheckBox(QStringLiteral("Only from this computer"), group);
+    local->setToolTip(QStringLiteral("Off: every network interface, protected by the token."));
+    local->setChecked(service.localOnly());
+    QObject::connect(local, &QCheckBox::toggled, group, [](bool on) {
+        Browser::shared().profile().mcpLocalOnly = on;
+        Browser::shared().saveSoon();
+        Browser::shared().mcp().apply();
+    });
+    form->addRow(local);
+    auto* privateWindows = new QCheckBox(QStringLiteral("Also in private windows"), group);
+    privateWindows->setChecked(service.privateWindows());
+    QObject::connect(privateWindows, &QCheckBox::toggled, group, [](bool on) {
+        Browser::shared().profile().mcpPrivateWindows = on;
+        Browser::shared().saveSoon();
+        Browser::shared().mcp().apply();
+    });
+    form->addRow(privateWindows);
+    for (QWidget* widget : std::initializer_list<QWidget*> { enabled, port, local, privateWindows })
+        widget->setEnabled(!service.fromEnvironment());
+    auto* status = new QLabel(qt(service.status()), group);
+    status->setWordWrap(true);
+    status->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    auto* timer = new QTimer(status);
+    QObject::connect(timer, &QTimer::timeout, status, [status] { status->setText(qt(Browser::shared().mcp().status())); });
+    timer->start(1000);
+    form->addRow(QStringLiteral("Status:"), status);
+    auto* buttons = new QHBoxLayout;
+    auto* copy = new QPushButton(QStringLiteral("Copy Client Configuration"), group);
+    QObject::connect(copy, &QPushButton::clicked, group, [] {
+        QGuiApplication::clipboard()->setText(qt(Browser::shared().mcp().clientConfiguration()));
+    });
+    auto* token = new QPushButton(QStringLiteral("New Access Token"), group);
+    token->setToolTip(QStringLiteral("Clients with the old token can no longer connect."));
+    token->setEnabled(!service.fromEnvironment());
+    QObject::connect(token, &QPushButton::clicked, group, [] { Browser::shared().mcp().newToken(); });
+    buttons->addWidget(copy);
+    buttons->addWidget(token);
+    buttons->addStretch();
+    form->addRow(buttons);
+    return group;
 }
 
 QGroupBox* translationGroup(QWidget* parent)

@@ -642,6 +642,10 @@ std::string Browser::open(WPEDisplay* display)
     fFeeds = std::make_unique<Feeds>(*this);
     fTranslation = std::make_unique<Translation>(*this);
     fElementPicker = std::make_unique<ElementPicker>(*this);
+    // Off unless Preferences › General › Debugging Tools (or SUMMIT_MCP)
+    // turns it on.
+    fMcp = std::make_unique<McpService>(*this);
+    fMcp->apply();
     fWebApps = std::make_unique<WebApps>(*this);
     webkit_web_context_register_uri_scheme(fContext, "summit", [](WebKitURISchemeRequest* request, gpointer data) {
         auto* browser = static_cast<Browser*>(data);

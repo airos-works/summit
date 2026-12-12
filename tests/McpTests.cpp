@@ -79,6 +79,9 @@ static void TestHelpers()
     CHECK(!Matches("a?c", "abbc"));
     CHECK(Matches("*", ""));
     CHECK(!Matches("x*", "yx"));
+    // A star in the text is no wildcard: GLib's "** Message" lines.
+    CHECK(Matches("*MCP*", "** Message: Summit: MCP server listening"));
+    CHECK(Matches("a*", "a*b"));
     CHECK(Truncate("hello", 10) == "hello");
     CHECK(Truncate("hello world", 5).rfind("hello\n", 0) == 0);
     // A cut never splits a UTF-8 sequence.

@@ -20,6 +20,8 @@
 #include <QDir>
 #include <QFormLayout>
 #include <QGroupBox>
+#include <QFrame>
+#include <QScrollArea>
 #include <QIcon>
 #include <QLineEdit>
 #include <QMessageBox>
@@ -135,9 +137,14 @@ void showPreferences(QWidget* parent)
     auto* dialogLayout = new QVBoxLayout(dialog);
     auto* tabs = new QTabWidget(dialog);
     dialogLayout->addWidget(tabs);
-    auto* generalPage = new QWidget(tabs);
+    // Scrolls: it has grown past a small screen's height.
+    auto* generalScroll = new QScrollArea(tabs);
+    generalScroll->setWidgetResizable(true);
+    generalScroll->setFrameShape(QFrame::NoFrame);
+    auto* generalPage = new QWidget(generalScroll);
     auto* layout = new QVBoxLayout(generalPage);
-    tabs->addTab(generalPage, QStringLiteral("General"));
+    generalScroll->setWidget(generalPage);
+    tabs->addTab(generalScroll, QStringLiteral("General"));
     auto* privacyPage = new QWidget(tabs);
     auto* privacyLayout = new QVBoxLayout(privacyPage);
     tabs->addTab(privacyPage, QStringLiteral("Privacy"));
@@ -167,6 +174,7 @@ void showPreferences(QWidget* parent)
     auto* developerForm = new QFormLayout(developer);
     developerForm->addRow(developerModeBox(developer));
     layout->addWidget(developer);
+    layout->addWidget(summit::kde::mcpGroup(dialog));
 
     auto* browsing = new QGroupBox(QStringLiteral("Browsing"), dialog);
     auto* browsingForm = new QFormLayout(browsing);

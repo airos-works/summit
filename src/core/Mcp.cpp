@@ -333,8 +333,9 @@ bool Matches(const std::string& pattern, const std::string& text)
     size_t p = 0, t = 0, star = std::string::npos, mark = 0;
     auto same = [](char a, char b) { return std::tolower(static_cast<unsigned char>(a)) == std::tolower(static_cast<unsigned char>(b)); };
     while (t < text.size()) {
-        if (p < pattern.size() && (pattern[p] == '?' || same(pattern[p], text[t]))) { ++p; ++t; }
-        else if (p < pattern.size() && pattern[p] == '*') { star = p++; mark = t; }
+        // The star first: a '*' in the text is not the pattern's wildcard.
+        if (p < pattern.size() && pattern[p] == '*') { star = p++; mark = t; }
+        else if (p < pattern.size() && (pattern[p] == '?' || same(pattern[p], text[t]))) { ++p; ++t; }
         else if (star != std::string::npos) { p = star + 1; t = ++mark; }
         else return false;
     }
