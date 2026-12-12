@@ -2,7 +2,8 @@
 // Summit.rdef and Android's assets carry them): the content blocker's lists
 // and scripts, link privacy's rules, the known fingerprinting scripts and the
 // autofill helper (Passwords.cpp), and local translation (Translation.cpp: the
-// page script, the translator page, Bergamot's worker and the model registry).
+// page script, the translator page, Bergamot's worker and the model registry),
+// and Certificate Transparency's log list (Browser.cpp).
 // SUMMIT_RESOURCES is the repository's resources folder (CMakeLists.txt,
 // which also rebuilds this file when one of them changes).
 #include "Protections.h"
@@ -53,6 +54,7 @@ SUMMIT_INCBIN(summit_tr_models, "translation/models.json")
 SUMMIT_INCBIN(summit_tr_worker, "translation/bergamot/translator-worker.js")
 SUMMIT_INCBIN(summit_tr_bworker, "translation/bergamot/bergamot-translator-worker.js")
 SUMMIT_INCBIN(summit_tr_wasm, "translation/bergamot/bergamot-translator-worker.wasm")
+SUMMIT_INCBIN(summit_ct_logs, "ct/logs.cnf")
 
 namespace summit::desktop {
 
@@ -99,6 +101,7 @@ const std::array kResources {
     SUMMIT_RESOURCE(summit_tr_worker, "translation/bergamot/translator-worker.js"),
     SUMMIT_RESOURCE(summit_tr_bworker, "translation/bergamot/bergamot-translator-worker.js"),
     SUMMIT_RESOURCE(summit_tr_wasm, "translation/bergamot/bergamot-translator-worker.wasm"),
+    SUMMIT_RESOURCE(summit_ct_logs, "ct/logs.cnf"),
 };
 
 } // namespace

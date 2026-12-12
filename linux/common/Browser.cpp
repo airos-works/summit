@@ -32,6 +32,7 @@
 #include <cstring>
 #include <ctime>
 #include <fstream>
+#include <iterator>
 #include <sstream>
 
 // The engine's hardened mode (#456, Platform/summit/SummitFingerprintingWPE.cpp).
@@ -236,6 +237,10 @@ std::string CertificateProblem(GTlsCertificateFlags errors)
         problems.push_back("it has been revoked");
     if (errors & G_TLS_CERTIFICATE_INSECURE)
         problems.push_back("it uses an insecure algorithm");
+    // The engine's flag for Certificate Transparency (#408,
+    // SoupNetworkSession::certificateNotLoggedErrorSummit), as air/OS says it.
+    if (errors & (1u << 24))
+        problems.push_back("it was not publicly logged as browsers require (Certificate Transparency)");
     std::string text;
     for (size_t i = 0; i < problems.size(); ++i)
         text += (i ? (i + 1 == problems.size() ? " and " : ", ") : "") + problems[i];
@@ -2062,6 +2067,14 @@ void Browser::applyNetworkSettings(WebKitNetworkSession* session)
     // server, so it is applied again when the network changes.
     const bool isPrivate = session == fPrivateSession;
     auto json = summit::network::EngineSettingsJSON(fProfile.network, systemNameServers(), isPrivate, !isPrivate);
+    // Certificate Transparency's log list (#408), as air/OS names it.
+    if (const auto logs = ctLogListFile(); !logs.empty()) {
+        auto settings = nlohmann::json::parse(json, nullptr, false);
+        if (settings.is_object()) {
+            settings["ct"] = { { "logs", logs } };
+            json = settings.dump();
+        }
+    }
     webkit_summit_network_session_set_network_settings(session, json.c_str());
     if (!fWatchingNetwork) {
         fWatchingNetwork = true;
@@ -2072,6 +2085,38 @@ void Browser::applyNetworkSettings(WebKitNetworkSession* session)
             }
         }), this);
     }
+}
+
+// Certificate Transparency's log list (#408): the built-in one, written to a
+// file the network process reads (again only when it changed), or the
+// testing switch SUMMIT_CT_LOG_LIST's (a list made without an operator, or
+// with an old date).
+std::string Browser::ctLogListFile()
+{
+    if (fCTLogListChecked)
+        return fCTLogList;
+    fCTLogListChecked = true;
+    if (const char* test = g_getenv("SUMMIT_CT_LOG_LIST"); test && *test)
+        return fCTLogList = test;
+    const auto data = BuiltInResource("ct/logs.cnf");
+    if (data.empty())
+        return { };
+    const auto path = fDataDir / "ct-logs.cnf";
+    std::string existing;
+    if (std::ifstream in(path, std::ios::binary); in)
+        existing.assign(std::istreambuf_iterator<char>(in), { });
+    if (existing != data) {
+        const auto temporary = fDataDir / "ct-logs.cnf.new";
+        std::ofstream out(temporary, std::ios::binary | std::ios::trunc);
+        if (!out.write(data.data(), data.size()))
+            return { };
+        out.close();
+        std::error_code error;
+        std::filesystem::rename(temporary, path, error);
+        if (error)
+            return { };
+    }
+    return fCTLogList = path.string();
 }
 
 void Browser::applyHardened()

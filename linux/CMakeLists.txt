@@ -56,7 +56,8 @@ target_include_directories(summit_desktop PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 file(GLOB SUMMIT_BUILT_IN_RESOURCES CONFIGURE_DEPENDS "${SUMMIT_ROOT}/resources/content-blocker/*"
     "${SUMMIT_ROOT}/resources/reader/*.js" "${SUMMIT_ROOT}/resources/link-privacy/*.json" "${SUMMIT_ROOT}/resources/fingerprinting/*"
     "${SUMMIT_ROOT}/resources/autofill/*.js" "${SUMMIT_ROOT}/resources/translation/*" "${SUMMIT_ROOT}/resources/translation/bergamot/*"
-    "${SUMMIT_ROOT}/android/app/src/main/assets/tor/bridges.json")
+    "${SUMMIT_ROOT}/android/app/src/main/assets/tor/bridges.json"
+    "${SUMMIT_ROOT}/resources/ct/*.cnf")
 set_source_files_properties(common/BuiltInResources.cpp PROPERTIES OBJECT_DEPENDS "${SUMMIT_BUILT_IN_RESOURCES}"
     COMPILE_DEFINITIONS "SUMMIT_RESOURCES=\"${SUMMIT_ROOT}/resources\"")
 target_compile_definitions(summit_desktop PRIVATE SUMMIT_VERSION="${SUMMIT_VERSION}")

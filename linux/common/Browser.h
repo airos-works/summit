@@ -854,6 +854,7 @@ private:
     void applyCrossSiteCookies();
     // Secure DNS and the rest of the session's network settings (#484).
     void applyNetworkSettings(WebKitNetworkSession*);
+    std::string ctLogListFile();
     bool fWatchingNetwork = false;
     std::set<std::string> fHardenedSites;
     // When Summit quits (#328): the profile's clearOnQuit choices; the
@@ -876,6 +877,8 @@ private:
     summit::Profile fProfile;
     bool fProfileWritable = true;
     std::filesystem::path fConfigDir, fDataDir, fCacheDir, fProfilePath;
+    std::string fCTLogList;
+    bool fCTLogListChecked = false;
     WPEDisplay* fDisplay = nullptr;
     WebKitWebContext* fContext = nullptr;
     WebKitNetworkSession* fSession = nullptr;

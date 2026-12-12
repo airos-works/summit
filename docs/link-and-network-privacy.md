@@ -242,10 +242,11 @@ processes launched later). The network process applies it per request
   lists (CRLite/CRLSet) and Summit's own root store with distrust dates.
   Summit's own requests (update checks, lists) use TLS 1.2 at least and one
   Safari user agent (#417).
-- **Certificate Transparency** (#408, `CurlCertificateTransparencyHaiku`,
-  every TLS context, as Chrome's CT policy and Firefox 135+): the hello asks
-  for SCTs (`signed_certificate_timestamp`, in Chrome's and Firefox's hello
-  too); SCTs come from the certificate, the TLS extension and the stapled
+- **Certificate Transparency** (#408, `CurlCertificateTransparencyHaiku`
+  with the policy in `SummitCertificateTransparency`, which Linux and Android
+  share; every TLS context, as Chrome's CT policy and Firefox 135+): the
+  hello asks for SCTs (`signed_certificate_timestamp`, in Chrome's and
+  Firefox's hello too); SCTs come from the certificate, the TLS extension and the stapled
   OCSP response (OpenSSL's CT support), and their signatures are checked
   against the log list Summit ships (`resources/ct/logs.cnf`, Chrome's
   `log_list.json` turned into OpenSSL's CT log file plus operators and log
@@ -383,6 +384,53 @@ settings above reach them differently:
   round trip more.
   `SUMMIT_TLS_RESUMPTION=1` keeps GIO's resumption, for measurements.
 - CNAME uncloaking on Linux and Android: see content-blocker.md (#484).
+- **Certificates** (#408): Certificate Transparency with air/OS's policy and
+  log list (`SummitCertificateTransparency`, shared with
+  `CurlCertificateTransparencyHaiku`), checked when a new connection's
+  handshake is done and before it carries a request (network-event
+  `TLS_HANDSHAKED`, `SoupNetworkSession::checkCertificateTransparencySummit`,
+  on every SoupSession of the network process: pages, WebSockets,
+  preconnections, the Secure DNS client). GIO's TLS backends keep the SCTs of
+  the TLS extension and of a stapled OCSP response to themselves (GnuTLS does
+  not even ask for them), so the certificate's own SCTs are counted (the
+  embedded rule: 2 logs, 3 over 180 days, 2 operators); the public CAs embed
+  them in nearly every certificate (all of 109 big sites' certificates
+  passed). Only chains to a public root are checked: the roots the list
+  names (`summit_public_roots`, Mozilla's, from curl's `cacert.pem`), found
+  through the session's TLS database, so a root the system or the person
+  added (a company's, a router's; Android's user CAs) is left alone. A
+  refused certificate goes to the message's `accept-certificate` handlers as
+  a certificate error with `G_TLS_CERTIFICATE_GENERIC_ERROR` and Summit's flag
+  `1 << 24`: the page's question names the reason ("it was not publicly
+  logged as browsers require (Certificate Transparency)", Linux), Continue
+  works as for any certificate error (the session's accepted certificates
+  answer the signal; one with other errors too is not checked for CT), and
+  its responses carry the error, so its pages show as not secure. A
+  connection nobody accepts is closed, so no later request uses it. Linux
+  builds the list in and writes it to `ct-logs.cnf` in the profile's data
+  folder, named in each session's network settings (`"ct": {"logs": path}`,
+  as air/OS). Revocation: on Linux GnuTLS asks for a stapled OCSP response
+  and checks it (`gnutls_certificate_verify_peers3`): *revoked* fails ("it
+  has been revoked"), and so does a must-staple certificate without one; a
+  `GTlsDatabase` of Summit's own would turn that off (glib-networking checks
+  staples only with its own GnuTLS database), which is why the check is a
+  network-event handler. Android's OpenSSL backend of glib-networking neither
+  asks for nor checks a staple (a glib-networking patch, not done).
+  Cost (Linux container on airos-summit, 12 Dec, 110 new connections to 109
+  big sites per round, two rounds each way, ABBA): the list is read once per
+  network process at its first TLS connection, 7-20 ms; a full check takes
+  1.0-1.7 ms of the network thread (median of 104 checks per round; the
+  hook with the certificate parsing and the root lookup 1.1-1.9 ms), almost
+  all of it OpenSSL verifying 2-3 SCT signatures (about 200 µs each here) and
+  rebuilding the precertificate for each; a leaf found compliant is
+  remembered (128 leaves, 20-30 µs). The handshake itself is untouched, but
+  when a page opens a burst of connections their checks queue on the network
+  thread: handshake medians were 206-570 ms with CT and 178-500 ms without
+  (the same machine under other builds' load), so a cold page with 100 new
+  hosts can wait up to about the sum of its checks (110-190 ms here); a
+  typical page has a fifth of that. A chain to a private root costs the
+  hook 0.3-0.4 ms (the root lookup). `SUMMIT_CT_TRACE=1` prints each check, its
+  time and each handshake's.
 - **Not on Linux and Android yet**: connections kept
   per top-level site. libsoup 3 pools connections per SoupSession and host
   only (its connection manager is private), so a pool per site needs a

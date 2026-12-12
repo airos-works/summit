@@ -12,13 +12,19 @@ summit_list_time (the list's log_list_timestamp, Unix seconds),
 summit_operators, and per log summit_operator (index), summit_state
 (qualified, usable, readonly or retired) and summit_state_time (when the log
 entered that state, Unix seconds). Pending and rejected logs are left out, as
-Chrome's policy does not count them.
+Chrome's policy does not count them. The section summit_public_roots names the
+public roots (SHA-256 of each root's DER, in hex): Mozilla's, from curl's
+cacert.pem. The libsoup ports (Linux, Android) check only chains to them; a
+root the system or the person added (a private CA) is left alone. air/OS
+takes the system's bundle as its public roots.
 
   tools/ct-log-list.py [path-or-url-of-log_list.json] [--out FILE]
+      [--roots path-or-url-of-cacert.pem] [--extra-root PEM]...
       [--without-operator NAME]... [--list-time ISO-8601]
 
---without-operator and --list-time make test lists (a site with too few
-SCTs, a list too old to enforce); the shipped list never uses them.
+--without-operator, --list-time and --extra-root make test lists (a site with
+too few SCTs, a list too old to enforce, a test root held to the policy); the
+shipped list never uses them.
 """
 import argparse
 import base64
@@ -30,6 +36,7 @@ import urllib.request
 from pathlib import Path
 
 SOURCE = 'https://www.gstatic.com/ct/log_list/v3/log_list.json'
+ROOTS = 'https://curl.se/ca/cacert.pem'
 OUT = Path(__file__).resolve().parent.parent / 'resources/ct/logs.cnf'
 STATES = ('qualified', 'usable', 'readonly', 'retired')
 
@@ -38,19 +45,35 @@ def seconds(text: str) -> int:
     return int(datetime.datetime.fromisoformat(text.replace('Z', '+00:00')).timestamp())
 
 
+def read(source: str) -> bytes:
+    if source.startswith('https://'):
+        with urllib.request.urlopen(source, timeout=60) as response:
+            return response.read()
+    return Path(source).read_bytes()
+
+
+def root_digests(pem: str) -> list:
+    blocks = re.findall(r'-----BEGIN CERTIFICATE-----(.*?)-----END CERTIFICATE-----', pem, re.S)
+    return [hashlib.sha256(base64.b64decode(''.join(block.split()))).hexdigest() for block in blocks]
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument('source', nargs='?', default=SOURCE)
     parser.add_argument('--out', type=Path, default=OUT)
+    parser.add_argument('--roots', default=ROOTS)
+    parser.add_argument('--extra-root', action='append', default=[])
     parser.add_argument('--without-operator', action='append', default=[])
     parser.add_argument('--list-time')
     args = parser.parse_args()
 
-    if args.source.startswith('https://'):
-        with urllib.request.urlopen(args.source, timeout=60) as response:
-            data = json.load(response)
-    else:
-        data = json.loads(Path(args.source).read_text())
+    data = json.loads(read(args.source))
+    roots = root_digests(read(args.roots).decode('ascii', 'replace'))
+    if len(roots) < 50:
+        raise SystemExit(f'{args.roots}: only {len(roots)} roots')
+    for extra in args.extra_root:
+        roots += root_digests(Path(extra).read_text())
+    roots = sorted(set(roots))
     list_time = seconds(args.list_time or data['log_list_timestamp'])
 
     operators = [op for op in data['operators'] if op['name'] not in args.without_operator]
@@ -83,9 +106,11 @@ def main() -> None:
                                           for index, op in enumerate(operators)),
               f'summit_list_time = {list_time}', f'summit_operators = {used_operators}',
               'enabled_logs = ' + ','.join(names)]
+    lines += ['', '# The public roots (SHA-256 of their DER), from ' + args.roots.split('/')[-1] + '.', '[summit_public_roots]']
+    lines += [f'root{index} = {digest}' for index, digest in enumerate(roots)]
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text('\n'.join(header + lines) + '\n')
-    print(f'{args.out}: {len(names)} logs of {used_operators} operators, list of {stamp}')
+    print(f'{args.out}: {len(names)} logs of {used_operators} operators, list of {stamp}, {len(roots)} public roots')
 
 
 if __name__ == '__main__':

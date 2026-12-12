@@ -278,6 +278,14 @@ certificate exceptions and bounce tracking protection.
   The engine cannot take back a certificate it was given, so a removed one is
   refused again from Summit's next start. Forget This Site removes the site's
   certificates too.
+- **Certificate Transparency and revocation** (#408): a certificate from a
+  public root must carry SCTs from known logs as Chrome's policy says
+  (air/OS's check; the list is built in and written to `ct-logs.cnf` in the
+  profile's data folder). One that does not gets the same page, with "it was
+  not publicly logged as browsers require (Certificate Transparency)", and
+  can be continued past like the others. GnuTLS checks a stapled OCSP
+  response itself ("it has been revoked") and refuses a must-staple
+  certificate without one. See link-and-network-privacy.md.
 - **Bounce tracking** (#326; Preferences › Privacy "Forget sites that pages
   only bounce through", on by default): as air/OS's, with the reports made
   by the application (`Protections::navigationDecided`). A main-frame
