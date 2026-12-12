@@ -137,6 +137,10 @@ public:
     // header, #331/#556), or empty: the address field's onion button.
     std::string onionLocation() const { return fUrl == fOnionPage ? fOnionAddress : std::string(); }
     bool highlighted() const { return fHighlighted; }
+    // Its container (Firefox's contextualIdentities, #528): cookies, site
+    // storage, cache and HSTS of its own. 0 for none (always in private and
+    // Tor windows).
+    uint32_t container() const { return fContainer; }
     // Extensions' settings (tabs.update autoDiscardable, Firefox's
     // successorTabId, tabs.setZoomSettings mode).
     bool fAutoDiscardable = true;
@@ -155,6 +159,7 @@ private:
     Window* fWindow;
     uint64_t fId;
     bool fPrivate;
+    uint32_t fContainer = 0;
     WebKitWebView* fView = nullptr;
     std::string fUrl, fTitle, fHoveredLink;
     bool fLoading = false, fCanGoBack = false, fCanGoForward = false;
@@ -377,7 +382,8 @@ public:
     Tab* find(uint64_t id) const;
 
     // A tab showing url (empty: the start page) after `after` (null: at the end).
-    Tab& newTab(const std::string& url = {}, bool select = true, Tab* after = nullptr, uint64_t openerCommand = 0);
+    // container: the new tab's (Tab::container); none in a private window.
+    Tab& newTab(const std::string& url = {}, bool select = true, Tab* after = nullptr, uint64_t openerCommand = 0, uint32_t container = 0);
     void selectAfterRemoval(Tab& fallback);
     void select(Tab&, const std::set<Tab*>& highlighted = {});
     void close(Tab&, bool clearHighlightsOnActiveClose = false);
@@ -579,8 +585,23 @@ public:
     bool quitting() const { return fQuitting; }
 
     WebKitWebContext* context() const { return fContext; }
-    WebKitNetworkSession* session(bool isPrivate, bool tor = false);
-    WebKitNetworkSession* session(const Tab& tab) { return session(tab.fPrivate, tab.isTor()); }
+    WebKitNetworkSession* session(bool isPrivate, bool tor = false, uint32_t container = 0);
+    WebKitNetworkSession* session(const Tab& tab) { return session(tab.fPrivate, tab.isTor(), tab.fContainer); }
+    // The profile's own sessions made so far: the normal one and each
+    // container's (#528). Settings, site choices, clearing and Forget This
+    // Site go to all of them.
+    std::vector<WebKitNetworkSession*> profileSessions() const;
+    // Containers (#528, Firefox's contextualIdentities, as air/OS's): the
+    // list in <data>/containers/containers.json (Firefox's four for a new
+    // profile), each with its data in <data>/containers/<id>.
+    struct Container {
+        uint32_t id = 0;
+        std::string name, color, icon;
+    };
+    const std::vector<Container>& containers() const { return fContainers; }
+    const Container* findContainer(uint32_t id) const;
+    // Firefox's colour code for a container colour ("#37adff" for blue).
+    static std::string containerColorCode(const std::string& color);
     // The session when it was made already (null otherwise).
     WebKitNetworkSession* existingSession(bool isPrivate) const { return isPrivate ? fPrivateSession : fSession; }
     WebKitNetworkSession* existingTorSession() const { return fTorSession; }
@@ -757,7 +778,7 @@ public:
     // WebExtensions (started with the normal session).
     Extensions& extensions() { return *fExtensions; }
     // A page with the normal session that is not a tab's (a popup's, a placeholder).
-    WebKitWebView* makeView(bool isPrivate, bool tor = false);
+    WebKitWebView* makeView(bool isPrivate, bool tor = false, uint32_t container = 0);
     // The tab gets a placeholder page while it has no page (Extensions::syncTabs).
     void ensurePlaceholder(Tab&);
 
@@ -832,6 +853,15 @@ private:
     // private, Tor): "host sha256".
     std::set<std::string> fAllowedCertificates[3];
     static size_t certificateSlot(const Tab& tab) { return tab.isTor() ? 2 : tab.fPrivate ? 1 : 0; }
+    // Those given to each container's session (#528).
+    std::map<uint32_t, std::set<std::string>> fAllowedContainerCertificates;
+    std::set<std::string>& allowedCertificates(const Tab& tab)
+    {
+        return tab.fContainer && !tab.fPrivate ? fAllowedContainerCertificates[tab.fContainer] : fAllowedCertificates[certificateSlot(tab)];
+    }
+    std::vector<Container> fContainers;
+    std::map<uint32_t, WebKitNetworkSession*> fContainerSessions;
+    void loadContainers();
     // Tor windows (#556): the session, its pages' settings, tor's settings
     // given to the engine (port 0 until tor is ready: nothing loads), and
     // their end with the last Tor window.
@@ -885,6 +915,7 @@ private:
     void clearOnQuit();
     void resumeQuitClearing();
     void clearWebsiteData(unsigned types, std::set<std::string> kept, std::vector<std::string> sites, std::function<void()> done);
+    void clearWebsiteDataOf(WebKitNetworkSession*, unsigned types, std::set<std::string> kept, std::vector<std::string> sites, std::function<void()> done);
     bool fQuitCleared = false;
     // Downloads a page starts by itself (#436): the second one without a
     // click or key press in between waits for the user's answer, per site

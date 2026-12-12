@@ -104,6 +104,8 @@ public:
     // allowed in private browsing (before its first page), and the proxy an
     // extension set for private windows. nullptr: it went with its windows.
     void privateSessionCreated(WebKitNetworkSession*);
+    // A container's session (#528): the profile's extensions and proxy.
+    void containerSessionCreated(WebKitNetworkSession*);
     // Whether an extension may run in private windows (the list's switch).
     // The extension list's on/off switch: one Summit turned off as malicious
     // (#447) and turned on again by the person stays on, as on air/OS.

@@ -313,21 +313,49 @@ certificate exceptions and bounce tracking protection.
   `profile-backup-*.json` ones), and its damaged copies are deleted: the
   profile is saved first, then the copies are scrubbed
   (`Browser::saveAndScrub`, as air/OS's `SharedProfile`).
-- **Not on Linux yet: containers and browser profiles** (#106, #157). The
-  profile already keeps the containers (`containers`, `containerProxies`)
-  and `BrowserProfiles` reads `profiles.json`, so most of it is the
-  application's. Profiles: a `--profile id` option that puts `fConfigDir`,
-  `fDataDir` and `fCacheDir` in the profile's folder, `ProfileLock` on it,
-  and a profile menu in each interface that starts `summit --profile id` (one
-  process per profile, as on air/OS). Containers: a `WebKitNetworkSession` per
-  container with its own data and cache folders (and its proxy,
-  `webkit_network_session_set_proxy_settings`). Tabs are made with their
-  container's session, and links, pop-ups and Duplicate Tab keep it, as
-  air/OS's `Containers` does. The menus and the tab's colour line are needed
-  in both interfaces, and clearing data and Forget This Site must cover every
-  session. Extensions' `contextualIdentities` and `cookieStoreId` need the
-  engine: its WPE extension code has no container stores (air/OS's are in
-  the Haiku extension files).
+- **Containers** (#528, as air/OS's and Firefox's; docs/webextensions-containers.md).
+  A container's tabs keep their own data, apart from the profile's and from
+  each other's: cookies, site storage (local storage, IndexedDB, service
+  workers, caches), the HTTP cache and HSTS. A new profile has Firefox's four
+  containers (Personal, Work, Banking, Shopping).
+  - **Opening tabs in one.** GNOME's main menu and KDE's File menu have **New
+    Container Tab ▸**, and a link's menu has **Open Link in New Container
+    Tab ▸**.
+  - **What stays in the container.** Links, pop-ups, Open Link in New Tab,
+    Duplicate Tab and tiled tabs stay in the page's container, and the
+    session restores each tab into its container.
+  - **How a container tab looks.** GNOME marks the tab with a dot of the
+    container's colour and KDE with a line along the tab's bottom. Both
+    show the container's name before the address field.
+  - **Private and Tor windows** have no containers, and their menus don't
+    offer them.
+  - **Shared on purpose, as in Firefox.** Saved passwords, bookmarks,
+    history, Preferences, per-site shields and permissions, certificate
+    exceptions and the extensions are the profile's and serve every
+    container. A container separates sites' data; it doesn't hide one
+    container's browsing from another's history or from extensions. It is
+    not a separate profile (that's `--profile`, below) and not a private
+    window.
+  - **In the code.** `Browser::session(isPrivate, tor, container)` makes a
+    persistent `WebKitNetworkSession` for each container on first use, in
+    `<data>/containers/<id>` (cache in `<cache>/containers/<id>`). The list
+    is `<data>/containers/containers.json`, in air/OS's format.
+    `profileSessions()` (the normal session and each container's) is what
+    settings, the content blocker's and fingerprinting's site table
+    (Protections), hardened mode, cross-site cookie sites, the proxy,
+    Secure DNS, clearing data (Preferences, a time range, clearing on quit,
+    cookies of visited sites #530) and Forget This Site go through.
+    Extensions' `browsingData` without a store clears every container's
+    data, as Firefox's does. The engine attaches a container's session to
+    the extensions
+    (`webkit_summit_extensions_attach_container_session`), so content
+    scripts, webRequest and the action buttons work in its tabs.
+    `SUMMIT_CONTAINERS=0` starts without containers.
+  - **Not yet.** Extensions' `contextualIdentities` and `cookieStoreId`: a
+    container tab reports the profile's store, and extensions can't make or
+    change containers. Those need the engine's container stores, which are
+    only in the Haiku extension code. Linux has no interface to make,
+    rename or remove a container either.
 - **Copy Clean Link** (page menu on GNOME, View menu on KDE, and on links'
   context menu when the link has tracking parameters) copies the address
   without them.
@@ -676,6 +704,11 @@ compared in constant time, 127.0.0.1 unless the network is allowed);
   characters it lacks go as an input method gives them, and scroll deltas are
   in page pixels (the engine scales a touchpad's by 2.5).
 - `page_protections`, `content_blocker`, `downloads`, `extensions`.
+- `containers` (id, name, colour, icon); `open_tab` takes `container` and
+  `tabs` reports each tab's (0 for none, #528).
+- `site_shield`: a shield panel choice for a tab's site (`content-blocker`,
+  `shields`, `fingerprinting`, `javascript`, `https-only`, `hardened`,
+  `forget`), as the panel makes it (`Browser::changeShield`).
 - `processes`, `threads`, `cpu` (a measured interval, the busiest threads),
   `memory` (`smaps_rollup`): Summit and every process under it, with roles
   (browser, web, network, sandbox).

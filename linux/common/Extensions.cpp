@@ -41,6 +41,7 @@ void webkit_summit_extensions_initialize(WebKitNetworkSession*, const char* stor
 guint64 webkit_summit_extensions_page_identifier(WebKitWebView*);
 char* webkit_summit_extensions_request(const char* json);
 void webkit_summit_extensions_attach_private_session(WebKitNetworkSession*);
+void webkit_summit_extensions_attach_container_session(WebKitNetworkSession*, gboolean attach);
 }
 
 namespace summit::desktop {
@@ -2848,9 +2849,20 @@ void Extensions::privateSessionCreated(WebKitNetworkSession* session)
     applyProxyTo(session, fProxyPrivate);
 }
 
+void Extensions::containerSessionCreated(WebKitNetworkSession* session)
+{
+    // A container's pages get the profile's extensions (#528), and its
+    // requests the profile's proxy (the extension's or Preferences').
+    if (fReady)
+        webkit_summit_extensions_attach_container_session(session, TRUE);
+    applyProxyTo(session, fProxyRegular);
+}
+
 void Extensions::reapplyProxy()
 {
-    applyProxyTo(fBrowser.session(false), fProxyRegular);
+    fBrowser.session(false);
+    for (auto* session : fBrowser.profileSessions())
+        applyProxyTo(session, fProxyRegular);
     if (fPrivateSession)
         applyProxyTo(fPrivateSession, fProxyPrivate);
 }
@@ -3040,15 +3052,30 @@ void Extensions::browsingDataCommand(const json& fields, Respond respond)
         respond("B_OK", "null", { });
         return;
     }
-    auto* manager = webkit_network_session_get_website_data_manager(fBrowser.session(false));
-    struct Removal {
+    // From the profile's session and every container's (#528): Firefox's
+    // browsingData without a cookieStoreId clears all of them. The answer
+    // comes once each has finished, with the first error.
+    struct Answer {
         std::weak_ptr<bool> alive;
         Respond respond;
-        WebKitWebsiteDataManager* manager;
+        size_t remaining = 0;
+        std::string error;
+        void finished(bool done, const std::string& message)
+        {
+            if (!done && error.empty())
+                error = message;
+            if (--remaining == 0 && !alive.expired())
+                respond(error.empty() ? "B_OK" : "B_ERROR", "null", error);
+        }
+    };
+    struct Removal {
+        std::shared_ptr<Answer> answer;
         WebKitWebsiteDataTypes types;
         std::vector<std::string> hosts, excluded;
     };
-    auto* removal = new Removal { fAlive, std::move(respond), manager, static_cast<WebKitWebsiteDataTypes>(types), hosts, excluded };
+    fBrowser.session(false);
+    const auto sessions = fBrowser.profileSessions();
+    auto answer = std::make_shared<Answer>(Answer { fAlive, std::move(respond), sessions.size(), { } });
     auto finished = [](GObject* object, GAsyncResult* result, gpointer data) {
         std::unique_ptr<Removal> removal(static_cast<Removal*>(data));
         GError* error = nullptr;
@@ -3056,60 +3083,60 @@ void Extensions::browsingDataCommand(const json& fields, Respond respond)
         bool done = webkit_website_data_manager_clear_finish(WEBKIT_WEBSITE_DATA_MANAGER(object), result, &error);
         std::string message = error && error->message ? error->message : "The data could not be removed.";
         g_clear_error(&error);
-        if (removal->alive.expired())
-            return;
-        removal->respond(done ? "B_OK" : "B_ERROR", "null", done ? std::string() : message);
+        removal->answer->finished(done, message);
     };
-    if (!filtered) {
-        // Since a time: WebKit removes what changed in that span.
-        GTimeSpan span = since > 0 ? static_cast<GTimeSpan>(std::max(0.0, now - since) * 1000) : 0;
-        webkit_website_data_manager_clear(manager, removal->types, span, nullptr, finished, removal);
-        return;
-    }
-    // Only (or all but) these sites: WebKit names website data by domain.
-    webkit_website_data_manager_fetch(manager, removal->types, nullptr, [](GObject* object, GAsyncResult* result, gpointer data) {
-        auto* removal = static_cast<Removal*>(data);
-        auto* manager = WEBKIT_WEBSITE_DATA_MANAGER(object);
-        GList* records = webkit_website_data_manager_fetch_finish(manager, result, nullptr);
-        auto matches = [](const std::string& domain, const std::vector<std::string>& list) {
-            for (auto entry : list) {
-                if (auto scheme = entry.find("://"); scheme != std::string::npos)
-                    entry = entry.substr(scheme + 3);
-                if (auto slash = entry.find_first_of("/:"); slash != std::string::npos)
-                    entry = entry.substr(0, slash);
-                if (entry == domain || (entry.size() > domain.size() && entry.ends_with("." + domain))
-                    || (domain.size() > entry.size() && domain.ends_with("." + entry)))
-                    return true;
+    for (auto* session : sessions) {
+        auto* manager = webkit_network_session_get_website_data_manager(session);
+        auto* removal = new Removal { answer, static_cast<WebKitWebsiteDataTypes>(types), hosts, excluded };
+        if (!filtered) {
+            // Since a time: WebKit removes what changed in that span.
+            GTimeSpan span = since > 0 ? static_cast<GTimeSpan>(std::max(0.0, now - since) * 1000) : 0;
+            webkit_website_data_manager_clear(manager, removal->types, span, nullptr, finished, removal);
+            continue;
+        }
+        // Only (or all but) these sites: WebKit names website data by domain.
+        webkit_website_data_manager_fetch(manager, removal->types, nullptr, [](GObject* object, GAsyncResult* result, gpointer data) {
+            auto* removal = static_cast<Removal*>(data);
+            auto* manager = WEBKIT_WEBSITE_DATA_MANAGER(object);
+            GList* records = webkit_website_data_manager_fetch_finish(manager, result, nullptr);
+            auto matches = [](const std::string& domain, const std::vector<std::string>& list) {
+                for (auto entry : list) {
+                    if (auto scheme = entry.find("://"); scheme != std::string::npos)
+                        entry = entry.substr(scheme + 3);
+                    if (auto slash = entry.find_first_of("/:"); slash != std::string::npos)
+                        entry = entry.substr(0, slash);
+                    if (entry == domain || (entry.size() > domain.size() && entry.ends_with("." + domain))
+                        || (domain.size() > entry.size() && domain.ends_with("." + entry)))
+                        return true;
+                }
+                return false;
+            };
+            GList* chosen = nullptr;
+            for (GList* item = records; item; item = item->next) {
+                auto* record = static_cast<WebKitWebsiteData*>(item->data);
+                std::string domain = webkit_website_data_get_name(record) ? webkit_website_data_get_name(record) : "";
+                bool take = !removal->hosts.empty() ? matches(domain, removal->hosts) : !matches(domain, removal->excluded);
+                if (take)
+                    chosen = g_list_prepend(chosen, record);
             }
-            return false;
-        };
-        GList* chosen = nullptr;
-        for (GList* item = records; item; item = item->next) {
-            auto* record = static_cast<WebKitWebsiteData*>(item->data);
-            std::string domain = webkit_website_data_get_name(record) ? webkit_website_data_get_name(record) : "";
-            bool take = !removal->hosts.empty() ? matches(domain, removal->hosts) : !matches(domain, removal->excluded);
-            if (take)
-                chosen = g_list_prepend(chosen, record);
-        }
-        auto removed = [](GObject* object, GAsyncResult* result, gpointer data) {
-            std::unique_ptr<Removal> removal(static_cast<Removal*>(data));
-            GError* error = nullptr;
-            bool done = webkit_website_data_manager_remove_finish(WEBKIT_WEBSITE_DATA_MANAGER(object), result, &error);
-            std::string message = error && error->message ? error->message : "The data could not be removed.";
-            g_clear_error(&error);
-            if (!removal->alive.expired())
-                removal->respond(done ? "B_OK" : "B_ERROR", "null", done ? std::string() : message);
-        };
-        if (chosen)
-            webkit_website_data_manager_remove(manager, removal->types, chosen, nullptr, removed, removal);
-        else {
-            std::unique_ptr<Removal> owned(removal);
-            if (!owned->alive.expired())
-                owned->respond("B_OK", "null", { });
-        }
-        g_list_free(chosen);
-        g_list_free_full(records, reinterpret_cast<GDestroyNotify>(webkit_website_data_unref));
-    }, removal);
+            auto removed = [](GObject* object, GAsyncResult* result, gpointer data) {
+                std::unique_ptr<Removal> removal(static_cast<Removal*>(data));
+                GError* error = nullptr;
+                bool done = webkit_website_data_manager_remove_finish(WEBKIT_WEBSITE_DATA_MANAGER(object), result, &error);
+                std::string message = error && error->message ? error->message : "The data could not be removed.";
+                g_clear_error(&error);
+                removal->answer->finished(done, message);
+            };
+            if (chosen)
+                webkit_website_data_manager_remove(manager, removal->types, chosen, nullptr, removed, removal);
+            else {
+                std::unique_ptr<Removal> owned(removal);
+                owned->answer->finished(true, { });
+            }
+            g_list_free(chosen);
+            g_list_free_full(records, reinterpret_cast<GDestroyNotify>(webkit_website_data_unref));
+        }, removal);
+    }
 }
 
 // ---------------------------------------------------------------- chrome.management
@@ -3338,7 +3365,9 @@ void Extensions::applyProxy(const json& fields)
 {
     fProxyRegular = Text(fields, "regular");
     fProxyPrivate = Text(fields, "private");
-    applyProxyTo(fBrowser.session(false), fProxyRegular);
+    fBrowser.session(false);
+    for (auto* session : fBrowser.profileSessions())
+        applyProxyTo(session, fProxyRegular);
     if (fPrivateSession)
         applyProxyTo(fPrivateSession, fProxyPrivate);
     if (!fProxyRegular.empty())

@@ -282,9 +282,12 @@ Tab* Window::find(uint64_t id) const
     return nullptr;
 }
 
-Tab& Window::newTab(const std::string& url, bool select, Tab* after, uint64_t openerCommand)
+Tab& Window::newTab(const std::string& url, bool select, Tab* after, uint64_t openerCommand, uint32_t container)
 {
     auto tab = std::unique_ptr<Tab>(new Tab(*this, fBrowser->fNextTabId++, fPrivate));
+    // Private and Tor windows have no containers (#528), nor do containers
+    // that are gone.
+    tab->fContainer = !fPrivate && fBrowser->findContainer(container) ? container : 0;
     tab->fUrl = url.empty() ? (fTor ? Browser::kTorPageURL : fBrowser->homeUrl()) : url;
     tab->fOpenerCommand = openerCommand;
     size_t index = fTabs.size();
@@ -688,7 +691,7 @@ std::string Window::openTiled(Tab& source, const std::string& url, bool follower
 {
     if (const auto* tiling = tilingOf(source); tiling && tiling->Count() >= summit::kMaxTiles)
         return "A tiling has at most four tabs.";
-    Tab& tab = newTab(url, false, &source);
+    Tab& tab = newTab(url, false, &source, 0, source.fContainer);
     auto error = tile(tab, source, summit::TileSide::Right);
     if (error.empty() && follower) {
         setFollower(source, true);
@@ -1092,6 +1095,7 @@ std::string Browser::open(WPEDisplay* display)
     } else
         webkit_web_context_set_spell_checking_languages(fContext, preferred.data());
 
+    loadContainers();
     fDownloads = std::make_unique<Downloads>(*this);
     fDownloads->load(fDataDir / "downloads.json");
     // Extensions start with the normal session, before its first page.
@@ -1122,11 +1126,14 @@ Browser::~Browser()
     g_clear_object(&fSettings);
     g_clear_object(&fScriptsOffSettings);
     g_clear_object(&fPrivateSession);
+    for (auto& [id, session] : fContainerSessions)
+        g_clear_object(&session);
+    fContainerSessions.clear();
     g_clear_object(&fSession);
     g_clear_object(&fContext);
 }
 
-WebKitNetworkSession* Browser::session(bool isPrivate, bool tor)
+WebKitNetworkSession* Browser::session(bool isPrivate, bool tor, uint32_t container)
 {
     auto watchDownloads = [this](WebKitNetworkSession* session) {
         g_signal_connect(session, "download-started", G_CALLBACK((+[](WebKitNetworkSession* session, WebKitDownload* download, Browser* browser) {
@@ -1217,6 +1224,28 @@ WebKitNetworkSession* Browser::session(bool isPrivate, bool tor)
         }
         return fPrivateSession;
     }
+    if (container) {
+        if (auto found = fContainerSessions.find(container); found != fContainerSessions.end())
+            return found->second;
+        if (!findContainer(container))
+            return session(false);
+        // A container's own cookies, site storage, cache and HSTS (#528), apart
+        // from the profile's and the other containers', as Firefox's. Made
+        // after the profile's session, with which extensions start.
+        session(false);
+        const auto data = fDataDir / "containers" / std::to_string(container);
+        const auto cache = fCacheDir / "containers" / std::to_string(container);
+        auto* made = webkit_network_session_new((data / "website-data").c_str(), cache.c_str());
+        webkit_website_data_manager_set_favicons_enabled(webkit_network_session_get_website_data_manager(made), TRUE);
+        webkit_cookie_manager_set_persistent_storage(webkit_network_session_get_cookie_manager(made),
+            (data / "cookies.sqlite").c_str(), WEBKIT_COOKIE_PERSISTENT_STORAGE_SQLITE);
+        fContainerSessions[container] = made;
+        applyCommon(made);
+        applyCrossSiteCookies();
+        if (fExtensions)
+            fExtensions->containerSessionCreated(made);
+        return made;
+    }
     if (!fSession) {
         auto data = fDataDir / "website-data";
         auto cache = fCacheDir / "website-data";
@@ -1230,6 +1259,84 @@ WebKitNetworkSession* Browser::session(bool isPrivate, bool tor)
         applyCrossSiteCookies();
     }
     return fSession;
+}
+
+std::vector<WebKitNetworkSession*> Browser::profileSessions() const
+{
+    std::vector<WebKitNetworkSession*> sessions;
+    if (fSession)
+        sessions.push_back(fSession);
+    for (const auto& [id, session] : fContainerSessions)
+        sessions.push_back(session);
+    return sessions;
+}
+
+const Browser::Container* Browser::findContainer(uint32_t id) const
+{
+    if (!id)
+        return nullptr;
+    auto found = std::find_if(fContainers.begin(), fContainers.end(), [id](const Container& each) { return each.id == id; });
+    return found != fContainers.end() ? &*found : nullptr;
+}
+
+std::string Browser::containerColorCode(const std::string& color)
+{
+    // Firefox's palette (contextualIdentities.getSupportedColors), as air/OS's.
+    static const std::map<std::string, std::string> codes {
+        { "blue", "#37adff" }, { "turquoise", "#00c79a" }, { "green", "#51cd00" }, { "yellow", "#ffcb00" },
+        { "orange", "#ff9f00" }, { "red", "#ff613d" }, { "pink", "#ff4bda" }, { "purple", "#af51f5" },
+        { "toolbar", "#7c7c7d" } };
+    auto found = codes.find(color);
+    return found != codes.end() ? found->second : "#37adff";
+}
+
+void Browser::loadContainers()
+{
+    // air/OS's list format (ContextualIdentitiesHaiku): {"next", "identities":
+    // [{"id", "name", "color", "icon"}]}. A new profile gets Firefox's four.
+    // SUMMIT_CONTAINERS=0 starts without containers.
+    fContainers.clear();
+    if (const char* off = g_getenv("SUMMIT_CONTAINERS"); off && !strcmp(off, "0"))
+        return;
+    const auto directory = fDataDir / "containers";
+    const auto path = directory / "containers.json";
+    std::string text;
+    if (std::ifstream in(path, std::ios::binary); in)
+        text.assign(std::istreambuf_iterator<char>(in), { });
+    auto list = nlohmann::json::parse(text, nullptr, false);
+    if (list.is_object() && list.contains("identities") && list["identities"].is_array()) {
+        for (const auto& entry : list["identities"]) {
+            if (!entry.is_object() || !entry.contains("id") || !entry["id"].is_number_unsigned())
+                continue;
+            Container container;
+            container.id = entry["id"].get<uint32_t>();
+            container.name = entry.value("name", std::string());
+            container.color = entry.value("color", std::string("blue"));
+            container.icon = entry.value("icon", std::string("circle"));
+            if (container.id && !container.name.empty() && !findContainer(container.id) && fContainers.size() < 1000)
+                fContainers.push_back(std::move(container));
+        }
+        return;
+    }
+    if (!text.empty()) {
+        std::error_code ignored;
+        std::filesystem::rename(path, path.string() + ".bad", ignored);
+    }
+    fContainers = { { 1, "Personal", "blue", "fingerprint" }, { 2, "Work", "orange", "briefcase" },
+        { 3, "Banking", "green", "dollar" }, { 4, "Shopping", "pink", "cart" } };
+    nlohmann::json identities = nlohmann::json::array();
+    for (const auto& container : fContainers)
+        identities.push_back({ { "id", container.id }, { "name", container.name }, { "color", container.color }, { "icon", container.icon } });
+    std::error_code ignored;
+    std::filesystem::create_directories(directory, ignored);
+    const auto temporary = directory / "containers.json.new";
+    {
+        std::ofstream out(temporary, std::ios::trunc);
+        out << nlohmann::json { { "next", 5 }, { "identities", identities } }.dump();
+        if (!out.good())
+            return;
+    }
+    std::filesystem::rename(temporary, path, ignored);
 }
 
 std::string Browser::downloadDirectory() const
@@ -1545,6 +1652,7 @@ void Browser::saveSession()
             page.url = tab->restorableURL();
             page.title = tab->title();
             session.tabs.push_back(page);
+            session.containers.push_back(tab->fContainer);
             if (tab.get() == window->selected())
                 session.selected = session.tabs.size() - 1;
             if (tab->fPinned)
@@ -1982,11 +2090,11 @@ WebKitWebsitePolicies* Browser::websitePolicies(bool tor)
         nullptr);
 }
 
-WebKitWebView* Browser::makeView(bool isPrivate, bool tor)
+WebKitWebView* Browser::makeView(bool isPrivate, bool tor, uint32_t container)
 {
     WebKitWebsitePolicies* policies = websitePolicies(tor);
     auto* view = WEBKIT_WEB_VIEW(g_object_new(WEBKIT_TYPE_WEB_VIEW, "display", fDisplay, "web-context", fContext,
-        "network-session", session(isPrivate, tor), "settings", tor ? torPageSettings() : settings(), "website-policies", policies, nullptr));
+        "network-session", session(isPrivate, tor, container), "settings", tor ? torPageSettings() : settings(), "website-policies", policies, nullptr));
     g_object_unref(policies);
     if (tor)
         enforceTorPageSettings();
@@ -2006,7 +2114,7 @@ void Browser::ensurePlaceholder(Tab& tab)
         return;
     if (fExtensions)
         fExtensions->preparePage(std::string());
-    tab.fPlaceholder = makeView(tab.fPrivate);
+    tab.fPlaceholder = makeView(tab.fPrivate, false, tab.fContainer);
 }
 
 // ---------------------------------------------------------------- pages
@@ -2050,19 +2158,18 @@ WebKitSettings* Browser::settings(bool scriptsOff)
 void Browser::applySettings()
 {
     settings();
-    for (auto* session : { fSession, fPrivateSession }) {
-        if (!session)
-            continue;
+    auto sessions = profileSessions();
+    if (fPrivateSession)
+        sessions.push_back(fPrivateSession);
+    for (auto* session : sessions) {
         webkit_network_session_set_itp_enabled(session, fProfile.preventCrossSiteTracking);
         webkit_cookie_manager_set_accept_policy(webkit_network_session_get_cookie_manager(session),
             fProfile.preventCrossSiteTracking ? WEBKIT_COOKIE_POLICY_ACCEPT_NO_THIRD_PARTY : WEBKIT_COOKIE_POLICY_ACCEPT_ALWAYS);
     }
     webkit_web_context_set_spell_checking_enabled(fContext, fProfile.spellChecking);
     applyHardened();
-    for (auto* session : { fSession, fPrivateSession }) {
-        if (session)
-            applyNetworkSettings(session);
-    }
+    for (auto* session : sessions)
+        applyNetworkSettings(session);
     if (fProtections)
         fProtections->apply();
     if (fExtensions)
@@ -2093,9 +2200,9 @@ void Browser::applyCrossSiteCookies()
     // The shield's "Cross-site cookies: Allow" (#483, air/OS's
     // "cross-site-cookies" policy): under "Prevent cross-site tracking", the
     // third parties these sites' pages embed keep their cookies. Shields down
-    // allow them too (ShieldSitePolicies). The normal session's only: private
-    // windows do not take the normal windows' turned-down protections (as
-    // air/OS, #463).
+    // allow them too (ShieldSitePolicies). The profile's sessions only (the
+    // containers' too, #528): private windows do not take the normal
+    // windows' turned-down protections (as air/OS, #463).
     if (!fSession)
         return;
     std::vector<std::string> sites;
@@ -2109,7 +2216,8 @@ void Browser::applyCrossSiteCookies()
     for (const auto& site : sites)
         list.push_back(site.c_str());
     list.push_back(nullptr);
-    webkit_summit_network_session_set_cross_site_cookie_sites(fSession, list.data());
+    for (auto* session : profileSessions())
+        webkit_summit_network_session_set_cross_site_cookie_sites(session, list.data());
 }
 
 std::vector<std::string> Browser::systemNameServers()
@@ -2149,10 +2257,11 @@ void Browser::applyNetworkSettings(WebKitNetworkSession* session)
     if (!fWatchingNetwork) {
         fWatchingNetwork = true;
         g_signal_connect(g_network_monitor_get_default(), "network-changed", G_CALLBACK(+[](GNetworkMonitor*, gboolean, Browser* browser) {
-            for (auto* session : { browser->fSession, browser->fPrivateSession }) {
-                if (session)
-                    browser->applyNetworkSettings(session);
-            }
+            auto sessions = browser->profileSessions();
+            if (browser->fPrivateSession)
+                sessions.push_back(browser->fPrivateSession);
+            for (auto* session : sessions)
+                browser->applyNetworkSettings(session);
         }), this);
     }
 }
@@ -2191,9 +2300,12 @@ std::string Browser::ctLogListFile()
 
 void Browser::applyHardened()
 {
-    for (auto* session : { fSession, fPrivateSession, fTorSession }) {
-        if (!session)
-            continue;
+    auto sessions = profileSessions();
+    for (auto* session : { fPrivateSession, fTorSession }) {
+        if (session)
+            sessions.push_back(session);
+    }
+    for (auto* session : sessions) {
         for (const auto& site : fHardenedSites) {
             auto found = fProfile.siteShields.find(site);
             const bool kept = found != fProfile.siteShields.end()
@@ -2203,10 +2315,8 @@ void Browser::applyHardened()
         }
     }
     fHardenedSites.clear();
-    for (auto* session : { fSession, fPrivateSession, fTorSession }) {
-        if (session)
-            giveHardened(session, session == fTorSession);
-    }
+    for (auto* session : sessions)
+        giveHardened(session, session == fTorSession);
 }
 
 bool Browser::siteHardened(const std::string& url) const
@@ -2279,7 +2389,7 @@ void Browser::createPage(Tab& tab, WebKitWebView* related)
                 webkit_web_view_try_close(tab.fPlaceholder);
                 g_clear_object(&tab.fPlaceholder);
             }
-            view = makeView(tab.fPrivate, tab.isTor());
+            view = makeView(tab.fPrivate, tab.isTor(), tab.fContainer);
         }
     }
     tab.fView = view;
@@ -3056,6 +3166,13 @@ void Browser::safetyLink(Tab& tab, const std::string& link)
                 fAllowedCertificates[isPrivate].insert(host + " " + sha256);
             }
         }
+        // The containers' sessions too: an exception is the profile's (#528).
+        if (!tab.fPrivate) {
+            for (auto& [id, session] : fContainerSessions) {
+                webkit_network_session_allow_tls_certificate_for_host(session, certificate.get(), host.c_str());
+                fAllowedContainerCertificates[id].insert(host + " " + sha256);
+            }
+        }
         g_message("Summit: certificate accepted for %s", host.c_str());
         tab.fBrowserNavigation = url;
         webkit_web_view_load_uri(tab.fView, url.c_str());
@@ -3086,7 +3203,7 @@ void Browser::certificateFailed(Tab& tab, const char* uri, GTlsCertificate* cert
     // A certificate trusted already (in an earlier run, or in a normal
     // window for a private one): the engine gets it and the page loads
     // again. Once only: given and still failing, the warning shows.
-    auto& allowed = fAllowedCertificates[certificateSlot(tab)];
+    auto& allowed = allowedCertificates(tab);
     const bool trusted = std::any_of(saved.begin(), saved.end(), [&](const auto& entry) { return entry.host == host && entry.sha256 == sha256; });
     if (trusted && !sha256.empty() && !allowed.contains(host + " " + sha256) && tab.fView) {
         webkit_network_session_allow_tls_certificate_for_host(session(tab), certificate, host.c_str());
@@ -3439,6 +3556,9 @@ void Browser::configurePage(Tab& tab)
         Window& window = tab->window();
         auto owned = std::unique_ptr<Tab>(new Tab(window, browser.fNextTabId++, tab->fPrivate));
         owned->fOpenerId = tab->fId;
+        // A pop-up stays in its opener's container (#528): the related view
+        // shares its session.
+        owned->fContainer = tab->fContainer;
         owned->fUrl.clear();
         size_t index = window.indexOf(*tab).value_or(window.tabs().size() - 1) + 1;
         Tab& created = browser.insertTab(window, std::move(owned), index, false);
@@ -3528,7 +3648,7 @@ void Browser::configurePage(Tab& tab)
                 return TRUE;
             }
             if (webkit_navigation_action_is_user_gesture(action) && uri && (background || button == 1)) {
-                Tab& created = tab->window().newTab(uri, !background, tab);
+                Tab& created = tab->window().newTab(uri, !background, tab, 0, tab->fContainer);
                 created.fOpenerId = tab->fId;
                 webkit_policy_decision_ignore(decision);
                 return TRUE;
@@ -3666,7 +3786,7 @@ void Browser::configurePage(Tab& tab)
             if (webkit_navigation_action_get_navigation_type(action) == WEBKIT_NAVIGATION_TYPE_LINK_CLICKED
                 && (button == 2 || (button == 1 && (modifiers & WPE_MODIFIER_KEYBOARD_CONTROL)))) {
                 const char* uri = webkit_uri_request_get_uri(webkit_navigation_action_get_request(action));
-                Tab& created = tab->window().newTab(uri, false, tab);
+                Tab& created = tab->window().newTab(uri, false, tab, 0, tab->fContainer);
                 created.fOpenerId = tab->fId;
                 webkit_policy_decision_ignore(decision);
                 return TRUE;
@@ -3729,9 +3849,11 @@ void Browser::clearBrowsingData(int64_t since, const ClearChoices& choices, std:
         ++pending->count;
         clearWebsiteData(WEBKIT_WEBSITE_DATA_COOKIES, { }, std::move(visitedSites), [pending] { pending->finished(); });
     }
-    if (types) {
+    // The profile's session and every container's (#528, as Firefox).
+    session(false);
+    for (auto* each : types ? profileSessions() : std::vector<WebKitNetworkSession*>()) {
         ++pending->count;
-        auto* manager = webkit_network_session_get_website_data_manager(session(false));
+        auto* manager = webkit_network_session_get_website_data_manager(each);
         // WebKit removes what changed in the span up to now.
         const int64_t now = NowSeconds();
         GTimeSpan span = since > 0 && since < now ? static_cast<GTimeSpan>(now - since) * G_TIME_SPAN_SECOND : 0;
@@ -3820,7 +3942,23 @@ void Browser::changeShield(Tab& tab, const std::string& permission, int32_t stat
 
 void Browser::clearWebsiteData(unsigned types, std::set<std::string> kept, std::vector<std::string> sites, std::function<void()> done)
 {
-    auto* manager = webkit_network_session_get_website_data_manager(session(false));
+    // The profile's session and every container's (#528: Forget This Site,
+    // cookies of visited sites, clearing on quit), done once all are.
+    session(false);
+    const auto sessions = profileSessions();
+    auto remaining = std::make_shared<size_t>(sessions.size());
+    auto shared = std::make_shared<std::function<void()>>(std::move(done));
+    for (auto* each : sessions) {
+        clearWebsiteDataOf(each, types, kept, sites, [remaining, shared] {
+            if (--*remaining == 0 && *shared)
+                (*shared)();
+        });
+    }
+}
+
+void Browser::clearWebsiteDataOf(WebKitNetworkSession* session, unsigned types, std::set<std::string> kept, std::vector<std::string> sites, std::function<void()> done)
+{
+    auto* manager = webkit_network_session_get_website_data_manager(session);
     auto* callback = new std::function<void()>(std::move(done));
     auto finished = [](GObject* object, GAsyncResult* result, gpointer data) {
         std::unique_ptr<std::function<void()>> done(static_cast<std::function<void()>*>(data));

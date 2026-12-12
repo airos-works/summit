@@ -74,6 +74,9 @@ public:
     // the strip's own move ends and this starts the drag. shown: the tab
     // selected before the press (which selected index).
     std::function<void(int index, int shown)> dragOut;
+    // A tab's container colour (#528), invalid for none: a line of it along
+    // the tab's bottom, as Firefox marks a container's tabs.
+    std::function<QColor(int index)> containerColor;
     void setFrameImage(const std::string& bytes)
     {
         m_frame = QPixmap();
@@ -89,6 +92,16 @@ protected:
             painter.drawPixmap(width() - m_frame.width(), 0, m_frame);
         }
         QTabBar::paintEvent(event);
+        if (containerColor) {
+            QPainter painter(this);
+            for (int i = 0; i < count(); ++i) {
+                const QColor color = containerColor(i);
+                if (color.isValid()) {
+                    const QRect tab = tabRect(i);
+                    painter.fillRect(QRect(tab.left() + 4, tab.bottom() - 2, tab.width() - 8, 3), color);
+                }
+            }
+        }
     }
     void mousePressEvent(QMouseEvent* event) override
     {
@@ -276,6 +289,12 @@ BrowserWindow::BrowserWindow(bool isPrivate, bool tor)
     connect(m_passwords, &QAction::triggered, this, [this] { showPasswordMenu(); });
 
     buildActions();
+    // The selected tab's container (#528), before the address as Firefox
+    // shows it in the address bar.
+    m_containerChip = new QLabel(m_toolbar);
+    m_containerChip->setVisible(false);
+    m_containerChipAction = m_toolbar->addWidget(m_containerChip);
+    m_containerChipAction->setVisible(false);
     m_addressAction = m_toolbar->addWidget(m_address);
     // The extensions' actions, left of the bookmark star.
     auto actionBar = [](QWidget* parent) {
@@ -523,6 +542,11 @@ BrowserWindow::BrowserWindow(bool isPrivate, bool tor)
     m_tileDrop->setVisible(false);
     m_stack->setAcceptDrops(true);
     m_stack->installEventFilter(this);
+    m_tabBar->containerColor = [this](int index) {
+        Tab* tab = tabAt(index);
+        const auto* container = tab ? browser().findContainer(tab->container()) : nullptr;
+        return container ? QColor(qt(Browser::containerColorCode(container->color))) : QColor();
+    };
     m_tabBar->dragOut = [this](int index, int shown) {
         Tab* tab = tabAt(index);
         if (!tab)
@@ -624,7 +648,7 @@ BrowserWindow::BrowserWindow(bool isPrivate, bool tor)
         });
         menu.addAction(QStringLiteral("Duplicate Tab"), this, [this, id] {
             if (auto* tab = m_model->find(id); tab && !tab->url().empty())
-                m_model->newTab(tab->url(), true, tab);
+                m_model->newTab(tab->url(), true, tab, 0, tab->container());
         });
         menu.addAction(tab->pinned() ? QStringLiteral("Unpin Tab") : QStringLiteral("Pin Tab"), this, [this, id] {
             if (auto* tab = m_model->find(id))
@@ -823,6 +847,14 @@ void BrowserWindow::buildMenus()
     };
     auto* file = menuBar()->addMenu(QStringLiteral("&File"));
     m_newTabAction = add(file, QStringLiteral("New &Tab"), { QKeySequence(Qt::CTRL | Qt::Key_T) }, [this] { m_model->newTab(); }, "tab-new");
+    // Containers (#528): none in private and Tor windows.
+    if (!m_model->isPrivate() && !browser().containers().empty()) {
+        auto* containers = file->addMenu(QStringLiteral("New &Container Tab"));
+        for (const auto& container : browser().containers()) {
+            const uint32_t id = container.id;
+            containers->addAction(qt(container.name), this, [this, id] { m_model->newTab({}, true, nullptr, 0, id); });
+        }
+    }
     add(file, QStringLiteral("&New Window"), { QKeySequence(Qt::CTRL | Qt::Key_N) }, [] {
         auto* window = new BrowserWindow(false);
         window->window().newTab();
@@ -1601,6 +1633,18 @@ void BrowserWindow::updateCapture()
 void BrowserWindow::updateToolbar()
 {
     Tab* tab = selectedTab();
+    // The container's name before the address (#528).
+    if (m_containerChip) {
+        const auto* container = tab ? browser().findContainer(tab->container()) : nullptr;
+        m_containerChipAction->setVisible(container != nullptr);
+        m_containerChip->setVisible(container != nullptr);
+        if (container) {
+            const QString code = qt(Browser::containerColorCode(container->color));
+            m_containerChip->setText(qt(container->name));
+            m_containerChip->setStyleSheet(QStringLiteral("QLabel { color: %1; font-weight: bold; padding: 2px 8px; border-bottom: 2px solid %1; }").arg(code));
+            m_containerChip->setToolTip(qt("This tab is in the " + container->name + " container: its cookies and site data are its own"));
+        }
+    }
     m_back->setEnabled(tab && tab->canGoBack());
     m_forward->setEnabled(tab && tab->canGoForward());
     if (m_addReadingList)
@@ -1715,7 +1759,8 @@ void BrowserWindow::updateTab(Tab& tab)
     else if (tab.muted())
         title = QStringLiteral("🔇 ") + title;
     m_tabBar->setTabText(index, title);
-    m_tabBar->setTabToolTip(index, qt(tab.displayTitle()));
+    const auto* container = browser().findContainer(tab.container());
+    m_tabBar->setTabToolTip(index, container ? qt(tab.displayTitle() + " — " + container->name) : qt(tab.displayTitle()));
     QIcon icon = tab.loading() ? QIcon::fromTheme(QStringLiteral("view-refresh")) : iconFor(tab.icon());
     m_tabBar->setTabIcon(index, icon);
     // A pinned tab: its icon only, and no close button.
@@ -2407,9 +2452,23 @@ bool BrowserWindow::showContextMenu(ContextMenuInfo& info)
     WebKitWebView* view = info.tab->view();
     auto addUrlActions = [&](const std::string& url, const QString& open, const QString& save, const QString& copy) {
         QString address = qt(url);
-        menu->addAction(open, this, [this, address] { m_model->newTab(address.toStdString(), false, selectedTab()); });
+        menu->addAction(open, this, [this, address] {
+            // In the page's container (#528).
+            Tab* source = selectedTab();
+            m_model->newTab(address.toStdString(), false, source, 0, source ? source->container() : 0);
+        });
         if (open.contains(QLatin1String("Link")))
         {
+            // Containers (#528): not offered in private and Tor windows, which have none.
+            if (!m_model->isPrivate() && !browser().containers().empty()) {
+                auto* containers = menu->addMenu(QStringLiteral("Open Link in New Container Tab"));
+                for (const auto& container : browser().containers()) {
+                    const uint32_t id = container.id;
+                    containers->addAction(qt(container.name), this, [this, address, id] {
+                        m_model->newTab(address.toStdString(), false, selectedTab(), 0, id);
+                    });
+                }
+            }
             menu->addAction(QStringLiteral("Open Link in New Window"), this, [this, address] { openInNewWindow(address); });
             if (!m_model->isTor() && (address.startsWith(QLatin1String("http://")) || address.startsWith(QLatin1String("https://"))))
                 menu->addAction(QStringLiteral("Open Link in New Tor Window"), this, [address] { browser().openInTorWindow(address.toStdString()); });

@@ -192,6 +192,8 @@ private:
     QListWidget* m_suggestions = nullptr;
     QLabel* m_status = nullptr;
     QLabel* m_tileDrop = nullptr; // "Drop to tile", over the page
+    QLabel* m_containerChip = nullptr; // the selected tab's container (#528)
+    QAction* m_containerChipAction = nullptr;
     QWidget* m_findBar = nullptr;
     QLineEdit* m_findEntry = nullptr;
     QLabel* m_findCount = nullptr;

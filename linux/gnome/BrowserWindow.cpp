@@ -12,12 +12,15 @@
 #include "core/Zoom.h"
 
 #include <algorithm>
+#include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <ctime>
 #include <memory>
 #include <optional>
 #include <string>
 #include <utility>
+#include <vector>
 
 using summit::desktop::Browser;
 using summit::desktop::Capture;
@@ -42,6 +45,32 @@ GdkTexture* IconTexture(const summit::desktop::Icon& icon)
         return nullptr;
     GBytes* bytes = g_bytes_new(icon.pixels.data(), icon.pixels.size());
     GdkTexture* texture = gdk_memory_texture_new(icon.width, icon.height, GDK_MEMORY_B8G8R8A8_PREMULTIPLIED, bytes, icon.stride);
+    g_bytes_unref(bytes);
+    return texture;
+}
+
+// A container's mark (#528): a dot of its colour ("#rrggbb"), the tab's
+// indicator, as Firefox marks a container's tabs with its colour.
+GdkTexture* ContainerDot(const std::string& code)
+{
+    constexpr int size = 32;
+    unsigned value = code.size() == 7 ? static_cast<unsigned>(std::strtoul(code.c_str() + 1, nullptr, 16)) : 0x37adff;
+    const uint8_t red = value >> 16, green = (value >> 8) & 0xff, blue = value & 0xff;
+    std::vector<uint8_t> pixels(size * size * 4);
+    for (int y = 0; y < size; ++y) {
+        for (int x = 0; x < size; ++x) {
+            // Coverage of a circle of radius 9 around the middle, smoothed over a pixel.
+            const double dx = x + 0.5 - size / 2.0, dy = y + 0.5 - size / 2.0;
+            const double alpha = std::clamp(9.5 - std::sqrt(dx * dx + dy * dy), 0.0, 1.0);
+            uint8_t* pixel = &pixels[(y * size + x) * 4];
+            pixel[0] = static_cast<uint8_t>(red * alpha);
+            pixel[1] = static_cast<uint8_t>(green * alpha);
+            pixel[2] = static_cast<uint8_t>(blue * alpha);
+            pixel[3] = static_cast<uint8_t>(255 * alpha);
+        }
+    }
+    GBytes* bytes = g_bytes_new(pixels.data(), pixels.size());
+    GdkTexture* texture = gdk_memory_texture_new(size, size, GDK_MEMORY_R8G8B8A8_PREMULTIPLIED, bytes, size * 4);
     g_bytes_unref(bytes);
     return texture;
 }
@@ -291,15 +320,48 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     gtk_widget_set_hexpand(fAddress, TRUE);
     gtk_entry_set_placeholder_text(GTK_ENTRY(fAddress), "Search or enter address");
     gtk_entry_set_input_purpose(GTK_ENTRY(fAddress), GTK_INPUT_PURPOSE_URL);
+    // The selected tab's container (#528), before the address as Firefox
+    // shows it in the address bar.
+    fContainerChip = gtk_label_new(nullptr);
+    gtk_widget_add_css_class(fContainerChip, "summit-container");
+    gtk_widget_set_valign(fContainerChip, GTK_ALIGN_CENTER);
+    gtk_widget_set_visible(fContainerChip, FALSE);
+    {
+        static bool styled = false;
+        if (!styled) {
+            styled = true;
+            std::string css = ".summit-container { font-weight: bold; padding: 2px 8px; border-radius: 6px; }";
+            for (const char* color : { "blue", "turquoise", "green", "yellow", "orange", "red", "pink", "purple", "toolbar" }) {
+                const auto code = Browser::containerColorCode(color);
+                css += std::string(" .summit-container-") + color + " { color: " + code + "; box-shadow: inset 0 -2px " + code + "; }";
+            }
+            auto* provider = gtk_css_provider_new();
+            gtk_css_provider_load_from_string(provider, css.c_str());
+            gtk_style_context_add_provider_for_display(gdk_display_get_default(), GTK_STYLE_PROVIDER(provider),
+                GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+            g_object_unref(provider);
+        }
+    }
+    auto* addressBox = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+    gtk_box_append(GTK_BOX(addressBox), fContainerChip);
+    gtk_box_append(GTK_BOX(addressBox), fAddress);
     auto* clamp = adw_clamp_new();
     adw_clamp_set_maximum_size(ADW_CLAMP(clamp), 860);
-    adw_clamp_set_child(ADW_CLAMP(clamp), fAddress);
+    adw_clamp_set_child(ADW_CLAMP(clamp), addressBox);
     gtk_widget_set_hexpand(clamp, TRUE);
     adw_header_bar_set_title_widget(ADW_HEADER_BAR(header), clamp);
 
     auto* menu = g_menu_new();
     auto* section = g_menu_new();
     g_menu_append(section, "New Tab", "win.new-tab");
+    // Containers (#528): none in private and Tor windows.
+    if (!fModel->isPrivate() && !browser().containers().empty()) {
+        auto* containers = g_menu_new();
+        for (const auto& container : browser().containers())
+            AppendItem(containers, container.name.c_str(), "win.open-container-tab", std::to_string(container.id) + " ");
+        g_menu_append_submenu(section, "New Container Tab", G_MENU_MODEL(containers));
+        g_object_unref(containers);
+    }
     g_menu_append(section, "New Window", "app.new-window");
     g_menu_append(section, "New Private Window", "app.new-private-window");
     g_menu_append(section, "New Private Window with Tor", "app.new-tor-window");
@@ -1032,8 +1094,21 @@ void BrowserWindow::installActions()
                 self->fModel->select(*tabs[index - 1]);
         }, "i" },
         { "open-new-tab", [](BrowserWindow* self, GVariant* parameter) {
-            Tab& tab = self->fModel->newTab(g_variant_get_string(parameter, nullptr), false, self->selectedTab());
-            (void)tab;
+            // In the page's container (#528).
+            Tab* source = self->selectedTab();
+            self->fModel->newTab(g_variant_get_string(parameter, nullptr), false, source, 0, source ? source->container() : 0);
+        }, "s" },
+        { "open-container-tab", [](BrowserWindow* self, GVariant* parameter) {
+            // "ID URL": a new tab in that container (#528), with the link if
+            // there is one, else the home page.
+            std::string text = g_variant_get_string(parameter, nullptr);
+            const auto space = text.find(' ');
+            const uint32_t id = static_cast<uint32_t>(std::strtoul(text.substr(0, space).c_str(), nullptr, 10));
+            const std::string url = space == std::string::npos ? std::string() : text.substr(space + 1);
+            if (url.empty())
+                self->fModel->newTab({}, true, nullptr, 0, id);
+            else
+                self->fModel->newTab(url, false, self->selectedTab(), 0, id);
         }, "s" },
         { "feeds", [](BrowserWindow* self, GVariant*) { browser().feeds().show(*self->fModel); } },
         { "translate-page", [](BrowserWindow* self, GVariant*) {
@@ -1304,7 +1379,7 @@ void BrowserWindow::installActions()
         } },
         { "tab-duplicate", [](BrowserWindow* self, GVariant*) {
             if (auto* tab = self->menuTab(); tab && !tab->url().empty())
-                self->fModel->newTab(tab->url(), true, tab);
+                self->fModel->newTab(tab->url(), true, tab, 0, tab->container());
         } },
         { "tab-close", [](BrowserWindow* self, GVariant*) {
             if (auto* tab = self->menuTab())
@@ -1926,6 +2001,18 @@ void BrowserWindow::showTranslateMenu()
 void BrowserWindow::updateToolbar()
 {
     Tab* tab = selectedTab();
+    // The container's name before the address (#528).
+    if (fContainerChip) {
+        const auto* container = tab ? browser().findContainer(tab->container()) : nullptr;
+        gtk_widget_set_visible(fContainerChip, container != nullptr);
+        if (container) {
+            gtk_label_set_text(GTK_LABEL(fContainerChip), container->name.c_str());
+            for (const char* color : { "blue", "turquoise", "green", "yellow", "orange", "red", "pink", "purple", "toolbar" })
+                gtk_widget_remove_css_class(fContainerChip, (std::string("summit-container-") + color).c_str());
+            gtk_widget_add_css_class(fContainerChip, ("summit-container-" + container->color).c_str());
+            gtk_widget_set_tooltip_text(fContainerChip, ("This tab is in the " + container->name + " container: its cookies and site data are its own").c_str());
+        }
+    }
     auto enable = [this](const char* name, bool enabled) {
         if (auto* action = g_action_map_lookup_action(G_ACTION_MAP(fWindow), name))
             g_simple_action_set_enabled(G_SIMPLE_ACTION(action), enabled);
@@ -2070,8 +2157,9 @@ void BrowserWindow::updateTabPage(Tab& tab)
     if (!page)
         return;
     std::string title = tab.displayTitle();
+    const auto* container = browser().findContainer(tab.container());
     adw_tab_page_set_title(page, title.c_str());
-    adw_tab_page_set_tooltip(page, title.c_str());
+    adw_tab_page_set_tooltip(page, container ? (title + " — " + container->name).c_str() : title.c_str());
     adw_tab_page_set_loading(page, tab.loading());
     if (GdkTexture* icon = IconTexture(tab.icon())) {
         adw_tab_page_set_icon(page, G_ICON(icon));
@@ -2090,6 +2178,13 @@ void BrowserWindow::updateTabPage(Tab& tab)
         adw_tab_page_set_indicator_tooltip(page, "Highlighted tab");
         adw_tab_page_set_indicator_activatable(page, FALSE);
         g_object_unref(indicator);
+    } else if (container) {
+        // A container's tab: its colour (#528).
+        GdkTexture* dot = ContainerDot(Browser::containerColorCode(container->color));
+        adw_tab_page_set_indicator_icon(page, G_ICON(dot));
+        adw_tab_page_set_indicator_tooltip(page, container->name.c_str());
+        adw_tab_page_set_indicator_activatable(page, FALSE);
+        g_object_unref(dot);
     } else
         adw_tab_page_set_indicator_icon(page, nullptr);
 }
@@ -2810,6 +2905,14 @@ bool BrowserWindow::showContextMenu(ContextMenuInfo& info)
         auto* part = section();
         AppendItem(part, "Open Link in New Tab", "win.open-new-tab", info.linkUrl);
         AppendItem(part, "Open Link in New Window", "win.open-new-window", info.linkUrl);
+        // Containers (#528): not offered in private and Tor windows, which have none.
+        if (!fModel->isPrivate() && !browser().containers().empty()) {
+            auto* containers = g_menu_new();
+            for (const auto& container : browser().containers())
+                AppendItem(containers, container.name.c_str(), "win.open-container-tab", std::to_string(container.id) + " " + info.linkUrl);
+            g_menu_append_submenu(part, "Open Link in New Container Tab", G_MENU_MODEL(containers));
+            g_object_unref(containers);
+        }
         AppendItem(part, "Open Link in Tiled Tab", "win.open-link-tiled", info.linkUrl);
         AppendItem(part, "Open Link in Tiled Follower Tab", "win.open-link-follower", info.linkUrl);
         if (!fModel->isTor() && (g_str_has_prefix(info.linkUrl.c_str(), "http://") || g_str_has_prefix(info.linkUrl.c_str(), "https://")))

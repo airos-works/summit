@@ -244,6 +244,7 @@ Json TabJson(const Window& window, const Tab& tab)
 {
     Json entry = { { "id", TabId(window, tab) }, { "url", CurrentURL(tab) }, { "title", tab.title() },
         { "selected", window.selected() == &tab }, { "loading", tab.loading() }, { "pinned", tab.pinned() },
+        { "container", tab.container() },
         { "crashed", tab.crashed() }, { "audio", tab.playingAudio() }, { "muted", tab.muted() }, { "zoom", tab.zoom() },
         { "reader", tab.readerActive() }, { "has_page", tab.view() != nullptr } };
     if (tab.view())
@@ -833,14 +834,28 @@ void McpService::registerTools()
             }));
         } });
 
+    fServer->Add({ "containers", "The containers (#528, Firefox's contextualIdentities): id, name, colour and icon. "
+                                 "open_tab's container opens a tab in one; tabs gives each tab's (0 for none).",
+        Schema(), [&browser](const Json&) {
+            return ToolResult::Data(Sync([&browser] {
+                Json list = Json::array();
+                for (const auto& container : browser.containers())
+                    list.push_back({ { "id", container.id }, { "name", container.name }, { "color", container.color },
+                        { "colorCode", Browser::containerColorCode(container.color) }, { "icon", container.icon } });
+                return list;
+            }));
+        } });
+
     fServer->Add({ "open_tab", "Opens an address in a new tab (of the window given, else the front one).",
         Schema().String("url", "The address (or words to search for).", true).Integer("window", "A window id from tabs.")
-            .Boolean("background", "Leave the shown tab as it is."),
+            .Boolean("background", "Leave the shown tab as it is.")
+            .Integer("container", "A container's id (containers lists them), for a tab in it."),
         [&browser](const Json& arguments) {
             const auto url = mcp::StringArgument(arguments, "url");
             const auto windowId = mcp::IntegerArgument(arguments, "window", 0, 0);
             const bool background = mcp::BooleanArgument(arguments, "background", false);
-            return ToolResult::Data(Sync([&browser, url, windowId, background] {
+            const auto container = mcp::IntegerArgument(arguments, "container", 0, 0);
+            return ToolResult::Data(Sync([&browser, url, windowId, background, container] {
                 Window* window = nullptr;
                 for (const auto& candidate : browser.windows())
                     if (windowId && candidate->id() == static_cast<uint64_t>(windowId))
@@ -851,7 +866,9 @@ void McpService::registerTools()
                     throw ToolError("There is no window; open_window opens one.");
                 if (window->isPrivate() && !gPrivateAllowed)
                     throw ToolError("That window is private.");
-                Tab& tab = window->newTab({}, !background);
+                if (container && (window->isPrivate() || !browser.findContainer(static_cast<uint32_t>(container))))
+                    throw ToolError(window->isPrivate() ? "Private windows have no containers." : "There is no such container.");
+                Tab& tab = window->newTab({}, !background, nullptr, 0, static_cast<uint32_t>(container));
                 window->go(url, &tab);
                 return TabJson(*window, tab);
             }));
@@ -1255,6 +1272,25 @@ void McpService::registerTools()
                     { "sites", sites }, { "fingerprint_readers", readers } };
             }));
         } });
+
+    fServer->Add({ "site_shield", "Changes a choice of the shield panel for a tab's site, as the panel does: permission "
+                                  "\"content-blocker\" (0 off, 1 Standard, 2 Aggressive, -1 the default level), \"shields\" (0 down, -1 up), "
+                                  "\"fingerprinting\" (0 off, -1 on), \"javascript\", \"https-only\", \"hardened\", \"forget\" "
+                                  "(core ApplyShieldChange). Not in private windows. Pages of the site load again.",
+        Schema().String("tab", "Tab id (empty: the front window's shown tab).").String("permission", "The choice.", true)
+            .Integer("state", "Its new state.", true),
+        [&browser](const Json& arguments) {
+            const auto id = mcp::StringArgument(arguments, "tab");
+            const auto permission = mcp::StringArgument(arguments, "permission");
+            const auto state = static_cast<int32_t>(mcp::IntegerArgument(arguments, "state", -1, -1, 2));
+            return ToolResult::Data(Sync([&browser, id, permission, state] {
+                Tab& tab = ResolveTab(browser, id);
+                if (!browser.shieldEditable(tab))
+                    throw ToolError("This tab's site has no shield choices (a private window, or no site).");
+                browser.changeShield(tab, permission, state);
+                return Json { { "site", browser.shieldSite(tab) } };
+            }));
+        }, false });
 
     fServer->Add({ "content_blocker", "The content blocker: its level, lists and My filters.", Schema(), [](const Json&) {
         auto& service = summit::ContentBlockerService::Shared();

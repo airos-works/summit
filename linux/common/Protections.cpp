@@ -432,8 +432,10 @@ void Protections::updateLinkLists()
 
 std::vector<WebKitNetworkSession*> Protections::sessions() const
 {
-    std::vector<WebKitNetworkSession*> sessions;
-    for (auto* session : { fBrowser.existingSession(false), fBrowser.existingSession(true), fBrowser.existingTorSession() }) {
+    // The profile's (the normal session and each container's, #528), then
+    // the private and Tor ones.
+    std::vector<WebKitNetworkSession*> sessions = fBrowser.profileSessions();
+    for (auto* session : { fBrowser.existingSession(true), fBrowser.existingTorSession() }) {
         if (session)
             sessions.push_back(session);
     }
@@ -444,10 +446,10 @@ void Protections::siteChanged(const std::string& site)
 {
     const auto choices = fBrowser.profile().ShieldChoices(site);
     for (const auto& [policy, value] : summit::ShieldSitePolicies(choices)) {
-        // The normal session's only: private and Tor windows are protected
-        // on every site (#463, as air/OS and Android).
+        // The profile's sessions only (containers' too, #528): private and
+        // Tor windows are protected on every site (#463, as air/OS and Android).
         if (policy == "fingerprinting") {
-            if (auto* session = fBrowser.existingSession(false))
+            for (auto* session : fBrowser.profileSessions())
                 webkit_summit_fingerprinting_set_site_policy(session, site.c_str(), value);
         } else if (fStarted && BlockerPolicy(policy)) {
             // Each session's own (#558): private and Tor ones take only what
@@ -816,7 +818,7 @@ void Protections::apply()
         for (auto* session : sessions())
             webkit_summit_content_blocker_set_session_site_policy(session, "content-blocker", "*", LevelValue(profile.contentBlocking));
     }
-    if (auto* session = fBrowser.existingSession(false))
+    for (auto* session : fBrowser.profileSessions())
         webkit_summit_fingerprinting_set_site_policy(session, "*", profile.fingerprintingProtection ? 1 : 0);
 }
 
