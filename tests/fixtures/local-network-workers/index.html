@@ -4,8 +4,8 @@
 <h1>Local Network Access in service workers and shared workers (#551)</h1>
 <p>Serve this folder with <code>python3.12 -m http.server PORT --bind 0.0.0.0</code> and open it from
 http://127.0.0.1:PORT/ (this computer), http://LAN-ADDRESS:PORT/ (local network; service workers need a
-secure context, so only the shared worker tests run there) and, with
-<code>SUMMIT_LNA_PUBLIC_ADDRESSES_FOR_TESTING=127.0.0.2</code> set, from http://127.0.0.2:PORT/ (counted as a
+secure context, so only the shared worker tests run there) and, with a second server on PORT2 and
+<code>SUMMIT_LNA_PUBLIC_FOR_TESTING=127.0.0.1:PORT2</code> set, from http://127.0.0.1:PORT2/ (counted as a
 public site, but still a secure context). Each test returns a line; run them from the console or with
 <code>await lnaRun('t1')</code>.</p>
 <ul>
