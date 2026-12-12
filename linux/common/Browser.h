@@ -350,7 +350,8 @@ private:
 // it (in /opt/summit) ignores the variables that turn the sandbox off
 // (WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS, SUMMIT_NETWORK_SANDBOX=0) unless
 // it was started with --testing, which this takes out of argv. A copy run
-// from elsewhere (a build tree) keeps them.
+// from elsewhere (a build tree) keeps them. The same goes for every testing
+// switch src/core/TestingSwitches.h names.
 void GateSandboxSwitches(int& argc, char** argv);
 
 // A saved permission's name as Preferences shows it ("Camera").

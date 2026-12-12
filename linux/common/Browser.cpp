@@ -10,6 +10,7 @@
 #include "core/DownloadText.h"
 #include "core/PrivacyStats.h"
 #include "core/Suggest.h"
+#include "core/TestingSwitches.h"
 #include "core/UpdateCheck.h"
 #include "core/UserAgent.h"
 #include "core/Zoom.h"
@@ -480,7 +481,20 @@ void GateSandboxSwitches(int& argc, char** argv)
     argc = kept;
 
     g_autofree char* binary = g_file_read_link("/proc/self/exe", nullptr);
-    if (testing || !binary || !g_str_has_prefix(binary, "/opt/summit/"))
+    const bool release = binary && g_str_has_prefix(binary, "/opt/summit/");
+    // #411's rule for every testing switch (SUMMIT_TEST_INSTALL, SUMMIT_MCP,
+    // traces...), as air/OS applies it: unset in the installed packages unless
+    // started with --testing, before anything reads them.
+    if (release) {
+        g_autofree char* folder = g_path_get_dirname(binary);
+        summit::testing::GateEnvironment(true, testing, environ, folder);
+        std::string names;
+        for (const auto& name : summit::testing::IgnoredSwitches())
+            names += (names.empty() ? "" : ", ") + name;
+        if (!names.empty())
+            fprintf(stderr, "Summit: ignoring %s (start with --testing to keep them)\n", names.c_str());
+    }
+    if (testing || !release)
         return;
     std::string ignored;
     if (const char* disabled = g_getenv("WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS"); disabled && strcmp(disabled, "0")) {
