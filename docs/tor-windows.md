@@ -278,7 +278,13 @@ from the header only (not from `<meta http-equiv>`).
   Its TLS state and connections never meet normal or private browsing's. It
   gets what every network process gets (the sessions' Tor and network
   settings, the blocker's cloaked hosts, Certificate Transparency's log
-  list) and, on Linux, the same bubblewrap confinement (#486).
+  list) and, on Linux, the same bubblewrap confinement (#486). Measured on
+  Linux (12 Dec, GNOME container): 27.5 MB proportional (72 MB resident,
+  18 MB private) beside the normal one's 28.7 MB. Closing the last Tor
+  window ends it, with tor, within seconds: the engine no longer keeps a
+  closed page's web process in its process cache once its private or Tor
+  session has no page left, and Linux no longer leaks a reference to each
+  page (closed tabs' pages, and their sessions, had lived until quitting).
 
 ## Linux: Tor windows (#556)
 
