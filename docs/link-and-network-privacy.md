@@ -418,7 +418,9 @@ settings above reach them differently:
   asks for nor checks a staple (a glib-networking patch, not done).
   Cost (Linux container on airos-summit, 12 Dec, 110 new connections to 109
   big sites per round, two rounds each way, ABBA): the list is read once per
-  network process at its first TLS connection, 7-20 ms; a full check takes
+  network process, 7-20 ms (23 ms on a phone), on a thread of its own as
+  soon as the network settings name it, so no connection waits for it
+  unless it comes in those first milliseconds; a full check takes
   1.0-1.7 ms of the network thread (median of 104 checks per round; the
   hook with the certificate parsing and the root lookup 1.1-1.9 ms), almost
   all of it OpenSSL verifying 2-3 SCT signatures (about 200 µs each here) and
@@ -427,7 +429,12 @@ settings above reach them differently:
   thread for a host's first connection (`sendWhenCertificateCheckedSummit`):
   the first request to a host opens the connection first (a preconnection)
   and waits, with any other request to that host, until its certificate has
-  been checked on a worker thread ("Summit CT", 4 threads); a page's cold
+  been checked on a worker thread ("Summit CT", 4 threads), and no longer:
+  a compliant answer sends them at once, without waiting for the rest of the
+  preconnection (they take the connection over), and a leaf found compliant
+  before is answered in the handshake's own event, without the worker (on
+  Linux the requests go 70-125 µs after the handshake instead of 250-420 µs
+  when the preconnection was done); a page's cold
   connections are then checked in parallel and the network thread, which
   also finishes every handshake's certificate verification for
   glib-networking, does not queue them. Later connections to a host (nearly
